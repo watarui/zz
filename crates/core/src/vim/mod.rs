@@ -159,16 +159,22 @@ impl Vim {
     /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
     /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ）
     pub fn leave_visual(&mut self) {
-        let Some(selection) = self.mode.visual() else {
+        let Some(last) = self.visual_to_remember() else {
             return;
         };
-        self.memory.last_visual = Some(state::LastVisual {
-            selection,
-            column: self.memory.desired_column,
-        });
+        self.memory.last_visual = Some(last);
         self.mode = Mode::Normal;
         self.memory.desired_column = None;
         self.pending = Pending::default();
+    }
+
+    /// Visual モードを抜けるとき（`gv` で選び直すとき）に覚えるもの: 今の選択と、そのとき保っていた列。
+    /// Visual モードでなければ `None`
+    fn visual_to_remember(&self) -> Option<state::LastVisual> {
+        self.mode.visual().map(|selection| state::LastVisual {
+            selection,
+            column: self.memory.desired_column,
+        })
     }
 
     /// 終わりの空の行を行として覚えているか（カーソルが乗った・Vim の編集で足した）。テキストが改行で終わるかは

@@ -13,7 +13,6 @@ use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::{self, AfterArguments, Place, Position, Request, ScratchState, StartupScratch};
 
 use super::Workspace;
-use crate::i18n::tf;
 use crate::open_urls;
 use crate::tab_content::TabContent;
 
@@ -174,12 +173,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.select_open_file(path, window, cx) {
-            let open = self
-                .read_file(path)
-                .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
-            self.open(open, window, cx);
-        }
+        self.open_or_select(path, window, cx)?;
         let view = self
             .find_file(path, cx)
             .and_then(|(id, _)| self.content(id))

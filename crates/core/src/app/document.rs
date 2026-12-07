@@ -44,6 +44,17 @@ pub enum Location {
     File(PathBuf),
 }
 
+impl Location {
+    /// ファイルの場所（スクラッチパッドなら `None`）
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Scratch => None,
+            Self::File(path) => Some(path),
+        }
+    }
+}
+
 /// ファイルに保存していない変更があるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Changes {
@@ -290,6 +301,10 @@ pub enum TabName {
 
 /// 空のスクラッチパッドのタイトル（英語。対訳表のキー）
 const UNTITLED: &str = crate::text!("Untitled");
+
+/// スクラッチパッドのタイトル（[`Document::title`]）は、テキストの先頭からこのバイト数より前で始まる行だけを見る
+/// （大きなテキストを読み切らない）
+const TITLE_LOOKS_AT: usize = 400;
 
 impl TabName {
     /// 見せる文。`Untitled` は `language` に訳す
@@ -542,19 +557,33 @@ impl Document {
         language: Language,
         disk: Option<DiskStamp>,
     ) -> Self {
-        let cell_delimiter = language.delimiter();
-        let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
-        Self {
-            language,
-            encoding: document.encoding,
-            line_endings: judged.defaults,
-            cell_delimiter,
-            original_line_endings: judged.original,
-            location: Location::File(path),
+        let mut opened = Self {
             tracked_check: TrackedCheck::Waiting,
-            disk,
             ..Self::scratch()
-        }
+        };
+        opened.set_file(path, document, language, disk);
+        opened
+    }
+
+    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印）を、
+    /// そのファイルのものにする（開いたとき・読み直したとき）
+    fn set_file(
+        &mut self,
+        path: PathBuf,
+        document: &DecodedFile,
+        language: Language,
+        disk: Option<DiskStamp>,
+    ) {
+        let cell_delimiter = language.delimiter();
+        let Judged { defaults, original } =
+            line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
+        self.location = Location::File(path);
+        self.language = language;
+        self.encoding = document.encoding;
+        self.line_endings = defaults;
+        self.cell_delimiter = cell_delimiter;
+        self.original_line_endings = original;
+        self.disk = disk;
     }
 
     #[must_use]
@@ -564,10 +593,7 @@ impl Document {
 
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
-        match &self.location {
-            Location::Scratch => None,
-            Location::File(path) => Some(path),
-        }
+        self.location.path()
     }
 
     #[must_use]
@@ -714,9 +740,8 @@ impl Document {
         if let Some(name) = self.path().and_then(Path::file_name) {
             return TabName::Text(name.to_string_lossy().into_owned());
         }
-        // 先頭の 400 バイトほどだけを見る（大きなテキストを読み切らない）
         let first = (0..text.line_count())
-            .take_while(|&line| text.line_start(line) < 400)
+            .take_while(|&line| text.line_start(line) < TITLE_LOOKS_AT)
             .map(|line| text.line(line))
             .find(|line| !line.trim().is_empty());
         let Some(line) = first else {
@@ -730,6 +755,18 @@ impl Document {
         } else {
             TabName::Text(head)
         }
+    }
+
+    /// `text` の先頭のうち、[`Self::title`] が見る行をすべて含む所まで（行の終わりで切る）。全文を持っているが
+    /// 行の索引はまだ作っていないとき（画面を作っていない後回しのタブ）に、先頭だけで同じタイトルを決めるのに使う
+    #[must_use]
+    pub fn title_head(text: &str) -> &str {
+        let from = (TITLE_LOOKS_AT..=text.len().max(TITLE_LOOKS_AT))
+            .find(|&at| text.is_char_boundary(at))
+            .unwrap_or(text.len())
+            .min(text.len());
+        let end = text[from..].find('\n').map_or(text.len(), |at| from + at);
+        &text[..end]
     }
 
     pub fn handle(&mut self, event: DocumentEvent, config: &AppConfig) -> Vec<DocumentEffect> {
@@ -888,16 +925,7 @@ impl Document {
         language: Language,
         disk: Option<DiskStamp>,
     ) -> Vec<DocumentEffect> {
-        self.disk = disk;
-        self.language = language;
-        self.location = Location::File(path);
-        self.encoding = document.encoding;
-        let cell_delimiter = self.language.delimiter();
-        let Judged { defaults, original } =
-            line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
-        self.line_endings = defaults;
-        self.cell_delimiter = cell_delimiter;
-        self.original_line_endings = original;
+        self.set_file(path, &document, language, disk);
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;

@@ -12,7 +12,7 @@ use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::keymap::BlockReach;
-use crate::vim::state::{LastVisual, Mode, Operator, Visual, VisualKind};
+use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
@@ -80,11 +80,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some(last) = self.vim.memory.last_visual else {
             return;
         };
-        if let Some(selection) = self.vim.mode.visual() {
-            self.vim.memory.last_visual = Some(LastVisual {
-                selection,
-                column: self.vim.memory.desired_column,
-            });
+        if let Some(current) = self.vim.visual_to_remember() {
+            self.vim.memory.last_visual = Some(current);
         }
         let len = self.text.len();
         // Visual モードでは改行の位置にも置ける（`v$` で選んだ改行も選び直す）。ほかは Normal モードで置ける位置へ

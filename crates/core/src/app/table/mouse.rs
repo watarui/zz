@@ -53,9 +53,7 @@ impl Step<'_, '_> {
             return;
         }
         self.finish_editing();
-        self.table.pending = Pending::default();
-        self.table.mode = Mode::Normal;
-        self.table.cursor = pos;
+        self.jump(pos);
         if self.replacing() {
             self.table.after = Some(After::Edit(pos));
         } else {

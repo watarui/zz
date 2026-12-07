@@ -29,7 +29,7 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Paint, Span};
-use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind};
+use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
 use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
@@ -104,12 +104,6 @@ struct Drawn {
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
     marks: Vec<MatchMark>,
     colors: Colors,
-}
-
-/// 見えている行の前後に 1 画面分ずつ足した行（少しのスクロールでは求め直さない）
-fn padded(rows: &Range<usize>) -> Range<usize> {
-    let page = rows.len().max(1);
-    rows.start.saturating_sub(page)..rows.end.saturating_add(page)
 }
 
 /// 本文の左端の x（行番号の欄の右）。
@@ -633,13 +627,6 @@ mod tests {
         );
         assert_eq!(joined(found, same, 2), [0..3, 5..9]);
         assert_eq!(joined(Vec::new(), same, 2), Vec::<Range<usize>>::new());
-    }
-
-    #[test]
-    fn padding_adds_a_page_on_each_side() {
-        assert_eq!(padded(&(10..30)), 0..50);
-        assert_eq!(padded(&(30..50)), 10..70);
-        assert_eq!(padded(&(0..0)), 0..1);
     }
 
     fn row(cells: Range<usize>, active: bool) -> Row {

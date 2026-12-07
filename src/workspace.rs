@@ -34,7 +34,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{DiskCheck, DiskStamp, Document, Location, Verdict};
+use zz_core::app::document::{DiskCheck, DiskStamp, Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -273,16 +273,28 @@ impl Workspace {
         Ok(Open::File { path, loaded, disk })
     }
 
-    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる。
-    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
+    /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if self.select_open_file(path, window, cx) {
-            return;
+        if let Err(message) = self.open_or_select(path, window, cx) {
+            self.show_error(message, cx);
         }
-        match self.read_file(path) {
-            Ok(open) => self.open(open, window, cx),
-            Err(error) => self.show_error(tf!("Cannot open {}: {}", path.display(), error), cx),
+    }
+
+    /// ファイルを読んでタブで開く。読めなければ理由を返す。
+    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
+    fn open_or_select(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.select_open_file(path, window, cx) {
+            let open = self
+                .read_file(path)
+                .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
+            self.open(open, window, cx);
         }
+        Ok(())
     }
 
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
@@ -419,10 +431,11 @@ impl Workspace {
         let host = self.host.clone();
         // ディスクの印は読む前に取る。保存していない変更を残したタブ（ファイルを読まない）も、戻したときの
         // ファイルを元にしたものとみなす（`Document::set_disk`）
-        let disk = match &session_tab.snapshot.location {
-            Location::File(path) => host.disk_stamp(path),
-            Location::Scratch => None,
-        };
+        let disk = session_tab
+            .snapshot
+            .location
+            .path()
+            .and_then(|path| host.disk_stamp(path));
         let opened =
             persist::open_from_session(session_tab.clone(), |path, encoding| match encoding {
                 Some(encoding) => host.load_file_as(path, encoding),

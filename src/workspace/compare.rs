@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::tabs::{TabId, TabsEvent};
+use zz_core::encoding::LineEnding;
 use zz_core::sheet::Delimiter;
 
 use super::Workspace;
@@ -65,7 +66,7 @@ impl Workspace {
                 .map(|text| Compared {
                     side: diff::DiffInput {
                         title: t("Clipboard").to_string(),
-                        text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
+                        text: LineEnding::normalize(&text).into(),
                     },
                     delimiter: None,
                 })

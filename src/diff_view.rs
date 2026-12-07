@@ -32,7 +32,7 @@ use zz_core::pattern::Direction;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
+use crate::diff_toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::Host;
 use crate::i18n::t;
@@ -247,10 +247,12 @@ impl DiffView {
         self.diff.soft_wraps(self.soft_wrap, &self.config)
     }
 
-    /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
+    /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる。
+    /// フォーカスがこのビューアにあれば、作り直した一覧へ移す
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focus.contains_focused(window, cx);
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
-        let _span = crate::instrument::span("diff.rebuild");
+        let span = crate::instrument::span("diff.rebuild");
         self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
             &self.diff,
@@ -269,6 +271,10 @@ impl DiffView {
         self.awaited = [None; 2];
         self.focused_half = Half::Left;
         cx.notify();
+        drop(span);
+        if focused {
+            self.on_selected(window, cx);
+        }
     }
 
     /// 計算をし直す。済むまで計算中の画面を出す（前の計算の仕事は捨てる）
@@ -289,11 +295,7 @@ impl DiffView {
         if !self.diff.finish(computed) {
             return;
         }
-        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
-        if focused {
-            self.on_selected(window, cx);
-        }
     }
 
     /// 並べ方を切り替える（一覧を作り直すのは [`Self::settle`]。それまでに来た切り替えとまとめる）
@@ -339,11 +341,7 @@ impl DiffView {
             cx.notify();
             return;
         }
-        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
-        if focused {
-            self.on_selected(window, cx);
-        }
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
@@ -366,18 +364,28 @@ impl DiffView {
             DiffBody::Computing { .. } => None,
             DiffBody::Unified(view) => Some(view.clone()),
             DiffBody::Split { left, right } => {
-                let half = if right.read(cx).has_focus(window, cx) {
-                    Half::Right
-                } else if left.read(cx).has_focus(window, cx) {
-                    Half::Left
-                } else {
-                    self.focused_half
-                };
-                Some(match half {
+                Some(match self.half_in_focus(left, right, window, cx) {
                     Half::Left => left.clone(),
                     Half::Right => right.clone(),
                 })
             }
+        }
+    }
+
+    /// 左右に並べた一覧のうち、フォーカスのある側。どちらにもなければ最後にあった側
+    fn half_in_focus(
+        &self,
+        left: &Entity<DocumentView>,
+        right: &Entity<DocumentView>,
+        window: &Window,
+        cx: &App,
+    ) -> Half {
+        if right.read(cx).has_focus(window, cx) {
+            Half::Right
+        } else if left.read(cx).has_focus(window, cx) {
+            Half::Left
+        } else {
+            self.focused_half
         }
     }
 
@@ -470,13 +478,13 @@ impl DiffToolbar for DiffView {
 
 impl DiffView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wrap = match self.unified_soft_wrap(cx) {
-            Some(true) => Wrap::On,
-            Some(false) => Wrap::Off,
-            None => Wrap::Unavailable,
+        let soft_wrap = match self.unified_soft_wrap(cx) {
+            Some(true) => SoftWrapButton::On,
+            Some(false) => SoftWrapButton::Off,
+            None => SoftWrapButton::Unavailable,
         };
         let background = cx.theme().tab_bar;
-        toolbar(self, wrap, cx).flex_none().bg(background)
+        toolbar(self, soft_wrap, cx).flex_none().bg(background)
     }
 }
 
@@ -648,11 +656,7 @@ impl Render for DiffView {
         let status_bar = match &self.body {
             DiffBody::Unified(_) | DiffBody::Computing { .. } => None,
             DiffBody::Split { left, right } => {
-                if right.read(cx).has_focus(window, cx) {
-                    self.focused_half = Half::Right;
-                } else if left.read(cx).has_focus(window, cx) {
-                    self.focused_half = Half::Left;
-                }
+                self.focused_half = self.half_in_focus(left, right, window, cx);
                 let view = match self.focused_half {
                     Half::Left => left,
                     Half::Right => right,

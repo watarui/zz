@@ -293,7 +293,12 @@ fn load_file() {
         })
     );
     assert!(effects.contains(&DocumentEffect::Highlight));
+    assert_eq!(document.path(), Some(Path::new("/tmp/x.csv")));
     assert_eq!(document.language(), &language("CSV"));
+    assert_eq!(
+        document.snapshot().cell_delimiter,
+        language("CSV").delimiter()
+    );
     assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
     // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
     assert_eq!(
@@ -925,6 +930,41 @@ fn scratch_title_looks_only_near_the_top() {
         document.title(&StringText::new(early)),
         TabName::Text("abc".into())
     );
+}
+
+/// タイトルに要る先頭は、タイトルが見る行をすべて含み、その行の終わりで切る（文字の途中では切らない）
+#[test]
+fn the_title_head_keeps_every_line_the_title_looks_at() {
+    let long = format!("{}\nsecond", "あ".repeat(200));
+    assert_eq!(Document::title_head(&long), "あ".repeat(200));
+    assert_eq!(Document::title_head("short\nlines"), "short\nlines");
+    let text = format!("{}x\nafter\nmore", " \n".repeat(200));
+    assert_eq!(
+        Document::title_head(&text),
+        format!("{}x", " \n".repeat(200))
+    );
+}
+
+mod title_head {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        /// 先頭だけから決めたタイトルは、全文から決めたタイトルと同じ（最初の空でない行が、見る所の境の
+        /// 前後に来るテキストで）
+        #[test]
+        fn the_title_of_the_head_is_the_title_of_the_whole_text(
+            text in "[ \n]{0,450}[aあ]{1,3}[ \nあ]{0,40}"
+        ) {
+            let document = Document::scratch();
+            let head = Document::title_head(&text);
+            prop_assert_eq!(
+                document.title(&StringText::new(head)),
+                document.title(&StringText::new(text.as_str()))
+            );
+        }
+    }
 }
 
 #[test]
