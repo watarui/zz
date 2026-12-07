@@ -52,7 +52,7 @@ pub enum DiffEvent {
 }
 
 /// 差分を見せている画面
-enum Panes {
+enum DiffBody {
     /// 計算を待っている（仕事を捨てると、結果を受け取らない）
     Computing {
         _work: Task<()>,
@@ -64,7 +64,7 @@ enum Panes {
     },
 }
 
-impl Panes {
+impl DiffBody {
     /// フォーカスを置く画面（左右なら左。計算中はない）
     fn first(&self) -> Option<&Entity<DocumentView>> {
         match self {
@@ -81,7 +81,7 @@ pub struct DiffView {
     host: Arc<dyn Host>,
     /// ビューア全体のフォーカス（計算中はここに置く。一覧の画面はこの中にある）
     focus: FocusHandle,
-    panes: Panes,
+    body: DiffBody,
     /// 画面からの知らせと、左右のスクロールの連動（画面を入れ替えるたびに付け直す）
     subscriptions: Vec<Subscription>,
     /// 左右それぞれの、反映を待っているスクロール位置
@@ -156,7 +156,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let panes = Panes::Computing {
+        let body = DiffBody::Computing {
             _work: compute(job, time_limit, window, cx),
         };
         Self {
@@ -165,7 +165,7 @@ impl DiffView {
             host,
             time_limit,
             focus: cx.focus_handle(),
-            panes,
+            body,
             subscriptions: Vec::new(),
             awaited: [None; 2],
             active: Half::Left,
@@ -186,7 +186,7 @@ impl DiffView {
     }
 
     pub fn activate(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.panes.first() {
+        match self.body.first() {
             Some(view) => view.update(cx, |view, cx| view.activate(window, cx)),
             None => window.focus(&self.focus, cx),
         }
@@ -206,17 +206,17 @@ impl DiffView {
 
     /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
     fn views(&self) -> Vec<Entity<DocumentView>> {
-        match &self.panes {
-            Panes::Computing { .. } => Vec::new(),
-            Panes::Unified(view) => vec![view.clone()],
-            Panes::Split { left, right } => vec![left.clone(), right.clone()],
+        match &self.body {
+            DiffBody::Computing { .. } => Vec::new(),
+            DiffBody::Unified(view) => vec![view.clone()],
+            DiffBody::Split { left, right } => vec![left.clone(), right.clone()],
         }
     }
 
     /// 計算中か（ウインドウの画面を出さないテストで確かめる）
     #[cfg(test)]
     pub fn is_computing(&self) -> bool {
-        matches!(self.panes, Panes::Computing { .. })
+        matches!(self.body, DiffBody::Computing { .. })
     }
 
     /// 設定が変わった。上下の一覧の折り返しは、選んでいなければ設定に合わせる
@@ -228,7 +228,7 @@ impl DiffView {
             view.update(cx, |view, cx| view.set_config(config, window, cx));
         }
         let wrap = self.wraps();
-        if let Panes::Unified(view) = &self.panes
+        if let DiffBody::Unified(view) = &self.body
             && wrap != wrapped
         {
             view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
@@ -245,7 +245,7 @@ impl DiffView {
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
         let _span = crate::telemetry::span("diff.rebuild");
         self.choose_pending_wrap();
-        if let Some((panes, subscriptions)) = build(
+        if let Some((body, subscriptions)) = build(
             &self.diff,
             &self.config,
             &self.host,
@@ -253,7 +253,7 @@ impl DiffView {
             window,
             cx,
         ) {
-            self.panes = panes;
+            self.body = body;
             self.subscriptions = subscriptions;
             if let Some(anchor) = self.keep.take() {
                 self.go_to(anchor, window, cx);
@@ -266,7 +266,7 @@ impl DiffView {
 
     /// 計算をし直す。済むまで計算中の画面を出す（前の計算の仕事は捨てる）
     fn recompute(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
-        self.panes = Panes::Computing {
+        self.body = DiffBody::Computing {
             _work: compute(job, self.time_limit, window, cx),
         };
         self.subscriptions.clear();
@@ -317,14 +317,14 @@ impl DiffView {
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settling = None;
         let chosen = self.choose_pending_wrap();
-        let shown = match &self.panes {
-            Panes::Computing { .. } => return,
-            Panes::Unified(_) => DiffLayout::Unified,
-            Panes::Split { .. } => DiffLayout::Split,
+        let shown = match &self.body {
+            DiffBody::Computing { .. } => return,
+            DiffBody::Unified(_) => DiffLayout::Unified,
+            DiffBody::Split { .. } => DiffLayout::Split,
         };
         if shown == self.diff.layout() {
             self.keep = None;
-            if let (Panes::Unified(view), Some(wrap)) = (&self.panes, chosen)
+            if let (DiffBody::Unified(view), Some(wrap)) = (&self.body, chosen)
                 && view.read(cx).wraps() != wrap
             {
                 view.update(cx, |view, cx| view.set_wrap(wrap, window, cx));
@@ -355,10 +355,10 @@ impl DiffView {
 
     /// カーソルのある一覧の画面（左右ならフォーカスのある側。なければ最後にあった側）
     fn active_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
-        match &self.panes {
-            Panes::Computing { .. } => None,
-            Panes::Unified(view) => Some(view.clone()),
-            Panes::Split { left, right } => {
+        match &self.body {
+            DiffBody::Computing { .. } => None,
+            DiffBody::Unified(view) => Some(view.clone()),
+            DiffBody::Split { left, right } => {
                 let half = if right.read(cx).is_active(window, cx) {
                     Half::Right
                 } else if left.read(cx).is_active(window, cx) {
@@ -429,8 +429,8 @@ impl DiffView {
 
     /// 上下の一覧を折り返しているか（まだ当てていない切り替えも含めて）。上下に並べていなければ `None`
     fn unified_wrap(&self, cx: &App) -> Option<bool> {
-        match (&self.panes, self.diff.layout()) {
-            (Panes::Unified(view), DiffLayout::Unified) => {
+        match (&self.body, self.diff.layout()) {
+            (DiffBody::Unified(view), DiffLayout::Unified) => {
                 Some(self.pending_wrap.unwrap_or_else(|| view.read(cx).wraps()))
             }
             _ => None,
@@ -500,7 +500,7 @@ fn build(
     wrap: bool,
     window: &mut Window,
     cx: &mut Context<DiffView>,
-) -> Option<(Panes, Vec<Subscription>)> {
+) -> Option<(DiffBody, Vec<Subscription>)> {
     let mut listing_view =
         |listing: &zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
@@ -523,7 +523,7 @@ fn build(
         Listings::Unified(listing) => {
             let view = listing_view(&listing, wrap, cx);
             let subscriptions = vec![relay(&view, cx)];
-            (Panes::Unified(view), subscriptions)
+            (DiffBody::Unified(view), subscriptions)
         }
         Listings::Split { left, right } => {
             let left = listing_view(&left, false, cx);
@@ -541,7 +541,7 @@ fn build(
                 follow_scroll(Half::Left, &left, cx),
                 follow_scroll(Half::Right, &right, cx),
             ];
-            (Panes::Split { left, right }, subscriptions)
+            (DiffBody::Split { left, right }, subscriptions)
         }
     })
 }
@@ -595,7 +595,7 @@ impl DiffView {
     /// 相手に設定した直後の「変わった」という知らせで前の位置を書き戻すと、互いに追いかけ合って
     /// 止まらなくなるので、設定した位置が反映されるまでの知らせは無視する
     fn scrolled(&mut self, half: Half, cx: &mut Context<Self>) {
-        let Panes::Split { left, right } = &self.panes else {
+        let DiffBody::Split { left, right } = &self.body else {
             return;
         };
         let (source, target) = match half {
@@ -635,9 +635,9 @@ impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         // 左右に並べているときのステータスバー: フォーカスのある側（なければ最後にあった側）のもの
-        let status_bar = match &self.panes {
-            Panes::Unified(_) | Panes::Computing { .. } => None,
-            Panes::Split { left, right } => {
+        let status_bar = match &self.body {
+            DiffBody::Unified(_) | DiffBody::Computing { .. } => None,
+            DiffBody::Split { left, right } => {
                 if right.read(cx).is_active(window, cx) {
                     self.active = Half::Right;
                 } else if left.read(cx).is_active(window, cx) {
@@ -652,16 +652,16 @@ impl Render for DiffView {
                 }))
             }
         };
-        let body: AnyElement = match &self.panes {
-            Panes::Computing { .. } => div()
+        let body: AnyElement = match &self.body {
+            DiffBody::Computing { .. } => div()
                 .id("diff-computing")
                 .p_4()
                 .text_color(cx.theme().muted_foreground)
                 .child(t("Computing differences…"))
                 .test_support()
                 .into_any_element(),
-            Panes::Unified(view) => view.clone().into_any_element(),
-            Panes::Split { left, right } => h_flex()
+            DiffBody::Unified(view) => view.clone().into_any_element(),
+            DiffBody::Split { left, right } => h_flex()
                 .size_full()
                 .items_stretch()
                 // 左右それぞれの中を、画面を出さないテストで探せるように名前を付ける
