@@ -1,6 +1,6 @@
 //! 検索バーの一括置換のプレビュー: 置換欄の Cmd-Enter（Linux は Ctrl-Enter）か `Preview` のボタンで、すべて置換した
 //! 結果との差分をバーのすぐ下に出す・高さ（280 px まで、少なければ縮む）・Enter か `Apply` で当てる（`u` 1 回で戻る）・
-//! Esc 2 回・打つと作り直す（一致がなくなれば 0 件）・一致がなければ出さない・読み取り専用・
+//! Esc 2 回・打つと作り直す（一致がなくなれば 0 件）・一致がなければ出さない・読み取り専用（断ってプレビューは残す）・
 //! 表表示・押してもフォーカスを取らない。
 
 use std::cell::RefCell;
@@ -275,7 +275,8 @@ fn escape_closes_the_preview_then_the_bar(cx: &mut TestAppContext) {
     assert_eq!(state(&view, cx), BarState::Hidden);
 }
 
-/// 読み取り専用でもプレビューは出せる。当てると、置換と同じく断って、テキストは変えない
+/// 読み取り専用でもプレビューは出せる。当てると（`Apply`・Enter・すべて置換）、置換と同じく断って、テキストは
+/// 変えず、プレビューは出したまま
 #[gpui_kit::test]
 fn apply_in_a_read_only_tab_changes_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cat\n", |_| {});
@@ -283,12 +284,20 @@ fn apply_in_a_read_only_tab_changes_nothing(cx: &mut TestAppContext) {
     find_and_replace(cx, "cat", "dog");
     preview_key(cx);
     assert_eq!(state(&view, cx), BarState::Previewing);
-    click(cx, "apply");
-    assert_eq!(text(&view, cx), "cat cat\n");
-    assert_eq!(
-        message(&view, cx),
-        ("Cannot edit: the tab is read-only".to_string(), true)
-    );
+    let refused = ("Cannot edit: the tab is read-only".to_string(), true);
+    let shown = Some(vec!["-cat cat".to_string(), "+dog dog".to_string()]);
+    for apply in ["apply", "<enter>", "replace-all"] {
+        if apply == "<enter>" {
+            keys(cx, apply);
+        } else {
+            click(cx, apply);
+        }
+        assert_eq!(text(&view, cx), "cat cat\n", "{apply}");
+        assert_eq!(message(&view, cx), refused, "{apply}");
+        assert_eq!(state(&view, cx), BarState::Previewing, "{apply}");
+        assert_eq!(preview_lines(&view, cx), shown, "{apply}");
+        assert!(drawn(cx).is_some(), "{apply}");
+    }
 }
 
 // MARK: 作り直す
