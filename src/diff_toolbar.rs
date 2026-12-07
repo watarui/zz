@@ -27,7 +27,7 @@ pub trait DiffToolbar: Sized + 'static {
     fn on_toggle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn on_toggle_scope(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// 折り返しを切り替える（[`Wrap::Hidden`] なら呼ばれない）
-    fn on_toggle_wrap(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    fn on_toggle_soft_wrap(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 }
 
 /// 折り返しのボタン
@@ -124,7 +124,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, wrap: Wrap, cx: &mut Context<T>) -> Div
             .tooltip(t("Wrap Lines (Unified Only)"))
             .selected(wrap == Wrap::On)
             .disabled(wrap == Wrap::Unavailable)
-            .on_click(cx.listener(|this, _, window, cx| this.on_toggle_wrap(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.on_toggle_soft_wrap(window, cx)))
     });
     h_flex()
         .px_2()
