@@ -19,7 +19,7 @@ use super::{
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
-    TogglePalette,
+    ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
@@ -177,7 +177,7 @@ fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
     let (workspace, cx) = open(cx, &host, Some(saved));
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "compare with tab");
     press(cx, "enter");
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
@@ -354,11 +354,11 @@ fn palette_commands(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -
 fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_clipboard_diff(cx, &host);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     let on_diff = palette_commands(&workspace, cx);
     press(cx, "escape");
     act(cx, SelectTab1);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     let on_document = palette_commands(&workspace, cx);
     let offers = |names: &[String], name: &str| names.iter().any(|offered| offered == name);
     assert!(offers(&on_diff, "diff: toggle split / unified"));
@@ -376,7 +376,7 @@ fn the_palette_offers_only_commands_that_work_on_the_selected_tab(cx: &mut TestA
 fn the_palette_switches_the_layout_of_the_selected_diff(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_clipboard_diff(cx, &host);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "diff: toggle split");
     press(cx, "enter");
     let view = active_diff(&workspace, cx).expect("the diff tab is selected");

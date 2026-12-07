@@ -85,6 +85,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("HideFind", "CloseFind"),
     ("hide_find", "close_find"),
     ("ToggleFileFinder", "GoToFile"),
+    ("TogglePalette", "ToggleCommandPalette"),
+    ("toggle_palette", "toggle_command_palette"),
 ];
 
 /// フォルダの下の `.rs` すべて

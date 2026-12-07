@@ -47,7 +47,7 @@ command_ids! {
     Quit => "zz.quit",
     NewTab => "workspace.new_tab",
     OpenFile => "workspace.open_file",
-    TogglePalette => "command_palette.toggle",
+    ToggleCommandPalette => "palette.commands",
     GoToFile => "palette.go_to_file",
     ToggleThemeSelector => "theme_selector.toggle",
     OpenSettings => "zz.open_settings",

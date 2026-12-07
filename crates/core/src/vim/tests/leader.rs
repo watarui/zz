@@ -19,7 +19,7 @@ fn leader(key: char) -> Leader {
             },
             LeaderCommand {
                 key: 'p',
-                command: CommandId::TogglePalette,
+                command: CommandId::ToggleCommandPalette,
                 label: "Command palette",
             },
         ],
@@ -109,7 +109,7 @@ fn unbound_keys_after_the_leader_do_nothing() {
 fn leader_keeps_visual_mode() {
     let mut vim = harness("a|bc", ' ');
     vim.keys("vl p");
-    assert_eq!(ran(&vim), [CommandId::TogglePalette]);
+    assert_eq!(ran(&vim), [CommandId::ToggleCommandPalette]);
     assert_eq!(vim.mode(), ModeKind::Visual);
     assert_eq!(vim.selected_text(), "bc");
 

@@ -27,7 +27,7 @@ gpui_kit::actions!(
         SaveAs,
         OpenFile,
         /// コマンドパレットを開く / 閉じる
-        TogglePalette,
+        ToggleCommandPalette,
         /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
         GoToFile,
         /// テーマの選択を開く / 閉じる

@@ -773,7 +773,7 @@ color = "#808080"
 [keys.leader]
 d = "none"
 w = "workspace.save"
-" " = "command_palette.toggle"
+" " = "palette.commands"
 f = "file_finder.togle"
 ab = "workspace.save"
 "#,
@@ -782,7 +782,7 @@ ab = "workspace.save"
         let mut expected = KeysConfig::default().leader;
         expected.insert('d', None);
         expected.insert('w', Some(CommandId::Save));
-        expected.insert(' ', Some(CommandId::TogglePalette));
+        expected.insert(' ', Some(CommandId::ToggleCommandPalette));
         assert_eq!(outcome.config.keys.leader, expected);
         assert_eq!(keys(&outcome), ["keys.leader.\"ab\"", "keys.leader.\"f\""]);
         assert_eq!(

@@ -13,7 +13,9 @@ use super::{
     act, file, input, last_told, open, open_with, press, reload_settings, render, scratch, session,
     with_vim,
 };
-use crate::actions::{CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, TogglePalette};
+use crate::actions::{
+    CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, ToggleCommandPalette,
+};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -149,7 +151,7 @@ fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
     let (host, session) = long_names(3);
     let (workspace, cx) = open(cx, &host, Some(session));
     let cycle = |cx: &mut VisualTestContext| {
-        act(cx, TogglePalette);
+        act(cx, ToggleCommandPalette);
         input(cx, "tab bar: cycle style");
         press(cx, "enter");
     };

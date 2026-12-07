@@ -745,7 +745,7 @@ mod tests {
                 command('d', CommandId::CompareWithHead, "Compare with HEAD"),
                 command('f', CommandId::GoToFile, "Go to File"),
                 command('k', CommandId::ShowKeys, "Show Keys"),
-                command('p', CommandId::TogglePalette, "Command Palette"),
+                command('p', CommandId::ToggleCommandPalette, "Command Palette"),
             ],
         }
     }
@@ -1158,11 +1158,7 @@ mod tests {
                 ],
                 ["6-3", "`<Leader>f`", "Go to File `palette.go_to_file`"],
                 ["6-4", "`<Leader>k`", "Show Keys `zz.show_keys`"],
-                [
-                    "6-5",
-                    "`<Leader>p`",
-                    "Command Palette `command_palette.toggle`"
-                ],
+                ["6-5", "`<Leader>p`", "Command Palette `palette.commands`"],
             ]
         );
         assert!(

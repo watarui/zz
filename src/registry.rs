@@ -52,8 +52,8 @@ use crate::actions::{
     Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
-    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles,
-    ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly, ToggleTable,
+    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleTable,
     ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
 };
 
@@ -688,7 +688,7 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("Open…")),
-        command(CommandId::TogglePalette, TogglePalette)
+        command(CommandId::ToggleCommandPalette, ToggleCommandPalette)
             .key(PrimaryOrSuper("shift-p"))
             .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette"))
             .editor_menu(

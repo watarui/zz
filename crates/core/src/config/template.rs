@@ -86,7 +86,7 @@ level = "info"                   # Log verbosity (open it with "zz: open log" in
 [keys.leader]
 # App commands run with <Leader> and one more key in Vim's Normal / Visual mode and in the table: "key" = "command id" ("none" removes a default)
 f = "palette.go_to_file"         # Find a file
-p = "command_palette.toggle"     # Command palette
+p = "palette.commands"           # Command palette
 "/" = "find.open"                # Find bar
 d = "git.compare_with_head"      # Compare with the last commit
 k = "zz.show_keys"               # Key list

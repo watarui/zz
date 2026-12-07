@@ -16,7 +16,7 @@ use super::{
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, ReopenClosedTab,
-    SaveAs, SelectTab1, ShowFind, TogglePalette,
+    SaveAs, SelectTab1, ShowFind, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -556,7 +556,7 @@ fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
 fn the_key_reopens_while_the_palette_is_open(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
     press(cx, &primary("shift-t"));
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));

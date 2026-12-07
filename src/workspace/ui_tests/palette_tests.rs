@@ -18,7 +18,7 @@ use super::{
     open_with, palette_open, press, primary, render, scratch, selected, session, shown, tab_ids,
     with_vim, without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, SelectTheme, TogglePalette};
+use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
@@ -54,7 +54,7 @@ fn dark_theme() -> AppConfig {
 
 /// コマンドパレットを開き、`command` を打って実行する
 fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, command);
     press(cx, "enter");
 }
@@ -76,7 +76,7 @@ fn wraps(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<bool>
 fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert_eq!(shown(&workspace, cx), Some(Shown::Commands));
     act(cx, GoToFile);
     assert_eq!(shown(&workspace, cx), Some(Shown::Files));
@@ -92,7 +92,7 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     press(cx, "escape");
     input(cx, "x");
     assert_eq!(active_text(&workspace, cx).as_deref(), Some("xabc"));
@@ -106,7 +106,7 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let saved = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(saved), without_vim());
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     press(cx, &primary("2"));
     assert_eq!(selected(&workspace, cx), 2);
     assert_eq!(shown(&workspace, cx), None);
@@ -331,16 +331,16 @@ fn clicking_the_command_bar_opens_the_command_palette_over_it(cx: &mut TestAppCo
 fn escape_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
     // もう一度開いて、同じ操作で閉じる
-    act(cx, TogglePalette);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
+    act(cx, ToggleCommandPalette);
     assert!(!palette_open(&workspace, cx));
     // パレットの外を押しても閉じる
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     // 左上の角（パレットはタイトルバーより下に出るので、そこはパレットの外）
     cx.simulate_click(
         gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)),
@@ -372,7 +372,7 @@ fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
 fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "workspace: new tab");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
@@ -401,7 +401,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
         host.recent_commands(),
         [CommandId::CycleTabStyle, CommandId::NewTab]
     );
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert_eq!(
         palette_names(&workspace, cx)[..2],
         ["tab bar: cycle style", "workspace: new tab"]
@@ -413,7 +413,7 @@ fn a_command_run_from_the_palette_comes_first_next_time(cx: &mut TestAppContext)
 fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_recent_commands(&[CommandId::TogglePin]));
     let (workspace, cx) = open(cx, &host, None);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert_eq!(
         palette_names(&workspace, cx).first().map(String::as_str),
         Some("tab: toggle pin")
@@ -479,7 +479,7 @@ fn every_palette_marks_the_matched_characters(cx: &mut TestAppContext) {
     );
     let (workspace, cx) = open(cx, &host, None);
     open_path(&workspace, cx, "/w/a.txt");
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "tab cy");
     assert_eq!(
         palette_marked(&workspace, cx).first().map(String::as_str),

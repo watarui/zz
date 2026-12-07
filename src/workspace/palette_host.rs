@@ -20,7 +20,7 @@ use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{GoToFile, SelectTheme, TogglePalette};
+use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::i18n::t;
@@ -70,8 +70,8 @@ impl Purpose {
 impl Workspace {
     /// パレット（コマンド・ファイルの検索・テーマの選択）を開く操作の受け口
     pub(super) fn palette_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
-            this.toggle_palette(window, cx);
+        root.on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+            this.toggle_command_palette(window, cx);
         }))
         .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
             this.toggle_file_finder(window, cx);
@@ -81,7 +81,7 @@ impl Workspace {
         }))
     }
 
-    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             Purpose::Commands,
             |this, _, cx| {
@@ -299,7 +299,7 @@ impl Workspace {
                         .child(div().flex_1().child(t("Search commands")))
                         .child(div().text_xs().child(PALETTE_KEYS))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_palette(window, cx);
+                            this.toggle_command_palette(window, cx);
                         }))
                         // 画面を出さないテストで押せるように
                         .test_support(),
