@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::find::Panel;
+use zz_core::app::find::BarState;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
@@ -95,7 +95,7 @@ struct Observed {
     text: Option<String>,
     mode: Option<ModeKind>,
     line: Option<usize>,
-    find: Option<Panel>,
+    find: Option<BarState>,
 }
 
 fn active_view(
@@ -112,7 +112,11 @@ fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observe
             let state = view.editor().read(cx);
             let cursor = state.cursor();
             let line = state.text().to_string()[..cursor].matches('\n').count();
-            (Some(view.vim_mode()), Some(line), view.find_panel())
+            (
+                Some(view.vim_mode()),
+                Some(line),
+                Some(view.find_bar_state()),
+            )
         })
     });
     Observed {
@@ -151,7 +155,7 @@ fn predicted(before: &Observed, outcome: &Outcome) -> Observed {
         }
         Outcome::Mode(mode) => after.mode = Some(*mode),
         Outcome::Line(line) => after.line = Some(*line),
-        Outcome::FindBar => after.find = Some(Panel::Find),
+        Outcome::FindBar => after.find = Some(BarState::Open),
     }
     after
 }

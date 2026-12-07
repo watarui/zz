@@ -4,6 +4,10 @@
 //! 入力欄・ボタンからの入力を [`FindEvent`] にして渡し、返った依頼（[`FindEffect`]）のうちバーの中で
 //! 済むものは [`FindBarView::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
+//!
+//! バーは 1 本で、開いていればいつも 2 行（1 行目が検索欄、2 行目が置換欄）。検索で開くか置換で開くかは、
+//! どちらの欄にフォーカスするかだけが違う（表表示の `/` も同じバー）。ウインドウが狭いときは入力欄が縮む
+//! （ボタンは縮めない）。
 
 use std::ops::Range;
 
@@ -17,10 +21,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
+    ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
-use zz_core::app::find::{Field, FindBar, FindEffect, FindEvent, FindNotice, Panel};
+use zz_core::app::find::{BarState, Field, FindBar, FindEffect, FindEvent, FindNotice};
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
@@ -37,6 +41,9 @@ use crate::i18n::{t, tf};
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
 pub(super) const PATTERN_ID: &str = "find-pattern";
 pub(super) const REPLACEMENT_ID: &str = "find-replacement";
+
+/// 入力欄の幅（ウインドウが狭いときは、これより縮む）
+const FIELD_WIDTH: Pixels = px(320.);
 
 /// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
 ///
@@ -99,10 +106,19 @@ impl FindBarView {
                         let replacement = input.read(cx).value();
                         this.send_find(FindEvent::ReplacementChanged(&replacement), window, cx);
                     }
-                    InputEvent::PressEnter { .. } => {
+                    // Enter・Shift-Enter は 1 つ置換
+                    InputEvent::PressEnter {
+                        secondary: false, ..
+                    } => {
                         this.send_find(FindEvent::ReplaceCurrent, window, cx);
                     }
-                    _ => {}
+                    // Cmd-Enter（Linux は Ctrl-Enter。入力欄が `secondary` で知らせる）は、すべて置換した結果を
+                    // 先に見せる口にとっておく（まだ作っていないので何もしない）
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    }
+                    | InputEvent::Focus
+                    | InputEvent::Blur => {}
                 },
             ),
         ];
@@ -136,7 +152,7 @@ impl FindBarView {
 
     /// 開いているか
     pub(super) fn is_open(&self) -> bool {
-        self.machine.panel().is_some()
+        self.machine.state() != BarState::Hidden
     }
 
     /// 開いていれば、見えている行（`lines`）の一致のうち `bytes` にかかるもの。選んでいる一致を今いる一致にする
@@ -173,8 +189,7 @@ impl FindBarView {
         }
     }
 
-    /// Tab・Shift-Tab: 置換の欄を出していれば、検索の欄と置換の欄の間をめぐる（欄は 2 つなので、どちらのキーでも
-    /// もう一方の欄へ。置換の欄がなければ何もしない）
+    /// Tab・Shift-Tab: 検索の欄と置換の欄の間をめぐる（欄は 2 つなので、どちらのキーでももう一方の欄へ）
     fn move_field(&self, window: &mut Window, cx: &mut App) {
         let next = self
             .focused_field(window, cx)
@@ -189,8 +204,8 @@ impl FindBarView {
 
     /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）
     pub(super) fn open_matches(&self) -> Option<(&[Range<usize>], Option<usize>)> {
-        self.machine.panel()?;
-        Some((self.machine.matches(), self.machine.current()))
+        self.is_open()
+            .then(|| (self.machine.matches(), self.machine.current()))
     }
 
     /// 状態機械（テストで確かめる）
@@ -212,6 +227,12 @@ impl FindBarView {
         });
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         (focused, value(&self.pattern), value(&self.replacement))
+    }
+
+    /// 置換文字列の入力欄（入力欄が知らせることを、テストで聞く）
+    #[cfg(test)]
+    pub(super) fn replacement_input(&self) -> &Entity<InputState> {
+        &self.replacement
     }
 
     /// 検索語の入力欄の中身と、そこにフォーカスがあるか（テストで確かめる）
@@ -244,7 +265,7 @@ impl FindBarView {
         let mut bar_effects = Vec::new();
         for effect in effects {
             match effect {
-                FindEffect::FocusField => self.focus_pattern(window, cx),
+                FindEffect::FocusField(field) => self.focus_field(field, window, cx),
                 FindEffect::Beep => {}
                 FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
                 FindEffect::Replace { range, text } => {
@@ -257,13 +278,20 @@ impl FindBarView {
         bar_effects
     }
 
-    /// 検索語の入力欄に今の検索語を入れ、フォーカスを置いて全体を選ぶ
-    fn focus_pattern(&self, window: &mut Window, cx: &mut App) {
+    /// 検索語の入力欄に今の検索語を入れ（開くときに選択から検索語を決めたことがある）、`field` の欄に
+    /// フォーカスを置いて全体を選ぶ
+    fn focus_field(&self, field: Field, window: &mut Window, cx: &mut App) {
         let pattern = self.machine.pattern().to_string();
         self.pattern.update(cx, |input, cx| {
             if input.value() != pattern {
                 input.set_value(pattern, window, cx);
             }
+        });
+        let input = match field {
+            Field::Pattern => &self.pattern,
+            Field::Replacement => &self.replacement,
+        };
+        input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
@@ -311,17 +339,19 @@ impl DocumentView {
         cx.notify();
     }
 
+    /// バーを開いて、検索欄にフォーカスする
     pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_find(FindEvent::Show(Panel::Find), window, cx);
+        self.send_find(FindEvent::Show(Field::Pattern), window, cx);
     }
 
+    /// 同じバーを開いて、置換欄にフォーカスする
     pub(super) fn open_replace(
         &mut self,
         _: &OpenReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_find(FindEvent::Show(Panel::FindAndReplace), window, cx);
+        self.send_find(FindEvent::Show(Field::Replacement), window, cx);
     }
 
     pub(super) fn close_find(
@@ -359,9 +389,11 @@ impl DocumentView {
 
 /// 描き方
 impl FindBarView {
-    /// 開いていれば検索バー
+    /// 開いていれば検索バー（2 行）
     pub(super) fn render(&self, cx: &mut Context<DocumentView>) -> Option<AnyElement> {
-        let panel = self.machine.panel()?;
+        if !self.is_open() {
+            return None;
+        }
         let bar = &self.machine;
         let no_matches = bar.matches().is_empty();
         let toggle = |id: &'static str, label: &'static str, tooltip: &'static str, on: bool| {
@@ -372,7 +404,10 @@ impl FindBarView {
                 .tooltip(tooltip)
                 .selected(on)
         };
-        let find_row = h_flex()
+        // 閉じるボタンを右端に置き、残りの幅を検索欄とボタンで分ける（検索欄だけが縮む）
+        let find_controls = h_flex()
+            .flex_1()
+            .min_w_0()
             .gap_1()
             .child(self.render_pattern(cx))
             .child(
@@ -416,19 +451,17 @@ impl FindBarView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_find(FindEvent::Next(Direction::Forward), window, cx);
                     })),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("hide")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::X)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Hide, window, cx);
-                    })),
             );
-        let replace_row =
-            (panel == Panel::FindAndReplace).then(|| self.render_replace_row(no_matches, cx));
+        let find_row = h_flex().gap_1().child(find_controls).child(
+            Button::new("hide")
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.send_find(FindEvent::Hide, window, cx);
+                })),
+        );
+        let replace_row = self.render_replace_row(no_matches, cx);
         let theme = cx.theme();
         Some(
             v_flex()
@@ -446,7 +479,7 @@ impl FindBarView {
                 .border_color(theme.border)
                 .bg(theme.tab_bar)
                 .child(find_row)
-                .children(replace_row)
+                .child(replace_row)
                 .into_any_element(),
         )
     }
@@ -465,26 +498,22 @@ impl FindBarView {
         } else {
             theme.muted_foreground
         };
-        div()
-            .id(PATTERN_ID)
-            .child(
-                Input::new(&self.pattern)
-                    .small()
-                    .w(px(320.))
-                    .suffix(div().text_xs().text_color(count_color).child(count)),
-            )
-            .test_support()
+        field_slot(
+            PATTERN_ID,
+            Input::new(&self.pattern)
+                .small()
+                .suffix(div().text_xs().text_color(count_color).child(count)),
+        )
     }
 
+    /// 2 行目: 置換文字列の入力欄と、置換・すべて置換のボタン
     fn render_replace_row(&self, no_matches: bool, cx: &mut Context<DocumentView>) -> AnyElement {
         h_flex()
             .gap_1()
-            .child(
-                div()
-                    .id(REPLACEMENT_ID)
-                    .child(Input::new(&self.replacement).small().w(px(320.)))
-                    .test_support(),
-            )
+            .child(field_slot(
+                REPLACEMENT_ID,
+                Input::new(&self.replacement).small(),
+            ))
             .child(
                 Button::new("replace")
                     .ghost()
@@ -507,4 +536,16 @@ impl FindBarView {
             )
             .into_any_element()
     }
+}
+
+/// 入力欄を包む要素（押してフォーカスを移すテストが `id` で探す）。幅は [`FIELD_WIDTH`] まで広がり、
+/// ウインドウが狭いときは縮む（並ぶボタンは縮まないので、ボタンが右端で切れない）
+fn field_slot(id: &'static str, input: Input) -> impl gpui_kit::IntoElement {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .max_w(FIELD_WIDTH)
+        .child(input)
+        .test_support()
 }

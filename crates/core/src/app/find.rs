@@ -5,7 +5,9 @@
 //! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Query` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
-//! - 表示しているかと置換欄を出すかは `bool` 2 つでなく `Option<Panel>`。
+//! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。検索で開くか置換で開くかの違いは、
+//!   どちらの欄にフォーカスするか（[`Field`]）だけ。
+//! - 開いているかは `bool` でなく [`BarState`]（あとで「プレビューを出している」のような状態を足せる形）。
 
 use std::ops::Range;
 
@@ -15,13 +17,13 @@ use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 
-/// バーの出し方
+/// バーを開いているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Panel {
-    /// 検索欄だけ
-    Find,
-    /// 検索欄と置換欄
-    FindAndReplace,
+pub enum BarState {
+    /// 閉じている
+    Hidden,
+    /// 検索欄と置換欄を出している
+    Open,
 }
 
 /// バーの入力欄
@@ -29,15 +31,15 @@ pub enum Panel {
 pub enum Field {
     /// 検索語
     Pattern,
-    /// 置換文字列（置換の欄を出しているときだけある）
+    /// 置換文字列
     Replacement,
 }
 
 /// バーへの入力
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindEvent<'a> {
-    /// バーを開く。1 行の選択があれば、それを検索語にする
-    Show(Panel),
+    /// バーを開いて、その欄にフォーカスする。1 行の選択があれば、それを検索語にする
+    Show(Field),
     Hide,
     PatternChanged(&'a str),
     ReplacementChanged(&'a str),
@@ -66,7 +68,8 @@ pub enum FindEffect {
         range: Range<usize>,
         text: String,
     },
-    FocusField,
+    /// 入力欄にフォーカスを置いて、中身を全部選ぶ（検索欄の中身は今の検索語にそろえる）
+    FocusField(Field),
     FocusEditor,
     Notify(FindNotice),
     /// できない操作だったことを知らせる
@@ -112,7 +115,7 @@ enum Query {
 
 #[derive(Debug, Clone)]
 pub struct FindBar {
-    panel: Option<Panel>,
+    state: BarState,
     pattern: String,
     replacement: String,
     pattern_kind: PatternKind,
@@ -132,7 +135,7 @@ impl FindBar {
         let kind = PatternKind::default();
         let case = CaseSensitivity::default();
         Self {
-            panel: None,
+            state: BarState::Hidden,
             pattern: String::new(),
             replacement: String::new(),
             pattern_kind: kind,
@@ -141,10 +144,10 @@ impl FindBar {
         }
     }
 
-    /// 開いていれば出し方
+    /// 開いているか
     #[must_use]
-    pub fn panel(&self) -> Option<Panel> {
-        self.panel
+    pub fn state(&self) -> BarState {
+        self.state
     }
 
     #[must_use]
@@ -185,17 +188,17 @@ impl FindBar {
         }
     }
 
-    /// Tab・Shift-Tab で `from` の欄から移る先。置換の欄を出しているときだけ、もう一方の欄へ移る（欄は 2 つなので、
-    /// どちらのキーでも 2 つの欄の間をめぐる）。置換の欄がなければ移らない（`None`。欄にタブの文字も入れない）
+    /// Tab・Shift-Tab で `from` の欄から移る先。開いていれば、いつももう一方の欄（欄は 2 つなので、どちらのキーでも
+    /// 2 つの欄の間をめぐる）。閉じていれば移らない（`None`）
     #[must_use]
     pub fn next_field(&self, from: Field) -> Option<Field> {
-        if self.panel != Some(Panel::FindAndReplace) {
-            return None;
+        match self.state {
+            BarState::Hidden => None,
+            BarState::Open => Some(match from {
+                Field::Pattern => Field::Replacement,
+                Field::Replacement => Field::Pattern,
+            }),
         }
-        Some(match from {
-            Field::Pattern => Field::Replacement,
-            Field::Replacement => Field::Pattern,
-        })
     }
 
     /// 開いていれば、見えている行（`lines`。0 始まりで終わりを含まない）にかかる一致を前から多くても `limit` 個、
@@ -223,7 +226,7 @@ impl FindBar {
         bytes: &Range<usize>,
         limit: usize,
     ) -> Vec<MatchMark> {
-        if self.panel.is_none() {
+        if self.state == BarState::Hidden {
             return Vec::new();
         }
         let Query::Ready {
@@ -263,17 +266,17 @@ impl FindBar {
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
         match event {
-            FindEvent::Show(panel) => {
-                self.panel = Some(panel);
+            FindEvent::Show(field) => {
+                self.state = BarState::Open;
                 if let Some(selected) = single_line(text, &selection) {
                     self.pattern = self.escape(&selected);
                 }
                 self.rebuild();
                 self.refresh(text, &selection);
-                vec![FindEffect::FocusField]
+                vec![FindEffect::FocusField(field)]
             }
             FindEvent::Hide => {
-                self.panel = None;
+                self.state = BarState::Hidden;
                 self.rebuild();
                 vec![FindEffect::FocusEditor]
             }
@@ -312,7 +315,7 @@ impl FindBar {
                 Vec::new()
             }
             FindEvent::TextChanged => {
-                if self.panel.is_some() {
+                if self.state != BarState::Hidden {
                     self.refresh(text, &selection);
                 }
                 Vec::new()
@@ -516,8 +519,8 @@ mod tests {
     fn selects_first_match_while_typing() {
         let mut h = Harness::new("a1 a2 a3");
         assert_eq!(
-            h.send(FindEvent::Show(Panel::Find)),
-            [FindEffect::FocusField]
+            h.send(FindEvent::Show(Field::Pattern)),
+            [FindEffect::FocusField(Field::Pattern)]
         );
         assert_eq!(
             h.send(FindEvent::PatternChanged("a")),
@@ -546,7 +549,7 @@ mod tests {
     #[test]
     fn next_and_previous() {
         let mut h = Harness::new("a1 a2 a3");
-        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::Show(Field::Pattern));
         h.send(FindEvent::PatternChanged("a"));
         h.select(0..1);
         assert_eq!(
@@ -571,27 +574,28 @@ mod tests {
         );
     }
 
+    /// 置換で開いても、1 行の選択を検索語にする。フォーカスは置換欄に頼む
     #[test]
     fn opens_with_selected_text() {
         let mut h = Harness::new("x.y x.y");
         h.selection = 0..3;
         h.send(FindEvent::ToggleRegex);
         assert_eq!(
-            h.send(FindEvent::Show(Panel::FindAndReplace)),
-            [FindEffect::FocusField]
+            h.send(FindEvent::Show(Field::Replacement)),
+            [FindEffect::FocusField(Field::Replacement)]
         );
         // 正規表現なら記号を逃がす
         assert_eq!(h.bar.pattern(), r"x\.y");
         assert_eq!(h.bar.matches(), [0..3, 4..7]);
         assert_eq!(h.bar.current(), Some(0));
-        assert_eq!(h.bar.panel(), Some(Panel::FindAndReplace));
+        assert_eq!(h.bar.state(), BarState::Open);
     }
 
     #[test]
     fn multiline_selection_is_not_used_as_pattern() {
         let mut h = Harness::new("ab\ncd");
         h.selection = 1..4;
-        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::Show(Field::Pattern));
         assert_eq!(h.bar.pattern(), "");
         assert_eq!(h.send(FindEvent::UseSelection), [FindEffect::Beep]);
         h.selection = 3..5;
@@ -602,7 +606,7 @@ mod tests {
     #[test]
     fn replace_then_select_next() {
         let mut h = Harness::new("cat cat");
-        h.send(FindEvent::Show(Panel::FindAndReplace));
+        h.send(FindEvent::Show(Field::Replacement));
         h.send(FindEvent::PatternChanged("cat"));
         h.send(FindEvent::ReplacementChanged("dog"));
         h.select(0..3);
@@ -714,13 +718,13 @@ mod tests {
     #[test]
     fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
-        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::Show(Field::Pattern));
         h.send(FindEvent::PatternChanged("a"));
         h.text = StringText::new("aaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches().len(), 3);
         assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
-        assert_eq!(h.bar.panel(), None);
+        assert_eq!(h.bar.state(), BarState::Hidden);
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         // 閉じている間は数えない
         h.text = StringText::new("aaaa");
@@ -729,20 +733,21 @@ mod tests {
         assert_eq!(h.bar.pattern(), "a");
     }
 
-    /// 置換の欄を出しているときだけ、Tab・Shift-Tab で 2 つの欄の間をめぐる（もう一方の欄へ移る）
+    /// 開いていれば（検索で開いても置換で開いても）、Tab・Shift-Tab でいつも 2 つの欄の間をめぐる
+    /// （もう一方の欄へ移る）。閉じていれば移らない
     #[test]
-    fn tab_cycles_through_the_two_fields_only_when_replacing() {
+    fn tab_cycles_through_the_two_fields_whenever_open() {
         let mut h = Harness::new("a");
         let moves =
             |bar: &FindBar| [Field::Pattern, Field::Replacement].map(|from| bar.next_field(from));
+        let cycle = [Some(Field::Replacement), Some(Field::Pattern)];
         assert_eq!(moves(&h.bar), [None; 2], "閉じている");
-        h.send(FindEvent::Show(Panel::Find));
-        assert_eq!(moves(&h.bar), [None; 2], "置換の欄がない");
-        h.send(FindEvent::Show(Panel::FindAndReplace));
-        assert_eq!(
-            moves(&h.bar),
-            [Some(Field::Replacement), Some(Field::Pattern)]
-        );
+        h.send(FindEvent::Show(Field::Pattern));
+        assert_eq!(moves(&h.bar), cycle, "検索で開いた");
+        h.send(FindEvent::Hide);
+        assert_eq!(moves(&h.bar), [None; 2], "閉じた");
+        h.send(FindEvent::Show(Field::Replacement));
+        assert_eq!(moves(&h.bar), cycle, "置換で開いた");
     }
 
     /// 塗る一致を（範囲, 種類）で
@@ -761,7 +766,7 @@ mod tests {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("a1 a2\na3\na4\n");
         assert_eq!(marked(&h, 0..9), [], "開いていない");
-        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::Show(Field::Pattern));
         assert_eq!(marked(&h, 0..9), [], "語がない");
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(
@@ -800,7 +805,7 @@ mod tests {
     fn marks_follow_the_case_and_regex_toggles() {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("A a.b ab");
-        h.send(FindEvent::Show(Panel::Find));
+        h.send(FindEvent::Show(Field::Pattern));
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(
             marked(&h, 0..1),
@@ -828,7 +833,7 @@ mod tests {
             pick in 0usize..10,
         ) {
             let mut h = Harness::new(&text);
-            h.send(FindEvent::Show(Panel::Find));
+            h.send(FindEvent::Show(Field::Pattern));
             h.send(FindEvent::PatternChanged(&pattern));
             let all = h.bar.matches().to_vec();
             if let Some(chosen) = all.get(pick) {

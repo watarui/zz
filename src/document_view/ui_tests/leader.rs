@@ -5,14 +5,14 @@
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::find::Panel;
+use zz_core::app::find::BarState;
 use zz_core::vim::{KEY_GUIDE_DELAY, LEADER_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
 use super::{TABLE, cursor, keys, mode, open, table, text_cursor};
 
-fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Panel> {
-    view.read_with(cx, |view, _| view.find.machine().panel())
+fn state(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> BarState {
+    view.read_with(cx, |view, _| view.find.machine().state())
 }
 
 /// 出しているキーガイドのキー
@@ -39,7 +39,7 @@ fn wait(cx: &mut VisualTestContext, duration: Duration) {
 fn space_slash_opens_the_find_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     keys(cx, "w<space>/");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(text_cursor(&view, cx), 4);
 }
 
@@ -48,7 +48,7 @@ fn space_slash_opens_the_find_bar(cx: &mut TestAppContext) {
 fn the_leader_works_in_visual_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     keys(cx, "vl<space>/");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(mode(&view, cx), ModeKind::Visual);
 }
 
@@ -57,7 +57,7 @@ fn the_leader_works_in_visual_mode(cx: &mut TestAppContext) {
 fn space_slash_opens_the_find_bar_in_the_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "j<space>/");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(cursor(&view, cx), (1, 0));
 }
 

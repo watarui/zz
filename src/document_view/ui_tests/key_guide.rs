@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::find::Panel;
+use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::vim::keymap::VimKey;
@@ -626,8 +626,8 @@ fn other_keys_after_the_leader_close_the_overview_and_run(cx: &mut TestAppContex
     assert!(overview(&view, cx).is_some());
     keys(cx, " /");
     assert_eq!(overview(&view, cx), None);
-    let panel = view.read_with(cx, |view, _| view.find.machine().panel());
-    assert_eq!(panel, Some(Panel::Find));
+    let state = view.read_with(cx, |view, _| view.find.machine().state());
+    assert_eq!(state, BarState::Open);
 }
 
 /// Esc は一覧を閉じるだけ（Visual のまま）。ほかのキーは、閉じてからそのまま効く

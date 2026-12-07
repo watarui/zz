@@ -963,7 +963,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Find"),
                 BodyMenuState::Plain,
             ),
-        // 置換バー（macOS は Cmd-Option-F、Linux は Ctrl-H）
+        // 検索と同じバーを開いて、置換の欄にフォーカスする（macOS は Cmd-Option-F、Linux は Ctrl-H）
         command(CommandId::OpenReplace, OpenReplace)
             .key_in(
                 GLOBAL_AND_INPUT,
@@ -993,7 +993,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::UseSelectionForFind, UseSelectionForFind)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("e"))
             .about(zz_core::text!("Use Selection for Find")),
-        // 検索・置換バーの入力欄で、検索の欄と置換の欄の間をめぐる（置換の欄がなければ何もしない）
+        // 検索・置換バーの入力欄で、検索の欄と置換の欄の間をめぐる（欄は 2 つなので、Shift-Tab と同じくもう一方の欄へ）
         command(CommandId::FocusNextFindField, FocusNextFindField)
             .key_in(FIND_FIELDS, Exact("tab"))
             .about(zz_core::text!("Next Field of the Find Bar")),
