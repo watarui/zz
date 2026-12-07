@@ -257,7 +257,7 @@ fn file_entries() -> Vec<Entry> {
         let shown = crate::languages::label(&choice);
         entry(
             tf!("Language: {}", shown),
-            format!("language: {name}"),
+            format!("language: {}", name.to_lowercase()),
             Run::Document(DocumentEvent::Choose(choice)),
         )
         .with_keywords(&["syntax mode"])
