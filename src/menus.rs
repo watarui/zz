@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use gpui_kit::{App, Menu, MenuItem};
 
 use crate::actions::OpenRecent;
-use crate::registry::{self, Command, MenuGroup};
+use crate::registry::{self, CommandRow, MenuGroup};
 
 /// メニューバーに並べる最近使ったファイルの数（多く覚えていても、メニューは長くしない。全部はファイルの検索で探せる）
 const MENU_RECENT: usize = 20;
@@ -77,7 +77,7 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
 }
 
 /// コマンドの表のうち、メニューの `group` に置くもの（表の順）
-fn items(commands: &[Command], group: MenuGroup) -> Vec<MenuItem> {
+fn items(commands: &[CommandRow], group: MenuGroup) -> Vec<MenuItem> {
     commands
         .iter()
         .filter_map(|command| {

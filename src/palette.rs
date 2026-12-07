@@ -19,7 +19,7 @@ use zz_core::i18n::{Language, translate};
 use zz_core::app::tabs::DocumentId;
 
 use crate::document_view::{FileAction, sort_items};
-use crate::registry::{self, Command, Compare, PaletteGroup, PaletteRun};
+use crate::registry::{self, CommandRow, Compare, PaletteGroup, PaletteRun};
 
 /// パレットで選ばれたときにすること
 pub enum Run {
@@ -154,7 +154,7 @@ pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
 // MARK: 名前が決まった文の項目（コマンドの表から）
 
 /// コマンドの表のうち、パレットの `group` に並べるもの（表の順）
-fn registered(commands: &[Command], group: PaletteGroup) -> Vec<Entry> {
+fn registered(commands: &[CommandRow], group: PaletteGroup) -> Vec<Entry> {
     commands
         .iter()
         .filter_map(|command| {

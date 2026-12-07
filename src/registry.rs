@@ -339,7 +339,7 @@ pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
 };
 
 /// コマンド 1 つ（表の 1 行）
-pub struct Command {
+pub struct CommandRow {
     /// コマンドの識別子。どの識別子も表にちょうど 1 回出る
     pub id: CommandId,
     /// 実行するときに送る Action
@@ -361,8 +361,8 @@ pub struct Command {
 }
 
 /// コマンドを作る（キーなどは続けて足す）
-fn command(id: CommandId, action: impl Action) -> Command {
-    Command {
+fn command(id: CommandId, action: impl Action) -> CommandRow {
+    CommandRow {
         id,
         action: Box::new(action),
         keys: Vec::new(),
@@ -375,7 +375,7 @@ fn command(id: CommandId, action: impl Action) -> Command {
     }
 }
 
-impl Command {
+impl CommandRow {
     /// コマンドの名前（英語の `zz_core::text!`）: パレットの名前、なければメニューバー・タブの右クリックメニューの名前、
     /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` のキーガイドに出す
     pub fn name(&self) -> Option<&'static str> {
@@ -577,7 +577,7 @@ pub fn action(id: CommandId) -> Option<Box<dyn Action>> {
         .map(|command| command.action)
 }
 
-/// `id` のコマンドの名前（[`Command::name`]。名前のないコマンドは ID。表から引くのは初めの 1 回だけ）
+/// `id` のコマンドの名前（[`CommandRow::name`]。名前のないコマンドは ID。表から引くのは初めの 1 回だけ）
 pub fn name_of(id: CommandId) -> &'static str {
     static NAMES: OnceLock<HashMap<CommandId, &'static str>> = OnceLock::new();
     NAMES
@@ -664,7 +664,7 @@ const MACOS_TEXT_FIELD_KEYS: &str = zz_core::text!(
     clippy::too_many_lines,
     reason = "表は 1 か所に並べて読む（コマンドごとに 1 行）"
 )]
-pub fn commands() -> Vec<Command> {
+pub fn commands() -> Vec<CommandRow> {
     vec![
         // MARK: アプリとタブ
         command(CommandId::Quit, Quit)
