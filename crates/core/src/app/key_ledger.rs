@@ -33,14 +33,14 @@ pub struct Shortcut {
     /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
     pub label: Option<&'static str>,
     /// 割り当てたキー（空ならキーなし。パレットからだけ）
-    pub keys: Vec<ShortcutKey>,
+    pub keys: Vec<LedgerKey>,
     /// 設定（`[keys.shortcuts]`）で既定のキーから変えた（台帳に印を付ける）
     pub changed: bool,
 }
 
 /// ショートカットのキー 1 つ（効く文脈ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShortcutKey {
+pub struct LedgerKey {
     /// macOS のキー（GPUI の書き方のまま: `cmd-shift-p`）。空ならその OS では割り当てない
     pub macos: Vec<String>,
     /// Linux のキー
@@ -714,7 +714,7 @@ mod tests {
             Shortcut {
                 id: CommandId::NewTab,
                 label: Some(crate::text!("New Tab")),
-                keys: vec![ShortcutKey {
+                keys: vec![LedgerKey {
                     macos: vec!["cmd-t".to_string()],
                     linux: vec!["ctrl-t".to_string(), "super-t".to_string()],
                     scope: None,

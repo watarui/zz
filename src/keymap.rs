@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
-use zz_core::app::key_ledger::{Shortcut, ShortcutKey};
+use zz_core::app::key_ledger::{LedgerKey, Shortcut};
 use zz_core::command::CommandId;
 use zz_core::config::Stroke;
 
@@ -178,7 +178,7 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
                 keys: command
                     .keys
                     .iter()
-                    .map(|binding| ShortcutKey {
+                    .map(|binding| LedgerKey {
                         macos: keystrokes(binding.keys, Os::MacOs),
                         linux: keystrokes(binding.keys, Os::Linux),
                         scope: registry::scope_name(binding.contexts),
@@ -218,7 +218,7 @@ fn user_shortcut(command: &Command, strokes: &[Stroke]) -> Shortcut {
         } else {
             scopes
                 .into_iter()
-                .map(|contexts| ShortcutKey {
+                .map(|contexts| LedgerKey {
                     macos: keys.clone(),
                     linux: keys.clone(),
                     scope: registry::scope_name(contexts),
