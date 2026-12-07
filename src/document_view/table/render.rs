@@ -29,7 +29,7 @@ use zz_core::sheet::shown::Shown;
 use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{digits, estimate_widths, number_column_width, row_height};
-use super::{GridData, TABLE_ID, TablePane};
+use super::{TABLE_ID, TableData, TablePane};
 use crate::document_view::editor::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
 use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
@@ -45,7 +45,7 @@ const HEAD_TINT: f32 = 0.08;
 pub(super) struct GridDelegate {
     /// セルのマウスを回す先
     pub(super) pane: WeakEntity<TablePane>,
-    pub(super) data: Rc<GridData>,
+    pub(super) data: Rc<TableData>,
     pub(super) cursor: CellPos,
     pub(super) selection: Option<Selection>,
     /// 入力欄で書いているセル
@@ -106,7 +106,7 @@ impl GridDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
         pane: WeakEntity<TablePane>,
-        data: Rc<GridData>,
+        data: Rc<TableData>,
         editor: Entity<TextareaState>,
         pinned: Option<usize>,
         font_size: Pixels,
@@ -183,7 +183,7 @@ impl GridDelegate {
 
 /// 表の状態から写すもの（描くたびに `DataTable` が読む）
 struct Snapshot {
-    data: Rc<GridData>,
+    data: Rc<TableData>,
     cursor: CellPos,
     selection: Option<Selection>,
     editing: Option<CellPos>,

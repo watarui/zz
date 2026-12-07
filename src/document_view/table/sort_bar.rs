@@ -21,7 +21,7 @@ use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::sort::{Resolved, SortQuery};
 
 use super::input::Ui;
-use super::{Effect, GridData, Outcome, TablePane};
+use super::{Effect, Outcome, TableData, TablePane};
 use crate::actions::SORT_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::t;
@@ -73,12 +73,12 @@ impl SortBar {
     }
 
     /// 入力欄の中身を表の列に当てたもの
-    fn resolved(&self, data: &GridData, pinned: Option<usize>) -> Resolved {
+    fn resolved(&self, data: &TableData, pinned: Option<usize>) -> Resolved {
         self.parsed.resolve(&data.sheet, &data.text, pinned)
     }
 
     /// 見出しに印を出す鍵（大事な順）。バーを閉じていれば出さない
-    pub(super) fn marked(&self, data: &GridData, pinned: Option<usize>) -> Vec<ColumnSort> {
+    pub(super) fn marked(&self, data: &TableData, pinned: Option<usize>) -> Vec<ColumnSort> {
         if self.open {
             self.resolved(data, pinned).keys().to_vec()
         } else {

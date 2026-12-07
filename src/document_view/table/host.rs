@@ -24,9 +24,9 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    Effect, GridData, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
+    Effect, Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst,
     SortLongestFirst, SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst,
-    SortZToA, TablePane, parse_sheet,
+    SortZToA, TableData, TablePane, parse_sheet,
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
@@ -101,7 +101,7 @@ impl DocumentView {
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
-        let data = GridData::new(text, delimiter);
+        let data = TableData::new(text, delimiter);
         let (settings, access) = (self.grid_settings(), self.document.access());
         let header_line = self.document.csv_header_line();
         let pane =

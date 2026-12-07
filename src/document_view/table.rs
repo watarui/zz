@@ -242,12 +242,12 @@ pub(super) enum Request {
 }
 
 /// 表の索引と、それを作ったテキスト（タブの版の写しを共有する）
-pub(super) struct GridData {
+pub(super) struct TableData {
     text: Arc<str>,
     sheet: Sheet,
 }
 
-impl GridData {
+impl TableData {
     fn new(text: Arc<str>, delimiter: Delimiter) -> Self {
         let sheet = parse_sheet(&text, delimiter);
         Self { text, sheet }
@@ -259,7 +259,7 @@ impl GridData {
 /// 同じ表（同じ索引）・同じ矩形・同じ行の並びなら等しい。要約を描くたびに数え直さないための鍵にする
 #[derive(Clone)]
 pub(super) struct SelectedCells {
-    data: Rc<GridData>,
+    data: Rc<TableData>,
     rect: Rect,
     shown: Shown,
 }
@@ -273,7 +273,7 @@ impl PartialEq for SelectedCells {
 impl SelectedCells {
     /// セルの値を読んで、個数・合計を数える
     pub(super) fn summarize(&self) -> CellSummary {
-        let GridData { text, sheet } = &*self.data;
+        let TableData { text, sheet } = &*self.data;
         let columns = self.rect.columns();
         let rows = self.shown.within(self.rect.rows());
         summary::summarize(rows.into_iter().flat_map(|row| {
@@ -287,7 +287,7 @@ impl SelectedCells {
 /// 表表示の間だけ持つもの
 pub(super) struct TablePane {
     grid: table::Table,
-    data: Rc<GridData>,
+    data: Rc<TableData>,
     table: Entity<TableState<GridDelegate>>,
     /// セルの入力欄
     editor: Entity<TextareaState>,

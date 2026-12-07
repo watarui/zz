@@ -5,7 +5,7 @@
 use gpui_kit::{Pixels, SharedString, px};
 use zz_core::sheet::dimensions;
 
-use super::GridData;
+use super::TableData;
 
 pub(super) use dimensions::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, digits};
 
@@ -20,7 +20,7 @@ pub(super) fn number_column_width(digits: usize, font_size: Pixels) -> Pixels {
 }
 
 /// 表の列の幅（0 番目は行番号の列）。中身の先頭の何行かから見積もる
-pub(super) fn estimate_widths(data: &GridData, font_size: Pixels) -> Vec<Pixels> {
+pub(super) fn estimate_widths(data: &TableData, font_size: Pixels) -> Vec<Pixels> {
     dimensions::estimate_widths(&data.sheet, &data.text, font_size.into())
         .into_iter()
         .map(px)
@@ -28,7 +28,7 @@ pub(super) fn estimate_widths(data: &GridData, font_size: Pixels) -> Vec<Pixels>
 }
 
 /// その列の中身がすべて見える幅（余白を含む）
-pub(super) fn fitted_width(data: &GridData, column: usize, font_size: Pixels) -> Pixels {
+pub(super) fn fitted_width(data: &TableData, column: usize, font_size: Pixels) -> Pixels {
     px(dimensions::fitted_width(
         &data.sheet,
         &data.text,

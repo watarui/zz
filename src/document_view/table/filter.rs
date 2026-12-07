@@ -16,7 +16,7 @@ use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
-use super::{Effect, GridData, Outcome, TablePane};
+use super::{Effect, Outcome, TableData, TablePane};
 use crate::actions::FILTER_CONTEXT;
 use crate::document_view::Label;
 use crate::i18n::{t, tf};
@@ -83,8 +83,8 @@ impl FilterBar {
     }
 
     /// 見せる行: 条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
-    pub(super) fn shown(&self, data: &GridData, pinned: Option<usize>) -> Shown {
-        let GridData { text, sheet } = data;
+    pub(super) fn shown(&self, data: &TableData, pinned: Option<usize>) -> Shown {
+        let TableData { text, sheet } = data;
         let count = sheet.row_count();
         if self.parsed.is_empty() {
             Shown::all(count)

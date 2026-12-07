@@ -12,7 +12,7 @@ use zz_core::app::table::{Caret, Command, Draft, Event as TableEvent, Reaction, 
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 
-use super::{Effect, GridData, Outcome, TablePane};
+use super::{Effect, Outcome, TableData, TablePane};
 use crate::rope_text::RopeText;
 
 impl TablePane {
@@ -122,7 +122,7 @@ impl TablePane {
         // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
         // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
         let offset = common_prefix(&self.data.text, &text);
-        let data = GridData::new(text, self.data.sheet.delimiter());
+        let data = TableData::new(text, self.data.sheet.delimiter());
         // 見出しの行は番号で覚えているので、それより上で行が足された・消されたら、同じ行に付いていかせる
         // （元に戻す・やり直すでも、テキストの前後だけで決まるので合う）
         let header = self.header_line.map(|row| {

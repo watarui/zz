@@ -16,12 +16,12 @@ use super::filter::FilterBar;
 use super::input::Ui;
 use super::render::GridDelegate;
 use super::sort_bar::SortBar;
-use super::{GridData, TablePane, pinned_row};
+use super::{TableData, TablePane, pinned_row};
 
 impl TablePane {
     /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_line` は付帯情報の写し）
     pub(super) fn new(
-        data: GridData,
+        data: TableData,
         offset: usize,
         settings: Settings,
         access: Access,
