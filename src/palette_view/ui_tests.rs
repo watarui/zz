@@ -2,17 +2,21 @@
 //!
 //! ウインドウ（Workspace）を作らないので、パレットが返すデータ（[`PaletteEvent`]）だけを見る。
 //! イベントを受けてからの動き（タブを移る・閉じる・テーマを書く）は `workspace::ui_tests` で確かめる。
+//! 一覧の行が切れないこと（[`super::list_height`]）は、描いた行の位置で確かめる（終わりの節）。
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::base::input::Undo;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Action as _, App, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    Action as _, App, Bounds, Entity, Pixels, Role, TestAppContext, VisualTestContext, px,
+};
 use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
+use super::list_height::{self, VISIBLE_ROWS};
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette_entries::{Entry, Run};
@@ -728,4 +732,144 @@ fn everywhere_turns_each_kind_of_row_into_its_event(cx: &mut TestAppContext) {
     press(cx, "down");
     press(cx, "enter");
     assert_eq!(taken(&events), ["open /w/r1.txt"]);
+}
+
+// ---- 一覧の高さ（いちばん下の行が切れない） ----
+
+/// 一覧の中で切れている行がない: どの行も、一覧に丸ごと見えているか、一覧の外にあるか、一覧に重なるのが行の上下の
+/// 空き（上流の行の `py_1p5`。文字のない所）までに収まる。丸ごと見えている行はちょうど [`VISIBLE_ROWS`] 個で、
+/// 一覧の高さはこちらが求めた高さ（[`list_height::in_window`]）。
+///
+/// 一覧の範囲は、検索欄の下の区切り線（上流の `border_b_1`、1px）の下から、検索欄と一覧を入れた上流の要素
+/// （`command`）の下端まで。行の位置は上流が測って並べたもの。上流の行の高さがこちらの求め方と違えば、ずれて切れる
+fn assert_no_row_is_cut(cx: &mut VisualTestContext) {
+    let (list, rows, blank, expected) = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let bottom = window.find("command").bounds().bottom();
+        let search = window.within("command").find_all_by_role(Role::TextInput);
+        assert_eq!(search.len(), 1, "検索欄は 1 つ");
+        let top = search[0].bounds().bottom() + px(1.);
+        let rows: Vec<Bounds<Pixels>> = window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .map(ElementSnapshot::bounds)
+            .collect();
+        (
+            top..bottom,
+            rows,
+            window.rem_size() * 0.375,
+            list_height::in_window(window),
+        )
+    });
+    // 行のうち、一覧の中に見えている高さ（一覧の外なら 0 以下）
+    let shown = |row: &Bounds<Pixels>| row.bottom().min(list.end) - row.top().max(list.start);
+    for row in &rows {
+        let shown = shown(row);
+        assert!(
+            shown <= blank || shown == row.size.height,
+            "行が切れている: {row:?} のうち {shown:?} だけが一覧 {list:?} に見えている"
+        );
+    }
+    let whole = rows
+        .iter()
+        .filter(|row| shown(row) == row.size.height)
+        .count();
+    assert_eq!(
+        whole,
+        usize::from(VISIBLE_ROWS),
+        "丸ごと見えている行の数（一覧 {list:?}、行 {rows:?}）"
+    );
+    assert_eq!(list.end - list.start, expected, "一覧の高さ");
+}
+
+/// 開いた直後と、キーで 1 行ずつ下へ動かして一覧の下端を越え、上へ戻して上端を越えるまでの、どの時点でも切れない
+fn assert_no_row_is_cut_while_moving(cx: &mut VisualTestContext) {
+    assert_no_row_is_cut(cx);
+    for _ in 0..usize::from(VISIBLE_ROWS) + 2 {
+        press(cx, "down");
+        assert_no_row_is_cut(cx);
+    }
+    for _ in 0..=usize::from(VISIBLE_ROWS) {
+        press(cx, "up");
+        assert_no_row_is_cut(cx);
+    }
+}
+
+/// 20 個のコマンド（キーの割り当てがあるもの・ないもの、添え書きがあるもの・ないものを混ぜる）
+fn twenty_commands() -> Vec<Entry> {
+    (0..20)
+        .map(|n| {
+            let run = match n % 3 {
+                0 => Run::Action(Box::new(CloseTab)),
+                1 => Run::Action(Box::new(NewTab)),
+                _ => Run::Action(Box::new(CycleTabStyle)),
+            };
+            let mut entry = entry(&format!("command {n}"), run);
+            if n % 2 == 0 {
+                entry.label = format!("detail {n}");
+            }
+            entry
+        })
+        .collect()
+}
+
+/// コマンドパレット（最近使ったものの印 `recently used` の行も混ぜる）
+#[gpui_kit::test]
+fn no_row_is_cut_in_the_command_palette(cx: &mut TestAppContext) {
+    let content = PaletteContent::Commands {
+        entries: twenty_commands(),
+        recent: vec![3, 5],
+    };
+    let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// すべてを検索（コマンドの行・開いているタブの行・最近開いたファイルの行）
+#[gpui_kit::test]
+fn no_row_is_cut_in_search_everywhere(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, everywhere());
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// ファイルの検索（一覧の下にプレビューがあっても、一覧の下端で切れない）
+#[gpui_kit::test]
+fn no_row_is_cut_in_go_to_file(cx: &mut TestAppContext) {
+    let mut candidates = vec![
+        open_tab(3, "memo", None),
+        open_tab(4, "a.txt", Some("/w/a.txt")),
+    ];
+    candidates.extend((1..=9).map(|n| recent_file(&format!("r{n}.txt"))));
+    candidates.extend((1..=9).map(|n| Candidate {
+        name: format!("d{n}.txt"),
+        path: Some(PathBuf::from(format!("/w/d{n}.txt"))),
+        source: Source::Directory,
+    }));
+    let content = PaletteContent::Files {
+        candidates,
+        previews: Box::new(NamePreviews),
+    };
+    let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// テーマの選択（今のテーマが一覧の下のほうにあり、開いた直後からその行まで動かしてある）
+#[gpui_kit::test]
+fn no_row_is_cut_in_select_theme(cx: &mut TestAppContext) {
+    let content = PaletteContent::Themes {
+        names: (0..20).map(|n| format!("theme {n}").into()).collect(),
+        current: "theme 12".into(),
+    };
+    let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// Vim の `:`（Vim のコマンドの行と、ふつうのコマンドの行）
+#[gpui_kit::test]
+fn no_row_is_cut_in_the_ex_palette(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: twenty_commands(),
+    };
+    let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
 }
