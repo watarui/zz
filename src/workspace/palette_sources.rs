@@ -59,7 +59,7 @@ impl Workspace {
             |this, _, cx| {
                 let _span = crate::instrument::span("go_to_file.candidates");
                 PaletteContent::Files {
-                    candidates: this.finder_candidates(cx),
+                    candidates: this.go_to_file_candidates(cx),
                     previews: Box::new(FilePreviews {
                         host: this.host.clone(),
                         tabs: this
@@ -93,7 +93,7 @@ impl Workspace {
     }
 
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
-    fn finder_candidates(&self, cx: &App) -> Vec<Candidate> {
+    fn go_to_file_candidates(&self, cx: &App) -> Vec<Candidate> {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
             .slots_in_order()
             .map(|(tab, slot)| (tab.id, slot.path(cx), slot.title(cx)))

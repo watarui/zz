@@ -161,6 +161,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("show_find", "open_find"),
     ("SearchMarks", "MatchMarks"),
     ("Machine", "FindBar"),
+    // R4 の残り
+    ("finder_candidates", "go_to_file_candidates"),
 ];
 
 /// フォルダの下の `.rs` すべて
