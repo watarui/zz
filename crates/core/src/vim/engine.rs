@@ -129,6 +129,10 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             step.selection_changed();
             true
         }
+        Event::InsertCursorMoved { from } => {
+            step.insert_cursor_moved(from);
+            true
+        }
         Event::ClipboardRead(text) => {
             step.clipboard_read(text);
             true

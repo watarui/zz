@@ -175,7 +175,8 @@ impl Harness {
                 let at = self.selection.clone();
                 self.replace(at, &ch.to_string());
             }
-            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）
+            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）。動いたら、Shell と同じく
+            // Insert モードの Vim に知らせる
             (Reaction::PassThrough, Modifier::None, Key::Left | Key::Right) => {
                 let text = VimText::new(&self.text);
                 let at = self.selection.start;
@@ -185,6 +186,9 @@ impl Harness {
                     text.next(at).min(self.text.len())
                 };
                 self.selection = to..to;
+                if to != at && self.mode() == ModeKind::Insert {
+                    self.handle(Event::InsertCursorMoved { from: at });
+                }
             }
             (Reaction::PassThrough, Modifier::None, Key::Enter) => {
                 self.record_history();

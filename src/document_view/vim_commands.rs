@@ -153,36 +153,7 @@ impl DocumentView {
     ) -> bool {
         // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
-        // Vim に渡す元に戻す履歴は、今のテキストに追いついたもの（マクロの中の `u` を写しで当てる）
-        self.catch_up_history(cx);
-        let reaction = {
-            let state = self.state.read(cx);
-            let rows = EditorRows(state);
-            let view = View {
-                text: &RopeText(state.text()),
-                selection: state.selected_range(),
-                viewport: viewport(state),
-                changes: self
-                    .body
-                    .listing()
-                    .map_or(&[], annotations::Annotations::changes),
-                wrap: if self.wraps() {
-                    Wrap::On(&rows)
-                } else {
-                    Wrap::Off
-                },
-                history: Some(self.history.history()),
-            };
-            let mode = self.vim.mode();
-            let _span = crate::telemetry::span("vim.key");
-            let reaction = self.vim.machine.handle(event, &view);
-            log::trace!(
-                "vim {event:?} {mode:?} -> {:?} {reaction:?}",
-                self.vim.mode()
-            );
-            reaction
-        };
-        let Reaction::Handled(commands) = reaction else {
+        let Reaction::Handled(commands) = self.handle_in_vim(event, cx) else {
             return false;
         };
         if let Some(before) = before {
@@ -225,6 +196,51 @@ impl DocumentView {
         self.sync_cursor(cx);
         cx.notify();
         true
+    }
+
+    /// Vim に `event` を渡し、反応を返す（依頼は当てない）。Vim に渡す元に戻す履歴は、今のテキストに追いついたもの
+    /// （マクロの中の `u` を写しで当てる）
+    fn handle_in_vim(&mut self, event: Event<'_>, cx: &mut Context<Self>) -> Reaction {
+        self.catch_up_history(cx);
+        let state = self.state.read(cx);
+        let rows = EditorRows(state);
+        let view = View {
+            text: &RopeText(state.text()),
+            selection: state.selected_range(),
+            viewport: viewport(state),
+            changes: self
+                .body
+                .listing()
+                .map_or(&[], annotations::Annotations::changes),
+            wrap: if self.wraps() {
+                Wrap::On(&rows)
+            } else {
+                Wrap::Off
+            },
+            history: Some(self.history.history()),
+        };
+        let mode = self.vim.mode();
+        let _span = crate::telemetry::span("vim.key");
+        let reaction = self.vim.machine.handle(event, &view);
+        log::trace!(
+            "vim {event:?} {mode:?} -> {:?} {reaction:?}",
+            self.vim.mode()
+        );
+        reaction
+    }
+
+    /// Insert モードの Vim に、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いたことを
+    /// 知らせる（[`Event::InsertCursorMoved`]。`.` の記録を区切るだけで、依頼は返らない）。[`Self::send`] と違い、
+    /// 選択の見張り・フォーカスには触らない（マウスで選んでいる途中にも呼ぶ。離したときに選択の変化を見る）
+    pub(super) fn tell_vim_insert_moved(&mut self, from: usize, cx: &mut Context<Self>) {
+        if self.active_vim_mode() != Some(ModeKind::Insert) {
+            return;
+        }
+        let reaction = self.handle_in_vim(Event::InsertCursorMoved { from }, cx);
+        debug_assert!(
+            matches!(&reaction, Reaction::Handled(commands) if commands.is_empty()),
+            "{reaction:?}"
+        );
     }
 
     /// Vim の依頼を並んだ順に当てる

@@ -20,9 +20,10 @@
 //! - **大きな範囲は縮める**: IME の確定・ファイルの読み直し・すべて置換は、全文の範囲で知らせが来る。範囲が
 //!   [`SHRINK_ABOVE`] より大きければ、前後のテキストの先頭と末尾の同じ所を削ってから記録する（[`diff_patch`]）
 //! - **段の区切り**: 明示の区切り（開く・閉じるも同期。どちらも先に追いつく）は、`change_text` 1 回、Vim に渡した
-//!   キー 1 つで当てる依頼の全部（`send`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで。区切りの
-//!   外の編集（Vim を使わないときの打鍵など）は、Core の打鍵の自動結合の規則でまとめ、テキストを変えずにカーソルが
-//!   動いたら切る。保存したときも切る
+//!   キー 1 つで当てる依頼の全部（`send`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで（その中で
+//!   Vim の外でカーソルを動かしたら、区切りは開いたまま段を切る。Neovim と同じ）。区切りの外の編集（Vim を
+//!   使わないときの打鍵など）は、Core の打鍵の自動結合の規則でまとめ、テキストを変えずにカーソルが動いたら切る。
+//!   保存したときも切る
 //! - **当てる前に確かめる**: 元に戻すパッチの、置き換える所の文字列が今のテキストと違えば（記録し損ねた編集がある）、
 //!   当てずに履歴を捨てて知らせる。黙って違うテキストにしない
 //! - **Vim にも渡す**: Vim にキーを渡すとき、今のテキストに追いついた履歴を渡す（`send`）。マクロ・`:g` の再生の
@@ -103,16 +104,19 @@ impl EditRecorder {
     /// 打鍵のつながりを切る（Vim を使わないときに、離れた所へ動いてから戻って打った文字を、前の打鍵とまとめない）。
     ///
     /// 状態の変化の知らせは、テキストの変化の知らせより先に届くことがある（同じ更新の中の知らせは 1 つにまとまる）。
-    /// テキストの長さが写しと違えば、まだ記録していない編集で動いたカーソルなので切らない
-    pub(super) fn moved(&mut self, cursor: usize, text: &Rope) {
+    /// テキストの長さが写しと違えば、まだ記録していない編集で動いたカーソルなので切らない。
+    ///
+    /// テキストを変えずに動いたなら、動く前のカーソルを返す（Vim の Insert・置換モードでは、区切りの中でも段を
+    /// 切る。[`DocumentView::moved_while_typing`]）
+    pub(super) fn moved(&mut self, cursor: usize, text: &Rope) -> Option<usize> {
         if text.len() != self.last.len() {
-            return;
+            return None;
         }
         let revision = self.history.revision();
         let seen = self.cursor.replace((revision, cursor));
-        if seen.is_some_and(|(before, at)| before == revision && at != cursor) {
-            self.history.seal();
-        }
+        let (_, from) = seen.filter(|&(before, at)| before == revision && at != cursor)?;
+        self.history.seal();
+        Some(from)
     }
 
     /// 履歴が知っている最後のテキストの版
@@ -292,6 +296,18 @@ impl DocumentView {
             self.history.typing = false;
             self.commit_history_step(cx);
         }
+    }
+
+    /// Vim の Insert・置換モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いた:
+    /// 元に戻す段を切る（区切りは開いたまま、次の編集から新しい段。Neovim と同じく、動く前と後の入力は別々に
+    /// 戻る）。Insert モードなら Vim にも知らせる（`.` の記録を区切る）
+    pub(super) fn moved_while_typing(&mut self, from: usize, cx: &mut Context<Self>) {
+        if !self.history.typing {
+            return;
+        }
+        log::debug!("moved in insert mode from {from}: cut the undo step");
+        self.history.history.cut();
+        self.tell_vim_insert_moved(from, cx);
     }
 
     /// Vim のキーで動かしていて、Insert・置換モードか

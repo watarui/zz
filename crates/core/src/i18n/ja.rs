@@ -66,6 +66,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）",
     ),
     (
+        "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
+        "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
+    ),
+    (
+        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim",
+        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻すの段と `.` は、Neovim と同じく動いた所で切る",
+    ),
+    (
         "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again",
         "`qa` で記録したマクロは、レジスタ a の中身（キーを並べた文字）になる。`\"ap` で貼って直し、`\"ay$` で取り込み直して使える",
     ),
@@ -547,10 +555,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)",
         "Insert で空白の前で Enter を打つと、カーソルの後ろの空白を消す（`foo  bar` の foo の直後で Enter を打つと、次の行は `bar`）",
     ),
-    (
-        "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)",
-        "Insert モードに入ってから抜けるまでを、途中でカーソルを動かしても 1 段にする（同じ `u` で `abc` に戻る）",
-    ),
     ("Ex commands", "Ex コマンド"),
     ("File", "ファイル"),
     (
@@ -926,10 +930,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing",
         "何も起きないのにカーソルが動くのは Vim の癖。まねても得がない",
-    ),
-    (
-        "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)",
-        "Insert モードの中で矢印キーやマウスでカーソルを動かすと、そこで元に戻すの段を切る（`abc` で `ixy<Left>z<Esc>` のあとの `u` は `xyabc` に戻す）",
     ),
     ("Named register", "名前付きのレジスタ"),
     (
@@ -1699,6 +1699,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The editor component (an upstream library) scrolls back to keep 3 lines around the cursor, so zz uses the same number",
         "エディタコンポーネント（上流のライブラリ）がカーソルの上下に 3 行を残すようにスクロールし直すので、zz も同じ数にそろえる",
     ),
+    (
+        "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text",
+        "文字を入れてカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、マクロは打った文字をひとまとめに入れ直す。動きも残すには、zz が持つテキストの写しの上で矢印キーを動かすことになる",
+    ),
     ("The file has not been saved", "保存していないファイルです"),
     (
         "The find bar covers both: it shows every match, and replaces the current one or moves on to the next",
@@ -2170,10 +2174,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks",
         "zz は選んだ行に当てるが、コマンドラインに `'<,'>` を書かない。`'<,'>` を付けるには選択の印が要る",
-    ),
-    (
-        "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule",
-        "zz は Insert モードに入る所と抜ける所で段を切り、その間のカーソルは見ない。抜ける前に離れた所へ動いてまた打つことは少なく、入るごとに 1 段のほうが分かりやすい",
     ),
     (
         "zz decided it does not need splits. They would change how tabs, focus and reopening the last files work, which touches the design of all of zz",

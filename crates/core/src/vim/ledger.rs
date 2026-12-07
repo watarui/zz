@@ -863,24 +863,19 @@ pub const NOTES: &[Note] = &[
     .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
-        &["u", "Ctrl-r"],
+        &["q", "@a"],
         crate::text!(
-            "Moving the cursor with the arrow keys or the mouse in Insert mode starts a new undo step (`ixy<Left>z<Esc>` on `abc`, then `u`, leaves `xyabc`)"
+            "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)"
         ),
         crate::text!(
-            "Everything from entering Insert mode to leaving it is one undo step, even when the cursor moves in between (the same `u` gives back `abc`)"
+            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim"
         ),
         NOT_GENERATED,
         crate::text!(
-            "zz cuts the steps where Insert mode starts and ends, and does not watch the cursor in between. Moving away and typing more before leaving is rare, and one step per visit is the simpler rule"
+            "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text"
         ),
     )
-    .on(&[
-        Row::key_in('u', Places::NORMAL),
-        Row::ctrl('r'),
-        Row::Ex("u"),
-        Row::Ex("red"),
-    ]),
+    .on(&[Row::key('q'), Row::key('@')]),
     differs(
         &["@a"],
         crate::text!(

@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::key::{Key, KeyInput, Modifier};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::search::Direction;
 use crate::text::TextSource;
 use crate::transform::lists::Lists;
@@ -375,6 +375,36 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         (at < self.text.line_range(line).end)
             .then(|| self.text.char_at(at))
             .flatten()
+    }
+
+    /// Insert モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いた（Neovim の
+    /// `start_arrow` と `stop_arrow`）: 回数付きの入力の残りはもう足さず、`.` の記録と `".` を `from` までの入力で
+    /// 確定する。そのあと打ち始めたら、そこから `i` の入力として記録し直す（何も打たずに抜けたら、確定したもの
+    /// のまま）。何も打たずに続けて動いたなら、確定し直さない
+    pub(super) fn insert_cursor_moved(&mut self, from: usize) {
+        let Mode::Insert(insert) = &mut self.vim.mode else {
+            return;
+        };
+        insert.repeat = None;
+        insert.start = None;
+        insert.pending_escape = None;
+        insert.last_char = None;
+        let started = matches!(
+            self.vim.memory.recording,
+            Some(Recording {
+                insert_start: Some(_),
+                ..
+            })
+        );
+        if started {
+            self.record_inserted_text(from);
+        }
+        if started || self.vim.memory.recording.is_none() {
+            self.vim.memory.recording = Some(Recording {
+                keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
+                ..Recording::default()
+            });
+        }
     }
 
     /// 入力の始まりより前を置き換えた（`replaced` を長さ `inserted` の文字列に。消しただけなら 0）: `.` とマクロの

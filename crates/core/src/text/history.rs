@@ -552,6 +552,12 @@ impl EditHistory {
         }
     }
 
+    /// 次の編集を新しい段にする。明示の区切りが開いていれば、開いたまま区切りの中で新しい段にする（Vim の
+    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）
+    pub fn cut(&mut self) {
+        self.tail = self.restarted();
+    }
+
     /// 1 か所の編集を記録する（[`Self::record_edit`]）
     pub fn record(&mut self, patch: TextPatch) {
         self.record_edit(vec![patch]);

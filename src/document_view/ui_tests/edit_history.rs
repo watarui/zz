@@ -179,13 +179,62 @@ fn typing_after_leaving_and_coming_back_is_another_step(cx: &mut TestAppContext)
     undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
 }
 
-/// Neovim との違い（台帳）: Insert モードの中で矢印キーでカーソルを動かしても、入ってから抜けるまでは 1 段
-/// （Neovim は動かした所で段を切る: 同じキーのあとの `u` は `xyabc` に戻る）
+/// Insert モードの中で矢印キーでカーソルを動かしたら、動く前と後に打った文字は別の段（Neovim と同じ）。
+/// `.` は動いたあとに打った文字だけを `i` で繰り返す
 #[gpui_kit::test]
-fn moving_in_insert_mode_stays_in_one_step(cx: &mut TestAppContext) {
+fn moving_in_insert_mode_starts_a_new_step(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "ixy<left>z<esc>");
-    undoes_in_steps(&view, cx, &["xzyabc\n", "abc\n"], vim_undo, vim_redo);
+    let trail = ["xzyabc\n", "xyabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+    keys(cx, "$.");
+    assert_eq!(text(&view, cx), "xzyabzc\n");
+    // 置換モードも段を切る（Neovim と同じ）
+    let (view, cx) = open(cx, "a.txt", "abcdef\n", |_| {});
+    keys(cx, "Rxy<left>z<esc>");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["xzcdef\n", "xycdef\n", "abcdef\n"],
+        vim_undo,
+        vim_redo,
+    );
+}
+
+/// Insert モードの中でマウスでカーソルを動かしても、矢印と同じく段と `.` の記録を切る
+#[gpui_kit::test]
+fn clicking_in_insert_mode_starts_a_new_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "Axy");
+    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let start = gpui_kit::point(
+        bounds.left() + gpui_kit::px(1.),
+        bounds.top() + gpui_kit::px(4.),
+    );
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, none);
+    cx.simulate_mouse_up(start, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    keys(cx, "z<esc>");
+    let trail = ["zabcxy\n", "abcxy\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+    keys(cx, "$.");
+    assert_eq!(text(&view, cx), "zabcxzy\n");
+}
+
+/// Vim が動かしたカーソル（`A` で行末へ）は、動いたことにしない（`.` は `A` から繰り返す）
+#[gpui_kit::test]
+fn a_cursor_placed_by_vim_does_not_cut_the_repeat(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\nd\n", |_| {});
+    keys(cx, "Axy<esc>j.");
+    assert_eq!(text(&view, cx), "abcxy\ndxy\n");
+    undoes_in_steps(
+        &view,
+        cx,
+        &["abcxy\ndxy\n", "abcxy\nd\n", "abc\nd\n"],
+        vim_undo,
+        vim_redo,
+    );
 }
 
 /// `cw` の消す編集と、そのあと打った文字は 1 段

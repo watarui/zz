@@ -418,11 +418,17 @@ impl DocumentView {
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        {
+        // テキストを変えずに Vim の外で動いたか（Vim が置いたカーソルは除く: `A` で行末へ動いて入る）
+        let moved = {
             let state = self.state.read(cx);
-            self.history.moved(state.cursor(), state.text());
-        }
+            self.history
+                .moved(state.cursor(), state.text())
+                .filter(|_| !self.selection.placed(&state.selected_range()))
+        };
         self.check_selection(window, cx);
+        if let Some(from) = moved {
+            self.moved_while_typing(from, cx);
+        }
         self.sync_cursor(cx);
         // カーソルや改行の記号はエディタコンポーネントの配置から描くので、スクロールなどでも描き直す
         cx.notify();

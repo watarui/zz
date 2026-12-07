@@ -1,0 +1,59 @@
+//! Insert モードの中で矢印キー・マウスでカーソルを動かしたとき（Neovim の `start_arrow` `stop_arrow`）。
+//! `.` と `".` は動く前の入力で区切られ、動いたあとに打ち始めたものは `i` の入力として記録し直す。回数付きの
+//! 入力の残りは足さない。期待値は Neovim（`nvim --clean --headless`）で確かめた。
+//!
+//! [`Harness`] はエディタの代わりに矢印で動き、動いたら Shell と同じく [`crate::vim::Event::InsertCursorMoved`] を
+//! 渡す。元に戻す段を切るのは Shell（`src/document_view/ui_tests/edit_history.rs`）
+
+use super::Harness;
+use crate::vim::ModeKind;
+
+/// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
+const CASES: &[(&str, &str, &str)] = &[
+    // 動いたあとに打った `z` だけを `i` で繰り返す
+    ("|abc", "ixy<Left>z<Esc>$.", "xzyab|zc"),
+    ("abc\n|d", "Axy<Left>z<Esc>k.", "ab|zc\ndxzy"),
+    ("|abc\nd", "oxy<Left>z<Esc>j.", "abc\nxzy\n|zd"),
+    ("abc |def", "cwxy<Left>z<Esc>0.", "|zabc xzy"),
+    ("|abc", "ixy<Left><Right>z<Esc>$.", "xyzab|zc"),
+    // 動いたあと何も打たずに抜けたら、動く前の入力を繰り返す（`Ctrl-R` で入れたものも）
+    ("|abc", "ixy<Left><Esc>$.", "xyabx|yc"),
+    (
+        "REG\n|abc",
+        "kyiwjia<C-r>\"b<Left><Esc>$.",
+        "REG\naREGbabaREG|bc",
+    ),
+    // `".` も同じ
+    ("|abc", "ixy<Left>z<Esc>$\".p", "xzyabc|z"),
+    ("|abc", "ixy<Left><Esc>$\".p", "xyabcx|y"),
+    (
+        "REG\n|abc",
+        "kyiwjia<C-r>\"b<Left><Esc>$\".p",
+        "REG\naREGbabcaREG|b",
+    ),
+    // 回数付きの入力は、動いたら繰り返さない（何も打たずに抜けても）
+    ("|abc", "3ixy<Left>z<Esc>", "x|zyabc"),
+    ("|abc", "3ixy<Left><Esc>", "|xyabc"),
+    // 動けなかった矢印（テキストの先頭の `<Left>`）は動いたことにしない
+    ("|abc", "3i<Left>z<Esc>", "zz|zabc"),
+];
+
+#[test]
+fn moving_in_insert_mode_cuts_the_repeat_like_neovim() {
+    for (before, keys, after) in CASES {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys:?} on {before:?}");
+    }
+}
+
+/// 知らせは Insert モードのときだけ受ける（ほかのモードでは何もしない）
+#[test]
+fn the_notice_outside_insert_mode_changes_nothing() {
+    let mut vim = Harness::new("|abc");
+    vim.keys("ix<Esc>");
+    vim.handle(crate::vim::Event::InsertCursorMoved { from: 2 });
+    vim.keys("$.");
+    assert_eq!(vim.marked(), "xab|xc");
+}
