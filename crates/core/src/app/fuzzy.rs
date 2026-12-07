@@ -13,7 +13,7 @@
 //! - その文字が語の頭（文字列の先頭・空白や記号の直後・小文字から大文字に変わる所）にあるか、すぐ前の文字に
 //!   続いて一致したら、さらに [`BONUS`] 点
 //!
-//! どの文字も 1 + 2 = 3 点が上限なので、入力で取れる最高点（[`Query::full_score`]）は「文字の数 × 3」。
+//! どの文字も 1 + 2 = 3 点が上限なので、入力で取れる最高点（[`FuzzyQuery::full_score`]）は「文字の数 × 3」。
 //! 候補の名前をそのまま打つと、どの語も語の頭から続けて一致するので最高点になる。
 //!
 //! 例（入力 `tab cy`）: `tab bar: cycle style` は `tab` が先頭から、`cy` が語の頭から続けて一致するので
@@ -21,16 +21,16 @@
 //!
 //! # 並べる順
 //!
-//! [`rank`] は、点数の高い順 → 同点なら語が打った順に現れるもの（[`Match::ordered`]）→ 呼ぶ側が優先するもの
+//! [`rank`] は、点数の高い順 → 同点なら語が打った順に現れるもの（[`FuzzyMatch::ordered`]）→ 呼ぶ側が優先するもの
 //! （最近使ったものなど）→ 名前（候補の最初の文字列）の短い順 → 元の順に並べる。
 //! 入力が空なら、優先するものを先に、残りを元の順に並べる。
 //!
 //! 語の順を問わないので、`table: sort z to a` と打つと `table: sort a to z` も満点で一致する。打った順に
-//! 現れるほう（`z to a`）を上にするのが [`Match::ordered`]。
+//! 現れるほう（`z to a`）を上にするのが [`FuzzyMatch::ordered`]。
 //!
 //! # 強調
 //!
-//! 一致した文字の位置（[`Match::positions`]・[`Ranked::positions`]）は文字（`char`）の頭のバイトの位置。
+//! 一致した文字の位置（[`FuzzyMatch::positions`]・[`Ranked::positions`]）は文字（`char`）の頭のバイトの位置。
 //! 画面で強調する範囲は [`highlights`] が書記素（見た目の 1 文字）の境界に広げて返す（Shell は照合をやり直さない）。
 
 use std::cmp::Reverse;
@@ -48,7 +48,7 @@ pub const BONUS: usize = 2;
 
 /// 打った文字を語に分けたもの（打つたびに一度だけ作る。比べやすいよう小文字にそろえておく）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Query {
+pub struct FuzzyQuery {
     words: Vec<Vec<char>>,
     /// 語をつないだもの（打った順に現れるかを見る）
     joined: Vec<char>,
@@ -56,7 +56,7 @@ pub struct Query {
 
 /// 一致したことと、その点数・一致した文字の位置
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Match {
+pub struct FuzzyMatch {
     pub score: usize,
     /// 語が打った順に、どれか 1 つの文字列に現れるか（同点のときに上にする）
     pub ordered: bool,
@@ -64,7 +64,7 @@ pub struct Match {
     pub positions: Vec<(usize, usize)>,
 }
 
-impl Match {
+impl FuzzyMatch {
     /// `text` 番目の文字列で一致した文字の位置（バイト。昇順）
     pub fn positions_in(&self, text: usize) -> impl Iterator<Item = usize> + '_ {
         self.positions
@@ -79,11 +79,11 @@ impl Match {
 pub struct Ranked {
     /// 渡した候補の何番目か
     pub index: usize,
-    /// 一致した文字の位置（[`Match::positions`] と同じ形。入力が空なら空）
+    /// 一致した文字の位置（[`FuzzyMatch::positions`] と同じ形。入力が空なら空）
     pub positions: Vec<(usize, usize)>,
 }
 
-impl Query {
+impl FuzzyQuery {
     #[must_use]
     pub fn new(text: &str) -> Self {
         let words: Vec<Vec<char>> = text
@@ -108,7 +108,7 @@ impl Query {
 
     /// 候補（`texts` の文字列のどれか）に一致するか。入力が空なら、点数 0 で一致する
     #[must_use]
-    pub fn matches(&self, texts: &[&str]) -> Option<Match> {
+    pub fn matches(&self, texts: &[&str]) -> Option<FuzzyMatch> {
         let haystacks: Vec<Vec<Cell>> = texts.iter().map(|text| cells(text)).collect();
         let mut score = 0;
         let mut positions = Vec::new();
@@ -136,7 +136,7 @@ impl Query {
             || haystacks
                 .iter()
                 .any(|haystack| is_subsequence(&self.joined, haystack));
-        Some(Match {
+        Some(FuzzyMatch {
             score,
             ordered,
             positions,
@@ -149,7 +149,7 @@ impl Query {
 /// `preferred` は同点のときに上にする候補の番号（優先する順。範囲の外と 2 度目は無視する）。
 /// 入力が空なら、`preferred` の候補を先に、残りを元の順に並べる
 #[must_use]
-pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec<Ranked> {
+pub fn rank(query: &FuzzyQuery, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec<Ranked> {
     let mut priority = vec![usize::MAX; candidates.len()];
     for (order, &index) in preferred.iter().enumerate() {
         if let Some(slot) = priority.get_mut(index)
@@ -170,7 +170,7 @@ pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec
             })
             .collect();
     }
-    let mut found: Vec<(usize, Match)> = candidates
+    let mut found: Vec<(usize, FuzzyMatch)> = candidates
         .iter()
         .enumerate()
         .filter_map(|(index, texts)| query.matches(texts).map(|found| (index, found)))
@@ -199,7 +199,7 @@ pub fn rank(query: &Query, candidates: &[Vec<&str>], preferred: &[usize]) -> Vec
 
 /// `nth` 番目の文字列 `text` の中で、強調する範囲（バイト。昇順で、重ならず、隣り合わない）。
 ///
-/// `positions` は [`Match::positions`]・[`Ranked::positions`] と同じ形（何番目の文字列か・バイトの位置）で、
+/// `positions` は [`FuzzyMatch::positions`]・[`Ranked::positions`] と同じ形（何番目の文字列か・バイトの位置）で、
 /// そのうち `nth` 番目の文字列のものを使う。一致した文字を含む書記素（見た目の 1 文字）を丸ごと強調する:
 /// 濁点を別の文字（U+3099）で書いた「が」の「か」に一致したら、濁点まで含める（見た目の 1 文字の途中で
 /// 色や太さを変えない）。隣り合う書記素は 1 つの範囲につなぐ。`text` の外の位置は無視する
@@ -352,12 +352,14 @@ mod tests {
     use proptest::prelude::*;
 
     fn score(query: &str, texts: &[&str]) -> Option<usize> {
-        Query::new(query).matches(texts).map(|found| found.score)
+        FuzzyQuery::new(query)
+            .matches(texts)
+            .map(|found| found.score)
     }
 
     /// 並べた結果の名前（最初の文字列）
     fn ranked<'a>(query: &str, candidates: &[Vec<&'a str>], preferred: &[usize]) -> Vec<&'a str> {
-        rank(&Query::new(query), candidates, preferred)
+        rank(&FuzzyQuery::new(query), candidates, preferred)
             .into_iter()
             .map(|ranked| candidates[ranked.index][0])
             .collect()
@@ -414,13 +416,13 @@ mod tests {
     /// 一致した文字の位置は、強調して見せるのに使える（文字列ごと・バイトの位置）
     #[test]
     fn positions_point_at_the_matched_characters() {
-        let found = Query::new("tab 閉じ").matches(&["tab: close", "タブを閉じる"]);
+        let found = FuzzyQuery::new("tab 閉じ").matches(&["tab: close", "タブを閉じる"]);
         assert_eq!(
             found.map(|found| found.positions),
             Some(vec![(0, 0), (0, 1), (0, 2), (1, 9), (1, 12)])
         );
         // 左にある離れた一致（`c` と `y`）より、点の高い続いた一致を取る
-        let found = Query::new("cy").matches(&["copy cycle"]);
+        let found = FuzzyQuery::new("cy").matches(&["copy cycle"]);
         assert_eq!(
             found
                 .as_ref()
@@ -431,7 +433,7 @@ mod tests {
 
     /// 強調する範囲（`text` 番目の文字列の中の文字）
     fn highlighted(query: &str, texts: &[&str], nth: usize) -> Vec<String> {
-        let positions = Query::new(query)
+        let positions = FuzzyQuery::new(query)
             .matches(texts)
             .map_or_else(Vec::new, |found| found.positions);
         highlights(&positions, nth, texts[nth])
@@ -561,7 +563,7 @@ mod tests {
     }
 
     /// `text` 番目の文字列で一致した文字（位置の順に拾い、小文字にそろえる）
-    fn picked(found: &Match, texts: &[&str], text: usize) -> Vec<char> {
+    fn picked(found: &FuzzyMatch, texts: &[&str], text: usize) -> Vec<char> {
         found
             .positions_in(text)
             .filter_map(|at| texts[text].get(at..)?.chars().next())
@@ -587,8 +589,8 @@ mod tests {
         /// 空の入力（空白だけも）はどの候補にも、点数 0 で一致する
         #[test]
         fn empty_query_matches_everything(spaces in "[ \t]{0,3}", texts in texts()) {
-            let found = Query::new(&spaces).matches(&borrowed(&texts));
-            prop_assert_eq!(found, Some(Match { score: 0, ordered: true, positions: Vec::new() }));
+            let found = FuzzyQuery::new(&spaces).matches(&borrowed(&texts));
+            prop_assert_eq!(found, Some(FuzzyMatch { score: 0, ordered: true, positions: Vec::new() }));
         }
 
         /// 一致するのは、どの語もどれかの文字列に順に現れるときだけ（素朴な実装と同じ）
@@ -597,7 +599,7 @@ mod tests {
             let expected = query
                 .split_whitespace()
                 .all(|word| texts.iter().any(|text| naive_subsequence(word, text)));
-            prop_assert_eq!(Query::new(&query).matches(&borrowed(&texts)).is_some(), expected);
+            prop_assert_eq!(FuzzyQuery::new(&query).matches(&borrowed(&texts)).is_some(), expected);
         }
 
         /// 入力に（空白でない）文字を足すと、一致は増えない（どこに足しても）
@@ -611,15 +613,15 @@ mod tests {
             let at = query.char_indices().map(|(at, _)| at).nth(at).unwrap_or(query.len());
             let longer = format!("{}{ch}{}", &query[..at], &query[at..]);
             let texts = borrowed(&texts);
-            if Query::new(&longer).matches(&texts).is_some() {
-                prop_assert!(Query::new(&query).matches(&texts).is_some());
+            if FuzzyQuery::new(&longer).matches(&texts).is_some() {
+                prop_assert!(FuzzyQuery::new(&query).matches(&texts).is_some());
             }
         }
 
         /// 候補の文字列そのものを打つと、必ず一致して最高点になり、語は打った順に現れる。どの候補も最高点を超えない
         #[test]
         fn a_text_itself_matches_with_the_full_score(text in text(), others in texts()) {
-            let query = Query::new(&text);
+            let query = FuzzyQuery::new(&text);
             let mut texts = borrowed(&others);
             texts.push(&text);
             prop_assert_eq!(
@@ -636,8 +638,8 @@ mod tests {
         fn case_does_not_matter(query in "[abcAB :]{0,8}", texts in texts()) {
             let texts = borrowed(&texts);
             prop_assert_eq!(
-                Query::new(&query.to_uppercase()).matches(&texts),
-                Query::new(&query.to_lowercase()).matches(&texts)
+                FuzzyQuery::new(&query.to_uppercase()).matches(&texts),
+                FuzzyQuery::new(&query.to_lowercase()).matches(&texts)
             );
         }
 
@@ -645,7 +647,7 @@ mod tests {
         #[test]
         fn positions_are_matched_characters(query in text(), texts in texts()) {
             let texts = borrowed(&texts);
-            let Some(found) = Query::new(&query).matches(&texts) else {
+            let Some(found) = FuzzyQuery::new(&query).matches(&texts) else {
                 return Ok(());
             };
             let typed: Vec<char> = query.chars().map(lower).collect();
@@ -666,7 +668,7 @@ mod tests {
             texts in composed_texts(),
         ) {
             let texts = borrowed(&texts);
-            let Some(found) = Query::new(&word).matches(&texts) else {
+            let Some(found) = FuzzyQuery::new(&word).matches(&texts) else {
                 return Ok(());
             };
             let typed: Vec<char> = word.chars().map(lower).collect();
@@ -684,7 +686,7 @@ mod tests {
             texts in composed_texts(),
         ) {
             let texts = borrowed(&texts);
-            let Some(found) = Query::new(&query).matches(&texts) else {
+            let Some(found) = FuzzyQuery::new(&query).matches(&texts) else {
                 return Ok(());
             };
             for word in query.split_whitespace() {
@@ -704,7 +706,7 @@ mod tests {
             texts in composed_texts(),
         ) {
             let texts = borrowed(&texts);
-            let Some(found) = Query::new(&query).matches(&texts) else {
+            let Some(found) = FuzzyQuery::new(&query).matches(&texts) else {
                 return Ok(());
             };
             for (nth, text) in texts.iter().enumerate() {
@@ -736,7 +738,7 @@ mod tests {
             preferred in prop::collection::vec(0usize..8, 0..4),
         ) {
             let candidates: Vec<Vec<&str>> = candidates.iter().map(|texts| borrowed(texts)).collect();
-            let query = Query::new(&query);
+            let query = FuzzyQuery::new(&query);
             let ranked = rank(&query, &candidates, &preferred);
             let mut indices: Vec<usize> = ranked.iter().map(|ranked| ranked.index).collect();
             let scores: Vec<usize> = indices
@@ -757,7 +759,7 @@ mod tests {
         fn preferred_wins_a_tie(query in text(), texts in texts(), first in any::<bool>()) {
             let candidates = vec![borrowed(&texts), borrowed(&texts)];
             let preferred = usize::from(first);
-            let ranked = rank(&Query::new(&query), &candidates, &[preferred]);
+            let ranked = rank(&FuzzyQuery::new(&query), &candidates, &[preferred]);
             if let Some(top) = ranked.first() {
                 prop_assert_eq!(top.index, preferred);
             }

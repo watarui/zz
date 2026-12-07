@@ -22,7 +22,7 @@ use gpui_kit::{
     Action, AnyElement, FontWeight, HighlightStyle, Hsla, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, StyledText, div,
 };
-use zz_core::app::fuzzy::{self, Query, Ranked};
+use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 
 use super::PaletteEvent;
 use crate::i18n::t;
@@ -77,7 +77,7 @@ impl Commands {
     /// 入力があれば点数が同じときだけ最近使ったものを上にする
     pub(super) fn narrow(&mut self, query: &str) {
         let texts: Vec<Vec<&str>> = self.entries.iter().map(palette::Entry::texts).collect();
-        self.shown = fuzzy::rank(&Query::new(query), &texts, &self.recent);
+        self.shown = fuzzy::rank(&FuzzyQuery::new(query), &texts, &self.recent);
     }
 
     /// 並べた `row` 行目の項目で決めたときのイベント

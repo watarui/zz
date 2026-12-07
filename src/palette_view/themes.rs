@@ -10,7 +10,7 @@ use gpui_kit::component::{
     h_flex,
 };
 use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _, SharedString, Styled as _};
-use zz_core::app::fuzzy::{self, Query, Ranked};
+use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 use zz_core::config::NonBlank;
 
 use super::commands::{Colors, Marked};
@@ -41,7 +41,7 @@ impl Themes {
     /// 打った文字で絞り込み、一致の良い順に並べ直す
     pub(super) fn narrow(&mut self, query: &str) {
         let texts: Vec<Vec<&str>> = self.names.iter().map(|name| vec![name.as_ref()]).collect();
-        self.shown = fuzzy::rank(&Query::new(query), &texts, &[]);
+        self.shown = fuzzy::rank(&FuzzyQuery::new(query), &texts, &[]);
     }
 
     /// 並べた `row` 行目のテーマの名前（空の名前は選べないものとして扱う）
