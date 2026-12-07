@@ -19,10 +19,18 @@
 
 use std::time::Duration;
 
+use crate::command::CommandId;
 use crate::key::Millis;
 
 /// 2 回の Shift の間の長さの上限（1 回目を離してから 2 回目を離すまで。ちょうどこの長さなら開く）
 pub const MAX_INTERVAL: Duration = Duration::from_millis(350);
+
+/// Shift 2 回で開く（開いていれば閉じる）コマンド。キーの台帳は、このコマンドの行に Shift 2 回を足す
+/// （Shift 2 回はキーの割り当てではなく、ウインドウの見張りが受けるので、コマンドの表の既定のキーには書けない）
+pub const COMMAND: CommandId = CommandId::ToggleSearchEverywhere;
+
+/// キーの台帳での Shift 2 回の書き方（GPUI の書き方で 2 打鍵。割り当てとしては使わない）
+pub const KEYS: &str = "shift shift";
 
 /// 見張りへの入力
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

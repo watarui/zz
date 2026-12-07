@@ -14,7 +14,7 @@
 //!
 //! 同じ入力なら同じ出力（日付・版・OS を入れない）。
 
-use crate::app::table;
+use crate::app::{double_shift, table};
 use crate::command::CommandId;
 use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{UiLanguage, fill, translate};
@@ -508,7 +508,15 @@ impl Doc {
                 self.command_name(shortcut.id, shortcut.label),
                 shortcut.changed,
             );
-            if shortcut.keys.is_empty() {
+            let mut keys: Vec<Vec<String>> = shortcut
+                .keys
+                .iter()
+                .map(|key| self.shortcut_cells(key))
+                .collect();
+            if shortcut.id == double_shift::COMMAND {
+                keys.push(self.double_shift_cells());
+            }
+            if keys.is_empty() {
                 rows.push(vec![
                     command,
                     String::new(),
@@ -518,26 +526,13 @@ impl Doc {
                 ]);
                 continue;
             }
-            for (index, key) in shortcut.keys.iter().enumerate() {
-                let keys = |keys: &[String]| {
-                    keys.iter()
-                        .map(|key| code(key))
-                        .collect::<Vec<_>>()
-                        .join(" ")
+            for (index, cells) in keys.into_iter().enumerate() {
+                let name = if index == 0 {
+                    command.clone()
+                } else {
+                    String::new()
                 };
-                let scope = self.cell(key.scope.unwrap_or(crate::text!("Anywhere")));
-                rows.push(vec![
-                    if index == 0 {
-                        command.clone()
-                    } else {
-                        String::new()
-                    },
-                    keys(&key.macos),
-                    keys(&key.linux),
-                    scope,
-                    key.reason
-                        .map_or_else(String::new, |reason| self.cell(reason)),
-                ]);
+                rows.push(std::iter::once(name).chain(cells).collect());
             }
         }
         self.table(
@@ -550,6 +545,43 @@ impl Doc {
             ],
             &rows,
         );
+    }
+
+    /// 5 章のキー 1 つの、コマンドの右のセル（macOS・Linux・効く所・理由）
+    fn shortcut_cells(&self, key: &LedgerKey) -> Vec<String> {
+        let keys = |keys: &[String]| {
+            keys.iter()
+                .map(|key| code(key))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        vec![
+            keys(&key.macos),
+            keys(&key.linux),
+            self.cell(key.scope.unwrap_or(crate::text!("Anywhere"))),
+            key.reason
+                .map_or_else(String::new, |reason| self.cell(reason)),
+        ]
+    }
+
+    /// 5 章の Shift 2 回（[`double_shift::COMMAND`] の行に足す）の、コマンドの右のセル。Shift 2 回はキーの割り当てでなく
+    /// ウインドウの見張りが受けるので、コマンドの表（Shell が渡す [`AppCommandKeys`]）には入らない。間の長さは
+    /// [`double_shift::MAX_INTERVAL`] から書く
+    fn double_shift_cells(&self) -> Vec<String> {
+        let keys = code(double_shift::KEYS);
+        let millis = double_shift::MAX_INTERVAL.as_millis().to_string();
+        let reason = fill(
+            self.t(crate::text!(
+                "Shift alone, twice within {} ms, with no other key or click between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false"
+            )),
+            &[millis],
+        );
+        vec![
+            keys.clone(),
+            keys,
+            self.cell(crate::text!("Anywhere")),
+            escape(&reason),
+        ]
     }
 
     /// 6 章: `<Leader>` のあとのキー（効いているものだけ。`<Leader>` を使わない設定なら表を出さない）
@@ -1215,6 +1247,66 @@ mod tests {
         let text = markdown(UiLanguage::En, &shortcuts(), &off);
         assert!(chapter(&text, LEADER).starts_with("`<Leader>` is not used"));
         assert_eq!(rows(&text), Vec::<Vec<String>>::new());
+    }
+
+    /// 5 章: すべてを検索の行に Shift 2 回が出る（キーがなければその行に、キーを割り当てていれば、そのキーの次の行に）。
+    /// 理由には間の長さ（`MAX_INTERVAL`）と、止める設定を書く。ほかのコマンドの行には出ない
+    #[test]
+    fn search_everywhere_lists_double_shift() {
+        let everywhere = |keys: Vec<LedgerKey>, changed: bool| AppCommandKeys {
+            id: CommandId::ToggleSearchEverywhere,
+            label: Some(crate::text!("Search Everywhere")),
+            keys,
+            changed,
+        };
+        let row = "| `shift shift` | `shift shift` | Anywhere | Shift alone, twice within 350 ms, with no other key or click between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false |";
+        let mut list = shortcuts();
+        list.push(everywhere(Vec::new(), false));
+        let text = markdown(UiLanguage::En, &list, &leader());
+        let rows: Vec<&str> = chapter(&text, 5)
+            .lines()
+            .filter(|line| line.contains("shift shift"))
+            .map(without_number)
+            .collect();
+        assert_eq!(
+            rows,
+            [format!(
+                "| Search Everywhere `palette.search_everywhere` {row}"
+            )]
+        );
+        // 割り当てたキーがあれば、その次の行（コマンドの欄は空）
+        let key = LedgerKey {
+            macos: vec!["ctrl-alt-o".to_string()],
+            linux: vec!["ctrl-alt-o".to_string()],
+            scope: None,
+            reason: None,
+        };
+        let mut list = shortcuts();
+        list.push(everywhere(vec![key], true));
+        let text = markdown(UiLanguage::En, &list, &leader());
+        let fifth: Vec<&str> = chapter(&text, 5).lines().map(without_number).collect();
+        let at = fifth
+            .iter()
+            .position(|line| line.contains("`ctrl-alt-o`"))
+            .expect("the assigned key");
+        assert!(
+            fifth[at].starts_with(
+                "| Search Everywhere `palette.search_everywhere` (changed in settings) |"
+            ),
+            "{}",
+            fifth[at]
+        );
+        assert_eq!(fifth[at + 1], format!("| — {row}"));
+        // 日本語
+        let japanese = markdown(UiLanguage::Ja, &list, &leader());
+        assert!(
+            chapter(&japanese, 5).contains(
+                "| `shift shift` | `shift shift` | どこでも | Shift だけを 350 ms 以内に 2 回"
+            ),
+            "{japanese}"
+        );
+        // ほかの行には出ない
+        assert!(!ledger(UiLanguage::En).contains("shift shift"));
     }
 
     /// 5 章: 設定で変えたショートカットは、コマンドの欄に印が付く
