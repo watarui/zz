@@ -11,7 +11,6 @@
 //! - つなぐ先は sway の一時フォルダのソケットを直に指す（利用者の画面の `WAYLAND_DISPLAY` は見ない）
 
 use std::fs::File;
-use std::io::Write as _;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -107,16 +106,12 @@ impl Input {
             .map_err(bind_error("zwlr_virtual_pointer_manager_v1"))?;
 
         let keymap = Keymap::us()?;
-        let mut keymap_file = File::create(keymap_path)
-            .map_err(|error| format!("{}: {error}", keymap_path.display()))?;
-        // 受け取る側は大きさの分だけ読み、終わりの NUL まで含めて 1 つの文字列とみなす
+        // 受け取る側は渡した大きさの分を読み、終わりの NUL までを 1 つの文字列とみなす
         let mut text = keymap.text.clone().into_bytes();
         text.push(0);
-        keymap_file
-            .write_all(&text)
-            .map_err(|error| format!("{}: {error}", keymap_path.display()))?;
-        let keymap_file = File::open(keymap_path)
-            .map_err(|error| format!("{}: {error}", keymap_path.display()))?;
+        let file_error = |error| format!("{}: {error}", keymap_path.display());
+        std::fs::write(keymap_path, &text).map_err(file_error)?;
+        let keymap_file = File::open(keymap_path).map_err(file_error)?;
         let size = u32::try_from(text.len()).map_err(|error| error.to_string())?;
 
         let keyboard = keyboards.create_virtual_keyboard(&seat, &handle, ());
