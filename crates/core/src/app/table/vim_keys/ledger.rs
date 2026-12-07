@@ -2,7 +2,7 @@
 //!
 //! - [`key_rows`] は、割り当ての表のキーごとに、テキストでの意味と表での意味を場所ごとに並べる。表での意味は、
 //!   キーを打ったときと同じ入口（文字は親の `meaning`、Ctrl は [`control_meaning`]）から引くので、今の動きとずれない
-//! - [`OTHER_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
+//! - [`UNBOUND_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
 //! - [`TABLE_NOTES`] は、テキストと表で意味の違うキーのうち、決めた所（今のままか、Vim に寄せるか）と理由
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
@@ -208,7 +208,7 @@ const fn other(keys: &'static [&'static str], about: &'static str) -> TableOther
 }
 
 /// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
-pub const OTHER_KEYS: &[TableOtherKey] = &[
+pub const UNBOUND_KEYS: &[TableOtherKey] = &[
     other(
         &["Left", "Down", "Up", "Right"],
         crate::text!("Move one cell (with Vim, a count repeats)"),
@@ -584,7 +584,7 @@ mod tests {
             );
             assert!(!note.keys.is_empty(), "{note:?}");
         }
-        for key in OTHER_KEYS {
+        for key in UNBOUND_KEYS {
             assert!(filled(key.about), "{key:?}");
         }
     }

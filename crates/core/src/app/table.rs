@@ -66,8 +66,8 @@ use operator::Register;
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
-    KeyRow, OTHER_KEYS as TABLE_OTHER_KEYS, PlaceMeaning, TABLE_NOTES, TableNote, TableOtherKey,
-    TableVerdict, key_rows,
+    KeyRow, PlaceMeaning, TABLE_NOTES, TableNote, TableOtherKey, TableVerdict,
+    UNBOUND_KEYS as TABLE_UNBOUND_KEYS, key_rows,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

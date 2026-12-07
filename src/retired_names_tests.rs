@@ -36,7 +36,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridNote", "TableNote"),
     ("GridOtherKey", "TableOtherKey"),
     ("GRID_NOTES", "TABLE_NOTES"),
-    ("GRID_OTHER_KEYS", "TABLE_OTHER_KEYS"),
+    ("GRID_OTHER_KEYS", "TABLE_UNBOUND_KEYS"),
     ("header_line", "header_row"),
     ("SetCsvHeaderLine", "SetHeaderRow"),
     ("SetHeaderLine", "SetHeaderRow"),

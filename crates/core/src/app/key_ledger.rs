@@ -338,7 +338,7 @@ impl Doc {
     fn other_vim_keys(&mut self) {
         self.chapter(2, crate::text!("Other Vim keys"));
         self.heading(3, crate::text!("Keys outside the table"));
-        let rows: Vec<Vec<String>> = ledger::OTHER_KEYS
+        let rows: Vec<Vec<String>> = ledger::UNBOUND_KEYS
             .iter()
             .map(|key| {
                 vec![
@@ -455,7 +455,7 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Other keys"));
-        let rows: Vec<Vec<String>> = table::TABLE_OTHER_KEYS
+        let rows: Vec<Vec<String>> = table::TABLE_UNBOUND_KEYS
             .iter()
             .map(|key| vec![codes(key.keys), self.cell(key.about)])
             .collect();
@@ -978,7 +978,7 @@ mod tests {
                 marked += 1;
             }
         }
-        for key in ledger::OTHER_KEYS {
+        for key in ledger::UNBOUND_KEYS {
             let numbers = pointing(&|row| row.is_other_key(key));
             if !numbers.is_empty() {
                 let head = format!("| {} | {} |", codes(key.keys), key.mode);
@@ -1068,7 +1068,7 @@ mod tests {
                     .iter()
                     .filter(|binding| key_name(binding.lead, binding.chord) == key)
                     .collect();
-                let others: Vec<_> = ledger::OTHER_KEYS
+                let others: Vec<_> = ledger::UNBOUND_KEYS
                     .iter()
                     .filter(|other| other.keys.contains(&key))
                     .collect();

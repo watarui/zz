@@ -1,9 +1,9 @@
 //! キーの台帳のうち、割り当ての表（[`super::keymap::VIM`]）に載らないもの。
 //!
-//! - [`OTHER_KEYS`]: 表に載らないキー（回数・`.`・Esc・矢印・Insert の中のキーなど。エンジンのコードが受ける）
+//! - [`UNBOUND_KEYS`]: 表に載らないキー（回数・`.`・Esc・矢印・Insert の中のキーなど。エンジンのコードが受ける）
 //! - [`NOTES`]: 表の外の決めごと（Neovim と意図して違う挙動・まだないもの・入れないもの）と、その理由
 //!
-//! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`OTHER_KEYS`]・Ex コマンド）を [`Row`] で指す。
+//! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`UNBOUND_KEYS`]・Ex コマンド）を [`Row`] で指す。
 //! 指された行は、行の由来が「同じ」でも台帳に「一部違う」と出る（1 章の行だけを読んでも「まったく同じ」と
 //! 取り違えない）。
 //!
@@ -66,7 +66,7 @@ pub enum Row {
         chord: VimKey,
         places: Places,
     },
-    /// 表に載らないキー（[`OTHER_KEYS`]）の行: このキーを持ち、モードが同じもの
+    /// 表に載らないキー（[`UNBOUND_KEYS`]）の行: このキーを持ち、モードが同じもの
     Other {
         key: &'static str,
         mode: &'static str,
@@ -301,7 +301,7 @@ const INSERT: &str = crate::text!("Insert");
 const REPLACE: &str = crate::text!("Replace");
 
 /// 表に載らない Vim のキー
-pub const OTHER_KEYS: &[UnboundKey] = &[
+pub const UNBOUND_KEYS: &[UnboundKey] = &[
     other(
         &["1-9", "0"],
         NORMAL_VISUAL,
@@ -1463,7 +1463,7 @@ mod tests {
         for note in NOTES {
             for &row in note.rows {
                 let exists = VIM.iter().any(|binding| row.is_binding(binding))
-                    || OTHER_KEYS.iter().any(|key| row.is_other_key(key))
+                    || UNBOUND_KEYS.iter().any(|key| row.is_other_key(key))
                     || EX_COMMANDS.iter().any(|entry| row.is_ex(entry));
                 assert!(exists, "{row:?}（{}）", note.neovim);
             }
@@ -1484,7 +1484,7 @@ mod tests {
     #[test]
     fn descriptions_and_reasons_are_not_empty() {
         let filled = |text: &str| !text.trim().is_empty();
-        for key in OTHER_KEYS {
+        for key in UNBOUND_KEYS {
             assert!(filled(key.mode) && filled(key.about), "{key:?}");
             assert!(key.origin.reason().is_none_or(filled), "{key:?}");
         }
