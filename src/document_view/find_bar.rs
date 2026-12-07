@@ -6,7 +6,8 @@
 //! [`DocumentView`] に返す。
 //!
 //! バーは 1 本で、開いていればいつも 2 行（1 行目が検索欄、2 行目が置換欄）。検索で開くか置換で開くかは、
-//! どちらの欄にフォーカスするかだけが違う（表表示の `/` も同じバー）。
+//! どちらの欄にフォーカスするかだけが違う（表表示の `/` も同じバー）。ウインドウが狭いときは入力欄が縮む
+//! （ボタンは縮めない）。
 
 use std::ops::Range;
 
@@ -20,7 +21,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement, Styled, Subscription, TestSupportExt as _, Window, div, px,
+    ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::document::Verdict;
 use zz_core::app::find::{BarState, Field, FindBar, FindEffect, FindEvent, FindNotice};
@@ -40,6 +41,9 @@ use crate::i18n::{t, tf};
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
 pub(super) const PATTERN_ID: &str = "find-pattern";
 pub(super) const REPLACEMENT_ID: &str = "find-replacement";
+
+/// 入力欄の幅（ウインドウが狭いときは、これより縮む）
+const FIELD_WIDTH: Pixels = px(320.);
 
 /// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
 ///
@@ -385,7 +389,10 @@ impl FindBarView {
                 .tooltip(tooltip)
                 .selected(on)
         };
-        let find_row = h_flex()
+        // 閉じるボタンを右端に置き、残りの幅を検索欄とボタンで分ける（検索欄だけが縮む）
+        let find_controls = h_flex()
+            .flex_1()
+            .min_w_0()
             .gap_1()
             .child(self.render_pattern(cx))
             .child(
@@ -429,17 +436,16 @@ impl FindBarView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_find(FindEvent::Next(Direction::Forward), window, cx);
                     })),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("hide")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::X)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Hide, window, cx);
-                    })),
             );
+        let find_row = h_flex().gap_1().child(find_controls).child(
+            Button::new("hide")
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.send_find(FindEvent::Hide, window, cx);
+                })),
+        );
         let replace_row = self.render_replace_row(no_matches, cx);
         let theme = cx.theme();
         Some(
@@ -477,27 +483,22 @@ impl FindBarView {
         } else {
             theme.muted_foreground
         };
-        div()
-            .id(PATTERN_ID)
-            .child(
-                Input::new(&self.pattern)
-                    .small()
-                    .w(px(320.))
-                    .suffix(div().text_xs().text_color(count_color).child(count)),
-            )
-            .test_support()
+        field_slot(
+            PATTERN_ID,
+            Input::new(&self.pattern)
+                .small()
+                .suffix(div().text_xs().text_color(count_color).child(count)),
+        )
     }
 
     /// 2 行目: 置換文字列の入力欄と、置換・すべて置換のボタン
     fn render_replace_row(&self, no_matches: bool, cx: &mut Context<DocumentView>) -> AnyElement {
         h_flex()
             .gap_1()
-            .child(
-                div()
-                    .id(REPLACEMENT_ID)
-                    .child(Input::new(&self.replacement).small().w(px(320.)))
-                    .test_support(),
-            )
+            .child(field_slot(
+                REPLACEMENT_ID,
+                Input::new(&self.replacement).small(),
+            ))
             .child(
                 Button::new("replace")
                     .ghost()
@@ -520,4 +521,16 @@ impl FindBarView {
             )
             .into_any_element()
     }
+}
+
+/// 入力欄を包む要素（押してフォーカスを移すテストが `id` で探す）。幅は [`FIELD_WIDTH`] まで広がり、
+/// ウインドウが狭いときは縮む（並ぶボタンは縮まないので、ボタンが右端で切れない）
+fn field_slot(id: &'static str, input: Input) -> impl gpui_kit::IntoElement {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .max_w(FIELD_WIDTH)
+        .child(input)
+        .test_support()
 }

@@ -1,9 +1,9 @@
 //! 検索・置換バー: 開く（Cmd-F・置換は Cmd-Option-F / Linux は Ctrl-H。どちらも同じ 2 行のバーで、フォーカスする
 //! 欄だけが違う）・打つたびに探す・次へ / 前へ・大文字小文字と正規表現の切り替え・置換・すべて置換・
-//! 選択から検索（Cmd-E）・閉じる。
+//! 選択から検索（Cmd-E）・閉じる・狭いウインドウ。
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
 use zz_core::app::find::BarState;
 use zz_core::vim::ModeKind;
 
@@ -127,6 +127,37 @@ fn the_table_slash_opens_the_same_two_row_bar(cx: &mut TestAppContext) {
     );
     click(cx, "replace-all");
     assert_eq!(text(&view, cx), "a,b,c\nd,E,f\ng,h,i\nj,k,l\n");
+}
+
+/// ウインドウが狭いときは入力欄が縮み、ボタン（閉じる・すべて置換）は右端で切れない。広ければ入力欄は 320 px
+#[gpui_kit::test]
+fn the_fields_shrink_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "one\n", |_| {});
+    open_find(cx);
+    let measure = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(size(px(width), px(400.)));
+        render(cx);
+        cx.update(|window, _| {
+            let bounds = |id: &'static str| window.find(id).bounds();
+            (
+                bounds(PATTERN_ID).size.width,
+                bounds(REPLACEMENT_ID).size.width,
+                bounds("hide").right().max(bounds("replace-all").right()),
+            )
+        })
+    };
+    let (pattern, replacement, _) = measure(cx, 1200.);
+    assert_eq!((pattern, replacement), (px(320.), px(320.)));
+    let (pattern, replacement, right) = measure(cx, 360.);
+    assert!(
+        px(0.) < pattern && pattern < px(320.),
+        "検索欄が縮む: {pattern:?}"
+    );
+    assert!(
+        px(0.) < replacement && replacement < px(320.),
+        "置換欄が縮む: {replacement:?}"
+    );
+    assert!(right <= px(360.), "ボタンが右端で切れない: {right:?}");
 }
 
 /// macOS では、Vim の Normal モードでも Cmd-F で開く（Linux の Ctrl-F は Vim が先に受ける）
