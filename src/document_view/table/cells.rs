@@ -1,4 +1,4 @@
-//! 表のセルの見た目: 見出し（列の番号と固定した行）・行番号・セル・書いているセル。
+//! 表のセルの見た目: 見出し（列の名前 A, B, C … と固定した行）・行番号・セル・書いているセル。
 //!
 //! [`TableDelegate`]（描くための写し）を読んで描き、`DataTable` の問い（列の数・行の数・列の幅）に答える。
 //! 押す・ドラッグ・右クリックは、表の中で起きたこと（`Ui`）として表（`TablePane`）が当てる（タブの画面に頼むことは
@@ -16,6 +16,7 @@ use gpui_kit::{
     px,
 };
 use zz_core::app::table::Shape;
+use zz_core::sheet::a1::column_label;
 use zz_core::sheet::found::Hit;
 use zz_core::sheet::{CellPos, measure, sort_query};
 
@@ -57,6 +58,15 @@ impl TableDelegate {
         Some(sort_query::mark(rank, key.sort.order))
     }
 
+    /// 列の見出しに出す文字: 列の名前（`A` `B` … `AA`）と、並べ替えバーで打っている鍵の印（`B ①↑`）
+    pub(super) fn column_head(&self, column: usize) -> String {
+        let label = column_label(column);
+        match self.sort_mark(column) {
+            Some(mark) => format!("{label} {mark}"),
+            None => label,
+        }
+    }
+
     /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る
     fn selects_number(&self, shape: Shape, index: usize) -> bool {
         self.selection.is_some_and(|selection| {
@@ -70,7 +80,7 @@ impl TableDelegate {
         })
     }
 
-    /// 見出しのセル 1 つ: 上に列の番号（か左上の角）、その下に固定した行のセル
+    /// 見出しのセル 1 つ: 上に列の名前（か左上の角）、その下に固定した行のセル
     fn render_head(band: AnyElement, header_row: Option<AnyElement>, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         // 本体の行は、行の高さから下の線を引いた分がセルになる。番号の段も同じ高さにして、
@@ -116,17 +126,13 @@ impl TableDelegate {
             .into_any_element()
     }
 
-    /// 列の見出し（列の番号と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
+    /// 列の見出し（列の名前 `A` `B` … と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
     fn render_column_number(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (press, menu) = (self.pane.clone(), self.pane.clone());
         let selected = self.selects_number(Shape::Columns, column);
-        let mark = self.sort_mark(column);
-        let current = self.cursor.column == column || mark.is_some();
-        let label = match mark {
-            Some(mark) => format!("{} {mark}", column + 1),
-            None => (column + 1).to_string(),
-        };
+        let current = self.cursor.column == column || self.sort_mark(column).is_some();
+        let label = self.column_head(column);
         div()
             .size_full()
             .flex()

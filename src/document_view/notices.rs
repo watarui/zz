@@ -227,8 +227,8 @@ mod tests {
             "並べ替え: Age → Date（新しい順） → Name（A から Z）"
         );
         assert_eq!(
-            sorted_text(&sorted("-2 1:len", None), UiLanguage::En),
-            "Sorted by 2 (Descending), then 1 (Shortest First)"
+            sorted_text(&sorted("-B a:len", None), UiLanguage::En),
+            "Sorted by B (Descending), then A (Shortest First)"
         );
         assert_eq!(all.severity(), Severity::Info);
     }

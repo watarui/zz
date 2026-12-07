@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! tokyo           どこかの列に tokyo を含む
-//! 3:tokyo         3 列目に tokyo を含む
+//! C:tokyo         C 列（3 列目）に tokyo を含む
 //! City:tokyo      見出しが City の列に tokyo を含む
 //! City=Tokyo      値が Tokyo に等しい（!= は等しくない）
 //! Value>=100      数として比べる（> >= < <=）
@@ -17,8 +17,9 @@
 //! ```
 //!
 //! 語を空白で並べると、すべてに合う行だけになる（AND）。`OR` は AND より弱く結び付く（`a b OR c` は
-//! `(a b) OR c`）。大文字と小文字は区別しない。列は見出しの名前か番号（1 始まり）で指す。どの列にも
-//! 当たらなければ、語そのものを探す（`12:30` や `a=b` のような値をそのまま探せるように）。
+//! `(a b) OR c`）。大文字と小文字は区別しない。列は見出しの名前か、表の上に出す列の名前（`A` `B` … `AA`。
+//! [`super::a1`]）で指す。両方に当たるなら見出しの名前を先に見る。どの列にも当たらなければ、語そのものを探す
+//! （`12:30` や `1+1=2` のような値をそのまま探せるように）。
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -26,6 +27,7 @@ use std::fmt;
 
 use regex::{Regex, RegexBuilder};
 
+use super::a1::{column_label, parse_column_label};
 use super::{CellPos, Sheet, measure};
 use crate::i18n::Message;
 
@@ -78,7 +80,7 @@ struct Term {
 
 #[derive(Debug, Clone)]
 struct Scoped {
-    /// 列の名前か番号（小文字。前後の空白は除く）
+    /// 見出しの名前か列の名前（小文字。前後の空白は除く）
     column: String,
     operator: Operator,
     operand: FilterPattern,
@@ -227,17 +229,18 @@ impl Filter {
             .collect()
     }
 
-    /// 「`column` 列目（0 始まり）の値が `value` に等しい」という条件の文字列（セルの値から絞り込むとき）
+    /// 「`column` 列目（0 始まり）の値が `value` に等しい」という条件の文字列（セルの値から絞り込むとき）。
+    /// 列は列の名前（`B`）で書く
     #[must_use]
     pub fn query_for(column: usize, value: &str) -> String {
-        let number = column + 1;
+        let column = column_label(column);
         let line = value.lines().next().unwrap_or_default();
         if line.len() == value.len() && !value.contains('"') {
-            format!("{number}=\"{value}\"")
+            format!("{column}=\"{value}\"")
         } else {
             // クォートや改行は条件に書けないので、書けるところまでを「含む」で探す
             let head = line.split('"').next().unwrap_or_default();
-            format!("{number}:\"{head}\"")
+            format!("{column}:\"{head}\"")
         }
     }
 }
@@ -348,7 +351,7 @@ impl Term {
         (Some(term), tail)
     }
 
-    /// 列の名前・番号を、この表の列に当てる
+    /// 見出しの名前・列の名前を、この表の列に当てる
     fn bind(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Test<'_> {
         let scoped = self.scoped.as_ref().and_then(|scoped| {
             let column = resolve(&scoped.column, sheet, text, header)?;
@@ -362,8 +365,8 @@ impl Term {
     }
 }
 
-/// 列の名前か番号（小文字）から、列の位置（0 始まり）を決める。見出しの名前を先に見る。
-/// 並べ替えの書き方（[`super::sort_query`]）も同じ決め方をする
+/// 見出しの名前か列の名前（`a` `ab`。どちらも小文字にしたもの）から、列の位置（0 始まり）を決める。
+/// 見出しの名前を先に見る。並べ替えの書き方（[`super::sort_query`]）も同じ決め方をする
 pub(super) fn resolve(
     column: &str,
     sheet: &Sheet,
@@ -376,12 +379,7 @@ pub(super) fn resolve(
             lowercase(name.trim()) == column
         })
     });
-    named.or_else(|| {
-        let number: usize = column.parse().ok()?;
-        number
-            .checked_sub(1)
-            .filter(|&index| index < sheet.column_count())
-    })
+    named.or_else(|| parse_column_label(column).filter(|&index| index < sheet.column_count()))
 }
 
 /// 表の列に当てた条件の語
@@ -527,12 +525,27 @@ mod tests {
     }
 
     #[test]
-    fn refers_to_column_by_name_or_number() {
+    fn refers_to_column_by_name_or_letter() {
         assert_eq!(rows("city:tokyo"), [1, 4]);
-        assert_eq!(rows("1:tokyo"), [1, 4]);
-        assert_eq!(rows("3:tokyo"), Vec::<usize>::new());
+        assert_eq!(rows("A:tokyo"), [1, 4]);
+        assert_eq!(
+            rows("a:tokyo"),
+            [1, 4],
+            "列の名前も大文字と小文字は区別しない"
+        );
+        assert_eq!(rows("C:tokyo"), Vec::<usize>::new());
         assert_eq!(rows("\"unit price\":8"), [2]);
         assert_eq!(rows("-city:tokyo"), [2, 3]);
+        // 番号では指さない（表に出していない）。語そのものを探す
+        assert_eq!(rows("1:tokyo"), Vec::<usize>::new());
+    }
+
+    /// 見出しの名前が列の名前と同じ形なら、見出しの名前を先に見る
+    #[test]
+    fn header_names_come_before_column_letters() {
+        const TEXT: &str = "B,A\n1,2\n3,4\n";
+        assert_eq!(rows_in(TEXT, "a=2"), [1], "見出しが A の列（B 列）");
+        assert_eq!(rows_in(TEXT, "b=3"), [2], "見出しが B の列（A 列）");
     }
 
     /// 条件に合う行（`text` の 0 行目が見出し）
@@ -552,8 +565,8 @@ mod tests {
         // 値を探す・比べる
         assert_eq!(rows_in(TEXT, "ǅa"), [1]);
         assert_eq!(rows_in(TEXT, "ǆA"), [1]);
-        assert_eq!(rows_in(TEXT, "1=ǅa"), [1]);
-        assert_eq!(rows_in(TEXT, "1=Ǆa"), [1]);
+        assert_eq!(rows_in(TEXT, "A=ǅa"), [1]);
+        assert_eq!(rows_in(TEXT, "a=Ǆa"), [1]);
     }
 
     #[test]
@@ -570,7 +583,7 @@ mod tests {
         assert_eq!(rows("city!=tokyo"), [2, 3, 4]);
         assert_eq!(rows("city=\"new york\""), [3]);
         // 数は数として比べる
-        assert_eq!(rows("2=120.0"), [1]);
+        assert_eq!(rows("B=120.0"), [1]);
         // 空の値
         assert_eq!(rows("note="), [2]);
         assert_eq!(rows("note!="), [1, 3, 4]);
@@ -578,13 +591,13 @@ mod tests {
 
     #[test]
     fn compares_numerically() {
-        assert_eq!(rows("2>100"), [1, 3]);
-        assert_eq!(rows("2>=120"), [1, 3]);
-        assert_eq!(rows("2<120"), [2]);
-        assert_eq!(rows("2<=120"), [1, 2]);
+        assert_eq!(rows("B>100"), [1, 3]);
+        assert_eq!(rows("B>=120"), [1, 3]);
+        assert_eq!(rows("B<120"), [2]);
+        assert_eq!(rows("B<=120"), [1, 2]);
         assert_eq!(rows("\"unit price\">100"), [1, 3]);
         // 数でない値（abc）は、数との大小の条件に合わない
-        assert_eq!(rows("2<1000"), [1, 2, 3]);
+        assert_eq!(rows("B<1000"), [1, 2, 3]);
         // 比べる値が数でなければ、文字列として比べる
         assert_eq!(rows("city<p"), [2, 3]);
     }
@@ -595,14 +608,16 @@ mod tests {
         assert_eq!(rows("nocolumn:tokyo"), Vec::<usize>::new());
         assert_eq!(rows(":30"), [4]);
         assert_eq!(rows("99:x"), Vec::<usize>::new());
+        assert_eq!(rows("1+1=2"), Vec::<usize>::new());
+        assert_eq!(rows("ZZ:x"), Vec::<usize>::new(), "表の外の列の名前");
         // `-` だけは語
         assert_eq!(rows("-"), Vec::<usize>::new());
     }
 
     #[test]
-    fn without_header_refers_by_number_only() {
+    fn without_header_refers_by_letter_only() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
-        let filter = Filter::parse("1:tokyo");
+        let filter = Filter::parse("A:tokyo");
         assert_eq!(filter.rows(&sheet, TEXT, None), [1, 4]);
         let filter = Filter::parse("city:tokyo");
         assert_eq!(filter.rows(&sheet, TEXT, None), Vec::<usize>::new());
@@ -625,7 +640,7 @@ mod tests {
         assert_eq!(rows("osaka | apple"), [2, 3]);
         // AND の方が強く結び付く
         assert_eq!(rows("tokyo capital OR osaka"), [1, 2]);
-        assert_eq!(rows("city=tokyo OR 2>200"), [1, 3]);
+        assert_eq!(rows("city=tokyo OR B>200"), [1, 3]);
         // 小文字の or は語として探す
         assert_eq!(rows("or"), [3]);
         // 端の OR は無視する
@@ -677,14 +692,15 @@ mod tests {
         let rows = |column: usize, value: &str| {
             Filter::parse(&Filter::query_for(column, value)).rows(&sheet, TEXT, Some(0))
         };
-        assert_eq!(Filter::query_for(0, "Tokyo"), "1=\"Tokyo\"");
+        assert_eq!(Filter::query_for(0, "Tokyo"), "A=\"Tokyo\"");
         assert_eq!(rows(0, "Tokyo"), [1]);
         assert_eq!(rows(0, "New York"), [3]);
         assert_eq!(rows(2, "big, apple"), [3]);
         assert_eq!(rows(2, ""), [2]);
         // クォートや改行を含む値は、書けるところまでを「含む」で探す
-        assert_eq!(Filter::query_for(1, "a\"b"), "2:\"a\"");
-        assert_eq!(Filter::query_for(1, "l1\nl2"), "2:\"l1\"");
+        assert_eq!(Filter::query_for(1, "a\"b"), "B:\"a\"");
+        assert_eq!(Filter::query_for(1, "l1\nl2"), "B:\"l1\"");
+        assert_eq!(Filter::query_for(27, "x"), "AB=\"x\"");
     }
 
     proptest! {
@@ -751,10 +767,10 @@ mod tests {
         assert_eq!(path_rows("path=\"k=v\""), [3]);
     }
 
-    /// 表にない列の番号は、どの行にも合わない（最後の列の次の番号も）
+    /// 表にない列の名前は、どの行にも合わない（最後の列の次の列も）
     #[test]
-    fn column_number_past_the_last_column_matches_nothing() {
-        assert_eq!(rows("3=\"\""), [2]);
-        assert_eq!(rows("4=\"\""), Vec::<usize>::new());
+    fn column_letter_past_the_last_column_matches_nothing() {
+        assert_eq!(rows("C=\"\""), [2]);
+        assert_eq!(rows("D=\"\""), Vec::<usize>::new());
     }
 }

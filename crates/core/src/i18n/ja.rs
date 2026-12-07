@@ -602,8 +602,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかで書き換えられたファイルは保存していません（上書きするには :wa!）: {}",
     ),
     (
-        "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)",
-        "絞り込み（例: tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b）",
+        "Filter (e.g. tokyo  City:osaka  C=abc  Value>=100  -draft  /^h\\d/  a OR b)",
+        "絞り込み（例: tokyo  City:osaka  C=abc  Value>=100  -draft  /^h\\d/  a OR b）",
     ),
     ("Filter Bar", "絞り込みバー"),
     ("Filter by This Cell's Value", "このセルの値で絞り込み"),
@@ -1605,8 +1605,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
     (
-        "Sort (e.g. Age  -Date  Name:az  3:num)",
-        "並べ替え（例: Age  -Date  Name:az  3:num）",
+        "Sort (e.g. Age  -Date  Name:az  C:num)",
+        "並べ替え（例: Age  -Date  Name:az  C:num）",
     ),
     ("Sort Bar", "並べ替えバー"),
     ("Sort by This Column", "この列で並べ替え"),

@@ -666,6 +666,18 @@ impl DocumentView {
             .is_some_and(|pane| pane.read(cx).sort.is_focused(window, cx))
     }
 
+    /// 列の見出しに出している文字（列の順）
+    pub(in crate::document_view) fn table_column_heads(&self, cx: &App) -> Vec<String> {
+        let Some(pane) = self.body.table() else {
+            return Vec::new();
+        };
+        let pane = pane.read(cx);
+        let delegate = pane.data_table.read(cx).delegate();
+        (0..pane.data.sheet.column_count())
+            .map(|column| delegate.column_head(column))
+            .collect()
+    }
+
     /// 見出しに出している並べ替えの印（列と印。列の順）
     pub(in crate::document_view) fn table_sort_marks(&self, cx: &App) -> Vec<(usize, String)> {
         let Some(pane) = self.body.table() else {

@@ -55,7 +55,7 @@ pub(super) struct TableDelegate {
     pub(super) widths: Vec<Pixels>,
     /// 画面に並べる行（絞り込みで隠した行を除く）
     pub(super) displayed: Shown,
-    /// 見出しの行（列名が書いてある行）。列の番号の下に固定して描き、スクロールする本体には並べない
+    /// 見出しの行（列名が書いてある行）。列の名前（A, B, C …）の下に固定して描き、スクロールする本体には並べない
     pub(super) header_row: Option<usize>,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
     pub(super) found: Found,
@@ -68,7 +68,7 @@ pub(super) struct TableDelegate {
 pub(super) struct Colors {
     /// マス目の線
     pub(super) line: Hsla,
-    /// 見出し（列の番号・行番号・固定した行）の地。本文と見分けられるよう、少しだけ色を変える
+    /// 見出し（列の名前・行番号・固定した行）の地。本文と見分けられるよう、少しだけ色を変える
     pub(super) head: Hsla,
     /// 見出しと行番号の文字
     pub(super) muted: Hsla,
@@ -282,7 +282,7 @@ impl Render for TablePane {
         let theme = cx.theme();
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
-        // 見出しは、列の番号と、その下に固定した行
+        // 見出しは、列の名前と、その下に固定した行
         let header_height = if self.header_row().is_some() {
             height * 2.
         } else {
@@ -338,7 +338,7 @@ impl TablePane {
             index
         });
         let header_row = self.header_row().filter(|_| {
-            // 見出しは、列の番号の段（行の高さ）と、その下に固定した行（行の高さ）
+            // 見出しは、列の名前の段（行の高さ）と、その下に固定した行（行の高さ）
             let height = row_height(cx.theme().mono_font_size);
             let below_top = position.y - self.top.get();
             height <= below_top && below_top < height * 2.

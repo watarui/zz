@@ -65,7 +65,7 @@ fn opens_empty_and_marks_headers_while_typing(cx: &mut TestAppContext) {
     assert!(
         placeholders
             .iter()
-            .any(|placeholder| placeholder.as_ref() == "Sort (e.g. Age  -Date  Name:az  3:num)"),
+            .any(|placeholder| placeholder.as_ref() == "Sort (e.g. Age  -Date  Name:az  C:num)"),
         "空なので案内（書き方の例）が見える: {placeholders:?}"
     );
     assert_eq!(marks(&view, cx), []);
@@ -188,8 +188,8 @@ fn unreadable_word_is_shown_and_enter_does_not_apply(cx: &mut TestAppContext) {
     );
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), PEOPLE);
-    keys(cx, "<bs><bs><bs><bs><bs><bs><bs><bs>2");
-    assert_eq!(error(&view, cx).as_deref(), Some("Column given twice: 2"));
+    keys(cx, "<bs><bs><bs><bs><bs><bs><bs><bs>B");
+    assert_eq!(error(&view, cx).as_deref(), Some("Column given twice: B"));
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), PEOPLE);
     // 直せば当たる
@@ -221,7 +221,7 @@ fn selected_rows_are_the_only_rows_sorted(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "jVj");
     act(cx, OpenSort);
-    keys(cx, "-1<enter>");
+    keys(cx, "-A<enter>");
     assert_eq!(
         text(&view, cx),
         "name,city\nbob,osaka\nann,tokyo\ncid,tokyo\ndan,kyoto\neve,tokyo\n"
