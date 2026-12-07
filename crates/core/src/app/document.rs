@@ -216,7 +216,7 @@ pub enum DocumentCommand {
     MoveCursor(usize),
     /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
-    /// スクラッチパッド・セッションを保存する（間引くのは Shell）
+    /// スクラッチパッド・セッションを書き出す（persist。間引くのは Shell）
     Persist,
     Notify(DocumentNotice),
 }
