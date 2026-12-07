@@ -42,19 +42,19 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseTab,
-    CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
-    CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
-    FocusNextFindField, FocusPreviousFindField, GoToFile, HideSort, InsertColumnLeft,
-    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
-    NoHeaderRow, OpenFile, OpenFilter, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
+    CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
+    CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
+    FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
+    FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
+    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
+    OpenFilter, OpenLog, OpenSettings, OpenSort, OpenSyntaxFolder, OpenThemesFolder,
     PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
     SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
     SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFind,
-    ShowKeys, ShowReplace, ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout,
-    ToggleDiffScope, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin,
-    ToggleReadOnly, ToggleSoftWrap, ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
+    ShowKeys, ShowReplace, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
+    ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -1275,7 +1275,7 @@ pub fn commands() -> Vec<CommandRow> {
                 TableMenuState::DisabledWithoutFilter,
             ),
         // 並べ替えのパネル（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
-        command(CommandId::ShowSort, ShowSort)
+        command(CommandId::OpenSort, OpenSort)
             .palette(
                 PaletteGroup::Table,
                 "table: sort",
@@ -1287,7 +1287,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Sort…"),
                 TableMenuState::DisabledWhenReadOnly,
             ),
-        command(CommandId::CloseSort, HideSort)
+        command(CommandId::CloseSort, CloseSort)
             .key_in(SORT, Exact("escape"))
             .about(zz_core::text!("Close the Sort Panel")),
         command(CommandId::CopyAsMarkdown, CopyAsMarkdown)

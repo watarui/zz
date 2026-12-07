@@ -112,7 +112,7 @@ command_ids! {
     OpenFilter => "table.open_filter",
     FilterByCellValue => "table.filter_by_cell_value",
     ClearFilter => "table.clear_filter",
-    ShowSort => "table.sort",
+    OpenSort => "table.sort",
     CloseSort => "table.close_sort",
     CopyAsMarkdown => "table.copy_as_markdown",
     UseRowAsHeader => "table.use_this_row_as_header",

@@ -29,9 +29,9 @@ use super::{
     TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
-    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue, FitColumnWidths,
-    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    OpenFilter, ResetColumnWidths, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
+    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
+    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UseRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -360,12 +360,12 @@ impl DocumentView {
             .on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
                 this.table_op(TableOp::ClearFilter, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &HideSort, window, cx| {
-                this.table_op(TableOp::HideSort, window, cx);
+            .on_action(cx.listener(|this, _: &CloseSort, window, cx| {
+                this.table_op(TableOp::CloseSort, window, cx);
             }));
         let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);
         let element = on::<FilterByCellValue>(element, TableOp::FilterByCellValue, cx);
-        let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
+        let element = on::<OpenSort>(element, TableOp::OpenSort, cx);
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
         let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);
         let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
@@ -507,7 +507,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_op(TableOp::HideSort, window, cx);
+            this.table_op(TableOp::CloseSort, window, cx);
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }

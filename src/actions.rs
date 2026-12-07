@@ -133,9 +133,9 @@ gpui_kit::actions!(
         /// カーソルのセルと同じ値の行だけにする
         FilterByCellValue,
         /// 並べ替えの入力欄を開く（複数の列で並べ替える）
-        ShowSort,
+        OpenSort,
         /// 何も変えずに、並べ替えの入力欄を閉じる
-        HideSort,
+        CloseSort,
         /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
         CopyAsMarkdown,
         /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）

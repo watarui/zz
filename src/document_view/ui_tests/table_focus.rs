@@ -20,9 +20,9 @@ use super::{
     table, text, text_cursor,
 };
 use crate::actions::{
-    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue, FitColumnWidths,
-    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    OpenFilter, ResetColumnWidths, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
+    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
+    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ShowFind, ToggleTable, UseRowAsHeader,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -119,14 +119,14 @@ fn filter_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn sort_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
     // Enter: 打った鍵（名前。もう並んでいる）で並べ替えて閉じる
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     keys(cx, "name<enter>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
@@ -401,7 +401,7 @@ fn filter_and_sort_from_the_find_bar_focus_their_inputs(cx: &mut TestAppContext)
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "/");
     assert_eq!(place(&view, cx), FocusPlace::FindInput);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
 }
 
@@ -430,8 +430,8 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
         (Box::new(OpenFilter), true),
         (Box::new(ClearFilter), false),
         (Box::new(FilterByCellValue), true),
-        (Box::new(ShowSort), true),
-        (Box::new(HideSort), false),
+        (Box::new(OpenSort), true),
+        (Box::new(CloseSort), false),
         (Box::new(CopyAsMarkdown), true),
         (Box::new(UseRowAsHeader), true),
         (Box::new(NoHeaderRow), true),
@@ -575,7 +575,7 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     // 並べ替えバー
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     click(cx, cell(1, 1));
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     press_input(cx, "sort-hide");
@@ -616,7 +616,7 @@ fn returning_to_the_window_keeps_focus_on_bar_inputs(cx: &mut TestAppContext) {
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     keys(cx, "<esc>");
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     // 表に戻っていれば、置き場所のまま

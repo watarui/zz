@@ -13,7 +13,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use crate::actions::{DeleteRows, InsertRowBelow, ShowSort, ToggleReadOnly};
+use crate::actions::{DeleteRows, InsertRowBelow, OpenSort, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
@@ -214,7 +214,7 @@ const ENTRIES: &[Entry] = &[
         text: "n\nb\na\n",
         configure: table,
         before: |_, cx| {
-            act(cx, ShowSort);
+            act(cx, OpenSort);
             keys(cx, "n");
         },
         after: |_, cx| keys(cx, "<enter>"),

@@ -96,6 +96,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("FilterRows", "OpenFilter"),
     ("ShowFilter", "OpenFilter"),
     ("HideFilter", "ClearFilter"),
+    ("ShowSort", "OpenSort"),
+    ("HideSort", "CloseSort"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -768,7 +768,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
         "絞り込みの入力欄でやり直す"
     );
     keys(cx, "<esc>");
-    act(cx, crate::actions::ShowSort);
+    act(cx, crate::actions::OpenSort);
     keys(cx, "name");
     let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_sort_query);
     assert_eq!(sort(cx).as_deref(), Some("name"));

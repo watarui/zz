@@ -239,8 +239,8 @@ impl TablePane {
             }
             TableOp::ClearFilter => self.hide_filter(window, cx),
             TableOp::FilterByCellValue => self.filter_by_cell(window, cx),
-            TableOp::ShowSort => self.show_sort(window, cx),
-            TableOp::HideSort => self.hide_sort(cx),
+            TableOp::OpenSort => self.show_sort(window, cx),
+            TableOp::CloseSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
             TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             TableOp::UseRowAsHeader => {
@@ -394,7 +394,7 @@ mod tests {
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
             ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-            ShowSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
+            OpenSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
             let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
@@ -402,7 +402,7 @@ mod tests {
             names
         };
         let table: [&dyn gpui_kit::Action; 6] = [
-            &ShowSort,
+            &OpenSort,
             &OpenFilter,
             &ClearFilter,
             &NoHeaderRow,
