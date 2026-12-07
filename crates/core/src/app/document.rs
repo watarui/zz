@@ -20,7 +20,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{AppConfig, TabWidth};
 use crate::encoding::{
-    DecodedDocument, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
+    DecodedFile, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -169,7 +169,7 @@ pub enum DocumentEvent {
     /// テキストの置き換えを返し、その結果として次に届く [`Self::TextChanged`] は、保存していない変更にしない
     Loaded {
         path: PathBuf,
-        document: DecodedDocument,
+        document: DecodedFile,
         /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
         language: Language,
     },
@@ -507,7 +507,7 @@ impl Document {
     /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語。
     /// git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
-    pub fn from_file(path: PathBuf, document: &DecodedDocument, language: Language) -> Self {
+    pub fn from_file(path: PathBuf, document: &DecodedFile, language: Language) -> Self {
         let cell_delimiter = language.delimiter();
         let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         Self {
@@ -811,7 +811,7 @@ impl Document {
     fn loaded(
         &mut self,
         path: PathBuf,
-        document: DecodedDocument,
+        document: DecodedFile,
         language: Language,
     ) -> Vec<DocumentCommand> {
         self.language = language;

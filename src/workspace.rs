@@ -40,7 +40,7 @@ use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, DocumentId, Tab, Tabs, TabsCommand, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
-use zz_core::encoding::DecodedDocument;
+use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Overwrite, TabRequest};
 
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
@@ -121,7 +121,7 @@ pub enum Open {
     Scratch,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
-    File(PathBuf, DecodedDocument),
+    File(PathBuf, DecodedFile),
     /// 保存しておいたタブ
     Restored {
         document: Document,

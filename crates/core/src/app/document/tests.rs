@@ -29,14 +29,14 @@ fn language(name: &str) -> Language {
 }
 
 /// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルのドキュメントを作る
-fn from_file(path: &str, document: &DecodedDocument) -> Document {
+fn from_file(path: &str, document: &DecodedFile) -> Document {
     let language = Languages::builtin().detect(path, &document.text);
     Document::from_file(PathBuf::from(path), document, language)
 }
 
 /// 読んだ結果（改行コードは `line_ending` の 1 種類）
-fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
-    DecodedDocument {
+fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {
+    DecodedFile {
         text: text.to_string(),
         encoding,
         line_endings: DetectedLineEndings::Uniform(line_ending),
@@ -44,7 +44,7 @@ fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Decode
 }
 
 /// バイト列から読んだ結果
-fn decoded(raw: &str) -> DecodedDocument {
+fn decoded(raw: &str) -> DecodedFile {
     crate::encoding::decode(raw.as_bytes()).unwrap()
 }
 

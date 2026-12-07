@@ -88,7 +88,7 @@ use zz_core::app::document::{
 };
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, Keymap};
-use zz_core::encoding::DecodedDocument;
+use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::TABLE_CONTEXT;
@@ -264,7 +264,7 @@ impl DocumentView {
         config: AppConfig,
         host: Arc<dyn Host>,
         path: PathBuf,
-        loaded: DecodedDocument,
+        loaded: DecodedFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

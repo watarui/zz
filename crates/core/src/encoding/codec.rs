@@ -1,4 +1,4 @@
-//! バイト列と [`DecodedDocument`] を相互に変換する
+//! バイト列と [`DecodedFile`] を相互に変換する
 
 use encoding_rs::{EUC_JP, Encoding, SHIFT_JIS};
 
@@ -6,7 +6,7 @@ use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecodedDocument {
+pub struct DecodedFile {
     pub text: String,
     pub encoding: TextEncoding,
     /// 読んだままのテキストにあった改行コード（`text` の `\n` と出てきた順に 1 対 1）
@@ -41,7 +41,7 @@ pub enum EncodeError {
 ///
 /// どの文字コードとしても読めなければ [`DecodeError::UnknownEncoding`]。
 /// BOM があるのに中身がその文字コードとして読めなければ [`DecodeError::Invalid`]。
-pub fn decode(bytes: &[u8]) -> Result<DecodedDocument, DecodeError> {
+pub fn decode(bytes: &[u8]) -> Result<DecodedFile, DecodeError> {
     for encoding in [
         TextEncoding::Utf8Bom,
         TextEncoding::Utf16Le,
@@ -78,7 +78,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedDocument, DecodeError> {
 /// # Errors
 ///
 /// その文字コードとして読めなければ [`DecodeError::Invalid`]。
-pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedDocument, DecodeError> {
+pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
     let bom = encoding.byte_order_mark();
     let body = bytes.strip_prefix(bom).unwrap_or(bytes);
     if encoding == TextEncoding::Utf8 && body.starts_with(TextEncoding::Utf8Bom.byte_order_mark()) {
@@ -153,13 +153,13 @@ fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
 }
 
 /// 読んだテキストを LF にそろえる。CR がなければ、読んだ文字列をそのまま使う（写さない）
-fn make_document(raw: String, encoding: TextEncoding) -> DecodedDocument {
+fn make_document(raw: String, encoding: TextEncoding) -> DecodedFile {
     let line_endings = DetectedLineEndings::detect(&raw);
     let normalized = match LineEnding::normalize(&raw) {
         std::borrow::Cow::Owned(normalized) => Some(normalized),
         std::borrow::Cow::Borrowed(_) => None,
     };
-    DecodedDocument {
+    DecodedFile {
         text: normalized.unwrap_or(raw),
         encoding,
         line_endings,
@@ -262,8 +262,8 @@ mod tests {
     use super::*;
 
     /// 読んだ結果。改行がなければ改行コードは `None`、あれば `line_ending` の 1 種類
-    fn doc(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedDocument {
-        DecodedDocument {
+    fn doc(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {
+        DecodedFile {
             text: text.to_string(),
             encoding,
             line_endings: if text.contains('\n') {
