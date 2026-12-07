@@ -165,28 +165,69 @@ fn user_bindings(
 }
 
 /// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
-/// macOS と Linux の両方のキーを出す
-pub fn shortcuts() -> Vec<Shortcut> {
+/// macOS と Linux の両方のキーを出す。利用者が割り当て直したコマンド（`user`。設定の `[keys.shortcuts]`）は、
+/// 利用者のキー（どちらの OS でも同じ）を既定のキーの文脈の組ごとに出し、変えた印を付ける
+pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
     registry::commands()
         .iter()
-        .map(|command| Shortcut {
-            id: command.id,
-            label: command.name(),
-            keys: command
-                .keys
-                .iter()
-                .map(|binding| ShortcutKey {
-                    macos: keystrokes(binding.keys, Os::MacOs),
-                    linux: keystrokes(binding.keys, Os::Linux),
-                    scope: registry::scope_name(binding.contexts),
-                    reason: match binding.basis {
-                        Basis::Common => None,
-                        Basis::Chosen(reason) => Some(reason),
-                    },
-                })
-                .collect(),
+        .map(|command| match user.get(&command.id) {
+            Some(strokes) => user_shortcut(command, strokes),
+            None => Shortcut {
+                id: command.id,
+                label: command.name(),
+                keys: command
+                    .keys
+                    .iter()
+                    .map(|binding| ShortcutKey {
+                        macos: keystrokes(binding.keys, Os::MacOs),
+                        linux: keystrokes(binding.keys, Os::Linux),
+                        scope: registry::scope_name(binding.contexts),
+                        reason: match binding.basis {
+                            Basis::Common => None,
+                            Basis::Chosen(reason) => Some(reason),
+                        },
+                    })
+                    .collect(),
+                changed: false,
+            },
         })
         .collect()
+}
+
+/// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
+/// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
+fn user_shortcut(command: &Command, strokes: &[Stroke]) -> Shortcut {
+    let mut scopes: Vec<&[Option<&str>]> = Vec::new();
+    for binding in &command.keys {
+        if !scopes.contains(&binding.contexts) {
+            scopes.push(binding.contexts);
+        }
+    }
+    if scopes.is_empty() {
+        scopes.push(&[None]);
+    }
+    let keys: Vec<String> = strokes
+        .iter()
+        .map(|stroke| stroke.as_str().to_string())
+        .collect();
+    Shortcut {
+        id: command.id,
+        label: command.name(),
+        keys: if keys.is_empty() {
+            Vec::new()
+        } else {
+            scopes
+                .into_iter()
+                .map(|contexts| ShortcutKey {
+                    macos: keys.clone(),
+                    linux: keys.clone(),
+                    scope: registry::scope_name(contexts),
+                    reason: None,
+                })
+                .collect()
+        },
+        changed: true,
+    }
 }
 
 /// 割り当て直すために覚えておくもの（アプリに 1 つ）
@@ -292,7 +333,8 @@ mod tests {
     /// 台帳の一覧は表の全部の行を持ち、どの行のキーも両方の OS で出す（動いている OS に依らない）
     #[test]
     fn shortcuts_list_every_command_with_keys_for_both_oses() {
-        let shortcuts = shortcuts();
+        let shortcuts = shortcuts(&Shortcuts::new());
+        assert!(shortcuts.iter().all(|shortcut| !shortcut.changed));
         assert_eq!(shortcuts.len(), registry::commands().len());
         let find = |id: CommandId| shortcuts.iter().find(|shortcut| shortcut.id == id);
         let save = find(CommandId::Save).expect("保存の行");
@@ -315,12 +357,65 @@ mod tests {
     /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
     #[test]
     fn every_command_has_a_name_in_the_key_list() {
-        let unnamed: Vec<CommandId> = shortcuts()
+        let unnamed: Vec<CommandId> = shortcuts(&Shortcuts::new())
             .iter()
             .filter(|shortcut| shortcut.label.is_none())
             .map(|shortcut| shortcut.id)
             .collect();
         assert_eq!(unnamed, Vec::<CommandId>::new());
+    }
+
+    /// 割り当て直したコマンドは、利用者のキーを両方の OS で、既定のキーと同じ所（文脈の呼び名）に出し、変えた印を
+    /// 付ける（理由は出さない）。空の並びはキーなし。既定のキーのないコマンドは「どこでも」
+    #[test]
+    fn shortcuts_show_the_keys_given_in_settings() {
+        let stroke = |key: &str| Stroke::parse(key).unwrap();
+        let mut user = Shortcuts::new();
+        user.insert(CommandId::Save, vec![stroke("f2")]);
+        user.insert(
+            CommandId::InputMoveUp,
+            vec![stroke("ctrl-k"), stroke("alt-up")],
+        );
+        user.insert(CommandId::NewTab, Vec::new());
+        user.insert(CommandId::ShowKeys, vec![stroke("f1")]);
+        let defaults = shortcuts(&Shortcuts::new());
+        let shortcuts = shortcuts(&user);
+        let find = |list: &[Shortcut], id: CommandId| {
+            list.iter()
+                .find(|shortcut| shortcut.id == id)
+                .cloned()
+                .unwrap()
+        };
+        let scopes = |shortcut: &Shortcut| -> Vec<Option<&str>> {
+            let mut scopes = Vec::new();
+            for key in &shortcut.keys {
+                if !scopes.contains(&key.scope) {
+                    scopes.push(key.scope);
+                }
+            }
+            scopes
+        };
+        for (id, keys) in [
+            (CommandId::Save, vec!["f2"]),
+            (CommandId::InputMoveUp, vec!["ctrl-k", "alt-up"]),
+        ] {
+            let changed = find(&shortcuts, id);
+            assert!(changed.changed, "{id:?}");
+            assert_eq!(scopes(&changed), scopes(&find(&defaults, id)), "{id:?}");
+            for key in &changed.keys {
+                assert_eq!(key.macos, keys, "{id:?}");
+                assert_eq!(key.linux, keys, "{id:?}");
+                assert_eq!(key.reason, None, "{id:?}");
+            }
+        }
+        let new_tab = find(&shortcuts, CommandId::NewTab);
+        assert!(new_tab.changed);
+        assert!(new_tab.keys.is_empty(), "空の並びはキーなし");
+        let show = find(&shortcuts, CommandId::ShowKeys);
+        assert_eq!(show.keys.len(), 1);
+        assert_eq!(show.keys[0].scope, None);
+        assert_eq!(show.keys[0].macos, ["f1"]);
+        assert!(!find(&shortcuts, CommandId::Quit).changed, "変えていない行");
     }
 
     /// キーのないコマンドはパレットにある（台帳の 5 章の前書きのとおり）

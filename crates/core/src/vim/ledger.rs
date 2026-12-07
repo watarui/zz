@@ -477,7 +477,7 @@ pub const OTHER_KEYS: &[OtherKey] = &[
     ),
 ];
 
-/// zz にないもの（7 章）。文は台帳の表の列の順（Neovim では・理由）
+/// zz にないもの（8 章）。文は台帳の表の列の順（Neovim では・理由）
 const fn note(
     keys: &'static [&'static str],
     neovim: &'static str,
@@ -493,7 +493,7 @@ const fn note(
     }
 }
 
-/// Neovim と意図して違うもの（6 章）。文は台帳の表の列の順（Neovim では・zz では・理由）。`compared` は
+/// Neovim と意図して違うもの（7 章）。文は台帳の表の列の順（Neovim では・zz では・理由）。`compared` は
 /// 差分テストでの扱い（表には出さない）
 const fn differs(
     keys: &'static [&'static str],
@@ -1168,7 +1168,7 @@ pub const NOTES: &[Note] = &[
         ),
         Stance::Planned,
         crate::text!(
-            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 6), so growing needs rules of its own"
+            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 7), so growing needs rules of its own"
         ),
     ),
     note(

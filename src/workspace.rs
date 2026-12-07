@@ -258,9 +258,14 @@ impl Workspace {
         }
     }
 
-    /// キーの台帳を今の表示言語で開く。同じ中身の台帳のタブ（使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
+    /// キーの台帳を今の表示言語と今の設定のキー（`[keys]` と `vim.leader`）で開く。同じ中身の台帳のタブ
+    /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
     fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = key_ledger::markdown(crate::i18n::language(), &crate::keymap::shortcuts());
+        let text = key_ledger::markdown(
+            crate::i18n::language(),
+            &crate::keymap::shortcuts(&self.config.keys.shortcuts),
+            &crate::registry::leader(&self.config),
+        );
         let open = self.hosted_in_order().find_map(|(tab, hosted)| {
             let view = hosted.pane()?.document()?.read(cx);
             (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
