@@ -53,8 +53,9 @@ use crate::actions::{
     RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence,
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
-    ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly,
+    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseRowAsHeader,
+    UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -715,6 +716,13 @@ pub fn commands() -> Vec<CommandRow> {
                 &["find file open recent"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
+        // 既定のショートカットは付けない（開くのは Shift 2 回と `<Leader><Space>`。`[keys.shortcuts]` で付けられる）
+        command(CommandId::ToggleSearchEverywhere, ToggleSearchEverywhere).palette(
+            PaletteGroup::Workspace,
+            "palette: search everywhere",
+            zz_core::text!("Search Everywhere"),
+            &[],
+        ),
         command(CommandId::SelectTheme, SelectTheme)
             .palette(
                 PaletteGroup::Workspace,

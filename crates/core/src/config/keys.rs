@@ -63,6 +63,7 @@ pub struct KeysConfig {
 const DEFAULT_LEADER: &[(char, CommandId)] = &[
     ('f', CommandId::GoToFile),
     ('p', CommandId::ToggleCommandPalette),
+    (' ', CommandId::ToggleSearchEverywhere),
     ('/', CommandId::OpenFind),
     ('d', CommandId::CompareWithHead),
     ('k', CommandId::ShowKeys),
@@ -145,6 +146,7 @@ mod tests {
         assert_eq!(
             keys.leader_commands().collect::<Vec<_>>(),
             [
+                (' ', CommandId::ToggleSearchEverywhere),
                 ('/', CommandId::OpenFind),
                 ('?', CommandId::ToggleKeyGuide),
                 ('d', CommandId::CompareWithHead),

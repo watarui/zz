@@ -1447,6 +1447,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Scroll up / down a screen", "1 画面上 / 下へスクロールする"),
     ("Scroll up a screen", "1 画面上へスクロールする"),
     ("Scroll up half a screen", "半画面上へスクロールする"),
+    ("Search Everywhere", "すべてを検索"),
     (
         "Search and substitute patterns use the Vim regex syntax (groups are `\\(` `\\)`, word boundaries `\\<` `\\>`, and `\\c` ignores case)",
         "検索と置換のパターンは Vim の正規表現の書き方（まとまりは `\\(` `\\)`、語の境目は `\\<` `\\>`、`\\c` で大文字・小文字を区別しない）",

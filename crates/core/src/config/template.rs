@@ -91,6 +91,7 @@ p = "palette.commands"           # Command palette
 d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Key list
 "?" = "key_guide.toggle"         # Key guide
+" " = "palette.search_everywhere"  # Search Everywhere (files and commands)
 "##;
 
 #[cfg(test)]
