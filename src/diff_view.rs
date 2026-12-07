@@ -204,6 +204,13 @@ impl DiffView {
         self.views()
     }
 
+    /// 一覧を見せている画面の入力欄（検索バーなど）のどれかが、フォーカスを持って変換中か
+    pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        self.views()
+            .iter()
+            .any(|view| view.read(cx).is_composing(window, cx))
+    }
+
     /// 一覧を見せている画面（上下なら 1 つ、左右なら左・右の順）
     fn views(&self) -> Vec<Entity<DocumentView>> {
         match &self.body {

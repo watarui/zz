@@ -151,6 +151,14 @@ impl FindBarView {
         self.machine.marks_within(text, lines, bytes, limit)
     }
 
+    /// 検索語・置換文字列の入力欄のどちらかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
+    pub(super) fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        [&self.pattern, &self.replacement].into_iter().any(|input| {
+            let input = input.read(cx);
+            input.is_composing() && gpui_kit::Focusable::focus_handle(input, cx).is_focused(window)
+        })
+    }
+
     /// フォーカスのある入力欄
     fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
         let focused = |input: &Entity<InputState>| {

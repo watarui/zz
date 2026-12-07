@@ -61,6 +61,14 @@ impl TabContent {
         }
     }
 
+    /// 入力欄のどれかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
+    pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).is_composing(window, cx),
+            Self::Diff(view) => view.read(cx).is_composing(window, cx),
+        }
+    }
+
     /// 選んだ: フォーカスを置く
     pub fn on_selected(&self, window: &mut Window, cx: &mut App) {
         match self {
