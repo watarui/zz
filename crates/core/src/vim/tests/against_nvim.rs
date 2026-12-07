@@ -75,6 +75,12 @@
 //! コメントの付け外し（`gc` `gcc`、Visual の `gc`、オペレータのあとの `gc`）は、行のコメントの記号を `//` として
 //! 比べる（Neovim の `commentstring` は `// %s`。filetype は決めないので [`ZZ_DEFAULTS`] で）。行の頭には
 //! ときどき `//` を付ける。
+//!
+//! 飛ぶ移動のあとで、前の位置へ戻る `''`（バッククォート 2 つも）とジャンプリストをたどる `Ctrl-O` `Ctrl-I`（回数も）を打つ形も
+//! 作る（[`jump_command`]）。Neovim はファイルを開いた所（1 行目の最初の空白でない文字）を `''` とジャンプリストに
+//! 覚えているので、ジャンプリストは `clearjumps` で空にし、zz の `''` はそこにしてから始める（台帳の決めごと）。
+//! 行を足す・消す・動かす編集の前から覚えていた位置（印・`''`・ジャンプリスト）を使うと比べない（Neovim は
+//! 行に合わせて動かす。[`MovedMarks`]）。
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -90,8 +96,8 @@ use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    CharCommand, Continuation, Mode, OnLeave, Operator, Register, RegisterInsert, RegisterKind,
-    RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
+    CharCommand, Continuation, Mark, Mode, OnLeave, Operator, Register, RegisterInsert,
+    RegisterKind, RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
 
@@ -261,6 +267,35 @@ const EX_COMMANDS: &[&str] = &[
     ":s/o/<&>/<CR>:s/[ab]/~\\u~/g",
     ":s/a/~x/<CR>:%&&",
 ];
+/// 飛ぶ移動（`''` とジャンプリストに前の位置を覚える）と、覚えるかが紛らわしいもの（`:2` は覚えない。`:s` は
+/// 置き換えたら覚える。`m'` は今の位置を覚える）。`H` `M` `L` は画面の高さで決まるので作らない
+const JUMPS: &[&str] = &[
+    "G",
+    "gg",
+    "3G",
+    "2gg",
+    "50%",
+    "%",
+    "{",
+    "}",
+    "(",
+    ")",
+    "n",
+    "N",
+    "*",
+    "#",
+    "/o<CR>",
+    "?a<CR>",
+    ":2<CR>",
+    ":$<CR>",
+    ":s/o/Z/<CR>",
+    ":g/o/s/o/Q/<CR>",
+    ":><CR>",
+    "m'",
+    "m`",
+    "y}",
+    "dG",
+];
 const OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
     "it", "at", "ip", "ap", "i<", "a<", "is", "as",
@@ -299,6 +334,7 @@ const TYPED: &[&str] = &[
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
     "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-t", "C-d", "C-o", "C-y",
+    "C-i",
 ];
 /// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
 const REPLACED: &[&str] = &[
@@ -655,6 +691,26 @@ fn case(rng: &mut Rng, wide: bool) -> Case {
     case_on(rng, lines, commands)
 }
 
+/// いくつか飛んでから、前の位置へ戻る（`''` とバッククォート 2 つ）・ジャンプリストをたどる（`Ctrl-O` `Ctrl-I`。ときどき
+/// 回数も）。始めは飛ぶ移動（前のコマンドが 1 文字を読むキーで終わっても、Ctrl のキーを読ませない。モジュールの
+/// 説明の「作らないキー」）
+fn jump_command(rng: &mut Rng) -> String {
+    let mut keys = String::new();
+    for _ in 0..=rng.below(3) {
+        keys += rng.pick(JUMPS);
+    }
+    for _ in 0..=rng.below(4) {
+        let count = rng.pick(&["", "", "", "2", "3", "9"]);
+        match rng.below(7) {
+            0..=2 => keys.extend([count, "<C-o>"]),
+            3 | 4 => keys.extend([count, "<C-i>"]),
+            5 => keys += rng.pick(&["''", "``"]),
+            _ => keys += rng.pick(JUMPS),
+        }
+    }
+    keys
+}
+
 /// 行 `lines`（最後の空の行は外す）にカーソルを置き、`commands` でコマンドを作った例
 fn case_on(
     rng: &mut Rng,
@@ -695,6 +751,12 @@ fn case_on(
     if one.chance(10) {
         let at = one.below(commands.len() + 1);
         commands.insert(at, one_command(&mut one));
+    }
+    // 飛んでから戻る・たどるキー（[`jump_command`]）も、同じく別の乱数で
+    let mut jumps = Rng(rng.0 ^ 0x27D4_EB2F_1656_67C5);
+    if jumps.chance(20) {
+        let at = jumps.below(commands.len() + 1);
+        commands.insert(at, jump_command(&mut jumps));
     }
     Case {
         lines,
@@ -877,6 +939,8 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         .args(["-c", &format!("call setreg('\"', '{REGISTER}', 'c')")])
         .arg("-c")
         .arg(format!("call cursor({}, {})", line + 1, column + 1))
+        // ファイルを開いた所を覚えたジャンプリストを空にする（`''` はそこのまま。zz の側も合わせる）
+        .args(["-c", "clearjumps"])
         .arg("-c")
         .arg(format!("call feedkeys(\"{keys}\", \"tx\")"))
         .arg("-c")
@@ -946,6 +1010,15 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         vim.vim.memory.registers.yanked = Some(register);
         let newline = if ends_with_newline() { "\n" } else { "" };
         vim.text = StringText::new(case.text() + newline);
+        // Neovim はファイルを開いた所（1 行目の最初の空白でない文字）を `''` に覚えている
+        let opened = VimText::new(&vim.text).first_non_blank(0);
+        vim.vim.memory.marks.insert(
+            '\'',
+            Mark {
+                line: 0,
+                column: opened,
+            },
+        );
         let start = case.offset();
         vim.selection = start..start;
         // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）
@@ -957,10 +1030,14 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         // 直前のキーが失敗したか・失敗したすぐあとに `g` を打ったか（[`Skip::MappingAfterFailure`]）
         let mut failed_before = false;
         let mut g_after_failure = false;
+        let mut moved = MovedMarks::default();
         for key in key_tokens(&case.commands.concat()) {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
-                .or((changed_nothing_before && pastes(&vim, key)).then_some(Skip::ChangedNothing));
+                .or((changed_nothing_before && pastes(&vim, key)).then_some(Skip::ChangedNothing))
+                .or(moved.used(&vim, key).then_some(Skip::MarkMovedByEdit));
+            let text_before = vim.text.as_str().to_string();
+            let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
             let before = may_change(&vim, key).then(|| {
                 (
@@ -982,6 +1059,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             known = known.or(failed.then_some(Skip::FailedMotion));
             let shifted = before_shift.is_some_and(|before| remembered_column(&vim) != before);
             known = known.or(shifted.then_some(Skip::ShiftCommandColumn));
+            moved.note(&vim, &text_before, line_move);
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -1253,6 +1331,84 @@ fn shifts_lines(vim: &Harness, key: &str) -> bool {
         rest = chars.as_str();
     }
     rest.starts_with(['>', '<'])
+}
+
+/// 次に `key` を打つと、行を動かす Ex コマンド（`:m0` `:g/x/m0` など）を送る。中身の同じ行を入れ替えると
+/// テキストは変わらないが、Neovim は印を行と一緒に動かす（[`MovedMarks`]）
+fn moves_lines(vim: &Harness, key: &str) -> bool {
+    let Mode::CommandLine(command_line) = &vim.vim.mode else {
+        return false;
+    };
+    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
+        return false;
+    }
+    let rest = command_line.text.trim_start_matches(|ch: char| {
+        ch.is_ascii_digit() || matches!(ch, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ' | '\'')
+    });
+    rest.starts_with('m') || (rest.starts_with(['g', 'v']) && rest.contains("/m"))
+}
+
+/// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリストの位置）。Neovim は
+/// 行に合わせて動かし、zz は動かさない（台帳の決めごと）。それを使うキー（`'a` `''` バッククォート 2 つ `Ctrl-O` `Ctrl-I`）を
+/// 打つ例は比べない（[`Skip::MarkMovedByEdit`]）。位置そのもので覚えるので、編集のあとで同じ位置を覚え直した
+/// ものも比べない（比べないほうへ倒す）
+#[derive(Default)]
+struct MovedMarks {
+    stale: Vec<Mark>,
+}
+
+impl MovedMarks {
+    /// 次に `key` を打つと、行を動かす編集のときに覚えていた位置へ動く
+    fn used(&self, vim: &Harness, key: &str) -> bool {
+        if self.stale.is_empty() {
+            return false;
+        }
+        let memory = &vim.vim.memory;
+        let pending = &vim.vim.pending;
+        match pending.continuation {
+            Some(Continuation::Char(CharCommand::JumpMark(_))) => {
+                let name = match key {
+                    "`" => '\'',
+                    _ => key.chars().next().unwrap_or_default(),
+                };
+                memory
+                    .marks
+                    .get(&name)
+                    .is_some_and(|mark| self.stale.contains(mark))
+            }
+            None if vim.vim.mode == Mode::Normal
+                && pending.operator.is_none()
+                && matches!(key, "<C-o>" | "<C-i>") =>
+            {
+                memory
+                    .jumps
+                    .places()
+                    .iter()
+                    .any(|place| self.stale.contains(place))
+            }
+            _ => false,
+        }
+    }
+
+    /// `key` を打ったあと（打つ前のテキストは `before`。`moves` は行を動かす Ex コマンド）: 行の数が変わった・
+    /// 2 行以上が変わった（`gq` で行をつないで分け直した・`:m` で入れ替えたものも含む）なら、今覚えている位置を
+    /// すべて動いたものにする（1 行の中の編集では、Neovim も印を動かさない）
+    fn note(&mut self, vim: &Harness, before: &str, moves: bool) {
+        let before: Vec<&str> = before.split('\n').collect();
+        let after: Vec<&str> = vim.text.as_str().split('\n').collect();
+        let changed = before
+            .iter()
+            .zip(&after)
+            .filter(|(before, after)| before != after)
+            .count();
+        if !(moves || before.len() != after.len() || changed >= 2) {
+            return;
+        }
+        let memory = &vim.vim.memory;
+        self.stale.extend(memory.marks.values().copied());
+        self.stale.extend(memory.unsettled_jump);
+        self.stale.extend(memory.jumps.places());
+    }
 }
 
 /// `j` `k` で保ちたい列（決めていなければカーソルの列）
@@ -2134,8 +2290,38 @@ fn every_skip_has_a_case() {
             Skip::WideSentenceEnd => ("|テスト。foo", ")"),
             Skip::WideWordStar => ("|ｏ ｆｏ", "*"),
             Skip::EmptyRegisterVisualPut => ("|\nabc", "Yjvlp"),
+            Skip::MarkMovedByEdit => ("|a\nb", "Gdd''"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
+    }
+}
+
+/// 行を足す・消す・動かす編集のときに覚えていた位置を使うときだけ比べない（1 行の中の編集のあとや、編集の
+/// あとで覚えた位置なら比べる）
+#[test]
+fn only_places_remembered_before_lines_moved_are_skipped() {
+    for (marked, keys) in [
+        ("|a\nb", "Gdd''"),
+        ("|a\nb\nc", "Gdd<C-o>"),
+        ("|a\nb\nc", "Gyyp<C-i>"),
+        ("|a\nb\nc", "maGdd`a"),
+        ("|a\na\nb", "G:m0<CR><C-o>"),
+        ("|a\nb\nc", "G:%s/./Z/<CR>``"),
+    ] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::MarkMovedByEdit),
+            "{marked:?} {keys:?}"
+        );
+    }
+    for (marked, keys) in [
+        ("|ab\ncd", "Gx<C-o>"),
+        ("|ab\ncd", "Gx''"),
+        ("|ab\ncd\nef", "ddjgg<C-o>"),
+        ("|ab\ncd\nef", "ddjgg''"),
+        ("|ab\ncd", "Gdd"),
+    ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }
 
@@ -2468,6 +2654,102 @@ fn percent_is_compared_with_the_builtin_percent() {
             ("009| foo", ">%"),
             ("009| foo", "d%"),
             ("  |(\na\n)\n  b", "d%"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// ジャンプリスト（`Ctrl-O` `Ctrl-I`）と、飛ぶ前の位置 `''` との関わり。Neovim があるときだけ
+#[test]
+fn jumps_are_compared_with_neovim() {
+    let Some(dir) = nvim_scratch("jumps") else {
+        return;
+    };
+    let lines = "|a\nb\nc\nd\ne\nf\ng\nh";
+    let many = format!(
+        "|{}",
+        (0..120)
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let climb = (1..=110)
+        .flat_map(|line| [line.to_string(), "G".to_string()])
+        .collect::<String>()
+        + "99<C-o>";
+    let found = differences(
+        &[
+            // 戻る・進む。回数。たどれなければ動かない
+            (lines, "3G5G7G<C-o>"),
+            (lines, "3G5G7G<C-o><C-o>"),
+            (lines, "3G5G7G<C-o><C-o><C-i>"),
+            (lines, "3G5G7G2<C-o>"),
+            (lines, "3G5G7G3<C-o>"),
+            (lines, "3G5G7G4<C-o>"),
+            (lines, "3G5G7G9<C-o>"),
+            (lines, "3G5G7G<C-i>"),
+            (lines, "3G5G7G<C-o><C-o>2<C-i>"),
+            (lines, "3G5G7G<C-o><C-o>3<C-i>"),
+            // 戻っている途中で飛ぶと末尾に足す（先は切らない）
+            (lines, "3G5G7G<C-o><C-o>2G<C-o>"),
+            (lines, "3G5G7G<C-o><C-o>2G<C-o><C-o>"),
+            (lines, "3G5G7G<C-o><C-o>2G<C-o><C-o><C-o>"),
+            // 同じ行は 1 つにまとめる
+            (lines, "3G5G3G<C-o>"),
+            (lines, "3G5G3G<C-o><C-o>"),
+            (lines, "3G5G3G<C-o><C-o><C-o>"),
+            (lines, "Gggj<C-o>"),
+            // 先端から戻ると今の位置も覚える（`''` もそこ）
+            (lines, "3G5G<C-o>''"),
+            (lines, "3G5G<C-o><C-o>''"),
+            (lines, "3G5G<C-o>``<C-o>"),
+            (lines, "5G<C-o><C-i>''"),
+            // `''` と `m'` も覚える。`:2` は覚えない。`:s` は置き換えたら覚える
+            (lines, "3G''<C-o>"),
+            (lines, "3G''<C-o><C-o>"),
+            (lines, "3Gm'5G<C-o><C-o>"),
+            (lines, "3Gm'j5G<C-o><C-o>"),
+            (lines, "3G:6<CR><C-o>"),
+            (lines, "3G:6<CR>''"),
+            (lines, "3G:6<CR>:s/f/Z/<CR><C-o>"),
+            (lines, "3G:6<CR>:s/q/Z/<CR><C-o>"),
+            (lines, "3G:6<CR>:s/f/Z/<CR>''"),
+            (lines, "3G:6<CR>:1s/a/Z/<CR><C-o><C-o>"),
+            (lines, "3G:6<CR>:g/b/s/b/Z/<CR><C-o>"),
+            (lines, "3G:6<CR>:g/b/s/b/Z/<CR>''"),
+            (lines, "3G:6<CR>:g/[bc]/s/./Z/<CR><C-o><C-o>"),
+            (lines, "2G:4d<CR><C-o>"),
+            (lines, "3G:6<CR>:1><CR><C-o>"),
+            // 列も覚える。行が短くなっていれば行末
+            ("ab|cd\nx\nefgh", "G$<C-o>"),
+            ("abcd\nx\nef|gh", "gg$x<C-o><C-i>"),
+            ("x\naあ|b\ny", "ggj$xk<C-o>"),
+            ("abcde|f\nx\nabcdefgh", "G$<C-o>jj"),
+            // 検索・`*`・`%`・文
+            ("foo |bar\nx\nfoo bar", "/bar<CR>n<C-o><C-o><C-i>"),
+            ("foo |bar\nx\nfoo bar", "*<C-o>"),
+            ("(a\n|b\n)", "%<C-o><C-i>"),
+            ("a. b. |c.\n\nd. e.", "(((<C-o>2<C-o>"),
+            // 括弧・タグのテキストオブジェクトも、選ぶ前の位置を覚える（見つからなくても。選択を広げるときは覚えない）
+            ("a (b|c) <x>y</x>\nz\nq", "yi(j''"),
+            ("a (b|c) <x>y</x>\nz\nq", "vi(<Esc>j<C-o>"),
+            ("a (b|c) <x>y</x>\nz\nq", "vlli(<Esc>j<C-o>"),
+            ("a (bc) <x>|y</x>\nz\nq", "yitj<C-o>"),
+            ("a (bc)\n|z\nq", "di(k<C-o>"),
+            ("a (bc)\n|z\nq", "di(k''"),
+            // オペレータのあとの `Ctrl-O` は打ちかけを捨てる。Visual では何もしない
+            (lines, "3G5Gd<C-o>j"),
+            (lines, "3G5Gv<C-o>d"),
+            // Insert モードの `Ctrl-O` のあとの Normal の `Ctrl-O`
+            (lines, "3G5Gi<C-o><C-o>Z<Esc>"),
+            // マクロの中で
+            (lines, "qq3G<C-o>q5G@q"),
+            (lines, "qq<C-o>jq@q"),
+            // 100 か所を超えたら一番古いものを捨てる
+            (&many, &climb),
+            (&many, &format!("{climb}<C-o>")),
         ],
         &dir,
     );

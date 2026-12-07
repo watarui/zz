@@ -249,6 +249,9 @@ pub enum Skip {
     /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る。Neovim は選択を
     /// 消してから失敗し、zz は選択を残す
     EmptyRegisterVisualPut,
+    /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリスト）へ、`'a` `` `a ``
+    /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない
+    MarkMovedByEdit,
 }
 
 impl Skip {
@@ -278,6 +281,7 @@ impl Skip {
         Self::EmptyText,
         Self::LineBreakRetyped,
         Self::EmptyRegisterVisualPut,
+        Self::MarkMovedByEdit,
     ];
 }
 
@@ -841,6 +845,27 @@ pub const NOTES: &[Note] = &[
         crate::text!("Rarely met. Gives the same result as long as the text has a line"),
     )
     .on(&[Row::unbound("\"1-\"9", NORMAL_VISUAL)]),
+    differs(
+        &["m", "'", "`", "gv", "Ctrl-O", "Ctrl-I"],
+        crate::text!(
+            "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text"
+        ),
+        crate::text!(
+            "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere"
+        ),
+        skipped(Skip::MarkMovedByEdit),
+        crate::text!(
+            "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change"
+        ),
+    )
+    .on(&[
+        Row::key('m'),
+        Row::key('\''),
+        Row::key('`'),
+        Row::after(G, 'v'),
+        Row::ctrl('o'),
+        Row::ctrl('i'),
+    ]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["q", "@a"],
@@ -985,6 +1010,18 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::key_in('u', Places::NORMAL), Row::ctrl('r')]),
+    differs(
+        &["Ctrl-I"],
+        crate::text!(
+            "Tab is the same key as `Ctrl-I`: in Normal mode it goes forward in the jump list"
+        ),
+        crate::text!("Only `Ctrl-I` goes forward. Tab in Normal mode does nothing"),
+        NOT_GENERATED,
+        crate::text!(
+            "zz tells Tab and `Ctrl-I` apart, as other apps do. Tab in Normal mode stays free, so pressing it by habit does not move the cursor"
+        ),
+    )
+    .on(&[Row::ctrl('i')]),
     // Neovim と違う。差分テストの外
     differs(
         &["/", "?", ":s", ":g"],
@@ -1020,24 +1057,31 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('q'), Row::key('@')]),
     differs(
-        &["m", "'", "`", "gv"],
+        &["Ctrl-O", "Ctrl-I"],
         crate::text!(
-            "Marks (`ma`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text"
+            "The jump list also keeps places in other files: `Ctrl-O` goes back into the file you were in before"
         ),
         crate::text!(
-            "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere"
+            "Each tab has its own jump list: `Ctrl-O` and `Ctrl-I` go only through places in the file of this tab and never switch tabs"
         ),
         OUT_OF_SCOPE,
         crate::text!(
-            "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change"
+            "A zz tab holds one file, and each tab keeps its own Vim state. Going back across tabs needs a jump list shared by the tabs (`gt` and `Ctrl-^` switch tabs)"
         ),
     )
-    .on(&[
-        Row::key('m'),
-        Row::key('\''),
-        Row::key('`'),
-        Row::after(G, 'v'),
-    ]),
+    .on(&[Row::ctrl('o'), Row::ctrl('i')]),
+    differs(
+        &["''", "Ctrl-O"],
+        crate::text!(
+            "Right after a file is opened, `''` and the jump list hold the start of line 1, so before any jump `''` and `Ctrl-O` go there"
+        ),
+        crate::text!(
+            "Both start empty: before the first jump, `''` says the mark is not set and `Ctrl-O` does nothing"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!("Rarely needed: `gg` goes to the top of the file"),
+    )
+    .on(&[Row::key('\''), Row::ctrl('o')]),
     // カーソルを動かすキー（`j` `k` `G` など）はどれも 3 行を残してスクロールするが、行き先は Neovim と同じなので、
     // 文の例に出すだけでキーの欄には載せず、行も指さない（載せたキーの行は指す決まり）。行き先が変わる `H` `L` と、
     // 表示の位置を決めるキーだけを指す（`M` の行き先は真ん中の行のままで、Neovim と同じ）
@@ -1168,16 +1212,6 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
     // 入れるつもり
-    note(
-        &["Ctrl-O", "Ctrl-I"],
-        crate::text!(
-            "`Ctrl-O` goes back to where the cursor was before a jump (`gg`, `G`, `/`, `%`, `'a` and the like), and `Ctrl-I` goes forward again"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "Widely used. When it comes, `Ctrl-O` in Normal mode goes to Vim (on Linux it now opens a file)"
-        ),
-    ),
     note(
         &["vi\"i\"", "va\"a\""],
         crate::text!(

@@ -95,6 +95,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.out.push(VimEffect::RunNormal {
                     lines: lines.collect(),
                     keys,
+                    keeps_jumps: false,
                 });
             }
             ExCommand::Set(option, toggle) => self.out.push(VimEffect::SetOption(option, toggle)),
@@ -202,6 +203,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn delete_lines(&mut self, lines: Range<usize>) {
         self.vim.mode = Mode::Normal;
         self.forget_line_undo();
+        let from = self.ex_cursor();
+        let since = self.out.len();
         let cursor = self.text.line_range(lines.start).start;
         let last = lines.end - 1;
         self.apply_linewise(
@@ -211,10 +214,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             cursor,
             Landing::FirstNonBlank,
         );
+        self.remember_ex_jump(from, since, &lines);
     }
 
     /// `:>` `:<`。カーソルは範囲の最後の行の最初の空白でない文字（`>>` と違う。Neovim と同じ）
     fn shift_ex(&mut self, lines: Range<usize>, direction: ShiftDirection, times: usize) {
+        let from = self.ex_cursor();
         self.remove_cursor_moves();
         let last = lines.end - 1;
         // 字下げが変わった行があれば最初の空白でない文字へ。どの行も変わらなければ（字下げのない行の `:<`）列を保つ
@@ -235,15 +240,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             Landing::FirstNonBlank
         };
+        let since = self.out.len();
         self.shift_lines(lines.start, last, direction, times, last, landing);
+        self.settle_jumps(&[from], since);
     }
 
-    /// `:{行番号}`。列を保つ（Neovim の既定 `nostartofline`）
+    /// `:{行番号}`。列を保つ（Neovim の既定 `nostartofline`）。飛ぶ移動ではない（`''` もジャンプリストも変えない。
+    /// Neovim と同じ）
     fn goto_line(&mut self, line: usize) {
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
         let cursor = self.cursor();
-        self.remember_jump(cursor);
         let column = self.kept_column(cursor);
         self.vim.memory.desired_column = Some(column);
         let line = line.min(self.text.last_line());

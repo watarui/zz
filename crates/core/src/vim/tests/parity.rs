@@ -392,7 +392,8 @@ const CASES: &[(&str, &str, &str)] = &[
     ("|foo bar\nfoo", "*:%s//X/g<CR>", "X bar\n|X"),
     ("|foo bar\nfoo", "/bar<CR>:%s//X<CR>", "|foo X\nfoo"),
     ("|a\nb\na", "/a<CR>:g//d<CR>", "|b"),
-    // 飛ぶ移動（`G` 検索 `%` `:4` 印へ）の前の位置へ `''` `` `` `` で戻る（戻るたびに入れ替わる）
+    // 飛ぶ移動（`G` 検索 `%` 印へ）の前の位置へ `''` `` `` `` で戻る（戻るたびに入れ替わる）。`:4` は飛ぶ移動
+    // ではない（`gg` の前へ戻る。Neovim で確かめた）
     (
         "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
         "G''",
@@ -415,7 +416,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
     (
         "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
-        ":4<CR>``",
+        "gg:4<CR>``",
         "fn main() {\n    let x = foo(a, |b);\n    let y = foo(b);\n}",
     ),
     (

@@ -269,6 +269,15 @@ key_table! {
     insert_ctrl_bracket_leaves_insert: Insert, Plain("<c-[>"), Mode(Normal), Mode(Normal);
     insert_ctrl_c_leaves_insert: Insert, Plain("<c-c>"), Mode(Normal), Mode(Normal);
 
+    // ---- ジャンプリスト: Normal の `Ctrl-O` で戻り `Ctrl-I` で進む（Linux でもファイルを開かない）。今のタブの中だけで、
+    // タブは移らない。Tab は `Ctrl-I` と別のキーで何もしない。Visual の `Ctrl-O` は何もしない ----
+    normal_ctrl_o_goes_back_in_the_jump_list: Normal, Plain("G<c-o>"), Nothing, Nothing;
+    normal_ctrl_i_goes_forward_again: Normal, Plain("G<c-o><c-i>"), Line(1), Line(1);
+    normal_ctrl_o_stays_in_the_tab: Normal, Plain("Ggt<c-o>"), SelectedTab(3), SelectedTab(3);
+    normal_ctrl_o_does_not_go_back_to_another_tab: Normal, Plain("gTGgt<c-o>"), Nothing, Nothing;
+    normal_tab_is_not_ctrl_i: Normal, Plain("G<c-o><tab>"), Nothing, Nothing;
+    visual_ctrl_o_does_nothing: Normal, Plain("Gggv<c-o>"), Mode(ModeKind::Visual), Mode(ModeKind::Visual);
+
     // ---- 検索: Vim は `/`（`g/` は何もしない）。検索バーの Cmd-F は macOS だけ（Linux の Ctrl-F は Vim の 1 画面下へ） ----
     normal_g_slash_does_nothing: Normal, Plain("g/"), Nothing, Nothing;
     normal_primary_f_opens_the_find_bar_only_on_macos: Normal, Primary("f"), FindBar, Line(1);

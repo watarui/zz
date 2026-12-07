@@ -60,7 +60,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Key::PageUp
             | Key::PageDown
             | Key::F2 => return,
-            // `Ctrl-I`（新しい位置へ戻る）は持っていないので、何もしない（打ちかけのコマンドはやめる）
+            // Tab は `Ctrl-I`（ジャンプリストを新しい位置へ進む）と別のキーで、何もしない（打ちかけのコマンドはやめる。
+            // Neovim は 2 つを同じキーとして扱う。台帳の Neovim との違い）
             Key::Tab => return self.clear_pending(),
         };
         if self.prefixed_key(ch) {

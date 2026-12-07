@@ -554,6 +554,29 @@ fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "c;\nc;\n");
 }
 
+/// `:norm` が各行の行頭へ動くのは、飛ぶ移動として覚えない（`Ctrl-O` で戻らない。Neovim と同じ）
+#[gpui_kit::test]
+fn norm_keeps_its_moves_to_the_lines_out_of_the_jump_list(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
+    keys(cx, ":%norm A;<enter>");
+    let after = text_cursor(&view, cx);
+    keys(cx, "<c-o>");
+    assert_eq!(text_cursor(&view, cx), after);
+}
+
+/// `:g/pattern/norm` は始める前の位置を 1 度だけ覚え、中のキーの飛ぶ移動（`gg`）は覚えない（Neovim と同じ）
+#[gpui_kit::test]
+fn global_norm_keeps_the_jumps_of_its_keys_out_of_the_jump_list(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
+    keys(cx, ":g/c/norm gg<enter>");
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "<c-o>");
+    assert_eq!(text_cursor(&view, cx), 0);
+    // `:norm` だけなら、中のキーの飛ぶ移動は覚える
+    keys(cx, ":3norm gg<enter><c-o>");
+    assert_eq!(text_cursor(&view, cx), "a\nb\n".len());
+}
+
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);

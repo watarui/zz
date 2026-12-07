@@ -394,7 +394,11 @@ impl DocumentView {
             VimEffect::FilterThroughExternal { range, command } => {
                 self.filter(range, command, window, cx);
             }
-            VimEffect::RunNormal { lines, keys } => self.run_normal(lines, &keys, window, cx),
+            VimEffect::RunNormal {
+                lines,
+                keys,
+                keeps_jumps,
+            } => self.run_normal(lines, &keys, keeps_jumps, window, cx),
             VimEffect::RunApp(command) => self.run_app(command, window, cx),
         }
         true

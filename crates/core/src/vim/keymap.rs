@@ -379,6 +379,9 @@ pub enum KeyCommand {
     ScrollView(Direction),
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
     ScrollCursorTo(ScreenPosition),
+    /// ジャンプリストを回数分たどる（`Ctrl-O` は古い位置へ戻る `Backward`、`Ctrl-I` は新しい位置へ進む `Forward`）。
+    /// 今のタブの中だけ
+    Jump(Direction),
     /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B` `Ctrl-^`。回数の読み方は [`tab_requests`]）
     Tab(TabMove),
     /// 書いて閉じる（`ZZ`。`:x`）
@@ -738,6 +741,9 @@ pub const VIM: &[Binding] = &[
     control('e', KeyCommand::ScrollView(Direction::Forward)),
     control('y', KeyCommand::ScrollView(Direction::Backward)),
     ctrl('^', NORMAL, Bound::Command(KeyCommand::Tab(TabMove::Alternate))).differs(BUFFERS_ARE_TABS),
+    // ジャンプリスト（Visual では Neovim と同じく何もしない。オペレータのあとでは打ちかけを捨てる）
+    ctrl('o', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Backward))),
+    ctrl('i', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Forward))),
     // `g` のあと
     motion('g', Motion::FirstLine(None))
         .after(Lead::G),
@@ -1141,12 +1147,12 @@ mod tests {
         }
     }
 
-    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 11 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
-    /// 前にいたタブ）
+    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 13 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
+    /// 前にいたタブ・ジャンプリスト）
     #[test]
-    fn control_keys_taken_are_the_eleven_vim_uses() {
+    fn control_keys_taken_are_the_thirteen_vim_uses() {
         let taken: String = (' '..='~').filter(|&ch| binds_ctrl(VIM, ch)).collect();
-        assert_eq!(taken, "^abdefruvxy");
+        assert_eq!(taken, "^abdefioruvxy");
     }
 
     const OPERATORS: [Operator; 12] = [

@@ -16,6 +16,7 @@ mod format;
 mod guide;
 mod highlight;
 mod input;
+mod jumplist;
 pub mod keymap;
 pub mod ledger;
 mod number;
@@ -42,6 +43,7 @@ pub use guide::{
 pub use highlight::SearchHighlight;
 pub use input::{Event, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
+pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use state::Settings;
 
@@ -201,6 +203,28 @@ impl Vim {
     #[must_use]
     pub fn failed(&self) -> bool {
         self.failed
+    }
+
+    /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。
+    /// Shell が `:norm` で各行の行頭へキー（`{行}G0`）で動くときと、`:g` から押したキーを、飛ぶ移動として覚えない
+    /// のに使う（Neovim は `:norm` の行へ動くのも、`:g` の中の飛ぶ移動も覚えない）
+    #[must_use]
+    pub fn kept_jumps(&self) -> KeptJumps {
+        KeptJumps {
+            context: self.memory.marks.get(&'\'').copied(),
+            unsettled: self.memory.unsettled_jump,
+            jumps: self.memory.jumps.clone(),
+        }
+    }
+
+    /// [`Vim::kept_jumps`] で取っておいた飛ぶ前の位置に戻す
+    pub fn restore_jumps(&mut self, kept: KeptJumps) {
+        match kept.context {
+            Some(context) => self.memory.marks.insert('\'', context),
+            None => self.memory.marks.remove(&'\''),
+        };
+        self.memory.unsettled_jump = kept.unsettled;
+        self.memory.jumps = kept.jumps;
     }
 
     /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。

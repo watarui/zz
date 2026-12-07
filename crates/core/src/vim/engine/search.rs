@@ -8,8 +8,8 @@ use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternK
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
 use crate::vim::state::{
-    CaseOptions, CommandLine, Highlight, LastSearch, SearchOffset, SearchSource, SmartCase, Visual,
-    VisualKind,
+    CaseOptions, CommandLine, Highlight, LastSearch, Operator, SearchOffset, SearchSource,
+    SmartCase, Visual, VisualKind,
 };
 
 use super::Step;
@@ -219,13 +219,33 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.force = line.force;
                 // 探して消したものは、1 行の中でも `"1` へ（Neovim の `use_reg_one`）
                 self.register_one = true;
+                let since = self.out.len();
                 self.apply_operator(operator, origin, target, kind, false);
+                self.remember_search_jump(origin, since, Some((operator, kind)));
             }
             (Some((target, _)), None) => {
-                self.remember_jump(origin);
+                let since = self.out.len();
                 self.move_found(target);
+                self.remember_search_jump(origin, since, None);
             }
             (None, _) => self.restore_cursor(origin),
+        }
+    }
+
+    /// 見つけた所へ動いた（`since` から後ろの依頼）あとで、探す前の位置 `from` を飛ぶ前の位置として覚える
+    /// （Neovim は見つけたら `setpcmark` する）。行単位の `d` `c` のあとはジャンプリストにだけ足す（探す前の行ごと
+    /// 消えるので、Neovim は `''` を前のものに戻す。[`Self::apply_motion`] と同じ）
+    fn remember_search_jump(
+        &mut self,
+        from: usize,
+        since: usize,
+        operator: Option<(Operator, MotionKind)>,
+    ) {
+        match operator {
+            Some((Operator::Delete | Operator::Change, MotionKind::Linewise)) => {
+                self.record_jumps(&[from]);
+            }
+            _ => self.settle_jumps(&[from], since),
         }
     }
 
@@ -293,8 +313,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             };
             offset = found.start;
         }
-        self.remember_jump(cursor);
+        let since = self.out.len();
         self.move_found(offset);
+        self.remember_search_jump(cursor, since, None);
     }
 
     /// 選んだ文字列を探すパターン。行をまたぐなら行ごとに改行でつなぐ（行単位なら行末の改行を含めない。
@@ -375,12 +396,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let cursor = self.cursor();
+        let since = self.out.len();
         if let Some((operator, _)) = self.vim.pending.operator {
             self.register_one = true;
             self.apply_operator(operator, cursor, target, kind, false);
+            self.remember_search_jump(cursor, since, Some((operator, kind)));
         } else {
-            self.remember_jump(cursor);
             self.move_found(target);
+            self.remember_search_jump(cursor, since, None);
         }
     }
 

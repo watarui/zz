@@ -218,6 +218,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         self.forget_line_undo();
+        let from = self.ex_cursor();
+        let cursor_deleted = deleted.contains(&self.text.line(from));
         // 行ごとの `:d` と同じく、消した行を順に番号のレジスタへ入れる（名前のないレジスタには最後に消した行が
         // 残る。Vim と同じ）
         for line in deleted {
@@ -225,7 +227,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let from = self.lines_span(line, line);
             self.store_register(register, Taken::Delete(Removal::LINES), vec![from]);
         }
+        let since = self.out.len();
         self.replace_lines(lines, &kept, cursor_line, Landing::FirstNonBlank);
+        // `:g` は始める前の位置を飛ぶ前の位置として覚える（その行を消したなら、`:d` と同じくジャンプリストにだけ）
+        if cursor_deleted {
+            self.record_jumps(&[from]);
+        } else {
+            self.settle_jumps(&[from], since);
+        }
         self.notify(Notice::FewerLines(total - kept.len()));
     }
 }

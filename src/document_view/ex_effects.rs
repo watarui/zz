@@ -243,11 +243,14 @@ impl DocumentView {
         &mut self,
         lines: Vec<usize>,
         keys: &str,
+        keeps_jumps: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
+        // `:g` から押したキーの飛ぶ移動は覚えない（Neovim と同じ）
+        let kept_for_global = keeps_jumps.then(|| self.vim.machine.kept_jumps());
         self.begin_history_step(cx);
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
@@ -258,8 +261,13 @@ impl DocumentView {
             }
             let before = count(self, cx);
             let at = self.vim.now();
-            let position = format!("{}G0", target + 1);
-            for ch in position.chars().chain(keys.chars()) {
+            // 行頭へ動く `G` は、飛ぶ移動として覚えない（Neovim は `:norm` の行へカーソルを置くだけ）
+            let kept = self.vim.machine.kept_jumps();
+            for ch in format!("{}G0", target + 1).chars() {
+                self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+            }
+            self.vim.machine.restore_jumps(kept);
+            for ch in keys.chars() {
                 let handled =
                     self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
                 if handled && self.vim.failed {
@@ -280,6 +288,9 @@ impl DocumentView {
             let after = count(self, cx);
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);
+        }
+        if let Some(kept) = kept_for_global {
+            self.vim.machine.restore_jumps(kept);
         }
         self.commit_history_step(cx);
     }

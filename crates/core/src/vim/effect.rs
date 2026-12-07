@@ -101,10 +101,13 @@ pub enum VimEffect {
         command: String,
     },
     /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
-    /// Shell が増減した行数をあとの行にずらしながら順に当てる）
+    /// Shell が増減した行数をあとの行にずらしながら順に当てる）。行頭へ動くのは飛ぶ移動として覚えない
+    /// （[`crate::vim::Vim::kept_jumps`]）
     RunNormal {
         lines: Vec<usize>,
         keys: String,
+        /// 押したキーの飛ぶ移動も覚えない（`:g` から。Neovim は `:g` の中では `''` もジャンプリストも変えない）
+        keeps_jumps: bool,
     },
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。コマンドの表の Action を送る）
     RunApp(CommandId),
