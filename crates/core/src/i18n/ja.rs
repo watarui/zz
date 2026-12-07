@@ -142,7 +142,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Added", "追加済み"),
     (
         "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)",
-        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打ったReplace モードのあとも、`\".` はReplace モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
+        "Backspace・`Ctrl-w`・`Ctrl-u`・Tab を打った Replace モードのあとも、`\".` は Replace モードが残した文字列を持つ（同じ `\".p` は同じ 3 つの空白を入れる）",
     ),
     ("After Z", "Z のあと"),
     ("After ] or [", "] か [ のあと"),
@@ -703,7 +703,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode",
-        "Replace モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行してReplace モードへ戻る",
+        "Replace モード（`R`）の `Ctrl-o` は、Normal のコマンドを 1 つ実行して Replace モードへ戻る",
     ),
     (
         "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)",
@@ -2102,7 +2102,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)",
-        "`\".` はReplace モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
+        "`\".` は Replace モードで打ったキーを持ち、`\".p`（Insert モードの `Ctrl-r .`）はそれを Insert モードで打ち直す。Backspace は消し、Tab はそこから次のタブ位置まで埋める（`xab` の a の上で `R<Tab><Esc>` は 3 つの空白を入れ、そのあとの `\".p` は 4 つ入れる）",
     ),
     (
         "`'.` jumps to the line of the last change, and `g;` `g,` go back and forth through the places of earlier changes",
