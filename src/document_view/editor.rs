@@ -40,9 +40,10 @@ use super::DocumentView;
 use crate::highlight::{self, ColumnColors};
 
 /// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと・検索バーで一致へ動いたり
-/// 置き換えたりしたあと・元に戻したあとに、zz がこの段の数を空けてスクロールする（[`DocumentView::reveal_cursor`]
-/// [`DocumentView::reveal_later`]）。一括置換のプレビューで本文が低くなったときも、今の一致の上下を空け直す
-/// （[`LayoutWatch`]）。Vim の `zt` `Ctrl-E` なども同じ数を空ける
+/// 置き換えたりしたあと・元に戻したあと・差分の一覧で変更へ動いたあと・同じ語を選ぶ（Cmd-D）で出現を足したあと・
+/// `zz file:line` で行を指して開いたあとに、zz がこの段の数を空けてスクロールする（[`DocumentView::reveal`]）。
+/// 一括置換のプレビューで本文が低くなったときも、今の一致の上下を空け直す（[`LayoutWatch`]）。
+/// マウス・ホイール・表表示・スクロールだけの頼みでは空けない。Vim の `zt` `Ctrl-E` なども同じ数を空ける
 /// （[`zz_core::vim::Viewport::scroll_margin`]）。画面が低ければ [`scroll_margin`] で抑える。
 ///
 /// ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より下までスクロールさせる所）を

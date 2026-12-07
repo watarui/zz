@@ -1,7 +1,9 @@
 //! カーソルを動かしたとき、カーソルの上下に [`SCROLL_MARGIN`] 段を空けて見せる（Vim の 'scrolloff'）。
 //!
 //! キーで上下に動かしたとき（Vim を使うときの `j` `k`、使わないときの ↓ ↑）と、検索バーで一致へ動いたとき・
-//! 置き換えたとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、メニュー、Cmd-Z）。
+//! 置き換えたとき・一括置換のプレビューで本文が低くなったとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、
+//! メニュー、Cmd-Z）、同じ語を選ぶ（Cmd-D）で出現を足したとき。差分の一覧の次の変更 / 前の変更は
+//! `diff_view::ui_tests`、`zz file:line` は `workspace::ui_tests::arguments_tests` で確かめる。
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
 //! 隠れていないことも確かめる。ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より
@@ -9,20 +11,18 @@
 
 use std::sync::Arc;
 
-use gpui_kit::base::input::{BufferPoint, Redo, Undo};
+use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::text::TextSource as _;
 
 use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
-use crate::actions::OpenFind;
+use crate::actions::{OpenFind, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
-use crate::rope_text::RopeText;
-use crate::test_support::{click, render};
+use crate::test_support::{self, Room, click, render};
 
 /// `l1`〜`l{count}` の行（最後に改行）
 fn numbered(count: usize) -> String {
@@ -43,72 +43,27 @@ fn with_marks(count: usize, marks: &[usize]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// カーソルの段の上と下に、全部見えている段の数。描き直してから数える
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Room {
-    /// カーソルの段（0 始まりの、折り返しを数えた段）
-    row: usize,
-    above: usize,
-    below: usize,
-    /// 一番上に見えている段（欠けていない段）
-    top: usize,
-}
-
 fn room(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Room {
     room_at(view, cx, DocumentView::shown_cursor)
 }
 
-/// [`room`] の、`cursor` が答える位置（描いているカーソルでなく、エディタコンポーネントのカーソルなど）で数えるもの
+/// [`test_support::room_at`] に、数える所（本文の枠）がステータスバーに隠れていないことの確かめを足したもの
 fn room_at(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
     cursor: impl Fn(&DocumentView, &gpui_kit::App) -> usize,
 ) -> Room {
-    cx.update(TestWindowExt::render_frame);
-    cx.run_until_parked();
+    let room = test_support::room_at(view, cx, cursor);
     cx.update(|window, cx| {
         let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
-        let view = view.read(cx);
-        let cursor = cursor(view, cx);
-        let state = view.editor.read(cx);
-        let bounds = state.text_bounds().expect("the editor has been laid out");
-        // 数える所（本文の枠）は、ステータスバーに隠れていない
+        let bounds = view.read(cx).editor.read(cx).text_bounds();
+        let bounds = bounds.expect("the editor has been laid out");
         assert!(
             bounds.bottom() <= status_top,
             "{bounds:?} の下がステータスバー（{status_top:?}）に隠れる"
         );
-        let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
-        let top = -state.scroll_y_f64() / line_height;
-        let height = f64::from(f32::from(bounds.size.height)) / line_height;
-        // 1 px に満たない端数は、欠けていないとみなす
-        let slack = 1.0 / line_height;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "段の番号は小さい正の数"
-        )]
-        let (first, end) = (
-            (top - slack).ceil().max(0.0) as usize,
-            (top + height + slack).floor() as usize,
-        );
-        let text = RopeText(state.text());
-        let line = text.line_of(cursor);
-        let column = cursor - text.line_start(line);
-        let row = state
-            .display_map()
-            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
-            .row;
-        assert!(
-            first <= row && row < end,
-            "カーソルの段 {row} が見えていない（{first}..{end}）"
-        );
-        Room {
-            row,
-            above: row - first,
-            below: end - 1 - row,
-            top: first,
-        }
-    })
+    });
+    room
 }
 
 /// `key` を `times` 回押す。押すたびに、カーソルの下に `SCROLL_MARGIN` 段が空いていて、スクロールしたあとは
@@ -437,6 +392,23 @@ fn rebuilding_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContex
         "差分の行が出て高くなったプレビュー",
         100,
         Side::Below,
+    );
+}
+
+/// Vim を使わないとき、同じ語を選ぶ（Cmd-D）で画面の外の次の出現を足すと、足した出現の上下に 3 段を空けて見せる
+#[gpui_kit::test]
+fn selecting_the_next_occurrence_off_the_screen_shows_it_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[0, 150]), without_vim);
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    let now = room_at(&view, cx, |view, _| {
+        view.occurrences.last().map_or(0, |last| last.end)
+    });
+    assert_eq!(
+        (now.row, now.below),
+        (150, SCROLL_MARGIN),
+        "{now:?}\n{}",
+        summary(&view, cx)
     );
 }
 
