@@ -624,7 +624,7 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
         (FILTER, zz_core::text!("Filter Bar")),
-        (SORT, zz_core::text!("Sort panel")),
+        (SORT, zz_core::text!("Sort Bar")),
     ];
     if contexts.contains(&None) {
         return None;
@@ -1294,7 +1294,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         command(CommandId::CloseSort, CloseSort)
             .key_in(SORT, Exact("escape"))
-            .about(zz_core::text!("Close the Sort Panel")),
+            .about(zz_core::text!("Close the Sort Bar")),
         command(CommandId::CopyAsMarkdown, CopyAsMarkdown)
             .palette(
                 PaletteGroup::Table,

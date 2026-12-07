@@ -338,7 +338,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
     ("Close the Find Bar", "検索バーを閉じる"),
-    ("Close the Sort Panel", "表の並べ替えの欄を閉じる"),
+    ("Close the Sort Bar", "並べ替えバーを閉じる"),
     ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
     (
         "Close the tab (the next key says how)",
@@ -1587,12 +1587,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Sort (e.g. Age  -Date  Name:az  3:num)",
         "並べ替え（例: Age  -Date  Name:az  3:num）",
     ),
+    ("Sort Bar", "並べ替えバー"),
     ("Sort by This Column", "この列で並べ替え"),
     (
         "Sort lines (u removes duplicates, ! reverses)",
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
-    ("Sort panel", "表の並べ替えの欄"),
     ("Sorted by {}", "並べ替え: {}"),
     ("Sort…", "並べ替え…"),
     (
