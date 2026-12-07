@@ -364,18 +364,28 @@ impl DiffView {
             DiffBody::Computing { .. } => None,
             DiffBody::Unified(view) => Some(view.clone()),
             DiffBody::Split { left, right } => {
-                let half = if right.read(cx).has_focus(window, cx) {
-                    Half::Right
-                } else if left.read(cx).has_focus(window, cx) {
-                    Half::Left
-                } else {
-                    self.focused_half
-                };
-                Some(match half {
+                Some(match self.half_in_focus(left, right, window, cx) {
                     Half::Left => left.clone(),
                     Half::Right => right.clone(),
                 })
             }
+        }
+    }
+
+    /// 左右に並べた一覧のうち、フォーカスのある側。どちらにもなければ最後にあった側
+    fn half_in_focus(
+        &self,
+        left: &Entity<DocumentView>,
+        right: &Entity<DocumentView>,
+        window: &Window,
+        cx: &App,
+    ) -> Half {
+        if right.read(cx).has_focus(window, cx) {
+            Half::Right
+        } else if left.read(cx).has_focus(window, cx) {
+            Half::Left
+        } else {
+            self.focused_half
         }
     }
 
@@ -646,11 +656,7 @@ impl Render for DiffView {
         let status_bar = match &self.body {
             DiffBody::Unified(_) | DiffBody::Computing { .. } => None,
             DiffBody::Split { left, right } => {
-                if right.read(cx).has_focus(window, cx) {
-                    self.focused_half = Half::Right;
-                } else if left.read(cx).has_focus(window, cx) {
-                    self.focused_half = Half::Left;
-                }
+                self.focused_half = self.half_in_focus(left, right, window, cx);
                 let view = match self.focused_half {
                     Half::Left => left,
                     Half::Right => right,
