@@ -127,6 +127,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("annotations", "diff_listing"),
     ("is_listing", "is_diff_listing"),
     ("DiffRows", "DiffPreview"),
+    ("Surface", "BodyKind"),
 ];
 
 /// フォルダの下の `.rs` すべて

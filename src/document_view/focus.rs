@@ -77,14 +77,14 @@ impl FocusState {
 
 /// 本文の場所に見せているもの（フォーカスの置き先を決めるのに要る分だけ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Surface {
+pub(super) enum BodyKind {
     /// テキスト（差分の一覧も）
     Text,
     /// 表（`editing`: 入力欄でセルを書いている）
     Table { editing: bool },
 }
 
-impl Surface {
+impl BodyKind {
     fn of(body: &Body, cx: &App) -> Self {
         match body {
             Body::Text | Body::DiffListing(_) => Self::Text,
@@ -117,19 +117,19 @@ pub(super) enum FocusTarget {
 ///   Vim が上書きするが、日本語入力の変換にはエディタのフォーカスが要る）、コマンドラインを開いていればその入力欄
 ///   （パレットに出している間は動かさない）、それ以外は置き場所
 pub(super) fn focus_target(
-    surface: Surface,
+    body_kind: BodyKind,
     typing_directly: bool,
     mode: ModeKind,
     ex_ui: ExUi,
 ) -> FocusTarget {
     let command = mode == ModeKind::Command;
-    match surface {
-        Surface::Table { .. } if command => FocusTarget::CommandLine,
-        Surface::Table { editing: true } => FocusTarget::CellEditor,
-        Surface::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
-        Surface::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
-        Surface::Text if command => FocusTarget::CommandLine,
-        Surface::Table { editing: false } | Surface::Text => FocusTarget::Holder,
+    match body_kind {
+        BodyKind::Table { .. } if command => FocusTarget::CommandLine,
+        BodyKind::Table { editing: true } => FocusTarget::CellEditor,
+        BodyKind::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
+        BodyKind::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
+        BodyKind::Text if command => FocusTarget::CommandLine,
+        BodyKind::Table { editing: false } | BodyKind::Text => FocusTarget::Holder,
     }
 }
 
@@ -150,7 +150,7 @@ impl DocumentView {
     /// それ以外ではフォーカスの置き場所にフォーカスを置く（[`focus_target`]）
     pub(super) fn sync_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let target = focus_target(
-            Surface::of(&self.body, cx),
+            BodyKind::of(&self.body, cx),
             self.typing_directly(),
             self.vim.mode(),
             self.vim.ex_ui,
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn text_focus_follows_vim_mode() {
-        let target = |mode| focus_target(Surface::Text, mode == ModeKind::Insert, mode, BAR);
+        let target = |mode| focus_target(BodyKind::Text, mode == ModeKind::Insert, mode, BAR);
         assert_eq!(target(ModeKind::Insert), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Replace), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Normal), FocusTarget::Holder);
@@ -422,14 +422,14 @@ mod tests {
     #[test]
     fn text_focus_stays_on_editor_without_vim() {
         for mode in [ModeKind::Normal, ModeKind::Insert, ModeKind::Command] {
-            let target = focus_target(Surface::Text, true, mode, PALETTE_OPEN);
+            let target = focus_target(BodyKind::Text, true, mode, PALETTE_OPEN);
             assert_eq!(target, FocusTarget::Editor);
         }
     }
 
     #[test]
     fn command_line_in_palette_keeps_focus_where_it_is() {
-        let target = |ex_ui| focus_target(Surface::Text, false, ModeKind::Command, ex_ui);
+        let target = |ex_ui| focus_target(BodyKind::Text, false, ModeKind::Command, ex_ui);
         assert_eq!(target(PALETTE_OPEN), FocusTarget::Leave);
         assert_eq!(target(PALETTE_CLOSED), FocusTarget::CommandLine);
         assert_eq!(target(BAR), FocusTarget::CommandLine);
@@ -437,12 +437,12 @@ mod tests {
 
     #[test]
     fn table_focus_goes_to_cell_editor_only_while_editing() {
-        let target = |editing, mode| focus_target(Surface::Table { editing }, false, mode, BAR);
+        let target = |editing, mode| focus_target(BodyKind::Table { editing }, false, mode, BAR);
         assert_eq!(target(false, ModeKind::Normal), FocusTarget::Holder);
         assert_eq!(target(true, ModeKind::Normal), FocusTarget::CellEditor);
         // Vim OFF でも、表はキーを自分で受ける（エディタには置かない）
         let plain = focus_target(
-            Surface::Table { editing: false },
+            BodyKind::Table { editing: false },
             true,
             ModeKind::Insert,
             BAR,
