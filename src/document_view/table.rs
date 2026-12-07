@@ -36,7 +36,7 @@
 //!   解釈器、表のアクションの受け口、本文の場所に表を置く所とバーを置く所（`table/` で `DocumentView` の名前が
 //!   出るのはここだけ）
 //! - `lifecycle`: 表を作る（入力欄・`DataTable`・購読）
-//! - `commands`: 状態機械に起きたことを渡し、表の中で済む依頼を済ませて、残りを `Outcome` にする
+//! - `effects`: 状態機械に起きたことを渡し、表の中で済む依頼を済ませて、残りを `Outcome` にする
 //! - `input`: キーを受けるかの判断と、マウス・入力欄で起きたこと（`Ui`）を `TableEvent` に直す
 //! - `render`: 表を描く（`Render`）。`DataTable` に渡す描くための写しと、その入れ直し・スクロール・検索の一致のセル
 //! - `cells`: セルの見た目（色・見出し・行番号・セル）と、`DataTable` の問いへの答え
@@ -50,7 +50,7 @@
 
 mod cells;
 mod column_lines;
-mod commands;
+mod effects;
 mod filter;
 mod host;
 mod input;
