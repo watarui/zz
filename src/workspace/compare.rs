@@ -63,7 +63,7 @@ impl Workspace {
                 .read_from_clipboard()
                 .and_then(|item| item.text())
                 .map(|text| Compared {
-                    side: diff::Side {
+                    side: diff::DiffInput {
                         title: t("Clipboard").to_string(),
                         text: text.replace("\r\n", "\n").replace('\r', "\n").into(),
                     },
@@ -108,7 +108,7 @@ impl Workspace {
                 .map(|document| Compared {
                     // 同じファイルの別の版なので、タブの区切り文字で読む
                     delimiter: new.delimiter,
-                    side: diff::Side {
+                    side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text: document.text.into(),
                     },
@@ -208,7 +208,7 @@ impl Workspace {
             .load_file(path)
             .map(|(_, loaded)| Compared {
                 delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
-                side: diff::Side {
+                side: diff::DiffInput {
                     title,
                     text: loaded.text.into(),
                 },
@@ -228,7 +228,7 @@ impl Workspace {
 
 /// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）
 struct Compared {
-    side: diff::Side,
+    side: diff::DiffInput,
     delimiter: Option<Delimiter>,
 }
 
@@ -247,7 +247,7 @@ impl Compared {
 fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
     let view = view.read(cx);
     Compared {
-        side: diff::Side {
+        side: diff::DiffInput {
             title: view.title(cx),
             text: view.text(cx),
         },

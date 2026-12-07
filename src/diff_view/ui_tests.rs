@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{
-    CompareDirection, DiffLayout, DiffProgress, DiffScope, Granularity, Listings, Side,
+    CompareDirection, DiffInput, DiffLayout, DiffProgress, DiffScope, Granularity, Listings,
 };
 use zz_core::config::AppConfig;
 use zz_core::sheet::Delimiter;
@@ -25,8 +25,8 @@ use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, ren
 
 // ---- 補助 ----
 
-fn side(title: &str, text: &str) -> Side {
-    Side {
+fn side(title: &str, text: &str) -> DiffInput {
+    DiffInput {
         title: title.to_string(),
         text: text.into(),
     }

@@ -80,7 +80,7 @@ impl Granularity {
 
 /// 比べるテキストの片方
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Side {
+pub struct DiffInput {
     /// タブなどに出す名前
     pub title: String,
     /// 全文（タブの版ごとの写しをそのまま共有する。写さない）
@@ -418,8 +418,8 @@ enum State {
 
 #[derive(Debug, Clone)]
 pub struct Diff {
-    old: Side,
-    new: Side,
+    old: DiffInput,
+    new: DiffInput,
     direction: CompareDirection,
     layout: DiffLayout,
     scope: DiffScope,
@@ -432,12 +432,16 @@ pub struct Diff {
 impl Diff {
     /// `old`（変更前）と `new`（変更後）を比べる。最初は上下に、変更箇所だけを出す。
     /// 計算中の状態で作り、計算する [`Job`] を返す。行の中の変わった所は、文字ごとに比べる
-    pub fn new(old: Side, new: Side) -> (Self, Job) {
+    pub fn new(old: DiffInput, new: DiffInput) -> (Self, Job) {
         Self::with_granularity(old, new, Granularity::Characters)
     }
 
     /// [`Diff::new`] と同じ。行の中の変わった所を比べる細かさを決めて作る
-    pub fn with_granularity(old: Side, new: Side, granularity: Granularity) -> (Self, Job) {
+    pub fn with_granularity(
+        old: DiffInput,
+        new: DiffInput,
+        granularity: Granularity,
+    ) -> (Self, Job) {
         let mut diff = Self {
             old,
             new,
@@ -529,7 +533,7 @@ impl Diff {
 
     /// 画面の左（上）に名前を出す側。向きを逆にしても変わらない
     #[must_use]
-    pub fn left(&self) -> &Side {
+    pub fn left(&self) -> &DiffInput {
         match self.direction {
             CompareDirection::LeftToRight => &self.old,
             CompareDirection::RightToLeft => &self.new,
@@ -538,7 +542,7 @@ impl Diff {
 
     /// 画面の右（下）に名前を出す側
     #[must_use]
-    pub fn right(&self) -> &Side {
+    pub fn right(&self) -> &DiffInput {
         match self.direction {
             CompareDirection::LeftToRight => &self.new,
             CompareDirection::RightToLeft => &self.old,
@@ -547,13 +551,13 @@ impl Diff {
 
     /// 変更前（行の範囲のうち、変わっていない行と削除した行はこのテキストを指す）
     #[must_use]
-    pub fn old(&self) -> &Side {
+    pub fn old(&self) -> &DiffInput {
         &self.old
     }
 
     /// 変更後（行の範囲のうち、追加した行はこのテキストを指す）
     #[must_use]
-    pub fn new_side(&self) -> &Side {
+    pub fn new_side(&self) -> &DiffInput {
         &self.new
     }
 

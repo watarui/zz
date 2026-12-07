@@ -1,7 +1,7 @@
 use super::*;
 
-fn side(title: &str, text: &str) -> Side {
-    Side {
+fn side(title: &str, text: &str) -> DiffInput {
+    DiffInput {
         title: title.to_string(),
         text: Arc::from(text),
     }

@@ -51,7 +51,7 @@ fn compute(diff: &mut Diff, job: Job) {
 
 impl DiffRows {
     /// `old`（変更前）と `new`（変更後）を比べて見せる
-    pub fn new(old: diff::Side, new: diff::Side, cx: &mut Context<Self>) -> Self {
+    pub fn new(old: diff::DiffInput, new: diff::DiffInput, cx: &mut Context<Self>) -> Self {
         let (mut diff, job) = Diff::new(old, new);
         compute(&mut diff, job);
         let max_columns = [&diff.old().text, &diff.new_side().text]
@@ -608,7 +608,7 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::load(cx);
         });
-        let side = |text: &str| diff::Side {
+        let side = |text: &str| diff::DiffInput {
             title: String::new(),
             text: text.into(),
         };

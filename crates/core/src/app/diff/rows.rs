@@ -201,11 +201,11 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::app::diff::{Diff, DiffLayout, DiffScope, Listing, Listings, Side};
+    use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
     use crate::i18n::UiLanguage;
 
-    fn side(text: &str) -> Side {
-        Side {
+    fn side(text: &str) -> DiffInput {
+        DiffInput {
             title: String::new(),
             text: Arc::from(text),
         }

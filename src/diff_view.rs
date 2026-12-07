@@ -107,8 +107,8 @@ impl DiffView {
     /// 行の中の変わった所を文字ごとに比べる差分ビューア（ほかは `with_granularity` と同じ。テストで使う）
     #[cfg(test)]
     pub fn new(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         config: AppConfig,
         host: Arc<dyn Host>,
         window: &mut Window,
@@ -121,8 +121,8 @@ impl DiffView {
     /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める。
     /// 行の中の変わった所は、`granularity` の細かさ（CSV / TSV どうしならセルごと）で比べる
     pub fn with_granularity(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         granularity: Granularity,
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -136,8 +136,8 @@ impl DiffView {
     /// 時間の上限を決めて作る（0 にして、粗い差分の知らせを確かめる）
     #[cfg(test)]
     pub(crate) fn with_time_limit(
-        old: diff::Side,
-        new: diff::Side,
+        old: diff::DiffInput,
+        new: diff::DiffInput,
         config: AppConfig,
         host: Arc<dyn Host>,
         time_limit: Duration,
