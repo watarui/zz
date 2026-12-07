@@ -128,7 +128,7 @@ impl TablePane {
             } else {
                 height
             },
-            rows: delegate.rows.len_without(delegate.header_row),
+            rows: delegate.displayed.len_without(delegate.header_row),
             row_height: height,
             scroll_y: data_table
                 .vertical_scroll_handle

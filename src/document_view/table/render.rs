@@ -54,7 +54,7 @@ pub(super) struct TableDelegate {
     /// 列の幅（表の列の順。0 番目は行番号の列）
     pub(super) widths: Vec<Pixels>,
     /// 画面に並べる行（絞り込みで隠した行を除く）
-    pub(super) rows: Shown,
+    pub(super) displayed: Shown,
     /// 見出しの行（列名が書いてある行）。列の番号の下に固定して描き、スクロールする本体には並べない
     pub(super) header_row: Option<usize>,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
@@ -114,7 +114,7 @@ impl TableDelegate {
         Self {
             pane,
             widths: estimate_widths(&data, font_size),
-            rows: Shown::all(data.sheet.row_count()),
+            displayed: Shown::all(data.sheet.row_count()),
             data,
             cursor: CellPos::default(),
             selection: None,
@@ -134,8 +134,8 @@ impl TableDelegate {
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     #[cfg(test)]
     pub(super) fn body_rows(&self) -> Vec<usize> {
-        (0..self.rows.len_without(self.header_row))
-            .filter_map(|index| self.rows.nth_without(index, self.header_row))
+        (0..self.displayed.len_without(self.header_row))
+            .filter_map(|index| self.displayed.nth_without(index, self.header_row))
             .collect()
     }
 
@@ -153,7 +153,7 @@ impl TableDelegate {
             cursor,
             selection,
             editing,
-            rows,
+            displayed,
             header_row,
             sort,
         } = snapshot;
@@ -161,7 +161,7 @@ impl TableDelegate {
         self.cursor = cursor;
         self.selection = selection;
         self.editing = editing;
-        self.rows = rows;
+        self.displayed = displayed;
         self.header_row = header_row;
         self.sort = sort;
         let (new_digits, new_columns) = self.shape();
@@ -187,7 +187,7 @@ struct Snapshot {
     cursor: CellPos,
     selection: Option<Selection>,
     editing: Option<CellPos>,
-    rows: Shown,
+    displayed: Shown,
     header_row: Option<usize>,
     sort: Vec<ColumnSort>,
 }
@@ -239,7 +239,7 @@ impl TablePane {
             // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
             // そのままセルの列（`CellPos::column`）になる
             let viewport = Viewport {
-                displayed: &delegate.rows,
+                displayed: &delegate.displayed,
                 header_row: delegate.header_row,
                 body: padded(visible.rows()),
                 columns: padded(visible.cols()),
@@ -269,7 +269,7 @@ impl TablePane {
             cursor,
             selection: self.table.selection(&self.data.sheet),
             editing: self.table.is_editing().then_some(cursor),
-            rows: self.displayed(),
+            displayed: self.displayed(),
             header_row: self.header_row(),
             sort: self.sort.marked(&self.data, self.header_row()),
         }

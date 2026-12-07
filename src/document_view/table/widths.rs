@@ -16,7 +16,7 @@ impl TableDelegate {
     /// すべての列を、中身が見える幅にしたときの幅。本体の `visible` 番目の行（見えている行）と、
     /// 固定した見出しの行・先頭の何行かを見る
     fn fitted_widths(&self, visible: std::ops::Range<usize>, font_size: Pixels) -> Vec<Pixels> {
-        let seen = visible.filter_map(|index| self.rows.nth_without(index, self.header_row));
+        let seen = visible.filter_map(|index| self.displayed.nth_without(index, self.header_row));
         dimensions::fit_widths(
             &self.data.sheet,
             &self.data.text,

@@ -312,7 +312,7 @@ impl DataTableDelegate for TableDelegate {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.rows.len_without(self.header_row)
+        self.displayed.len_without(self.header_row)
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -358,7 +358,7 @@ impl DataTableDelegate for TableDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         // 本体の `row_ix` 番目は、固定した行と隠した行を飛ばして数えた行
-        let Some(row) = self.rows.nth_without(row_ix, self.header_row) else {
+        let Some(row) = self.displayed.nth_without(row_ix, self.header_row) else {
             return div().into_any_element();
         };
         match col_ix.checked_sub(1) {
