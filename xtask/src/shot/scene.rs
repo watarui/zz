@@ -317,9 +317,11 @@ pub fn numbered_lines(count: usize) -> String {
     text
 }
 
-/// `text` の行のうち、`replacements` の番号（1 から数える）の行を置き換える（行の終わりの改行は残す）
+/// `text` の行のうち、`replacements` の番号（1 から数える）の行を置き換える（行の終わりの改行は残す）。
+/// 同じ行を指す書き方が 2 つ（`line.20` と `line.020`）あれば、どちらを使うか分からないので失敗にする
 fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<String, String> {
     let mut lines: Vec<&str> = text.lines().collect();
+    let mut written: BTreeMap<usize, &str> = BTreeMap::new();
     for (number, line) in replacements {
         let index = number
             .parse::<usize>()
@@ -327,6 +329,12 @@ fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<
             .and_then(|number| number.checked_sub(1))
             .filter(|index| *index < lines.len())
             .ok_or_else(|| format!("line.{number}: not a line number in 1..={}", lines.len()))?;
+        if let Some(earlier) = written.insert(index, number) {
+            return Err(format!(
+                "line.{earlier} and line.{number}: both name line {}; write it once",
+                index + 1
+            ));
+        }
         if line.contains('\n') {
             return Err(format!("line.{number}: write one line (no newline)"));
         }
@@ -607,6 +615,25 @@ sway = "floating enable"
         // `text` には添えられない
         let text = parse(&file("text = \"a\\n\"\nline.1 = \"x\"")).unwrap_err();
         assert!(text.contains("`line` goes with `lines`"), "{text}");
+    }
+
+    #[test]
+    fn rejects_two_names_for_the_same_line() {
+        let file =
+            |extra: &str| format!("about = \"x\"\n[[file]]\nname = \"a\"\nlines = 30\n{extra}");
+        // 頭に 0 を付けても同じ行（黙ってどちらかを使うと、場面の書いた人の思った中身にならない）
+        let leading_zero =
+            parse(&file("line.20 = \"twenty\"\nline.020 = \"zero twenty\"")).unwrap_err();
+        assert!(
+            leading_zero.contains("line.020 and line.20") && leading_zero.contains("line 20"),
+            "{leading_zero}"
+        );
+        // `+` の付いた番号（TOML では引用符で書ける）も同じ行
+        assert!(parse(&file("line.3 = \"a\"\nline.\"+3\" = \"b\"")).is_err());
+        // 違う行なら、いくつ書いてもよい
+        let scene = parse(&file("line.2 = \"two\"\nline.20 = \"twenty\"")).unwrap();
+        let lines: Vec<&str> = scene.files[0].text.lines().collect();
+        assert_eq!((lines[1], lines[19]), ("two", "twenty"));
     }
 
     #[test]
