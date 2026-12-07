@@ -25,7 +25,7 @@
 
 pub mod match_marks;
 pub mod occurrence;
-mod template;
+mod replacement;
 
 use std::ops::Range;
 
@@ -33,8 +33,8 @@ use crate::i18n::Message;
 
 use regex::{Captures, Regex, RegexBuilder};
 
-pub use template::{CaseChange, Replacement, ReplacementPiece};
-pub(crate) use template::{lower, upper};
+pub use replacement::{CaseChange, Replacement, ReplacementPiece};
+pub(crate) use replacement::{lower, upper};
 
 /// パターンの読み方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
