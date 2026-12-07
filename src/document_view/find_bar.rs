@@ -369,7 +369,8 @@ impl DocumentView {
     ///
     /// 一致へ動いた・置き換えた（1 つ置換なら次の一致へ、なければ置き換えた文字の後ろへ。すべて置換なら最後に
     /// 置き換えた所の行へ）なら、Vim のキーで動かしたときと同じく、カーソルの上下に余白を空けて見せる
-    /// （キーでもボタンでも。[`DocumentView::reveal_later`]）
+    /// （キーでもボタンでも。[`DocumentView::reveal_later`]）。バーかプレビューを閉じて本文が高くなったら、動いて
+    /// いなくても、最後の行より下の余分な空きを詰める（[`DocumentView::fit_after_next_layout`]）
     pub(super) fn send_find(
         &mut self,
         event: FindEvent<'_>,
@@ -408,10 +409,13 @@ impl DocumentView {
                 FindBarEffect::Notify(notice) => self.show_notice(&notice),
             }
         }
+        // バーかプレビューを開いた・閉じた（プレビューを当てると閉じる）なら、本文の高さが変わってから見せる。
+        // 本文が高くなったら、最後の行より下の余分な空きも詰める（動かずに閉じただけでも）
+        let resized = self.find.state() != state_before;
         if moved {
-            // バーかプレビューを開いた・閉じた（プレビューを当てると閉じる）なら、本文の高さが変わってから見せる
-            let resized = self.find.state() != state_before;
             Self::reveal_later(resized, window, cx);
+        } else if resized {
+            self.fit_after_next_layout(cx);
         }
         cx.notify();
     }
