@@ -1555,8 +1555,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Settings reloaded", "設定を読み込みました"),
     ("Settings…", "設定…"),
     (
-        "Shift alone, twice within {} ms, with no other key or click between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false",
-        "Shift だけを {} ms 以内に 2 回（間にほかのキーやクリックを挟まない）。日本語入力の変換中は数えない。[palette] double_shift = false で止める",
+        "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with [palette] double_shift = false",
+        "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。[palette] double_shift = false で止める",
     ),
     (
         "Shift letters by 13 (rot13)",

@@ -8,6 +8,7 @@
 //! | GPUI が配る `shift` だけの打鍵（修飾キー 1 つだけを押して、ほかのキーを挟まずに離した） | `intercept_keystrokes`（App に 1 つ。このウインドウの打鍵だけを見る） | `ShiftTapped(時刻)` |
 //! | ほかの打鍵（Shift と一緒に押したキー・ほかの修飾キーだけの打鍵も） | 同じ | `KeyPressed` |
 //! | マウスのボタンの押下 | 根のいちばん前に置いた `canvas` が登録する `on_mouse_event`（捕まえる段） | `MousePressed`。Shift を押していれば `ShiftClicked` |
+//! | スクロール（ホイール・トラックパッド） | 同じ `canvas` が登録する `on_mouse_event`（捕まえる段） | `Scrolled`。Shift を押していれば `ShiftScrolled` |
 //! | ウインドウが前面でなくなった | `observe_window_activation` | `WindowDeactivated` |
 //!
 //! - **打鍵の口を `intercept_keystrokes` にしたわけ**: `shift` の打鍵は、もとの知らせが修飾キーの変化のままなので、
@@ -15,11 +16,17 @@
 //!   横取りは、ほかの横取りが止めても登録したもの全部が呼ばれる。タブごとの横取り（`document_view::vim_input`）に
 //!   置かないのは、タブの数だけ数えてしまうため。
 //! - **マウスの口を `canvas` にしたわけ**: 要素の `capture_any_mouse_down` は、手前に `occlude` の要素（パレット・表表示の
-//!   本文の場所）があると呼ばれない。`on_mouse_event` は当たり判定を見ないので、どこを押しても来る。Shift を押していたかは、
-//!   押下の知らせが持つ修飾キーで見る（「いま Shift が押されているか」は覚えない）。
-//! - **渡さないとき**: 設定 `palette.double_shift = false`（読み直した設定がすぐ効く）・ウインドウが前面でないとき・
-//!   `shift` の打鍵を受けたときにフォーカスのある入力欄が変換中のとき（その Shift は数え直しとして `KeyPressed` にする）。
-//!   パレットの入力欄の変換中は見られない（入力欄は上流の `CommandState` の中にあり、読む口がない）。
+//!   本文の場所）があると呼ばれない。`on_mouse_event` は当たり判定を見ないので、どこを押しても・どこでスクロールしても来る。
+//!   Shift を押していたかは、押下・スクロールの知らせが持つ修飾キーで見る（「いま Shift が押されているか」は覚えない）。
+//!   見るだけで止めない（`stop_propagation` しない）ので、本文・表・パレットのスクロールはそのまま動く。
+//! - **渡さないとき**: 設定 `palette.double_shift = false`（読み直した設定がすぐ効く）・ウインドウが前面でないとき
+//!   （`shift` の打鍵とスクロール）・`shift` の打鍵を受けたときにフォーカスのある入力欄が変換中のとき（その Shift は
+//!   数え直しとして `KeyPressed` にする）。パレットの入力欄の変換中は見られない（入力欄は上流の `CommandState` の中にあり、
+//!   読む口がない）。
+//! - **前面でないときのスクロールを渡さないわけ**: スクロールは、前面でないウインドウにもポインタの下なら来る。ほかのアプリで
+//!   Shift を押したままこのウインドウの上でスクロールすると、離した Shift はこのウインドウには来ないので、`ShiftScrolled` を
+//!   渡すと「次の Shift を数えない」が残り、前面に戻ってからの Shift 2 回で開かなくなる。前面でなくなったときに
+//!   `WindowDeactivated` で数え直しているので、渡さなくても数え方は変わらない。
 //! - 時刻は、見張りを作ってからのミリ秒（Vim の `jk` と同じ形の `Millis`）。時計は GPUI の
 //!   `BackgroundExecutor::now`（アプリでは本物の時刻、テストでは `advance_clock` で進む）。
 //! - ログ（debug）は、`shift` の打鍵を受けたとき・数え直しが起きたとき・開いたときだけ（実機で `shift` が届くかを確かめるため。
@@ -28,8 +35,8 @@
 use std::time::Instant;
 
 use gpui_kit::{
-    App, Context, DispatchPhase, IntoElement, Keystroke, MouseDownEvent, Styled as _, Subscription,
-    Window, canvas,
+    App, Context, DispatchPhase, IntoElement, Keystroke, MouseDownEvent, ScrollEvent, Styled as _,
+    Subscription, Window, canvas,
 };
 use zz_core::app::double_shift::{DoubleShift, DoubleShiftEvent};
 use zz_core::key::Millis;
@@ -80,12 +87,13 @@ impl DoubleShiftWatch {
 }
 
 impl Workspace {
-    /// 根のいちばん前の子に置く、マウスの押下を見張る要素（何も描かない。場所も取らない）
+    /// 根のいちばん前の子に置く、マウスの押下とスクロールを見張る要素（何も描かない。場所も取らない）
     pub(super) fn double_shift_mouse(cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = cx.entity().downgrade();
         canvas(
             |_, _, _| {},
             move |_, (), window, _| {
+                let scrolled = workspace.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture {
                         return;
@@ -96,6 +104,19 @@ impl Workspace {
                         DoubleShiftEvent::MousePressed
                     };
                     let _ = workspace.update(cx, |this, cx| {
+                        this.double_shift_input(input, window, cx);
+                    });
+                });
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !window.is_window_active() {
+                        return;
+                    }
+                    let input = if event.modifiers.shift {
+                        DoubleShiftEvent::ShiftScrolled
+                    } else {
+                        DoubleShiftEvent::Scrolled
+                    };
+                    let _ = scrolled.update(cx, |this, cx| {
                         this.double_shift_input(input, window, cx);
                     });
                 });
