@@ -12,13 +12,13 @@ use zz_core::config::AppConfig;
 
 use crate::host::Host;
 
-pub(super) struct RecentFiles {
+pub(super) struct RecentFilesTracker {
     list: Recent,
     /// 一覧を読み書きする所
     host: Arc<dyn Host>,
 }
 
-impl RecentFiles {
+impl RecentFilesTracker {
     /// 保存しておいた一覧を読む（なければ空）
     pub(super) fn load(config: &AppConfig, host: Arc<dyn Host>) -> Self {
         Self {

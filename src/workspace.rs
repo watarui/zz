@@ -70,7 +70,7 @@ mod tab_slot;
 mod ui_tests;
 
 use palette_control::OpenPalette;
-use recent_files::RecentFiles;
+use recent_files::RecentFilesTracker;
 use tab_bar::TabBarState;
 use tab_slot::{Deferred, TabSlot};
 
@@ -94,7 +94,7 @@ pub struct Workspace {
     /// 開いているパレット
     palette: Option<OpenPalette>,
     /// 最近使ったファイル（パレットとメニューから開き直す）
-    recent: RecentFiles,
+    recent: RecentFilesTracker,
     /// パレットから最近実行したコマンド（パレットを開いたときに上に並べる）
     recent_commands: RecentCommands,
     /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
@@ -160,7 +160,7 @@ impl Workspace {
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
-            recent: RecentFiles::load(&config, host.clone()),
+            recent: RecentFilesTracker::load(&config, host.clone()),
             recent_commands: host.load_recent_commands(),
             closed: ClosedTabs::default(),
             persisting: None,
