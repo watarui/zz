@@ -65,7 +65,7 @@ impl Step<'_, '_> {
         self.table.mode = Mode::Editing {
             pending_escape: None,
         };
-        self.out.push(Command::OpenEditor { text, caret });
+        self.out.push(Command::OpenCellEditor { text, caret });
     }
 
     /// 書いている途中のキー。受け取らなかったら `false`（入力欄に任せる）
@@ -82,7 +82,7 @@ impl Step<'_, '_> {
             // 表計算ソフトと同じく、Esc は書いたものを捨てる
             (Key::Escape, _) => {
                 self.table.mode = Mode::Normal;
-                self.out.push(Command::CloseEditor);
+                self.out.push(Command::CloseCellEditor);
             }
             (Key::Char(ch), Modifier::None) if vim => return self.escape_sequence(ch, input.at),
             // そのほかは入力欄に任せる（Shift と Enter は改行を入れる）
@@ -128,7 +128,7 @@ impl Step<'_, '_> {
         }
         .filter(|target| *target != pos);
         self.table.mode = Mode::Normal;
-        self.out.push(Command::CloseEditor);
+        self.out.push(Command::CloseCellEditor);
         // 書いている間に読み取り専用にされたら、書いたものは入れない
         if !self.editable() {
             return;

@@ -52,6 +52,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("header_pressed", "number_pressed"),
     ("selects_header", "selects_number"),
     ("number_column_width", "row_number_column_width"),
+    ("EditorBlurred", "CellEditorBlurred"),
+    ("CellBlurred", "CellEditorBlurred"),
+    ("OpenEditor", "OpenCellEditor"),
+    ("CloseEditor", "CloseCellEditor"),
 ];
 
 /// フォルダの下の `.rs` すべて

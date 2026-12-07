@@ -30,25 +30,25 @@ impl TablePane {
         cx: &mut Context<Self>,
     ) -> Self {
         let data = Rc::new(data);
-        let editor = cx.new(|cx| {
+        let cell_editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(1)
                 .soft_wrap(false)
                 .submit_on_enter(true)
         });
         let blurred = cx.subscribe_in(
-            &editor,
+            &cell_editor,
             window,
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Blur) {
-                    this.report_ui(Ui::CellBlurred, window, cx);
+                    this.report_ui(Ui::CellEditorBlurred, window, cx);
                 }
             },
         );
         let delegate = TableDelegate::new(
             cx.weak_entity(),
             data.clone(),
-            editor.clone(),
+            cell_editor.clone(),
             header_row_in(&data.sheet, header_row),
             cx.theme().mono_font_size,
         );
@@ -77,7 +77,7 @@ impl TablePane {
             entry: Entry::at(&data.sheet, offset),
             data,
             data_table,
-            editor,
+            cell_editor,
             drag: None,
             header_row,
             access,

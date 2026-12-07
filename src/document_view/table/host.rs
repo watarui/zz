@@ -129,7 +129,7 @@ impl DocumentView {
 
     fn close_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
-        self.table_event(TableEvent::EditorBlurred, window, cx);
+        self.table_event(TableEvent::CellEditorBlurred, window, cx);
         let active = self.is_active(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;
@@ -592,7 +592,7 @@ impl DocumentView {
         let pane = self.body.table()?.read(cx);
         pane.table
             .is_editing()
-            .then(|| pane.editor.read(cx).value().to_string())
+            .then(|| pane.cell_editor.read(cx).value().to_string())
     }
 
     /// 検索の一致で塗るセル（行・列と、選んでいる一致か）。行と列の順

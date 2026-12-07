@@ -28,7 +28,7 @@ impl TablePane {
     ) -> Option<Outcome> {
         let before = self.table.cursor();
         let reaction = {
-            let editor = self.editor.read(cx);
+            let editor = self.cell_editor.read(cx);
             let draft = editor.value();
             let view = View {
                 sheet: &self.data.sheet,
@@ -59,11 +59,11 @@ impl TablePane {
         for command in commands {
             match command {
                 Command::Replace(replacement) => outcome.push(Effect::Replace(replacement)),
-                Command::OpenEditor { text, caret } => {
+                Command::OpenCellEditor { text, caret } => {
                     self.open_cell_editor(text, caret, window, cx);
                 }
                 // フォーカスは、表の状態が落ち着いたとき（`Effect::Settled`）に表へ戻す
-                Command::CloseEditor => {}
+                Command::CloseCellEditor => {}
                 Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Command::Undo => outcome.push(Effect::Undo),
                 Command::Redo => outcome.push(Effect::Redo),
@@ -151,7 +151,7 @@ impl TablePane {
 
     /// セルの入力欄に中身を入れて、フォーカスを置く
     fn open_cell_editor(&self, text: String, caret: Caret, window: &mut Window, cx: &mut App) {
-        self.editor.update(cx, |editor, cx| {
+        self.cell_editor.update(cx, |editor, cx| {
             let end = text.len();
             editor.set_value(text, window, cx);
             match caret {
@@ -166,6 +166,10 @@ impl TablePane {
     /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
-            || self.editor.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .cell_editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
     }
 }

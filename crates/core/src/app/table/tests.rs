@@ -141,7 +141,7 @@ impl Harness {
                     offset: replacement.range.start + replacement.text.len(),
                 });
             }
-            Command::OpenEditor { text, caret } => {
+            Command::OpenCellEditor { text, caret } => {
                 let at = match caret {
                     Caret::Start => 0,
                     Caret::End | Caret::SelectAll => text.len(),
@@ -149,7 +149,7 @@ impl Harness {
                 self.selected_all = caret == Caret::SelectAll;
                 self.editor = Some((text, at));
             }
-            Command::CloseEditor => self.editor = None,
+            Command::CloseCellEditor => self.editor = None,
             Command::Copy(text) => self.clipboard = Some(text),
             Command::Undo => {
                 if let Some((before, at)) = self.undo.pop() {
@@ -985,8 +985,8 @@ fn notices_read_in_english() {
     assert_eq!(Notice::FewerRows(3).to_string(), "3 fewer rows");
     assert_eq!(Reaction::PassThrough.commands(), []);
     assert_eq!(
-        Reaction::Handled(vec![Command::CloseEditor]).commands(),
-        [Command::CloseEditor]
+        Reaction::Handled(vec![Command::CloseCellEditor]).commands(),
+        [Command::CloseCellEditor]
     );
 }
 
@@ -1770,12 +1770,12 @@ fn moves_to_cell_at_position_from_search() {
 fn commits_when_input_loses_focus() {
     let mut table = Harness::new(TABLE);
     table.keys("sx");
-    table.send(Event::EditorBlurred);
+    table.send(Event::CellEditorBlurred);
     assert_eq!(table.text, "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(table.editor, None);
     assert_eq!(table.cursor(), (0, 0));
     // 書いていないときは何もしない
-    table.send(Event::EditorBlurred);
+    table.send(Event::CellEditorBlurred);
     assert_eq!(table.undo.len(), 1);
 }
 

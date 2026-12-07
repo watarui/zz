@@ -292,7 +292,7 @@ pub(super) struct TablePane {
     data: Rc<TableData>,
     data_table: Entity<TableState<TableDelegate>>,
     /// セルの入力欄
-    editor: Entity<TextareaState>,
+    cell_editor: Entity<TextareaState>,
     drag: Option<Drag>,
     /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
     header_row: Option<usize>,
@@ -412,7 +412,7 @@ impl TablePane {
 
     /// セルの入力欄のフォーカス
     pub(super) fn cell_editor_focus(&self, cx: &App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
+        self.cell_editor.read(cx).focus_handle(cx)
     }
 
     /// 表（`DataTable`）にフォーカスがあるか（セル・絞り込み・並べ替えの入力欄でなく）

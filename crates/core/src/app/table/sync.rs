@@ -99,7 +99,7 @@ impl Step<'_, '_> {
         } else {
             // 自分が頼んでいない変化（元に戻す・置換・ファイルの読み直し）
             if self.editing() {
-                self.out.push(Command::CloseEditor);
+                self.out.push(Command::CloseCellEditor);
             }
             let pos = self
                 .returned_to()

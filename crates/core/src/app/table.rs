@@ -145,7 +145,7 @@ pub enum Event<'a> {
         extend: bool,
     },
     /// セルの入力欄からフォーカスが外れた
-    EditorBlurred,
+    CellEditorBlurred,
     /// アプリのショートカットやメニューから
     Copy,
     /// Markdown の表としてコピーする（テキストは変えないので、読み取り専用のタブでも使える）
@@ -194,11 +194,11 @@ pub enum Command {
     /// テキストを置き換える。当てたら索引を作り直して [`Event::TextChanged`] を渡す
     Replace(Replacement),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
-    OpenEditor {
+    OpenCellEditor {
         text: String,
         caret: Caret,
     },
-    CloseEditor,
+    CloseCellEditor,
     /// システムのクリップボードに置く
     Copy(String),
     Undo,
@@ -433,7 +433,7 @@ impl Step<'_, '_> {
             Event::RowPressed { row, extend } => self.row_pressed(row, extend),
             Event::RowDragged(row) => self.row_dragged(row),
             Event::ColumnPressed { column, extend } => self.column_pressed(column, extend),
-            Event::EditorBlurred => self.finish_editing(),
+            Event::CellEditorBlurred => self.finish_editing(),
             Event::Copy => self.copy(),
             Event::CopyMarkdown => self.copy_markdown(),
             Event::Cut => self.cut(),

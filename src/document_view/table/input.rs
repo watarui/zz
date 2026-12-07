@@ -57,7 +57,7 @@ pub(super) enum Ui {
     /// 並べ替えの入力欄で Enter
     SortEntered,
     /// セルの入力欄からフォーカスが外れた
-    CellBlurred,
+    CellEditorBlurred,
 }
 
 /// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
@@ -90,7 +90,7 @@ impl KeyFocus {
 impl TablePane {
     /// キーを横取りして表の状態機械に渡すか（`on_holder`: フォーカスがタブの画面の置き場所にあるか）
     pub(super) fn takes_keys(&self, on_holder: bool, window: &Window, cx: &App) -> bool {
-        let editor = self.editor.read(cx);
+        let editor = self.cell_editor.read(cx);
         let focus = if editor.focus_handle(cx).is_focused(window) {
             KeyFocus::CellEditor {
                 composing: editor.is_composing(),
@@ -159,7 +159,7 @@ impl TablePane {
             Ui::FilterEntered => self.filter_entered(),
             Ui::SortChanged => self.sort_changed(cx),
             Ui::SortEntered => self.sort_entered(window, cx),
-            Ui::CellBlurred => self.handled(TableEvent::EditorBlurred, window, cx),
+            Ui::CellEditorBlurred => self.handled(TableEvent::CellEditorBlurred, window, cx),
         }
     }
 
