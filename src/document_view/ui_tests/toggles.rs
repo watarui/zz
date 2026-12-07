@@ -48,7 +48,7 @@ fn position_of(
     cx.update(|window, cx| {
         gpui_kit::test::TestWindowExt::render_frame(window, cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(offset..offset))
             .expect("the offset is laid out")
@@ -61,7 +61,7 @@ fn text_origin(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Pixel
     cx.update(|window, cx| {
         gpui_kit::test::TestWindowExt::render_frame(window, cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .text_origin_offset()
             .expect("the editor is laid out")

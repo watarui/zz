@@ -30,7 +30,7 @@ impl DocumentView {
             cx.notify();
             return;
         }
-        let (text, selection) = (self.text(cx), self.state.read(cx).selected_range());
+        let (text, selection) = (self.text(cx), self.editor.read(cx).selected_range());
         // 足してきた範囲のどれかが今の選択なら続き。そうでなければ今の選択から始め直す
         if !self.occurrences.contains(&selection) {
             self.occurrences.clear();
@@ -54,7 +54,7 @@ impl DocumentView {
             });
             match next {
                 Some(next) => {
-                    self.state
+                    self.editor
                         .update(cx, |state, cx| state.add_selection(next.clone(), cx));
                     self.occurrences.push(next);
                 }

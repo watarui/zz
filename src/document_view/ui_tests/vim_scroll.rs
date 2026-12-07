@@ -27,7 +27,7 @@ fn visible(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usi
     cx.update(TestWindowExt::render_frame);
     cx.run_until_parked();
     let lines = view
-        .read_with(cx, |view, cx| viewport(view.state.read(cx)).visible_lines)
+        .read_with(cx, |view, cx| viewport(view.editor.read(cx)).visible_lines)
         .expect("the editor has been laid out");
     *lines.start()..*lines.end() + 1
 }
@@ -35,7 +35,7 @@ fn visible(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usi
 /// カーソルの行（0 始まり）
 fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| {
-        let state = view.state.read(cx);
+        let state = view.editor.read(cx);
         state.text().to_string()[..state.cursor()]
             .matches('\n')
             .count()

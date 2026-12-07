@@ -174,7 +174,7 @@ impl DocumentView {
                 })
             })
             .collect();
-        let marks = this.state.update(cx, |state, cx| {
+        let marks = this.editor.update(cx, |state, cx| {
             state.create_range_decorations_collection(marks, cx)
         });
         this.body = Body::Listing(Annotations {
@@ -217,7 +217,7 @@ impl DocumentView {
                 .shape_line(SharedString::from(text), font_size, &[run], None)
         };
         let _ = window;
-        let state = self.state.clone();
+        let state = self.editor.clone();
         Some(
             canvas(
                 move |_, _, cx| {
@@ -334,7 +334,7 @@ impl DocumentView {
         let pieces = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             self.vim.block.clone()
         } else {
-            vec![self.state.read(cx).selected_range()]
+            vec![self.editor.read(cx).selected_range()]
         };
         if pieces.iter().all(Range::is_empty) {
             return false;
@@ -346,14 +346,14 @@ impl DocumentView {
 
     /// カーソルのある行（0 始まり）
     pub fn cursor_row(&self, cx: &App) -> usize {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         RopeText(state.text()).line_of(state.cursor())
     }
 
     /// `row` 行目の先頭にカーソルを置く（Vim にも知らせる）
     pub fn go_to_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let offset = {
-            let text = RopeText(self.state.read(cx).text());
+            let text = RopeText(self.editor.read(cx).text());
             text.line_start(row.min(text.line_of(text.len())))
         };
         self.place_cursor(offset, cx);

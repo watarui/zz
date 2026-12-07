@@ -169,7 +169,7 @@ fn the_find_bar_marks_only_lines_near_the_screen(cx: &mut TestAppContext) {
     keys(cx, "a");
     let marked = marks(&view, cx);
     let shown = view
-        .read_with(cx, |view, cx| view.state.read(cx).visible_row_range())
+        .read_with(cx, |view, cx| view.editor.read(cx).visible_row_range())
         .expect("the editor has been laid out");
     let page = shown.len();
     assert!(marked.len() >= page * line.len(), "{}", marked.len());

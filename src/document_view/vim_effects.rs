@@ -227,7 +227,7 @@ impl DocumentView {
     /// （マクロの中の `u` を写しで当てる）
     fn handle_in_vim(&mut self, event: Event<'_>, cx: &mut Context<Self>) -> Reaction {
         self.catch_up_history(cx);
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         let rows = EditorRows(state);
         let view = View {
             text: &RopeText(state.text()),
@@ -305,7 +305,7 @@ impl DocumentView {
             VimEffect::EraseTypedEscape => {
                 self.change_text(TextChange::Action(&Backspace), window, cx);
                 let target = {
-                    let state = self.state.read(cx);
+                    let state = self.editor.read(cx);
                     zz_core::vim::cursor_leaving_insert(&RopeText(state.text()), state.cursor())
                 };
                 self.select(target..target, cx);
@@ -372,14 +372,14 @@ impl DocumentView {
     /// Insert モードの Enter をエディタに任せ（次の行の字下げはエディタが決める）、改行した行に残った字下げ
     /// （`strip`。改行した位置より前）を消す（[`after_line_break`]）。カーソルは新しい行のまま
     fn break_line(&mut self, strip: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         let enter = Enter {
             secondary: false,
             shift: false,
         };
         self.change_text(TextChange::Action(&enter), window, cx);
         let (grown, cursor, new_line) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             let text = RopeText(state.text());
             let cursor = state.cursor();
             let new_line = text.line_start(text.line_of(cursor));
@@ -392,10 +392,10 @@ impl DocumentView {
     /// Insert モードの Tab（[`VimEffect::InsertTab`]）。エディタの Tab を当て、入れた空白を次の字下げの位置までの
     /// `spaces` 個に減らす（[`after_tab`]）
     fn insert_tab(&mut self, spaces: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         self.change_text(TextChange::Action(&IndentInline), window, cx);
         let (grown, cursor) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             (state.text().len().saturating_sub(before), state.cursor())
         };
         let width = self.document.tab_width(&self.config).get();
@@ -412,10 +412,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.state.read(cx).text().len();
+        let before = self.editor.read(cx).text().len();
         self.change_text(TextChange::Action(&Backspace), window, cx);
         let (shrunk, cursor) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             (before.saturating_sub(state.text().len()), state.cursor())
         };
         let fixup = after_indent_backspace(shrunk, cursor, start, fill);

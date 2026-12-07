@@ -14,7 +14,7 @@ use super::{act, keys, mode, open, painted, selected, text};
 
 /// 本文の 1 行目の左端から、同じ行の右端の近くまでドラッグする
 pub(super) fn drag_across_the_first_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    let bounds = view.read_with(cx, |view, cx| view.state.read(cx).input_bounds());
+    let bounds = view.read_with(cx, |view, cx| view.editor.read(cx).input_bounds());
     let row = bounds.top() + gpui_kit::px(4.);
     let start = gpui_kit::point(bounds.left() + gpui_kit::px(1.), row);
     // 行末より右まで（テストでは文字の幅が本物と違うので、行の途中の位置は決められない）

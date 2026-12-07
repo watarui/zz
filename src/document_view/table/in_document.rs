@@ -100,7 +100,7 @@ impl DocumentView {
         let _span = crate::telemetry::span("table.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
-        let (text, offset) = (self.text(cx), self.state.read(cx).cursor());
+        let (text, offset) = (self.text(cx), self.editor.read(cx).cursor());
         let data = TableData::new(text, delimiter);
         let (settings, access) = (self.table_settings(), self.document.access());
         let header_row = self.document.header_row();
@@ -230,7 +230,7 @@ impl DocumentView {
         let offset = self
             .body
             .table()
-            .and_then(|pane| pane.read(cx).editor_offset(self.state.read(cx)));
+            .and_then(|pane| pane.read(cx).editor_offset(self.editor.read(cx)));
         if let Some(offset) = offset {
             self.place_cursor(offset, cx);
         }
@@ -269,7 +269,7 @@ impl DocumentView {
         if self.body.table().is_none() {
             return;
         }
-        let offset = self.state.read(cx).cursor();
+        let offset = self.editor.read(cx).cursor();
         self.table_event(TableEvent::Located { offset }, window, cx);
     }
 

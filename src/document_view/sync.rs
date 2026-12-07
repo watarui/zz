@@ -153,7 +153,7 @@ impl DocumentView {
             .machine
             .set_settings(vim_settings(&self.config, &self.document));
         let name = highlight::editor_language(language);
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             if plugs_in {
                 state.set_highlighter_factory(highlight::factory(&colors), cx);
             }
@@ -187,7 +187,7 @@ impl DocumentView {
         // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
         let whitespaces = invisibles && (kinds.space || kinds.tab);
         let tab = tab_size(self.document.tab_width(&self.config));
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);
             state.set_readonly(read_only, cx);
             if wrap_changed {

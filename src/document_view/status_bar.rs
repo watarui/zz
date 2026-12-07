@@ -158,7 +158,7 @@ impl DocumentView {
         self.body.table().map_or_else(
             || {
                 let offset = self.shown_cursor(cx);
-                let position = self.state.read(cx).text().offset_to_position(offset);
+                let position = self.editor.read(cx).text().offset_to_position(offset);
                 format!("{}:{}", position.line + 1, position.character + 1)
             },
             |pane| pane.read(cx).position(),

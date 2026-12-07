@@ -66,7 +66,7 @@ impl DocumentView {
 
     /// 今の選択を、自分で置いたものとして覚える（Vim の外で変わったと取り違えないように）
     pub(super) fn expect_current_selection(&mut self, cx: &App) {
-        self.selection.expect(self.state.read(cx).selected_range());
+        self.selection.expect(self.editor.read(cx).selected_range());
     }
 
     /// Vim の外（マウスなど）で選択が変わったら Vim に知らせる
@@ -76,7 +76,7 @@ impl DocumentView {
             return;
         }
         let (selection, cursor) = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             (state.selected_range(), state.cursor())
         };
         if let Some(cursor) = self.selection.cursor_moved(cursor) {
@@ -101,7 +101,7 @@ impl DocumentView {
         // Insert モードでは、打って足した行かもしれないので置き直さない
         if selection.is_empty() && self.vim.mode() != ModeKind::Insert {
             let placed = {
-                let text = RopeText(self.state.read(cx).text());
+                let text = RopeText(self.editor.read(cx).text());
                 self.vim.machine.off_trailing_line(&text, selection.start)
             };
             if placed != selection.start {

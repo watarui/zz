@@ -137,7 +137,7 @@ impl DocumentView {
     /// このタブのどこかにフォーカスがあるか（選んでいるタブか）
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.holds_focus(window, cx)
-            || self.state.read(cx).focus_handle(cx).is_focused(window)
+            || self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
 
     /// Vim を通さずにエディタコンポーネントへ直接打つか（Vim OFF か Insert モード）。このときフォーカスはエディタに置く
@@ -157,14 +157,14 @@ impl DocumentView {
         );
         let handle = match (target, self.body.table()) {
             (FocusTarget::Leave, _) => return,
-            (FocusTarget::Editor, _) => self.state.read(cx).focus_handle(cx),
+            (FocusTarget::Editor, _) => self.editor.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
             (FocusTarget::CellEditor, Some(pane)) => pane.read(cx).cell_editor_focus(cx),
             (FocusTarget::CellEditor, None) | (FocusTarget::Holder, _) => self.focus.holder.clone(),
         };
         // エディタコンポーネントはフォーカスを失うとドラッグを打ち切る。マウスのボタンを押している間はエディタコンポーネントに置いたままにして、
         // 離したとき（`mouse_released`）に置き直す
-        if self.focus.mouse_pressed() && self.state.read(cx).focus_handle(cx).is_focused(window) {
+        if self.focus.mouse_pressed() && self.editor.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
         if !handle.is_focused(window) {
@@ -181,12 +181,12 @@ impl DocumentView {
     /// ドラッグ・Shift + 矢印）を塗らなくなるので、置き場所にフォーカスを置くたびに確かめて頼み直す
     fn keep_selection_painted(&self, window: &Window, cx: &mut Context<Self>) {
         let holder = &self.focus.holder;
-        if !holder.is_focused(window) || self.state.read(cx).has_selection_focus(window, cx) {
+        if !holder.is_focused(window) || self.editor.read(cx).has_selection_focus(window, cx) {
             return;
         }
         log::debug!("selection focus -> holder");
         let holder = holder.clone();
-        self.state
+        self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
     }
 
@@ -195,10 +195,14 @@ impl DocumentView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.press_mouse();
         // 表表示では、本文は表の下に隠れている
-        let on_text =
-            !self.shows_table() && self.state.read(cx).input_bounds().contains(&event.position);
+        let on_text = !self.shows_table()
+            && self
+                .editor
+                .read(cx)
+                .input_bounds()
+                .contains(&event.position);
         if event.button == MouseButton::Left && event.click_count >= 4 && on_text {
-            let handle = self.state.read(cx).focus_handle(cx);
+            let handle = self.editor.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| {
                 handle.dispatch_action(&SelectAll, window, cx);
             });
@@ -216,7 +220,7 @@ impl DocumentView {
         // バーのコピーのボタンなどを押したかもしれない
         self.read_clipboard(window, cx);
         // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
-        if self.state.read(cx).focus_handle(cx).is_focused(window) {
+        if self.editor.read(cx).focus_handle(cx).is_focused(window) {
             self.sync_focus(window, cx);
         }
         self.sync_cursor(cx);
@@ -235,7 +239,7 @@ impl DocumentView {
     /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false
     fn body_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.holder.is_focused(window)
-            || self.state.read(cx).focus_handle(cx).is_focused(window)
+            || self.editor.read(cx).focus_handle(cx).is_focused(window)
             || self
                 .body
                 .table()
@@ -272,10 +276,10 @@ impl DocumentView {
             "{} -> editor (mode {:?}, selection {:?})",
             action.name(),
             self.vim.mode(),
-            self.state.read(cx).selected_range()
+            self.editor.read(cx).selected_range()
         );
         let action = action.boxed_clone();
-        let handle = self.state.read(cx).focus_handle(cx);
+        let handle = self.editor.read(cx).focus_handle(cx);
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             handle.dispatch_action(&*action, window, cx);
@@ -379,7 +383,7 @@ impl DocumentView {
         let table = self.body.table();
         if focused(self.focus.holder.clone()) || self.data_table_focused(window, cx) {
             FocusPlace::Holder
-        } else if focused(self.state.read(cx).focus_handle(cx)) {
+        } else if focused(self.editor.read(cx).focus_handle(cx)) {
             FocusPlace::Editor
         } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
             FocusPlace::CellEditor

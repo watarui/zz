@@ -177,7 +177,7 @@ fn message(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, 
 
 /// 本文の選択（エディタコンポーネントの選択。複数あるときは、最後に動かしたもの）
 fn selected(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
-    view.read_with(cx, |view, cx| view.state.read(cx).selected_range())
+    view.read_with(cx, |view, cx| view.editor.read(cx).selected_range())
 }
 
 /// エディタコンポーネントが選択の色で塗る範囲（1 つだけ選んでいるとき。塗らなければ `None`）。描いてから読む
@@ -199,7 +199,7 @@ fn painted(
 
 /// 本文のカーソル（バイトオフセット）
 fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
-    view.read_with(cx, |view, cx| view.state.read(cx).cursor())
+    view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
 }
 
 /// 開いているファイル（スクラッチパッドなら `None`）

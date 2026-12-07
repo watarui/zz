@@ -181,7 +181,7 @@ pub struct DocumentView {
     /// 付帯情報（ファイル・文字コード・言語・表示の切り替え）
     document: Document,
     /// エディタコンポーネント（テキスト本体と選択を持つ）
-    state: Entity<EditorState>,
+    editor: Entity<EditorState>,
     /// 今の版の全文の写し（[`Self::text`] で貸す。同じ版を何度も写さない）
     text_copy: TextCopy,
     /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
@@ -285,7 +285,7 @@ impl DocumentView {
     ) -> Self {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
         let cursor =
-            zz_core::text::floor_char_boundary(&RopeText(this.state.read(cx).text()), cursor);
+            zz_core::text::floor_char_boundary(&RopeText(this.editor.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);
         this.send_to_vim(Event::SelectionChanged, window, cx);
         // 表で開いたなら、戻したカーソルのセルから始める
@@ -337,7 +337,7 @@ impl DocumentView {
             config,
             host,
             document,
-            state,
+            editor: state,
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -388,7 +388,7 @@ impl DocumentView {
         // エディタコンポーネントは自分にフォーカスがあるときしか選択を描かない。Insert 以外ではフォーカスを
         // 置き場所に移すので、そこにフォーカスがあるときも選択（Visual・マウス）を描かせる
         let holder = self.focus.holder.clone();
-        self.state
+        self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
         self.send_to_vim(Event::Activated, window, cx);
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
@@ -421,7 +421,7 @@ impl DocumentView {
     fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // テキストを変えずに Vim の外で動いたか（Vim が置いたカーソルは除く: `A` で行末へ動いて入る）
         let moved = {
-            let state = self.state.read(cx);
+            let state = self.editor.read(cx);
             self.history
                 .moved(state.cursor(), state.text())
                 .filter(|_| !self.selection.placed(&state.selected_range()))
@@ -506,7 +506,7 @@ impl DocumentView {
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
     #[cfg(test)]
     pub fn summary(&self, cx: &App) -> String {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         let text = state.text().to_string();
         let cursor = state.cursor();
         let before = text.get(..cursor).unwrap_or_default();
@@ -562,7 +562,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offset = zz_core::cli::offset_at(&RopeText(self.state.read(cx).text()), position);
+        let offset = zz_core::cli::offset_at(&RopeText(self.editor.read(cx).text()), position);
         self.place_cursor(offset, cx);
         // Normal モードなら、置ける位置（行の最後の文字）に直してもらう。Vim が OFF なら行の終わりに置ける
         if !self.typing_directly() {
@@ -581,7 +581,7 @@ impl DocumentView {
     /// タブやウインドウのタイトル
     pub fn title(&self, cx: &App) -> String {
         self.document
-            .title(&RopeText(self.state.read(cx).text()))
+            .title(&RopeText(self.editor.read(cx).text()))
             .render(crate::i18n::language())
     }
 
@@ -589,7 +589,7 @@ impl DocumentView {
     /// 全文を 1 つの文字列で使う処理（セッション・表・不可視文字・検索バー・保存・差分）は、ここから借りる
     pub fn text(&self, cx: &App) -> Arc<str> {
         self.text_copy
-            .get(self.document.generation(), self.state.read(cx).text())
+            .get(self.document.generation(), self.editor.read(cx).text())
     }
 
     /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、
@@ -607,7 +607,7 @@ impl DocumentView {
     /// タブを閉じる前に確かめるか
     pub fn close_check(&self, cx: &App) -> CloseCheck {
         self.document
-            .close_check(&RopeText(self.state.read(cx).text()))
+            .close_check(&RopeText(self.editor.read(cx).text()))
     }
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
@@ -618,12 +618,12 @@ impl DocumentView {
         let keep_text =
             snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
         let text = keep_text.then(|| self.text(cx));
-        (snapshot, text, self.state.read(cx).cursor())
+        (snapshot, text, self.editor.read(cx).cursor())
     }
 
     /// エディタコンポーネントの状態（差分ビューアが左右のスクロールをそろえるのに使う）
     pub fn editor(&self) -> &Entity<EditorState> {
-        &self.state
+        &self.editor
     }
 
     /// 折り返しているか
@@ -699,7 +699,7 @@ impl DocumentView {
                     self.render_search_marks(window, cx),
                     self.render_annotations(window, cx),
                     self.invisibles.render_newline_marks(
-                        &self.state,
+                        &self.editor,
                         &self.config.invisibles,
                         window,
                         cx,

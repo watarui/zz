@@ -34,7 +34,7 @@ fn draws_newline_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) 
     cx.update(|window, cx| {
         let view = view.read(cx);
         view.invisibles
-            .render_newline_marks(&view.state, &view.config.invisibles, window, cx)
+            .render_newline_marks(&view.editor, &view.config.invisibles, window, cx)
             .is_some()
     })
 }

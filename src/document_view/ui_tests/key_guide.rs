@@ -347,7 +347,7 @@ fn moving_the_focus_away_hides_the_hints(cx: &mut TestAppContext) {
 fn the_band_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     render(cx);
-    let editor_before = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    let editor_before = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     keys(cx, "g");
     pause(cx);
     render(cx);
@@ -364,7 +364,7 @@ fn the_band_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
         assert!(band.size.height > gpui_kit::px(0.));
         assert!(band.origin.y > gpui_kit::px(0.), "{band:?}");
     });
-    let editor_after = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    let editor_after = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     assert_eq!(
         editor_before, editor_after,
         "本文の見えている行は変わらない"
@@ -378,14 +378,14 @@ fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppCont
     let (view, cx) = open(cx, "a.txt", &long, |_| {});
     keys(cx, "G");
     render(cx);
-    let rows_before = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    let rows_before = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     keys(cx, "g");
     pause(cx);
     // 出す場所は、描いて帯の高さが分かってから決まる
     render(cx);
     render(cx);
     let caret = view.read_with(cx, |view, cx| {
-        let state = view.state.read(cx);
+        let state = view.editor.read(cx);
         let cursor = state.cursor();
         state.range_to_bounds(&(cursor..cursor))
     });
@@ -397,7 +397,7 @@ fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppCont
         let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
         assert!(caret.bottom() <= status_top, "{caret:?} {status_top:?}");
     });
-    let rows_after = view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range());
+    let rows_after = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     assert_eq!(rows_before, rows_after, "本文の見えている行は変わらない");
     assert!(hints(&view, cx).is_some());
 }

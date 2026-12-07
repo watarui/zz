@@ -132,7 +132,7 @@ impl DocumentView {
     /// Vim の矩形選択の間は出さない（エディタコンポーネントが答える範囲は矩形の 1 行分だけなので、
     /// 数えると矩形より少ない数になる）
     pub(super) fn selection_summary(&self, cx: &App) -> Option<String> {
-        let state = self.state.read(cx);
+        let state = self.editor.read(cx);
         let selected = if let Some(pane) = self.body.table() {
             pane.read(cx).selected_cells().map(Selected::Cells)
         } else if self.active_vim_mode() == Some(ModeKind::VisualBlock) {

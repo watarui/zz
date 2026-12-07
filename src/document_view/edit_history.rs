@@ -249,7 +249,7 @@ impl DocumentView {
     /// 読み飛ばす（差分がなければ、まだ届いていない知らせがあっても、合わせて何も変えない編集なので、届いたら
     /// そのまま記録してよい）
     pub(super) fn catch_up_history(&mut self, cx: &mut Context<Self>) {
-        let text = self.state.read(cx).text().clone();
+        let text = self.editor.read(cx).text().clone();
         if self.history.catch_up(&text) {
             self.skip_queued_notices(cx);
         }
@@ -343,11 +343,11 @@ impl DocumentView {
             return false;
         }
         // 変換中の文字はテキストに入っているが、確定するまで知らせが出ない。戻すと変換が壊れる
-        if self.state.read(cx).is_composing() {
+        if self.editor.read(cx).is_composing() {
             return false;
         }
         self.catch_up_history(cx);
-        let text = self.state.read(cx).text().clone();
+        let text = self.editor.read(cx).text().clone();
         let (replay, expected) = match self.history.step(direction, &text) {
             Ok(Some(found)) => found,
             Ok(None) => return true,
@@ -359,13 +359,13 @@ impl DocumentView {
             }
         };
         self.forget_text_copy();
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             for patch in replay.patches() {
                 state.set_selected_range(patch.old_range(), cx);
                 state.replace(patch.new_text().to_string(), window, cx);
             }
         });
-        let actual = self.state.read(cx).text().clone();
+        let actual = self.editor.read(cx).text().clone();
         let as_expected = self.history.applied(&expected, actual);
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
         self.skip_queued_notices(cx);

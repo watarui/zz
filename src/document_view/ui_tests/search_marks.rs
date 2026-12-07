@@ -25,7 +25,7 @@ fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<u
 
 /// エディタコンポーネントが最後に配置した、少しでも見えている行（0 始まり。終わりを含まない）
 fn visible(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usize> {
-    view.read_with(cx, |view, cx| view.state.read(cx).visible_row_range())
+    view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range())
         .expect("the editor has been laid out")
 }
 

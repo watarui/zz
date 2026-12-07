@@ -247,7 +247,7 @@ fn matches_are_recounted_when_the_text_changes(cx: &mut TestAppContext) {
     let line_end = cx.update(|window, cx| {
         window.render_frame(cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(5..5))
             .expect("the line is laid out")
@@ -280,7 +280,7 @@ fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     let start = cx.update(|window, cx| {
         window.render_frame(cx);
         view.read(cx)
-            .state
+            .editor
             .read(cx)
             .range_to_bounds(&(0..0))
             .expect("the line is laid out")

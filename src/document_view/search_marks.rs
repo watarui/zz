@@ -456,7 +456,7 @@ impl DocumentView {
         let colors = Colors::new(cx);
         let plan =
             self.search_marks
-                .plan(self.state.read(cx), &source, &self.find, version, colors);
+                .plan(self.editor.read(cx), &source, &self.find, version, colors);
         if let Some(next) = plan {
             self.search_marks.apply(next, cx);
         }
@@ -466,7 +466,7 @@ impl DocumentView {
         let space = super::cursor::shape(window, " ", editor_background(cx), cx).width;
         let (marks, editor, view) = (
             self.search_marks.clone(),
-            self.state.clone(),
+            self.editor.clone(),
             cx.entity().downgrade(),
         );
         Some(

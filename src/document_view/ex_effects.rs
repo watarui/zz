@@ -96,12 +96,12 @@ impl DocumentView {
             }
             InsertSource::External(command) => {
                 // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
-                let before = self.state.read(cx).text().clone();
+                let before = self.editor.read(cx).text().clone();
                 self.spawn_command(
                     command,
                     String::new(),
                     move |this, output, window, cx| {
-                        let now = RopeText(this.state.read(cx).text());
+                        let now = RopeText(this.editor.read(cx).text());
                         if !still_insertable(&RopeText(&before), &now, at, newline_before) {
                             this.notify_message(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
                             cx.notify();
@@ -198,7 +198,7 @@ impl DocumentView {
 
     /// 範囲の文字列（テキストの外にはみ出す分は切る）
     fn text_in(&self, range: &Range<usize>, cx: &App) -> String {
-        let text = self.state.read(cx).text();
+        let text = self.editor.read(cx).text();
         let end = range.end.min(text.len());
         text.slice(range.start.min(end)..end).to_string()
     }
@@ -246,7 +246,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = |this: &Self, cx: &Context<Self>| this.state.read(cx).text().lines_len();
+        let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
         self.begin_history_step(cx);
         for line in lines {
@@ -267,7 +267,7 @@ impl DocumentView {
                 }
                 // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
                 if !handled {
-                    let selection = self.state.read(cx).selected_range();
+                    let selection = self.editor.read(cx).selected_range();
                     let typed = ch.to_string();
                     let change = TextChange::Replace {
                         range: selection,

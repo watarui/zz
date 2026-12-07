@@ -188,7 +188,7 @@ impl DocumentView {
         if let Some(color) = style.editor_active_line_number {
             gutter = gutter.with_active_line_number_color(color);
         }
-        Editor::new(&self.state)
+        Editor::new(&self.editor)
             .bordered(false)
             .h(relative(1.))
             // 行番号の左の余白（差分の一覧では、行番号と記号を描く欄）
@@ -218,7 +218,7 @@ impl DocumentView {
         self.begin_history_step(cx);
         match change {
             TextChange::Replace { range, text } => {
-                self.state.update(cx, |state, cx| {
+                self.editor.update(cx, |state, cx| {
                     let len = state.text().len();
                     let range = range.start.min(len)..range.end.min(len);
                     state.set_selected_range(range, cx);
@@ -226,7 +226,7 @@ impl DocumentView {
                 });
             }
             TextChange::Reload { text } => {
-                self.state.update(cx, |state, cx| {
+                self.editor.update(cx, |state, cx| {
                     let all = 0..state.text().len();
                     state.set_selected_range(all, cx);
                     state.replace(text.to_string(), window, cx);
@@ -234,7 +234,7 @@ impl DocumentView {
             }
             TextChange::Action(action) => {
                 // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
-                let handle = self.state.read(cx).focus_handle(cx);
+                let handle = self.editor.read(cx).focus_handle(cx);
                 handle.dispatch_action(action, window, cx);
             }
         }
@@ -259,7 +259,7 @@ impl DocumentView {
     /// 利用者がエディタコンポーネントに直接する編集を、エディタコンポーネントが捨てるか
     /// （エディタコンポーネントにフォーカスがあり、読み取り専用のとき）
     pub(super) fn refuses_direct_edits(&self, window: &Window, cx: &App) -> bool {
-        refuses_direct_edits(&self.state, window, cx)
+        refuses_direct_edits(&self.editor, window, cx)
     }
 
     /// 読み取り専用のエディタコンポーネントが受けなかった編集のアクション（Backspace・Delete・改行・字下げ。
@@ -269,7 +269,7 @@ impl DocumentView {
     /// 切り取り・貼り付け・元に戻すは [`DocumentView::with_edit_actions`] が受けて知らせるので、ここでは受け手の
     /// ないものだけを受ける
     pub(super) fn with_ignored_edit_notice(&self, element: Div, cx: &Context<Self>) -> Div {
-        let state = &self.state;
+        let state = &self.editor;
         let view = &cx.entity().downgrade();
         let element = notice_ignored::<Backspace>(element, state, view);
         let element = notice_ignored::<Delete>(element, state, view);
@@ -290,7 +290,7 @@ impl DocumentView {
         let Some(first) = ranges.next() else {
             return;
         };
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             state.set_selected_range(first, cx);
             for range in ranges {
                 state.add_selection(range, cx);
@@ -300,7 +300,7 @@ impl DocumentView {
 
     /// 表示を行単位でスクロールする（正なら下へ）
     pub(super) fn scroll_lines(&self, lines: isize, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             let Some(line_height) = state.line_height() else {
                 return;
             };
@@ -316,7 +316,7 @@ impl DocumentView {
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`）。上下に [`scroll_margin`] の行を空ける。
     /// 折り返した行は、行全体（折り返した段をすべて）を 1 つとして置く
     pub(super) fn scroll_cursor_to(&self, position: ScreenPosition, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
+        self.editor.update(cx, |state, cx| {
             let (Some(line_height), Some(screen)) = (state.line_height(), screen_rows(state))
             else {
                 return;
@@ -345,7 +345,7 @@ impl DocumentView {
 
     pub(super) fn select(&self, range: Range<usize>, cx: &mut Context<Self>) {
         // set_cursor_position はエディタにフォーカスを移すので使わない
-        self.state
+        self.editor
             .update(cx, |state, cx| state.set_selected_range(range, cx));
     }
 }
