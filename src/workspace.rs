@@ -19,7 +19,7 @@
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`content` `documents` `active` `send` `host` `tell`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `active` `send` `attach_content` `tell`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ pub struct Workspace {
     /// タブの並びと選択（状態機械）
     tabs: Tabs,
     /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
-    /// （[`Self::host`] で足し、`TabsEffect::Discard` で外す）
+    /// （[`Self::attach_content`] で足し、`TabsEffect::Discard` で外す）
     slots: HashMap<DocumentId, TabSlot>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
@@ -467,7 +467,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.host(id, TabContent::Document(view), subscriptions);
+        self.attach_content(id, TabContent::Document(view), subscriptions);
     }
 
     /// 今の処理（画面からの知らせの途中など）が終わってから動かす
@@ -491,7 +491,12 @@ impl Workspace {
     }
 
     /// 画面をタブに載せる
-    fn host(&mut self, id: DocumentId, content: TabContent, subscriptions: Vec<Subscription>) {
+    fn attach_content(
+        &mut self,
+        id: DocumentId,
+        content: TabContent,
+        subscriptions: Vec<Subscription>,
+    ) {
         self.slots
             .insert(id, TabSlot::shown(content, subscriptions));
     }
