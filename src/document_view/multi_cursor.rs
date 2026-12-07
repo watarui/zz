@@ -56,6 +56,8 @@ impl DocumentView {
                 Some(next) => {
                     self.editor
                         .update(cx, |state, cx| state.add_selection(next.clone(), cx));
+                    // 足した出現の上下に 3 段を空けて見せる（エディタコンポーネントは余白なしで寄せる）
+                    self.reveal(next.end, cx);
                     self.occurrences.push(next);
                 }
                 None => self.show_notice_text(t("No other occurrences"), Severity::Info),

@@ -22,6 +22,7 @@ use super::{
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
+use crate::test_support::{render, room_at};
 use crate::workspace::Workspace;
 
 const TEXT: &str = "one\ntwo words\nthree\n";
@@ -331,6 +332,33 @@ fn a_line_suffix_puts_the_cursor_at_the_start_of_that_line(cx: &mut TestAppConte
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(cursor(&workspace, cx), Some(4));
+}
+
+/// 行を指して開くと、その行の上下に 3 段を空けて見せる。開いたばかりの（まだ描いていない）タブでも、
+/// 開いてあるタブをもう 1 度指したときも
+#[gpui_kit::test]
+fn a_line_suffix_shows_the_line_with_the_margin(cx: &mut TestAppContext) {
+    let text = (1..=200)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let host = Arc::new(MemoryHost::default().with_file("/w/long.txt", &text));
+    let (workspace, cx) = open(cx, &host, None);
+    open_arguments(&workspace, cx, &["/w/long.txt:150"]);
+    let view = workspace.read_with(cx, |workspace, _| {
+        workspace.selected_document().cloned().expect("a document")
+    });
+    let cursor = |view: &crate::document_view::DocumentView, cx: &gpui_kit::App| {
+        view.editor().read(cx).cursor()
+    };
+    // 描いてから見せ直すので、次の描画で当たる
+    render(cx);
+    let opened = room_at(&view, cx, cursor);
+    assert_eq!((opened.row, opened.below), (149, 3), "{opened:?}");
+    open_arguments(&workspace, cx, &["/w/long.txt:20"]);
+    let again = room_at(&view, cx, cursor);
+    assert_eq!((again.row, again.above), (19, 3), "{again:?}");
 }
 
 #[gpui_kit::test]

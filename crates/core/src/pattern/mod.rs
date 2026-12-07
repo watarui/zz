@@ -130,6 +130,8 @@ pub struct ReplaceAllResult {
     pub text: String,
     /// 置き換えた数
     pub count: usize,
+    /// 置換後のテキストで、最後に置き換えた部分の範囲（置き換えなければ `None`）
+    pub last_replaced: Option<Range<usize>>,
 }
 
 impl Pattern {
@@ -283,20 +285,25 @@ impl Pattern {
             return ReplaceAllResult {
                 text: text.to_string(),
                 count: 0,
+                last_replaced: None,
             };
         };
-        let (mut result, last, count) = all_captures(regex, text).fold(
-            (String::with_capacity(text.len()), 0, 0),
-            |(mut result, last, count), (whole, captures)| {
-                result.push_str(&text[last..whole.start]);
+        // `copied`: 元のテキストをどこまで写したか
+        let (mut result, copied, count, last_replaced) = all_captures(regex, text).fold(
+            (String::with_capacity(text.len()), 0, 0, None),
+            |(mut result, copied, count, _), (whole, captures)| {
+                result.push_str(&text[copied..whole.start]);
+                let start = result.len();
                 result.push_str(&replacement.expand(&captures));
-                (result, whole.end, count + 1)
+                let replaced = start..result.len();
+                (result, whole.end, count + 1, Some(replaced))
             },
         );
-        result.push_str(&text[last..]);
+        result.push_str(&text[copied..]);
         ReplaceAllResult {
             text: result,
             count,
+            last_replaced,
         }
     }
 }
@@ -426,7 +433,8 @@ mod tests {
             replace_all(&query, "$2 at $1", "a@b c@d"),
             ReplaceAllResult {
                 text: "b at a d at c".to_string(),
-                count: 2
+                count: 2,
+                last_replaced: Some(7..13),
             }
         );
     }
@@ -437,9 +445,26 @@ mod tests {
             replace_all(&literal("a"), "\\1$0", "banana"),
             ReplaceAllResult {
                 text: "b\\1$0n\\1$0n\\1$0".to_string(),
-                count: 3
+                count: 3,
+                last_replaced: Some(11..15),
             }
         );
+    }
+
+    /// 最後に置き換えた部分の範囲は、置換後のテキストで数える（前の置き換えで長さが変わっても）。
+    /// 空の文字列で置き換えたなら空の範囲。置き換えなければ `None`
+    #[test]
+    fn replace_all_reports_the_last_replaced_range_in_the_result() {
+        let result = replace_all(&literal("ab"), "xyz", "ab-ab-c");
+        assert_eq!(result.text, "xyz-xyz-c");
+        assert_eq!(result.last_replaced, Some(4..7));
+        let result = replace_all(&literal("ab"), "", "ab-ab-c");
+        assert_eq!(
+            (result.text.as_str(), result.last_replaced),
+            ("--c", Some(1..1))
+        );
+        assert_eq!(replace_all(&literal("z"), "y", "abc").last_replaced, None);
+        assert_eq!(replace_all(&literal(""), "y", "abc").last_replaced, None);
     }
 
     // ここから下は zz で足したテスト
@@ -489,7 +514,9 @@ mod tests {
             replace_all(&query, "X", "baaac"),
             ReplaceAllResult {
                 text: "XbXXcX".to_string(),
-                count: 4
+                count: 4,
+                // 末尾の空の一致
+                last_replaced: Some(5..6),
             }
         );
         assert_eq!(replace_all(&regex("x*"), "-", "あい").text, "-あ-い-");
@@ -581,6 +608,18 @@ mod tests {
                 let back = marker.replace_all(&forward.text, &marker.replacement(&pattern));
                 prop_assert_eq!(back.count, forward.count);
                 prop_assert_eq!(back.text, text);
+            }
+
+            /// 最後に置き換えた部分は置換文字列そのもので、その後ろは最後の一致の後ろと同じ（置き換えがあるときだけある）
+            #[test]
+            fn the_last_replaced_range_holds_the_replacement(query in any_query(), text in TEXT) {
+                let result = query.replace_all(&text, &query.replacement(MARKER));
+                let last_match = query.find_all(&text).last().cloned();
+                prop_assert_eq!(result.last_replaced.is_some(), last_match.is_some());
+                if let (Some(replaced), Some(found)) = (result.last_replaced, last_match) {
+                    prop_assert_eq!(&result.text[replaced.clone()], MARKER);
+                    prop_assert_eq!(&result.text[replaced.end..], &text[found.end..]);
+                }
             }
 
             /// 一致した全体（`$0`）で置き換えても、テキストは変わらない

@@ -350,7 +350,7 @@ impl DocumentView {
         RopeText(state.text()).line_of(state.cursor())
     }
 
-    /// `row` 行目の先頭にカーソルを置く（Vim にも知らせる）
+    /// `row` 行目の先頭にカーソルを置き（Vim にも知らせる）、上下に 3 段を空けて見せる
     pub fn go_to_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let offset = {
             let text = RopeText(self.editor.read(cx).text());
@@ -358,6 +358,7 @@ impl DocumentView {
         };
         self.place_cursor(offset, cx);
         self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
+        self.reveal_cursor(cx);
         cx.notify();
     }
 

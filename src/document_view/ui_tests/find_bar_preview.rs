@@ -15,7 +15,7 @@ use zz_core::app::find::BarState;
 use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::find_bar::{fields, find_and_replace, state};
-use super::{TABLE, act, keys, message, open, press, primary, table, text};
+use super::{TABLE, act, keys, message, open, press, primary, selected, table, text};
 use crate::diff_preview::{ID, LINE_ID, MAX_HEIGHT};
 use crate::test_support::{click, render};
 
@@ -245,6 +245,19 @@ fn enter_applies_the_preview_and_one_undo_brings_it_back(cx: &mut TestAppContext
     // Esc でバーを閉じ、Vim の `u`
     keys(cx, "<esc>u");
     assert_eq!(text(&view, cx), "cat x cat x cat\n");
+}
+
+/// 当てたあとのカーソルは、すべて置換と同じく、最後に置き換えた所の行の最初の空白でない文字
+#[gpui_kit::test]
+fn applying_puts_the_cursor_on_the_first_non_blank_of_the_last_replaced_line(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "mark\n  a mark b\nc\n", |_| {});
+    find_and_replace(cx, "mark", "X");
+    preview_key(cx);
+    keys(cx, "<enter>");
+    assert_eq!(text(&view, cx), "X\n  a X b\nc\n");
+    assert_eq!(selected(&view, cx), 4..4);
 }
 
 /// `Apply` のボタンでも当たる

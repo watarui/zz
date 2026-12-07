@@ -221,6 +221,8 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBarView,
+    /// 配置のあとに見せ直すための見張り（開いたばかりのタブ・一括置換のプレビューで本文の高さが変わったとき）
+    layout_watch: editor::LayoutWatch,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -334,6 +336,7 @@ impl DocumentView {
             file_mode: None,
             git: GitStatus::default(),
             find,
+            layout_watch: editor::LayoutWatch::default(),
             body: Body::Text,
             config,
             host,
@@ -567,7 +570,8 @@ impl DocumentView {
         self.active_vim().map(Vim::mode)
     }
 
-    /// 行・列（1 始まり）にカーソルを置く。範囲の外は端に丸める
+    /// 行・列（1 始まり）にカーソルを置き、上下に 3 段を空けて見せる（開いたばかりで、まだ描いていなければ
+    /// 描いたあとに）。範囲の外は端に丸める
     pub fn go_to_position(
         &mut self,
         position: zz_core::cli::Position,
@@ -580,6 +584,7 @@ impl DocumentView {
         if !self.typing_directly() {
             self.send_to_vim(Event::SelectionChanged, window, cx);
         }
+        self.reveal_cursor(cx);
         // 表で開いたなら、置いたカーソルのセルへ
         self.table_follow_editor(window, cx);
         cx.notify();
@@ -728,6 +733,7 @@ impl DocumentView {
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
                 let overlays = [
+                    Some(Self::watch_layout(cx)),
                     self.render_match_marks(window, cx),
                     self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(

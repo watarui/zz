@@ -367,8 +367,9 @@ impl FindBarView {
 impl DocumentView {
     /// 検索バーに起きたことを渡し、返った依頼（選択・置き換え・フォーカス・知らせ）を当てる。
     ///
-    /// 一致へ動いた・置き換えた（カーソルは置き換えた文字の後ろへ行く）なら、Vim のキーで動かしたときと同じく、
-    /// カーソルの上下に余白を空けて見せる（キーでもボタンでも。[`DocumentView::reveal_later`]）
+    /// 一致へ動いた・置き換えた（1 つ置換なら次の一致へ、なければ置き換えた文字の後ろへ。すべて置換なら最後に
+    /// 置き換えた所の行へ）なら、Vim のキーで動かしたときと同じく、カーソルの上下に余白を空けて見せる
+    /// （キーでもボタンでも。[`DocumentView::reveal_later`]）
     pub(super) fn send_find(
         &mut self,
         event: FindEvent<'_>,
@@ -380,6 +381,11 @@ impl DocumentView {
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
+                    // Vim の Visual モードから使ったなら、Visual モードの選択は捨てて Normal モードへ（一致を選ぶ。
+                    // 残すと、見えていない Visual モードの選択にキーが効く）
+                    if self.active_vim().is_some() {
+                        self.vim.machine.leave_visual();
+                    }
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）

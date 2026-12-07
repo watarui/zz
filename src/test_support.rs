@@ -1,13 +1,16 @@
 //! 画面を出さないテスト（`ui_tests`）が共通に使う補助関数。
 //!
 //! キーを押す・文字を打つ・アクションを送る・要素を押す・クリップボードを読み書きする・描く、と、
-//! 失敗したときに読む状態の要約。
+//! 失敗したときに読む状態の要約、本文のカーソルの上下に見えている段の数（Vim の 'scrolloff'）。
 //! 画面ごとの開き方や読み方は、それぞれの `ui_tests` に置く。
 
+use gpui_kit::base::input::BufferPoint;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Action, ClipboardItem, ElementId, Entity, VisualTestContext};
+use gpui_kit::{Action, App, ClipboardItem, ElementId, Entity, VisualTestContext};
+use zz_core::text::TextSource as _;
 
 use crate::document_view::DocumentView;
+use crate::rope_text::RopeText;
 
 /// アプリのショートカットの修飾キーを付けたキー（macOS は Cmd、Linux は Ctrl。`shortcuts` と同じ）
 pub fn primary(key: &str) -> String {
@@ -105,4 +108,62 @@ pub fn render(cx: &mut VisualTestContext) {
 /// 失敗したときに読む、タブの画面の状態の要約。`assert_eq!(…, "{}", summary(&view, cx))` のように使う
 pub fn summary(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, DocumentView::summary)
+}
+
+/// 本文のカーソルの段の上と下に、全部見えている段の数（[`room_at`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    /// カーソルの段（0 始まりの、折り返しを数えた段）
+    pub row: usize,
+    pub above: usize,
+    pub below: usize,
+    /// 一番上に見えている段（欠けていない段）
+    pub top: usize,
+}
+
+/// 描き直してから、`cursor` が答える位置の段の上と下に、本文の枠（エディタコンポーネントが行を並べる所）に
+/// 全部見えている段を数える。その段が見えていなければ落ちる
+pub fn room_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    cursor: impl Fn(&DocumentView, &App) -> usize,
+) -> Room {
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let cursor = cursor(view, cx);
+        let state = view.editor().read(cx);
+        let bounds = state.text_bounds().expect("the editor has been laid out");
+        let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
+        let top = -state.scroll_y_f64() / line_height;
+        let height = f64::from(f32::from(bounds.size.height)) / line_height;
+        // 1 px に満たない端数は、欠けていないとみなす
+        let slack = 1.0 / line_height;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "段の番号は小さい正の数"
+        )]
+        let (first, end) = (
+            (top - slack).ceil().max(0.0) as usize,
+            (top + height + slack).floor() as usize,
+        );
+        let text = RopeText(state.text());
+        let line = text.line_of(cursor);
+        let column = cursor - text.line_start(line);
+        let row = state
+            .display_map()
+            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
+            .row;
+        assert!(
+            first <= row && row < end,
+            "カーソルの段 {row} が見えていない（{first}..{end}）"
+        );
+        Room {
+            row,
+            above: row - first,
+            below: end - 1 - row,
+            top: first,
+        }
+    })
 }

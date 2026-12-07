@@ -21,7 +21,7 @@ use super::{
 };
 use crate::diff_toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render};
+use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render, room_at};
 
 // ---- 補助 ----
 
@@ -790,6 +790,31 @@ fn bracket_c_and_the_palette_jump_between_changes(cx: &mut TestAppContext) {
     // 左の 19 行目は、右に足した `new` の空き行
     assert_eq!(cursor_rows(&view, cx)[0], 18);
     assert_eq!(shown(&view, cx)[1].split('\n').nth(18), Some("new"));
+}
+
+/// パレットの次の変更 / 前の変更で画面の外の変更へ動くと、上下に 3 段を空けて見せる（Vim の `]c` `[c` と同じ）
+#[gpui_kit::test]
+fn the_palette_shows_a_change_off_the_screen_with_the_margin(cx: &mut TestAppContext) {
+    let old = lines("line", 200);
+    let new = old
+        .replace("line 10\n", "changed 10\n")
+        .replace("line 150\n", "changed 150\n");
+    let (view, cx) = open(cx, &old, &new);
+    // 全行を見せて、変更の間を空ける
+    act(cx, ToggleDiffScope);
+    act(cx, NextDiffChange);
+    act(cx, NextDiffChange);
+    let listing = view.read_with(cx, |view, _| view.views()[0].clone());
+    let cursor = |view: &crate::document_view::DocumentView, cx: &gpui_kit::App| {
+        view.editor().read(cx).cursor()
+    };
+    assert_eq!(cursor_lines(&view, cx), ["line 150"]);
+    let below = room_at(&listing, cx, cursor);
+    assert_eq!(below.below, 3, "{below:?}");
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_lines(&view, cx), ["line 10"]);
+    let above = room_at(&listing, cx, cursor);
+    assert_eq!(above.above, 3, "{above:?}");
 }
 
 #[gpui_kit::test]

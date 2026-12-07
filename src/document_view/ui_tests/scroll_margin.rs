@@ -1,7 +1,9 @@
 //! カーソルを動かしたとき、カーソルの上下に [`SCROLL_MARGIN`] 段を空けて見せる（Vim の 'scrolloff'）。
 //!
 //! キーで上下に動かしたとき（Vim を使うときの `j` `k`、使わないときの ↓ ↑）と、検索バーで一致へ動いたとき・
-//! 置き換えたとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、メニュー、Cmd-Z）。
+//! 置き換えたとき・一括置換のプレビューで本文が低くなったとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、
+//! メニュー、Cmd-Z）、同じ語を選ぶ（Cmd-D）で出現を足したとき。差分の一覧の次の変更 / 前の変更は
+//! `diff_view::ui_tests`、`zz file:line` は `workspace::ui_tests::arguments_tests` で確かめる。
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
 //! 隠れていないことも確かめる。ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より
@@ -9,20 +11,18 @@
 
 use std::sync::Arc;
 
-use gpui_kit::base::input::{BufferPoint, Redo, Undo};
+use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::text::TextSource as _;
 
 use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
-use crate::actions::OpenFind;
+use crate::actions::{OpenFind, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
-use crate::rope_text::RopeText;
-use crate::test_support::click;
+use crate::test_support::{self, Room, click, render};
 
 /// `l1`〜`l{count}` の行（最後に改行）
 fn numbered(count: usize) -> String {
@@ -43,72 +43,27 @@ fn with_marks(count: usize, marks: &[usize]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// カーソルの段の上と下に、全部見えている段の数。描き直してから数える
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Room {
-    /// カーソルの段（0 始まりの、折り返しを数えた段）
-    row: usize,
-    above: usize,
-    below: usize,
-    /// 一番上に見えている段（欠けていない段）
-    top: usize,
-}
-
 fn room(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Room {
     room_at(view, cx, DocumentView::shown_cursor)
 }
 
-/// [`room`] の、`cursor` が答える位置（描いているカーソルでなく、エディタコンポーネントのカーソルなど）で数えるもの
+/// [`test_support::room_at`] に、数える所（本文の枠）がステータスバーに隠れていないことの確かめを足したもの
 fn room_at(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
     cursor: impl Fn(&DocumentView, &gpui_kit::App) -> usize,
 ) -> Room {
-    cx.update(TestWindowExt::render_frame);
-    cx.run_until_parked();
+    let room = test_support::room_at(view, cx, cursor);
     cx.update(|window, cx| {
         let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
-        let view = view.read(cx);
-        let cursor = cursor(view, cx);
-        let state = view.editor.read(cx);
-        let bounds = state.text_bounds().expect("the editor has been laid out");
-        // 数える所（本文の枠）は、ステータスバーに隠れていない
+        let bounds = view.read(cx).editor.read(cx).text_bounds();
+        let bounds = bounds.expect("the editor has been laid out");
         assert!(
             bounds.bottom() <= status_top,
             "{bounds:?} の下がステータスバー（{status_top:?}）に隠れる"
         );
-        let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
-        let top = -state.scroll_y_f64() / line_height;
-        let height = f64::from(f32::from(bounds.size.height)) / line_height;
-        // 1 px に満たない端数は、欠けていないとみなす
-        let slack = 1.0 / line_height;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "段の番号は小さい正の数"
-        )]
-        let (first, end) = (
-            (top - slack).ceil().max(0.0) as usize,
-            (top + height + slack).floor() as usize,
-        );
-        let text = RopeText(state.text());
-        let line = text.line_of(cursor);
-        let column = cursor - text.line_start(line);
-        let row = state
-            .display_map()
-            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
-            .row;
-        assert!(
-            first <= row && row < end,
-            "カーソルの段 {row} が見えていない（{first}..{end}）"
-        );
-        Room {
-            row,
-            above: row - first,
-            below: end - 1 - row,
-            top: first,
-        }
-    })
+    });
+    room
 }
 
 /// `key` を `times` 回押す。押すたびに、カーソルの下に `SCROLL_MARGIN` 段が空いていて、スクロールしたあとは
@@ -347,15 +302,15 @@ fn the_find_bar_moves_to_a_match_off_the_screen_with_the_margin(cx: &mut TestApp
     assert_revealed(&view, cx, "閉じたあとの前を探す", 100, Side::Above);
 }
 
-/// Vim の Visual モードから検索バーで動いたときも、見せるのは一致（エディタコンポーネントの選択）。検索バーの選択は
-/// Vim に知らせないので、Vim の選択の端（描いているカーソル）は動く前のまま。そちらを見せると一致が画面の外に残る
+/// Vim の Visual モードから検索バーで動いたときも、一致の上下に 3 段を空けて見せる。一致を選ぶと Visual モードを
+/// 抜けるので、描いているカーソルも一致の所にある（動く前の Visual モードの端が画面の外に残らない）
 #[gpui_kit::test]
-fn the_find_bar_shows_the_match_even_in_visual_mode(cx: &mut TestAppContext) {
+fn the_find_bar_shows_the_match_from_visual_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
     keys(cx, "Vj");
     act(cx, OpenFind);
     keys(cx, "mark");
-    let now = room_at(&view, cx, |view, cx| view.editor.read(cx).cursor());
+    let now = room(&view, cx);
     assert_eq!((now.row, now.below), (100, SCROLL_MARGIN), "{now:?}");
 }
 
@@ -372,30 +327,86 @@ fn replacing_one_match_moves_to_the_next_with_the_margin(cx: &mut TestAppContext
     assert_revealed(&view, cx, "置換のボタン", 80, Side::Below);
 }
 
-/// すべて置換すると、カーソルはテキストの終わり（Vim では最後の行）へ行く。そこでも下に 3 段を空ける
-/// （ボタンで置き換えると、Vim がカーソルを最後の行へ直すのはマウスを離したとき）
+/// すべて置換すると、カーソルは最後に置き換えた所の行へ行く（Neovim の `:%s` と同じ）。画面の外なら、来た側に
+/// 3 段を空けて見せる。下へ（打って探した最初の一致の先）も、上へ（閉じて `G` で離れてから開き直す。開き直しても
+/// 一致へは動かない）も
 #[gpui_kit::test]
-fn replacing_all_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
-    keys(cx, "100Gzz");
+fn replacing_all_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
     find_and_replace(cx, "mark", "done");
     click(cx, "replace-all");
-    assert_revealed(&view, cx, "すべて置換のボタン", 199, Side::Below);
+    assert_revealed(&view, cx, "下へ", 150, Side::Below);
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 40]), |_| {});
+    find_and_replace(cx, "mark", "done");
+    keys(cx, "<esc>G");
+    press(cx, super::find_bar::replace_key());
+    click(cx, "replace-all");
+    assert!(!super::text(&view, cx).contains("mark"), "置き換えていない");
+    assert_revealed(&view, cx, "上へ", 40, Side::Above);
 }
 
-/// プレビューを当てたときも、テキストの終わりで下に 3 段以上を空ける（当てるとプレビューが閉じて本文が広がるので、
-/// 空く段は 3 より多くなる）
+/// プレビューを当てたときも、最後に置き換えた所の行へ行き、上下に 3 段以上を空けて見せる（見せる位置を決めるのは
+/// プレビューを閉じる前で、閉じると本文が広がるので、下に空く段は 3 より多くなる）
 #[gpui_kit::test]
-fn applying_the_preview_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
-    keys(cx, "100Gzz");
+fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
     find_and_replace(cx, "mark", "done");
     press(cx, &primary("enter"));
     keys(cx, "<enter>");
     assert!(!super::text(&view, cx).contains("mark"), "当てていない");
     let now = room(&view, cx);
     assert!(
-        now.row == 199 && now.below >= SCROLL_MARGIN,
+        now.row == 150 && now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN,
+        "{now:?}\n{}",
+        summary(&view, cx)
+    );
+}
+
+/// プレビューを開くと本文が低くなる。今の一致が隠れたり、下の余白が欠けたりするなら、上下に 3 段を空けて見せ直す
+/// （見せ直すのは、本文を低くして配置したあとなので、次の描画で当たる。2 回描いてから数える）
+#[gpui_kit::test]
+fn opening_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    find_and_replace(cx, "mark", "done");
+    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
+    press(cx, &primary("enter"));
+    render(cx);
+    assert_revealed(&view, cx, "プレビューを開く", 100, Side::Below);
+}
+
+/// プレビューの高さが変わるたび（置換欄に打つたびの作り直し）も、今の一致を上下に 3 段を空けて見せ直す。
+/// 置換文字列が一致と同じあいだは差分の行がなく（上の行だけ）、変えると差分の行が出て高くなる
+#[gpui_kit::test]
+fn rebuilding_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    find_and_replace(cx, "mark", "mark");
+    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
+    press(cx, &primary("enter"));
+    render(cx);
+    assert_revealed(&view, cx, "差分の行がないプレビュー", 100, Side::Below);
+    keys(cx, "s");
+    render(cx);
+    assert_revealed(
+        &view,
+        cx,
+        "差分の行が出て高くなったプレビュー",
+        100,
+        Side::Below,
+    );
+}
+
+/// Vim を使わないとき、同じ語を選ぶ（Cmd-D）で画面の外の次の出現を足すと、足した出現の上下に 3 段を空けて見せる
+#[gpui_kit::test]
+fn selecting_the_next_occurrence_off_the_screen_shows_it_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[0, 150]), without_vim);
+    act(cx, SelectNextOccurrence);
+    act(cx, SelectNextOccurrence);
+    let now = room_at(&view, cx, |view, _| {
+        view.occurrences.last().map_or(0, |last| last.end)
+    });
+    assert_eq!(
+        (now.row, now.below),
+        (150, SCROLL_MARGIN),
         "{now:?}\n{}",
         summary(&view, cx)
     );

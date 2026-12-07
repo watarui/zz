@@ -51,6 +51,16 @@ use state::{
     CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
 };
 
+/// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
+/// 後ろの空の行なら、その 1 つ上の行で（Vim はそこを行として数えない）。
+///
+/// 検索バーですべて置換したあと、Neovim の `:%s` と同じ所（最後に置き換えた所の行のここ）にカーソルを置くのに使う
+#[must_use]
+pub fn first_non_blank_at<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
+    let text = text::VimText::new(text);
+    text.first_non_blank(text.line(text.off_trailing_line(offset)))
+}
+
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`VimEffect::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
 #[must_use]
@@ -139,6 +149,24 @@ impl Vim {
     /// テキストと同じく、最後の改行は最後の行の終わりの印）
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
+    }
+
+    /// Visual モード（文字・行・矩形）なら Normal モードに戻す。エディタへの依頼は出さない。
+    ///
+    /// Shell が自分で選択を置いて、Visual モードの選択を捨てるときに呼ぶ（検索バーが一致を選んだとき）。
+    /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
+    /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ）
+    pub fn leave_visual(&mut self) {
+        let Some(selection) = self.mode.visual() else {
+            return;
+        };
+        self.memory.last_visual = Some(state::LastVisual {
+            selection,
+            column: self.memory.desired_column,
+        });
+        self.mode = Mode::Normal;
+        self.memory.desired_column = None;
+        self.pending = Pending::default();
     }
 
     /// 終わりの空の行を行として覚えているか（カーソルが乗った・Vim の編集で足した）。テキストが改行で終わるかは
