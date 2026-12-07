@@ -1,0 +1,61 @@
+# 前の Mac の絵で見つかったこと（短いファイルですべて置換すると、1 行目が上に隠れたままになる）の再現
+# （cargo xtask shot replace-preview-short）。M3 のあとでも起きる。プレビューで本文が低いうちにカーソルの下に 3 段を
+# 空けるためスクロールし、プレビューが閉じて本文が高くなってもその位置のまま、と見える。直していない
+about = "画面に収まる 16 行のファイルで、プレビューを出してから Enter で当てると、1・2 行目が上に隠れ、下が大きく空く。Esc でバーを閉じても 1 行目が半分切れたまま。u で戻してから、プレビューを出さずにすべて置換のボタンで置き換えると、1 行目から見える（こちらは起きない）"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 16
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+shot = "preview"
+
+[[step]]
+keys = "<CR>"
+after = 800
+
+[[step]]
+shot = "applied"
+
+[[step]]
+keys = "<Esc>"
+after = 500
+
+[[step]]
+shot = "closed"
+
+# プレビューを出さずに、すべて置換のボタンだけでも同じかを見る（u で戻してから）
+[[step]]
+keys = "u"
+after = 500
+
+[[step]]
+shot = "undone"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+click = [426, 76]
+after = 800
+
+[[step]]
+shot = "replaced-all-button"
