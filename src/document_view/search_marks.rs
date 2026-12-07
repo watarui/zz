@@ -296,7 +296,7 @@ impl SearchMarks {
         state: &EditorState,
         source: &Source,
         bar: &FindBarView,
-        version: u64,
+        generation: u64,
         colors: Colors,
     ) -> Option<Drawn> {
         let rows = state.visible_row_range()?;
@@ -322,8 +322,8 @@ impl SearchMarks {
                 let cached = drawn
                     .as_ref()
                     .and_then(|drawn| drawn.vim.as_ref())
-                    .filter(|(drawn_highlight, drawn_version, _)| {
-                        drawn_highlight == highlight && *drawn_version == version
+                    .filter(|(drawn_highlight, drawn_generation, _)| {
+                        drawn_highlight == highlight && *drawn_generation == generation
                     })
                     .filter(|_| {
                         drawn
@@ -360,7 +360,7 @@ impl SearchMarks {
                     // ふつうの長さの行では、求めた一致をすべて塗る（描くたびに一致を写さない）
                     highlight.marks(&ranges, *cursor)
                 };
-                (Some((highlight.clone(), version, ranges)), marks)
+                (Some((highlight.clone(), generation, ranges)), marks)
             }
             Source::Bar => {
                 let found = shown
@@ -452,11 +452,15 @@ impl DocumentView {
             self.search_marks.clear(cx);
             return None;
         };
-        let version = self.document.generation();
+        let generation = self.document.generation();
         let colors = Colors::new(cx);
-        let plan =
-            self.search_marks
-                .plan(self.editor.read(cx), &source, &self.find, version, colors);
+        let plan = self.search_marks.plan(
+            self.editor.read(cx),
+            &source,
+            &self.find,
+            generation,
+            colors,
+        );
         if let Some(next) = plan {
             self.search_marks.apply(next, cx);
         }
@@ -472,7 +476,8 @@ impl DocumentView {
         Some(
             canvas(
                 move |_, window, cx| {
-                    if refresh_after_layout(&marks, &editor, &view, &source, version, colors, cx) {
+                    if refresh_after_layout(&marks, &editor, &view, &source, generation, colors, cx)
+                    {
                         window.request_animation_frame();
                     }
                     let _span = crate::instrument::span("search_marks.corners");
@@ -565,7 +570,7 @@ fn refresh_after_layout(
     editor: &Entity<EditorState>,
     view: &WeakEntity<DocumentView>,
     source: &Source,
-    version: u64,
+    generation: u64,
     colors: Colors,
     cx: &mut App,
 ) -> bool {
@@ -576,7 +581,7 @@ fn refresh_after_layout(
         editor.read(cx),
         source,
         &view.read(cx).find,
-        version,
+        generation,
         colors,
     );
     let Some(next) = next else {

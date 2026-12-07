@@ -229,8 +229,8 @@ impl FindBarView {
     ) -> Vec<FindBarEffect> {
         let effects = {
             let state = editor.read(cx);
-            let (copy, version) = text;
-            let source = SharedSource::new(state.text(), copy, version);
+            let (copy, generation) = text;
+            let source = SharedSource::new(state.text(), copy, generation);
             self.machine.handle(event, &source, state.selected_range())
         };
         let mut bar_effects = Vec::new();

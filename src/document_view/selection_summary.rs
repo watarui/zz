@@ -21,10 +21,10 @@ use crate::rope_text::RopeText;
 /// 何を選んでいるか（同じなら、要約も同じ）
 #[derive(Clone, PartialEq)]
 pub(super) enum Selected {
-    /// テキストの範囲。`version` はテキストの版、`len` はテキストの長さ
+    /// テキストの範囲。`generation` はテキストの版、`len` はテキストの長さ
     /// （版が上がる前にテキストが変わっていても、長さが違えば古い結果を使わない）
     Text {
-        version: u64,
+        generation: u64,
         len: usize,
         range: Range<usize>,
     },
@@ -140,7 +140,7 @@ impl DocumentView {
         } else {
             let range = state.selected_range();
             (!range.is_empty()).then(|| Selected::Text {
-                version: self.document.generation(),
+                generation: self.document.generation(),
                 len: state.text().len(),
                 range,
             })
@@ -254,9 +254,9 @@ mod tests {
         assert_eq!(cells(2, 1, 1e300), ["Count: 1", "個数: 1"]);
     }
 
-    fn selected(version: u64, range: Range<usize>) -> Selected {
+    fn selected(generation: u64, range: Range<usize>) -> Selected {
         Selected::Text {
-            version,
+            generation,
             len: 10,
             range,
         }
@@ -287,7 +287,7 @@ mod tests {
         get(selected(2, 0..6));
         assert_eq!(counted.get(), 3);
         get(Selected::Text {
-            version: 2,
+            generation: 2,
             len: 11,
             range: 0..6,
         });
