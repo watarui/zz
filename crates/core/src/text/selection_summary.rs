@@ -11,7 +11,7 @@ use super::{TextSource, floor_char_boundary};
 
 /// 範囲にかかっている行の数と、範囲の中の文字の数
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct TextSummary {
+pub struct SelectionSummary {
     /// 範囲がかかっている行の数。範囲の終わりが行頭ちょうど（改行の直後）なら、その行は数えない。
     /// 空の範囲は 0
     pub lines: usize,
@@ -26,17 +26,17 @@ pub struct TextSummary {
 /// 範囲の分を 1 回写してから数える（[`TextSource::slice`]）。行ごとに読むと、実物のテキスト（Rope）では 1 行ごとに
 /// 位置を引き直すぶん何倍も遅く、長い行の一部を選んだだけでも行を丸ごと写すことがある
 #[must_use]
-pub fn summarize<T: TextSource + ?Sized>(source: &T, range: Range<usize>) -> TextSummary {
+pub fn summarize<T: TextSource + ?Sized>(source: &T, range: Range<usize>) -> SelectionSummary {
     let end = range.end.min(source.len());
     let start = range.start.min(end);
     if start == end {
-        return TextSummary::default();
+        return SelectionSummary::default();
     }
     let text = source.slice(floor_char_boundary(source, start)..floor_char_boundary(source, end));
     let (lines, characters) = text.split('\n').fold((0, 0), |(lines, characters), line| {
         (lines + 1, characters + graphemes(line))
     });
-    TextSummary {
+    SelectionSummary {
         // 終わりが行頭ちょうど（改行の直後）なら、その行には 1 文字もかかっていない
         lines: lines - usize::from(text.ends_with('\n')),
         characters,
@@ -60,7 +60,7 @@ mod tests {
     use super::*;
 
     fn summary(text: &str, range: Range<usize>) -> (usize, usize) {
-        let TextSummary { lines, characters } = summarize(&StringText::new(text), range);
+        let SelectionSummary { lines, characters } = summarize(&StringText::new(text), range);
         (lines, characters)
     }
 

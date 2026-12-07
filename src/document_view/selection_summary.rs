@@ -11,7 +11,7 @@ use std::ops::Range;
 use gpui_kit::App;
 use zz_core::i18n::Message;
 use zz_core::sheet::summary::{CellSummary, format_number};
-use zz_core::text::selection_summary::TextSummary;
+use zz_core::text::selection_summary::SelectionSummary;
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -35,7 +35,7 @@ pub(super) enum Selected {
 /// 数えた結果
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Summary {
-    Text(TextSummary),
+    Text(SelectionSummary),
     Cells(CellSummary),
 }
 
@@ -50,7 +50,7 @@ impl Summary {
 }
 
 /// テキストの選択の文。1 行の中なら文字数だけ、複数行にかかっていれば行数も出す
-fn text_message(summary: TextSummary) -> Option<Message> {
+fn text_message(summary: SelectionSummary) -> Option<Message> {
     match (summary.lines, summary.characters) {
         (0, _) => None,
         (1, 1) => Some(zz_core::message!("1 character")),
@@ -185,7 +185,7 @@ mod tests {
     }
 
     fn text(lines: usize, characters: usize) -> Vec<String> {
-        shown(Summary::Text(TextSummary { lines, characters }))
+        shown(Summary::Text(SelectionSummary { lines, characters }))
     }
 
     fn cells(cells: usize, numbers: usize, sum: f64) -> Vec<String> {
@@ -267,7 +267,7 @@ mod tests {
         let get = |selected: Selected| {
             memo.get(selected, |_| {
                 counted.set(counted.get() + 1);
-                Summary::Text(TextSummary {
+                Summary::Text(SelectionSummary {
                     lines: 1,
                     characters: counted.get(),
                 })
