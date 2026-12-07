@@ -36,7 +36,8 @@ use super::super::table::SortAscending;
 use super::{colored, open_in, table};
 use crate::actions::{
     CloseFind, FitColumnWidths, HideFilter, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
-    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleTable, ToggleWrap, UseRowAsHeader,
+    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
+    UseRowAsHeader,
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -189,9 +190,9 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     each(cx, "insert with the last find kept", &["x"]);
     key(cx, "leave insert: <esc>", "<esc>");
 
-    timed(cx, "toggle wrapping", |cx| act(cx, ToggleWrap));
+    timed(cx, "toggle wrapping", |cx| act(cx, ToggleSoftWrap));
     key(cx, "move after toggling: j", "j");
-    timed(cx, "toggle wrapping back", |cx| act(cx, ToggleWrap));
+    timed(cx, "toggle wrapping back", |cx| act(cx, ToggleSoftWrap));
     timed(cx, "toggle invisibles on", |cx| act(cx, ToggleInvisibles));
     timed(cx, "invisibles: frames (background)", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));

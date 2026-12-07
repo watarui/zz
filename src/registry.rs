@@ -53,8 +53,8 @@ use crate::actions::{
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
     ShowReplace, ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleTable,
-    ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
+    ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -1096,7 +1096,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Select Next Occurrence"),
             ),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
-        command(CommandId::ToggleSoftWrap, ToggleWrap)
+        command(CommandId::ToggleSoftWrap, ToggleSoftWrap)
             .key(Toggle("w"))
             .palette_runs(
                 PaletteGroup::Document,

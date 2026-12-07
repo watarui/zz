@@ -113,7 +113,7 @@ gpui_kit::actions!(
         /// 今の画面の基本のキーの一覧（キーガイド）を開く / 閉じる
         ToggleKeyGuide,
         // 表示の切り替え（`document_view::toggles`）
-        ToggleWrap,
+        ToggleSoftWrap,
         ToggleLineNumbers,
         ToggleInvisibles,
         ToggleReadOnly,

@@ -7,12 +7,12 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
-use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
+use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap};
 
 impl DocumentView {
     pub(super) fn toggle_wrap(
         &mut self,
-        _: &ToggleWrap,
+        _: &ToggleSoftWrap,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

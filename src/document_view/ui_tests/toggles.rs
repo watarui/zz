@@ -10,7 +10,7 @@ use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::{TABLE, act, keys, message, open, press, table};
-use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleWrap};
+use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 
 /// 表示の切り替えのショートカット（macOS は Ctrl-Cmd、Linux は Ctrl-Alt。`keymap` と同じ）
@@ -179,7 +179,7 @@ fn invisibles_shortcut_shows_and_hides_invisible_characters(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn menu_actions_toggle_the_view_without_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", super::without_vim);
-    act(cx, ToggleWrap);
+    act(cx, ToggleSoftWrap);
     act(cx, ToggleLineNumbers);
     act(cx, ToggleInvisibles);
     assert!(!wraps(&view, cx));
