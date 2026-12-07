@@ -1,0 +1,156 @@
+//! すべてを検索（Search Everywhere）: ファイルとコマンドを 1 つの一覧で探す。
+//!
+//! 候補（コマンドの項目と最近使ったものの番号、開いているタブと最近開いたファイル）はウインドウが集めて渡す。
+//! 入力の読み分け（先頭の `>` でコマンドだけ）と並び（入力が空なら 3 つの段、そのほかは混ぜて同じ点数で比べる）は
+//! `zz-core` の [`zz_core::app::search_everywhere`]。ここは並んだ行を描き、選ばれた行をイベントにするだけ。
+//!
+//! 行の形はコマンドパレットと同じ（[`commands::row`]）: コマンドの行は名前・添え書き・右端にキー、
+//! ファイルの行はファイル名と、添え書きの位置にフォルダ（Go to File と同じ `~/…/`）。
+//! 印は添え書きと同じく小さく薄く、キーの左隣に出す: 最近使ったので上に来ているコマンドは `recently used`、
+//! 開いているタブは `open`。段の見出しは出さない（コマンドパレットも区切りを出さないので、それにそろえる）。
+//! 選ばれたら、コマンドは [`PaletteEvent::Run`]、開いているタブは [`PaletteEvent::SelectTab`]、
+//! 開いていないファイルは [`PaletteEvent::OpenPath`]。プレビューは出さない。
+
+use gpui_kit::component::command::{Command, CommandItem};
+use gpui_kit::{AnyElement, IntoElement as _};
+use zz_core::app::file_finder::Candidate;
+use zz_core::app::search_everywhere::{Candidates, FileItem, FileOrigin, Listed, Query, Row};
+
+use super::commands::{self, Colors, Marked, entry_row, recently_used, row};
+use super::{PaletteEvent, files};
+use crate::i18n::t;
+use crate::palette_entries;
+
+pub(super) struct Everywhere {
+    /// コマンドの項目（コマンドパレットと同じもの。[`Row::Command`] の番号でこの並びを指す）
+    entries: Vec<palette_entries::Entry>,
+    /// 最近使った項目の番号（新しい順）
+    recent: Vec<usize>,
+    /// ファイルの候補（[`zz_core::app::search_everywhere::file_candidates`] の順。[`Row::File`] の番号でこの並びを指す）
+    candidates: Vec<Candidate>,
+    /// 候補ごとの、名前に添えるフォルダ（[`files::folder`]）
+    folders: Vec<String>,
+    /// 今の入力で並べた行（並べる順）
+    shown: Vec<Listed>,
+}
+
+impl Everywhere {
+    pub(super) fn new(
+        entries: Vec<palette_entries::Entry>,
+        recent: Vec<usize>,
+        candidates: Vec<Candidate>,
+    ) -> Self {
+        let folders = candidates.iter().map(files::folder).collect();
+        let mut everywhere = Self {
+            entries,
+            recent,
+            candidates,
+            folders,
+            shown: Vec::new(),
+        };
+        everywhere.narrow("");
+        everywhere
+    }
+
+    /// 入力欄の文字で並べ直す（読み分けも並びも Core）
+    pub(super) fn narrow(&mut self, query: &str) {
+        let commands: Vec<Vec<&str>> = self
+            .entries
+            .iter()
+            .map(palette_entries::Entry::texts)
+            .collect();
+        let files: Vec<FileItem<'_>> = self
+            .candidates
+            .iter()
+            .zip(&self.folders)
+            .map(|(candidate, folder)| FileItem {
+                origin: FileOrigin::of(&candidate.source),
+                texts: files::texts(candidate, folder),
+            })
+            .collect();
+        let candidates = Candidates {
+            commands: &commands,
+            recent_commands: &self.recent,
+            files: &files,
+        };
+        self.shown = candidates.list(&Query::parse(query));
+    }
+
+    /// 並べた `row` 行目で決めたときのイベント
+    pub(super) fn chosen(&self, row: usize) -> Option<PaletteEvent> {
+        match self.shown.get(row)?.row {
+            Row::Command(index) => self.entries.get(index).map(commands::run),
+            Row::File(index) => files::open_event(self.candidates.get(index)?),
+        }
+    }
+
+    /// ファイルの行に出すファイル名とフォルダ（それぞれの強調する文字）と印
+    fn file_parts(
+        &self,
+        listed: &Listed,
+        index: usize,
+    ) -> Option<(Marked, Marked, Option<&'static str>)> {
+        let candidate = self.candidates.get(index)?;
+        let folder = self.folders.get(index)?;
+        let open = FileOrigin::of(&candidate.source) == FileOrigin::OpenTab;
+        Some((
+            Marked::new(candidate.name.clone(), listed.positions(), 0),
+            Marked::new(folder.clone(), listed.positions(), 1),
+            open.then(|| t("open")),
+        ))
+    }
+
+    /// 並べている行（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと、印は `<…>`。並べる順）
+    #[cfg(test)]
+    pub(super) fn marked_rows(&self) -> Vec<String> {
+        self.shown
+            .iter()
+            .filter_map(|listed| match listed.row {
+                Row::Command(index) => {
+                    let (title, detail) =
+                        commands::marked(self.entries.get(index)?, listed.positions());
+                    Some(Marked::bracketed_row(
+                        &title,
+                        &detail,
+                        recently_used(listed),
+                    ))
+                }
+                Row::File(index) => {
+                    let (name, folder, note) = self.file_parts(listed, index)?;
+                    Some(Marked::bracketed_row(&name, &folder, note))
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn list(&self, command: Command, colors: Colors) -> AnyElement {
+        let items = self
+            .shown
+            .iter()
+            .filter_map(|listed| self.item(listed, colors));
+        command
+            .items(items)
+            .filterable(false)
+            .placeholder(t("Search files and commands (> for commands only)"))
+            .into_any_element()
+    }
+
+    /// 並べた行 1 つ（コマンドの行はコマンドパレットと同じ。ファイルの行も同じ形で、キーの代わりに印）
+    fn item(&self, listed: &Listed, colors: Colors) -> Option<CommandItem> {
+        match listed.row {
+            Row::Command(index) => {
+                let entry = self.entries.get(index)?;
+                Some(entry_row(
+                    entry,
+                    listed.positions(),
+                    recently_used(listed),
+                    colors,
+                ))
+            }
+            Row::File(index) => {
+                let (name, folder, note) = self.file_parts(listed, index)?;
+                Some(row(name, folder, note, None, colors))
+            }
+        }
+    }
+}

@@ -721,7 +721,7 @@ pub fn commands() -> Vec<CommandRow> {
             PaletteGroup::Workspace,
             "palette: search everywhere",
             zz_core::text!("Search Everywhere"),
-            &[],
+            &["all files commands anything"],
         ),
         command(CommandId::SelectTheme, SelectTheme)
             .palette(
@@ -1008,6 +1008,12 @@ pub fn commands() -> Vec<CommandRow> {
         // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
         command(CommandId::Undo, Undo)
             .key_in_because(TABLE, Primary("z"), TABLE_TAKES_EDIT_KEYS)
+            .palette(
+                PaletteGroup::Document,
+                "edit: undo",
+                zz_core::text!("Undo"),
+                &["history"],
+            )
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Undo"), OsAction::Undo)
             .body_menu(
                 BodyMenuGroup::Undo,
@@ -1017,6 +1023,12 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::Redo, Redo)
             .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
             .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
+            .palette(
+                PaletteGroup::Document,
+                "edit: redo",
+                zz_core::text!("Redo"),
+                &["history"],
+            )
             .menu_os(MenuGroup::EditUndo, zz_core::text!("Redo"), OsAction::Redo)
             .body_menu(
                 BodyMenuGroup::Undo,

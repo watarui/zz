@@ -82,18 +82,7 @@ impl Files {
             editor.set_readonly(true, cx);
             editor
         });
-        let folders = candidates
-            .iter()
-            .map(|candidate| {
-                candidate
-                    .path
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map_or_else(String::new, |dir| {
-                        format!("{}/", crate::paths::abbreviate_home(dir))
-                    })
-            })
-            .collect();
+        let folders = candidates.iter().map(folder).collect();
         let mut files = Self {
             candidates,
             folders,
@@ -113,13 +102,7 @@ impl Files {
             .candidates
             .iter()
             .zip(&self.folders)
-            .map(|(candidate, folder)| {
-                vec![
-                    candidate.name.as_str(),
-                    folder.as_str(),
-                    source_keyword(&candidate.source),
-                ]
-            })
+            .map(|(candidate, folder)| texts(candidate, folder))
             .collect();
         self.shown = fuzzy::rank(&FuzzyQuery::new(query), &texts, &[]);
     }
@@ -136,12 +119,7 @@ impl Files {
 
     /// `row` 行目で決めたときのイベント（開いていればそのタブ、なければ新しいタブで開く）
     pub(super) fn chosen(&self, row: usize) -> Option<PaletteEvent> {
-        let candidate = self.candidates.get(self.index_at(row)?)?;
-        match (&candidate.source, &candidate.path) {
-            (Source::Tab(id), _) => Some(PaletteEvent::SelectTab(*id)),
-            (_, Some(path)) => Some(PaletteEvent::OpenPath(path.clone())),
-            (_, None) => None,
-        }
+        open_event(self.candidates.get(self.index_at(row)?)?)
     }
 
     /// 並べた `row` 行目の候補をプレビューに出す（出している候補なら何もしない）
@@ -193,7 +171,7 @@ impl Files {
         self.shown
             .iter()
             .filter_map(|ranked| self.marked(ranked))
-            .map(|(name, folder)| Marked::bracketed_row(&name, &folder))
+            .map(|(name, folder)| Marked::bracketed_row(&name, &folder, None))
             .collect()
     }
 
@@ -267,6 +245,35 @@ impl Files {
             .test_support()
             .into_any_element()
     }
+}
+
+/// 候補を選んだときのイベント（開いていればそのタブ、なければ新しいタブで開く。すべてを検索も使う）
+pub(super) fn open_event(candidate: &Candidate) -> Option<PaletteEvent> {
+    match (&candidate.source, &candidate.path) {
+        (Source::Tab(id), _) => Some(PaletteEvent::SelectTab(*id)),
+        (_, Some(path)) => Some(PaletteEvent::OpenPath(path.clone())),
+        (_, None) => None,
+    }
+}
+
+/// 候補の名前に添えるフォルダ（`~/…/`。保存していないタブは空。すべてを検索も使う）
+pub(super) fn folder(candidate: &Candidate) -> String {
+    candidate
+        .path
+        .as_deref()
+        .and_then(Path::parent)
+        .map_or_else(String::new, |dir| {
+            format!("{}/", crate::paths::abbreviate_home(dir))
+        })
+}
+
+/// あいまい検索で比べる文字列: ファイル名・フォルダ（[`folder`]）・出どころの語（この順。すべてを検索も使う）
+pub(super) fn texts<'a>(candidate: &'a Candidate, folder: &'a str) -> Vec<&'a str> {
+    vec![
+        candidate.name.as_str(),
+        folder,
+        source_keyword(&candidate.source),
+    ]
 }
 
 /// 出どころで探すための語（`tab` と打てば開いているタブ、など）

@@ -1,14 +1,15 @@
-//! パレット: コマンド・ファイルの検索・テーマの選択・Vim の `:`。
+//! パレット: コマンド・ファイルの検索・すべてを検索・テーマの選択・Vim の `:`。
 //!
 //! ウインドウ（Workspace）とは別の Entity で、ウインドウの型を知らない。開くときに中身のデータ
 //! （[`PaletteContent`]）を受け取り、選ばれたことは [`PaletteEvent`] のデータで返す（effects as data）。
 //! ウインドウはそれを解釈して、タブを移る・コマンドを実行する・テーマを書く・閉じる（Entity を捨てる）。
 //!
-//! 検索欄と一覧は 4 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
+//! 検索欄と一覧は 5 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
 //! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
 //! [`PaletteView::narrowed`] が種類ごとに並べ直し、一覧には並べたものだけを渡す。
 //! - コマンドの一覧（項目は [`crate::palette_entries`]）と、一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
+//! - すべてを検索（ファイルとコマンドを 1 つの一覧で。読み分けと並びは `zz-core` の `app::search_everywhere`） — [`everywhere`]
 //! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
 //! - Vim の `:`（候補の計算と選んだものの判断は `zz-core` の `app::ex_palette`） — [`ex`]
 //!
@@ -34,6 +35,7 @@ use zz_core::config::NonBlank;
 use crate::palette_entries;
 
 mod commands;
+mod everywhere;
 mod ex;
 mod files;
 mod themes;
@@ -82,6 +84,13 @@ pub enum PaletteContent {
         candidates: Vec<Candidate>,
         previews: Box<dyn PreviewSource>,
     },
+    /// すべてを検索: コマンドの一覧と最近使ったものの番号（コマンドパレットと同じ）と、ファイルの候補
+    /// （開いているタブと最近開いたファイル。`zz_core::app::search_everywhere::file_candidates` で作ったもの）
+    Everywhere {
+        entries: Vec<palette_entries::Entry>,
+        recent: Vec<usize>,
+        candidates: Vec<Candidate>,
+    },
     /// テーマの名前と、今当たっているテーマ（印を付ける）
     Themes {
         names: Vec<SharedString>,
@@ -102,9 +111,9 @@ pub enum PaletteEvent {
         run: palette_entries::Run,
         id: Option<CommandId>,
     },
-    /// ファイルの検索で、開いているタブを選んだ
+    /// ファイルの検索・すべてを検索で、開いているタブを選んだ
     SelectTab(TabId),
-    /// ファイルの検索で、開いていないファイルを選んだ（新しいタブで開く）
+    /// ファイルの検索・すべてを検索で、開いていないファイルを選んだ（新しいタブで開く）
     OpenPath(PathBuf),
     /// テーマの一覧で行を選んでいる（設定は変えずに試しに当てる）
     PreviewTheme(NonBlank),
@@ -133,6 +142,7 @@ pub struct PaletteView {
 enum Content {
     Commands(commands::Commands),
     Files(files::Files),
+    Everywhere(everywhere::Everywhere),
     Themes(themes::Themes),
     Ex(ex::Ex),
 }
@@ -160,6 +170,11 @@ impl PaletteView {
                 candidates,
                 previews,
             } => Content::Files(files::Files::new(candidates, previews, window, cx)),
+            PaletteContent::Everywhere {
+                entries,
+                recent,
+                candidates,
+            } => Content::Everywhere(everywhere::Everywhere::new(entries, recent, candidates)),
             PaletteContent::Themes { names, current } => {
                 let themes = themes::Themes::new(names, current);
                 initial_row = themes.current_row();
@@ -219,6 +234,7 @@ impl PaletteView {
         let event = match &self.content {
             Content::Commands(commands) => commands.chosen(row),
             Content::Files(files) => files.chosen(row),
+            Content::Everywhere(everywhere) => everywhere.chosen(row),
             Content::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
             Content::Ex(ex) => {
                 let query = self.state.read(cx).query(cx);
@@ -253,7 +269,7 @@ impl PaletteView {
                     cx.emit(PaletteEvent::PreviewTheme(name));
                 }
             }
-            Content::Commands(_) | Content::Ex(_) => {}
+            Content::Commands(_) | Content::Everywhere(_) | Content::Ex(_) => {}
         }
     }
 
@@ -276,6 +292,7 @@ impl PaletteView {
         match &mut self.content {
             Content::Commands(commands) => commands.narrow(&self.query),
             Content::Files(files) => files.narrow(&self.query),
+            Content::Everywhere(everywhere) => everywhere.narrow(&self.query),
             Content::Themes(themes) => themes.narrow(&self.query),
             // `:` は描くたびに入力欄の文字から候補を作る
             Content::Ex(_) => {}
@@ -287,19 +304,28 @@ impl PaletteView {
     pub fn preview_text(&self, cx: &gpui_kit::App) -> Option<String> {
         match &self.content {
             Content::Files(files) => Some(files.preview_text(cx)),
-            Content::Commands(_) | Content::Themes(_) | Content::Ex(_) => None,
+            Content::Commands(_) | Content::Everywhere(_) | Content::Themes(_) | Content::Ex(_) => {
+                None
+            }
         }
     }
 
-    /// 並べている行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと。並べる順。Vim の `:` なら空）
+    /// 並べている行の文字（強調する文字を `[…]` で囲み、添え書きは ` | ` のあと、印は `<…>`。並べる順。Vim の `:` なら空）
     #[cfg(test)]
     pub fn marked_rows(&self) -> Vec<String> {
         match &self.content {
             Content::Commands(commands) => commands.marked_rows(),
             Content::Files(files) => files.marked_rows(),
+            Content::Everywhere(everywhere) => everywhere.marked_rows(),
             Content::Themes(themes) => themes.marked_rows(),
             Content::Ex(_) => Vec::new(),
         }
+    }
+
+    /// 入力欄の文字。ウインドウのテストで確かめる
+    #[cfg(test)]
+    pub fn query_text(&self, cx: &gpui_kit::App) -> String {
+        self.state.read(cx).query(cx).to_string()
     }
 
     /// コマンドの一覧に並べている名前（並べる順。ほかの種類なら空）。ウインドウのテストで確かめる
@@ -307,7 +333,9 @@ impl PaletteView {
     pub fn command_names(&self) -> Vec<String> {
         match &self.content {
             Content::Commands(commands) => commands.names(),
-            Content::Files(_) | Content::Themes(_) | Content::Ex(_) => Vec::new(),
+            Content::Files(_) | Content::Everywhere(_) | Content::Themes(_) | Content::Ex(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -352,6 +380,8 @@ impl Render for PaletteView {
                     files.render_preview(height, cx)
                 }),
             ),
+            // すべてを検索はプレビューを出さない（コマンドと混ざるので、行ごとに出たり消えたりして落ち着かない）
+            Content::Everywhere(everywhere) => (everywhere.list(command, colors), None),
             Content::Themes(themes) => (themes.list(command), None),
             Content::Ex(ex) => {
                 // 打つたびに（描くたびに）入力欄の文字から候補を作り直す

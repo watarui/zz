@@ -56,18 +56,20 @@ impl Ex {
                     Marked::plain(format!(":{text}")),
                     Marked::plain(""),
                     None,
+                    None,
                     colors,
                 )),
                 ExItem::Catalog(entry) => Some(row(
                     Marked::plain(format!(":{}", entry.name)),
                     Marked::plain(t(entry.description)),
                     None,
+                    None,
                     colors,
                 )),
                 ExItem::AppCommand(index) => self
                     .entries
                     .get(index)
-                    .map(|entry| entry_row(entry, &[], colors)),
+                    .map(|entry| entry_row(entry, &[], None, colors)),
             });
         command
             .items(rows)
