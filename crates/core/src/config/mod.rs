@@ -299,8 +299,8 @@ pub struct VimConfig {
     pub mode_colors: bool,
     /// モード表示の地の色（`normal_color` など。書いたモードだけ `Some`。書かなければテーマの色）
     pub colors: PerMode<Option<Color>>,
-    /// 続きのキーを待ったまま間が空いたら、次に打てるキーの案内を出す
-    pub key_hints: bool,
+    /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
+    pub key_guide: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
     pub leader: Option<Chord>,
 }
@@ -328,7 +328,7 @@ impl Default for VimConfig {
             clipboard: ClipboardSync::Always,
             mode_colors: true,
             colors: PerMode::default(),
-            key_hints: true,
+            key_guide: true,
             leader: Some(Chord::Char(' ')),
         }
     }

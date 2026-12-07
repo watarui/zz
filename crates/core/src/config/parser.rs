@@ -187,7 +187,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         let key = format!("vim.{}_color", mode_colors::key(mode));
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
-    r.field(t, "vim.key_hints", &mut vim.key_hints, boolean);
+    r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
         Some(text) => one_key(text).map(|key| Some(Chord::Char(key))),
@@ -356,7 +356,7 @@ fn array_of<T>(
         .collect()
 }
 
-/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。案内と台帳に書けるもの）
+/// `<Leader>` とそのあとのキー: 印字できる ASCII の 1 文字（空白も。キーガイドと台帳に書けるもの）
 fn one_key(text: &str) -> Result<char, Problem> {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
@@ -679,11 +679,11 @@ color = "#808080"
     }
 
     #[test]
-    fn key_hints_can_be_turned_off() {
-        assert!(parse("").unwrap().config.vim.key_hints);
-        let outcome = parse("[vim]\nkey_hints = false\n").unwrap();
+    fn key_guide_can_be_turned_off() {
+        assert!(parse("").unwrap().config.vim.key_guide);
+        let outcome = parse("[vim]\nkey_guide = false\n").unwrap();
         assert_eq!(outcome.warnings, []);
-        assert!(!outcome.config.vim.key_hints);
+        assert!(!outcome.config.vim.key_guide);
     }
 
     /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す

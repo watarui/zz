@@ -6,7 +6,7 @@
 use super::Harness;
 use crate::command::CommandId;
 use crate::vim::keymap::{Chord, Leader, LeaderCommand};
-use crate::vim::{Command, LEADER_HINT_DELAY, ModeKind, Place, Settings, Waiting};
+use crate::vim::{Command, LEADER_GUIDE_DELAY, ModeKind, Place, Settings, Waiting};
 
 fn leader(key: char) -> Leader {
     Leader {
@@ -69,18 +69,18 @@ fn leader_waits_for_the_next_key() {
     assert_eq!(vim.marked(), "a|bc");
     assert_eq!(vim.vim.waiting(), Some(Waiting::Leader(Place::Normal)));
     assert_eq!(vim.vim.pending_keys(), "<Leader>");
-    let hints = vim.vim.key_hints(&vim.text).unwrap();
+    let hints = vim.vim.key_guide(&vim.text).unwrap();
     let listed: Vec<_> = hints
         .entries
         .iter()
-        .map(|hint| (hint.keys, hint.description))
+        .map(|hint| (hint.keys.as_ref(), hint.description))
         .collect();
     assert_eq!(
         listed,
         [("f", "Find a file"), ("p", "Command palette")],
         "割り当ての順に並べる"
     );
-    assert_eq!(Waiting::Leader(Place::Normal).delay(), LEADER_HINT_DELAY);
+    assert_eq!(Waiting::Leader(Place::Normal).delay(), LEADER_GUIDE_DELAY);
 }
 
 /// 割り当てのないキーは、打ちかけごと捨てる（`x` で消さない）。Ctrl 付きのキーも呼ばない

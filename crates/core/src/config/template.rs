@@ -49,7 +49,7 @@ mode_colors = true              # Color the mode indicator per mode
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
-key_hints = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
+key_guide = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]
@@ -90,6 +90,7 @@ p = "command_palette.toggle"     # Command palette
 "/" = "search.find"              # Find bar
 d = "git.compare_with_head"      # Compare with the last commit
 k = "zz.show_keys"               # Key list
+"?" = "key_guide.toggle"         # Key guide
 "##;
 
 #[cfg(test)]

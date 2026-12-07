@@ -53,8 +53,8 @@ use crate::actions::{
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
     ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
-    ToggleInvisibles, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly, ToggleTable,
-    ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly,
+    ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -199,6 +199,8 @@ pub enum MenuGroup {
     TabClose,
     /// Tab: タブのファイル
     TabFile,
+    /// Help: キーガイド・キーの一覧
+    Help,
 }
 
 /// メニューバーの項目 1 つ
@@ -375,7 +377,7 @@ fn command(id: CommandId, action: impl Action) -> Command {
 
 impl Command {
     /// コマンドの名前（英語の `zz_core::text!`）: パレットの名前、なければメニューバー・タブの右クリックメニューの名前、
-    /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` の案内に出す
+    /// どれにもなければ台帳での名前（`about`）。キーの台帳と `<Leader>` のキーガイドに出す
     pub fn name(&self) -> Option<&'static str> {
         self.palette
             .as_ref()
@@ -590,7 +592,7 @@ pub fn name_of(id: CommandId) -> &'static str {
         .unwrap_or(id.as_str())
 }
 
-/// 設定の `<Leader>`（`vim.leader` と `[keys.leader]`）を、Vim と表に渡す形にする（案内に出す名前を付ける）
+/// 設定の `<Leader>`（`vim.leader` と `[keys.leader]`）を、Vim と表に渡す形にする（キーガイドに出す名前を付ける）
 pub fn leader(config: &AppConfig) -> Leader {
     Leader {
         key: config.vim.leader,
@@ -731,12 +733,18 @@ pub fn commands() -> Vec<Command> {
             zz_core::text!("Open Log"),
             &["debug performance report telemetry"],
         ),
-        command(CommandId::ShowKeys, ShowKeys).palette(
-            PaletteGroup::Workspace,
-            "zz: show keys",
-            zz_core::text!("Show Keys"),
-            &["keybindings shortcuts keymap vim cheat sheet help"],
-        ),
+        // 受けるのはタブの画面（本文か表にフォーカスがあるときだけ開く）
+        command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
+            .key(Exact("f1"))
+            .menu(MenuGroup::Help, zz_core::text!("Key Guide")),
+        command(CommandId::ShowKeys, ShowKeys)
+            .palette(
+                PaletteGroup::Workspace,
+                "zz: show keys",
+                zz_core::text!("Show Keys"),
+                &["keybindings shortcuts keymap vim cheat sheet help"],
+            )
+            .menu(MenuGroup::Help, zz_core::text!("Keys")),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,

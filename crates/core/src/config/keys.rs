@@ -66,6 +66,7 @@ const DEFAULT_LEADER: &[(char, CommandId)] = &[
     ('/', CommandId::ShowFind),
     ('d', CommandId::CompareWithHead),
     ('k', CommandId::ShowKeys),
+    ('?', CommandId::ToggleKeyGuide),
 ];
 
 impl Default for KeysConfig {
@@ -145,6 +146,7 @@ mod tests {
             keys.leader_commands().collect::<Vec<_>>(),
             [
                 ('/', CommandId::ShowFind),
+                ('?', CommandId::ToggleKeyGuide),
                 ('d', CommandId::CompareWithHead),
                 ('f', CommandId::ToggleFileFinder),
                 ('k', CommandId::ShowKeys),

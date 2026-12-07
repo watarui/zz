@@ -29,7 +29,7 @@ mod grid_search_cells;
 mod grid_sort_bar;
 mod insert_mode;
 mod invisibles;
-mod key_hints;
+mod key_guide;
 mod languages;
 mod leader;
 mod markdown_lists;

@@ -1,12 +1,12 @@
 //! `<Leader>`（既定は Space）のあとのキーでアプリのコマンドを呼ぶ。本文の Vim でも表でも同じ。
 //! キーの読み方は `zz-core` のテストで確かめている。ここでは画面とのつなぎ込み（アプリのコマンドが届くこと・
-//! 案内を早めに出すこと・使わない設定）を確かめる。
+//! キーガイドを早めに出すこと・使わない設定）を確かめる。
 
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
-use zz_core::vim::{KEY_HINT_DELAY, LEADER_HINT_DELAY, ModeKind};
+use zz_core::vim::{KEY_GUIDE_DELAY, LEADER_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
 use super::{TABLE, cursor, keys, mode, open, table, text_cursor};
@@ -15,11 +15,17 @@ fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Pane
     view.read_with(cx, |view, _| view.find.machine().panel())
 }
 
-/// 出している案内のキー
-fn hinted(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Vec<&'static str>> {
+/// 出しているキーガイドのキー
+fn hinted(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     view.read_with(cx, |view, cx| {
-        let hints = view.shown_key_hints(cx)?;
-        Some(hints.entries.iter().map(|hint| hint.keys).collect())
+        let hints = view.shown_key_guide(cx)?;
+        Some(
+            hints
+                .entries
+                .iter()
+                .map(|hint| hint.keys.to_string())
+                .collect(),
+        )
     })
 }
 
@@ -55,17 +61,20 @@ fn space_slash_opens_the_find_bar_in_the_table(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (1, 0));
 }
 
-/// `<Leader>` のあとの案内は、ほかの待ちより早く出る
+/// `<Leader>` のあとのキーガイドは、ほかの待ちより早く出る
 #[gpui_kit::test]
 fn the_leader_hints_come_sooner(cx: &mut TestAppContext) {
-    assert!(LEADER_HINT_DELAY < KEY_HINT_DELAY);
+    assert!(LEADER_GUIDE_DELAY < KEY_GUIDE_DELAY);
     let (view, cx) = open(cx, "a.txt", "one\n", |_| {});
     keys(cx, "<space>");
-    wait(cx, LEADER_HINT_DELAY * 9 / 10);
+    wait(cx, LEADER_GUIDE_DELAY * 9 / 10);
     assert_eq!(hinted(&view, cx), None);
-    wait(cx, LEADER_HINT_DELAY / 5);
+    wait(cx, LEADER_GUIDE_DELAY / 5);
     // キーの文字の順（設定で足したキーも同じ並べ方）
-    assert_eq!(hinted(&view, cx), Some(vec!["/", "d", "f", "k", "p"]));
+    assert_eq!(
+        hinted(&view, cx),
+        Some(["/", "?", "d", "f", "k", "p"].map(String::from).to_vec())
+    );
     keys(cx, "<esc>");
     assert_eq!(hinted(&view, cx), None);
 }
@@ -76,6 +85,6 @@ fn without_the_leader_space_moves_right(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\n", |config| config.vim.leader = None);
     keys(cx, "<space>");
     assert_eq!(text_cursor(&view, cx), 1);
-    wait(cx, KEY_HINT_DELAY * 2);
+    wait(cx, KEY_GUIDE_DELAY * 2);
     assert_eq!(hinted(&view, cx), None);
 }

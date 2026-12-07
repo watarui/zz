@@ -13,8 +13,8 @@ mod engine;
 mod ex;
 pub mod ex_catalog;
 mod format;
+mod guide;
 mod highlight;
-mod hints;
 mod input;
 pub mod keymap;
 pub mod ledger;
@@ -34,11 +34,12 @@ pub use command::{
     Command, InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
     VimOption,
 };
-pub use highlight::SearchHighlight;
-pub use hints::{
-    CONTENT_ROWS, ContentHint, KEY_HINT_DELAY, KeyHint, KeyHints, LEADER_HINT_DELAY, PREVIEW_WIDTH,
-    Waiting,
+pub(crate) use guide::overview;
+pub use guide::{
+    CONTENT_ROWS, GuideContent, GuideEntry, GuideSection, KEY_GUIDE_DELAY, KeyGuide,
+    LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
+pub use highlight::SearchHighlight;
 pub use input::{Event, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use keymap::Place;

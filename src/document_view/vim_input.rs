@@ -152,6 +152,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 基本のキーの一覧を出している間は、閉じるキーかを先に見る（ほかのキーは閉じてから、このあとでいつもどおり効く）
+        if self.overview_key(&event.keystroke, window, cx) {
+            return true;
+        }
         // 利用者が割り当てたキーは、Vim（表を含む）より先にアプリが受ける
         if cx
             .try_global::<UserKeys>()

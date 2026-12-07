@@ -1,4 +1,4 @@
-//! 案内の表が、エンジンが実際に受け付けるキーとずれていないことを確かめる。
+//! キーガイドの表が、エンジンが実際に受け付けるキーとずれていないことを確かめる。
 //!
 //! 待ちごとに、その待ちに入るキー（`g` `dg` `vi` …）を打ってから 1 文字を打ち、「受け付けない」
 //! （打ちかけを捨てるだけで、何も変わらない）かどうかを見る。
@@ -48,7 +48,7 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるが案内には出さない `g^` `gM` `gN` `gE` `g8` `gI` `gP` `g#` `g_`（案内を帯に収まる数に
+/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `g8` `gI` `gP` `g#` `g_`（キーガイドを帯に収まる数に
 /// する）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
 const fn g(prefix: &'static str) -> Case {
     Case {
@@ -58,7 +58,7 @@ const fn g(prefix: &'static str) -> Case {
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるが案内には出さない（`g^` `gM` `gN` `gE` `g8` `g#` `g_`
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるがキーガイドには出さない（`g^` `gM` `gN` `gE` `g8` `g#` `g_`
 /// も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
@@ -72,7 +72,7 @@ const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     }
 }
 
-/// Visual モードの `g`: [`g_without_insert`] のほか、rot13 の `g?` と `gw` も案内に出さない
+/// Visual モードの `g`: [`g_without_insert`] のほか、rot13 の `g?` と `gw` もキーガイドに出さない
 const fn g_in_visual(prefix: &'static str) -> Case {
     Case {
         unlisted: "I ? w ^ M N E 8 P # _",
@@ -97,13 +97,13 @@ const CASES: &[Case] = &[
     g_without_insert("gUg", Place::AfterOperator(Operator::Uppercase)),
     g_without_insert("g~g", Place::AfterOperator(Operator::ToggleCase)),
     Case {
-        // rot13 は `g` のあとの案内に出さない（表の説明）ので、`g?g?` の `?` も出ない
+        // rot13 は `g` のあとのキーガイドに出さない（表の説明）ので、`g?g?` の `?` も出ない
         unlisted: "I ? ^ M N E # _",
         ..case("g?g", Waiting::G(Place::AfterOperator(Operator::Rot13)))
     },
     g_without_insert("gqg", Place::AfterOperator(Operator::Format)),
     Case {
-        // `gw` も `g` のあとの案内に出さないので、`gwgw` の `w` も出ない
+        // `gw` も `g` のあとのキーガイドに出さないので、`gwgw` の `w` も出ない
         unlisted: "I w ^ M N E # _",
         ..case(
             "gwg",
@@ -138,7 +138,7 @@ const CASES: &[Case] = &[
     },
     case("m", Waiting::SetMark),
     Case {
-        // 最後に Insert モードを抜けた位置（`gi` が使う印）。`gi` を案内しているので出さない
+        // 最後に Insert モードを抜けた位置（`gi` が使う印）。`gi` をキーガイドに出しているので出さない
         unlisted: "^",
         ..case("'", Waiting::JumpMark)
     },
@@ -269,11 +269,11 @@ fn expand(keys: &str) -> Vec<char> {
         .collect()
 }
 
-fn listed(hints: &KeyHints) -> Vec<char> {
+fn listed(hints: &KeyGuide) -> Vec<char> {
     hints
         .entries
         .iter()
-        .flat_map(|entry| expand(entry.keys))
+        .flat_map(|entry| expand(&entry.keys))
         .collect()
 }
 
@@ -290,7 +290,7 @@ fn each_prefix_waits_as_expected() {
 #[test]
 fn every_listed_key_is_accepted_by_the_engine() {
     for case in CASES {
-        for key in listed(&case.waiting.hints(keymap::VIM, &Leader::default())) {
+        for key in listed(&case.waiting.guide(keymap::VIM, &Leader::default())) {
             assert!(
                 accepted_somewhere(case.prefix, key),
                 "{} のあとの {key:?} は表にあるのに、エンジンが受け付けない",
@@ -303,7 +303,7 @@ fn every_listed_key_is_accepted_by_the_engine() {
 #[test]
 fn every_accepted_ascii_key_is_listed() {
     for case in CASES.iter().filter(|case| case.exhaustive) {
-        let listed: BTreeSet<char> = listed(&case.waiting.hints(keymap::VIM, &Leader::default()))
+        let listed: BTreeSet<char> = listed(&case.waiting.guide(keymap::VIM, &Leader::default()))
             .into_iter()
             .collect();
         let unlisted: BTreeSet<char> = if case.unlisted.is_empty() {
@@ -371,7 +371,7 @@ fn nothing_is_hinted_while_typing_text_or_a_command() {
 #[test]
 fn each_list_is_short_and_has_no_duplicate_keys() {
     for case in CASES {
-        let hints = case.waiting.hints(keymap::VIM, &Leader::default());
+        let hints = case.waiting.guide(keymap::VIM, &Leader::default());
         assert!(!hints.entries.is_empty(), "{}", case.prefix);
         assert!(hints.entries.len() <= 20, "{}", case.prefix);
         let keys = listed(&hints);
@@ -389,7 +389,7 @@ fn only_operator_lists_carry_a_note() {
     for case in CASES {
         let noted = case
             .waiting
-            .hints(keymap::VIM, &Leader::default())
+            .guide(keymap::VIM, &Leader::default())
             .note
             .is_some();
         assert_eq!(noted, !case.exhaustive, "{}", case.prefix);
@@ -398,13 +398,13 @@ fn only_operator_lists_carry_a_note() {
 
 // ---- 中身つきの行 ----
 
-/// `prefix` を打ったあとの案内
-fn hints_after(harness: &mut Harness, prefix: &str) -> KeyHints {
+/// `prefix` を打ったあとのキーガイド
+fn hints_after(harness: &mut Harness, prefix: &str) -> KeyGuide {
     harness.keys(prefix);
-    harness.vim.key_hints(&harness.text).expect("waiting")
+    harness.vim.key_guide(&harness.text).expect("waiting")
 }
 
-fn contents(hints: &KeyHints) -> Vec<(char, &str)> {
+fn contents(hints: &KeyGuide) -> Vec<(char, &str)> {
     let rows = hints.contents.iter();
     rows.map(|row| (row.key, row.text.as_str())).collect()
 }
@@ -431,7 +431,7 @@ fn registers_with_contents_are_listed_before_the_table() {
     assert_eq!(
         hints.entries,
         Waiting::Register
-            .hints(keymap::VIM, &Leader::default())
+            .guide(keymap::VIM, &Leader::default())
             .entries
     );
 }
@@ -476,7 +476,7 @@ fn nothing_remembered_leaves_only_the_table() {
         let waiting = harness.vim.waiting().expect("waiting");
         assert_eq!(
             hints,
-            waiting.hints(keymap::VIM, &Leader::default()),
+            waiting.guide(keymap::VIM, &Leader::default()),
             "{prefix}"
         );
         assert!(hints.contents.is_empty(), "{prefix}");
@@ -501,7 +501,7 @@ fn empty_registers_and_macros_are_not_listed() {
 fn other_waits_have_no_contents() {
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let hints = harness.vim.key_hints(&harness.text).expect("waiting");
+        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
         let with_contents = matches!(
             case.waiting,
             Waiting::Register | Waiting::JumpMark | Waiting::Play
@@ -509,11 +509,11 @@ fn other_waits_have_no_contents() {
         assert_eq!(!hints.contents.is_empty(), with_contents, "{}", case.prefix);
         assert_eq!(
             hints.entries,
-            case.waiting.hints(keymap::VIM, &Leader::default()).entries
+            case.waiting.guide(keymap::VIM, &Leader::default()).entries
         );
         assert_eq!(
             hints.note,
-            case.waiting.hints(keymap::VIM, &Leader::default()).note
+            case.waiting.guide(keymap::VIM, &Leader::default()).note
         );
     }
 }
@@ -521,7 +521,7 @@ fn other_waits_have_no_contents() {
 #[test]
 fn not_waiting_has_no_hints() {
     let harness = waiting_harness(TEXTS[0], "\"a");
-    assert_eq!(harness.vim.key_hints(&harness.text), None);
+    assert_eq!(harness.vim.key_guide(&harness.text), None);
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn marks_are_listed_with_the_line_number_and_the_head_of_the_line() {
         assert_eq!(
             hints.entries,
             Waiting::JumpMark
-                .hints(keymap::VIM, &Leader::default())
+                .guide(keymap::VIM, &Leader::default())
                 .entries
         );
         harness.keys("<Esc>");
@@ -721,7 +721,7 @@ fn a_mark_on_a_huge_line_reads_only_its_head() {
         whole_reads: Cell::new(0),
         longest_slice: Cell::new(0),
     };
-    let hints = harness.vim.key_hints(&text).expect("waiting");
+    let hints = harness.vim.key_guide(&text).expect("waiting");
     assert_eq!(
         contents(&hints),
         [
@@ -754,7 +754,7 @@ fn macros_are_listed_as_the_keys_that_were_typed() {
     );
     assert_eq!(
         hints.entries,
-        Waiting::Play.hints(keymap::VIM, &Leader::default()).entries
+        Waiting::Play.guide(keymap::VIM, &Leader::default()).entries
     );
 }
 
@@ -813,14 +813,14 @@ fn special_keys_are_written_the_vim_way() {
 fn too_many_contents_are_cut_and_the_rest_is_counted() {
     // 名前のないレジスタ + `"0` + `a`〜`z` + クリップボード + `":` + `"/` = 31
     let harness = waiting_harness(TEXTS[0], "\"");
-    let hints = harness.vim.key_hints(&harness.text).expect("waiting");
+    let hints = harness.vim.key_guide(&harness.text).expect("waiting");
     assert_eq!(hints.contents.len(), CONTENT_ROWS - 1);
     assert_eq!(hints.more, 31 - (CONTENT_ROWS - 1));
     let keys: String = hints.contents.iter().map(|row| row.key).collect();
     assert_eq!(keys, "\"0abcdefghi");
     for case in CASES {
         let harness = waiting_harness(TEXTS[0], case.prefix);
-        let hints = harness.vim.key_hints(&harness.text).expect("waiting");
+        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
         let rows = hints.contents.len() + usize::from(hints.more > 0) + hints.entries.len();
         assert!(rows <= 20, "{}: {rows}", case.prefix);
     }

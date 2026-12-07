@@ -1045,7 +1045,7 @@ pub struct Inserted {
 }
 
 impl Inserted {
-    /// 入力した文字列（`Ctrl-R Ctrl-O` などのキーは除く。`:reg` と案内で見せる）
+    /// 入力した文字列（`Ctrl-R Ctrl-O` などのキーは除く。`:reg` とキーガイドで見せる）
     #[must_use]
     pub fn flat(&self) -> String {
         let mut text = String::new();
@@ -1059,7 +1059,7 @@ impl Inserted {
     }
 }
 
-/// 読むだけのレジスタ（[`RegisterName::ReadOnly`]）を並べる順（`:reg` と案内。Neovim と同じ）
+/// 読むだけのレジスタ（[`RegisterName::ReadOnly`]）を並べる順（`:reg` とキーガイド。Neovim と同じ）
 pub const READ_ONLY_REGISTERS: [char; 4] = ['.', ':', '%', '/'];
 
 impl Memory {

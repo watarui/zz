@@ -5,15 +5,15 @@
 //! 載せない（キーではなく引数か、文法そのもののため）。
 //!
 //! 行は「前置き（[`Lead`]）・キー（[`Chord`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・Neovim との関係
-//! （[`Origin`]）・案内に出すか（[`Hint`]）」の 6 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
+//! （[`Origin`]）・キーガイドに出すか（[`GuideListing`]）」の 6 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
 //! 入力、Visual・オペレータのあとの `i` はテキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に
 //! 1〜2 回しか引かない）。
 //!
 //! 「何をするキーか」の説明は行に書かず、割り当て先から引く（[`describe()`]。網羅の `match` なので、割り当て先を
-//! 足したら説明を書かないとコンパイルが通らない）。案内とキーの台帳（`app::key_ledger`）の両方がこれを出す。
+//! 足したら説明を書かないとコンパイルが通らない）。キーガイドとキーの台帳（`app::key_ledger`）の両方がこれを出す。
 //!
 //! エンジンは表を [`super::Settings`] の `bindings` 越しに読む（定数を直に見ない）ので、別の表を渡せば割り当てが変わる。
-//! 案内（[`super::Waiting::hints`]）も同じ表から作る。
+//! キーガイド（[`super::Waiting::guide`]）も同じ表から作る。
 //!
 //! `<Leader>`（[`Leader`]）は設定（`vim.leader` と `[keys.leader]`）から作るので表に入れず、[`super::Settings`] の
 //! `leader` で渡す。引くときは表より先に見る（[`lookup_with`]）。
@@ -46,8 +46,8 @@ pub struct Binding {
     pub bound: Bound,
     /// Neovim の既定との関係（キーの台帳に出す。既定は [`Origin::Neovim`]）
     pub origin: Origin,
-    /// 前置きのあとの案内に出すか（既定は [`Hint::Listed`]）
-    pub hint: Hint,
+    /// 前置きのあとのキーガイドに出すか（既定は [`GuideListing::Listed`]）
+    pub listing: GuideListing,
 }
 
 /// Neovim の既定との関係（キーの台帳に出す）。行の由来は「キー → 割り当て先」が Neovim と同じかだけを言い、
@@ -75,11 +75,11 @@ impl Origin {
     }
 }
 
-/// 前置きのあとのキーの案内（`g` を打って待つと出る一覧）に出すか
+/// 前置きのあとのキーガイド（`g` を打って待つと出る一覧）に出すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hint {
+pub enum GuideListing {
     Listed,
-    /// 受け付けるが、案内には出さない
+    /// 受け付けるが、キーガイドには出さない
     Unlisted,
 }
 
@@ -111,17 +111,17 @@ impl Binding {
         }
     }
 
-    /// 受け付けるが、前置きのあとの案内には出さない
+    /// 受け付けるが、前置きのあとのキーガイドには出さない
     #[must_use]
     pub const fn unlisted(self) -> Self {
         Self {
-            hint: Hint::Unlisted,
+            listing: GuideListing::Unlisted,
             ..self
         }
     }
 }
 
-/// 文字のキーの行（前置きなし・Neovim と同じ・案内に出す）
+/// 文字のキーの行（前置きなし・Neovim と同じ・キーガイドに出す）
 #[must_use]
 pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
@@ -130,11 +130,11 @@ pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
         places,
         bound,
         origin: Origin::Neovim,
-        hint: Hint::Listed,
+        listing: GuideListing::Listed,
     }
 }
 
-/// Ctrl と文字のキーの行（前置きなし・Neovim と同じ・案内に出す）
+/// Ctrl と文字のキーの行（前置きなし・Neovim と同じ・キーガイドに出す）
 #[must_use]
 pub const fn ctrl(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
@@ -170,6 +170,22 @@ impl Lead {
             Self::Bracket(Direction::Backward) => "[",
             Self::Leader => "<Leader>",
         }
+    }
+}
+
+/// 割り当ての表のキーの書き方（キーの台帳とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
+/// Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、空白は `Space`（前置きのあとは `] Space`）
+#[must_use]
+pub fn key_name(lead: Option<Lead>, chord: Chord) -> String {
+    let key = match chord {
+        Chord::Char(' ') => "Space".to_string(),
+        Chord::Char(ch) => ch.to_string(),
+        Chord::Control(ch) => format!("Ctrl-{ch}"),
+    };
+    match (lead, chord) {
+        (None, _) => key,
+        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
+        (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
     }
 }
 
@@ -243,7 +259,7 @@ pub enum Bound {
 pub struct Leader {
     /// 前置きにするキー（`None` なら使わない）
     pub key: Option<Chord>,
-    /// そのあとの 1 文字と呼ぶコマンド（案内に出す順）
+    /// そのあとの 1 文字と呼ぶコマンド（キーガイドに出す順）
     pub commands: Vec<LeaderCommand>,
 }
 
@@ -252,7 +268,7 @@ pub struct Leader {
 pub struct LeaderCommand {
     pub key: char,
     pub command: CommandId,
-    /// 案内に出す名前（英語の `crate::text!`。Shell が今の言語に訳す）
+    /// キーガイドに出す名前（英語の `crate::text!`。Shell が今の言語に訳す）
     pub label: &'static str,
 }
 
@@ -270,6 +286,23 @@ impl Leader {
     #[must_use]
     pub fn starts(&self, chord: Chord, place: Place) -> bool {
         self.key == Some(chord) && matches!(place, Place::Normal | Place::Visual)
+    }
+
+    /// `command` を呼ぶキーの名前（`Space f`。前置きにするキーがなければ `None`）
+    #[must_use]
+    pub fn keys(&self, command: &LeaderCommand) -> Option<String> {
+        let lead = key_name(None, self.key?);
+        Some(format!(
+            "{lead} {}",
+            key_name(None, Chord::Char(command.key))
+        ))
+    }
+
+    /// コマンド `id` を呼ぶキーの名前（`Space ?`。どのキーにも割り当てていないか、前置きにするキーがなければ `None`）
+    #[must_use]
+    pub fn keys_for(&self, id: CommandId) -> Option<String> {
+        let command = self.commands.iter().find(|command| command.command == id)?;
+        self.keys(command)
     }
 }
 
@@ -350,7 +383,7 @@ pub enum KeyCommand {
     SaveAndClose,
     /// 書かずに閉じる（`ZQ`。`:q!`）
     CloseWithoutSaving,
-    /// Visual・オペレータのあとの `gI`: 入力に入らず行頭へ動く（Neovim と同じ。案内に出さない）
+    /// Visual・オペレータのあとの `gI`: 入力に入らず行頭へ動く（Neovim と同じ。キーガイドに出さない）
     LineStartOnly,
     /// カーソルの行の下（Forward）/ 上に、回数分の空の行を足す。カーソルは同じ文字に残る（`]<Space>` `[<Space>`）
     BlankLines(Direction),
@@ -711,7 +744,7 @@ pub const VIM: &[Binding] = &[
     motion('E', Motion::WordEndBackward { big: true })
         .after(Lead::G)
         .unlisted(),
-    // `g` のあとの案内は帯に収まる数（20）までなので、`$` とほぼ同じ `g_` は出さない
+    // `g` のあとのキーガイドは帯に収まる数（20）までなので、`$` とほぼ同じ `g_` は出さない
     motion('_', Motion::LastNonBlank)
         .after(Lead::G)
         .unlisted(),
@@ -736,7 +769,7 @@ pub const VIM: &[Binding] = &[
         .after(Lead::G),
     command('i', NORMAL, KeyCommand::Insert(InsertAt::LastInsert))
         .after(Lead::G),
-    // 同じく、`I` から思いつく `gI`、`gp` `g*` の逆向きの `gP` `g#` は出さない（`gT` は表の案内にも出るので出す）
+    // 同じく、`I` から思いつく `gI`、`gp` `g*` の逆向きの `gP` `g#` は出さない（`gT` は表のキーガイドにも出るので出す）
     command('I', NORMAL, KeyCommand::Insert(InsertAt::LineStart))
         .after(Lead::G)
         .unlisted(),
@@ -756,7 +789,7 @@ pub const VIM: &[Binding] = &[
         .unlisted(),
     command('n', ALL, KeyCommand::SelectMatch(Direction::Forward))
         .after(Lead::G),
-    // `g` のあとの案内は帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
+    // `g` のあとのキーガイドは帯に収まる数（20）までなので、`gn` から思いつく `gN` と、`ge` から思いつく `gE` は出さない
     command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
@@ -767,7 +800,7 @@ pub const VIM: &[Binding] = &[
     command('8', NO_OPERATOR, KeyCommand::CharacterBytes)
         .after(Lead::G)
         .unlisted(),
-    // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、案内には出さない）
+    // 入力に入らずに行頭へ動くだけ（`0` と同じことをする癖なので、キーガイドには出さない）
     command('I', NOT_NORMAL, KeyCommand::LineStartOnly)
         .after(Lead::G)
         .unlisted(),
@@ -879,14 +912,16 @@ pub fn lookup_with(
     }
 }
 
-/// 案内に出す行: 案内に出す（[`Hint::Listed`]）行のうち、その前置き・場所のもの（表の順）
+/// キーガイドに出す行: キーガイドに出す（[`GuideListing::Listed`]）行のうち、その前置き・場所のもの（表の順）
 pub fn listed(
     bindings: &[Binding],
     lead: Option<Lead>,
     place: Place,
 ) -> impl Iterator<Item = &Binding> {
     bindings.iter().filter(move |binding| {
-        binding.hint == Hint::Listed && binding.lead == lead && binding.places.contains(place)
+        binding.listing == GuideListing::Listed
+            && binding.lead == lead
+            && binding.places.contains(place)
     })
 }
 
@@ -939,8 +974,8 @@ mod tests {
     use super::*;
     use crate::key::{Key, Modifier};
     use crate::vim::Settings;
+    use crate::vim::guide::tests::{TEXTS, accepts};
     use crate::vim::harness::Harness;
-    use crate::vim::hints::tests::{TEXTS, accepts};
 
     /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
     /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-a` `Ctrl-x`）、消して戻す
@@ -1046,7 +1081,7 @@ mod tests {
         }
     }
 
-    /// 表は差し替えられる: `h` `l` と `j` `k` を入れ替えた表を渡すと、`h` で右へ動き、案内も入れ替わる
+    /// 表は差し替えられる: `h` `l` と `j` `k` を入れ替えた表を渡すと、`h` で右へ動き、キーガイドも入れ替わる
     #[test]
     fn the_table_can_be_swapped() {
         let swap = |ch: char| match ch {
@@ -1073,16 +1108,16 @@ mod tests {
         let mut harness = Harness::with_settings("a|bc\nd", settings);
         harness.keys("h");
         assert_eq!(harness.marked(), "ab|c\nd");
-        let hints = harness.vim.key_hints(&harness.text);
+        let hints = harness.vim.key_guide(&harness.text);
         assert_eq!(hints, None);
         harness.keys("g");
         let entries = harness
             .vim
-            .key_hints(&harness.text)
+            .key_guide(&harness.text)
             .map_or_else(Vec::new, |hints| hints.entries);
         let keys: Vec<(&str, &str)> = entries
             .iter()
-            .map(|entry| (entry.keys, entry.description))
+            .map(|entry| (entry.keys.as_ref(), entry.description))
             .filter(|(_, description)| description.contains("display row"))
             .collect();
         assert_eq!(
@@ -1169,5 +1204,37 @@ mod tests {
             let bound = lookup(VIM, None, Chord::Char(prompt.symbol()), Place::Normal);
             assert_eq!(bound, Some(Bound::Command(KeyCommand::CommandLine(prompt))));
         }
+    }
+
+    /// `<Leader>` のあとのコマンドを呼ぶキーの名前は、前置きにするキーと 1 文字を空白で区切る。
+    /// 割り当てていないコマンドと、`<Leader>` を使わない設定では `None`
+    #[test]
+    fn leader_keys_name_the_leader_key_and_the_next_key() {
+        let leader = Leader {
+            key: Some(Chord::Char(' ')),
+            commands: vec![LeaderCommand {
+                key: '?',
+                command: CommandId::ToggleKeyGuide,
+                label: "Key Guide",
+            }],
+        };
+        assert_eq!(
+            leader.keys_for(CommandId::ToggleKeyGuide).as_deref(),
+            Some("Space ?")
+        );
+        assert_eq!(leader.keys_for(CommandId::ShowKeys), None);
+        let comma = Leader {
+            key: Some(Chord::Char(',')),
+            ..leader.clone()
+        };
+        assert_eq!(
+            comma.keys_for(CommandId::ToggleKeyGuide).as_deref(),
+            Some(", ?")
+        );
+        let none = Leader {
+            key: None,
+            ..leader
+        };
+        assert_eq!(none.keys_for(CommandId::ToggleKeyGuide), None);
     }
 }

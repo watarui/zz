@@ -1,0 +1,514 @@
+//! キーガイド: Vim が続きのキーを待ったまま少し間が空いたら、次に打てるキーと短い説明を、
+//! ステータスバーのすぐ上の帯に並べる。
+//!
+//! 何を待っているか・その待ちで何が打てるか・どれだけ間を空けるかは Core（[`zz_core::vim::Waiting`]。表表示では
+//! 表の状態機械の [`zz_core::app::grid::Grid::waiting`]）が決める。
+//! ここは、待ちが変わったらタイマーを掛け直し、切れたら帯を出すだけ。すぐ次を打つ人には一度も見えない。
+//! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
+//!
+//! レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで先に並べる（`a  one two↵`）。中身を読むのは
+//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
+//!
+//! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の画面の基本のキーの一覧を見出しつきで
+//! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1 か Esc で閉じ、
+//! ほかのキーを打つと閉じてそのキーはそのまま効く（[`DocumentView::overview_key`]。キーの処理のいちばん先に見る）。
+//! ステータスバーの右端の案内を押しても、macOS のメニューバーの Help から選んでも同じように開く。
+//! Vim を使っていないとき・本文か表にフォーカスがないときは開かない。
+//!
+//! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
+//! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
+//! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
+
+use gpui_kit::component::{ActiveTheme, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement, Styled, Task, TestSupportExt as _, Window, canvas, div, px,
+};
+use zz_core::i18n::{Language, translate};
+use zz_core::vim::{KeyGuide, Waiting};
+
+use super::DocumentView;
+use crate::actions::ToggleKeyGuide;
+use crate::rope_text::RopeText;
+
+/// キーガイドの帯（テストで位置を読む）
+pub(super) const BAND_ID: &str = "key-guide";
+
+/// キーガイドの 1 項目（キーと説明）の幅。帯の幅に入るだけ横に並べ、入らなければ次の段へ送る
+const ENTRY_WIDTH: f32 = 264.;
+/// キーの欄の幅（決まった表でいちばん長い `( ) b` が入る）。割り当ての表から作る、同じ説明のキーをまとめたもの
+/// （表の `l w W e E`）はこれより長いことがあり、そのときはキーの分だけ広げる（説明が短くなる）
+const KEYS_WIDTH: f32 = 52.;
+
+/// キーガイドを出す相手: 待ちと、そのときの打ちかけのキー。同じ待ちが続いても（`d` のあとの回数）、
+/// キーを打つたびに打ちかけのキーが変わるので、間を数え直す
+type Wait = (Waiting, String);
+
+/// キーガイドの出し方の状態
+#[derive(Default)]
+pub(super) struct KeyGuideBand {
+    /// タイマーを掛けた（または帯を出している）待ち
+    wait: Option<Wait>,
+    /// 間が空いて、帯を出しているか
+    shown: bool,
+    /// 間を待つタイマー（捨てると止まる）
+    timer: Option<Task<()>>,
+    /// 帯を出す場所（待ちが変わるたびと、基本のキーの一覧を開け閉めするたびに決め直す）
+    placement: Placement,
+    /// 基本のキーの一覧（F1・`<Leader>?`）を出しているか。出している間は、待ちのキーガイドの代わりに出す
+    overview: bool,
+}
+
+/// 帯を出す場所
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    /// まだ決めていない。下に見えない帯を描いて、カーソルの行にかかるかを確かめる 1 フレーム
+    #[default]
+    Measuring,
+    /// ステータスバーのすぐ上
+    Bottom,
+    /// 本文の上の端（下に出すとカーソルの行が隠れるとき）
+    Top,
+}
+
+/// 帯を置く足場: 本文の上の端のものと、ステータスバーのすぐ上のもの（出すのはどちらか 1 つ）
+pub(super) struct KeyGuideSlots {
+    pub(super) top: Option<AnyElement>,
+    pub(super) bottom: Option<AnyElement>,
+}
+
+/// 見せる文にしたキーガイド（キーと説明の並びと、最後に添える一言）
+type Lines = (Vec<(String, String)>, Option<&'static str>);
+
+/// 見せる文にした見出しつきの段（見出しと、キーと説明の並び）
+type Sections = Vec<(String, Vec<(String, String)>)>;
+
+/// キーガイドを、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
+fn lines(hints: &KeyGuide, language: Language) -> Lines {
+    let contents = hints
+        .contents
+        .iter()
+        .map(|content| (content.key.to_string(), content.text.clone()));
+    let more = (hints.more > 0).then(|| {
+        let more = zz_core::message!("{} more", hints.more).render(language);
+        ("…".to_string(), more)
+    });
+    let table = hints.entries.iter().map(|hint| {
+        let description = translate(language, hint.description);
+        (hint.keys.to_string(), description.to_string())
+    });
+    let entries = contents.chain(more).chain(table).collect();
+    (entries, hints.note.map(|note| translate(language, note)))
+}
+
+/// 見出しつきの段（基本のキーの一覧）を、その言語の文にする
+fn sections(guide: &KeyGuide, language: Language) -> Sections {
+    guide
+        .sections
+        .iter()
+        .map(|section| {
+            let entries = section.entries.iter().map(|entry| {
+                let description = translate(language, entry.description);
+                (entry.keys.to_string(), description.to_string())
+            });
+            let title = translate(language, section.title).to_string();
+            (title, entries.collect())
+        })
+        .collect()
+}
+
+/// 修飾キーだけの打鍵か（GPUI は修飾キーを 1 つだけ押して離すと、`shift` などの 1 打鍵にして配る）
+fn is_modifier(keystroke: &Keystroke) -> bool {
+    keystroke.is_modifier_key()
+}
+
+/// 基本のキーの一覧を開く / 閉じるキー（既定は F1。設定で割り当て直したキーも）か
+fn toggles_key_guide(keystroke: &Keystroke, window: &Window) -> bool {
+    window
+        .bindings_for_action(&ToggleKeyGuide)
+        .iter()
+        .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false))
+}
+
+impl DocumentView {
+    /// 今、キーガイドを出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
+    /// 表表示では表の Vim の待ちを読む
+    fn key_guide_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
+        let vim = self.active_vim()?;
+        if !self.config.vim.key_guide || !self.guide_focused(window, cx) {
+            return None;
+        }
+        match self.body.table().map(|pane| pane.read(cx)) {
+            Some(pane) => Some((pane.waiting()?, pane.pending_keys())),
+            None => Some((vim.waiting()?, vim.pending_keys())),
+        }
+    }
+
+    /// 本文か表にフォーカスがあるか（表表示では、セルを書いていない間はタブのフォーカスの置き場所にある）
+    fn guide_focused(&self, window: &Window, cx: &App) -> bool {
+        let on_editor = self.state.read(cx).focus_handle(cx).is_focused(window);
+        on_editor || self.focus.holder.is_focused(window)
+    }
+
+    /// 基本のキーの一覧を出せるか: Vim を使っていて、本文か表にフォーカスがあり、セルを書いていない
+    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）
+    fn overview_available(&self, window: &Window, cx: &App) -> bool {
+        self.active_vim().is_some()
+            && self.guide_focused(window, cx)
+            && self
+                .body
+                .table()
+                .is_none_or(|pane| !pane.read(cx).is_editing())
+    }
+
+    /// 基本のキーの一覧を開く / 閉じる（F1・`<Leader>?`・ステータスバーの案内）。出せないときは開かない
+    pub(super) fn toggle_key_guide(
+        &mut self,
+        _: &ToggleKeyGuide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_guide.overview {
+            self.close_overview();
+        } else if self.overview_available(window, cx) {
+            self.key_guide.overview = true;
+            self.key_guide.placement = Placement::Measuring;
+        }
+        cx.notify();
+    }
+
+    fn close_overview(&mut self) {
+        self.key_guide.overview = false;
+        self.key_guide.placement = Placement::Measuring;
+    }
+
+    /// 基本のキーの一覧を出している間に打ったキー（キーの処理のいちばん先に見る）。Esc は閉じるだけで、ほかへ回さない
+    /// （`true`）。一覧を開く / 閉じるキー（F1）と修飾キーだけの打鍵はそのまま通す。ほかのキーは閉じてから、
+    /// いつもどおりに処理させる（`false`）
+    pub(super) fn overview_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.key_guide.overview
+            || !self.guide_focused(window, cx)
+            || is_modifier(keystroke)
+            || toggles_key_guide(keystroke, window)
+        {
+            return false;
+        }
+        self.close_overview();
+        cx.notify();
+        keystroke.key == "escape" && !keystroke.modifiers.modified()
+    }
+
+    /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
+    /// 待ちを変える箇所が多い（キー・マウス・フォーカス・設定）ので、描くときに見る。
+    /// 基本のキーの一覧は、出せなくなったら（フォーカスがほかへ移った・Vim をやめた）閉じる
+    fn sync_key_guide(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.key_guide.overview && !self.overview_available(window, cx) {
+            self.close_overview();
+        }
+        let wait = self.key_guide_wait(window, cx);
+        if wait == self.key_guide.wait {
+            return;
+        }
+        self.key_guide.shown = false;
+        self.key_guide.placement = Placement::Measuring;
+        self.key_guide.timer = wait.as_ref().map(|(waiting, _)| {
+            let delay = waiting.delay();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.key_guide.shown = true;
+                    cx.notify();
+                });
+            })
+        });
+        self.key_guide.wait = wait;
+    }
+
+    /// タブに戻ってきたら、間を数え直す。描かれていない間は待ちの変わり目を見ていないので、その間に切れた
+    /// タイマーで戻ったとたんに帯を出さないよう、掛けていた待ちを忘れる（次に描くときに掛け直す）
+    pub(super) fn restart_key_guide(&mut self) {
+        self.key_guide = KeyGuideBand::default();
+    }
+
+    /// 出しているキーガイド（基本のキーの一覧を開いていればそれ。ほかは、間が空くまでと待ちがないときは `None`）。
+    /// レジスタ・印・マクロの中身も、出しているときにだけ読む
+    pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
+        if self.key_guide.overview {
+            return match self.body.table() {
+                Some(pane) => pane.read(cx).key_guide_overview(),
+                None => Some(self.vim.machine.key_guide_overview()),
+            };
+        }
+        if !self.key_guide.shown {
+            return None;
+        }
+        if let Some(pane) = self.body.table() {
+            return pane.read(cx).key_guide();
+        }
+        let state = self.state.read(cx);
+        self.vim.machine.key_guide(&RopeText(state.text()))
+    }
+
+    /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
+    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、カーソルのセルの行と
+    /// 重なるかを見る（本文は表の下に隠れている）
+    fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let state = self.state.clone();
+        let table = self.body.table().cloned();
+        let cursor = table.is_none().then(|| self.shown_cursor(cx));
+        canvas(
+            move |band, window, cx| {
+                let row = match &table {
+                    Some(table) => table.read(cx).cursor_row_span(cx),
+                    None => cursor
+                        .and_then(|cursor| state.read(cx).range_to_bounds(&(cursor..cursor)))
+                        .map(|caret| (caret.top(), caret.bottom())),
+                };
+                let covered =
+                    row.is_some_and(|(top, bottom)| bottom > band.top() && top < band.bottom());
+                window.defer(cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.key_guide.placement == Placement::Measuring {
+                            this.key_guide.placement = if covered {
+                                Placement::Top
+                            } else {
+                                Placement::Bottom
+                            };
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// キーガイドの帯。高さ 0 の足場から本文に重ねて描く: ふつうはステータスバーのすぐ上の足場から上へ、
+    /// カーソルの行にかかるときは本文の上の端の足場から下へ
+    pub(super) fn render_key_guide(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> KeyGuideSlots {
+        self.sync_key_guide(window, cx);
+        let mut slots = KeyGuideSlots {
+            top: None,
+            bottom: None,
+        };
+        let Some(hints) = self.shown_key_guide(cx) else {
+            return slots;
+        };
+        let placement = self.key_guide.placement;
+        let measure = (placement == Placement::Measuring).then(|| self.measure_key_guide(cx));
+        let language = crate::i18n::language();
+        let (entries, note) = lines(&hints, language);
+        let entries: Vec<AnyElement> = entries
+            .into_iter()
+            .map(|(keys, description)| entry_element(keys, description, cx))
+            .collect();
+        // 見出しは帯の幅いっぱいの 1 段にして、その段の項目を続けて並べる
+        let sections: Vec<AnyElement> = sections(&hints, language)
+            .into_iter()
+            .flat_map(|(title, entries)| {
+                let title = div()
+                    .w_full()
+                    .pt_0p5()
+                    .text_color(cx.theme().foreground)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .into_any_element();
+                let entries = entries
+                    .into_iter()
+                    .map(|(keys, description)| entry_element(keys, description, cx));
+                std::iter::once(title).chain(entries).collect::<Vec<_>>()
+            })
+            .collect();
+        let theme = cx.theme();
+        let band = div()
+            .id(BAND_ID)
+            .absolute()
+            .left_0()
+            .w_full()
+            .px_3()
+            .py_1p5()
+            .flex()
+            .flex_wrap()
+            .gap_x_4()
+            .gap_y_0p5()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .bg(theme.status_bar)
+            .border_color(theme.border)
+            .map(|band| match placement {
+                Placement::Top => band.top_0().border_b_1(),
+                Placement::Bottom => band.bottom_0().border_t_1(),
+                Placement::Measuring => band.bottom_0().border_t_1().opacity(0.),
+            })
+            .children(entries)
+            .children(sections)
+            .children(note.map(|note| div().w_full().child(note)))
+            .children(measure)
+            .test_support();
+        let slot = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h_0()
+            .child(band)
+            .into_any_element();
+        match placement {
+            Placement::Top => slots.top = Some(slot),
+            Placement::Bottom | Placement::Measuring => slots.bottom = Some(slot),
+        }
+        slots
+    }
+}
+
+/// 帯の 1 項目（キーと説明）
+fn entry_element(keys: String, description: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w(px(ENTRY_WIDTH))
+        .max_w_full()
+        .gap_2()
+        .child(
+            div()
+                .min_w(px(KEYS_WIDTH))
+                .flex_none()
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.foreground)
+                .child(keys),
+        )
+        .child(div().min_w_0().truncate().child(description))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zz_core::vim::Place;
+
+    /// 説明と一言は、その言語の文になる。キーはそのまま
+    #[test]
+    fn hints_are_translated() {
+        let hints = Waiting::G(Place::Normal).guide(
+            zz_core::vim::keymap::VIM,
+            &zz_core::vim::keymap::Leader::default(),
+        );
+        let (english, _) = lines(&hints, Language::En);
+        let (japanese, _) = lines(&hints, Language::Ja);
+        let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
+        assert!(english.contains(&row("g", "Go to the first line")));
+        assert!(japanese.contains(&row("g", "最初の行へ")));
+        assert!(japanese.contains(&row("t", "次のタブ")));
+        assert_eq!(english.len(), japanese.len());
+    }
+
+    /// 中身つきの行は訳さずに表の前に出し、出し切れなかった分は件数を 1 行で出す
+    #[test]
+    fn contents_come_first_and_the_rest_is_counted() {
+        use zz_core::vim::{CONTENT_ROWS, harness::Harness};
+        let mut harness = Harness::new("a|b\n");
+        // `a`〜`z` に 1 つずつ入れる（`"0` と名前のないレジスタとクリップボードにも入る）
+        for name in 'a'..='z' {
+            harness.keys(&format!("\"{name}yl"));
+        }
+        harness.keys("\"");
+        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
+        let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
+        let (english, _) = lines(&hints, Language::En);
+        let (japanese, _) = lines(&hints, Language::Ja);
+        assert_eq!(english.first(), Some(&row("\"", "b")));
+        assert_eq!(japanese.first(), Some(&row("\"", "b")));
+        assert_eq!(english.get(1), Some(&row("a", "b")));
+        let rest = 27 - (CONTENT_ROWS - 1);
+        let more = english.get(CONTENT_ROWS - 1);
+        assert_eq!(more, Some(&row("…", &format!("{rest} more"))));
+        let more = japanese.get(CONTENT_ROWS - 1);
+        assert_eq!(more, Some(&row("…", &format!("ほか {rest} 件"))));
+        assert_eq!(
+            english.get(CONTENT_ROWS),
+            Some(&row("\"", "Unnamed register"))
+        );
+    }
+
+    /// 基本のキーの一覧の見出し・説明・一言も、日本語に訳がある（`<Leader>` の段は既定の設定のコマンドの名前）
+    #[test]
+    fn the_overview_is_translated() {
+        let vim = zz_core::vim::Vim::new(zz_core::vim::Settings {
+            leader: crate::registry::leader(&zz_core::config::AppConfig::default()),
+            ..zz_core::vim::Settings::default()
+        });
+        let guide = vim.key_guide_overview();
+        let english = sections(&guide, Language::En);
+        let japanese = sections(&guide, Language::Ja);
+        assert_eq!(english.len(), 4);
+        for ((english, english_entries), (japanese, japanese_entries)) in
+            english.iter().zip(&japanese)
+        {
+            assert_ne!(english, japanese);
+            for (english, japanese) in english_entries.iter().zip(japanese_entries) {
+                assert_eq!(english.0, japanese.0);
+                assert_ne!(english.1, japanese.1, "{english:?}");
+            }
+        }
+        let (_, english_note) = lines(&guide, Language::En);
+        let (_, japanese_note) = lines(&guide, Language::Ja);
+        assert!(english_note.is_some());
+        assert_ne!(english_note, japanese_note);
+    }
+
+    /// 日本語では、どの待ちの説明と一言にも訳がある（英語のまま出るものがない。`<Leader>` のあとは既定の設定の
+    /// コマンドの名前）
+    #[test]
+    fn every_hint_has_a_japanese_translation() {
+        use zz_core::search::Direction;
+        let after = |key: &'static str| {
+            let mut harness = zz_core::vim::harness::Harness::new("a|b\n");
+            harness.keys(key);
+            harness.vim.waiting().expect("waiting")
+        };
+        let waits = [
+            after("g"),
+            after("vg"),
+            after("dg"),
+            after("gUg"),
+            after("Z"),
+            after("z"),
+            after("d"),
+            after("g~"),
+            after("di"),
+            after("\""),
+            after("m"),
+            after("'"),
+            after("q"),
+            after("@"),
+            Waiting::Bracket(Direction::Forward, Place::Normal),
+            Waiting::Bracket(Direction::Backward, Place::Normal),
+            Waiting::Leader(Place::Normal),
+        ];
+        let leader = crate::registry::leader(&zz_core::config::AppConfig::default());
+        for waiting in waits {
+            let hints = waiting.guide(zz_core::vim::keymap::VIM, &leader);
+            let (english, english_note) = lines(&hints, Language::En);
+            let (japanese, japanese_note) = lines(&hints, Language::Ja);
+            for (english, japanese) in english.iter().zip(&japanese) {
+                assert_eq!(english.0, japanese.0);
+                assert_ne!(english.1, japanese.1, "{waiting:?}");
+            }
+            assert_eq!(english_note.is_some(), japanese_note.is_some());
+            if english_note.is_some() {
+                assert_ne!(english_note, japanese_note, "{waiting:?}");
+            }
+        }
+    }
+}
