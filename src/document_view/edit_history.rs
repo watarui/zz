@@ -332,7 +332,7 @@ impl DocumentView {
     /// 読み取り専用のタブと、日本語の変換中は戻さない。当てる前に、履歴を今のテキストに追いつかせる。
     ///
     /// 履歴のとおりに当てた（戻す段がなかったときも）なら true。戻さなかった・履歴と違うテキストになったなら false
-    /// （Vim の依頼の続きは、戻した後のテキストで求めたものなので当てない。[`DocumentView::send`]）
+    /// （Vim の依頼の続きは、戻した後のテキストで求めたものなので当てない。[`DocumentView::send_to_vim`]）
     pub(super) fn undo_or_redo(
         &mut self,
         direction: UndoDirection,

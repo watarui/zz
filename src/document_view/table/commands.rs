@@ -59,7 +59,7 @@ impl TablePane {
         for effect in effects {
             match effect {
                 TableEffect::Replace(replacement) => {
-                    outcome.push(TablePaneEffect::Replace(replacement))
+                    outcome.push(TablePaneEffect::Replace(replacement));
                 }
                 TableEffect::OpenCellEditor { text, caret } => {
                     self.open_cell_editor(text, caret, window, cx);
@@ -76,7 +76,7 @@ impl TablePane {
                 TableEffect::Notify(notice) => outcome.push(TablePaneEffect::Notify(notice)),
                 // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
                 TableEffect::NotifySorted(sorted) => {
-                    outcome.push(TablePaneEffect::NotifySorted(sorted))
+                    outcome.push(TablePaneEffect::NotifySorted(sorted));
                 }
             }
         }

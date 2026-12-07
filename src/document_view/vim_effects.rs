@@ -44,7 +44,7 @@ pub(super) struct VimSide {
     /// `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
-    /// 最後に [`DocumentView::send`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
+    /// 最後に [`DocumentView::send_to_vim`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
     /// 依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の残りのキーをやめるのに使う
     pub(super) failed: bool,
 }
@@ -361,7 +361,7 @@ impl DocumentView {
             } => self.insert_from(source, at, newline_before, window, cx),
             VimEffect::RunExternal(command) => self.run_shell(command, window, cx),
             VimEffect::FilterThroughExternal { range, command } => {
-                self.filter(range, command, window, cx)
+                self.filter(range, command, window, cx);
             }
             VimEffect::RunNormal { lines, keys } => self.run_normal(lines, &keys, window, cx),
             VimEffect::RunApp(command) => self.run_app(command, window, cx),
