@@ -1,5 +1,5 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
-//! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
+//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
 //! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの

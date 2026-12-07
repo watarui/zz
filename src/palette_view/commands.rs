@@ -26,7 +26,7 @@ use zz_core::app::fuzzy::{self, FuzzyQuery, Ranked};
 
 use super::PaletteEvent;
 use crate::i18n::t;
-use crate::palette;
+use crate::palette_entries;
 
 /// 一覧の文字の色（添え書きの薄い色と、一覧のふつうの文字の色）
 #[derive(Clone, Copy)]
@@ -55,7 +55,7 @@ impl Colors {
 
 /// コマンドパレットの中身
 pub(super) struct Commands {
-    entries: Vec<palette::Entry>,
+    entries: Vec<palette_entries::Entry>,
     /// 最近使った項目の番号（新しい順）
     recent: Vec<usize>,
     /// 今の入力で並べた項目（並べる順）
@@ -63,7 +63,7 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    pub(super) fn new(entries: Vec<palette::Entry>, recent: Vec<usize>) -> Self {
+    pub(super) fn new(entries: Vec<palette_entries::Entry>, recent: Vec<usize>) -> Self {
         let mut commands = Self {
             entries,
             recent,
@@ -76,7 +76,11 @@ impl Commands {
     /// 打った文字で絞り込み、一致の良い順に並べ直す。入力が空なら最近使ったものを上に、
     /// 入力があれば点数が同じときだけ最近使ったものを上にする
     pub(super) fn narrow(&mut self, query: &str) {
-        let texts: Vec<Vec<&str>> = self.entries.iter().map(palette::Entry::texts).collect();
+        let texts: Vec<Vec<&str>> = self
+            .entries
+            .iter()
+            .map(palette_entries::Entry::texts)
+            .collect();
         self.shown = fuzzy::rank(&FuzzyQuery::new(query), &texts, &self.recent);
     }
 
@@ -122,7 +126,7 @@ impl Commands {
 }
 
 /// 項目を選んだときのイベント（実行することと、最近使ったものとして覚えるコマンド）
-pub(super) fn run(entry: &palette::Entry) -> PaletteEvent {
+pub(super) fn run(entry: &palette_entries::Entry) -> PaletteEvent {
     PaletteEvent::Run {
         run: entry.run.clone(),
         id: entry.id,
@@ -130,9 +134,9 @@ pub(super) fn run(entry: &palette::Entry) -> PaletteEvent {
 }
 
 /// コマンドの項目の行（名前・添え書き・キーの割り当て）。`positions` は一致した文字の位置
-/// （[`palette::Entry::texts`] の何番目か・バイトの位置）で、名前（0 番目）と添え書き（1 番目）の文字を強調する
+/// （[`palette_entries::Entry::texts`] の何番目か・バイトの位置）で、名前（0 番目）と添え書き（1 番目）の文字を強調する
 pub(super) fn entry_row(
-    entry: &palette::Entry,
+    entry: &palette_entries::Entry,
     positions: &[(usize, usize)],
     colors: Colors,
 ) -> CommandItem {
@@ -140,8 +144,8 @@ pub(super) fn entry_row(
     row(title, detail, entry_action(entry), colors)
 }
 
-/// 項目の行に出す名前（[`palette::Entry::texts`] の 0 番目）と添え書き（1 番目）と、それぞれの強調する文字
-fn marked(entry: &palette::Entry, positions: &[(usize, usize)]) -> (Marked, Marked) {
+/// 項目の行に出す名前（[`palette_entries::Entry::texts`] の 0 番目）と添え書き（1 番目）と、それぞれの強調する文字
+fn marked(entry: &palette_entries::Entry, positions: &[(usize, usize)]) -> (Marked, Marked) {
     (
         Marked::new(entry.name.clone(), positions, 0),
         Marked::new(entry.label.clone(), positions, 1),
@@ -149,9 +153,9 @@ fn marked(entry: &palette::Entry, positions: &[(usize, usize)]) -> (Marked, Mark
 }
 
 /// 項目が送る Action（キーの割り当てを出すため。Action を送る項目だけ）
-fn entry_action(entry: &palette::Entry) -> Option<Rc<dyn Action>> {
+fn entry_action(entry: &palette_entries::Entry) -> Option<Rc<dyn Action>> {
     match &entry.run {
-        palette::Run::Action(action) => Some(Rc::from(action.boxed_clone())),
+        palette_entries::Run::Action(action) => Some(Rc::from(action.boxed_clone())),
         _ => None,
     }
 }

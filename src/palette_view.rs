@@ -7,7 +7,7 @@
 //! 検索欄と一覧は 4 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
 //! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
 //! [`PaletteView::narrowed`] が種類ごとに並べ直し、一覧には並べたものだけを渡す。
-//! - コマンドの一覧（項目は [`crate::palette`]）と、一覧の 1 行の形 — [`commands`]
+//! - コマンドの一覧（項目は [`crate::palette_entries`]）と、一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
 //! - テーマの選択（今のテーマの行から始め、選んでいる行を試しに当てる） — [`themes`]
 //! - Vim の `:`（候補の計算と選んだものの判断は `zz-core` の `app::ex_palette`） — [`ex`]
@@ -31,7 +31,7 @@ use zz_core::app::tabs::DocumentId;
 use zz_core::command::CommandId;
 use zz_core::config::NonBlank;
 
-use crate::palette;
+use crate::palette_entries;
 
 mod commands;
 mod ex;
@@ -74,7 +74,7 @@ pub enum PaletteContent {
     /// コマンドの一覧（並べる順）と、そのうち最近使ったものの番号（新しい順。入力が空なら上に並べ、
     /// 入力があれば点数が同じときだけ上にする）
     Commands {
-        entries: Vec<palette::Entry>,
+        entries: Vec<palette_entries::Entry>,
         recent: Vec<usize>,
     },
     /// ファイルの検索の候補と、候補の中身を読む入口
@@ -90,7 +90,7 @@ pub enum PaletteContent {
     /// Vim の `:`。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）、`entries` はふつうのコマンド
     Ex {
         text: String,
-        entries: Vec<palette::Entry>,
+        entries: Vec<palette_entries::Entry>,
     },
 }
 
@@ -99,7 +99,7 @@ pub enum PaletteEvent {
     /// コマンドを実行する（Vim の `:` でふつうのコマンドを選んだときも）。`id` はそのコマンド
     /// （最近使ったものとして覚える。値で増える項目は `None`）
     Run {
-        run: palette::Run,
+        run: palette_entries::Run,
         id: Option<CommandId>,
     },
     /// ファイルの検索で、開いているタブを選んだ

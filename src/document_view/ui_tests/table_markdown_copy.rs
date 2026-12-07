@@ -17,7 +17,7 @@ use super::{
     text,
 };
 use crate::actions::{CopyAsMarkdown, ShowFilter, ToggleReadOnly};
-use crate::palette::{PaletteGroupScope, Run, entries};
+use crate::palette_entries::{PaletteGroupScope, Run, entries};
 
 /// [`PEOPLE`] のすべて
 const ALL_PEOPLE: &str = "\

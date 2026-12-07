@@ -38,7 +38,7 @@ mod logger;
 mod login_path;
 mod menus;
 mod open_urls;
-mod palette;
+mod palette_entries;
 mod palette_view;
 mod pane;
 mod paths;

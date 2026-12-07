@@ -2,7 +2,7 @@
 //!
 //! パレットそのもの（検索欄・一覧・プレビュー）は [`PaletteView`] の Entity で、ウインドウの型を知らない。
 //! ここは開くときに中身のデータを作って渡し、返ったイベントを今のタブへの操作に直す。
-//! - コマンド（このファイル。項目は [`crate::palette`] で、選んでいるタブで効くものだけを並べる）
+//! - コマンド（このファイル。項目は [`crate::palette_entries`] で、選んでいるタブで効くものだけを並べる）
 //! - ファイルの検索・テーマの選択（[`super::palette_sources`]。候補とテーマの名前を集める）
 //! - Vim の `:`（このファイル。`:` を押したタブを覚えておき、決めたら渡す・閉じたら取り消す）
 //!
@@ -24,7 +24,7 @@ use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::i18n::t;
-use crate::palette;
+use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
 use crate::pane::Pane;
 
@@ -106,15 +106,15 @@ impl Workspace {
     }
 
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
-    fn palette_entries(&self, cx: &App) -> Vec<palette::Entry> {
+    fn palette_entries(&self, cx: &App) -> Vec<palette_entries::Entry> {
         let others = self.other_documents(cx);
         let scope = match self.active_pane() {
-            Some(Pane::Diff(_)) => palette::PaletteGroupScope::Diff,
+            Some(Pane::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
             Some(Pane::Document(_)) | None => {
-                palette::PaletteGroupScope::Document { others: &others }
+                palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };
-        palette::entries(scope)
+        palette_entries::entries(scope)
     }
 
     /// `:` のパレットを開く。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）
@@ -236,22 +236,22 @@ impl Workspace {
     /// パレットで選ばれた操作を実行する（パレットはもう閉じて、フォーカスはタブに戻っている）
     pub(super) fn run_command(
         &mut self,
-        run: palette::Run,
+        run: palette_entries::Run,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match run {
             // フォーカスが移ってから送る（タブの中の操作にも届くように）
-            palette::Run::Action(action) => {
+            palette_entries::Run::Action(action) => {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
-            palette::Run::Document(event) => {
+            palette_entries::Run::Document(event) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
             }
-            palette::Run::Compare(with) => self.compare(with, window, cx),
-            palette::Run::File(action) => {
+            palette_entries::Run::Compare(with) => self.compare(with, window, cx),
+            palette_entries::Run::File(action) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));
                 }

@@ -14,7 +14,7 @@ use zz_core::app::tabs::DocumentId;
 
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
-use crate::palette::{Entry, Run};
+use crate::palette_entries::{Entry, Run};
 use crate::test_support::{input, press, primary};
 
 /// 受け取ったイベント（読みやすい文にしたもの）
@@ -118,7 +118,7 @@ fn undo_and_redo_in_the_query(cx: &mut TestAppContext) {
 /// 英語で使っていても、決まった名前のコマンドは日本語の名前で探せる
 #[gpui_kit::test]
 fn commands_are_found_by_their_japanese_name_in_english(cx: &mut TestAppContext) {
-    let entries = crate::palette::entries(crate::palette::PaletteGroupScope::Diff);
+    let entries = crate::palette_entries::entries(crate::palette_entries::PaletteGroupScope::Diff);
     let (_, events, cx) = open(cx, listed(entries));
     let japanese = zz_core::i18n::translate(zz_core::i18n::Language::Ja, "New Tab");
     assert_ne!(japanese, "New Tab");
@@ -140,7 +140,9 @@ fn names(view: &Entity<PaletteView>, cx: &mut VisualTestContext) -> Vec<String> 
 #[gpui_kit::test]
 fn words_find_commands_by_fuzzy_match(cx: &mut TestAppContext) {
     let entries =
-        crate::palette::entries(crate::palette::PaletteGroupScope::Document { others: &[] });
+        crate::palette_entries::entries(crate::palette_entries::PaletteGroupScope::Document {
+            others: &[],
+        });
     let (view, events, cx) = open(cx, listed(entries));
     input(cx, "tab cy");
     assert_eq!(

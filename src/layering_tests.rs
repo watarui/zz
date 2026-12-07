@@ -56,7 +56,7 @@ const LAYERS: &[&[&str]] = &[
     // タブの画面を使うもの: 差分のタブ（タブの画面を並べる）
     &["diff_view"],
     // タブの入れ物・コマンドの表から作るもの（キーの割り当て・パレットの項目・メニューバー）
-    &["keymap", "menus", "palette", "pane"],
+    &["keymap", "menus", "palette_entries", "pane"],
     // パレット（項目を受け取って並べる）
     &["palette_view"],
     // ウインドウ

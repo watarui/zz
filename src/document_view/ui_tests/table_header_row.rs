@@ -17,7 +17,7 @@ use crate::actions::{
     FilterByCell, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseRowAsHeader,
 };
-use crate::palette::{PaletteGroupScope, entries};
+use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
 
 /// 表の上に題の行がある（表計算ソフトから書き出した表によくある形）
