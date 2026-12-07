@@ -30,6 +30,8 @@ gpui_kit::actions!(
         ToggleCommandPalette,
         /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
         GoToFile,
+        /// すべてを検索（ファイルとコマンドを混ぜて探す）を開く / 閉じる
+        ToggleSearchEverywhere,
         /// テーマの選択を開く / 閉じる
         SelectTheme,
         /// 終了する（開いているものはセッションに書き出してから）

@@ -50,6 +50,7 @@ command_ids! {
     OpenFile => "workspace.open_file",
     ToggleCommandPalette => "palette.commands",
     GoToFile => "palette.go_to_file",
+    ToggleSearchEverywhere => "palette.search_everywhere",
     SelectTheme => "palette.select_theme",
     OpenSettings => "zz.open_settings",
     OpenLog => "zz.open_log",

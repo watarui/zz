@@ -24,6 +24,7 @@
 //! [`rank`] は、点数の高い順 → 同点なら語が打った順に現れるもの（[`FuzzyMatch::ordered`]）→ 呼ぶ側が優先するもの
 //! （最近使ったものなど）→ 名前（候補の最初の文字列）の短い順 → 元の順に並べる。
 //! 入力が空なら、優先するものを先に、残りを元の順に並べる。
+//! [`rank_by`] は「呼ぶ側が優先するもの」を、呼ぶ側が候補ごとに作る鍵にしたもの（ほかの決まりは同じ）。
 //!
 //! 語の順を問わないので、`table: sort z to a` と打つと `table: sort a to z` も満点で一致する。打った順に
 //! 現れるほう（`z to a`）を上にするのが [`FuzzyMatch::ordered`]。
@@ -158,10 +159,25 @@ pub fn rank(query: &FuzzyQuery, candidates: &[Vec<&str>], preferred: &[usize]) -
             *slot = order;
         }
     }
+    rank_by(query, candidates, |index| priority[index])
+}
+
+/// [`rank`] と同じ決まりで並べる。ただし同点（点数も語の順も同じ）のときに上にするものを、優先する候補の番号の
+/// 代わりに、候補の番号から作る鍵 `tie`（小さいほうが上）で決める。鍵も同じなら、名前の短い順 → 元の順。
+/// 入力が空なら、鍵の順（同じなら元の順）に並べる。
+///
+/// 種類の違う候補を混ぜて並べるとき（すべてを検索）に、同点のときの順を種類で決めるのに使う。
+/// `tie` には `candidates` の中の番号だけを渡す
+#[must_use]
+pub fn rank_by<K: Ord>(
+    query: &FuzzyQuery,
+    candidates: &[Vec<&str>],
+    tie: impl Fn(usize) -> K,
+) -> Vec<Ranked> {
     if query.is_empty() {
         let mut indices: Vec<usize> = (0..candidates.len()).collect();
-        // 安定な並べ替えなので、優先しないものは元の順のまま
-        indices.sort_by_key(|&index| priority[index]);
+        // 安定な並べ替えなので、鍵が同じものは元の順のまま
+        indices.sort_by_key(|&index| tie(index));
         return indices
             .into_iter()
             .map(|index| Ranked {
@@ -184,7 +200,7 @@ pub fn rank(query: &FuzzyQuery, candidates: &[Vec<&str>], preferred: &[usize]) -
         (
             Reverse(found.score),
             Reverse(found.ordered),
-            priority[*index],
+            tie(*index),
             name_length(*index),
         )
     });
@@ -534,6 +550,43 @@ mod tests {
             ranked("z a", &candidates, &[0]),
             ["table: sort z to a", "table: sort a to z"]
         );
+    }
+
+    /// 呼ぶ側の鍵は、同点のときに名前の長さより先に効く。鍵も同じなら名前の短い順 → 元の順。入力が空なら鍵の順
+    #[test]
+    fn rank_by_breaks_ties_with_the_given_key_before_the_name_length() {
+        let candidates = vec![
+            vec!["tab: close to the right"],
+            vec!["tab: close"],
+            vec!["table: sort"],
+            vec!["tab bar: cycle style"],
+        ];
+        let keyed = |query: &str, keys: [u8; 4]| -> Vec<&str> {
+            rank_by(&FuzzyQuery::new(query), &candidates, |index| keys[index])
+                .into_iter()
+                .map(|ranked| candidates[ranked.index][0])
+                .collect()
+        };
+        assert_eq!(
+            keyed("tab", [0, 1, 1, 1]),
+            [
+                "tab: close to the right",
+                "tab: close",
+                "table: sort",
+                "tab bar: cycle style"
+            ]
+        );
+        assert_eq!(
+            keyed("", [2, 1, 2, 0]),
+            [
+                "tab bar: cycle style",
+                "tab: close",
+                "tab: close to the right",
+                "table: sort"
+            ]
+        );
+        // 鍵があっても、点数の低いものは上にしない
+        assert_eq!(keyed("ts", [0, 0, 1, 1])[0], "table: sort");
     }
 
     #[test]

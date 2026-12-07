@@ -39,6 +39,7 @@ pub struct AppConfig {
     /// キーの流儀（設定ファイルの一番上の `keymap`）
     pub keymap: KeyStyle,
     pub window: WindowConfig,
+    pub palette: PaletteConfig,
     pub editor: EditorConfig,
     pub theme: ThemeConfig,
     pub vim: VimConfig,
@@ -168,6 +169,20 @@ pub struct WindowConfig {
     pub command_bar: bool,
     /// タブバーのスタイル（選んでいないタブの名前をどこまで出すか）
     pub tab_style: TabStyle,
+}
+
+/// パレットの開き方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaletteConfig {
+    /// Shift を 2 回続けて押すと、すべてを検索を開く（`false` で止める。見張りは
+    /// [`crate::app::double_shift`]。止めたときに入力を渡さないのは Shell）
+    pub double_shift: bool,
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self { double_shift: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

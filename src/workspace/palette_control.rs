@@ -20,7 +20,7 @@ use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette};
+use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette, ToggleSearchEverywhere};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::i18n::t;
@@ -79,7 +79,15 @@ impl Workspace {
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
             this.select_theme(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &ToggleSearchEverywhere, window, cx| {
+            Self::toggle_search_everywhere(window, cx);
+        }))
     }
+
+    /// すべてを検索（ファイルとコマンドを混ぜて探す）を開く / 閉じる受け口。
+    ///
+    /// 今はまだ何もしない。画面を作るときに中身を入れる（並べ方は `zz_core::app::search_everywhere`）
+    fn toggle_search_everywhere(_window: &mut Window, _cx: &mut Context<Self>) {}
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
