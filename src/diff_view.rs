@@ -247,10 +247,12 @@ impl DiffView {
         self.diff.soft_wraps(self.soft_wrap, &self.config)
     }
 
-    /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる
+    /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる。
+    /// フォーカスがこのビューアにあれば、作り直した一覧へ移す
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focus.contains_focused(window, cx);
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
-        let _span = crate::instrument::span("diff.rebuild");
+        let span = crate::instrument::span("diff.rebuild");
         self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
             &self.diff,
@@ -269,6 +271,10 @@ impl DiffView {
         self.awaited = [None; 2];
         self.focused_half = Half::Left;
         cx.notify();
+        drop(span);
+        if focused {
+            self.on_selected(window, cx);
+        }
     }
 
     /// 計算をし直す。済むまで計算中の画面を出す（前の計算の仕事は捨てる）
@@ -289,11 +295,7 @@ impl DiffView {
         if !self.diff.finish(computed) {
             return;
         }
-        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
-        if focused {
-            self.on_selected(window, cx);
-        }
     }
 
     /// 並べ方を切り替える（一覧を作り直すのは [`Self::settle`]。それまでに来た切り替えとまとめる）
@@ -339,11 +341,7 @@ impl DiffView {
             cx.notify();
             return;
         }
-        let focused = self.focus.contains_focused(window, cx);
         self.rebuild(window, cx);
-        if focused {
-            self.on_selected(window, cx);
-        }
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
