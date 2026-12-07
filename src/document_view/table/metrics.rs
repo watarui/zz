@@ -41,6 +41,6 @@ pub(super) fn fitted_width(data: &TableData, column: usize, font_size: Pixels) -
 }
 
 /// セルに描く文字列（1 行に収める）
-pub(super) fn shown(value: &str) -> SharedString {
-    SharedString::from(dimensions::shown(value))
+pub(super) fn cell_label(value: &str) -> SharedString {
+    SharedString::from(dimensions::cell_label(value))
 }

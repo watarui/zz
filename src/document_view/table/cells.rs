@@ -21,7 +21,7 @@ use zz_core::sheet::{CellPos, measure, sort_query};
 
 use super::input::Ui;
 use super::menus::MenuTarget;
-use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
+use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, cell_label, fitted_width, row_height};
 use super::render::{Colors, TableDelegate};
 use super::{cell_id, column_number_id, row_number_id};
 
@@ -237,7 +237,7 @@ impl TableDelegate {
             // 数は右に寄せる
             .when(measure::number(&value).is_some(), Styled::justify_end)
             // 幅が足りないときは、右に寄せた数も先頭から見せて末尾を省く（`min_w_0` がないと縮まず、左が切れる）
-            .child(div().min_w_0().truncate().child(shown(&value)))
+            .child(div().min_w_0().truncate().child(cell_label(&value)))
             .when(pos == self.cursor, |this| {
                 this.child(
                     div()

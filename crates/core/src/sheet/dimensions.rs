@@ -25,7 +25,7 @@ pub const MAX_FITTED: f32 = 2000.;
 pub const MIN_COLUMN: f32 = 56.;
 pub(crate) const MAX_COLUMN: f32 = 360.;
 /// セルに描く文字数の上限（長い値は切って描く）
-pub(crate) const SHOWN_CHARS: usize = 300;
+pub(crate) const CELL_LABEL_CHARS: usize = 300;
 /// 行番号の列の、数字の左右に取る余白
 const NUMBER_PADDING: f32 = 18.;
 /// セルの枠の分
@@ -110,12 +110,12 @@ pub fn fit_widths(
     iter::once(number).chain(columns).collect()
 }
 
-/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、`SHOWN_CHARS` 文字で切る
+/// セルに描く文字列。1 行に収めるので、改行とタブは記号にし、`CELL_LABEL_CHARS` 文字で切る
 #[must_use]
-pub fn shown(value: &str) -> String {
+pub fn cell_label(value: &str) -> String {
     value
         .chars()
-        .take(SHOWN_CHARS)
+        .take(CELL_LABEL_CHARS)
         .map(|ch| match ch {
             '\n' => '↵',
             '\t' => '→',
@@ -132,8 +132,8 @@ mod tests {
 
     #[test]
     fn cells_render_on_a_single_line() {
-        assert_eq!(shown("a\nb\tc"), "a↵b→c");
-        assert_eq!(shown(&"x".repeat(1000)).len(), SHOWN_CHARS);
+        assert_eq!(cell_label("a\nb\tc"), "a↵b→c");
+        assert_eq!(cell_label(&"x".repeat(1000)).len(), CELL_LABEL_CHARS);
     }
 
     #[test]
@@ -246,9 +246,9 @@ mod tests {
         /// セルに描く文字列は 1 行で、上限の文字数に収まる
         #[test]
         fn a_shown_cell_is_one_short_line(value in "[a\n\tあ]{0,400}") {
-            let shown = shown(&value);
+            let shown = cell_label(&value);
             prop_assert!(!shown.contains(['\n', '\t']));
-            prop_assert!(shown.chars().count() <= SHOWN_CHARS);
+            prop_assert!(shown.chars().count() <= CELL_LABEL_CHARS);
         }
     }
 
