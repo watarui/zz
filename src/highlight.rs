@@ -335,7 +335,7 @@ fn resolve_style(resolver: &dyn HighlightStyleResolver, name: &str) -> Highlight
 mod tests {
     use super::*;
     use zz_core::syntax::rules::RuleSet;
-    use zz_core::syntax::{Languages, Syntax};
+    use zz_core::syntax::{LanguageDefinition, Languages};
     use zz_core::text::StringText;
 
     const DEFINITION: &str = r#"
@@ -358,7 +358,11 @@ scope = "number"
     const TEXT: &str = "a = 12 /* あ\nまだ \"x\" コメント */ \"文字\" 3\n\nlast 45";
 
     fn rules() -> RuleSet {
-        Syntax::parse(DEFINITION).unwrap().rules().unwrap().clone()
+        LanguageDefinition::parse(DEFINITION)
+            .unwrap()
+            .rules()
+            .unwrap()
+            .clone()
     }
 
     /// 色の付いた所を (文字列, 色の名前) の並びにする

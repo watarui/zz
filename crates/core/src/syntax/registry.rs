@@ -1,6 +1,6 @@
 //! 言語の一覧と、ファイルに当てる言語の判定。
 //!
-//! 言語は列挙型ではなくデータ（定義ファイルから読んだ [`Syntax`]）で持つ。組み込みの言語も同じ形の定義ファイルで、
+//! 言語は列挙型ではなくデータ（定義ファイルから読んだ [`LanguageDefinition`]）で持つ。組み込みの言語も同じ形の定義ファイルで、
 //! 実行ファイルに入れてある（`crates/core/syntaxes/*.toml`）。利用者が設定フォルダの `syntax/` に置いた定義は、
 //! あとから [`Languages::add`] で足す（同じ名前なら置き換わるので、組み込みの言語も上書きできる）。
 //!
@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use super::definition::{Engine, Syntax};
+use super::definition::{Engine, LanguageDefinition};
 use super::rules::RuleSet;
 use crate::sheet::Delimiter;
 use crate::transform::lists::Lists;
@@ -57,7 +57,7 @@ pub(crate) const BUILTIN: [&str; 32] = [
 ///
 /// 同じかどうかは名前で決める（定義を読み直しても、同じ名前なら同じ言語として扱う）
 #[derive(Clone)]
-pub struct Language(Arc<Syntax>);
+pub struct Language(Arc<LanguageDefinition>);
 
 impl Language {
     /// メニューとステータスバーに出す名前
@@ -148,7 +148,7 @@ impl std::fmt::Debug for Language {
 /// プレーンテキスト
 impl Default for Language {
     fn default() -> Self {
-        Self(Arc::new(Syntax::plain(PLAIN_NAME)))
+        Self(Arc::new(LanguageDefinition::plain(PLAIN_NAME)))
     }
 }
 
@@ -173,7 +173,7 @@ impl Languages {
         };
         for text in BUILTIN {
             // 組み込みの定義がすべて読めることはテストで確かめてある。読めないものは飛ばす
-            if let Ok(syntax) = Syntax::parse(text) {
+            if let Ok(syntax) = LanguageDefinition::parse(text) {
                 languages.add(syntax);
             }
         }
@@ -181,7 +181,7 @@ impl Languages {
     }
 
     /// 定義を足す。同じ名前（大文字小文字は問わない）があれば置き換え、判定では後から足したものとして扱う
-    pub fn add(&mut self, syntax: Syntax) {
+    pub fn add(&mut self, syntax: LanguageDefinition) {
         let language = Language(Arc::new(syntax));
         // プレーンテキスト（先頭）は置き換えない
         if language.name().eq_ignore_ascii_case(PLAIN_NAME) {
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn all_builtin_definitions_parse_with_unique_names() {
         for text in BUILTIN {
-            let syntax = Syntax::parse(text);
+            let syntax = LanguageDefinition::parse(text);
             assert!(syntax.is_ok(), "{syntax:?}\n{text}");
         }
         let languages = Languages::builtin();
@@ -469,17 +469,22 @@ mod tests {
         let mut languages = Languages::builtin();
         let count = languages.all().len();
         // 新しい言語: 拡張子がほかの言語とぶつかれば、後から足したほうが勝つ
-        languages.add(Syntax::parse("name = \"Log\"\nextensions = [\"log\", \"md\"]\n").unwrap());
+        languages.add(
+            LanguageDefinition::parse("name = \"Log\"\nextensions = [\"log\", \"md\"]\n").unwrap(),
+        );
         assert_eq!(languages.all().len(), count + 1);
         assert_eq!(languages.detect_path("a.log").name(), "Log");
         assert_eq!(languages.detect_path("a.md").name(), "Log");
         // 同じ名前（大文字小文字は問わない）は置き換える
-        languages.add(Syntax::parse("name = \"json\"\nextensions = [\"json\"]\n").unwrap());
+        languages
+            .add(LanguageDefinition::parse("name = \"json\"\nextensions = [\"json\"]\n").unwrap());
         assert_eq!(languages.all().len(), count + 1);
         assert_eq!(languages.detect_path("a.jsonl").name(), "Plain Text");
         assert!(languages.by_name("JSON").unwrap().grammar().is_none());
         // プレーンテキストは置き換えられない
-        languages.add(Syntax::parse("name = \"plain text\"\nextensions = [\"txt\"]\n").unwrap());
+        languages.add(
+            LanguageDefinition::parse("name = \"plain text\"\nextensions = [\"txt\"]\n").unwrap(),
+        );
         assert_eq!(languages.detect_path("a.txt").name(), "Plain Text");
         assert!(languages.all()[0].is_plain());
     }
@@ -509,8 +514,10 @@ mod tests {
             assert_eq!(languages.detect_path(path).lists(), Lists::Off, "{path}");
         }
         languages.add(
-            Syntax::parse("name = \"Notes\"\nextensions = [\"note\"]\ngrammar = \"markdown\"\n")
-                .unwrap(),
+            LanguageDefinition::parse(
+                "name = \"Notes\"\nextensions = [\"note\"]\ngrammar = \"markdown\"\n",
+            )
+            .unwrap(),
         );
         assert_eq!(languages.detect_path("a.note").lists(), Lists::Markdown);
     }

@@ -6,5 +6,5 @@ pub mod lines;
 pub mod registry;
 pub mod rules;
 
-pub use definition::{Engine, Syntax, SyntaxError};
+pub use definition::{Engine, LanguageDefinition, LanguageDefinitionError};
 pub use registry::{Language, Languages, PLAIN_NAME};

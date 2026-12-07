@@ -322,13 +322,13 @@ impl LineScanner for RuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::definition::Syntax;
+    use crate::syntax::definition::LanguageDefinition;
     use crate::syntax::lines::LineStates;
     use crate::text::StringText;
     use proptest::prelude::*;
 
     fn rules(toml: &str) -> RuleSet {
-        let syntax = Syntax::parse(&format!("name = \"Test\"\n{toml}")).unwrap();
+        let syntax = LanguageDefinition::parse(&format!("name = \"Test\"\n{toml}")).unwrap();
         syntax.rules().unwrap().clone()
     }
 
