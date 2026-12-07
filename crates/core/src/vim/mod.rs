@@ -151,6 +151,24 @@ impl Vim {
         self.trailing_line = TrailingLine::Forgotten;
     }
 
+    /// Visual モード（文字・行・矩形）なら Normal モードに戻す。エディタへの依頼は出さない。
+    ///
+    /// Shell が自分で選択を置いて、Visual モードの選択を捨てるときに呼ぶ（検索バーが一致を選んだとき）。
+    /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
+    /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ）
+    pub fn leave_visual(&mut self) {
+        let Some(selection) = self.mode.visual() else {
+            return;
+        };
+        self.memory.last_visual = Some(state::LastVisual {
+            selection,
+            column: self.memory.desired_column,
+        });
+        self.mode = Mode::Normal;
+        self.memory.desired_column = None;
+        self.pending = Pending::default();
+    }
+
     /// 終わりの空の行を行として覚えているか（カーソルが乗った・Vim の編集で足した）。テキストが改行で終わるかは
     /// 見ない（使う所で [`text::VimText::at_cursor`] が見る）
     fn remembers_trailing_line(&self) -> bool {

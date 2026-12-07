@@ -381,6 +381,11 @@ impl DocumentView {
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
+                    // Vim の Visual モードから使ったなら、Visual モードの選択は捨てて Normal モードへ（一致を選ぶ。
+                    // 残すと、見えていない Visual モードの選択にキーが効く）
+                    if self.active_vim().is_some() {
+                        self.vim.machine.leave_visual();
+                    }
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）

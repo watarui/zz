@@ -937,6 +937,38 @@ mod ex_command {
     }
 }
 
+/// Shell が選択を置いて Visual モードを捨てる（検索バーが一致を選んだ）: Normal モードに戻り、カーソルは
+/// エディタの選択の頭。打ちかけの回数は捨てる。`gv` は捨てた選択を選び直す
+mod leaving_visual {
+    use super::Harness;
+    use crate::vim::ModeKind;
+
+    #[test]
+    fn leaving_visual_returns_to_normal_and_keeps_the_selection_for_gv() {
+        let mut vim = Harness::new("|abc\ndef\nghi");
+        vim.keys("vj2");
+        vim.vim.leave_visual();
+        // 検索バーが選んだ一致（`gh`）
+        vim.selection = 8..10;
+        assert_eq!(vim.mode(), ModeKind::Normal);
+        vim.keys("x");
+        assert_eq!(vim.marked(), "abc\ndef\n|hi");
+        vim.keys("gv");
+        assert_eq!(vim.mode(), ModeKind::Visual);
+        assert_eq!(vim.selected_text(), "abc\nd");
+    }
+
+    #[test]
+    fn leaving_visual_does_nothing_in_normal_mode() {
+        let mut vim = Harness::new("a|bc");
+        vim.keys("2");
+        vim.vim.leave_visual();
+        // 打ちかけの回数も残る（`2x`）
+        vim.keys("x");
+        assert_eq!(vim.marked(), "|a");
+    }
+}
+
 mod external_selection {
     use super::Harness;
     use crate::vim::{Event, ModeKind};

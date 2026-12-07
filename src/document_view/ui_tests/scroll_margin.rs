@@ -347,15 +347,15 @@ fn the_find_bar_moves_to_a_match_off_the_screen_with_the_margin(cx: &mut TestApp
     assert_revealed(&view, cx, "閉じたあとの前を探す", 100, Side::Above);
 }
 
-/// Vim の Visual モードから検索バーで動いたときも、見せるのは一致（エディタコンポーネントの選択）。検索バーの選択は
-/// Vim に知らせないので、Vim の選択の端（描いているカーソル）は動く前のまま。そちらを見せると一致が画面の外に残る
+/// Vim の Visual モードから検索バーで動いたときも、一致の上下に 3 段を空けて見せる。一致を選ぶと Visual モードを
+/// 抜けるので、描いているカーソルも一致の所にある（動く前の Visual モードの端が画面の外に残らない）
 #[gpui_kit::test]
-fn the_find_bar_shows_the_match_even_in_visual_mode(cx: &mut TestAppContext) {
+fn the_find_bar_shows_the_match_from_visual_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
     keys(cx, "Vj");
     act(cx, OpenFind);
     keys(cx, "mark");
-    let now = room_at(&view, cx, |view, cx| view.editor.read(cx).cursor());
+    let now = room(&view, cx);
     assert_eq!((now.row, now.below), (100, SCROLL_MARGIN), "{now:?}");
 }
 

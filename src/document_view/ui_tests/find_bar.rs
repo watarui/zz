@@ -11,7 +11,7 @@ use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{
     TABLE, act, keys, message, mode, open, press, primary, selected, summary, table, text,
-    without_vim,
+    text_cursor, without_vim,
 };
 use crate::actions::OpenFind;
 use crate::test_support::{click, render, set_clipboard};
@@ -253,6 +253,37 @@ fn a_pattern_that_is_not_found_is_reported(cx: &mut TestAppContext) {
     keys(cx, "<enter>");
     assert_eq!(message(&view, cx), ("Not found".to_string(), true));
     assert_eq!(selected(&view, cx), 0..0);
+}
+
+/// Vim の Visual モードから検索バーで一致を選ぶと、Visual モードを抜けて Normal モードになる（Normal モードから
+/// 使ったときと同じ: 本文の選択は一致、描くカーソルもエディタコンポーネントのカーソル）。バーを閉じて打つキーは
+/// 一致の頭から（抜けないと、`x` が見えていない Visual モードの選択を消す）。`gv` は抜ける前の選択を選び直す
+#[gpui_kit::test]
+fn selecting_a_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nx\nthree two\n", |_| {});
+    keys(cx, "Vj");
+    assert_eq!(mode(&view, cx), ModeKind::VisualLine);
+    find(cx, "two");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(selected(&view, cx), 12..15);
+    let shown = view.read_with(cx, DocumentView::shown_cursor);
+    assert_eq!(shown, text_cursor(&view, cx), "描くカーソルは一致の所");
+    keys(cx, "<esc>x");
+    assert_eq!(text(&view, cx), "one\nx\nthree wo\n");
+    keys(cx, "gv");
+    assert_eq!(mode(&view, cx), ModeKind::VisualLine);
+    assert_eq!(selected(&view, cx), 0..6);
+}
+
+/// 一致がなければ選択を動かさないので、Visual モードのまま（バーを閉じれば続けて使える）
+#[gpui_kit::test]
+fn visual_mode_stays_when_nothing_is_found(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nx\nthree two\n", |_| {});
+    keys(cx, "Vj");
+    find(cx, "zzz");
+    assert_eq!(mode(&view, cx), ModeKind::VisualLine);
+    keys(cx, "<esc>d");
+    assert_eq!(text(&view, cx), "three two\n");
 }
 
 /// 1 行の選択があれば、開いたときの検索語にする
