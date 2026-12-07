@@ -10,8 +10,9 @@
 //! （ボタンは縮めない）。
 //!
 //! 一括置換のプレビュー: 置換欄の Cmd-Enter（Linux は Ctrl-Enter）か `Preview` のボタンで、すべて置換した結果との
-//! 差分（[`DiffPreview`]）をバーのすぐ下に出す。プレビューの間は、置換欄の Enter か `Apply` のボタンですべて置換し、
-//! Esc でプレビューだけを閉じる（もう 1 回でバーを閉じる）。比べる元は、今の版の全文の写し（[`TextCopy`]）を
+//! 差分（[`DiffPreview`]）をバーのすぐ下に出す。プレビューの間は、置換欄の Enter か `Apply` のボタンですべて置換し
+//! （読み取り専用なら断って、プレビューは出したまま）、Esc でプレビューだけを閉じる（もう 1 回でバーを閉じる）。
+//! 打つ途中で一致がなくなっても閉じず、0 件のプレビューにする。比べる元は、今の版の全文の写し（[`TextCopy`]）を
 //! そのまま使う（写し直さない）。プレビューはフォーカスを取らないので、押しても置換欄の Enter が効く。
 
 use std::ops::Range;
@@ -118,13 +119,12 @@ impl FindBarView {
                     // Enter・Shift-Enter: プレビュー中ならすべて置換して当てる。そうでなければ 1 つ置換
                     InputEvent::PressEnter {
                         secondary: false, ..
-                    } => {
-                        let event = match this.find.state() {
-                            BarState::Previewing => FindEvent::Apply,
-                            BarState::Hidden | BarState::Open => FindEvent::ReplaceCurrent,
-                        };
-                        this.send_find(event, window, cx);
-                    }
+                    } => match this.find.state() {
+                        BarState::Previewing => this.apply_preview(window, cx),
+                        BarState::Hidden | BarState::Open => {
+                            this.send_find(FindEvent::ReplaceCurrent, window, cx);
+                        }
+                    },
                     // Cmd-Enter（Linux は Ctrl-Enter。入力欄が `secondary` で知らせる）: すべて置換した結果を
                     // 当てる前に見せる
                     InputEvent::PressEnter {
@@ -297,6 +297,7 @@ impl FindBarView {
                     let before = copy.get(generation, editor.read(cx).text());
                     self.show_preview(before, text.into(), count, window, cx);
                 }
+                FindEffect::ShowEmptyPreview => self.show_empty_preview(cx),
                 FindEffect::HidePreview => self.preview = None,
                 FindEffect::Beep => {}
                 FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
@@ -338,13 +339,21 @@ impl FindBarView {
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) {
-        let preview = self
-            .preview
-            .get_or_insert_with(|| cx.new(|_| DiffPreview::default()))
-            .clone();
-        preview.update(cx, |preview, cx| {
+        self.preview_view(cx).update(cx, |preview, cx| {
             preview.compare(before, after, count, window, cx);
         });
+    }
+
+    /// 置き換えるものがない（0 件の）プレビューにする（上の行だけで、差分の行は出さない）
+    fn show_empty_preview(&mut self, cx: &mut Context<DocumentView>) {
+        self.preview_view(cx).update(cx, DiffPreview::show_empty);
+    }
+
+    /// プレビューの画面（なければ作る）
+    fn preview_view(&mut self, cx: &mut Context<DocumentView>) -> Entity<DiffPreview> {
+        self.preview
+            .get_or_insert_with(|| cx.new(|_| DiffPreview::default()))
+            .clone()
     }
 
     /// 検索語の入力欄を、状態機械の検索語にそろえる（選択から検索語を決めたとき）
@@ -402,6 +411,15 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         self.send_find(FindEvent::Show(Field::Replacement), window, cx);
+    }
+
+    /// プレビューを当てる（プレビュー中の Enter・`Apply`・すべて置換のボタン）。読み取り専用なら、状態機械に渡す前に
+    /// 断って、プレビューは出したまま（渡すと、状態機械は置き換えを頼む前にプレビューを閉じる）
+    fn apply_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.admit_edit(cx) == Verdict::Block {
+            return;
+        }
+        self.send_find(FindEvent::Apply, window, cx);
     }
 
     /// Esc: プレビュー中ならプレビューだけを閉じる（もう 1 回でバーを閉じる）
@@ -566,7 +584,7 @@ impl FindBarView {
     }
 
     /// 2 行目: 置換文字列の入力欄と、置換・すべて置換・プレビュー・適用のボタン（適用はプレビュー中だけ押せる。
-    /// 読み取り専用でも押せて、置換と同じく断られる）
+    /// 読み取り専用でも押せて、置換と同じく断られる。プレビューは出したまま）
     fn render_replace_row(&self, no_matches: bool, cx: &mut Context<DocumentView>) -> AnyElement {
         h_flex()
             .gap_1()
@@ -590,8 +608,12 @@ impl FindBarView {
                     .xsmall()
                     .label(t("Replace All"))
                     .disabled(no_matches)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::ReplaceAll, window, cx);
+                    // プレビュー中は当てるのと同じ（読み取り専用なら断って、プレビューは出したまま）
+                    .on_click(cx.listener(|this, _, window, cx| match this.find.state() {
+                        BarState::Previewing => this.apply_preview(window, cx),
+                        BarState::Hidden | BarState::Open => {
+                            this.send_find(FindEvent::ReplaceAll, window, cx);
+                        }
                     })),
             )
             .child(
@@ -610,9 +632,7 @@ impl FindBarView {
                     .xsmall()
                     .label(t("Apply"))
                     .disabled(self.state() != BarState::Previewing)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Apply, window, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.apply_preview(window, cx))),
             )
             .into_any_element()
     }

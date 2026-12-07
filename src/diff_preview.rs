@@ -4,6 +4,7 @@
 //!
 //! - 並べ方は上下（1 列）で、変わる行とその前後だけ。並べ方・範囲・向きを切り替えるボタンは出さない。
 //!   上に 1 行、置き換える数と、増える行・減る行の数（`+3 −1`）を出す
+//! - 置き換えるものがない（打つ途中で一致がなくなった）ときは、上の行に 0 件とだけ出し、差分の行は出さない
 //! - 行は多いことがあるので、見えている行だけを描く（`uniform_list`）。長い行は横にスクロールして見る
 //! - 高さは、上の行と「行の数 × 1 行の高さ」で、全体が [`MAX_HEIGHT`] まで。`uniform_list` は親の高さが決まって
 //!   いないと 0 になるので、行の数から決める。収まらない分は縦にスクロールする（いちばん下の行が途中で切れない
@@ -28,8 +29,10 @@ use gpui_kit::{
 use zz_core::app::diff::{self, Diff, DiffInput, Lines};
 use zz_core::transform::line_diff::{UnifiedLine, line_text};
 
+use zz_core::i18n::Message;
+
 use crate::diff_toolbar::summary;
-use crate::i18n::{t, tf};
+use crate::i18n::{render, t, tf};
 
 /// プレビューの要素の ID（画面を出さないテストが高さを測り、押す）
 pub const ID: &str = "diff-preview";
@@ -53,17 +56,39 @@ const TAB_WIDTH: usize = 4;
 const SCROLL_MARGIN_COLUMNS: usize = 20;
 
 /// すべて置換する前と後の差分を見せる画面。検索バーが持ち、置換の結果が変わるたびに [`DiffPreview::compare`] で
-/// 作り直す
+/// 作り直す（置き換えるものがなくなれば [`DiffPreview::show_empty`]）
 #[derive(Default)]
 pub struct DiffPreview {
-    /// 見せている差分（最初の計算が済むまでは `None`）
-    shown: Option<Comparison>,
+    /// 見せているもの
+    shown: Shown,
     /// 裏で計算している仕事（新しく頼むと前の仕事を捨て、その結果は受け取らない）
     computing: Option<Task<()>>,
     /// 本文を左へずらしている量
     scroll_x: Pixels,
     /// 横スクロールの上限（描くときに文字の幅から決める）
     max_scroll_x: Pixels,
+}
+
+/// 見せているもの
+#[derive(Default)]
+enum Shown {
+    /// 最初の計算が済むまで（上の行に「計算中…」）
+    #[default]
+    Computing,
+    /// 置き換えるものがない（上の行に 0 件。差分の行は出さない）
+    Empty,
+    /// 比べ終えた差分（ほかの 2 つよりずっと大きいので箱に入れる）
+    Compared(Box<Comparison>),
+}
+
+impl Shown {
+    /// 比べ終えた差分（出していなければ `None`）
+    fn comparison(&self) -> Option<&Comparison> {
+        match self {
+            Self::Compared(comparison) => Some(comparison),
+            Self::Computing | Self::Empty => None,
+        }
+    }
 }
 
 /// 比べ終えた差分と、描くのに要る数（どれも裏のスレッドで作る）
@@ -124,10 +149,17 @@ impl DiffPreview {
         }));
     }
 
+    /// 置き換えるものがない（0 件）と見せる。頼んでいた計算は捨てる（あとから古い差分が出てこないように）
+    pub fn show_empty(&mut self, cx: &mut Context<Self>) {
+        self.computing = None;
+        self.shown = Shown::Empty;
+        cx.notify();
+    }
+
     /// 裏の計算が済んだ（捨てた仕事の結果はここに来ない）
     fn finish(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
         self.computing = None;
-        self.shown = Some(comparison);
+        self.shown = Shown::Compared(Box::new(comparison));
         cx.notify();
     }
 
@@ -147,7 +179,7 @@ impl DiffPreview {
 
     /// 見えている行（`range`）を描く。どの行も高さを `row_height` にそろえる（一覧の高さを行の数から決めるので）
     fn render_rows(&self, range: Range<usize>, row_height: Pixels, cx: &App) -> Vec<AnyElement> {
-        let Some(shown) = &self.shown else {
+        let Some(shown) = self.shown.comparison() else {
             return Vec::new();
         };
         let colors = Colors::new(cx, self.scroll_x);
@@ -174,7 +206,7 @@ impl DiffPreview {
 
     /// 一番長い行を、末尾の少し手前まで左へ送れる量（半角 1 文字の幅 × 桁数）
     fn max_scroll(&self, window: &mut Window, theme: &Theme) -> Pixels {
-        let Some(shown) = &self.shown else {
+        let Some(shown) = self.shown.comparison() else {
             return px(0.);
         };
         let run = TextRun {
@@ -200,7 +232,8 @@ impl DiffPreview {
         width * columns
     }
 
-    /// 上の行: 置き換える数と、増える行・減る行の数（最初の計算が済むまでは「計算中…」）
+    /// 上の行: 置き換える数と、増える行・減る行の数（最初の計算が済むまでは「計算中…」。置き換えるものがなければ
+    /// 0 件とだけ）
     fn render_header(&self, theme: &Theme) -> Div {
         let header = h_flex()
             .flex_none()
@@ -209,38 +242,53 @@ impl DiffPreview {
             .gap_2()
             .text_size(px(12.5))
             .text_color(theme.muted_foreground);
-        let Some(shown) = &self.shown else {
-            return header.child(t("Computing…"));
-        };
-        let (changes, simplified) = summary(&shown.diff, theme);
-        header
-            .child(tf!("{} replacements", shown.replacements))
-            .child(changes)
-            .children(simplified)
+        match &self.shown {
+            Shown::Computing => header.child(t("Computing…")),
+            Shown::Empty => header.child(render(&replacements(0))),
+            Shown::Compared(shown) => {
+                let (changes, simplified) = summary(&shown.diff, theme);
+                header
+                    .child(render(&replacements(shown.replacements)))
+                    .child(changes)
+                    .children(simplified)
+            }
+        }
+    }
+}
+
+/// 置き換える数の文（英語は 1 件のときだけ単数）
+fn replacements(count: usize) -> Message {
+    match count {
+        1 => zz_core::message!("1 replacement"),
+        count => zz_core::message!("{} replacements", count),
     }
 }
 
 /// 見せている差分を、テストで読む
 #[cfg(test)]
 impl DiffPreview {
-    /// 比べた元（今の全文。最初の計算が済むまでは `None`）
+    /// 比べた元（今の全文。比べ終えた差分を出していなければ `None`）
     pub fn before(&self) -> Option<Arc<str>> {
         self.shown
-            .as_ref()
+            .comparison()
             .map(|shown| shown.diff.old().text.clone())
     }
 
-    /// 置き換える数と、増える行・減る行の数（最初の計算が済むまでは `None`）
+    /// 置き換える数と、増える行・減る行の数（最初の計算が済むまでは `None`。0 件なら `(0, 0, 0)`）
     pub fn counts(&self) -> Option<(usize, usize, usize)> {
-        self.shown.as_ref().map(|shown| {
-            let counts = shown.diff.counts();
-            (shown.replacements, counts.added, counts.removed)
-        })
+        match &self.shown {
+            Shown::Computing => None,
+            Shown::Empty => Some((0, 0, 0)),
+            Shown::Compared(shown) => {
+                let counts = shown.diff.counts();
+                Some((shown.replacements, counts.added, counts.removed))
+            }
+        }
     }
 
     /// 見せる行を、記号と本文で（`-cat` `+dog` ` x`。省略の行は `⋯`、最後の改行がない印は `\`）
     pub fn lines(&self) -> Vec<String> {
-        let Some(shown) = &self.shown else {
+        let Some(shown) = self.shown.comparison() else {
             return Vec::new();
         };
         let (old, new) = (&*shown.diff.old().text, &*shown.diff.new_side().text);
@@ -303,10 +351,10 @@ impl Render for DiffPreview {
         let row_height = row_height(window, &theme);
         let lines = self
             .shown
-            .as_ref()
+            .comparison()
             .map_or(0, |shown| unified_lines(&shown.diff).len());
         let list_height = list_height(lines, row_height);
-        // 違いがない（置き換えても同じ）なら、上の行だけ
+        // 置き換えるものがない・違いがない（置き換えても同じ）なら、上の行だけ
         let list = (lines > 0).then(|| {
             div()
                 .h(list_height)
@@ -583,6 +631,7 @@ fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
 )]
 mod tests {
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use zz_core::i18n::UiLanguage;
 
     use super::*;
 
@@ -702,6 +751,38 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |view, _| view.lines()), ["-a", "+c"]);
+    }
+
+    /// 0 件にすると、頼んでいた計算は捨てる（済んでも古い差分を出さない）。次に頼めば差分を出し直す
+    #[gpui_kit::test]
+    fn showing_empty_drops_the_pending_comparison(cx: &mut TestAppContext) {
+        let (view, cx) = preview(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.compare("cat\n".into(), "dog\n".into(), 1, window, cx);
+                view.show_empty(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.counts()), Some((0, 0, 0)));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.lines()),
+            Vec::<String>::new()
+        );
+        compare(&view, cx, "cat\n", "dog\n", 1);
+        assert_eq!(view.read_with(cx, |view, _| view.lines()), ["-cat", "+dog"]);
+    }
+
+    /// 上の行の置き換える数: 英語は 1 件のときだけ単数。日本語は「件を置換」
+    #[test]
+    fn the_count_is_singular_only_for_one() {
+        let text = |count, language| replacements(count).render(language);
+        assert_eq!(text(0, UiLanguage::En), "0 replacements");
+        assert_eq!(text(1, UiLanguage::En), "1 replacement");
+        assert_eq!(text(2, UiLanguage::En), "2 replacements");
+        assert_eq!(text(0, UiLanguage::Ja), "0 件を置換");
+        assert_eq!(text(1, UiLanguage::Ja), "1 件を置換");
+        assert_eq!(text(2, UiLanguage::Ja), "2 件を置換");
     }
 
     /// 最後の改行の有無だけが違えば、最後の行を変更にして印を出す
