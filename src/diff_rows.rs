@@ -21,7 +21,7 @@ use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
 use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
 
-/// 差分ビューアのキーの文脈
+/// 差分のプレビュー（バーの中の差分）のキーの文脈
 pub const CONTEXT: &str = "DiffRows";
 
 /// タブ 1 つ分の幅（タブ文字を空白にするとき）
@@ -45,7 +45,7 @@ pub struct DiffRows {
 
 /// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
 fn compute(diff: &mut Diff, job: Job) {
-    let _span = crate::telemetry::span("diff.build");
+    let _span = crate::telemetry::span("diff.compute");
     diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
 }
 

@@ -481,7 +481,7 @@ fn compute(
     cx: &mut Context<DiffView>,
 ) -> Task<()> {
     let work = cx.background_spawn(async move {
-        let _span = crate::telemetry::span("diff.build");
+        let _span = crate::telemetry::span("diff.compute");
         job.run(Some(Instant::now() + time_limit))
     });
     cx.spawn_in(window, async move |this, cx| {
