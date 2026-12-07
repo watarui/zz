@@ -133,6 +133,20 @@ fn putting_an_empty_register_fails() {
     assert_eq!(vim.messages, Vec::<String>::new());
 }
 
+/// Visual モードで空のレジスタを貼ると、E353 を知らせて選んだ文字列を残す（Neovim は選択を消してから E353。
+/// 台帳に違いとして載せている）
+#[test]
+fn putting_an_empty_register_over_a_selection_keeps_the_text() {
+    for keys in ["vl\"bp", "Vl\"bP", "<C-v>jl\"bp"] {
+        let mut vim = Harness::new("a|bcd\nef");
+        vim.keys(keys);
+        assert_eq!(vim.text.as_str(), "abcd\nef", "{keys}");
+        assert_eq!(vim.messages, ["E353: Nothing in register b"], "{keys}");
+        assert!(vim.vim.failed, "{keys}");
+        assert!(vim.mode().is_visual(), "{keys}");
+    }
+}
+
 /// zz が持たないレジスタ（`"#` `"=`）は、貼らずに E354 を知らせる（別のものを貼らない）。
 /// 書くときは知らせて、名前を付けなかったときと同じに書く（消したものを失わない）。Vim にもない名前は Vim と同じく
 /// `"` ごと捨てる。読むだけのレジスタ（`".` `":` `"/` `"%`）は、空なら E29・E30・E35・E32 を知らせる

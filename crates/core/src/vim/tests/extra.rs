@@ -78,17 +78,51 @@ mod motion {
     }
 
     /// 回数の途中で先頭に着いた `ge` は失敗し、オペレータは何もしない（Vim と同じ。`d3ge` で行を消さない）。
-    /// カーソルだけなら先頭まで動く
+    /// カーソルは先頭まで動く（Neovim と同じ。オペレータがあっても）
     #[test]
     fn counted_ge_past_the_start_fails_for_operators() {
         let mut vim = Harness::new("a b c|d");
         vim.keys("d3ge");
-        assert_eq!(vim.text.as_str(), "a b cd");
-        vim.keys("d2gE");
+        assert_eq!(vim.marked(), "|a b cd");
+        vim.keys("$d2gE");
         assert_eq!(vim.marked(), "|", "先頭に着いた所で回数が尽きればよい");
         let mut vim = Harness::new("a b c|d");
         vim.keys("3ge");
         assert_eq!(vim.marked(), "|a b cd");
+    }
+
+    /// 回数付きの `b` `B` `ge` `gE` が途中で先頭に着いて失敗すると、カーソルは先頭に残り、オペレータは何もせず、
+    /// マクロは止まる（Neovim の `bck_word` `bckend_word`。期待値は `nvim --clean` で確かめた）
+    #[test]
+    fn counted_backward_words_failing_at_the_start_leave_the_cursor_there() {
+        for (before, keys, after) in [
+            ("\n    !|?", "3<B", "|\n    !?"),
+            ("\n|B-A-R-", "2cBZ<Esc>", "|\nB-A-R-"),
+            ("\n  //ok!)| [e]", "3dgE", "|\n  //ok!) [e]"),
+            ("\n    !|?", "3db", "|\n    !?"),
+            ("\n    !|?", "3dge", "|\n    !?"),
+            ("\n    !|?", "v3bd", "|"),
+            ("a b |c", "v3gey", "|a b c"),
+            // 単語や空白をたどる途中で先頭に着いたら成功（1 行目が空でない `b`）
+            ("a b |c", "3db", "|c"),
+        ] {
+            let mut vim = Harness::new(before);
+            vim.keys(keys);
+            assert_eq!(vim.marked(), after, "{keys} on {before:?}");
+        }
+        for (before, failed) in [
+            ("\n    !|?", true),
+            ("a b |c", false),
+            ("\n    !|?\n", true),
+        ] {
+            let mut vim = Harness::new(before);
+            vim.keys("3b");
+            assert_eq!(vim.vim.failed(), failed, "3b on {before:?}");
+            assert_eq!(vim.selection.start, 0, "3b on {before:?}");
+        }
+        let mut vim = Harness::new("a b |c");
+        vim.keys("3ge");
+        assert!(vim.vim.failed());
     }
 
     /// `cw` は、カーソルが単語の最後の文字なら、その 1 文字だけを変える（次の単語まで広げない）

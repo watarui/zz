@@ -798,17 +798,24 @@ mod tests {
         let first = part("## 1.", "## 2.");
         let second = part("## 2.", "### Text objects");
         let fourth = part("## 4.", "## 5.");
-        // 行の頭（キーの列から）で引いた行の、最後のセル
+        // 行の頭（キーの列から）で引いた行の、最後のセル（「同上」なら、上の行のセル）
         let neovim = |chapter: &str, head: &str| -> Vec<String> {
-            let lines: Vec<&str> = chapter
-                .lines()
-                .filter(|line| without_number(line).starts_with(head))
-                .collect();
-            assert!(!lines.is_empty(), "{head}");
-            lines
+            let lines: Vec<&str> = chapter.lines().collect();
+            let found: Vec<String> = lines
                 .iter()
-                .map(|line| cells(line).pop().unwrap())
-                .collect()
+                .enumerate()
+                .filter(|(_, line)| without_number(line).starts_with(head))
+                .map(|(index, _)| {
+                    lines[..=index]
+                        .iter()
+                        .rev()
+                        .map(|line| cells(line).pop().unwrap())
+                        .find(|cell| cell != "Same as above")
+                        .unwrap()
+                })
+                .collect();
+            assert!(!found.is_empty(), "{head}");
+            found
         };
         // 6 章の決めごとのうち、`is_row` の行を指すものの番号（決めごとの並びから数え直す）
         let pointing = |is_row: &dyn Fn(Row) -> bool| -> Vec<String> {

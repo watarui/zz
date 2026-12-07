@@ -177,10 +177,10 @@ pub enum Compared {
 /// 差分テストが「比べない」と決める見分け（1 つにつき変種 1 つ）。理由は [`NOTES`] の項目に書く
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Skip {
-    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。`$` でヤンクした矩形を貼ると、
-    /// Neovim は矩形の左端に届かない行を矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は
-    /// 空白の行も含めた、いちばん広い行まで埋める）。落ちないことと UTF-8 の境目を壊さないことは
-    /// `vim/tests/edges.rs` で確かめる
+    /// 矩形選択の上で、矩形の右端に届かない行があるのに貼る（`$` で選んだ矩形も）。Normal モードで、行によって幅の
+    /// 違う矩形（`$` でヤンクした矩形など）を貼る。`$` でヤンクした矩形を貼ると、Neovim は矩形の左端に届かない行を
+    /// 矩形の幅より 1 つ多い空白にし、ほかの行は矩形の幅までしか埋めない（zz は空白の行も含めた、いちばん広い行
+    /// まで埋める）。落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
     BlockOverWideCharacters,
@@ -253,6 +253,9 @@ pub enum Skip {
     /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
     /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
     LineBreakRetyped,
+    /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る。Neovim は選択を
+    /// 消してから失敗し、zz は選択を残す
+    EmptyRegisterVisualPut,
 }
 
 impl Skip {
@@ -283,6 +286,7 @@ impl Skip {
         Self::MappingAfterFailure,
         Self::EmptyText,
         Self::LineBreakRetyped,
+        Self::EmptyRegisterVisualPut,
     ];
 }
 
@@ -540,22 +544,36 @@ const RARELY_USED: &str = crate::text!("Rarely used");
 pub const NOTES: &[Note] = &[
     // Neovim と違う。差分テストで見つけたら比べない
     differs(
-        &["$<C-v>jjy<C-v>jjp"],
+        &["$<C-v>jjy<C-v>jjp", "$<C-v>jjy0P"],
         crate::text!(
-            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)"
+            "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`, and `0P` makes the lines `c abc`, `   d`, `ghefgh`)"
         ),
         crate::text!(
-            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim"
+            "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`, and `0P` makes `c  abc`, `   d`, `gh efgh`). The cursor may also end up in another place than in Neovim"
         ),
         skipped(Skip::BlockPutPastLineEnd),
         crate::text!(
-            "Rarely used, and matching it is not worth the effort. zz only makes sure it does not crash or break characters"
+            "Rarely used, and matching it means keeping the block width in the register apart from its text. zz only makes sure it does not crash or break characters"
         ),
     )
     .on(&[
-        Row::key_in('p', Places::VISUAL),
-        Row::key_in('P', Places::VISUAL),
+        Row::key_in('p', Places::NO_OPERATOR),
+        Row::key_in('P', Places::NO_OPERATOR),
     ]),
+    differs(
+        &["v\"ap", "v\"_p"],
+        crate::text!(
+            "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing"
+        ),
+        crate::text!(
+            "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing"
+        ),
+        skipped(Skip::EmptyRegisterVisualPut),
+        crate::text!(
+            "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty"
+        ),
+    )
+    .on(&[Row::key_in('p', Places::VISUAL), Row::key_in('P', Places::VISUAL)]),
     differs(
         &["<C-v>jld"],
         crate::text!(
@@ -608,7 +626,7 @@ pub const NOTES: &[Note] = &[
             "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)"
         ),
         crate::text!(
-            "A failed motion changes nothing (the same `$bj` goes to the end of line 2)"
+            "A failed motion changes nothing (the same `$bj` goes to the end of line 2). A counted `b` or `ge` that reaches the start of the text partway fails but stays there, as in Neovim"
         ),
         skipped(Skip::FailedMotion),
         crate::text!(

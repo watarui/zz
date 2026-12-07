@@ -1151,7 +1151,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.prefix.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 16] = [
+    let checks: [(Skip, bool); 17] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -1183,6 +1183,10 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         (Skip::StarRightAfterFind, star_right_after_find),
         (Skip::WideSentenceEnd, wide_sentence_end(vim, key)),
         (Skip::WideWordStar, wide_word_star(vim, key)),
+        (
+            Skip::EmptyRegisterVisualPut,
+            empty_register_visual_put(vim, key),
+        ),
     ];
     checks
         .into_iter()
@@ -1672,12 +1676,35 @@ fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
 }
 
 /// 次に `key` を打つと、矩形選択の `p` `P` で矩形が行末を越える（`$` で選んだか、矩形の右端に届かない行が
-/// ある）。`rp` の `p` なども数えるが、外しすぎても困らない
+/// ある）か、Normal モードの `p` `P` で行によって幅の違う矩形（`$` でヤンクした矩形など）を貼る。
+/// `rp` の `p` なども数えるが、外しすぎても困らない
 fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
-    let Some(visual) = vim.vim.mode.visual() else {
+    if !matches!(key, "p" | "P") {
         return false;
+    }
+    let Some(visual) = vim.vim.mode.visual() else {
+        return matches!(vim.vim.mode, Mode::Normal)
+            && vim
+                .vim
+                .memory
+                .registers
+                .get(vim.vim.pending.register)
+                .is_some_and(|register| {
+                    // `$` でヤンクした矩形では、矩形の左端に届かない行が、ほかのどの行より広い空白になる
+                    let widest = |spaces: bool| {
+                        register
+                            .text
+                            .split('\n')
+                            .filter(|piece| {
+                                (!piece.is_empty() && piece.chars().all(|c| c == ' ')) == spaces
+                            })
+                            .map(|piece| piece.chars().count())
+                            .max()
+                    };
+                    register.kind == RegisterKind::Blockwise && widest(true) > widest(false)
+                });
     };
-    if visual.kind != VisualKind::Block || !matches!(key, "p" | "P") {
+    if visual.kind != VisualKind::Block {
         return false;
     }
     if vim.vim.memory.desired_column == Some(DisplayColumn::End) {
@@ -1689,6 +1716,24 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
         let range = text.line_range(line);
         vim.text.as_str()[range].chars().count() <= right
     })
+}
+
+/// 次に `key` を打つと、Visual モードの `p` `P` で、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を貼る
+/// （[`Skip::EmptyRegisterVisualPut`]）。`rp` の `p` なども数えるが、外しすぎても困らない
+fn empty_register_visual_put(vim: &Harness, key: &str) -> bool {
+    if vim.vim.mode.visual().is_none() || !matches!(key, "p" | "P") {
+        return false;
+    }
+    match vim.vim.pending.register {
+        Some(RegisterName::BlackHole) => true,
+        Some(RegisterName::ReadOnly(_) | RegisterName::Unsupported(_)) => false,
+        name => vim
+            .vim
+            .memory
+            .registers
+            .get(name)
+            .is_none_or(|register| register.text.is_empty()),
+    }
 }
 
 /// 次に `key` を打つと、Insert モードの `Ctrl-R` が行か矩形を貼って、Neovim と違ってよいものになる
@@ -2123,8 +2168,27 @@ fn every_skip_has_a_case() {
             Skip::StarRightAfterFind => ("|ab ab", "vfb*"),
             Skip::WideSentenceEnd => ("|テスト。foo", ")"),
             Skip::WideWordStar => ("|ｏ ｆｏ", "*"),
+            Skip::EmptyRegisterVisualPut => ("|\nabc", "Yjvlp"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
+    }
+}
+
+/// Normal モードの `p` `P` は、`$` でヤンクした矩形のうち、矩形の左端に届かない行（空白になる）があるものを
+/// 貼るときだけ比べない（ほかの矩形は、`$` でヤンクしても Neovim と同じに貼る）
+#[test]
+fn only_blocks_yanked_with_dollar_over_short_lines_are_skipped_in_normal_mode() {
+    assert_eq!(
+        skipped("|abc\nd\nefgh", "$<C-v>jjy0P"),
+        Some(Skip::BlockPutPastLineEnd)
+    );
+    for (marked, keys) in [
+        ("a|bc\nde\nfghi", "$<C-v>jjy0P"),
+        ("abc|d\nd\nef", "<C-v>jjy0P"),
+        ("|abc\nd\nef", "<C-v>jjly0P"),
+        ("|abc\ndef", "yiw0P"),
+    ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }
 

@@ -54,16 +54,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "後ろ向きの範囲は、ほとんどが入れ替えてほしいとき。聞かなければ、次に打つキーを答えに取られることもない",
     ),
     (
-        "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`)",
-        "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする）",
+        "A block yanked with `$` turns each line short of the block into spaces one wider than the block, and putting it pads the other lines only to the block width (on a of the three lines `abc`, `d`, `efgh`: `$<C-v>jjy` and then `<C-v>jjp` makes line 3 `efghh`, and `0P` makes the lines `c abc`, `   d`, `ghefgh`)",
+        "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする。`0P` は 3 行を `c abc` `   d` `ghefgh` にする）",
     ),
     (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",
     ),
     (
-        "A failed motion changes nothing (the same `$bj` goes to the end of line 2)",
-        "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）",
+        "A failed motion changes nothing (the same `$bj` goes to the end of line 2). A counted `b` or `ge` that reaches the start of the text partway fails but stays there, as in Neovim",
+        "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）。回数付きの `b` `ge` が途中でテキストの先頭に着いたときは、Neovim と同じく失敗してもそこに残る",
     ),
     (
         "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
@@ -812,6 +812,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Keeps the blanks after the cursor (the next line is 2 spaces and `bar`), except on Markdown list items",
         "カーソルの後ろの空白を残す（次の行は空白 2 つと `bar`）。Markdown の箇条書きの行は別",
     ),
+    (
+        "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing",
+        "選択とその文字列を残し、E353 を知らせて失敗する（マクロは止まる）。`\"_` なら何もしない",
+    ),
     ("Key", "キー"),
     ("Keys", "キー"),
     (
@@ -1129,8 +1133,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Outdent", "字下げを戻す"),
     (
-        "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`). The cursor may also end up in another place than in Neovim",
-        "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`）。カーソルの行き先も Neovim と違うことがある",
+        "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`, and `0P` makes `c  abc`, `   d`, `gh efgh`). The cursor may also end up in another place than in Neovim",
+        "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`。`0P` は `c  abc` `   d` `gh efgh`）。カーソルの行き先も Neovim と違うことがある",
     ),
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
@@ -1235,8 +1239,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Rarely used", "めったに使わない"),
     (
-        "Rarely used, and matching it is not worth the effort. zz only makes sure it does not crash or break characters",
-        "めったに使わず、まねる手間に見合わない。落ちないことと文字を壊さないことだけを守る",
+        "Rarely used, and matching it means keeping the block width in the register apart from its text. zz only makes sure it does not crash or break characters",
+        "めったに使わず、まねるにはレジスタに文字列とは別に矩形の幅を持たせることになる。落ちないことと文字を壊さないことだけを守る",
     ),
     (
         "Read-only (click to make editable)",
@@ -1924,6 +1928,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Visual", "Visual"),
     ("Visual Block", "Visual Block"),
     (
+        "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing",
+        "空のレジスタ（まだ何も入れていない・空の行の `Y` のように何も取らなかったヤンクのあと）を Visual の `p` `P` で貼ると、選択を消してから E353 で失敗する。`\"_` なら選択を消して何も貼らない",
+    ),
+    (
         "W as w, B as b, e and E as the next cell",
         "W は w、B は b、e と E は次のセルへ",
     ),
@@ -1939,6 +1947,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)",
         "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）",
+    ),
+    (
+        "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty",
+        "貼るものがないのに選択を消すと、文字列を失うだけになる。名前を付けないレジスタは OS のクリップボードとつながっているので、空になることはまずない",
     ),
     (
         "When you only want to delete trailing blanks, losing a word of the next line gets in the way",

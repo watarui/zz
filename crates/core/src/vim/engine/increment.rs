@@ -10,16 +10,21 @@ use super::Step;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Normal モードの `Ctrl-A`（`add`）/ `Ctrl-X`: カーソルの上か後ろの最初の数に回数を足す。
-    /// カーソルは新しい数の最後の文字へ（Vim と同じ）。数がなければ何もしない
+    /// カーソルは新しい数の最後の文字へ（Vim と同じ）。数がなければ何もせずに失敗する（マクロの再生は止める）が、
+    /// `.` はこの `Ctrl-A` を繰り返す（Neovim と同じ）
     pub(super) fn increment(&mut self, add: bool) {
         let count = self.take_count();
         let delta = signed(count, add);
         let cursor = self.cursor();
         // 数がなくても、変える前の行として覚える（Neovim と同じ）
         self.save_line_at(cursor);
+        if let Some(recording) = &mut self.vim.memory.recording {
+            recording.operated = true;
+        }
         let line = self.text.line_range(self.text.line(cursor));
         let content = self.text.substring(line.clone());
         let Some((range, text)) = number::add(&content, cursor - line.start, delta) else {
+            self.vim.failed = true;
             return;
         };
         let start = line.start + range.start;
