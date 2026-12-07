@@ -205,7 +205,7 @@ fn parses_tabstyle() {
 #[test]
 fn parses_help() {
     let parse = |input| ExCommand::parse(input, &lines(0, 0)).ok();
-    let help = Some(ExCommand::Tabs(TabRequest::Help));
+    let help = Some(ExCommand::Tabs(TabRequest::Keys));
     assert_eq!(parse("help"), help);
     assert_eq!(parse("h"), help);
     assert_eq!(parse("help dd"), help);

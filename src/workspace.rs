@@ -718,7 +718,7 @@ impl Workspace {
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::Style(None) => self.cycle_tab_style(cx),
             TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
-            TabRequest::Help => self.open_keys(window, cx),
+            TabRequest::Keys => self.open_keys(window, cx),
         }
     }
 }
