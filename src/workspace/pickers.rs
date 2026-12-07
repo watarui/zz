@@ -74,7 +74,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn toggle_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             Purpose::Themes,
             |_, _, cx| {

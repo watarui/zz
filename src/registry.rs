@@ -710,10 +710,10 @@ pub fn commands() -> Vec<CommandRow> {
                 &["find file open recent"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
-        command(CommandId::ToggleThemeSelector, SelectTheme)
+        command(CommandId::SelectTheme, SelectTheme)
             .palette(
                 PaletteGroup::Workspace,
-                "theme selector: toggle",
+                "palette: select theme",
                 zz_core::text!("Select Theme"),
                 &["color scheme"],
             )

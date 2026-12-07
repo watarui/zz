@@ -77,7 +77,7 @@ impl Workspace {
             this.toggle_file_finder(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
-            this.toggle_theme_picker(window, cx);
+            this.select_theme(window, cx);
         }))
     }
 

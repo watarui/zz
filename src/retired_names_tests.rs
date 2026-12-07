@@ -87,6 +87,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("ToggleFileFinder", "GoToFile"),
     ("TogglePalette", "ToggleCommandPalette"),
     ("toggle_palette", "toggle_command_palette"),
+    ("ToggleThemeSelector", "SelectTheme"),
+    ("toggle_theme_picker", "select_theme"),
 ];
 
 /// フォルダの下の `.rs` すべて
