@@ -7,6 +7,7 @@
 //! 検索欄と一覧は 5 種類とも同じコンポーネント（[`CommandState`]）を使う。種類ごとの中身は下のモジュール。
 //! 絞り込みと並べ替えはどの種類も自前でする（一覧のコンポーネントの絞り込みは使わない）。打つたびに
 //! [`PaletteView::narrowed`] が種類ごとに並べ直し、一覧には並べたものだけを渡す。
+//! 一覧の高さは 5 種類とも同じで、見えている行がちょうど整数個になる高さ（[`list_height`]）。
 //! - コマンドの一覧（項目は [`crate::palette_entries`]）と、一覧の 1 行の形 — [`commands`]
 //! - ファイルの検索（一覧の下にプレビュー） — [`files`]
 //! - すべてを検索（ファイルとコマンドを 1 つの一覧で。読み分けと並びは `zz-core` の `app::search_everywhere`） — [`everywhere`]
@@ -38,6 +39,7 @@ mod commands;
 mod everywhere;
 mod ex;
 mod files;
+mod list_height;
 mod themes;
 #[cfg(test)]
 mod ui_tests;
@@ -341,13 +343,15 @@ impl PaletteView {
         }
     }
 
-    /// 選んだ行で決める・取り消して閉じる・選んでいる行が変わる・打った文字が変わる、をつないだ一覧
-    fn command(&self, cx: &Context<Self>) -> Command {
+    /// 選んだ行で決める・取り消して閉じる・選んでいる行が変わる・打った文字が変わる、をつないだ一覧。
+    /// 一覧の高さの上限は `list_height`（[`list_height::in_window`]）
+    fn command(&self, list_height: Pixels, cx: &Context<Self>) -> Command {
         let (confirm, cancel) = (cx.weak_entity(), cx.weak_entity());
         let (select, query) = (cx.weak_entity(), cx.weak_entity());
         Command::new(&self.state)
             // 外側の枠も線を引かない（パレットの入れ物が影だけで浮かせる）
             .bordered(false)
+            .max_h(list_height)
             .on_confirm(move |index, window, cx| {
                 let _ = confirm.update(cx, |this, cx| this.confirm(index.row, window, cx));
             })
@@ -371,14 +375,16 @@ impl Render for PaletteView {
             muted: cx.theme().muted_foreground,
             text: cx.theme().popover_foreground,
         };
-        let command = self.command(cx);
+        let list_height = list_height::in_window(window);
+        let command = self.command(list_height, cx);
         let (list, preview) = match &self.content {
             OpenContent::Commands(commands) => (commands.list(command, colors), None),
             OpenContent::Files(files) => (
                 files.list(command, colors),
                 // 候補がないときは、前に選んでいた候補のプレビューを残さない
                 files.has_candidates().then(|| {
-                    let height = files::preview_height(window.viewport_size().height, top);
+                    let height =
+                        files::preview_height(window.viewport_size().height, top, list_height);
                     files.render_preview(height, cx)
                 }),
             ),
