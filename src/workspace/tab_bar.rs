@@ -32,7 +32,7 @@ use zz_core::app::tabs::{DocumentId, Pin, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
 
-use super::hosted::Hosted;
+use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
 use crate::registry::{self, TabMenuGroup, TabMenuState};
@@ -131,8 +131,8 @@ impl Workspace {
     }
 
     /// タブに出す名前（スタイルに合わせて切り詰めたもの。選んでいるタブは全部）
-    fn tab_label(&self, id: DocumentId, hosted: &Hosted, cx: &gpui_kit::App) -> String {
-        hosted.label(self.tab_style(), id == self.tabs.selected(), cx)
+    fn tab_label(&self, id: DocumentId, slot: &TabSlot, cx: &gpui_kit::App) -> String {
+        slot.label(self.tab_style(), id == self.tabs.selected(), cx)
     }
 
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
@@ -142,13 +142,13 @@ impl Workspace {
         // 描くたびに呼ばれる。同じ名前のファイルが 1 組もなければ（ふつうはこちら）、パスを写さずに終える
         let mut names = tabs
             .iter()
-            .filter_map(|tab| self.panes.get(&tab.id)?.file_name(cx));
+            .filter_map(|tab| self.slots.get(&tab.id)?.file_name(cx));
         let mut seen = std::collections::HashSet::new();
         if names.all(|name| seen.insert(name)) {
             return vec![None; tabs.len()];
         }
         let tabs = tabs.iter();
-        let paths: Vec<_> = tabs.map(|tab| self.panes.get(&tab.id)?.path(cx)).collect();
+        let paths: Vec<_> = tabs.map(|tab| self.slots.get(&tab.id)?.path(cx)).collect();
         let paths: Vec<_> = paths.iter().map(Option::as_deref).collect();
         tab_names::distinguishing_parents(&paths)
     }
@@ -157,7 +157,7 @@ impl Workspace {
     #[cfg(test)]
     pub(super) fn tab_labels(&self, cx: &gpui_kit::App) -> Vec<String> {
         let tabs = self.tabs.tabs().iter();
-        tabs.filter_map(|tab| Some(self.tab_label(tab.id, self.panes.get(&tab.id)?, cx)))
+        tabs.filter_map(|tab| Some(self.tab_label(tab.id, self.slots.get(&tab.id)?, cx)))
             .collect()
     }
 
@@ -260,17 +260,17 @@ impl Workspace {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, tab)| {
-                    let hosted = self.panes.get(&tab.id)?;
+                    let slot = self.slots.get(&tab.id)?;
                     // 同じ名前のタブを見分ける親フォルダ（名前の後ろに控えめな色で）
                     let parent =
                         parents.get(index).cloned().flatten().map(|parent| {
                             div().text_color(unsaved_color).child(format!("— {parent}"))
                         });
                     let id = tab.id;
-                    let title = hosted.title(cx);
-                    let label = self.tab_label(id, hosted, cx);
+                    let title = slot.title(cx);
+                    let label = self.tab_label(id, slot, cx);
                     let shortened = label != title;
-                    let unsaved = hosted.has_unsaved_changes(cx);
+                    let unsaved = slot.has_unsaved_changes(cx);
                     // ドラッグして別のタブの上に落とすと、その位置へ動かす
                     let dragged = DraggedTab {
                         id,
@@ -326,7 +326,7 @@ impl Workspace {
                             );
                         }));
                     // 名前を切り詰めたファイルでないタブ（スクラッチパッド・差分）は、ツールチップで全部の名前を出す
-                    let full_name = hosted
+                    let full_name = slot
                         .path(cx)
                         .map(|path| crate::paths::abbreviate_home(&path))
                         .or_else(|| shortened.then_some(title));

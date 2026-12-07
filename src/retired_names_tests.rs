@@ -112,6 +112,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("active_pane", "selected_content"),
     ("all_panes", "all_contents"),
     ("panes_in_order", "contents_in_order"),
+    ("hosted", "tab_slot"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -1,6 +1,6 @@
 //! セッションから戻したタブの遅延: 選んでいるタブだけ読み込んで画面を作り、ほかは選ばれたときに作る。
 //!
-//! 読んだ回数は [`MemoryHost::loads`] で、画面を作ったかは `Workspace` の中身（[`Hosted`]）で確かめる。
+//! 読んだ回数は [`MemoryHost::loads`] で、画面を作ったかは `Workspace` の中身（[`TabSlot`]）で確かめる。
 //! まだ作っていないタブが、書き出し・同じファイルを開く・閉じる前の確認・比較・`:wa` で、
 //! 作ったタブと同じに振る舞うことも確かめる。
 
@@ -22,14 +22,14 @@ use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::session::{SavedTab, Session};
 use crate::workspace::Workspace;
-use crate::workspace::hosted::Hosted;
+use crate::workspace::tab_slot::TabSlot;
 
 /// 画面を作ってあるタブ（並びの順）
 fn created(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u128> {
     workspace.read_with(cx, |workspace, _| {
         workspace
-            .hosted_in_order()
-            .filter(|(_, hosted)| matches!(hosted, Hosted::Shown { .. }))
+            .slots_in_order()
+            .filter(|(_, slot)| matches!(slot, TabSlot::Shown { .. }))
             .map(|(tab, _)| tab.id.get())
             .collect()
     })
@@ -39,8 +39,8 @@ fn created(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u12
 fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .hosted_in_order()
-            .map(|(_, hosted)| (hosted.title(cx), hosted.has_unsaved_changes(cx)))
+            .slots_in_order()
+            .map(|(_, slot)| (slot.title(cx), slot.has_unsaved_changes(cx)))
             .collect()
     })
 }

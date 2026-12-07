@@ -76,8 +76,8 @@ impl Workspace {
     /// 開いているファイルで、最近使ったファイルにまだないものを足す
     pub(super) fn remember_open_files(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self
-            .hosted_in_order()
-            .filter_map(|(_, hosted)| hosted.path(cx))
+            .slots_in_order()
+            .filter_map(|(_, slot)| slot.path(cx))
             .collect();
         self.recent.include_all(&paths, cx);
     }
@@ -92,8 +92,8 @@ impl Workspace {
     fn session(&self, cx: &App) -> Session {
         let _span = crate::telemetry::span("session.snapshot");
         let tabs: Vec<SavedTab> = self
-            .hosted_in_order()
-            .filter_map(|(tab, hosted)| hosted.saved(tab, cx))
+            .slots_in_order()
+            .filter_map(|(tab, slot)| slot.saved(tab, cx))
             .collect();
         let kept = |id| tabs.iter().any(|saved| saved.tab.id == id);
         Session {

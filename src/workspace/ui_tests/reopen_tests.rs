@@ -38,8 +38,8 @@ fn three_files() -> Arc<MemoryHost> {
 fn open_files(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
-            .hosted_in_order()
-            .filter_map(|(_, hosted)| hosted.path(cx))
+            .slots_in_order()
+            .filter_map(|(_, slot)| slot.path(cx))
             .collect()
     })
 }

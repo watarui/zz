@@ -40,7 +40,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.panes.contains_key(&id) {
+        if !self.slots.contains_key(&id) {
             return;
         }
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
@@ -78,7 +78,7 @@ impl Workspace {
         // 閉じるタブのファイル（タブの並びの順）。確かめたあとに閉じたタブも、この順で開き直せるようにする
         let order: Vec<PathBuf> = ids
             .iter()
-            .filter_map(|id| self.panes.get(id)?.path(cx))
+            .filter_map(|id| self.slots.get(id)?.path(cx))
             .collect();
         let (confirm, close): (Vec<_>, Vec<_>) =
             ids.into_iter().partition(|id| self.loses_on_close(*id, cx));
@@ -132,9 +132,9 @@ impl Workspace {
 
     /// 閉じると失うもののあるタブか
     fn loses_on_close(&self, id: DocumentId, cx: &App) -> bool {
-        self.panes
+        self.slots
             .get(&id)
-            .is_some_and(|hosted| matches!(hosted.close_check(cx), CloseCheck::Confirm(_)))
+            .is_some_and(|slot| matches!(slot.close_check(cx), CloseCheck::Confirm(_)))
     }
 
     /// 失うもののあるタブ `ids` を閉じる前に尋ねる文（見出しと説明）。尋ねるものがなければ `None`。
@@ -143,15 +143,15 @@ impl Workspace {
         match ids {
             [] => None,
             [id] => {
-                let hosted = self.panes.get(id)?;
-                let detail = match hosted.close_check(cx) {
+                let slot = self.slots.get(id)?;
+                let detail = match slot.close_check(cx) {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges) => t("Unsaved changes will be lost."),
                     CloseCheck::Confirm(Loss::ScratchContent) => {
                         t("The contents of this scratchpad will be lost.")
                     }
                 };
-                Some((tf!("Close \"{}\"?", hosted.title(cx)), detail))
+                Some((tf!("Close \"{}\"?", slot.title(cx)), detail))
             }
             _ => Some((
                 tf!("{} tabs have unsaved changes. Close them?", ids.len()),

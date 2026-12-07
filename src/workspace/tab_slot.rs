@@ -1,6 +1,6 @@
 //! タブに載せているもの: 作った画面か、まだ作っていないタブ。
 //!
-//! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`Hosted::Deferred`]）。
+//! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`TabSlot::Deferred`]）。
 //! 保存しておいた中身（[`SavedTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
 //! それまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
 //! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
@@ -22,7 +22,7 @@ use crate::session::SavedTab;
 use crate::tab_content::TabContent;
 
 /// タブに載せているもの
-pub(super) enum Hosted {
+pub(super) enum TabSlot {
     /// 画面を作ってある。画面からの知らせの購読も持つ（画面を外すと購読も終わる）
     Shown {
         content: TabContent,
@@ -87,7 +87,7 @@ fn title_head(text: &str) -> &str {
     &text[..end]
 }
 
-impl Hosted {
+impl TabSlot {
     pub(super) fn shown(content: TabContent, subscriptions: Vec<Subscription>) -> Self {
         Self::Shown {
             content,

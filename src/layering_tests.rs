@@ -183,7 +183,7 @@ fn module_files_follow_declarations_but_not_tests() {
 // 4. 表の中身は外を知らない: `table` の中（`host.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
-/// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `hosted`
+/// `key_input`（GPUI のキーの変換）・`messages`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `tab_slot`
 /// （タブの持ち方）。`context_menu` は右クリックメニューの項目の並べ方（本文と表のセルが使う）
 const BASES: &[(&str, &[&str])] = &[
     (
@@ -196,7 +196,7 @@ const BASES: &[(&str, &[&str])] = &[
             "shared_text",
         ],
     ),
-    ("workspace", &["hosted"]),
+    ("workspace", &["tab_slot"]),
 ];
 
 /// タブの画面そのもの（`document_view.rs` の解釈器と、本文の種類・外への知らせ）

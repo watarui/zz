@@ -60,19 +60,19 @@ mod arguments;
 mod close;
 mod compare;
 mod config_watch;
-mod hosted;
 mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
 mod tab_bar;
+mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 
-use hosted::{Deferred, Hosted};
 use palette_control::OpenPalette;
 use recent_files::RecentFiles;
 use tab_bar::TabBarState;
+use tab_slot::{Deferred, TabSlot};
 
 pub struct Workspace {
     /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
@@ -86,7 +86,7 @@ pub struct Workspace {
     tabs: Tabs,
     /// タブごとの画面（まだ作っていないタブは保存しておいた中身）。`tabs` のタブと 1 対 1
     /// （[`Self::host`] で足し、`TabsEffect::Discard` で外す）
-    panes: HashMap<DocumentId, Hosted>,
+    slots: HashMap<DocumentId, TabSlot>,
     /// 最後に作った ID（同じ ID を作らないように）
     last_id: u128,
     /// タブの並びの横スクロール
@@ -156,7 +156,7 @@ impl Workspace {
             .unwrap_or(0);
         let mut this = Self {
             tabs,
-            panes: HashMap::new(),
+            slots: HashMap::new(),
             last_id,
             tab_bar: TabBarState::new(),
             palette: None,
@@ -177,10 +177,10 @@ impl Workspace {
         };
         for saved in restored {
             let id = saved.tab.id;
-            this.panes
-                .insert(id, Hosted::Deferred(Deferred::new(saved)));
+            this.slots
+                .insert(id, TabSlot::Deferred(Deferred::new(saved)));
         }
-        if this.panes.is_empty() {
+        if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
         }
         this.realize_selected(window, cx);
@@ -266,8 +266,8 @@ impl Workspace {
             &crate::shortcuts::shortcuts(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
         );
-        let open = self.hosted_in_order().find_map(|(tab, hosted)| {
-            let view = hosted.content()?.document()?.read(cx);
+        let open = self.slots_in_order().find_map(|(tab, slot)| {
+            let view = slot.content()?.document()?.read(cx);
             (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
         });
         match open {
@@ -348,8 +348,8 @@ impl Workspace {
     /// まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
     fn find_file(&self, path: &Path, cx: &App) -> Option<(DocumentId, PathBuf)> {
         let canonical = self.host.canonical_path(path);
-        self.hosted_in_order().find_map(|(tab, hosted)| {
-            let opened = hosted.path(cx)?;
+        self.slots_in_order().find_map(|(tab, slot)| {
+            let opened = slot.path(cx)?;
             let same = opened == path
                 || canonical.is_some() && self.host.canonical_path(&opened) == canonical;
             same.then_some((tab.id, opened))
@@ -364,10 +364,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let deferred = match self.panes.remove(&id) {
-            Some(Hosted::Deferred(deferred)) => deferred,
+        let deferred = match self.slots.remove(&id) {
+            Some(TabSlot::Deferred(deferred)) => deferred,
             Some(shown) => {
-                self.panes.insert(id, shown);
+                self.slots.insert(id, shown);
                 return Ok(());
             }
             None => return Ok(()),
@@ -384,8 +384,8 @@ impl Workspace {
                 Ok(())
             }
             Err(message) => {
-                self.panes
-                    .insert(id, Hosted::Deferred(Deferred::new(saved)));
+                self.slots
+                    .insert(id, TabSlot::Deferred(Deferred::new(saved)));
                 Err(message)
             }
         }
@@ -407,7 +407,7 @@ impl Workspace {
                 self.tabs.handle(TabsEvent::Open(scratch));
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
-            self.panes.remove(&id);
+            self.slots.remove(&id);
             self.tabs.handle(TabsEvent::Close(id, CloseMode::Force));
         }
         if !failures.is_empty() {
@@ -492,7 +492,8 @@ impl Workspace {
 
     /// 画面をタブに載せる
     fn host(&mut self, id: DocumentId, content: TabContent, subscriptions: Vec<Subscription>) {
-        self.panes.insert(id, Hosted::shown(content, subscriptions));
+        self.slots
+            .insert(id, TabSlot::shown(content, subscriptions));
     }
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
@@ -515,7 +516,7 @@ impl Workspace {
                 TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
                     // スクラッチパッドと差分ビューアにはパスがない）
-                    if let Some(path) = self.panes.remove(&id).and_then(|hosted| hosted.path(cx)) {
+                    if let Some(path) = self.slots.remove(&id).and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
                 }
@@ -536,26 +537,26 @@ impl Workspace {
 
     /// 作ってある画面（まだ作っていないタブは `None`）
     fn content(&self, id: DocumentId) -> Option<&TabContent> {
-        self.panes.get(&id)?.content()
+        self.slots.get(&id)?.content()
     }
 
     /// 作ってあるすべての画面（順は決まっていない）
     fn all_contents(&self) -> impl Iterator<Item = &TabContent> {
-        self.panes.values().filter_map(Hosted::content)
+        self.slots.values().filter_map(TabSlot::content)
     }
 
     /// すべてのタブに載せているもの（並びの順。まだ画面を作っていないタブも）
-    fn hosted_in_order(&self) -> impl Iterator<Item = (Tab, &Hosted)> {
+    fn slots_in_order(&self) -> impl Iterator<Item = (Tab, &TabSlot)> {
         self.tabs
             .tabs()
             .iter()
-            .filter_map(|tab| Some((*tab, self.panes.get(&tab.id)?)))
+            .filter_map(|tab| Some((*tab, self.slots.get(&tab.id)?)))
     }
 
     /// 画面を作ってあるタブ（並びの順）
     fn contents_in_order(&self) -> impl Iterator<Item = (Tab, &TabContent)> {
-        self.hosted_in_order()
-            .filter_map(|(tab, hosted)| Some((tab, hosted.content()?)))
+        self.slots_in_order()
+            .filter_map(|(tab, slot)| Some((tab, slot.content()?)))
     }
 
     /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く）
@@ -642,13 +643,13 @@ impl Workspace {
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         let mut writes = Vec::new();
         let mut skipped = Vec::new();
-        for (tab, hosted) in self.hosted_in_order() {
-            if !hosted.has_unsaved_changes(cx) || hosted.path(cx).is_none() {
+        for (tab, slot) in self.slots_in_order() {
+            if !slot.has_unsaved_changes(cx) || slot.path(cx).is_none() {
                 continue;
             }
-            match hosted.judge_overwrite(overwrite, cx) {
+            match slot.judge_overwrite(overwrite, cx) {
                 Verdict::Allow => writes.push(tab.id),
-                Verdict::Block => skipped.push(hosted.title(cx)),
+                Verdict::Block => skipped.push(slot.title(cx)),
             }
         }
         for &id in &writes {

@@ -219,9 +219,9 @@ impl Workspace {
     /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
     pub(super) fn other_documents(&self, cx: &App) -> Vec<(DocumentId, String)> {
         let selected = self.tabs.selected();
-        self.hosted_in_order()
-            .filter(|(tab, hosted)| tab.id != selected && hosted.is_document())
-            .map(|(tab, hosted)| (tab.id, hosted.title(cx)))
+        self.slots_in_order()
+            .filter(|(tab, slot)| tab.id != selected && slot.is_document())
+            .map(|(tab, slot)| (tab.id, slot.title(cx)))
             .collect()
     }
 }

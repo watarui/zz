@@ -18,8 +18,8 @@ use zz_core::app::tabs::DocumentId;
 use zz_core::config::NonBlank;
 
 use super::Workspace;
-use super::hosted::TabText;
 use super::palette_control::PaletteScope;
+use super::tab_slot::TabText;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -63,8 +63,8 @@ impl Workspace {
                     previews: Box::new(FilePreviews {
                         host: this.host.clone(),
                         tabs: this
-                            .hosted_in_order()
-                            .filter_map(|(tab, hosted)| Some((tab.id, hosted.tab_text()?)))
+                            .slots_in_order()
+                            .filter_map(|(tab, slot)| Some((tab.id, slot.tab_text()?)))
                             .collect(),
                     }),
                 }
@@ -95,8 +95,8 @@ impl Workspace {
     /// 候補: 開いているタブ（並び順）・最近使ったファイル・選んでいるファイルと同じフォルダのファイル
     fn finder_candidates(&self, cx: &App) -> Vec<Candidate> {
         let tabs: Vec<(_, Option<PathBuf>, String)> = self
-            .hosted_in_order()
-            .map(|(tab, hosted)| (tab.id, hosted.path(cx), hosted.title(cx)))
+            .slots_in_order()
+            .map(|(tab, slot)| (tab.id, slot.path(cx), slot.title(cx)))
             .collect();
         let open: Vec<OpenTab<'_>> = tabs
             .iter()
