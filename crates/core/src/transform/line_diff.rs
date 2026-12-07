@@ -265,7 +265,7 @@ pub(crate) fn condense(all: Vec<LineChange>, context: usize) -> Vec<CondensedLin
 
 /// 左右の片側の 1 行。`line` は、左（削除した行）なら変更前、右（追加した行）なら変更後のテキストの中
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Side {
+pub struct SplitHalf {
     /// 1 始まり
     pub number: usize,
     pub line: Range<usize>,
@@ -273,7 +273,7 @@ pub struct Side {
     pub changed: Vec<Range<usize>>,
 }
 
-impl Side {
+impl SplitHalf {
     /// この行の中身。`source` はこの行のある側のテキスト
     #[must_use]
     pub fn text<'a>(&self, source: &'a str) -> &'a str {
@@ -286,16 +286,16 @@ impl Side {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pair {
     /// 左が削除、右が追加
-    Both { left: Side, right: Side },
+    Both { left: SplitHalf, right: SplitHalf },
     /// 削除だけ（右は空欄）
-    Removed(Side),
+    Removed(SplitHalf),
     /// 追加だけ（左は空欄）
-    Added(Side),
+    Added(SplitHalf),
 }
 
 impl Pair {
     #[must_use]
-    pub fn left(&self) -> Option<&Side> {
+    pub fn left(&self) -> Option<&SplitHalf> {
         match self {
             Self::Both { left, .. } | Self::Removed(left) => Some(left),
             Self::Added(_) => None,
@@ -303,7 +303,7 @@ impl Pair {
     }
 
     #[must_use]
-    pub fn right(&self) -> Option<&Side> {
+    pub fn right(&self) -> Option<&SplitHalf> {
         match self {
             Self::Both { right, .. } | Self::Added(right) => Some(right),
             Self::Removed(_) => None,
@@ -482,7 +482,7 @@ impl Pairing<'_> {
 
     /// たまった削除と追加を、前から順に対にして並べる
     fn flush(&mut self) {
-        let side = |(number, line): (usize, Range<usize>)| Side {
+        let side = |(number, line): (usize, Range<usize>)| SplitHalf {
             number,
             line,
             changed: Vec::new(),
@@ -497,11 +497,11 @@ impl Pairing<'_> {
                         line_text(self.new, &right.1),
                     );
                     Pair::Both {
-                        left: Side {
+                        left: SplitHalf {
                             changed: changes.old,
                             ..side(left)
                         },
-                        right: Side {
+                        right: SplitHalf {
                             changed: changes.new,
                             ..side(right)
                         },
@@ -528,8 +528,8 @@ pub enum UnifiedLine {
         new: usize,
         line: Range<usize>,
     },
-    Removed(Side),
-    Added(Side),
+    Removed(SplitHalf),
+    Added(SplitHalf),
     Skipped(usize),
     /// 最後の改行がない印（[`Row::NoNewline`]）
     NoNewline(DiffSide),

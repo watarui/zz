@@ -274,18 +274,18 @@ fn side_by_side_rows() {
                 line: 0..1
             },
             Row::Changed(Pair::Both {
-                left: Side {
+                left: SplitHalf {
                     number: 2,
                     line: 2..18,
                     changed: vec![5..8]
                 },
-                right: Side {
+                right: SplitHalf {
                     number: 2,
                     line: 2..18,
                     changed: vec![5..8]
                 },
             }),
-            Row::Changed(Pair::Removed(Side {
+            Row::Changed(Pair::Removed(SplitHalf {
                 number: 3,
                 line: 19..28,
                 changed: vec![]
@@ -295,7 +295,7 @@ fn side_by_side_rows() {
                 new: 3,
                 line: 29..30
             },
-            Row::Changed(Pair::Added(Side {
+            Row::Changed(Pair::Added(SplitHalf {
                 number: 4,
                 line: 21..24,
                 changed: vec![]
@@ -942,11 +942,11 @@ fn side_by_side_compares_pairs_by_cells() {
         rows.iter()
             .map(|row| match row {
                 Row::Changed(Pair::Both { left, right }) => Row::Changed(Pair::Both {
-                    left: Side {
+                    left: SplitHalf {
                         changed: Vec::new(),
                         ..left.clone()
                     },
-                    right: Side {
+                    right: SplitHalf {
                         changed: Vec::new(),
                         ..right.clone()
                     },

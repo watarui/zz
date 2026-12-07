@@ -19,7 +19,7 @@ use crate::config::{AppConfig, TabTitle};
 use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
 use crate::transform::line_diff::{
-    self, Counts, Precision, Row, Side as LineSide, SideBySide, UnifiedLine, DiffSide,
+    self, Counts, DiffSide, Precision, Row, SideBySide, SplitHalf, UnifiedLine,
 };
 
 mod rows;
@@ -293,7 +293,7 @@ impl Listing {
         self.push(LineKind::Same, old, new, text);
     }
 
-    fn push_removed(&mut self, side: &LineSide, sources: Sources) {
+    fn push_removed(&mut self, side: &SplitHalf, sources: Sources) {
         self.push_with(
             LineKind::Removed,
             Some(side.number),
@@ -303,7 +303,7 @@ impl Listing {
         );
     }
 
-    fn push_added(&mut self, side: &LineSide, sources: Sources) {
+    fn push_added(&mut self, side: &SplitHalf, sources: Sources) {
         self.push_with(
             LineKind::Added,
             None,

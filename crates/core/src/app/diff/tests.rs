@@ -616,7 +616,7 @@ fn toggling_keeps_comparing_by_cells() {
     let (old, new) = ("1,alice,tokyo\n", "1,alike,osaka\n");
     let (mut diff, job) = Diff::with_granularity(side("前", old), side("後", new), CSV);
     finish(&mut diff, job);
-    let pairs = |side: &LineSide| -> Vec<(usize, usize)> {
+    let pairs = |side: &SplitHalf| -> Vec<(usize, usize)> {
         side.changed
             .iter()
             .map(|range| (range.start, range.end))
