@@ -13,7 +13,7 @@ use super::super::DocumentView;
 use super::{
     PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text, text_cursor,
 };
-use crate::actions::{HideSort, ShowFilter, ShowSort, ToggleReadOnly, ToggleTable};
+use crate::actions::{HideSort, OpenFilter, ShowSort, ToggleReadOnly, ToggleTable};
 use crate::test_support::summary;
 
 /// `city` の昇順、同じなら `name` の降順に並べた [`PEOPLE`]
@@ -231,7 +231,7 @@ fn selected_rows_are_the_only_rows_sorted(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
     assert_eq!(body(&view, cx), [1, 3, 5]);
     // 絞り込みの入力欄を開いたまま、並べ替えバーを開ける
@@ -348,7 +348,7 @@ fn sort_blocked_by_read_only_changes_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
     act(cx, ShowSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));

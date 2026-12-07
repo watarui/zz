@@ -30,8 +30,8 @@ use super::{
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    ResetColumnWidths, ShowFilter, ShowSort, ToggleTable, UseRowAsHeader,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
+    ResetColumnWidths, ShowSort, ToggleTable, UseRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -363,7 +363,7 @@ impl DocumentView {
             .on_action(cx.listener(|this, _: &HideSort, window, cx| {
                 this.table_op(TableOp::HideSort, window, cx);
             }));
-        let element = on::<ShowFilter>(element, TableOp::ShowFilter, cx);
+        let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);
         let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
         let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);

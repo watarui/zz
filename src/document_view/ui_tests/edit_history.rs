@@ -755,7 +755,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), edited, "本文は変えない");
     keys(cx, "<esc>u");
     assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
-    act(cx, crate::actions::ShowFilter);
+    act(cx, crate::actions::OpenFilter);
     keys(cx, "zz");
     let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter);
     assert_eq!(filter(cx).as_deref(), Some("zz"));

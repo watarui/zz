@@ -233,7 +233,7 @@ impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
     pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match op {
-            TableOp::ShowFilter => {
+            TableOp::OpenFilter => {
                 self.show_filter(window, cx);
                 Outcome::default()
             }
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
-            DeleteRows, HideFilter, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
+            DeleteRows, HideFilter, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
             ShowSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
@@ -403,7 +403,7 @@ mod tests {
         };
         let table: [&dyn gpui_kit::Action; 6] = [
             &ShowSort,
-            &ShowFilter,
+            &OpenFilter,
             &HideFilter,
             &NoHeaderRow,
             &ToggleTable,

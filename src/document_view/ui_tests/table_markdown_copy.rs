@@ -16,7 +16,7 @@ use super::{
     PEOPLE, act, body, cell, clipboard, colored, cursor, keys, message, open, selection, table,
     text,
 };
-use crate::actions::{CopyAsMarkdown, ShowFilter, ToggleReadOnly};
+use crate::actions::{CopyAsMarkdown, OpenFilter, ToggleReadOnly};
 use crate::palette_entries::{PaletteGroupScope, Run, entries};
 
 /// [`PEOPLE`] のすべて
@@ -127,7 +127,7 @@ fn filtered_rows_are_left_out(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, CopyAsMarkdown);
     assert_eq!(clipboard(cx).as_deref(), Some(ALL_PEOPLE));
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo<enter>");
     assert_eq!(body(&view, cx), [1, 3, 5]);
     let shown = "\

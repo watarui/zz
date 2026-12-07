@@ -109,7 +109,7 @@ command_ids! {
     InsertColumnLeft => "table.insert_column_left",
     InsertColumnRight => "table.insert_column_right",
     DeleteColumns => "table.delete_columns",
-    FilterRows => "table.filter_rows",
+    OpenFilter => "table.open_filter",
     FilterByCellValue => "table.filter_by_cell_value",
     ClearFilter => "table.clear_filter",
     ShowSort => "table.sort",

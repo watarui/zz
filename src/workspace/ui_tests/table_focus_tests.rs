@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, Keymap};
 
 use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
-use crate::actions::{SelectTab1, SelectTab2, ShowFilter, ToggleCommandPalette};
+use crate::actions::{OpenFilter, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -133,7 +133,7 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&table, cx), FocusPlace::FilterInput);
     keys(cx, "e");
     act(cx, SelectTab1);

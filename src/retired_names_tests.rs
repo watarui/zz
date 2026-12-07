@@ -93,6 +93,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("pickers", "palette_sources"),
     ("palette_host", "palette_control"),
     ("ToggleWrap", "ToggleSoftWrap"),
+    ("FilterRows", "OpenFilter"),
+    ("ShowFilter", "OpenFilter"),
 ];
 
 /// フォルダの下の `.rs` すべて

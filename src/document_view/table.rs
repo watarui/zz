@@ -225,7 +225,7 @@ pub(super) enum TablePaneEffect {
 /// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
 #[derive(Debug, Clone, Copy)]
 pub(super) enum TableOp {
-    ShowFilter,
+    OpenFilter,
     HideFilter,
     FilterByCell,
     ShowSort,

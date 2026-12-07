@@ -13,7 +13,7 @@ use zz_core::sheet::found::Hit;
 use super::super::DocumentView;
 use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
-use crate::actions::{CloseFind, FindPrevious, HideFilter, ShowFilter, ShowFind, ToggleTable};
+use crate::actions::{CloseFind, FindPrevious, HideFilter, OpenFilter, ShowFind, ToggleTable};
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];
@@ -146,7 +146,7 @@ fn colors_follow_text_changes(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "osaka<enter>");
     assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [2]);
     // a は name（固定した見出しの行）・ann・osaka・dan にある。隠した ann と dan の行は塗らない

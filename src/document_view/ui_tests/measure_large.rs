@@ -35,7 +35,7 @@ use super::super::DocumentView;
 use super::super::table::SortAscending;
 use super::{colored, open_in, table};
 use crate::actions::{
-    CloseFind, FitColumnWidths, HideFilter, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
+    CloseFind, FitColumnWidths, HideFilter, NoHeaderRow, OpenFilter, ResetColumnWidths, ShowFind,
     ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
     UseRowAsHeader,
 };
@@ -326,7 +326,7 @@ fn measure_table(cx: &mut TestAppContext, text: &str) {
     key(cx, "table: . (repeats dd)", ".");
     key(cx, "table: u (after .)", "u");
     each(cx, "table: search", &["/", "f", "o", "x", "<enter>", "n"]);
-    timed(cx, "table: filter bar open", |cx| act(cx, ShowFilter));
+    timed(cx, "table: filter bar open", |cx| act(cx, OpenFilter));
     each(cx, "table: filter type", &["c", "i", "t", "y", " ", "3"]);
     key(cx, "table: filter confirm", "<enter>");
     key(cx, "table: filtered j", "j");

@@ -127,7 +127,7 @@ gpui_kit::actions!(
         InsertColumnRight,
         DeleteColumns,
         /// 絞り込みの入力欄を開く
-        ShowFilter,
+        OpenFilter,
         /// 絞り込みをやめて、入力欄を閉じる
         HideFilter,
         /// カーソルのセルと同じ値の行だけにする

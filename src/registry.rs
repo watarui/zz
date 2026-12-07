@@ -48,11 +48,11 @@ use crate::actions::{
     FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
     FocusPreviousFindField, GoToFile, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
-    OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
-    Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
-    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
+    OpenFilter, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange,
+    PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
+    SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
+    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFind, ShowKeys, ShowReplace,
+    ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
     ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
     ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
@@ -1235,7 +1235,7 @@ pub fn commands() -> Vec<CommandRow> {
                 TableMenuState::DisabledWhenReadOnly,
             ),
         // 絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
-        command(CommandId::FilterRows, ShowFilter)
+        command(CommandId::OpenFilter, OpenFilter)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-f"))
             .palette(
                 PaletteGroup::Table,

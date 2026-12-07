@@ -6,7 +6,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::super::DocumentView;
 use super::super::table::{SortAscending, SortDescending, column_number_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
-use crate::actions::{FilterByCell, HideFilter, ShowFilter};
+use crate::actions::{FilterByCell, HideFilter, OpenFilter};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え
@@ -161,13 +161,13 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn filter_input_keys_do_not_reach_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "city=osaka");
     assert_eq!(text(&view, cx), PEOPLE);
     assert_eq!(body(&view, cx), [2]);
     // 書きかけのセルは、入力欄を開くと確定する
     keys(cx, "<enter>jsx");
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(draft(&view, cx), None);
     assert_eq!(
         text(&view, cx),
@@ -199,7 +199,7 @@ fn scrolls_to_filtered_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "big.csv", &big(400, 6), table);
     keys(cx, "G");
     assert!(shows(cx, 399, 0));
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "r39");
     // 39 行目と 390〜399 行目が残り、カーソルのある行が見えている
     assert_eq!(body(&view, cx).len(), 11);
@@ -254,7 +254,7 @@ fn sort_with_chosen_comparison(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "osaka OR kyoto");
     assert_eq!(body(&view, cx), [2, 4]);
     cx.update(|window, cx| window.press(&primary("a"), cx));
