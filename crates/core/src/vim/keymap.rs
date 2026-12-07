@@ -316,9 +316,9 @@ pub enum KeyCommand {
     ReplaceMode,
     /// 下（Forward）/ 上に行を開いて入力に入る（`o` `O`）
     OpenLine(Direction),
-    /// Visual に入る（`v` `V` `Ctrl-v`）。Visual では種類を変え、同じ種類なら抜ける
+    /// Visual に入る（`v` `V` `Ctrl-V`）。Visual では種類を変え、同じ種類なら抜ける
     Visual(VisualKind),
-    /// オペレータのあとの `v` `V` `Ctrl-v`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
+    /// オペレータのあとの `v` `V` `Ctrl-V`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
     /// （文字単位のモーションに `v` なら、包含と排他を入れ替える）
     ForceMotion(VisualKind),
     /// 選択の両端を入れ替える（Visual の `o`）
@@ -351,7 +351,7 @@ pub enum KeyCommand {
     Undo,
     /// 最後に変えた 1 行を、変える前に戻す（`U`）
     UndoLine,
-    /// やり直す（`Ctrl-r`）
+    /// やり直す（`Ctrl-R`）
     Redo,
     /// 直前の `f` `F` `t` `T` を繰り返す（`;`。逆向きは `,`）
     RepeatFind { reversed: bool },
@@ -721,7 +721,7 @@ pub const VIM: &[Binding] = &[
     command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
-    // `d` のあとの `Ctrl-r` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
+    // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
     ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
         "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
     )),
@@ -979,7 +979,7 @@ mod tests {
 
     /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
     /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-a` `Ctrl-x`）、消して戻す
-    /// （`u` と `Ctrl-r` の履歴）
+    /// （`u` と `Ctrl-R` の履歴）
     const SETUP: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
 
     fn lead_keys(lead: Option<Lead>) -> &'static str {

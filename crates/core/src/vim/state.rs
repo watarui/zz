@@ -68,7 +68,7 @@ pub enum VisualKind {
     Char,
     /// `V`
     Line,
-    /// `Ctrl-v`
+    /// `Ctrl-V`
     Block,
 }
 

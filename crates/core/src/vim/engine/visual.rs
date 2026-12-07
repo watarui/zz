@@ -105,7 +105,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         });
     }
 
-    /// `v` `V` `Ctrl-v`: その種類の Visual を始める。Visual の中なら種類を変え（両端は保つ）、同じ種類なら抜ける
+    /// `v` `V` `Ctrl-V`: その種類の Visual を始める。Visual の中なら種類を変え（両端は保つ）、同じ種類なら抜ける
     pub(super) fn switch_visual(&mut self, kind: VisualKind) {
         match self.vim.mode.visual() {
             Some(visual) if visual.kind == kind => self.exit_visual(),

@@ -149,7 +149,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする。Neovim は何もしないが、
     /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）。
     ///
-    /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-v`。範囲を矩形にして、オペレータを待ったまま）
+    /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-V`。範囲を矩形にして、オペレータを待ったまま）
     fn control_key(&mut self, key: Key) -> bool {
         let Key::Char(ch) = key else {
             return false;

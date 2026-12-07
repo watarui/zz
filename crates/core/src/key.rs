@@ -34,7 +34,7 @@ pub enum Modifier {
     None,
     /// 文字のキーの Shift は [`Key::Char`] に反映済みなので、文字でないキー（矢印・Tab など）にだけ付ける
     Shift,
-    /// Ctrl（`Ctrl-r` なら [`Key::Char`] は `'r'`）
+    /// Ctrl（`Ctrl-R` なら [`Key::Char`] は `'r'`）
     Control,
     /// アプリのショートカットの修飾キー（macOS の Cmd）。Vim も表も受け取らず、エディタやアプリに任せる
     Primary,
@@ -44,7 +44,7 @@ pub enum Modifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VimKey {
     Char(char),
-    /// Ctrl と文字（`Ctrl-r` なら `'r'`）
+    /// Ctrl と文字（`Ctrl-R` なら `'r'`）
     Control(char),
 }
 

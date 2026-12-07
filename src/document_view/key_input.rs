@@ -42,7 +42,7 @@ pub(super) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         // Cmd のキーとして直す）
         _ if modifiers.control && modifiers.shift && !modifiers.platform => return None,
         key => {
-            // Ctrl・Cmd 付きは修飾なしの文字（Ctrl-r なら r）、それ以外は Shift を反映した文字
+            // Ctrl・Cmd 付きは修飾なしの文字（Ctrl-R なら r）、それ以外は Shift を反映した文字
             let text = if modifiers.control || modifiers.platform {
                 key
             } else {

@@ -477,7 +477,7 @@ mod tests {
         );
     }
 
-    /// Ctrl のキーは、表では場所によらず Normal の行を引く: Visual の `Ctrl-r` は、テキストでは効かず、表ではやり直す
+    /// Ctrl のキーは、表では場所によらず Normal の行を引く: Visual の `Ctrl-R` は、テキストでは効かず、表ではやり直す
     #[test]
     fn control_keys_take_the_normal_meaning_in_the_table() {
         let redo = at(&row(None, VimKey::Control('r')), keymap::Place::Visual);
