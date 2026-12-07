@@ -1,4 +1,4 @@
-//! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`Request`]）を表に当てる所
+//! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`TableOp`]）を表に当てる所
 //! （並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行・絞り込み・並べ替えバー・列の幅）。
 
 use gpui_kit::component::native_menu::NativeMenu;
@@ -9,9 +9,9 @@ use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
 use super::{
-    Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
-    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TablePane,
-    TablePaneEffect,
+    Outcome, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableOp,
+    TablePane, TablePaneEffect,
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
@@ -231,33 +231,33 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(super) fn run(&mut self, request: Request, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn run(&mut self, request: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match request {
-            Request::ShowFilter => {
+            TableOp::ShowFilter => {
                 self.show_filter(window, cx);
                 Outcome::default()
             }
-            Request::HideFilter => self.hide_filter(window, cx),
-            Request::FilterByCell => self.filter_by_cell(window, cx),
-            Request::ShowSort => self.show_sort(window, cx),
-            Request::HideSort => self.hide_sort(cx),
+            TableOp::HideFilter => self.hide_filter(window, cx),
+            TableOp::FilterByCell => self.filter_by_cell(window, cx),
+            TableOp::ShowSort => self.show_sort(window, cx),
+            TableOp::HideSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
-            Request::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
-            Request::UseRowAsHeader => {
+            TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
+            TableOp::UseRowAsHeader => {
                 let row = self.table.cursor().row;
                 self.set_header_row(Some(row), window, cx)
             }
-            Request::NoHeaderRow => self.set_header_row(None, window, cx),
-            Request::FitColumnWidths => {
+            TableOp::NoHeaderRow => self.set_header_row(None, window, cx),
+            TableOp::FitColumnWidths => {
                 self.fit_column_widths(cx);
                 Outcome::default()
             }
-            Request::ResetColumnWidths => {
+            TableOp::ResetColumnWidths => {
                 self.reset_column_widths(cx);
                 Outcome::default()
             }
-            Request::Do(action) => self.handled(TableEvent::Do(action), window, cx),
-            Request::Clip(clip) => self.clip(clip, window, cx),
+            TableOp::Do(action) => self.handled(TableEvent::Do(action), window, cx),
+            TableOp::Clip(clip) => self.clip(clip, window, cx),
         }
     }
 

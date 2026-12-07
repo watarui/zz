@@ -24,9 +24,9 @@ use zz_core::vim::{self, Toggle, VimOption};
 
 use super::input::{self, Ui};
 use super::{
-    Outcome, Request, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
+    Outcome, SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst,
     SortNewestFirst, SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, TableData,
-    TablePane, TablePaneEffect, parse_sheet,
+    TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
     CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
@@ -314,7 +314,7 @@ impl DocumentView {
     /// （クリップボードの操作はエディタに回してもらう）
     pub(in crate::document_view) fn table_request(
         &mut self,
-        request: Request,
+        request: TableOp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -347,38 +347,38 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
-        fn on<A: Action>(element: Div, request: Request, cx: &mut Context<DocumentView>) -> Div {
+        fn on<A: Action>(element: Div, request: TableOp, cx: &mut Context<DocumentView>) -> Div {
             element.on_action(cx.listener(move |this, _: &A, window, cx| {
                 if !this.table_request(request, window, cx) {
                     this.notify_table_only(cx);
                 }
             }))
         }
-        let sort = |by, order| Request::Do(TableAction::Sort(Sort::new(by, order)));
+        let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
             .on_action(cx.listener(Self::toggle_table))
             .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
-                this.table_request(Request::HideFilter, window, cx);
+                this.table_request(TableOp::HideFilter, window, cx);
             }))
             .on_action(cx.listener(|this, _: &HideSort, window, cx| {
-                this.table_request(Request::HideSort, window, cx);
+                this.table_request(TableOp::HideSort, window, cx);
             }));
-        let element = on::<ShowFilter>(element, Request::ShowFilter, cx);
-        let element = on::<FilterByCell>(element, Request::FilterByCell, cx);
-        let element = on::<ShowSort>(element, Request::ShowSort, cx);
-        let element = on::<CopyAsMarkdown>(element, Request::CopyAsMarkdown, cx);
-        let element = on::<UseRowAsHeader>(element, Request::UseRowAsHeader, cx);
-        let element = on::<NoHeaderRow>(element, Request::NoHeaderRow, cx);
-        let element = on::<FitColumnWidths>(element, Request::FitColumnWidths, cx);
-        let element = on::<ResetColumnWidths>(element, Request::ResetColumnWidths, cx);
-        let element = on::<InsertRowAbove>(element, Request::Do(TableAction::InsertRowAbove), cx);
-        let element = on::<InsertRowBelow>(element, Request::Do(TableAction::InsertRowBelow), cx);
-        let element = on::<DeleteRows>(element, Request::Do(TableAction::DeleteRows), cx);
+        let element = on::<ShowFilter>(element, TableOp::ShowFilter, cx);
+        let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
+        let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
+        let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
+        let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);
+        let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
+        let element = on::<FitColumnWidths>(element, TableOp::FitColumnWidths, cx);
+        let element = on::<ResetColumnWidths>(element, TableOp::ResetColumnWidths, cx);
+        let element = on::<InsertRowAbove>(element, TableOp::Do(TableAction::InsertRowAbove), cx);
+        let element = on::<InsertRowBelow>(element, TableOp::Do(TableAction::InsertRowBelow), cx);
+        let element = on::<DeleteRows>(element, TableOp::Do(TableAction::DeleteRows), cx);
         let element =
-            on::<InsertColumnLeft>(element, Request::Do(TableAction::InsertColumnLeft), cx);
+            on::<InsertColumnLeft>(element, TableOp::Do(TableAction::InsertColumnLeft), cx);
         let element =
-            on::<InsertColumnRight>(element, Request::Do(TableAction::InsertColumnRight), cx);
-        let element = on::<DeleteColumns>(element, Request::Do(TableAction::DeleteColumns), cx);
+            on::<InsertColumnRight>(element, TableOp::Do(TableAction::InsertColumnRight), cx);
+        let element = on::<DeleteColumns>(element, TableOp::Do(TableAction::DeleteColumns), cx);
         let element = on::<SortAscending>(element, sort(SortBy::Auto, Up), cx);
         let element = on::<SortDescending>(element, sort(SortBy::Auto, Down), cx);
         let element = on::<SortAToZ>(element, sort(SortBy::Text, Up), cx);
@@ -496,7 +496,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(Request::HideFilter, window, cx);
+            this.table_request(TableOp::HideFilter, window, cx);
         });
         self.body.table()?.read(cx).filter_bar(on_close, cx)
     }
@@ -507,7 +507,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(Request::HideSort, window, cx);
+            this.table_request(TableOp::HideSort, window, cx);
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }

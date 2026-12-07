@@ -19,7 +19,7 @@
 //! 表（[`TablePane`]。Entity）とタブの画面（`DocumentView`）の約束:
 //! - 表は、表の中で済むことを済ませ、タブの画面に頼むことをデータ（[`Outcome`]）にする。タブの画面は
 //!   ひとつの解釈器（`apply_table`）で並んだ順に当てる。
-//! - 道は 2 本。タブの画面から頼んだこと（起きたこと `TableEvent`・操作 [`Request`]）は、戻り値の `Outcome` で
+//! - 道は 2 本。タブの画面から頼んだこと（起きたこと `TableEvent`・操作 [`TableOp`]）は、戻り値の `Outcome` で
 //!   その場で受ける。表の中で始まったこと（セルのマウス・自分の入力欄。`Ui`）は、表が当ててから `cx.emit` で知らせる
 //!   （届くのは、いちばん外側の更新が終わったとき）。頼まれたことを `emit` で返したり、表の中で始まったことを
 //!   戻り値で返したりはしない。
@@ -29,7 +29,7 @@
 //!   アクションはタブの根の要素で受ける）。
 //!
 //! モジュールの分担:
-//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`Request`]）・
+//! - このファイル: 表表示の間だけ持つ状態（[`TablePane`]）と、約束の型（[`Outcome`] [`TablePaneEffect`] [`TableOp`]）・
 //!   列ごとの並べ替えのアクション・要素の ID などの語彙（表のほかのアクションとキーの文脈の名前は、コマンドの表が
 //!   読めるよう `crate::actions` に置く）
 //! - `host`: タブの画面（`DocumentView`）の側。表を出す・しまう、表に頼む入口と知らせの購読、頼まれたことを当てる
@@ -45,7 +45,7 @@
 //! - `filter`: 絞り込みバー
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
-//! - `menus`: 右クリックメニューと、操作（`Request`）を表に当てる所（並べ替え・行と列の挿入と削除・
+//! - `menus`: 右クリックメニューと、操作（`TableOp`）を表に当てる所（並べ替え・行と列の挿入と削除・
 //!   Markdown の表としてのコピー・見出しの行）
 
 mod cells;
@@ -224,7 +224,7 @@ pub(super) enum TablePaneEffect {
 
 /// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Request {
+pub(super) enum TableOp {
     ShowFilter,
     HideFilter,
     FilterByCell,
