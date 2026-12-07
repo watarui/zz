@@ -11,8 +11,8 @@ use std::ops::Range;
 
 use crate::i18n::Message;
 
-use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
+use crate::pattern::match_marks::{self, MatchMark};
+use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 
 /// バーの出し方
@@ -102,12 +102,12 @@ impl std::fmt::Display for FindNotice {
 #[derive(Debug, Clone)]
 enum Query {
     Ready {
-        query: SearchQuery,
+        query: Pattern,
         matches: Vec<Range<usize>>,
         /// 選んでいる一致の番号
         current: Option<usize>,
     },
-    Invalid(SearchError),
+    Invalid(PatternError),
 }
 
 #[derive(Debug, Clone)]
@@ -115,7 +115,7 @@ pub struct FindBar {
     panel: Option<Panel>,
     pattern: String,
     replacement: String,
-    syntax: PatternSyntax,
+    syntax: PatternKind,
     case: CaseSensitivity,
     query: Query,
 }
@@ -129,7 +129,7 @@ impl Default for FindBar {
 impl FindBar {
     #[must_use]
     pub fn new() -> Self {
-        let syntax = PatternSyntax::default();
+        let syntax = PatternKind::default();
         let case = CaseSensitivity::default();
         Self {
             panel: None,
@@ -158,7 +158,7 @@ impl FindBar {
     }
 
     #[must_use]
-    pub fn syntax(&self) -> PatternSyntax {
+    pub fn pattern_kind(&self) -> PatternKind {
         self.syntax
     }
 
@@ -209,7 +209,7 @@ impl FindBar {
         text: &T,
         lines: Range<usize>,
         limit: usize,
-    ) -> Vec<Mark> {
+    ) -> Vec<MatchMark> {
         self.marks_within(text, lines, &(0..usize::MAX), limit)
     }
 
@@ -222,7 +222,7 @@ impl FindBar {
         lines: Range<usize>,
         bytes: &Range<usize>,
         limit: usize,
-    ) -> Vec<Mark> {
+    ) -> Vec<MatchMark> {
         if self.panel.is_none() {
             return Vec::new();
         }
@@ -232,7 +232,7 @@ impl FindBar {
         else {
             return Vec::new();
         };
-        let Some(span) = marks::line_span(text, lines) else {
+        let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
         let span = span.start.max(bytes.start)..span.end.min(bytes.end);
@@ -244,12 +244,12 @@ impl FindBar {
         let current = current
             .filter(|index| (first..end).contains(index))
             .and_then(|index| matches.get(index).cloned());
-        marks::marks(&matches[first..end], current)
+        match_marks::marks(&matches[first..end], current)
     }
 
     /// パターンが正規表現として読めないときのエラー
     #[must_use]
-    pub fn error(&self) -> Option<&SearchError> {
+    pub fn error(&self) -> Option<&PatternError> {
         match &self.query {
             Query::Ready { .. } => None,
             Query::Invalid(error) => Some(error),
@@ -294,8 +294,8 @@ impl FindBar {
             }
             FindEvent::ToggleRegex => {
                 self.syntax = match self.syntax {
-                    PatternSyntax::Literal => PatternSyntax::Regex,
-                    PatternSyntax::Regex => PatternSyntax::Literal,
+                    PatternKind::Literal => PatternKind::Regex,
+                    PatternKind::Regex => PatternKind::Literal,
                 };
                 self.incremental(text, &selection)
             }
@@ -332,8 +332,8 @@ impl FindBar {
     /// 正規表現のときは、選択した文字列を文字どおりに探せるように逃がす
     fn escape(&self, selected: &str) -> String {
         match self.syntax {
-            PatternSyntax::Literal => selected.to_string(),
-            PatternSyntax::Regex => regex::escape(selected),
+            PatternKind::Literal => selected.to_string(),
+            PatternKind::Regex => regex::escape(selected),
         }
     }
 
@@ -455,8 +455,8 @@ impl FindBar {
     }
 }
 
-fn build(pattern: &str, syntax: PatternSyntax, case: CaseSensitivity) -> Query {
-    match SearchQuery::new(pattern, syntax, case) {
+fn build(pattern: &str, syntax: PatternKind, case: CaseSensitivity) -> Query {
+    match Pattern::new(pattern, syntax, case) {
         Ok(query) => Query::Ready {
             query,
             matches: Vec::new(),
@@ -482,7 +482,7 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 )]
 mod tests {
     use super::*;
-    use crate::search::marks::MarkKind;
+    use crate::pattern::match_marks::MatchMarkKind;
     use crate::text::StringText;
 
     /// テキストと選択を持ち、バーの `FindEffect` を当てていく
@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(h.send(FindEvent::PatternChanged("(")), []);
         assert!(matches!(
             h.bar.error(),
-            Some(SearchError::InvalidPattern { pattern, .. }) if pattern == "("
+            Some(PatternError::InvalidPattern { pattern, .. }) if pattern == "("
         ));
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         assert_eq!(
@@ -702,12 +702,12 @@ mod tests {
     fn bar_state_can_be_read_back() {
         let mut h = Harness::new("a");
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Insensitive);
-        assert_eq!(h.bar.syntax(), PatternSyntax::Literal);
+        assert_eq!(h.bar.pattern_kind(), PatternKind::Literal);
         h.send(FindEvent::ToggleCaseSensitivity);
         h.send(FindEvent::ToggleRegex);
         h.send(FindEvent::ReplacementChanged("b"));
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Sensitive);
-        assert_eq!(h.bar.syntax(), PatternSyntax::Regex);
+        assert_eq!(h.bar.pattern_kind(), PatternKind::Regex);
         assert_eq!(h.bar.replacement(), "b");
     }
 
@@ -746,7 +746,7 @@ mod tests {
     }
 
     /// 塗る一致を（範囲, 種類）で
-    fn marked(h: &Harness, lines: Range<usize>) -> Vec<(Range<usize>, MarkKind)> {
+    fn marked(h: &Harness, lines: Range<usize>) -> Vec<(Range<usize>, MatchMarkKind)> {
         h.bar
             .marks(&h.text, lines, 100)
             .into_iter()
@@ -758,7 +758,7 @@ mod tests {
     /// 閉じたら塗らない
     #[test]
     fn marks_the_visible_matches_and_the_selected_one() {
-        use MarkKind::{Current, Match};
+        use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("a1 a2\na3\na4\n");
         assert_eq!(marked(&h, 0..9), [], "開いていない");
         h.send(FindEvent::Show(Panel::Find));
@@ -798,7 +798,7 @@ mod tests {
     /// 大文字小文字と正規表現の切り替えに従う。読めない正規表現なら塗らない
     #[test]
     fn marks_follow_the_case_and_regex_toggles() {
-        use MarkKind::{Current, Match};
+        use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("A a.b ab");
         h.send(FindEvent::Show(Panel::Find));
         h.send(FindEvent::PatternChanged("a"));
@@ -838,7 +838,7 @@ mod tests {
             }
             let lines = first..first + len;
             let marked = h.bar.marks(&h.text, lines.clone(), 100);
-            let expected: Vec<Range<usize>> = marks::line_span(&h.text, lines)
+            let expected: Vec<Range<usize>> = match_marks::line_span(&h.text, lines)
                 .map_or_else(Vec::new, |span| {
                     all.iter()
                         .filter(|range| range.end > span.start && range.start < span.end)
@@ -849,7 +849,7 @@ mod tests {
             proptest::prop_assert_eq!(&painted, &expected);
             let current: Vec<Range<usize>> = marked
                 .iter()
-                .filter(|mark| mark.kind == MarkKind::Current)
+                .filter(|mark| mark.kind == MatchMarkKind::Current)
                 .map(|mark| mark.range.clone())
                 .collect();
             let selected: Vec<Range<usize>> =

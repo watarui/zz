@@ -13,7 +13,7 @@ use zz_core::sheet::found::Hit;
 use super::super::DocumentView;
 use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
-use crate::actions::{FindPrevious, HideFilter, HideFind, ShowFilter, ShowFind, ToggleTable};
+use crate::actions::{ClearFilter, CloseFind, FindPrevious, OpenFilter, OpenFind, ToggleTable};
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];
@@ -58,7 +58,7 @@ fn visible(
 
 /// 検索バーを開いて、検索語を打つ
 fn find(cx: &mut VisualTestContext, pattern: &str) {
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     keys(cx, pattern);
 }
 
@@ -66,7 +66,7 @@ fn find(cx: &mut VisualTestContext, pattern: &str) {
 fn matching_cells_are_colored_and_the_current_one_more_strongly(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     assert_eq!(found(&view, cx), NONE, "まだ探していない");
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(found(&view, cx), NONE, "語がなければ塗らない");
     keys(cx, "tokyo");
     assert_eq!(
@@ -108,11 +108,11 @@ fn closing_the_bar_clears_the_colors(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     find(cx, "tokyo");
     assert_eq!(found_rows(&view, cx), [1, 3, 5]);
-    act(cx, HideFind);
+    act(cx, CloseFind);
     assert_eq!(found(&view, cx), NONE);
     assert_eq!(color(&view, cx, 1, 1), None);
     // 開き直すと、同じ語でまた塗る
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(found_rows(&view, cx), [1, 3, 5]);
     // テキスト表示にしている間は表がない。表に戻すと、また塗る
     act(cx, ToggleTable);
@@ -146,7 +146,7 @@ fn colors_follow_text_changes(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "osaka<enter>");
     assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [2]);
     // a は name（固定した見出しの行）・ann・osaka・dan にある。隠した ann と dan の行は塗らない
@@ -154,7 +154,7 @@ fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
     assert_eq!(found(&view, cx), [(0, 0, Hit::Current), (2, 1, Hit::Match)]);
     assert!(!shows(cx, 1, 0) && !shows(cx, 4, 0));
     // 絞り込みをやめると、出てきた行も塗る
-    act(cx, HideFilter);
+    act(cx, ClearFilter);
     assert_eq!(
         found(&view, cx),
         [

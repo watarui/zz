@@ -9,7 +9,7 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
-use crate::actions::ShowFind;
+use crate::actions::OpenFind;
 use crate::test_support::{click, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）
@@ -45,7 +45,7 @@ fn pattern_field(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (St
 /// 先に受けるため。ショートカットは `cmd_f_opens_the_bar_even_in_vim_normal_mode`（macOS）と、Vim を切った
 /// `use_selection_for_find_then_find_next_without_the_bar` で確かめる
 fn open_find(cx: &mut VisualTestContext) {
-    act(cx, ShowFind);
+    act(cx, OpenFind);
 }
 
 /// 検索バーを開いて、検索語を打つ

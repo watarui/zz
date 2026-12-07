@@ -35,8 +35,9 @@ use super::super::DocumentView;
 use super::super::table::SortAscending;
 use super::{colored, open_in, table};
 use crate::actions::{
-    FitColumnWidths, HideFilter, HideFind, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
-    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleTable, ToggleWrap, UseRowAsHeader,
+    ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, ResetColumnWidths,
+    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
+    UseRowAsHeader,
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -181,17 +182,17 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     key(cx, "*", "*");
     key(cx, ":noh", ":noh<enter>");
 
-    timed(cx, "find bar: open", |cx| act(cx, ShowFind));
+    timed(cx, "find bar: open", |cx| act(cx, OpenFind));
     each(cx, "find bar: type", &["f", "o", "x"]);
     key(cx, "find bar: next", "<enter>");
-    timed(cx, "find bar: close", |cx| act(cx, HideFind));
+    timed(cx, "find bar: close", |cx| act(cx, CloseFind));
     key(cx, "insert with the last find kept: i", "i");
     each(cx, "insert with the last find kept", &["x"]);
     key(cx, "leave insert: <esc>", "<esc>");
 
-    timed(cx, "toggle wrapping", |cx| act(cx, ToggleWrap));
+    timed(cx, "toggle wrapping", |cx| act(cx, ToggleSoftWrap));
     key(cx, "move after toggling: j", "j");
-    timed(cx, "toggle wrapping back", |cx| act(cx, ToggleWrap));
+    timed(cx, "toggle wrapping back", |cx| act(cx, ToggleSoftWrap));
     timed(cx, "toggle invisibles on", |cx| act(cx, ToggleInvisibles));
     timed(cx, "invisibles: frames (background)", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));
@@ -281,11 +282,11 @@ fn measure_single_line_search(cx: &mut TestAppContext) {
     painted(cx, "at the end");
     each(cx, "search (at the end)", &["N", "n"]);
     key(cx, ":noh", ":noh<enter>");
-    timed(cx, "find bar: open", |cx| act(cx, ShowFind));
+    timed(cx, "find bar: open", |cx| act(cx, OpenFind));
     each(cx, "find bar: type", &["f", "o", "x"]);
     painted(cx, "find bar");
     key(cx, "find bar: next", "<enter>");
-    timed(cx, "find bar: close", |cx| act(cx, HideFind));
+    timed(cx, "find bar: close", |cx| act(cx, CloseFind));
     eprintln!("{}", crate::telemetry::report());
 }
 
@@ -325,14 +326,14 @@ fn measure_table(cx: &mut TestAppContext, text: &str) {
     key(cx, "table: . (repeats dd)", ".");
     key(cx, "table: u (after .)", "u");
     each(cx, "table: search", &["/", "f", "o", "x", "<enter>", "n"]);
-    timed(cx, "table: filter bar open", |cx| act(cx, ShowFilter));
+    timed(cx, "table: filter bar open", |cx| act(cx, OpenFilter));
     each(cx, "table: filter type", &["c", "i", "t", "y", " ", "3"]);
     key(cx, "table: filter confirm", "<enter>");
     key(cx, "table: filtered j", "j");
     key(cx, "table: filtered G", "G");
     key(cx, "table: filtered: edit a cell (s x <esc>)", "sx<esc>");
     key(cx, "table: u", "u");
-    timed(cx, "table: filter bar close", |cx| act(cx, HideFilter));
+    timed(cx, "table: filter bar close", |cx| act(cx, ClearFilter));
     timed(cx, "table: fit column widths", |cx| {
         act(cx, FitColumnWidths);
     });
@@ -384,7 +385,7 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
@@ -551,7 +552,7 @@ fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));

@@ -1,6 +1,6 @@
 //! キーの割り当て: コマンドの表（[`crate::registry`]）の既定のキーを、GPUI に渡す割り当てにする。
 //!
-//! 表のキーは OS に依らない書き方（[`Keys`]）なので、ここでその OS のキーにして（[`keystrokes`]）、
+//! 表のキーは OS に依らない書き方（[`KeyNotation`]）なので、ここでその OS のキーにして（[`os_keys`]）、
 //! GPUI の `KeyBinding` にする（[`key_bindings`]）。
 //!
 //! 割り当てる順は、表の行の順・行の中で書いた順・キーごとに文脈の順。GPUI は同じキーならあとに割り当てたものを
@@ -29,7 +29,7 @@ use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 
 use crate::document_view::UserKeys;
-use crate::registry::{self, Basis, CommandRow, Keys};
+use crate::registry::{self, Basis, CommandRow, KeyNotation};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）
 type Shortcuts = BTreeMap<CommandId, Vec<ShortcutKey>>;
@@ -52,21 +52,25 @@ impl Os {
 
 /// 書き方を、その OS で受けるキーの並びにする（空ならその OS では割り当てない）。
 /// 並びの後ろのものほど優先され、パレットのキーの欄にも出る
-fn keystrokes(keys: Keys, os: Os) -> Vec<String> {
+fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
     let primary = |key: &str| match os {
         Os::MacOs => format!("cmd-{key}"),
         Os::Linux => format!("ctrl-{key}"),
     };
     match (keys, os) {
-        (Keys::Exact(key), _) | (Keys::MacOs(key), Os::MacOs) => vec![key.to_string()],
-        (Keys::Primary(key), _) | (Keys::PrimaryOrSuper(key), Os::MacOs) => vec![primary(key)],
+        (KeyNotation::Exact(key), _) | (KeyNotation::MacOs(key), Os::MacOs) => {
+            vec![key.to_string()]
+        }
+        (KeyNotation::Primary(key), _) | (KeyNotation::PrimaryOrSuper(key), Os::MacOs) => {
+            vec![primary(key)]
+        }
         // Super を先にする（あとのものが表示に使われるので、パレットには Ctrl を出す）
-        (Keys::PrimaryOrSuper(key), Os::Linux) => vec![format!("super-{key}"), primary(key)],
-        (Keys::Toggle(key), Os::MacOs) => vec![format!("ctrl-cmd-{key}")],
-        (Keys::Toggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
-        (Keys::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
-        (Keys::PerOs { linux, .. }, Os::Linux) => vec![linux.to_string()],
-        (Keys::MacOs(_), Os::Linux) => Vec::new(),
+        (KeyNotation::PrimaryOrSuper(key), Os::Linux) => vec![format!("super-{key}"), primary(key)],
+        (KeyNotation::ViewToggle(key), Os::MacOs) => vec![format!("ctrl-cmd-{key}")],
+        (KeyNotation::ViewToggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
+        (KeyNotation::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
+        (KeyNotation::PerOs { linux, .. }, Os::Linux) => vec![linux.to_string()],
+        (KeyNotation::MacOs(_), Os::Linux) => Vec::new(),
     }
 }
 
@@ -136,7 +140,7 @@ fn key_bindings(
             continue;
         }
         for binding in &command.keys {
-            let keys = keystrokes(binding.keys, os);
+            let keys = os_keys(binding.keys, os);
             for &context in binding.contexts {
                 loader.load(command, context, keys.iter().map(String::as_str));
             }
@@ -179,8 +183,8 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<AppCommandKeys> {
                     .keys
                     .iter()
                     .map(|binding| LedgerKey {
-                        macos: keystrokes(binding.keys, Os::MacOs),
-                        linux: keystrokes(binding.keys, Os::Linux),
+                        macos: os_keys(binding.keys, Os::MacOs),
+                        linux: os_keys(binding.keys, Os::Linux),
                         scope: registry::scope_name(binding.contexts),
                         reason: match binding.basis {
                             Basis::Common => None,
@@ -292,15 +296,18 @@ mod tests {
 
     #[test]
     fn primary_is_cmd_on_macos_and_ctrl_on_linux() {
-        assert_eq!(keystrokes(Keys::Primary("c"), Os::MacOs), ["cmd-c"]);
-        assert_eq!(keystrokes(Keys::Primary("c"), Os::Linux), ["ctrl-c"]);
+        assert_eq!(os_keys(KeyNotation::Primary("c"), Os::MacOs), ["cmd-c"]);
+        assert_eq!(os_keys(KeyNotation::Primary("c"), Os::Linux), ["ctrl-c"]);
     }
 
     #[test]
     fn linux_also_takes_super_and_shows_ctrl() {
-        assert_eq!(keystrokes(Keys::PrimaryOrSuper("s"), Os::MacOs), ["cmd-s"]);
         assert_eq!(
-            keystrokes(Keys::PrimaryOrSuper("shift-s"), Os::Linux),
+            os_keys(KeyNotation::PrimaryOrSuper("s"), Os::MacOs),
+            ["cmd-s"]
+        );
+        assert_eq!(
+            os_keys(KeyNotation::PrimaryOrSuper("shift-s"), Os::Linux),
             ["super-shift-s", "ctrl-shift-s"],
             "あとのもの（Ctrl）がパレットに出る"
         );
@@ -308,24 +315,30 @@ mod tests {
 
     #[test]
     fn toggles_use_ctrl_cmd_on_macos_and_ctrl_alt_on_linux() {
-        assert_eq!(keystrokes(Keys::Toggle("v"), Os::MacOs), ["ctrl-cmd-v"]);
-        assert_eq!(keystrokes(Keys::Toggle("v"), Os::Linux), ["ctrl-alt-v"]);
+        assert_eq!(
+            os_keys(KeyNotation::ViewToggle("v"), Os::MacOs),
+            ["ctrl-cmd-v"]
+        );
+        assert_eq!(
+            os_keys(KeyNotation::ViewToggle("v"), Os::Linux),
+            ["ctrl-alt-v"]
+        );
     }
 
     #[test]
     fn per_os_and_macos_only_keys() {
-        let replace = Keys::PerOs {
+        let replace = KeyNotation::PerOs {
             macos: "cmd-alt-f",
             linux: "ctrl-h",
         };
-        assert_eq!(keystrokes(replace, Os::MacOs), ["cmd-alt-f"]);
-        assert_eq!(keystrokes(replace, Os::Linux), ["ctrl-h"]);
-        assert_eq!(keystrokes(Keys::MacOs("ctrl-k"), Os::MacOs), ["ctrl-k"]);
+        assert_eq!(os_keys(replace, Os::MacOs), ["cmd-alt-f"]);
+        assert_eq!(os_keys(replace, Os::Linux), ["ctrl-h"]);
+        assert_eq!(os_keys(KeyNotation::MacOs("ctrl-k"), Os::MacOs), ["ctrl-k"]);
         assert_eq!(
-            keystrokes(Keys::MacOs("ctrl-k"), Os::Linux),
+            os_keys(KeyNotation::MacOs("ctrl-k"), Os::Linux),
             Vec::<String>::new()
         );
-        assert_eq!(keystrokes(Keys::Exact("escape"), Os::Linux), ["escape"]);
+        assert_eq!(os_keys(KeyNotation::Exact("escape"), Os::Linux), ["escape"]);
     }
 
     // MARK: キーの台帳に出す一覧
@@ -466,7 +479,7 @@ mod tests {
                 let expected: usize = commands
                     .iter()
                     .flat_map(|command| &command.keys)
-                    .map(|binding| binding.contexts.len() * keystrokes(binding.keys, os).len())
+                    .map(|binding| binding.contexts.len() * os_keys(binding.keys, os).len())
                     .sum();
                 let (bindings, problems) = key_bindings(&commands, &Shortcuts::new(), os, cx);
                 assert_eq!(problems, Vec::<String>::new(), "{os:?}");
@@ -571,7 +584,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "ctrl-p: zz::ToggleFileFinder, ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu)",
+                "ctrl-p: zz::GoToFile, ui::SelectUp (Command), ui::SelectUp (Command > Input), ui::SelectUp (List), ui::SelectUp (List > Input), ui::SelectUp (PopupMenu)",
             ]
         );
     }
@@ -581,8 +594,8 @@ mod tests {
     #[gpui_kit::test]
     fn familiar_keys_on_both_oses(cx: &mut TestAppContext) {
         use crate::actions::{
-            CloseTab, NewTab, OpenFile, Quit, ReopenClosedTab, Save, ShowFind, ToggleFileFinder,
-            TogglePalette,
+            CloseTab, GoToFile, NewTab, OpenFile, OpenFind, Quit, ReopenClosedTab, Save,
+            ToggleCommandPalette,
         };
         use gpui_kit::base::input::{Copy, Cut, Paste};
         // Action・macOS・Linux
@@ -592,9 +605,9 @@ mod tests {
             (&NewTab, "cmd-t", "ctrl-t"),
             (&CloseTab, "cmd-w", "ctrl-w"),
             (&ReopenClosedTab, "cmd-shift-t", "ctrl-shift-t"),
-            (&ShowFind, "cmd-f", "ctrl-f"),
-            (&TogglePalette, "cmd-shift-p", "ctrl-shift-p"),
-            (&ToggleFileFinder, "cmd-p", "ctrl-p"),
+            (&OpenFind, "cmd-f", "ctrl-f"),
+            (&ToggleCommandPalette, "cmd-shift-p", "ctrl-shift-p"),
+            (&GoToFile, "cmd-p", "ctrl-p"),
             (&Copy, "cmd-c", "ctrl-insert"),
             (&Cut, "cmd-x", "shift-delete"),
             (&Paste, "cmd-v", "shift-insert"),
@@ -695,7 +708,7 @@ mod tests {
     /// コマンドは文脈なし。空の並びは外すだけ）。上流のクレートの割り当ては前に残り、設定から消せば既定に戻る
     #[gpui_kit::test]
     fn shortcuts_replace_the_default_keys_in_the_same_contexts(cx: &mut TestAppContext) {
-        use crate::actions::{Save, ShowFind, ShowKeys};
+        use crate::actions::{OpenFind, Save, ShowKeys};
         cx.update(|cx| {
             gpui_kit::init(cx);
             let upstream = all_bindings(cx);
@@ -703,14 +716,14 @@ mod tests {
             let defaults = all_bindings(cx);
             apply_shortcuts(
                 &Shortcuts::from([
-                    (CommandId::ShowFind, vec![stroke("alt-f"), stroke("f5")]),
+                    (CommandId::OpenFind, vec![stroke("alt-f"), stroke("f5")]),
                     (CommandId::Save, Vec::new()),
                     (CommandId::ShowKeys, vec![stroke("f1")]),
                 ]),
                 cx,
             );
             assert_eq!(
-                bound_to(&ShowFind, cx),
+                bound_to(&OpenFind, cx),
                 [
                     pair("alt-f", None),
                     pair("f5", None),
@@ -727,10 +740,10 @@ mod tests {
                 all[all.len() - 5..],
                 [
                     "f1 zz::ShowKeys",
-                    "alt-f zz::ShowFind",
-                    "f5 zz::ShowFind",
-                    "alt-f zz::ShowFind (Input)",
-                    "f5 zz::ShowFind (Input)",
+                    "alt-f zz::OpenFind",
+                    "f5 zz::OpenFind",
+                    "alt-f zz::OpenFind (Input)",
+                    "f5 zz::OpenFind (Input)",
                 ]
             );
             apply_shortcuts(&Shortcuts::new(), cx);

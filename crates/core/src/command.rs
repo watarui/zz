@@ -3,7 +3,7 @@
 //! 変種 1 つがコマンドの表（Shell の `registry`）の 1 行に当たる。何を送るか・どのキーか・どこに出すかは表が持ち、
 //! ここは名前だけを持つ。
 //!
-//! 文字列の ID（`分類.すること`。`workspace.save`）は、ファイルに書く・読むとき（最近使ったコマンド）と、
+//! 文字列の ID（`分類.すること`。`file.save`）は、ファイルに書く・読むとき（最近使ったコマンド）と、
 //! キーの台帳に出すときだけに使う（[`CommandId::as_str`] と [`CommandId::parse`]）。中では型で持つ。
 //! 後方互換は持たないので、ID は変えてよい（変えたら、設定のひな形・`[keys.leader]` の既定・台帳も合わせる）。
 //! 変種の名前は、ID から読める名前にする。
@@ -48,9 +48,9 @@ command_ids! {
     Quit => "zz.quit",
     NewTab => "workspace.new_tab",
     OpenFile => "workspace.open_file",
-    TogglePalette => "command_palette.toggle",
-    ToggleFileFinder => "file_finder.toggle",
-    ToggleThemeSelector => "theme_selector.toggle",
+    ToggleCommandPalette => "palette.commands",
+    GoToFile => "palette.go_to_file",
+    SelectTheme => "palette.select_theme",
     OpenSettings => "zz.open_settings",
     OpenLog => "zz.open_log",
     ShowKeys => "zz.show_keys",
@@ -76,19 +76,19 @@ command_ids! {
     CycleTabStyle => "tab_bar.cycle_style",
     ToggleVim => "vim.toggle",
     // ファイル
-    Save => "workspace.save",
-    SaveAs => "workspace.save_as",
+    Save => "file.save",
+    SaveAs => "file.save_as",
     CopyPath => "file.copy_path",
     RevealInFileManager => "file.reveal_in_file_manager",
     // 検索
-    ShowFind => "search.find",
-    ShowReplace => "search.replace",
-    FindNext => "search.find_next",
-    FindPrevious => "search.find_previous",
-    UseSelectionForFind => "search.use_selection_for_find",
-    FocusNextFindField => "search.focus_next_field",
-    FocusPreviousFindField => "search.focus_previous_field",
-    CloseSearch => "search.close",
+    OpenFind => "find.open",
+    ShowReplace => "find.replace",
+    FindNext => "find.next",
+    FindPrevious => "find.previous",
+    UseSelectionForFind => "find.use_selection",
+    FocusNextFindField => "find.focus_next_field",
+    FocusPreviousFindField => "find.focus_previous_field",
+    CloseFind => "find.close",
     // 編集
     Undo => "edit.undo",
     Redo => "edit.redo",
@@ -96,12 +96,12 @@ command_ids! {
     Copy => "edit.copy",
     Paste => "edit.paste",
     SelectAll => "edit.select_all",
-    SelectNextOccurrence => "editor.select_next_occurrence",
+    SelectNextOccurrence => "edit.select_next_occurrence",
     // 表示の切り替え
-    ToggleSoftWrap => "editor.toggle_soft_wrap",
-    ToggleLineNumbers => "editor.toggle_line_numbers",
-    ToggleInvisibles => "editor.toggle_invisibles",
-    ToggleReadOnly => "editor.toggle_read_only",
+    ToggleSoftWrap => "edit.toggle_soft_wrap",
+    ToggleLineNumbers => "edit.toggle_line_numbers",
+    ToggleInvisibles => "edit.toggle_invisibles",
+    ToggleReadOnly => "edit.toggle_read_only",
     // 表（CSV / TSV）
     ToggleTable => "table.toggle",
     InsertRowAbove => "table.insert_row_above",
@@ -110,10 +110,10 @@ command_ids! {
     InsertColumnLeft => "table.insert_column_left",
     InsertColumnRight => "table.insert_column_right",
     DeleteColumns => "table.delete_columns",
-    FilterRows => "table.filter_rows",
+    OpenFilter => "table.open_filter",
     FilterByCellValue => "table.filter_by_cell_value",
     ClearFilter => "table.clear_filter",
-    ShowSort => "table.sort",
+    OpenSort => "table.open_sort",
     CloseSort => "table.close_sort",
     CopyAsMarkdown => "table.copy_as_markdown",
     UseRowAsHeader => "table.use_this_row_as_header",
@@ -122,7 +122,7 @@ command_ids! {
     ResetColumnWidths => "table.reset_column_widths",
     // 比べる
     CompareWithSaved => "diff.compare_with_saved",
-    CompareWithHead => "git.compare_with_head",
+    CompareWithHead => "diff.compare_with_head",
     CompareWithClipboard => "diff.compare_with_clipboard",
     CompareWithFile => "diff.compare_with_file",
     // 差分のタブ
@@ -212,14 +212,14 @@ mod tests {
     fn parse_rejects_unknown_ids() {
         for id in [
             "",
-            "workspace",
-            "workspace.",
-            "Workspace.save",
-            "workspace.save ",
+            "file",
+            "file.",
+            "File.save",
+            "file.save ",
             "tab.no_such_command",
         ] {
             assert_eq!(CommandId::parse(id), None, "{id:?}");
         }
-        assert_eq!(CommandId::parse("workspace.save"), Some(CommandId::Save));
+        assert_eq!(CommandId::parse("file.save"), Some(CommandId::Save));
     }
 }

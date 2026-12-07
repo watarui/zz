@@ -13,16 +13,16 @@ use zz_core::app::ex_palette::{ExChoice, ExItem, ExPalette, SearchTerms};
 use super::PaletteEvent;
 use super::commands::{self, Colors, Marked, entry_row, row};
 use crate::i18n::t;
-use crate::palette;
+use crate::palette_entries;
 
 pub(super) struct Ex {
     /// ふつうのコマンド（候補は [`ExItem::AppCommand`] の番号でこの並びを指す）
-    entries: Vec<palette::Entry>,
+    entries: Vec<palette_entries::Entry>,
     palette: ExPalette,
 }
 
 impl Ex {
-    pub(super) fn new(entries: Vec<palette::Entry>) -> Self {
+    pub(super) fn new(entries: Vec<palette_entries::Entry>) -> Self {
         let palette = ExPalette::new(
             entries
                 .iter()

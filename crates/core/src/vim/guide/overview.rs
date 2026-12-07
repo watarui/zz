@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 
 use super::{GuideEntry, GuideSection, KeyGuide};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::vim::Prompt;
 use crate::vim::keymap::{
     self, Binding, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
@@ -293,7 +293,7 @@ mod tests {
             commands: vec![
                 LeaderCommand {
                     key: 'f',
-                    command: CommandId::ToggleFileFinder,
+                    command: CommandId::GoToFile,
                     label: "Find File",
                 },
                 LeaderCommand {

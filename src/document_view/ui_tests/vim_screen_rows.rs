@@ -11,7 +11,7 @@ use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::{act, keys, open_scratch, summary, text};
-use crate::actions::ToggleWrap;
+use crate::actions::ToggleSoftWrap;
 use crate::host::memory::MemoryHost;
 
 /// 長い 1 行目（`word ` の繰り返し。`indent` 個の空白で始める）と、短い 2・3 行目
@@ -138,7 +138,7 @@ fn without_wrapping_gj_and_gk_are_j_and_k(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let content = long_first_line(0);
     let (view, cx) = open_scratch(cx, &host, &content);
-    act(cx, ToggleWrap);
+    act(cx, ToggleSoftWrap);
     assert!(!view.read_with(cx, |view, _| view.wraps()));
     let second = content.find('\n').unwrap_or_default() + 1;
 

@@ -15,8 +15,8 @@ use super::{
     palette_open, pinned, press, primary, scratch, session, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{
-    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, ReopenClosedTab,
-    SaveAs, SelectTab1, ShowFind, TogglePalette,
+    CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
+    ReopenClosedTab, SaveAs, SelectTab1, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
@@ -542,7 +542,7 @@ fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
         let host = three_files();
         let (workspace, cx) = close_the_second_of_two(cx, &host, config);
         // キー（Cmd-F）では開かない。Linux の Vim の Normal では、Ctrl-F を Vim が先に受けるため
-        act(cx, ShowFind);
+        act(cx, OpenFind);
         input(cx, "al");
         // 入力欄に入っている（本文は変わらない）
         assert_eq!(active_text(&workspace, cx).as_deref(), Some("alpha\n"));
@@ -556,7 +556,7 @@ fn the_key_reopens_from_the_find_bar(cx: &mut TestAppContext) {
 fn the_key_reopens_while_the_palette_is_open(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = close_the_second_of_two(cx, &host, with_vim());
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
     press(cx, &primary("shift-t"));
     assert_eq!(active_path(&workspace, cx), Some(PathBuf::from("/w/b.txt")));

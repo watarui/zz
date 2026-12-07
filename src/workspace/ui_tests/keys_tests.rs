@@ -16,7 +16,7 @@ use super::{
     act, active_text, input, open_with, press, selected, tab_ids, wait_for_persist, with_vim,
     without_vim,
 };
-use crate::actions::{CloseTab, SelectTab1, ShowKeys, TogglePalette};
+use crate::actions::{CloseTab, SelectTab1, ShowKeys, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
 use crate::workspace::Workspace;
 
@@ -47,7 +47,7 @@ fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
 fn show_keys_opens_the_key_list_read_only_without_a_notice(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "zz: show keys");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
@@ -119,9 +119,9 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     assert_keys_tab(&workspace, cx);
     let text = active_text(&workspace, cx).unwrap_or_default();
     for row in [
-        "| Save `workspace.save` (changed in settings) | `f2` | `f2` |",
-        "| `<Leader>w` | Save `workspace.save` (changed in settings) |",
-        "| `<Leader>f` | Find File `file_finder.toggle` |",
+        "| Save `file.save` (changed in settings) | `f2` | `f2` |",
+        "| `<Leader>w` | Save `file.save` (changed in settings) |",
+        "| `<Leader>f` | Find File `palette.go_to_file` |",
     ] {
         assert!(text.contains(row), "{row}");
     }

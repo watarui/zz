@@ -1,7 +1,7 @@
 //! 検索の一致の塗り分け: 今いる一致（濃く塗る）と、ほかの一致。
 //!
 //! どれを「今いる一致」にするかは、ここと呼び出し側の状態機械が決める（Vim の検索は
-//! `vim::SearchHighlight::marks`、検索・置換バーは `app::find::FindBar::marks`）。画面は返った [`Mark`] を、
+//! `vim::SearchHighlight::marks`、検索・置換バーは `app::find::FindBar::marks`）。画面は返った [`MatchMark`] を、
 //! 種類ごとの色でそのまま塗る。
 //!
 //! 範囲はすべてテキスト全体の UTF-8 のバイトオフセット。
@@ -12,7 +12,7 @@ use crate::text::TextSource;
 
 /// 一致の塗り方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarkKind {
+pub enum MatchMarkKind {
     /// ほかの一致
     Match,
     /// 今いる一致（ほかの一致より濃く塗る）
@@ -21,9 +21,9 @@ pub enum MarkKind {
 
 /// 塗る一致 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark {
+pub struct MatchMark {
     pub range: Range<usize>,
-    pub kind: MarkKind,
+    pub kind: MatchMarkKind,
 }
 
 /// 一致（重ならず昇順）を塗る形にする。
@@ -32,12 +32,12 @@ pub struct Mark {
 /// `IncSearch` と同じく、今いる一致の色をほかの一致の色より上にする。飛ぶ先がほかの一致とずれていることがある）。
 /// 空の範囲は塗らない。返す範囲は重ならず、昇順で、空でなく、今いる一致は多くても 1 つ
 #[must_use]
-pub fn marks(ranges: &[Range<usize>], current: Option<Range<usize>>) -> Vec<Mark> {
+pub fn marks(ranges: &[Range<usize>], current: Option<Range<usize>>) -> Vec<MatchMark> {
     let ranges = ranges.iter().filter(|range| !range.is_empty());
-    let mark = |range: Range<usize>, kind| Mark { range, kind };
+    let mark = |range: Range<usize>, kind| MatchMark { range, kind };
     let Some(current) = current.filter(|current| !current.is_empty()) else {
         return ranges
-            .map(|range| mark(range.clone(), MarkKind::Match))
+            .map(|range| mark(range.clone(), MatchMarkKind::Match))
             .collect();
     };
     let mut out = Vec::new();
@@ -45,14 +45,14 @@ pub fn marks(ranges: &[Range<usize>], current: Option<Range<usize>>) -> Vec<Mark
     for range in ranges.clone().filter(|range| range.start < current.start) {
         out.push(mark(
             range.start..range.end.min(current.start),
-            MarkKind::Match,
+            MatchMarkKind::Match,
         ));
     }
-    out.push(mark(current.clone(), MarkKind::Current));
+    out.push(mark(current.clone(), MatchMarkKind::Current));
     for range in ranges.filter(|range| range.end > current.end) {
         out.push(mark(
             range.start.max(current.end)..range.end,
-            MarkKind::Match,
+            MatchMarkKind::Match,
         ));
     }
     out
@@ -95,11 +95,11 @@ pub fn line_span<T: TextSource + ?Sized>(text: &T, lines: Range<usize>) -> Optio
 mod tests {
     use proptest::prelude::*;
 
-    use super::MarkKind::{Current, Match};
+    use super::MatchMarkKind::{Current, Match};
     use super::*;
     use crate::text::StringText;
 
-    fn shown(marks: &[Mark]) -> Vec<(Range<usize>, MarkKind)> {
+    fn shown(marks: &[MatchMark]) -> Vec<(Range<usize>, MatchMarkKind)> {
         marks
             .iter()
             .map(|mark| (mark.range.clone(), mark.kind))

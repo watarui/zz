@@ -28,7 +28,7 @@ use gpui_kit::{
 use zz_core::app::diff::{self, Anchor, Diff, DiffLayout, Granularity, Job, LineInfo, Listings};
 use zz_core::app::document::Override;
 use zz_core::config::{AppConfig, TabTitle};
-use zz_core::search::Direction;
+use zz_core::pattern::Direction;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};

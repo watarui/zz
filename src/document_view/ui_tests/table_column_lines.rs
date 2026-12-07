@@ -11,7 +11,7 @@ use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 use super::super::DocumentView;
 use super::super::table::{TABLE_ID, row_number_id};
 use super::{TABLE, big, cell, keys, open, table};
-use crate::actions::ShowFilter;
+use crate::actions::OpenFilter;
 use crate::test_support::act;
 
 /// 最後の行より下に引く線と、表の場所
@@ -91,7 +91,7 @@ fn rows_filling_the_table_leave_no_lines(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn lines_start_below_the_header_without_rows(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "nothing matches");
     let (lines, area) = lines(&view, cx);
     let header = cx.update(|window, _| window.find(cell(0, 0)).bounds());

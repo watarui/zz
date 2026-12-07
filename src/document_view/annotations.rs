@@ -17,7 +17,7 @@ use gpui_kit::{
 use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, copy_yanked};
 use zz_core::app::document::Document;
 use zz_core::config::AppConfig;
-use zz_core::search::Direction;
+use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 

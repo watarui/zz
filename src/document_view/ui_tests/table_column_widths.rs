@@ -9,7 +9,7 @@ use gpui_kit::{Pixels, TestAppContext, VisualTestContext, px};
 use super::super::table::column_number_id;
 use super::{cell, colored, cursor, message, open, table, text};
 use crate::actions::{FitColumnWidths, ResetColumnWidths, ToggleReadOnly};
-use crate::palette::{Scope, entries};
+use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
 
 /// 1 列目は短い値だけ、2 列目に、開いたときの見積もりの上限より長い値がある
@@ -107,7 +107,7 @@ fn width_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn palette_has_the_width_entries_in_both_languages(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "w.csv", &long_and_short(), table);
-    let all = entries(Scope::Document { others: &[] });
+    let all = entries(PaletteGroupScope::Document { others: &[] });
     for (english, label, japanese) in [
         (
             "table: fit column widths",

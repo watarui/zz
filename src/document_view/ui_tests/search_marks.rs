@@ -12,7 +12,7 @@ use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::{act, keys, open, selected, text};
-use crate::actions::ShowFind;
+use crate::actions::OpenFind;
 use crate::test_support::render;
 
 const NONE: [Range<usize>; 0] = [];
@@ -295,7 +295,7 @@ fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mu
 fn the_find_bar_marks_the_matches_in_the_middle_of_an_unwrapped_long_line(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
     keys(cx, &format!("{}|", MIDDLE * UNIT + 1));
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     keys(cx, "fox");
     for _ in 0..3 {
         let chosen = selected(&view, cx);

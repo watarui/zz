@@ -14,12 +14,12 @@ fn leader(key: char) -> Leader {
         commands: vec![
             LeaderCommand {
                 key: 'f',
-                command: CommandId::ToggleFileFinder,
+                command: CommandId::GoToFile,
                 label: "Find a file",
             },
             LeaderCommand {
                 key: 'p',
-                command: CommandId::TogglePalette,
+                command: CommandId::ToggleCommandPalette,
                 label: "Command palette",
             },
         ],
@@ -55,7 +55,7 @@ fn ran(vim: &Harness) -> Vec<CommandId> {
 fn leader_runs_the_app_command() {
     let mut vim = harness("a|bc", ' ');
     vim.keys(" f");
-    assert_eq!(ran(&vim), [CommandId::ToggleFileFinder]);
+    assert_eq!(ran(&vim), [CommandId::GoToFile]);
     assert_eq!(vim.marked(), "a|bc");
     assert_eq!(vim.vim.pending_keys(), "");
     assert_eq!(vim.vim.waiting(), None);
@@ -109,7 +109,7 @@ fn unbound_keys_after_the_leader_do_nothing() {
 fn leader_keeps_visual_mode() {
     let mut vim = harness("a|bc", ' ');
     vim.keys("vl p");
-    assert_eq!(ran(&vim), [CommandId::TogglePalette]);
+    assert_eq!(ran(&vim), [CommandId::ToggleCommandPalette]);
     assert_eq!(vim.mode(), ModeKind::Visual);
     assert_eq!(vim.selected_text(), "bc");
 
@@ -140,7 +140,7 @@ fn count_before_the_leader_is_dropped() {
     vim.keys("3 ");
     assert_eq!(vim.vim.pending_keys(), "3<Leader>");
     vim.keys("f");
-    assert_eq!(ran(&vim), [CommandId::ToggleFileFinder]);
+    assert_eq!(ran(&vim), [CommandId::GoToFile]);
     assert_eq!(vim.vim.pending_keys(), "");
     vim.keys("x");
     assert_eq!(vim.marked(), "a|c", "次の x は 1 文字だけ消す");
@@ -151,7 +151,7 @@ fn count_before_the_leader_is_dropped() {
 fn leader_can_be_another_key() {
     let mut vim = harness("|abc", ',');
     vim.keys(",f");
-    assert_eq!(ran(&vim), [CommandId::ToggleFileFinder]);
+    assert_eq!(ran(&vim), [CommandId::GoToFile]);
     vim.keys(" ");
     assert_eq!(vim.marked(), "a|bc");
 }

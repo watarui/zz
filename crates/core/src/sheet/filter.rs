@@ -71,7 +71,7 @@ impl fmt::Display for FilterError {
 struct Term {
     negated: bool,
     /// 語そのもの。列を指していない・指した列がないときに探す
-    literal: Pattern,
+    literal: FilterPattern,
     /// `列 演算子 値` の形に読めるとき
     scoped: Option<Scoped>,
 }
@@ -81,14 +81,14 @@ struct Scoped {
     /// 列の名前か番号（小文字。前後の空白は除く）
     column: String,
     operator: Operator,
-    operand: Pattern,
+    operand: FilterPattern,
     /// 比べる値が数として読めるなら、その数
     number: Option<f64>,
 }
 
 /// 探すもの
 #[derive(Debug, Clone)]
-enum Pattern {
+enum FilterPattern {
     /// 文字列（小文字にしてある）
     Text(String),
     /// 正規表現（大文字と小文字は区別しない）
@@ -97,7 +97,7 @@ enum Pattern {
     Invalid(String),
 }
 
-impl Pattern {
+impl FilterPattern {
     /// 語の生の文字列から作る。`regex` は `/` で囲んだ正規表現として書かれていたときの中身
     fn new(raw: &str, regex: Option<&str>) -> Self {
         match regex {
@@ -336,13 +336,13 @@ impl Term {
             (!column.is_empty()).then(|| Scoped {
                 column: lowercase(column).into_owned(),
                 operator,
-                operand: Pattern::new(operand, scan.regex_body(after)),
+                operand: FilterPattern::new(operand, scan.regex_body(after)),
                 number: measure::number(operand),
             })
         });
         let term = Self {
             negated,
-            literal: Pattern::new(&scan.raw, scan.regex_body(0)),
+            literal: FilterPattern::new(&scan.raw, scan.regex_body(0)),
             scoped,
         };
         (Some(term), tail)
@@ -387,7 +387,7 @@ pub(super) fn resolve(
 /// 表の列に当てた条件の語
 struct Test<'a> {
     negated: bool,
-    literal: &'a Pattern,
+    literal: &'a FilterPattern,
     scoped: Option<(usize, &'a Scoped)>,
 }
 
@@ -407,7 +407,7 @@ impl Test<'_> {
 impl Scoped {
     fn accepts(&self, value: &str) -> bool {
         // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない。大小は比べない）
-        if let Pattern::Regex(_) | Pattern::Invalid(_) = self.operand {
+        if let FilterPattern::Regex(_) | FilterPattern::Invalid(_) = self.operand {
             return match self.operator {
                 Operator::Contains | Operator::Equal => self.operand.found_in(value),
                 Operator::NotEqual => !self.operand.found_in(value),
@@ -433,7 +433,7 @@ impl Scoped {
     /// セルの値を、比べる値と比べる。どちらも数なら数として、比べる値が数でなければ文字列として。
     /// 数と比べるのに値が数でなければ、比べられない（`None`。大小の条件には合わない）
     fn compare(&self, value: &str) -> Option<Ordering> {
-        let Pattern::Text(operand) = &self.operand else {
+        let FilterPattern::Text(operand) = &self.operand else {
             return None;
         };
         match (self.number, measure::number(value)) {

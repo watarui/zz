@@ -2,8 +2,8 @@
 //!
 //! パレットそのもの（検索欄・一覧・プレビュー）は [`PaletteView`] の Entity で、ウインドウの型を知らない。
 //! ここは開くときに中身のデータを作って渡し、返ったイベントを今のタブへの操作に直す。
-//! - コマンド（このファイル。項目は [`crate::palette`] で、選んでいるタブで効くものだけを並べる）
-//! - ファイルの検索・テーマの選択（[`super::pickers`]。候補とテーマの名前を集める）
+//! - コマンド（このファイル。項目は [`crate::palette_entries`] で、選んでいるタブで効くものだけを並べる）
+//! - ファイルの検索・テーマの選択（[`super::palette_sources`]。候補とテーマの名前を集める）
 //! - Vim の `:`（このファイル。`:` を押したタブを覚えておき、決めたら渡す・閉じたら取り消す）
 //!
 //! 同時に開くのは 1 つだけなので、[`Workspace`] は `Option<OpenPalette>` を 1 つ持つ。
@@ -20,11 +20,11 @@ use zz_core::app::tabs::TabsEvent;
 use zz_core::command::CommandId;
 
 use super::Workspace;
-use super::actions::{SelectTheme, ToggleFileFinder, TogglePalette};
+use super::actions::{GoToFile, SelectTheme, ToggleCommandPalette};
 use super::tab_bar::TITLE_BAR_HEIGHT;
 use crate::document_view::DocumentView;
 use crate::i18n::t;
-use crate::palette;
+use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
 use crate::pane::Pane;
 
@@ -41,13 +41,13 @@ const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
 /// 開いているパレット
 pub(super) struct OpenPalette {
     pub(super) view: Entity<PaletteView>,
-    pub(super) purpose: Purpose,
+    pub(super) scope: PaletteScope,
     /// パレットからのイベントの購読（閉じると一緒に終わる）
     _events: Subscription,
 }
 
 /// 何のために開いたか（閉じたときの後始末と、同じ操作でもう一度押したら閉じる判断に使う）
-pub(super) enum Purpose {
+pub(super) enum PaletteScope {
     Commands,
     Files,
     Themes,
@@ -55,7 +55,7 @@ pub(super) enum Purpose {
     Ex(Entity<DocumentView>),
 }
 
-impl Purpose {
+impl PaletteScope {
     /// 開いているものと同じ操作か（同じなら閉じるだけにする。`:` は開き直す）
     fn toggles(&self, other: &Self) -> bool {
         matches!(
@@ -70,20 +70,20 @@ impl Purpose {
 impl Workspace {
     /// パレット（コマンド・ファイルの検索・テーマの選択）を開く操作の受け口
     pub(super) fn palette_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
-            this.toggle_palette(window, cx);
+        root.on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+            this.toggle_command_palette(window, cx);
         }))
-        .on_action(cx.listener(|this, _: &ToggleFileFinder, window, cx| {
+        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
             this.toggle_file_finder(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
-            this.toggle_theme_picker(window, cx);
+            this.select_theme(window, cx);
         }))
     }
 
-    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
-            Purpose::Commands,
+            PaletteScope::Commands,
             |this, _, cx| {
                 let entries = this.palette_entries(cx);
                 let recent = this
@@ -106,13 +106,15 @@ impl Workspace {
     }
 
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
-    fn palette_entries(&self, cx: &App) -> Vec<palette::Entry> {
+    fn palette_entries(&self, cx: &App) -> Vec<palette_entries::Entry> {
         let others = self.other_documents(cx);
         let scope = match self.active_pane() {
-            Some(Pane::Diff(_)) => palette::Scope::Diff,
-            Some(Pane::Document(_)) | None => palette::Scope::Document { others: &others },
+            Some(Pane::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
+            Some(Pane::Document(_)) | None => {
+                palette_entries::PaletteGroupScope::Document { others: &others }
+            }
         };
-        palette::entries(scope)
+        palette_entries::entries(scope)
     }
 
     /// `:` のパレットを開く。`text` は Vim が入れた最初の文字（Visual からなら `'<,'>`）
@@ -125,7 +127,7 @@ impl Workspace {
     ) {
         let text = text.to_string();
         self.open_palette(
-            Purpose::Ex(view),
+            PaletteScope::Ex(view),
             |this, _, cx| PaletteContent::Ex {
                 text,
                 entries: this.palette_entries(cx),
@@ -138,13 +140,13 @@ impl Workspace {
     /// パレットを開く（開いているものと同じ操作なら閉じる）。中身（`content`）は開くときにだけ作る
     pub(super) fn open_palette(
         &mut self,
-        purpose: Purpose,
+        scope: PaletteScope,
         content: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> PaletteContent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(open) = &self.palette {
-            let again = open.purpose.toggles(&purpose);
+            let again = open.scope.toggles(&scope);
             self.close_palette(window, cx);
             if again {
                 return;
@@ -162,7 +164,7 @@ impl Workspace {
         });
         self.palette = Some(OpenPalette {
             view,
-            purpose,
+            scope,
             _events: events,
         });
         cx.notify();
@@ -202,12 +204,14 @@ impl Workspace {
             return;
         };
         log::debug!("palette closed");
-        match open.purpose {
+        match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
-            Purpose::Ex(view) => view.update(cx, |view, cx| view.cancel_ex_palette(window, cx)),
+            PaletteScope::Ex(view) => {
+                view.update(cx, |view, cx| view.cancel_ex_palette(window, cx));
+            }
             // テーマを試しに当てていたら、設定のテーマに戻す（選んだときは、設定を変えてから当て直す）
-            Purpose::Themes => crate::theme::apply(&self.config, window, cx),
-            Purpose::Commands | Purpose::Files => {}
+            PaletteScope::Themes => crate::theme::apply(&self.config, window, cx),
+            PaletteScope::Commands | PaletteScope::Files => {}
         }
         self.activate(window, cx);
         cx.notify();
@@ -217,7 +221,7 @@ impl Workspace {
     fn submit_ex(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         // 後始末（Vim のコマンドラインの取り消し）をせずに閉じる
         let Some(OpenPalette {
-            purpose: Purpose::Ex(view),
+            scope: PaletteScope::Ex(view),
             ..
         }) = self.palette.take()
         else {
@@ -232,22 +236,22 @@ impl Workspace {
     /// パレットで選ばれた操作を実行する（パレットはもう閉じて、フォーカスはタブに戻っている）
     pub(super) fn run_command(
         &mut self,
-        run: palette::Run,
+        run: palette_entries::Run,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match run {
             // フォーカスが移ってから送る（タブの中の操作にも届くように）
-            palette::Run::Action(action) => {
+            palette_entries::Run::Action(action) => {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
-            palette::Run::Document(event) => {
+            palette_entries::Run::Document(event) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.send_document(event, window, cx));
                 }
             }
-            palette::Run::Compare(with) => self.compare(with, window, cx),
-            palette::Run::File(action) => {
+            palette_entries::Run::Compare(with) => self.compare(with, window, cx),
+            palette_entries::Run::File(action) => {
                 if let Some(view) = self.active().cloned() {
                     view.update(cx, |view, cx| view.file_action(action, window, cx));
                 }
@@ -299,7 +303,7 @@ impl Workspace {
                         .child(div().flex_1().child(t("Search commands")))
                         .child(div().text_xs().child(PALETTE_KEYS))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_palette(window, cx);
+                            this.toggle_command_palette(window, cx);
                         }))
                         // 画面を出さないテストで押せるように
                         .test_support(),

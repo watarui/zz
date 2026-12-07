@@ -11,15 +11,15 @@ fn span(rows: Range<usize>) -> Vec<usize> {
     rows.collect()
 }
 
-fn fill(sheet: &Sheet, text: &str, rect: Rect, value: &str) -> Option<Replacement> {
+fn fill(sheet: &Sheet, text: &str, rect: Rect, value: &str) -> Option<TextEdit> {
     super::fill(sheet, text, &span(rect.rows()), &rect.columns(), value)
 }
 
-fn clear(sheet: &Sheet, text: &str, rect: Rect) -> Option<Replacement> {
+fn clear(sheet: &Sheet, text: &str, rect: Rect) -> Option<TextEdit> {
     super::clear(sheet, text, &span(rect.rows()), &rect.columns())
 }
 
-fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<Replacement> {
+fn delete_rows(sheet: &Sheet, text: &str, rows: Range<usize>) -> Option<TextEdit> {
     super::delete_rows(sheet, text, &span(rows))
 }
 
@@ -31,7 +31,7 @@ fn values(sheet: &Sheet, text: &str, rect: Rect) -> Vec<Vec<String>> {
     super::values(sheet, text, &span(rect.rows()), &rect.columns())
 }
 
-fn apply(text: &str, replacement: Option<&Replacement>) -> String {
+fn apply(text: &str, replacement: Option<&TextEdit>) -> String {
     match replacement {
         Some(replacement) => format!(
             "{}{}{}",
@@ -67,7 +67,7 @@ fn lines(lines: &[&str]) -> Vec<String> {
 fn rewrites_only_scattered_rows() {
     let text = "a,1\nb,2\nc,3\nd,4\n";
     let sheet = Sheet::parse(text, CSV);
-    let run = |replacement: Option<Replacement>| apply(text, replacement.as_ref());
+    let run = |replacement: Option<TextEdit>| apply(text, replacement.as_ref());
     // 間の行（1 行目）には触らない
     assert_eq!(
         run(super::clear(&sheet, text, &[0, 2], &(1..2))),
@@ -130,7 +130,7 @@ fn writes_value_to_cell() {
     let sheet = Sheet::parse(text, CSV);
     assert_eq!(
         set_cell(&sheet, text, CellPos::new(1, 0), "x"),
-        Some(Replacement {
+        Some(TextEdit {
             range: 4..5,
             text: "x".to_string()
         }),
@@ -163,7 +163,7 @@ fn replaces_only_changed_part() {
     let sheet = Sheet::parse(text, CSV);
     assert_eq!(
         set_cell(&sheet, text, CellPos::new(0, 1), "help"),
-        Some(Replacement {
+        Some(TextEdit {
             range: 5..7,
             text: "p".to_string()
         })
@@ -173,7 +173,7 @@ fn replaces_only_changed_part() {
     let sheet = Sheet::parse(text, CSV);
     assert_eq!(
         set_cell(&sheet, text, CellPos::new(0, 0), "い"),
-        Some(Replacement {
+        Some(TextEdit {
             range: 0..3,
             text: "い".to_string()
         })
@@ -622,7 +622,7 @@ fn at(rows: &[Vec<String>], row: usize, column: usize) -> &str {
         .map_or("", String::as_str)
 }
 
-fn check(text: &str, replacement: Option<&Replacement>) -> Result<String, TestCaseError> {
+fn check(text: &str, replacement: Option<&TextEdit>) -> Result<String, TestCaseError> {
     if let Some(replacement) = replacement {
         prop_assert!(replacement.range.start <= replacement.range.end);
         prop_assert!(replacement.range.end <= text.len());

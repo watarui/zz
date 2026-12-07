@@ -41,7 +41,7 @@ use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, Keymap};
 
 use super::Workspace;
-use super::palette_host::Purpose;
+use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -101,7 +101,7 @@ fn open_launched<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
@@ -133,7 +133,7 @@ fn open_wrapped<'a, V: Render>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = host.clone();
@@ -289,11 +289,11 @@ enum Shown {
 
 fn shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Shown> {
     workspace.read_with(cx, |workspace, _| {
-        workspace.palette.as_ref().map(|open| match open.purpose {
-            Purpose::Commands => Shown::Commands,
-            Purpose::Files => Shown::Files,
-            Purpose::Themes => Shown::Themes,
-            Purpose::Ex(_) => Shown::Ex,
+        workspace.palette.as_ref().map(|open| match open.scope {
+            PaletteScope::Commands => Shown::Commands,
+            PaletteScope::Files => Shown::Files,
+            PaletteScope::Themes => Shown::Themes,
+            PaletteScope::Ex(_) => Shown::Ex,
         })
     })
 }

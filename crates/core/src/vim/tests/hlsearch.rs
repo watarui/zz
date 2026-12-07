@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::Harness;
-use crate::search::marks::MarkKind::{self, Current, Match};
+use crate::pattern::match_marks::MatchMarkKind::{self, Current, Match};
 
 const TEXT: &str = "|a b a\nb a b\nfoo";
 
@@ -128,7 +128,7 @@ fn highlight_follows_the_case_options() {
 }
 
 /// 塗る一致（範囲と種類）。カーソルは画面と同じく、Visual モードなら選択の動く側の端
-fn marked(vim: &Harness) -> Vec<(Range<usize>, MarkKind)> {
+fn marked(vim: &Harness) -> Vec<(Range<usize>, MatchMarkKind)> {
     let Some(highlight) = vim.vim.search_highlight() else {
         return Vec::new();
     };
@@ -146,7 +146,7 @@ fn marked(vim: &Harness) -> Vec<(Range<usize>, MarkKind)> {
 #[test]
 fn the_match_under_the_cursor_is_current() {
     let mut vim = Harness::new("|foo bar foo\nbaz foo\n");
-    let steps: [(&str, [MarkKind; 3]); 9] = [
+    let steps: [(&str, [MatchMarkKind; 3]); 9] = [
         ("/foo<CR>", [Match, Current, Match]),
         ("n", [Match, Match, Current]),
         ("lll", [Match, Match, Current]),
@@ -157,7 +157,7 @@ fn the_match_under_the_cursor_is_current() {
         ("<Esc>", [Match, Current, Match]),
         ("gg*", [Match, Match, Current]),
     ];
-    let check = |vim: &Harness, keys: &str, kinds: [MarkKind; 3]| {
+    let check = |vim: &Harness, keys: &str, kinds: [MatchMarkKind; 3]| {
         let expected: Vec<_> = [0..3, 8..11, 16..19].into_iter().zip(kinds).collect();
         assert_eq!(marked(vim), expected, "{keys}: {}", vim.marked());
     };

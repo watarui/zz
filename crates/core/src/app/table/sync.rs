@@ -7,7 +7,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use super::{Caret, Mode, Pending, Step, TableEffect};
 use crate::sheet::CellPos;
-use crate::transform::edit::Replacement;
+use crate::transform::edit::TextEdit;
 
 /// 覚えておく [`Return`] の数（古いものから捨てる）
 const RETURNS: usize = 100;
@@ -49,7 +49,7 @@ impl Step<'_, '_> {
 
     /// テキストの置き換えを頼み、当たったあとにすることを覚えておく。変わらないとき
     /// （と、この返事でもう頼んでいたとき）は、置き換えずに今すぐする
-    pub(super) fn replace(&mut self, replacement: Option<Replacement>, after: After) {
+    pub(super) fn replace(&mut self, replacement: Option<TextEdit>, after: After) {
         match replacement {
             Some(replacement) if !self.replacing() => {
                 self.table.after = Some(after);

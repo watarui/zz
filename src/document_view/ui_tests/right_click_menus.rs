@@ -22,7 +22,7 @@ use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
 use super::super::table::{self, MenuContext, MenuScope, column_number_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
-use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
+use crate::actions::{FilterByCellValue, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
 
@@ -43,7 +43,7 @@ fn open_in_root<'a>(
     let host: Arc<dyn crate::host::Host> = host;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let built = Rc::new(RefCell::new(None));
@@ -172,7 +172,7 @@ fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     );
     // 絞り込んでいる
     let _ = right_click_menu(cx, cell(1, 0));
-    act(cx, FilterByCell);
+    act(cx, FilterByCellValue);
     assert_eq!(
         right_click_menu(cx, cell(1, 0)),
         expected(false, true, false, true)
@@ -274,7 +274,7 @@ fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
 fn the_menu_beside_a_row_acts_on_that_row(cx: &mut TestAppContext) {
     let (view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\ne,f\nc,g\n", table);
     let _ = right_click_menu(cx, cell(1, 0));
-    act(cx, FilterByCell);
+    act(cx, FilterByCellValue);
     let beside = right_of(cx, cell(3, 1));
     right_click_at(cx, beside);
     press_item(cx, "Delete Rows");

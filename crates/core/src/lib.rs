@@ -15,7 +15,7 @@ pub mod key;
 pub mod layout;
 pub mod metrics;
 mod mode;
-pub mod search;
+pub mod pattern;
 pub mod sheet;
 pub mod syntax;
 pub mod text;

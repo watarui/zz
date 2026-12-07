@@ -8,7 +8,7 @@
 //! - [`config_file`] — 設定ファイルを読む
 //! - [`registry`] — コマンドの表（ID・Action・既定のキー・パレットとメニューバーの項目。
 //!   キーの割り当て・パレット・メニューバーはここから作る）
-//! - [`keymap`] — キーの割り当て
+//! - [`shortcuts`] — キーの割り当て
 //! - [`host`] — ウインドウが外界（ファイル・設定・データフォルダ）に頼むことの入口（テストでは差し替える）
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
@@ -28,7 +28,6 @@ mod git;
 mod highlight;
 mod host;
 mod i18n;
-mod keymap;
 mod languages;
 #[cfg(test)]
 mod layering_tests;
@@ -38,7 +37,7 @@ mod logger;
 mod login_path;
 mod menus;
 mod open_urls;
-mod palette;
+mod palette_entries;
 mod palette_view;
 mod pane;
 mod paths;
@@ -48,6 +47,7 @@ mod registry;
 mod retired_names_tests;
 mod rope_text;
 mod session;
+mod shortcuts;
 mod telemetry;
 #[cfg(test)]
 mod test_support;
@@ -100,7 +100,7 @@ fn print_keys(language: Option<UiLanguage>) {
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_ledger::markdown(
         language,
-        &keymap::shortcuts(&defaults.keys.shortcuts),
+        &shortcuts::shortcuts(&defaults.keys.shortcuts),
         &registry::leader(&defaults),
     );
     let _ = write!(std::io::stdout(), "{markdown}");
@@ -135,7 +135,7 @@ fn run(requests: Vec<Request>) {
         highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
         telemetry::watchdog::start(cx);
-        keymap::bind(cx);
+        shortcuts::bind(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -162,7 +162,7 @@ fn run(requests: Vec<Request>) {
         let (config, mut problems) = host.load_config().or_defaults();
         logger::set_level(config.log.level);
         i18n::set_language(config.ui.language);
-        keymap::apply_shortcuts(&config.keys.shortcuts, cx);
+        shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
         if let Err(message) = created {
             problems.push(message);
         }

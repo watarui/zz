@@ -29,13 +29,13 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Paint, Span};
-use zz_core::search::marks::{Mark, MarkKind};
+use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind};
 use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
 use super::editor::editor_background;
-use super::find_bar::FindBar;
+use super::find_bar::FindBarView;
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
@@ -66,10 +66,10 @@ impl Colors {
         }
     }
 
-    fn of(self, kind: MarkKind) -> Hsla {
+    fn of(self, kind: MatchMarkKind) -> Hsla {
         match kind {
-            MarkKind::Match => self.found,
-            MarkKind::Current => self.current,
+            MatchMarkKind::Match => self.found,
+            MatchMarkKind::Current => self.current,
         }
     }
 }
@@ -102,7 +102,7 @@ struct Drawn {
     sought: Option<Vec<(usize, Range<usize>)>>,
     /// Vim の検索なら、求めた一致とそのときのパターン・テキストの版（カーソルが動いても求め直さない）
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
-    marks: Vec<Mark>,
+    marks: Vec<MatchMark>,
     colors: Colors,
 }
 
@@ -190,7 +190,8 @@ impl LongLine {
         lines: &Range<usize>,
         drawn: Option<&[(usize, Range<usize>)]>,
     ) -> Option<Self> {
-        let line = |row: usize| zz_core::search::marks::line_span(text, row..row.saturating_add(1));
+        let line =
+            |row: usize| zz_core::pattern::match_marks::line_span(text, row..row.saturating_add(1));
         let end = lines.end.min(text.line_count());
         if !(lines.start..end).any(|row| line(row).is_some_and(|span| span.len() > LONG_LINE)) {
             return None;
@@ -272,7 +273,7 @@ impl SearchMarks {
 
     /// 塗っている一致と、塗っている色（テストで確かめる）
     #[cfg(test)]
-    pub(super) fn drawn_marks(&self) -> Vec<(Mark, Hsla)> {
+    pub(super) fn drawn_marks(&self) -> Vec<(MatchMark, Hsla)> {
         self.drawn.borrow().as_ref().map_or_else(Vec::new, |drawn| {
             drawn
                 .marks
@@ -294,7 +295,7 @@ impl SearchMarks {
         &self,
         state: &EditorState,
         source: &Source,
-        bar: &FindBar,
+        bar: &FindBarView,
         version: u64,
         colors: Colors,
     ) -> Option<Drawn> {
@@ -402,11 +403,10 @@ impl SearchMarks {
     }
 
     /// 塗っている一致のうち、見えている行にかかるもの
-    fn visible(&self, state: &EditorState) -> Vec<Mark> {
-        let Some(span) = state
-            .visible_row_range()
-            .and_then(|rows| zz_core::search::marks::line_span(&RopeText(state.text()), rows))
-        else {
+    fn visible(&self, state: &EditorState) -> Vec<MatchMark> {
+        let Some(span) = state.visible_row_range().and_then(|rows| {
+            zz_core::pattern::match_marks::line_span(&RopeText(state.text()), rows)
+        }) else {
             return Vec::new();
         };
         let drawn = self.drawn.borrow();
@@ -540,7 +540,7 @@ impl DocumentView {
 
     /// 検索の一致を塗っている範囲と、今いる一致か（テストで確かめる）
     #[cfg(test)]
-    pub(crate) fn search_mark_kinds(&self) -> Vec<(Range<usize>, MarkKind)> {
+    pub(crate) fn search_mark_kinds(&self) -> Vec<(Range<usize>, MatchMarkKind)> {
         self.search_marks
             .drawn_marks()
             .into_iter()

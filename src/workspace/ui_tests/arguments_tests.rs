@@ -269,7 +269,7 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
     let host = two_files();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let shared: Arc<dyn crate::host::Host> = host.clone();
@@ -497,7 +497,7 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let shared: Arc<dyn crate::host::Host> = host.clone();

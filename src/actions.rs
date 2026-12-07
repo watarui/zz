@@ -27,9 +27,9 @@ gpui_kit::actions!(
         SaveAs,
         OpenFile,
         /// コマンドパレットを開く / 閉じる
-        TogglePalette,
+        ToggleCommandPalette,
         /// ファイルの検索（開いているタブ・最近使ったファイル・同じフォルダ）を開く / 閉じる
-        ToggleFileFinder,
+        GoToFile,
         /// テーマの選択を開く / 閉じる
         SelectTheme,
         /// 終了する（開いているものはセッションに書き出してから）
@@ -91,10 +91,10 @@ gpui_kit::actions!(
     [
         // 検索バー（`document_view::find_bar`）
         /// 検索バーを開く
-        ShowFind,
+        OpenFind,
         /// 検索・置換バーを開く
         ShowReplace,
-        HideFind,
+        CloseFind,
         FindNext,
         FindPrevious,
         /// 選択中の文字列を検索語にする
@@ -113,7 +113,7 @@ gpui_kit::actions!(
         /// 今の画面の基本のキーの一覧（キーガイド）を開く / 閉じる
         ToggleKeyGuide,
         // 表示の切り替え（`document_view::toggles`）
-        ToggleWrap,
+        ToggleSoftWrap,
         ToggleLineNumbers,
         ToggleInvisibles,
         ToggleReadOnly,
@@ -127,15 +127,15 @@ gpui_kit::actions!(
         InsertColumnRight,
         DeleteColumns,
         /// 絞り込みの入力欄を開く
-        ShowFilter,
+        OpenFilter,
         /// 絞り込みをやめて、入力欄を閉じる
-        HideFilter,
+        ClearFilter,
         /// カーソルのセルと同じ値の行だけにする
-        FilterByCell,
+        FilterByCellValue,
         /// 並べ替えの入力欄を開く（複数の列で並べ替える）
-        ShowSort,
+        OpenSort,
         /// 何も変えずに、並べ替えの入力欄を閉じる
-        HideSort,
+        CloseSort,
         /// 選んでいる範囲（1 セルだけなら表のすべて）を、Markdown の表としてコピーする
         CopyAsMarkdown,
         /// カーソルのある行を見出しの行にする（列の番号の下に固定し、並べ替えで動かさない）

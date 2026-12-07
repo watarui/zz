@@ -12,16 +12,11 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::{CellPos, Delimiter, Sheet, measure, quote, unquote};
-use crate::transform::edit::Replacement;
+use crate::transform::edit::TextEdit;
 
 /// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
 #[must_use]
-pub(crate) fn set_cell(
-    sheet: &Sheet,
-    text: &str,
-    pos: CellPos,
-    value: &str,
-) -> Option<Replacement> {
+pub(crate) fn set_cell(sheet: &Sheet, text: &str, pos: CellPos, value: &str) -> Option<TextEdit> {
     write(sheet, text, pos, &[vec![value.to_string()]])
 }
 
@@ -35,7 +30,7 @@ pub(crate) fn write(
     text: &str,
     at: CellPos,
     values: &[Vec<String>],
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let count = sheet.row_count();
     let rows: Vec<usize> = (at.row.min(count)..count).take(values.len()).collect();
     write_rows(sheet, text, &rows, at.column, values)
@@ -50,7 +45,7 @@ pub(crate) fn write_rows(
     rows: &[usize],
     column: usize,
     values: &[Vec<String>],
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let delimiter = sheet.delimiter();
     let count = sheet.row_count();
     let line = |row: usize, row_values: &[String]| {
@@ -90,7 +85,7 @@ pub(crate) fn fill(
     rows: &[usize],
     columns: &Range<usize>,
     value: &str,
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let rows: Vec<usize> = existing_rows(sheet, rows).collect();
     let values = vec![vec![value.to_string(); columns.len()]; rows.len()];
     write_rows(sheet, text, &rows, columns.start, &values)
@@ -103,7 +98,7 @@ pub(crate) fn clear(
     text: &str,
     rows: &[usize],
     columns: &Range<usize>,
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let delimiter = sheet.delimiter();
     let cleared = |_, row: usize| {
         let mut cells = raw_cells(sheet, text, row);
@@ -120,7 +115,7 @@ pub(crate) fn clear(
 
 /// 行 `rows` を消す。すべて消すと、空のテキスト（空のセル 1 つの行）になる
 #[must_use]
-pub(crate) fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<Replacement> {
+pub(crate) fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<TextEdit> {
     rewrite(sheet, text, rows, |_, _| None, Vec::new())
 }
 
@@ -132,7 +127,7 @@ pub(crate) fn insert_rows(
     text: &str,
     at: usize,
     lines: &[String],
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let at = at.min(sheet.row_count());
     splice(sheet, text, at..at, lines)
 }
@@ -258,7 +253,7 @@ pub(crate) fn sort_rows(
     text: &str,
     rows: Range<usize>,
     keys: &SortKeys,
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let rows = clamp(sheet, rows);
     let keys = keys.as_slice();
     let mut keyed: Vec<(Vec<CompareValue<'_>>, &str)> = rows
@@ -372,7 +367,7 @@ fn cell_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
 
 /// `at` 列目の前に空の列を入れる（`at` が列の数なら右端に足す）。その列に届かない短い行はそのまま
 #[must_use]
-pub(crate) fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<Replacement> {
+pub(crate) fn insert_column(sheet: &Sheet, text: &str, at: usize) -> Option<TextEdit> {
     let delimiter = sheet.delimiter();
     let rows = 0..sheet.row_count();
     let lines: Vec<String> = rows
@@ -394,7 +389,7 @@ pub(crate) fn delete_columns(
     sheet: &Sheet,
     text: &str,
     columns: &Range<usize>,
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let delimiter = sheet.delimiter();
     let rows = 0..sheet.row_count();
     let lines: Vec<String> = rows
@@ -496,7 +491,7 @@ fn rewrite(
     rows: &[usize],
     mut line: impl FnMut(usize, usize) -> Option<String>,
     tail: Vec<String>,
-) -> Option<Replacement> {
+) -> Option<TextEdit> {
     let count = sheet.row_count();
     let mut targets = existing_rows(sheet, rows).enumerate().peekable();
     let Some(&(_, first)) = targets.peek() else {
@@ -545,7 +540,7 @@ fn join(cells: &[Cow<'_, str>], delimiter: Delimiter) -> String {
 ///
 /// 入れ替えたあとの行は「`rows` より前の行・`lines`・`rows` より後ろの行」。テキストが改行で終わるか
 /// どうかは保つ。ただし、空の行で終わるようになるときは改行で閉じる（閉じないと行にならないため）。
-fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Option<Replacement> {
+fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Option<TextEdit> {
     let rows = clamp(sheet, rows);
     let (range, replacement) = if rows.end < sheet.row_count() {
         // 後ろに行が残る: 入れる行をそれぞれ改行で閉じる
@@ -586,7 +581,7 @@ fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Op
 }
 
 /// 変わらない前後を削って、いちばん小さい置き換えにする。何も変わらなければ `None`
-fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<Replacement> {
+fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<TextEdit> {
     let old = text.get(range.clone())?;
     if old == replacement {
         return None;
@@ -611,7 +606,7 @@ fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<Replace
     while !old.is_char_boundary(old.len() - suffix) {
         suffix -= 1;
     }
-    Some(Replacement {
+    Some(TextEdit {
         range: range.start + prefix..range.end - suffix,
         text: replacement
             .get(prefix..replacement.len() - suffix)?

@@ -14,10 +14,10 @@ use super::super::DocumentView;
 use super::super::table::SortAscending;
 use super::{PEOPLE, body, cell, colored, cursor, message, open, table, text};
 use crate::actions::{
-    FilterByCell, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
+    FilterByCellValue, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseRowAsHeader,
 };
-use crate::palette::{Scope, entries};
+use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
 
 /// 表の上に題の行がある（表計算ソフトから書き出した表によくある形）
@@ -75,7 +75,7 @@ fn no_header_row_puts_every_row_in_the_body_and_sorts_them_all(cx: &mut TestAppC
 fn no_header_row_filters_the_first_row_like_any_other(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "jl");
-    act(cx, FilterByCell);
+    act(cx, FilterByCellValue);
     assert_eq!(body(&view, cx), [1, 3, 5], "見出しの行は固定したまま");
     act(cx, NoHeaderRow);
     assert_eq!(
@@ -233,7 +233,7 @@ fn header_row_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn palette_has_the_header_row_entries_in_both_languages(cx: &mut TestAppContext) {
     let (_view, _cx) = open(cx, "t.csv", TITLED, table);
-    let all = entries(Scope::Document { others: &[] });
+    let all = entries(PaletteGroupScope::Document { others: &[] });
     for (english, label, japanese) in [
         (
             "table: use this row as header",

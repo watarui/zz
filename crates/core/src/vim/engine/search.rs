@@ -1,10 +1,10 @@
 //! 検索（`/` `?` の確定とオフセット、`n` `N` `*` `#` `gn` `gN`）
 //!
-//! パターンは正規表現（[`crate::search`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
+//! パターンは正規表現（[`crate::pattern`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
 
 use std::ops::Range;
 
-use crate::search::{CaseSensitivity, Direction, PatternSyntax, SearchError, SearchQuery};
+use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::state::{
@@ -28,9 +28,9 @@ pub(super) fn vim_query(
     pattern: &str,
     case: Option<CaseSensitivity>,
     options: CaseOptions,
-) -> Result<SearchQuery, SearchError> {
+) -> Result<Pattern, PatternError> {
     let case = case.unwrap_or_else(|| options.sensitivity(pattern));
-    SearchQuery::new(pattern, PatternSyntax::Regex, case)
+    Pattern::new(pattern, PatternKind::Regex, case)
 }
 
 /// `*` `#` で探すパターン。英数字の単語だけ単語境界を付ける（日本語の単語に `\b` は効かない）

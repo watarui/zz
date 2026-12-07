@@ -5,7 +5,7 @@
 //! 選ばれた項目の「すること」（[`Run`]）をイベントで返し、Workspace が実行する。
 //! 名前が決まった文の項目は、コマンドの表（[`crate::registry`]）の行から一覧（[`PaletteGroup`]）ごとに作る。
 //! 値で増える項目（並べ替え・ほかのタブ・文字コード・アクセス権・改行コード・言語）は、その値の一覧から作る。
-//! 名前は Zed にならって `分類: すること`（`editor: toggle soft wrap`）の小文字の英語にし、主に出す。
+//! 名前は Zed にならって `分類: すること`（`edit: toggle soft wrap`）の小文字の英語にし、主に出す。
 //! 日本語の名前は右に添えて出し、日本語でも探せるようにする。
 //! Action を項目に直接付けないのは、パレットから送るとタブの中（検索バーなど）まで届かないから。
 
@@ -122,7 +122,7 @@ fn entry(label: impl Into<Label>, english: impl Into<String>, run: Run) -> Entry
 /// パレットを開いたときに選んでいたタブ。そのタブで効く操作だけを並べる
 /// （選んでも何も起きない行を見せない。Zed のパレットも、今の場所で効く操作だけを出す）
 #[derive(Debug, Clone, Copy)]
-pub enum Scope<'a> {
+pub enum PaletteGroupScope<'a> {
     /// 文書のタブ。`others` は比べる相手にできるほかの文書のタブ（ID と名前）
     Document { others: &'a [(DocumentId, String)] },
     /// 差分のタブ
@@ -134,11 +134,11 @@ pub enum Scope<'a> {
 /// 文字コードなど）はその値の一覧から作る
 ///
 /// 最近使ったファイルは並べない（ファイルの検索で探せる）
-pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
+pub fn entries(scope: PaletteGroupScope<'_>) -> Vec<Entry> {
     let commands = registry::commands();
     let mut entries = registered(&commands, PaletteGroup::Workspace);
     match scope {
-        Scope::Document { others } => {
+        PaletteGroupScope::Document { others } => {
             entries.extend(registered(&commands, PaletteGroup::Document));
             entries.extend(registered(&commands, PaletteGroup::Table));
             entries.extend(sort_entries());
@@ -146,7 +146,7 @@ pub fn entries(scope: Scope<'_>) -> Vec<Entry> {
             entries.extend(compare_tab_entries(others));
             entries.extend(file_entries());
         }
-        Scope::Diff => entries.extend(registered(&commands, PaletteGroup::Diff)),
+        PaletteGroupScope::Diff => entries.extend(registered(&commands, PaletteGroup::Diff)),
     }
     entries
 }
@@ -257,7 +257,7 @@ fn file_entries() -> Vec<Entry> {
         let shown = crate::languages::label(&choice);
         entry(
             tf!("Language: {}", shown),
-            format!("language: {name}"),
+            format!("language: {}", name.to_lowercase()),
             Run::Document(DocumentEvent::Choose(choice)),
         )
         .with_keywords(&["syntax mode"])
@@ -271,7 +271,7 @@ mod tests {
 
     /// 並んだ項目を、表の行は一覧（[`PaletteGroup`]）の名前に、値で増える項目は `(values)` にして、
     /// 続く同じものを 1 つにまとめる（一覧の中身ではなく、一覧の並びだけを見る）
-    fn groups(scope: Scope<'_>) -> Vec<String> {
+    fn groups(scope: PaletteGroupScope<'_>) -> Vec<String> {
         let commands = registry::commands();
         let mut groups: Vec<String> = Vec::new();
         for entry in entries(scope) {
@@ -295,7 +295,7 @@ mod tests {
     fn each_tab_lists_its_own_groups_after_the_workspace() {
         let others = [(DocumentId::new(1), "memo".to_string())];
         assert_eq!(
-            groups(Scope::Document { others: &others }),
+            groups(PaletteGroupScope::Document { others: &others }),
             [
                 "Workspace",
                 "Document",
@@ -305,14 +305,17 @@ mod tests {
                 "(values)"
             ]
         );
-        assert_eq!(groups(Scope::Diff), ["Workspace", "Diff"]);
+        assert_eq!(groups(PaletteGroupScope::Diff), ["Workspace", "Diff"]);
     }
 
     /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）
     #[test]
     fn names_are_unique_in_every_scope() {
         let others = [(DocumentId::new(1), "memo".to_string())];
-        for scope in [Scope::Document { others: &others }, Scope::Diff] {
+        for scope in [
+            PaletteGroupScope::Document { others: &others },
+            PaletteGroupScope::Diff,
+        ] {
             let entries = entries(scope);
             let english: std::collections::BTreeSet<_> =
                 entries.iter().map(|entry| entry.name.as_str()).collect();
@@ -326,15 +329,20 @@ mod tests {
     /// どのタブでも、項目の主に出す名前をそのまま打つと、その項目がいちばん上に来る（あいまい検索の並び）
     #[test]
     fn typing_a_whole_name_puts_that_entry_first() {
-        use zz_core::search::fuzzy::{Query, rank};
+        use zz_core::app::fuzzy::{FuzzyQuery, rank};
         let others = [(DocumentId::new(1), "memo".to_string())];
-        for scope in [Scope::Document { others: &others }, Scope::Diff] {
+        for scope in [
+            PaletteGroupScope::Document { others: &others },
+            PaletteGroupScope::Diff,
+        ] {
             let entries = entries(scope);
             let texts: Vec<Vec<&str>> = entries.iter().map(Entry::texts).collect();
             let misplaced: Vec<(&str, &str)> = entries
                 .iter()
                 .filter_map(|entry| {
-                    let top = rank(&Query::new(&entry.name), &texts, &[]).first()?.index;
+                    let top = rank(&FuzzyQuery::new(&entry.name), &texts, &[])
+                        .first()?
+                        .index;
                     let top = entries[top].name.as_str();
                     (top != entry.name).then_some((entry.name.as_str(), top))
                 })
@@ -347,12 +355,14 @@ mod tests {
     /// （一覧を足したのに [`entries`] に並べ忘れると見つかる）
     #[test]
     fn every_command_for_the_palette_is_listed() {
-        let shown: std::collections::BTreeSet<String> =
-            [Scope::Document { others: &[] }, Scope::Diff]
-                .into_iter()
-                .flat_map(entries)
-                .map(|entry| entry.name)
-                .collect();
+        let shown: std::collections::BTreeSet<String> = [
+            PaletteGroupScope::Document { others: &[] },
+            PaletteGroupScope::Diff,
+        ]
+        .into_iter()
+        .flat_map(entries)
+        .map(|entry| entry.name)
+        .collect();
         let missing: Vec<&str> = registry::commands()
             .iter()
             .filter_map(|command| command.palette.as_ref())

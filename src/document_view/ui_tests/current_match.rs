@@ -13,16 +13,19 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::search::marks::MarkKind::{self, Current, Match};
+use zz_core::pattern::match_marks::MatchMarkKind::{self, Current, Match};
 
 use super::super::DocumentView;
 use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use super::{act, keys, open, selected, summary, text, without_vim};
-use crate::actions::ShowFind;
+use crate::actions::OpenFind;
 use crate::test_support::{click, render};
 
 /// 描いてから、塗っている一致と種類を読む
-fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(Range<usize>, MarkKind)> {
+fn marks(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(Range<usize>, MatchMarkKind)> {
     render(cx);
     view.read_with(cx, |view, _| view.search_mark_kinds())
 }
@@ -30,8 +33,8 @@ fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(Range<
 /// 範囲に種類を付ける
 fn kinds<const N: usize>(
     ranges: [Range<usize>; N],
-    kinds: [MarkKind; N],
-) -> Vec<(Range<usize>, MarkKind)> {
+    kinds: [MatchMarkKind; N],
+) -> Vec<(Range<usize>, MatchMarkKind)> {
     ranges.into_iter().zip(kinds).collect()
 }
 
@@ -104,7 +107,7 @@ fn the_current_match_uses_the_same_alpha_as_the_table(cx: &mut TestAppContext) {
 fn the_find_bar_marks_its_matches_and_the_selected_one(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, without_vim);
     assert_eq!(marks(&view, cx), []);
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(marks(&view, cx), [], "語がない");
     keys(cx, "foo");
     assert_eq!(marks(&view, cx), kinds(FOOS, [Current, Match, Match]));
@@ -120,7 +123,7 @@ fn the_find_bar_marks_its_matches_and_the_selected_one(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_find_bar_marks_follow_the_toggles(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "Foo foo f.o\n", without_vim);
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     keys(cx, "f.o");
     assert_eq!(marks(&view, cx), kinds([8..11], [Current]), "文字どおり");
     click(cx, "regex");
@@ -143,7 +146,7 @@ fn the_find_bar_marks_win_over_the_vim_search(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "/ba<enter>");
     assert_eq!(marks(&view, cx), kinds([4..6, 12..14], [Current, Match]));
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(marks(&view, cx), [], "語がなければ何も塗らない");
     keys(cx, "foo");
     assert_eq!(marks(&view, cx), kinds(FOOS, [Match, Current, Match]));
@@ -162,7 +165,7 @@ fn the_find_bar_marks_only_lines_near_the_screen(cx: &mut TestAppContext) {
     let line = "a".repeat(40);
     let big = format!("{line}\n").repeat(5_000);
     let (view, cx) = open(cx, "big.txt", &big, without_vim);
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     keys(cx, "a");
     let marked = marks(&view, cx);
     let shown = view

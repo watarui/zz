@@ -80,15 +80,15 @@ level = "info"                   # Log verbosity (open it with "zz: open log" in
 [keys.shortcuts]
 # Keys of app commands: "command id" = "key" or ["key", ...]. They replace the default keys of the command (an empty array only removes them)
 # and win over Vim keys. Quote the id; the ids are in the key list ("zz: show keys" in the palette). Write keys as ctrl-s, cmd-shift-p, alt-enter
-# "workspace.save" = "ctrl-s"
+# "file.save" = "ctrl-s"
 # "edit.select_all" = ["ctrl-a"]
 
 [keys.leader]
 # App commands run with <Leader> and one more key in Vim's Normal / Visual mode and in the table: "key" = "command id" ("none" removes a default)
-f = "file_finder.toggle"         # Find a file
-p = "command_palette.toggle"     # Command palette
-"/" = "search.find"              # Find bar
-d = "git.compare_with_head"      # Compare with the last commit
+f = "palette.go_to_file"         # Find a file
+p = "palette.commands"           # Command palette
+"/" = "find.open"                # Find bar
+d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Key list
 "?" = "key_guide.toggle"         # Key guide
 "##;

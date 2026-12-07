@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::search::{CaseChange, Replacement, ReplacementPiece};
+use crate::pattern::{CaseChange, Replacement, ReplacementPiece};
 
 use super::is_space;
 
@@ -18,7 +18,7 @@ pub struct Substitute {
     pub replacement: String,
     pub occurrences: Occurrences,
     /// `None` なら smartcase（パターンに大文字があれば区別する）
-    pub case: Option<crate::search::CaseSensitivity>,
+    pub case: Option<crate::pattern::CaseSensitivity>,
 }
 
 /// 1 行の中で置き換える数
@@ -69,9 +69,9 @@ impl Substitute {
             return None;
         }
         let case = if flags.contains('I') {
-            Some(crate::search::CaseSensitivity::Sensitive)
+            Some(crate::pattern::CaseSensitivity::Sensitive)
         } else if flags.contains('i') {
-            Some(crate::search::CaseSensitivity::Insensitive)
+            Some(crate::pattern::CaseSensitivity::Insensitive)
         } else {
             None
         };

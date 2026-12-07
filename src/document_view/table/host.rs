@@ -2,7 +2,7 @@
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
 //! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`）と、操作
-//!   （`table_request`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
+//!   （`table_op`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
 //!   （[`Outcome`]）は戻り値でその場で受ける
 //! - 表の中で始まったこと（マウス・表の入力欄）の知らせ（`Outcome`）は、`open_table` で作る購読で受ける
 //! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
@@ -16,7 +16,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
-use zz_core::search::Direction;
+use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::sheet::found::Matches;
@@ -29,9 +29,9 @@ use super::{
     TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    ResetColumnWidths, ShowFilter, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
+    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
+    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UseRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -312,16 +312,16 @@ impl DocumentView {
 
     /// メニュー・コマンドパレット・ショートカットからの操作を表に当てる。表表示でなければ false
     /// （クリップボードの操作はエディタに回してもらう）
-    pub(in crate::document_view) fn table_request(
+    pub(in crate::document_view) fn table_op(
         &mut self,
-        request: TableOp,
+        op: TableOp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let outcome = pane.update(cx, |pane, cx| pane.run(request, window, cx));
+        let outcome = pane.update(cx, |pane, cx| pane.run(op, window, cx));
         self.apply_table(&outcome, window, cx);
         cx.notify();
         true
@@ -347,9 +347,9 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
-        fn on<A: Action>(element: Div, request: TableOp, cx: &mut Context<DocumentView>) -> Div {
+        fn on<A: Action>(element: Div, op: TableOp, cx: &mut Context<DocumentView>) -> Div {
             element.on_action(cx.listener(move |this, _: &A, window, cx| {
-                if !this.table_request(request, window, cx) {
+                if !this.table_op(op, window, cx) {
                     this.notify_table_only(cx);
                 }
             }))
@@ -357,15 +357,15 @@ impl DocumentView {
         let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
             .on_action(cx.listener(Self::toggle_table))
-            .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
-                this.table_request(TableOp::HideFilter, window, cx);
+            .on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
+                this.table_op(TableOp::ClearFilter, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &HideSort, window, cx| {
-                this.table_request(TableOp::HideSort, window, cx);
+            .on_action(cx.listener(|this, _: &CloseSort, window, cx| {
+                this.table_op(TableOp::CloseSort, window, cx);
             }));
-        let element = on::<ShowFilter>(element, TableOp::ShowFilter, cx);
-        let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
-        let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
+        let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);
+        let element = on::<FilterByCellValue>(element, TableOp::FilterByCellValue, cx);
+        let element = on::<OpenSort>(element, TableOp::OpenSort, cx);
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
         let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);
         let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
@@ -496,7 +496,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(TableOp::HideFilter, window, cx);
+            this.table_op(TableOp::ClearFilter, window, cx);
         });
         self.body.table()?.read(cx).filter_bar(on_close, cx)
     }
@@ -507,7 +507,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_request(TableOp::HideSort, window, cx);
+            this.table_op(TableOp::CloseSort, window, cx);
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }

@@ -326,22 +326,22 @@ impl DocumentView {
                 Self::read_clipboard_later(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
-                if !this.table_request(TableOp::Clip(Clip::Cut), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Cut), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
-                if !this.table_request(TableOp::Clip(Clip::Paste), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Paste), w, cx) {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Copy, w, cx| {
-                if !this.table_request(TableOp::Clip(Clip::Copy), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Copy), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
-                if !this.table_request(TableOp::Clip(Clip::SelectAll), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::SelectAll), w, cx) {
                     this.forward(action, w, cx);
                 }
             }))

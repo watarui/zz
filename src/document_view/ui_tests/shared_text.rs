@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::TestAppContext;
 
 use super::{open_scratch, text};
-use crate::actions::ShowFind;
+use crate::actions::OpenFind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press};
 
@@ -66,7 +66,7 @@ fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContex
 fn the_find_bar_and_saving_see_the_latest_version(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one two\n"));
     let (view, cx) = super::open_in(cx, &host, "/w/a.txt", super::without_vim);
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     keys(cx, "two");
     let matches = |view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestContext| {
         view.read_with(cx, |view, _| view.find.machine().matches().len())

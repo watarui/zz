@@ -6,7 +6,7 @@ use std::ops::Range;
 
 /// テキストの一部の置き換え。`range` は置き換える前のテキストでの範囲。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Replacement {
+pub struct TextEdit {
     pub range: Range<usize>,
     pub text: String,
 }

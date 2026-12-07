@@ -4,7 +4,7 @@
 //! Ex コマンドは `execute.rs` に渡す。
 
 use crate::key::{Key, KeyInput, Millis};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Prompt, VimEffect};
 use crate::vim::state::{CommandLine, Mode, Operator, SmartCase, Typing};

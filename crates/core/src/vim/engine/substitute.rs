@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::search::{Replacement, SearchQuery};
+use crate::pattern::{Pattern, Replacement};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};
@@ -13,7 +13,7 @@ use super::search::vim_query;
 
 /// 1 行を置換した結果と、置き換えた数
 fn substitute_line(
-    query: &SearchQuery,
+    query: &Pattern,
     content: String,
     replacement: &Replacement,
     occurrences: Occurrences,

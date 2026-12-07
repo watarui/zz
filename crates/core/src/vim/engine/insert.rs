@@ -13,7 +13,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::transform::lists::Lists;
 use crate::vim::command::VimEffect;

@@ -61,9 +61,9 @@ pub struct KeysConfig {
 
 /// `<Leader>` のあとの 1 文字の既定の割り当て
 const DEFAULT_LEADER: &[(char, CommandId)] = &[
-    ('f', CommandId::ToggleFileFinder),
-    ('p', CommandId::TogglePalette),
-    ('/', CommandId::ShowFind),
+    ('f', CommandId::GoToFile),
+    ('p', CommandId::ToggleCommandPalette),
+    ('/', CommandId::OpenFind),
     ('d', CommandId::CompareWithHead),
     ('k', CommandId::ShowKeys),
     ('?', CommandId::ToggleKeyGuide),
@@ -145,12 +145,12 @@ mod tests {
         assert_eq!(
             keys.leader_commands().collect::<Vec<_>>(),
             [
-                ('/', CommandId::ShowFind),
+                ('/', CommandId::OpenFind),
                 ('?', CommandId::ToggleKeyGuide),
                 ('d', CommandId::CompareWithHead),
-                ('f', CommandId::ToggleFileFinder),
+                ('f', CommandId::GoToFile),
                 ('k', CommandId::ShowKeys),
-                ('p', CommandId::TogglePalette),
+                ('p', CommandId::ToggleCommandPalette),
             ]
         );
         keys.leader.insert('d', None);

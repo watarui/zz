@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, Keymap};
 
 use super::{act, active_path, file, input, open_path, open_with, palette_open, press, session};
-use crate::actions::{SelectTab1, SelectTab2, ShowFilter, TogglePalette};
+use crate::actions::{OpenFilter, SelectTab1, SelectTab2, ToggleCommandPalette};
 use crate::document_view::{DocumentView, FocusPlace};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
@@ -133,7 +133,7 @@ fn switching_tabs_while_editing_a_cell(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     let (workspace, text, table, cx) = open_text_and_table(cx);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&table, cx), FocusPlace::FilterInput);
     keys(cx, "e");
     act(cx, SelectTab1);
@@ -152,7 +152,7 @@ fn switching_tabs_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContext) {
     let (workspace, _text, table, cx) = open_text_and_table(cx);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     input(cx, "table: insert row below");
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
@@ -167,7 +167,7 @@ fn table_command_from_the_palette_keeps_keys_in_the_table(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn closing_the_palette_returns_focus_to_the_table(cx: &mut TestAppContext) {
     let (workspace, _text, table, cx) = open_text_and_table(cx);
-    act(cx, TogglePalette);
+    act(cx, ToggleCommandPalette);
     assert!(palette_open(&workspace, cx));
     assert_eq!(place(&table, cx), FocusPlace::Elsewhere);
     press(cx, "escape");

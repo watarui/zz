@@ -17,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// 読み取り済みの置換文字列。
 ///
-/// Parse, Don't Validate: 置換のたびに文字列を読み直さず、[`super::SearchQuery::replacement`] で
+/// Parse, Don't Validate: 置換のたびに文字列を読み直さず、[`super::Pattern::replacement`] で
 /// 一度だけ「文字列」と「グループの参照」の並びに読む。どんな文字列も読めるので、作るのは total function。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replacement {

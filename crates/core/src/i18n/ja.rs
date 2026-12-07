@@ -640,6 +640,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
     ),
+    ("Go to File…", "ファイルを検索…"),
     (
         "Go to tab by number (:b 3). :b# goes back to the tab you came from",
         "番号のタブへ移る（:b 3）。:b# は前にいたタブへ戻る",

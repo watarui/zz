@@ -18,7 +18,7 @@ use super::super::DocumentView;
 use super::super::key_guide::BAND_ID;
 use super::super::status_bar::{KEY_GUIDE_HINT_ID, MODE_BADGE_ID};
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
-use crate::actions::ShowFind;
+use crate::actions::OpenFind;
 use crate::test_support::render;
 
 const TEXT: &str = "first line\nsecond \"quoted\" line\nthird line\n";
@@ -337,7 +337,7 @@ fn moving_the_focus_away_hides_the_hints(cx: &mut TestAppContext) {
     keys(cx, "g");
     pause(cx);
     assert!(drawn(cx));
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert!(!drawn(cx));
     assert_eq!(hints(&view, cx), None);
 }
@@ -713,7 +713,7 @@ fn moving_the_focus_away_closes_the_overview(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "<f1>");
     assert!(drawn(cx));
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(overview(&view, cx), None);
     assert!(!drawn(cx));
 }

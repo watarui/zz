@@ -1,5 +1,5 @@
-//! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
-//! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
+//! コマンドの表（レジストリ）。キーの割り当て（[`crate::shortcuts`]）・コマンドパレットの項目
+//! （[`crate::palette_entries`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
 //! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの
@@ -14,7 +14,7 @@
 //! 割り当てたものを使う（文脈なしは、いちばん深い文脈と同じ深さに数える）。そのため、同じキーを文脈の重なる
 //! 別々のコマンドに割り当てるときは、先に効かせたいほうを後ろの行に置く（一覧の上下は、Linux の Ctrl-P の
 //! ファイルの検索より後ろ、macOS の Emacs 風のキーより前）。文脈の重なる同じキーは決めたものだけにし、
-//! その順を `keymap` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
+//! その順を `shortcuts` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーと右クリックメニューはまとまり（[`MenuGroup`]・
 //! [`TabMenuGroup`]・[`EditorMenuGroup`]・[`TableMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
@@ -42,19 +42,19 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, CloseOtherTabs, CloseTab, CloseTabsToRight,
-    CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyAsMarkdown,
-    CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
-    FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, HideFilter, HideFind, HideSort, InsertColumnLeft, InsertColumnRight,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
+    CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
+    CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
+    FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
+    FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
-    OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
-    Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFilter, ShowFind, ShowKeys,
-    ShowReplace, ShowSort, TABLE_CONTEXT, ToggleDiffLayout, ToggleDiffScope, ToggleFileFinder,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePalette, TogglePin, ToggleReadOnly,
-    ToggleTable, ToggleVim, ToggleWrap, UseRowAsHeader, UseSelectionForFind,
+    OpenFilter, OpenFind, OpenLog, OpenSettings, OpenSort, OpenSyntaxFolder, OpenThemesFolder,
+    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
+    SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
+    ShowReplace, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
+    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
+    ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -65,25 +65,25 @@ use zz_core::vim::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
-use Keys::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, Toggle};
+use KeyNotation::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
 use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
-/// キーの書き方（OS に依らない）。その OS のキーにするのは `keymap`。
+/// キーの書き方（OS に依らない）。その OS のキーにするのは `shortcuts`。
 ///
-/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`Keys::Primary`]）。Linux で Cmd キーを
-/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`Keys::PrimaryOrSuper`]）、コピー / ペースト / カットは
+/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`KeyNotation::Primary`]）。Linux で Cmd キーを
+/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`KeyNotation::PrimaryOrSuper`]）、コピー / ペースト / カットは
 /// `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Keys {
+pub enum KeyNotation {
     /// どの OS でもこのキー
     Exact(&'static str),
     /// macOS では Cmd、Linux では Ctrl を付ける
     Primary(&'static str),
-    /// [`Keys::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
+    /// [`KeyNotation::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
     /// （Cmd を Ctrl 系に変換する設定でも、変換しないキーは Super のまま届くため）
     PrimaryOrSuper(&'static str),
     /// 表示の切り替えに使う修飾キー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）を付ける
-    Toggle(&'static str),
+    ViewToggle(&'static str),
     /// macOS と Linux で違うキー
     PerOs {
         macos: &'static str,
@@ -94,10 +94,10 @@ pub enum Keys {
 }
 
 /// 既定のキー 1 つ
-pub struct Binding {
+pub struct DefaultKey {
     /// 割り当てる文脈（`None` は文脈なし）。この順に割り当てる
     pub contexts: &'static [Option<&'static str>],
-    pub keys: Keys,
+    pub keys: KeyNotation,
     /// そのキーにした根拠（キーの台帳に出す）
     pub basis: Basis,
 }
@@ -345,7 +345,7 @@ pub struct CommandRow {
     /// 実行するときに送る Action
     pub action: Box<dyn Action>,
     /// 既定のキー（割り当てる順）
-    pub keys: Vec<Binding>,
+    pub keys: Vec<DefaultKey>,
     /// コマンドパレットの項目（パレットに並べないものは `None`）
     pub palette: Option<PaletteItem>,
     /// メニューバーの項目（メニューに置かないものは `None`）
@@ -403,12 +403,12 @@ impl CommandRow {
     }
 
     /// 文脈なしで受けるキーを足す
-    fn key(self, keys: Keys) -> Self {
+    fn key(self, keys: KeyNotation) -> Self {
         self.key_in(GLOBAL, keys)
     }
 
     /// `contexts` で受けるキーを足す
-    fn key_in(self, contexts: &'static [Option<&'static str>], keys: Keys) -> Self {
+    fn key_in(self, contexts: &'static [Option<&'static str>], keys: KeyNotation) -> Self {
         self.bind(contexts, keys, Basis::Common)
     }
 
@@ -416,14 +416,19 @@ impl CommandRow {
     fn key_in_because(
         self,
         contexts: &'static [Option<&'static str>],
-        keys: Keys,
+        keys: KeyNotation,
         reason: &'static str,
     ) -> Self {
         self.bind(contexts, keys, Basis::Chosen(reason))
     }
 
-    fn bind(mut self, contexts: &'static [Option<&'static str>], keys: Keys, basis: Basis) -> Self {
-        self.keys.push(Binding {
+    fn bind(
+        mut self,
+        contexts: &'static [Option<&'static str>],
+        keys: KeyNotation,
+        basis: Basis,
+    ) -> Self {
+        self.keys.push(DefaultKey {
             contexts,
             keys,
             basis,
@@ -688,7 +693,7 @@ pub fn commands() -> Vec<CommandRow> {
                 &[],
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("Open…")),
-        command(CommandId::TogglePalette, TogglePalette)
+        command(CommandId::ToggleCommandPalette, ToggleCommandPalette)
             .key(PrimaryOrSuper("shift-p"))
             .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette"))
             .editor_menu(
@@ -701,19 +706,19 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Command Palette…"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::ToggleFileFinder, ToggleFileFinder)
+        command(CommandId::GoToFile, GoToFile)
             .key(PrimaryOrSuper("p"))
             .palette(
                 PaletteGroup::Workspace,
-                "file finder: toggle",
+                "palette: go to file",
                 zz_core::text!("Find File"),
                 &["find file open recent"],
             )
-            .menu(MenuGroup::ViewPickers, zz_core::text!("Find File")),
-        command(CommandId::ToggleThemeSelector, SelectTheme)
+            .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),
+        command(CommandId::SelectTheme, SelectTheme)
             .palette(
                 PaletteGroup::Workspace,
-                "theme selector: toggle",
+                "palette: select theme",
                 zz_core::text!("Select Theme"),
                 &["color scheme"],
             )
@@ -885,7 +890,7 @@ pub fn commands() -> Vec<CommandRow> {
             &["full flexible minimal shorten names width"],
         ),
         command(CommandId::ToggleVim, ToggleVim)
-            .key(Toggle("v"))
+            .key(ViewToggle("v"))
             .palette(
                 PaletteGroup::Workspace,
                 "vim: toggle",
@@ -898,7 +903,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(PrimaryOrSuper("s"))
             .palette(
                 PaletteGroup::Document,
-                "workspace: save",
+                "file: save",
                 zz_core::text!("Save"),
                 &["write"],
             )
@@ -907,7 +912,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key(PrimaryOrSuper("shift-s"))
             .palette(
                 PaletteGroup::Document,
-                "workspace: save as",
+                "file: save as",
                 zz_core::text!("Save As"),
                 &[],
             )
@@ -936,11 +941,11 @@ pub fn commands() -> Vec<CommandRow> {
             .menu(MenuGroup::TabFile, zz_core::text!("Reveal in Finder"))
             .tab_menu(TabMenuGroup::File, REVEAL_LABEL, DisabledWithoutPath),
         // MARK: 検索（エディタコンポーネントにも検索があるので、入力欄の中でもこちらを先に受ける）
-        command(CommandId::ShowFind, ShowFind)
+        command(CommandId::OpenFind, OpenFind)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("f"))
             .palette(
                 PaletteGroup::Document,
-                "search: find",
+                "find: open",
                 zz_core::text!("Find"),
                 &["search"],
             )
@@ -961,7 +966,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .palette(
                 PaletteGroup::Document,
-                "search: replace",
+                "find: replace",
                 zz_core::text!("Replace"),
                 &[],
             )
@@ -987,7 +992,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::FocusPreviousFindField, FocusPreviousFindField)
             .key_in(FIND_FIELDS, Exact("shift-tab"))
             .about(zz_core::text!("Previous Field of the Find Bar")),
-        command(CommandId::CloseSearch, HideFind)
+        command(CommandId::CloseFind, CloseFind)
             .key_in(FIND_BAR, Exact("escape"))
             .about(zz_core::text!("Close the Find Bar")),
         // MARK: 編集（エディタコンポーネントの Action）
@@ -1087,7 +1092,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("d"))
             .palette(
                 PaletteGroup::Document,
-                "editor: select next occurrence",
+                "edit: select next occurrence",
                 zz_core::text!("Select Next Occurrence"),
                 &["multi cursor"],
             )
@@ -1096,21 +1101,21 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Select Next Occurrence"),
             ),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
-        command(CommandId::ToggleSoftWrap, ToggleWrap)
-            .key(Toggle("w"))
+        command(CommandId::ToggleSoftWrap, ToggleSoftWrap)
+            .key(ViewToggle("w"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle soft wrap",
+                "edit: toggle soft wrap",
                 zz_core::text!("Toggle Soft Wrap"),
                 &[],
                 PaletteRun::Document(DocumentEvent::SetOption(VimOption::Wrap, vim::Toggle::Flip)),
             )
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Soft Wrap")),
         command(CommandId::ToggleLineNumbers, ToggleLineNumbers)
-            .key(Toggle("l"))
+            .key(ViewToggle("l"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle line numbers",
+                "edit: toggle line numbers",
                 zz_core::text!("Toggle Line Numbers"),
                 &[],
                 PaletteRun::Document(DocumentEvent::SetOption(
@@ -1123,10 +1128,10 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Toggle Line Numbers"),
             ),
         command(CommandId::ToggleInvisibles, ToggleInvisibles)
-            .key(Toggle("i"))
+            .key(ViewToggle("i"))
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle invisibles",
+                "edit: toggle invisibles",
                 zz_core::text!("Toggle Invisibles"),
                 &["whitespace list"],
                 PaletteRun::Document(DocumentEvent::SetOption(
@@ -1138,7 +1143,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ToggleReadOnly, ToggleReadOnly)
             .palette_runs(
                 PaletteGroup::Document,
-                "editor: toggle read only",
+                "edit: toggle read only",
                 zz_core::text!("Toggle Read-Only"),
                 &["lock"],
                 PaletteRun::Document(DocumentEvent::ToggleReadOnly),
@@ -1146,7 +1151,7 @@ pub fn commands() -> Vec<CommandRow> {
             .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
         // MARK: 表（CSV / TSV）
         command(CommandId::ToggleTable, ToggleTable)
-            .key(Toggle("t"))
+            .key(ViewToggle("t"))
             .palette(
                 PaletteGroup::Table,
                 "table: toggle",
@@ -1235,7 +1240,7 @@ pub fn commands() -> Vec<CommandRow> {
                 TableMenuState::DisabledWhenReadOnly,
             ),
         // 絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
-        command(CommandId::FilterRows, ShowFilter)
+        command(CommandId::OpenFilter, OpenFilter)
             .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-f"))
             .palette(
                 PaletteGroup::Table,
@@ -1249,7 +1254,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Filter…"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::FilterByCellValue, FilterByCell)
+        command(CommandId::FilterByCellValue, FilterByCellValue)
             .palette(
                 PaletteGroup::Table,
                 "table: filter by cell value",
@@ -1261,7 +1266,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Filter by This Cell's Value"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::ClearFilter, HideFilter)
+        command(CommandId::ClearFilter, ClearFilter)
             .key_in(FILTER, Exact("escape"))
             .palette(
                 PaletteGroup::Table,
@@ -1275,7 +1280,7 @@ pub fn commands() -> Vec<CommandRow> {
                 TableMenuState::DisabledWithoutFilter,
             ),
         // 並べ替えのパネル（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
-        command(CommandId::ShowSort, ShowSort)
+        command(CommandId::OpenSort, OpenSort)
             .palette(
                 PaletteGroup::Table,
                 "table: sort",
@@ -1287,7 +1292,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Sort…"),
                 TableMenuState::DisabledWhenReadOnly,
             ),
-        command(CommandId::CloseSort, HideSort)
+        command(CommandId::CloseSort, CloseSort)
             .key_in(SORT, Exact("escape"))
             .about(zz_core::text!("Close the Sort Panel")),
         command(CommandId::CopyAsMarkdown, CopyAsMarkdown)
@@ -1352,7 +1357,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::CompareWithHead, CompareWithHead)
             .palette_runs(
                 PaletteGroup::Compare,
-                "git: compare with HEAD",
+                "diff: compare with head",
                 zz_core::text!("Compare: Last Commit (HEAD)"),
                 &["diff"],
                 PaletteRun::Compare(Compare::Head),

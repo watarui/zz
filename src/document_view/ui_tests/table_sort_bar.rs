@@ -13,7 +13,7 @@ use super::super::DocumentView;
 use super::{
     PEOPLE, act, body, cell, colored, cursor, keys, message, open, table, text, text_cursor,
 };
-use crate::actions::{HideSort, ShowFilter, ShowSort, ToggleReadOnly, ToggleTable};
+use crate::actions::{CloseSort, OpenFilter, OpenSort, ToggleReadOnly, ToggleTable};
 use crate::test_support::summary;
 
 /// `city` の昇順、同じなら `name` の降順に並べた [`PEOPLE`]
@@ -54,7 +54,7 @@ fn opens_empty_and_marks_headers_while_typing(cx: &mut TestAppContext) {
     assert!(!is_open(&view, cx));
     assert_eq!(marks(&view, cx), []);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));
     assert_eq!(
         query(&view, cx),
@@ -83,7 +83,7 @@ fn opens_empty_and_marks_headers_while_typing(cx: &mut TestAppContext) {
 fn enter_sorts_by_all_keys_in_one_undoable_edit_and_reports(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "city -name<enter>");
     assert_eq!(
         text(&view, cx),
@@ -114,7 +114,7 @@ fn undo_returns_to_the_cell_selected_before_sorting(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(1, 1), cx));
     cx.run_until_parked();
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "city<enter>");
     assert_eq!(
         text(&view, cx),
@@ -153,7 +153,7 @@ fn undo_returns_to_the_cell_selected_before_sorting(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_closes_without_changing_anything(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "name -city<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(marks(&view, cx), []);
@@ -162,9 +162,9 @@ fn escape_closes_without_changing_anything(cx: &mut TestAppContext) {
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0), "キーは表に届く");
     // やめた書き方は残さない（次に開くと空）
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(query(&view, cx), "");
-    act(cx, HideSort);
+    act(cx, CloseSort);
     assert!(!is_open(&view, cx));
 }
 
@@ -172,7 +172,7 @@ fn escape_closes_without_changing_anything(cx: &mut TestAppContext) {
 fn unreadable_word_is_shown_and_enter_does_not_apply(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(1, 1), cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "city nope");
     assert_eq!(error(&view, cx).as_deref(), Some("No such column: nope"));
     assert_eq!(marks(&view, cx), [mark(1, "①↑")], "読めた鍵の印は出す");
@@ -204,10 +204,10 @@ fn unreadable_word_is_shown_and_enter_does_not_apply(cx: &mut TestAppContext) {
 fn reopening_after_sorting_starts_empty(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "city -name<enter>");
     cx.update(|window, cx| window.click(cell(3, 0), cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(query(&view, cx), "", "前に並べ替えた書き方も入れない");
     assert_eq!(marks(&view, cx), []);
     // 空のまま Enter: 何も変えずに閉じる
@@ -220,7 +220,7 @@ fn reopening_after_sorting_starts_empty(cx: &mut TestAppContext) {
 fn selected_rows_are_the_only_rows_sorted(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "jVj");
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "-1<enter>");
     assert_eq!(
         text(&view, cx),
@@ -231,11 +231,11 @@ fn selected_rows_are_the_only_rows_sorted(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
     assert_eq!(body(&view, cx), [1, 3, 5]);
     // 絞り込みの入力欄を開いたまま、並べ替えバーを開ける
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));
     keys(cx, "-city name<enter>");
     assert_eq!(
@@ -255,7 +255,7 @@ fn works_together_with_the_filter_bar(cx: &mut TestAppContext) {
 fn read_only_tab_does_not_open_the_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, ToggleReadOnly);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
     assert_eq!(
         message(&view, cx),
@@ -263,14 +263,14 @@ fn read_only_tab_does_not_open_the_bar(cx: &mut TestAppContext) {
     );
     // 編集できるようにすれば開ける
     act(cx, ToggleReadOnly);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(is_open(&view, cx));
 }
 
 #[gpui_kit::test]
 fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, colored);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(!is_open(&view, cx));
     assert_eq!(
         message(&view, cx),
@@ -278,7 +278,7 @@ fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
     );
     // 表にしてから開き、テキスト表示に戻すとバーも消える（書きかけは当てない）
     act(cx, ToggleTable);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "-city");
     act(cx, ToggleTable);
     assert!(!is_open(&view, cx));
@@ -289,7 +289,7 @@ fn text_view_has_no_sort_bar(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn marks_follow_the_header_when_the_text_changes(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "city");
     assert_eq!(marks(&view, cx), [mark(1, "①↑")]);
     // バーを開いたまま、表の見出しのセルを書き換える
@@ -305,16 +305,16 @@ fn marks_follow_the_header_when_the_text_changes(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn showing_again_keeps_the_draft_and_only_focuses(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "name -city");
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(query(&view, cx), "name -city");
     assert!(is_open(&view, cx) && is_focused(&view, cx));
     // 表をクリックしてフォーカスが外れたあとでも、中身はそのままでフォーカスが戻る
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     cx.run_until_parked();
     assert!(is_open(&view, cx) && !is_focused(&view, cx));
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(query(&view, cx), "name -city", "空で開き直さない");
     assert!(is_focused(&view, cx));
     assert_eq!(marks(&view, cx), [mark(0, "①↑"), mark(1, "②↓")]);
@@ -324,7 +324,7 @@ fn showing_again_keeps_the_draft_and_only_focuses(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn sort_blocked_by_read_only_changes_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "name -city");
     act(cx, ToggleReadOnly);
     keys(cx, "<enter>");
@@ -335,7 +335,7 @@ fn sort_blocked_by_read_only_changes_nothing(cx: &mut TestAppContext) {
     );
     // 編集できるようにして開き直すと、空から打って並べ替えられる
     act(cx, ToggleReadOnly);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(query(&view, cx), "");
     keys(cx, "name -city<enter>");
     assert_eq!(
@@ -348,9 +348,9 @@ fn sort_blocked_by_read_only_changes_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_closes_only_the_sort_bar_when_the_filter_bar_is_also_open(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert!(is_open(&view, cx) && is_focused(&view, cx));
     keys(cx, "-city<esc>");
     assert!(!is_open(&view, cx) && !is_focused(&view, cx));
@@ -387,7 +387,7 @@ fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppC
     let (view, cx) = super::open_restored(cx, Document::restore(document.snapshot()), csv, 0);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     cx.run_until_parked();
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "n");
     assert_eq!(
         marks(&view, cx),
@@ -406,7 +406,7 @@ fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppC
         "Sorted by n (Smallest First), then name (Descending)"
     );
     // 1 行目の名前では指せない
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     keys(cx, "exported");
     assert_eq!(
         error(&view, cx).as_deref(),

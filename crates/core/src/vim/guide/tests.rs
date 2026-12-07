@@ -192,7 +192,7 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
     // 直前の検索（`gn`）
     memory.last_search = Some(LastSearch {
         pattern: "e".to_string(),
-        direction: crate::search::Direction::Forward,
+        direction: crate::pattern::Direction::Forward,
         smart_case: SmartCase::Applies,
         highlight: Highlight::Shown,
         source: SearchSource::Typed,

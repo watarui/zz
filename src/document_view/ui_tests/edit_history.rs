@@ -700,7 +700,7 @@ fn ctrl_y_in_insert_mode(cx: &mut TestAppContext) {
 fn other_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "x");
-    act(cx, crate::actions::ShowFind);
+    act(cx, crate::actions::OpenFind);
     keys(cx, "zz");
     let pattern = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.read(cx).find.pattern_field(window, cx).0)
@@ -755,7 +755,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), edited, "本文は変えない");
     keys(cx, "<esc>u");
     assert_eq!(text(&view, cx), edited, "セルを書いた分だけ戻る");
-    act(cx, crate::actions::ShowFilter);
+    act(cx, crate::actions::OpenFilter);
     keys(cx, "zz");
     let filter = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_filter);
     assert_eq!(filter(cx).as_deref(), Some("zz"));
@@ -768,7 +768,7 @@ fn table_inputs_keep_their_own_undo(cx: &mut TestAppContext) {
         "絞り込みの入力欄でやり直す"
     );
     keys(cx, "<esc>");
-    act(cx, crate::actions::ShowSort);
+    act(cx, crate::actions::OpenSort);
     keys(cx, "name");
     let sort = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::table_sort_query);
     assert_eq!(sort(cx).as_deref(), Some("name"));

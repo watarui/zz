@@ -8,7 +8,7 @@
 //! Insert モードか Vim OFF のときに使う。
 
 use gpui_kit::{Context, Window};
-use zz_core::search::occurrence;
+use zz_core::pattern::occurrence;
 
 use super::DocumentView;
 use super::messages::Severity;

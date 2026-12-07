@@ -741,11 +741,11 @@ mod tests {
         Leader {
             key: default_leader_key(),
             commands: vec![
-                command('/', CommandId::ShowFind, "Find"),
+                command('/', CommandId::OpenFind, "Find"),
                 command('d', CommandId::CompareWithHead, "Compare with HEAD"),
-                command('f', CommandId::ToggleFileFinder, "Go to File"),
+                command('f', CommandId::GoToFile, "Go to File"),
                 command('k', CommandId::ShowKeys, "Show Keys"),
-                command('p', CommandId::TogglePalette, "Command Palette"),
+                command('p', CommandId::ToggleCommandPalette, "Command Palette"),
             ],
         }
     }
@@ -1150,19 +1150,15 @@ mod tests {
             rows(&text),
             [
                 ["No.", "Key", "Command"],
-                ["6-1", "`<Leader>/`", "Find `search.find`"],
+                ["6-1", "`<Leader>/`", "Find `find.open`"],
                 [
                     "6-2",
                     "`<Leader>d`",
-                    "Compare with HEAD `git.compare_with_head`"
+                    "Compare with HEAD `diff.compare_with_head`"
                 ],
-                ["6-3", "`<Leader>f`", "Go to File `file_finder.toggle`"],
+                ["6-3", "`<Leader>f`", "Go to File `palette.go_to_file`"],
                 ["6-4", "`<Leader>k`", "Show Keys `zz.show_keys`"],
-                [
-                    "6-5",
-                    "`<Leader>p`",
-                    "Command Palette `command_palette.toggle`"
-                ],
+                ["6-5", "`<Leader>p`", "Command Palette `palette.commands`"],
             ]
         );
         assert!(
@@ -1194,7 +1190,7 @@ mod tests {
             [
                 "6-3",
                 "`<Leader>f`",
-                "Save `workspace.save` (changed in settings)"
+                "Save `file.save` (changed in settings)"
             ]
         );
         assert_eq!(
@@ -1202,10 +1198,10 @@ mod tests {
             [
                 "6-6",
                 "`<Leader>w`",
-                "Save `workspace.save` (changed in settings)"
+                "Save `file.save` (changed in settings)"
             ]
         );
-        assert_eq!(listed[1][2], "Find `search.find`", "変えていない行");
+        assert_eq!(listed[1][2], "Find `find.open`", "変えていない行");
         let first = chapter(&text, 1);
         assert!(
             first.contains("| `,` (changed in settings) | N V |"),

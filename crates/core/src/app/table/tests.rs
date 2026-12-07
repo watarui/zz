@@ -1347,7 +1347,7 @@ fn with_leader(key: char) -> Harness {
             key: Some(Chord::Char(key)),
             commands: vec![LeaderCommand {
                 key: 'f',
-                command: CommandId::ToggleFileFinder,
+                command: CommandId::GoToFile,
                 label: "Find a file",
             }],
         },
@@ -1366,27 +1366,18 @@ fn leader_runs_app_commands_in_the_table() {
     assert_eq!(table.table.pending_keys(), "<Leader>");
     assert_eq!(hinted_keys(&table), ["f"]);
     table.keys("f");
-    assert_eq!(
-        table.log,
-        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
-    );
+    assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
     assert_eq!(table.table.pending_keys(), "");
     assert_eq!(table.cursor(), (0, 0));
 
     let mut table = with_leader(' ');
     table.keys("vj f");
-    assert_eq!(
-        table.log,
-        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
-    );
+    assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
     assert_eq!(table.selection(), Some((0, 0, 1, 0)));
 
     let mut table = with_leader(' ');
     table.keys("2 fj");
-    assert_eq!(
-        table.log,
-        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
-    );
+    assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
     assert_eq!(table.cursor(), (1, 0), "回数は残らない");
 
     // 割り当てのないキー・数字は打ちかけごと捨てる
@@ -1415,10 +1406,7 @@ fn leader_can_be_another_key_in_the_table() {
     table.keys(",");
     assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
     table.keys("f");
-    assert_eq!(
-        table.log,
-        [TableEffect::RunApp(CommandId::ToggleFileFinder)]
-    );
+    assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
 }
 
 /// キーの割り当ての表を差し替えると、表のキーとキーガイドも変わる（`h` `l` と `t` `T` を入れ替えた表）

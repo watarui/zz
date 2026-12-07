@@ -6,8 +6,8 @@
 
 use std::ops::Range;
 
-use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, PatternSyntax, SearchQuery};
+use crate::pattern::match_marks::{self, MatchMark};
+use crate::pattern::{CaseSensitivity, Pattern, PatternKind};
 use crate::text::TextSource;
 
 /// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
@@ -84,10 +84,10 @@ impl SearchHighlight {
         bytes: &Range<usize>,
         limit: usize,
     ) -> Vec<Range<usize>> {
-        let Some(span) = marks::line_span(text, lines) else {
+        let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
-        let Ok(query) = SearchQuery::new(&self.pattern, PatternSyntax::Regex, self.case) else {
+        let Ok(query) = Pattern::new(&self.pattern, PatternKind::Regex, self.case) else {
             return Vec::new();
         };
         let start = span.start;
@@ -106,14 +106,14 @@ impl SearchHighlight {
     /// （Visual モードなら選択の動く側の端）。
     ///
     /// 打っている間は飛ぶ先を今いる一致にし、ほかの一致とずれていれば重なる所を除く。それ以外はカーソルを
-    /// 含む一致（途中でもよい）を今いる一致にする（[`marks::marks`]）
+    /// 含む一致（途中でもよい）を今いる一致にする（[`match_marks::marks`]）
     #[must_use]
-    pub fn marks(&self, ranges: &[Range<usize>], cursor: usize) -> Vec<Mark> {
+    pub fn marks(&self, ranges: &[Range<usize>], cursor: usize) -> Vec<MatchMark> {
         let current = match &self.current {
             Current::Target(target) => target.clone(),
-            Current::AtCursor => marks::containing(ranges, cursor),
+            Current::AtCursor => match_marks::containing(ranges, cursor),
         };
-        marks::marks(ranges, current)
+        match_marks::marks(ranges, current)
     }
 }
 
@@ -126,7 +126,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::search::marks::MarkKind;
+    use crate::pattern::match_marks::MatchMarkKind;
     use crate::text::StringText;
 
     const NONE: [Range<usize>; 0] = [];
@@ -331,7 +331,7 @@ mod tests {
             let marked = highlight.marks(&ranges, cursor);
             let current: Vec<_> = marked
                 .iter()
-                .filter(|mark| mark.kind == MarkKind::Current)
+                .filter(|mark| mark.kind == MatchMarkKind::Current)
                 .map(|mark| mark.range.clone())
                 .collect();
             let under: Vec<_> = ranges.iter().filter(|range| range.contains(&cursor)).cloned().collect();
@@ -344,7 +344,7 @@ mod tests {
     /// 打っている間は、カーソルの位置によらず飛ぶ先を濃くする（見つからなければ、どれも同じ色）
     #[test]
     fn while_typing_the_target_is_current() {
-        use MarkKind::{Current as Now, Match};
+        use MatchMarkKind::{Current as Now, Match};
         let text = StringText::new("foo bar foo\nbaz foo\n");
         let kinds = |current: Current, cursor: usize| {
             let highlight =

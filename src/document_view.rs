@@ -6,7 +6,7 @@
 //!
 //! このファイルは [`DocumentView`] の定義・作り方・描き方（全体の流れ）だけを持ち、機能はモジュールに分けている。
 //! `DocumentView` が持つのは、土台（設定・外界・付帯情報・エディタコンポーネント）と、機能ごとの型が 1 つずつ
-//! （[`VimSide`] [`FindBar`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
+//! （[`VimSide`] [`FindBarView`] など）。新しい機能もフィールドを直に足さず、自分のモジュールに自分の型を持つ。
 //! 機能の中で済む処理はその型のメソッドにし、エディタ・フォーカス・知らせなど `DocumentView` 全体に触れる依頼は、
 //! 型がデータ（`FindBarEffect` など）で返して、ここで解釈する。機能のモジュールに `impl DocumentView` を書くのは、
 //! この解釈器と、アクション・キー・マウスの入口だけ。本文の場所に出すものの種類（テキスト・差分の一覧・表）は
@@ -97,7 +97,7 @@ use crate::host::Host;
 use crate::rope_text::RopeText;
 use cursor::Blink;
 use editor::editor_background;
-use find_bar::FindBar;
+use find_bar::FindBarView;
 use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
@@ -219,7 +219,7 @@ pub struct DocumentView {
     git: GitStatus,
 
     /// 検索・置換バー
-    find: FindBar,
+    find: FindBarView,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -304,7 +304,7 @@ impl DocumentView {
         let _span = crate::telemetry::span("document.new");
         let column_colors = ColumnColors::current(&config, cx);
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
-        let (find, find_subscriptions) = FindBar::new(window, cx);
+        let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
         // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる
         let theme_changed = cx.observe_global_in::<Theme>(window, |this, _, cx| {
@@ -723,7 +723,7 @@ impl DocumentView {
         element
             .on_action(cx.listener(Self::show_find))
             .on_action(cx.listener(Self::show_replace))
-            .on_action(cx.listener(Self::hide_find))
+            .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))

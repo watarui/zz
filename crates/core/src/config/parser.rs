@@ -698,9 +698,9 @@ color = "#808080"
         let outcome = parse(
             r#"
 [keys.shortcuts]
-"workspace.save" = "ctrl-s"
+"file.save" = "ctrl-s"
 "edit.select_all" = ["ctrl-a", "super-a"]
-"editor.select_next_occurrence" = []
+"edit.select_next_occurrence" = []
 "#,
         )
         .unwrap();
@@ -727,8 +727,8 @@ color = "#808080"
         let outcome = parse(
             r#"
 [keys.shortcuts]
-"workspace.save" = "ctrl-s"
-"workspace.sav" = "ctrl-s"
+"file.save" = "ctrl-s"
+"file.sav" = "ctrl-s"
 "edit.select_all" = ["ctrl-a", "control-a"]
 "tab.close" = 1
 "#,
@@ -742,8 +742,8 @@ color = "#808080"
             keys(&outcome),
             [
                 "keys.shortcuts.\"edit.select_all\"",
+                "keys.shortcuts.\"file.sav\"",
                 "keys.shortcuts.\"tab.close\"",
-                "keys.shortcuts.\"workspace.sav\"",
             ]
         );
         let messages: Vec<String> = outcome
@@ -755,13 +755,13 @@ color = "#808080"
             messages,
             [
                 "\"control-a\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
+                "\"file.sav\" is not a command",
                 "Invalid value for keys.shortcuts.\"tab.close\"",
-                "\"workspace.sav\" is not a command",
             ]
         );
         // ID を引用符で囲まないと TOML の入れ子の表になり、知らない ID として知らせる
-        let outcome = parse("[keys.shortcuts]\nworkspace.save = \"ctrl-s\"\n").unwrap();
-        assert_eq!(keys(&outcome), ["keys.shortcuts.\"workspace\""]);
+        let outcome = parse("[keys.shortcuts]\nfile.save = \"ctrl-s\"\n").unwrap();
+        assert_eq!(keys(&outcome), ["keys.shortcuts.\"file\""]);
         let outcome = parse("[keys]\nshortcuts = 1\n").unwrap();
         assert_eq!(keys(&outcome), ["keys.shortcuts"]);
         assert_eq!(
@@ -777,17 +777,17 @@ color = "#808080"
             r#"
 [keys.leader]
 d = "none"
-w = "workspace.save"
-" " = "command_palette.toggle"
+w = "file.save"
+" " = "palette.commands"
 f = "file_finder.togle"
-ab = "workspace.save"
+ab = "file.save"
 "#,
         )
         .unwrap();
         let mut expected = KeysConfig::default().leader;
         expected.insert('d', None);
         expected.insert('w', Some(CommandId::Save));
-        expected.insert(' ', Some(CommandId::TogglePalette));
+        expected.insert(' ', Some(CommandId::ToggleCommandPalette));
         assert_eq!(outcome.config.keys.leader, expected);
         assert_eq!(keys(&outcome), ["keys.leader.\"ab\"", "keys.leader.\"f\""]);
         assert_eq!(

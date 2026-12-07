@@ -57,7 +57,7 @@ use crate::sheet::edit::{Sort, SortKeys};
 use crate::sheet::shown::Shown;
 use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
-use crate::transform::edit::Replacement;
+use crate::transform::edit::TextEdit;
 use crate::vim::keymap::{self, Binding, Leader, PutSide};
 use crate::vim::{ModeKind, TabRequest};
 
@@ -192,7 +192,7 @@ pub enum TableAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableEffect {
     /// テキストを置き換える。当てたら索引を作り直して [`TableEvent::TextChanged`] を渡す
-    Replace(Replacement),
+    Replace(TextEdit),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
     OpenCellEditor {
         text: String,

@@ -140,7 +140,7 @@ impl DocumentView {
     }
 
     /// `:!コマンド`
-    pub(super) fn run_shell(
+    pub(super) fn run_external(
         &mut self,
         command: String,
         window: &mut Window,

@@ -26,7 +26,7 @@ fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Pane
 #[gpui_kit::test]
 fn a_key_given_in_settings_is_taken_by_the_app_in_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\ntwo\n", |config| {
-        assign(config, CommandId::ShowFind, "ctrl-u");
+        assign(config, CommandId::OpenFind, "ctrl-u");
     });
     keys(cx, "j");
     press(cx, "ctrl-u");
@@ -38,7 +38,7 @@ fn a_key_given_in_settings_is_taken_by_the_app_in_normal_mode(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_key_given_in_settings_is_taken_by_the_app_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\n", |config| {
-        assign(config, CommandId::ShowFind, "ctrl-u");
+        assign(config, CommandId::OpenFind, "ctrl-u");
     });
     keys(cx, "A");
     press(cx, "ctrl-u");
@@ -51,7 +51,7 @@ fn a_key_given_in_settings_is_taken_by_the_app_in_insert_mode(cx: &mut TestAppCo
 fn a_key_given_in_settings_is_taken_by_the_app_in_the_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, |config| {
         table(config);
-        assign(config, CommandId::ShowFind, "ctrl-d");
+        assign(config, CommandId::OpenFind, "ctrl-d");
     });
     press(cx, "ctrl-d");
     assert_eq!(panel(&view, cx), Some(Panel::Find));

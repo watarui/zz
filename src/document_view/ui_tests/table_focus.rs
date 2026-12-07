@@ -20,9 +20,9 @@ use super::{
     table, text, text_cursor,
 };
 use crate::actions::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
-    ResetColumnWidths, ShowFilter, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
+    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
+    NoHeaderRow, OpenFilter, OpenFind, OpenSort, ResetColumnWidths, ToggleTable, UseRowAsHeader,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -94,7 +94,7 @@ fn editing_a_cell_moves_focus_to_its_input_and_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn filter_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     keys(cx, "tokyo");
     // Enter: 条件は残して、表に戻る
@@ -105,7 +105,7 @@ fn filter_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
     // Escape: 条件を消して、表に戻る
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
@@ -119,14 +119,14 @@ fn filter_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn sort_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
     // Enter: 打った鍵（名前。もう並んでいる）で並べ替えて閉じる
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     keys(cx, "name<enter>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
@@ -179,14 +179,14 @@ fn command_line_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
 fn opening_a_bar_while_editing_commits_and_focuses_the_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     keys(cx, "sx");
-    act(cx, ShowFind);
+    act(cx, OpenFind);
     assert_eq!(draft(&view, cx), None);
     assert_eq!(text(&view, cx), "x,b,c\nd,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(place(&view, cx), FocusPlace::FindInput);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "jsy");
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(draft(&view, cx), None);
     assert_eq!(text(&view, cx), "x,b,c\ny,e,f\ng,h,i\nj,k,l\n");
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
@@ -266,7 +266,7 @@ fn toggling_to_text_while_editing_without_vim_commits_the_cell(cx: &mut TestAppC
 #[gpui_kit::test]
 fn pressing_cells_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     // バーの余白（閉じるボタンの右）を押すと、置き場所へ（根の要素がフォーカスを置き場所に置く）。
@@ -288,14 +288,14 @@ fn pressing_cells_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (1, 0));
     assert_eq!(filter(&view, cx).as_deref(), Some("tokyo"));
     // セルを押す: 表に戻る
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     click(cx, cell(3, 0));
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(cursor(&view, cx), (3, 0));
     assert_eq!(filter(&view, cx).as_deref(), Some("tokyo"));
     // ダブルクリック: セルを書き始める
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     cx.update(|window, cx| window.double_click(cell(5, 1), cx));
     cx.run_until_parked();
@@ -305,7 +305,7 @@ fn pressing_cells_while_the_filter_input_is_focused(cx: &mut TestAppContext) {
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     // 右クリック: そのセルへ動いて、表に戻る
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     cx.update(|window, cx| window.right_click(cell(1, 1), cx));
     cx.run_until_parked();
@@ -395,13 +395,13 @@ fn filter_and_sort_from_the_find_bar_focus_their_inputs(cx: &mut TestAppContext)
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "/");
     assert_eq!(place(&view, cx), FocusPlace::FindInput);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     keys(cx, "<esc>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "/");
     assert_eq!(place(&view, cx), FocusPlace::FindInput);
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
 }
 
@@ -427,11 +427,11 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
         (Box::new(SortNewestFirst), true),
         (Box::new(SortShortestFirst), true),
         (Box::new(SortLongestFirst), true),
-        (Box::new(ShowFilter), true),
-        (Box::new(HideFilter), false),
-        (Box::new(FilterByCell), true),
-        (Box::new(ShowSort), true),
-        (Box::new(HideSort), false),
+        (Box::new(OpenFilter), true),
+        (Box::new(ClearFilter), false),
+        (Box::new(FilterByCellValue), true),
+        (Box::new(OpenSort), true),
+        (Box::new(CloseSort), false),
         (Box::new(CopyAsMarkdown), true),
         (Box::new(UseRowAsHeader), true),
         (Box::new(NoHeaderRow), true),
@@ -466,7 +466,7 @@ fn filtering_away_the_cursor_row_moves_both_cursors(cx: &mut TestAppContext) {
     keys(cx, "jjl");
     assert_eq!(cursor(&view, cx), (2, 1));
     assert_eq!(text_cursor(&view, cx), offset_of(PEOPLE, 2, 1));
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tokyo");
     let (row, column) = cursor(&view, cx);
     assert!([1, 3, 5].contains(&row), "見える行へ: {row}");
@@ -512,7 +512,7 @@ fn header_row_follows_through_edits_and_undo(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn primary_a_in_the_filter_input_selects_its_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tok");
     cx.update(|window, cx| window.press(&primary("a"), cx));
     cx.run_until_parked();
@@ -560,7 +560,7 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(cursor(&view, cx), (2, 1), "打った文字で探す");
     keys(cx, "<esc>");
     // 絞り込みバー
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     click(cx, cell(1, 1));
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     press_input(cx, "filter-hide");
@@ -575,7 +575,7 @@ fn pressing_bar_inputs_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     // 並べ替えバー
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     click(cx, cell(1, 1));
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     press_input(cx, "sort-hide");
@@ -612,11 +612,11 @@ fn returning_to_the_window_keeps_focus_on_bar_inputs(cx: &mut TestAppContext) {
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::FindInput);
     keys(cx, "<esc>");
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::FilterInput);
     keys(cx, "<esc>");
-    act(cx, ShowSort);
+    act(cx, OpenSort);
     returned(&view, cx);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     // 表に戻っていれば、置き場所のまま
@@ -629,7 +629,7 @@ fn returning_to_the_window_keeps_focus_on_bar_inputs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn copying_in_a_bar_input_keeps_focus_there(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
-    act(cx, ShowFilter);
+    act(cx, OpenFilter);
     keys(cx, "tok");
     press(cx, &primary("a"));
     press(cx, &clipboard_key("c"));

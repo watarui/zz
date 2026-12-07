@@ -45,7 +45,7 @@ pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use keymap::Place;
 pub use state::Settings;
 
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine, Typing};
 

@@ -69,7 +69,7 @@ fn open_as<'a>(
 ) -> (Entity<DiffView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
@@ -504,7 +504,7 @@ fn open_limited<'a>(
 ) -> (Entity<DiffView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::keymap::bind(cx);
+        crate::shortcuts::bind(cx);
         crate::theme::load(cx);
     });
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());

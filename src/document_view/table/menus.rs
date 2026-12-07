@@ -231,16 +231,16 @@ impl MenuTarget {
 
 impl TablePane {
     /// メニュー・コマンドパレット・ショートカットからの操作を当てて、タブの画面に頼むことを返す
-    pub(super) fn run(&mut self, request: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
-        match request {
-            TableOp::ShowFilter => {
+    pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
+        match op {
+            TableOp::OpenFilter => {
                 self.show_filter(window, cx);
                 Outcome::default()
             }
-            TableOp::HideFilter => self.hide_filter(window, cx),
-            TableOp::FilterByCell => self.filter_by_cell(window, cx),
-            TableOp::ShowSort => self.show_sort(window, cx),
-            TableOp::HideSort => self.hide_sort(cx),
+            TableOp::ClearFilter => self.hide_filter(window, cx),
+            TableOp::FilterByCellValue => self.filter_by_cell(window, cx),
+            TableOp::OpenSort => self.show_sort(window, cx),
+            TableOp::CloseSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
             TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             TableOp::UseRowAsHeader => {
@@ -393,8 +393,8 @@ mod tests {
     #[test]
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
-            DeleteRows, HideFilter, InsertRowAbove, InsertRowBelow, NoHeaderRow, ShowFilter,
-            ShowSort, TogglePalette, ToggleTable, UseRowAsHeader,
+            ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
+            OpenSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
             let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
@@ -402,12 +402,12 @@ mod tests {
             names
         };
         let table: [&dyn gpui_kit::Action; 6] = [
-            &ShowSort,
-            &ShowFilter,
-            &HideFilter,
+            &OpenSort,
+            &OpenFilter,
+            &ClearFilter,
             &NoHeaderRow,
             &ToggleTable,
-            &TogglePalette,
+            &ToggleCommandPalette,
         ];
         let row: Vec<&dyn gpui_kit::Action> = [
             &InsertRowAbove as &dyn gpui_kit::Action,
