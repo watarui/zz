@@ -623,7 +623,7 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         (FIND_BAR, zz_core::text!("Find Bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
-        (FILTER, zz_core::text!("Table filter")),
+        (FILTER, zz_core::text!("Filter Bar")),
         (SORT, zz_core::text!("Sort panel")),
     ];
     if contexts.contains(&None) {
@@ -1248,7 +1248,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Table: Filter Rows"),
                 TABLE_KEYWORDS,
             )
-            .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Table"))
+            .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Bar"))
             .table_menu(
                 TableMenuGroup::Filter,
                 zz_core::text!("Filter…"),
