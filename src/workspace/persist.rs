@@ -213,7 +213,7 @@ pub(super) fn open_from_session<E: Display>(
         }
         (Some(text), Location::Scratch) => text,
         (None, Location::File(path)) => {
-            match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
+            match read_again(path, snapshot.encoding, &read) {
                 Ok(loaded) => {
                     snapshot.encoding = loaded.encoding;
                     // 読み直すので、区切り文字も今の言語から決め直す（読み込んだときの言語のものになる）
@@ -240,13 +240,23 @@ pub(super) fn open_from_session<E: Display>(
     })
 }
 
+/// セッションに残した文字コード `encoding` で読み直す。その文字コードで読めなければ、判別して読む
+/// （[`open_from_session`] の説明）
+fn read_again<E>(
+    path: &Path,
+    encoding: TextEncoding,
+    read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
+) -> Result<DecodedFile, E> {
+    read(path, Some(encoding)).or_else(|_| read(path, None))
+}
+
 /// 保存していない変更のあるタブの、元のファイルの混在の記録（読めない・混在がなくなっていたら `None`）
 fn mixed_record<E: Display>(
     path: &Path,
     snapshot: &Snapshot,
     read: &impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
 ) -> Option<OriginalLineEndings> {
-    match read(path, Some(snapshot.encoding)).or_else(|_| read(path, None)) {
+    match read_again(path, snapshot.encoding, read) {
         Ok(loaded) => judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original,
         Err(error) => {
             log::warn!("cannot reread line endings of {}: {error}", path.display());
