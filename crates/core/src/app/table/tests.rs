@@ -2170,7 +2170,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     let mut table = Harness::new(text);
     table.keys("jjl");
     let keys = sort_keys(&table, "city -n");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(
         table.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
         "見出しは動かさない。city が同じ行は n の大きい順"
@@ -2192,7 +2192,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     // 行を選んでいれば、その行だけ
     table.keys("ggjVj");
     let keys = sort_keys(&table, "name");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(
         table.text,
         "name,city,n\na,osaka,2\nb,tokyo,2\nc,tokyo,10\nd,osaka,1\n"
@@ -2207,7 +2207,7 @@ fn undoing_a_sort_returns_to_the_cell_before_sorting() {
     let mut table = Harness::new(text);
     table.keys("jl");
     let keys = sort_keys(&table, "city");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(table.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
     // 並べ替えたあとで動いても
     table.keys("jj");
@@ -2250,7 +2250,7 @@ fn sorting_sorted_rows_still_reports_the_keys() {
     let mut table = Harness::new("name,n\na,1\nb,2\n");
     let keys = sort_keys(&table, "n:num");
     let before = table.log.len();
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         table.log[before..],
@@ -2276,7 +2276,7 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
         .resolve(&table.sheet(), text, Some(1))
         .ready()
         .expect("keys");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(table.text, "exported,2026\nname,n\na,1\nb,2\n");
     let sorted = describe(&table.sheet(), text, Some(1), &keys);
     assert_eq!(sorted.keys().len(), 1);
@@ -2289,7 +2289,7 @@ fn read_only_does_not_sort_by_keys() {
     let mut table = Harness::new("name,n\nb,2\na,1\n");
     table.access = Access::ReadOnly;
     let keys = sort_keys(&table, "name");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\nb,2\na,1\n");
     assert_eq!(table.notices(), [Notice::ReadOnly]);
 }
@@ -2298,7 +2298,7 @@ fn read_only_does_not_sort_by_keys() {
 fn filtered_sort_by_keys_also_orders_hidden_rows() {
     let mut table = filtered("tokyo");
     let keys = sort_keys(&table, "city -name");
-    table.send(Event::SortBy(&keys));
+    table.send(Event::SortByKeys(&keys));
     assert_eq!(
         table.text,
         "name,city\ndan,kyoto\nbob,osaka\neve,tokyo\ncid,tokyo\nann,tokyo\n"

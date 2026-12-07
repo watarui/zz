@@ -153,7 +153,7 @@ impl TablePane {
         let keys = resolved.ready();
         let mut outcome = self.hide_sort(cx);
         if let Some(keys) = keys {
-            outcome.extend(self.handled(TableEvent::SortBy(&keys), window, cx));
+            outcome.extend(self.handled(TableEvent::SortByKeys(&keys), window, cx));
         }
         outcome
     }

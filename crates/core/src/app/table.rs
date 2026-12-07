@@ -172,7 +172,7 @@ pub enum Event<'a> {
     /// 絞り込みの条件が変わった（[`View::shown`] が変わった）。カーソルが隠れたら、近くの見える行へ動く
     Filtered,
     /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableAction::Sort`] と同じ）
-    SortBy(&'a SortKeys),
+    SortByKeys(&'a SortKeys),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -444,7 +444,7 @@ impl Step<'_, '_> {
             Event::Located { offset } => self.located(offset),
             Event::Opened { offset } => self.opened(offset),
             Event::Filtered => self.filtered(),
-            Event::SortBy(keys) => self.sort_by(keys),
+            Event::SortByKeys(keys) => self.sort_by(keys),
         }
         true
     }
