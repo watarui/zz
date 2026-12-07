@@ -577,6 +577,52 @@ fn global_norm_keeps_the_jumps_of_its_keys_out_of_the_jump_list(cx: &mut TestApp
     assert_eq!(text_cursor(&view, cx), "a\nb\n".len());
 }
 
+/// `text` を開いて `keys_to_send` を打ったあとの、本文とカーソルの行（0 始まり）
+fn after_keys(cx: &mut TestAppContext, text: &str, keys_to_send: &str) -> (String, usize) {
+    let (view, cx) = open(cx, "a.txt", text, text_view);
+    keys(cx, keys_to_send);
+    let after = super::text(&view, cx);
+    let line = after[..text_cursor(&view, cx)].matches('\n').count();
+    (after, line)
+}
+
+/// `:g/pattern/norm` のあとの `''`: 最初の行の最初のコマンドを打ち終えたときのカーソルが始める前の位置と同じなら、
+/// `''` は 1 つ前のものに戻る（Neovim の `checkpcmark`。最後のカーソルとは比べない）。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn global_norm_settles_the_context_mark_after_its_first_command(cx: &mut TestAppContext) {
+    for (keys_to_send, text, line) in [
+        // 始めた 3 行目で `0` を打つと同じ位置なので、`''` は `3G` の前の 1 行目
+        ("3G:g/c/norm 0<enter>''", "a\nb\nc\n", 0),
+        // 1 行目へ動いたので、`''` は始めた 3 行目
+        ("3G:g/a/norm 0<enter>''", "a\nb\nc\n", 2),
+        // 最初のコマンド `j` で始めた位置へ戻る（そのあとの `k` で離れても、比べるのは `j` のあと）
+        ("3G:g/b/norm jk<enter>''", "a\nb\nc\n", 0),
+        // Insert モードのコマンドは抜けてから比べる（`ix` のあとのカーソルは始めた位置）
+        ("3G:g/c/norm ix<enter>''", "a\nb\nxc\n", 0),
+        ("3G:g/c/norm Ax<enter>''", "a\nb\ncx\n", 2),
+        // 比べるのは最初の行だけ（1 行目で同じ位置なので、`''` は `gg` の前の 3 行目）
+        ("3Ggg:g/[ab]/norm 0<enter>''", "a\nb\nc\n", 2),
+    ] {
+        let after = after_keys(cx, "a\nb\nc\n", keys_to_send);
+        assert_eq!(after, (text.to_string(), line), "{keys_to_send}");
+    }
+}
+
+/// `:norm` で `c)` のあとに Insert モードを抜けた `''` は、次の行へ動く前のカーソルで決める（抜けたあとのカーソルが
+/// `''` と同じなので、どの行でも 1 つ前のものに戻る）。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn norm_settles_the_context_mark_before_moving_to_the_next_line(cx: &mut TestAppContext) {
+    let text = "a. b\nc. d\ne. f\ng. h\n";
+    for (keys_to_send, changed, line) in [
+        ("2G4G:1,3norm c)x<enter>''", "xb\nxd\nxf\ng. h\n", 1),
+        ("2G4G:%norm c)x<enter>''", "xb\nxd\nxf\nxh\n", 1),
+        ("3G4G:1,2norm c)x<enter>''", "xb\nxd\ne. f\ng. h\n", 2),
+    ] {
+        let after = after_keys(cx, text, keys_to_send);
+        assert_eq!(after, (changed.to_string(), line), "{keys_to_send}");
+    }
+}
+
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);

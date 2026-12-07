@@ -15,6 +15,7 @@ use std::ops::Range;
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{Notice, VimEffect};
+use crate::vim::jumplist::KeptJumps;
 use crate::vim::keymap::Motion;
 use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
 
@@ -70,12 +71,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.mark_position(INSERT_MARK, MarkJump::Exact)
     }
 
-    /// 飛ぶ前の位置を覚える: ジャンプリストに足し、`''` にする（Neovim の `setpcmark`）。コマンドのあとのカーソルと
-    /// 比べない（[`Self::settle_jumps`] の `checkpcmark` をしない）ので、あとのカーソルを Shell が決めるとき
-    /// （`:g/pattern/norm`）だけ使う
-    pub(super) fn remember_jump(&mut self, from: usize) {
+    /// `:g/pattern/norm` の始める前の位置 `from` を飛ぶ前の位置として覚える: ジャンプリストに足し、`''` にする（Neovim の
+    /// `setpcmark`）。キーのあとのカーソルは Shell がキーを押してから決まるので、ここでは比べない（[`Self::settle_jumps`] の
+    /// `checkpcmark` をしない）。
+    ///
+    /// 返すのは、Shell がキーを押し終えたら戻す `''` とジャンプリスト。覚える前の `''` を決めていないものとして持ち、
+    /// 最初の行の最初のコマンドを打ち終えたときのカーソルで決める（[`KeptJumps::settle`]）
+    pub(super) fn remember_global_jump(&mut self, from: usize) -> KeptJumps {
+        let previous = self.vim.memory.marks.get(&CONTEXT_MARK).copied();
         self.record_jumps(&[from]);
         self.put_mark(CONTEXT_MARK, from);
+        let mut kept = self.vim.kept_jumps();
+        kept.unsettled = previous;
+        kept
     }
 
     /// 1 つのコマンドの中で飛ぶ前の位置として覚えた位置（`jumps`。古い順で、このコマンドを始める前のテキストの
@@ -97,16 +105,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Ex コマンドを始めたときのカーソル（`:` を開く前の位置。[`Self::restore_cursor`] が戻した所）。
-    /// Normal モードの `&` などで戻していなければ、今のカーソル
+    /// Normal モードの `&` など、`:` で確定したのでなければ今のカーソル
     pub(super) fn ex_cursor(&self) -> usize {
-        self.out
-            .iter()
-            .rev()
-            .find_map(|effect| match effect {
-                VimEffect::MoveCursor(target) => Some(*target),
-                _ => None,
-            })
-            .unwrap_or_else(|| self.cursor())
+        self.ex_origin.unwrap_or_else(|| self.cursor())
     }
 
     /// 飛ぶ前の位置をジャンプリストにだけ足す（`''` は変えない）。行単位の `d` `c` で飛ぶ前の行ごと消すときにも
@@ -144,15 +145,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_context_mark`] が
-    /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す）
+    /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す。
+    /// [`crate::vim::Vim::settle_jump`]）
     pub(super) fn settle_jump_after_insert(&mut self) {
-        let Some(previous) = self.vim.memory.unsettled_jump.take() else {
-            return;
-        };
-        let cursor = self.mark_at(self.cursor());
-        if self.vim.memory.marks.get(&CONTEXT_MARK) == Some(&cursor) {
-            self.vim.memory.marks.insert(CONTEXT_MARK, previous);
-        }
+        let cursor = self.cursor();
+        self.vim.settle_jump(self.view.text, cursor);
     }
 
     /// 位置の行と、行頭からのバイト数

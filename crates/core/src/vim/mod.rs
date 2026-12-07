@@ -212,8 +212,8 @@ impl Vim {
     }
 
     /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。
-    /// Shell が `:norm` で各行の行頭へキー（`{行}G0`）で動くときと、`:g` から押したキーを、飛ぶ移動として覚えない
-    /// のに使う（Neovim は `:norm` の行へ動くのも、`:g` の中の飛ぶ移動も覚えない）
+    /// Shell が `:norm` で各行の行頭へキー（`{行}G0`）で動くのを、飛ぶ移動として覚えないのに使う（Neovim は `:norm` の
+    /// 行へカーソルを置くだけ）。`:g` から押したキーの間に取っておくものは、頼み（[`VimEffect::RunNormal`]）に付ける
     #[must_use]
     pub fn kept_jumps(&self) -> KeptJumps {
         KeptJumps {
@@ -231,6 +231,34 @@ impl Vim {
         };
         self.memory.unsettled_jump = kept.unsettled;
         self.memory.jumps = kept.jumps;
+    }
+
+    /// `c)` `cas` などで Insert モードに入って、まだ決めていない `''` を、今のカーソル（`cursor`）で決める: カーソルが
+    /// `''` と同じなら 1 つ前の `''` に戻す（Neovim は Insert モードを抜けたときに `checkpcmark` する）。
+    ///
+    /// ふだんは Insert モードを抜けたあとの最初のキーで決める。Shell の `:norm` は、各行のキーを押し終えたら
+    /// （次の行の行頭へキーで動く前に）呼ぶ。動くキーの間は飛ぶ前の位置を取っておいて戻す（[`Vim::kept_jumps`]）ので、
+    /// そこで決めると決めたことまで戻り、次の行のカーソルで決め直してしまう
+    pub fn settle_jump<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
+        let Some(previous) = self.memory.unsettled_jump.take() else {
+            return;
+        };
+        if self.memory.marks.get(&'\'') == Some(&jumplist::place_of(text, cursor)) {
+            self.memory.marks.insert('\'', previous);
+        }
+    }
+
+    /// 1 つのコマンド（Neovim の `normal_cmd`）を打ち終えたところか: Normal / Visual モードで、前置きや `f` `m` `i`
+    /// などのあとの文字を待っておらず、回数を打ちかけていない。オペレータやレジスタの名前だけを打ったところ（`d` `"a`）も、
+    /// Neovim では 1 つのコマンドを終えている（そこで `checkpcmark` する）。
+    ///
+    /// Shell の `:g/pattern/norm` が、最初のコマンドのあとで `''` を決めるのに使う（[`KeptJumps::settle`]）
+    #[must_use]
+    pub fn ended_command(&self) -> bool {
+        matches!(self.mode, Mode::Normal | Mode::Visual(_))
+            && self.one_command.is_none()
+            && self.pending.continuation.is_none()
+            && self.pending.count.is_none()
     }
 
     /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。

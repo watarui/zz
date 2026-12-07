@@ -228,7 +228,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.move_found(target);
                 self.remember_search_jump(origin, since, None);
             }
-            (None, _) => self.restore_cursor(origin),
+            (None, _) => {
+                self.restore_cursor(origin);
+            }
         }
     }
 

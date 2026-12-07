@@ -163,6 +163,29 @@ fn visual_mode_and_operators_do_not_go_through_jumps() {
     assert_eq!(vim.vim.pending_keys(), "");
 }
 
+/// Visual モードとオペレータのあとの `Ctrl-O` `Ctrl-I` は失敗する（Neovim の `checkclearopq`）。マクロはそこで止まり、
+/// 残りのキーを打たない（記録するときは続ける）。期待値は Neovim で確かめた
+#[test]
+fn ctrl_o_and_ctrl_i_fail_in_visual_mode_and_after_operators() {
+    for keys in ["v<C-o>", "v<C-i>", "V2<C-o>", "d<C-o>", "y<C-i>", "2d<C-o>"] {
+        let mut vim = Harness::new(LINES);
+        vim.keys("3G5G");
+        vim.keys(keys);
+        assert!(vim.vim.failed(), "{keys:?}");
+    }
+    for (keys, mode) in [
+        ("3G5Gqqv<C-o><Esc>jq@q", ModeKind::Visual),
+        ("3G5Gqqv<C-i><Esc>jq@q", ModeKind::Visual),
+        ("3G5Gqqd<C-o>jq@q", ModeKind::Normal),
+        ("3G5Gqqy<C-i>jq2@q", ModeKind::Normal),
+    ] {
+        let mut vim = Harness::new(LINES);
+        vim.keys(keys);
+        assert_eq!(vim.mode(), mode, "{keys:?}");
+        assert_eq!(vim.marked(), "a\nb\nc\nd\ne\n|f\ng\nh", "{keys:?}");
+    }
+}
+
 /// Tab は `Ctrl-I` と別のキー（Normal モードでは何もしない。台帳の Neovim との違い）
 #[test]
 fn tab_is_not_ctrl_i() {
@@ -194,27 +217,99 @@ fn the_list_keeps_the_last_hundred_places() {
     assert!(vim.vim.failed());
 }
 
-/// `:g/pattern/norm` の中のキーは、飛ぶ移動として覚えない（Shell に頼む。`:norm` だけなら覚える）
+/// `:g/pattern/norm` の中のキーは、飛ぶ移動として覚えない（Shell に頼み、押し終えたら頼みに付けた `''` とジャンプリストに
+/// 戻してもらう。`:norm` だけなら覚える）。`''` は、最初の行の最初のコマンドを打ち終えたときのカーソルが始める前の位置と
+/// 同じなら 1 つ前のもの（Neovim の `checkpcmark`。期待値は Neovim で確かめた）
 #[test]
 fn keys_from_global_normal_keep_the_jumps() {
-    let mut vim = Harness::new(LINES);
-    vim.keys(":g/b/norm G<CR>");
-    assert!(vim.others.iter().any(|effect| matches!(
-        effect,
-        VimEffect::RunNormal {
-            keeps_jumps: true,
-            ..
-        }
-    )));
+    let global_jumps = |vim: &Harness| {
+        vim.others.iter().find_map(|effect| match effect {
+            VimEffect::RunNormal { global_jumps, .. } => Some(global_jumps.clone()),
+            _ => None,
+        })
+    };
     let mut vim = Harness::new(LINES);
     vim.keys(":%norm G<CR>");
-    assert!(vim.others.iter().any(|effect| matches!(
-        effect,
-        VimEffect::RunNormal {
-            keeps_jumps: false,
-            ..
+    assert_eq!(global_jumps(&vim), Some(None));
+    // Shell の代わりに、3 行目から `:g/b/norm jk` を押す。`j` で始めた 3 行目へ戻るので、`''` は `3G` の前の 1 行目。
+    // 最初のコマンドが `k` なら 3 行目のまま。中の `G` は覚えない
+    for (first, line) in [("j", 0), ("k", 2)] {
+        let mut vim = Harness::new(LINES);
+        vim.keys("3G:g/b/norm jk<CR>");
+        let mut kept = global_jumps(&vim).flatten().expect(":g から頼む");
+        vim.keys("2G0");
+        vim.keys(first);
+        assert!(vim.vim.ended_command());
+        let cursor = vim.selection.start;
+        kept.settle(&vim.text, cursor);
+        vim.keys("G");
+        vim.vim.restore_jumps(kept);
+        let remembered: Vec<usize> = vim
+            .vim
+            .memory
+            .jumps
+            .places()
+            .iter()
+            .map(|place| place.line)
+            .collect();
+        assert_eq!(remembered, [0, 2], "{first}: `3G` の前と `:g` の前だけ");
+        vim.keys("''");
+        let at = vim.text.as_str()[..vim.selection.start]
+            .matches('\n')
+            .count();
+        assert_eq!(at, line, "{first}");
+    }
+}
+
+/// 1 つのコマンドを打ち終えたところ（Neovim の `normal_cmd` の終わりで、`checkpcmark` する所）。オペレータと
+/// レジスタの名前だけでも終えている。回数・前置き・あとの文字の途中、Insert モードとコマンドラインの中は終えていない
+#[test]
+fn a_command_ends_where_neovim_checks_the_context_mark() {
+    for (keys, ended) in [
+        ("", true),
+        ("j", true),
+        ("2", false),
+        ("d", true),
+        ("2d", true),
+        ("d2", false),
+        ("dv", true),
+        ("\"a", true),
+        ("g", false),
+        ("f", false),
+        ("di", false),
+        ("v", true),
+        ("vi", false),
+        ("i", false),
+        ("ix<Esc>", true),
+        (":", false),
+    ] {
+        let mut vim = Harness::new(LINES);
+        vim.keys(keys);
+        assert_eq!(vim.vim.ended_command(), ended, "{keys:?}");
+    }
+}
+
+/// Shell の `:norm` の手順: 行のキー（`c)x<Esc>`）を押し終えたら `''` を決め（[`crate::vim::Vim::settle_jump`]）、
+/// 次の行へ動くキーの間は取っておいて戻す。抜けたあとのカーソルが `''` と同じなので、`''` は 1 つ前の 3 行目
+/// （決めずに取っておくと、次の行へ動いたあとのカーソルで決め直して 1 行目のまま）
+#[test]
+fn settling_before_the_next_line_keeps_the_settled_context_mark() {
+    for (settles, line) in [(true, 2), (false, 0)] {
+        let mut vim = Harness::new("|a. b\nc. d\ne. f");
+        vim.keys("3Gggc)x<Esc>");
+        if settles {
+            let cursor = vim.selection.start;
+            vim.vim.settle_jump(&vim.text, cursor);
         }
-    )));
+        let kept = vim.vim.kept_jumps();
+        vim.keys("2G0");
+        vim.vim.restore_jumps(kept);
+        vim.keys("''");
+        let at = vim.text.as_str()[..vim.selection.start]
+            .matches('\n')
+            .count();
+        assert_eq!(at, line, "settles: {settles}");
+    }
 }
 
 /// 取っておいた飛ぶ前の位置に戻すと、そのあとの飛ぶ移動を忘れる（Shell が `:norm` の行頭へ動くのに使う）

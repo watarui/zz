@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::jumplist::KeptJumps;
 use crate::command::CommandId;
 use crate::config::{TabStyle, TabWidth};
 
@@ -106,8 +107,10 @@ pub enum VimEffect {
     RunNormal {
         lines: Vec<usize>,
         keys: String,
-        /// 押したキーの飛ぶ移動も覚えない（`:g` から。Neovim は `:g` の中では `''` もジャンプリストも変えない）
-        keeps_jumps: bool,
+        /// `:g` から: 押したキーの飛ぶ移動も覚えないので、押し終えたらこれ（`:g` が始める前の位置を覚えたあとの `''` と
+        /// ジャンプリスト）に戻す（Neovim は `:g` の中では `''` もジャンプリストも変えない）。`''` は、最初の行の最初の
+        /// コマンドを打ち終えたときのカーソルで決める（[`KeptJumps::settle`]。Neovim の `checkpcmark`）
+        global_jumps: Option<KeptJumps>,
     },
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー。コマンドの表の Action を送る）
     RunApp(CommandId),

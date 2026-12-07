@@ -18,9 +18,19 @@ use std::collections::VecDeque;
 
 use super::state::Mark;
 use crate::pattern::Direction;
+use crate::text::TextSource;
 
 /// 覚える位置の数（Neovim の `JUMPLISTSIZE`）
 pub const MAX_JUMPS: usize = 100;
+
+/// 位置 `at` の行と、行頭からのバイト数（印と同じ形）
+pub(super) fn place_of<T: TextSource + ?Sized>(text: &T, at: usize) -> Mark {
+    let line = text.line_of(at);
+    Mark {
+        line,
+        column: at - text.line_start(line),
+    }
+}
 
 /// 覚えた位置と、今いる所
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -37,6 +47,21 @@ pub struct KeptJumps {
     pub(super) context: Option<Mark>,
     pub(super) unsettled: Option<Mark>,
     pub(super) jumps: JumpList,
+}
+
+impl KeptJumps {
+    /// 取っておいた `''` を、カーソル（`cursor`）で決める（Neovim の `checkpcmark`）: まだ決めていない 1 つ前の `''` が
+    /// あり、カーソルが `''` と同じなら、`''` をそれに戻す。1 つ前のものは忘れる（2 度目からは何もしない）。
+    ///
+    /// Shell の `:g/pattern/norm` が、最初の行の最初のコマンドを打ち終えたときに呼ぶ（[`crate::vim::Vim::ended_command`]。
+    /// 取っておいたものは、`:g` が覚えた始める前の位置を `''` にし、その前の `''` を決めていないものとして持つ）
+    pub fn settle<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
+        if let Some(previous) = self.unsettled.take()
+            && self.context == Some(place_of(text, cursor))
+        {
+            self.context = Some(previous);
+        }
+    }
 }
 
 /// [`JumpList::go`] の結果

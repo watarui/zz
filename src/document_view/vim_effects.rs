@@ -397,8 +397,8 @@ impl DocumentView {
             VimEffect::RunNormal {
                 lines,
                 keys,
-                keeps_jumps,
-            } => self.run_normal(lines, &keys, keeps_jumps, window, cx),
+                global_jumps,
+            } => self.run_normal(lines, &keys, global_jumps, window, cx),
             VimEffect::RunApp(command) => self.run_app(command, window, cx),
         }
         true

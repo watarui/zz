@@ -131,17 +131,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let last = self.text.line(last.selection.upper().min(len));
             visual_lines = Some(first..last + 1);
         }
-        self.restore_cursor(line.origin);
+        // Ex コマンドが飛ぶ前の位置として覚えるのは、ここで戻したカーソル（[`Self::ex_cursor`]）
+        self.ex_origin = Some(self.restore_cursor(line.origin));
         self.execute_ex(input, visual_lines);
     }
 
-    /// 開く前のカーソル（Visual モードなら選択）に戻す
-    pub(super) fn restore_cursor(&mut self, origin: usize) {
+    /// 開く前のカーソル（Visual モードなら選択）に戻す。戻したカーソルを返す
+    pub(super) fn restore_cursor(&mut self, origin: usize) -> usize {
         if self.vim.mode.visual().is_some() {
             self.show_visual();
+            self.cursor()
         } else {
             let target = self.text.clamp_normal(origin);
             self.move_cursor(target);
+            target
         }
     }
 }

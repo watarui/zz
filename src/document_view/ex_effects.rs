@@ -13,7 +13,7 @@ use zz_core::key::{Key, KeyInput};
 use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
-use zz_core::vim::{Event, InsertSource, Overwrite};
+use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;
@@ -238,19 +238,20 @@ impl DocumentView {
     /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）。
     /// 元に戻す履歴では、全部の行の変更を 1 段にする（中の `u` は、それまでのこの段の変更を戻し、そのあとの変更を
     /// 新しい段にする。Neovim と同じ）。キーが失敗したら（モーションが動けない・戻す段がない）、その行の残りのキーは
-    /// 押さず、次の行へ進む（Neovim と同じ）
+    /// 押さず、次の行へ進む（Neovim と同じ）。
+    ///
+    /// `:g` から頼まれたら（`global_jumps`）、押したキーの飛ぶ移動は覚えず、押し終えたら `global_jumps` の `''` と
+    /// ジャンプリストに戻す。その `''` は、最初の行の最初のコマンドを打ち終えたときに決める（Neovim と同じ）
     pub(super) fn run_normal(
         &mut self,
         lines: Vec<usize>,
         keys: &str,
-        keeps_jumps: bool,
+        mut global_jumps: Option<KeptJumps>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
-        // `:g` から押したキーの飛ぶ移動は覚えない（Neovim と同じ）
-        let kept_for_global = keeps_jumps.then(|| self.vim.machine.kept_jumps());
         self.begin_history_step(cx);
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
@@ -270,6 +271,7 @@ impl DocumentView {
             for ch in keys.chars() {
                 let handled =
                     self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+                self.settle_global_jump(global_jumps.as_mut(), cx);
                 if handled && self.vim.failed {
                     break;
                 }
@@ -285,13 +287,34 @@ impl DocumentView {
                 }
             }
             self.send_to_vim(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
+            // 打ちかけ・Insert モードのまま行のキーが終わったら、Esc で最初のコマンドを終える
+            self.settle_global_jump(global_jumps.as_mut(), cx);
+            // `c)` などで Insert モードを抜けたあとの `''` は、次の行へ動く前のここで決める（Neovim は抜けたときに決める）
+            let cursor = self.shown_cursor(cx);
+            self.vim
+                .machine
+                .settle_jump(&RopeText(self.editor.read(cx).text()), cursor);
             let after = count(self, cx);
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);
         }
-        if let Some(kept) = kept_for_global {
+        if let Some(kept) = global_jumps {
             self.vim.machine.restore_jumps(kept);
         }
         self.commit_history_step(cx);
+    }
+
+    /// `:g/pattern/norm` のキーで 1 つのコマンドを打ち終えていたら、押し終えたあとに戻す `''`（`global_jumps`）を
+    /// 今のカーソルで決める（決めるのは最初の 1 度だけ。Neovim の `checkpcmark`）
+    fn settle_global_jump(&self, global_jumps: Option<&mut KeptJumps>, cx: &App) {
+        let Some(kept) = global_jumps else {
+            return;
+        };
+        if self.vim.machine.ended_command() {
+            kept.settle(
+                &RopeText(self.editor.read(cx).text()),
+                self.shown_cursor(cx),
+            );
+        }
     }
 }
