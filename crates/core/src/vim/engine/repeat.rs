@@ -10,7 +10,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{CommandLineKind, Reaction, VimEffect};
+use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
     ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, Visual, VisualKind,

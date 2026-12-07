@@ -13,8 +13,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::{
-    PEOPLE, act, body, cell, clipboard, colored, cursor, keys, message, open, selection, table,
-    text,
+    PEOPLE, act, body, cell, clipboard, cursor, keys, message, open, selection, table, text,
+    text_view,
 };
 use crate::actions::{CopyAsMarkdown, OpenFilter, ToggleReadOnly};
 use crate::palette_entries::{PaletteGroupScope, Run, entries};
@@ -168,7 +168,7 @@ fn read_only_tab_can_copy(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn text_view_does_not_copy(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "p.csv", PEOPLE, colored);
+    let (view, cx) = open(cx, "p.csv", PEOPLE, text_view);
     act(cx, CopyAsMarkdown);
     assert_eq!(clipboard(cx), None);
     assert_eq!(

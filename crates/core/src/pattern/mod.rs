@@ -170,7 +170,7 @@ impl Pattern {
     }
 
     #[must_use]
-    pub fn pattern(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 
@@ -508,7 +508,7 @@ mod tests {
     fn queries_compare_by_pattern_and_options() {
         assert_eq!(literal("a"), literal("a"));
         assert_ne!(literal("a"), regex("a"));
-        assert_eq!(regex("a").pattern(), "a");
+        assert_eq!(regex("a").text(), "a");
         assert_eq!(regex("a").kind(), PatternKind::Regex);
     }
 

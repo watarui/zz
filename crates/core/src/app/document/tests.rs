@@ -958,28 +958,28 @@ fn close_check_conditions() {
 /// zz が作った読むだけのタブ（キーの台帳）は使い捨て: 知らせなしに読み取り専用で、中身があっても確かめずに
 /// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
 #[test]
-fn a_generated_tab_is_disposable_until_written_in() {
+fn a_tab_zz_made_is_disposable_until_written_in() {
     let text = StringText::new("# Keys\n\nmany lines\n");
-    let mut generated = Document::disposable(Language::default());
-    assert_eq!(generated.access(), Access::ReadOnly);
-    assert!(generated.is_disposable());
-    assert_eq!(generated.close_check(&text), CloseCheck::Close);
+    let mut disposable = Document::disposable(Language::default());
+    assert_eq!(disposable.access(), Access::ReadOnly);
+    assert!(disposable.is_disposable());
+    assert_eq!(disposable.close_check(&text), CloseCheck::Close);
     // 読み取り専用を解くと、中身のあるスクラッチパッドとして確かめる。戻せば使い捨てに戻る
-    generated.handle(DocumentEvent::ToggleReadOnly, &config());
-    assert!(!generated.is_disposable());
+    disposable.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(!disposable.is_disposable());
     assert_eq!(
-        generated.close_check(&text),
+        disposable.close_check(&text),
         CloseCheck::Confirm(Loss::ScratchContent)
     );
-    generated.handle(DocumentEvent::ToggleReadOnly, &config());
-    assert!(generated.is_disposable());
+    disposable.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(disposable.is_disposable());
     // 書いたら、読み取り専用に戻しても使い捨てではない
-    generated.handle(DocumentEvent::ToggleReadOnly, &config());
-    generated.handle(edited(1), &config());
-    generated.handle(DocumentEvent::ToggleReadOnly, &config());
-    assert!(!generated.is_disposable());
+    disposable.handle(DocumentEvent::ToggleReadOnly, &config());
+    disposable.handle(edited(1), &config());
+    disposable.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(!disposable.is_disposable());
     assert_eq!(
-        generated.close_check(&text),
+        disposable.close_check(&text),
         CloseCheck::Confirm(Loss::ScratchContent)
     );
     // ふつうのスクラッチパッドとファイルは使い捨てではない（読み取り専用にしても）

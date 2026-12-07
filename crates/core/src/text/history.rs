@@ -222,7 +222,7 @@ impl Replay {
 
 /// 打鍵 1 回の形（区切りの外の編集を自動でつなぐときに見る）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stroke {
+pub enum JoinKind {
     /// 1 文字を打った（改行を除く）
     Typing,
     /// 1 文字を前へ消した（Backspace）
@@ -246,20 +246,20 @@ pub enum Stroke {
 /// ほかは切る: 改行・まとめて入った文字（貼り付け・日本語入力の確定・括弧の自動の閉じ）・選択の置き換え・
 /// 離れた位置・カーソルの数が変わった
 #[must_use]
-pub fn joins(previous: &[TextPatch], next: &[TextPatch]) -> Option<Stroke> {
-    let stroke = continued_stroke(previous, next)?;
+pub fn joins(previous: &[TextPatch], next: &[TextPatch]) -> Option<JoinKind> {
+    let kind = continued_join(previous, next)?;
     let starts_word = |(before, after): (&TextPatch, &TextPatch)| {
         before.new.ends_with(char::is_whitespace) && !after.new.starts_with(char::is_whitespace)
     };
-    if stroke == Stroke::Typing && previous.iter().zip(next).any(starts_word) {
+    if kind == JoinKind::Typing && previous.iter().zip(next).any(starts_word) {
         return None;
     }
-    Some(stroke)
+    Some(kind)
 }
 
 /// どのカーソルでも同じ形の打鍵でつながるなら、その形（[`joins`] の空白の規則は見ない。区切りの中で
 /// パッチをまとめるときにも使う）
-fn continued_stroke(previous: &[TextPatch], next: &[TextPatch]) -> Option<Stroke> {
+fn continued_join(previous: &[TextPatch], next: &[TextPatch]) -> Option<JoinKind> {
     if previous.is_empty()
         || previous.len() != next.len()
         || !back_to_front(previous)
@@ -269,11 +269,11 @@ fn continued_stroke(previous: &[TextPatch], next: &[TextPatch]) -> Option<Stroke
     }
     let mut found = None;
     for ((before, shift), after) in previous.iter().zip(shifts(previous)).zip(next) {
-        let stroke = stroke_after(before, shift, after)?;
-        if found.is_some_and(|found| found != stroke) {
+        let kind = join_after(before, shift, after)?;
+        if found.is_some_and(|found| found != kind) {
             return None;
         }
-        found = Some(stroke);
+        found = Some(kind);
     }
     found
 }
@@ -300,19 +300,19 @@ fn signed(value: usize) -> isize {
 }
 
 /// 前のパッチ `before`（今のテキストでは `shift` バイトずれた所にある）に、続くパッチ `after` が打鍵としてつながるなら、その形
-fn stroke_after(before: &TextPatch, shift: isize, after: &TextPatch) -> Option<Stroke> {
+fn join_after(before: &TextPatch, shift: isize, after: &TextPatch) -> Option<JoinKind> {
     let start = before.offset.checked_add_signed(shift)?;
     let typed = after.old.is_empty() && is_one_char(&after.new) && !has_newline(&after.new);
     let erased = after.new.is_empty() && is_one_char(&after.old);
     if typed && before.old.is_empty() && !before.new.is_empty() && !has_newline(&before.new) {
-        return (after.offset == start + before.new.len()).then_some(Stroke::Typing);
+        return (after.offset == start + before.new.len()).then_some(JoinKind::Typing);
     }
     if erased && before.new.is_empty() && !before.old.is_empty() {
         if after.offset + after.old.len() == start {
-            return Some(Stroke::Backspace);
+            return Some(JoinKind::Backspace);
         }
         if after.offset == start {
-            return Some(Stroke::DeleteForward);
+            return Some(JoinKind::DeleteForward);
         }
     }
     None
@@ -327,17 +327,17 @@ fn has_newline(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
-/// つないだ打鍵 `next` を、前の編集 `previous` のパッチにまとめる（[`continued_stroke`] が `stroke` を返した組）
-fn merge(previous: &mut [TextPatch], next: &[TextPatch], stroke: Stroke) {
+/// つないだ打鍵 `next` を、前の編集 `previous` のパッチにまとめる（[`continued_join`] が `kind` を返した組）
+fn merge(previous: &mut [TextPatch], next: &[TextPatch], kind: JoinKind) {
     for (before, after) in previous.iter_mut().zip(next) {
-        match stroke {
-            Stroke::Typing => before.new.push_str(&after.new),
+        match kind {
+            JoinKind::Typing => before.new.push_str(&after.new),
             // 直前の文字を消した: 前の削除の範囲を前へ広げる
-            Stroke::Backspace => {
+            JoinKind::Backspace => {
                 before.offset -= after.old.len();
                 before.old.insert_str(0, &after.old);
             }
-            Stroke::DeleteForward => before.old.push_str(&after.old),
+            JoinKind::DeleteForward => before.old.push_str(&after.old),
         }
     }
 }
@@ -371,21 +371,21 @@ impl Run {
         }
     }
 
-    /// この形でつないできた段に、`stroke` の打鍵を続けられるか（消す向きは途中で変えない）
-    fn accepts(self, stroke: Stroke) -> bool {
+    /// この形でつないできた段に、`kind` の打鍵を続けられるか（消す向きは途中で変えない）
+    fn accepts(self, kind: JoinKind) -> bool {
         matches!(
-            (self, stroke),
-            (Self::Typing, Stroke::Typing)
-                | (Self::Erasing | Self::Backspace, Stroke::Backspace)
-                | (Self::Erasing | Self::DeleteForward, Stroke::DeleteForward)
+            (self, kind),
+            (Self::Typing, JoinKind::Typing)
+                | (Self::Erasing | Self::Backspace, JoinKind::Backspace)
+                | (Self::Erasing | Self::DeleteForward, JoinKind::DeleteForward)
         )
     }
 
-    fn after(stroke: Stroke) -> Self {
-        match stroke {
-            Stroke::Typing => Self::Typing,
-            Stroke::Backspace => Self::Backspace,
-            Stroke::DeleteForward => Self::DeleteForward,
+    fn after(kind: JoinKind) -> Self {
+        match kind {
+            JoinKind::Typing => Self::Typing,
+            JoinKind::Backspace => Self::Backspace,
+            JoinKind::DeleteForward => Self::DeleteForward,
         }
     }
 }
@@ -460,7 +460,7 @@ impl Default for EditHistory {
 /// 編集を今の段のどこに足すか
 enum Placement {
     /// 最後の編集のパッチにまとめる
-    Merge(Stroke),
+    Merge(JoinKind),
     /// 最後の段に、別の編集として足す（開いている区切りの段）
     Append,
     /// 新しい段にする
@@ -599,13 +599,13 @@ impl EditHistory {
                 depth,
                 started: true,
             },
-            (_, Placement::Merge(stroke)) => Tail::Run(Run::after(*stroke)),
+            (_, Placement::Merge(kind)) => Tail::Run(Run::after(*kind)),
             _ => Run::opening(&edit).map_or(Tail::Sealed, Tail::Run),
         };
         match (placement, self.undo.back_mut()) {
-            (Placement::Merge(stroke), Some(step)) => {
+            (Placement::Merge(kind), Some(step)) => {
                 let start = step.patches.len() - step.last_edit;
-                merge(&mut step.patches[start..], &edit, stroke);
+                merge(&mut step.patches[start..], &edit, kind);
                 step.after = after;
                 step.bytes += added;
             }
@@ -627,10 +627,10 @@ impl EditHistory {
         let last = self.undo.back().map(Step::last_edit);
         match (self.tail, last) {
             (Tail::Group { started: true, .. }, Some(last)) => {
-                continued_stroke(last, edit).map_or(Placement::Append, Placement::Merge)
+                continued_join(last, edit).map_or(Placement::Append, Placement::Merge)
             }
             (Tail::Run(run), Some(last)) => joins(last, edit)
-                .filter(|stroke| run.accepts(*stroke))
+                .filter(|kind| run.accepts(*kind))
                 .map_or(Placement::NewStep, Placement::Merge),
             _ => Placement::NewStep,
         }

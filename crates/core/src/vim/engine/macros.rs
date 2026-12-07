@@ -8,7 +8,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::Vim;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::state::{
     CharCommand, Continuation, MacroRecording, Mode, Pending, ReplayStep, Visual, VisualKind,

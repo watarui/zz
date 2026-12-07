@@ -14,8 +14,8 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::{
-    colored, count_close_requests, keys, message, mode, open, open_in, open_scratch, path, save,
-    text, text_cursor,
+    count_close_requests, keys, message, mode, open, open_in, open_scratch, path, save, text,
+    text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
@@ -542,7 +542,7 @@ fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
     keys(cx, ":%norm A;<enter>");
     assert_eq!(text(&view, cx), "a;\nb;\nc;\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
@@ -556,7 +556,7 @@ fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", colored);
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
     keys(cx, ":m$<enter>");
     assert_eq!(text(&view, cx), "b\nc\na\n");
     keys(cx, ":t0<enter>");

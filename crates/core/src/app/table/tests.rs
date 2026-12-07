@@ -1062,7 +1062,7 @@ fn brackets_ask_for_tabs_as_in_the_text() {
     assert_eq!(table.text, TABLE);
     assert_eq!(table.cursor(), (2, 1));
     table.keys("]");
-    assert_eq!(hinted_keys(&table), ["b", "B"]);
+    assert_eq!(guide_keys(&table), ["b", "B"]);
 }
 
 /// `Ctrl-^` は前にいたタブ（回数があればその番号のタブ）を頼む。テキストの Vim と同じ。表のほかの Ctrl のキーと
@@ -1104,13 +1104,13 @@ fn a_digit_after_g_drops_the_pending_keys() {
 }
 
 /// キーガイドの行のキー（`( ) b` のように空白で区切る）
-fn hinted_keys(table: &Harness) -> Vec<String> {
-    let hints = table.table.key_guide();
-    hints.map_or_else(Vec::new, |hints| {
-        hints
+fn guide_keys(table: &Harness) -> Vec<String> {
+    let guide = table.table.key_guide();
+    guide.map_or_else(Vec::new, |guide| {
+        guide
             .entries
             .iter()
-            .map(|hint| hint.keys.to_string())
+            .map(|entry| entry.keys.to_string())
             .collect()
     })
 }
@@ -1131,16 +1131,16 @@ fn g_hints_list_only_the_keys_the_table_takes() {
         let mut table = Harness::new(TABLE);
         table.keys(keys);
         assert_eq!(table.table.waiting(), Some(Waiting::G(place)), "{keys}");
-        assert_eq!(hinted_keys(&table), listed, "{keys}");
+        assert_eq!(guide_keys(&table), listed, "{keys}");
     }
     // キーガイドの説明は本文の Vim と同じ文
     let mut table = Harness::new(TABLE);
     table.keys("g");
-    let entries = table.table.key_guide().map(|hints| hints.entries);
+    let entries = table.table.key_guide().map(|guide| guide.entries);
     let descriptions: Vec<&str> = entries
         .iter()
         .flatten()
-        .map(|hint| hint.description)
+        .map(|entry| entry.description)
         .collect();
     assert_eq!(
         descriptions,
@@ -1189,7 +1189,7 @@ fn operator_hints_come_from_the_table_reading() {
         let entries: Vec<(&str, &str)> = guide
             .entries
             .iter()
-            .map(|hint| (hint.keys.as_ref(), hint.description))
+            .map(|entry| (entry.keys.as_ref(), entry.description))
             .collect();
         assert_eq!(entries, [[doubled].as_slice(), &rest].concat(), "{keys}");
         assert_eq!(guide.note, None, "表で受け付けるキーを出し切る");
@@ -1203,7 +1203,7 @@ fn operator_hints_match_the_keys_the_table_takes() {
     for prefix in ["d", "2d", "y", "c"] {
         let mut table = Harness::new(TABLE);
         table.keys(prefix);
-        let mut listed: Vec<char> = hinted_keys(&table)
+        let mut listed: Vec<char> = guide_keys(&table)
             .concat()
             .chars()
             .filter(|ch| *ch != ' ')
@@ -1279,7 +1279,7 @@ fn g_hints_match_the_keys_the_table_takes() {
     for prefix in ["g", "2g", "vg", "Vg", "dg", "2dg", "yg", "cg"] {
         let mut table = Harness::new(TABLE);
         table.keys(prefix);
-        let mut listed: Vec<char> = hinted_keys(&table).concat().chars().collect();
+        let mut listed: Vec<char> = guide_keys(&table).concat().chars().collect();
         listed.sort_unstable();
         let accepted: String = (' '..='~')
             .filter(|&ch| table_accepts(prefix, ch))
@@ -1364,7 +1364,7 @@ fn leader_runs_app_commands_in_the_table() {
     table.keys(" ");
     assert_eq!(table.table.waiting(), Some(Waiting::Leader(Place::Normal)));
     assert_eq!(table.table.pending_keys(), "<Leader>");
-    assert_eq!(hinted_keys(&table), ["f"]);
+    assert_eq!(guide_keys(&table), ["f"]);
     table.keys("f");
     assert_eq!(table.log, [TableEffect::RunApp(CommandId::GoToFile)]);
     assert_eq!(table.table.pending_keys(), "");
@@ -1439,7 +1439,7 @@ fn swapped_bindings_change_the_table_keys_and_hints() {
     table.keys("l");
     assert_eq!(table.cursor(), (0, 0), "l で左へ");
     table.keys("g");
-    assert_eq!(hinted_keys(&table), ["g", "T", "t"]);
+    assert_eq!(guide_keys(&table), ["g", "T", "t"]);
     table.keys("T");
     assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
 }

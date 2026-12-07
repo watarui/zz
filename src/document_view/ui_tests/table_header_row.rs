@@ -12,7 +12,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
 use super::super::table::SortAscending;
-use super::{PEOPLE, body, cell, colored, cursor, message, open, table, text};
+use super::{PEOPLE, body, cell, cursor, message, open, table, text, text_view};
 use crate::actions::{
     FilterByCellValue, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseRowAsHeader,
@@ -222,7 +222,7 @@ fn header_row_can_be_chosen_in_a_read_only_tab(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn header_row_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "t.csv", TITLED, colored);
+    let (view, cx) = open(cx, "t.csv", TITLED, text_view);
     act(cx, NoHeaderRow);
     assert_eq!(message(&view, cx).0, "Only available in the table view");
     assert_eq!(header(&view, cx), Some(0));

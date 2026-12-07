@@ -15,8 +15,8 @@ use zz_core::vim::{ModeKind, TabRequest};
 use super::super::DocumentViewEvent;
 use super::super::table::{TABLE_ID, column_number_id, row_number_id};
 use super::{
-    TABLE, big, cell, colored, cursor, draft, mode, open, open_restored, plain_table, selection,
-    shows, table, text,
+    TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
+    table, text, text_view,
 };
 use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
 use crate::test_support::{act, clipboard, clipboard_key, keys, primary};
@@ -248,7 +248,7 @@ fn add_row_from_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn toggle_between_table_and_text(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     assert!(!view.read_with(cx, |view, _| view.shows_table()));
     // テキストで 2 行目の 2 列目へ動いてから、表にする
     keys(cx, "jll");
@@ -266,7 +266,7 @@ fn toggle_between_table_and_text(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn toggling_keeps_position_within_cell(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", "abc,defg\nhij,klmn\n", colored);
+    let (view, cx) = open(cx, "a.csv", "abc,defg\nhij,klmn\n", text_view);
     // 2 行目の 2 列目の 3 文字目（m）
     keys(cx, "jfm");
     act(cx, ToggleTable);
@@ -278,7 +278,7 @@ fn toggling_keeps_position_within_cell(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn toggling_large_table_keeps_same_row_visible(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "big.csv", &big(400, 3), colored);
+    let (view, cx) = open(cx, "big.csv", &big(400, 3), text_view);
     keys(cx, "300G");
     act(cx, ToggleTable);
     assert_eq!(cursor(&view, cx), (299, 0));
@@ -394,7 +394,7 @@ fn cells_are_laid_out_in_rows_and_columns(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn text_view_is_editable_with_vim(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", "a,b\n", colored);
+    let (view, cx) = open(cx, "a.csv", "a,b\n", text_view);
     keys(cx, "ix<esc>");
     assert_eq!(text(&view, cx), "xa,b\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
@@ -479,7 +479,7 @@ fn disabling_table_in_config_returns_to_text(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let mut config = AppConfig::default();
-            colored(&mut config);
+            text_view(&mut config);
             view.set_config(config, window, cx);
         });
     });
@@ -591,7 +591,7 @@ fn table_fills_body_without_hiding_status_bar(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn set_toggles_table_and_text(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     keys(cx, ":set table<enter>");
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     keys(cx, "j:set notable<enter>");

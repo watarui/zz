@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::pattern::{Pattern, Replacement};
 use crate::text::TextSource;
-use crate::vim::command::Notice;
+use crate::vim::effect::Notice;
 use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};
 use crate::vim::state::{Mode, SmartCase};
 

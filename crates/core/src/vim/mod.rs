@@ -7,8 +7,8 @@
 //! テキストは [`TextSource`] 越しに読む。オフセットは UTF-8 のバイトオフセット。
 //! 日本語入力の変換中（marked text がある間）は、呼び出し側がキーを Vim に渡さないこと。
 
-mod command;
 mod comments;
+mod effect;
 mod engine;
 mod ex;
 pub mod ex_catalog;
@@ -30,7 +30,7 @@ mod tests;
 /// 今のモード（[`Vim::mode`]）。定義は設定（`config`）からも使えるよう Vim より下の層にあり、
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
-pub use command::{
+pub use effect::{
     CommandLineKind, InsertSource, Notice, Overwrite, Reaction, ScreenPosition, TabRequest, Toggle,
     VimEffect, VimOption,
 };

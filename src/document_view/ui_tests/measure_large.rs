@@ -33,7 +33,7 @@ use zz_core::sheet::Delimiter;
 
 use super::super::DocumentView;
 use super::super::table::SortAscending;
-use super::{colored, open_in, table};
+use super::{open_in, table, text_view};
 use crate::actions::{
     ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, ResetColumnWidths,
     ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
@@ -630,7 +630,7 @@ fn measure_huge_diff(cx: &mut TestAppContext) {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_csv_as_text(cx: &mut TestAppContext) {
     let text = wide_csv(SIZE);
-    let (_, view, cx) = open_file(cx, "/w/large.csv", &text, colored);
+    let (_, view, cx) = open_file(cx, "/w/large.csv", &text, text_view);
     measure_editing(&view, cx, "50000G");
     eprintln!("{}", crate::instrument::report());
 }

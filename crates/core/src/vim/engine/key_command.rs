@@ -7,7 +7,7 @@
 use crate::key::{Key, KeyInput, Millis};
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{Notice, Overwrite, ScreenPosition, VimEffect};
+use crate::vim::effect::{Notice, Overwrite, ScreenPosition, VimEffect};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};
 use crate::vim::state::{OnLeave, RegisterName, RepeatPlace, VisualKind};
 

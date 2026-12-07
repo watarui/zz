@@ -85,7 +85,7 @@ use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::StringText;
 use crate::vim::Settings;
-use crate::vim::command::CommandLineKind;
+use crate::vim::effect::CommandLineKind;
 use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;

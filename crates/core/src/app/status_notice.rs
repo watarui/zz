@@ -135,35 +135,35 @@ mod tests {
 
     #[test]
     fn a_newer_message_replaces_the_older_one() {
-        let mut messages = StatusNotices::default();
-        assert_eq!(messages.text(), None);
-        messages.show("first".to_string(), Severity::Info);
-        assert!(!messages.shows_error());
-        messages.show("second".to_string(), Severity::Error);
-        assert_eq!(messages.text(), Some("second"));
-        assert!(messages.shows_error());
+        let mut notices = StatusNotices::default();
+        assert_eq!(notices.text(), None);
+        notices.show("first".to_string(), Severity::Info);
+        assert!(!notices.shows_error());
+        notices.show("second".to_string(), Severity::Error);
+        assert_eq!(notices.text(), Some("second"));
+        assert!(notices.shows_error());
     }
 
     #[test]
     fn the_timer_is_cancelled_without_a_message() {
-        let mut messages = StatusNotices::default();
-        assert_eq!(messages.plan_timer(), TimerPlan::Cancel);
+        let mut notices = StatusNotices::default();
+        assert_eq!(notices.plan_timer(), TimerPlan::Cancel);
     }
 
     #[test]
     fn errors_stay_longer_than_information() {
-        let mut messages = StatusNotices::default();
-        messages.show("saved".to_string(), Severity::Info);
+        let mut notices = StatusNotices::default();
+        notices.show("saved".to_string(), Severity::Info);
         assert_eq!(
-            messages.plan_timer(),
+            notices.plan_timer(),
             TimerPlan::Start {
                 serial: 1,
                 after: MESSAGE_DURATION
             }
         );
-        messages.show("failed".to_string(), Severity::Error);
+        notices.show("failed".to_string(), Severity::Error);
         assert_eq!(
-            messages.plan_timer(),
+            notices.plan_timer(),
             TimerPlan::Start {
                 serial: 2,
                 after: ERROR_DURATION
@@ -174,30 +174,30 @@ mod tests {
     /// 同じ知らせのタイマーは仕掛け直さない。消えたら捨て、次の知らせでまた仕掛ける
     #[test]
     fn a_timer_is_started_once_per_message() {
-        let mut messages = StatusNotices::default();
-        messages.show("saved".to_string(), Severity::Info);
-        assert!(matches!(messages.plan_timer(), TimerPlan::Start { .. }));
-        assert_eq!(messages.plan_timer(), TimerPlan::Keep);
-        messages.clear();
-        assert_eq!(messages.plan_timer(), TimerPlan::Cancel);
-        messages.show("saved".to_string(), Severity::Info);
+        let mut notices = StatusNotices::default();
+        notices.show("saved".to_string(), Severity::Info);
+        assert!(matches!(notices.plan_timer(), TimerPlan::Start { .. }));
+        assert_eq!(notices.plan_timer(), TimerPlan::Keep);
+        notices.clear();
+        assert_eq!(notices.plan_timer(), TimerPlan::Cancel);
+        notices.show("saved".to_string(), Severity::Info);
         assert!(matches!(
-            messages.plan_timer(),
+            notices.plan_timer(),
             TimerPlan::Start { serial: 2, .. }
         ));
     }
 
     #[test]
     fn expiring_an_older_message_keeps_the_newer_one() {
-        let mut messages = StatusNotices::default();
-        messages.show("first".to_string(), Severity::Info);
-        messages.show("second".to_string(), Severity::Info);
-        assert!(!messages.expire(1));
-        assert_eq!(messages.text(), Some("second"));
-        assert!(messages.expire(2));
-        assert_eq!(messages.text(), None);
+        let mut notices = StatusNotices::default();
+        notices.show("first".to_string(), Severity::Info);
+        notices.show("second".to_string(), Severity::Info);
+        assert!(!notices.expire(1));
+        assert_eq!(notices.text(), Some("second"));
+        assert!(notices.expire(2));
+        assert_eq!(notices.text(), None);
         // 消えたあとに同じ番号のタイマーが届いても、何もしない
-        assert!(!messages.expire(2));
+        assert!(!notices.expire(2));
     }
 
     /// 操作の並び（出す・消す・タイマーを決める・タイマーが来る）
@@ -223,30 +223,30 @@ mod tests {
         /// 出ていなければ捨てる。タイマーが来て消えるのは、その番号の知らせだけ
         #[test]
         fn the_timer_always_follows_the_current_message(steps in proptest::collection::vec(step(), 0..20)) {
-            let mut messages = StatusNotices::default();
+            let mut notices = StatusNotices::default();
             for step in steps {
                 match step {
-                    Step::Show(error) => messages.show("x".to_string(), Severity::of_error(error)),
-                    Step::Clear => messages.clear(),
+                    Step::Show(error) => notices.show("x".to_string(), Severity::of_error(error)),
+                    Step::Clear => notices.clear(),
                     Step::Plan => {
-                        messages.plan_timer();
+                        notices.plan_timer();
                     }
                     Step::Expire(serial) => {
-                        let shown = messages.current.as_ref().map(|message| message.serial);
-                        let expired = messages.expire(serial);
+                        let shown = notices.current.as_ref().map(|message| message.serial);
+                        let expired = notices.expire(serial);
                         prop_assert_eq!(expired, shown == Some(serial));
                     }
                 }
             }
-            let shown = messages.current.as_ref().map(|message| message.serial);
-            let plan = messages.plan_timer();
+            let shown = notices.current.as_ref().map(|message| message.serial);
+            let plan = notices.plan_timer();
             match (shown, plan) {
                 (Some(shown), TimerPlan::Start { serial, .. }) => prop_assert_eq!(serial, shown),
                 (Some(_), TimerPlan::Keep) | (None, TimerPlan::Cancel) => {}
                 (shown, plan) => prop_assert!(false, "{shown:?} {plan:?}"),
             }
             if shown.is_some() {
-                prop_assert_eq!(messages.plan_timer(), TimerPlan::Keep);
+                prop_assert_eq!(notices.plan_timer(), TimerPlan::Keep);
             }
         }
     }

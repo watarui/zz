@@ -18,7 +18,7 @@ use gpui_kit::{
 use zz_core::app::diff::DiffInput;
 use zz_core::config::AppConfig;
 
-use super::{colored, open, table};
+use super::{open, table, text_view};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 
@@ -73,13 +73,13 @@ fn measure_large_csv(cx: &mut TestAppContext) {
     eprintln!("open as a table: {:?}", started.elapsed());
 
     let started = Instant::now();
-    let _ = open(cx, "large.csv", &old, colored);
+    let _ = open(cx, "large.csv", &old, text_view);
     eprintln!("open as text: {:?}", started.elapsed());
 
     // 折り返しの計算がどれだけかを見る（CSV は既定で折り返さないので、設定で折り返す）
     let started = Instant::now();
     let _ = open(cx, "large.csv", &old, |config| {
-        colored(config);
+        text_view(config);
         config.csv.soft_wrap = true;
     });
     eprintln!("open as text with wrapping: {:?}", started.elapsed());

@@ -8,7 +8,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, Color, NonBlank, Palette};
 
 use super::super::DocumentView;
-use super::{TABLE, colored, keys, open, text};
+use super::{TABLE, keys, open, text, text_view};
 use crate::highlight::ColumnColors;
 
 /// 列の色を 2 色だけ書いた、暗い配色のテーマ
@@ -35,7 +35,7 @@ fn column_colors(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Col
 /// 色分けで開く設定に、`preset` のテーマと `palette` の色
 fn config_with(preset: &str, palette: Option<&Palette>) -> AppConfig {
     let mut config = AppConfig::default();
-    colored(&mut config);
+    text_view(&mut config);
     config.theme.preset = NonBlank::parse(preset).unwrap();
     config.theme.csv_palette = palette.cloned();
     config
@@ -72,7 +72,7 @@ fn palette(colors: &[&str]) -> Palette {
 
 #[gpui_kit::test]
 fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     cx.update(|_, cx| assert_eq!(crate::theme::register(THEME, cx), Ok(())));
     // テーマファイルの列の色（同じ #rrggbb を設定に書いたときと同じ色になる）
     apply_theme("Columns Dark", cx);
@@ -102,13 +102,13 @@ fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut Test
 fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) {
     use crate::highlight::ColumnColors;
     use zz_core::config::{Appearance, Color, Palette};
-    let (view, cx) = open(cx, "a.csv", TABLE, colored);
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     let colors = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| view.applied.column_colors().clone())
     };
     let apply = |appearance, cx: &mut VisualTestContext| {
         let mut config = AppConfig::default();
-        colored(&mut config);
+        text_view(&mut config);
         config.theme.appearance = appearance;
         cx.update(|window, cx| crate::theme::apply(&config, window, cx));
         cx.run_until_parked();
@@ -122,7 +122,7 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let mut config = AppConfig::default();
-            colored(&mut config);
+            text_view(&mut config);
             config.theme.csv_palette = Some(palette.clone());
             view.set_config(config, window, cx);
         });

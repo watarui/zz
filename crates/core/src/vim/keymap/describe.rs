@@ -5,11 +5,11 @@
 //! （割り当てを替えても嘘にならないように）。Normal と Visual で意味が違うものは、1 文に両方を書く。
 
 use crate::pattern::Direction;
-use crate::vim::command::{CommandLineKind, ScreenPosition};
+use crate::vim::effect::{CommandLineKind, ScreenPosition};
 
 use super::{
-    BlockReach, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Lead, MarkJump, Motion,
-    Operator, PutSide, Scope, ScreenLine, Sign, TabMove, VisualKind,
+    BlockReach, Bound, CharCommand, CharFind, CharFindStop, InsertAt, KeyCommand, Lead, MarkJump,
+    Motion, Operator, PutSide, Scope, ScreenLine, Sign, TabMove, VisualKind,
 };
 
 /// 割り当て先が何をするか（英語。`crate::text!`）。キーガイドとキーの台帳の両方がこれを出す
@@ -150,14 +150,16 @@ const fn char_text(command: CharCommand) -> &'static str {
 }
 
 /// `f` `F` `t` `T`（`;` `,` で繰り返すときも同じ文）
-const fn find_text(find: Find) -> &'static str {
+const fn find_text(find: CharFind) -> &'static str {
     match (find.direction, find.stop) {
-        (Direction::Forward, FindStop::On) => crate::text!("Forward to a character on the line"),
-        (Direction::Backward, FindStop::On) => crate::text!("Back to a character on the line"),
-        (Direction::Forward, FindStop::Before) => {
+        (Direction::Forward, CharFindStop::On) => {
+            crate::text!("Forward to a character on the line")
+        }
+        (Direction::Backward, CharFindStop::On) => crate::text!("Back to a character on the line"),
+        (Direction::Forward, CharFindStop::Before) => {
             crate::text!("Forward to just before a character on the line")
         }
-        (Direction::Backward, FindStop::Before) => {
+        (Direction::Backward, CharFindStop::Before) => {
             crate::text!("Back to just after a character on the line")
         }
     }

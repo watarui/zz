@@ -7,7 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Pixels, TestAppContext, VisualTestContext, px};
 
 use super::super::table::column_number_id;
-use super::{cell, colored, cursor, message, open, table, text};
+use super::{cell, cursor, message, open, table, text, text_view};
 use crate::actions::{FitColumnWidths, ResetColumnWidths, ToggleReadOnly};
 use crate::palette_entries::{PaletteGroupScope, entries};
 use crate::test_support::{act, keys};
@@ -97,7 +97,7 @@ fn widths_can_be_fitted_in_a_read_only_tab(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn width_actions_are_only_for_the_table_view(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "w.csv", &long_and_short(), colored);
+    let (view, cx) = open(cx, "w.csv", &long_and_short(), text_view);
     act(cx, FitColumnWidths);
     assert_eq!(message(&view, cx).0, "Only available in the table view");
     act(cx, ResetColumnWidths);

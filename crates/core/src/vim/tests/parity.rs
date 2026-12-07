@@ -3,7 +3,7 @@
 //! Neovim との差分テスト（`against_nvim`）が見張っている。
 
 use super::Harness;
-use crate::vim::command::{Overwrite, VimEffect};
+use crate::vim::effect::{Overwrite, VimEffect};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`
 const CASES: &[(&str, &str, &str)] = &[

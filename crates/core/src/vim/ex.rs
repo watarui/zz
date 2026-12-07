@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use crate::config::{ConfigEnum as _, TabStyle, TabWidth};
 
-use super::command::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
+use super::effect::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
 mod address;
 mod substitute;

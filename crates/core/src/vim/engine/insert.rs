@@ -16,7 +16,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::transform::lists::Lists;
-use crate::vim::command::VimEffect;
+use crate::vim::effect::VimEffect;
 use crate::vim::state::{
     AutoIndent, ChangeRecording, Insert, InsertRepeat, Mode, OnLeave, RepeatPlace,
 };

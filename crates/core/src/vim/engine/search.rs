@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
-use crate::vim::command::Notice;
+use crate::vim::effect::Notice;
 use crate::vim::state::{
     CaseOptions, CommandLine, Highlight, LastSearch, SearchOffset, SearchSource, SmartCase, Visual,
     VisualKind,

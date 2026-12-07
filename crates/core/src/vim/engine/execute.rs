@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::config::TabWidth;
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::vim::command::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
+use crate::vim::effect::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};

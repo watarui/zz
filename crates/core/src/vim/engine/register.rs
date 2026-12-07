@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use crate::text::TextSource;
-use crate::vim::command::{Notice, VimEffect};
+use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{
     Mode, Operator, Register, RegisterKind, RegisterName, Removal, Taken, Visual, VisualKind,

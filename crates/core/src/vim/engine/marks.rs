@@ -7,7 +7,7 @@
 //! 戻る（Vim と同じ）。
 
 use crate::text::TextSource;
-use crate::vim::command::{Notice, VimEffect};
+use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::keymap::Motion;
 use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
 
