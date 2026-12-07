@@ -73,14 +73,14 @@ impl SortBar {
     }
 
     /// 入力欄の中身を表の列に当てたもの
-    fn resolved(&self, data: &TableData, pinned: Option<usize>) -> Resolved {
-        self.parsed.resolve(&data.sheet, &data.text, pinned)
+    fn resolved(&self, data: &TableData, header_row: Option<usize>) -> Resolved {
+        self.parsed.resolve(&data.sheet, &data.text, header_row)
     }
 
     /// 見出しに印を出す鍵（大事な順）。バーを閉じていれば出さない
-    pub(super) fn marked(&self, data: &TableData, pinned: Option<usize>) -> Vec<ColumnSort> {
+    pub(super) fn marked(&self, data: &TableData, header_row: Option<usize>) -> Vec<ColumnSort> {
         if self.open {
-            self.resolved(data, pinned).keys().to_vec()
+            self.resolved(data, header_row).keys().to_vec()
         } else {
             Vec::new()
         }
@@ -160,7 +160,7 @@ impl TablePane {
 
     /// 入力欄の中身を表の列に当てたもの
     pub(super) fn resolved_sort(&self) -> Resolved {
-        self.sort.resolved(&self.data, self.pinned())
+        self.sort.resolved(&self.data, self.header_row())
     }
 
     /// 並べ替えの入力欄（開いているときに、表の上に出す）。`on_close` は閉じるボタン

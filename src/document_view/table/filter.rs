@@ -83,14 +83,14 @@ impl FilterBar {
     }
 
     /// 見せる行: 条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
-    pub(super) fn shown(&self, data: &TableData, pinned: Option<usize>) -> Shown {
+    pub(super) fn shown(&self, data: &TableData, header_row: Option<usize>) -> Shown {
         let TableData { text, sheet } = data;
         let count = sheet.row_count();
         if self.parsed.is_empty() {
             Shown::all(count)
         } else {
-            let matched = self.parsed.rows(sheet, text, pinned);
-            Shown::only(matched.into_iter().chain(pinned), count)
+            let matched = self.parsed.rows(sheet, text, header_row);
+            Shown::only(matched.into_iter().chain(header_row), count)
         }
     }
 

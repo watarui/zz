@@ -581,10 +581,10 @@ impl DocumentView {
     }
 
     /// 固定して描いている見出しの行（描くための写しの行。表表示でなければ `None`）
-    pub(in crate::document_view) fn grid_pinned(&self, cx: &App) -> Option<usize> {
+    pub(in crate::document_view) fn table_header_row(&self, cx: &App) -> Option<usize> {
         self.body
             .table()
-            .and_then(|pane| pane.read(cx).data_table.read(cx).delegate().pinned)
+            .and_then(|pane| pane.read(cx).data_table.read(cx).delegate().header_row)
     }
 
     /// 書いている途中のセルの、入力欄の中身

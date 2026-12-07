@@ -123,12 +123,12 @@ impl TablePane {
         let placement = Placement {
             area,
             // 見出しは、列の番号の段と、その下に固定した行
-            header: if delegate.pinned.is_some() {
+            header: if delegate.header_row.is_some() {
                 height * 2.
             } else {
                 height
             },
-            rows: delegate.rows.len_without(delegate.pinned),
+            rows: delegate.rows.len_without(delegate.header_row),
             row_height: height,
             scroll_y: data_table
                 .vertical_scroll_handle

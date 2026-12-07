@@ -142,7 +142,7 @@ fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
 }
 
 /// 固定して描く見出しの行（見出しなしの表と、表にその行がないときは固定しない）
-fn pinned_row(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
+fn header_row_in(sheet: &Sheet, header_row: Option<usize>) -> Option<usize> {
     header_row.filter(|&row| row < sheet.row_count())
 }
 
@@ -361,13 +361,13 @@ impl TablePane {
         let height = metrics::row_height(cx.theme().mono_font_size);
         let top = self.top.get();
         let row = self.table.cursor().row;
-        let pinned = self.pinned();
+        let header_row = self.header_row();
         // 見出しは、列の番号の段と、その下に固定した行
-        if pinned == Some(row) {
+        if header_row == Some(row) {
             return Some((top + height, top + height * 2.));
         }
-        let index = self.displayed().index_without(row, pinned)?;
-        let header = if pinned.is_some() {
+        let index = self.displayed().index_without(row, header_row)?;
+        let header = if header_row.is_some() {
             height * 2.
         } else {
             height
@@ -418,15 +418,15 @@ impl TablePane {
         self.data_table.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    fn pinned(&self) -> Option<usize> {
-        pinned_row(&self.data.sheet, self.header_row)
+    fn header_row(&self) -> Option<usize> {
+        header_row_in(&self.data.sheet, self.header_row)
     }
 
     /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を除く）
     fn counts(&self) -> (usize, usize) {
-        let pinned = self.pinned();
-        let total = self.data.sheet.row_count() - usize::from(pinned.is_some());
-        (self.shown.len_without(pinned), total)
+        let header_row = self.header_row();
+        let total = self.data.sheet.row_count() - usize::from(header_row.is_some());
+        (self.shown.len_without(header_row), total)
     }
 
     /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
@@ -442,7 +442,7 @@ impl TablePane {
 
     /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）
     fn refresh_shown(&mut self) {
-        self.shown = self.filter.shown(&self.data, self.pinned());
+        self.shown = self.filter.shown(&self.data, self.header_row());
     }
 
     /// 画面に並べる行（見せる行と、カーソルのある行）

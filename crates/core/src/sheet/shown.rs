@@ -152,18 +152,18 @@ impl Shown {
     // MARK: 固定した行を除いた並び
     //
     // 見出しの行は表の上に固定して描くので、スクロールする本体には並べない。
-    // 本体の何番目がどの行かを、固定した行 `pinned` を飛ばして数える。
+    // 本体の何番目がどの行かを、固定した行 `header_row` を飛ばして数える。
 
     /// 固定した行を除いた、見せる行の数
     #[must_use]
-    pub fn len_without(&self, pinned: Option<usize>) -> usize {
-        self.len() - usize::from(self.pinned_index(pinned).is_some())
+    pub fn len_without(&self, header_row: Option<usize>) -> usize {
+        self.len() - usize::from(self.header_row_index(header_row).is_some())
     }
 
     /// 固定した行を除いて、上から `index` 番目の行
     #[must_use]
-    pub fn nth_without(&self, index: usize, pinned: Option<usize>) -> Option<usize> {
-        match self.pinned_index(pinned) {
+    pub fn nth_without(&self, index: usize, header_row: Option<usize>) -> Option<usize> {
+        match self.header_row_index(header_row) {
             Some(skip) if index >= skip => self.nth(index + 1),
             _ => self.nth(index),
         }
@@ -171,17 +171,17 @@ impl Shown {
 
     /// 固定した行を除いて、その行が上から何番目か（固定した行・見せない行なら `None`）
     #[must_use]
-    pub fn index_without(&self, row: usize, pinned: Option<usize>) -> Option<usize> {
+    pub fn index_without(&self, row: usize, header_row: Option<usize>) -> Option<usize> {
         let index = self.index_of(row)?;
-        match self.pinned_index(pinned) {
+        match self.header_row_index(header_row) {
             Some(skip) if index == skip => None,
             Some(skip) if index > skip => Some(index - 1),
             _ => Some(index),
         }
     }
 
-    fn pinned_index(&self, pinned: Option<usize>) -> Option<usize> {
-        pinned.and_then(|row| self.index_of(row))
+    fn header_row_index(&self, header_row: Option<usize>) -> Option<usize> {
+        header_row.and_then(|row| self.index_of(row))
     }
 }
 
@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_skipping_pinned_row() {
+    fn counts_skipping_header_row() {
         let shown = Shown::all(4);
         assert_eq!(shown.len_without(Some(0)), 3);
         assert_eq!(shown.nth_without(0, Some(0)), Some(1));
@@ -271,17 +271,17 @@ mod tests {
 
     proptest! {
         #[test]
-        fn index_and_row_round_trip(shown in any_shown(), pinned in prop::option::of(0..30_usize)) {
+        fn index_and_row_round_trip(shown in any_shown(), header_row in prop::option::of(0..30_usize)) {
             for index in 0..shown.len() {
                 let row = shown.nth(index).unwrap();
                 prop_assert_eq!(shown.index_of(row), Some(index));
             }
-            for index in 0..shown.len_without(pinned) {
-                let row = shown.nth_without(index, pinned).unwrap();
-                prop_assert_ne!(Some(row), pinned);
-                prop_assert_eq!(shown.index_without(row, pinned), Some(index));
+            for index in 0..shown.len_without(header_row) {
+                let row = shown.nth_without(index, header_row).unwrap();
+                prop_assert_ne!(Some(row), header_row);
+                prop_assert_eq!(shown.index_without(row, header_row), Some(index));
             }
-            prop_assert_eq!(shown.nth_without(shown.len_without(pinned), pinned), None);
+            prop_assert_eq!(shown.nth_without(shown.len_without(header_row), header_row), None);
         }
 
         #[test]

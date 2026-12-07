@@ -481,11 +481,11 @@ fn filtering_away_the_cursor_row_moves_both_cursors(cx: &mut TestAppContext) {
 
 /// 15: 付帯情報の見出しの行と、固定して描いている行が一致し続ける
 #[gpui_kit::test]
-fn pinned_row_follows_the_header_row_through_edits_and_undo(cx: &mut TestAppContext) {
+fn header_row_follows_through_edits_and_undo(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     let header = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            (view.document.header_row(), view.grid_pinned(cx))
+            (view.document.header_row(), view.table_header_row(cx))
         })
     };
     assert_eq!(header(&view, cx), (Some(0), Some(0)));

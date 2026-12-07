@@ -69,12 +69,12 @@ impl TableDelegate {
     }
 
     /// 見出しのセル 1 つ: 上に列の番号（か左上の角）、その下に固定した行のセル
-    fn render_head(band: AnyElement, pinned: Option<AnyElement>, cx: &App) -> AnyElement {
+    fn render_head(band: AnyElement, header_row: Option<AnyElement>, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         // 本体の行は、行の高さから下の線を引いた分がセルになる。番号の段も同じ高さにして、
         // 残り（線 1 本と、本体と同じ高さのセル）を固定した行に使う
         let band_height = row_height(cx.theme().mono_font_size) - px(1.);
-        let slot = match pinned {
+        let slot = match header_row {
             Some(_) => div().flex_none().h(band_height),
             None => div().flex_1().min_h_0(),
         };
@@ -86,7 +86,7 @@ impl TableDelegate {
             .flex_col()
             .bg(colors.head)
             .child(slot.child(band))
-            .children(pinned.map(|cell| {
+            .children(header_row.map(|cell| {
                 div()
                     .flex_1()
                     .min_h_0()
@@ -226,7 +226,7 @@ impl TableDelegate {
         let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
         cell.px(px(CELL_PADDING))
             // 固定した見出しの行は、太い文字にして本文と見分ける（地の色は見出しのもの）
-            .when(self.pinned == Some(pos.row), |this| {
+            .when(self.header_row == Some(pos.row), |this| {
                 this.font_weight(FontWeight::SEMIBOLD)
             })
             .when(self.selects(pos), |this| this.bg(colors.selection))
@@ -312,7 +312,7 @@ impl DataTableDelegate for TableDelegate {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.rows.len_without(self.pinned)
+        self.rows.len_without(self.header_row)
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -336,18 +336,18 @@ impl DataTableDelegate for TableDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let (band, pinned) = match col_ix.checked_sub(1) {
+        let (band, header_row) = match col_ix.checked_sub(1) {
             Some(column) => (
                 self.render_column_header(column, cx),
-                self.pinned
+                self.header_row
                     .map(|row| self.render_cell(CellPos::new(row, column), cx)),
             ),
             None => (
                 self.render_corner(cx),
-                self.pinned.map(|row| self.render_row_number(row, cx)),
+                self.header_row.map(|row| self.render_row_number(row, cx)),
             ),
         };
-        Self::render_head(band, pinned, cx)
+        Self::render_head(band, header_row, cx)
     }
 
     fn render_td(
@@ -358,7 +358,7 @@ impl DataTableDelegate for TableDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         // 本体の `row_ix` 番目は、固定した行と隠した行を飛ばして数えた行
-        let Some(row) = self.rows.nth_without(row_ix, self.pinned) else {
+        let Some(row) = self.rows.nth_without(row_ix, self.header_row) else {
             return div().into_any_element();
         };
         match col_ix.checked_sub(1) {

@@ -37,7 +37,7 @@ impl TablePane {
                 page_rows: self.data_table.read(cx).visible_range().rows().len().max(1),
                 // 見出しの行（固定して描いている行）までは、並べ替えで動かさない。見出しなしと、見出しにする行が
                 // 表の外のとき（固定していない）は、すべて並べ替える
-                header_rows: self.pinned().map_or(0, |row| row + 1),
+                header_rows: self.header_row().map_or(0, |row| row + 1),
                 access: self.access,
                 draft: Draft {
                     text: &draft,

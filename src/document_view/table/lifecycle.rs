@@ -16,7 +16,7 @@ use super::filter::FilterBar;
 use super::input::Ui;
 use super::render::TableDelegate;
 use super::sort_bar::SortBar;
-use super::{TableData, TablePane, pinned_row};
+use super::{TableData, TablePane, header_row_in};
 
 impl TablePane {
     /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_row` は付帯情報の写し）
@@ -49,7 +49,7 @@ impl TablePane {
             cx.weak_entity(),
             data.clone(),
             editor.clone(),
-            pinned_row(&data.sheet, header_row),
+            header_row_in(&data.sheet, header_row),
             cx.theme().mono_font_size,
         );
         let (filter, filtered) = FilterBar::new(window, cx);

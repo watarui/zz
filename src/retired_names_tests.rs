@@ -39,6 +39,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("header_line", "header_row"),
     ("SetCsvHeaderLine", "SetHeaderRow"),
     ("SetHeaderLine", "SetHeaderRow"),
+    ("grid", "table"),
+    ("pinned_row", "header_row"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -27,7 +27,7 @@ impl Step<'_, '_> {
             return;
         }
         let (sheet, text) = (self.view.sheet, self.view.text);
-        let pinned = self
+        let header_row = self
             .view
             .header_rows
             .checked_sub(1)
@@ -43,14 +43,14 @@ impl Step<'_, '_> {
         let (range, columns) = selected.map_or_else(
             || {
                 // 見出しの行は、すぐ下で除く
-                let first = pinned.unwrap_or(0);
+                let first = header_row.unwrap_or(0);
                 (first..sheet.row_count(), 0..sheet.column_count())
             },
             |rect| (rect.rows(), rect.columns()),
         );
         let mut rows = self.visible(range);
-        rows.retain(|&row| Some(row) != pinned);
-        let (header, body) = match (pinned, rows.split_first()) {
+        rows.retain(|&row| Some(row) != header_row);
+        let (header, body) = match (header_row, rows.split_first()) {
             (Some(row), _) => (Some(row), rows.as_slice()),
             (None, Some((&first, rest))) => (Some(first), rest),
             (None, None) => (None, rows.as_slice()),

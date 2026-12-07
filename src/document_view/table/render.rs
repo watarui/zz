@@ -56,7 +56,7 @@ pub(super) struct TableDelegate {
     /// 画面に並べる行（絞り込みで隠した行を除く）
     pub(super) rows: Shown,
     /// 見出しの行（列名が書いてある行）。列の番号の下に固定して描き、スクロールする本体には並べない
-    pub(super) pinned: Option<usize>,
+    pub(super) header_row: Option<usize>,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
     pub(super) found: Found,
     /// 並べ替えバーで打っている鍵（大事な順。見出しに順番と向きを出す。バーを閉じていれば空）
@@ -108,7 +108,7 @@ impl TableDelegate {
         pane: WeakEntity<TablePane>,
         data: Rc<TableData>,
         editor: Entity<TextareaState>,
-        pinned: Option<usize>,
+        header_row: Option<usize>,
         font_size: Pixels,
     ) -> Self {
         Self {
@@ -120,7 +120,7 @@ impl TableDelegate {
             selection: None,
             editing: None,
             editor,
-            pinned,
+            header_row,
             found: Found::default(),
             sort: Vec::new(),
         }
@@ -134,8 +134,8 @@ impl TableDelegate {
     /// スクロールする本体に並べている行（固定した行と、絞り込みで隠した行を除く）
     #[cfg(test)]
     pub(super) fn body_rows(&self) -> Vec<usize> {
-        (0..self.rows.len_without(self.pinned))
-            .filter_map(|index| self.rows.nth_without(index, self.pinned))
+        (0..self.rows.len_without(self.header_row))
+            .filter_map(|index| self.rows.nth_without(index, self.header_row))
             .collect()
     }
 
@@ -154,7 +154,7 @@ impl TableDelegate {
             selection,
             editing,
             rows,
-            pinned,
+            header_row,
             sort,
         } = snapshot;
         self.data = data;
@@ -162,7 +162,7 @@ impl TableDelegate {
         self.selection = selection;
         self.editing = editing;
         self.rows = rows;
-        self.pinned = pinned;
+        self.header_row = header_row;
         self.sort = sort;
         let (new_digits, new_columns) = self.shape();
         if old_columns != new_columns {
@@ -188,7 +188,7 @@ struct Snapshot {
     selection: Option<Selection>,
     editing: Option<CellPos>,
     rows: Shown,
-    pinned: Option<usize>,
+    header_row: Option<usize>,
     sort: Vec<ColumnSort>,
 }
 
@@ -212,7 +212,9 @@ impl TablePane {
         }
         let cursor = self.table.cursor();
         // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
-        let index = self.displayed().index_without(cursor.row, self.pinned());
+        let index = self
+            .displayed()
+            .index_without(cursor.row, self.header_row());
         self.data_table.update(cx, |data_table, cx| {
             if let Some(index) = index.filter(|_| rows) {
                 data_table
@@ -238,7 +240,7 @@ impl TablePane {
             // そのままセルの列（`CellPos::column`）になる
             let viewport = Viewport {
                 shown: &delegate.rows,
-                pinned: delegate.pinned,
+                header_row: delegate.header_row,
                 body: padded(visible.rows()),
                 columns: padded(visible.cols()),
             };
@@ -268,8 +270,8 @@ impl TablePane {
             selection: self.table.selection(&self.data.sheet),
             editing: self.table.is_editing().then_some(cursor),
             rows: self.displayed(),
-            pinned: self.pinned(),
-            sort: self.sort.marked(&self.data, self.pinned()),
+            header_row: self.header_row(),
+            sort: self.sort.marked(&self.data, self.header_row()),
         }
     }
 }
@@ -281,7 +283,7 @@ impl Render for TablePane {
         let colors = Colors::new(cx);
         let height = row_height(theme.mono_font_size);
         // 見出しは、列の番号と、その下に固定した行
-        let header_height = if self.pinned().is_some() {
+        let header_height = if self.header_row().is_some() {
             height * 2.
         } else {
             height
@@ -335,15 +337,15 @@ impl TablePane {
             data_table.set_right_clicked_row(None, cx);
             index
         });
-        let pinned = self.pinned().filter(|_| {
+        let header_row = self.header_row().filter(|_| {
             // 見出しは、列の番号の段（行の高さ）と、その下に固定した行（行の高さ）
             let height = row_height(cx.theme().mono_font_size);
             let below_top = position.y - self.top.get();
             height <= below_top && below_top < height * 2.
         });
         index
-            .and_then(|index| self.displayed().nth_without(index, self.pinned()))
-            .or(pinned)
+            .and_then(|index| self.displayed().nth_without(index, self.header_row()))
+            .or(header_row)
             .map_or(MenuTarget::Table, MenuTarget::RowEnd)
     }
 }

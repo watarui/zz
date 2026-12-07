@@ -51,12 +51,12 @@ fn first_row_is_the_header_until_told_otherwise(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_header_row_puts_every_row_in_the_body_and_sorts_them_all(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "n.csv", "b,2\na,10\nc,1\n", table);
-    let pinned = top(cx, 0);
+    let header_row = top(cx, 0);
     act(cx, NoHeaderRow);
     assert_eq!(header(&view, cx), None);
     assert_eq!(body(&view, cx), [0, 1, 2], "1 行目も本体に並ぶ");
     // 固定していた段がなくなり、その場所が本体の 1 行目になる（見た目の位置は同じで、スクロールすると流れる）
-    assert_eq!(top(cx, 0), pinned);
+    assert_eq!(top(cx, 0), header_row);
     assert!(top(cx, 0) < top(cx, 1));
     // テキストは変えていない
     assert_eq!(text(&view, cx), "b,2\na,10\nc,1\n");
