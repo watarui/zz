@@ -115,7 +115,8 @@ pub trait Host: Send + Sync {
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
-    fn run_external_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput;
+    fn run_external_command(&self, command: &str, input: String, directory: &Path)
+    -> CommandOutput;
 
     /// `path` のファイルが git のリポジトリの中なら、その情報（ステータスバーの git の表示）。
     /// リポジトリの外にある・`git` がないときは `None`。返した Future を捨てると `git` も止まる
@@ -282,7 +283,12 @@ impl Host for Disk {
         crate::recent_file::save_commands(recent)
     }
 
-    fn run_external_command(&self, command: &str, input: String, directory: &Path) -> CommandOutput {
+    fn run_external_command(
+        &self,
+        command: &str,
+        input: String,
+        directory: &Path,
+    ) -> CommandOutput {
         let (command, directory) = (command.to_string(), directory.to_path_buf());
         let env = self.child_env.clone();
         Box::pin(
