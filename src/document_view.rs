@@ -241,7 +241,7 @@ impl DocumentView {
         Self::new(config, host, Document::scratch(), text.into(), window, cx)
     }
 
-    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::generated`]）
+    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
     pub fn generated(
         config: AppConfig,
         host: Arc<dyn Host>,
