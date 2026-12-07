@@ -11,7 +11,8 @@
 //!
 //! 一括置換のプレビュー: 置換欄の Cmd-Enter（Linux は Ctrl-Enter）か `Preview` のボタンで、すべて置換した結果との
 //! 差分（[`DiffPreview`]）をバーのすぐ下に出す。プレビューの間は、置換欄の Enter か `Apply` のボタンですべて置換し、
-//! Esc でプレビューだけを閉じる（もう 1 回でバーを閉じる）。比べる元は、今の版の全文の写し（[`TextCopy`]）を
+//! Esc でプレビューだけを閉じる（もう 1 回でバーを閉じる）。打つ途中で一致がなくなっても閉じず、0 件のプレビューにする。
+//! 比べる元は、今の版の全文の写し（[`TextCopy`]）を
 //! そのまま使う（写し直さない）。プレビューはフォーカスを取らないので、押しても置換欄の Enter が効く。
 
 use std::ops::Range;
@@ -297,6 +298,7 @@ impl FindBarView {
                     let before = copy.get(generation, editor.read(cx).text());
                     self.show_preview(before, text.into(), count, window, cx);
                 }
+                FindEffect::ShowEmptyPreview => self.show_empty_preview(cx),
                 FindEffect::HidePreview => self.preview = None,
                 FindEffect::Beep => {}
                 FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
@@ -338,13 +340,21 @@ impl FindBarView {
         window: &mut Window,
         cx: &mut Context<DocumentView>,
     ) {
-        let preview = self
-            .preview
-            .get_or_insert_with(|| cx.new(|_| DiffPreview::default()))
-            .clone();
-        preview.update(cx, |preview, cx| {
+        self.preview_view(cx).update(cx, |preview, cx| {
             preview.compare(before, after, count, window, cx);
         });
+    }
+
+    /// 置き換えるものがない（0 件の）プレビューにする（上の行だけで、差分の行は出さない）
+    fn show_empty_preview(&mut self, cx: &mut Context<DocumentView>) {
+        self.preview_view(cx).update(cx, DiffPreview::show_empty);
+    }
+
+    /// プレビューの画面（なければ作る）
+    fn preview_view(&mut self, cx: &mut Context<DocumentView>) -> Entity<DiffPreview> {
+        self.preview
+            .get_or_insert_with(|| cx.new(|_| DiffPreview::default()))
+            .clone()
     }
 
     /// 検索語の入力欄を、状態機械の検索語にそろえる（選択から検索語を決めたとき）

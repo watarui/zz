@@ -1,6 +1,7 @@
 //! 検索バーの一括置換のプレビュー: 置換欄の Cmd-Enter（Linux は Ctrl-Enter）か `Preview` のボタンで、すべて置換した
 //! 結果との差分をバーのすぐ下に出す・高さ（280 px まで、少なければ縮む）・Enter か `Apply` で当てる（`u` 1 回で戻る）・
-//! Esc 2 回・打つと作り直す・一致がなければ出さない・読み取り専用・表表示・押してもフォーカスを取らない。
+//! Esc 2 回・打つと作り直す（一致がなくなれば 0 件）・一致がなければ出さない・読み取り専用・
+//! 表表示・押してもフォーカスを取らない。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -292,7 +293,8 @@ fn apply_in_a_read_only_tab_changes_nothing(cx: &mut TestAppContext) {
 
 // MARK: 作り直す
 
-/// プレビュー中に置換文字列・検索語を変えると作り直し、一致がなくなれば閉じる
+/// プレビュー中に置換文字列・検索語を変えると作り直す。一致がなくなっても閉じずに 0 件（上の行だけ）にし、
+/// 一致が戻れば差分を出し直す
 #[gpui_kit::test]
 fn typing_rebuilds_the_preview(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cow\n", |_| {});
@@ -305,13 +307,58 @@ fn typing_rebuilds_the_preview(cx: &mut TestAppContext) {
     );
     click(cx, PATTERN_ID);
     keys(cx, "<bs><bs>ow");
+    let cow = Some(vec!["-cat cow".into(), "+cat dogs".into()]);
+    assert_eq!(preview_lines(&view, cx), cow);
+    keys(cx, "l");
+    assert_eq!(state(&view, cx), BarState::Previewing, "一致がなくなった");
+    assert_eq!(preview_counts(&view, cx), Some((0, 0, 0)));
+    assert_eq!(preview_lines(&view, cx), Some(Vec::new()));
+    let Drawn { preview, rows } = drawn(cx).expect("0 件のプレビューを描く");
+    assert!(rows.is_empty(), "差分の行はない");
+    assert!(preview.size.height > px(0.), "上の行は出す");
+    keys(cx, "<bs>");
+    assert_eq!(preview_lines(&view, cx), cow, "一致が戻った");
+}
+
+/// 0 件のプレビューの間の Enter・`Apply` は、置き換えずに一致なしのすべて置換と同じく知らせ、プレビューは出したまま。
+/// 正規表現が読めなくなっても 0 件のまま（誤りはバーに出す）。読めるようになれば差分を出し直す
+#[gpui_kit::test]
+fn an_empty_preview_only_notifies_when_applied(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "cat\n", |_| {});
+    find_and_replace(cx, "cat", "dog");
+    preview_key(cx);
+    click(cx, PATTERN_ID);
+    keys(cx, "s");
+    click(cx, REPLACEMENT_ID);
+    for apply in ["<enter>", "apply"] {
+        if apply == "<enter>" {
+            keys(cx, apply);
+        } else {
+            click(cx, apply);
+        }
+        assert_eq!(text(&view, cx), "cat\n", "{apply}");
+        assert_eq!(
+            message(&view, cx),
+            ("Not found".to_string(), true),
+            "{apply}"
+        );
+        assert_eq!(state(&view, cx), BarState::Previewing, "{apply}");
+        assert_eq!(preview_counts(&view, cx), Some((0, 0, 0)), "{apply}");
+    }
+    click(cx, "regex");
+    click(cx, PATTERN_ID);
+    keys(cx, "<bs>(");
+    assert!(
+        view.read_with(cx, |view, _| view.find.machine().error().is_some()),
+        "誤りはバーに出す"
+    );
+    assert_eq!(state(&view, cx), BarState::Previewing);
+    assert_eq!(preview_counts(&view, cx), Some((0, 0, 0)));
+    keys(cx, ")");
     assert_eq!(
         preview_lines(&view, cx),
-        Some(vec!["-cat cow".into(), "+cat dogs".into()])
+        Some(vec!["-cat".into(), "+dog".into()])
     );
-    keys(cx, "l");
-    assert_eq!(state(&view, cx), BarState::Open, "一致がなくなった");
-    assert_eq!(preview_lines(&view, cx), None);
 }
 
 /// プレビュー中に本文を押して書き換えると、プレビューは出したまま作り直す
