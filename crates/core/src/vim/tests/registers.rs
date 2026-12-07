@@ -464,9 +464,10 @@ proptest! {
     }
 }
 
-/// `"/` は Neovim の書き方: `*` `#` のパターンは `\<word\>` に戻し（漢字などの語も）、`g*` `g#` は単語のまま、
-/// Visual の `*` `#` は `\V` と選んだ文字列（`\` と探す向きの区切りの前に `\`、改行は `\n`）。`/` で打った
-/// パターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
+/// `"/` は Neovim の書き方（`nvim --clean --headless` で確かめた）: `*` `#` のパターンは `\<word\>` に戻し
+/// （漢字などの語も。記号の並びは囲まない）、`g*` `g#` は単語のまま。どれも `/ . * ~ [ ^ $ \` の前に `\` を付ける
+/// （`?` には付けない）。Visual の `*` `#` は `\V` と選んだ文字列（`\` は `\\`、改行は `\n`。区切りの `/` `?` は
+/// そのまま）。`/` で打ったパターンはそのまま返す（どれも、そのあと `/` Enter で探し直したものも同じ）
 #[test]
 fn searches_are_given_back_in_vim_syntax() {
     let search = |pattern: &str, direction, source| LastSearch {
@@ -488,13 +489,22 @@ fn searches_are_given_back_in_vim_syntax() {
         ("日本語", forward, SearchSource::Word, r"\<日本語\>"),
         ("foo_1", forward, SearchSource::WordPart, "foo_1"),
         ("日本語", forward, SearchSource::WordPart, "日本語"),
+        // 記号の並び（`*` で記号の上、後ろに語がない）
+        (r"/", backward, SearchSource::Word, r"\/"),
+        (
+            r"\.\*\~\[\^\$/\?=\\",
+            forward,
+            SearchSource::Word,
+            r"\.\*\~\[\^\$\/?=\\",
+        ),
+        (r"\.\*", forward, SearchSource::WordPart, r"\.\*"),
         (
             r"a\.b/c\\d",
             forward,
             SearchSource::Selection,
-            r"\Va.b\/c\\d",
+            r"\Va.b/c\\d",
         ),
-        ("a?b\nc/", backward, SearchSource::Selection, r"\Va\?b\nc/"),
+        ("a?b\nc/", backward, SearchSource::Selection, r"\Va?b\nc/"),
         (r"(?-u:\b)x", forward, SearchSource::Typed, r"(?-u:\b)x"),
         (r"a\.b", forward, SearchSource::Typed, r"a\.b"),
     ];

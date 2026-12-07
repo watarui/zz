@@ -99,6 +99,15 @@ impl CharClass {
     const fn is_space(self) -> bool {
         matches!(self, Self::Blank | Self::Newline)
     }
+
+    /// 語の文字か（記号でも空白でもない文字。Vim の `*` `#` が `\<` `\>` を付けるか）
+    #[must_use]
+    pub fn is_keyword(ch: char) -> bool {
+        !matches!(
+            Self::of(Some(ch)),
+            Self::Blank | Self::Newline | Self::Punctuation
+        )
+    }
 }
 
 impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
