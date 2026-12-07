@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::table::{Caret, Command, Draft, Event as GridEvent, Reaction, View};
+use zz_core::app::table::{Caret, Command, Draft, Event as TableEvent, Reaction, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
 
@@ -22,7 +22,7 @@ impl TablePane {
     /// 最後に [`Effect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
     pub(super) fn handle(
         &mut self,
-        event: GridEvent<'_>,
+        event: TableEvent<'_>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Outcome> {
@@ -90,7 +90,7 @@ impl TablePane {
     /// [`Self::handle`] と同じ。受け取らなかったら、頼むことはない
     pub(super) fn handled(
         &mut self,
-        event: GridEvent<'_>,
+        event: TableEvent<'_>,
         window: &mut Window,
         cx: &mut App,
     ) -> Outcome {
@@ -110,7 +110,7 @@ impl TablePane {
         if let Some(row) = header_moved {
             outcome.push(Effect::SetHeaderLine(Some(row)));
         }
-        if let Some(handled) = self.handle(GridEvent::TextChanged { offset }, window, cx) {
+        if let Some(handled) = self.handle(TableEvent::TextChanged { offset }, window, cx) {
             outcome.extend(handled);
         }
         outcome

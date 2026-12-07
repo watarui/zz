@@ -4,7 +4,7 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
-use zz_core::app::table::{Event as GridEvent, Selection, Shape};
+use zz_core::app::table::{Event as TableEvent, Selection, Shape};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
@@ -205,13 +205,13 @@ impl MenuTarget {
     }
 
     /// 選んでいる範囲の外を右クリックしたときに、その場所を選ぶための出来事（行のない所では選び直さない）
-    fn press(self) -> Option<GridEvent<'static>> {
+    fn press(self) -> Option<TableEvent<'static>> {
         match self {
-            Self::Cell(pos) => Some(GridEvent::Pressed { pos, extend: false }),
+            Self::Cell(pos) => Some(TableEvent::Pressed { pos, extend: false }),
             Self::Row(row) | Self::RowEnd(row) => {
-                Some(GridEvent::RowPressed { row, extend: false })
+                Some(TableEvent::RowPressed { row, extend: false })
             }
-            Self::Column(column) => Some(GridEvent::ColumnPressed {
+            Self::Column(column) => Some(TableEvent::ColumnPressed {
                 column,
                 extend: false,
             }),
@@ -242,7 +242,7 @@ impl TablePane {
             Request::ShowSort => self.show_sort(window, cx),
             Request::HideSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
-            Request::CopyAsMarkdown => self.handled(GridEvent::CopyMarkdown, window, cx),
+            Request::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             Request::UseRowAsHeader => {
                 let row = self.grid.cursor().row;
                 self.set_header_row(Some(row), window, cx)
@@ -256,7 +256,7 @@ impl TablePane {
                 self.reset_column_widths(cx);
                 Outcome::default()
             }
-            Request::Do(action) => self.handled(GridEvent::Do(action), window, cx),
+            Request::Do(action) => self.handled(TableEvent::Do(action), window, cx),
             Request::Clip(clip) => self.clip(clip, window, cx),
         }
     }
@@ -274,7 +274,7 @@ impl TablePane {
         let mut outcome = Outcome::from(Effect::SetHeaderLine(line));
         self.set_document(self.access, line, cx);
         // そのあとで、カーソルを見える行に合わせる
-        outcome.extend(self.handled(GridEvent::Filtered, window, cx));
+        outcome.extend(self.handled(TableEvent::Filtered, window, cx));
         outcome
     }
 

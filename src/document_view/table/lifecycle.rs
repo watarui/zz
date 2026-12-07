@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::table::{TableEvent, TableState};
+use gpui_kit::component::table::{TableEvent as DataTableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, Settings};
@@ -64,8 +64,8 @@ impl TablePane {
                 .col_movable(false)
         });
         // 列の幅を変えたら覚えておく（表の列を作り直すときに、その幅から始める）
-        let resized = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
-            if let TableEvent::ColumnWidthsChanged(widths) = event {
+        let resized = cx.subscribe(&table, |_, table, event: &DataTableEvent, cx| {
+            if let DataTableEvent::ColumnWidthsChanged(widths) = event {
                 table.update(cx, |table, _| table.delegate_mut().set_widths(widths));
             }
         });

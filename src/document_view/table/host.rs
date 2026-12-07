@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
-use zz_core::app::table::{Action as GridAction, Event as GridEvent, FindRequest, Settings};
+use zz_core::app::table::{Action as GridAction, Event as TableEvent, FindRequest, Settings};
 use zz_core::key::{Key, KeyInput};
 use zz_core::search::Direction;
 use zz_core::sheet::Delimiter;
@@ -121,7 +121,7 @@ impl DocumentView {
             pane,
             _outcomes: outcomes,
         };
-        self.table_event(GridEvent::Opened { offset }, window, cx);
+        self.table_event(TableEvent::Opened { offset }, window, cx);
         if self.is_active(window, cx) {
             self.sync_focus(window, cx);
         }
@@ -129,7 +129,7 @@ impl DocumentView {
 
     fn close_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
-        self.table_event(GridEvent::EditorBlurred, window, cx);
+        self.table_event(TableEvent::EditorBlurred, window, cx);
         let active = self.is_active(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;
@@ -151,7 +151,7 @@ impl DocumentView {
     /// 表に起きたことを渡し、頼まれたことを当てる。表が受け取らなかったら false
     fn table_event(
         &mut self,
-        event: GridEvent<'_>,
+        event: TableEvent<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -272,7 +272,7 @@ impl DocumentView {
             return;
         }
         let offset = self.state.read(cx).cursor();
-        self.table_event(GridEvent::Located { offset }, window, cx);
+        self.table_event(TableEvent::Located { offset }, window, cx);
     }
 
     /// 今の処理が終わってから（テキストが変わっていれば索引を作り直したあとで）エディタのカーソルに付いていく
@@ -309,7 +309,7 @@ impl DocumentView {
             return false;
         };
         self.clear_message();
-        self.table_event(GridEvent::Key(input), window, cx)
+        self.table_event(TableEvent::Key(input), window, cx)
     }
 
     /// メニュー・コマンドパレット・ショートカットからの操作を表に当てる。表表示でなければ false

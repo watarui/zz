@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
-use zz_core::app::table::Event as GridEvent;
+use zz_core::app::table::Event as TableEvent;
 use zz_core::sheet::filter::Filter;
 use zz_core::sheet::shown::Shown;
 
@@ -107,7 +107,7 @@ impl FilterBar {
 }
 
 impl TablePane {
-    /// 絞り込みの条件を変えて、見せる行を決め直す。変わったら true（呼んだ側が `GridEvent::Filtered` を送る）
+    /// 絞り込みの条件を変えて、見せる行を決め直す。変わったら true（呼んだ側が `TableEvent::Filtered` を送る）
     fn set_filter(&mut self, query: &str) -> bool {
         if self.filter.query == query {
             return false;
@@ -148,7 +148,7 @@ impl TablePane {
         if !self.set_filter(query) {
             return Outcome::default();
         }
-        let outcome = self.handled(GridEvent::Filtered, window, cx);
+        let outcome = self.handled(TableEvent::Filtered, window, cx);
         // 並ぶ行が変わったので、カーソルが動いていなくても見える位置へ
         self.reveal_cursor(true, false, cx);
         outcome

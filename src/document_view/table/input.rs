@@ -1,8 +1,8 @@
 //! 表表示のキーを受けるかの判断と、表の中で起きたこと（マウス・自分の入力欄。[`Ui`]）・クリップボードの操作を、
-//! 状態機械の出来事（`GridEvent`）に直す。
+//! 状態機械の出来事（`TableEvent`）に直す。
 
 use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
-use zz_core::app::table::{Event as GridEvent, Shape};
+use zz_core::app::table::{Event as TableEvent, Shape};
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
@@ -118,9 +118,9 @@ impl TablePane {
                 extend,
             } => {
                 let pressed = if double {
-                    GridEvent::DoubleClicked(pos)
+                    TableEvent::DoubleClicked(pos)
                 } else {
-                    GridEvent::Pressed { pos, extend }
+                    TableEvent::Pressed { pos, extend }
                 };
                 self.pressed(Some(Drag::Cells), pressed, window, cx)
             }
@@ -131,11 +131,11 @@ impl TablePane {
             } => {
                 let (pressed, drag) = match shape {
                     Shape::Rows => (
-                        GridEvent::RowPressed { row: index, extend },
+                        TableEvent::RowPressed { row: index, extend },
                         Some(Drag::Rows),
                     ),
                     _ => (
-                        GridEvent::ColumnPressed {
+                        TableEvent::ColumnPressed {
                             column: index,
                             extend,
                         },
@@ -145,7 +145,7 @@ impl TablePane {
                 self.pressed(drag, pressed, window, cx)
             }
             Ui::CornerPressed => {
-                let mut outcome = self.handled(GridEvent::SelectAll, window, cx);
+                let mut outcome = self.handled(TableEvent::SelectAll, window, cx);
                 outcome.push(Effect::Refocus);
                 outcome
             }
@@ -159,7 +159,7 @@ impl TablePane {
             Ui::FilterEntered => self.filter_entered(),
             Ui::SortChanged => self.sort_changed(cx),
             Ui::SortEntered => self.sort_entered(window, cx),
-            Ui::CellBlurred => self.handled(GridEvent::EditorBlurred, window, cx),
+            Ui::CellBlurred => self.handled(TableEvent::EditorBlurred, window, cx),
         }
     }
 
@@ -167,7 +167,7 @@ impl TablePane {
     fn pressed(
         &mut self,
         drag: Option<Drag>,
-        pressed: GridEvent<'_>,
+        pressed: TableEvent<'_>,
         window: &mut Window,
         cx: &mut App,
     ) -> Outcome {
@@ -183,8 +183,8 @@ impl TablePane {
         let cursor = self.grid.cursor();
         // マウスが動くたびに来るので、同じセル・同じ行の上では何もしない
         let dragged = match self.drag {
-            Some(Drag::Cells) if pos != cursor => GridEvent::Dragged(pos),
-            Some(Drag::Rows) if pos.row != cursor.row => GridEvent::RowDragged(pos.row),
+            Some(Drag::Cells) if pos != cursor => TableEvent::Dragged(pos),
+            Some(Drag::Rows) if pos.row != cursor.row => TableEvent::RowDragged(pos.row),
             _ => return Outcome::default(),
         };
         self.handled(dragged, window, cx)
@@ -193,15 +193,15 @@ impl TablePane {
     /// コピー・ペーストなど（貼り付けるテキストは、表がクリップボードから読む）
     pub(super) fn clip(&mut self, clip: Clip, window: &mut Window, cx: &mut App) -> Outcome {
         match clip {
-            Clip::Copy => self.handled(GridEvent::Copy, window, cx),
-            Clip::Cut => self.handled(GridEvent::Cut, window, cx),
-            Clip::SelectAll => self.handled(GridEvent::SelectAll, window, cx),
+            Clip::Copy => self.handled(TableEvent::Copy, window, cx),
+            Clip::Cut => self.handled(TableEvent::Cut, window, cx),
+            Clip::SelectAll => self.handled(TableEvent::SelectAll, window, cx),
             Clip::Paste => {
                 let text = cx
                     .read_from_clipboard()
                     .and_then(|item| item.text())
                     .unwrap_or_default();
-                self.handled(GridEvent::Paste(&text), window, cx)
+                self.handled(TableEvent::Paste(&text), window, cx)
             }
         }
     }

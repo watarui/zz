@@ -28,6 +28,7 @@ const RETIRED: &[(&str, &str)] = &[
     // 表（もとは Grid）
     ("Grid", "Table"),
     ("GridPane", "TablePane"),
+    ("GridEvent", "TableEvent"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -16,7 +16,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::document::Access;
-use zz_core::app::table::Event as GridEvent;
+use zz_core::app::table::Event as TableEvent;
 use zz_core::sheet::edit::ColumnSort;
 use zz_core::sheet::sort::{Resolved, SortQuery};
 
@@ -153,7 +153,7 @@ impl TablePane {
         let keys = resolved.ready();
         let mut outcome = self.hide_sort(cx);
         if let Some(keys) = keys {
-            outcome.extend(self.handled(GridEvent::SortBy(&keys), window, cx));
+            outcome.extend(self.handled(TableEvent::SortBy(&keys), window, cx));
         }
         outcome
     }
