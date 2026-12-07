@@ -1,6 +1,6 @@
 # ファイル:行 で開いたときの位置（cargo xtask shot margin-file-line）。開いたままの zz にもう一度 ファイル:行 を
 # 渡す場合は、xtask shot に 2 つ目の zz を起動する手順がないので見ていない
-about = "zz sample.txt:150 で開くと、開いたタブで 150 行目の下に 3 段見える"
+about = "zz sample.txt:150 で開くと、150 行目の頭にカーソルがあり、150 行目が画面のまん中あたりに見える（上にも下にも 3 段より多く見える）"
 open = ["sample.txt:150"]
 config = '''
 [cursor]
