@@ -1,0 +1,34 @@
+# P2d-D1 の 6 章 5 と、そのあと戻したパレットの細い枠線（cargo xtask shot palette-border）。はみ出して見えたのは
+# zz Dark だったので、暗いテーマで見る（明るいテーマは palette-height の最後の絵）
+about = "暗いテーマで検索バーを出してからコマンドパレットとファイルの検索を開くと、パレットに細い枠線があり、後ろの検索バーの帯（明るい地と下の線、右端の閉じるボタン）がパレットの続きに見えない"
+open = ["sample.txt"]
+config = '''
+[theme]
+appearance = "dark"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+shot = "commands"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "<C-p>"
+after = 800
+
+[[step]]
+shot = "files"

@@ -1,0 +1,30 @@
+# M1 の 6 章 3（cargo xtask shot margin-G）
+about = "G で最後の行の下に空きが 3 段見える。gg のあと 190 行目から j で最後の行まで行っても同じ"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "G"
+
+[[step]]
+keys = "gg"
+
+[[step]]
+keys = "190G"
+
+[[step]]
+keys = "j"
+repeat = 10
+
+[[step]]
+shot = "j-to-the-end"

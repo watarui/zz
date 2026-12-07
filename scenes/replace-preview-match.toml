@@ -1,0 +1,56 @@
+# M3 の 5 章 2（cargo xtask shot replace-preview-match）。プレビューで本文が低くなっても、今の一致（20 行目）が
+# 隠れない。置換欄を書き換えてプレビューの高さが変わっても同じ。開いた瞬間に 1 回跳ねて見えるかは絵では分からない
+about = "置換欄で Ctrl-Enter でプレビューを開くと、今の一致（20 行目）が隠れず下に 3 段。置換欄を書き換えてプレビューが低く・高くなっても同じ。Enter で当てると 150 行目の x へ行き、その下に空きがある（3 段以上）"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.20 = "line 20: mark"
+line.80 = "line 80: mark"
+line.150 = "    x mark"
+
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+keys = "<S-Tab>mark"
+
+[[step]]
+shot = "found"
+
+[[step]]
+keys = "<Tab>done"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+shot = "preview"
+
+# 置換欄を検索語と同じにすると、変わる行がなくなりプレビューが低くなる。戻すとまた高くなる。どちらでも今の一致が見える
+[[step]]
+keys = "<C-a>mark"
+after = 500
+
+[[step]]
+shot = "preview-low"
+
+[[step]]
+keys = "<C-a>done"
+after = 500
+
+[[step]]
+shot = "preview-high"
+
+[[step]]
+keys = "<CR>"
+after = 800
+
+[[step]]
+shot = "applied"

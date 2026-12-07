@@ -1,0 +1,71 @@
+# M3 の 5 章 1（Linux の置換は Ctrl-H。cargo xtask shot replace-all-cursor）。ボタンの位置は 1280 px の画面の絵で測った
+about = "頭で置換のバーを開き、mark を done にすべて置換のボタンで置き換えると、カーソルが 150 行目の x（字下げの後ろ）へ行き、その下に 3 段見える。u 1 回で 3 か所とも戻る。Vim OFF でも同じ所へ行き、Ctrl-Z 1 回で戻る"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 200
+line.20 = "line 20: mark"
+line.80 = "line 80: mark"
+line.150 = "    x mark"
+
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+keys = "<S-Tab>mark"
+
+[[step]]
+keys = "<Tab>done"
+
+# すべて置換のボタン
+[[step]]
+click = [426, 76]
+after = 800
+
+[[step]]
+shot = "replaced-all"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "u"
+after = 500
+
+[[step]]
+shot = "undone"
+
+# Vim OFF でも同じ所（元に戻すは Ctrl-Z）
+[[step]]
+keys = "<C-A-v>"
+
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+keys = "<S-Tab><C-a>mark"
+
+[[step]]
+keys = "<Tab><C-a>done"
+
+[[step]]
+click = [426, 76]
+after = 800
+
+[[step]]
+shot = "vim-off-replaced-all"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "<C-z>"
+after = 500
+
+[[step]]
+shot = "vim-off-undone"

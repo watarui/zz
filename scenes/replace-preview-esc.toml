@@ -1,0 +1,42 @@
+# P2d-D2 の 4 章 4（cargo xtask shot replace-preview-esc）
+about = "プレビュー中に Esc を押すとプレビューだけ閉じ、置換欄にフォーカスのまま（Enter は 1 つ置換）。もう 1 回 Esc でバーが閉じる"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<C-Enter>"
+after = 800
+
+[[step]]
+shot = "preview"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "esc-once"
+
+[[step]]
+keys = "<CR>"
+after = 500
+
+[[step]]
+shot = "enter-replaces-one"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "esc-twice"
