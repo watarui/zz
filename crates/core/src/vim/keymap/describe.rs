@@ -327,7 +327,7 @@ const fn tab_text(tab: TabMove) -> &'static str {
     }
 }
 
-/// `Ctrl-a` `Ctrl-x`（`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`）
+/// `Ctrl-A` `Ctrl-X`（`progressive` は Visual の `g Ctrl-A` `g Ctrl-X`）
 const fn increment_text(sign: Sign, progressive: bool) -> &'static str {
     match (sign, progressive) {
         (Sign::Add, false) => crate::text!("Add to the number under the cursor"),
@@ -337,7 +337,7 @@ const fn increment_text(sign: Sign, progressive: bool) -> &'static str {
     }
 }
 
-/// `Ctrl-d` `Ctrl-u`（`half`）と `Ctrl-f` `Ctrl-b`
+/// `Ctrl-D` `Ctrl-U`（`half`）と `Ctrl-F` `Ctrl-B`
 const fn scroll_page_text(half: bool, direction: Direction) -> &'static str {
     match (half, direction) {
         (true, Direction::Forward) => crate::text!("Scroll down half a screen"),

@@ -67,7 +67,7 @@ pub enum Row {
         places: Places,
     },
     /// 表に載らないキー（[`UNBOUND_KEYS`]）の行: このキーを持ち、モードが同じもの
-    Other {
+    Unbound {
         key: &'static str,
         mode: &'static str,
     },
@@ -109,8 +109,8 @@ impl Row {
     }
 
     /// 表に載らないキーの行
-    const fn other(key: &'static str, mode: &'static str) -> Self {
-        Self::Other { key, mode }
+    const fn unbound(key: &'static str, mode: &'static str) -> Self {
+        Self::Unbound { key, mode }
     }
 
     /// 割り当ての表の行 `binding` に当たるか
@@ -122,15 +122,15 @@ impl Row {
                 chord,
                 places,
             } => lead == binding.lead && chord == binding.chord && places.overlaps(binding.places),
-            Self::Other { .. } | Self::Ex(_) => false,
+            Self::Unbound { .. } | Self::Ex(_) => false,
         }
     }
 
     /// 表に載らないキーの行 `other` に当たるか
     #[must_use]
-    pub fn is_other_key(self, other: &UnboundKey) -> bool {
+    pub fn is_unbound_key(self, other: &UnboundKey) -> bool {
         match self {
-            Self::Other { key, mode } => mode == other.mode && other.keys.contains(&key),
+            Self::Unbound { key, mode } => mode == other.mode && other.keys.contains(&key),
             Self::Vim { .. } | Self::Ex(_) => false,
         }
     }
@@ -140,7 +140,7 @@ impl Row {
     pub fn is_ex(self, entry: &ExEntry) -> bool {
         match self {
             Self::Ex(command) => command == entry.name,
-            Self::Vim { .. } | Self::Other { .. } => false,
+            Self::Vim { .. } | Self::Unbound { .. } => false,
         }
     }
 }
@@ -281,7 +281,7 @@ impl Skip {
     ];
 }
 
-const fn other(
+const fn unbound(
     keys: &'static [&'static str],
     mode: &'static str,
     about: &'static str,
@@ -302,19 +302,19 @@ const REPLACE: &str = crate::text!("Replace");
 
 /// 表に載らない Vim のキー
 pub const UNBOUND_KEYS: &[UnboundKey] = &[
-    other(
+    unbound(
         &["1-9", "0"],
         NORMAL_VISUAL,
         crate::text!("Count for the next command (0 only after another digit)"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["."],
         NORMAL,
         crate::text!("Repeat the last change"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["\"1-\"9", "\"-"],
         NORMAL_VISUAL,
         crate::text!(
@@ -322,7 +322,7 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         ),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["\".", "\":", "\"/", "\"%"],
         NORMAL_VISUAL,
         crate::text!(
@@ -330,19 +330,19 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         ),
         Origin::Neovim,
     ),
-    other(
-        &["Esc", "Ctrl-[", "Ctrl-c"],
+    unbound(
+        &["Esc", "Ctrl-[", "Ctrl-C"],
         NORMAL_VISUAL,
         crate::text!("Drop a half-typed command and go back to Normal"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Left", "Down", "Up", "Right", "Enter"],
         NORMAL_VISUAL,
         crate::text!("Same as h j k l and + (after g too)"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Backspace"],
         NORMAL_VISUAL,
         crate::text!("Same as h"),
@@ -350,13 +350,13 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
             "Stops at the start of the line (Neovim goes back to the end of the line above). Rarely relied on"
         )),
     ),
-    other(
+    unbound(
         &["PageDown", "PageUp"],
         NORMAL_VISUAL,
-        crate::text!("Same as Ctrl-f and Ctrl-b"),
+        crate::text!("Same as Ctrl-F and Ctrl-B"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Shift-Left", "Shift-Down", "Shift-Up", "Shift-Right"],
         NORMAL_VISUAL,
         crate::text!("Start or extend a selection"),
@@ -364,7 +364,7 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
             "Selects like other apps (Neovim moves by word or screen)"
         )),
     ),
-    other(
+    unbound(
         &["I", "A", "O", "$"],
         crate::text!("Visual Block"),
         crate::text!(
@@ -372,7 +372,7 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         ),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["dgc", "gcgc"],
         crate::text!("After an operator"),
         crate::text!(
@@ -380,13 +380,13 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         ),
         Origin::Neovim,
     ),
-    other(
-        &["Esc", "Ctrl-[", "Ctrl-c"],
+    unbound(
+        &["Esc", "Ctrl-[", "Ctrl-C"],
         INSERT,
         crate::text!("Back to Normal"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["jk", "kj"],
         INSERT,
         crate::text!("Typed quickly, back to Normal"),
@@ -394,55 +394,55 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
             "A popular mapping, built in as a setting ([vim] escape_sequences; empty to turn off)"
         )),
     ),
-    other(
-        &["Ctrl-o"],
+    unbound(
+        &["Ctrl-O"],
         INSERT,
         crate::text!("Run one Normal command, then back to Insert"),
         Origin::Neovim,
     ),
-    other(
-        &["Ctrl-w", "Ctrl-u"],
+    unbound(
+        &["Ctrl-W", "Ctrl-U"],
         INSERT,
         crate::text!("Delete the word before the cursor / back to the start of the line"),
         Origin::Neovim,
     ),
-    other(
-        &["Ctrl-r"],
+    unbound(
+        &["Ctrl-R"],
         INSERT,
         crate::text!(
-            "Insert a register as typed (Ctrl-r a); Ctrl-r Ctrl-o puts it as is, Ctrl-r Ctrl-p fixes its indent"
+            "Insert a register as typed (Ctrl-R a); Ctrl-R Ctrl-O puts it as is, Ctrl-R Ctrl-P fixes its indent"
         ),
         Origin::Neovim,
     ),
-    other(
-        &["Ctrl-t", "Ctrl-d"],
+    unbound(
+        &["Ctrl-T", "Ctrl-D"],
         INSERT,
         crate::text!(
-            "Indent / outdent the line by the indent width; 0 Ctrl-d deletes the typed 0 and all the indent"
+            "Indent / outdent the line by the indent width; 0 Ctrl-D deletes the typed 0 and all the indent"
         ),
         Origin::Neovim,
     ),
-    other(
-        &["Ctrl-y"],
+    unbound(
+        &["Ctrl-Y"],
         INSERT,
         crate::text!(
             "Insert the character above the cursor (at the same column of the line above)"
         ),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Tab", "Backspace"],
         INSERT,
         crate::text!("Insert / delete by the indent width (smarttab)"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Enter"],
         INSERT,
         crate::text!("Break the line; the new line keeps the indent"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Enter", "Tab", "Shift-Tab"],
         INSERT,
         crate::text!(
@@ -452,7 +452,7 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
             "Only when the language is Markdown. Neovim does not continue lists (its formatoptions have no r or o)"
         )),
     ),
-    other(
+    unbound(
         &[],
         INSERT,
         crate::text!("Other keys are left to the editor component"),
@@ -460,13 +460,13 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
             "The OS text input keys keep working (on macOS, the Emacs-like Ctrl-A / E / K and so on)"
         )),
     ),
-    other(
-        &["Backspace", "Ctrl-w", "Ctrl-u"],
+    unbound(
+        &["Backspace", "Ctrl-W", "Ctrl-U"],
         REPLACE,
         crate::text!("Characters type over the text; these keys bring back the original"),
         Origin::Neovim,
     ),
-    other(
+    unbound(
         &["Enter", "Esc"],
         crate::text!("Command line (: / ?)"),
         crate::text!("Run / cancel"),
@@ -515,7 +515,7 @@ const SCROLL: Lead = Lead::Scroll;
 /// 置換モードの行（Normal の `R` と、置換モードの中のキー）
 const REPLACE_MODE: &[Row] = &[
     Row::key_in('R', Places::NORMAL),
-    Row::other("Backspace", REPLACE),
+    Row::unbound("Backspace", REPLACE),
 ];
 /// テキストオブジェクトの行（Visual・オペレータのあとの `i` `a`）
 const TEXT_OBJECT: &[Row] = &[
@@ -568,7 +568,7 @@ pub const NOTES: &[Note] = &[
     differs(
         &["<C-v>jld"],
         crate::text!(
-            "When a block (`Ctrl-v`) covers full-width characters, columns are counted by display width (a full-width character is 2 columns), and a character half inside the block is split into a space (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)"
+            "When a block (`Ctrl-V`) covers full-width characters, columns are counted by display width (a full-width character is 2 columns), and a character half inside the block is split into a space (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)"
         ),
         crate::text!(
             "Counts columns by characters (a full-width character is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)"
@@ -651,7 +651,7 @@ pub const NOTES: &[Note] = &[
     differs(
         &["R<CR><C-w><BS>", "R<CR><BS><C-u>"],
         crate::text!(
-            "In Replace mode (`R`), erasing right after `Ctrl-w` or `Ctrl-u` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-w` or `Ctrl-u` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)"
+            "In Replace mode (`R`), erasing right after `Ctrl-W` or `Ctrl-U` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-W` or `Ctrl-U` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)"
         ),
         crate::text!(
             "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost"
@@ -756,7 +756,7 @@ pub const NOTES: &[Note] = &[
     differs(
         &["o<C-r>a", "3i<C-r>a"],
         crate::text!(
-            "When `Ctrl-r` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-v` selection) what went into the first line is copied to the lines below"
+            "When `Ctrl-R` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-V` selection) what went into the first line is copied to the lines below"
         ),
         crate::text!(
             "Right after `o` the unused indent goes away; in a counted insert they are put once; a block is as wide as its longest line; several lines go into a block change once"
@@ -764,11 +764,11 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::RegisterPutInInsert),
         crate::text!("Details of putting without typing that are rarely met. Matching them gains little"),
     )
-    .on(&[Row::other("Ctrl-r", INSERT)]),
+    .on(&[Row::unbound("Ctrl-R", INSERT)]),
     differs(
         &["3A<C-t>", "2o<C-d>", "<C-v>jI<C-t>"],
         crate::text!(
-            "`Ctrl-t` and `Ctrl-d` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines"
+            "`Ctrl-T` and `Ctrl-D` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines"
         ),
         crate::text!(
             "Shift the line once; the typed text is repeated or copied without the shift"
@@ -778,7 +778,7 @@ pub const NOTES: &[Note] = &[
             "Rarely typed. zz repeats the text that went in, not the keys"
         ),
     )
-    .on(&[Row::other("Ctrl-t", INSERT)]),
+    .on(&[Row::unbound("Ctrl-T", INSERT)]),
     differs(
         &["ci\""],
         crate::text!(
@@ -794,31 +794,31 @@ pub const NOTES: &[Note] = &[
     differs(
         &["R<Tab><Esc>\".p"],
         crate::text!(
-            "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-r .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)"
+            "`\".` keeps the keys typed in Replace mode, and `\".p` (or `Ctrl-R .` in Insert mode) types them again in Insert mode, where Backspace erases and Tab fills up to the next tab stop from there (on a of `xab`: `R<Tab><Esc>` puts 3 spaces, and `\".p` then puts 4 more)"
         ),
         crate::text!(
-            "After Replace mode with Backspace, `Ctrl-w`, `Ctrl-u` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)"
+            "After Replace mode with Backspace, `Ctrl-W`, `Ctrl-U` or Tab, `\".` holds the text Replace mode left (the same `\".p` puts the same 3 spaces)"
         ),
         skipped(Skip::ReplaceKeysRetyped),
         crate::text!(
             "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed"
         ),
     )
-    .on(&[Row::other("\".", NORMAL_VISUAL)]),
+    .on(&[Row::unbound("\".", NORMAL_VISUAL)]),
     differs(
         &["kyyjI<C-r>\"<Esc>gg."],
         crate::text!(
-            "`.` and `\".p` (or `Ctrl-r .` in Insert mode) type the last insert again, so a line break that `Ctrl-r` typed gets the indent of the line where it is repeated, and the blanks after the cursor go away (on c of `  ab` and `cd`: `kyyjI<C-r>\"<Esc>` puts `  ab` above `cd`, and `gg.` then indents the new second line by 4 spaces)"
+            "`.` and `\".p` (or `Ctrl-R .` in Insert mode) type the last insert again, so a line break that `Ctrl-R` typed gets the indent of the line where it is repeated, and the blanks after the cursor go away (on c of `  ab` and `cd`: `kyyjI<C-r>\"<Esc>` puts `  ab` above `cd`, and `gg.` then indents the new second line by 4 spaces)"
         ),
         crate::text!(
             "Inserts the same text that went in, with the indent it got the first time (the same `gg.` indents it by 2 spaces)"
         ),
         skipped(Skip::LineBreakRetyped),
         crate::text!(
-            "The `.` of zz remembers the text that went in, not the keys (as with Tab). Repeating a line break that `Ctrl-r` typed is rare"
+            "The `.` of zz remembers the text that went in, not the keys (as with Tab). Repeating a line break that `Ctrl-R` typed is rare"
         ),
     )
-    .on(&[Row::other("Ctrl-r", INSERT)]),
+    .on(&[Row::unbound("Ctrl-R", INSERT)]),
     differs(
         &["t(gcc"],
         crate::text!(
@@ -840,7 +840,7 @@ pub const NOTES: &[Note] = &[
         skipped(Skip::EmptyText),
         crate::text!("Rarely met. Gives the same result as long as the text has a line"),
     )
-    .on(&[Row::other("\"1-\"9", NORMAL_VISUAL)]),
+    .on(&[Row::unbound("\"1-\"9", NORMAL_VISUAL)]),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["q", "@a"],
@@ -883,7 +883,7 @@ pub const NOTES: &[Note] = &[
             "Enter in Insert mode (the line break and the kept indent) is what the editor component (an upstream library) does. Removing the blanks would mean rebuilding Enter in zz"
         ),
     )
-    .on(&[Row::other("Enter", INSERT)]),
+    .on(&[Row::unbound("Enter", INSERT)]),
     differs(
         &["."],
         crate::text!(
@@ -895,19 +895,19 @@ pub const NOTES: &[Note] = &[
             "The `.` of zz remembers the text that went in, not the keys, so a repeat always inserts the same thing (not lined up to indent stops)"
         ),
     )
-    .on(&[Row::other(".", NORMAL)]),
+    .on(&[Row::unbound(".", NORMAL)]),
     differs(
-        &["Ctrl-o ."],
+        &["Ctrl-O ."],
         crate::text!(
-            "In Insert mode, `Ctrl-o .` repeats the change made before this Insert session"
+            "In Insert mode, `Ctrl-O .` repeats the change made before this Insert session"
         ),
         crate::text!(
-            "Repeats the text typed before `Ctrl-o` (zz records the typed text when `Ctrl-o` ends it, as with Esc)"
+            "Repeats the text typed before `Ctrl-O` (zz records the typed text when `Ctrl-O` ends it, as with Esc)"
         ),
         NOT_GENERATED,
         RARELY_USED,
     )
-    .on(&[Row::other("Ctrl-o", INSERT)]),
+    .on(&[Row::unbound("Ctrl-O", INSERT)]),
     differs(
         &["\"%p"],
         crate::text!(
@@ -919,7 +919,7 @@ pub const NOTES: &[Note] = &[
         NOT_GENERATED,
         crate::text!("zz opens files by their full path and has no current folder for each tab"),
     )
-    .on(&[Row::other("\"%", NORMAL_VISUAL)]),
+    .on(&[Row::unbound("\"%", NORMAL_VISUAL)]),
     differs(
         &["Vj:s/a/b/", "\":p", "@:"],
         crate::text!(
@@ -933,7 +933,7 @@ pub const NOTES: &[Note] = &[
             "zz applies the selected lines without writing `'<,'>` into the command line, and `'<,'>` needs the selection marks"
         ),
     )
-    .on(&[Row::other("\":", NORMAL_VISUAL)]),
+    .on(&[Row::unbound("\":", NORMAL_VISUAL)]),
     differs(
         &["gc", "gcc"],
         crate::text!(
@@ -961,18 +961,18 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('%')]),
     differs(
-        &["g Ctrl-d", "] Ctrl-a", "f Ctrl-r", "r Ctrl-d"],
+        &["g Ctrl-D", "] Ctrl-A", "f Ctrl-R", "r Ctrl-D"],
         crate::text!(
-            "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-d` after `r` replaces with that control character)"
+            "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-D` after `r` replaces with that control character)"
         ),
         crate::text!(
-            "Works as if the Ctrl key were typed alone (`]` `Ctrl-a` on a number adds 1; `g` `Ctrl-d` scrolls half a screen)"
+            "Works as if the Ctrl key were typed alone (`]` `Ctrl-A` on a number adds 1; `g` `Ctrl-D` scrolls half a screen)"
         ),
         NOT_GENERATED,
         crate::text!("Only typed by mistake. Matching it gains nothing"),
     ),
     differs(
-        &["u", "Ctrl-r"],
+        &["u", "Ctrl-R"],
         crate::text!(
             "An empty last line brought back by undo or redo is a line: on `abc`, `]<Space>u<C-r>j` goes to line 2"
         ),
@@ -1039,12 +1039,12 @@ pub const NOTES: &[Note] = &[
         Row::after(G, 'v'),
     ]),
     differs(
-        &["zt", "zb", "Ctrl-e", "Ctrl-y"],
+        &["zt", "zb", "Ctrl-E", "Ctrl-Y"],
         crate::text!(
-            "`zt` puts the cursor line at the very top of the screen and `zb` at the very bottom (`scrolloff` is 0 by default). With `Ctrl-e` and `Ctrl-y` the cursor can reach the edge rows"
+            "`zt` puts the cursor line at the very top of the screen and `zb` at the very bottom (`scrolloff` is 0 by default). With `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows"
         ),
         crate::text!(
-            "Keeps 3 lines above and below the cursor (`zt` shows 3 lines above it, `zb` 3 below; with `Ctrl-e` and `Ctrl-y` the cursor stays 3 lines inside the edges)"
+            "Keeps 3 lines above and below the cursor (`zt` shows 3 lines above it, `zb` 3 below; with `Ctrl-E` and `Ctrl-Y` the cursor stays 3 lines inside the edges)"
         ),
         OUT_OF_SCOPE,
         crate::text!(
@@ -1164,13 +1164,13 @@ pub const NOTES: &[Note] = &[
     .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
     // 入れるつもり
     note(
-        &["Ctrl-o", "Ctrl-i"],
+        &["Ctrl-O", "Ctrl-I"],
         crate::text!(
-            "`Ctrl-o` goes back to where the cursor was before a jump (`gg`, `G`, `/`, `%`, `'a` and the like), and `Ctrl-i` goes forward again"
+            "`Ctrl-O` goes back to where the cursor was before a jump (`gg`, `G`, `/`, `%`, `'a` and the like), and `Ctrl-I` goes forward again"
         ),
         Stance::Planned,
         crate::text!(
-            "Widely used. When it comes, `Ctrl-o` in Normal mode goes to Vim (on Linux it now opens a file)"
+            "Widely used. When it comes, `Ctrl-O` in Normal mode goes to Vim (on Linux it now opens a file)"
         ),
     ),
     note(
@@ -1203,27 +1203,27 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["^ Ctrl-d"],
+        &["^ Ctrl-D"],
         crate::text!(
-            "In Insert mode, `^ Ctrl-d` deletes all the indent of the line and gives it back on the next line (for a label in code)"
+            "In Insert mode, `^ Ctrl-D` deletes all the indent of the line and gives it back on the next line (for a label in code)"
         ),
         Stance::OnRequest,
-        crate::text!("Rarely typed. `0 Ctrl-d` deletes all the indent"),
+        crate::text!("Rarely typed. `0 Ctrl-D` deletes all the indent"),
     ),
     note(
-        &["R Ctrl-o"],
+        &["R Ctrl-O"],
         crate::text!(
-            "In Replace mode (`R`), `Ctrl-o` runs one Normal command and comes back to Replace mode"
+            "In Replace mode (`R`), `Ctrl-O` runs one Normal command and comes back to Replace mode"
         ),
         Stance::OnRequest,
         crate::text!(
-            "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-o`)"
+            "Rarely typed. Replace mode records `.` key by key, so coming back to it needs its own work (Insert mode has `Ctrl-O`)"
         ),
     ),
     note(
-        &["Ctrl-n", "Ctrl-p"],
+        &["Ctrl-N", "Ctrl-P"],
         crate::text!(
-            "In Insert mode, `Ctrl-n` and `Ctrl-p` complete the word being typed from the words in the open files, with a list of candidates to choose from"
+            "In Insert mode, `Ctrl-N` and `Ctrl-P` complete the word being typed from the words in the open files, with a list of candidates to choose from"
         ),
         Stance::OnRequest,
         crate::text!(
@@ -1241,9 +1241,9 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["Ctrl-l"],
+        &["Ctrl-L"],
         crate::text!(
-            "`Ctrl-l` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)"
+            "`Ctrl-L` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)"
         ),
         Stance::OnRequest,
         crate::text!("`:noh` does the same. A shorter key helps if you hide the highlight often"),
@@ -1260,9 +1260,9 @@ pub const NOTES: &[Note] = &[
     ),
     // 入れない
     note(
-        &["Ctrl-w"],
+        &["Ctrl-W"],
         crate::text!(
-            "In Normal mode, `Ctrl-w` and a key split the window, and move between and resize the split windows (`Ctrl-w s`, `Ctrl-w v`, `Ctrl-w w`)"
+            "In Normal mode, `Ctrl-W` and a key split the window, and move between and resize the split windows (`Ctrl-W s`, `Ctrl-W v`, `Ctrl-W w`)"
         ),
         Stance::Rejected,
         crate::text!(
@@ -1340,9 +1340,9 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &["Ctrl-k"],
+        &["Ctrl-K"],
         crate::text!(
-            "In Insert mode, `Ctrl-k` and two characters type a special character (a digraph: `Ctrl-k` `e:` types ë, `Ctrl-k` `Co` types ©; over 1,300 pairs)"
+            "In Insert mode, `Ctrl-K` and two characters type a special character (a digraph: `Ctrl-K` `e:` types ë, `Ctrl-K` `Co` types ©; over 1,300 pairs)"
         ),
         Stance::Rejected,
         crate::text!(
@@ -1463,7 +1463,7 @@ mod tests {
         for note in NOTES {
             for &row in note.rows {
                 let exists = VIM.iter().any(|binding| row.is_binding(binding))
-                    || UNBOUND_KEYS.iter().any(|key| row.is_other_key(key))
+                    || UNBOUND_KEYS.iter().any(|key| row.is_unbound_key(key))
                     || EX_COMMANDS.iter().any(|entry| row.is_ex(entry));
                 assert!(exists, "{row:?}（{}）", note.neovim);
             }

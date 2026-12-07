@@ -47,7 +47,7 @@ impl UserKeys {
 
 /// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
 ///
-/// - `PageDown` / `PageUp` は修飾キーなしだけ渡す（Vim の入口が Ctrl-f / Ctrl-b として読む）
+/// - `PageDown` / `PageUp` は修飾キーなしだけ渡す（Vim の入口が Ctrl-F / Ctrl-B として読む）
 /// - Delete・Home・End・F2（表のためのキー）は渡さない
 /// - Tab は修飾キーなしと Shift だけ渡す（Shift-Tab は Insert モードのリストの項目の行だけ Vim が受け、ほかは
 ///   受け取らずにエディタの字下げを戻すのに任せる）
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(input("ctrl-tab"), None);
     }
 
-    /// `PageDown` / `PageUp` はそのまま渡す（`Ctrl-f` / `Ctrl-b` に読み替えるのは Vim の入口）。修飾キーが付いていれば渡さない
+    /// `PageDown` / `PageUp` はそのまま渡す（`Ctrl-F` / `Ctrl-B` に読み替えるのは Vim の入口）。修飾キーが付いていれば渡さない
     #[test]
     fn page_keys_go_to_vim_without_modifiers() {
         assert_eq!(input("pagedown"), Some((Key::PageDown, Modifier::None)));

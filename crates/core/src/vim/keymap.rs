@@ -174,13 +174,13 @@ impl Lead {
 }
 
 /// 割り当ての表のキーの書き方（キーの台帳とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
-/// Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、空白は `Space`（前置きのあとは `] Space`）
+/// Ctrl は `Ctrl-R`、前置きのあとは `g Ctrl-A`、空白は `Space`（前置きのあとは `] Space`）
 #[must_use]
 pub fn key_name(lead: Option<Lead>, chord: VimKey) -> String {
     let key = match chord {
         VimKey::Char(' ') => "Space".to_string(),
         VimKey::Char(ch) => ch.to_string(),
-        VimKey::Control(ch) => format!("Ctrl-{ch}"),
+        VimKey::Control(ch) => format!("Ctrl-{}", ch.to_ascii_uppercase()),
     };
     match (lead, chord) {
         (None, _) => key,
@@ -345,7 +345,7 @@ pub enum KeyCommand {
     Put(PutSide),
     /// 貼って、カーソルを貼ったものの後ろへ（`gp` `gP`。Visual では選択に貼る）
     PutPast(PutSide),
-    /// 数を足す・引く（`Ctrl-a` `Ctrl-x`）。`progressive` は Visual の `g Ctrl-a` `g Ctrl-x`（行ごとに増やす）
+    /// 数を足す・引く（`Ctrl-A` `Ctrl-X`）。`progressive` は Visual の `g Ctrl-A` `g Ctrl-X`（行ごとに増やす）
     Increment { sign: Sign, progressive: bool },
     /// 元に戻す（`u`）
     Undo,
@@ -371,9 +371,9 @@ pub enum KeyCommand {
     ToggleRecording,
     /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
     PlayRecorded,
-    /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b`）
+    /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B`）
     ScrollPage { half: bool, direction: Direction },
-    /// 表示を回数分の行だけスクロールする（`Ctrl-e` `Ctrl-y`）
+    /// 表示を回数分の行だけスクロールする（`Ctrl-E` `Ctrl-Y`）
     ScrollView(Direction),
     /// カーソルの行を画面の上・真ん中・下へ（`zt` `zz` `zb`。回数があれば、その行へ動いてから）
     ScrollCursorTo(ScreenPosition),
@@ -424,7 +424,7 @@ pub enum PutSide {
     Before,
 }
 
-/// 数を足すか引くか（`Ctrl-a` `Ctrl-x`）
+/// 数を足すか引くか（`Ctrl-A` `Ctrl-X`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sign {
     Add,
@@ -723,7 +723,7 @@ pub const VIM: &[Binding] = &[
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
     // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
     ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
-        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
+        "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-R alone does"
     )),
     control('v', KeyCommand::Visual(VisualKind::Block)),
     ctrl('v', OPERATOR, Bound::Command(KeyCommand::ForceMotion(VisualKind::Block))),
@@ -978,7 +978,7 @@ mod tests {
     use crate::vim::harness::Harness;
 
     /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
-    /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-a` `Ctrl-x`）、消して戻す
+    /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-A` `Ctrl-X`）、消して戻す
     /// （`u` と `Ctrl-R` の履歴）
     const SETUP: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
 

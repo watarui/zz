@@ -139,7 +139,7 @@ fn page_keys_scroll_the_view_with_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(visible(&view, cx).start, 0);
 }
 
-/// `PageDown` `PageUp` は `Ctrl-F` `Ctrl-B` と同じく 1 画面動く（Ctrl-f / Ctrl-b に読み替えるのは Vim の入口）
+/// `PageDown` `PageUp` は `Ctrl-F` `Ctrl-B` と同じく 1 画面動く（Ctrl-F / Ctrl-B に読み替えるのは Vim の入口）
 #[gpui_kit::test]
 fn page_down_and_page_up_move_one_screen(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

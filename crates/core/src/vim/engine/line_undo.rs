@@ -100,7 +100,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Visual モードの選択を変える前（`>` `r` `~` `u` `U` `Ctrl-a` …）。1 行だけなら覚える。`U` のあとのカーソルは
+    /// Visual モードの選択を変える前（`>` `r` `~` `u` `U` `Ctrl-A` …）。1 行だけなら覚える。`U` のあとのカーソルは
     /// 選択の始まり（行単位なら行頭、矩形なら左の列。Neovim のオペレータの始まり）
     pub(super) fn save_line_for_visual(&mut self, visual: Visual) {
         let first = self.text.line(visual.lower());

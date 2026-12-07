@@ -1233,8 +1233,8 @@ fn the_overview_lists_the_keys_the_table_takes() {
         })
         .collect();
     let expected: [&[&str]; 4] = [
-        &["h j k l", "w b", "0 $", "gg G", "Ctrl-d Ctrl-u"],
-        &["i a", "o O", "d c y", "x", "p P", "u Ctrl-r"],
+        &["h j k l", "w b", "0 $", "gg G", "Ctrl-D Ctrl-U"],
+        &["i a", "o O", "d c y", "x", "p P", "u Ctrl-R"],
         &["v V", "/", "n N", ":"],
         &["Space f"],
     ];

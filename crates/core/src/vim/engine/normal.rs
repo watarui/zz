@@ -30,7 +30,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let visual = self.vim.mode.visual();
         if key == Key::Escape {
             let waiting_char = matches!(
-                self.vim.pending.prefix,
+                self.vim.pending.continuation,
                 Some(Continuation::Char(_) | Continuation::TextObject(_))
             );
             if visual.is_some() && !waiting_char {
@@ -39,8 +39,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         }
-        if let Some(Continuation::Char(command)) = self.vim.pending.prefix {
-            self.vim.pending.prefix = None;
+        if let Some(Continuation::Char(command)) = self.vim.pending.continuation {
+            self.vim.pending.continuation = None;
             self.char_command(command, key);
             return;
         }
@@ -98,7 +98,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 前置き（`g` `Z` `z` `]` `[` `i` `a`）のあとのキー。前置きがなければ何もせず false
     fn prefixed_key(&mut self, ch: char) -> bool {
-        match self.vim.pending.prefix {
+        match self.vim.pending.continuation {
             Some(Continuation::Lead(lead)) => self.lead_key(lead, ch),
             Some(Continuation::TextObject(scope)) => self.text_object(scope, ch),
             Some(Continuation::Char(_)) | None => return false,
@@ -110,7 +110,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `Z` `z` `<Leader>` のあとは、何を打っても打ちかけごと終える（Vim と同じく、次のキーは別のコマンドにならない。
     /// オペレータのあとの `dzt` も捨てる。`<Leader>` の前の回数とレジスタは使わない）
     fn lead_key(&mut self, lead: Lead, ch: char) {
-        self.vim.pending.prefix = None;
+        self.vim.pending.continuation = None;
         let bound = self.lookup(Some(lead), VimKey::Char(ch));
         self.run_bound(bound);
         match lead {
@@ -128,12 +128,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             // Visual なら選択に当てる（`operator_key` が振り分ける）
             Some(Bound::Operator(operator)) => self.operator_key(operator),
-            Some(Bound::Lead(lead)) => self.vim.pending.prefix = Some(Continuation::Lead(lead)),
+            Some(Bound::Lead(lead)) => {
+                self.vim.pending.continuation = Some(Continuation::Lead(lead));
+            }
             Some(Bound::Char(command)) => {
-                self.vim.pending.prefix = Some(Continuation::Char(command));
+                self.vim.pending.continuation = Some(Continuation::Char(command));
             }
             Some(Bound::TextObject(scope)) => {
-                self.vim.pending.prefix = Some(Continuation::TextObject(scope));
+                self.vim.pending.continuation = Some(Continuation::TextObject(scope));
             }
             Some(Bound::Command(command)) => self.run_command(command),
             // Visual はそのまま（選んだ所を使うコマンドもある）
@@ -145,8 +147,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
-    /// Ctrl を押したキー: 前置きのあとの行（`g Ctrl-a`）があればそれを、なければ前置きなしの行を引く。
-    /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする。Neovim は何もしないが、
+    /// Ctrl を押したキー: 前置きのあとの行（`g Ctrl-A`）があればそれを、なければ前置きなしの行を引く。
+    /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-D` はスクロールする。Neovim は何もしないが、
     /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）。
     ///
     /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-V`。範囲を矩形にして、オペレータを待ったまま）
@@ -155,7 +157,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return false;
         };
         let chord = VimKey::Control(ch);
-        let after_lead = match self.vim.pending.prefix {
+        let after_lead = match self.vim.pending.continuation {
             Some(Continuation::Lead(lead)) => self.lookup(Some(lead), chord),
             Some(Continuation::TextObject(_) | Continuation::Char(_)) | None => None,
         };

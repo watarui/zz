@@ -314,15 +314,15 @@ mod tests {
             [
                 (
                     MOVE,
-                    strings(&["h j k l", "w b", "0 $", "gg G", "Ctrl-d Ctrl-u", "f t"])
+                    strings(&["h j k l", "w b", "0 $", "gg G", "Ctrl-D Ctrl-U", "f t"])
                 ),
                 (
                     EDIT,
-                    strings(&["i a", "o O", "d c y", "x", "p P", "u Ctrl-r"])
+                    strings(&["i a", "o O", "d c y", "x", "p P", "u Ctrl-R"])
                 ),
                 (
                     SELECT_AND_SEARCH,
-                    strings(&["v V Ctrl-v", "/ ?", "n N", ":"])
+                    strings(&["v V Ctrl-V", "/ ?", "n N", ":"])
                 ),
             ]
         );

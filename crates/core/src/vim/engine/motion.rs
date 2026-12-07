@@ -90,7 +90,7 @@ impl ScreenLine {
     }
 }
 
-/// `Ctrl-d` `Ctrl-u`（`half`）と `Ctrl-f` `Ctrl-b` で動かす行数。`page` は 1 画面の行数。
+/// `Ctrl-D` `Ctrl-U`（`half`）と `Ctrl-F` `Ctrl-B` で動かす行数。`page` は 1 画面の行数。
 ///
 /// 半画面は回数があればその行数、1 画面は上下 2 行を重ねて残した行数を回数倍する。
 fn scroll_lines(half: bool, page: usize, count: Option<usize>) -> usize {
@@ -837,7 +837,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .push(VimEffect::ScrollLines(if down { signed } else { -signed }));
     }
 
-    /// `Ctrl-d` `Ctrl-u`（`half`。半画面）、`Ctrl-f` `Ctrl-b`（1 画面）。表示とカーソルを同じ行数だけ動かす。
+    /// `Ctrl-D` `Ctrl-U`（`half`。半画面）、`Ctrl-F` `Ctrl-B`（1 画面）。表示とカーソルを同じ行数だけ動かす。
     pub(super) fn scroll_page(&mut self, half: bool, direction: Direction) {
         let count = self.vim.pending.count.take();
         let lines = scroll_lines(half, self.view.viewport.page_lines, count);

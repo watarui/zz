@@ -357,7 +357,7 @@ fn preview(text: &str) -> String {
 fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     let operator = pending.operator.map(|(operator, _)| operator);
     let place = place(mode, pending)?;
-    Some(match pending.prefix {
+    Some(match pending.continuation {
         Some(Continuation::Lead(Lead::G)) => Waiting::G(place),
         Some(Continuation::Lead(Lead::Z)) => Waiting::Close,
         // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、キーガイドに出すものがない

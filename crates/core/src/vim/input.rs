@@ -33,7 +33,7 @@ pub enum Event<'a> {
 pub struct Viewport {
     /// 見えている行（0 始まり、両端を含む）。`H` `M` `L` で使う。分からなければ `None`
     pub visible_lines: Option<RangeInclusive<usize>>,
-    /// 1 画面の行数（`Ctrl-d` `Ctrl-f` で使う）
+    /// 1 画面の行数（`Ctrl-D` `Ctrl-F` で使う）
     pub page_lines: usize,
     /// エディタがカーソルの上下に残す行数（Vim の 'scrolloff'）。`Ctrl-E` `Ctrl-Y` でカーソルをこれより端へ置かない
     /// （置くとエディタが見える所へスクロールし直す）

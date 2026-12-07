@@ -203,39 +203,39 @@ pub struct TableUnboundKey {
     pub about: &'static str,
 }
 
-const fn other(keys: &'static [&'static str], about: &'static str) -> TableUnboundKey {
+const fn unbound(keys: &'static [&'static str], about: &'static str) -> TableUnboundKey {
     TableUnboundKey { keys, about }
 }
 
 /// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
 pub const UNBOUND_KEYS: &[TableUnboundKey] = &[
-    other(
+    unbound(
         &["Left", "Down", "Up", "Right"],
         crate::text!("Move one cell (with Vim, a count repeats)"),
     ),
-    other(
+    unbound(
         &["Home", "End"],
         crate::text!("First / last cell of the row"),
     ),
-    other(
+    unbound(
         &["PageUp", "PageDown"],
         crate::text!("Scroll up / down a screen"),
     ),
-    other(&["Tab", "Shift-Tab"], crate::text!("Next / previous cell")),
-    other(&["Enter", "F2"], crate::text!("Edit the cell from its end")),
-    other(
+    unbound(&["Tab", "Shift-Tab"], crate::text!("Next / previous cell")),
+    unbound(&["Enter", "F2"], crate::text!("Edit the cell from its end")),
+    unbound(
         &["Delete", "Backspace"],
         crate::text!("Empty the selected cells (the register is kept)"),
     ),
-    other(
+    unbound(
         &["Esc"],
         crate::text!("Drop a half-typed command and the selection"),
     ),
-    other(
+    unbound(
         &["Shift-Left", "Shift-Down", "Shift-Up", "Shift-Right"],
         crate::text!("Select cells"),
     ),
-    other(
+    unbound(
         &[],
         crate::text!(
             "Without Vim, typing a character starts editing the cell (like a spreadsheet)"
@@ -354,9 +354,9 @@ pub const TABLE_NOTES: &[TableNote] = &[
         ),
     ),
     note(
-        &["Ctrl-r", "d Ctrl-d"],
+        &["Ctrl-R", "d Ctrl-D"],
         ANYWHERE,
-        crate::text!("Looked up per place (Ctrl-r does nothing in Visual)"),
+        crate::text!("Looked up per place (Ctrl-R does nothing in Visual)"),
         crate::text!("Always the meaning in Normal"),
         TableVerdict::Keep,
         crate::text!(

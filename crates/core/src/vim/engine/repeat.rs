@@ -101,7 +101,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && !control
             && key == Key::Char('.')
             && pending.operator.is_none()
-            && pending.prefix.is_none();
+            && pending.continuation.is_none();
         if is_repeat {
             self.vim.pending.count = None;
             self.repeat_last_change(pending.count, input);

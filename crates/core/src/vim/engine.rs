@@ -11,8 +11,8 @@
 //! |---|---|
 //! | `engine.rs` | `Step` の定義、イベントの振り分け、キーの入口、どの機能も使う基本の操作 |
 //! | `engine/normal.rs` | Normal / Visual モードのキーの振り分け（回数・`g` などの前置き・`r` `f` `m` のあとの 1 文字・Ctrl）。どのキーが何かは [`super::keymap`] の表で引く |
-//! | `engine/key_command.rs` | 表でコマンド（`i` `o` `x` `p` `u` `n` `gt` `zt` `ZZ` `Ctrl-d` …）に当たったキーの実行と、そのあとの片付け |
-//! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-d` など） |
+//! | `engine/key_command.rs` | 表でコマンド（`i` `o` `x` `p` `u` `n` `gt` `zt` `ZZ` `Ctrl-D` …）に当たったキーの実行と、そのあとの片付け |
+//! | `engine/motion.rs` | モーション（`hjkl` `w` `e` `f` `%` `H` `M` `L` `gg` `G` `{` `}` …）の行き先とスクロール（`Ctrl-D` など） |
 //! | `engine/operator.rs` | オペレータ（`d` `c` `y` `>` `<` `gu` `gU` `g~`）を範囲に当てる |
 //! | `engine/text_object.rs` | テキストオブジェクト（`iw` `a"` `i(` `it` `ip` …） |
 //! | `engine/comment.rs` | コメントの付け外し（`gc` `gcc`、オペレータのあとの `gc`） |
@@ -178,9 +178,9 @@ fn is_vim_edit(effect: &VimEffect) -> bool {
     effect.edits_text() && !matches!(effect, VimEffect::Undo | VimEffect::Redo)
 }
 
-/// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-f` / `Ctrl-b`（1 画面。Vim と同じ）。
-/// Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-f / Ctrl-b が届かないため。
-/// 入口で読み替えるので、`.` とマクロにも `Ctrl-f` / `Ctrl-b` として残る（どのモードでも同じ。
+/// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-F` / `Ctrl-B`（1 画面。Vim と同じ）。
+/// Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-F / Ctrl-B が届かないため。
+/// 入口で読み替えるので、`.` とマクロにも `Ctrl-F` / `Ctrl-B` として残る（どのモードでも同じ。
 /// Insert・置換・コマンドラインのモードでは受け取らず、エディタに任せる）
 fn paged(input: KeyInput) -> KeyInput {
     let ch = match (input.key, input.modifier) {

@@ -142,9 +142,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         // 貼るキー（`p` `P` `gp` `gP`）か。オペレータのあとの `ip` `ap` と、`rp` `fp` の `p` は貼るキーでない
         let put_key = match event {
-            Event::Key(input) if pending.operator.is_none() => {
-                matches!(pending.prefix, None | Some(Continuation::Lead(Lead::G))).then_some(input)
-            }
+            Event::Key(input) if pending.operator.is_none() => matches!(
+                pending.continuation,
+                None | Some(Continuation::Lead(Lead::G))
+            )
+            .then_some(input),
             _ => None,
         };
         let target = self.insert_position(one, put_key, visual, pending);
@@ -244,7 +246,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let range = text.line_range(line);
         let on_last = target < range.end && target == text.last_char_start(line);
         // `g$` は Neovim では段の最後の列へ動き、戻るまでの間は行末の後ろにも行ける
-        let screen_row_end = pending.prefix == Some(Continuation::Lead(Lead::G))
+        let screen_row_end = pending.continuation == Some(Continuation::Lead(Lead::G))
             && key.is_some_and(|input| input.key == Key::Char('$'));
         let right_of = match self.vim.memory.desired_column {
             _ if screen_row_end => true,

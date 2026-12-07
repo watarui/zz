@@ -237,7 +237,7 @@ mod motion {
     }
 
     /// 表のためのキー（Delete・Home・End・F2）と、修飾キーの付いた PageUp・PageDown は、どのモードでも受け取らず、
-    /// 打ちかけのキーも残す（修飾キーのない PageUp・PageDown は Ctrl-b / Ctrl-f。`more_commands.rs`）
+    /// 打ちかけのキーも残す（修飾キーのない PageUp・PageDown は Ctrl-B / Ctrl-F。`more_commands.rs`）
     #[test]
     fn keys_used_only_by_the_table_pass_through() {
         let table_keys = [
@@ -1108,7 +1108,7 @@ mod text_object {
             None::<Operator>
         );
         assert!(
-            !matches!(pending.prefix, Some(Continuation::TextObject(_))),
+            !matches!(pending.continuation, Some(Continuation::TextObject(_))),
             "テキストオブジェクトを待っていない"
         );
     }

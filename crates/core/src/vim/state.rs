@@ -643,7 +643,7 @@ pub struct Pending {
     /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（次のモーション・テキストオブジェクトの範囲を
     /// 文字・行・矩形にする。Neovim の `motion_force`）
     pub force: Option<VisualKind>,
-    pub prefix: Option<Continuation>,
+    pub continuation: Option<Continuation>,
 }
 
 impl Pending {
@@ -669,7 +669,7 @@ impl Pending {
             None => {}
         }
         result.extend(self.count.map(|count| count.to_string()));
-        match self.prefix {
+        match self.continuation {
             Some(Continuation::Lead(lead)) => result.push_str(lead.key()),
             Some(Continuation::TextObject(Scope::Inner)) => result.push('i'),
             Some(Continuation::TextObject(Scope::Around)) => result.push('a'),

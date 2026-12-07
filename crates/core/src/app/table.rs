@@ -112,7 +112,7 @@ pub struct View<'a> {
     /// 見せる行（絞り込みの条件に合う行と、固定した見出しの行）。カーソルの動き・選択・編集は、
     /// 隠れた行を飛ばす。カーソルのある行は、ここになくても見せる（[`Table::displayed`]）
     pub shown: &'a Shown,
-    /// 1 画面に見える行の数（`Ctrl-d` や `PageDown` で使う）
+    /// 1 画面に見える行の数（`Ctrl-D` や `PageDown` で使う）
     pub page_rows: usize,
     /// 見出しの行（0 始まり。並べ替えでは、ここまでの行を動かさない）。`None` は見出しなし
     pub header_row: Option<usize>,

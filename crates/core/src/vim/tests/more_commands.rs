@@ -439,8 +439,8 @@ fn page_motion() {
     assert_eq!(line(&vim), 1);
 }
 
-/// `PageDown` / `PageUp`（修飾キーなし）は、どのモードでも `Ctrl-f` / `Ctrl-b` と同じ（Vim の入口で読み替える）。
-/// 状態（`.` とマクロの記録も）・エディタへの依頼・受け取ったかどうかが、`Ctrl-f` / `Ctrl-b` を打ったときと同じ
+/// `PageDown` / `PageUp`（修飾キーなし）は、どのモードでも `Ctrl-F` / `Ctrl-B` と同じ（Vim の入口で読み替える）。
+/// 状態（`.` とマクロの記録も）・エディタへの依頼・受け取ったかどうかが、`Ctrl-F` / `Ctrl-B` を打ったときと同じ
 #[test]
 fn page_keys_are_read_as_ctrl_f_and_ctrl_b() {
     let text = (1..=100)

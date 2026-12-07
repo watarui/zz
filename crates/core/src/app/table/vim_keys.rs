@@ -342,7 +342,7 @@ impl Step<'_, '_> {
     }
 
     /// Ctrl と文字。打ちかけは回数だけを残して捨て、前置きのない Normal の行を引く（表では Ctrl のキーが
-    /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-R`・`d` のあとの `Ctrl-d` は効かない）。
+    /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-R`・`d` のあとの `Ctrl-D` は効かない）。
     /// 受け付けないものはアプリのショートカットに任せる
     fn control(&mut self, ch: char) -> bool {
         let count = self.table.pending.count;

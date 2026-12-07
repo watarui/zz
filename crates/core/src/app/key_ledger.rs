@@ -345,7 +345,7 @@ impl Doc {
                     codes(key.keys),
                     self.cell(key.mode),
                     self.cell(key.about),
-                    self.origin(key.origin, &differences_on(|row| row.is_other_key(key))),
+                    self.origin(key.origin, &differences_on(|row| row.is_unbound_key(key))),
                 ]
             })
             .collect();
@@ -500,7 +500,7 @@ impl Doc {
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
         self.paragraph(crate::text!(
-            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-r v a x d u f b e y ^ in Normal and Visual, Ctrl-w u o r t d y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-f (find), Ctrl-d (Super-d works in the text too), Ctrl-e, Ctrl-6 (tab 6) and, in Insert, Ctrl-w (close tab), Ctrl-o (open file), Ctrl-t (new tab) and Ctrl-y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-a adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
+            "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-O (open file), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar also opens from the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
         ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
@@ -979,7 +979,7 @@ mod tests {
             }
         }
         for key in ledger::UNBOUND_KEYS {
-            let numbers = pointing(&|row| row.is_other_key(key));
+            let numbers = pointing(&|row| row.is_unbound_key(key));
             if !numbers.is_empty() {
                 let head = format!("| {} | {} |", codes(key.keys), key.mode);
                 check(key.origin, neovim(second, &head), numbers, &head);
@@ -1054,7 +1054,7 @@ mod tests {
         }
     }
 
-    /// 印の出ない行で、7 章に項目のあるキーはない: 7 章のキーが 1・2・4 章の行の名前（`u` `Ctrl-r` `:noh`）なら、
+    /// 印の出ない行で、7 章に項目のあるキーはない: 7 章のキーが 1・2・4 章の行の名前（`u` `Ctrl-R` `:noh`）なら、
     /// その項目は、その名前の行を指している。同じ名前でも意味の違う行（Visual の `u`）までは指さなくてよい。
     /// 打つ例（`gu0` `ci(`）は行の名前でないので見ない
     #[test]
@@ -1081,7 +1081,7 @@ mod tests {
                 }
                 let points = note.rows.iter().any(|&row| {
                     bindings.iter().any(|binding| row.is_binding(binding))
-                        || others.iter().any(|other| row.is_other_key(other))
+                        || others.iter().any(|other| row.is_unbound_key(other))
                         || commands.iter().any(|entry| row.is_ex(entry))
                 });
                 assert!(points, "{key}（{}）", note.neovim);
@@ -1246,9 +1246,9 @@ mod tests {
         let mut taken: Vec<String> = Vec::new();
         for binding in keymap::VIM {
             if let VimKey::Control(ch) = binding.chord
-                && !taken.contains(&ch.to_string())
+                && !taken.contains(&ch.to_ascii_uppercase().to_string())
             {
-                taken.push(ch.to_string());
+                taken.push(ch.to_ascii_uppercase().to_string());
             }
         }
         let listed = format!("Ctrl-{} in Normal and Visual", taken.join(" "));
@@ -1257,7 +1257,7 @@ mod tests {
     }
 
     /// 5 章の Linux の段落に並べた Insert の Ctrl のキーは、Insert モードの Vim が受け取る Ctrl の文字のキーすべて
-    /// （Esc と同じ Ctrl-[ と Ctrl-c のほか。並びは問わない）
+    /// （Esc と同じ Ctrl-[ と Ctrl-C のほか。並びは問わない）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes_in_insert() {
         use std::collections::BTreeSet;
@@ -1269,7 +1269,7 @@ mod tests {
                 vim.control(ch);
                 vim.last_handled
             })
-            .map(String::from)
+            .map(|ch| ch.to_ascii_uppercase().to_string())
             .collect();
         let text = ledger(UiLanguage::En);
         let listed: BTreeSet<String> = text

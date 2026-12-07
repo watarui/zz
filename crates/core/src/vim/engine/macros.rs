@@ -136,7 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.last_recorded = Some(register);
                 self.clear_pending();
             }
-            None => self.vim.pending.prefix = Some(Continuation::Char(CharCommand::Record)),
+            None => self.vim.pending.continuation = Some(Continuation::Char(CharCommand::Record)),
         }
     }
 

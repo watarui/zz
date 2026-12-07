@@ -1074,7 +1074,7 @@ impl Typed {
         }
         self.find_char = matches!(mode, Mode::Visual(_))
             && matches!(
-                vim.vim.pending.prefix,
+                vim.vim.pending.continuation,
                 Some(Continuation::Char(CharCommand::Find(_)))
             );
         self.replace = if matches!(mode, Mode::Replace(_)) {
@@ -1104,7 +1104,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     }
     let star_right_after_find = typed.find_char
         && matches!(vim.vim.mode, Mode::Visual(_))
-        && vim.vim.pending.prefix.is_none()
+        && vim.vim.pending.continuation.is_none()
         && matches!(key, "*" | "#");
     let checks: [(Skip, bool); 18] = [
         (
@@ -1192,7 +1192,7 @@ enum OnFailure {
 fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
     let pending = &vim.vim.pending;
     match &vim.vim.mode {
-        Mode::Normal | Mode::Visual(_) => match (pending.prefix, key) {
+        Mode::Normal | Mode::Visual(_) => match (pending.continuation, key) {
             (None, "$") | (Some(Continuation::Lead(Lead::G)), "_") => Some(OnFailure::LineEnd),
             (None, "D" | "C" | "Y") if pending.operator.is_none() => Some(OnFailure::LineEnd),
             (None, "b" | "B") | (Some(Continuation::Lead(Lead::G)), "e" | "E") => {
@@ -1286,14 +1286,14 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         let cursor = vim.selection.start;
         let text = VimText::new(&vim.text);
         return text.line_range(text.line(cursor)).start == cursor
-            || matches!(pending.prefix, Some(Continuation::TextObject(_)));
+            || matches!(pending.continuation, Some(Continuation::TextObject(_)));
     }
     // オペレータのあとの `gc` は、コメントの行でなければカーソルの位置の空の範囲
-    if case_operator && pending.prefix == Some(Continuation::Lead(Lead::G)) && key == "c" {
+    if case_operator && pending.continuation == Some(Continuation::Lead(Lead::G)) && key == "c" {
         return empty_comment_object_at_line_start(vim);
     }
     // モーションのキー（`g0` などは `g` から）と回数
-    let (motion, count) = match (pending.operator, pending.prefix, key) {
+    let (motion, count) = match (pending.operator, pending.continuation, key) {
         (
             Some((
                 Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13,
@@ -1377,12 +1377,12 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
 fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     // マクロの中の `dd` も（Neovim の行単位の Visual の `@` は、選んだ行ごとに `:normal @` で再生する）
-    let plays_macro = pending.prefix == Some(Continuation::Char(CharCommand::Play));
+    let plays_macro = pending.continuation == Some(Continuation::Char(CharCommand::Play));
     vim.text.as_str().is_empty()
         && (plays_macro
             || vim.vim.mode == Mode::Normal
                 && pending.operator.is_none()
-                && pending.prefix.is_none()
+                && pending.continuation.is_none()
                 && matches!(key, "d" | "c" | "S"))
 }
 
@@ -1496,7 +1496,7 @@ fn bracket_object_past_the_line(vim: &Harness, key: &str) -> bool {
 fn object_count(vim: &Harness, key: &str) -> usize {
     let pending = &vim.vim.pending;
     let operator_count = pending.operator.and_then(|(_, count)| count);
-    if key != "." || pending.prefix.is_some() {
+    if key != "." || pending.continuation.is_some() {
         return operator_count.unwrap_or(1) * pending.count.unwrap_or(1);
     }
     pending.count.unwrap_or_else(|| {
@@ -1536,7 +1536,7 @@ fn repeated_object(vim: &Harness) -> Option<(char, char)> {
 /// 次に `key` を打つと選ぶテキストオブジェクトの `i` `a` と文字: `di` などのあとの文字か、それを繰り返す `.`
 fn object_about_to_be_selected(vim: &Harness, key: &str) -> Option<(char, char)> {
     let pending = &vim.vim.pending;
-    match pending.prefix {
+    match pending.continuation {
         Some(Continuation::TextObject(scope)) => {
             let scope = if scope == Scope::Inner { 'i' } else { 'a' };
             Some((scope, key.chars().next()?))
@@ -1594,7 +1594,7 @@ fn inner_word_on_empty_last_line(vim: &Harness, key: &str) -> bool {
 fn wide_sentence_end(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     let normal = matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
-    let motion = normal && pending.prefix.is_none() && matches!(key, "(" | ")");
+    let motion = normal && pending.continuation.is_none() && matches!(key, "(" | ")");
     let repeated = key == "."
         && normal
         && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
@@ -1611,7 +1611,9 @@ fn wide_sentence_end(vim: &Harness, key: &str) -> bool {
 /// （[`Skip::WideWordStar`]。オペレータのあとも。`g*` `g#` と Visual の `*` `#` は境目を付けないので比べる）。
 /// カーソルの語にあるかは見ないが、外しすぎても困らない
 fn wide_word_star(vim: &Harness, key: &str) -> bool {
-    if vim.vim.mode != Mode::Normal || vim.vim.pending.prefix.is_some() || !matches!(key, "*" | "#")
+    if vim.vim.mode != Mode::Normal
+        || vim.vim.pending.continuation.is_some()
+        || !matches!(key, "*" | "#")
     {
         return false;
     }
@@ -1637,7 +1639,7 @@ fn joins_from_the_last_line(vim: &Harness, key: &str) -> bool {
     if vim.vim.mode != Mode::Normal || pending.operator.is_some() {
         return false;
     }
-    let count = match (pending.prefix, key) {
+    let count = match (pending.continuation, key) {
         (None | Some(Continuation::Lead(Lead::G)), "J") => pending.count,
         (None, ".") => {
             let Some(change) = &vim.vim.memory.last_change else {
@@ -1757,7 +1759,7 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
             key == "."
                 && pending.count.is_some()
                 && pending.operator.is_none()
-                && pending.prefix.is_none()
+                && pending.continuation.is_none()
                 && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
                     // 貼るキーは `Ctrl-R`（`Ctrl-O` `Ctrl-P`）と名前。名前は今のレジスタで見る
                     change.pieces.iter().any(|piece| match piece {
@@ -1781,7 +1783,7 @@ fn register_put_in_insert(vim: &Harness, key: &str) -> bool {
 fn quote_between_strings(vim: &Harness, key: &str) -> bool {
     let mut chars = key.chars();
     let (Some(Continuation::TextObject(_)), Some(quote @ ('"' | '\'' | '`')), None) =
-        (vim.vim.pending.prefix, chars.next(), chars.next())
+        (vim.vim.pending.continuation, chars.next(), chars.next())
     else {
         return false;
     };
@@ -1826,7 +1828,7 @@ fn counted_insert_shift(vim: &Harness, key: &str) -> bool {
             key == "."
                 && pending.count.is_some()
                 && pending.operator.is_none()
-                && pending.prefix.is_none()
+                && pending.continuation.is_none()
                 && vim.vim.memory.last_change.as_ref().is_some_and(|change| {
                     change.pieces.iter().any(|piece| {
                         matches!(
@@ -1900,7 +1902,7 @@ fn may_change(vim: &Harness, key: &str) -> bool {
     }
     let pending = &vim.vim.pending;
     matches!(pending.operator, Some((Operator::Change, _)))
-        || (pending.prefix.is_none() && matches!(key, "c" | "s" | "C" | "."))
+        || (pending.continuation.is_none() && matches!(key, "c" | "s" | "C" | "."))
 }
 
 /// 打った `key` が、消すものがない `c` だった（違ってよいと決めた操作。そのあとに貼ると [`Skip::ChangedNothing`]）:
@@ -1928,7 +1930,7 @@ fn pastes(vim: &Harness, key: &str) -> bool {
         Mode::Insert(insert) => insert.register.is_some(),
         Mode::Normal | Mode::Visual(_) => {
             matches!(
-                vim.vim.pending.prefix,
+                vim.vim.pending.continuation,
                 None | Some(Continuation::Lead(Lead::G))
             ) && vim.vim.pending.operator.is_none()
                 && matches!(key, "p" | "P")
@@ -1959,7 +1961,7 @@ fn line_break_retyped(vim: &Harness, key: &str) -> bool {
     matches!(vim.vim.mode, Mode::Normal)
         && key == "."
         && pending.operator.is_none()
-        && pending.prefix.is_none()
+        && pending.continuation.is_none()
         && memory.last_change.as_ref().is_some_and(|change| {
             has_line_break(
                 &change.pieces,
