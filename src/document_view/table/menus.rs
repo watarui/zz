@@ -243,7 +243,7 @@ impl TablePane {
             TableOp::CloseSort => self.close_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
             TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
-            TableOp::UseRowAsHeader => {
+            TableOp::UseThisRowAsHeader => {
                 let row = self.table.cursor().row;
                 self.set_header_row(Some(row), window, cx)
             }
@@ -394,7 +394,7 @@ mod tests {
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
             ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-            OpenSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
+            OpenSort, ToggleCommandPalette, ToggleTable, UseThisRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
             let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
@@ -413,7 +413,7 @@ mod tests {
             &InsertRowAbove as &dyn gpui_kit::Action,
             &InsertRowBelow,
             &DeleteRows,
-            &UseRowAsHeader,
+            &UseThisRowAsHeader,
         ]
         .into_iter()
         .chain(table)

@@ -31,7 +31,7 @@ use super::{
 use crate::actions::{
     ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
     FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
-    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UseRowAsHeader,
+    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UseThisRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -367,7 +367,7 @@ impl DocumentView {
         let element = on::<FilterByCellValue>(element, TableOp::FilterByCellValue, cx);
         let element = on::<OpenSort>(element, TableOp::OpenSort, cx);
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
-        let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);
+        let element = on::<UseThisRowAsHeader>(element, TableOp::UseThisRowAsHeader, cx);
         let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
         let element = on::<FitColumnWidths>(element, TableOp::FitColumnWidths, cx);
         let element = on::<ResetColumnWidths>(element, TableOp::ResetColumnWidths, cx);

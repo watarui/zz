@@ -22,7 +22,8 @@ use super::{
 use crate::actions::{
     ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
     FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
-    NoHeaderRow, OpenFilter, OpenFind, OpenSort, ResetColumnWidths, ToggleTable, UseRowAsHeader,
+    NoHeaderRow, OpenFilter, OpenFind, OpenSort, ResetColumnWidths, ToggleTable,
+    UseThisRowAsHeader,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -433,7 +434,7 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
         (Box::new(OpenSort), true),
         (Box::new(CloseSort), false),
         (Box::new(CopyAsMarkdown), true),
-        (Box::new(UseRowAsHeader), true),
+        (Box::new(UseThisRowAsHeader), true),
         (Box::new(NoHeaderRow), true),
         (Box::new(FitColumnWidths), true),
         (Box::new(ResetColumnWidths), true),
@@ -490,7 +491,7 @@ fn header_row_follows_through_edits_and_undo(cx: &mut TestAppContext) {
     };
     assert_eq!(header(&view, cx), (Some(0), Some(0)));
     keys(cx, "jj");
-    act(cx, UseRowAsHeader);
+    act(cx, UseThisRowAsHeader);
     assert_eq!(header(&view, cx), (Some(2), Some(2)));
     // 上に行を足すと、見出しの行が付いていく
     keys(cx, "gg");
