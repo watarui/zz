@@ -289,7 +289,7 @@ fn push_key(keys: &mut String, input: KeyInput) {
     let prefix = match input.modifier {
         Modifier::None => "",
         Modifier::Control => "C-",
-        Modifier::Platform => "D-",
+        Modifier::Primary => "D-",
         Modifier::Shift => "S-",
     };
     let name = match input.key {

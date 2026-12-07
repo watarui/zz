@@ -56,7 +56,7 @@ pub(super) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         }
     };
     let modifier = if modifiers.platform {
-        Modifier::Platform
+        Modifier::Primary
     } else if modifiers.control {
         Modifier::Control
     } else if modifiers.shift && !matches!(key, Key::Char(_)) {
@@ -79,16 +79,16 @@ mod tests {
     /// 修飾キーは 1 つだけ。Cmd が付いていれば Cmd（Shift と Ctrl は落とす）
     #[test]
     fn platform_wins_over_other_modifiers() {
-        assert_eq!(input("cmd-c"), Some((Key::Char('c'), Modifier::Platform)));
+        assert_eq!(input("cmd-c"), Some((Key::Char('c'), Modifier::Primary)));
         assert_eq!(
             input("cmd-shift-z"),
-            Some((Key::Char('z'), Modifier::Platform))
+            Some((Key::Char('z'), Modifier::Primary))
         );
         assert_eq!(
             input("cmd-ctrl-shift-x"),
-            Some((Key::Char('x'), Modifier::Platform))
+            Some((Key::Char('x'), Modifier::Primary))
         );
-        assert_eq!(input("cmd-left"), Some((Key::Left, Modifier::Platform)));
+        assert_eq!(input("cmd-left"), Some((Key::Left, Modifier::Primary)));
         assert_eq!(
             input("ctrl-shift-left"),
             Some((Key::Left, Modifier::Control))
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(input("ctrl-6"), caret);
         assert_eq!(input("ctrl-shift-6"), caret);
         assert_eq!(input("ctrl-^"), caret);
-        assert_eq!(input("cmd-6"), Some((Key::Char('6'), Modifier::Platform)));
+        assert_eq!(input("cmd-6"), Some((Key::Char('6'), Modifier::Primary)));
     }
 
     /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）もそのまま直す（Vim に渡すかは `vim_key` が決める）

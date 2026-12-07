@@ -341,7 +341,7 @@ fn platform_keys_are_left_to_app_shortcuts() {
     let cmd = |key| {
         TableEvent::Key(KeyInput {
             key,
-            modifier: Modifier::Platform,
+            modifier: Modifier::Primary,
             at: Millis(0),
         })
     };

@@ -231,7 +231,7 @@ mod motion {
     #[test]
     fn command_modifier_passes_through() {
         let mut vim = Harness::new("|abc");
-        vim.press((Key::Char('s'), Modifier::Platform), 10);
+        vim.press((Key::Char('s'), Modifier::Primary), 10);
         assert!(!vim.last_handled);
         assert_eq!(vim.text.as_str(), "abc");
     }

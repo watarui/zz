@@ -27,7 +27,7 @@ pub enum Key {
     F2,
 }
 
-/// 修飾キー。重なっていたら Platform・Control・Shift の順に 1 つだけを付ける
+/// 修飾キー。重なっていたら Primary・Control・Shift の順に 1 つだけを付ける
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Modifier {
     #[default]
@@ -37,7 +37,7 @@ pub enum Modifier {
     /// Ctrl（`Ctrl-r` なら [`Key::Char`] は `'r'`）
     Control,
     /// アプリのショートカットの修飾キー（macOS の Cmd）。Vim も表も受け取らず、エディタやアプリに任せる
-    Platform,
+    Primary,
 }
 
 /// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー

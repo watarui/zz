@@ -56,7 +56,7 @@ fn vim_key(input: KeyInput) -> Option<KeyInput> {
     match (input.key, input.modifier) {
         (Key::PageDown | Key::PageUp, Modifier::None) => Some(input),
         (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
-        | (Key::Tab, Modifier::Control | Modifier::Platform) => None,
+        | (Key::Tab, Modifier::Control | Modifier::Primary) => None,
         (Key::Escape | Key::Enter | Key::Backspace, Modifier::Shift) => Some(KeyInput {
             modifier: Modifier::None,
             ..input

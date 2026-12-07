@@ -11,7 +11,7 @@ impl Step<'_, '_> {
     /// キー 1 回。受け取らなかったら `false`（入力欄やアプリのショートカットに任せる）
     pub(super) fn key(&mut self, input: KeyInput) -> bool {
         // アプリのショートカット（Cmd）は使わない（Shell も渡さない）
-        if input.modifier == Modifier::Platform {
+        if input.modifier == Modifier::Primary {
             return false;
         }
         if self.editing() {

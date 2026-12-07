@@ -62,7 +62,7 @@ pub(super) enum Ui {
 
 /// 共通のキー（`key_input`）のうち、表に渡すもの。アプリのショートカット（Cmd 付き）は渡さない
 pub(super) fn table_key(input: KeyInput) -> Option<KeyInput> {
-    (input.modifier != Modifier::Platform).then_some(input)
+    (input.modifier != Modifier::Primary).then_some(input)
 }
 
 /// キーを押したときにフォーカスのある場所
