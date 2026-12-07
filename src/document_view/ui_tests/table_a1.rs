@@ -1,16 +1,30 @@
-//! 表のセルの名前（A1 の書き方）: 列の見出しは A, B, C …（ステータスバーの位置 `B3` は `status_position`）。
+//! 表のセルの名前（A1 の書き方）: 列の見出しは A, B, C …（ステータスバーの位置 `B3` は `status_position`）、`:B3` と `:goto b3` で
+//! そのセルへ。表の外のセルは知らせて動かない。`:3`（行番号）と小文字の `:c3`（Vim のコマンドとして読む）は
+//! 今までどおり。テキスト表示の `:B3` は読めないコマンドのまま。
 //!
-//! 名前の読み書きは `zz_core::sheet::a1` のテストで確かめている。ここでは画面に出す文字を確かめる。
+//! 名前の読み書きは `zz_core::sheet::a1`、表のコマンドの読み方と動き方は `zz_core::app::table` のテストで確かめている。
+//! ここでは画面とのつなぎ込み（コマンドラインの Enter から表へ、見出しとステータスバーに出す文字）を確かめる。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{PEOPLE, big, keys, open, table};
+use super::{PEOPLE, TABLE, big, cursor, keys, message, mode, open, table, text_cursor, text_view};
 use crate::actions::OpenSort;
 use crate::test_support::act;
 
 fn heads(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, DocumentView::table_column_heads)
+}
+
+fn position(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, DocumentView::position)
+}
+
+/// コマンドラインを閉じて、Normal モードに戻っている
+fn command_line_closed(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    let open = view.read_with(cx, |view, _| view.vim.machine.command_line().is_some());
+    !open && mode(view, cx) == ModeKind::Normal
 }
 
 #[gpui_kit::test]
@@ -30,4 +44,94 @@ fn sort_marks_follow_the_letters(cx: &mut TestAppContext) {
     act(cx, OpenSort);
     keys(cx, "-B a");
     assert_eq!(heads(&view, cx), ["A ②↑", "B ①↓"]);
+}
+
+#[gpui_kit::test]
+fn colon_and_a_cell_name_go_to_the_cell(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, ":C3<enter>");
+    assert_eq!(cursor(&view, cx), (2, 2));
+    assert!(command_line_closed(&view, cx));
+    assert_eq!(message(&view, cx), (String::new(), false));
+    assert_eq!(
+        text_cursor(&view, cx),
+        "a,b,c\nd,e,f\n".len() + "g,h,".len(),
+        "エディタのカーソルも、そのセルの先頭に置く（テキスト表示に戻すとそこから）"
+    );
+    assert_eq!(position(&view, cx), "C3");
+}
+
+#[gpui_kit::test]
+fn colon_goto_takes_a_cell_name_in_either_case(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, ":goto b4<enter>");
+    assert_eq!(cursor(&view, cx), (3, 1));
+    assert!(command_line_closed(&view, cx));
+}
+
+/// 行の多い表で、見えていない所のセルへも動き、見える所までスクロールする
+#[gpui_kit::test]
+fn a_far_cell_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "big.csv", &big(200, 30), table);
+    keys(cx, ":AB150<enter>");
+    assert_eq!(cursor(&view, cx), (149, 27));
+    assert!(super::shows(cx, 149, 27));
+}
+
+#[gpui_kit::test]
+fn a_cell_outside_the_table_is_reported(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "jl:D9<enter>");
+    assert_eq!(cursor(&view, cx), (1, 1));
+    assert!(command_line_closed(&view, cx));
+    assert_eq!(
+        message(&view, cx),
+        ("No such cell: D9 (the last cell is C4)".to_string(), true)
+    );
+}
+
+/// 行番号（`:3`）は今までどおり、その行へ（表ではその行のセルへ付いていく）
+#[gpui_kit::test]
+fn a_line_number_keeps_its_meaning(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, ":3<enter>");
+    assert_eq!(cursor(&view, cx), (2, 0));
+}
+
+/// 小文字のセルの名前は、表のコマンドにしない（Vim のコマンドとして読む。`:c3` は読めないコマンド）
+#[gpui_kit::test]
+fn a_lowercase_cell_name_is_left_to_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, ":c3<enter>");
+    assert_eq!(cursor(&view, cx), (0, 0));
+    assert_eq!(
+        message(&view, cx),
+        ("E492: Not an editor command: c3".to_string(), true)
+    );
+}
+
+/// テキスト表示では、`:B3` も `:goto B3` も今までどおり読めないコマンド
+#[gpui_kit::test]
+fn text_view_does_not_read_cell_names(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
+    keys(cx, ":B3<enter>");
+    assert_eq!(
+        message(&view, cx),
+        ("E492: Not an editor command: B3".to_string(), true)
+    );
+    keys(cx, ":goto B3<enter>");
+    assert_eq!(
+        message(&view, cx),
+        ("E492: Not an editor command: goto B3".to_string(), true)
+    );
+    assert_eq!(text_cursor(&view, cx), 0);
+}
+
+/// 検索バー（表の `/`）で打った `B3` は検索のまま（表のコマンドにしない）
+#[gpui_kit::test]
+fn a_search_for_a_cell_name_stays_a_search(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "s.csv", "a,b\nx,B3\n", table);
+    keys(cx, "/B3<enter>");
+    assert_eq!(cursor(&view, cx), (1, 1));
+    assert_eq!(message(&view, cx).0, "");
 }

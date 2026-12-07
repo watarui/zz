@@ -19,8 +19,8 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use super::{
-    file, last_notice, open_path, open_with, selected, selected_document_text, selected_path,
-    session, tab_ids,
+    file, last_notice, open_path, open_with, palette_open, selected, selected_document_text,
+    selected_path, session, tab_ids,
 };
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
@@ -433,5 +433,30 @@ fn tabstyle_typed_in_the_table_changes_the_tab_bar(cx: &mut TestAppContext) {
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: minimal")
+    );
+}
+
+/// 表から `:` のパレットで打った大文字のセルの名前（`:C3`）は、表がそのセルへ動く。小文字の `:b2` は今までどおり
+/// Vim のコマンド（2 番目のタブへ）
+#[gpui_kit::test]
+fn cell_name_typed_in_the_table_goes_to_the_cell_and_lowercase_stays_a_vim_command(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, table, cx) = open_table_among_tabs(cx);
+    keys_in(cx, ":");
+    input(cx, "C3");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(table_cursor(&table, cx), "table=2:2");
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/t.csv"))
+    );
+    keys_in(cx, ":");
+    input(cx, "b2");
+    press(cx, "enter");
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
     );
 }

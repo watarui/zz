@@ -211,6 +211,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ち始めより前では、カーソルが動くだけで文字は変わらない（同じキーで `Qbc` のまま）",
     ),
     (
+        "Besides the Ex commands (chapter 4), : in the table view reads these. In the text view they are not commands.",
+        "表表示の : は、Ex コマンド（4 章）のほかにこれも読む。テキスト表示ではコマンドではない。",
+    ),
+    (
         "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it",
         "2 つの文字列の間（`\"a\" x \"b\"` の x の上）で `ci\"` を打つと、文字列の間（x と前後の空白）を引用符の内側として変える",
     ),
@@ -596,6 +600,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
     ),
     ("Ex commands", "Ex コマンド"),
+    ("Ex commands in the table", "表の Ex コマンド"),
     ("File", "ファイル"),
     (
         "Files changed elsewhere were not saved (:wa! to overwrite): {}",
@@ -653,6 +658,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Go to that line (:$ for the last line)",
         "その行へ移る（:$ で最後の行）",
+    ),
+    (
+        "Go to the cell (the letters may be lowercase: :goto b11)",
+        "そのセルへ移る（英字は小文字でもよい: :goto b11）",
+    ),
+    (
+        "Go to the cell: the column letters shown above the table and the row number on the left. Uppercase letters only",
+        "そのセルへ移る: 表の上に出す列の英字と、左の行番号で指す。英字は大文字だけ",
     ),
     ("Go to the first line", "最初の行へ"),
     (
@@ -985,6 +998,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Named register", "名前付きのレジスタ"),
     (
+        "Names a cell as a spreadsheet does. Lowercase is left to the Vim commands (:b2 goes to tab 2, :t1 copies a line), so only uppercase names a cell",
+        "表計算ソフトと同じ名前でセルを指す。小文字は Vim のコマンドに残す（:b2 は 2 番目のタブへ、:t1 は行を写す）ので、セルを指すのは大文字だけ",
+    ),
+    (
         "Natural word breaks for Japanese",
         "日本語として自然な語の切れ目",
     ),
@@ -1008,6 +1025,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Neovim sets them differently for each command (`yw`, `dw`, `cw`, `p`, `>>`), so operators, puts and Insert mode each need their own handling",
         "Neovim はコマンドごとに置く位置が違う（`yw` `dw` `cw` `p` `>>`）ので、オペレータ・貼り付け・Insert のそれぞれに処理が要る",
+    ),
+    (
+        "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell",
+        "Neovim の :goto はバッファの何バイト目かへ移る。zz は表表示でだけ、セルとして読む",
     ),
     (
         "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 7). Differs and zz only come with the reason.",
@@ -1046,6 +1067,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No differences", "違いはありません"),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
+    (
+        "No such cell: {} (the last cell is {})",
+        "そのセルはありません: {}（いちばん右下のセルは {}）",
+    ),
     ("No such column: {}", "その列はありません: {}"),
     (
         "No text on the clipboard",

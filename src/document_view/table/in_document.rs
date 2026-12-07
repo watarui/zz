@@ -1,7 +1,7 @@
 //! タブの画面（`DocumentView`）の側の、表の受け口。`table/` で `impl DocumentView` を書くのはここだけ。
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
-//! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`）と、操作
+//! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`・`table_ex`）と、操作
 //!   （`table_op`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
 //!   （[`Outcome`]）は戻り値でその場で受ける
 //! - 表の中で始まったこと（マウス・表の入力欄）の知らせ（`Outcome`）は、`open_table` で作る購読で受ける
@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{Field, FindEvent};
-use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
+use zz_core::app::table::{FindRequest, Settings, SheetCommand, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
@@ -271,6 +271,31 @@ impl DocumentView {
         }
         let offset = self.editor.read(cx).cursor();
         self.table_event(TableEvent::Located { offset }, window, cx);
+    }
+
+    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`SheetCommand::parse_ex`]）なら、表が受けて true。
+    /// Vim のコマンドラインは実行せずに閉じる（開く前のモードとカーソルに戻ってから、表がセルへ動く）。
+    /// 表表示でない・表のコマンドでなければ false（テキストの Vim に渡す。`:B11` は今までどおり読めないコマンド）
+    pub(in crate::document_view) fn table_ex(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.body.table().cloned() else {
+            return false;
+        };
+        let Some(command) = SheetCommand::parse_ex(text) else {
+            return false;
+        };
+        self.send_to_vim(vim::Event::CommandLineCancelled, window, cx);
+        let handled = self.table_event(TableEvent::Command(command), window, cx);
+        log::debug!(
+            "table: `:{}` read as {command:?}, cursor at {}",
+            text.trim(),
+            pane.read(cx).position()
+        );
+        handled
     }
 
     /// 今の処理が終わってから（テキストが変わっていれば索引を作り直したあとで）エディタのカーソルに付いていく
