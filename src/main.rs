@@ -17,8 +17,7 @@
 mod actions;
 mod assets;
 mod config_file;
-// 使い手がいまはない。検索・置換バーの一括置換の差分プレビューで使うので、ファイルは残す
-// mod diff_preview;
+mod diff_preview;
 mod diff_toolbar;
 mod diff_view;
 mod document_view;

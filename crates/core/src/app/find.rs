@@ -2,19 +2,27 @@
 //!
 //! 設計:
 //! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindEffect`] で返す。
-//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Query` にまとめる。
+//! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Compiled` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
 //! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。検索で開くか置換で開くかの違いは、
 //!   どちらの欄にフォーカスするか（[`Field`]）だけ。
-//! - 開いているかは `bool` でなく [`BarState`]（あとで「プレビューを出している」のような状態を足せる形）。
+//! - 開いているかは `bool` でなく [`BarState`]。すべて置換した結果を当てる前に見せている（プレビュー）のも、その 1 つ。
+//!
+//! プレビュー（[`BarState::Previewing`]）: すべて置換したあとの全文と置き換える数を Shell に渡し
+//! （[`FindEffect::ShowPreview`]）、Shell が今の全文と比べて見せる。検索語・置換文字列・大文字小文字・正規表現・
+//! テキストが変わるたびに作り直し、置き換えるものがなくなったら閉じる（[`FindEffect::HidePreview`]）。
+//! 当てる（[`FindEvent::Apply`]）ときは、見せた文字列でなく、そのときのテキストで置き換え直す
+//! （返す依頼は [`FindEvent::ReplaceAll`] と同じ）。
 
 use std::ops::Range;
 
 use crate::i18n::Message;
 
 use crate::pattern::match_marks::{self, MatchMark};
-use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
+use crate::pattern::{
+    CaseSensitivity, Direction, Pattern, PatternError, PatternKind, ReplaceAllResult,
+};
 use crate::text::TextSource;
 
 /// バーを開いているか
@@ -24,6 +32,8 @@ pub enum BarState {
     Hidden,
     /// 検索欄と置換欄を出している
     Open,
+    /// 開いていて、すべて置換した結果との差分（プレビュー）もバーの下に出している
+    Previewing,
 }
 
 /// バーの入力欄
@@ -49,7 +59,16 @@ pub enum FindEvent<'a> {
     Next(Direction),
     /// 選んでいる一致を置き換えて、次の一致を選ぶ
     ReplaceCurrent,
+    /// すべて置換する（プレビュー中なら、プレビューも閉じる）
     ReplaceAll,
+    /// すべて置換した結果を、当てる前に見せる（プレビュー。もう見せていれば作り直す）。
+    /// 置き換えるものがなければ見せずに知らせる
+    Preview,
+    /// プレビュー中: すべて置換して、プレビューを閉じる（見せた文字列でなく、そのときのテキストで置き換える）。
+    /// プレビュー中でなければ何もしない
+    Apply,
+    /// プレビューだけを閉じる（バーは開いたまま。プレビュー中でなければ何もしない）
+    HidePreview,
     /// 選択中の文字列を検索語にする
     UseSelection,
     /// テキストが変わった（一致を数え直す）
@@ -71,6 +90,14 @@ pub enum FindEffect {
     /// 入力欄にフォーカスを置いて、中身を全部選ぶ（検索欄の中身は今の検索語にそろえる）
     FocusField(Field),
     FocusEditor,
+    /// すべて置換した結果との差分を見せる（もう見せていれば作り直す）。`text` は置き換えたあとの全文、
+    /// `count` は置き換える数。比べる元（今の全文）は Shell が持っている
+    ShowPreview {
+        text: String,
+        count: usize,
+    },
+    /// プレビューを閉じる
+    HidePreview,
     Notify(FindNotice),
     /// できない操作だったことを知らせる
     Beep,
@@ -103,7 +130,7 @@ impl std::fmt::Display for FindNotice {
 
 /// 組み立てたクエリと一致の一覧
 #[derive(Debug, Clone)]
-enum Query {
+enum Compiled {
     Ready {
         query: Pattern,
         matches: Vec<Range<usize>>,
@@ -120,7 +147,7 @@ pub struct FindBar {
     replacement: String,
     pattern_kind: PatternKind,
     case: CaseSensitivity,
-    query: Query,
+    query: Compiled,
 }
 
 impl Default for FindBar {
@@ -174,8 +201,8 @@ impl FindBar {
     #[must_use]
     pub fn matches(&self) -> &[Range<usize>] {
         match &self.query {
-            Query::Ready { matches, .. } => matches,
-            Query::Invalid(_) => &[],
+            Compiled::Ready { matches, .. } => matches,
+            Compiled::Invalid(_) => &[],
         }
     }
 
@@ -183,8 +210,8 @@ impl FindBar {
     #[must_use]
     pub fn current(&self) -> Option<usize> {
         match &self.query {
-            Query::Ready { current, .. } => *current,
-            Query::Invalid(_) => None,
+            Compiled::Ready { current, .. } => *current,
+            Compiled::Invalid(_) => None,
         }
     }
 
@@ -194,7 +221,7 @@ impl FindBar {
     pub fn next_field(&self, from: Field) -> Option<Field> {
         match self.state {
             BarState::Hidden => None,
-            BarState::Open => Some(match from {
+            BarState::Open | BarState::Previewing => Some(match from {
                 Field::Pattern => Field::Replacement,
                 Field::Replacement => Field::Pattern,
             }),
@@ -229,7 +256,7 @@ impl FindBar {
         if self.state == BarState::Hidden {
             return Vec::new();
         }
-        let Query::Ready {
+        let Compiled::Ready {
             matches, current, ..
         } = &self.query
         else {
@@ -254,8 +281,8 @@ impl FindBar {
     #[must_use]
     pub fn error(&self) -> Option<&PatternError> {
         match &self.query {
-            Query::Ready { .. } => None,
-            Query::Invalid(error) => Some(error),
+            Compiled::Ready { .. } => None,
+            Compiled::Invalid(error) => Some(error),
         }
     }
 
@@ -267,18 +294,25 @@ impl FindBar {
     ) -> Vec<FindEffect> {
         match event {
             FindEvent::Show(field) => {
-                self.state = BarState::Open;
+                // プレビュー中に開き直したなら、プレビューは出したまま（選択から検索語が変われば作り直す）
+                if self.state == BarState::Hidden {
+                    self.state = BarState::Open;
+                }
                 if let Some(selected) = single_line(text, &selection) {
                     self.pattern = self.escape(&selected);
                 }
                 self.rebuild();
                 self.refresh(text, &selection);
-                vec![FindEffect::FocusField(field)]
+                let mut effects = vec![FindEffect::FocusField(field)];
+                effects.extend(self.refresh_preview(text));
+                effects
             }
             FindEvent::Hide => {
+                let mut effects: Vec<FindEffect> = self.close_preview().into_iter().collect();
                 self.state = BarState::Hidden;
                 self.rebuild();
-                vec![FindEffect::FocusEditor]
+                effects.push(FindEffect::FocusEditor);
+                effects
             }
             FindEvent::PatternChanged(pattern) => {
                 pattern.clone_into(&mut self.pattern);
@@ -286,7 +320,7 @@ impl FindBar {
             }
             FindEvent::ReplacementChanged(replacement) => {
                 replacement.clone_into(&mut self.replacement);
-                Vec::new()
+                self.refresh_preview(text).into_iter().collect()
             }
             FindEvent::ToggleCaseSensitivity => {
                 self.case = match self.case {
@@ -305,6 +339,12 @@ impl FindBar {
             FindEvent::Next(direction) => self.next(text, &selection, direction),
             FindEvent::ReplaceCurrent => self.replace_current(text, selection),
             FindEvent::ReplaceAll => self.replace_all(text),
+            FindEvent::Preview => self.preview(text),
+            FindEvent::Apply => match self.state {
+                BarState::Previewing => self.replace_all(text),
+                BarState::Hidden | BarState::Open => Vec::new(),
+            },
+            FindEvent::HidePreview => self.close_preview().into_iter().collect(),
             FindEvent::UseSelection => {
                 let Some(selected) = single_line(text, &selection) else {
                     return vec![FindEffect::Beep];
@@ -312,16 +352,16 @@ impl FindBar {
                 self.pattern = self.escape(&selected);
                 self.rebuild();
                 self.refresh(text, &selection);
-                Vec::new()
+                self.refresh_preview(text).into_iter().collect()
             }
             FindEvent::TextChanged => {
                 if self.state != BarState::Hidden {
                     self.refresh(text, &selection);
                 }
-                Vec::new()
+                self.refresh_preview(text).into_iter().collect()
             }
             FindEvent::SelectionChanged => {
-                if let Query::Ready {
+                if let Compiled::Ready {
                     matches, current, ..
                 } = &mut self.query
                 {
@@ -347,7 +387,7 @@ impl FindBar {
 
     /// 一致を数え直し、選択と同じ一致を選んでいることにする
     fn refresh<T: TextSource + ?Sized>(&mut self, text: &T, selection: &Range<usize>) {
-        if let Query::Ready {
+        if let Compiled::Ready {
             query,
             matches,
             current,
@@ -358,7 +398,7 @@ impl FindBar {
         }
     }
 
-    /// 入力に合わせて、選択の位置から後ろの最初の一致を選ぶ（なければ先頭の一致）
+    /// 入力に合わせて、選択の位置から後ろの最初の一致を選ぶ（なければ先頭の一致）。プレビュー中なら作り直す
     fn incremental<T: TextSource + ?Sized>(
         &mut self,
         text: &T,
@@ -366,21 +406,28 @@ impl FindBar {
     ) -> Vec<FindEffect> {
         self.rebuild();
         self.refresh(text, selection);
-        let Query::Ready {
+        let select = self.select_from(selection);
+        select
+            .into_iter()
+            .chain(self.refresh_preview(text))
+            .collect()
+    }
+
+    /// 選択の位置から後ろの最初の一致（なければ先頭の一致）を選ぶ（一致がなければ `None`）
+    fn select_from(&mut self, selection: &Range<usize>) -> Option<FindEffect> {
+        let Compiled::Ready {
             matches, current, ..
         } = &mut self.query
         else {
-            return Vec::new();
+            return None;
         };
         let index = matches
             .iter()
             .position(|range| range.start >= selection.start)
             .unwrap_or(0);
-        let Some(found) = matches.get(index) else {
-            return Vec::new();
-        };
+        let found = matches.get(index)?;
         *current = Some(index);
-        vec![FindEffect::Select(found.clone())]
+        Some(FindEffect::Select(found.clone()))
     }
 
     fn next<T: TextSource + ?Sized>(
@@ -389,7 +436,7 @@ impl FindBar {
         selection: &Range<usize>,
         direction: Direction,
     ) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
+        let Compiled::Ready { query, .. } = &self.query else {
             return vec![FindEffect::Beep];
         };
         let origin = match direction {
@@ -409,7 +456,7 @@ impl FindBar {
         text: &T,
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
+        let Compiled::Ready { query, .. } = &self.query else {
             return vec![FindEffect::Beep];
         };
         let all = text.whole();
@@ -439,33 +486,91 @@ impl FindBar {
         .collect()
     }
 
-    fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindEffect> {
-        let Query::Ready { query, .. } = &self.query else {
-            return vec![FindEffect::Beep];
-        };
-        let all = text.whole();
-        let result = query.replace_all(&all, &query.replacement(&self.replacement));
-        if result.count == 0 {
-            return vec![FindEffect::Notify(FindNotice::NotFound)];
+    /// すべて置換する（全文を 1 回で置き換えるので、元に戻すのも 1 回）。プレビュー中なら、置き換える前に閉じる
+    /// （閉じる依頼を先に返すので、読み取り専用で置き換えを止められても、プレビューは閉じる）
+    fn replace_all<T: TextSource + ?Sized>(&mut self, text: &T) -> Vec<FindEffect> {
+        let mut effects: Vec<FindEffect> = self.close_preview().into_iter().collect();
+        match self.replaced_all(text) {
+            Ok(result) => effects.extend([
+                FindEffect::Replace {
+                    range: 0..text.len(),
+                    text: result.text,
+                },
+                FindEffect::Notify(FindNotice::Replaced(result.count)),
+            ]),
+            Err(nothing) => effects.push(nothing),
         }
-        vec![
-            FindEffect::Replace {
-                range: 0..all.len(),
-                text: result.text,
-            },
-            FindEffect::Notify(FindNotice::Replaced(result.count)),
-        ]
+        effects
+    }
+
+    /// すべて置換した結果を見せる。置き換えるものがなければ見せずに知らせる（プレビュー中なら閉じる）。
+    /// 閉じていれば何もしない
+    fn preview<T: TextSource + ?Sized>(&mut self, text: &T) -> Vec<FindEffect> {
+        if self.state == BarState::Hidden {
+            return Vec::new();
+        }
+        match self.replaced_all(text) {
+            Ok(result) => {
+                self.state = BarState::Previewing;
+                vec![show_preview(result)]
+            }
+            Err(nothing) => self.close_preview().into_iter().chain([nothing]).collect(),
+        }
+    }
+
+    /// プレビュー中なら、今の検索語・置換文字列・テキストで作り直す。置き換えるものがなくなっていれば閉じる
+    /// （打っている途中で一致がなくなるたびに知らせはしない。数は検索欄に出ている）
+    fn refresh_preview<T: TextSource + ?Sized>(&mut self, text: &T) -> Option<FindEffect> {
+        if self.state != BarState::Previewing {
+            return None;
+        }
+        match self.replaced_all(text) {
+            Ok(result) => Some(show_preview(result)),
+            Err(_) => self.close_preview(),
+        }
+    }
+
+    /// プレビュー中なら閉じる（バーは開いたまま）
+    fn close_preview(&mut self) -> Option<FindEffect> {
+        (self.state == BarState::Previewing).then(|| {
+            self.state = BarState::Open;
+            FindEffect::HidePreview
+        })
+    }
+
+    /// 今のテキストをすべて置換した結果。置き換えるものがなければ、そのことの知らせ方
+    /// （読めない正規表現なら [`FindEffect::Beep`]、一致がなければ「見つからない」）
+    fn replaced_all<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+    ) -> Result<ReplaceAllResult, FindEffect> {
+        let Compiled::Ready { query, .. } = &self.query else {
+            return Err(FindEffect::Beep);
+        };
+        let result = query.replace_all(&text.whole(), &query.replacement(&self.replacement));
+        if result.count == 0 {
+            return Err(FindEffect::Notify(FindNotice::NotFound));
+        }
+        Ok(result)
     }
 }
 
-fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Query {
+/// すべて置換した結果を見せる依頼
+fn show_preview(result: ReplaceAllResult) -> FindEffect {
+    FindEffect::ShowPreview {
+        text: result.text,
+        count: result.count,
+    }
+}
+
+fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Compiled {
     match Pattern::new(pattern, kind, case) {
-        Ok(query) => Query::Ready {
+        Ok(query) => Compiled::Ready {
             query,
             matches: Vec::new(),
             current: None,
         },
-        Err(error) => Query::Invalid(error),
+        Err(error) => Compiled::Invalid(error),
     }
 }
 
@@ -748,6 +853,203 @@ mod tests {
         assert_eq!(moves(&h.bar), [None; 2], "閉じた");
         h.send(FindEvent::Show(Field::Replacement));
         assert_eq!(moves(&h.bar), cycle, "置換で開いた");
+    }
+
+    // MARK: プレビュー
+
+    /// 置換で開いて、検索語 `cat` と置換文字列 `dog` を打ったバー
+    fn replacing(text: &str) -> Harness {
+        let mut h = Harness::new(text);
+        h.send(FindEvent::Show(Field::Replacement));
+        h.send(FindEvent::PatternChanged("cat"));
+        h.send(FindEvent::ReplacementChanged("dog"));
+        h
+    }
+
+    /// すべて置換した結果（全文と数）を見せる依頼
+    fn shown(text: &str, count: usize) -> FindEffect {
+        FindEffect::ShowPreview {
+            text: text.to_string(),
+            count,
+        }
+    }
+
+    /// すべて置換したあとの全文と置き換える数を見せる（テキストは変えない）。もう一度頼めば作り直す。
+    /// プレビュー中もバーは開いている扱い（Tab で 2 つの欄をめぐり、一致を塗る）
+    #[test]
+    fn preview_shows_the_text_after_replacing_all() {
+        let mut h = replacing("cat x cat");
+        assert_eq!(h.send(FindEvent::Preview), [shown("dog x dog", 2)]);
+        assert_eq!(h.bar.state(), BarState::Previewing);
+        assert_eq!(h.send(FindEvent::Preview), [shown("dog x dog", 2)]);
+        assert_eq!(h.bar.next_field(Field::Replacement), Some(Field::Pattern));
+        assert_eq!(h.bar.next_field(Field::Pattern), Some(Field::Replacement));
+        assert_eq!(marked(&h, 0..1).len(), 2);
+    }
+
+    /// 置き換えるものがなければ見せずに知らせる（一致がない・読めない正規表現）。閉じていれば何もしない
+    #[test]
+    fn preview_without_anything_to_replace_only_notifies() {
+        let mut h = replacing("dog");
+        assert_eq!(
+            h.send(FindEvent::Preview),
+            [FindEffect::Notify(FindNotice::NotFound)]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged("("));
+        assert_eq!(h.send(FindEvent::Preview), [FindEffect::Beep]);
+        assert_eq!(h.bar.state(), BarState::Open);
+        h.send(FindEvent::Hide);
+        assert_eq!(h.send(FindEvent::Preview), []);
+        assert_eq!(h.bar.state(), BarState::Hidden);
+    }
+
+    /// プレビュー中に置換文字列・大文字小文字・検索語・正規表現・テキストが変わったら、作り直す
+    /// （検索語などは、今までどおり一致を選んでから）
+    #[test]
+    fn preview_is_rebuilt_when_the_inputs_or_the_text_change() {
+        let mut h = replacing("cat Cat");
+        h.send(FindEvent::Preview);
+        assert_eq!(
+            h.send(FindEvent::ReplacementChanged("cow")),
+            [shown("cow cow", 2)]
+        );
+        assert_eq!(
+            h.send(FindEvent::ToggleCaseSensitivity),
+            [FindEffect::Select(0..3), shown("cow Cat", 1)]
+        );
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("C.t")),
+            [FindEffect::HidePreview],
+            "文字どおりの `C.t` はない"
+        );
+        h.send(FindEvent::PatternChanged("Cat"));
+        h.send(FindEvent::Preview);
+        assert_eq!(
+            h.send(FindEvent::ToggleRegex),
+            [FindEffect::Select(4..7), shown("cat cow", 1)]
+        );
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("C.t")),
+            [FindEffect::Select(4..7), shown("cat cow", 1)]
+        );
+        h.text = StringText::new("Cat Cut Cat");
+        assert_eq!(h.send(FindEvent::TextChanged), [shown("cow cow cow", 3)]);
+        assert_eq!(h.bar.state(), BarState::Previewing);
+    }
+
+    /// プレビュー中に置き換えるものがなくなったら（検索語・テキストが変わった・正規表現が読めなくなった）、
+    /// 知らせずにプレビューを閉じる（バーは開いたまま）。閉じたあとは作り直さない
+    #[test]
+    fn preview_closes_when_nothing_is_left_to_replace() {
+        let mut h = replacing("cat");
+        h.send(FindEvent::Preview);
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("cow")),
+            [FindEffect::HidePreview]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("cat")),
+            [FindEffect::Select(0..3)],
+            "閉じたら作り直さない"
+        );
+        h.send(FindEvent::Preview);
+        h.text = StringText::new("dog");
+        assert_eq!(h.send(FindEvent::TextChanged), [FindEffect::HidePreview]);
+        h.text = StringText::new("cat");
+        assert_eq!(h.send(FindEvent::TextChanged), []);
+        h.send(FindEvent::Preview);
+        h.send(FindEvent::ToggleRegex);
+        assert_eq!(
+            h.send(FindEvent::PatternChanged("(")),
+            [FindEffect::HidePreview]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    /// Esc（`HidePreview`）はプレビューだけを閉じ、バーは開いたまま。もう 1 回の Esc（`Hide`）でバーを閉じる。
+    /// プレビュー中にバーを閉じれば（閉じるボタン）、プレビューも閉じる
+    #[test]
+    fn hiding_the_preview_keeps_the_bar_open() {
+        let mut h = replacing("cat");
+        h.send(FindEvent::Preview);
+        assert_eq!(h.send(FindEvent::HidePreview), [FindEffect::HidePreview]);
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(
+            h.send(FindEvent::HidePreview),
+            [],
+            "プレビュー中でなければ何もしない"
+        );
+        assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
+        assert_eq!(h.bar.state(), BarState::Hidden);
+        h.send(FindEvent::Show(Field::Replacement));
+        h.send(FindEvent::Preview);
+        assert_eq!(
+            h.send(FindEvent::Hide),
+            [FindEffect::HidePreview, FindEffect::FocusEditor]
+        );
+        assert_eq!(h.bar.state(), BarState::Hidden);
+    }
+
+    /// 当てる（Enter・Apply のボタン）: プレビューを閉じて、すべて置換する（置き換えと知らせは `ReplaceAll` と同じ）。
+    /// 見せた文字列でなく、そのときのテキストで置き換え直す。プレビュー中でなければ何もしない
+    #[test]
+    fn apply_replaces_all_in_the_current_text_and_closes_the_preview() {
+        let mut h = replacing("cat cat");
+        assert_eq!(h.send(FindEvent::Apply), [], "プレビュー中でない");
+        h.send(FindEvent::Preview);
+        // 見せたあとでテキストが変わった（変わった知らせが届く前でも、当てるのはそのときのテキスト）
+        h.text = StringText::new("cat cat cat");
+        assert_eq!(
+            h.send(FindEvent::Apply),
+            [
+                FindEffect::HidePreview,
+                FindEffect::Replace {
+                    range: 0..11,
+                    text: "dog dog dog".to_string()
+                },
+                FindEffect::Notify(FindNotice::Replaced(3)),
+            ]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+        assert_eq!(h.send(FindEvent::Apply), [], "閉じたあと");
+    }
+
+    /// プレビュー中のすべて置換（ボタン）も、当てるのと同じ（プレビューを閉じて置き換える）
+    #[test]
+    fn replace_all_while_previewing_also_closes_the_preview() {
+        let mut h = replacing("cat");
+        h.send(FindEvent::Preview);
+        assert_eq!(
+            h.send(FindEvent::ReplaceAll),
+            [
+                FindEffect::HidePreview,
+                FindEffect::Replace {
+                    range: 0..3,
+                    text: "dog".to_string()
+                },
+                FindEffect::Notify(FindNotice::Replaced(1)),
+            ]
+        );
+        assert_eq!(h.bar.state(), BarState::Open);
+    }
+
+    /// プレビュー中に開き直しても（Cmd-F）、プレビューは出したまま。選択から検索語が変われば作り直す
+    /// （選択を検索語にする Cmd-E も同じ）
+    #[test]
+    fn reopening_while_previewing_keeps_the_preview() {
+        let mut h = replacing("cat cow");
+        h.send(FindEvent::Preview);
+        h.selection = 4..7;
+        assert_eq!(
+            h.send(FindEvent::Show(Field::Pattern)),
+            [FindEffect::FocusField(Field::Pattern), shown("cat dog", 1)]
+        );
+        assert_eq!(h.bar.state(), BarState::Previewing);
+        h.selection = 0..3;
+        assert_eq!(h.send(FindEvent::UseSelection), [shown("dog cow", 1)]);
     }
 
     /// 塗る一致を（範囲, 種類）で

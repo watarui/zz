@@ -1,28 +1,50 @@
-//! 差分を色付きの行の一覧で見せる小さなビュー（バーの中で、テキストを書き換える前に差分を見せる）。
+//! 一括置換のプレビュー: すべて置換する前と後の差分を、検索バーのすぐ下に色付きの行の一覧で見せる。
 //!
-//! タブで開く差分ビューアは [`crate::diff_view`]（カーソルや選択が使える）。こちらはバーの中に埋め込む軽い表示で、
-//! 行は多いことがあるので見えている行だけを描く（`uniform_list`）。長い行は横にスクロールして見る。
+//! タブで開く差分ビューアは [`crate::diff_view`]（カーソルや選択が使える）。こちらは検索バーの下に埋め込む軽い表示:
+//!
+//! - 並べ方は上下（1 列）で、変わる行とその前後だけ。並べ方・範囲・向きを切り替えるボタンは出さない。
+//!   上に 1 行、置き換える数と、増える行・減る行の数（`+3 −1`）を出す
+//! - 行は多いことがあるので、見えている行だけを描く（`uniform_list`）。長い行は横にスクロールして見る
+//! - 高さは、上の行と「行の数 × 1 行の高さ」で、全体が [`MAX_HEIGHT`] まで。`uniform_list` は親の高さが決まって
+//!   いないと 0 になるので、行の数から決める。収まらない分は縦にスクロールする（いちばん下の行が途中で切れない
+//!   高さにする）
+//! - 差分の計算は裏のスレッドでする（全文どうしを比べるので、大きなテキストでは時間がかかる。打つたびに作り直すので、
+//!   画面のスレッドを止めない）。差分を作るのも、描くのに要る数（いちばん長い行の桁数・行番号の桁数）を数えるのも裏。
+//!   新しく頼むと前の仕事を捨て、捨てた仕事の結果は当てない。計算している間は前の差分を見せておく（打つたびに
+//!   空にしてちらつかせない）
+//! - フォーカスを取らない（押しても置換欄のフォーカスはそのまま。Enter で当てられるように）。ホイールでスクロールだけする
 
-use crate::i18n::{t, tf};
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, Focusable, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString,
-    Stateful, Styled, StyledText, TestSupportExt as _, TextRun, Window, div, font, px,
-    uniform_list,
+    AnyElement, App, AppContext as _, Context, Div, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, Pixels, Render, ScrollEvent, SharedString, Stateful, Styled,
+    StyledText, Task, TestSupportExt as _, TextRun, Window, div, font, px, uniform_list,
 };
-use zz_core::app::diff::{self, Diff, CompareDirection, Job, Lines};
-use zz_core::transform::line_diff::{Row, SplitHalf, UnifiedLine, DiffSide, line_text};
+use zz_core::app::diff::{self, Diff, DiffInput, Lines};
+use zz_core::transform::line_diff::{UnifiedLine, line_text};
 
-use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
-use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
+use crate::diff_toolbar::summary;
+use crate::i18n::{t, tf};
 
-/// 差分のプレビュー（バーの中の差分）のキーの文脈
-pub const CONTEXT: &str = "DiffPreview";
+/// プレビューの要素の ID（画面を出さないテストが高さを測り、押す）
+pub const ID: &str = "diff-preview";
+
+/// 行の要素の ID の名前（何行目かと組にする。画面を出さないテストが、描いた行を数える）
+pub const LINE_ID: &str = "diff-preview-line";
+
+/// プレビュー全体（上の行・行の一覧・下の線）の高さの上限
+pub const MAX_HEIGHT: Pixels = px(280.);
+
+/// 上の行（置き換える数と増減）の高さ
+const HEADER_HEIGHT: Pixels = px(24.);
+
+/// 下の線の太さ（`border_b_1`）
+const BORDER_WIDTH: Pixels = px(1.);
 
 /// タブ 1 つ分の幅（タブ文字を空白にするとき）
 const TAB_WIDTH: usize = 4;
@@ -30,30 +52,43 @@ const TAB_WIDTH: usize = 4;
 /// 横スクロールで、一番長い行の末尾を左端からこの桁数だけ残して止める
 const SCROLL_MARGIN_COLUMNS: usize = 20;
 
+/// すべて置換する前と後の差分を見せる画面。検索バーが持ち、置換の結果が変わるたびに [`DiffPreview::compare`] で
+/// 作り直す
+#[derive(Default)]
 pub struct DiffPreview {
-    diff: Diff,
-    focus: FocusHandle,
+    /// 見せている差分（最初の計算が済むまでは `None`）
+    shown: Option<Comparison>,
+    /// 裏で計算している仕事（新しく頼むと前の仕事を捨て、その結果は受け取らない）
+    computing: Option<Task<()>>,
     /// 本文を左へずらしている量
     scroll_x: Pixels,
     /// 横スクロールの上限（描くときに文字の幅から決める）
     max_scroll_x: Pixels,
+}
+
+/// 比べ終えた差分と、描くのに要る数（どれも裏のスレッドで作る）
+struct Comparison {
+    diff: Diff,
+    /// 置き換える数（上の行に出す）
+    replacements: usize,
     /// 一番長い行の桁数
     max_columns: usize,
-    /// 行番号の桁数（大きいほうのテキストの行数から。作るときに 1 回だけ数える。向きを逆にしても変わらない）
+    /// 行番号の桁数（大きいほうのテキストの行数から）
     digits: usize,
 }
 
-/// その場で計算する（バーの差分は選んだ範囲の書き換えで小さいので、裏へは回さない。上限の時刻は付ける）
-fn compute(diff: &mut Diff, job: Job) {
-    let _span = crate::instrument::span("diff.compute");
-    diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
-}
-
-impl DiffPreview {
-    /// `old`（変更前）と `new`（変更後）を比べて見せる
-    pub fn new(old: diff::DiffInput, new: diff::DiffInput, cx: &mut Context<Self>) -> Self {
-        let (mut diff, job) = Diff::new(old, new);
-        compute(&mut diff, job);
+impl Comparison {
+    /// `before`（今の全文）と `after`（すべて置換したあとの全文）を比べる。全文の大きさに比例する仕事は
+    /// すべてここでする（裏のスレッドで呼ぶ）。比べる時間の上限は、比べ始めたときから数える
+    fn compute(before: Arc<str>, after: Arc<str>, replacements: usize) -> Self {
+        let _span = crate::instrument::span("diff_preview.compute");
+        let side = |text: Arc<str>| DiffInput {
+            title: String::new(),
+            text,
+        };
+        let (mut diff, job) = Diff::new(side(before), side(after));
+        let accepted = diff.finish(job.run(Some(Instant::now() + diff::TIME_LIMIT)));
+        debug_assert!(accepted, "作ったばかりの差分の計算なので、世代は合う");
         let max_columns = [&diff.old().text, &diff.new_side().text]
             .into_iter()
             .flat_map(|text| text.lines())
@@ -63,30 +98,36 @@ impl DiffPreview {
         let digits = number_digits(&diff);
         Self {
             diff,
-            digits,
-            focus: cx.focus_handle(),
-            scroll_x: px(0.),
-            max_scroll_x: px(0.),
+            replacements,
             max_columns,
+            digits,
         }
     }
+}
 
-    fn toggle_layout(&mut self, _: &ToggleDiffLayout, _: &mut Window, cx: &mut Context<Self>) {
-        self.diff.toggle_layout();
-        self.scroll_x = px(0.);
-        cx.notify();
+impl DiffPreview {
+    /// `before`（今の全文）と `after`（すべて置換したあとの全文。置き換える数は `replacements`）を比べて見せる。
+    /// 裏で比べ、済むまでは前の差分を見せておく。前に頼んだ計算は捨てる（結果を受け取らない）
+    pub fn compare(
+        &mut self,
+        before: Arc<str>,
+        after: Arc<str>,
+        replacements: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let work =
+            cx.background_spawn(async move { Comparison::compute(before, after, replacements) });
+        self.computing = Some(cx.spawn_in(window, async move |this, cx| {
+            let comparison = work.await;
+            let _ = this.update(cx, |this, cx| this.finish(comparison, cx));
+        }));
     }
 
-    fn toggle_scope(&mut self, _: &ToggleDiffScope, _: &mut Window, cx: &mut Context<Self>) {
-        let job = self.diff.toggle_scope();
-        compute(&mut self.diff, job);
-        cx.notify();
-    }
-
-    /// 比べる向きを逆にする（名前の並びはそのままで、矢印が逆を向く）
-    fn reverse(&mut self, cx: &mut Context<Self>) {
-        let job = self.diff.reverse();
-        compute(&mut self.diff, job);
+    /// 裏の計算が済んだ（捨てた仕事の結果はここに来ない）
+    fn finish(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        self.computing = None;
+        self.shown = Some(comparison);
         cx.notify();
     }
 
@@ -104,33 +145,38 @@ impl DiffPreview {
         cx.stop_propagation();
     }
 
-    /// 見えている行（`range`）を描く
-    fn render_rows(&self, range: Range<usize>, cx: &App) -> Vec<AnyElement> {
-        let swap_columns = self.diff.direction() == CompareDirection::RightToLeft;
-        let colors = Colors::new(cx, self.scroll_x, swap_columns);
-        let digits = self.digits;
-        let sources = Sources {
-            old: &self.diff.old().text,
-            new: &self.diff.new_side().text,
+    /// 見えている行（`range`）を描く。どの行も高さを `row_height` にそろえる（一覧の高さを行の数から決めるので）
+    fn render_rows(&self, range: Range<usize>, row_height: Pixels, cx: &App) -> Vec<AnyElement> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
         };
-        match self.diff.lines() {
-            Lines::Unified(lines) => lines
-                .get(range)
-                .unwrap_or_default()
-                .iter()
-                .map(|line| unified_row(line, sources, digits, &colors))
-                .collect(),
-            Lines::Split(rows) => rows
-                .get(range)
-                .unwrap_or_default()
-                .iter()
-                .map(|row| split_row(row, sources, digits, &colors))
-                .collect(),
-        }
+        let colors = Colors::new(cx, self.scroll_x);
+        let sources = Sources {
+            old: &shown.diff.old().text,
+            new: &shown.diff.new_side().text,
+        };
+        let first = range.start;
+        unified_lines(&shown.diff)
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(offset, line)| {
+                div()
+                    .id((LINE_ID, first + offset))
+                    .h(row_height)
+                    .child(unified_row(line, sources, shown.digits, &colors))
+                    .test_support()
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// 一番長い行を、末尾の少し手前まで左へ送れる量（半角 1 文字の幅 × 桁数）
-    fn max_scroll(&self, window: &mut Window, theme: &gpui_kit::component::Theme) -> Pixels {
+    fn max_scroll(&self, window: &mut Window, theme: &Theme) -> Pixels {
+        let Some(shown) = &self.shown else {
+            return px(0.);
+        };
         let run = TextRun {
             len: 1,
             font: font(theme.mono_font_family.clone()),
@@ -150,9 +196,96 @@ impl DiffPreview {
             .width;
         // 桁数は画面に収まる程度の数なので f32 で足りる
         #[expect(clippy::cast_precision_loss, reason = "桁数は小さい")]
-        let columns = self.max_columns.saturating_sub(SCROLL_MARGIN_COLUMNS) as f32;
+        let columns = shown.max_columns.saturating_sub(SCROLL_MARGIN_COLUMNS) as f32;
         width * columns
     }
+
+    /// 上の行: 置き換える数と、増える行・減る行の数（最初の計算が済むまでは「計算中…」）
+    fn render_header(&self, theme: &Theme) -> Div {
+        let header = h_flex()
+            .flex_none()
+            .h(HEADER_HEIGHT)
+            .px_3()
+            .gap_2()
+            .text_size(px(12.5))
+            .text_color(theme.muted_foreground);
+        let Some(shown) = &self.shown else {
+            return header.child(t("Computing…"));
+        };
+        let (changes, simplified) = summary(&shown.diff, theme);
+        header
+            .child(tf!("{} replacements", shown.replacements))
+            .child(changes)
+            .children(simplified)
+    }
+}
+
+/// 見せている差分を、テストで読む
+#[cfg(test)]
+impl DiffPreview {
+    /// 比べた元（今の全文。最初の計算が済むまでは `None`）
+    pub fn before(&self) -> Option<Arc<str>> {
+        self.shown
+            .as_ref()
+            .map(|shown| shown.diff.old().text.clone())
+    }
+
+    /// 置き換える数と、増える行・減る行の数（最初の計算が済むまでは `None`）
+    pub fn counts(&self) -> Option<(usize, usize, usize)> {
+        self.shown.as_ref().map(|shown| {
+            let counts = shown.diff.counts();
+            (shown.replacements, counts.added, counts.removed)
+        })
+    }
+
+    /// 見せる行を、記号と本文で（`-cat` `+dog` ` x`。省略の行は `⋯`、最後の改行がない印は `\`）
+    pub fn lines(&self) -> Vec<String> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let (old, new) = (&*shown.diff.old().text, &*shown.diff.new_side().text);
+        unified_lines(&shown.diff)
+            .iter()
+            .map(|line| match line {
+                UnifiedLine::Same { line, .. } => format!(" {}", line_text(old, line)),
+                UnifiedLine::Removed(side) => format!("-{}", side.text(old)),
+                UnifiedLine::Added(side) => format!("+{}", side.text(new)),
+                UnifiedLine::Skipped(_) => "⋯".to_string(),
+                UnifiedLine::NoNewline(_) => "\\".to_string(),
+            })
+            .collect()
+    }
+}
+
+/// 上下に並べた行（プレビューは並べ方を切り替えないので、いつも上下）
+fn unified_lines(diff: &Diff) -> &[UnifiedLine] {
+    match diff.lines() {
+        Lines::Unified(lines) => lines,
+        Lines::Split(_) => &[],
+    }
+}
+
+/// 1 行の高さ: 等幅の文字の 1 行の高さ（行の高さの決まりを、画面の画素にそろえたもの）。一覧の文字の行の高さも
+/// これにする
+fn row_height(window: &Window, theme: &Theme) -> Pixels {
+    let line_height = window
+        .text_style()
+        .line_height
+        .to_pixels(theme.mono_font_size.into(), window.rem_size());
+    window.pixel_snap(line_height)
+}
+
+/// 行の一覧の高さ: 行の数 × 1 行の高さ。プレビュー全体（上の行・下の線を含む）が [`MAX_HEIGHT`] に収まる行の数まで
+/// （行の高さの整数倍にして、いちばん下の行が途中で切れないようにする）
+fn list_height(lines: usize, row_height: Pixels) -> Pixels {
+    let room = MAX_HEIGHT - HEADER_HEIGHT - BORDER_WIDTH;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0 以上の小さい数（プレビューに入る行の数）"
+    )]
+    let fits = (room / row_height).floor().max(0.) as usize;
+    row_height * lines.min(fits)
 }
 
 /// 行番号の桁数（大きいほうのテキストの行数から）
@@ -162,67 +295,50 @@ fn number_digits(diff: &Diff) -> usize {
     most.max(1).to_string().len()
 }
 
-impl DiffToolbar for DiffPreview {
-    fn diff(&self) -> &Diff {
-        &self.diff
-    }
-
-    fn on_reverse(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.reverse(cx);
-    }
-
-    fn on_toggle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_layout(&ToggleDiffLayout, window, cx);
-    }
-
-    fn on_toggle_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_scope(&ToggleDiffScope, window, cx);
-    }
-}
-
-impl Focusable for DiffPreview {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 impl Render for DiffPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         self.max_scroll_x = self.max_scroll(window, &theme);
         self.scroll_x = self.scroll_x.min(self.max_scroll_x);
-        let count = self.diff.lines().len();
-        let body: AnyElement = if count == 0 {
+        let row_height = row_height(window, &theme);
+        let lines = self
+            .shown
+            .as_ref()
+            .map_or(0, |shown| unified_lines(&shown.diff).len());
+        let list_height = list_height(lines, row_height);
+        // 違いがない（置き換えても同じ）なら、上の行だけ
+        let list = (lines > 0).then(|| {
             div()
-                .p_4()
-                .text_color(theme.muted_foreground)
-                .child(t("No differences"))
-                .into_any_element()
-        } else {
-            uniform_list(
-                "diff-rows",
-                count,
-                cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
-            )
-            .size_full()
-            .into_any_element()
-        };
+                .h(list_height)
+                .font_family(theme.mono_font_family.clone())
+                .text_size(theme.mono_font_size)
+                .line_height(row_height)
+                .on_scroll(cx.listener(Self::scroll))
+                .child(
+                    uniform_list(
+                        "diff-preview-rows",
+                        lines,
+                        cx.processor(move |this, range, _, cx| {
+                            this.render_rows(range, row_height, cx)
+                        }),
+                    )
+                    .size_full(),
+                )
+        });
         v_flex()
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .size_full()
-            .on_action(cx.listener(Self::toggle_layout))
-            .on_action(cx.listener(Self::toggle_scope))
-            .child(toolbar(self, Wrap::Hidden, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_size(theme.mono_font_size)
-                    .on_scroll(cx.listener(Self::scroll))
-                    .child(body),
-            )
+            .id(ID)
+            .flex_none()
+            .h(HEADER_HEIGHT + list_height + BORDER_WIDTH)
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            // 押してもフォーカスを移さない（置換欄にフォーカスを残し、Enter で当てられるようにする）。
+            // 止めないと、親のタブの画面（フォーカスを持てる要素）がフォーカスを取る
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(self.render_header(&theme))
+            .children(list)
+            .test_support()
     }
 }
 
@@ -236,16 +352,13 @@ struct Colors {
     skipped: Hsla,
     /// 本文を左へずらす量（色と一緒に行の描画へ渡す）
     scroll_x: Pixels,
-    /// 左右に並べるとき、変更後を左に置く（向きを逆にしていても、名前の並びと列をそろえる）
-    swap_columns: bool,
 }
 
 impl Colors {
-    fn new(cx: &App, scroll_x: Pixels, swap_columns: bool) -> Self {
+    fn new(cx: &App, scroll_x: Pixels) -> Self {
         let theme = cx.theme();
         Self {
             scroll_x,
-            swap_columns,
             added: theme.success.opacity(0.2),
             added_strong: theme.success.opacity(0.45),
             removed: theme.danger.opacity(0.2),
@@ -352,87 +465,6 @@ fn line_row(
         .when_some(kind.background(colors), Styled::bg)
         .child(div().px_2().text_color(colors.muted).child(gutter))
         .child(div().pr_1().text_color(colors.muted).child(kind.sign()))
-        .child(body(text, highlights, kind, colors))
-        .into_any_element()
-}
-
-fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> AnyElement {
-    let (left, right) = match row {
-        Row::Same { old, new, line } => {
-            let text = line_text(sources.old, line);
-            (
-                half(Some((*old, text, &[][..])), Kind::Same, digits, colors),
-                half(Some((*new, text, &[][..])), Kind::Same, digits, colors),
-            )
-        }
-        Row::Changed(pair) => {
-            fn side<'a>(
-                side: Option<&'a SplitHalf>,
-                source: &'a str,
-            ) -> Option<(usize, &'a str, &'a [Range<usize>])> {
-                side.map(|side| (side.number, side.text(source), side.changed.as_slice()))
-            }
-            (
-                half(
-                    side(pair.left(), sources.old),
-                    Kind::Removed,
-                    digits,
-                    colors,
-                ),
-                half(side(pair.right(), sources.new), Kind::Added, digits, colors),
-            )
-        }
-        Row::Skipped(count) => return skipped_row(*count, colors),
-        // 印は改行のない側の列に出し、相手側は空欄
-        Row::NoNewline(version) => {
-            let marker = no_newline(colors)
-                .flex_1()
-                .min_w_0()
-                .test_support()
-                .into_any_element();
-            let blank = half(None, Kind::Same, digits, colors);
-            match version {
-                DiffSide::Old => (marker, blank),
-                DiffSide::New => (blank, marker),
-            }
-        }
-    };
-    let (left, right) = if colors.swap_columns {
-        (right, left)
-    } else {
-        (left, right)
-    };
-    h_flex()
-        .w_full()
-        .child(left)
-        .child(right)
-        .into_any_element()
-}
-
-/// 左右に並べたときの片側。`None` なら空欄（相手側だけにある行）
-fn half(
-    side: Option<(usize, &str, &[Range<usize>])>,
-    kind: Kind,
-    digits: usize,
-    colors: &Colors,
-) -> AnyElement {
-    let cell = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .whitespace_nowrap()
-        .overflow_hidden();
-    let Some((number, text, highlights)) = side else {
-        return cell.bg(colors.skipped).into_any_element();
-    };
-    cell.flex()
-        .when_some(kind.background(colors), Styled::bg)
-        .child(
-            div()
-                .px_2()
-                .text_color(colors.muted)
-                .child(number_text(Some(number), digits)),
-        )
         .child(body(text, highlights, kind, colors))
         .into_any_element()
 }
@@ -550,6 +582,8 @@ fn expand_tabs(text: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
     reason = "範囲が 1 つの期待値をそのまま書く"
 )]
 mod tests {
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+
     use super::*;
 
     #[test]
@@ -592,8 +626,45 @@ mod tests {
         }
     }
 
+    /// 一覧の高さは行の数 × 1 行の高さで、全体（上の行・下の線を含む）が上限に収まる行の数まで
+    #[test]
+    fn the_list_is_as_tall_as_its_lines_up_to_the_limit() {
+        let row = px(21.);
+        assert_eq!(list_height(0, row), px(0.));
+        assert_eq!(list_height(3, row), px(63.));
+        // 280 − 24 − 1 = 255 に入るのは 12 行（252）
+        assert_eq!(list_height(12, row), px(252.));
+        assert_eq!(list_height(1000, row), px(252.));
+        assert!(HEADER_HEIGHT + list_height(1000, row) + BORDER_WIDTH <= MAX_HEIGHT);
+    }
+
+    /// 見えないウインドウに、空のプレビューを出す
+    fn preview(cx: &mut TestAppContext) -> (Entity<DiffPreview>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::load(cx);
+        });
+        cx.add_window_view(|_, _| DiffPreview::default())
+    }
+
+    /// 比べるよう頼み、裏の計算が済むまで進める
+    fn compare(
+        view: &Entity<DiffPreview>,
+        cx: &mut VisualTestContext,
+        before: &str,
+        after: &str,
+        replacements: usize,
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.compare(before.into(), after.into(), replacements, window, cx);
+            });
+        });
+        cx.run_until_parked();
+    }
+
     /// 描いた画面にある、最後の改行がない印の数
-    fn no_newline_markers(cx: &mut gpui_kit::VisualTestContext) -> usize {
+    fn no_newline_markers(cx: &mut VisualTestContext) -> usize {
         use gpui_kit::test::TestWindowExt as _;
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -601,34 +672,51 @@ mod tests {
         })
     }
 
-    /// バーの中の差分でも、最後の改行の有無だけが違えば、最後の行を変更にして印を出す（上下でも左右でも 1 つ）
+    /// 裏で比べ、済むまでは計算中。済んだら置き換える数・増減・行がそろう
     #[gpui_kit::test]
-    fn a_missing_final_newline_is_marked_in_the_bar(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::load(cx);
-        });
-        let side = |text: &str| diff::DiffInput {
-            title: String::new(),
-            text: text.into(),
-        };
-        let (view, cx) =
-            cx.add_window_view(|_, cx| DiffPreview::new(side("a\nb\n"), side("a\nb"), cx));
-        let counts = view.read_with(cx, |view, _| view.diff.counts());
-        assert_eq!((counts.added, counts.removed), (1, 1));
-        // `a` `−b` `+b` `印`
-        assert_eq!(view.read_with(cx, |view, _| view.diff.lines().len()), 4);
-        assert_eq!(no_newline_markers(cx), 1);
+    fn compares_in_the_background(cx: &mut TestAppContext) {
+        let (view, cx) = preview(cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.toggle_layout(&ToggleDiffLayout, window, cx);
+                view.compare("cat\nx\n".into(), "dog\nx\n".into(), 1, window, cx);
             });
         });
-        // `a|a` `b|b` `|印`
-        assert_eq!(view.read_with(cx, |view, _| view.diff.lines().len()), 3);
+        assert_eq!(view.read_with(cx, |view, _| view.counts()), None, "計算中");
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.counts()), Some((1, 1, 1)));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.lines()),
+            ["-cat", "+dog", " x"]
+        );
+    }
+
+    /// 続けて頼めば、最後に頼んだものを見せる（前の仕事は捨てる）
+    #[gpui_kit::test]
+    fn the_last_comparison_wins(cx: &mut TestAppContext) {
+        let (view, cx) = preview(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.compare("a\n".into(), "b\n".into(), 1, window, cx);
+                view.compare("a\n".into(), "c\n".into(), 1, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.lines()), ["-a", "+c"]);
+    }
+
+    /// 最後の改行の有無だけが違えば、最後の行を変更にして印を出す
+    #[gpui_kit::test]
+    fn a_missing_final_newline_is_marked(cx: &mut TestAppContext) {
+        let (view, cx) = preview(cx);
+        compare(&view, cx, "a\nb\n", "a\nb", 1);
+        assert_eq!(view.read_with(cx, |view, _| view.counts()), Some((1, 1, 1)));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.lines()),
+            [" a", "-b", "+b", "\\"]
+        );
         assert_eq!(no_newline_markers(cx), 1);
         // 両方とも改行で終われば、印はない
-        let (_, cx) = cx.add_window_view(|_, cx| DiffPreview::new(side("a\n"), side("b\n"), cx));
+        compare(&view, cx, "a\n", "b\n", 1);
         assert_eq!(no_newline_markers(cx), 0);
     }
 }
