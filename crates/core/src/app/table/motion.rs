@@ -150,7 +150,7 @@ mod tests {
             text,
             shown,
             page_rows: 4,
-            header_rows: 1,
+            header_row: Some(0),
             access: Access::Editable,
             draft: Draft::default(),
         }

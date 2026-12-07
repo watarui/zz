@@ -114,8 +114,8 @@ pub struct View<'a> {
     pub shown: &'a Shown,
     /// 1 画面に見える行の数（`Ctrl-d` や `PageDown` で使う）
     pub page_rows: usize,
-    /// 見出しとして扱う先頭の行の数（並べ替えで動かさない）
-    pub header_rows: usize,
+    /// 見出しの行（0 始まり。並べ替えでは、ここまでの行を動かさない）。`None` は見出しなし
+    pub header_row: Option<usize>,
     pub access: Access,
     pub draft: Draft<'a>,
 }

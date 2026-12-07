@@ -27,8 +27,8 @@ struct Harness {
     /// 入力欄の中身をすべて選んでいる（打つと置き換わる）
     selected_all: bool,
     clipboard: Option<String>,
-    /// 見出しとして扱う先頭の行の数
-    header_rows: usize,
+    /// 見出しの行（`None` は見出しなし）
+    header_row: Option<usize>,
     /// 置き換える前のテキストと、置き換えた位置
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
@@ -61,7 +61,7 @@ impl Harness {
             editor: None,
             selected_all: false,
             clipboard: None,
-            header_rows: 1,
+            header_row: Some(0),
             undo: Vec::new(),
             redo: Vec::new(),
             log: Vec::new(),
@@ -107,7 +107,7 @@ impl Harness {
             text: &self.text,
             shown: &shown,
             page_rows: 4,
-            header_rows: self.header_rows,
+            header_row: self.header_row,
             access: self.access,
             draft: Draft {
                 text: &draft,
@@ -2021,7 +2021,7 @@ fn markdown_copy_of_a_row_selection_in_a_single_column_table_copies_that_row() {
 #[test]
 fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
     let mut table = Harness::new(PRICES);
-    table.header_rows = 0;
+    table.header_row = None;
     assert_eq!(
         copied_markdown(&mut table),
         "| name | price |\n\
@@ -2047,7 +2047,7 @@ fn markdown_copy_without_a_header_row_uses_the_first_row_of_the_range() {
 #[test]
 fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
     let mut table = Harness::new("exported,2026\nname,price\nann,120\n");
-    table.header_rows = 2;
+    table.header_row = Some(1);
     assert_eq!(
         copied_markdown(&mut table),
         "| name | price |\n| ---- | ----: |\n| ann  |   120 |\n",
@@ -2068,7 +2068,7 @@ fn markdown_copy_of_the_whole_table_starts_below_a_later_header_row() {
 #[test]
 fn markdown_copy_ignores_a_header_row_just_past_the_last_row() {
     let mut table = Harness::new("name,price\n");
-    table.header_rows = 2;
+    table.header_row = Some(1);
     assert_eq!(
         copied_markdown(&mut table),
         "| name | price |\n| ---- | ----- |\n"
@@ -2134,11 +2134,11 @@ proptest! {
         text in "[a-b1-2,\"\n|]{0,24}",
         keys in "[hjklvVG]{0,6}",
         filter in "[a-b1-2]{0,1}",
-        header_rows in 0usize..3,
+        header_row in proptest::option::of(0usize..2),
         read_only in any::<bool>(),
     ) {
         let mut table = Harness::new(&text);
-        table.header_rows = header_rows;
+        table.header_row = header_row;
         table.filter(&filter);
         table.keys(&keys);
         if read_only {
@@ -2271,7 +2271,7 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
 
     let text = "exported,2026\nname,n\nb,2\na,1\n";
     let mut table = Harness::new(text);
-    table.header_rows = 2;
+    table.header_row = Some(1);
     let keys = SortQuery::parse("name")
         .resolve(&table.sheet(), text, Some(1))
         .ready()

@@ -27,11 +27,7 @@ impl Step<'_, '_> {
             return;
         }
         let (sheet, text) = (self.view.sheet, self.view.text);
-        let header_row = self
-            .view
-            .header_rows
-            .checked_sub(1)
-            .filter(|&row| row < sheet.row_count());
+        let header_row = self.view.header_row.filter(|&row| row < sheet.row_count());
         let selected = self
             .table
             .selection(sheet)

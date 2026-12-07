@@ -68,7 +68,7 @@ impl Step<'_, '_> {
         };
         let (sheet, text) = (self.view.sheet, self.view.text);
         let replacement = edit::sort_rows(sheet, text, target.rows, keys);
-        let header = self.view.header_rows.checked_sub(1);
+        let header = self.view.header_row;
         let sorted = sort::describe(sheet, text, header, keys);
         self.out.push(Command::NotifySorted(sorted));
         self.replace(replacement, After::Cursor(target.cursor));
@@ -87,7 +87,7 @@ impl Step<'_, '_> {
                 rect,
                 shape: Shape::Rows,
             }) => rect.rows(),
-            _ => self.view.header_rows..self.sheet().row_count(),
+            _ => self.view.header_row.map_or(0, |row| row + 1)..self.sheet().row_count(),
         };
         let target = Target {
             rect: self.target().rect,
