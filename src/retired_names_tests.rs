@@ -45,6 +45,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("row_len", "row_cell_count"),
     ("raw_line", "raw_row"),
     ("row_lines", "raw_rows"),
+    ("render_column_header", "render_column_number"),
+    ("column_header_id", "column_number_id"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -4,7 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::super::table::{SortAscending, SortDescending, column_header_id, row_number_id};
+use super::super::table::{SortAscending, SortDescending, column_number_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
 use crate::actions::{FilterByCell, HideFilter, ShowFilter};
 use crate::test_support::{act, keys, primary};
@@ -38,7 +38,7 @@ fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         // 上から、列の番号・固定した 1 行目・2 行目
-        let number = window.find(column_header_id(0)).bounds();
+        let number = window.find(column_number_id(0)).bounds();
         let head = window.find(cell(0, 0)).bounds();
         let first = window.find(cell(1, 0)).bounds();
         assert!(number.origin.y + number.size.height <= head.origin.y);
@@ -214,7 +214,7 @@ fn scrolls_to_filtered_row(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn right_click_column_header_selects_column(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    cx.update(|window, cx| window.right_click(column_header_id(1), cx));
+    cx.update(|window, cx| window.right_click(column_number_id(1), cx));
     assert_eq!(selection(&view, cx), Some((0, 1, 3, 1)));
     assert_eq!(cursor(&view, cx), (0, 1));
 }

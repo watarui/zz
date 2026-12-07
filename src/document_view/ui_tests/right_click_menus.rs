@@ -20,7 +20,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
-use super::super::table::{self, Clicked, MenuScope, column_header_id, row_number_id};
+use super::super::table::{self, Clicked, MenuScope, column_number_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -250,13 +250,13 @@ fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
     let (below, corner) = cx.update(|window, _| {
         let last = window.find(cell(2, 1)).bounds();
         let number = window.find(row_number_id(1)).bounds();
-        let band = window.find(column_header_id(0)).bounds();
+        let band = window.find(column_number_id(0)).bounds();
         (
             point(last.center().x, last.bottom() + px(40.)),
             point(number.center().x, band.center().y),
         )
     });
-    let band_end = right_of(cx, column_header_id(1));
+    let band_end = right_of(cx, column_number_id(1));
     for (place, position) in [("下", below), ("角", corner), ("番号の段の右", band_end)] {
         right_click_at(cx, position);
         assert_eq!(

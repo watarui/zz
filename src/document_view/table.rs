@@ -128,7 +128,7 @@ pub(super) fn row_number_id(row: usize) -> ElementId {
 }
 
 /// 列の見出しの要素の ID
-pub(super) fn column_header_id(column: usize) -> ElementId {
+pub(super) fn column_number_id(column: usize) -> ElementId {
     ("grid-column", column).into()
 }
 

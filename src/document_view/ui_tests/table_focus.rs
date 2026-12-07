@@ -11,7 +11,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::table::{
     SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_header_id,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_number_id,
     row_number_id,
 };
 use super::super::{DocumentView, FocusPlace};
@@ -352,7 +352,7 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
             view.notify_message("note", super::super::messages::Severity::Error);
         });
     };
-    for target in [cell(2, 1), row_number_id(1), column_header_id(2)] {
+    for target in [cell(2, 1), row_number_id(1), column_number_id(2)] {
         notify(&view, cx);
         assert_eq!(message(&view, cx), shown);
         click(cx, target.clone());
@@ -365,7 +365,7 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), shown);
     // 左上の角は、行番号の列の見出し（列の見出しの左隣）
     let corner = cx.update(|window, _| {
-        let first = window.find(column_header_id(0)).bounds();
+        let first = window.find(column_number_id(0)).bounds();
         point(first.origin.x - px(4.), first.center().y)
     });
     cx.update(|window, cx| {

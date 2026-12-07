@@ -23,7 +23,7 @@ use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{CELL_PADDING, MAX_FITTED, MIN_COLUMN, fitted_width, row_height, shown};
 use super::render::{Colors, TableDelegate};
-use super::{cell_id, column_header_id, row_number_id};
+use super::{cell_id, column_number_id, row_number_id};
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
@@ -115,7 +115,7 @@ impl TableDelegate {
     }
 
     /// 列の見出し（列の番号と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
-    fn render_column_header(&self, column: usize, cx: &App) -> AnyElement {
+    fn render_column_number(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (press, menu) = (self.pane.clone(), self.pane.clone());
         let selected = self.selects_header(Shape::Columns, column);
@@ -152,7 +152,7 @@ impl TableDelegate {
                 let clicked = Ui::RightClicked(MenuTarget::Column(column), event.position);
                 let _ = menu.update(cx, |pane, cx| pane.report_ui(clicked, window, cx));
             })
-            .id(column_header_id(column))
+            .id(column_number_id(column))
             .test_support()
             .into_any_element()
     }
@@ -338,7 +338,7 @@ impl DataTableDelegate for TableDelegate {
     ) -> impl IntoElement {
         let (band, header_row) = match col_ix.checked_sub(1) {
             Some(column) => (
-                self.render_column_header(column, cx),
+                self.render_column_number(column, cx),
                 self.header_row
                     .map(|row| self.render_cell(CellPos::new(row, column), cx)),
             ),
