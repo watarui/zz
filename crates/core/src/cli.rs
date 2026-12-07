@@ -3,6 +3,7 @@
 //! - [`parse`] — 引数の並びを「やること」（[`Invocation`]）にする。使い方の誤りは [`UsageError`]
 //! - [`candidates`] — `パス:行:列` の読み方の候補（どれが実際にあるファイルかは Shell が見て選ぶ）
 //! - [`offset_at`] — 行・列（1 始まり）をテキストのオフセットにする（範囲の外は端に丸める）
+//! - [`Launch::startup_scratch`] — 引数を開き終えたあとに、起動のときに作った空のスクラッチパッドを閉じるか
 //!
 //! ファイルがあるかどうかはここでは見ない。どんな引数を渡しても落ちない（total function）。
 
@@ -82,6 +83,42 @@ impl Launch {
             Self::Normal
         }
     }
+
+    /// 引数を開き終えたあとに、起動のときに作った空のスクラッチパッドをどうするか。
+    ///
+    /// 引数で開いたタブがあり、スクラッチパッドが作ったときのままなら閉じる（開いたタブだけにする）。
+    /// 差分ビューアとして呼ばれて知らせることがあれば、閉じずに選んで、そこで知らせる（差分のタブには
+    /// 知らせを出す場所がない。ふつうの起動では、開いた文書のタブで知らせる）
+    #[must_use]
+    pub fn startup_scratch(self, after: AfterArguments) -> StartupScratch {
+        match self {
+            Self::DiffOnly if after.notices => StartupScratch::Select,
+            _ if after.others && after.untouched => StartupScratch::Close,
+            _ => StartupScratch::Keep,
+        }
+    }
+}
+
+/// 引数を開き終えたときの、起動のときに作った空のスクラッチパッド（戻すタブがなかったときに作るもの）の様子
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfterArguments {
+    /// ほかにタブがあるか（引数で開いたタブ。なければ閉じない: 閉じるとウインドウが閉じる）
+    pub others: bool,
+    /// 作ったときのまま（利用者が何も書いていない）か
+    pub untouched: bool,
+    /// 知らせること（開けなかったもの・起動のときの問題）があるか
+    pub notices: bool,
+}
+
+/// 起動のときに作った空のスクラッチパッドをどうするか（[`Launch::startup_scratch`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupScratch {
+    /// 閉じる
+    Close,
+    /// 残して選ぶ（そこで知らせる）
+    Select,
+    /// そのまま残す
+    Keep,
 }
 
 /// 開いたファイルのどこにカーソルを置くか
@@ -565,6 +602,52 @@ mod tests {
         assert_eq!(launch(&["--", "--diff", "a", "b"]), Some(Launch::Normal));
         assert_eq!(launch(&["--diff", "a", "b"]), Some(Launch::DiffOnly));
         assert_eq!(launch(&["c", "--diff", "a", "b"]), Some(Launch::DiffOnly));
+    }
+
+    /// `launch` で起動して引数を開き終えたときに、起動のときに作った空のスクラッチパッドをどうするか
+    fn settle(launch: Launch, others: bool, untouched: bool, notices: bool) -> StartupScratch {
+        launch.startup_scratch(AfterArguments {
+            others,
+            untouched,
+            notices,
+        })
+    }
+
+    /// 起動のときに作った空のスクラッチパッドは、引数で開いたタブがあり、作ったときのままなら閉じる。
+    /// ふつうの起動では、知らせることがあっても閉じる（開いたタブで知らせる）
+    #[test]
+    fn the_startup_scratch_is_closed_when_an_argument_opened_and_it_is_untouched() {
+        use Launch::{DiffOnly, Normal};
+        use StartupScratch::{Close, Keep, Select};
+        for notices in [false, true] {
+            assert_eq!(settle(Normal, true, true, notices), Close);
+            // 何も開けなかった・書いてある
+            assert_eq!(settle(Normal, false, true, notices), Keep);
+            assert_eq!(settle(Normal, true, false, notices), Keep);
+        }
+        // 差分ビューアは、知らせることがあれば選んでそこで知らせる（差分のタブには出す場所がない）
+        assert_eq!(settle(DiffOnly, true, true, false), Close);
+        assert_eq!(settle(DiffOnly, true, true, true), Select);
+        assert_eq!(settle(DiffOnly, false, true, true), Select);
+        assert_eq!(settle(DiffOnly, false, true, false), Keep);
+        assert_eq!(settle(DiffOnly, true, false, false), Keep);
+    }
+
+    /// どの組み合わせでも、ほかにタブがないとき（閉じるとウインドウが閉じる）と、書いてあるときは閉じない
+    #[test]
+    fn the_startup_scratch_is_never_closed_alone_or_written_in() {
+        for launch in [Launch::Normal, Launch::DiffOnly] {
+            for bits in 0..8u8 {
+                let (others, untouched, notices) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                if !others || !untouched {
+                    assert_ne!(
+                        settle(launch, others, untouched, notices),
+                        StartupScratch::Close,
+                        "{launch:?} {bits:03b}"
+                    );
+                }
+            }
+        }
     }
 
     // ---- candidates ----

@@ -13,7 +13,7 @@
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
-//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く | （入口を通す） |
+//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときに作った空のスクラッチパッドを閉じる | `startup_problems`・`startup_scratch`（開き終えたら空にする） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
@@ -108,6 +108,9 @@ pub struct Workspace {
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
     /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
     startup_problems: Vec<String>,
+    /// 起動のときに作った空のスクラッチパッド（戻すタブがなかったとき。セッションから戻したタブは入れない）。
+    /// 引数を開き終えたら、閉じるかを決めて忘れる（[`Self::open_arguments`]）
+    startup_scratch: Option<TabId>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -131,7 +134,8 @@ pub enum Open {
 }
 
 impl Workspace {
-    /// 保存しておいたセッションがあれば戻し、なければ空のスクラッチパッドで始める。
+    /// 保存しておいたセッションがあれば戻し、なければ空のスクラッチパッドで始める（このスクラッチパッドは、
+    /// 引数で開いたタブがあれば閉じる: [`Self::open_arguments`]）。
     /// 戻すときは、選んでいるタブだけファイルを読んで画面を作る（ほかは選ばれたときに）。
     /// `problems` は選んでいるタブのステータスバーに出す
     pub fn new(
@@ -167,6 +171,7 @@ impl Workspace {
             session_persister: Arc::default(),
             launch,
             startup_problems: problems.to_vec(),
+            startup_scratch: None,
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
@@ -182,8 +187,12 @@ impl Workspace {
         }
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
+            this.startup_scratch = Some(this.tabs.selected());
         }
-        this.load_selected_deferred(window, cx);
+        // 戻したタブがどれも読めなかったときも、空のスクラッチパッドを作る
+        if let Some(scratch) = this.load_selected_deferred(window, cx) {
+            this.startup_scratch = Some(scratch);
+        }
         drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
@@ -393,9 +402,15 @@ impl Workspace {
     }
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
-    /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる
-    fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる。
+    /// 空のスクラッチパッドを開いたら、その ID を返す
+    fn load_selected_deferred(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let mut failures = Vec::new();
+        let mut opened = None;
         loop {
             let id = self.tabs.selected();
             let Err(message) = self.load_deferred(id, window, cx) else {
@@ -406,6 +421,7 @@ impl Workspace {
                 let scratch = self.next_id();
                 self.insert_document(scratch, Open::Scratch, window, cx);
                 self.tabs.handle(TabsEvent::Open(scratch));
+                opened = Some(scratch);
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
             self.slots.remove(&id);
@@ -415,6 +431,7 @@ impl Workspace {
             self.schedule_persist(cx);
             self.show_error(failures.join(" / "), cx);
         }
+        opened
     }
 
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
