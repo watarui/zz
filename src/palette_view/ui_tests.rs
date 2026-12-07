@@ -452,7 +452,7 @@ fn files_hide_the_preview_when_nothing_matches(cx: &mut TestAppContext) {
     let previewing = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             window.render_frame(cx);
-            window.try_find("finder-preview").is_some()
+            window.try_find("go-to-file-preview").is_some()
         })
     };
     assert!(previewing(cx));

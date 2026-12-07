@@ -248,7 +248,7 @@ impl Files {
     pub(super) fn render_preview(&self, height: Pixels, cx: &App) -> AnyElement {
         let theme = cx.theme();
         div()
-            .id("finder-preview")
+            .id("go-to-file-preview")
             .w_full()
             .h(height)
             .border_t_1()
