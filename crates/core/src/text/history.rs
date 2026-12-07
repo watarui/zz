@@ -506,6 +506,18 @@ impl EditHistory {
         !self.redo.is_empty()
     }
 
+    /// 元に戻せる段の数
+    #[must_use]
+    pub fn undo_steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// やり直せる段の数
+    #[must_use]
+    pub fn redo_steps(&self) -> usize {
+        self.redo.len()
+    }
+
     /// 段が持つ文字列のバイト数の合計
     #[must_use]
     pub fn bytes(&self) -> usize {

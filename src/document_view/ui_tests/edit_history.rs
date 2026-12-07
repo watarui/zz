@@ -878,6 +878,35 @@ fn norm_with_undo_on_every_line_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "abc\ndef\n");
 }
 
+/// 戻す段のない `u`・やり直す段のない `Ctrl-R` で、マクロも `:norm` もその行の残りのキーをやめる（Neovim と同じ）。
+/// `:norm` は次の行へは進む。`2u` で 1 段しかなければ、戻せるだけ戻してやめる。失敗したモーションでも同じ
+#[gpui_kit::test]
+fn nothing_to_undo_stops_a_macro_and_the_keys_of_norm(cx: &mut TestAppContext) {
+    let cases = [
+        ("abc\n", "qauxqu@a", "abc\n"),
+        ("abc\n", "qa<c-r>xq@a", "bc\n"),
+        ("abc\n", "xqa<c-r>xq@a", "c\n"),
+        ("abc\n", "qa:u<enter>xqu@a", "abc\n"),
+        ("abc\n", "x:norm uux<enter>", "abc\n"),
+        ("abc\n", "x:norm 2u<enter>", "abc\n"),
+        ("abc\n", "x2u", "abc\n"),
+        ("abc\n", "x:norm 2ux<enter>", "abc\n"),
+        ("abc\nabc\n", ":%norm ux<enter>", "abc\nabc\n"),
+        ("abc\nabc\n", ":g/a/norm ux<enter>", "abc\nabc\n"),
+        (
+            "abc\nabc\n",
+            ":%norm fzx<enter>:%norm $x<enter>",
+            "ab\nab\n",
+        ),
+    ];
+    for (before, typed, after) in cases {
+        let (view, cx) = open(cx, "a.txt", before, |_| {});
+        keys(cx, typed);
+        assert_eq!(text(&view, cx), after, "{typed:?}");
+        assert_eq!(resynced(&view, cx), 0, "{typed:?}");
+    }
+}
+
 /// `u` を含むマクロ（`xux`）: マクロ全体で `x` 1 回分。`u` で戻る
 #[gpui_kit::test]
 fn macro_with_undo_inside(cx: &mut TestAppContext) {

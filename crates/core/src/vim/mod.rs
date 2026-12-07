@@ -136,6 +136,13 @@ impl Vim {
         self.mode.kind()
     }
 
+    /// 直前の [`Vim::handle`] でキーが失敗したか（モーションが動けない・戻す段がない・エラーを知らせた）。
+    /// `:norm` のキーを押す Shell が、その行の残りのキーをやめるのに使う（Neovim と同じ）
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。
     ///
     /// エディタの選択の端（`cursor`）は文字の後ろや次の行の頭にあるので、画面はこの位置にカーソルを描く

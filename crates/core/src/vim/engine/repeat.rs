@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{self, EditHistory, TextPatch};
+use crate::text::history::{EditHistory, TextPatch};
 use crate::text::{Buffer, TextSource};
 use crate::vim::Vim;
 use crate::vim::command::{Command, Prompt, Reaction};
@@ -365,6 +365,19 @@ pub(super) struct Replay<'a> {
     rewind: Option<Rewind>,
     /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
     diverged: bool,
+    /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
+    /// 再生はそこでやめる。[`Self::run`] が読んで下ろす）
+    exhausted: bool,
+}
+
+/// 再生の中の元に戻す・やり直すを、履歴の写しで当てた結果
+enum Rewound {
+    /// 戻した（やり直した）
+    Applied,
+    /// 戻す（やり直す）段がなかった。テキストは変えない
+    Nothing,
+    /// 履歴がないか、パッチが今のテキストと合わなかった。テキストは変えない
+    Failed,
 }
 
 /// 再生の中で元に戻す・やり直すを当てる履歴の写しと、それが知っている最後のテキスト。
@@ -454,6 +467,7 @@ impl<'a> Replay<'a> {
             history: step.view.history,
             rewind: None,
             diverged: false,
+            exhausted: false,
         }
     }
 
@@ -603,7 +617,7 @@ impl<'a> Replay<'a> {
             self.apply(&adjust);
             vim.failed |= failed;
         }
-        if self.diverged {
+        if self.diverged || std::mem::take(&mut self.exhausted) {
             vim.failed = true;
         }
         commands
@@ -645,9 +659,13 @@ impl<'a> Replay<'a> {
                 }
                 Command::Undo | Command::Redo => {
                     rewinds = true;
-                    if !self.rewind(*command == Command::Undo) {
-                        self.diverged = true;
-                        break;
+                    match self.rewind(*command == Command::Undo) {
+                        Rewound::Applied => {}
+                        Rewound::Nothing => self.exhausted = true,
+                        Rewound::Failed => {
+                            self.diverged = true;
+                            break;
+                        }
                     }
                 }
                 _ => {}
@@ -657,12 +675,11 @@ impl<'a> Replay<'a> {
     }
 
     /// 元に戻す（`undo` が false ならやり直す）を、履歴の写しでエディタと同じように当てる: それまでの再生の編集を
-    /// 1 回の編集として記録してから戻し、カーソルを変わり始めた所に置く。戻す段がなければ何もしない。
-    /// 履歴がないか、パッチが今のテキストと合わなければ false（テキストは変えない）
-    fn rewind(&mut self, undo: bool) -> bool {
+    /// 1 回の編集として記録してから戻し、カーソルを変わり始めた所に置く。戻す段がなければ何もしない
+    fn rewind(&mut self, undo: bool) -> Rewound {
         if self.rewind.is_none() {
             let Some(history) = self.history else {
-                return false;
+                return Rewound::Failed;
             };
             let mut history = history.clone();
             // エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開いてから当てる
@@ -673,13 +690,13 @@ impl<'a> Replay<'a> {
             });
         }
         let Some(rewind) = &mut self.rewind else {
-            return false;
+            return Rewound::Failed;
         };
         // エディタが元に戻す前に追いつくのと同じく、前に追いついたときからの編集を 1 回の編集として記録する
         let (range, text) = changed_span(rewind.synced.as_str(), self.buffer.as_str());
         if !range.is_empty() || !text.is_empty() {
             let Ok(patch) = TextPatch::new(&rewind.synced, range, text) else {
-                return false;
+                return Rewound::Failed;
             };
             rewind.history.record(patch);
         }
@@ -688,10 +705,14 @@ impl<'a> Replay<'a> {
         } else {
             rewind.history.redo()
         };
+        let Some(replay) = replay else {
+            rewind.synced.clone_from(&self.buffer);
+            return Rewound::Nothing;
+        };
         let mut after = self.buffer.clone();
-        for patch in replay.iter().flat_map(history::Replay::patches) {
+        for patch in replay.patches() {
             if patch.check(&after).is_err() {
-                return false;
+                return Rewound::Failed;
             }
             after.replace(patch.old_range(), patch.new_text());
         }
@@ -699,12 +720,12 @@ impl<'a> Replay<'a> {
             let (range, text) = changed_span(self.buffer.as_str(), after.as_str());
             lines.replace(&self.buffer, &range, text);
         }
-        if let Some(at) = replay.as_ref().and_then(history::Replay::first_change) {
+        if let Some(at) = replay.first_change() {
             self.selection = at..at;
         }
         rewind.synced.clone_from(&after);
         self.buffer = after;
-        true
+        Rewound::Applied
     }
 }
 

@@ -42,6 +42,9 @@ pub(super) struct VimSide {
     /// `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
+    /// 最後に [`DocumentView::send`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
+    /// 依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の残りのキーをやめるのに使う
+    pub(super) failed: bool,
 }
 
 impl VimSide {
@@ -53,6 +56,7 @@ impl VimSide {
             command_line,
             ex_ui: ExUi::Bar,
             running_command: None,
+            failed: false,
         }
     }
 
@@ -153,7 +157,11 @@ impl DocumentView {
     ) -> bool {
         // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
-        let Reaction::Handled(commands) = self.handle_in_vim(event, cx) else {
+        let reaction = self.handle_in_vim(event, cx);
+        // 依頼を当てる間に渡す知らせ（元に戻したあとの `SelectionChanged`）で上書きされる前に読む
+        let failed = self.vim.machine.failed();
+        self.vim.failed = failed;
+        let Reaction::Handled(commands) = reaction else {
             return false;
         };
         if let Some(before) = before {
@@ -195,6 +203,7 @@ impl DocumentView {
         }
         self.sync_cursor(cx);
         cx.notify();
+        self.vim.failed = failed;
         true
     }
 

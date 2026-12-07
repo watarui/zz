@@ -59,8 +59,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.mode = Mode::Normal;
                 self.out.push(Command::Revert);
             }
-            ExCommand::Undo => self.out.push(Command::Undo),
-            ExCommand::Redo => self.out.push(Command::Redo),
+            ExCommand::Undo => self.rewind_history(Command::Undo, 1),
+            ExCommand::Redo => self.rewind_history(Command::Redo, 1),
             ExCommand::Goto(line) => self.goto_line(line),
             ExCommand::Delete(lines) => self.delete_lines(lines),
             ExCommand::Yank(lines) => self.yank_lines(lines),
