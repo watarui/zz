@@ -20,7 +20,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::{AppConfig, TabWidth};
 use crate::encoding::{
-    DecodedFile, LineEnding, LineEndings, OriginalLineEndings, SaveLineEndings, TextEncoding,
+    DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
 use crate::git::FileStatus;
 use crate::sheet::Delimiter;
@@ -329,7 +329,7 @@ pub struct Snapshot {
     pub location: Location,
     pub encoding: TextEncoding,
     /// 新しく増えた改行の既定
-    pub line_endings: LineEndings,
+    pub line_endings: DefaultLineEndings,
     /// セルの中の改行を見分ける区切り文字（読み込んだときの言語のもの。あとで言語を変えても変わらない）
     pub cell_delimiter: Option<Delimiter>,
     /// 混在の記録を持っていたか（記録そのものは残さない。戻すときにファイルを読んで作り直す）
@@ -347,7 +347,7 @@ pub enum LineEndingStatus {
     /// そろっている
     Uniform(LineEnding),
     /// CSV / TSV で、行の区切りとセルの中が違う
-    Split(LineEndings),
+    Split(DefaultLineEndings),
     /// 混在の記録がある（行の区切りの既定）
     Mixed(LineEnding),
 }
@@ -357,7 +357,7 @@ pub struct Document {
     location: Location,
     encoding: TextEncoding,
     /// 新しく増えた改行の既定
-    line_endings: LineEndings,
+    line_endings: DefaultLineEndings,
     /// セルの中の改行を見分ける区切り文字。読み込んだときの言語のもので、あとで言語を変えても判定し直さない
     cell_delimiter: Option<Delimiter>,
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
@@ -421,7 +421,7 @@ impl Document {
         Self {
             location: Location::Scratch,
             encoding: TextEncoding::Utf8,
-            line_endings: LineEndings::uniform(LineEnding::Lf),
+            line_endings: DefaultLineEndings::uniform(LineEnding::Lf),
             cell_delimiter: None,
             original_line_endings: None,
             language: Language::default(),
@@ -542,7 +542,7 @@ impl Document {
 
     /// 新しく増えた改行の既定
     #[must_use]
-    pub fn line_endings(&self) -> LineEndings {
+    pub fn line_endings(&self) -> DefaultLineEndings {
         self.line_endings
     }
 
@@ -752,7 +752,7 @@ impl Document {
                 vec![Persist]
             }
             DocumentEvent::SetLineEnding(line_ending) => {
-                let uniform = LineEndings::uniform(line_ending);
+                let uniform = DefaultLineEndings::uniform(line_ending);
                 if self.line_endings == uniform && self.original_line_endings.is_none() {
                     return Vec::new();
                 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Changes};
 use zz_core::app::tabs::DocumentId;
-use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
+use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
     act, active_diff, active_path, active_text, file, input, open, open_arguments, open_path,
@@ -140,7 +140,7 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     let mut edited = file(1, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
     edited.snapshot.encoding = TextEncoding::Utf16Le;
-    edited.snapshot.line_endings = LineEndings::uniform(LineEnding::Crlf);
+    edited.snapshot.line_endings = DefaultLineEndings::uniform(LineEnding::Crlf);
     edited.text = Some("unsaved\ntext\n".into());
     edited.cursor = 9;
     let mut memo = scratch(2, "memo\n");

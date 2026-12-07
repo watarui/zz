@@ -325,7 +325,7 @@ mod tests {
     ) -> SavedTab {
         let mut saved = file(1, path);
         saved.snapshot.encoding = encoding;
-        saved.snapshot.line_endings = zz_core::encoding::LineEndings::uniform(line_ending);
+        saved.snapshot.line_endings = zz_core::encoding::DefaultLineEndings::uniform(line_ending);
         saved
     }
 

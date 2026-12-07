@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
 use zz_core::app::tabs::{DocumentId, Pin, Tab};
 use zz_core::config::TabWidth;
-use zz_core::encoding::{LineEnding, LineEndings, TextEncoding};
+use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::{Language, Languages};
 
@@ -242,9 +242,9 @@ fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
 }
 
 /// 行の区切りとセルの中の改行の既定。セルの中が知らない名前なら、行の区切りと同じ
-fn line_endings(line: &str, in_cell: &str) -> LineEndings {
+fn line_endings(line: &str, in_cell: &str) -> DefaultLineEndings {
     let line = by_name(&LineEnding::ALL, line).unwrap_or(LineEnding::Lf);
-    LineEndings {
+    DefaultLineEndings {
         line,
         in_cell: by_name(&LineEnding::ALL, in_cell).unwrap_or(line),
     }

@@ -81,7 +81,7 @@ fn choosing_a_line_ending_drops_the_mixed_record() {
 #[test]
 fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
     let mut file = from_file("/tmp/a.csv", &decoded("a,\"x\ny\"\r\nb,c\r\n"));
-    let split = LineEndings {
+    let split = DefaultLineEndings {
         line: LineEnding::Crlf,
         in_cell: LineEnding::Lf,
     };
@@ -105,7 +105,7 @@ fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
 /// セルの中の改行をそれぞれの既定で保存する（区切り文字は付帯情報に残す）
 #[test]
 fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
-    let split = LineEndings {
+    let split = DefaultLineEndings {
         line: LineEnding::Crlf,
         in_cell: LineEnding::Lf,
     };
@@ -295,7 +295,7 @@ fn load_file() {
     // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
     assert_eq!(
         document.line_endings(),
-        LineEndings {
+        DefaultLineEndings {
             line: LineEnding::Crlf,
             in_cell: LineEnding::Lf
         }

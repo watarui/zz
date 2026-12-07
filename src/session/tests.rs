@@ -9,7 +9,7 @@ fn saved(location: Location, text: Option<&str>) -> SavedTab {
         snapshot: Snapshot {
             location,
             encoding: TextEncoding::ShiftJis,
-            line_endings: LineEndings {
+            line_endings: DefaultLineEndings {
                 line: LineEnding::Crlf,
                 in_cell: LineEnding::Lf,
             },
@@ -97,7 +97,7 @@ mod round_trip {
                         Location::File(PathBuf::from(path))
                     }),
                     encoding,
-                    line_endings: LineEndings { line, in_cell },
+                    line_endings: DefaultLineEndings { line, in_cell },
                     cell_delimiter,
                     mixed_line_endings,
                     language,
@@ -264,7 +264,7 @@ fn unknown_names_fall_back_to_default() {
     assert_eq!(back.snapshot.cell_delimiter, None);
     assert_eq!(
         back.snapshot.line_endings,
-        LineEndings::uniform(LineEnding::Crlf)
+        DefaultLineEndings::uniform(LineEnding::Crlf)
     );
     let back = read_patched(&serde_json::json!({ "line_ending": "Nel" })).unwrap();
     assert_eq!(back.snapshot.line_endings.line, LineEnding::Lf);

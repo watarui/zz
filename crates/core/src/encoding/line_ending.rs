@@ -121,14 +121,14 @@ pub enum BreakKind {
 
 /// 新しく増えた改行の既定（行の区切りとセルの中）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LineEndings {
+pub struct DefaultLineEndings {
     /// 行の区切り（CSV / TSV 以外では、すべての改行）
     pub line: LineEnding,
     /// クォートしたセルの中の改行
     pub in_cell: LineEnding,
 }
 
-impl LineEndings {
+impl DefaultLineEndings {
     /// どの改行も同じ改行コード
     #[must_use]
     pub const fn uniform(ending: LineEnding) -> Self {
