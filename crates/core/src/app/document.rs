@@ -100,7 +100,7 @@ pub struct LanguageChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Layout {
     /// 見せ方の区別がない言語
-    Text,
+    Plain,
     /// CSV / TSV を表で
     Table,
     /// CSV / TSV を色分けしたテキストで
@@ -118,7 +118,7 @@ impl LanguageChoice {
                 let layouts: &[Layout] = if language.delimiter().is_some() {
                     &[Layout::Table, Layout::Colored]
                 } else {
-                    &[Layout::Text]
+                    &[Layout::Plain]
                 };
                 layouts.iter().map(move |&layout| Self {
                     language: language.clone(),
@@ -132,7 +132,7 @@ impl LanguageChoice {
     #[must_use]
     pub fn of(language: &Language, table: bool) -> Self {
         let layout = match (language.delimiter(), table) {
-            (None, _) => Layout::Text,
+            (None, _) => Layout::Plain,
             (Some(_), true) => Layout::Table,
             (Some(_), false) => Layout::Colored,
         };
@@ -152,7 +152,7 @@ impl LanguageChoice {
     pub fn label(&self) -> String {
         let name = self.language.name();
         match self.layout {
-            Layout::Text | Layout::Table => name.to_string(),
+            Layout::Plain | Layout::Table => name.to_string(),
             Layout::Colored => format!("{name} (Color)"),
         }
     }
@@ -841,7 +841,7 @@ impl Document {
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
     fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentCommand> {
         let table = match choice.layout {
-            Layout::Text => self.options.table,
+            Layout::Plain => self.options.table,
             Layout::Table => Override::On,
             Layout::Colored => Override::Off,
         };
