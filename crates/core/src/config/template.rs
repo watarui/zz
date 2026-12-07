@@ -11,7 +11,7 @@ pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file 
 keymap = "vim"                   # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
 [ui]
-language = "en"                  # Language of menus and messages: "en" / "ja"
+language = "en"                  # UI language (menus and messages): "en" / "ja"
 
 [window]
 command_bar = false              # Always show the command palette input in the title bar

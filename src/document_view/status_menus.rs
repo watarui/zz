@@ -304,7 +304,7 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
 
 fn language_menu(current: LanguageChoice, this: WeakEntity<DocumentView>) -> AnyElement {
     status_button("language", crate::languages::label(&current))
-        .tooltip(t("Syntax language"))
+        .tooltip(t("Language"))
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             LanguageChoice::all(&crate::languages::current())
                 .into_iter()
