@@ -15,7 +15,7 @@ use super::{
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
-use crate::registry::{self, TableMenuState, TableMenuGroup};
+use crate::registry::{self, TableMenuGroup, TableMenuState};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
