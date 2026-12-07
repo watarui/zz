@@ -184,6 +184,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("file_finder", "go_to_file"),
     ("UseRowAsHeader", "UseThisRowAsHeader"),
     ("last_told", "last_notice"),
+    // 検索バーを 1 本に（検索だけのバーと置換つきのバーの区別をなくした）
+    ("Panel", "BarState"),
+    ("find_panel", "find_bar_state"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -486,10 +486,10 @@ impl DocumentView {
         self.vim.mode()
     }
 
-    /// テストが読む、検索バーの出し方（閉じていれば `None`）
+    /// テストが読む、検索バーを開いているか
     #[cfg(test)]
-    pub fn find_panel(&self) -> Option<zz_core::app::find::Panel> {
-        self.find.machine().panel()
+    pub fn find_bar_state(&self) -> zz_core::app::find::BarState {
+        self.find.machine().state()
     }
 
     /// テストが読む、カーソルの点滅を数え始めた時

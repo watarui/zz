@@ -13,7 +13,7 @@ use gpui_kit::{
     IntoElement, KeystrokeEvent, ParentElement, Styled, Window, canvas, div,
 };
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::find::{FindEvent, Panel};
+use zz_core::app::find::{Field, FindEvent};
 use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
@@ -186,7 +186,7 @@ impl DocumentView {
                 }
                 TablePaneEffect::Find(request) => {
                     let event = match request {
-                        FindRequest::Open => FindEvent::Show(Panel::Find),
+                        FindRequest::Open => FindEvent::Show(Field::Pattern),
                         FindRequest::Next => FindEvent::Next(Direction::Forward),
                         FindRequest::Previous => FindEvent::Next(Direction::Backward),
                     };

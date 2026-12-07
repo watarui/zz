@@ -2,7 +2,7 @@
 //! 効かない所（ほかの文脈のコマンドのキー）では、Vim のキーのまま。
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::find::Panel;
+use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, ShortcutKey};
 use zz_core::vim::ModeKind;
@@ -18,8 +18,8 @@ fn assign(config: &mut AppConfig, command: CommandId, key: &str) {
         .insert(command, vec![ShortcutKey::parse(key).unwrap()]);
 }
 
-fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Panel> {
-    view.read_with(cx, |view, _| view.find.machine().panel())
+fn state(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> BarState {
+    view.read_with(cx, |view, _| view.find.machine().state())
 }
 
 /// Normal モードの Ctrl-U（Vim では半画面上へ）を検索に割り当てると、検索バーが開く
@@ -30,7 +30,7 @@ fn a_key_given_in_settings_is_taken_by_the_app_in_normal_mode(cx: &mut TestAppCo
     });
     keys(cx, "j");
     press(cx, "ctrl-u");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
@@ -42,7 +42,7 @@ fn a_key_given_in_settings_is_taken_by_the_app_in_insert_mode(cx: &mut TestAppCo
     });
     keys(cx, "A");
     press(cx, "ctrl-u");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(text(&view, cx), "one\n");
 }
 
@@ -54,7 +54,7 @@ fn a_key_given_in_settings_is_taken_by_the_app_in_the_table(cx: &mut TestAppCont
         assign(config, CommandId::OpenFind, "ctrl-d");
     });
     press(cx, "ctrl-d");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(cursor(&view, cx), (0, 0));
 }
 
@@ -66,5 +66,5 @@ fn a_key_for_a_command_of_other_places_stays_with_vim(cx: &mut TestAppContext) {
     });
     press(cx, "ctrl-a");
     assert_eq!(text(&view, cx), "2\n");
-    assert_eq!(panel(&view, cx), None);
+    assert_eq!(state(&view, cx), BarState::Hidden);
 }

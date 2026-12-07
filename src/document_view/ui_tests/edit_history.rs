@@ -12,7 +12,7 @@ use gpui_kit::base::input::{Cut, Paste, Redo, Undo};
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::super::find_bar::REPLACEMENT_ID;
+use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{TABLE, message, open, table, text, without_vim};
 use crate::rope_text::RopeText;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
@@ -499,7 +499,9 @@ fn replace_all_in_the_find_bar(cx: &mut TestAppContext) {
     } else {
         "ctrl-h"
     };
+    // 置換で開くとフォーカスは置換欄に行くので、検索欄を押してから検索語を打つ
     press(cx, replace);
+    click(cx, PATTERN_ID);
     keys(cx, "cat");
     click(cx, REPLACEMENT_ID);
     keys(cx, "dog");

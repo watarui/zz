@@ -19,7 +19,7 @@ use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
 };
 
-use super::super::find_bar::REPLACEMENT_ID;
+use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{message, mode, open, open_in, plain_table, table, text, without_vim};
 
 /// 止めたときの知らせ
@@ -45,14 +45,16 @@ fn nothing(_: &MemoryHost, _: &mut VisualTestContext) {}
 
 fn with_vim(_: &mut AppConfig) {}
 
-/// 置換バーを開いて検索語と置換文字列を打ち、`button` を押す
+/// 置換で検索バーを開いて検索語と置換文字列を打ち、`button` を押す
 fn replace_with_bar(cx: &mut VisualTestContext, button: &'static str) {
     let replace = if cfg!(target_os = "macos") {
         "cmd-alt-f"
     } else {
         "ctrl-h"
     };
+    // 置換で開くとフォーカスは置換欄に行くので、検索欄を押してから検索語を打つ
     press(cx, replace);
+    click(cx, PATTERN_ID);
     keys(cx, "cat");
     click(cx, REPLACEMENT_ID);
     keys(cx, "dog");

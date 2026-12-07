@@ -1,16 +1,19 @@
-//! 検索・置換バー: 開く（Cmd-F・置換は Cmd-Option-F / Linux は Ctrl-H）・打つたびに探す・次へ / 前へ・
-//! 大文字小文字と正規表現の切り替え・置換・すべて置換・選択から検索（Cmd-E）・閉じる。
+//! 検索・置換バー: 開く（Cmd-F・置換は Cmd-Option-F / Linux は Ctrl-H。どちらも同じ 2 行のバーで、フォーカスする
+//! 欄だけが違う）・打つたびに探す・次へ / 前へ・大文字小文字と正規表現の切り替え・置換・すべて置換・
+//! 選択から検索（Cmd-E）・閉じる。
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::find::Panel;
+use zz_core::app::find::BarState;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
-use super::{act, keys, message, mode, open, press, primary, selected, text, without_vim};
+use super::{
+    TABLE, act, keys, message, mode, open, press, primary, selected, table, text, without_vim,
+};
 use crate::actions::OpenFind;
-use crate::test_support::{click, set_clipboard};
+use crate::test_support::{click, render, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）
 fn replace_key() -> &'static str {
@@ -21,9 +24,28 @@ fn replace_key() -> &'static str {
     }
 }
 
-/// 開いているバーの出し方
-fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Panel> {
-    view.read_with(cx, |view, _| view.find.machine().panel())
+/// バーを開いているか
+fn state(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> BarState {
+    view.read_with(cx, |view, _| view.find.machine().state())
+}
+
+/// フォーカスのある欄（`"pattern"` か `"replacement"`）と、2 つの欄の中身（検索語・置換文字列）
+fn fields(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> (Option<&'static str>, String, String) {
+    cx.update(|window, cx| view.read(cx).find.fields(window, cx))
+}
+
+/// 描いてから、バーが 2 行か（置換欄が、検索欄の下の行にある）
+fn has_two_rows(cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    cx.update(|window, _| {
+        let pattern = window.find(PATTERN_ID).bounds();
+        window
+            .try_find(REPLACEMENT_ID)
+            .is_some_and(|replacement| replacement.bounds().top() >= pattern.bottom())
+    })
 }
 
 /// 一致の数と、選んでいる一致の番号（バーの「1/3」）
@@ -54,9 +76,10 @@ fn find(cx: &mut VisualTestContext, pattern: &str) {
     keys(cx, pattern);
 }
 
-/// 置換バーを開いて、検索語と置換文字列を打つ（置換欄は押してフォーカスを移す）
+/// 置換で開いて（フォーカスは置換欄に行く）、検索語と置換文字列を打つ（欄は押してフォーカスを移す）
 fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str) {
     press(cx, replace_key());
+    click(cx, PATTERN_ID);
     keys(cx, pattern);
     click(cx, REPLACEMENT_ID);
     keys(cx, replacement);
@@ -68,7 +91,7 @@ fn find_and_replace(cx: &mut VisualTestContext, pattern: &str, replacement: &str
 fn opening_the_bar_and_typing_selects_the_first_match(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\nthree two\n", |_| {});
     open_find(cx);
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(pattern_field(&view, cx), (String::new(), true));
     keys(cx, "two");
     assert_eq!(selected(&view, cx), 4..7);
@@ -78,13 +101,41 @@ fn opening_the_bar_and_typing_selects_the_first_match(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// 検索で開いても、バーはいつも 2 行（置換欄は検索欄の下の行）。フォーカスは検索欄
+#[gpui_kit::test]
+fn opening_for_find_also_shows_the_replacement_field(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
+    open_find(cx);
+    assert!(has_two_rows(cx));
+    assert_eq!(
+        fields(&view, cx),
+        (Some("pattern"), String::new(), String::new())
+    );
+}
+
+/// 表表示の `/` も同じ 2 行のバー。Tab で置換欄へ移り、すべて置換できる（表はテキストの変化から作り直る）
+#[gpui_kit::test]
+fn the_table_slash_opens_the_same_two_row_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "/e");
+    assert!(has_two_rows(cx));
+    press(cx, "tab");
+    keys(cx, "E");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "e".into(), "E".into())
+    );
+    click(cx, "replace-all");
+    assert_eq!(text(&view, cx), "a,b,c\nd,E,f\ng,h,i\nj,k,l\n");
+}
+
 /// macOS では、Vim の Normal モードでも Cmd-F で開く（Linux の Ctrl-F は Vim が先に受ける）
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 fn cmd_f_opens_the_bar_even_in_vim_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     press(cx, "cmd-f");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(pattern_field(&view, cx), (String::new(), true));
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
@@ -130,7 +181,7 @@ fn find_next_and_previous_shortcuts_work_after_closing_the_bar(cx: &mut TestAppC
     let (view, cx) = open(cx, "a.txt", "ab ab ab\n", |_| {});
     find(cx, "ab");
     keys(cx, "<esc>");
-    assert_eq!(panel(&view, cx), None);
+    assert_eq!(state(&view, cx), BarState::Hidden);
     press(cx, &primary("g"));
     assert_eq!(selected(&view, cx), 3..5);
     press(cx, &primary("g"));
@@ -144,7 +195,7 @@ fn escape_closes_the_bar_and_keys_go_back_to_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     find(cx, "two");
     keys(cx, "<esc>");
-    assert_eq!(panel(&view, cx), None);
+    assert_eq!(state(&view, cx), BarState::Hidden);
     assert!(!pattern_field(&view, cx).1);
     // 見つけた所から Vim で続けられる
     keys(cx, "x");
@@ -156,7 +207,7 @@ fn the_close_button_closes_the_bar(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     find(cx, "two");
     click(cx, "hide");
-    assert_eq!(panel(&view, cx), None);
+    assert_eq!(state(&view, cx), BarState::Hidden);
     keys(cx, "x");
     assert_eq!(text(&view, cx), "one wo\n");
 }
@@ -189,7 +240,7 @@ fn use_selection_for_find_then_find_next_without_the_bar(cx: &mut TestAppContext
     let (view, cx) = open(cx, "a.txt", "ab cd ab\n", without_vim);
     keys(cx, "<s-right><s-right>");
     press(cx, &primary("e"));
-    assert_eq!(panel(&view, cx), None);
+    assert_eq!(state(&view, cx), BarState::Hidden);
     assert_eq!(selected(&view, cx), 0..2, "選択は動かさない");
     press(cx, &primary("g"));
     assert_eq!(selected(&view, cx), 6..8);
@@ -257,7 +308,7 @@ fn matches_are_recounted_when_the_text_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     keys(cx, " ab");
     assert_eq!(text(&view, cx), "ab ab ab\n");
-    assert_eq!(panel(&view, cx), Some(Panel::Find));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(count(&view, cx).0, 3);
 }
 
@@ -268,9 +319,6 @@ fn matches_are_recounted_when_the_text_changes(cx: &mut TestAppContext) {
 fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two\n", |_| {});
     set_clipboard(cx, "copied");
-    let fields = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| view.read(cx).find.fields(window, cx))
-    };
     find_and_replace(cx, "two", "2");
     assert_eq!(
         fields(&view, cx),
@@ -300,11 +348,34 @@ fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
 
 // MARK: 置換
 
+/// 置換で開くと（Cmd-Option-F / Linux は Ctrl-H）、置換欄にフォーカスが行き、中身を全部選ぶ（打てば置き換わる）。
+/// 検索欄には検索で開いたときと同じく、選んでいた語が入る
+#[gpui_kit::test]
+fn opening_for_replace_focuses_the_replacement_field(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two one\n", |_| {});
+    keys(cx, "viw");
+    press(cx, replace_key());
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "one".into(), String::new())
+    );
+    keys(cx, "1");
+    keys(cx, "<esc>");
+    press(cx, replace_key());
+    keys(cx, "2");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "one".into(), "2".into()),
+        "開き直すと、前の置換文字列を全部選んでいる"
+    );
+    assert_eq!(text(&view, cx), "one two one\n");
+}
+
 #[gpui_kit::test]
 fn the_replace_button_replaces_the_current_match_and_selects_the_next(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat cat\n", |_| {});
     find_and_replace(cx, "cat", "dog");
-    assert_eq!(panel(&view, cx), Some(Panel::FindAndReplace));
+    assert_eq!(state(&view, cx), BarState::Open);
     assert_eq!(selected(&view, cx), 0..3);
     click(cx, "replace");
     assert_eq!(text(&view, cx), "dog cat\n");
