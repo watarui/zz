@@ -6,7 +6,7 @@
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
 //! ふつうのコマンドの中身（送る Action など）は Shell のもの。ここは探すための語（[`SearchTerms`]）だけを
-//! 受け取り、候補は渡された並びの番号（[`ExItem::Command`]）で指す。番号で指すので、Shell は項目を
+//! 受け取り、候補は渡された並びの番号（[`ExItem::AppCommand`]）で指す。番号で指すので、Shell は項目を
 //! そのまま引ける（参照の同一性で探し直さなくてよい）。
 
 use crate::vim::ex_catalog::{self, ExEntry};
@@ -41,7 +41,7 @@ pub enum ExItem {
     /// Vim の `:` コマンドの一覧の行
     Catalog(&'static ExEntry),
     /// ふつうのコマンド（[`ExPalette::new`] に渡した並びの何番目か）
-    Command(usize),
+    AppCommand(usize),
 }
 
 /// 選んだ候補ですること
@@ -65,7 +65,7 @@ impl ExItem {
                 Some(argument) => ExChoice::Fill(argument),
                 None => ExChoice::Submit(entry.command.to_string()),
             },
-            Self::Command(index) => ExChoice::Command(*index),
+            Self::AppCommand(index) => ExChoice::Command(*index),
         }
     }
 }
@@ -105,7 +105,7 @@ impl ExPalette {
                 .iter()
                 .enumerate()
                 .filter(|(_, terms)| terms.contains(&needle))
-                .map(|(index, _)| ExItem::Command(index)),
+                .map(|(index, _)| ExItem::AppCommand(index)),
         );
         items
     }
@@ -140,7 +140,7 @@ mod tests {
         items
             .iter()
             .filter_map(|item| match item {
-                ExItem::Command(index) => Some(*index),
+                ExItem::AppCommand(index) => Some(*index),
                 _ => None,
             })
             .collect()
