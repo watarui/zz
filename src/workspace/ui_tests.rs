@@ -38,7 +38,7 @@ use gpui_kit::{
 use zz_core::app::document::{Document, Location};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::cli::Launch;
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 
 use super::Workspace;
 use super::palette_control::PaletteScope;
@@ -169,7 +169,7 @@ fn open_vim<'a>(
 /// Vim を ON にした設定（デフォルトも ON だが、Vim のキーを使うテストでは明示する）
 fn with_vim() -> AppConfig {
     AppConfig {
-        keymap: Keymap::Vim,
+        keymap: KeyStyle::Vim,
         ..AppConfig::default()
     }
 }
@@ -177,7 +177,7 @@ fn with_vim() -> AppConfig {
 /// Vim を OFF にした設定（デフォルトは ON）
 fn without_vim() -> AppConfig {
     AppConfig {
-        keymap: Keymap::Plain,
+        keymap: KeyStyle::Plain,
         ..AppConfig::default()
     }
 }
@@ -365,7 +365,7 @@ fn reload_settings(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn keymap(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Keymap {
+fn keymap(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> KeyStyle {
     workspace.read_with(cx, |workspace, _| workspace.config.keymap)
 }
 

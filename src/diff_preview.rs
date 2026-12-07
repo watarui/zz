@@ -16,7 +16,7 @@ use gpui_kit::{
     uniform_list,
 };
 use zz_core::app::diff::{self, Diff, CompareDirection, Job, Lines};
-use zz_core::transform::line_diff::{Row, Side, UnifiedLine, Version, line_text};
+use zz_core::transform::line_diff::{Row, SplitHalf, UnifiedLine, DiffSide, line_text};
 
 use crate::actions::{ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, Wrap, toolbar};
@@ -367,7 +367,7 @@ fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> Any
         }
         Row::Changed(pair) => {
             fn side<'a>(
-                side: Option<&'a Side>,
+                side: Option<&'a SplitHalf>,
                 source: &'a str,
             ) -> Option<(usize, &'a str, &'a [Range<usize>])> {
                 side.map(|side| (side.number, side.text(source), side.changed.as_slice()))
@@ -392,8 +392,8 @@ fn split_row(row: &Row, sources: Sources, digits: usize, colors: &Colors) -> Any
                 .into_any_element();
             let blank = half(None, Kind::Same, digits, colors);
             match version {
-                Version::Old => (marker, blank),
-                Version::New => (blank, marker),
+                DiffSide::Old => (marker, blank),
+                DiffSide::New => (blank, marker),
             }
         }
     };

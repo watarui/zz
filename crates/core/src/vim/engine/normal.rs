@@ -7,14 +7,14 @@
 use crate::key::{Key, MAX_COUNT};
 use crate::text::TextSource;
 use crate::vim::command::VimEffect;
-use crate::vim::keymap::{self, Bound, Chord, KeyCommand, Lead, Motion};
-use crate::vim::state::{CharCommand, Operator, Prefix, RegisterName, VisualKind};
+use crate::vim::keymap::{self, Bound, KeyCommand, Lead, Motion, VimKey};
+use crate::vim::state::{CharCommand, Continuation, Operator, RegisterName, VisualKind};
 
 use super::Step;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 今の場所でキーの割り当ての表と `<Leader>` を引く（Insert などでは `None`）
-    fn lookup(&self, lead: Option<Lead>, chord: Chord) -> Option<Bound> {
+    fn lookup(&self, lead: Option<Lead>, chord: VimKey) -> Option<Bound> {
         let place = keymap::place(&self.vim.mode, &self.vim.pending)?;
         let settings = &self.vim.settings;
         keymap::lookup_with(settings.bindings, &settings.leader, lead, chord, place)
@@ -31,7 +31,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if key == Key::Escape {
             let waiting_char = matches!(
                 self.vim.pending.prefix,
-                Some(Prefix::Char(_) | Prefix::TextObject(_))
+                Some(Continuation::Char(_) | Continuation::TextObject(_))
             );
             if visual.is_some() && !waiting_char {
                 self.exit_visual();
@@ -39,7 +39,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         }
-        if let Some(Prefix::Char(command)) = self.vim.pending.prefix {
+        if let Some(Continuation::Char(command)) = self.vim.pending.prefix {
             self.vim.pending.prefix = None;
             self.char_command(command, key);
             return;
@@ -83,7 +83,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.apply_to_lines(operator);
             return;
         }
-        let bound = self.lookup(None, Chord::Char(ch));
+        let bound = self.lookup(None, VimKey::Char(ch));
         // 矩形の Visual だけの意味（`I` `A` と、表の行より先に見る `O` `p` `P`）は、表のコマンドより先に見る
         if matches!(bound, Some(Bound::Command(_)) | None)
             && let Some(visual) = visual
@@ -99,9 +99,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 前置き（`g` `Z` `z` `]` `[` `i` `a`）のあとのキー。前置きがなければ何もせず false
     fn prefixed_key(&mut self, ch: char) -> bool {
         match self.vim.pending.prefix {
-            Some(Prefix::Lead(lead)) => self.lead_key(lead, ch),
-            Some(Prefix::TextObject(scope)) => self.text_object(scope, ch),
-            Some(Prefix::Char(_)) | None => return false,
+            Some(Continuation::Lead(lead)) => self.lead_key(lead, ch),
+            Some(Continuation::TextObject(scope)) => self.text_object(scope, ch),
+            Some(Continuation::Char(_)) | None => return false,
         }
         true
     }
@@ -111,7 +111,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// オペレータのあとの `dzt` も捨てる。`<Leader>` の前の回数とレジスタは使わない）
     fn lead_key(&mut self, lead: Lead, ch: char) {
         self.vim.pending.prefix = None;
-        let bound = self.lookup(Some(lead), Chord::Char(ch));
+        let bound = self.lookup(Some(lead), VimKey::Char(ch));
         self.run_bound(bound);
         match lead {
             Lead::Z | Lead::Scroll | Lead::Leader => self.clear_pending(),
@@ -128,10 +128,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             // Visual なら選択に当てる（`operator_key` が振り分ける）
             Some(Bound::Operator(operator)) => self.operator_key(operator),
-            Some(Bound::Lead(lead)) => self.vim.pending.prefix = Some(Prefix::Lead(lead)),
-            Some(Bound::Char(command)) => self.vim.pending.prefix = Some(Prefix::Char(command)),
+            Some(Bound::Lead(lead)) => self.vim.pending.prefix = Some(Continuation::Lead(lead)),
+            Some(Bound::Char(command)) => {
+                self.vim.pending.prefix = Some(Continuation::Char(command));
+            }
             Some(Bound::TextObject(scope)) => {
-                self.vim.pending.prefix = Some(Prefix::TextObject(scope));
+                self.vim.pending.prefix = Some(Continuation::TextObject(scope));
             }
             Some(Bound::Command(command)) => self.run_command(command),
             // Visual はそのまま（選んだ所を使うコマンドもある）
@@ -147,15 +149,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 前置きのあとの Ctrl のキーは、前置きを見ずに効く（`g Ctrl-d` はスクロールする。Neovim は何もしないが、
     /// 追わないと決めた違い。台帳の `vim::ledger::NOTES`）。
     ///
-    /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-v`。範囲を矩形にして、オペレータを待ったまま）
+    /// 打ちかけのキーを残すなら true（オペレータのあとの `Ctrl-V`。範囲を矩形にして、オペレータを待ったまま）
     fn control_key(&mut self, key: Key) -> bool {
         let Key::Char(ch) = key else {
             return false;
         };
-        let chord = Chord::Control(ch);
+        let chord = VimKey::Control(ch);
         let after_lead = match self.vim.pending.prefix {
-            Some(Prefix::Lead(lead)) => self.lookup(Some(lead), chord),
-            Some(Prefix::TextObject(_) | Prefix::Char(_)) | None => None,
+            Some(Continuation::Lead(lead)) => self.lookup(Some(lead), chord),
+            Some(Continuation::TextObject(_) | Continuation::Char(_)) | None => None,
         };
         let bound = after_lead.or_else(|| self.lookup(None, chord));
         let keeps = matches!(bound, Some(Bound::Command(KeyCommand::ForceMotion(_))));

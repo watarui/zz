@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
-use zz_core::vim::keymap::Chord;
+use zz_core::vim::keymap::VimKey;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
@@ -197,7 +197,7 @@ fn nothing_is_shown_in_the_command_line_or_search(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     for prompt in ["/", ":"] {
         keys(cx, prompt);
-        assert_eq!(mode(&view, cx), ModeKind::Command);
+        assert_eq!(mode(&view, cx), ModeKind::CommandLine);
         keys(cx, "g");
         pause(cx);
         assert_eq!(hints(&view, cx), None, "{prompt}");
@@ -569,7 +569,7 @@ fn leader_and_question_mark_open_the_overview(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert!(drawn(cx));
     keys(cx, "<esc>?");
-    assert_eq!(mode(&view, cx), ModeKind::Command, "`?` だけなら検索");
+    assert_eq!(mode(&view, cx), ModeKind::CommandLine, "`?` だけなら検索");
     assert_eq!(overview(&view, cx), None);
 }
 
@@ -596,7 +596,7 @@ fn leader_and_question_mark_close_the_overview(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_leader_keys_of_the_settings_also_close_the_overview(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |config| {
-        config.vim.leader = Some(Chord::Char(','));
+        config.vim.leader = Some(VimKey::Char(','));
         config.keys.leader.insert('?', None);
         config
             .keys
@@ -764,7 +764,7 @@ fn the_status_bar_shows_the_leader_of_the_settings_without_f1(cx: &mut TestAppCo
             .keys
             .shortcuts
             .insert(CommandId::ToggleKeyGuide, Vec::new());
-        config.vim.leader = Some(Chord::Char(','));
+        config.vim.leader = Some(VimKey::Char(','));
     });
     assert_eq!(hint(&view, cx).as_deref(), Some(", ?"));
 }

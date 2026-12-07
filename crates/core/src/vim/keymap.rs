@@ -4,7 +4,7 @@
 //! 回数・レジスタの名前・`f` `r` `m` のあとの 1 文字・テキストオブジェクトの中身・矩形の Visual だけのキー・`.` は表に
 //! 載せない（キーではなく引数か、文法そのもののため）。
 //!
-//! 行は「前置き（[`Lead`]）・キー（[`Chord`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・Neovim との関係
+//! 行は「前置き（[`Lead`]）・キー（[`VimKey`]）・効く場所（[`Places`]）・割り当て先（[`Bound`]）・Neovim との関係
 //! （[`Origin`]）・キーガイドに出すか（[`GuideListing`]）」の 6 つ。同じ前置きとキーでも、場所が違えば別の行にできる（Normal の `i` は
 //! 入力、Visual・オペレータのあとの `i` はテキストオブジェクト）。引くのは前から線形に（行は 100 ほどで、キー 1 回に
 //! 1〜2 回しか引かない）。
@@ -23,9 +23,9 @@ use crate::pattern::Direction;
 
 /// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
 /// 文字だけで足りる
-pub use crate::key::Chord;
+pub use crate::key::VimKey;
 
-use super::command::{Prompt, ScreenPosition, TabRequest};
+use super::command::{CommandLineKind, ScreenPosition, TabRequest};
 use super::state::{Mode, Pending};
 
 pub use super::ex::Joining;
@@ -40,7 +40,7 @@ pub use describe::describe;
 pub struct Binding {
     /// 前に打ってあるキー（`g` `Z` `z` `]` `[`）。`None` は最初のキー
     pub lead: Option<Lead>,
-    pub chord: Chord,
+    pub chord: VimKey,
     /// この行が効く場所
     pub places: Places,
     pub bound: Bound,
@@ -126,7 +126,7 @@ impl Binding {
 pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
         lead: None,
-        chord: Chord::Char(ch),
+        chord: VimKey::Char(ch),
         places,
         bound,
         origin: Origin::Neovim,
@@ -138,7 +138,7 @@ pub const fn key(ch: char, places: Places, bound: Bound) -> Binding {
 #[must_use]
 pub const fn ctrl(ch: char, places: Places, bound: Bound) -> Binding {
     Binding {
-        chord: Chord::Control(ch),
+        chord: VimKey::Control(ch),
         ..key(ch, places, bound)
     }
 }
@@ -176,16 +176,16 @@ impl Lead {
 /// 割り当ての表のキーの書き方（キーの台帳とキーガイドの一覧が出す）: 前置きとキーを続ける（`gg` `ZZ`）。
 /// Ctrl は `Ctrl-r`、前置きのあとは `g Ctrl-a`、空白は `Space`（前置きのあとは `] Space`）
 #[must_use]
-pub fn key_name(lead: Option<Lead>, chord: Chord) -> String {
+pub fn key_name(lead: Option<Lead>, chord: VimKey) -> String {
     let key = match chord {
-        Chord::Char(' ') => "Space".to_string(),
-        Chord::Char(ch) => ch.to_string(),
-        Chord::Control(ch) => format!("Ctrl-{ch}"),
+        VimKey::Char(' ') => "Space".to_string(),
+        VimKey::Char(ch) => ch.to_string(),
+        VimKey::Control(ch) => format!("Ctrl-{ch}"),
     };
     match (lead, chord) {
         (None, _) => key,
-        (Some(lead), Chord::Control(_) | Chord::Char(' ')) => format!("{} {key}", lead.key()),
-        (Some(lead), Chord::Char(_)) => format!("{}{key}", lead.key()),
+        (Some(lead), VimKey::Control(_) | VimKey::Char(' ')) => format!("{} {key}", lead.key()),
+        (Some(lead), VimKey::Char(_)) => format!("{}{key}", lead.key()),
     }
 }
 
@@ -258,7 +258,7 @@ pub enum Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Leader {
     /// 前置きにするキー（`None` なら使わない）
-    pub key: Option<Chord>,
+    pub key: Option<VimKey>,
     /// そのあとの 1 文字と呼ぶコマンド（キーガイドに出す順）
     pub commands: Vec<LeaderCommand>,
 }
@@ -275,16 +275,16 @@ pub struct LeaderCommand {
 impl Leader {
     /// `<Leader>` のあとの `chord` で呼ぶコマンド
     #[must_use]
-    pub fn command(&self, chord: Chord) -> Option<CommandId> {
+    pub fn command(&self, chord: VimKey) -> Option<CommandId> {
         self.commands
             .iter()
-            .find(|command| Chord::Char(command.key) == chord)
+            .find(|command| VimKey::Char(command.key) == chord)
             .map(|command| command.command)
     }
 
     /// `chord` を `place` で前置きなしに打つと `<Leader>` になるか（Normal・Visual だけ）
     #[must_use]
-    pub fn starts(&self, chord: Chord, place: Place) -> bool {
+    pub fn starts(&self, chord: VimKey, place: Place) -> bool {
         self.key == Some(chord) && matches!(place, Place::Normal | Place::Visual)
     }
 
@@ -294,7 +294,7 @@ impl Leader {
         let lead = key_name(None, self.key?);
         Some(format!(
             "{lead} {}",
-            key_name(None, Chord::Char(command.key))
+            key_name(None, VimKey::Char(command.key))
         ))
     }
 
@@ -316,9 +316,9 @@ pub enum KeyCommand {
     ReplaceMode,
     /// 下（Forward）/ 上に行を開いて入力に入る（`o` `O`）
     OpenLine(Direction),
-    /// Visual に入る（`v` `V` `Ctrl-v`）。Visual では種類を変え、同じ種類なら抜ける
+    /// Visual に入る（`v` `V` `Ctrl-V`）。Visual では種類を変え、同じ種類なら抜ける
     Visual(VisualKind),
-    /// オペレータのあとの `v` `V` `Ctrl-v`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
+    /// オペレータのあとの `v` `V` `Ctrl-V`: 次のモーション・テキストオブジェクトの範囲を文字・行・矩形にする
     /// （文字単位のモーションに `v` なら、包含と排他を入れ替える）
     ForceMotion(VisualKind),
     /// 選択の両端を入れ替える（Visual の `o`）
@@ -351,7 +351,7 @@ pub enum KeyCommand {
     Undo,
     /// 最後に変えた 1 行を、変える前に戻す（`U`）
     UndoLine,
-    /// やり直す（`Ctrl-r`）
+    /// やり直す（`Ctrl-R`）
     Redo,
     /// 直前の `f` `F` `t` `T` を繰り返す（`;`。逆向きは `,`）
     RepeatFind { reversed: bool },
@@ -366,9 +366,9 @@ pub enum KeyCommand {
     /// 直前のパターンの一致を選ぶ（`gn` `gN`）。オペレータのあとは、その一致に当てる
     SelectMatch(Direction),
     /// コマンドラインを開く（`/` `?` `:`）。オペレータのあとの `/` `?` は、確定したら見つけた所までに当てる
-    CommandLine(Prompt),
+    CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
-    Macro,
+    ToggleRecording,
     /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
     PlayRecorded,
     /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b`）
@@ -511,7 +511,7 @@ pub enum Motion {
         jump: MarkJump,
     },
     /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
-    Change(Direction),
+    DiffChange(Direction),
     /// `g0` `g^`（`first_non_blank`）: カーソルのある段（折り返した見た目の行）の頭・最初の空白でない文字
     ScreenRowStart {
         first_non_blank: bool,
@@ -714,14 +714,14 @@ pub const VIM: &[Binding] = &[
     command('#', NOT_VISUAL, KeyCommand::SearchWord(Direction::Backward)),
     command('*', VISUAL, KeyCommand::SearchSelection(Direction::Forward)),
     command('#', VISUAL, KeyCommand::SearchSelection(Direction::Backward)),
-    command('/', ALL, KeyCommand::CommandLine(Prompt::SearchForward)),
-    command('?', ALL, KeyCommand::CommandLine(Prompt::SearchBackward)),
-    command(':', NO_OPERATOR, KeyCommand::CommandLine(Prompt::Ex)),
-    command('q', NO_OPERATOR, KeyCommand::Macro),
+    command('/', ALL, KeyCommand::CommandLine(CommandLineKind::SearchForward)),
+    command('?', ALL, KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
+    command(':', NO_OPERATOR, KeyCommand::CommandLine(CommandLineKind::Ex)),
+    command('q', NO_OPERATOR, KeyCommand::ToggleRecording),
     command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
-    // `d` のあとの `Ctrl-r` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
+    // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
     ctrl('r', OPERATOR, Bound::Command(KeyCommand::Redo)).differs(crate::text!(
         "Neovim cancels the operator and does nothing. Rarely typed, so zz keeps redoing as Ctrl-r alone does"
     )),
@@ -837,10 +837,10 @@ pub const VIM: &[Binding] = &[
     scroll_to('z', ScreenPosition::Center),
     scroll_to('b', ScreenPosition::Bottom),
     // `]` `[` のあと
-    motion('c', Motion::Change(Direction::Forward))
+    motion('c', Motion::DiffChange(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward))
         .differs(CHANGES_IN_ANY_TAB),
-    motion('c', Motion::Change(Direction::Backward))
+    motion('c', Motion::DiffChange(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
         .differs(CHANGES_IN_ANY_TAB),
     motion(')', unclosed('(', ')', Direction::Forward))
@@ -884,7 +884,7 @@ const CHANGES_IN_ANY_TAB: &str = crate::text!(
 pub fn lookup(
     bindings: &[Binding],
     lead: Option<Lead>,
-    chord: Chord,
+    chord: VimKey,
     place: Place,
 ) -> Option<Bound> {
     bindings
@@ -902,7 +902,7 @@ pub fn lookup_with(
     bindings: &[Binding],
     leader: &Leader,
     lead: Option<Lead>,
-    chord: Chord,
+    chord: VimKey,
     place: Place,
 ) -> Option<Bound> {
     match lead {
@@ -928,10 +928,10 @@ pub fn listed(
 /// Ctrl と `ch` を Vim が取るか（表に Ctrl の行があるか。場所と前置きは見ない）。取らないキーは
 /// アプリのショートカットに任せる
 #[must_use]
-pub fn takes_control(bindings: &[Binding], ch: char) -> bool {
+pub fn binds_ctrl(bindings: &[Binding], ch: char) -> bool {
     bindings
         .iter()
-        .any(|binding| binding.chord == Chord::Control(ch))
+        .any(|binding| binding.chord == VimKey::Control(ch))
 }
 
 /// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` `{N}Ctrl-^` は N 番目のタブ、回数なしの `gt` は次のタブ、
@@ -979,7 +979,7 @@ mod tests {
 
     /// 行を試す前の下ごしらえ。覚えがないと何もしないキーが動くように、`f`（`;` `,`）・置換（`&`）・検索（`n` `N`）を
     /// 1 回ずつして元の位置（印 `z`）へ戻り、数を打ってその上にカーソルを置き（`Ctrl-a` `Ctrl-x`）、消して戻す
-    /// （`u` と `Ctrl-r` の履歴）
+    /// （`u` と `Ctrl-R` の履歴）
     const SETUP: &str = "mzfx:s/e/E/<CR>/e<CR>`zi7<Esc>xu";
 
     fn lead_keys(lead: Option<Lead>) -> &'static str {
@@ -994,14 +994,14 @@ mod tests {
         }
     }
 
-    const fn press(chord: Chord) -> (Key, Modifier) {
+    const fn press(chord: VimKey) -> (Key, Modifier) {
         match chord {
-            Chord::Char(ch) => (Key::Char(ch), Modifier::None),
-            Chord::Control(ch) => (Key::Char(ch), Modifier::Control),
+            VimKey::Char(ch) => (Key::Char(ch), Modifier::None),
+            VimKey::Control(ch) => (Key::Char(ch), Modifier::Control),
         }
     }
 
-    fn accepted_somewhere(prefix: &str, chord: Chord) -> bool {
+    fn accepted_somewhere(prefix: &str, chord: VimKey) -> bool {
         TEXTS.iter().any(|text| accepts(text, prefix, press(chord)))
     }
 
@@ -1069,12 +1069,12 @@ mod tests {
         for (place, keys, outside) in cases {
             let prefix = format!("{SETUP}{keys}");
             let accepted: String = (' '..='~')
-                .map(Chord::Char)
+                .map(VimKey::Char)
                 .filter(|&chord| lookup(VIM, None, chord, place).is_none())
                 .filter(|&chord| accepted_somewhere(&prefix, chord))
                 .filter_map(|chord| match chord {
-                    Chord::Char(ch) => Some(ch),
-                    Chord::Control(_) => None,
+                    VimKey::Char(ch) => Some(ch),
+                    VimKey::Control(_) => None,
                 })
                 .collect();
             assert_eq!(accepted, outside, "{keys:?} のあと");
@@ -1094,11 +1094,11 @@ mod tests {
         let swapped: Vec<Binding> = VIM
             .iter()
             .map(|binding| match binding.chord {
-                Chord::Char(ch) => Binding {
-                    chord: Chord::Char(swap(ch)),
+                VimKey::Char(ch) => Binding {
+                    chord: VimKey::Char(swap(ch)),
                     ..*binding
                 },
-                Chord::Control(_) => *binding,
+                VimKey::Control(_) => *binding,
             })
             .collect();
         let settings = Settings {
@@ -1143,7 +1143,7 @@ mod tests {
     /// 前にいたタブ）
     #[test]
     fn control_keys_taken_are_the_eleven_vim_uses() {
-        let taken: String = (' '..='~').filter(|&ch| takes_control(VIM, ch)).collect();
+        let taken: String = (' '..='~').filter(|&ch| binds_ctrl(VIM, ch)).collect();
         assert_eq!(taken, "^abdefruvxy");
     }
 
@@ -1173,7 +1173,7 @@ mod tests {
                 None => (None, key),
             };
             let ch = rest.chars().next().unwrap();
-            let bound = lookup(VIM, lead, Chord::Char(ch), Place::Normal);
+            let bound = lookup(VIM, lead, VimKey::Char(ch), Place::Normal);
             assert_eq!(bound, Some(Bound::Operator(operator)), "{key}");
             // `g` で始まるものだけ（`gw` のほか）、`guu` の 2 つ目のキーを持つ
             let doubled = key.starts_with('g') && key != "gw";
@@ -1188,7 +1188,7 @@ mod tests {
             for stop in [FindStop::On, FindStop::Before] {
                 let find = Find { direction, stop };
                 let key = find.key();
-                let bound = lookup(VIM, None, Chord::Char(key), Place::Normal);
+                let bound = lookup(VIM, None, VimKey::Char(key), Place::Normal);
                 assert_eq!(bound, Some(Bound::Char(CharCommand::Find(find))), "{key}");
                 assert_eq!(find.reversed().reversed(), find);
                 assert_ne!(find.reversed().key(), key);
@@ -1197,11 +1197,15 @@ mod tests {
         }
     }
 
-    /// コマンドラインの印（[`Prompt::symbol`]）を表で引くと、そのコマンドラインを開く
+    /// コマンドラインの印（[`CommandLineKind::symbol`]）を表で引くと、そのコマンドラインを開く
     #[test]
     fn prompt_symbols_match_the_table() {
-        for prompt in [Prompt::SearchForward, Prompt::SearchBackward, Prompt::Ex] {
-            let bound = lookup(VIM, None, Chord::Char(prompt.symbol()), Place::Normal);
+        for prompt in [
+            CommandLineKind::SearchForward,
+            CommandLineKind::SearchBackward,
+            CommandLineKind::Ex,
+        ] {
+            let bound = lookup(VIM, None, VimKey::Char(prompt.symbol()), Place::Normal);
             assert_eq!(bound, Some(Bound::Command(KeyCommand::CommandLine(prompt))));
         }
     }
@@ -1211,7 +1215,7 @@ mod tests {
     #[test]
     fn leader_keys_name_the_leader_key_and_the_next_key() {
         let leader = Leader {
-            key: Some(Chord::Char(' ')),
+            key: Some(VimKey::Char(' ')),
             commands: vec![LeaderCommand {
                 key: '?',
                 command: CommandId::ToggleKeyGuide,
@@ -1224,7 +1228,7 @@ mod tests {
         );
         assert_eq!(leader.keys_for(CommandId::ShowKeys), None);
         let comma = Leader {
-            key: Some(Chord::Char(',')),
+            key: Some(VimKey::Char(',')),
             ..leader.clone()
         };
         assert_eq!(

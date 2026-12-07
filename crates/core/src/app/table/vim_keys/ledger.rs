@@ -2,19 +2,19 @@
 //!
 //! - [`key_rows`] は、割り当ての表のキーごとに、テキストでの意味と表での意味を場所ごとに並べる。表での意味は、
 //!   キーを打ったときと同じ入口（文字は親の `meaning`、Ctrl は [`control_meaning`]）から引くので、今の動きとずれない
-//! - [`OTHER_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
+//! - [`UNBOUND_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
 //! - [`TABLE_NOTES`] は、テキストと表で意味の違うキーのうち、決めた所（今のままか、Vim に寄せるか）と理由
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
 use super::{Caret, FindRequest, Motion, Operator, Shape, Span, TableMeaning, meaning, translated};
-use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader, PutSide};
+use crate::vim::keymap::{self, Binding, Bound, KeyCommand, Lead, Leader, PutSide, VimKey};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyRow {
     pub lead: Option<Lead>,
-    pub chord: Chord,
+    pub chord: VimKey,
     /// テキストか表のどちらかで意味のある場所だけ（Normal・Visual・オペレータのあとの順）
     pub places: Vec<PlaceMeaning>,
 }
@@ -37,10 +37,10 @@ pub struct PlaceMeaning {
 /// あと（`dd` `yy` `cc`）
 #[must_use]
 pub fn key_rows(bindings: &[Binding], leader: &Leader) -> Vec<KeyRow> {
-    let mut keys: Vec<(Option<Lead>, Chord)> = Vec::new();
+    let mut keys: Vec<(Option<Lead>, VimKey)> = Vec::new();
     let printable = [None, Some(Lead::G)]
         .into_iter()
-        .flat_map(|lead| (' '..='~').map(move |ch| (lead, Chord::Char(ch))));
+        .flat_map(|lead| (' '..='~').map(move |ch| (lead, VimKey::Char(ch))));
     for key in bindings
         .iter()
         .map(|binding| (binding.lead, binding.chord))
@@ -75,7 +75,7 @@ pub fn key_rows(bindings: &[Binding], leader: &Leader) -> Vec<KeyRow> {
 }
 
 /// 調べる場所: Normal・Visual・オペレータのあと（表で使うオペレータのキーならそのオペレータ、ほかは `d`）
-fn places_of(bindings: &[Binding], lead: Option<Lead>, chord: Chord) -> [keymap::Place; 3] {
+fn places_of(bindings: &[Binding], lead: Option<Lead>, chord: VimKey) -> [keymap::Place; 3] {
     let normal = keymap::lookup(bindings, lead, chord, keymap::Place::Normal);
     let operator = match normal {
         Some(Bound::Operator(operator)) if Operator::of(operator).is_some() => operator,
@@ -93,19 +93,19 @@ pub(super) fn table_meaning(
     bindings: &[Binding],
     leader: &Leader,
     lead: Option<Lead>,
-    chord: Chord,
+    chord: VimKey,
     place: keymap::Place,
 ) -> Option<TableMeaning> {
     match chord {
-        Chord::Char(ch) => meaning(bindings, leader, lead, ch, place),
-        Chord::Control(ch) => control_meaning(bindings, ch, place),
+        VimKey::Char(ch) => meaning(bindings, leader, lead, ch, place),
+        VimKey::Control(ch) => control_meaning(bindings, ch, place),
     }
 }
 
 /// Ctrl と文字の、表での意味: 前置きと場所によらず、前置きのない Normal の行を引いて、その場所で読み替える
 /// （キーを打ったとき（`Step::control`）と同じ引き方。打ちかけの前置きは捨てる）
 fn control_meaning(bindings: &[Binding], ch: char, place: keymap::Place) -> Option<TableMeaning> {
-    keymap::lookup(bindings, None, Chord::Control(ch), keymap::Place::Normal)
+    keymap::lookup(bindings, None, VimKey::Control(ch), keymap::Place::Normal)
         .and_then(|bound| translated(bound, place))
 }
 
@@ -196,19 +196,19 @@ const fn apply_text(operator: Operator, span: Span) -> &'static str {
 
 /// 文字でないキー 1 つ（どちらの流儀でも同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TableOtherKey {
+pub struct TableUnboundKey {
     /// キー（1 つずつ Markdown のコードとして出す。空なら「—」）
     pub keys: &'static [&'static str],
     /// 何をするか（英語。`crate::text!`）
     pub about: &'static str,
 }
 
-const fn other(keys: &'static [&'static str], about: &'static str) -> TableOtherKey {
-    TableOtherKey { keys, about }
+const fn other(keys: &'static [&'static str], about: &'static str) -> TableUnboundKey {
+    TableUnboundKey { keys, about }
 }
 
 /// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
-pub const OTHER_KEYS: &[TableOtherKey] = &[
+pub const UNBOUND_KEYS: &[TableUnboundKey] = &[
     other(
         &["Left", "Down", "Up", "Right"],
         crate::text!("Move one cell (with Vim, a count repeats)"),
@@ -396,7 +396,7 @@ mod tests {
     use super::*;
     use crate::vim::keymap::VIM;
 
-    fn row(lead: Option<Lead>, chord: Chord) -> KeyRow {
+    fn row(lead: Option<Lead>, chord: VimKey) -> KeyRow {
         key_rows(VIM, &Leader::default())
             .into_iter()
             .find(|row| row.lead == lead && row.chord == chord)
@@ -426,7 +426,7 @@ mod tests {
     /// 空白は、どの場所でも表では受け付けない（テキストでは右へ動く）
     #[test]
     fn space_does_nothing_in_the_table() {
-        let space = row(None, Chord::Char(' '));
+        let space = row(None, VimKey::Char(' '));
         for meaning in &space.places {
             assert_eq!(meaning.table, None, "{:?}", meaning.place);
         }
@@ -438,13 +438,13 @@ mod tests {
     #[test]
     fn space_as_the_leader_is_the_leader_in_both() {
         let leader = Leader {
-            key: Some(Chord::Char(' ')),
+            key: Some(VimKey::Char(' ')),
             commands: Vec::new(),
         };
         let rows = key_rows(VIM, &leader);
         let space = rows
             .iter()
-            .find(|row| row.lead.is_none() && row.chord == Chord::Char(' '))
+            .find(|row| row.lead.is_none() && row.chord == VimKey::Char(' '))
             .expect("空白の行");
         let leader_text = keymap::describe(Bound::Lead(Lead::Leader));
         for place in [keymap::Place::Normal, keymap::Place::Visual] {
@@ -470,17 +470,17 @@ mod tests {
     /// Visual の `O` は、表でも両端を入れ替える
     #[test]
     fn visual_capital_o_swaps_the_ends_in_the_table() {
-        let swap = at(&row(None, Chord::Char('O')), keymap::Place::Visual);
+        let swap = at(&row(None, VimKey::Char('O')), keymap::Place::Visual);
         assert_eq!(
             swap.and_then(|meaning| meaning.table),
             Some(describe(TableMeaning::SwapEnds))
         );
     }
 
-    /// Ctrl のキーは、表では場所によらず Normal の行を引く: Visual の `Ctrl-r` は、テキストでは効かず、表ではやり直す
+    /// Ctrl のキーは、表では場所によらず Normal の行を引く: Visual の `Ctrl-R` は、テキストでは効かず、表ではやり直す
     #[test]
     fn control_keys_take_the_normal_meaning_in_the_table() {
-        let redo = at(&row(None, Chord::Control('r')), keymap::Place::Visual);
+        let redo = at(&row(None, VimKey::Control('r')), keymap::Place::Visual);
         assert_eq!(redo.map(|meaning| meaning.text), Some(None));
         assert_eq!(
             redo.and_then(|meaning| meaning.table),
@@ -509,7 +509,7 @@ mod tests {
             ),
         ] {
             let doubled = at(
-                &row(None, Chord::Char(ch)),
+                &row(None, VimKey::Char(ch)),
                 keymap::Place::AfterOperator(operator),
             );
             assert_eq!(
@@ -537,7 +537,7 @@ mod tests {
             ('0', after_d),
             ('^', after_d),
         ] {
-            let meaning = at(&row(None, Chord::Char(ch)), place);
+            let meaning = at(&row(None, VimKey::Char(ch)), place);
             assert_eq!(
                 meaning.and_then(|meaning| meaning.table),
                 None,
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn keys_aligned_with_vim_mean_the_same_in_the_table() {
         let table = |ch: char| -> Vec<(keymap::Place, Option<&'static str>)> {
-            row(None, Chord::Char(ch))
+            row(None, VimKey::Char(ch))
                 .places
                 .iter()
                 .map(|meaning| (meaning.place, meaning.table))
@@ -560,7 +560,7 @@ mod tests {
         for (ch, like) in [('W', 'w'), ('B', 'b'), ('e', 'w'), ('E', 'w')] {
             assert_eq!(table(ch), table(like), "{ch}");
         }
-        let copy = at(&row(None, Chord::Char('Y')), keymap::Place::Visual);
+        let copy = at(&row(None, VimKey::Char('Y')), keymap::Place::Visual);
         assert_eq!(
             copy.and_then(|meaning| meaning.table),
             Some(COPY_SELECTED_ROWS)
@@ -584,7 +584,7 @@ mod tests {
             );
             assert!(!note.keys.is_empty(), "{note:?}");
         }
-        for key in OTHER_KEYS {
+        for key in UNBOUND_KEYS {
             assert!(filled(key.about), "{key:?}");
         }
     }

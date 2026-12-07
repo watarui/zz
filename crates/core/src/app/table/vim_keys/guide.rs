@@ -13,7 +13,7 @@ use super::ledger::table_meaning;
 use super::{
     Caret, FindRequest, Motion, Operator, Shape, Span, Table, TableMeaning, meaning, translated,
 };
-use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, PutSide, key_name};
+use crate::vim::keymap::{self, Binding, Bound, Lead, Leader, PutSide, VimKey, key_name};
 use crate::vim::overview::{self, Section, item};
 use crate::vim::{GuideEntry, KeyGuide, Waiting};
 
@@ -23,7 +23,7 @@ impl Table {
     #[must_use]
     pub fn waiting(&self) -> Option<Waiting> {
         let place = self.place()?;
-        if let Some(lead) = self.pending.prefix {
+        if let Some(lead) = self.pending.lead {
             return lead_waiting(lead, place);
         }
         let (operator, _) = self.pending.operator?;
@@ -210,7 +210,7 @@ fn after_operator(bindings: &[Binding], leader: &Leader, place: keymap::Place) -
     let mut seen: Vec<char> = Vec::new();
     let mut rows: Vec<(bool, &'static str, Vec<&'static str>)> = Vec::new();
     for binding in keymap::listed(bindings, None, place) {
-        let Chord::Char(ch) = binding.chord else {
+        let VimKey::Char(ch) = binding.chord else {
             continue;
         };
         if seen.contains(&ch) {

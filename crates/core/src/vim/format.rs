@@ -8,7 +8,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::comments::{self, Kind, Leader};
+use super::comments::{self, CommentLeader, Kind};
 use super::text::grapheme_width;
 
 /// `textwidth` が 0 のときの幅（Neovim はウィンドウの幅 − 1 と 79 の小さい方。zz は画面の幅を知らないので 79）
@@ -120,7 +120,7 @@ pub(super) fn format_lines(
 
 /// 段落に入る行か（Neovim の `fmt_check_par` の逆）: コメントの記号のあとに空白でない文字があり、記号が 3 部分の
 /// コメントの終わり（`*/`）でなく、nroff のマクロや改ページで始まらない
-fn in_paragraph(line: &str, leader: Option<Leader>) -> bool {
+fn in_paragraph(line: &str, leader: Option<CommentLeader>) -> bool {
     let length = leader.map_or(0, |leader| leader.len);
     let rest = line.get(length..).unwrap_or_default();
     !rest.trim_start_matches([' ', '\t']).is_empty()
@@ -150,9 +150,9 @@ fn starts_section(line: &str) -> bool {
 /// `leader` はその（段落の最初の行の）コメントの記号
 fn continues(
     joined: &str,
-    leader: Option<Leader>,
+    leader: Option<CommentLeader>,
     next: &str,
-    next_leader: Option<Leader>,
+    next_leader: Option<CommentLeader>,
 ) -> bool {
     same_leader(joined, leader, next, next_leader)
         // 次の行が `//` で始まり、この行の文の後ろに `//` のコメントがあれば、段落は続く
@@ -163,9 +163,9 @@ fn continues(
 /// 2 つの行のコメントの記号が同じか（Neovim の `same_leader`）
 fn same_leader(
     joined: &str,
-    leader: Option<Leader>,
+    leader: Option<CommentLeader>,
     next: &str,
-    next_leader: Option<Leader>,
+    next_leader: Option<CommentLeader>,
 ) -> bool {
     let Some(leader) = leader else {
         return next_leader.is_none();
@@ -219,7 +219,7 @@ fn line_comment_column(line: &str) -> Option<usize> {
 fn join(
     joined: &mut String,
     next: &str,
-    next_leader: Option<Leader>,
+    next_leader: Option<CommentLeader>,
     column: Option<usize>,
 ) -> Option<usize> {
     let leader = next_leader.map_or(0, |leader| leader.len);
@@ -461,7 +461,7 @@ fn next_char(line: &str, at: usize) -> usize {
 /// 3 部分のコメントの記号で始まる行で、コメントが前の行に残す所で終わるなら、終わり（`*/`）の位置（Neovim の
 /// `open_line` の `comment_end`）。始め・途中の記号（`/*` `*`）なら、記号のあとから `blank`（前の行に残す所の
 /// 終わり）までの `*/`。終わりの記号で始まる行なら、その記号
-fn comment_end(line: &str, leader: Leader, blank: usize) -> Option<usize> {
+fn comment_end(line: &str, leader: CommentLeader, blank: usize) -> Option<usize> {
     match leader.kind {
         Kind::Start | Kind::Middle => {
             let kept = line.get(leader.len..blank)?;
@@ -523,7 +523,7 @@ fn indentation(line: &str) -> &str {
 /// 折り返した次の行の頭に付けるもの（Neovim の `open_line` のコメントの記号の扱い）。ふつうは記号をそのまま
 /// （行頭の空白と後ろの空白も）。最初の行だけの記号（`-` `•`）は同じ幅の空白に、3 部分のコメントの始め（`/*`）は
 /// 途中の記号（`*`）にする
-fn continued_leader(line: &str, leader: Leader) -> String {
+fn continued_leader(line: &str, leader: CommentLeader) -> String {
     let text = &line[..leader.len];
     match leader.kind {
         Kind::FirstOnly => {

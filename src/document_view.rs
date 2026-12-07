@@ -88,7 +88,7 @@ use zz_core::app::document::{
     Access, Changes, CloseCheck, Document, DocumentEvent, Location, Snapshot,
 };
 use zz_core::app::find::FindEvent;
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
@@ -539,19 +539,19 @@ impl DocumentView {
         )
     }
 
-    /// Vim のキーで動かしているなら、Vim の状態機械（[`Keymap::Plain`] なら `None`）。
+    /// Vim のキーで動かしているなら、Vim の状態機械（[`KeyStyle::Plain`] なら `None`）。
     ///
     /// タブの画面がキーの流儀で分けるのはここだけにする（流儀が変わったかを見る `set_config` と、表に流儀を渡す所を除く）。
     /// Vim を使わないときも状態機械はあるが、そのモード・打ちかけのキー・検索の強調・Visual の端は見せも使いもせず、
     /// Normal に戻すこともしない（このメソッドを通して読む）
     fn active_vim(&self) -> Option<&Vim> {
         match self.config.keymap {
-            Keymap::Vim => Some(&self.vim.machine),
-            Keymap::Plain => None,
+            KeyStyle::Vim => Some(&self.vim.machine),
+            KeyStyle::Plain => None,
         }
     }
 
-    /// Vim のキーで動かしているなら、そのモード（[`Keymap::Plain`] なら `None`）
+    /// Vim のキーで動かしているなら、そのモード（[`KeyStyle::Plain`] なら `None`）
     fn active_vim_mode(&self) -> Option<ModeKind> {
         self.active_vim().map(Vim::mode)
     }

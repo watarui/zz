@@ -1,9 +1,9 @@
 //! キーの台帳のうち、割り当ての表（[`super::keymap::VIM`]）に載らないもの。
 //!
-//! - [`OTHER_KEYS`]: 表に載らないキー（回数・`.`・Esc・矢印・Insert の中のキーなど。エンジンのコードが受ける）
+//! - [`UNBOUND_KEYS`]: 表に載らないキー（回数・`.`・Esc・矢印・Insert の中のキーなど。エンジンのコードが受ける）
 //! - [`NOTES`]: 表の外の決めごと（Neovim と意図して違う挙動・まだないもの・入れないもの）と、その理由
 //!
-//! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`OTHER_KEYS`]・Ex コマンド）を [`Row`] で指す。
+//! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`UNBOUND_KEYS`]・Ex コマンド）を [`Row`] で指す。
 //! 指された行は、行の由来が「同じ」でも台帳に「一部違う」と出る（1 章の行だけを読んでも「まったく同じ」と
 //! 取り違えない）。
 //!
@@ -19,14 +19,14 @@
 //! 文（`neovim` `zz` `reason`）はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
 use super::ex_catalog::ExEntry;
-use super::keymap::{Binding, Chord, Lead, Origin, Places};
+use super::keymap::{Binding, Lead, Origin, Places, VimKey};
 
 /// 待ちのキーガイドの一覧（テキストオブジェクト・レジスタ・印・マクロ）。台帳はこれも並べる
 pub use super::guide::{JUMP_MARK, PLAY, RECORD, REGISTERS, SET_MARK, TEXT_OBJECTS};
 
 /// 表に載らないキー 1 つ（文法・引数・Insert など、エンジンのコードが受けるもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OtherKey {
+pub struct UnboundKey {
     /// キー（1 つずつ Markdown のコードとして出す）
     pub keys: &'static [&'static str],
     /// 効くモード（英語。`crate::text!`）
@@ -63,10 +63,10 @@ pub enum Row {
     /// 割り当ての表（`keymap::VIM`）の行: 前置きとキーが同じで、効く場所が重なるもの
     Vim {
         lead: Option<Lead>,
-        chord: Chord,
+        chord: VimKey,
         places: Places,
     },
-    /// 表に載らないキー（[`OTHER_KEYS`]）の行: このキーを持ち、モードが同じもの
+    /// 表に載らないキー（[`UNBOUND_KEYS`]）の行: このキーを持ち、モードが同じもの
     Other {
         key: &'static str,
         mode: &'static str,
@@ -85,7 +85,7 @@ impl Row {
     const fn key_in(ch: char, places: Places) -> Self {
         Self::Vim {
             lead: None,
-            chord: Chord::Char(ch),
+            chord: VimKey::Char(ch),
             places,
         }
     }
@@ -94,7 +94,7 @@ impl Row {
     const fn ctrl(ch: char) -> Self {
         Self::Vim {
             lead: None,
-            chord: Chord::Control(ch),
+            chord: VimKey::Control(ch),
             places: Places::ALL,
         }
     }
@@ -103,7 +103,7 @@ impl Row {
     const fn after(lead: Lead, ch: char) -> Self {
         Self::Vim {
             lead: Some(lead),
-            chord: Chord::Char(ch),
+            chord: VimKey::Char(ch),
             places: Places::ALL,
         }
     }
@@ -128,7 +128,7 @@ impl Row {
 
     /// 表に載らないキーの行 `other` に当たるか
     #[must_use]
-    pub fn is_other_key(self, other: &OtherKey) -> bool {
+    pub fn is_other_key(self, other: &UnboundKey) -> bool {
         match self {
             Self::Other { key, mode } => mode == other.mode && other.keys.contains(&key),
             Self::Vim { .. } | Self::Ex(_) => false,
@@ -286,8 +286,8 @@ const fn other(
     mode: &'static str,
     about: &'static str,
     origin: Origin,
-) -> OtherKey {
-    OtherKey {
+) -> UnboundKey {
+    UnboundKey {
         keys,
         mode,
         about,
@@ -301,7 +301,7 @@ const INSERT: &str = crate::text!("Insert");
 const REPLACE: &str = crate::text!("Replace");
 
 /// 表に載らない Vim のキー
-pub const OTHER_KEYS: &[OtherKey] = &[
+pub const UNBOUND_KEYS: &[UnboundKey] = &[
     other(
         &["1-9", "0"],
         NORMAL_VISUAL,
@@ -1463,7 +1463,7 @@ mod tests {
         for note in NOTES {
             for &row in note.rows {
                 let exists = VIM.iter().any(|binding| row.is_binding(binding))
-                    || OTHER_KEYS.iter().any(|key| row.is_other_key(key))
+                    || UNBOUND_KEYS.iter().any(|key| row.is_other_key(key))
                     || EX_COMMANDS.iter().any(|entry| row.is_ex(entry));
                 assert!(exists, "{row:?}（{}）", note.neovim);
             }
@@ -1484,7 +1484,7 @@ mod tests {
     #[test]
     fn descriptions_and_reasons_are_not_empty() {
         let filled = |text: &str| !text.trim().is_empty();
-        for key in OTHER_KEYS {
+        for key in UNBOUND_KEYS {
             assert!(filled(key.mode) && filled(key.about), "{key:?}");
             assert!(key.origin.reason().is_none_or(filled), "{key:?}");
         }

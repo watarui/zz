@@ -122,7 +122,7 @@ pub(super) fn focus_target(
     mode: ModeKind,
     ex_ui: ExUi,
 ) -> FocusTarget {
-    let command = mode == ModeKind::Command;
+    let command = mode == ModeKind::CommandLine;
     match body_kind {
         BodyKind::Table { .. } if command => FocusTarget::CommandLine,
         BodyKind::Table { editing: true } => FocusTarget::CellEditor,
@@ -416,12 +416,12 @@ mod tests {
         assert_eq!(target(ModeKind::Replace), FocusTarget::Editor);
         assert_eq!(target(ModeKind::Normal), FocusTarget::Holder);
         assert_eq!(target(ModeKind::Visual), FocusTarget::Holder);
-        assert_eq!(target(ModeKind::Command), FocusTarget::CommandLine);
+        assert_eq!(target(ModeKind::CommandLine), FocusTarget::CommandLine);
     }
 
     #[test]
     fn text_focus_stays_on_editor_without_vim() {
-        for mode in [ModeKind::Normal, ModeKind::Insert, ModeKind::Command] {
+        for mode in [ModeKind::Normal, ModeKind::Insert, ModeKind::CommandLine] {
             let target = focus_target(BodyKind::Text, true, mode, PALETTE_OPEN);
             assert_eq!(target, FocusTarget::Editor);
         }
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn command_line_in_palette_keeps_focus_where_it_is() {
-        let target = |ex_ui| focus_target(BodyKind::Text, false, ModeKind::Command, ex_ui);
+        let target = |ex_ui| focus_target(BodyKind::Text, false, ModeKind::CommandLine, ex_ui);
         assert_eq!(target(PALETTE_OPEN), FocusTarget::Leave);
         assert_eq!(target(PALETTE_CLOSED), FocusTarget::CommandLine);
         assert_eq!(target(BAR), FocusTarget::CommandLine);
@@ -449,6 +449,9 @@ mod tests {
         );
         assert_eq!(plain, FocusTarget::Holder);
         // コマンドラインは、書いているセルより先
-        assert_eq!(target(true, ModeKind::Command), FocusTarget::CommandLine);
+        assert_eq!(
+            target(true, ModeKind::CommandLine),
+            FocusTarget::CommandLine
+        );
     }
 }

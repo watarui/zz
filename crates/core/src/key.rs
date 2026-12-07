@@ -27,28 +27,28 @@ pub enum Key {
     F2,
 }
 
-/// 修飾キー。重なっていたら Platform・Control・Shift の順に 1 つだけを付ける
+/// 修飾キー。重なっていたら Primary・Control・Shift の順に 1 つだけを付ける
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Modifier {
     #[default]
     None,
     /// 文字のキーの Shift は [`Key::Char`] に反映済みなので、文字でないキー（矢印・Tab など）にだけ付ける
     Shift,
-    /// Ctrl（`Ctrl-r` なら [`Key::Char`] は `'r'`）
+    /// Ctrl（`Ctrl-R` なら [`Key::Char`] は `'r'`）
     Control,
     /// アプリのショートカットの修飾キー（macOS の Cmd）。Vim も表も受け取らず、エディタやアプリに任せる
-    Platform,
+    Primary,
 }
 
 /// 文字のキー 1 つ（修飾なしか Ctrl 付き）。Vim のキーの割り当ての表（[`crate::vim::keymap`]）で引くキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Chord {
+pub enum VimKey {
     Char(char),
-    /// Ctrl と文字（`Ctrl-r` なら `'r'`）
+    /// Ctrl と文字（`Ctrl-R` なら `'r'`）
     Control(char),
 }
 
-impl Chord {
+impl VimKey {
     /// キーガイドに出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
     #[must_use]
     pub fn label(self) -> Option<&'static str> {

@@ -77,7 +77,7 @@ use super::command::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
 use super::state::{
-    LastVisual, MacroStep, Mode, Pending, RegisterName, TrailingLine, Visual, VisualKind,
+    LastVisual, Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual, VisualKind,
 };
 use super::text::{DisplayColumn, VimText};
 
@@ -129,13 +129,13 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
         Event::CommandLineSubmitted(input) => {
-            step.record_macro_step(MacroStep::Submitted(input.to_string()));
+            step.record_macro_step(ReplayStep::Submitted(input.to_string()));
             step.submit_command_line(input);
             step.finish_recording();
             true
         }
         Event::CommandLineCancelled => {
-            step.record_macro_step(MacroStep::Cancelled);
+            step.record_macro_step(ReplayStep::Cancelled);
             step.cancel_command_line();
             step.finish_recording();
             true
@@ -216,11 +216,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     // MARK: キーの入口
 
     /// Normal / Visual モードで Vim が使う Ctrl のキー（キーの割り当ての表に Ctrl の行があるもの。
-    /// [`keymap::takes_control`]）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
+    /// [`keymap::binds_ctrl`]）。`Ctrl-[` `Ctrl-C` は入口で Esc に読み替えている。
     /// 文字でないキー（矢印など）は、Ctrl が付いていても Vim のキーとして扱う
-    fn takes_control(&self, key: Key) -> bool {
+    fn binds_ctrl(&self, key: Key) -> bool {
         match key {
-            Key::Char(ch) => keymap::takes_control(self.vim.settings.bindings, ch),
+            Key::Char(ch) => keymap::binds_ctrl(self.vim.settings.bindings, ch),
             _ => true,
         }
     }
@@ -232,7 +232,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return self.list_key(input.key, input.modifier) || self.shift_arrow(input);
         }
         let (key, control) = match (input.key, input.modifier) {
-            (_, Modifier::Platform | Modifier::Shift) => return false,
+            (_, Modifier::Primary | Modifier::Shift) => return false,
             // 表のためのキーと、修飾キーの付いた PageDown / PageUp は使わない（Shell も渡さない）
             (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _) => {
                 return false;
@@ -267,7 +267,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     replace::Taking::Nothing => return true,
                     replace::Taking::Key => {}
                 }
-                self.record_macro_step(MacroStep::Key(input));
+                self.record_macro_step(ReplayStep::Key(input));
                 self.record_key(key, control, input);
                 self.replace_key(key, control, input);
                 self.finish_recording();
@@ -276,10 +276,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Mode::CommandLine(_) => false,
             // Vim が使わない Ctrl のキーは受け取らず、打ちかけのキーも残す。アプリのショートカット
             // （Linux では修飾キーが Ctrl なので Ctrl-S の保存など）に任せる
-            Mode::Normal | Mode::Visual(_) if control && !self.takes_control(key) => false,
+            Mode::Normal | Mode::Visual(_) if control && !self.binds_ctrl(key) => false,
             Mode::Normal | Mode::Visual(_) => {
                 self.settle_jump_after_insert();
-                self.record_macro_step(MacroStep::Key(input));
+                self.record_macro_step(ReplayStep::Key(input));
                 if self.repeat_key(key, control, input) {
                     return true;
                 }

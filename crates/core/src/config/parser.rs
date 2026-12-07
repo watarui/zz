@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 use crate::command::CommandId;
 use crate::i18n::Message;
-use crate::key::Chord;
+use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
@@ -196,7 +196,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
-        Some(text) => one_key(text).map(|key| Some(Chord::Char(key))),
+        Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
         None => Err(Problem::Invalid),
     });
 }
@@ -478,7 +478,7 @@ fn message(key: &str, problem: &Problem) -> Message {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Appearance, CursorBlinking, CursorShape, Keymap, WrapPosition};
+    use super::super::{Appearance, CursorBlinking, CursorShape, KeyStyle, WrapPosition};
     use super::*;
     use crate::config::mode_colors::{MODES, PerMode};
     use crate::config::{ClipboardSync, KeysConfig};
@@ -553,7 +553,7 @@ mode_colors = false
         .unwrap();
         assert_eq!(outcome.warnings, []);
         let config = outcome.config;
-        assert_eq!(config.keymap, Keymap::Plain);
+        assert_eq!(config.keymap, KeyStyle::Plain);
         assert_eq!(
             config.editor,
             EditorConfig {
@@ -670,14 +670,14 @@ color = "#808080"
     /// キーの流儀は一番上の `keymap`。書かなければ Vim、知らない値も Vim（知らせる）
     #[test]
     fn keymap_is_vim_unless_plain() {
-        assert_eq!(parse("").unwrap().config.keymap, Keymap::Vim);
+        assert_eq!(parse("").unwrap().config.keymap, KeyStyle::Vim);
         let outcome = parse("keymap = \"plain\"\n").unwrap();
         assert_eq!(outcome.warnings, []);
-        assert_eq!(outcome.config.keymap, Keymap::Plain);
+        assert_eq!(outcome.config.keymap, KeyStyle::Plain);
         let outcome = parse("keymap = \"vim\"\n").unwrap();
-        assert_eq!(outcome.config.keymap, Keymap::Vim);
+        assert_eq!(outcome.config.keymap, KeyStyle::Vim);
         let outcome = parse("keymap = \"emacs\"\n").unwrap();
-        assert_eq!(outcome.config.keymap, Keymap::Vim);
+        assert_eq!(outcome.config.keymap, KeyStyle::Vim);
         assert_eq!(keys(&outcome), ["keymap"]);
         assert_eq!(
             outcome.warnings[0].message.to_string(),
@@ -685,7 +685,7 @@ color = "#808080"
         );
         // `[vim]` の中に書いても効かない（読むのは一番上だけ）
         let outcome = parse("[vim]\nkeymap = \"plain\"\n").unwrap();
-        assert_eq!(outcome.config.keymap, Keymap::Vim);
+        assert_eq!(outcome.config.keymap, KeyStyle::Vim);
     }
 
     #[test]
@@ -809,14 +809,14 @@ ab = "file.save"
     #[test]
     fn reads_the_leader() {
         let leader = |text: &str| parse(&format!("[vim]\nleader = {text}\n")).unwrap();
-        assert_eq!(VimConfig::default().leader, Some(Chord::Char(' ')));
-        assert_eq!(leader("\",\"").config.vim.leader, Some(Chord::Char(',')));
+        assert_eq!(VimConfig::default().leader, Some(VimKey::Char(' ')));
+        assert_eq!(leader("\",\"").config.vim.leader, Some(VimKey::Char(',')));
         assert_eq!(leader("\"none\"").config.vim.leader, None);
         for written in ["\"ab\"", "\"\"", "\"\\t\"", "1"] {
             let outcome = leader(written);
             assert_eq!(
                 outcome.config.vim.leader,
-                Some(Chord::Char(' ')),
+                Some(VimKey::Char(' ')),
                 "{written}"
             );
             assert_eq!(keys(&outcome), ["vim.leader"], "{written}");

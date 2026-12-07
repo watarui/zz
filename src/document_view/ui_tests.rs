@@ -59,7 +59,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::sheet::CellPos;
 use zz_core::vim::ModeKind;
 
@@ -162,7 +162,7 @@ fn open_scratch<'a>(
 
 /// Vim を使わない設定
 fn without_vim(config: &mut AppConfig) {
-    config.keymap = Keymap::Plain;
+    config.keymap = KeyStyle::Plain;
 }
 
 /// ステータスバーの知らせ（文と、エラーの色か）
@@ -243,7 +243,7 @@ fn colored(config: &mut AppConfig) {
 /// 表で開き、Vim は使わない設定
 fn plain_table(config: &mut AppConfig) {
     config.csv.table = true;
-    config.keymap = Keymap::Plain;
+    config.keymap = KeyStyle::Plain;
 }
 
 fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {

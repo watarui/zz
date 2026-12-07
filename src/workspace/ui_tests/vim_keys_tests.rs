@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use super::{
@@ -165,9 +165,9 @@ fn check(cx: &mut TestAppContext, row: &Row) {
     );
     let config = AppConfig {
         keymap: if matches!(row.start, Start::NoVim) {
-            Keymap::Plain
+            KeyStyle::Plain
         } else {
-            Keymap::Vim
+            KeyStyle::Vim
         },
         ..AppConfig::default()
     };
@@ -302,7 +302,7 @@ key_table! {
 fn primary_z_undoes_in_normal_mode(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/middle.txt", MIDDLE));
     let config = AppConfig {
-        keymap: Keymap::Vim,
+        keymap: KeyStyle::Vim,
         ..AppConfig::default()
     };
     let (workspace, cx) = open_with(
@@ -348,7 +348,7 @@ fn open_table_among_tabs(
         file(4, "/w/d.txt"),
     ];
     let config = AppConfig {
-        keymap: Keymap::Vim,
+        keymap: KeyStyle::Vim,
         ..AppConfig::default()
     };
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), config);

@@ -30,8 +30,8 @@ fn described_rows<'a>(rows: &[Row], old: &'a str, new: &'a str) -> Vec<(&'a str,
                 pair.right().map_or("", |side| side.text(new)),
             ),
             Row::Skipped(_) => ("⋯", "⋯"),
-            Row::NoNewline(Version::Old) => ("∅", ""),
-            Row::NoNewline(Version::New) => ("", "∅"),
+            Row::NoNewline(DiffSide::Old) => ("∅", ""),
+            Row::NoNewline(DiffSide::New) => ("", "∅"),
         })
         .collect()
 }
@@ -45,8 +45,8 @@ fn described_unified<'a>(rows: &[Row], old: &'a str, new: &'a str) -> Vec<(char,
             UnifiedLine::Removed(side) => ('-', side.text(old)),
             UnifiedLine::Added(side) => ('+', side.text(new)),
             UnifiedLine::Skipped(_) => ('⋯', ""),
-            UnifiedLine::NoNewline(Version::Old) => ('∅', "old"),
-            UnifiedLine::NoNewline(Version::New) => ('∅', "new"),
+            UnifiedLine::NoNewline(DiffSide::Old) => ('∅', "old"),
+            UnifiedLine::NoNewline(DiffSide::New) => ('∅', "new"),
         })
         .collect()
 }
@@ -91,7 +91,7 @@ fn a_missing_final_newline_changes_the_last_line() {
     let (old, new) = ("a\n", "a");
     let diff = lines(old, new, None);
     assert_eq!(described(&diff.changes, old, new), [('-', "a"), ('+', "a")]);
-    assert_eq!(diff.missing_newline, Some(Version::New));
+    assert_eq!(diff.missing_newline, Some(DiffSide::New));
     let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
     assert_eq!(described_rows(&rows, old, new), [("a", "a"), ("", "∅")]);
     assert_eq!(
@@ -274,18 +274,18 @@ fn side_by_side_rows() {
                 line: 0..1
             },
             Row::Changed(Pair::Both {
-                left: Side {
+                left: SplitHalf {
                     number: 2,
                     line: 2..18,
                     changed: vec![5..8]
                 },
-                right: Side {
+                right: SplitHalf {
                     number: 2,
                     line: 2..18,
                     changed: vec![5..8]
                 },
             }),
-            Row::Changed(Pair::Removed(Side {
+            Row::Changed(Pair::Removed(SplitHalf {
                 number: 3,
                 line: 19..28,
                 changed: vec![]
@@ -295,7 +295,7 @@ fn side_by_side_rows() {
                 new: 3,
                 line: 29..30
             },
-            Row::Changed(Pair::Added(Side {
+            Row::Changed(Pair::Added(SplitHalf {
                 number: 4,
                 line: 21..24,
                 changed: vec![]
@@ -507,8 +507,8 @@ proptest! {
         // 変更後が改行で終わらないか: 印があればその側で決まり、なければ変更前と同じ
         let open = |text: &str| !text.is_empty() && !text.ends_with('\n');
         let new_open = match diff.missing_newline {
-            Some(Version::New) => true,
-            Some(Version::Old) => false,
+            Some(DiffSide::New) => true,
+            Some(DiffSide::Old) => false,
             None => open(&old),
         };
         let new_lines: Vec<&str> = diff.changes.iter().filter_map(|change| match change {
@@ -522,13 +522,13 @@ proptest! {
         }
         prop_assert_eq!(&applied, &new);
 
-        let source = |version: Version| match version {
-            Version::Old => old.as_str(),
-            Version::New => new.as_str(),
+        let source = |version: DiffSide| match version {
+            DiffSide::Old => old.as_str(),
+            DiffSide::New => new.as_str(),
         };
         // 左右: 印のすぐ前の行に、その側の最後の行（テキストの終わりで終わる行）がある
         let rows = side_by_side(&old, &new, usize::MAX, deadline(coarse), Unit::Grapheme).rows;
-        let markers: Vec<(usize, Version)> = rows.iter().enumerate().filter_map(|(index, row)| match row {
+        let markers: Vec<(usize, DiffSide)> = rows.iter().enumerate().filter_map(|(index, row)| match row {
             Row::NoNewline(version) => Some((index, *version)),
             _ => None,
         }).collect();
@@ -536,8 +536,8 @@ proptest! {
         for &(index, version) in &markers {
             let before = index.checked_sub(1).and_then(|index| rows.get(index));
             let side = match (before, version) {
-                (Some(Row::Changed(pair)), Version::Old) => pair.left(),
-                (Some(Row::Changed(pair)), Version::New) => pair.right(),
+                (Some(Row::Changed(pair)), DiffSide::Old) => pair.left(),
+                (Some(Row::Changed(pair)), DiffSide::New) => pair.right(),
                 _ => None,
             };
             prop_assert_eq!(side.map(|side| side.line.end), Some(source(version).len()));
@@ -548,8 +548,8 @@ proptest! {
             let UnifiedLine::NoNewline(version) = line else { continue };
             let before = index.checked_sub(1).and_then(|index| lines.get(index));
             let side = match (before, version) {
-                (Some(UnifiedLine::Removed(side)), Version::Old)
-                | (Some(UnifiedLine::Added(side)), Version::New) => Some(side),
+                (Some(UnifiedLine::Removed(side)), DiffSide::Old)
+                | (Some(UnifiedLine::Added(side)), DiffSide::New) => Some(side),
                 _ => None,
             };
             prop_assert_eq!(side.map(|side| side.line.end), Some(source(*version).len()));
@@ -564,8 +564,8 @@ proptest! {
     #[test]
     fn numbering_lines_keeps_the_diff(old in "[ab\n]{0,16}", new in "[ab\n]{0,16}") {
         let missing = missing_newline(&old, &new);
-        let old_texts = keys(&old, &split(&old), missing == Some(Version::Old));
-        let new_texts = keys(&new, &split(&new), missing == Some(Version::New));
+        let old_texts = keys(&old, &split(&old), missing == Some(DiffSide::Old));
+        let new_texts = keys(&new, &split(&new), missing == Some(DiffSide::New));
         let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, None);
         let mut removed = vec![false; old_texts.len()];
         let mut inserted = vec![false; new_texts.len()];
@@ -585,8 +585,8 @@ proptest! {
     #[test]
     fn numbers_are_shared_exactly_by_equal_lines(old in "[ab\n]{0,16}", new in "[ab\n]{0,16}") {
         let missing = missing_newline(&old, &new);
-        let old_keys = keys(&old, &split(&old), missing == Some(Version::Old));
-        let new_keys = keys(&new, &split(&new), missing == Some(Version::New));
+        let old_keys = keys(&old, &split(&old), missing == Some(DiffSide::Old));
+        let new_keys = keys(&new, &split(&new), missing == Some(DiffSide::New));
         let (old_ids, new_ids) = number(&old_keys, &new_keys);
         let all_keys: Vec<Key> = old_keys.iter().chain(&new_keys).copied().collect();
         let all_ids: Vec<usize> = old_ids.iter().chain(&new_ids).copied().collect();
@@ -942,11 +942,11 @@ fn side_by_side_compares_pairs_by_cells() {
         rows.iter()
             .map(|row| match row {
                 Row::Changed(Pair::Both { left, right }) => Row::Changed(Pair::Both {
-                    left: Side {
+                    left: SplitHalf {
                         changed: Vec::new(),
                         ..left.clone()
                     },
-                    right: Side {
+                    right: SplitHalf {
                         changed: Vec::new(),
                         ..right.clone()
                     },

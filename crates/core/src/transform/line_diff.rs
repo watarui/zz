@@ -81,14 +81,14 @@ pub enum LineChange {
 
 /// 比べた 2 つのテキストのどちらか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Version {
+pub enum DiffSide {
     /// 変更前
     Old,
     /// 変更後
     New,
 }
 
-impl Version {
+impl DiffSide {
     /// もう一方（比べる向きを逆にすると、変更前と変更後が入れ替わる）
     #[must_use]
     pub fn other(self) -> Self {
@@ -105,15 +105,15 @@ pub struct LineDiff {
     pub changes: Vec<LineChange>,
     pub precision: Precision,
     /// 最後の改行の有無が違うとき、改行で終わらない側。その側の最後の行は、必ず削除か追加になる
-    pub missing_newline: Option<Version>,
+    pub missing_newline: Option<DiffSide>,
 }
 
 /// 最後の改行の有無が違うとき、改行で終わらない側（空のテキストは行がないので、改行で終わる側と同じに扱う）
-fn missing_newline(old: &str, new: &str) -> Option<Version> {
+fn missing_newline(old: &str, new: &str) -> Option<DiffSide> {
     let open = |text: &str| !text.is_empty() && !text.ends_with('\n');
     match (open(old), open(new)) {
-        (true, false) => Some(Version::Old),
-        (false, true) => Some(Version::New),
+        (true, false) => Some(DiffSide::Old),
+        (false, true) => Some(DiffSide::New),
         _ => None,
     }
 }
@@ -173,8 +173,8 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     let missing_newline = missing_newline(old, new);
     let old_lines = split(old);
     let new_lines = split(new);
-    let old_keys = keys(old, &old_lines, missing_newline == Some(Version::Old));
-    let new_keys = keys(new, &new_lines, missing_newline == Some(Version::New));
+    let old_keys = keys(old, &old_lines, missing_newline == Some(DiffSide::Old));
+    let new_keys = keys(new, &new_lines, missing_newline == Some(DiffSide::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
     let (old_ids, new_ids) = number(&old_keys, &new_keys);
     let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, deadline);
@@ -265,7 +265,7 @@ pub(crate) fn condense(all: Vec<LineChange>, context: usize) -> Vec<CondensedLin
 
 /// 左右の片側の 1 行。`line` は、左（削除した行）なら変更前、右（追加した行）なら変更後のテキストの中
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Side {
+pub struct SplitHalf {
     /// 1 始まり
     pub number: usize,
     pub line: Range<usize>,
@@ -273,7 +273,7 @@ pub struct Side {
     pub changed: Vec<Range<usize>>,
 }
 
-impl Side {
+impl SplitHalf {
     /// この行の中身。`source` はこの行のある側のテキスト
     #[must_use]
     pub fn text<'a>(&self, source: &'a str) -> &'a str {
@@ -286,16 +286,16 @@ impl Side {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pair {
     /// 左が削除、右が追加
-    Both { left: Side, right: Side },
+    Both { left: SplitHalf, right: SplitHalf },
     /// 削除だけ（右は空欄）
-    Removed(Side),
+    Removed(SplitHalf),
     /// 追加だけ（左は空欄）
-    Added(Side),
+    Added(SplitHalf),
 }
 
 impl Pair {
     #[must_use]
-    pub fn left(&self) -> Option<&Side> {
+    pub fn left(&self) -> Option<&SplitHalf> {
         match self {
             Self::Both { left, .. } | Self::Removed(left) => Some(left),
             Self::Added(_) => None,
@@ -303,7 +303,7 @@ impl Pair {
     }
 
     #[must_use]
-    pub fn right(&self) -> Option<&Side> {
+    pub fn right(&self) -> Option<&SplitHalf> {
         match self {
             Self::Both { right, .. } | Self::Added(right) => Some(right),
             Self::Removed(_) => None,
@@ -323,7 +323,7 @@ pub enum Row {
     /// 変わっていない行を省いた（行数）
     Skipped(usize),
     /// 最後の改行がない印。その側の最後の行（削除か追加）がある行のすぐ後ろに置く（相手側は空欄）
-    NoNewline(Version),
+    NoNewline(DiffSide),
 }
 
 /// `side_by_side` の結果
@@ -446,7 +446,7 @@ struct Pairing<'a> {
     deadline: Option<Instant>,
     unit: Unit<'a>,
     /// 最後の改行がない側（[`LineDiff::missing_newline`]）
-    missing_newline: Option<Version>,
+    missing_newline: Option<DiffSide>,
     rows: Vec<Row>,
     removed: Vec<(usize, Range<usize>)>,
     added: Vec<(usize, Range<usize>)>,
@@ -455,12 +455,12 @@ struct Pairing<'a> {
 impl Pairing<'_> {
     /// 対の中に、改行で終わらない最後の行があれば、その側。
     /// 改行で終わらないテキストでは、テキストの終わりで終わる行は最後の行だけ
-    fn unterminated(&self, pair: &Pair) -> Option<Version> {
+    fn unterminated(&self, pair: &Pair) -> Option<DiffSide> {
         self.missing_newline.filter(|version| match version {
-            Version::Old => pair
+            DiffSide::Old => pair
                 .left()
                 .is_some_and(|side| side.line.end == self.old.len()),
-            Version::New => pair
+            DiffSide::New => pair
                 .right()
                 .is_some_and(|side| side.line.end == self.new.len()),
         })
@@ -482,7 +482,7 @@ impl Pairing<'_> {
 
     /// たまった削除と追加を、前から順に対にして並べる
     fn flush(&mut self) {
-        let side = |(number, line): (usize, Range<usize>)| Side {
+        let side = |(number, line): (usize, Range<usize>)| SplitHalf {
             number,
             line,
             changed: Vec::new(),
@@ -497,11 +497,11 @@ impl Pairing<'_> {
                         line_text(self.new, &right.1),
                     );
                     Pair::Both {
-                        left: Side {
+                        left: SplitHalf {
                             changed: changes.old,
                             ..side(left)
                         },
-                        right: Side {
+                        right: SplitHalf {
                             changed: changes.new,
                             ..side(right)
                         },
@@ -528,11 +528,11 @@ pub enum UnifiedLine {
         new: usize,
         line: Range<usize>,
     },
-    Removed(Side),
-    Added(Side),
+    Removed(SplitHalf),
+    Added(SplitHalf),
     Skipped(usize),
     /// 最後の改行がない印（[`Row::NoNewline`]）
-    NoNewline(Version),
+    NoNewline(DiffSide),
 }
 
 /// 上下に直している途中の変更のまとまり
@@ -540,14 +540,14 @@ pub enum UnifiedLine {
 struct Hunk<'a> {
     pairs: Vec<&'a Pair>,
     /// 最後の改行がない側（その側の行の後ろに印を置く）
-    no_newline: Option<Version>,
+    no_newline: Option<DiffSide>,
 }
 
 impl Hunk<'_> {
     /// 削除した行（変更前に改行がなければ、その印）、追加した行（変更後に改行がなければ、その印）の順に出す。
     /// 改行で終わらない最後の行は、その側でまとまりの最後の行なので、印はその側の行のすぐ後ろになる
     fn flush(&mut self, result: &mut Vec<UnifiedLine>) {
-        let marker = |version: Version| {
+        let marker = |version: DiffSide| {
             (self.no_newline == Some(version)).then_some(UnifiedLine::NoNewline(version))
         };
         let removed = self
@@ -562,9 +562,9 @@ impl Hunk<'_> {
             .map(|side| UnifiedLine::Added(side.clone()));
         result.extend(
             removed
-                .chain(marker(Version::Old))
+                .chain(marker(DiffSide::Old))
                 .chain(added)
-                .chain(marker(Version::New)),
+                .chain(marker(DiffSide::New)),
         );
         self.pairs.clear();
         self.no_newline = None;

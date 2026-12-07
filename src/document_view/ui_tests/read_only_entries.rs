@@ -560,7 +560,7 @@ fn menu_undo_right_after_leaving_read_only_undoes_at_once(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn read_only_blocks_typing_and_pasting_without_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |config| {
-        config.keymap = zz_core::config::Keymap::Plain;
+        config.keymap = zz_core::config::KeyStyle::Plain;
     });
     act(cx, crate::actions::ToggleReadOnly);
     keys(cx, "xyz<enter><bs>");
@@ -622,7 +622,7 @@ fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
 fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
-        config.keymap = zz_core::config::Keymap::Plain;
+        config.keymap = zz_core::config::KeyStyle::Plain;
     });
     keys(cx, "x");
     act(cx, crate::actions::ToggleReadOnly);

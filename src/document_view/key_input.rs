@@ -1,7 +1,7 @@
 //! GPUI のキーを zz-core のキー（[`KeyInput`]）に直す。
 //!
 //! テキストの Vim と表は、ここで直したものを受け取る。それぞれが使わないキーは、渡す側が除く
-//! （Vim は `vim_input` の `vim_key`、表は `table/input.rs` の `table_key`）。
+//! （Vim は `vim_input` の `for_vim`、表は `table/input.rs` の `table_key`）。
 
 use gpui_kit::Keystroke;
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
@@ -42,7 +42,7 @@ pub(super) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         // Cmd のキーとして直す）
         _ if modifiers.control && modifiers.shift && !modifiers.platform => return None,
         key => {
-            // Ctrl・Cmd 付きは修飾なしの文字（Ctrl-r なら r）、それ以外は Shift を反映した文字
+            // Ctrl・Cmd 付きは修飾なしの文字（Ctrl-R なら r）、それ以外は Shift を反映した文字
             let text = if modifiers.control || modifiers.platform {
                 key
             } else {
@@ -56,7 +56,7 @@ pub(super) fn key_input(keystroke: &Keystroke, at: Millis) -> Option<KeyInput> {
         }
     };
     let modifier = if modifiers.platform {
-        Modifier::Platform
+        Modifier::Primary
     } else if modifiers.control {
         Modifier::Control
     } else if modifiers.shift && !matches!(key, Key::Char(_)) {
@@ -79,16 +79,16 @@ mod tests {
     /// 修飾キーは 1 つだけ。Cmd が付いていれば Cmd（Shift と Ctrl は落とす）
     #[test]
     fn platform_wins_over_other_modifiers() {
-        assert_eq!(input("cmd-c"), Some((Key::Char('c'), Modifier::Platform)));
+        assert_eq!(input("cmd-c"), Some((Key::Char('c'), Modifier::Primary)));
         assert_eq!(
             input("cmd-shift-z"),
-            Some((Key::Char('z'), Modifier::Platform))
+            Some((Key::Char('z'), Modifier::Primary))
         );
         assert_eq!(
             input("cmd-ctrl-shift-x"),
-            Some((Key::Char('x'), Modifier::Platform))
+            Some((Key::Char('x'), Modifier::Primary))
         );
-        assert_eq!(input("cmd-left"), Some((Key::Left, Modifier::Platform)));
+        assert_eq!(input("cmd-left"), Some((Key::Left, Modifier::Primary)));
         assert_eq!(
             input("ctrl-shift-left"),
             Some((Key::Left, Modifier::Control))
@@ -114,10 +114,10 @@ mod tests {
         assert_eq!(input("ctrl-6"), caret);
         assert_eq!(input("ctrl-shift-6"), caret);
         assert_eq!(input("ctrl-^"), caret);
-        assert_eq!(input("cmd-6"), Some((Key::Char('6'), Modifier::Platform)));
+        assert_eq!(input("cmd-6"), Some((Key::Char('6'), Modifier::Primary)));
     }
 
-    /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）もそのまま直す（Vim に渡すかは `vim_key` が決める）
+    /// 表のためのキー（Delete・Home・End・PageUp・PageDown・F2）もそのまま直す（Vim に渡すかは `for_vim` が決める）
     #[test]
     fn keys_used_only_by_the_table_are_kept() {
         assert_eq!(input("delete"), Some((Key::Delete, Modifier::None)));

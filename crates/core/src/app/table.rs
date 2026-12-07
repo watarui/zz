@@ -10,7 +10,7 @@
 //! 読み直し）なら、変わったセルに付いていく。ただし、表で編集する前のテキストに戻ったとき（元に戻した）は、
 //! 編集する前にカーソルがあったセルへ戻る（並べ替えを元に戻すと、並べ替える前に選んでいたセル）。
 //!
-//! キーは 2 通り（[`Keymap`]）。Vim では `hjkl` で動き、`i` `a` で書き始め、`dd` `yy` `p` `v` `V` が使える。
+//! キーは 2 通り（[`KeyStyle`]）。Vim では `hjkl` で動き、`i` `a` で書き始め、`dd` `yy` `p` `v` `V` が使える。
 //! Vim を使わないときは表計算ソフトと同じで、矢印で動き、打った文字でそのまま書き始める。
 //!
 //! # 流れ
@@ -50,7 +50,7 @@ mod vim_keys;
 use std::fmt;
 
 use crate::command::CommandId;
-use crate::config::{EscapeSequence, Keymap};
+use crate::config::{EscapeSequence, KeyStyle};
 use crate::i18n::Message;
 use crate::key::{KeyInput, Millis};
 use crate::sheet::edit::{Sort, SortKeys};
@@ -66,13 +66,13 @@ use operator::Register;
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
-    KeyRow, OTHER_KEYS as TABLE_OTHER_KEYS, PlaceMeaning, TABLE_NOTES, TableNote, TableOtherKey,
-    TableVerdict, key_rows,
+    KeyRow, PlaceMeaning, TABLE_NOTES, TableNote, TableUnboundKey, TableVerdict,
+    UNBOUND_KEYS as TABLE_UNBOUND_KEYS, key_rows,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    pub keymap: Keymap,
+    pub keymap: KeyStyle,
     /// Vim のキーの割り当て（テキストの Vim と同じ表。表では読み替えて使う）
     pub bindings: &'static [Binding],
     /// `<Leader>` とそのあとのキー（テキストの Vim と同じ。既定は使わない）
@@ -86,7 +86,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            keymap: Keymap::Vim,
+            keymap: KeyStyle::Vim,
             bindings: keymap::VIM,
             leader: Leader::default(),
             escape_sequences: vec![EscapeSequence::new('j', 'k'), EscapeSequence::new('k', 'j')],
@@ -449,7 +449,7 @@ impl Step<'_, '_> {
     }
 
     fn vim(&self) -> bool {
-        self.table.settings.keymap == Keymap::Vim
+        self.table.settings.keymap == KeyStyle::Vim
     }
 
     fn editing(&self) -> bool {

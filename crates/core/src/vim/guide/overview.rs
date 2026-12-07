@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use super::{GuideEntry, GuideSection, KeyGuide};
 use crate::pattern::Direction;
-use crate::vim::Prompt;
+use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
     self, Binding, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
     Operator, Place, PutSide, VisualKind, key_name,
@@ -177,8 +177,8 @@ const TEXT: &[Section<Bound>] = &[
             ),
             item(
                 &[
-                    command(KeyCommand::CommandLine(Prompt::SearchForward)),
-                    command(KeyCommand::CommandLine(Prompt::SearchBackward)),
+                    command(KeyCommand::CommandLine(CommandLineKind::SearchForward)),
+                    command(KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
                 ],
                 crate::text!("Search forward / backward"),
             ),
@@ -189,7 +189,7 @@ const TEXT: &[Section<Bound>] = &[
                 ],
                 MATCHES,
             ),
-            item(&[command(KeyCommand::CommandLine(Prompt::Ex))], EX),
+            item(&[command(KeyCommand::CommandLine(CommandLineKind::Ex))], EX),
         ],
     },
 ];
@@ -269,7 +269,7 @@ fn leader_section(leader: &Leader) -> Option<GuideSection> {
 mod tests {
     use super::*;
     use crate::command::CommandId;
-    use crate::vim::keymap::{Chord, LeaderCommand, VIM};
+    use crate::vim::keymap::{LeaderCommand, VIM, VimKey};
 
     /// 段ごとの（見出し、キーの並び）
     fn keys(guide: &KeyGuide) -> Vec<(&'static str, Vec<String>)> {
@@ -289,7 +289,7 @@ mod tests {
 
     fn space_leader() -> Leader {
         Leader {
-            key: Some(Chord::Char(' ')),
+            key: Some(VimKey::Char(' ')),
             commands: vec![
                 LeaderCommand {
                     key: 'f',
@@ -346,7 +346,7 @@ mod tests {
             [("Space f", "Go to File"), ("Space ?", "Key Guide")]
         );
         let comma = Leader {
-            key: Some(Chord::Char(',')),
+            key: Some(VimKey::Char(',')),
             ..space_leader()
         };
         let guide = text(VIM, &comma);
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn keys_taken_by_the_leader_are_not_listed() {
         let leader = Leader {
-            key: Some(Chord::Char('x')),
+            key: Some(VimKey::Char('x')),
             ..space_leader()
         };
         let guide = text(VIM, &leader);

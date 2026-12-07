@@ -17,7 +17,9 @@ use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::transform::lists::Lists;
 use crate::vim::command::VimEffect;
-use crate::vim::state::{AutoIndent, Insert, InsertRepeat, Mode, OnLeave, Recording, RepeatPlace};
+use crate::vim::state::{
+    AutoIndent, ChangeRecording, Insert, InsertRepeat, Mode, OnLeave, RepeatPlace,
+};
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
 
 use super::Step;
@@ -391,7 +393,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         insert.last_char = None;
         let started = matches!(
             self.vim.memory.recording,
-            Some(Recording {
+            Some(ChangeRecording {
                 insert_start: Some(_),
                 ..
             })
@@ -400,9 +402,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.record_inserted_text(from);
         }
         if started || self.vim.memory.recording.is_none() {
-            self.vim.memory.recording = Some(Recording {
+            self.vim.memory.recording = Some(ChangeRecording {
                 keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
-                ..Recording::default()
+                ..ChangeRecording::default()
             });
         }
     }
@@ -411,7 +413,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 記録・回数付きの入力・矩形の挿入で覚えた入力の始まりを、置き換えたあとのテキストの位置へずらす（[`shifted`]）
     pub(super) fn shift_insert_starts(&mut self, replaced: &Range<usize>, inserted: usize) {
         let shift = |start: &mut usize| *start = shifted(*start, replaced, inserted);
-        if let Some(Recording {
+        if let Some(ChangeRecording {
             insert_start: Some(start),
             ..
         }) = &mut self.vim.memory.recording

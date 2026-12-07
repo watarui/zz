@@ -39,7 +39,7 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::Launch;
-use zz_core::config::{AppConfig, Keymap};
+use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Overwrite, TabRequest};
 
@@ -79,7 +79,7 @@ pub struct Workspace {
     config: AppConfig,
     /// 実行中に切り替えたキーの流儀（`ToggleVim`）。設定ファイルは書き換えないので、
     /// 読み直した設定の上に重ねる（`None` なら設定ファイルに従う）
-    keymap: Option<Keymap>,
+    keymap: Option<KeyStyle>,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -723,7 +723,7 @@ impl Workspace {
             TabRequest::CloseAll => self.close_unpinned(window, cx),
             TabRequest::Style(None) => self.cycle_tab_style(cx),
             TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
-            TabRequest::Help => self.open_keys(window, cx),
+            TabRequest::Keys => self.open_keys(window, cx),
         }
     }
 }

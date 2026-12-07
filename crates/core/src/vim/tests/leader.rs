@@ -5,12 +5,12 @@
 
 use super::Harness;
 use crate::command::CommandId;
-use crate::vim::keymap::{Chord, Leader, LeaderCommand};
+use crate::vim::keymap::{Leader, LeaderCommand, VimKey};
 use crate::vim::{LEADER_GUIDE_DELAY, ModeKind, Place, Settings, VimEffect, Waiting};
 
 fn leader(key: char) -> Leader {
     Leader {
-        key: Some(Chord::Char(key)),
+        key: Some(VimKey::Char(key)),
         commands: vec![
             LeaderCommand {
                 key: 'f',

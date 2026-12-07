@@ -24,7 +24,7 @@ use crate::text::TextSource;
 use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
-use crate::vim::state::{Insert, Mode, OneCommand, Pending, Prefix, Recording, Visual};
+use crate::vim::state::{ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -143,7 +143,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 貼るキー（`p` `P` `gp` `gP`）か。オペレータのあとの `ip` `ap` と、`rp` `fp` の `p` は貼るキーでない
         let put_key = match event {
             Event::Key(input) if pending.operator.is_none() => {
-                matches!(pending.prefix, None | Some(Prefix::Lead(Lead::G))).then_some(input)
+                matches!(pending.prefix, None | Some(Continuation::Lead(Lead::G))).then_some(input)
             }
             _ => None,
         };
@@ -154,9 +154,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // `ins_need_undo`）
         self.save_line_on_next_change();
         // 打ち始めた所から `.` に残す（[`Self::start_typing`]。マクロも同じ）
-        self.vim.memory.recording = Some(Recording {
+        self.vim.memory.recording = Some(ChangeRecording {
             keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
-            ..Recording::default()
+            ..ChangeRecording::default()
         });
         if let Some(target) = target {
             self.move_cursor(target);
@@ -244,7 +244,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let range = text.line_range(line);
         let on_last = target < range.end && target == text.last_char_start(line);
         // `g$` は Neovim では段の最後の列へ動き、戻るまでの間は行末の後ろにも行ける
-        let screen_row_end = pending.prefix == Some(Prefix::Lead(Lead::G))
+        let screen_row_end = pending.prefix == Some(Continuation::Lead(Lead::G))
             && key.is_some_and(|input| input.key == Key::Char('$'));
         let right_of = match self.vim.memory.desired_column {
             _ if screen_row_end => true,

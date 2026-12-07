@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
-use zz_core::config::Keymap;
+use zz_core::config::KeyStyle;
 
 use super::Workspace;
 use crate::config_file::Loaded;
@@ -69,8 +69,8 @@ impl Workspace {
     /// 切り替えた値は [`Self::keymap`] に覚えておき、設定を読み直しても戻さない
     pub(super) fn toggle_vim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = match self.config.keymap {
-            Keymap::Vim => Keymap::Plain,
-            Keymap::Plain => Keymap::Vim,
+            KeyStyle::Vim => KeyStyle::Plain,
+            KeyStyle::Plain => KeyStyle::Vim,
         };
         self.keymap = Some(keymap);
         self.config.keymap = keymap;

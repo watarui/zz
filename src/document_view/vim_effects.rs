@@ -321,7 +321,7 @@ impl DocumentView {
             VimEffect::Redo => return self.undo_or_redo(UndoDirection::Redo, window, cx),
             VimEffect::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
-                if prompt == zz_core::vim::Prompt::Ex && self.vim.ex_ui != ExUi::Bar {
+                if prompt == zz_core::vim::CommandLineKind::Ex && self.vim.ex_ui != ExUi::Bar {
                     self.vim.ex_ui = ExUi::Palette { open: true };
                     let text = self
                         .vim

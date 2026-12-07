@@ -20,7 +20,7 @@ use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{
-    self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places, key_name,
+    self, Bound, Lead, Leader, Operator, Origin, Place, Places, VimKey, key_name,
 };
 use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{GuideEntry, ledger::Note};
@@ -338,7 +338,7 @@ impl Doc {
     fn other_vim_keys(&mut self) {
         self.chapter(2, crate::text!("Other Vim keys"));
         self.heading(3, crate::text!("Keys outside the table"));
-        let rows: Vec<Vec<String>> = ledger::OTHER_KEYS
+        let rows: Vec<Vec<String>> = ledger::UNBOUND_KEYS
             .iter()
             .map(|key| {
                 vec![
@@ -455,7 +455,7 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Other keys"));
-        let rows: Vec<Vec<String>> = table::TABLE_OTHER_KEYS
+        let rows: Vec<Vec<String>> = table::TABLE_UNBOUND_KEYS
             .iter()
             .map(|key| vec![codes(key.keys), self.cell(key.about)])
             .collect();
@@ -580,7 +580,7 @@ impl Doc {
             .map(|command| {
                 let changed = defaults.get(&command.key) != Some(&Some(command.command));
                 vec![
-                    code(&key_name(Some(Lead::Leader), Chord::Char(command.key))),
+                    code(&key_name(Some(Lead::Leader), VimKey::Char(command.key))),
                     self.mark(
                         self.command_name(command.command, Some(command.label)),
                         changed,
@@ -652,7 +652,7 @@ impl Doc {
 }
 
 /// 既定の設定の `<Leader>` のキー（変えていれば台帳に印を付ける）
-fn default_leader_key() -> Option<Chord> {
+fn default_leader_key() -> Option<VimKey> {
     VimConfig::default().leader
 }
 
@@ -978,7 +978,7 @@ mod tests {
                 marked += 1;
             }
         }
-        for key in ledger::OTHER_KEYS {
+        for key in ledger::UNBOUND_KEYS {
             let numbers = pointing(&|row| row.is_other_key(key));
             if !numbers.is_empty() {
                 let head = format!("| {} | {} |", codes(key.keys), key.mode);
@@ -1068,7 +1068,7 @@ mod tests {
                     .iter()
                     .filter(|binding| key_name(binding.lead, binding.chord) == key)
                     .collect();
-                let others: Vec<_> = ledger::OTHER_KEYS
+                let others: Vec<_> = ledger::UNBOUND_KEYS
                     .iter()
                     .filter(|other| other.keys.contains(&key))
                     .collect();
@@ -1168,7 +1168,7 @@ mod tests {
 
         // `,` にして、`f` を保存に変え、`w` を足す
         let mut changed = leader();
-        changed.key = Some(Chord::Char(','));
+        changed.key = Some(VimKey::Char(','));
         changed.commands[2] = LeaderCommand {
             key: 'f',
             command: CommandId::Save,
@@ -1240,12 +1240,12 @@ mod tests {
     }
 
     /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
-    /// もの。`keymap::takes_control`）すべて（表の順）
+    /// もの。`keymap::binds_ctrl`）すべて（表の順）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
         let mut taken: Vec<String> = Vec::new();
         for binding in keymap::VIM {
-            if let Chord::Control(ch) = binding.chord
+            if let VimKey::Control(ch) = binding.chord
                 && !taken.contains(&ch.to_string())
             {
                 taken.push(ch.to_string());

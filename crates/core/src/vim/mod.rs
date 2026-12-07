@@ -31,7 +31,7 @@ mod tests;
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
 pub use command::{
-    InsertSource, Notice, Overwrite, Prompt, Reaction, ScreenPosition, TabRequest, Toggle,
+    CommandLineKind, InsertSource, Notice, Overwrite, Reaction, ScreenPosition, TabRequest, Toggle,
     VimEffect, VimOption,
 };
 pub(crate) use guide::overview;
@@ -47,7 +47,9 @@ pub use state::Settings;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use state::{Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine, Typing};
+use state::{
+    CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
+};
 
 /// Insert モードを抜けたときのカーソルの位置: `offset` の 1 文字左（行頭ならそのまま。Vim と同じ）。
 /// Shell が [`VimEffect::EraseTypedEscape`] を当てたあと、消したあとのカーソルから求める
@@ -194,7 +196,7 @@ impl Vim {
     /// （コマンドを打ち終えたら Insert モードへ戻る。Vim の `-- (insert) --`）
     #[must_use]
     pub fn pending_keys(&self) -> String {
-        let keys = self.pending.describe();
+        let keys = self.pending.keys_typed();
         match self.one_command {
             Some(_) => format!("(insert) {keys}").trim_end().to_string(),
             None => keys,
@@ -203,7 +205,7 @@ impl Vim {
 
     /// 開いているコマンドラインの種類と入力中の文字列
     #[must_use]
-    pub fn command_line(&self) -> Option<(Prompt, &str)> {
+    pub fn command_line(&self) -> Option<(CommandLineKind, &str)> {
         match &self.mode {
             Mode::CommandLine(line) => Some((line.prompt, &line.text)),
             _ => None,
@@ -218,8 +220,8 @@ impl Vim {
     #[must_use]
     pub fn search_highlight(&self) -> Option<SearchHighlight> {
         if let Mode::CommandLine(line) = &self.mode
-            && line.prompt != Prompt::Ex
-            && let Typing::Started { target } = &line.typing
+            && line.prompt != CommandLineKind::Ex
+            && let CommandLineEdit::Started { target } = &line.typing
         {
             let case = self.memory.case.applying(SmartCase::Applies);
             let current = highlight::Current::Target(target.clone());

@@ -2,7 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
-use crate::vim::{Event, InsertSource, Overwrite, Prompt, TabRequest, VimEffect};
+use crate::vim::{CommandLineKind, Event, InsertSource, Overwrite, TabRequest, VimEffect};
 
 fn run(marked: &str, command: &str) -> Harness {
     let mut vim = Harness::new(marked);
@@ -180,7 +180,7 @@ fn going_to_a_line_moves_the_cursor_once() {
     let mut vim = Harness::new("a\nb\n|c");
     vim.keys(":");
     vim.handle(Event::CommandLineChanged("1"));
-    assert_eq!(vim.vim.command_line(), Some((Prompt::Ex, "1")));
+    assert_eq!(vim.vim.command_line(), Some((CommandLineKind::Ex, "1")));
     let reaction = vim.handle(Event::CommandLineSubmitted("1"));
     let moves: Vec<&VimEffect> = reaction
         .effects()

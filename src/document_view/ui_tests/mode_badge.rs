@@ -31,7 +31,7 @@ fn badge_takes_the_color_of_each_vim_mode(cx: &mut TestAppContext) {
         ("<esc>v", ModeKind::Visual),
         ("<esc>V", ModeKind::VisualLine),
         ("<esc><c-v>", ModeKind::VisualBlock),
-        ("<esc>:", ModeKind::Command),
+        ("<esc>:", ModeKind::CommandLine),
     ] {
         keys(cx, typed);
         assert_eq!(mode(&view, cx), expected);
@@ -54,7 +54,7 @@ fn badge_in_a_table_follows_the_table_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Visual);
     assert_eq!(badge(&view, cx), badge_of(ModeKind::Visual, cx));
     keys(cx, "<esc>:");
-    assert_eq!(badge(&view, cx), badge_of(ModeKind::Command, cx));
+    assert_eq!(badge(&view, cx), badge_of(ModeKind::CommandLine, cx));
 }
 
 #[gpui_kit::test]

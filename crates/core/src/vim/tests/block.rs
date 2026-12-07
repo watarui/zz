@@ -7,7 +7,7 @@ use crate::text::TextSource;
 use crate::vim::state::{Register, RegisterKind};
 use crate::vim::{Event, ModeKind};
 
-/// `Ctrl-v` で矩形選択にしてからキーを送る
+/// `Ctrl-V` で矩形選択にしてからキーを送る
 fn block(marked: &str, keys: &str) -> Harness {
     let mut vim = Harness::new(marked);
     vim.control('v');

@@ -20,9 +20,9 @@ use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
-use crate::vim::Prompt;
+use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
-    self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VisualKind,
+    self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
 };
 
 /// 入力途中のキー（`2d3` `dg` など）
@@ -32,7 +32,7 @@ pub(super) struct Pending {
     /// オペレータと、その前に入力した回数
     operator: Option<(Operator, Option<usize>)>,
     /// 前置き（表で待つのは `g` `]` `[` `<Leader>`）
-    prefix: Option<Lead>,
+    lead: Option<Lead>,
 }
 
 /// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
@@ -217,7 +217,7 @@ fn visual_command(command: KeyCommand) -> Option<TableMeaning> {
 /// Normal でも Visual でも同じ意味のコマンド
 const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
     Some(match command {
-        // `Ctrl-v`（矩形）も、表ではセルの範囲
+        // `Ctrl-V`（矩形）も、表ではセルの範囲
         KeyCommand::Visual(VisualKind::Char | VisualKind::Block) => {
             TableMeaning::ToggleVisual(Shape::Cells)
         }
@@ -226,10 +226,10 @@ const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
         KeyCommand::SearchAgain { reversed: false } => TableMeaning::Find(FindRequest::Next),
         KeyCommand::SearchAgain { reversed: true } => TableMeaning::Find(FindRequest::Previous),
         // `/` `?` は検索バーを開く（向きは検索バーで選ぶ）
-        KeyCommand::CommandLine(Prompt::SearchForward | Prompt::SearchBackward) => {
-            TableMeaning::Find(FindRequest::Open)
-        }
-        KeyCommand::CommandLine(Prompt::Ex) => TableMeaning::CommandLine,
+        KeyCommand::CommandLine(
+            CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
+        ) => TableMeaning::Find(FindRequest::Open),
+        KeyCommand::CommandLine(CommandLineKind::Ex) => TableMeaning::CommandLine,
         KeyCommand::ScrollPage { half, direction } => TableMeaning::Move(match (half, direction) {
             (true, Direction::Forward) => Motion::HalfPageDown,
             (true, Direction::Backward) => Motion::HalfPageUp,
@@ -259,7 +259,7 @@ fn meaning(
     ch: char,
     place: keymap::Place,
 ) -> Option<TableMeaning> {
-    let bound = keymap::lookup_with(bindings, leader, lead, Chord::Char(ch), place)?;
+    let bound = keymap::lookup_with(bindings, leader, lead, VimKey::Char(ch), place)?;
     match (lead, ch, place, bound) {
         // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
         // （Visual の `X` `D` `C` `S` は選択に当てる。`<Leader>` にしたキーなら `<Leader>`）
@@ -302,7 +302,7 @@ impl Table {
             keys.push_str(operator.vim().key());
         }
         keys.extend(self.pending.count.map(|count| count.to_string()));
-        keys.extend(self.pending.prefix.map(Lead::key));
+        keys.extend(self.pending.lead.map(Lead::key));
         keys
     }
 
@@ -342,7 +342,7 @@ impl Step<'_, '_> {
     }
 
     /// Ctrl と文字。打ちかけは回数だけを残して捨て、前置きのない Normal の行を引く（表では Ctrl のキーが
-    /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-r`・`d` のあとの `Ctrl-d` は効かない）。
+    /// モードとオペレータによらず同じに効く。テキストでは Visual の `Ctrl-R`・`d` のあとの `Ctrl-d` は効かない）。
     /// 受け付けないものはアプリのショートカットに任せる
     fn control(&mut self, ch: char) -> bool {
         let count = self.table.pending.count;
@@ -353,7 +353,7 @@ impl Step<'_, '_> {
         let bound = keymap::lookup(
             self.table.settings.bindings,
             None,
-            Chord::Control(ch),
+            VimKey::Control(ch),
             keymap::Place::Normal,
         );
         let Some(key) = bound.and_then(|bound| translated(bound, place)) else {
@@ -371,7 +371,7 @@ impl Step<'_, '_> {
 
     fn vim_char(&mut self, ch: char) {
         let pending = self.table.pending;
-        match (ch.to_digit(10), pending.prefix) {
+        match (ch.to_digit(10), pending.lead) {
             // 前置き（`g`）のあとの数字は受け付けず、打ちかけを捨てる（Vim と同じく `g3` は効かない。回数は `3gt` の
             // ように前置きの前に打つ）
             (Some(_), Some(lead)) if lead != Lead::Leader => {
@@ -386,13 +386,7 @@ impl Step<'_, '_> {
         }
         let settings = &self.table.settings;
         let key = self.table.place().and_then(|place| {
-            meaning(
-                settings.bindings,
-                &settings.leader,
-                pending.prefix,
-                ch,
-                place,
-            )
+            meaning(settings.bindings, &settings.leader, pending.lead, ch, place)
         });
         match key {
             Some(key) => self.run(key, pending),
@@ -410,7 +404,7 @@ impl Step<'_, '_> {
         match key {
             TableMeaning::Lead(lead) => {
                 self.table.pending = Pending {
-                    prefix: Some(lead),
+                    lead: Some(lead),
                     ..pending
                 };
             }

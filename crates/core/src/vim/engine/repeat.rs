@@ -10,10 +10,10 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
-use crate::vim::command::{Prompt, Reaction, VimEffect};
+use crate::vim::command::{CommandLineKind, Reaction, VimEffect};
 use crate::vim::input::{Event, View, Viewport, Wrap};
 use crate::vim::state::{
-    Change, CommandLine, Inserted, MacroStep, Mode, Recording, Visual, VisualKind,
+    ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, Visual, VisualKind,
 };
 use crate::vim::text::VimText;
 
@@ -112,7 +112,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 変更を `.` で繰り返せるよう、Normal / Visual モードで入力途中のキーがないところからキーを記録する
     pub(super) fn record_key(&mut self, key: Key, control: bool, input: KeyInput) {
         if matches!(self.vim.mode, Mode::Normal | Mode::Visual(_)) && self.vim.pending.is_idle() {
-            self.vim.memory.recording = Some(Recording::default());
+            self.vim.memory.recording = Some(ChangeRecording::default());
         }
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.keys.push(KeyInput {
@@ -190,7 +190,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                         .iter()
                         .any(|effect| matches!(effect, VimEffect::Replace { .. }));
                 if changed {
-                    memory.last_change = Some(Change {
+                    memory.last_change = Some(LastChange {
                         keys: recording.keys.clone(),
                         pieces: Vec::new(),
                         inserted: None,
@@ -206,7 +206,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             | Mode::Replace(_)
             | Mode::Visual(_)
             | Mode::CommandLine(CommandLine {
-                prompt: Prompt::SearchForward | Prompt::SearchBackward,
+                prompt: CommandLineKind::SearchForward | CommandLineKind::SearchBackward,
                 operator: Some(_),
                 ..
             }) => {}
@@ -216,7 +216,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードを抜けるときに、記録中の変更に入力した文字列を加えて確定する。入力したものは `".` にも覚える
     pub(super) fn record_inserted_text(&mut self, end: usize) {
-        let Some(Recording {
+        let Some(ChangeRecording {
             keys,
             insert_start: Some(start),
             pieces,
@@ -241,7 +241,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             pieces: pieces.clone(),
             text: inserted.clone(),
         });
-        self.vim.memory.last_change = Some(Change {
+        self.vim.memory.last_change = Some(LastChange {
             keys,
             pieces,
             inserted: Some(inserted),
@@ -253,7 +253,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 置き直す（[`Self::restart_recorded_insert`]）。`Ctrl-O` から戻ってまだ何も打っていなければ、このキーから
     /// 残す（[`Self::start_typing`]。Neovim と同じ）
     pub(super) fn record_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
-        let Some(Recording {
+        let Some(ChangeRecording {
             insert_start,
             pieces,
             ..
@@ -262,8 +262,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let start = *insert_start.get_or_insert(cursor);
-        pieces.push(MacroStep::Typed(self.text.substring(start..cursor)));
-        pieces.extend(keys.iter().copied().map(MacroStep::Key));
+        pieces.push(ReplayStep::Typed(self.text.substring(start..cursor)));
+        pieces.extend(keys.iter().copied().map(ReplayStep::Key));
     }
 
     /// `.` の記録で、入力の始まりがまだなければ（`Ctrl-O` から戻ってまだ何も打っていない。
@@ -276,7 +276,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `.` の記録で、入力の始まりを `at` に置き直す（`Ctrl-R` で貼ったものの後ろ・`Ctrl-T` `Ctrl-D` のあと）
     pub(super) fn restart_recorded_insert(&mut self, at: usize) {
-        if let Some(Recording {
+        if let Some(ChangeRecording {
             insert_start: Some(start),
             ..
         }) = &mut self.vim.memory.recording

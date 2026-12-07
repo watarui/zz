@@ -91,7 +91,7 @@ impl DocumentView {
         // カーソルが動いたのに気づく
         if self.shows_table()
             || self.typing_directly()
-            || matches!(self.vim.mode(), ModeKind::Command | ModeKind::Replace)
+            || matches!(self.vim.mode(), ModeKind::CommandLine | ModeKind::Replace)
         {
             return;
         }

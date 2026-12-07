@@ -17,7 +17,7 @@ use crate::mode::ModeKind;
 use crate::pattern::{CaseSensitivity, Direction, lower, upper};
 use crate::transform::lists::Lists;
 
-use super::command::Prompt;
+use super::command::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
 use super::text::{CharClass, Column, DisplayColumn};
 
@@ -68,7 +68,7 @@ pub enum VisualKind {
     Char,
     /// `V`
     Line,
-    /// `Ctrl-v`
+    /// `Ctrl-V`
     Block,
 }
 
@@ -117,7 +117,7 @@ impl Mode {
                 VisualKind::Line => ModeKind::VisualLine,
                 VisualKind::Block => ModeKind::VisualBlock,
             },
-            Self::CommandLine(_) => ModeKind::Command,
+            Self::CommandLine(_) => ModeKind::CommandLine,
         }
     }
 
@@ -366,7 +366,7 @@ pub enum ShortLines {
 /// コマンドライン（`/` `?` `:`）を開いている間の状態
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {
-    pub prompt: Prompt,
+    pub prompt: CommandLineKind,
     pub text: String,
     /// 開く前のカーソル位置（取り消したときに戻す・インクリメンタル検索の起点）
     pub origin: usize,
@@ -379,13 +379,13 @@ pub struct CommandLine {
     /// `/` `?` の前に打った回数（`3/foo` は 3 つ目の一致へ。オペレータの前の回数も掛ける）。ほかは 1
     pub count: usize,
     /// 開いてから入力を変えたか（検索の強調表示を、直前の検索から入力中のパターンに切り替える）
-    pub typing: Typing,
+    pub typing: CommandLineEdit,
 }
 
 /// コマンドラインを開いてから入力を変えたか。開いた直前は直前の検索を強調表示したままにし、
 /// 打ち始めたら入力中のパターンを強調表示する（空にしたら何も強調表示しない。Neovim の 'incsearch' と同じ）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Typing {
+pub enum CommandLineEdit {
     NotYet,
     /// 打ち始めた。検索（`/` `?`）なら、入力中のパターンで飛ぶ先（見つからなければ `None`。強調表示で濃くする）
     Started {
@@ -507,7 +507,7 @@ pub enum Scope {
     Around,
 }
 
-/// 次の 1 文字を待つコマンド（`r` `f` `F` `t` `T`）
+/// 次の 1 文字を待つコマンド（`r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` `"`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CharCommand {
     Replace,
@@ -623,7 +623,7 @@ impl Find {
 
 /// 回数・オペレータのあとで、次のキーの意味を変える前置き
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Prefix {
+pub enum Continuation {
     /// `g` `Z` `z` `]` `[` のあとで、続きのキーを待つ（続きのキーはキーの割り当ての表で引く）
     Lead(Lead),
     /// オペレータや Visual モードのあとの `i` / `a`
@@ -643,7 +643,7 @@ pub struct Pending {
     /// オペレータのあとの `v` `V` `Ctrl-V` で決めた範囲の形（次のモーション・テキストオブジェクトの範囲を
     /// 文字・行・矩形にする。Neovim の `motion_force`）
     pub force: Option<VisualKind>,
-    pub prefix: Option<Prefix>,
+    pub prefix: Option<Continuation>,
 }
 
 impl Pending {
@@ -652,7 +652,7 @@ impl Pending {
     }
 
     /// ステータスバーに出す入力途中のキー（例: `2d`）
-    pub fn describe(&self) -> String {
+    pub fn keys_typed(&self) -> String {
         let mut result = String::new();
         if let Some(register) = self.register {
             result.push('"');
@@ -670,17 +670,17 @@ impl Pending {
         }
         result.extend(self.count.map(|count| count.to_string()));
         match self.prefix {
-            Some(Prefix::Lead(lead)) => result.push_str(lead.key()),
-            Some(Prefix::TextObject(Scope::Inner)) => result.push('i'),
-            Some(Prefix::TextObject(Scope::Around)) => result.push('a'),
-            Some(Prefix::Char(CharCommand::Replace)) => result.push('r'),
-            Some(Prefix::Char(CharCommand::Find(find))) => result.push(find.key()),
-            Some(Prefix::Char(CharCommand::SetMark)) => result.push('m'),
-            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
-            Some(Prefix::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
-            Some(Prefix::Char(CharCommand::Record)) => result.push('q'),
-            Some(Prefix::Char(CharCommand::Play)) => result.push('@'),
-            Some(Prefix::Char(CharCommand::Register)) => result.push('"'),
+            Some(Continuation::Lead(lead)) => result.push_str(lead.key()),
+            Some(Continuation::TextObject(Scope::Inner)) => result.push('i'),
+            Some(Continuation::TextObject(Scope::Around)) => result.push('a'),
+            Some(Continuation::Char(CharCommand::Replace)) => result.push('r'),
+            Some(Continuation::Char(CharCommand::Find(find))) => result.push(find.key()),
+            Some(Continuation::Char(CharCommand::SetMark)) => result.push('m'),
+            Some(Continuation::Char(CharCommand::JumpMark(MarkJump::Line))) => result.push('\''),
+            Some(Continuation::Char(CharCommand::JumpMark(MarkJump::Exact))) => result.push('`'),
+            Some(Continuation::Char(CharCommand::Record)) => result.push('q'),
+            Some(Continuation::Char(CharCommand::Play)) => result.push('@'),
+            Some(Continuation::Char(CharCommand::Register)) => result.push('"'),
             None => {}
         }
         result
@@ -1044,20 +1044,20 @@ impl Registers {
 
 /// `.` で繰り返す直前の変更。Normal モードで押したキーと、続けて Insert モードで入力した文字列。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
+pub struct LastChange {
     pub keys: Vec<KeyInput>,
-    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`MacroStep::Typed`]）と、貼ったキー
-    /// （[`MacroStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
-    pub pieces: Vec<MacroStep>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列（[`ReplayStep::Typed`]）と、貼ったキー
+    /// （[`ReplayStep::Key`]。`.` で打ち直し、レジスタを読み直す。Neovim と同じ）。`inserted` はそのあとに打った文字列
+    pub pieces: Vec<ReplayStep>,
     pub inserted: Option<String>,
 }
 
 /// 最後に入力したもの（`".`。Neovim の `get_last_insert`）。Insert モードを抜けるときに、`.` で繰り返す入力と
-/// 同じ形で覚える（[`Change::pieces`] と [`Change::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
+/// 同じ形で覚える（[`LastChange::pieces`] と [`LastChange::inserted`]。置換モード（`R`）は上書きした文字列、`r{char}` は
 /// その 1 文字）。回数の分は含めない（`3ixy<Esc>` は `xy`）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inserted {
-    pub pieces: Vec<MacroStep>,
+    pub pieces: Vec<ReplayStep>,
     pub text: String,
 }
 
@@ -1067,7 +1067,7 @@ impl Inserted {
     pub fn flat(&self) -> String {
         let mut text = String::new();
         for piece in &self.pieces {
-            if let MacroStep::Typed(typed) = piece {
+            if let ReplayStep::Typed(typed) = piece {
                 text.push_str(typed);
             }
         }
@@ -1096,12 +1096,12 @@ impl Memory {
 
 /// 記録中の変更
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Recording {
+pub struct ChangeRecording {
     pub keys: Vec<KeyInput>,
     /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
-    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`Change::pieces`]）
-    pub pieces: Vec<MacroStep>,
+    /// Insert モードで、`Ctrl-R` で貼るまでに打った文字列と、貼ったキー（[`LastChange::pieces`]）
+    pub pieces: Vec<ReplayStep>,
     /// ヤンク以外のオペレータを当てたか、Normal モードで貼った（`p` `P` `gp` `gP`）。テキストが変わらなくても
     /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
     /// Vim と同じ）
@@ -1113,7 +1113,7 @@ pub struct Recording {
 /// Insert モードで打った文字はエディタが入れて Vim には届かないので、キーではなく、抜けるときに
 /// 入力した文字列として残す（`.` と同じ）。コマンドラインも、打った文字ではなく確定した文字列で残す
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MacroStep {
+pub enum ReplayStep {
     /// Normal / Visual モードのキー（Insert モードを抜ける Esc も）
     Key(KeyInput),
     /// Insert モードで入力した文字列
@@ -1129,7 +1129,7 @@ pub enum MacroStep {
 pub struct MacroRecording {
     /// 記録先のレジスタ（`a`〜`z`）
     pub register: char,
-    pub steps: Vec<MacroStep>,
+    pub steps: Vec<ReplayStep>,
     /// 記録中に Insert モードに入った位置（抜けるときに入力した文字列を読む）
     pub insert_start: Option<usize>,
 }
@@ -1285,7 +1285,7 @@ pub struct Memory {
     pub registers: Registers,
     /// `;` `,` で繰り返す `f` `t` と文字
     pub last_find: Option<(Find, char)>,
-    pub last_change: Option<Change>,
+    pub last_change: Option<LastChange>,
     pub last_search: Option<LastSearch>,
     /// `/` `?` で付けたオフセット（`n` `N` も使う）。パターンを打ち直すと付け直し（なければ外す）、`*` `#` でも外す。
     /// `:s` などで変えたパターンにも使う（Vim と同じ）
@@ -1294,7 +1294,7 @@ pub struct Memory {
     pub last_visual: Option<LastVisual>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
     pub desired_column: Option<DisplayColumn>,
-    pub recording: Option<Recording>,
+    pub recording: Option<ChangeRecording>,
     /// `m` で付けた印（`a`〜`z`）
     pub marks: std::collections::BTreeMap<char, Mark>,
     /// `c` に文のモーション・テキストオブジェクト（`c)` `cas`）を当てて Insert モードに入ったときの、1 つ前の
@@ -1310,7 +1310,7 @@ pub struct Memory {
     /// 記録中のマクロ（`qa` 〜 `q`）
     pub macro_recording: Option<MacroRecording>,
     /// 記録したマクロ（レジスタの名前 `a`〜`z` ごと）
-    pub macros: std::collections::BTreeMap<char, Vec<MacroStep>>,
+    pub macros: std::collections::BTreeMap<char, Vec<ReplayStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
     /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
@@ -1338,7 +1338,7 @@ mod tests {
             ModeKind::Visual,
             ModeKind::VisualLine,
             ModeKind::VisualBlock,
-            ModeKind::Command,
+            ModeKind::CommandLine,
             ModeKind::Replace,
         ];
         let mut names: Vec<String> = modes.iter().map(ToString::to_string).collect();
