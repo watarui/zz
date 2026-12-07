@@ -1559,12 +1559,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Shortest First", "短い順"),
     (
-        "Show CSV / TSV as a table (notable for colored text)",
-        "CSV / TSV を表で出す（notable で色分けしたテキスト）",
+        "Show CSV / TSV as a table (notable for the text view)",
+        "CSV / TSV を表で出す（notable でテキスト表示）",
     ),
     ("Show Changes Only", "変更箇所だけを出す"),
     ("Show Keys", "キーの一覧を開く"),
-    ("Show as Colored Text", "色分けしたテキストで表示"),
+    ("Show as Text View", "テキスト表示にする"),
     (
         "Show invisible characters (nolist to hide)",
         "不可視文字を出す（nolist で消す）",

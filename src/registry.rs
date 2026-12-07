@@ -1164,7 +1164,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .table_menu(
                 TableMenuGroup::View,
-                zz_core::text!("Show as Colored Text"),
+                zz_core::text!("Show as Text View"),
                 TableMenuState::Plain,
             ),
         command(CommandId::InsertRowAbove, InsertRowAbove)

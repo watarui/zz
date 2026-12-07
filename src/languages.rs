@@ -170,7 +170,7 @@ scope = "keyword"
     fn only_plain_text_label_is_translated() {
         let languages = Languages::builtin();
         let csv = languages.by_name("CSV").unwrap();
-        assert_eq!(label(&LanguageChoice::of(&csv, false)), "CSV (Color)");
+        assert_eq!(label(&LanguageChoice::of(&csv, false)), "CSV (Text View)");
         let plain = label(&LanguageChoice::of(&languages.plain(), false));
         assert_eq!(plain, t(zz_core::syntax::PLAIN_NAME));
     }

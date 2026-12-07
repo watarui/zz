@@ -187,7 +187,7 @@ impl DocumentView {
                     .into_any_element(),
             );
         }
-        // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Color)）かも、言語のメニューで選ぶ
+        // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Text View)）かも、言語のメニューで選ぶ
         let language = LanguageChoice::of(document.language(), self.shows_table());
         items.push(language_menu(language, this.clone()));
         items.push(line_ending_menu(

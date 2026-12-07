@@ -67,7 +67,7 @@ control = true                   # Control characters (boxed)
 # color = "#808080"              # Box color (defaults to a dimmed text color)
 
 [csv]
-table = true                     # Open CSV / TSV as a table (false for colored text; per tab: the language menu or :set table / notable)
+table = true                     # Open CSV / TSV as a table (false for the text view; per tab: the language menu or :set table / notable)
 soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap)
 
 [files]

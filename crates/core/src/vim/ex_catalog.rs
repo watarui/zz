@@ -201,7 +201,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     entry(
         "set table",
         &["set notable"],
-        crate::text!("Show CSV / TSV as a table (notable for colored text)"),
+        crate::text!("Show CSV / TSV as a table (notable for the text view)"),
     )
     .own(crate::text!("Switches CSV / TSV to the table view of zz")),
     with_argument(
