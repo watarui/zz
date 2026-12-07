@@ -40,11 +40,11 @@ const LAYERS: &[&[&str]] = &[
     &[
         "config_file",
         "diff_toolbar",
+        "external_command",
         "file",
         "git",
         "languages",
         "logger",
-        "shell_command",
         "theme",
     ],
     // 2 の層を使うもの: 最近使ったファイル・セッション・色分け

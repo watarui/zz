@@ -215,7 +215,7 @@ impl DocumentView {
         let directory = self.base_directory();
         self.notify_message(tf!("Running: {}", command), Severity::Info);
         cx.notify();
-        let job = self.host.run_command(&command, input, &directory);
+        let job = self.host.run_external_command(&command, input, &directory);
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
         // 前のコマンドの結果が、あとから当たることもない
         self.vim.run(cx.spawn_in(window, async move |this, cx| {

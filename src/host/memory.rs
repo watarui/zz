@@ -464,7 +464,7 @@ impl Host for MemoryHost {
         Ok(())
     }
 
-    fn run_command(&self, command: &str, input: String, _directory: &Path) -> super::CommandOutput {
+    fn run_external_command(&self, command: &str, input: String, _directory: &Path) -> super::CommandOutput {
         self.pending(command.to_string(), input)
     }
 

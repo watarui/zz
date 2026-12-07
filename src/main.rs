@@ -22,6 +22,7 @@ mod config_file;
 mod diff_toolbar;
 mod diff_view;
 mod document_view;
+mod external_command;
 mod file;
 mod git;
 mod highlight;
@@ -47,7 +48,6 @@ mod registry;
 mod retired_names_tests;
 mod rope_text;
 mod session;
-mod shell_command;
 mod telemetry;
 #[cfg(test)]
 mod test_support;

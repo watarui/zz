@@ -74,6 +74,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("TabsCommand", "TabsEffect"),
     ("vim_commands", "vim_effects"),
     ("RunShell", "RunExternal"),
+    ("shell_command", "external_command"),
 ];
 
 /// フォルダの下の `.rs` すべて
