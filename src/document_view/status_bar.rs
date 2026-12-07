@@ -187,7 +187,7 @@ impl DocumentView {
                 .items_center()
                 .cursor_pointer()
                 .on_click(cx.listener(|view, _, window, cx| {
-                    view.toggle_key_guide(&ToggleKeyGuide, window, cx);
+                    view.toggle_overview("a click on the status bar", window, cx);
                 }))
                 .child(Kbd::label(keys))
                 .child(t("Key Guide"))
