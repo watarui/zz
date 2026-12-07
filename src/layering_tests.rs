@@ -48,7 +48,7 @@ const LAYERS: &[&[&str]] = &[
         "theme",
     ],
     // 2 の層を使うもの: 最近使ったファイル・セッション・色分け
-    &["highlight", "recent_file", "session"],
+    &["highlight", "recent_store", "session"],
     // 外界への入口（Host）
     &["host"],
     // タブ 1 つ分の画面

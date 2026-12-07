@@ -260,19 +260,19 @@ impl Host for Disk {
     }
 
     fn load_recent(&self, limit: usize) -> Recent {
-        crate::recent_file::load(limit)
+        crate::recent_store::load(limit)
     }
 
     fn save_recent(&self, recent: &Recent) -> std::io::Result<()> {
-        crate::recent_file::save(recent)
+        crate::recent_store::save(recent)
     }
 
     fn load_recent_commands(&self) -> RecentCommands {
-        crate::recent_file::load_commands()
+        crate::recent_store::load_commands()
     }
 
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
-        crate::recent_file::save_commands(recent)
+        crate::recent_store::save_commands(recent)
     }
 
     fn run_external_command(

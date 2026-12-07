@@ -40,7 +40,7 @@ mod open_urls;
 mod palette_entries;
 mod palette_view;
 mod paths;
-mod recent_file;
+mod recent_store;
 mod registry;
 #[cfg(test)]
 mod retired_names_tests;
