@@ -116,6 +116,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         register,
         force,
         register_one: false,
+        ex_origin: None,
         text,
         view,
         out: Vec::new(),
@@ -205,6 +206,8 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     /// このキーのモーションで消したものは、1 行の中でも `"1` に入れる（`%` `(` `)` `{` `}` `` ` `` `/` `?` `n` `N`
     /// `*` `#`。Neovim の `use_reg_one`。[`crate::vim::state::Removal::numbered`]）
     register_one: bool,
+    /// `:` で確定した Ex コマンドを始めたときのカーソル（`:` を開く前の位置へ戻した所。[`Step::ex_cursor`]）
+    ex_origin: Option<usize>,
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<VimEffect>,

@@ -105,16 +105,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Ex コマンドを始めたときのカーソル（`:` を開く前の位置。[`Self::restore_cursor`] が戻した所）。
-    /// Normal モードの `&` などで戻していなければ、今のカーソル
+    /// Normal モードの `&` など、`:` で確定したのでなければ今のカーソル
     pub(super) fn ex_cursor(&self) -> usize {
-        self.out
-            .iter()
-            .rev()
-            .find_map(|effect| match effect {
-                VimEffect::MoveCursor(target) => Some(*target),
-                _ => None,
-            })
-            .unwrap_or_else(|| self.cursor())
+        self.ex_origin.unwrap_or_else(|| self.cursor())
     }
 
     /// 飛ぶ前の位置をジャンプリストにだけ足す（`''` は変えない）。行単位の `d` `c` で飛ぶ前の行ごと消すときにも
