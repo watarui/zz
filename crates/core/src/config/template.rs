@@ -75,6 +75,12 @@ read_only_tracked = false        # Open files tracked by git read-only (click th
 
 [log]
 level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
+
+[keys.shortcuts]
+# Keys of app commands: "command id" = "key" or ["key", ...]. They replace the default keys of the command (an empty array only removes them)
+# and win over Vim keys. Quote the id; the ids are in the key list ("zz: show keys" in the palette). Write keys as ctrl-s, cmd-shift-p, alt-enter
+# "workspace.save" = "ctrl-s"
+# "edit.select_all" = ["ctrl-a"]
 "##;
 
 #[cfg(test)]

@@ -369,6 +369,21 @@ fn command(id: CommandId, action: impl Action) -> Command {
 }
 
 impl Command {
+    /// 既定のキーを割り当てる文脈（重ねずに、出てきた順。`None` は文脈なし）。キーのないコマンドは文脈なし。
+    /// 設定（`[keys.shortcuts]`）で割り当て直したキーは、ここに割り当てる
+    pub fn contexts(&self) -> Vec<Option<&'static str>> {
+        let mut contexts = Vec::new();
+        for &context in self.keys.iter().flat_map(|binding| binding.contexts) {
+            if !contexts.contains(&context) {
+                contexts.push(context);
+            }
+        }
+        if contexts.is_empty() {
+            contexts.push(None);
+        }
+        contexts
+    }
+
     /// 文脈なしで受けるキーを足す
     fn key(self, keys: Keys) -> Self {
         self.key_in(GLOBAL, keys)

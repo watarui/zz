@@ -13,13 +13,26 @@
 //!
 //! Vim のキーは Action ではなく、タブの画面が先に横取りする（`document_view::vim_input`）。
 //! 表に書くのは、Vim を使っていてもいなくても効くアプリのショートカット。
+//!
+//! 設定の `[keys.shortcuts]` で利用者が割り当て直したコマンドは、表の既定のキーを割り当てず、利用者のキーを
+//! 既定のキーと同じ文脈（[`Command::contexts`]）に、表のすべてのキーのあとに割り当てる（いちばん強い）。
+//! 利用者のキーは Vim より先にアプリが受ける（[`UserKeys`] に置き、タブの画面が見る）。
+//! 割り当て直すときは、GPUI の割り当てをすべて外して、上流のクレートが先に割り当てたもの（[`bind`] のときに
+//! 覚えておく）から割り当て直す（GPUI は割り当てを 1 つずつ外せない）。
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
+use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
 use zz_core::app::key_ledger::{Shortcut, ShortcutKey};
+use zz_core::command::CommandId;
+use zz_core::config::Stroke;
 
+use crate::document_view::UserKeys;
 use crate::registry::{self, Basis, Command, Keys};
+
+/// 利用者の割り当て（設定の `[keys.shortcuts]`）
+type Shortcuts = BTreeMap<CommandId, Vec<Stroke>>;
 
 /// キーの割り当てを決める OS
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,41 +70,98 @@ fn keystrokes(keys: Keys, os: Os) -> Vec<String> {
     }
 }
 
-/// 表の既定のキーを、その OS で GPUI に渡す割り当て（表の順）にする。読めなかったもの（キーや文脈の書き間違い）は
-/// 割り当てずに、理由を返す
-fn key_bindings(commands: &[Command], os: Os, cx: &App) -> (Vec<KeyBinding>, Vec<String>) {
-    let mut bindings = Vec::new();
-    let mut problems = Vec::new();
-    for command in commands {
+/// 割り当てを読んで積む。読めなかったもの（キーや文脈の書き間違い）は割り当てずに、理由を積む
+struct Loader<'a> {
+    cx: &'a App,
+    bindings: Vec<KeyBinding>,
+    problems: Vec<String>,
+}
+
+impl<'a> Loader<'a> {
+    fn new(cx: &'a App) -> Self {
+        Self {
+            cx,
+            bindings: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    /// `command` の Action を、`context`（`None` は文脈なし）で受ける `keys` に割り当てる
+    fn load<'k>(
+        &mut self,
+        command: &Command,
+        context: Option<&str>,
+        keys: impl IntoIterator<Item = &'k str>,
+    ) {
         let id = command.id.as_str();
-        for binding in &command.keys {
-            for &context in binding.contexts {
-                let predicate = match context.map(KeyBindingContextPredicate::parse).transpose() {
-                    Ok(predicate) => predicate.map(Rc::new),
-                    Err(error) => {
-                        problems.push(format!("{id}: context {context:?}: {error}"));
-                        continue;
-                    }
-                };
-                for keystroke in keystrokes(binding.keys, os) {
-                    match KeyBinding::load(
-                        &keystroke,
-                        command.action.boxed_clone(),
-                        predicate.clone(),
-                        false,
-                        None,
-                        cx,
-                    ) {
-                        Ok(binding) => bindings.push(binding),
-                        Err(error) => {
-                            problems.push(format!("{id}: {keystroke:?}: {error}"));
-                        }
-                    }
-                }
+        let predicate = match context.map(KeyBindingContextPredicate::parse).transpose() {
+            Ok(predicate) => predicate.map(Rc::new),
+            Err(error) => {
+                self.problems
+                    .push(format!("{id}: context {context:?}: {error}"));
+                return;
+            }
+        };
+        for keystroke in keys {
+            match KeyBinding::load(
+                keystroke,
+                command.action.boxed_clone(),
+                predicate.clone(),
+                false,
+                None,
+                self.cx,
+            ) {
+                Ok(binding) => self.bindings.push(binding),
+                Err(error) => self.problems.push(format!("{id}: {keystroke:?}: {error}")),
             }
         }
     }
-    (bindings, problems)
+
+    fn finish(self) -> (Vec<KeyBinding>, Vec<String>) {
+        (self.bindings, self.problems)
+    }
+}
+
+/// 表の既定のキーを、その OS で GPUI に渡す割り当て（表の順）にする。利用者が割り当て直したコマンド
+/// （`replaced`）のキーは割り当てない。読めなかったものは割り当てずに、理由を返す
+fn key_bindings(
+    commands: &[Command],
+    replaced: &Shortcuts,
+    os: Os,
+    cx: &App,
+) -> (Vec<KeyBinding>, Vec<String>) {
+    let mut loader = Loader::new(cx);
+    for command in commands {
+        if replaced.contains_key(&command.id) {
+            continue;
+        }
+        for binding in &command.keys {
+            let keys = keystrokes(binding.keys, os);
+            for &context in binding.contexts {
+                loader.load(command, context, keys.iter().map(String::as_str));
+            }
+        }
+    }
+    loader.finish()
+}
+
+/// 利用者のキー（設定の `[keys.shortcuts]`）を、そのコマンドの既定のキーと同じ文脈で GPUI に渡す割り当てにする
+/// （表の行の順、行の中では書いた順）。読めなかったもの（GPUI にないキーの名前）は割り当てずに、理由を返す
+fn user_bindings(
+    commands: &[Command],
+    shortcuts: &Shortcuts,
+    cx: &App,
+) -> (Vec<KeyBinding>, Vec<String>) {
+    let mut loader = Loader::new(cx);
+    for command in commands {
+        let Some(strokes) = shortcuts.get(&command.id) else {
+            continue;
+        };
+        for context in command.contexts() {
+            loader.load(command, context, strokes.iter().map(Stroke::as_str));
+        }
+    }
+    loader.finish()
 }
 
 /// キーの台帳に出す、アプリのショートカットの一覧（表の行の順。キーのないコマンドも）。どの OS で動かしても、
@@ -125,21 +195,61 @@ pub fn shortcuts() -> Vec<Shortcut> {
         .collect()
 }
 
-/// アプリのショートカットをすべて割り当てる（起動のはじめに 1 度。画面を出さないテストでも呼ぶ）
+/// 割り当て直すために覚えておくもの（アプリに 1 つ）
+struct Bound {
+    /// 上流のクレートが先に割り当てたもの（[`bind`] の前に割り当ててあったもの）
+    upstream: Vec<KeyBinding>,
+    /// 今当てている利用者の割り当て
+    shortcuts: Shortcuts,
+}
+
+impl Global for Bound {}
+
+/// アプリのショートカットを表の既定のキーで割り当てる（起動のはじめに 1 度。画面を出さないテストでも呼ぶ）。
+/// 利用者の割り当ては、設定を読んでから [`apply_shortcuts`] で当てる
 pub fn bind(cx: &mut App) {
-    let (bindings, problems) = key_bindings(&registry::commands(), Os::CURRENT, cx);
-    for problem in problems {
+    let upstream: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.set_global(Bound {
+        upstream,
+        shortcuts: Shortcuts::new(),
+    });
+    bind_all(&Shortcuts::new(), cx);
+}
+
+/// 設定の `[keys.shortcuts]` を当てる（今当てているものと同じなら何もしない）。GPUI の割り当てをすべて外し、
+/// 上流のクレートの割り当て・表の既定のキー（割り当て直したコマンドのものを除く）・利用者のキーの順に割り当て直す。
+/// [`bind`] のあとに呼ぶ
+pub fn apply_shortcuts(shortcuts: &Shortcuts, cx: &mut App) {
+    let Some(bound) = cx.try_global::<Bound>() else {
+        log::error!("key shortcuts applied before the default keys were bound");
+        return;
+    };
+    if bound.shortcuts == *shortcuts {
+        return;
+    }
+    let upstream = bound.upstream.clone();
+    cx.clear_key_bindings();
+    cx.bind_keys(upstream);
+    bind_all(shortcuts, cx);
+    cx.global_mut::<Bound>().shortcuts = shortcuts.clone();
+}
+
+/// 表の既定のキー（`shortcuts` で割り当て直したコマンドのものを除く）と、利用者のキーを割り当てる
+fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
+    let commands = registry::commands();
+    let (defaults, problems) = key_bindings(&commands, shortcuts, Os::CURRENT, cx);
+    let (user, user_problems) = user_bindings(&commands, shortcuts, cx);
+    for problem in problems.iter().chain(&user_problems) {
         log::error!("cannot bind a key: {problem}");
     }
-    cx.bind_keys(bindings);
+    cx.bind_keys(defaults);
+    cx.bind_keys(user.iter().cloned());
+    cx.set_global(UserKeys::new(user));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use gpui_kit::{Action, OperatingSystem, TestAppContext};
-    use zz_core::command::CommandId;
 
     use super::*;
 
@@ -234,7 +344,7 @@ mod tests {
 
     /// 表から作る、その OS の割り当て（割り当てる順）
     fn bindings(os: Os, cx: &App) -> Vec<KeyBinding> {
-        let (bindings, problems) = key_bindings(&registry::commands(), os, cx);
+        let (bindings, problems) = key_bindings(&registry::commands(), &Shortcuts::new(), os, cx);
         assert_eq!(problems, Vec::<String>::new(), "{os:?}");
         bindings
     }
@@ -269,7 +379,7 @@ mod tests {
                     .flat_map(|command| &command.keys)
                     .map(|binding| binding.contexts.len() * keystrokes(binding.keys, os).len())
                     .sum();
-                let (bindings, problems) = key_bindings(&commands, os, cx);
+                let (bindings, problems) = key_bindings(&commands, &Shortcuts::new(), os, cx);
                 assert_eq!(problems, Vec::<String>::new(), "{os:?}");
                 assert_eq!(bindings.len(), expected, "{os:?}");
             }
@@ -454,6 +564,88 @@ mod tests {
             assert_eq!(shown(&Copy).as_deref(), Some("cmd-c"));
             assert_eq!(shown(&Cut).as_deref(), Some("cmd-x"));
             assert_eq!(shown(&Paste).as_deref(), Some("cmd-v"));
+        });
+    }
+
+    // MARK: 設定で割り当て直したキー（`[keys.shortcuts]`）
+
+    /// 今の割り当てのうち `action` のもの（キーと文脈。割り当てた順）
+    fn bound_to(action: &dyn Action, cx: &App) -> Vec<(String, Option<String>)> {
+        cx.key_bindings()
+            .borrow()
+            .bindings()
+            .filter(|binding| binding.action().partial_eq(action))
+            .map(|binding| (keys_of(binding, Os::CURRENT), context_of(binding)))
+            .collect()
+    }
+
+    /// 今の割り当てすべて（`キー (文脈) Action`。割り当てた順）
+    fn all_bindings(cx: &App) -> Vec<String> {
+        cx.key_bindings()
+            .borrow()
+            .bindings()
+            .map(|binding| {
+                format!(
+                    "{} {}",
+                    keys_of(binding, Os::CURRENT),
+                    action_in_context(binding)
+                )
+            })
+            .collect()
+    }
+
+    fn stroke(text: &str) -> Stroke {
+        Stroke::parse(text).unwrap()
+    }
+
+    fn pair(key: &str, context: Option<&str>) -> (String, Option<String>) {
+        (key.to_string(), context.map(str::to_string))
+    }
+
+    /// 割り当て直したコマンドは既定のキーを外し、利用者のキーを既定のキーと同じ文脈に割り当てる（キーのない
+    /// コマンドは文脈なし。空の並びは外すだけ）。上流のクレートの割り当ては前に残り、設定から消せば既定に戻る
+    #[gpui_kit::test]
+    fn shortcuts_replace_the_default_keys_in_the_same_contexts(cx: &mut TestAppContext) {
+        use crate::actions::{Save, ShowFind, ShowKeys};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let upstream = all_bindings(cx);
+            bind(cx);
+            let defaults = all_bindings(cx);
+            apply_shortcuts(
+                &Shortcuts::from([
+                    (CommandId::ShowFind, vec![stroke("alt-f"), stroke("f5")]),
+                    (CommandId::Save, Vec::new()),
+                    (CommandId::ShowKeys, vec![stroke("f1")]),
+                ]),
+                cx,
+            );
+            assert_eq!(
+                bound_to(&ShowFind, cx),
+                [
+                    pair("alt-f", None),
+                    pair("f5", None),
+                    pair("alt-f", Some("Input")),
+                    pair("f5", Some("Input")),
+                ]
+            );
+            assert_eq!(bound_to(&Save, cx), []);
+            assert_eq!(bound_to(&ShowKeys, cx), [pair("f1", None)]);
+            assert_eq!(all_bindings(cx)[..upstream.len()], upstream[..]);
+            // 利用者のキーは最後（いちばん強い）。表の行の順
+            let all = all_bindings(cx);
+            assert_eq!(
+                all[all.len() - 5..],
+                [
+                    "f1 zz::ShowKeys",
+                    "alt-f zz::ShowFind",
+                    "f5 zz::ShowFind",
+                    "alt-f zz::ShowFind (Input)",
+                    "f5 zz::ShowFind (Input)",
+                ]
+            );
+            apply_shortcuts(&Shortcuts::new(), cx);
+            assert_eq!(all_bindings(cx), defaults);
         });
     }
 }

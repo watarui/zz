@@ -18,8 +18,20 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "\"{}\" の値が正しくありません",
     ),
     (
+        "\"{}\" is not a command",
+        "\"{}\" というコマンドはありません",
+    ),
+    (
+        "\"{}\" is not a key: write modifiers and a key name joined with -, such as ctrl-s",
+        "\"{}\" はキーとして読めません（ctrl-s のように、修飾キーとキーの名前を - でつなぎます）",
+    ),
+    (
         "\"{}\" is not a valid regular expression: {}",
         "\"{}\" は正規表現として読めません: {}",
+    ),
+    (
+        "\"{}\" is not one character",
+        "\"{}\" は 1 文字ではありません",
     ),
     (
         "(Not text, so there is no preview)",

@@ -141,6 +141,7 @@ fn run(requests: Vec<Request>) {
         let (config, mut problems) = host.load_config().or_defaults();
         logger::set_level(config.log.level);
         i18n::set_language(config.ui.language);
+        keymap::apply_shortcuts(&config.keys.shortcuts, cx);
         if let Err(message) = created {
             problems.push(message);
         }

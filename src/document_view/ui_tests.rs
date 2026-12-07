@@ -49,6 +49,7 @@ mod status_menus;
 mod status_position;
 mod toggles;
 mod tracked_read_only;
+mod user_shortcuts;
 mod vim_macros;
 mod vim_screen_rows;
 mod vim_scroll;
@@ -97,6 +98,7 @@ fn show(
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::keymap::bind(cx);
+        crate::keymap::apply_shortcuts(&config.keys.shortcuts, cx);
         crate::theme::load(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {

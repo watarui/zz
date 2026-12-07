@@ -15,6 +15,7 @@
 
 pub mod edit;
 mod font;
+mod keys;
 pub mod mode_colors;
 mod parser;
 mod tab_style;
@@ -22,6 +23,7 @@ mod template;
 mod types;
 
 pub use font::{FontChoice, FontFamilies, FontFamily};
+pub use keys::{KeysConfig, Stroke};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
@@ -45,6 +47,8 @@ pub struct AppConfig {
     pub files: FilesConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
+    /// キーの割り当て（`[keys]`）
+    pub keys: KeysConfig,
 }
 
 /// キーの流儀（`keymap`）。本文と表（CSV / TSV）の両方に効く。
