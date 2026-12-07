@@ -6,6 +6,7 @@
 pub mod closed;
 pub mod diff;
 pub mod document;
+pub mod double_shift;
 pub mod ex_palette;
 pub mod file_finder;
 pub mod find;
