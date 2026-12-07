@@ -18,9 +18,11 @@
 //! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key guide:` で始まる debug のログに書く
 //! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
-//! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
+//! 帯は本文に重ねて描く（本文を動かさない）。本文の場所のいちばんあとの子にするので、上の端でも下の端でも本文と
+//! 本文に重ねるもの（カーソルなど）の上に描く。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
-//! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描いて確かめる（[`Placement`]）。
+//! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描き、帯の全体（上下の余白と
+//! 枠線も）がカーソルの行にかかるかを確かめる（[`Placement`]）。
 
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -78,12 +80,6 @@ enum Placement {
     Bottom,
     /// 本文の上の端（下に出すとカーソルの行が隠れるとき）
     Top,
-}
-
-/// 帯を置く足場: 本文の上の端のものと、ステータスバーのすぐ上のもの（出すのはどちらか 1 つ）
-pub(super) struct KeyGuideSlots {
-    pub(super) top: Option<AnyElement>,
-    pub(super) bottom: Option<AnyElement>,
 }
 
 /// 見せる文にしたキーガイド（キーと説明の並びと、最後に添える一言）
@@ -380,9 +376,9 @@ impl DocumentView {
         self.vim.machine.key_guide(&RopeText(state.text()))
     }
 
-    /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
-    /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、カーソルのセルの行と
-    /// 重なるかを見る（本文は表の下に隠れている）
+    /// 帯の場所を決める見えない要素。帯を重ねる枠いっぱいに置き（帯の全体。上下の余白と枠線も）、描かれた帯と
+    /// カーソルの行が重なるかを見て、次のフレームからその場所に出す（描いている途中なので、状態を変えるのは
+    /// 描き終えてから）。表表示では、カーソルのセルの行と重なるかを見る（本文は表の下に隠れている）
     fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let state = self.editor.clone();
@@ -419,24 +415,19 @@ impl DocumentView {
             |_, (), _, _| {},
         )
         .absolute()
-        .size_full()
+        .inset_0()
     }
 
-    /// キーガイドの帯。高さ 0 の足場から本文に重ねて描く: ふつうはステータスバーのすぐ上の足場から上へ、
-    /// カーソルの行にかかるときは本文の上の端の足場から下へ
+    /// キーガイドの帯。本文の場所（[`DocumentView`] の描き方）のいちばんあとの子にして、本文と本文に重ねるものの
+    /// 上に描く: ふつうは本文の場所の下の端（ステータスバーのすぐ上）に、カーソルの行にかかるときは上の端に重ねる。
+    /// 場所を決める 1 フレームは、下の端に見えない帯を描いて、帯の全体（上下の余白と枠線も）を測る
     pub(super) fn render_key_guide(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> KeyGuideSlots {
+    ) -> Option<AnyElement> {
         self.sync_key_guide(window, cx);
-        let mut slots = KeyGuideSlots {
-            top: None,
-            bottom: None,
-        };
-        let Some(hints) = self.shown_key_guide(cx) else {
-            return slots;
-        };
+        let hints = self.shown_key_guide(cx)?;
         let placement = self.key_guide.placement;
         let measure = (placement == Placement::Measuring).then(|| self.measure_key_guide(cx));
         let language = crate::i18n::language();
@@ -465,8 +456,6 @@ impl DocumentView {
         let theme = cx.theme();
         let band = div()
             .id(BAND_ID)
-            .absolute()
-            .left_0()
             .w_full()
             .px_3()
             .py_1p5()
@@ -479,27 +468,27 @@ impl DocumentView {
             .bg(theme.status_bar)
             .border_color(theme.border)
             .map(|band| match placement {
-                Placement::Top => band.top_0().border_b_1(),
-                Placement::Bottom => band.bottom_0().border_t_1(),
-                Placement::Measuring => band.bottom_0().border_t_1().opacity(0.),
+                Placement::Top => band.border_b_1(),
+                Placement::Bottom => band.border_t_1(),
+                Placement::Measuring => band.border_t_1().opacity(0.),
             })
             .children(entries)
             .children(sections)
             .children(note.map(|note| div().w_full().child(note)))
-            .children(measure)
             .test_support();
-        let slot = div()
-            .relative()
-            .flex_none()
+        // 帯を本文の場所の端に重ねる枠。余白も枠線も持たないので、中に重ねた測る要素は帯の全体と同じ場所になる
+        // （帯の中に置くと、帯の余白と枠線の内側しか測れない）
+        let frame = div()
+            .absolute()
+            .left_0()
             .w_full()
-            .h_0()
+            .map(|frame| match placement {
+                Placement::Top => frame.top_0(),
+                Placement::Bottom | Placement::Measuring => frame.bottom_0(),
+            })
             .child(band)
-            .into_any_element();
-        match placement {
-            Placement::Top => slots.top = Some(slot),
-            Placement::Bottom | Placement::Measuring => slots.bottom = Some(slot),
-        }
-        slots
+            .children(measure);
+        Some(frame.into_any_element())
     }
 }
 

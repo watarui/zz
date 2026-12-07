@@ -6,8 +6,11 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Background, Bounds, Entity, Pixels, Quad, ScaledPixels, TestAppContext, VisualTestContext,
+};
 use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
@@ -15,10 +18,12 @@ use zz_core::vim::keymap::VimKey;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
+use super::super::find_bar::REPLACEMENT_ID;
 use super::super::key_guide::BAND_ID;
 use super::super::status_bar::{KEY_GUIDE_HINT_ID, MODE_BADGE_ID};
+use super::super::table::TABLE_ID;
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
-use crate::actions::OpenFind;
+use crate::actions::{OpenFilter, OpenFind};
 use crate::test_support::render;
 
 const TEXT: &str = "first line\nsecond \"quoted\" line\nthird line\n";
@@ -67,6 +72,87 @@ fn contents(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(cha
 fn drawn(cx: &mut VisualTestContext) -> bool {
     render(cx);
     cx.update(|window, _| window.try_find(BAND_ID).is_some())
+}
+
+/// 帯を、重なるもの（本文の背景・上の余白・表のセルなど）よりあとに描いている（本文に隠れない）ことを確かめる。
+///
+/// 描いた画素を読む口はないので、描いた四角形の順で見る。GPUI は描いた四角形を、重なるものどうしは描いた順に
+/// 重ね、[`gpui_kit::Window::painted_quads`] はその重ねる順に並べて返す。帯の背景の四角形が、帯に重なるほかの
+/// どの四角形よりもあとに並んでいればよい。重なるものが 1 つもなければ確かめたことにならないので、それも落とす。
+/// 文字（本文の字）は四角形ではないので見ていない。重ねる順は四角形と同じく描いた順で決まる
+fn assert_band_drawn_over_the_body(cx: &mut VisualTestContext) {
+    render(cx);
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        let band = window.find(BAND_ID).bounds().scale(scale);
+        let fill = Background::from(cx.theme().status_bar);
+        // 描く前に画素へ寄せるので、1 画素までのずれは帯の中とみなす
+        let within = |bounds: &Bounds<ScaledPixels>| {
+            bounds.left().0 >= band.left().0 - 1.
+                && bounds.top().0 >= band.top().0 - 1.
+                && bounds.right().0 <= band.right().0 + 1.
+                && bounds.bottom().0 <= band.bottom().0 + 1.
+        };
+        let shown = |quad: &Quad| quad.bounds.intersect(&quad.content_mask.bounds);
+        let area = |bounds: Bounds<ScaledPixels>| bounds.size.width.0 * bounds.size.height.0;
+        let quads = window.painted_quads();
+        // 帯の背景（枠を描くときは、枠と中に分けて描く。中のいちばん広いもの）
+        let (band_index, band_quad) = quads
+            .iter()
+            .enumerate()
+            .filter(|(_, quad)| quad.background == fill && within(&quad.bounds))
+            .max_by(|(_, a), (_, b)| area(shown(a)).total_cmp(&area(shown(b))))
+            .expect("the band paints its background");
+        let band_area = shown(band_quad);
+        let under: Vec<usize> = quads
+            .iter()
+            .enumerate()
+            .filter(|(_, quad)| !within(&quad.bounds))
+            .filter(|(_, quad)| area(shown(quad).intersect(&band_area)) > 0.)
+            .map(|(index, _)| index)
+            .collect();
+        assert!(
+            !under.is_empty(),
+            "帯に重なる四角形がない（帯 {band_quad:?}）"
+        );
+        let over: Vec<&Quad> = under
+            .iter()
+            .filter(|index| **index > band_index)
+            .map(|index| &quads[*index])
+            .collect();
+        assert!(
+            over.is_empty(),
+            "帯よりあとに描いて帯に重なるもの: {over:?}（帯 {band_quad:?}）"
+        );
+    });
+}
+
+/// 本文の `offset` の位置（カーソルを置いたときの縦棒の場所）
+fn caret_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+) -> Bounds<Pixels> {
+    let caret = view.read_with(cx, |view, cx| {
+        view.editor.read(cx).range_to_bounds(&(offset..offset))
+    });
+    caret.expect("the offset is laid out")
+}
+
+/// カーソルの縦棒の場所
+fn caret(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let cursor = super::text_cursor(view, cx);
+    caret_at(view, cx, cursor)
+}
+
+/// カーソルを最後の行に置き、その行を画面のいちばん下にする。`G` はカーソルの下に余白を空けるので、ホイールで
+/// 表示だけを戻したのと同じく、カーソルを動かさずに余白の分だけ上へスクロールする
+fn cursor_on_the_bottom_row(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    keys(cx, "G");
+    render(cx);
+    let margin = isize::try_from(super::super::editor::SCROLL_MARGIN).unwrap_or_default();
+    view.update(cx, |view, cx| view.scroll_lines(-margin, cx));
+    render(cx);
 }
 
 #[gpui_kit::test]
@@ -328,6 +414,34 @@ fn the_band_moves_to_the_top_when_it_would_cover_the_cursor_row_of_the_table(
         assert!(cell.bottom() <= status_top, "{cell:?} {status_top:?}");
     });
     assert!(hints(&view, cx).is_some());
+    assert_band_drawn_over_the_body(cx);
+}
+
+/// 表表示で本文の上に絞り込みのバーがあっても、上の端に出す帯はバーのすぐ下（表の上の端）に出て、表の上に描く
+#[gpui_kit::test]
+fn the_band_at_the_top_sits_just_below_the_filter_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", &super::big(300, 3), table);
+    // どの行にも `r` があるので、絞り込んでも全部の行が残る
+    act(cx, OpenFilter);
+    keys(cx, "r<enter>G");
+    render(cx);
+    assert_eq!(super::cursor(&view, cx), (299, 0));
+    keys(cx, "d");
+    pause(cx);
+    render(cx);
+    render(cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        let cell = window.find(super::cell(299, 0)).bounds();
+        assert!(band.bottom() <= cell.top(), "{band:?} {cell:?}");
+        let pane = window.find(TABLE_ID).bounds();
+        assert!(
+            pane.top() > gpui_kit::px(0.),
+            "表の上にバーがある: {pane:?}"
+        );
+        assert_eq!(band.top(), pane.top(), "{band:?} {pane:?}");
+    });
+    assert_band_drawn_over_the_body(cx);
 }
 
 /// フォーカスがほかへ移ったら（検索バーを開いた）消える
@@ -369,32 +483,25 @@ fn the_band_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
         editor_before, editor_after,
         "本文の見えている行は変わらない"
     );
+    assert_band_drawn_over_the_body(cx);
 }
 
-/// カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）は、帯を本文の上の端に出す（本文は動かさない）
+/// カーソルの行が帯にかかるとき（画面のいちばん下の行にいる）は、帯を本文の上の端に出す（本文は動かさない）。
+/// 上の端でも、帯は本文の上に描く（本文に隠れない）
 #[gpui_kit::test]
 fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppContext) {
     let long = "line\n".repeat(300);
     let (view, cx) = open(cx, "a.txt", &long, |_| {});
-    keys(cx, "G");
-    render(cx);
-    // `G` はカーソルの下に余白を空けるので、ホイールで表示だけを戻したのと同じく、カーソルを動かさずに
-    // 余白の分だけ上へスクロールして、カーソルの行を画面のいちばん下にする
-    let margin = isize::try_from(super::super::editor::SCROLL_MARGIN).unwrap_or_default();
-    view.update(cx, |view, cx| view.scroll_lines(-margin, cx));
-    render(cx);
+    cursor_on_the_bottom_row(&view, cx);
     let rows_before = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
+    let caret_before = caret(&view, cx);
     keys(cx, "g");
     pause(cx);
     // 出す場所は、描いて帯の高さが分かってから決まる
     render(cx);
     render(cx);
-    let caret = view.read_with(cx, |view, cx| {
-        let state = view.editor.read(cx);
-        let cursor = state.cursor();
-        state.range_to_bounds(&(cursor..cursor))
-    });
-    let caret = caret.expect("the cursor is laid out");
+    let caret = caret(&view, cx);
+    assert_eq!(caret, caret_before, "カーソルの行の場所は変わらない");
     cx.update(|window, _| {
         let band = window.find(BAND_ID).bounds();
         assert!(band.bottom() <= caret.top(), "{band:?} {caret:?}");
@@ -405,6 +512,108 @@ fn the_band_moves_to_the_top_when_it_would_cover_the_cursor(cx: &mut TestAppCont
     let rows_after = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
     assert_eq!(rows_before, rows_after, "本文の見えている行は変わらない");
     assert!(hints(&view, cx).is_some());
+    assert_band_drawn_over_the_body(cx);
+}
+
+/// 基本のキーの一覧も、カーソルが画面のいちばん下の行にあるときに（ステータスバーの案内を押して）開くと、本文の
+/// 上の端に出て、本文の上に描く（実機で、上に置くと決まったまま見えなかったもの）
+#[gpui_kit::test]
+fn the_overview_at_the_top_is_drawn_over_the_body(cx: &mut TestAppContext) {
+    let long = "line\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &long, |_| {});
+    cursor_on_the_bottom_row(&view, cx);
+    click_hint(cx);
+    assert!(overview(&view, cx).is_some());
+    render(cx);
+    render(cx);
+    let caret = caret(&view, cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        assert!(band.bottom() <= caret.top(), "{band:?} {caret:?}");
+    });
+    assert_band_drawn_over_the_body(cx);
+}
+
+/// 本文の上にバー（検索バー）があっても、上の端に出す帯はバーのすぐ下（本文の上の端）に出て、本文の上に描く
+#[gpui_kit::test]
+fn the_band_at_the_top_sits_just_below_the_find_bar(cx: &mut TestAppContext) {
+    let long = "line\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &long, |_| {});
+    act(cx, OpenFind);
+    // バーは開いたまま、本文へフォーカスを戻す（本文を押したのと同じ）
+    cx.update(|window, cx| {
+        let holder = view.read(cx).focus.holder.clone();
+        window.focus(&holder, cx);
+    });
+    cx.run_until_parked();
+    cursor_on_the_bottom_row(&view, cx);
+    let state = view.read_with(cx, |view, _| view.find.machine().state());
+    assert_eq!(state, BarState::Open);
+    let first_row = view.read_with(cx, |view, cx| {
+        view.editor
+            .read(cx)
+            .visible_row_range()
+            .map(|rows| rows.start)
+    });
+    let first_row = caret_at(
+        &view,
+        cx,
+        first_row.expect("rows are laid out") * "line\n".len(),
+    );
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    render(cx);
+    render(cx);
+    let caret = caret(&view, cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        assert!(band.bottom() <= caret.top(), "{band:?} {caret:?}");
+        let bar_bottom = window.find(REPLACEMENT_ID).bounds().bottom();
+        assert!(bar_bottom <= band.top(), "{band:?} {bar_bottom:?}");
+        assert!(band.top() <= first_row.top(), "{band:?} {first_row:?}");
+    });
+    assert_band_drawn_over_the_body(cx);
+}
+
+/// 帯の場所は、帯の全体（上下の余白と枠線も）がカーソルの行にかかるかで決める: カーソルの行の下の端が、下に出した
+/// 帯の上の余白に少しだけかかるときも、上の端に出す
+#[gpui_kit::test]
+fn the_band_moves_to_the_top_when_its_top_padding_would_cover_the_cursor(cx: &mut TestAppContext) {
+    let line = "line\n";
+    let (view, cx) = open(cx, "a.txt", &line.repeat(300), |_| {});
+    // 下に出したときの帯の場所（カーソルは 1 行目で、帯にかからない）
+    keys(cx, "<f1>");
+    render(cx);
+    render(cx);
+    let band = cx.update(|window, _| window.find(BAND_ID).bounds());
+    let window_size = cx.update(|window, _| window.viewport_size());
+    keys(cx, "<f1>");
+    // 帯にかかるいちばん上の行にカーソルを置く
+    let rows = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
+    let row = rows
+        .expect("rows are laid out")
+        .find(|row| caret_at(&view, cx, row * line.len()).bottom() > band.top())
+        .expect("a row reaches the band");
+    keys(cx, &format!("{}G", row + 1));
+    render(cx);
+    let row_bounds = caret_at(&view, cx, row * line.len());
+    assert_eq!(caret(&view, cx), row_bounds, "スクロールしていない");
+    // ウインドウの高さを変えて、その行の下の端が帯の上の端から 2 px だけ帯にかかるようにする（帯の上の余白は 6 px）
+    let overlap = gpui_kit::px(2.);
+    let shift = row_bounds.bottom() - band.top() - overlap;
+    cx.simulate_resize(gpui_kit::size(
+        window_size.width,
+        window_size.height + shift,
+    ));
+    render(cx);
+    assert_eq!(caret(&view, cx), row_bounds, "本文は動かない");
+    keys(cx, "<f1>");
+    render(cx);
+    render(cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        assert!(band.bottom() <= row_bounds.top(), "{band:?} {row_bounds:?}");
+    });
 }
 
 /// 帯の中は段組み: 幅があれば横に並べ、狭ければ段を増やす（はみ出さない）
