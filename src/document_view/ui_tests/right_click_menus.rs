@@ -20,7 +20,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::super::context_menu::{self, Entry};
-use super::super::table::{self, Clicked, MenuScope, column_number_id, row_number_id};
+use super::super::table::{self, MenuContext, MenuScope, column_number_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
 use crate::actions::{FilterByCell, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -152,7 +152,7 @@ fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
     let expected = |read_only, filtering, on_header_row, has_header_row| {
         lines(table::table_menu(
-            Clicked {
+            MenuContext {
                 read_only,
                 filtering,
                 on_header_row,
@@ -215,7 +215,7 @@ fn press_item(cx: &mut VisualTestContext, label: &str) {
 /// 読み取り専用でも絞り込んでもいない、見出しの行がある表の、`scope` のメニューの並び
 fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
     lines(table::table_menu(
-        Clicked {
+        MenuContext {
             read_only: false,
             filtering: false,
             on_header_row,
@@ -261,7 +261,7 @@ fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {
         right_click_at(cx, position);
         assert_eq!(
             read_menu(cx),
-            table_lines(MenuScope::Table, true),
+            table_lines(MenuScope::Outside, true),
             "{place}"
         );
         assert_eq!(selection(&view, cx), Some((0, 0, 0, 1)), "{place}");

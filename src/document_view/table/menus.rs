@@ -15,7 +15,7 @@ use super::{
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
-use crate::registry::{self, CellMenuGroup, CellMenuState};
+use crate::registry::{self, CellMenuState, TableMenuGroup};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
@@ -64,7 +64,7 @@ fn sort_entries(read_only: bool) -> Vec<Entry> {
     clippy::struct_excessive_bools,
     reason = "互いに関わらない 4 つの様子で、それぞれが別の項目を選べなくする"
 )]
-pub(in crate::document_view) struct Clicked {
+pub(in crate::document_view) struct MenuContext {
     pub(in crate::document_view) read_only: bool,
     /// 絞り込んでいるか
     pub(in crate::document_view) filtering: bool,
@@ -73,7 +73,7 @@ pub(in crate::document_view) struct Clicked {
     pub(in crate::document_view) has_header_row: bool,
 }
 
-impl Clicked {
+impl MenuContext {
     /// 表に `state` と書いた項目を選べなくするか（もうそうなっている項目は選べなくして、今の扱いが分かるようにする）
     fn disables(self, state: CellMenuState) -> bool {
         match state {
@@ -94,24 +94,24 @@ pub(in crate::document_view) enum MenuScope {
     /// 行はあるがセルのない所（最後の列より右）: 行に当てる項目と、セルによらない項目
     Row,
     /// 行もない所（最後の行より下・左上の角など）: セルによらない項目だけ
-    Table,
+    Outside,
 }
 
 impl MenuScope {
     /// `group` の項目が当たるもの（セル・行・表）。右クリックした所にそれがなければ出さない
-    fn of(group: CellMenuGroup) -> Self {
+    fn of(group: TableMenuGroup) -> Self {
         match group {
-            CellMenuGroup::Copy
-            | CellMenuGroup::CopyAs
-            | CellMenuGroup::Paste
-            | CellMenuGroup::Columns
-            | CellMenuGroup::FilterByCell => Self::Cell,
-            CellMenuGroup::Rows | CellMenuGroup::HeaderRow => Self::Row,
-            CellMenuGroup::Sort
-            | CellMenuGroup::Filter
-            | CellMenuGroup::NoHeaderRow
-            | CellMenuGroup::View
-            | CellMenuGroup::Palette => Self::Table,
+            TableMenuGroup::Copy
+            | TableMenuGroup::CopyAs
+            | TableMenuGroup::Paste
+            | TableMenuGroup::Columns
+            | TableMenuGroup::FilterByCell => Self::Cell,
+            TableMenuGroup::Rows | TableMenuGroup::HeaderRow => Self::Row,
+            TableMenuGroup::Sort
+            | TableMenuGroup::Filter
+            | TableMenuGroup::NoHeaderRow
+            | TableMenuGroup::View
+            | TableMenuGroup::Palette => Self::Outside,
         }
     }
 
@@ -120,7 +120,7 @@ impl MenuScope {
         match self {
             Self::Cell => true,
             Self::Row => needs != Self::Cell,
-            Self::Table => needs == Self::Table,
+            Self::Outside => needs == Self::Outside,
         }
     }
 }
@@ -128,7 +128,7 @@ impl MenuScope {
 /// 表の右クリックメニューの並び: まとまりの順に、間に区切りを入れ、まとまりの中はコマンドの表の順。
 /// 並べ替えの区画の頭に「この列で並べ替え」（値の一覧から作る入れ子のメニュー）を置く。
 /// `scope` にないもの（セルのない所ではセル・列に当てる項目）は出さず、空になったまとまりは区切りごと除く
-pub(in crate::document_view) fn table_menu(clicked: Clicked, scope: MenuScope) -> Vec<Entry> {
+pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScope) -> Vec<Entry> {
     let commands = registry::commands();
     let group = |group| -> Vec<Entry> {
         if !scope.has(MenuScope::of(group)) {
@@ -138,7 +138,7 @@ pub(in crate::document_view) fn table_menu(clicked: Clicked, scope: MenuScope) -
             .iter()
             .filter_map(|command| {
                 let place = command
-                    .cell_menu
+                    .table_menu
                     .as_ref()
                     .filter(|place| place.group == group)?;
                 Some(Entry::Item {
@@ -149,7 +149,7 @@ pub(in crate::document_view) fn table_menu(clicked: Clicked, scope: MenuScope) -
             })
             .collect()
     };
-    let joined = |groups: &[CellMenuGroup]| -> Vec<Entry> {
+    let joined = |groups: &[TableMenuGroup]| -> Vec<Entry> {
         groups.iter().flat_map(|&each| group(each)).collect()
     };
     let sort_by_column = (scope == MenuScope::Cell).then(|| Entry::Submenu {
@@ -158,20 +158,20 @@ pub(in crate::document_view) fn table_menu(clicked: Clicked, scope: MenuScope) -
     });
     sections([
         joined(&[
-            CellMenuGroup::Copy,
-            CellMenuGroup::CopyAs,
-            CellMenuGroup::Paste,
+            TableMenuGroup::Copy,
+            TableMenuGroup::CopyAs,
+            TableMenuGroup::Paste,
         ]),
-        group(CellMenuGroup::Rows),
-        group(CellMenuGroup::Columns),
+        group(TableMenuGroup::Rows),
+        group(TableMenuGroup::Columns),
         sort_by_column
             .into_iter()
-            .chain(group(CellMenuGroup::Sort))
+            .chain(group(TableMenuGroup::Sort))
             .collect(),
-        joined(&[CellMenuGroup::FilterByCell, CellMenuGroup::Filter]),
-        joined(&[CellMenuGroup::HeaderRow, CellMenuGroup::NoHeaderRow]),
-        group(CellMenuGroup::View),
-        group(CellMenuGroup::Palette),
+        joined(&[TableMenuGroup::FilterByCell, TableMenuGroup::Filter]),
+        joined(&[TableMenuGroup::HeaderRow, TableMenuGroup::NoHeaderRow]),
+        group(TableMenuGroup::View),
+        group(TableMenuGroup::Palette),
     ])
 }
 
@@ -224,7 +224,7 @@ impl MenuTarget {
         match self {
             Self::Cell(_) | Self::Row(_) | Self::Column(_) => MenuScope::Cell,
             Self::RowEnd(_) => MenuScope::Row,
-            Self::Table => MenuScope::Table,
+            Self::Table => MenuScope::Outside,
         }
     }
 }
@@ -303,8 +303,8 @@ impl TablePane {
     }
 
     /// 右クリックしたときの表の様子
-    fn clicked(&self) -> Clicked {
-        Clicked {
+    fn clicked(&self) -> MenuContext {
+        MenuContext {
             read_only: self.access == Access::ReadOnly,
             filtering: self.filter.is_filtering(),
             on_header_row: self.header_row == Some(self.table.cursor().row),
@@ -320,9 +320,9 @@ mod tests {
     use zz_core::sheet::Rect;
 
     /// 右クリックしたときの表の様子の 16 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無）
-    fn every_clicked() -> Vec<Clicked> {
+    fn every_clicked() -> Vec<MenuContext> {
         (0..16)
-            .map(|bits: u8| Clicked {
+            .map(|bits: u8| MenuContext {
                 read_only: bits & 1 != 0,
                 filtering: bits & 2 != 0,
                 on_header_row: bits & 4 != 0,
@@ -341,13 +341,13 @@ mod tests {
             CellMenuState::DisabledOnHeaderRow,
             CellMenuState::DisabledWithoutHeaderRow,
         ];
-        let clicked = |read_only, filtering, on_header_row, has_header_row| Clicked {
+        let clicked = |read_only, filtering, on_header_row, has_header_row| MenuContext {
             read_only,
             filtering,
             on_header_row,
             has_header_row,
         };
-        let disables = |clicked: Clicked| states.map(|state| clicked.disables(state));
+        let disables = |clicked: MenuContext| states.map(|state| clicked.disables(state));
         // 書き換えられて、絞り込んでいて、見出しの行のほかを右クリックした: どれも選べる
         assert_eq!(disables(clicked(false, true, false, true)), [false; 5]);
         assert_eq!(
@@ -371,10 +371,10 @@ mod tests {
     /// コマンドの表で表のセルのメニューに置くとしたものは、どの様子でもちょうど 1 回出る。区切りは項目の間だけで、
     /// 同じ名前の項目が 2 つない（まとまりを足したのに [`table_menu`] に並べ忘れると見つかる）
     #[test]
-    fn every_command_for_the_cell_menu_is_placed_once_between_separators() {
+    fn every_command_for_the_table_menu_is_placed_once_between_separators() {
         let mut placed: Vec<&str> = registry::commands()
             .iter()
-            .filter(|command| command.cell_menu.is_some())
+            .filter(|command| command.table_menu.is_some())
             .map(|command| command.action.name())
             .collect();
         placed.sort_unstable();
@@ -421,7 +421,7 @@ mod tests {
         for clicked in every_clicked() {
             for (scope, expected) in [
                 (MenuScope::Row, names(&row)),
-                (MenuScope::Table, names(&table)),
+                (MenuScope::Outside, names(&table)),
             ] {
                 let entries = table_menu(clicked, scope);
                 assert_eq!(shown_actions(&entries), expected, "{scope:?} {clicked:?}");

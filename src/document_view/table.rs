@@ -92,7 +92,7 @@ pub(super) use input::Clip;
 pub use menus::sort_items;
 // 右クリックメニューを画面のテストで読む（OS のメニューは中を読めないので、macOS では画面のテストがない）
 #[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
-pub(super) use menus::{Clicked, MenuScope, table_menu};
+pub(super) use menus::{MenuContext, MenuScope, table_menu};
 
 // 列ごとの並べ替え（右クリックメニューの「この列で並べ替え」とパレットに、値の一覧から並べる。
 // 表のほかの Action は `crate::actions`）
