@@ -326,7 +326,7 @@ mod tests {
     /// どのタブでも、項目の主に出す名前をそのまま打つと、その項目がいちばん上に来る（あいまい検索の並び）
     #[test]
     fn typing_a_whole_name_puts_that_entry_first() {
-        use zz_core::pattern::fuzzy::{Query, rank};
+        use zz_core::app::fuzzy::{Query, rank};
         let others = [(DocumentId::new(1), "memo".to_string())];
         for scope in [Scope::Document { others: &others }, Scope::Diff] {
             let entries = entries(scope);

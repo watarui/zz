@@ -24,7 +24,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Styled as _, TestSupportExt as _, Window, div, px, relative,
 };
 use zz_core::app::finder::{Candidate, Preview, Source};
-use zz_core::pattern::fuzzy::{self, Query, Ranked};
+use zz_core::app::fuzzy::{self, Query, Ranked};
 
 use super::commands::{Colors, Marked};
 use super::{PaletteEvent, PaletteView};

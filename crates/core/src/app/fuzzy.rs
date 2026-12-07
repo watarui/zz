@@ -38,7 +38,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::lower;
+use crate::pattern::lower;
 
 /// 一致した 1 文字の点
 pub const MATCH: usize = 1;

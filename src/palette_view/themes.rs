@@ -10,8 +10,8 @@ use gpui_kit::component::{
     h_flex,
 };
 use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _, SharedString, Styled as _};
+use zz_core::app::fuzzy::{self, Query, Ranked};
 use zz_core::config::NonBlank;
-use zz_core::pattern::fuzzy::{self, Query, Ranked};
 
 use super::commands::{Colors, Marked};
 use crate::i18n::t;
