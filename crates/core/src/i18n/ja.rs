@@ -606,7 +606,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Find", "検索"),
     ("Find Bar", "検索バー"),
     ("Find Bar fields", "検索バーの入力欄"),
-    ("Find File", "ファイルを検索"),
     ("Find Next", "次を検索"),
     ("Find Previous", "前を検索"),
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
@@ -640,7 +639,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
     ),
-    ("Go to File…", "ファイルを検索…"),
+    ("Go to File", "ファイルへ移動"),
+    ("Go to File…", "ファイルへ移動…"),
     (
         "Go to tab by number (:b 3). :b# goes back to the tab you came from",
         "番号のタブへ移る（:b 3）。:b# は前にいたタブへ戻る",
@@ -1950,8 +1950,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Untracked", "追加前"),
     ("Up", "上へ"),
     (
-        "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux",
-        "一覧の上下。一覧の中では、Linux の Ctrl-P（ファイルを検索）より優先する",
+        "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux",
+        "一覧の上下。一覧の中では、Linux の Ctrl-P（ファイルへ移動）より優先する",
     ),
     ("Up one display row", "表示の 1 段上へ"),
     (

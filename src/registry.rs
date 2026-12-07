@@ -651,7 +651,7 @@ const INSERT_KEY_CLIPBOARD: &str = zz_core::text!(
 );
 /// 一覧の Ctrl-N / Ctrl-P
 const LIST_UP_DOWN: &str = zz_core::text!(
-    "Up and down in lists. Inside a list this wins over Ctrl-P (find file) on Linux"
+    "Up and down in lists. Inside a list this wins over Ctrl-P (go to file) on Linux"
 );
 /// 入力欄のやり直す（Linux の Ctrl-Shift-Z。macOS の Cmd-Shift-Z はエディタも割り当てる）
 const TEXT_FIELD_REDO: &str = zz_core::text!(
@@ -711,7 +711,7 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Workspace,
                 "palette: go to file",
-                zz_core::text!("Find File"),
+                zz_core::text!("Go to File"),
                 &["find file open recent"],
             )
             .menu(MenuGroup::ViewPickers, zz_core::text!("Go to File…")),

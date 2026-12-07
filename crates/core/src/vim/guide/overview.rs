@@ -294,7 +294,7 @@ mod tests {
                 LeaderCommand {
                     key: 'f',
                     command: CommandId::GoToFile,
-                    label: "Find File",
+                    label: "Go to File",
                 },
                 LeaderCommand {
                     key: '?',
@@ -343,7 +343,7 @@ mod tests {
             .collect();
         assert_eq!(
             entries,
-            [("Space f", "Find File"), ("Space ?", "Key Guide")]
+            [("Space f", "Go to File"), ("Space ?", "Key Guide")]
         );
         let comma = Leader {
             key: Some(Chord::Char(',')),
