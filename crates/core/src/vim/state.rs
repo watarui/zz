@@ -1096,7 +1096,7 @@ impl Memory {
 
 /// 記録中の変更
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Recording {
+pub struct ChangeRecording {
     pub keys: Vec<KeyInput>,
     /// Insert モードに入った位置（`Ctrl-R` で貼ったら、貼ったものの後ろ）
     pub insert_start: Option<usize>,
@@ -1294,7 +1294,7 @@ pub struct Memory {
     pub last_visual: Option<LastVisual>,
     /// `j` `k` `G` などで保ちたい列（見た目の列。Neovim の `curswant`）
     pub desired_column: Option<DisplayColumn>,
-    pub recording: Option<Recording>,
+    pub recording: Option<ChangeRecording>,
     /// `m` で付けた印（`a`〜`z`）
     pub marks: std::collections::BTreeMap<char, Mark>,
     /// `c` に文のモーション・テキストオブジェクト（`c)` `cas`）を当てて Insert モードに入ったときの、1 つ前の

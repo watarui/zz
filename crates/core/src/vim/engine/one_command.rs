@@ -24,7 +24,7 @@ use crate::text::TextSource;
 use crate::vim::command::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
-use crate::vim::state::{Continuation, Insert, Mode, OneCommand, Pending, Recording, Visual};
+use crate::vim::state::{ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -154,9 +154,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // `ins_need_undo`）
         self.save_line_on_next_change();
         // 打ち始めた所から `.` に残す（[`Self::start_typing`]。マクロも同じ）
-        self.vim.memory.recording = Some(Recording {
+        self.vim.memory.recording = Some(ChangeRecording {
             keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
-            ..Recording::default()
+            ..ChangeRecording::default()
         });
         if let Some(target) = target {
             self.move_cursor(target);

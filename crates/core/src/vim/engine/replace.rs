@@ -14,7 +14,9 @@ use std::ops::Range;
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
 use crate::vim::input::Event;
-use crate::vim::state::{AutoIndent, Inserted, Mode, Recording, Replace, ReplaceStart, Replaced};
+use crate::vim::state::{
+    AutoIndent, ChangeRecording, Inserted, Mode, Replace, ReplaceStart, Replaced,
+};
 use crate::vim::text::DisplayColumn;
 
 use super::Step;
@@ -140,10 +142,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             indent: AutoIndent::Kept,
         };
         if let Some(recording) = &mut self.vim.memory.recording {
-            *recording = Recording {
+            *recording = ChangeRecording {
                 keys: vec![KeyInput::plain(Key::Char('R'), Millis(0))],
                 operated: true,
-                ..Recording::default()
+                ..ChangeRecording::default()
             };
         }
     }
