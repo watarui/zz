@@ -507,7 +507,7 @@ pub enum Scope {
     Around,
 }
 
-/// 次の 1 文字を待つコマンド（`r` `f` `F` `t` `T`）
+/// 次の 1 文字を待つコマンド（`r` `f` `F` `t` `T` `m` `'` `` ` `` `q` `@` `"`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CharCommand {
     Replace,
