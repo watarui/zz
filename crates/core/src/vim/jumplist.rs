@@ -49,6 +49,21 @@ pub struct KeptJumps {
     pub(super) jumps: JumpList,
 }
 
+impl KeptJumps {
+    /// 取っておいた `''` を、カーソル（`cursor`）で決める（Neovim の `checkpcmark`）: まだ決めていない 1 つ前の `''` が
+    /// あり、カーソルが `''` と同じなら、`''` をそれに戻す。1 つ前のものは忘れる（2 度目からは何もしない）。
+    ///
+    /// Shell の `:g/pattern/norm` が、最初の行の最初のコマンドを打ち終えたときに呼ぶ（[`crate::vim::Vim::ended_command`]。
+    /// 取っておいたものは、`:g` が覚えた始める前の位置を `''` にし、その前の `''` を決めていないものとして持つ）
+    pub fn settle<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
+        if let Some(previous) = self.unsettled.take()
+            && self.context == Some(place_of(text, cursor))
+        {
+            self.context = Some(previous);
+        }
+    }
+}
+
 /// [`JumpList::go`] の結果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Went {

@@ -95,7 +95,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.out.push(VimEffect::RunNormal {
                     lines: lines.collect(),
                     keys,
-                    keeps_jumps: false,
+                    global_jumps: None,
                 });
             }
             ExCommand::Set(option, toggle) => self.out.push(VimEffect::SetOption(option, toggle)),

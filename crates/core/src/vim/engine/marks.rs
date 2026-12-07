@@ -15,6 +15,7 @@ use std::ops::Range;
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::effect::{Notice, VimEffect};
+use crate::vim::jumplist::KeptJumps;
 use crate::vim::keymap::Motion;
 use crate::vim::state::{Mark, MarkJump, Mode, Visual, VisualKind};
 
@@ -70,12 +71,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.mark_position(INSERT_MARK, MarkJump::Exact)
     }
 
-    /// 飛ぶ前の位置を覚える: ジャンプリストに足し、`''` にする（Neovim の `setpcmark`）。コマンドのあとのカーソルと
-    /// 比べない（[`Self::settle_jumps`] の `checkpcmark` をしない）ので、あとのカーソルを Shell が決めるとき
-    /// （`:g/pattern/norm`）だけ使う
-    pub(super) fn remember_jump(&mut self, from: usize) {
+    /// `:g/pattern/norm` の始める前の位置 `from` を飛ぶ前の位置として覚える: ジャンプリストに足し、`''` にする（Neovim の
+    /// `setpcmark`）。キーのあとのカーソルは Shell がキーを押してから決まるので、ここでは比べない（[`Self::settle_jumps`] の
+    /// `checkpcmark` をしない）。
+    ///
+    /// 返すのは、Shell がキーを押し終えたら戻す `''` とジャンプリスト。覚える前の `''` を決めていないものとして持ち、
+    /// 最初の行の最初のコマンドを打ち終えたときのカーソルで決める（[`KeptJumps::settle`]）
+    pub(super) fn remember_global_jump(&mut self, from: usize) -> KeptJumps {
+        let previous = self.vim.memory.marks.get(&CONTEXT_MARK).copied();
         self.record_jumps(&[from]);
         self.put_mark(CONTEXT_MARK, from);
+        let mut kept = self.vim.kept_jumps();
+        kept.unsettled = previous;
+        kept
     }
 
     /// 1 つのコマンドの中で飛ぶ前の位置として覚えた位置（`jumps`。古い順で、このコマンドを始める前のテキストの

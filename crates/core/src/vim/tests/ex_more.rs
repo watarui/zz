@@ -296,7 +296,7 @@ fn normal_runs_keys_on_each_line() {
         [VimEffect::RunNormal {
             lines: vec![0, 1, 2],
             keys: "A;".into(),
-            keeps_jumps: false,
+            global_jumps: None,
         }]
     );
     assert_eq!(
@@ -304,7 +304,7 @@ fn normal_runs_keys_on_each_line() {
         [VimEffect::RunNormal {
             lines: vec![1],
             keys: "x".into(),
-            keeps_jumps: false,
+            global_jumps: None,
         }]
     );
 }

@@ -51,12 +51,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let from = self.ex_cursor();
         match command {
             GlobalCommand::Normal(keys) => {
-                // あとのカーソルは Shell がキーを押してから決まるので、比べずに覚える
-                self.remember_jump(from);
+                let global_jumps = self.remember_global_jump(from);
                 self.out.push(VimEffect::RunNormal {
                     lines: marked,
                     keys,
-                    keeps_jumps: true,
+                    global_jumps: Some(global_jumps),
                 });
             }
             GlobalCommand::Ex(command) => {
