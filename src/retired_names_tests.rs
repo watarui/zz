@@ -81,6 +81,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("SearchError", "PatternError"),
     ("PatternSyntax", "PatternKind"),
     ("MarkKind", "MatchMarkKind"),
+    ("CloseSearch", "CloseFind"),
+    ("HideFind", "CloseFind"),
+    ("hide_find", "close_find"),
 ];
 
 /// フォルダの下の `.rs` すべて

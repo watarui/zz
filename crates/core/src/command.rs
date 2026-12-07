@@ -5,7 +5,7 @@
 //!
 //! 文字列の ID（`分類.すること`。`workspace.save`）は、ファイルに書く・読むとき（最近使ったコマンド）と、
 //! キーの台帳に出すときだけに使う（[`CommandId::as_str`] と [`CommandId::parse`]）。中では型で持つ。
-//! ID は利用者のファイルに残るので変えない。変種の名前は、ID から読める名前にする。
+//! 変種の名前は、ID から読める名前にする。
 
 /// 変種と ID の対応を 1 か所に書き、型・[`CommandId::ALL`]・[`CommandId::as_str`]・[`CommandId::parse`] を作る
 /// （変種を足すと 4 つが揃って増えるので、`ALL` に入れ忘れることがない）
@@ -87,7 +87,7 @@ command_ids! {
     UseSelectionForFind => "search.use_selection_for_find",
     FocusNextFindField => "search.focus_next_field",
     FocusPreviousFindField => "search.focus_previous_field",
-    CloseSearch => "search.close",
+    CloseFind => "find.close",
     // 編集
     Undo => "edit.undo",
     Redo => "edit.redo",

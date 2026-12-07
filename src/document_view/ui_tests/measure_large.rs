@@ -35,7 +35,7 @@ use super::super::DocumentView;
 use super::super::table::SortAscending;
 use super::{colored, open_in, table};
 use crate::actions::{
-    FitColumnWidths, HideFilter, HideFind, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
+    CloseFind, FitColumnWidths, HideFilter, NoHeaderRow, ResetColumnWidths, ShowFilter, ShowFind,
     ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleTable, ToggleWrap, UseRowAsHeader,
 };
 use crate::diff_view::DiffView;
@@ -184,7 +184,7 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     timed(cx, "find bar: open", |cx| act(cx, ShowFind));
     each(cx, "find bar: type", &["f", "o", "x"]);
     key(cx, "find bar: next", "<enter>");
-    timed(cx, "find bar: close", |cx| act(cx, HideFind));
+    timed(cx, "find bar: close", |cx| act(cx, CloseFind));
     key(cx, "insert with the last find kept: i", "i");
     each(cx, "insert with the last find kept", &["x"]);
     key(cx, "leave insert: <esc>", "<esc>");
@@ -285,7 +285,7 @@ fn measure_single_line_search(cx: &mut TestAppContext) {
     each(cx, "find bar: type", &["f", "o", "x"]);
     painted(cx, "find bar");
     key(cx, "find bar: next", "<enter>");
-    timed(cx, "find bar: close", |cx| act(cx, HideFind));
+    timed(cx, "find bar: close", |cx| act(cx, CloseFind));
     eprintln!("{}", crate::telemetry::report());
 }
 

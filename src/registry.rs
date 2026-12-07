@@ -42,11 +42,11 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, CloseOtherTabs, CloseTab, CloseTabsToRight,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, CloseFind, CloseOtherTabs, CloseTab, CloseTabsToRight,
     CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyAsMarkdown,
     CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
     FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, HideFilter, HideFind, HideSort, InsertColumnLeft, InsertColumnRight,
+    FocusPreviousFindField, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
     OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange, PreviousTab,
     Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
@@ -987,7 +987,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::FocusPreviousFindField, FocusPreviousFindField)
             .key_in(FIND_FIELDS, Exact("shift-tab"))
             .about(zz_core::text!("Previous Field of the Find Bar")),
-        command(CommandId::CloseSearch, HideFind)
+        command(CommandId::CloseFind, CloseFind)
             .key_in(FIND_BAR, Exact("escape"))
             .about(zz_core::text!("Close the Find Bar")),
         // MARK: 編集（エディタコンポーネントの Action）

@@ -723,7 +723,7 @@ impl DocumentView {
         element
             .on_action(cx.listener(Self::show_find))
             .on_action(cx.listener(Self::show_replace))
-            .on_action(cx.listener(Self::hide_find))
+            .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))

@@ -29,8 +29,8 @@ use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Label};
 use crate::actions::{
-    FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField, FocusPreviousFindField, HideFind,
-    ShowFind, ShowReplace, UseSelectionForFind,
+    CloseFind, FIND_BAR_CONTEXT, FindNext, FindPrevious, FocusNextFindField,
+    FocusPreviousFindField, ShowFind, ShowReplace, UseSelectionForFind,
 };
 use crate::i18n::{t, tf};
 
@@ -316,7 +316,12 @@ impl DocumentView {
         self.send_find(FindEvent::Show(Panel::FindAndReplace), window, cx);
     }
 
-    pub(super) fn hide_find(&mut self, _: &HideFind, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_find(
+        &mut self,
+        _: &CloseFind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.send_find(FindEvent::Hide, window, cx);
     }
 

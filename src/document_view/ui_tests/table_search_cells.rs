@@ -13,7 +13,7 @@ use zz_core::sheet::found::Hit;
 use super::super::DocumentView;
 use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
-use crate::actions::{FindPrevious, HideFilter, HideFind, ShowFilter, ShowFind, ToggleTable};
+use crate::actions::{CloseFind, FindPrevious, HideFilter, ShowFilter, ShowFind, ToggleTable};
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];
@@ -108,7 +108,7 @@ fn closing_the_bar_clears_the_colors(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     find(cx, "tokyo");
     assert_eq!(found_rows(&view, cx), [1, 3, 5]);
-    act(cx, HideFind);
+    act(cx, CloseFind);
     assert_eq!(found(&view, cx), NONE);
     assert_eq!(color(&view, cx, 1, 1), None);
     // 開き直すと、同じ語でまた塗る

@@ -94,7 +94,7 @@ gpui_kit::actions!(
         ShowFind,
         /// 検索・置換バーを開く
         ShowReplace,
-        HideFind,
+        CloseFind,
         FindNext,
         FindPrevious,
         /// 選択中の文字列を検索語にする
