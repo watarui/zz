@@ -497,11 +497,12 @@ impl DocumentView {
             }
             _ => self.run_find(event, window, cx),
         };
-        let outcome = match verdict {
-            Verdict::Allow => "done",
-            Verdict::Block => "refused, the tab is read only",
-        };
-        log::debug!("find bar: the {button} button was pressed ({outcome})");
+        match verdict {
+            Verdict::Allow => log::debug!("find bar: the {button} button was pressed (done)"),
+            Verdict::Block => log::debug!(
+                "find bar: the {button} button was pressed (refused, the tab is read only)"
+            ),
+        }
     }
 
     /// バーを開いて、検索欄にフォーカスする
