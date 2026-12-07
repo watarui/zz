@@ -7,14 +7,16 @@
 //! テストで確かめる。
 
 use gpui_kit::{
-    Context, Focusable as _, Global, KeyBinding, KeyContext, Keymap, Keystroke, KeystrokeEvent,
-    Window,
+    App, Context, Focusable as _, Global, KeyBinding, KeyContext, Keymap, Keystroke,
+    KeystrokeEvent, Window,
 };
 use zz_core::app::document::Verdict;
-use zz_core::key::{Key, KeyInput, Millis, Modifier};
+use zz_core::key::{Key, KeyInput, Millis, Modifier, VimKey};
+use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::transform::lists::Lists;
-use zz_core::vim::{Event, ModeKind};
+use zz_core::vim::keymap::{self, Bound, KeyCommand};
+use zz_core::vim::{Event, ModeKind, Place};
 
 use super::DocumentView;
 use super::edit_history::UndoDirection;
@@ -212,7 +214,12 @@ impl DocumentView {
             }
             KeyRoute::Vim(input) => {
                 self.clear_notice();
-                self.send_to_vim(Event::Key(input), window, cx)
+                let jump = self.jump_key(input);
+                let handled = self.send_to_vim(Event::Key(input), window, cx);
+                if let Some(direction) = jump {
+                    self.log_jump(direction, cx);
+                }
+                handled
             }
         };
         if handled {
@@ -226,6 +233,37 @@ impl DocumentView {
             return true;
         }
         false
+    }
+
+    /// Normal モードで、前置きなしに（回数は付けてよい）打ったジャンプリストをたどるキー（`Ctrl-O` `Ctrl-I`）なら、
+    /// その向き（たどれたかを、Vim に渡したあとでログに書く）
+    fn jump_key(&self, input: KeyInput) -> Option<Direction> {
+        let (Key::Char(ch), Modifier::Control) = (input.key, input.modifier) else {
+            return None;
+        };
+        let pending = self.vim.machine.pending_keys();
+        if self.vim.mode() != ModeKind::Normal || !pending.chars().all(|ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        match keymap::lookup(keymap::VIM, None, VimKey::Control(ch), Place::Normal) {
+            Some(Bound::Command(KeyCommand::Jump(direction))) => Some(direction),
+            _ => None,
+        }
+    }
+
+    /// ジャンプリストをたどるキーで動いたか、たどれなかったかと、そのあとのカーソル（`行:列`）を debug のログに書く。
+    /// Vim の状態機械はログを書かないので、Vim の結果を受け取ったここで書く
+    fn log_jump(&self, direction: Direction, cx: &App) {
+        let key = match direction {
+            Direction::Backward => "Ctrl-O",
+            Direction::Forward => "Ctrl-I",
+        };
+        let at = self.position(cx);
+        if self.vim.machine.failed() {
+            log::debug!("jump list: {key} could not move, cursor stays at {at}");
+        } else {
+            log::debug!("jump list: {key} moved the cursor to {at}");
+        }
     }
 
     /// Vim を使わないときの Enter・Tab・Shift-Tab（[`KeyRoute::List`]）: リストの項目の行なら、Insert モードの Vim と

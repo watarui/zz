@@ -14,11 +14,17 @@
 //! （読み取り専用なら断って、プレビューは出したまま）、Esc でプレビューだけを閉じる（もう 1 回でバーを閉じる）。
 //! 打つ途中で一致がなくなっても閉じず、0 件のプレビューにする。比べる元は、今の版の全文の写し（[`TextCopy`]）を
 //! そのまま使う（写し直さない）。プレビューはフォーカスを取らないので、押しても置換欄の Enter が効く。
+//!
+//! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（効いたか断ったか）と、プレビューを当てた・閉じたは、
+//! `find bar:` `replace preview:` で始まる debug のログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。
+//! 書くのは件数・行と列・欄やボタンの名前だけで、検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が
+//! 変わって一致を選び直すときは書かない
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -120,7 +126,9 @@ impl FindBarView {
                     InputEvent::PressEnter {
                         secondary: false, ..
                     } => match this.find.state() {
-                        BarState::Previewing => this.apply_preview(window, cx),
+                        BarState::Previewing => {
+                            let _verdict = this.apply_preview(window, cx);
+                        }
                         BarState::Hidden | BarState::Open => {
                             this.send_find(FindEvent::ReplaceCurrent, window, cx);
                         }
@@ -377,9 +385,23 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _verdict = self.run_find(event, window, cx);
+    }
+
+    /// [`Self::send_find`] の中身。置き換えを読み取り専用で止めたら [`Verdict::Block`]（ボタンのログに出す）
+    fn run_find(
+        &mut self,
+        event: FindEvent<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Verdict {
         let text = (&self.text_copy, self.document.generation());
         let state_before = self.find.state();
+        let logged = LoggedEvent::of(&event);
         let mut moved = false;
+        let mut verdict = Verdict::Allow;
+        // 選んだ所（すべて置換したあとのカーソル。ログに書く）
+        let mut cursor = None;
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
@@ -388,6 +410,10 @@ impl DocumentView {
                     if self.active_vim().is_some() {
                         self.vim.machine.leave_visual();
                     }
+                    if logged.logs_selection() {
+                        self.log_selected_match(range.start, cx);
+                    }
+                    cursor = Some(range.start);
                     self.select(range, cx);
                     // 検索が選んだ範囲を、マウスでの選択と取り違えて Vim に渡さない
                     // （渡すと Vim がフォーカスをエディタ側へ戻し、入力欄から外れる）
@@ -401,23 +427,73 @@ impl DocumentView {
                     // 次の一致を選ぶ・置き換えた数を知らせる）は、置き換えなかったテキストには合わないので当てない
                     let change = TextChange::Replace { range, text: &text };
                     if self.change_text(change, window, cx) == Verdict::Block {
+                        log::debug!("find bar: replacing refused, the tab is read only");
+                        verdict = Verdict::Block;
                         break;
                     }
                     moved = true;
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
-                FindBarEffect::Notify(notice) => self.show_notice(&notice),
+                FindBarEffect::Notify(notice) => {
+                    if let FindNotice::Replaced(count) = notice {
+                        let at = cursor.map_or_else(String::new, |at| self.position_of(at, cx));
+                        logged.log_replaced(count, &at);
+                    }
+                    self.show_notice(&notice);
+                }
             }
         }
+        let state = self.find.state();
+        logged.log_state_change(state_before, state);
         // バーかプレビューを開いた・閉じた（プレビューを当てると閉じる）なら、本文の高さが変わってから見せる。
         // 本文が高くなったら、最後の行より下の余分な空きも詰める（動かずに閉じただけでも）
-        let resized = self.find.state() != state_before;
+        let resized = state != state_before;
         if moved {
             Self::reveal_later(resized, window, cx);
         } else if resized {
             self.fit_after_next_layout(cx);
         }
         cx.notify();
+        verdict
+    }
+
+    /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く
+    fn log_selected_match(&self, start: usize, cx: &App) {
+        let bar = &self.find.machine;
+        log::debug!(
+            "find bar: match {} of {} selected at {}",
+            bar.current().map_or(0, |current| current + 1),
+            bar.matches().len(),
+            self.position_of(start, cx)
+        );
+    }
+
+    /// テキストの `offset` の `行:列`（1 始まりで、列は文字で数える。ステータスバーと同じ形）
+    fn position_of(&self, offset: usize, cx: &App) -> String {
+        let at = self.editor.read(cx).text().offset_to_position(offset);
+        format!("{}:{}", at.line + 1, at.character + 1)
+    }
+
+    /// 検索バーのボタン（名前は `button`）を押した: `event` を渡し、どのボタンか、効いたか断ったかをログに書く。
+    /// プレビュー中のすべて置換と適用は、プレビューを当てる（読み取り専用なら断って、プレビューは出したまま）
+    fn press_find_button(
+        &mut self,
+        button: &'static str,
+        event: FindEvent<'static>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let verdict = match (event, self.find.state()) {
+            (FindEvent::ReplaceAll | FindEvent::Apply, BarState::Previewing) => {
+                self.apply_preview(window, cx)
+            }
+            _ => self.run_find(event, window, cx),
+        };
+        let outcome = match verdict {
+            Verdict::Allow => "done",
+            Verdict::Block => "refused, the tab is read only",
+        };
+        log::debug!("find bar: the {button} button was pressed ({outcome})");
     }
 
     /// バーを開いて、検索欄にフォーカスする
@@ -437,11 +513,12 @@ impl DocumentView {
 
     /// プレビューを当てる（プレビュー中の Enter・`Apply`・すべて置換のボタン）。読み取り専用なら、状態機械に渡す前に
     /// 断って、プレビューは出したまま（渡すと、状態機械は置き換えを頼む前にプレビューを閉じる）
-    fn apply_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Verdict {
         if self.admit_edit(cx) == Verdict::Block {
-            return;
+            log::debug!("replace preview: applying refused, the tab is read only");
+            return Verdict::Block;
         }
-        self.send_find(FindEvent::Apply, window, cx);
+        self.run_find(FindEvent::Apply, window, cx)
     }
 
     /// Esc: プレビュー中ならプレビューだけを閉じる（もう 1 回でバーを閉じる）
@@ -513,7 +590,7 @@ impl FindBarView {
                     bar.case_sensitivity() == CaseSensitivity::Sensitive,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.send_find(FindEvent::ToggleCaseSensitivity, window, cx);
+                    this.press_find_button("case", FindEvent::ToggleCaseSensitivity, window, cx);
                 })),
             )
             .child(
@@ -524,7 +601,7 @@ impl FindBarView {
                     bar.pattern_kind() == PatternKind::Regex,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.send_find(FindEvent::ToggleRegex, window, cx);
+                    this.press_find_button("regex", FindEvent::ToggleRegex, window, cx);
                 })),
             )
             .child(
@@ -534,7 +611,8 @@ impl FindBarView {
                     .icon(IconName::ChevronUp)
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Next(Direction::Backward), window, cx);
+                        let event = FindEvent::Next(Direction::Backward);
+                        this.press_find_button("previous", event, window, cx);
                     })),
             )
             .child(
@@ -544,7 +622,8 @@ impl FindBarView {
                     .icon(IconName::ChevronDown)
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Next(Direction::Forward), window, cx);
+                        let event = FindEvent::Next(Direction::Forward);
+                        this.press_find_button("next", event, window, cx);
                     })),
             );
         let find_row = h_flex().gap_1().child(find_controls).child(
@@ -553,7 +632,7 @@ impl FindBarView {
                 .xsmall()
                 .icon(IconName::X)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.send_find(FindEvent::Hide, window, cx);
+                    this.press_find_button("hide", FindEvent::Hide, window, cx);
                 })),
         );
         let replace_row = self.render_replace_row(no_matches, cx);
@@ -621,7 +700,7 @@ impl FindBarView {
                     .label(t("Replace"))
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::ReplaceCurrent, window, cx);
+                        this.press_find_button("replace", FindEvent::ReplaceCurrent, window, cx);
                     })),
             )
             .child(
@@ -631,11 +710,8 @@ impl FindBarView {
                     .label(t("Replace All"))
                     .disabled(no_matches)
                     // プレビュー中は当てるのと同じ（読み取り専用なら断って、プレビューは出したまま）
-                    .on_click(cx.listener(|this, _, window, cx| match this.find.state() {
-                        BarState::Previewing => this.apply_preview(window, cx),
-                        BarState::Hidden | BarState::Open => {
-                            this.send_find(FindEvent::ReplaceAll, window, cx);
-                        }
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.press_find_button("replace-all", FindEvent::ReplaceAll, window, cx);
                     })),
             )
             .child(
@@ -645,7 +721,7 @@ impl FindBarView {
                     .label(t("Preview"))
                     .disabled(no_matches)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.send_find(FindEvent::Preview, window, cx);
+                        this.press_find_button("preview", FindEvent::Preview, window, cx);
                     })),
             )
             .child(
@@ -654,9 +730,93 @@ impl FindBarView {
                     .xsmall()
                     .label(t("Apply"))
                     .disabled(self.state() != BarState::Previewing)
-                    .on_click(cx.listener(|this, _, window, cx| this.apply_preview(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.press_find_button("apply", FindEvent::Apply, window, cx);
+                    })),
             )
             .into_any_element()
+    }
+}
+
+/// ログに書くための、検索バーに起きたことの見分け（検索語・置換文字列は持たない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoggedEvent {
+    /// バーを開いて、その欄にフォーカスする
+    Show(Field),
+    ReplaceAll,
+    /// プレビューを当てる
+    Apply,
+    /// 打つたび・テキストや選択が変わるたびに来るもの（一致を選び直してもログに書かない）
+    Quiet,
+    Other,
+}
+
+impl LoggedEvent {
+    fn of(event: &FindEvent<'_>) -> Self {
+        match event {
+            FindEvent::Show(field) => Self::Show(*field),
+            FindEvent::ReplaceAll => Self::ReplaceAll,
+            FindEvent::Apply => Self::Apply,
+            FindEvent::PatternChanged(_)
+            | FindEvent::ReplacementChanged(_)
+            | FindEvent::TextChanged
+            | FindEvent::SelectionChanged => Self::Quiet,
+            FindEvent::Hide
+            | FindEvent::ToggleCaseSensitivity
+            | FindEvent::ToggleRegex
+            | FindEvent::Next(_)
+            | FindEvent::ReplaceCurrent
+            | FindEvent::Preview
+            | FindEvent::HidePreview
+            | FindEvent::UseSelection => Self::Other,
+        }
+    }
+
+    /// 選んだ一致をログに書くか（すべて置換のあとのカーソルは一致ではないので、置き換えた数の行に書く）
+    fn logs_selection(self) -> bool {
+        matches!(self, Self::Show(_) | Self::Other)
+    }
+
+    /// すべて置換した数と、そのあとのカーソル（`at`。`行:列`）をログに書く
+    fn log_replaced(self, count: usize, at: &str) {
+        match self {
+            Self::Apply => {
+                log::debug!("replace preview: applied, {count} replaced, cursor at {at}")
+            }
+            Self::Show(_) | Self::ReplaceAll | Self::Quiet | Self::Other => {
+                log::debug!("find bar: replaced all, {count} replaced, cursor at {at}");
+            }
+        }
+    }
+
+    /// バーを開いた・閉じた、プレビューを閉じたをログに書く（プレビューを開いたことは、差分を数え終えてから
+    /// プレビューが書く。当てて閉じたことは、置き換えた数の行に書く）
+    fn log_state_change(self, before: BarState, after: BarState) {
+        match (before, after) {
+            (BarState::Hidden, BarState::Open | BarState::Previewing) => {
+                // 開くのは `Show` だけ（ほかで開いたら、欄を書かない）
+                match self {
+                    Self::Show(Field::Pattern) => {
+                        log::debug!("find bar: opened, focus on the search field");
+                    }
+                    Self::Show(Field::Replacement) => {
+                        log::debug!("find bar: opened, focus on the replace field");
+                    }
+                    Self::ReplaceAll | Self::Apply | Self::Quiet | Self::Other => {
+                        log::debug!("find bar: opened");
+                    }
+                }
+            }
+            (BarState::Open | BarState::Previewing, BarState::Hidden) => {
+                log::debug!("find bar: closed");
+            }
+            (BarState::Previewing, BarState::Open)
+                if !matches!(self, Self::Apply | Self::ReplaceAll) =>
+            {
+                log::debug!("replace preview: closed");
+            }
+            _ => {}
+        }
     }
 }
 

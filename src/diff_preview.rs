@@ -151,13 +151,27 @@ impl DiffPreview {
 
     /// 置き換えるものがない（0 件）と見せる。頼んでいた計算は捨てる（あとから古い差分が出てこないように）
     pub fn show_empty(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.shown, Shown::Computing) {
+            log::debug!("replace preview: shown, nothing to replace");
+        }
         self.computing = None;
         self.shown = Shown::Empty;
         cx.notify();
     }
 
-    /// 裏の計算が済んだ（捨てた仕事の結果はここに来ない）
+    /// 裏の計算が済んだ（捨てた仕事の結果はここに来ない）。開いて最初に見せるときだけ、置き換える数・増える行と
+    /// 減る行の数・一覧の段の数を debug のログに書く（打つたびに作り直したときは書かない）
     fn finish(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        if matches!(self.shown, Shown::Computing) {
+            let counts = comparison.diff.counts();
+            log::debug!(
+                "replace preview: shown, {} replacements, +{} -{} lines in {} rows",
+                comparison.replacements,
+                counts.added,
+                counts.removed,
+                unified_lines(&comparison.diff).len()
+            );
+        }
         self.computing = None;
         self.shown = Shown::Compared(Box::new(comparison));
         cx.notify();
