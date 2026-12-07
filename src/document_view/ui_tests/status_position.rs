@@ -1,4 +1,5 @@
-//! ステータスバーの位置の表記 `行:列`（テキスト・選んでいる間・表表示）と、カーソルの文字を調べる `ga` `g8`。
+//! ステータスバーの位置の表記（テキスト・選んでいる間の `行:列` と、表表示のセルの名前 `B3`）と、カーソルの文字を調べる
+//! `ga` `g8`。
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -47,13 +48,13 @@ fn selecting_without_vim_shows_the_caret_position(cx: &mut TestAppContext) {
     assert_eq!(position(&view, cx), "1:3");
 }
 
-/// 表表示は表の `行:列`
+/// 表表示はセルの名前（列は見出しの英字、行は左の行番号）
 #[gpui_kit::test]
-fn table_shows_row_and_column(cx: &mut TestAppContext) {
+fn table_shows_the_cell_name(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
-    assert_eq!(position(&view, cx), "1:1");
+    assert_eq!(position(&view, cx), "A1");
     keys(cx, "jjl");
-    assert_eq!(position(&view, cx), "3:2");
+    assert_eq!(position(&view, cx), "B3");
 }
 
 /// Vim の `ga` `g8` は、カーソルの文字の番号・UTF-8 のバイトをステータスバーの知らせに出す（エラーの色にしない）

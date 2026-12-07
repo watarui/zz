@@ -33,6 +33,7 @@
 //! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableAction`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする |
+//! | `sheet_command.rs` | 表に対する宣言的な操作（[`SheetCommand`]。Ex コマンドの `:B11` `:goto B11` から） |
 
 mod actions;
 mod clipboard;
@@ -44,6 +45,7 @@ mod mouse;
 mod operator;
 mod paste;
 mod selection;
+mod sheet_command;
 mod sync;
 mod vim_keys;
 
@@ -63,6 +65,7 @@ use crate::vim::{ModeKind, TabRequest};
 
 use super::document::Access;
 use operator::Register;
+pub use sheet_command::{SHEET_EX_COMMANDS, SheetCommand, SheetExEntry};
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
@@ -173,6 +176,8 @@ pub enum TableEvent<'a> {
     Filtered,
     /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableAction::Sort`] と同じ）
     SortByKeys(&'a SortKeys),
+    /// 表に対する操作（Ex コマンドの `:B11` など）
+    Command(SheetCommand),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -242,13 +247,21 @@ pub enum Notice {
     RowsYanked(usize),
     FewerRows(usize),
     MoreRows(usize),
+    /// 表の外のセルへ動こうとした（`last` は表の右下のセル）
+    NoSuchCell {
+        cell: CellPos,
+        last: CellPos,
+    },
 }
 
 impl Notice {
     /// エラーか（色を変えて出す）
     #[must_use]
     pub const fn is_error(self) -> bool {
-        matches!(self, Self::ReadOnly | Self::UnclosedQuote)
+        matches!(
+            self,
+            Self::ReadOnly | Self::UnclosedQuote | Self::NoSuchCell { .. }
+        )
     }
 
     /// 利用者に見せる文（Shell が今の言語にする）
@@ -262,6 +275,11 @@ impl Notice {
             Self::RowsYanked(count) => crate::message!("{} rows yanked", count),
             Self::FewerRows(count) => crate::message!("{} fewer rows", count),
             Self::MoreRows(count) => crate::message!("{} more rows", count),
+            Self::NoSuchCell { cell, last } => crate::message!(
+                "No such cell: {} (the last cell is {})",
+                cell.to_a1(),
+                last.to_a1()
+            ),
         }
     }
 }
@@ -436,6 +454,7 @@ impl Step<'_, '_> {
             TableEvent::Opened { offset } => self.opened(offset),
             TableEvent::Filtered => self.filtered(),
             TableEvent::SortByKeys(keys) => self.sort_by(keys),
+            TableEvent::Command(command) => self.run_command(command),
         }
         true
     }

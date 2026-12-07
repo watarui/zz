@@ -460,6 +460,28 @@ impl Doc {
             .map(|key| vec![codes(key.keys), self.cell(key.about)])
             .collect();
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
+        self.heading(3, crate::text!("Ex commands in the table"));
+        self.paragraph(crate::text!(
+            "Besides the Ex commands (chapter 4), : in the table view reads these. In the text view they are not commands."
+        ));
+        let rows: Vec<Vec<String>> = table::SHEET_EX_COMMANDS
+            .iter()
+            .map(|entry| {
+                vec![
+                    code(&format!(":{}", entry.name)),
+                    self.cell(entry.description),
+                    self.origin(entry.origin, &[]),
+                ]
+            })
+            .collect();
+        self.table(
+            &[
+                crate::text!("Command"),
+                crate::text!("Does"),
+                crate::text!("Neovim"),
+            ],
+            &rows,
+        );
     }
 
     fn ex_commands(&mut self) {
@@ -834,6 +856,34 @@ mod tests {
         ] {
             assert!(text.contains(&format!("\n{chapter}\n")), "{chapter}");
         }
+    }
+
+    /// 表表示でだけ読む Ex コマンド（`:B11` `:goto B11`）は、3 章の終わりに並び、4 章（どこでも読む Ex コマンド）には
+    /// 出さない。日本語では説明と Neovim との関係も訳す
+    #[test]
+    fn table_ex_commands_close_the_table_chapter() {
+        let text = ledger(UiLanguage::En);
+        let table = chapter(&text, 3);
+        let section = table
+            .split("### Ex commands in the table\n\n")
+            .nth(1)
+            .unwrap();
+        let rows: Vec<Vec<String>> = section
+            .lines()
+            .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
+            .skip(1)
+            .map(|line| cells(without_number(line)))
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(names, ["`:B11`", "`:goto B11`"]);
+        assert!(rows[0][2].starts_with("zz only: "), "{rows:?}");
+        assert!(rows[1][2].starts_with("differs: "), "{rows:?}");
+        assert!(!chapter(&text, 4).contains("B11"));
+        let japanese = ledger(UiLanguage::Ja);
+        let table = chapter(&japanese, 3);
+        assert!(table.contains("### 表の Ex コマンド\n"));
+        assert!(table.contains("そのセルへ移る"));
+        assert!(table.contains("Neovim の :goto"));
     }
 
     /// 割り当ての表のどの行のキーも、1 章に出る（`<Leader>` にした Space も、オペレータのあとの行が残る）

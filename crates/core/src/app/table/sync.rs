@@ -138,7 +138,7 @@ impl Step<'_, '_> {
     }
 
     /// セルへ、打ちかけのキーと選択を捨てて動く
-    fn jump(&mut self, pos: CellPos) {
+    pub(super) fn jump(&mut self, pos: CellPos) {
         self.table.pending = Pending::default();
         self.table.mode = Mode::Normal;
         self.table.cursor = self.sheet().clamp(pos);

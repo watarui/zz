@@ -37,7 +37,7 @@ fn header_row_stays_visible_when_scrolling(cx: &mut TestAppContext) {
     assert_eq!(body.len(), 399);
     cx.update(|window, cx| {
         window.render_frame(cx);
-        // 上から、列の番号・固定した 1 行目・2 行目
+        // 上から、列の名前・固定した 1 行目・2 行目
         let number = window.find(column_number_id(0)).bounds();
         let head = window.find(cell(0, 0)).bounds();
         let first = window.find(cell(1, 0)).bounds();
@@ -182,7 +182,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     act(cx, FilterByCellValue);
     assert_eq!(
         view.read_with(cx, DocumentView::table_filter).as_deref(),
-        Some("2=\"kyoto\"")
+        Some("B=\"kyoto\"")
     );
     assert_eq!(body(&view, cx), [4]);
     assert_eq!(cursor(&view, cx), (4, 1));

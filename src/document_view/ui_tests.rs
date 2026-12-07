@@ -42,6 +42,7 @@ mod selection_summary;
 mod shared_text;
 mod status_menus;
 mod status_position;
+mod table_a1;
 mod table_basic;
 mod table_column_lines;
 mod table_column_widths;

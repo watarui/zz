@@ -9,7 +9,7 @@
 //! `DataTable` に任せるのは、行と列の配置・見えている範囲だけを描くこと・スクロール・列の幅の変更。
 //! カーソルと選択は `DataTable` のものを使わず、セルを描くときに自分で塗る（`DataTable` は 1 つのセルしか選べないため）。
 //!
-//! 見出しの行（列名が書いてある行。ふつうは 1 行目）は、列の番号の下に固定して描き、スクロールさせない。
+//! 見出しの行（列名が書いてある行。ふつうは 1 行目）は、列の名前（A, B, C …）の下に固定して描き、スクロールさせない。
 //! 絞り込みはテキストを変えず、条件に合う行（[`Shown`]）だけを `DataTable` に並べる。
 //!
 //! エディタコンポーネントは表の下に隠したまま描く。元に戻す / やり直すはエディタコンポーネントのアクションでしか呼べず、
@@ -364,7 +364,7 @@ impl TablePane {
         let top = self.top.get();
         let row = self.table.cursor().row;
         let header_row = self.header_row();
-        // 見出しは、列の番号の段と、その下に固定した行
+        // 見出しは、列の名前の段と、その下に固定した行
         if header_row == Some(row) {
             return Some((top + height, top + height * 2.));
         }
@@ -389,10 +389,9 @@ impl TablePane {
         Some((row_top, row_top + height))
     }
 
-    /// ステータスバーに出す位置 `行:列`（1 始まり）
+    /// ステータスバーに出す位置。表計算ソフトと同じセルの名前（`B11`。列は表の上に出す名前、行は左の行番号）
     pub(super) fn position(&self) -> String {
-        let cursor = self.table.cursor();
-        format!("{}:{}", cursor.row + 1, cursor.column + 1)
+        self.table.cursor().to_a1()
     }
 
     /// 選んでいるセル（選んでいなければ `None`）。ステータスバーの要約が数える

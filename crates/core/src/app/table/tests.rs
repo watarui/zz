@@ -2435,3 +2435,116 @@ fn shift_press_after_a_row_selection_extends_from_the_cursor() {
     assert_eq!(table.table.mode(), ModeKind::Visual);
     assert_eq!(table.selection(), Some((1, 0, 2, 2)));
 }
+
+// MARK: 表のコマンド（`:B11` `:goto B11`）
+
+/// `:` のあとに打った文字列を表のコマンドとして読み、表に渡す
+fn go_to(table: &mut Harness, input: &str) {
+    let command = SheetCommand::parse_ex(input).expect("表のコマンド");
+    table.send(TableEvent::Command(command));
+}
+
+#[test]
+fn goto_moves_to_the_named_cell_and_drops_the_selection() {
+    let mut table = Harness::new(TABLE);
+    table.keys("vj");
+    go_to(&mut table, "C3");
+    assert_eq!(table.cursor(), (2, 2));
+    assert_eq!(table.selection(), None);
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    go_to(&mut table, "goto a1");
+    assert_eq!(table.cursor(), (0, 0));
+    assert_eq!(table.notices(), []);
+}
+
+/// 表の外のセル（右・下）は、知らせて動かない。知らせは誤りの色で、表の右下のセルを添える
+#[test]
+fn goto_outside_the_table_notifies_and_stays() {
+    let mut table = Harness::new(TABLE);
+    table.keys("jl");
+    go_to(&mut table, "D1");
+    go_to(&mut table, "A5");
+    assert_eq!(table.cursor(), (1, 1));
+    let last = CellPos::new(3, 2);
+    let notices = table.notices();
+    assert_eq!(
+        notices,
+        [
+            Notice::NoSuchCell {
+                cell: CellPos::new(0, 3),
+                last
+            },
+            Notice::NoSuchCell {
+                cell: CellPos::new(4, 0),
+                last
+            },
+        ]
+    );
+    assert_eq!(
+        notices[0].to_string(),
+        "No such cell: D1 (the last cell is C4)"
+    );
+    assert!(notices[0].is_error());
+}
+
+/// 行ごとにセルの数が違っても、列の数はいちばん長い行に合わせる（短い行の右の空のセルへも動ける）
+#[test]
+fn goto_reaches_the_empty_cells_right_of_a_short_row() {
+    let mut table = Harness::new("a,b,c\nd\n");
+    go_to(&mut table, "C2");
+    assert_eq!(table.cursor(), (1, 2));
+    assert_eq!(table.notices(), []);
+}
+
+/// 絞り込みで隠れた行へも動き、カーソルのある行として見せる（回数つきの `G` と同じ）
+#[test]
+fn goto_a_hidden_row_shows_it() {
+    let mut table = filtered("tokyo");
+    go_to(&mut table, "B3");
+    assert_eq!(table.cursor(), (2, 1));
+    assert_eq!(table.displayed(), [0, 1, 2, 3, 5]);
+}
+
+/// 見出しの行（1 行目）のセルも、ほかのセルと同じく名前で指せる
+#[test]
+fn goto_reaches_the_header_row() {
+    let mut table = Harness::new(PEOPLE);
+    table.keys("G");
+    go_to(&mut table, "B1");
+    assert_eq!(table.cursor(), (0, 1));
+}
+
+/// テキストを変えないので、読み取り専用のタブでも動く
+#[test]
+fn goto_works_in_a_read_only_tab() {
+    let mut table = Harness::new(TABLE);
+    table.access = Access::ReadOnly;
+    go_to(&mut table, "B4");
+    assert_eq!(table.cursor(), (3, 1));
+    assert_eq!(table.notices(), []);
+}
+
+/// セルを書いている途中は動かない（表の外で位置が決まったときと同じ）
+#[test]
+fn goto_while_editing_a_cell_stays() {
+    let mut table = Harness::new(TABLE);
+    table.keys("ax");
+    go_to(&mut table, "C3");
+    assert_eq!(table.cursor(), (0, 0));
+    assert_eq!(table.draft(), Some("ax"));
+}
+
+proptest! {
+    /// 表の中のセルならそこへ動き、外のセルなら知らせて動かない（テキストは変えない）
+    #[test]
+    fn goto_lands_on_the_cell_or_notifies(row in 0usize..8, column in 0usize..6) {
+        let mut table = Harness::new(TABLE);
+        table.keys("jl");
+        let pos = CellPos::new(row, column);
+        go_to(&mut table, &pos.to_a1());
+        let inside = row < 4 && column < 3;
+        prop_assert_eq!(table.cursor(), if inside { (row, column) } else { (1, 1) });
+        prop_assert_eq!(table.notices().is_empty(), inside);
+        prop_assert_eq!(table.text.as_str(), TABLE);
+    }
+}

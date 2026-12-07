@@ -51,9 +51,7 @@ pub(super) fn create(
             }
             InputEvent::PressEnter { .. } => {
                 let text = input.read(cx).value();
-                this.send_to_vim(Event::CommandLineSubmitted(&text), window, cx);
-                // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
-                this.table_follow_editor_later(window, cx);
+                this.submit_command_line(&text, window, cx);
             }
             _ => {}
         },
@@ -101,11 +99,25 @@ impl DocumentView {
     pub fn submit_ex_palette(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.ex_ui = ExUi::Palette { open: false };
         if self.vim.machine.command_line().is_some() {
-            self.send_to_vim(Event::CommandLineSubmitted(text), window, cx);
-            self.table_follow_editor_later(window, cx);
+            self.submit_command_line(text, window, cx);
         }
         self.sync_focus(window, cx);
         cx.notify();
+    }
+
+    /// コマンドラインで決めた（入力欄の Enter・パレット）。表表示の `:` の表のコマンド（`:B11`）なら表が受け、
+    /// ほか（検索の `/` `?` も）は Vim に渡す
+    fn submit_command_line(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ex = matches!(
+            self.vim.machine.command_line(),
+            Some((CommandLineKind::Ex, _))
+        );
+        if ex && self.table_ex(text, window, cx) {
+            return;
+        }
+        self.send_to_vim(Event::CommandLineSubmitted(text), window, cx);
+        // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
+        self.table_follow_editor_later(window, cx);
     }
 
     /// パレットを実行せずに閉じた: Vim のコマンドラインも閉じる

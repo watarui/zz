@@ -235,7 +235,7 @@ fn right_of(cx: &mut VisualTestContext, id: gpui_kit::ElementId) -> Point<Pixels
 }
 
 /// 表のセルのない所の右クリックメニュー: 行の、最後の列より右（固定した見出しの行でも）は、行に当てる項目と
-/// セルによらない項目。行もない所（最後の行より下・左上の角・列の番号の段の、最後の列より右）は、セルによらない
+/// セルによらない項目。行もない所（最後の行より下・左上の角・列の名前の段の、最後の列より右）は、セルによらない
 /// 項目だけ。行の右ではその行を選び、行のない所では選択を変えない
 #[gpui_kit::test]
 fn menus_without_a_cell_show_what_applies_there(cx: &mut TestAppContext) {

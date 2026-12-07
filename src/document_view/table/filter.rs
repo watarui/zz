@@ -64,7 +64,7 @@ impl FilterBar {
         cx: &mut App,
     ) {
         let placeholder = zz_core::text!(
-            "Filter (e.g. tokyo  City:osaka  3=abc  Value>=100  -draft  /^h\\d/  a OR b)"
+            "Filter (e.g. tokyo  City:osaka  C=abc  Value>=100  -draft  /^h\\d/  a OR b)"
         );
         self.input.update(cx, |input, cx| {
             input.set_placeholder(label(placeholder), window, cx);

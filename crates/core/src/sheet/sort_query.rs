@@ -6,16 +6,17 @@
 //!
 //! ```text
 //! Age             見出しが Age の列で（数は数として、ほかは文字列として。昇順）
-//! 3               3 列目で
+//! C               C 列（3 列目）で
 //! -Date           逆順（降順）
 //! Name:az         文字列として（:num 数、:date 日付、:len 文字数）
 //! "Unit price"    空白や : を含む列名はクォートで囲む（-"Unit price":num）
 //! Age -Date Name:az   Age が同じ行は Date の逆順で、それも同じ行は Name で
 //! ```
 //!
-//! 列は見出しの名前か番号（1 始まり）で指す。決め方は絞り込み（[`super::filter`]）と同じで、見出しの名前を先に見て、
-//! 大文字と小文字は区別しない。
+//! 列は見出しの名前か、表の上に出す列の名前（`A` `B` … `AA`。[`super::a1`]）で指す。決め方は絞り込み
+//! （[`super::filter`]）と同じで、見出しの名前を先に見て、大文字と小文字は区別しない。
 
+use super::a1::column_label;
 use super::edit::{Order, Sort, SortBy, SortKey, SortKeys};
 use super::filter::{lowercase, resolve};
 use super::{CellPos, Sheet};
@@ -30,7 +31,7 @@ pub struct SortQuery {
 /// 鍵の語 1 つ（`[-]列[:比べ方]`）
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Word {
-    /// 列の名前か番号（書かれたまま。クォートは外し、前後の空白は除く）
+    /// 見出しの名前か列の名前（書かれたまま。クォートは外し、前後の空白は除く）
     column: String,
     order: Order,
     by: Comparison,
@@ -63,7 +64,7 @@ impl Comparison {
 /// 読めない語
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SortError {
-    /// その名前・番号の列がない
+    /// その名前の列がない
     UnknownColumn(String),
     /// 知らない比べ方（`az` `num` `date` `len` のどれでもない）
     UnknownComparison(String),
@@ -225,7 +226,7 @@ impl Resolved {
 }
 
 /// `column` 列目（0 始まり）だけで並べる書き方。
-/// 見出しの名前で書けなければ番号で、どちらでもその列を指せなければ空
+/// 見出しの名前で書けなければ列の名前（`B`）で、どちらでもその列を指せなければ空
 #[must_use]
 pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize) -> String {
     let name = header.and_then(|row| {
@@ -236,7 +237,7 @@ pub fn query_for(sheet: &Sheet, text: &str, header: Option<usize>, column: usize
         column,
         sort: Order::Ascending.into(),
     }];
-    [name, Some((column + 1).to_string())]
+    [name, Some(column_label(column))]
         .into_iter()
         .flatten()
         .find(|query| {
@@ -293,7 +294,7 @@ impl Sorted {
     }
 }
 
-/// 並べ替えた鍵の並びを、知らせるための形にする。列は見出しの名前で（なければ番号で）呼ぶ
+/// 並べ替えた鍵の並びを、知らせるための形にする。列は見出しの名前で（なければ列の名前 `B` で）呼ぶ
 #[must_use]
 pub fn describe(sheet: &Sheet, text: &str, header: Option<usize>, keys: &SortKeys) -> Sorted {
     let name = |column: usize| {
@@ -301,7 +302,7 @@ pub fn describe(sheet: &Sheet, text: &str, header: Option<usize>, keys: &SortKey
             .map(|row| sheet.value(text, CellPos::new(row, column)))
             .map(|name| name.trim().to_string())
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| (column + 1).to_string())
+            .unwrap_or_else(|| column_label(column))
     };
     Sorted(
         keys.as_slice()
@@ -368,14 +369,19 @@ mod tests {
     }
 
     #[test]
-    fn refers_to_column_by_name_or_number() {
+    fn refers_to_column_by_name_or_letter() {
         assert_eq!(
             keys("age"),
             [(1, SortBy::Auto, UP)],
             "大文字と小文字は区別しない"
         );
-        assert_eq!(keys("2"), [(1, SortBy::Auto, UP)]);
-        assert_eq!(keys("-4:date"), [(3, SortBy::Date, DOWN)]);
+        assert_eq!(keys("B"), [(1, SortBy::Auto, UP)]);
+        assert_eq!(
+            keys("b"),
+            [(1, SortBy::Auto, UP)],
+            "列の名前も大文字と小文字は区別しない"
+        );
+        assert_eq!(keys("-D:date"), [(3, SortBy::Date, DOWN)]);
         assert_eq!(keys("\"Unit price\""), [(2, SortBy::Auto, UP)]);
         assert_eq!(keys("-\"unit price\":num"), [(2, SortBy::Number, DOWN)]);
         assert_eq!(keys("\"Unit price\":NUM"), [(2, SortBy::Number, UP)]);
@@ -412,8 +418,16 @@ mod tests {
             "読めた鍵は見出しに出す"
         );
         assert_eq!(resolved("Age Nope").ready(), None, "当てない");
-        assert_eq!(error("9"), Some(SortError::UnknownColumn("9".to_string())));
-        assert_eq!(error("0"), Some(SortError::UnknownColumn("0".to_string())));
+        assert_eq!(
+            error("E"),
+            Some(SortError::UnknownColumn("E".to_string())),
+            "表の外の列"
+        );
+        assert_eq!(
+            error("2"),
+            Some(SortError::UnknownColumn("2".to_string())),
+            "番号では指さない（表に出していない）"
+        );
         assert_eq!(error(":num"), Some(SortError::UnknownColumn(String::new())));
         assert_eq!(error("-"), Some(SortError::UnknownColumn("-".to_string())));
         // クォートの外の空白で語が切れる
@@ -443,12 +457,12 @@ mod tests {
             error("Age Name -age"),
             Some(SortError::DuplicateColumn("age".to_string()))
         );
-        // 名前と番号で同じ列を指しても 2 度目
+        // 見出しの名前と列の名前で同じ列を指しても 2 度目
         assert_eq!(
-            error("Age 2:num"),
-            Some(SortError::DuplicateColumn("2".to_string()))
+            error("Age B:num"),
+            Some(SortError::DuplicateColumn("B".to_string()))
         );
-        assert_eq!(keys("Age 2:num"), [(1, SortBy::Auto, UP)]);
+        assert_eq!(keys("Age B:num"), [(1, SortBy::Auto, UP)]);
     }
 
     #[test]
@@ -460,10 +474,10 @@ mod tests {
     }
 
     #[test]
-    fn without_header_refers_by_number_only() {
+    fn without_header_refers_by_letter_only() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
         let resolve = |query: &str| SortQuery::parse(query).resolve(&sheet, TEXT, None);
-        assert_eq!(resolve("2").keys().len(), 1);
+        assert_eq!(resolve("B").keys().len(), 1);
         assert_eq!(
             resolve("Age").error(),
             Some(&SortError::UnknownColumn("Age".to_string()))
@@ -494,25 +508,25 @@ mod tests {
 
     #[test]
     fn builds_query_for_a_column() {
-        let text = "Name,Unit price,a:b,-x,\"say \"\"hi\"\"\",,Name,3\n1,2,3,4,5,6,7,8\n";
+        let text = "Name,Unit price,a:b,-x,\"say \"\"hi\"\"\",,Name,B\n1,2,3,4,5,6,7,8\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
         let query = |column: usize| query_for(&sheet, text, Some(0), column);
         assert_eq!(query(0), "Name");
         assert_eq!(query(1), "\"Unit price\"");
         assert_eq!(query(2), "\"a:b\"");
         assert_eq!(query(3), "\"-x\"");
-        assert_eq!(query(4), "5", "クォートを含む名前は番号で");
-        assert_eq!(query(5), "6", "名前のない列は番号で");
-        assert_eq!(query(6), "7", "同じ名前の 2 つ目の列は番号で");
+        assert_eq!(query(4), "E", "クォートを含む名前は列の名前で");
+        assert_eq!(query(5), "F", "名前のない列は列の名前で");
+        assert_eq!(query(6), "G", "同じ名前の 2 つ目の列は列の名前で");
         assert_eq!(
             query(7),
-            "3",
-            "名前が番号に読める列は名前で（名前を先に見る）"
+            "B",
+            "名前が列の名前に読める列は名前で（名前を先に見る）"
         );
-        assert_eq!(query_for(&sheet, text, None, 0), "1");
+        assert_eq!(query_for(&sheet, text, None, 0), "A");
         assert_eq!(query_for(&sheet, text, None, 99), "", "表にない列");
-        // 番号がほかの列の名前になっていて、名前でも番号でも指せない列
-        let text = "x\"y\t1\n";
+        // 列の名前がほかの列の見出しの名前になっていて、どちらでも指せない列
+        let text = "x\"y\tA\n";
         let sheet = Sheet::parse(text, Delimiter::Tab);
         assert_eq!(query_for(&sheet, text, Some(0), 0), "");
     }
@@ -545,12 +559,12 @@ mod tests {
                 (name("Name"), Sort::new(SortBy::Text, UP)),
             ]
         );
-        // 見出しがなければ番号で呼ぶ
+        // 見出しがなければ列の名前で呼ぶ
         assert_eq!(
-            describe("-2 1:len", None).keys(),
+            describe("-B a:len", None).keys(),
             [
-                (name("2"), Sort::new(SortBy::Auto, DOWN)),
-                (name("1"), Sort::new(SortBy::Length, UP)),
+                (name("B"), Sort::new(SortBy::Auto, DOWN)),
+                (name("A"), Sort::new(SortBy::Length, UP)),
             ]
         );
     }
@@ -569,8 +583,8 @@ mod tests {
             );
             assert_eq!(resolved.keys(), [], "{query:?}");
         }
-        // 名前のない列は番号で指す
-        let resolved = SortQuery::parse("2").resolve(&sheet, text, Some(0));
+        // 名前のない列は列の名前で指す
+        let resolved = SortQuery::parse("B").resolve(&sheet, text, Some(0));
         assert_eq!(resolved.keys().len(), 1);
     }
 
@@ -586,13 +600,13 @@ mod tests {
         assert_eq!(query_for(&sheet, text, Some(0), 0), "\u{1c5}x");
     }
 
-    /// 見出しのセルに改行があれば、1 行の入力欄には番号で入れる
+    /// 見出しのセルに改行があれば、1 行の入力欄には列の名前で入れる
     #[test]
-    fn column_name_with_a_line_break_is_referred_to_by_number() {
+    fn column_name_with_a_line_break_is_referred_to_by_letter() {
         let text = "\"first\nname\",\"a\rb\",city\nx,y,z\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        assert_eq!(query_for(&sheet, text, Some(0), 0), "1");
-        assert_eq!(query_for(&sheet, text, Some(0), 1), "2");
+        assert_eq!(query_for(&sheet, text, Some(0), 0), "A");
+        assert_eq!(query_for(&sheet, text, Some(0), 1), "B");
         assert_eq!(query_for(&sheet, text, Some(0), 2), "city");
     }
 

@@ -60,7 +60,7 @@ impl SortBar {
 
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
     pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
-        let placeholder = zz_core::text!("Sort (e.g. Age  -Date  Name:az  3:num)");
+        let placeholder = zz_core::text!("Sort (e.g. Age  -Date  Name:az  C:num)");
         self.input.update(cx, |input, cx| {
             input.set_placeholder(label(placeholder), window, cx);
         });
