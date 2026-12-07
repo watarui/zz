@@ -121,7 +121,7 @@ pub struct Workspace {
     _watching_config: Task<()>,
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
-    told: std::cell::RefCell<Vec<String>>,
+    notices_shown: std::cell::RefCell<Vec<String>>,
 }
 
 /// 開くもの
@@ -184,7 +184,7 @@ impl Workspace {
             keymap: None,
             host,
             #[cfg(test)]
-            told: std::cell::RefCell::default(),
+            notices_shown: std::cell::RefCell::default(),
         };
         for session_tab in restored {
             let id = session_tab.tab.id;
@@ -639,7 +639,7 @@ impl Workspace {
 
     fn post_notice_text(&self, text: String, error: bool, cx: &mut Context<Self>) {
         #[cfg(test)]
-        self.told.borrow_mut().push(text.clone());
+        self.notices_shown.borrow_mut().push(text.clone());
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| view.post_notice_text(text, error, cx));
         }

@@ -15,7 +15,7 @@ use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_told, open, open_arguments, open_launched, open_with, pinned, scratch,
+    act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned, scratch,
     selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
     wait_for_persist, without_vim,
 };
@@ -204,7 +204,7 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
         failures[0].starts_with("Cannot read /w/gone.txt: "),
         "{failures:?}"
     );
-    assert_eq!(last_told(&workspace, cx), failures.first().cloned());
+    assert_eq!(last_notice(&workspace, cx), failures.first().cloned());
     // 変更前が読めないときも
     let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/old.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -450,7 +450,7 @@ fn a_missing_file_with_a_suffix_is_reported_by_the_name_as_written(cx: &mut Test
         failures[0].starts_with("Cannot open /w/gone.txt:3:4: "),
         "{failures:?}"
     );
-    assert_eq!(last_told(&workspace, cx), failures.first().cloned());
+    assert_eq!(last_notice(&workspace, cx), failures.first().cloned());
 }
 
 // ---- +行 ----

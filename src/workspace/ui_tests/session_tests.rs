@@ -8,8 +8,8 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
 
 use super::{
-    AFTER_PERSIST, act, file, input, open, open_path, open_with, press, primary, scratch,
-    selected_document_text, selected_path, session, told, wait_for_persist, without_vim,
+    AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
+    scratch, selected_document_text, selected_path, session, wait_for_persist, without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1};
 use crate::host::memory::{MemoryHost, PersistedSession};
@@ -174,7 +174,7 @@ fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
 
 /// セッションを書き出せなかったと知らせた回数
 fn session_failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    told(workspace, cx)
+    notices_shown(workspace, cx)
         .iter()
         .filter(|text| text.contains("session"))
         .count()
@@ -191,7 +191,7 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         1,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
     // 続けて書けなくても、もう知らせない
     act(cx, NewTab);
@@ -200,7 +200,7 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         1,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
     // 書けるようになってから、また書けなくなったら知らせる
     host.set_session_writable(true);
@@ -214,6 +214,6 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         session_failures(&workspace, cx),
         2,
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
 }

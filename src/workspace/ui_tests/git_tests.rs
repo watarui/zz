@@ -13,7 +13,7 @@ use zz_core::encoding::{LineEnding, SaveLineEndings, TextEncoding};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::{
-    act, input, last_told, open, open_path, open_with, selected, selected_diff, tab_ids,
+    act, input, last_notice, open, open_path, open_with, selected, selected_diff, tab_ids,
     without_vim,
 };
 use crate::host::memory::MemoryHost;
@@ -214,7 +214,7 @@ fn head_contents_in_an_unknown_encoding_are_reported(cx: &mut TestAppContext) {
     act(cx, CompareWithHead);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Cannot compare with HEAD: Unknown encoding")
     );
 }

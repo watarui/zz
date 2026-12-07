@@ -11,8 +11,9 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_told, open, open_path, open_with, palette_open, pinned, press, primary,
-    scratch, selected_document_text, selected_path, session, tab_ids, with_vim, without_vim,
+    act, file, input, last_notice, open, open_path, open_with, palette_open, pinned, press,
+    primary, scratch, selected_document_text, selected_path, session, tab_ids, with_vim,
+    without_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, NewTab, OpenFind,
@@ -97,9 +98,9 @@ fn two_closed_tabs_come_back_newest_first(cx: &mut TestAppContext) {
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/b.txt"))
     );
-    assert_eq!(last_told(&workspace, cx), None);
+    assert_eq!(last_notice(&workspace, cx), None);
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt", "/w/b.txt"]));
 }
 
@@ -121,7 +122,7 @@ fn a_file_that_is_already_open_is_skipped(cx: &mut TestAppContext) {
     assert_eq!(open_files(&workspace, cx), paths(&["/w/b.txt", "/w/a.txt"]));
     // 飛ばしたものは残っていない
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 同じファイルを 2 度閉じても、戻るのは 1 回（覚える規則そのものは Core のテスト）
@@ -135,9 +136,9 @@ fn a_file_closed_twice_comes_back_once(cx: &mut TestAppContext) {
     act(cx, CloseTab);
     act(cx, ReopenClosedTab);
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
-    assert_eq!(last_told(&workspace, cx), None);
+    assert_eq!(last_notice(&workspace, cx), None);
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
 }
 
@@ -151,7 +152,7 @@ fn a_scratchpad_is_not_remembered(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
     act(cx, ReopenClosedTab);
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 差分のタブは覚えない
@@ -167,7 +168,7 @@ fn a_diff_tab_is_not_remembered(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     act(cx, ReopenClosedTab);
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 何も閉じていなければ知らせるだけ
@@ -177,7 +178,7 @@ fn nothing_to_reopen_is_reported(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, None);
     act(cx, ReopenClosedTab);
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 「ほかを閉じる」は左から順に積むので、開き直すと右のものから戻る。
@@ -231,7 +232,7 @@ fn tabs_closed_by_quit_all_come_back_in_order(cx: &mut TestAppContext) {
         assert_eq!(selected_path(&workspace, cx), Some(PathBuf::from(expected)));
     }
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 保存していない変更を捨てて閉じたタブは、ディスクの中身で開く
@@ -251,7 +252,7 @@ fn a_tab_closed_with_unsaved_changes_reopens_from_the_disk(cx: &mut TestAppConte
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
     act(cx, CloseTab);
     cx.simulate_prompt_answer("Close");
     cx.run_until_parked();
@@ -279,7 +280,7 @@ fn a_file_that_is_gone_is_reported_and_forgotten(cx: &mut TestAppContext) {
     host.remove_file("/w/b.txt");
     act(cx, ReopenClosedTab);
     assert_eq!(open_files(&workspace, cx), paths(&[]));
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(message.starts_with("Cannot open /w/b.txt"), "{message}");
     // 次は、その前に閉じたもの
     act(cx, ReopenClosedTab);
@@ -379,7 +380,7 @@ fn reopen_all(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<
     let mut reopened = Vec::new();
     loop {
         act(cx, ReopenClosedTab);
-        if last_told(workspace, cx).as_deref() == Some(NOTHING) {
+        if last_notice(workspace, cx).as_deref() == Some(NOTHING) {
             return reopened;
         }
         reopened.extend(selected_path(workspace, cx));
@@ -493,7 +494,7 @@ fn a_file_open_under_another_name_is_skipped(cx: &mut TestAppContext) {
         assert_eq!(tab_ids(&workspace, cx).len(), 2, "{other_name}");
         act(cx, ReopenClosedTab);
         assert_eq!(
-            last_told(&workspace, cx).as_deref(),
+            last_notice(&workspace, cx).as_deref(),
             Some(NOTHING),
             "{other_name}"
         );
@@ -518,7 +519,7 @@ fn a_tab_opened_by_a_dotted_path_is_reopened_as_the_same_file(cx: &mut TestAppCo
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     // 2 度は戻らない
     act(cx, ReopenClosedTab);
-    assert_eq!(last_told(&workspace, cx).as_deref(), Some(NOTHING));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(NOTHING));
 }
 
 /// 無題のタブも、名前を付けて保存したあとはファイルのタブなので、閉じたら開き直せる

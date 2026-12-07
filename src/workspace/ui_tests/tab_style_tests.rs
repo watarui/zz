@@ -10,8 +10,8 @@ use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, TabStyle};
 
 use super::{
-    act, file, input, last_told, open, open_with, press, reload_settings, render, scratch, session,
-    with_vim,
+    act, file, input, last_notice, open, open_with, press, reload_settings, render, scratch,
+    session, with_vim,
 };
 use crate::actions::{
     CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, ToggleCommandPalette,
@@ -158,7 +158,7 @@ fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
     cycle(cx);
     assert_eq!(labels(&workspace, cx)[0], "very-lon…name.rs");
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: flexible")
     );
     cycle(cx);
@@ -166,7 +166,7 @@ fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
     cycle(cx);
     assert_eq!(labels(&workspace, cx)[0], LONG);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: full")
     );
     // 設定ファイルは書き換えない
@@ -190,7 +190,7 @@ fn colon_tabstyle_cycles_or_chooses_a_style(cx: &mut TestAppContext) {
     ex(cx, "tabstyle full");
     assert_eq!(labels(&workspace, cx)[0], LONG);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: full")
     );
     // 知らない名前は読めない Ex コマンドと同じ（スタイルは変えない）

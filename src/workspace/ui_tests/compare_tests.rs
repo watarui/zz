@@ -13,9 +13,9 @@ use zz_core::app::diff::{DiffInput, DiffLayout};
 use zz_core::app::tabs::TabId;
 
 use super::{
-    act, diff_highlights, file, input, last_told, open, open_path, open_vim, open_with, press,
-    reload_settings, scratch, selected, selected_diff, session, set_clipboard, tab_ids, told,
-    wait_for_persist, without_vim,
+    act, diff_highlights, file, input, last_notice, notices_shown, open, open_path, open_vim,
+    open_with, press, reload_settings, scratch, selected, selected_diff, session, set_clipboard,
+    tab_ids, wait_for_persist, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
@@ -100,7 +100,7 @@ fn a_scratchpad_cannot_be_compared_with_a_saved_file(cx: &mut TestAppContext) {
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Cannot compare: the tab has not been saved")
     );
 }
@@ -113,7 +113,7 @@ fn a_saved_file_that_is_gone_is_reported_instead_of_compared(cx: &mut TestAppCon
     host.remove_file("/w/a.txt");
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(message.starts_with("Cannot read /w/a.txt: "), "{message}");
 }
 
@@ -126,7 +126,7 @@ fn a_scratchpad_cannot_be_compared_with_head(cx: &mut TestAppContext) {
     act(cx, CompareWithHead);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Cannot compare: the tab has not been saved")
     );
 }
@@ -139,7 +139,7 @@ fn a_head_that_git_cannot_read_is_reported_instead_of_compared(cx: &mut TestAppC
     open_path(&workspace, cx, "/w/a.txt");
     act(cx, CompareWithHead);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(
         message.starts_with("Cannot compare with HEAD: "),
         "{message}"
@@ -167,7 +167,7 @@ fn an_empty_clipboard_is_reported_instead_of_compared(cx: &mut TestAppContext) {
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("No text on the clipboard")
     );
 }
@@ -246,7 +246,7 @@ fn cancelling_the_file_dialog_compares_nothing(cx: &mut TestAppContext) {
     cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 #[gpui_kit::test]
@@ -258,7 +258,7 @@ fn a_chosen_file_that_cannot_be_read_is_reported_instead_of_compared(cx: &mut Te
     cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/w/missing.txt")]));
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(
         message.starts_with("Cannot read /w/missing.txt: "),
         "{message}"
@@ -275,7 +275,7 @@ fn nothing_is_compared_while_a_diff_tab_is_selected(cx: &mut TestAppContext) {
     act(cx, CompareWithClipboard);
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 /// 差分のタブには失うものがないので、確かめずに閉じる
@@ -436,7 +436,7 @@ fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(selected(&workspace, cx), 1);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
     assert!(view.upgrade().is_none(), "the diff view is released");
 }
 

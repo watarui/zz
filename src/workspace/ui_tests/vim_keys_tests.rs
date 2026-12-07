@@ -19,7 +19,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::vim::ModeKind;
 
 use super::{
-    file, last_told, open_path, open_with, selected, selected_document_text, selected_path,
+    file, last_notice, open_path, open_with, selected, selected_document_text, selected_path,
     session, tab_ids,
 };
 use crate::document_view::DocumentView;
@@ -427,7 +427,7 @@ fn tabstyle_typed_in_the_table_changes_the_tab_bar(cx: &mut TestAppContext) {
     input(cx, "tabstyle minimal");
     press(cx, "enter");
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: minimal")
     );
 }

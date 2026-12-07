@@ -4,7 +4,7 @@
 //! タブの並びの決まりそのものは `zz-core` の `app::tabs` のテストにある。ここでは画面とのつなぎ込みを確かめる。
 //!
 //! 機能ごとのテストは子のモジュールに分ける。どれも、このファイルの「補助」の関数（ウインドウを出す `open`・
-//! Action を送る `act`・キーの `press`・文字の `input`・知らせた文の `told` など）を `super::` から使う。
+//! Action を送る `act`・キーの `press`・文字の `input`・知らせた文の `notices_shown` など）を `super::` から使う。
 //! 子のモジュールのファイル名は `_tests.rs` で終える（対訳表の照合 `catalog_tests` が、テストのファイルとして読み飛ばす）。
 //!
 //! | モジュール | 確かめること |
@@ -301,13 +301,13 @@ fn shown(
 }
 
 /// ステータスバーで知らせたこと（古い順）
-fn told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, _| workspace.told.borrow().clone())
+fn notices_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, _| workspace.notices_shown.borrow().clone())
 }
 
 /// 最後に知らせたこと
-fn last_told(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    told(workspace, cx).pop()
+fn last_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    notices_shown(workspace, cx).pop()
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
@@ -410,7 +410,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     assert_eq!(tab_ids(&workspace, cx), [4, 7, 10]);
     assert_eq!(selected(&workspace, cx), 10);
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt"))
     );
@@ -460,11 +460,11 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt")),
         "{:?}",
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
     );
 }
 
@@ -661,7 +661,7 @@ fn reopening_an_open_file_selects_its_tab_without_reading_it_again(cx: &mut Test
     open_path(&workspace, cx, "/w/a.txt");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 // ---- アプリのショートカットと Vim ----

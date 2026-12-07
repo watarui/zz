@@ -7,8 +7,8 @@ use zz_core::app::tabs::TabId;
 use zz_core::config::KeyStyle;
 
 use super::{
-    act, input, keymap, open, open_with, press, reload_settings, scratch, selected_document_text,
-    told, without_vim,
+    act, input, keymap, notices_shown, open, open_with, press, reload_settings, scratch,
+    selected_document_text, without_vim,
 };
 use crate::actions::SelectTheme;
 use crate::host::memory::MemoryHost;
@@ -29,7 +29,7 @@ fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestApp
     host.write_config("[editor]\n");
     reload_settings(cx);
     assert_eq!(
-        told(&workspace, cx).last().map(String::as_str),
+        notices_shown(&workspace, cx).last().map(String::as_str),
         Some("Settings reloaded")
     );
     assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
@@ -51,7 +51,7 @@ fn choosing_a_theme_keeps_vim_toggled_at_runtime(cx: &mut TestAppContext) {
     press(cx, "enter");
     reload_settings(cx);
     assert_eq!(
-        told(&workspace, cx).last().map(String::as_str),
+        notices_shown(&workspace, cx).last().map(String::as_str),
         Some("Settings reloaded")
     );
     assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
@@ -94,7 +94,7 @@ fn a_syntax_error_on_reload_keeps_the_current_settings(cx: &mut TestAppContext) 
     host.write_config("keymap = \n");
     reload_settings(cx);
     assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
-    let message = told(&workspace, cx).pop().unwrap_or_default();
+    let message = notices_shown(&workspace, cx).pop().unwrap_or_default();
     assert!(message.contains("config.toml"), "{message}");
     // 直せば読み直す
     host.write_config("keymap = \"vim\"\n");
@@ -112,7 +112,7 @@ fn reloaded_shortcuts_take_effect(cx: &mut TestAppContext) {
     };
     host.write_config("[keys.shortcuts]\n\"zz.show_keys\" = \"f1\"\n\"zz.show_key\" = \"f2\"\n");
     reload_settings(cx);
-    let message = told(&workspace, cx).pop().unwrap_or_default();
+    let message = notices_shown(&workspace, cx).pop().unwrap_or_default();
     assert!(
         message.contains("\"zz.show_key\" is not a command"),
         "{message}"

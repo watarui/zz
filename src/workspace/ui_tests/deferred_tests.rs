@@ -13,9 +13,9 @@ use zz_core::app::tabs::TabId;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
-    act, file, input, open, open_arguments, open_path, open_with, pinned, press, primary, scratch,
-    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, told,
-    wait_for_persist, with_vim, without_vim,
+    act, file, input, notices_shown, open, open_arguments, open_path, open_with, pinned, press,
+    primary, scratch, selected, selected_diff, selected_document_text, selected_path, session,
+    tab_ids, wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
@@ -264,7 +264,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         selected_document_text(&workspace, cx).as_deref(),
         Some("alpha\n")
     );
-    let messages = told(&workspace, cx);
+    let messages = notices_shown(&workspace, cx);
     assert!(
         messages
             .iter()
@@ -278,7 +278,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     assert_eq!(selected_path(&workspace, cx), None);
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
     assert!(
-        told(&workspace, cx)
+        notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt"))
     );
@@ -437,7 +437,7 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
     // 書かない読み取り専用のタブは、画面も作らない
     assert_eq!(created(&workspace, cx), [2, 3]);
     assert_eq!(
-        told(&workspace, cx).last().map(String::as_str),
+        notices_shown(&workspace, cx).last().map(String::as_str),
         Some("Read-only tabs were not saved: a.txt, c.txt")
     );
     write_all(cx, "wa!");

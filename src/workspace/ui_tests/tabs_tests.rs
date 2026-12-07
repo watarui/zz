@@ -13,9 +13,9 @@ use gpui_kit::{
 };
 
 use super::{
-    PaletteScope, act, empty_tabs, input, last_told, open, open_path, open_with, pinned, press,
-    primary, render, scratch, selected, selected_document_text, selected_path, session,
-    set_clipboard, shown, tab_ids, told, with_vim,
+    PaletteScope, act, empty_tabs, input, last_notice, notices_shown, open, open_path, open_with,
+    pinned, press, primary, render, scratch, selected, selected_document_text, selected_path,
+    session, set_clipboard, shown, tab_ids, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -198,7 +198,7 @@ fn copy_path_puts_the_file_path_on_the_clipboard(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("/w/a.txt"));
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Copied path: /w/a.txt")
     );
 }
@@ -209,7 +209,7 @@ fn copy_path_does_nothing_for_a_scratchpad(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
     act(cx, CopyPath);
     assert_eq!(cx.read_from_clipboard(), None);
-    assert_eq!(told(&workspace, cx), Vec::<String>::new());
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
 }
 
 // ---- ファイルを開く ----
@@ -266,11 +266,12 @@ fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppCo
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    let told = told(&workspace, cx);
+    let notices_shown = notices_shown(&workspace, cx);
     assert!(
-        told.iter()
+        notices_shown
+            .iter()
             .any(|text| text.starts_with("Cannot open /w/missing.txt: ")),
-        "{told:?}"
+        "{notices_shown:?}"
     );
 }
 
@@ -363,13 +364,13 @@ fn settings_and_log_that_cannot_be_opened_are_reported(cx: &mut TestAppContext) 
     let (workspace, cx) = open(cx, &host, None);
     act(cx, OpenSettings);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("no settings file in tests")
     );
     // ログを書く場所はアプリを起動したときに決まるので、テストではない
     act(cx, OpenLog);
     assert_eq!(
-        last_told(&workspace, cx).as_deref(),
+        last_notice(&workspace, cx).as_deref(),
         Some("Logging is not available")
     );
     assert_eq!(tab_ids(&workspace, cx), [1]);

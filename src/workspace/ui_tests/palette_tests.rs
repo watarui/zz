@@ -14,9 +14,9 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
 
 use super::{
-    PaletteScope, act, file, input, last_told, open, open_path, open_vim, open_with, palette_open,
-    press, primary, render, scratch, selected, selected_document_text, selected_path, session,
-    shown, tab_ids, with_vim, without_vim,
+    PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
+    palette_open, press, primary, render, scratch, selected, selected_document_text, selected_path,
+    session, shown, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
@@ -287,7 +287,7 @@ fn choosing_a_theme_keeps_it_applied_and_says_so(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(theme(cx), next);
     assert_eq!(
-        last_told(&workspace, cx),
+        last_notice(&workspace, cx),
         Some(format!("Theme set to {next}"))
     );
 }
@@ -319,7 +319,7 @@ fn a_recent_file_that_is_gone_is_reported_from_the_file_finder(cx: &mut TestAppC
     input(cx, "a.txt");
     press(cx, "enter");
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    let message = last_told(&workspace, cx).unwrap_or_default();
+    let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(message.starts_with("Cannot open /w/a.txt: "), "{message}");
 }
 
