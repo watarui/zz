@@ -1897,8 +1897,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Toggle Soft Wrap", "折り返しを切り替え"),
     ("Toggle Tab Pin", "タブのピン留めを切り替え"),
     (
-        "Toggle Table / Colored Text (CSV / TSV)",
-        "表 / 色分けしたテキストを切り替え（CSV / TSV）",
+        "Toggle Table View (CSV / TSV)",
+        "表表示を切り替え（CSV / TSV）",
     ),
     ("Toggle Vim", "Vim を切り替え"),
     ("Toggle Vim on / off", "Vim の ON / OFF を切り替え"),

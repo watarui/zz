@@ -1155,12 +1155,12 @@ pub fn commands() -> Vec<CommandRow> {
             .palette(
                 PaletteGroup::Table,
                 "table: toggle",
-                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+                zz_core::text!("Toggle Table View (CSV / TSV)"),
                 &["csv tsv grid spreadsheet"],
             )
             .menu(
                 MenuGroup::ViewToggles,
-                zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
+                zz_core::text!("Toggle Table View (CSV / TSV)"),
             )
             .table_menu(
                 TableMenuGroup::View,
