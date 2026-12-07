@@ -28,7 +28,7 @@ impl Motion {
                 | Self::Paragraph(_)
                 | Self::Sentence(_)
                 | Self::Mark { .. }
-                | Self::Change(_)
+                | Self::DiffChange(_)
                 | Self::Unclosed { .. }
         )
     }
@@ -553,7 +553,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 text.sentence_start(from, direction == Direction::Forward, count)?,
                 MotionKind::Exclusive,
             ),
-            Motion::Change(direction) => {
+            Motion::DiffChange(direction) => {
                 let target_line =
                     crate::vim::change_line(self.view.changes, line, direction, count)?;
                 (text.line_range(target_line).start, MotionKind::Exclusive)

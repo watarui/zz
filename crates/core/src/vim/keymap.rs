@@ -511,7 +511,7 @@ pub enum Motion {
         jump: MarkJump,
     },
     /// `]c` `[c`: 回数分先 / 前の変更の始まりの行の先頭（Neovim の差分モードと同じ）
-    Change(Direction),
+    DiffChange(Direction),
     /// `g0` `g^`（`first_non_blank`）: カーソルのある段（折り返した見た目の行）の頭・最初の空白でない文字
     ScreenRowStart {
         first_non_blank: bool,
@@ -837,10 +837,10 @@ pub const VIM: &[Binding] = &[
     scroll_to('z', ScreenPosition::Center),
     scroll_to('b', ScreenPosition::Bottom),
     // `]` `[` のあと
-    motion('c', Motion::Change(Direction::Forward))
+    motion('c', Motion::DiffChange(Direction::Forward))
         .after(Lead::Bracket(Direction::Forward))
         .differs(CHANGES_IN_ANY_TAB),
-    motion('c', Motion::Change(Direction::Backward))
+    motion('c', Motion::DiffChange(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward))
         .differs(CHANGES_IN_ANY_TAB),
     motion(')', unclosed('(', ')', Direction::Forward))

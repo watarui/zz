@@ -86,8 +86,8 @@ const fn motion_text(motion: Motion) -> &'static str {
         Motion::LineMiddle(_) => {
             crate::text!("Middle of the line (with a count, that percentage of its width)")
         }
-        Motion::Change(Forward) => crate::text!("Next change"),
-        Motion::Change(Backward) => crate::text!("Previous change"),
+        Motion::DiffChange(Forward) => crate::text!("Next change"),
+        Motion::DiffChange(Backward) => crate::text!("Previous change"),
         Motion::Unclosed {
             open, direction, ..
         } => match (open, direction) {
