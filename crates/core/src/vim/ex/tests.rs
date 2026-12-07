@@ -1,4 +1,4 @@
-use crate::search::{CaseChange, Replacement, ReplacementPiece};
+use crate::pattern::{CaseChange, Replacement, ReplacementPiece};
 
 use super::*;
 
@@ -254,7 +254,7 @@ fn parses_substitute() {
             pattern: "a/b".to_string(),
             replacement: "c".to_string(),
             occurrences: Occurrences::All,
-            case: Some(crate::search::CaseSensitivity::Sensitive),
+            case: Some(crate::pattern::CaseSensitivity::Sensitive),
         })
     );
     assert_eq!(

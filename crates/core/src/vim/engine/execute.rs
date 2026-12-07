@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use crate::config::TabWidth;
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;

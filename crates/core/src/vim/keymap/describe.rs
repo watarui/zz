@@ -4,7 +4,7 @@
 //! 文は短い英語の命令形（`crate::text!`。Shell が今の言語に訳す）で、キーの名前を入れない
 //! （割り当てを替えても嘘にならないように）。Normal と Visual で意味が違うものは、1 文に両方を書く。
 
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::vim::command::{Prompt, ScreenPosition};
 
 use super::{

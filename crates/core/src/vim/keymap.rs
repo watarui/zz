@@ -19,7 +19,7 @@
 //! `leader` で渡す。引くときは表より先に見る（[`lookup_with`]）。
 
 use crate::command::CommandId;
-use crate::search::Direction;
+use crate::pattern::Direction;
 
 /// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
 /// 文字だけで足りる

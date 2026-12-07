@@ -518,7 +518,7 @@ mod tests {
     /// コマンドの名前）
     #[test]
     fn every_hint_has_a_japanese_translation() {
-        use zz_core::search::Direction;
+        use zz_core::pattern::Direction;
         let after = |key: &'static str| {
             let mut harness = zz_core::vim::harness::Harness::new("a|b\n");
             harness.keys(key);

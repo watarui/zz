@@ -2,7 +2,7 @@
 //!
 //! Visual モードの `r` `~` は `visual.rs`、矩形選択では `block.rs`。
 
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::comments;
 use crate::vim::ex::Joining;

@@ -6,8 +6,8 @@
 
 use std::ops::Range;
 
-use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, Pattern, PatternKind};
+use crate::pattern::marks::{self, Mark};
+use crate::pattern::{CaseSensitivity, Pattern, PatternKind};
 use crate::text::TextSource;
 
 /// 強調表示するパターンと、大文字小文字の区別（ignorecase と smartcase を当てたもの）と、どの一致を
@@ -126,7 +126,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::search::marks::MarkKind;
+    use crate::pattern::marks::MarkKind;
     use crate::text::Buffer;
 
     const NONE: [Range<usize>; 0] = [];

@@ -1,10 +1,10 @@
 //! 検索（`/` `?` の確定とオフセット、`n` `N` `*` `#` `gn` `gN`）
 //!
-//! パターンは正規表現（[`crate::search`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
+//! パターンは正規表現（[`crate::pattern`]）。入力中に探す処理（インクリメンタルサーチ）は `command_line.rs`。
 
 use std::ops::Range;
 
-use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
+use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::state::{

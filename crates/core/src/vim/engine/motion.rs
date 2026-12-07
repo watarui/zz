@@ -5,7 +5,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::command::VimEffect;
 use crate::vim::input::{ScreenRows, Wrap};

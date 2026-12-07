@@ -22,7 +22,7 @@ use gpui_kit::{
     Action, AnyElement, FontWeight, HighlightStyle, Hsla, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, StyledText, div,
 };
-use zz_core::search::fuzzy::{self, Query, Ranked};
+use zz_core::pattern::fuzzy::{self, Query, Ranked};
 
 use super::PaletteEvent;
 use crate::i18n::t;

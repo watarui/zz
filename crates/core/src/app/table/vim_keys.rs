@@ -19,7 +19,7 @@ use super::operator::Operator;
 use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::vim::Prompt;
 use crate::vim::keymap::{
     self, Binding, Bound, Chord, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VisualKind,

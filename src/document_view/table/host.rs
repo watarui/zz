@@ -16,7 +16,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::{FindEvent, Panel};
 use zz_core::app::table::{FindRequest, Settings, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
-use zz_core::search::Direction;
+use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 use zz_core::sheet::found::Matches;

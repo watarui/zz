@@ -3,7 +3,7 @@
 //! 新しい順に並べ、同じコマンドは 1 つだけ、数は [`RecentCommands::LIMIT`] まで。フィールドを公開せず、
 //! [`RecentCommands::ran`] でしか足せないので、この 3 つは常に成り立つ。
 //! パレットは、入力が空なら最近使ったものを上に並べ、入力があれば点数が同じときだけ上にする
-//! （[`crate::search::fuzzy::rank`] の `preferred` に [`RecentCommands::order`] を渡す）。
+//! （[`crate::pattern::fuzzy::rank`] の `preferred` に [`RecentCommands::order`] を渡す）。
 //! 読み書き（どこにどう保存するか。ファイルには [`CommandId::as_str`] の ID で書く）は Shell が決める。
 
 use crate::command::CommandId;

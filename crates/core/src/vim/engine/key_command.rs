@@ -5,7 +5,7 @@
 //! 動く `;` `,`（片付けはモーションの側がする）。
 
 use crate::key::{Key, KeyInput, Millis};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::TextSource;
 use crate::vim::command::{Notice, Overwrite, ScreenPosition, VimEffect};
 use crate::vim::keymap::{InsertAt, KeyCommand, Motion, PutSide, Sign, tab_requests};

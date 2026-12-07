@@ -1,7 +1,7 @@
 //! 表の検索の色付け: 見えているセルのうち、検索の一致を含むセル。
 //!
 //! 一致は検索バーが探したテキストのバイト範囲（昇順で重ならず、空でない。
-//! [`crate::search::Pattern::find_all`] の結果）。セルの範囲は [`Sheet::cell_range`]（クォートも含む、テキストにあるそのまま）。
+//! [`crate::pattern::Pattern::find_all`] の結果）。セルの範囲は [`Sheet::cell_range`]（クォートも含む、テキストにあるそのまま）。
 //! 一致がセルの範囲と 1 バイトでも重なれば、そのセルは一致を含む:
 //! - 2 つ以上のセルにまたがる一致（正規表現の `a,b` など）は、またがるセルすべてに含める
 //! - 区切り・改行だけに一致したもの（`,` で探したときの区切りなど）は、どのセルにも含めない（表には描かない文字のため）
@@ -135,7 +135,7 @@ fn contains_match(ranges: &[Range<usize>], cell: &Range<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::{CaseSensitivity, Pattern, PatternKind};
+    use crate::pattern::{CaseSensitivity, Pattern, PatternKind};
     use crate::sheet::Delimiter;
     use proptest::prelude::*;
 

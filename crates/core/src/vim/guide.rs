@@ -22,7 +22,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::key::{Key, KeyInput, Modifier};
-use crate::search::Direction;
+use crate::pattern::Direction;
 use crate::text::{TextSource, floor_char_boundary, line_end};
 
 use super::Vim;

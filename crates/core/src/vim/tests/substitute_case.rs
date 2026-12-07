@@ -5,7 +5,7 @@
 use proptest::prelude::*;
 
 use super::Harness;
-use crate::search::Pattern;
+use crate::pattern::Pattern;
 
 /// `(テキスト, :s のあとに打つもの, 結果)`。カーソルは `|`
 fn check(cases: &[(&str, &str, &str)]) {
@@ -90,8 +90,8 @@ fn repeating_keeps_the_case_changes() {
 fn the_find_bar_template_does_not_change_case() {
     let query = Pattern::new(
         "a",
-        crate::search::PatternKind::Regex,
-        crate::search::CaseSensitivity::Sensitive,
+        crate::pattern::PatternKind::Regex,
+        crate::pattern::CaseSensitivity::Sensitive,
     )
     .unwrap();
     let replacement = query.replacement(r"\u$0\U$0");

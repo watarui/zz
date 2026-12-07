@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::Harness;
-use crate::search::marks::MarkKind::{self, Current, Match};
+use crate::pattern::marks::MarkKind::{self, Current, Match};
 
 const TEXT: &str = "|a b a\nb a b\nfoo";
 

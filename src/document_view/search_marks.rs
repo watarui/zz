@@ -29,7 +29,7 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window, canvas, point, px,
 };
 use zz_core::layout::selection::{self, Paint, Span};
-use zz_core::search::marks::{Mark, MarkKind};
+use zz_core::pattern::marks::{Mark, MarkKind};
 use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
@@ -190,7 +190,8 @@ impl LongLine {
         lines: &Range<usize>,
         drawn: Option<&[(usize, Range<usize>)]>,
     ) -> Option<Self> {
-        let line = |row: usize| zz_core::search::marks::line_span(text, row..row.saturating_add(1));
+        let line =
+            |row: usize| zz_core::pattern::marks::line_span(text, row..row.saturating_add(1));
         let end = lines.end.min(text.line_count());
         if !(lines.start..end).any(|row| line(row).is_some_and(|span| span.len() > LONG_LINE)) {
             return None;
@@ -405,7 +406,7 @@ impl SearchMarks {
     fn visible(&self, state: &EditorState) -> Vec<Mark> {
         let Some(span) = state
             .visible_row_range()
-            .and_then(|rows| zz_core::search::marks::line_span(&RopeText(state.text()), rows))
+            .and_then(|rows| zz_core::pattern::marks::line_span(&RopeText(state.text()), rows))
         else {
             return Vec::new();
         };

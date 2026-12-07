@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::search::{Pattern, Replacement};
+use crate::pattern::{Pattern, Replacement};
 use crate::text::TextSource;
 use crate::vim::command::Notice;
 use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};

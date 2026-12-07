@@ -13,7 +13,7 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::search::marks::MarkKind::{self, Current, Match};
+use zz_core::pattern::marks::MarkKind::{self, Current, Match};
 
 use super::super::DocumentView;
 use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};

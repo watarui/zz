@@ -11,8 +11,8 @@ use std::ops::Range;
 
 use crate::i18n::Message;
 
-use crate::search::marks::{self, Mark};
-use crate::search::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
+use crate::pattern::marks::{self, Mark};
+use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
 use crate::text::TextSource;
 
 /// バーの出し方
@@ -482,7 +482,7 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 )]
 mod tests {
     use super::*;
-    use crate::search::marks::MarkKind;
+    use crate::pattern::marks::MarkKind;
     use crate::text::Buffer;
 
     /// テキストと選択を持ち、バーの `FindEffect` を当てていく
