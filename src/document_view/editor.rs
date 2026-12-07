@@ -13,12 +13,12 @@
 
 use zz_core::text::TextSource as _;
 
-use crate::rope_text::RopeText;
+use crate::rope_text::{RopeText, diff_patch};
 use std::ops::Range;
 
 use gpui_kit::base::input::{
     Backspace, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
-    DeleteToPreviousWordStart, Enter, Indent, IndentInline, Outdent, OutdentInline,
+    DeleteToPreviousWordStart, Enter, Indent, IndentInline, Outdent, OutdentInline, Rope,
 };
 use gpui_kit::component::{
     ActiveTheme,
@@ -239,6 +239,50 @@ impl DocumentView {
             }
         }
         self.commit_history_step(cx);
+        Verdict::Allow
+    }
+
+    /// 全文を `rewrite` で書き換える（ウインドウからの頼み。テーマを選んだときに、開いている設定ファイルの
+    /// `theme.preset` の行を書き換える）。
+    ///
+    /// 変わった所だけを置き換える、利用者の編集 1 回にする（元に戻す 1 回で戻り、変更ありになる。読み取り専用なら
+    /// 当てずに [`Verdict::Block`] を返す。知らせるのは [`Self::change_text`]）。カーソルは同じ文字の上に残す
+    /// （変わった所の中にあれば、その頭へ）。変わる所がなければ何もしない。
+    ///
+    /// Vim の Insert・置換モードで打っている途中なら、打った分・あとで打つ分と別の段にし、Vim には入力がここで
+    /// 切れたと知らせる（Vim の外でカーソルを動かしたときと同じ。知らせないと、Vim が覚えている入力の始まりが
+    /// 書き換えでずれて、`Ctrl-U` などが違う所まで消す）
+    pub fn rewrite_text(
+        &mut self,
+        rewrite: impl FnOnce(&str) -> String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Verdict {
+        let rewritten = Rope::from(rewrite(&self.text(cx)).as_str());
+        let (patch, cursor) = {
+            let state = self.editor.read(cx);
+            (diff_patch(state.text(), &rewritten), state.cursor())
+        };
+        let Some(patch) = patch else {
+            return Verdict::Allow;
+        };
+        // 読み取り専用なら、段も Vim も動かす前に断る
+        if self.admit_edit(cx) == Verdict::Block {
+            return Verdict::Block;
+        }
+        self.catch_up_history(cx);
+        self.moved_while_typing(cursor, cx);
+        let change = TextChange::Replace {
+            range: patch.old_range(),
+            text: patch.new_text(),
+        };
+        if self.change_text(change, window, cx) == Verdict::Block {
+            return Verdict::Block;
+        }
+        self.cut_typing_step();
+        let cursor = patch.map_offset(cursor);
+        self.select(cursor..cursor, cx);
+        cx.notify();
         Verdict::Allow
     }
 

@@ -6,7 +6,8 @@
 //! - すべてを検索: コマンドパレットと同じ項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
 //!   プレビューはない）。選ばれたことの反映はコマンドパレット・ファイルの検索と同じ（[`super::palette_control`]）。
 //! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
-//!   `theme.preset` に書く。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
+//!   `theme.preset` に書く（設定ファイルをタブで開いていれば、ディスクでなくそのタブの文に）。Esc などで閉じたら
+//!   元のテーマに戻す（[`super::palette_control`]）。
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`go_to_file`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
@@ -15,17 +16,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
+use zz_core::app::document::Verdict;
 use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::search_everywhere;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
+use zz_core::config::edit::set_string;
 
 use super::Workspace;
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use crate::host::Host;
-use crate::i18n::tf;
+use crate::i18n::{t, tf};
 use crate::palette_view::{PaletteContent, PreviewSource};
+use crate::tab_content::TabContent;
 
 /// プレビューのために読む先頭の大きさ
 const PREVIEW_BYTES: u64 = 64 * 1024;
@@ -154,7 +158,7 @@ impl Workspace {
         crate::theme::apply(&config, window, cx);
     }
 
-    /// 選んだテーマを設定ファイルに書く（書いたら設定の読み直しで全体に当たる）
+    /// 選んだテーマをその場で全体に当てて、設定ファイルの `theme.preset` に書く（[`Self::write_theme`]）
     pub(super) fn choose_theme(
         &mut self,
         name: &NonBlank,
@@ -163,15 +167,54 @@ impl Workspace {
     ) {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
-        match self
-            .host
-            .set_config_string("theme", "preset", name.as_str())
-        {
+        match self.write_theme(name, window, cx) {
             Ok(()) => self.show_info(tf!("Theme set to {}", name), cx),
             Err(error) => self.show_error(
                 tf!("Cannot write the theme to the settings file: {}", error),
                 cx,
             ),
+        }
+    }
+
+    /// テーマを設定ファイルの `theme.preset` に書く。
+    ///
+    /// 設定ファイルをタブで開いていれば、ディスクではなくそのタブの文を書き換える（ふつうの編集なので元に戻せ、
+    /// タブは変更ありになる。保存は利用者がする）。ディスクに書くと、開いているタブの古い文をあとで保存したときに
+    /// 古いテーマで上書きしてしまうため。書き換えの計算は、ディスクに書くときと同じ Core の関数。
+    ///
+    /// まだ画面を作っていないタブは、読み込んでから書き換える（選ばない）。読み取り専用のタブと、2 つ以上のタブで
+    /// 開いているときは、どこにも書かずにわけを返す（どちらかに書くと、もう片方の古い文で上書きされうる）
+    fn write_theme(
+        &mut self,
+        name: &NonBlank,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let tabs: Vec<TabId> = match self.host.config_path() {
+            Some(path) => self.tabs_of_file(&path, cx).map(|(id, _)| id).collect(),
+            None => Vec::new(),
+        };
+        let id = match tabs.as_slice() {
+            [] => {
+                return self
+                    .host
+                    .set_config_string("theme", "preset", name.as_str());
+            }
+            [id] => *id,
+            _ => return Err(t("The settings file is open in more than one tab").to_string()),
+        };
+        self.load_deferred(id, window, cx)?;
+        // ファイルを開いているのは文書のタブだけ（差分ビューアにはパスがない）なので、読み込めば画面がある
+        // （なければ、開いていないときと同じくディスクに書く）
+        let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
+            return self
+                .host
+                .set_config_string("theme", "preset", name.as_str());
+        };
+        let rewrite = |text: &str| set_string(text, "theme", "preset", name.as_str());
+        match view.update(cx, |view, cx| view.rewrite_text(rewrite, window, cx)) {
+            Verdict::Allow => Ok(()),
+            Verdict::Block => Err(t("The settings file is open in a read-only tab").to_string()),
         }
     }
 }

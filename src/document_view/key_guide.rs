@@ -15,6 +15,8 @@
 //! いちばん先に見る。`<Leader>?` は `<Leader>` のキーで閉じ、続くキーで開き直さない）。
 //! ステータスバーの右端の案内を押しても、macOS のメニューバーの Help から選んでも同じように開く。
 //! Vim を使っていないとき・本文か表にフォーカスがないときは開かない。
+//! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key guide:` で始まる debug のログに書く
+//! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
 //! 帯は本文に重ねて描く（本文を動かさない）。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
@@ -67,7 +69,7 @@ pub(super) struct KeyGuideBand {
 }
 
 /// 帯を出す場所
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Placement {
     /// まだ決めていない。下に見えない帯を描いて、カーソルの行にかかるかを確かめる 1 フレーム
     #[default]
@@ -168,18 +170,65 @@ impl DocumentView {
                 .is_none_or(|pane| !pane.read(cx).is_editing())
     }
 
-    /// 基本のキーの一覧を開く / 閉じる（F1・`<Leader>?`・ステータスバーの案内）。出せないときは開かない
+    /// ログに書く、基本のキーの一覧を出せるかに効くもの（Vim・モード・フォーカス・表）。一覧が開かないときに
+    /// どの道で開かなかったかを、あとでログから見分ける
+    fn overview_conditions(&self, window: &Window, cx: &App) -> String {
+        let on_editor = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let on_holder = self.focus.holder.is_focused(window);
+        let table_editing = self.body.table().map(|pane| pane.read(cx).is_editing());
+        format!(
+            "vim = {}, mode = {:?}, editor focused = {on_editor}, holder focused = {on_holder}, \
+             focus in this tab = {}, table editing = {table_editing:?}, window focus = {:?}, \
+             holder = {:?}, window active = {}",
+            self.active_vim().is_some(),
+            self.shown_mode(cx),
+            self.has_focus(window, cx),
+            window.focused(cx),
+            self.focus.holder,
+            window.is_window_active(),
+        )
+    }
+
+    /// 基本のキーの一覧を開く / 閉じるコマンド（F1・`<Leader>?`・macOS のメニューバーの Help）
     pub(super) fn toggle_key_guide(
         &mut self,
         _: &ToggleKeyGuide,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.key_guide.overview {
+        self.toggle_overview("the command", window, cx);
+    }
+
+    /// 基本のキーの一覧を開く / 閉じる（[`Self::toggle_key_guide`] とステータスバーの案内）。出せないときは開かない。
+    /// 開いた / 閉じた / 開かなかったを、そのときのフォーカスなどと 1 行で debug のログに書く（`from`: 何で頼まれたか）
+    pub(super) fn toggle_overview(
+        &mut self,
+        from: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (overview, placement) = (self.key_guide.overview, self.key_guide.placement);
+        let done = if self.key_guide.overview {
             self.close_overview();
+            "closed"
         } else if self.overview_available(window, cx) {
             self.key_guide.overview = true;
             self.key_guide.placement = Placement::Measuring;
+            "opened"
+        } else {
+            "not opened (cannot be shown)"
+        };
+        log::debug!(
+            "key guide: overview {done} by {from} (before: overview = {overview}, placement = {placement:?}, closed by <Leader> = {}; {})",
+            self.key_guide.closed_by_leader,
+            self.overview_conditions(window, cx)
+        );
+        // 開いても、表の Vim が一覧を返さなければ何も出ない
+        if self.key_guide.overview
+            && log::log_enabled!(log::Level::Debug)
+            && self.shown_key_guide(cx).is_none()
+        {
+            log::debug!("key guide: overview opened, but there is nothing to show");
         }
         cx.notify();
     }
@@ -208,7 +257,17 @@ impl DocumentView {
         }
         self.close_overview();
         cx.notify();
-        keystroke.key == "escape" && !keystroke.modifiers.modified()
+        let used_up = keystroke.key == "escape" && !keystroke.modifiers.modified();
+        log::debug!(
+            "key guide: overview closed by the key {:?} ({})",
+            keystroke.key,
+            if used_up {
+                "used up"
+            } else {
+                "handled as usual"
+            }
+        );
+        used_up
     }
 
     /// 基本のキーの一覧を出しているか
@@ -246,9 +305,24 @@ impl DocumentView {
 
     /// `<Leader>` のあとのキーで呼ぶアプリのコマンド `command` を、呼ばずに捨てるか: 基本のキーの一覧をその
     /// `<Leader>` のキーで閉じたなら、一覧を開く / 閉じるコマンドは閉じたままにする（開き直さない。`<Leader>?` で
-    /// 開いた一覧を、同じ `<Leader>?` で閉じられるように）
+    /// 開いた一覧を、同じ `<Leader>?` で閉じられるように）。一覧を開く / 閉じるコマンドなら、どちらにしたかを
+    /// debug のログに書く
     pub(super) fn keeps_overview_closed(&self, command: CommandId) -> bool {
-        command == CommandId::ToggleKeyGuide && self.key_guide.closed_by_leader
+        if command != CommandId::ToggleKeyGuide {
+            return false;
+        }
+        let keeps = self.key_guide.closed_by_leader;
+        if keeps {
+            log::debug!(
+                "key guide: <Leader> command ignored, the same <Leader> key closed the overview"
+            );
+        } else {
+            log::debug!(
+                "key guide: <Leader> command sent to the focused element (overview = {})",
+                self.key_guide.overview
+            );
+        }
+        keeps
     }
 
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
@@ -256,6 +330,10 @@ impl DocumentView {
     /// 基本のキーの一覧は、出せなくなったら（フォーカスがほかへ移った・Vim をやめた）閉じる
     fn sync_key_guide(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.key_guide.overview && !self.overview_available(window, cx) {
+            log::debug!(
+                "key guide: overview closed, it can no longer be shown ({})",
+                self.overview_conditions(window, cx)
+            );
             self.close_overview();
         }
         let wait = self.key_guide_wait(window, cx);
@@ -328,6 +406,11 @@ impl DocumentView {
                             } else {
                                 Placement::Bottom
                             };
+                            log::debug!(
+                                "key guide: band placed at {:?} (cursor row covered = {covered}, overview = {})",
+                                this.key_guide.placement,
+                                this.key_guide.overview
+                            );
                             cx.notify();
                         }
                     });

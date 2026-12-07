@@ -141,6 +141,20 @@ impl TextPatch {
         (!self.is_noop()).then(|| self.offset + common_prefix(&self.old, &self.new))
     }
 
+    /// 当てる前のテキストの位置 `offset`（カーソルなど）が、当てた後のテキストでどこになるか。置き換える範囲の頭と
+    /// それより前は動かさず、範囲の終わりとそれより後ろは伸び縮みの分だけずらし、範囲の中は範囲の頭へ寄せる
+    #[must_use]
+    pub fn map_offset(&self, offset: usize) -> usize {
+        let range = self.old_range();
+        if offset <= range.start {
+            offset
+        } else if offset >= range.end {
+            offset - range.len() + self.new.len()
+        } else {
+            range.start
+        }
+    }
+
     /// `text` に当てられるか（範囲が中にあり、端が文字の境界で、置き換える所の文字列がパッチと同じ）。
     /// 写すのは範囲の分だけ
     ///

@@ -12,7 +12,7 @@
 //! | [`tab_bar`] | タイトルバー・タブの描画・右クリックメニュー | `tabs`（読むだけ）・`tab_bar` |
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
-//! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
+//! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空のスクラッチパッドを閉じる | `startup_problems`・`startup_scratches`（開き終えたら空にする） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
@@ -365,8 +365,18 @@ impl Workspace {
     /// 別の名前（`..` を含むパス・シンボリックリンク）で開いていても、同じファイルなら見つける
     /// まだ画面を作っていないタブも探す（選ぶと、そのタブで読み込む）
     fn find_file(&self, path: &Path, cx: &App) -> Option<(TabId, PathBuf)> {
+        self.tabs_of_file(path, cx).next()
+    }
+
+    /// そのファイルを開いているすべてのタブと、そのタブで開いたパス（並びの順。同じファイルの決め方は
+    /// [`Self::find_file`] と同じ）。ふつうは 1 つまでだが、名前を付けて保存やセッションで 2 つになることもある
+    fn tabs_of_file<'a>(
+        &'a self,
+        path: &'a Path,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (TabId, PathBuf)> + 'a {
         let canonical = self.host.canonical_path(path);
-        self.slots_in_order().find_map(|(tab, slot)| {
+        self.slots_in_order().filter_map(move |(tab, slot)| {
             let opened = slot.path(cx)?;
             let same = opened == path
                 || canonical.is_some() && self.host.canonical_path(&opened) == canonical;

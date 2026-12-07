@@ -91,6 +91,9 @@ pub trait Host: Send + Sync {
     /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
     fn ensure_config(&self) -> Result<PathBuf, String>;
 
+    /// 設定ファイルの場所（作らない。ファイルはないこともある）。決まらなければ（HOME がない）`None`
+    fn config_path(&self) -> Option<PathBuf>;
+
     /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
 
@@ -249,6 +252,10 @@ impl Host for Disk {
 
     fn ensure_config(&self) -> Result<PathBuf, String> {
         crate::config_file::ensure()
+    }
+
+    fn config_path(&self) -> Option<PathBuf> {
+        crate::paths::config_file()
     }
 
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
