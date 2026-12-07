@@ -13,7 +13,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, App, Context, IntoElement as _, PromptLevel, Styled as _, WeakEntity, Window, px,
 };
-use zz_core::app::document::{Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus};
+use zz_core::app::document::{
+    Access, Changes, DiskCheck, DocumentEvent, LanguageChoice, LineEndingStatus, Verdict,
+};
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
 
@@ -117,8 +119,14 @@ impl DocumentView {
         };
         // ディスクの印は読む前に取る（次の保存は、読み直したものと比べる）
         let disk = self.host.disk_stamp(&path);
+        // 読んだあとにほかで書き換えられていたか（ログに書く）
+        let changed = self.judge_disk(DiskCheck::Guard) == Verdict::Block;
         match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
+                log::debug!(
+                    "external change: reloaded as {} (changed elsewhere since it was read = {changed})",
+                    encoding.display_name()
+                );
                 let language = crate::languages::detect(&path, &document.text);
                 self.send_document(
                     DocumentEvent::Loaded {

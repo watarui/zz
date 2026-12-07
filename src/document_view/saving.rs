@@ -94,7 +94,14 @@ impl DocumentView {
             self.show_changed_on_disk(&path);
             return;
         }
+        // ほかの変更を押し切って書くか（書けたらログに書く。書いたあとは印が新しくなるので、書く前に見る）
+        let overwriting = !read_only
+            && check == DiskCheck::Overwrite
+            && self.judge_disk(DiskCheck::Guard) == Verdict::Block;
         if self.write_to(path, overwrite, window, cx) {
+            if overwriting {
+                log::debug!("external change: saved over the changes made elsewhere");
+            }
             Self::after_save(after, cx);
         }
     }
@@ -112,7 +119,7 @@ impl DocumentView {
     /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す）
     fn show_changed_on_disk(&mut self, path: &Path) {
         log::info!(
-            "not saved: {} was changed elsewhere since it was read (read {:?}, now {:?})",
+            "external change: not saved, {} was changed elsewhere since it was read (read {:?}, now {:?})",
             path.display(),
             self.document.disk(),
             self.host.disk_stamp(path)

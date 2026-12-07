@@ -1,5 +1,5 @@
 # ジャンプリストに覚える移動（cargo xtask shot jumplist-motions）。飛ぶ移動（/ 50% { } 'a G）は Ctrl-O で戻れ、
-# j w などは覚えない。位置はステータスバーの「行:列」で見る
+# j w などは覚えない。Ctrl-O で着いた所はログ（`jump list:` の `行:列`）で、飛んだ先はステータスバーの「行:列」で見る
 about = "/foo で飛ぶ → Ctrl-O で探す前へ戻る。50% } 'a も同じ。G のあと 5k w と動いてから Ctrl-O を押すと、j k w は覚えないので G の前（1 行目）へ戻る。G { のあとの Ctrl-O は { の前（最後の行）へ戻る"
 open = ["sample.txt"]
 config = '''
@@ -22,6 +22,9 @@ shot = "searched"
 keys = "<C-o>"
 
 [[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+
+[[step]]
 shot = "search-back"
 
 [[step]]
@@ -31,6 +34,10 @@ keys = "50%"
 keys = "<C-o>"
 
 [[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+count = 2
+
+[[step]]
 shot = "percent-back"
 
 [[step]]
@@ -38,6 +45,10 @@ keys = "}"
 
 [[step]]
 keys = "<C-o>"
+
+[[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+count = 3
 
 [[step]]
 shot = "brace-back"
@@ -50,6 +61,10 @@ shot = "mark-a"
 
 [[step]]
 keys = "<C-o>"
+
+[[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+count = 4
 
 [[step]]
 shot = "mark-back"
@@ -65,6 +80,10 @@ shot = "moved"
 keys = "<C-o>"
 
 [[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+count = 5
+
+[[step]]
 shot = "motions-not-kept"
 
 # { も同じ（G で最後の行へ、{ で 1 行目へ。Ctrl-O で { の前 = 最後の行へ戻る）
@@ -76,6 +95,9 @@ shot = "brace-up"
 
 [[step]]
 keys = "<C-o>"
+
+[[step]]
+wait_log = "jump list: Ctrl-O moved the cursor to 200:1"
 
 [[step]]
 shot = "brace-up-back"

@@ -20,6 +20,8 @@
 
 mod input;
 mod keys;
+#[cfg(test)]
+mod log_text;
 mod scene;
 mod session;
 
@@ -553,6 +555,31 @@ mod tests {
         for (name, scene) in &scenes {
             assert!(!scene.about.is_empty(), "{name}: about is empty");
         }
+    }
+
+    /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
+    /// 直し忘れたら、流さなくても CI で分かる）
+    #[test]
+    fn every_logged_text_in_the_scenes_can_come_from_src() {
+        let formats = log_text::log_formats(&crate::root().join("src"));
+        assert!(formats.len() > 20, "ログの書式を読めていない");
+        let scenes = load_scenes(&crate::root().join("scenes"), &[]).unwrap();
+        let mut checked = 0;
+        for (name, scene) in &scenes {
+            for step in &scene.steps {
+                let (Step::Log(text) | Step::WaitLog { text, .. }) = step else {
+                    continue;
+                };
+                assert!(
+                    formats
+                        .iter()
+                        .any(|format| log_text::can_contain(format, text)),
+                    "{name}: {text:?} は src/ のどのログの書式からも出ない"
+                );
+                checked += 1;
+            }
+        }
+        assert_ne!(checked, 0);
     }
 
     #[test]

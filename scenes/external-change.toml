@@ -1,6 +1,6 @@
 # 見本の場面（cargo xtask shot external-change）。開いたあとにほかのアプリが書き換えたファイルを、黙って上書き
 # 保存しない（仮の仕様）。ほかのアプリの書き込みは、sway の exec で作業フォルダのファイルを cp する（sway は
-# $HOME で動くので、作業フォルダは work/）
+# $HOME で動くので、作業フォルダは work/）。止めた・読み直した・上書きしたはログで、知らせと中身は絵で見る
 about = "開いて x で 1 文字消したあと、ほかのアプリが書き換えたファイルを :w しても書かずに知らせる。:e! で読み直し、また書き換えられたら :w! で上書きする"
 open = ["sample.txt"]
 
@@ -38,6 +38,9 @@ keys = ":e!<CR>"
 after = 500
 
 [[step]]
+wait_log = "external change: reloaded as UTF-8 (changed elsewhere since it was read = true)"
+
+[[step]]
 shot = "reloaded"
 
 # また書き換えられたら、また止まる。:w! なら上書きする
@@ -48,10 +51,13 @@ keys = "x"
 sway = "exec cp work/changed-again.txt work/sample.txt"
 after = 500
 
-# ログは頭から探すので、2 度目の止まりは絵で確かめる
 [[step]]
 keys = ":w<CR>"
 after = 500
+
+[[step]]
+wait_log = "sample.txt was changed elsewhere since it was read"
+count = 2
 
 [[step]]
 shot = "blocked-again"
@@ -59,6 +65,9 @@ shot = "blocked-again"
 [[step]]
 keys = ":w!<CR>"
 after = 500
+
+[[step]]
+wait_log = "external change: saved over the changes made elsewhere"
 
 [[step]]
 shot = "overwritten"

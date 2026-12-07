@@ -1,6 +1,7 @@
 # 置換のプレビューを当てる（cargo xtask shot replace-preview-apply）。replace-preview はプレビューを出すまで。
 # ここでは当てる・閉じる・元に戻す、プレビューを押してもフォーカスが置換欄に残ること、ボタンでも同じことを見る。
-# ボタンの位置は 1280 px の画面の絵で測った。ボタンを押したことはログに出ないので、絵で見る
+# ボタンの位置は 1280 px の画面の絵で測った。プレビューを出した・当てた・ボタンを押せたことはログで、プレビューの
+# 地を押したあとのフォーカスと、元に戻したことは絵で見る
 about = "置換欄の Ctrl-Enter でプレビューを出し、プレビューを押してもフォーカスは置換欄のまま。Enter ですべて置換され、プレビューが閉じ、バーは開いたまま。Esc でバーを閉じ u 1 回で戻る。プレビュー・適用のボタンでも同じ"
 open = ["sample.txt"]
 
@@ -22,6 +23,9 @@ keys = "<C-Enter>"
 after = 800
 
 [[step]]
+wait_log = "replace preview: shown, 40 replacements, +40 -40 lines"
+
+[[step]]
 shot = "preview"
 
 # プレビューの地を押す
@@ -36,10 +40,16 @@ keys = "<CR>"
 after = 500
 
 [[step]]
+wait_log = "replace preview: applied, 40 replaced"
+
+[[step]]
 shot = "applied"
 
 [[step]]
 keys = "<Esc>"
+
+[[step]]
+wait_log = "find bar: closed"
 
 [[step]]
 keys = "u"
@@ -56,11 +66,25 @@ click = [491, 76]
 after = 800
 
 [[step]]
+wait_log = "find bar: the preview button was pressed (done)"
+
+[[step]]
+wait_log = "replace preview: shown, 40 replacements, +40 -40 lines"
+count = 2
+
+[[step]]
 shot = "preview-button"
 
 [[step]]
 click = [540, 76]
 after = 500
+
+[[step]]
+wait_log = "find bar: the apply button was pressed (done)"
+
+[[step]]
+wait_log = "replace preview: applied, 40 replaced"
+count = 2
 
 [[step]]
 shot = "apply-button"

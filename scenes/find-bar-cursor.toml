@@ -17,6 +17,9 @@ line.20 = "line 20: mark"
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys = "mark"
 
 [[step]]
@@ -24,6 +27,9 @@ shot = "found"
 
 [[step]]
 keys = "<Esc>"
+
+[[step]]
+wait_log = "find bar: closed"
 
 [[step]]
 shot = "closed"
