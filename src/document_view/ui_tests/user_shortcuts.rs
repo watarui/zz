@@ -4,7 +4,7 @@
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::find::Panel;
 use zz_core::command::CommandId;
-use zz_core::config::{AppConfig, Stroke};
+use zz_core::config::{AppConfig, ShortcutKey};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -15,7 +15,7 @@ fn assign(config: &mut AppConfig, command: CommandId, key: &str) {
     config
         .keys
         .shortcuts
-        .insert(command, vec![Stroke::parse(key).unwrap()]);
+        .insert(command, vec![ShortcutKey::parse(key).unwrap()]);
 }
 
 fn panel(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Panel> {

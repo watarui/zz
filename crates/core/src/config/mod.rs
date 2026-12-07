@@ -23,7 +23,7 @@ mod template;
 mod types;
 
 pub use font::{FontChoice, FontFamilies, FontFamily};
-pub use keys::{KeysConfig, Stroke};
+pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};

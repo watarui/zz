@@ -10,7 +10,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Access;
 use zz_core::app::tabs::DocumentId;
 use zz_core::command::CommandId;
-use zz_core::config::Stroke;
+use zz_core::config::ShortcutKey;
 
 use super::{
     act, active_text, input, open_with, press, selected, tab_ids, wait_for_persist, with_vim,
@@ -112,7 +112,7 @@ fn the_key_list_shows_the_keys_of_the_settings(cx: &mut TestAppContext) {
     config
         .keys
         .shortcuts
-        .insert(CommandId::Save, vec![Stroke::parse("f2").unwrap()]);
+        .insert(CommandId::Save, vec![ShortcutKey::parse("f2").unwrap()]);
     config.keys.leader.insert('w', Some(CommandId::Save));
     let (workspace, cx) = open_with(cx, &host, None, config);
     act(cx, ShowKeys);

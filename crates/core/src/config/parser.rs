@@ -15,7 +15,8 @@ use crate::key::Chord;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    InvisiblesConfig, NonBlank, Palette, Stroke, TabWidth, ThemeConfig, VimConfig, mode_colors,
+    InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
+    mode_colors,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -220,7 +221,11 @@ fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig)
 
 /// `[keys.shortcuts]`: コマンドの ID（TOML の表のキー）ごとに、キー 1 つかキーの配列を読む。
 /// 知らない ID・読めないキーは、そのコマンドを既定のキーのままにして知らせる
-fn read_shortcuts(r: &mut Reader, t: &Table, shortcuts: &mut BTreeMap<CommandId, Vec<Stroke>>) {
+fn read_shortcuts(
+    r: &mut Reader,
+    t: &Table,
+    shortcuts: &mut BTreeMap<CommandId, Vec<ShortcutKey>>,
+) {
     for (id, value) in t {
         let key = format!("keys.shortcuts.\"{id}\"");
         let read = CommandId::parse(id)
@@ -366,10 +371,10 @@ fn one_key(text: &str) -> Result<char, Problem> {
 }
 
 /// キー 1 つか、キーの配列（空なら割り当てない）
-fn strokes(value: &Value) -> Result<Vec<Stroke>, Problem> {
+fn strokes(value: &Value) -> Result<Vec<ShortcutKey>, Problem> {
     let stroke = |item: &Value| {
         let text = item.as_str().ok_or(Problem::Invalid)?;
-        Stroke::parse(text).ok_or_else(|| Problem::NotAKey(text.to_string()))
+        ShortcutKey::parse(text).ok_or_else(|| Problem::NotAKey(text.to_string()))
     };
     match value {
         Value::Array(items) => items.iter().map(stroke).collect(),
@@ -700,10 +705,10 @@ color = "#808080"
         )
         .unwrap();
         assert_eq!(outcome.warnings, []);
-        let strokes = |texts: &[&str]| -> Vec<Stroke> {
+        let strokes = |texts: &[&str]| -> Vec<ShortcutKey> {
             texts
                 .iter()
-                .map(|text| Stroke::parse(text).unwrap())
+                .map(|text| ShortcutKey::parse(text).unwrap())
                 .collect()
         };
         assert_eq!(

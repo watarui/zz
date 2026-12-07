@@ -26,13 +26,13 @@ use std::rc::Rc;
 use gpui_kit::{App, Global, KeyBinding, KeyBindingContextPredicate};
 use zz_core::app::key_ledger::{LedgerKey, Shortcut};
 use zz_core::command::CommandId;
-use zz_core::config::Stroke;
+use zz_core::config::ShortcutKey;
 
 use crate::document_view::UserKeys;
 use crate::registry::{self, Basis, Command, Keys};
 
 /// 利用者の割り当て（設定の `[keys.shortcuts]`）
-type Shortcuts = BTreeMap<CommandId, Vec<Stroke>>;
+type Shortcuts = BTreeMap<CommandId, Vec<ShortcutKey>>;
 
 /// キーの割り当てを決める OS
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ fn user_bindings(
             continue;
         };
         for context in command.contexts() {
-            loader.load(command, context, strokes.iter().map(Stroke::as_str));
+            loader.load(command, context, strokes.iter().map(ShortcutKey::as_str));
         }
     }
     loader.finish()
@@ -196,7 +196,7 @@ pub fn shortcuts(user: &Shortcuts) -> Vec<Shortcut> {
 
 /// 利用者が割り当て直したコマンドの、台帳の行。キーは既定のキーの文脈の組（重ねずに出てきた順。キーのない
 /// コマンドは「どこでも」）ごとに 1 行（[`user_bindings`] が割り当てる所と同じ）。空の並びならキーなし
-fn user_shortcut(command: &Command, strokes: &[Stroke]) -> Shortcut {
+fn user_shortcut(command: &Command, strokes: &[ShortcutKey]) -> Shortcut {
     let mut scopes: Vec<&[Option<&str>]> = Vec::new();
     for binding in &command.keys {
         if !scopes.contains(&binding.contexts) {
@@ -369,7 +369,7 @@ mod tests {
     /// 付ける（理由は出さない）。空の並びはキーなし。既定のキーのないコマンドは「どこでも」
     #[test]
     fn shortcuts_show_the_keys_given_in_settings() {
-        let stroke = |key: &str| Stroke::parse(key).unwrap();
+        let stroke = |key: &str| ShortcutKey::parse(key).unwrap();
         let mut user = Shortcuts::new();
         user.insert(CommandId::Save, vec![stroke("f2")]);
         user.insert(
@@ -683,8 +683,8 @@ mod tests {
             .collect()
     }
 
-    fn stroke(text: &str) -> Stroke {
-        Stroke::parse(text).unwrap()
+    fn stroke(text: &str) -> ShortcutKey {
+        ShortcutKey::parse(text).unwrap()
     }
 
     fn pair(key: &str, context: Option<&str>) -> (String, Option<String>) {
