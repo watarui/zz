@@ -20,7 +20,7 @@ const NONE: [Range<usize>; 0] = [];
 /// 描いてから、塗っている範囲を読む
 fn marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
     render(cx);
-    view.read_with(cx, DocumentView::search_mark_ranges)
+    view.read_with(cx, DocumentView::match_mark_ranges)
 }
 
 /// エディタコンポーネントが最後に配置した、少しでも見えている行（0 始まり。終わりを含まない）

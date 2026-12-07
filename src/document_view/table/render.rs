@@ -6,7 +6,7 @@
 //! 検索の一致を含むセル（検索バーを開いているときに塗る）も、ここで求めて写しに入れる。どのセルが一致を含むかは
 //! Core（`zz_core::sheet::found`）が決め、ここでは表が配置した見えている行と列の前後 1 画面分だけを渡す
 //! （10 MB の表で一致が多くても、手間は見えている所の広さで決まる）。テキスト表示の検索の強調
-//! （`search_marks`）と同じく、描く前に前の配置の見えている所で求め、表がこの描画で配置したあとにもう 1 度確かめて、
+//! （`match_marks`）と同じく、描く前に前の配置の見えている所で求め、表がこの描画で配置したあとにもう 1 度確かめて、
 //! スクロールで求めた範囲から出ていたら求め直して、もう 1 度描く。
 
 use std::ops::Range;
@@ -32,7 +32,7 @@ use super::metrics::{digits, estimate_widths, row_height, row_number_column_widt
 use super::{TABLE_ID, TableData, TablePane};
 use crate::document_view::editor::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
-use crate::document_view::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+use crate::document_view::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 
 /// 見出しの地に混ぜる文字の色の割合
 const HEAD_TINT: f32 = 0.08;

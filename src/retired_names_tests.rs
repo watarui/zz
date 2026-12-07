@@ -158,6 +158,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("show_sort", "open_sort"),
     ("hide_sort", "close_sort"),
     ("show_find", "open_find"),
+    ("SearchMarks", "MatchMarks"),
 ];
 
 /// フォルダの下の `.rs` すべて

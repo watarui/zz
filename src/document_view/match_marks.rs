@@ -88,7 +88,7 @@ enum Source {
 
 /// 塗った一致の装飾と、何を塗ったか
 #[derive(Clone)]
-pub(super) struct SearchMarks {
+pub(super) struct MatchMarks {
     marks: RangeDecorationCollection,
     drawn: Rc<RefCell<Option<Drawn>>>,
 }
@@ -254,7 +254,7 @@ fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<
     ranges.get(first..end).unwrap_or_default()
 }
 
-impl SearchMarks {
+impl MatchMarks {
     pub(super) fn new(state: &Entity<EditorState>, cx: &mut App) -> Self {
         let marks = state.update(cx, |state, cx| {
             state.create_range_decorations_collection(Vec::new(), cx)
@@ -427,7 +427,7 @@ impl SearchMarks {
 impl DocumentView {
     /// 何を塗るか: バーを開いていればバーの一致、閉じていれば Vim の検索（Vim OFF・`:noh` のあと・
     /// まだ探していないなら何も塗らない）
-    fn search_mark_source(&self, cx: &App) -> Option<Source> {
+    fn match_mark_source(&self, cx: &App) -> Option<Source> {
         if self.find.is_open() {
             return Some(Source::Bar);
         }
@@ -443,18 +443,18 @@ impl DocumentView {
     /// 描く前に、前の配置の見えている行で塗る（パターンやテキストが変わったら、この描画から塗った所を出す）。
     /// エディタコンポーネントがこの描画で配置したあと（`canvas` の prepaint）にもう 1 度確かめ、スクロールで
     /// 求めた行から出ていたら塗り直して、もう 1 度描く
-    pub(super) fn render_search_marks(
+    pub(super) fn render_match_marks(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let Some(source) = self.search_mark_source(cx) else {
-            self.search_marks.clear(cx);
+        let Some(source) = self.match_mark_source(cx) else {
+            self.match_marks.clear(cx);
             return None;
         };
         let generation = self.document.generation();
         let colors = Colors::new(cx);
-        let plan = self.search_marks.plan(
+        let plan = self.match_marks.plan(
             self.editor.read(cx),
             &source,
             &self.find,
@@ -462,14 +462,14 @@ impl DocumentView {
             colors,
         );
         if let Some(next) = plan {
-            self.search_marks.apply(next, cx);
+            self.match_marks.apply(next, cx);
         }
         let ground = self.corner_ground(cx);
         let selected = self.painted_selections(window, cx);
         let selection_color = cx.theme().selection;
         let space = super::cursor::shape(window, " ", editor_background(cx), cx).width;
         let (marks, editor, view) = (
-            self.search_marks.clone(),
+            self.match_marks.clone(),
             self.editor.clone(),
             cx.entity().downgrade(),
         );
@@ -539,14 +539,14 @@ impl DocumentView {
 
     /// 検索の一致を塗っている範囲（テストで確かめる）
     #[cfg(test)]
-    pub(crate) fn search_mark_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.search_marks.ranges(cx)
+    pub(crate) fn match_mark_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+        self.match_marks.ranges(cx)
     }
 
     /// 検索の一致を塗っている範囲と、今いる一致か（テストで確かめる）
     #[cfg(test)]
-    pub(crate) fn search_mark_kinds(&self) -> Vec<(Range<usize>, MatchMarkKind)> {
-        self.search_marks
+    pub(crate) fn match_mark_kinds(&self) -> Vec<(Range<usize>, MatchMarkKind)> {
+        self.match_marks
             .drawn_marks()
             .into_iter()
             .map(|(mark, _)| (mark.range, mark.kind))
@@ -555,8 +555,8 @@ impl DocumentView {
 
     /// 検索の一致を塗っている色（テストで確かめる）
     #[cfg(test)]
-    pub(crate) fn search_mark_colors(&self) -> Vec<Hsla> {
-        self.search_marks
+    pub(crate) fn match_mark_colors(&self) -> Vec<Hsla> {
+        self.match_marks
             .drawn_marks()
             .into_iter()
             .map(|(_, color)| color)
@@ -566,7 +566,7 @@ impl DocumentView {
 
 /// エディタコンポーネントがこの描画で配置したあと、見えている行が求めた行から出ていたら塗り直す。塗り直したら true
 fn refresh_after_layout(
-    marks: &SearchMarks,
+    marks: &MatchMarks,
     editor: &Entity<EditorState>,
     view: &WeakEntity<DocumentView>,
     source: &Source,

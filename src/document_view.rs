@@ -45,11 +45,11 @@ mod git_menu;
 mod invisibles;
 mod key_guide;
 mod key_input;
+mod match_marks;
 mod menu_parts;
 mod multi_cursor;
 mod notices;
 mod saving;
-mod search_marks;
 mod selection;
 mod selection_corners;
 mod selection_summary;
@@ -103,8 +103,8 @@ use focus::FocusState;
 use git_menu::GitStatus;
 use invisibles::InvisibleMarks;
 use key_guide::KeyGuideBand;
+use match_marks::MatchMarks;
 use notices::Notices;
-use search_marks::SearchMarks;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
@@ -204,7 +204,7 @@ pub struct DocumentView {
     /// エディタコンポーネントが描かない不可視文字
     invisibles: InvisibleMarks,
     /// Vim の検索の強調表示（'hlsearch'）
-    search_marks: SearchMarks,
+    match_marks: MatchMarks,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
     occurrences: Vec<Range<usize>>,
 
@@ -326,7 +326,7 @@ impl DocumentView {
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
             invisibles: InvisibleMarks::new(&state, cx),
-            search_marks: SearchMarks::new(&state, cx),
+            match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
             notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
@@ -697,7 +697,7 @@ impl DocumentView {
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
                 let overlays = [
-                    self.render_search_marks(window, cx),
+                    self.render_match_marks(window, cx),
                     self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(
                         &self.editor,

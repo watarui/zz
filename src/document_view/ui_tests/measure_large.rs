@@ -258,7 +258,7 @@ fn measure_single_line_search(cx: &mut TestAppContext) {
     eprintln!("single line: {} bytes", text.len());
     let (_, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
     let painted = |cx: &mut VisualTestContext, label: &str| {
-        let count = view.read_with(cx, |view, cx| view.search_mark_ranges(cx).len());
+        let count = view.read_with(cx, |view, cx| view.match_mark_ranges(cx).len());
         eprintln!("{label:<58} {count:>10} marks");
     };
     timed(cx, "draw again (no marks)", |cx| {

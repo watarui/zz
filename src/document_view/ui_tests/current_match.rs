@@ -16,7 +16,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::pattern::match_marks::MatchMarkKind::{self, Current, Match};
 
 use super::super::DocumentView;
-use super::super::search_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+use super::super::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use super::{act, keys, open, selected, summary, text, without_vim};
 use crate::actions::OpenFind;
 use crate::test_support::{click, render};
@@ -27,7 +27,7 @@ fn marks(
     cx: &mut VisualTestContext,
 ) -> Vec<(Range<usize>, MatchMarkKind)> {
     render(cx);
-    view.read_with(cx, |view, _| view.search_mark_kinds())
+    view.read_with(cx, |view, _| view.match_mark_kinds())
 }
 
 /// 範囲に種類を付ける
@@ -91,7 +91,7 @@ fn the_current_match_uses_the_same_alpha_as_the_table(cx: &mut TestAppContext) {
     keys(cx, "/foo<enter>");
     render(cx);
     let (colors, warning) = view.read_with(cx, |view, cx| {
-        (view.search_mark_colors(), cx.theme().warning)
+        (view.match_mark_colors(), cx.theme().warning)
     });
     let (found, current) = (
         warning.opacity(FOUND_ALPHA),

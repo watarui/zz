@@ -206,8 +206,8 @@ const TAB_VIEW: &[&str] = &["DocumentView", "Body", "DocumentViewEvent"];
 /// 親の、入力欄の案内を作る関数の型と、一致したセルの色の濃さ（本文の検索の印と同じ）
 const TABLE_REACHES_OUT: &[(&str, &str)] = &[
     ("", "Translate"),
-    ("search_marks", "FOUND_ALPHA"),
-    ("search_marks", "CURRENT_FOUND_ALPHA"),
+    ("match_marks", "FOUND_ALPHA"),
+    ("match_marks", "CURRENT_FOUND_ALPHA"),
 ];
 
 /// モジュールの中の 1 つ（`document_view` の中の `table/in_document.rs` なら `["table", "in_document"]`。親のファイルは `[]`）
