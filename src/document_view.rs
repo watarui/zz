@@ -409,8 +409,7 @@ impl DocumentView {
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
         // 新しい版の写しを 1 つだけ作って共有する
-        self.text_copy.forget();
-        self.selection_summary.forget();
+        self.forget_text_copy();
         let revision = self.history.revision();
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
@@ -610,8 +609,8 @@ impl DocumentView {
             .get(self.document.generation(), self.editor.read(cx).text())
     }
 
-    /// 写しを捨てる。Shell がエディタのテキストを変えたら呼ぶ（版は変化の知らせが届いてから上がるので、
-    /// それまでに借りる人に古い写しを貸さない）
+    /// 写しと、テキストから数えた選択の要約の覚えを捨てる。テキストが変わったとき、Shell がエディタのテキストを変えたときに
+    /// 呼ぶ（版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない）
     fn forget_text_copy(&self) {
         self.text_copy.forget();
         self.selection_summary.forget();
