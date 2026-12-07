@@ -1,0 +1,19 @@
+# 見本の場面（cargo xtask shot key-guide-top）。書き方は xtask/src/shot/scene.rs と keys.rs
+about = "カーソルが下にあるとき（G）、基本のキーの一覧（<Space>?）が上の端に見える"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "G"
+
+[[step]]
+keys = "<Space>?"
+
+[[step]]
+wait_log = "key guide: band placed at Top (cursor row covered = true, overview = true)"
+
+[[step]]
+shot = "overview"
