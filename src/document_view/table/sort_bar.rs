@@ -91,6 +91,13 @@ impl SortBar {
         self.open
     }
 
+    /// 入力欄がフォーカスを持って変換中か
+    pub(super) fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        use gpui_kit::Focusable as _;
+        let input = self.input.read(cx);
+        input.is_composing() && input.focus_handle(cx).is_focused(window)
+    }
+
     #[cfg(test)]
     pub(super) fn query(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()

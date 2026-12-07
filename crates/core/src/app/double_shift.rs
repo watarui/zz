@@ -5,8 +5,11 @@
 //! 開いたら数え直すので、3 回目は新しい 1 回目になる（4 回続けて押すと 2 回開く）。
 //!
 //! - 左右の Shift は区別しない（どちらも同じ [`DoubleShiftEvent::ShiftTapped`]）。
-//! - ほかのキー・マウスの押下・ウインドウが前面でなくなったことで数え直す（Shift を押しながらのクリックや、
-//!   Shift + 文字のあとの Shift を 2 回に数えない）。
+//! - ほかのキー・マウスの押下・ウインドウが前面でなくなったことで数え直す（Shift + 文字のあとの Shift を 2 回に数えない）。
+//! - Shift を押しながらのクリック（[`DoubleShiftEvent::ShiftClicked`]）のあとは、そのクリックの Shift を離した打鍵を
+//!   1 回目に数えない。GPUI は、修飾キー 1 つだけを押して離すと、間にクリックがあっても Shift だけの打鍵を配る
+//!   （ほかのキーの押下だけを見ている）。数え直すだけでは、クリックのあとに離した Shift が 1 回目になり、
+//!   続けて 1 回押すと開いてしまう。
 //! - 時計は持たない。時刻は Shell が [`Millis`]（単調に増える時刻。Vim の `jk` の待ちと同じもの）で渡す。
 //!   前の時刻より前の時刻が来たら（時計が戻ったら）、間が分からないので開かずに新しい 1 回目にする。
 //! - 設定で止めているとき（`palette.double_shift = false`）と、日本語入力の変換中は、Shell が入力を渡さない
@@ -16,10 +19,18 @@
 
 use std::time::Duration;
 
+use crate::command::CommandId;
 use crate::key::Millis;
 
 /// 2 回の Shift の間の長さの上限（1 回目を離してから 2 回目を離すまで。ちょうどこの長さなら開く）
 pub const MAX_INTERVAL: Duration = Duration::from_millis(350);
+
+/// Shift 2 回で開く（開いていれば閉じる）コマンド。キーの台帳は、このコマンドの行に Shift 2 回を足す
+/// （Shift 2 回はキーの割り当てではなく、ウインドウの見張りが受けるので、コマンドの表の既定のキーには書けない）
+pub const COMMAND: CommandId = CommandId::ToggleSearchEverywhere;
+
+/// キーの台帳での Shift 2 回の書き方（GPUI の書き方で 2 打鍵。割り当てとしては使わない）
+pub const KEYS: &str = "shift shift";
 
 /// 見張りへの入力
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,34 +39,58 @@ pub enum DoubleShiftEvent {
     ShiftTapped(Millis),
     /// Shift だけの 1 打鍵でないキーを押した（Shift と一緒に押したキーも）
     KeyPressed,
-    /// マウスのボタンを押した
+    /// マウスのボタンを押した（Shift を押していない）
     MousePressed,
+    /// Shift を押しながらマウスのボタンを押した。数え直し、そのあとに来る [`DoubleShiftEvent::ShiftTapped`]
+    /// （このクリックの Shift を離したもの）を 1 回目に数えない
+    ShiftClicked,
     /// ウインドウが前面でなくなった
     WindowDeactivated,
 }
 
-/// Shift 2 回の見張り。覚えているのは、まだ相手のいない 1 回目の Shift の時刻だけ
+/// Shift 2 回の見張り。覚えているのは、次の Shift をどう数えるかだけ
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DoubleShift {
-    /// 1 回目の Shift を離した時刻（なければ、次の Shift が 1 回目）
-    first: Option<Millis>,
+    waiting: Waiting,
+}
+
+/// 次の Shift の数え方（「1 回目の時刻」と「クリックの Shift を待っている」を並べず、起きうる組み合わせだけにする）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Waiting {
+    /// 次の Shift が 1 回目
+    #[default]
+    First,
+    /// 1 回目の Shift を離した時刻。次の Shift が間に合えば 2 回目
+    Second(Millis),
+    /// Shift を押しながらクリックした。次の Shift はそのクリックの Shift を離したもので、数えない
+    ClickRelease,
 }
 
 impl DoubleShift {
     /// 入力を 1 つ受け取る。Shift が 2 回続いたら `true`（すべてを検索を開く。開いていれば閉じる）
     #[must_use]
     pub fn handle(&mut self, event: DoubleShiftEvent) -> bool {
-        let DoubleShiftEvent::ShiftTapped(at) = event else {
-            self.first = None;
-            return false;
+        use DoubleShiftEvent::{
+            KeyPressed, MousePressed, ShiftClicked, ShiftTapped, WindowDeactivated,
         };
-        let in_time = self
-            .first
-            .and_then(|first| at.0.checked_sub(first.0))
-            .is_some_and(|since| Duration::from_millis(since) <= MAX_INTERVAL);
-        self.first = if in_time { None } else { Some(at) };
-        in_time
+        let (waiting, opened) = match (self.waiting, event) {
+            (_, KeyPressed | MousePressed | WindowDeactivated)
+            | (Waiting::ClickRelease, ShiftTapped(_)) => (Waiting::First, false),
+            (_, ShiftClicked) => (Waiting::ClickRelease, false),
+            (Waiting::Second(first), ShiftTapped(at)) if in_time(first, at) => {
+                (Waiting::First, true)
+            }
+            (Waiting::First | Waiting::Second(_), ShiftTapped(at)) => (Waiting::Second(at), false),
+        };
+        self.waiting = waiting;
+        opened
     }
+}
+
+/// 1 回目から `at` までが上限まで（時計が戻ったら、間が分からないので間に合わない）
+fn in_time(first: Millis, at: Millis) -> bool {
+    at.0.checked_sub(first.0)
+        .is_some_and(|since| Duration::from_millis(since) <= MAX_INTERVAL)
 }
 
 #[cfg(test)]
@@ -63,7 +98,9 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    use DoubleShiftEvent::{KeyPressed, MousePressed, ShiftTapped, WindowDeactivated};
+    use DoubleShiftEvent::{
+        KeyPressed, MousePressed, ShiftClicked, ShiftTapped, WindowDeactivated,
+    };
 
     fn tap(at: u64) -> DoubleShiftEvent {
         ShiftTapped(Millis(at))
@@ -118,8 +155,43 @@ mod tests {
             ),
             (
                 "Shift 以外だけ",
-                &[KeyPressed, MousePressed, WindowDeactivated],
+                &[KeyPressed, MousePressed, ShiftClicked, WindowDeactivated],
                 &[],
+            ),
+            (
+                "Shift + クリックのあとの Shift 1 回では開かない",
+                &[ShiftClicked, tap(0), tap(100)],
+                &[],
+            ),
+            (
+                "Shift + クリックのあとも 2 回押せば開く",
+                &[ShiftClicked, tap(0), tap(100), tap(200)],
+                &[3],
+            ),
+            (
+                "1 回目のあとに Shift + クリック",
+                &[tap(0), ShiftClicked, tap(100), tap(200), tap(300)],
+                &[4],
+            ),
+            (
+                "押したまま 2 度クリックしても、数えないのは離した 1 回だけ",
+                &[ShiftClicked, ShiftClicked, tap(0), tap(100), tap(200)],
+                &[4],
+            ),
+            (
+                "Shift + クリックのあとにほかのキー（離した Shift は来ない）",
+                &[ShiftClicked, KeyPressed, tap(0), tap(100)],
+                &[3],
+            ),
+            (
+                "Shift + クリックのあとに後ろへ",
+                &[ShiftClicked, WindowDeactivated, tap(0), tap(100)],
+                &[3],
+            ),
+            (
+                "Shift を押さないクリックは数え直すだけ",
+                &[MousePressed, tap(0), tap(100)],
+                &[2],
             ),
         ];
         for (name, events, expected) in cases {
@@ -139,6 +211,7 @@ mod tests {
             4 => (0u64..700).prop_map(Step::Tap),
             1 => Just(Step::Other(KeyPressed)),
             1 => Just(Step::Other(MousePressed)),
+            1 => Just(Step::Other(ShiftClicked)),
             1 => Just(Step::Other(WindowDeactivated)),
         ];
         prop::collection::vec(step, 0..40)
@@ -168,7 +241,7 @@ mod tests {
 
     proptest! {
         /// 開くのは Shift のときだけで、すぐ前の入力も Shift、その間は上限まで。続けて 2 度は開かない
-        /// （開いた Shift は、次の組の 1 回目にならない）
+        /// （開いた Shift は、次の組の 1 回目にならない）。1 回目の Shift は、Shift + クリックのすぐあとのものでない
         #[test]
         fn opens_only_right_after_a_shift_in_time(steps in steps()) {
             let events = events(&steps);
@@ -180,7 +253,29 @@ mod tests {
                 };
                 prop_assert!(Duration::from_millis(now - before) <= MAX_INTERVAL);
                 prop_assert!(!opened.contains(&(index - 1)));
+                prop_assert!(index < 2 || events[index - 2] != ShiftClicked);
             }
+        }
+
+        /// どの入力のあとでも、Shift + クリックのあとの 2 回の Shift では開かず（1 回目はクリックの Shift を離したもの）、
+        /// もう 1 回続ければ開く
+        #[test]
+        fn the_shift_released_after_a_shift_click_is_not_a_first_tap(
+            steps in steps(),
+            gaps in prop::collection::vec(0u64..=350, 3),
+        ) {
+            let mut events = events(&steps);
+            let mut now = events.iter().rev().find_map(|&event| time(event)).unwrap_or(1_000);
+            events.push(ShiftClicked);
+            for gap in gaps {
+                now += gap;
+                events.push(tap(now));
+            }
+            let last = events.len() - 1;
+            prop_assert_eq!(
+                opened(&events).into_iter().filter(|&index| index + 3 > last).collect::<Vec<_>>(),
+                vec![last]
+            );
         }
 
         /// 上限までの間で続けて押した Shift は、2 回ごとに 1 度開く（ほかの入力を挟むと数え直す）

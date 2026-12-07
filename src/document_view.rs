@@ -627,6 +627,21 @@ impl DocumentView {
         &self.editor
     }
 
+    /// このタブの入力欄（本文・Vim のコマンドライン・検索バー・表のセル / 絞り込み / 並べ替え）のどれかが、
+    /// フォーカスを持って変換中か（日本語入力などで確定前の文字がある）。ウインドウの Shift 2 回の見張りが、
+    /// 変換中の Shift を数えないために見る
+    pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        use gpui_kit::Focusable as _;
+        let composing =
+            |focus: gpui_kit::FocusHandle, marked: bool| marked && focus.is_focused(window);
+        let editor = self.editor.read(cx);
+        let command_line = self.vim.command_line.read(cx);
+        composing(editor.focus_handle(cx), editor.is_composing())
+            || composing(command_line.focus_handle(cx), command_line.is_composing())
+            || self.find.is_composing(window, cx)
+            || self.table_is_composing(window, cx)
+    }
+
     /// 折り返しているか
     pub fn soft_wraps(&self) -> bool {
         self.document.soft_wraps(&self.config)

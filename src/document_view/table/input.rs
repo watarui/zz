@@ -103,6 +103,14 @@ impl TablePane {
         focus.takes_keys()
     }
 
+    /// 表の入力欄（セル・絞り込み・並べ替え）のどれかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
+    pub(super) fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        let editor = self.cell_editor.read(cx);
+        (editor.is_composing() && editor.focus_handle(cx).is_focused(window))
+            || self.filter.is_composing(window, cx)
+            || self.sort.is_composing(window, cx)
+    }
+
     /// 表の中で始まったこと（マウス・自分の入力欄）を当てて、タブの画面に頼むことを知らせる（[`Self::ui`]）
     pub(super) fn report_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
         let outcome = self.ui(ui, window, cx);

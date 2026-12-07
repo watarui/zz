@@ -511,6 +511,13 @@ impl DocumentView {
         });
         self.body.table()?.read(cx).sort_bar(on_close, cx)
     }
+
+    /// 表の入力欄（セル・絞り込み・並べ替え）のどれかが、フォーカスを持って変換中か（表表示でなければ false）
+    pub(in crate::document_view) fn table_is_composing(&self, window: &Window, cx: &App) -> bool {
+        self.body
+            .table()
+            .is_some_and(|pane| pane.read(cx).is_composing(window, cx))
+    }
 }
 
 /// テストから状態を見るための窓口（画面を出さないテストは macOS でだけ動かしている）

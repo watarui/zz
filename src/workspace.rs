@@ -16,6 +16,7 @@
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空のスクラッチパッドを閉じる | `startup_problems`・`startup_scratches`（開き終えたら空にする） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
+//! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
@@ -60,6 +61,7 @@ mod arguments;
 mod close;
 mod compare;
 mod config_watch;
+mod double_shift;
 mod palette_control;
 mod palette_sources;
 mod persist;
@@ -69,6 +71,7 @@ mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 
+use double_shift::DoubleShiftWatch;
 use palette_control::OpenPalette;
 use recent_files::RecentFilesTracker;
 use tab_bar::TabBarState;
@@ -97,6 +100,8 @@ pub struct Workspace {
     recent: RecentFilesTracker,
     /// パレットから最近実行したコマンド（パレットを開いたときに上に並べる）
     recent_commands: RecentCommands,
+    /// Shift 2 回の見張り（ウインドウに 1 つ）
+    double_shift: DoubleShiftWatch,
     /// この起動の間に閉じた、ファイルのあるタブ（開き直すために覚える。セッションには残さない）
     closed: ClosedTabs,
     /// セッションの書き出しを待っている処理
@@ -166,6 +171,7 @@ impl Workspace {
             palette: None,
             recent: RecentFilesTracker::load(&config, host.clone()),
             recent_commands: host.load_recent_commands(),
+            double_shift: DoubleShiftWatch::new(window, cx),
             closed: ClosedTabs::default(),
             persisting: None,
             session_persister: Arc::default(),
@@ -860,6 +866,8 @@ impl Render for Workspace {
             .map(|root| Self::file_actions(root, cx))
             .map(|root| Self::palette_actions(root, cx))
             .map(|root| Self::compare_actions(root, cx))
+            // マウスの押下を、ほかの要素より先に見る（いちばん前の子にする）
+            .child(Self::double_shift_mouse(cx))
             .child(title_bar)
             .children(command_bar)
             .child(div().flex_1().min_h_0().children(selected))
