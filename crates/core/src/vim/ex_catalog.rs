@@ -10,7 +10,7 @@ use super::keymap::Origin;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExEntry {
     /// 見せる名前（`:` のあと）。範囲や引数の書き方の例を含めてよい
-    pub command: &'static str,
+    pub name: &'static str,
     /// 探すときに一致させるほかの名前（`buffers` など）
     pub aliases: &'static [&'static str],
     /// 説明（英語。Shell が今の言語に訳す）
@@ -40,12 +40,12 @@ impl ExEntry {
 }
 
 const fn entry(
-    command: &'static str,
+    name: &'static str,
     aliases: &'static [&'static str],
     description: &'static str,
 ) -> ExEntry {
     ExEntry {
-        command,
+        name,
         aliases,
         description,
         argument: None,
@@ -54,13 +54,13 @@ const fn entry(
 }
 
 const fn with_argument(
-    command: &'static str,
+    name: &'static str,
     aliases: &'static [&'static str],
     description: &'static str,
     argument: &'static str,
 ) -> ExEntry {
     ExEntry {
-        command,
+        name,
         aliases,
         description,
         argument: Some(argument),
@@ -311,7 +311,7 @@ pub fn matching(text: &str) -> Vec<&'static ExEntry> {
     let hits = |candidate: &str| candidate.to_lowercase().starts_with(&name);
     EX_COMMANDS
         .iter()
-        .filter(|entry| hits(entry.command) || entry.aliases.iter().any(|alias| hits(alias)))
+        .filter(|entry| hits(entry.name) || entry.aliases.iter().any(|alias| hits(alias)))
         .collect()
 }
 
@@ -340,7 +340,7 @@ mod tests {
     use super::*;
 
     fn commands(text: &str) -> Vec<&'static str> {
-        matching(text).iter().map(|entry| entry.command).collect()
+        matching(text).iter().map(|entry| entry.name).collect()
     }
 
     #[test]
@@ -382,11 +382,11 @@ mod tests {
             marks: Vec::new(),
         };
         for entry in EX_COMMANDS.iter().filter(|entry| entry.argument.is_none()) {
-            for name in std::iter::once(&entry.command).chain(entry.aliases) {
+            for name in std::iter::once(&entry.name).chain(entry.aliases) {
                 assert!(
                     super::super::ex::ExCommand::parse(name, &lines).is_ok(),
                     "{name} ({})",
-                    entry.command
+                    entry.name
                 );
             }
         }
@@ -402,10 +402,10 @@ mod tests {
                     .reason()
                     .is_none_or(|reason| !reason.trim().is_empty()),
                 "{}",
-                entry.command
+                entry.name
             );
         }
-        let entry = EX_COMMANDS.iter().find(|entry| entry.command == "tabstyle");
+        let entry = EX_COMMANDS.iter().find(|entry| entry.name == "tabstyle");
         assert!(entry.is_some_and(|entry| matches!(entry.origin, Origin::Own(_))));
     }
 }

@@ -476,7 +476,7 @@ impl Doc {
                     .map(|alias| code(&format!(":{alias}")))
                     .collect();
                 vec![
-                    code(&format!(":{}", entry.command)),
+                    code(&format!(":{}", entry.name)),
                     aliases.join(" "),
                     self.cell(entry.description),
                     self.origin(entry.origin, &differences_on(|row| row.is_ex(entry))),
@@ -989,7 +989,7 @@ mod tests {
         for entry in EX_COMMANDS {
             let numbers = pointing(&|row| row.is_ex(entry));
             if !numbers.is_empty() {
-                let head = format!("| {} |", code(&format!(":{}", entry.command)));
+                let head = format!("| {} |", code(&format!(":{}", entry.name)));
                 check(entry.origin, neovim(fourth, &head), numbers, &head);
                 marked += 1;
             }
@@ -1074,7 +1074,7 @@ mod tests {
                     .collect();
                 let commands: Vec<_> = EX_COMMANDS
                     .iter()
-                    .filter(|entry| format!(":{}", entry.command) == key)
+                    .filter(|entry| format!(":{}", entry.name) == key)
                     .collect();
                 if bindings.is_empty() && others.is_empty() && commands.is_empty() {
                     continue;

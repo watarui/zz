@@ -59,7 +59,7 @@ impl Ex {
                     colors,
                 )),
                 ExItem::Catalog(entry) => Some(row(
-                    Marked::plain(format!(":{}", entry.command)),
+                    Marked::plain(format!(":{}", entry.name)),
                     Marked::plain(t(entry.description)),
                     None,
                     colors,

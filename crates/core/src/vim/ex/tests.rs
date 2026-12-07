@@ -149,9 +149,9 @@ fn every_catalog_entry_without_an_argument_parses() {
         .filter(|entry| entry.argument.is_none());
     for entry in entries {
         assert!(
-            ExCommand::parse(entry.command, &lines(0, 20)).is_ok(),
+            ExCommand::parse(entry.name, &lines(0, 20)).is_ok(),
             "{}",
-            entry.command
+            entry.name
         );
     }
 }
