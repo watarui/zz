@@ -415,7 +415,7 @@ impl Step<'_, '_> {
                 };
             }
             TableMeaning::Operator(operator) => {
-                self.table.pending.operator = Some((operator, count))
+                self.table.pending.operator = Some((operator, count));
             }
             TableMeaning::Move(motion) => self.move_by(motion, count),
             TableMeaning::Apply(operator, span) => {
