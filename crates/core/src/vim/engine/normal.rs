@@ -130,7 +130,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(Bound::Operator(operator)) => self.operator_key(operator),
             Some(Bound::Lead(lead)) => self.vim.pending.prefix = Some(Continuation::Lead(lead)),
             Some(Bound::Char(command)) => {
-                self.vim.pending.prefix = Some(Continuation::Char(command))
+                self.vim.pending.prefix = Some(Continuation::Char(command));
             }
             Some(Bound::TextObject(scope)) => {
                 self.vim.pending.prefix = Some(Continuation::TextObject(scope));
