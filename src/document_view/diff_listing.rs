@@ -153,7 +153,7 @@ impl DocumentView {
             cx,
         );
         // 変わった所の色づけと、行ごとの情報（行の数と変わった所の数に比例する）
-        let _span = crate::instrument::span("diff.annotations");
+        let _span = crate::instrument::span("diff.marks");
         let (added, removed) = {
             let theme = cx.theme();
             (theme.success.opacity(0.4), theme.danger.opacity(0.4))

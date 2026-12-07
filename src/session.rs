@@ -201,7 +201,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
 
 /// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
 pub fn persist(session: &Session) -> std::io::Result<()> {
-    let _span = crate::instrument::span("session.save");
+    let _span = crate::instrument::span("session.persist");
     match path() {
         Some(path) => persist_to(&path, session),
         None => Ok(()),
