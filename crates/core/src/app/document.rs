@@ -557,19 +557,33 @@ impl Document {
         language: Language,
         disk: Option<DiskStamp>,
     ) -> Self {
-        let cell_delimiter = language.delimiter();
-        let judged = line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
-        Self {
-            language,
-            encoding: document.encoding,
-            line_endings: judged.defaults,
-            cell_delimiter,
-            original_line_endings: judged.original,
-            location: Location::File(path),
+        let mut opened = Self {
             tracked_check: TrackedCheck::Waiting,
-            disk,
             ..Self::scratch()
-        }
+        };
+        opened.set_file(path, document, language, disk);
+        opened
+    }
+
+    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印）を、
+    /// そのファイルのものにする（開いたとき・読み直したとき）
+    fn set_file(
+        &mut self,
+        path: PathBuf,
+        document: &DecodedFile,
+        language: Language,
+        disk: Option<DiskStamp>,
+    ) {
+        let cell_delimiter = language.delimiter();
+        let Judged { defaults, original } =
+            line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
+        self.location = Location::File(path);
+        self.language = language;
+        self.encoding = document.encoding;
+        self.line_endings = defaults;
+        self.cell_delimiter = cell_delimiter;
+        self.original_line_endings = original;
+        self.disk = disk;
     }
 
     #[must_use]
@@ -911,16 +925,7 @@ impl Document {
         language: Language,
         disk: Option<DiskStamp>,
     ) -> Vec<DocumentEffect> {
-        self.disk = disk;
-        self.language = language;
-        self.location = Location::File(path);
-        self.encoding = document.encoding;
-        let cell_delimiter = self.language.delimiter();
-        let Judged { defaults, original } =
-            line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
-        self.line_endings = defaults;
-        self.cell_delimiter = cell_delimiter;
-        self.original_line_endings = original;
+        self.set_file(path, &document, language, disk);
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;

@@ -293,7 +293,12 @@ fn load_file() {
         })
     );
     assert!(effects.contains(&DocumentEffect::Highlight));
+    assert_eq!(document.path(), Some(Path::new("/tmp/x.csv")));
     assert_eq!(document.language(), &language("CSV"));
+    assert_eq!(
+        document.snapshot().cell_delimiter,
+        language("CSV").delimiter()
+    );
     assert_eq!(document.encoding(), TextEncoding::Utf8Bom);
     // CSV で行が CRLF、セルの中の改行がない: セルの中の既定は LF
     assert_eq!(
