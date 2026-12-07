@@ -837,8 +837,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Jump to the line of a mark", "印の行へ飛ぶ"),
     (
-        "Keeps 3 lines above and below the cursor (`zt` shows 3 lines above it, `zb` 3 below; with `Ctrl-E` and `Ctrl-Y` the cursor stays 3 lines inside the edges)",
-        "カーソルの上下に 3 行を残す（`zt` はカーソルの上に 3 行、`zb` は下に 3 行を見せる。`Ctrl-E` `Ctrl-Y` でもカーソルは端から 3 行内側にとどまる）",
+        "Keeps 3 lines above and below the cursor, as with `scrolloff=3`: moving the cursor scrolls to show 3 lines past it, and at the end of the text `G` shows 3 empty rows below the last line (Neovim does not scroll past the last line). `H` and `L` go to the 4th line from the top and bottom (to the first or last line of the text when it is in view), `zt` shows 3 lines above the cursor line and `zb` 3 below, and with `Ctrl-E` and `Ctrl-Y` the cursor stays 3 lines inside the edges",
+        "`scrolloff=3` のように、カーソルの上下に 3 行を残す: カーソルを動かすとその先の 3 行が見えるまでスクロールし、テキストの終わりでは `G` で最後の行の下に空の行を 3 つ見せる（Neovim は最後の行より下へはスクロールしない）。`H` `L` は上・下から 4 行目へ行き（テキストの最初・最後の行が見えていれば、その行へ）、`zt` はカーソルの上に 3 行、`zb` は下に 3 行を見せ、`Ctrl-E` `Ctrl-Y` でもカーソルは端から 3 行内側にとどまる",
     ),
     (
         "Keeps macros apart from registers (`\"ap` does not put a macro, and text in a register does not become one)",
@@ -1764,10 +1764,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "エディタコンポーネント（上流のライブラリ）が、確定した文字を上書きで入れる操作を外から呼べる形で出していない",
     ),
     (
-        "The editor component (an upstream library) scrolls back to keep 3 lines around the cursor, so zz uses the same number",
-        "エディタコンポーネント（上流のライブラリ）がカーソルの上下に 3 行を残すようにスクロールし直すので、zz も同じ数にそろえる",
-    ),
-    (
         "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text",
         "文字を入れてカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、マクロは打った文字をひとまとめに入れ直す。動きも残すには、zz が持つテキストの写しの上で矢印キーを動かすことになる",
     ),
@@ -2108,6 +2104,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行末までヤンクする（y$）",
     ),
     (
+        "You see the lines before and after the cursor as you move, also at the end of the text",
+        "カーソルを動かしているあいだも、その前後の行が見えている。テキストの終わりでも同じ",
+    ),
+    (
         "Your own keys and scripts would let you shape zz, but the key guide and this ledger could no longer say what a key does, which touches the design of all of zz. zz stays a light editor",
         "自分のキーやスクリプトで zz を好みに変えられるが、キーガイドやこの台帳がキーの働きを言えなくなるので、zz 全体の設計に関わる。zz は軽いエディタのままでいる",
     ),
@@ -2237,12 +2237,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`j` `k` は、カーソルが見えている所から動くほうが分かりやすい",
     ),
     (
-        "`zf` folds lines into one line on the screen, and `zo` `zc` open and close folds (also `za`, `zR`, `zM` and the like)",
-        "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
+        "`scrolloff` is 0 by default, so the cursor can be on the top or bottom row: `j` on the bottom row scrolls one line and the cursor stays there, and `G` puts the last line on the bottom row. `H` and `L` go to the top and bottom rows, `zt` puts the cursor line at the very top of the screen and `zb` at the very bottom, and with `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows",
+        "`scrolloff` は既定で 0 なので、カーソルは画面のいちばん上・いちばん下の行にも来る: いちばん下の行で `j` を打つと 1 行スクロールしてカーソルはその行にとどまり、`G` は最後の行をいちばん下の行に置く。`H` `L` はいちばん上・いちばん下の行へ行き、`zt` はカーソルの行を画面のいちばん上に、`zb` はいちばん下に置き、`Ctrl-E` `Ctrl-Y` でもカーソルは端の行まで行ける",
     ),
     (
-        "`zt` puts the cursor line at the very top of the screen and `zb` at the very bottom (`scrolloff` is 0 by default). With `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows",
-        "`zt` はカーソルの行を画面のいちばん上に、`zb` はいちばん下に置く（`scrolloff` は既定で 0）。`Ctrl-E` `Ctrl-Y` でもカーソルは端の行まで行ける",
+        "`zf` folds lines into one line on the screen, and `zo` `zc` open and close folds (also `za`, `zR`, `zM` and the like)",
+        "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
     ),
     ("aligned with Vim", "Vim に寄せた"),
     ("config.toml: {}: {}", "config.toml の {}: {}"),

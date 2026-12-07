@@ -1,12 +1,15 @@
-//! キーでカーソルを上下に動かしたとき、カーソルの上下に [`SCROLL_MARGIN`] 段を空けて見せる（Vim の 'scrolloff'）。
+//! カーソルを動かしたとき、カーソルの上下に [`SCROLL_MARGIN`] 段を空けて見せる（Vim の 'scrolloff'）。
+//!
+//! キーで上下に動かしたとき（Vim を使うときの `j` `k`、使わないときの ↓ ↑）と、検索バーで一致へ動いたとき・
+//! 置き換えたとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、メニュー、Cmd-Z）。
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
 //! 隠れていないことも確かめる。ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より
-//! 下までスクロールさせる所）を使って空ける。Vim を使うとき（`j` `k`）も使わないとき（↓ ↑）も同じ。
+//! 下までスクロールさせる所）を使って空ける。
 
 use std::sync::Arc;
 
-use gpui_kit::base::input::BufferPoint;
+use gpui_kit::base::input::{BufferPoint, Redo, Undo};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::text::TextSource as _;
@@ -14,13 +17,29 @@ use zz_core::text::TextSource as _;
 use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
 use super::super::status_bar::MODE_BADGE_ID;
-use super::{keys, open, open_scratch, summary, without_vim};
+use super::find_bar::find_and_replace;
+use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
+use crate::actions::OpenFind;
 use crate::host::memory::MemoryHost;
 use crate::rope_text::RopeText;
+use crate::test_support::click;
 
 /// `l1`〜`l{count}` の行（最後に改行）
 fn numbered(count: usize) -> String {
-    let lines: Vec<String> = (1..=count).map(|number| format!("l{number}")).collect();
+    with_marks(count, &[])
+}
+
+/// `l1`〜`l{count}` の行のうち、`marks`（0 始まりの行）だけを `mark` にしたもの（最後に改行）
+fn with_marks(count: usize, marks: &[usize]) -> String {
+    let lines: Vec<String> = (0..count)
+        .map(|line| {
+            if marks.contains(&line) {
+                "mark".to_string()
+            } else {
+                format!("l{}", line + 1)
+            }
+        })
+        .collect();
     lines.join("\n") + "\n"
 }
 
@@ -36,12 +55,21 @@ struct Room {
 }
 
 fn room(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Room {
+    room_at(view, cx, DocumentView::shown_cursor)
+}
+
+/// [`room`] の、`cursor` が答える位置（描いているカーソルでなく、エディタコンポーネントのカーソルなど）で数えるもの
+fn room_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    cursor: impl Fn(&DocumentView, &gpui_kit::App) -> usize,
+) -> Room {
     cx.update(TestWindowExt::render_frame);
     cx.run_until_parked();
     cx.update(|window, cx| {
         let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
         let view = view.read(cx);
-        let cursor = view.shown_cursor(cx);
+        let cursor = cursor(view, cx);
         let state = view.editor.read(cx);
         let bounds = state.text_bounds().expect("the editor has been laid out");
         // 数える所（本文の枠）は、ステータスバーに隠れていない
@@ -268,4 +296,142 @@ fn wrapped_lines_keep_the_margin_in_screen_rows(cx: &mut TestAppContext) {
     let after = press_down(&view, cx, "j", rows + 10);
     assert!(after.top > 0, "スクロールしていない: {after:?}");
     press_up(&view, cx, "k", rows + 10);
+}
+
+// MARK: 検索バー・元に戻す
+
+/// どちら側の余白を確かめるか（画面の外から来た側）
+#[derive(Debug, Clone, Copy)]
+enum Side {
+    Above,
+    Below,
+}
+
+/// カーソルが `row` の段にあり、`side` の側にちょうど `SCROLL_MARGIN` 段が空いていること
+fn assert_revealed(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    what: &str,
+    row: usize,
+    side: Side,
+) {
+    let now = room(view, cx);
+    let margin = match side {
+        Side::Above => now.above,
+        Side::Below => now.below,
+    };
+    assert_eq!(
+        (now.row, margin),
+        (row, SCROLL_MARGIN),
+        "{what}（{side:?}）: {now:?}\n{}",
+        summary(view, cx)
+    );
+}
+
+/// 検索バーで画面の外の一致へ動くと、カーソル（一致の終わり）の上下に 3 段を空けて見せる。打つたびに探すとき・
+/// Enter・Shift-Enter・次へのボタン・閉じたあとの前を探すショートカットのどれでも
+#[gpui_kit::test]
+fn the_find_bar_moves_to_a_match_off_the_screen_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100, 180]), |_| {});
+    act(cx, OpenFind);
+    keys(cx, "mark");
+    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
+    keys(cx, "<enter>");
+    assert_revealed(&view, cx, "Enter", 180, Side::Below);
+    keys(cx, "<s-enter>");
+    assert_revealed(&view, cx, "Shift-Enter", 100, Side::Above);
+    click(cx, "next");
+    assert_revealed(&view, cx, "次へのボタン", 180, Side::Below);
+    keys(cx, "<esc>");
+    press(cx, &primary("shift-g"));
+    assert_revealed(&view, cx, "閉じたあとの前を探す", 100, Side::Above);
+}
+
+/// Vim の Visual モードから検索バーで動いたときも、見せるのは一致（エディタコンポーネントの選択）。検索バーの選択は
+/// Vim に知らせないので、Vim の選択の端（描いているカーソル）は動く前のまま。そちらを見せると一致が画面の外に残る
+#[gpui_kit::test]
+fn the_find_bar_shows_the_match_even_in_visual_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    keys(cx, "Vj");
+    act(cx, OpenFind);
+    keys(cx, "mark");
+    let now = room_at(&view, cx, |view, cx| view.editor.read(cx).cursor());
+    assert_eq!((now.row, now.below), (100, SCROLL_MARGIN), "{now:?}");
+}
+
+/// 1 つ置換して次の一致へ動くときも同じ（置換欄の Enter・置換のボタン）
+#[gpui_kit::test]
+fn replacing_one_match_moves_to_the_next_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
+    keys(cx, "100Gzz");
+    find_and_replace(cx, "mark", "done");
+    // 120 行目を置き換え、先頭へ戻って 10 行目の一致へ
+    keys(cx, "<enter>");
+    assert_revealed(&view, cx, "置換欄の Enter", 10, Side::Above);
+    click(cx, "replace");
+    assert_revealed(&view, cx, "置換のボタン", 80, Side::Below);
+}
+
+/// すべて置換すると、カーソルはテキストの終わり（Vim では最後の行）へ行く。そこでも下に 3 段を空ける
+/// （ボタンで置き換えると、Vim がカーソルを最後の行へ直すのはマウスを離したとき）
+#[gpui_kit::test]
+fn replacing_all_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
+    keys(cx, "100Gzz");
+    find_and_replace(cx, "mark", "done");
+    click(cx, "replace-all");
+    assert_revealed(&view, cx, "すべて置換のボタン", 199, Side::Below);
+}
+
+/// プレビューを当てたときも、テキストの終わりで下に 3 段以上を空ける（当てるとプレビューが閉じて本文が広がるので、
+/// 空く段は 3 より多くなる）
+#[gpui_kit::test]
+fn applying_the_preview_keeps_the_margin_where_the_cursor_goes(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 120]), |_| {});
+    keys(cx, "100Gzz");
+    find_and_replace(cx, "mark", "done");
+    press(cx, &primary("enter"));
+    keys(cx, "<enter>");
+    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
+    let now = room(&view, cx);
+    assert!(
+        now.row == 199 && now.below >= SCROLL_MARGIN,
+        "{now:?}\n{}",
+        summary(&view, cx)
+    );
+}
+
+/// Vim を使わないとき、Cmd-Z（Linux は Ctrl-Z）で画面の外の変更へ戻ると、上下に 3 段を空けて見せる。
+/// やり直す（Cmd-Shift-Z）も同じ
+#[gpui_kit::test]
+fn undo_without_vim_shows_the_change_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &numbered(200), without_vim);
+    keys(cx, &"<down>".repeat(149));
+    keys(cx, "X");
+    keys(cx, &"<up>".repeat(149));
+    press(cx, &primary("z"));
+    assert_revealed(&view, cx, "Cmd-Z", 149, Side::Below);
+    keys(cx, &"<down>".repeat(60));
+    press(cx, &primary("shift-z"));
+    assert_revealed(&view, cx, "Cmd-Shift-Z", 149, Side::Above);
+}
+
+/// Vim を使うとき、メニューの元に戻す・やり直すと Cmd-Z でも、Vim の `u` `Ctrl-R` と同じく 3 段を空ける
+#[gpui_kit::test]
+fn undo_from_the_menu_shows_the_change_with_the_margin(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    keys(cx, "150Gxgg");
+    act(cx, Undo);
+    assert_revealed(&view, cx, "メニューの元に戻す", 149, Side::Below);
+    keys(cx, "G");
+    act(cx, Redo);
+    assert_revealed(&view, cx, "メニューのやり直す", 149, Side::Above);
+    keys(cx, "gg");
+    press(cx, &primary("z"));
+    assert_revealed(&view, cx, "Cmd-Z", 149, Side::Below);
+    keys(cx, "G<c-r>");
+    assert_revealed(&view, cx, "Ctrl-R", 149, Side::Above);
+    keys(cx, "ggu");
+    assert_revealed(&view, cx, "u", 149, Side::Below);
 }

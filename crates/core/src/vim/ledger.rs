@@ -1038,20 +1038,25 @@ pub const NOTES: &[Note] = &[
         Row::key('`'),
         Row::after(G, 'v'),
     ]),
+    // カーソルを動かすキー（`j` `k` `G` など）はどれも 3 行を残してスクロールするが、行き先は Neovim と同じなので、
+    // 文の例に出すだけでキーの欄には載せず、行も指さない（載せたキーの行は指す決まり）。行き先が変わる `H` `L` と、
+    // 表示の位置を決めるキーだけを指す（`M` の行き先は真ん中の行のままで、Neovim と同じ）
     differs(
-        &["zt", "zb", "Ctrl-E", "Ctrl-Y"],
+        &["H", "L", "zt", "zb", "Ctrl-E", "Ctrl-Y"],
         crate::text!(
-            "`zt` puts the cursor line at the very top of the screen and `zb` at the very bottom (`scrolloff` is 0 by default). With `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows"
+            "`scrolloff` is 0 by default, so the cursor can be on the top or bottom row: `j` on the bottom row scrolls one line and the cursor stays there, and `G` puts the last line on the bottom row. `H` and `L` go to the top and bottom rows, `zt` puts the cursor line at the very top of the screen and `zb` at the very bottom, and with `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows"
         ),
         crate::text!(
-            "Keeps 3 lines above and below the cursor (`zt` shows 3 lines above it, `zb` 3 below; with `Ctrl-E` and `Ctrl-Y` the cursor stays 3 lines inside the edges)"
+            "Keeps 3 lines above and below the cursor, as with `scrolloff=3`: moving the cursor scrolls to show 3 lines past it, and at the end of the text `G` shows 3 empty rows below the last line (Neovim does not scroll past the last line). `H` and `L` go to the 4th line from the top and bottom (to the first or last line of the text when it is in view), `zt` shows 3 lines above the cursor line and `zb` 3 below, and with `Ctrl-E` and `Ctrl-Y` the cursor stays 3 lines inside the edges"
         ),
         OUT_OF_SCOPE,
         crate::text!(
-            "The editor component (an upstream library) scrolls back to keep 3 lines around the cursor, so zz uses the same number"
+            "You see the lines before and after the cursor as you move, also at the end of the text"
         ),
     )
     .on(&[
+        Row::key('H'),
+        Row::key('L'),
         Row::after(SCROLL, 't'),
         Row::after(SCROLL, 'b'),
         Row::ctrl('e'),

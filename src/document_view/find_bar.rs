@@ -365,7 +365,10 @@ impl FindBarView {
 }
 
 impl DocumentView {
-    /// 検索バーに起きたことを渡し、返った依頼（選択・置き換え・フォーカス・知らせ）を当てる
+    /// 検索バーに起きたことを渡し、返った依頼（選択・置き換え・フォーカス・知らせ）を当てる。
+    ///
+    /// 一致へ動いた・置き換えた（カーソルは置き換えた文字の後ろへ行く）なら、Vim のキーで動かしたときと同じく、
+    /// カーソルの上下に余白を空けて見せる（キーでもボタンでも。[`DocumentView::reveal_later`]）
     pub(super) fn send_find(
         &mut self,
         event: FindEvent<'_>,
@@ -373,6 +376,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let text = (&self.text_copy, self.document.generation());
+        let mut moved = false;
         for effect in self.find.handle(event, &self.editor, text, window, cx) {
             match effect {
                 FindBarEffect::Select(range) => {
@@ -382,6 +386,7 @@ impl DocumentView {
                     self.expect_current_selection(cx);
                     // 表表示なら、見つかった場所のセルへ動く
                     self.table_follow_editor(window, cx);
+                    moved = true;
                 }
                 FindBarEffect::Replace { range, text } => {
                     // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した
@@ -390,10 +395,14 @@ impl DocumentView {
                     if self.change_text(change, window, cx) == Verdict::Block {
                         break;
                     }
+                    moved = true;
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
                 FindBarEffect::Notify(notice) => self.show_notice(&notice),
             }
+        }
+        if moved {
+            Self::reveal_later(window, cx);
         }
         cx.notify();
     }
