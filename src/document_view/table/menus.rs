@@ -15,7 +15,7 @@ use super::{
 };
 use crate::document_view::context_menu::{Entry, native, sections};
 use crate::i18n::t;
-use crate::registry::{self, CellMenuState, TableMenuGroup};
+use crate::registry::{self, TableMenuState, TableMenuGroup};
 
 /// 並べ替えの項目 1 つ（画面に出す名前・コマンドパレットで探すための英語の名前・アクション）。
 /// 画面に出す名前は英語で持ち、出す所で `t(...)` に通す
@@ -75,13 +75,13 @@ pub(in crate::document_view) struct MenuContext {
 
 impl MenuContext {
     /// 表に `state` と書いた項目を選べなくするか（もうそうなっている項目は選べなくして、今の扱いが分かるようにする）
-    fn disables(self, state: CellMenuState) -> bool {
+    fn disables(self, state: TableMenuState) -> bool {
         match state {
-            CellMenuState::Plain => false,
-            CellMenuState::DisabledWhenReadOnly => self.read_only,
-            CellMenuState::DisabledWithoutFilter => !self.filtering,
-            CellMenuState::DisabledOnHeaderRow => self.on_header_row,
-            CellMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
+            TableMenuState::Plain => false,
+            TableMenuState::DisabledWhenReadOnly => self.read_only,
+            TableMenuState::DisabledWithoutFilter => !self.filtering,
+            TableMenuState::DisabledOnHeaderRow => self.on_header_row,
+            TableMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
         }
     }
 }
@@ -335,11 +335,11 @@ mod tests {
     #[test]
     fn disabled_items_follow_the_clicked_table() {
         let states = [
-            CellMenuState::Plain,
-            CellMenuState::DisabledWhenReadOnly,
-            CellMenuState::DisabledWithoutFilter,
-            CellMenuState::DisabledOnHeaderRow,
-            CellMenuState::DisabledWithoutHeaderRow,
+            TableMenuState::Plain,
+            TableMenuState::DisabledWhenReadOnly,
+            TableMenuState::DisabledWithoutFilter,
+            TableMenuState::DisabledOnHeaderRow,
+            TableMenuState::DisabledWithoutHeaderRow,
         ];
         let clicked = |read_only, filtering, on_header_row, has_header_row| MenuContext {
             read_only,

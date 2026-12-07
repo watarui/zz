@@ -67,6 +67,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("line_values", "row_values"),
     ("kept_rows", "always_displayed_rows"),
     ("Colored", "Text"),
+    ("CellMenuPlace", "TableMenuPlace"),
+    ("CellMenuState", "TableMenuState"),
 ];
 
 /// フォルダの下の `.rs` すべて
