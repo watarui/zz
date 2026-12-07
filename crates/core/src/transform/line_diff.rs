@@ -537,13 +537,13 @@ pub enum UnifiedLine {
 
 /// 上下に直している途中の変更のまとまり
 #[derive(Default)]
-struct Block<'a> {
+struct Hunk<'a> {
     pairs: Vec<&'a Pair>,
     /// 最後の改行がない側（その側の行の後ろに印を置く）
     no_newline: Option<Version>,
 }
 
-impl Block<'_> {
+impl Hunk<'_> {
     /// 削除した行（変更前に改行がなければ、その印）、追加した行（変更後に改行がなければ、その印）の順に出す。
     /// 改行で終わらない最後の行は、その側でまとまりの最後の行なので、印はその側の行のすぐ後ろになる
     fn flush(&mut self, result: &mut Vec<UnifiedLine>) {
@@ -575,13 +575,13 @@ impl Block<'_> {
 #[must_use]
 pub(crate) fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
     let mut result = Vec::with_capacity(rows.len());
-    let mut block = Block::default();
+    let mut hunk = Hunk::default();
     for row in rows {
         match row {
-            Row::Changed(pair) => block.pairs.push(pair),
-            Row::NoNewline(version) => block.no_newline = Some(*version),
+            Row::Changed(pair) => hunk.pairs.push(pair),
+            Row::NoNewline(version) => hunk.no_newline = Some(*version),
             Row::Same { old, new, line } => {
-                block.flush(&mut result);
+                hunk.flush(&mut result);
                 result.push(UnifiedLine::Same {
                     old: *old,
                     new: *new,
@@ -589,12 +589,12 @@ pub(crate) fn unified(rows: &[Row]) -> Vec<UnifiedLine> {
                 });
             }
             Row::Skipped(count) => {
-                block.flush(&mut result);
+                hunk.flush(&mut result);
                 result.push(UnifiedLine::Skipped(*count));
             }
         }
     }
-    block.flush(&mut result);
+    hunk.flush(&mut result);
     result
 }
 
