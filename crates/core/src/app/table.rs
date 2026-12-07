@@ -58,7 +58,7 @@ use crate::sheet::shown::Shown;
 use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::Replacement;
-use crate::vim::keymap::{self, Binding, Leader};
+use crate::vim::keymap::{self, Binding, Leader, PutSide};
 use crate::vim::{ModeKind, TabRequest};
 
 use super::document::Access;
@@ -309,20 +309,11 @@ enum Mode {
     },
 }
 
-/// 入れる場所（`p` と `P`、`o` と `O`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
-    Before,
-    After,
-}
-
-impl Place {
-    /// `row` の上か下に入れるときの、入れる位置の行
-    const fn row(self, row: usize) -> usize {
-        match self {
-            Self::Before => row,
-            Self::After => row + 1,
-        }
+/// `row` の上か下に入れるときの、入れる位置の行（`p` と `P`、`o` と `O`）
+const fn insert_at(side: PutSide, row: usize) -> usize {
+    match side {
+        PutSide::Before => row,
+        PutSide::After => row + 1,
     }
 }
 

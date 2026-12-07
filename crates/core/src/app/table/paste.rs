@@ -5,9 +5,10 @@ use std::iter;
 
 use super::operator::{REPORT, Register};
 use super::sync::After;
-use super::{Mode, Notice, Place, Selection, Step};
+use super::{Mode, Notice, Selection, Step, insert_at};
 use crate::sheet::{CellPos, Rect, edit};
 use crate::transform::edit::Replacement;
+use crate::vim::keymap::PutSide;
 
 /// 値がちょうど 1 つならその値（範囲をその値で埋める）
 fn single_value(values: &[Vec<String>]) -> Option<&str> {
@@ -22,7 +23,7 @@ fn single_value(values: &[Vec<String>]) -> Option<&str> {
 
 impl Step<'_, '_> {
     /// `p` `P`: 行なら上か下に入れ、セルならカーソルを左上にして上書きする
-    pub(super) fn paste(&mut self, place: Place, count: Option<usize>) {
+    pub(super) fn paste(&mut self, side: PutSide, count: Option<usize>) {
         if !self.editable() {
             return;
         }
@@ -31,7 +32,7 @@ impl Step<'_, '_> {
         match self.table.register.clone() {
             Register::Empty => {}
             Register::Rows(lines) => {
-                let at = place.row(cursor.row);
+                let at = insert_at(side, cursor.row);
                 let lines: Vec<String> = iter::repeat_n(lines, count.unwrap_or(1))
                     .flatten()
                     .collect();

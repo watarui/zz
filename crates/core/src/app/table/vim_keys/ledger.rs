@@ -7,10 +7,8 @@
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
-use super::{
-    Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, meaning, translated,
-};
-use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader};
+use super::{Caret, FindRequest, GridKey, Motion, Operator, Shape, Span, meaning, translated};
+use crate::vim::keymap::{self, Binding, Bound, Chord, KeyCommand, Lead, Leader, PutSide};
 
 /// キー 1 つの、テキストでの意味と表での意味（場所ごと）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,10 +119,10 @@ const fn describe(key: GridKey) -> &'static str {
         GridKey::Edit(Caret::Start) => crate::text!("Edit the cell from its start"),
         GridKey::Edit(Caret::End) => crate::text!("Edit the cell from its end"),
         GridKey::Edit(Caret::SelectAll) => crate::text!("Edit the cell with its content selected"),
-        GridKey::OpenRow(Place::After) => crate::text!("Add a row below and edit it"),
-        GridKey::OpenRow(Place::Before) => crate::text!("Add a row above and edit it"),
-        GridKey::Paste(Place::After) => crate::text!("Paste after the cursor (rows go below)"),
-        GridKey::Paste(Place::Before) => crate::text!("Paste before the cursor (rows go above)"),
+        GridKey::OpenRow(PutSide::After) => crate::text!("Add a row below and edit it"),
+        GridKey::OpenRow(PutSide::Before) => crate::text!("Add a row above and edit it"),
+        GridKey::Paste(PutSide::After) => crate::text!("Paste after the cursor (rows go below)"),
+        GridKey::Paste(PutSide::Before) => crate::text!("Paste before the cursor (rows go above)"),
         GridKey::PasteOver => crate::text!("Paste over the selection"),
         GridKey::ToggleVisual(Shape::Rows) => crate::text!("Select rows"),
         GridKey::ToggleVisual(Shape::Cells | Shape::Columns | Shape::All) => {

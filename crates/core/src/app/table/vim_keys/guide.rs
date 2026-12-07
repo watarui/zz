@@ -11,9 +11,9 @@ use std::borrow::Cow;
 
 use super::ledger::table_meaning;
 use super::{
-    Caret, FindRequest, GridKey, Motion, Operator, Place, Shape, Span, Table, meaning, translated,
+    Caret, FindRequest, GridKey, Motion, Operator, Shape, Span, Table, meaning, translated,
 };
-use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, key_name};
+use crate::vim::keymap::{self, Binding, Bound, Chord, Lead, Leader, PutSide, key_name};
 use crate::vim::overview::{self, Section, item};
 use crate::vim::{GuideEntry, KeyGuide, Waiting};
 
@@ -115,8 +115,8 @@ const TABLE: &[Section<GridKey>] = &[
             ),
             item(
                 &[
-                    GridKey::OpenRow(Place::After),
-                    GridKey::OpenRow(Place::Before),
+                    GridKey::OpenRow(PutSide::After),
+                    GridKey::OpenRow(PutSide::Before),
                 ],
                 crate::text!("Add a row below / above and edit it"),
             ),
@@ -133,7 +133,10 @@ const TABLE: &[Section<GridKey>] = &[
                 crate::text!("Cut the cell (it is emptied)"),
             ),
             item(
-                &[GridKey::Paste(Place::After), GridKey::Paste(Place::Before)],
+                &[
+                    GridKey::Paste(PutSide::After),
+                    GridKey::Paste(PutSide::Before),
+                ],
                 overview::PASTE,
             ),
             item(&[GridKey::Undo, GridKey::Redo], overview::UNDO_REDO),

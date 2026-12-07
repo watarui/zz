@@ -16,7 +16,7 @@ use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, Command, FindRequest, Mode, Place, Selection, Shape, Step, Table};
+use super::{Caret, Command, FindRequest, Mode, Selection, Shape, Step, Table};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::search::Direction;
@@ -49,9 +49,9 @@ enum GridKey {
     /// カーソルのセルを書き始める
     Edit(Caret),
     /// 空の行を足して書き始める（`o` `O`）
-    OpenRow(Place),
+    OpenRow(PutSide),
     /// レジスタから貼る（`p` `P`）
-    Paste(Place),
+    Paste(PutSide),
     /// 選んでいる範囲に貼る（Visual の `p` `P`）
     PasteOver,
     /// その形で選び始める（もうその形なら選択をやめる）
@@ -188,10 +188,7 @@ fn normal_command(command: KeyCommand) -> Option<GridKey> {
         KeyCommand::Operate(keymap::Operator::Yank, keymap::Motion::LineEnd) => {
             GridKey::Apply(Operator::Yank, Span::Rows)
         }
-        KeyCommand::Put(side) => GridKey::Paste(match side {
-            PutSide::After => Place::After,
-            PutSide::Before => Place::Before,
-        }),
+        KeyCommand::Put(side) => GridKey::Paste(side),
         KeyCommand::Undo => GridKey::Undo,
         other => return either_command(other),
     })
@@ -244,10 +241,10 @@ const fn either_command(command: KeyCommand) -> Option<GridKey> {
 }
 
 /// 行を入れる側（下に開く `o`（Forward）は後ろ）
-const fn side(direction: Direction) -> Place {
+const fn side(direction: Direction) -> PutSide {
     match direction {
-        Direction::Forward => Place::After,
-        Direction::Backward => Place::Before,
+        Direction::Forward => PutSide::After,
+        Direction::Backward => PutSide::Before,
     }
 }
 
@@ -423,8 +420,8 @@ impl Step<'_, '_> {
                 self.operate(operator, span);
             }
             GridKey::Edit(caret) => self.start_editing(None, caret),
-            GridKey::OpenRow(place) => self.open_row(place, count),
-            GridKey::Paste(place) => self.paste(place, count),
+            GridKey::OpenRow(side) => self.open_row(side, count),
+            GridKey::Paste(side) => self.paste(side, count),
             GridKey::PasteOver => {
                 let span = self.target();
                 self.paste_over(span);

@@ -3,9 +3,10 @@
 use std::ops::Range;
 
 use super::sync::After;
-use super::{Command, Mode, Pending, Place, Selection, Shape, Step, TableAction};
+use super::{Command, Mode, Pending, Selection, Shape, Step, TableAction, insert_at};
 use crate::sheet::edit::SortKeys;
 use crate::sheet::{CellPos, Rect, edit, sort_query};
+use crate::vim::keymap::PutSide;
 
 /// メニューの操作を当てる先（選択をやめる前に読んでおく）
 struct Target {
@@ -100,11 +101,11 @@ impl Step<'_, '_> {
     }
 
     /// `o` `O`: 空の行を入れて、その先頭のセルを書き始める
-    pub(super) fn open_row(&mut self, place: Place, count: Option<usize>) {
+    pub(super) fn open_row(&mut self, side: PutSide, count: Option<usize>) {
         if !self.editable() {
             return;
         }
-        let at = place.row(self.table.cursor.row);
+        let at = insert_at(side, self.table.cursor.row);
         let lines = vec![edit::blank_row(self.sheet()); count.unwrap_or(1)];
         let replacement = edit::insert_rows(self.sheet(), self.view.text, at, &lines);
         self.replace(replacement, After::Edit(CellPos::new(at, 0)));
