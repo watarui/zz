@@ -18,9 +18,19 @@ use std::collections::VecDeque;
 
 use super::state::Mark;
 use crate::pattern::Direction;
+use crate::text::TextSource;
 
 /// 覚える位置の数（Neovim の `JUMPLISTSIZE`）
 pub const MAX_JUMPS: usize = 100;
+
+/// 位置 `at` の行と、行頭からのバイト数（印と同じ形）
+pub(super) fn place_of<T: TextSource + ?Sized>(text: &T, at: usize) -> Mark {
+    let line = text.line_of(at);
+    Mark {
+        line,
+        column: at - text.line_start(line),
+    }
+}
 
 /// 覚えた位置と、今いる所
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

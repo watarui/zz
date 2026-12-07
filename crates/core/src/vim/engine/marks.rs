@@ -144,15 +144,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_context_mark`] が
-    /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す）
+    /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す。
+    /// [`crate::vim::Vim::settle_jump`]）
     pub(super) fn settle_jump_after_insert(&mut self) {
-        let Some(previous) = self.vim.memory.unsettled_jump.take() else {
-            return;
-        };
-        let cursor = self.mark_at(self.cursor());
-        if self.vim.memory.marks.get(&CONTEXT_MARK) == Some(&cursor) {
-            self.vim.memory.marks.insert(CONTEXT_MARK, previous);
-        }
+        let cursor = self.cursor();
+        self.vim.settle_jump(self.view.text, cursor);
     }
 
     /// 位置の行と、行頭からのバイト数

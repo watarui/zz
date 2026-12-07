@@ -240,6 +240,29 @@ fn keys_from_global_normal_keep_the_jumps() {
     )));
 }
 
+/// Shell の `:norm` の手順: 行のキー（`c)x<Esc>`）を押し終えたら `''` を決め（[`crate::vim::Vim::settle_jump`]）、
+/// 次の行へ動くキーの間は取っておいて戻す。抜けたあとのカーソルが `''` と同じなので、`''` は 1 つ前の 3 行目
+/// （決めずに取っておくと、次の行へ動いたあとのカーソルで決め直して 1 行目のまま）
+#[test]
+fn settling_before_the_next_line_keeps_the_settled_context_mark() {
+    for (settles, line) in [(true, 2), (false, 0)] {
+        let mut vim = Harness::new("|a. b\nc. d\ne. f");
+        vim.keys("3Gggc)x<Esc>");
+        if settles {
+            let cursor = vim.selection.start;
+            vim.vim.settle_jump(&vim.text, cursor);
+        }
+        let kept = vim.vim.kept_jumps();
+        vim.keys("2G0");
+        vim.vim.restore_jumps(kept);
+        vim.keys("''");
+        let at = vim.text.as_str()[..vim.selection.start]
+            .matches('\n')
+            .count();
+        assert_eq!(at, line, "settles: {settles}");
+    }
+}
+
 /// 取っておいた飛ぶ前の位置に戻すと、そのあとの飛ぶ移動を忘れる（Shell が `:norm` の行頭へ動くのに使う）
 #[test]
 fn restoring_kept_jumps_forgets_later_jumps() {

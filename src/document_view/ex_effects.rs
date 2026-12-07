@@ -285,6 +285,11 @@ impl DocumentView {
                 }
             }
             self.send_to_vim(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
+            // `c)` などで Insert モードを抜けたあとの `''` は、次の行へ動く前のここで決める（Neovim は抜けたときに決める）
+            let cursor = self.shown_cursor(cx);
+            self.vim
+                .machine
+                .settle_jump(&RopeText(self.editor.read(cx).text()), cursor);
             let after = count(self, cx);
             shift += isize::try_from(after).unwrap_or(isize::MAX)
                 - isize::try_from(before).unwrap_or(isize::MAX);

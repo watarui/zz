@@ -233,6 +233,21 @@ impl Vim {
         self.memory.jumps = kept.jumps;
     }
 
+    /// `c)` `cas` などで Insert モードに入って、まだ決めていない `''` を、今のカーソル（`cursor`）で決める: カーソルが
+    /// `''` と同じなら 1 つ前の `''` に戻す（Neovim は Insert モードを抜けたときに `checkpcmark` する）。
+    ///
+    /// ふだんは Insert モードを抜けたあとの最初のキーで決める。Shell の `:norm` は、各行のキーを押し終えたら
+    /// （次の行の行頭へキーで動く前に）呼ぶ。動くキーの間は飛ぶ前の位置を取っておいて戻す（[`Vim::kept_jumps`]）ので、
+    /// そこで決めると決めたことまで戻り、次の行のカーソルで決め直してしまう
+    pub fn settle_jump<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
+        let Some(previous) = self.memory.unsettled_jump.take() else {
+            return;
+        };
+        if self.memory.marks.get(&'\'') == Some(&jumplist::place_of(text, cursor)) {
+            self.memory.marks.insert('\'', previous);
+        }
+    }
+
     /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。
     ///
     /// エディタの選択の端（`cursor`）は文字の後ろや次の行の頭にあるので、画面はこの位置にカーソルを描く
