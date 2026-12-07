@@ -29,7 +29,7 @@ use super::{
     TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
-    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths,
+    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue, FitColumnWidths,
     HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
     OpenFilter, ResetColumnWidths, ShowSort, ToggleTable, UseRowAsHeader,
 };
@@ -364,7 +364,7 @@ impl DocumentView {
                 this.table_op(TableOp::HideSort, window, cx);
             }));
         let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);
-        let element = on::<FilterByCell>(element, TableOp::FilterByCell, cx);
+        let element = on::<FilterByCellValue>(element, TableOp::FilterByCellValue, cx);
         let element = on::<ShowSort>(element, TableOp::ShowSort, cx);
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
         let element = on::<UseRowAsHeader>(element, TableOp::UseRowAsHeader, cx);

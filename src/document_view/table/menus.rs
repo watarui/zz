@@ -238,7 +238,7 @@ impl TablePane {
                 Outcome::default()
             }
             TableOp::ClearFilter => self.hide_filter(window, cx),
-            TableOp::FilterByCell => self.filter_by_cell(window, cx),
+            TableOp::FilterByCellValue => self.filter_by_cell(window, cx),
             TableOp::ShowSort => self.show_sort(window, cx),
             TableOp::HideSort => self.hide_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える

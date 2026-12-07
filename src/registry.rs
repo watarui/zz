@@ -45,16 +45,16 @@ use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseTab,
     CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
     CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
-    FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, GoToFile, HideSort, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
-    OpenFilter, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange,
-    PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
-    SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFind, ShowKeys, ShowReplace,
-    ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope,
-    ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSoftWrap,
-    ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
+    FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
+    FocusNextFindField, FocusPreviousFindField, GoToFile, HideSort, InsertColumnLeft,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
+    NoHeaderRow, OpenFile, OpenFilter, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder,
+    PreviousDiffChange, PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager,
+    SORT_CONTEXT, Save, SaveAs, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowFind,
+    ShowKeys, ShowReplace, ShowSort, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout,
+    ToggleDiffScope, ToggleInvisibles, ToggleKeyGuide, ToggleLineNumbers, TogglePin,
+    ToggleReadOnly, ToggleSoftWrap, ToggleTable, ToggleVim, UseRowAsHeader, UseSelectionForFind,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -1249,7 +1249,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Filter…"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::FilterByCellValue, FilterByCell)
+        command(CommandId::FilterByCellValue, FilterByCellValue)
             .palette(
                 PaletteGroup::Table,
                 "table: filter by cell value",

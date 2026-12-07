@@ -14,7 +14,7 @@ use super::super::DocumentView;
 use super::super::table::SortAscending;
 use super::{PEOPLE, body, cell, colored, cursor, message, open, table, text};
 use crate::actions::{
-    FilterByCell, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
+    FilterByCellValue, InsertRowAbove, InsertRowBelow, NoHeaderRow, ToggleReadOnly, ToggleTable,
     UseRowAsHeader,
 };
 use crate::palette_entries::{PaletteGroupScope, entries};
@@ -75,7 +75,7 @@ fn no_header_row_puts_every_row_in_the_body_and_sorts_them_all(cx: &mut TestAppC
 fn no_header_row_filters_the_first_row_like_any_other(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     keys(cx, "jl");
-    act(cx, FilterByCell);
+    act(cx, FilterByCellValue);
     assert_eq!(body(&view, cx), [1, 3, 5], "見出しの行は固定したまま");
     act(cx, NoHeaderRow);
     assert_eq!(

@@ -6,7 +6,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::super::DocumentView;
 use super::super::table::{SortAscending, SortDescending, column_number_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
-use crate::actions::{ClearFilter, FilterByCell, OpenFilter};
+use crate::actions::{ClearFilter, FilterByCellValue, OpenFilter};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え
@@ -179,7 +179,7 @@ fn filter_input_keys_do_not_reach_table(cx: &mut TestAppContext) {
 fn filter_by_cell_value(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     cx.update(|window, cx| window.click(cell(4, 1), cx));
-    act(cx, FilterByCell);
+    act(cx, FilterByCellValue);
     assert_eq!(
         view.read_with(cx, DocumentView::table_filter).as_deref(),
         Some("2=\"kyoto\"")
