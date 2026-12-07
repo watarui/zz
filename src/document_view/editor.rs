@@ -26,10 +26,12 @@ use gpui_kit::component::{
     input::{Editor, EditorState, GutterStyle, TabSize},
 };
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
-    InteractiveElement as _, SharedString, Styled, WeakEntity, Window, px, relative,
+    Action, AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement as _, Pixels, SharedString, Styled, WeakEntity, Window,
+    canvas, px, relative,
 };
 use zz_core::app::document::{Access, Document, Verdict};
+use zz_core::app::find::BarState;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 use zz_core::vim::ScreenPosition;
@@ -39,7 +41,8 @@ use crate::highlight::{self, ColumnColors};
 
 /// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと・検索バーで一致へ動いたり
 /// 置き換えたりしたあと・元に戻したあとに、zz がこの段の数を空けてスクロールする（[`DocumentView::reveal_cursor`]
-/// [`DocumentView::reveal_later`]）。Vim の `zt` `Ctrl-E` なども同じ数を空ける
+/// [`DocumentView::reveal_later`]）。一括置換のプレビューで本文が低くなったときも、今の一致の上下を空け直す
+/// （[`LayoutWatch`]）。Vim の `zt` `Ctrl-E` なども同じ数を空ける
 /// （[`zz_core::vim::Viewport::scroll_margin`]）。画面が低ければ [`scroll_margin`] で抑える。
 ///
 /// ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より下までスクロールさせる所）を
@@ -124,6 +127,29 @@ impl Screen {
         }
         None
     }
+}
+
+/// 位置を見せるのに、どうスクロールするか（[`DocumentView::reveal`]）
+enum RevealPlan {
+    /// まだ配置していない（段を数えられない）
+    NotLaidOut,
+    /// 上下に余白が空いている
+    InView,
+    /// この位置（エディタコンポーネントの縦のスクロールの位置）へ動かせば空く
+    ScrollTo(f64),
+}
+
+/// 配置のあとに見せ直すための見張り（[`DocumentView::reveal_after_layout`]）。
+///
+/// 段の数は、エディタコンポーネントが配置してからでないと数えられない。開いたばかりのタブでカーソルを置いたとき
+/// （`zz file:line`）と、本文の高さが変わったとき（一括置換のプレビューを開いた・作り直して高さが変わった）は、
+/// 配置したあとに見せ直す。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
+#[derive(Debug, Default)]
+pub(super) struct LayoutWatch {
+    /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
+    height: Option<Pixels>,
+    /// まだ配置していないときに頼まれた、見せる位置
+    pending: Option<usize>,
 }
 
 /// エディタコンポーネントにフォーカスがあり、利用者の編集を受けない（読み取り専用の）とき true
@@ -454,7 +480,7 @@ impl DocumentView {
 
     /// カーソル（描いている所。Visual モードでは選択の動く側の端）の段の上下に [`scroll_margin`] の段が見えるよう、
     /// 表示を縦にスクロールする（[`Self::reveal`]）。キーでカーソルを動かしたあと・元に戻したあとに呼ぶ
-    pub(super) fn reveal_cursor(&self, cx: &mut Context<Self>) {
+    pub(super) fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal(self.shown_cursor(cx), cx);
     }
 
@@ -476,35 +502,102 @@ impl DocumentView {
     }
 
     /// `offset` の段の上下に [`scroll_margin`] の段が見えるよう、表示を縦にスクロールする。もう空いていれば今の
-    /// 位置のまま（[`Screen::revealed_top`]）。
+    /// 位置のまま（[`Screen::revealed_top`]）。まだ配置していなければ、配置したあとに見せる
+    /// （[`Self::reveal_after_layout`]）。
     ///
     /// エディタコンポーネントも自分でカーソルを見える所へ寄せるが、zz が選択を置いたとき（Vim・検索バー・元に戻すの
     /// 依頼）は余白を空けず、矢印キーでは下の余白が 1 段少ない。選択範囲を置いたときは、選択の動かない側の端
     /// （Visual モードの起点・検索の一致の頭）へ寄せる。その寄せ方より後に、ここで決め直す（どちらも次の描画で
     /// 当たる位置を置くので、後に置いたほうが残る）。動かさなくてよいときも今の位置を置き直すのは、起点へ寄せるのを
     /// 打ち消すため。表表示ではエディタを隠しているので何もしない
-    fn reveal(&self, offset: usize, cx: &mut Context<Self>) {
+    pub(super) fn reveal(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.shows_table() {
             return;
         }
-        self.editor.update(cx, |state, cx| {
-            let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
+        let y = match self.plan_reveal(offset, cx) {
+            RevealPlan::NotLaidOut => {
+                self.layout_watch.pending = Some(offset);
                 return;
-            };
-            let text = RopeText(state.text());
-            let line = text.line_of(offset);
-            let column = offset - text.line_start(line);
-            let row = state
-                .display_map()
-                .buffer_pos_to_display_pos(BufferPoint::new(line, column))
-                .row;
-            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
-            let y = screen.revealed_top(row).map_or_else(
-                || state.scroll_y_f64(),
-                |top| -(top as f64) * f64::from(f32::from(line_height)),
-            );
+            }
+            RevealPlan::InView => None,
+            RevealPlan::ScrollTo(y) => Some(y),
+        };
+        self.editor.update(cx, |state, cx| {
+            let y = y.unwrap_or_else(|| state.scroll_y_f64());
             state.set_scroll_y_f64(y, cx);
         });
+    }
+
+    /// `offset`（テキストの長さで切る）の段の上下に [`scroll_margin`] の段を見せるのに、どうスクロールするか
+    fn plan_reveal(&self, offset: usize, cx: &App) -> RevealPlan {
+        let state = self.editor.read(cx);
+        let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
+            return RevealPlan::NotLaidOut;
+        };
+        let text = RopeText(state.text());
+        let offset = offset.min(text.len());
+        let line = text.line_of(offset);
+        let column = offset - text.line_start(line);
+        let row = state
+            .display_map()
+            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
+            .row;
+        #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+        screen.revealed_top(row).map_or(RevealPlan::InView, |top| {
+            RevealPlan::ScrollTo(-(top as f64) * f64::from(f32::from(line_height)))
+        })
+    }
+
+    /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前に頼まれていた位置を
+    /// 見せる。一括置換のプレビューを出しているあいだに本文の高さが変わった（開いた・作り直して高さが変わった）
+    /// なら、カーソル（検索バーで選んだ今の一致）を見せ直す。どちらも、余白が足りないときだけ動かす。
+    /// 動かしたら true（もう 1 度描く）
+    fn reveal_after_layout(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(height) = self
+            .editor
+            .read(cx)
+            .text_bounds()
+            .map(|bounds| bounds.size.height)
+        else {
+            return false;
+        };
+        let resized = self
+            .layout_watch
+            .height
+            .replace(height)
+            .is_some_and(|last| last != height);
+        let offset = match self.layout_watch.pending.take() {
+            Some(offset) => offset,
+            None if resized && self.find.state() == BarState::Previewing => self.shown_cursor(cx),
+            None => return false,
+        };
+        if self.shows_table() {
+            return false;
+        }
+        let RevealPlan::ScrollTo(y) = self.plan_reveal(offset, cx) else {
+            return false;
+        };
+        self.editor
+            .update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+        true
+    }
+
+    /// 本文に重ねる大きさ 0 の `canvas`。エディタコンポーネントがこの描画で配置したあと（prepaint）に
+    /// [`Self::reveal_after_layout`] を呼び、動かしたらもう 1 度描く
+    pub(super) fn watch_layout(cx: &Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |_, window, cx| {
+                let moved = view.update(cx, Self::reveal_after_layout).unwrap_or(false);
+                if moved {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
     }
 
     pub(super) fn select(&self, range: Range<usize>, cx: &mut Context<Self>) {

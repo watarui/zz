@@ -22,7 +22,7 @@ use super::{act, keys, open, open_scratch, press, primary, summary, without_vim}
 use crate::actions::OpenFind;
 use crate::host::memory::MemoryHost;
 use crate::rope_text::RopeText;
-use crate::test_support::click;
+use crate::test_support::{click, render};
 
 /// `l1`〜`l{count}` の行（最後に改行）
 fn numbered(count: usize) -> String {
@@ -404,6 +404,39 @@ fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut
         now.row == 150 && now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN,
         "{now:?}\n{}",
         summary(&view, cx)
+    );
+}
+
+/// プレビューを開くと本文が低くなる。今の一致が隠れたり、下の余白が欠けたりするなら、上下に 3 段を空けて見せ直す
+/// （見せ直すのは、本文を低くして配置したあとなので、次の描画で当たる。2 回描いてから数える）
+#[gpui_kit::test]
+fn opening_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    find_and_replace(cx, "mark", "done");
+    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
+    press(cx, &primary("enter"));
+    render(cx);
+    assert_revealed(&view, cx, "プレビューを開く", 100, Side::Below);
+}
+
+/// プレビューの高さが変わるたび（置換欄に打つたびの作り直し）も、今の一致を上下に 3 段を空けて見せ直す。
+/// 置換文字列が一致と同じあいだは差分の行がなく（上の行だけ）、変えると差分の行が出て高くなる
+#[gpui_kit::test]
+fn rebuilding_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
+    find_and_replace(cx, "mark", "mark");
+    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
+    press(cx, &primary("enter"));
+    render(cx);
+    assert_revealed(&view, cx, "差分の行がないプレビュー", 100, Side::Below);
+    keys(cx, "s");
+    render(cx);
+    assert_revealed(
+        &view,
+        cx,
+        "差分の行が出て高くなったプレビュー",
+        100,
+        Side::Below,
     );
 }
 

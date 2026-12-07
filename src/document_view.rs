@@ -221,6 +221,8 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBarView,
+    /// 配置のあとに見せ直すための見張り（開いたばかりのタブ・一括置換のプレビューで本文の高さが変わったとき）
+    layout_watch: editor::LayoutWatch,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,
 
@@ -334,6 +336,7 @@ impl DocumentView {
             file_mode: None,
             git: GitStatus::default(),
             find,
+            layout_watch: editor::LayoutWatch::default(),
             body: Body::Text,
             config,
             host,
@@ -728,6 +731,7 @@ impl DocumentView {
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
                 let overlays = [
+                    Some(Self::watch_layout(cx)),
                     self.render_match_marks(window, cx),
                     self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(
