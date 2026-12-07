@@ -647,7 +647,9 @@ impl Render for DiffView {
                     Half::Left => left,
                     Half::Right => right,
                 };
-                Some(view.update(cx, |view, cx| view.render_status_bar(cx).into_any_element()))
+                Some(view.update(cx, |view, cx| {
+                    view.render_status_bar(window, cx).into_any_element()
+                }))
             }
         };
         let body: AnyElement = match &self.panes {

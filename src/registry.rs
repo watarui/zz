@@ -199,6 +199,8 @@ pub enum MenuGroup {
     TabClose,
     /// Tab: タブのファイル
     TabFile,
+    /// Help: キーガイド・キーの一覧
+    Help,
 }
 
 /// メニューバーの項目 1 つ
@@ -731,16 +733,18 @@ pub fn commands() -> Vec<Command> {
             zz_core::text!("Open Log"),
             &["debug performance report telemetry"],
         ),
-        command(CommandId::ShowKeys, ShowKeys).palette(
-            PaletteGroup::Workspace,
-            "zz: show keys",
-            zz_core::text!("Show Keys"),
-            &["keybindings shortcuts keymap vim cheat sheet help"],
-        ),
         // 受けるのはタブの画面（本文か表にフォーカスがあるときだけ開く）
         command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
             .key(Exact("f1"))
-            .about(zz_core::text!("Key Guide")),
+            .menu(MenuGroup::Help, zz_core::text!("Key Guide")),
+        command(CommandId::ShowKeys, ShowKeys)
+            .palette(
+                PaletteGroup::Workspace,
+                "zz: show keys",
+                zz_core::text!("Show Keys"),
+                &["keybindings shortcuts keymap vim cheat sheet help"],
+            )
+            .menu(MenuGroup::Help, zz_core::text!("Keys")),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,

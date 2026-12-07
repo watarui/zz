@@ -1569,14 +1569,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Show the code of the character under the cursor (decimal, hex, octal)",
         "カーソルの文字の番号を出す（10 進・16 進・8 進）",
     ),
-    (
-        "Shows no list of the keys you can type (only the keys typed so far, in a corner of the screen)",
-        "打てるキーの一覧は出さない（画面の隅に、打ちかけのキーを出すだけ）",
-    ),
-    (
-        "Shows no list of the keys you can type after an operator (`d`, `c` and the like)",
-        "オペレータ（`d` `c` など）のあとに打てるキーの一覧は出さない",
-    ),
     ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
     (
@@ -1829,10 +1821,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The text now ends with a line break, and until the cursor goes onto the empty line after it, that line does not count as a line (the same `<C-v>j$dj` stays on line 1)",
         "テキストが改行で終わる形になり、カーソルが乗るまでは、その後ろの空の行を行に数えない（同じ `<C-v>j$dj` は 1 行目にとどまる）",
-    ),
-    (
-        "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built",
-        "テキストの表示では一覧を出すが、表表示ではまだ出さない。キーごとの表の言葉の説明がそろったので作れる",
     ),
     (
         "The undo history did not match the text, so it was cleared (nothing was undone)",
@@ -2240,10 +2228,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("planned", "入れるつもり"),
     ("rejected", "入れない"),
     ("same", "同じ"),
-    (
-        "zz already lists the keys that can follow `g`, `z`, an operator and the like. Every key has its description now, so the first keys can be listed too",
-        "zz は `g` `z` やオペレータなどのあとに打てるキーを、もう一覧で出している。どのキーにも説明の文がそろったので、最初のキーも並べられる",
-    ),
     (
         "zz always turns Tab into spaces and moves by the indent width. They need new settings (`:set ts`, `:set sw` and the settings file cover the widths)",
         "zz は Tab をいつも空白にし、字下げの幅だけ動く。新しい設定の項目が要る（幅は `:set ts` `:set sw` と設定ファイルで変えられる）",

@@ -11,7 +11,7 @@ use super::{GuideEntry, GuideSection, KeyGuide};
 use crate::search::Direction;
 use crate::vim::Prompt;
 use crate::vim::keymap::{
-    self, Binding, Bound, CharCommand, Chord, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
+    self, Binding, Bound, CharCommand, Find, FindStop, InsertAt, KeyCommand, Leader, Motion,
     Operator, Place, PutSide, VisualKind, key_name,
 };
 
@@ -248,16 +248,15 @@ pub(crate) fn build<T>(
 
 /// `<Leader>` の段: 設定の `<Leader>` のキーと、そのあとのキー（`Space f`）。`<Leader>` を使わないなら出さない
 fn leader_section(leader: &Leader) -> Option<GuideSection> {
-    let lead = key_name(None, leader.key?);
+    leader.key?;
     let entries = leader
         .commands
         .iter()
-        .map(|command| GuideEntry {
-            keys: Cow::Owned(format!(
-                "{lead} {}",
-                key_name(None, Chord::Char(command.key))
-            )),
-            description: command.label,
+        .filter_map(|command| {
+            Some(GuideEntry {
+                keys: Cow::Owned(leader.keys(command)?),
+                description: command.label,
+            })
         })
         .collect();
     Some(GuideSection {
@@ -270,7 +269,7 @@ fn leader_section(leader: &Leader) -> Option<GuideSection> {
 mod tests {
     use super::*;
     use crate::command::CommandId;
-    use crate::vim::keymap::{LeaderCommand, VIM};
+    use crate::vim::keymap::{Chord, LeaderCommand, VIM};
 
     /// 段ごとの（見出し、キーの並び）
     fn keys(guide: &KeyGuide) -> Vec<(&'static str, Vec<String>)> {

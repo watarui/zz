@@ -1,17 +1,21 @@
 //! キーガイド: 続きのキーを待ったまま間が空いたときだけ、ステータスバーのすぐ上に帯で出る。
+//! F1・`<Leader>?`・ステータスバーの右端の案内からは、基本のキーの一覧をすぐ出す。
 //!
 //! 待ちの種類と一覧の中身は `zz-core` のテストで確かめている。ここでは画面とのつなぎ込み
-//! （間を待つタイマー・次のキーや Esc で消えること・出さない場面・描く場所）を確かめる。
+//! （間を待つタイマー・次のキーや Esc で消えること・出さない場面・描く場所・案内に出すキー）を確かめる。
 
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::command::CommandId;
+use zz_core::config::Stroke;
+use zz_core::vim::keymap::Chord;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
 use super::super::key_guide::BAND_ID;
-use super::super::status_bar::MODE_BADGE_ID;
+use super::super::status_bar::{KEY_GUIDE_HINT_ID, MODE_BADGE_ID};
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
 use crate::actions::ShowFind;
 use crate::test_support::render;
@@ -643,4 +647,89 @@ fn moving_the_focus_away_closes_the_overview(cx: &mut TestAppContext) {
     act(cx, ShowFind);
     assert_eq!(overview(&view, cx), None);
     assert!(!drawn(cx));
+}
+
+// MARK: ステータスバーの案内
+
+/// ステータスバーの右端の案内に出しているキー（案内を描いていなければ `None`）
+fn hint(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
+    render(cx);
+    let drawn = cx.update(|window, _| window.try_find(KEY_GUIDE_HINT_ID).is_some());
+    let keys = cx.update(|window, cx| view.read(cx).key_guide_hint(window));
+    assert_eq!(drawn, keys.is_some(), "描くのはキーがあるときだけ");
+    keys
+}
+
+/// ステータスバーの右端の案内を押す（押したあとの後回しの処理も済ませる）
+fn click_hint(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.click(KEY_GUIDE_HINT_ID, cx));
+    cx.run_until_parked();
+}
+
+/// 右端の案内は、Linux は F1、macOS は `Space ?`（Mac の F1 は fn が要る）。押しても一覧を開き、もう一度押すと閉じる
+#[gpui_kit::test]
+fn the_status_bar_shows_the_key_and_a_click_opens_the_overview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    let expected = if cfg!(target_os = "macos") {
+        "Space ?"
+    } else {
+        "F1"
+    };
+    assert_eq!(hint(&view, cx).as_deref(), Some(expected));
+    click_hint(cx);
+    assert!(overview(&view, cx).is_some());
+    assert!(drawn(cx));
+    click_hint(cx);
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    // 押したあとも本文のキーが効く
+    keys(cx, "j");
+    assert_eq!(super::text_cursor(&view, cx), "first line\n".len());
+}
+
+/// 割り当てを変えたら、変えたキーを出す（F1 を外すと `<Leader>` のキー。`<Leader>` も変えたらそのキー）
+#[gpui_kit::test]
+fn the_status_bar_shows_the_leader_of_the_settings_without_f1(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        config
+            .keys
+            .shortcuts
+            .insert(CommandId::ToggleKeyGuide, Vec::new());
+        config.vim.leader = Some(Chord::Char(','));
+    });
+    assert_eq!(hint(&view, cx).as_deref(), Some(", ?"));
+}
+
+/// `<Leader>` から外して F1 を F2 にすると、F2 を出す
+#[gpui_kit::test]
+fn the_status_bar_shows_the_shortcut_of_the_settings(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        let f2 = Stroke::parse("f2").expect("a key");
+        config
+            .keys
+            .shortcuts
+            .insert(CommandId::ToggleKeyGuide, vec![f2]);
+        config.keys.leader.insert('?', None);
+    });
+    assert_eq!(hint(&view, cx).as_deref(), Some("F2"));
+}
+
+/// 開くキーがなければ、案内を出さない
+#[gpui_kit::test]
+fn the_status_bar_hint_needs_a_key(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |config| {
+        config
+            .keys
+            .shortcuts
+            .insert(CommandId::ToggleKeyGuide, Vec::new());
+        config.keys.leader.insert('?', None);
+    });
+    assert_eq!(hint(&view, cx), None);
+}
+
+/// Vim を使っていなければ出さない（一覧は Vim のキーの一覧なので）
+#[gpui_kit::test]
+fn the_status_bar_hint_needs_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, without_vim);
+    assert_eq!(hint(&view, cx), None);
 }

@@ -650,7 +650,8 @@ impl Render for DocumentView {
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);
         let ex_bar = self.render_ex_bar(cx);
-        let status_bar = (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(cx));
+        let status_bar =
+            (self.status_bar == StatusBar::Own).then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
         let key_guide = self.render_key_guide(window, cx);
         let root = v_flex()

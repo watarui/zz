@@ -287,6 +287,23 @@ impl Leader {
     pub fn starts(&self, chord: Chord, place: Place) -> bool {
         self.key == Some(chord) && matches!(place, Place::Normal | Place::Visual)
     }
+
+    /// `command` を呼ぶキーの名前（`Space f`。前置きにするキーがなければ `None`）
+    #[must_use]
+    pub fn keys(&self, command: &LeaderCommand) -> Option<String> {
+        let lead = key_name(None, self.key?);
+        Some(format!(
+            "{lead} {}",
+            key_name(None, Chord::Char(command.key))
+        ))
+    }
+
+    /// コマンド `id` を呼ぶキーの名前（`Space ?`。どのキーにも割り当てていないか、前置きにするキーがなければ `None`）
+    #[must_use]
+    pub fn keys_for(&self, id: CommandId) -> Option<String> {
+        let command = self.commands.iter().find(|command| command.command == id)?;
+        self.keys(command)
+    }
 }
 
 /// モーションでもオペレータでもないコマンド。名前は「何をするか」で付け、キーの文字は持たない
@@ -1187,5 +1204,37 @@ mod tests {
             let bound = lookup(VIM, None, Chord::Char(prompt.symbol()), Place::Normal);
             assert_eq!(bound, Some(Bound::Command(KeyCommand::CommandLine(prompt))));
         }
+    }
+
+    /// `<Leader>` のあとのコマンドを呼ぶキーの名前は、前置きにするキーと 1 文字を空白で区切る。
+    /// 割り当てていないコマンドと、`<Leader>` を使わない設定では `None`
+    #[test]
+    fn leader_keys_name_the_leader_key_and_the_next_key() {
+        let leader = Leader {
+            key: Some(Chord::Char(' ')),
+            commands: vec![LeaderCommand {
+                key: '?',
+                command: CommandId::ToggleKeyGuide,
+                label: "Key Guide",
+            }],
+        };
+        assert_eq!(
+            leader.keys_for(CommandId::ToggleKeyGuide).as_deref(),
+            Some("Space ?")
+        );
+        assert_eq!(leader.keys_for(CommandId::ShowKeys), None);
+        let comma = Leader {
+            key: Some(Chord::Char(',')),
+            ..leader.clone()
+        };
+        assert_eq!(
+            comma.keys_for(CommandId::ToggleKeyGuide).as_deref(),
+            Some(", ?")
+        );
+        let none = Leader {
+            key: None,
+            ..leader
+        };
+        assert_eq!(none.keys_for(CommandId::ToggleKeyGuide), None);
     }
 }

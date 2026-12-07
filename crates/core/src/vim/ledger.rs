@@ -1180,26 +1180,6 @@ pub const NOTES: &[Note] = &[
         Stance::Planned,
         crate::text!("Requested. You go to a place you see without counting words or lines"),
     ),
-    note(
-        &[],
-        crate::text!(
-            "Shows no list of the keys you can type (only the keys typed so far, in a corner of the screen)"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "zz already lists the keys that can follow `g`, `z`, an operator and the like. Every key has its description now, so the first keys can be listed too"
-        ),
-    ),
-    note(
-        &[],
-        crate::text!(
-            "Shows no list of the keys you can type after an operator (`d`, `c` and the like)"
-        ),
-        Stance::Planned,
-        crate::text!(
-            "The text view lists them; the table view does not yet. The table words for each key are ready, so it can be built"
-        ),
-    ),
     // 要望が出たら
     note(
         &["gm"],

@@ -22,8 +22,9 @@ pub fn set(cx: &mut App, recent: &[PathBuf]) {
     cx.set_menus(menus(recent));
 }
 
-/// メニューバーのメニュー（並べる順）
-fn menus(recent: &[PathBuf]) -> [Menu; 5] {
+/// メニューバーのメニュー（並べる順）。Help だけは名前を訳さない（macOS は `Help` という名前のメニューにだけ、
+/// 項目を名前で探す欄を付ける。zz の `.app` は macOS から見ると英語のアプリなので、訳すと欄が付かない）
+fn menus(recent: &[PathBuf]) -> [Menu; 6] {
     let commands = registry::commands();
     let group = |group| items(&commands, group);
     let recent_items: Vec<MenuItem> = recent
@@ -71,6 +72,7 @@ fn menus(recent: &[PathBuf]) -> [Menu; 5] {
             group(MenuGroup::TabClose),
             group(MenuGroup::TabFile),
         ])),
+        Menu::new("Help").items(group(MenuGroup::Help)),
     ]
 }
 
@@ -183,6 +185,24 @@ mod tests {
             let distinct: BTreeSet<&String> = names.iter().collect();
             assert_eq!(distinct.len(), names.len(), "{}: {names:?}", menu.name);
         }
+    }
+
+    /// 最後のメニューは訳さない名前の Help で、キーガイド・キーの一覧の順に並ぶ
+    #[test]
+    fn the_help_menu_lists_the_key_guide_and_the_keys() {
+        use crate::actions::{ShowKeys, ToggleKeyGuide};
+        let menus = menus(&[]);
+        let help = menus.last().expect("メニュー");
+        assert_eq!(help.name.as_ref(), "Help");
+        let actions: Vec<&str> = help
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => Some(action.name()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions, [ToggleKeyGuide.name(), ShowKeys.name()]);
     }
 
     /// 最近使ったファイルは Open Recent に、渡した順（新しい順）に [`MENU_RECENT`] 個まで並ぶ
