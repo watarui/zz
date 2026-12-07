@@ -63,6 +63,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("MAX_FITTED", "MAX_FITTED_WIDTH"),
     ("CellMenuGroup", "TableMenuGroup"),
     ("cell_menu", "table_menu"),
+    ("GridKey", "TableMeaning"),
 ];
 
 /// フォルダの下の `.rs` すべて

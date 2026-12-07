@@ -1,6 +1,6 @@
 //! Vim のキー。テキストの Vim と同じキーの割り当ての表（[`crate::vim::keymap`]。設定の
 //! [`Settings::bindings`](super::Settings::bindings)）を引き、割り当て先（テキストの言葉: 語・行・文字）を
-//! 表の言葉（[`GridKey`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
+//! 表の言葉（[`TableMeaning`]: セル・行）に読み替える（[`translated`]）。表に専用の割り当ての表はないので、
 //! 割り当てを替えれば表のキーも変わり、`gt` `gT` も同じ `g` の行から、`]b` `[b` も同じ `]` `[` の行から効く。
 //!
 //! 回数・オペレータ（`d` `y` `c`）・前置き（`g` `]` `[`）は [`Pending`] に貯める。読み替えられない
@@ -37,7 +37,7 @@ pub(super) struct Pending {
 
 /// 表でのキーの意味（テキストの割り当て先を読み替えたもの）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GridKey {
+enum TableMeaning {
     /// カーソルを動かす（Visual なら選択の端が動く）
     Move(Motion),
     /// 続きのキーを待つ（`g` `]` `[` `<Leader>`）
@@ -96,13 +96,13 @@ enum Span {
 }
 
 /// テキストの割り当て先を、表の言葉に読み替える。`None` は表では受け付けないキー（キーガイドにも出さない）
-fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
+fn translated(bound: Bound, place: keymap::Place) -> Option<TableMeaning> {
     use keymap::Place::{AfterOperator, Normal, Visual};
     match (bound, place) {
         (Bound::Motion(motion), AfterOperator(operator)) => {
-            Some(GridKey::Apply(Operator::of(operator)?, reach(motion)?))
+            Some(TableMeaning::Apply(Operator::of(operator)?, reach(motion)?))
         }
-        (Bound::Motion(motion), Normal | Visual) => moved(motion).map(GridKey::Move),
+        (Bound::Motion(motion), Normal | Visual) => moved(motion).map(TableMeaning::Move),
         // 同じオペレータを重ねたら行（`dd` `yy`）。`cc` はセルを書き直す
         (Bound::Operator(operator), AfterOperator(pending)) if operator == pending => {
             let operator = Operator::of(operator)?;
@@ -110,19 +110,19 @@ fn translated(bound: Bound, place: keymap::Place) -> Option<GridKey> {
                 Operator::Change => Span::Cell,
                 Operator::Delete | Operator::Yank => Span::Rows,
             };
-            Some(GridKey::Apply(operator, span))
+            Some(TableMeaning::Apply(operator, span))
         }
-        (Bound::Operator(operator), Normal) => Operator::of(operator).map(GridKey::Operator),
+        (Bound::Operator(operator), Normal) => Operator::of(operator).map(TableMeaning::Operator),
         (Bound::Operator(operator), Visual) => {
-            Some(GridKey::Apply(Operator::of(operator)?, Span::Selection))
+            Some(TableMeaning::Apply(Operator::of(operator)?, Span::Selection))
         }
-        (Bound::Lead(Lead::G), _) => Some(GridKey::Lead(Lead::G)),
+        (Bound::Lead(Lead::G), _) => Some(TableMeaning::Lead(Lead::G)),
         // `]` `[` も `g` と同じく次のキーまで読む。そのあとで表が受けるのは、Normal のタブを選ぶキー
         // （`]b` `[b` `]B` `[B`）だけ
-        (Bound::Lead(lead @ Lead::Bracket(_)), _) => Some(GridKey::Lead(lead)),
+        (Bound::Lead(lead @ Lead::Bracket(_)), _) => Some(TableMeaning::Lead(lead)),
         // `<Leader>` とそのあとのキーは、テキストと同じ（Normal・Visual だけ）
-        (Bound::Lead(Lead::Leader), Normal | Visual) => Some(GridKey::Lead(Lead::Leader)),
-        (Bound::App(command), Normal | Visual) => Some(GridKey::App(command)),
+        (Bound::Lead(Lead::Leader), Normal | Visual) => Some(TableMeaning::Lead(Lead::Leader)),
+        (Bound::App(command), Normal | Visual) => Some(TableMeaning::App(command)),
         (Bound::Command(command), Normal) => normal_command(command),
         (Bound::Command(command), Visual) => visual_command(command),
         // オペレータのあとは、範囲を決めるキー（と `g` `]` `[`）だけ。ほかの前置き・1 文字待ち・テキストオブジェクトは
@@ -169,73 +169,73 @@ const fn reach(motion: keymap::Motion) -> Option<Span> {
 }
 
 /// Normal のコマンド
-fn normal_command(command: KeyCommand) -> Option<GridKey> {
+fn normal_command(command: KeyCommand) -> Option<TableMeaning> {
     Some(match command {
         KeyCommand::Insert(InsertAt::Cursor | InsertAt::FirstNonBlank) => {
-            GridKey::Edit(Caret::Start)
+            TableMeaning::Edit(Caret::Start)
         }
-        KeyCommand::Insert(InsertAt::After | InsertAt::LineEnd) => GridKey::Edit(Caret::End),
-        KeyCommand::OpenLine(direction) => GridKey::OpenRow(side(direction)),
+        KeyCommand::Insert(InsertAt::After | InsertAt::LineEnd) => TableMeaning::Edit(Caret::End),
+        KeyCommand::OpenLine(direction) => TableMeaning::OpenRow(side(direction)),
         KeyCommand::Operate(keymap::Operator::Change, _)
         | KeyCommand::OperateLines(keymap::Operator::Change) => {
-            GridKey::Apply(Operator::Change, Span::Cell)
+            TableMeaning::Apply(Operator::Change, Span::Cell)
         }
         // オペレータのあとのモーションと同じく読む（`x` は `dl` で右のセル、`D` は `d$`。`X` は `dh` で受け付けない）
         KeyCommand::Operate(keymap::Operator::Delete, motion) => {
-            GridKey::Apply(Operator::Delete, reach(motion)?)
+            TableMeaning::Apply(Operator::Delete, reach(motion)?)
         }
         // 表では行をヤンクする（テキストの `Y` は `y$`）
         KeyCommand::Operate(keymap::Operator::Yank, keymap::Motion::LineEnd) => {
-            GridKey::Apply(Operator::Yank, Span::Rows)
+            TableMeaning::Apply(Operator::Yank, Span::Rows)
         }
-        KeyCommand::Put(side) => GridKey::Paste(side),
-        KeyCommand::Undo => GridKey::Undo,
+        KeyCommand::Put(side) => TableMeaning::Paste(side),
+        KeyCommand::Undo => TableMeaning::Undo,
         other => return either_command(other),
     })
 }
 
 /// Visual のコマンド（オペレータを当てるものは、選んでいる範囲に当てる。選んだ行全体にヤンクする `Y` だけは、
 /// 表の Normal の `Y` と同じく行をコピーする）
-fn visual_command(command: KeyCommand) -> Option<GridKey> {
+fn visual_command(command: KeyCommand) -> Option<TableMeaning> {
     Some(match command {
-        KeyCommand::SwapVisualEnds => GridKey::SwapEnds,
+        KeyCommand::SwapVisualEnds => TableMeaning::SwapEnds,
         KeyCommand::VisualLines {
             operator: keymap::Operator::Yank,
             ..
-        } => GridKey::Apply(Operator::Yank, Span::SelectedRows),
+        } => TableMeaning::Apply(Operator::Yank, Span::SelectedRows),
         KeyCommand::Operate(operator, _)
         | KeyCommand::OperateLines(operator)
         | KeyCommand::VisualLines { operator, .. } => {
-            GridKey::Apply(Operator::of(operator)?, Span::Selection)
+            TableMeaning::Apply(Operator::of(operator)?, Span::Selection)
         }
-        KeyCommand::Put(_) => GridKey::PasteOver,
+        KeyCommand::Put(_) => TableMeaning::PasteOver,
         other => return either_command(other),
     })
 }
 
 /// Normal でも Visual でも同じ意味のコマンド
-const fn either_command(command: KeyCommand) -> Option<GridKey> {
+const fn either_command(command: KeyCommand) -> Option<TableMeaning> {
     Some(match command {
         // `Ctrl-v`（矩形）も、表ではセルの範囲
         KeyCommand::Visual(VisualKind::Char | VisualKind::Block) => {
-            GridKey::ToggleVisual(Shape::Cells)
+            TableMeaning::ToggleVisual(Shape::Cells)
         }
-        KeyCommand::Visual(VisualKind::Line) => GridKey::ToggleVisual(Shape::Rows),
-        KeyCommand::Redo => GridKey::Redo,
-        KeyCommand::SearchAgain { reversed: false } => GridKey::Find(FindRequest::Next),
-        KeyCommand::SearchAgain { reversed: true } => GridKey::Find(FindRequest::Previous),
+        KeyCommand::Visual(VisualKind::Line) => TableMeaning::ToggleVisual(Shape::Rows),
+        KeyCommand::Redo => TableMeaning::Redo,
+        KeyCommand::SearchAgain { reversed: false } => TableMeaning::Find(FindRequest::Next),
+        KeyCommand::SearchAgain { reversed: true } => TableMeaning::Find(FindRequest::Previous),
         // `/` `?` は検索バーを開く（向きは検索バーで選ぶ）
         KeyCommand::CommandLine(Prompt::SearchForward | Prompt::SearchBackward) => {
-            GridKey::Find(FindRequest::Open)
+            TableMeaning::Find(FindRequest::Open)
         }
-        KeyCommand::CommandLine(Prompt::Ex) => GridKey::CommandLine,
-        KeyCommand::ScrollPage { half, direction } => GridKey::Move(match (half, direction) {
+        KeyCommand::CommandLine(Prompt::Ex) => TableMeaning::CommandLine,
+        KeyCommand::ScrollPage { half, direction } => TableMeaning::Move(match (half, direction) {
             (true, Direction::Forward) => Motion::HalfPageDown,
             (true, Direction::Backward) => Motion::HalfPageUp,
             (false, Direction::Forward) => Motion::PageDown,
             (false, Direction::Backward) => Motion::PageUp,
         }),
-        KeyCommand::Tab(tab) => GridKey::Tab(tab),
+        KeyCommand::Tab(tab) => TableMeaning::Tab(tab),
         _ => return None,
     })
 }
@@ -257,7 +257,7 @@ fn meaning(
     lead: Option<Lead>,
     ch: char,
     place: keymap::Place,
-) -> Option<GridKey> {
+) -> Option<TableMeaning> {
     let bound = keymap::lookup_with(bindings, leader, lead, Chord::Char(ch), place)?;
     match (lead, ch, place, bound) {
         // 空白はテキストでは右へ動き、Visual の `R` はテキストでは選んだ行全体を書き換える。表ではどちらも何もしない
@@ -400,34 +400,34 @@ impl Step<'_, '_> {
     }
 
     /// 読み替えたキーを当てる。前置きなら打ちかけに足して続きを待ち、そうでなければ打ちかけを捨ててから当てる
-    fn run(&mut self, key: GridKey, pending: Pending) {
+    fn run(&mut self, key: TableMeaning, pending: Pending) {
         let count = total(
             pending.operator.and_then(|(_, before)| before),
             pending.count,
         );
         self.table.pending = Pending::default();
         match key {
-            GridKey::Lead(lead) => {
+            TableMeaning::Lead(lead) => {
                 self.table.pending = Pending {
                     prefix: Some(lead),
                     ..pending
                 };
             }
-            GridKey::Operator(operator) => self.table.pending.operator = Some((operator, count)),
-            GridKey::Move(motion) => self.move_by(motion, count),
-            GridKey::Apply(operator, span) => {
+            TableMeaning::Operator(operator) => self.table.pending.operator = Some((operator, count)),
+            TableMeaning::Move(motion) => self.move_by(motion, count),
+            TableMeaning::Apply(operator, span) => {
                 let span = self.span(span, count);
                 self.operate(operator, span);
             }
-            GridKey::Edit(caret) => self.start_editing(None, caret),
-            GridKey::OpenRow(side) => self.open_row(side, count),
-            GridKey::Paste(side) => self.paste(side, count),
-            GridKey::PasteOver => {
+            TableMeaning::Edit(caret) => self.start_editing(None, caret),
+            TableMeaning::OpenRow(side) => self.open_row(side, count),
+            TableMeaning::Paste(side) => self.paste(side, count),
+            TableMeaning::PasteOver => {
                 let span = self.target();
                 self.paste_over(span);
             }
-            GridKey::ToggleVisual(shape) => self.toggle_visual(shape),
-            GridKey::SwapEnds => {
+            TableMeaning::ToggleVisual(shape) => self.toggle_visual(shape),
+            TableMeaning::SwapEnds => {
                 if let Mode::Visual { anchor, shape } = self.table.mode {
                     self.table.mode = Mode::Visual {
                         anchor: self.table.cursor,
@@ -436,22 +436,22 @@ impl Step<'_, '_> {
                     self.table.cursor = anchor;
                 }
             }
-            GridKey::Undo => self.repeat(Command::Undo, count),
-            GridKey::Redo => self.repeat(Command::Redo, count),
-            GridKey::Find(request) => {
+            TableMeaning::Undo => self.repeat(Command::Undo, count),
+            TableMeaning::Redo => self.repeat(Command::Redo, count),
+            TableMeaning::Find(request) => {
                 self.collapse();
                 self.out.push(Command::Find(request));
             }
-            GridKey::CommandLine => {
+            TableMeaning::CommandLine => {
                 self.collapse();
                 self.out.push(Command::OpenCommandLine);
             }
-            GridKey::Tab(tab) => {
+            TableMeaning::Tab(tab) => {
                 let requests = keymap::tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(Command::Tabs));
             }
             // テキストと同じく、Visual の選択はそのまま
-            GridKey::App(command) => self.out.push(Command::RunApp(command)),
+            TableMeaning::App(command) => self.out.push(Command::RunApp(command)),
         }
     }
 
