@@ -230,7 +230,7 @@ impl PaletteView {
                         return;
                     }
                     Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text)),
-                    Some(ExChoice::Command(index)) => ex.run(index),
+                    Some(ExChoice::AppCommand(index)) => ex.run(index),
                     None => return,
                 }
             }

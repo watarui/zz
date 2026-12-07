@@ -52,7 +52,7 @@ pub enum ExChoice {
     /// 入力欄をこの文字にして、続けて引数を打ってもらう（パレットは開いたまま）
     Fill(&'static str),
     /// ふつうのコマンドを実行する（何番目の項目か）
-    Command(usize),
+    AppCommand(usize),
 }
 
 impl ExItem {
@@ -65,7 +65,7 @@ impl ExItem {
                 Some(argument) => ExChoice::Fill(argument),
                 None => ExChoice::Submit(entry.name.to_string()),
             },
-            Self::AppCommand(index) => ExChoice::Command(*index),
+            Self::AppCommand(index) => ExChoice::AppCommand(*index),
         }
     }
 }
@@ -206,7 +206,7 @@ mod tests {
             Some(ExChoice::Fill("e "))
         );
         let close = palette.items("close").len() - 1;
-        assert_eq!(palette.choose("close", close), Some(ExChoice::Command(1)));
+        assert_eq!(palette.choose("close", close), Some(ExChoice::AppCommand(1)));
         assert_eq!(palette.choose("close", close + 1), None);
     }
 
