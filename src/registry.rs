@@ -619,8 +619,8 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
     let names: [(&[Option<&str>], &'static str); 8] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
-        (FIND_FIELDS, zz_core::text!("Find bar fields")),
-        (FIND_BAR, zz_core::text!("Find bar")),
+        (FIND_FIELDS, zz_core::text!("Find Bar fields")),
+        (FIND_BAR, zz_core::text!("Find Bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
         (FILTER, zz_core::text!("Table filter")),
