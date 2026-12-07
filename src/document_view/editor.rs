@@ -487,13 +487,14 @@ impl DocumentView {
         self.reveal(self.shown_cursor(cx), cx);
     }
 
-    /// 今の処理が済んでから、エディタコンポーネントのカーソル（選択の動く側の端）を [`Self::reveal`] で見せる。
+    /// 今の処理が済んでから、描いているカーソル（[`Self::shown_cursor`]）を [`Self::reveal`] で見せる。
     ///
     /// 検索バーが選択を置いたあとに呼ぶ。後回しにするのは、検索バーのボタンで置き換えたとき、Vim がカーソルを
     /// 置ける位置へ直す（1 つ置換して次の一致がなく、カーソルが置き換えた文字の後ろに残ったときなど）のがマウスを
     /// 離したとき（後回しの仕事）だから。直したあとの所を見せる。
     /// 検索バーの選択は Vim に知らせない（Vim は次のキーでエディタコンポーネントの選択から読む。Visual モードは、
-    /// 一致を選んだときに抜けている）ので、エディタコンポーネントのカーソルを見せる。
+    /// 一致を選んだときに抜けている）。Vim を使うときは一致の頭、使わないときはエディタコンポーネントのカーソル
+    /// （一致の後ろ）を見せる。
     ///
     /// `resized` は、同じ処理で検索バーかプレビューを開いた・閉じたとき（本文の高さが次の配置で変わる）。今の
     /// 配置は前の高さのままなので、ここで段を数えると違う高さで見せる位置を決めてしまう（プレビューで低い本文の
@@ -503,7 +504,7 @@ impl DocumentView {
         let view = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
-                let cursor = this.editor.read(cx).cursor();
+                let cursor = this.shown_cursor(cx);
                 if resized {
                     this.reveal_after_next_layout(cursor, cx);
                 } else {

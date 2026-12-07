@@ -267,18 +267,30 @@ impl DocumentView {
     ///
     /// Visual モードでは、選択の動く側の端の文字に描く（エディタコンポーネントの選択の端は、その文字の後ろにある）。
     /// Vim の覚えている端が今のテキストの外や文字の途中にあっても（テキストが先に変わった直後など）、
-    /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）
+    /// テキストの中の文字の境界にして返す（描くときにテキストを切り出すので、外のままだと落ちる）。
+    ///
+    /// Normal モードのまま選択がある（検索バーが一致を選んだ）ときは、選択の頭に描く。Vim は選択の頭をカーソルとして
+    /// 読むので、バーを閉じて打つキー（`x` など）はそこに効く（Neovim の `/foo<CR>` のあとも一致の頭）。
+    /// エディタコンポーネントのカーソル（選択の後ろ）に描くと、描く所・ステータスバーとキーの効く所が食い違う。
+    /// 押している間（ドラッグで選んでいる途中）は、離したときに Vim が Visual モードにするので、エディタコンポーネントの
+    /// カーソルに描く。
+    ///
+    /// ステータスバーの行・列、上下に余白を空けて見せる位置、キーガイドの帯をよける行も、ここを読む
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
         let state = self.editor.read(cx);
         if let Some(head) = self.active_vim().and_then(Vim::visual_head) {
             return floor_char_boundary(&RopeText(state.text()), head);
         }
         let offset = state.cursor();
-        let clicking = self.focus.mouse_pressed()
-            && self.active_vim_mode() == Some(ModeKind::Normal)
-            && state.selected_range().is_empty();
-        if clicking {
+        if self.active_vim_mode() != Some(ModeKind::Normal) {
+            return offset;
+        }
+        let selection = state.selected_range();
+        let pressed = self.focus.mouse_pressed();
+        if pressed && selection.is_empty() {
             last_char_on_line(&RopeText(state.text()), offset)
+        } else if !pressed && !selection.is_empty() {
+            selection.start
         } else {
             offset
         }

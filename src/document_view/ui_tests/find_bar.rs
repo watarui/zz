@@ -255,9 +255,41 @@ fn a_pattern_that_is_not_found_is_reported(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), 0..0);
 }
 
+/// Vim の Normal モードで検索バーが一致を選ぶと、描くカーソルとステータスバーの行・列は一致の頭（エディタ
+/// コンポーネントのカーソルは一致の後ろ）。バーを閉じて打つ `x` も一致の頭に効く（Neovim の `/two<CR>x` と同じ）
+#[gpui_kit::test]
+fn the_cursor_is_drawn_at_the_head_of_the_selected_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nthree two\n", |_| {});
+    find(cx, "two");
+    assert_eq!(selected(&view, cx), 10..13);
+    assert_eq!(
+        text_cursor(&view, cx),
+        13,
+        "エディタコンポーネントのカーソルは一致の後ろ"
+    );
+    let shown = view.read_with(cx, DocumentView::shown_cursor);
+    assert_eq!(shown, 10, "描くカーソルは一致の頭");
+    assert_eq!(view.read_with(cx, DocumentView::position), "2:7");
+    keys(cx, "<esc>");
+    assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 10);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "one\nthree wo\n");
+    assert_eq!(view.read_with(cx, DocumentView::position), "2:7");
+}
+
+/// Vim を使わないときは、エディタコンポーネントのカーソル（一致の後ろ）のまま
+#[gpui_kit::test]
+fn without_vim_the_cursor_stays_after_the_selected_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one\nthree two\n", without_vim);
+    find(cx, "two");
+    assert_eq!(selected(&view, cx), 10..13);
+    assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 13);
+    assert_eq!(view.read_with(cx, DocumentView::position), "2:10");
+}
+
 /// Vim の Visual モードから検索バーで一致を選ぶと、Visual モードを抜けて Normal モードになる（Normal モードから
-/// 使ったときと同じ: 本文の選択は一致、描くカーソルもエディタコンポーネントのカーソル）。バーを閉じて打つキーは
-/// 一致の頭から（抜けないと、`x` が見えていない Visual モードの選択を消す）。`gv` は抜ける前の選択を選び直す
+/// 使ったときと同じ: 本文の選択は一致、描くカーソルは一致の頭）。バーを閉じて打つキーは一致の頭から（抜けないと、
+/// `x` が見えていない Visual モードの選択を消す）。`gv` は抜ける前の選択を選び直す
 #[gpui_kit::test]
 fn selecting_a_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\nx\nthree two\n", |_| {});
@@ -267,7 +299,7 @@ fn selecting_a_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppCon
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert_eq!(selected(&view, cx), 12..15);
     let shown = view.read_with(cx, DocumentView::shown_cursor);
-    assert_eq!(shown, text_cursor(&view, cx), "描くカーソルは一致の所");
+    assert_eq!(shown, 12, "描くカーソルは一致の頭");
     keys(cx, "<esc>x");
     assert_eq!(text(&view, cx), "one\nx\nthree wo\n");
     keys(cx, "gv");

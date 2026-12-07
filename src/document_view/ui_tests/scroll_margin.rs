@@ -283,8 +283,8 @@ fn assert_revealed(
     );
 }
 
-/// 検索バーで画面の外の一致へ動くと、カーソル（一致の終わり）の上下に 3 段を空けて見せる。打つたびに探すとき・
-/// Enter・Shift-Enter・次へのボタン・閉じたあとの前を探すショートカットのどれでも
+/// 検索バーで画面の外の一致へ動くと、描くカーソル（Vim を使うときは一致の頭）の上下に 3 段を空けて見せる。
+/// 打つたびに探すとき・Enter・Shift-Enter・次へのボタン・閉じたあとの前を探すショートカットのどれでも
 #[gpui_kit::test]
 fn the_find_bar_moves_to_a_match_off_the_screen_with_the_margin(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100, 180]), |_| {});
