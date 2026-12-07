@@ -13,7 +13,7 @@ use zz_core::sheet::found::Hit;
 use super::super::DocumentView;
 use super::super::table::TABLE_ID;
 use super::{PEOPLE, act, big, cell, cursor, keys, open, shows, table, text};
-use crate::actions::{CloseFind, FindPrevious, HideFilter, OpenFilter, ShowFind, ToggleTable};
+use crate::actions::{ClearFilter, CloseFind, FindPrevious, OpenFilter, ShowFind, ToggleTable};
 use crate::test_support::render;
 
 const NONE: [(usize, usize, Hit); 0] = [];
@@ -154,7 +154,7 @@ fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
     assert_eq!(found(&view, cx), [(0, 0, Hit::Current), (2, 1, Hit::Match)]);
     assert!(!shows(cx, 1, 0) && !shows(cx, 4, 0));
     // 絞り込みをやめると、出てきた行も塗る
-    act(cx, HideFilter);
+    act(cx, ClearFilter);
     assert_eq!(
         found(&view, cx),
         [

@@ -42,11 +42,11 @@ use gpui_kit::base::input::{
 use gpui_kit::{Action, OsAction};
 
 use crate::actions::{
-    COMMAND_LINE_CONTEXT, CancelCommandLine, CloseFind, CloseOtherTabs, CloseTab, CloseTabsToRight,
-    CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, CopyAsMarkdown,
-    CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT,
-    FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
-    FocusPreviousFindField, GoToFile, HideFilter, HideSort, InsertColumnLeft, InsertColumnRight,
+    COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseTab,
+    CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
+    CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
+    FIND_BAR_CONTEXT, FilterByCell, FindNext, FindPrevious, FitColumnWidths, FocusNextFindField,
+    FocusPreviousFindField, GoToFile, HideSort, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
     OpenFilter, OpenLog, OpenSettings, OpenSyntaxFolder, OpenThemesFolder, PreviousDiffChange,
     PreviousTab, Quit, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
@@ -1261,7 +1261,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Filter by This Cell's Value"),
                 TableMenuState::Plain,
             ),
-        command(CommandId::ClearFilter, HideFilter)
+        command(CommandId::ClearFilter, ClearFilter)
             .key_in(FILTER, Exact("escape"))
             .palette(
                 PaletteGroup::Table,

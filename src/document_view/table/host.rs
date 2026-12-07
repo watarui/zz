@@ -29,9 +29,9 @@ use super::{
     TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-    ResetColumnWidths, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths,
+    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    OpenFilter, ResetColumnWidths, ShowSort, ToggleTable, UseRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -357,8 +357,8 @@ impl DocumentView {
         let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
             .on_action(cx.listener(Self::toggle_table))
-            .on_action(cx.listener(|this, _: &HideFilter, window, cx| {
-                this.table_op(TableOp::HideFilter, window, cx);
+            .on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
+                this.table_op(TableOp::ClearFilter, window, cx);
             }))
             .on_action(cx.listener(|this, _: &HideSort, window, cx| {
                 this.table_op(TableOp::HideSort, window, cx);
@@ -496,7 +496,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let on_close = cx.listener(|this, _, window, cx| {
-            this.table_op(TableOp::HideFilter, window, cx);
+            this.table_op(TableOp::ClearFilter, window, cx);
         });
         self.body.table()?.read(cx).filter_bar(on_close, cx)
     }

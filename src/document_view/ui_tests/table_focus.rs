@@ -20,9 +20,9 @@ use super::{
     table, text, text_cursor,
 };
 use crate::actions::{
-    CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths, HideFilter, HideSort,
-    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-    ResetColumnWidths, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
+    ClearFilter, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCell, FitColumnWidths,
+    HideSort, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow,
+    OpenFilter, ResetColumnWidths, ShowFind, ShowSort, ToggleTable, UseRowAsHeader,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -428,7 +428,7 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
         (Box::new(SortShortestFirst), true),
         (Box::new(SortLongestFirst), true),
         (Box::new(OpenFilter), true),
-        (Box::new(HideFilter), false),
+        (Box::new(ClearFilter), false),
         (Box::new(FilterByCell), true),
         (Box::new(ShowSort), true),
         (Box::new(HideSort), false),

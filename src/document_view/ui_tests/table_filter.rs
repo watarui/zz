@@ -6,7 +6,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::super::DocumentView;
 use super::super::table::{SortAscending, SortDescending, column_number_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
-use crate::actions::{FilterByCell, HideFilter, OpenFilter};
+use crate::actions::{ClearFilter, FilterByCell, OpenFilter};
 use crate::test_support::{act, keys, primary};
 
 // MARK: 並べ替え
@@ -186,7 +186,7 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     );
     assert_eq!(body(&view, cx), [4]);
     assert_eq!(cursor(&view, cx), (4, 1));
-    act(cx, HideFilter);
+    act(cx, ClearFilter);
     assert_eq!(body(&view, cx), [1, 2, 3, 4, 5]);
     assert_eq!(
         view.read_with(cx, DocumentView::table_filter).as_deref(),

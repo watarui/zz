@@ -129,7 +129,7 @@ gpui_kit::actions!(
         /// 絞り込みの入力欄を開く
         OpenFilter,
         /// 絞り込みをやめて、入力欄を閉じる
-        HideFilter,
+        ClearFilter,
         /// カーソルのセルと同じ値の行だけにする
         FilterByCell,
         /// 並べ替えの入力欄を開く（複数の列で並べ替える）

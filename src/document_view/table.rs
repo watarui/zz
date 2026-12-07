@@ -226,7 +226,7 @@ pub(super) enum TablePaneEffect {
 #[derive(Debug, Clone, Copy)]
 pub(super) enum TableOp {
     OpenFilter,
-    HideFilter,
+    ClearFilter,
     FilterByCell,
     ShowSort,
     HideSort,

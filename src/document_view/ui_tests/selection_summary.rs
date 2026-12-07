@@ -12,7 +12,7 @@ use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, si
 use super::super::DocumentView;
 use super::super::status_bar::{FIXED_ID, MODE_BADGE_ID, RIGHT_ID, SUMMARY_ID};
 use super::{PEOPLE, act, keys, open, primary, selected, table, without_vim};
-use crate::actions::{HideFilter, SelectNextOccurrence};
+use crate::actions::{ClearFilter, SelectNextOccurrence};
 use crate::test_support::{input, render};
 
 /// ステータスバーに出す選択の要約
@@ -329,7 +329,7 @@ fn rows_hidden_by_the_filter_are_not_counted(cx: &mut TestAppContext) {
         Some("Count: 3  Sum: 10101  Avg: 3367")
     );
     // 絞り込みをやめて選び直すと、隠れていた行も数える
-    act(cx, HideFilter);
+    act(cx, ClearFilter);
     keys(cx, "<esc>ggjvG");
     assert_eq!(
         shown(&view, cx).as_deref(),

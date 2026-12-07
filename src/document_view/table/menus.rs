@@ -237,7 +237,7 @@ impl TablePane {
                 self.show_filter(window, cx);
                 Outcome::default()
             }
-            TableOp::HideFilter => self.hide_filter(window, cx),
+            TableOp::ClearFilter => self.hide_filter(window, cx),
             TableOp::FilterByCell => self.filter_by_cell(window, cx),
             TableOp::ShowSort => self.show_sort(window, cx),
             TableOp::HideSort => self.hide_sort(cx),
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
-            DeleteRows, HideFilter, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
+            ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
             ShowSort, ToggleCommandPalette, ToggleTable, UseRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
@@ -404,7 +404,7 @@ mod tests {
         let table: [&dyn gpui_kit::Action; 6] = [
             &ShowSort,
             &OpenFilter,
-            &HideFilter,
+            &ClearFilter,
             &NoHeaderRow,
             &ToggleTable,
             &ToggleCommandPalette,
