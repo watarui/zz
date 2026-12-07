@@ -150,6 +150,22 @@ impl TabSlot {
         }
     }
 
+    /// 本文が 0 文字か（空白だけでも空ではない。差分ビューアは空でない扱い）。まだ作っていないタブは、
+    /// 保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、読まないと分からないので空でない扱い）
+    pub(super) fn is_text_empty(&self, cx: &App) -> bool {
+        match self {
+            Self::Shown { content, .. } => content
+                .document()
+                .is_some_and(|view| view.read(cx).text(cx).is_empty()),
+            Self::Deferred(deferred) => match (&deferred.session_tab.text, deferred.path()) {
+                (Some(text), _) => text.is_empty(),
+                // 本文のないスクラッチパッドは、空で開く（`persist::open_from_session`）
+                (None, None) => true,
+                (None, Some(_)) => false,
+            },
+        }
+    }
+
     /// `:wa` で自分のファイルに書くのを通すか（読み取り専用なら、`!` がなければ止める）。
     /// まだ作っていないタブは、持っている中身から答える（書くと決まったタブだけ画面を作る）
     pub(super) fn judge_overwrite(&self, overwrite: Overwrite, cx: &App) -> Verdict {

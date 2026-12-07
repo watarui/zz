@@ -1,5 +1,5 @@
 //! 起動の引数: `--diff 古い 新しい` の差分のタブ、`パス:行:列` と `+行` のカーソルの位置、開けないときの知らせ、
-//! 起動のときに作った空のスクラッチパッドを閉じるか。
+//! 起動のときにあった空の無題のタブ（作ったもの・セッションから戻したもの）を閉じるか。
 //!
 //! 引数の読み方そのもの（`--help`・知らない引数・候補の順）は `zz-core` の `cli` のテストにある。
 //! ここでは、コマンドラインに書いたままの引数を入口（`open_arguments`）に渡して、開いたタブを確かめる。
@@ -14,9 +14,9 @@ use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_told, open, open_arguments, open_launched, open_with, scratch, selected,
-    selected_diff, selected_document_text, selected_path, session, tab_ids, wait_for_persist,
-    without_vim,
+    act, file, input, last_told, open, open_arguments, open_launched, open_with, pinned, scratch,
+    selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
@@ -423,7 +423,7 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b.txt", TEXT),
     );
-    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let saved = session(vec![scratch(1, "memo"), file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(saved));
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -488,7 +488,7 @@ fn plus_line_takes_the_name_as_written(cx: &mut TestAppContext) {
     );
 }
 
-// ---- 起動のときに作った空のスクラッチパッド ----
+// ---- 起動のときにあった空の無題のタブ ----
 
 /// タブの名前（並びの順）
 fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -547,13 +547,74 @@ fn no_argument_starts_with_one_untitled_tab(cx: &mut TestAppContext) {
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
 }
 
-/// セッションから戻したタブは、空のスクラッチパッドでも閉じない（起動のときに作ったものではない）
+/// セッションから戻した空の無題のタブも、起動のときに作ったものと同じく閉じる。いくつあっても全部
+/// （選んでいて画面を作ったものも、まだ画面を作っていないものも）。次の起動にも残さない
 #[gpui_kit::test]
-fn a_restored_empty_scratchpad_is_kept(cx: &mut TestAppContext) {
+fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let saved = session(vec![scratch(1, "")], 1);
+    let saved = session(vec![scratch(1, ""), scratch(2, ""), scratch(3, "")], 1);
+    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    quit(&workspace, cx);
+    let written = host.last_session().expect("the session is written");
+    assert_eq!(written.tabs.len(), 1);
+}
+
+/// 渡したファイルを戻したタブで開いていても（そのタブを選ぶだけでも）、開けたことになるので閉じる
+#[gpui_kit::test]
+fn a_restored_empty_untitled_tab_is_closed_when_the_file_was_already_open(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
     let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
-    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// 戻したタブのうち、中身のある無題のタブ（空白だけでも）・保存先のあるタブ（中身が空のファイルでも）・
+/// ピン留めしたタブ（中身が空でも。`Cmd-W` と同じ決まり）は閉じない
+#[gpui_kit::test]
+fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/empty.txt", ""),
+    );
+    let saved = session(
+        vec![
+            pinned(scratch(1, "")),
+            scratch(2, "memo"),
+            scratch(3, " "),
+            file(4, "/w/empty.txt"),
+        ],
+        4,
+    );
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &["/w/a.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4, 5]);
+    assert_eq!(
+        titles(&workspace, cx),
+        ["Untitled", "memo", "Untitled", "empty.txt", "a.txt"]
+    );
+}
+
+/// 渡したファイルがどれも開けなければ、戻した空の無題のタブも閉じない（全部閉じるとタブが 0 になる）
+#[gpui_kit::test]
+fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let saved = session(vec![scratch(1, ""), scratch(2, "")], 2);
+    let (workspace, cx, failures) = launch(cx, &host, Some(saved), &["/w/gone.txt"]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+}
+
+/// 引数なしの起動では、戻した空の無題のタブをそのまま残す
+#[gpui_kit::test]
+fn no_argument_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let saved = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(saved), &[]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
 }
 
 /// 戻したタブがどれも読めなくて作った無題のタブも、起動のときに作ったものなので閉じる

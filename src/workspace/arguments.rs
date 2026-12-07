@@ -6,8 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
-use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
-use zz_core::cli::{self, AfterArguments, Place, Position, Request, StartupScratch};
+use zz_core::app::tab_queries;
+use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
+use zz_core::cli::{self, AfterArguments, Place, Position, Request, ScratchState, StartupScratch};
 
 use super::{Open, Workspace};
 use crate::i18n::tf;
@@ -20,10 +21,11 @@ impl Workspace {
     /// 開けなかったものと起動のときの問題は、開き終えてから、選んでいるタブでまとめて知らせる
     /// （開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに残る）。
     ///
-    /// 起動のときに作った空のスクラッチパッド（戻すタブがなかったときのもの）は、引数で開いたタブがあれば閉じる
-    /// （開いたタブだけにする。書いてあれば閉じない）。何も開けなければ残して、そこで知らせる。
-    /// 差分ビューアとして呼ばれて知らせるものがあれば、閉じずに選び直して、そこで知らせる
-    /// （差分のタブには知らせを出す場所がなく、スクラッチパッドを閉じると出した知らせも消えるため）
+    /// 起動のときにあったスクラッチパッド（戻したもの・戻すタブがなくて作ったもの）は、引数で開けたものがあれば、
+    /// 中身が空でピン留めしていないものを閉じる（開いたタブと、中身のあるタブだけにする）。何も開けなければ
+    /// 残して、そこで知らせる。差分ビューアとして呼ばれて知らせるものがあれば、閉じずに選び直して、そこで知らせる
+    /// （差分のタブには知らせを出す場所がなく、スクラッチパッドを閉じると出した知らせも消えるため）。
+    /// 閉じるかを決めるのは起動のときの 1 回だけ（2 回目からは、あとで作ったタブを閉じない）
     pub fn open_arguments(
         &mut self,
         requests: &[Request],
@@ -46,8 +48,9 @@ impl Workspace {
         }
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(failures.iter().cloned());
-        if let Some(scratch) = self.startup_scratch.take() {
-            self.settle_startup_scratch(scratch, !notices.is_empty(), window, cx);
+        let opened = failures.len() < requests.len();
+        for scratch in std::mem::take(&mut self.startup_scratches) {
+            self.settle_startup_scratch(scratch, opened, !notices.is_empty(), window, cx);
         }
         if !notices.is_empty() {
             self.show_error(notices.join(" / "), cx);
@@ -55,23 +58,30 @@ impl Workspace {
         failures
     }
 
-    /// 起動のときに作った空のスクラッチパッドを、引数を開き終えたあとに閉じる・選ぶ
+    /// 起動のときにあったスクラッチパッドを、引数を開き終えたあとに閉じる・選ぶ
     /// （決めるのは [`zz_core::cli::Launch::startup_scratch`]）。もうなければ何もしない
     fn settle_startup_scratch(
         &mut self,
         scratch: TabId,
+        opened: bool,
         notices: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.content(scratch).and_then(TabContent::document) else {
+        let Some(slot) = self.slots.get(&scratch) else {
             return;
         };
+        let scratch_state = if tab_queries::pin_of(self.tabs.tabs(), scratch) == Pin::Pinned {
+            ScratchState::Pinned
+        } else if slot.is_text_empty(cx) {
+            ScratchState::Empty
+        } else {
+            ScratchState::Written
+        };
         let after = AfterArguments {
-            others: self.tabs.tabs().len() > 1,
-            // スクラッチパッドは、書くと保存していない変更があることになる（作ったときの版から変わる）
-            untouched: !view.read(cx).has_unsaved_changes(),
+            opened,
             notices,
+            scratch: scratch_state,
         };
         match self.launch.startup_scratch(after) {
             StartupScratch::Close => {
