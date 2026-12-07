@@ -87,7 +87,7 @@ pub struct DiffView {
     /// 左右それぞれの、反映を待っているスクロール位置
     awaited: [Option<Awaited>; 2],
     /// 左右に並べているとき、最後にフォーカスがあった側（その側のステータスバーを出す）
-    active: Half,
+    focused_half: Half,
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
     /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
     soft_wrap: Override,
@@ -168,7 +168,7 @@ impl DiffView {
             body,
             subscriptions: Vec::new(),
             awaited: [None; 2],
-            active: Half::Left,
+            focused_half: Half::Left,
             soft_wrap: Override::FollowConfig,
             pending_soft_wrap: None,
             settling: None,
@@ -260,7 +260,7 @@ impl DiffView {
             }
         }
         self.awaited = [None; 2];
-        self.active = Half::Left;
+        self.focused_half = Half::Left;
         cx.notify();
     }
 
@@ -271,7 +271,7 @@ impl DiffView {
         };
         self.subscriptions.clear();
         self.awaited = [None; 2];
-        self.active = Half::Left;
+        self.focused_half = Half::Left;
         self.on_selected(window, cx);
         cx.notify();
     }
@@ -364,7 +364,7 @@ impl DiffView {
                 } else if left.read(cx).has_focus(window, cx) {
                     Half::Left
                 } else {
-                    self.active
+                    self.focused_half
                 };
                 Some(match half {
                     Half::Left => left.clone(),
@@ -642,11 +642,11 @@ impl Render for DiffView {
             DiffBody::Unified(_) | DiffBody::Computing { .. } => None,
             DiffBody::Split { left, right } => {
                 if right.read(cx).has_focus(window, cx) {
-                    self.active = Half::Right;
+                    self.focused_half = Half::Right;
                 } else if left.read(cx).has_focus(window, cx) {
-                    self.active = Half::Left;
+                    self.focused_half = Half::Left;
                 }
-                let view = match self.active {
+                let view = match self.focused_half {
                     Half::Left => left,
                     Half::Right => right,
                 };

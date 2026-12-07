@@ -477,17 +477,17 @@ fn scrolling_one_side_scrolls_the_other_to_the_same_line(cx: &mut TestAppContext
 fn the_status_bar_follows_the_focused_side(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a\nb\nc\n", "a\nB\nc\n");
     click(cx, "diff-split");
-    let active = |view: &Entity<DiffView>, cx: &mut VisualTestContext| {
+    let focused_half = |view: &Entity<DiffView>, cx: &mut VisualTestContext| {
         cx.update(TestWindowExt::render_frame);
-        view.read_with(cx, |view, _| view.active)
+        view.read_with(cx, |view, _| view.focused_half)
     };
-    assert!(matches!(active(&view, cx), Half::Left));
+    assert!(matches!(focused_half(&view, cx), Half::Left));
     cx.update(|window, cx| window.within("diff-right").click("input-state", cx));
     cx.run_until_parked();
-    assert!(matches!(active(&view, cx), Half::Right));
+    assert!(matches!(focused_half(&view, cx), Half::Right));
     cx.update(|window, cx| window.within("diff-left").click("input-state", cx));
     cx.run_until_parked();
-    assert!(matches!(active(&view, cx), Half::Left));
+    assert!(matches!(focused_half(&view, cx), Half::Left));
 }
 
 // ---- 計算中 ----
