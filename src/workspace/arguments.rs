@@ -11,7 +11,7 @@ use zz_core::cli::{self, Launch, Place, Position, Request};
 
 use super::{Open, Workspace};
 use crate::i18n::tf;
-use crate::pane::Pane;
+use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ）。戻したタブで開いているファイルは、
@@ -98,8 +98,8 @@ impl Workspace {
         }
         let view = self
             .find_file(path, cx)
-            .and_then(|(id, _)| self.pane(id))
-            .and_then(Pane::document)
+            .and_then(|(id, _)| self.content(id))
+            .and_then(TabContent::document)
             .cloned();
         if let (Some(view), Some(position)) = (view, position) {
             view.update(cx, |view, cx| view.go_to_position(position, window, cx));

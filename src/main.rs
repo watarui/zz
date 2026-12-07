@@ -39,7 +39,6 @@ mod menus;
 mod open_urls;
 mod palette_entries;
 mod palette_view;
-mod pane;
 mod paths;
 mod recent_file;
 mod registry;
@@ -48,6 +47,7 @@ mod retired_names_tests;
 mod rope_text;
 mod session;
 mod shortcuts;
+mod tab_content;
 mod telemetry;
 #[cfg(test)]
 mod test_support;

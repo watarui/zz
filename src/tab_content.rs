@@ -10,12 +10,12 @@ use crate::diff_view::DiffView;
 use crate::document_view::DocumentView;
 
 #[derive(Clone)]
-pub enum Pane {
+pub enum TabContent {
     Document(Entity<DocumentView>),
     Diff(Entity<DiffView>),
 }
 
-impl Pane {
+impl TabContent {
     /// 文書のタブなら、その画面
     pub fn document(&self) -> Option<&Entity<DocumentView>> {
         match self {

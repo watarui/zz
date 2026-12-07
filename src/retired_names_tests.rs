@@ -107,6 +107,11 @@ const RETIRED: &[(&str, &str)] = &[
     ("HideFilter", "ClearFilter"),
     ("ShowSort", "OpenSort"),
     ("HideSort", "CloseSort"),
+    // 画面の構成
+    ("Pane", "TabContent"),
+    ("active_pane", "selected_content"),
+    ("all_panes", "all_contents"),
+    ("panes_in_order", "contents_in_order"),
 ];
 
 /// フォルダの下の `.rs` すべて

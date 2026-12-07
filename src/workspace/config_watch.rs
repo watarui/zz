@@ -16,7 +16,7 @@ use super::Workspace;
 use crate::config_file::Loaded;
 use crate::host::Host;
 use crate::i18n::{t, tf};
-use crate::pane::Pane;
+use crate::tab_content::TabContent;
 
 /// 設定ファイルが変わったかを見る間隔
 pub(super) const CONFIG_POLL: Duration = Duration::from_secs(1);
@@ -51,13 +51,13 @@ impl Workspace {
     /// 今の設定（`self.config`）を配色とすべてのタブに当てる
     pub(super) fn push_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::theme::apply(&self.config, window, cx);
-        for pane in self.all_panes() {
+        for content in self.all_contents() {
             let config = self.config.clone();
-            match pane {
-                Pane::Document(view) => {
+            match content {
+                TabContent::Document(view) => {
                     view.update(cx, |view, cx| view.set_config(config, window, cx));
                 }
-                Pane::Diff(view) => {
+                TabContent::Diff(view) => {
                     view.update(cx, |view, cx| view.set_config(config, window, cx));
                 }
             }

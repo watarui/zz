@@ -21,8 +21,8 @@ use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, Com
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::i18n::{t, tf};
-use crate::pane::Pane;
 use crate::registry::Compare;
+use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 比べる操作の受け口
@@ -76,7 +76,7 @@ impl Workspace {
                     self.tell(message, cx);
                     return;
                 }
-                let Some(other) = self.pane(id).and_then(Pane::document) else {
+                let Some(other) = self.content(id).and_then(TabContent::document) else {
                     return;
                 };
                 Ok(side_of(other, cx))
@@ -198,7 +198,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.host(id, Pane::Diff(view), subscriptions);
+        self.host(id, TabContent::Diff(view), subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }
 

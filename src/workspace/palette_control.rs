@@ -26,7 +26,7 @@ use crate::document_view::DocumentView;
 use crate::i18n::t;
 use crate::palette_entries;
 use crate::palette_view::{self, PaletteContent, PaletteEvent, PaletteView, Placement};
-use crate::pane::Pane;
+use crate::tab_content::TabContent;
 
 /// タブバーの下に常に出す入力欄の行の高さ
 const COMMAND_BAR_HEIGHT: Pixels = px(44.);
@@ -108,9 +108,9 @@ impl Workspace {
     /// パレットに並べる操作（選んでいるタブで効くものだけ）
     fn palette_entries(&self, cx: &App) -> Vec<palette_entries::Entry> {
         let others = self.other_documents(cx);
-        let scope = match self.active_pane() {
-            Some(Pane::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
-            Some(Pane::Document(_)) | None => {
+        let scope = match self.selected_content() {
+            Some(TabContent::Diff(_)) => palette_entries::PaletteGroupScope::Diff,
+            Some(TabContent::Document(_)) | None => {
                 palette_entries::PaletteGroupScope::Document { others: &others }
             }
         };

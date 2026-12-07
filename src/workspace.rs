@@ -1,7 +1,7 @@
 //! 1 つのウインドウ（タイトルバーのタブと、選んでいるタブの画面）。
 //!
 //! タブの並びは `zz-core` の状態機械（[`Tabs`]）。ここは返った依頼（[`TabsEffect`]）を解釈して、
-//! タブごとの画面（[`Pane`]: 文書の [`DocumentView`] か、差分の `DiffView`）を出し入れする。
+//! タブごとの画面（[`TabContent`]: 文書の [`DocumentView`] か、差分の `DiffView`）を出し入れする。
 //!
 //! このファイルは全体の流れ（作る・開く・状態機械とのやり取り・描画・Action の受け口）だけを持ち、
 //! 機能はモジュールに分ける。どれも `impl Workspace` を足す形で、触るフィールドを絞っている。
@@ -19,7 +19,7 @@
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_writer`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
 //!
-//! タブと画面には、下の小さな入口（`pane` `documents` `active` `send` `host` `tell`）を通して触る。
+//! タブと画面には、下の小さな入口（`content` `documents` `active` `send` `host` `tell`）を通して触る。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -53,8 +53,8 @@ use crate::actions::{
 use crate::document_view::{DocumentView, ViewEvent};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
-use crate::pane::Pane;
 use crate::session::Session;
+use crate::tab_content::TabContent;
 
 mod arguments;
 mod close;
@@ -267,7 +267,7 @@ impl Workspace {
             &crate::registry::leader(&self.config),
         );
         let open = self.hosted_in_order().find_map(|(tab, hosted)| {
-            let view = hosted.pane()?.document()?.read(cx);
+            let view = hosted.content()?.document()?.read(cx);
             (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
         });
         match open {
@@ -467,7 +467,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.host(id, Pane::Document(view), subscriptions);
+        self.host(id, TabContent::Document(view), subscriptions);
     }
 
     /// 今の処理（画面からの知らせの途中など）が終わってから動かす
@@ -491,8 +491,8 @@ impl Workspace {
     }
 
     /// 画面をタブに載せる
-    fn host(&mut self, id: DocumentId, pane: Pane, subscriptions: Vec<Subscription>) {
-        self.panes.insert(id, Hosted::shown(pane, subscriptions));
+    fn host(&mut self, id: DocumentId, content: TabContent, subscriptions: Vec<Subscription>) {
+        self.panes.insert(id, Hosted::shown(content, subscriptions));
     }
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
@@ -535,13 +535,13 @@ impl Workspace {
     }
 
     /// 作ってある画面（まだ作っていないタブは `None`）
-    fn pane(&self, id: DocumentId) -> Option<&Pane> {
-        self.panes.get(&id)?.pane()
+    fn content(&self, id: DocumentId) -> Option<&TabContent> {
+        self.panes.get(&id)?.content()
     }
 
     /// 作ってあるすべての画面（順は決まっていない）
-    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
-        self.panes.values().filter_map(Hosted::pane)
+    fn all_contents(&self) -> impl Iterator<Item = &TabContent> {
+        self.panes.values().filter_map(Hosted::content)
     }
 
     /// すべてのタブに載せているもの（並びの順。まだ画面を作っていないタブも）
@@ -553,24 +553,24 @@ impl Workspace {
     }
 
     /// 画面を作ってあるタブ（並びの順）
-    fn panes_in_order(&self) -> impl Iterator<Item = (Tab, &Pane)> {
+    fn contents_in_order(&self) -> impl Iterator<Item = (Tab, &TabContent)> {
         self.hosted_in_order()
-            .filter_map(|(tab, hosted)| Some((tab, hosted.pane()?)))
+            .filter_map(|(tab, hosted)| Some((tab, hosted.content()?)))
     }
 
     /// 画面を作ってある文書のタブ（並びの順。差分ビューアと、まだ作っていないタブは除く）
     fn documents(&self) -> impl Iterator<Item = (Tab, &Entity<DocumentView>)> {
-        self.panes_in_order()
-            .filter_map(|(tab, pane)| Some((tab, pane.document()?)))
+        self.contents_in_order()
+            .filter_map(|(tab, content)| Some((tab, content.document()?)))
     }
 
-    fn active_pane(&self) -> Option<&Pane> {
-        self.pane(self.tabs.selected())
+    fn selected_content(&self) -> Option<&TabContent> {
+        self.content(self.tabs.selected())
     }
 
     /// 選んでいるタブが文書なら、その画面
     fn active(&self) -> Option<&Entity<DocumentView>> {
-        self.active_pane()?.document()
+        self.selected_content()?.document()
     }
 
     /// 選んでいるタブのファイルの場所（スクラッチパッドや差分なら `None`）
@@ -599,8 +599,8 @@ impl Workspace {
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
     fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.realize_selected(window, cx);
-        if let Some(pane) = self.active_pane() {
-            pane.activate(window, cx);
+        if let Some(content) = self.selected_content() {
+            content.activate(window, cx);
         }
     }
 
@@ -823,11 +823,11 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::telemetry::frame_drawn();
-        if let Some(pane) = self.active_pane() {
-            let title = pane.title(cx);
+        if let Some(content) = self.selected_content() {
+            let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }
-        let active = self.active_pane().map(Pane::view);
+        let active = self.selected_content().map(TabContent::view);
         let palette = self.palette_view();
         let command_bar = self.render_command_bar(cx);
         let title_bar = self.render_title_bar(cx);

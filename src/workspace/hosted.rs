@@ -18,14 +18,14 @@ use zz_core::text::StringText;
 use zz_core::vim::Overwrite;
 
 use crate::document_view::DocumentView;
-use crate::pane::Pane;
 use crate::session::SavedTab;
+use crate::tab_content::TabContent;
 
 /// タブに載せているもの
 pub(super) enum Hosted {
     /// 画面を作ってある。画面からの知らせの購読も持つ（画面を外すと購読も終わる）
     Shown {
-        pane: Pane,
+        content: TabContent,
         _subscriptions: Vec<Subscription>,
     },
     /// セッションから戻したが、まだ選ばれていないので画面を作っていない
@@ -88,36 +88,37 @@ fn title_head(text: &str) -> &str {
 }
 
 impl Hosted {
-    pub(super) fn shown(pane: Pane, subscriptions: Vec<Subscription>) -> Self {
+    pub(super) fn shown(content: TabContent, subscriptions: Vec<Subscription>) -> Self {
         Self::Shown {
-            pane,
+            content,
             _subscriptions: subscriptions,
         }
     }
 
     /// 作ってある画面
-    pub(super) fn pane(&self) -> Option<&Pane> {
+    pub(super) fn content(&self) -> Option<&TabContent> {
         match self {
-            Self::Shown { pane, .. } => Some(pane),
+            Self::Shown { content, .. } => Some(content),
             Self::Deferred(_) => None,
         }
     }
 
     /// 文書のタブか（差分ビューアでない）。まだ作っていないタブは文書
     pub(super) fn is_document(&self) -> bool {
-        self.pane().is_none_or(|pane| pane.document().is_some())
+        self.content()
+            .is_none_or(|content| content.document().is_some())
     }
 
     pub(super) fn title(&self, cx: &App) -> String {
         match self {
-            Self::Shown { pane, .. } => pane.title(cx),
+            Self::Shown { content, .. } => content.title(cx),
             Self::Deferred(deferred) => deferred.title.clone().render(crate::i18n::language()),
         }
     }
 
     /// タブバーに出す名前（`style` に合わせて切り詰める。選んでいるタブは全部。差分のタブは左右を別々に切る）
     pub(super) fn label(&self, style: TabStyle, selected: bool, cx: &App) -> String {
-        if let Some(Pane::Diff(view)) = self.pane() {
+        if let Some(TabContent::Diff(view)) = self.content() {
             return style
                 .label(view.read(cx).tab_title(), selected)
                 .into_owned();
@@ -129,7 +130,7 @@ impl Hosted {
     /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
     pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
         match self {
-            Self::Shown { pane, .. } => pane.path(cx),
+            Self::Shown { content, .. } => content.path(cx),
             Self::Deferred(deferred) => deferred.path().map(Path::to_path_buf),
         }
     }
@@ -137,14 +138,14 @@ impl Hosted {
     /// 開いているファイルの名前（パスを写さずに読む）
     pub(super) fn file_name<'a>(&'a self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
         match self {
-            Self::Shown { pane, .. } => pane.file_name(cx),
+            Self::Shown { content, .. } => content.file_name(cx),
             Self::Deferred(deferred) => deferred.path()?.file_name(),
         }
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
-            Self::Shown { pane, .. } => pane.has_unsaved_changes(cx),
+            Self::Shown { content, .. } => content.has_unsaved_changes(cx),
             Self::Deferred(deferred) => deferred.has_unsaved_changes(),
         }
     }
@@ -153,7 +154,7 @@ impl Hosted {
     /// まだ作っていないタブは、持っている中身から答える（書くと決まったタブだけ画面を作る）
     pub(super) fn judge_overwrite(&self, overwrite: Overwrite, cx: &App) -> Verdict {
         match self {
-            Self::Shown { pane, .. } => pane.document().map_or(Verdict::Allow, |view| {
+            Self::Shown { content, .. } => content.document().map_or(Verdict::Allow, |view| {
                 view.read(cx).judge_overwrite(overwrite)
             }),
             Self::Deferred(deferred) => {
@@ -164,7 +165,7 @@ impl Hosted {
 
     pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
-            Self::Shown { pane, .. } => pane.close_check(cx),
+            Self::Shown { content, .. } => content.close_check(cx),
             Self::Deferred(deferred) => {
                 let text = deferred.saved.text.as_deref().unwrap_or_default();
                 document(&deferred.saved).close_check(&StringText::new(text))
@@ -175,7 +176,7 @@ impl Hosted {
     /// ファイルの検索のプレビューに見せる中身（差分ビューアと、本文を持っていないまだ作っていないタブは `None`）
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
-            Self::Shown { pane, .. } => pane.document().cloned().map(TabText::View),
+            Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
             Self::Deferred(deferred) => deferred.saved.text.clone().map(TabText::Saved),
         }
     }
@@ -184,8 +185,8 @@ impl Hosted {
     /// `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
     pub(super) fn saved(&self, tab: Tab, cx: &App) -> Option<SavedTab> {
         match self {
-            Self::Shown { pane, .. } => {
-                let view = pane.document()?.read(cx);
+            Self::Shown { content, .. } => {
+                let view = content.document()?.read(cx);
                 if view.is_disposable() {
                     return None;
                 }

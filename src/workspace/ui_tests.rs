@@ -45,8 +45,8 @@ use super::palette_control::PaletteScope;
 use crate::actions::{CloseOtherTabs, CloseTab, NewTab, SelectLastTab, SelectTab1, TogglePin};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::pane::Pane;
 use crate::session::{SavedTab, Session};
+use crate::tab_content::TabContent;
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
@@ -226,9 +226,9 @@ fn active_diff(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<DiffView>> {
-    workspace.read_with(cx, |workspace, _| match workspace.active_pane()? {
-        Pane::Diff(view) => Some(view.clone()),
-        Pane::Document(_) => None,
+    workspace.read_with(cx, |workspace, _| match workspace.selected_content()? {
+        TabContent::Diff(view) => Some(view.clone()),
+        TabContent::Document(_) => None,
     })
 }
 
