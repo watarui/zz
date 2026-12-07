@@ -163,7 +163,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("notify_edit_blocked", "show_edit_blocked"),
     ("inform", "show_info"),
     ("pending_wrap", "pending_soft_wrap"),
-    // R3 の残り
+    // 開く・閉じるの動詞と、部品の名前をそろえたもの
     ("toggle_file_finder", "go_to_file"),
     ("show_filter", "open_filter"),
     ("hide_filter", "clear_filter"),
@@ -172,7 +172,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("show_find", "open_find"),
     ("SearchMarks", "MatchMarks"),
     ("Machine", "FindBar"),
-    // R4 の残り
+    // 折り返しを soft wrap と呼ぶもの
     ("finder_candidates", "go_to_file_candidates"),
     ("unified_wrap", "unified_soft_wrap"),
     ("on_toggle_wrap", "on_toggle_soft_wrap"),
