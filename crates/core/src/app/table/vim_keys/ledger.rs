@@ -196,19 +196,19 @@ const fn apply_text(operator: Operator, span: Span) -> &'static str {
 
 /// 文字でないキー 1 つ（どちらの流儀でも同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TableOtherKey {
+pub struct TableUnboundKey {
     /// キー（1 つずつ Markdown のコードとして出す。空なら「—」）
     pub keys: &'static [&'static str],
     /// 何をするか（英語。`crate::text!`）
     pub about: &'static str,
 }
 
-const fn other(keys: &'static [&'static str], about: &'static str) -> TableOtherKey {
-    TableOtherKey { keys, about }
+const fn other(keys: &'static [&'static str], about: &'static str) -> TableUnboundKey {
+    TableUnboundKey { keys, about }
 }
 
 /// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
-pub const UNBOUND_KEYS: &[TableOtherKey] = &[
+pub const UNBOUND_KEYS: &[TableUnboundKey] = &[
     other(
         &["Left", "Down", "Up", "Right"],
         crate::text!("Move one cell (with Vim, a count repeats)"),

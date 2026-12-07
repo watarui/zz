@@ -34,7 +34,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridDelegate", "TableDelegate"),
     ("GridAction", "TableAction"),
     ("GridNote", "TableNote"),
-    ("GridOtherKey", "TableOtherKey"),
+    ("GridOtherKey", "TableUnboundKey"),
     ("GRID_NOTES", "TABLE_NOTES"),
     ("GRID_OTHER_KEYS", "TABLE_UNBOUND_KEYS"),
     ("header_line", "header_row"),
