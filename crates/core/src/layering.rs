@@ -408,7 +408,7 @@ crate::message!("x"); zz_crate::not_ours; $crate::e::f();
         let source = r#"
 use super::{DocumentView, editor::TextChange};
 use super::input::{self, Ui as Event};
-pub(in crate::document_view) fn f(x: Entity<grid::GridPane>) {
+pub(in crate::document_view) fn f(x: Entity<table::TablePane>) {
     let s = "crate::string"; super::super::messages::Severity::Info;
     x.collect::<Vec<_>>(); Foo::<T>::new(); matches!(a, b); 'a: loop {}
 }
@@ -426,7 +426,7 @@ use crate::{
             (2, "super::editor::TextChange", None),
             (3, "super::input", None),
             (3, "super::input::Ui", Some("Event")),
-            (4, "grid::GridPane", None),
+            (4, "table::TablePane", None),
             (5, "super::super::messages::Severity::Info", None),
             (8, "crate::a::*", None),
             (8, "crate::b", None),

@@ -200,7 +200,7 @@ pub enum DocumentEvent {
     SetTabWidth(TabWidth),
     ToggleReadOnly,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし（どの行も本文として並べ替え・絞り込む）
-    SetCsvHeaderLine(Option<usize>),
+    SetHeaderRow(Option<usize>),
     /// ファイルの git の状態を読んだ（`None` はリポジトリの外か、読めなかった）。ファイルを開いてから初めて
     /// 届いたもので、設定（`files.read_only_tracked`）が ON なら、管理されているファイルを読み取り専用にする
     GitRead(Option<FileStatus>),
@@ -338,7 +338,7 @@ pub struct Snapshot {
     pub changes: Changes,
     pub access: Access,
     pub options: ViewOptions,
-    pub csv_header_line: Option<usize>,
+    pub header_row: Option<usize>,
 }
 
 /// ステータスバーに出す改行コードの状態
@@ -375,7 +375,7 @@ pub struct Document {
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     version: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
-    csv_header_line: Option<usize>,
+    header_row: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
     next_change: ChangeSource,
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
@@ -431,7 +431,7 @@ impl Document {
             access: Access::Editable,
             options: ViewOptions::default(),
             version: 0,
-            csv_header_line: Some(0),
+            header_row: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
         }
@@ -482,7 +482,7 @@ impl Document {
             },
             access: snapshot.access,
             options: snapshot.options,
-            csv_header_line: snapshot.csv_header_line,
+            header_row: snapshot.header_row,
             ..Self::scratch()
         }
     }
@@ -500,7 +500,7 @@ impl Document {
             changes: self.changes(),
             access: self.access,
             options: self.options,
-            csv_header_line: self.csv_header_line,
+            header_row: self.header_row,
         }
     }
 
@@ -613,8 +613,8 @@ impl Document {
 
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
     #[must_use]
-    pub fn csv_header_line(&self) -> Option<usize> {
-        self.csv_header_line
+    pub fn header_row(&self) -> Option<usize> {
+        self.header_row
     }
 
     #[must_use]
@@ -780,11 +780,11 @@ impl Document {
                 self.tracked_check = TrackedCheck::Done;
                 vec![Notify(notice), Persist]
             }
-            DocumentEvent::SetCsvHeaderLine(line) => {
-                if self.csv_header_line == line {
+            DocumentEvent::SetHeaderRow(row) => {
+                if self.header_row == row {
                     return Vec::new();
                 }
-                self.csv_header_line = line;
+                self.header_row = row;
                 vec![Persist]
             }
             DocumentEvent::GitRead(status) => self.git_read(status, config),

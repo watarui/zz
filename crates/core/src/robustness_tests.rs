@@ -96,9 +96,9 @@ proptest! {
         let delimiter = if tab { Delimiter::Tab } else { Delimiter::Comma };
         let sheet = Sheet::parse(&text, delimiter);
         for row in 0..sheet.row_count() {
-            for column in 0..sheet.row_len(row) {
+            for column in 0..sheet.row_cell_count(row) {
                 let pos = CellPos::new(row, column);
-                if let Some(range) = sheet.cell(pos) {
+                if let Some(range) = sheet.cell_range(pos) {
                     prop_assert!(text.get(range).is_some(), "{pos:?} is not on char boundaries");
                 }
                 let _ = sheet.value(&text, pos);

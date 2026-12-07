@@ -25,7 +25,7 @@ fn saved(location: Location, text: Option<&str>) -> SavedTab {
                 table: Override::On,
                 tab_width: TabWidth::new(2),
             },
-            csv_header_line: Some(3),
+            header_row: Some(3),
         },
         text: text.map(Arc::from),
         cursor: 7,
@@ -91,7 +91,7 @@ mod round_trip {
                     unsaved,
                     read_only,
                     options,
-                    csv_header_line,
+                    header_row,
                 )| Snapshot {
                     location: path.map_or(Location::Scratch, |path| {
                         Location::File(PathBuf::from(path))
@@ -112,7 +112,7 @@ mod round_trip {
                         Access::Editable
                     },
                     options,
-                    csv_header_line,
+                    header_row,
                 },
             )
     }

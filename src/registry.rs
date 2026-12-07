@@ -1,6 +1,6 @@
 //! コマンドの表（レジストリ）。キーの割り当て（[`crate::keymap`]）・コマンドパレットの項目
 //! （[`crate::palette`]）・macOS のメニューバー（[`crate::menus`]）・右クリックメニュー（タブは
-//! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::grid`）は、この表から作る。
+//! `workspace::tab_bar`、本文は `document_view::context_menu`、表のセルは `document_view::table`）は、この表から作る。
 //!
 //! コマンド 1 つを 1 行に書く: 識別子（Core の [`CommandId`]。最近使った順に並べるときや、キーの台帳に出すときの
 //! 名前で、文字列の ID `分類.すること` を持つ）・送る Action・既定のキー（OS ごとの違いを含む）・
@@ -17,7 +17,7 @@
 //! その順を `keymap` のテストが見張る（同じ文脈の同じキーを 2 つのコマンドに割り当てると、テストが落ちる）。
 //!
 //! パレットは一覧（[`PaletteGroup`]）ごとに、メニューバーと右クリックメニューはまとまり（[`MenuGroup`]・
-//! [`TabMenuGroup`]・[`EditorMenuGroup`]・[`CellMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
+//! [`TabMenuGroup`]・[`EditorMenuGroup`]・[`TableMenuGroup`]）ごとに、表の行の順に並べる。一覧・まとまりどうしの
 //! 順と、メニューの骨組み（区切り・入れ子のメニュー）は、それぞれのメニューを作る所が決める。
 //!
 //! # 入れないもの
@@ -27,7 +27,7 @@
 //! - パレットの値で増える項目（列ごとの並べ替え・ほかのタブと比べる・文字コード・アクセス権・改行コード・言語）:
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menus` で作る
-//! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::grid`）
+//! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
 
@@ -277,11 +277,11 @@ pub struct EditorMenuPlace {
 }
 
 /// 表のセル（行番号・列の見出しを含む）の右クリックメニューの項目を置くまとまり。
-/// まとまりの順と区切り（と、列ごとの並べ替えの入れ子のメニュー）は `document_view::grid` が決め、まとまりの中は
+/// まとまりの順と区切り（と、列ごとの並べ替えの入れ子のメニュー）は `document_view::table` が決め、まとまりの中は
 /// 表の行の順に並べる。区切りの間で表の行の順と違う並びにする所は、まとまりを分けて続けて並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CellMenuGroup {
-    /// カット・コピー（このあとに [`CellMenuGroup::CopyAs`] と [`CellMenuGroup::Paste`] が区切りなしで続く）
+pub enum TableMenuGroup {
+    /// カット・コピー（このあとに [`TableMenuGroup::CopyAs`] と [`TableMenuGroup::Paste`] が区切りなしで続く）
     Copy,
     /// 形を変えてコピー（Markdown の表として）
     CopyAs,
@@ -293,11 +293,11 @@ pub enum CellMenuGroup {
     Columns,
     /// 並べ替え（列ごとの並べ替えの入れ子のメニューのあと）
     Sort,
-    /// セルの値で絞り込む（このあとに [`CellMenuGroup::Filter`] が区切りなしで続く）
+    /// セルの値で絞り込む（このあとに [`TableMenuGroup::Filter`] が区切りなしで続く）
     FilterByCell,
     /// 絞り込みを開く・やめる
     Filter,
-    /// この行を見出しの行にする（このあとに [`CellMenuGroup::NoHeaderRow`] が区切りなしで続く）
+    /// この行を見出しの行にする（このあとに [`TableMenuGroup::NoHeaderRow`] が区切りなしで続く）
     HeaderRow,
     /// 見出しの行をなくす
     NoHeaderRow,
@@ -324,7 +324,7 @@ pub enum CellMenuState {
 
 /// 表のセルの右クリックメニューの項目 1 つ
 pub struct CellMenuPlace {
-    pub group: CellMenuGroup,
+    pub group: TableMenuGroup,
     /// 英語の決まった文（今の言語に訳して出す）
     pub label: &'static str,
     pub state: CellMenuState,
@@ -355,7 +355,7 @@ pub struct Command {
     /// 本文の右クリックメニューの項目（置かないものは `None`）
     pub editor_menu: Option<EditorMenuPlace>,
     /// 表のセルの右クリックメニューの項目（置かないものは `None`）
-    pub cell_menu: Option<CellMenuPlace>,
+    pub table_menu: Option<CellMenuPlace>,
     /// パレットにもメニューにも出さないコマンドの、キーの台帳での名前（英語の `zz_core::text!`）
     pub about: Option<&'static str>,
 }
@@ -370,7 +370,7 @@ fn command(id: CommandId, action: impl Action) -> Command {
         menu: None,
         tab_menu: None,
         editor_menu: None,
-        cell_menu: None,
+        table_menu: None,
         about: None,
     }
 }
@@ -517,13 +517,13 @@ impl Command {
     }
 
     /// 表のセルの右クリックメニューの `group` に `label` で置き、表の様子に合わせて `state` のように見せる
-    fn cell_menu(
+    fn table_menu(
         mut self,
-        group: CellMenuGroup,
+        group: TableMenuGroup,
         label: &'static str,
         state: CellMenuState,
     ) -> Self {
-        self.cell_menu = Some(CellMenuPlace {
+        self.table_menu = Some(CellMenuPlace {
             group,
             label,
             state,
@@ -696,8 +696,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Command Palette…"),
                 EditorMenuState::Plain,
             )
-            .cell_menu(
-                CellMenuGroup::Palette,
+            .table_menu(
+                TableMenuGroup::Palette,
                 zz_core::text!("Command Palette…"),
                 CellMenuState::Plain,
             ),
@@ -1028,8 +1028,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Cut"),
                 EditorMenuState::DisabledWhenReadOnly,
             )
-            .cell_menu(
-                CellMenuGroup::Copy,
+            .table_menu(
+                TableMenuGroup::Copy,
                 zz_core::text!("Cut"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1047,8 +1047,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Copy"),
                 EditorMenuState::Plain,
             )
-            .cell_menu(
-                CellMenuGroup::Copy,
+            .table_menu(
+                TableMenuGroup::Copy,
                 zz_core::text!("Copy"),
                 CellMenuState::Plain,
             ),
@@ -1066,8 +1066,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Paste"),
                 EditorMenuState::DisabledWhenReadOnly,
             )
-            .cell_menu(
-                CellMenuGroup::Paste,
+            .table_menu(
+                TableMenuGroup::Paste,
                 zz_core::text!("Paste"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1157,8 +1157,8 @@ pub fn commands() -> Vec<Command> {
                 MenuGroup::ViewToggles,
                 zz_core::text!("Toggle Table / Colored Text (CSV / TSV)"),
             )
-            .cell_menu(
-                CellMenuGroup::View,
+            .table_menu(
+                TableMenuGroup::View,
                 zz_core::text!("Show as Colored Text"),
                 CellMenuState::Plain,
             ),
@@ -1169,8 +1169,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Insert Row Above"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Rows,
+            .table_menu(
+                TableMenuGroup::Rows,
                 zz_core::text!("Insert Row Above"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1181,8 +1181,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Insert Row Below"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Rows,
+            .table_menu(
+                TableMenuGroup::Rows,
                 zz_core::text!("Insert Row Below"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1193,8 +1193,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Delete Rows"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Rows,
+            .table_menu(
+                TableMenuGroup::Rows,
                 zz_core::text!("Delete Rows"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1205,8 +1205,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Insert Column Left"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Columns,
+            .table_menu(
+                TableMenuGroup::Columns,
                 zz_core::text!("Insert Column Left"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1217,8 +1217,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Insert Column Right"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Columns,
+            .table_menu(
+                TableMenuGroup::Columns,
                 zz_core::text!("Insert Column Right"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1229,8 +1229,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Delete Columns"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Columns,
+            .table_menu(
+                TableMenuGroup::Columns,
                 zz_core::text!("Delete Columns"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1244,8 +1244,8 @@ pub fn commands() -> Vec<Command> {
                 TABLE_KEYWORDS,
             )
             .menu(MenuGroup::ViewToggles, zz_core::text!("Filter Table"))
-            .cell_menu(
-                CellMenuGroup::Filter,
+            .table_menu(
+                TableMenuGroup::Filter,
                 zz_core::text!("Filter…"),
                 CellMenuState::Plain,
             ),
@@ -1256,8 +1256,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Filter by Cell Value"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::FilterByCell,
+            .table_menu(
+                TableMenuGroup::FilterByCell,
                 zz_core::text!("Filter by This Cell's Value"),
                 CellMenuState::Plain,
             ),
@@ -1269,8 +1269,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Clear Filter"),
                 TABLE_KEYWORDS,
             )
-            .cell_menu(
-                CellMenuGroup::Filter,
+            .table_menu(
+                TableMenuGroup::Filter,
                 zz_core::text!("Clear Filter"),
                 CellMenuState::DisabledWithoutFilter,
             ),
@@ -1282,8 +1282,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Sort…"),
                 &["csv tsv table grid sort order multiple columns keys"],
             )
-            .cell_menu(
-                CellMenuGroup::Sort,
+            .table_menu(
+                TableMenuGroup::Sort,
                 zz_core::text!("Sort…"),
                 CellMenuState::DisabledWhenReadOnly,
             ),
@@ -1297,8 +1297,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Copy as Markdown"),
                 &["csv tsv table grid clipboard md"],
             )
-            .cell_menu(
-                CellMenuGroup::CopyAs,
+            .table_menu(
+                TableMenuGroup::CopyAs,
                 zz_core::text!("Copy as Markdown"),
                 CellMenuState::Plain,
             ),
@@ -1309,8 +1309,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: Use This Row as Header"),
                 &["csv tsv table grid heading title freeze pin first row"],
             )
-            .cell_menu(
-                CellMenuGroup::HeaderRow,
+            .table_menu(
+                TableMenuGroup::HeaderRow,
                 zz_core::text!("Use This Row as Header"),
                 CellMenuState::DisabledOnHeaderRow,
             ),
@@ -1321,8 +1321,8 @@ pub fn commands() -> Vec<Command> {
                 zz_core::text!("Table: No Header Row"),
                 &["csv tsv table grid heading title unfreeze unpin headerless"],
             )
-            .cell_menu(
-                CellMenuGroup::NoHeaderRow,
+            .table_menu(
+                TableMenuGroup::NoHeaderRow,
                 zz_core::text!("No Header Row"),
                 CellMenuState::DisabledWithoutHeaderRow,
             ),
@@ -1497,7 +1497,7 @@ mod tests {
                 command.menu.as_ref().map(|place| place.label),
                 command.tab_menu.as_ref().map(|place| place.label),
                 command.editor_menu.as_ref().map(|place| place.label),
-                command.cell_menu.as_ref().map(|place| place.label),
+                command.table_menu.as_ref().map(|place| place.label),
             ];
             if menu_labels.contains(&Some("")) {
                 problems.push(format!("メニュー: {}", command.id.as_str()));

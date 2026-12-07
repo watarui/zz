@@ -513,7 +513,7 @@ mod tests {
         assert!(overlaps(Some("Input"), Some("Input")));
         assert!(overlaps(Some("Command > Input"), Some("Input")));
         assert!(overlaps(Some("Input"), Some("FindBar > Input")));
-        assert!(!overlaps(Some("FindBar"), Some("CsvTable")));
+        assert!(!overlaps(Some("FindBar"), Some("Table")));
         assert!(!overlaps(Some("Command"), Some("Input")));
     }
 

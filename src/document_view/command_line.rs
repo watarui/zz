@@ -53,7 +53,7 @@ pub(super) fn create(
                 let text = input.read(cx).value();
                 this.send(Event::CommandLineSubmitted(&text), window, cx);
                 // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
-                this.grid_follow_editor_later(window, cx);
+                this.table_follow_editor_later(window, cx);
             }
             _ => {}
         },
@@ -101,7 +101,7 @@ impl DocumentView {
         self.vim.ex_ui = ExUi::Palette { open: false };
         if self.vim.machine.command_line().is_some() {
             self.send(Event::CommandLineSubmitted(text), window, cx);
-            self.grid_follow_editor_later(window, cx);
+            self.table_follow_editor_later(window, cx);
         }
         self.sync_focus(window, cx);
         cx.notify();

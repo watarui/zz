@@ -1,0 +1,195 @@
+//! やめた名前が、Core と Shell のコードに戻ってこないことを、ソースを読んで確かめる（層のテストと同じ作り）。
+//!
+//! 見るのは識別子だけ。コメントと文字列は見ない（ソースの読み方は `zz_core::layering` の `code_only`。
+//! 文字列は UI の文言のテストで見る）。テストのコードも見る（名前は製品と揃える）。
+//!
+//! 表（[`RETIRED`]）は「やめた名前 → 今の名前」。名前を変えたら 1 行足す。やめた名前の当て方は 2 つ:
+//!
+//! - 小文字だけの名前（`grid` `key_hints`）: 小文字の識別子（関数・変数・モジュール）を `_` で切った語の並びに、
+//!   その語の並びが続けて出たら当たる（`grid` は `grid_pinned` にも `open_grid` にも当たる）。今の名前の一部として
+//!   出たものは当たらない（`number_column_width` は `row_number_column_width` には当たらない）
+//! - そのほか（型・定数）: 識別子がそれと同じときだけ当たる（`Grid` は `GridLines` には当たらない）
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zz_core::layering::code_only;
+
+/// やめた名前と、今の名前
+const RETIRED: &[(&str, &str)] = &[
+    // キーガイド（もとはキーの案内）。モジュール `vim::hints` → `vim::guide` は、語 `hints` が
+    // ほかの意味でも使われているので表に入れない
+    ("key_hints", "key_guide"),
+    ("KeyHints", "KeyGuide"),
+    ("KeyHint", "GuideEntry"),
+    ("ContentHint", "GuideContent"),
+    ("KEY_HINT_DELAY", "KEY_GUIDE_DELAY"),
+    ("Hint", "GuideListing"),
+    ("KeyHintBand", "KeyGuideBand"),
+    // 表（もとは Grid）
+    ("Grid", "Table"),
+    ("GridPane", "TablePane"),
+    ("GridEvent", "TableEvent"),
+    ("GridData", "TableData"),
+    ("GridDelegate", "TableDelegate"),
+    ("GridAction", "TableAction"),
+    ("GridNote", "TableNote"),
+    ("GridOtherKey", "TableOtherKey"),
+    ("GRID_NOTES", "TABLE_NOTES"),
+    ("GRID_OTHER_KEYS", "TABLE_OTHER_KEYS"),
+    ("header_line", "header_row"),
+    ("SetCsvHeaderLine", "SetHeaderRow"),
+    ("SetHeaderLine", "SetHeaderRow"),
+    ("grid", "table"),
+    ("pinned_row", "header_row"),
+    ("header_rows", "header_row"),
+    ("row_len", "row_cell_count"),
+    ("raw_line", "raw_row"),
+    ("row_lines", "raw_rows"),
+    ("render_column_header", "render_column_number"),
+    ("column_header_id", "column_number_id"),
+    ("HeaderPressed", "NumberPressed"),
+    ("header_pressed", "number_pressed"),
+    ("selects_header", "selects_number"),
+    ("number_column_width", "row_number_column_width"),
+    ("EditorBlurred", "CellEditorBlurred"),
+    ("CellBlurred", "CellEditorBlurred"),
+    ("OpenEditor", "OpenCellEditor"),
+    ("CloseEditor", "CloseCellEditor"),
+    ("ColumnSort", "SortKey"),
+    ("SHOWN_CHARS", "CELL_LABEL_CHARS"),
+    ("MIN_COLUMN", "MIN_COLUMN_WIDTH"),
+    ("MAX_COLUMN", "MAX_COLUMN_WIDTH"),
+    ("MAX_FITTED", "MAX_FITTED_WIDTH"),
+    ("CellMenuGroup", "TableMenuGroup"),
+    ("cell_menu", "table_menu"),
+];
+
+/// フォルダの下の `.rs` すべて
+fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+}
+
+/// コードの識別子と、その行（1 から）
+fn identifiers(code: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    for (index, line) in code.lines().enumerate() {
+        let mut rest = line;
+        while let Some(start) = rest.find(|c: char| c.is_alphanumeric() || c == '_') {
+            let word = &rest[start..];
+            let end = word
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(word.len());
+            let identifier = &word[..end];
+            // 数のリテラル（`0x1f` `1_000`）は識別子でない
+            if !identifier.starts_with(|c: char| c.is_ascii_digit()) {
+                found.push((index + 1, identifier));
+            }
+            rest = &word[end..];
+        }
+    }
+    found
+}
+
+/// 識別子が、やめた名前に当たるか（当て方はこのファイルの先頭）
+fn is_retired(identifier: &str, retired: &str, current: &str) -> bool {
+    let lowercase = |name: &str| name.chars().all(|c| !c.is_uppercase());
+    if !lowercase(retired) {
+        return identifier == retired;
+    }
+    if !lowercase(identifier) {
+        return false;
+    }
+    let words: Vec<&str> = identifier.split('_').collect();
+    let retired: Vec<&str> = retired.split('_').collect();
+    let current: Vec<&str> = current.split('_').collect();
+    // 語の並びの `at` から、名前 `name` が続くか
+    let at = |start: usize, name: &[&str]| words.get(start..start + name.len()) == Some(name);
+    (0..words.len()).any(|start| {
+        // 今の名前の一部として出たもの（`row_number_column_width` の中の `number_column_width`）は除く
+        at(start, &retired)
+            && !(0..=start)
+                .any(|from| at(from, &current) && from + current.len() >= start + retired.len())
+    })
+}
+
+#[test]
+fn retired_names_are_not_used() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("crates/core/src"), &mut files);
+    rust_files(&root.join("src"), &mut files);
+    let mut checked = 0;
+    let mut found = Vec::new();
+    for file in &files {
+        let code = code_only(&fs::read_to_string(file).unwrap());
+        for (line, identifier) in identifiers(&code) {
+            checked += 1;
+            for (retired, current) in RETIRED {
+                if is_retired(identifier, retired, current) {
+                    let file = file.strip_prefix(root).unwrap_or(file).display();
+                    found.push(format!(
+                        "{file}:{line}: {identifier}（{retired} → {current}）"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        files.len() > 300,
+        "ソースをたどれていない（{} 個）",
+        files.len()
+    );
+    assert!(checked > 100_000, "識別子を拾えていない（{checked} 個）");
+    assert!(
+        found.is_empty(),
+        "やめた名前を使っている（今の名前を使う）:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 当て方: 小文字の名前は語の並びで、そのほかは識別子ごと。コメントと文字列は見ない
+#[test]
+fn retired_names_match_whole_words_in_code() {
+    assert!(is_retired("grid", "grid", "table"));
+    assert!(is_retired("grid_pinned", "grid", "table"));
+    assert!(is_retired("open_grid_now", "grid", "table"));
+    assert!(!is_retired("gridline", "grid", "table"));
+    assert!(!is_retired("Grid", "grid", "table"));
+    assert!(is_retired("show_key_hints", "key_hints", "key_guide"));
+    assert!(!is_retired("key_hint", "key_hints", "key_guide"));
+    assert!(is_retired("Grid", "Grid", "Table"));
+    assert!(!is_retired("GridLines", "Grid", "Table"));
+    assert!(!is_retired("TableGrid", "Grid", "Table"));
+    // 今の名前がやめた名前を含むとき、今の名前の中に出たものは当たらない
+    let (old, new) = ("number_column_width", "row_number_column_width");
+    assert!(!is_retired("row_number_column_width", old, new));
+    assert!(!is_retired("row_number_column_width_px", old, new));
+    assert!(is_retired("number_column_width", old, new));
+    assert!(is_retired("max_number_column_width", old, new));
+
+    let code = code_only("let a = 1_000; // Grid\nlet s = \"Grid\";\nfn grid_x() {}\n");
+    let names: Vec<(usize, &str)> = identifiers(&code);
+    assert_eq!(
+        names,
+        [
+            (1, "let"),
+            (1, "a"),
+            (2, "let"),
+            (2, "s"),
+            (3, "fn"),
+            (3, "grid_x"),
+        ]
+    );
+}

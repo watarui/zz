@@ -540,7 +540,7 @@ mod tests {
                 (0..sheet.row_count()).any(|row| {
                     (0..sheet.column_count()).any(|column| {
                         sheet
-                            .cell(super::super::CellPos::new(row, column))
+                            .cell_range(super::super::CellPos::new(row, column))
                             .is_some_and(|range| range.start <= at && at < range.end)
                     })
                 })

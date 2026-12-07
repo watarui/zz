@@ -18,15 +18,6 @@ mod ex_commands;
 mod find_bar;
 mod find_bar_tab;
 mod git_menu;
-mod grid_basic;
-mod grid_column_lines;
-mod grid_column_widths;
-mod grid_filter;
-mod grid_focus;
-mod grid_header_row;
-mod grid_markdown_copy;
-mod grid_search_cells;
-mod grid_sort_bar;
 mod insert_mode;
 mod invisibles;
 mod key_guide;
@@ -48,6 +39,15 @@ mod selection_summary;
 mod shared_text;
 mod status_menus;
 mod status_position;
+mod table_basic;
+mod table_column_lines;
+mod table_column_widths;
+mod table_filter;
+mod table_focus;
+mod table_header_row;
+mod table_markdown_copy;
+mod table_search_cells;
+mod table_sort_bar;
 mod toggles;
 mod tracked_read_only;
 mod user_shortcuts;
@@ -67,7 +67,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, summary};
 
 use super::DocumentView;
-use super::grid::cell_id;
+use super::table::cell_id;
 
 // MARK: どのテストも使う補助関数
 
@@ -251,18 +251,18 @@ fn text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 }
 
 fn cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, usize) {
-    view.read_with(cx, DocumentView::grid_cursor).unwrap()
+    view.read_with(cx, DocumentView::table_cursor).unwrap()
 }
 
 fn selection(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<(usize, usize, usize, usize)> {
-    view.read_with(cx, DocumentView::grid_selection)
+    view.read_with(cx, DocumentView::table_selection)
 }
 
 fn draft(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, DocumentView::grid_draft)
+    view.read_with(cx, DocumentView::table_draft)
 }
 
 fn mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ModeKind {
@@ -307,5 +307,5 @@ fn shows(cx: &mut VisualTestContext, row: usize, column: usize) -> bool {
 const PEOPLE: &str = "name,city\nann,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n";
 
 fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
-    view.read_with(cx, DocumentView::grid_body_rows)
+    view.read_with(cx, DocumentView::table_body_rows)
 }

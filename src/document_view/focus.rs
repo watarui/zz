@@ -18,7 +18,7 @@ use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
-use super::grid::{Clip, Request};
+use super::table::{Clip, Request};
 use super::{Body, DocumentView};
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
@@ -239,7 +239,7 @@ impl DocumentView {
             || self
                 .body
                 .table()
-                .is_some_and(|pane| pane.read(cx).table_focused(window, cx))
+                .is_some_and(|pane| pane.read(cx).data_table_focused(window, cx))
     }
 
     /// 本文に届いた元に戻す / やり直すのアクション（メニューバー・右クリックメニュー・パレット・エディタコンポーネントの
@@ -377,15 +377,15 @@ impl DocumentView {
     pub fn focus_place(&self, window: &Window, cx: &App) -> FocusPlace {
         let focused = |handle: FocusHandle| handle.is_focused(window);
         let table = self.body.table();
-        if focused(self.focus.holder.clone()) || self.grid_table_focused(window, cx) {
+        if focused(self.focus.holder.clone()) || self.data_table_focused(window, cx) {
             FocusPlace::Holder
         } else if focused(self.state.read(cx).focus_handle(cx)) {
             FocusPlace::Editor
         } else if table.is_some_and(|pane| focused(pane.read(cx).cell_editor_focus(cx))) {
             FocusPlace::CellEditor
-        } else if self.grid_filter_focused(window, cx) {
+        } else if self.table_filter_focused(window, cx) {
             FocusPlace::FilterInput
-        } else if self.grid_sort_focused(window, cx) {
+        } else if self.table_sort_focused(window, cx) {
             FocusPlace::SortInput
         } else if self.find.fields(window, cx).0.is_some() {
             FocusPlace::FindInput

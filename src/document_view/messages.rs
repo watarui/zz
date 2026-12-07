@@ -12,7 +12,7 @@ pub(super) use zz_core::app::status_message::Severity;
 use zz_core::app::status_message::{StatusMessages, TimerPlan};
 use zz_core::i18n::{Language, translate};
 use zz_core::sheet::edit::{Order, Sort};
-use zz_core::sheet::sort::Sorted;
+use zz_core::sheet::sort_query::Sorted;
 
 use super::DocumentView;
 
@@ -60,7 +60,7 @@ impl Notice for zz_core::vim::Notice {
     }
 }
 
-impl Notice for zz_core::app::grid::Notice {
+impl Notice for zz_core::app::table::Notice {
     fn text(&self) -> String {
         crate::i18n::render(&self.message())
     }
@@ -200,7 +200,7 @@ mod tests {
     /// 並べ替えの知らせ: 鍵を大事な順につなぎ、並べ方はメニューと同じ言葉で添える（自動の昇順は添えない）
     #[test]
     fn sorted_notice_joins_the_keys_in_each_language() {
-        use zz_core::sheet::sort::{SortQuery, describe};
+        use zz_core::sheet::sort_query::{SortQuery, describe};
         use zz_core::sheet::{Delimiter, Sheet};
 
         let text = "Name,Age,Date\nb,30,2026-01-02\n";

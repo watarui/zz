@@ -8,7 +8,7 @@ use super::{CellPos, Sheet};
 
 /// 列ごとの、いちばん幅の広い値の見た目の幅。先頭から `rows` 行だけを見る
 #[must_use]
-pub(crate) fn column_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
+pub(crate) fn display_widths(sheet: &Sheet, text: &str, rows: usize) -> Vec<usize> {
     widest(sheet, text, 0..sheet.row_count().min(rows))
 }
 
@@ -21,7 +21,11 @@ pub(crate) fn widest(
 ) -> Vec<usize> {
     let mut widths = vec![0; sheet.column_count()];
     for row in rows {
-        for (column, width) in widths.iter_mut().enumerate().take(sheet.row_len(row)) {
+        for (column, width) in widths
+            .iter_mut()
+            .enumerate()
+            .take(sheet.row_cell_count(row))
+        {
             let value = sheet.value(text, CellPos::new(row, column));
             *width = (*width).max(display_width(&value));
         }
@@ -250,13 +254,13 @@ mod tests {
     fn returns_widest_value_width_per_column() {
         let text = "id,名前\n1,\"山田, 太郎\"\n100\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        assert_eq!(column_widths(&sheet, text, 100), [3, 10]);
+        assert_eq!(display_widths(&sheet, text, 100), [3, 10]);
         assert_eq!(
-            column_widths(&sheet, text, 1),
+            display_widths(&sheet, text, 1),
             [2, 4],
             "見るのは先頭の行だけ"
         );
-        assert_eq!(column_widths(&sheet, text, 0), [0, 0]);
+        assert_eq!(display_widths(&sheet, text, 0), [0, 0]);
     }
 
     /// 時刻は 24:00 まで・分は 59 まで・秒は 60（うるう秒）まで。時差のあとに文字が続けば日付ではない

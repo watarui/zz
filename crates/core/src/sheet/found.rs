@@ -1,7 +1,7 @@
 //! 表の検索の色付け: 見えているセルのうち、検索の一致を含むセル。
 //!
 //! 一致は検索バーが探したテキストのバイト範囲（昇順で重ならず、空でない。
-//! [`crate::search::SearchQuery::find_all`] の結果）。セルの範囲は [`Sheet::cell`]（クォートも含む、テキストにあるそのまま）。
+//! [`crate::search::SearchQuery::find_all`] の結果）。セルの範囲は [`Sheet::cell_range`]（クォートも含む、テキストにあるそのまま）。
 //! 一致がセルの範囲と 1 バイトでも重なれば、そのセルは一致を含む:
 //! - 2 つ以上のセルにまたがる一致（正規表現の `a,b` など）は、またがるセルすべてに含める
 //! - 区切り・改行だけに一致したもの（`,` で探したときの区切りなど）は、どのセルにも含めない（表には描かない文字のため）
@@ -33,8 +33,8 @@ pub enum Hit {
 /// 描く行の番号と同じ）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewport<'a> {
-    pub shown: &'a Shown,
-    pub pinned: Option<usize>,
+    pub displayed: &'a Shown,
+    pub header_row: Option<usize>,
     pub body: Range<usize>,
     pub columns: Range<usize>,
 }
@@ -42,11 +42,14 @@ pub struct Viewport<'a> {
 impl Viewport<'_> {
     /// 調べる行: 固定した行（表にあれば）と、本体の範囲の行
     fn rows(&self, sheet: &Sheet) -> impl Iterator<Item = usize> {
-        let pinned = self.pinned.filter(|&row| row < sheet.row_count());
-        let end = self.body.end.min(self.shown.len_without(self.pinned));
-        let body =
-            (self.body.start..end).filter_map(|index| self.shown.nth_without(index, self.pinned));
-        pinned.into_iter().chain(body)
+        let header_row = self.header_row.filter(|&row| row < sheet.row_count());
+        let end = self
+            .body
+            .end
+            .min(self.displayed.len_without(self.header_row));
+        let body = (self.body.start..end)
+            .filter_map(|index| self.displayed.nth_without(index, self.header_row));
+        header_row.into_iter().chain(body)
     }
 }
 
@@ -94,10 +97,10 @@ pub fn found_cells(sheet: &Sheet, viewport: &Viewport<'_>, matches: Matches<'_>)
     let current = matches.current.and_then(|index| matches.ranges.get(index));
     let mut cells = HashMap::new();
     for row in viewport.rows(sheet) {
-        let end = viewport.columns.end.min(sheet.row_len(row));
+        let end = viewport.columns.end.min(sheet.row_cell_count(row));
         for column in viewport.columns.start..end {
             let pos = CellPos::new(row, column);
-            let Some(cell) = sheet.cell(pos) else {
+            let Some(cell) = sheet.cell_range(pos) else {
                 continue;
             };
             let hit = if current.is_some_and(|range| overlaps(range, &cell)) {
@@ -150,8 +153,8 @@ mod tests {
         let ranges = query.find_all(text);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
-            pinned: Some(0),
+            displayed: &shown,
+            header_row: Some(0),
             body,
             columns,
         };
@@ -234,8 +237,8 @@ mod tests {
         // 絞り込みで 2 行目（osaka）だけを見せる。見出しの行は固定
         let shown = Shown::only([0, 2], sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
-            pinned: Some(0),
+            displayed: &shown,
+            header_row: Some(0),
             body: 0..9,
             columns: 0..2,
         };
@@ -292,8 +295,8 @@ mod tests {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
-            pinned: None,
+            displayed: &shown,
+            header_row: None,
             body: 2..10,
             columns: 1..4,
         };
@@ -342,7 +345,7 @@ mod tests {
         text: String,
         delimiter: Delimiter,
         shown: Shown,
-        pinned: Option<usize>,
+        header_row: Option<usize>,
         body: Range<usize>,
         columns: Range<usize>,
         ranges: Vec<Range<usize>>,
@@ -370,11 +373,11 @@ mod tests {
                 prop::option::of(0..8_usize),
             )
                 .prop_map(
-                    |(text, delimiter, shown, pinned, (a, b), (c, d), ranges, current)| Case {
+                    |(text, delimiter, shown, header_row, (a, b), (c, d), ranges, current)| Case {
                         text,
                         delimiter,
                         shown,
-                        pinned,
+                        header_row,
                         body: a.min(b)..a.max(b),
                         columns: c.min(d)..c.max(d),
                         ranges,
@@ -389,27 +392,27 @@ mod tests {
         /// 選んでいる一致を含むセルだけが `Current`
         #[test]
         fn found_cells_are_exactly_the_cells_in_view_containing_a_match(case in case()) {
-            let Case { text, delimiter, shown, pinned, body, columns, ranges, current } = case;
+            let Case { text, delimiter, shown, header_row, body, columns, ranges, current } = case;
             let sheet = Sheet::parse(&text, delimiter);
-            let viewport = Viewport { shown: &shown, pinned, body: body.clone(), columns: columns.clone() };
+            let viewport = Viewport { displayed: &shown, header_row, body: body.clone(), columns: columns.clone() };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current });
 
             // 見えているセル: 固定した行（表にあれば）と、本体の範囲の見せる行の、範囲の列のうち行にあるもの
-            let body_rows: Vec<usize> = (0..shown.len_without(pinned))
+            let body_rows: Vec<usize> = (0..shown.len_without(header_row))
                 .filter(|index| body.contains(index))
-                .filter_map(|index| shown.nth_without(index, pinned))
+                .filter_map(|index| shown.nth_without(index, header_row))
                 .collect();
             let in_view = |pos: CellPos| {
-                let row_in_view = pinned.is_some_and(|row| row == pos.row && row < sheet.row_count())
+                let row_in_view = header_row.is_some_and(|row| row == pos.row && row < sheet.row_count())
                     || body_rows.contains(&pos.row);
-                row_in_view && columns.contains(&pos.column) && pos.column < sheet.row_len(pos.row)
+                row_in_view && columns.contains(&pos.column) && pos.column < sheet.row_cell_count(pos.row)
             };
             let selected = current.and_then(|index| ranges.get(index));
             for (pos, hit) in found.iter() {
                 prop_assert!(in_view(pos), "{pos:?} は見えていない");
                 // 固定した見出しの行は、絞り込みに関わらず描く
-                prop_assert!(pinned == Some(pos.row) || shown.contains(pos.row), "{pos:?} は隠した行");
-                let cell = sheet.cell(pos).unwrap();
+                prop_assert!(header_row == Some(pos.row) || shown.contains(pos.row), "{pos:?} は隠した行");
+                let cell = sheet.cell_range(pos).unwrap();
                 prop_assert!(ranges.iter().any(|range| overlaps(range, &cell)), "{pos:?} {cell:?} に一致がない");
                 let expected = if selected.is_some_and(|range| overlaps(range, &cell)) {
                     Hit::Current
@@ -419,9 +422,9 @@ mod tests {
                 prop_assert_eq!(hit, expected, "{:?}", pos);
             }
             for row in 0..sheet.row_count() {
-                for column in 0..sheet.row_len(row) {
+                for column in 0..sheet.row_cell_count(row) {
                     let pos = CellPos::new(row, column);
-                    let cell = sheet.cell(pos).unwrap();
+                    let cell = sheet.cell_range(pos).unwrap();
                     if in_view(pos) && ranges.iter().any(|range| overlaps(range, &cell)) {
                         prop_assert!(found.get(pos).is_some(), "{pos:?} {cell:?} を漏らした");
                     }
@@ -440,12 +443,12 @@ mod tests {
             let query = SearchQuery::new(pattern, PatternSyntax::Regex, CaseSensitivity::Sensitive).unwrap();
             let ranges = query.find_all(&text);
             let shown = Shown::all(sheet.row_count());
-            let viewport = Viewport { shown: &shown, pinned: None, body: 0..usize::MAX, columns: 0..usize::MAX };
+            let viewport = Viewport { displayed: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current: None });
             for row in 0..sheet.row_count() {
-                for column in 0..sheet.row_len(row) {
+                for column in 0..sheet.row_cell_count(row) {
                     let pos = CellPos::new(row, column);
-                    let cell = sheet.cell(pos).unwrap();
+                    let cell = sheet.cell_range(pos).unwrap();
                     let marked = found.get(pos).is_some();
                     let matching = ranges.iter().any(|range| overlaps(range, &cell));
                     prop_assert_eq!(marked, matching, "{:?} {:?} {:?}", pos, cell, ranges);
@@ -460,8 +463,8 @@ mod tests {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
         let shown = Shown::all(sheet.row_count());
         let viewport = Viewport {
-            shown: &shown,
-            pinned: Some(0),
+            displayed: &shown,
+            header_row: Some(0),
             body: 0..3,
             columns: 0..2,
         };

@@ -124,7 +124,7 @@ pub(crate) fn delete_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Option<R
     rewrite(sheet, text, rows, |_, _| None, Vec::new())
 }
 
-/// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`row_lines`] や [`blank_row`] で作る）。
+/// `at` 行目の前に行を入れる。`lines` は行ごとの生の文字列（[`raw_rows`] や [`blank_row`] で作る）。
 /// `at` が行の数以上なら末尾に足す
 #[must_use]
 pub(crate) fn insert_rows(
@@ -148,9 +148,9 @@ pub(crate) fn blank_row(sheet: &Sheet) -> String {
 
 /// 行の生の文字列（ヤンクして、あとで [`insert_rows`] で入れ直す。クォートの付け方もそのまま運ぶ）
 #[must_use]
-pub(crate) fn row_lines(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
+pub(crate) fn raw_rows(sheet: &Sheet, text: &str, rows: &[usize]) -> Vec<String> {
     existing_rows(sheet, rows)
-        .map(|row| raw_line(sheet, text, row).to_string())
+        .map(|row| raw_row(sheet, text, row).to_string())
         .collect()
 }
 
@@ -217,31 +217,31 @@ impl From<Order> for Sort {
 
 /// 並べ替えの鍵 1 つ: どの列（0 始まり）を、どう並べるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ColumnSort {
+pub struct SortKey {
     pub column: usize,
     pub sort: Sort,
 }
 
 /// 並べ替えの鍵の並び（大事な順）。空にはならない（smart constructor。鍵のない並べ替えを型で作れなくする）
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SortKeys(Vec<ColumnSort>);
+pub struct SortKeys(Vec<SortKey>);
 
 impl SortKeys {
     /// 鍵が 1 つもなければ `None`
     #[must_use]
-    pub fn new(keys: Vec<ColumnSort>) -> Option<Self> {
+    pub fn new(keys: Vec<SortKey>) -> Option<Self> {
         (!keys.is_empty()).then_some(Self(keys))
     }
 
     /// 1 つの列で並べる
     #[must_use]
     pub fn one(column: usize, sort: Sort) -> Self {
-        Self(vec![ColumnSort { column, sort }])
+        Self(vec![SortKey { column, sort }])
     }
 
     /// 鍵（大事な順）
     #[must_use]
-    pub fn as_slice(&self) -> &[ColumnSort] {
+    pub fn as_slice(&self) -> &[SortKey] {
         &self.0
     }
 }
@@ -261,19 +261,19 @@ pub(crate) fn sort_rows(
 ) -> Option<Replacement> {
     let rows = clamp(sheet, rows);
     let keys = keys.as_slice();
-    let mut keyed: Vec<(Vec<SortKey<'_>>, &str)> = rows
+    let mut keyed: Vec<(Vec<CompareValue<'_>>, &str)> = rows
         .clone()
         .map(|row| {
             let values = keys
                 .iter()
                 .map(|key| {
-                    SortKey::new(
+                    CompareValue::new(
                         sheet.value(text, CellPos::new(row, key.column)),
                         key.sort.by,
                     )
                 })
                 .collect();
-            (values, raw_line(sheet, text, row))
+            (values, raw_row(sheet, text, row))
         })
         .collect();
     keyed.sort_by(|(a, _), (b, _)| {
@@ -293,7 +293,7 @@ pub(crate) fn sort_rows(
 
 /// 並べ替えで比べる値
 #[derive(Debug, Clone, PartialEq)]
-enum SortKey<'a> {
+enum CompareValue<'a> {
     Number(f64),
     Text(Cow<'a, str>),
     /// 大文字と小文字を区別しない文字列（小文字にしたものと、同じなら元の文字列で比べる）
@@ -305,7 +305,7 @@ enum SortKey<'a> {
     Empty,
 }
 
-impl<'a> SortKey<'a> {
+impl<'a> CompareValue<'a> {
     fn new(value: Cow<'a, str>, by: SortBy) -> Self {
         if value.is_empty() {
             return Self::Empty;
@@ -365,7 +365,7 @@ pub(crate) fn line_values(lines: &[String], delimiter: Delimiter) -> Vec<Vec<Str
 
 /// `row` 行目のセルの値
 fn row_values(sheet: &Sheet, text: &str, row: usize) -> Vec<String> {
-    (0..sheet.row_len(row))
+    (0..sheet.row_cell_count(row))
         .map(|column| sheet.value(text, CellPos::new(row, column)).into_owned())
         .collect()
 }
@@ -478,7 +478,7 @@ fn existing_rows<'a>(
 }
 
 /// 行の生の文字列（末尾の改行は含まない。表にない行なら空）
-fn raw_line<'a>(sheet: &Sheet, text: &'a str, row: usize) -> &'a str {
+fn raw_row<'a>(sheet: &Sheet, text: &'a str, row: usize) -> &'a str {
     sheet
         .row_range(row)
         .and_then(|range| text.get(range))
@@ -510,7 +510,7 @@ fn rewrite(
         while targets.next_if(|&(_, target)| target < row).is_some() {}
         match targets.next_if(|&(_, target)| target == row) {
             Some((index, _)) => lines.extend(line(index, row)),
-            None => lines.push(raw_line(sheet, text, row).to_string()),
+            None => lines.push(raw_row(sheet, text, row).to_string()),
         }
     }
     lines.extend(tail);
@@ -519,10 +519,10 @@ fn rewrite(
 
 /// 行のセル（生の文字列。表にない行なら空）
 fn raw_cells<'a>(sheet: &Sheet, text: &'a str, row: usize) -> Vec<Cow<'a, str>> {
-    (0..sheet.row_len(row))
+    (0..sheet.row_cell_count(row))
         .map(|column| {
             let raw = sheet
-                .cell(CellPos::new(row, column))
+                .cell_range(CellPos::new(row, column))
                 .and_then(|range| text.get(range))
                 .unwrap_or_default();
             Cow::Borrowed(raw)

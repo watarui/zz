@@ -117,7 +117,7 @@ gpui_kit::actions!(
         ToggleLineNumbers,
         ToggleInvisibles,
         ToggleReadOnly,
-        // 表表示（`document_view::grid`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
+        // 表表示（`document_view::table`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
         /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
         ToggleTable,
         InsertRowAbove,
@@ -158,13 +158,13 @@ pub const FIND_BAR_CONTEXT: &str = "FindBar";
 pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";
 
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
-pub const TABLE_CONTEXT: &str = "CsvTable";
+pub const TABLE_CONTEXT: &str = "Table";
 
 /// 表の絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
-pub const FILTER_CONTEXT: &str = "CsvFilter";
+pub const FILTER_CONTEXT: &str = "TableFilter";
 
 /// 表の並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
-pub const SORT_CONTEXT: &str = "CsvSort";
+pub const SORT_CONTEXT: &str = "TableSort";
 
 /// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]

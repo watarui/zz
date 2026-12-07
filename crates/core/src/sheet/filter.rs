@@ -363,7 +363,7 @@ impl Term {
 }
 
 /// 列の名前か番号（小文字）から、列の位置（0 始まり）を決める。見出しの名前を先に見る。
-/// 並べ替えの書き方（[`super::sort`]）も同じ決め方をする
+/// 並べ替えの書き方（[`super::sort_query`]）も同じ決め方をする
 pub(super) fn resolve(
     column: &str,
     sheet: &Sheet,
@@ -371,7 +371,7 @@ pub(super) fn resolve(
     header: Option<usize>,
 ) -> Option<usize> {
     let named = header.and_then(|row| {
-        (0..sheet.row_len(row)).find(|&index| {
+        (0..sheet.row_cell_count(row)).find(|&index| {
             let name = sheet.value(text, CellPos::new(row, index));
             lowercase(name.trim()) == column
         })
@@ -395,7 +395,7 @@ impl Test<'_> {
     fn matches(&self, sheet: &Sheet, text: &str, row: usize) -> bool {
         let matched = match self.scoped {
             Some((column, scoped)) => scoped.accepts(&sheet.value(text, CellPos::new(row, column))),
-            None => (0..sheet.row_len(row)).any(|column| {
+            None => (0..sheet.row_cell_count(row)).any(|column| {
                 self.literal
                     .found_in(&sheet.value(text, CellPos::new(row, column)))
             }),
@@ -445,7 +445,7 @@ impl Scoped {
 }
 
 /// 小文字にする（結果は `str::to_lowercase` と同じ。変わる字がなければ写さない）。条件の語・見出し・セルの値を
-/// どれもこれで小文字にして比べる。並べ替えの書き方（[`super::sort`]）も、列の語をこれで小文字にする。
+/// どれもこれで小文字にして比べる。並べ替えの書き方（[`super::sort_query`]）も、列の語をこれで小文字にする。
 ///
 /// 「大文字があるか」では決めない（タイトルケースの `ǅ` は大文字ではないが、小文字にすると `ǆ` に変わる）
 pub(super) fn lowercase(value: &str) -> Cow<'_, str> {

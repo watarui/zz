@@ -1,0 +1,175 @@
+//! 表の状態機械（`Table`）に起きたことを渡し、返った依頼のうち表の中で済むものを済ませて、残りを
+//! タブの画面に頼むこと（[`Outcome`]）にする。頼まれたことを当てるのはタブの画面（`host` の解釈器）。
+//!
+//! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::input::EditorState;
+use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
+use zz_core::app::table::{Caret, Command, Draft, Event as TableEvent, Reaction, View};
+use zz_core::sheet::follow::followed_row;
+use zz_core::text::{common_prefix, floor_char_boundary};
+
+use super::{Effect, Outcome, TableData, TablePane};
+use crate::rope_text::RopeText;
+
+impl TablePane {
+    /// 起きたことを状態機械に渡し、返った依頼のうち表の中で済むものを済ませて、残りを返す。受け取らなかったら `None`。
+    ///
+    /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、
+    /// 最後に [`Effect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
+    pub(super) fn handle(
+        &mut self,
+        event: TableEvent<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Outcome> {
+        let before = self.table.cursor();
+        let reaction = {
+            let editor = self.cell_editor.read(cx);
+            let draft = editor.value();
+            let view = View {
+                sheet: &self.data.sheet,
+                text: &self.data.text,
+                shown: &self.shown,
+                page_rows: self.data_table.read(cx).visible_range().rows().len().max(1),
+                // 見出しの行（固定して描いている行）までは、並べ替えで動かさない。見出しなしと、見出しにする行が
+                // 表の外のとき（固定していない）は、すべて並べ替える
+                header_row: self.header_row(),
+                access: self.access,
+                draft: Draft {
+                    text: &draft,
+                    caret: editor.cursor(),
+                },
+            };
+            let _span = crate::telemetry::span("grid.key");
+            self.table.handle(event, &view)
+        };
+        log::trace!(
+            "grid {event:?} -> {:?} {:?} {reaction:?}",
+            self.table.mode(),
+            self.table.cursor()
+        );
+        let Reaction::Handled(commands) = reaction else {
+            return None;
+        };
+        let mut outcome = Outcome::default();
+        for command in commands {
+            match command {
+                Command::Replace(replacement) => outcome.push(Effect::Replace(replacement)),
+                Command::OpenCellEditor { text, caret } => {
+                    self.open_cell_editor(text, caret, window, cx);
+                }
+                // フォーカスは、表の状態が落ち着いたとき（`Effect::Settled`）に表へ戻す
+                Command::CloseCellEditor => {}
+                Command::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Command::Undo => outcome.push(Effect::Undo),
+                Command::Redo => outcome.push(Effect::Redo),
+                Command::Find(request) => outcome.push(Effect::Find(request)),
+                Command::OpenCommandLine => outcome.push(Effect::OpenCommandLine),
+                Command::Tabs(request) => outcome.push(Effect::Tabs(request)),
+                Command::RunApp(command) => outcome.push(Effect::RunApp(command)),
+                Command::Notify(notice) => outcome.push(Effect::Notify(notice)),
+                // 並べ替えバーの並べ替えが通った（止められたときは、この依頼は来ない）
+                Command::NotifySorted(sorted) => outcome.push(Effect::NotifySorted(sorted)),
+            }
+        }
+        // 置き換えを頼んだら、テキストが変わった知らせ（`text_changed`）のあとでまとめて合わせる。
+        // それまでは索引が古い
+        if !outcome.replaces() {
+            self.sync_view(cx);
+            let cursor = self.table.cursor();
+            self.reveal_cursor(cursor.row != before.row, cursor.column != before.column, cx);
+            outcome.push(Effect::Settled);
+        }
+        Some(outcome)
+    }
+
+    /// [`Self::handle`] と同じ。受け取らなかったら、頼むことはない
+    pub(super) fn handled(
+        &mut self,
+        event: TableEvent<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        self.handle(event, window, cx).unwrap_or_default()
+    }
+
+    /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
+    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`Effect::SetHeaderRow`]）を先頭に置く
+    pub(super) fn text_changed(
+        &mut self,
+        text: Arc<str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Outcome {
+        let (offset, header_moved) = self.reindex(text);
+        let mut outcome = Outcome::default();
+        if let Some(row) = header_moved {
+            outcome.push(Effect::SetHeaderRow(Some(row)));
+        }
+        if let Some(handled) = self.handle(TableEvent::TextChanged { offset }, window, cx) {
+            outcome.extend(handled);
+        }
+        outcome
+    }
+
+    /// 索引を作り直し、見出しの行を付いていかせて、見せる行を決め直す。どこから変わったか（表のカーソルが、
+    /// そのセルへ付いていく）と、見出しの行が付いていって動いた先（動いていなければ `None`）を返す
+    fn reindex(&mut self, text: Arc<str>) -> (usize, Option<usize>) {
+        // どこから変わったか。元に戻したときなど、表が頼んでいない変化では、そのセルへ付いていく
+        // （エディタコンポーネントは、元に戻してもカーソルを変えた場所へ動かさない）
+        let offset = common_prefix(&self.data.text, &text);
+        let data = TableData::new(text, self.data.sheet.delimiter());
+        // 見出しの行は番号で覚えているので、それより上で行が足された・消されたら、同じ行に付いていかせる
+        // （元に戻す・やり直すでも、テキストの前後だけで決まるので合う）
+        let header = self.header_row.map(|row| {
+            let (old, new) = (&self.data, &data);
+            followed_row(&old.sheet, &old.text, &new.sheet, &new.text, row)
+        });
+        let header_moved = header.filter(|_| header != self.header_row);
+        self.data = Rc::new(data);
+        self.header_row = header;
+        self.refresh_shown();
+        (offset, header_moved)
+    }
+
+    /// エディタのカーソルを置き直す先: 表のカーソルがあるセルの先頭（エディタのカーソルがもうそのセルにあれば `None`）
+    pub(super) fn editor_offset(&self, editor: &EditorState) -> Option<usize> {
+        let sheet = &self.data.sheet;
+        let cursor = self.table.cursor();
+        if sheet.locate(editor.cursor()) == cursor {
+            return None;
+        }
+        Some(floor_char_boundary(
+            &RopeText(editor.text()),
+            sheet.offset_of(cursor),
+        ))
+    }
+
+    /// セルの入力欄に中身を入れて、フォーカスを置く
+    fn open_cell_editor(&self, text: String, caret: Caret, window: &mut Window, cx: &mut App) {
+        self.cell_editor.update(cx, |editor, cx| {
+            let end = text.len();
+            editor.set_value(text, window, cx);
+            match caret {
+                Caret::Start => editor.set_selected_range(0..0, cx),
+                Caret::End => editor.set_selected_range(end..end, cx),
+                Caret::SelectAll => editor.set_selected_range(0..end, cx),
+            }
+            editor.focus(window, cx);
+        });
+    }
+
+    /// 表の中（`DataTable` か、セルの入力欄）にフォーカスがあるか
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.data_table.read(cx).focus_handle(cx).is_focused(window)
+            || self
+                .cell_editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+}

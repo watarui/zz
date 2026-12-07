@@ -207,7 +207,7 @@ const ENTRIES: &[Entry] = &[
         notifies: true,
     },
     // 並べ替えバーを開いて鍵を入れたあとで読み取り専用にして、Enter で並べ替える
-    // （読み取り専用のタブではバーそのものを開けない。それは `grid_sort_bar` で確かめる）
+    // （読み取り専用のタブではバーそのものを開けない。それは `table_sort_bar` で確かめる）
     Entry {
         name: "table sort bar",
         file: "a.csv",
