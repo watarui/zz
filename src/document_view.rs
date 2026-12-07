@@ -722,14 +722,14 @@ impl DocumentView {
     /// 検索・同じ語を選ぶ・表示の切り替え・キーガイドのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
-            .on_action(cx.listener(Self::show_find))
+            .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(Self::show_replace))
             .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::select_next_occurrence))
-            .on_action(cx.listener(Self::toggle_wrap))
+            .on_action(cx.listener(Self::toggle_soft_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))

@@ -128,7 +128,7 @@ impl TablePane {
     }
 
     /// 絞り込みの入力欄を開いて、フォーカスを置く（中身はすべて選ぶ）
-    pub(super) fn show_filter(&mut self, window: &mut Window, cx: &mut App) {
+    pub(super) fn open_filter(&mut self, window: &mut Window, cx: &mut App) {
         self.filter.open = true;
         self.filter.input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -167,7 +167,7 @@ impl TablePane {
     }
 
     /// 絞り込みをやめて、入力欄を閉じる
-    pub(super) fn hide_filter(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn clear_filter(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
         self.filter.open = false;
         let mut outcome = self.replace_filter("", window, cx);
         outcome.push(TablePaneEffect::Refocus);

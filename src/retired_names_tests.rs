@@ -151,6 +151,13 @@ const RETIRED: &[(&str, &str)] = &[
     ("notify_edit_blocked", "show_edit_blocked"),
     ("inform", "show_info"),
     ("pending_wrap", "pending_soft_wrap"),
+    // R3 の残り
+    ("toggle_file_finder", "go_to_file"),
+    ("show_filter", "open_filter"),
+    ("hide_filter", "clear_filter"),
+    ("show_sort", "open_sort"),
+    ("hide_sort", "close_sort"),
+    ("show_find", "open_find"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -74,7 +74,7 @@ impl Workspace {
             this.toggle_command_palette(window, cx);
         }))
         .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
-            this.toggle_file_finder(window, cx);
+            this.go_to_file(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectTheme, window, cx| {
             this.select_theme(window, cx);

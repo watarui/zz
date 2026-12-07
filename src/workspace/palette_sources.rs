@@ -53,7 +53,7 @@ impl PreviewSource for FilePreviews {
 }
 
 impl Workspace {
-    pub(super) fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             PaletteScope::Files,
             |this, _, cx| {

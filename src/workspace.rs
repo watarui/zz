@@ -706,7 +706,7 @@ impl Workspace {
     /// Vim の `:ls` `:bn` `:b 3` `:b#` `:enew` `:e ファイル` `:wa` `:qa`
     fn tab_request(&mut self, request: TabRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
-            TabRequest::List => self.toggle_file_finder(window, cx),
+            TabRequest::List => self.go_to_file(window, cx),
             TabRequest::Next => self.send(TabsEvent::SelectNext, window, cx),
             TabRequest::Previous => self.send(TabsEvent::SelectPrevious, window, cx),
             TabRequest::Go(index) => self.select_index(index, window, cx),

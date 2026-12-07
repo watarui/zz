@@ -303,7 +303,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    pub(super) fn show_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
         self.send_find(FindEvent::Show(Panel::Find), window, cx);
     }
 

@@ -411,7 +411,7 @@ impl DiffView {
 
     /// 折り返しを切り替える（上下に並べているときだけ。左右では行の高さをそろえるために折り返さない）。
     /// 一覧に当てるのは [`Self::settle`]（それまでに来た切り替えとまとめる）
-    fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(wrap) = self.unified_wrap(cx) {
             self.pending_soft_wrap = Some(!wrap);
             self.settle_later(window, cx);
@@ -457,7 +457,7 @@ impl DiffToolbar for DiffView {
     }
 
     fn on_toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_wrap(window, cx);
+        self.toggle_soft_wrap(window, cx);
     }
 }
 

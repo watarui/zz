@@ -107,7 +107,7 @@ impl TablePane {
     /// 並べ替えの入力欄を空で開いて（案内の書き方の例が見える）、フォーカスを置く。もう開いていれば、打ちかけの
     /// 中身はそのままにしてフォーカスを置くだけ（絞り込みバーと同じ）。
     /// 読み取り専用のタブでは開かない（並べ替えはテキストを変えるため）
-    pub(super) fn show_sort(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
+    pub(super) fn open_sort(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
         if self.access == Access::ReadOnly {
             return Outcome::from(TablePaneEffect::EditBlocked);
         }
@@ -137,7 +137,7 @@ impl TablePane {
     }
 
     /// 何も変えずに入力欄を閉じて、表に戻る（見出しの印も消す）
-    pub(super) fn hide_sort(&mut self, cx: &mut App) -> Outcome {
+    pub(super) fn close_sort(&mut self, cx: &mut App) -> Outcome {
         self.sort.open = false;
         self.sync_view(cx);
         Outcome::from(TablePaneEffect::Refocus)
@@ -151,7 +151,7 @@ impl TablePane {
             return Outcome::default();
         }
         let keys = resolved.ready();
-        let mut outcome = self.hide_sort(cx);
+        let mut outcome = self.close_sort(cx);
         if let Some(keys) = keys {
             outcome.extend(self.handled(TableEvent::SortByKeys(&keys), window, cx));
         }

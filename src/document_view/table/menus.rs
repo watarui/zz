@@ -234,13 +234,13 @@ impl TablePane {
     pub(super) fn run(&mut self, op: TableOp, window: &mut Window, cx: &mut App) -> Outcome {
         match op {
             TableOp::OpenFilter => {
-                self.show_filter(window, cx);
+                self.open_filter(window, cx);
                 Outcome::default()
             }
-            TableOp::ClearFilter => self.hide_filter(window, cx),
+            TableOp::ClearFilter => self.clear_filter(window, cx),
             TableOp::FilterByCellValue => self.filter_by_cell(window, cx),
-            TableOp::OpenSort => self.show_sort(window, cx),
-            TableOp::CloseSort => self.hide_sort(cx),
+            TableOp::OpenSort => self.open_sort(window, cx),
+            TableOp::CloseSort => self.close_sort(cx),
             // テキストを変えないので、読み取り専用のタブでも使える
             TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             TableOp::UseRowAsHeader => {
