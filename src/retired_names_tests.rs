@@ -128,6 +128,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("is_listing", "is_diff_listing"),
     ("DiffRows", "DiffPreview"),
     ("Surface", "BodyKind"),
+    ("EditorMenuGroup", "BodyMenuGroup"),
+    ("EditorMenuState", "BodyMenuState"),
+    ("EditorMenuPlace", "BodyMenuPlace"),
+    ("editor_menu", "body_menu"),
 ];
 
 /// フォルダの下の `.rs` すべて

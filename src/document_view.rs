@@ -29,11 +29,11 @@
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
-//! | `find_bar` `multi_cursor` `toggles` `context_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `find_bar` `multi_cursor` `toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
+mod body_menu;
 mod command_line;
-mod context_menu;
 pub(super) mod cursor;
 mod diff_listing;
 mod edit_history;
@@ -691,7 +691,7 @@ impl DocumentView {
         let read_only = self.document.access() == Access::ReadOnly;
         let editor = self
             .render_editor(cx)
-            .context_menu(context_menu::context_menu(read_only));
+            .context_menu(body_menu::body_menu(read_only));
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),

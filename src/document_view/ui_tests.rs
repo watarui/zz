@@ -8,9 +8,9 @@
 
 mod against_core;
 mod base_folder;
+mod body_menu;
 mod clipboard_keys;
 mod column_colors;
-mod context_menu;
 mod current_match;
 mod cursor;
 mod edit_history;

@@ -7,12 +7,12 @@ use gpui_kit::{App, Window};
 
 use super::menu_parts::{Entry, native, sections};
 use crate::i18n::t;
-use crate::registry::{self, EditorMenuGroup, EditorMenuState};
+use crate::registry::{self, BodyMenuGroup, BodyMenuState};
 
 /// 本文を右クリックしたときのメニュー。項目は Action で、フォーカスのあるエディタに届く
 /// （ノーマルモードでも、キーを押したときと同じく [`DocumentView`](super::DocumentView) が受けてエディタコンポーネントへ渡す）。
 /// 読み取り専用のタブでは、テキストを変える項目を選べなくする
-pub(super) fn context_menu(
+pub(super) fn body_menu(
     read_only: bool,
 ) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
     move |menu, _, _| native(menu, entries(read_only))
@@ -27,22 +27,22 @@ pub(super) fn entries(read_only: bool) -> Vec<Entry> {
             .iter()
             .filter_map(|command| {
                 let place = command
-                    .editor_menu
+                    .body_menu
                     .as_ref()
                     .filter(|place| place.group == group)?;
                 Some(Entry::Item {
                     label: t(place.label),
                     action: command.action.boxed_clone(),
-                    disabled: read_only && place.state == EditorMenuState::DisabledWhenReadOnly,
+                    disabled: read_only && place.state == BodyMenuState::DisabledWhenReadOnly,
                 })
             })
             .collect()
     };
     sections([
-        group(EditorMenuGroup::Undo),
-        group(EditorMenuGroup::Clipboard),
-        group(EditorMenuGroup::Find),
-        group(EditorMenuGroup::Palette),
+        group(BodyMenuGroup::Undo),
+        group(BodyMenuGroup::Clipboard),
+        group(BodyMenuGroup::Find),
+        group(BodyMenuGroup::Palette),
     ])
 }
 
@@ -54,10 +54,10 @@ mod tests {
     /// コマンドの表で本文のメニューに置くとしたものは、どのタブでもちょうど 1 回出る（まとまりを足したのに
     /// [`entries`] に並べ忘れる・2 回並べると見つかる）
     #[test]
-    fn every_command_for_the_editor_menu_is_placed_once_between_separators() {
+    fn every_command_for_the_body_menu_is_placed_once_between_separators() {
         let mut placed: Vec<&str> = registry::commands()
             .iter()
-            .filter(|command| command.editor_menu.is_some())
+            .filter(|command| command.body_menu.is_some())
             .map(|command| command.action.name())
             .collect();
         placed.sort_unstable();
@@ -74,9 +74,9 @@ mod tests {
             .iter()
             .filter(|command| {
                 command
-                    .editor_menu
+                    .body_menu
                     .as_ref()
-                    .is_some_and(|place| place.state == EditorMenuState::DisabledWhenReadOnly)
+                    .is_some_and(|place| place.state == BodyMenuState::DisabledWhenReadOnly)
             })
             .map(|command| command.action.name())
             .collect();
