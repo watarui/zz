@@ -1,4 +1,4 @@
-//! キーの案内: Vim が続きのキーを待ったまま少し間が空いたら、次に打てるキーと短い説明を、
+//! キーガイド: Vim が続きのキーを待ったまま少し間が空いたら、次に打てるキーと短い説明を、
 //! ステータスバーのすぐ上の帯に並べる。
 //!
 //! 何を待っているか・その待ちで何が打てるか・どれだけ間を空けるかは Core（[`zz_core::vim::Waiting`]。表表示では
@@ -20,26 +20,26 @@ use gpui_kit::{
     Styled, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::i18n::{Language, translate};
-use zz_core::vim::{KeyHints, Waiting};
+use zz_core::vim::{KeyGuide, Waiting};
 
 use super::DocumentView;
 use crate::rope_text::RopeText;
 
-/// 案内の帯（テストで位置を読む）
-pub(super) const BAND_ID: &str = "key-hints";
+/// キーガイドの帯（テストで位置を読む）
+pub(super) const BAND_ID: &str = "key-guide";
 
-/// 1 つの案内（キーと説明）の幅。帯の幅に入るだけ横に並べ、入らなければ次の段へ送る
+/// キーガイドの 1 項目（キーと説明）の幅。帯の幅に入るだけ横に並べ、入らなければ次の段へ送る
 const ENTRY_WIDTH: f32 = 264.;
 /// キーの欄の幅（いちばん長い `( ) b` が入る）
 const KEYS_WIDTH: f32 = 52.;
 
-/// 案内を出す相手: 待ちと、そのときの打ちかけのキー。同じ待ちが続いても（`d` のあとの回数）、
+/// キーガイドを出す相手: 待ちと、そのときの打ちかけのキー。同じ待ちが続いても（`d` のあとの回数）、
 /// キーを打つたびに打ちかけのキーが変わるので、間を数え直す
 type Wait = (Waiting, String);
 
-/// 案内の出し方の状態
+/// キーガイドの出し方の状態
 #[derive(Default)]
-pub(super) struct KeyHintBand {
+pub(super) struct KeyGuideBand {
     /// タイマーを掛けた（または帯を出している）待ち
     wait: Option<Wait>,
     /// 間が空いて、帯を出しているか
@@ -63,16 +63,16 @@ enum Placement {
 }
 
 /// 帯を置く足場: 本文の上の端のものと、ステータスバーのすぐ上のもの（出すのはどちらか 1 つ）
-pub(super) struct KeyHintSlots {
+pub(super) struct KeyGuideSlots {
     pub(super) top: Option<AnyElement>,
     pub(super) bottom: Option<AnyElement>,
 }
 
-/// 見せる文にした案内（キーと説明の並びと、最後に添える一言）
+/// 見せる文にしたキーガイド（キーと説明の並びと、最後に添える一言）
 type Lines = (Vec<(String, String)>, Option<&'static str>);
 
-/// 案内を、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
-fn lines(hints: &KeyHints, language: Language) -> Lines {
+/// キーガイドを、その言語の文にする。中身つきの行（訳さない）、出し切れなかった件数、表の順
+fn lines(hints: &KeyGuide, language: Language) -> Lines {
     let contents = hints
         .contents
         .iter()
@@ -90,11 +90,11 @@ fn lines(hints: &KeyHints, language: Language) -> Lines {
 }
 
 impl DocumentView {
-    /// 今、案内を出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
+    /// 今、キーガイドを出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
     /// 表表示では表の Vim の待ちを読む
-    fn key_hint_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
+    fn key_guide_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
         let vim = self.active_vim()?;
-        if !self.config.vim.key_hints {
+        if !self.config.vim.key_guide {
             return None;
         }
         // 表表示では、セルを書いていない間はタブのフォーカスの置き場所にフォーカスがある
@@ -110,49 +110,49 @@ impl DocumentView {
 
     /// 待ちが変わっていたら、帯を消してタイマーを掛け直す（待ちがなくなったら、タイマーも捨てる）。
     /// 待ちを変える箇所が多い（キー・マウス・フォーカス・設定）ので、描くときに見る
-    fn sync_key_hints(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let wait = self.key_hint_wait(window, cx);
-        if wait == self.key_hints.wait {
+    fn sync_key_guide(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let wait = self.key_guide_wait(window, cx);
+        if wait == self.key_guide.wait {
             return;
         }
-        self.key_hints.shown = false;
-        self.key_hints.placement = Placement::Measuring;
-        self.key_hints.timer = wait.as_ref().map(|(waiting, _)| {
+        self.key_guide.shown = false;
+        self.key_guide.placement = Placement::Measuring;
+        self.key_guide.timer = wait.as_ref().map(|(waiting, _)| {
             let delay = waiting.delay();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.key_hints.shown = true;
+                    this.key_guide.shown = true;
                     cx.notify();
                 });
             })
         });
-        self.key_hints.wait = wait;
+        self.key_guide.wait = wait;
     }
 
     /// タブに戻ってきたら、間を数え直す。描かれていない間は待ちの変わり目を見ていないので、その間に切れた
     /// タイマーで戻ったとたんに帯を出さないよう、掛けていた待ちを忘れる（次に描くときに掛け直す）
-    pub(super) fn restart_key_hints(&mut self) {
-        self.key_hints = KeyHintBand::default();
+    pub(super) fn restart_key_guide(&mut self) {
+        self.key_guide = KeyGuideBand::default();
     }
 
-    /// 出している案内（間が空くまでと、待ちがないときは `None`）。レジスタ・印・マクロの中身も、
+    /// 出しているキーガイド（間が空くまでと、待ちがないときは `None`）。レジスタ・印・マクロの中身も、
     /// 出しているときにだけ読む
-    pub(super) fn shown_key_hints(&self, cx: &App) -> Option<KeyHints> {
-        if !self.key_hints.shown {
+    pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
+        if !self.key_guide.shown {
             return None;
         }
         if let Some(pane) = self.body.table() {
-            return pane.read(cx).key_hints();
+            return pane.read(cx).key_guide();
         }
         let state = self.state.read(cx);
-        self.vim.machine.key_hints(&RopeText(state.text()))
+        self.vim.machine.key_guide(&RopeText(state.text()))
     }
 
     /// 帯の場所を決める見えない要素。描かれた帯とカーソルの行が重なるかを見て、次のフレームから
     /// その場所に出す（描いている途中なので、状態を変えるのは描き終えてから）。表表示では、本文は表の下に
     /// 隠れているので重ならないとみなす（ステータスバーのすぐ上に出す）
-    fn measure_key_hints(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let state = self.state.clone();
         let cursor = self.body.table().is_none().then(|| self.shown_cursor(cx));
@@ -165,8 +165,8 @@ impl DocumentView {
                 });
                 window.defer(cx, move |_, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        if this.key_hints.placement == Placement::Measuring {
-                            this.key_hints.placement = if covered {
+                        if this.key_guide.placement == Placement::Measuring {
+                            this.key_guide.placement = if covered {
                                 Placement::Top
                             } else {
                                 Placement::Bottom
@@ -182,23 +182,23 @@ impl DocumentView {
         .size_full()
     }
 
-    /// 案内の帯。高さ 0 の足場から本文に重ねて描く: ふつうはステータスバーのすぐ上の足場から上へ、
+    /// キーガイドの帯。高さ 0 の足場から本文に重ねて描く: ふつうはステータスバーのすぐ上の足場から上へ、
     /// カーソルの行にかかるときは本文の上の端の足場から下へ
-    pub(super) fn render_key_hints(
+    pub(super) fn render_key_guide(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> KeyHintSlots {
-        self.sync_key_hints(window, cx);
-        let mut slots = KeyHintSlots {
+    ) -> KeyGuideSlots {
+        self.sync_key_guide(window, cx);
+        let mut slots = KeyGuideSlots {
             top: None,
             bottom: None,
         };
-        let Some(hints) = self.shown_key_hints(cx) else {
+        let Some(hints) = self.shown_key_guide(cx) else {
             return slots;
         };
-        let placement = self.key_hints.placement;
-        let measure = (placement == Placement::Measuring).then(|| self.measure_key_hints(cx));
+        let placement = self.key_guide.placement;
+        let measure = (placement == Placement::Measuring).then(|| self.measure_key_guide(cx));
         let (entries, note) = lines(&hints, crate::i18n::language());
         let theme = cx.theme();
         let entries = entries.into_iter().map(|(keys, description)| {
@@ -263,7 +263,7 @@ mod tests {
     /// 説明と一言は、その言語の文になる。キーはそのまま
     #[test]
     fn hints_are_translated() {
-        let hints = Waiting::G(Place::Normal).hints(
+        let hints = Waiting::G(Place::Normal).guide(
             zz_core::vim::keymap::VIM,
             &zz_core::vim::keymap::Leader::default(),
         );
@@ -286,7 +286,7 @@ mod tests {
             harness.keys(&format!("\"{name}yl"));
         }
         harness.keys("\"");
-        let hints = harness.vim.key_hints(&harness.text).expect("waiting");
+        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
         let (english, _) = lines(&hints, Language::En);
         let (japanese, _) = lines(&hints, Language::Ja);
@@ -335,7 +335,7 @@ mod tests {
         ];
         let leader = crate::registry::leader(&zz_core::config::AppConfig::default());
         for waiting in waits {
-            let hints = waiting.hints(zz_core::vim::keymap::VIM, &leader);
+            let hints = waiting.guide(zz_core::vim::keymap::VIM, &leader);
             let (english, english_note) = lines(&hints, Language::En);
             let (japanese, japanese_note) = lines(&hints, Language::Ja);
             for (english, japanese) in english.iter().zip(&japanese) {

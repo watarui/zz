@@ -49,7 +49,7 @@ pub enum Chord {
 }
 
 impl Chord {
-    /// 案内に出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
+    /// キーガイドに出すキーの書き方。印字できる ASCII の文字だけ（Ctrl 付きとほかの文字は `None`）。空白は `Space`
     #[must_use]
     pub fn label(self) -> Option<&'static str> {
         const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";

@@ -80,7 +80,7 @@ use zz_core::sheet::sort::Sorted;
 use zz_core::sheet::summary::{self, CellSummary};
 use zz_core::sheet::{CellPos, Delimiter, Rect, Sheet};
 use zz_core::transform::edit::Replacement;
-use zz_core::vim::{KeyHints, ModeKind, TabRequest, Waiting};
+use zz_core::vim::{KeyGuide, ModeKind, TabRequest, Waiting};
 
 use filter::FilterBar;
 use input::Drag;
@@ -339,14 +339,14 @@ impl GridPane {
         self.grid.pending_keys()
     }
 
-    /// 続きのキーを待っているなら、その待ち（キーの案内を出す相手）
+    /// 続きのキーを待っているなら、その待ち（キーガイドを出す相手）
     pub(super) fn waiting(&self) -> Option<Waiting> {
         self.grid.waiting()
     }
 
-    /// 今の待ちで出すキーの案内（表で受け付けるキーだけ）
-    pub(super) fn key_hints(&self) -> Option<KeyHints> {
-        self.grid.key_hints()
+    /// 今の待ちで出すキーガイド（表で受け付けるキーだけ）
+    pub(super) fn key_guide(&self) -> Option<KeyGuide> {
+        self.grid.key_guide()
     }
 
     /// ステータスバーに出す位置 `行:列`（1 始まり）

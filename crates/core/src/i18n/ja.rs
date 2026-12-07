@@ -2035,8 +2035,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行末までヤンクする（y$）",
     ),
     (
-        "Your own keys and scripts would let you shape zz, but the key hints and this ledger could no longer say what a key does, which touches the design of all of zz. zz stays a light editor",
-        "自分のキーやスクリプトで zz を好みに変えられるが、キーの案内やこの台帳がキーの働きを言えなくなるので、zz 全体の設計に関わる。zz は軽いエディタのままでいる",
+        "Your own keys and scripts would let you shape zz, but the key guide and this ledger could no longer say what a key does, which touches the design of all of zz. zz stays a light editor",
+        "自分のキーやスクリプトで zz を好みに変えられるが、キーガイドやこの台帳がキーの働きを言えなくなるので、zz 全体の設計に関わる。zz は軽いエディタのままでいる",
     ),
     ("Z to A", "Z から A"),
     (

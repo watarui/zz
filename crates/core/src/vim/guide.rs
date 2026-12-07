@@ -1,7 +1,7 @@
-//! キーの案内: 続きのキーを待っている間に、次に打てるキーと短い説明を並べる。
+//! キーガイド: 続きのキーを待っている間に、次に打てるキーと短い説明を並べる。
 //!
-//! 待ちの種類（[`Waiting`]）は Vim の状態（モードと入力途中のキー）から決まり、並べる中身（[`KeyHints`]）は
-//! 待ちの種類ごとの表（データ）で持つ。出すまでの間（[`KEY_HINT_DELAY`]）を待つのは Shell で、ここは
+//! 待ちの種類（[`Waiting`]）は Vim の状態（モードと入力途中のキー）から決まり、並べる中身（[`KeyGuide`]）は
+//! 待ちの種類ごとの表（データ）で持つ。出すまでの間（[`KEY_GUIDE_DELAY`]）を待つのは Shell で、ここは
 //! 「今は何を待っているか」「その待ちで何が打てるか」だけを答える（純粋）。
 //!
 //! 表のキーは、エンジンが実際に受け付けるものだけを書く。食い違いはテストが見つける（表の各キーを
@@ -9,7 +9,7 @@
 //! 受け付けないことも確かめる。オペレータのあとだけは、代表的なモーションに絞っているので逆向きは見ない）。
 //!
 //! レジスタ（`"`）・印（`'` とバッククォート）・マクロ（`@`）の待ちでは、表の前に、中身のあるものを中身つきで並べる
-//! （[`Vim::key_hints`]。[`ContentHint`]）。覚えているものとテキストを読むだけで、中身は先頭の数十文字しか
+//! （[`Vim::key_guide`]。[`GuideContent`]）。覚えているものとテキストを読むだけで、中身は先頭の数十文字しか
 //! 取り出さない（大きなレジスタやとても長い 1 行を写さない）。
 
 use std::time::Duration;
@@ -28,15 +28,15 @@ use super::state::{
     Register,
 };
 
-/// 続きのキーを待ち始めてから案内を出すまでの間。すぐ次を打つ人には見えない
-pub const KEY_HINT_DELAY: Duration = Duration::from_millis(600);
+/// 続きのキーを待ち始めてからキーガイドを出すまでの間。すぐ次を打つ人には見えない
+pub const KEY_GUIDE_DELAY: Duration = Duration::from_millis(600);
 
-/// `<Leader>` のあとの案内を出すまでの間（ほかの待ちより短い。`<Leader>` は覚えていないキーを探すために打つことが多い）
-pub const LEADER_HINT_DELAY: Duration = Duration::from_millis(150);
+/// `<Leader>` のあとのキーガイドを出すまでの間（ほかの待ちより短い。`<Leader>` は覚えていないキーを探すために打つことが多い）
+pub const LEADER_GUIDE_DELAY: Duration = Duration::from_millis(150);
 
-/// 案内の 1 行
+/// キーガイドの 1 行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyHint {
+pub struct GuideEntry {
     /// 打つキー。同じ説明のキーは空白で区切って並べ（`( ) b`）、続きの文字は範囲で書く（`a-z`）
     pub keys: &'static str,
     /// 説明（英語。Shell が今の言語に訳す）
@@ -45,14 +45,14 @@ pub struct KeyHint {
 
 /// 中身つきの 1 行: 中身のあるレジスタ・置いてある印・記録したマクロ
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContentHint {
+pub struct GuideContent {
     /// 打つキー（レジスタ・印の名前）
     pub key: char,
     /// 中身の先頭（[`PREVIEW_WIDTH`] 桁まで。改行は `↵`、タブは `→`）。印は `行番号: その行の先頭`
     pub text: String,
 }
 
-/// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyHints::more`]）に使う。
+/// 中身つきの行の上限。これより多ければ、最後の 1 行を残りの件数（[`KeyGuide::more`]）に使う。
 /// いちばん長い表（レジスタの 8 行）と合わせても 20 行に収まる
 pub const CONTENT_ROWS: usize = 12;
 
@@ -63,20 +63,20 @@ pub const PREVIEW_WIDTH: usize = 30;
 /// とても長い 1 行の全体は取り出さない）
 const LINE_HEAD_BYTES: usize = 256;
 
-/// 1 つの待ちで出す案内
+/// 1 つの待ちで出すキーガイド
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyHints {
+pub struct KeyGuide {
     /// 中身つきの行（表より前に出す。レジスタ・印・マクロの待ちで、中身のあるものがあるときだけ）
-    pub contents: Vec<ContentHint>,
+    pub contents: Vec<GuideContent>,
     /// 中身があるのに [`Self::contents`] に出し切れなかった件数
     pub more: usize,
-    pub entries: Vec<KeyHint>,
+    pub entries: Vec<GuideEntry>,
     /// 一覧のあとに添える一言（英語。一覧が代表的なものだけのとき）
     pub note: Option<&'static str>,
 }
 
-/// 続きのキーの待ち（案内を出すもの）。次の 1 文字なら何でもよい待ち（`r` `f` `t`）と、回数・レジスタだけを
-/// 打ったあと、オペレータのあとの `z`（`dz`。次のキーごと捨てる）は、案内するものがないので待ちに数えない
+/// 続きのキーの待ち（キーガイドを出すもの）。次の 1 文字なら何でもよい待ち（`r` `f` `t`）と、回数・レジスタだけを
+/// 打ったあと、オペレータのあとの `z`（`dz`。次のキーごと捨てる）は、キーガイドに出すものがないので待ちに数えない
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waiting {
     /// `g`
@@ -112,10 +112,10 @@ impl Vim {
         waiting(&self.mode, &self.pending)
     }
 
-    /// 今の待ちで出す案内。レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで表の前に並べる
+    /// 今の待ちで出すキーガイド。レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで表の前に並べる
     /// （なければ表だけ）。印の行は `text` から先頭だけを読む。OS のクリップボードは、覚えている中身だけ
     #[must_use]
-    pub fn key_hints<T: TextSource + ?Sized>(&self, text: &T) -> Option<KeyHints> {
+    pub fn key_guide<T: TextSource + ?Sized>(&self, text: &T) -> Option<KeyGuide> {
         let waiting = self.waiting()?;
         let sources = sources(waiting, &self.memory, self.settings.file_name.as_deref());
         // 多すぎるときは、最後の 1 行を残りの件数に使う
@@ -128,15 +128,15 @@ impl Vim {
         let contents = sources
             .into_iter()
             .take(shown)
-            .map(|(key, source)| ContentHint {
+            .map(|(key, source)| GuideContent {
                 key,
                 text: source.preview(text),
             })
             .collect();
-        Some(KeyHints {
+        Some(KeyGuide {
             contents,
             more,
-            ..waiting.hints(self.settings.bindings, &self.settings.leader)
+            ..waiting.guide(self.settings.bindings, &self.settings.leader)
         })
     }
 }
@@ -337,7 +337,7 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     Some(match pending.prefix {
         Some(Prefix::Lead(Lead::G)) => Waiting::G(place),
         Some(Prefix::Lead(Lead::Z)) => Waiting::Close,
-        // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、案内するものがない
+        // オペレータのあとの `z`（`dz`）は、次のキーが何でも打ちかけごと捨てるだけなので、キーガイドに出すものがない
         Some(Prefix::Lead(Lead::Scroll)) if operator.is_some() => return None,
         Some(Prefix::Lead(Lead::Scroll)) => Waiting::Scroll,
         Some(Prefix::Lead(Lead::Bracket(direction))) => Waiting::Bracket(direction, place),
@@ -355,81 +355,81 @@ fn waiting(mode: &Mode, pending: &Pending) -> Option<Waiting> {
     })
 }
 
-const fn hint(keys: &'static str, description: &'static str) -> KeyHint {
-    KeyHint { keys, description }
+const fn entry(keys: &'static str, description: &'static str) -> GuideEntry {
+    GuideEntry { keys, description }
 }
 
 /// オペレータのあとの、代表的なモーション（ほかのモーションも受け付ける）
-const OPERATOR_TARGETS: &[KeyHint] = &[
-    hint("w", crate::text!("To the next word")),
-    hint("e", crate::text!("To the end of the word")),
-    hint("b", crate::text!("Back to the start of the word")),
-    hint("$", crate::text!("To the end of the line")),
-    hint("0", crate::text!("To the start of the line")),
-    hint("j", crate::text!("This line and the next")),
-    hint("k", crate::text!("This line and the previous")),
-    hint("G", crate::text!("To the last line")),
-    hint("}", crate::text!("To the end of the paragraph")),
-    hint("f t", crate::text!("To a character on the line")),
-    hint("/", crate::text!("To a search match")),
-    hint("i", crate::text!("Inside a text object")),
-    hint("a", crate::text!("Around a text object")),
+const OPERATOR_TARGETS: &[GuideEntry] = &[
+    entry("w", crate::text!("To the next word")),
+    entry("e", crate::text!("To the end of the word")),
+    entry("b", crate::text!("Back to the start of the word")),
+    entry("$", crate::text!("To the end of the line")),
+    entry("0", crate::text!("To the start of the line")),
+    entry("j", crate::text!("This line and the next")),
+    entry("k", crate::text!("This line and the previous")),
+    entry("G", crate::text!("To the last line")),
+    entry("}", crate::text!("To the end of the paragraph")),
+    entry("f t", crate::text!("To a character on the line")),
+    entry("/", crate::text!("To a search match")),
+    entry("i", crate::text!("Inside a text object")),
+    entry("a", crate::text!("Around a text object")),
 ];
 
-pub const TEXT_OBJECTS: &[KeyHint] = &[
-    hint("w", crate::text!("Word")),
-    hint("W", crate::text!("WORD (up to whitespace)")),
-    hint("s", crate::text!("Sentence")),
-    hint("p", crate::text!("Paragraph")),
-    hint("\" ' `", crate::text!("Quoted string")),
-    hint("( ) b", crate::text!("Parentheses")),
-    hint("[ ]", crate::text!("Square brackets")),
-    hint("{ } B", crate::text!("Curly braces")),
-    hint("< >", crate::text!("Angle brackets")),
-    hint("t", crate::text!("Tag")),
+pub const TEXT_OBJECTS: &[GuideEntry] = &[
+    entry("w", crate::text!("Word")),
+    entry("W", crate::text!("WORD (up to whitespace)")),
+    entry("s", crate::text!("Sentence")),
+    entry("p", crate::text!("Paragraph")),
+    entry("\" ' `", crate::text!("Quoted string")),
+    entry("( ) b", crate::text!("Parentheses")),
+    entry("[ ]", crate::text!("Square brackets")),
+    entry("{ } B", crate::text!("Curly braces")),
+    entry("< >", crate::text!("Angle brackets")),
+    entry("t", crate::text!("Tag")),
 ];
 
-pub const REGISTERS: &[KeyHint] = &[
-    hint("\"", crate::text!("Unnamed register")),
-    hint("a-z", crate::text!("Named register")),
-    hint("A-Z", crate::text!("Append to a named register")),
-    hint("0", crate::text!("Last yank")),
-    hint(
+pub const REGISTERS: &[GuideEntry] = &[
+    entry("\"", crate::text!("Unnamed register")),
+    entry("a-z", crate::text!("Named register")),
+    entry("A-Z", crate::text!("Append to a named register")),
+    entry("0", crate::text!("Last yank")),
+    entry(
         "1-9 -",
         crate::text!("Deleted text (1 is the newest, - was within a line)"),
     ),
-    hint("_", crate::text!("Black hole (keeps nothing)")),
-    hint("+ *", crate::text!("OS clipboard")),
-    hint(
+    entry("_", crate::text!("Black hole (keeps nothing)")),
+    entry("+ *", crate::text!("OS clipboard")),
+    entry(
         ". : % /",
         crate::text!("Read-only: last insert, command line, file name, search"),
     ),
 ];
 
-pub const SET_MARK: &[KeyHint] = &[
-    hint("a-z", crate::text!("Set a mark here")),
-    hint("' `", crate::text!("Set the position to jump back to")),
+pub const SET_MARK: &[GuideEntry] = &[
+    entry("a-z", crate::text!("Set a mark here")),
+    entry("' `", crate::text!("Set the position to jump back to")),
 ];
 
-pub const JUMP_MARK: &[KeyHint] = &[
-    hint("a-z", crate::text!("Jump to a mark")),
-    hint("' `", crate::text!("Jump back to where you were")),
-    hint("< >", crate::text!("Start / end of the last selection")),
+pub const JUMP_MARK: &[GuideEntry] = &[
+    entry("a-z", crate::text!("Jump to a mark")),
+    entry("' `", crate::text!("Jump back to where you were")),
+    entry("< >", crate::text!("Start / end of the last selection")),
 ];
 
-pub const RECORD: &[KeyHint] = &[
-    hint("a-z", crate::text!("Record a macro")),
-    hint("A-Z", crate::text!("Append to a macro")),
+pub const RECORD: &[GuideEntry] = &[
+    entry("a-z", crate::text!("Record a macro")),
+    entry("A-Z", crate::text!("Append to a macro")),
 ];
 
-pub const PLAY: &[KeyHint] = &[
-    hint("a-z", crate::text!("Play a macro")),
-    hint("@", crate::text!("Play the last macro again")),
-    hint(":", crate::text!("Repeat the last Ex command")),
+pub const PLAY: &[GuideEntry] = &[
+    entry("a-z", crate::text!("Play a macro")),
+    entry("@", crate::text!("Play the last macro again")),
+    entry(":", crate::text!("Repeat the last Ex command")),
 ];
 
 /// 同じオペレータを重ねるキー（`dd` `>>` `guu`。`g` のあとなら `gugu` の `u`）: 行に当てる
-const fn line_key(operator: Operator) -> KeyHint {
+const fn line_key(operator: Operator) -> GuideEntry {
     let keys = match operator {
         Operator::Delete => "d",
         Operator::Yank => "y",
@@ -444,62 +444,62 @@ const fn line_key(operator: Operator) -> KeyHint {
         Operator::Format => "q",
         Operator::FormatKeepCursor => "w",
     };
-    hint(keys, crate::text!("The whole line"))
+    entry(keys, crate::text!("The whole line"))
 }
 
-/// 前置き（`g` `Z` `z` `]` `[`）のあとのキーの案内。キーの割り当ての表（`bindings`）の、案内に出す行から作る（表の順。
+/// 前置き（`g` `Z` `z` `]` `[`）のあとのキーガイド。キーの割り当ての表（`bindings`）の、キーガイドに出す行から作る（表の順。
 /// 説明は割り当て先から引く [`keymap::describe`]）。
 /// オペレータのあとでは、オペレータの行は同じオペレータのものだけを「行に当てる」として出す
 /// （`gugu` `gUgU` `g~g~` は `guu` と同じ）
-fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<KeyHint> {
+fn after_lead(bindings: &[Binding], lead: Lead, place: Place) -> Vec<GuideEntry> {
     keymap::listed(bindings, Some(lead), place)
         .filter_map(|binding| {
             let keys = binding.chord.label()?;
             match (binding.bound, place) {
                 // オペレータのあとの `gc` は、どのオペレータのあとでもコメントの行（`gcgc` も）
-                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => Some(hint(
+                (Bound::Operator(Operator::Comment), Place::AfterOperator(_)) => Some(entry(
                     keys,
                     crate::text!("The commented lines around the cursor"),
                 )),
                 (Bound::Operator(operator), Place::AfterOperator(pending)) => {
                     (operator == pending).then(|| line_key(operator))
                 }
-                _ => Some(hint(keys, keymap::describe(binding.bound))),
+                _ => Some(entry(keys, keymap::describe(binding.bound))),
             }
         })
         .collect()
 }
 
-/// `<Leader>` のあとのキーの案内: 割り当てたコマンドの名前（`leader` の順。案内に書けない文字のキーは出さない）
-fn after_leader(leader: &Leader) -> Vec<KeyHint> {
+/// `<Leader>` のあとのキーガイド: 割り当てたコマンドの名前（`leader` の順。キーガイドに書けない文字のキーは出さない）
+fn after_leader(leader: &Leader) -> Vec<GuideEntry> {
     leader
         .commands
         .iter()
-        .filter_map(|command| Some(hint(Chord::Char(command.key).label()?, command.label)))
+        .filter_map(|command| Some(entry(Chord::Char(command.key).label()?, command.label)))
         .collect()
 }
 
 impl Waiting {
-    /// 待ち始めてから案内を出すまでの間（`<Leader>` は [`LEADER_HINT_DELAY`]、ほかは [`KEY_HINT_DELAY`]）
+    /// 待ち始めてからキーガイドを出すまでの間（`<Leader>` は [`LEADER_GUIDE_DELAY`]、ほかは [`KEY_GUIDE_DELAY`]）
     #[must_use]
     pub const fn delay(self) -> Duration {
         match self {
-            Self::Leader(_) => LEADER_HINT_DELAY,
-            _ => KEY_HINT_DELAY,
+            Self::Leader(_) => LEADER_GUIDE_DELAY,
+            _ => KEY_GUIDE_DELAY,
         }
     }
 
-    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_hints`] が足す）。`g` `Z` `z` `]` `[` のあとは
+    /// この待ちで打てる次のキーの表（中身つきの行は [`Vim::key_guide`] が足す）。`g` `Z` `z` `]` `[` のあとは
     /// キーの割り当ての表（`bindings`）から、`<Leader>` のあとは `leader` から作る
     #[must_use]
-    pub fn hints(self, bindings: &[Binding], leader: &Leader) -> KeyHints {
-        let listed = |parts: &[&[KeyHint]]| KeyHints {
+    pub fn guide(self, bindings: &[Binding], leader: &Leader) -> KeyGuide {
+        let listed = |parts: &[&[GuideEntry]]| KeyGuide {
             contents: Vec::new(),
             more: 0,
             entries: parts.concat(),
             note: None,
         };
-        let after = |lead: Lead, place: Place| KeyHints {
+        let after = |lead: Lead, place: Place| KeyGuide {
             contents: Vec::new(),
             more: 0,
             entries: after_lead(bindings, lead, place),
@@ -511,11 +511,11 @@ impl Waiting {
             Self::Close => after(Lead::Z, Place::Normal),
             Self::Scroll => after(Lead::Scroll, Place::Normal),
             Self::Bracket(direction, place) => after(Lead::Bracket(direction), place),
-            Self::Operator(operator) => KeyHints {
+            Self::Operator(operator) => KeyGuide {
                 contents: Vec::new(),
                 more: 0,
                 entries: match operator {
-                    // `gww` は `gw` と `w`（次の語まで）。`gwgw` は `g` のあとの案内に出る
+                    // `gww` は `gw` と `w`（次の語まで）。`gwgw` は `g` のあとのキーガイドに出る
                     Operator::FormatKeepCursor => OPERATOR_TARGETS.to_vec(),
                     _ => [&[line_key(operator)], OPERATOR_TARGETS].concat(),
                 },
@@ -527,7 +527,7 @@ impl Waiting {
             Self::JumpMark => listed(&[JUMP_MARK]),
             Self::Record => listed(&[RECORD]),
             Self::Play => listed(&[PLAY]),
-            Self::Leader(_) => KeyHints {
+            Self::Leader(_) => KeyGuide {
                 contents: Vec::new(),
                 more: 0,
                 entries: after_leader(leader),

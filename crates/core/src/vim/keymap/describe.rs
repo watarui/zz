@@ -1,4 +1,4 @@
-//! 割り当て先が何をするかの説明（案内とキーの台帳が出す）。
+//! 割り当て先が何をするかの説明（キーガイドとキーの台帳が出す）。
 //!
 //! 割り当て先の enum を `_` なしで網羅するので、変種を足したら説明を書かないとコンパイルが通らない。
 //! 文は短い英語の命令形（`crate::text!`。Shell が今の言語に訳す）で、キーの名前を入れない
@@ -12,7 +12,7 @@ use super::{
     Operator, PutSide, Scope, ScreenLine, Sign, TabMove, VisualKind,
 };
 
-/// 割り当て先が何をするか（英語。`crate::text!`）。案内とキーの台帳の両方がこれを出す
+/// 割り当て先が何をするか（英語。`crate::text!`）。キーガイドとキーの台帳の両方がこれを出す
 #[must_use]
 pub const fn describe(bound: Bound) -> &'static str {
     match bound {
@@ -23,7 +23,7 @@ pub const fn describe(bound: Bound) -> &'static str {
         Bound::TextObject(Scope::Inner) => crate::text!("Inside a text object"),
         Bound::TextObject(Scope::Around) => crate::text!("Around a text object"),
         Bound::Command(command) => command_text(command),
-        // 案内と台帳は、コマンドの名前（`LeaderCommand::label`）を出す
+        // キーガイドと台帳は、コマンドの名前（`LeaderCommand::label`）を出す
         Bound::App(_) => crate::text!("Run an app command"),
     }
 }

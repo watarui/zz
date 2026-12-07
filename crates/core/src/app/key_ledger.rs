@@ -21,7 +21,7 @@ use crate::i18n::{Language, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{self, Bound, Chord, Lead, Leader, Operator, Origin, Place, Places};
 use crate::vim::ledger::{self, Row, Stance};
-use crate::vim::{KeyHint, ledger::Note};
+use crate::vim::{GuideEntry, ledger::Note};
 
 /// アプリのショートカット 1 つ（Shell がコマンドの表と設定から作って渡す。Core は Action を知らない）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,7 +356,7 @@ impl Doc {
             ],
             &rows,
         );
-        let lists: [(&'static str, &[KeyHint]); 6] = [
+        let lists: [(&'static str, &[GuideEntry]); 6] = [
             (
                 crate::text!("Text objects (after i or a)"),
                 ledger::TEXT_OBJECTS,

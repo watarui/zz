@@ -1,4 +1,4 @@
-//! キーの案内: 続きのキーを待ったまま間が空いたときだけ、ステータスバーのすぐ上に帯で出る。
+//! キーガイド: 続きのキーを待ったまま間が空いたときだけ、ステータスバーのすぐ上に帯で出る。
 //!
 //! 待ちの種類と一覧の中身は `zz-core` のテストで確かめている。ここでは画面とのつなぎ込み
 //! （間を待つタイマー・次のキーや Esc で消えること・出さない場面・描く場所）を確かめる。
@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::vim::{KEY_HINT_DELAY, ModeKind};
+use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
-use super::super::key_hints::BAND_ID;
+use super::super::key_guide::BAND_ID;
 use super::super::status_bar::MODE_BADGE_ID;
 use super::{TABLE, act, keys, mode, open, table, text, without_vim};
 use crate::actions::ShowFind;
@@ -24,28 +24,28 @@ fn wait(cx: &mut VisualTestContext, duration: Duration) {
     cx.run_until_parked();
 }
 
-/// 案内が出るだけの間を空ける
+/// キーガイドが出るだけの間を空ける
 fn pause(cx: &mut VisualTestContext) {
-    wait(cx, KEY_HINT_DELAY + Duration::from_millis(1));
+    wait(cx, KEY_GUIDE_DELAY + Duration::from_millis(1));
 }
 
-/// 出している案内（キーと説明）
+/// 出しているキーガイド（キーと説明）
 fn hints(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
 ) -> Option<Vec<(&'static str, &'static str)>> {
     view.read_with(cx, |view, cx| {
-        view.shown_key_hints(cx).map(|hints| {
+        view.shown_key_guide(cx).map(|hints| {
             let entries = hints.entries.iter();
             entries.map(|hint| (hint.keys, hint.description)).collect()
         })
     })
 }
 
-/// 出している案内の、中身つきの行（キーと中身）
+/// 出しているキーガイドの、中身つきの行（キーと中身）
 fn contents(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(char, String)> {
     view.read_with(cx, |view, cx| {
-        let hints = view.shown_key_hints(cx);
+        let hints = view.shown_key_guide(cx);
         let contents = hints.into_iter().flat_map(|hints| hints.contents);
         contents.map(|row| (row.key, row.text)).collect()
     })
@@ -65,9 +65,9 @@ fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
     keys(cx, "g");
     assert!(!drawn(cx), "打った直後は出さない");
     // 間が空く少し前までは出ない
-    wait(cx, KEY_HINT_DELAY * 9 / 10);
+    wait(cx, KEY_GUIDE_DELAY * 9 / 10);
     assert!(!drawn(cx));
-    wait(cx, KEY_HINT_DELAY / 5);
+    wait(cx, KEY_GUIDE_DELAY / 5);
     let shown = hints(&view, cx).expect("the hints are shown");
     assert!(shown.contains(&("g", "Go to the first line")), "{shown:?}");
     assert!(shown.contains(&("u", "Make lowercase")), "{shown:?}");
@@ -78,7 +78,7 @@ fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
 fn typing_the_next_key_right_away_never_shows_the_hints(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "jg");
-    wait(cx, KEY_HINT_DELAY / 2);
+    wait(cx, KEY_GUIDE_DELAY / 2);
     keys(cx, "g");
     assert_eq!(super::text_cursor(&view, cx), 0);
     // 待ちが終わったあとは、いくら待っても出ない（掛けたタイマーは取り消されている）
@@ -118,14 +118,14 @@ fn escape_hides_the_hints(cx: &mut TestAppContext) {
 fn each_key_restarts_the_pause(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     keys(cx, "d");
-    wait(cx, KEY_HINT_DELAY / 2);
+    wait(cx, KEY_GUIDE_DELAY / 2);
     keys(cx, "2");
-    wait(cx, KEY_HINT_DELAY / 2 + Duration::from_millis(10));
+    wait(cx, KEY_GUIDE_DELAY / 2 + Duration::from_millis(10));
     assert!(!drawn(cx), "`2` を打ってからは、まだ間が空いていない");
     pause(cx);
     let operator = hints(&view, cx).expect("the hints are shown");
     assert!(operator.contains(&("d", "The whole line")), "{operator:?}");
-    // 待ちが変わったら、前の案内を消して、間が空いてから次の案内を出す
+    // 待ちが変わったら、前のキーガイドを消して、間が空いてから次のキーガイドを出す
     keys(cx, "i");
     assert!(!drawn(cx));
     pause(cx);
@@ -140,7 +140,7 @@ fn the_operator_hints_end_with_a_note(cx: &mut TestAppContext) {
     keys(cx, "y");
     pause(cx);
     let note = view.read_with(cx, |view, cx| {
-        view.shown_key_hints(cx).and_then(|hints| hints.note)
+        view.shown_key_guide(cx).and_then(|hints| hints.note)
     });
     assert_eq!(note, Some("Any other motion or text object works too"));
 }
@@ -185,7 +185,7 @@ fn nothing_is_shown_in_the_command_line_or_search(cx: &mut TestAppContext) {
     }
 }
 
-/// 次の 1 文字なら何でもよい待ち（`f` `r`）と、回数だけのときは案内するものがない
+/// 次の 1 文字なら何でもよい待ち（`f` `r`）と、回数だけのときはキーガイドに出すものがない
 #[gpui_kit::test]
 fn nothing_is_shown_when_any_character_can_follow(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
@@ -201,7 +201,7 @@ fn nothing_is_shown_when_any_character_can_follow(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_setting_turns_the_hints_off(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |config| {
-        config.vim.key_hints = false;
+        config.vim.key_guide = false;
     });
     keys(cx, "g");
     pause(cx);
@@ -221,7 +221,7 @@ fn nothing_is_shown_without_vim(cx: &mut TestAppContext) {
     assert!(!drawn(cx));
 }
 
-/// 表表示では表のキーの案内を出す: `g` のあとは、表で受け付ける `gg` `gt` `gT` だけ（本文の Vim の `gu` などは出さない）。
+/// 表表示では表のキーガイドを出す: `g` のあとは、表で受け付ける `gg` `gt` `gT` だけ（本文の Vim の `gu` などは出さない）。
 /// 帯はステータスバーのすぐ上。次のキーで消える
 #[gpui_kit::test]
 fn pausing_after_g_in_the_table_view_shows_the_keys_the_table_takes(cx: &mut TestAppContext) {
@@ -352,7 +352,7 @@ fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {
     // 広ければ 1 行に 1 つではない（1 つの高さは 16 px より大きい）
     assert!(count >= 12, "{count}");
     assert!(wide < gpui_kit::px(16. * 12.), "{wide:?}");
-    // 狭くても、案内は出たまま（待ちは変わっていない）
+    // 狭くても、キーガイドは出たまま（待ちは変わっていない）
     assert_eq!(hints(&view, cx).map(|shown| shown.len()), Some(count));
 }
 

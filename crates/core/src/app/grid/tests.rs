@@ -989,7 +989,7 @@ fn notices_read_in_english() {
     );
 }
 
-// MARK: テキストの Vim と同じキーの割り当て（タブ・案内・差し替え）
+// MARK: テキストの Vim と同じキーの割り当て（タブ・キーガイド・差し替え）
 
 /// タブの頼みだけを取り出す
 fn tab_requests(grid: &mut Harness) -> Vec<TabRequest> {
@@ -1102,15 +1102,15 @@ fn a_digit_after_g_drops_the_pending_keys() {
     assert_eq!(grid.grid.pending_keys(), "");
 }
 
-/// 案内の行のキー（`( ) b` のように空白で区切る）
+/// キーガイドの行のキー（`( ) b` のように空白で区切る）
 fn hinted_keys(grid: &Harness) -> Vec<&'static str> {
-    let hints = grid.grid.key_hints();
+    let hints = grid.grid.key_guide();
     hints.map_or_else(Vec::new, |hints| {
         hints.entries.iter().map(|hint| hint.keys).collect()
     })
 }
 
-/// `g` のあとの案内は、表で受け付けるキーだけ（本文の Vim の `gu` `gj` などは出さない）。待ちは本文の Vim と同じ形
+/// `g` のあとのキーガイドは、表で受け付けるキーだけ（本文の Vim の `gu` `gj` などは出さない）。待ちは本文の Vim と同じ形
 #[test]
 fn g_hints_list_only_the_keys_the_table_takes() {
     let cases = [
@@ -1128,10 +1128,10 @@ fn g_hints_list_only_the_keys_the_table_takes() {
         assert_eq!(grid.grid.waiting(), Some(Waiting::G(place)), "{keys}");
         assert_eq!(hinted_keys(&grid), listed, "{keys}");
     }
-    // 案内の説明は本文の Vim と同じ文
+    // キーガイドの説明は本文の Vim と同じ文
     let mut grid = Harness::new(TABLE);
     grid.keys("g");
-    let entries = grid.grid.key_hints().map(|hints| hints.entries);
+    let entries = grid.grid.key_guide().map(|hints| hints.entries);
     let descriptions: Vec<&str> = entries
         .iter()
         .flatten()
@@ -1143,14 +1143,14 @@ fn g_hints_list_only_the_keys_the_table_takes() {
     );
 }
 
-/// 待っていないとき（オペレータのあと・書いている途中も）は、案内を出さない
+/// 待っていないとき（オペレータのあと・書いている途中も）は、キーガイドを出さない
 #[test]
 fn hints_are_only_for_the_g_prefix() {
     for keys in ["", "2", "d", "2d3", "v", "i", "dz"] {
         let mut grid = Harness::new(TABLE);
         grid.keys(keys);
         assert_eq!(grid.grid.waiting(), None, "{keys:?}");
-        assert_eq!(grid.grid.key_hints(), None, "{keys:?}");
+        assert_eq!(grid.grid.key_guide(), None, "{keys:?}");
     }
 }
 
@@ -1179,7 +1179,7 @@ fn grid_accepts(prefix: &str, ch: char) -> bool {
     !rejected
 }
 
-/// 案内に出るキーは受け付け、出ない ASCII の 1 文字は受け付けない（本文の Vim の案内のテストと同じ考え方）。
+/// キーガイドに出るキーは受け付け、出ない ASCII の 1 文字は受け付けない（本文の Vim のキーガイドのテストと同じ考え方）。
 /// 数字も受け付けない（`g` のあとの数字は打ちかけを捨てる。Vim と同じく `g3` は効かない）
 #[test]
 fn g_hints_match_the_keys_the_table_takes() {
@@ -1312,7 +1312,7 @@ fn leader_can_be_another_key_in_the_table() {
     assert_eq!(grid.log, [Command::RunApp(CommandId::ToggleFileFinder)]);
 }
 
-/// キーの割り当ての表を差し替えると、表のキーと案内も変わる（`h` `l` と `t` `T` を入れ替えた表）
+/// キーの割り当ての表を差し替えると、表のキーとキーガイドも変わる（`h` `l` と `t` `T` を入れ替えた表）
 #[test]
 fn swapped_bindings_change_the_table_keys_and_hints() {
     let swap = |ch: char| match ch {
