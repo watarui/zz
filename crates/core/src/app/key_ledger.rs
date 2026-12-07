@@ -426,7 +426,7 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Where the table differs from the text"));
-        let rows: Vec<Vec<String>> = table::GRID_NOTES
+        let rows: Vec<Vec<String>> = table::TABLE_NOTES
             .iter()
             .map(|note| {
                 let verdict = match note.verdict {
@@ -455,7 +455,7 @@ impl Doc {
             &rows,
         );
         self.heading(3, crate::text!("Other keys"));
-        let rows: Vec<Vec<String>> = table::GRID_OTHER_KEYS
+        let rows: Vec<Vec<String>> = table::TABLE_OTHER_KEYS
             .iter()
             .map(|key| vec![codes(key.keys), self.cell(key.about)])
             .collect();

@@ -3,7 +3,7 @@
 //! - [`key_rows`] は、割り当ての表のキーごとに、テキストでの意味と表での意味を場所ごとに並べる。表での意味は、
 //!   キーを打ったときと同じ入口（文字は親の `meaning`、Ctrl は [`control_meaning`]）から引くので、今の動きとずれない
 //! - [`OTHER_KEYS`] は、文字でないキー（どちらの流儀でも同じ）
-//! - [`GRID_NOTES`] は、テキストと表で意味の違うキーのうち、決めた所（今のままか、Vim に寄せるか）と理由
+//! - [`TABLE_NOTES`] は、テキストと表で意味の違うキーのうち、決めた所（今のままか、Vim に寄せるか）と理由
 //!
 //! 文はどれも英語の `crate::text!`（台帳を出すときに今の言語に訳す）。
 
@@ -192,19 +192,19 @@ const fn apply_text(operator: Operator, span: Span) -> &'static str {
 
 /// 文字でないキー 1 つ（どちらの流儀でも同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GridOtherKey {
+pub struct TableOtherKey {
     /// キー（1 つずつ Markdown のコードとして出す。空なら「—」）
     pub keys: &'static [&'static str],
     /// 何をするか（英語。`crate::text!`）
     pub about: &'static str,
 }
 
-const fn other(keys: &'static [&'static str], about: &'static str) -> GridOtherKey {
-    GridOtherKey { keys, about }
+const fn other(keys: &'static [&'static str], about: &'static str) -> TableOtherKey {
+    TableOtherKey { keys, about }
 }
 
 /// 文字でないキー（`keys.rs` の `special_key` の順）と、Vim を使わないときの文字のキー
-pub const OTHER_KEYS: &[GridOtherKey] = &[
+pub const OTHER_KEYS: &[TableOtherKey] = &[
     other(
         &["Left", "Down", "Up", "Right"],
         crate::text!("Move one cell (with Vim, a count repeats)"),
@@ -241,7 +241,7 @@ pub const OTHER_KEYS: &[GridOtherKey] = &[
 
 /// テキストと表で意味の違うキーについて、決めたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GridNote {
+pub struct TableNote {
     /// キー（1 つずつ Markdown のコードとして出す）
     pub keys: &'static [&'static str],
     /// 効く場所（英語。`crate::text!`）
@@ -271,8 +271,8 @@ const fn note(
     table: &'static str,
     verdict: Verdict,
     reason: &'static str,
-) -> GridNote {
-    GridNote {
+) -> TableNote {
+    TableNote {
         keys,
         mode,
         text,
@@ -290,7 +290,7 @@ const NOT_ACCEPTED: &str = crate::text!("Not accepted");
 
 /// テキストと表で意味の違うキーのうち、決めたこと（今のままにするか、Vim に寄せたか。ほかは [`key_rows`] の
 /// 機械的な一覧のとおり）。「表では今」の文だけは手で書くので、[`key_rows`] とずれたら [`key_rows`] が正しい
-pub const GRID_NOTES: &[GridNote] = &[
+pub const TABLE_NOTES: &[TableNote] = &[
     note(
         &["Space"],
         crate::text!("Normal / Visual"),
@@ -561,7 +561,7 @@ mod tests {
             copy.and_then(|meaning| meaning.table),
             Some(COPY_SELECTED_ROWS)
         );
-        let aligned: Vec<&str> = GRID_NOTES
+        let aligned: Vec<&str> = TABLE_NOTES
             .iter()
             .filter(|note| note.verdict == Verdict::Aligned)
             .flat_map(|note| note.keys.iter().copied())
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn notes_and_other_keys_are_filled() {
         let filled = |text: &str| !text.trim().is_empty();
-        for note in GRID_NOTES {
+        for note in TABLE_NOTES {
             assert!(
                 filled(note.mode) && filled(note.text) && filled(note.table) && filled(note.reason),
                 "{note:?}"

@@ -32,6 +32,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridData", "TableData"),
     ("GridDelegate", "TableDelegate"),
     ("GridAction", "TableAction"),
+    ("GridNote", "TableNote"),
+    ("GridOtherKey", "TableOtherKey"),
+    ("GRID_NOTES", "TABLE_NOTES"),
+    ("GRID_OTHER_KEYS", "TABLE_OTHER_KEYS"),
 ];
 
 /// フォルダの下の `.rs` すべて

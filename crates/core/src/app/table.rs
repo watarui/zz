@@ -66,7 +66,7 @@ use operator::Register;
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
-    GRID_NOTES, GridNote, GridOtherKey, KeyRow, OTHER_KEYS as GRID_OTHER_KEYS, PlaceMeaning,
+    KeyRow, OTHER_KEYS as TABLE_OTHER_KEYS, PlaceMeaning, TABLE_NOTES, TableNote, TableOtherKey,
     Verdict, key_rows,
 };
 
