@@ -34,7 +34,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{DiskCheck, DiskStamp, Document, Location, Verdict};
+use zz_core::app::document::{DiskCheck, DiskStamp, Document, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -419,10 +419,11 @@ impl Workspace {
         let host = self.host.clone();
         // ディスクの印は読む前に取る。保存していない変更を残したタブ（ファイルを読まない）も、戻したときの
         // ファイルを元にしたものとみなす（`Document::set_disk`）
-        let disk = match &session_tab.snapshot.location {
-            Location::File(path) => host.disk_stamp(path),
-            Location::Scratch => None,
-        };
+        let disk = session_tab
+            .snapshot
+            .location
+            .path()
+            .and_then(|path| host.disk_stamp(path));
         let opened =
             persist::open_from_session(session_tab.clone(), |path, encoding| match encoding {
                 Some(encoding) => host.load_file_as(path, encoding),

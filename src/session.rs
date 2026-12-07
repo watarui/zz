@@ -341,10 +341,7 @@ fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
     TabEntry {
         id: format_id(session_tab.tab.id),
         pinned: session_tab.tab.pin == Pin::Pinned,
-        path: match &snapshot.location {
-            Location::Scratch => None,
-            Location::File(path) => Some(Cow::Borrowed(path.as_path())),
-        },
+        path: snapshot.location.path().map(Cow::Borrowed),
         text: session_tab.text.as_deref().map(Cow::Borrowed),
         cursor: session_tab.cursor,
         language: Cow::Borrowed(snapshot.language.name()),

@@ -44,6 +44,17 @@ pub enum Location {
     File(PathBuf),
 }
 
+impl Location {
+    /// ファイルの場所（スクラッチパッドなら `None`）
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Scratch => None,
+            Self::File(path) => Some(path),
+        }
+    }
+}
+
 /// ファイルに保存していない変更があるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Changes {
@@ -568,10 +579,7 @@ impl Document {
 
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
-        match &self.location {
-            Location::Scratch => None,
-            Location::File(path) => Some(path),
-        }
+        self.location.path()
     }
 
     #[must_use]

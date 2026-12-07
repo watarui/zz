@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskCheck, Document, Location, TabName, Verdict, WriteTarget,
+    Changes, CloseCheck, DiskCheck, Document, TabName, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -60,10 +60,7 @@ impl Deferred {
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
-        match &self.session_tab.snapshot.location {
-            Location::File(path) => Some(path),
-            Location::Scratch => None,
-        }
+        self.session_tab.snapshot.location.path()
     }
 
     pub(super) fn has_unsaved_changes(&self) -> bool {
@@ -227,6 +224,7 @@ impl TabSlot {
 mod tests {
     use std::sync::Arc;
 
+    use zz_core::app::document::Location;
     use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
