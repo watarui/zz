@@ -118,7 +118,7 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
         cx.pending_prompt(),
         Some((
             "2 tabs have unsaved changes. Close them?".to_string(),
-            "Unsaved changes and scratchpad contents will be lost.".to_string()
+            "Unsaved changes and the contents of untitled tabs will be lost.".to_string()
         ))
     );
     cx.simulate_prompt_answer("Close");
@@ -158,7 +158,7 @@ fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext
         cx.pending_prompt(),
         Some((
             "Close \"memo\"?".to_string(),
-            "The contents of this scratchpad will be lost.".to_string()
+            "The contents of this untitled tab will be lost.".to_string()
         ))
     );
     cx.simulate_prompt_answer("Close");

@@ -682,7 +682,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Workspace,
                 "workspace: new tab",
                 zz_core::text!("New Tab"),
-                &["scratch"],
+                &["untitled"],
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("New Tab")),
         command(CommandId::OpenFile, OpenFile)

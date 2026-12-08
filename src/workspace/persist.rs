@@ -161,7 +161,7 @@ impl SessionPersister {
                 state.health = Health::Failing;
                 first.then(|| {
                     tf!(
-                        "Cannot save the session (open tabs and scratchpads): {}",
+                        "Cannot save the session (open tabs and untitled tabs): {}",
                         error
                     )
                 })

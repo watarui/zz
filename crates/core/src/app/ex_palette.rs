@@ -129,7 +129,7 @@ mod tests {
 
     fn palette() -> ExPalette {
         ExPalette::new(vec![
-            SearchTerms::new(["workspace: new tab", "New Tab", "scratch"]),
+            SearchTerms::new(["workspace: new tab", "New Tab", "untitled"]),
             SearchTerms::new(["tab: close", "Close Tab"]),
             SearchTerms::new(["editor: toggle soft wrap", "折り返し"]),
         ])

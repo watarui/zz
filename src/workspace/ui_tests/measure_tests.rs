@@ -26,7 +26,7 @@ fn large_text() -> String {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_session_snapshot(cx: &mut TestAppContext) {
     let text = large_text();
-    eprintln!("3 scratchpads of {} bytes", text.len());
+    eprintln!("3 untitled tabs of {} bytes", text.len());
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![scratch(1, &text), scratch(2, &text), scratch(3, &text)],
@@ -58,7 +58,7 @@ fn measure_session_snapshot(cx: &mut TestAppContext) {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_session_restore(cx: &mut TestAppContext) {
     let text = large_text();
-    eprintln!("3 files and 3 scratchpads of {} bytes", text.len());
+    eprintln!("3 files and 3 untitled tabs of {} bytes", text.len());
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/1.txt", &text)

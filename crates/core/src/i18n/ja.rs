@@ -286,8 +286,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "前回のタブを戻せません: {}",
     ),
     (
-        "Cannot save the session (open tabs and scratchpads): {}",
-        "セッション（開いているタブとスクラッチパッド）を保存できません: {}",
+        "Cannot save the session (open tabs and untitled tabs): {}",
+        "セッション（開いているタブと無題のタブ）を保存できません: {}",
     ),
     (
         "Cannot save: the tab is read-only",
@@ -1815,8 +1815,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルのまわりのコメントの行",
     ),
     (
-        "The contents of this scratchpad will be lost.",
-        "このスクラッチパッドの中身は失われます。",
+        "The contents of this untitled tab will be lost.",
+        "この無題のタブの中身は失われます。",
     ),
     (
         "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g",
@@ -2032,8 +2032,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Unmodified", "変更なし"),
     ("Unnamed register", "名前のないレジスタ"),
     (
-        "Unsaved changes and scratchpad contents will be lost.",
-        "保存していない変更やスクラッチパッドの中身は失われます。",
+        "Unsaved changes and the contents of untitled tabs will be lost.",
+        "保存していない変更や無題のタブの中身は失われます。",
     ),
     (
         "Unsaved changes will be lost.",

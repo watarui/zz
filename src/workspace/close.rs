@@ -143,14 +143,14 @@ impl Workspace {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges) => t("Unsaved changes will be lost."),
                     CloseCheck::Confirm(Loss::ScratchContent) => {
-                        t("The contents of this scratchpad will be lost.")
+                        t("The contents of this untitled tab will be lost.")
                     }
                 };
                 Some((tf!("Close \"{}\"?", slot.title(cx)), detail))
             }
             _ => Some((
                 tf!("{} tabs have unsaved changes. Close them?", ids.len()),
-                t("Unsaved changes and scratchpad contents will be lost."),
+                t("Unsaved changes and the contents of untitled tabs will be lost."),
             )),
         }
     }
