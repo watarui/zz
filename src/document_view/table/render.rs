@@ -33,6 +33,7 @@ use super::{TABLE_ID, TableData, TablePane};
 use crate::document_view::editor::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
 use crate::document_view::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+use crate::theme::MonoFallbacks as _;
 
 /// 見出しの地に混ぜる文字の色の割合
 const HEAD_TINT: f32 = 0.08;
@@ -305,6 +306,7 @@ impl Render for TablePane {
             .size_full()
             .bg(colors.background)
             .font_family(theme.mono_font_family.clone())
+            .mono_fallbacks(cx)
             .text_size(theme.mono_font_size)
             .text_color(colors.foreground)
             .child(data_table)

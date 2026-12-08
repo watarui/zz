@@ -29,6 +29,7 @@ use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use super::commands::{Colors, Marked};
 use super::{PaletteEvent, PaletteView};
 use crate::i18n::t;
+use crate::theme::MonoFallbacks as _;
 
 /// プレビューの高さ（ウインドウが低いときは縮める）
 const PREVIEW_HEIGHT: f32 = 380.;
@@ -236,7 +237,8 @@ impl Files {
                     .readonly(true)
                     .bordered(false)
                     .h(relative(1.))
-                    .text_xs(),
+                    .text_xs()
+                    .mono_fallbacks(cx),
             )
             // 出している / 隠しているかを、画面を出さないテストで確かめられるように
             .test_support()

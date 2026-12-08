@@ -27,6 +27,7 @@ use super::metrics::{
 };
 use super::render::{Colors, TableDelegate};
 use super::{cell_id, column_number_id, row_number_id};
+use crate::theme::MonoFallbacks as _;
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
@@ -298,6 +299,7 @@ impl TableDelegate {
                     .appearance(false)
                     .small()
                     .font_family(theme.mono_font_family.clone())
+                    .mono_fallbacks(cx)
                     .text_size(theme.mono_font_size)
                     .text_color(colors.foreground),
             )

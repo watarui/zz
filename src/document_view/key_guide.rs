@@ -37,6 +37,7 @@ use zz_core::vim::{KeyGuide, Waiting};
 use super::DocumentView;
 use crate::actions::ToggleKeyGuide;
 use crate::rope_text::RopeText;
+use crate::theme::MonoFallbacks as _;
 
 /// キーガイドの帯（テストで位置を読む）
 pub(super) const BAND_ID: &str = "key-guide";
@@ -504,6 +505,7 @@ fn entry_element(keys: String, description: String, cx: &App) -> AnyElement {
                 .min_w(px(KEYS_WIDTH))
                 .flex_none()
                 .font_family(theme.mono_font_family.clone())
+                .mono_fallbacks(cx)
                 .text_color(theme.foreground)
                 .child(keys),
         )

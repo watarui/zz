@@ -477,6 +477,32 @@ fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
+/// 本文のフォントにない字を借りるフォントは、本文の外で本文の字を描くフォント（[`mono_font`]）にも、
+/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。借りるものがなければ付けない
+/// （要素は外の要素のものを引き継ぐ）
+#[gpui_kit::test]
+fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
+    let cx = bundled_only(cx);
+    cx.update(|_, cx| {
+        let fallbacks = FontFallbacks::from_fonts(vec!["PlemolJP Console NF".to_string()]);
+        cx.set_global(MonoFontExtras {
+            weight: FontWeight::NORMAL,
+            fallbacks: Some(fallbacks.clone()),
+        });
+        assert_eq!(mono_font(cx).fallbacks, Some(fallbacks.clone()));
+        let mut element = gpui_kit::div().mono_fallbacks(cx);
+        assert_eq!(element.text_style().font_fallbacks, Some(fallbacks));
+
+        cx.set_global(MonoFontExtras {
+            weight: FontWeight::NORMAL,
+            fallbacks: None,
+        });
+        assert_eq!(mono_font(cx).fallbacks, None);
+        let mut element = gpui_kit::div().mono_fallbacks(cx);
+        assert_eq!(element.text_style().font_fallbacks, None);
+    });
+}
+
 #[test]
 fn theme_files_are_json_or_jsonc() {
     assert!(is_theme_file(Path::new("/t/zz.jsonc")));

@@ -7,6 +7,9 @@
 //!
 //! 書いていないとき（と候補の `monospace`）は、OS が等幅に選ぶフォントを使う（[`system_monospace`]。
 //! Linux は fontconfig の `monospace`。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
+//!
+//! 選んだフォントにない字（DejaVu Sans Mono の日本語など）は、Linux では OS が言語ごとに等幅に選ぶフォント
+//! （fontconfig の `monospace:lang=ja` など）から借りる（[`fallback_fonts`]）。macOS は OS（Core Text）が借りる。
 
 use std::fmt;
 
@@ -82,6 +85,50 @@ pub fn system_monospace<'a>(system: Option<&str>, installed: &'a [String]) -> Fo
     system
         .and_then(|name| installed_name(name, installed))
         .map_or(FontChoice::Default, FontChoice::Installed)
+}
+
+/// 本文のフォントにない字を借りるフォントを、OS に尋ねる言語（この順に借りる）。
+/// 日本語・中国語（簡体字）・韓国語。書き方は fontconfig の `lang` のもの
+pub const FALLBACK_LANGS: [&str; 3] = ["ja", "zh-cn", "ko"];
+
+/// 本文のフォントにない字を借りるフォント 1 つ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FallbackFont<'a> {
+    /// 入っているフォントの書き方の名前
+    pub family: &'a str,
+    /// OS がこのフォントを選んだ言語（同じフォントを選んだ言語が複数あれば、最初のもの）
+    pub lang: &'a str,
+}
+
+/// 本文のフォント（`primary`）にない字を借りるフォントを、借りる順に並べる。
+///
+/// `system` は OS が言語ごとに等幅に選ぶフォント（言語と名前。Linux は fontconfig の `monospace:lang=ja` など。
+/// 引けなかった言語は `None`）。並びは `system` の順のままで、入っていない（GPUI が知らない）もの・本文のフォントと
+/// 同じもの・前に出たものを除く（大文字・小文字は区別しない）。名前は入っているフォントの書き方
+#[must_use]
+pub fn fallback_fonts<'a>(
+    system: &[(&'a str, Option<&str>)],
+    primary: &str,
+    installed: &'a [String],
+) -> Vec<FallbackFont<'a>> {
+    let mut fonts: Vec<FallbackFont<'a>> = Vec::new();
+    for &(lang, name) in system {
+        let Some(family) = name.and_then(|name| installed_name(name, installed)) else {
+            continue;
+        };
+        if family.eq_ignore_ascii_case(primary) || fonts.iter().any(|font| font.family == family) {
+            continue;
+        }
+        fonts.push(FallbackFont { family, lang });
+    }
+    fonts
+}
+
+/// ログに書く形（`PlemolJP Console NF (ja)`）
+impl fmt::Display for FallbackFont<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.family, self.lang)
+    }
 }
 
 /// `name` が入っていれば、入っているフォントの書き方の名前（大文字・小文字は区別しない）
@@ -249,6 +296,61 @@ mod tests {
         assert_eq!(system_monospace(Some("Cica"), &[]), FontChoice::Default);
     }
 
+    fn fallback(family: &'static str, lang: &'static str) -> FallbackFont<'static> {
+        FallbackFont { family, lang }
+    }
+
+    /// 借りるフォントは言語の順に並び、同じフォントは最初の言語の 1 つだけ。名前は入っているフォントの書き方
+    #[test]
+    fn fallbacks_keep_the_language_order_without_repeats() {
+        let fonts = installed(&[
+            "DejaVu Sans Mono",
+            "Noto Sans Mono CJK KR",
+            "PlemolJP Console NF",
+        ]);
+        let system = [
+            ("ja", Some("PlemolJP Console NF")),
+            ("zh-cn", Some("plemoljp console nf")),
+            ("ko", Some("Noto Sans Mono CJK KR")),
+        ];
+        assert_eq!(
+            fallback_fonts(&system, "DejaVu Sans Mono", &fonts),
+            [
+                fallback("PlemolJP Console NF", "ja"),
+                fallback("Noto Sans Mono CJK KR", "ko"),
+            ]
+        );
+    }
+
+    /// 本文のフォントと同じもの・入っていない（GPUI が知らない）もの・引けなかった言語は借りない
+    #[test]
+    fn fallbacks_skip_the_body_font_and_unknown_fonts() {
+        let fonts = installed(&["PlemolJP Console NF", "Noto Sans Mono CJK SC"]);
+        let system = [
+            ("ja", Some("PlemolJP Console NF")),
+            ("zh-cn", None),
+            ("ko", Some("Not Installed")),
+        ];
+        assert_eq!(fallback_fonts(&system, "plemoljp console nf", &fonts), []);
+        let system = [
+            ("ja", Some("BIZ UDGothic")),
+            ("zh-cn", Some("Noto Sans Mono CJK SC")),
+        ];
+        assert_eq!(
+            fallback_fonts(&system, "PlemolJP Console NF", &fonts),
+            [fallback("Noto Sans Mono CJK SC", "zh-cn")]
+        );
+        assert_eq!(fallback_fonts(&[], "PlemolJP Console NF", &fonts), []);
+    }
+
+    #[test]
+    fn fallback_fonts_are_logged_with_the_language() {
+        assert_eq!(
+            fallback("PlemolJP Console NF", "ja").to_string(),
+            "PlemolJP Console NF (ja)"
+        );
+    }
+
     fn families() -> impl Strategy<Value = Vec<FontFamily>> {
         let family = prop_oneof![
             "[A-Za-z0-9][A-Za-z0-9 '-]{0,12}[A-Za-z0-9]".prop_map(FontFamily::Named),
@@ -281,6 +383,30 @@ mod tests {
             match FontFamilies(families).choose(&fonts) {
                 FontChoice::Installed(name) => prop_assert!(fonts.iter().any(|f| f == name)),
                 FontChoice::Default => {}
+            }
+        }
+
+        /// 借りるフォントは入っているもので、本文のフォントとも互いとも違い、OS が選んだ順に並ぶ
+        #[test]
+        fn fallbacks_are_installed_distinct_and_ordered(
+            system in prop::collection::vec(prop::option::of("[A-Ca-c]{1,2}"), 0..5),
+            primary in "[A-Ca-c]{1,2}",
+            fonts in prop::collection::vec("[A-C]{1,2}", 0..6),
+        ) {
+            let system: Vec<(&str, Option<&str>)> =
+                system.iter().map(|name| ("ja", name.as_deref())).collect();
+            let chosen = fallback_fonts(&system, &primary, &fonts);
+            let mut last = None;
+            for (i, font) in chosen.iter().enumerate() {
+                prop_assert!(fonts.iter().any(|f| f == font.family));
+                prop_assert!(!font.family.eq_ignore_ascii_case(&primary));
+                prop_assert!(chosen[..i].iter().all(|other| other.family != font.family));
+                // OS の答えの中で、このフォントが最初に出た位置は、前のフォントより後ろ
+                let first = system.iter().position(|(_, name)| {
+                    name.is_some_and(|name| name.eq_ignore_ascii_case(font.family))
+                });
+                prop_assert!(first > last);
+                last = first;
             }
         }
     }
