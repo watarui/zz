@@ -2,9 +2,11 @@
 //!
 //! 付帯情報の状態機械に起きたことを渡し、返った依頼（[`DocumentEffect`]）を当てる。
 //! 言語・折り返し・行番号・不可視文字・表表示は、付帯情報と設定から決めてエディタコンポーネントに合わせる。
+//! 大きいテキストに折り返しを入れるときだけは、先に知らせを描き、折り返しは次の次のフレームで入れる
+//! （[`DocumentView::wrap_after_notice`]）。
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent};
+use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent, DocumentNotice};
 use zz_core::config::AppConfig;
 use zz_core::syntax::Language;
 
@@ -17,6 +19,8 @@ use crate::highlight::{self, ColumnColors};
 pub(super) struct Applied {
     /// 折り返すかどうか
     soft_wrap: bool,
+    /// 知らせを描くのを待って、まだ入れていない折り返しがあるか（[`DocumentView::wrap_after_notice`]）
+    waiting_soft_wrap: bool,
     /// インデントの線を出すかどうか（言語で決める）
     indent_guides: bool,
     /// ハイライトに設定している言語
@@ -34,6 +38,7 @@ impl Applied {
     ) -> Self {
         Self {
             soft_wrap: document.soft_wraps(config),
+            waiting_soft_wrap: false,
             indent_guides: indent_guides(document.language()),
             language: document.language().clone(),
             column_colors,
@@ -181,6 +186,49 @@ impl DocumentView {
             .update(cx, |state, cx| state.set_soft_wrap(false, window, cx));
     }
 
+    /// 大きいテキストに折り返しを入れる: 先に知らせを出し、折り返しは知らせを描いたあとで入れる
+    /// （エディタコンポーネントは、入れたその場で全文を折り返し、その間は画面が止まる）。
+    ///
+    /// GPUI の次のフレームの仕事（`Window::on_next_frame`）は、そのフレームを描く前に動く（`on_request_frame` の
+    /// 中で、描く前に呼ぶ）。1 回待つだけでは、知らせを描くフレームの頭で折り返して止まるので、2 回待つ（1 回目の
+    /// フレームで知らせを描き、2 回目のフレームの頭で折り返す）。画面のスレッドの次の仕事（`defer_in`）は、今の仕事の
+    /// 終わりに動き、描くより前なので使えない。
+    ///
+    /// 待っている間にまた呼ばれたら（カーソルを動かした・読み直したなど）、知らせだけ出し直し、仕事は増やさない。
+    /// 入れるときに今の値を読み直すので、待っている間に折り返しを切った・読み直して普通の大きさになった（その場で
+    /// 入れてある）なら入れない。タブを閉じて画面がなくなっていれば何もしない
+    fn wrap_after_notice(
+        &mut self,
+        notice: DocumentNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_notice(&notice);
+        cx.notify();
+        if std::mem::replace(&mut self.applied.waiting_soft_wrap, true) {
+            return;
+        }
+        let view = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                // 画面がなければ（タブを閉じた）何もしない
+                let _ = view.update(cx, |this, cx| this.wrap_now(window, cx));
+            });
+        });
+    }
+
+    /// 待っていた折り返しを、今も折り返すなら入れる（[`Self::wrap_after_notice`]）
+    fn wrap_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.applied.waiting_soft_wrap = false;
+        if self.applied.soft_wrap || !self.document.soft_wraps(&self.config) {
+            return;
+        }
+        self.applied.soft_wrap = true;
+        self.editor
+            .update(cx, |state, cx| state.set_soft_wrap(true, window, cx));
+        cx.notify();
+    }
+
     /// 開いたとき・読み直したときのテキストが大きいので折り返さずにいるなら、ログに書く（利用者には知らせない）
     pub(super) fn log_unwrapped_for_size(&self, cx: &Context<Self>) {
         if self.document.unwrapped_for_size(&self.config) {
@@ -200,8 +248,17 @@ impl DocumentView {
         let wrap = self.document.soft_wraps(&self.config);
         // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で
-        // 本当の幅で折り返す
-        let wrap_changed = std::mem::replace(&mut self.applied.soft_wrap, wrap) != wrap;
+        // 本当の幅で折り返す。大きいテキストに入れるときは、知らせを描いてから入れる
+        let wrap_changed = match self
+            .document
+            .soft_wrap_notice(self.applied.soft_wrap, &self.config)
+        {
+            Some(notice) => {
+                self.wrap_after_notice(notice, window, cx);
+                false
+            }
+            None => std::mem::replace(&mut self.applied.soft_wrap, wrap) != wrap,
+        };
         // インデントの線は言語で決まる（言語のメニュー・名前を付けて保存・定義の読み直しで変わる）
         let guides = indent_guides(self.document.language());
         let guides_changed = std::mem::replace(&mut self.applied.indent_guides, guides) != guides;

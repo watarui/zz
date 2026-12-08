@@ -924,6 +924,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Keys outside the table", "割り当ての表の外のキー"),
     ("Language", "言語"),
     ("Language: {}", "言語: {}"),
+    (
+        "Large file: wrapping lines may take a while",
+        "大きいファイルなので、折り返しに時間がかかります",
+    ),
     ("Largest First", "大きい順"),
     ("Last cell of the row", "行の最後のセルへ"),
     ("Last commit: {} {}", "最後のコミット: {} {}"),

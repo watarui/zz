@@ -540,7 +540,7 @@ fn csv_and_tsv_wrap_by_their_own_setting() {
 fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
     let mut config = AppConfig::default();
     for wrap in [true, false] {
-        let mut document = Document::diff_listing(wrap);
+        let mut document = Document::diff_listing(wrap, "a\n");
         assert_eq!(document.access(), Access::ReadOnly);
         assert_eq!(document.soft_wraps(&config), wrap);
         config.editor.soft_wrap = !config.editor.soft_wrap;
@@ -660,6 +660,56 @@ fn reading_again_decides_the_size_again() {
     assert!(Document::restore(document.snapshot(), small).soft_wraps(&config));
     let untitled = Document::untitled().snapshot();
     assert!(!Document::restore(untitled, &large).soft_wraps(&config));
+}
+
+/// 大きいテキストに、あとから折り返しを入れるときだけ先に知らせる（エディタコンポーネントがまだ折り返しておらず、
+/// このタブは折り返す）。普通の大きさ・折り返しを切るとき・もう折り返しているときは知らせない
+#[test]
+fn wrapping_a_large_text_later_is_noticed_first() {
+    let config = config();
+    let wrap = |document: &mut Document, toggle: Toggle| {
+        document.handle(DocumentEvent::SetOption(VimOption::Wrap, toggle), &config);
+    };
+    let large = text_of(LARGE_TEXT_BYTES + 1);
+    let mut document = from_file("/tmp/a.txt", &decoded(&large));
+    // 開いたときは折り返さない（エディタコンポーネントも折り返していない）ので、知らせることはない
+    assert_eq!(document.soft_wrap_notice(false, &config), None);
+    wrap(&mut document, Toggle::On);
+    assert_eq!(
+        document.soft_wrap_notice(false, &config),
+        Some(DocumentNotice::SlowSoftWrap)
+    );
+    assert_eq!(
+        document.soft_wrap_notice(true, &config),
+        None,
+        "もう折り返している"
+    );
+    wrap(&mut document, Toggle::Off);
+    assert_eq!(document.soft_wrap_notice(false, &config), None, "切るとき");
+    // 1 MiB ちょうどは普通の大きさ
+    let mut ordinary = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    wrap(&mut ordinary, Toggle::Off);
+    wrap(&mut ordinary, Toggle::On);
+    assert_eq!(ordinary.soft_wrap_notice(false, &config), None);
+    // セッションから戻したタブも、戻したテキストの大きさで決める
+    let mut restored = Document::restore(Document::untitled().snapshot(), &large);
+    wrap(&mut restored, Toggle::Flip);
+    assert_eq!(
+        restored.soft_wrap_notice(false, &config),
+        Some(DocumentNotice::SlowSoftWrap)
+    );
+    // 差分の一覧も、一覧のテキストの大きさで決める
+    let listing = Document::diff_listing(true, &large);
+    assert_eq!(
+        listing.soft_wrap_notice(false, &config),
+        Some(DocumentNotice::SlowSoftWrap)
+    );
+    assert_eq!(
+        Document::diff_listing(true, "a\n").soft_wrap_notice(false, &config),
+        None
+    );
+    // 大きさで折り返さないのではないので、差分の一覧はログに書かない
+    assert!(!Document::diff_listing(false, &large).unwrapped_for_size(&config));
 }
 
 #[test]

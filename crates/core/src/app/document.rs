@@ -12,7 +12,7 @@
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 //! - 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、このタブで切り替えていなければ
-//!   折り返さない（[`TextSize`]）。
+//!   折り返さない（[`TextSize`]）。あとから折り返しを入れるときは、先に知らせる（[`Document::soft_wrap_notice`]）。
 //! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、保存の前に今の印と比べて、ほかで
 //!   書き換えられていたら止める（[`Document::judge_disk`]。印を取るのは Shell）。
 
@@ -113,7 +113,8 @@ pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
 /// エディタコンポーネントは、折り返すなら開くときに全行を画面のスレッドで折り返す（10 MB のログで開くのに
 /// 数秒かかり、メモリも数倍になる）。そこで大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`
 /// `csv.soft_wrap`）が折り返すでも折り返さない。決めるのは読んだときだけで、編集で大きさが変わっても決め直さない
-/// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める
+/// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める。
+/// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`Document::soft_wrap_notice`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextSize {
     #[default]
@@ -294,6 +295,8 @@ pub enum DocumentNotice {
     SaveBlocked,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
     TrackedReadOnly,
+    /// 大きいテキストに折り返しを入れるので、しばらく画面が止まる（[`Document::soft_wrap_notice`]）
+    SlowSoftWrap,
     /// このタブのファイルが、読んだあと（保存したあと）にほかで書き換えられていたので、書かずに止めた
     /// （[`Document::judge_disk`]）。文には上書きと読み直しのやり方を添える。キーの流儀で書き方を変える
     /// （Vim なら `:w!` `:e!`、Vim を使わないならコマンドパレットの項目）
@@ -311,6 +314,7 @@ impl DocumentNotice {
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
+            Self::SlowSoftWrap => Message::new("Large file: wrapping lines may take a while"),
             // 仮の文言（直すならここと対訳表）。パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
             Self::ChangedOnDisk(KeyStyle::Vim) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
@@ -527,10 +531,12 @@ impl Document {
 
     /// 差分の一覧（読み取り専用の無題のタブ）。折り返すかは作るときに決める（差分ビューアが、並べ方と
     /// 選んだものと一覧の大きさから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
+    /// `text` は一覧のテキストで、その大きさは、あとから折り返しを入れるときに先に知らせるかに使う
+    /// （[`Self::soft_wrap_notice`]）。
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
-    pub fn diff_listing(soft_wrap: bool) -> Self {
+    pub fn diff_listing(soft_wrap: bool, text: &str) -> Self {
         let soft_wrap = if soft_wrap {
             Override::On
         } else {
@@ -542,6 +548,7 @@ impl Document {
                 soft_wrap,
                 ..ViewOptions::default()
             },
+            size: TextSize::of(text),
             ..Self::untitled()
         }
     }
@@ -756,6 +763,18 @@ impl Document {
         self.size == TextSize::Large
             && self.options.soft_wrap == Override::FollowConfig
             && self.configured_soft_wrap(config)
+    }
+
+    /// 折り返しを入れる前に出す知らせ。開いたときのテキストが大きく（[`TextSize`]）、エディタコンポーネントが
+    /// 折り返していない（`wrapped` が `false`）のに、このタブは折り返すときだけ返す。
+    ///
+    /// エディタコンポーネントは、折り返しを入れたその場で全文を折り返し、大きいテキストでは画面が何秒も止まる。
+    /// Shell は、この知らせを描いてから折り返しを入れる（止まるわけを先に見せる）。開いたときは、エディタコンポーネント
+    /// を作るときに折り返しを渡すので（`wrapped` が初めから今の値）、知らせない
+    #[must_use]
+    pub fn soft_wrap_notice(&self, wrapped: bool, config: &AppConfig) -> Option<DocumentNotice> {
+        (self.size == TextSize::Large && !wrapped && self.soft_wraps(config))
+            .then_some(DocumentNotice::SlowSoftWrap)
     }
 
     /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの

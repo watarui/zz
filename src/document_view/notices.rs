@@ -46,7 +46,9 @@ impl Notice for DocumentNotice {
             | Self::PreviewBlocksEdit
             | Self::SaveBlocked
             | Self::ChangedOnDisk(_) => Severity::Error,
-            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly => Severity::Info,
+            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly | Self::SlowSoftWrap => {
+                Severity::Info
+            }
         }
     }
 }
@@ -175,6 +177,12 @@ impl DocumentView {
         self.show_notice(&self.document.blocked_edit_notice());
     }
 
+    /// 出している知らせの文（ほかのモジュールのテストで確かめる）
+    #[cfg(test)]
+    pub fn notice_text(&self) -> Option<&str> {
+        self.notices.text()
+    }
+
     /// 出ている知らせを消す（次の操作を始めたとき）
     pub(super) fn clear_notice(&mut self) {
         self.notices.clear();
@@ -198,6 +206,7 @@ mod tests {
         assert_eq!(DocumentNotice::ReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
         assert_eq!(DocumentNotice::TrackedReadOnly.severity(), Severity::Info);
+        assert_eq!(DocumentNotice::SlowSoftWrap.severity(), Severity::Info);
         assert_eq!(
             zz_core::vim::Notice::LinesYanked(3).severity(),
             Severity::Info

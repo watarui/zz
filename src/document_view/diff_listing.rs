@@ -147,7 +147,7 @@ impl DocumentView {
         let mut this = Self::new(
             config,
             host,
-            Document::diff_listing(wrap),
+            Document::diff_listing(wrap, listing.text()),
             listing.text().into(),
             window,
             cx,

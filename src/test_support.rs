@@ -105,6 +105,22 @@ pub fn render(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// 次のフレームの仕事（`on_next_frame`）がなくなるまで、フレームを進める（上限 10 フレーム）。テストのウインドウは
+/// 自分ではフレームを進めないので、本物のフレームと同じく、次のフレームの仕事を動かしてから描くのを繰り返す
+/// （大きいテキストの折り返しは、知らせを描いてから入れる）
+pub fn settle_frames(cx: &mut VisualTestContext) {
+    let settled = (0..10).any(|_| {
+        let ran = cx.update(|window, cx| {
+            let ran = window.simulate_next_frame(cx);
+            window.render_frame(cx);
+            ran
+        });
+        cx.run_until_parked();
+        ran == 0
+    });
+    assert!(settled, "次のフレームの仕事がなくならない");
+}
+
 /// 失敗したときに読む、タブの画面の状態の要約。`assert_eq!(…, "{}", summary(&view, cx))` のように使う
 pub fn summary(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, DocumentView::summary)

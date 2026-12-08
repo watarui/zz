@@ -41,7 +41,7 @@ use crate::actions::{
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, click, keys, render};
+use crate::test_support::{act, click, keys, render, settle_frames};
 
 const SIZE: usize = 10 * 1024 * 1024;
 
@@ -97,11 +97,12 @@ fn wide_csv(size: usize) -> String {
     text
 }
 
-/// 操作 1 回（送ってから描き終えるまで）の時間を出す
+/// 操作 1 回（送ってから描き終えるまで）の時間を出す。大きいテキストの折り返しは、知らせを描いたあとのフレームで
+/// 入れるので、次のフレームの仕事がなくなるまでフレームを進めたところまでを測る
 fn timed(cx: &mut VisualTestContext, label: &str, run: impl FnOnce(&mut VisualTestContext)) {
     let started = Instant::now();
     run(cx);
-    render(cx);
+    settle_frames(cx);
     let elapsed = started.elapsed();
     let mark = if elapsed >= Duration::from_secs(1) {
         "  HANG"

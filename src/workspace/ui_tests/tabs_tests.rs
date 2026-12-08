@@ -22,7 +22,7 @@ use crate::actions::{
     OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
 };
 use crate::host::memory::MemoryHost;
-use crate::test_support::keys;
+use crate::test_support::{keys, settle_frames};
 
 // ---- 選ぶ ----
 
@@ -222,6 +222,30 @@ fn closing_the_last_tab_writes_an_empty_session_and_closes_the_window(cx: &mut T
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
     let session = host.sessions().pop().expect("the session is written");
     assert_eq!(session.tabs, Vec::<u128>::new());
+}
+
+/// 大きいテキストに折り返しを入れるのを待っている間（知らせを描くまで）にタブを閉じても、待っている仕事はタブの
+/// 画面をつかまない（閉じたタブの画面はすぐ捨てられ、あとのフレームで折り返しを入れることはない）
+#[gpui_kit::test]
+fn closing_a_tab_waiting_to_wrap_lets_its_view_go(cx: &mut TestAppContext) {
+    let mut large = format!("{}\n", "word ".repeat(400));
+    while large.len() <= zz_core::app::document::LARGE_TEXT_BYTES {
+        large.push_str("line of text\n");
+    }
+    let host = Arc::new(MemoryHost::default().with_file("/w/large.txt", &large));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/large.txt");
+    let view = workspace.read_with(cx, |workspace, _| {
+        workspace
+            .selected_document()
+            .expect("the large file is open")
+            .downgrade()
+    });
+    keys(cx, ":set wrap<enter>");
+    keys(cx, ":q<enter>");
+    assert_eq!(selected_path(&workspace, cx), None);
+    assert!(view.upgrade().is_none(), "閉じたタブの画面が残っている");
+    settle_frames(cx);
 }
 
 // ---- パス ----

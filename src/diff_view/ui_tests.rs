@@ -21,7 +21,9 @@ use super::{
 };
 use crate::diff_toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, click, clipboard, clipboard_key, keys, press, render, room_at};
+use crate::test_support::{
+    act, click, clipboard, clipboard_key, keys, press, render, room_at, settle_frames,
+};
 
 // ---- 補助 ----
 
@@ -367,6 +369,77 @@ fn a_large_listing_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
         [true],
         "選んだものは作り直しても保つ"
     );
+}
+
+/// 上下の一覧のエディタコンポーネントが、本当に折り返しているか（描いたあとの段の数が行の数より多い。
+/// 長い行のある一覧で使う）
+fn listing_wrapped(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let views = view.views();
+        assert_eq!(views.len(), 1, "上下の一覧は 1 つ");
+        let listing = views[0].read(cx);
+        let rows = listing.editor().read(cx).display_map().wrap_row_count();
+        rows > listing.text(cx).split('\n').count()
+    })
+}
+
+/// 上下の一覧のステータスバーに出している知らせ
+fn listing_notice(view: &Entity<DiffView>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |view, cx| {
+        let views = view.views();
+        views[0].read(cx).notice_text().map(str::to_string)
+    })
+}
+
+/// 大きい一覧に折り返しのボタンで折り返しを入れるときも、ファイルのタブと同じく、先に一覧のステータスバーに知らせを
+/// 出し、折り返しは知らせを描いたあとのフレームで入れる。切るときはその場で切る。待っている間にもう一度押して切れば、
+/// 折り返さない
+#[gpui_kit::test]
+fn wrapping_a_large_listing_shows_a_notice_first(cx: &mut TestAppContext) {
+    let old = format!(
+        "{}\n{}",
+        "word ".repeat(400),
+        lines("a line of the old text", 60_000)
+    );
+    let new = old.replace(" 30000\n", " thirty thousand\n");
+    let (view, cx) = open(cx, &old, &new);
+    click(cx, "diff-scope");
+    assert!(shown(&view, cx).concat().len() > zz_core::app::document::LARGE_TEXT_BYTES);
+    assert_eq!(soft_wraps(&view, cx), [false]);
+    assert!(!listing_wrapped(&view, cx));
+    click(cx, "diff-wrap");
+    assert_eq!(soft_wraps(&view, cx), [true], "ボタンはすぐ変わる");
+    assert!(!listing_wrapped(&view, cx));
+    assert_eq!(
+        listing_notice(&view, cx).as_deref(),
+        Some("Large file: wrapping lines may take a while")
+    );
+    settle_frames(cx);
+    assert!(listing_wrapped(&view, cx));
+    click(cx, "diff-wrap");
+    assert!(!listing_wrapped(&view, cx), "切るのはその場で");
+    queued(cx, &view, &[Toggle::SoftWrap]);
+    cx.run_until_parked();
+    queued(cx, &view, &[Toggle::SoftWrap]);
+    cx.run_until_parked();
+    settle_frames(cx);
+    assert_eq!(soft_wraps(&view, cx), [false]);
+    assert!(!listing_wrapped(&view, cx));
+}
+
+/// 普通の大きさの一覧は、知らせを出さずにその場で折り返す（今までどおり）
+#[gpui_kit::test]
+fn an_ordinary_listing_wraps_at_once_without_a_notice(cx: &mut TestAppContext) {
+    let old = format!("{}\nb\nc\n", "word ".repeat(400));
+    let new = old.replace("\nb\n", "\nB\n");
+    let mut config = AppConfig::default();
+    config.editor.soft_wrap = false;
+    let (view, cx) = open_with(cx, &old, &new, config);
+    assert!(!listing_wrapped(&view, cx));
+    click(cx, "diff-wrap");
+    assert!(listing_wrapped(&view, cx), "フレームを進めなくても折り返す");
+    assert_eq!(listing_notice(&view, cx), None);
 }
 
 /// ボタンで選んだ折り返しは、変更箇所だけ / 全行・向き・並べ方を切り替えて一覧を作り直しても保つ
