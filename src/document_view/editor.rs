@@ -31,7 +31,6 @@ use gpui_kit::{
     canvas, px, relative,
 };
 use zz_core::app::document::{Access, Document, Verdict};
-use zz_core::app::find::BarState;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 use zz_core::vim::ScreenPosition;
@@ -42,14 +41,13 @@ use crate::highlight::{self, ColumnColors};
 /// カーソルの上下に残す段の数（Vim の 'scrolloff'）。キーでカーソルを動かしたあと・検索バーで一致へ動いたり
 /// 置き換えたりしたあと・元に戻したあと・差分の一覧で変更へ動いたあと・同じ語を選ぶ（Cmd-D）で出現を足したあと・
 /// `zz file:line` で行を指して開いたあとに、zz がこの段の数を空けてスクロールする（[`DocumentView::reveal`]）。
-/// 一括置換のプレビューで本文が低くなったときも、今の一致の上下を空け直す（[`LayoutWatch`]）。
 /// マウス・ホイール・表表示・スクロールだけの頼みでは空けない。Vim の `zt` `Ctrl-E` なども同じ数を空ける
 /// （[`zz_core::vim::Viewport::scroll_margin`]）。画面が低ければ [`scroll_margin`] で抑える。
 ///
 /// ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より下までスクロールさせる所）を
 /// 使って空ける。Neovim は最後の行より下へはスクロールしないので、そこは違う（利用者が決めた）。
-/// 検索バーかプレビューを閉じて本文が高くなったときは、その空きのうちこの段の数より余分な所を詰める
-/// （[`Screen::fitted_top`]）
+/// 検索バーを閉じて本文が高くなったときは、その空きのうちこの段の数より余分な所を詰める
+/// （[`Screen::fitted_top`]。[`LayoutWatch`]）
 pub(super) const SCROLL_MARGIN: usize = 3;
 
 /// 全部見えている段の数が `rows` の画面で、カーソルの上下に残す段の数。カーソルの段と上下の余白が画面に
@@ -205,22 +203,20 @@ enum RevealPlan {
 /// 配置のあとに見せ直すための見張り（[`DocumentView::reveal_after_layout`]）。
 ///
 /// 段の数は、エディタコンポーネントが配置してからでないと数えられない。開いたばかりのタブでカーソルを置いたとき
-/// （`zz file:line`）と、本文の高さが変わったとき（一括置換のプレビューを開いた・作り直して高さが変わった）は、
-/// 配置したあとに見せ直す。検索バーで動いたのと同じ処理でバーかプレビューを開いた・閉じたとき（プレビューを
-/// 当てた）も、変わったあとの高さで見せる（[`DocumentView::reveal_later`]）。
+/// （`zz file:line`）は、配置したあとに見せる。検索バーで動いたのと同じ処理でバーを開いた・閉じたときも、
+/// 変わったあとの高さで見せる（[`DocumentView::reveal_later`]）。
 ///
-/// バーかプレビューを開いた・閉じたときは、動いたかどうかによらず、本文が高くなっていたら最後の行より下の
-/// 余分な空きも詰める（[`Screen::fitted_top`]。低い本文でカーソルの下に余白を空けるためスクロールした位置が、
-/// 閉じて本文が高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者が
-/// ホイールで最後の行より下へ自分で空けた分は残す。見せ直した位置は次の描画から当たる
-/// （1 回だけ前の位置で描く）
+/// バーを開いた・閉じたときは、動いたかどうかによらず、本文が高くなっていたら最後の行より下の余分な空きも詰める
+/// （[`Screen::fitted_top`]。バーで低い本文でカーソルの下に余白を空けるためスクロールした位置が、閉じて本文が
+/// 高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者がホイールで
+/// 最後の行より下へ自分で空けた分は残す。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
     /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
     height: Option<Pixels>,
     /// まだ配置していないときに頼まれた、見せる位置
     pending: Option<usize>,
-    /// 検索バーかプレビューを開いた・閉じた: 次の配置で本文が高くなっていたら、最後の行より下の余分な空きを詰める
+    /// 検索バーを開いた・閉じた: 次の配置で本文が高くなっていたら、最後の行より下の余分な空きを詰める
     fit: bool,
 }
 
@@ -565,9 +561,9 @@ impl DocumentView {
     /// 一致を選んだときに抜けている）。Vim を使うときは一致の頭、使わないときはエディタコンポーネントのカーソル
     /// （一致の後ろ）を見せる。
     ///
-    /// `resized` は、同じ処理で検索バーかプレビューを開いた・閉じたとき（本文の高さが次の配置で変わる）。今の
-    /// 配置は前の高さのままなので、ここで段を数えると違う高さで見せる位置を決めてしまう（プレビューで低い本文の
-    /// 下に余白を空けるためスクロールし、閉じて高くなってもその位置のまま、ファイルの頭が隠れる）。そのときは
+    /// `resized` は、同じ処理で検索バーを開いた・閉じたとき（本文の高さが次の配置で変わる）。今の配置は前の
+    /// 高さのままなので、ここで段を数えると違う高さで見せる位置を決めてしまう（バーで低い本文の下に余白を
+    /// 空けるためスクロールし、閉じて高くなってもその位置のまま、ファイルの頭が隠れる）。そのときは
     /// 配置し直したあとに見せ、本文が高くなっていたら最後の行より下の余分な空きも詰める
     /// （[`Self::reveal_after_layout`]。1 回だけ前の位置で描く）。動かずに開いた・閉じたときは
     /// [`Self::fit_after_next_layout`]
@@ -603,7 +599,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 検索バーかプレビューを開いた・閉じたが、カーソルは動かないとき: 次に配置したあと、本文が高くなっていたら
+    /// 検索バーを開いた・閉じたが、カーソルは動かないとき: 次に配置したあと、本文が高くなっていたら
     /// 最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]。カーソルの下の余白は残す）。
     ///
     /// カーソルの上下に余白を空け直すことはしない（ホイールでカーソルを画面の外へ出していても、閉じただけでは
@@ -675,10 +671,8 @@ impl DocumentView {
     }
 
     /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前（か、本文の高さが
-    /// 変わる前）に頼まれていた位置を見せる。一括置換のプレビューを出しているあいだに本文の高さが変わった
-    /// （開いた・作り直して高さが変わった）なら、カーソル（検索バーで選んだ今の一致）を見せ直す。どちらも、
-    /// 余白が足りないときだけ動かす。検索バーかプレビューを開いた・閉じて本文が高くなったなら、そのうえで
-    /// 最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]）。
+    /// 変わる前）に頼まれていた位置を見せる（余白が足りないときだけ動かす）。検索バーを開いた・閉じて本文が
+    /// 高くなったなら、そのうえで最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]）。
     /// 動かしたら true（もう 1 度描く）
     fn reveal_after_layout(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(height) = self
@@ -690,17 +684,9 @@ impl DocumentView {
             return false;
         };
         let last = self.layout_watch.height.replace(height);
-        let resized = last.is_some_and(|last| last != height);
         let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
         let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
-        let offset = match self.layout_watch.pending.take() {
-            Some(offset) => Some(offset),
-            None if resized && self.find.state() == BarState::Previewing => {
-                Some(self.shown_cursor(cx))
-            }
-            None => None,
-        };
-        let (offset, how) = match (offset, fit) {
+        let (offset, how) = match (self.layout_watch.pending.take(), fit) {
             (Some(offset), false) => (offset, Reveal::Margin),
             (Some(offset), true) => (offset, Reveal::MarginAndFit),
             (None, true) => (self.shown_cursor(cx), Reveal::Fit),

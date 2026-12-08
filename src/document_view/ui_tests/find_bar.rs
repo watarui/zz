@@ -2,6 +2,10 @@
 //! 欄だけが違う）・打つたびに探す・次へ / 前へ・大文字小文字と正規表現の切り替え・置換・すべて置換・
 //! 選択から検索（Cmd-E）・閉じる・狭いウインドウ。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
 use zz_core::app::find::BarState;
@@ -130,7 +134,7 @@ fn the_table_slash_opens_the_same_two_row_bar(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a,b,c\nd,E,f\ng,h,i\nj,k,l\n");
 }
 
-/// ウインドウが狭いときは入力欄が縮み、ボタン（閉じる・置換の行の右端の適用）は右端で切れない。
+/// ウインドウが狭いときは入力欄が縮み、ボタン（閉じる・置換の行の右端のすべて置換）は右端で切れない。
 /// 広ければ入力欄は 320 px
 #[gpui_kit::test]
 fn the_fields_shrink_in_a_narrow_window(cx: &mut TestAppContext) {
@@ -144,7 +148,7 @@ fn the_fields_shrink_in_a_narrow_window(cx: &mut TestAppContext) {
             (
                 bounds(PATTERN_ID).size.width,
                 bounds(REPLACEMENT_ID).size.width,
-                bounds("hide").right().max(bounds("apply").right()),
+                bounds("hide").right().max(bounds("replace-all").right()),
             )
         })
     };
@@ -486,6 +490,34 @@ fn enter_in_the_replacement_field_replaces_the_current_match(cx: &mut TestAppCon
     keys(cx, "<enter>");
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), "dog dog\n");
+}
+
+/// 置換欄の Cmd-Enter（Linux は Ctrl-Enter）は、入力欄から `secondary` の Enter として届き、何もしない（置き換えず、
+/// 選んでいる一致も動かさず、バーも開いたまま）。Enter は 1 つ置換のまま
+#[gpui_kit::test]
+fn secondary_enter_in_the_replacement_field_does_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "cat cat\n", |_| {});
+    find_and_replace(cx, "cat", "dog");
+    // 入力欄が知らせた Enter（secondary, shift）
+    let enters = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let input = view.read(cx).find.replacement_input().clone();
+        let enters = enters.clone();
+        cx.subscribe(&input, move |_, event: &InputEvent, _| {
+            if let InputEvent::PressEnter { secondary, shift } = event {
+                enters.borrow_mut().push((*secondary, *shift));
+            }
+        })
+        .detach();
+    });
+    press(cx, &primary("enter"));
+    assert_eq!(*enters.borrow(), [(true, false)]);
+    assert_eq!(text(&view, cx), "cat cat\n");
+    assert_eq!(selected(&view, cx), 0..3);
+    assert_eq!(state(&view, cx), BarState::Open);
+    keys(cx, "<enter>");
+    assert_eq!(*enters.borrow(), [(true, false), (false, false)]);
+    assert_eq!(text(&view, cx), "dog cat\n");
 }
 
 #[gpui_kit::test]

@@ -17,7 +17,6 @@ mod edit_history;
 mod ex_commands;
 mod external_change;
 mod find_bar;
-mod find_bar_preview;
 mod find_bar_tab;
 mod git_menu;
 mod insert_mode;

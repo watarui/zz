@@ -1,7 +1,6 @@
 //! 差分のツールバー（左右の名前・向きを逆にするボタン・増減・並べ方・範囲）。
 //!
-//! タブの差分ビューア（[`crate::diff_view`]）が使う。折り返しのボタンはタブの差分ビューアだけが出す。
-//! 一括置換のプレビュー（[`crate::diff_preview`]）は、ボタンを出さず、増減の要約（[`summary`]）だけを使う。
+//! タブの差分ビューア（[`crate::diff_view`]）が使う。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -40,7 +39,7 @@ pub enum SoftWrapButton {
 }
 
 /// 増減の要約（計算中・違いなし・`+3 −1`）と、比べきれなかったときの「簡略表示」の印
-pub fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
+fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
     let counts = diff.counts();
     let summary = match diff.status() {
         DiffProgress::Computing => t("Computing…").to_string(),

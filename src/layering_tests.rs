@@ -47,8 +47,8 @@ const LAYERS: &[&[&str]] = &[
         "logger",
         "theme",
     ],
-    // 2 の層を使うもの: 最近使ったファイル・セッション・色分け・一括置換のプレビュー（差分の上のバーの要約を使う）
-    &["diff_preview", "highlight", "recent_store", "session"],
+    // 2 の層を使うもの: 最近使ったファイル・セッション・色分け
+    &["highlight", "recent_store", "session"],
     // 外界への入口（Host）
     &["host"],
     // タブ 1 つ分の画面

@@ -221,7 +221,7 @@ pub struct DocumentView {
 
     /// 検索・置換バー
     find: FindBarView,
-    /// 配置のあとに見せ直すための見張り（開いたばかりのタブ・一括置換のプレビューで本文の高さが変わったとき）
+    /// 配置のあとに見せ直すための見張り（開いたばかりのタブ・検索バーを閉じて本文が高くなったとき）
     layout_watch: editor::LayoutWatch,
     /// 本文の場所に出しているもの（テキスト・差分の一覧・CSV / TSV の表）
     body: Body,

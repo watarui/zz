@@ -1,13 +1,13 @@
 //! カーソルを動かしたとき、カーソルの上下に [`SCROLL_MARGIN`] 段を空けて見せる（Vim の 'scrolloff'）。
 //!
 //! キーで上下に動かしたとき（Vim を使うときの `j` `k`、使わないときの ↓ ↑）と、検索バーで一致へ動いたとき・
-//! 置き換えたとき・一括置換のプレビューで本文が低くなったとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、
-//! メニュー、Cmd-Z）、同じ語を選ぶ（Cmd-D）で出現を足したとき。差分の一覧の次の変更 / 前の変更は
-//! `diff_view::ui_tests`、`zz file:line` は `workspace::ui_tests::arguments_tests` で確かめる。
+//! 置き換えたとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、メニュー、Cmd-Z）、同じ語を選ぶ（Cmd-D）で
+//! 出現を足したとき。差分の一覧の次の変更 / 前の変更は `diff_view::ui_tests`、`zz file:line` は
+//! `workspace::ui_tests::arguments_tests` で確かめる。
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
 //! 隠れていないことも確かめる。ファイルの終わりでも、最後の行の下の空き（エディタコンポーネントが最後の行より
-//! 下までスクロールさせる所）を使って空ける。検索バーかプレビューを閉じて本文が高くなったら、その空きのうち
+//! 下までスクロールさせる所）を使って空ける。検索バーを閉じて本文が高くなったら、その空きのうち
 //! カーソルの下の 3 段より余分な所を詰める（カーソルが動かなくても）。
 
 use std::sync::Arc;
@@ -19,13 +19,12 @@ use zz_core::app::find::BarState;
 
 use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
-use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
 use crate::actions::{OpenFind, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{self, Room, click, render};
+use crate::test_support::{self, Room, click};
 
 /// `l1`〜`l{count}` の行（最後に改行）
 fn numbered(count: usize) -> String {
@@ -348,132 +347,61 @@ fn replacing_all_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAp
     assert_revealed(&view, cx, "上へ", 40, Side::Above);
 }
 
-/// プレビューを当てたときも、最後に置き換えた所の行へ行き、下に 3 段を空けて見せる（見せる位置を決めるのは
-/// プレビューを閉じて本文が高くなってから。閉じる前の低い本文で決めると、下に空く段が 3 より多くなる）
-#[gpui_kit::test]
-fn applying_the_preview_moves_to_the_last_replaced_line_with_the_margin(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 80, 150]), |_| {});
-    find_and_replace(cx, "mark", "done");
-    press(cx, &primary("enter"));
-    keys(cx, "<enter>");
-    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
-    assert_revealed(&view, cx, "プレビューを当てる", 150, Side::Below);
-}
-
-/// 画面に収まる短いファイルでプレビューを当てても、ファイルの頭から見える。プレビューで低くなった本文では最後の
-/// 行の下に 3 段を空けるのにスクロールが要るが、当てるとプレビューが閉じて本文が高くなるので、高くなった本文で
-/// 見せる位置を決める（スクロールは要らない）。バーを閉じても同じ
-#[gpui_kit::test]
-fn applying_the_preview_in_a_short_file_keeps_the_head_in_view(cx: &mut TestAppContext) {
-    let marks: Vec<usize> = (0..30).collect();
-    let (view, cx) = open(cx, "a.txt", &with_marks(30, &marks), |_| {});
-    find_and_replace(cx, "mark", "done");
-    press(cx, &primary("enter"));
-    render(cx);
-    // プレビューの本文は低く、最後の行の下に 3 段を空けるとファイルの頭が隠れる（この確かめの前提）
-    let preview = room(&view, cx);
-    assert!(
-        preview.below + preview.above + 1 < 30 + SCROLL_MARGIN,
-        "プレビューの本文が低くない: {preview:?}"
-    );
-    keys(cx, "<enter>");
-    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
-    let applied = room(&view, cx);
-    assert_eq!(
-        (applied.row, applied.top),
-        (29, 0),
-        "当てたあと: {applied:?}\n{}",
-        summary(&view, cx)
-    );
-    assert!(applied.below >= SCROLL_MARGIN, "当てたあと: {applied:?}");
-    keys(cx, "<esc>");
-    let closed = room(&view, cx);
-    assert_eq!(
-        (closed.row, closed.top),
-        (29, 0),
-        "バーを閉じたあと: {closed:?}"
-    );
-}
-
-/// プレビューを出して最後の一致へ動く（検索欄で Shift-Enter。先頭の一致から戻って最後へ）
-fn preview_at_the_last_match(cx: &mut VisualTestContext) {
-    find_and_replace(cx, "mark", "done");
-    press(cx, &primary("enter"));
-    click(cx, PATTERN_ID);
+/// 検索バーを開いて、最後の一致へ動く（検索欄で Shift-Enter。打って探した先頭の一致から戻って最後へ）
+fn bar_at_the_last_match(cx: &mut VisualTestContext) {
+    act(cx, OpenFind);
+    keys(cx, "mark");
     keys(cx, "<s-enter>");
 }
 
-/// 画面に収まる短いファイルで、プレビューを出したまま最後の一致へ動くと、低い本文で最後の行の下に 3 段を空ける
-/// ためスクロールする。カーソルを動かさずにプレビューを閉じると、本文が高くなって最後の行より下に余分な空きが
-/// できるので、詰めてファイルの頭から見せる（カーソルの下の 3 段は残す。頭が見えるので上には余白を空けない）。
-/// 続けてバーを閉じても同じ（1 行目が欠けない）
+/// 画面に収まる短いファイルで、検索バーを開いたまま最後の一致へ動くと、バーの分だけ低い本文で最後の行の下に
+/// 3 段を空けるためスクロールする。カーソルを動かさずにバーを閉じると、本文が高くなって最後の行より下に余分な
+/// 空きができるので、詰めてファイルの頭から見せる（カーソルの下の 3 段は残す。頭が見えるので上には余白を空けない）
 #[gpui_kit::test]
-fn closing_the_preview_in_a_short_file_shows_the_head_again(cx: &mut TestAppContext) {
-    let marks: Vec<usize> = (0..30).collect();
-    let (view, cx) = open(cx, "a.txt", &with_marks(30, &marks), |_| {});
-    preview_at_the_last_match(cx);
-    // プレビューの低い本文では、最後の一致の下に 3 段を空けるとファイルの頭が隠れる（この確かめの前提）
-    let previewing = room(&view, cx);
+fn closing_the_bar_in_a_short_file_shows_the_head_again(cx: &mut TestAppContext) {
+    // 最後の行の下に 3 段を空けると、バーを閉じた本文にちょうど収まる長さ（バーを開いた本文には収まらない）
+    let (view, cx) = open(cx, "a.txt", &numbered(200), |_| {});
+    let lines = room(&view, cx).below + 1 - SCROLL_MARGIN;
+    let marks: Vec<usize> = (0..lines).collect();
+    let (view, cx) = open(cx, "a.txt", &with_marks(lines, &marks), |_| {});
+    bar_at_the_last_match(cx);
+    let opened = room(&view, cx);
+    // バーの分だけ低い本文では、最後の一致の下に 3 段を空けるとファイルの頭が隠れる（この確かめの前提）
     assert!(
-        previewing.row == 29 && previewing.top > 0,
-        "プレビュー中: {previewing:?}\n{}",
+        opened.row == lines - 1 && opened.top > 0,
+        "バーを開いたまま: {opened:?}\n{}",
         summary(&view, cx)
     );
     keys(cx, "<esc>");
-    assert_eq!(super::find_bar::state(&view, cx), BarState::Open);
+    assert_eq!(super::find_bar::state(&view, cx), BarState::Hidden);
     let closed = room(&view, cx);
     assert_eq!(
         (closed.row, closed.top),
-        (29, 0),
-        "プレビューを閉じたあと: {closed:?}\n{}",
+        (lines - 1, 0),
+        "バーを閉じたあと: {closed:?}\n{}",
         summary(&view, cx)
     );
     assert!(closed.below >= SCROLL_MARGIN, "{closed:?}");
-    keys(cx, "<esc>");
-    assert_eq!(super::find_bar::state(&view, cx), BarState::Hidden);
-    let hidden = room(&view, cx);
-    assert_eq!(
-        (hidden.row, hidden.top),
-        (29, 0),
-        "バーを閉じたあと: {hidden:?}\n{}",
-        summary(&view, cx)
-    );
 }
 
 /// 長いファイルの終わりで同じことをすると、カーソルの下にちょうど 3 段を残すところまで詰める
-/// （閉じるたびに本文が高くなるが、最後の行の下の空きが広がらない）
+/// （閉じて本文が高くなっても、最後の行の下の空きが広がらない）
 #[gpui_kit::test]
-fn closing_the_preview_at_the_end_of_a_long_file_keeps_just_the_margin(cx: &mut TestAppContext) {
+fn closing_the_bar_at_the_end_of_a_long_file_keeps_just_the_margin(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
-    preview_at_the_last_match(cx);
-    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
-    keys(cx, "<esc>");
-    assert_revealed(&view, cx, "プレビューを閉じる", 199, Side::Below);
+    bar_at_the_last_match(cx);
+    assert_revealed(&view, cx, "バーを開いて最後の一致へ", 199, Side::Below);
     keys(cx, "<esc>");
     assert_revealed(&view, cx, "バーを閉じる", 199, Side::Below);
 }
 
-/// プレビューを出したまま最後の一致へ動いてから当てても、最後に置き換えた行（同じ行）の下にちょうど 3 段。
-/// 当てるとプレビューが閉じて本文が高くなり、カーソルの下の余白は足りたまま、最後の行より下に余分な空きができる
-/// ので、それを詰める
+/// 最後の行より下の空きへ自分でスクロールしてから（ホイールと同じく、スクロールの位置だけを動かす）バーを
+/// 閉じると、詰めるのは閉じて本文が高くなった分だけ。自分で空けた分は残す（閉じただけで引き戻さない）
 #[gpui_kit::test]
-fn applying_the_preview_at_the_last_match_keeps_just_the_margin(cx: &mut TestAppContext) {
+fn closing_the_bar_keeps_the_space_scrolled_to_by_hand(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
-    preview_at_the_last_match(cx);
-    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
-    click(cx, REPLACEMENT_ID);
-    keys(cx, "<enter>");
-    assert!(!super::text(&view, cx).contains("mark"), "当てていない");
-    assert_revealed(&view, cx, "プレビューを当てる", 199, Side::Below);
-}
-
-/// 最後の行より下の空きへ自分でスクロールしてから（ホイールと同じく、スクロールの位置だけを動かす）プレビューや
-/// バーを閉じると、詰めるのは閉じて本文が高くなった分だけ。自分で空けた分は残す（閉じただけで引き戻さない）
-#[gpui_kit::test]
-fn closing_the_preview_keeps_the_space_scrolled_to_by_hand(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[10, 199]), |_| {});
-    preview_at_the_last_match(cx);
-    assert_revealed(&view, cx, "プレビュー中に最後の一致へ", 199, Side::Below);
+    bar_at_the_last_match(cx);
+    assert_revealed(&view, cx, "バーを開いて最後の一致へ", 199, Side::Below);
     let by_hand: u8 = 5;
     cx.update(|_, cx| {
         let editor = view.read(cx).editor.clone();
@@ -491,67 +419,30 @@ fn closing_the_preview_keeps_the_space_scrolled_to_by_hand(cx: &mut TestAppConte
         SCROLL_MARGIN + usize::from(by_hand),
         "{scrolled:?}"
     );
-    for step in ["プレビューを閉じる", "バーを閉じる"] {
-        keys(cx, "<esc>");
-        let now = room(&view, cx);
-        assert_eq!(
-            (now.row, now.below),
-            (scrolled.row, scrolled.below),
-            "{step}: {now:?}\n{}",
-            summary(&view, cx)
-        );
-    }
+    keys(cx, "<esc>");
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.below),
+        (scrolled.row, scrolled.below),
+        "バーを閉じたあと: {closed:?}\n{}",
+        summary(&view, cx)
+    );
 }
 
-/// 本文の途中でプレビューやバーを閉じても、最後の行より下に空きはできないので動かさない
+/// 本文の途中でバーを閉じても、最後の行より下に空きはできないので動かさない
 #[gpui_kit::test]
-fn closing_the_preview_in_the_middle_of_a_long_file_does_not_scroll(cx: &mut TestAppContext) {
+fn closing_the_bar_in_the_middle_of_a_long_file_does_not_scroll(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
-    find_and_replace(cx, "mark", "done");
-    press(cx, &primary("enter"));
-    let previewing = room(&view, cx);
-    assert_eq!(previewing.row, 100, "{previewing:?}");
-    for step in ["プレビューを閉じる", "バーを閉じる"] {
-        keys(cx, "<esc>");
-        let now = room(&view, cx);
-        assert_eq!(
-            (now.row, now.top),
-            (previewing.row, previewing.top),
-            "{step}: {now:?}"
-        );
-    }
-}
-
-/// プレビューを開くと本文が低くなる。今の一致が隠れたり、下の余白が欠けたりするなら、上下に 3 段を空けて見せ直す
-/// （見せ直すのは、本文を低くして配置したあとなので、次の描画で当たる。2 回描いてから数える）
-#[gpui_kit::test]
-fn opening_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
-    find_and_replace(cx, "mark", "done");
-    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
-    press(cx, &primary("enter"));
-    render(cx);
-    assert_revealed(&view, cx, "プレビューを開く", 100, Side::Below);
-}
-
-/// プレビューの高さが変わるたび（置換欄に打つたびの作り直し）も、今の一致を上下に 3 段を空けて見せ直す。
-/// 置換文字列が一致と同じあいだは差分の行がなく（上の行だけ）、変えると差分の行が出て高くなる
-#[gpui_kit::test]
-fn rebuilding_the_preview_keeps_the_current_match_in_view(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", &with_marks(200, &[100]), |_| {});
-    find_and_replace(cx, "mark", "mark");
-    assert_revealed(&view, cx, "打って探す", 100, Side::Below);
-    press(cx, &primary("enter"));
-    render(cx);
-    assert_revealed(&view, cx, "差分の行がないプレビュー", 100, Side::Below);
-    keys(cx, "s");
-    render(cx);
-    assert_revealed(
-        &view,
-        cx,
-        "差分の行が出て高くなったプレビュー",
-        100,
-        Side::Below,
+    act(cx, OpenFind);
+    keys(cx, "mark");
+    let found = room(&view, cx);
+    assert_eq!(found.row, 100, "{found:?}");
+    keys(cx, "<esc>");
+    let closed = room(&view, cx);
+    assert_eq!(
+        (closed.row, closed.top),
+        (found.row, found.top),
+        "バーを閉じたあと: {closed:?}"
     );
 }
 

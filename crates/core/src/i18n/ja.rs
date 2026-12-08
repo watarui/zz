@@ -42,7 +42,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (", ", "、"),
     (", then ", " → "),
     ("1 character", "1 文字"),
-    ("1 replacement", "1 件を置換"),
     (
         ": opens like the command palette and lists matching Ex commands as you type",
         ": はコマンドパレットのように開き、打つたびに合う Ex コマンドを並べる",
@@ -184,7 +183,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Append to a named register",
         "名前付きのレジスタの後ろに足す",
     ),
-    ("Apply", "適用"),
     ("Apply leftward", "左へ向けて当てる"),
     ("Apply to the selected cells", "選んだセルに当てる"),
     ("Apply to the selected lines", "選んだ行の全体に当てる"),
@@ -1277,7 +1275,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Play the last recorded macro (in Visual Line, once on each selected line)",
         "最後に記録したマクロを再生する（Visual Line では選んだ行ごとに 1 回）",
     ),
-    ("Preview", "プレビュー"),
     ("Previous Field of the Find Bar", "検索バーの前の欄へ"),
     ("Previous Item in the List", "一覧の前の項目へ"),
     ("Previous Tab", "前のタブ"),
@@ -2422,7 +2419,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} は true / false を指定してください",
     ),
     ("{} replaced", "{} 件置換しました"),
-    ("{} replacements", "{} 件を置換"),
     ("{} rows", "{} 行"),
     ("{} rows yanked", "{} rows yanked"),
     (
