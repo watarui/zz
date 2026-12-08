@@ -11,7 +11,7 @@ use zz_core::config::AppConfig;
 use zz_core::layout::invisibles::Blanks;
 use zz_core::syntax::Language;
 
-use super::editor::{TextChange, indent_guides, tab_size};
+use super::editor::{TextChange, TypingStep, indent_guides, tab_size};
 use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
@@ -150,10 +150,12 @@ impl DocumentView {
         for effect in self.document.handle(event, &self.config) {
             match effect {
                 DocumentEffect::TurnOffSoftWrap => self.turn_off_soft_wrap(window, cx),
-                // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
-                // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
+                // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す。Insert モードで打っている途中
+                // なら、打った分・あとで打つ分と別の段にする）。Vim は、カーソルが乗って行として覚えた終わりの空の
+                // 行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
-                    self.change_text(TextChange::Reload { text: &text }, window, cx);
+                    let change = TextChange::Reload { text: &text };
+                    self.change_text_outside_vim(change, TypingStep::Apart, window, cx);
                     #[cfg(test)]
                     self.applied.record_reload(self.editor.read(cx));
                     self.vim.machine.text_reloaded();

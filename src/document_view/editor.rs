@@ -8,6 +8,10 @@
 //! 戻すために前もって止めるが、待っている間に読み取り専用になった外部コマンドの結果のように前もって止められない
 //! ものも、ここで止まる。
 //!
+//! Vim のキーの依頼でなく Shell が自分の都合で書き換えるもの（テーマを選んだときの設定ファイル・ファイルの読み直し・
+//! 裏で動かした外部コマンドの出力・保存で足す末尾の改行）は、[`DocumentView::change_text_outside_vim`] を通し、
+//! Vim の Insert・置換モードで打っている途中の段と分けるかを決める（[`TypingStep`]）。
+//!
 //! 利用者がエディタコンポーネントに直接する編集（Vim を使わないときや Insert モードの打鍵・Backspace・改行）は、
 //! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
 //! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
@@ -404,6 +408,19 @@ impl TextChange<'_> {
     }
 }
 
+/// Shell が Vim の外から本文を書き換えるとき（[`DocumentView::change_text_outside_vim`]）、Vim の Insert・置換モードで
+/// 打っている途中の段とどうするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypingStep {
+    /// 打った分とも、あとで打つ分とも別の段にし、Vim には入力がここで切れたと知らせる（Vim の外でカーソルを
+    /// 動かしたときと同じ。知らせないと、Vim が覚えている入力の始まりが書き換えでずれて、`Ctrl-U` `Ctrl-W` が
+    /// 違う所まで消し、`.` が書き換えた所まで繰り返す）
+    Apart,
+    /// 打っている段に入れ、Vim にも知らせない（保存で足す末尾の改行。Insert モードの回数と `.` の記録を、保存の
+    /// 前後でつなぐ）
+    Within,
+}
+
 impl DocumentView {
     /// エディタ本体（右クリックメニューは呼ぶ側が付ける）
     pub(super) fn render_editor(&self, cx: &Context<Self>) -> Editor {
@@ -484,16 +501,40 @@ impl DocumentView {
         Verdict::Allow
     }
 
+    /// Vim の外から本文を書き換える（Vim のキーの依頼ではなく、Shell が自分の都合で変える: テーマを選んだときの
+    /// 設定ファイルの書き換え・ファイルの読み直し・裏で動かした外部コマンドの出力・保存で足す末尾の改行）。
+    /// 当てるのは [`Self::change_text`] で、Vim の Insert・置換モードで打っている途中の段とどうするかを `typing` で
+    /// 決める（[`TypingStep`]）。
+    ///
+    /// 読み取り専用・プレビューで利用者の編集を止めるなら、段も Vim も動かす前に断る
+    pub(super) fn change_text_outside_vim(
+        &mut self,
+        change: TextChange<'_>,
+        typing: TypingStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Verdict {
+        if change.is_edit() && self.admit_edit(cx) == Verdict::Block {
+            return Verdict::Block;
+        }
+        if typing == TypingStep::Within {
+            return self.change_text(change, window, cx);
+        }
+        self.catch_up_history(cx);
+        let cursor = self.editor.read(cx).cursor();
+        self.moved_while_typing(cursor, cx);
+        let verdict = self.change_text(change, window, cx);
+        self.cut_typing_step();
+        verdict
+    }
+
     /// 全文を `rewrite` で書き換える（ウインドウからの頼み。テーマを選んだときに、開いている設定ファイルの
     /// `theme.preset` の行を書き換える）。
     ///
     /// 変わった所だけを置き換える、利用者の編集 1 回にする（元に戻す 1 回で戻り、変更ありになる。読み取り専用なら
     /// 当てずに [`Verdict::Block`] を返す。知らせるのは [`Self::change_text`]）。カーソルは同じ文字の上に残す
     /// （変わった所の中にあれば、その頭へ）。変わる所がなければ何もしない。
-    ///
-    /// Vim の Insert・置換モードで打っている途中なら、打った分・あとで打つ分と別の段にし、Vim には入力がここで
-    /// 切れたと知らせる（Vim の外でカーソルを動かしたときと同じ。知らせないと、Vim が覚えている入力の始まりが
-    /// 書き換えでずれて、`Ctrl-U` などが違う所まで消す）
+    /// Vim の Insert・置換モードで打っている途中なら、打った分・あとで打つ分と別の段にする（[`TypingStep::Apart`]）
     pub fn rewrite_text(
         &mut self,
         rewrite: impl FnOnce(&str) -> String,
@@ -508,20 +549,13 @@ impl DocumentView {
         let Some(patch) = patch else {
             return Verdict::Allow;
         };
-        // 読み取り専用・プレビューなら、段も Vim も動かす前に断る
-        if self.admit_edit(cx) == Verdict::Block {
-            return Verdict::Block;
-        }
-        self.catch_up_history(cx);
-        self.moved_while_typing(cursor, cx);
         let change = TextChange::Replace {
             range: patch.old_range(),
             text: patch.new_text(),
         };
-        if self.change_text(change, window, cx) == Verdict::Block {
+        if self.change_text_outside_vim(change, TypingStep::Apart, window, cx) == Verdict::Block {
             return Verdict::Block;
         }
-        self.cut_typing_step();
         let cursor = patch.map_offset(cursor);
         self.select(cursor..cursor, cx);
         cx.notify();

@@ -433,7 +433,45 @@ fn filter_is_not_applied_when_the_lines_changed_while_waiting(cx: &mut TestAppCo
     );
 }
 
+/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
+#[gpui_kit::test]
+fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "b\nz\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":1!sort<enter>jAabc");
+    assert!(host.finish_command(0, Ok("a\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "a\nzabc\n");
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "xa\nzabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "a\nzabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "b\nzabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "b\nz\n");
+}
+
 // MARK: `:r !`
+
+/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
+#[gpui_kit::test]
+fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "one\ntwo\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r !date<enter>jAabc");
+    assert!(host.finish_command(0, Ok("today\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "one\nxtoday\ntwoabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\ntwoabc\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\ntwo\n");
+}
 
 /// 待っている間に差し込む位置より前を書き換えたら、出力は差し込まない（行の途中に入れない）
 #[gpui_kit::test]

@@ -22,7 +22,7 @@ use zz_core::app::document::{
 use zz_core::sheet::line_endings;
 use zz_core::vim::{ModeKind, Overwrite};
 
-use super::editor::TextChange;
+use super::editor::{TextChange, TypingStep};
 use super::notices::Severity;
 use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
@@ -229,7 +229,7 @@ impl DocumentView {
     }
 
     /// 書けたあとで、本文の末尾にも改行を足す（ふつうの編集なので元に戻せる。Vim の Insert モードの途中なら、
-    /// 打っている段に入る）。
+    /// 打っている段に入る: [`TypingStep::Within`]）。
     ///
     /// 選択とカーソルは動かさない: 末尾に足すので位置はずれないが、エディタコンポーネントは編集した所へカーソルを
     /// 寄せて選択を 1 つにするので、足す前の選択に戻す。エディタコンポーネントから選択の一覧は読めないので、戻せる
@@ -249,7 +249,7 @@ impl DocumentView {
             range: end..end,
             text: "\n",
         };
-        if self.change_text(change, window, cx) == Verdict::Block {
+        if self.change_text_outside_vim(change, TypingStep::Within, window, cx) == Verdict::Block {
             return;
         }
         self.editor.update(cx, |state, cx| {

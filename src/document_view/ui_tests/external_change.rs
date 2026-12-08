@@ -12,9 +12,12 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, FinalNewline};
+use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{count_close_requests, keys, message, open_in, save, text, text_cursor, without_vim};
+use super::{
+    count_close_requests, keys, message, mode, open_in, save, text, text_cursor, without_vim,
+};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, primary};
@@ -488,4 +491,62 @@ fn undoing_a_reload_goes_back_to_the_cursor_before_it(cx: &mut TestAppContext) {
         assert_eq!(text(&view, cx), "first line\nsecond\n", "{redo}");
         assert!(!unsaved(&view, cx));
     }
+}
+
+/// `one` の `/w/a.txt` を開き、Insert モードで行の頭に `typed` を打って保存し（変更なしになる）、ほかのアプリが
+/// `two` に書き換えてから戻った（Insert モードのまま読み直す）
+fn reloaded_while_typing<'a>(
+    cx: &'a mut TestAppContext,
+    typed: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "i");
+    keys(cx, typed);
+    save(&view, cx);
+    host.write_file("/w/a.txt", "two\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "two\n");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    (view, cx)
+}
+
+/// Insert モードで打っている途中に戻って読み直しても、読み直しは打った分とも、そのあとで打つ分とも別の段
+/// （Vim の外でカーソルを動かしたときと同じ）
+#[gpui_kit::test]
+fn a_reload_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
+    let (view, cx) = reloaded_while_typing(cx, "abc");
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "twox\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "two\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abcone\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\n");
+}
+
+/// Insert モードに入っただけで、まだ何も打っていなくても、読み直しのあとで打つ分は読み直しと別の段
+#[gpui_kit::test]
+fn typing_after_a_reload_in_insert_mode_is_a_step_of_its_own(cx: &mut TestAppContext) {
+    let (view, cx) = reloaded_while_typing(cx, "");
+    keys(cx, "x<esc>");
+    assert_eq!(text(&view, cx), "xtwo\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "two\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\n");
+}
+
+/// 読み直しで入力はそこで切れる: `Ctrl-U` は読み直したあとに打った分だけを消し、`.` は読み直したあとに打った分
+/// だけを繰り返す（Vim が覚えていた入力の始まりは、読み直す前のテキストの所）
+#[gpui_kit::test]
+fn typing_after_a_reload_starts_a_new_input(cx: &mut TestAppContext) {
+    let (view, cx) = reloaded_while_typing(cx, "abc");
+    keys(cx, "x<c-u>");
+    assert_eq!(text(&view, cx), "two\n");
+
+    let (view, cx) = reloaded_while_typing(cx, "abc");
+    keys(cx, "x<esc>.");
+    assert_eq!(text(&view, cx), "twoxx\n");
 }
