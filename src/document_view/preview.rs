@@ -26,7 +26,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
     ImageFormat, ImageSource, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent,
-    ListOffset, ParentElement, Pixels, Render, Resource, SharedUri, Styled, Window, div, px,
+    ListOffset, ParentElement, Pixels, Render, Resource, ScrollEvent, SharedUri, Styled, Window,
+    div, px,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
@@ -48,6 +49,8 @@ use crate::i18n::t;
 const READING_WIDTH: Pixels = px(820.);
 /// 左右の余白の最小
 const SIDE_MARGIN: Pixels = px(24.);
+/// 上下の余白（本文の頭と終わりが、タブバーとステータスバーに付かないように）
+const VERTICAL_MARGIN: Pixels = px(16.);
 
 /// 本文の場所に出す Markdown のプレビュー
 pub(super) struct PreviewPane {
@@ -271,22 +274,35 @@ impl Render for PreviewPane {
         let folder = self.folder.clone();
         let embedded = self.embedded.clone();
         let highlighter = self.code_highlighter(cx);
-        div().size_full().bg(editor_background(cx)).child(
-            TextView::new(&self.state)
-                .scrollable(true)
-                .selectable(true)
-                .shared_code_block_highlighter(highlighter)
-                .image_source(move |uri: &SharedUri| {
-                    Self::image_source(folder.as_deref(), &embedded, uri)
-                })
-                .on_link_click(|url, _, _, cx| {
-                    if opens_outside(url) {
-                        cx.open_url(url);
-                    }
-                })
-                .px(side)
-                .pt_2(),
-        )
+        div()
+            .size_full()
+            .bg(editor_background(cx))
+            // 余白は `TextView` の外側の箱にあり、流れる一覧の外なので、余白の上のホイールもここで一覧に渡す。
+            // 一覧の上のホイールは一覧が自分で受ける（ここで受けると 2 倍流れる）
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                let list = this.state.read(cx).list_state();
+                if list.viewport_bounds().contains(&event.position) {
+                    return;
+                }
+                list.scroll_by(-event.delta.pixel_delta(window.line_height()).y);
+                cx.notify();
+            }))
+            .child(
+                TextView::new(&self.state)
+                    .scrollable(true)
+                    .selectable(true)
+                    .shared_code_block_highlighter(highlighter)
+                    .image_source(move |uri: &SharedUri| {
+                        Self::image_source(folder.as_deref(), &embedded, uri)
+                    })
+                    .on_link_click(|url, _, _, cx| {
+                        if opens_outside(url) {
+                            cx.open_url(url);
+                        }
+                    })
+                    .px(side)
+                    .py(VERTICAL_MARGIN),
+            )
     }
 }
 
@@ -341,6 +357,9 @@ impl DocumentView {
         let columns = ColumnColors::current(&self.config, cx);
         let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cx));
         self.body = Body::Preview(pane);
+        // キーガイドはテキストのキーのものなので、作り直す（キーを通らないメニューからの切り替えでも、一覧を
+        // テキストでの置き場所のまま残さない）
+        self.restart_key_guide();
         if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
@@ -349,6 +368,8 @@ impl DocumentView {
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.has_focus(window, cx);
         self.body = Body::Text;
+        // キーガイドはプレビューのキーのものなので、作り直す（開くときと同じ）
+        self.restart_key_guide();
         self.reset_vim_to_normal(window, cx);
         if active {
             self.sync_focus(window, cx);

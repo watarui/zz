@@ -1329,3 +1329,23 @@ fn the_status_bar_in_the_preview_shows_the_question_mark_without_f1(cx: &mut Tes
     keys(cx, "q");
     assert_eq!(hint(&view, cx).as_deref(), Some("Space ?"));
 }
+
+/// 一覧を出したまま、キーを通らない切り替え（macOS のメニューバーの「Toggle Markdown Preview」）でテキストと
+/// プレビューを行き来したら、一覧は閉じる（前の本文での置き場所のまま残って、プレビューの頭や、テキストの
+/// 末尾の行のカーソルを隠さない）
+#[gpui_kit::test]
+fn switching_between_the_text_and_the_preview_without_keys_closes_the_overview(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    act(cx, crate::actions::TogglePreview);
+    assert!(previews(&view, cx));
+    assert_eq!(overview(&view, cx), None);
+    keys(cx, "?");
+    assert!(overview(&view, cx).is_some());
+    act(cx, crate::actions::TogglePreview);
+    assert!(!previews(&view, cx));
+    assert_eq!(overview(&view, cx), None);
+}

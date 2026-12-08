@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Entity, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::vim::{Toggle, VimOption};
 
@@ -145,6 +147,40 @@ fn keys_scroll_the_preview(cx: &mut TestAppContext) {
     assert!(page.0 > line.0 + 3, "{line:?} {page:?}");
     keys(cx, "k");
     assert!(scroll_top(&view, cx) < page);
+}
+
+/// 窓の `position` でホイールを下へ 3 行回したあとのスクロールの位置（先頭から回す）
+fn wheel_down_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    position: Point<Pixels>,
+) -> (usize, f32) {
+    keys(cx, "gg");
+    assert_eq!(scroll_top(view, cx), (0, 0.));
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        ..Default::default()
+    });
+    scroll_top(view, cx)
+}
+
+/// 左右と上の余白の上でホイールを回しても、本文の上と同じだけ流れる（余白は流れる一覧の外にある）
+#[gpui_kit::test]
+fn the_wheel_over_the_margins_scrolls_like_over_the_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
+    press(cx, toggle_key());
+    let size = cx.update(|window, _| window.viewport_size());
+    let middle = size.height / 2.;
+    let over_text = wheel_down_at(&view, cx, point(size.width / 2., middle));
+    assert!(over_text > (0, 0.), "{over_text:?}");
+    for margin in [
+        point(px(10.), middle),
+        point(size.width - px(40.), middle),
+        point(size.width / 2., px(4.)),
+    ] {
+        assert_eq!(wheel_down_at(&view, cx, margin), over_text, "{margin:?}");
+    }
 }
 
 /// コピーとすべてを選ぶは、プレビューの文字に当たる（下に隠したエディタのテキストには当たらない）
