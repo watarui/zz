@@ -61,6 +61,8 @@ const LAYERS: &[&[&str]] = &[
     &["palette_view"],
     // ウインドウ
     &["workspace"],
+    // 画面を出さないウインドウで場面を流すもの（ウインドウを作る。`scene-player` の feature のときだけ）
+    &["scene_player"],
 ];
 
 fn layer_of(module: &str) -> Option<usize> {

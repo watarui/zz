@@ -56,6 +56,13 @@ serde_json = "1.0.154"
 log = "0.4.35"
 # 外部コマンド（`:!` など）と git を取り消せる形で動かす・スレッドの間で値を渡す（GPUI も使っている版）
 smol = "2.0.2"
+# 動作確認の場面（scenes/*.toml）を読む。`scene-player` の feature のときだけ
+zz-scene = { path = "crates/scene", optional = true }
+
+[features]
+# 画面を出さずに場面を流して絵を撮る入口（macOS の `cargo xtask shot-mac` が付けて作る。配布物には入れない）。
+# ウインドウは上流の試験用の土台（画面を出さないウインドウと本物の描画）の上に作る
+scene-player = ["gpui-kit/test-support", "dep:zz-scene"]
 
 # 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。macOS と Linux で動かす
 # macOS だけ: アプリの設定（`NSUserDefaults`）を書く（キーを押し続けたときの文字の候補を止める）

@@ -9605,6 +9605,7 @@ dependencies = [
  "smol",
  "tree-sitter-nix",
  "zz-core",
+ "zz-scene",
 ]
 
 [[package]]

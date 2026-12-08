@@ -44,6 +44,8 @@ mod registry;
 #[cfg(test)]
 mod retired_names_tests;
 mod rope_text;
+#[cfg(all(feature = "scene-player", target_os = "macos"))]
+mod scene_player;
 mod session;
 mod shortcuts;
 mod tab_content;
@@ -70,6 +72,11 @@ use workspace::Workspace;
 const USAGE_ERROR: u8 = 2;
 
 fn main() -> ExitCode {
+    // 場面の再生を頼まれたとき（`cargo xtask shot-mac` が起動する）は、ウインドウを出さずに場面を流して終わる
+    #[cfg(all(feature = "scene-player", target_os = "macos"))]
+    if let Some(code) = scene_player::run_if_requested() {
+        return code;
+    }
     // `--help` `--version` `--keys` と使い方の誤りは、ウインドウもログも作らずに終わる
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     // 書けなくても（`zz --help | head -1` で読み手が先に閉じたなど）落とさない
