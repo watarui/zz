@@ -69,6 +69,36 @@ fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
     );
 }
 
+/// 言語を plain text に替えたら、前の言語の折りたたみの候補（行番号の横の印）を残さない。
+/// ほかの言語に戻したら、その言語の候補がまた入る
+#[gpui_kit::test]
+fn plain_text_drops_the_folds_of_the_previous_language(cx: &mut TestAppContext) {
+    use gpui_kit::Entity;
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+
+    use super::super::DocumentView;
+
+    let folds = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.editor.read(cx).fold_candidates().len())
+    };
+    let choose = |view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str| {
+        let language = crate::languages::current().by_name(name).unwrap();
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let choice = LanguageChoice::of(&language, false);
+                view.send_document(DocumentEvent::Choose(choice), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let (view, cx) = open(cx, "a.rs", "fn f() {\n    g();\n}\n", |_| {});
+    assert!(folds(&view, cx) > 0, "Rust の関数は折りたためる");
+    choose(&view, cx, zz_core::syntax::PLAIN_NAME);
+    assert_eq!(folds(&view, cx), 0, "plain text にしたら印を残さない");
+    choose(&view, cx, "Rust");
+    assert!(folds(&view, cx) > 0, "Rust に戻したら、また折りたためる");
+}
+
 /// Vim の `gc` は言語の行のコメントの記号で付け外しする。記号のない言語（plain text・Markdown）では知らせて
 /// 何もしない（誤りの色にしない）。言語を切り替えたら合わせる
 #[gpui_kit::test]

@@ -159,6 +159,10 @@ impl DocumentView {
                 state.set_highlighter_factory(highlight::factory(&colors), cx);
             }
             state.set_highlighter(name, cx);
+            // 前の言語の折りたたみの候補を消す。エディタコンポーネントは、色付けのない言語（plain text）にすると
+            // 候補を作り直さず、前の言語の候補（行番号の横の折りたたみの印）を残す。色付けのある言語なら、次の描画で
+            // 新しい言語の候補が入る
+            state.apply_highlighter_fold_candidates(Vec::new(), cx);
         });
         if plugs_in {
             self.applied.column_colors = colors;
