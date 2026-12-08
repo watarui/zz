@@ -11,13 +11,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::config::FinalNewline;
+use zz_core::config::{AppConfig, FinalNewline};
 
 use super::super::DocumentView;
-use super::{count_close_requests, keys, message, open_in, save, text, text_cursor};
+use super::{count_close_requests, keys, message, open_in, save, text, text_cursor, without_vim};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::act;
+use crate::test_support::{act, primary};
 
 /// 止めたときの知らせ（Vim を使っているとき。仮の文言）
 const CHANGED_ELSEWHERE: &str =
@@ -459,4 +459,33 @@ fn returning_reloads_a_read_only_tab(cx: &mut TestAppContext) {
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "from vim\n");
     assert!(view.read_with(cx, |view, _| view.is_read_only()));
+}
+
+/// 読み直しも元に戻す 1 段: 戻すと読み直す前のテキストと、読み直す前に乗っていた所（Neovim と同じく、段が覚えた
+/// 変える前のカーソル）。やり直すと読み直したテキスト（Vim を使わないときも）
+#[gpui_kit::test]
+fn undoing_a_reload_goes_back_to_the_cursor_before_it(cx: &mut TestAppContext) {
+    let (undo, redo) = (
+        format!("<{}>", primary("z")),
+        format!("<{}>", primary("shift-z")),
+    );
+    let vim = ["jjl", "u", "<c-r>"];
+    let plain = ["<down><down><right>", &undo, &redo];
+    for ([moves, undo, redo], configure) in
+        [(vim, (|_| {}) as fn(&mut AppConfig)), (plain, without_vim)]
+    {
+        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\nthree\n"));
+        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        keys(cx, moves);
+        host.write_file("/w/a.txt", "first line\nsecond\n");
+        return_to(&view, cx);
+        assert_eq!(text(&view, cx), "first line\nsecond\n");
+        keys(cx, undo);
+        assert_eq!(text(&view, cx), "one\ntwo\nthree\n", "{undo}");
+        assert_eq!(view.read_with(cx, DocumentView::position), "3:2", "{undo}");
+        assert!(unsaved(&view, cx));
+        keys(cx, redo);
+        assert_eq!(text(&view, cx), "first line\nsecond\n", "{redo}");
+        assert!(!unsaved(&view, cx));
+    }
 }

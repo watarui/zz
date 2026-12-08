@@ -9,6 +9,7 @@ use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::encoding::{FileMode, TextEncoding};
 use zz_core::vim::ModeKind;
 
+use super::super::DocumentView;
 use super::{
     count_close_requests, message, mode, open_in, open_untitled, plain_table, save, selected,
     shows, text, text_cursor, without_vim,
@@ -267,6 +268,40 @@ fn saving_adds_a_final_newline_when_configured(cx: &mut TestAppContext) {
     keys(cx, "u");
     assert_eq!(text(&view, cx), "ab\ncd");
     assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// 足した改行は、前の編集と別の 1 段。元に戻しても、やり直しても、カーソルは動かない（Vim を使わないときも）
+#[gpui_kit::test]
+fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppContext) {
+    let (undo, redo) = (
+        format!("<{}>", primary("z")),
+        format!("<{}>", primary("shift-z")),
+    );
+    let vim = ["jxggl", "u", "<c-r>"];
+    let plain = ["<down><delete><up><right>", &undo, &redo];
+    for ([edit, undo, redo], configure) in [
+        (vim, add_final_newline as fn(&mut AppConfig)),
+        (plain, |config: &mut AppConfig| {
+            add_final_newline(config);
+            without_vim(config);
+        }),
+    ] {
+        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
+        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        let state = |cx: &mut VisualTestContext| {
+            (text(&view, cx), view.read_with(cx, DocumentView::position))
+        };
+        keys(cx, edit);
+        save(&view, cx);
+        assert_eq!(state(cx), ("ab\nd\n".into(), "1:2".into()), "{edit}");
+        keys(cx, undo);
+        assert_eq!(state(cx), ("ab\nd".into(), "1:2".into()), "{undo}");
+        keys(cx, redo);
+        assert_eq!(state(cx), ("ab\nd\n".into(), "1:2".into()), "{redo}");
+        keys(cx, undo);
+        keys(cx, undo);
+        assert_eq!(state(cx), ("ab\ncd".into(), "2:1".into()), "{undo}{undo}");
+    }
 }
 
 /// 行末で打っている途中に保存しても、カーソルは足した改行の前に残り、続けて打てる
