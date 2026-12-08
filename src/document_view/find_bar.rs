@@ -497,11 +497,13 @@ impl DocumentView {
         self.open_bar_at(Field::Replacement, window, cx);
     }
 
-    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる
+    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる。2 文字で跳ぶ途中ならやめる
+    /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻ると札が残ったまま、次の 1 打で跳んでしまう）
     fn open_bar_at(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuses_find_in_preview(cx) {
             return;
         }
+        self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::Show(field), window, cx);
     }
 

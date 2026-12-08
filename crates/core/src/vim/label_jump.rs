@@ -1,7 +1,8 @@
 //! 2 文字で跳ぶ（`gs`）の候補と札
 //!
-//! `gs` のあとに打った文字の並び（打った文字そのまま。正規表現ではない）に合う所（候補）を、画面に見えている行から
+//! `gs` のあとに打った文字の並び（打った文字そのまま。正規表現ではない）に合う所（候補）を、画面に見えている所から
 //! 全部探し（カーソルの前も後ろも）、候補ごとに 1 文字の札を配る。札を打つと、その候補の頭へ跳ぶ。
+//! 候補は頭から終わりまで見えているものだけ（折り返した行の、見えていない所にかかる一致には札を描けない）。
 //! ここは画面に触らない関数だけ。キーの受け方は `engine/label_jump.rs`、描くのは Shell。
 //!
 //! 札の決まり:
@@ -14,16 +15,16 @@
 //! 探せるのは ASCII の英数・記号だけ（Normal・Visual では日本語入力がオンでもキーは英数のまま届くので、変換しないと
 //! 打てない文字は探せない）。
 
-use std::ops::{Range, RangeInclusive};
+use std::ops::Range;
 
 use crate::pattern::CaseSensitivity;
-use crate::text::TextSource;
+use crate::text::{TextSource, floor_char_boundary};
 
 /// 札に使う文字（配る順。ホーム列から）
 pub const LABELS: &str = "asdfghjklqwertyuiopzxcvbnm";
 
-/// 1 行で探すのは、行頭からこのバイト数まで（改行のないとても長い行で、打つたびに遅くならないように）。
-/// 一致はこの中で終わるものだけ
+/// 1 行で探すのは、見えている所の頭（行頭か、その行の見えている所の頭）からこのバイト数まで（改行のないとても長い
+/// 行で、打つたびに遅くならないように）。一致はこの中で終わるものだけ
 pub const LINE_LIMIT: usize = 64 * 1024;
 
 /// 続く文字を読むために、探す所より先に読むバイト数（UTF-8 の 1 文字は 4 バイトまで）
@@ -46,7 +47,8 @@ struct Found {
     next: Option<char>,
 }
 
-/// 打った文字の並び `typed` に合う所を、行 `lines` から探して札を配る（オフセットの順）。
+/// 打った文字の並び `typed` に合う所を、見えている所 `visible`（テキストのバイトの範囲の並び。重なっても、
+/// 順が前後してもよい）から探して札を配る（オフセットの順）。候補は頭から終わりまで、つながって見えているもの。
 ///
 /// `case` は大文字・小文字の区別（`/` の検索と同じく ignorecase と smartcase で決めたもの）。`cursor` はカーソル
 /// （Visual モードなら選択の動く側の端）で、近い候補から札を配る。`previous` は 1 つ前の候補（文字を足す・消す前）で、
@@ -54,13 +56,13 @@ struct Found {
 #[must_use]
 pub fn targets<T: TextSource + ?Sized>(
     text: &T,
-    lines: &RangeInclusive<usize>,
+    visible: &[Range<usize>],
     typed: &str,
     case: CaseSensitivity,
     cursor: usize,
     previous: &[JumpTarget],
 ) -> Vec<JumpTarget> {
-    let found = find(text, lines, typed, case);
+    let found = find(text, visible, typed, case);
     let labels = labels(&found, case, cursor, text.line_of(cursor), previous);
     found
         .into_iter()
@@ -72,10 +74,28 @@ pub fn targets<T: TextSource + ?Sized>(
         .collect()
 }
 
-/// `typed` に合う所を、行の順・行の中の位置の順に全部（重なってもよい）
+/// 見えている所を、頭の順に、重なる・つながるものをまとめて並べる（テキストの長さまで）
+fn merged(visible: &[Range<usize>], length: usize) -> Vec<Range<usize>> {
+    let mut sorted: Vec<Range<usize>> = visible
+        .iter()
+        .map(|range| range.start.min(length)..range.end.min(length))
+        .filter(|range| !range.is_empty())
+        .collect();
+    sorted.sort_by_key(|range| range.start);
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in sorted {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// `typed` に合う所を、`visible` の中から位置の順に全部（重なってもよい）
 fn find<T: TextSource + ?Sized>(
     text: &T,
-    lines: &RangeInclusive<usize>,
+    visible: &[Range<usize>],
     typed: &str,
     case: CaseSensitivity,
 ) -> Vec<Found> {
@@ -83,17 +103,38 @@ fn find<T: TextSource + ?Sized>(
     if needle.is_empty() || !typed.is_ascii() {
         return Vec::new();
     }
-    let last = text.line_count() - 1;
     let mut found = Vec::new();
-    for line in *lines.start()..=(*lines.end()).min(last) {
-        let start = text.line_start(line);
-        let end = if line < last {
+    for range in merged(visible, text.len()) {
+        find_in(text, &range, needle, case, &mut found);
+    }
+    found
+}
+
+/// `needle` に合う所を、つながって見えている所 `visible` の中から探して `found` に足す
+fn find_in<T: TextSource + ?Sized>(
+    text: &T,
+    visible: &Range<usize>,
+    needle: &[u8],
+    case: CaseSensitivity,
+    found: &mut Vec<Found>,
+) {
+    let from = floor_char_boundary(text, visible.start);
+    let to = visible.end;
+    let last = text.line_count() - 1;
+    for line in text.line_of(from)..=text.line_of(to) {
+        let line_end = if line < last {
             text.line_start(line + 1) - 1
         } else {
             text.len()
         };
+        let start = text.line_start(line).max(from);
+        let end = line_end.min(to);
+        if start >= end {
+            continue;
+        }
         let searched = end.min(start + LINE_LIMIT);
-        let mut read = end.min(searched + NEXT_CHAR_BYTES);
+        // 続く文字は、見えている所の外でも読む（札にしない文字を決めるため）
+        let mut read = line_end.min(searched + NEXT_CHAR_BYTES);
         while !text.is_char_boundary(read) {
             read -= 1;
         }
@@ -117,7 +158,6 @@ fn find<T: TextSource + ?Sized>(
             }
         }
     }
-    found
 }
 
 /// 候補ごとの札（`found` と同じ順）
@@ -190,14 +230,18 @@ pub fn nearest<'t, T: TextSource + ?Sized>(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "見えている所（範囲の並び）が 1 つだけの例を書く"
+)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
     use crate::text::StringText;
 
-    fn all_lines(text: &StringText) -> RangeInclusive<usize> {
-        0..=text.line_count() - 1
+    fn everything(text: &StringText) -> Vec<Range<usize>> {
+        vec![0..text.len()]
     }
 
     /// 候補を「頭のオフセットと札」で並べる（札がなければ `-`）
@@ -211,7 +255,7 @@ mod tests {
     fn found(text: &str, typed: &str, cursor: usize) -> Vec<JumpTarget> {
         let text = StringText::new(text);
         let case = crate::vim::state::CaseOptions::default().sensitivity(typed);
-        targets(&text, &all_lines(&text), typed, case, cursor, &[])
+        targets(&text, &everything(&text), typed, case, cursor, &[])
     }
 
     #[test]
@@ -263,14 +307,21 @@ mod tests {
     #[test]
     fn a_target_keeps_its_label_while_typing() {
         let text = StringText::new("abx aby abz");
-        let lines = all_lines(&text);
-        let first = targets(&text, &lines, "a", CaseSensitivity::Insensitive, 8, &[]);
+        let visible = everything(&text);
+        let first = targets(&text, &visible, "a", CaseSensitivity::Insensitive, 8, &[]);
         assert_eq!(shown(&first), [(0, 'd'), (4, 's'), (8, 'a')]);
-        let second = targets(&text, &lines, "ab", CaseSensitivity::Insensitive, 8, &first);
+        let second = targets(
+            &text,
+            &visible,
+            "ab",
+            CaseSensitivity::Insensitive,
+            8,
+            &first,
+        );
         assert_eq!(shown(&second), [(0, 'd'), (4, 's'), (8, 'a')]);
         let third = targets(
             &text,
-            &lines,
+            &visible,
             "aby",
             CaseSensitivity::Insensitive,
             8,
@@ -278,7 +329,14 @@ mod tests {
         );
         assert_eq!(shown(&third), [(4, 's')]);
         // 消して戻っても、残っていた候補の札は同じ。ほかの候補には空いている札を近い順に
-        let back = targets(&text, &lines, "ab", CaseSensitivity::Insensitive, 8, &third);
+        let back = targets(
+            &text,
+            &visible,
+            "ab",
+            CaseSensitivity::Insensitive,
+            8,
+            &third,
+        );
         assert_eq!(shown(&back), [(0, 'd'), (4, 's'), (8, 'a')]);
     }
 
@@ -286,22 +344,67 @@ mod tests {
     fn a_kept_label_that_now_continues_a_target_is_given_again() {
         // 「a」で 4 の候補が「s」をもらう。「ab」にすると 0 の候補の後ろが「s」になるので、4 の候補は配り直す
         let text = StringText::new("abs ab");
-        let lines = all_lines(&text);
-        let first = targets(&text, &lines, "a", CaseSensitivity::Insensitive, 0, &[]);
+        let visible = everything(&text);
+        let first = targets(&text, &visible, "a", CaseSensitivity::Insensitive, 0, &[]);
         assert_eq!(shown(&first), [(0, 'a'), (4, 's')]);
-        let second = targets(&text, &lines, "ab", CaseSensitivity::Insensitive, 0, &first);
+        let second = targets(
+            &text,
+            &visible,
+            "ab",
+            CaseSensitivity::Insensitive,
+            0,
+            &first,
+        );
         assert_eq!(shown(&second), [(0, 'a'), (4, 'd')]);
     }
 
     #[test]
-    fn only_the_given_lines_are_searched() {
+    fn only_what_is_visible_is_searched() {
         let text = StringText::new("ab\nab\nab\nab");
-        let targets = targets(&text, &(1..=2), "ab", CaseSensitivity::Insensitive, 3, &[]);
+        let targets = targets(&text, &[3..9], "ab", CaseSensitivity::Insensitive, 3, &[]);
         assert_eq!(shown(&targets), [(3, 'a'), (6, 's')]);
-        // 行の数を越えた所は最後の行まで
+        // テキストの長さを越えた所は末尾まで
         let text = StringText::new("ab");
-        let beyond = super::targets(&text, &(0..=9), "ab", CaseSensitivity::Insensitive, 0, &[]);
+        let beyond = super::targets(&text, &[0..99], "ab", CaseSensitivity::Insensitive, 0, &[]);
         assert_eq!(shown(&beyond), [(0, 'a')]);
+    }
+
+    /// 折り返した行の途中から見えているとき・途中まで見えているときは、見えている所に収まる一致だけ。
+    /// 見えている所の端にかかる一致は外す
+    #[test]
+    fn a_match_cut_by_the_visible_edge_is_left_out() {
+        let text = StringText::new("ab ab ab ab");
+        let case = CaseSensitivity::Insensitive;
+        // 3 から 10 まで見えている（頭の「ab」と、末尾の「ab」の「b」は見えない）
+        let targets = targets(&text, &[3..10], "ab", case, 3, &[]);
+        assert_eq!(shown(&targets), [(3, 'a'), (6, 's')]);
+        // 一致の途中から見えていれば、その一致は外す
+        let starts: Vec<usize> = super::targets(&text, &[1..11], "ab", case, 3, &[])
+            .iter()
+            .map(|target| target.range.start)
+            .collect();
+        assert_eq!(starts, [3, 6, 9]);
+    }
+
+    /// 見えている所が離れていれば（折り返さない長い行を横にスクロールしている）、それぞれの中だけ。
+    /// 順が前後しても、重なっても、つながっていても同じ（つながった所をまたぐ一致は候補）
+    #[test]
+    fn visible_parts_are_searched_one_by_one() {
+        let text = StringText::new("ab ab ab\nab ab ab");
+        let case = CaseSensitivity::Insensitive;
+        let starts = |visible: &[Range<usize>]| -> Vec<usize> {
+            targets(&text, visible, "ab", case, 0, &[])
+                .iter()
+                .map(|target| target.range.start)
+                .collect()
+        };
+        assert_eq!(starts(&[3..6, 12..15]), [3, 12]);
+        assert_eq!(starts(&[12..15, 3..6]), [3, 12]);
+        assert_eq!(starts(&[3..5, 4..6]), [3]);
+        assert_eq!(starts(&[3..4, 4..5]), [3]);
+        // 一致の途中で切れて、間が見えていない
+        assert_eq!(starts(&[0..4, 5..8]), [0, 6]);
+        assert_eq!(starts(&[]), Vec::<usize>::new());
     }
 
     #[test]
@@ -350,7 +453,14 @@ mod tests {
     #[test]
     fn the_nearest_target_is_on_the_nearest_line() {
         let text = StringText::new("ab\nxxxxxxxxx ab\nab");
-        let targets = targets(&text, &(0..=2), "ab", CaseSensitivity::Insensitive, 5, &[]);
+        let targets = targets(
+            &text,
+            &everything(&text),
+            "ab",
+            CaseSensitivity::Insensitive,
+            5,
+            &[],
+        );
         let nearest = nearest(&text, &targets, 5).map(|target| target.range.start);
         assert_eq!(nearest, Some(13));
         assert_eq!(super::nearest(&text, &[], 5), None);
@@ -368,7 +478,7 @@ mod tests {
             .collect()
     }
 
-    /// 探す文字・テキスト（絵文字・結合文字・タブ・全角を混ぜる）・見えている行・カーソルを適当に作る。
+    /// 探す文字・テキスト（絵文字・結合文字・タブ・全角を混ぜる）・見えている所（頭と長さのバイト）・カーソルを適当に作る。
     /// テキストと足す文字には札の字（s d）も混ぜて、札にしたい字が続く文字とぶつかるようにする
     fn case_strategy() -> impl Strategy<Value = (String, String, String, usize, usize, usize)> {
         (
@@ -376,24 +486,24 @@ mod tests {
             "[abAB]{1,2}",
             "[absdAB]{0,2}",
             0usize..100,
-            0usize..8,
-            0usize..8,
+            0usize..100,
+            0usize..100,
         )
     }
 
     proptest! {
-        /// 札は重ならず、どの札も候補に続く文字（区別しないなら小文字にしたもの）と同じでない。候補は見えている行の
-        /// 中の、打った並びに合う文字の境界の所
+        /// 札は重ならず、どの札も候補に続く文字（区別しないなら小文字にしたもの）と同じでない。候補は見えている所に
+        /// 収まる、打った並びに合う文字の境界の所。見えている所の中の合う所は全部候補にする
         #[test]
         fn labels_are_unique_and_never_continue_a_target(
             (text, typed, _, cursor, first, count) in case_strategy()
         ) {
             let text = StringText::new(text);
-            let last = text.line_count() - 1;
-            let lines = first.min(last)..=(first + count).min(last);
-            let cursor = crate::text::floor_char_boundary(&text, cursor.min(text.len()));
+            let first = floor_char_boundary(&text, first.min(text.len()));
+            let visible = first..first + count;
+            let cursor = floor_char_boundary(&text, cursor.min(text.len()));
             let case = crate::vim::state::CaseOptions::default().sensitivity(&typed);
-            let targets = targets(&text, &lines, &typed, case, cursor, &[]);
+            let targets = targets(&text, std::slice::from_ref(&visible), &typed, case, cursor, &[]);
             let continuing = continuing(&text, &targets, case);
             let labels: Vec<char> = targets.iter().filter_map(|target| target.label).collect();
             let mut unique = labels.clone();
@@ -411,13 +521,29 @@ mod tests {
             }
             for target in &targets {
                 prop_assert!(text.is_char_boundary(target.range.start));
-                prop_assert!(lines.contains(&text.line_of(target.range.start)));
+                prop_assert!(visible.start <= target.range.start && target.range.end <= visible.end);
                 let matched = text.slice(target.range.clone());
                 match case {
                     CaseSensitivity::Sensitive => prop_assert_eq!(&matched, &typed),
                     CaseSensitivity::Insensitive => prop_assert!(matched.eq_ignore_ascii_case(&typed)),
                 }
             }
+            // 見落としがない（見えている所に収まる合う所は全部候補。テキストは短いので行の長さの上限は効かない）
+            let all = text.slice(0..text.len());
+            let end = visible.end.min(text.len());
+            let expected: Vec<usize> = (visible.start..end)
+                .filter(|&at| at + typed.len() <= end)
+                .filter(|&at| all.is_char_boundary(at) && all.is_char_boundary(at + typed.len()))
+                .filter(|&at| {
+                    let candidate = &all[at..at + typed.len()];
+                    match case {
+                        CaseSensitivity::Sensitive => candidate == typed,
+                        CaseSensitivity::Insensitive => candidate.eq_ignore_ascii_case(&typed),
+                    }
+                })
+                .collect();
+            let starts: Vec<usize> = targets.iter().map(|target| target.range.start).collect();
+            prop_assert_eq!(starts, expected);
         }
 
         /// 文字を足しても消しても、前に札があった候補は、その札が続く文字にならない限り同じ札のまま
@@ -426,14 +552,14 @@ mod tests {
             (text, typed, more, cursor, _, _) in case_strategy()
         ) {
             let text = StringText::new(text);
-            let lines = all_lines(&text);
-            let cursor = crate::text::floor_char_boundary(&text, cursor.min(text.len()));
+            let visible = everything(&text);
+            let cursor = floor_char_boundary(&text, cursor.min(text.len()));
             let options = crate::vim::state::CaseOptions::default();
             let longer = format!("{typed}{more}");
             for (from, to) in [(&typed, &longer), (&longer, &typed)] {
-                let before = targets(&text, &lines, from, options.sensitivity(from), cursor, &[]);
+                let before = targets(&text, &visible, from, options.sensitivity(from), cursor, &[]);
                 let case = options.sensitivity(to);
-                let after = targets(&text, &lines, to, case, cursor, &before);
+                let after = targets(&text, &visible, to, case, cursor, &before);
                 let continuing = continuing(&text, &after, case);
                 for target in &after {
                     let kept = before

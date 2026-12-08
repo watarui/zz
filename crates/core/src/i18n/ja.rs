@@ -1975,6 +1975,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The undo history did not match the text, so it was cleared (nothing was undone)",
         "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
     ),
+    (
+        "The view moved, so gs stopped (type gs again)",
+        "見えている所が変わったので、gs をやめました（もう一度 gs を打ってください）",
+    ),
     ("The whole line", "行全体"),
     ("The whole row", "行全体"),
     ("Theme set to {}", "テーマを {} にしました"),

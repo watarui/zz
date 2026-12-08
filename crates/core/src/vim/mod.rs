@@ -330,9 +330,15 @@ impl Vim {
     /// 画面は、一致を塗り、札を一致のすぐ後ろの文字の上に重ねて描く
     #[must_use]
     pub fn jump_targets(&self) -> &[JumpTarget] {
-        self.label_jump
-            .as_ref()
-            .map_or(&[], |jump| jump.targets.as_slice())
+        self.label_jump.as_ref().map_or(&[], LabelJump::targets)
+    }
+
+    /// 次の入力で、見えている文字（[`Viewport::visible_text`]）を読むかもしれないか: 跳ぶ途中か、キーを打ちかけて
+    /// いる（跳ぶキー `gs` は `g` のあとに打つので、打ちかけがなければ跳び始めない）。Shell は、見えている文字を
+    /// 段ごとに位置を当てて求めるので、要るときだけ求める
+    #[must_use]
+    pub fn needs_visible_text(&self) -> bool {
+        self.label_jump.is_some() || !self.pending.is_idle()
     }
 
     /// 2 文字で跳ぶキーの書き方（表の行から。`gs`）。表に跳ぶキーがなければ `None`（設定で切った）

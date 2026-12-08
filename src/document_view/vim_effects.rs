@@ -112,8 +112,12 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
 /// Vim には、全部見えている段（上下の端で欠けた段を除く。[`Screen::full_rows`]）の行だけを渡す（`H` `L` や
 /// `Ctrl-Y` が欠けた行へカーソルを置くと、[`DocumentView::reveal_cursor`] が見える所へスクロールし直す）。
 /// 余白（`scroll_margin`）は、キーで動いたあとに空ける段の数と同じ。折り返した行は、端の段が見えていれば
-/// 見えている行に数える
-pub(super) fn viewport(state: &EditorState) -> Viewport {
+/// 見えている行に数える。
+///
+/// `with_text` なら、2 文字で跳ぶ（`gs`）の候補を探す所（[`Viewport::visible_text`]）も求める。全部見えている段の、
+/// 段ごとの見えている文字（折り返さない長い行を横にスクロールしていれば、見えている所だけ）。段ごとに位置を
+/// 当てて求めるので、キーのたびには求めない（Vim が要るとき: [`zz_core::vim::Vim::needs_visible_text`]）
+pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
     let Some(screen) = Screen::of(state) else {
         return Viewport::default();
     };
@@ -125,11 +129,47 @@ pub(super) fn viewport(state: &EditorState) -> Viewport {
     let first = full.start.min(last_row);
     let last = full.end.saturating_sub(1).clamp(first, last_row);
     let lines = map.display_row_to_buffer_line(first)..=map.display_row_to_buffer_line(last);
+    let visible_text = if with_text {
+        visible_text(state, first..last + 1)
+    } else {
+        None
+    };
     Viewport {
         page_lines: lines.clone().count(),
         visible_lines: Some(lines),
         scroll_margin: super::editor::scroll_margin(screen.rows()),
+        visible_text,
     }
+}
+
+/// 2 文字で跳ぶの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に
+/// スクロールしていれば、見えている所だけ）。上下の端で欠けて見えている段は除く（札が欠けて読めない）。
+/// 描く前なら `None`
+fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usize>>> {
+    let map = state.display_map();
+    let text = RopeText(state.text());
+    let text_row = |rows: Range<usize>| {
+        rows.into_iter()
+            .find(|&row| map.display_row_to_wrap_row(row).is_some())
+    };
+    let row_start = |row: usize| {
+        let point = map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0));
+        text.line_start(point.line) + point.col
+    };
+    let lines = super::match_marks::visible_bytes(state)?;
+    // 全部見えている段の頭から、そのあとの最初の文字の段の頭まで（差分の空きの段は飛ばす）
+    let Some(top) = text_row(rows.clone()) else {
+        return Some(Vec::new());
+    };
+    let start = row_start(top);
+    let end = text_row(rows.end..map.display_row_count()).map_or(text.len(), row_start);
+    Some(
+        lines
+            .into_iter()
+            .map(|(_, bytes)| bytes.start.max(start)..bytes.end.min(end))
+            .filter(|bytes| !bytes.is_empty())
+            .collect(),
+    )
 }
 
 /// 表示をスクロールする依頼か（`Ctrl-E` `Ctrl-Y` `Ctrl-D` `Ctrl-F` `zt` `zz` `zb` など）
@@ -276,7 +316,7 @@ impl DocumentView {
         let view = View {
             text: &RopeText(state.text()),
             selection: state.selected_range(),
-            viewport: viewport(state),
+            viewport: viewport(state, self.vim.machine.needs_visible_text()),
             changes: self
                 .body
                 .diff_marks()
@@ -289,12 +329,17 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
+        let jumping = !self.vim.machine.jump_targets().is_empty();
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
         log::trace!(
             "vim {event:?} {mode:?} -> {:?} {reaction:?}",
             self.vim.mode()
         );
+        // 2 文字で跳ぶの終わり（札で跳んだ先・やめた）。札を出していた途中だけ
+        if jumping && self.vim.machine.jump_targets().is_empty() {
+            log::debug!("label jump ended by {event:?} -> {reaction:?}");
+        }
         reaction
     }
 

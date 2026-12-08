@@ -273,6 +273,9 @@ pub enum Notice {
     NoLineComment,
     /// `gs`（2 文字で跳ぶ）で、画面の見えている行がまだ分からない（描く前。Vim にはない知らせなので、訳して出す）
     ScreenNotDrawn,
+    /// `gs`（2 文字で跳ぶ）の途中で、見えている所が変わったのでやめた（札は前に見えていた所に配ったもの。
+    /// Vim にはない知らせなので、訳して出す）
+    ViewMoved,
     /// E348
     NoStringUnderCursor,
     /// E486
@@ -320,6 +323,7 @@ impl Notice {
                 | Self::Marks(_)
                 | Self::NoLineComment
                 | Self::ScreenNotDrawn
+                | Self::ViewMoved
                 | Self::CharacterCode(_)
                 | Self::CharacterBytes(_)
         )
@@ -334,6 +338,9 @@ impl Notice {
             ))),
             Self::ScreenNotDrawn => Some(crate::i18n::Message::new(crate::text!(
                 "The screen is not drawn yet, so gs does nothing"
+            ))),
+            Self::ViewMoved => Some(crate::i18n::Message::new(crate::text!(
+                "The view moved, so gs stopped (type gs again)"
             ))),
             _ => None,
         }
@@ -351,6 +358,7 @@ impl fmt::Display for Notice {
                 f.write_str("This language has no line comment, so gc does nothing")
             }
             Self::ScreenNotDrawn => f.write_str("The screen is not drawn yet, so gs does nothing"),
+            Self::ViewMoved => f.write_str("The view moved, so gs stopped (type gs again)"),
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
             Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
             Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),

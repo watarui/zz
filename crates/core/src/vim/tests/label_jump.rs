@@ -1,8 +1,12 @@
 //! 2 文字で跳ぶ（`gs`）の状態機械: 札で跳ぶ・やめる・Backspace・Enter・Visual・数・ジャンプリスト・マクロ・
-//! 見えている行が分からないとき・設定で切ったとき。
+//! 見えている所が分からないとき・途中で変わったとき・設定で切ったとき。
 //!
 //! Neovim の `gs` は数の秒だけ待つキーで、この跳ぶ動きは Neovim の本体にないので、Neovim とは比べない。
 //! 候補と札の決まりそのものは `vim/label_jump.rs` の単体テストと proptest が見る。
+#![expect(
+    clippy::single_range_in_vec_init,
+    reason = "見えている所（範囲の並び）が 1 つだけの例を書く"
+)]
 
 use proptest::prelude::*;
 
@@ -13,16 +17,17 @@ use crate::vim::keymap::{self, Lead, Place};
 use crate::vim::state::Mode;
 use crate::vim::{Event, ModeKind, Settings, Waiting};
 
-/// 全部の行が見えている画面で始める
+/// 全部が見えている画面で始める
 fn on_screen(marked: &str) -> Harness {
     let mut harness = Harness::new(marked);
-    show_all_lines(&mut harness);
+    show_everything(&mut harness);
     harness
 }
 
-fn show_all_lines(harness: &mut Harness) {
+fn show_everything(harness: &mut Harness) {
     let last = harness.text.line_count() - 1;
     harness.viewport.visible_lines = Some(0..=last);
+    harness.viewport.visible_text = Some(vec![0..harness.text.len()]);
 }
 
 /// 今の候補を「頭のオフセットと札」で並べる（札がなければ `-`）
@@ -112,10 +117,10 @@ fn backspace_removes_a_character_and_stops_when_nothing_is_left() {
     vim.keys("gsbaz");
     assert_eq!(labels(&vim), [(8, 'd')]);
     assert_eq!(vim.marked(), TEXT);
-    // 消して戻った候補には、空いている札を近い順に配り直す（残っていた候補は同じ札のまま）
+    // 消すと、1 つ前の候補と札に戻る（打つ前に見ていた札のまま）
     vim.keys("<BS>");
     assert_eq!(vim.vim.pending_keys(), "gsba");
-    assert_eq!(labels(&vim), [(4, 'a'), (8, 'd'), (12, 's')]);
+    assert_eq!(labels(&vim), [(4, 's'), (8, 'd'), (12, 'f')]);
     vim.keys("<BS>");
     assert_eq!(vim.vim.pending_keys(), "gsb");
     vim.keys("<BS>");
@@ -276,14 +281,47 @@ fn without_the_screen_it_tells_and_does_nothing() {
     assert_eq!(vim.marked(), "foo |bar\nbaz bar");
 }
 
-/// 見えている行だけを探す
+/// 見えている所だけを探す（折り返した行の途中までしか見えていなければ、見えている所に収まる一致だけ）
 #[test]
-fn only_visible_lines_are_searched() {
+fn only_what_is_visible_is_searched() {
     let mut vim = on_screen("|bar\nbar\nbar\nbar");
-    vim.viewport.visible_lines = Some(1..=2);
+    vim.viewport.visible_text = Some(vec![4..12]);
     vim.keys("gsb");
     // 続く「a」は札にしない
     assert_eq!(labels(&vim), [(4, 's'), (8, 'd')]);
+    let mut vim = on_screen("|ab ab ab ab");
+    vim.viewport.visible_text = Some(vec![1..10]);
+    vim.keys("gsa");
+    assert_eq!(labels(&vim), [(3, 'a'), (6, 's'), (9, 'd')]);
+    // 「ab」なら、末尾の一致は「b」が見えていないので外す
+    vim.keys("b");
+    assert_eq!(labels(&vim), [(3, 'a'), (6, 's')]);
+}
+
+/// 跳ぶ途中に見えている所が変わったら（ホイール・ウインドウの大きさ・折り返し）、次のキーでやめて知らせる。
+/// キーは効かない（札は前に見えていた所に配ったもので、札の字が見えていない候補へ跳ばないように）
+#[test]
+fn the_view_moving_stops_the_jump_at_the_next_key() {
+    let mut vim = on_screen(TEXT);
+    vim.keys("gsb");
+    assert_eq!(labels(&vim), [(4, 's'), (8, 'd'), (12, 'f')]);
+    vim.viewport.visible_text = Some(vec![8..15]);
+    vim.keys("s");
+    assert_eq!(vim.marked(), TEXT);
+    assert_eq!(labels(&vim), []);
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("The view moved, so gs stopped (type gs again)")
+    );
+    // 打ち直せば、新しく見えている所で札を配る（続く「a」は札にしない）
+    vim.keys("gsb");
+    assert_eq!(labels(&vim), [(8, 's'), (12, 'd')]);
+    // 見えている所が分からなくなっても同じ
+    vim.viewport.visible_text = None;
+    vim.keys("a");
+    assert_eq!(vim.marked(), TEXT);
+    assert_eq!(labels(&vim), []);
 }
 
 /// マウスで選択を変えた・ファイルを読み直した・Vim を入れ直した・Shell がやめさせたら、やめる
@@ -361,7 +399,7 @@ fn a_macro_stops_at_gs_without_the_screen() {
     vim.keys("qagsbadq");
     assert_eq!(vim.marked(), "foo bar\n|baz bar");
     vim.keys("ggw");
-    vim.viewport.visible_lines = None;
+    vim.viewport.visible_text = None;
     vim.keys("@a");
     assert_eq!(vim.marked(), "foo |bar\nbaz bar");
     assert_eq!(vim.mode(), ModeKind::Normal);
@@ -379,7 +417,7 @@ fn turned_off_in_settings_gs_does_nothing() {
         ..Settings::default()
     };
     let mut vim = Harness::with_settings(TEXT, settings);
-    show_all_lines(&mut vim);
+    show_everything(&mut vim);
     vim.keys("gs");
     assert_eq!(vim.vim.pending_keys(), "");
     assert_eq!(vim.messages, Vec::<String>::new());
@@ -409,6 +447,28 @@ fn turned_off_in_settings_gs_does_nothing() {
     );
 }
 
+/// 見えている文字（Shell が段ごとに位置を当てて求める）が要るのは、跳ぶ途中か打ちかけのときだけ。
+/// 跳ぶキーは、どれも先に打つキーのあと（打ちかけのあと）にある
+#[test]
+fn the_visible_text_is_needed_only_while_pending_or_jumping() {
+    let mut vim = on_screen(TEXT);
+    assert!(!vim.vim.needs_visible_text());
+    vim.keys("g");
+    assert!(vim.vim.needs_visible_text());
+    vim.keys("s");
+    assert!(vim.vim.needs_visible_text());
+    vim.keys("b");
+    assert!(vim.vim.needs_visible_text());
+    vim.keys("<Esc>");
+    assert!(!vim.vim.needs_visible_text());
+    let jumps: Vec<_> = keymap::VIM
+        .iter()
+        .filter(|binding| binding.bound == keymap::Bound::Command(keymap::KeyCommand::LabelJump))
+        .collect();
+    assert_eq!(jumps.len(), 1);
+    assert!(jumps.iter().all(|binding| binding.lead.is_some()));
+}
+
 /// 跳ぶ途中に設定で切ったら、跳ぶ途中もやめる
 #[test]
 fn turning_it_off_stops_a_jump() {
@@ -425,21 +485,21 @@ fn turning_it_off_stops_a_jump() {
 }
 
 proptest! {
-    /// 跳ぶ先は文字の境界で、見えている行の中の、打った並びに合う所。Esc でやめたら、カーソル・選択・ジャンプリスト・
+    /// 跳ぶ先は文字の境界で、見えている所に収まる、打った並びに合う所。Esc でやめたら、カーソル・選択・ジャンプリスト・
     /// `''` は元のまま。絵文字・結合文字・タブ・全角と、札の字（s d。続く文字とぶつかる）を混ぜる
     #[test]
     fn jumps_land_on_targets_and_escape_changes_nothing(
         text in "[absdABSD😀\u{301}\t あ\n]{1,80}",
         typed in "[abAB]{1,2}",
         cursor in 0usize..100,
-        first in 0usize..6,
-        count in 0usize..6,
+        first in 0usize..100,
+        count in 0usize..100,
         pick in 0usize..40,
     ) {
         let mut vim = Harness::new(&text);
-        let last = vim.text.line_count() - 1;
-        let lines = first.min(last)..=(first + count).min(last);
-        vim.viewport.visible_lines = Some(lines.clone());
+        let first = crate::text::floor_char_boundary(&vim.text, first.min(vim.text.len()));
+        let visible = first..first + count;
+        vim.viewport.visible_text = Some(vec![visible.clone()]);
         vim.selection = 0..0;
         // カーソルを置き直す（Normal モードで置ける所に Vim が直す）
         let cursor = crate::text::floor_char_boundary(&vim.text, cursor.min(vim.text.len()));
@@ -484,7 +544,7 @@ proptest! {
         prop_assert_eq!(vim.vim.pending_keys(), "");
         prop_assert_eq!(vim.selection.clone(), range.start..range.start);
         prop_assert!(vim.text.is_char_boundary(range.start));
-        prop_assert!(lines.contains(&vim.text.line_of(range.start)));
+        prop_assert!(visible.start <= range.start && range.end <= visible.end);
         prop_assert!(vim.text.slice(range).eq_ignore_ascii_case(&typed));
     }
 }

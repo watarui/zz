@@ -38,6 +38,10 @@ pub struct Viewport {
     /// エディタがカーソルの上下に残す行数（Vim の 'scrolloff'）。`Ctrl-E` `Ctrl-Y` `H` `M` `L` でカーソルを
     /// これより端へ置かない（置くとエディタが見える所へスクロールし直す）
     pub scroll_margin: usize,
+    /// 見えている文字（テキストのバイトの範囲を、見えている段ごとに並べたもの。折り返した長い行は見えている段の
+    /// 分だけ、折り返さない行を横にスクロールしていれば見えている所だけ）。2 文字で跳ぶ（`gs`）がここから候補を探す。
+    /// 分からなければ `None`
+    pub visible_text: Option<Vec<Range<usize>>>,
 }
 
 impl Default for Viewport {
@@ -46,6 +50,7 @@ impl Default for Viewport {
             visible_lines: None,
             page_lines: 30,
             scroll_margin: 0,
+            visible_text: None,
         }
     }
 }

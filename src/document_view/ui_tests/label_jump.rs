@@ -1,20 +1,23 @@
 //! 2 文字で跳ぶ（`gs`）を、本物のエディタコンポーネントで: 札の数と位置が候補と合う・折り返した段の候補にも出る・
-//! 跳んだあと・やめたあと・Insert モードで札が残らない・選択の動かないテキストの変更でやめる・表表示と Vim を
-//! 使わない設定では出ない・設定で切れて、読み直しで効く。タブを替えて戻ったときは、ウインドウのテスト
-//! （`workspace` の `tabs_tests`）が見る。
+//! 見えている所だけを探す・見えている所が変わったら次のキーでやめる・跳んだあと・やめたあと・Insert モードで
+//! 札が残らない・選択の動かないテキストの変更と検索バーを開いたときにやめる・表表示と Vim を使わない設定では
+//! 出ない・設定で切れて、読み直しで効く。タブを替えて戻ったときは、ウインドウのテスト（`workspace` の
+//! `tabs_tests`）が見る。
 //!
 //! 候補と札の決まり・跳ぶ途中のキーの受け方は `zz-core` のテスト（`vim/label_jump.rs` と `vim/tests/label_jump.rs`）が
-//! 見る。ここでは画面とのつなぎ込み（見えている行を渡すこと・描く所・設定）を見る。
+//! 見る。ここでは画面とのつなぎ込み（見えている文字を渡すこと・描く所・設定）を見る。
 
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
-use super::{TABLE, keys, message, mode, open, table, text, text_cursor, without_vim};
+use super::super::vim_effects::viewport;
+use super::{TABLE, act, keys, message, mode, open, table, text, text_cursor, without_vim};
+use crate::actions::OpenFind;
 
 const TEXT: &str = "foo bar\nbaz bar\n";
 
@@ -125,6 +128,94 @@ fn targets_on_wrapped_rows_get_labels(cx: &mut TestAppContext) {
     keys(cx, &shown[0].0.to_string());
     assert_eq!(text_cursor(&view, cx), at);
     assert_eq!(places(&view, cx), []);
+}
+
+/// 画面の外（下の行）の一致は候補にしない。候補はどれも、全部見えている段の中
+#[gpui_kit::test]
+fn only_what_is_visible_gets_targets(cx: &mut TestAppContext) {
+    let content = "ab\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &content, |_| {});
+    keys(cx, "gsa");
+    let found = targets(&view, cx);
+    let lines = view
+        .read_with(cx, |view, cx| {
+            viewport(view.editor.read(cx), false).visible_lines
+        })
+        .expect("the editor has been laid out");
+    // 1 行に 1 つ（「ab」の「a」）。見えている行の数だけ
+    assert_eq!(found.len(), lines.clone().count());
+    for (start, _) in &found {
+        assert!(lines.contains(&(start / 3)), "{start} {lines:?}");
+    }
+}
+
+/// 折り返した長い行の途中だけが見えているときは、見えている段の一致だけ（上に隠れた段・下に隠れた段の一致に
+/// 札を配らない）
+#[gpui_kit::test]
+fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext) {
+    let content = "ab ".repeat(30_000);
+    let (view, cx) = open(cx, "a.txt", &content, |_| {});
+    // 1 行だけで、カーソルを行の真ん中へ動かして見せる（行の頭と終わりは見えていない）
+    keys(cx, "45000|");
+    cx.update(TestWindowExt::render_frame);
+    let lines = view.read_with(cx, |view, cx| {
+        viewport(view.editor.read(cx), false).visible_lines
+    });
+    assert_eq!(lines, Some(0..=0));
+    keys(cx, "gsa");
+    let found = targets(&view, cx);
+    let first = origin_of(&view, found[0].0, cx).y;
+    assert!(
+        first > origin_of(&view, 0, cx).y,
+        "上に隠れた段の一致はない"
+    );
+    assert!(found.len() < 30_000, "下に隠れた段の一致はない");
+    // 札は見えている段の候補に、近い順に配る（全部に札が付くか、札を使い切るか）
+    let labelled = found.iter().filter(|(_, label)| *label != '-').count();
+    assert_eq!(labelled, found.len().min(25));
+    let shown = places(&view, cx);
+    assert_eq!(shown.len(), labelled);
+    for (label, bounds) in shown {
+        assert!(bounds.origin.y >= first, "{label} {bounds:?}");
+    }
+}
+
+/// 跳ぶ途中に見えている所が変わったら（ここではホイールの代わりに、Vim を通さずにスクロールする）、次のキーは
+/// 札でも効かず、やめて知らせる
+#[gpui_kit::test]
+fn scrolling_while_jumping_stops_at_the_next_key(cx: &mut TestAppContext) {
+    let content = "ab\n".repeat(300);
+    let (view, cx) = open(cx, "a.txt", &content, |_| {});
+    keys(cx, "gsa");
+    let label = targets(&view, cx)[0].1;
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.scroll_lines(10, cx));
+        window.render_frame(cx);
+    });
+    keys(cx, &label.to_string());
+    assert_eq!(text_cursor(&view, cx), 0);
+    assert_eq!(targets(&view, cx), []);
+    let pending = view.read_with(cx, |view, _| view.vim.machine.pending_keys());
+    assert_eq!(pending, "");
+    assert_eq!(
+        message(&view, cx),
+        (
+            "The view moved, so gs stopped (type gs again)".to_string(),
+            false
+        )
+    );
+}
+
+/// 検索バーを開いたら、跳ぶ途中をやめる（閉じて戻ったときに札が残ったまま、次の 1 打で跳ばないように）
+#[gpui_kit::test]
+fn opening_the_find_bar_stops_the_jump(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "gsb");
+    assert_eq!(places(&view, cx).len(), 3);
+    act(cx, OpenFind);
+    assert_eq!(targets(&view, cx), []);
+    assert_eq!(places(&view, cx), []);
+    assert_eq!(status(&view, cx), "");
 }
 
 /// やめたあと・跳んだあと・Insert モードに入ったあとは、札が残らない

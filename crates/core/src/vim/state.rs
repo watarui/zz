@@ -303,12 +303,47 @@ pub struct OneCommand {
 }
 
 /// 2 文字で跳ぶ（`gs`）の途中（候補と札の決め方は [`super::label_jump`]）。モードは Normal / Visual のまま
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelJump {
     /// `gs` のあとに打った文字の並び
     pub typed: String,
-    /// 今の候補と札（オフセットの順）。打った文字がなければ空
-    pub targets: Vec<JumpTarget>,
+    /// 打った長さごとの候補と札（オフセットの順）。`steps[i]` は `typed` の頭の `i + 1` 文字のもの。Backspace では
+    /// 1 つ前に戻す（前に見せた札のまま）
+    steps: Vec<Vec<JumpTarget>>,
+    /// 跳ぶ途中に入ったときに見えていた文字（[`super::Viewport::visible_text`]）。ここから候補を探し、見えている所が
+    /// 変わったら（ホイール・ウインドウの大きさ・折り返し）やめる
+    pub seen: Vec<Range<usize>>,
+}
+
+impl LabelJump {
+    /// 何も打っていない跳ぶ途中（見えている文字 `seen` から探す）
+    #[must_use]
+    pub const fn new(seen: Vec<Range<usize>>) -> Self {
+        Self {
+            typed: String::new(),
+            steps: Vec::new(),
+            seen,
+        }
+    }
+
+    /// 今の候補と札（オフセットの順）。何も打っていなければ空
+    #[must_use]
+    pub fn targets(&self) -> &[JumpTarget] {
+        self.steps.last().map_or(&[], Vec::as_slice)
+    }
+
+    /// 1 文字 `ch` を足して、その候補と札が `targets` になった
+    pub fn push(&mut self, ch: char, targets: Vec<JumpTarget>) {
+        self.typed.push(ch);
+        self.steps.push(targets);
+    }
+
+    /// 最後の 1 文字を消し、前の候補と札に戻す。何も残らなければ false（跳ぶのをやめる）
+    pub fn pop(&mut self) -> bool {
+        self.typed.pop();
+        self.steps.pop();
+        !self.typed.is_empty()
+    }
 }
 
 impl Insert {
