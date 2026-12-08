@@ -1,7 +1,7 @@
 //! リストの項目の行で打つ Enter・Tab・Shift-Tab（Markdown）。
 //!
-//! - Enter: 項目の中身の途中・行末なら、次の行に同じ字下げと印を入れる（番号は 1 つ増やし、チェックボックスは
-//!   空の `[ ]` にする）。印だけで中身のない項目なら、字下げがあれば Shift-Tab と同じく 1 段浅くし、なければ
+//! - Enter: 項目の中身の途中・行末なら、次の行に同じ字下げと印を入れる（番号は 1 つ増やす。ただし上の兄弟と
+//!   同じ番号が続いていれば（`1.` `1.`）同じ番号にする。チェックボックスは空の `[ ]` にする）。印だけで中身のない項目なら、字下げがあれば Shift-Tab と同じく 1 段浅くし、なければ
 //!   印を消して項目を終える（行を空にする）
 //! - Tab: 項目の行のどこにカーソルがあっても、その項目を 1 つ上の兄弟の子にする。上の項目のうち、字下げが同じか
 //!   浅いいちばん近いもの（兄弟）の中身の始まりの列まで下げる（`- ` の下は 2、`1. ` の下は 3、`10. ` の下は 4）。
@@ -107,7 +107,13 @@ impl Lists {
         }
         // カーソルの後ろの空白は、新しい項目の印の空白と重なるので消す
         let blanks = rest.len() - rest.trim_start_matches(is_blank).len();
-        let text = format!("\n{}", item.next_prefix());
+        // 上の兄弟（字下げが同じでいちばん近い項目。子は飛ばし、親で止まる）の印
+        let own = item.columns(width.get()).indent;
+        let sibling = items_above(above, width.get())
+            .find(|(columns, _)| columns.indent <= own)
+            .filter(|(columns, _)| columns.indent == own)
+            .map(|(_, marker)| marker);
+        let text = format!("\n{}", item.next_prefix(sibling));
         Some(LineEdit {
             range: at..at + blanks,
             cursor: at + text.len(),
@@ -140,7 +146,7 @@ impl Lists {
                 Depth::Shallower => own.indent.saturating_sub(width),
             }
         } else {
-            let above = items_above(above, width);
+            let above = items_above(above, width).map(|(columns, _)| columns);
             match depth {
                 Depth::Deeper => own.deeper(above),
                 Depth::Shallower => own.shallower(above)?,
@@ -251,15 +257,28 @@ impl<'a> Item<'a> {
         })
     }
 
-    /// 次の項目の頭（字下げ・印・空白・空のチェックボックス）
-    fn next_prefix(&self) -> String {
+    /// 次の項目の頭（字下げ・印・空白・空のチェックボックス）。番号は 1 つ増やす。ただし上の兄弟（`sibling`）が
+    /// 同じ番号と区切りなら（`1.` `1.` と続けて、表示するときに数え直す書き方）、同じ番号のままにする
+    fn next_prefix(&self, sibling: Option<Marker>) -> String {
         let marker = match self.marker {
             Marker::Bullet(bullet) => bullet.to_string(),
             Marker::Ordered {
                 number,
                 digits,
                 delimiter,
-            } => format!("{:0digits$}{delimiter}", number.saturating_add(1)),
+            } => {
+                let repeats = matches!(
+                    sibling,
+                    Some(Marker::Ordered { number: above, delimiter: mark, .. })
+                        if above == number && mark == delimiter
+                );
+                let next = if repeats {
+                    number
+                } else {
+                    number.saturating_add(1)
+                };
+                format!("{next:0digits$}{delimiter}")
+            }
         };
         let task = self.task.map_or_else(String::new, |spacing| {
             format!("[ ]{}", if spacing.is_empty() { " " } else { spacing })
@@ -317,18 +336,18 @@ impl Columns {
     }
 }
 
-/// 上の行（近い順）にある項目の列。空の行と字下げのある行（項目の続きの段落など）は飛ばし、字下げのない
+/// 上の行（近い順）にある項目の列と印。空の行と字下げのある行（項目の続きの段落など）は飛ばし、字下げのない
 /// 項目でない行（段落・見出し・区切り線など。リストの終わり）で止める
 fn items_above<L: AsRef<str>>(
     above: impl IntoIterator<Item = L>,
     width: usize,
-) -> impl Iterator<Item = Columns> {
+) -> impl Iterator<Item = (Columns, Marker)> {
     above
         .into_iter()
         .map_while(move |line| {
             let line = line.as_ref();
             match Item::parse(line) {
-                Some(item) => Some(Some(item.columns(width))),
+                Some(item) => Some(Some((item.columns(width), item.marker))),
                 None if line.is_empty() || line.starts_with(is_blank) => Some(None),
                 None => None,
             }
@@ -458,6 +477,33 @@ mod tests {
         assert_eq!(enter("9) nine|").as_deref(), Some("9) nine\n10) |"));
         assert_eq!(enter("  09. x|").as_deref(), Some("  09. x\n  10. |"));
         assert_eq!(enter("007. x|").as_deref(), Some("007. x\n008. |"));
+    }
+
+    /// 上の兄弟（字下げが同じでいちばん近い項目）と同じ番号が続いていれば（`1.` `1.`。表示するときに数え直す
+    /// 書き方）、次の項目も同じ番号にする。子の項目は飛ばして見る。番号が違う・区切りが違う・兄弟がない（親か
+    /// リストの終わりで止まる）なら 1 つ増やす
+    #[test]
+    fn enter_repeats_the_number_when_the_sibling_above_has_the_same_one() {
+        assert_eq!(enter("1. a\n1. b|").as_deref(), Some("1. a\n1. b\n1. |"));
+        assert_eq!(
+            enter("1. a\n   - x\n\n1. b|").as_deref(),
+            Some("1. a\n   - x\n\n1. b\n1. |")
+        );
+        assert_eq!(
+            enter("- p\n  3) a\n  3) b|").as_deref(),
+            Some("- p\n  3) a\n  3) b\n  3) |")
+        );
+        assert_eq!(enter("1. a\n2. b|").as_deref(), Some("1. a\n2. b\n3. |"));
+        assert_eq!(enter("1) a\n1. b|").as_deref(), Some("1) a\n1. b\n2. |"));
+        assert_eq!(
+            enter("1. a\n   1. b|").as_deref(),
+            Some("1. a\n   1. b\n   2. |")
+        );
+        assert_eq!(
+            enter("1. a\nxyz\n1. b|").as_deref(),
+            Some("1. a\nxyz\n1. b\n2. |")
+        );
+        assert_eq!(enter("- a\n1. b|").as_deref(), Some("- a\n1. b\n2. |"));
     }
 
     #[test]
@@ -816,7 +862,8 @@ mod tests {
 
     proptest! {
         /// Enter の置き換えは行の中の文字の境界にあり、カーソルは入れた文字列の後ろ。続けたなら、新しい行は
-        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は 1 つ増え、チェックボックスは空）。中身のない
+        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は 1 つ増える。上の兄弟が同じ番号と区切りなら
+        /// 同じ番号のまま。チェックボックスは空）。中身のない
         /// 項目なら、Shift-Tab と同じ置き換え（印から後ろはそのままで、カーソルは行末）か、字下げがなければ行を空にする
         #[test]
         fn enter_opens_an_item_of_the_same_shape(
@@ -865,7 +912,16 @@ mod tests {
                     Marker::Ordered { number: a, delimiter: x, .. },
                     Marker::Ordered { number: b, delimiter: y, .. },
                 ) => {
-                    prop_assert_eq!(a + 1, b);
+                    let own = indent_column(old.indent, WIDTH.get());
+                    let sibling = items_above(above, WIDTH.get())
+                        .find(|(columns, _)| columns.indent <= own)
+                        .filter(|(columns, _)| columns.indent == own)
+                        .map(|(_, marker)| marker);
+                    let repeats = matches!(
+                        sibling,
+                        Some(Marker::Ordered { number, delimiter, .. }) if number == a && delimiter == x
+                    );
+                    prop_assert_eq!(if repeats { a } else { a + 1 }, b);
                     prop_assert_eq!(x, y);
                 }
                 (old, new) => prop_assert!(false, "{old:?} became {new:?}"),

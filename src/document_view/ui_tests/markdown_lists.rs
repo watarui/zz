@@ -51,6 +51,27 @@ fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
+/// `1.` `1.` と同じ番号が続いていれば、次の項目も同じ番号にする（Vim の Insert モードでも、Vim を使わないときも）
+#[gpui_kit::test]
+fn enter_repeats_the_number_of_items_numbered_alike(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "1. cat\n1. dog\n", |_| {});
+    keys(cx, "jA<enter>owl<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n1. dog\n1. owl\n",
+        "{}",
+        summary(&view, cx)
+    );
+    let (view, cx) = open(cx, "a.md", "1. cat\n1. dog\n", without_vim);
+    keys(cx, "<down><end><enter>owl");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n1. dog\n1. owl\n",
+        "{}",
+        summary(&view, cx)
+    );
+}
+
 /// 何も打たずに抜けても印は残す。元に戻す 1 回で、続ける前に戻る
 #[gpui_kit::test]
 fn insert_mode_continuation_is_undone_at_once(cx: &mut TestAppContext) {

@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 6df07e5be64f5558272bcc0b179c594754b255de60c7454ca79b38a2d5d4472d # shrinks to (line, at) = (" - ", 3)
 cc 1c9783052e41ffc4b548895a56e3277cd2fb74f99b08d0b16e8b6b72aaec8cd1 # shrinks to (lines, at) = (["- ", "  1. a"], 0)
+cc 8ba37d8a1016fe89db5bcefa73347c782ad25b26f981510bdcab06039c0eff2f # shrinks to (line, at) = ("    42) \t[ ]foo bar", 9), above = ["text", "    42) [ ]"]
