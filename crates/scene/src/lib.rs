@@ -3,8 +3,12 @@
 //! 1 場面 = zz の 1 回の起動。起動の前に作るファイルと設定、起動したあとに順に行う手順を書く。
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]。
 //!
-//! 読むのは同じ場面でも、流し方は 2 つある: Linux は画面のない sway の中で本物の zz にキーを送る（`cargo xtask shot`）、
-//! macOS は zz のプロセスの中でウインドウを出さずに描いて撮る（`cargo xtask shot-mac`）。
+//! 流し方は 2 つある（[`scene::Runner`]）:
+//!
+//! - ふだんの場面（`scenes/*.toml`）は、zz のプロセスの中でウインドウを出さずに描いて撮る（`cargo xtask shot`。
+//!   Linux と macOS）。押す所は部品の名前で指す
+//! - OS 越しの場面（`scenes/os/*.toml`。本物のキーボードの道を確かめるものだけ）は、画面のない sway の中で本物の zz に
+//!   OS 越しにキーとクリックを送る（`cargo xtask shot-os`。Linux だけ）。押す所は座標で指す
 
 pub mod keys;
 pub mod scene;
@@ -12,9 +16,12 @@ pub mod scene;
 use std::fs;
 use std::path::Path;
 
-pub use scene::{Scene, Step};
+pub use scene::{Runner, Scene, Step};
 
-/// zz のプロセスの中で流すとき（macOS）に、流す場面のファイルのパスを zz に渡す環境変数。
+/// OS 越しに流す場面を置く、`scenes/` の下のフォルダの名前
+pub const OS_SCENES_DIR: &str = "os";
+
+/// zz のプロセスの中で流すときに、流す場面のファイルのパスを zz に渡す環境変数。
 /// これがあると、zz（`scene-player` の feature 付きで作ったもの）はウインドウを出さずに場面を流して終わる
 pub const PLAY_SCENE_ENV: &str = "ZZ_PLAY_SCENE";
 
@@ -82,13 +89,22 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
     }
 
-    /// リポジトリの場面は全部読めること（書き間違いを CI で見つける。流すのは手元だけ）
+    /// リポジトリの場面は全部読めて、置いたフォルダの流し方で流せる手順だけでできていること
+    /// （書き間違いと置き場所の間違いを CI で見つける）
     #[test]
-    fn every_scene_in_the_repository_parses() {
-        let scenes = load_dir(&scenes_dir(), &[]).unwrap();
-        assert_ne!(scenes.len(), 0);
-        for (name, scene) in &scenes {
-            assert!(!scene.about.is_empty(), "{name}: about is empty");
+    fn every_scene_in_the_repository_parses_and_fits_its_runner() {
+        let in_app = load_dir(&scenes_dir(), &[]).unwrap();
+        let os = load_dir(&scenes_dir().join(OS_SCENES_DIR), &[]).unwrap();
+        assert_ne!(in_app.len(), 0);
+        assert_ne!(os.len(), 0);
+        for (runner, scenes) in [(Runner::InApp, &in_app), (Runner::Os, &os)] {
+            for (name, scene) in scenes {
+                assert!(!scene.about.is_empty(), "{name}: about is empty");
+                for (index, step) in scene.steps.iter().enumerate() {
+                    let fits = step.check_runner(runner);
+                    assert!(fits.is_ok(), "{name}: step {}: {fits:?}", index + 1);
+                }
+            }
         }
     }
 

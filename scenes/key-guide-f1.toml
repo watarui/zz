@@ -15,7 +15,7 @@ shot = "before"
 
 # ステータスバーの右端の「F1 Key Guide」
 [[step]]
-click = [1235, 786]
+click = "status-bar.key-guide-hint"
 
 [[step]]
 wait_log = "key guide: overview opened by a click on the status bar"
@@ -27,7 +27,7 @@ wait_log = "key guide: band placed at Top (cursor row covered = true, overview =
 shot = "click-top"
 
 [[step]]
-click = [1235, 786]
+click = "status-bar.key-guide-hint"
 
 [[step]]
 wait_log = "key guide: overview closed by a click on the status bar"

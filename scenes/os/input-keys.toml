@@ -1,6 +1,6 @@
-# xtask shot 自身の確かめ（cargo xtask shot input-keys）。仮想のキーボードとマウスの送ったものが、実際のキーボードと
+# OS 越しに流す場面の仕組みの確かめ（cargo xtask shot-os input-keys）。仮想のキーボードとマウスの送ったものが、実際のキーボードと
 # 同じ形で zz に届くことを、trace のログ（打ったキーが残る）で確かめる
-about = "xtask shot 自身の確かめ: 大文字・Ctrl・矢印・Esc・Shift 2 回・クリックが zz に届く"
+about = "xtask shot-os 自身の確かめ: 大文字・Ctrl・矢印・Esc・Shift 2 回・クリックが zz に届く"
 log_level = "trace"
 open = ["sample.txt"]
 

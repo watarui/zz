@@ -1,5 +1,5 @@
-# すべて置換のあとのカーソル（cargo xtask shot replace-all-cursor）。Linux の置換は Ctrl-H。ボタンの位置は
-# 1280 px の画面の絵で測った。ボタンを押せたこと・置き換えた数・そのあとのカーソルの `行:列` はログで、
+# すべて置換のあとのカーソル（cargo xtask shot replace-all-cursor）。Linux の置換は Ctrl-H。ボタンは名前で押す。
+# ボタンを押せたこと・置き換えた数・そのあとのカーソルの `行:列` はログで、
 # カーソルの下に 3 段見えることと元に戻したことは絵で見る
 about = "頭で置換のバーを開き、mark を done にすべて置換のボタンで置き換えると、カーソルが 150 行目の x（字下げの後ろ）へ行き、その下に 3 段見える。u 1 回で 3 か所とも戻る。Vim OFF でも同じ所へ行き、Ctrl-Z 1 回で戻る"
 open = ["sample.txt"]
@@ -30,7 +30,7 @@ keys = "<Tab>done"
 
 # すべて置換のボタン
 [[step]]
-click = [426, 76]
+click = "find-bar.replace-all"
 after = 800
 
 [[step]]
@@ -73,7 +73,7 @@ keys.linux = "<Tab><C-a>done"
 keys.mac = "<Tab><D-a>done"
 
 [[step]]
-click = [426, 76]
+click = "find-bar.replace-all"
 after = 800
 
 [[step]]

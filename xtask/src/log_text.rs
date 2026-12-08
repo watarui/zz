@@ -1,7 +1,7 @@
 //! 場面の `log`・`wait_log` で探す文字列と、zz の `src/` が書くログの書式を突き合わせる（テストだけが使う）。
 //!
 //! 場面は zz のログの文言に頼るので、`src/` で文言を変えて場面を直し忘れると、手元で流したときに初めて分かる
-//! （流すには GPU が要り、CI では流さない）。CI で分かるよう、`src/` の `log::trace!` 〜 `log::error!` の最初の
+//! （CI では場面を流さない）。CI で分かるよう、`src/` の `log::trace!` 〜 `log::error!` の最初の
 //! 文字列（書式）を読み、場面の文字列がどれかの書式から出る行の一部になりうるかを調べる（[`can_contain`]）。
 //!
 //! 見るのは書式のメッセージだけ。ログの行の頭（時刻・細かさ・モジュールの名前）や、上流の crate が書く行で待つ
@@ -178,6 +178,32 @@ fn starts_with_debug_value(format: &[Piece], text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zz_scene::Step;
+
+    /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
+    /// 直し忘れたら、流さなくても CI で分かる）。アプリの中で流す場面も、OS 越しに流す場面も見る
+    #[test]
+    fn every_logged_text_in_the_scenes_can_come_from_src() {
+        let formats = log_formats(&crate::root().join("src"));
+        assert!(formats.len() > 20, "ログの書式を読めていない");
+        let scenes_dir = crate::root().join("scenes");
+        let mut scenes = zz_scene::load_dir(&scenes_dir, &[]).unwrap();
+        scenes.extend(zz_scene::load_dir(&scenes_dir.join(zz_scene::OS_SCENES_DIR), &[]).unwrap());
+        let mut checked = 0;
+        for (name, scene) in &scenes {
+            for step in &scene.steps {
+                let (Step::Log(text) | Step::WaitLog { text, .. }) = step else {
+                    continue;
+                };
+                assert!(
+                    formats.iter().any(|format| can_contain(format, text)),
+                    "{name}: {text:?} は src/ のどのログの書式からも出ない"
+                );
+                checked += 1;
+            }
+        }
+        assert_ne!(checked, 0);
+    }
 
     #[test]
     fn reads_the_format_after_the_log_macros() {

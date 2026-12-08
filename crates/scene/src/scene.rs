@@ -78,8 +78,8 @@ pub enum Step {
     },
     /// マウスのボタンを押して離し、`after_ms` 待つ
     Click {
-        /// 押す場所（論理ピクセル。画面の左上から）
-        at: [f64; 2],
+        /// 押す所
+        target: Target,
         /// 押すボタン
         button: Button,
         /// 押したあとの待ち（ms）
@@ -117,7 +117,23 @@ pub enum Step {
         /// 上限（ms）
         timeout_ms: u64,
     },
-    /// sway の命令（`swaymsg` に渡す。ウインドウの大きさを変えるなど）
+    /// ウインドウの大きさを変える（論理ピクセル。幅・高さ。アプリの中で流すときだけ）
+    Resize {
+        /// 新しい大きさ
+        size: [u32; 2],
+        /// 変えたあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// `HOME` の中のファイルを写す（ほかのアプリがファイルを書き換えた、の代わり。アプリの中で流すときだけ）
+    Copy {
+        /// 元（`HOME` からの相対パス）
+        from: String,
+        /// 先（`HOME` からの相対パス）
+        to: String,
+        /// 写したあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// sway の命令（`swaymsg` に渡す。OS 越しに流す場面だけ）
     Sway {
         /// 命令
         command: String,
@@ -212,6 +228,39 @@ impl Keys {
     }
 }
 
+/// クリックで押す所
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// 名前を付けた部品の真ん中（`status-bar.read-only`。部品の名前と中の名前を `.` で区切る）
+    Named(String),
+    /// 本文の行（1 から数える）の頭の文字
+    Line(usize),
+    /// 表のセル（`B3`。ステータスバーに出す名前と同じ）
+    Cell(String),
+    /// 座標（論理ピクセル。画面の左上から）。OS 越しに流す場面だけ
+    At([f64; 2]),
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Named(name) => write!(f, "{name:?}"),
+            Self::Line(line) => write!(f, "editor line {line}"),
+            Self::Cell(cell) => write!(f, "table cell {cell}"),
+            Self::At(at) => write!(f, "at {at:?}"),
+        }
+    }
+}
+
+/// 場面を流す仕組み
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runner {
+    /// zz のプロセスの中で、ウインドウを出さずに流す（`cargo xtask shot`。ふだんの場面）
+    InApp,
+    /// 本物の zz に OS 越しにキーとクリックを送る（`cargo xtask shot-os`。Linux の sway。`scenes/os/` の場面）
+    Os,
+}
+
 /// マウスのボタン
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -234,6 +283,41 @@ impl Button {
 }
 
 impl Step {
+    /// `runner` で流せる手順か。流せなければ、どうすればよいかを書いた文
+    ///
+    /// # Errors
+    ///
+    /// アプリの中で流すときの `sway` と座標のクリック、OS 越しに流すときの名前のクリック・`resize`・`copy`
+    pub fn check_runner(&self, runner: Runner) -> Result<(), String> {
+        match (runner, self) {
+            (Runner::InApp, Self::Sway { command, .. }) => Err(format!(
+                "`sway = {command:?}` runs only in OS scenes (scenes/os/, cargo xtask shot-os); \
+                 in the app use `resize` or `copy`"
+            )),
+            (
+                Runner::InApp,
+                Self::Click {
+                    target: Target::At(at),
+                    ..
+                },
+            ) => Err(format!(
+                "`click = {at:?}` (a position) runs only in OS scenes (scenes/os/, cargo xtask shot-os); \
+                 in the app click by name (`click = \"status-bar.read-only\"`)"
+            )),
+            (
+                Runner::Os,
+                Self::Click {
+                    target: Target::Named(_) | Target::Line(_) | Target::Cell(_),
+                    ..
+                },
+            ) => Err("OS scenes click by position (`click = [x, y]`)".to_string()),
+            (Runner::Os, Self::Resize { .. } | Self::Copy { .. }) => {
+                Err("`resize` and `copy` run only in the app (cargo xtask shot)".to_string())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// `result.txt` に書く 1 行の説明
     #[must_use]
     pub fn describe(&self) -> String {
@@ -242,7 +326,9 @@ impl Step {
                 keys, repeat: 1, ..
             } => format!("keys {}", keys.describe()),
             Self::Keys { keys, repeat, .. } => format!("keys {} x{repeat}", keys.describe()),
-            Self::Click { at, button, .. } => format!("click {button:?} at {at:?}"),
+            Self::Click { target, button, .. } => format!("click {button:?} {target}"),
+            Self::Resize { size, .. } => format!("resize to {size:?}"),
+            Self::Copy { from, to, .. } => format!("copy {from:?} to {to:?}"),
             Self::Move { at, .. } => format!("move to {at:?}"),
             Self::Wheel {
                 notches, at: None, ..
@@ -337,12 +423,102 @@ fn keys_of(raw: RawKeys) -> Result<Keys, String> {
     }
 }
 
+/// `click` の TOML の形（座標・名前・部品の中の位置）
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawClick {
+    At([f64; 2]),
+    Named(String),
+    On(RawClickOn),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawClickOn {
+    on: String,
+    line: Option<usize>,
+    cell: Option<String>,
+}
+
+fn target_of(raw: RawClick) -> Result<Target, String> {
+    match raw {
+        RawClick::At(at) => Ok(Target::At(at)),
+        RawClick::Named(name) if is_element_name(&name) => Ok(Target::Named(name)),
+        RawClick::Named(name) => Err(format!(
+            "click: {name:?} is not a name like \"status-bar.read-only\" \
+             (kebab-case words, `.` between the component and its part)"
+        )),
+        RawClick::On(RawClickOn {
+            on,
+            line: Some(line),
+            cell: None,
+        }) if on == "editor" => {
+            if line == 0 {
+                Err("click: `line` counts from 1".to_string())
+            } else {
+                Ok(Target::Line(line))
+            }
+        }
+        RawClick::On(RawClickOn {
+            on,
+            line: None,
+            cell: Some(cell),
+        }) if on == "table" => {
+            if is_cell_name(&cell) {
+                Ok(Target::Cell(cell.to_ascii_uppercase()))
+            } else {
+                Err(format!("click: {cell:?} is not a cell name like \"B3\""))
+            }
+        }
+        RawClick::On(_) => Err(
+            "click: write `{ on = \"editor\", line = N }` or `{ on = \"table\", cell = \"B3\" }`"
+                .to_string(),
+        ),
+    }
+}
+
+/// 部品の名前の形か（`status-bar.read-only`: 英小文字・数字の語を `-` でつなぎ、部品と中の名前を `.` で区切る）
+fn is_element_name(name: &str) -> bool {
+    name.split('.').all(|part| {
+        !part.is_empty()
+            && part.split('-').all(|word| {
+                !word.is_empty()
+                    && word
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            })
+    })
+}
+
+/// セルの名前の形か（英字のあとに、0 で始まらない行の番号）
+fn is_cell_name(name: &str) -> bool {
+    let Some(digits) = name.find(|ch: char| ch.is_ascii_digit()) else {
+        return false;
+    };
+    let (letters, row) = name.split_at(digits);
+    !letters.is_empty()
+        && letters.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && !row.starts_with('0')
+        && row.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `HOME` の中を指す相対パスか（絶対パスや `..` で外へ出るものは断る）
+fn check_home_path(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part == "..") {
+        Err(format!(
+            "copy: {path:?} must be a path relative to HOME without `..`"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// 手順の TOML の形。動作の項目（`keys`・`click` など）はちょうど 1 つだけ書く
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStep {
     keys: Option<RawKeys>,
-    click: Option<[f64; 2]>,
+    click: Option<RawClick>,
     #[serde(rename = "move")]
     move_to: Option<[f64; 2]>,
     wait: Option<u64>,
@@ -350,6 +526,8 @@ struct RawStep {
     log: Option<String>,
     wait_log: Option<String>,
     sway: Option<String>,
+    resize: Option<[u32; 2]>,
+    copy: Option<[String; 2]>,
     wheel: Option<i32>,
     // 動作に添える項目
     button: Option<Button>,
@@ -497,9 +675,9 @@ fn step(raw: RawStep) -> Result<Step, String> {
     } else if raw.repeat.is_some() {
         return Err("`repeat` goes with `keys`".to_string());
     }
-    if let Some(at) = raw.click {
+    if let Some(click) = raw.click {
         actions.push(Step::Click {
-            at,
+            target: target_of(click)?,
             button: raw.button.unwrap_or(Button::Left),
             after_ms,
         });
@@ -543,6 +721,17 @@ fn step(raw: RawStep) -> Result<Step, String> {
     if let Some(command) = raw.sway {
         actions.push(Step::Sway { command, after_ms });
     }
+    if let Some(size) = raw.resize {
+        if size.contains(&0) {
+            return Err(format!("resize must not be zero: {size:?}"));
+        }
+        actions.push(Step::Resize { size, after_ms });
+    }
+    if let Some([from, to]) = raw.copy {
+        check_home_path(&from)?;
+        check_home_path(&to)?;
+        actions.push(Step::Copy { from, to, after_ms });
+    }
     if let Some(notches) = raw.wheel {
         if notches == 0 {
             return Err("`wheel` must not be 0".to_string());
@@ -555,7 +744,12 @@ fn step(raw: RawStep) -> Result<Step, String> {
     } else if raw.at.is_some() {
         return Err("`at` goes with `wheel`".to_string());
     }
-    if raw.after.is_some()
+    only_action(actions, raw.after.is_some())
+}
+
+/// 手順の動作がちょうど 1 つで、`after` を書いたならそれが待ちのある動作であること
+fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, String> {
+    if after_written
         && !actions.iter().any(|action| {
             matches!(
                 action,
@@ -564,15 +758,21 @@ fn step(raw: RawStep) -> Result<Step, String> {
                     | Step::Move { .. }
                     | Step::Wheel { .. }
                     | Step::Sway { .. }
+                    | Step::Resize { .. }
+                    | Step::Copy { .. }
             )
         })
     {
-        return Err("`after` goes with `keys`, `click`, `move`, `wheel` or `sway`".to_string());
+        return Err(
+            "`after` goes with `keys`, `click`, `move`, `wheel`, `sway`, `resize` or `copy`"
+                .to_string(),
+        );
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, click, move, wheel, wait, shot, log, wait_log, sway".to_string(),
+            "write one of keys, click, move, wheel, wait, shot, log, wait_log, sway, resize, copy"
+                .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
     }
@@ -669,7 +869,7 @@ sway = "floating enable"
         assert_eq!(
             scene.steps[5],
             Step::Click {
-                at: [10.5, 20.0],
+                target: Target::At([10.5, 20.0]),
                 button: Button::Right,
                 after_ms: DEFAULT_AFTER_MS
             }
@@ -893,6 +1093,128 @@ sway = "floating enable"
         let missing = keys(2).for_os(Os::Linux).unwrap_err();
         assert!(missing.contains("keys.linux"), "{missing}");
         assert_eq!(keys(2).for_os(Os::Mac).unwrap().source, "<D-s>");
+    }
+
+    #[test]
+    fn reads_click_targets() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nclick = \"status-bar.read-only\"\n\
+             [[step]]\nclick = { on = \"editor\", line = 30 }\n\
+             [[step]]\nclick = { on = \"table\", cell = \"b3\" }\n\
+             [[step]]\nclick = [1, 2]\nbutton = \"right\"",
+        )
+        .unwrap();
+        let targets: Vec<_> = scene
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Click { target, .. } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                Target::Named("status-bar.read-only".to_string()),
+                Target::Line(30),
+                Target::Cell("B3".to_string()),
+                Target::At([1.0, 2.0]),
+            ]
+        );
+        assert_eq!(
+            scene.steps[0].describe(),
+            "click Left \"status-bar.read-only\""
+        );
+        assert_eq!(scene.steps[1].describe(), "click Left editor line 30");
+        assert_eq!(scene.steps[2].describe(), "click Left table cell B3");
+        assert_eq!(scene.steps[3].describe(), "click Right at [1.0, 2.0]");
+    }
+
+    #[test]
+    fn rejects_bad_click_targets() {
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\nclick = {body}"));
+        // 名前は kebab-case の語を `.` で区切る
+        for name in [
+            "StatusBar",
+            "status_bar",
+            "status-bar.",
+            ".a",
+            "a..b",
+            "a--b",
+            "",
+        ] {
+            assert!(step(&format!("{name:?}")).is_err(), "{name}");
+        }
+        assert!(step("\"find-bar.replace-all\"").is_ok());
+        // 行は 1 から、セルは英字と 0 で始まらない数字
+        assert!(step("{ on = \"editor\", line = 0 }").is_err());
+        assert!(step("{ on = \"table\", cell = \"B0\" }").is_err());
+        assert!(step("{ on = \"table\", cell = \"3B\" }").is_err());
+        assert!(step("{ on = \"table\", cell = \"B\" }").is_err());
+        // 部品と添え字の組み合わせ・知らない項目
+        assert!(step("{ on = \"table\", line = 3 }").is_err());
+        assert!(step("{ on = \"editor\", cell = \"B3\" }").is_err());
+        assert!(step("{ on = \"status-bar\" }").is_err());
+        assert!(step("{ on = \"editor\", line = 3, column = 2 }").is_err());
+    }
+
+    #[test]
+    fn reads_resize_and_copy() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nresize = [400, 600]\nafter = 800\n\
+             [[step]]\ncopy = [\"work/changed.txt\", \"work/sample.txt\"]",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Resize {
+                size: [400, 600],
+                after_ms: 800
+            }
+        );
+        assert_eq!(
+            scene.steps[1],
+            Step::Copy {
+                from: "work/changed.txt".to_string(),
+                to: "work/sample.txt".to_string(),
+                after_ms: DEFAULT_AFTER_MS
+            }
+        );
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        assert!(step("resize = [0, 600]").is_err());
+        assert!(step("copy = [\"/etc/passwd\", \"a\"]").is_err());
+        assert!(step("copy = [\"a\", \"../a\"]").is_err());
+        assert!(step("copy = [\"a\"]").is_err());
+    }
+
+    #[test]
+    fn each_runner_refuses_the_steps_it_cannot_do() {
+        let steps = parse(
+            "about = \"x\"\n\
+             [[step]]\nsway = \"exec true\"\n\
+             [[step]]\nclick = [1, 2]\n\
+             [[step]]\nclick = \"status-bar.key-guide\"\n\
+             [[step]]\nresize = [400, 600]\n\
+             [[step]]\ncopy = [\"a\", \"b\"]\n\
+             [[step]]\nkeys = \"j\"",
+        )
+        .unwrap()
+        .steps;
+        let allowed = |runner: Runner| -> Vec<bool> {
+            steps
+                .iter()
+                .map(|step| step.check_runner(runner).is_ok())
+                .collect()
+        };
+        assert_eq!(
+            allowed(Runner::InApp),
+            [false, false, true, true, true, true]
+        );
+        assert_eq!(allowed(Runner::Os), [true, true, false, false, false, true]);
+        let sway = steps[0].check_runner(Runner::InApp).unwrap_err();
+        assert!(sway.contains("shot-os"), "{sway}");
     }
 
     #[test]

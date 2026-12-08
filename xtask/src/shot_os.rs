@@ -1,10 +1,13 @@
-//! `cargo xtask shot`: 画面のない sway の中で本物の zz を起動し、キーやクリックを送って絵を撮る（Linux だけ）。
+//! `cargo xtask shot-os`: 画面のない sway の中で本物の zz を起動し、OS 越しにキーやクリックを送って絵を撮る（Linux だけ）。
+//!
+//! 流すのは `scenes/os/` の場面だけ（本物のキーボードの道を確かめるもの）。ふだんの場面は zz のプロセスの中で流す
+//! （`cargo xtask shot`。shot.rs）。
 //!
 //! ```sh
-//! nix develop -c cargo xtask shot                    # scenes/ の場面を全部
-//! nix develop -c cargo xtask shot key-guide-top      # 名前を選んで
-//! nix develop -c cargo xtask shot --release …        # release のバイナリで（既定は dev。絵は同じで、作るのが速い）
-//! nix develop -c cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
+//! nix develop -c cargo xtask shot-os                    # scenes/os/ の場面を全部
+//! nix develop -c cargo xtask shot-os input-keys         # 名前を選んで
+//! nix develop -c cargo xtask shot-os --release …        # release のバイナリで（既定は dev。絵は同じで、作るのが速い）
+//! nix develop -c cargo xtask shot-os --keep …           # 一時フォルダを消さずに残す（場所を出す）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を作る → 一時フォルダにファイルと設定を書く → 画面のない sway を起動 →
@@ -19,8 +22,6 @@
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]。
 
 mod input;
-#[cfg(test)]
-mod log_text;
 mod session;
 
 use std::fmt::Write as _;
@@ -32,12 +33,12 @@ use std::time::{Duration, Instant};
 
 use input::Input;
 use session::{Dirs, Session};
-use zz_scene::scene::{self, Scene, Step};
+use zz_scene::scene::{self, Runner, Scene, Step, Target};
 // 子のモジュール（`input`）が `super::keys` として使う
 use zz_scene::keys;
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot [--release] [--keep] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot-os [--release] [--keep] [scene…]";
 
 /// ウインドウが出るのを待つ上限
 const WINDOW_WAIT: Duration = Duration::from_secs(30);
@@ -59,7 +60,8 @@ const TEMP_PREFIX: &str = "zz-shot-";
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
     let root = super::root();
-    let scenes = zz_scene::load_dir(&root.join("scenes"), &options.names)?;
+    let scenes_dir = root.join("scenes").join(zz_scene::OS_SCENES_DIR);
+    let scenes = zz_scene::load_dir(&scenes_dir, &options.names)?;
     check_tools()?;
     let binary = build_zz(&root, options.release)?;
     remove_stale_temp_dirs();
@@ -206,6 +208,11 @@ fn run_scene(scene: &Scene, binary: &Path, out: &Path, temp: &Path) -> Report {
         done: 0,
         aborted: None,
     };
+    // OS 越しにできない手順（名前のクリックなど）があれば、sway を起こす前に止める
+    if let Err(error) = check_steps(scene) {
+        report.aborted = Some(error);
+        return report;
+    }
     if let Err(error) = session::remove_dir(out).and_then(|()| {
         fs::create_dir_all(out).map_err(|error| format!("{}: {error}", out.display()))
     }) {
@@ -224,6 +231,15 @@ fn run_scene(scene: &Scene, binary: &Path, out: &Path, temp: &Path) -> Report {
         report.aborted = Some(error);
     }
     finish(report, out, Some(&dirs))
+}
+
+/// 場面の手順が全部 OS 越しにできること
+fn check_steps(scene: &Scene) -> Result<(), String> {
+    for (index, step) in scene.steps.iter().enumerate() {
+        step.check_runner(Runner::Os)
+            .map_err(|error| format!("step {}: {error}", index + 1))?;
+    }
+    Ok(())
 }
 
 /// 一時フォルダを作り、場面のファイルと設定を書く
@@ -351,10 +367,13 @@ fn act(
             sleep(Duration::from_millis(*after_ms));
         }
         Step::Click {
-            at,
+            target,
             button,
             after_ms,
         } => {
+            let Target::At(at) = target else {
+                return Err(format!("OS scenes click by position, not {target}"));
+            };
             input.click(*at, button.code())?;
             sleep(Duration::from_millis(*after_ms));
         }
@@ -412,6 +431,9 @@ fn act(
         Step::Sway { command, after_ms } => {
             session.swaymsg(&[command])?;
             sleep(Duration::from_millis(*after_ms));
+        }
+        Step::Resize { .. } | Step::Copy { .. } => {
+            return Err(format!("{} runs only in the app", step.describe()));
         }
     }
     Ok(Ok(String::new()))
@@ -504,31 +526,6 @@ fn finish(mut report: Report, out: &Path, dirs: Option<&Dirs>) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
-    /// 直し忘れたら、流さなくても CI で分かる）
-    #[test]
-    fn every_logged_text_in_the_scenes_can_come_from_src() {
-        let formats = log_text::log_formats(&crate::root().join("src"));
-        assert!(formats.len() > 20, "ログの書式を読めていない");
-        let scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
-        let mut checked = 0;
-        for (name, scene) in &scenes {
-            for step in &scene.steps {
-                let (Step::Log(text) | Step::WaitLog { text, .. }) = step else {
-                    continue;
-                };
-                assert!(
-                    formats
-                        .iter()
-                        .any(|format| log_text::can_contain(format, text)),
-                    "{name}: {text:?} は src/ のどのログの書式からも出ない"
-                );
-                checked += 1;
-            }
-        }
-        assert_ne!(checked, 0);
-    }
 
     #[test]
     fn options() {

@@ -1,10 +1,10 @@
-//! zz の配布物を作る。Linux では、画面のない動作確認（`shot`）も。
+//! zz の配布物を作る。場面を流す動作確認（`shot`・`shot-os`）も。
 //!
 //! ```sh
 //! cargo xtask dist    # 今の OS 向けの配布物を target/dist/ に作り、できたファイルのパスを出す
 //! cargo xtask app     # macOS: target/dist/zz.app だけ作る（手元で試すとき）
-//! cargo xtask shot    # Linux: scenes/ の場面を画面のない sway で流し、絵とログを target/shots/ に出す（shot.rs）
-//! cargo xtask shot-mac  # macOS: 同じ場面を zz のプロセスの中で、ウインドウを出さずに流す（shot_mac.rs）
+//! cargo xtask shot    # scenes/ の場面を zz のプロセスの中で、ウインドウを出さずに流し、絵とログを target/shots/ に出す（shot.rs）
+//! cargo xtask shot-os # Linux: scenes/os/ の場面を画面のない sway で、OS 越しにキーを送って流す（shot_os.rs）
 //! ```
 //!
 //! - macOS（Apple Silicon）: `zz-<版>-aarch64-apple-darwin.dmg`（アドホック署名の `zz.app` 入り）
@@ -18,11 +18,12 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+#[cfg(test)]
+mod log_text;
 mod plist;
-#[cfg(target_os = "linux")]
 mod shot;
-#[cfg(target_os = "macos")]
-mod shot_mac;
+#[cfg(target_os = "linux")]
+mod shot_os;
 
 /// 配布物を作る途中の失敗（どの手順で何が起きたか）
 #[derive(Debug)]
@@ -53,7 +54,7 @@ impl std::fmt::Display for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
-const USAGE: &str = "usage: cargo xtask <dist|app|shot|shot-mac>";
+const USAGE: &str = "usage: cargo xtask <dist|app|shot|shot-os>";
 
 /// アイコンの大きさ（iconset の決まり。それぞれ 1 倍と 2 倍を作る）
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
@@ -63,8 +64,8 @@ fn main() -> ExitCode {
     if task.as_deref() == Some("shot") {
         return shot();
     }
-    if task.as_deref() == Some("shot-mac") {
-        return shot_mac();
+    if task.as_deref() == Some("shot-os") {
+        return shot_os();
     }
     let result = match task.as_deref() {
         Some("dist") => dist(),
@@ -85,45 +86,35 @@ fn main() -> ExitCode {
     }
 }
 
-/// 画面のない動作確認（Linux だけ）。場面が全部通れば成功
+/// ウインドウを出さずに zz のプロセスの中で場面を流す。場面が全部通れば成功
 fn shot() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    exit_code(shot::run(&args))
+}
+
+/// OS 越しにキーを送って場面を流す（Linux だけ。画面のない sway）。場面が全部通れば成功
+fn shot_os() -> ExitCode {
     #[cfg(target_os = "linux")]
     {
         let args: Vec<String> = std::env::args().skip(2).collect();
-        match shot::run(&args) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::FAILURE,
-            Err(error) => {
-                eprintln!("xtask: {error}");
-                ExitCode::FAILURE
-            }
-        }
+        exit_code(shot_os::run(&args))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        eprintln!("xtask: shot runs on Linux only (it needs a headless sway)");
+        eprintln!("xtask: shot-os runs on Linux only (it needs a headless sway)");
         ExitCode::FAILURE
     }
 }
 
-/// ウインドウを出さずに zz のプロセスの中で場面を流す（macOS だけ）。場面が全部通れば成功
-fn shot_mac() -> ExitCode {
-    #[cfg(target_os = "macos")]
-    {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        match shot_mac::run(&args) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::FAILURE,
-            Err(error) => {
-                eprintln!("xtask: {error}");
-                ExitCode::FAILURE
-            }
+/// 場面を流した結果の終了コード
+fn exit_code(result: Result<bool, String>) -> ExitCode {
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+            ExitCode::FAILURE
         }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        eprintln!("xtask: shot-mac runs on macOS only (on Linux use `cargo xtask shot`)");
-        ExitCode::FAILURE
     }
 }
 

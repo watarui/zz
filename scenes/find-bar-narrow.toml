@@ -1,5 +1,4 @@
-# 狭いウインドウの検索バー（cargo xtask shot find-bar-narrow）。sway の命令で画面ごと 400 px に狭める
-# （狭めたあとはクリックの座標がずれるので、キーだけで動かす）
+# 狭いウインドウの検索バー（cargo xtask shot find-bar-narrow）。ウインドウを 400 px に狭めてから、キーだけで動かす
 about = "ウインドウを 400 px まで狭めると入力欄が縮み、右端の閉じるボタンと 2 行目のボタン（置換・すべて置換）が切れない"
 open = ["sample.txt"]
 
@@ -8,7 +7,7 @@ name = "sample.txt"
 lines = 200
 
 [[step]]
-sway = "output HEADLESS-1 resolution 400x600"
+resize = [400, 600]
 after = 800
 
 [[step]]

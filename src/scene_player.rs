@@ -1,9 +1,9 @@
-//! 場面（`scenes/<名前>.toml`）を、ウインドウを出さずに zz のプロセスの中で流し、絵を撮る（macOS。`scene-player` の feature）。
+//! 場面（`scenes/<名前>.toml`）を、ウインドウを出さずに zz のプロセスの中で流し、絵を撮る（`scene-player` の feature）。
 //!
-//! `cargo xtask shot-mac` が、一時フォルダを `HOME` にして、場面のファイル（[`zz_scene::PLAY_SCENE_ENV`]）と
+//! `cargo xtask shot` が、一時フォルダを `HOME` にして、場面のファイル（[`zz_scene::PLAY_SCENE_ENV`]）と
 //! 出力のフォルダ（[`zz_scene::PLAY_OUT_ENV`]）を環境変数で渡して起動する。引数・設定・ログ・セッションは
 //! ふつうの起動と同じ道（[`super::Startup::prepare`]・[`crate::logger`]）で読む。違うのはウインドウだけで、
-//! 上流の試験用の土台（`HeadlessAppContext`）の上に作る。描画（Metal）とフォント（Core Text）は本物で、
+//! 上流の試験用の土台（`HeadlessAppContext`）の上に作る。描画（macOS は Metal、Linux は Vulkan）とフォントは本物で、
 //! 画面には出ない。OS へキーやクリックを送らず、ウインドウへ直に渡す。
 //!
 //! - 時間: 時計は試験用の時計（`advance_clock` で進める）。キーの間・`after`・`wait` は時計を進めて待つ。
@@ -12,10 +12,15 @@
 //!   ほとんど経たないので、間が空いていないと見える: Vim の挿入モードの `jk`（`vim_effects.rs` の
 //!   `started.elapsed()`。間が空いても `jk` が Esc になりうる）、表の `escape_timeout_ms`、カーソルの点滅の位相
 //!   （撮るたびに点いているか消えているかが実機と合わないことがある）
-//! - キー: 場面の `keys.mac`（どの OS でも同じなら `keys`）をそのまま渡す。読み替えはせず、キーの割り当ても
-//!   ふつうの起動と同じまま（macOS だけの割り当てがあれば、それが受ける）。`keys.mac` がなければ場面を止める
-//! - 絵: 倍率 2（Retina）。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
-//! - できない手順（sway の命令のうち、ファイルの写しと画面の大きさの変更のほか）は、その場面をそこで止める（`ABORT`）
+//! - キー: 場面の `keys.linux` / `keys.mac`（流している OS のほう。どの OS でも同じなら `keys`）をそのまま渡す。
+//!   読み替えはせず、キーの割り当てもふつうの起動と同じまま。流している OS のキーがなければ場面を止める
+//! - クリック: 押す所は名前で指す（[`zz_scene::scene::Target`]）。`status-bar.read-only` は、`status-bar` の id を持つ
+//!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行・表の
+//!   セルは、その部品に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める。座標のクリックは断る
+//!   （OS で配置が違うと外れるため。座標は OS 越しの場面だけ）
+//! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
+//! - できない手順（`sway`）は、流す前に場面を止める（`ABORT`）。ウインドウの大きさは `resize`、ほかのアプリの
+//!   書き込みは `copy` で代わりにする
 //! - `HOME` が一時フォルダ（[`std::env::temp_dir`]）の中でなければ流さない。場面は設定・セッションを書き換えるので、
 //!   ふだんの `HOME` で流すと利用者の設定を壊す
 //!
@@ -30,15 +35,22 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, HeadlessAppContext, InputEvent as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, InputEvent as _, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
-use zz_scene::scene::{self, Button, Os, Scene, Step};
+use zz_scene::scene::{self, Button, Os, Runner, Scene, Step, Target};
 
 use crate::workspace::Workspace;
+
+/// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
+const OS: Os = if cfg!(target_os = "macos") {
+    Os::Mac
+} else {
+    Os::Linux
+};
 
 /// 絵の倍率（macOS の Retina の画面と同じ）
 const SCALE: f32 = 2.0;
@@ -89,7 +101,9 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     crate::instrument::started();
     crate::logger::init();
     let mut report = Report::new(&scene);
-    match Player::start(&scene, &requests) {
+    // アプリの中でできない手順（`sway`・座標のクリック）があれば、起動する前に止める
+    let checked = check_steps(&scene);
+    match checked.and_then(|()| Player::start(&scene, &requests)) {
         Ok(mut player) => {
             if let Err(error) = player.play(&scene, out, &mut report) {
                 let _ = writeln!(report.text, "ABORT {error}");
@@ -119,11 +133,20 @@ fn check_home() -> Result<(), String> {
     } else {
         Err(format!(
             "refusing to play a scene with HOME={}: the scene writes settings and sessions under HOME, \
-             so HOME must be a folder inside {} (run it through `cargo xtask shot-mac`)",
+             so HOME must be a folder inside {} (run it through `cargo xtask shot`)",
             home.display(),
             temp.display()
         ))
     }
+}
+
+/// 場面の手順が全部アプリの中でできること
+fn check_steps(scene: &Scene) -> Result<(), String> {
+    for (index, step) in scene.steps.iter().enumerate() {
+        step.check_runner(Runner::InApp)
+            .map_err(|error| format!("step {}: {error}", index + 1))?;
+    }
+    Ok(())
 }
 
 /// 1 場面の結果（`result.txt` の形は Linux の `cargo xtask shot` と同じ）
@@ -245,7 +268,7 @@ impl Player {
                     scene.timeout_secs
                 ));
             }
-            let outcome = self.act(scene, step, number, out)?;
+            let outcome = self.act(step, number, out)?;
             report.done += 1;
             match outcome {
                 Ok(detail) => {
@@ -265,15 +288,15 @@ impl Player {
     }
 
     /// 手順を 1 つ行う
-    fn act(&mut self, scene: &Scene, step: &Step, number: usize, out: &Path) -> StepOutcome {
+    fn act(&mut self, step: &Step, number: usize, out: &Path) -> StepOutcome {
         match step {
             Step::Keys {
                 keys,
                 repeat,
                 after_ms,
             } => {
-                // `keys.mac` がなければ場面を止める（飛ばすと、思った画面にならないまま先へ進む）
-                let text = keys.for_os(Os::Mac)?;
+                // この OS のキーがなければ場面を止める（飛ばすと、思った画面にならないまま先へ進む）
+                let text = keys.for_os(OS)?;
                 for _ in 0..*repeat {
                     for stroke in &text.strokes {
                         self.press(&stroke.press())?;
@@ -283,11 +306,12 @@ impl Player {
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Click {
-                at,
+                target,
                 button,
                 after_ms,
             } => {
-                self.click(*at, *button)?;
+                let at = self.point_of(target)?;
+                self.click(at, *button)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
             Step::Move { at, after_ms } => {
@@ -323,10 +347,15 @@ impl Player {
                 count,
                 timeout_ms,
             } => return self.wait_log(text, *count, *timeout_ms),
-            Step::Sway { command, after_ms } => {
-                self.sway(scene, command)?;
+            Step::Resize { size, after_ms } => {
+                self.resize(*size)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
+            Step::Copy { from, to, after_ms } => {
+                copy_in_home(from, to)?;
+                self.pass(Duration::from_millis(*after_ms))?;
+            }
+            Step::Sway { .. } => step.check_runner(Runner::InApp)?,
         }
         Ok(Ok(String::new()))
     }
@@ -413,9 +442,24 @@ impl Player {
         self.settle()
     }
 
+    /// クリックで押す所（論理ピクセル）。描いたばかりのフレームで探す
+    fn point_of(&mut self, target: &Target) -> Result<Point<Pixels>, String> {
+        self.settle()?;
+        self.with_window(TestWindowExt::render_frame)?;
+        match target {
+            Target::Named(name) => self.with_window(|window, _| named_point(window, name))?,
+            Target::Line(_) | Target::Cell(_) => {
+                Err(format!("clicking {target} is not supported yet"))
+            }
+            Target::At(at) => Err(format!(
+                "a click at a position ({at:?}) runs only in OS scenes; click by name"
+            )),
+        }
+    }
+
     /// マウスをそこへ動かし、ボタンを押して離す
-    fn click(&mut self, at: [f64; 2], button: Button) -> Result<(), String> {
-        self.move_to(at)?;
+    fn click(&mut self, at: Point<Pixels>, button: Button) -> Result<(), String> {
+        self.move_to([f64::from(at.x.as_f32()), f64::from(at.y.as_f32())])?;
         let position = self.mouse;
         let button = match button {
             Button::Left => MouseButton::Left,
@@ -520,37 +564,60 @@ impl Player {
         }
     }
 
-    /// sway の命令のうち、プロセスの中でできるもの: ファイルの写し（`exec cp <元> <先>`。`HOME` からの相対パス）と、
-    /// 画面の大きさの変更（`output <名前> resolution <幅>x<高さ>`。ピクセルは場面の `scale` の倍率のもの）
-    fn sway(&mut self, scene: &Scene, command: &str) -> Result<(), String> {
-        let words: Vec<&str> = command.split_whitespace().collect();
-        match words.as_slice() {
-            ["exec", "cp", from, to] => {
-                let home = crate::paths::home().ok_or("HOME is not set")?;
-                let (from, to) = (inside_home(&home, from)?, inside_home(&home, to)?);
-                std::fs::copy(&from, &to)
-                    .map(drop)
-                    .map_err(|error| format!("cp {} {}: {error}", from.display(), to.display()))
-            }
-            ["output", _, "resolution", resolution, ..] => {
-                let (width, height) = resolution
-                    .split_once('x')
-                    .and_then(|(width, height)| {
-                        Some((width.parse::<f64>().ok()?, height.parse::<f64>().ok()?))
-                    })
-                    .ok_or_else(|| format!("unsupported resolution {resolution:?}"))?;
-                let new_size = size(logical(width / scene.scale), logical(height / scene.scale));
-                self.with_window(|window, _| window.resize(new_size))?;
-                // 試験用のウインドウは大きさの変更を知らせないので、倍率の変化として知らせて描き直させる
-                self.cx
-                    .simulate_window_scale_factor_change(self.window, SCALE);
-                self.settle()
-            }
-            _ => Err(format!(
-                "unsupported on macOS: sway {command:?} (only `exec cp` and `output … resolution`)"
-            )),
-        }
+    /// ウインドウの大きさを変える（論理ピクセル）
+    fn resize(&mut self, [width, height]: [u32; 2]) -> Result<(), String> {
+        let new_size = size(logical(f64::from(width)), logical(f64::from(height)));
+        self.with_window(|window, _| window.resize(new_size))?;
+        // 試験用のウインドウは大きさの変更を知らせないので、倍率の変化として知らせて描き直させる
+        self.cx
+            .simulate_window_scale_factor_change(self.window, SCALE);
+        self.settle()
     }
+}
+
+/// 名前（`status-bar.read-only`）の要素の真ん中。名前の最後の語がその要素の id で、前の語はその上に順に並ぶ
+/// 要素の id（間にほかの要素があってもよい）。見えているものだけを探し、ちょうど 1 つでなければ `Err`
+fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
+    let words: Vec<ElementId> = name
+        .split('.')
+        .map(|word| ElementId::Name(word.to_string().into()))
+        .collect();
+    let Some((last, scope)) = words.split_last() else {
+        return Err(format!("no element named {name:?}"));
+    };
+    let found: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+        .into_iter()
+        .filter(gpui_kit::test::ElementSnapshot::visible)
+        .filter(|element| {
+            element
+                .path()
+                .split_last()
+                .is_some_and(|(id, above)| id == last && is_in_order(scope, above))
+        })
+        .collect();
+    match found.as_slice() {
+        [element] => Ok(element.bounds().center()),
+        [] => Err(format!("no visible element named {name:?}")),
+        many => Err(format!(
+            "{} visible elements are named {name:?}; name the component too",
+            many.len()
+        )),
+    }
+}
+
+/// `scope` の語が、`path` の中にこの順で（飛び飛びでよい）並んでいるか
+fn is_in_order(scope: &[ElementId], path: &[ElementId]) -> bool {
+    let mut path = path.iter();
+    scope.iter().all(|word| path.any(|id| id == word))
+}
+
+/// `HOME` の中でファイルを写す（ほかのアプリがファイルを書き換えた、の代わり）
+fn copy_in_home(from: &str, to: &str) -> Result<(), String> {
+    let home = crate::paths::home().ok_or("HOME is not set")?;
+    let (from, to) = (inside_home(&home, from)?, inside_home(&home, to)?);
+    std::fs::copy(&from, &to)
+        .map(drop)
+        .map_err(|error| format!("copy {} {}: {error}", from.display(), to.display()))
 }
 
 /// `HOME` からの相対パスを `HOME` の下のパスにする（絶対パスや `..` で `HOME` の外へ出るものは失敗）
@@ -563,7 +630,7 @@ fn inside_home(home: &Path, relative: &str) -> Result<std::path::PathBuf, String
         Ok(home.join(path))
     } else {
         Err(format!(
-            "`exec cp` takes paths relative to HOME without `..`: {relative:?}"
+            "`copy` takes paths relative to HOME without `..`: {relative:?}"
         ))
     }
 }

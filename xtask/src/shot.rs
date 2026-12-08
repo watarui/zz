@@ -1,10 +1,10 @@
-//! `cargo xtask shot-mac`: 場面（`scenes/*.toml`）を、ウインドウを出さずに zz のプロセスの中で流して絵を撮る（macOS だけ）。
+//! `cargo xtask shot`: 場面（`scenes/*.toml`）を、ウインドウを出さずに zz のプロセスの中で流して絵を撮る（Linux と macOS）。
 //!
 //! ```sh
-//! cargo xtask shot-mac                    # scenes/ の場面を全部
-//! cargo xtask shot-mac key-guide-top      # 名前を選んで
-//! cargo xtask shot-mac --keep …           # 一時フォルダを消さずに残す（場所を出す）
-//! cargo xtask shot-mac --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
+//! cargo xtask shot                    # scenes/ の場面を全部（scenes/os/ は流さない。そちらは `cargo xtask shot-os`）
+//! cargo xtask shot key-guide-top      # 名前を選んで
+//! cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
+//! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -12,8 +12,11 @@
 //! 絵と `result.txt` を書いて終わる。描画とフォントは本物で、画面には出ない。OS へキーやクリックは送らないので、
 //! 画面収録やアクセシビリティの権限は要らない。手順の扱いは zz の `scene_player`。
 //!
-//! 出力は Linux の `cargo xtask shot` と同じ `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、
-//! `zz.stderr.txt`。ログの確かめが 1 つでも落ちた・途中で止まった場面があれば、終了コードは 0 以外。
+//! 描画は macOS は Metal、Linux は Vulkan。GPU のない Linux では、Mesa の CPU の Vulkan（lavapipe）に向ける
+//! （`VK_DRIVER_FILES=<lvp_icd の json>`。環境変数はそのまま zz に渡る）。
+//!
+//! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`。
+//! ログの確かめが 1 つでも落ちた・途中で止まった場面があれば、終了コードは 0 以外。
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -25,7 +28,7 @@ use std::time::{Duration, Instant};
 use zz_scene::Scene;
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot-mac [--keep] [--dir <folder>] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--dir <folder>] [scene…]";
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -54,7 +57,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut all_passed = true;
     for (index, (name, scene)) in scenes.iter().enumerate() {
         let out = root.join("target").join("shots").join(name);
-        let temp = temp_base.join(format!("zz-shot-mac-{}-{index}", std::process::id()));
+        let temp = temp_base.join(format!("zz-shot-app-{}-{index}", std::process::id()));
         let started = Instant::now();
         let outcome = run_scene(
             scene,

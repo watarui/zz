@@ -1,5 +1,5 @@
 # external-change の Vim OFF の版（cargo xtask shot external-change-vim-off）。ほかのアプリの書き込みは
-# external-change と同じく sway の exec で cp する。止めた・上書きした・読み直したはログで、知らせと中身は絵で見る
+# external-change と同じく `copy` で写す。止めた・上書きした・読み直したはログで、知らせと中身は絵で見る
 about = "Vim OFF で打ったあと、ほかのアプリが書き換えたファイルを Ctrl-S しても書かずに、パレットの名前を挙げた知らせを出す。パレットの「保存（ほかの変更を上書き）」で上書きし、「ファイルを読み直す」で読み直してもタブの中身のまま"
 open = ["sample.txt"]
 config = '''
@@ -23,7 +23,7 @@ keys.mac = "<C-D-v>"
 keys = "typed "
 
 [[step]]
-sway = "exec cp work/changed.txt work/sample.txt"
+copy = ["work/changed.txt", "work/sample.txt"]
 after = 500
 
 [[step]]

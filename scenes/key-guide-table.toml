@@ -79,7 +79,7 @@ keys = "a"
 shot = "filter-bar"
 
 [[step]]
-click = [300, 300]
+click = { on = "table", cell = "B3" }
 
 [[step]]
 keys = "G"

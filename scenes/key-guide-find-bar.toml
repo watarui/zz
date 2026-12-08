@@ -15,7 +15,7 @@ keys = "fox"
 
 # 本文の下のほうの行を押す（フォーカスが本文に戻り、カーソルがその行へ）
 [[step]]
-click = [300, 700]
+click = { on = "editor", line = 30 }
 
 [[step]]
 keys = "<F1>"
