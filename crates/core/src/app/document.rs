@@ -26,7 +26,7 @@ mod disk;
 
 pub use disk::{DiskCheck, DiskStamp};
 
-use crate::config::{AppConfig, KeyStyle, TabWidth};
+use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
@@ -702,6 +702,20 @@ impl Document {
             self.original_line_endings.as_ref(),
             deadline,
         )
+    }
+
+    /// 保存の前に、本文の末尾に改行を足すか（設定の `files.final_newline`）。足すのは、空でなく改行で終わらない
+    /// テキストだけ（空のファイルは空のまま書く。Vim と同じ）。テキストは改行を LF にして持つので、足すのは `\n`
+    /// （書くときに、ほかの新しい行と同じく、ファイルの改行コードにする）。利用者の編集でないものを通さない間
+    /// （読み取り専用のタブを `:w!` で書く・プレビュー）は、足さずにテキストのまま書く
+    #[must_use]
+    pub fn adds_final_newline(&self, text: &str, config: &AppConfig) -> bool {
+        match config.files.final_newline {
+            FinalNewline::Keep => false,
+            FinalNewline::Add => {
+                !text.is_empty() && !text.ends_with('\n') && self.judge_edit() == Verdict::Allow
+            }
+        }
     }
 
     /// 保存した内容の改行の記録（[`DocumentEvent::Saved`] で渡す）

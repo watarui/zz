@@ -5,9 +5,13 @@
 use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
+use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::encoding::{FileMode, TextEncoding};
 
-use super::{count_close_requests, message, open_in, open_untitled, save, text};
+use super::{
+    count_close_requests, message, open_in, open_untitled, plain_table, save, shows, text,
+    text_cursor,
+};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
 
@@ -235,4 +239,86 @@ fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(host.bytes("/w/memo.txt"), Some(b"memo\n".to_vec()));
     assert_eq!(closes.get(), 1);
+}
+
+// MARK: 末尾の改行を足す設定（`files.final_newline`）
+
+/// 保存のとき、末尾に改行がなければ足す設定
+fn add_final_newline(config: &mut AppConfig) {
+    config.files.final_newline = FinalNewline::Add;
+}
+
+/// 末尾に改行がなければ、本文にも足して書く。カーソルは動かさず、`u` で戻せる（戻すと保存していない変更になる）
+#[gpui_kit::test]
+fn saving_adds_a_final_newline_when_configured(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    keys(cx, "l");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\ncd\n".to_vec()));
+    assert_eq!(text(&view, cx), "ab\ncd\n");
+    assert_eq!(text_cursor(&view, cx), 1);
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    // 改行で終わっていれば何もしない
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\ncd\n".to_vec()));
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "ab\ncd");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// 行末で打っている途中に保存しても、カーソルは足した改行の前に残り、続けて打てる
+#[gpui_kit::test]
+fn saving_while_typing_at_the_end_keeps_the_cursor_on_the_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    keys(cx, "Ac");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    keys(cx, "d<esc>");
+    assert_eq!(text(&view, cx), "abcd\n");
+}
+
+/// 既定（`keep`）では足さない
+#[gpui_kit::test]
+fn saving_keeps_the_missing_final_newline_by_default(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"b".to_vec()));
+    assert_eq!(text(&view, cx), "b");
+}
+
+/// 空のファイルは空のまま書く（Vim と同じ）
+#[gpui_kit::test]
+fn an_empty_file_stays_empty(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", ""));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(Vec::new()));
+    assert_eq!(text(&view, cx), "");
+}
+
+/// CRLF のファイルには CRLF を足す（Vim と同じ）
+#[gpui_kit::test]
+fn a_crlf_file_gets_a_crlf_at_the_end(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"ab\r\ncd"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\r\ncd\r\n".to_vec()));
+}
+
+/// 表で見ている CSV も、テキストの末尾に足す（末尾の改行の後ろは行にしないので、表の行は増えない）
+#[gpui_kit::test]
+fn a_csv_shown_as_a_table_gets_a_final_newline(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\nc,d"));
+    let (view, cx) = open_in(cx, &host, "/w/a.csv", |config| {
+        plain_table(config);
+        add_final_newline(config);
+    });
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.csv"), Some(b"a,b\nc,d\n".to_vec()));
+    assert!(shows(cx, 1, 0));
+    assert!(!shows(cx, 2, 0));
 }

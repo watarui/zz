@@ -121,6 +121,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
             &mut files.read_only_tracked,
             boolean,
         );
+        r.field(t, "files.final_newline", &mut files.final_newline, choice);
     });
     reader.section(&root, "ui", &mut config.ui, |r, t, ui| {
         r.field(t, "ui.language", &mut ui.language, choice);
@@ -1044,6 +1045,28 @@ command_color = "#666666"
             "不正なら既定（読み取り専用にしない）"
         );
         assert_eq!(keys(&outcome), ["files.read_only_tracked"]);
+    }
+
+    #[test]
+    fn reads_final_newline() {
+        use crate::config::FinalNewline;
+        let final_newline = |text| parse(text).unwrap().config.files.final_newline;
+        assert_eq!(final_newline(""), FinalNewline::Keep);
+        assert_eq!(
+            final_newline("[files]\nfinal_newline = \"add\""),
+            FinalNewline::Add
+        );
+        assert_eq!(
+            final_newline("[files]\nfinal_newline = \"keep\""),
+            FinalNewline::Keep
+        );
+        let outcome = parse("[files]\nfinal_newline = true").unwrap();
+        assert_eq!(
+            outcome.config.files.final_newline,
+            FinalNewline::Keep,
+            "不正なら既定（足さない）"
+        );
+        assert_eq!(keys(&outcome), ["files.final_newline"]);
     }
 
     #[test]

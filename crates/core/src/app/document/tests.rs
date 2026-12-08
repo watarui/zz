@@ -1570,3 +1570,54 @@ mod disk_model {
         }
     }
 }
+
+/// 末尾に改行を足す設定（`files.final_newline = "add"`）にした設定
+fn adding_final_newline() -> AppConfig {
+    let mut config = config();
+    config.files.final_newline = crate::config::FinalNewline::Add;
+    config
+}
+
+/// 足すのは、設定が `add` で、空でなく改行で終わらないテキストだけ
+#[test]
+fn a_final_newline_is_added_only_to_text_without_one() {
+    let document = opened();
+    let add = adding_final_newline();
+    assert!(document.adds_final_newline("a", &add));
+    assert!(document.adds_final_newline("a\nb", &add));
+    assert!(
+        document.adds_final_newline("a\n ", &add),
+        "空白だけの行でも"
+    );
+    assert!(!document.adds_final_newline("a\n", &add));
+    assert!(!document.adds_final_newline("a\n\n", &add));
+    // 空のファイルは空のまま（Vim も空のバッファは 0 バイトで書く）
+    assert!(!document.adds_final_newline("", &add));
+    // 既定は足さない
+    assert!(!document.adds_final_newline("a", &config()));
+}
+
+/// CRLF のファイルでは、足した改行も CRLF で書く（テキストは LF で持ち、新しい行はファイルの改行コードで書く）
+#[test]
+fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
+    let document = from_file("/repo/a.txt", &decoded("a\r\nb"));
+    let add = adding_final_newline();
+    assert!(document.adds_final_newline("a\nb", &add));
+    let saved = document.save_line_endings("a\nb\n", None);
+    assert_eq!(saved.apply("a\nb\n"), "a\r\nb\r\n");
+    // 混在したファイルは、足した改行を一番多い改行コードで書く
+    let document = from_file("/repo/a.txt", &decoded("a\r\nb\r\nc\nd"));
+    let saved = document.save_line_endings("a\nb\nc\nd\n", None);
+    assert_eq!(saved.apply("a\nb\nc\nd\n"), "a\r\nb\r\nc\nd\r\n");
+}
+
+/// 読み取り専用のタブ（`:w!` で書く）とプレビューの間は足さない（本文を変えずに、テキストのまま書く）
+#[test]
+fn no_final_newline_is_added_while_edits_are_guarded() {
+    let mut document = opened();
+    let add = adding_final_newline();
+    document.handle(DocumentEvent::ToggleReadOnly, &add);
+    assert!(!document.adds_final_newline("a", &add));
+    document.handle(DocumentEvent::ToggleReadOnly, &add);
+    assert!(document.adds_final_newline("a", &add));
+}

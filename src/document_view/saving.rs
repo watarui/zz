@@ -6,6 +6,8 @@
 //! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`）は、読んだあと（保存したあと）にほかで書き換えられていたら
 //! 書かずに止めて知らせる（[`Document::judge_disk`](zz_core::app::document::Document::judge_disk)）。
 //! 上書きは `!` を付けた `:w!` などと、パレットの「保存（ほかの変更を上書き）」。名前を付けて保存は確かめない。
+//!
+//! 設定で、書く前に本文の末尾に改行を足す（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -182,6 +184,15 @@ impl DocumentView {
         if self.judge_write(&path, overwrite) == Verdict::Block {
             self.show_notice(&DocumentNotice::SaveBlocked);
             return false;
+        }
+        // 末尾に改行を足す設定なら、書く前に本文にも足す（ふつうの編集の 1 段なので元に戻せ、書いた中身と画面が
+        // そろう。カーソルは動かさない）
+        if self
+            .document
+            .adds_final_newline(&self.text(cx), &self.config)
+            && self.rewrite_text(|text| format!("{text}\n"), window, cx) == Verdict::Allow
+        {
+            log::debug!("save: added a newline at the end of the text");
         }
         let encoding = self.document.encoding();
         // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）

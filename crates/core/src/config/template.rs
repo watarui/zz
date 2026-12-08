@@ -82,6 +82,7 @@ soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.
 [files]
 recent_limit = 100               # How many recent files to remember (1-1000)
 read_only_tracked = false        # Open files tracked by git read-only (click the lock in the status bar to edit)
+final_newline = "keep"           # When saving a file that does not end with a newline: "keep" / "add" (adds one to the text too; undo removes it)
 
 [log]
 level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
