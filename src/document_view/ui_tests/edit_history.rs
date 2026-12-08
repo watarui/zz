@@ -255,6 +255,24 @@ fn undo_with_ctrl_o_in_insert_mode(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &["abcy\n", "abc\n"], vim_undo, vim_redo);
 }
 
+/// Insert・置換モードで打った `Ctrl-W` `Ctrl-U` は、消す分から新しい段（Neovim の既定の割り当ての `<C-G>u<C-W>`）。
+/// Insert モードの `Ctrl-O` のコマンドの編集は、前に打った文字とも後に打った文字とも別の段（Neovim と同じ）
+#[gpui_kit::test]
+fn erasing_words_and_ctrl_o_commands_cut_the_typing_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    keys(cx, "Axy<c-w>z<esc>");
+    let trail = ["abc defz\n", "abc defxy\n", "abc def\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+    let (view, cx) = open(cx, "a.txt", "abcdef\n", |_| {});
+    keys(cx, "Rxy<c-w>z<esc>");
+    let trail = ["zbcdef\n", "xycdef\n", "abcdef\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "ix<c-o>xy<esc>");
+    let trail = ["xybc\n", "xbc\n", "xabc\n", "abc\n"];
+    undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
 /// Enter で入る改行と字下げ（Vim が頼む改行）と、その後に打った文字
 #[gpui_kit::test]
 fn enter_with_auto_indent(cx: &mut TestAppContext) {

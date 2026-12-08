@@ -72,6 +72,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする。`0P` は 3 行を `c abc` `   d` `ghefgh` にする）",
     ),
     (
+        "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)",
+        "何も変えない変更（字下げのない行の `<`、小文字だけの `gu`、置換モードで何も上書きしないうちの Backspace）も元に戻す段になり、`u` はそれを戻す: テキストはそのままで、カーソルだけが動く。置換モードの段は、そういうキーを打った所から始まる（`abc def` の f で `R<C-w>x<Esc>u` は f へ戻る）",
+    ),
+    (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",
     ),
@@ -182,6 +186,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "An empty last line brought back by undo or redo is a line: on `abc`, `]<Space>u<C-r>j` goes to line 2",
         "元に戻す・やり直すで戻った空の最後の行は 1 行: `abc` で `]<Space>u<C-r>j` は 2 行目へ動く",
+    ),
+    (
+        "An undo that changes nothing looks as if it did not work. The undo history keeps only the changes to the text",
+        "何も変えない `u` は、効かなかったように見える。元に戻す履歴は、テキストの変更だけを覚える",
     ),
     ("Angle brackets", "山括弧"),
     (
@@ -1243,6 +1251,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Only bracket pairs (`()` `[]` `{}`), as the built-in `%` of Neovim",
         "括弧の組（`()` `[]` `{}`）だけ。Neovim の組み込みの `%` と同じ",
+    ),
+    (
+        "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed)",
+        "テキストを変えたものだけが元に戻す段になる: `u` はその前の変更を戻し、置換モードの段はテキストを初めて変えた所から始まる（同じキーは、x を打った d へ戻る）",
     ),
     (
         "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing",

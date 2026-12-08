@@ -261,6 +261,7 @@ impl DocumentView {
         let reaction = self.handle_in_vim(event, cx);
         // 依頼を当てる間に渡す知らせ（元に戻したあとの `SelectionChanged`）で上書きされる前に読む
         let failed = self.vim.machine.failed();
+        let cut = self.vim.machine.step_cut();
         self.vim.failed = failed;
         let Reaction::Handled(effects) = reaction else {
             return false;
@@ -287,9 +288,9 @@ impl DocumentView {
         // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
         let edits = effects.iter().any(VimEffect::edits_text);
         let scrolls = effects.iter().any(scrolls_view);
-        self.begin_vim_effects(edits, cx);
+        self.begin_vim_effects(edits, cut, cx);
         self.apply_all(effects, window, cx);
-        self.end_vim_effects(edits, cx);
+        self.end_vim_effects(edits, cut, cx);
         // キーでカーソルが動いたら、上下に余白を空けて見せる。スクロールの依頼（`Ctrl-E` `zt` など）があれば、
         // Vim がその表示の中で余白を空けた所にカーソルを置いているので、表示はその依頼に任せる
         if follows_keys(&event) && !scrolls && self.shown_cursor(cx) != cursor_before {

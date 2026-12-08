@@ -253,6 +253,15 @@ pub enum Skip {
     /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない。
     /// `gc` で行をコメントにした・外したときの `''` も（Neovim は消し、zz は残す）
     MarkMovedByEdit,
+    /// テキストを変えなかった変更（字下げのない行の `<`、小文字だけの `gu`、何も上書きしていない置換モードの
+    /// Backspace、字下げのない行の Insert モードの `Ctrl-D`、何も変えないマクロなど）か、置換モードで何も変えない
+    /// 消すキー（`Ctrl-W` `Ctrl-U`、まだテキストを変えていないときの Backspace）を打った入力のあとの `u` `Ctrl-R`。
+    /// Neovim は何も変えない段を作り、置換モードではその消すキーを打った所から段を始める。zz はテキストを変えた
+    /// ものだけを、変えた所から段にする
+    EmptyUndoStep,
+    /// 元に戻す・やり直すで、改行で終わるテキストになる（後ろに空の最後の行が戻る）。Neovim はその空の行を行として
+    /// 数え、zz はカーソルが乗るまで数えない
+    EmptyLastLineRewound,
 }
 
 impl Skip {
@@ -283,6 +292,8 @@ impl Skip {
         Self::LineBreakRetyped,
         Self::EmptyRegisterVisualPut,
         Self::MarkMovedByEdit,
+        Self::EmptyUndoStep,
+        Self::EmptyLastLineRewound,
     ];
 }
 
@@ -1005,9 +1016,23 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "An empty last line brought back by undo or redo does not count as a line until the cursor goes onto it (the same keys stay on line 1). One added by an edit with Vim keys counts at once, as in Neovim"
         ),
-        NOT_GENERATED,
+        skipped(Skip::EmptyLastLineRewound),
         crate::text!(
             "zz keeps the text as it is saved: a final line break ends the last line, as when Neovim opens a file. The undo history keeps only the changes to the text, so an empty last line it brings back cannot be told apart from that"
+        ),
+    )
+    .on(&[Row::key_in('u', Places::NORMAL), Row::ctrl('r')]),
+    differs(
+        &["u", "Ctrl-R"],
+        crate::text!(
+            "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)"
+        ),
+        crate::text!(
+            "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed)"
+        ),
+        skipped(Skip::EmptyUndoStep),
+        crate::text!(
+            "An undo that changes nothing looks as if it did not work. The undo history keeps only the changes to the text"
         ),
     )
     .on(&[Row::key_in('u', Places::NORMAL), Row::ctrl('r')]),

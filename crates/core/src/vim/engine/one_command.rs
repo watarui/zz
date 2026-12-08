@@ -26,6 +26,7 @@ use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
 use crate::vim::state::{ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual};
 use crate::vim::text::DisplayColumn;
+use crate::vim::undo_groups::StepCut;
 
 use super::Step;
 use super::insert::untouched_indent;
@@ -151,6 +152,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let target = self.insert_position(one, put_key, visual, pending);
         self.vim.mode = Mode::Insert(Insert::default());
+        self.vim.step_cut = Some(StepCut::After);
         self.vim.memory.desired_column = None;
         // `U` で戻す行は、Insert モードに入ったときと同じく、次にテキストを変えるときに覚える（Neovim の
         // `ins_need_undo`）

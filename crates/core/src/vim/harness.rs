@@ -122,6 +122,12 @@ impl Harness {
         harness
     }
 
+    /// 元に戻せる段の数
+    #[must_use]
+    pub fn undo_steps(&self) -> usize {
+        self.history.undo_steps()
+    }
+
     #[must_use]
     pub fn mode(&self) -> ModeKind {
         self.vim.mode()
@@ -274,10 +280,13 @@ impl Harness {
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
-            self.groups.before_effects(&mut self.history, mode, edits);
+            let cut = self.vim.step_cut();
+            self.groups
+                .before_effects(&mut self.history, mode, edits, cut);
             self.apply(effects);
             let mode = Some(self.mode());
-            self.groups.after_effects(&mut self.history, mode, edits);
+            self.groups
+                .after_effects(&mut self.history, mode, edits, cut);
             self.change_from = None;
         }
         reaction

@@ -50,7 +50,7 @@ use zz_core::text::TextSource as _;
 use zz_core::text::history::{
     CursorAfter, CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch,
 };
-use zz_core::vim::UndoGroups;
+use zz_core::vim::{StepCut, UndoGroups};
 
 use super::DocumentView;
 use super::notices::Severity;
@@ -383,25 +383,36 @@ impl DocumentView {
     }
 
     /// Vim に渡したキーの依頼を当てる前に、段のまとまりを開く（[`UndoGroups::before_effects`]。`edits` は依頼に
-    /// テキストを変えるものがあるか）。それまでの編集は、まとまりの外のものとして先に記録する
-    pub(super) fn begin_vim_effects(&mut self, edits: bool, cx: &mut Context<Self>) {
+    /// テキストを変えるものがあるか、`cut` は Vim が知らせた段を切る所）。それまでの編集は、まとまりの外のものとして
+    /// 先に記録する
+    pub(super) fn begin_vim_effects(
+        &mut self,
+        edits: bool,
+        cut: Option<StepCut>,
+        cx: &mut Context<Self>,
+    ) {
         self.catch_up_history(cx);
         let mode = self.active_vim_mode();
         let recorder = &mut self.history;
         recorder
             .groups
-            .before_effects(&mut recorder.history, mode, edits);
+            .before_effects(&mut recorder.history, mode, edits, cut);
     }
 
     /// Vim に渡したキーの依頼を当てたあとに、段のまとまりを閉じる（[`UndoGroups::after_effects`]）。まとまりの中の
     /// 編集を記録してから閉じる
-    pub(super) fn end_vim_effects(&mut self, edits: bool, cx: &mut Context<Self>) {
+    pub(super) fn end_vim_effects(
+        &mut self,
+        edits: bool,
+        cut: Option<StepCut>,
+        cx: &mut Context<Self>,
+    ) {
         self.catch_up_history(cx);
         let mode = self.active_vim_mode();
         let recorder = &mut self.history;
         recorder
             .groups
-            .after_effects(&mut recorder.history, mode, edits);
+            .after_effects(&mut recorder.history, mode, edits, cut);
         recorder.change_from = None;
     }
 

@@ -3,7 +3,9 @@
 //! - キー 1 つで返った依頼のうち、テキストを変えるものの全部を 1 段にする
 //! - Insert・置換モードに入ってから抜けるまでを 1 段にする（入るキーの編集も、抜ける Esc で当てる編集も入る:
 //!   `cw` の消す分）。Insert モードの `Ctrl-O` は、Normal モードのコマンドを待つ間に閉じ、戻ったら開き直す
-//!   （Neovim と同じく、`Ctrl-O` の前と後は別の段）
+//!   （Neovim と同じく、`Ctrl-O` の前と、コマンドの編集と、戻ってから打つ分は別の段）
+//! - 打つモードの中で、Vim が知らせた所（[`StepCut`]）で段を切る（`Ctrl-W` `Ctrl-U` の前と、`Ctrl-O` のコマンドの
+//!   編集のあと）
 //! - 打つモードの間に Vim の外でカーソルが動いたら、まとまりは開いたまま段を切る（Neovim と同じく、動く前と後の
 //!   入力は別々に戻る）
 //!
@@ -12,6 +14,17 @@
 use crate::text::history::EditHistory;
 
 use super::ModeKind;
+
+/// 打つモードの中で、元に戻す段を切る所（Vim が決めて [`crate::vim::Vim::step_cut`] で知らせる。Neovim と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepCut {
+    /// 依頼を当てる前: 打った `Ctrl-W` `Ctrl-U`（Neovim の既定の割り当ての `<C-G>u<C-W>` `<C-G>u<C-U>`）。消す分から
+    /// 新しい段
+    Before,
+    /// 依頼を当てたあと: Insert モードの `Ctrl-O` のコマンドを打ち終えて戻った。コマンドの編集と、戻ってから打つ分を
+    /// 別の段にする
+    After,
+}
 
 /// 段のまとまりの状態機械
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,14 +35,18 @@ pub struct UndoGroups {
 
 impl UndoGroups {
     /// キー 1 つの依頼を当てる前に呼ぶ。`mode` は依頼を返したあとの Vim のモード（Vim を使っていなければ `None`）、
-    /// `edits` は依頼にテキストを変えるものがあるか。打つモードに入ったなら、抜けるまでのまとまりを開く。
-    /// テキストを変えるなら、依頼の全部のまとまりを開く
+    /// `edits` は依頼にテキストを変えるものがあるか、`cut` は Vim が知らせた段を切る所。打つモードに入ったなら、
+    /// 抜けるまでのまとまりを開く。テキストを変えるなら、依頼の全部のまとまりを開く
     pub fn before_effects(
         &mut self,
         history: &mut EditHistory,
         mode: Option<ModeKind>,
         edits: bool,
+        cut: Option<StepCut>,
     ) {
+        if cut == Some(StepCut::Before) {
+            self.cut(history);
+        }
         if types(mode) && !self.typing {
             self.typing = true;
             history.begin_group();
@@ -46,9 +63,13 @@ impl UndoGroups {
         history: &mut EditHistory,
         mode: Option<ModeKind>,
         edits: bool,
+        cut: Option<StepCut>,
     ) {
         if edits {
             history.end_group();
+        }
+        if cut == Some(StepCut::After) {
+            self.cut(history);
         }
         self.leave_typing(history, mode);
     }
@@ -96,18 +117,75 @@ mod tests {
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
         // `cw` の消す分と、打った文字と、抜ける Esc
-        groups.before_effects(&mut history, Some(ModeKind::Insert), true);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None);
         type_in(&mut text, &mut history, 0, "x");
-        groups.after_effects(&mut history, Some(ModeKind::Insert), true);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), true, None);
         type_in(&mut text, &mut history, 1, " y");
-        groups.before_effects(&mut history, Some(ModeKind::Normal), false);
-        groups.after_effects(&mut history, Some(ModeKind::Normal), false);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
         assert_eq!(history.undo_steps(), 1);
         // Normal モードのキー 1 つ（2 か所を変えても 1 段）
-        groups.before_effects(&mut history, Some(ModeKind::Normal), true);
+        groups.before_effects(&mut history, Some(ModeKind::Normal), true, None);
         type_in(&mut text, &mut history, 0, "a");
         type_in(&mut text, &mut history, 5, "b");
-        groups.after_effects(&mut history, Some(ModeKind::Normal), true);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), true, None);
+        assert_eq!(history.undo_steps(), 2);
+        assert!(!history.is_open());
+    }
+
+    /// Insert モードの `Ctrl-O` のコマンドの編集は、前に打った分とも、戻ってから打つ分とも別の段
+    #[test]
+    fn a_command_after_ctrl_o_is_a_step_of_its_own() {
+        let mut groups = UndoGroups::default();
+        let mut history = EditHistory::new();
+        let mut text = String::from("abc\n");
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
+        type_in(&mut text, &mut history, 0, "x");
+        // `Ctrl-O` で Normal モードのコマンドを待つ
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        // `Ctrl-O` の `x`。編集して Insert モードへ戻る
+        groups.before_effects(&mut history, Some(ModeKind::Insert), true, None);
+        type_in(&mut text, &mut history, 1, "y");
+        groups.after_effects(
+            &mut history,
+            Some(ModeKind::Insert),
+            true,
+            Some(StepCut::After),
+        );
+        type_in(&mut text, &mut history, 2, "z");
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
+        assert_eq!(history.undo_steps(), 3);
+        assert!(!history.is_open());
+    }
+
+    /// 打つモードで打った `Ctrl-W` は、消す分から新しい段（そのあと打つ分も同じ段）
+    #[test]
+    fn erasing_a_word_starts_a_new_step() {
+        let mut groups = UndoGroups::default();
+        let mut history = EditHistory::new();
+        let mut text = String::from("abc\n");
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
+        type_in(&mut text, &mut history, 0, "x");
+        groups.before_effects(
+            &mut history,
+            Some(ModeKind::Insert),
+            true,
+            Some(StepCut::Before),
+        );
+        type_in(&mut text, &mut history, 1, "y");
+        groups.after_effects(
+            &mut history,
+            Some(ModeKind::Insert),
+            true,
+            Some(StepCut::Before),
+        );
+        type_in(&mut text, &mut history, 2, "z");
+        groups.before_effects(&mut history, Some(ModeKind::Normal), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Normal), false, None);
         assert_eq!(history.undo_steps(), 2);
         assert!(!history.is_open());
     }
@@ -118,8 +196,8 @@ mod tests {
         let mut groups = UndoGroups::default();
         let mut history = EditHistory::new();
         let mut text = String::from("abc\n");
-        groups.before_effects(&mut history, Some(ModeKind::Insert), false);
-        groups.after_effects(&mut history, Some(ModeKind::Insert), false);
+        groups.before_effects(&mut history, Some(ModeKind::Insert), false, None);
+        groups.after_effects(&mut history, Some(ModeKind::Insert), false, None);
         type_in(&mut text, &mut history, 0, "x");
         assert!(groups.cut(&mut history));
         type_in(&mut text, &mut history, 1, "y");

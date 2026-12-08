@@ -32,9 +32,6 @@
 //! またぐ `d%` も行単位にならない）、括弧のない行の `d%` `>%` がカーソルの文字・行に当たる。
 //!
 //! 違ってよいと決めたもの・まだ決めていないものは、作るキーに入れない:
-//! - 元に戻す（`u` `Ctrl-R`）: 段の区切りは Shell が決める（Insert モードに入ってから抜けるまで など）。
-//!   Harness はキー 1 つの反応を 1 段にして戻す代わりの道具なので、比べても zz の動きを確かめたことにならない
-//!   （段の区切りは Shell のテスト `ui_tests/edit_history.rs` で Neovim の期待値と比べる）
 //! - Insert モードの Enter: エディタコンポーネントに任せていて、カーソルの後ろの空白を残す
 //!   （Neovim は 'autoindent' のとき消す）
 //! - 前置き・1 文字を待つキー・オペレータのあとの Ctrl のキー（`g<C-d>` `f<C-r>` `d<C-r>`）: zz はそれだけを
@@ -78,6 +75,14 @@
 //! 比べる（Neovim の `commentstring` は `// %s`。filetype は決めないので [`ZZ_DEFAULTS`] で）。行の頭には
 //! ときどき `//` を付ける。
 //!
+//! 元に戻す・やり直す（`u` `Ctrl-R`。回数も）は、1 つ目のコマンドより後ろに差し込む（[`history_command`]）。Harness は
+//! Shell と同じ履歴と段のまとまり（`EditHistory`・`UndoGroups`）で戻すので、段は Neovim と同じ（Normal モードの
+//! コマンド 1 つで 1 段、Insert モードに入ってから抜けるまでで 1 段、`Ctrl-O` と、打った `Ctrl-W` `Ctrl-U` の前で切れる。
+//! マクロ・`.`・`:g` は 1 段）。
+//! 戻したあとのカーソルと保ちたい列も、最後のテキストとカーソルで比べる（途中のずれは後ろのキーで表に出る）。
+//! テキストを変えない変更のあと（Neovim だけが段を作る。[`UndoSteps`]）と、改行で終わるテキストに戻ったとき（Neovim は
+//! 後ろの空の行を行に数える）は比べない（台帳の決めごと）。
+//!
 //! 飛ぶ移動のあとで、前の位置へ戻る `''`（バッククォート 2 つも）とジャンプリストをたどる `Ctrl-O` `Ctrl-I`（回数も）を打つ形も
 //! 作る（[`jump_command`]）。Neovim はファイルを開いた所（1 行目の最初の空白でない文字）を `''` とジャンプリストに
 //! 覚えているので、ジャンプリストは `clearjumps` で空にし、zz の `''` はそこにしてから始める（台帳の決めごと）。
@@ -93,16 +98,16 @@ use std::time::{Duration, Instant};
 use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::StringText;
-use crate::vim::Settings;
 use crate::vim::effect::CommandLineKind;
 use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
-    CharCommand, Continuation, Mark, Mode, OnLeave, Operator, Register, RegisterInsert,
+    CharCommand, Continuation, LastChange, Mark, Mode, OnLeave, Operator, Register, RegisterInsert,
     RegisterKind, RegisterName, Registers, ReplayStep, Scope, Visual, VisualKind,
 };
 use crate::vim::text::{DisplayColumn, VimText};
+use crate::vim::{Settings, StepCut};
 
 /// 乱数（xorshift64*）。依存を増やさず、種で同じ例を作り直せる
 struct Rng(u64);
@@ -714,6 +719,13 @@ fn jump_command(rng: &mut Rng) -> String {
     keys
 }
 
+/// 元に戻す・やり直す（回数も。やり直すものがないこともある）。ときどき後ろに `j` か `k`（置いたあとの保ちたい列を見る）
+fn history_command(rng: &mut Rng) -> String {
+    let keys = rng.pick(&["u", "u", "u<C-r>", "uu", "2u", "u<C-r>u", "<C-r>"]);
+    let after = rng.pick(&["", "", "j", "k"]);
+    format!("{keys}{after}")
+}
+
 /// 行 `lines`（最後の空の行は外す）にカーソルを置き、`commands` でコマンドを作った例
 fn case_on(
     rng: &mut Rng,
@@ -760,6 +772,20 @@ fn case_on(
     if jumps.chance(20) {
         let at = jumps.below(commands.len() + 1);
         commands.insert(at, jump_command(&mut jumps));
+    }
+    // 元に戻す・やり直す（[`history_command`]）も、同じく別の乱数で。戻すものを作ってから（1 つ目のコマンドより後ろ）
+    let mut history = Rng(rng.0 ^ 0x85EB_CA77_C2B2_AE63);
+    if history.chance(25) {
+        let at = 1 + history.below(commands.len());
+        let mut keys = history_command(&mut history);
+        // 1 文字を読むキーの直後なら回数を付ける（`Ctrl-R` を読ませない。モジュールの説明の「作らないキー」）
+        if commands
+            .get(at - 1)
+            .is_some_and(|keys| ends_with_char(keys))
+        {
+            keys.insert(0, '1');
+        }
+        commands.insert(at, keys);
     }
     Case {
         lines,
@@ -1034,11 +1060,16 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut failed_before = false;
         let mut g_after_failure = false;
         let mut moved = MovedMarks::default();
+        let mut steps = UndoSteps::default();
         for key in key_tokens(&case.commands.concat()) {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
                 .or((changed_nothing_before && pastes(&vim, key)).then_some(Skip::ChangedNothing))
-                .or(moved.used(&vim, key).then_some(Skip::MarkMovedByEdit));
+                .or(moved.used(&vim, key).then_some(Skip::MarkMovedByEdit))
+                .or(steps.reached(&vim, key).then_some(Skip::EmptyUndoStep));
+            steps.before(&vim, key);
+            let last_change = vim.vim.memory.last_change.clone();
+            let rewind = rewinds(&vim, key);
             let text_before = vim.text.as_str().to_string();
             let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
@@ -1063,6 +1094,10 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             let shifted = before_shift.is_some_and(|before| remembered_column(&vim) != before);
             known = known.or(shifted.then_some(Skip::ShiftCommandColumn));
             moved.note(&vim, &text_before, line_move);
+            steps.after(&vim, key, last_change.as_ref());
+            // 改行で終わらないファイルとして比べるとき、改行で終わるテキストは、Neovim では後ろに空の行がある
+            let last_line = rewind && !ends_with_newline() && vim.text.as_str().ends_with('\n');
+            known = known.or(last_line.then_some(Skip::EmptyLastLineRewound));
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -1349,6 +1384,134 @@ fn moves_lines(vim: &Harness, key: &str) -> bool {
         ch.is_ascii_digit() || matches!(ch, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ' | '\'')
     });
     rest.starts_with('m') || (rest.starts_with(['g', 'v']) && rest.contains("/m"))
+}
+
+/// 元に戻す段のうち、Neovim と違ってよいと決めたもの（[`Skip::EmptyUndoStep`]）を見分けるために覚えること。
+/// Neovim はテキストを変えなかった変更（`.` で繰り返す変更を覚えたコマンドと、マクロ）も段にし、置換モードでは
+/// 何も変えない消すキーからも段を始める。zz はテキストを変えたものだけを、変えた所から段にする。違うのはその段まで
+/// 戻すときなので、zz の元に戻せる段の数で、どこまで戻すと違うかを覚える
+#[derive(Default)]
+struct UndoSteps {
+    /// 今のコマンド
+    command: CommandTyped,
+    /// 最後に、`.` で繰り返す変更を覚えたコマンドのキー（同じコマンドを続けて打っても覚えたものは変わらないので、
+    /// キーで見分ける）
+    change_keys: String,
+    /// 次に打つキーについて（[`Self::before`] で覚え、[`Self::after`] で使う）
+    key: KeyTyped,
+    /// zz の元に戻せる段がこの数より多くないときに `u` を打つと、Neovim と違う段を戻す
+    reaches: Option<usize>,
+}
+
+/// 今のコマンド（Normal モードで何も待っていないときから打ったもの）について
+#[derive(Default)]
+struct CommandTyped {
+    /// 打ち始める前のテキスト
+    start: String,
+    /// 打ったキー
+    keys: String,
+    /// Insert・置換モードに入った
+    entered: bool,
+    /// Insert・置換モードで、Neovim なら段を始めるキー（テキストを変えたキーと `Ctrl-D` `Ctrl-T`）を打った
+    typed: bool,
+    /// マクロを動かした（`Q` `@`）
+    played: bool,
+}
+
+/// 次に打つキーについて
+#[derive(Default)]
+struct KeyTyped {
+    /// 打つ前のテキスト（Insert・置換モードで打つときだけ）
+    before: Option<String>,
+    /// Insert モードの `Ctrl-D` `Ctrl-T`（Neovim は何も変えなくても段を始める）
+    shifts: bool,
+    /// 置換モードで、Neovim なら段を始める消すキー。そこから始まる zz の段の数
+    erasing: Option<usize>,
+}
+
+impl UndoSteps {
+    /// 次に `key` を打つ前に呼ぶ。置換モードの消すキーのうち、`Ctrl-W` `Ctrl-U`（Neovim の既定の割り当ての
+    /// `Ctrl-G u` で段を切る）と、入力でまだテキストを変えていないときの Backspace は、Neovim ではそこから段を始める
+    /// （何も変えなくても）。zz は次にテキストを変えた所から始めるので、何も変えなかったら違う
+    fn before(&mut self, vim: &Harness, key: &str) {
+        let mode = &vim.vim.mode;
+        let text = vim.text.as_str();
+        let command = &mut self.command;
+        if *mode == Mode::Normal && vim.vim.pending.is_idle() {
+            *command = CommandTyped {
+                start: text.to_string(),
+                ..CommandTyped::default()
+            };
+        }
+        command.keys.push_str(key);
+        command.played |= matches!(mode, Mode::Normal | Mode::Visual(_))
+            && vim.vim.pending.continuation.is_none()
+            && matches!(key, "Q" | "@");
+        let typing = matches!(mode, Mode::Insert(_) | Mode::Replace(_));
+        command.entered |= typing;
+        let erasing = matches!(mode, Mode::Replace(_))
+            && erases(key)
+            && (key != "<BS>" || text == command.start);
+        self.key = KeyTyped {
+            before: typing.then(|| text.to_string()),
+            shifts: matches!(mode, Mode::Insert(_)) && matches!(key, "<C-d>" | "<C-t>"),
+            erasing: erasing.then(|| vim.undo_steps() + 1),
+        };
+    }
+
+    /// `key` を打ったあとに呼ぶ（`last_change` は打つ前の `.` で繰り返す変更）: コマンドを打ち終えて（Insert モードの
+    /// `Ctrl-O` のコマンドなら戻って）、`.` で繰り返す変更を覚えたかマクロを動かしたのに、テキストが始める前と同じなら、
+    /// Neovim は何も変えない段を作った（Insert モードに入って段を始めるキーを打たずに抜けたものは段にならない）
+    fn after(&mut self, vim: &Harness, key: &str, last_change: Option<&LastChange>) {
+        let text = vim.text.as_str();
+        let typed = std::mem::take(&mut self.key);
+        if let Some(before) = &typed.before {
+            self.command.typed |= text != before || typed.shifts;
+            if let Some(steps) = typed.erasing
+                && text == before
+            {
+                self.reach(steps);
+            }
+        }
+        let resumed = vim.vim.step_cut() == Some(StepCut::After);
+        if !(vim.vim.mode == Mode::Normal && vim.vim.pending.is_idle() || resumed) {
+            return;
+        }
+        let command = &self.command;
+        let recorded = vim.vim.memory.last_change.as_ref() != last_change;
+        if recorded {
+            self.change_keys.clone_from(&command.keys);
+        }
+        let repeated = key == "." && last_change.is_some();
+        let played = command.played && !vim.vim.failed;
+        let change = recorded || played || repeated || command.keys == self.change_keys;
+        if change && text == command.start && (command.typed || !command.entered) {
+            self.reach(vim.undo_steps());
+        }
+    }
+
+    /// zz の元に戻せる段が `steps` より多くないときに `u` を打つと、Neovim と違う段を戻す
+    fn reach(&mut self, steps: usize) {
+        self.reaches = Some(self.reaches.map_or(steps, |reaches| reaches.max(steps)));
+    }
+
+    /// 次に `key` を打つと、Neovim と違う段を戻す（回数付きの `u` は、戻す段のどれかが違えば）
+    fn reached(&self, vim: &Harness, key: &str) -> bool {
+        let count = vim.vim.pending.count.unwrap_or(1);
+        key == "u"
+            && rewinds(vim, key)
+            && self
+                .reaches
+                .is_some_and(|reaches| vim.undo_steps() < reaches + count)
+    }
+}
+
+/// 次に `key` を打つと、元に戻す・やり直す（Normal モードの `u` `Ctrl-R`。回数も）
+fn rewinds(vim: &Harness, key: &str) -> bool {
+    vim.vim.mode == Mode::Normal
+        && vim.vim.pending.continuation.is_none()
+        && vim.vim.pending.operator.is_none()
+        && matches!(key, "u" | "<C-r>")
 }
 
 /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリストの位置）。Neovim は
@@ -2334,8 +2497,47 @@ fn every_skip_has_a_case() {
             Skip::WideWordStar => ("|ｏ ｆｏ", "*"),
             Skip::EmptyRegisterVisualPut => ("|\nabc", "Yjvlp"),
             Skip::MarkMovedByEdit => ("|a\nb", "Gdd''"),
+            Skip::EmptyUndoStep => ("|ab", "<<u"),
+            Skip::EmptyLastLineRewound => ("|ab", "] u<C-r>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
+    }
+}
+
+/// テキストを変えなかった変更（マクロも）か、置換モードで何も変えない消すキーで Neovim が作った段まで `u` で戻すときだけ
+/// 比べない（変えた変更や、Insert モードに入って何も変えずに抜けたものは比べる。そのあとの変更を戻すだけなら比べる）
+#[test]
+fn only_undo_after_unchanged_edits_is_skipped() {
+    for (marked, keys) in [
+        ("|ab", "<<u"),
+        ("|ab", "<<xuu"),
+        ("|ab", "<<x2u"),
+        ("|    ab", "<<<<u"),
+        ("|ab\ncd", "Vjuu"),
+        ("|    ab", "<<.u"),
+        ("|ab", "qqrbq@qu"),
+        ("|1", "ix<C-o>~<Esc>u"),
+        ("a|b", "R<BS>Z<Esc>u"),
+        ("ab |cd", "RZ<C-w><C-w>Y<Esc>u"),
+    ] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::EmptyUndoStep),
+            "{marked:?} {keys:?}"
+        );
+    }
+    for (marked, keys) in [
+        ("|ab", "<<"),
+        ("|ab", "xu"),
+        ("|    ab", "<<u"),
+        ("|ab", "i<Esc>u"),
+        ("|ab", "i<C-r>a<Esc>u"),
+        ("|ab", "<<xu"),
+        ("|ab", "<<x<C-r>"),
+        ("a|b", "RZ<BS>Y<Esc>u"),
+        ("ab |cd", "RZ<C-w>Y<Esc>u"),
+    ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }
 

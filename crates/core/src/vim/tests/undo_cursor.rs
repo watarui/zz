@@ -1,10 +1,11 @@
 //! 元に戻す（`u`）・やり直す（`Ctrl-R`）のあとのカーソル。段が覚えた変える前のカーソル（Neovim の `uh_cursor`）と、
 //! 戻した変更の行から、Neovim の `u_undoredo` と同じきまりで置く。期待値はすべて Neovim 0.12.6
-//! （`nvim --clean --headless`。`autoindent` `shiftwidth=4` `expandtab`）で確かめた。
+//! （`nvim --clean --headless`。`autoindent` `shiftwidth=4` `expandtab`。`gc` は `commentstring=// %s`）で確かめた。
 //!
 //! `marked` の `|` はカーソル。
 
 use super::Harness;
+use crate::vim::Settings;
 
 /// 確かめるテキスト（2 行目の `1` が多くの例の始めのカーソル）
 const TEXT: &str = "abc def ghi\n    qux 12 quux\n  end of the line\nxy\nlast one\n";
@@ -56,9 +57,23 @@ fn check(cases: &[(Position, &str, Position, Position)]) {
 
 /// `(テキスト, キー, 結果)` を順に確かめる（違ったものを全部並べる）
 fn check_marked(cases: &[(&str, &str, &str)]) {
+    check_marked_with(cases, &Settings::default());
+}
+
+/// [`check_marked`] を、行のコメントの記号を `//` にして（`gc`）
+fn check_commented(cases: &[(&str, &str, &str)]) {
+    let settings = Settings {
+        line_comment: Some("//".to_string()),
+        ..Settings::default()
+    };
+    check_marked_with(cases, &settings);
+}
+
+/// [`check_marked`] を設定 `settings` で
+fn check_marked_with(cases: &[(&str, &str, &str)], settings: &Settings) {
     let mut failures = Vec::new();
     for &(text, keys, expected) in cases {
-        let mut vim = Harness::new(text);
+        let mut vim = Harness::with_settings(text, settings.clone());
         vim.keys(keys);
         if vim.marked() != expected {
             failures.push(format!(
@@ -351,7 +366,7 @@ fn the_landing_column_is_kept_for_vertical_moves() {
     ]);
 }
 
-/// Insert モードの中で `Ctrl-O` で切れた段は、それぞれの最初の変更の所
+/// Insert モードの中で `Ctrl-O` で切れた段（`Ctrl-O` のコマンドの変更も 1 段）は、それぞれの最初の変更の所
 #[test]
 fn steps_cut_in_insert_mode_land_on_their_own_first_change() {
     check_marked(&[
@@ -375,6 +390,73 @@ fn steps_cut_in_insert_mode_land_on_their_own_first_change() {
             "ia<C-o>0b<Esc>u<C-r>",
             "abc def ghi\n|b    qux a12 quux\n  end of the line\nxy\nlast one\n",
         ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ia<C-o>xb<Esc>u",
+            "abc def ghi\n    qux a|2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ia<C-o>xb<Esc>uu",
+            "abc def ghi\n    qux a|12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ia<C-o>xb<Esc>uu<C-r>",
+            "abc def ghi\n    qux a|2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+    ]);
+}
+
+/// Insert・置換モードで打った `Ctrl-W` `Ctrl-U` は、消す分から新しい段（Neovim の既定の割り当ての `<C-G>u<C-W>`）
+#[test]
+fn erasing_words_while_typing_starts_a_new_step() {
+    check_marked(&[
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "iab<C-w>cd<Esc>u",
+            "abc def ghi\n    qux ab|12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "iab<C-w>cd<Esc>uu",
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ixy<C-w><C-w>z<Esc>u",
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ixy<C-w><C-w>z<Esc>uu",
+            "abc def ghi\n    qux xy|12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ixy<C-u>z<Esc>u",
+            "abc def ghi\n    qux xy|12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "ixy<C-u>z<Esc>u<C-r>",
+            "abc def ghi\n    qux z1|2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "RZZ<C-w>Y<Esc>u",
+            "abc def ghi\n    qux ZZ| quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "RZZ<C-w>Y<Esc>uu",
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "RZZ<C-u>Y<Esc>u",
+            "abc def ghi\n    qux ZZ| quux\n  end of the line\nxy\nlast one\n",
+        ),
     ]);
 }
 
@@ -391,6 +473,43 @@ fn ex_undo_and_redo_land_like_the_keys() {
             "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
             "dd:u<CR>:red<CR>",
             "abc def ghi\n  end of| the line\nxy\nlast one\n",
+        ),
+    ]);
+}
+
+/// オペレータのあとの `gc`（コメントの行のかたまり）は、Visual Line で選んで当てたときと同じ（最初の行の行頭）
+#[test]
+fn comment_blocks_after_operators_land_like_visual_lines() {
+    check_commented(&[
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            "g?gcu",
+            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+        ),
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            "g?gcu<C-r>",
+            "x\n|// nop qrs\n// tu vwxy\n// z\ny\n",
+        ),
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            "dgcu",
+            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+        ),
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            "dgcu<C-r>",
+            "x\n|y\n",
+        ),
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            ">gcu",
+            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+        ),
+        (
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
+            "gUgcu",
+            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
         ),
     ]);
 }

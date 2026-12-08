@@ -18,6 +18,7 @@ use crate::vim::state::{
     AutoIndent, ChangeRecording, Inserted, Mode, Replace, ReplaceStart, Replaced,
 };
 use crate::vim::text::DisplayColumn;
+use crate::vim::undo_groups::StepCut;
 
 use super::Step;
 use super::insert::{Erase, blank_indent, erased};
@@ -318,9 +319,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `Ctrl-W`（前の 1 語）`Ctrl-U`（行頭か字下げの終わりまで）: 戻るのは Insert と同じ所まで（[`erased`]。
     /// [`Replace::stop`] で 1 度止まる）。戻り方は Backspace と同じ。打ったキーなら、その前に Neovim の既定の
-    /// 割り当ての `Ctrl-G u` で入力を区切る（止まる所を決め、入力の始まりをカーソルへ。打ち直すキーではしない）。
-    /// 行頭では Backspace と同じく前の行へ（打ったキーなら入力の始まりの行なので、つながずに前の行の行末へ
-    /// 動くだけ。改行の分の戻すものは残る）
+    /// 割り当ての `Ctrl-G u` で入力を区切る（止まる所を決め、入力の始まりをカーソルへ。元に戻す段も切る。打ち直す
+    /// キーではしない）。行頭では Backspace と同じく前の行へ（打ったキーなら入力の始まりの行なので、つながずに
+    /// 前の行の行末へ動くだけ。改行の分の戻すものは残る）
     fn replace_erase(&mut self, cursor: usize, erase: Erase) {
         let here = self.replace_start(cursor);
         let retyping = self.vim.retyping;
@@ -330,6 +331,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !retyping {
             replace.stop.get_or_insert(replace.start);
             replace.start = here;
+            self.vim.step_cut = Some(StepCut::Before);
         }
         let stop = replace.stop.unwrap_or(replace.start);
         let line_start = self.text.line_range(self.text.line(cursor)).start;

@@ -49,7 +49,7 @@ pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use label_jump::JumpTarget;
 pub use state::Settings;
-pub use undo_groups::UndoGroups;
+pub use undo_groups::{StepCut, UndoGroups};
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
@@ -119,6 +119,8 @@ pub struct Vim {
     memory: Memory,
     /// 直前の [`Vim::handle`] でキーが失敗した（モーションが動けない・エラーを知らせた）。マクロの再生を止めるのに使う
     failed: bool,
+    /// 直前の [`Vim::handle`] で決めた、打つモードの元に戻す段を切る所（[`Vim::step_cut`]）
+    step_cut: Option<StepCut>,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
     /// 打ったキーでなく、Neovim が打ち直すキー（`.` と、回数付きの置換モードの打ち直し）を処理している。
@@ -155,6 +157,7 @@ impl Vim {
             pending: Pending::default(),
             memory: Memory::default(),
             failed: false,
+            step_cut: None,
             macro_depth: 0,
             retyping: false,
             one_command: None,
@@ -269,6 +272,14 @@ impl Vim {
     #[must_use]
     pub fn mode(&self) -> ModeKind {
         self.mode.kind()
+    }
+
+    /// 直前の [`Vim::handle`] で、打つモードの元に戻す段を切るなら、その所: 打った `Ctrl-W` `Ctrl-U` の前と、Insert
+    /// モードの `Ctrl-O` のコマンドを打ち終えて戻ったあと（コマンドが自分で Insert モードに入った `o` `cw` は含まない）。
+    /// エディタは [`UndoGroups::before_effects`] と [`UndoGroups::after_effects`] に渡す（Neovim と同じ段になる）
+    #[must_use]
+    pub fn step_cut(&self) -> Option<StepCut> {
+        self.step_cut
     }
 
     /// 直前の [`Vim::handle`] でキーが失敗したか（モーションが動けない・戻す段がない・エラーを知らせた）。

@@ -15,7 +15,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
-use crate::vim::effect::Notice;
+use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::DisplayColumn;
 
@@ -248,8 +248,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             VisualKind::Line
         };
-        self.vim.mode = Mode::Visual(Visual { kind, anchor, head });
+        let visual = Visual { kind, anchor, head };
+        self.vim.mode = Mode::Visual(visual);
+        // 元に戻す段が覚えるカーソルも、Visual モードで選んで当てたときと同じ（行単位なら最初の行の行頭）
+        let from = self.visual_change_from(visual);
         self.apply_visual_operator(operator);
+        if !self
+            .out
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::CursorBeforeChange(_)))
+        {
+            self.change_from_before_edits(from);
+        }
     }
 }
 

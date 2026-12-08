@@ -21,6 +21,7 @@ use crate::vim::state::{
     AutoIndent, ChangeRecording, Insert, InsertRepeat, Mode, OnLeave, RepeatPlace,
 };
 use crate::vim::text::{CharClass, DisplayColumn, VimText};
+use crate::vim::undo_groups::StepCut;
 
 use super::Step;
 
@@ -276,6 +277,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => insert.typed(),
         }
         if control && let Key::Char(ch @ ('w' | 'u')) = key {
+            // Neovim の既定の割り当て（`<C-G>u<C-W>`）: 消す分から新しい元に戻す段
+            if !self.vim.retyping {
+                self.vim.step_cut = Some(StepCut::Before);
+            }
             let erase = if ch == 'w' { Erase::Word } else { Erase::Line };
             self.erase_before_cursor(cursor, erase);
             return true;
