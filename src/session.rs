@@ -6,13 +6,18 @@
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! テキストは無題のタブと保存していないファイルだけ残し、保存済みのファイルは開き直す。
+//! ファイルのタブは、読んだとき・保存したときのディスクの印も残す（保存していない変更を残したタブが、閉じている
+//! 間にほかで書き換えられたことに次の起動で気づくため）。
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use zz_core::app::document::{Access, Changes, Location, Override, Snapshot, ViewOptions};
+use zz_core::app::document::{
+    Access, Changes, DiskStamp, Location, Override, Snapshot, ViewOptions,
+};
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::config::TabWidth;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
@@ -23,7 +28,7 @@ use zz_core::syntax::{Language, Languages};
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
@@ -71,6 +76,16 @@ struct TabEntry<'a> {
     header_row: Option<usize>,
     /// このタブだけのタブの幅（範囲の外なら設定に従う）
     tab_width: Option<usize>,
+    /// 読んだとき・保存したときのディスクの印（分からない・表せない時刻なら `None`。確かめない）
+    disk: Option<StampEntry>,
+}
+
+/// ディスクの印（更新時刻は 1970 年からの秒とナノ秒）
+#[derive(Debug, Serialize, Deserialize)]
+struct StampEntry {
+    seconds: u64,
+    nanos: u32,
+    len: u64,
 }
 
 /// 1 つのタブの保存する中身
@@ -279,6 +294,26 @@ fn from_override(value: Override) -> Option<bool> {
     }
 }
 
+/// 書き出す印。1970 年より前の時刻は表せないので残さない（次の起動では確かめない）
+fn to_stamp_entry(stamp: DiskStamp) -> Option<StampEntry> {
+    let since = stamp.modified.duration_since(UNIX_EPOCH).ok()?;
+    Some(StampEntry {
+        seconds: since.as_secs(),
+        nanos: since.subsec_nanos(),
+        len: stamp.len,
+    })
+}
+
+/// 読んだ印。表せない時刻（手で書き換えたなど）なら `None`（確かめない）
+fn from_stamp_entry(entry: &StampEntry) -> Option<DiskStamp> {
+    let since = Duration::from_secs(entry.seconds)
+        .checked_add(Duration::from_nanos(u64::from(entry.nanos)))?;
+    Some(DiskStamp {
+        modified: UNIX_EPOCH.checked_add(since)?,
+        len: entry.len,
+    })
+}
+
 /// 保存しておいた名前から言語を決める。
 ///
 /// 一覧にある名前（大文字小文字は問わない）ならその言語。なければ（定義ファイルを消した、名前を変えた）、
@@ -326,6 +361,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
             tab_width: entry.tab_width.and_then(TabWidth::new),
         },
         header_row: entry.header_row,
+        disk: entry.disk.as_ref().and_then(from_stamp_entry),
     };
     Some(SessionTab {
         tab: Tab {
@@ -367,6 +403,7 @@ fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
         preview: from_override(snapshot.options.preview),
         header_row: snapshot.header_row,
         tab_width: snapshot.options.tab_width.map(TabWidth::get),
+        disk: snapshot.disk.and_then(to_stamp_entry),
     }
 }
 

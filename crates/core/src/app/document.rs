@@ -492,6 +492,10 @@ pub struct Snapshot {
     pub access: Access,
     pub options: ViewOptions,
     pub header_row: Option<usize>,
+    /// 読んだとき・保存したときのディスクの印（[`Document::disk`]）。保存していない変更を残したタブは、次に
+    /// 起動したときもこれと比べ、閉じている間にほかで書き換えられたことに気づく。ファイルを読み直して戻すタブは、
+    /// Shell が読む前に取った印に置き換えてから戻す
+    pub disk: Option<DiskStamp>,
 }
 
 /// ステータスバーに出す改行コードの状態
@@ -536,7 +540,7 @@ pub struct Document {
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
     tracked_check: TrackedCheck,
     /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
-    /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは戻したときの印（[`Self::set_disk`]）
+    /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは残しておいた印（[`Snapshot::disk`]）
     disk: Option<DiskStamp>,
     /// タブに戻ったときに、もう応じた（読み直そうとした・知らせた）ほかの書き換えの印。同じ書き換えに何度も
     /// 応じない（[`DocumentEvent::Returned`]）。読んだ・保存したら忘れる
@@ -638,7 +642,7 @@ impl Document {
 
     /// 保存しておいた付帯情報と、戻したタブのテキスト（ファイルを読み直したもの・セッションに残したもの）から
     /// 戻す。テキストの大きさは、ここで決め直す（[`TextSize`]）。混在の記録はない（ファイルを読んで作り直したら
-    /// [`Self::set_original_line_endings`] で渡す）。ディスクの印もない（[`Self::set_disk`] で渡す）
+    /// [`Self::set_original_line_endings`] で渡す）。ディスクの印は、残しておいたもの（[`Snapshot::disk`]）
     #[must_use]
     pub fn restore(snapshot: Snapshot, text: &str) -> Self {
         Self {
@@ -656,6 +660,7 @@ impl Document {
             options: snapshot.options,
             size: TextSize::of(text),
             header_row: snapshot.header_row,
+            disk: snapshot.disk,
             ..Self::untitled()
         }
     }
@@ -674,6 +679,7 @@ impl Document {
             access: self.access,
             options: self.options,
             header_row: self.header_row,
+            disk: self.disk,
         }
     }
 
@@ -785,13 +791,6 @@ impl Document {
     /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡す
     pub fn set_original_line_endings(&mut self, original: Option<OriginalLineEndings>) {
         self.original_line_endings = original;
-    }
-
-    /// セッションから戻したタブに、戻すときに取ったディスクの印を渡す。保存していない変更を残したタブも、
-    /// 戻したときのファイルを元にしたものとみなす（前の起動で読んだときの印は残していないので、閉じている間に
-    /// ほかで書き換えられたことには気づかない）
-    pub fn set_disk(&mut self, disk: Option<DiskStamp>) {
-        self.disk = disk;
     }
 
     /// 読んだとき・保存したときのディスクの印（分からなければ `None`）

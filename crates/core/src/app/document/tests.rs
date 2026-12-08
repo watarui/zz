@@ -1507,19 +1507,40 @@ fn a_read_only_tab_is_judged_read_only_first() {
     );
 }
 
-/// 印を持たないもの（無題のタブ・印を取れなかったファイル・戻したばかりのタブ）は確かめない。
-/// 戻したタブは、渡された印と比べる。印はセッションに残さない
+/// 印を持たないもの（無題のタブ・印を取れなかったファイル。それを戻したタブも）は確かめない
 #[test]
 fn documents_without_a_stamp_are_not_checked() {
     let any = Some(stamp(7, 7));
     assert!(!Document::untitled().changed_elsewhere(any));
     assert!(!read_with(None).changed_elsewhere(any));
-    let mut restored = Document::restore(read_with(Some(stamp(1, 4))).snapshot(), "");
-    assert_eq!(restored.disk(), None);
+    let restored = Document::restore(read_with(None).snapshot(), "");
     assert!(!restored.changed_elsewhere(any));
-    restored.set_disk(Some(stamp(5, 4)));
-    assert!(!restored.changed_elsewhere(Some(stamp(5, 4))));
-    assert!(restored.changed_elsewhere(Some(stamp(6, 4))));
+}
+
+/// 印はセッションに残す: 保存していない変更を残して戻したタブは、前の起動で読んだ・保存したときの印と比べる
+/// （閉じている間にほかで書き換えられたことに気づく）
+#[test]
+fn a_restored_document_keeps_the_stamp_it_had() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    file.handle(edited(1), &config());
+    let snapshot = file.snapshot();
+    assert_eq!(snapshot.disk, Some(read));
+    let mut restored = Document::restore(snapshot, "xabc\n");
+    assert_eq!(restored.disk(), Some(read));
+    assert!(!restored.changed_elsewhere(Some(read)));
+    let elsewhere = stamp(2, 9);
+    assert!(restored.changed_elsewhere(Some(elsewhere)));
+    assert_eq!(
+        restored.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        SaveVerdict::ChangedElsewhere
+    );
+    assert_eq!(
+        restored.handle(returned(Some(elsewhere)), &config()),
+        [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+            KeyStyle::Vim
+        ))]
+    );
 }
 
 /// タブに戻った（ディスクの今の印は `disk`）
@@ -1663,6 +1684,8 @@ mod disk_model {
         Edit,
         /// タブに戻る。読み直してと頼まれたら、読める（`true`）か読めない（`false`）
         Return(bool),
+        /// zz を閉じて、次に起動する（セッションから戻す）
+        Restart,
     }
 
     fn step() -> impl Strategy<Value = Step> {
@@ -1678,6 +1701,7 @@ mod disk_model {
             Just(Step::Reload),
             Just(Step::Edit),
             any::<bool>().prop_map(Step::Return),
+            Just(Step::Restart),
         ]
     }
 
@@ -1693,7 +1717,8 @@ mod disk_model {
         /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに
         /// 時刻は進むので、印は同じにならない）。
         /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更がなければ読み直し
-        /// （読めなければそのまま。保存は止めたまま）、あれば知らせる
+        /// （読めなければそのまま。保存は止めたまま）、あれば知らせる。
+        /// zz を閉じて起動し直しても同じ（保存していない変更を残したタブは、閉じている間の書き換えにも気づく）
         #[test]
         fn saving_is_blocked_exactly_after_writes_elsewhere(
             first_len in 0..4u64,
@@ -1764,6 +1789,20 @@ mod disk_model {
                             reload(&mut document, disk, &mut edits);
                             written_elsewhere = false;
                         }
+                    }
+                    Step::Restart => {
+                        let mut snapshot = document.snapshot();
+                        // 保存していない変更がなければ、ファイルを読み直して戻す（Shell が読む前に取った印にする。
+                        // ファイルがなければ戻せない）。あれば本文をセッションから戻し、残した印のまま
+                        if !unsaved {
+                            if disk.is_none() {
+                                continue;
+                            }
+                            snapshot.disk = disk;
+                            written_elsewhere = false;
+                        }
+                        document = Document::restore(snapshot, "");
+                        noticed = false;
                     }
                 }
             }

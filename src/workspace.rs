@@ -194,10 +194,9 @@ impl Workspace {
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),
         };
-        // 保存していない変更を残したタブのディスクの印は、ここで取る（`Deferred::new`）
         for session_tab in restored {
             let id = session_tab.tab.id;
-            let deferred = Deferred::new(session_tab, this.host.as_ref());
+            let deferred = Deferred::new(session_tab);
             this.slots.insert(id, TabSlot::Deferred(deferred));
         }
         if this.slots.is_empty() {
@@ -414,7 +413,7 @@ impl Workspace {
     }
 
     /// まだ画面を作っていないタブなら、読み込んで画面を作る（選ばずに）。読めなければ知らせる文を返し、
-    /// タブはそのまま残す（選ばれたときに、もう一度読んでみる。戻したときに取ったディスクの印も取り直さない）
+    /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
     fn load_deferred(
         &mut self,
         id: TabId,
@@ -430,21 +429,14 @@ impl Workspace {
             None => return Ok(()),
         };
         let host = self.host.clone();
-        // ディスクの印は読む前に取る。保存していない変更を残したタブ（ファイルを読まない）は、戻したときに取った
-        // もの（戻したときのファイルを元にしたものとみなす）
-        let disk = deferred.disk_for_opening(host.as_ref());
-        let opened =
-            persist::open_from_session(deferred.session_tab().clone(), |path, encoding| {
-                match encoding {
-                    Some(encoding) => host.load_file_as(path, encoding),
-                    None => host.load_file(path).map(|(_, loaded)| loaded),
-                }
-            });
+        // ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに残した印のまま）
+        let session_tab = deferred.opening(host.as_ref());
+        let opened = persist::open_from_session(session_tab, |path, encoding| match encoding {
+            Some(encoding) => host.load_file_as(path, encoding),
+            None => host.load_file(path).map(|(_, loaded)| loaded),
+        });
         match opened {
-            Ok(mut open) => {
-                if let Open::Restored { document, .. } = &mut open {
-                    document.set_disk(disk);
-                }
+            Ok(open) => {
                 self.insert_document(id, open, window, cx);
                 Ok(())
             }

@@ -27,6 +27,10 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
                 tab_width: TabWidth::new(2),
             },
             header_row: Some(3),
+            disk: Some(DiskStamp {
+                modified: UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
+                len: 42,
+            }),
         },
         text: text.map(Arc::from),
         cursor: 7,
@@ -81,6 +85,7 @@ mod round_trip {
             any::<bool>(),
             options(),
             proptest::option::of(any::<usize>()),
+            proptest::option::of(stamp()),
         )
             .prop_map(
                 |(
@@ -95,6 +100,7 @@ mod round_trip {
                     read_only,
                     options,
                     header_row,
+                    disk,
                 )| Snapshot {
                     location: path.map_or(Location::Untitled, |path| {
                         Location::File(PathBuf::from(path))
@@ -116,8 +122,19 @@ mod round_trip {
                     },
                     options,
                     header_row,
+                    disk,
                 },
             )
+    }
+
+    /// 1970 年からあとの、ナノ秒まであるディスクの印
+    fn stamp() -> impl Strategy<Value = DiskStamp> {
+        (0..1u64 << 40, 0..1_000_000_000u32, any::<u64>()).prop_map(|(seconds, nanos, len)| {
+            DiskStamp {
+                modified: UNIX_EPOCH + Duration::new(seconds, nanos),
+                len,
+            }
+        })
     }
 
     fn saved_tab() -> impl Strategy<Value = SessionTab> {
@@ -329,8 +346,29 @@ fn a_session_of_another_version_is_kept_aside_and_reported() {
 
 #[test]
 fn a_session_missing_a_field_is_unreadable() {
-    let json = r#"{"version":3,"selected":null,"tabs":[{"id":"1","path":null,"text":"x"}]}"#;
-    assert!(read_json(json.as_bytes(), &Languages::builtin()).is_err());
+    let json = format!(
+        r#"{{"version":{VERSION},"selected":null,"tabs":[{{"id":"1","path":null,"text":"x"}}]}}"#
+    );
+    assert!(matches!(
+        read_json(json.as_bytes(), &Languages::builtin()),
+        Err(ReadError::Json(_))
+    ));
+}
+
+/// ディスクの印で表せない時刻（1970 年より前・手で書き換えて大きすぎる）は残さず、確かめないタブとして戻す
+#[test]
+fn a_stamp_out_of_range_is_not_kept() {
+    let mut original = session_tab(Location::File(PathBuf::from("/w/a.txt")), Some("x"));
+    original.snapshot.disk = Some(DiskStamp {
+        modified: UNIX_EPOCH - Duration::from_secs(1),
+        len: 3,
+    });
+    let json = serde_json::to_string(&to_entry(&original)).unwrap();
+    let back = from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin()).unwrap();
+    assert_eq!(back.snapshot.disk, None);
+    let huge = serde_json::json!({ "seconds": u64::MAX, "nanos": 999_999_999, "len": 3 });
+    let back = read_patched(&serde_json::json!({ "disk": huge })).unwrap();
+    assert_eq!(back.snapshot.disk, None);
 }
 
 /// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
