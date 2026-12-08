@@ -339,7 +339,11 @@ impl DocumentView {
             selection_summary: SummaryMemo::default(),
             applied: Applied::new(&config, &document, column_colors),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
-            vim: VimSide::new(vim_effects::vim_settings(&config, &document), command_line),
+            vim: VimSide::new(
+                vim_effects::vim_settings(&config, &document),
+                command_line,
+                cx.background_executor().clone(),
+            ),
             focus,
             selection: SelectionWatch::default(),
             cursor: Blink::new(cx.background_executor().now()),

@@ -1,6 +1,8 @@
 //! Insert モードを本物のエディタコンポーネントで動かす: `jk` で抜ける・手を付けていない自動の字下げを消す・
 //! Tab と Backspace の字下げの幅。
 
+use std::time::Duration;
+
 use gpui_kit::TestAppContext;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
@@ -16,6 +18,31 @@ fn leaving_insert_mode_with_jk_erases_the_j(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     assert_eq!(text(&view, cx), "axybc\n");
     assert_eq!(selected(&view, cx), 2..2);
+}
+
+/// `jk` の待ち時間（既定 200 ms）は GPUI の時計で測る。テストの機械が遅くて `j` と `k` の間に本物の時間が過ぎても
+/// 抜け、テストの時計を進めたときだけ抜けずに 2 文字とも打つ
+#[gpui_kit::test]
+fn the_jk_wait_is_measured_with_the_gpui_clock(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "ij");
+    std::thread::sleep(Duration::from_millis(300));
+    keys(cx, "k");
+    assert_eq!(
+        mode(&view, cx),
+        ModeKind::Normal,
+        "本物の時間では待ち切らない"
+    );
+    assert_eq!(text(&view, cx), "abc\n");
+    keys(cx, "ij");
+    cx.executor().advance_clock(Duration::from_millis(300));
+    keys(cx, "k");
+    assert_eq!(
+        mode(&view, cx),
+        ModeKind::Insert,
+        "テストの時計を進めると待ち切る"
+    );
+    assert_eq!(text(&view, cx), "jkabc\n");
 }
 
 /// `o` で入れた字下げに何も打たずに `jk` で抜けると、`j` と字下げを消し、カーソルは空の行の頭

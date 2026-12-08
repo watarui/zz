@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
-use gpui_kit::{App, Context, Entity, LineWrapper, Task, Window};
+use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
@@ -35,6 +35,9 @@ pub(super) struct VimSide {
     pub(super) machine: Vim,
     /// キーの時刻の起点（`jk` の待ち時間に使う）
     started: Instant,
+    /// キーの時刻を測る GPUI の時計（`BackgroundExecutor::now`。アプリでは本物の時刻、テストでは `advance_clock`
+    /// で進む。本物の時計で測ると、遅い機械のテストでキーの間に待ち時間が過ぎる）
+    clock: BackgroundExecutor,
     /// 矩形選択で最後に選んだ行ごとの範囲（エディタコンポーネントから複数の選択は読み出せないので覚えておく）
     pub(super) block: Vec<Range<usize>>,
     /// コマンドライン（`/` `?` `:`）の入力欄
@@ -51,10 +54,15 @@ pub(super) struct VimSide {
 }
 
 impl VimSide {
-    pub(super) fn new(settings: Settings, command_line: Entity<InputState>) -> Self {
+    pub(super) fn new(
+        settings: Settings,
+        command_line: Entity<InputState>,
+        clock: BackgroundExecutor,
+    ) -> Self {
         Self {
             machine: Vim::new(settings),
-            started: Instant::now(),
+            started: clock.now(),
+            clock,
             block: Vec::new(),
             command_line,
             ex_ui: ExUi::Bar,
@@ -70,7 +78,8 @@ impl VimSide {
 
     /// キーの時刻（画面を作ってからのミリ秒。`jk` の待ち時間に使う）
     pub(super) fn now(&self) -> Millis {
-        Millis(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX))
+        let elapsed = self.clock.now().saturating_duration_since(self.started);
+        Millis(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// 外部コマンドを動かす。前のコマンドがまだ動いていれば、捨てて止める
