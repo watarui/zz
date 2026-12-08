@@ -16,7 +16,7 @@ use zz_core::transform::command_output::{
 use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
 
 use super::DocumentView;
-use super::editor::{TextChange, TypingStep};
+use super::editor::TextChange;
 use super::notices::Severity;
 use crate::i18n::{t, tf};
 use crate::rope_text::RopeText;
@@ -84,15 +84,7 @@ impl DocumentView {
                 let path = crate::paths::resolve(&name, &directory, home.as_deref());
                 match self.host.load_file(&path) {
                     Ok((_, document)) => {
-                        // Vim のキーの依頼の中で当てる（段は依頼のまとまりが決める）
-                        self.insert_lines_at(
-                            &document.text,
-                            at,
-                            newline_before,
-                            TypingStep::Within,
-                            window,
-                            cx,
-                        );
+                        self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }
                     Err(error) => {
                         self.show_notice_text(
@@ -115,9 +107,18 @@ impl DocumentView {
                             cx.notify();
                             return;
                         }
-                        // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）
-                        let typing = TypingStep::Apart;
-                        this.insert_lines_at(&output, at, newline_before, typing, window, cx);
+                        // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）。
+                        // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `admit_edit`）
+                        let insertion = inserted_lines(&output, at, newline_before);
+                        let change = TextChange::Replace {
+                            range: at..at,
+                            text: &insertion.text,
+                        };
+                        if this.change_text_outside_vim(change, window, cx) == Verdict::Allow {
+                            // カーソルは差し込んだ最初の行へ（Vim と同じ）
+                            this.select(insertion.cursor..insertion.cursor, cx);
+                            cx.notify();
+                        }
                     },
                     window,
                     cx,
@@ -126,13 +127,12 @@ impl DocumentView {
         }
     }
 
-    /// 読んだもの・出力を行として差し込む。打っている途中の段とどうするかは `typing`
+    /// 読んだファイルを行として差し込む（Vim のキーの依頼の中で当てる。段は依頼のまとまりが決める）
     fn insert_lines_at(
         &mut self,
         content: &str,
         at: usize,
         newline_before: bool,
-        typing: TypingStep,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -141,8 +141,7 @@ impl DocumentView {
             range: at..at,
             text: &insertion.text,
         };
-        // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `admit_edit`）
-        if self.change_text_outside_vim(change, typing, window, cx) == Verdict::Block {
+        if self.change_text(change, window, cx) == Verdict::Block {
             return;
         }
         // カーソルは差し込んだ最初の行へ（Vim と同じ）
@@ -197,9 +196,7 @@ impl DocumentView {
                     text: &output,
                 };
                 // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）
-                if this.change_text_outside_vim(change, TypingStep::Apart, window, cx)
-                    == Verdict::Block
-                {
+                if this.change_text_outside_vim(change, window, cx) == Verdict::Block {
                     return;
                 }
                 this.select(range.start..range.start, cx);

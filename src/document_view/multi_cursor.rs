@@ -7,6 +7,8 @@
 //! Vim の Normal / Visual では使えない（Vim は選択を 1 つとして扱い、足した選択を戻してしまう）。
 //! Insert モードか Vim OFF のときに使う。Markdown のプレビューでは使えない（検索と同じく知らせる）。
 
+use std::ops::Range;
+
 use gpui_kit::{Context, Window};
 use zz_core::pattern::occurrence;
 
@@ -16,6 +18,14 @@ use crate::actions::SelectNextOccurrence;
 use crate::i18n::t;
 
 impl DocumentView {
+    /// 足してきた選択を、今の選択 `selection` がその 1 つのときだけ残す。そうでなければ（ほかの所を選んだ・打って
+    /// 書き換えた所へカーソルが動いた）古いので捨てる
+    pub(super) fn keep_occurrences_with(&mut self, selection: &Range<usize>) {
+        if !self.occurrences.contains(selection) {
+            self.occurrences.clear();
+        }
+    }
+
     pub(super) fn select_next_occurrence(
         &mut self,
         _: &SelectNextOccurrence,
@@ -36,9 +46,7 @@ impl DocumentView {
         }
         let (text, selection) = (self.text(cx), self.editor.read(cx).selected_range());
         // 足してきた範囲のどれかが今の選択なら続き。そうでなければ今の選択から始め直す
-        if !self.occurrences.contains(&selection) {
-            self.occurrences.clear();
-        }
+        self.keep_occurrences_with(&selection);
         if selection.is_empty() {
             let Some(word) = occurrence::word_at(&text, selection.start) else {
                 return;

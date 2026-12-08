@@ -22,7 +22,7 @@ use zz_core::app::document::{
 use zz_core::sheet::line_endings;
 use zz_core::vim::{ModeKind, Overwrite};
 
-use super::editor::{TextChange, TypingStep};
+use super::editor::TextChange;
 use super::notices::Severity;
 use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
@@ -237,7 +237,7 @@ impl DocumentView {
     }
 
     /// 書けたあとで、本文の末尾にも改行を足す（ふつうの編集なので元に戻せる。Vim の Insert モードの途中なら、
-    /// 打っている段に入る: [`TypingStep::Within`]）。
+    /// 打っている段に入る: Vim の外の書き換え（[`Self::change_text_outside_vim`]）としない）。
     ///
     /// 選択とカーソルは動かさない: 末尾に足すので位置はずれないが、エディタコンポーネントは編集した所へカーソルを
     /// 寄せて選択を 1 つにするので、足す前の選択に戻す。エディタコンポーネントから選択の一覧は読めないので、戻せる
@@ -257,7 +257,7 @@ impl DocumentView {
             range: end..end,
             text: "\n",
         };
-        if self.change_text_outside_vim(change, TypingStep::Within, window, cx) == Verdict::Block {
+        if self.change_text(change, window, cx) == Verdict::Block {
             return;
         }
         self.editor.update(cx, |state, cx| {
@@ -270,14 +270,13 @@ impl DocumentView {
     }
 
     /// 今の選択 `active` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで
-    /// 足した選択。足した選択は、今の選択がその 1 つのときだけ）
-    fn other_selections(&self, active: &Range<usize>) -> Vec<Range<usize>> {
+    /// 足した選択。足した選択は、今の選択がその 1 つのときだけ: [`Self::keep_occurrences_with`]）
+    fn other_selections(&mut self, active: &Range<usize>) -> Vec<Range<usize>> {
         let known = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             &self.vim.block
-        } else if self.occurrences.contains(active) {
-            &self.occurrences
         } else {
-            return Vec::new();
+            self.keep_occurrences_with(active);
+            &self.occurrences
         };
         known
             .iter()

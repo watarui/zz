@@ -11,7 +11,7 @@ use zz_core::config::AppConfig;
 use zz_core::layout::invisibles::Blanks;
 use zz_core::syntax::Language;
 
-use super::editor::{TextChange, TypingStep, indent_guides, tab_size};
+use super::editor::{TextChange, indent_guides, tab_size};
 use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
@@ -155,7 +155,7 @@ impl DocumentView {
                 // 行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
                     let change = TextChange::Reload { text: &text };
-                    self.change_text_outside_vim(change, TypingStep::Apart, window, cx);
+                    self.change_text_outside_vim(change, window, cx);
                     #[cfg(test)]
                     self.applied.record_reload(self.editor.read(cx));
                     self.vim.machine.text_reloaded();
