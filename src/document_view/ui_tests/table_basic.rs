@@ -616,7 +616,7 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
         &config,
     );
     // 3 行目の 2 列目（h）にカーソルがあった
-    let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), TABLE, 14);
+    let (view, cx) = open_restored(cx, document.snapshot(), TABLE, 14);
     assert!(view.read_with(cx, |view, _| view.shows_table()));
     assert_eq!(cursor(&view, cx), (2, 1));
     keys(cx, "x");

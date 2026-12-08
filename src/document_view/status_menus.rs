@@ -139,6 +139,7 @@ impl DocumentView {
                     window,
                     cx,
                 );
+                self.log_unwrapped_for_size(cx);
                 self.refresh_file_mode();
                 self.show_notice_text(
                     tf!("Reopened with {}", encoding.display_name()),

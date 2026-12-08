@@ -231,7 +231,7 @@ pub(super) fn open_from_session<E: Display>(
         }
         (None, Location::Untitled) => Arc::from(""),
     };
-    let mut document = Document::restore(snapshot);
+    let mut document = Document::restore(snapshot, &text);
     document.set_original_line_endings(original);
     Ok(Open::Restored {
         document,

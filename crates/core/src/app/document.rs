@@ -11,6 +11,8 @@
 //! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
+//! - 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、このタブで切り替えていなければ
+//!   折り返さない（[`TextSize`]）。
 //! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、保存の前に今の印と比べて、ほかで
 //!   書き換えられていたら止める（[`Document::judge_disk`]。印を取るのは Shell）。
 
@@ -100,6 +102,43 @@ impl Override {
             Toggle::Flip => !self.resolve(config),
         };
         if on { Self::On } else { Self::Off }
+    }
+}
+
+/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）
+pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
+
+/// 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）のテキストの大きさ。
+///
+/// エディタコンポーネントは、折り返すなら開くときに全行を画面のスレッドで折り返す（10 MB のログで開くのに
+/// 数秒かかり、メモリも数倍になる）。そこで大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`
+/// `csv.soft_wrap`）が折り返すでも折り返さない。決めるのは読んだときだけで、編集で大きさが変わっても決め直さない
+/// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextSize {
+    #[default]
+    Ordinary,
+    /// [`LARGE_TEXT_BYTES`] を超える
+    Large,
+}
+
+impl TextSize {
+    #[must_use]
+    pub const fn of(text: &str) -> Self {
+        if text.len() > LARGE_TEXT_BYTES {
+            Self::Large
+        } else {
+            Self::Ordinary
+        }
+    }
+
+    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストなら折り返さない
+    #[must_use]
+    pub const fn soft_wrap(self, config: bool) -> bool {
+        match self {
+            Self::Ordinary => config,
+            Self::Large => false,
+        }
     }
 }
 
@@ -414,6 +453,8 @@ pub struct Document {
     format_changed: bool,
     access: Access,
     options: ViewOptions,
+    /// 開いたときのテキストの大きさ（読むたびに決め直す。編集では変えない）
+    size: TextSize,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
@@ -475,6 +516,7 @@ impl Document {
             format_changed: false,
             access: Access::Editable,
             options: ViewOptions::default(),
+            size: TextSize::Ordinary,
             generation: 0,
             header_row: Some(0),
             next_change: ChangeSource::Edit,
@@ -484,7 +526,7 @@ impl Document {
     }
 
     /// 差分の一覧（読み取り専用の無題のタブ）。折り返すかは作るときに決める（差分ビューアが、並べ方と
-    /// 選んだものから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
+    /// 選んだものと一覧の大きさから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
     #[must_use]
@@ -515,10 +557,11 @@ impl Document {
         }
     }
 
-    /// 保存しておいた付帯情報から戻す。混在の記録はない（ファイルを読んで作り直したら
+    /// 保存しておいた付帯情報と、戻したタブのテキスト（ファイルを読み直したもの・セッションに残したもの）から
+    /// 戻す。テキストの大きさは、ここで決め直す（[`TextSize`]）。混在の記録はない（ファイルを読んで作り直したら
     /// [`Self::set_original_line_endings`] で渡す）。ディスクの印もない（[`Self::set_disk`] で渡す）
     #[must_use]
-    pub fn restore(snapshot: Snapshot) -> Self {
+    pub fn restore(snapshot: Snapshot, text: &str) -> Self {
         Self {
             location: snapshot.location,
             encoding: snapshot.encoding,
@@ -532,6 +575,7 @@ impl Document {
             },
             access: snapshot.access,
             options: snapshot.options,
+            size: TextSize::of(text),
             header_row: snapshot.header_row,
             ..Self::untitled()
         }
@@ -571,8 +615,8 @@ impl Document {
         opened
     }
 
-    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印）を、
-    /// そのファイルのものにする（開いたとき・読み直したとき）
+    /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印・
+    /// テキストの大きさ）を、そのファイルのものにする（開いたとき・読み直したとき）
     fn set_file(
         &mut self,
         path: PathBuf,
@@ -590,6 +634,7 @@ impl Document {
         self.cell_delimiter = cell_delimiter;
         self.original_line_endings = original;
         self.disk = disk;
+        self.size = TextSize::of(&document.text);
     }
 
     #[must_use]
@@ -704,8 +749,23 @@ impl Document {
             .resolve(self.default_soft_wrap(config))
     }
 
-    /// タブで切り替えていないときの折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
+    /// 開いたときのテキストが大きいので、折り返さずにいるか（設定では折り返すが、このタブで切り替えていない）。
+    /// Shell がログに書く
+    #[must_use]
+    pub fn unwrapped_for_size(&self, config: &AppConfig) -> bool {
+        self.size == TextSize::Large
+            && self.options.soft_wrap == Override::FollowConfig
+            && self.configured_soft_wrap(config)
+    }
+
+    /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの
+    /// テキストが大きければ折り返さない
     fn default_soft_wrap(&self, config: &AppConfig) -> bool {
+        self.size.soft_wrap(self.configured_soft_wrap(config))
+    }
+
+    /// 設定の折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
+    fn configured_soft_wrap(&self, config: &AppConfig) -> bool {
         if self.language.delimiter().is_some() {
             config.csv.soft_wrap
         } else {

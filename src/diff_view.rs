@@ -26,7 +26,7 @@ use gpui_kit::{
     Task, TestSupportExt as _, Window, div,
 };
 use zz_core::app::diff::{self, Anchor, Diff, DiffLayout, Granularity, Job, LineInfo, Listings};
-use zz_core::app::document::Override;
+use zz_core::app::document::{Override, TextSize};
 use zz_core::config::{AppConfig, TabTitle};
 use zz_core::pattern::Direction;
 use zz_core::vim::TabRequest;
@@ -91,6 +91,9 @@ pub struct DiffView {
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
     /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
     soft_wrap: Override,
+    /// 見せている上下の一覧のテキストの大きさ（一覧を作るたびに決め直す。左右・計算中は使わない）。
+    /// 大きければ、選んでいない折り返しは設定にかかわらず切る（[`TextSize`]）
+    listing_size: TextSize,
     /// 折り返しのボタンで選んで、まだ一覧に当てていない折り返し（当てるのは [`Self::settle`]）
     pending_soft_wrap: Option<bool>,
     /// 並べ方・折り返しの切り替えを一覧に当てる仕事（[`Self::settle`]。待っている間に来た切り替えはここにまとめる）
@@ -170,6 +173,7 @@ impl DiffView {
             awaited: [None; 2],
             focused_half: Half::Left,
             soft_wrap: Override::FollowConfig,
+            listing_size: TextSize::Ordinary,
             pending_soft_wrap: None,
             settling: None,
             keep: None,
@@ -242,9 +246,11 @@ impl DiffView {
         }
     }
 
-    /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定）
+    /// 上下に並べた一覧を折り返すか（ボタンで選んだもの。選んでいなければ設定。CSV / TSV どうしは表のタブと同じ設定。
+    /// 大きい一覧は、選んでいなければ折り返さない）
     fn soft_wraps(&self) -> bool {
-        self.diff.soft_wraps(self.soft_wrap, &self.config)
+        self.diff
+            .soft_wraps(self.soft_wrap, &self.config, self.listing_size)
     }
 
     /// 画面を入れ替える（計算中なら計算中の画面のまま）。ボタンで選んでまだ当てていない折り返しも、ここで作るときに当てる。
@@ -254,16 +260,17 @@ impl DiffView {
         // 一覧の文字列・画面・色づけを作るところまで（折り返しを測るのは、このあと配置するとき）
         let span = crate::instrument::span("diff.rebuild");
         self.choose_pending_soft_wrap();
-        if let Some((body, subscriptions)) = build(
+        if let Some((body, subscriptions, listing_size)) = build(
             &self.diff,
             &self.config,
             &self.host,
-            self.soft_wraps(),
+            self.soft_wrap,
             window,
             cx,
         ) {
             self.body = body;
             self.subscriptions = subscriptions;
+            self.listing_size = listing_size;
             if let Some(anchor) = self.keep.take() {
                 self.go_to(anchor, window, cx);
             }
@@ -506,17 +513,18 @@ fn compute(
     })
 }
 
-/// 差分から画面を作る（計算中なら `None`）。上下なら `wrap`（折り返すか）で、左右なら行の高さをそろえるために
-/// 折り返さずに作り、スクロールを連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、
-/// エディタコンポーネントが幅 0 で全文を折り返す。[`DocumentView::diff_listing`]）
+/// 差分から画面を作る（計算中なら `None`）。上下なら、選んだ折り返し（`choice`）と設定と一覧の大きさから
+/// 決めた折り返しで作り、一覧の大きさも返す。左右なら行の高さをそろえるために折り返さずに作り、スクロールを
+/// 連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、エディタコンポーネントが幅 0 で
+/// 全文を折り返す。[`DocumentView::diff_listing`]）
 fn build(
     diff: &Diff,
     config: &AppConfig,
     host: &Arc<dyn Host>,
-    wrap: bool,
+    choice: Override,
     window: &mut Window,
     cx: &mut Context<DiffView>,
-) -> Option<(DiffBody, Vec<Subscription>)> {
+) -> Option<(DiffBody, Vec<Subscription>, TextSize)> {
     let mut listing_view =
         |listing: &zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
@@ -539,9 +547,16 @@ fn build(
     };
     Some(match listings {
         Listings::Unified(listing) => {
+            let size = TextSize::of(listing.text());
+            let wrap = diff.soft_wraps(choice, config, size);
+            // 大きいので折り返さないなら、ログに書く（利用者には知らせない）
+            if !wrap && diff.soft_wraps(choice, config, TextSize::Ordinary) {
+                let bytes = listing.text().len();
+                log::debug!("large text: diff listing without soft wrap ({bytes} bytes)");
+            }
             let view = listing_view(&listing, wrap, cx);
             let subscriptions = vec![relay(&view, cx)];
-            (DiffBody::Unified(view), subscriptions)
+            (DiffBody::Unified(view), subscriptions, size)
         }
         Listings::Split { left, right } => {
             let left = listing_view(&left, false, cx);
@@ -559,7 +574,12 @@ fn build(
                 follow_scroll(Half::Left, &left, cx),
                 follow_scroll(Half::Right, &right, cx),
             ];
-            (DiffBody::Split { left, right }, subscriptions)
+            // 左右は折り返さないので、一覧の大きさは使わない
+            (
+                DiffBody::Split { left, right },
+                subscriptions,
+                TextSize::Ordinary,
+            )
         }
     })
 }

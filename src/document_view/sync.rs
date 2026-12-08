@@ -112,6 +112,7 @@ impl DocumentView {
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
                 // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
+                    self.unwrap_before_reload(window, cx);
                     self.change_text(TextChange::Reload { text: &text }, window, cx);
                     self.vim.machine.text_reloaded();
                 }
@@ -161,6 +162,26 @@ impl DocumentView {
         });
         if plugs_in {
             self.applied.column_colors = colors;
+        }
+    }
+
+    /// 読み直して折り返さなくなる（大きいテキストを読んだ）なら、テキストを置き換える前に折り返しを切る。
+    /// エディタコンポーネントは、折り返したまま置き換えると、新しい全文をその場で折り返す。
+    /// 折り返すようになるときは、置き換えたあとで入れる（`sync_view_options`。先に入れると、今の全文を折り返す）
+    fn unwrap_before_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.applied.soft_wrap || self.document.soft_wraps(&self.config) {
+            return;
+        }
+        self.applied.soft_wrap = false;
+        self.editor
+            .update(cx, |state, cx| state.set_soft_wrap(false, window, cx));
+    }
+
+    /// 開いたとき・読み直したときのテキストが大きいので折り返さずにいるなら、ログに書く（利用者には知らせない）
+    pub(super) fn log_unwrapped_for_size(&self, cx: &Context<Self>) {
+        if self.document.unwrapped_for_size(&self.config) {
+            let bytes = self.editor.read(cx).text().len();
+            log::debug!("large text: opened without soft wrap ({bytes} bytes)");
         }
     }
 

@@ -15,7 +15,7 @@
 //! - `measure_large_table` / `measure_huge_table`: 表での閲覧・編集・並べ替え・絞り込み・検索・保存（10 MB / 50 MB）
 //! - `measure_large_diff` / `measure_huge_diff`: 少し変えた CSV どうしの差分を開く・動く・切り替える
 //! - `measure_large_csv_diff_toggles`: CSV どうしの差分で、上のバーの折り返しと並べ方を往復する（1 回ずつと連打）
-//! - `measure_large_text` / `measure_large_text_without_wrapping` / `measure_large_csv_as_text`: 行の多いテキスト
+//! - `measure_large_text` / `measure_large_text_with_wrapping` / `measure_large_csv_as_text`: 行の多いテキスト
 //! - `measure_large_single_line`: 改行のない 1 行
 //! - `measure_single_line_search`: 改行のない 1 行で、検索の一致を塗る所だけ
 
@@ -218,6 +218,7 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     key(cx, "u (after ggdG)", "u");
 }
 
+/// 1 MiB を超えるので、折り返さずに開く
 #[gpui_kit::test]
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_text(cx: &mut TestAppContext) {
@@ -228,14 +229,13 @@ fn measure_large_text(cx: &mut TestAppContext) {
     eprintln!("{}", crate::instrument::report());
 }
 
-/// 折り返さない設定で同じものを測る（折り返しの計算の分を分ける）
+/// 開いてから `:set wrap` で折り返して、同じものを測る（折り返しの計算の分を分ける）
 #[gpui_kit::test]
 #[ignore = "測るだけ（手で動かす。release で）"]
-fn measure_large_text_without_wrapping(cx: &mut TestAppContext) {
+fn measure_large_text_with_wrapping(cx: &mut TestAppContext) {
     let text = many_lines();
-    let (_, view, cx) = open_file(cx, "/w/large.txt", &text, |config| {
-        config.editor.soft_wrap = false;
-    });
+    let (_, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
+    key(cx, "wrap: :set wrap", ":set wrap<enter>");
     measure_editing(&view, cx, "100000G");
     eprintln!("{}", crate::instrument::report());
 }

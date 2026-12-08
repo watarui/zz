@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::document::Override;
+use super::document::{Override, TextSize};
 use crate::config::{AppConfig, TabTitle};
 use crate::i18n::UiLanguage;
 use crate::sheet::{self, Delimiter};
@@ -623,17 +623,19 @@ impl Diff {
         }
     }
 
-    /// 上下に並べた一覧を折り返すか。`choice` は利用者が選んだもの（選んでいなければ設定に従う）。
+    /// 上下に並べた一覧を折り返すか。`choice` は利用者が選んだもの（選んでいなければ設定に従う）、`listing` は
+    /// 一覧のテキストの大きさ。
     ///
     /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
-    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`
+    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`。選んでいなければ、
+    /// 大きい一覧は設定にかかわらず折り返さない（ファイルのタブと同じ。[`TextSize`]）
     #[must_use]
-    pub fn soft_wraps(&self, choice: Override, config: &AppConfig) -> bool {
-        let default = match self.granularity {
+    pub fn soft_wraps(&self, choice: Override, config: &AppConfig, listing: TextSize) -> bool {
+        let configured = match self.granularity {
             Granularity::Cells(_) => config.csv.soft_wrap,
             Granularity::Characters => config.editor.soft_wrap,
         };
-        choice.resolve(default)
+        choice.resolve(listing.soft_wrap(configured))
     }
 
     /// 同じ中身か（計算中なら `false`）

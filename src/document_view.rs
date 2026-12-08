@@ -411,6 +411,7 @@ impl DocumentView {
         self.send_to_vim(Event::Activated, window, cx);
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
+        self.log_unwrapped_for_size(cx);
         self.refresh_file_mode();
         self.refresh_git(window, cx);
     }

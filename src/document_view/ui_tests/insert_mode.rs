@@ -70,7 +70,7 @@ fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
     let mut document = Document::untitled();
     let two = TabWidth::new(2).unwrap();
     document.handle(DocumentEvent::SetTabWidth(two), &AppConfig::default());
-    let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), "a\nb\n", 0);
+    let (view, cx) = open_restored(cx, document.snapshot(), "a\nb\n", 0);
     keys(cx, ">>ji<tab><esc>");
     assert_eq!(text(&view, cx), "  a\n  b\n");
 }

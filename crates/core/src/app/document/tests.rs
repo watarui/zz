@@ -93,7 +93,7 @@ fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
         SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
     );
     // 付帯情報を残して戻しても同じ既定（記録はない）で、セルの中の改行も読み込んだときの区切り文字で見分ける
-    let restored = Document::restore(file.snapshot());
+    let restored = Document::restore(file.snapshot(), "");
     assert_eq!(restored.line_endings(), split);
     assert_eq!(
         restored.save_line_endings("a,\"x\ny\"\nb,c\n", None),
@@ -119,7 +119,7 @@ fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
     ] {
         let file = from_file(path, &decoded(saved));
         assert_eq!(file.line_endings(), split, "{path}");
-        let restored = Document::restore(file.snapshot());
+        let restored = Document::restore(file.snapshot(), "");
         let save = restored.save_line_endings(text, None);
         assert_eq!(save.apply(text), saved, "{path}");
         // 既定だけで書けたので、混在の記録は持たない
@@ -224,7 +224,7 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
         &loaded("abc", TextEncoding::Utf8, LineEnding::Lf),
     );
     file.handle(edited(1), &config());
-    let mut restored = Document::restore(file.snapshot());
+    let mut restored = Document::restore(file.snapshot(), "");
     assert_eq!(restored.changes(), Changes::Unsaved);
     restored.handle(DocumentEvent::TextChanged(Revision::default()), &config());
     assert_eq!(restored.changes(), Changes::Unsaved);
@@ -235,6 +235,7 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
             &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
         )
         .snapshot(),
+        "x",
     );
     assert_eq!(saved.changes(), Changes::Saved);
 }
@@ -422,7 +423,7 @@ fn tab_width_follows_the_config_until_set_for_the_tab() {
     config.editor.tab_width = TabWidth::DEFAULT;
     assert_eq!(document.tab_width(&config), two, "設定を変えても保つ");
     // セッションから戻しても同じ
-    let restored = Document::restore(document.snapshot());
+    let restored = Document::restore(document.snapshot(), "");
     assert_eq!(restored.tab_width(&config), two);
 }
 
@@ -550,6 +551,115 @@ fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
         );
         assert_eq!(document.soft_wraps(&config), !wrap);
     }
+}
+
+// MARK: 大きいテキストは折り返さずに開く
+
+/// ちょうど `bytes` バイトのテキスト（8 バイトの行の並び。端数は最後に足す）
+fn text_of(bytes: usize) -> String {
+    let mut text = "abcdefg\n".repeat(bytes / 8);
+    text.push_str(&"x".repeat(bytes % 8));
+    assert_eq!(text.len(), bytes);
+    text
+}
+
+/// 設定が折り返すでも、開いたときのテキストが 1 MiB を超えるタブは折り返さない（1 MiB ちょうどは折り返す）。
+/// CSV / TSV の設定（`csv.soft_wrap`）でも同じ
+#[test]
+fn a_text_over_the_limit_opens_without_wrapping() {
+    let mut config = config();
+    config.csv.soft_wrap = true;
+    assert!(config.editor.soft_wrap);
+    for path in ["/tmp/a.txt", "/tmp/a.csv"] {
+        let at_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES)));
+        assert!(at_the_limit.soft_wraps(&config), "{path}");
+        assert!(!at_the_limit.unwrapped_for_size(&config), "{path}");
+        let over_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+        assert!(!over_the_limit.soft_wraps(&config), "{path}");
+        assert!(over_the_limit.unwrapped_for_size(&config), "{path}");
+    }
+    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない
+    config.editor.soft_wrap = false;
+    let large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    assert!(!large.soft_wraps(&config));
+    assert!(!large.unwrapped_for_size(&config));
+}
+
+/// このタブで選んだ折り返し（`:set wrap`・ボタン・メニュー・セッションに残ったもの）は、大きさより優先する
+#[test]
+fn wrapping_chosen_for_the_tab_wins_over_the_size() {
+    let config = config();
+    let large = text_of(LARGE_TEXT_BYTES + 1);
+    for toggle in [Toggle::On, Toggle::Flip] {
+        let mut document = from_file("/tmp/a.txt", &decoded(&large));
+        document.handle(DocumentEvent::SetOption(VimOption::Wrap, toggle), &config);
+        assert!(document.soft_wraps(&config), "{toggle:?}");
+        assert!(!document.unwrapped_for_size(&config));
+        // セッションから戻しても、選んだものが残る
+        let restored = Document::restore(document.snapshot(), &large);
+        assert!(restored.soft_wraps(&config), "{toggle:?}");
+        // 選び直せば切れる
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+            &config,
+        );
+        assert!(!document.soft_wraps(&config));
+    }
+}
+
+/// 編集や保存で上限をまたいでも、折り返しは変えない（決めるのは読んだときだけ）
+#[test]
+fn editing_across_the_limit_keeps_the_wrapping() {
+    let config = config();
+    let saved = |document: &mut Document| {
+        document.handle(
+            DocumentEvent::Saved {
+                path: PathBuf::from("/tmp/a.txt"),
+                revision: revision(1),
+                encoding: TextEncoding::Utf8,
+                original_line_endings: None,
+                detected: language("Plain Text"),
+                disk: None,
+            },
+            &config,
+        );
+    };
+    let mut small = from_file("/tmp/a.txt", &decoded("abc\n"));
+    small.handle(edited(1), &config);
+    saved(&mut small);
+    assert!(small.soft_wraps(&config), "大きく編集しても折り返す");
+    let mut large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    large.handle(edited(1), &config);
+    saved(&mut large);
+    assert!(!large.soft_wraps(&config), "小さく編集しても折り返さない");
+}
+
+/// 読み直す（文字コードを指定して開き直す・`:e!`）・セッションから戻すたびに、そのときのテキストで決め直す
+#[test]
+fn reading_again_decides_the_size_again() {
+    let config = config();
+    let reload = |document: &mut Document, text: &str| {
+        document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from("/tmp/a.txt"),
+                document: decoded(text),
+                language: language("Plain Text"),
+                disk: None,
+            },
+            &config,
+        );
+    };
+    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.txt", &decoded(&large));
+    assert!(!document.soft_wraps(&config));
+    reload(&mut document, small);
+    assert!(document.soft_wraps(&config));
+    reload(&mut document, &large);
+    assert!(!document.soft_wraps(&config));
+    // 戻すときは、戻したテキスト（読み直したもの・セッションに残したもの）の大きさ
+    assert!(Document::restore(document.snapshot(), small).soft_wraps(&config));
+    let untitled = Document::untitled().snapshot();
+    assert!(!Document::restore(untitled, &large).soft_wraps(&config));
 }
 
 #[test]
@@ -762,7 +872,7 @@ fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
 #[test]
 fn tabs_not_opened_from_a_file_are_left_alone() {
     let on = read_only_tracked();
-    let mut restored = Document::restore(opened().snapshot());
+    let mut restored = Document::restore(opened().snapshot(), "");
     assert_eq!(restored.handle(tracked(), &on), []);
     assert_eq!(restored.access(), Access::Editable);
     let mut untitled = Document::untitled();
@@ -911,7 +1021,7 @@ fn restore_from_saved_metadata() {
         &config(),
     );
     document.handle(DocumentEvent::SetHeaderRow(Some(2)), &config());
-    let restored = Document::restore(document.snapshot());
+    let restored = Document::restore(document.snapshot(), "");
     assert_eq!(restored.snapshot(), document.snapshot());
     assert_eq!(restored.changes(), Changes::Unsaved);
     assert_eq!(restored.access(), Access::ReadOnly);
@@ -1099,7 +1209,7 @@ fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
     let original = file.after_save("a\nb\n", &per_line);
     assert!(original.is_some());
     // 戻しただけでは混在の記録がないので、多いほうにそろえて書く
-    let mut restored = Document::restore(file.snapshot());
+    let mut restored = Document::restore(file.snapshot(), "");
     assert_ne!(restored.save_line_endings("a\nb\n", None), per_line);
     restored.set_original_line_endings(original);
     assert_eq!(restored.save_line_endings("a\nb\n", None), per_line);
@@ -1122,7 +1232,10 @@ fn header_row_starts_at_the_first_row_and_persists_only_when_changed() {
     let none = document.handle(DocumentEvent::SetHeaderRow(None), &config());
     assert_eq!(none, [DocumentEffect::Persist]);
     assert_eq!(document.header_row(), None);
-    assert_eq!(Document::restore(document.snapshot()).header_row(), None);
+    assert_eq!(
+        Document::restore(document.snapshot(), "").header_row(),
+        None
+    );
     let third = document.handle(DocumentEvent::SetHeaderRow(Some(2)), &config());
     assert_eq!(third, [DocumentEffect::Persist]);
     assert_eq!(document.header_row(), Some(2));
@@ -1234,7 +1347,7 @@ fn documents_without_a_stamp_are_not_checked() {
         read_with(None).judge_disk(any, DiskCheck::Guard),
         Verdict::Allow
     );
-    let mut restored = Document::restore(read_with(Some(stamp(1, 4))).snapshot());
+    let mut restored = Document::restore(read_with(Some(stamp(1, 4))).snapshot(), "");
     assert_eq!(restored.disk(), None);
     assert_eq!(restored.judge_disk(any, DiskCheck::Guard), Verdict::Allow);
     restored.set_disk(Some(stamp(5, 4)));

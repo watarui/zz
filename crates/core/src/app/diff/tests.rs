@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::document::LARGE_TEXT_BYTES;
 
 fn side(title: &str, text: &str) -> DiffInput {
     DiffInput {
@@ -494,21 +495,44 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
         Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), granularity).0
     });
     let follow = Override::FollowConfig;
-    assert!(text.soft_wraps(follow, &config));
+    let small = TextSize::Ordinary;
+    assert!(text.soft_wraps(follow, &config, small));
     for table in &tables {
-        assert!(!table.soft_wraps(follow, &config), "表は既定で折り返さない");
         assert!(
-            table.soft_wraps(Override::On, &config),
+            !table.soft_wraps(follow, &config, small),
+            "表は既定で折り返さない"
+        );
+        assert!(
+            table.soft_wraps(Override::On, &config, small),
             "ボタンで折り返せる"
         );
     }
     config.csv.soft_wrap = true;
     config.editor.soft_wrap = false;
-    assert!(!text.soft_wraps(follow, &config));
-    assert!(text.soft_wraps(Override::On, &config));
+    assert!(!text.soft_wraps(follow, &config, small));
+    assert!(text.soft_wraps(Override::On, &config, small));
     for table in &tables {
-        assert!(table.soft_wraps(follow, &config));
-        assert!(!table.soft_wraps(Override::Off, &config));
+        assert!(table.soft_wraps(follow, &config, small));
+        assert!(!table.soft_wraps(Override::Off, &config, small));
+    }
+}
+
+/// 大きい一覧（[`LARGE_TEXT_BYTES`] を超える）は、設定が折り返すでも、選んでいなければ折り返さない。
+/// ボタンで選べば折り返す
+#[test]
+fn a_large_listing_is_not_wrapped_unless_chosen() {
+    let mut config = AppConfig::default();
+    config.csv.soft_wrap = true;
+    let text = Diff::new(side("前", "a\n"), side("後", "b\n")).0;
+    let table = Diff::with_granularity(side("前", "a\n"), side("後", "b\n"), CSV).0;
+    let at_the_limit = "a".repeat(LARGE_TEXT_BYTES);
+    let over_the_limit = format!("{at_the_limit}a");
+    let follow = Override::FollowConfig;
+    for diff in [&text, &table] {
+        assert!(diff.soft_wraps(follow, &config, TextSize::of(&at_the_limit)));
+        assert!(!diff.soft_wraps(follow, &config, TextSize::of(&over_the_limit)));
+        assert!(diff.soft_wraps(Override::On, &config, TextSize::Large));
+        assert!(!diff.soft_wraps(Override::Off, &config, TextSize::Ordinary));
     }
 }
 

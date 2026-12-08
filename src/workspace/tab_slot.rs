@@ -102,9 +102,11 @@ impl Deferred {
     }
 }
 
-/// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
+/// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）。テキストの大きさ（折り返し）は使わない
+/// ので、ファイルを読み直すタブ（テキストを持たない）は空のテキストで作る
 fn document(session_tab: &SessionTab) -> Document {
-    Document::restore(session_tab.snapshot.clone())
+    let text = session_tab.text.as_deref().unwrap_or_default();
+    Document::restore(session_tab.snapshot.clone(), text)
 }
 
 impl TabSlot {

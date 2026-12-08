@@ -24,6 +24,7 @@ mod invisibles;
 mod key_guide;
 mod label_jump;
 mod languages;
+mod large_text;
 mod leader;
 mod markdown_lists;
 mod markdown_preview;
@@ -143,11 +144,12 @@ fn open_in<'a>(
 /// セッションから戻したタブ（付帯情報・テキスト・カーソルの位置）を、見えないウインドウに出す
 fn open_restored<'a>(
     cx: &'a mut TestAppContext,
-    document: zz_core::app::document::Document,
+    snapshot: zz_core::app::document::Snapshot,
     text: &str,
     cursor: usize,
 ) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    let document = zz_core::app::document::Document::restore(snapshot, text);
     let text = std::sync::Arc::from(text);
     show(cx, AppConfig::default(), |config, window, cx| {
         DocumentView::restored(config, host, document, text, cursor, window, cx)

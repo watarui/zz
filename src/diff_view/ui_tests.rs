@@ -336,6 +336,39 @@ fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
     assert_eq!(soft_wraps(&view, cx), [true]);
 }
 
+/// 一覧のテキストが大きい（`LARGE_TEXT_BYTES` を超える）なら、設定が折り返すでも折り返さない（ファイルのタブと
+/// 同じ）。一覧を作るたびに、その一覧の大きさで決める。ボタンで選んだものは、大きい一覧にも当たる
+#[gpui_kit::test]
+fn a_large_listing_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
+    let old = lines("a line of the old text", 60_000);
+    assert!(old.len() > zz_core::app::document::LARGE_TEXT_BYTES);
+    let new = old.replace(" 30000\n", " thirty thousand\n");
+    let (view, cx) = open(cx, &old, &new);
+    // 変更箇所だけなら小さいので、設定のとおり折り返す
+    assert_eq!(soft_wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    let listing = shown(&view, cx).concat();
+    assert!(listing.len() > zz_core::app::document::LARGE_TEXT_BYTES);
+    assert_eq!(soft_wraps(&view, cx), [false]);
+    // 設定を読み直しても、大きいので折り返さないまま
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_config(AppConfig::default(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(soft_wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(soft_wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    click(cx, "diff-scope");
+    assert_eq!(
+        soft_wraps(&view, cx),
+        [true],
+        "選んだものは作り直しても保つ"
+    );
+}
+
 /// ボタンで選んだ折り返しは、変更箇所だけ / 全行・向き・並べ方を切り替えて一覧を作り直しても保つ
 #[gpui_kit::test]
 fn the_chosen_wrapping_survives_rebuilding_the_listing(cx: &mut TestAppContext) {

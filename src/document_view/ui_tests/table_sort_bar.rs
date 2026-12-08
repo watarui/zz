@@ -382,7 +382,7 @@ fn header_row_below_the_first_stays_in_place(cx: &mut TestAppContext) {
     );
     document.handle(DocumentEvent::SetHeaderRow(Some(1)), &config);
     let csv = "exported,2026\nname,n\nb,2\na,10\nc,1\n";
-    let (view, cx) = super::open_restored(cx, Document::restore(document.snapshot()), csv, 0);
+    let (view, cx) = super::open_restored(cx, document.snapshot(), csv, 0);
     cx.update(|window, cx| window.click(cell(2, 1), cx));
     cx.run_until_parked();
     act(cx, OpenSort);
