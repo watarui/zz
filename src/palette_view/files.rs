@@ -238,6 +238,7 @@ impl Files {
                     .bordered(false)
                     .h(relative(1.))
                     .text_xs()
+                    .font_weight(crate::theme::mono_font_weight(cx))
                     .mono_fallbacks(cx),
             )
             // 出している / 隠しているかを、画面を出さないテストで確かめられるように

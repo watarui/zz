@@ -299,6 +299,7 @@ impl TableDelegate {
                     .appearance(false)
                     .small()
                     .font_family(theme.mono_font_family.clone())
+                    .font_weight(crate::theme::mono_font_weight(cx))
                     .mono_fallbacks(cx)
                     .text_size(theme.mono_font_size)
                     .text_color(colors.foreground),
