@@ -56,6 +56,7 @@ command_ids! {
     OpenLog => "zz.open_log",
     ShowKeys => "zz.show_keys",
     ToggleKeyGuide => "key_guide.toggle",
+    OpenAppMenu => "zz.open_menu",
     OpenThemesFolder => "zz.open_themes_folder",
     OpenSyntaxFolder => "zz.open_syntax_folder",
     CloseTab => "tab.close",

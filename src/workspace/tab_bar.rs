@@ -1,5 +1,6 @@
 //! タイトルバー: 左にタブの並び、右端に常に見えるボタンの組。タブの右クリックメニューもここ
 //! （項目はコマンドの表 [`crate::registry`] に書き、ここではまとまりの順と区切りだけを決める）。
+//! Linux では、タブの並びの左に ≡ ボタンを置き、アプリのメニュー（macOS のメニューバーと同じもの）を出す。
 //!
 //! タブが多くて収まらないときは、タブの並びだけを横にスクロールする（右端のボタンは隠れない）。
 //! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
@@ -181,6 +182,10 @@ impl Workspace {
             .border_b_0()
             // Linux で自分で描く閉じるボタン。失うものがあれば確かめてから閉じる
             .on_close_window(cx.listener(|this, _, window, cx| this.close_window(window, cx)))
+            // macOS は OS のメニューバーがあるので置かない
+            .when(cfg!(not(target_os = "macos")), |this| {
+                this.child(Self::render_app_menu_button(cx))
+            })
             .child(
                 h_flex()
                     .id("tab-strip")
@@ -196,6 +201,29 @@ impl Workspace {
                     .child(self.render_tabs(selected_index, cx)),
             )
             .child(self.render_tab_tools(cx))
+    }
+
+    /// タブの並びの左の ≡ ボタン（Linux だけ）。押すと、アプリのメニューを出す
+    fn render_app_menu_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div().flex_none().pl_1().child(
+            Button::new("app-menu")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Menu)
+                .tooltip(t("Menu"))
+                .on_click(cx.listener(|this, _, window, cx| this.show_app_menu(window, cx))),
+        )
+    }
+
+    /// アプリのメニューを、≡ ボタンの下（タイトルバーの左下）に出す（Linux だけ。≡ ボタンと F10）。
+    /// 選んだ項目の Action は、出す前にフォーカスのあった所へ送る（キーを押したときと同じ）。
+    /// 閉じるとフォーカスはそこへ戻る
+    pub(super) fn show_app_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::menu_bar::app_menu(self.recent.paths()).show(
+            Point::new(px(4.), TITLE_BAR_HEIGHT),
+            window,
+            cx,
+        );
     }
 
     /// 右端のボタン: タブの並びを左右に送る・新しいタブ。

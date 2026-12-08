@@ -1,7 +1,8 @@
-//! macOS のメニューバー。
+//! macOS のメニューバーと、Linux のアプリのメニュー。
 //!
 //! 項目は Action で、選ぶとフォーカスのある画面に届く（キーを押したときと同じ）。
-//! Linux のデスクトップにはアプリのメニューバーがないので、同じ操作はコマンドパレットから呼ぶ。
+//! Linux のデスクトップにはアプリのメニューバーがないので、同じメニューを入れ子にして、タイトルバーの左の
+//! ≡ ボタンと F10 から出す（[`app_menu`]。出すのは `workspace::tab_bar`）。
 //!
 //! 項目の名前と置くまとまり（[`MenuGroup`]）はコマンドの表（[`crate::registry`]）に書き、ここでは
 //! メニューの骨組み（メニューの名前・まとまりの順と区切り・入れ子のメニュー・最近使ったファイル）だけを決める。
@@ -74,6 +75,30 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
         ])),
         Menu::new("Help").items(group(MenuGroup::Help)),
     ]
+}
+
+/// Linux のアプリのメニュー: メニューバーのメニューを、名前を項目にした入れ子のメニューにする
+/// （gpui-component が描くメニュー。項目の右には、その Action のキーが出る）
+pub fn app_menu(recent: &[PathBuf]) -> gpui_kit::component::native_menu::NativeMenu {
+    use gpui_kit::component::native_menu::NativeMenu;
+    menus(recent)
+        .into_iter()
+        .fold(NativeMenu::new(), |native, menu| {
+            native.submenu(menu.name, native_items(menu.items))
+        })
+}
+
+/// メニューの項目を、描くメニューの項目にする（入れ子もたどる。OS が管理するメニューは Linux にない）
+fn native_items(items: Vec<MenuItem>) -> gpui_kit::component::native_menu::NativeMenu {
+    use gpui_kit::component::native_menu::NativeMenu;
+    items
+        .into_iter()
+        .fold(NativeMenu::new(), |native, item| match item {
+            MenuItem::Separator => native.separator(),
+            MenuItem::Submenu(menu) => native.submenu(menu.name, native_items(menu.items)),
+            MenuItem::Action { name, action, .. } => native.menu(name, action),
+            MenuItem::SystemMenu(_) => native,
+        })
 }
 
 /// コマンドの表のうち、メニューの `group` に置くもの（表の順）

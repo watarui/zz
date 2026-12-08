@@ -58,9 +58,9 @@ fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
         Os::Linux => format!("ctrl-{key}"),
     };
     match (keys, os) {
-        (KeyNotation::Exact(key), _) | (KeyNotation::MacOs(key), Os::MacOs) => {
-            vec![key.to_string()]
-        }
+        (KeyNotation::Exact(key), _)
+        | (KeyNotation::MacOs(key), Os::MacOs)
+        | (KeyNotation::Linux(key), Os::Linux) => vec![key.to_string()],
         (KeyNotation::Primary(key), _) | (KeyNotation::PrimaryOrSuper(key), Os::MacOs) => {
             vec![primary(key)]
         }
@@ -70,7 +70,7 @@ fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
         (KeyNotation::ViewToggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
         (KeyNotation::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
         (KeyNotation::PerOs { linux, .. }, Os::Linux) => vec![linux.to_string()],
-        (KeyNotation::MacOs(_), Os::Linux) => Vec::new(),
+        (KeyNotation::MacOs(_), Os::Linux) | (KeyNotation::Linux(_), Os::MacOs) => Vec::new(),
     }
 }
 
@@ -362,6 +362,10 @@ mod tests {
         assert_eq!(up.keys[0].linux, Vec::<String>::new());
         assert_eq!(up.keys[0].scope, Some("Text fields"));
         assert!(up.keys[0].reason.is_some());
+        // Linux だけのキーは macOS では空
+        let menu = find(CommandId::OpenAppMenu).expect("メニューを開く行");
+        assert_eq!(menu.keys[0].linux, ["f10"]);
+        assert_eq!(menu.keys[0].macos, Vec::<String>::new());
         // キーのないコマンドも並べる
         let show = find(CommandId::ShowKeys).expect("台帳を開く行");
         assert_eq!(show.keys.len(), 0);

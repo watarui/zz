@@ -47,8 +47,8 @@ use crate::actions::{
     CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
     FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
     FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenFile,
-    OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
+    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu,
+    OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
     OpenThemesFolder, PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab,
     ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting,
     SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
@@ -66,7 +66,7 @@ use zz_core::vim::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
-use KeyNotation::{Exact, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
+use KeyNotation::{Exact, Linux, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
 use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
 /// キーの書き方（OS に依らない）。その OS のキーにするのは `shortcuts`。
@@ -92,6 +92,8 @@ pub enum KeyNotation {
     },
     /// macOS だけで受けるキー
     MacOs(&'static str),
+    /// Linux だけで受けるキー
+    Linux(&'static str),
 }
 
 /// 既定のキー 1 つ
@@ -750,6 +752,11 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
             .key(Exact("f1"))
             .menu(MenuGroup::Help, zz_core::text!("Key Guide")),
+        // 受けるのはワークスペース（Linux だけ。macOS は OS のメニューバーがあり、ボタンもない）。
+        // F10 は Linux のアプリでメニューを開くキー
+        command(CommandId::OpenAppMenu, OpenAppMenu)
+            .key(Linux("f10"))
+            .about(zz_core::text!("Open Menu")),
         command(CommandId::ShowKeys, ShowKeys)
             .palette(
                 PaletteGroup::Workspace,

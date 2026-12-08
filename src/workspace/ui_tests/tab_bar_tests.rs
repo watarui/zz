@@ -426,6 +426,84 @@ fn the_new_tab_button_opens_an_untitled_tab_and_selects_it(cx: &mut TestAppConte
     assert_eq!(selected(&workspace, cx), 3);
 }
 
+// ---- アプリのメニュー（Linux） ----
+
+/// 描いたメニューを出したあと、次の画面まで進める（メニューは `Root` の上に描く）
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn settle_menu(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    });
+}
+
+/// 描いたメニューが出ているか
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn menu_is_open(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.try_find("popup-menu").is_some())
+}
+
+/// メニューの `label` の項目を押す。`scope` は、いちばん外のメニューなら `popup-menu`、
+/// 入れ子のメニュー（開いているのは 1 つだけ）なら `submenu`
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn click_menu_item(cx: &mut VisualTestContext, scope: &'static str, label: &str) {
+    let item = cx.update(|window, _| window.within(scope).find_by_label(label));
+    let id = item.path().last().cloned().expect("a menu item has an id");
+    cx.update(|window, cx| window.within(scope).click(id, cx));
+    settle_menu(cx);
+}
+
+/// ≡ ボタンを押すと、メニューバーと同じ 6 つのメニューが、入れ子のメニューの名前として並ぶ
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn the_menu_button_shows_the_menus_of_the_menu_bar(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    assert!(!menu_is_open(cx));
+    click(cx, "app-menu");
+    settle_menu(cx);
+    for label in ["zz", "File", "Edit", "View", "Tab", "Help"] {
+        assert!(menu_item(cx, label).visible(), "{label}");
+    }
+}
+
+/// メニューの項目を選ぶと、その Action が届く（File の中の New Tab で、タブが 1 つ増える）
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn an_item_of_the_app_menu_sends_its_action(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    click(cx, "app-menu");
+    settle_menu(cx);
+    click_menu_item(cx, "popup-menu", "File");
+    click_menu_item(cx, "submenu", "New Tab");
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    assert!(!menu_is_open(cx));
+}
+
+/// F10 は Vim の Normal でもメニューを開く。Esc で閉じると、キーはまた本文に届く
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn f10_opens_the_app_menu_and_escape_gives_the_keys_back(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    open_path(&workspace, cx, "/w/a.txt");
+    press(cx, "f10");
+    settle_menu(cx);
+    assert!(menu_is_open(cx));
+    assert!(menu_item(cx, "File").visible());
+    press(cx, "escape");
+    settle_menu(cx);
+    assert!(!menu_is_open(cx));
+    press(cx, "x");
+    assert_eq!(
+        super::selected_document_text(&workspace, cx).as_deref(),
+        Some("lpha\n")
+    );
+}
+
 // ---- 左右のスクロール ----
 
 /// タブが収まっていれば、左右の矢印は押せない

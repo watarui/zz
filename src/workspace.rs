@@ -923,6 +923,10 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {
                 this.reveal_in_file_manager(cx);
             }))
+            // 届くのは Linux だけ（macOS には F10 の割り当ても ≡ ボタンもない）
+            .on_action(cx.listener(|this, _: &actions::OpenAppMenu, window, cx| {
+                this.show_app_menu(window, cx);
+            }))
     }
 }
 

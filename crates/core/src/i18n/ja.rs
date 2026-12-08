@@ -978,6 +978,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "印はタブごとに持っている。すべてのタブで共有する置き場所と、ファイルを開いてその位置へ動く道が要る",
     ),
     ("Match case", "大文字小文字を区別"),
+    ("Menu", "メニュー"),
     (
         "Middle of the line (with a count, that percentage of its width)",
         "行の真ん中（回数があれば、幅のその割合の所）",
@@ -1198,6 +1199,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Open File", "ファイルを開く"),
     ("Open Keys", "キーの一覧を開く"),
     ("Open Log", "ログを開く"),
+    ("Open Menu", "メニューを開く"),
     ("Open Recent", "最近使ったファイル"),
     ("Open Settings File", "設定ファイルを開く"),
     ("Open Syntax Folder", "言語の定義のフォルダを開く"),

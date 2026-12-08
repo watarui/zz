@@ -29,7 +29,8 @@ icon_assets!(
         FileSearch,
         ChevronLeft,
         ChevronRight,
-        GitBranch
+        GitBranch,
+        Menu
     ]
 );
 

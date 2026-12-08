@@ -46,6 +46,9 @@ gpui_kit::actions!(
         OpenLog,
         /// キーの台帳（どのキーが何をするか・Neovim と同じか）を、読み取り専用の Markdown のタブで開く
         ShowKeys,
+        /// アプリのメニュー（macOS のメニューバーと同じもの）を、タイトルバーの左の ≡ ボタンの下に出す
+        /// （Linux だけ。macOS は OS のメニューバーがある）
+        OpenAppMenu,
         /// テーマファイルを置くフォルダ（設定フォルダの `themes`）をファイルマネージャで開く
         OpenThemesFolder,
         /// 言語の定義ファイルを置くフォルダ（設定フォルダの `syntax`）をファイルマネージャで開く
