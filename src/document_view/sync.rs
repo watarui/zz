@@ -8,6 +8,7 @@
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent, DocumentNotice};
 use zz_core::config::AppConfig;
+use zz_core::layout::invisibles::Blanks;
 use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
@@ -271,9 +272,9 @@ impl DocumentView {
         let line_numbers =
             !self.is_diff_listing() && self.document.shows_line_numbers(&self.config);
         let invisibles = self.document.shows_invisibles(&self.config);
-        let kinds = &self.config.invisibles;
-        // エディタコンポーネントはスペースとタブを一緒に描く（片方だけは選べない）
-        let whitespaces = invisibles && (kinds.space || kinds.tab);
+        // エディタコンポーネントはスペースとタブを一緒にしか描けないので、両方を描くときだけ任せる
+        // （片方だけのときは `InvisibleMarks` が重ねて描く）
+        let whitespaces = invisibles && Blanks::of(&self.config.invisibles) == Blanks::Both;
         let tab = tab_size(self.document.tab_width(&self.config));
         self.editor.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);

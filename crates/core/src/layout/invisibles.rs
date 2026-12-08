@@ -97,6 +97,46 @@ pub fn ranges<'a>(
     })
 }
 
+/// 半角スペースかタブ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blank {
+    Space,
+    Tab,
+}
+
+impl Blank {
+    /// この種類の文字
+    #[must_use]
+    pub const fn char(self) -> char {
+        match self {
+            Self::Space => ' ',
+            Self::Tab => '\t',
+        }
+    }
+}
+
+/// 半角スペースとタブのうち、記号を描くもの。全体の ON / OFF（`show`）は見ない（画面側で見る）。
+///
+/// 画面は両方をまとめてしか描けない部品を使うので、両方か片方だけかを分けて答える
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blanks {
+    Neither,
+    Both,
+    Only(Blank),
+}
+
+impl Blanks {
+    #[must_use]
+    pub const fn of(config: &InvisiblesConfig) -> Self {
+        match (config.space, config.tab) {
+            (true, true) => Self::Both,
+            (true, false) => Self::Only(Blank::Space),
+            (false, true) => Self::Only(Blank::Tab),
+            (false, false) => Self::Neither,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +200,34 @@ mod tests {
                 (7..8, Invisible::Newline),
             ]
         );
+    }
+
+    #[test]
+    fn spaces_and_tabs_are_drawn_together_or_one_of_them() {
+        let blanks = |space, tab| {
+            Blanks::of(&InvisiblesConfig {
+                tab,
+                space,
+                ..InvisiblesConfig::default()
+            })
+        };
+        assert_eq!(blanks(true, true), Blanks::Both);
+        assert_eq!(blanks(true, false), Blanks::Only(Blank::Space));
+        assert_eq!(blanks(false, true), Blanks::Only(Blank::Tab));
+        assert_eq!(blanks(false, false), Blanks::Neither);
+        // 片方だけのとき、その種類は描く種類と一致する
+        for blank in [Blank::Space, Blank::Tab] {
+            let config = InvisiblesConfig {
+                tab: blank == Blank::Tab,
+                space: blank == Blank::Space,
+                ..InvisiblesConfig::default()
+            };
+            let kind = Invisible::classify(blank.char());
+            assert!(
+                kind.is_some_and(|kind| kind.is_enabled(&config)),
+                "{blank:?}"
+            );
+        }
     }
 
     proptest::proptest! {

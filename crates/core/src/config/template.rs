@@ -69,7 +69,7 @@ blinking = "expand"              # Blinking: "blink" / "smooth" (fades) / "phase
 [invisibles]
 show = false                     # Show invisible characters (:set list / nolist)
 newline = true                   # Newline ↵
-tab = true                       # Tab → (toggled together with spaces)
+tab = true                       # Tab →
 space = true                     # Space ·
 full_width_space = true          # Full-width space (boxed)
 control = true                   # Control characters (boxed)

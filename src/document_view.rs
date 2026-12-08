@@ -770,6 +770,12 @@ impl DocumentView {
                         window,
                         cx,
                     ),
+                    self.invisibles.render_blank_marks(
+                        &self.editor,
+                        &self.config.invisibles,
+                        window,
+                        cx,
+                    ),
                     self.render_selection_corners(window, cx),
                     self.render_cursor(window, cx),
                     self.render_label_jump(window, cx),

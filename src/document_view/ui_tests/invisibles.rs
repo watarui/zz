@@ -1,4 +1,5 @@
-//! 不可視文字: エディタコンポーネントが描かない全角スペース・制御文字の枠と、行末の改行の記号。
+//! 不可視文字: エディタコンポーネントが描かない全角スペース・制御文字の枠と、行末の改行の記号と、スペースとタブの
+//! 片方だけを描くときの記号。
 //!
 //! 枠は、打ち続けている間は調べ直さず、少し待ってから付け直す。
 #![expect(
@@ -11,8 +12,10 @@ use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
+use zz_core::layout::invisibles::Blank;
 
 use super::super::DocumentView;
+use super::super::invisibles::blank_cells;
 use super::{keys, open};
 
 /// 全角スペース（1..4）と制御文字の BEL（5..6）を含むテキスト
@@ -37,6 +40,36 @@ fn draws_newline_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) 
             .render_newline_marks(&view.editor, &view.config.invisibles, window, cx)
             .is_some()
     })
+}
+
+/// スペースかタブの片方だけの記号を重ねて描くか
+fn draws_blank_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        view.invisibles
+            .render_blank_marks(&view.editor, &view.config.invisibles, window, cx)
+            .is_some()
+    })
+}
+
+/// 見えている所の `blank` の場所が、エディタコンポーネントが `ranges` を配置した場所と同じ
+#[track_caller]
+fn assert_cells(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    blank: Blank,
+    ranges: &[Range<usize>],
+) {
+    let (cells, bounds) = view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let bounds: Option<Vec<_>> = ranges
+            .iter()
+            .map(|range| state.range_to_bounds(range))
+            .collect();
+        (blank_cells(state, blank), bounds)
+    });
+    assert!(cells.is_some());
+    assert_eq!(cells, bounds);
 }
 
 fn set_config(view: &Entity<DocumentView>, cx: &mut VisualTestContext, config: AppConfig) {
@@ -117,4 +150,50 @@ fn newline_marks_can_be_turned_off_in_the_settings(cx: &mut TestAppContext) {
         config.invisibles.newline = false;
     });
     assert!(!draws_newline_marks(&view, cx));
+}
+
+/// スペースとタブの両方を描くときはエディタコンポーネントに任せ、片方だけのときに重ねて描く
+#[gpui_kit::test]
+fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a b\tc\n", |config| {
+        config.invisibles.show = true;
+    });
+    assert!(!draws_blank_marks(&view, cx));
+    let only = |space, tab| {
+        let mut config = AppConfig::default();
+        config.invisibles.show = true;
+        config.invisibles.space = space;
+        config.invisibles.tab = tab;
+        config
+    };
+    set_config(&view, cx, only(false, true));
+    assert!(draws_blank_marks(&view, cx));
+    assert_cells(&view, cx, Blank::Tab, &[3..4]);
+    set_config(&view, cx, only(true, false));
+    assert!(draws_blank_marks(&view, cx));
+    assert_cells(&view, cx, Blank::Space, &[1..2]);
+    // 隠すと描かない
+    keys(cx, ":set nolist<enter>");
+    assert!(!draws_blank_marks(&view, cx));
+    set_config(&view, cx, only(false, false));
+    keys(cx, ":set list<enter>");
+    assert!(!draws_blank_marks(&view, cx));
+}
+
+/// 重ねて描くのは見えている所の分だけ（折り返さない長い行でも、描く手間は画面の大きさで決まる）
+#[gpui_kit::test]
+fn blank_marks_are_only_for_the_visible_part(cx: &mut TestAppContext) {
+    let text = format!("{}\n", "a ".repeat(5000));
+    let (view, cx) = open(cx, "a.txt", &text, |config| {
+        config.editor.soft_wrap = false;
+        config.invisibles.show = true;
+        config.invisibles.tab = false;
+    });
+    let cells = view.read_with(cx, |view, cx| {
+        blank_cells(view.editor.read(cx), Blank::Space).map(|cells| cells.len())
+    });
+    assert!(
+        cells.is_some_and(|cells| 0 < cells && cells < 1000),
+        "{cells:?}"
+    );
 }

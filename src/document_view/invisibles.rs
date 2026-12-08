@@ -1,7 +1,8 @@
 //! 不可視文字のうち、エディタコンポーネントが描かないものを重ねて描く。
 //!
-//! スペースとタブはエディタコンポーネントが描く。全角スペースと制御文字は範囲の装飾（枠）で示し、
-//! 改行の記号は見えている行の行末に重ねて描く。
+//! スペースとタブは、両方を描くときはエディタコンポーネントが描く（片方だけは選べない）。片方だけのときは、
+//! エディタコンポーネントと同じ記号を、見えている所のその文字に重ねて描く。全角スペースと制御文字は範囲の
+//! 装飾（枠）で示し、改行の記号は見えている行の行末に重ねて描く。
 
 use std::ops::Range;
 use std::time::Duration;
@@ -11,13 +12,16 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
-    AnyElement, App, Entity, Hsla, IntoElement as _, SharedString, Styled as _, Task, TextAlign,
-    TextRun, WeakEntity, Window, canvas, rgb,
+    AnyElement, App, Bounds, ContentMask, Entity, Hsla, IntoElement as _, Pixels, SharedString,
+    Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, rgb,
 };
 use zz_core::config::InvisiblesConfig;
-use zz_core::layout::invisibles::{self, Invisible};
+use zz_core::layout::invisibles::{self, Blank, Blanks, Invisible};
+use zz_core::text::TextSource as _;
 
 use super::DocumentView;
+use super::match_marks::visible_bytes;
+use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
 const MARK_DELAY: Duration = Duration::from_millis(150);
@@ -25,12 +29,37 @@ const MARK_DELAY: Duration = Duration::from_millis(150);
 /// 改行の記号
 const NEWLINE_MARK: &str = "↵";
 
+/// 半角スペースの記号（エディタコンポーネントと同じ。字の半分の大きさで、スペースの幅の真ん中に置く）
+const SPACE_MARK: &str = "•";
+/// タブの記号（エディタコンポーネントと同じ。字の大きさで、タブの幅の左端に置き、はみ出す所は切る）
+const TAB_MARK: &str = "→";
+
 /// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブはエディタコンポーネントが描く
 fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
     invisibles::ranges(text, config)
         .filter(|(_, kind)| matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_)))
         .map(|(range, _)| range)
         .collect()
+}
+
+/// `text`（`start` から始まる所）の中の、`blank` の文字の位置
+fn blank_offsets(text: &str, start: usize, blank: Blank) -> impl Iterator<Item = usize> + '_ {
+    text.match_indices(blank.char())
+        .map(move |(offset, _)| start + offset)
+}
+
+/// 見えている所の `blank` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`
+pub(super) fn blank_cells(state: &EditorState, blank: Blank) -> Option<Vec<Bounds<Pixels>>> {
+    let text = RopeText(state.text());
+    let cells = visible_bytes(state)?
+        .into_iter()
+        .flat_map(|(_, bytes)| {
+            let start = bytes.start;
+            blank_offsets(&text.slice(bytes), start, blank).collect::<Vec<_>>()
+        })
+        .filter_map(|offset| state.range_to_bounds(&(offset..offset + 1)))
+        .collect();
+    Some(cells)
 }
 
 /// 改行の記号を置く位置: 見えている行（`rows`。折り返す前の行の番号）のうち、改行で終わる行の行末。
@@ -198,6 +227,84 @@ impl InvisibleMarks {
             .into_any_element(),
         )
     }
+
+    /// 不可視文字を出していて、スペースとタブの片方だけを描くときの、その記号。
+    ///
+    /// エディタコンポーネントは両方を一緒にしか描かないので、片方だけのときは任せずに、見えている所のその文字の
+    /// 場所（`range_to_bounds`）を読んで、エディタコンポーネントと同じ記号・色・置き方で重ねる
+    pub(super) fn render_blank_marks(
+        &self,
+        editor: &Entity<EditorState>,
+        config: &InvisiblesConfig,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let Blanks::Only(blank) = Blanks::of(config) else {
+            return None;
+        };
+        if !self.shown {
+            return None;
+        }
+        let theme = cx.theme();
+        let color = theme
+            .highlight_theme
+            .style
+            .editor_invisible
+            .unwrap_or(theme.muted_foreground);
+        let (text, size) = match blank {
+            Blank::Space => (SPACE_MARK, theme.mono_font_size / 2.),
+            Blank::Tab => (TAB_MARK, theme.mono_font_size),
+        };
+        let run = TextRun {
+            len: text.len(),
+            font: crate::theme::mono_font(cx),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let mark =
+            window
+                .text_system()
+                .shape_line(SharedString::new_static(text), size, &[run], None);
+        let state = editor.clone();
+        Some(
+            canvas(
+                move |_, _, cx| {
+                    let state = state.read(cx);
+                    Some((blank_cells(state, blank)?, state.input_bounds()))
+                },
+                move |_, cells, window, cx| {
+                    let Some((cells, input)) = cells else {
+                        return;
+                    };
+                    for cell in cells {
+                        let origin = match blank {
+                            Blank::Space => point(cell.center().x - mark.width / 2., cell.origin.y),
+                            Blank::Tab => cell.origin,
+                        };
+                        // 上下の端で欠けて見えている行と、タブの幅からはみ出す所は描かない
+                        let shown = ContentMask {
+                            bounds: cell.intersect(&input),
+                        };
+                        window.with_content_mask(Some(shown), |window| {
+                            let _ = mark.paint(
+                                origin,
+                                cell.size.height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -228,6 +335,19 @@ mod tests {
             ..InvisiblesConfig::default()
         };
         assert_eq!(framed_ranges("\u{3000}\u{1b}", &config), [0..3]);
+    }
+
+    #[test]
+    fn blank_offsets_are_in_the_whole_text() {
+        let text = "a b\tc  \t";
+        assert_eq!(
+            blank_offsets(text, 10, Blank::Space).collect::<Vec<_>>(),
+            [11, 15, 16]
+        );
+        assert_eq!(
+            blank_offsets(text, 10, Blank::Tab).collect::<Vec<_>>(),
+            [13, 17]
+        );
     }
 
     #[test]
