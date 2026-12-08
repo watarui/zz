@@ -644,15 +644,16 @@ impl Diff {
         choice.resolve(listing.soft_wrap(self.configured_soft_wrap(config)))
     }
 
-    /// 一覧が大きいので折り返さずにいるか（選んでおらず、設定では折り返す。[`TextSize::unwrapped`]）。Shell がログに書く
+    /// 一覧が大きいので折り返さずにいるか（選んでおらず、設定では折り返す。[`TextSize::turns_off_soft_wrap`]）。
+    /// Shell がログに書く
     #[must_use]
-    pub fn unwrapped_for_size(
+    pub fn soft_wrap_off_for_size(
         &self,
         choice: Override,
         config: &AppConfig,
         listing: TextSize,
     ) -> bool {
-        listing.unwrapped(choice, self.configured_soft_wrap(config))
+        listing.turns_off_soft_wrap(choice, self.configured_soft_wrap(config))
     }
 
     /// 設定の折り返し: CSV / TSV どうしは `csv.soft_wrap`、ほかは `editor.soft_wrap`

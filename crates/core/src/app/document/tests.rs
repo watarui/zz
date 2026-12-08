@@ -292,7 +292,7 @@ fn load_file() {
     assert_eq!(
         effects[..2],
         [
-            DocumentEffect::Unwrap,
+            DocumentEffect::TurnOffSoftWrap,
             DocumentEffect::Reload {
                 text: "a,b\n".to_string()
             }
@@ -579,16 +579,16 @@ fn a_text_over_the_limit_opens_without_wrapping() {
     for path in ["/tmp/a.txt", "/tmp/a.csv"] {
         let at_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES)));
         assert!(at_the_limit.soft_wraps(&config), "{path}");
-        assert!(!at_the_limit.unwrapped_for_size(&config), "{path}");
+        assert!(!at_the_limit.soft_wrap_off_for_size(&config), "{path}");
         let over_the_limit = from_file(path, &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
         assert!(!over_the_limit.soft_wraps(&config), "{path}");
-        assert!(over_the_limit.unwrapped_for_size(&config), "{path}");
+        assert!(over_the_limit.soft_wrap_off_for_size(&config), "{path}");
     }
     // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない
     config.editor.soft_wrap = false;
     let large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
     assert!(!large.soft_wraps(&config));
-    assert!(!large.unwrapped_for_size(&config));
+    assert!(!large.soft_wrap_off_for_size(&config));
 }
 
 /// このタブで選んだ折り返し（`:set wrap`・ボタン・メニュー・セッションに残ったもの）は、大きさより優先する
@@ -600,7 +600,7 @@ fn wrapping_chosen_for_the_tab_wins_over_the_size() {
         let mut document = from_file("/tmp/a.txt", &decoded(&large));
         document.handle(DocumentEvent::SetOption(VimOption::Wrap, toggle), &config);
         assert!(document.soft_wraps(&config), "{toggle:?}");
-        assert!(!document.unwrapped_for_size(&config));
+        assert!(!document.soft_wrap_off_for_size(&config));
         // セッションから戻しても、選んだものが残る
         let restored = Document::restore(document.snapshot(), &large);
         assert!(restored.soft_wraps(&config), "{toggle:?}");
@@ -676,11 +676,11 @@ fn reading_again_decides_the_size_again() {
     assert!(!Document::restore(untitled, &large).soft_wraps(&config));
 }
 
-/// 読み直して折り返さなくなるときだけ、テキストを置き換える前に折り返しを切ってもらう（`Unwrap` を `Reload` の前に）。
+/// 読み直して折り返さなくなるときだけ、テキストを置き換える前に折り返しを切ってもらう（`TurnOffSoftWrap` を `Reload` の前に）。
 /// 大きいテキストを読んだときのほか、言語が変わって従う設定が変わったときも。折り返したままのとき・折り返すように
 /// なるとき（入れるのは置き換えたあとの Shell）・もともと折り返さないときは頼まない
 #[test]
-fn reading_again_unwraps_before_the_text_is_replaced_only_when_the_wrapping_ends() {
+fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_wrapping_ends() {
     let config = config();
     let reload = |document: &mut Document, path: &str, text: &str| {
         let effects = document.handle(
@@ -697,13 +697,13 @@ fn reading_again_unwraps_before_the_text_is_replaced_only_when_the_wrapping_ends
             .iter()
             .position(|effect| matches!(effect, DocumentEffect::Reload { .. }))
             .expect("読み直しの置き換えがある");
-        let unwrap = effects
+        let turn_off = effects
             .iter()
-            .position(|effect| *effect == DocumentEffect::Unwrap);
-        if let Some(unwrap) = unwrap {
-            assert!(unwrap < reload, "置き換える前に切る: {effects:?}");
+            .position(|effect| *effect == DocumentEffect::TurnOffSoftWrap);
+        if let Some(turn_off) = turn_off {
+            assert!(turn_off < reload, "置き換える前に切る: {effects:?}");
         }
-        unwrap.is_some()
+        turn_off.is_some()
     };
     let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
     let mut document = from_file("/tmp/a.txt", &decoded(small));
@@ -779,7 +779,7 @@ fn wrapping_a_large_text_later_is_noticed_first() {
         None
     );
     // 大きさで折り返さないのではないので、差分の一覧はログに書かない
-    assert!(!Document::diff_listing(false, &large).unwrapped_for_size(&config));
+    assert!(!Document::diff_listing(false, &large).soft_wrap_off_for_size(&config));
 }
 
 #[test]

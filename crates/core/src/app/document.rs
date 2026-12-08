@@ -150,7 +150,7 @@ impl TextSize {
     /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
     /// 設定（`config`）では折り返す。Shell がログに書く
     #[must_use]
-    pub fn unwrapped(self, choice: Override, config: bool) -> bool {
+    pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
         self == Self::Large && choice == Override::FollowConfig && config
     }
 }
@@ -310,7 +310,7 @@ pub enum DocumentEffect {
     ///
     /// エディタコンポーネントは、折り返したまま全文を置き換えると、新しい全文をその場で折り返す（大きいテキストでは
     /// 画面が止まる）。読み直して折り返すようになるときは、Shell が置き換えたあとで入れる
-    Unwrap,
+    TurnOffSoftWrap,
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: String,
@@ -846,9 +846,9 @@ impl Document {
     /// 開いたときのテキストが大きいので、折り返さずにいるか（設定では折り返すが、このタブで切り替えていない）。
     /// Shell がログに書く
     #[must_use]
-    pub fn unwrapped_for_size(&self, config: &AppConfig) -> bool {
+    pub fn soft_wrap_off_for_size(&self, config: &AppConfig) -> bool {
         self.size
-            .unwrapped(self.options.soft_wrap, self.configured_soft_wrap(config))
+            .turns_off_soft_wrap(self.options.soft_wrap, self.configured_soft_wrap(config))
     }
 
     /// 折り返しを入れる前に出す知らせ。開いたときのテキストが大きく（[`TextSize`]）、エディタコンポーネントが
@@ -1098,8 +1098,8 @@ impl Document {
     }
 
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう。
-    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう（[`DocumentEffect::Unwrap`]）。
-    /// カーソルと知らせは、何のために読んだか（`reading`）で決める
+    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう
+    /// （[`DocumentEffect::TurnOffSoftWrap`]）。カーソルと知らせは、何のために読んだか（`reading`）で決める
     fn loaded(
         &mut self,
         path: PathBuf,
@@ -1111,7 +1111,8 @@ impl Document {
     ) -> Vec<DocumentEffect> {
         let wrapped = self.soft_wraps(config);
         self.set_file(path, &document, language, disk);
-        let unwrap = (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::Unwrap);
+        let turn_off =
+            (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;
@@ -1126,7 +1127,7 @@ impl Document {
                 (text.into_string(), cursor, Some(notice))
             }
         };
-        unwrap
+        turn_off
             .into_iter()
             .chain([
                 DocumentEffect::Reload { text },

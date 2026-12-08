@@ -149,7 +149,7 @@ impl DocumentView {
     ) {
         for effect in self.document.handle(event, &self.config) {
             match effect {
-                DocumentEffect::Unwrap => self.unwrap(window, cx),
+                DocumentEffect::TurnOffSoftWrap => self.turn_off_soft_wrap(window, cx),
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
                 // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
@@ -229,10 +229,10 @@ impl DocumentView {
         }
     }
 
-    /// 読み直しの置き換えの前に、折り返しを切る（[`DocumentEffect::Unwrap`]。エディタコンポーネントは、折り返したまま
-    /// 置き換えると、新しい全文をその場で折り返す）。折り返すようになるときは、置き換えたあとで入れる
+    /// 読み直しの置き換えの前に、折り返しを切る（[`DocumentEffect::TurnOffSoftWrap`]。エディタコンポーネントは、
+    /// 折り返したまま置き換えると、新しい全文をその場で折り返す）。折り返すようになるときは、置き換えたあとで入れる
     /// （`sync_view_options`。先に入れると、今の全文を折り返す）
-    fn unwrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_off_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.applied.soft_wrap, false) {
             return;
         }
@@ -284,8 +284,8 @@ impl DocumentView {
     }
 
     /// 開いたとき・読み直したときのテキストが大きいので折り返さずにいるなら、ログに書く（利用者には知らせない）
-    pub(super) fn log_unwrapped_for_size(&self, cx: &Context<Self>) {
-        if self.document.unwrapped_for_size(&self.config) {
+    pub(super) fn log_soft_wrap_off_for_size(&self, cx: &Context<Self>) {
+        if self.document.soft_wrap_off_for_size(&self.config) {
             let bytes = self.editor.read(cx).text().len();
             log::debug!("large text: opened without soft wrap ({bytes} bytes)");
         }

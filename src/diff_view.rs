@@ -541,7 +541,7 @@ fn build(
             let size = TextSize::of(listing.text());
             let wrap = diff.soft_wraps(choice, config, size);
             // 大きいので折り返さないなら、ログに書く（利用者には知らせない）
-            if diff.unwrapped_for_size(choice, config, size) {
+            if diff.soft_wrap_off_for_size(choice, config, size) {
                 let bytes = listing.text().len();
                 log::debug!("large text: diff listing without soft wrap ({bytes} bytes)");
             }
