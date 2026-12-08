@@ -22,6 +22,7 @@ mod git_menu;
 mod insert_mode;
 mod invisibles;
 mod key_guide;
+mod label_jump;
 mod languages;
 mod leader;
 mod markdown_lists;

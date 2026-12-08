@@ -85,14 +85,20 @@ impl VimSide {
     }
 }
 
-/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で）
+/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で。
+/// 2 文字で跳ぶ（`gs`）を切ったなら、その行を除いた表）
 pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
+    let bindings = if config.vim.label_jump {
+        zz_core::vim::keymap::VIM
+    } else {
+        zz_core::vim::keymap::without_label_jump()
+    };
     Settings {
         escape_sequences: config.vim.escape_sequences.clone(),
         escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
         shift_width: document.tab_width(config),
         clipboard: config.vim.clipboard,
-        bindings: zz_core::vim::keymap::VIM,
+        bindings,
         leader: crate::registry::leader(config),
         lists: document.language().lists(),
         file_name: document.path().map(|path| path.display().to_string()),

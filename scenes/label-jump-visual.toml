@@ -1,0 +1,57 @@
+# 2 文字で跳ぶ: Visual モードから（cargo xtask shot label-jump-visual）
+about = "3 行目（it を含まない行）で V を打って行を選び、gs のあとに it を打つと、選んだまま it の一致に札が出る（ステータスバーは VISUAL LINE のまま、gsit と出る）。Enter でいちばん近い一致（2 行目の Item。行が近い順、同じなら字が近い順）へ選択の動く側の端が跳び、選択が 2 行目と 3 行目になる。Esc で抜けて Ctrl-O を打つと、跳ぶ前の 3 行目へ戻る"
+size = [1000, 560]
+open = ["report.rs"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "report.rs"
+text = """
+/// Format the flagged items, one per line
+fn format_report(items: &[Item]) -> String {
+    let mut out = String::new();
+    for item in items {
+        if item.flagged {
+            out.push_str(&format!("{}: {}\\n", item.name, item.value));
+        }
+    }
+    out
+}
+
+/// Find the first item whose name starts with the prefix
+fn find_first<'a>(items: &'a [Item], prefix: &str) -> Option<&'a Item> {
+    items.iter().find(|item| item.name.starts_with(prefix))
+}
+
+/// Fold the values of the items that are not flagged
+fn fold_free(items: &[Item]) -> f64 {
+    items.iter().filter(|item| !item.flagged).fold(0.0, |sum, item| sum + item.value)
+}
+"""
+
+[[step]]
+keys = "3GV"
+
+[[step]]
+keys = "gsit"
+after = 300
+
+[[step]]
+shot = "labels"
+
+[[step]]
+keys = "<CR>"
+after = 300
+
+[[step]]
+shot = "jumped"
+
+[[step]]
+keys = "<Esc><C-o>"
+after = 300
+
+[[step]]
+shot = "back"

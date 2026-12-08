@@ -1,0 +1,41 @@
+# 2 文字で跳ぶ: 折り返した行（cargo xtask shot label-jump-wrap）。明るいテーマと暗いテーマで撮る
+about = "折り返した長い行で gs のあとに wr を打つと、続きの段の一致にも札が出る（札は一致のすぐ後ろの文字の上で、段の頭や行末にあってもずれない）。暗いテーマでも札が読める"
+size = [640, 420]
+open = ["notes.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "notes.txt"
+text = """
+Notes
+Wrap the long lines so that the words stay on the screen: when a line is wider than the window, the rest goes on the next row, and the jump labels are written on every row the line wraps to, right after each match (wrapped rows, wrong rows, written rows).
+Short line: write
+Another long line that wraps: the writer wrote the words, and the wraps are where the window ends, so a match may start a row or end a line (wr)
+"""
+
+[[step]]
+keys = "gswr"
+after = 300
+
+[[step]]
+shot = "light"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+shot = "dark"

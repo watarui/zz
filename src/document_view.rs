@@ -46,6 +46,7 @@ mod git_menu;
 mod invisibles;
 mod key_guide;
 mod key_input;
+mod label_jump;
 mod match_marks;
 mod menu_parts;
 mod multi_cursor;
@@ -764,6 +765,7 @@ impl DocumentView {
                     ),
                     self.render_selection_corners(window, cx),
                     self.render_cursor(window, cx),
+                    self.render_label_jump(window, cx),
                 ];
                 // タブバーと本文の 1 行目の間に少し余白を置く
                 let top_margin = div().h(px(6.)).flex_none().bg(editor_background(cx));

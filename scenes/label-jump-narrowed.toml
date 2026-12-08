@@ -1,0 +1,75 @@
+# 2 文字で跳ぶ: 2 文字打って候補を絞った所と、札で跳んだ所（cargo xtask shot label-jump-narrowed）。
+# 明るいテーマと暗いテーマで撮る
+about = "8 行目で gs のあとに f を打つと、f の一致が塗られ、カーソルに近い順に札が付く（札が尽きた遠い一致は塗りだけ）。続く文字（i o l n r など）は札にならない。続けて i を打つと fi の一致（Find・first・find・prefix・filter）だけが残り、1 文字目で付いた札は同じ札のまま。fi に続く文字（n r x l）は札にならない。Enter でカーソルにいちばん近い一致（12 行目の Find）の頭へ跳び、札と塗りが消える。暗いテーマでも札が読める"
+size = [1000, 560]
+open = ["report.rs"]
+config = '''
+[cursor]
+blinking = "solid"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "report.rs"
+text = """
+/// Format the flagged items, one per line
+fn format_report(items: &[Item]) -> String {
+    let mut out = String::new();
+    for item in items {
+        if item.flagged {
+            out.push_str(&format!("{}: {}\\n", item.name, item.value));
+        }
+    }
+    out
+}
+
+/// Find the first item whose name starts with the prefix
+fn find_first<'a>(items: &'a [Item], prefix: &str) -> Option<&'a Item> {
+    items.iter().find(|item| item.name.starts_with(prefix))
+}
+
+/// Fold the values of the items that are not flagged
+fn fold_free(items: &[Item]) -> f64 {
+    items.iter().filter(|item| !item.flagged).fold(0.0, |sum, item| sum + item.value)
+}
+"""
+
+[[step]]
+keys = "8G"
+
+[[step]]
+keys = "gsf"
+after = 300
+
+[[step]]
+shot = "one-character"
+
+[[step]]
+keys = "i"
+after = 300
+
+[[step]]
+shot = "narrowed-light"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+shot = "narrowed-dark"
+
+[[step]]
+keys = "<CR>"
+after = 300
+
+[[step]]
+shot = "jumped"

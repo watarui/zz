@@ -1,0 +1,167 @@
+//! 2 文字で跳ぶ（`gs`）の一致と札を、本文に重ねて描く。
+//!
+//! 候補と札は Vim が決める（[`Vim::jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
+//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字の上に、テーマの `primary` の地に `primary_foreground` の 1 文字で
+//! 重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。
+//!
+//! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
+//! 見えていない所の候補は描かない（折り返さない長い行の、横にはみ出した所の札も見えない）。
+
+use std::ops::Range;
+
+use gpui_kit::base::input::EditorState;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    AnyElement, Bounds, ContentMask, Context, Corners, IntoElement as _, Pixels, ShapedLine,
+    Styled as _, TextAlign, Window, canvas, fill, point, px, size,
+};
+use zz_core::text::{TextSource as _, next_char};
+use zz_core::vim::{ModeKind, Vim};
+
+use super::DocumentView;
+use super::cursor::shape;
+use super::match_marks::FOUND_ALPHA;
+use super::selection_corners::layout_shapes;
+use crate::rope_text::RopeText;
+
+/// 札の角の丸み
+const LABEL_RADIUS: Pixels = px(2.);
+
+impl DocumentView {
+    /// 跳ぶ途中なら、一致と札を描く。Vim を使わない設定と、Normal・Visual 以外のモードでは描かない
+    pub(super) fn render_label_jump(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let vim = self.jumping_vim()?;
+        let theme = cx.theme();
+        let found = theme.warning.opacity(FOUND_ALPHA);
+        let (ground, ink) = (theme.primary, theme.primary_foreground);
+        let space = shape(window, " ", ink, cx).width;
+        let (matches, spots) = spots(vim, &RopeText(self.editor.read(cx).text()));
+        let labels: Vec<(Range<usize>, ShapedLine)> = spots
+            .into_iter()
+            .map(|(label, under)| (under, shape(window, &label.to_string(), ink, cx)))
+            .collect();
+        let editor = self.editor.clone();
+        Some(
+            canvas(
+                move |_, window, cx| {
+                    let state = editor.read(cx);
+                    let (rows, line_height, input) =
+                        layout_shapes(state, &matches, false, space, window, cx)?;
+                    let places: Vec<(Bounds<Pixels>, ShapedLine)> = labels
+                        .into_iter()
+                        .filter_map(|(under, glyph)| {
+                            Some((label_bounds(state, &under, space)?, glyph))
+                        })
+                        .collect();
+                    Some((rows, line_height, input, places))
+                },
+                move |_, layout, window, cx| {
+                    let Some((rows, line_height, input, places)) = layout else {
+                        return;
+                    };
+                    window.with_content_mask(Some(ContentMask { bounds: input }), |window| {
+                        for row in rows.iter().flatten() {
+                            let width = px(row.span.right - row.span.left);
+                            let bounds = Bounds::new(
+                                point(px(row.span.left), row.top),
+                                size(width, line_height),
+                            );
+                            window.paint_quad(fill(bounds, found));
+                        }
+                        for (bounds, glyph) in places {
+                            window.paint_quad(
+                                fill(bounds, ground).corner_radii(Corners::all(LABEL_RADIUS)),
+                            );
+                            // 札の文字は枠の真ん中に（全角の文字の上なら枠が広い）
+                            let left = bounds.left() + (bounds.size.width - glyph.width) / 2.;
+                            glyph
+                                .paint(
+                                    point(left, bounds.top()),
+                                    bounds.size.height,
+                                    TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                )
+                                .ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
+    /// 跳ぶ途中で、描く候補がある Vim（Vim を使わない設定・Normal と Visual 以外のモード・候補がないなら `None`）
+    fn jumping_vim(&self) -> Option<&Vim> {
+        let vim = self.active_vim()?;
+        let shown_mode = matches!(
+            vim.mode(),
+            ModeKind::Normal | ModeKind::Visual | ModeKind::VisualLine | ModeKind::VisualBlock
+        );
+        (shown_mode && !vim.jump_targets().is_empty()).then_some(vim)
+    }
+
+    /// 描く札とその枠（ウインドウの座標。テスト用）。描く前に配置しておくこと
+    #[cfg(test)]
+    pub(super) fn label_places(
+        &self,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Vec<(char, Bounds<Pixels>)> {
+        let Some(vim) = self.jumping_vim() else {
+            return Vec::new();
+        };
+        let space = shape(window, " ", cx.theme().primary_foreground, cx).width;
+        let state = self.editor.read(cx);
+        let (_, spots) = spots(vim, &RopeText(state.text()));
+        spots
+            .into_iter()
+            .filter_map(|(label, under)| Some((label, label_bounds(state, &under, space)?)))
+            .collect()
+    }
+}
+
+/// 札と、それを重ねる文字の範囲
+type LabelSpot = (char, Range<usize>);
+
+/// 塗る一致と、札とそれを重ねる文字（一致のすぐ後ろの文字。行末なら改行、テキストの終わりなら空）。
+/// 候補を決めたあとにテキストが変わって、外に出た候補は除く
+fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) {
+    let length = text.len();
+    let shown: Vec<_> = vim
+        .jump_targets()
+        .iter()
+        .filter(|target| target.range.end <= length)
+        .collect();
+    let matches = shown.iter().map(|target| target.range.clone()).collect();
+    let labels = shown
+        .iter()
+        .filter_map(|target| {
+            let at = target.range.end;
+            Some((target.label?, at..next_char(text, at)))
+        })
+        .collect();
+    (matches, labels)
+}
+
+/// 札の枠: 一致のすぐ後ろの文字（`under`）の上。文字の幅（全角・タブ）で、行末（改行の上）・テキストの終わり・
+/// 折り返しの境目では半角の幅（`space`）。配置されていなければ `None`
+fn label_bounds(
+    state: &EditorState,
+    under: &Range<usize>,
+    space: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let caret = state.range_to_bounds(&(under.start..under.start))?;
+    let width = state
+        .range_to_bounds(under)
+        .filter(|bounds| bounds.top() == caret.top() && bounds.size.width > px(0.))
+        .map_or(space, |bounds| bounds.size.width);
+    Some(Bounds::new(caret.origin, size(width, caret.size.height)))
+}
