@@ -11,9 +11,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement, Pixels, Styled, TestSupportExt as _, Window, div,
-    px,
+    AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseMoveEvent, ParentElement, Pixels, Styled, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::table::Shape;
 use zz_core::sheet::a1::column_label;
@@ -234,9 +233,9 @@ impl TableDelegate {
         let value = self.data.sheet.value(&self.data.text, pos);
         let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
         cell.px(px(CELL_PADDING))
-            // 固定した見出しの行は、太い文字にして本文と見分ける（地の色は見出しのもの）
+            // 固定した見出しの行は、本文より太い文字にして見分ける（地の色は見出しのもの）
             .when(self.header_row == Some(pos.row), |this| {
-                this.font_weight(FontWeight::SEMIBOLD)
+                this.font_weight(crate::theme::mono_heading_weight(cx))
             })
             .when(self.selects(pos), |this| this.bg(colors.selection))
             // 検索の一致は、選択の色の上・文字の下に重ねる（選んでいても一致が分かるように）

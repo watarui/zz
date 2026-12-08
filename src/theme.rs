@@ -521,6 +521,17 @@ pub fn mono_font_weight(cx: &App) -> FontWeight {
         .map_or(FontWeight::NORMAL, |extras| extras.weight)
 }
 
+/// 本文の字で書く見出し（表の見出しの行）の太さ。本文の太さより 2 段（200）太くし、上限は 900。
+/// 本文を太くしても、見出しが本文より細くならないように（決め打ちの 600 だと、本文 700 で逆になる）
+pub fn mono_heading_weight(cx: &App) -> FontWeight {
+    heading_weight(mono_font_weight(cx))
+}
+
+/// [`mono_heading_weight`] の決め方（本文の太さ + 200、上限 900）
+fn heading_weight(body: FontWeight) -> FontWeight {
+    FontWeight((body.0 + 200.).min(FontWeight::BLACK.0))
+}
+
 /// 本文のフォントにない字を借りるフォント（Linux だけ。当てる前とほかの OS では `None`）
 fn mono_font_fallbacks(cx: &App) -> Option<FontFallbacks> {
     cx.try_global::<MonoFontExtras>()?.fallbacks.clone()

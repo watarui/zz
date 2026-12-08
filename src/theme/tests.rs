@@ -525,6 +525,26 @@ fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
+/// 表の見出しの太さは本文の太さ + 200（上限 900）。本文を太くしても、見出しが本文より細くならない
+#[gpui_kit::test]
+fn the_heading_stays_bolder_than_the_body(cx: &mut gpui_kit::TestAppContext) {
+    use zz_core::config::FontWeight as Weight;
+    let cx = bundled_only(cx);
+    let heading = |cx: &mut gpui_kit::VisualTestContext, weight: i64| {
+        let mut config = AppConfig::default();
+        config.editor.font_weight = Weight::new(weight).unwrap();
+        cx.update(|window, cx| {
+            apply(&config, window, cx);
+            mono_heading_weight(cx)
+        })
+    };
+    assert_eq!(heading(cx, 400), FontWeight::SEMIBOLD);
+    assert_eq!(heading(cx, 700), FontWeight::BLACK);
+    assert_eq!(heading(cx, 800), FontWeight::BLACK);
+    assert_eq!(heading(cx, 100), FontWeight::LIGHT);
+    assert_eq!(heading_weight(FontWeight(900.)), FontWeight::BLACK);
+}
+
 /// 本文のフォントにない字を借りるフォントは、本文の外で本文の字を描くフォント（[`mono_font`]）にも、
 /// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。`None`（Linux のほかの OS）なら付けない
 /// （要素は外の要素のものを引き継ぐ）
