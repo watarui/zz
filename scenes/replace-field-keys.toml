@@ -1,12 +1,14 @@
 # 置換欄の Ctrl-Enter・Enter・Esc（cargo xtask shot replace-field-keys）。Ctrl-Enter が何もしないことは、続く
 # Enter のログ（置き換えて次に選んだのが 2 行目）で確かめる（Ctrl-Enter が 1 つ置換していれば 3 行目になる）。
-# テキストが変わらないことは絵で見る
-about = "置換欄の Ctrl-Enter は何もしない（置き換えず、1 行目の一致を選んだまま）。Enter で 1 行目の fox を置き換えて 2 行目の一致を選ぶ。Esc 1 回でバーが閉じる"
+# 最後の一致を置き換えてもフォーカスが置換欄に残ることは、続く Esc でバーが閉じたログで確かめる（本文へ移って
+# いれば、Esc は Vim に行き、バーは閉じない）。テキストが変わらないことは絵で見る
+about = "置換欄の Ctrl-Enter は何もしない（置き換えず、1 行目の一致を選んだまま）。Enter で 1 行目の fox を置き換えて 2 行目の一致を選ぶ。Esc 1 回でバーが閉じる。開き直して、ただ 1 つの owl（3 行目）を Enter で置き換えても、フォーカスは置換欄のままで、Esc 1 回でバーが閉じる"
 open = ["sample.txt"]
 
 [[file]]
 name = "sample.txt"
 lines = 40
+line.3 = "line 3: the quick brown owl jumps over the lazy dog"
 
 [[step]]
 keys = "<Space>/"
@@ -43,3 +45,32 @@ wait_log = "find bar: closed"
 
 [[step]]
 shot = "esc-closes-the-bar"
+
+# 開き直す（検索欄は選んでいた fox で、全部選んでいる）。ただ 1 つの owl を、置換欄に残っている cat に置き換える。
+# 次の一致はないので選び直さない
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+wait_log = "find bar: opened, focus on the search field"
+count = 2
+
+[[step]]
+keys = "owl"
+
+[[step]]
+keys = "<Tab><CR>"
+after = 500
+
+[[step]]
+shot = "enter-replaces-the-last"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "find bar: closed"
+count = 2
+
+[[step]]
+shot = "esc-closes-after-the-last"
