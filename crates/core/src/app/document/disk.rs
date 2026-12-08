@@ -1,8 +1,15 @@
-//! ディスクの印（更新時刻と大きさ）と、保存の前に「ほかで書き換えられたか」を見る判定。
+//! ディスクの印（更新時刻と大きさ）と、自分のファイルへの保存を押し切るか・通すかの型。
 //!
-//! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく。保存の前に
-//! Shell がディスクの今の印を取って渡し、覚えているものと違えば書かずに止める（Vim の
-//! "WARNING: The file has been changed since reading it"）。印を取るのは Shell（`Host`）で、ここは比べるだけ。
+//! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく。Shell がディスクの
+//! 今の印を取って渡し、覚えているものと違えば「ほかで書き換えられた」とする（比べるのは
+//! [`super::Document::changed_elsewhere`] の 1 か所）。比べるのは 2 つの時:
+//!
+//! - 保存の前（[`super::Document::judge_save`]）: 書かずに止める（Vim の
+//!   "WARNING: The file has been changed since reading it"）。
+//! - タブに戻ったとき（[`super::DocumentEvent::Returned`]。タブを選んだ・ウインドウにフォーカスが戻った）:
+//!   保存していない変更がなければ読み直し、あれば知らせる（Vim の 'autoread' と W12）。
+//!
+//! 印を取るのは Shell（`Host`）で、ここは比べるだけ。
 //!
 //! 中身（ハッシュ）は比べない（大きなファイルで保存が遅くなる。時刻と大きさで足りる）。そのため、時刻の細かさが
 //! 粗いファイルシステムで、同じ時刻の中に同じ大きさで書き換えられると見落とす。
@@ -29,23 +36,57 @@ impl DiskStamp {
     }
 }
 
-/// 保存の前に、ほかで書き換えられていないかを確かめるか
+/// 自分のファイルへの保存で、何を押し切るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiskCheck {
-    /// 確かめて、書き換えられていたら書かない（保存・`:w`・`:wq`・`:wa`）
-    Guard,
-    /// 確かめずに上書きする（`!` を付けた `:w!` など・パレットの「保存（ほかの変更を上書き）」）
-    Overwrite,
+pub enum SaveForce {
+    /// 何も押し切らない（保存・`:w`・`:wq`・`:wa`）
+    Guarded,
+    /// 読んだあとにほかで書き換えられたことだけを押し切る（パレットの「保存（ほかの変更を上書き）」）。
+    /// 読み取り専用は押し切らない（解くのは鍵のボタンなどで）
+    OtherChanges,
+    /// 読み取り専用も、ほかで書き換えられたことも押し切る（Vim の `!`: `:w!` `:wq!` `:wa!`。Vim と同じ）
+    Forced,
 }
 
-/// Vim の `!` は、読み取り専用と同じく、ほかの変更も押し切って書く（Vim の `:w!` と同じ）。
-/// 読み取り専用だけを押し切る書き方はない（パレットの「保存（ほかの変更を上書き）」は、逆にほかの変更だけを押し切る）
-impl From<Overwrite> for DiskCheck {
+/// Vim の `!` は、読み取り専用と同じく、ほかの変更も押し切って書く。読み取り専用だけを押し切る書き方はない
+impl From<Overwrite> for SaveForce {
     fn from(overwrite: Overwrite) -> Self {
         match overwrite {
-            Overwrite::Guarded => Self::Guard,
-            Overwrite::Forced => Self::Overwrite,
+            Overwrite::Guarded => Self::Guarded,
+            Overwrite::Forced => Self::Forced,
         }
+    }
+}
+
+impl SaveForce {
+    /// 読み取り専用を押し切るか（[`super::Document::judge_write`] に渡す形）
+    #[must_use]
+    pub const fn overwrite(self) -> Overwrite {
+        match self {
+            Self::Guarded | Self::OtherChanges => Overwrite::Guarded,
+            Self::Forced => Overwrite::Forced,
+        }
+    }
+}
+
+/// 自分のファイルに保存するか（[`super::Document::judge_save`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveVerdict {
+    /// 書く
+    Write,
+    /// 書く。読んだあとにほかで書き換えられたものを、押し切って上書きする（Shell がログに書く）
+    WriteOverOtherChanges,
+    /// 読み取り専用のタブなので書かない
+    ReadOnly,
+    /// 読んだあとにほかで書き換えられたので書かない
+    ChangedElsewhere,
+}
+
+impl SaveVerdict {
+    /// 書くか
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::WriteOverOtherChanges)
     }
 }
 
@@ -83,10 +124,14 @@ mod tests {
         assert!(!DiskStamp::changed_since(None, None));
     }
 
+    /// Vim の `!` は両方を押し切り、パレットの上書きは読み取り専用を押し切らない
     #[test]
     fn the_bang_of_vim_also_overwrites_changes_made_elsewhere() {
-        assert_eq!(DiskCheck::from(Overwrite::Guarded), DiskCheck::Guard);
-        assert_eq!(DiskCheck::from(Overwrite::Forced), DiskCheck::Overwrite);
+        assert_eq!(SaveForce::from(Overwrite::Guarded), SaveForce::Guarded);
+        assert_eq!(SaveForce::from(Overwrite::Forced), SaveForce::Forced);
+        assert_eq!(SaveForce::Guarded.overwrite(), Overwrite::Guarded);
+        assert_eq!(SaveForce::OtherChanges.overwrite(), Overwrite::Guarded);
+        assert_eq!(SaveForce::Forced.overwrite(), Overwrite::Forced);
     }
 
     fn any_stamp() -> impl Strategy<Value = DiskStamp> {

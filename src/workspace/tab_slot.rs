@@ -14,12 +14,11 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, DiskCheck, DiskStamp, Document, TabName, Verdict, WriteTarget,
+    Access, Changes, CloseCheck, DiskStamp, Document, SaveForce, SaveVerdict, TabName,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
 use zz_core::text::StringText;
-use zz_core::vim::Overwrite;
 
 use crate::document_view::DocumentView;
 use crate::host::Host;
@@ -196,31 +195,19 @@ impl TabSlot {
         }
     }
 
-    /// `:wa` で自分のファイルに書くのを通すか（読み取り専用なら、`!` がなければ止める）。
-    /// まだ作っていないタブは、持っている中身から答える（書くと決まったタブだけ画面を作る）
-    pub(super) fn judge_overwrite(&self, overwrite: Overwrite, cx: &App) -> Verdict {
-        match self {
-            Self::Shown { content, .. } => content.document().map_or(Verdict::Allow, |view| {
-                view.read(cx).judge_overwrite(overwrite)
-            }),
-            Self::Deferred(deferred) => {
-                document(&deferred.session_tab).judge_write(WriteTarget::OwnFile, overwrite)
-            }
-        }
-    }
-
-    /// `:wa` で自分のファイルに書くのを通すか（読んだあとにほかで書き換えられていれば、`!` がなければ止める）。
-    /// まだ作っていないタブは、戻したときに取った印と `host` で取ったディスクの今の印を、画面と同じ規則で比べる
-    pub(super) fn judge_disk(&self, check: DiskCheck, host: &dyn Host, cx: &App) -> Verdict {
+    /// `:wa` で自分のファイルに書くか（読み取り専用・読んだあとにほかで書き換えられたなら、`!` がなければ止める。
+    /// 画面と同じ判定）。まだ作っていないタブは、持っている中身と、戻したときに取った印と、`host` で取ったディスクの
+    /// 今の印から答える（書くと決まったタブだけ画面を作る）
+    pub(super) fn judge_save(&self, force: SaveForce, host: &dyn Host, cx: &App) -> SaveVerdict {
         match self {
             Self::Shown { content, .. } => content
                 .document()
-                .map_or(Verdict::Allow, |view| view.read(cx).judge_disk(check)),
+                .map_or(SaveVerdict::Write, |view| view.read(cx).judge_save(force)),
             Self::Deferred(deferred) => {
                 let now = deferred.path().and_then(|path| host.disk_stamp(path));
                 let mut document = document(&deferred.session_tab);
                 document.set_disk(deferred.disk);
-                document.judge_disk(now, check)
+                document.judge_save(force, now)
             }
         }
     }

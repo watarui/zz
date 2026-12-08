@@ -199,6 +199,31 @@ fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
     assert!(first_line_rows(&view, cx) > 1);
 }
 
+/// タブに戻ったときに、ほかで大きく書き換えられていたので読み直したときも、読んだテキストの大きさで決め直す
+/// （折り返しを切ってから置き換える）。また小さくなれば戻す
+#[gpui_kit::test]
+fn reading_again_on_return_decides_again(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert!(first_line_rows(&view, cx) > 1);
+    let return_to = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+        cx.run_until_parked();
+    };
+
+    let large = large_text();
+    host.write_file("/w/a.txt", &large);
+    return_to(cx);
+    assert_eq!(text(&view, cx).len(), large.len());
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(first_line_rows(&view, cx), 1);
+
+    host.write_file("/w/a.txt", &long_first_line());
+    return_to(cx);
+    assert!(soft_wraps(&view, cx));
+    assert!(first_line_rows(&view, cx) > 1);
+}
+
 /// セッションから戻したタブも、戻したテキストの大きさで決める（このタブで切り替えていなければ）
 #[gpui_kit::test]
 fn a_large_tab_restored_from_the_session_opens_without_wrapping(cx: &mut TestAppContext) {

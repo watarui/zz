@@ -1,7 +1,7 @@
 # 見本の場面（cargo xtask shot external-change）。開いたあとにほかのアプリが書き換えたファイルを、黙って上書き
 # 保存しない（仮の仕様）。ほかのアプリの書き込みは、`copy` で作業フォルダのファイルを写す（パスは
 # HOME からなので、作業フォルダは work/）。止めた・読み直した・上書きしたはログで、知らせと中身は絵で見る
-about = "開いて x で 1 文字消したあと、ほかのアプリが書き換えたファイルを :w しても書かずに知らせる。:e! で読み直し、また書き換えられたら :w! で上書きする"
+about = "開いて x で 1 文字消したあと、ほかのアプリが書き換えたファイルを :w しても書かずに知らせる。:e! で読み直し、また書き換えられたら :w! で上書きする。別のタブにいる間に書き換えられたら、戻ったときに読み直す（変更があれば知らせるだけ）"
 open = ["sample.txt"]
 
 [[file]]
@@ -71,3 +71,40 @@ wait_log = "external change: saved over the changes made elsewhere"
 
 [[step]]
 shot = "overwritten"
+
+# タブに戻ったときにも気づく。新しいタブへ移っている間にほかのアプリが書き換え、gT で戻ると、保存していない
+# 変更がないので黙って読み直して知らせる
+[[step]]
+keys = ":enew<CR>"
+after = 300
+
+[[step]]
+copy = ["work/changed.txt", "work/sample.txt"]
+after = 500
+
+[[step]]
+keys = "gT"
+
+[[step]]
+wait_log = "external change: reloaded a tab without unsaved changes"
+
+[[step]]
+shot = "reloaded-on-return"
+
+# 保存していない変更があれば読み直さず、保存のときと同じ知らせを出す（中身はそのまま）
+[[step]]
+keys = "xgt"
+after = 300
+
+[[step]]
+copy = ["work/changed-again.txt", "work/sample.txt"]
+after = 500
+
+[[step]]
+keys = "gT"
+
+[[step]]
+wait_log = "document notice: This file was changed"
+
+[[step]]
+shot = "told-on-return"

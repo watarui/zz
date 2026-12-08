@@ -24,6 +24,7 @@
 //! | `selection` | Vim の外（マウスなど）で選択が変わったことの見張り |
 //! | `sync` | 設定と付帯情報（言語・折り返し・行番号・不可視文字・表表示）の反映と、エディタコンポーネントに最後に入れた値の覚え（`Applied`）。大きいテキストの折り返しは、知らせを描いてから入れる |
 //! | `saving` | 保存・名前を付けて保存 |
+//! | `external_change` | タブに戻ったときに、ほかで書き換えられたファイルに気づく（ディスクの印を付帯情報に渡し、頼まれたら読み直す） |
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
@@ -41,6 +42,7 @@ mod diff_listing;
 mod edit_history;
 mod editor;
 mod ex_effects;
+mod external_change;
 mod find_bar;
 mod focus;
 mod git_menu;
@@ -474,9 +476,11 @@ impl DocumentView {
         self.returned(window, cx);
     }
 
-    /// タブやウインドウに戻ってきた。ほかのところでコミット・コピーしたかもしれないので読み直す。
+    /// タブやウインドウに戻ってきた。ほかのところでファイルを書き換えた・コミットした・コピーしたかもしれないので
+    /// 読み直す（ファイルは、ほかで書き換えられていれば）。
     /// カーソルの点滅も始めから数え直す（動かさずにいて点滅をやめていても、戻ってきたらまた点滅する）
     pub fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_disk(window, cx);
         self.cursor.forget();
         self.sync_cursor(cx);
         self.refresh_git(window, cx);

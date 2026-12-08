@@ -2,18 +2,22 @@
 //!
 //! Vim を使わないときの保存のキー（Cmd-S。Linux は Ctrl-S）とメニュー（Action）、パレットの「保存（ほかの変更を
 //! 上書き）」と「ファイルを読み直す」、Vim の `:wa`、セッションから戻したタブ（選んで画面を作る前に書き換えられた
-//! ものも）。1 つのタブの中の決まりは `document_view` の `ui_tests/external_change.rs`。
+//! ものも）。タブに戻ったときに気づく道（ウインドウにフォーカスが戻る・タブを選ぶ）と、確かめない差分のタブ。
+//! 1 つのタブの中の決まりは `document_view` の `ui_tests/external_change.rs`。
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Changes;
 
 use super::{
-    act, file, input, last_notice, open_path, open_with, press, primary, selected_document_text,
-    session, untitled, with_vim, without_vim,
+    act, diff_highlights, file, input, last_notice, open_path, open_with, press, primary,
+    selected_diff, selected_document_text, session, untitled, with_vim, without_vim,
 };
-use crate::actions::{ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette};
+use crate::actions::{
+    CompareWithSaved, ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette,
+};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -190,6 +194,11 @@ fn a_restored_tab_with_unsaved_changes_is_guarded_before_it_is_selected(cx: &mut
         selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\n")
     );
+    // 選んだときに気づいて知らせる（読み直さない）
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
@@ -233,4 +242,77 @@ fn a_restored_tab_without_unsaved_changes_reads_the_changes_made_before_it_is_se
     input(cx, "x");
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"rom vim\n"[..]));
+}
+
+/// ウインドウから離れて戻る
+fn leave_and_return(cx: &mut VisualTestContext, elsewhere: impl FnOnce()) {
+    cx.deactivate_window();
+    cx.run_until_parked();
+    elsewhere();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
+/// ウインドウにフォーカスが戻ったら、選んでいるタブを確かめる（変更がなければ読み直す）。選んでいないタブは
+/// 読まず、選んだときに確かめる（変更があれば知らせる）
+#[gpui_kit::test]
+fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_others(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/b.txt");
+    let a_loads = host.loads(Path::new("/w/a.txt"));
+    leave_and_return(cx, || {
+        host.write_file("/w/a.txt", "a from vim\n");
+        host.write_file("/w/b.txt", "b from vim\n");
+    });
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("b from vim\n")
+    );
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some("Reloaded: the file was changed elsewhere")
+    );
+    assert_eq!(host.loads(Path::new("/w/a.txt")), a_loads);
+
+    input(cx, "gT");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+}
+
+/// 差分のタブはファイルではない一覧なので確かめない（ウインドウに戻っても、ディスクの印を取らず、比べたときの
+/// 一覧のまま）。ファイルのタブは、選んだときに確かめる
+#[gpui_kit::test]
+fn a_diff_tab_is_not_checked(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    act(cx, CompareWithSaved);
+    assert!(selected_diff(&workspace, cx).is_some());
+    let listing = diff_highlights(&workspace, cx);
+    let stamps = host.stamps(Path::new("/w/a.txt"));
+    leave_and_return(cx, || host.write_file("/w/a.txt", "from vim\n"));
+    assert_eq!(host.stamps(Path::new("/w/a.txt")), stamps);
+    assert_eq!(diff_highlights(&workspace, cx), listing);
+
+    input(cx, "gT");
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
 }

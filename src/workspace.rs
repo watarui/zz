@@ -34,7 +34,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{DiskCheck, DiskStamp, Document, DocumentEvent, Verdict};
+use zz_core::app::document::{DiskStamp, Document, DocumentEvent, SaveForce, SaveVerdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -734,7 +734,7 @@ impl Workspace {
     /// 飛ばしたタブを知らせる（Vim と同じく書かない）。
     /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
-        let check = DiskCheck::from(overwrite);
+        let force = SaveForce::from(overwrite);
         let mut writes = Vec::new();
         let mut skipped = Vec::new();
         let mut changed = Vec::new();
@@ -742,12 +742,10 @@ impl Workspace {
             if !slot.has_unsaved_changes(cx) || slot.path(cx).is_none() {
                 continue;
             }
-            if slot.judge_overwrite(overwrite, cx) == Verdict::Block {
-                skipped.push(slot.title(cx));
-            } else if slot.judge_disk(check, self.host.as_ref(), cx) == Verdict::Block {
-                changed.push(slot.title(cx));
-            } else {
-                writes.push(tab.id);
+            match slot.judge_save(force, self.host.as_ref(), cx) {
+                SaveVerdict::ReadOnly => skipped.push(slot.title(cx)),
+                SaveVerdict::ChangedElsewhere => changed.push(slot.title(cx)),
+                SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => writes.push(tab.id),
             }
         }
         for &id in &writes {

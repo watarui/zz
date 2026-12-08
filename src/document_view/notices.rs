@@ -196,6 +196,7 @@ mod tests {
         assert_eq!(DocumentNotice::Editable.severity(), Severity::Info);
         assert_eq!(DocumentNotice::TrackedReadOnly.severity(), Severity::Info);
         assert_eq!(DocumentNotice::SlowSoftWrap.severity(), Severity::Info);
+        assert_eq!(DocumentNotice::Reloaded.severity(), Severity::Info);
         assert_eq!(
             zz_core::vim::Notice::LinesYanked(3).severity(),
             Severity::Info

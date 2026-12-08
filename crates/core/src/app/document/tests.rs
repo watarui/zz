@@ -284,6 +284,7 @@ fn load_file() {
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
             language: language("CSV"),
             disk: None,
+            reading: Reading::Asked,
         },
         &config(),
     );
@@ -332,6 +333,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
             document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
             language: language("Plain Text"),
             disk: None,
+            reading: Reading::Asked,
         },
         &config(),
     );
@@ -656,6 +658,7 @@ fn reading_again_decides_the_size_again() {
                 document: decoded(text),
                 language: language("Plain Text"),
                 disk: None,
+                reading: Reading::Asked,
             },
             &config,
         );
@@ -686,6 +689,7 @@ fn reading_again_unwraps_before_the_text_is_replaced_only_when_the_wrapping_ends
                 document: decoded(text),
                 language: Languages::builtin().detect(path, text),
                 disk: None,
+                reading: Reading::Asked,
             },
             &config,
         );
@@ -948,6 +952,7 @@ fn only_the_first_git_read_after_opening_decides() {
         document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
         language: language("Plain Text"),
         disk: None,
+        reading: Reading::Asked,
     };
     document.handle(reloaded, &on);
     assert_eq!(document.handle(tracked(), &on), []);
@@ -1185,6 +1190,7 @@ fn loading_bumps_the_generation() {
             document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
             language: language("Plain Text"),
             disk: None,
+            reading: Reading::Asked,
         },
         &config(),
     );
@@ -1268,6 +1274,7 @@ fn only_blocked_and_refused_notices_are_errors() {
         DocumentNotice::Editable,
         DocumentNotice::TrackedReadOnly,
         DocumentNotice::SlowSoftWrap,
+        DocumentNotice::Reloaded,
     ] {
         assert!(!notice.is_error(), "{notice}");
     }
@@ -1418,34 +1425,39 @@ fn reloaded_with(disk: Option<DiskStamp>) -> DocumentEvent {
         document: loaded("xyz\n", TextEncoding::Utf8, LineEnding::Lf),
         language: language("Plain Text"),
         disk,
+        reading: Reading::Asked,
     }
 }
 
-/// 読んだときの印と今の印が違えば止める。`!` を付けた書き込み（`:w!`）とパレットの上書きは通す。
-/// 保存・読み直しのあとは、そのときの印と比べる
+/// 自分のファイルへの保存: 読んだときの印と今の印が違えば止める。`!` を付けた書き込み（`:w!`）とパレットの上書きは
+/// 通す（押し切ったと答える）。保存・読み直しのあとは、そのときの印と比べる
 #[test]
 fn saving_stops_when_the_file_was_changed_elsewhere() {
     let read = stamp(1, 4);
     let mut file = read_with(Some(read));
     assert_eq!(
-        file.judge_disk(Some(read), DiskCheck::Guard),
-        Verdict::Allow
+        file.judge_save(SaveForce::Guarded, Some(read)),
+        SaveVerdict::Write
     );
     let elsewhere = stamp(2, 9);
+    assert!(file.changed_elsewhere(Some(elsewhere)));
     assert_eq!(
-        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
-        Verdict::Block
+        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        SaveVerdict::ChangedElsewhere
     );
     assert_eq!(
-        file.judge_disk(Some(elsewhere), DiskCheck::Overwrite),
-        Verdict::Allow
+        file.judge_save(SaveForce::OtherChanges, Some(elsewhere)),
+        SaveVerdict::WriteOverOtherChanges
     );
     assert_eq!(
-        file.judge_disk(Some(elsewhere), DiskCheck::from(Overwrite::Forced)),
-        Verdict::Allow
+        file.judge_save(SaveForce::from(Overwrite::Forced), Some(elsewhere)),
+        SaveVerdict::WriteOverOtherChanges
     );
     // 消えていれば、今までどおり保存する（作り直す）
-    assert_eq!(file.judge_disk(None, DiskCheck::Guard), Verdict::Allow);
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, None),
+        SaveVerdict::Write
+    );
 
     // 上書きして保存した: 次はいま書いたものと比べる
     let written = stamp(3, 4);
@@ -1455,20 +1467,43 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     );
     assert_eq!(file.disk(), Some(written));
     assert_eq!(
-        file.judge_disk(Some(written), DiskCheck::Guard),
-        Verdict::Allow
+        file.judge_save(SaveForce::Guarded, Some(written)),
+        SaveVerdict::Write
     );
     assert_eq!(
-        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
-        Verdict::Block
+        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        SaveVerdict::ChangedElsewhere
     );
 
     // 読み直した: 次は読み直したものと比べる
     file.handle(reloaded_with(Some(elsewhere)), &config());
     assert_eq!(file.disk(), Some(elsewhere));
     assert_eq!(
-        file.judge_disk(Some(elsewhere), DiskCheck::Guard),
-        Verdict::Allow
+        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        SaveVerdict::Write
+    );
+}
+
+/// 読み取り専用のタブは、まず読み取り専用で止める（ほかで書き換えられていても、読み取り専用と答える）。
+/// `!` は両方を押し切り、パレットの上書きは読み取り専用を押し切らない
+#[test]
+fn a_read_only_tab_is_judged_read_only_first() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    file.handle(DocumentEvent::ToggleReadOnly, &config());
+    let elsewhere = Some(stamp(2, 9));
+    for now in [Some(read), elsewhere, None] {
+        for force in [SaveForce::Guarded, SaveForce::OtherChanges] {
+            assert_eq!(file.judge_save(force, now), SaveVerdict::ReadOnly);
+        }
+    }
+    assert_eq!(
+        file.judge_save(SaveForce::Forced, Some(read)),
+        SaveVerdict::Write
+    );
+    assert_eq!(
+        file.judge_save(SaveForce::Forced, elsewhere),
+        SaveVerdict::WriteOverOtherChanges
     );
 }
 
@@ -1477,25 +1512,122 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
 #[test]
 fn documents_without_a_stamp_are_not_checked() {
     let any = Some(stamp(7, 7));
-    assert_eq!(
-        Document::untitled().judge_disk(any, DiskCheck::Guard),
-        Verdict::Allow
-    );
-    assert_eq!(
-        read_with(None).judge_disk(any, DiskCheck::Guard),
-        Verdict::Allow
-    );
+    assert!(!Document::untitled().changed_elsewhere(any));
+    assert!(!read_with(None).changed_elsewhere(any));
     let mut restored = Document::restore(read_with(Some(stamp(1, 4))).snapshot(), "");
     assert_eq!(restored.disk(), None);
-    assert_eq!(restored.judge_disk(any, DiskCheck::Guard), Verdict::Allow);
+    assert!(!restored.changed_elsewhere(any));
     restored.set_disk(Some(stamp(5, 4)));
+    assert!(!restored.changed_elsewhere(Some(stamp(5, 4))));
+    assert!(restored.changed_elsewhere(Some(stamp(6, 4))));
+}
+
+/// タブに戻った（ディスクの今の印は `disk`）
+fn returned(disk: Option<DiskStamp>) -> DocumentEvent {
+    DocumentEvent::Returned { disk }
+}
+
+/// 保存していない変更がないタブに戻ったとき、ほかで書き換えられていれば読み直してもらう（読む前の印も渡す）。
+/// 書き換えられていない・消えた・印を持たない（無題のタブ）なら何もしない
+#[test]
+fn returning_to_a_tab_without_changes_reads_the_file_again() {
+    let read = stamp(1, 4);
+    let mut file = read_with(Some(read));
+    assert_eq!(file.handle(returned(Some(read)), &config()), []);
+    assert_eq!(file.handle(returned(None), &config()), []);
+    let elsewhere = stamp(2, 9);
     assert_eq!(
-        restored.judge_disk(Some(stamp(5, 4)), DiskCheck::Guard),
-        Verdict::Allow
+        file.handle(returned(Some(elsewhere)), &config()),
+        [DocumentEffect::ReadAgain { disk: elsewhere }]
     );
+    let mut untitled = Document::untitled();
+    assert_eq!(untitled.handle(returned(Some(elsewhere)), &config()), []);
+}
+
+/// 保存していない変更があれば読み直さず、保存の前に止めたときと同じ知らせを出す（キーの流儀に合わせる）。
+/// 知らせたあとも、保存は止めたまま
+#[test]
+fn returning_to_an_edited_tab_tells_instead_of_reading() {
+    for keymap in [KeyStyle::Vim, KeyStyle::Plain] {
+        let mut config = config();
+        config.keymap = keymap;
+        let mut file = read_with(Some(stamp(1, 4)));
+        file.handle(edited(1), &config);
+        let elsewhere = Some(stamp(2, 9));
+        assert_eq!(
+            file.handle(returned(elsewhere), &config),
+            [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+                keymap
+            ))]
+        );
+        assert_eq!(
+            file.judge_save(SaveForce::Guarded, elsewhere),
+            SaveVerdict::ChangedElsewhere
+        );
+    }
+}
+
+/// 同じ書き換え（同じ印）には 1 度だけ応じ、戻るたびに繰り返さない。また書き換えられたら、また応じる。
+/// 応じた印は、保存したら忘れる（あとで同じ印に戻されても、保存したものと違えば応じる）
+#[test]
+fn returning_answers_each_change_elsewhere_once() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    file.handle(edited(1), &config());
+    let told = [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+        KeyStyle::Vim,
+    ))];
+    assert_eq!(file.handle(returned(Some(stamp(2, 9))), &config()), told);
+    assert_eq!(file.handle(returned(Some(stamp(2, 9))), &config()), []);
+    assert_eq!(file.handle(returned(Some(stamp(3, 9))), &config()), told);
+    assert_eq!(file.handle(returned(Some(stamp(3, 9))), &config()), []);
+    // 押し切って保存し、そのあとでほかのアプリが前の印のファイルに戻した
+    file.handle(saved_with(Some(stamp(4, 4))), &config());
     assert_eq!(
-        restored.judge_disk(Some(stamp(6, 4)), DiskCheck::Guard),
-        Verdict::Block
+        file.handle(returned(Some(stamp(3, 9))), &config()),
+        [DocumentEffect::ReadAgain { disk: stamp(3, 9) }]
+    );
+}
+
+/// ほかで書き換えられたので読み直したときは、カーソルを読む前と同じ行と列に置き（読み直したテキストの端に丸める）、
+/// 読み直したと知らせる。頼まれて読み直したとき（`:e!`）は先頭へ置き、知らせない（開き直したと Shell が知らせる）
+#[test]
+fn reading_again_keeps_the_line_and_column_of_the_cursor() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let again = |text: &str, line, column| DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt"),
+        document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
+        language: language("Plain Text"),
+        disk: Some(stamp(2, 9)),
+        reading: Reading::ChangedElsewhere {
+            cursor: Position { line, column },
+        },
+    };
+    assert_eq!(
+        file.handle(again("one\nあいう\n", 2, 3), &config()),
+        [
+            DocumentEffect::Reload {
+                text: "one\nあいう\n".to_string()
+            },
+            DocumentEffect::MoveCursor(4 + 6),
+            DocumentEffect::Highlight,
+            DocumentEffect::Persist,
+            DocumentEffect::Notify(DocumentNotice::Reloaded),
+        ]
+    );
+    assert_eq!(file.disk(), Some(stamp(2, 9)));
+    // 短くなっていれば、端に丸める
+    let shorter = file.handle(again("ab\n", 5, 9), &config());
+    assert!(
+        shorter.contains(&DocumentEffect::MoveCursor(3)),
+        "{shorter:?}"
+    );
+    let asked = file.handle(reloaded_with(Some(stamp(3, 1))), &config());
+    assert!(asked.contains(&DocumentEffect::MoveCursor(0)), "{asked:?}");
+    assert!(
+        !asked
+            .iter()
+            .any(|effect| matches!(effect, DocumentEffect::Notify(_))),
+        "{asked:?}"
     );
 }
 
@@ -1523,31 +1655,45 @@ mod disk_model {
         WriteElsewhere(u64),
         /// ほかのアプリが消した
         RemoveElsewhere,
-        /// zz で保存する（`Overwrite` は `:w!` かパレットの上書き）。書いたら、書いたものの大きさ
-        Save(DiskCheck, u64),
+        /// zz で保存する（何を押し切るか）。書いたら、書いたものの大きさ
+        Save(SaveForce, u64),
         /// zz で読み直す（`:e!`。ファイルがなければ読めず、何も変わらない）
         Reload,
+        /// zz で編集する（保存していない変更ができる）
+        Edit,
+        /// タブに戻る。読み直してと頼まれたら、読める（`true`）か読めない（`false`）
+        Return(bool),
     }
 
     fn step() -> impl Strategy<Value = Step> {
+        let force = prop_oneof![
+            Just(SaveForce::Guarded),
+            Just(SaveForce::OtherChanges),
+            Just(SaveForce::Forced),
+        ];
         prop_oneof![
             (0..4u64).prop_map(Step::WriteElsewhere),
             Just(Step::RemoveElsewhere),
-            (any::<bool>(), 0..4u64).prop_map(|(overwrite, len)| {
-                let check = if overwrite {
-                    DiskCheck::Overwrite
-                } else {
-                    DiskCheck::Guard
-                };
-                Step::Save(check, len)
-            }),
+            (force, 0..4u64).prop_map(|(force, len)| Step::Save(force, len)),
             Just(Step::Reload),
+            Just(Step::Edit),
+            any::<bool>().prop_map(Step::Return),
         ]
     }
 
+    /// 読み直す: 読み込んで、置き換えの結果のテキストの変化（新しい版）も届く。`edits` は今までの版の数
+    fn reload(document: &mut Document, disk: Option<DiskStamp>, edits: &mut usize) {
+        document.handle(reloaded_with(disk), &config());
+        *edits += 1;
+        document.handle(edited(*edits), &config());
+    }
+
     proptest! {
-        /// 確かめる保存（`Guard`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
-        /// 書いたときだけ。上書き（`Overwrite`）はいつも通る（書き込みごとに時刻は進むので、印は同じにならない）
+        /// 確かめる保存（`Guarded`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
+        /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに
+        /// 時刻は進むので、印は同じにならない）。
+        /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更がなければ読み直し
+        /// （読めなければそのまま。保存は止めたまま）、あれば知らせる
         #[test]
         fn saving_is_blocked_exactly_after_writes_elsewhere(
             first_len in 0..4u64,
@@ -1558,32 +1704,64 @@ mod disk_model {
             let mut document = read_with(disk);
             // 模型: 最後に zz が読んだ・書いたあとに、ほかのアプリが書いたか
             let mut written_elsewhere = false;
+            // 模型: 保存していない変更があるか・今のほかの書き換えに、タブに戻ったときもう応じたか
+            let mut unsaved = false;
+            let mut noticed = false;
+            let mut edits = 0;
             for step in steps {
                 match step {
                     Step::WriteElsewhere(len) => {
                         clock += 1;
                         disk = Some(stamp(clock, len));
                         written_elsewhere = true;
+                        noticed = false;
                     }
                     Step::RemoveElsewhere => {
                         disk = None;
                         written_elsewhere = false;
                     }
-                    Step::Save(check, len) => {
-                        let blocked =
-                            check == DiskCheck::Guard && disk.is_some() && written_elsewhere;
-                        let expected = if blocked { Verdict::Block } else { Verdict::Allow };
-                        prop_assert_eq!(document.judge_disk(disk, check), expected);
-                        if !blocked {
+                    Step::Save(force, len) => {
+                        let changed = disk.is_some() && written_elsewhere;
+                        let expected = match (changed, force) {
+                            (false, _) => SaveVerdict::Write,
+                            (true, SaveForce::Guarded) => SaveVerdict::ChangedElsewhere,
+                            (true, _) => SaveVerdict::WriteOverOtherChanges,
+                        };
+                        prop_assert_eq!(document.judge_save(force, disk), expected);
+                        if expected != SaveVerdict::ChangedElsewhere {
                             clock += 1;
                             disk = Some(stamp(clock, len));
                             document.handle(saved_with(disk), &config());
                             written_elsewhere = false;
+                            unsaved = false;
                         }
                     }
                     Step::Reload => {
                         if disk.is_some() {
-                            document.handle(reloaded_with(disk), &config());
+                            reload(&mut document, disk, &mut edits);
+                            written_elsewhere = false;
+                            unsaved = false;
+                        }
+                    }
+                    Step::Edit => {
+                        edits += 1;
+                        document.handle(edited(edits), &config());
+                        unsaved = true;
+                    }
+                    Step::Return(readable) => {
+                        let effects = document.handle(returned(disk), &config());
+                        let answers = disk.is_some() && written_elsewhere && !noticed;
+                        let expected = match (answers, unsaved, disk) {
+                            (true, false, Some(disk)) => vec![DocumentEffect::ReadAgain { disk }],
+                            (true, true, _) => vec![DocumentEffect::Notify(
+                                DocumentNotice::ChangedOnDisk(KeyStyle::Vim),
+                            )],
+                            _ => Vec::new(),
+                        };
+                        prop_assert_eq!(&effects, &expected);
+                        noticed |= answers;
+                        if answers && !unsaved && readable {
+                            reload(&mut document, disk, &mut edits);
                             written_elsewhere = false;
                         }
                     }

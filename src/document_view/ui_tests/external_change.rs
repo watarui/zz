@@ -1,17 +1,20 @@
 //! 読んだあとにほかのアプリが書き換えたファイルを、黙って上書き保存しない（保存のときに確かめる）。
+//! タブに戻ったときにも気づき、保存していない変更がなければ読み直し、あれば知らせる。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。ほかのアプリの書き込みは [`MemoryHost::write_file`]（更新時刻も進む）。
 //! 保存の道（Cmd-S・メニュー・パレットの保存）は [`DocumentView::save`] を、Vim の道は `:w` などを打って確かめる。
-//! ウインドウの Action（Cmd-S のキー・パレットの「保存（ほかの変更を上書き）」・`:wa`）は `workspace` の
-//! `external_change_tests`。
+//! タブに戻ったことは [`DocumentView::returned`] を呼んで確かめる。
+//! ウインドウの Action（Cmd-S のキー・パレットの「保存（ほかの変更を上書き）」・`:wa`）と、戻る道（タブを選ぶ・
+//! ウインドウにフォーカスが戻る・起動して選んでいるタブを見せる）は `workspace` の `external_change_tests`。
 
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::config::FinalNewline;
 
 use super::super::DocumentView;
-use super::{count_close_requests, keys, message, open_in, save, text};
+use super::{count_close_requests, keys, message, open_in, save, text, text_cursor};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::act;
@@ -118,6 +121,32 @@ fn saving_an_untouched_file_works_as_before(cx: &mut TestAppContext) {
     save(&view, cx);
     let (shown, error) = message(&view, cx);
     assert!(shown.starts_with("Saved") && !error, "{shown}");
+}
+
+/// 末尾に改行を足す設定でも、ほかで書き換えられて止めた保存では本文を変えない（足すのは書くと決めたあと）。
+/// `:w!` で書くときに足す。変更のないタブに戻って読み直すときは足さない（ファイルのまま）
+#[gpui_kit::test]
+fn a_blocked_save_does_not_add_a_final_newline(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        config.files.final_newline = FinalNewline::Add;
+    });
+    keys(cx, "x");
+    host.write_file("/w/a.txt", "from vim");
+    keys(cx, ":w<enter>");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"from vim"[..]));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert_eq!(text(&view, cx), "bc");
+
+    keys(cx, ":w!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(text(&view, cx), "bc\n");
+
+    host.write_file("/w/a.txt", "again");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "again");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"again".to_vec()));
 }
 
 /// ほかのアプリが消したファイルは、今までどおり保存して作り直す（知らせない）
@@ -285,4 +314,149 @@ fn save_as_does_not_check_and_follows_the_new_file(cx: &mut TestAppContext) {
     keys(cx, "x:w<enter>");
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+}
+
+// MARK: タブに戻ったとき
+
+/// 戻ったときに読み直した知らせ（仮の文言）
+const RELOADED: &str = "Reloaded: the file was changed elsewhere";
+
+/// タブ（ウインドウ）に戻った
+fn return_to(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    cx.run_until_parked();
+}
+
+/// ほかの知らせを出しておく（同じ知らせを出し直したかを見分ける）
+fn show_other_notice(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| view.post_notice_text("other", false, cx));
+}
+
+/// 保存していない変更のないタブは、戻ったときに黙って読み直して知らせる。カーソルは同じ行と列に残り
+/// （オフセットではない）、読み直したものと比べるので、そのあとは保存できる。同じ中身のままなら読み直さない
+#[gpui_kit::test]
+fn returning_reloads_a_tab_without_changes_and_keeps_the_cursor(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\ntwo\nthree\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "jl");
+    assert_eq!(text_cursor(&view, cx), 5);
+    host.write_file("/w/a.txt", "first line\nsecond\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "first line\nsecond\n");
+    assert_eq!(text_cursor(&view, cx), 11 + 1);
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+    assert!(!unsaved(&view, cx));
+
+    let loads = host.loads(Path::new("/w/a.txt"));
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), loads);
+    assert_eq!(message(&view, cx).0, "other");
+
+    keys(cx, "x:w<enter>");
+    assert_eq!(
+        host.bytes("/w/a.txt"),
+        Some(b"first line\nscond\n".to_vec())
+    );
+}
+
+/// 保存していない変更のあるタブは、読み直さずに、保存の前に止めたときと同じ知らせを出す。同じ書き換えには
+/// 1 度だけ知らせ、保存は止めたまま。また書き換えられたら、また知らせる
+#[gpui_kit::test]
+fn returning_tells_a_tab_with_changes_once_and_keeps_its_text(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_then_changed_elsewhere(cx);
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "bc\n");
+    assert!(unsaved(&view, cx));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx).0, "other");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+
+    host.write_file("/w/a.txt", "again\n");
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert_eq!(text(&view, cx), "bc\n");
+}
+
+/// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
+#[gpui_kit::test]
+fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.remove_file("/w/a.txt");
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(message(&view, cx).0, "other");
+    assert!(!unsaved(&view, cx));
+}
+
+/// 書き換えられたが読めないファイルは、誤りとして 1 度だけ知らせ、中身はそのまま。また書き換えられて読めれば読み直す
+#[gpui_kit::test]
+fn returning_to_an_unreadable_file_tells_once(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "from vim\n");
+    host.set_readable("/w/a.txt", false);
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    let (shown, error) = message(&view, cx);
+    assert!(
+        shown.starts_with("Cannot reload the file changed elsewhere:") && error,
+        "{shown}"
+    );
+
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx).0, "other");
+
+    host.set_readable("/w/a.txt", true);
+    host.write_file("/w/a.txt", "again\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "again\n");
+}
+
+/// 表で見せている CSV も読み直し、表のまま新しい行を並べる（読み直しは編集ではない）
+#[gpui_kit::test]
+fn returning_reloads_a_table(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "h\n1\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.csv", super::table);
+    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1]);
+    host.write_file("/w/a.csv", "h\n1\n2\n3\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "h\n1\n2\n3\n");
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    assert_eq!(view.read_with(cx, DocumentView::table_body_rows), [1, 2, 3]);
+}
+
+/// Markdown のプレビューで見せているタブも読み直し、プレビューのまま（読み直しは編集ではない）
+#[gpui_kit::test]
+fn returning_reloads_a_previewed_markdown_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# Old\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.md", |_| {});
+    keys(cx, ":set preview<enter>");
+    assert!(view.read_with(cx, |view, _| view.shows_preview()));
+    host.write_file("/w/a.md", "# New\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "# New\n");
+    assert!(view.read_with(cx, |view, _| view.shows_preview()));
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+}
+
+/// 読み取り専用のタブも、変更がなければ読み直す（読み直しは編集ではない）。読み取り専用のまま
+#[gpui_kit::test]
+fn returning_reloads_a_read_only_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    act(cx, ToggleReadOnly);
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert!(view.read_with(cx, |view, _| view.is_read_only()));
 }

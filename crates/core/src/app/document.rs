@@ -13,8 +13,10 @@
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 //! - 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、このタブで切り替えていなければ
 //!   折り返さない（[`TextSize`]）。あとから折り返しを入れるときは、先に知らせる（[`Document::soft_wrap_notice`]）。
-//! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、保存の前に今の印と比べて、ほかで
-//!   書き換えられていたら止める（[`Document::judge_disk`]。印を取るのは Shell）。
+//! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、今の印と比べてほかで書き換えられたかを
+//!   決める（[`Document::changed_elsewhere`]。印を取るのは Shell）。保存の前なら書かずに止め
+//!   （[`Document::judge_save`]）、タブに戻ったときなら、保存していない変更がなければ読み直し、あれば知らせる
+//!   （[`DocumentEvent::Returned`]）。
 
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
@@ -24,8 +26,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod disk;
 
-pub use disk::{DiskCheck, DiskStamp};
+pub use disk::{DiskStamp, SaveForce, SaveVerdict};
 
+use crate::cli::Position;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
@@ -34,8 +37,8 @@ use crate::git::FileStatus;
 use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
-use crate::text::TextSource;
 use crate::text::history::Revision;
+use crate::text::{StringText, TextSource};
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -231,7 +234,7 @@ pub enum DocumentEvent {
     TextChanged(Revision),
     /// カーソルが動いた（UTF-8 のバイトオフセット）
     CursorMoved(usize),
-    /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した）。
+    /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した・ほかで書き換えられたので読み直した）。
     /// テキストの置き換えを返し、その結果として次に届く [`Self::TextChanged`] は、保存していない変更にしない
     Loaded {
         path: PathBuf,
@@ -239,6 +242,18 @@ pub enum DocumentEvent {
         /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
         language: Language,
         /// 読む前に取ったディスクの印（取れなければ `None`）
+        disk: Option<DiskStamp>,
+        /// 何のために読んだか（読んだあとのカーソルと知らせが変わる）
+        reading: Reading,
+    },
+    /// タブに戻った（タブを選んだ・ウインドウにフォーカスが戻った。起動して選んでいるタブを見せたときも）。
+    /// `disk` は Shell が取ったディスクの今の印（ファイルがない・取れなければ `None`）。
+    ///
+    /// 読んだあと（保存したあと）にほかで書き換えられていれば（[`Document::changed_elsewhere`]）、保存していない
+    /// 変更がなければ読み直してもらい（[`DocumentEffect::ReadAgain`]。Vim の 'autoread'）、あれば保存の前に止めた
+    /// ときと同じ知らせを出す（[`DocumentNotice::ChangedOnDisk`]。Vim の W12）。同じ書き換え（同じ印）には 1 度だけ
+    /// 応じる（読めなかった・知らせたあとに戻っても繰り返さない）。消えたファイルには何もしない
+    Returned {
         disk: Option<DiskStamp>,
     },
     /// ファイルに保存した
@@ -276,6 +291,17 @@ pub enum DocumentEvent {
     GitRead(Option<FileStatus>),
 }
 
+/// 何のためにファイルを読んだか（[`DocumentEvent::Loaded`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// 利用者が頼んだ（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。カーソルは先頭へ
+    Asked,
+    /// タブに戻ったときに、ほかで書き換えられていたので読み直した（[`DocumentEffect::ReadAgain`]）。カーソルは
+    /// 読む前と同じ行と列（`cursor`。読み直したテキストの端に丸める）に置き（Neovim の 'autoread' と同じ）、
+    /// 読み直したと知らせる
+    ChangedElsewhere { cursor: Position },
+}
+
 /// ドキュメントが Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEffect {
@@ -290,6 +316,12 @@ pub enum DocumentEffect {
         text: String,
     },
     MoveCursor(usize),
+    /// ほかで書き換えられたファイルを、今の文字コードで読み直す（[`DocumentEvent::Returned`] で、保存していない
+    /// 変更がないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`] で渡す。読めなければ
+    /// Shell が知らせる。`disk` は読む前の印（`Returned` で受け取ったもの。取り直さない）
+    ReadAgain {
+        disk: DiskStamp,
+    },
     /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
     /// セッション（タブの並びと無題のタブ）を書き出す（persist。間引くのは Shell）
@@ -312,10 +344,13 @@ pub enum DocumentNotice {
     TrackedReadOnly,
     /// 大きいテキストに折り返しを入れるので、しばらく画面が止まる（[`Document::soft_wrap_notice`]）
     SlowSoftWrap,
-    /// このタブのファイルが、読んだあと（保存したあと）にほかで書き換えられていたので、書かずに止めた
-    /// （[`Document::judge_disk`]）。文には上書きと読み直しのやり方を添える。キーの流儀で書き方を変える
+    /// このタブのファイルが、読んだあと（保存したあと）にほかで書き換えられていた。保存の前なら書かずに止めた
+    /// （[`Document::judge_save`]）。タブに戻ったときなら、保存していない変更があるので読み直さなかった
+    /// （[`DocumentEvent::Returned`]）。文には上書きと読み直しのやり方を添える。キーの流儀で書き方を変える
     /// （Vim なら `:w!` `:e!`、Vim を使わないならコマンドパレットの項目）
     ChangedOnDisk(KeyStyle),
+    /// タブに戻ったときに、ほかで書き換えられていたので読み直した（保存していない変更はなかった）
+    Reloaded,
 }
 
 impl DocumentNotice {
@@ -327,7 +362,11 @@ impl DocumentNotice {
             | Self::PreviewBlocksEdit
             | Self::SaveBlocked
             | Self::ChangedOnDisk(_) => true,
-            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly | Self::SlowSoftWrap => false,
+            Self::ReadOnly
+            | Self::Editable
+            | Self::TrackedReadOnly
+            | Self::SlowSoftWrap
+            | Self::Reloaded => false,
         }
     }
 
@@ -349,6 +388,8 @@ impl DocumentNotice {
             Self::ChangedOnDisk(KeyStyle::Plain) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
             ),
+            // 仮の文言（直すならここと対訳表）
+            Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
         }
     }
 }
@@ -400,8 +441,8 @@ impl std::fmt::Display for TabName {
     }
 }
 
-/// 操作を通すか（読み取り専用のタブとプレビューの間の Vim の操作・編集、読み取り専用のタブの書き込み、ほかで
-/// 書き換えられたファイルへの保存）
+/// 操作を通すか（読み取り専用のタブとプレビューの間の Vim の操作・編集、読み取り専用のタブの書き込み）。
+/// 自分のファイルへの保存は [`SaveVerdict`]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
@@ -495,8 +536,11 @@ pub struct Document {
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
     tracked_check: TrackedCheck,
     /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
-    /// `None` で、保存の前に確かめない。セッションから戻したタブは戻したときの印（[`Self::set_disk`]）
+    /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは戻したときの印（[`Self::set_disk`]）
     disk: Option<DiskStamp>,
+    /// タブに戻ったときに、もう応じた（読み直そうとした・知らせた）ほかの書き換えの印。同じ書き換えに何度も
+    /// 応じない（[`DocumentEvent::Returned`]）。読んだ・保存したら忘れる
+    noticed: Option<DiskStamp>,
 }
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
@@ -553,6 +597,7 @@ impl Document {
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
             disk: None,
+            noticed: None,
         }
     }
 
@@ -668,6 +713,7 @@ impl Document {
         self.cell_delimiter = cell_delimiter;
         self.original_line_endings = original;
         self.disk = disk;
+        self.noticed = None;
         self.size = TextSize::of(&document.text);
     }
 
@@ -923,7 +969,9 @@ impl Document {
                 document,
                 language,
                 disk,
-            } => self.loaded(path, document, language, disk, config),
+                reading,
+            } => self.loaded(path, document, language, disk, reading, config),
+            DocumentEvent::Returned { disk } => self.returned(disk, config),
             DocumentEvent::Saved {
                 path,
                 revision,
@@ -1040,6 +1088,7 @@ impl Document {
         self.format_changed = false;
         // 次の保存は、いま書いたものと比べる
         self.disk = disk;
+        self.noticed = None;
         if was_untitled && self.language.is_plain() {
             self.cell_delimiter = detected.delimiter();
             self.language = detected;
@@ -1049,13 +1098,15 @@ impl Document {
     }
 
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう。
-    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう（[`DocumentEffect::Unwrap`]）
+    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう（[`DocumentEffect::Unwrap`]）。
+    /// カーソルと知らせは、何のために読んだか（`reading`）で決める
     fn loaded(
         &mut self,
         path: PathBuf,
         document: DecodedFile,
         language: Language,
         disk: Option<DiskStamp>,
+        reading: Reading,
         config: &AppConfig,
     ) -> Vec<DocumentEffect> {
         let wrapped = self.soft_wraps(config);
@@ -1066,17 +1117,44 @@ impl Document {
         self.format_changed = false;
         self.generation += 1;
         self.next_change = ChangeSource::Reload;
+        let (text, cursor, notice) = match reading {
+            Reading::Asked => (document.text, 0, None),
+            Reading::ChangedElsewhere { cursor } => {
+                let text = StringText::new(document.text);
+                let cursor = crate::cli::offset_at(&text, cursor);
+                let notice = DocumentEffect::Notify(DocumentNotice::Reloaded);
+                (text.into_string(), cursor, Some(notice))
+            }
+        };
         unwrap
             .into_iter()
             .chain([
-                DocumentEffect::Reload {
-                    text: document.text,
-                },
-                DocumentEffect::MoveCursor(0),
+                DocumentEffect::Reload { text },
+                DocumentEffect::MoveCursor(cursor),
                 DocumentEffect::Highlight,
                 DocumentEffect::Persist,
             ])
+            .chain(notice)
             .collect()
+    }
+
+    /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ、
+    /// 保存していない変更がなければ読み直してもらい、あれば知らせる
+    fn returned(&mut self, now: Option<DiskStamp>, config: &AppConfig) -> Vec<DocumentEffect> {
+        let Some(now) = now.filter(|&now| self.changed_elsewhere(Some(now))) else {
+            return Vec::new();
+        };
+        if self.noticed == Some(now) {
+            return Vec::new();
+        }
+        self.noticed = Some(now);
+        let effect = match self.changes() {
+            Changes::Saved => DocumentEffect::ReadAgain { disk: now },
+            Changes::Unsaved => {
+                DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(config.keymap))
+            }
+        };
+        vec![effect]
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
@@ -1196,15 +1274,29 @@ impl Document {
         }
     }
 
-    /// このタブのファイルに保存するのを通すか（保存・`:w`・`:wq`・`:wa`。名前を付けて保存は確かめない）。
-    /// `now` は保存の前に Shell が取ったディスクの今の印（ファイルがなければ `None`）。読んだとき・保存したときの
-    /// 印と違えば（ほかで書き換えられていれば）、`DiskCheck::Overwrite` でなければ止める。ファイルが消えていれば
-    /// 通す（今までどおり作り直す）。読み取り専用かは見ない（[`Self::judge_write`]）
+    /// ディスクの今の印 `now` が、読んだとき・保存したときの印と違うか（読んだあとにほかで書き換えられたか）。
+    /// 保存の前（[`Self::judge_save`]）もタブに戻ったとき（[`DocumentEvent::Returned`]）も、これで比べる。
+    /// 印を持たない（無題のタブ・取れなかった）・今はファイルがない（消えた）ときは、書き換えられたとしない
     #[must_use]
-    pub fn judge_disk(&self, now: Option<DiskStamp>, check: DiskCheck) -> Verdict {
-        match check {
-            DiskCheck::Guard if DiskStamp::changed_since(self.disk, now) => Verdict::Block,
-            DiskCheck::Guard | DiskCheck::Overwrite => Verdict::Allow,
+    pub fn changed_elsewhere(&self, now: Option<DiskStamp>) -> bool {
+        DiskStamp::changed_since(self.disk, now)
+    }
+
+    /// このタブのファイルに保存するか（保存・`:w`・`:wq`・`:wa`・パレットの上書き。名前を付けて保存は
+    /// [`Self::judge_write`] だけで、ほかで書き換えられたかは見ない）。先に読み取り専用を見て、次にほかで
+    /// 書き換えられたかを見る（どちらでも止めるなら、読み取り専用と答える）。何を押し切るかは `force`。`now` は
+    /// 保存の前に Shell が取ったディスクの今の印（ファイルがなければ `None`。消えていれば書いて作り直す）
+    #[must_use]
+    pub fn judge_save(&self, force: SaveForce, now: Option<DiskStamp>) -> SaveVerdict {
+        if self.judge_write(WriteTarget::OwnFile, force.overwrite()) == Verdict::Block {
+            return SaveVerdict::ReadOnly;
+        }
+        match (self.changed_elsewhere(now), force) {
+            (false, _) => SaveVerdict::Write,
+            (true, SaveForce::Guarded) => SaveVerdict::ChangedElsewhere,
+            (true, SaveForce::OtherChanges | SaveForce::Forced) => {
+                SaveVerdict::WriteOverOtherChanges
+            }
         }
     }
 

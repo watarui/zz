@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, App, Context, IntoElement as _, PromptLevel, Styled as _, WeakEntity, Window, px,
 };
 use zz_core::app::document::{
-    Access, Changes, DiskCheck, DocumentEvent, LanguageChoice, LineEndingStatus, Verdict,
+    Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
 };
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::vim::{Toggle, VimOption};
@@ -121,26 +121,14 @@ impl DocumentView {
         let disk = self.host.disk_stamp(&path);
         // 読んだあとにほかで書き換えられていたか（ログに書く）。いま取った印と比べる（取り直すと、
         // 間に書き換えられたとき、読み直しの印とログの値が食い違う）
-        let changed = self.document.judge_disk(disk, DiskCheck::Guard) == Verdict::Block;
+        let changed = self.document.changed_elsewhere(disk);
         match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
                 log::debug!(
                     "external change: reloaded as {} (changed elsewhere since it was read = {changed})",
                     encoding.display_name()
                 );
-                let language = crate::languages::detect(&path, &document.text);
-                self.send_document(
-                    DocumentEvent::Loaded {
-                        path,
-                        document,
-                        language,
-                        disk,
-                    },
-                    window,
-                    cx,
-                );
-                self.log_unwrapped_for_size(cx);
-                self.refresh_file_mode();
+                self.apply_reading(path, document, disk, Reading::Asked, window, cx);
                 self.show_notice_text(
                     tf!("Reopened with {}", encoding.display_name()),
                     Severity::Info,

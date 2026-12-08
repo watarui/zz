@@ -49,6 +49,8 @@ pub struct MemoryHost {
     modes: Mutex<HashMap<PathBuf, FileMode>>,
     /// 書けないファイル（保存すると失敗する）
     unwritable: Mutex<HashSet<PathBuf>>,
+    /// 読めないファイル（読むと失敗する。ディスクの印は取れる。たどったあとのパス）
+    unreadable: Mutex<HashSet<PathBuf>>,
     /// 作ったフォルダ
     folders: Mutex<Vec<PathBuf>>,
     /// ファイルマネージャで見せたもの
@@ -160,6 +162,17 @@ impl MemoryHost {
     pub fn with_unwritable(self, path: &str) -> Self {
         lock(&self.unwritable).insert(PathBuf::from(path));
         self
+    }
+
+    /// 読めないファイルにする・読めるファイルに戻す（ほかのアプリがアクセス権を変えた。ディスクの印は取れる）
+    pub fn set_readable(&self, path: &str, readable: bool) {
+        let resolved = self.resolve(Path::new(path));
+        let mut unreadable = lock(&self.unreadable);
+        if readable {
+            unreadable.remove(&resolved);
+        } else {
+            unreadable.insert(resolved);
+        }
     }
 
     /// ホームフォルダを決める（決めなければ、ないものとして動く）
@@ -312,6 +325,16 @@ impl MemoryHost {
         }
     }
 
+    /// あって、読めるか（[`Self::set_readable`]）
+    fn readable(&self, path: &Path) -> std::io::Result<()> {
+        self.exists(path)?;
+        if lock(&self.unreadable).contains(&self.resolve(path)) {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        } else {
+            Ok(())
+        }
+    }
+
     /// そのファイルを読んだ回数
     pub fn loads(&self, path: &Path) -> usize {
         lock(&self.loads)
@@ -359,7 +382,7 @@ impl MemoryHost {
 
 impl Host for MemoryHost {
     fn load_file(&self, path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
-        self.exists(path).map_err(LoadError::Io)?;
+        self.readable(path).map_err(LoadError::Io)?;
         *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
         let bytes = lock(&self.files)
             .get(&self.resolve(path))
@@ -376,7 +399,7 @@ impl Host for MemoryHost {
     }
 
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
-        self.exists(path).map_err(LoadError::Io)?;
+        self.readable(path).map_err(LoadError::Io)?;
         *lock(&self.loads).entry(self.resolve(path)).or_default() += 1;
         let bytes = lock(&self.files)
             .get(&self.resolve(path))

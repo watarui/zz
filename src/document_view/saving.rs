@@ -1,20 +1,21 @@
 //! 保存と、名前を付けて保存。
 //!
-//! 読み取り専用のタブは、自分のファイルに書かない（`!` を付けた `:w!` などは書く）。
-//! 別のファイルへの名前を付けて保存は通す（[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
-//!
-//! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`）は、読んだあと（保存したあと）にほかで書き換えられていたら
-//! 書かずに止めて知らせる（[`Document::judge_disk`](zz_core::app::document::Document::judge_disk)）。
-//! 上書きは `!` を付けた `:w!` などと、パレットの「保存（ほかの変更を上書き）」。名前を付けて保存は確かめない。
+//! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`）を通すかは、付帯情報が 1 か所で決める
+//! （[`Document::judge_save`](zz_core::app::document::Document::judge_save)）: 読み取り専用のタブは書かず、
+//! 読んだあと（保存したあと）にほかで書き換えられていたら書かずに止めて知らせる。押し切るのは、`!` を付けた
+//! `:w!` など（両方）と、パレットの「保存（ほかの変更を上書き）」（ほかの変更だけ）。
+//! 別のファイルへの名前を付けて保存は、読み取り専用のタブでも通し、ほかで書き換えられたかも確かめない
+//! （[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
 //!
 //! 設定で、書く前に本文の末尾に改行を足す（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
+//! 足すのは書くと決めたあと（止めた保存では本文を変えない）。
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, DiskCheck, DocumentEvent, DocumentNotice, Verdict, WriteTarget,
+    Changes, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
 use zz_core::sheet::line_endings;
 use zz_core::vim::Overwrite;
@@ -45,13 +46,7 @@ impl DocumentView {
     /// 保存する。読んだあとにほかで書き換えられていても上書きする（パレットの「保存（ほかの変更を上書き）」）。
     /// 読み取り専用は押し切らない（`:w!` と違う。読み取り専用を解くのは鍵のボタンなどで）
     pub fn save_overwriting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_checked(
-            AfterSave::Stay,
-            Overwrite::Guarded,
-            DiskCheck::Overwrite,
-            window,
-            cx,
-        );
+        self.save_checked(AfterSave::Stay, SaveForce::OtherChanges, window, cx);
     }
 
     /// 保存して、保存できたら `after` をする（Vim の `!` は、ほかで書き換えられていても書く）
@@ -62,63 +57,54 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.save_checked(after, overwrite, DiskCheck::from(overwrite), window, cx);
+        self.save_checked(after, SaveForce::from(overwrite), window, cx);
     }
 
     /// 保存して、保存できたら `after` をする。保存先を尋ねるときは、選んで書き終えてからする。
     /// 尋ねるのをやめたとき・書けなかったとき・止めたときはしない（閉じると中身を失うので）。
-    /// `overwrite` は読み取り専用を、`check` は読んだあとにほかで書き換えられたことを押し切るか
+    /// 何を押し切るかは `force`
     fn save_checked(
         &mut self,
         after: AfterSave,
-        overwrite: Overwrite,
-        check: DiskCheck,
+        force: SaveForce,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
-            self.ask_and_save(after, overwrite, window, cx);
+            self.ask_and_save(after, force.overwrite(), window, cx);
             return;
         };
-        // 読み取り専用で止めるとき（知らせるのは `write_to`）は、ほかで書き換えられたかは見ない
-        let read_only = self.judge_write(&path, overwrite) == Verdict::Block;
-        // ディスクの今の印は 1 度だけ取り、止めるかと、ほかの変更を押し切ったか（ログ）の両方に使う
-        let now = (!read_only).then(|| self.host.disk_stamp(&path));
-        let changed = now.is_some_and(|now| self.document.judge_disk(now, check) == Verdict::Block);
+        let verdict = self.judge_save(force);
         // `:wq` `:x` `ZZ` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）も
         // ないなら、書かずに閉じる（Vim の `:x` `ZZ` は変更がなければ書かない。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
             && self.document.changes() == Changes::Saved
-            && (read_only || changed)
+            && !verdict.writes()
         {
             Self::after_save(after, cx);
             return;
         }
-        if changed {
-            self.show_changed_on_disk(&path);
-            return;
-        }
-        // ほかの変更を押し切って書くか（書けたらログに書く。書いたあとは印が新しくなるので、書く前の印で見る）
-        let overwriting = check == DiskCheck::Overwrite
-            && now.is_some_and(|now| {
-                self.document.judge_disk(now, DiskCheck::Guard) == Verdict::Block
-            });
-        if self.write_to(path, overwrite, window, cx) {
-            if overwriting {
-                log::debug!("external change: saved over the changes made elsewhere");
+        match verdict {
+            SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
+            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(&path),
+            SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
+                if self.write_to(path, force.overwrite(), window, cx) {
+                    if verdict == SaveVerdict::WriteOverOtherChanges {
+                        log::debug!("external change: saved over the changes made elsewhere");
+                    }
+                    Self::after_save(after, cx);
+                }
             }
-            Self::after_save(after, cx);
         }
     }
 
-    /// このタブのファイルに保存するのを、読んだあと（保存したあと）にほかで書き換えられたことで止めるか
-    /// （ディスクの今の印を取って比べる。`:wa` も使う）
-    pub fn judge_disk(&self, check: DiskCheck) -> Verdict {
+    /// このタブのファイルに保存するか（ディスクの今の印を 1 度だけ取って、付帯情報が決める。`:wa` も使う）
+    pub fn judge_save(&self, force: SaveForce) -> SaveVerdict {
         let now = self
             .document
             .path()
             .and_then(|path| self.host.disk_stamp(path));
-        self.document.judge_disk(now, check)
+        self.document.judge_save(force, now)
     }
 
     /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。ログはふだんも残る info の行なので、
@@ -252,10 +238,5 @@ impl DocumentView {
         } else {
             WriteTarget::OtherFile
         }
-    }
-
-    /// 読み取り専用のタブを `:wa` で保存するか（自分のファイルへの上書きを止めないか）
-    pub fn judge_overwrite(&self, overwrite: Overwrite) -> Verdict {
-        self.document.judge_write(WriteTarget::OwnFile, overwrite)
     }
 }

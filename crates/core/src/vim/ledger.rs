@@ -1283,6 +1283,33 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::Ex("w"), Row::Ex("wa"), Row::Ex("wq")]),
+    // ほかで書き換えられたファイルに気づく時と、気づいたあと（付帯情報の `DocumentEvent::Returned`）
+    differs(
+        &[":e!"],
+        crate::text!(
+            "With `autoread` on (the default), a file changed outside is noticed when Neovim gets the focus back (for every buffer), when you enter its buffer and on `:checktime`. A buffer without changes is read again quietly, keeping the cursor line and column. A buffer with changes gets the W12 warning, which asks whether to load the file"
+        ),
+        crate::text!(
+            "Checks the selected tab when the window gets the focus back or the command palette (also the `:` line) closes, and any other tab when you select it. A tab without unsaved changes is read again, keeping the cursor line and column, and the status bar says so. A tab with unsaved changes is not read: the status bar shows the notice of a blocked save, once for each change. There is no `:checktime` (`:e!` reads the file again)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "Tabs you are not looking at are checked when you look at them, so coming back to the window does not read every open file. A notice does not stop your typing as a question does"
+        ),
+    )
+    .on(&[Row::Ex("e!")]),
+    differs(
+        &[":e!"],
+        crate::text!(
+            "When the file was deleted outside, says E211 (the file is no longer available) and keeps the buffer"
+        ),
+        crate::text!("Says nothing and keeps the tab as it is (saving creates the file again)"),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "Files often disappear for a moment, as when you switch branches, and the tab still has everything"
+        ),
+    )
+    .on(&[Row::Ex("e!")]),
     // 入れるつもり
     note(
         &["vi\"i\"", "va\"a\""],

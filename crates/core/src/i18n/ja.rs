@@ -292,6 +292,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Cannot read the result: {}", "結果を読めません: {}"),
     ("Cannot read theme {}: {}", "テーマ {} を読めません: {}"),
     ("Cannot read {}: {}", "{} を読めません: {}"),
+    (
+        "Cannot reload the file changed elsewhere: {}",
+        "ほかで書き換えられたファイルを読み直せません: {}",
+    ),
     ("Cannot reopen: {}", "開き直せません: {}"),
     (
         "Cannot restore the previous session (kept as {}): {}",
@@ -349,6 +353,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Characters type over the text; these keys bring back the original",
         "打った文字で上書きする。これらのキーで元の文字に戻す",
+    ),
+    (
+        "Checks the selected tab when the window gets the focus back or the command palette (also the `:` line) closes, and any other tab when you select it. A tab without unsaved changes is read again, keeping the cursor line and column, and the status bar says so. A tab with unsaved changes is not read: the status bar shows the notice of a blocked save, once for each change. There is no `:checktime` (`:e!` reads the file again)",
+        "ウインドウにフォーカスが戻ったとき・コマンドパレット（`:` の行も）を閉じたときに選んでいるタブを、ほかのタブは選んだときに確かめる。保存していない変更がないタブは、カーソルの行と列を保って読み直し、ステータスバーで知らせる。保存していない変更があるタブは読み直さず、保存を止めたときと同じ知らせを、書き換えごとに 1 度だけ出す。`:checktime` はない（`:e!` で読み直す）",
     ),
     (
         "Choose a register for the next command",
@@ -635,6 +643,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Files changed elsewhere were not saved (:wa! to overwrite): {}",
         "ほかで書き換えられたファイルは保存していません（上書きするには :wa!）: {}",
+    ),
+    (
+        "Files often disappear for a moment, as when you switch branches, and the tab still has everything",
+        "ファイルは、ブランチを切り替えるときなどに少しの間なくなることがよくあり、タブには中身がすべて残っている",
     ),
     (
         "Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)",
@@ -1428,6 +1440,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Registers (after \")", "レジスタ（\" のあと）"),
     ("Regular expression", "正規表現"),
     ("Reload File", "ファイルを読み直す"),
+    (
+        "Reloaded: the file was changed elsewhere",
+        "ほかで書き換えられたので、読み直しました",
+    ),
     ("Reopen", "開き直す"),
     ("Reopen Closed Tab", "閉じたタブを開き直す"),
     ("Reopen with Encoding", "指定して開き直す"),
@@ -1542,6 +1558,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Save with Encoding: {}", "保存する文字コード: {}"),
     ("Save with Line Ending: {}", "保存する改行コード: {}"),
     ("Saved {}", "{} を保存しました"),
+    (
+        "Says nothing and keeps the tab as it is (saving creates the file again)",
+        "何も言わず、タブはそのまま（保存すればファイルを作り直す）",
+    ),
     ("Scroll Tabs Left", "左のタブを見る"),
     ("Scroll Tabs Right", "右のタブを見る"),
     ("Scroll down / up a line", "1 行下 / 上へ"),
@@ -1834,6 +1854,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Table: Sort…", "表: 並べ替え…"),
     ("Table: Use This Row as Header", "表: この行を見出しにする"),
+    (
+        "Tabs you are not looking at are checked when you look at them, so coming back to the window does not read every open file. A notice does not stop your typing as a question does",
+        "見ていないタブは見たときに確かめるので、ウインドウに戻っても開いているファイルを全部は読まない。知らせは、問いのように打つ手を止めない",
+    ),
     ("Tag", "タグ"),
     ("Text", "テキスト"),
     ("Text fields", "入力欄"),
@@ -2209,6 +2233,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "読んだあとにほかで（ほかのアプリが）書き換えたファイルに `:w` `:wa` を打つと、書き換えられたと知らせ、それでも書くかを聞く（y/n）。`:wq` はいつも書くので、保存する変更がなくても聞く",
     ),
     (
+        "When the file was deleted outside, says E211 (the file is no longer available) and keeps the buffer",
+        "ほかでファイルが消されたら、E211（ファイルがもうない）と言い、バッファはそのまま",
+    ),
+    (
         "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty",
         "貼るものがないのに選択を消すと、文字列を失うだけになる。名前を付けないレジスタは OS のクリップボードとつながっているので、空になることはまずない",
     ),
@@ -2245,6 +2273,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "With Vim on, the table view reads the same Vim keys in terms of cells and rows. A key gets one row for each set of places where it does the same. — means the key does nothing there, and keys missing here do nothing in the table.",
         "Vim を使うとき、表表示は同じ Vim のキーをセルと行に読み替える。キーは、同じことをする場所ごとに 1 行にする。— はそこでは何もしないこと。ここにないキーも、表では何もしない。",
+    ),
+    (
+        "With `autoread` on (the default), a file changed outside is noticed when Neovim gets the focus back (for every buffer), when you enter its buffer and on `:checktime`. A buffer without changes is read again quietly, keeping the cursor line and column. A buffer with changes gets the W12 warning, which asks whether to load the file",
+        "`autoread` が ON（既定）なら、ほかで書き換えられたファイルに、Neovim にフォーカスが戻ったとき（すべてのバッファ）・そのバッファに入ったとき・`:checktime` で気づく。変更のないバッファは、カーソルの行と列を保って黙って読み直す。変更のあるバッファには W12 の警告を出し、ファイルを読むかを尋ねる",
     ),
     (
         "With a language server (LSP) for the file, keys rename a name (`grn`), list references (`grr`) and implementations (`gri`), offer fixes (`gra`), show documentation (`K`), list symbols (`gO`) and go to the next or previous problem (`]d` `[d`)",
