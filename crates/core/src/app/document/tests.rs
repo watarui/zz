@@ -287,11 +287,15 @@ fn load_file() {
         },
         &config(),
     );
+    // 折り返す plain text から、既定で折り返さない CSV になるので、置き換える前に折り返しを切ってもらう
     assert_eq!(
-        effects.first(),
-        Some(&DocumentEffect::Reload {
-            text: "a,b\n".to_string()
-        })
+        effects[..2],
+        [
+            DocumentEffect::Unwrap,
+            DocumentEffect::Reload {
+                text: "a,b\n".to_string()
+            }
+        ]
     );
     assert!(effects.contains(&DocumentEffect::Highlight));
     assert_eq!(document.path(), Some(Path::new("/tmp/x.csv")));
@@ -607,9 +611,10 @@ fn wrapping_chosen_for_the_tab_wins_over_the_size() {
     }
 }
 
-/// 編集や保存で上限をまたいでも、折り返しは変えない（決めるのは読んだときだけ）
+/// 編集や保存では、折り返しを決め直さない（決めるのは読んだときだけ。付帯情報は編集したテキストを受け取らないので、
+/// 上限をまたいだかも知らない）
 #[test]
-fn editing_across_the_limit_keeps_the_wrapping() {
+fn editing_and_saving_keep_the_wrapping_decided_when_read() {
     let config = config();
     let saved = |document: &mut Document| {
         document.handle(
@@ -627,11 +632,17 @@ fn editing_across_the_limit_keeps_the_wrapping() {
     let mut small = from_file("/tmp/a.txt", &decoded("abc\n"));
     small.handle(edited(1), &config);
     saved(&mut small);
-    assert!(small.soft_wraps(&config), "大きく編集しても折り返す");
+    assert!(
+        small.soft_wraps(&config),
+        "小さく開いたものは、編集して保存しても折り返す"
+    );
     let mut large = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
     large.handle(edited(1), &config);
     saved(&mut large);
-    assert!(!large.soft_wraps(&config), "小さく編集しても折り返さない");
+    assert!(
+        !large.soft_wraps(&config),
+        "大きく開いたものは、編集して保存しても折り返さない"
+    );
 }
 
 /// 読み直す（文字コードを指定して開き直す・`:e!`）・セッションから戻すたびに、そのときのテキストで決め直す
@@ -660,6 +671,61 @@ fn reading_again_decides_the_size_again() {
     assert!(Document::restore(document.snapshot(), small).soft_wraps(&config));
     let untitled = Document::untitled().snapshot();
     assert!(!Document::restore(untitled, &large).soft_wraps(&config));
+}
+
+/// 読み直して折り返さなくなるときだけ、テキストを置き換える前に折り返しを切ってもらう（`Unwrap` を `Reload` の前に）。
+/// 大きいテキストを読んだときのほか、言語が変わって従う設定が変わったときも。折り返したままのとき・折り返すように
+/// なるとき（入れるのは置き換えたあとの Shell）・もともと折り返さないときは頼まない
+#[test]
+fn reading_again_unwraps_before_the_text_is_replaced_only_when_the_wrapping_ends() {
+    let config = config();
+    let reload = |document: &mut Document, path: &str, text: &str| {
+        let effects = document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from(path),
+                document: decoded(text),
+                language: Languages::builtin().detect(path, text),
+                disk: None,
+            },
+            &config,
+        );
+        let reload = effects
+            .iter()
+            .position(|effect| matches!(effect, DocumentEffect::Reload { .. }))
+            .expect("読み直しの置き換えがある");
+        let unwrap = effects
+            .iter()
+            .position(|effect| *effect == DocumentEffect::Unwrap);
+        if let Some(unwrap) = unwrap {
+            assert!(unwrap < reload, "置き換える前に切る: {effects:?}");
+        }
+        unwrap.is_some()
+    };
+    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.txt", &decoded(small));
+    assert!(
+        !reload(&mut document, "/tmp/a.txt", small),
+        "折り返したまま"
+    );
+    assert!(reload(&mut document, "/tmp/a.txt", &large), "大きくなった");
+    assert!(
+        !reload(&mut document, "/tmp/a.txt", &large),
+        "もう切れている"
+    );
+    assert!(
+        !reload(&mut document, "/tmp/a.txt", small),
+        "折り返すようになる"
+    );
+    // 言語が変わって、CSV の設定（既定は折り返さない）に従うようになった
+    assert!(!config.csv.soft_wrap);
+    assert!(reload(&mut document, "/tmp/a.csv", small));
+    // このタブで選んだ折り返しは、大きくなっても続く
+    let mut chosen = from_file("/tmp/a.txt", &decoded(small));
+    chosen.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+        &config,
+    );
+    assert!(!reload(&mut chosen, "/tmp/a.txt", &large));
 }
 
 /// 大きいテキストに、あとから折り返しを入れるときだけ先に知らせる（エディタコンポーネントがまだ折り返しておらず、

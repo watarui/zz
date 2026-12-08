@@ -114,10 +114,10 @@ impl DocumentView {
     ) {
         for effect in self.document.handle(event, &self.config) {
             match effect {
+                DocumentEffect::Unwrap => self.unwrap(window, cx),
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す）。Vim は、カーソルが乗って
                 // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
-                    self.unwrap_before_reload(window, cx);
                     self.change_text(TextChange::Reload { text: &text }, window, cx);
                     self.vim.machine.text_reloaded();
                 }
@@ -174,14 +174,13 @@ impl DocumentView {
         }
     }
 
-    /// 読み直して折り返さなくなる（大きいテキストを読んだ）なら、テキストを置き換える前に折り返しを切る。
-    /// エディタコンポーネントは、折り返したまま置き換えると、新しい全文をその場で折り返す。
-    /// 折り返すようになるときは、置き換えたあとで入れる（`sync_view_options`。先に入れると、今の全文を折り返す）
-    fn unwrap_before_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.applied.soft_wrap || self.document.soft_wraps(&self.config) {
+    /// 読み直しの置き換えの前に、折り返しを切る（[`DocumentEffect::Unwrap`]。エディタコンポーネントは、折り返したまま
+    /// 置き換えると、新しい全文をその場で折り返す）。折り返すようになるときは、置き換えたあとで入れる
+    /// （`sync_view_options`。先に入れると、今の全文を折り返す）
+    fn unwrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.applied.soft_wrap, false) {
             return;
         }
-        self.applied.soft_wrap = false;
         self.editor
             .update(cx, |state, cx| state.set_soft_wrap(false, window, cx));
     }

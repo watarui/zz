@@ -241,6 +241,7 @@ fn measure_large_text_with_wrapping(cx: &mut TestAppContext) {
     eprintln!("{}", crate::instrument::report());
 }
 
+/// 1 MiB を超えるので、折り返さずに開く（設定は折り返すでも。改行のない 1 行を折り返した重さは測らない）
 #[gpui_kit::test]
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_single_line(cx: &mut TestAppContext) {
@@ -251,7 +252,8 @@ fn measure_large_single_line(cx: &mut TestAppContext) {
     eprintln!("{}", crate::instrument::report());
 }
 
-/// 改行のない 1 行で、検索の一致を塗る所だけを測る（一致を塗っている間の 1 回の描画・キー 1 つ・塗る一致の数）
+/// 改行のない 1 行で、検索の一致を塗る所だけを測る（一致を塗っている間の 1 回の描画・キー 1 つ・塗る一致の数）。
+/// 1 MiB を超えるので、折り返さずに開いた画面で測る
 #[gpui_kit::test]
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_single_line_search(cx: &mut TestAppContext) {

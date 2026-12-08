@@ -530,10 +530,20 @@ fn a_large_listing_is_not_wrapped_unless_chosen() {
     let follow = Override::FollowConfig;
     for diff in [&text, &table] {
         assert!(diff.soft_wraps(follow, &config, TextSize::of(&at_the_limit)));
+        assert!(!diff.unwrapped_for_size(follow, &config, TextSize::of(&at_the_limit)));
         assert!(!diff.soft_wraps(follow, &config, TextSize::of(&over_the_limit)));
+        assert!(diff.unwrapped_for_size(follow, &config, TextSize::of(&over_the_limit)));
         assert!(diff.soft_wraps(Override::On, &config, TextSize::Large));
+        assert!(!diff.unwrapped_for_size(Override::On, &config, TextSize::Large));
+        assert!(!diff.unwrapped_for_size(Override::Off, &config, TextSize::Large));
         assert!(!diff.soft_wraps(Override::Off, &config, TextSize::Ordinary));
     }
+    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない（表は csv.soft_wrap）
+    config.editor.soft_wrap = false;
+    assert!(!text.unwrapped_for_size(follow, &config, TextSize::Large));
+    assert!(table.unwrapped_for_size(follow, &config, TextSize::Large));
+    config.csv.soft_wrap = false;
+    assert!(!table.unwrapped_for_size(follow, &config, TextSize::Large));
 }
 
 /// CSV どうしでは、変わったセルを丸ごと、足したセルを区切り文字ごと。ふつうの比べ方（文字ごと）は今までどおり

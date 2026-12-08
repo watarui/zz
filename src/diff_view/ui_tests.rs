@@ -352,14 +352,18 @@ fn a_large_listing_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
     let listing = shown(&view, cx).concat();
     assert!(listing.len() > zz_core::app::document::LARGE_TEXT_BYTES);
     assert_eq!(soft_wraps(&view, cx), [false]);
-    // 設定を読み直しても、大きいので折り返さないまま
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.set_config(AppConfig::default(), window, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(soft_wraps(&view, cx), [false]);
+    // 設定を読み直しても（折り返さない → 折り返す）、大きいので折り返さないまま
+    for soft_wrap in [false, true] {
+        let mut config = AppConfig::default();
+        config.editor.soft_wrap = soft_wrap;
+        cx.update(|window, cx| view.update(cx, |view, cx| view.set_config(config, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            soft_wraps(&view, cx),
+            [false],
+            "editor.soft_wrap = {soft_wrap}"
+        );
+    }
     click(cx, "diff-wrap");
     assert_eq!(soft_wraps(&view, cx), [true]);
     click(cx, "diff-scope");

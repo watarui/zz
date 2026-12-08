@@ -37,7 +37,7 @@ font_weight = 400                # Font weight (100-900): 400 regular, 500 mediu
 line_height = 1.6                # Line height (multiple of the font size)
 highlight_current_line = true    # Highlight the background of the cursor line
 tab_width = 4                    # Tab width (1-16)
-soft_wrap = true                 # Wrap lines (CSV / TSV: csv.soft_wrap; per tab: :set wrap / nowrap). Files over 1 MiB open unwrapped unless set per tab
+soft_wrap = true                 # Wrap lines (CSV / TSV: csv.soft_wrap; per tab: :set wrap / nowrap). A text over 1 MiB (counted as UTF-8 with LF line breaks, not the size on disk) opens unwrapped unless set per tab
 line_numbers = true              # Line numbers (:set number / nonumber)
 
 [vim]
@@ -77,7 +77,7 @@ control = true                   # Control characters (boxed)
 
 [csv]
 table = true                     # Open CSV / TSV as a table (false for the text view; per tab: the language menu or :set table / notable)
-soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap). Files over 1 MiB open unwrapped unless set per tab
+soft_wrap = false                # Wrap lines of CSV / TSV (other files: editor.soft_wrap; per tab: :set wrap / nowrap). A text over 1 MiB (counted as UTF-8 with LF line breaks, not the size on disk) opens unwrapped unless set per tab
 
 [files]
 recent_limit = 100               # How many recent files to remember (1-1000)

@@ -105,7 +105,10 @@ impl Override {
     }
 }
 
-/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）
+/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
+///
+/// 数えるのは、改行を LF にそろえた UTF-8 のテキストのバイト数で、ディスクの上のファイルの大きさではない
+/// （CRLF のファイルは改行の数だけ、Shift_JIS・UTF-16 のファイルは文字コードの違いの分だけ、ディスクの大きさとずれる）
 pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
 
 /// 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）のテキストの大きさ。
@@ -115,9 +118,8 @@ pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
 /// `csv.soft_wrap`）が折り返すでも折り返さない。決めるのは読んだときだけで、編集で大きさが変わっても決め直さない
 /// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める。
 /// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`Document::soft_wrap_notice`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextSize {
-    #[default]
     Ordinary,
     /// [`LARGE_TEXT_BYTES`] を超える
     Large,
@@ -140,6 +142,13 @@ impl TextSize {
             Self::Ordinary => config,
             Self::Large => false,
         }
+    }
+
+    /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
+    /// 設定（`config`）では折り返す。Shell がログに書く
+    #[must_use]
+    pub fn unwrapped(self, choice: Override, config: bool) -> bool {
+        self == Self::Large && choice == Override::FollowConfig && config
     }
 }
 
@@ -270,6 +279,12 @@ pub enum DocumentEvent {
 /// ドキュメントが Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEffect {
+    /// 折り返しを、続く置き換え（[`Self::Reload`]）より先に切る。読み直して折り返さなくなるとき（大きいテキストを
+    /// 読んだ・言語が変わって従う設定が変わった）だけ、`Reload` の前に返す。
+    ///
+    /// エディタコンポーネントは、折り返したまま全文を置き換えると、新しい全文をその場で折り返す（大きいテキストでは
+    /// 画面が止まる）。読み直して折り返すようになるときは、Shell が置き換えたあとで入れる
+    Unwrap,
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
         text: String,
@@ -760,9 +775,8 @@ impl Document {
     /// Shell がログに書く
     #[must_use]
     pub fn unwrapped_for_size(&self, config: &AppConfig) -> bool {
-        self.size == TextSize::Large
-            && self.options.soft_wrap == Override::FollowConfig
-            && self.configured_soft_wrap(config)
+        self.size
+            .unwrapped(self.options.soft_wrap, self.configured_soft_wrap(config))
     }
 
     /// 折り返しを入れる前に出す知らせ。開いたときのテキストが大きく（[`TextSize`]）、エディタコンポーネントが
@@ -883,7 +897,7 @@ impl Document {
                 document,
                 language,
                 disk,
-            } => self.loaded(path, document, language, disk),
+            } => self.loaded(path, document, language, disk, config),
             DocumentEvent::Saved {
                 path,
                 revision,
@@ -1008,28 +1022,35 @@ impl Document {
         vec![Persist]
     }
 
-    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう
+    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう。
+    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう（[`DocumentEffect::Unwrap`]）
     fn loaded(
         &mut self,
         path: PathBuf,
         document: DecodedFile,
         language: Language,
         disk: Option<DiskStamp>,
+        config: &AppConfig,
     ) -> Vec<DocumentEffect> {
+        let wrapped = self.soft_wraps(config);
         self.set_file(path, &document, language, disk);
+        let unwrap = (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::Unwrap);
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;
         self.generation += 1;
         self.next_change = ChangeSource::Reload;
-        vec![
-            DocumentEffect::Reload {
-                text: document.text,
-            },
-            DocumentEffect::MoveCursor(0),
-            DocumentEffect::Highlight,
-            DocumentEffect::Persist,
-        ]
+        unwrap
+            .into_iter()
+            .chain([
+                DocumentEffect::Reload {
+                    text: document.text,
+                },
+                DocumentEffect::MoveCursor(0),
+                DocumentEffect::Highlight,
+                DocumentEffect::Persist,
+            ])
+            .collect()
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
