@@ -83,8 +83,12 @@ impl Deferred {
     }
 }
 
-/// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）。テキストの大きさ（折り返し）は使わない
-/// ので、ファイルを読み直すタブ（テキストを持たない）は空のテキストで作る
+/// 付帯情報だけの文書。名前・閉じる前の確認・`:wa` で書くか・使い捨てのタブかを、画面と同じ規則で決める。
+///
+/// 画面には使わないので、テキストの大きさ（1 MiB を超えたら、このタブで切り替えていなければ折り返さずに開く）は
+/// 使わず、ファイルを読み直すタブ（テキストを持たない）は空のテキストで作る。画面を作るときは、読んだテキストから
+/// 文書を作り直して大きさを決める（`persist::open_from_session`）。そのあとに読み直すときは、置き換える前に
+/// 折り返しを切るかを Core が決める
 fn document(session_tab: &SessionTab) -> Document {
     let text = session_tab.text.as_deref().unwrap_or_default();
     Document::restore(session_tab.snapshot.clone(), text)
