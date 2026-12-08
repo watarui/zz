@@ -2375,9 +2375,11 @@ fn differs_from(case: &Case, expected: Outcome) -> Option<(Outcome, Option<Outco
 }
 
 /// zz を動かして Neovim の結果 `expected` と比べる。違えば両方の結果。違ってよいと決めた操作をしたなら、
-/// 比べずにその見分け（`Err`）
+/// 比べずにその見分け（`Err`）。ただし何も変えない段まで戻した例（[`Skip::EmptyUndoStep`]）は、Neovim が戻す段が
+/// 1 つずれても、zz に戻す段がなくなって同じテキストとカーソルに終わることが多いので、違ったときだけ比べない
 fn compare(case: &Case, expected: Outcome) -> Result<Option<(Outcome, Option<Outcome>)>, Skip> {
     let actual = match run_zz_noting(case) {
+        Some((outcome, Some(Skip::EmptyUndoStep))) if outcome == expected => return Ok(None),
         Some((_, Some(skip))) => return Err(skip),
         actual => actual.map(|(outcome, _)| outcome),
     };
@@ -2571,6 +2573,29 @@ fn only_undo_after_unchanged_edits_is_skipped() {
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
+}
+
+/// 何も変えない段まで戻した例は、Neovim と同じテキストとカーソルに終われば比べて通す（違ったときだけ比べない）
+#[test]
+fn undo_to_an_empty_step_is_skipped_only_when_it_differs() {
+    let case = Case::from_marked("a|b", "<<u");
+    let same = Outcome {
+        text: "ab".to_string(),
+        cursor: (0, 1),
+    };
+    let moved = Outcome {
+        text: "ab".to_string(),
+        cursor: (0, 0),
+    };
+    assert_eq!(compare(&case, same), Ok(None));
+    assert_eq!(compare(&case, moved), Err(Skip::EmptyUndoStep));
+    // ほかの見分けは、同じに終わっても比べない
+    let case = Case::from_marked("|a\nb", "Gdd''");
+    let same = Outcome {
+        text: "a".to_string(),
+        cursor: (0, 0),
+    };
+    assert_eq!(compare(&case, same), Err(Skip::MarkMovedByEdit));
 }
 
 /// 行を足す・消す・動かす編集のときに覚えていた位置を使うときだけ比べない（1 行の中の編集のあとや、編集の
