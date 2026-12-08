@@ -4,13 +4,17 @@
 //! 保存しておいた中身（[`SessionTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
 //! それまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
 //! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
+//!
+//! 保存していない変更を残したタブ（ファイルを読まない）は、戻したときのファイルを元にしたものとみなす。そのため
+//! ディスクの印は戻したときに取って持っておき、選ばれて画面を作るときも、選ぶまでの `:wa` も、それと比べる
+//! （選ばれたときに取ると、それまでにほかで書き換えられた中身を読んだものとみなし、黙って上書きしてしまう）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskCheck, Document, TabName, Verdict, WriteTarget,
+    Changes, CloseCheck, DiskCheck, DiskStamp, Document, TabName, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -18,6 +22,7 @@ use zz_core::text::StringText;
 use zz_core::vim::Overwrite;
 
 use crate::document_view::DocumentView;
+use crate::host::Host;
 use crate::session::SessionTab;
 use crate::tab_content::TabContent;
 
@@ -45,18 +50,43 @@ pub(super) struct Deferred {
     session_tab: SessionTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
     title: TabName,
+    /// 保存していない変更を残したファイルのタブの、戻したときのディスクの印（ファイルがなければ `None`）。
+    /// ファイルを読み直すタブは、読む前に取るので持たない
+    disk: Option<DiskStamp>,
 }
 
 impl Deferred {
-    pub(super) fn new(session_tab: SessionTab) -> Self {
+    /// 戻したタブ 1 つ。保存していない変更を残したファイルのタブだけ、ここでディスクの印を取る
+    pub(super) fn new(session_tab: SessionTab, host: &dyn Host) -> Self {
         let head = session_tab.text.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
-        Self { session_tab, title }
+        let disk = match session_tab.text {
+            Some(_) => session_tab
+                .snapshot
+                .location
+                .path()
+                .and_then(|path| host.disk_stamp(path)),
+            None => None,
+        };
+        Self {
+            session_tab,
+            title,
+            disk,
+        }
     }
 
-    /// 画面を作るために中身を渡す
-    pub(super) fn into_session_tab(self) -> SessionTab {
-        self.session_tab
+    /// 画面を作るための中身
+    pub(super) fn session_tab(&self) -> &SessionTab {
+        &self.session_tab
+    }
+
+    /// 画面を作るときに文書に渡すディスクの印（`Document::set_disk`）。保存していない変更を残したタブは、戻したとき
+    /// に取ったもの。ファイルを読み直すタブは、今（読む前に）取る
+    pub(super) fn disk_for_opening(&self, host: &dyn Host) -> Option<DiskStamp> {
+        match self.session_tab.text {
+            Some(_) => self.disk,
+            None => self.path().and_then(|path| host.disk_stamp(path)),
+        }
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
@@ -166,13 +196,18 @@ impl TabSlot {
     }
 
     /// `:wa` で自分のファイルに書くのを通すか（読んだあとにほかで書き換えられていれば、`!` がなければ止める）。
-    /// まだ作っていないタブは通す（ディスクの印は、作るときに取る）
-    pub(super) fn judge_disk(&self, check: DiskCheck, cx: &App) -> Verdict {
+    /// まだ作っていないタブは、戻したときに取った印と `host` で取ったディスクの今の印を、画面と同じ規則で比べる
+    pub(super) fn judge_disk(&self, check: DiskCheck, host: &dyn Host, cx: &App) -> Verdict {
         match self {
             Self::Shown { content, .. } => content
                 .document()
                 .map_or(Verdict::Allow, |view| view.read(cx).judge_disk(check)),
-            Self::Deferred(_) => Verdict::Allow,
+            Self::Deferred(deferred) => {
+                let now = deferred.path().and_then(|path| host.disk_stamp(path));
+                let mut document = document(&deferred.session_tab);
+                document.set_disk(deferred.disk);
+                document.judge_disk(now, check)
+            }
         }
     }
 
@@ -228,6 +263,7 @@ mod tests {
     use zz_core::app::tabs::{Pin, TabId};
 
     use super::*;
+    use crate::host::memory::MemoryHost;
 
     fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
         let mut snapshot = Document::scratch().snapshot();
@@ -245,11 +281,35 @@ mod tests {
 
     #[test]
     fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
-        let file = Deferred::new(session_tab(Location::File(PathBuf::from("/w/a.txt")), None));
+        let host = MemoryHost::default();
+        let deferred = |location, text| Deferred::new(session_tab(location, text), &host);
+        let file = deferred(Location::File(PathBuf::from("/w/a.txt")), None);
         assert_eq!(file.title, TabName::Text("a.txt".to_string()));
-        let scratch = Deferred::new(session_tab(Location::Scratch, Some("\n  memo  \nrest")));
+        let scratch = deferred(Location::Scratch, Some("\n  memo  \nrest"));
         assert_eq!(scratch.title, TabName::Text("memo".to_string()));
-        let blank = Deferred::new(session_tab(Location::Scratch, Some(" \n")));
+        let blank = deferred(Location::Scratch, Some(" \n"));
         assert_eq!(blank.title, TabName::Untitled);
+    }
+
+    /// 戻したときにディスクの印を取るのは、保存していない変更を残したファイルのタブだけ（読み直すタブは読む前に取る）
+    #[test]
+    fn only_a_file_tab_that_keeps_its_text_takes_the_stamp_when_restored() {
+        let host = MemoryHost::default().with_file("/w/a.txt", "abc\n");
+        let path = || Location::File(PathBuf::from("/w/a.txt"));
+        let stamp = host.disk_stamp(Path::new("/w/a.txt"));
+        assert!(stamp.is_some());
+        let unsaved = Deferred::new(session_tab(path(), Some("edited\n")), &host);
+        assert_eq!(unsaved.disk, stamp);
+        let saved = Deferred::new(session_tab(path(), None), &host);
+        assert_eq!(saved.disk, None);
+        let scratch = Deferred::new(session_tab(Location::Scratch, Some("memo")), &host);
+        assert_eq!(scratch.disk, None);
+        // 画面を作るときは、読み直すタブだけ今の印を取る
+        host.write_file("/w/a.txt", "from elsewhere\n");
+        let now = host.disk_stamp(Path::new("/w/a.txt"));
+        assert_ne!(now, stamp);
+        assert_eq!(unsaved.disk_for_opening(&host), stamp);
+        assert_eq!(saved.disk_for_opening(&host), now);
+        assert_eq!(scratch.disk_for_opening(&host), None);
     }
 }

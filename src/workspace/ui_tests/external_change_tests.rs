@@ -1,19 +1,21 @@
 //! 読んだあとにほかのアプリが書き換えたファイルを、黙って上書き保存しない: ウインドウの道。
 //!
 //! Vim を使わないときの保存のキー（Cmd-S。Linux は Ctrl-S）とメニュー（Action）、パレットの「保存（ほかの変更を
-//! 上書き）」と「ファイルを読み直す」、Vim の `:wa`、セッションから戻したタブ。1 つのタブの中の決まりは
-//! `document_view` の `ui_tests/external_change.rs`。
+//! 上書き）」と「ファイルを読み直す」、Vim の `:wa`、セッションから戻したタブ（選んで画面を作る前に書き換えられた
+//! ものも）。1 つのタブの中の決まりは `document_view` の `ui_tests/external_change.rs`。
 
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::Changes;
 
 use super::{
-    act, file, input, last_notice, open_path, open_with, press, primary, selected_document_text,
-    session, with_vim, without_vim,
+    act, file, input, last_notice, open_path, open_with, press, primary, scratch,
+    selected_document_text, session, with_vim, without_vim,
 };
-use crate::actions::{ReloadFile, Save, SaveOverwriting, ToggleCommandPalette};
+use crate::actions::{ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
+use crate::session::Session;
 use crate::workspace::Workspace;
 
 /// Vim を使わないときに止めた知らせ（仮の文言）
@@ -44,6 +46,13 @@ fn run_from_palette(cx: &mut VisualTestContext, command: &str) {
 
 fn host() -> Arc<MemoryHost> {
     Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"))
+}
+
+/// Vim の `:` のコマンドを打って実行する
+fn run_command(cx: &mut VisualTestContext, command: &str) {
+    press(cx, ":");
+    input(cx, command);
+    press(cx, "enter");
 }
 
 /// Vim を使わないとき: 保存のキーもメニュー（Action）も止まり、パレットの項目を添えて知らせる。
@@ -130,18 +139,14 @@ fn write_all_skips_files_changed_elsewhere(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/b.txt");
     input(cx, "x");
     host.write_file("/w/a.txt", "from vim\n");
-    press(cx, ":");
-    input(cx, "wa");
-    press(cx, "enter");
+    run_command(cx, "wa");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
         Some("Files changed elsewhere were not saved (:wa! to overwrite): a.txt")
     );
-    press(cx, ":");
-    input(cx, "wa!");
-    press(cx, "enter");
+    run_command(cx, "wa!");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
 }
 
@@ -163,4 +168,69 @@ fn a_restored_tab_is_guarded_from_when_it_was_restored(cx: &mut TestAppContext) 
         shown_message(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
+}
+
+/// 選んでいる空のスクラッチパッドと、保存していない変更を残した `a.txt` のタブ（選んでいないので、画面はまだ作らない）
+fn unsaved_tab_not_selected() -> Session {
+    let mut edited = file(2, "/w/a.txt");
+    edited.snapshot.changes = Changes::Unsaved;
+    edited.text = Some("unsaved\n".into());
+    session(vec![scratch(1, ""), edited], 1)
+}
+
+/// 保存していない変更を残して戻したタブは、選ぶ前（画面を作る前）にほかで書き換えられても、戻したときの印と比べて
+/// 止める（選んだときのファイルを、読んだものとみなさない）
+#[gpui_kit::test]
+fn a_restored_tab_with_unsaved_changes_is_guarded_before_it_is_selected(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, Some(unsaved_tab_not_selected()), with_vim());
+    host.write_file("/w/a.txt", "from vim\n");
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("unsaved\n")
+    );
+    act(cx, Save);
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+}
+
+/// `:wa` は、まだ画面を作っていないタブも、戻したあとにほかで書き換えられていれば書かずに飛ばし、飛ばしたタブを
+/// 知らせる。`:wa!` は上書きする
+#[gpui_kit::test]
+fn write_all_skips_tabs_not_yet_created_whose_files_changed_elsewhere(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, Some(unsaved_tab_not_selected()), with_vim());
+    host.write_file("/w/a.txt", "from vim\n");
+    run_command(cx, "wa");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Files changed elsewhere were not saved (:wa! to overwrite): a.txt")
+    );
+    run_command(cx, "wa!");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"unsaved\n"[..]));
+}
+
+/// 保存済みのまま戻したタブは、選んだときにファイルを読み直す。それまでのほかの変更も読んだものに入るので、
+/// 止めずに保存する
+#[gpui_kit::test]
+fn a_restored_tab_without_unsaved_changes_reads_the_changes_made_before_it_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    host.write_file("/w/a.txt", "from vim\n");
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("from vim\n")
+    );
+    input(cx, "x");
+    act(cx, Save);
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"rom vim\n"[..]));
 }
