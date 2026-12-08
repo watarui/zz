@@ -98,11 +98,6 @@
           packages = [
             (toolchain pkgs)
             pkgs.pkg-config
-            # 画面のない動作確認（`cargo xtask shot`）: 画面のない Wayland のコンポジタと、スクリーンショット。
-            # キーとマウスは xtask が仮想のキーボード・マウスとして送る。配布物（packages.default）には入れない
-            # sway の包み（pkgs.sway）は D-Bus がないと dbus-run-session を挟んで失敗するので、包まないものを使う
-            pkgs.sway-unwrapped
-            pkgs.grim
           ];
           buildInputs = buildLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
