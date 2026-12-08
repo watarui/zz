@@ -281,6 +281,45 @@ fn a_file_changed_while_zz_was_closed_is_noticed_at_the_next_start(cx: &mut Test
     );
 }
 
+/// 保存済みのまま閉じ、閉じている間にほかで書き換えられたら、次の起動では黙って新しい中身を読む（知らせない。
+/// 選んでいるタブは起動したときに、選んでいないタブは選んだときに読む）。読んだものと比べるので、保存も止めない
+#[gpui_kit::test]
+fn a_saved_file_changed_while_zz_was_closed_is_read_silently_at_the_next_start(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
+    let at_quit = host.last_session().expect("the session is written");
+    host.write_file("/w/a.txt", "a from vim\n");
+    host.write_file("/w/b.txt", "b from vim\n");
+
+    let (workspace, cx) = open_with(cx, &host, Some(at_quit), with_vim());
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("b from vim\n")
+    );
+    assert_eq!(shown_message(&workspace, cx), None);
+    input(cx, "x");
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b" from vim\n"[..]));
+    input(cx, "gT");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("a from vim\n")
+    );
+    assert_eq!(shown_message(&workspace, cx), None);
+    input(cx, "x");
+    run_command(cx, "w");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b" from vim\n"[..]));
+}
+
 /// 保存済みのまま戻したタブは、選んだときにファイルを読み直す。それまでのほかの変更も読んだものに入るので、
 /// 止めずに保存する
 #[gpui_kit::test]
