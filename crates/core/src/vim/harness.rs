@@ -128,6 +128,12 @@ impl Harness {
         self.history.undo_steps()
     }
 
+    /// やり直せる段の数
+    #[must_use]
+    pub fn redo_steps(&self) -> usize {
+        self.history.redo_steps()
+    }
+
     #[must_use]
     pub fn mode(&self) -> ModeKind {
         self.vim.mode()

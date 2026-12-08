@@ -1424,6 +1424,9 @@ struct UndoSteps {
     key: KeyTyped,
     /// zz の元に戻せる段がこの数より多くないときに `u` を打つと、Neovim と違う段を戻す
     reaches: Option<usize>,
+    /// 何も変えない段を Neovim が作ったとき、zz にやり直せる段があった（Neovim は段を作ってやり直せる段を捨て、
+    /// zz は残すので、`Ctrl-R` が違う。zz がテキストを変えてやり直せる段を捨てるまで）
+    redo_kept: bool,
 }
 
 /// 今のコマンド（Normal モードで何も待っていないときから打ったもの）について
@@ -1518,7 +1521,9 @@ impl UndoSteps {
             || command.keys == self.change_keys;
         if change && text == command.start && (command.typed || !command.entered) {
             self.reach(vim.undo_steps());
+            self.redo_kept |= vim.redo_steps() > 0;
         }
+        self.redo_kept &= vim.redo_steps() > 0;
     }
 
     /// zz の元に戻せる段が `steps` より多くないときに `u` を打つと、Neovim と違う段を戻す
@@ -1526,14 +1531,17 @@ impl UndoSteps {
         self.reaches = Some(self.reaches.map_or(steps, |reaches| reaches.max(steps)));
     }
 
-    /// 次に `key` を打つと、Neovim と違う段を戻す（回数付きの `u` は、戻す段のどれかが違えば）
+    /// 次に `key` を打つと、Neovim と違う段を戻す（回数付きの `u` は、戻す段のどれかが違えば）か、Neovim が捨てた
+    /// 段をやり直す（`Ctrl-R`）
     fn reached(&self, vim: &Harness, key: &str) -> bool {
         let count = vim.vim.pending.count.unwrap_or(1);
-        key == "u"
-            && rewinds(vim, key)
-            && self
-                .reaches
-                .is_some_and(|reaches| vim.undo_steps() < reaches + count)
+        rewinds(vim, key)
+            && match key {
+                "u" => self
+                    .reaches
+                    .is_some_and(|reaches| vim.undo_steps() < reaches + count),
+                _ => self.redo_kept && vim.redo_steps() > 0,
+            }
     }
 }
 
@@ -2622,6 +2630,9 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("\n|\na", ":m0<CR>u"),
         ("ab\n|ab", ":m0<CR>Gu"),
         ("ab\n|ab", "ma:'am0<CR>Gu"),
+        // やり直せる段があるときの、何も変えない変更のあとの `Ctrl-R`（Neovim はやり直す段を捨てている）
+        ("|ab\ncd", "xu<<<C-r>"),
+        ("|ab\ncd", "xujguu<C-r>"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2637,6 +2648,9 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", "i<C-r>a<Esc>u"),
         ("|ab", "<<xu"),
         ("|ab", "<<x<C-r>"),
+        ("|ab\ncd", "xu<C-r>"),
+        ("|ab\ncd", "xu<<x<C-r>"),
+        ("|ab\ncd", "xu<<xu<C-r>"),
         ("a|b", "RZ<BS>Y<Esc>u"),
         ("ab |cd", "RZ<C-w>Y<Esc>u"),
         ("|1", "<C-a>u"),
