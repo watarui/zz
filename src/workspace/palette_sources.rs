@@ -105,9 +105,10 @@ impl Workspace {
         self.open_palette(
             PaletteScope::Themes,
             |_, _, cx| {
-                // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す
+                // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す。読めなかったものは
+                // 読むときにファイルの名前だけでログに書くので、フォルダの名前を含む文面は debug に
                 for problem in crate::theme::load(cx) {
-                    log::warn!("{problem}");
+                    log::debug!("{problem}");
                 }
                 PaletteContent::Themes {
                     names: crate::theme::names(cx),

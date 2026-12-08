@@ -224,8 +224,11 @@ pub(super) fn open_from_session<E: Display>(
                     Arc::from(loaded.text)
                 }
                 Err(error) => {
-                    log::warn!("cannot reopen {}: {error}", path.display());
-                    return Err(tf!("Cannot open {}: {}", path.display(), error));
+                    // ふだんも残る行にはファイルの名前だけを書き、フォルダの名前を含む文面は debug に
+                    log::warn!("cannot reopen {}: {error}", crate::logger::name_of(path));
+                    let message = tf!("Cannot open {}: {}", path.display(), error);
+                    log::debug!("{message}");
+                    return Err(message);
                 }
             }
         }
@@ -259,7 +262,11 @@ fn mixed_record<E: Display>(
     match read_again(path, snapshot.encoding, read) {
         Ok(loaded) => judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original,
         Err(error) => {
-            log::warn!("cannot reread line endings of {}: {error}", path.display());
+            log::warn!(
+                "cannot reread line endings of {}: {error}",
+                crate::logger::name_of(path)
+            );
+            log::debug!("cannot reread line endings of {}", path.display());
             None
         }
     }

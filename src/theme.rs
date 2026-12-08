@@ -438,12 +438,17 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
             .map_err(|error| error.to_string())
             .and_then(|text| register(&text, cx));
         if let Err(error) = loaded {
-            log::warn!("theme {} failed to load: {error}", path.display());
+            // ふだんも残る行にはファイルの名前だけを書く（フォルダの名前は知らせの文面にだけ）
+            log::warn!(
+                "theme {} failed to load: {error}",
+                crate::logger::name_of(&path)
+            );
             problems.push(tf!("Cannot read theme {}: {}", path.display(), error));
         }
     }
     for (name, text) in BUNDLED {
         if let Err(error) = register(text, cx) {
+            log::warn!("built-in theme {name} failed to load: {error}");
             problems.push(tf!("Cannot read the built-in theme {}: {}", name, error));
         }
     }
