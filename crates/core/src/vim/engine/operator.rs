@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
+use crate::vim::effect::VimEffect;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Visual, VisualKind};
 use crate::vim::text::{Column, DisplayColumn, VimText};
@@ -222,12 +223,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(VisualKind::Block) => {
                 let (to, _) = self.forced(to, kind, VisualKind::Char);
                 self.clear_pending();
-                self.vim.mode = Mode::Visual(Visual {
+                let visual = Visual {
                     kind: VisualKind::Block,
                     anchor: from,
                     head: to,
-                });
+                };
+                self.vim.mode = Mode::Visual(visual);
+                let since = self.out.len();
                 self.apply_visual_operator(operator);
+                // 元に戻す段が覚えるカーソルは、Visual モードの矩形と同じく左上の角（オペレータが自分で出したもの
+                // はそのまま）
+                if !self.out[since..]
+                    .iter()
+                    .any(|effect| matches!(effect, VimEffect::CursorBeforeChange(_)))
+                {
+                    self.change_from_before_edits(self.visual_change_from(visual));
+                }
                 None
             }
             Some(force) => {

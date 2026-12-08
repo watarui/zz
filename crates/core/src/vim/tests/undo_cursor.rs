@@ -185,6 +185,20 @@ fn visual_operators_land_on_the_front_of_the_selection() {
     ]);
 }
 
+/// オペレータのあとの `Ctrl-V`（矩形にする）も、Visual の矩形と同じく左上の角（Neovim は当てる前にカーソルを
+/// そこへ動かす）
+#[test]
+fn operators_made_blockwise_land_on_the_top_left_corner() {
+    check(&[
+        ((1, 8), "g~<C-v>b", (1, 4), (1, 4)),
+        ((2, 9), "g~<C-v>b", (2, 6), (2, 6)),
+        ((2, 9), "d<C-v>-", (1, 4), (1, 4)),
+        ((2, 9), "g~<C-v>-", (1, 4), (1, 4)),
+        ((2, 9), "c<C-v>-Z<Esc>", (1, 4), (1, 4)),
+        ((2, 9), "><C-v>-", (1, 4), (1, 4)),
+    ]);
+}
+
 /// Insert・置換モードは、最初に文字を変えたときのカーソル
 #[test]
 fn typing_lands_where_it_first_changed_the_text() {
