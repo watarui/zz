@@ -30,7 +30,7 @@ pub fn syntax_dir() -> Option<PathBuf> {
     Some(config_file()?.parent()?.join("syntax"))
 }
 
-/// スクラッチパッドやタブの並びを保存するフォルダ。
+/// 無題のタブやタブの並びを保存するフォルダ。
 /// macOS は `~/Library/Application Support/zz`、Linux は `$XDG_DATA_HOME/zz`（なければ `~/.local/share/zz`）
 pub fn data_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "macos") {

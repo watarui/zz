@@ -38,7 +38,7 @@ pub fn shorten_middle(name: &str, max: usize) -> Cow<'_, str> {
     }
     // `…` の分を除いた、名前に使える幅
     let budget = max.saturating_sub(1);
-    // すでに末尾を `…` で切ってある名前（スクラッチパッドの長い 1 行目）は、もう一度末尾で切る
+    // すでに末尾を `…` で切ってある名前（無題のタブの長い 1 行目）は、もう一度末尾で切る
     // （中ほどで切ると `…` が 2 つになる）
     if let Some(cut) = name.strip_suffix(ELLIPSIS) {
         return Cow::Owned(format!("{}{ELLIPSIS}", prefix_within(cut, budget)));
@@ -130,7 +130,7 @@ mod tests {
             shorten_middle(".a-long-hidden-file-name", 16),
             ".a-long-…le-name"
         );
-        // 文の中の `.`（スクラッチパッドの名前は先頭の行）は拡張子にしない
+        // 文の中の `.`（無題のタブの名前は先頭の行）は拡張子にしない
         assert_eq!(
             shorten_middle("Hello. This is a memo of today", 16),
             "Hello. T…f today"
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(shorten_middle("abcdef.rs", 5), "a….rs");
     }
 
-    /// すでに末尾を `…` で切ってある名前（スクラッチパッドの長い 1 行目）は、もう一度末尾で切る（`…` は 1 つ）
+    /// すでに末尾を `…` で切ってある名前（無題のタブの長い 1 行目）は、もう一度末尾で切る（`…` は 1 つ）
     #[test]
     fn a_name_already_cut_at_the_end_keeps_a_single_ellipsis() {
         assert_eq!(

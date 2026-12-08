@@ -231,7 +231,7 @@ fn reopening_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppConte
     assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
 }
 
-/// スクラッチパッドは開き直すファイルがないので、文字コードのメニューは保存するものだけ
+/// 無題のタブは開き直すファイルがないので、文字コードのメニューは保存するものだけ
 #[gpui_kit::test]
 fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -297,7 +297,7 @@ fn an_untitled_tab_has_no_permission_menu(cx: &mut TestAppContext) {
     });
 }
 
-/// コマンドパレットからファイルの操作を選んでも、スクラッチパッドには当てるファイルがない
+/// コマンドパレットからファイルの操作を選んでも、無題のタブには当てるファイルがない
 #[gpui_kit::test]
 fn file_actions_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

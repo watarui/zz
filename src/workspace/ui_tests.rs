@@ -161,7 +161,7 @@ fn open_wrapped<'a, V: Render>(
     (workspace, cx)
 }
 
-/// Vim を ON にして、中身が `abc` のスクラッチパッド 1 つで始める
+/// Vim を ON にして、中身が `abc` の無題のタブ 1 つで始める
 fn open_vim<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
@@ -312,7 +312,7 @@ fn last_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
     notices_shown(workspace, cx).pop()
 }
 
-/// スクラッチパッドのタブ（`text` を持つ）
+/// 無題のタブ（`text` を持つ）
 fn untitled(id: u128, text: &str) -> SessionTab {
     SessionTab {
         tab: Tab {
@@ -354,7 +354,7 @@ fn session(tabs: Vec<SessionTab>, selected: u128) -> Session {
     }
 }
 
-/// 中身のないスクラッチパッド `1`〜`count` を並べ、`selected` を選んでいるセッション
+/// 中身のない無題のタブ `1`〜`count` を並べ、`selected` を選んでいるセッション
 fn empty_tabs(count: u128, selected: u128) -> Session {
     session((1..=count).map(|id| untitled(id, "")).collect(), selected)
 }
@@ -578,7 +578,7 @@ fn plugin_folders_are_created_before_opening(cx: &mut TestAppContext) {
     );
 }
 
-/// 「Finder で表示」は、選んでいるタブのファイルを親のフォルダで選ぶ（スクラッチパッドでは何もしない）
+/// 「Finder で表示」は、選んでいるタブのファイルを親のフォルダで選ぶ（無題のタブでは何もしない）
 #[gpui_kit::test]
 fn reveal_selects_the_file_of_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));

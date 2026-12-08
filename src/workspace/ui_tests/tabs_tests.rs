@@ -381,7 +381,7 @@ fn settings_and_log_that_cannot_be_opened_are_reported(cx: &mut TestAppContext) 
 
 // ---- Vim のタブのコマンド ----
 
-/// `:wa` は保存先のあるタブの変更をすべて保存する。スクラッチパッドは保存先を尋ねないので除く
+/// `:wa` は保存先のあるタブの変更をすべて保存する。無題のタブは保存先を尋ねないので除く
 #[gpui_kit::test]
 fn vim_write_all_saves_changed_files_but_not_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -469,7 +469,7 @@ fn vim_edit_expands_the_tilde_to_the_home_folder_of_the_host(cx: &mut TestAppCon
     );
 }
 
-/// スクラッチパッドからの `:e 名前` は、`:sav` `:r` と同じくホームフォルダから開く
+/// 無題のタブからの `:e 名前` は、`:sav` `:r` と同じくホームフォルダから開く
 #[gpui_kit::test]
 fn vim_edit_from_an_untitled_tab_opens_relative_to_the_home_folder(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -508,7 +508,7 @@ fn vim_edit_opens_relative_to_the_home_folder_when_the_folder_is_gone(cx: &mut T
     );
 }
 
-/// ホームフォルダが決まっていなければ、スクラッチパッドからの `:e 名前` は `/` から開く
+/// ホームフォルダが決まっていなければ、無題のタブからの `:e 名前` は `/` から開く
 #[gpui_kit::test]
 fn vim_edit_from_an_untitled_tab_without_a_home_folder_opens_relative_to_the_root(
     cx: &mut TestAppContext,

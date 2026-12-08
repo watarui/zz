@@ -13,7 +13,7 @@
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
-//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空のスクラッチパッドを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
+//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
@@ -114,7 +114,7 @@ pub struct Workspace {
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
     /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
     startup_problems: Vec<String>,
-    /// 起動のときにあったスクラッチパッド（セッションから戻したもの・戻すタブがなくて作ったもの）。
+    /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
     startup_untitled_tabs: Vec<TabId>,
     _lifecycle: [Subscription; 4],
@@ -146,7 +146,7 @@ pub enum Open {
 }
 
 impl Workspace {
-    /// 保存しておいたセッションがあれば戻し、なければ空のスクラッチパッドで始める（中身が空のスクラッチパッドは、
+    /// 保存しておいたセッションがあれば戻し、なければ空の無題のタブで始める（中身が空の無題のタブは、
     /// 戻したものも作ったものも、引数で開けたものがあれば閉じる: [`Self::open_arguments`]）。
     /// 戻すときは、選んでいるタブだけファイルを読んで画面を作る（ほかは選ばれたときに）。
     /// `problems` は選んでいるタブのステータスバーに出す
@@ -202,9 +202,9 @@ impl Workspace {
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Untitled, window, cx);
         }
-        // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空のスクラッチパッドを作る）
+        // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）
         this.load_selected_deferred(window, cx);
-        // 起動のときにあったスクラッチパッド（保存先のない文書のタブ）。作ったものも戻したものも同じに扱う
+        // 起動のときにあった無題のタブ（保存先のない文書のタブ）。作ったものも戻したものも同じに扱う
         this.startup_untitled_tabs = this
             .slots_in_order()
             .filter(|(_, slot)| slot.is_document() && slot.path(cx).is_none())
@@ -455,7 +455,7 @@ impl Workspace {
     }
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
-    /// （最後のタブなら空のスクラッチパッドを開いてから）、次に選ばれたタブで知らせる
+    /// （最後のタブなら空の無題のタブを開いてから）、次に選ばれたタブで知らせる
     fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut failures = Vec::new();
         loop {
@@ -580,7 +580,7 @@ impl Workspace {
                 TabsEffect::Show(_) => self.focus_selected(window, cx),
                 TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。
-                    // スクラッチパッドと差分ビューアにはパスがない）
+                    // 無題のタブと差分ビューアにはパスがない）
                     if let Some(path) = self.slots.remove(&id).and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
@@ -639,7 +639,7 @@ impl Workspace {
         self.selected_content()?.document()
     }
 
-    /// 選んでいるタブのファイルの場所（スクラッチパッドや差分なら `None`）
+    /// 選んでいるタブのファイルの場所（無題のタブや差分なら `None`）
     fn selected_path(&self, cx: &App) -> Option<PathBuf> {
         self.selected_document()?
             .read(cx)
@@ -721,7 +721,7 @@ impl Workspace {
         }
     }
 
-    /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（スクラッチパッドは尋ねないので除く）。
+    /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（無題のタブは尋ねないので除く）。
     /// 読み取り専用のタブと、読んだあとにほかで書き換えられたファイルのタブは、`!` がなければ書かずに飛ばし、
     /// 飛ばしたタブを知らせる（Vim と同じく書かない）。
     /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）

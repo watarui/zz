@@ -1,4 +1,4 @@
-//! セッション（タブの並びとスクラッチパッド）の書き出しと復元。
+//! セッション（タブの並びと無題のタブ）の書き出しと復元。
 //!
 //! 変わってから少し待って `session.json` に書き出す（[`crate::session`]）。終了するとき・ウインドウを
 //! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionPersister`] が順に通す。
@@ -172,7 +172,7 @@ impl SessionPersister {
 
 /// 保存しておいたセッションからタブの並びを戻す。ファイルは読まず、画面も作らない（選ばれたときに
 /// [`open_from_session`] で開く）。同じ ID は最初のものだけ。返す中身は並び（[`Tabs`]）のタブと 1 対 1 に対応する。
-/// 1 つもなければ、ID 1 のタブ 1 つの並びと空の中身を返す（呼び出し側が空のスクラッチパッドを載せる）
+/// 1 つもなければ、ID 1 のタブ 1 つの並びと空の中身を返す（呼び出し側が空の無題のタブを載せる）
 pub(super) fn restore(session: Option<Session>) -> (Tabs, Vec<SessionTab>) {
     let (session_tabs, selected) = session.map_or((Vec::new(), None), |s| (s.tabs, s.selected));
     let mut kept: Vec<SessionTab> = Vec::new();
@@ -279,7 +279,7 @@ mod tests {
         }
     }
 
-    /// スクラッチパッド（`text` を持つ）
+    /// 無題のタブ（`text` を持つ）
     fn untitled(n: u128, text: &str, cursor: usize) -> SessionTab {
         SessionTab {
             tab: tab(n),
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(written, [vec![2]]);
     }
 
-    /// セッションがなければ、ID 1 のタブ 1 つ（中身は呼び出し側が空のスクラッチパッドにする）
+    /// セッションがなければ、ID 1 のタブ 1 つ（中身は呼び出し側が空の無題のタブにする）
     #[test]
     fn no_session_gives_one_tab_with_nothing_saved() {
         let (tabs, session_tabs) = restore(None);

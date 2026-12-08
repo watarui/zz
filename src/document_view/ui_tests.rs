@@ -152,7 +152,7 @@ fn open_restored<'a>(
     })
 }
 
-/// スクラッチパッドを見えないウインドウに出す
+/// 無題のタブを見えないウインドウに出す
 fn open_untitled<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
@@ -207,7 +207,7 @@ fn text_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize
     view.read_with(cx, |view, cx| view.editor.read(cx).cursor())
 }
 
-/// 開いているファイル（スクラッチパッドなら `None`）
+/// 開いているファイル（無題のタブなら `None`）
 fn path(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<std::path::PathBuf> {
     view.read_with(cx, |view, _| view.path().map(std::path::Path::to_path_buf))
 }

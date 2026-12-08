@@ -39,13 +39,13 @@ use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 /// ドキュメントの置き場所
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
-    /// ファイルに結び付いていないスクラッチパッド
+    /// ファイルに結び付いていない無題のタブ
     Untitled,
     File(PathBuf),
 }
 
 impl Location {
-    /// ファイルの場所（スクラッチパッドなら `None`）
+    /// ファイルの場所（無題のタブなら `None`）
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match self {
@@ -201,7 +201,7 @@ pub enum DocumentEvent {
         /// 保存した内容の改行の記録（[`Document::after_save`]。既定だけで同じに書けるなら `None`）
         original_line_endings: Option<OriginalLineEndings>,
         /// 保存先のパスから Shell が判定した言語。
-        /// スクラッチパッドを保存して、言語がプレーンテキストのときだけ使う
+        /// 無題のタブを保存して、言語がプレーンテキストのときだけ使う
         detected: Language,
         /// 書いたあとに取ったディスクの印（取れなければ `None`）
         disk: Option<DiskStamp>,
@@ -237,7 +237,7 @@ pub enum DocumentEffect {
     MoveCursor(usize),
     /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
-    /// スクラッチパッド・セッションを書き出す（persist。間引くのは Shell）
+    /// セッション（タブの並びと無題のタブ）を書き出す（persist。間引くのは Shell）
     Persist,
     Notify(DocumentNotice),
 }
@@ -289,20 +289,20 @@ impl std::fmt::Display for DocumentNotice {
 
 /// タブやウィンドウのタイトル。
 ///
-/// 空のスクラッチパッドの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
+/// 空の無題のタブの「Untitled」は画面の言語で見せるので、文字列にせず区別して返す
 /// （ファイル名や本文の行は訳さない。同じ文字列の行を訳してしまわないよう、型で分ける）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabName {
-    /// ファイル名か、スクラッチパッドの最初の空でない行
+    /// ファイル名か、無題のタブの最初の空でない行
     Text(String),
-    /// 空のスクラッチパッド
+    /// 空の無題のタブ
     Untitled,
 }
 
-/// 空のスクラッチパッドのタイトル（英語。対訳表のキー）
+/// 空の無題のタブのタイトル（英語。対訳表のキー）
 const UNTITLED: &str = crate::text!("Untitled");
 
-/// スクラッチパッドのタイトル（[`Document::title`]）は、テキストの先頭からこのバイト数より前で始まる行だけを見る
+/// 無題のタブのタイトル（[`Document::title`]）は、テキストの先頭からこのバイト数より前で始まる行だけを見る
 /// （大きなテキストを読み切らない）
 const TITLE_LOOKS_AT: usize = 400;
 
@@ -340,7 +340,7 @@ pub enum Verdict {
 pub enum WriteTarget {
     /// このタブのファイル（別の名前で指していても同じファイルなら）。保存・`:w`・`:wa`
     OwnFile,
-    /// 別のファイル（名前を付けて保存・`:sav`）。スクラッチパッドの保存も
+    /// 別のファイル（名前を付けて保存・`:sav`）。無題のタブの保存も
     OtherFile,
 }
 
@@ -401,7 +401,7 @@ pub struct Document {
     language: Language,
     /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
     revision: Revision,
-    /// ファイル（スクラッチパッドなら作ったとき）と同じテキストの版。分からなければ（保存していない変更を残して
+    /// ファイル（無題のタブなら作ったとき）と同じテキストの版。分からなければ（保存していない変更を残して
     /// 戻したタブ）`None`。今の版がこれと同じなら、テキストに保存していない変更はない
     saved: Option<Revision>,
     /// 保存したあとに文字コード・改行コードを変えたか（テキストは同じでも、保存し直す必要がある）
@@ -416,7 +416,7 @@ pub struct Document {
     next_change: ChangeSource,
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
     tracked_check: TrackedCheck,
-    /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（スクラッチパッド・印を取れなかった）
+    /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
     /// `None` で、保存の前に確かめない。セッションから戻したタブは戻したときの印（[`Self::set_disk`]）
     disk: Option<DiskStamp>,
 }
@@ -454,7 +454,7 @@ impl Default for Document {
 }
 
 impl Document {
-    /// 空のスクラッチパッド
+    /// 空の無題のタブ
     #[must_use]
     pub fn untitled() -> Self {
         Self {
@@ -477,7 +477,7 @@ impl Document {
         }
     }
 
-    /// 差分の一覧（読み取り専用のスクラッチパッド）。折り返すかは作るときに決める（差分ビューアが、並べ方と
+    /// 差分の一覧（読み取り専用の無題のタブ）。折り返すかは作るときに決める（差分ビューアが、並べ方と
     /// 選んだものから決めた値。設定を読み直しても、このタブとして選んだものと同じく変えない）。
     ///
     /// 作ったあとで決めると、エディタコンポーネントは最初に配置する前に折り返しを入れられ、幅 0 で全文を折り返す
@@ -498,7 +498,7 @@ impl Document {
         }
     }
 
-    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド。作ったときから読み取り専用なので、
+    /// zz が作った中身（キーの台帳）を見せる、読むだけの無題のタブ。作ったときから読み取り専用なので、
     /// 切り替えの知らせは出さない
     #[must_use]
     pub fn disposable(language: Language) -> Self {
@@ -733,7 +733,7 @@ impl Document {
             .filter(|_| self.options.table.resolve(config.csv.table))
     }
 
-    /// タブやウィンドウのタイトル。スクラッチパッドは最初の空でない行（40 文字まで）
+    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）
     #[must_use]
     pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> TabName {
         const LIMIT: usize = 40;
@@ -888,7 +888,7 @@ impl Document {
         ]
     }
 
-    /// ファイルに保存した: 保存先と保存した版を覚える。スクラッチパッドなら保存先から言語も決める
+    /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める
     fn saved(
         &mut self,
         path: PathBuf,
@@ -981,7 +981,7 @@ impl Document {
         }
     }
 
-    /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（スクラッチパッドは変えない）。
+    /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（無題のタブは変えない）。
     /// テキストを元に戻しても、保存するまで保存していない変更のまま
     fn mark_format_changed(&mut self) {
         if let Location::File(_) = self.location {
@@ -1044,9 +1044,9 @@ impl Document {
         }
     }
 
-    /// 使い捨てのタブか: 読むだけで、作ったときのまま（利用者の編集がない）のスクラッチパッド。中身は zz が
+    /// 使い捨てのタブか: 読むだけで、作ったときのまま（利用者の編集がない）の無題のタブ。中身は zz が
     /// 作ったもの（キーの台帳・差分の一覧）なので、閉じても失うものがなく、作り直せるので次の起動に残さない。
-    /// 編集できるようにして書けば、ふつうのスクラッチパッドになる
+    /// 編集できるようにして書けば、ふつうの無題のタブになる
     #[must_use]
     pub fn is_disposable(&self) -> bool {
         self.location == Location::Untitled
@@ -1054,7 +1054,7 @@ impl Document {
             && self.changes() == Changes::Saved
     }
 
-    /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）スクラッチパッドは
+    /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）無題のタブは
     /// 確かめる。使い捨てのタブ（[`Self::is_disposable`]）は確かめない
     #[must_use]
     pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
@@ -1079,7 +1079,7 @@ impl Document {
 pub enum Loss {
     /// ファイルに保存していない変更
     UnsavedChanges,
-    /// スクラッチパッドの中身
+    /// 無題のタブの中身
     UntitledContent,
 }
 

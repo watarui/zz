@@ -170,7 +170,7 @@ fn a_restored_tab_is_guarded_from_when_it_was_restored(cx: &mut TestAppContext) 
     );
 }
 
-/// 選んでいる空のスクラッチパッドと、保存していない変更を残した `a.txt` のタブ（選んでいないので、画面はまだ作らない）
+/// 選んでいる空の無題のタブと、保存していない変更を残した `a.txt` のタブ（選んでいないので、画面はまだ作らない）
 fn unsaved_tab_not_selected() -> Session {
     let mut edited = file(2, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;

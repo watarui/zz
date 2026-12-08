@@ -106,7 +106,7 @@ fn the_drawn_tabs_get_narrower_with_the_style(cx: &mut TestAppContext) {
     assert_eq!([flexible[2], minimal[2]], [full[2], full[2]]);
 }
 
-/// スクラッチパッドの名前（先頭の行）も同じように短くする
+/// 無題のタブの名前（先頭の行）も同じように短くする
 #[gpui_kit::test]
 fn untitled_tab_names_are_shortened_too(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -258,7 +258,7 @@ fn parents(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Opt
     workspace.read_with(cx, Workspace::tab_parents)
 }
 
-/// 同じ名前のファイル 2 つ・ほかのファイル・スクラッチパッド（`selected` を選んでいる）
+/// 同じ名前のファイル 2 つ・ほかのファイル・無題のタブ（`selected` を選んでいる）
 fn same_names(selected: u128) -> (Arc<MemoryHost>, Session) {
     let host = MemoryHost::default()
         .with_file("/w/src/a/mod.rs", "")
@@ -273,7 +273,7 @@ fn same_names(selected: u128) -> (Arc<MemoryHost>, Session) {
     (Arc::new(host), session(tabs, selected))
 }
 
-/// 同じファイル名のタブには、違いが分かる親フォルダを添える。名前が 1 つだけのタブとスクラッチパッドには添えない
+/// 同じファイル名のタブには、違いが分かる親フォルダを添える。名前が 1 つだけのタブと無題のタブには添えない
 #[gpui_kit::test]
 fn tabs_of_the_same_file_name_show_their_parent_folders(cx: &mut TestAppContext) {
     let (host, session) = same_names(3);
@@ -285,7 +285,7 @@ fn tabs_of_the_same_file_name_show_their_parent_folders(cx: &mut TestAppContext)
     let a = Some("a".to_string());
     let b = Some("b".to_string());
     assert_eq!(parents(&workspace, cx), [a, b, None, None]);
-    // 添えた分だけタブが広い（同じ名前のスクラッチパッドのタブより）
+    // 添えた分だけタブが広い（同じ名前の無題のタブより）
     assert!(tab_width(cx, 0) > tab_width(cx, 3));
     // 片方を閉じたら、残ったほうには添えない
     act(cx, SelectTab2);

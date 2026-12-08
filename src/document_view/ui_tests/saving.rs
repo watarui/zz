@@ -216,7 +216,7 @@ fn write_quit_keeps_the_tab_when_saving_fails(cx: &mut TestAppContext) {
     assert_eq!(closes.get(), 0);
 }
 
-/// スクラッチパッドの `:wq` は、保存先を選んで保存し終えてから閉じる。選ぶのをやめたら閉じない
+/// 無題のタブの `:wq` は、保存先を選んで保存し終えてから閉じる。選ぶのをやめたら閉じない
 #[gpui_kit::test]
 fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

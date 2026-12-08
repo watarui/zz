@@ -120,7 +120,7 @@ pub enum DocumentViewEvent {
     Tabs(zz_core::vim::TabRequest),
     /// `:` を押した。パレットに `:` 付きで候補を出してほしい（Vim が入れた最初の文字）
     ExPalette(String),
-    /// 保存しておく中身が変わった（スクラッチパッド・セッションを書き出してほしい）
+    /// 保存しておく中身が変わった（セッション（タブの並びと無題のタブ）を書き出してほしい）
     PersistRequested,
     /// 表の上にファイルが落とされた。ウインドウに落とされたときと同じく、それぞれタブで開いてほしい
     /// （表の層は下のエディタへのマウスを遮るので、ウインドウの受け口には届かない）
@@ -214,7 +214,7 @@ pub struct DocumentView {
     key_guide: KeyGuideBand,
     /// ステータスバーを誰が描くか
     status_bar_owner: StatusBarOwner,
-    /// 開いているファイルのアクセス権（スクラッチパッドや読めないときは `None`）
+    /// 開いているファイルのアクセス権（無題のタブや読めないときは `None`）
     file_mode: Option<zz_core::encoding::FileMode>,
     /// 開いているファイルの git の情報
     git: GitStatus,
@@ -233,7 +233,7 @@ impl EventEmitter<DocumentViewEvent> for DocumentView {}
 
 /// 作り方
 impl DocumentView {
-    /// 空のスクラッチパッド
+    /// 空の無題のタブ
     pub fn untitled(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -244,7 +244,7 @@ impl DocumentView {
         Self::new(config, host, Document::untitled(), text.into(), window, cx)
     }
 
-    /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
+    /// zz が作った中身（キーの台帳）を見せる、読むだけの無題のタブ（[`Document::disposable`]）
     pub fn disposable(
         config: AppConfig,
         host: Arc<dyn Host>,
@@ -590,7 +590,7 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 開いているファイル（スクラッチパッドなら `None`）
+    /// 開いているファイル（無題のタブなら `None`）
     pub fn path(&self) -> Option<&std::path::Path> {
         self.document.path()
     }
@@ -628,7 +628,7 @@ impl DocumentView {
     }
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
-    /// テキストはスクラッチパッドと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
+    /// テキストは無題のタブと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
     /// そのときの写し（同じ `Arc`）を貸すので写さない
     pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
         let snapshot = self.document.snapshot();

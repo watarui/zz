@@ -35,7 +35,7 @@ fn three_files() -> Arc<MemoryHost> {
     )
 }
 
-/// 開いているファイル（タブの並びの順。スクラッチパッドと差分は除く）
+/// 開いているファイル（タブの並びの順。無題のタブと差分は除く）
 fn open_files(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
@@ -142,7 +142,7 @@ fn a_file_closed_twice_comes_back_once(cx: &mut TestAppContext) {
     assert_eq!(open_files(&workspace, cx), paths(&["/w/a.txt"]));
 }
 
-/// 無題（スクラッチパッド）のタブは覚えない
+/// 無題のタブは覚えない
 #[gpui_kit::test]
 fn an_untitled_tab_is_not_remembered(cx: &mut TestAppContext) {
     let host = three_files();
@@ -350,7 +350,7 @@ fn the_key_reopens_from_the_table_view(cx: &mut TestAppContext) {
     }
 }
 
-/// スクラッチパッド（選んでいる）と `a` `b` `c` を開き、`dirty` のファイルに 1 文字足して、スクラッチパッドに戻る
+/// 無題のタブ（選んでいる）と `a` `b` `c` を開き、`dirty` のファイルに 1 文字足して、無題のタブに戻る
 fn with_unsaved<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,

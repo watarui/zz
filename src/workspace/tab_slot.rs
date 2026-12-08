@@ -143,7 +143,7 @@ impl TabSlot {
         style.label(TabTitle::Name(&title), selected).into_owned()
     }
 
-    /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
+    /// 開いているファイル（無題のタブ・差分ビューアなら `None`）
     pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
         match self {
             Self::Shown { content, .. } => content.path(cx),
@@ -175,7 +175,7 @@ impl TabSlot {
                 .is_some_and(|view| view.read(cx).text(cx).is_empty()),
             Self::Deferred(deferred) => match (&deferred.session_tab.text, deferred.path()) {
                 (Some(text), _) => text.is_empty(),
-                // 本文のないスクラッチパッドは、空で開く（`persist::open_from_session`）
+                // 本文のない無題のタブは、空で開く（`persist::open_from_session`）
                 (None, None) => true,
                 (None, Some(_)) => false,
             },

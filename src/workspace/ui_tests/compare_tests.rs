@@ -54,7 +54,7 @@ fn others(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(u12
     })
 }
 
-/// 中身が `abc` のスクラッチパッドを、クリップボードの `abd` と比べたところ（タブは 1・2、2 が差分）
+/// 中身が `abc` の無題のタブを、クリップボードの `abd` と比べたところ（タブは 1・2、2 が差分）
 fn open_clipboard_diff<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,

@@ -98,7 +98,7 @@ fn diff_opens_only_a_diff_tab_with_the_first_file_as_old_and_the_second_as_new(
     let (workspace, cx, failures) =
         launch(cx, &host, None, &["--diff", "/w/old.txt", "/w/new.txt"]);
     assert_eq!(failures, Vec::<String>::new());
-    // 差分のタブだけ（始めの空のスクラッチパッドも、2 つのファイルのタブもない）
+    // 差分のタブだけ（始めの空の無題のタブも、2 つのファイルのタブもない）
     assert_eq!(tab_ids(&workspace, cx), [2]);
     assert_eq!(selected(&workspace, cx), 2);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
@@ -159,7 +159,7 @@ fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
 }
 
 /// 差分ビューアとして呼ばれたウインドウは、セッションを書き出さない（変わったとき・終了するとき・
-/// 最後のタブを閉じたとき）。ふつうに起動している zz のタブとスクラッチパッドを上書きしないため
+/// 最後のタブを閉じたとき）。ふつうに起動している zz のタブと無題のタブを上書きしないため
 #[gpui_kit::test]
 fn diff_never_writes_the_session(cx: &mut TestAppContext) {
     let host = two_files();
@@ -193,7 +193,7 @@ fn a_launch_without_diff_restores_and_writes_the_session(cx: &mut TestAppContext
     assert_eq!(written.tabs.len(), 2);
 }
 
-/// 差分が開けなかったら、始めの空のスクラッチパッドを残して、そこで知らせる
+/// 差分が開けなかったら、始めの空の無題のタブを残して、そこで知らせる
 #[gpui_kit::test]
 fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContext) {
     let host = two_files();
@@ -226,7 +226,7 @@ fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
     })
 }
 
-/// 開けた差分のあとの差分が開けなかったら、始めのスクラッチパッドを残して選び、そこで知らせる
+/// 開けた差分のあとの差分が開けなかったら、始めの無題のタブを残して選び、そこで知らせる
 /// （選んでいるタブが差分のままだと、知らせを出す場所がない）
 #[gpui_kit::test]
 fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
@@ -248,7 +248,7 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
 }
 
-/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めのスクラッチパッドを閉じない）
+/// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めの無題のタブを閉じない）
 #[gpui_kit::test]
 fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppContext) {
     let host = two_files();
@@ -928,7 +928,7 @@ fn closing_a_diff_window_with_unsaved_changes_asks_first(cx: &mut TestAppContext
     assert_eq!(host.sessions().len(), 0);
 }
 
-/// 終了（Quit）も同じ。新しいタブに書いたスクラッチパッドも失うものに数える
+/// 終了（Quit）も同じ。新しく開いて書いた無題のタブも失うものに数える
 #[gpui_kit::test]
 fn quitting_a_diff_window_with_unsaved_tabs_asks_first(cx: &mut TestAppContext) {
     let host = two_files();

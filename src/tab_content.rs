@@ -31,7 +31,7 @@ impl TabContent {
         }
     }
 
-    /// 開いているファイル（スクラッチパッド・差分ビューアなら `None`）
+    /// 開いているファイル（無題のタブ・差分ビューアなら `None`）
     pub fn path(&self, cx: &App) -> Option<std::path::PathBuf> {
         match self {
             Self::Document(view) => view.read(cx).path().map(std::path::Path::to_path_buf),
@@ -39,7 +39,7 @@ impl TabContent {
         }
     }
 
-    /// 開いているファイルの名前（パスを写さずに読む。スクラッチパッド・差分ビューアなら `None`）
+    /// 開いているファイルの名前（パスを写さずに読む。無題のタブ・差分ビューアなら `None`）
     pub fn file_name<'a>(&self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
         match self {
             Self::Document(view) => view.read(cx).path()?.file_name(),

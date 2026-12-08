@@ -21,7 +21,7 @@ use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::act;
 
-/// ホームフォルダ（スクラッチパッドの相対パスと外部コマンドの基準）。記憶の中だけに置く
+/// ホームフォルダ（無題のタブの相対パスと外部コマンドの基準）。記憶の中だけに置く
 const HOME: &str = "/home/u";
 
 fn host_with(path: &str, text: &str) -> Arc<MemoryHost> {
@@ -59,7 +59,7 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
     assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
 }
 
-/// スクラッチパッドに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
+/// 無題のタブに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
 #[gpui_kit::test]
 fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
@@ -250,7 +250,7 @@ fn save_as_dialog_from_a_read_only_tab_refuses_its_own_file(cx: &mut TestAppCont
     assert_eq!(path(&view, cx), Some(PathBuf::from("/w/b.txt")));
 }
 
-/// 読み取り専用のスクラッチパッドも、保存先を選べば書ける（自分のファイルはまだない）
+/// 読み取り専用の無題のタブも、保存先を選べば書ける（自分のファイルはまだない）
 #[gpui_kit::test]
 fn saving_a_read_only_untitled_tab_writes_where_chosen(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

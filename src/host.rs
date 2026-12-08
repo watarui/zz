@@ -102,7 +102,7 @@ pub trait Host: Send + Sync {
     /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
 
-    /// タブの並びとスクラッチパッドを書き出す
+    /// タブの並びと無題のタブを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
     /// 最近使ったファイルを読む（ない・読めないときは空）

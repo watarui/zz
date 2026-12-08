@@ -136,7 +136,7 @@ impl Workspace {
     }
 
     /// 同じファイル名のタブを見分けるために添える親フォルダ（タブの並びの順。添えないタブは `None`。
-    /// スクラッチパッドと差分のタブには添えない）
+    /// 無題のタブと差分のタブには添えない）
     pub(super) fn tab_parents(&self, cx: &gpui_kit::App) -> Vec<Option<String>> {
         let tabs = self.tabs.tabs();
         // 描くたびに呼ばれる。同じ名前のファイルが 1 組もなければ（ふつうはこちら）、パスを写さずに終える
@@ -325,7 +325,7 @@ impl Workspace {
                                 cx,
                             );
                         }));
-                    // 名前を切り詰めたファイルでないタブ（スクラッチパッド・差分）は、ツールチップで全部の名前を出す
+                    // 名前を切り詰めたファイルでないタブ（無題のタブ・差分）は、ツールチップで全部の名前を出す
                     let full_name = slot
                         .path(cx)
                         .map(|path| crate::paths::abbreviate_home(&path))

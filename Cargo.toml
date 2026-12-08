@@ -49,7 +49,7 @@ gpui-kit = { version = "=0.12.0", features = [
 # gpui-kit の文法の一覧にない Nix の文法（Tree-sitter）。起動のときに登録する（src/highlight.rs の register_grammars）
 tree-sitter-nix = "0.3.0"
 zz-core = { path = "crates/core" }
-# スクラッチパッド・タブの並びの保存（session.json）
+# タブの並びと無題のタブの保存（session.json）
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # ログの受け口（GPUI と依存 crate も使っている。書き出しは src/logger.rs）

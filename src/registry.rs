@@ -234,7 +234,7 @@ pub enum TabMenuState {
     CheckedWhenPinned,
     /// ピン留めしたタブでは選べない
     DisabledWhenPinned,
-    /// ファイルを持たないタブ（スクラッチパッド・差分）では選べない
+    /// ファイルを持たないタブ（無題のタブ・差分）では選べない
     DisabledWithoutPath,
 }
 

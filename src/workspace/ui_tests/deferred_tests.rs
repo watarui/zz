@@ -244,7 +244,7 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
 }
 
 /// 選んでいたタブのファイルが消えていたら、起動のときにそのタブを閉じて次のタブを作り、そこで知らせる。
-/// どのタブも読めなければ、空のスクラッチパッドで始める
+/// どのタブも読めなければ、空の無題のタブで始める
 #[gpui_kit::test]
 fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
@@ -284,7 +284,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     );
 }
 
-/// まだ作っていないタブも、閉じると失うもの（スクラッチパッドの中身）があれば、閉じる前に確かめる
+/// まだ作っていないタブも、閉じると失うもの（無題のタブの中身）があれば、閉じる前に確かめる
 #[gpui_kit::test]
 fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -294,7 +294,7 @@ fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAp
     );
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
-    // 空のスクラッチパッドはそのまま閉じ、中身のあるものは尋ねる
+    // 空の無題のタブはそのまま閉じ、中身のあるものは尋ねる
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();

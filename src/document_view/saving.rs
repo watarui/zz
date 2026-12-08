@@ -30,7 +30,7 @@ pub(super) enum AfterSave {
 
 impl DocumentView {
     /// 今の文字コード・改行コードで保存する（保存のショートカット・メニュー・パレット）。
-    /// スクラッチパッドなら保存先を尋ねる。読み取り専用なら書かない
+    /// 無題のタブなら保存先を尋ねる。読み取り専用なら書かない
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.write(Overwrite::Guarded, window, cx);
     }

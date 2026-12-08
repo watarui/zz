@@ -613,7 +613,7 @@ fn untitled_tab_title_is_first_line() {
     assert_eq!(title(&"あ".repeat(40)), TabName::Text("あ".repeat(40)));
 }
 
-/// 空のスクラッチパッドのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
+/// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {
     use crate::i18n::UiLanguage as Ui;
@@ -757,7 +757,7 @@ fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
     );
 }
 
-/// ファイルを開いたのでないタブ（セッションから戻したタブ・スクラッチパッド）は、届いても変えない。
+/// ファイルを開いたのでないタブ（セッションから戻したタブ・無題のタブ）は、届いても変えない。
 /// 戻したタブは、残しておいた読み取り専用かどうかのまま（前に解いたなら、解いたまま）
 #[test]
 fn tabs_not_opened_from_a_file_are_left_alone() {
@@ -879,7 +879,7 @@ fn restore_from_saved_metadata() {
     assert_eq!(restored.options(), document.options());
 }
 
-/// 開いたファイルを保存しても、言語は選び直さない（判定し直すのは、スクラッチパッドを初めて保存したときだけ）
+/// 開いたファイルを保存しても、言語は選び直さない（判定し直すのは、無題のタブを初めて保存したときだけ）
 #[test]
 fn saving_a_file_keeps_its_language() {
     let mut document = from_file(
@@ -919,7 +919,7 @@ fn loading_bumps_the_generation() {
     assert_eq!(document.generation(), before + 1);
 }
 
-/// スクラッチパッドの題名は先頭の 400 バイトほどだけから探す
+/// 無題のタブの題名は先頭の 400 バイトほどだけから探す
 #[test]
 fn untitled_tab_title_looks_only_near_the_top() {
     let document = Document::untitled();
@@ -1004,7 +1004,7 @@ fn close_check_conditions() {
 }
 
 /// zz が作った読むだけのタブ（キーの台帳）は使い捨て: 知らせなしに読み取り専用で、中身があっても確かめずに
-/// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうのスクラッチパッドとして確かめる
+/// 閉じる。編集できるようにしただけなら使い捨てのままではなく、書けばふつうの無題のタブとして確かめる
 #[test]
 fn a_tab_zz_made_is_disposable_until_written_in() {
     let text = StringText::new("# Keys\n\nmany lines\n");
@@ -1012,7 +1012,7 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     assert_eq!(disposable.access(), Access::ReadOnly);
     assert!(disposable.is_disposable());
     assert_eq!(disposable.close_check(&text), CloseCheck::Close);
-    // 読み取り専用を解くと、中身のあるスクラッチパッドとして確かめる。戻せば使い捨てに戻る
+    // 読み取り専用を解くと、中身のある無題のタブとして確かめる。戻せば使い捨てに戻る
     disposable.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(!disposable.is_disposable());
     assert_eq!(
@@ -1030,7 +1030,7 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
         disposable.close_check(&text),
         CloseCheck::Confirm(Loss::UntitledContent)
     );
-    // ふつうのスクラッチパッドとファイルは使い捨てではない（読み取り専用にしても）
+    // ふつうの無題のタブとファイルは使い捨てではない（読み取り専用にしても）
     let mut untitled = Document::untitled();
     assert!(!untitled.is_disposable());
     let mut file = from_file(
@@ -1039,7 +1039,7 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     );
     file.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(!file.is_disposable());
-    // 空のスクラッチパッドを読み取り専用にしたものは使い捨て（失うものも、戻すものもない）
+    // 空の無題のタブを読み取り専用にしたものは使い捨て（失うものも、戻すものもない）
     untitled.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(untitled.is_disposable());
 }
@@ -1175,7 +1175,7 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     );
 }
 
-/// 印を持たないもの（スクラッチパッド・印を取れなかったファイル・戻したばかりのタブ）は確かめない。
+/// 印を持たないもの（無題のタブ・印を取れなかったファイル・戻したばかりのタブ）は確かめない。
 /// 戻したタブは、渡された印と比べる。印はセッションに残さない
 #[test]
 fn documents_without_a_stamp_are_not_checked() {

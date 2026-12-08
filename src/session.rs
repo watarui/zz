@@ -1,11 +1,11 @@
-//! タブの並びとスクラッチパッドの保存・復元（`session.json`）。
+//! タブの並びと無題のタブの保存・復元（`session.json`）。
 //!
 //! 何を残すかは `zz-core` の [`Snapshot`] が決め、ここは JSON との相互変換と読み書きだけをする。
 //! 書くのは zz だけなので、読むのも今の形だけ（欠けた項目を既定値で埋めない。版が違うものも読まない。
 //! 読めなければ壊れたものとして退避する）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
-//! テキストはスクラッチパッドと保存していないファイルだけ残し、保存済みのファイルは開き直す。
+//! テキストは無題のタブと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ struct TabEntry<'a> {
     id: String,
     pinned: bool,
     path: Option<Cow<'a, Path>>,
-    /// スクラッチパッドと保存していないファイルだけ
+    /// 無題のタブと保存していないファイルだけ
     #[serde(borrow)]
     text: Option<Cow<'a, str>>,
     cursor: usize,
@@ -277,7 +277,7 @@ fn from_override(value: Override) -> Option<bool> {
 /// 保存しておいた名前から言語を決める。
 ///
 /// 一覧にある名前（大文字小文字は問わない）ならその言語。なければ（定義ファイルを消した、名前を変えた）、
-/// ファイルならパスから決め直し、スクラッチパッドならプレーンテキスト
+/// ファイルならパスから決め直し、無題のタブならプレーンテキスト
 fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Language {
     languages.by_name(name).unwrap_or_else(|| {
         path.map_or_else(

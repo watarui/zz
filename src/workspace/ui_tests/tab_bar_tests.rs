@@ -212,7 +212,7 @@ impl Render for OsMenuWindow {
     }
 }
 
-/// 始めのスクラッチパッドの右に `/w/a.txt` と `/w/b.txt` を開いて、`/w/a.txt` のタブ（1 番目）を選ぶ
+/// 始めの無題のタブの右に `/w/a.txt` と `/w/b.txt` を開いて、`/w/a.txt` のタブ（1 番目）を選ぶ
 fn open_two_files(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) {
     open_path(workspace, cx, "/w/a.txt");
     open_path(workspace, cx, "/w/b.txt");
@@ -334,7 +334,7 @@ fn the_tab_menu_copies_the_path_of_the_right_clicked_tab(cx: &mut TestAppContext
     assert_eq!(clipboard(cx).as_deref(), Some("/w/b.txt"));
 }
 
-/// ファイルを持たないタブ（スクラッチパッド・差分）のメニューでは、パスのコピーとファイルマネージャで
+/// ファイルを持たないタブ（無題のタブ・差分）のメニューでは、パスのコピーとファイルマネージャで
 /// 見せる項目を選べない（Linux のメニューで確かめる）
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[gpui_kit::test]

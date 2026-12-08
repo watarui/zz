@@ -16,7 +16,7 @@ const PAIR_SEPARATOR: &str = " ↔ ";
 /// タブの名前。切り詰めるときの単位で分けて持つ（差分のタブは左右の名前を別々に切るので、1 つの文字列にしない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabTitle<'a> {
-    /// ファイル・スクラッチパッドの名前
+    /// ファイル・無題のタブの名前
     Name(&'a str),
     /// 差分のタブ: 画面の左（上）と右（下）の名前。`左 ↔ 右` と出す
     Pair { left: &'a str, right: &'a str },
@@ -95,7 +95,7 @@ impl TabStyle {
     }
 }
 
-/// 切り詰めない名前（ファイル・スクラッチパッドの名前は写さない）
+/// 切り詰めない名前（ファイル・無題のタブの名前は写さない）
 fn full(title: TabTitle<'_>) -> Cow<'_, str> {
     match title {
         TabTitle::Name(name) => Cow::Borrowed(name),
