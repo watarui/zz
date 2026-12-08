@@ -601,6 +601,14 @@ impl DocumentView {
             .is_some_and(|pane| pane.read(cx).filter.is_focused(window, cx))
     }
 
+    /// 絞り込みのバーに出している誤り（英語の文）
+    pub(in crate::document_view) fn table_filter_error(&self, cx: &App) -> Option<String> {
+        let pane = self.body.table()?.read(cx);
+        pane.filter
+            .error(&pane.data)
+            .map(|error| error.message().to_string())
+    }
+
     /// 表の `DataTable` にフォーカスがあるか
     pub(in crate::document_view) fn data_table_focused(&self, window: &Window, cx: &App) -> bool {
         use gpui_kit::Focusable as _;

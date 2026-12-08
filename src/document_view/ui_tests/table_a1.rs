@@ -37,12 +37,12 @@ fn column_heads_are_letters(cx: &mut TestAppContext) {
     assert_eq!(heads(&view, cx), expected);
 }
 
-/// 並べ替えバーでは列を英字でも指せ、打っている鍵の印は列の名前のあとに付く
+/// 並べ替えバーでは列を英字で指し、打っている鍵の印は列の英字のあとに付く
 #[gpui_kit::test]
 fn sort_marks_follow_the_letters(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, OpenSort);
-    keys(cx, "-B a");
+    keys(cx, "-B A");
     assert_eq!(heads(&view, cx), ["A ②↑", "B ①↓"]);
 }
 

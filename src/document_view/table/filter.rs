@@ -12,7 +12,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use zz_core::app::table::TableEvent;
-use zz_core::sheet::filter::Filter;
+use zz_core::sheet::filter::{Filter, FilterError};
 use zz_core::sheet::shown::Shown;
 
 use super::input::Ui;
@@ -63,9 +63,8 @@ impl FilterBar {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let placeholder = zz_core::text!(
-            "Filter (e.g. tokyo  City:osaka  C=abc  Value>=100  -draft  /^h\\d/  a OR b)"
-        );
+        let placeholder =
+            zz_core::text!("Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)");
         self.input.update(cx, |input, cx| {
             input.set_placeholder(label(placeholder), window, cx);
         });
@@ -80,6 +79,11 @@ impl FilterBar {
     /// 条件で絞り込んでいるか
     pub(super) fn is_filtering(&self) -> bool {
         !self.parsed.is_empty()
+    }
+
+    /// 条件を表に当てたときの誤り（正しくない正規表現・表にない列）
+    pub(super) fn error(&self, data: &TableData) -> Option<FilterError> {
+        self.parsed.error(&data.sheet)
     }
 
     /// 見せる行: 条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
@@ -143,10 +147,10 @@ impl TablePane {
         });
     }
 
-    /// カーソルのセルと同じ値の行だけにする条件（その列を指して書けなければ `None`。[`Filter::query_for`]）
-    fn cell_filter_query(&self) -> Option<String> {
+    /// カーソルのセルと同じ値の行だけにする条件（[`Filter::query_for`]）
+    fn cell_filter_query(&self) -> String {
         let TableData { text, sheet } = &*self.data;
-        Filter::query_for(sheet, text, self.header_row(), self.table.cursor())
+        Filter::query_for(sheet, text, self.table.cursor())
     }
 
     /// 絞り込みの条件を変えて、変わったら状態機械に知らせる（入力欄・メニューから）
@@ -186,12 +190,9 @@ impl TablePane {
         Outcome::from(TablePaneEffect::Refocus)
     }
 
-    /// カーソルのセルと同じ値の行だけにする。その列を指す条件を書けない（列の名前がほかの列の見出しの名前に当たり、
-    /// 見出しの名前も空かクォートを含むなど）ときは、絞り込みを変えない
+    /// カーソルのセルと同じ値の行だけにする
     pub(super) fn filter_by_cell(&mut self, window: &mut Window, cx: &mut App) -> Outcome {
-        let Some(query) = self.cell_filter_query() else {
-            return Outcome::default();
-        };
+        let query = self.cell_filter_query();
         self.replace_filter(&query, window, cx)
     }
 
@@ -207,7 +208,7 @@ impl TablePane {
         }
         let theme = cx.theme();
         let (matched, total) = self.counts();
-        let error = bar.parsed.error();
+        let error = bar.error(&self.data);
         let count_color = if error.is_some() {
             theme.danger
         } else {

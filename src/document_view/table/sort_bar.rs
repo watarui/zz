@@ -1,6 +1,6 @@
 //! 表表示の並べ替えバー（複数の列で、1 回で並べ替える）。
 //!
-//! 入力欄に鍵を大事な順に書く（`Age -Date Name:az`。書き方は `zz_core::sheet::sort_query`）。打っている間は
+//! 入力欄に鍵を大事な順に書く（`B -C A:az`。書き方は `zz_core::sheet::sort_query`）。打っている間は
 //! テキストを変えず、読めた鍵の順番と向きを見出しに出す（`①↑` `②↓`）。Enter でテキストを 1 回で並べ替えて
 //! 閉じ、Esc で何も変えずに閉じる。読めない語があればバーに出し、Enter でも当てない。
 
@@ -29,7 +29,7 @@ use crate::i18n::t;
 /// 並べ替えの入力欄と、その中身を読んだもの
 pub(super) struct SortBar {
     input: Entity<InputState>,
-    /// 入力欄の文字列を解析したもの（表の列には、使うたびに当てる。見出しの名前が変わっても古くならない）
+    /// 入力欄の文字列を解析したもの（表の列には、使うたびに当てる。列の数が変わっても古くならない）
     parsed: SortQuery,
     /// 入力欄を出しているか
     open: bool,
@@ -60,7 +60,7 @@ impl SortBar {
 
     /// 入力欄の案内を入れる（`label` は英語の文を今の言語にする関数。設定を読み直して言語が変わったときにも呼ぶ）
     pub(super) fn label_inputs(&self, label: Translate, window: &mut Window, cx: &mut App) {
-        let placeholder = zz_core::text!("Sort (e.g. Age  -Date  Name:az  C:num)");
+        let placeholder = zz_core::text!("Sort (e.g. B  -C  A:az  D:num)");
         self.input.update(cx, |input, cx| {
             input.set_placeholder(label(placeholder), window, cx);
         });
@@ -73,14 +73,14 @@ impl SortBar {
     }
 
     /// 入力欄の中身を表の列に当てたもの
-    fn resolved(&self, data: &TableData, header_row: Option<usize>) -> Resolved {
-        self.parsed.resolve(&data.sheet, &data.text, header_row)
+    fn resolved(&self, data: &TableData) -> Resolved {
+        self.parsed.resolve(&data.sheet)
     }
 
     /// 見出しに印を出す鍵（大事な順）。バーを閉じていれば出さない
-    pub(super) fn marked(&self, data: &TableData, header_row: Option<usize>) -> Vec<SortKey> {
+    pub(super) fn marked(&self, data: &TableData) -> Vec<SortKey> {
         if self.open {
-            self.resolved(data, header_row).keys().to_vec()
+            self.resolved(data).keys().to_vec()
         } else {
             Vec::new()
         }
@@ -167,7 +167,7 @@ impl TablePane {
 
     /// 入力欄の中身を表の列に当てたもの
     pub(super) fn resolved_sort(&self) -> Resolved {
-        self.sort.resolved(&self.data, self.header_row())
+        self.sort.resolved(&self.data)
     }
 
     /// 並べ替えの入力欄（開いているときに、表の上に出す）。`on_close` は閉じるボタン

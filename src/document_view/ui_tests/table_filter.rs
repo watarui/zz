@@ -162,7 +162,7 @@ fn filter_shows_only_matching_rows(cx: &mut TestAppContext) {
 fn filter_input_keys_do_not_reach_table(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "p.csv", PEOPLE, table);
     act(cx, OpenFilter);
-    keys(cx, "city=osaka");
+    keys(cx, "B=osaka");
     assert_eq!(text(&view, cx), PEOPLE);
     assert_eq!(body(&view, cx), [2]);
     // 書きかけのセルは、入力欄を開くと確定する
@@ -194,10 +194,10 @@ fn filter_by_cell_value(cx: &mut TestAppContext) {
     );
 }
 
-/// 見出しに列の名前と同じ名前（`A`）の列がほかにあっても、セルの値で絞り込む条件はそのセルの列を指す
-/// （列の名前 `A` では見出しが `A` の列を指してしまうので、見出しの名前で書く）
+/// 見出しに英字と同じ名前（`A`）の列がほかにあっても、セルの値で絞り込む条件はそのセルの列の英字で書き、
+/// その列を指す（見出しの名前では列を指さない）
 #[gpui_kit::test]
-fn filter_by_cell_value_keeps_to_its_column_when_a_header_is_a_letter(cx: &mut TestAppContext) {
+fn filter_by_cell_value_uses_the_letter_even_when_a_header_is_a_letter(cx: &mut TestAppContext) {
     let (view, cx) = open(
         cx,
         "p.csv",
@@ -208,7 +208,7 @@ fn filter_by_cell_value_keeps_to_its_column_when_a_header_is_a_letter(cx: &mut T
     act(cx, FilterByCellValue);
     assert_eq!(
         view.read_with(cx, DocumentView::table_filter).as_deref(),
-        Some("city=\"osaka\"")
+        Some("A=\"osaka\"")
     );
     assert_eq!(body(&view, cx), [2]);
 }
@@ -277,10 +277,25 @@ fn filter_with_or_and_regex(cx: &mut TestAppContext) {
     keys(cx, "osaka OR kyoto");
     assert_eq!(body(&view, cx), [2, 4]);
     cx.update(|window, cx| window.press(&primary("a"), cx));
-    keys(cx, "name:/^[ab]/");
+    keys(cx, "A:/^[ab]/");
     assert_eq!(body(&view, cx), [1, 2]);
-    // 正しくない正規表現は、どの行にも合わない
+    assert_eq!(view.read_with(cx, DocumentView::table_filter_error), None);
+    // 正しくない正規表現は、どの行にも合わず、バーに知らせる
     cx.update(|window, cx| window.press(&primary("a"), cx));
     keys(cx, "/(/");
     assert_eq!(body(&view, cx), [0usize; 0]);
+    assert_eq!(
+        view.read_with(cx, DocumentView::table_filter_error)
+            .as_deref(),
+        Some("Invalid regular expression: /(/")
+    );
+    // 表にない列（2 列の表の C 列）も同じ
+    cx.update(|window, cx| window.press(&primary("a"), cx));
+    keys(cx, "C=x");
+    assert_eq!(body(&view, cx), [0usize; 0]);
+    assert_eq!(
+        view.read_with(cx, DocumentView::table_filter_error)
+            .as_deref(),
+        Some("No such column: C")
+    );
 }

@@ -217,7 +217,7 @@ const ENTRIES: &[Entry] = &[
         configure: table,
         before: |_, cx| {
             act(cx, OpenSort);
-            keys(cx, "n");
+            keys(cx, "A");
         },
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,

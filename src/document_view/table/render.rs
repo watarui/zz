@@ -272,7 +272,7 @@ impl TablePane {
             editing: self.table.is_editing().then_some(cursor),
             displayed: self.displayed(),
             header_row: self.header_row(),
-            sort: self.sort.marked(&self.data, self.header_row()),
+            sort: self.sort.marked(&self.data),
         }
     }
 }

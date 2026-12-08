@@ -129,7 +129,7 @@ fn sort_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     // Enter: 打った鍵（名前。もう並んでいる）で並べ替えて閉じる
     act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
-    keys(cx, "name<enter>");
+    keys(cx, "A<enter>");
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     assert_eq!(text(&view, cx), PEOPLE);
     let (row, column) = cursor(&view, cx);

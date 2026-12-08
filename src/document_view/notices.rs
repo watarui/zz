@@ -81,7 +81,7 @@ impl Notice for Sorted {
     }
 }
 
-/// 並べ替えた鍵の並びを、その言語の文にする: `Sorted by Age, then Date (Newest First)`。
+/// 並べ替えた鍵の並びを、その言語の文にする: `Sorted by B, then D (Newest First)`。
 /// 鍵の数だけ言葉をつなぐので、鍵ごとに訳してからつなぐ。並べ方の言葉はメニューと同じ（[`Sort::label`]）で、
 /// 自動の昇順は、ふつうの並べ方なので書かない。言語を引数で受けるのは、どちらの言語の文もテストで確かめるため
 fn sorted_text(sorted: &Sorted, language: UiLanguage) -> String {
@@ -210,24 +210,24 @@ mod tests {
 
         let text = "Name,Age,Date\nb,30,2026-01-02\n";
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        let sorted = |query: &str, header: Option<usize>| {
+        let sorted = |query: &str| {
             let keys = SortQuery::parse(query)
-                .resolve(&sheet, text, header)
+                .resolve(&sheet)
                 .ready()
                 .expect("keys");
-            describe(&sheet, text, header, &keys)
+            describe(&keys)
         };
-        let all = sorted("Age -Date:date Name:az", Some(0));
+        let all = sorted("B -C:date A:az");
         assert_eq!(
             sorted_text(&all, UiLanguage::En),
-            "Sorted by Age, then Date (Newest First), then Name (A to Z)"
+            "Sorted by B, then C (Newest First), then A (A to Z)"
         );
         assert_eq!(
             sorted_text(&all, UiLanguage::Ja),
-            "並べ替え: Age → Date（新しい順） → Name（A から Z）"
+            "並べ替え: B → C（新しい順） → A（A から Z）"
         );
         assert_eq!(
-            sorted_text(&sorted("-B a:len", None), UiLanguage::En),
+            sorted_text(&sorted("-B A:len"), UiLanguage::En),
             "Sorted by B (Descending), then A (Shortest First)"
         );
         assert_eq!(all.severity(), Severity::Info);

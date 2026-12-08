@@ -2155,11 +2155,11 @@ proptest! {
     }
 }
 
-/// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする（見出しは 0 行目）
+/// 並べ替えバーの書き方を、表の列に当てて鍵の並びにする
 fn sort_keys(table: &Harness, query: &str) -> SortKeys {
     use crate::sheet::sort_query::SortQuery;
     SortQuery::parse(query)
-        .resolve(&table.sheet(), &table.text, Some(0))
+        .resolve(&table.sheet())
         .ready()
         .expect("keys")
 }
@@ -2169,7 +2169,7 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     let text = "name,city,n\nb,tokyo,2\na,osaka,2\nc,tokyo,10\nd,osaka,1\n";
     let mut table = Harness::new(text);
     table.keys("jjl");
-    let keys = sort_keys(&table, "city -n");
+    let keys = sort_keys(&table, "B -C");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text, "name,city,n\na,osaka,2\nd,osaka,1\nc,tokyo,10\nb,tokyo,2\n",
@@ -2179,16 +2179,16 @@ fn sorts_rows_by_several_keys_in_one_edit() {
     assert_eq!(
         table.log.last(),
         Some(&TableEffect::NotifySorted(
-            crate::sheet::sort_query::describe(&table.sheet(), text, Some(0), &keys)
+            crate::sheet::sort_query::describe(&keys)
         )),
-        "鍵の並び（city、n の降順）を知らせる"
+        "鍵の並び（B、C の降順）を知らせる"
     );
     // 1 回で元に戻せる
     table.keys("u");
     assert_eq!(table.text, text);
     // 行を選んでいれば、その行だけ
     table.keys("ggjVj");
-    let keys = sort_keys(&table, "name");
+    let keys = sort_keys(&table, "A");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text,
@@ -2203,7 +2203,7 @@ fn undoing_a_sort_returns_to_the_cell_before_sorting() {
     let text = "name,city\nann,tokyo\nbob,osaka\ncid,kyoto\n";
     let mut table = Harness::new(text);
     table.keys("jl");
-    let keys = sort_keys(&table, "city");
+    let keys = sort_keys(&table, "B");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,city\ncid,kyoto\nbob,osaka\nann,tokyo\n");
     // 並べ替えたあとで動いても
@@ -2245,36 +2245,40 @@ fn undo_returns_to_the_latest_cell_left_from_that_text() {
 #[test]
 fn sorting_sorted_rows_still_reports_the_keys() {
     let mut table = Harness::new("name,n\na,1\nb,2\n");
-    let keys = sort_keys(&table, "n:num");
+    let keys = sort_keys(&table, "B:num");
     let before = table.log.len();
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\na,1\nb,2\n");
     assert_eq!(
         table.log[before..],
         [TableEffect::NotifySorted(
-            crate::sheet::sort_query::describe(&table.sheet(), &table.text, Some(0), &keys)
+            crate::sheet::sort_query::describe(&keys)
         )],
         "並びが変わらなくても、置き換えずに知らせる"
     );
 }
 
-/// 見出しの行が 1 行目でないとき: その行までは動かさず、知らせの列の名前はその行から読む
+/// 見出しの行が 1 行目でないとき: その行までは動かさない。知らせは列を英字で呼ぶ
 #[test]
-fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
+fn sort_by_keys_keeps_rows_down_to_the_header_row() {
     use crate::sheet::sort_query::{SortQuery, describe};
 
     let text = "exported,2026\nname,n\nb,2\na,1\n";
     let mut table = Harness::new(text);
     table.header_row = Some(1);
-    let keys = SortQuery::parse("name")
-        .resolve(&table.sheet(), text, Some(1))
+    let keys = SortQuery::parse("A")
+        .resolve(&table.sheet())
         .ready()
         .expect("keys");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "exported,2026\nname,n\na,1\nb,2\n");
-    let sorted = describe(&table.sheet(), text, Some(1), &keys);
+    let sorted = describe(&keys);
     assert_eq!(sorted.keys().len(), 1);
-    assert_eq!(sorted.keys()[0].0, "name", "1 行目の exported ではない");
+    assert_eq!(
+        sorted.keys()[0].0,
+        "A",
+        "見出しの名前（name・exported）では呼ばない"
+    );
     assert_eq!(table.log.last(), Some(&TableEffect::NotifySorted(sorted)));
 }
 
@@ -2282,7 +2286,7 @@ fn sort_by_keys_keeps_rows_down_to_the_header_row_and_names_columns_from_it() {
 fn read_only_does_not_sort_by_keys() {
     let mut table = Harness::new("name,n\nb,2\na,1\n");
     table.access = Access::ReadOnly;
-    let keys = sort_keys(&table, "name");
+    let keys = sort_keys(&table, "A");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(table.text, "name,n\nb,2\na,1\n");
     assert_eq!(table.notices(), [Notice::ReadOnly]);
@@ -2291,7 +2295,7 @@ fn read_only_does_not_sort_by_keys() {
 #[test]
 fn filtered_sort_by_keys_also_orders_hidden_rows() {
     let mut table = filtered("tokyo");
-    let keys = sort_keys(&table, "city -name");
+    let keys = sort_keys(&table, "B -A");
     table.send(TableEvent::SortByKeys(&keys));
     assert_eq!(
         table.text,

@@ -2,24 +2,29 @@
 //!
 //! 条件は 1 行の文字列で書く（Parse, Don't Validate: 入力欄の文字列を [`Filter`] に直してから使う）。
 //! どんな文字列も条件として読める（total function）ので、打っている途中でもエラーにならない
-//! （正規表現が正しくないときだけ、その語はどの行にも合わず、[`Filter::error`] で知らせる）。
+//! （正規表現が正しくないときと、表にない列を指したときだけ、その語はどの行にも合わず、[`Filter::error`] で知らせる）。
 //!
 //! ```text
-//! tokyo           どこかの列に tokyo を含む
-//! C:tokyo         C 列（3 列目）に tokyo を含む
-//! City:tokyo      見出しが City の列に tokyo を含む
-//! City=Tokyo      値が Tokyo に等しい（!= は等しくない）
-//! Value>=100      数として比べる（> >= < <=）
-//! -draft          draft を含まない（- は列を指定した条件にも付けられる）
-//! "new york"      空白を含む語はクォートで囲む（列名も: "Unit price">100）
-//! /^h\d+$/        正規表現（/ で囲む。中には空白も書ける。City:/^to/ のように列も指せる）
+//! tokyo           どこかの列に tokyo を含む（大文字と小文字は区別しない）
+//! B:tokyo         B 列に tokyo を含む
+//! B=Tokyo         B 列の値が Tokyo に等しい（!= は等しくない）
+//! C>=100          C 列を数として比べる（> >= < <=。比べる値が数でなければ文字列として）
+//! AA<5            27 列目（Z の次は AA）
+//! -draft          draft を含まない
+//! -B:draft        B 列に draft を含まない（- は列を指した条件にも付けられる）
+//! "new york"      空白を含む語はクォートで囲む（B:"new york" も同じ）
+//! "B:tokyo"       クォートで囲むと、列を指さずに語そのものを探す
+//! /^h\d+$/        正規表現（/ で囲む。B:/^to/ のように列も指せる）
 //! a b OR c        a と b の両方を含む行か、c を含む行（OR は | とも書ける）
 //! ```
 //!
+//! 列を指すのは、大文字の英字のすぐ後ろに `:` `=` `!=` `>` `>=` `<` `<=` が続くときだけ。それ以外は書いたとおりの語を探す。
+//!
 //! 語を空白で並べると、すべてに合う行だけになる（AND）。`OR` は AND より弱く結び付く（`a b OR c` は
-//! `(a b) OR c`）。大文字と小文字は区別しない。列は見出しの名前か、表の上に出す列の名前（`A` `B` … `AA`。
-//! [`super::a1`]）で指す。両方に当たるなら見出しの名前を先に見る。どの列にも当たらなければ、語そのものを探す
-//! （`12:30` や `1+1=2` のような値をそのまま探せるように）。
+//! `(a b) OR c`）。列は表の上に出す英字（`A` `B` … `AA`。[`super::a1`]）だけで指し、見出しの名前では指さない。
+//! 英字は語の頭（`-` の後ろも含む）に書く。小文字・数字の混じった語・全角の英字・クォートの中は列を指さない
+//! （`b:x` `B2=1` `"B":x` は、どれも語そのものを探す）。表にない列を指した語は、語として探し直さず、どの行にも
+//! 合わない（語そのものを探すなら、クォートで囲む: `"X=1"`）。
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -47,6 +52,8 @@ pub struct Filter {
 pub enum FilterError {
     /// 正しくない正規表現（`/` の中身）
     InvalidRegex(String),
+    /// 表にない列（書いた英字）
+    UnknownColumn(String),
 }
 
 impl FilterError {
@@ -57,6 +64,7 @@ impl FilterError {
             Self::InvalidRegex(pattern) => {
                 crate::message!("Invalid regular expression: /{}/", pattern)
             }
+            Self::UnknownColumn(column) => crate::message!("No such column: {}", column),
         }
     }
 }
@@ -72,15 +80,21 @@ impl fmt::Display for FilterError {
 #[derive(Debug, Clone)]
 struct Term {
     negated: bool,
-    /// 語そのもの。列を指していない・指した列がないときに探す
-    literal: FilterPattern,
-    /// `列 演算子 値` の形に読めるとき
-    scoped: Option<Scoped>,
+    target: Target,
+}
+
+/// 語が見るところ
+#[derive(Debug, Clone)]
+enum Target {
+    /// どこかの列に、語そのものを含む
+    Anywhere(FilterPattern),
+    /// 列を指した条件（`列 演算子 値`）
+    Column(Scoped),
 }
 
 #[derive(Debug, Clone)]
 struct Scoped {
-    /// 見出しの名前か列の名前（小文字。前後の空白は除く）
+    /// 列の英字（`B` `AA`。大文字だけ）。表にあるかは、表に当てるときに見る
     column: String,
     operator: Operator,
     operand: FilterPattern,
@@ -193,30 +207,23 @@ impl Filter {
         self.groups.is_empty()
     }
 
-    /// 条件の誤り（正しくない正規表現）。いちばん初めのものだけ
+    /// 条件を表 `sheet` に当てたときの誤り（正しくない正規表現・表にない列）。いちばん初めのものだけ。
+    /// 表にない列は表の幅で決まるので、表を受ける
     #[must_use]
-    pub fn error(&self) -> Option<FilterError> {
-        self.groups.iter().flatten().find_map(|term| {
-            term.literal.error().or_else(|| {
-                term.scoped
-                    .as_ref()
-                    .and_then(|scoped| scoped.operand.error())
-            })
-        })
+    pub fn error(&self, sheet: &Sheet) -> Option<FilterError> {
+        self.groups
+            .iter()
+            .flatten()
+            .find_map(|term| term.error(sheet))
     }
 
-    /// 条件に合う行（昇順）。`header` は見出しの行で、列の名前はそこから読む。見出しの行そのものは調べない
+    /// 条件に合う行（昇順）。`header` は見出しの行で、その行は調べない（列の名前を読むことはない）
     #[must_use]
     pub fn rows(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Vec<usize> {
         let groups: Vec<Vec<Test<'_>>> = self
             .groups
             .iter()
-            .map(|group| {
-                group
-                    .iter()
-                    .map(|term| term.bind(sheet, text, header))
-                    .collect()
-            })
+            .map(|group| group.iter().map(|term| term.bind(sheet)).collect())
             .collect();
         (0..sheet.row_count())
             .filter(|&row| Some(row) != header)
@@ -229,57 +236,12 @@ impl Filter {
             .collect()
     }
 
-    /// 「セル `cell` の値に等しい」という条件の文字列（セルの値から絞り込むとき）。`header` は見出しの行。
-    ///
-    /// 列は列の名前（`B`）で書く。ただ、列は見出しの名前を先に見て決めるので、ほかの列の見出しの名前が `B` だと、
-    /// 列の名前ではその列を指してしまう。作った条件を読み直して同じ列に戻らなければ、見出しの名前で書く。
-    /// どちらでもその列を指せなければ `None`（並べ替えの [`super::sort_query::query_for`] と同じ確かめ方）
+    /// 「セル `cell` の値に等しい」という条件の文字列（セルの値から絞り込むとき）。列はいつも英字で書く（`B="Tokyo"`）
     #[must_use]
-    pub fn query_for(
-        sheet: &Sheet,
-        text: &str,
-        header: Option<usize>,
-        cell: CellPos,
-    ) -> Option<String> {
+    pub fn query_for(sheet: &Sheet, text: &str, cell: CellPos) -> String {
         let condition = condition(&sheet.value(text, cell));
-        let name = header.and_then(|row| {
-            let name = sheet.value(text, CellPos::new(row, cell.column));
-            column_word(name.trim())
-        });
-        [Some(column_label(cell.column)), name]
-            .into_iter()
-            .flatten()
-            .map(|column| format!("{column}{condition}"))
-            .find(|query| Self::parse(query).only_column(sheet, text, header) == Some(cell.column))
+        format!("{}{condition}", column_label(cell.column))
     }
-
-    /// 否定でない語が 1 つだけで、列を指していれば、その列（作った条件を読み直して確かめるため）
-    fn only_column(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Option<usize> {
-        let [group] = self.groups.as_slice() else {
-            return None;
-        };
-        let [term] = group.as_slice() else {
-            return None;
-        };
-        if term.negated {
-            return None;
-        }
-        resolve(&term.scoped.as_ref()?.column, sheet, text, header)
-    }
-}
-
-/// 見出しの名前を、条件の列の語として書く。英字・数字・`_` だけならそのまま、ほかの文字（空白・演算子・`-` など）が
-/// あればクォートで囲む。空の名前と、クォートか改行を含む名前（入力欄は 1 行）は書けない
-fn column_word(name: &str) -> Option<String> {
-    if name.is_empty() || name.contains(['"', '\n', '\r']) {
-        return None;
-    }
-    let plain = name.chars().all(|ch| ch.is_alphanumeric() || ch == '_');
-    Some(if plain {
-        name.to_string()
-    } else {
-        format!("\"{name}\"")
-    })
 }
 
 /// 値に等しいことを表す、条件の列より後ろの部分（`="Tokyo"`）。クォートや改行は条件に書けないので、そのときは
@@ -299,7 +261,7 @@ fn condition(value: &str) -> String {
 struct Scan {
     /// 語の生の文字列（クォートは外す。大文字と小文字はそのまま）
     raw: String,
-    /// 演算子の位置（`raw` の中の、演算子の前と後ろ）
+    /// 列の英字のすぐ後ろの演算子の位置（`raw` の中の、演算子の前と後ろ）。列を指さない語では `None`
     split: Option<(usize, usize, Operator)>,
     /// `/` で囲んだ正規表現の、`raw` の中の範囲（両端の `/` を含む）
     regex: Option<(usize, usize)>,
@@ -330,11 +292,14 @@ impl Term {
         };
         let mut scan = Scan::default();
         let mut in_quotes = false;
+        // ここまでが、クォートのない大文字の英字だけか（演算子が続けば、列を指す）
+        let mut letters = true;
         let mut end = body.len();
         let mut chars = body.char_indices();
         while let Some((at, ch)) = chars.next() {
             // `/` で囲んだ正規表現は、空白やクォートも含めてそのまま読む（`\/` は `/` の文字）
             if !in_quotes && ch == '/' && scan.at_segment_start() {
+                letters = false;
                 let start = scan.raw.len();
                 scan.raw.push('/');
                 let mut closed = false;
@@ -356,16 +321,18 @@ impl Term {
             }
             if ch == '"' {
                 in_quotes = !in_quotes;
+                letters = false;
                 continue;
             }
             if !in_quotes && ch.is_whitespace() {
                 end = at;
                 break;
             }
-            let operator = (!in_quotes && scan.split.is_none() && !scan.raw.is_empty())
+            let operator = (letters && scan.split.is_none() && !scan.raw.is_empty())
                 .then(|| Operator::leading(body.get(at..).unwrap_or_default()))
                 .flatten();
             let Some((operator, len)) = operator else {
+                letters &= ch.is_ascii_uppercase();
                 scan.raw.push(ch);
                 continue;
             };
@@ -382,70 +349,81 @@ impl Term {
         if scan.raw.is_empty() {
             return (None, tail);
         }
-        let scoped = scan.split.and_then(|(before, after, operator)| {
-            let column = scan.raw.get(..before)?.trim();
+        let column = scan.split.and_then(|(before, after, operator)| {
             let operand = scan.raw.get(after..)?;
-            (!column.is_empty()).then(|| Scoped {
-                column: lowercase(column).into_owned(),
+            Some(Scoped {
+                column: scan.raw.get(..before)?.to_string(),
                 operator,
                 operand: FilterPattern::new(operand, scan.regex_body(after)),
                 number: measure::number(operand),
             })
         });
-        let term = Self {
-            negated,
-            literal: FilterPattern::new(&scan.raw, scan.regex_body(0)),
-            scoped,
+        let target = match column {
+            Some(scoped) => Target::Column(scoped),
+            None => Target::Anywhere(FilterPattern::new(&scan.raw, scan.regex_body(0))),
         };
-        (Some(term), tail)
+        (Some(Self { negated, target }), tail)
     }
 
-    /// 見出しの名前・列の名前を、この表の列に当てる
-    fn bind(&self, sheet: &Sheet, text: &str, header: Option<usize>) -> Test<'_> {
-        let scoped = self.scoped.as_ref().and_then(|scoped| {
-            let column = resolve(&scoped.column, sheet, text, header)?;
-            Some((column, scoped))
-        });
+    /// 列の英字を、この表の列に当てる
+    fn bind(&self, sheet: &Sheet) -> Test<'_> {
+        let target = match &self.target {
+            Target::Anywhere(pattern) => Bound::Anywhere(pattern),
+            Target::Column(scoped) => match resolve(&scoped.column, sheet) {
+                Some(column) => Bound::Column(column, scoped),
+                None => Bound::Missing,
+            },
+        };
         Test {
             negated: self.negated,
-            literal: &self.literal,
-            scoped,
+            target,
+        }
+    }
+
+    /// 表 `sheet` に当てたときの誤り（指した列がないか、正規表現が正しくない）
+    fn error(&self, sheet: &Sheet) -> Option<FilterError> {
+        match &self.target {
+            Target::Anywhere(pattern) => pattern.error(),
+            Target::Column(scoped) => match resolve(&scoped.column, sheet) {
+                Some(_) => scoped.operand.error(),
+                None => Some(FilterError::UnknownColumn(scoped.column.clone())),
+            },
         }
     }
 }
 
-/// 見出しの名前か列の名前（`a` `ab`。どちらも小文字にしたもの）から、列の位置（0 始まり）を決める。
-/// 見出しの名前を先に見る。並べ替えの書き方（[`super::sort_query`]）も同じ決め方をする
-pub(super) fn resolve(
-    column: &str,
-    sheet: &Sheet,
-    text: &str,
-    header: Option<usize>,
-) -> Option<usize> {
-    let named = header.and_then(|row| {
-        (0..sheet.row_cell_count(row)).find(|&index| {
-            let name = sheet.value(text, CellPos::new(row, index));
-            lowercase(name.trim()) == column
-        })
-    });
-    named.or_else(|| parse_column_label(column).filter(|&index| index < sheet.column_count()))
+/// 列の英字（大文字だけ。`B` `AA`）から、表 `sheet` の列の位置（0 始まり）を決める。小文字の混じった語・
+/// 英字でない字のある語・表の幅を超える列は `None`。並べ替えの書き方（[`super::sort_query`]）も同じ決め方をする
+pub(super) fn resolve(column: &str, sheet: &Sheet) -> Option<usize> {
+    if !column.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return None;
+    }
+    parse_column_label(column).filter(|&index| index < sheet.column_count())
 }
 
 /// 表の列に当てた条件の語
 struct Test<'a> {
     negated: bool,
-    literal: &'a FilterPattern,
-    scoped: Option<(usize, &'a Scoped)>,
+    target: Bound<'a>,
+}
+
+/// 表の列に当てた、語が見るところ
+enum Bound<'a> {
+    Anywhere(&'a FilterPattern),
+    Column(usize, &'a Scoped),
+    /// 表にない列。否定していても、どの行にも合わない
+    Missing,
 }
 
 impl Test<'_> {
     fn matches(&self, sheet: &Sheet, text: &str, row: usize) -> bool {
-        let matched = match self.scoped {
-            Some((column, scoped)) => scoped.accepts(&sheet.value(text, CellPos::new(row, column))),
-            None => (0..sheet.row_cell_count(row)).any(|column| {
-                self.literal
-                    .found_in(&sheet.value(text, CellPos::new(row, column)))
-            }),
+        let matched = match self.target {
+            Bound::Anywhere(pattern) => (0..sheet.row_cell_count(row))
+                .any(|column| pattern.found_in(&sheet.value(text, CellPos::new(row, column)))),
+            Bound::Column(column, scoped) => {
+                scoped.accepts(&sheet.value(text, CellPos::new(row, column)))
+            }
+            Bound::Missing => return false,
         };
         matched != self.negated
     }
@@ -491,11 +469,11 @@ impl Scoped {
     }
 }
 
-/// 小文字にする（結果は `str::to_lowercase` と同じ。変わる字がなければ写さない）。条件の語・見出し・セルの値を
-/// どれもこれで小文字にして比べる。並べ替えの書き方（[`super::sort_query`]）も、列の語をこれで小文字にする。
+/// 小文字にする（結果は `str::to_lowercase` と同じ。変わる字がなければ写さない）。条件の語とセルの値を、
+/// どちらもこれで小文字にして比べる。
 ///
 /// 「大文字があるか」では決めない（タイトルケースの `ǅ` は大文字ではないが、小文字にすると `ǆ` に変わる）
-pub(super) fn lowercase(value: &str) -> Cow<'_, str> {
+fn lowercase(value: &str) -> Cow<'_, str> {
     if value.chars().any(|ch| !ch.to_lowercase().eq([ch])) {
         Cow::Owned(value.to_lowercase())
     } else {
@@ -536,6 +514,22 @@ mod tests {
         Filter::parse(query).rows(&sheet, TEXT, Some(0))
     }
 
+    /// 条件に合う行（`text` の 0 行目が見出し）
+    fn rows_in(text: &str, query: &str) -> Vec<usize> {
+        let sheet = Sheet::parse(text, Delimiter::Comma);
+        Filter::parse(query).rows(&sheet, text, Some(0))
+    }
+
+    /// 条件を [`TEXT`] に当てたときの誤り
+    fn error(query: &str) -> Option<FilterError> {
+        let sheet = Sheet::parse(TEXT, Delimiter::Comma);
+        Filter::parse(query).error(&sheet)
+    }
+
+    fn unknown(column: &str) -> FilterError {
+        FilterError::UnknownColumn(column.to_string())
+    }
+
     #[test]
     fn empty_query_matches_all_rows() {
         assert!(Filter::parse("").is_empty());
@@ -573,49 +567,90 @@ mod tests {
         assert_eq!(rows("\"big, app"), [3]);
     }
 
+    /// 列は大文字の英字で指す。見出しの名前・小文字の英字・番号では指さず、語そのものを探す
     #[test]
-    fn refers_to_column_by_name_or_letter() {
-        assert_eq!(rows("city:tokyo"), [1, 4]);
+    fn refers_to_column_by_letter() {
         assert_eq!(rows("A:tokyo"), [1, 4]);
-        assert_eq!(
-            rows("a:tokyo"),
-            [1, 4],
-            "列の名前も大文字と小文字は区別しない"
-        );
         assert_eq!(rows("C:tokyo"), Vec::<usize>::new());
-        assert_eq!(rows("\"unit price\":8"), [2]);
-        assert_eq!(rows("-city:tokyo"), [2, 3]);
-        // 番号では指さない（表に出していない）。語そのものを探す
+        assert_eq!(rows("-A:tokyo"), [2, 3]);
+        // どれも語そのもの（`city:tokyo` などを含む値はない）
+        assert_eq!(rows("City:tokyo"), Vec::<usize>::new());
+        assert_eq!(rows("city:tokyo"), Vec::<usize>::new());
+        assert_eq!(rows("a:tokyo"), Vec::<usize>::new());
+        assert_eq!(rows("\"unit price\">100"), Vec::<usize>::new());
         assert_eq!(rows("1:tokyo"), Vec::<usize>::new());
+        assert_eq!(error("City:tokyo"), None, "語として探すので誤りではない");
+        // 見出しの名前が英字の形でも、英字は表の上の段の列を指す
+        assert_eq!(rows_in("B,A\n1,2\n3,4\n", "A=1"), [1]);
+        assert_eq!(rows_in("B,A\n1,2\n3,4\n", "B=4"), [2]);
     }
 
-    /// 見出しの名前が列の名前と同じ形なら、見出しの名前を先に見る
+    /// 10 列（A〜J）の表で、見出しの行は `City,Price,…`
+    const TEN: &str = "City,Price,Note,D,E,F,G,H,I,J\n\
+        Tokyo,tokyo,,,,,,,,\n\
+        Osaka,,city:tokyo,,,,,,,\n\
+        Kyoto,x,b:tokyo x=1,,,,,,,\n\
+        Nara,12:30,b2=1,,,,,,,\n\
+        Kobe,1,b:x Ｂ:x,,,,,,,\n";
+
+    /// 語の読み方の例: 列を指すのは、語の頭が大文字の英字だけで、すぐ後ろに演算子が続くときだけ。
+    /// 表にない列は知らせて、その語はどの行にも合わない
     #[test]
-    fn header_names_come_before_column_letters() {
-        const TEXT: &str = "B,A\n1,2\n3,4\n";
-        assert_eq!(rows_in(TEXT, "a=2"), [1], "見出しが A の列（B 列）");
-        assert_eq!(rows_in(TEXT, "b=3"), [2], "見出しが B の列（A 列）");
+    fn reads_words_as_in_the_examples() {
+        let sheet = Sheet::parse(TEN, Delimiter::Comma);
+        assert_eq!(sheet.column_count(), 10);
+        let read = |query: &str| {
+            let filter = Filter::parse(query);
+            (filter.rows(&sheet, TEN, Some(0)), filter.error(&sheet))
+        };
+        let cases: [(&str, &[usize], Option<FilterError>); 17] = [
+            // B 列に tokyo を含む
+            ("B:tokyo", &[1], None),
+            // 語 `b:tokyo` を探す
+            ("b:tokyo", &[3], None),
+            // 語 `city:tokyo` を探す
+            ("City:tokyo", &[2], None),
+            // 列 CITY は表にない
+            ("CITY:tokyo", &[], Some(unknown("CITY"))),
+            ("X=1", &[], Some(unknown("X"))),
+            // 語 `x=1` を探す（小文字・クォートの中）
+            ("x=1", &[3], None),
+            ("\"X=1\"", &[3], None),
+            // 頭が数字・英字の後ろが演算子でない・全角の英字・列の所にクォート
+            ("12:30", &[4], None),
+            ("B2=1", &[4], None),
+            ("Ｂ:x", &[5], None),
+            ("\"B\":x", &[5], None),
+            // B 列が何でもよい・B 列が空
+            ("B:", &[1, 2, 3, 4, 5], None),
+            ("B=", &[2], None),
+            // 演算子がないので語（`b` を含まない行）
+            ("-B", &[1, 2], None),
+            ("Osaka OR Nara", &[2, 4], None),
+            // 列 OR（408 列目）は表にない
+            ("OR:x", &[], Some(unknown("OR"))),
+            // 右の組は表にない列。左の組に合う行は出す
+            ("B:x OR Z=1", &[3], Some(unknown("Z"))),
+        ];
+        for (query, expected_rows, expected_error) in cases {
+            assert_eq!(
+                read(query),
+                (expected_rows.to_vec(), expected_error),
+                "{query:?}"
+            );
+        }
     }
 
-    /// 条件に合う行（`text` の 0 行目が見出し）
-    fn rows_in(text: &str, query: &str) -> Vec<usize> {
-        let sheet = Sheet::parse(text, Delimiter::Comma);
-        Filter::parse(query).rows(&sheet, text, Some(0))
-    }
-
-    /// 大文字でも小文字でもない字（タイトルケースの `ǅ`）も、語と見出し・値を同じ小文字にして比べる
+    /// 大文字でも小文字でもない字（タイトルケースの `ǅ`）も、語と値を同じ小文字にして比べる
     #[test]
     fn titlecase_letters_fold_the_same_way_in_query_and_cells() {
         const TEXT: &str = "ǅem,n\nǅa,1\nb,2\n";
-        // 見出しを名前で指す（書いたとおり・小文字・大文字）
-        assert_eq!(rows_in(TEXT, "ǅem:b"), [2]);
-        assert_eq!(rows_in(TEXT, "ǆem:b"), [2]);
-        assert_eq!(rows_in(TEXT, "ǄEM:b"), [2]);
-        // 値を探す・比べる
         assert_eq!(rows_in(TEXT, "ǅa"), [1]);
         assert_eq!(rows_in(TEXT, "ǆA"), [1]);
         assert_eq!(rows_in(TEXT, "A=ǅa"), [1]);
-        assert_eq!(rows_in(TEXT, "a=Ǆa"), [1]);
+        assert_eq!(rows_in(TEXT, "A=Ǆa"), [1]);
+        // 見出しの名前では指さない（語 `ǆem:b` を探す）
+        assert_eq!(rows_in(TEXT, "ǅem:b"), Vec::<usize>::new());
     }
 
     #[test]
@@ -628,14 +663,14 @@ mod tests {
 
     #[test]
     fn equality_comparison() {
-        assert_eq!(rows("city=tokyo"), [1]);
-        assert_eq!(rows("city!=tokyo"), [2, 3, 4]);
-        assert_eq!(rows("city=\"new york\""), [3]);
+        assert_eq!(rows("A=tokyo"), [1]);
+        assert_eq!(rows("A!=tokyo"), [2, 3, 4]);
+        assert_eq!(rows("A=\"new york\""), [3]);
         // 数は数として比べる
         assert_eq!(rows("B=120.0"), [1]);
         // 空の値
-        assert_eq!(rows("note="), [2]);
-        assert_eq!(rows("note!="), [1, 3, 4]);
+        assert_eq!(rows("C="), [2]);
+        assert_eq!(rows("C!="), [1, 3, 4]);
     }
 
     #[test]
@@ -644,32 +679,60 @@ mod tests {
         assert_eq!(rows("B>=120"), [1, 3]);
         assert_eq!(rows("B<120"), [2]);
         assert_eq!(rows("B<=120"), [1, 2]);
-        assert_eq!(rows("\"unit price\">100"), [1, 3]);
         // 数でない値（abc）は、数との大小の条件に合わない
         assert_eq!(rows("B<1000"), [1, 2, 3]);
         // 比べる値が数でなければ、文字列として比べる
-        assert_eq!(rows("city<p"), [2, 3]);
+        assert_eq!(rows("A<p"), [2, 3]);
     }
 
+    /// 列を指さない語は、書いたとおりの語を探す（誤りにはしない）
     #[test]
-    fn unknown_column_searches_literal_term() {
+    fn other_words_search_the_literal_term() {
+        for query in ["12:30", ":30", "nocolumn:tokyo", "99:x", "1+1=2", "-"] {
+            assert_eq!(error(query), None, "{query:?}");
+        }
         assert_eq!(rows("12:30"), [4]);
         assert_eq!(rows("nocolumn:tokyo"), Vec::<usize>::new());
         assert_eq!(rows(":30"), [4]);
         assert_eq!(rows("99:x"), Vec::<usize>::new());
         assert_eq!(rows("1+1=2"), Vec::<usize>::new());
-        assert_eq!(rows("ZZ:x"), Vec::<usize>::new(), "表の外の列の名前");
         // `-` だけは語
         assert_eq!(rows("-"), Vec::<usize>::new());
     }
 
+    /// 表にない列を指した語は、知らせて、どの行にも合わない（語として探し直さない。否定していても）
     #[test]
-    fn without_header_refers_by_letter_only() {
+    fn unknown_column_is_reported_and_matches_nothing() {
+        assert_eq!(rows("ZZ:x"), Vec::<usize>::new());
+        assert_eq!(error("ZZ:x"), Some(unknown("ZZ")));
+        assert_eq!(rows("-ZZ:x"), Vec::<usize>::new(), "否定しても合わない");
+        assert_eq!(error("-D=1"), Some(unknown("D")), "最後の列の次の列");
+        // 大きすぎて数にできない英字も、表にない列
+        let far = "Z".repeat(30);
+        assert_eq!(error(&format!("{far}=1")), Some(unknown(&far)));
+        // 誤りは、いちばん初めのものだけ
+        assert_eq!(error("D:/(/"), Some(unknown("D")));
+        assert_eq!(
+            error("A:x /(/ D:x"),
+            Some(FilterError::InvalidRegex("(".to_string()))
+        );
+        // 表にない列の組があっても、ほかの組に合う行は出す
+        assert_eq!(rows("ZZ:x OR osaka"), [2]);
+        assert_eq!(
+            FilterError::UnknownColumn("X".to_string()).to_string(),
+            "No such column: X"
+        );
+    }
+
+    /// 見出しの行は調べないだけ（列の名前を読むことはない）。見出しの行がなければ、その行も調べる
+    #[test]
+    fn header_row_is_only_skipped() {
         let sheet = Sheet::parse(TEXT, Delimiter::Comma);
-        let filter = Filter::parse("A:tokyo");
-        assert_eq!(filter.rows(&sheet, TEXT, None), [1, 4]);
-        let filter = Filter::parse("city:tokyo");
-        assert_eq!(filter.rows(&sheet, TEXT, None), Vec::<usize>::new());
+        let rows = |query: &str, header| Filter::parse(query).rows(&sheet, TEXT, header);
+        assert_eq!(rows("A:tokyo", None), [1, 4]);
+        assert_eq!(rows("A:city", None), [0]);
+        assert_eq!(rows("A:city", Some(0)), Vec::<usize>::new());
+        assert_eq!(rows("city:tokyo", None), Vec::<usize>::new());
     }
 
     #[test]
@@ -678,8 +741,10 @@ mod tests {
         let sheet = Sheet::parse(text, Delimiter::Comma);
         let rows = |query: &str| Filter::parse(query).rows(&sheet, text, Some(0));
         assert_eq!(rows("東京"), [1]);
-        assert_eq!(rows("住所:大阪"), [2]);
-        assert_eq!(rows("名前=山田"), [1]);
+        assert_eq!(rows("B:大阪"), [2]);
+        assert_eq!(rows("A=山田"), [1]);
+        // 見出しの名前では指さない（語 `住所:大阪` を探す）
+        assert_eq!(rows("住所:大阪"), Vec::<usize>::new());
     }
 
     #[test]
@@ -689,7 +754,7 @@ mod tests {
         assert_eq!(rows("osaka | apple"), [2, 3]);
         // AND の方が強く結び付く
         assert_eq!(rows("tokyo capital OR osaka"), [1, 2]);
-        assert_eq!(rows("city=tokyo OR B>200"), [1, 3]);
+        assert_eq!(rows("A=tokyo OR B>200"), [1, 3]);
         // 小文字の or は語として探す
         assert_eq!(rows("or"), [3]);
         // 端の OR は無視する
@@ -701,11 +766,11 @@ mod tests {
     fn slashes_make_regex() {
         assert_eq!(rows("/^tok/"), [1, 4]);
         assert_eq!(rows("/^\\d{3}$/"), [1, 3]);
-        assert_eq!(rows("city:/y$/"), [4]);
-        assert_eq!(rows("city:/a$/"), [2]);
-        assert_eq!(rows("city:/^tokyo$/"), [1]);
-        assert_eq!(rows("-city:/^tokyo/"), [2, 3]);
-        assert_eq!(rows("city!=/^t/"), [2, 3]);
+        assert_eq!(rows("A:/y$/"), [4]);
+        assert_eq!(rows("A:/a$/"), [2]);
+        assert_eq!(rows("A:/^tokyo$/"), [1]);
+        assert_eq!(rows("-A:/^tokyo/"), [2, 3]);
+        assert_eq!(rows("A!=/^t/"), [2, 3]);
         // 中に空白やクォートも書ける
         assert_eq!(rows("/new york/"), [3]);
         assert_eq!(rows("/tokyo bay|osaka/"), [2, 4]);
@@ -721,29 +786,28 @@ mod tests {
 
     #[test]
     fn invalid_regex_matches_nothing_and_reports_error() {
-        let filter = Filter::parse("tokyo /(/");
         assert_eq!(
-            filter.error(),
+            error("tokyo /(/"),
             Some(FilterError::InvalidRegex("(".to_string()))
         );
         assert_eq!(rows("/(/"), Vec::<usize>::new());
         assert_eq!(rows("/(/ OR osaka"), [2]);
-        assert_eq!(Filter::parse("/a/").error(), None);
+        assert_eq!(error("/a/"), None);
         assert_eq!(
             FilterError::InvalidRegex("(".to_string()).to_string(),
             "Invalid regular expression: /(/"
         );
     }
 
-    /// セル（`row` 行・`column` 列）の値から作った条件（`text` の 0 行目が見出し）
-    fn cell_query(text: &str, row: usize, column: usize) -> Option<String> {
+    /// セル（`row` 行・`column` 列）の値から作った条件
+    fn cell_query(text: &str, row: usize, column: usize) -> String {
         let sheet = Sheet::parse(text, Delimiter::Comma);
-        Filter::query_for(&sheet, text, Some(0), CellPos::new(row, column))
+        Filter::query_for(&sheet, text, CellPos::new(row, column))
     }
 
     #[test]
     fn builds_query_from_cell_value() {
-        let query = |row: usize, column: usize| cell_query(TEXT, row, column).expect("書ける");
+        let query = |row: usize, column: usize| cell_query(TEXT, row, column);
         assert_eq!(query(1, 0), "A=\"Tokyo\"");
         assert_eq!(rows(&query(1, 0)), [1]);
         assert_eq!(rows(&query(3, 0)), [3], "New York");
@@ -751,49 +815,56 @@ mod tests {
         assert_eq!(rows(&query(2, 2)), [2], "空の値");
         // クォートや改行を含む値は、書けるところまでを「含む」で探す
         let odd = "k,v\nx,\"a\"\"b\"\ny,\"l1\nl2\"\n";
-        assert_eq!(cell_query(odd, 1, 1).as_deref(), Some("B:\"a\""));
-        assert_eq!(cell_query(odd, 2, 1).as_deref(), Some("B:\"l1\""));
-        // 見出しの行がなければ、列の名前で
+        assert_eq!(cell_query(odd, 1, 1), "B:\"a\"");
+        assert_eq!(cell_query(odd, 2, 1), "B:\"l1\"");
+        // Z より右の列も英字で
         let wide = (0..28)
             .map(|column| column.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        let sheet = Sheet::parse(&wide, Delimiter::Comma);
-        assert_eq!(
-            Filter::query_for(&sheet, &wide, None, CellPos::new(0, 27)).as_deref(),
-            Some("AB=\"27\"")
-        );
+        assert_eq!(cell_query(&wide, 0, 27), "AB=\"27\"");
     }
 
-    /// 見出しに列の名前と同じ名前の列がほかにあると、列の名前ではその列を指してしまう（見出しの名前を先に見る）。
-    /// 作った条件を読み直して同じ列に戻らなければ、見出しの名前で書く
+    /// 見出しの名前が英字の形（`A`）でも、セルから作る条件はそのセルの列の英字で書き、その列を指す
     #[test]
-    fn query_from_a_cell_refers_to_its_column_even_if_a_header_is_a_letter() {
+    fn query_from_a_cell_uses_the_letter_even_if_a_header_is_a_letter() {
         let city = "City,A\nTokyo,x\nOsaka,y\n";
-        assert_eq!(cell_query(city, 1, 0).as_deref(), Some("City=\"Tokyo\""));
-        assert_eq!(rows_in(city, "City=\"Tokyo\""), [1]);
-        // 見出しが A の列（B 列）は、列の名前のまま
-        assert_eq!(cell_query(city, 2, 1).as_deref(), Some("B=\"y\""));
-        // 見出しの名前に英字・数字・`_` のほかがあれば、クォートで囲む
-        assert_eq!(
-            cell_query("Unit price,A\n1,2\n", 1, 0).as_deref(),
-            Some("\"Unit price\"=\"1\"")
-        );
-        // 見出しの名前が列の名前と入れ替わっていても、それぞれの列を指す
-        let swapped = "B,A\n1,2\n";
-        assert_eq!(cell_query(swapped, 1, 0).as_deref(), Some("B=\"1\""));
-        assert_eq!(cell_query(swapped, 1, 1).as_deref(), Some("A=\"2\""));
-        // 見出しの名前でもその列を指せない（空・クォートを含む・同じ名前の列が前にある）なら、作らない
-        assert_eq!(cell_query(",A\n1,2\n", 1, 0), None);
-        assert_eq!(cell_query("\"x\"\"y\",A\n1,2\n", 1, 0), None);
-        assert_eq!(cell_query("C,X,X\n1,2,3\n", 1, 2), None);
+        assert_eq!(cell_query(city, 1, 0), "A=\"Tokyo\"");
+        assert_eq!(rows_in(city, "A=\"Tokyo\""), [1]);
+        assert_eq!(cell_query(city, 2, 1), "B=\"y\"");
+        assert_eq!(rows_in(city, "B=\"y\""), [2]);
+    }
+
+    /// 値を並べて CSV にする（要ればクォートで囲む）
+    fn csv(rows: &[Vec<&str>]) -> String {
+        rows.iter()
+            .map(|cells| {
+                let cells: Vec<_> = cells
+                    .iter()
+                    .map(|value| super::super::quote(value, Delimiter::Comma))
+                    .collect();
+                cells.join(",") + "\n"
+            })
+            .collect()
+    }
+
+    /// 語が、頭（`-` の後ろも含む）の大文字の英字と、そのすぐ後ろの演算子で始まるか（列を指す形か）
+    fn starts_with_a_column_letter(word: &str) -> bool {
+        let body = word.strip_prefix('-').unwrap_or(word);
+        let letters = body.len()
+            - body
+                .trim_start_matches(|ch: char| ch.is_ascii_uppercase())
+                .len();
+        letters > 0 && Operator::leading(&body[letters..]).is_some()
     }
 
     proptest! {
         #[test]
         fn any_string_parses_as_query(query in "\\PC{0,40}", text in "[a-c,\"\n]{0,40}") {
             let sheet = Sheet::parse(&text, Delimiter::Comma);
-            let rows = Filter::parse(&query).rows(&sheet, &text, Some(0));
+            let filter = Filter::parse(&query);
+            let rows = filter.rows(&sheet, &text, Some(0));
+            let _ = filter.error(&sheet);
             prop_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             prop_assert!(rows.iter().all(|&row| row != 0 && row < sheet.row_count()));
         }
@@ -803,8 +874,8 @@ mod tests {
             prop_assert_eq!(lowercase(&value), value.to_lowercase());
         }
 
-        /// セルから作った条件は、そのセルの列を指す: 見出しを見ずに列の名前で同じ条件を書いたのと同じ行に合う。
-        /// 見出しの行がなければ、いつも書ける
+        /// セルから作った条件は 1 行で、そのセルの列を英字で指し、表に当てても誤りがなく、
+        /// そのセルの行に合う（見出しの行は調べないので、見出しの行のセルなら合わない）
         #[test]
         fn query_for_a_cell_refers_to_its_column(
             cells in prop::collection::vec(
@@ -820,38 +891,81 @@ mod tests {
             row in 0usize..5,
             column in 0usize..4,
         ) {
-            let text: String = cells
-                .iter()
-                .map(|cells| {
-                    let cells: Vec<_> = cells
-                        .iter()
-                        .map(|value| super::super::quote(value, Delimiter::Comma))
-                        .collect();
-                    cells.join(",") + "\n"
-                })
-                .collect();
+            let text = csv(&cells);
             let sheet = Sheet::parse(&text, Delimiter::Comma);
             prop_assume!(sheet.row_count() > 0 && sheet.column_count() > 0);
             let (row, column) = (row % sheet.row_count(), column % sheet.column_count());
-            let cell = CellPos::new(row, column);
-            let query = Filter::query_for(&sheet, &text, header, cell);
-            prop_assert!(header.is_some() || query.is_some(), "見出しがなければ列の名前で書ける");
-            if let Some(query) = query {
-                prop_assert!(!query.contains(['\n', '\r']), "入力欄は 1 行: {:?}", query);
-                let by_letter =
-                    format!("{}{}", column_label(column), condition(&sheet.value(&text, cell)));
-                let expected: Vec<usize> = Filter::parse(&by_letter)
-                    .rows(&sheet, &text, None)
-                    .into_iter()
-                    .filter(|&other| Some(other) != header)
-                    .collect();
-                prop_assert_eq!(
-                    Filter::parse(&query).rows(&sheet, &text, header),
-                    expected,
-                    "{:?}",
-                    query
-                );
-            }
+            let query = Filter::query_for(&sheet, &text, CellPos::new(row, column));
+            prop_assert!(!query.contains(['\n', '\r']), "入力欄は 1 行: {:?}", query);
+            let condition = query.strip_prefix(column_label(column).as_str()).unwrap_or_default();
+            prop_assert!(condition.starts_with(['=', ':']), "{:?}", query);
+            let filter = Filter::parse(&query);
+            prop_assert_eq!(filter.error(&sheet), None);
+            let matched = filter.rows(&sheet, &text, header);
+            prop_assert_eq!(matched.contains(&row), Some(row) != header, "{:?}", query);
+        }
+
+        /// 大文字の英字 + 演算子で始まらない語は、表の見出し（名前も、列の数も）を変えても、合う行が変わらない
+        #[test]
+        fn words_not_starting_with_a_column_letter_ignore_the_header(
+            words in prop::collection::vec("-?\"?[abxAB1]{0,3}\"?([:=<>]|!=|>=)?\"?[abx1]{0,2}\"?", 1..4),
+            names in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec!["", "a", "A", "b", "B", "x", "ab", "1", "a b"]),
+                    1..6,
+                ),
+                2,
+            ),
+            body in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec!["", "a", "b", "x", "1", "a:x", "b=1", "ab:1", "A", "B:x", "x\"x"]),
+                    1..4,
+                ),
+                0..5,
+            ),
+        ) {
+            prop_assume!(!words.iter().any(|word| starts_with_a_column_letter(word)));
+            let query = words.join(" ");
+            let filter = Filter::parse(&query);
+            let read = |names: &Vec<&str>| {
+                let mut table = vec![names.clone()];
+                table.extend(body.iter().cloned());
+                let text = csv(&table);
+                let sheet = Sheet::parse(&text, Delimiter::Comma);
+                (filter.rows(&sheet, &text, Some(0)), filter.error(&sheet))
+            };
+            prop_assert_eq!(read(&names[0]), read(&names[1]), "{:?}", query);
+        }
+
+        /// `"…"` で囲んだ語は列を指さない（列の所だけを囲んでも。`"B":x`）: どこかの列に、クォートを外した語を
+        /// 含む行に合う（大文字と小文字は区別しない）
+        #[test]
+        fn quoted_word_never_refers_to_a_column(
+            quoted in "[A-Cab1 :=<>!/|-]{1,6}",
+            after in "(([:=<>]|!=|>=)[A-Ca-c1]{0,2})?",
+            cells in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec!["", "a", "A", "b", "x", "B:x", "b:x", "A=1", "a=1", "/a/", "c a", "1|"]),
+                    1..4,
+                ),
+                0..5,
+            ),
+            header in prop::option::of(0usize..2),
+        ) {
+            let text = csv(&cells);
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            let filter = Filter::parse(&format!("\"{quoted}\"{after}"));
+            let needle = format!("{quoted}{after}").to_lowercase();
+            let expected: Vec<usize> = (0..sheet.row_count())
+                .filter(|&row| Some(row) != header)
+                .filter(|&row| {
+                    (0..sheet.row_cell_count(row)).any(|column| {
+                        sheet.value(&text, CellPos::new(row, column)).to_lowercase().contains(&needle)
+                    })
+                })
+                .collect();
+            prop_assert_eq!(filter.rows(&sheet, &text, header), expected);
+            prop_assert_eq!(filter.error(&sheet), None);
         }
 
         #[test]
@@ -896,18 +1010,22 @@ mod tests {
         assert_eq!(path_rows("/a\\/b/"), [1]);
     }
 
-    /// 演算子になるのは、クォートの外で、列の名前のあとの最初のものだけ（2 つ目からは値の一部）
+    /// 演算子になるのは、クォートの外で、列の英字のすぐ後ろの最初のものだけ（2 つ目からは値の一部）。
+    /// 列を指さない語の中の演算子は、ただの文字
     #[test]
-    fn only_the_first_unquoted_operator_after_a_name_splits() {
+    fn only_the_first_unquoted_operator_after_a_letter_splits() {
         assert_eq!(path_rows("\"k=v\""), [3]);
-        assert_eq!(path_rows("path=k=v"), [3]);
-        assert_eq!(path_rows("path=\"k=v\""), [3]);
+        assert_eq!(path_rows("A=k=v"), [3]);
+        assert_eq!(path_rows("A=\"k=v\""), [3]);
+        assert_eq!(path_rows("k=v"), [3]);
+        assert_eq!(path_rows("path=k=v"), Vec::<usize>::new());
     }
 
-    /// 表にない列の名前は、どの行にも合わない（最後の列の次の列も）
+    /// 表にない列の英字は、どの行にも合わない（最後の列の次の列も）
     #[test]
     fn column_letter_past_the_last_column_matches_nothing() {
         assert_eq!(rows("C=\"\""), [2]);
         assert_eq!(rows("D=\"\""), Vec::<usize>::new());
+        assert_eq!(error("D=\"\""), Some(unknown("D")));
     }
 }
