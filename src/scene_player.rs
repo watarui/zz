@@ -8,34 +8,37 @@
 //!
 //! - 時間: 時計は試験用の時計（`advance_clock` で進める）。キーの間・`after`・`wait` は時計を進めて待つ。
 //!   本物の時間を待つのは `wait_log` の見直しの間だけ（外のプロセスやファイルを待つため）
-//! - キー: 場面は Linux のキーで書いてある。打鍵ごとに、まずそのまま渡し、どこも受けなかったら macOS の同じ
-//!   コマンドのキーに直して渡す（[`strokes`]）
+//! - 本物の時間（`Instant`）でキーの間を測るものは、実機と同じには再現しない。時計を進めても本物の時間は
+//!   ほとんど経たないので、間が空いていないと見える: Vim の挿入モードの `jk`（`vim_effects.rs` の
+//!   `started.elapsed()`。間が空いても `jk` が Esc になりうる）、表の `escape_timeout_ms`、カーソルの点滅の位相
+//!   （撮るたびに点いているか消えているかが実機と合わないことがある）
+//! - キー: 場面の `keys.mac`（どの OS でも同じなら `keys`）をそのまま渡す。読み替えはせず、キーの割り当ても
+//!   ふつうの起動と同じまま（macOS だけの割り当てがあれば、それが受ける）。`keys.mac` がなければ場面を止める
 //! - 絵: 倍率 2（Retina）。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - できない手順（sway の命令のうち、ファイルの写しと画面の大きさの変更のほか）は、その場面をそこで止める（`ABORT`）
+//! - `HOME` が一時フォルダ（[`std::env::temp_dir`]）の中でなければ流さない。場面は設定・セッションを書き換えるので、
+//!   ふだんの `HOME` で流すと利用者の設定を壊す
 //!
 //! Mac の描画は main スレッドでしか作れないので、libtest の `#[test]` からは流せない。
 
-mod strokes;
-
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, HeadlessAppContext, InputEvent as _, Modifiers,
+    AnyWindowHandle, AppContext as _, HeadlessAppContext, InputEvent as _, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
-use zz_scene::keys::{Modifier, Press};
-use zz_scene::scene::{self, Button, Scene, Step};
+use zz_scene::keys::{KeyPress, Modifier, Press};
+use zz_scene::scene::{self, Button, Os, Scene, Step};
 
 use crate::workspace::Workspace;
-use strokes::KeyTranslation;
 
 /// 絵の倍率（macOS の Retina の画面と同じ）
 const SCALE: f32 = 2.0;
@@ -75,6 +78,7 @@ pub fn run_if_requested() -> Option<ExitCode> {
 
 /// 場面を流し、`out` に絵と `result.txt` と `zz.log` を書く。全部通れば `Ok(true)`
 fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, String> {
+    check_home()?;
     let scene = zz_scene::load_file(scene_file)?;
     let requests = match cli::parse(arguments) {
         Ok(Invocation::Run(requests)) => requests,
@@ -99,6 +103,27 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     }
     report.finish(out);
     Ok(report.passed())
+}
+
+/// `HOME` が一時フォルダの中にあること（場面は設定・セッション・ログを `HOME` の下に書くので、ふだんの `HOME` では
+/// 流さない）。リンクをたどった本当の場所で比べる（macOS の一時フォルダは `/var` → `/private/var` のリンクの下）
+fn check_home() -> Result<(), String> {
+    let home = crate::paths::home().ok_or("HOME is not set")?;
+    let temp = std::env::temp_dir();
+    let real = |path: &Path| {
+        path.canonicalize()
+            .map_err(|error| format!("{}: {error}", path.display()))
+    };
+    if real(&home)?.starts_with(real(&temp)?) {
+        Ok(())
+    } else {
+        Err(format!(
+            "refusing to play a scene with HOME={}: the scene writes settings and sessions under HOME, \
+             so HOME must be a folder inside {} (run it through `cargo xtask shot-mac`)",
+            home.display(),
+            temp.display()
+        ))
+    }
 }
 
 /// 1 場面の結果（`result.txt` の形は Linux の `cargo xtask shot` と同じ）
@@ -153,7 +178,6 @@ type StepOutcome = Result<Result<String, String>, String>;
 struct Player {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
-    keys: KeyTranslation,
     /// マウスの今の場所（論理ピクセル）
     mouse: Point<Pixels>,
 }
@@ -169,12 +193,10 @@ impl Player {
         );
         // ファイルの読み書きや外のプロセスを待つ所がある（試験用の時計だけでは進まない）
         cx.allow_parking();
-        let (startup, keys) = cx.update(|cx| {
+        let startup = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::highlight::register_grammars();
-            let startup = super::Startup::prepare(requests, cx);
-            strokes::remove_macos_only_ctrl_keys(cx);
-            (startup, KeyTranslation::new())
+            super::Startup::prepare(requests, cx)
         });
         let [width, height] = scene.size.map(|side| logical(f64::from(side)));
         let requests = requests.to_vec();
@@ -204,7 +226,6 @@ impl Player {
         let mut player = Self {
             cx,
             window,
-            keys,
             mouse: point(width / 2., height / 2.),
         };
         player.with_window(|window, _| window.activate_window())?;
@@ -247,13 +268,14 @@ impl Player {
     fn act(&mut self, scene: &Scene, step: &Step, number: usize, out: &Path) -> StepOutcome {
         match step {
             Step::Keys {
-                strokes,
+                keys,
                 repeat,
                 after_ms,
-                ..
             } => {
+                // `keys.mac` がなければ場面を止める（飛ばすと、思った画面にならないまま先へ進む）
+                let text = keys.for_os(Os::Mac)?;
                 for _ in 0..*repeat {
-                    for stroke in strokes {
+                    for stroke in &text.strokes {
                         self.press(&stroke.press())?;
                         self.pass(STROKE_GAP)?;
                     }
@@ -347,13 +369,8 @@ impl Player {
     fn press(&mut self, press: &Press) -> Result<(), String> {
         match press {
             Press::Key(key) => {
-                let keystroke = strokes::keystroke(key);
-                let handled = self
-                    .with_window(|window, cx| window.dispatch_keystroke(keystroke.clone(), cx))?;
-                if !handled && let Some(macos) = self.keys.macos_key(&keystroke) {
-                    self.settle()?;
-                    self.with_window(|window, cx| window.dispatch_keystroke(macos, cx))?;
-                }
+                let keystroke = keystroke(key);
+                self.with_window(|window, cx| window.dispatch_keystroke(keystroke, cx))?;
                 self.settle()
             }
             Press::ModifierTap(modifier) => {
@@ -476,16 +493,21 @@ impl Player {
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 
-    /// ログにその文字列を含む行が `count` 行になるまで待つ（時計で `timeout_ms` まで）
+    /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の
+    /// 両方で `timeout_ms` を過ぎたとき。時計だけだと、本物の時間がかかる仕事（外のプロセス・ファイルの
+    /// 書き込み・別のスレッドの読み込み）を待ちきれずに落ちる（1 回の見直しで本物の時間は
+    /// [`LOG_POLL_REAL`] しか待たないので、時計の `timeout_ms` は本物の時間ではその 1/5 ほどで尽きる）。
+    /// 本物の時間だけだと、時計で動くもの（`after` のような遅らせた仕事）が進まない
     fn wait_log(&mut self, text: &str, count: usize, timeout_ms: u64) -> StepOutcome {
         let limit = Duration::from_millis(timeout_ms);
+        let started = Instant::now();
         let mut waited = Duration::ZERO;
         loop {
             let found = log_lines_with(text);
             if found >= count {
                 return Ok(Ok(format!(" (after {} ms)", waited.as_millis())));
             }
-            if waited > limit {
+            if waited > limit && started.elapsed() > limit {
                 return Ok(Err(if count == 1 {
                     format!("not in the log after {timeout_ms} ms")
                 } else {
@@ -505,7 +527,7 @@ impl Player {
         match words.as_slice() {
             ["exec", "cp", from, to] => {
                 let home = crate::paths::home().ok_or("HOME is not set")?;
-                let (from, to) = (home.join(from), home.join(to));
+                let (from, to) = (inside_home(&home, from)?, inside_home(&home, to)?);
                 std::fs::copy(&from, &to)
                     .map(drop)
                     .map_err(|error| format!("cp {} {}: {error}", from.display(), to.display()))
@@ -531,6 +553,21 @@ impl Player {
     }
 }
 
+/// `HOME` からの相対パスを `HOME` の下のパスにする（絶対パスや `..` で `HOME` の外へ出るものは失敗）
+fn inside_home(home: &Path, relative: &str) -> Result<std::path::PathBuf, String> {
+    let path = Path::new(relative);
+    if path
+        .components()
+        .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        Ok(home.join(path))
+    } else {
+        Err(format!(
+            "`exec cp` takes paths relative to HOME without `..`: {relative:?}"
+        ))
+    }
+}
+
 /// 場面の座標（論理ピクセル）
 fn position([x, y]: [f64; 2]) -> Point<Pixels> {
     point(logical(x), logical(y))
@@ -543,6 +580,15 @@ fn position([x, y]: [f64; 2]) -> Point<Pixels> {
 )]
 fn logical(value: f64) -> Pixels {
     px(value as f32)
+}
+
+/// 場面のキーを GPUI の打鍵にする
+fn keystroke(press: &KeyPress) -> Keystroke {
+    Keystroke {
+        modifiers: modifiers(&press.modifiers),
+        key: press.key.clone(),
+        key_char: press.key_char.clone(),
+    }
 }
 
 /// 修飾キーの並びを GPUI の形にする

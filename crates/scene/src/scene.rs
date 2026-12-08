@@ -69,10 +69,8 @@ pub struct File {
 pub enum Step {
     /// キーを `repeat` 回送り、`after_ms` 待つ
     Keys {
-        /// 書いたままの文字列（`result.txt` に出す）
-        source: String,
-        /// 送るキー
-        strokes: Vec<Stroke>,
+        /// 送るキー（OS ごとに書き分けられる）
+        keys: Keys,
         /// 送る回数（`j` を押し続けるなど。1 回ごとに sway が受け取り終えるのを待つ）
         repeat: usize,
         /// 送ったあとの待ち（ms）
@@ -128,6 +126,92 @@ pub enum Step {
     },
 }
 
+/// 場面を流す OS。アプリのショートカットは OS で違う（Linux は Ctrl、macOS は Cmd）ので、キーを書き分ける
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    Mac,
+}
+
+impl Os {
+    /// 場面の TOML での名前（`keys.linux` / `keys.mac`）
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Mac => "mac",
+        }
+    }
+}
+
+/// キーの書き方 1 つ（書いたままの文字列と、読み取った結果）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyText {
+    /// 書いたままの文字列（`result.txt` に出す）
+    pub source: String,
+    /// 送るキー
+    pub strokes: Vec<Stroke>,
+}
+
+impl KeyText {
+    fn parse(source: String) -> Result<Self, String> {
+        let strokes = keys::parse(&source)?;
+        Ok(Self { source, strokes })
+    }
+}
+
+/// 手順で送るキー。`keys = "G<C-o>"` はどの OS でも同じ、
+/// `keys.linux = "<C-h>"` と `keys.mac = "<D-A-f>"` は OS ごと（`D` は macOS の Cmd）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keys {
+    /// どの OS でも同じキー
+    Shared(KeyText),
+    /// OS ごとのキー（少なくとも片方はある）
+    PerOs {
+        linux: Option<KeyText>,
+        mac: Option<KeyText>,
+    },
+}
+
+impl Keys {
+    /// `os` で送るキー
+    ///
+    /// # Errors
+    ///
+    /// `os` のキーが書かれていないとき（黙って飛ばすと、場面が思った画面にならないまま進むので失敗にする）
+    pub fn for_os(&self, os: Os) -> Result<&KeyText, String> {
+        let per_os = match self {
+            Self::Shared(text) => return Ok(text),
+            Self::PerOs { linux, mac } => match os {
+                Os::Linux => linux.as_ref(),
+                Os::Mac => mac.as_ref(),
+            },
+        };
+        per_os.ok_or_else(|| {
+            format!(
+                "no keys for {os}: write `keys.{os} = \"…\"` (or one `keys = \"…\"` for every OS)",
+                os = os.name()
+            )
+        })
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Shared(text) => format!("{:?}", text.source),
+            Self::PerOs { linux, mac } => {
+                let part = |os: Os, text: Option<&KeyText>| {
+                    text.map(|text| format!("{}={:?}", os.name(), text.source))
+                };
+                [part(Os::Linux, linux.as_ref()), part(Os::Mac, mac.as_ref())]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+        }
+    }
+}
+
 /// マウスのボタン
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -155,9 +239,9 @@ impl Step {
     pub fn describe(&self) -> String {
         match self {
             Self::Keys {
-                source, repeat: 1, ..
-            } => format!("keys {source:?}"),
-            Self::Keys { source, repeat, .. } => format!("keys {source:?} x{repeat}"),
+                keys, repeat: 1, ..
+            } => format!("keys {}", keys.describe()),
+            Self::Keys { keys, repeat, .. } => format!("keys {} x{repeat}", keys.describe()),
             Self::Click { at, button, .. } => format!("click {button:?} at {at:?}"),
             Self::Move { at, .. } => format!("move to {at:?}"),
             Self::Wheel {
@@ -224,11 +308,40 @@ struct RawFile {
     read_only: bool,
 }
 
+/// `keys` の TOML の形（文字列か、`linux`・`mac` の表）
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawKeys {
+    Shared(String),
+    PerOs(RawPerOsKeys),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPerOsKeys {
+    linux: Option<String>,
+    mac: Option<String>,
+}
+
+fn keys_of(raw: RawKeys) -> Result<Keys, String> {
+    match raw {
+        RawKeys::Shared(source) => KeyText::parse(source).map(Keys::Shared),
+        RawKeys::PerOs(RawPerOsKeys {
+            linux: None,
+            mac: None,
+        }) => Err("`keys` table needs `linux` or `mac`".to_string()),
+        RawKeys::PerOs(RawPerOsKeys { linux, mac }) => Ok(Keys::PerOs {
+            linux: linux.map(KeyText::parse).transpose()?,
+            mac: mac.map(KeyText::parse).transpose()?,
+        }),
+    }
+}
+
 /// 手順の TOML の形。動作の項目（`keys`・`click` など）はちょうど 1 つだけ書く
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStep {
-    keys: Option<String>,
+    keys: Option<RawKeys>,
     click: Option<[f64; 2]>,
     #[serde(rename = "move")]
     move_to: Option<[f64; 2]>,
@@ -370,15 +483,14 @@ fn replace_lines(text: &str, replacements: &BTreeMap<String, String>) -> Result<
 fn step(raw: RawStep) -> Result<Step, String> {
     let after_ms = raw.after.unwrap_or(DEFAULT_AFTER_MS);
     let mut actions = Vec::new();
-    if let Some(source) = raw.keys {
-        let strokes = keys::parse(&source)?;
+    if let Some(keys) = raw.keys {
+        let keys = keys_of(keys)?;
         let repeat = raw.repeat.unwrap_or(1);
         if repeat == 0 {
             return Err("`repeat` must be 1 or more".to_string());
         }
         actions.push(Step::Keys {
-            source,
-            strokes,
+            keys,
             repeat,
             after_ms,
         });
@@ -744,6 +856,54 @@ sway = "floating enable"
         let on_log = step("log = \"a\"\ncount = 2").unwrap_err();
         assert!(on_log.contains("`count` goes with `wait_log`"), "{on_log}");
         assert!(step("keys = \"d\"\ncount = 2").is_err());
+    }
+
+    #[test]
+    fn reads_keys_per_os() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nkeys = \"G<C-o>\"\n\
+             [[step]]\nkeys.linux = \"<C-h>\"\nkeys.mac = \"<D-A-f>\"\n\
+             [[step]]\nkeys = { mac = \"<D-s>\" }",
+        )
+        .unwrap();
+        let keys = |index: usize| {
+            match &scene.steps[index] {
+                Step::Keys { keys, .. } => Some(keys.clone()),
+                _ => None,
+            }
+            .unwrap()
+        };
+        // どの OS でも同じ
+        assert_eq!(
+            keys(0).for_os(Os::Linux).unwrap(),
+            keys(0).for_os(Os::Mac).unwrap()
+        );
+        assert_eq!(scene.steps[0].describe(), "keys \"G<C-o>\"");
+        // OS ごと（`D` は Cmd）
+        assert_eq!(keys(1).for_os(Os::Linux).unwrap().source, "<C-h>");
+        let mac = keys(1).for_os(Os::Mac).unwrap().clone();
+        assert_eq!(mac.source, "<D-A-f>");
+        assert_eq!(mac.strokes, crate::keys::parse("<D-A-f>").unwrap());
+        assert_eq!(
+            scene.steps[1].describe(),
+            "keys linux=\"<C-h>\" mac=\"<D-A-f>\""
+        );
+        // 片方しかなければ、もう片方の OS では失敗（黙って飛ばさない）
+        let missing = keys(2).for_os(Os::Linux).unwrap_err();
+        assert!(missing.contains("keys.linux"), "{missing}");
+        assert_eq!(keys(2).for_os(Os::Mac).unwrap().source, "<D-s>");
+    }
+
+    #[test]
+    fn rejects_bad_keys_per_os() {
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        // 知らない OS の名前・空の表
+        assert!(step("keys.windows = \"<C-s>\"").is_err());
+        assert!(step("keys = {}").is_err());
+        // OS ごとのキーも読み取りの時点で確かめる
+        let typo = step("keys.linux = \"<C-h>\"\nkeys.mac = \"<Spcae>\"").unwrap_err();
+        assert!(typo.contains("step 1"), "{typo}");
     }
 
     #[test]

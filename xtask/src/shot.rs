@@ -339,13 +339,14 @@ fn act(
 ) -> StepOutcome {
     match step {
         Step::Keys {
-            strokes,
+            keys,
             repeat,
             after_ms,
-            ..
         } => {
+            // この OS のキーがなければ、場面を止める（飛ばすと思った画面にならないまま進む）
+            let text = keys.for_os(scene::Os::Linux)?;
             for _ in 0..*repeat {
-                input.type_strokes(strokes)?;
+                input.type_strokes(&text.strokes)?;
             }
             sleep(Duration::from_millis(*after_ms));
         }
