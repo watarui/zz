@@ -1,6 +1,6 @@
 //! 場面（`scene-player` の feature）が、本文の行・表のセルを押す所を、タブの画面に聞く
 
-use gpui_kit::base::input::RopeExt as _;
+use gpui_kit::base::input::{InputHitArea, RopeExt as _};
 use gpui_kit::{App, ElementId, Pixels, Point, point, px};
 use zz_core::sheet::CellPos;
 
@@ -21,18 +21,22 @@ impl DocumentView {
             return Err(format!("line {line}: the text has {count} lines"));
         };
         let offset = text.line_start_offset(index);
-        let (Some(caret), Some(shown)) = (
-            state.range_to_bounds(&(offset..offset)),
-            state.text_bounds(),
-        ) else {
+        let Some(caret) = state.range_to_bounds(&(offset..offset)) else {
             return Err(format!("line {line} is not laid out"));
         };
         // 縦棒の少し右（頭の文字の左半分）を押す。縦棒そのものの上は、行番号との境に近い
         let at = point(caret.left() + px(1.), caret.center().y);
-        if shown.contains(&at) {
-            Ok(at)
-        } else {
-            Err(format!("line {line} is out of the view"))
+        // 描いた結果で、そこがその行の文字の上かを確かめる（横にスクロールしていると行番号の欄に重なり、
+        // 本文の外なら当たらない）
+        match state.hit_test(at) {
+            Some(hit)
+                if matches!(hit.area, InputHitArea::Text { .. })
+                    && !hit.spacer
+                    && hit.row == Some(index) =>
+            {
+                Ok(at)
+            }
+            _ => Err(format!("line {line} is out of the view")),
         }
     }
 

@@ -602,7 +602,7 @@ impl FindBarView {
         let theme = cx.theme();
         Some(
             v_flex()
-                // 場面が `find-bar.<ボタンの id>`（`find-bar.replace-all` など）で押す所を探すときの、部品の名前
+                // 場面が `find-bar.<ボタンの id>`（`find-bar.replace-all` など）で押す所を探すときの、コンポーネントの名前
                 .id("find-bar")
                 .key_context(FIND_BAR_CONTEXT)
                 .on_action(cx.listener(|this, _: &FocusNextFindField, window, cx| {

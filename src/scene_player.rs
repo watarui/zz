@@ -20,14 +20,14 @@
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - ウインドウの大きさは `resize`、ほかのアプリの書き込みは `copy` で変える
-//! - `HOME` が一時フォルダ（[`std::env::temp_dir`]）の中でなければ流さない。場面は設定・セッションを書き換えるので、
-//!   ふだんの `HOME` で流すと利用者の設定を壊す
+//! - `HOME`（と、あれば `XDG_CONFIG_HOME` などの置き場）が一時フォルダ（[`std::env::temp_dir`]）の中でなければ
+//!   流さない。場面は設定・セッションを書き換えるので、ふだんの置き場で流すと利用者の設定を壊す
 //!
 //! Mac の描画は main スレッドでしか作れないので、libtest の `#[test]` からは流せない。
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,7 +42,7 @@ use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
 
-use crate::document_view::DocumentView;
+use crate::document_view::{COLUMN_HEADER_ID, DocumentView, ROW_NUMBER_ID};
 use crate::workspace::Workspace;
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
@@ -117,8 +117,17 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     Ok(report.passed())
 }
 
-/// `HOME` が一時フォルダの中にあること（場面は設定・セッション・ログを `HOME` の下に書くので、ふだんの `HOME` では
-/// 流さない）。リンクをたどった本当の場所で比べる（macOS の一時フォルダは `/var` → `/private/var` のリンクの下）
+/// 設定・データの置き場を決める環境変数のうち、`HOME` のほかに見るもの（あれば `HOME` より先に使われる）
+const XDG_PLACES: [&str; 4] = [
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+];
+
+/// `HOME` と、あれば `XDG_CONFIG_HOME` などが一時フォルダの中にあること（場面は設定・セッション・ログを書くので、
+/// ふだんの置き場では流さない）。リンクをたどった本当の場所で比べる（macOS の一時フォルダは `/var` →
+/// `/private/var` のリンクの下）
 fn check_home() -> Result<(), String> {
     let home = crate::paths::home().ok_or("HOME is not set")?;
     let temp = std::env::temp_dir();
@@ -126,16 +135,24 @@ fn check_home() -> Result<(), String> {
         path.canonicalize()
             .map_err(|error| format!("{}: {error}", path.display()))
     };
-    if real(&home)?.starts_with(real(&temp)?) {
-        Ok(())
-    } else {
-        Err(format!(
-            "refusing to play a scene with HOME={}: the scene writes settings and sessions under HOME, \
-             so HOME must be a folder inside {} (run it through `cargo xtask shot`)",
-            home.display(),
-            temp.display()
-        ))
+    let temp = real(&temp)?;
+    let mut places = vec![("HOME", home)];
+    places.extend(XDG_PLACES.into_iter().filter_map(|name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(|value| (name, value.into()))
+    }));
+    for (name, place) in places {
+        if !real(&place)?.starts_with(&temp) {
+            return Err(format!(
+                "refusing to play a scene with {name}={}: the scene writes settings and sessions there, \
+                 so it must be a folder inside {} (run it through `cargo xtask shot`)",
+                place.display(),
+                temp.display()
+            ));
+        }
     }
+    Ok(())
 }
 
 /// 1 場面の結果（`result.txt`）
@@ -585,9 +602,10 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
     let Some((last, scope)) = words.split_last() else {
         return Err(format!("no element named {name:?}"));
     };
-    let found: Vec<_> = gpui_kit::base::test_support::snapshots(window)
-        .into_iter()
-        .filter(gpui_kit::test::ElementSnapshot::visible)
+    let snapshots = gpui_kit::base::test_support::snapshots(window);
+    let found: Vec<_> = snapshots
+        .iter()
+        .filter(|element| element.visible())
         .filter(|element| {
             element
                 .path()
@@ -596,7 +614,16 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
         })
         .collect();
     match found.as_slice() {
-        [element] => Ok(element.bounds().center()),
+        [element] => {
+            let center = element.bounds().center();
+            if is_unclipped(window, &snapshots, element.path(), center) {
+                Ok(center)
+            } else {
+                Err(format!(
+                    "the middle of {name:?} is cut off: outside the window or one of its parents"
+                ))
+            }
+        }
         [] => Err(format!("no visible element named {name:?}")),
         many => Err(format!(
             "{} visible elements are named {name:?}; name the component too",
@@ -617,23 +644,80 @@ fn selected_document(
         .ok_or_else(|| "the selected tab does not show a file".to_string())
 }
 
-/// 表のセルの要素の真ん中。見えていない・ウインドウの外なら `Err`（スクロールして見せてから押す）
+/// 表のセルの要素の真ん中。セルがまるごと見えていなければ `Err`（スクロールして見せてから押す）。
+/// まるごと見えているとは、ウインドウと親の要素の中にあり、上に重なる列の見出しの帯の下・行番号の欄の右に
+/// あること（見出しと行番号は動かずに上に描くので、半分隠れたセルの真ん中を押すと見出しや行番号に当たりうる）
 fn cell_point(window: &Window, id: &ElementId, name: &str) -> Result<Point<Pixels>, String> {
-    let found: Vec<_> = gpui_kit::base::test_support::snapshots(window)
-        .into_iter()
-        .filter(gpui_kit::test::ElementSnapshot::visible)
+    let snapshots = gpui_kit::base::test_support::snapshots(window);
+    let found: Vec<_> = snapshots
+        .iter()
+        .filter(|element| element.visible())
         .filter(|element| element.path().last() == Some(id))
         .collect();
-    let [element] = found.as_slice() else {
-        return Err(format!("cell {name} is not shown"));
+    let element = match found.as_slice() {
+        [element] => element,
+        [] => return Err(format!("cell {name} is not shown")),
+        many => {
+            return Err(format!(
+                "{} elements are cell {name}; the window shows more than one table",
+                many.len()
+            ));
+        }
     };
-    let center = element.bounds().center();
-    let viewport = window.viewport_size();
-    if center.x < viewport.width && center.y < viewport.height {
-        Ok(center)
+    let bounds = element.bounds();
+    let corners = [
+        bounds.origin,
+        bounds.bottom_right() - point(px(0.5), px(0.5)),
+    ];
+    let whole = corners
+        .iter()
+        .all(|corner| is_unclipped(window, &snapshots, element.path(), *corner));
+    let header_bottom = edge_of(&snapshots, COLUMN_HEADER_ID, gpui_kit::Bounds::bottom);
+    let numbers_right = edge_of(&snapshots, ROW_NUMBER_ID, gpui_kit::Bounds::right);
+    let uncovered = header_bottom.is_none_or(|bottom| bounds.top() >= bottom)
+        && numbers_right.is_none_or(|right| bounds.left() >= right);
+    if whole && uncovered {
+        Ok(bounds.center())
     } else {
-        Err(format!("cell {name} is out of the window"))
+        Err(format!(
+            "cell {name} is not wholly shown: cut off, or under the column or row headers"
+        ))
     }
+}
+
+/// 見えている `kind` の要素（列の見出し・行番号）のうち最も外の端（`edge` で選ぶ）。なければ `None`
+fn edge_of(
+    snapshots: &[gpui_kit::test::ElementSnapshot],
+    kind: &str,
+    edge: impl Fn(&gpui_kit::Bounds<Pixels>) -> Pixels,
+) -> Option<Pixels> {
+    snapshots
+        .iter()
+        .filter(|element| element.visible())
+        .filter(|element| {
+            matches!(element.path().last(), Some(ElementId::NamedInteger(named, _)) if named == kind)
+        })
+        .map(|element| edge(&element.bounds()))
+        .reduce(Ord::max)
+}
+
+/// `at` がウインドウの中で、`path` の上に並ぶ要素（覚えているもの）のどれからもはみ出していないか。
+/// 上流は描いたあとの切り取り（クリップ）や重なりを外に見せないので、親の要素の枠で近く確かめる。
+/// ほかの要素が上に重なっているかは見られないので、押したあとはログで確かめる
+fn is_unclipped(
+    window: &Window,
+    snapshots: &[gpui_kit::test::ElementSnapshot],
+    path: &[ElementId],
+    at: Point<Pixels>,
+) -> bool {
+    let viewport = window.viewport_size();
+    let in_window =
+        at.x >= px(0.) && at.y >= px(0.) && at.x < viewport.width && at.y < viewport.height;
+    in_window
+        && snapshots
+            .iter()
+            .filter(|parent| parent.path().len() < path.len() && path.starts_with(parent.path()))
+            .all(|parent| parent.bounds().contains(&at))
 }
 
 /// `scope` の語が、`path` の中にこの順で（飛び飛びでよい）並んでいるか
@@ -642,28 +726,15 @@ fn is_in_order(scope: &[ElementId], path: &[ElementId]) -> bool {
     scope.iter().all(|word| path.any(|id| id == word))
 }
 
-/// `HOME` の中でファイルを写す（ほかのアプリがファイルを書き換えた、の代わり）
+/// `HOME` の中でファイルの中身を写す（ほかのアプリがファイルを書き換えた、の代わり）。書き込むだけなので、
+/// 写し先のアクセス権（読み取り専用など）は変えない
 fn copy_in_home(from: &str, to: &str) -> Result<(), String> {
     let home = crate::paths::home().ok_or("HOME is not set")?;
-    let (from, to) = (inside_home(&home, from)?, inside_home(&home, to)?);
-    std::fs::copy(&from, &to)
-        .map(drop)
+    let from = home.join(scene::check_home_path(from)?);
+    let to = home.join(scene::check_home_path(to)?);
+    std::fs::read(&from)
+        .and_then(|bytes| std::fs::write(&to, bytes))
         .map_err(|error| format!("copy {} {}: {error}", from.display(), to.display()))
-}
-
-/// `HOME` からの相対パスを `HOME` の下のパスにする（絶対パスや `..` で `HOME` の外へ出るものは失敗）
-fn inside_home(home: &Path, relative: &str) -> Result<std::path::PathBuf, String> {
-    let path = Path::new(relative);
-    if path
-        .components()
-        .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
-    {
-        Ok(home.join(path))
-    } else {
-        Err(format!(
-            "`copy` takes paths relative to HOME without `..`: {relative:?}"
-        ))
-    }
 }
 
 /// 場面の座標（論理ピクセル）

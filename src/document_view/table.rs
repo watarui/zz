@@ -117,19 +117,25 @@ gpui_kit::actions!(
     ]
 );
 
-/// セルの要素の ID（行と列から作る。列は 65536 より少ないものとして詰める）
+/// セルの要素の ID（行を上の 32 ビット、列を下の 32 ビットに詰める。どちらも 2^32 より少ないものとする）
 pub(super) fn cell_id(pos: CellPos) -> ElementId {
-    ("table-pane-cell", pos.row * (1 << 16) + pos.column).into()
+    ("table-pane-cell", (pos.row << 32) | pos.column).into()
 }
+
+/// 行番号の要素の ID の名前の側（番号の側は行）
+pub(crate) const ROW_NUMBER_ID: &str = "table-pane-row";
+
+/// 列の見出しの要素の ID の名前の側（番号の側は列）
+pub(crate) const COLUMN_HEADER_ID: &str = "table-pane-column";
 
 /// 行番号の要素の ID
 pub(super) fn row_number_id(row: usize) -> ElementId {
-    ("table-pane-row", row).into()
+    (ROW_NUMBER_ID, row).into()
 }
 
 /// 列の見出しの要素の ID
 pub(super) fn column_number_id(column: usize) -> ElementId {
-    ("table-pane-column", column).into()
+    (COLUMN_HEADER_ID, column).into()
 }
 
 /// 表を置く場所の要素の ID
@@ -458,5 +464,19 @@ impl TablePane {
         if !outcome.is_empty() {
             cx.emit(outcome);
         }
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn cell_ids_stay_apart_past_65536_columns() {
+        assert_ne!(
+            cell_id(CellPos::new(0, 1 << 16)),
+            cell_id(CellPos::new(1, 0))
+        );
+        assert_ne!(cell_id(CellPos::new(2, 3)), cell_id(CellPos::new(3, 2)));
     }
 }

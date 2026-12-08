@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::{Component, Path};
 
 use serde::Deserialize;
 
@@ -12,6 +13,9 @@ use crate::keys::{self, Stroke};
 
 /// 既定の画面の大きさ（論理ピクセル）
 const DEFAULT_SIZE: [u32; 2] = [1280, 800];
+
+/// ウインドウの 1 辺の上限（論理ピクセル）。絵は倍率 2 で描くので、描画のテクスチャの上限（多くの GPU で 8192）に収める
+const MAX_SIDE: u32 = 4096;
 
 /// 既定のログの細かさ（`ZZ_LOG`）
 const DEFAULT_LOG_LEVEL: &str = "debug";
@@ -222,7 +226,7 @@ impl Keys {
 /// クリックで押す所
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
-    /// 名前を付けた部品の真ん中（`status-bar.read-only`。部品の名前と中の名前を `.` で区切る）
+    /// 名前を付けたコンポーネントの真ん中（`status-bar.read-only`。コンポーネントの名前と中の名前を `.` で区切る）
     Named(String),
     /// 本文の行（1 から数える）の頭の文字
     Line(usize),
@@ -353,7 +357,7 @@ fn keys_of(raw: RawKeys) -> Result<Keys, String> {
     }
 }
 
-/// `click` の TOML の形（名前・部品の中の位置。座標は読んで断る）
+/// `click` の TOML の形（名前・コンポーネントの中の位置。座標は読んで断る）
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum RawClick {
@@ -410,7 +414,7 @@ fn target_of(raw: RawClick) -> Result<Target, String> {
     }
 }
 
-/// 部品の名前の形か（`status-bar.read-only`: 英小文字・数字の語を `-` でつなぎ、部品と中の名前を `.` で区切る）
+/// コンポーネントの名前の形か（`status-bar.read-only`: 英小文字・数字の語を `-` でつなぎ、コンポーネントと中の名前を `.` で区切る）
 fn is_element_name(name: &str) -> bool {
     name.split('.').all(|part| {
         !part.is_empty()
@@ -435,11 +439,34 @@ fn is_cell_name(name: &str) -> bool {
         && row.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// `HOME` の中を指す相対パスか（絶対パスや `..` で外へ出るものは断る）
-fn check_home_path(path: &str) -> Result<(), String> {
-    if path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part == "..") {
+/// `HOME` の中を指す相対パスか（空・絶対パス・`..` で外へ出るものは断る）。場面を読むときと、`copy` を
+/// 行うとき（zz の `scene_player`）の両方がこれで確かめる
+///
+/// # Errors
+///
+/// `HOME` の中を指さないときは、そう書いた文
+pub fn check_home_path(path: &str) -> Result<&Path, String> {
+    let relative = Path::new(path);
+    let inside = relative.components().next().is_some()
+        && relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir));
+    if inside {
+        Ok(relative)
+    } else {
         Err(format!(
             "copy: {path:?} must be a path relative to HOME without `..`"
+        ))
+    }
+}
+
+/// ウインドウの大きさ（`size`・`resize`。論理ピクセル）が 0 でなく、上限を超えないか
+fn check_size(item: &str, size: [u32; 2]) -> Result<(), String> {
+    if size.contains(&0) {
+        Err(format!("{item} must not be zero: {size:?}"))
+    } else if size.iter().any(|side| *side > MAX_SIDE) {
+        Err(format!(
+            "{item} must be at most {MAX_SIDE} on each side: {size:?}"
         ))
     } else {
         Ok(())
@@ -478,9 +505,7 @@ struct RawStep {
 pub fn parse(source: &str) -> Result<Scene, String> {
     let raw: RawScene = toml::from_str(source).map_err(|error| error.to_string())?;
     let size = raw.size.unwrap_or(DEFAULT_SIZE);
-    if size.contains(&0) {
-        return Err(format!("size must not be zero: {size:?}"));
-    }
+    check_size("size", size)?;
     let files = raw
         .file
         .into_iter()
@@ -646,9 +671,7 @@ fn step(raw: RawStep) -> Result<Step, String> {
         return Err("`count` goes with `wait_log`".to_string());
     }
     if let Some(size) = raw.resize {
-        if size.contains(&0) {
-            return Err(format!("resize must not be zero: {size:?}"));
-        }
+        check_size("resize", size)?;
         actions.push(Step::Resize { size, after_ms });
     }
     if let Some([from, to]) = raw.copy {
@@ -1074,7 +1097,7 @@ resize = [400, 600]
         assert!(step("{ on = \"table\", cell = \"B0\" }").is_err());
         assert!(step("{ on = \"table\", cell = \"3B\" }").is_err());
         assert!(step("{ on = \"table\", cell = \"B\" }").is_err());
-        // 部品と添え字の組み合わせ・知らない項目
+        // コンポーネントと添え字の組み合わせ・知らない項目
         assert!(step("{ on = \"table\", line = 3 }").is_err());
         assert!(step("{ on = \"editor\", cell = \"B3\" }").is_err());
         assert!(step("{ on = \"status-bar\" }").is_err());
@@ -1106,6 +1129,9 @@ resize = [400, 600]
         );
         let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
         assert!(step("resize = [0, 600]").is_err());
+        assert!(step("resize = [4097, 600]").is_err());
+        assert!(step("resize = [4096, 600]").is_ok());
+        assert!(step("copy = [\"\", \"a\"]").is_err());
         assert!(step("copy = [\"/etc/passwd\", \"a\"]").is_err());
         assert!(step("copy = [\"a\", \"../a\"]").is_err());
         assert!(step("copy = [\"a\"]").is_err());

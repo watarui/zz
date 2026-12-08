@@ -41,7 +41,7 @@ pub(super) const SUMMARY_ID: &str = "selection-summary";
 /// 場面は `status-bar.key-guide-hint` で押す。`key-guide` はキーガイドの帯そのものの名前）
 pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
 
-/// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、部品の名前）
+/// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
 
 /// 右端の案内に出す、キーガイドを開くキー（`leader` は `Space ?`、`shortcut` は `F1`）。

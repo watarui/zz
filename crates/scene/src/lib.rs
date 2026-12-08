@@ -4,7 +4,7 @@
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]。
 //!
 //! 流すのは `cargo xtask shot`（Linux と macOS）。zz のプロセスの中でウインドウを出さずに描いて撮り、押す所は
-//! 部品の名前で指す（zz の `scene_player`）。
+//! コンポーネントの名前で指す（zz の `scene_player`）。
 
 pub mod keys;
 pub mod scene;
