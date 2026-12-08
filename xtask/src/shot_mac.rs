@@ -4,6 +4,7 @@
 //! cargo xtask shot-mac                    # scenes/ の場面を全部
 //! cargo xtask shot-mac key-guide-top      # 名前を選んで
 //! cargo xtask shot-mac --keep …           # 一時フォルダを消さずに残す（場所を出す）
+//! cargo xtask shot-mac --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 use zz_scene::Scene;
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot-mac [--keep] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot-mac [--keep] [--dir <folder>] [scene…]";
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -46,7 +47,7 @@ const CLEARED_ENV: &[&str] = &[
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
     let root = super::root();
-    let scenes_dir = root.join("scenes");
+    let scenes_dir = options.dir.clone().unwrap_or_else(|| root.join("scenes"));
     let scenes = zz_scene::load_dir(&scenes_dir, &options.names)?;
     let binary = build_zz(&root)?;
     let temp_base = std::env::temp_dir();
@@ -85,6 +86,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 /// コマンドの引数
 struct Options {
     keep: bool,
+    /// 場面のフォルダ（`None` なら `scenes/`）
+    dir: Option<PathBuf>,
     names: Vec<String>,
 }
 
@@ -92,11 +95,19 @@ impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = Self {
             keep: false,
+            dir: None,
             names: Vec::new(),
         };
-        for arg in args {
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--keep" => options.keep = true,
+                "--dir" => {
+                    let dir = args
+                        .next()
+                        .ok_or_else(|| format!("--dir needs a folder\n{USAGE}"))?;
+                    options.dir = Some(PathBuf::from(dir));
+                }
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option {flag}\n{USAGE}"));
                 }
