@@ -44,7 +44,7 @@ mod registry;
 #[cfg(test)]
 mod retired_names_tests;
 mod rope_text;
-#[cfg(all(feature = "scene-player", target_os = "macos"))]
+#[cfg(feature = "scene-player")]
 mod scene_player;
 mod session;
 mod shortcuts;
@@ -72,8 +72,8 @@ use workspace::Workspace;
 const USAGE_ERROR: u8 = 2;
 
 fn main() -> ExitCode {
-    // 場面の再生を頼まれたとき（`cargo xtask shot-mac` が起動する）は、ウインドウを出さずに場面を流して終わる
-    #[cfg(all(feature = "scene-player", target_os = "macos"))]
+    // 場面の再生を頼まれたとき（`cargo xtask shot` が起動する）は、ウインドウを出さずに場面を流して終わる
+    #[cfg(feature = "scene-player")]
     if let Some(code) = scene_player::run_if_requested() {
         return code;
     }
