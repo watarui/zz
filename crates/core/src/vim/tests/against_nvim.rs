@@ -1061,6 +1061,9 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut g_after_failure = false;
         let mut moved = MovedMarks::default();
         let mut steps = UndoSteps::default();
+        // 改行で終わるテキストのすべての行を消したか（そのあとで中身を入れると Neovim と違う。
+        // [`Skip::FinalNewlineOfEmptiedText`]）
+        let mut emptied = false;
         for key in key_tokens(&case.commands.concat()) {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
@@ -1098,6 +1101,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             // 改行で終わらないファイルとして比べるとき、改行で終わるテキストは、Neovim では後ろに空の行がある
             let last_line = rewind && !ends_with_newline() && vim.text.as_str().ends_with('\n');
             known = known.or(last_line.then_some(Skip::EmptyLastLineRewound));
+            // 元に戻す・やり直すは前のテキストに戻すだけ（Neovim も最後の改行ごと戻す）
+            let text = vim.text.as_str();
+            if !rewind {
+                emptied |= text_before.ends_with('\n') && text.is_empty();
+                let refilled = emptied && text_before.is_empty() && !text.is_empty();
+                known = known.or(refilled.then_some(Skip::FinalNewlineOfEmptiedText));
+            }
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -1933,7 +1943,8 @@ fn around_word_past_the_line(vim: &Harness, key: &str) -> bool {
 }
 
 /// 次に `key` を打つと、テキストの最後の行が空で、その上にカーソルがあるときの `iw` `iW` になる: Neovim は後ろへ
-/// 広げられないので前の行の最後の文字まで戻って選ぶ（`ab` と空の行で `diw` が `a` にする）。zz は空の行だけを選ぶ
+/// 広げられないので前の行の最後の文字まで戻って選ぶ（`ab` と空の行で `diw` が `a` にする）。zz は空の行だけを選ぶ。
+/// 最後の行は zz の数え方で見る（改行で終わるテキストなら、最後の改行の前の行）
 fn inner_word_on_empty_last_line(vim: &Harness, key: &str) -> bool {
     if !matches!(
         object_about_to_be_selected(vim, key),
@@ -1946,8 +1957,9 @@ fn inner_word_on_empty_last_line(vim: &Harness, key: &str) -> bool {
         .mode
         .visual()
         .map_or(vim.selection.start, |visual| visual.head);
-    let text = vim.text.as_str();
-    cursor == text.len() && text.ends_with('\n')
+    let text = VimText::at_cursor(&vim.text, cursor, vim.vim.remembers_trailing_line());
+    let line = text.line(cursor);
+    line > 0 && line == text.last_line() && text.line_range(line).is_empty()
 }
 
 /// 次に `key` を打つと、文のモーション・テキストオブジェクト（`(` `)` `is` `as`、`(` `)` を含む変更を繰り返す
@@ -2499,6 +2511,7 @@ fn every_skip_has_a_case() {
             Skip::MarkMovedByEdit => ("|a\nb", "Gdd''"),
             Skip::EmptyUndoStep => ("|ab", "<<u"),
             Skip::EmptyLastLineRewound => ("|ab", "] u<C-r>"),
+            Skip::FinalNewlineOfEmptiedText => ("|ab\n", "ddix<Esc>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }
@@ -2676,6 +2689,57 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
         ("|  \nfoo", "diW"),
         ("a |b\nc d", "dawj."),
     ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
+    }
+}
+
+/// 改行で終わるテキストのすべての行を消したあとで、元に戻す・やり直す以外で中身を入れたときだけ比べない
+#[test]
+fn only_text_put_into_an_emptied_text_ending_with_a_newline_is_skipped() {
+    for (marked, keys) in [
+        ("|ab\n", "ddix<Esc>"),
+        ("|ab\n", "ddp"),
+        ("a|b\ncd\n", "dGOZ<Esc>"),
+        ("|ab\n", "dd3] "),
+    ] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::FinalNewlineOfEmptiedText),
+            "{marked:?} {keys:?}"
+        );
+    }
+    for (marked, keys) in [
+        ("|ab", "ddix<Esc>"),
+        ("|ab\n", "dd"),
+        ("|ab\n", "ddu"),
+        ("|ab\n", "dduix<Esc>"),
+        ("|ab\ncd\n", "ddix<Esc>"),
+    ] {
+        // 元に戻したものは、改行で終わるテキストに戻ったので別の見分けで比べない（改行で終わらないファイルとして比べるとき）
+        assert_ne!(
+            skipped(marked, keys),
+            Some(Skip::FinalNewlineOfEmptiedText),
+            "{marked:?} {keys:?}"
+        );
+    }
+}
+
+/// `iw` `iW` は、空の最後の行（改行で終わるテキストなら、最後の改行の前の空の行）の上でだけ比べない
+#[test]
+fn only_inner_words_on_an_empty_last_line_are_skipped() {
+    for (marked, keys) in [
+        ("ab\n|", "diw"),
+        ("ab\n|\n", "diw"),
+        ("ab\n|\n", ">iW"),
+        ("|ab", "] G>iw"),
+    ] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::InnerWordOnEmptyLastLine),
+            "{marked:?} {keys:?}"
+        );
+    }
+    for (marked, keys) in [("|\n", "diw"), ("ab\n|\ncd", "diw"), ("ab\n|cd\n", "diw")] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }

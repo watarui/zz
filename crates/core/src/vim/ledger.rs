@@ -262,6 +262,10 @@ pub enum Skip {
     /// 元に戻す・やり直すで、改行で終わるテキストになる（後ろに空の最後の行が戻る）。Neovim はその空の行を行として
     /// 数え、zz はカーソルが乗るまで数えない
     EmptyLastLineRewound,
+    /// 改行で終わるテキストのすべての行を消して空にしたあとで、また中身を入れる。Neovim はファイルが改行で
+    /// 終わっていたことを覚えていて、書くときに最後の改行を付ける。zz の空のテキストには最後の改行がないので、
+    /// 入れたものも、編集が改行を足さなければ改行で終わらない
+    FinalNewlineOfEmptiedText,
 }
 
 impl Skip {
@@ -294,6 +298,7 @@ impl Skip {
         Self::MarkMovedByEdit,
         Self::EmptyUndoStep,
         Self::EmptyLastLineRewound,
+        Self::FinalNewlineOfEmptiedText,
     ];
 }
 
@@ -857,6 +862,20 @@ pub const NOTES: &[Note] = &[
         crate::text!("Rarely met. Gives the same result as long as the text has a line"),
     )
     .on(&[Row::unbound("\"1-\"9", NORMAL_VISUAL)]),
+    differs(
+        &["ddix<Esc>", "ddp"],
+        crate::text!(
+            "After every line of a file that ended with a line break is deleted, the file is written with a final line break again once text is added (on `abc` and a final line break, `ddix<Esc>` writes `x` and a line break, and `ddp` writes an empty line, `abc` and a line break)"
+        ),
+        crate::text!(
+            "The text with every line deleted is empty and has no final line break, and text added to it ends with a line break only when the edit adds one (the same keys save `x` alone, and an empty line and `abc`)"
+        ),
+        skipped(Skip::FinalNewlineOfEmptiedText),
+        crate::text!(
+            "zz saves the text as it is, and an empty text has no final line break to remember. To end files with a line break, set `files.final_newline` to `\"add\"`"
+        ),
+    )
+    .on(&[Row::key('d')]),
     differs(
         &["m", "'", "`", "gv", "Ctrl-O", "Ctrl-I"],
         crate::text!(
