@@ -93,12 +93,25 @@ impl std::fmt::Debug for Wrap<'_> {
     }
 }
 
+/// エディタの選択のどちらの端にカーソルがあるか。Vim の外で選んだ選択から Visual モードに入るとき、カーソル（head）を
+/// どちらに置くかを決める
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionHead {
+    /// 終わりの側（上から下へ引っ張った選択・Vim のキーで置いた選択。選択がないときも）
+    #[default]
+    End,
+    /// 始まりの側（下から上へ引っ張った選択・カーソルから Shift + ← で広げた選択）
+    Start,
+}
+
 /// Vim が読むエディタの今の様子
 #[derive(Debug, Clone)]
 pub struct View<'a, T: ?Sized> {
     pub text: &'a T,
     /// エディタの選択範囲（Normal・Insert モードでは空でカーソルの位置）
     pub selection: Range<usize>,
+    /// 選択のどちらの端にカーソルがあるか
+    pub head: SelectionHead,
     pub viewport: Viewport,
     /// 変更の始まりの行（0 始まり、昇順）。`]c` `[c` で飛ぶ先。差分の一覧だけが渡す（ふつうの文書は空）
     pub changes: &'a [usize],
@@ -117,6 +130,7 @@ impl<'a, T: ?Sized> View<'a, T> {
         Self {
             text,
             selection: cursor..cursor,
+            head: SelectionHead::End,
             viewport: Viewport::default(),
             changes: &[],
             wrap: Wrap::Off,

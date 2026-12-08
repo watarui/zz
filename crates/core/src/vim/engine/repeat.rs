@@ -11,7 +11,7 @@ use crate::text::history::{CursorAfter, CursorBefore, EditHistory, EmptyLastLine
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
-use crate::vim::input::{Event, View, Viewport, Wrap};
+use crate::vim::input::{Event, SelectionHead, View, Viewport, Wrap};
 use crate::vim::state::{
     ChangeRecording, CommandLine, Inserted, LastChange, Mode, ReplayStep, Visual, VisualKind,
 };
@@ -755,6 +755,7 @@ impl<'a> Replay<'a> {
         let view = View {
             text: &self.buffer,
             selection: self.selection.clone(),
+            head: SelectionHead::End,
             viewport: self.viewport.clone(),
             changes: &[],
             wrap: self.wrap,

@@ -17,8 +17,8 @@ use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
-    Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, VimEffect,
-    VimOption, Wrap,
+    Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
+    VimEffect, VimOption, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -320,6 +320,11 @@ impl DocumentView {
         let view = View {
             text: &RopeText(state.text()),
             selection: state.selected_range(),
+            head: if state.is_selection_reversed() {
+                SelectionHead::Start
+            } else {
+                SelectionHead::End
+            },
             viewport: viewport(state, self.vim.machine.needs_visible_text()),
             changes: self
                 .body

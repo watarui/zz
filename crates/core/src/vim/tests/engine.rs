@@ -427,7 +427,7 @@ mod edit {
 mod mode {
     use super::{Harness, charwise, linewise, register_text};
     use crate::text::StringText;
-    use crate::vim::{Event, ModeKind, Reaction, VimEffect, clamp_normal};
+    use crate::vim::{Event, ModeKind, Reaction, SelectionHead, VimEffect, clamp_normal};
 
     #[test]
     fn shift_arrow_selects_in_visual() {
@@ -605,6 +605,21 @@ mod mode {
         let visual = vim.vim.mode.visual().unwrap();
         assert_eq!(visual.anchor, 1);
         assert_eq!(visual.head, 2);
+    }
+
+    /// マウスで下から上へ引っ張って選ぶと（エディタはカーソルを選択の始まりの側に置く）、Visual のカーソル（head）は
+    /// 選択の始まりで、起点は終わりの文字。Visual のまま動かすのは始まりの側
+    #[test]
+    fn mouse_selection_dragged_upward_puts_the_head_at_the_start() {
+        let mut vim = Harness::new("|abc\ncd\nef");
+        vim.selection = 1..8;
+        vim.head = SelectionHead::Start;
+        vim.handle(Event::SelectionChanged);
+        assert_eq!(vim.mode(), ModeKind::Visual);
+        let visual = vim.vim.mode.visual().unwrap();
+        assert_eq!((visual.anchor, visual.head), (7, 1));
+        vim.keys("l");
+        assert_eq!(vim.selection, 2..8);
     }
 
     #[test]

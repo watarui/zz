@@ -11,6 +11,7 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
+use crate::vim::input::SelectionHead;
 use crate::vim::keymap::BlockReach;
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
@@ -415,15 +416,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 覚えない。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）
         self.vim.selected_through_final_newline =
             selection.end == self.text.len() && self.text.raw_ends_with_newline();
-        // 右端はそのままで左端だけ動いた（Shift + ← で広げた）なら、左端を動かす側にする
-        if let Some(visual) = current
-            && visual.kind == VisualKind::Char
-        {
-            let previous = self.visual_selection(visual);
-            if previous.end == selection.end && previous.start != selection.start {
-                next.anchor = self.text.previous(selection.end);
-                next.head = selection.start;
+        // カーソルが選択の始まりの側にある（下から上へ引っ張った）か、右端はそのままで左端だけ動いた（Shift + ← で
+        // 広げた）なら、左端を動かす側にする
+        let left_moved = current.is_some_and(|visual| {
+            visual.kind == VisualKind::Char && {
+                let previous = self.visual_selection(visual);
+                previous.end == selection.end && previous.start != selection.start
             }
+        });
+        if self.view.head == SelectionHead::Start || left_moved {
+            next.anchor = self.text.previous(selection.end);
+            next.head = selection.start;
         }
         self.vim.mode = Mode::Visual(next);
     }

@@ -43,7 +43,7 @@ pub use guide::{
     LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
 pub use highlight::SearchHighlight;
-pub use input::{Event, View, Viewport};
+pub use input::{Event, SelectionHead, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;

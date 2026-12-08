@@ -17,8 +17,8 @@ use super::UndoGroups;
 use super::state::{Insert, Mode};
 use super::text::{VimText, grapheme_width};
 use super::{
-    Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, VimEffect,
-    Wrap,
+    Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
+    VimEffect, Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, TextPatch};
@@ -56,6 +56,9 @@ pub struct Harness {
     pub vim: Vim,
     pub text: StringText,
     pub selection: Range<usize>,
+    /// 次の [`Self::handle`] で渡す、選択のどちらの端にカーソルがあるか（Vim の外で選んだように置くときだけ。
+    /// 渡したら終わりの側に戻る。Shell が Vim のキーで置く選択も終わりの側）
+    pub head: SelectionHead,
     pub viewport: Viewport,
     /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
     pub changes: Vec<usize>,
@@ -100,6 +103,7 @@ impl Harness {
             vim: Vim::new(settings),
             text: StringText::new(marked.replacen('|', "", 1)),
             selection: cursor..cursor,
+            head: SelectionHead::End,
             viewport: Viewport::default(),
             changes: Vec::new(),
             wrap: None,
@@ -277,6 +281,7 @@ impl Harness {
         let view = View {
             text: &self.text,
             selection: self.selection.clone(),
+            head: std::mem::take(&mut self.head),
             viewport: self.viewport.clone(),
             changes: &self.changes,
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),

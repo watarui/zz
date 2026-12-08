@@ -52,6 +52,35 @@ fn dragging_enters_visual_mode(cx: &mut TestAppContext) {
     assert_eq!(painted(&view, cx), Some(chosen));
 }
 
+/// 終わりの行より下から 1 行目の頭へ、下から上へ引っ張って選ぶと、カーソルは引っ張った先（選択の始まり）にあり、
+/// Visual のまま動かすのもそちらの端
+#[gpui_kit::test]
+fn dragging_upward_leaves_the_cursor_where_the_drag_ends(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\nsecond\nthird\n", |_| {});
+    let bounds = view.read_with(cx, |view, cx| view.editor.read(cx).input_bounds());
+    let start = gpui_kit::point(
+        bounds.right() - gpui_kit::px(4.),
+        bounds.bottom() - gpui_kit::px(4.),
+    );
+    let end = gpui_kit::point(
+        bounds.left() + gpui_kit::px(1.),
+        bounds.top() + gpui_kit::px(4.),
+    );
+    let none = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    let chosen = selected(&view, cx);
+    assert_eq!(chosen.start, 0, "{chosen:?}");
+    assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 0);
+    keys(cx, "l");
+    assert_eq!(selected(&view, cx), 1..chosen.end);
+}
+
 /// Shift + 矢印で選び、Visual モードに入る（右へ 2 つで 3 文字）
 #[gpui_kit::test]
 fn shift_arrows_enter_visual_mode(cx: &mut TestAppContext) {
