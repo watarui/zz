@@ -234,14 +234,14 @@ impl EventEmitter<DocumentViewEvent> for DocumentView {}
 /// 作り方
 impl DocumentView {
     /// 空のスクラッチパッド
-    pub fn scratch(
+    pub fn untitled(
         config: AppConfig,
         host: Arc<dyn Host>,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(config, host, Document::scratch(), text.into(), window, cx)
+        Self::new(config, host, Document::untitled(), text.into(), window, cx)
     }
 
     /// zz が作った中身（キーの台帳）を見せる、読むだけのスクラッチパッド（[`Document::disposable`]）
@@ -633,7 +633,7 @@ impl DocumentView {
     pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
         let snapshot = self.document.snapshot();
         let keep_text =
-            snapshot.location == Location::Scratch || snapshot.changes == Changes::Unsaved;
+            snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
         let text = keep_text.then(|| self.text(cx));
         (snapshot, text, self.editor.read(cx).cursor())
     }

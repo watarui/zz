@@ -93,7 +93,7 @@ mod round_trip {
                     options,
                     header_row,
                 )| Snapshot {
-                    location: path.map_or(Location::Scratch, |path| {
+                    location: path.map_or(Location::Untitled, |path| {
                         Location::File(PathBuf::from(path))
                     }),
                     encoding,
@@ -157,7 +157,7 @@ mod round_trip {
 }
 
 /// テストごとの空のフォルダ
-fn scratch_dir(name: &str) -> PathBuf {
+fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("zz-session-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -166,14 +166,14 @@ fn scratch_dir(name: &str) -> PathBuf {
 
 #[test]
 fn written_session_is_read_back() {
-    let dir = scratch_dir("round-trip");
+    let dir = temp_dir("round-trip");
     let path = dir.join(FILE_NAME);
     assert!(
         load_from(&path).unwrap().is_none(),
         "ないときは何も戻さない"
     );
     let session = Session {
-        tabs: vec![session_tab(Location::Scratch, Some("memo"))],
+        tabs: vec![session_tab(Location::Untitled, Some("memo"))],
         selected: Some(TabId::new(0xabc)),
     };
     persist_to(&path, &session).unwrap();
@@ -193,11 +193,11 @@ fn measure_session_save() {
     let text = line.repeat(10 * 1024 * 1024 / line.len());
     let session = Session {
         tabs: (0..3)
-            .map(|_| session_tab(Location::Scratch, Some(&text)))
+            .map(|_| session_tab(Location::Untitled, Some(&text)))
             .collect(),
         selected: None,
     };
-    let dir = scratch_dir("measure");
+    let dir = temp_dir("measure");
     let path = dir.join(FILE_NAME);
     for _ in 0..5 {
         let started = std::time::Instant::now();
@@ -209,7 +209,7 @@ fn measure_session_save() {
 
 #[test]
 fn unreadable_session_is_kept_aside_and_reported() {
-    let dir = scratch_dir("broken");
+    let dir = temp_dir("broken");
     let path = dir.join(FILE_NAME);
     std::fs::write(&path, "{\"version\":2,\"tabs\":[{\"id\":").unwrap();
     let broken = load_from(&path).err().unwrap();
@@ -259,7 +259,7 @@ fn json_round_trip_preserves_session() {
 
 /// 書き出した形のタブ 1 つに `patch` の項目を上書きして読む
 fn read_patched(patch: &serde_json::Value) -> Option<SessionTab> {
-    let original = session_tab(Location::Scratch, Some("x"));
+    let original = session_tab(Location::Untitled, Some("x"));
     let mut value = serde_json::to_value(to_entry(&original)).unwrap();
     for (key, item) in patch.as_object().unwrap() {
         value[key] = item.clone();
@@ -312,7 +312,7 @@ fn a_session_of_another_version_is_unreadable() {
 /// 版が違うものも、壊れたものと同じく退避して知らせる
 #[test]
 fn a_session_of_another_version_is_kept_aside_and_reported() {
-    let dir = scratch_dir("version");
+    let dir = temp_dir("version");
     let path = dir.join("session.json");
     let json = r#"{"version":1,"selected":null,"tabs":[]}"#;
     std::fs::write(&path, json).unwrap();

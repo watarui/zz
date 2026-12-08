@@ -243,7 +243,7 @@ impl Workspace {
                     .icon(IconName::Plus)
                     .tooltip(t("New Tab"))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open(Open::Scratch, window, cx);
+                        this.open(Open::Untitled, window, cx);
                     })),
             )
     }

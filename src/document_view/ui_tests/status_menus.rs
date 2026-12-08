@@ -10,7 +10,7 @@ use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileAction};
-use super::{keys, message, open, open_in, open_scratch, save, table, text};
+use super::{keys, message, open, open_in, open_untitled, save, table, text};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 
@@ -233,9 +233,9 @@ fn reopening_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppConte
 
 /// スクラッチパッドは開き直すファイルがないので、文字コードのメニューは保存するものだけ
 #[gpui_kit::test]
-fn the_encoding_menu_of_a_scratchpad_has_no_reopen_items(cx: &mut TestAppContext) {
+fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_view, cx) = open_scratch(cx, &host, "memo\n");
+    let (_view, cx) = open_untitled(cx, &host, "memo\n");
     cx.update(|window, cx| window.click("encoding", cx));
     cx.run_until_parked();
     cx.update(|window, _| {
@@ -287,9 +287,9 @@ fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_scratchpad_has_no_permission_menu(cx: &mut TestAppContext) {
+fn an_untitled_tab_has_no_permission_menu(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_view, cx) = open_scratch(cx, &host, "memo\n");
+    let (_view, cx) = open_untitled(cx, &host, "memo\n");
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("file-mode").is_none());
@@ -299,9 +299,9 @@ fn a_scratchpad_has_no_permission_menu(cx: &mut TestAppContext) {
 
 /// コマンドパレットからファイルの操作を選んでも、スクラッチパッドには当てるファイルがない
 #[gpui_kit::test]
-fn file_actions_on_a_scratchpad_say_it_has_not_been_saved(cx: &mut TestAppContext) {
+fn file_actions_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     for action in [
         FileAction::ToggleExecutable,
         FileAction::SetMode(FileMode::from_bits(0o600)),

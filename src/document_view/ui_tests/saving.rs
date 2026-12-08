@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::encoding::{FileMode, TextEncoding};
 
-use super::{count_close_requests, message, open_in, open_scratch, save, text};
+use super::{count_close_requests, message, open_in, open_untitled, save, text};
 use crate::host::memory::MemoryHost;
 use crate::test_support::keys;
 
@@ -218,9 +218,9 @@ fn write_quit_keeps_the_tab_when_saving_fails(cx: &mut TestAppContext) {
 
 /// スクラッチパッドの `:wq` は、保存先を選んで保存し終えてから閉じる。選ぶのをやめたら閉じない
 #[gpui_kit::test]
-fn write_quit_on_scratch_closes_after_the_save_dialog(cx: &mut TestAppContext) {
+fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     let closes = count_close_requests(&view, cx);
     // やめる
     keys(cx, ":wq<enter>");

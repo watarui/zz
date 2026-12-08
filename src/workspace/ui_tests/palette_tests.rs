@@ -15,8 +15,8 @@ use zz_core::encoding::FileMode;
 
 use super::{
     PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
-    palette_open, press, primary, render, scratch, selected, selected_document_text, selected_path,
-    session, shown, tab_ids, with_vim, without_vim,
+    palette_open, press, primary, render, selected, selected_document_text, selected_path, session,
+    shown, tab_ids, untitled, with_vim, without_vim,
 };
 use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
@@ -99,7 +99,7 @@ fn another_palette_replaces_the_open_one_and_the_same_one_closes_it(cx: &mut Tes
 #[gpui_kit::test]
 fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc")], 1);
+    let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, "escape");
@@ -116,7 +116,7 @@ fn closing_the_palette_returns_the_focus_to_the_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, ""), scratch(2, "abc")], 1);
+    let session = session(vec![untitled(1, ""), untitled(2, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     act(cx, ToggleCommandPalette);
     press(cx, &primary("2"));
@@ -133,7 +133,7 @@ fn switching_tabs_closes_the_palette(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc"), scratch(2, "")], 1);
+    let session = session(vec![untitled(1, "abc"), untitled(2, "")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     press(cx, ":");
     assert!(shown(&workspace, cx, |scope| matches!(
@@ -155,7 +155,7 @@ fn switching_tabs_from_the_vim_command_palette_leaves_its_command_line(cx: &mut 
 #[gpui_kit::test]
 fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let session = session(vec![untitled(1, ""), untitled(2, "")], 1);
     let (_workspace, cx) = open_with(cx, &host, Some(session), dark_theme());
     let configured = theme(cx);
     act(cx, SelectTheme);
@@ -171,7 +171,7 @@ fn switching_tabs_while_previewing_a_theme_restores_the_configured_one(cx: &mut 
 #[gpui_kit::test]
 fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc")], 1);
+    let session = session(vec![untitled(1, "abc")], 1);
     let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     run_from_palette(cx, "find: open");
     render(cx);
@@ -187,7 +187,7 @@ fn a_command_for_the_inside_of_the_tab_reaches_it_from_the_palette(cx: &mut Test
 #[gpui_kit::test]
 fn a_document_command_from_the_palette_changes_only_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let session = session(vec![untitled(1, "abc"), untitled(2, "def")], 2);
     let (workspace, cx) = open(cx, &host, Some(session));
     // 選んでいないタブは選ばれるまで画面を作らないので、一度選んで作っておく
     act(cx, crate::workspace::SelectTab1);
@@ -457,7 +457,11 @@ fn saved_recent_commands_come_first(cx: &mut TestAppContext) {
 fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
-        tabs: vec![scratch(1, "memo text"), file(2, "/w/a.txt"), scratch(3, "")],
+        tabs: vec![
+            untitled(1, "memo text"),
+            file(2, "/w/a.txt"),
+            untitled(3, ""),
+        ],
         selected: Some(TabId::new(3)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));

@@ -12,7 +12,7 @@ use zz_core::config::AppConfig;
 
 use super::{
     act, file, input, last_notice, open, open_path, open_with, palette_open, pinned, press,
-    primary, scratch, selected_document_text, selected_path, session, tab_ids, with_vim,
+    primary, selected_document_text, selected_path, session, tab_ids, untitled, with_vim,
     without_vim,
 };
 use crate::actions::{
@@ -144,7 +144,7 @@ fn a_file_closed_twice_comes_back_once(cx: &mut TestAppContext) {
 
 /// 無題（スクラッチパッド）のタブは覚えない
 #[gpui_kit::test]
-fn a_scratchpad_is_not_remembered(cx: &mut TestAppContext) {
+fn an_untitled_tab_is_not_remembered(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = open(cx, &host, None);
     act(cx, NewTab);
@@ -188,7 +188,7 @@ fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut Te
     let host = three_files();
     let session = session(
         vec![
-            scratch(1, ""),
+            untitled(1, ""),
             file(2, "/w/a.txt"),
             file(3, "/w/b.txt"),
             file(4, "/w/c.txt"),
@@ -218,7 +218,7 @@ fn tabs_closed_together_come_back_from_the_right_even_if_never_shown(cx: &mut Te
 #[gpui_kit::test]
 fn tabs_closed_by_quit_all_come_back_in_order(cx: &mut TestAppContext) {
     let host = three_files();
-    let session = session(vec![pinned(scratch(1, "keep"))], 1);
+    let session = session(vec![pinned(untitled(1, "keep"))], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     open_path(&workspace, cx, "/w/b.txt");
@@ -358,7 +358,7 @@ fn with_unsaved<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let session = session(
         vec![
-            scratch(1, ""),
+            untitled(1, ""),
             file(2, "/w/a.txt"),
             file(3, "/w/b.txt"),
             file(4, "/w/c.txt"),
@@ -524,7 +524,7 @@ fn a_tab_opened_by_a_dotted_path_is_reopened_as_the_same_file(cx: &mut TestAppCo
 
 /// 無題のタブも、名前を付けて保存したあとはファイルのタブなので、閉じたら開き直せる
 #[gpui_kit::test]
-fn a_scratchpad_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
+fn an_untitled_tab_saved_under_a_name_is_remembered(cx: &mut TestAppContext) {
     let host = three_files();
     let (workspace, cx) = open_with(cx, &host, None, without_vim());
     act(cx, NewTab);

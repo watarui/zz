@@ -266,7 +266,7 @@ mod tests {
     use crate::host::memory::MemoryHost;
 
     fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
-        let mut snapshot = Document::scratch().snapshot();
+        let mut snapshot = Document::untitled().snapshot();
         snapshot.location = location;
         SessionTab {
             tab: Tab {
@@ -285,9 +285,9 @@ mod tests {
         let deferred = |location, text| Deferred::new(session_tab(location, text), &host);
         let file = deferred(Location::File(PathBuf::from("/w/a.txt")), None);
         assert_eq!(file.title, TabName::Text("a.txt".to_string()));
-        let scratch = deferred(Location::Scratch, Some("\n  memo  \nrest"));
-        assert_eq!(scratch.title, TabName::Text("memo".to_string()));
-        let blank = deferred(Location::Scratch, Some(" \n"));
+        let untitled = deferred(Location::Untitled, Some("\n  memo  \nrest"));
+        assert_eq!(untitled.title, TabName::Text("memo".to_string()));
+        let blank = deferred(Location::Untitled, Some(" \n"));
         assert_eq!(blank.title, TabName::Untitled);
     }
 
@@ -302,14 +302,14 @@ mod tests {
         assert_eq!(unsaved.disk, stamp);
         let saved = Deferred::new(session_tab(path(), None), &host);
         assert_eq!(saved.disk, None);
-        let scratch = Deferred::new(session_tab(Location::Scratch, Some("memo")), &host);
-        assert_eq!(scratch.disk, None);
+        let untitled = Deferred::new(session_tab(Location::Untitled, Some("memo")), &host);
+        assert_eq!(untitled.disk, None);
         // 画面を作るときは、読み直すタブだけ今の印を取る
         host.write_file("/w/a.txt", "from elsewhere\n");
         let now = host.disk_stamp(Path::new("/w/a.txt"));
         assert_ne!(now, stamp);
         assert_eq!(unsaved.disk_for_opening(&host), stamp);
         assert_eq!(saved.disk_for_opening(&host), now);
-        assert_eq!(scratch.disk_for_opening(&host), None);
+        assert_eq!(untitled.disk_for_opening(&host), None);
     }
 }

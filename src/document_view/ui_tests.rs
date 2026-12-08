@@ -153,7 +153,7 @@ fn open_restored<'a>(
 }
 
 /// スクラッチパッドを見えないウインドウに出す
-fn open_scratch<'a>(
+fn open_untitled<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
     text: &str,
@@ -161,7 +161,7 @@ fn open_scratch<'a>(
     let host: Arc<dyn crate::host::Host> = host.clone();
     let text = text.to_string();
     show(cx, AppConfig::default(), |config, window, cx| {
-        DocumentView::scratch(config, host, text, window, cx)
+        DocumentView::untitled(config, host, text, window, cx)
     })
 }
 

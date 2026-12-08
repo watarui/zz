@@ -13,7 +13,7 @@
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
-//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空のスクラッチパッドを閉じる | `startup_problems`・`startup_scratches`（開き終えたら空にする） |
+//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空のスクラッチパッドを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
@@ -116,7 +116,7 @@ pub struct Workspace {
     startup_problems: Vec<String>,
     /// 起動のときにあったスクラッチパッド（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
-    startup_scratches: Vec<TabId>,
+    startup_untitled_tabs: Vec<TabId>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -127,7 +127,7 @@ pub struct Workspace {
 
 /// 開くもの
 pub enum Open {
-    Scratch,
+    Untitled,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
     Keys(String),
     /// 読んだファイル（[`Workspace::read_file`]）
@@ -184,7 +184,7 @@ impl Workspace {
             session_persister: Arc::default(),
             launch,
             startup_problems: problems.to_vec(),
-            startup_scratches: Vec::new(),
+            startup_untitled_tabs: Vec::new(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
@@ -200,12 +200,12 @@ impl Workspace {
             this.slots.insert(id, TabSlot::Deferred(deferred));
         }
         if this.slots.is_empty() {
-            this.insert_document(this.tabs.selected(), Open::Scratch, window, cx);
+            this.insert_document(this.tabs.selected(), Open::Untitled, window, cx);
         }
         // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空のスクラッチパッドを作る）
         this.load_selected_deferred(window, cx);
         // 起動のときにあったスクラッチパッド（保存先のない文書のタブ）。作ったものも戻したものも同じに扱う
-        this.startup_scratches = this
+        this.startup_untitled_tabs = this
             .slots_in_order()
             .filter(|(_, slot)| slot.is_document() && slot.path(cx).is_none())
             .map(|(tab, _)| tab.id)
@@ -465,9 +465,9 @@ impl Workspace {
             };
             failures.push(message);
             if self.tabs.tabs().len() == 1 {
-                let scratch = self.next_id();
-                self.insert_document(scratch, Open::Scratch, window, cx);
-                self.tabs.handle(TabsEvent::Open(scratch));
+                let untitled = self.next_id();
+                self.insert_document(untitled, Open::Untitled, window, cx);
+                self.tabs.handle(TabsEvent::Open(untitled));
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
             self.slots.remove(&id);
@@ -489,7 +489,7 @@ impl Workspace {
     ) {
         let (config, host) = (self.config.clone(), self.host.clone());
         let view = cx.new(|cx| match open {
-            Open::Scratch => DocumentView::scratch(config, host, String::new(), window, cx),
+            Open::Untitled => DocumentView::untitled(config, host, String::new(), window, cx),
             Open::Keys(text) => {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
@@ -807,7 +807,7 @@ impl Workspace {
             TabRequest::Go(index) => self.select_index(index, window, cx),
             TabRequest::Last => self.send(TabsEvent::SelectLast, window, cx),
             TabRequest::Alternate => self.send(TabsEvent::SelectAlternate, window, cx),
-            TabRequest::New => self.open(Open::Scratch, window, cx),
+            TabRequest::New => self.open(Open::Untitled, window, cx),
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();
                 let path = crate::paths::resolve(&name, &self.base_directory(cx), home.as_deref());
@@ -836,7 +836,7 @@ impl Workspace {
     fn tab_actions(root: Div, cx: &mut Context<Self>) -> Div {
         let root = root
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.open(Open::Scratch, window, cx);
+                this.open(Open::Untitled, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);

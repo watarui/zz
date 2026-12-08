@@ -10,8 +10,8 @@ use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, TabStyle};
 
 use super::{
-    act, file, input, last_notice, open, open_with, press, reload_settings, render, scratch,
-    session, with_vim,
+    act, file, input, last_notice, open, open_with, press, reload_settings, render, session,
+    untitled, with_vim,
 };
 use crate::actions::{
     CompareWithSaved, CycleTabStyle, SelectTab1, SelectTab2, ToggleCommandPalette,
@@ -108,9 +108,12 @@ fn the_drawn_tabs_get_narrower_with_the_style(cx: &mut TestAppContext) {
 
 /// スクラッチパッドの名前（先頭の行）も同じように短くする
 #[gpui_kit::test]
-fn scratchpad_names_are_shortened_too(cx: &mut TestAppContext) {
+fn untitled_tab_names_are_shortened_too(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let tabs = vec![scratch(1, "a memo about the tab bar\nmore"), scratch(2, "")];
+    let tabs = vec![
+        untitled(1, "a memo about the tab bar\nmore"),
+        untitled(2, ""),
+    ];
     let (workspace, cx) = open_with(
         cx,
         &host,
@@ -265,7 +268,7 @@ fn same_names(selected: u128) -> (Arc<MemoryHost>, Session) {
         file(1, "/w/src/a/mod.rs"),
         file(2, "/w/src/b/mod.rs"),
         file(3, "/w/src/lib.rs"),
-        scratch(4, "mod.rs"),
+        untitled(4, "mod.rs"),
     ];
     (Arc::new(host), session(tabs, selected))
 }

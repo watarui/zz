@@ -10,7 +10,7 @@ use zz_core::config::{AppConfig, Appearance, KeyStyle};
 
 use super::{
     act, file, input, keymap, last_notice, notices_shown, open, open_with, press, reload_settings,
-    scratch, selected, selected_document_text, selected_path, session, without_vim,
+    selected, selected_document_text, selected_path, session, untitled, without_vim,
 };
 use crate::actions::{OpenSettings, Save, SelectTheme, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
@@ -21,7 +21,7 @@ use crate::workspace::Workspace;
 fn vim_toggled_at_runtime_stays_after_the_settings_are_reloaded(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
     let session = Session {
-        tabs: vec![scratch(1, "abc")],
+        tabs: vec![untitled(1, "abc")],
         selected: Some(TabId::new(1)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));
@@ -366,7 +366,7 @@ fn choosing_a_theme_writes_the_file_when_the_settings_are_not_open(cx: &mut Test
 /// 読み込んでから書き換える（選ばない）。ディスクは変えない
 #[gpui_kit::test]
 fn a_deferred_settings_tab_is_loaded_and_rewritten(cx: &mut TestAppContext) {
-    let tabs = session(vec![scratch(1, "memo"), file(2, SETTINGS)], 1);
+    let tabs = session(vec![untitled(1, "memo"), file(2, SETTINGS)], 1);
     let (host, workspace, cx, configured, chosen) = open_with_settings(cx, Some(tabs), preset_only);
     assert_eq!(tab_text(&workspace, cx, 2), None);
     choose_previous_theme(cx);
@@ -404,7 +404,7 @@ fn a_read_only_settings_tab_is_left_alone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn settings_open_in_two_tabs_are_left_alone(cx: &mut TestAppContext) {
     let tabs = session(
-        vec![file(1, SETTINGS), file(2, SETTINGS), scratch(3, "memo")],
+        vec![file(1, SETTINGS), file(2, SETTINGS), untitled(3, "memo")],
         3,
     );
     let (host, workspace, cx, configured, chosen) = open_with_settings(cx, Some(tabs), preset_only);

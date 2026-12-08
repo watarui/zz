@@ -167,7 +167,7 @@ fn open_vim<'a>(
     host: &Arc<MemoryHost>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let session = Session {
-        tabs: vec![scratch(1, "abc")],
+        tabs: vec![untitled(1, "abc")],
         selected: Some(TabId::new(1)),
     };
     open_with(cx, host, Some(session), with_vim())
@@ -313,13 +313,13 @@ fn last_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
 }
 
 /// スクラッチパッドのタブ（`text` を持つ）
-fn scratch(id: u128, text: &str) -> SessionTab {
+fn untitled(id: u128, text: &str) -> SessionTab {
     SessionTab {
         tab: Tab {
             id: TabId::new(id),
             pin: Pin::Unpinned,
         },
-        snapshot: Document::scratch().snapshot(),
+        snapshot: Document::untitled().snapshot(),
         text: Some(text.into()),
         cursor: 0,
     }
@@ -327,7 +327,7 @@ fn scratch(id: u128, text: &str) -> SessionTab {
 
 /// 保存済みのファイルのタブ（中身は開き直す）
 fn file(id: u128, path: &str) -> SessionTab {
-    let mut snapshot = Document::scratch().snapshot();
+    let mut snapshot = Document::untitled().snapshot();
     snapshot.location = Location::File(PathBuf::from(path));
     SessionTab {
         tab: Tab {
@@ -356,7 +356,7 @@ fn session(tabs: Vec<SessionTab>, selected: u128) -> Session {
 
 /// 中身のないスクラッチパッド `1`〜`count` を並べ、`selected` を選んでいるセッション
 fn empty_tabs(count: u128, selected: u128) -> Session {
-    session((1..=count).map(|id| scratch(id, "")).collect(), selected)
+    session((1..=count).map(|id| untitled(id, "")).collect(), selected)
 }
 
 /// 設定ファイルが変わったと気づくまで時間を進める
@@ -378,7 +378,7 @@ fn wait_for_persist(cx: &mut VisualTestContext) {
 // ---- 起動と復元・開く ----
 
 #[gpui_kit::test]
-fn starts_with_one_empty_scratchpad_without_a_session(cx: &mut TestAppContext) {
+fn starts_with_one_empty_untitled_tab_without_a_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     assert_eq!(tab_ids(&workspace, cx), [1]);
@@ -390,7 +390,7 @@ fn restores_tabs_from_the_session_and_skips_files_that_are_gone(cx: &mut TestApp
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
     let session = Session {
         tabs: vec![
-            scratch(4, "memo"),
+            untitled(4, "memo"),
             file(7, "/w/a.txt"),
             file(9, "/w/gone.txt"),
         ],
@@ -446,7 +446,7 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
             .with_file("/w/a.txt", "alpha\n")
             .with_file("/w/b.txt", "beta\n"),
     );
-    let session = session(vec![file(3, "/w/a.txt"), scratch(5, "memo")], 5);
+    let session = session(vec![file(3, "/w/a.txt"), untitled(5, "memo")], 5);
     let (workspace, cx) = open(cx, &host, Some(session));
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt", "/w/gone.txt"]);
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
@@ -509,7 +509,7 @@ fn a_file_that_cannot_be_read_does_not_open_a_tab(cx: &mut TestAppContext) {
 // ---- 閉じる前の確認 ----
 
 #[gpui_kit::test]
-fn empty_scratchpad_closes_without_asking(cx: &mut TestAppContext) {
+fn empty_untitled_tab_closes_without_asking(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     act(cx, NewTab);
@@ -519,10 +519,10 @@ fn empty_scratchpad_closes_without_asking(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn scratchpad_with_text_asks_before_closing(cx: &mut TestAppContext) {
+fn untitled_tab_with_text_asks_before_closing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = Session {
-        tabs: vec![scratch(1, ""), scratch(2, "memo")],
+        tabs: vec![untitled(1, ""), untitled(2, "memo")],
         selected: Some(TabId::new(2)),
     };
     let (workspace, cx) = open(cx, &host, Some(session));

@@ -8,7 +8,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{mode, open, open_scratch, text, text_cursor};
+use super::{mode, open, open_untitled, text, text_cursor};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, summary};
 
@@ -221,11 +221,11 @@ fn click_at(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset: usi
 #[gpui_kit::test]
 fn an_empty_last_line_typed_in_a_new_tab_stays_a_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "");
+    let (view, cx) = open_untitled(cx, &host, "");
     keys(cx, "iabcdefghij<enter><esc>kj");
     assert_eq!(text(&view, cx), "abcdefghij\n");
     assert_eq!(text_cursor(&view, cx), 11);
-    let (view, cx) = open_scratch(cx, &host, "");
+    let (view, cx) = open_untitled(cx, &host, "");
     keys(cx, "iabc<enter><up><esc>j");
     assert_eq!(text_cursor(&view, cx), 4);
 }
@@ -236,13 +236,13 @@ fn an_empty_last_line_typed_in_a_new_tab_stays_a_line(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_remembered_empty_last_line_takes_clicks(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "");
+    let (view, cx) = open_untitled(cx, &host, "");
     keys(cx, "iabc<enter><esc>k");
     click_at(&view, cx, 4);
     assert_eq!(text_cursor(&view, cx), 4);
     keys(cx, "kj");
     assert_eq!(text_cursor(&view, cx), 4);
-    let (view, cx) = open_scratch(cx, &host, "");
+    let (view, cx) = open_untitled(cx, &host, "");
     keys(cx, "iabc<enter>");
     click_at(&view, cx, 1);
     assert_eq!(mode(&view, cx), ModeKind::Insert);
@@ -256,16 +256,16 @@ fn a_remembered_empty_last_line_takes_clicks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_empty_last_line_made_by_a_vim_edit_stays_a_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "abc");
+    let (view, cx) = open_untitled(cx, &host, "abc");
     keys(cx, "] j");
     assert_eq!(text(&view, cx), "abc\n");
     assert_eq!(text_cursor(&view, cx), 4);
-    let (view, cx) = open_scratch(cx, &host, "abc");
+    let (view, cx) = open_untitled(cx, &host, "abc");
     keys(cx, "] ");
     assert_eq!(text_cursor(&view, cx), 0);
     click_at(&view, cx, 4);
     assert_eq!(text_cursor(&view, cx), 4);
-    let (view, cx) = open_scratch(cx, &host, "");
+    let (view, cx) = open_untitled(cx, &host, "");
     keys(cx, "Ofoo<esc>j");
     assert_eq!(text(&view, cx), "foo\n");
     assert_eq!(text_cursor(&view, cx), 4);

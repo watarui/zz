@@ -21,7 +21,7 @@ use super::super::DocumentView;
 use super::super::editor::SCROLL_MARGIN;
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
-use super::{act, keys, open, open_scratch, press, primary, summary, without_vim};
+use super::{act, keys, open, open_untitled, press, primary, summary, without_vim};
 use crate::actions::{OpenFind, SelectNextOccurrence};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{self, Room, click};
@@ -122,7 +122,7 @@ fn press_up(
 #[gpui_kit::test]
 fn j_and_k_keep_the_margin_below_and_above_the_cursor(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     let rows = room(&view, cx).below + 1;
     let after = press_down(&view, cx, "j", rows + 10);
     assert!(after.top > 0, "スクロールしていない: {after:?}");
@@ -147,7 +147,7 @@ fn arrow_keys_without_vim_keep_the_margin(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_end_of_the_file_keeps_the_margin_in_the_space_below_the_last_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     keys(cx, "G");
     let at_end = room(&view, cx);
     assert_eq!(
@@ -172,7 +172,7 @@ fn arrow_keys_reach_the_empty_last_line_with_the_margin(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_file_shorter_than_the_screen_does_not_scroll(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(10));
+    let (view, cx) = open_untitled(cx, &host, &numbered(10));
     let after = press_down(&view, cx, "j", 15);
     assert_eq!((after.row, after.top), (9, 0), "{after:?}");
 }
@@ -181,7 +181,7 @@ fn a_file_shorter_than_the_screen_does_not_scroll(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn h_m_and_l_move_inside_the_margin_without_scrolling(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     keys(cx, "100Gzz");
     let start = room(&view, cx);
     for key in ["H", "H", "L", "L", "M", "H"] {
@@ -201,7 +201,7 @@ fn h_m_and_l_move_inside_the_margin_without_scrolling(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn visual_mode_keeps_the_margin_around_the_moving_end(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     let rows = room(&view, cx).below + 1;
     keys(cx, "V");
     let after = press_down(&view, cx, "j", rows + 10);
@@ -213,7 +213,7 @@ fn visual_mode_keeps_the_margin_around_the_moving_end(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn typing_enter_keeps_the_margin(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     let rows = room(&view, cx).below + 1;
     keys(cx, "A");
     let after = press_down(&view, cx, "<enter>", rows + 10);
@@ -243,7 +243,7 @@ fn wrapped_lines_keep_the_margin_in_screen_rows(cx: &mut TestAppContext) {
             }
         })
         .collect();
-    let (view, cx) = open_scratch(cx, &host, &content);
+    let (view, cx) = open_untitled(cx, &host, &content);
     let wraps = view.read_with(cx, |view, cx| {
         let map = view.editor.read(cx).display_map();
         map.display_row_count() > map.buffer_line_count()
@@ -482,7 +482,7 @@ fn undo_without_vim_shows_the_change_with_the_margin(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undo_from_the_menu_shows_the_change_with_the_margin(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &numbered(200));
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
     keys(cx, "150Gxgg");
     act(cx, Undo);
     assert_revealed(&view, cx, "メニューの元に戻す", 149, Side::Below);

@@ -14,7 +14,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::{
-    count_close_requests, keys, message, mode, open, open_in, open_scratch, path, save, text,
+    count_close_requests, keys, message, mode, open, open_in, open_untitled, path, save, text,
     text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
@@ -61,9 +61,9 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
 
 /// スクラッチパッドに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
 #[gpui_kit::test]
-fn saveas_on_a_scratchpad_turns_it_into_that_file(cx: &mut TestAppContext) {
+fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     keys(cx, ":sav memo.txt<enter>");
     assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
     assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/memo.txt")));
@@ -252,9 +252,9 @@ fn save_as_dialog_from_a_read_only_tab_refuses_its_own_file(cx: &mut TestAppCont
 
 /// 読み取り専用のスクラッチパッドも、保存先を選べば書ける（自分のファイルはまだない）
 #[gpui_kit::test]
-fn saving_a_read_only_scratchpad_writes_where_chosen(cx: &mut TestAppContext) {
+fn saving_a_read_only_untitled_tab_writes_where_chosen(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     act(cx, ToggleReadOnly);
     save(&view, cx);
     cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/memo.txt")));
@@ -266,9 +266,9 @@ fn saving_a_read_only_scratchpad_writes_where_chosen(cx: &mut TestAppContext) {
 // MARK: `:e!`
 
 #[gpui_kit::test]
-fn revert_on_a_scratchpad_says_there_is_no_file_to_read(cx: &mut TestAppContext) {
+fn revert_on_an_untitled_tab_says_there_is_no_file_to_read(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     keys(cx, "x:e!<enter>");
     assert_eq!(
         message(&view, cx),
@@ -317,9 +317,9 @@ fn pwd_shows_the_folder_of_the_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn pwd_shows_the_home_folder_for_a_scratchpad(cx: &mut TestAppContext) {
+fn pwd_shows_the_home_folder_for_an_untitled_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     keys(cx, ":pwd<enter>");
     assert_eq!(message(&view, cx), ("~/".to_string(), false));
 }

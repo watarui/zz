@@ -163,7 +163,7 @@ fn saving_replaces_the_mixed_record() {
 /// カーソルが動いただけでは書き出しを頼まない（未保存のタブの全文を写すことになる）
 #[test]
 fn moving_the_cursor_alone_does_not_ask_to_persist() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let effects = document.handle(DocumentEvent::CursorMoved(3), &AppConfig::default());
     assert_eq!(effects, []);
 }
@@ -241,7 +241,7 @@ fn a_tab_restored_with_unsaved_changes_stays_unsaved() {
 
 #[test]
 fn text_change_marks_unsaved_and_bumps_generation() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let effects = document.handle(edited(1), &config());
     assert_eq!(
         effects,
@@ -252,8 +252,8 @@ fn text_change_marks_unsaved_and_bumps_generation() {
 }
 
 #[test]
-fn scratch_encoding_change_stays_saved() {
-    let mut document = Document::scratch();
+fn untitled_tab_encoding_change_stays_saved() {
+    let mut document = Document::untitled();
     document.handle(
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
         &config(),
@@ -275,7 +275,7 @@ fn scratch_encoding_change_stays_saved() {
 
 #[test]
 fn load_file() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     document.handle(edited(1), &config());
     let effects = document.handle(
         DocumentEvent::Loaded {
@@ -350,7 +350,7 @@ fn detects_language_from_content_without_extension() {
 
 #[test]
 fn save_as_detects_language() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     document.handle(edited(1), &config());
     document.handle(
         DocumentEvent::Saved {
@@ -374,7 +374,7 @@ fn save_as_detects_language() {
 #[test]
 fn view_options_are_per_tab_and_survive_config_reload() {
     let mut config = config();
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     assert!(
         document.soft_wraps(&config),
         "既定は設定ファイルの soft_wrap"
@@ -410,7 +410,7 @@ fn view_options_are_per_tab_and_survive_config_reload() {
 #[test]
 fn tab_width_follows_the_config_until_set_for_the_tab() {
     let mut config = config();
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     assert_eq!(document.tab_width(&config), TabWidth::DEFAULT);
     config.editor.tab_width = TabWidth::new(8).unwrap();
     assert_eq!(document.tab_width(&config), TabWidth::new(8).unwrap());
@@ -454,7 +454,7 @@ fn language_menu_lists_csv_tsv_per_view_mode() {
 #[test]
 fn choose_language_and_view_from_menu() {
     let config = AppConfig::default();
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let choose = |document: &mut Document, name: &str, table| {
         document.handle(
             DocumentEvent::Choose(LanguageChoice::of(&language(name), table)),
@@ -484,7 +484,7 @@ fn choose_language_and_view_from_menu() {
 #[test]
 fn reloaded_definition_replaces_the_language_and_highlights_again() {
     let config = AppConfig::default();
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     document.handle(DocumentEvent::SetLanguage(language("Env")), &config);
     let reloaded = Languages::builtin().by_name("Env").unwrap();
     assert_eq!(
@@ -510,7 +510,7 @@ fn reloaded_definition_replaces_the_language_and_highlights_again() {
 fn csv_and_tsv_wrap_by_their_own_setting() {
     let mut config = AppConfig::default();
     assert!(config.editor.soft_wrap && !config.csv.soft_wrap);
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     assert!(document.soft_wraps(&config));
     document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
     assert!(!document.soft_wraps(&config), "CSV は折り返さない");
@@ -556,7 +556,7 @@ fn a_listing_is_read_only_and_keeps_the_wrap_it_was_made_with() {
 fn table_view_only_for_csv_and_tsv() {
     let mut config = AppConfig::default();
     config.csv.table = false;
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let flip = DocumentEvent::SetOption(VimOption::Table, Toggle::Flip);
     assert_eq!(document.table(&config), None);
     document.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
@@ -574,7 +574,7 @@ fn table_view_only_for_csv_and_tsv() {
     assert_eq!(document.table(&config), None);
     // 設定ファイルで表にしていても、このタブで切り替えたものを保つ
     config.csv.table = true;
-    let mut other = Document::scratch();
+    let mut other = Document::untitled();
     other.handle(DocumentEvent::SetLanguage(language("CSV")), &config);
     assert_eq!(other.table(&config), Some(Delimiter::Comma));
     other.handle(flip, &config);
@@ -598,8 +598,8 @@ fn toggle_laws() {
 }
 
 #[test]
-fn scratch_title_is_first_line() {
-    let document = Document::scratch();
+fn untitled_tab_title_is_first_line() {
+    let document = Document::untitled();
     let title = |text: &str| document.title(&StringText::new(text));
     assert_eq!(title(""), TabName::Untitled);
     assert_eq!(
@@ -617,7 +617,7 @@ fn scratch_title_is_first_line() {
 #[test]
 fn only_the_untitled_title_is_translated() {
     use crate::i18n::UiLanguage as Ui;
-    let document = Document::scratch();
+    let document = Document::untitled();
     assert_eq!(document.title(&StringText::new("")).to_string(), "Untitled");
     assert_eq!(
         document.title(&StringText::new("")).render(Ui::Ja),
@@ -631,7 +631,7 @@ fn only_the_untitled_title_is_translated() {
 
 #[test]
 fn toggle_read_only() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     assert_eq!(
         document.handle(DocumentEvent::ToggleReadOnly, &config()),
         [
@@ -765,9 +765,9 @@ fn tabs_not_opened_from_a_file_are_left_alone() {
     let mut restored = Document::restore(opened().snapshot());
     assert_eq!(restored.handle(tracked(), &on), []);
     assert_eq!(restored.access(), Access::Editable);
-    let mut scratch = Document::scratch();
-    assert_eq!(scratch.handle(tracked(), &on), []);
-    assert_eq!(scratch.access(), Access::Editable);
+    let mut untitled = Document::untitled();
+    assert_eq!(untitled.handle(tracked(), &on), []);
+    assert_eq!(untitled.access(), Access::Editable);
 }
 
 /// 読み取り専用で止めるのは、自分のファイルへの `!` のない書き込みだけ
@@ -775,7 +775,7 @@ fn tabs_not_opened_from_a_file_are_left_alone() {
 fn read_only_blocks_only_unforced_writes_to_its_own_file() {
     use Overwrite::{Forced, Guarded};
     use WriteTarget::{OtherFile, OwnFile};
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let cases = [
         (OwnFile, Guarded),
         (OwnFile, Forced),
@@ -800,7 +800,7 @@ fn read_only_blocks_only_unforced_writes_to_its_own_file() {
 
 #[test]
 fn read_only_blocks_vim_edits_and_insert_mode() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let replace = [VimEffect::Replace {
         range: 0..1,
         text: String::new(),
@@ -905,7 +905,7 @@ fn saving_a_file_keeps_its_language() {
 /// 読み直すたびに版が上がる（色分けなどの作り直しの合図）
 #[test]
 fn loading_bumps_the_generation() {
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let before = document.generation();
     document.handle(
         DocumentEvent::Loaded {
@@ -921,8 +921,8 @@ fn loading_bumps_the_generation() {
 
 /// スクラッチパッドの題名は先頭の 400 バイトほどだけから探す
 #[test]
-fn scratch_title_looks_only_near_the_top() {
-    let document = Document::scratch();
+fn untitled_tab_title_looks_only_near_the_top() {
+    let document = Document::untitled();
     let late = format!("{}abc", "\n".repeat(400));
     assert_eq!(document.title(&StringText::new(late)), TabName::Untitled);
     let early = format!("{}abc", "\n".repeat(399));
@@ -957,7 +957,7 @@ mod title_head {
         fn the_title_of_the_head_is_the_title_of_the_whole_text(
             text in "[ \n]{0,450}[aあ]{1,3}[ \nあ]{0,40}"
         ) {
-            let document = Document::scratch();
+            let document = Document::untitled();
             let head = Document::title_head(&text);
             prop_assert_eq!(
                 document.title(&StringText::new(head)),
@@ -981,15 +981,15 @@ fn notices_read_in_english() {
 
 #[test]
 fn close_check_conditions() {
-    let mut scratch = Document::scratch();
+    let mut untitled = Document::untitled();
     assert_eq!(
-        scratch.close_check(&StringText::new(" \n\t")),
+        untitled.close_check(&StringText::new(" \n\t")),
         CloseCheck::Close
     );
-    scratch.handle(edited(1), &config());
+    untitled.handle(edited(1), &config());
     assert_eq!(
-        scratch.close_check(&StringText::new("\nmemo")),
-        CloseCheck::Confirm(Loss::ScratchContent)
+        untitled.close_check(&StringText::new("\nmemo")),
+        CloseCheck::Confirm(Loss::UntitledContent)
     );
     let mut file = from_file(
         "/tmp/a.txt",
@@ -1017,7 +1017,7 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     assert!(!disposable.is_disposable());
     assert_eq!(
         disposable.close_check(&text),
-        CloseCheck::Confirm(Loss::ScratchContent)
+        CloseCheck::Confirm(Loss::UntitledContent)
     );
     disposable.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(disposable.is_disposable());
@@ -1028,11 +1028,11 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     assert!(!disposable.is_disposable());
     assert_eq!(
         disposable.close_check(&text),
-        CloseCheck::Confirm(Loss::ScratchContent)
+        CloseCheck::Confirm(Loss::UntitledContent)
     );
     // ふつうのスクラッチパッドとファイルは使い捨てではない（読み取り専用にしても）
-    let mut scratch = Document::scratch();
-    assert!(!scratch.is_disposable());
+    let mut untitled = Document::untitled();
+    assert!(!untitled.is_disposable());
     let mut file = from_file(
         "/tmp/a.md",
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
@@ -1040,8 +1040,8 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     file.handle(DocumentEvent::ToggleReadOnly, &config());
     assert!(!file.is_disposable());
     // 空のスクラッチパッドを読み取り専用にしたものは使い捨て（失うものも、戻すものもない）
-    scratch.handle(DocumentEvent::ToggleReadOnly, &config());
-    assert!(scratch.is_disposable());
+    untitled.handle(DocumentEvent::ToggleReadOnly, &config());
+    assert!(untitled.is_disposable());
 }
 
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
@@ -1181,7 +1181,7 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
 fn documents_without_a_stamp_are_not_checked() {
     let any = Some(stamp(7, 7));
     assert_eq!(
-        Document::scratch().judge_disk(any, DiskCheck::Guard),
+        Document::untitled().judge_disk(any, DiskCheck::Guard),
         Verdict::Allow
     );
     assert_eq!(

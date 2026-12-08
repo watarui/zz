@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use super::{
     PaletteScope, act, empty_tabs, input, last_notice, notices_shown, open, open_path, open_with,
-    pinned, press, primary, render, scratch, selected, selected_document_text, selected_path,
-    session, set_clipboard, shown, tab_ids, with_vim,
+    pinned, press, primary, render, selected, selected_document_text, selected_path, session,
+    set_clipboard, shown, tab_ids, untitled, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -59,7 +59,7 @@ fn next_and_previous_tab_wrap_around_the_ends(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_window_title_follows_the_selected_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     render(cx);
     assert_eq!(cx.window_title().as_deref(), Some("abc — zz"));
     open_path(&workspace, cx, "/w/a.txt");
@@ -80,10 +80,10 @@ fn pinning_and_unpinning_move_the_tab_to_the_edge_of_the_pinned_tabs(cx: &mut Te
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
-            pinned(scratch(1, "")),
-            scratch(2, ""),
-            scratch(3, ""),
-            scratch(4, ""),
+            pinned(untitled(1, "")),
+            untitled(2, ""),
+            untitled(3, ""),
+            untitled(4, ""),
         ],
         4,
     );
@@ -104,10 +104,10 @@ fn closing_other_tabs_asks_once_for_those_with_content(cx: &mut TestAppContext) 
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
-            scratch(1, ""),
-            scratch(2, "memo"),
-            scratch(3, "note"),
-            scratch(4, ""),
+            untitled(1, ""),
+            untitled(2, "memo"),
+            untitled(3, "note"),
+            untitled(4, ""),
         ],
         4,
     );
@@ -132,10 +132,10 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
-            scratch(1, ""),
-            scratch(2, "memo"),
-            scratch(3, "note"),
-            scratch(4, ""),
+            untitled(1, ""),
+            untitled(2, "memo"),
+            untitled(3, "note"),
+            untitled(4, ""),
         ],
         4,
     );
@@ -151,7 +151,10 @@ fn cancelling_closing_other_tabs_keeps_those_with_content(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "memo"), scratch(2, ""), scratch(3, "")], 3);
+    let session = session(
+        vec![untitled(1, "memo"), untitled(2, ""), untitled(3, "")],
+        3,
+    );
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     assert_eq!(
@@ -204,9 +207,9 @@ fn copy_path_puts_the_file_path_on_the_clipboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn copy_path_does_nothing_for_a_scratchpad(cx: &mut TestAppContext) {
+fn copy_path_does_nothing_for_an_untitled_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "memo")], 1)));
     act(cx, CopyPath);
     assert_eq!(cx.read_from_clipboard(), None);
     assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
@@ -327,7 +330,7 @@ fn dropping_files_on_a_table_opens_each_in_a_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn dropping_files_on_a_diff_tab_opens_each_in_a_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/b.txt", "beta\n"));
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -380,7 +383,7 @@ fn settings_and_log_that_cannot_be_opened_are_reported(cx: &mut TestAppContext) 
 
 /// `:wa` は保存先のあるタブの変更をすべて保存する。スクラッチパッドは保存先を尋ねないので除く
 #[gpui_kit::test]
-fn vim_write_all_saves_changed_files_but_not_scratchpads(cx: &mut TestAppContext) {
+fn vim_write_all_saves_changed_files_but_not_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "abc\n")
@@ -389,7 +392,7 @@ fn vim_write_all_saves_changed_files_but_not_scratchpads(cx: &mut TestAppContext
     let (workspace, cx) = open_with(
         cx,
         &host,
-        Some(session(vec![scratch(1, "memo")], 1)),
+        Some(session(vec![untitled(1, "memo")], 1)),
         with_vim(),
     );
     open_path(&workspace, cx, "/w/a.txt");
@@ -410,9 +413,9 @@ fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
-            pinned(scratch(1, "keep")),
-            scratch(2, "memo"),
-            scratch(3, ""),
+            pinned(untitled(1, "keep")),
+            untitled(2, "memo"),
+            untitled(3, ""),
         ],
         3,
     );
@@ -468,7 +471,7 @@ fn vim_edit_expands_the_tilde_to_the_home_folder_of_the_host(cx: &mut TestAppCon
 
 /// スクラッチパッドからの `:e 名前` は、`:sav` `:r` と同じくホームフォルダから開く
 #[gpui_kit::test]
-fn vim_edit_from_a_scratchpad_opens_relative_to_the_home_folder(cx: &mut TestAppContext) {
+fn vim_edit_from_an_untitled_tab_opens_relative_to_the_home_folder(cx: &mut TestAppContext) {
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/home/u/notes/b.txt", "beta\n")
@@ -507,7 +510,7 @@ fn vim_edit_opens_relative_to_the_home_folder_when_the_folder_is_gone(cx: &mut T
 
 /// ホームフォルダが決まっていなければ、スクラッチパッドからの `:e 名前` は `/` から開く
 #[gpui_kit::test]
-fn vim_edit_from_a_scratchpad_without_a_home_folder_opens_relative_to_the_root(
+fn vim_edit_from_an_untitled_tab_without_a_home_folder_opens_relative_to_the_root(
     cx: &mut TestAppContext,
 ) {
     let host = Arc::new(MemoryHost::default().with_file("/b.txt", "beta\n"));
@@ -582,7 +585,7 @@ fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let tabs = session(vec![scratch(1, "foo foo"), scratch(2, "foo foo")], 1);
+    let tabs = session(vec![untitled(1, "foo foo"), untitled(2, "foo foo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
     let marks = |cx: &mut gpui_kit::VisualTestContext| {
         render(cx);
@@ -610,7 +613,7 @@ fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {
 fn returning_to_a_tab_restarts_the_pause_of_the_key_guide(cx: &mut TestAppContext) {
     use zz_core::vim::KEY_GUIDE_DELAY;
     let host = Arc::new(MemoryHost::default());
-    let tabs = session(vec![scratch(1, "abc"), scratch(2, "def")], 1);
+    let tabs = session(vec![untitled(1, "abc"), untitled(2, "def")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(tabs), with_vim());
     let band = |cx: &mut gpui_kit::VisualTestContext| {
         use gpui_kit::test::TestWindowExt as _;

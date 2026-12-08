@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
 
-use super::{open_scratch, text};
+use super::{open_untitled, text};
 use crate::actions::OpenFind;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, press};
@@ -21,7 +21,7 @@ fn lent(view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestCont
 #[gpui_kit::test]
 fn moving_the_cursor_lends_the_same_copy(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "alpha\nbeta\n");
+    let (view, cx) = open_untitled(cx, &host, "alpha\nbeta\n");
     let first = lent(&view, cx);
     keys(cx, "jll");
     press(cx, "right");
@@ -42,7 +42,7 @@ fn moving_the_cursor_lends_the_same_copy(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "abc");
+    let (view, cx) = open_untitled(cx, &host, "abc");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let before = view.text(cx);

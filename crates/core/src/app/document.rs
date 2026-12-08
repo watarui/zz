@@ -40,7 +40,7 @@ use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     /// ファイルに結び付いていないスクラッチパッド
-    Scratch,
+    Untitled,
     File(PathBuf),
 }
 
@@ -49,7 +49,7 @@ impl Location {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Self::Scratch => None,
+            Self::Untitled => None,
             Self::File(path) => Some(path),
         }
     }
@@ -449,16 +449,16 @@ enum ChangeSource {
 
 impl Default for Document {
     fn default() -> Self {
-        Self::scratch()
+        Self::untitled()
     }
 }
 
 impl Document {
     /// 空のスクラッチパッド
     #[must_use]
-    pub fn scratch() -> Self {
+    pub fn untitled() -> Self {
         Self {
-            location: Location::Scratch,
+            location: Location::Untitled,
             encoding: TextEncoding::Utf8,
             line_endings: DefaultLineEndings::uniform(LineEnding::Lf),
             cell_delimiter: None,
@@ -494,7 +494,7 @@ impl Document {
                 soft_wrap,
                 ..ViewOptions::default()
             },
-            ..Self::scratch()
+            ..Self::untitled()
         }
     }
 
@@ -505,7 +505,7 @@ impl Document {
         Self {
             language,
             access: Access::ReadOnly,
-            ..Self::scratch()
+            ..Self::untitled()
         }
     }
 
@@ -527,7 +527,7 @@ impl Document {
             access: snapshot.access,
             options: snapshot.options,
             header_row: snapshot.header_row,
-            ..Self::scratch()
+            ..Self::untitled()
         }
     }
 
@@ -559,7 +559,7 @@ impl Document {
     ) -> Self {
         let mut opened = Self {
             tracked_check: TrackedCheck::Waiting,
-            ..Self::scratch()
+            ..Self::untitled()
         };
         opened.set_file(path, document, language, disk);
         opened
@@ -899,7 +899,7 @@ impl Document {
         disk: Option<DiskStamp>,
     ) -> Vec<DocumentEffect> {
         use DocumentEffect::{Highlight, Persist};
-        let was_scratch = self.location == Location::Scratch;
+        let was_untitled = self.location == Location::Untitled;
         self.location = Location::File(path);
         self.encoding = encoding;
         self.original_line_endings = original_line_endings;
@@ -909,7 +909,7 @@ impl Document {
         self.format_changed = false;
         // 次の保存は、いま書いたものと比べる
         self.disk = disk;
-        if was_scratch && self.language.is_plain() {
+        if was_untitled && self.language.is_plain() {
             self.cell_delimiter = detected.delimiter();
             self.language = detected;
             return vec![Highlight, Persist];
@@ -1049,7 +1049,7 @@ impl Document {
     /// 編集できるようにして書けば、ふつうのスクラッチパッドになる
     #[must_use]
     pub fn is_disposable(&self) -> bool {
-        self.location == Location::Scratch
+        self.location == Location::Untitled
             && self.access == Access::ReadOnly
             && self.changes() == Changes::Saved
     }
@@ -1061,13 +1061,13 @@ impl Document {
         match (&self.location, self.changes()) {
             (Location::File(_), Changes::Unsaved) => CloseCheck::Confirm(Loss::UnsavedChanges),
             (Location::File(_), Changes::Saved) => CloseCheck::Close,
-            (Location::Scratch, _) if self.is_disposable() => CloseCheck::Close,
-            (Location::Scratch, _) => {
+            (Location::Untitled, _) if self.is_disposable() => CloseCheck::Close,
+            (Location::Untitled, _) => {
                 let blank = (0..text.line_count()).all(|line| text.line(line).trim().is_empty());
                 if blank {
                     CloseCheck::Close
                 } else {
-                    CloseCheck::Confirm(Loss::ScratchContent)
+                    CloseCheck::Confirm(Loss::UntitledContent)
                 }
             }
         }
@@ -1080,7 +1080,7 @@ pub enum Loss {
     /// ファイルに保存していない変更
     UnsavedChanges,
     /// スクラッチパッドの中身
-    ScratchContent,
+    UntitledContent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

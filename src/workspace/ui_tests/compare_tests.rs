@@ -14,8 +14,8 @@ use zz_core::app::tabs::TabId;
 
 use super::{
     act, diff_highlights, file, input, last_notice, notices_shown, open, open_path, open_vim,
-    open_with, press, reload_settings, scratch, selected, selected_diff, session, set_clipboard,
-    tab_ids, wait_for_persist, without_vim,
+    open_with, press, reload_settings, selected, selected_diff, session, set_clipboard, tab_ids,
+    untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
@@ -59,7 +59,7 @@ fn open_clipboard_diff<'a>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-    let (workspace, cx) = open(cx, host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -86,7 +86,10 @@ fn comparing_with_the_saved_file_shows_unsaved_edits_in_a_new_tab(cx: &mut TestA
 #[gpui_kit::test]
 fn the_diff_tab_opens_right_after_the_compared_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
-    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 2);
+    let session = session(
+        vec![untitled(1, ""), file(2, "/w/a.txt"), untitled(3, "")],
+        2,
+    );
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 4, 3]);
@@ -94,9 +97,9 @@ fn the_diff_tab_opens_right_after_the_compared_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_scratchpad_cannot_be_compared_with_a_saved_file(cx: &mut TestAppContext) {
+fn an_untitled_tab_cannot_be_compared_with_a_saved_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "memo")], 1)));
     act(cx, CompareWithSaved);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
@@ -120,9 +123,9 @@ fn a_saved_file_that_is_gone_is_reported_instead_of_compared(cx: &mut TestAppCon
 // ---- 最後のコミット（HEAD） ----
 
 #[gpui_kit::test]
-fn a_scratchpad_cannot_be_compared_with_head(cx: &mut TestAppContext) {
+fn an_untitled_tab_cannot_be_compared_with_head(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "memo")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "memo")], 1)));
     act(cx, CompareWithHead);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
@@ -152,7 +155,7 @@ fn a_head_that_git_cannot_read_is_reported_instead_of_compared(cx: &mut TestAppC
 #[gpui_kit::test]
 fn comparing_with_the_clipboard_reads_its_text_with_lf_line_endings(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd\r\nx\ry");
     act(cx, CompareWithClipboard);
     let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
@@ -163,7 +166,7 @@ fn comparing_with_the_clipboard_reads_its_text_with_lf_line_endings(cx: &mut Tes
 #[gpui_kit::test]
 fn an_empty_clipboard_is_reported_instead_of_compared(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     act(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(
@@ -178,7 +181,10 @@ fn an_empty_clipboard_is_reported_instead_of_compared(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let session = session(
+        vec![untitled(1, "first memo"), untitled(2, "second memo")],
+        2,
+    );
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, ToggleCommandPalette);
     input(cx, "compare with tab");
@@ -192,7 +198,10 @@ fn comparing_with_another_tab_uses_its_unsaved_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tabs_offered_for_comparison_are_the_other_documents(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "first memo"), scratch(2, "second memo")], 2);
+    let session = session(
+        vec![untitled(1, "first memo"), untitled(2, "second memo")],
+        2,
+    );
     let (workspace, cx) = open(cx, &host, Some(session));
     assert_eq!(others(&workspace, cx), [(1, "first memo".to_string())]);
     set_clipboard(cx, "x");
@@ -294,7 +303,7 @@ fn a_diff_tab_closes_without_asking(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn diff_tabs_are_left_out_of_the_session(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc"), scratch(2, "def")], 2);
+    let session = session(vec![untitled(1, "abc"), untitled(2, "def")], 2);
     let (workspace, cx) = open(cx, &host, Some(session));
     set_clipboard(cx, "abd");
     act(cx, CompareWithClipboard);
@@ -400,7 +409,7 @@ fn dispatch(cx: &mut VisualTestContext, action: impl gpui_kit::Action) {
 #[gpui_kit::test]
 fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -421,7 +430,7 @@ fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     // 強い参照を残さない（残すと、閉じても差分ビューアが捨てられない）
@@ -444,7 +453,7 @@ fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_diff_finished_in_the_background_does_not_take_the_focus(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     set_clipboard(cx, "abd");
     dispatch(cx, CompareWithClipboard);
     let view = selected_diff(&workspace, cx).expect("the diff tab is selected");

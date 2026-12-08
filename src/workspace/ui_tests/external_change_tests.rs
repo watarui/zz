@@ -10,8 +10,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::Changes;
 
 use super::{
-    act, file, input, last_notice, open_path, open_with, press, primary, scratch,
-    selected_document_text, session, with_vim, without_vim,
+    act, file, input, last_notice, open_path, open_with, press, primary, selected_document_text,
+    session, untitled, with_vim, without_vim,
 };
 use crate::actions::{ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette};
 use crate::host::memory::MemoryHost;
@@ -175,7 +175,7 @@ fn unsaved_tab_not_selected() -> Session {
     let mut edited = file(2, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
     edited.text = Some("unsaved\n".into());
-    session(vec![scratch(1, ""), edited], 1)
+    session(vec![untitled(1, ""), edited], 1)
 }
 
 /// 保存していない変更を残して戻したタブは、選ぶ前（画面を作る前）にほかで書き換えられても、戻したときの印と比べて
@@ -222,7 +222,7 @@ fn a_restored_tab_without_unsaved_changes_reads_the_changes_made_before_it_is_se
     cx: &mut TestAppContext,
 ) {
     let host = host();
-    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let session = session(vec![untitled(1, ""), file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
     host.write_file("/w/a.txt", "from vim\n");
     act(cx, SelectTab2);

@@ -292,7 +292,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
         Some(path) => Location::File(path.into_owned()),
-        None => Location::Scratch,
+        None => Location::Untitled,
     };
     // 保存済みのファイルを開き直すなら、テキストは要らない
     let snapshot = Snapshot {

@@ -348,7 +348,7 @@ fn built(
 proptest::proptest! {
     /// 並べ方を切り替えて持っている行から組み直したものは、最初からその並べ方で作ったものと同じ
     #[test]
-    fn toggled_layout_matches_building_from_scratch(
+    fn toggled_layout_matches_building_in_that_layout(
         old in "[ab\n]{0,16}",
         new in "[ab\n]{0,16}",
         toggles in 1usize..4,

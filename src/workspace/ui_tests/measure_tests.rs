@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use gpui_kit::TestAppContext;
 
-use super::{file, input, open_with, scratch, session, wait_for_persist, without_vim};
+use super::{file, input, open_with, session, untitled, wait_for_persist, without_vim};
 use crate::host::memory::MemoryHost;
 
 /// 10 MB ほどのテキスト
@@ -29,7 +29,7 @@ fn measure_session_snapshot(cx: &mut TestAppContext) {
     eprintln!("3 untitled tabs of {} bytes", text.len());
     let host = Arc::new(MemoryHost::default());
     let session = session(
-        vec![scratch(1, &text), scratch(2, &text), scratch(3, &text)],
+        vec![untitled(1, &text), untitled(2, &text), untitled(3, &text)],
         1,
     );
     let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
@@ -70,9 +70,9 @@ fn measure_session_restore(cx: &mut TestAppContext) {
             file(1, "/w/1.txt"),
             file(2, "/w/2.txt"),
             file(3, "/w/3.txt"),
-            scratch(4, &text),
-            scratch(5, &text),
-            scratch(6, &text),
+            untitled(4, &text),
+            untitled(5, &text),
+            untitled(6, &text),
         ],
         1,
     );

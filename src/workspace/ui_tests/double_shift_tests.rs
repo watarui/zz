@@ -16,7 +16,7 @@ use zz_core::app::double_shift::MAX_INTERVAL;
 
 use super::{
     PaletteScope, act, open, open_path, open_vim, open_with, palette_open, press, reload_settings,
-    scratch, session, shown, with_vim, without_vim,
+    session, shown, untitled, with_vim, without_vim,
 };
 use crate::actions::NewTab;
 use crate::host::memory::MemoryHost;
@@ -221,7 +221,7 @@ fn a_scroll_between_does_not_open(cx: &mut TestAppContext) {
     let (workspace, cx) = open_with(
         cx,
         &host,
-        Some(session(vec![scratch(1, &text)], 1)),
+        Some(session(vec![untitled(1, &text)], 1)),
         with_vim(),
     );
     assert_eq!(body_scroll_y(&workspace, cx), Pixels::ZERO);
@@ -293,7 +293,7 @@ fn a_scroll_on_the_palette_counts_too(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn turning_it_off_in_the_settings_takes_effect_on_reload(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_config(""));
-    let (workspace, cx) = open(cx, &host, Some(session(vec![scratch(1, "abc")], 1)));
+    let (workspace, cx) = open(cx, &host, Some(session(vec![untitled(1, "abc")], 1)));
     host.write_config("[palette]\ndouble_shift = false\n");
     reload_settings(cx);
     tap_shift(cx);
@@ -313,7 +313,7 @@ fn shifts_while_composing_do_not_open(cx: &mut TestAppContext) {
     let (workspace, cx) = open_with(
         cx,
         &host,
-        Some(session(vec![scratch(1, "abc")], 1)),
+        Some(session(vec![untitled(1, "abc")], 1)),
         without_vim(),
     );
     let editor = workspace.read_with(cx, |workspace, cx| {

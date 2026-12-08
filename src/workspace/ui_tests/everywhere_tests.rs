@@ -12,7 +12,8 @@ use zz_core::command::CommandId;
 
 use super::{
     PaletteScope, act, file, input, open, open_path, open_vim, open_with, palette_open, press,
-    scratch, selected, selected_document_text, selected_path, session, shown, tab_ids, without_vim,
+    selected, selected_document_text, selected_path, session, shown, tab_ids, untitled,
+    without_vim,
 };
 use crate::actions::{CloseTab, ToggleCommandPalette, ToggleSearchEverywhere};
 use crate::host::memory::MemoryHost;
@@ -128,7 +129,7 @@ fn choosing_a_file_opens_it_or_selects_its_tab(cx: &mut TestAppContext) {
             .with_file("/w/a.txt", "alpha\n")
             .with_file("/w/b.txt", "beta\n"),
     );
-    let session = session(vec![file(1, "/w/a.txt"), scratch(2, "memo")], 2);
+    let session = session(vec![file(1, "/w/a.txt"), untitled(2, "memo")], 2);
     let (workspace, cx) = open(cx, &host, Some(session));
     open_path(&workspace, cx, "/w/b.txt");
     act(cx, CloseTab);
@@ -194,7 +195,7 @@ fn the_command_palette_marks_recent_commands(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undo_and_redo_from_the_palette_without_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc")], 1);
+    let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     input(cx, "x");
     let text = |cx: &mut VisualTestContext| selected_document_text(&workspace, cx);

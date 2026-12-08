@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{act, keys, open_scratch, summary, text};
+use super::{act, keys, open_untitled, summary, text};
 use crate::actions::ToggleSoftWrap;
 use crate::host::memory::MemoryHost;
 
@@ -57,7 +57,7 @@ fn x_of(view: &Entity<DocumentView>, offset: usize, cx: &mut VisualTestContext) 
 fn gj_and_gk_move_through_the_rows_the_editor_wraps(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let content = long_first_line(0);
-    let (view, cx) = open_scratch(cx, &host, &content);
+    let (view, cx) = open_untitled(cx, &host, &content);
     let starts = row_starts(&view, 0, cx);
     assert!(starts.len() >= 3, "the first line wraps: {starts:?}");
 
@@ -88,7 +88,7 @@ fn gj_and_gk_move_through_the_rows_the_editor_wraps(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn gj_keeps_the_x_over_indented_continuation_rows(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &long_first_line(8));
+    let (view, cx) = open_untitled(cx, &host, &long_first_line(8));
     let starts = row_starts(&view, 0, cx);
     assert!(starts.len() >= 2, "the first line wraps: {starts:?}");
 
@@ -108,7 +108,7 @@ fn gj_keeps_the_x_over_indented_continuation_rows(cx: &mut TestAppContext) {
 fn operators_and_visual_take_the_range_to_the_next_row(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let content = long_first_line(0);
-    let (view, cx) = open_scratch(cx, &host, &content);
+    let (view, cx) = open_untitled(cx, &host, &content);
     let starts = row_starts(&view, 0, cx);
     assert!(starts.len() >= 3, "the first line wraps: {starts:?}");
 
@@ -137,7 +137,7 @@ fn operators_and_visual_take_the_range_to_the_next_row(cx: &mut TestAppContext) 
 fn without_wrapping_gj_and_gk_are_j_and_k(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let content = long_first_line(0);
-    let (view, cx) = open_scratch(cx, &host, &content);
+    let (view, cx) = open_untitled(cx, &host, &content);
     act(cx, ToggleSoftWrap);
     assert!(!view.read_with(cx, |view, _| view.soft_wraps()));
     let second = content.find('\n').unwrap_or_default() + 1;

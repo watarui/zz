@@ -375,7 +375,7 @@ fn header_row_below_the_first_names_columns_and_stays_in_place(cx: &mut TestAppC
     use zz_core::vim::{Toggle, VimOption};
 
     let config = AppConfig::default();
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let csv = crate::languages::current().by_name("CSV").unwrap();
     document.handle(DocumentEvent::SetLanguage(csv), &config);
     document.handle(

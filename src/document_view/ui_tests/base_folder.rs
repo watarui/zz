@@ -12,7 +12,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
-use super::{keys, message, open_in, open_scratch, path, text};
+use super::{keys, message, open_in, open_untitled, path, text};
 use crate::host::memory::MemoryHost;
 
 const HOME: &str = "/home/u";
@@ -42,9 +42,9 @@ fn the_save_dialog_starts_in_the_folder_of_the_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_save_dialog_starts_in_the_home_folder_for_a_scratchpad(cx: &mut TestAppContext) {
+fn the_save_dialog_starts_in_the_home_folder_for_an_untitled_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     assert_eq!(save_dialog_folder(&view, cx), Path::new(HOME));
 }
 
@@ -67,7 +67,7 @@ fn the_save_dialog_starts_in_the_home_folder_when_the_folder_is_gone(cx: &mut Te
 #[gpui_kit::test]
 fn without_a_home_folder_the_root_folder_is_the_base(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "memo\n");
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
     keys(cx, ":pwd<enter>");
     assert_eq!(message(&view, cx), ("/".to_string(), false));
     assert_eq!(save_dialog_folder(&view, cx), Path::new("/"));

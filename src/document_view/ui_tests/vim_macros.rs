@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
 
-use super::{keys, open_scratch, text};
+use super::{keys, open_untitled, text};
 use crate::host::memory::MemoryHost;
 
 #[gpui_kit::test]
 fn a_macro_replays_typed_text_on_each_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "foo\nbar\nbaz\n");
+    let (view, cx) = open_untitled(cx, &host, "foo\nbar\nbaz\n");
     keys(cx, "qaI- <esc>jq");
     // 記録している間は、ステータスバーに出す
     keys(cx, "qb");
@@ -28,7 +28,7 @@ fn a_macro_replays_typed_text_on_each_line(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_macro_with_a_command_line_replays_without_opening_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, "a,b\nc,d\ne,f\n");
+    let (view, cx) = open_untitled(cx, &host, "a,b\nc,d\ne,f\n");
     keys(cx, "qa:s/,/;/<enter>jq@a@@");
     assert_eq!(text(&view, cx), "a;b\nc;d\ne;f\n");
     let line = view.read_with(cx, |view, _| view.vim.machine.command_line().is_none());
@@ -47,7 +47,7 @@ fn global_normal_runs_keys_on_each_matching_line(cx: &mut TestAppContext) {
         (":v/x/norm A!<enter>", "a!\nxb\nc!\nxd\n"),
     ] {
         let host = Arc::new(MemoryHost::default());
-        let (view, cx) = open_scratch(cx, &host, "a\nxb\nc\nxd\n");
+        let (view, cx) = open_untitled(cx, &host, "a\nxb\nc\nxd\n");
         keys(cx, typed);
         assert_eq!(text(&view, cx), expected, "{typed}");
     }

@@ -15,8 +15,8 @@ use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 
 use super::{
-    act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned, scratch,
-    selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned,
+    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, untitled,
     wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
@@ -146,7 +146,7 @@ fn diff_titles_two_files_of_the_same_name_by_their_paths(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let session = session(vec![scratch(1, "memo"), file(2, "/w/c.txt")], 1);
+    let session = session(vec![untitled(1, "memo"), file(2, "/w/c.txt")], 1);
     let (workspace, cx, _) = launch(
         cx,
         &host,
@@ -163,7 +163,7 @@ fn diff_does_not_restore_the_saved_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn diff_never_writes_the_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let session = session(vec![scratch(1, "memo")], 1);
+    let session = session(vec![untitled(1, "memo")], 1);
     let (workspace, cx, _) = launch(
         cx,
         &host,
@@ -185,7 +185,7 @@ fn diff_never_writes_the_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_launch_without_diff_restores_and_writes_the_session(cx: &mut TestAppContext) {
     let host = two_files();
-    let session = session(vec![scratch(1, "memo")], 1);
+    let session = session(vec![untitled(1, "memo")], 1);
     let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/c.txt:2"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     quit(&workspace, cx);
@@ -229,7 +229,9 @@ fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
 /// 開けた差分のあとの差分が開けなかったら、始めのスクラッチパッドを残して選び、そこで知らせる
 /// （選んでいるタブが差分のままだと、知らせを出す場所がない）
 #[gpui_kit::test]
-fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_scratchpad(cx: &mut TestAppContext) {
+fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
+    cx: &mut TestAppContext,
+) {
     let host = two_files();
     let arguments = [
         "--diff",
@@ -452,7 +454,7 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b.txt", TEXT),
     );
-    let session = session(vec![scratch(1, "memo"), file(2, "/w/a.txt")], 1);
+    let session = session(vec![untitled(1, "memo"), file(2, "/w/a.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(session));
     open_arguments(&workspace, cx, &["/w/a.txt:3"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -581,7 +583,7 @@ fn no_argument_starts_with_one_untitled_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let session = session(vec![scratch(1, ""), scratch(2, ""), scratch(3, "")], 1);
+    let session = session(vec![untitled(1, ""), untitled(2, ""), untitled(3, "")], 1);
     let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
@@ -594,7 +596,7 @@ fn restored_empty_untitled_tabs_are_closed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_restored_empty_untitled_tab_is_closed_when_the_file_was_already_open(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt")], 1);
+    let session = session(vec![untitled(1, ""), file(2, "/w/a.txt")], 1);
     let (workspace, cx, _) = launch(cx, &host, Some(session), &["/w/a.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [2]);
     assert_eq!(selected(&workspace, cx), 2);
@@ -611,9 +613,9 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
     );
     let session = session(
         vec![
-            pinned(scratch(1, "")),
-            scratch(2, "memo"),
-            scratch(3, " "),
+            pinned(untitled(1, "")),
+            untitled(2, "memo"),
+            untitled(3, " "),
             file(4, "/w/empty.txt"),
         ],
         4,
@@ -630,7 +632,7 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, ""), scratch(2, "")], 2);
+    let session = session(vec![untitled(1, ""), untitled(2, "")], 2);
     let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(failures.len(), 1, "{failures:?}");
@@ -641,7 +643,10 @@ fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn no_argument_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let session = session(vec![scratch(1, ""), file(2, "/w/a.txt"), scratch(3, "")], 1);
+    let session = session(
+        vec![untitled(1, ""), file(2, "/w/a.txt"), untitled(3, "")],
+        1,
+    );
     let (workspace, cx, _) = launch(cx, &host, Some(session), &[]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
 }
@@ -722,7 +727,7 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
             .with_file("/w/a.txt", TEXT)
             .with_file("/w/b c.txt", TEXT),
     );
-    let session = session(vec![scratch(1, ""), scratch(2, "memo")], 2);
+    let session = session(vec![untitled(1, ""), untitled(2, "memo")], 2);
     let (sender, receiver) = handed_over();
     sender
         .try_send(urls(&["file:///w/a.txt", "file:///w/gone.txt"]))
@@ -779,7 +784,7 @@ fn a_file_handed_over_later_keeps_the_untitled_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_file_handed_over_later_keeps_restored_empty_untitled_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
-    let session = session(vec![scratch(1, ""), scratch(2, "")], 1);
+    let session = session(vec![untitled(1, ""), untitled(2, "")], 1);
     let (sender, receiver) = handed_over();
     let (workspace, cx, _) = launch_handed(cx, &host, Some(session), receiver);
     sender

@@ -109,7 +109,7 @@ fn wrapping_chosen_before_the_first_draw_is_laid_out_from_the_start(cx: &mut Tes
         let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
         let text = text.clone();
         let (view, cx) = super::show(cx, config, |config, window, cx| {
-            let mut view = DocumentView::scratch(config, host, text, window, cx);
+            let mut view = DocumentView::untitled(config, host, text, window, cx);
             view.set_soft_wrap(!soft_wrap, window, cx);
             view
         });

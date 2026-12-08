@@ -150,7 +150,7 @@ mod tests {
     /// 2 つのスレッドが同じファイルへ書き出しを繰り返しても、どの書き出しも成功し、最後は片方の中身がそろって残る
     #[test]
     fn overlapping_replacing_writes_do_not_break_each_other() {
-        let dir = scratch_dir("replace");
+        let dir = temp_dir("replace");
         let path = dir.join("session.json");
         let contents = [vec![b'a'; 64 * 1024], vec![b'b'; 64 * 1024]];
         std::thread::scope(|scope| {
@@ -171,7 +171,7 @@ mod tests {
     }
 
     /// テストごとの空のフォルダ
-    fn scratch_dir(name: &str) -> PathBuf {
+    fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zz-file-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -181,7 +181,7 @@ mod tests {
     /// 書き換えれば印が変わる。アクセス権を変えても変わらない。シンボリックリンクはリンク先の印。ないファイルは `None`
     #[test]
     fn stamp_follows_writes_to_the_file() {
-        let dir = scratch_dir("stamp");
+        let dir = temp_dir("stamp");
         let path = dir.join("a.txt");
         let link = dir.join("link.txt");
         assert_eq!(stamp(&path), None);
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn changes_permissions_and_reads_them() {
-        let dir = scratch_dir("mode");
+        let dir = temp_dir("mode");
         let path = dir.join("a.sh");
         std::fs::write(&path, "echo\n").unwrap();
         set_mode(&path, FileMode::from_bits(0o600)).unwrap();
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn saving_symlink_writes_target_and_keeps_permissions() {
-        let dir = scratch_dir("link");
+        let dir = temp_dir("link");
         let target = dir.join("target.txt");
         let link = dir.join("link.txt");
         std::fs::write(&target, "old\n").unwrap();
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn reloads_with_given_encoding() {
-        let dir = scratch_dir("reopen");
+        let dir = temp_dir("reopen");
         let path = dir.join("a.txt");
         // 「あ」の Shift_JIS
         std::fs::write(&path, [0x82, 0xA0]).unwrap();

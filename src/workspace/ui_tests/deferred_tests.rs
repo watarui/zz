@@ -14,8 +14,8 @@ use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
     act, file, input, notices_shown, open, open_arguments, open_path, open_with, pinned, press,
-    primary, scratch, selected, selected_diff, selected_document_text, selected_path, session,
-    tab_ids, wait_for_persist, with_vim, without_vim,
+    primary, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    untitled, wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
@@ -116,8 +116,8 @@ fn tabs_not_yet_created_show_their_names_and_unsaved_marks(cx: &mut TestAppConte
     edited.text = Some("edited\n".into());
     let session = session(
         vec![
-            scratch(1, "\n  first line  \nsecond"),
-            scratch(2, ""),
+            untitled(1, "\n  first line  \nsecond"),
+            untitled(2, ""),
             edited,
         ],
         2,
@@ -146,11 +146,11 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     edited.snapshot.line_endings = DefaultLineEndings::uniform(LineEnding::Crlf);
     edited.text = Some("unsaved\ntext\n".into());
     edited.cursor = 9;
-    let mut memo = scratch(2, "memo\n");
+    let mut memo = untitled(2, "memo\n");
     memo.cursor = 2;
     let untouched: Vec<SessionTab> = vec![pinned(edited), memo];
     let mut tabs = untouched.clone();
-    tabs.push(scratch(3, ""));
+    tabs.push(untitled(3, ""));
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), without_vim());
     assert_eq!(created(&workspace, cx), [3]);
     // 選んでいるタブで打つと、少し待って書き出す
@@ -288,7 +288,10 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_a_tab_not_yet_created_asks_if_something_would_be_lost(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, ""), scratch(2, "memo"), scratch(3, "")], 3);
+    let session = session(
+        vec![untitled(1, ""), untitled(2, "memo"), untitled(3, "")],
+        3,
+    );
     let (workspace, cx) = open(cx, &host, Some(session));
     act(cx, CloseOtherTabs);
     // 空のスクラッチパッドはそのまま閉じ、中身のあるものは尋ねる

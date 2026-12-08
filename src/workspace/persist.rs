@@ -211,7 +211,7 @@ pub(super) fn open_from_session<E: Display>(
             }
             text
         }
-        (Some(text), Location::Scratch) => text,
+        (Some(text), Location::Untitled) => text,
         (None, Location::File(path)) => {
             match read_again(path, snapshot.encoding, &read) {
                 Ok(loaded) => {
@@ -229,7 +229,7 @@ pub(super) fn open_from_session<E: Display>(
                 }
             }
         }
-        (None, Location::Scratch) => Arc::from(""),
+        (None, Location::Untitled) => Arc::from(""),
     };
     let mut document = Document::restore(snapshot);
     document.set_original_line_endings(original);
@@ -280,10 +280,10 @@ mod tests {
     }
 
     /// スクラッチパッド（`text` を持つ）
-    fn scratch(n: u128, text: &str, cursor: usize) -> SessionTab {
+    fn untitled(n: u128, text: &str, cursor: usize) -> SessionTab {
         SessionTab {
             tab: tab(n),
-            snapshot: Document::scratch().snapshot(),
+            snapshot: Document::untitled().snapshot(),
             text: Some(text.into()),
             cursor,
         }
@@ -291,7 +291,7 @@ mod tests {
 
     /// 保存済みのファイル（中身は持たず、開き直す）
     fn file(n: u128, path: &str) -> SessionTab {
-        let mut snapshot = Document::scratch().snapshot();
+        let mut snapshot = Document::untitled().snapshot();
         snapshot.location = Location::File(PathBuf::from(path));
         SessionTab {
             tab: tab(n),
@@ -393,7 +393,7 @@ mod tests {
         let older = writer.ticket();
         let newer = writer.ticket();
         let session = |n: u128| Session {
-            tabs: vec![scratch(n, "", 0)],
+            tabs: vec![untitled(n, "", 0)],
             selected: None,
         };
         assert_eq!(writer.write(newer, &host, &session(2)), None);
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn restoring_the_order_keeps_tabs_for_unreadable_files() {
         let session = Session {
-            tabs: vec![file(1, "/gone/a.txt"), scratch(2, "memo", 2)],
+            tabs: vec![file(1, "/gone/a.txt"), untitled(2, "memo", 2)],
             selected: Some(TabId::new(1)),
         };
         let (tabs, session_tabs) = restore(Some(session));
@@ -430,9 +430,9 @@ mod tests {
     }
 
     #[test]
-    fn a_scratchpad_is_opened_with_its_text_and_cursor() {
+    fn an_untitled_tab_is_opened_with_its_text_and_cursor() {
         assert!(matches!(
-            open_from_session(scratch(2, "memo", 2), read),
+            open_from_session(untitled(2, "memo", 2), read),
             Ok(Open::Restored { text, cursor: 2, .. }) if &*text == "memo"
         ));
     }
@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn duplicate_ids_keep_the_first() {
         let session = Session {
-            tabs: vec![scratch(1, "first", 0), scratch(1, "second", 0)],
+            tabs: vec![untitled(1, "first", 0), untitled(1, "second", 0)],
             selected: None,
         };
         let (tabs, session_tabs) = restore(Some(session));
@@ -527,10 +527,10 @@ mod tests {
     fn tabs_and_saved_contents_have_the_same_ids() {
         let session = Session {
             tabs: vec![
-                scratch(3, "c", 0),
+                untitled(3, "c", 0),
                 file(1, "/gone/a.txt"),
                 file(2, "/here/b.txt"),
-                scratch(3, "again", 0),
+                untitled(3, "again", 0),
             ],
             selected: Some(TabId::new(2)),
         };

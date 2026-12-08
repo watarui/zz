@@ -882,7 +882,7 @@ fn nvim_version() -> Result<String, String> {
 /// ふだんの `cargo test` で Neovim と比べるテストの入口: 比べる Neovim があれば、例を置く一時ディレクトリ
 /// （テストごとに別。終わったら消す）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がなければ `None`
 /// （比べない。macOS の CI など）。`ZZ_NVIM_BIN` を決めているのに Neovim でなければ落とす
-fn nvim_scratch(name: &str) -> Option<std::path::PathBuf> {
+fn nvim_temp_dir(name: &str) -> Option<std::path::PathBuf> {
     if let Err(reason) = nvim_version() {
         assert!(std::env::var_os("ZZ_NVIM_BIN").is_none(), "{reason}");
         eprintln!("{name}: Neovim と比べない（{reason}）");
@@ -2685,7 +2685,7 @@ fn keys_after_the_last_line_becomes_empty_are_compared() {
     for (marked, keys) in cases {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
-    let Some(dir) = nvim_scratch("empty-last-line") else {
+    let Some(dir) = nvim_temp_dir("empty-last-line") else {
         return;
     };
     let found = differences(&cases, &dir);
@@ -2696,7 +2696,7 @@ fn keys_after_the_last_line_becomes_empty_are_compared() {
 /// `%` は Neovim に組み込みの `%` と比べる（matchit を読み込まない。モジュールの説明）。Neovim があるときだけ
 #[test]
 fn percent_is_compared_with_the_builtin_percent() {
-    let Some(dir) = nvim_scratch("percent") else {
+    let Some(dir) = nvim_temp_dir("percent") else {
         return;
     };
     let found = differences(
@@ -2719,7 +2719,7 @@ fn percent_is_compared_with_the_builtin_percent() {
 /// ジャンプリスト（`Ctrl-O` `Ctrl-I`）と、飛ぶ前の位置 `''` との関わり。Neovim があるときだけ
 #[test]
 fn jumps_are_compared_with_neovim() {
-    let Some(dir) = nvim_scratch("jumps") else {
+    let Some(dir) = nvim_temp_dir("jumps") else {
         return;
     };
     let lines = "|a\nb\nc\nd\ne\nf\ng\nh";
@@ -2828,7 +2828,7 @@ fn jumps_are_compared_with_neovim() {
 /// Neovim の既定の割り当てで、zz に入れたもの（`Q`・Visual Line の `@` `Q`・`]<Space>` `[<Space>`）
 #[test]
 fn neovim_defaults_are_compared() {
-    let Some(dir) = nvim_scratch("defaults") else {
+    let Some(dir) = nvim_temp_dir("defaults") else {
         return;
     };
     let found = differences(
@@ -2863,7 +2863,7 @@ fn neovim_defaults_are_compared() {
 /// 矩形の挿入・自動の字下げ）と、`.`・マクロ
 #[test]
 fn insert_ctrl_o_is_compared() {
-    let Some(dir) = nvim_scratch("ctrl-o") else {
+    let Some(dir) = nvim_temp_dir("ctrl-o") else {
         return;
     };
     let found = differences(
@@ -2932,7 +2932,7 @@ fn against_nvim() {
 /// 落ちたら、並べた例を `ZZ_VIM_TEXT` `ZZ_VIM_KEYS` で 1 つずつ比べる
 #[test]
 fn a_sample_of_random_cases_matches_nvim() {
-    let Some(dir) = nvim_scratch("sample") else {
+    let Some(dir) = nvim_temp_dir("sample") else {
         return;
     };
     let (cases, seed) = (200, 2);

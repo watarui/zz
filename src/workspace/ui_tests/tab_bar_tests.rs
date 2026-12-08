@@ -21,8 +21,8 @@ use zz_core::config::AppConfig;
 
 use super::super::Workspace;
 use super::{
-    act, empty_tabs, open, open_path, open_wrapped, pinned, render, scratch, selected,
-    selected_path, session, tab_ids, wait_for_persist,
+    act, empty_tabs, open, open_path, open_wrapped, pinned, render, selected, selected_path,
+    session, tab_ids, untitled, wait_for_persist,
 };
 use crate::actions::{CloseTab, CopyPath, SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
@@ -106,7 +106,7 @@ fn the_close_button_closes_its_tab_and_keeps_the_selection(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn the_close_button_asks_before_closing_a_tab_with_content(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "memo"), scratch(2, "")], 2);
+    let session = session(vec![untitled(1, "memo"), untitled(2, "")], 2);
     let (workspace, cx) = open(cx, &host, Some(session));
     render(cx);
     click(cx, close_button(1));
@@ -120,7 +120,7 @@ fn the_close_button_asks_before_closing_a_tab_with_content(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![pinned(scratch(1, "")), scratch(2, "")], 2);
+    let session = session(vec![pinned(untitled(1, "")), untitled(2, "")], 2);
     let (_workspace, cx) = open(cx, &host, Some(session));
     render(cx);
     let found = cx.update(|window, _| [1, 2].map(|id| window.try_find(close_button(id)).is_some()));
@@ -133,9 +133,9 @@ fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) 
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
-            pinned(scratch(1, "")),
-            pinned(scratch(2, "")),
-            scratch(3, ""),
+            pinned(untitled(1, "")),
+            pinned(untitled(2, "")),
+            untitled(3, ""),
         ],
         3,
     );
@@ -169,7 +169,7 @@ fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) 
 fn a_middle_click_closes_the_tab_unless_it_is_pinned(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(
-        vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
+        vec![pinned(untitled(1, "")), untitled(2, ""), untitled(3, "")],
         3,
     );
     let (workspace, cx) = open(cx, &host, Some(session));
@@ -340,7 +340,7 @@ fn the_tab_menu_copies_the_path_of_the_right_clicked_tab(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "abc")], 1);
+    let session = session(vec![untitled(1, "abc")], 1);
     let (workspace, cx) = open_wrapped(
         cx,
         &host,
@@ -369,7 +369,7 @@ fn the_tab_menu_has_no_path_for_a_tab_without_a_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tab_menu_of_a_pinned_tab_cannot_close_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![pinned(scratch(1, "")), scratch(2, "")], 1);
+    let session = session(vec![pinned(untitled(1, "")), untitled(2, "")], 1);
     let (workspace, cx) = open_wrapped(
         cx,
         &host,
@@ -406,7 +406,7 @@ fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
 fn an_unpinned_tab_dragged_onto_a_pinned_one_stops_after_the_pinned_tabs(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(
-        vec![pinned(scratch(1, "")), scratch(2, ""), scratch(3, "")],
+        vec![pinned(untitled(1, "")), untitled(2, ""), untitled(3, "")],
         3,
     );
     let (workspace, cx) = open(cx, &host, Some(session));
@@ -418,7 +418,7 @@ fn an_unpinned_tab_dragged_onto_a_pinned_one_stops_after_the_pinned_tabs(cx: &mu
 // ---- 新しいタブ ----
 
 #[gpui_kit::test]
-fn the_new_tab_button_opens_a_scratchpad_and_selects_it(cx: &mut TestAppContext) {
+fn the_new_tab_button_opens_an_untitled_tab_and_selects_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, Some(empty_tabs(2, 1)));
     click(cx, "new-tab");

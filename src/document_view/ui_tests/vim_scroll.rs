@@ -10,7 +10,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::super::DocumentView;
 use super::super::editor::scroll_margin;
 use super::super::vim_effects::viewport;
-use super::{keys, open_scratch};
+use super::{keys, open_untitled};
 use crate::host::memory::MemoryHost;
 
 /// `l1`〜`l200` の 200 行
@@ -45,7 +45,7 @@ fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize
 #[gpui_kit::test]
 fn z_keys_put_the_cursor_line_at_the_top_middle_and_bottom(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &many_lines());
+    let (view, cx) = open_untitled(cx, &host, &many_lines());
     let rows = visible(&view, cx).len();
     assert!(rows > 10, "the window shows {rows} lines");
     let margin = scroll_margin(rows);
@@ -79,7 +79,7 @@ fn z_keys_put_the_cursor_line_at_the_top_middle_and_bottom(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn ctrl_e_and_ctrl_y_scroll_without_jumping_back(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &many_lines());
+    let (view, cx) = open_untitled(cx, &host, &many_lines());
     let rows = visible(&view, cx).len();
     let margin = scroll_margin(rows);
 
@@ -120,7 +120,7 @@ fn ctrl_e_and_ctrl_y_scroll_without_jumping_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn page_keys_scroll_the_view_with_the_cursor(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &many_lines());
+    let (view, cx) = open_untitled(cx, &host, &many_lines());
     let rows = visible(&view, cx).len();
     let half = rows / 2;
     // `Ctrl-F` `Ctrl-B` は 1 画面より 2 行少なく（Vim と同じ）
@@ -143,7 +143,7 @@ fn page_keys_scroll_the_view_with_the_cursor(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn page_down_and_page_up_move_one_screen(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (view, cx) = open_scratch(cx, &host, &many_lines());
+    let (view, cx) = open_untitled(cx, &host, &many_lines());
     let page = visible(&view, cx).len() - 2;
     keys(cx, "<pagedown>");
     assert_eq!(cursor_line(&view, cx), page);

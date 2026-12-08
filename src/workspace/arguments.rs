@@ -10,7 +10,9 @@ use gpui_kit::{Context, Window};
 use smol::channel::Receiver;
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
-use zz_core::cli::{self, AfterArguments, Place, Position, Request, ScratchState, StartupScratch};
+use zz_core::cli::{
+    self, AfterArguments, Place, Position, Request, StartupUntitled, UntitledState,
+};
 
 use super::Workspace;
 use crate::open_urls;
@@ -101,8 +103,8 @@ impl Workspace {
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(failures.iter().cloned());
         let opened = failures.len() < requests.len();
-        for scratch in std::mem::take(&mut self.startup_scratches) {
-            self.settle_startup_scratch(scratch, opened, !notices.is_empty(), window, cx);
+        for untitled in std::mem::take(&mut self.startup_untitled_tabs) {
+            self.settle_startup_untitled(untitled, opened, !notices.is_empty(), window, cx);
         }
         if !notices.is_empty() {
             self.show_error(notices.join(" / "), cx);
@@ -111,36 +113,36 @@ impl Workspace {
     }
 
     /// 起動のときにあったスクラッチパッドを、引数を開き終えたあとに閉じる・選ぶ
-    /// （決めるのは [`zz_core::cli::Launch::startup_scratch`]）。もうなければ何もしない
-    fn settle_startup_scratch(
+    /// （決めるのは [`zz_core::cli::Launch::startup_untitled`]）。もうなければ何もしない
+    fn settle_startup_untitled(
         &mut self,
-        scratch: TabId,
+        untitled: TabId,
         opened: bool,
         notices: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(slot) = self.slots.get(&scratch) else {
+        let Some(slot) = self.slots.get(&untitled) else {
             return;
         };
-        let scratch_state = if tab_queries::pin_of(self.tabs.tabs(), scratch) == Pin::Pinned {
-            ScratchState::Pinned
+        let untitled_state = if tab_queries::pin_of(self.tabs.tabs(), untitled) == Pin::Pinned {
+            UntitledState::Pinned
         } else if slot.is_text_empty(cx) {
-            ScratchState::Empty
+            UntitledState::Empty
         } else {
-            ScratchState::Written
+            UntitledState::Written
         };
         let after = AfterArguments {
             opened,
             notices,
-            scratch: scratch_state,
+            untitled: untitled_state,
         };
-        match self.launch.startup_scratch(after) {
-            StartupScratch::Close => {
-                self.send(TabsEvent::Close(scratch, CloseMode::Normal), window, cx);
+        match self.launch.startup_untitled(after) {
+            StartupUntitled::Close => {
+                self.send(TabsEvent::Close(untitled, CloseMode::Normal), window, cx);
             }
-            StartupScratch::Select => self.send(TabsEvent::Select(scratch), window, cx),
-            StartupScratch::Keep => {}
+            StartupUntitled::Select => self.send(TabsEvent::Select(untitled), window, cx),
+            StartupUntitled::Keep => {}
         }
     }
 

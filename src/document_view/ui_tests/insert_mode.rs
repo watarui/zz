@@ -67,7 +67,7 @@ fn restores_the_tab_width_set_for_the_tab(cx: &mut TestAppContext) {
     use zz_core::app::document::{Document, DocumentEvent};
     use zz_core::config::TabWidth;
 
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let two = TabWidth::new(2).unwrap();
     document.handle(DocumentEvent::SetTabWidth(two), &AppConfig::default());
     let (view, cx) = open_restored(cx, Document::restore(document.snapshot()), "a\nb\n", 0);

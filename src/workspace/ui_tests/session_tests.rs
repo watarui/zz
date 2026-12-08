@@ -9,7 +9,7 @@ use zz_core::app::tabs::TabId;
 
 use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
-    scratch, selected_document_text, selected_path, session, wait_for_persist, without_vim,
+    selected_document_text, selected_path, session, untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1};
 use crate::host::memory::{MemoryHost, PersistedSession};
@@ -134,7 +134,7 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
 #[gpui_kit::test]
 fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let session = session(vec![scratch(1, "one\n"), scratch(2, "two\n")], 1);
+    let session = session(vec![untitled(1, "one\n"), untitled(2, "two\n")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
     act(cx, SelectLastTab);

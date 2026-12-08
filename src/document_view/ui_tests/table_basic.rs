@@ -608,7 +608,7 @@ fn restores_saved_table_view_and_cursor(cx: &mut TestAppContext) {
 
     let config = AppConfig::default();
     // 表にしていたタブの付帯情報
-    let mut document = Document::scratch();
+    let mut document = Document::untitled();
     let csv = crate::languages::current().by_name("CSV").unwrap();
     document.handle(DocumentEvent::SetLanguage(csv), &config);
     document.handle(

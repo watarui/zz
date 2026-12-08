@@ -142,7 +142,7 @@ impl Workspace {
                 let detail = match slot.close_check(cx) {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges) => t("Unsaved changes will be lost."),
-                    CloseCheck::Confirm(Loss::ScratchContent) => {
+                    CloseCheck::Confirm(Loss::UntitledContent) => {
                         t("The contents of this untitled tab will be lost.")
                     }
                 };

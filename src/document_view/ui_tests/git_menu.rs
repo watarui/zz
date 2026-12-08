@@ -13,7 +13,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
-use super::{open_in, open_scratch};
+use super::{open_in, open_untitled};
 use crate::actions::CompareWithHead;
 use crate::host::memory::MemoryHost;
 
@@ -93,9 +93,9 @@ fn a_file_outside_a_repository_shows_no_git_status(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_scratchpad_shows_no_git_status(cx: &mut TestAppContext) {
+fn an_untitled_tab_shows_no_git_status(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_view, cx) = open_scratch(cx, &host, "memo\n");
+    let (_view, cx) = open_untitled(cx, &host, "memo\n");
     assert!(!shows_git(cx));
 }
 
