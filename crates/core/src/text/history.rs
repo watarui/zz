@@ -265,16 +265,10 @@ impl CursorBefore {
         }
     }
 
-    /// 行
-    #[must_use]
-    pub fn line(self) -> usize {
+    /// 行（テストが確かめる）
+    #[cfg(test)]
+    pub(crate) fn line(self) -> usize {
         self.line
-    }
-
-    /// 行頭からのバイト数
-    #[must_use]
-    pub fn column(self) -> usize {
-        self.column
     }
 }
 
@@ -495,9 +489,9 @@ impl Replay {
         &self.patches
     }
 
-    /// 段の変える前のカーソル
-    #[must_use]
-    pub fn cursor(&self) -> CursorBefore {
+    /// 段の変える前のカーソル（テストが確かめる）
+    #[cfg(test)]
+    pub(crate) fn cursor(&self) -> CursorBefore {
         self.cursor
     }
 
