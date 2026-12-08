@@ -1,4 +1,4 @@
-//! ディスクの印（更新時刻と大きさ）と、自分のファイルへの保存を押し切るか・通すかの型。
+//! ディスクの印（更新時刻と大きさとファイルの番号）と、自分のファイルへの保存を押し切るか・通すかの型。
 //!
 //! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく。Shell がディスクの
 //! 今の印を取って渡し、覚えているものと違えば「ほかで書き換えられた」とする（比べるのは
@@ -11,8 +11,16 @@
 //!
 //! 印を取るのは Shell（`Host`）で、ここは比べるだけ。
 //!
-//! 中身（ハッシュ）は比べない（大きなファイルで保存が遅くなる。時刻と大きさで足りる）。そのため、時刻の細かさが
-//! 粗いファイルシステムで、同じ時刻の中に同じ大きさで書き換えられると見落とす。
+//! 中身（ハッシュ）は比べない（大きなファイルで保存が遅くなる）。比べるのは時刻と大きさとファイルの番号（Unix の
+//! inode）。時刻は粗い時計で進む（Linux の ext4 でも数ミリ秒の刻み）ので、同じ刻みの中に同じ大きさで書き換え
+//! られると、時刻と大きさだけでは見落とす。一時ファイルに書いて名前を付け替えるもの（git checkout・多くの
+//! エディタ）は番号が変わるので、同じ刻みでも拾える。その場で書き直すもの（zz の保存も）は番号が変わらず、同じ
+//! 刻み・同じ大きさなら見落とす。逆に、中身が同じまま印だけ変わる（`touch`・同じ中身を書き直した）ものは
+//! 書き換えたとみなし、タブに戻ったときは読み直してから同じだと分かる（[`super::Reading::Unchanged`]）。
+//!
+//! 属性の変更時刻（ctime）は比べない: アクセス権を変えても進むので、zz のアクセス権のメニューや `chmod` だけで
+//! 保存を止めてしまう（Vim もアクセス権の変更では保存を止めない）。時計の刻みは更新時刻と同じなので、同じ刻みの
+//! 書き換えを拾う役にも立たない。
 
 use std::time::SystemTime;
 
@@ -25,10 +33,13 @@ pub struct DiskStamp {
     pub modified: SystemTime,
     /// 大きさ（バイト）
     pub len: u64,
+    /// ファイルの番号（Unix の inode。取れない OS では `None`）
+    pub inode: Option<u64>,
 }
 
 impl DiskStamp {
-    /// 覚えている印 `known` のあとに、ほかで書き換えられたか（`now` はディスクの今の印）。
+    /// 覚えている印 `known` のあとに、ほかで書き換えられたか（`now` はディスクの今の印。時刻・大きさ・番号のどれかが
+    /// 違えば書き換えられた）。
     /// 覚えていない（分からない）とき・今はファイルがない（消えた。保存すれば作り直す）ときは、書き換えられたとしない
     #[must_use]
     pub fn changed_since(known: Option<Self>, now: Option<Self>) -> bool {
@@ -116,18 +127,25 @@ mod tests {
         DiskStamp {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
             len,
+            inode: Some(7),
         }
     }
 
-    /// 時刻か大きさのどちらかが違えば、書き換えられた
+    /// 時刻・大きさ・番号のどれかが違えば、書き換えられた
     #[test]
-    fn a_different_time_or_size_means_changed() {
+    fn a_different_time_size_or_inode_means_changed() {
         let read = stamp(10, 100);
         assert!(!DiskStamp::changed_since(Some(read), Some(read)));
         assert!(DiskStamp::changed_since(Some(read), Some(stamp(11, 100))));
         assert!(DiskStamp::changed_since(Some(read), Some(stamp(10, 101))));
         // 時刻が戻っても（ほかのアプリが元の時刻を付け直しても）、違えば書き換えられた
         assert!(DiskStamp::changed_since(Some(read), Some(stamp(9, 100))));
+        // 同じ時計の刻みに、同じ大きさで、名前を付け替えて書いた
+        let renamed = DiskStamp {
+            inode: Some(8),
+            ..read
+        };
+        assert!(DiskStamp::changed_since(Some(read), Some(renamed)));
     }
 
     /// 覚えていない・ファイルがなくなったときは、書き換えられたとしない（保存すれば作り直す）
@@ -149,12 +167,17 @@ mod tests {
     }
 
     fn any_stamp() -> impl Strategy<Value = DiskStamp> {
-        (0..4_000_000_000u64, 0..1_000_000_000u32, any::<u64>()).prop_map(
-            |(seconds, nanos, len)| DiskStamp {
+        (
+            0..4_000_000_000u64,
+            0..1_000_000_000u32,
+            any::<u64>(),
+            proptest::option::of(any::<u64>()),
+        )
+            .prop_map(|(seconds, nanos, len, inode)| DiskStamp {
                 modified: SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos),
                 len,
-            },
-        )
+                inode,
+            })
     }
 
     proptest! {

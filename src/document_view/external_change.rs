@@ -75,6 +75,7 @@ impl DocumentView {
     }
 
     /// 裏で読み直したものでテキストを置き換える。カーソルの行と列は、置き換える直前のものを付帯情報が保つ。
+    /// テキストが今のものと同じなら（`touch` だけ）、置き換えずに印だけを渡す（[`Reading::Unchanged`]）。
     /// 読めなければ誤りとして知らせる（同じ書き換えには、もう読み直そうとしない）
     fn apply_read_again(
         &mut self,
@@ -85,6 +86,10 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         match loaded {
+            Ok(document) if *self.text(cx) == *document.text => {
+                log::debug!("external change: only the disk stamp changed, the text is the same");
+                self.apply_reading(path, document, Some(disk), Reading::Unchanged, window, cx);
+            }
             Ok(document) => {
                 log::debug!("external change: reloaded a tab without unsaved changes");
                 let cursor = {

@@ -497,6 +497,40 @@ fn returning_after_undoing_the_changes_reloads(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
+/// 中身が同じまま時刻だけ変わった（`touch` した）ファイルは、戻ったときに読んでもテキストを置き換えず（元に戻す段を
+/// 増やさない）、知らせない。読んだときの印を覚えるので、そのあとの保存も止めない
+#[gpui_kit::test]
+fn returning_to_a_touched_file_neither_tells_nor_adds_an_undo_step(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x:w<enter>");
+    host.touch_file("/w/a.txt");
+    show_other_notice(&view, cx);
+    let loads = host.loads(Path::new("/w/a.txt"));
+    return_to(&view, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), loads + 1);
+    assert_eq!(message(&view, cx).0, "other");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+    keys(cx, "<c-r>x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
+}
+
+/// Insert モードで打っている途中でも、`touch` だけなら打っている段を切らない（打った分は元に戻す 1 回で戻る）
+#[gpui_kit::test]
+fn returning_to_a_touched_file_keeps_the_typing_step(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "iab");
+    save(&view, cx);
+    host.touch_file("/w/a.txt");
+    return_to(&view, cx);
+    keys(cx, "c<esc>");
+    assert_eq!(text(&view, cx), "abcone\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\n");
+}
+
 /// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
 #[gpui_kit::test]
 fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {

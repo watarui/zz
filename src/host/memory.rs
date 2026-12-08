@@ -158,6 +158,12 @@ impl MemoryHost {
         self.store(resolved.to_path_buf(), bytes);
     }
 
+    /// 中身はそのままで、更新時刻だけを進める（ほかのアプリが `touch` した）
+    pub fn touch_file(&self, path: &str) {
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        lock(&self.modified).insert(self.resolve(Path::new(path)), tick);
+    }
+
     /// `link` を `target` を指すシンボリックリンクにする
     pub fn with_symlink(self, link: &str, target: &str) -> Self {
         lock(&self.symlinks).insert(PathBuf::from(link), PathBuf::from(target));
@@ -471,7 +477,7 @@ impl Host for MemoryHost {
         Ok(())
     }
 
-    /// 更新時刻は、書いたときの時計の秒
+    /// 更新時刻は、書いたときの時計の秒。ファイルの番号は持たない（`None`）
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         let resolved = self.resolve(path);
         *lock(&self.stamps).entry(resolved.clone()).or_default() += 1;
@@ -483,6 +489,7 @@ impl Host for MemoryHost {
         Some(DiskStamp {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
             len: u64::try_from(len).unwrap_or(u64::MAX),
+            inode: None,
         })
     }
 

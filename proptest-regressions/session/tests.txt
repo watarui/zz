@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9a8b62e083a3f67874ba7c5faa72f8c84ce80652cc6db71e5ae42568b359492a # shrinks to tabs = [SessionTab { tab: Tab { id: TabId(0), pin: Unpinned }, snapshot: Snapshot { location: Untitled, encoding: Utf8, line_endings: DefaultLineEndings { line: Lf, in_cell: Lf }, cell_delimiter: None, mixed_line_endings: false, language: Language(Plain Text), changes: Saved, access: Editable, options: ViewOptions { soft_wrap: FollowConfig, line_numbers: FollowConfig, invisibles: FollowConfig, table: FollowConfig, preview: FollowConfig, tab_width: None }, header_row: None, disk: Some(DiskStamp { modified: SystemTime { tv_sec: 0, tv_nsec: 0 }, len: 0, inode: Some(0) }) }, text: None, cursor: 0 }], selected = None

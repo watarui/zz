@@ -301,6 +301,10 @@ pub enum Reading {
     /// 読む前と同じ行と列（`cursor`。読み直したテキストの端に丸める）に置き（Neovim の 'autoread' と同じ）、
     /// 読み直したと知らせる
     ChangedElsewhere { cursor: Position },
+    /// [`Self::ChangedElsewhere`] と同じく読み直したが、テキストが今のものと同じだった（`touch` で時刻だけ変わった・
+    /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、知らせない。
+    /// 印と、文字コード・改行コードなどの付帯情報だけを読んだものにする
+    Unchanged,
 }
 
 /// ドキュメントが Shell にしてほしいこと
@@ -318,8 +322,9 @@ pub enum DocumentEffect {
     },
     MoveCursor(usize),
     /// ほかで書き換えられたファイルを、今の文字コードで読み直す（[`DocumentEvent::Returned`] で、保存していない
-    /// 変更がないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`] で渡す。読めなければ
-    /// Shell が知らせる。`disk` は読む前の印（`Returned` で受け取ったもの。取り直さない）
+    /// 変更がないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`]（テキストが今のものと
+    /// 同じなら [`Reading::Unchanged`]）で渡す。読めなければ Shell が知らせる。`disk` は読む前の印（`Returned` で
+    /// 受け取ったもの。取り直さない）
     ReadAgain {
         disk: DiskStamp,
     },
@@ -1113,8 +1118,8 @@ impl Document {
         vec![Persist]
     }
 
-    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう。
-    /// 読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう
+    /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう（[`Reading::Unchanged`] なら
+    /// 置き換えない）。読んだテキストの大きさ・言語で折り返さなくなるなら、置き換える前に折り返しを切ってもらう
     /// （[`DocumentEffect::TurnOffSoftWrap`]）。カーソルと知らせは、何のために読んだか（`reading`）で決める
     fn loaded(
         &mut self,
@@ -1125,6 +1130,16 @@ impl Document {
         reading: Reading,
         config: &AppConfig,
     ) -> Vec<DocumentEffect> {
+        let kept_cursor = match reading {
+            Reading::Asked => None,
+            Reading::ChangedElsewhere { cursor } => Some(cursor),
+            // テキストが同じなので、言語も折り返しもそのまま。置き換えないので、次に届く変化は利用者の編集
+            Reading::Unchanged => {
+                let language = self.language.clone();
+                self.set_file(path, &document, language, disk);
+                return vec![DocumentEffect::Persist];
+            }
+        };
         let wrapped = self.soft_wraps(config);
         self.set_file(path, &document, language, disk);
         let turn_off =
@@ -1134,9 +1149,9 @@ impl Document {
         self.format_changed = false;
         self.generation += 1;
         self.next_change = ChangeSource::Reload;
-        let (text, cursor, notice) = match reading {
-            Reading::Asked => (document.text, 0, None),
-            Reading::ChangedElsewhere { cursor } => {
+        let (text, cursor, notice) = match kept_cursor {
+            None => (document.text, 0, None),
+            Some(cursor) => {
                 let text = StringText::new(document.text);
                 let cursor = crate::cli::offset_at(&text, cursor);
                 let notice = DocumentEffect::Notify(DocumentNotice::Reloaded);

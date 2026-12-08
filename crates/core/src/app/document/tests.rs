@@ -1391,11 +1391,12 @@ fn header_row_starts_at_the_first_row_and_persists_only_when_changed() {
 
 // MARK: ディスクの印（ほかで書き換えられたファイルを黙って上書きしない）
 
-/// `tick` 秒・`len` バイトの印
+/// `tick` 秒・`len` バイトの印（ファイルの番号は取れない）
 fn stamp(tick: u64, len: u64) -> DiskStamp {
     DiskStamp {
         modified: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(tick),
         len,
+        inode: None,
     }
 }
 
@@ -1705,6 +1706,37 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
             .any(|effect| matches!(effect, DocumentEffect::Notify(_))),
         "{asked:?}"
     );
+}
+
+/// 読み直したテキストが今のものと同じなら（`touch` だけ）、置き換えも知らせもせず、印と付帯情報（改行コードなど）
+/// だけを読んだものにする（次の保存は止めない）。言語はそのまま。次に届く変化は利用者の編集
+#[test]
+fn reading_the_same_text_again_only_takes_the_stamp() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    file.handle(DocumentEvent::SetLanguage(language("Rust")), &config());
+    let touched = stamp(2, 4);
+    assert_eq!(
+        file.handle(returned(Some(touched)), &config()),
+        [DocumentEffect::ReadAgain { disk: touched }]
+    );
+    let same = DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt"),
+        document: loaded("abc\n", TextEncoding::Utf8, LineEnding::Crlf),
+        language: Language::default(),
+        disk: Some(touched),
+        reading: Reading::Unchanged,
+    };
+    assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
+    assert_eq!(file.disk(), Some(touched));
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(touched)),
+        SaveVerdict::Write
+    );
+    assert_eq!(file.language().name(), "Rust");
+    assert_eq!(file.line_endings().line, LineEnding::Crlf);
+    assert_eq!(file.changes(), Changes::Saved);
+    file.handle(edited(1), &config());
+    assert_eq!(file.changes(), Changes::Unsaved);
 }
 
 /// 止めたときの知らせには、抜け道を添える: Vim なら `:w!` `:e!`、Vim を使わないならパレットの項目

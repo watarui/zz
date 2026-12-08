@@ -28,7 +28,7 @@ use zz_core::syntax::{Language, Languages};
 const FILE_NAME: &str = "session.json";
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
 #[derive(Debug, Serialize, Deserialize)]
@@ -86,6 +86,8 @@ struct StampEntry {
     seconds: u64,
     nanos: u32,
     len: u64,
+    /// ファイルの番号（取れない OS では `None`）
+    inode: Option<u64>,
 }
 
 /// 1 つのタブの保存する中身
@@ -301,6 +303,7 @@ fn to_stamp_entry(stamp: DiskStamp) -> Option<StampEntry> {
         seconds: since.as_secs(),
         nanos: since.subsec_nanos(),
         len: stamp.len,
+        inode: stamp.inode,
     })
 }
 
@@ -311,6 +314,7 @@ fn from_stamp_entry(entry: &StampEntry) -> Option<DiskStamp> {
     Some(DiskStamp {
         modified: UNIX_EPOCH.checked_add(since)?,
         len: entry.len,
+        inode: entry.inode,
     })
 }
 

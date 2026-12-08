@@ -30,6 +30,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
             disk: Some(DiskStamp {
                 modified: UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
                 len: 42,
+                inode: Some(1_234_567),
             }),
         },
         text: text.map(Arc::from),
@@ -127,14 +128,19 @@ mod round_trip {
             )
     }
 
-    /// 1970 年からあとの、ナノ秒まであるディスクの印
+    /// 1970 年からあとの、ナノ秒まであるディスクの印（ファイルの番号はあってもなくても）
     fn stamp() -> impl Strategy<Value = DiskStamp> {
-        (0..1u64 << 40, 0..1_000_000_000u32, any::<u64>()).prop_map(|(seconds, nanos, len)| {
-            DiskStamp {
+        (
+            0..1u64 << 40,
+            0..1_000_000_000u32,
+            any::<u64>(),
+            proptest::option::of(any::<u64>()),
+        )
+            .prop_map(|(seconds, nanos, len, inode)| DiskStamp {
                 modified: UNIX_EPOCH + Duration::new(seconds, nanos),
                 len,
-            }
-        })
+                inode,
+            })
     }
 
     fn saved_tab() -> impl Strategy<Value = SessionTab> {
@@ -362,6 +368,7 @@ fn a_stamp_out_of_range_is_not_kept() {
     original.snapshot.disk = Some(DiskStamp {
         modified: UNIX_EPOCH - Duration::from_secs(1),
         len: 3,
+        inode: None,
     });
     let json = serde_json::to_string(&to_entry(&original)).unwrap();
     let back = from_entry(serde_json::from_str(&json).unwrap(), &Languages::builtin()).unwrap();

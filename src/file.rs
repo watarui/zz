@@ -83,13 +83,15 @@ pub fn set_mode(path: &Path, mode: FileMode) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode.bits()))
 }
 
-/// ファイルのディスクの印（更新時刻と大きさ。シンボリックリンクならリンク先のもの）。
+/// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクならリンク先のもの）。
 /// ない・調べられない・更新時刻のないファイルシステムなら `None`（保存の前に確かめない）
 pub fn stamp(path: &Path) -> Option<DiskStamp> {
+    use std::os::unix::fs::MetadataExt as _;
     let metadata = std::fs::metadata(path).ok()?;
     Some(DiskStamp {
         modified: metadata.modified().ok()?,
         len: metadata.len(),
+        inode: Some(metadata.ino()),
     })
 }
 
@@ -205,6 +207,32 @@ mod tests {
         ));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(stamp(&path), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 一時ファイルに書いて名前を付け替えたもの（git checkout・多くのエディタ）は、時刻と大きさが同じでも印が変わる
+    /// （inode が変わる）
+    #[test]
+    fn stamp_changes_when_the_file_is_replaced_by_renaming() {
+        let dir = temp_dir("rename");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, "abc\n").unwrap();
+        let read = stamp(&path).expect("the file exists");
+        let replacement = dir.join("a.txt.tmp");
+        std::fs::write(&replacement, "xyz\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(read.modified)
+            .unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        let replaced = stamp(&path).expect("the file exists");
+        assert_eq!((replaced.modified, replaced.len), (read.modified, read.len));
+        assert!(zz_core::app::document::DiskStamp::changed_since(
+            Some(read),
+            Some(replaced)
+        ));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
