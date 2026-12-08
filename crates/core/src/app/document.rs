@@ -252,7 +252,8 @@ pub enum DocumentEvent {
     /// 読んだあと（保存したあと）にほかで書き換えられていれば（[`Document::changed_elsewhere`]）、保存していない
     /// 変更がなければ読み直してもらい（[`DocumentEffect::ReadAgain`]。Vim の 'autoread'）、あれば保存の前に止めた
     /// ときと同じ知らせを出す（[`DocumentNotice::ChangedOnDisk`]。Vim の W12）。同じ書き換え（同じ印）には 1 度だけ
-    /// 応じる（読めなかった・知らせたあとに戻っても繰り返さない）。消えたファイルには何もしない
+    /// 応じる（読めなかった・知らせたあとに戻っても繰り返さない）。ただし応じたあとで保存していない変更のあり・なしが
+    /// 変わったら、もう 1 度応じる（知らせたあとに元に戻して変更がなくなったら読み直す）。消えたファイルには何もしない
     Returned {
         disk: Option<DiskStamp>,
     },
@@ -542,9 +543,10 @@ pub struct Document {
     /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
     /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは残しておいた印（[`Snapshot::disk`]）
     disk: Option<DiskStamp>,
-    /// タブに戻ったときに、もう応じた（読み直そうとした・知らせた）ほかの書き換えの印。同じ書き換えに何度も
-    /// 応じない（[`DocumentEvent::Returned`]）。読んだ・保存したら忘れる
-    noticed: Option<DiskStamp>,
+    /// タブに戻ったときに、もう応じた（読み直そうとした・知らせた）ほかの書き換えの印と、そのときに保存していない
+    /// 変更があったか。同じ書き換えに何度も応じない（[`DocumentEvent::Returned`]）が、変更のあり・なしが変わったら
+    /// 応じ直す（知らせたあとに元に戻して変更がなくなったら読み直す）。読んだ・保存したら忘れる
+    noticed: Option<(DiskStamp, Changes)>,
 }
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
@@ -1139,17 +1141,18 @@ impl Document {
             .collect()
     }
 
-    /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ、
-    /// 保存していない変更がなければ読み直してもらい、あれば知らせる
+    /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えに今の変更のあり・なしで
+    /// まだ応じていなければ、保存していない変更がなければ読み直してもらい、あれば知らせる
     fn returned(&mut self, now: Option<DiskStamp>, config: &AppConfig) -> Vec<DocumentEffect> {
         let Some(now) = now.filter(|&now| self.changed_elsewhere(Some(now))) else {
             return Vec::new();
         };
-        if self.noticed == Some(now) {
+        let changes = self.changes();
+        if self.noticed == Some((now, changes)) {
             return Vec::new();
         }
-        self.noticed = Some(now);
-        let effect = match self.changes() {
+        self.noticed = Some((now, changes));
+        let effect = match changes {
             Changes::Saved => DocumentEffect::ReadAgain { disk: now },
             Changes::Unsaved => {
                 DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(config.keymap))

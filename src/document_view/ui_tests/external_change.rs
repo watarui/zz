@@ -387,6 +387,20 @@ fn returning_tells_a_tab_with_changes_once_and_keeps_its_text(cx: &mut TestAppCo
     assert_eq!(text(&view, cx), "bc\n");
 }
 
+/// 知らせたあとに元に戻して保存していない変更がなくなったら、同じ書き換えでも、次に戻ったときに読み直す
+#[gpui_kit::test]
+fn returning_after_undoing_the_changes_reloads(cx: &mut TestAppContext) {
+    let (_host, view, cx) = edited_then_changed_elsewhere(cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\n");
+    assert!(!unsaved(&view, cx));
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+}
+
 /// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
 #[gpui_kit::test]
 fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {
