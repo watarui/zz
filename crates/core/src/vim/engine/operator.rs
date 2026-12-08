@@ -229,11 +229,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     head: to,
                 };
                 self.vim.mode = Mode::Visual(visual);
-                let since = self.out.len();
                 self.apply_visual_operator(operator);
                 // 元に戻す段が覚えるカーソルは、Visual モードの矩形と同じく左上の角（オペレータが自分で出したもの
-                // はそのまま）
-                if !self.out[since..]
+                // はそのまま。入れる所を探すのと同じく、積んだ依頼の頭から見る）
+                if !self
+                    .out
                     .iter()
                     .any(|effect| matches!(effect, VimEffect::CursorBeforeChange(_)))
                 {
