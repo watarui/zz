@@ -221,22 +221,47 @@ const MONOSPACE: &CStr = c"monospace";
 const SANS_SERIF: &CStr = c"sans-serif";
 
 /// fontconfig が総称の名前（`generic`。`monospace` など）に選ぶフォント（`lang` があれば、その言語の字を描くもの）の
-/// 名前。引けなければ `None`。名前は英語のものを先に並べさせて、その先頭を取る（GPUI は英語の名前で並べる。
-/// `BIZ UDPゴシック` → `BIZ UDPGothic`）
+/// 名前。引けなければ `None`。
+///
+/// 言語ごとのものは、fontconfig が近い順に並べたフォント（`fc-match -s`）から、その言語を描ける最初のものを選ぶ。
+/// いちばん近いもの（`fc-match`）が描けるとは限らない（等幅を 1 つに決めた設定では、ハングルのない日本語の
+/// フォントが韓国語にも返る）。言語は地域まで同じものだけを数える（`zh-cn` に `zh-tw` は数えない）
 #[cfg(target_os = "linux")]
 fn fontconfig_family(
     fontconfig: &fontconfig::Fontconfig,
     generic: &CStr,
     lang: Option<&str>,
 ) -> Option<String> {
-    use fontconfig::{FC_FAMILY, FC_FAMILYLANG, FC_LANG, Pattern};
+    use fontconfig::{FC_FAMILY, FC_LANG, Pattern, UnicodeCoverage};
+    let Some(lang) = lang else {
+        return english_family(fontconfig, generic);
+    };
     let mut pattern = Pattern::new(fontconfig).ok()?;
     pattern.add_string(FC_FAMILY, generic).ok()?;
-    if let Some(lang) = lang {
-        pattern
-            .add_string(FC_LANG, &std::ffi::CString::new(lang).ok()?)
-            .ok()?;
-    }
+    pattern
+        .add_string(FC_LANG, &std::ffi::CString::new(lang).ok()?)
+        .ok()?;
+    // 設定の置き換え（`monospace` → 選ぶフォントの名前）と既定の値を当ててから、近い順に並べる
+    let sorted = pattern.sort_fonts(UnicodeCoverage::NoTrim).ok()?;
+    let family = sorted.iter().find_map(|font| {
+        let covers = font
+            .lang_set()
+            .is_ok_and(|mut langs| langs.any(|covered| covered == lang));
+        covers
+            .then(|| font.get_string(FC_FAMILY).ok().map(str::to_string))
+            .flatten()
+    })?;
+    // 並べたものの名前は、フォントに書かれた順の最初のもの（`BIZ UDPゴシック` など）なので、英語の名前を引き直す
+    english_family(fontconfig, &std::ffi::CString::new(family).ok()?)
+}
+
+/// fontconfig が名前（`family`。総称の名前でもよい）に選ぶフォントの、英語の名前（GPUI は英語の名前で並べる。
+/// `BIZ UDPゴシック` → `BIZ UDPGothic`）。英語のものを先に並べさせて、その先頭を取る。引けなければ `None`
+#[cfg(target_os = "linux")]
+fn english_family(fontconfig: &fontconfig::Fontconfig, family: &CStr) -> Option<String> {
+    use fontconfig::{FC_FAMILY, FC_FAMILYLANG, Pattern};
+    let mut pattern = Pattern::new(fontconfig).ok()?;
+    pattern.add_string(FC_FAMILY, family).ok()?;
     pattern.add_string(FC_FAMILYLANG, c"en").ok()?;
     // 設定の置き換え（`monospace` → 選ぶフォントの名前）と既定の値を当ててから、いちばん合うものを選ぶ
     let matched = pattern.font_match().ok()?;
