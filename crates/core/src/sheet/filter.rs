@@ -390,14 +390,13 @@ impl Term {
     /// 列の英字を、この表の列に当てる
     fn bind(&self, sheet: &Sheet) -> Test<'_> {
         let target = match &self.target {
-            Target::Anywhere(FilterPattern::Invalid(_)) => Bound::Never,
+            Target::Anywhere(FilterPattern::Invalid(_)) | Target::Malformed(_) => Bound::Never,
             Target::Anywhere(pattern) => Bound::Anywhere(pattern),
             Target::Column(scoped) => match resolve(&scoped.column, sheet) {
                 Some(_) if matches!(scoped.operand, FilterPattern::Invalid(_)) => Bound::Never,
                 Some(column) => Bound::Column(column, scoped),
                 None => Bound::Never,
             },
-            Target::Malformed(_) => Bound::Never,
         };
         Test {
             negated: self.negated,
