@@ -30,6 +30,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # --locked: Cargo.lock と食い違っていたら失敗させる（手元と同じ依存で確かめる）
       - run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
+      # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
+      - run: nix develop --command cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       - run: nix develop --command cargo test --locked
 
   # 画面を出さないウインドウのテスト（キー・マウス・配置）は、どちらの OS でも動く
@@ -41,7 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      # 場面を流す仕組み（`scene-player` の feature。macOS だけ）は、ふつうのビルドには入らないので別に見る
+      # 場面を流す仕組み（`scene-player` の feature。Linux でも上で見る）は、ふつうのビルドには入らないので別に見る
       - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       # doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないか
       - run: cargo doc --locked --no-deps --document-private-items
