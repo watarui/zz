@@ -1249,8 +1249,9 @@ impl Document {
             .collect()
     }
 
-    /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えに今の変更のあり・なしで
-    /// まだ応じていなければ、保存していない変更がなければ読み直してもらい、あれば知らせる
+    /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ
+    /// （[`Self::answered`]）、保存していない変更がなければ新しい世代で読み直してもらい、あれば知らせる。どう応じたかを
+    /// 覚える（[`Answer`]）
     fn returned(&mut self, now: Option<DiskStamp>, config: &AppConfig) -> Vec<DocumentEffect> {
         let Some(now) = now.filter(|&now| self.changed_elsewhere(Some(now))) else {
             return Vec::new();

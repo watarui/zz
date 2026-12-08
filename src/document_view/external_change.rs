@@ -112,13 +112,13 @@ impl DocumentView {
         }
     }
 
-    /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集で古くなったか（決めるのは付帯情報。
-    /// 古ければ捨てるので、ログに書く）
+    /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集・新しい読み直しの依頼で古くなったか（決める
+    /// のは付帯情報。古ければ捨てるので、ログに書く）
     fn is_stale(&self, ticket: DiskTicket, what: &str) -> bool {
         let stale = !self.document.is_current(ticket);
         if stale {
             log::debug!(
-                "external change: dropped the {what} asked before a save, a reload or an edit"
+                "external change: dropped the {what}, a save, a reload, an edit or a newer reload request came after it was asked"
             );
         }
         stale
