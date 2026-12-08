@@ -1073,6 +1073,8 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             steps.before(&vim, key);
             let last_change = vim.vim.memory.last_change.clone();
             let rewind = rewinds(&vim, key);
+            // Visual モードの `p` `P`（Neovim は、空のレジスタや入れたもののない `".` でも、行単位なら空の行を足す）
+            let visual_put = vim.vim.mode.visual().is_some() && matches!(key, "p" | "P");
             let text_before = vim.text.as_str().to_string();
             let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
@@ -1105,7 +1107,8 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             let text = vim.text.as_str();
             if !rewind {
                 emptied |= text_before.ends_with('\n') && text.is_empty();
-                let refilled = emptied && text_before.is_empty() && !text.is_empty();
+                let refilled =
+                    emptied && text_before.is_empty() && (!text.is_empty() || visual_put);
                 known = known.or(refilled.then_some(Skip::FinalNewlineOfEmptiedText));
             }
             changed_nothing_before |= before
@@ -2701,6 +2704,8 @@ fn only_text_put_into_an_emptied_text_ending_with_a_newline_is_skipped() {
         ("|ab\n", "ddp"),
         ("a|b\ncd\n", "dGOZ<Esc>"),
         ("|ab\n", "dd3] "),
+        // Neovim の行単位の Visual の `".P` は、空の行を足してから入れたものを打つ（入れたものがなくても行は残る）
+        ("|ab\n", "ddV\".P"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2714,6 +2719,7 @@ fn only_text_put_into_an_emptied_text_ending_with_a_newline_is_skipped() {
         ("|ab\n", "ddu"),
         ("|ab\n", "dduix<Esc>"),
         ("|ab\ncd\n", "ddix<Esc>"),
+        ("|ab\ncd\n", "ddV\".P"),
     ] {
         // 元に戻したものは、改行で終わるテキストに戻ったので別の見分けで比べない（改行で終わらないファイルとして比べるとき）
         assert_ne!(
