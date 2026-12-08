@@ -1,0 +1,57 @@
+# Markdown のプレビューのコードブロックの色（cargo xtask shot markdown-preview-code）。色の違いが見やすい暗い配色で撮る
+about = "Markdown のプレビューのコードブロックに、エディタと同じ色が付く。言語は名前でも拡張子でもよい（rust / rs・py・sh）。ルールの言語（ini は Config）と、CSV（列ごとの色）も塗る。知らない言語（mermaid）は塗らない"
+size = [1280, 900]
+open = ["code.md"]
+config = '''
+[theme]
+appearance = "dark"
+'''
+
+[[file]]
+name = "code.md"
+text = """
+# コードブロック
+
+```rs
+// コメント
+fn main() {
+    let name = "zz";
+    println!("{name} {}", 42);
+}
+```
+
+```py
+def greet(name: str) -> str:
+    return f"hello {name}"  # コメント
+```
+
+```sh
+for f in *.md; do echo "$f"; done
+```
+
+```json
+{ "name": "zz", "count": 3, "ok": true }
+```
+
+```ini
+# 設定
+[section]
+port = 8080
+```
+
+```csv
+id,name,price
+1,りんご,120
+```
+
+```mermaid
+graph TD; A-->B
+```
+"""
+
+[[step]]
+keys = "<Space>m"
+after = 500
+
+[[step]]
+shot = "dark"

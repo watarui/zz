@@ -12,24 +12,31 @@
 //! エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）には同じ [`LineHighlighter`] で載せる。
 //! エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、色を付けるのは見えている行だけ、
 //! 編集されたら覚え書きを編集した行から後ろだけ捨てる。テキスト全体の写しは作らない。
+//!
+//! Markdown のプレビューのコードブロックにも、同じ 3 つの色の付け方で色を付ける（[`code_block_highlighter`]）。
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::base::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
     InputHighlighterFactory, Rope,
 };
+use gpui_kit::base::text::CodeBlock;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
+use gpui_kit::component::highlighter::{
+    GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter,
+};
 use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
 use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
-use zz_core::syntax::{Engine, Language};
-use zz_core::text::TextSource;
+use zz_core::syntax::{Engine, Language, Languages};
+use zz_core::text::{StringText, TextSource};
 
 use crate::rope_text::RopeText;
 
@@ -314,6 +321,84 @@ impl<L: LineScanner + 'static> InputHighlighter for LineHighlighter<L> {
     fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
         Vec::new()
     }
+}
+
+/// Markdown のプレビューのコードブロックの色付け（`TextView` に渡す）
+pub type CodeBlockHighlighter =
+    dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync;
+
+/// Markdown のプレビューのコードブロックに、エディタと同じ色を付けるもの。コードブロックに書いた言語を zz の言語に
+/// 当て（[`Languages::for_code_block`]）、その言語の色の付け方（Tree-sitter・ルール・列の色）で塗る。
+///
+/// `TextView` は塗った色を、渡したものが同じ `Arc` の間だけ覚えておくので、作り直すのは決め手（テーマ・言語の一覧・
+/// 列の色）が変わったときだけにする
+pub fn code_block_highlighter(
+    theme: Arc<HighlightTheme>,
+    languages: Arc<Languages>,
+    columns: &ColumnColors,
+) -> Arc<CodeBlockHighlighter> {
+    let colors: Arc<[Hsla]> = columns.colors().iter().copied().collect();
+    Arc::new(move |block: &CodeBlock| {
+        let Some(language) = block
+            .lang()
+            .and_then(|info| languages.for_code_block(&info))
+        else {
+            return Vec::new();
+        };
+        code_styles(&language, &block.code(), theme.as_ref(), &colors)
+    })
+}
+
+/// `code` を `language` の色の付け方で塗る
+fn code_styles(
+    language: &Language,
+    code: &str,
+    theme: &dyn HighlightStyleResolver,
+    colors: &[Hsla],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let whole = 0..code.len();
+    let text = StringText::new(code);
+    match language.engine() {
+        Engine::Plain => Vec::new(),
+        Engine::Grammar(grammar) => grammar_styles(grammar, code, theme),
+        Engine::Rules(rules) => runs(rules, &mut LineStates::new(), &text, &whole)
+            .into_iter()
+            .filter_map(|(range, scope)| {
+                Some((range, resolve_style(theme, rules.scope_name(scope?))))
+            })
+            .collect(),
+        Engine::Table(delimiter) => runs(
+            &Delimited::new(*delimiter),
+            &mut LineStates::new(),
+            &text,
+            &whole,
+        )
+        .into_iter()
+        .filter_map(|(range, column)| Some((range, column_style(colors, column?))))
+        .collect(),
+    }
+}
+
+/// Tree-sitter の文法 `grammar` で `code` を塗る。文法ごとの道具は作るのが重い（色の付け方の問い合わせを読む）ので、
+/// スレッドに 1 つずつ取っておき、コードブロックごとに丸ごと読み直す
+fn grammar_styles(
+    grammar: &str,
+    code: &str,
+    theme: &dyn HighlightStyleResolver,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    thread_local! {
+        static HIGHLIGHTERS: RefCell<HashMap<String, SyntaxHighlighter>> =
+            RefCell::new(HashMap::new());
+    }
+    HIGHLIGHTERS.with_borrow_mut(|highlighters| {
+        let highlighter = highlighters
+            .entry(grammar.to_string())
+            .or_insert_with(|| SyntaxHighlighter::new(grammar));
+        let rope = Rope::from(code);
+        // 変わった所を渡さないと、丸ごと読み直す
+        highlighter.update(None, &rope, None);
+        highlighter.styles(&(0..rope.len()), theme)
+    })
 }
 
 /// 色の名前からスタイルを引く。テーマになければ、名前の末尾の `.xxx` を落として引き直す
@@ -610,6 +695,83 @@ scope = "number"
             Some("string"),
             "引数は Nix の文字列の色のまま"
         );
+    }
+
+    /// プレビューのコードブロックで、`code` の中の `part`（最初に現れる所）の先頭に付いた色の種類（[`Kinds`]）を返す。
+    /// コードブロックの言語は `info`（```` ```rust ```` の `rust`）
+    fn code_block_kind(info: &str, code: &str, part: &str) -> Option<&'static str> {
+        register_grammars();
+        let languages = Arc::new(Languages::builtin());
+        let language = languages.for_code_block(info)?;
+        let styles = code_styles(&language, code, &Kinds, &[Hsla::red(), Hsla::blue()]);
+        let start = code.find(part).unwrap();
+        let (_, style) = styles.iter().find(|(range, _)| range.contains(&start))?;
+        KINDS
+            .iter()
+            .find(|(kind, _)| Kinds.style(kind).as_ref() == Some(style))
+            .map(|(kind, _)| *kind)
+    }
+
+    /// プレビューのコードブロックは、エディタと同じ色の付け方で塗る: Tree-sitter の文法（`rs` でも `rust` でも）と、
+    /// ルールの言語（Config）。知らない言語には色を付けない
+    #[test]
+    fn code_blocks_are_painted_like_the_editor() {
+        let rust = "// note\nfn main() { let s = \"hi\"; }\n";
+        for info in ["rust", "rs", "Rust ignore"] {
+            assert_eq!(
+                code_block_kind(info, rust, "// note"),
+                Some("comment"),
+                "{info}"
+            );
+            assert_eq!(code_block_kind(info, rust, "fn"), Some("keyword"), "{info}");
+            assert_eq!(
+                code_block_kind(info, rust, "\"hi\""),
+                Some("string"),
+                "{info}"
+            );
+        }
+        let config = "# note\n[section]\nport = 8080\n";
+        assert_eq!(code_block_kind("ini", config, "# note"), Some("comment"));
+        assert_eq!(code_block_kind("ini", config, "8080"), Some("number"));
+        assert_eq!(code_block_kind("mermaid", rust, "fn"), None);
+        assert_eq!(code_block_kind("text", rust, "fn"), None);
+    }
+
+    /// CSV のコードブロックは、列ごとの色で塗る
+    #[test]
+    fn csv_code_blocks_get_column_colors() {
+        let languages = Languages::builtin();
+        let csv = languages.for_code_block("csv").unwrap();
+        let colors = [Hsla::red(), Hsla::blue()];
+        let code = "a,b,c\n";
+        let styles = code_styles(&csv, code, &Kinds, &colors);
+        let color_of = |part: &str| {
+            let start = code.find(part).unwrap();
+            styles
+                .iter()
+                .find(|(range, _)| range.contains(&start))
+                .and_then(|(_, style)| style.color)
+        };
+        assert_eq!(color_of("a"), Some(Hsla::red()));
+        assert_eq!(color_of("b"), Some(Hsla::blue()));
+        assert_eq!(color_of("c"), Some(Hsla::red()));
+    }
+
+    /// 色付けは `TextView` が渡すコードブロックから言語と中身を読む
+    #[test]
+    fn the_highlighter_reads_the_language_of_the_block() {
+        register_grammars();
+        let highlighter = code_block_highlighter(
+            HighlightTheme::default_light(),
+            Arc::new(Languages::builtin()),
+            &ColumnColors::built_in(false),
+        );
+        let painted = |lang: Option<&str>| {
+            !highlighter(&CodeBlock::from_code("fn main() {}", lang)).is_empty()
+        };
+        assert!(painted(Some("rs")));
+        assert!(!painted(Some("mermaid")));
+        assert!(!painted(None));
     }
 
     /// 表の色: クォートの中の改行をまたいでも同じ列の色で、列の番号は色の数で繰り返す

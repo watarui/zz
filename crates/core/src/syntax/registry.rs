@@ -292,6 +292,30 @@ impl Languages {
             .cloned()
     }
 
+    /// Markdown のコードブロックに書いた言語（```` ```rust ```` の `rust`。`rust,ignore` の `,` から後ろは見ない）に
+    /// 当てる言語。言語の名前・文法の名前（どちらも大文字小文字は問わない）、ファイルの名前（`Makefile`）、
+    /// 拡張子（`rs` `yml`）の順に探す。知らない名前と、色を付けない言語なら `None`
+    #[must_use]
+    pub fn for_code_block(&self, info: &str) -> Option<Language> {
+        let word = info
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .find(|word| !word.is_empty())?;
+        let by_grammar = || {
+            self.newest_first()
+                .find(|language| {
+                    language
+                        .grammar()
+                        .is_some_and(|grammar| grammar.eq_ignore_ascii_case(word))
+                })
+                .cloned()
+        };
+        self.by_name(word)
+            .or_else(by_grammar)
+            .or_else(|| self.find_by_path(word))
+            .or_else(|| self.find_by_path(&format!("code.{word}")))
+            .filter(|language| !language.is_plain())
+    }
+
     /// 後から足したものを先に見る
     fn newest_first(&self) -> impl Iterator<Item = &Language> {
         self.list.iter().rev()
@@ -366,6 +390,47 @@ mod tests {
         assert_eq!(languages.all().len(), BUILTIN.len() + 1);
         assert!(languages.all()[0].is_plain());
         assert_eq!(languages.plain().name(), "Plain Text");
+    }
+
+    /// コードブロックの言語は、言語の名前・文法の名前・ファイルの名前・拡張子のどれでも引ける
+    #[test]
+    fn code_blocks_name_languages_by_name_grammar_file_name_or_extension() {
+        let languages = Languages::builtin();
+        let name = |info: &str| {
+            languages
+                .for_code_block(info)
+                .map(|language| language.name().to_string())
+        };
+        let cases = [
+            ("rust", "Rust"),
+            ("Rust", "Rust"),
+            ("rs", "Rust"),
+            ("rust,ignore", "Rust"),
+            ("python title=a.py", "Python"),
+            ("py", "Python"),
+            ("bash", "Shell"),
+            ("sh", "Shell"),
+            ("zsh", "Shell"),
+            ("yml", "YAML"),
+            ("C++", "C++"),
+            ("cpp", "C++"),
+            ("make", "Makefile"),
+            ("Makefile", "Makefile"),
+            ("JSON", "JSON"),
+            ("jsonc", "JSON"),
+            ("ini", "Config"),
+            ("env", "Env"),
+            ("csv", "CSV"),
+            ("tsv", "TSV"),
+            ("md", "Markdown"),
+            ("nix", "Nix"),
+        ];
+        for (info, expected) in cases {
+            assert_eq!(name(info).as_deref(), Some(expected), "{info}");
+        }
+        for unknown in ["", "  ", "text", "Plain Text", "txt", "mermaid", "swift"] {
+            assert_eq!(name(unknown), None, "{unknown:?}");
+        }
     }
 
     #[test]

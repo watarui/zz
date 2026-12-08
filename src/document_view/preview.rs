@@ -8,13 +8,19 @@
 //! - 画像: ファイルのフォルダからの相対パスと、絶対パスのローカルの画像だけ描く。`http(s)` の画像は読み込まない
 //!   （開いただけで外へ通信しないため）
 //! - リンク: `http(s)` と `mailto:` は OS に開いてもらう。ほか（相対パスの `.md` など）は何もしない
+//! - コードブロック: 書いた言語（```` ```rust ````）を zz の言語に当て、エディタと同じ色を付ける
+//!   （[`highlight::code_block_highlighter`]）。色付けを差し込めるのは gpui-base の `TextView` だけなので、
+//!   gpui-component の包みでなくそちらで描く
 //! - `q`: 使い捨てのタブ（キーの台帳）なら閉じ、ほかはテキストに戻す
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use data_url::DataUrl;
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::base::TextView;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::highlighter::HighlightTheme;
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
     ImageFormat, ImageSource, InteractiveElement as _, IntoElement, KeystrokeEvent, ListOffset,
@@ -25,6 +31,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::key::Reaction;
+use zz_core::syntax::Languages;
 use zz_core::vim::{Event, Toggle, VimOption};
 
 use super::editor::editor_background;
@@ -32,6 +39,7 @@ use super::key_input::key_input;
 use super::notices::Severity;
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::TogglePreview;
+use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::i18n::t;
 
 /// 読みやすい本文の幅。これより広いときは、左右の余白を広げて真ん中に置く
@@ -45,16 +53,58 @@ pub(super) struct PreviewPane {
     keys: PreviewKeys,
     /// 相対パスの画像を探すフォルダ（ファイルのあるフォルダ。無題のタブなら `None`）
     folder: Option<Arc<Path>>,
+    /// CSV / TSV のコードブロックの列の色（エディタと同じ。設定と配色が変わったら文書の画面が入れ直す）
+    columns: ColumnColors,
+    /// 最後に作ったコードブロックの色付け
+    code_colors: Option<CodeColors>,
+}
+
+/// コードブロックの色付けと、作ったときの決め手。決め手が変わったときだけ作り直す（`TextView` は塗った色を、
+/// 色付けが同じ `Arc` の間だけ覚えておく）
+struct CodeColors {
+    theme: Arc<HighlightTheme>,
+    languages: Arc<Languages>,
+    columns: ColumnColors,
+    highlighter: Arc<CodeBlockHighlighter>,
 }
 
 impl PreviewPane {
-    fn new(text: &str, folder: Option<Arc<Path>>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        text: &str,
+        folder: Option<Arc<Path>>,
+        columns: ColumnColors,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = cx.new(|cx| TextViewState::markdown(text, cx));
         Self {
             state,
             keys: PreviewKeys::default(),
             folder,
+            columns,
+            code_colors: None,
         }
+    }
+
+    /// コードブロックの色付け（テーマ・言語の一覧・列の色が前と同じなら、前に作ったもの）
+    fn code_highlighter(&mut self, cx: &App) -> Arc<CodeBlockHighlighter> {
+        let theme = &cx.theme().highlight_theme;
+        let languages = crate::languages::current();
+        if let Some(made) = &self.code_colors
+            && Arc::ptr_eq(&made.theme, theme)
+            && Arc::ptr_eq(&made.languages, &languages)
+            && made.columns == self.columns
+        {
+            return made.highlighter.clone();
+        }
+        let highlighter =
+            highlight::code_block_highlighter(theme.clone(), languages.clone(), &self.columns);
+        self.code_colors = Some(CodeColors {
+            theme: theme.clone(),
+            languages,
+            columns: self.columns.clone(),
+            highlighter: highlighter.clone(),
+        });
+        highlighter
     }
 
     /// テキストが変わった（ファイルを読み直したときなど）
@@ -159,10 +209,12 @@ impl Render for PreviewPane {
         let width = window.viewport_size().width;
         let side = ((width - READING_WIDTH) / 2.).max(SIDE_MARGIN);
         let folder = self.folder.clone();
+        let highlighter = self.code_highlighter(cx);
         div().size_full().bg(editor_background(cx)).child(
             TextView::new(&self.state)
                 .scrollable(true)
                 .selectable(true)
+                .shared_code_block_highlighter(highlighter)
                 .image_source(move |uri: &SharedUri| {
                     Self::image_source(folder.as_deref(), &uri.to_string())
                 })
@@ -189,10 +241,17 @@ impl DocumentView {
         match (&self.body, wanted) {
             (Body::Text, true) => self.open_preview(window, cx),
             (Body::Preview(_), false) => self.close_preview(window, cx),
-            // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる
+            // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる。設定と配色が変わったら、列の色も変わる
             (Body::Preview(pane), true) => {
                 let folder = self.preview_folder();
-                pane.update(cx, |pane, _| pane.folder = folder);
+                let columns = ColumnColors::current(&self.config, cx);
+                pane.update(cx, |pane, cx| {
+                    if pane.columns != columns {
+                        pane.columns = columns;
+                        cx.notify();
+                    }
+                    pane.folder = folder;
+                });
                 return;
             }
             _ => return,
@@ -218,7 +277,8 @@ impl DocumentView {
         }
         let text = self.text(cx);
         let folder = self.preview_folder();
-        let pane = cx.new(|cx| PreviewPane::new(&text, folder, cx));
+        let columns = ColumnColors::current(&self.config, cx);
+        let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cx));
         self.body = Body::Preview(pane);
         if self.has_focus(window, cx) {
             self.sync_focus(window, cx);

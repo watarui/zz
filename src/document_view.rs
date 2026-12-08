@@ -318,9 +318,10 @@ impl DocumentView {
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
-        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる
-        let theme_changed = cx.observe_global_in::<Theme>(window, |this, _, cx| {
+        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる（プレビューのコードブロックも）
+        let theme_changed = cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.sync_language(cx);
+            this.sync_preview(window, cx);
         });
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
