@@ -454,15 +454,18 @@ impl DocumentView {
         self.begin_history_step(cx);
         match change {
             TextChange::Replace { range, text } => {
-                let len = self.editor.read(cx).text().len();
+                let (len, cursor) = {
+                    let state = self.editor.read(cx);
+                    (state.text().len(), state.selected_range().start)
+                };
                 let range = range.start.min(len)..range.end.min(len);
                 self.editor.update(cx, |state, cx| {
                     state.set_selected_range(range.clone(), cx);
                     state.replace(text.to_string(), window, cx);
                 });
-                // 頼んだ置き換えとして記録する（差分で記録すると、前と後で同じ頭の文字が削られ、元に戻したカーソルが
-                // 置き換えた所の頭からずれる）
-                self.catch_up_replaced(range, text, cx);
+                // 頼んだ置き換えとして、置き換える前のカーソルと一緒に記録する（差分で記録すると、前と後で同じ頭の
+                // 文字が削られ、元に戻したカーソルが置き換えた所の頭からずれる）
+                self.catch_up_replaced(range, text, cursor, cx);
             }
             TextChange::Reload { text } => {
                 self.editor.update(cx, |state, cx| {

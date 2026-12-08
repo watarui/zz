@@ -496,7 +496,7 @@ fn replays_ask_for_a_single_edit() {
 fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     use crate::key::{Key, KeyInput, Millis};
     use crate::text::StringText;
-    use crate::text::history::{EditHistory, TextPatch};
+    use crate::text::history::{CursorBefore, EditHistory, TextPatch};
     use crate::vim::{Event, View, Wrap};
     // マクロ `a` は `ux`（記録する間の `u` と `x` は Harness が当てる。ここでは記録だけを使う）
     let mut vim = Harness::new("|abc ef\n");
@@ -507,7 +507,10 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     let history_of = |new: &str| {
         let mut history = EditHistory::new();
         let before = StringText::new("abc def\n".to_string());
-        history.record(TextPatch::new(&before, 4..5, new).unwrap());
+        history.record(
+            TextPatch::new(&before, 4..5, new).unwrap(),
+            CursorBefore::at(&before, 4),
+        );
         history.seal();
         history
     };
@@ -632,12 +635,15 @@ fn undo_inside_a_macro_lands_where_the_change_starts() {
 fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     use crate::key::{Key, KeyInput, Millis, Modifier};
     use crate::text::StringText;
-    use crate::text::history::{EditHistory, TextPatch};
+    use crate::text::history::{CursorBefore, EditHistory, TextPatch};
     use crate::vim::{Event, View, Wrap};
     let empty = EditHistory::new();
     let mut one = EditHistory::new();
     let before = StringText::new("xabc\n".to_string());
-    one.record(TextPatch::new(&before, 0..1, "").unwrap());
+    one.record(
+        TextPatch::new(&before, 0..1, "").unwrap(),
+        CursorBefore::at(&before, 0),
+    );
     one.seal();
     let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<VimEffect> {
         let view = View {

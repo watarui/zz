@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{EditHistory, TextPatch};
+use crate::text::history::{CursorBefore, EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
@@ -370,8 +370,9 @@ pub(super) struct Replay<'a> {
     history: Option<&'a EditHistory>,
     /// 再生の中で元に戻す・やり直すを当てた履歴の写し（初めて当てるときに作る）
     rewind: Option<Rewind>,
-    /// 写しの履歴にまだ記録していない置き換え（当てた順。エディタが記録するのと同じパッチ。履歴を渡されたときだけ）
-    unrecorded: Vec<TextPatch>,
+    /// 写しの履歴にまだ記録していない置き換え（当てた順。エディタが記録するのと同じパッチと、当てる前のカーソル。
+    /// 履歴を渡されたときだけ）
+    unrecorded: Vec<(TextPatch, CursorBefore)>,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
     /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
@@ -678,7 +679,8 @@ impl<'a> Replay<'a> {
                             self.diverged = true;
                             break;
                         };
-                        self.unrecorded.push(patch);
+                        let cursor = CursorBefore::at(&self.buffer, self.selection.start);
+                        self.unrecorded.push((patch, cursor));
                     }
                     self.edited_from = Some(
                         self.edited_from
@@ -721,8 +723,8 @@ impl<'a> Replay<'a> {
         let Some(rewind) = &mut self.rewind else {
             return Rewound::Failed;
         };
-        for patch in self.unrecorded.drain(..) {
-            rewind.history.record(patch);
+        for (patch, cursor) in self.unrecorded.drain(..) {
+            rewind.history.record(patch, cursor);
         }
         let replay = if undo {
             rewind.history.undo()

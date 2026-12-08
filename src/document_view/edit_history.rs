@@ -43,7 +43,7 @@ use gpui_kit::component::input::InputEdit;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
-use zz_core::text::history::{EditHistory, PatchError, Replay, Revision, TextPatch};
+use zz_core::text::history::{CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -141,8 +141,32 @@ impl EditRecorder {
             patches.extend(self.patch(&before, edit, after));
             before = after.clone();
         }
-        self.history.record_edit(patches);
+        let cursor = patches
+            .first()
+            .map_or_else(CursorBefore::default, |first| self.cursor_before(first));
+        self.history.record_edit(patches, cursor);
         self.last = before;
+    }
+
+    /// エディタコンポーネントが直に書いた編集（最初のパッチが `patch`）を当てる前のカーソル（写しのテキストで）:
+    /// 最後に見たカーソルが今の版のものならそれ。違えばパッチの頭（消しただけのパッチは消した所の終わり。
+    /// Backspace で消す前のカーソル）
+    fn cursor_before(&self, patch: &TextPatch) -> CursorBefore {
+        let revision = self.history.revision();
+        let at = self
+            .cursor
+            .filter(|&(seen, _)| seen == revision)
+            .map_or_else(
+                || {
+                    if patch.new_text().is_empty() {
+                        patch.old_range().end
+                    } else {
+                        patch.offset()
+                    }
+                },
+                |(_, at)| at,
+            );
+        CursorBefore::at(&RopeText(&self.last), at)
     }
 
     /// `before` に `edit` を当てて `after` になった編集のパッチ（何も変えていなければ `None`）
@@ -181,19 +205,26 @@ impl EditRecorder {
     /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
     fn catch_up(&mut self, text: &Rope) -> bool {
         let _span = crate::instrument::span("history.catch_up");
-        let patch = diff_patch(&self.last, text);
-        self.last = text.clone();
-        let Some(patch) = patch else {
+        let Some(patch) = diff_patch(&self.last, text) else {
+            self.last = text.clone();
             return false;
         };
-        self.history.record(patch);
+        let cursor = self.cursor_before(&patch);
+        self.last = text.clone();
+        self.history.record(patch, cursor);
         true
     }
 
     /// 写しの `range` を `text` に置き換えて `now` になったなら、その置き換えを 1 回の編集として記録し
-    /// （[`TextPatch::replacing`]: 頼んだ所から）、`now` を写しにする。頼んだとおりの変化でなければ差分で記録する
-    /// （[`Self::catch_up`]）。記録したなら true
-    fn catch_up_replaced(&mut self, now: &Rope, range: Range<usize>, text: &str) -> bool {
+    /// （[`TextPatch::replacing`]: 頼んだ所から。`cursor` は置き換える前のカーソル）、`now` を写しにする。頼んだとおりの
+    /// 変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
+    fn catch_up_replaced(
+        &mut self,
+        now: &Rope,
+        range: Range<usize>,
+        text: &str,
+        cursor: usize,
+    ) -> bool {
         let _span = crate::instrument::span("history.catch_up");
         let patch = TextPatch::replacing(&RopeText(&self.last), range, text)
             .ok()
@@ -209,11 +240,12 @@ impl EditRecorder {
             );
             return self.catch_up(now);
         };
+        let cursor = CursorBefore::at(&RopeText(&self.last), cursor);
         self.last = now.clone();
         if patch.is_noop() {
             return false;
         }
-        self.history.record(patch);
+        self.history.record(patch, cursor);
         true
     }
 
@@ -268,7 +300,7 @@ impl EditRecorder {
     /// テストで、テキストに起きていない編集を履歴にだけ記録する（履歴とテキストが食い違った所を作る）
     #[cfg(test)]
     pub(super) fn record_phantom(&mut self, patch: TextPatch) {
-        self.history.record(patch);
+        self.history.record(patch, CursorBefore::default());
         self.history.seal();
     }
 }
@@ -286,17 +318,18 @@ impl DocumentView {
         }
     }
 
-    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]）: 履歴をその置き換えとして今の
-    /// テキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、
-    /// それまでに出た変化の知らせは、届いても読み飛ばす
+    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]。`cursor` は置き換える前のカーソル）:
+    /// 履歴をその置き換えとして今のテキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついて
+    /// いること）。記録したなら、それまでに出た変化の知らせは、届いても読み飛ばす
     pub(super) fn catch_up_replaced(
         &mut self,
         range: Range<usize>,
         text: &str,
+        cursor: usize,
         cx: &mut Context<Self>,
     ) {
         let now = self.editor.read(cx).text().clone();
-        if self.history.catch_up_replaced(&now, range, text) {
+        if self.history.catch_up_replaced(&now, range, text, cursor) {
             self.skip_queued_notices(cx);
         }
     }

@@ -12,6 +12,9 @@
 //! - **上限**（[`MAX_HISTORY_BYTES`]）: 段が持つ文字列のバイト数の合計が上限を超えたら、古い段から捨てる。
 //!   捨てた段より前の版には戻れなくなる（保存した時の版がそこにあれば、もう「変更なし」にはならない）。
 //!   いちばん新しい段は、上限より大きくても捨てない（1 回の大きな編集も 1 回は戻せる）。
+//! - **変える前のカーソル**（[`CursorBefore`]）: 段ごとに、その段を始めた編集を当てる直前のカーソルを 1 つ覚える。
+//!   元に戻した・やり直したあとにカーソルを置く所は、それと当てるパッチから [`CursorTracker`] が決める（Neovim と同じ
+//!   きまり。元に戻すもやり直すも同じカーソルを使う）
 //!
 //! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
 //! （前の位置は後ろの編集でずれない）。
@@ -241,10 +244,196 @@ impl TextPatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Revision(u64);
 
-/// 元に戻す・やり直すで当てるパッチの列（当てる順）
+/// 変える前のカーソル: 段の最初の編集を記録したときのカーソル（その編集を当てる前のテキストでの行と、行頭からの
+/// バイト数）。元に戻す・やり直すのあとにカーソルを置く所を決める（[`CursorTracker`]。Neovim の `uh_cursor`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CursorBefore {
+    line: usize,
+    column: usize,
+}
+
+impl CursorBefore {
+    /// `text`（編集を当てる前）の `offset` にあるカーソル（テキストの外なら末尾）
+    #[must_use]
+    pub fn at<T: TextSource + ?Sized>(text: &T, offset: usize) -> Self {
+        let offset = offset.min(text.len());
+        let line = text.line_of(offset);
+        Self {
+            line,
+            column: offset - text.line_start(line),
+        }
+    }
+
+    /// 行
+    #[must_use]
+    pub fn line(self) -> usize {
+        self.line
+    }
+
+    /// 行頭からのバイト数
+    #[must_use]
+    pub fn column(self) -> usize {
+        self.column
+    }
+}
+
+/// 元に戻した・やり直したあとにカーソルを置く所（[`CursorTracker::finish`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorAfter {
+    /// 変える前のカーソル（今のテキストのオフセット。列は行の長さまでに丸め、文字の途中なら頭へ）
+    At(usize),
+    /// この行の、保ちたい列（Vim の `curswant`。列を決めるのは Vim）
+    OnLine(usize),
+}
+
+/// 元に戻す・やり直すのパッチを当てながら、カーソルを置く所を追う（Neovim の `u_undoredo` と同じきまり）。
+///
+/// パッチごとに、変わる行のかたまり（最初の行 f と、当てたあとの行数 n。前と後で同じ頭と末尾の行は数えない）を
+/// 当てる順に見る。変える前のカーソルの行が、かたまりか、その上下 1 行の中なら、変える前のカーソルに決める。
+/// 外れていれば変わった最初の行（行が消えただけのかたまりは、最後のかたまりで、まだ何も決めていないときだけ）。
+/// 決めた行より下のかたまりは見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
+/// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く
+#[derive(Debug, Clone)]
+pub struct CursorTracker {
+    remembered: CursorBefore,
+    /// 置く行（まだ何も決めていなければ、元に戻す前のカーソルの行）
+    line: usize,
+    /// 決めた行。これより下のかたまりは見ない（まだ決めていなければ `None`）
+    limit: Option<usize>,
+    /// まだ見ていないパッチの数
+    remaining: usize,
+}
+
+impl CursorTracker {
+    /// パッチ `patch` を `text`（当てる前）に当てる前に呼ぶ（[`Replay::patches`] の順に、全部のパッチで）
+    pub fn before_patch<T: TextSource + ?Sized>(&mut self, patch: &TextPatch, text: &T) {
+        self.remaining = self.remaining.saturating_sub(1);
+        if patch.is_noop() {
+            return;
+        }
+        let (first, lines) = changed_lines(patch, text);
+        if self.limit.is_some_and(|limit| first >= limit) {
+            return;
+        }
+        let remembered = self.remembered.line;
+        if first <= remembered + 1 && remembered <= first + lines {
+            self.line = remembered;
+            self.limit = Some(remembered);
+        } else if lines > 0 || (self.remaining == 0 && self.limit.is_none()) {
+            self.line = first;
+            self.limit = Some(first);
+        }
+    }
+
+    /// 全部のパッチを当てたあとのテキスト `text` で、カーソルを置く所
+    #[must_use]
+    pub fn finish<T: TextSource + ?Sized>(self, text: &T) -> CursorAfter {
+        let count = text.line_count();
+        // 改行で終わるテキストの後ろの空の行は、行に数えない（Neovim の行は、どれも改行で終わる）
+        let last = if count > 1 && text.line_start(count - 1) == text.len() {
+            count - 2
+        } else {
+            count - 1
+        };
+        let mut line = self.line.min(last);
+        let remembered = self.remembered;
+        if line > 0 && remembered.line + 1 == line {
+            line -= 1;
+        }
+        if line != remembered.line {
+            return CursorAfter::OnLine(line);
+        }
+        let start = text.line_start(line);
+        let mut at = start + remembered.column.min(line_end(text, line) - start);
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        CursorAfter::At(at)
+    }
+}
+
+/// 行 `line` の終わり（改行の前）
+fn line_end<T: TextSource + ?Sized>(text: &T, line: usize) -> usize {
+    if line + 1 < text.line_count() {
+        text.line_start(line + 1) - 1
+    } else {
+        text.len()
+    }
+}
+
+/// 行のかたまりの 1 行: パッチの文字列を改行で分けた 1 つ（`piece`）に、パッチの前の行の頭（最初の行だけ）と、
+/// パッチの後ろの行の残り（最後の行だけ）を付けたもの
+#[derive(Clone, Copy)]
+struct BlockLine<'a> {
+    head: bool,
+    piece: &'a str,
+    tail: bool,
+}
+
+impl<'a> BlockLine<'a> {
+    fn of(pieces: &[&'a str], index: usize) -> Self {
+        Self {
+            head: index == 0,
+            piece: pieces[index],
+            tail: index + 1 == pieces.len(),
+        }
+    }
+}
+
+/// `text`（当てる前）に `patch` を当てると変わる行のかたまり: 最初の行と、当てたあとの行数。前と後で同じ頭と末尾の
+/// 行は数えない。
+///
+/// 行の頭（パッチより前）と残り（パッチより後ろ）は、比べる 2 行の両方にあれば同じなので読まない。片方にだけあれば、
+/// 長さが同じときだけ、もう片方のパッチの文字列の長さまで読んで比べる（長い 1 行の全部は読まない）
+fn changed_lines<T: TextSource + ?Sized>(patch: &TextPatch, text: &T) -> (usize, usize) {
+    let range = patch.old_range();
+    let first = text.line_of(range.start);
+    let head = text.line_start(first)..range.start;
+    let tail = range.end..line_end(text, text.line_of(range.end));
+    let old: Vec<&str> = patch.old.split('\n').collect();
+    let new: Vec<&str> = patch.new.split('\n').collect();
+    let same = |a: BlockLine<'_>, b: BlockLine<'_>| {
+        let len = |line: BlockLine<'_>| {
+            usize::from(line.head) * head.len()
+                + line.piece.len()
+                + usize::from(line.tail) * tail.len()
+        };
+        if len(a) != len(b) {
+            return false;
+        }
+        let bytes = |line: BlockLine<'_>, other: BlockLine<'_>| {
+            let mut bytes = String::new();
+            if line.head && !other.head {
+                bytes.push_str(&text.slice(head.clone()));
+            }
+            bytes.push_str(line.piece);
+            if line.tail && !other.tail {
+                bytes.push_str(&text.slice(tail.clone()));
+            }
+            bytes
+        };
+        bytes(a, b) == bytes(b, a)
+    };
+    let shared = old.len().min(new.len());
+    let above = (0..shared)
+        .take_while(|&index| same(BlockLine::of(&old, index), BlockLine::of(&new, index)))
+        .count();
+    let below = (0..shared - above)
+        .take_while(|&back| {
+            same(
+                BlockLine::of(&old, old.len() - 1 - back),
+                BlockLine::of(&new, new.len() - 1 - back),
+            )
+        })
+        .count();
+    (first + above, new.len() - above - below)
+}
+
+/// 元に戻す・やり直すで当てるパッチの列（当てる順）と、その段の変える前のカーソル
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replay {
     patches: Vec<TextPatch>,
+    cursor: CursorBefore,
 }
 
 impl Replay {
@@ -252,6 +441,23 @@ impl Replay {
     #[must_use]
     pub fn patches(&self) -> &[TextPatch] {
         &self.patches
+    }
+
+    /// 段の変える前のカーソル
+    #[must_use]
+    pub fn cursor(&self) -> CursorBefore {
+        self.cursor
+    }
+
+    /// パッチを当てながらカーソルを置く所を追う係。`cursor_line` は元に戻す前のカーソルの行
+    #[must_use]
+    pub fn cursor_tracker(&self, cursor_line: usize) -> CursorTracker {
+        CursorTracker {
+            remembered: self.cursor,
+            line: cursor_line,
+            limit: None,
+            remaining: self.patches.len(),
+        }
     }
 
     /// 当てた後のテキストで、変更の始まり（元に戻す・やり直すでカーソルを置く所）: 何かを変えるパッチの頭のうち、
@@ -471,16 +677,19 @@ struct Step {
     after: Revision,
     /// 持っている文字列のバイト数
     bytes: usize,
+    /// 変える前のカーソル（この段を始めた編集のもの）
+    cursor: CursorBefore,
 }
 
 impl Step {
-    fn new(edit: Vec<TextPatch>, before: Revision, after: Revision) -> Self {
+    fn new(edit: Vec<TextPatch>, before: Revision, after: Revision, cursor: CursorBefore) -> Self {
         Self {
             last_edit: edit.len(),
             bytes: edit.iter().map(TextPatch::bytes).sum(),
             patches: edit,
             before,
             after,
+            cursor,
         }
     }
 
@@ -628,14 +837,17 @@ impl EditHistory {
     }
 
     /// 1 か所の編集を記録する（[`Self::record_edit`]）
-    pub fn record(&mut self, patch: TextPatch) {
-        self.record_edit(vec![patch]);
+    pub fn record(&mut self, patch: TextPatch, cursor: CursorBefore) {
+        self.record_edit(vec![patch], cursor);
     }
 
     /// 1 回の編集（カーソルの数だけのパッチ。当てた順）を記録する。明示の区切りが開いていればその段に足し、
     /// 開いていなければ、打鍵の自動結合の規則（[`joins`]）でつながれば前の段に、つながらなければ新しい段にする。
-    /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る
-    pub fn record_edit(&mut self, patches: Vec<TextPatch>) {
+    /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る。
+    ///
+    /// `cursor` は、その編集を当てる直前のカーソル（主のカーソル）。新しい段を始めた編集のものだけを段に残す
+    /// （Neovim と同じく、段の最初の変更のときのカーソル）
+    pub fn record_edit(&mut self, patches: Vec<TextPatch>, cursor: CursorBefore) {
         let edit: Vec<TextPatch> = patches
             .into_iter()
             .filter(|patch| !patch.is_noop())
@@ -672,7 +884,7 @@ impl EditHistory {
                 step.after = after;
                 step.bytes += added;
             }
-            _ => self.undo.push_back(Step::new(edit, before, after)),
+            _ => self.undo.push_back(Step::new(edit, before, after, cursor)),
         }
         self.revision = after;
         self.bytes += added;
@@ -718,8 +930,9 @@ impl EditHistory {
         let step = self.undo.pop_back()?;
         self.revision = step.before;
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
+        let cursor = step.cursor;
         self.redo.push(step);
-        Some(Replay { patches })
+        Some(Replay { patches, cursor })
     }
 
     /// 最後に元に戻した段をやり直す。当てるパッチの列を返す（やり直す段がなければ `None`）。
@@ -729,8 +942,9 @@ impl EditHistory {
         let step = self.redo.pop()?;
         self.revision = step.after;
         let patches = step.patches.clone();
+        let cursor = step.cursor;
         self.undo.push_back(step);
-        Some(Replay { patches })
+        Some(Replay { patches, cursor })
     }
 
     /// 履歴を捨てる（テキストを履歴の外で置き換えたとき）。今のテキストには新しい版を振る。

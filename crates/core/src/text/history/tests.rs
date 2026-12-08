@@ -35,8 +35,9 @@ impl Typist {
 
     /// 1 か所の編集
     fn replace(&mut self, range: Range<usize>, new: &str) {
+        let cursor = CursorBefore::at(&StringText::new(self.text.as_str()), range.start);
         let patch = self.patch(range, new);
-        self.history.record(patch);
+        self.history.record(patch, cursor);
     }
 
     /// `at` から 1 文字ずつ打つ
@@ -70,7 +71,7 @@ impl Typist {
             .iter()
             .map(|&site| self.patch(site..site, typed))
             .collect();
-        self.history.record_edit(patches);
+        self.history.record_edit(patches, CursorBefore::default());
         // 前のカーソルで入れた分だけ後ろへずれる
         let count = sites.len();
         sites
@@ -97,7 +98,7 @@ impl Typist {
                 patches.push(self.patch(range, ""));
             }
         }
-        self.history.record_edit(patches);
+        self.history.record_edit(patches, CursorBefore::default());
         // どのカーソルも、それより前のカーソルで消した分だけ前へずれる
         let mut moved = vec![0; ranges.len()];
         let mut removed_before = 0;
@@ -570,6 +571,179 @@ fn a_requested_replacement_keeps_its_head_inside_the_line() {
     );
 }
 
+// MARK: 元に戻した・やり直したあとのカーソル
+
+/// `text` の (行, 列)
+fn offset_of(text: &str, (line, column): (usize, usize)) -> usize {
+    let buffer = StringText::new(text);
+    buffer.line_start(line) + column
+}
+
+/// 元に戻す（やり直す）段を、`cursor`（元に戻す前のカーソル）から当てて、テキストとカーソルを置く所を返す
+fn rewind(t: &mut Typist, undo: bool, cursor: usize) -> CursorAfter {
+    let replay = if undo {
+        t.history.undo()
+    } else {
+        t.history.redo()
+    }
+    .unwrap();
+    let mut tracker = replay.cursor_tracker(StringText::new(t.text.as_str()).line_of(cursor));
+    for patch in replay.patches() {
+        tracker.before_patch(patch, &StringText::new(t.text.as_str()));
+        patch.apply(&mut t.text).unwrap();
+    }
+    tracker.finish(&StringText::new(t.text.as_str()))
+}
+
+/// 1 段の編集（当てる順の置き換え。範囲はそのときのテキストで）を、`from`（変える前のカーソル）から記録し、
+/// `undone`（元に戻す前のカーソル）から元に戻して、すぐやり直す。元に戻したあととやり直したあとの置く所を
+/// (行, 列) か行で返す
+fn undo_and_redo(
+    text: &str,
+    from: (usize, usize),
+    edits: &[(Range<usize>, &str)],
+    undone: (usize, usize),
+) -> (Landed, Landed) {
+    let mut t = Typist::new(text);
+    t.history.begin_group();
+    let mut cursor = CursorBefore::at(&StringText::new(text), offset_of(text, from));
+    for (range, new) in edits {
+        let patch = t.patch(range.clone(), new);
+        t.history.record(patch, cursor);
+        // 段の 2 つ目からのカーソルは捨てる
+        cursor = CursorBefore::default();
+    }
+    t.history.end_group();
+    let at = offset_of(&t.text, undone);
+    let after_undo = rewind(&mut t, true, at);
+    let undo = Landed::of(&t.text, after_undo);
+    let at = match after_undo {
+        CursorAfter::At(at) => at,
+        CursorAfter::OnLine(line) => StringText::new(t.text.as_str()).line_start(line),
+    };
+    let after_redo = rewind(&mut t, false, at);
+    (undo, Landed::of(&t.text, after_redo))
+}
+
+/// 置く所を (行, 列) で
+#[derive(Debug, PartialEq, Eq)]
+enum Landed {
+    At(usize, usize),
+    OnLine(usize),
+}
+
+impl Landed {
+    fn of(text: &str, after: CursorAfter) -> Self {
+        let buffer = StringText::new(text);
+        match after {
+            CursorAfter::At(at) => {
+                let line = buffer.line_of(at);
+                Self::At(line, at - buffer.line_start(line))
+            }
+            CursorAfter::OnLine(line) => Self::OnLine(line),
+        }
+    }
+}
+
+const TEXT: &str = "foo bar\n    qux 12 quux\nbaz\nend line\nlast\n";
+
+/// 変えた行の上にカーソルがあれば、元に戻しても、やり直しても変える前のカーソル（`dd` のやり直しも行頭ではない）
+#[test]
+fn rewinding_lands_on_the_cursor_before_the_change() {
+    // `dd`（1,8）
+    let line = 8..24;
+    assert_eq!(
+        undo_and_redo(TEXT, (1, 8), &[(line, "")], (1, 0)),
+        (Landed::At(1, 8), Landed::At(1, 3))
+    );
+    // 行末の `x`（1,14）: やり直したあとは短くなった行の長さまで（Normal モードの丸めは Vim）
+    assert_eq!(
+        undo_and_redo(TEXT, (1, 14), &[(22..23, "")], (1, 13)),
+        (Landed::At(1, 14), Landed::At(1, 14))
+    );
+    // `yyp`（1,8）: 貼った行の 1 つ上も「中」
+    assert_eq!(
+        undo_and_redo(TEXT, (1, 8), &[(24..24, "    qux 12 quux\n")], (2, 4)),
+        (Landed::At(1, 8), Landed::At(1, 8))
+    );
+    // `Oabc<Esc>`（1,8）: 行を足してから打った。やり直すと 1,8 を新しい行 `    abc` の長さまでに
+    assert_eq!(
+        undo_and_redo(TEXT, (1, 8), &[(8..8, "    \n"), (12..12, "abc")], (1, 6)),
+        (Landed::At(1, 8), Landed::At(1, 7))
+    );
+}
+
+/// 変えた行から外れていれば、変わった最初の行の保ちたい列。行を丸めて変える前のカーソルの行でなくなっても同じ
+#[test]
+fn rewinding_away_from_the_cursor_lands_on_the_first_changed_line() {
+    // `3dd`（1,8。残り 1 行）: やり直すと 1 行目は残らない
+    let text = "foo bar\n    qux 12 quux\nbaz\nend line\n";
+    assert_eq!(
+        undo_and_redo(text, (1, 8), &[(8..text.len(), "")], (0, 0)),
+        (Landed::At(1, 8), Landed::OnLine(0))
+    );
+    // `gqip`（2,5。4 行が 1 行に）: やり直すと外れる
+    let text = "aaa bbb\nccc ddd\neee fff\nggg hhh\n\nz\n";
+    assert_eq!(
+        undo_and_redo(text, (2, 5), &[(7..31, " ccc ddd eee fff ggg hhh")], (0, 0)),
+        (Landed::At(2, 5), Landed::OnLine(0))
+    );
+    // `:2t3`（0,3）: 足した行を消すのは、最後のかたまりで何も決めていないときだけ、その行
+    assert_eq!(
+        undo_and_redo(TEXT, (0, 3), &[(28..28, "    qux 12 quux\n")], (3, 4)),
+        (Landed::OnLine(3), Landed::OnLine(3))
+    );
+}
+
+/// 当てる順に見て、変える前のカーソルを決めたら、それより下のかたまりは見ない（`x k x` のマクロを戻すと最初の `x` の所）
+#[test]
+fn rewinding_stops_looking_below_the_decided_line() {
+    assert_eq!(
+        undo_and_redo(TEXT, (2, 0), &[(24..25, ""), (8..9, "")], (1, 0)),
+        (Landed::At(2, 0), Landed::At(2, 0))
+    );
+}
+
+/// 段のカーソルは、段を始めた編集のもの（つないだ打鍵・区切りの中の 2 つ目からは捨てる）
+#[test]
+fn a_step_keeps_the_cursor_of_its_first_edit() {
+    let mut t = Typist::new("abc\ndef\n");
+    t.type_at(5, "xy");
+    assert_eq!(
+        t.history.clone().undo().unwrap().cursor(),
+        CursorBefore::at(&StringText::new("abc\ndef\n"), 5)
+    );
+    t.history.begin_group();
+    t.replace(0..1, "");
+    t.replace(3..4, "");
+    t.history.end_group();
+    assert_eq!(t.history.clone().undo().unwrap().cursor().line(), 0);
+}
+
+/// 行のかたまりを、行を全部読んで比べる素朴な作り
+fn naive_changed_lines(text: &str, range: Range<usize>, new: &str) -> (usize, usize) {
+    let buffer = StringText::new(text);
+    let first = buffer.line_of(range.start);
+    let start = buffer.line_start(first);
+    let last = buffer.line_of(range.end);
+    let end = buffer.line_start(last) + buffer.line(last).len();
+    let before: Vec<&str> = text[start..end].split('\n').collect();
+    let replaced = format!(
+        "{}{new}{}",
+        &text[start..range.start],
+        &text[range.end..end]
+    );
+    let after: Vec<&str> = replaced.split('\n').collect();
+    let shared = before.len().min(after.len());
+    let lead = (0..shared)
+        .take_while(|&index| before[index] == after[index])
+        .count();
+    let trail = (0..shared - lead)
+        .take_while(|&back| before[before.len() - 1 - back] == after[after.len() - 1 - back])
+        .count();
+    (first + lead, after.len() - lead - trail)
+}
+
 /// 当てる前の位置は、範囲より前（頭も）はそのまま、後ろ（終わりも）は伸び縮みの分だけずれ、範囲の中は頭へ寄る
 #[test]
 fn offsets_are_mapped_through_the_patch() {
@@ -846,6 +1020,24 @@ proptest! {
             }
             Err(PatchError::Mismatch) => prop_assert!(false, "作るときには比べない"),
         }
+    }
+
+    /// 行のかたまりは、行の頭と残りを読まずに求めても、行を全部読んで比べたものと同じ
+    #[test]
+    fn changed_lines_match_comparing_whole_lines(
+        text in "[ab\nあ]{0,12}",
+        start in 0usize..20,
+        end in 0usize..20,
+        new in "[ab\nあ]{0,6}",
+    ) {
+        let (start, end) = (start.min(text.len()), end.min(text.len()));
+        prop_assume!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
+        let buffer = StringText::new(text.as_str());
+        let patch = TextPatch::new(&buffer, start..end, new.as_str()).unwrap();
+        prop_assert_eq!(
+            changed_lines(&patch, &buffer),
+            naive_changed_lines(&text, start..end, &new)
+        );
     }
 
     /// 頼んだ置き換えのパッチは、当てると頼んだとおりに置き換えたテキストになり、頼んだ範囲の中にあり、文字を割らない

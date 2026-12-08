@@ -1,7 +1,7 @@
 use super::*;
 use crate::encoding::DetectedLineEndings;
 use crate::text::StringText;
-use crate::text::history::{EditHistory, TextPatch};
+use crate::text::history::{CursorBefore, EditHistory, TextPatch};
 use crate::vim::VimEffect;
 
 fn config() -> AppConfig {
@@ -12,7 +12,10 @@ fn config() -> AppConfig {
 fn revision(edits: usize) -> Revision {
     let mut history = EditHistory::new();
     for _ in 0..edits {
-        history.record(TextPatch::new(&StringText::new(""), 0..0, "x").unwrap());
+        history.record(
+            TextPatch::new(&StringText::new(""), 0..0, "x").unwrap(),
+            CursorBefore::default(),
+        );
         history.seal();
     }
     history.revision()
