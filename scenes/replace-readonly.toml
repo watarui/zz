@@ -9,7 +9,8 @@ name = "sample.txt"
 lines = 40
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle read only"

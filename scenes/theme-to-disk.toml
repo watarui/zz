@@ -10,19 +10,22 @@ preset = "zz"
 '''
 
 [[step]]
-keys = "<C-,>"
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
 after = 800
 
 # Normal の Ctrl-W でタブを閉じる
 [[step]]
-keys = "<C-w>"
+keys.linux = "<C-w>"
+keys.mac = "<D-w>"
 after = 500
 
 [[step]]
 shot = "closed"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme<CR>"
@@ -35,7 +38,8 @@ after = 800
 shot = "chosen"
 
 [[step]]
-keys = "<C-,>"
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
 after = 800
 
 [[step]]

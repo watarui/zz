@@ -29,7 +29,8 @@ shot = "find"
 keys = "<Esc>"
 
 [[step]]
-keys = "<C-h>"
+keys.linux = "<C-h>"
+keys.mac = "<D-A-f>"
 
 [[step]]
 keys = "cat"
@@ -39,7 +40,8 @@ keys = "<Esc>"
 
 # 開き直すと、置換欄の中身（cat）が全部選ばれている
 [[step]]
-keys = "<C-h>"
+keys.linux = "<C-h>"
+keys.mac = "<D-A-f>"
 
 [[step]]
 shot = "replace"

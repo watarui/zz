@@ -18,7 +18,8 @@ keys = "<Space>/"
 keys = "fox"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 shot = "commands"
@@ -27,7 +28,8 @@ shot = "commands"
 keys = "<Esc>"
 
 [[step]]
-keys = "<C-p>"
+keys.linux = "<C-p>"
+keys.mac = "<D-p>"
 after = 800
 
 [[step]]

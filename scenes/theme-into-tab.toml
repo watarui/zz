@@ -11,14 +11,16 @@ preset = "zz"
 '''
 
 [[step]]
-keys = "<C-,>"
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
 after = 800
 
 [[step]]
 shot = "settings"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme<CR>"
@@ -37,14 +39,16 @@ after = 800
 shot = "chosen"
 
 [[step]]
-keys = "<C-s>"
+keys.linux = "<C-s>"
+keys.mac = "<D-s>"
 after = 1000
 
 [[step]]
 shot = "saved"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme<CR>"
@@ -71,7 +75,8 @@ shot = "undone"
 keys = "5Gdd"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme<CR>"

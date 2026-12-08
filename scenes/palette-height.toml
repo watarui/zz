@@ -56,7 +56,8 @@ name = "a12.txt"
 text = "12\n"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 shot = "commands"
@@ -82,7 +83,8 @@ keys = "<Esc>"
 wait_log = "palette closed"
 
 [[step]]
-keys = "<C-p>"
+keys.linux = "<C-p>"
+keys.mac = "<D-p>"
 after = 800
 
 [[step]]
@@ -122,7 +124,8 @@ shot = "everywhere-down"
 keys = "<Esc>"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme"
@@ -157,7 +160,8 @@ keys = "<Esc>"
 keys = "<Space>/"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 shot = "over-find-bar"

@@ -14,19 +14,22 @@ line.2 = "mark here"
 line.100 = "line 100: mark"
 
 [[step]]
-keys = "<C-A-v>"
+keys.linux = "<C-A-v>"
+keys.mac = "<C-D-v>"
 
 [[step]]
 keys = "<Down>"
 
 [[step]]
-keys = "<C-d>"
+keys.linux = "<C-d>"
+keys.mac = "<D-d>"
 
 [[step]]
 shot = "first"
 
 [[step]]
-keys = "<C-d>"
+keys.linux = "<C-d>"
+keys.mac = "<D-d>"
 after = 500
 
 [[step]]

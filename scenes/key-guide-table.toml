@@ -69,7 +69,8 @@ keys = "<Esc>"
 
 # 絞り込みのバー（Ctrl-Shift-F）を出し、表を押してフォーカスを戻してから、いちばん下の行で d
 [[step]]
-keys = "<C-S-f>"
+keys.linux = "<C-S-f>"
+keys.mac = "<D-S-f>"
 
 [[step]]
 keys = "a"

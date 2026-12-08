@@ -18,32 +18,37 @@ lines = 20
 
 # 不可視文字の表示を 2 回切り替える（元に戻る）。行番号も同じ
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle invisibles<CR>"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle invisibles<CR>"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle line numbers<CR>"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle line numbers<CR>"
 
 # いま選んでいるタブを閉じる（Normal の Ctrl-W はタブを閉じる）
 [[step]]
-keys = "<C-w>"
+keys.linux = "<C-w>"
+keys.mac = "<D-w>"
 
 [[step]]
 keys = "<Shift><Shift>"

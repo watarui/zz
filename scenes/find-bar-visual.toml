@@ -57,7 +57,8 @@ shot = "block"
 keys = "<Space>/"
 
 [[step]]
-keys = "<C-a>mark"
+keys.linux = "<C-a>mark"
+keys.mac = "<D-a>mark"
 
 [[step]]
 shot = "block-found"

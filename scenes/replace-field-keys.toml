@@ -20,7 +20,8 @@ keys = "fox"
 keys = "<Tab>cat"
 
 [[step]]
-keys = "<C-Enter>"
+keys.linux = "<C-Enter>"
+keys.mac = "<D-CR>"
 after = 500
 
 [[step]]

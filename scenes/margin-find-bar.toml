@@ -41,7 +41,8 @@ shot = "enter-to-140"
 keys = "<Esc>"
 
 [[step]]
-keys = "<C-g>"
+keys.linux = "<C-g>"
+keys.mac = "<D-g>"
 
 [[step]]
 shot = "ctrl-g-to-20"

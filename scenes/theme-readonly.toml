@@ -9,11 +9,13 @@ preset = "zz"
 '''
 
 [[step]]
-keys = "<C-,>"
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
 after = 800
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "toggle read only<CR>"
@@ -23,7 +25,8 @@ after = 500
 shot = "read-only"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "select theme<CR>"

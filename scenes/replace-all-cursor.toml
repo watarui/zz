@@ -16,7 +16,8 @@ line.80 = "line 80: mark"
 line.150 = "    x mark"
 
 [[step]]
-keys = "<C-h>"
+keys.linux = "<C-h>"
+keys.mac = "<D-A-f>"
 
 [[step]]
 wait_log = "find bar: opened, focus on the replace field"
@@ -56,16 +57,20 @@ shot = "undone"
 
 # Vim OFF でも同じ所（元に戻すは Ctrl-Z）
 [[step]]
-keys = "<C-A-v>"
+keys.linux = "<C-A-v>"
+keys.mac = "<C-D-v>"
 
 [[step]]
-keys = "<C-h>"
+keys.linux = "<C-h>"
+keys.mac = "<D-A-f>"
 
 [[step]]
-keys = "<S-Tab><C-a>mark"
+keys.linux = "<S-Tab><C-a>mark"
+keys.mac = "<S-Tab><D-a>mark"
 
 [[step]]
-keys = "<Tab><C-a>done"
+keys.linux = "<Tab><C-a>done"
+keys.mac = "<Tab><D-a>done"
 
 [[step]]
 click = [426, 76]
@@ -86,7 +91,8 @@ shot = "vim-off-replaced-all"
 keys = "<Esc>"
 
 [[step]]
-keys = "<C-z>"
+keys.linux = "<C-z>"
+keys.mac = "<D-z>"
 after = 500
 
 [[step]]

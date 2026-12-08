@@ -16,7 +16,8 @@ name = "changed.txt"
 text = "written by another app\nwhile zz had the file open\n"
 
 [[step]]
-keys = "<C-A-v>"
+keys.linux = "<C-A-v>"
+keys.mac = "<C-D-v>"
 
 [[step]]
 keys = "typed "
@@ -26,7 +27,8 @@ sway = "exec cp work/changed.txt work/sample.txt"
 after = 500
 
 [[step]]
-keys = "<C-s>"
+keys.linux = "<C-s>"
+keys.mac = "<D-s>"
 
 [[step]]
 wait_log = "sample.txt was changed elsewhere since it was read"
@@ -35,7 +37,8 @@ wait_log = "sample.txt was changed elsewhere since it was read"
 shot = "blocked"
 
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "save overwriting<CR>"
@@ -50,7 +53,8 @@ shot = "overwritten"
 # ディスクに書いたのがタブの中身かを、読み直して見る（変更のないタブなので確かめは出ないはず。上書きしたあとなので、
 # ほかで書き換えられてはいない）
 [[step]]
-keys = "<C-S-p>"
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
 
 [[step]]
 keys = "reload file<CR>"

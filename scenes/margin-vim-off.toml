@@ -11,7 +11,8 @@ name = "sample.txt"
 lines = 60
 
 [[step]]
-keys = "<C-A-v>"
+keys.linux = "<C-A-v>"
+keys.mac = "<C-D-v>"
 
 [[step]]
 keys = "<Down>"
