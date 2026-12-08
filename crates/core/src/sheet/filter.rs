@@ -244,16 +244,17 @@ impl Filter {
     }
 }
 
-/// 値に等しいことを表す、条件の列より後ろの部分（`="Tokyo"`）。クォートや改行は条件に書けないので、そのときは
-/// 書けるところまでを「含む」で探す（`:"a"`）
+/// 値に等しいことを表す、条件の列より後ろの部分（`="Tokyo"`）。クォートや改行はクォートの中に書けないので、
+/// そのときは値の全体に合う正規表現にする（`=/^a"b$/`。改行は `\n`、`/` は `\/` と書く）
 fn condition(value: &str) -> String {
-    let line = value.lines().next().unwrap_or_default();
-    if line.len() == value.len() && !value.contains('"') {
-        format!("=\"{value}\"")
-    } else {
-        let head = line.split('"').next().unwrap_or_default();
-        format!(":\"{head}\"")
+    if !value.contains(['"', '\n', '\r']) {
+        return format!("=\"{value}\"");
     }
+    let body = regex::escape(value)
+        .replace('/', "\\/")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
+    format!("=/^{body}$/")
 }
 
 /// 語を読みながら、正規表現として書かれた部分を覚えておく
@@ -820,16 +821,36 @@ mod tests {
         assert_eq!(rows(&query(3, 0)), [3], "New York");
         assert_eq!(rows(&query(3, 2)), [3], "big, apple");
         assert_eq!(rows(&query(2, 2)), [2], "空の値");
-        // クォートや改行を含む値は、書けるところまでを「含む」で探す
-        let odd = "k,v\nx,\"a\"\"b\"\ny,\"l1\nl2\"\n";
-        assert_eq!(cell_query(odd, 1, 1), "B:\"a\"");
-        assert_eq!(cell_query(odd, 2, 1), "B:\"l1\"");
+        // クォートや改行を含む値は、正規表現でその値だけに合わせる
+        let odd = "k,v\nx,\"a\"\"b\"\ny,\"l1\nl2\"\nz,a\n";
+        assert_eq!(cell_query(odd, 1, 1), "B=/^a\"b$/");
+        assert_eq!(rows_in(odd, &cell_query(odd, 1, 1)), [1]);
+        assert_eq!(cell_query(odd, 2, 1), "B=/^l1\\nl2$/");
+        assert_eq!(rows_in(odd, &cell_query(odd, 2, 1)), [2]);
         // Z より右の列も英字で
         let wide = (0..28)
             .map(|column| column.to_string())
             .collect::<Vec<_>>()
             .join(",");
         assert_eq!(cell_query(&wide, 0, 27), "AB=\"27\"");
+    }
+
+    /// クォートで始まる値・クォートだけの値・`/` や正規表現の記号を含む値も、その値の行だけに合う（全行に合う
+    /// `B:""` にならない）
+    #[test]
+    fn query_from_a_cell_starting_with_a_quote_matches_only_that_value() {
+        let text = csv(&[
+            vec!["k", "v"],
+            vec!["x", "\"quoted\" text"],
+            vec!["y", "plain"],
+            vec!["z", "\""],
+            vec!["w", "a/b.(c)*"],
+            vec!["v", "a/bx(c)"],
+        ]);
+        for row in 1..=4 {
+            let query = cell_query(&text, row, 1);
+            assert_eq!(rows_in(&text, &query), [row], "{query:?}");
+        }
     }
 
     /// 見出しの名前が英字の形（`A`）でも、セルから作る条件はそのセルの列の英字で書き、その列を指す
@@ -888,7 +909,7 @@ mod tests {
             cells in prop::collection::vec(
                 prop::collection::vec(
                     prop::sample::select(vec![
-                        "", "a", "A", "b", "B", "c", "C", "x", "1", "01", "a b", "-x", "x:y", "q\"q", "l1\nl2",
+                        "", "a", "A", "b", "B", "c", "C", "x", "1", "01", "a b", "-x", "x:y", "q\"q", "\"q", "\"", "a/(b", "l1\nl2",
                     ]),
                     1..5,
                 ),

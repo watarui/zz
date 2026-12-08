@@ -66,6 +66,8 @@ impl Comparison {
 pub enum SortError {
     /// 表にない列（書いた語。大文字の英字でない語も）
     UnknownColumn(String),
+    /// 列を書かずに `:` から書いた（`:num`）
+    MissingColumn,
     /// 知らない比べ方（`az` `num` `date` `len` のどれでもない）
     UnknownComparison(String),
     /// 同じ列を 2 度書いた（2 度目は効かないので、書き間違いとして知らせる）
@@ -78,6 +80,7 @@ impl SortError {
     pub fn message(&self) -> Message {
         match self {
             Self::UnknownColumn(column) => crate::message!("No such column: {}", column),
+            Self::MissingColumn => crate::message!("Write a column before ':' (e.g. B:num)"),
             Self::UnknownComparison(name) => {
                 crate::message!("Unknown comparison: {} (use az, num, date or len)", name)
             }
@@ -162,7 +165,8 @@ impl Word {
             return (None, tail);
         }
         let word = Self {
-            column,
+            // 比べ方だけの語（`:num` `"":num`）は、列の語を空にしておく
+            column: if blank { String::new() } else { column },
             order,
             by: Comparison::new(comparison.as_deref()),
         };
@@ -171,6 +175,9 @@ impl Word {
 
     /// 表の列に当てる。`taken` は、前の語が使った鍵
     fn resolve(&self, sheet: &Sheet, taken: &[SortKey]) -> Result<SortKey, SortError> {
+        if self.column.is_empty() {
+            return Err(SortError::MissingColumn);
+        }
         let column = resolve(&self.column, sheet)
             .ok_or_else(|| SortError::UnknownColumn(self.column.clone()))?;
         let by = match &self.by {
@@ -383,7 +390,6 @@ mod tests {
             Some(unknown("2")),
             "番号では指さない（表に出していない）"
         );
-        assert_eq!(error(":num"), Some(unknown("")));
         assert_eq!(error("-"), Some(unknown("-")));
         // クォートの外の空白で語が切れる
         assert_eq!(error("Unit price"), Some(unknown("Unit")));
@@ -412,6 +418,16 @@ mod tests {
         assert_eq!(keys("B -B:num"), [(1, SortBy::Auto, UP)]);
     }
 
+    /// 列を書かずに比べ方だけ書いた語（`:num`）は、空の列名の「その列はありません」でなく、列がないと知らせる
+    #[test]
+    fn comparison_without_a_column_is_an_error() {
+        for query in [":num", "-:num", "\"\":num", ":", "-:az"] {
+            assert_eq!(error(query), Some(SortError::MissingColumn), "{query:?}");
+            assert_eq!(resolved(query).ready(), None, "{query:?}");
+        }
+        assert_eq!(keys("B :num"), [(1, SortBy::Auto, UP)]);
+    }
+
     #[test]
     fn reports_only_the_first_error() {
         assert_eq!(error("Nope B:xx B"), Some(unknown("Nope")));
@@ -436,6 +452,10 @@ mod tests {
                 .message()
                 .to_string(),
             "Column given twice: B"
+        );
+        assert_eq!(
+            SortError::MissingColumn.message().to_string(),
+            "Write a column before ':' (e.g. B:num)"
         );
     }
 
@@ -466,27 +486,6 @@ mod tests {
             describe(&far).keys(),
             [(name("AB"), Sort::new(SortBy::Length, DOWN))]
         );
-    }
-
-    /// 列の語が空（`:num` `:`）なら、表にない列。見出しが空の列は、ほかの列と同じく英字で指す
-    #[test]
-    fn empty_column_word_is_an_unknown_column() {
-        let text = "Name,,Age\nb,x,2\na,y,1\n";
-        let sheet = Sheet::parse(text, Delimiter::Comma);
-        for query in [":num", ":", "-:az"] {
-            let resolved = SortQuery::parse(query).resolve(&sheet);
-            assert_eq!(
-                resolved.error(),
-                Some(&SortError::UnknownColumn(String::new())),
-                "{query:?}"
-            );
-            assert_eq!(resolved.keys(), [], "{query:?}");
-        }
-        assert_eq!(
-            SortQuery::parse("\"\":num").resolve(&sheet).error(),
-            Some(&SortError::UnknownColumn("\"\"".to_string()))
-        );
-        assert_eq!(SortQuery::parse("B").resolve(&sheet).keys().len(), 1);
     }
 
     proptest! {

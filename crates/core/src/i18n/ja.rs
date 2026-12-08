@@ -2167,6 +2167,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ウインドウの幅で折り返す（押すとやめる）",
     ),
     (
+        "Write a column before ':' (e.g. B:num)",
+        "「:」の前に列を書く（例: B:num）",
+    ),
+    (
         "Y in Normal copies the row in the table too, so they match. It destroys nothing",
         "表の Normal の Y も行をコピーするので、そろう。何も壊さない",
     ),
