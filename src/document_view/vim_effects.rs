@@ -336,9 +336,17 @@ impl DocumentView {
             "vim {event:?} {mode:?} -> {:?} {reaction:?}",
             self.vim.mode()
         );
-        // 2 文字で跳ぶの終わり（札で跳んだ先・やめた）。札を出していた途中だけ
+        // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
         if jumping && self.vim.machine.jump_targets().is_empty() {
-            log::debug!("label jump ended by {event:?} -> {reaction:?}");
+            let landed = reaction.effects().iter().find_map(|effect| match effect {
+                VimEffect::MoveCursor(at) => Some(*at),
+                VimEffect::Select(range) => Some(range.end),
+                _ => None,
+            });
+            match landed {
+                Some(at) => log::debug!("label jump: jumped to offset {at}"),
+                None => log::debug!("label jump: stopped"),
+            }
         }
         reaction
     }
