@@ -4,6 +4,7 @@
 //! cargo xtask dist    # 今の OS 向けの配布物を target/dist/ に作り、できたファイルのパスを出す
 //! cargo xtask app     # macOS: target/dist/zz.app だけ作る（手元で試すとき）
 //! cargo xtask shot    # Linux: scenes/ の場面を画面のない sway で流し、絵とログを target/shots/ に出す（shot.rs）
+//! cargo xtask shot-mac  # macOS: 同じ場面を zz のプロセスの中で、ウインドウを出さずに流す（shot_mac.rs）
 //! ```
 //!
 //! - macOS（Apple Silicon）: `zz-<版>-aarch64-apple-darwin.dmg`（アドホック署名の `zz.app` 入り）
@@ -20,6 +21,8 @@ use std::process::{Command, ExitCode};
 mod plist;
 #[cfg(target_os = "linux")]
 mod shot;
+#[cfg(target_os = "macos")]
+mod shot_mac;
 
 /// 配布物を作る途中の失敗（どの手順で何が起きたか）
 #[derive(Debug)]
@@ -50,7 +53,7 @@ impl std::fmt::Display for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
-const USAGE: &str = "usage: cargo xtask <dist|app|shot>";
+const USAGE: &str = "usage: cargo xtask <dist|app|shot|shot-mac>";
 
 /// アイコンの大きさ（iconset の決まり。それぞれ 1 倍と 2 倍を作る）
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
@@ -59,6 +62,9 @@ fn main() -> ExitCode {
     let task = std::env::args().nth(1);
     if task.as_deref() == Some("shot") {
         return shot();
+    }
+    if task.as_deref() == Some("shot-mac") {
+        return shot_mac();
     }
     let result = match task.as_deref() {
         Some("dist") => dist(),
@@ -96,6 +102,27 @@ fn shot() -> ExitCode {
     #[cfg(not(target_os = "linux"))]
     {
         eprintln!("xtask: shot runs on Linux only (it needs a headless sway)");
+        ExitCode::FAILURE
+    }
+}
+
+/// ウインドウを出さずに zz のプロセスの中で場面を流す（macOS だけ）。場面が全部通れば成功
+fn shot_mac() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        match shot_mac::run(&args) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(error) => {
+                eprintln!("xtask: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eprintln!("xtask: shot-mac runs on macOS only (on Linux use `cargo xtask shot`)");
         ExitCode::FAILURE
     }
 }
