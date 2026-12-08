@@ -716,8 +716,13 @@ enum Tail {
     Sealed,
     /// 最後の段は、区切りの外でつないできた打鍵
     Run(Run),
-    /// 明示の区切りが `depth`（1 以上）重に開いている。`started` なら最後の段がその区切りの段
-    Group { depth: usize, started: bool },
+    /// 明示の区切りが `depth`（1 以上）重に開いている。`started` なら最後の段がその区切りの段。`opened_at` は、
+    /// 段を始める前に区切りの中で何も変えない編集をしたときの、最初のそのカーソル（[`EditHistory::record_edit`]）
+    Group {
+        depth: usize,
+        started: bool,
+        opened_at: Option<CursorBefore>,
+    },
 }
 
 /// 履歴の 1 段（元に戻す 1 回で戻るまとまり）
@@ -856,13 +861,19 @@ impl EditHistory {
     /// 入れ子にでき、いちばん外が閉じたところで段が閉じる
     pub fn begin_group(&mut self) {
         self.tail = match self.tail {
-            Tail::Group { depth, started } => Tail::Group {
+            Tail::Group {
+                depth,
+                started,
+                opened_at,
+            } => Tail::Group {
                 depth: depth + 1,
                 started,
+                opened_at,
             },
             Tail::Sealed | Tail::Run(_) => Tail::Group {
                 depth: 1,
                 started: false,
+                opened_at: None,
             },
         };
     }
@@ -870,9 +881,14 @@ impl EditHistory {
     /// 明示の区切りを閉じる。開いていなければ何もしない。閉じた段には、あとの編集をつながない
     pub fn end_group(&mut self) {
         self.tail = match self.tail {
-            Tail::Group { depth, started } if depth > 1 => Tail::Group {
+            Tail::Group {
+                depth,
+                started,
+                opened_at,
+            } if depth > 1 => Tail::Group {
                 depth: depth - 1,
                 started,
+                opened_at,
             },
             Tail::Group { .. } => Tail::Sealed,
             other => other,
@@ -902,16 +918,34 @@ impl EditHistory {
     /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る。
     ///
     /// `cursor` は、その編集を当てる直前のカーソル（主のカーソル）。新しい段を始めた編集のものだけを段に残す
-    /// （Neovim と同じく、段の最初の変更のときのカーソル）
+    /// （Neovim と同じく、段の最初の変更のときのカーソル）。ただし明示の区切りの中で、段を始める前に何も変えない
+    /// 編集をしていたら、最初のそのカーソル（Neovim は変える前に段を始める: 字下げだけの行の `cc` は何も変えないが、
+    /// そのあと抜けて字下げを消しても、打っても、段は `cc` のカーソルから）
     pub fn record_edit(&mut self, patches: Vec<TextPatch>, cursor: CursorBefore) {
         let edit: Vec<TextPatch> = patches
             .into_iter()
             .filter(|patch| !patch.is_noop())
             .collect();
         if edit.is_empty() {
+            if let Tail::Group {
+                started: false,
+                opened_at: opened_at @ None,
+                ..
+            } = &mut self.tail
+            {
+                *opened_at = Some(cursor);
+            }
             self.seal();
             return;
         }
+        let cursor = match self.tail {
+            Tail::Group {
+                started: false,
+                opened_at: Some(opened_at),
+                ..
+            } => opened_at,
+            _ => cursor,
+        };
         for step in self.redo.drain(..) {
             self.bytes -= step.bytes;
         }
@@ -923,6 +957,7 @@ impl EditHistory {
             (Tail::Group { depth, .. }, _) => Tail::Group {
                 depth,
                 started: true,
+                opened_at: None,
             },
             (_, Placement::Merge(kind)) => Tail::Run(Run::after(*kind)),
             _ => Run::opening(&edit).map_or(Tail::Sealed, Tail::Run),
@@ -1020,6 +1055,7 @@ impl EditHistory {
             Tail::Group { depth, .. } => Tail::Group {
                 depth,
                 started: false,
+                opened_at: None,
             },
             Tail::Sealed | Tail::Run(_) => Tail::Sealed,
         }

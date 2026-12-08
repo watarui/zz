@@ -567,3 +567,18 @@ fn rewinding_while_typing_can_land_after_the_line_end() {
         5
     );
 }
+
+/// 字下げだけの行の `cc` `S` は何も変えないが、段はそこから始まる（抜けて字下げを消しても、打っても、`cc` の
+/// カーソルへ戻る。Neovim は変える前に段を始める）
+#[test]
+fn changing_a_line_of_only_indent_starts_the_step_there() {
+    check_marked(&[
+        ("ab\n  |  \ncd", "S<Esc>u", "ab\n  |  \ncd"),
+        ("ab\n  |  \ncd", "S<Esc>u<C-r>", "ab\n|\ncd"),
+        ("ab\n  |  \ncd", "SZ<Esc>u", "ab\n  |  \ncd"),
+        ("ab\n  |  \ncd", "SZ<Esc>u<C-r>", "ab\n  |  Z\ncd"),
+        ("ab\n  |  \ncd", "ccZ<Esc>u", "ab\n  |  \ncd"),
+        ("ab\n  |  \ncd", "VS<Esc>u", "ab\n|    \ncd"),
+        ("|  ", "S<Esc>u", "|  "),
+    ]);
+}

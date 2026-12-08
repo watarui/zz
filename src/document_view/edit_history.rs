@@ -262,11 +262,11 @@ impl EditRecorder {
         };
         let cursor = CursorBefore::at(&RopeText(&self.last), cursor);
         self.last = now.clone();
-        if patch.is_noop() {
-            return false;
-        }
+        let changed = !patch.is_noop();
+        // 何も変えない置き換えも渡す（履歴は記録しないが、段を始める前なら、そのカーソルで段を始める。
+        // [`EditHistory::record_edit`]）
         self.history.record(patch, cursor);
-        true
+        changed
     }
 
     /// 最後の段を元に戻す（やり直す）。当てるパッチの列と、それを今のテキスト `text`（追いついたもの）に当てた後の

@@ -1021,6 +1021,17 @@ fn macro_edits_after_undo_on_another_line(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &["abc\nef\n", "abc\ndef\n"], vim_undo, vim_redo);
 }
 
+/// 字下げだけの行の `S` は、テキストを変えなくても、押した所から元に戻す段を始める: 打ったものを戻すと `S` を押した
+/// 所に戻る（Neovim と同じ。打ち始めた行末には置かない）
+#[gpui_kit::test]
+fn changing_a_line_of_only_indent_undoes_to_where_it_started(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n    \ncd\n", |_| {});
+    keys(cx, "jllSZ<esc>u");
+    assert_eq!(text(&view, cx), "ab\n    \ncd\n");
+    assert_eq!(view.read_with(cx, DocumentView::position), "2:3");
+    assert_eq!(resynced(&view, cx), 0);
+}
+
 /// Neovim との違い（台帳）: 元に戻すマクロを中で再生するマクロ（`b` が `u`、`a` が `@bx`）は、中の `u` で戻したところで
 /// やめる（続きの `x` を当てない。Neovim は `abc ef` まで進む）。違う所を変えることはない
 #[gpui_kit::test]
