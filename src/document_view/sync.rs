@@ -17,6 +17,10 @@ use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "エディタコンポーネントに入れたオンとオフ（折り返し・インデントの線・スペースとタブの記号）と、折り返しを待っているかを、それぞれ覚える"
+)]
 pub(super) struct Applied {
     /// 折り返すかどうか
     soft_wrap: bool,
@@ -24,6 +28,8 @@ pub(super) struct Applied {
     waiting_soft_wrap: bool,
     /// インデントの線を出すかどうか（言語で決める）
     indent_guides: bool,
+    /// スペースとタブの記号をエディタコンポーネントに描かせるかどうか（両方を見せるときだけ）
+    whitespaces: bool,
     /// ハイライトに設定している言語
     language: Language,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -41,6 +47,8 @@ impl Applied {
             soft_wrap: document.soft_wraps(config),
             waiting_soft_wrap: false,
             indent_guides: indent_guides(document.language()),
+            // `new_state` は渡さない（エディタコンポーネントの既定は描かない）
+            whitespaces: false,
             language: document.language().clone(),
             column_colors,
         }
@@ -50,6 +58,12 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn indent_guides(&self) -> bool {
         self.indent_guides
+    }
+
+    /// スペースとタブの記号をエディタコンポーネントに描かせているか（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn whitespaces(&self) -> bool {
+        self.whitespaces
     }
 
     /// ハイライトに設定している言語（テストで確かめる）
@@ -256,7 +270,8 @@ impl DocumentView {
     }
 
     /// 折り返し・行番号・インデントの線・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
-    /// （エディタコンポーネントは、同じ値なら作り直さない。折り返しだけは、こちらで変わったときに限る）
+    /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・スペースとタブの記号は、
+    /// こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
         // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
@@ -287,6 +302,8 @@ impl DocumentView {
         // エディタコンポーネントはスペースとタブを一緒にしか描けないので、両方を描くときだけ任せる
         // （片方だけのときは `InvisibleMarks` が重ねて描く）
         let whitespaces = invisibles && Blanks::of(&self.config.invisibles) == Blanks::Both;
+        let whitespaces_changed =
+            std::mem::replace(&mut self.applied.whitespaces, whitespaces) != whitespaces;
         let tab = tab_size(self.document.tab_width(&self.config));
         self.editor.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);
@@ -298,7 +315,9 @@ impl DocumentView {
             if guides_changed {
                 state.set_indent_guides(guides, window, cx);
             }
-            state.set_show_whitespaces(whitespaces, window, cx);
+            if whitespaces_changed {
+                state.set_show_whitespaces(whitespaces, window, cx);
+            }
         });
         let view = cx.entity().downgrade();
         self.invisibles

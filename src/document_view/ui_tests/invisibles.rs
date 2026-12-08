@@ -166,12 +166,18 @@ fn newline_marks_can_be_turned_off_in_the_settings(cx: &mut TestAppContext) {
     assert!(!draws_newline_marks(&view, cx));
 }
 
+/// スペースとタブの記号をエディタコンポーネントに描かせているか
+fn editor_draws_blanks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.applied.whitespaces())
+}
+
 /// スペースとタブの両方を描くときはエディタコンポーネントに任せ、片方だけのときに重ねて描く
 #[gpui_kit::test]
 fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a b\tc\n", |config| {
         config.invisibles.show = true;
     });
+    assert!(editor_draws_blanks(&view, cx));
     assert!(!draws_blank_marks(&view, cx));
     let only = |space, tab| {
         let mut config = AppConfig::default();
@@ -181,9 +187,11 @@ fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
         config
     };
     set_config(&view, cx, only(false, true));
+    assert!(!editor_draws_blanks(&view, cx));
     assert!(draws_blank_marks(&view, cx));
     assert_cells(&view, cx, Blank::Tab, &[3..4]);
     set_config(&view, cx, only(true, false));
+    assert!(!editor_draws_blanks(&view, cx));
     assert!(draws_blank_marks(&view, cx));
     assert_cells(&view, cx, Blank::Space, &[1..2]);
     // 隠すと描かない
@@ -191,7 +199,13 @@ fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
     assert!(!draws_blank_marks(&view, cx));
     set_config(&view, cx, only(false, false));
     keys(cx, ":set list<enter>");
+    assert!(!editor_draws_blanks(&view, cx));
     assert!(!draws_blank_marks(&view, cx));
+    // 両方に戻すとエディタコンポーネントに任せ、隠せば任せない
+    set_config(&view, cx, only(true, true));
+    assert!(editor_draws_blanks(&view, cx));
+    keys(cx, ":set nolist<enter>");
+    assert!(!editor_draws_blanks(&view, cx));
 }
 
 /// 折り返した段の末尾に残るスペースにも、その段の中に 1 字分の場所がある（次の段の頭にかからない）
