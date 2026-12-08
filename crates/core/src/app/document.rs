@@ -543,6 +543,8 @@ pub struct Document {
     generation: u64,
     /// 保存した回数（裏でディスクに尋ねた結果が古いかの判定に使う: [`DiskTicket`]）
     saves: u64,
+    /// ほかで書き換えられたファイルの読み直しを頼んだ回数（同じく [`DiskTicket`]）
+    reads: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
     header_row: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
@@ -618,6 +620,7 @@ impl Document {
             size: TextSize::Ordinary,
             generation: 0,
             saves: 0,
+            reads: 0,
             header_row: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
@@ -859,11 +862,13 @@ impl Document {
             generation: self.generation,
             saves: self.saves,
             changes: self.changes(),
+            reads: self.reads,
         }
     }
 
-    /// 裏でディスクに尋ねた結果が今のものか（尋ね始めたときの世代 `ticket` から、保存・読み直し・編集がなかったか）。
-    /// 古ければ Shell は結果を捨てる（タブに戻ったときの印・[`DocumentEffect::ReadAgain`] の読み直し）
+    /// 裏でディスクに尋ねた結果が今のものか（尋ね始めたときの世代 `ticket` から、保存・読み直し・編集・新しい読み直しの
+    /// 依頼がなかったか）。古ければ Shell は結果を捨てる（タブに戻ったときの印・[`DocumentEffect::ReadAgain`] の
+    /// 読み直し）
     #[must_use]
     pub fn is_current(&self, ticket: DiskTicket) -> bool {
         self.disk_ticket() == ticket
@@ -1200,6 +1205,7 @@ impl Document {
         }
         let effect = match self.changes() {
             Changes::Saved => {
+                self.reads += 1;
                 let ticket = self.disk_ticket();
                 self.noticed = Some((now, Answer::ReadAgain(ticket)));
                 DocumentEffect::ReadAgain { disk: now, ticket }

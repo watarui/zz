@@ -1667,8 +1667,8 @@ fn returning_asks_again_after_a_dropped_reload() {
     assert!(file.is_current(file.disk_ticket()));
 }
 
-/// 裏でディスクに尋ねた結果が古いかを見分ける世代は、保存・読み直し・編集（文字コードを変えたのも）で変わり、
-/// タブに戻る・カーソルを動かす・読み取り専用を切り替えるでは変わらない
+/// 裏でディスクに尋ねた結果が古いかを見分ける世代は、保存・読み直し・編集（文字コードを変えたのも）・読み直しの
+/// 依頼で変わり、（読み直しを頼まずに）タブに戻る・カーソルを動かす・読み取り専用を切り替えるでは変わらない
 #[test]
 fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
     let mut file = read_with(Some(stamp(1, 4)));
@@ -1688,6 +1688,8 @@ fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
         // 同じ印で保存し直しても（時刻の粗いファイルシステム）
         saved_with(Some(stamp(2, 4))),
         reloaded_with(Some(stamp(3, 4))),
+        // ほかで書き換えられていて、読み直しを頼んだ（先に頼んだ読み直しは古くなる）
+        returned(Some(stamp(4, 4))),
         DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
     ] {
         let before = file.disk_ticket();

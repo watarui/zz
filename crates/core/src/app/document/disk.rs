@@ -51,7 +51,8 @@ impl DiskStamp {
 /// （[`super::Document::disk_ticket`]・[`super::DocumentEffect::ReadAgain`]）。結果が届いたときに今の世代と違えば
 /// （[`super::Document::is_current`]）、その間に保存・読み直し・編集（文字コード・改行コードの変更も）があったので、
 /// 結果は古い: 保存の前に取った印を保存のあとで比べると、保存した自分の書き込みをほかの書き換えと見誤る。読み直しが
-/// 届くまでに打った文字を、読み直しで消してしまう
+/// 届くまでに打った文字を、読み直しで消してしまう。あとで読み直しを頼んでいても古い: 届く順は頼んだ順と限らず、
+/// 先に頼んだ読み直しがあとで届くと、覚えている印を古いものに戻してしまう
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskTicket {
     /// テキストの世代（編集・読み直しで進む）
@@ -60,6 +61,8 @@ pub struct DiskTicket {
     pub(super) saves: u64,
     /// 保存していない変更があるか（文字コード・改行コードを変えても、テキストの世代は進まない）
     pub(super) changes: super::Changes,
+    /// 読み直しを頼んだ回数（[`super::DocumentEffect::ReadAgain`]）
+    pub(super) reads: u64,
 }
 
 /// 自分のファイルへの保存で、何を押し切るか

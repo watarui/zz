@@ -487,6 +487,30 @@ fn a_dropped_reload_is_tried_again_on_the_next_return(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
+/// 読み直しを 2 度頼み（1 度目が届く前に、また時刻だけ変わった）、あとで頼んだものが先に届いた: 先に頼んだものは
+/// 古いので捨て、覚える印は新しいまま（次の保存を止めない）
+#[gpui_kit::test]
+fn an_earlier_reload_arriving_last_is_dropped(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.touch_file("/w/a.txt");
+    host.hold_background();
+    return_to(&view, cx);
+    // 印が届き、1 度目の読み直しを頼んだ
+    assert!(host.release_last_background());
+    cx.run_until_parked();
+    host.touch_file("/w/a.txt");
+    return_to(&view, cx);
+    // 新しい印が届き、2 度目の読み直しを頼んだ。それが先に届く
+    assert!(host.release_last_background());
+    cx.run_until_parked();
+    assert!(host.release_last_background());
+    cx.run_until_parked();
+    release_background(&host, cx);
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+}
+
 /// 戻ったときの印が届く前に `:w` しても、`:w` は自分で今の印を取って決める（ほかの書き換えを上書きしない）。
 /// 届いたら、変更のないタブなので読み直す
 #[gpui_kit::test]

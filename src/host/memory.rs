@@ -373,6 +373,12 @@ impl MemoryHost {
         count
     }
 
+    /// 待たせていた裏の結果のうち、最後に頼まれたものだけを渡す（あとで頼んだものが先に届く順を作る）。渡したか
+    pub fn release_last_background(&self) -> bool {
+        let last = lock(&self.held).as_mut().and_then(Vec::pop);
+        last.map(|deliver| deliver()).is_some()
+    }
+
     /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
     fn in_background<T: Send + 'static>(&self, value: T) -> HostFuture<T> {
         let mut held = lock(&self.held);
