@@ -116,6 +116,31 @@ fn bundled_themes_color_every_vim_mode() {
     assert_eq!(colors_of("zz Light"), built_in(mode_colors::BUILT_IN_LIGHT));
 }
 
+/// 同梱のテーマはどれも、キーガイドの案内の色を書いていて、どのモードの色とも違う。
+/// zz Dark / zz Light の色は組み込みの色と同じ
+#[test]
+fn bundled_themes_color_the_key_guide_hint() {
+    let mut themes = Vec::new();
+    for (_, text) in BUNDLED {
+        for (name, extras) in read_extras(&jsonc::to_json(text)) {
+            let key_guide = extras.key_guide.map(to_color);
+            assert!(key_guide.is_some(), "{name}");
+            let modes = mode_colors::MODES.map(|mode| extras.modes.get(mode).map(to_color));
+            assert!(!modes.contains(&key_guide), "{name}");
+            themes.push((name.to_string(), key_guide));
+        }
+    }
+    assert_eq!(themes.len(), 11);
+    let color_of = |wanted: &str| {
+        themes
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .and_then(|(_, color)| *color)
+    };
+    assert_eq!(color_of("zz Dark"), Some(mode_colors::KEY_GUIDE_DARK));
+    assert_eq!(color_of("zz Light"), Some(mode_colors::KEY_GUIDE_LIGHT));
+}
+
 #[test]
 fn reads_mode_colors_and_skips_ones_it_cannot_read() {
     let json = r##"{
@@ -129,15 +154,22 @@ fn reads_mode_colors_and_skips_ones_it_cannot_read() {
                         "vim.normal.background": "#112233",
                         "vim.insert.background": "#11223380",
                         "vim.visual.background": "pastel",
-                        "vim.visual_line.background": 42
+                        "vim.visual_line.background": 42,
+                        "status_bar.key_guide.background": "#445566"
                     }
+                },
+                {
+                    "name": "Mine Dim",
+                    "mode": "dark",
+                    "colors": { "status_bar.key_guide.background": "pastel" }
                 },
                 { "name": "Mine Light", "mode": "light" }
             ]
         }"##;
     let themes = read_extras(json);
-    assert_eq!(themes.len(), 2);
+    assert_eq!(themes.len(), 3);
     let (name, dark) = &themes[0];
+    assert_eq!(dark.key_guide.map(to_color), Some(hex("#445566")));
     let dark = &dark.modes;
     assert_eq!(name, "Mine Dark");
     assert_eq!(dark.normal.map(to_color), Some(hex("#112233")));
@@ -148,7 +180,9 @@ fn reads_mode_colors_and_skips_ones_it_cannot_read() {
     );
     assert_eq!((dark.visual, dark.visual_line), (None, None));
     assert_eq!((dark.visual_block, dark.command), (None, None));
+    // 読めないキーガイドの案内の色は、書かれていないのと同じ
     assert_eq!(themes[1].1, Extras::default());
+    assert_eq!(themes[2].1, Extras::default());
     assert_eq!(read_extras("{ not json"), []);
 }
 
@@ -271,6 +305,11 @@ fn badges_with(
     })
 }
 
+/// 今当てている配色の、キーガイドの案内の色
+fn key_guide(cx: &mut gpui_kit::VisualTestContext) -> Badge {
+    cx.update(|_, cx| key_guide_badge(cx)).unwrap()
+}
+
 #[gpui_kit::test]
 fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
     let cx = bundled_only(cx);
@@ -306,6 +345,8 @@ fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
     });
     assert_eq!(badges, None);
     cx.update(|_, cx| assert_eq!(mode_badge(ModeKind::Insert, cx), None));
+    // キーガイドの案内はモードの色ではないので、色を付けたまま
+    assert_eq!(key_guide(cx).background, hex("#bcbfc7"));
 }
 
 /// 同梱のどのテーマでも、地はテーマファイルの色で、文字は読める（AA）。
@@ -333,6 +374,17 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
             if badge.text != surface && badge.text != foreground {
                 black_or_white.push(name.to_string());
             }
+        }
+        // キーガイドの案内も同じ（地はテーマファイルの色で、文字は読める）
+        let themed = cx.update(|_, cx| cx.global::<ThemeExtras>().0[&name].key_guide);
+        let badge = key_guide(cx);
+        assert_eq!(Some(badge.background), themed.map(to_color), "{name}");
+        assert!(
+            badge.background.contrast_ratio(badge.text) >= mode_colors::MIN_CONTRAST,
+            "{name}"
+        );
+        if badge.text != surface && badge.text != foreground {
+            black_or_white.push(name.to_string());
         }
     }
     black_or_white.dedup();
@@ -374,6 +426,8 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     assert_eq!(background, hex("#102030"));
     assert_eq!(badges.insert.background, hex("#405060"));
     assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
+    // キーガイドの案内の色も、書いていなければ組み込みの色
+    assert_eq!(key_guide(cx).background, mode_colors::KEY_GUIDE_DARK);
     let columns = cx.update(|_, cx| {
         let config = AppConfig::default();
         (

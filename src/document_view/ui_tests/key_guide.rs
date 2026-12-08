@@ -9,7 +9,8 @@ use std::time::Duration;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Background, Bounds, Entity, Pixels, Quad, ScaledPixels, TestAppContext, VisualTestContext,
+    Background, Bounds, Entity, Hsla, Pixels, Quad, ScaledPixels, TestAppContext,
+    VisualTestContext, rgb,
 };
 use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
@@ -1015,4 +1016,40 @@ fn the_status_bar_hint_needs_a_key(cx: &mut TestAppContext) {
 fn the_status_bar_hint_needs_vim(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, without_vim);
     assert_eq!(hint(&view, cx), None);
+}
+
+/// 右端の案内は、左下のモード表示と同じく高さいっぱいに塗った箱で、右端に付ける。色は配色で決まる 1 色で、
+/// モードを替えても変わらない
+#[gpui_kit::test]
+fn the_status_bar_hint_is_a_block_at_the_right_end_in_one_color(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    let badge = cx
+        .update(|_, cx| crate::theme::key_guide_badge(cx))
+        .expect("the theme is applied");
+    let fill = Background::from(Hsla::from(rgb(badge.background.to_u32())));
+    for typed in ["", "i", "<esc>v"] {
+        keys(cx, typed);
+        render(cx);
+        cx.update(|window, _| {
+            let hint = window.find(KEY_GUIDE_HINT_ID).bounds();
+            let mode = window.find(MODE_BADGE_ID).bounds();
+            assert_eq!(hint.right(), window.viewport_size().width, "{typed}");
+            assert_eq!(
+                (hint.top(), hint.bottom()),
+                (mode.top(), mode.bottom()),
+                "{typed}"
+            );
+            // 描く前に画素へ寄せるので、1 画素までのずれは同じ所とみなす
+            let scaled = hint.scale(window.scale_factor());
+            let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.;
+            let painted = window.painted_quads().iter().any(|quad| {
+                quad.background == fill
+                    && near(quad.bounds.left(), scaled.left())
+                    && near(quad.bounds.right(), scaled.right())
+                    && near(quad.bounds.top(), scaled.top())
+                    && near(quad.bounds.bottom(), scaled.bottom())
+            });
+            assert!(painted, "{typed}: {hint:?}");
+        });
+    }
 }

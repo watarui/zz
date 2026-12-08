@@ -15,10 +15,12 @@
 //!
 //! - Vim のモード表示（ステータスバーの左下）の色: `colors` の `vim.normal.background` など（Zed のテーマと
 //!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
+//! - キーガイドの案内（ステータスバーの右下）の色: `colors` の `status_bar.key_guide.background`（モードに合わせて
+//!   変わらない 1 色。決め方は `zz_core::config::mode_colors`）
 //! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
 //!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
 //!
-//! どちらも省ける（書かれていないもの・読めないものは、設定か組み込みの色になる）。
+//! どれも省ける（書かれていないもの・読めないものは、設定か組み込みの色になる）。
 //!
 //! 設定の `theme.preset` がテーマの名前（`zz Dark` など）なら、OS の外観にかかわらずそれを使う。
 //! 組の名前（`zz` など）なら、外観に合わせて `<名前> Dark` / `<名前> Light` を選ぶ。
@@ -344,6 +346,8 @@ impl Global for ThemeExtras {}
 struct Extras {
     /// Vim のモード表示の色（`colors` の `vim.{モード}.background`。書かれていないモードは `None`）
     modes: PerMode<Option<Hsla>>,
+    /// キーガイドの案内の色（`colors` の [`KEY_GUIDE_BACKGROUND`]）
+    key_guide: Option<Hsla>,
     /// CSV / TSV の列の色（`highlight` の `csv.columns`。1 色以上。書かれていない・読めなければ `None`）
     csv_columns: Option<Rc<[Hsla]>>,
 }
@@ -351,10 +355,18 @@ struct Extras {
 /// テーマファイルで CSV / TSV の列の色を書くキー（`highlight` の中）
 const CSV_COLUMNS: &str = "csv.columns";
 
+/// テーマファイルでキーガイドの案内の地の色を書くキー（`colors` の中）
+const KEY_GUIDE_BACKGROUND: &str = "status_bar.key_guide.background";
+
 /// 今の配色で描くモード表示の色（[`apply`] が設定とテーマから決める。`None` なら色を付けない）
 struct ModeBadges(Option<PerMode<Badge>>);
 
 impl Global for ModeBadges {}
+
+/// 今の配色で描くキーガイドの案内の色（[`apply`] がテーマから決める）
+struct KeyGuideBadge(Badge);
+
+impl Global for KeyGuideBadge {}
 
 /// 今の配色のテーマファイルに書かれた列の色（[`apply`] が決める）
 struct ThemeColumns(Option<Rc<[Hsla]>>);
@@ -463,15 +475,17 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
     set.themes
         .into_iter()
         .map(|theme| {
-            let modes = PerMode::default().map(|mode, ()| {
-                let key = format!("vim.{}.background", mode_colors::key(mode));
-                let value = theme.colors.get(&key)?;
+            let color = |key: &str| {
+                let value = theme.colors.get(key)?;
                 let parsed = value.as_str().and_then(|text| try_parse_color(text).ok());
                 if parsed.is_none() {
                     log::warn!("theme {}: invalid color for {key}: {value}", theme.name);
                 }
                 parsed
-            });
+            };
+            let modes = PerMode::default()
+                .map(|mode, ()| color(&format!("vim.{}.background", mode_colors::key(mode))));
+            let key_guide = color(KEY_GUIDE_BACKGROUND);
             let csv_columns = theme
                 .highlight
                 .as_ref()
@@ -486,7 +500,11 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
                     }
                     parsed
                 });
-            let extras = Extras { modes, csv_columns };
+            let extras = Extras {
+                modes,
+                key_guide,
+                csv_columns,
+            };
             (theme.name, extras)
         })
         .collect()
@@ -508,6 +526,11 @@ pub fn mode_badge(mode: ModeKind, cx: &App) -> Option<Badge> {
     cx.try_global::<ModeBadges>()?
         .0
         .map(|badges| badges.get(mode))
+}
+
+/// 今の配色で、キーガイドの案内を描く色（配色を当てる前は `None`）
+pub fn key_guide_badge(cx: &App) -> Option<Badge> {
+    cx.try_global::<KeyGuideBadge>().map(|badge| badge.0)
 }
 
 /// 今の配色のテーマファイルに書かれた、CSV / TSV の列の色（1 色以上。書かれていなければ `None`）
@@ -653,6 +676,8 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         .unwrap_or_default();
     let badges = mode_badges(config, extras.modes, Theme::global(cx));
     cx.set_global(ModeBadges(badges));
+    let key_guide = key_guide_badge_of(extras.key_guide, Theme::global(cx));
+    cx.set_global(KeyGuideBadge(key_guide));
     // 列の色の上書き（設定の `csv_palette`）と組み込みの色は、色を付けるときに決める（`crate::highlight`）。
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
     // テーマを当てたあとに置いても間に合う
@@ -684,18 +709,39 @@ fn mode_badges(
     themed: PerMode<Option<Hsla>>,
     theme: &Theme,
 ) -> Option<PerMode<Badge>> {
-    let surface = theme.status_bar;
-    let themed = themed.map(|_, color| color.map(|color| to_color(surface.blend(color))));
+    let themed = themed.map(|_, color| color.map(|color| on_status_bar(color, theme)));
     let built_in = if theme.mode.is_dark() {
         &mode_colors::BUILT_IN_DARK
     } else {
         &mode_colors::BUILT_IN_LIGHT
     };
-    let text = TextColors {
-        surface: to_color(surface),
-        foreground: to_color(theme.foreground),
+    config
+        .vim
+        .mode_badges(&themed, built_in, text_colors(theme))
+}
+
+/// キーガイドの案内を描く色を、テーマファイルの色（なければ組み込みの色）と当てたテーマから決める
+fn key_guide_badge_of(themed: Option<Hsla>, theme: &Theme) -> Badge {
+    let built_in = if theme.mode.is_dark() {
+        mode_colors::KEY_GUIDE_DARK
+    } else {
+        mode_colors::KEY_GUIDE_LIGHT
     };
-    config.vim.mode_badges(&themed, built_in, text)
+    let background = themed.map_or(built_in, |color| on_status_bar(color, theme));
+    Badge::on(background, text_colors(theme))
+}
+
+/// テーマファイルの色をステータスバーの地に重ねた色（半透明の色を重ねた色にする。透明ならステータスバーの地と同じ）
+fn on_status_bar(color: Hsla, theme: &Theme) -> Color {
+    to_color(theme.status_bar.blend(color))
+}
+
+/// モード表示とキーガイドの案内に書く文字の色の候補（ステータスバーの地の色と文字色）
+fn text_colors(theme: &Theme) -> TextColors {
+    TextColors {
+        surface: to_color(theme.status_bar),
+        foreground: to_color(theme.foreground),
+    }
 }
 
 /// 画面の色を zz-core の色にする（透明度は捨てる）

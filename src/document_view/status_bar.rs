@@ -5,6 +5,7 @@
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext, Keystroke,
     ParentElement, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px,
@@ -37,7 +38,7 @@ pub(super) const FIXED_ID: &str = "status-fixed";
 /// 選択の要約（位置の左。選んでいる間だけ描く。テストで描いたかを見る）
 pub(super) const SUMMARY_ID: &str = "selection-summary";
 
-/// 右端の、キーガイドを開くキーの案内（Vim を使っている間だけ描く。テストで描いたか・押すとどうなるかを見る。
+/// 右端の、キーガイドを開くキーの案内（Vim を使っている間だけ描く。テストで描いたか・位置・押すとどうなるかを見る。
 /// 場面は `status-bar.key-guide-hint` で押す。`key-guide` はキーガイドの帯そのものの名前）
 pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
 
@@ -177,26 +178,36 @@ impl DocumentView {
         key_guide_keys(leader, shortcut_keys(&ToggleKeyGuide, window))
     }
 
-    /// ステータスバーの右端の、キーガイドを開くキーの案内（キーの形と「キーガイド」の文字）。押しても開く
+    /// ステータスバーの右端の、キーガイドを開くキーの案内（キーだけ）。押しても開く。
+    /// 左下のモード表示と同じく、右下の角を高さいっぱいに塗る。色はモードに合わせて変わらない
+    /// （[`crate::theme::key_guide_badge`]）
     fn render_key_guide_hint(
         &self,
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let keys = self.key_guide_hint(window)?;
-        Some(
-            h_flex()
-                .id(KEY_GUIDE_HINT_ID)
-                .gap_1()
-                .items_center()
-                .cursor_pointer()
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.toggle_overview("a click on the status bar", window, cx);
-                }))
-                .child(Kbd::label(keys))
-                .child(t("Key Guide"))
+        let hint = div()
+            .id(KEY_GUIDE_HINT_ID)
+            .flex_none()
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .tooltip(|window, cx| Tooltip::new(t("Key Guide")).build(window, cx))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.toggle_overview("a click on the status bar", window, cx);
+            }))
+            .child(keys);
+        Some(match crate::theme::key_guide_badge(cx) {
+            Some(colors) => hint
+                .bg(rgb(colors.background.to_u32()))
+                .text_color(rgb(colors.text.to_u32()))
                 .test_support(),
-        )
+            None => hint.test_support(),
+        })
     }
 
     /// ステータスバー（左: モード・打ちかけのキー・知らせ、または検索の間はモードと入力欄。
@@ -230,12 +241,13 @@ impl DocumentView {
             } else {
                 theme.foreground
             };
-        // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）
+        // 右側は、要約の分だけ縮められる。位置とメニューは縮めない（要約が長くても押し出されない）。
+        // キーガイドの案内は右端に付ける（案内がなければ右端を空ける）
         let right = h_flex()
             .id(RIGHT_ID)
             .min_w_0()
             .gap_2()
-            .pr_3()
+            .when(key_guide_hint.is_none(), Styled::pr_3)
             .items_center()
             .text_color(theme.muted_foreground)
             .children(summary)
@@ -247,9 +259,9 @@ impl DocumentView {
                     .items_center()
                     .child(position)
                     .children(menus)
-                    .children(key_guide_hint)
                     .test_support(),
             )
+            .children(key_guide_hint)
             .test_support();
         let left = match command_line {
             // 検索の間もモード表示（COMMAND）を残し、その右の入力欄は右側までの残りの幅を使う
