@@ -85,6 +85,23 @@
             "color": "#565f89",
             "font_style": "italic"
           },
+          "emphasis": {
+            "color": "#c0caf5",
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "color": "#c0caf5",
+            "font_weight": 700
+          },
+          "punctuation.delimiter": {
+            "color": "#565f89"
+          },
+          "punctuation.list_marker": {
+            "color": "#f7768e"
+          },
+          "punctuation.special": {
+            "color": "#f7768e"
+          },
           "comment.doc": {
             "color": "#565f89",
             "font_style": "italic"
@@ -227,6 +244,23 @@
           },
           "comment": {
             "color": "#9E9E9E"
+          },
+          "emphasis": {
+            "color": "#B0B9E2",
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "color": "#B0B9E2",
+            "font_weight": 700
+          },
+          "punctuation.delimiter": {
+            "color": "#9E9E9E"
+          },
+          "punctuation.list_marker": {
+            "color": "#E19773"
+          },
+          "punctuation.special": {
+            "color": "#E19773"
           },
           "comment.doc": {
             "color": "#9E9E9E"
@@ -377,6 +411,23 @@
             "color": "#6e738d",
             "font_style": "italic"
           },
+          "emphasis": {
+            "color": "#c0caf5",
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "color": "#c0caf5",
+            "font_weight": 700
+          },
+          "punctuation.delimiter": {
+            "color": "#6e738d"
+          },
+          "punctuation.list_marker": {
+            "color": "#ed8796"
+          },
+          "punctuation.special": {
+            "color": "#ed8796"
+          },
           "comment.doc": {
             "color": "#6e738d",
             "font_style": "italic"
@@ -524,6 +575,23 @@
           "comment": {
             "color": "#848cb5",
             "font_style": "italic"
+          },
+          "emphasis": {
+            "color": "#3760bf",
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "color": "#3760bf",
+            "font_weight": 700
+          },
+          "punctuation.delimiter": {
+            "color": "#848cb5"
+          },
+          "punctuation.list_marker": {
+            "color": "#f52a65"
+          },
+          "punctuation.special": {
+            "color": "#f52a65"
           },
           "comment.doc": {
             "color": "#848cb5",

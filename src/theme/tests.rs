@@ -163,6 +163,34 @@ fn bundled_themes_color_the_labels() {
     assert_eq!(color_of("zz Light"), Some(mode_colors::LABEL_LIGHT));
 }
 
+/// 同梱のテーマはどれも、Markdown の箇条書きの印（`-` `*` `1.`）・区切り・強調を塗る。名前がなければ `.` の前の
+/// 名前（`punctuation` など）に戻って引くので、エディタコンポーネントと同じ引き方で確かめる
+#[test]
+fn bundled_themes_style_markdown_lists_and_emphasis() {
+    const NAMES: [&str; 5] = [
+        "punctuation.list_marker",
+        "punctuation.delimiter",
+        "punctuation.special",
+        "emphasis",
+        "emphasis.strong",
+    ];
+    let mut themes = 0;
+    for (_, text) in BUNDLED {
+        let set: gpui_kit::component::ThemeSet =
+            serde_json::from_str(&jsonc::to_json(text)).unwrap();
+        for theme in set.themes {
+            let syntax = &theme.highlight.as_ref().unwrap().syntax;
+            let missing: Vec<_> = NAMES
+                .into_iter()
+                .filter(|name| syntax.style(name).is_none())
+                .collect();
+            assert_eq!(missing, Vec::<&str>::new(), "{}", theme.name);
+            themes += 1;
+        }
+    }
+    assert_eq!(themes, 11);
+}
+
 #[test]
 fn reads_mode_colors_and_skips_ones_it_cannot_read() {
     let json = r##"{
