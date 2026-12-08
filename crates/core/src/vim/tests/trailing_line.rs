@@ -99,6 +99,25 @@ fn an_empty_last_line_made_by_a_vim_edit_stays_a_line() {
     }
 }
 
+/// 先に単語のない `e` `E` は、最後の行が空ならその行に着いて失敗する（Neovim はどれも同じキーで同じ行とカーソル。
+/// オペレータはその行まで当て、マクロの再生は止まる）
+#[test]
+fn a_word_end_without_a_word_ahead_reaches_the_empty_last_line() {
+    for (marked, keys, expected) in [
+        ("ab|c", "] e", "abc\n|"),
+        ("ab|c", "2] e", "abc\n\n|"),
+        (" | ", "] 2E", "  \n|"),
+        ("ab|c\n", "] e", "abc\n|\n"),
+        ("a|bc", "] d2e", "|a"),
+        ("|\n", "] dvE", "|\n"),
+        ("|abc", "] qqea.<Esc>q@q", "abc.\n|"),
+    ] {
+        let mut vim = Harness::new(marked);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{marked:?} {keys}");
+    }
+}
+
 /// 編集の前から改行で終わっていたテキスト（ファイルから開いたもの）は、編集で改行で終わったままでも、後ろの空の
 /// 行を行として数えない（Neovim は `abc` と改行のファイルで `yyp` のあと、`j` `G` とも 2 行目のまま）
 #[test]

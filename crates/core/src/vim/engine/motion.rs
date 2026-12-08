@@ -252,24 +252,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.clear_pending();
             return;
         };
-        // 次の単語がなくテキストの終わりまで来た `w` と、最後の文字からの `e` は、動くが失敗する（マクロが止まる。
-        // Vim と同じ。空の最後の行に止まった `w` は次の単語と同じ。オペレータの `dw` は最後の単語を消す）
-        let content_end = self.text.content_end();
-        let ran_out = match motion {
-            Motion::WordForward { .. } => {
-                target == content_end && !self.text.line_range(self.text.line(target)).is_empty()
-            }
-            // 先に単語がなければ、`word_end` は最後の文字（空白のことも）か元の位置を返す
-            Motion::WordEnd { .. } => {
-                target == from || matches!(self.text.class(target), CharClass::Blank)
-            }
-            _ => false,
-        };
+        let ran_out = self.ran_out_of_words(motion, from, target);
         if operator.is_none() && ran_out {
             self.vim.failed = true;
             // Visual では、テキストの終わり（最後の文字の後ろ）に着く（Neovim と同じ。`$vWh` は最後の文字へ戻る）
             if self.vim.mode.visual().is_some() {
-                target = content_end;
+                target = self.text.content_end();
             }
         }
         // オペレータがあれば、保ちたい列は `apply_operator` が行単位の `d` `>` `<` のあとの列に使ってから忘れる
@@ -338,6 +326,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => self.move_cursor_or_head(target),
         }
         self.clear_pending();
+    }
+
+    /// 次の単語がなくテキストの終わりまで来た `w` と、最後の文字からの `e` は、動くが失敗する（マクロが止まる。
+    /// Vim と同じ。空の最後の行に止まった `w` は次の単語と同じ。オペレータの `dw` は最後の単語を消す）
+    fn ran_out_of_words(&self, motion: Motion, from: usize, target: usize) -> bool {
+        let content_end = self.text.content_end();
+        match motion {
+            Motion::WordForward { .. } => {
+                target == content_end && !self.text.line_range(self.text.line(target)).is_empty()
+            }
+            // 先に単語がなければ、`word_end` は最後の文字（空白のことも）・空の最後の行か元の位置を返す
+            Motion::WordEnd { .. } => {
+                target == from
+                    || target == content_end
+                    || matches!(self.text.class(target), CharClass::Blank)
+            }
+            _ => false,
+        }
     }
 
     #[expect(
