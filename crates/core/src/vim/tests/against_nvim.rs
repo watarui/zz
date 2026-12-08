@@ -1438,6 +1438,9 @@ struct KeyTyped {
     before: Option<String>,
     /// Insert モードの `Ctrl-D` `Ctrl-T`（Neovim は何も変えなくても段を始める）
     shifts: bool,
+    /// 数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` のあとも、Visual モードでも）。Neovim は数を探す前に段を始めるので、
+    /// 数がなくて何も変えなくても段を作る
+    adds: bool,
     /// 置換モードで、Neovim なら段を始める消すキー。そこから始まる zz の段の数
     erasing: Option<usize>,
 }
@@ -1468,6 +1471,12 @@ impl UndoSteps {
         self.key = KeyTyped {
             before: typing.then(|| text.to_string()),
             shifts: matches!(mode, Mode::Insert(_)) && matches!(key, "<C-d>" | "<C-t>"),
+            adds: matches!(mode, Mode::Normal | Mode::Visual(_))
+                && matches!(
+                    vim.vim.pending.continuation,
+                    None | Some(Continuation::Lead(Lead::G))
+                )
+                && matches!(key, "<C-a>" | "<C-x>"),
             erasing: erasing.then(|| vim.undo_steps() + 1),
         };
     }
@@ -1497,7 +1506,8 @@ impl UndoSteps {
         }
         let repeated = key == "." && last_change.is_some();
         let played = command.played && !vim.vim.failed;
-        let change = recorded || played || repeated || command.keys == self.change_keys;
+        let change =
+            recorded || played || repeated || typed.adds || command.keys == self.change_keys;
         if change && text == command.start && (command.typed || !command.entered) {
             self.reach(vim.undo_steps());
         }
@@ -2535,6 +2545,10 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|1", "ix<C-o>~<Esc>u"),
         ("a|b", "R<BS>Z<Esc>u"),
         ("ab |cd", "RZ<C-w><C-w>Y<Esc>u"),
+        // 数のない `Ctrl-A` `Ctrl-X`（Visual モードでも）
+        ("|ab", "<C-a>u"),
+        ("|ab", "vg<C-x>u"),
+        ("|ab", "xV<C-a>uu"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2552,6 +2566,8 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", "<<x<C-r>"),
         ("a|b", "RZ<BS>Y<Esc>u"),
         ("ab |cd", "RZ<C-w>Y<Esc>u"),
+        ("|1", "<C-a>u"),
+        ("|ab", "x<C-a>"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
