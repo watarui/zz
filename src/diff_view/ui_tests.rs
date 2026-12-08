@@ -600,6 +600,31 @@ fn the_status_bar_follows_the_focused_side(cx: &mut TestAppContext) {
     assert!(matches!(focused_half(&view, cx), Half::Left));
 }
 
+/// ステータスバーの行は、一覧の段でなくファイルの行（上下の変わらない行は変更後の行、削除した行は変更前の行）。
+/// 左右では、その側のファイルの行。相手側にしかない行の場所を空けた段（ファイルの行がない）では何も出さない
+#[gpui_kit::test]
+fn the_status_bar_shows_the_line_in_the_file(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "x\na\nb\nc\n", "a\nB\nc\n");
+    // フォーカスのある `side` 番目の画面（上下なら 0、左右なら 0 が左）で、上から 1 段ずつ下りて位置を読む
+    let walk = |view: &Entity<DiffView>, cx: &mut VisualTestContext, side: usize, rows: usize| {
+        keys(cx, "gg");
+        let mut positions = Vec::new();
+        for _ in 0..rows {
+            positions.push(view.read_with(cx, |view, cx| view.views()[side].read(cx).position(cx)));
+            keys(cx, "j");
+        }
+        positions
+    };
+    // 一覧は x（削除）・a・b（削除）・B（追加）・c
+    assert_eq!(walk(&view, cx, 0, 5), ["1:1", "1:1", "3:1", "2:1", "3:1"]);
+    click(cx, "diff-split");
+    assert_eq!(walk(&view, cx, 0, 4), ["1:1", "2:1", "3:1", "4:1"]);
+    cx.update(|window, cx| window.within("diff-right").click("input-state", cx));
+    cx.run_until_parked();
+    // 右の 1 段目は、左の x の場所を空けた段
+    assert_eq!(walk(&view, cx, 1, 4), ["", "1:1", "2:1", "3:1"]);
+}
+
 // ---- 計算中 ----
 //
 // タブを開いてすぐ「計算中」を出すことは `workspace::ui_tests::compare_tests` で確かめる

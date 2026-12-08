@@ -268,6 +268,32 @@ fn the_marker_is_kept_when_showing_changes_only() {
     );
 }
 
+/// ステータスバーに出すファイルの行: 上下の変わらない行は変更後の行、片側にしかない行はその側の行（一覧の段ではない）。
+/// 省いた印・空き行・最後の改行がない印は、ファイルの行でない
+#[test]
+fn the_file_line_is_the_line_in_the_file_of_the_row() {
+    let file_lines = |listing: &Listing| -> Vec<Option<usize>> {
+        listing.lines().iter().map(LineInfo::file_line).collect()
+    };
+    let mut diff = diff("x\na\nb\nc\n", "a\nB\nc\n");
+    let listing = unified(&diff).unwrap();
+    assert_eq!(listing.text(), "x\na\nb\nB\nc");
+    assert_eq!(
+        file_lines(&listing),
+        [Some(1), Some(1), Some(3), Some(2), Some(3)]
+    );
+    diff.toggle_layout();
+    let (left, right) = split(&diff).unwrap();
+    assert_eq!(file_lines(&left), [Some(1), Some(2), Some(3), Some(4)]);
+    assert_eq!(file_lines(&right), [None, Some(1), Some(2), Some(3)]);
+    let no_newline = unified(&self::diff("a\nb\n", "a\nb")).unwrap();
+    assert_eq!(file_lines(&no_newline), [Some(1), Some(2), Some(2), None]);
+    let old = (1..=20).map(|n| format!("{n}\n")).collect::<String>();
+    let skipped = unified(&self::diff(&old, &old.replace("20\n", "twenty\n"))).unwrap();
+    assert_eq!(skipped.lines()[0].kind, LineKind::Skipped);
+    assert_eq!(skipped.lines()[0].file_line(), None);
+}
+
 #[test]
 fn split_listings_match_length_and_keep_sides_on_reverse() {
     let mut diff = diff("a\nb\n", "a\nb\nc\n");
@@ -324,6 +350,41 @@ proptest::proptest! {
                     proptest::prop_assert!(listing.text().is_char_boundary(range.end));
                 }
                 start += text.len() + 1;
+            }
+        }
+    }
+
+    /// ステータスバーに出すファイルの行（[`LineInfo::file_line`]）は、その段の側のファイルで、同じ中身の行を指す
+    /// （上下・左右、変更箇所だけ・全行、粗い差分、逆向きでも）
+    #[test]
+    fn a_file_line_points_at_the_same_text_in_its_file(
+        old in "[abあ\n]{0,12}",
+        new in "[abあ\n]{0,12}",
+        split: bool,
+        all: bool,
+        coarse: bool,
+        reversed: bool,
+    ) {
+        let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
+        if split { diff.toggle_layout(); }
+        let job = if reversed { diff.reverse() } else { job };
+        let job = if all { diff.toggle_scope() } else { job };
+        proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
+        let listings = match diff.listings(UiLanguage::En) {
+            Some(Listings::Unified(listing)) => vec![listing],
+            Some(Listings::Split { left, right }) => vec![left, right],
+            None => vec![],
+        };
+        for listing in listings {
+            for (text, info) in listing.text().split('\n').zip(listing.lines()) {
+                let Some(line) = info.file_line() else {
+                    continue;
+                };
+                let file = match info.new {
+                    Some(_) => &diff.new_side().text,
+                    None => &diff.old().text,
+                };
+                proptest::prop_assert_eq!(file.lines().nth(line - 1), Some(text));
             }
         }
     }

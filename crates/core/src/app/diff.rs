@@ -233,6 +233,16 @@ pub struct LineInfo {
     pub changed: Vec<Range<usize>>,
 }
 
+impl LineInfo {
+    /// ステータスバーに出す、この段のファイルの行番号（1 始まり）。両方の側にある行（上下に並べた変わらない行）は
+    /// 変更後の行、片側にしかない行（削除・追加・左右に並べた行）はその側の行。ファイルの行でない段（省いた印・
+    /// 空き行・最後の改行がない印）は `None`
+    #[must_use]
+    pub fn file_line(&self) -> Option<usize> {
+        self.new.or(self.old)
+    }
+}
+
 /// 差分を、エディタにそのまま入れられる 1 枚のテキストと、行ごとの情報にしたもの。
 ///
 /// テキストの行と `lines` は 1 対 1 に対応する（`lines.len()` はテキストの行数と同じ）。

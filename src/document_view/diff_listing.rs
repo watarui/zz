@@ -58,6 +58,11 @@ impl DiffMarks {
         &self.changes
     }
 
+    /// 一覧の `row` 段目（0 始まり）の、ファイルの行番号（1 始まり。[`LineInfo::file_line`]）
+    pub(super) fn file_line(&self, row: usize) -> Option<usize> {
+        self.lines.get(row)?.file_line()
+    }
+
     fn columns(&self) -> Columns {
         // 左端に 1 文字分、欄の間に 1 文字分、記号の左右に 1 文字分ずつ空ける
         let old_right = 1 + self.old_digits;

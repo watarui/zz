@@ -13,11 +13,13 @@ use gpui_kit::{
 };
 use zz_core::command::CommandId;
 use zz_core::config::mode_colors::Badge;
+use zz_core::text::TextSource as _;
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use crate::actions::{ToggleKeyGuide, ToggleVim};
 use crate::i18n::t;
+use crate::rope_text::RopeText;
 
 /// ステータスバーを誰が描くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,19 +157,26 @@ impl DocumentView {
     }
 
     /// ステータスバーに出す位置。テキストは `行:列`（どちらも 1 始まりで、列は文字で数える。`zz 名前:行:列` で開くときの
-    /// 書き方と同じ形）、表表示はセルの名前（`B11`）。差分の一覧は一覧の中の行と列（ふつうの文書と同じ）。
+    /// 書き方と同じ形）、表表示はセルの名前（`B11`）。差分の一覧は、一覧の中の段でなくファイルの行と、その行の列
+    /// （行の決め方は [`zz_core::app::diff::LineInfo::file_line`]）。ファイルの行でない段（省いた印・空き行など）では
+    /// 何も出さない。
     ///
     /// 選んでいる間も、カーソルを描いている所の位置を出す（選んだ広さは選択の要約が出す）。Vim の Visual モードでは、
     /// エディタコンポーネントの選択の端はカーソルの文字の後ろにあるので、描いているブロックカーソルの文字で数える
-    pub(super) fn position(&self, cx: &App) -> String {
-        self.body.table().map_or_else(
-            || {
-                let offset = self.shown_cursor(cx);
-                let position = self.editor.read(cx).text().offset_to_position(offset);
-                format!("{}:{}", position.line + 1, position.character + 1)
-            },
-            |pane| pane.read(cx).position(),
-        )
+    pub(crate) fn position(&self, cx: &App) -> String {
+        if let Some(pane) = self.body.table() {
+            return pane.read(cx).position();
+        }
+        let offset = self.shown_cursor(cx);
+        let text = self.editor.read(cx).text();
+        let position = text.offset_to_position(offset);
+        let column = position.character + 1;
+        match self.body.diff_marks() {
+            None => format!("{}:{column}", position.line + 1),
+            Some(marks) => marks
+                .file_line(RopeText(text).line_of(offset))
+                .map_or_else(String::new, |line| format!("{line}:{column}")),
+        }
     }
 
     /// ステータスバーの右端に出す、キーガイドを開くキー（[`key_guide_keys`]）。キーガイドは Vim のキーの一覧なので、
