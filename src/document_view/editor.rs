@@ -28,8 +28,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement as _, Pixels, SharedString, Styled, WeakEntity, Window,
-    canvas, px, relative,
+    InteractiveElement as _, IntoElement as _, Pixels, SharedString, Size, Styled, WeakEntity,
+    Window, canvas, px, relative,
 };
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
@@ -156,6 +156,13 @@ impl Screen {
         higher.then_some(top)
     }
 
+    /// 一番上を段 `top` の頭にそろえて、同じ高さで見る所
+    fn scrolled_to(self, top: usize) -> Self {
+        #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+        let top = top as f64;
+        Self { top, ..self }
+    }
+
     /// 見せ方 `how` で、カーソルの段 `row` を見せるときの新しい一番上の段（`text_rows` は文書の段の数、`grown` は
     /// 本文が高くなって増えた段の数）。今の位置のままでよければ `None`
     fn settled_top(&self, row: usize, text_rows: usize, how: Reveal, grown: f64) -> Option<usize> {
@@ -182,8 +189,8 @@ enum RevealPlan {
     NotLaidOut,
     /// 上下に余白が空いている
     InView,
-    /// この位置（エディタコンポーネントの縦のスクロールの位置）へ動かせば空く
-    ScrollTo(f64),
+    /// 一番上をこの段にすれば空く（`y` はそのときのエディタコンポーネントの縦のスクロールの位置）
+    ScrollTo { top: usize, y: f64 },
 }
 
 /// 配置のあとに見せ直すための見張り（[`DocumentView::reveal_after_layout`]）。
@@ -196,14 +203,14 @@ enum RevealPlan {
 /// 高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者がホイールで
 /// 最後の行より下へ自分で空けた分は残す。
 ///
-/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）は、前の描画で見えていたカーソルが外れたか、
-/// 下の余白が欠けたなら、上下に余白を空けて見せ直す（[`Shrunk`]）。見せ直した位置は次の描画から当たる
-/// （1 回だけ前の位置で描く）
+/// 本文の枠の大きさ（幅か高さ）が変わったとき（ウインドウの大きさを変えた・検索バーを開いた）は、前の描画で
+/// 見えていたカーソルが外れたか、余白が欠けたなら、上下に余白を空けて見せ直す（[`Resized`]）。見せ直した位置は
+/// 次の描画から当たる（1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
-    /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
-    height: Option<Pixels>,
-    /// 前の描画で、カーソルの段が全部見えていたか（幅も変わると折り返しで段が動くので、今の配置からは決められない）
+    /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の大きさ
+    size: Option<Size<Pixels>>,
+    /// 前の描画で、カーソルの段がどう見えていたか（幅が変わると折り返しで段が動くので、今の配置からは決められない）
     cursor: Sight,
     /// まだ配置していないときに頼まれた、見せる位置
     pending: Option<usize>,
@@ -211,47 +218,65 @@ pub(super) struct LayoutWatch {
     fit: bool,
 }
 
-/// カーソルの段が全部見えているか（[`LayoutWatch`] が前の描画のものを覚える）
+/// カーソルの段がどう見えているか（[`LayoutWatch`] が前の描画のものを覚える）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Sight {
     /// 見えていない（上下の端で欠けている・ホイールで外へ出した）か、まだ配置していない
     #[default]
     Hidden,
-    Shown,
+    /// 全部見えている。その上と下に全部見えている段の数
+    Shown { above: usize, below: usize },
 }
 
 impl Sight {
-    /// 見えている所 `screen` で、カーソルの段 `row` が全部見えているか
+    /// 見えている所 `screen` で、カーソルの段 `row` がどう見えているか
     fn of(screen: &Screen, row: usize) -> Self {
-        if screen.full_rows().contains(&row) {
-            Self::Shown
+        let full = screen.full_rows();
+        if full.contains(&row) {
+            Self::Shown {
+                above: row - full.start,
+                below: full.end - 1 - row,
+            }
         } else {
             Self::Hidden
         }
     }
 }
 
-/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）、前に見えていたカーソルを見せ直すか
-/// （[`DocumentView::reveal_after_layout`]）。Vim は画面の大きさが変わってもカーソルを見せたままにする
+/// 本文の枠の大きさ（幅か高さ）が変わったとき（ウインドウの大きさを変えた・検索バーを開いた）、前に見えていた
+/// カーソルを見せ直すか（[`DocumentView::reveal_after_layout`]）。Vim は画面の大きさが変わってもカーソルを
+/// 見せたままにする
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shrunk {
-    /// 低くなっていない・カーソルは前から見えていなかった（ホイールで外へ出していた）
+enum Resized {
+    /// 見えたまま・カーソルは前から見えていなかった（ホイールで外へ出していた）
     Keep,
     /// 前は見えていたカーソルを、上下に余白を空けて見せ直す
     RevealCursor,
 }
 
-impl Shrunk {
-    /// 前の描画で見えていたカーソル（今の段は `row`）が、本文の枠が低くなった今の `screen` で外れたか、
-    /// その下の [`scroll_margin`] の段が欠けたなら見せ直す。低くなって隠れるのは下の端だけなので、下の余白が
-    /// 残っていれば動かさない（上の端のカーソルを、上の余白のために動かさない）。幅も変わって折り返しで段が
-    /// 減ると、カーソルは上の端からも外れる
-    fn after(screen: &Screen, row: usize) -> Self {
-        let lost_bottom = screen.full_rows().end < row + scroll_margin(screen.rows()) + 1;
-        if Sight::of(screen, row) == Sight::Hidden || lost_bottom {
-            Self::RevealCursor
-        } else {
-            Self::Keep
+impl Resized {
+    /// 大きさが変わる前の描画で `before` のように見えていたカーソル（今の段は `row`）を、今の `screen` で
+    /// 見せ直すか。外れたか、上か下の余白が前より狭まって [`scroll_margin`] に足りなくなったら見せ直す。
+    ///
+    /// 低くすると下の端が隠れ、幅を変えると折り返しで段が動く（狭めるとカーソルは下へ、広げると上へ）。
+    /// 前から足りなかった余白（ホイールでカーソルを端の段に置いた）は、さらに狭まらなければ、そのためには
+    /// 動かさない。前から見えていなかった（ホイールで外へ出していた）なら動かさない
+    fn after(before: Sight, screen: &Screen, row: usize) -> Self {
+        let Sight::Shown {
+            above: was_above,
+            below: was_below,
+        } = before
+        else {
+            return Self::Keep;
+        };
+        let margin = scroll_margin(screen.rows());
+        match Sight::of(screen, row) {
+            Sight::Shown { above, below }
+                if above >= margin.min(was_above) && below >= margin.min(was_below) =>
+            {
+                Self::Keep
+            }
+            Sight::Shown { .. } | Sight::Hidden => Self::RevealCursor,
         }
     }
 }
@@ -630,7 +655,7 @@ impl DocumentView {
     ///
     /// 閉じて高くなったときは、カーソルの上下に余白を空け直すことはしない（ホイールでカーソルを画面の外へ出して
     /// いても、閉じただけではカーソルへ戻らない）。開いて低くなったときは、見えていたカーソルの下の余白が欠けた
-    /// なら見せ直す（[`Self::reveal_after_layout`]。ウインドウを低くしたときと同じ）
+    /// なら見せ直す（[`Self::reveal_after_layout`]。ウインドウの大きさを変えたときと同じ）
     pub(super) fn fit_after_next_layout(&mut self, cx: &mut Context<Self>) {
         if self.shows_table() {
             return;
@@ -658,7 +683,7 @@ impl DocumentView {
                 return;
             }
             RevealPlan::InView => None,
-            RevealPlan::ScrollTo(y) => Some(y),
+            RevealPlan::ScrollTo { y, .. } => Some(y),
         };
         self.editor.update(cx, |state, cx| {
             let y = y.unwrap_or_else(|| state.scroll_y_f64());
@@ -686,53 +711,53 @@ impl DocumentView {
         #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
         screen
             .settled_top(row, display.display_row_count(), how, grown)
-            .map_or(RevealPlan::InView, |top| {
-                RevealPlan::ScrollTo(-(top as f64) * line_height)
+            .map_or(RevealPlan::InView, |top| RevealPlan::ScrollTo {
+                top,
+                y: -(top as f64) * line_height,
             })
     }
 
     /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前に頼まれていた位置を
     /// 見せる（余白が足りないときだけ動かす）。検索バーを開いた・閉じて本文が高くなったなら、最後の行より下の
-    /// 余分な空きを詰める（[`Screen::fitted_top`]）。
+    /// 余分な空きを詰める（[`Screen::fitted_top`]）。本文の枠の大きさが変わったなら、前に見えていたカーソルを
+    /// 見せ直す（[`Resized`]）。
     /// 動かしたら true（もう 1 度描く）
     fn reveal_after_layout(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(height) = self
-            .editor
-            .read(cx)
-            .text_bounds()
-            .map(|bounds| bounds.size.height)
-        else {
+        let Some(size) = self.editor.read(cx).text_bounds().map(|bounds| bounds.size) else {
             return false;
         };
-        let last = self.layout_watch.height.replace(height);
-        // 前に見えていたかは、前の描画で覚えたもので決める（幅も変わると折り返しで段が動くので、今の段を
-        // 前の高さで見ても決められない）
+        let last = self.layout_watch.size.replace(size);
+        // 前にどう見えていたかは、前の描画で覚えたもので決める（幅が変わると折り返しで段が動くので、今の段を
+        // 前の大きさで見ても決められない）
         let now = self.cursor_on_screen(cx);
         let sight = now.map_or(Sight::Hidden, |(screen, row)| Sight::of(&screen, row));
         let seen = std::mem::replace(&mut self.layout_watch.cursor, sight);
-        let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
+        let grown = last.map_or(px(0.), |last| (size.height - last.height).max(px(0.)));
         let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
-        let shrunk = match (last, now) {
-            (Some(last), Some((screen, row))) if height < last && seen == Sight::Shown => {
-                Shrunk::after(&screen, row)
-            }
-            _ => Shrunk::Keep,
+        let resized = match (last, now) {
+            (Some(last), Some((screen, row))) if last != size => Resized::after(seen, &screen, row),
+            _ => Resized::Keep,
         };
-        // 配置する前に頼まれた位置は、初めての配置で見せる（前の高さがないので、高くなって詰めることはない）
-        let (offset, how) = match (self.layout_watch.pending.take(), fit, shrunk) {
+        // 配置する前に頼まれた位置は、初めての配置で見せる（前の大きさがないので、高くなって詰めることはない）
+        let (offset, how) = match (self.layout_watch.pending.take(), fit, resized) {
             (Some(offset), _, _) => (offset, Reveal::Margin),
             (None, true, _) => (self.shown_cursor(cx), Reveal::Fit),
-            (None, false, Shrunk::RevealCursor) => (self.shown_cursor(cx), Reveal::Margin),
-            (None, false, Shrunk::Keep) => return false,
+            (None, false, Resized::RevealCursor) => (self.shown_cursor(cx), Reveal::Margin),
+            (None, false, Resized::Keep) => return false,
         };
         if self.shows_table() {
             return false;
         }
-        let RevealPlan::ScrollTo(y) = self.plan_reveal(offset, how, grown, cx) else {
+        let RevealPlan::ScrollTo { top, y } = self.plan_reveal(offset, how, grown, cx) else {
             return false;
         };
         self.editor
             .update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+        // 動かした位置が当たるのは次の配置。それまでにまた大きさが変わっても（ウインドウの端をドラッグしている間）、
+        // 動かしたあとの見え方と比べる
+        if let Some((screen, row)) = now {
+            self.layout_watch.cursor = Sight::of(&screen.scrolled_to(top), row);
+        }
         true
     }
 
@@ -819,6 +844,32 @@ mod tests {
             height: 5.0,
         };
         assert_eq!(low.revealed_top(10), Some(8));
+    }
+
+    #[test]
+    fn a_resize_reveals_the_cursor_only_when_it_loses_the_margin_it_had() {
+        // 大きさが変わったあとの画面: 段 10..56 が全部見えている
+        let screen = Screen {
+            top: 10.0,
+            height: 46.0,
+        };
+        let shown = |above, below| Sight::Shown { above, below };
+        // 前から見えていなければ、見える所に来ても動かさない
+        assert_eq!(Resized::after(Sight::Hidden, &screen, 54), Resized::Keep);
+        // 外れたら見せ直す
+        assert_eq!(
+            Resized::after(shown(20, 25), &screen, 60),
+            Resized::RevealCursor
+        );
+        // 余白が狭まって足りなくなったら見せ直す（下に 1 段）
+        assert_eq!(
+            Resized::after(shown(20, 3), &screen, 54),
+            Resized::RevealCursor
+        );
+        // 狭まっても足りていれば動かさない（下に 5 段）
+        assert_eq!(Resized::after(shown(20, 25), &screen, 50), Resized::Keep);
+        // 前から足りなかった余白は、狭まらなければ動かさない（上に 0 段のまま）
+        assert_eq!(Resized::after(shown(0, 45), &screen, 10), Resized::Keep);
     }
 
     #[test]

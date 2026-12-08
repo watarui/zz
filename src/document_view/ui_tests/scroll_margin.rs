@@ -731,3 +731,100 @@ fn widening_and_lowering_the_window_leaves_a_wrapped_cursor_scrolled_away(cx: &m
     let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
     assert!(scroll.abs() < f64::EPSILON, "カーソルへ戻った: {scroll}");
 }
+
+/// 高さを変えずに幅だけ狭めて折り返しが増え、カーソルの段が下へ動いても、見えていたカーソルは下に 3 段を空けて
+/// 見えたまま
+#[gpui_kit::test]
+fn narrowing_the_window_keeps_a_wrapped_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    keys(cx, "60G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    resize_window(cx, 0.3, 1.0);
+    let after = room(&view, cx);
+    assert!(
+        after.row > before.row,
+        "折り返しで段が増えていない: {after:?}"
+    );
+    assert_eq!(after.below, SCROLL_MARGIN, "{after:?}");
+}
+
+/// 高さを変えずに幅だけ広げて折り返しが減り、カーソルの段が画面の上へ外れても、見えていたカーソルは上に 3 段を
+/// 空けて見えたまま
+#[gpui_kit::test]
+fn widening_the_window_keeps_a_wrapped_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    resize_window(cx, 0.3, 1.0);
+    keys(cx, "60G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    resize_window(cx, 1.0 / 0.3, 1.0);
+    let after = room(&view, cx);
+    assert!(
+        after.row < before.row,
+        "折り返しで段が減っていない: {after:?}"
+    );
+    assert_eq!(after.above, SCROLL_MARGIN, "{after:?}");
+}
+
+/// 幅だけ広げて折り返しが減り、画面の外へ出していたカーソルの段が画面の下の余白に入っても、前の描画で
+/// 見えていなかったのでカーソルへ戻らない
+#[gpui_kit::test]
+fn widening_the_window_leaves_a_wrapped_cursor_scrolled_away(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    resize_window(cx, 0.3, 1.0);
+    let rows = room(&view, cx);
+    let rows = rows.below + rows.above + 1;
+    // 広げると（1 行 1 段）カーソルの段が、下から 2 段目（下の余白の中）に来る行。狭い今は 2 段以上に折り返す
+    let line = rows - 1;
+    keys(cx, &format!("{line}G"));
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(0.0, cx));
+    });
+    cx.update(TestWindowExt::render_frame);
+    assert!(
+        cursor_row(&view, cx) >= rows,
+        "カーソルが画面の内にある（前提）"
+    );
+    resize_window(cx, 1.0 / 0.3, 1.0);
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_row(&view, cx),
+        line - 1,
+        "1 行 1 段に戻っていない（前提）"
+    );
+    let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
+    assert!(scroll.abs() < f64::EPSILON, "カーソルへ戻った: {scroll}");
+}
+
+/// 折り返さないタブでは、幅を変えても段は動かないので、縦にスクロールしない（ホイールでカーソルを一番上の段に
+/// 置いていても、上の余白のために動かさない）
+#[gpui_kit::test]
+fn narrowing_the_window_does_not_scroll_an_unwrapped_tab(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &long_lines(200), |config| {
+        config.editor.soft_wrap = false;
+    });
+    keys(cx, "100G");
+    // カーソルの段（99）を一番上に置く（ホイールで動かしたのと同じく、zz は余白を空けない）
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
+            state.set_scroll_y_f64(-99.0 * line_height, cx);
+        });
+    });
+    let before = room(&view, cx);
+    assert_eq!((before.row, before.above), (99, 0), "{before:?}");
+    resize_window(cx, 0.3, 1.0);
+    let after = room(&view, cx);
+    assert_eq!(
+        (after.row, after.top, after.above),
+        (99, 99, 0),
+        "{after:?}"
+    );
+}
