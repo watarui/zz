@@ -74,6 +74,8 @@ struct TabEntry<'a> {
     preview: Option<bool>,
     /// CSV / TSV の見出しにする行（0 始まり）。見出しなしなら `None`
     header_row: Option<usize>,
+    /// CSV / TSV の表で左から固定する列の数。固定しないなら `None`
+    frozen_columns: Option<usize>,
     /// このタブだけのタブの幅（範囲の外なら設定に従う）
     tab_width: Option<usize>,
     /// 読んだとき・保存したときのディスクの印（分からない・表せない時刻なら `None`。確かめない）
@@ -366,6 +368,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
         },
         header_row: entry.header_row,
         disk: entry.disk.as_ref().and_then(from_stamp_entry),
+        frozen_columns: entry.frozen_columns.unwrap_or(0),
     };
     Some(SessionTab {
         tab: Tab {
@@ -406,6 +409,7 @@ fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
         table: from_override(snapshot.options.table),
         preview: from_override(snapshot.options.preview),
         header_row: snapshot.header_row,
+        frozen_columns: (snapshot.frozen_columns > 0).then_some(snapshot.frozen_columns),
         tab_width: snapshot.options.tab_width.map(TabWidth::get),
         disk: snapshot.disk.and_then(to_stamp_entry),
     }

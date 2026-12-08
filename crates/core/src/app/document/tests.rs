@@ -1389,6 +1389,28 @@ fn header_row_starts_at_the_first_row_and_persists_only_when_changed() {
     assert_eq!(document.header_row(), Some(2));
 }
 
+/// 列はふつう固定しない。固定する列の数を変えたときだけ残してもらい（同じ値なら何も頼まない）、戻しても残る
+#[test]
+fn frozen_columns_start_at_none_and_persist_only_when_changed() {
+    let mut document = from_file(
+        "/tmp/a.csv",
+        &loaded("a", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    assert_eq!(document.frozen_columns(), 0);
+    let same = document.handle(DocumentEvent::FreezeColumns(0), &config());
+    assert_eq!(same, []);
+    let two = document.handle(DocumentEvent::FreezeColumns(2), &config());
+    assert_eq!(two, [DocumentEffect::Persist]);
+    assert_eq!(document.frozen_columns(), 2);
+    assert_eq!(
+        Document::restore(document.snapshot(), "").frozen_columns(),
+        2
+    );
+    let none = document.handle(DocumentEvent::FreezeColumns(0), &config());
+    assert_eq!(none, [DocumentEffect::Persist]);
+    assert_eq!(document.frozen_columns(), 0);
+}
+
 // MARK: ディスクの印（ほかで書き換えられたファイルを黙って上書きしない）
 
 /// `tick` 秒・`len` バイトの印（ファイルの番号は取れない）

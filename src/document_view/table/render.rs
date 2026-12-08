@@ -9,6 +9,7 @@
 //! （`match_marks`）と同じく、描く前に前の配置の見えている所で求め、表がこの描画で配置したあとにもう 1 度確かめて、
 //! スクロールで求めた範囲から出ていたら求め直して、もう 1 度描く。
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -58,6 +59,8 @@ pub(super) struct TableDelegate {
     pub(super) displayed: Shown,
     /// 見出しの行（列名が書いてある行）。列の名前（A, B, C …）の下に固定して描き、スクロールする本体には並べない
     pub(super) header_row: Option<usize>,
+    /// 行番号の列の右に固定して描く列の数（表の列までにしたもの。横にスクロールしない）
+    pub(super) frozen: usize,
     /// 検索の一致を含むセル（見えている所の前後 1 画面分だけ。検索バーを閉じていれば空）
     pub(super) found: Found,
     /// 並べ替えバーで打っている鍵（大事な順。見出しに順番と向きを出す。バーを閉じていれば空）
@@ -109,7 +112,7 @@ impl TableDelegate {
         pane: WeakEntity<TablePane>,
         data: Rc<TableData>,
         cell_editor: Entity<TextareaState>,
-        header_row: Option<usize>,
+        (header_row, frozen): (Option<usize>, usize),
         font_size: Pixels,
     ) -> Self {
         Self {
@@ -122,6 +125,7 @@ impl TableDelegate {
             editing: None,
             cell_editor,
             header_row,
+            frozen,
             found: Found::default(),
             sort: Vec::new(),
         }
@@ -146,7 +150,7 @@ impl TableDelegate {
         (digits(sheet.row_count()), sheet.column_count())
     }
 
-    /// 写しを入れ替える。列の数か行番号の桁数が変わって、表の列を作り直す必要があれば true
+    /// 写しを入れ替える。列の数・行番号の桁数・固定する列の数が変わって、表の列を作り直す必要があれば true
     fn replace(&mut self, snapshot: Snapshot, font_size: Pixels) -> bool {
         let (old_digits, old_columns) = self.shape();
         let Snapshot {
@@ -156,6 +160,7 @@ impl TableDelegate {
             editing,
             displayed,
             header_row,
+            frozen,
             sort,
         } = snapshot;
         self.data = data;
@@ -164,6 +169,8 @@ impl TableDelegate {
         self.editing = editing;
         self.displayed = displayed;
         self.header_row = header_row;
+        let refrozen = self.frozen != frozen;
+        self.frozen = frozen;
         self.sort = sort;
         let (new_digits, new_columns) = self.shape();
         if old_columns != new_columns {
@@ -177,8 +184,13 @@ impl TableDelegate {
             }
             true
         } else {
-            false
+            refrozen
         }
+    }
+
+    /// 行番号の列と固定した列の幅の合計（横にスクロールしない所の幅）
+    pub(super) fn frozen_width(&self, frozen: usize) -> Pixels {
+        self.widths.iter().take(frozen + 1).copied().sum()
     }
 }
 
@@ -190,7 +202,14 @@ struct Snapshot {
     editing: Option<CellPos>,
     displayed: Shown,
     header_row: Option<usize>,
+    frozen: usize,
     sort: Vec<SortKey>,
+}
+
+/// 表が配置した、横にスクロールする所の見えている列（表の列の数え方。左に固定した列を除いて数える）を、
+/// セルの列（`CellPos::column`）にする。`frozen` は固定した列の数
+pub(super) fn scrolled_columns(visible: &Range<usize>, frozen: usize) -> Range<usize> {
+    visible.start + frozen..visible.end + frozen
 }
 
 impl TablePane {
@@ -206,12 +225,14 @@ impl TablePane {
         });
     }
 
-    /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ）
+    /// カーソルを見える位置までスクロールする（`rows` `columns`: 動いた向きにだけ。左に固定した列にいるなら、
+    /// 横には動かさない（いつも見えている。`DataTable` に頼むと、スクロールする所の最初の列へ戻ってしまう））
     pub(super) fn reveal_cursor(&self, rows: bool, columns: bool, cx: &mut App) {
+        let cursor = self.table.cursor();
+        let columns = columns && cursor.column >= self.frozen_columns();
         if !(rows || columns) {
             return;
         }
-        let cursor = self.table.cursor();
         // 本体の何番目の行か。固定した行にいるなら、縦には動かさない（いつも見えている）
         let index = self
             .displayed()
@@ -237,13 +258,12 @@ impl TablePane {
             let data_table = self.data_table.read(cx);
             let visible = data_table.visible_range();
             let delegate = data_table.delegate();
-            // 表の列は行番号の列の分だけ 1 つずれるが、見えている列は左に固定した行番号の列を除いて数えるので、
-            // そのままセルの列（`CellPos::column`）になる
             let viewport = Viewport {
                 displayed: &delegate.displayed,
                 header_row: delegate.header_row,
                 body: padded(visible.rows()),
-                columns: padded(visible.cols()),
+                frozen: delegate.frozen,
+                columns: padded(&scrolled_columns(visible.cols(), delegate.frozen)),
             };
             let _span = crate::instrument::span("table.found");
             found_cells(&delegate.data.sheet, &viewport, matches)
@@ -256,10 +276,11 @@ impl TablePane {
     pub(super) fn found_covers_view(&self, cx: &App) -> bool {
         let data_table = self.data_table.read(cx);
         let visible = data_table.visible_range();
-        data_table
-            .delegate()
-            .found
-            .covers(visible.rows(), visible.cols())
+        let delegate = data_table.delegate();
+        delegate.found.covers(
+            visible.rows(),
+            &scrolled_columns(visible.cols(), delegate.frozen),
+        )
     }
 
     /// 今の表の状態の写し
@@ -272,6 +293,7 @@ impl TablePane {
             editing: self.table.is_editing().then_some(cursor),
             displayed: self.displayed(),
             header_row: self.header_row(),
+            frozen: self.frozen_columns(),
             sort: self.sort.marked(&self.data),
         }
     }
@@ -294,11 +316,11 @@ impl Render for TablePane {
             .focus_ring(false)
             .with_size(Size::Size(height))
             .header_row_height(header_height);
-        let top = self.top.clone();
+        let area = self.area.clone();
         div()
             .on_children_prepainted(move |bounds, _, _| {
                 if let Some(data_table) = bounds.first() {
-                    top.set(data_table.origin.y);
+                    area.set(*data_table);
                 }
             })
             .id(TABLE_ID)
@@ -343,7 +365,7 @@ impl TablePane {
         let header_row = self.header_row().filter(|_| {
             // 見出しは、列の名前の段（行の高さ）と、その下に固定した行（行の高さ）
             let height = row_height(cx.theme().mono_font_size);
-            let below_top = position.y - self.top.get();
+            let below_top = position.y - self.area.get().top();
             height <= below_top && below_top < height * 2.
         });
         index

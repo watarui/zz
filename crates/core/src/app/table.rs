@@ -252,6 +252,8 @@ pub enum Notice {
         cell: CellPos,
         last: CellPos,
     },
+    /// 固定しようとした列の幅の合計が、表の見えている幅より広いので固定しなかった
+    FrozenColumnsTooWide,
 }
 
 impl Notice {
@@ -260,7 +262,10 @@ impl Notice {
     pub const fn is_error(self) -> bool {
         matches!(
             self,
-            Self::ReadOnly | Self::UnclosedQuote | Self::NoSuchCell { .. }
+            Self::ReadOnly
+                | Self::UnclosedQuote
+                | Self::NoSuchCell { .. }
+                | Self::FrozenColumnsTooWide
         )
     }
 
@@ -280,6 +285,9 @@ impl Notice {
                 cell.to_a1(),
                 last.to_a1()
             ),
+            Self::FrozenColumnsTooWide => {
+                Message::new("Cannot freeze: the columns up to here are wider than the table")
+            }
         }
     }
 }

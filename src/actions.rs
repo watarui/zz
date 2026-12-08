@@ -154,6 +154,10 @@ gpui_kit::actions!(
         UseThisRowAsHeader,
         /// 見出しの行を持たない表として扱う（どの行も本文として並べ替え・絞り込む）
         NoHeaderRow,
+        /// 左の列からカーソルの列までを固定する（横にスクロールしても残す）
+        FreezeColumns,
+        /// 列の固定をやめる
+        UnfreezeColumns,
         /// すべての列の幅を、中身が見える幅にする
         FitColumnWidths,
         /// すべての列の幅を、表を開いたときの幅に戻す

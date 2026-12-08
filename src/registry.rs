@@ -46,17 +46,17 @@ use crate::actions::{
     CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
     CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
     FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
-    FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
-    InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu,
-    OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
-    OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
-    ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
-    SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3,
-    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
+    FocusNextFindField, FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
+    NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings,
+    OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab,
+    Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save,
+    SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
     TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles,
     ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
-    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseSelectionForFind,
-    UseThisRowAsHeader,
+    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
+    UseSelectionForFind, UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -305,6 +305,10 @@ pub enum TableMenuGroup {
     HeaderRow,
     /// 見出しの行をなくす
     NoHeaderRow,
+    /// カーソルの列までを固定する（このあとに [`TableMenuGroup::UnfreezeColumns`] が区切りなしで続く）
+    FreezeColumns,
+    /// 列の固定をやめる
+    UnfreezeColumns,
     /// 表の見せ方
     View,
     /// コマンドパレット
@@ -324,6 +328,8 @@ pub enum TableMenuState {
     DisabledOnHeaderRow,
     /// 見出しの行がなければ選べない（もうそうなっている）
     DisabledWithoutHeaderRow,
+    /// 列を固定していなければ選べない（もうそうなっている）
+    DisabledWithoutFrozenColumns,
 }
 
 /// 表のセルの右クリックメニューの項目 1 つ
@@ -1375,7 +1381,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Table,
                 "table: use this row as header",
                 zz_core::text!("Table: Use This Row as Header"),
-                &["csv tsv table grid heading title freeze pin first row"],
+                &["csv tsv table grid heading title first row"],
             )
             .table_menu(
                 TableMenuGroup::HeaderRow,
@@ -1387,12 +1393,36 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Table,
                 "table: no header row",
                 zz_core::text!("Table: No Header Row"),
-                &["csv tsv table grid heading title unfreeze unpin headerless"],
+                &["csv tsv table grid heading title headerless"],
             )
             .table_menu(
                 TableMenuGroup::NoHeaderRow,
                 zz_core::text!("No Header Row"),
                 TableMenuState::DisabledWithoutHeaderRow,
+            ),
+        command(CommandId::FreezeColumns, FreezeColumns)
+            .palette(
+                PaletteGroup::Table,
+                "table: freeze columns up to here",
+                zz_core::text!("Table: Freeze Columns up to Here"),
+                &["csv tsv table grid pin lock fix left keep scroll"],
+            )
+            .table_menu(
+                TableMenuGroup::FreezeColumns,
+                zz_core::text!("Freeze Columns up to Here"),
+                TableMenuState::Plain,
+            ),
+        command(CommandId::UnfreezeColumns, UnfreezeColumns)
+            .palette(
+                PaletteGroup::Table,
+                "table: unfreeze columns",
+                zz_core::text!("Table: Unfreeze Columns"),
+                &["csv tsv table grid unpin unlock"],
+            )
+            .table_menu(
+                TableMenuGroup::UnfreezeColumns,
+                zz_core::text!("Unfreeze Columns"),
+                TableMenuState::DisabledWithoutFrozenColumns,
             ),
         command(CommandId::FitColumnWidths, FitColumnWidths).palette(
             PaletteGroup::Table,

@@ -124,6 +124,8 @@ command_ids! {
     CopyAsMarkdown => "table.copy_as_markdown",
     UseThisRowAsHeader => "table.use_this_row_as_header",
     NoHeaderRow => "table.no_header_row",
+    FreezeColumns => "table.freeze_columns",
+    UnfreezeColumns => "table.unfreeze_columns",
     FitColumnWidths => "table.fit_column_widths",
     ResetColumnWidths => "table.reset_column_widths",
     // 比べる

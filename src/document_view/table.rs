@@ -218,6 +218,8 @@ pub(super) enum TablePaneEffect {
     EditBlocked,
     /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
     SetHeaderRow(Option<usize>),
+    /// 左から固定する列の数を付帯情報に入れる（表の写しはもう変えてある）
+    FreezeColumns(usize),
     /// 表の状態が落ち着いた: エディタのカーソルを表のカーソルのセルへ置き、フォーカスが表にあれば置き直す。
     /// テキストの置き換えを頼んだ回には入れない（テキストが変わった知らせのあとの回に入る）
     Settled,
@@ -239,6 +241,8 @@ pub(super) enum TableOp {
     CopyAsMarkdown,
     UseThisRowAsHeader,
     NoHeaderRow,
+    FreezeColumns,
+    UnfreezeColumns,
     FitColumnWidths,
     ResetColumnWidths,
     /// 行・列の挿入と削除、並べ替え
@@ -302,6 +306,8 @@ pub(super) struct TablePane {
     drag: Option<Drag>,
     /// 見出しにする行（付帯情報の写し。変わったら見せる行を決め直す）。`None` は見出しなし
     header_row: Option<usize>,
+    /// 左から固定する列の数（付帯情報の写し。0 は固定しない。表の列より多ければ、表の列までを固定して描く）
+    frozen_columns: usize,
     /// 付帯情報の読み取り専用か（写し。テキストを変えるかを状態機械が前もって決める。最後の門は `change_text`）
     access: Access,
     /// 絞り込みの条件と入力欄
@@ -312,9 +318,10 @@ pub(super) struct TablePane {
     shown: Shown,
     /// 表にしたときのテキストのカーソル（同じセルのままテキストに戻ったら、その位置へ戻す）
     entry: TableEntry,
-    /// 表を置いた場所の上端（ウインドウの座標。描くたびに入れる）。固定した見出しの行の、最後の列より右の
-    /// 右クリックを見分ける（その行の要素は `DataTable` のもので、右クリックを受けない）
-    top: Rc<Cell<Pixels>>,
+    /// 表を置いた場所（ウインドウの座標。描くたびに入れる）。上端で、固定した見出しの行の、最後の列より右の
+    /// 右クリックを見分ける（その行の要素は `DataTable` のもので、右クリックを受けない）。幅で、列を固定できるかを
+    /// 決める
+    area: Rc<Cell<gpui_kit::Bounds<Pixels>>>,
     /// 表の中で右ボタンを押した所。セル・行番号・列の名前が受けたら消し、受けなければセルのない所のメニューを出す
     right_press: Option<Point<Pixels>>,
     /// 縦線の `canvas` が置かれた場所（テストが、表の場所に重なっていることを確かめる）
@@ -368,7 +375,7 @@ impl TablePane {
     #[cfg(feature = "scene-player")]
     pub(super) fn uncovered_top(&self, row: usize, cx: &App) -> Pixels {
         let height = metrics::row_height(cx.theme().mono_font_size);
-        let top = self.top.get();
+        let top = self.area.get().top();
         match self.header_row() {
             Some(header_row) if header_row != row => top + height * 2.,
             _ => top + height,
@@ -379,7 +386,7 @@ impl TablePane {
     /// キーガイドの帯がカーソルの行にかかるかを見る。見せる行にないときは `None`
     pub(super) fn cursor_row_span(&self, cx: &App) -> Option<(Pixels, Pixels)> {
         let height = metrics::row_height(cx.theme().mono_font_size);
-        let top = self.top.get();
+        let top = self.area.get().top();
         let row = self.table.cursor().row;
         let header_row = self.header_row();
         // 見出しは、列の名前の段と、その下に固定した行
@@ -441,6 +448,11 @@ impl TablePane {
         header_row_in(&self.data.sheet, self.header_row)
     }
 
+    /// 固定して描く列の数（表の列までにしたもの）
+    fn frozen_columns(&self) -> usize {
+        self.frozen_columns.min(self.data.sheet.column_count())
+    }
+
     /// 条件に合った行の数と、すべての行の数（どちらも見出しの行を除く）
     fn counts(&self) -> (usize, usize) {
         let header_row = self.header_row();
@@ -449,12 +461,22 @@ impl TablePane {
     }
 
     /// 付帯情報の写しを入れ直す（付帯情報に起きたことを当てるたびに来る。同じなら何もしない）。
-    /// 見出しの行が変わっていたら、見せる行を決め直して描くための写しも入れ直す
-    pub(super) fn set_document(&mut self, access: Access, header_row: Option<usize>, cx: &mut App) {
+    /// 見出しの行が変わっていたら見せる行を決め直し、見出しの行か固定する列が変わっていたら描くための写しも入れ直す
+    pub(super) fn set_document(
+        &mut self,
+        access: Access,
+        header_row: Option<usize>,
+        frozen_columns: usize,
+        cx: &mut App,
+    ) {
         self.access = access;
+        let refrozen = self.frozen_columns != frozen_columns;
+        self.frozen_columns = frozen_columns;
         if self.header_row != header_row {
             self.header_row = header_row;
             self.refresh_shown();
+            self.sync_view(cx);
+        } else if refrozen {
             self.sync_view(cx);
         }
     }

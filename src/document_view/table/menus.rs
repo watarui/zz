@@ -4,7 +4,7 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
-use zz_core::app::table::{Selection, TableEvent};
+use zz_core::app::table::{Notice, Selection, TableEvent};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
@@ -62,7 +62,7 @@ fn sort_entries(read_only: bool) -> Vec<Entry> {
 #[derive(Debug, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "互いに関わらない 4 つの様子で、それぞれが別の項目を選べなくする"
+    reason = "互いに関わらない 5 つの様子で、それぞれが別の項目を選べなくする"
 )]
 pub(in crate::document_view) struct MenuContext {
     pub(in crate::document_view) read_only: bool,
@@ -71,6 +71,8 @@ pub(in crate::document_view) struct MenuContext {
     /// カーソルの行が見出しの行か
     pub(in crate::document_view) on_header_row: bool,
     pub(in crate::document_view) has_header_row: bool,
+    /// 列を固定しているか
+    pub(in crate::document_view) has_frozen_columns: bool,
 }
 
 impl MenuContext {
@@ -82,6 +84,7 @@ impl MenuContext {
             TableMenuState::DisabledWithoutFilter => !self.filtering,
             TableMenuState::DisabledOnHeaderRow => self.on_header_row,
             TableMenuState::DisabledWithoutHeaderRow => !self.has_header_row,
+            TableMenuState::DisabledWithoutFrozenColumns => !self.has_frozen_columns,
         }
     }
 }
@@ -105,11 +108,13 @@ impl MenuScope {
             | TableMenuGroup::CopyAs
             | TableMenuGroup::Paste
             | TableMenuGroup::Columns
-            | TableMenuGroup::FilterByCell => Self::Cell,
+            | TableMenuGroup::FilterByCell
+            | TableMenuGroup::FreezeColumns => Self::Cell,
             TableMenuGroup::Rows | TableMenuGroup::HeaderRow => Self::Row,
             TableMenuGroup::Sort
             | TableMenuGroup::Filter
             | TableMenuGroup::NoHeaderRow
+            | TableMenuGroup::UnfreezeColumns
             | TableMenuGroup::View
             | TableMenuGroup::Palette => Self::Outside,
         }
@@ -170,6 +175,10 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
             .collect(),
         joined(&[TableMenuGroup::FilterByCell, TableMenuGroup::Filter]),
         joined(&[TableMenuGroup::HeaderRow, TableMenuGroup::NoHeaderRow]),
+        joined(&[
+            TableMenuGroup::FreezeColumns,
+            TableMenuGroup::UnfreezeColumns,
+        ]),
         group(TableMenuGroup::View),
         group(TableMenuGroup::Palette),
     ])
@@ -244,6 +253,8 @@ impl TablePane {
                 self.set_header_row(Some(row), window, cx)
             }
             TableOp::NoHeaderRow => self.set_header_row(None, window, cx),
+            TableOp::FreezeColumns => self.freeze_columns(cx),
+            TableOp::UnfreezeColumns => self.set_frozen_columns(0, cx),
             TableOp::FitColumnWidths => {
                 self.fit_column_widths(cx);
                 Outcome::default()
@@ -263,10 +274,36 @@ impl TablePane {
         // 付帯情報に入れるのはタブの画面（先に当てる）。表の写しはここで入れ直す（見せる行も決め直す。
         // 固定した行は絞り込んでも見せる）
         let mut outcome = Outcome::from(TablePaneEffect::SetHeaderRow(row));
-        self.set_document(self.access, row, cx);
+        self.set_document(self.access, row, self.frozen_columns, cx);
         // そのあとで、カーソルを見える行に合わせる
         outcome.extend(self.handled(TableEvent::Filtered, window, cx));
         outcome
+    }
+
+    /// 左の列からカーソルの列までを固定する。テキストは変えないので、読み取り専用のタブでも使える。
+    /// 固定する列（と行番号の列）の幅の合計が表の幅より広ければ、固定せずに知らせる（スクロールする所が残らない）。
+    /// 固定したあとでウインドウを狭めたり列を広げたりしたときは、そのままにする
+    fn freeze_columns(&mut self, cx: &mut App) -> Outcome {
+        let count = self.table.cursor().column + 1;
+        let width = self.data_table.read(cx).delegate().frozen_width(count);
+        let table = self.area.get().size.width;
+        if width >= table {
+            log::debug!("table: {count} columns not frozen ({width} wide, the table {table})");
+            return Outcome::from(TablePaneEffect::Notify(Notice::FrozenColumnsTooWide));
+        }
+        self.set_frozen_columns(count, cx)
+    }
+
+    /// 左から固定する列の数を変える（0 は固定しない）。付帯情報に入れるのはタブの画面、表の写しはここで入れ直す
+    fn set_frozen_columns(&mut self, count: usize, cx: &mut App) -> Outcome {
+        log::debug!("table: {count} columns frozen");
+        self.set_document(self.access, self.header_row, count, cx);
+        // 横にスクロールする所は、固定した列のすぐ右の列から見せる（前に右へスクロールしていた分のまま、
+        // 間の列が隠れないように）。カーソルがスクロールする所にあれば、そのあとで見える所まで動かす
+        self.data_table
+            .update(cx, |data_table, cx| data_table.scroll_to_col(count + 1, cx));
+        self.reveal_cursor(false, true, cx);
+        Outcome::from(TablePaneEffect::FreezeColumns(count))
     }
 
     /// 右クリックした: 選んでいる範囲の外なら、その場所（セル・行・列）を選んでから、
@@ -305,6 +342,7 @@ impl TablePane {
             filtering: self.filter.is_filtering(),
             on_header_row: self.header_row == Some(self.table.cursor().row),
             has_header_row: self.header_row.is_some(),
+            has_frozen_columns: self.frozen_columns() > 0,
         }
     }
 }
@@ -316,14 +354,16 @@ mod tests {
     use zz_core::app::table::Shape;
     use zz_core::sheet::Rect;
 
-    /// 右クリックしたときの表の様子の 16 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無）
+    /// 右クリックしたときの表の様子の 32 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無・
+    /// 列の固定の有無）
     fn every_clicked() -> Vec<MenuContext> {
-        (0..16)
+        (0..32)
             .map(|bits: u8| MenuContext {
                 read_only: bits & 1 != 0,
                 filtering: bits & 2 != 0,
                 on_header_row: bits & 4 != 0,
                 has_header_row: bits & 8 != 0,
+                has_frozen_columns: bits & 16 != 0,
             })
             .collect()
     }
@@ -337,31 +377,41 @@ mod tests {
             TableMenuState::DisabledWithoutFilter,
             TableMenuState::DisabledOnHeaderRow,
             TableMenuState::DisabledWithoutHeaderRow,
+            TableMenuState::DisabledWithoutFrozenColumns,
         ];
-        let clicked = |read_only, filtering, on_header_row, has_header_row| MenuContext {
-            read_only,
-            filtering,
-            on_header_row,
-            has_header_row,
-        };
+        let clicked =
+            |read_only, filtering, on_header_row, has_header_row, has_frozen_columns| MenuContext {
+                read_only,
+                filtering,
+                on_header_row,
+                has_header_row,
+                has_frozen_columns,
+            };
         let disables = |clicked: MenuContext| states.map(|state| clicked.disables(state));
-        // 書き換えられて、絞り込んでいて、見出しの行のほかを右クリックした: どれも選べる
-        assert_eq!(disables(clicked(false, true, false, true)), [false; 5]);
+        // 書き換えられて、絞り込んでいて、列を固定していて、見出しの行のほかを右クリックした: どれも選べる
         assert_eq!(
-            disables(clicked(true, true, false, true)),
-            [false, true, false, false, false]
+            disables(clicked(false, true, false, true, true)),
+            [false; 6]
         );
         assert_eq!(
-            disables(clicked(false, false, false, true)),
-            [false, false, true, false, false]
+            disables(clicked(true, true, false, true, true)),
+            [false, true, false, false, false, false]
         );
         assert_eq!(
-            disables(clicked(false, true, true, true)),
-            [false, false, false, true, false]
+            disables(clicked(false, false, false, true, true)),
+            [false, false, true, false, false, false]
         );
         assert_eq!(
-            disables(clicked(false, true, false, false)),
-            [false, false, false, false, true]
+            disables(clicked(false, true, true, true, true)),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            disables(clicked(false, true, false, false, true)),
+            [false, false, false, false, true, false]
+        );
+        assert_eq!(
+            disables(clicked(false, true, false, true, false)),
+            [false, false, false, false, false, true]
         );
     }
 
@@ -386,23 +436,24 @@ mod tests {
 
     /// セルのない所のメニューは、そこにあるものに当たる項目だけを、区切りを余らせずに並べる。行のセルのない所
     /// （最後の列より右）は行に当てる項目とセルによらない項目、行もない所はセルによらない項目だけ
-    /// （セルの値・セルの選択・列に当てる項目と「この列で並べ替え」は出さない）
+    /// （セルの値・セルの選択・列に当てる項目（ここまでの列を固定も）と「この列で並べ替え」は出さない）
     #[test]
     fn menus_without_a_cell_show_only_what_applies_there() {
         use crate::actions::{
             ClearFilter, DeleteRows, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
-            OpenSort, ToggleCommandPalette, ToggleTable, UseThisRowAsHeader,
+            OpenSort, ToggleCommandPalette, ToggleTable, UnfreezeColumns, UseThisRowAsHeader,
         };
         let names = |actions: &[&dyn gpui_kit::Action]| -> Vec<&'static str> {
             let mut names: Vec<&str> = actions.iter().map(|action| action.name()).collect();
             names.sort_unstable();
             names
         };
-        let table: [&dyn gpui_kit::Action; 6] = [
+        let table: [&dyn gpui_kit::Action; 7] = [
             &OpenSort,
             &OpenFilter,
             &ClearFilter,
             &NoHeaderRow,
+            &UnfreezeColumns,
             &ToggleTable,
             &ToggleCommandPalette,
         ];

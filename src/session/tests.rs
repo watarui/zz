@@ -32,6 +32,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
                 len: 42,
                 inode: Some(1_234_567),
             }),
+            frozen_columns: 2,
         },
         text: text.map(Arc::from),
         cursor: 7,
@@ -85,7 +86,7 @@ mod round_trip {
             any::<bool>(),
             any::<bool>(),
             options(),
-            proptest::option::of(any::<usize>()),
+            (proptest::option::of(any::<usize>()), any::<usize>()),
             proptest::option::of(stamp()),
         )
             .prop_map(
@@ -100,7 +101,7 @@ mod round_trip {
                     unsaved,
                     read_only,
                     options,
-                    header_row,
+                    (header_row, frozen_columns),
                     disk,
                 )| Snapshot {
                     location: path.map_or(Location::Untitled, |path| {
@@ -124,6 +125,7 @@ mod round_trip {
                     options,
                     header_row,
                     disk,
+                    frozen_columns,
                 },
             )
     }

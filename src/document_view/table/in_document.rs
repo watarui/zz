@@ -30,8 +30,9 @@ use super::{
 };
 use crate::actions::{
     ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
-    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
-    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UseThisRowAsHeader,
+    FitColumnWidths, FreezeColumns, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
+    InsertRowBelow, NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable,
+    UnfreezeColumns, UseThisRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -80,10 +81,13 @@ impl DocumentView {
         };
         let wanted = self.document.table(&self.config);
         if wanted == current {
-            // 出したままなら、付帯情報の写し（読み取り専用か・見出しの行）を入れ直す
+            // 出したままなら、付帯情報の写し（読み取り専用か・見出しの行・固定する列）を入れ直す
             let (access, header_row) = (self.document.access(), self.document.header_row());
+            let frozen_columns = self.document.frozen_columns();
             if let Some(pane) = self.body.table() {
-                pane.update(cx, |pane, cx| pane.set_document(access, header_row, cx));
+                pane.update(cx, |pane, cx| {
+                    pane.set_document(access, header_row, frozen_columns, cx);
+                });
             }
             return;
         }
@@ -102,10 +106,9 @@ impl DocumentView {
         self.reset_vim_to_normal(window, cx);
         let (text, offset) = (self.text(cx), self.editor.read(cx).cursor());
         let data = TableData::new(text, delimiter);
-        let (settings, access) = (self.table_settings(), self.document.access());
-        let header_row = self.document.header_row();
-        let pane =
-            cx.new(|cx| TablePane::new(data, offset, settings, access, header_row, window, cx));
+        let settings = self.table_settings();
+        let document = &self.document;
+        let pane = cx.new(|cx| TablePane::new(data, offset, settings, document, window, cx));
         let outcomes = cx.subscribe_in(
             &pane,
             window,
@@ -209,6 +212,9 @@ impl DocumentView {
                 TablePaneEffect::EditBlocked => self.show_edit_blocked(),
                 TablePaneEffect::SetHeaderRow(row) => {
                     self.send_document(DocumentEvent::SetHeaderRow(*row), window, cx);
+                }
+                TablePaneEffect::FreezeColumns(count) => {
+                    self.send_document(DocumentEvent::FreezeColumns(*count), window, cx);
                 }
                 TablePaneEffect::Settled => self.table_settled(window, cx),
                 TablePaneEffect::Refocus => self.sync_focus(window, cx),
@@ -394,6 +400,8 @@ impl DocumentView {
         let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
         let element = on::<UseThisRowAsHeader>(element, TableOp::UseThisRowAsHeader, cx);
         let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
+        let element = on::<FreezeColumns>(element, TableOp::FreezeColumns, cx);
+        let element = on::<UnfreezeColumns>(element, TableOp::UnfreezeColumns, cx);
         let element = on::<FitColumnWidths>(element, TableOp::FitColumnWidths, cx);
         let element = on::<ResetColumnWidths>(element, TableOp::ResetColumnWidths, cx);
         let element = on::<InsertRowAbove>(element, TableOp::Do(TableAction::InsertRowAbove), cx);
@@ -554,6 +562,13 @@ impl DocumentView {
         Some((cursor.row, cursor.column))
     }
 
+    /// 表が左に固定して描いている列の数（描くための写し）
+    pub(in crate::document_view) fn table_frozen_columns(&self, cx: &App) -> usize {
+        self.body.table().map_or(0, |pane| {
+            pane.read(cx).data_table.read(cx).delegate().frozen
+        })
+    }
+
     /// 選んでいる範囲（上・左・下・右）
     pub(in crate::document_view) fn table_selection(
         &self,
@@ -668,7 +683,8 @@ impl DocumentView {
             .found_color(pos, &colors)
     }
 
-    /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と列
+    /// 表が最後に配置した、本体の見えている行（固定した行を除いて数えた番号）と、横にスクロールする所の見えている
+    /// 列（セルの列。左に固定した列は含めない）
     pub(in crate::document_view) fn table_visible(
         &self,
         cx: &App,
@@ -676,7 +692,11 @@ impl DocumentView {
         self.body.table().map_or((0..0, 0..0), |pane| {
             let data_table = pane.read(cx).data_table.read(cx);
             let visible = data_table.visible_range();
-            (visible.rows().clone(), visible.cols().clone())
+            let frozen = data_table.delegate().frozen;
+            (
+                visible.rows().clone(),
+                super::render::scrolled_columns(visible.cols(), frozen),
+            )
         })
     }
 

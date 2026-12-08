@@ -2,8 +2,8 @@
 //!
 //! 行が表の場所を埋めないとき、セルの右の線（セルが自分で引く）は最後の行で切れる。その下から表の場所の下端まで、
 //! 同じ位置に線だけを引く（行やセルは作らないので、押す・選ぶは変わらない）。表の上に重ねる 1 枚の `canvas` で、
-//! `DataTable` がこの描画で配置したあと（prepaint）に、列の幅・横と縦のスクロール・左に固定した行番号の列から位置を
-//! 決める。行が表の場所を埋めていれば何も引かない（列の幅を読む前にやめる）。
+//! `DataTable` がこの描画で配置したあと（prepaint）に、列の幅・横と縦のスクロール・左に固定した行番号の列と列から
+//! 位置を決める。行が表の場所を埋めていれば何も引かない（列の幅を読む前にやめる）。
 //!
 //! セルの位置は、GPUI が置くのと同じく画面の画素にそろえて求める（列の幅は端数を持つ。`DataTable` は各列を
 //! 端数のままの位置に置き、GPUI がそれを画素にそろえる。そろえずに足すと、線がセルの線から半画素ずれる）。
@@ -31,6 +31,8 @@ struct Placement {
     scroll_y: Pixels,
     /// 左に固定した行番号の列の幅
     number: Pixels,
+    /// 行番号の列の右に固定した列の数（横にスクロールしない）
+    frozen: usize,
     /// 横のスクロール量（右へスクロールすると負）
     scroll_x: Pixels,
 }
@@ -52,7 +54,8 @@ impl Placement {
     }
 
     /// 引く線（線の幅は 1 ピクセル。セルの右の線と同じく、列の右端の 1 ピクセル）。`widths` は行番号の列の右から
-    /// 並ぶ列の幅（左から）。行番号の列に隠れた所と、表の場所の右より先には引かない。`snap` は画素にそろえる
+    /// 並ぶ列の幅（左から）。はじめの `frozen` 個は固定した列で、横にスクロールしない。行番号の列と固定した列に
+    /// 隠れた所と、表の場所の右より先には引かない。`snap` は画素にそろえる
     fn lines(
         self,
         widths: impl IntoIterator<Item = Pixels>,
@@ -68,14 +71,26 @@ impl Placement {
         let left = snap(self.area.left() + self.number);
         let mut lines = vec![line(left)];
         // 列の左端（端数のまま足す）。列は左端を画素にそろえて置き、幅も画素にそろえる
-        let mut origin = left + self.scroll_x;
+        let mut origin = left;
+        let mut widths = widths.into_iter();
+        for width in widths.by_ref().take(self.frozen) {
+            let right = snap(origin) + snap(width);
+            origin += width;
+            if right - px(1.) >= self.area.right() {
+                return lines;
+            }
+            lines.push(line(right));
+        }
+        // スクロールする列は、固定した列の右端から
+        let fixed = snap(origin);
+        origin += self.scroll_x;
         for width in widths {
             let right = snap(origin) + snap(width);
             origin += width;
             if right - px(1.) >= self.area.right() {
                 break;
             }
-            if right > left {
+            if right > fixed {
                 lines.push(line(right));
             }
         }
@@ -138,6 +153,7 @@ impl TablePane {
                 .offset()
                 .y,
             number: data_table.col_width(0).unwrap_or_default(),
+            frozen: delegate.frozen,
             scroll_x: data_table.horizontal_scroll_handle.offset().x,
         };
         // 表の列は、行番号の列の分だけ 1 つずれる（幅は、行が埋めていないときにだけ読む）
@@ -162,6 +178,7 @@ mod tests {
             row_height: px(10.),
             scroll_y: px(0.),
             number: px(30.),
+            frozen: 0,
             scroll_x: px(scroll_x),
         }
     }
@@ -221,6 +238,27 @@ mod tests {
         let lines = placement(2, -70.).lines([px(50.), px(60.), px(100.), px(100.)], exact);
         // 列の右端は 10・70・170・270（行番号の列の右端 30 より左の 10 は隠れ、270 は右より先）
         assert_eq!(xs(&lines), [29., 69., 169.]);
+    }
+
+    /// 固定した列の線は横にスクロールしても動かず、スクロールする列の線は、固定した列の右端より左では引かない
+    #[test]
+    fn frozen_columns_keep_their_lines_while_scrolling() {
+        let frozen = Placement {
+            frozen: 1,
+            ..placement(2, -70.)
+        };
+        let lines = frozen.lines([px(50.), px(60.), px(100.), px(100.)], exact);
+        // 固定した列の右端は 80。スクロールする列の右端は 80 - 70 + 60 = 70（隠れる）・170・270（右より先）
+        assert_eq!(xs(&lines), [29., 79., 169.]);
+        // 固定した列が表の場所の右より先まであれば、そこまで
+        let wide = Placement {
+            frozen: 2,
+            ..placement(2, 0.)
+        };
+        assert_eq!(
+            xs(&wide.lines([px(100.), px(100.), px(50.)], exact)),
+            [29., 129.]
+        );
     }
 
     /// 端数のある幅: 列の左端と幅をそれぞれ画素にそろえてから足す（端数を足し合わせてからそろえるのとは違う）

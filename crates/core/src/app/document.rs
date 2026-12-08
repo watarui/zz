@@ -288,6 +288,8 @@ pub enum DocumentEvent {
     ToggleReadOnly,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし（どの行も本文として並べ替え・絞り込む）
     SetHeaderRow(Option<usize>),
+    /// CSV / TSV の表で、左から何列を固定するか（横にスクロールしても残す。0 は固定しない）
+    FreezeColumns(usize),
     /// ファイルの git の状態を読んだ（`None` はリポジトリの外か、読めなかった）。ファイルを開いてから初めて
     /// 届いたもので、設定（`files.read_only_tracked`）が ON なら、管理されているファイルを読み取り専用にする
     GitRead(Option<FileStatus>),
@@ -504,6 +506,8 @@ pub struct Snapshot {
     /// 起動したときもこれと比べ、閉じている間にほかで書き換えられたことに気づく。ファイルを読み直して戻すタブは、
     /// Shell が読む前に取った印に置き換えてから戻す
     pub disk: Option<DiskStamp>,
+    /// 表で左から固定する列の数（0 は固定しない）
+    pub frozen_columns: usize,
 }
 
 /// ステータスバーに出す改行コードの状態
@@ -547,6 +551,8 @@ pub struct Document {
     reads: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
     header_row: Option<usize>,
+    /// CSV / TSV の表で左から固定する列の数（0 は固定しない。表の列より多くてもよい。描くときに表の列までにする）
+    frozen_columns: usize,
     /// 次に届くテキストの変化が何によるものか
     next_change: ChangeSource,
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
@@ -601,6 +607,15 @@ impl Default for Document {
     }
 }
 
+/// 付帯情報の 1 つ（`slot`）を `value` にする。変わったときだけ残してもらう（同じ値なら何も頼まない）
+fn persist_change<T: PartialEq>(slot: &mut T, value: T) -> Vec<DocumentEffect> {
+    if *slot == value {
+        return Vec::new();
+    }
+    *slot = value;
+    vec![DocumentEffect::Persist]
+}
+
 impl Document {
     /// 空の無題のタブ
     #[must_use]
@@ -622,6 +637,7 @@ impl Document {
             saves: 0,
             reads: 0,
             header_row: Some(0),
+            frozen_columns: 0,
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
             disk: None,
@@ -685,6 +701,7 @@ impl Document {
             size: TextSize::of(text),
             header_row: snapshot.header_row,
             disk: snapshot.disk,
+            frozen_columns: snapshot.frozen_columns,
             ..Self::untitled()
         }
     }
@@ -704,6 +721,7 @@ impl Document {
             options: self.options,
             header_row: self.header_row,
             disk: self.disk,
+            frozen_columns: self.frozen_columns,
         }
     }
 
@@ -878,6 +896,12 @@ impl Document {
     #[must_use]
     pub fn header_row(&self) -> Option<usize> {
         self.header_row
+    }
+
+    /// CSV / TSV の表で左から固定する列の数（0 は固定しない）
+    #[must_use]
+    pub fn frozen_columns(&self) -> usize {
+        self.frozen_columns
     }
 
     #[must_use]
@@ -1084,13 +1108,8 @@ impl Document {
                 self.tracked_check = TrackedCheck::Done;
                 vec![Notify(notice), Persist]
             }
-            DocumentEvent::SetHeaderRow(row) => {
-                if self.header_row == row {
-                    return Vec::new();
-                }
-                self.header_row = row;
-                vec![Persist]
-            }
+            DocumentEvent::SetHeaderRow(row) => persist_change(&mut self.header_row, row),
+            DocumentEvent::FreezeColumns(count) => persist_change(&mut self.frozen_columns, count),
             DocumentEvent::GitRead(status) => self.git_read(status, config),
         }
     }

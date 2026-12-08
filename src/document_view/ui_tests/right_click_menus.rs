@@ -23,7 +23,7 @@ use super::super::body_menu;
 use super::super::menu_parts::Entry;
 use super::super::table::{self, MenuContext, MenuScope, column_label_id, row_number_id};
 use super::{act, cell, cursor, draft, keys, mode, painted, selected, selection, table, text};
-use crate::actions::{FilterByCellValue, NoHeaderRow, ToggleReadOnly};
+use crate::actions::{FilterByCellValue, FreezeColumns, NoHeaderRow, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::set_clipboard;
 
@@ -147,47 +147,54 @@ fn the_text_menu_follows_the_command_table(cx: &mut TestAppContext) {
 }
 
 /// 表のセルのメニューは表のセルの並びどおりに出て、選べない項目は右クリックしたときの表の様子
-/// （読み取り専用か・絞り込んでいるか・見出しの行の上か・見出しの行があるか）に合う
+/// （読み取り専用か・絞り込んでいるか・見出しの行の上か・見出しの行があるか・列を固定しているか）に合う
 #[gpui_kit::test]
 fn the_table_menu_follows_the_clicked_table(cx: &mut TestAppContext) {
     let (_view, cx) = open_in_root(cx, "a.csv", "a,b\nc,d\nc,e\n", table);
-    let expected = |read_only, filtering, on_header_row, has_header_row| {
+    let expected = |read_only, filtering, on_header_row, has_header_row, has_frozen_columns| {
         lines(table::table_menu(
             MenuContext {
                 read_only,
                 filtering,
                 on_header_row,
                 has_header_row,
+                has_frozen_columns,
             },
             MenuScope::Cell,
         ))
     };
     assert_eq!(
         right_click_menu(cx, cell(1, 1)),
-        expected(false, false, false, true)
+        expected(false, false, false, true, false)
     );
     // 見出しの行の上
     assert_eq!(
         right_click_menu(cx, cell(0, 1)),
-        expected(false, false, true, true)
+        expected(false, false, true, true, false)
     );
     // 絞り込んでいる
     let _ = right_click_menu(cx, cell(1, 0));
     act(cx, FilterByCellValue);
     assert_eq!(
         right_click_menu(cx, cell(1, 0)),
-        expected(false, true, false, true)
+        expected(false, true, false, true, false)
     );
     // 見出しの行がない
     act(cx, NoHeaderRow);
     assert_eq!(
         right_click_menu(cx, cell(1, 0)),
-        expected(false, true, false, false)
+        expected(false, true, false, false, false)
+    );
+    // 列を固定している
+    act(cx, FreezeColumns);
+    assert_eq!(
+        right_click_menu(cx, cell(1, 0)),
+        expected(false, true, false, false, true)
     );
     act(cx, ToggleReadOnly);
     assert_eq!(
         right_click_menu(cx, cell(1, 0)),
-        expected(true, true, false, false)
+        expected(true, true, false, false, true)
     );
 }
 
@@ -213,7 +220,7 @@ fn press_item(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
-/// 読み取り専用でも絞り込んでもいない、見出しの行がある表の、`scope` のメニューの並び
+/// 読み取り専用でも絞り込んでもおらず、列を固定していない、見出しの行がある表の、`scope` のメニューの並び
 fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
     lines(table::table_menu(
         MenuContext {
@@ -221,6 +228,7 @@ fn table_lines(scope: MenuScope, on_header_row: bool) -> Vec<String> {
             filtering: false,
             on_header_row,
             has_header_row: true,
+            has_frozen_columns: false,
         },
         scope,
     ))

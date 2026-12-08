@@ -7,7 +7,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::table::{TableEvent as DataTableEvent, TableState};
 use gpui_kit::{AppContext as _, Context, Window};
-use zz_core::app::document::Access;
+use zz_core::app::document::Document;
 use zz_core::app::table::{self, Settings};
 use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
@@ -19,16 +19,18 @@ use super::sort_bar::SortBar;
 use super::{TableData, TablePane, header_row_in};
 
 impl TablePane {
-    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`access` `header_row` は付帯情報の写し）
+    /// 表を作る（`offset` は表にしたときのテキストのカーソル。`document` からは、読み取り専用か・見出しの行・
+    /// 固定する列を写す）
     pub(super) fn new(
         data: TableData,
         offset: usize,
         settings: Settings,
-        access: Access,
-        header_row: Option<usize>,
+        document: &Document,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (access, header_row) = (document.access(), document.header_row());
+        let frozen_columns = document.frozen_columns();
         let data = Rc::new(data);
         let cell_editor = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -49,7 +51,10 @@ impl TablePane {
             cx.weak_entity(),
             data.clone(),
             cell_editor.clone(),
-            header_row_in(&data.sheet, header_row),
+            (
+                header_row_in(&data.sheet, header_row),
+                frozen_columns.min(data.sheet.column_count()),
+            ),
             cx.theme().mono_font_size,
         );
         let (filter, filtered) = FilterBar::new(window, cx);
@@ -80,10 +85,11 @@ impl TablePane {
             cell_editor,
             drag: None,
             header_row,
+            frozen_columns,
             access,
             filter,
             sort,
-            top: Rc::default(),
+            area: Rc::default(),
             right_press: None,
             #[cfg(test)]
             lines_area: std::cell::Cell::default(),

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3331db74b57224a03b4d8c0b35a7678d9e88d30957c585e3e3b3d0e7f4dd3338 # shrinks to case = Case { text: "\nb\ta\tb\"bb\"", delimiter: Comma, shown: Shown(All(2)), header_row: None, body: 0..2, frozen: 1, columns: 0..0, ranges: [5..6], current: None }

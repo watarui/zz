@@ -325,10 +325,15 @@ impl DataTableDelegate for TableDelegate {
             .p_0()
             .movable(false)
             .selectable(false);
+        // 行番号の列と、そのすぐ右の固定した列は、横にスクロールしない
         if col_ix == 0 {
-            column.fixed_left().resizable(false)
+            return column.fixed_left().resizable(false);
+        }
+        let column = column.min_width(px(24.)).max_width(px(MAX_FITTED_WIDTH));
+        if col_ix <= self.frozen {
+            column.fixed_left()
         } else {
-            column.min_width(px(24.)).max_width(px(MAX_FITTED_WIDTH))
+            column
         }
     }
 

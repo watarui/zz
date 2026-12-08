@@ -281,6 +281,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot edit: the tab is read-only",
         "読み取り専用のため編集できません",
     ),
+    (
+        "Cannot freeze: the columns up to here are wider than the table",
+        "ここまでの列は表より広いため固定できません",
+    ),
     ("Cannot locate the file", "ファイルの場所が分かりません"),
     (
         "Cannot locate the settings file (HOME is not set)",
@@ -711,6 +715,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Forward to just before a character on the line",
         "行の中の、次に打つ文字の手前まで進む",
     ),
+    ("Freeze Columns up to Here", "ここまでの列を固定"),
     (
         "Go back to an older place in the jump list",
         "ジャンプリストを古い位置へ戻る",
@@ -1859,6 +1864,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table: Filter Rows", "表: 絞り込み"),
     ("Table: Filter by Cell Value", "表: このセルの値で絞り込み"),
     ("Table: Fit Column Widths", "表: 列の幅を中身に合わせる"),
+    ("Table: Freeze Columns up to Here", "表: ここまでの列を固定"),
     ("Table: Insert Column Left", "表: 左に列を挿入"),
     ("Table: Insert Column Right", "表: 右に列を挿入"),
     ("Table: Insert Row Above", "表: 上に行を挿入"),
@@ -1870,6 +1876,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表: この列で並べ替え（{}）",
     ),
     ("Table: Sort…", "表: 並べ替え…"),
+    ("Table: Unfreeze Columns", "表: 列の固定をやめる"),
     ("Table: Use This Row as Header", "表: この行を見出しにする"),
     (
         "Tabs you are not looking at are checked when you look at them, so coming back to the window does not read every open file. A notice does not stop your typing as a question does",
@@ -2172,6 +2179,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Undo all the changes on the last changed line",
         "最後に変えた行の変更をまとめて戻す",
     ),
+    ("Unfreeze Columns", "列の固定をやめる"),
     ("Unified View", "上下に並べる"),
     (
         "Unknown comparison: {} (use az, num, date or len)",

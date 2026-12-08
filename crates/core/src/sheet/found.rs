@@ -30,12 +30,15 @@ pub enum Hit {
 ///
 /// 行は、画面に並べる行（絞り込みで隠した行を除く）のうち、固定して描く見出しの行と、スクロールする本体の
 /// `body` 番目の行。本体の番号は、固定した行を除いて数える（[`Shown::nth_without`]。表のコンポーネントが
-/// 描く行の番号と同じ）
+/// 描く行の番号と同じ）。
+///
+/// 列は、左に固定した `frozen` 個の列（いつも見えている）と、横にスクロールする所の `columns` の列
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewport<'a> {
     pub displayed: &'a Shown,
     pub header_row: Option<usize>,
     pub body: Range<usize>,
+    pub frozen: usize,
     pub columns: Range<usize>,
 }
 
@@ -96,9 +99,13 @@ impl Found {
 pub fn found_cells(sheet: &Sheet, viewport: &Viewport<'_>, matches: Matches<'_>) -> Found {
     let current = matches.current.and_then(|index| matches.ranges.get(index));
     let mut cells = HashMap::new();
+    // スクロールする所の列は、固定した列と重ならないように、そのあとから
+    let frozen = viewport.frozen;
+    let scrolled = viewport.columns.start.max(frozen)..viewport.columns.end;
     for row in viewport.rows(sheet) {
-        let end = viewport.columns.end.min(sheet.row_cell_count(row));
-        for column in viewport.columns.start..end {
+        let in_row = sheet.row_cell_count(row);
+        let columns = (0..frozen).chain(scrolled.clone());
+        for column in columns.take_while(|&column| column < in_row) {
             let pos = CellPos::new(row, column);
             let Some(cell) = sheet.cell_range(pos) else {
                 continue;
@@ -155,6 +162,7 @@ mod tests {
             displayed: &shown,
             header_row: Some(0),
             body,
+            frozen: 0,
             columns,
         };
         sorted(&found_cells(
@@ -230,6 +238,34 @@ mod tests {
     }
 
     #[test]
+    fn frozen_columns_are_searched_wherever_the_view_scrolls() {
+        let sheet = Sheet::parse("a,b,c,d\na,b,a,b\n", Delimiter::Comma);
+        let shown = Shown::all(sheet.row_count());
+        // 1 列目を固定して、スクロールする所は 3〜4 列目
+        let viewport = Viewport {
+            displayed: &shown,
+            header_row: None,
+            body: 0..2,
+            frozen: 1,
+            columns: 2..4,
+        };
+        let found = found_cells(
+            &sheet,
+            &viewport,
+            Matches {
+                ranges: &[0..1, 2..3, 8..9, 12..13],
+                current: None,
+            },
+        );
+        // 0 行目と 1 行目の a（固定した列）と、1 行目の 3 列目の a。スクロールの外の 2 列目（0 行目の b）は
+        // 調べない
+        assert_eq!(
+            sorted(&found),
+            [(0, 0, Hit::Match), (1, 0, Hit::Match), (1, 2, Hit::Match)]
+        );
+    }
+
+    #[test]
     fn hidden_rows_are_not_searched() {
         let sheet = Sheet::parse(TABLE, Delimiter::Comma);
         let ranges = [14..19, 34..39];
@@ -239,6 +275,7 @@ mod tests {
             displayed: &shown,
             header_row: Some(0),
             body: 0..9,
+            frozen: 0,
             columns: 0..2,
         };
         let found = found_cells(
@@ -297,6 +334,7 @@ mod tests {
             displayed: &shown,
             header_row: None,
             body: 2..10,
+            frozen: 0,
             columns: 1..4,
         };
         let found = found_cells(
@@ -346,6 +384,7 @@ mod tests {
         shown: Shown,
         header_row: Option<usize>,
         body: Range<usize>,
+        frozen: usize,
         columns: Range<usize>,
         ranges: Vec<Range<usize>>,
         current: Option<usize>,
@@ -367,20 +406,32 @@ mod tests {
                 shown,
                 prop::option::of(0..rows + 1),
                 (0..rows + 2, 0..rows + 2),
-                (0..6_usize, 0..6_usize),
+                (0..4_usize, 0..6_usize, 0..6_usize),
                 ranges_in(len),
                 prop::option::of(0..8_usize),
             )
                 .prop_map(
-                    |(text, delimiter, shown, header_row, (a, b), (c, d), ranges, current)| Case {
+                    |(
                         text,
                         delimiter,
                         shown,
                         header_row,
-                        body: a.min(b)..a.max(b),
-                        columns: c.min(d)..c.max(d),
+                        (a, b),
+                        (frozen, c, d),
                         ranges,
                         current,
+                    )| {
+                        Case {
+                            text,
+                            delimiter,
+                            shown,
+                            header_row,
+                            body: a.min(b)..a.max(b),
+                            frozen,
+                            columns: c.min(d)..c.max(d),
+                            ranges,
+                            current,
+                        }
                     },
                 )
         })
@@ -391,12 +442,13 @@ mod tests {
         /// 選んでいる一致を含むセルだけが `Current`
         #[test]
         fn found_cells_are_exactly_the_cells_in_view_containing_a_match(case in case()) {
-            let Case { text, delimiter, shown, header_row, body, columns, ranges, current } = case;
+            let Case { text, delimiter, shown, header_row, body, frozen, columns, ranges, current } = case;
             let sheet = Sheet::parse(&text, delimiter);
-            let viewport = Viewport { displayed: &shown, header_row, body: body.clone(), columns: columns.clone() };
+            let viewport = Viewport { displayed: &shown, header_row, body: body.clone(), frozen, columns: columns.clone() };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current });
 
-            // 見えているセル: 固定した行（表にあれば）と、本体の範囲の見せる行の、範囲の列のうち行にあるもの
+            // 見えているセル: 固定した行（表にあれば）と、本体の範囲の見せる行の、固定した列と範囲の列のうち
+            // 行にあるもの
             let body_rows: Vec<usize> = (0..shown.len_without(header_row))
                 .filter(|index| body.contains(index))
                 .filter_map(|index| shown.nth_without(index, header_row))
@@ -404,7 +456,8 @@ mod tests {
             let in_view = |pos: CellPos| {
                 let row_in_view = header_row.is_some_and(|row| row == pos.row && row < sheet.row_count())
                     || body_rows.contains(&pos.row);
-                row_in_view && columns.contains(&pos.column) && pos.column < sheet.row_cell_count(pos.row)
+                let column_in_view = pos.column < frozen || columns.contains(&pos.column);
+                row_in_view && column_in_view && pos.column < sheet.row_cell_count(pos.row)
             };
             let selected = current.and_then(|index| ranges.get(index));
             for (pos, hit) in found.iter() {
@@ -442,7 +495,7 @@ mod tests {
             let query = Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
             let ranges = query.find_all(&text);
             let shown = Shown::all(sheet.row_count());
-            let viewport = Viewport { displayed: &shown, header_row: None, body: 0..usize::MAX, columns: 0..usize::MAX };
+            let viewport = Viewport { displayed: &shown, header_row: None, body: 0..usize::MAX, frozen: 0, columns: 0..usize::MAX };
             let found = found_cells(&sheet, &viewport, Matches { ranges: &ranges, current: None });
             for row in 0..sheet.row_count() {
                 for column in 0..sheet.row_cell_count(row) {
@@ -465,6 +518,7 @@ mod tests {
             displayed: &shown,
             header_row: Some(0),
             body: 0..3,
+            frozen: 0,
             columns: 0..2,
         };
         let found = |ranges: &[Range<usize>]| {
