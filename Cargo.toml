@@ -10,7 +10,7 @@ members = ["crates/core", "crates/scene", "xtask"]
 default-members = [".", "crates/core", "crates/scene", "xtask"]
 
 [dependencies]
-# GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。
+# GPUI とコンポーネント集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。
 # Tree-sitter の文法は全部入りの `tree-sitter-languages` から、選んでも色が付かない（エディタコンポーネントに
 # 色の付け方がない）C#・Swift・CMake・GraphQL・Protocol Buffers を除いて並べる。メニューにない Astro・Svelte・
 # EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく入れておく

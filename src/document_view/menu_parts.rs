@@ -1,4 +1,4 @@
-//! 右クリックメニュー（本文・表のセル）の項目の並べ方（本文と表のセルが共に使う部品）。
+//! 右クリックメニュー（本文・表のセル）の項目の並べ方（本文と表のセルが共に使う）。
 
 use gpui_kit::Action;
 use gpui_kit::component::native_menu::NativeMenu;

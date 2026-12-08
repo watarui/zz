@@ -1,6 +1,6 @@
 //! パレットの一覧の高さ: 見えている行が、ちょうど [`VISIBLE_ROWS`] 個になるように決める。
 //!
-//! 一覧は上流の部品（gpui-component の `command::CommandState`。`command/state.rs`）が描き、1 行の高さも一覧の
+//! 一覧は上流のコンポーネント（gpui-component の `command::CommandState`。`command/state.rs`）が描き、1 行の高さも一覧の
 //! 余白も上流が決める。こちらから渡せるのは一覧の高さの上限（`Command::max_h`）だけなので、上流の行の形から
 //! 1 行の高さを求め、その [`VISIBLE_ROWS`] 倍に一覧の上下の余白を足した高さを渡す。上流の決め方:
 //!
