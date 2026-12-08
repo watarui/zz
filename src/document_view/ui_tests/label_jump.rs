@@ -9,8 +9,11 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Background, Bounds, Entity, Hsla, Pixels, ScaledPixels, TestAppContext, VisualTestContext, rgb,
+};
 use zz_core::config::AppConfig;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
@@ -96,6 +99,38 @@ fn labels_sit_on_the_character_after_each_match(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 8);
     assert_eq!(places(&view, cx), []);
     assert_eq!(status(&view, cx), "");
+}
+
+/// 札は、札の色（配色で決まる。カーソルの色とは違う）で枠いっぱいに塗る
+#[gpui_kit::test]
+fn labels_are_painted_in_their_own_color(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    let (badge, caret) = cx.update(|_, cx| {
+        let badge = crate::theme::label_badge(cx).expect("the theme is applied");
+        (badge, cx.theme().caret)
+    });
+    let color = Hsla::from(rgb(badge.background.to_u32()));
+    assert_ne!(color, caret);
+    let fill = Background::from(color);
+    keys(cx, "gsba");
+    let shown = places(&view, cx);
+    assert_eq!(shown.len(), 3);
+    cx.update(|window, _| {
+        let quads = window.painted_quads();
+        for (label, bounds) in &shown {
+            // 描く前に画素へ寄せるので、1 画素までのずれは同じ所とみなす
+            let scaled = bounds.scale(window.scale_factor());
+            let near = |a: ScaledPixels, b: ScaledPixels| (a.0 - b.0).abs() <= 1.;
+            let painted = quads.iter().any(|quad| {
+                quad.background == fill
+                    && near(quad.bounds.left(), scaled.left())
+                    && near(quad.bounds.right(), scaled.right())
+                    && near(quad.bounds.top(), scaled.top())
+                    && near(quad.bounds.bottom(), scaled.bottom())
+            });
+            assert!(painted, "{label}: {bounds:?}");
+        }
+    });
 }
 
 /// 候補がなくなる文字は受け取らず、見つからないとエラーの色で知らせる（跳ぶ途中のまま）

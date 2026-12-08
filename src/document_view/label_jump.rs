@@ -1,8 +1,9 @@
 //! 2 文字で跳ぶ（`gs`）の一致と札を、本文に重ねて描く。
 //!
 //! 候補と札は Vim が決める（[`Vim::jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
-//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字の上に、テーマの `primary` の地に `primary_foreground` の 1 文字で
-//! 重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。
+//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字の上に、札の色（[`crate::theme::label_badge`]。カーソルとも検索の印とも
+//! 見分けられる濃い桃色）の地に 1 文字で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、一致の文字には
+//! 少し色が付く。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
 //! 候補は Vim が見えている所から選ぶ（`vim_effects::viewport` が渡す、全部見えている段の見えている文字）。
@@ -17,7 +18,7 @@ use gpui_kit::base::input::EditorState;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, Bounds, ContentMask, Context, Corners, FocusHandle, IntoElement as _, Pixels,
-    ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, size,
+    ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, rgb, size,
 };
 use zz_core::text::{TextSource as _, next_char};
 use zz_core::vim::{ModeKind, Vim};
@@ -55,7 +56,16 @@ impl DocumentView {
         let vim = self.jumping_vim()?;
         let theme = cx.theme();
         let found = theme.warning.opacity(FOUND_ALPHA);
-        let (ground, ink) = (theme.primary, theme.primary_foreground);
+        // 配色を当てる前（テストのウインドウなど）は、テーマの `primary` の地に `primary_foreground` で書く
+        let (ground, ink) = crate::theme::label_badge(cx).map_or(
+            (theme.primary, theme.primary_foreground),
+            |badge| {
+                (
+                    rgb(badge.background.to_u32()).into(),
+                    rgb(badge.text.to_u32()).into(),
+                )
+            },
+        );
         let space = shape(window, " ", ink, cx).width;
         let (matches, spots) = spots(vim, &RopeText(self.editor.read(cx).text()));
         let labels: Vec<(Range<usize>, ShapedLine)> = spots

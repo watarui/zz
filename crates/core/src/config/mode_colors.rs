@@ -1,4 +1,4 @@
-//! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）の色。
+//! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）と、2 文字で跳ぶの札の色。
 //!
 //! モード表示の地の色はモードごとに別々に、次の順で最初に見つかったものを使う:
 //! 1. 設定（`config.toml` の `[vim]` の `normal_color` など）
@@ -9,6 +9,10 @@
 //! キーガイドの案内は、モードに合わせて変わらない 1 色。設定（`[vim]` の `key_guide_color`）、テーマファイルの
 //! `status_bar.key_guide.background`、組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と
 //! 見分けられるように、同梱の色はモードの色と同じ明るさの、色味の薄い灰色にした。
+//!
+//! 2 文字で跳ぶの札（本文の上に重ねる 1 文字）は、テーマファイルの `label_jump.label.background`、組み込みの色
+//! （[`LABEL_DARK`] / [`LABEL_LIGHT`]）の順。カーソル（明るい灰色や青）とも、検索の印（薄い黄色）とも見分けられるよう、
+//! 濃い桃色にした。
 //!
 //! 文字の色は書かせず、地の色から読みやすいものを選ぶ（[`readable_text`]）。
 //! 利用者が地の色だけを変えても、文字が読めなくならないようにするため。
@@ -124,7 +128,13 @@ pub const KEY_GUIDE_DARK: Color = Color::rgb(0xc3, 0xbf, 0xb7);
 /// テーマファイルに書かれていないときの、キーガイドの案内の地の色（明るい配色）。同梱の zz Light と同じ
 pub const KEY_GUIDE_LIGHT: Color = Color::rgb(0xb6, 0xb2, 0xab);
 
-/// モード表示・キーガイドの案内を描く色の組
+/// テーマファイルに書かれていないときの、2 文字で跳ぶの札の地の色（暗い配色）。同梱の zz Dark と同じ
+pub const LABEL_DARK: Color = Color::rgb(0xf8, 0x5d, 0xa5);
+
+/// テーマファイルに書かれていないときの、2 文字で跳ぶの札の地の色（明るい配色）。同梱の zz Light と同じ
+pub const LABEL_LIGHT: Color = Color::rgb(0xc6, 0x2b, 0x7a);
+
+/// モード表示・キーガイドの案内・札を描く色の組
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Badge {
     pub background: Color,
@@ -145,7 +155,8 @@ impl Badge {
 /// 文字の色の候補にするテーマの色
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextColors {
-    /// ステータスバーの地の色（淡い地の上にこの色で書くと、文字を切り抜いたように見える）
+    /// 下の地の色（モード表示とキーガイドの案内はステータスバー、札は本文。淡い地の上にこの色で書くと、
+    /// 文字を切り抜いたように見える）
     pub surface: Color,
     /// 文字色
     pub foreground: Color,
@@ -156,7 +167,7 @@ pub const MIN_CONTRAST: f64 = 4.5;
 
 /// 地の色 `background` の上に書く文字の色。
 ///
-/// テーマの 2 色（ステータスバーの地の色と文字色）のうち、コントラスト比の高いほうを使う（同じなら地の色）。
+/// テーマの 2 色（下の地の色と文字色）のうち、コントラスト比の高いほうを使う（同じなら地の色）。
 /// それでも [`MIN_CONTRAST`] に届かなければ（文字色が中くらいの明るさのテーマなど）、黒と白のうち高いほうにする。
 /// 黒と白のどちらかは、どの色に対しても 4.58:1 以上あるので、結果はいつも [`MIN_CONTRAST`] を満たす
 #[must_use]
@@ -298,6 +309,31 @@ mod tests {
             // キーガイドの案内は、どのモードの色とも違う
             assert!(!backgrounds.contains(&key_guide), "{key_guide}");
         }
+    }
+
+    /// 札の組み込みの色は、zz Dark / zz Light の本文の上でテーマの色の文字が読め、カーソル（灰色や黒）と
+    /// 見分けられるはっきりした色（赤・緑・青の差が大きい）
+    #[test]
+    fn built_in_label_colors_are_vivid_and_readable_on_the_text() {
+        let dark = TextColors {
+            surface: hex("#141414"),
+            foreground: hex("#d2cec6"),
+        };
+        let light = TextColors {
+            surface: hex("#f3f1ec"),
+            foreground: hex("#1c1c1c"),
+        };
+        for (label, text) in [(LABEL_DARK, dark), (LABEL_LIGHT, light)] {
+            let chosen = readable_text(label, text);
+            assert!(label.contrast_ratio(chosen) >= MIN_CONTRAST, "{label}");
+            assert!(chosen == text.surface || chosen == text.foreground);
+            let channels = [label.red(), label.green(), label.blue()];
+            let spread = channels.iter().max().unwrap() - channels.iter().min().unwrap();
+            assert!(spread >= 0x80, "{label}");
+        }
+        // 暗い配色の本文には暗い文字、明るい配色の本文には明るい文字で書く（どちらも本文の地の色）
+        assert_eq!(readable_text(LABEL_DARK, dark), dark.surface);
+        assert_eq!(readable_text(LABEL_LIGHT, light), light.surface);
     }
 
     fn color() -> impl Strategy<Value = Color> {

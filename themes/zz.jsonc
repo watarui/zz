@@ -69,6 +69,8 @@
         "vim.command.background": "#d1b3ca",
         // Key guide hint at the right of the status bar, one color for every mode (config.toml can override it)
         "status_bar.key_guide.background": "#c3bfb7",
+        // Labels of gs (the jump to two typed characters), told apart from the cursor and the search marks
+        "label_jump.label.background": "#f85da5",
         "drop_target.background": "#d2cec61f",
         "base.red": "#c9463d",
         "base.green": "#8f9f80",
@@ -201,6 +203,8 @@
         "vim.command.background": "#c5a6bf",
         // Key guide hint at the right of the status bar, one color for every mode (config.toml can override it)
         "status_bar.key_guide.background": "#b6b2ab",
+        // Labels of gs (the jump to two typed characters), told apart from the cursor and the search marks
+        "label_jump.label.background": "#c62b7a",
         "drop_target.background": "#1c1c1c1a",
         "base.red": "#b8281f",
         "base.green": "#5f7350",
