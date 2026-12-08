@@ -21,7 +21,7 @@ use crate::host::memory::MemoryHost;
 use crate::test_support::{act, settle_frames};
 
 /// 大きいテキストに折り返しを入れる前の知らせ（英語の文）
-const SLOW_SOFT_WRAP: &str = "Large file: wrapping lines may take a while";
+const SLOW_SOFT_WRAP: &str = "Large text: wrapping lines may take a while";
 
 /// 長い 1 行目（折り返せば何段にもなる）と短い 2 行目
 fn long_first_line() -> String {

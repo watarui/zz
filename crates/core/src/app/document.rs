@@ -329,7 +329,7 @@ impl DocumentNotice {
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
-            Self::SlowSoftWrap => Message::new("Large file: wrapping lines may take a while"),
+            Self::SlowSoftWrap => Message::new("Large text: wrapping lines may take a while"),
             // 仮の文言（直すならここと対訳表）。パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
             Self::ChangedOnDisk(KeyStyle::Vim) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",

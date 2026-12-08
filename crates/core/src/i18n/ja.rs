@@ -933,8 +933,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Language", "言語"),
     ("Language: {}", "言語: {}"),
     (
-        "Large file: wrapping lines may take a while",
-        "大きいファイルなので、折り返しに時間がかかります",
+        "Large text: wrapping lines may take a while",
+        "大きいテキストなので、折り返しに時間がかかります",
     ),
     ("Largest First", "大きい順"),
     ("Last cell of the row", "行の最後のセルへ"),

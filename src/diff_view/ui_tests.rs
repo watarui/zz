@@ -417,7 +417,7 @@ fn wrapping_a_large_listing_shows_a_notice_first(cx: &mut TestAppContext) {
     assert!(!listing_wrapped(&view, cx));
     assert_eq!(
         listing_notice(&view, cx).as_deref(),
-        Some("Large file: wrapping lines may take a while")
+        Some("Large text: wrapping lines may take a while")
     );
     settle_frames(cx);
     assert!(listing_wrapped(&view, cx));
