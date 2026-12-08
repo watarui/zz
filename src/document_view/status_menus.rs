@@ -124,15 +124,13 @@ impl DocumentView {
         let changed = self.document.changed_elsewhere(disk);
         match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
+                // 知らせとログは読んだ結果の文字コードで（UTF-8 の BOM のあり・なしは、指定よりファイルに従う）
+                let read_as = document.encoding.display_name();
                 log::debug!(
-                    "external change: reloaded as {} (changed elsewhere since it was read = {changed})",
-                    encoding.display_name()
+                    "external change: reloaded as {read_as} (changed elsewhere since it was read = {changed})"
                 );
                 self.apply_reading(path, document, disk, Reading::Asked, window, cx);
-                self.show_notice_text(
-                    tf!("Reopened with {}", encoding.display_name()),
-                    Severity::Info,
-                );
+                self.show_notice_text(tf!("Reopened with {}", read_as), Severity::Info);
             }
             Err(error) => self.show_notice_text(tf!("Cannot reopen: {}", error), Severity::Error),
         }

@@ -186,6 +186,20 @@ fn reopening_with_an_encoding_from_the_menu_reads_the_file_again(cx: &mut TestAp
     assert!(!unsaved(&view, cx));
 }
 
+/// UTF-8 の BOM のあり・なしはファイルに従う: BOM のないファイルを「UTF-8 with BOM」で開き直すと UTF-8 で、知らせも
+/// 読んだ結果の文字コードで出す
+#[gpui_kit::test]
+fn reopening_tells_the_encoding_it_read_with(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    choose(cx, "encoding", reopen_encoding_item(TextEncoding::Utf8Bom));
+    assert_eq!(encoding(&view, cx), TextEncoding::Utf8);
+    assert_eq!(
+        message(&view, cx),
+        ("Reopened with UTF-8".to_string(), false)
+    );
+}
+
 /// その文字コードとして読めないファイルは開き直さず、今のテキストと文字コードのまま
 #[gpui_kit::test]
 fn reopening_with_an_encoding_that_cannot_read_the_file_keeps_the_text(cx: &mut TestAppContext) {
