@@ -97,7 +97,8 @@ use std::time::{Duration, Instant};
 
 use super::Harness;
 use crate::key::{Key, KeyInput, Modifier};
-use crate::text::StringText;
+use crate::text::history::EmptyLastLine;
+use crate::text::{EmptiedNewline, StringText};
 use crate::vim::effect::CommandLineKind;
 use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::Lead;
@@ -1061,9 +1062,9 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let mut g_after_failure = false;
         let mut moved = MovedMarks::default();
         let mut steps = UndoSteps::default();
-        // 改行で終わるテキストのすべての行を消したか（そのあとで中身を入れると Neovim と違う。
-        // [`Skip::FinalNewlineOfEmptiedText`]）
-        let mut emptied = false;
+        // 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す。Shell と同じく、
+        // テキストが変わるたびに追う）
+        let mut emptied_newline = EmptiedNewline::new(&vim.text);
         for key in key_tokens(&case.commands.concat()) {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
@@ -1073,13 +1074,6 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             steps.before(&vim, key);
             let last_change = vim.vim.memory.last_change.clone();
             let rewind = rewinds(&vim, key);
-            // 行単位の Visual モードの `p` `P`（Neovim は、空のレジスタや入れたもののない `".` でも空の行を足す）
-            let visual_put = vim
-                .vim
-                .mode
-                .visual()
-                .is_some_and(|visual| visual.kind == VisualKind::Line)
-                && matches!(key, "p" | "P");
             let text_before = vim.text.as_str().to_string();
             let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
@@ -1108,14 +1102,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             // 改行で終わらないファイルとして比べるとき、改行で終わるテキストは、Neovim では後ろに空の行がある
             let last_line = rewind && !ends_with_newline() && vim.text.as_str().ends_with('\n');
             known = known.or(last_line.then_some(Skip::EmptyLastLineRewound));
-            // 元に戻す・やり直すは前のテキストに戻すだけ（Neovim も最後の改行ごと戻す）
-            let text = vim.text.as_str();
-            if !rewind {
-                emptied |= text_before.ends_with('\n') && text.is_empty();
-                let refilled =
-                    emptied && text_before.is_empty() && (!text.is_empty() || visual_put);
-                known = known.or(refilled.then_some(Skip::FinalNewlineOfEmptiedText));
-            }
+            emptied_newline.note(&vim.text);
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
         }
@@ -1124,6 +1111,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let before = &text[..offset];
         let line = before.matches('\n').count();
         let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1);
+        // 改行で終わるファイルとして比べるなら、保存するもの。改行で終わらないファイルとして比べるときは、Neovim が
+        // 書いた最後の改行を外して比べるので、保存で戻す改行も足さない
+        let text = if ends_with_newline() {
+            saved_text(&vim, emptied_newline)
+        } else {
+            text
+        };
         let outcome = Outcome {
             text,
             cursor: (line, column),
@@ -1131,6 +1125,18 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         (outcome, known)
     }))
     .ok()
+}
+
+/// zz が保存するテキスト: 空にしてから入れ直したテキストには、Shell が保存で終わりの改行を戻す（Vim が行として
+/// 数えている終わりの空の行にも付ける。[`crate::app::document::Document::adds_final_newline`]）
+fn saved_text(vim: &Harness, emptied_newline: EmptiedNewline) -> String {
+    let mut text = vim.text.as_str().to_string();
+    let open_last_line = !text.is_empty()
+        && (!text.ends_with('\n') || vim.vim.empty_last_line() == EmptyLastLine::Counted);
+    if emptied_newline.restores(open_last_line) {
+        text.push('\n');
+    }
+    text
 }
 
 /// キーを 1 つずつに分ける（`<Esc>` などは 1 つ）
@@ -2549,7 +2555,6 @@ fn every_skip_has_a_case() {
             Skip::MarkMovedByEdit => ("|a\nb", "Gdd''"),
             Skip::EmptyUndoStep => ("|ab", "<<u"),
             Skip::EmptyLastLineRewound => ("|ab", "] u<C-r>"),
-            Skip::FinalNewlineOfEmptiedText => ("|ab\n", "ddix<Esc>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }
@@ -2776,40 +2781,38 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
     }
 }
 
-/// 改行で終わるテキストのすべての行を消したあとで、元に戻す・やり直す以外で中身を入れたときだけ比べない
+/// 改行で終わっていたテキストを空にしてから入れ直したものは、保存で終わりの改行を戻すので、Neovim と同じものを
+/// 書く（Neovim は空でないバッファに最後の改行を付ける。期待値は改行で終わるファイルとして書いたもの）。空にした
+/// あとの、行単位の Visual の `".P` だけは違う（Neovim は空の行を足すので改行 1 つを書き、zz は空のまま）
 #[test]
-fn only_text_put_into_an_emptied_text_ending_with_a_newline_is_skipped() {
-    for (marked, keys) in [
-        ("|ab\n", "ddix<Esc>"),
-        ("|ab\n", "ddp"),
-        ("a|b\ncd\n", "dGOZ<Esc>"),
-        ("|ab\n", "dd3] "),
-        // Neovim の行単位の Visual の `".P` は、空の行を足してから入れたものを打つ（入れたものがなくても行は残る）
-        ("|ab\n", "ddV\".P"),
+fn a_text_emptied_and_filled_again_is_saved_like_neovim() {
+    let saved_after = |marked: &str, keys: &str| {
+        let mut vim = Harness::new(marked);
+        let mut emptied_newline = EmptiedNewline::new(&vim.text);
+        for key in key_tokens(keys) {
+            vim.keys(key);
+            emptied_newline.note(&vim.text);
+        }
+        saved_text(&vim, emptied_newline)
+    };
+    for (marked, keys, saved) in [
+        ("|ab\n", "ddix<Esc>", "x\n"),
+        ("|ab\n", "ddp", "\nab\n"),
+        ("a|b\ncd\n", "dGOZ<Esc>", "Z\n\n"),
+        ("|ab\n", "dd3] ", "\n\n\n\n"),
+        ("|ab\n", "ddix<CR><Esc>", "x\n\n"),
+        ("|ab\n", "dduix<Esc>", "xab\n"),
+        ("|ab\n", "dd", ""),
+        ("|ab\n", "ddV\".P", ""),
+        // 改行で終わらなかったテキストは、改行なしのまま（`files.final_newline = "keep"`）
+        ("|ab", "ddix<Esc>", "x"),
     ] {
-        assert_eq!(
-            skipped(marked, keys),
-            Some(Skip::FinalNewlineOfEmptiedText),
-            "{marked:?} {keys:?}"
-        );
-    }
-    for (marked, keys) in [
-        ("|ab", "ddix<Esc>"),
-        ("|ab\n", "dd"),
-        ("|ab\n", "ddu"),
-        ("|ab\n", "dduix<Esc>"),
-        ("|ab\ncd\n", "ddix<Esc>"),
-        ("|ab\ncd\n", "ddV\".P"),
-        // 文字単位の Visual の `p` `P` は、空のレジスタなら Neovim も何も足さない
-        ("|ab\n", "ddv\".P"),
-        ("|ab\n", "ddv\"_p"),
-    ] {
-        // 元に戻したものは、改行で終わるテキストに戻ったので別の見分けで比べない（改行で終わらないファイルとして比べるとき）
-        assert_ne!(
-            skipped(marked, keys),
-            Some(Skip::FinalNewlineOfEmptiedText),
-            "{marked:?} {keys:?}"
-        );
+        assert_eq!(saved_after(marked, keys), saved, "{marked:?} {keys:?}");
+        // 比べる（元に戻して改行で終わるテキストに戻った例は、改行で終わらないファイルとして比べるときだけ、別の
+        // 見分けで比べない）
+        if !keys.contains('u') {
+            assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
+        }
     }
 }
 

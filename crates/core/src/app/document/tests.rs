@@ -2029,18 +2029,18 @@ fn adding_final_newline() -> AppConfig {
 fn a_final_newline_is_added_only_to_text_without_one() {
     let document = opened();
     let add = adding_final_newline();
-    assert!(document.adds_final_newline("a", &add));
-    assert!(document.adds_final_newline("a\nb", &add));
+    assert!(document.adds_final_newline("a", false, &add));
+    assert!(document.adds_final_newline("a\nb", false, &add));
     assert!(
-        document.adds_final_newline("a\n ", &add),
+        document.adds_final_newline("a\n ", false, &add),
         "空白だけの行でも"
     );
-    assert!(!document.adds_final_newline("a\n", &add));
-    assert!(!document.adds_final_newline("a\n\n", &add));
+    assert!(!document.adds_final_newline("a\n", false, &add));
+    assert!(!document.adds_final_newline("a\n\n", false, &add));
     // 空のファイルは空のまま（Vim も空のバッファは 0 バイトで書く）
-    assert!(!document.adds_final_newline("", &add));
+    assert!(!document.adds_final_newline("", false, &add));
     // 既定は足さない
-    assert!(!document.adds_final_newline("a", &config()));
+    assert!(!document.adds_final_newline("a", false, &config()));
 }
 
 /// CRLF のファイルでは、足した改行も CRLF で書く（テキストは LF で持ち、新しい行はファイルの改行コードで書く）
@@ -2048,7 +2048,7 @@ fn a_final_newline_is_added_only_to_text_without_one() {
 fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
     let document = from_file("/repo/a.txt", &decoded("a\r\nb"));
     let add = adding_final_newline();
-    assert!(document.adds_final_newline("a\nb", &add));
+    assert!(document.adds_final_newline("a\nb", false, &add));
     let saved = document.save_line_endings("a\nb\n", None);
     assert_eq!(saved.apply("a\nb\n"), "a\r\nb\r\n");
     // 混在したファイルは、足した改行を一番多い改行コードで書く
@@ -2057,13 +2057,47 @@ fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
     assert_eq!(saved.apply("a\nb\nc\nd\n"), "a\r\nb\r\nc\nd\r\n");
 }
 
+/// 改行で終わっていたテキストを空にしてから入れ直したものは、設定によらず改行を戻して書く（Neovim と同じ）。
+/// Vim が終わりの空の行を行として数えていれば、その行にも付ける。空のまま・改行で終わらなかったテキスト・
+/// 保存したあと・読み直したあとは足さない
+#[test]
+fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
+    let keep = config();
+    let text = |text: &str| StringText::new(text.to_string());
+    let mut document = opened();
+    document.note_text(&text("a\n"));
+    document.note_text(&text(""));
+    assert!(!document.adds_final_newline("", false, &keep));
+    document.note_text(&text("x"));
+    assert!(document.adds_final_newline("x", false, &keep));
+    assert!(document.adds_final_newline("x", false, &adding_final_newline()));
+    assert!(!document.adds_final_newline("x\n", false, &keep));
+    assert!(document.adds_final_newline("x\n", true, &keep));
+    let saved = DocumentEvent::Saved {
+        path: PathBuf::from("/repo/a.txt"),
+        revision: Revision::default(),
+        encoding: TextEncoding::Utf8,
+        original_line_endings: None,
+        detected: Language::default(),
+        disk: None,
+    };
+    document.handle(saved, &keep);
+    assert!(!document.adds_final_newline("x", false, &keep));
+    // 改行で終わらなかったテキストを空にしたなら、改行なしのまま
+    let mut document = opened();
+    document.note_text(&text("a"));
+    document.note_text(&text(""));
+    document.note_text(&text("x"));
+    assert!(!document.adds_final_newline("x", false, &keep));
+}
+
 /// 読み取り専用のタブ（`:w!` で書く）とプレビューの間は足さない（本文を変えずに、テキストのまま書く）
 #[test]
 fn no_final_newline_is_added_while_edits_are_guarded() {
     let mut document = opened();
     let add = adding_final_newline();
     document.handle(DocumentEvent::ToggleReadOnly, &add);
-    assert!(!document.adds_final_newline("a", &add));
+    assert!(!document.adds_final_newline("a", false, &add));
     document.handle(DocumentEvent::ToggleReadOnly, &add);
-    assert!(document.adds_final_newline("a", &add));
+    assert!(document.adds_final_newline("a", false, &add));
 }

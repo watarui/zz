@@ -415,6 +415,8 @@ impl DocumentView {
         self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
         self.send_to_vim(Event::Activated, window, cx);
+        self.document
+            .note_text(&RopeText(self.editor.read(cx).text()));
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
         self.log_soft_wrap_off_for_size(cx);
@@ -433,6 +435,9 @@ impl DocumentView {
         // 2 文字で跳ぶ途中なら、やめる（候補が古いテキストの所を指す。選択が動かない変更では Vim は気づかない）
         self.vim.machine.stop_label_jump();
         let revision = self.history.revision();
+        // 改行で終わっていたテキストを空にしたかを、付帯情報が追う（保存で終わりの改行を戻す）
+        self.document
+            .note_text(&RopeText(self.editor.read(cx).text()));
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
         self.preview_text_changed(cx);

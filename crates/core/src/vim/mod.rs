@@ -246,6 +246,12 @@ impl Vim {
         self.stop_label_jump();
     }
 
+    /// 保存で、空にしてから入れ直したテキストの末尾に改行を足した（[`crate::app::document::Document::adds_final_newline`]）:
+    /// 終わりの空の行を行として覚えていたら忘れる（足した改行が、その行の終わりの印になる）
+    pub fn final_newline_added(&mut self) {
+        self.trailing_line = TrailingLine::Forgotten;
+    }
+
     /// 2 文字で跳ぶ途中ならやめる（候補と札を捨てる。カーソルも選択もそのまま）。Shell が、選択の動かない
     /// テキストの変更（候補が古い所を指す）と、タブがフォーカスを失ったときに呼ぶ
     pub fn stop_label_jump(&mut self) {

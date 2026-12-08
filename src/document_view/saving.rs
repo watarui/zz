@@ -20,6 +20,7 @@ use zz_core::app::document::{
     Changes, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
 use zz_core::sheet::line_endings;
+use zz_core::text::history::EmptyLastLine;
 use zz_core::vim::{ModeKind, Overwrite};
 
 use super::editor::TextChange;
@@ -187,7 +188,13 @@ impl DocumentView {
         let revision = self.seal_history(cx);
         let text = self.text(cx);
         // 末尾に改行を足す設定なら、足したものを書く。本文に足すのは書けたあと（書けなければ本文を変えない）
-        let final_newline = self.document.adds_final_newline(&text, &self.config);
+        // 空にしてから入れ直したテキストは、Vim が行として数えている終わりの空の行にも改行を付ける
+        let counts_trailing_line = self
+            .active_vim()
+            .is_some_and(|vim| vim.empty_last_line() == EmptyLastLine::Counted);
+        let final_newline =
+            self.document
+                .adds_final_newline(&text, counts_trailing_line, &self.config);
         let written: Cow<'_, str> = if final_newline {
             Cow::Owned(format!("{text}\n"))
         } else {
@@ -204,6 +211,8 @@ impl DocumentView {
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版
                 let revision = if final_newline {
                     self.append_final_newline(window, cx);
+                    // 足した改行が最後の行の終わりの印になる（数えていた終わりの空の行は、その前の行になった）
+                    self.vim.machine.final_newline_added();
                     self.seal_history(cx)
                 } else {
                     revision

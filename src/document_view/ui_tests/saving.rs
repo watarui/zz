@@ -270,6 +270,36 @@ fn saving_adds_a_final_newline_when_configured(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
 }
 
+/// 改行で終わっていたファイルを空にしてから入れ直したら、既定（`keep`）でも終わりの改行を戻して書く（Neovim と
+/// 同じ）。Vim が行として数えている終わりの空の行にも付け、足したあとも同じ行に見える（`G` は空の行へ）。空のまま・
+/// 改行で終わらなかったファイルは、そのまま書く
+#[gpui_kit::test]
+fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppContext) {
+    for (file, typed, written, last_line) in [
+        ("ab\n", "ggdGix<esc>", "x\n", "1:1"),
+        ("ab\n", "ggdGix<enter><esc>", "x\n\n", "2:1"),
+        ("ab\n", "ggdG", "", "1:1"),
+        ("ab", "ggdGix<esc>", "x", "1:1"),
+    ] {
+        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", file));
+        let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+        keys(cx, typed);
+        save(&view, cx);
+        assert_eq!(
+            host.bytes("/w/a.txt"),
+            Some(written.as_bytes().to_vec()),
+            "{file:?} {typed}"
+        );
+        assert_eq!(text(&view, cx), written, "{file:?} {typed}");
+        keys(cx, "G");
+        assert_eq!(
+            view.read_with(cx, DocumentView::position),
+            last_line,
+            "{file:?} {typed}"
+        );
+    }
+}
+
 /// 足した改行は、前の編集と別の 1 段。元に戻しても、やり直しても、カーソルは動かない（Vim を使わないときも）
 #[gpui_kit::test]
 fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppContext) {

@@ -10,13 +10,16 @@
 //! - 選んでいる範囲の行数と文字数（[`selection_summary`]。ステータスバーに出す）。
 //! - 名前を表示幅に切り詰める（[`shorten`]。タブバーに出す）。
 //! - 元に戻す・やり直すの履歴（[`history`]。テキストに起きた編集を段にまとめ、戻すときに当てるパッチを返す）。
+//! - 改行で終わっていたテキストを空にしてから入れ直したものに、保存で終わりの改行を戻すか（[`EmptiedNewline`]）。
 
 mod boundary;
+mod emptied_newline;
 pub mod history;
 pub mod selection_summary;
 pub mod shorten;
 
 pub use boundary::{floor_char_boundary, last_char_on_line, line_end, next_char, previous_char};
+pub use emptied_newline::EmptiedNewline;
 
 use std::borrow::Cow;
 use std::ops::Range;

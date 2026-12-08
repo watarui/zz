@@ -38,7 +38,7 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
-use crate::text::{StringText, TextSource};
+use crate::text::{EmptiedNewline, StringText, TextSource};
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -563,6 +563,8 @@ pub struct Document {
     /// タブに戻ったときに、もう応じたほかの書き換えの印と、どう応じたか。同じ書き換えに何度も応じない
     /// （[`DocumentEvent::Returned`]）が、応じたときから変わったら応じ直す（[`Answer`]）。読んだ・保存したら忘れる
     noticed: Option<(DiskStamp, Answer)>,
+    /// 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す: [`Self::adds_final_newline`]）
+    emptied_newline: EmptiedNewline,
 }
 
 /// タブに戻ったときに、ほかの書き換えにどう応じたか（[`Document::noticed`]）
@@ -642,6 +644,7 @@ impl Document {
             tracked_check: TrackedCheck::Done,
             disk: None,
             noticed: None,
+            emptied_newline: EmptiedNewline::default(),
         }
     }
 
@@ -814,15 +817,35 @@ impl Document {
     /// 足す）。足すのは、空でなく改行で終わらないテキストだけ（空のファイルは空のまま書く。Vim と同じ）。テキストは
     /// 改行を LF にして持つので、足すのは `\n`（書くときに、ほかの新しい行と同じく、ファイルの改行コードにする）。
     /// 利用者の編集でないものを通さない間（読み取り専用のタブを `:w!` で書く・プレビュー）は、足さずにテキストの
-    /// まま書く
+    /// まま書く。
+    ///
+    /// 改行で終わっていたテキストを空にしてから入れ直したものは、設定によらず、空にしたことで落ちた改行を戻す
+    /// （[`EmptiedNewline`]。Neovim と同じ）。Vim が終わりの空の行を行として数えている（`counts_trailing_line`）なら、
+    /// その行にも改行を付ける（`ggdG` のあとの `ix<CR><Esc>` は `x` と空の行を書く）
     #[must_use]
-    pub fn adds_final_newline(&self, text: &str, config: &AppConfig) -> bool {
-        match config.files.final_newline {
-            FinalNewline::Keep => false,
-            FinalNewline::Add => {
-                !text.is_empty() && !text.ends_with('\n') && self.judge_edit() == Verdict::Allow
-            }
+    pub fn adds_final_newline(
+        &self,
+        text: &str,
+        counts_trailing_line: bool,
+        config: &AppConfig,
+    ) -> bool {
+        if text.is_empty() || self.judge_edit() != Verdict::Allow {
+            return false;
         }
+        let unterminated = !text.ends_with('\n');
+        let restores = self
+            .emptied_newline
+            .restores(unterminated || counts_trailing_line);
+        match config.files.final_newline {
+            FinalNewline::Keep => restores,
+            FinalNewline::Add => restores || unterminated,
+        }
+    }
+
+    /// テキストが変わった（Shell が変化の知らせ [`DocumentEvent::TextChanged`] の前に渡す）: 改行で終わっていた
+    /// テキストを空にしたかを追う（[`Self::adds_final_newline`]）
+    pub fn note_text<T: TextSource + ?Sized>(&mut self, text: &T) {
+        self.emptied_newline.note(text);
     }
 
     /// 保存した内容の改行の記録（[`DocumentEvent::Saved`] で渡す）
@@ -1025,6 +1048,7 @@ impl Document {
                     // 読み直した中身はファイルと同じ。読み込んだときに、ハイライトと書き出しは頼んである
                     ChangeSource::Reload => {
                         self.saved = Some(revision);
+                        self.emptied_newline.forget();
                         vec![Highlight]
                     }
                 }
@@ -1153,6 +1177,7 @@ impl Document {
         // 次の保存は、いま書いたものと比べる
         self.disk = disk;
         self.noticed = None;
+        self.emptied_newline.forget();
         if was_untitled && self.language.is_plain() {
             self.cell_delimiter = detected.delimiter();
             self.language = detected;

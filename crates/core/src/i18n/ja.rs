@@ -171,10 +171,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Visual モードから `:` を打ったあとの `\":` と `@:` は、前に `'<,'>` の付いたコマンドを持つ（`Vj:s/a/b/` のあとの `@:` は、最後に選んだ行にもう一度当てる）",
     ),
     ("After an operator", "オペレータのあと"),
-    (
-        "After every line of a file that ended with a line break is deleted, the file is written with a final line break again once text is added (on `abc` and a final line break, `ddix<Esc>` writes `x` and a line break, and `ddp` writes an empty line, `abc` and a line break)",
-        "改行で終わるファイルのすべての行を消したあとで中身を入れると、ファイルはまた終わりの改行を付けて書かれる（`abc` と終わりの改行のファイルで、`ddix<Esc>` は `x` と改行を、`ddp` は空の行と `abc` と改行を書く）",
-    ),
     ("After g", "g のあと"),
     (
         "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)",
@@ -2064,10 +2060,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "待っている間にテキストが変わったので、当てませんでした",
     ),
     (
-        "The text with every line deleted is empty and has no final line break, and text added to it ends with a line break only when the edit adds one (the same keys save `x` alone, and an empty line and `abc`)",
-        "すべての行を消したテキストは空で、終わりの改行もない。そこへ入れたものは、編集が改行を足したときだけ改行で終わる（同じキーで保存されるのは、`x` だけと、空の行と `abc`）",
-    ),
-    (
         "The undo history did not match the text, so it was cleared (nothing was undone)",
         "元に戻す履歴がテキストと合わなかったので、履歴を捨てました（何も戻していません）",
     ),
@@ -2586,10 +2578,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz opens files by their full path and has no current folder for each tab",
         "zz はファイルを絶対パスで開き、タブごとのカレントフォルダを持たない",
-    ),
-    (
-        "zz saves the text as it is, and an empty text has no final line break to remember. To end files with a line break, set `files.final_newline` to `\"add\"`",
-        "zz はテキストをそのまま保存し、空のテキストには覚えておく終わりの改行がない。ファイルを改行で終えたいときは、`files.final_newline` を `\"add\"` にする",
     ),
     (
         "zz tells Tab and `Ctrl-I` apart, as other apps do. Tab in Normal mode stays free, so pressing it by habit does not move the cursor",
