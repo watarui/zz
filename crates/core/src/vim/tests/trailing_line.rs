@@ -99,6 +99,25 @@ fn an_empty_last_line_made_by_a_vim_edit_stays_a_line() {
     }
 }
 
+/// 行単位の Visual で行として数えている終わりの空の行まで選んで貼ると、その行も貼ったもので置き換わる（その行には
+/// 改行がないので、貼ったものの後ろに空の行が残らない。Neovim はどれも同じキーで同じ行とカーソル）
+#[test]
+fn putting_over_lines_through_the_empty_last_line_replaces_it() {
+    for (marked, keys, expected) in [
+        ("|abc", "yl] VGgp", "|a"),
+        ("|abc", "yl] VGp", "|a"),
+        ("|abc", "yl] jVp", "abc\n|a"),
+        ("|abc", "yl] jVgp", "abc\n|a"),
+        ("|abc", "yyp] VGp", "abc\n|abc"),
+        // 終わりの空の行を選ばなければ、その行は残る
+        ("|abc", "yl] Vp", "|a\n"),
+    ] {
+        let mut vim = Harness::new(marked);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), expected, "{marked:?} {keys}");
+    }
+}
+
 /// 先に単語のない `e` `E` は、最後の行が空ならその行に着いて失敗する（Neovim はどれも同じキーで同じ行とカーソル。
 /// オペレータはその行まで当て、マクロの再生は止まる）
 #[test]

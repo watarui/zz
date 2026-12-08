@@ -16,8 +16,14 @@ use crate::vim::text::VimText;
 use super::Step;
 
 /// Visual モードの `p` で選択と入れ替える文字列。
-/// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる。
-fn put_replacement(register: Register, selected: &str, linewise_selection: bool) -> String {
+/// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる。`through_trailing_line` は、行単位で
+/// 終わりの空の行（行として数えているもの）まで選んだか（その行には改行がないので、改行のない最後の行と同じ）
+fn put_replacement(
+    register: Register,
+    selected: &str,
+    linewise_selection: bool,
+    through_trailing_line: bool,
+) -> String {
     let linewise_register = register.kind == RegisterKind::Linewise;
     let mut replacement = register.text;
     if linewise_register && !linewise_selection {
@@ -26,7 +32,7 @@ fn put_replacement(register: Register, selected: &str, linewise_selection: bool)
         replacement.push('\n');
     }
     // 最終行（改行なし）を選んでいたら、末尾の改行は足さない
-    if !selected.ends_with('\n')
+    if (!selected.ends_with('\n') || through_trailing_line)
         && replacement.ends_with('\n')
         && (!linewise_register || linewise_selection)
     {
@@ -313,7 +319,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.put_block_over_characters(range, &register.text, put_cursor);
             return;
         }
-        let replacement = put_replacement(register, &selected, linewise_selection);
+        let through_trailing_line =
+            linewise_selection && self.text.line(visual.upper()) == self.text.raw_last_line();
+        let replacement = put_replacement(
+            register,
+            &selected,
+            linewise_selection,
+            through_trailing_line,
+        );
         let start = range.start;
         let end = start + replacement.len();
         let ends_line = replacement.ends_with('\n');
@@ -372,18 +385,20 @@ mod tests {
     #[test]
     fn putting_lines_over_characters_puts_them_on_their_own_lines() {
         let lines = register("x\n", RegisterKind::Linewise);
-        assert_eq!(put_replacement(lines.clone(), "bc", false), "\nx\n");
+        assert_eq!(put_replacement(lines.clone(), "bc", false, false), "\nx\n");
         // 選んだ文字が改行で終わっていても同じ
-        assert_eq!(put_replacement(lines, "c\n", false), "\nx\n");
+        assert_eq!(put_replacement(lines, "c\n", false, false), "\nx\n");
     }
 
     #[test]
     fn putting_characters_over_lines_ends_them_with_a_newline_unless_on_the_last_line() {
         let chars = register("x", RegisterKind::Charwise);
-        assert_eq!(put_replacement(chars.clone(), "a\n", true), "x\n");
-        assert_eq!(put_replacement(chars, "a", true), "x");
+        assert_eq!(put_replacement(chars.clone(), "a\n", true, false), "x\n");
+        // 終わりの空の行まで選んだら、その行には改行がない
+        assert_eq!(put_replacement(chars.clone(), "a\n", true, true), "x");
+        assert_eq!(put_replacement(chars, "a", true, false), "x");
         let lines = register("x\n", RegisterKind::Linewise);
-        assert_eq!(put_replacement(lines, "a", true), "x");
+        assert_eq!(put_replacement(lines, "a", true, false), "x");
     }
 
     #[test]
