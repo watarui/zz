@@ -717,6 +717,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Go to that line (:$ for the last line)",
         "その行へ移る（:$ で最後の行）",
     ),
+    ("Go to the bottom", "末尾へ"),
     (
         "Go to the cell (the letters may be lowercase: :goto b11)",
         "そのセルへ移る（英字は小文字でもよい: :goto b11）",
@@ -731,7 +732,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "最後の行へ（回数があればその行へ）",
     ),
     ("Go to the other end of the selection", "選択の反対の端へ"),
-    ("Go to the top / bottom", "先頭 / 末尾へ"),
+    ("Go to the top", "先頭へ"),
     ("Half a screen down / up", "半画面下 / 上へスクロールする"),
     (
         "Handy for code, as the selection follows its structure. The Vim keys of zz would need to read the structure of the code, which they do not now",

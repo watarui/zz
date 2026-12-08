@@ -1155,3 +1155,177 @@ fn the_status_bar_hint_is_a_block_at_the_right_end_in_one_color(cx: &mut TestApp
         });
     }
 }
+
+// MARK: Markdown のプレビュー
+
+/// プレビューで見せる Markdown
+const NOTES: &str = "# Title\n\nSome *text*.\n";
+
+/// プレビューの一覧の段の見出し（キーの台帳の見出しと同じ）
+const PREVIEW_TITLE: &str = "Markdown preview";
+
+/// Markdown のタブを開いて、プレビューにする
+fn open_preview<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    configure: impl FnOnce(&mut zz_core::config::AppConfig),
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let (view, cx) = open(cx, "a.md", text, configure);
+    act(cx, crate::actions::TogglePreview);
+    assert!(previews(&view, cx));
+    (view, cx)
+}
+
+fn previews(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.shows_preview())
+}
+
+/// プレビューでは、`?` でプレビューのキーの一覧（キーの台帳と同じ表）を出し、もう一度 `?` で閉じる（閉じてから
+/// 開き直さない）。F1 でも開き、Esc は閉じるだけでプレビューのまま
+#[gpui_kit::test]
+fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |_| {});
+    keys(cx, "?");
+    let sections = overview(&view, cx).expect("the overview is shown");
+    assert_eq!(titles(&sections), [PREVIEW_TITLE]);
+    let listed = section_keys(&sections, PREVIEW_TITLE);
+    let ledger: Vec<String> = zz_core::app::preview::KEYS
+        .iter()
+        .map(|(keys, _)| keys.join(" "))
+        .collect();
+    assert_eq!(listed, ledger);
+    assert!(drawn(cx));
+    keys(cx, "?");
+    assert_eq!(overview(&view, cx), None, "? で閉じ、開き直さない");
+    assert!(!drawn(cx));
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, "<f1>");
+    assert_eq!(overview(&view, cx), None);
+    keys(cx, "<f1><esc>");
+    assert_eq!(overview(&view, cx), None);
+    assert!(previews(&view, cx), "Esc は一覧を閉じるだけ");
+    assert_eq!(text(&view, cx), NOTES);
+}
+
+/// 一覧を出している間のほかのキーは、閉じてからプレビューのキーとして効く（`q` でテキストに戻る）
+#[gpui_kit::test]
+fn other_keys_close_the_preview_overview_and_still_work(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |_| {});
+    keys(cx, "?q");
+    assert_eq!(overview(&view, cx), None);
+    assert!(!previews(&view, cx), "q はいつもどおり効く");
+}
+
+/// プレビューの `g` のあとで間が空くと、テキストと同じく待ちのキーガイドを出す（`gg` の `g` だけ）。続けて
+/// `g` を打てば消える
+#[gpui_kit::test]
+fn pausing_after_g_in_the_preview_shows_gg(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |_| {});
+    keys(cx, "g");
+    assert!(!drawn(cx), "打った直後は出さない");
+    pause(cx);
+    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
+    assert!(drawn(cx));
+    keys(cx, "g");
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+}
+
+/// 設定でキーガイドを切ると、プレビューの `g` の待ちでも出さない（一覧は頼まれたものなので出す）
+#[gpui_kit::test]
+fn the_setting_turns_the_preview_hints_off(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |config| config.vim.key_guide = false);
+    keys(cx, "g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), None);
+    assert!(!drawn(cx));
+    keys(cx, "<esc>?");
+    assert!(overview(&view, cx).is_some());
+}
+
+/// プレビューのキーは Vim を使わないときも同じなので、キーガイドも Vim なしで出す（一覧・`g` の待ち・案内）
+#[gpui_kit::test]
+fn the_preview_key_guide_works_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, without_vim);
+    assert!(hint(&view, cx).is_some());
+    keys(cx, "?");
+    let sections = overview(&view, cx).expect("the overview is shown");
+    assert_eq!(titles(&sections), [PREVIEW_TITLE]);
+    keys(cx, "<esc>g");
+    pause(cx);
+    assert_eq!(hints(&view, cx), Some(vec![row("g", "Go to the top")]));
+    // テキストに戻れば、今までどおり出さない
+    keys(cx, "<esc>q");
+    assert!(!previews(&view, cx));
+    assert_eq!(hint(&view, cx), None);
+    keys(cx, "<f1>");
+    assert_eq!(overview(&view, cx), None);
+}
+
+/// プレビューの文字をマウスで選んで、フォーカスがプレビューの中にあっても `?` で開く
+#[gpui_kit::test]
+fn question_mark_opens_the_overview_with_the_focus_inside_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |_| {});
+    cx.update(|window, cx| {
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        let inside = pane.read(cx).inner_focus_handle(cx);
+        window.focus(&inside, cx);
+    });
+    cx.run_until_parked();
+    keys(cx, "?");
+    assert!(overview(&view, cx).is_some());
+    assert!(drawn(cx));
+}
+
+/// プレビューにはカーソルがないので、帯はいつもステータスバーのすぐ上に出す（下に隠したエディタのカーソルが
+/// 画面のいちばん下の行にあっても）。帯はプレビューの上に描く
+#[gpui_kit::test]
+fn the_band_in_the_preview_sits_just_above_the_status_bar(cx: &mut TestAppContext) {
+    let long = "line\n\n".repeat(150);
+    let (view, cx) = open(cx, "a.md", &long, |_| {});
+    cursor_on_the_bottom_row(&view, cx);
+    act(cx, crate::actions::TogglePreview);
+    assert!(previews(&view, cx));
+    keys(cx, "?");
+    // 出す場所は、描いて帯の高さが分かってから決まる
+    render(cx);
+    render(cx);
+    cx.update(|window, _| {
+        let band = window.find(BAND_ID).bounds();
+        let status_top = window.find(MODE_BADGE_ID).bounds().origin.y;
+        assert!(
+            (band.bottom() - status_top).abs() <= gpui_kit::px(1.),
+            "{band:?} {status_top:?}"
+        );
+    });
+    assert_band_drawn_over_the_body(cx);
+}
+
+/// プレビューでは `<Leader>` が効かない（Space はページ送り）ので、案内は `<Leader>` のキーの代わりにプレビューの
+/// `?` を出す（macOS は `?`、Linux は F1 のまま）。押すとプレビューのキーの一覧を開く
+#[gpui_kit::test]
+fn the_status_bar_in_the_preview_shows_the_preview_key(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |_| {});
+    let expected = if cfg!(target_os = "macos") { "?" } else { "F1" };
+    assert_eq!(hint(&view, cx).as_deref(), Some(expected));
+    click_hint(cx);
+    let sections = overview(&view, cx).expect("the overview is shown");
+    assert_eq!(titles(&sections), [PREVIEW_TITLE]);
+}
+
+/// F1 を外すと、プレビューの案内はどちらの OS でも `?`（テキストでは `Space ?`）
+#[gpui_kit::test]
+fn the_status_bar_in_the_preview_shows_the_question_mark_without_f1(cx: &mut TestAppContext) {
+    let (view, cx) = open_preview(cx, NOTES, |config| {
+        config
+            .keys
+            .shortcuts
+            .insert(CommandId::ToggleKeyGuide, Vec::new());
+    });
+    assert_eq!(hint(&view, cx).as_deref(), Some("?"));
+    keys(cx, "q");
+    assert_eq!(hint(&view, cx).as_deref(), Some("Space ?"));
+}

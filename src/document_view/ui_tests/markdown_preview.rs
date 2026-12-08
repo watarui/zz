@@ -1,7 +1,8 @@
 //! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action）、Markdown でないタブ、
 //! プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、キーの台帳のような使い捨てのタブ。
 //!
-//! キーの意味（どのキーでどれだけ動くか）は `zz_core::app::preview` のテスト。
+//! キーの意味（どのキーでどれだけ動くか）は `zz_core::app::preview` のテスト。プレビューのキーガイド（`?`・F1・
+//! `g` の待ち）は `key_guide` の UI テスト。
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::super::DocumentView;
 use super::{count_close_requests, message, open, open_in, show, text, without_vim};
-use crate::actions::{FindNext, OpenFind, OpenReplace, ToggleKeyGuide, TogglePreview};
+use crate::actions::{FindNext, OpenFind, OpenReplace, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
 
@@ -230,15 +231,6 @@ fn the_text_does_not_change_while_previewing(cx: &mut TestAppContext) {
     act(cx, OpenReplace);
     assert!(!view.read_with(cx, |view, _| view.find.is_open()));
     assert!(previews(&view, cx));
-}
-
-/// F1 の基本のキーの一覧はテキストの Vim のキーなので、プレビューでは出さない
-#[gpui_kit::test]
-fn the_key_overview_does_not_open_in_the_preview(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
-    press(cx, toggle_key());
-    act(cx, ToggleKeyGuide);
-    assert!(!view.read_with(cx, |view, _| view.overview_shown()));
 }
 
 /// プレビューの間の Vim の編集は、読み取り専用のタブと同じく、操作の前に Vim ごと戻して止める: テキストだけでなく、

@@ -11,10 +11,21 @@
 //! | `gg` `Home` / `G` `End` | 先頭 / 末尾へ |
 //! | `q` | プレビューをやめる（使い捨てのタブなら閉じる。決めるのは Shell） |
 //! | `:` | Vim のコマンドラインを開く（Vim を使うときだけ） |
+//! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
+//!
+//! キーの台帳の表（[`KEYS`]）から、キーガイドも作る: 一覧（[`key_guide_overview`]）は表をそのまま 1 段に、
+//! `g` の待ち（[`PreviewKeys::key_guide`]）は表の `g` で始まるキー（`gg`）の続きを並べる。
+
+use std::borrow::Cow;
 
 use crate::key::{Key, KeyInput, Modifier, Reaction};
+use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
 
-/// キーの台帳に出す、プレビューのキー（キーと、何をするか。英語の `crate::text!`）。
+/// キーガイドを開く / 閉じるキー（ステータスバーの案内にも出す。プレビューでは `<Leader>` が効かないので、
+/// テキストの `<Leader>?` の代わり）
+pub const KEY_GUIDE_KEY: &str = "?";
+
+/// キーの台帳とキーガイドに出す、プレビューのキー（キーと、何をするか。英語の `crate::text!`）。
 /// どのキーも [`PreviewKeys::handle`] が受け取る（テストで見張る）
 pub const KEYS: &[(&[&str], &str)] = &[
     (
@@ -29,16 +40,52 @@ pub const KEYS: &[(&[&str], &str)] = &[
         &["Space", "PageDown", "Ctrl-F", "PageUp", "Ctrl-B"],
         crate::text!("Scroll down / up a screen"),
     ),
-    (
-        &["gg", "Home", "G", "End"],
-        crate::text!("Go to the top / bottom"),
-    ),
+    // `g` の待ちのキーガイドに `gg` だけを出せるよう、先頭と末尾は分けて書く
+    (&["gg", "Home"], crate::text!("Go to the top")),
+    (&["G", "End"], crate::text!("Go to the bottom")),
     (
         &["q"],
         crate::text!("Back to the text (closes the Keys tab)"),
     ),
     (&[":"], crate::text!("Vim command line (with Vim on)")),
+    (&[KEY_GUIDE_KEY], crate::text!("Key Guide")),
 ];
+
+/// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: キーの台帳と同じ表を、見出しつきの 1 段にする
+/// （テキストの一覧と同じく、最後に閉じ方を添える）
+#[must_use]
+pub fn key_guide_overview() -> KeyGuide {
+    let entries = KEYS
+        .iter()
+        .map(|(keys, description)| GuideEntry {
+            keys: Cow::Owned(keys.join(" ")),
+            description,
+        })
+        .collect();
+    KeyGuide {
+        sections: vec![GuideSection {
+            title: crate::text!("Markdown preview"),
+            entries,
+        }],
+        note: Some(overview::CLOSING),
+        ..KeyGuide::listing(Vec::new(), None)
+    }
+}
+
+/// `g` のあとに打てるキー: 表の `g` で始まるキー（`gg`）の続きと、その行の説明
+fn after_g() -> Vec<GuideEntry> {
+    KEYS.iter()
+        .flat_map(|&(keys, description)| {
+            keys.iter().filter_map(move |&key| {
+                let rest = key.strip_prefix('g').filter(|rest| !rest.is_empty())?;
+                Some(GuideEntry {
+                    keys: Cow::Borrowed(rest),
+                    description,
+                })
+            })
+        })
+        .collect()
+}
 
 /// プレビューの中で動かす向きと量
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +115,8 @@ pub enum PreviewEffect {
     Leave,
     /// Vim のコマンドラインを開く（`:`）
     CommandLine,
+    /// キーガイド（このキーの一覧）を開く / 閉じる（`?`）
+    KeyGuide,
 }
 
 /// プレビューのキーの状態（`g` を 1 つ打って、次の `g` を待っているか）
@@ -100,10 +149,28 @@ impl PreviewKeys {
             (Modifier::None, Key::Char('G') | Key::End) => scroll(Scroll::Bottom),
             (Modifier::None, Key::Char('q')) => Reaction::Handled(vec![PreviewEffect::Leave]),
             (Modifier::None, Key::Char(':')) => Reaction::Handled(vec![PreviewEffect::CommandLine]),
+            (Modifier::None, Key::Char('?')) => Reaction::Handled(vec![PreviewEffect::KeyGuide]),
             // 打ちかけの `g` をやめる
             (Modifier::None, Key::Escape) => Reaction::Handled(Vec::new()),
             _ => Reaction::PassThrough,
         }
+    }
+
+    /// 続きのキーを待っているなら、その待ち（`g` のあと。キーガイドを出すまでの間はテキストの `g` と同じ）
+    #[must_use]
+    pub const fn waiting(self) -> Option<Waiting> {
+        if self.after_g {
+            Some(Waiting::G(Place::Normal))
+        } else {
+            None
+        }
+    }
+
+    /// 今の待ちで出すキーガイド（`g` のあとに打てるキー）
+    #[must_use]
+    pub fn key_guide(self) -> Option<KeyGuide> {
+        self.waiting()?;
+        Some(KeyGuide::listing(after_g(), None))
     }
 }
 
@@ -224,6 +291,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ステータスバーの案内に出すキー（[`KEY_GUIDE_KEY`]）は、キーガイドを開く / 閉じる
+    #[test]
+    fn the_key_guide_key_toggles_the_key_guide() {
+        let mut keys = PreviewKeys::default();
+        assert_eq!(KEY_GUIDE_KEY.chars().count(), 1, "1 文字のキー");
+        let ch = KEY_GUIDE_KEY.chars().next().unwrap();
+        assert_eq!(
+            keys.handle(key(Key::Char(ch))),
+            Reaction::Handled(vec![PreviewEffect::KeyGuide])
+        );
+    }
+
+    /// 一覧は、キーの台帳と同じ表をそのまま 1 段に並べ、テキストの一覧と同じ閉じ方を添える
+    #[test]
+    fn the_overview_lists_the_ledger_keys_in_one_section() {
+        let guide = key_guide_overview();
+        assert_eq!(guide.sections.len(), 1, "1 段");
+        let section = guide.sections.first().unwrap();
+        let rows: Vec<(&str, &str)> = section
+            .entries
+            .iter()
+            .map(|entry| (entry.keys.as_ref(), entry.description))
+            .collect();
+        let ledger: Vec<(String, &str)> = KEYS
+            .iter()
+            .map(|(keys, description)| (keys.join(" "), *description))
+            .collect();
+        let ledger: Vec<(&str, &str)> = ledger
+            .iter()
+            .map(|(keys, description)| (keys.as_str(), *description))
+            .collect();
+        assert_eq!(rows, ledger);
+        assert_eq!(rows.last(), Some(&(KEY_GUIDE_KEY, "Key Guide")));
+        assert!(guide.entries.is_empty() && guide.contents.is_empty());
+        assert_eq!(guide.note, Some(overview::CLOSING));
+    }
+
+    /// `g` を打つと待ちになり、キーガイドは `g`（先頭へ）だけ。そのキーを打つと先頭へ動き、待ちは消える
+    #[test]
+    fn the_key_guide_after_g_lists_what_follows_g() {
+        let mut keys = PreviewKeys::default();
+        assert_eq!(keys.waiting(), None);
+        assert_eq!(keys.key_guide(), None);
+        keys.handle(key(Key::Char('g')));
+        assert_eq!(keys.waiting(), Some(Waiting::G(Place::Normal)));
+        let guide = keys.key_guide().expect("g を待っている");
+        let rows: Vec<(&str, &str)> = guide
+            .entries
+            .iter()
+            .map(|entry| (entry.keys.as_ref(), entry.description))
+            .collect();
+        assert_eq!(rows, [("g", "Go to the top")]);
+        assert_eq!(scrolls(&mut keys, key(Key::Char('g'))), Some(Scroll::Top));
+        assert_eq!(keys.waiting(), None);
+        assert_eq!(keys.key_guide(), None);
+        // ほかのキーでも待ちは消える
+        keys.handle(key(Key::Char('g')));
+        keys.handle(key(Key::Escape));
+        assert_eq!(keys.waiting(), None);
     }
 
     /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す

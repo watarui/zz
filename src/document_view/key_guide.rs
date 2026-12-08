@@ -18,6 +18,11 @@
 //! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key guide:` で始まる debug のログに書く
 //! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
+//! Markdown のプレビューでは、プレビューのキー（[`zz_core::app::preview`]。キーの台帳と同じ表）を同じ帯に出す:
+//! 一覧は F1 とプレビューの `?` で（`<Leader>` はプレビューでは効かない）、`g` の待ちは間が空いたら。プレビューの
+//! キーは Vim を使わないときも同じなので、Vim を使っていなくても出す。プレビューにはカーソルがないので、帯は
+//! いつも下の端に出す。
+//!
 //! 帯は本文に重ねて描く（本文を動かさない）。本文の場所のいちばんあとの子にするので、上の端でも下の端でも本文と
 //! 本文に重ねるもの（カーソルなど）の上に描く。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
@@ -34,7 +39,7 @@ use zz_core::command::CommandId;
 use zz_core::i18n::{UiLanguage, translate};
 use zz_core::vim::{KeyGuide, Waiting};
 
-use super::DocumentView;
+use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
 use crate::rope_text::RopeText;
 use crate::theme::MonoFallbacks as _;
@@ -128,45 +133,63 @@ fn is_modifier(keystroke: &Keystroke) -> bool {
     keystroke.is_modifier_key()
 }
 
-/// 基本のキーの一覧を開く / 閉じるキー（既定は F1。設定で割り当て直したキーも）か
-fn toggles_key_guide(keystroke: &Keystroke, window: &Window) -> bool {
-    window
-        .bindings_for_action(&ToggleKeyGuide)
-        .iter()
-        .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false))
-}
-
 impl DocumentView {
-    /// 今、キーガイドを出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
-    /// 表表示では表の Vim の待ちを読む。プレビューでは Vim のキーを使わないので出さない
+    /// 今、キーガイドを出す相手になる待ち。設定で切っておらず、本文か表かプレビューにフォーカスがあるときだけ。
+    /// 表表示では表の Vim の待ちを、プレビューではプレビューのキーの待ち（`g`）を読む。プレビューのほかは Vim を
+    /// 使っているときだけ
     fn key_guide_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
-        let vim = self.active_vim()?;
-        if !self.config.vim.key_guide || !self.guide_focused(window, cx) || self.shows_preview() {
+        if !self.config.vim.key_guide || !self.guide_focused(window, cx) {
             return None;
         }
-        match self.body.table().map(|pane| pane.read(cx)) {
-            Some(pane) => Some((pane.waiting()?, pane.pending_keys())),
-            None => Some((vim.waiting()?, vim.pending_keys())),
+        match &self.body {
+            // プレビューのキーは Vim を使わないときも同じ。打ちかけは `g` だけなので、待ちだけで見分けられる
+            Body::Preview(pane) => Some((pane.read(cx).keys().waiting()?, String::new())),
+            Body::Table { pane, .. } => {
+                self.active_vim()?;
+                let pane = pane.read(cx);
+                Some((pane.waiting()?, pane.pending_keys()))
+            }
+            Body::Text | Body::DiffListing(_) => {
+                let vim = self.active_vim()?;
+                Some((vim.waiting()?, vim.pending_keys()))
+            }
         }
     }
 
-    /// 本文か表にフォーカスがあるか（表表示では、セルを書いていない間はタブのフォーカスの置き場所にある）
+    /// 本文か表かプレビューにフォーカスがあるか（表表示とプレビューでは、ふだんタブのフォーカスの置き場所にある。
+    /// プレビューの文字をマウスで選ぶと、プレビューの中にある）
     fn guide_focused(&self, window: &Window, cx: &App) -> bool {
         let on_editor = self.editor.read(cx).focus_handle(cx).is_focused(window);
-        on_editor || self.focus.holder.is_focused(window)
+        let on_preview =
+            matches!(&self.body, Body::Preview(pane) if pane.read(cx).focused(window, cx));
+        on_editor || on_preview || self.focus.holder.is_focused(window)
     }
 
     /// 基本のキーの一覧を出せるか: Vim を使っていて、本文か表にフォーカスがあり、セルを書いていない
-    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）。プレビューでは出さない（一覧はテキストの
-    /// Vim のキーで、プレビューのキーはキーの台帳に載せてある）
+    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）。プレビューでは、プレビューにフォーカスが
+    /// あれば Vim を使っていなくても出す（プレビューのキーは Vim によらない）
     fn overview_available(&self, window: &Window, cx: &App) -> bool {
+        if self.shows_preview() {
+            return self.guide_focused(window, cx);
+        }
         self.active_vim().is_some()
-            && !self.shows_preview()
             && self.guide_focused(window, cx)
             && self
                 .body
                 .table()
                 .is_none_or(|pane| !pane.read(cx).is_editing())
+    }
+
+    /// 基本のキーの一覧を開く / 閉じるキー（既定は F1。設定で割り当て直したキーも。プレビューではプレビューの
+    /// `?` も）か
+    fn toggles_key_guide(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+        let shortcut = window
+            .bindings_for_action(&ToggleKeyGuide)
+            .iter()
+            .any(|binding| {
+                binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false)
+            });
+        shortcut || self.preview_toggles_key_guide(keystroke, cx)
     }
 
     /// ログに書く、基本のキーの一覧を出せるかに効くもの（Vim・モード・フォーカス・表）。一覧が開かないときに
@@ -176,10 +199,11 @@ impl DocumentView {
         let on_holder = self.focus.holder.is_focused(window);
         let table_editing = self.body.table().map(|pane| pane.read(cx).is_editing());
         format!(
-            "vim = {}, mode = {:?}, editor focused = {on_editor}, holder focused = {on_holder}, \
+            "vim = {}, preview = {}, mode = {:?}, editor focused = {on_editor}, holder focused = {on_holder}, \
              focus in this tab = {}, table editing = {table_editing:?}, window focus = {:?}, \
              holder = {:?}, window active = {}",
             self.active_vim().is_some(),
+            self.shows_preview(),
             self.shown_mode(cx),
             self.has_focus(window, cx),
             window.focused(cx),
@@ -238,9 +262,9 @@ impl DocumentView {
     }
 
     /// 基本のキーの一覧を出している間に打ったキー（キーの処理のいちばん先に見る）。Esc は閉じるだけで、ほかへ回さない
-    /// （`true`）。一覧を開く / 閉じるキー（F1）と修飾キーだけの打鍵はそのまま通す。ほかのキーは閉じてから、
-    /// いつもどおりに処理させる（`false`。`<Leader>` のキーなら、続くキーで一覧を開き直さない:
-    /// [`Self::note_overview_leader`]）
+    /// （`true`）。一覧を開く / 閉じるキー（F1。プレビューでは `?` も。通した先で閉じる）と修飾キーだけの打鍵はそのまま
+    /// 通す。ほかのキーは閉じてから、いつもどおりに処理させる（`false`。`<Leader>` のキーなら、続くキーで一覧を
+    /// 開き直さない: [`Self::note_overview_leader`]）
     pub(super) fn overview_key(
         &mut self,
         keystroke: &Keystroke,
@@ -250,7 +274,7 @@ impl DocumentView {
         if !self.key_guide.overview
             || !self.guide_focused(window, cx)
             || is_modifier(keystroke)
-            || toggles_key_guide(keystroke, window)
+            || self.toggles_key_guide(keystroke, window, cx)
         {
             return false;
         }
@@ -361,32 +385,38 @@ impl DocumentView {
     }
 
     /// 出しているキーガイド（基本のキーの一覧を開いていればそれ。ほかは、間が空くまでと待ちがないときは `None`）。
-    /// レジスタ・印・マクロの中身も、出しているときにだけ読む
+    /// レジスタ・印・マクロの中身も、出しているときにだけ読む。表表示では表の、プレビューではプレビューのキー
     pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
         if self.key_guide.overview {
-            return match self.body.table() {
-                Some(pane) => pane.read(cx).key_guide_overview(),
-                None => Some(self.vim.machine.key_guide_overview()),
+            return match &self.body {
+                Body::Table { pane, .. } => pane.read(cx).key_guide_overview(),
+                Body::Preview(_) => Some(zz_core::app::preview::key_guide_overview()),
+                Body::Text | Body::DiffListing(_) => Some(self.vim.machine.key_guide_overview()),
             };
         }
         if !self.key_guide.shown {
             return None;
         }
-        if let Some(pane) = self.body.table() {
-            return pane.read(cx).key_guide();
+        match &self.body {
+            Body::Table { pane, .. } => pane.read(cx).key_guide(),
+            Body::Preview(pane) => pane.read(cx).keys().key_guide(),
+            Body::Text | Body::DiffListing(_) => {
+                let state = self.editor.read(cx);
+                self.vim.machine.key_guide(&RopeText(state.text()))
+            }
         }
-        let state = self.editor.read(cx);
-        self.vim.machine.key_guide(&RopeText(state.text()))
     }
 
     /// 帯の場所を決める見えない要素。帯を重ねる枠いっぱいに置き（帯の全体。上下の余白と枠線も）、描かれた帯と
     /// カーソルの行が重なるかを見て、次のフレームからその場所に出す（描いている途中なので、状態を変えるのは
-    /// 描き終えてから）。表表示では、カーソルのセルの行と重なるかを見る（本文は表の下に隠れている）
+    /// 描き終えてから）。表表示では、カーソルのセルの行と重なるかを見る（本文は表の下に隠れている）。プレビューには
+    /// カーソルがない（下に隠したエディタのカーソルは見えない）ので、重ならないとみなして下に出す
     fn measure_key_guide(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let state = self.editor.clone();
         let table = self.body.table().cloned();
-        let cursor = table.is_none().then(|| self.shown_cursor(cx));
+        let cursor =
+            matches!(self.body, Body::Text | Body::DiffListing(_)).then(|| self.shown_cursor(cx));
         canvas(
             move |band, window, cx| {
                 let row = match &table {

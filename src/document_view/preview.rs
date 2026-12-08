@@ -12,6 +12,7 @@
 //!   （[`highlight::code_block_highlighter`]）。色付けを差し込めるのは gpui-base の `TextView` だけなので、
 //!   gpui-component の包みでなくそちらで描く
 //! - `q`: 使い捨てのタブ（キーの台帳）なら閉じ、ほかはテキストに戻す
+//! - `?`（と F1）: プレビューのキーの一覧を、テキストと同じキーガイドの帯に出す（`key_guide`）
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,8 +25,8 @@ use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
-    ImageFormat, ImageSource, InteractiveElement as _, IntoElement, KeystrokeEvent, ListOffset,
-    ParentElement, Pixels, Render, Resource, SharedUri, Styled, Window, div, px,
+    ImageFormat, ImageSource, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent,
+    ListOffset, ParentElement, Pixels, Render, Resource, SharedUri, Styled, Window, div, px,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
@@ -146,8 +147,13 @@ impl PreviewPane {
     }
 
     /// マウスで選んで、プレビューの中にフォーカスがあるか
-    fn focused(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.state.read(cx).focus_handle().is_focused(window)
+    }
+
+    /// プレビューのキーの状態（`g` を待っているか。写し）
+    pub(super) const fn keys(&self) -> PreviewKeys {
+        self.keys
     }
 
     /// 動かす
@@ -197,6 +203,12 @@ impl PreviewPane {
             Some(folder) => ImageSource::Resource(Resource::Path(Arc::from(folder.join(path)))),
             None => nowhere(),
         }
+    }
+
+    /// プレビューの中のフォーカス（マウスで文字を選ぶと移る所。テストで移す）
+    #[cfg(test)]
+    pub(super) fn inner_focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
+        self.state.read(cx).focus_handle().clone()
     }
 
     /// 今のスクロールの位置（テストで確かめる）
@@ -419,10 +431,24 @@ impl DocumentView {
                 PreviewEffect::CommandLine => {
                     self.send_to_vim(Event::Key(input), window, cx);
                 }
+                PreviewEffect::KeyGuide => self.toggle_overview("the preview key", window, cx),
             }
         }
         cx.notify();
         true
+    }
+
+    /// プレビューで、`keystroke` がキーガイドを開く / 閉じるキー（`?`）か。プレビューのキーの状態は変えずに、
+    /// 写しで確かめる（基本のキーの一覧を出している間に打ったとき、一覧を閉じてから開き直さないため）
+    pub(super) fn preview_toggles_key_guide(&self, keystroke: &Keystroke, cx: &App) -> bool {
+        let Body::Preview(pane) = &self.body else {
+            return false;
+        };
+        let Some(input) = key_input(keystroke, self.vim.now()) else {
+            return false;
+        };
+        let mut keys = pane.read(cx).keys();
+        keys.handle(input) == Reaction::Handled(vec![PreviewEffect::KeyGuide])
     }
 
     /// メニュー・ショートカットのコピーとすべてを選ぶを、プレビューに当てる。プレビューでなければ false

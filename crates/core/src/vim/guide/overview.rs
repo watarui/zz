@@ -49,7 +49,7 @@ pub(crate) const MATCHES: &str = crate::text!("Next / previous match");
 pub(crate) const EX: &str = crate::text!("Type an Ex command");
 
 /// 一覧のあとに添える、閉じ方
-const CLOSING: &str =
+pub(crate) const CLOSING: &str =
     crate::text!("Esc closes this list. Any other key closes it and works as usual");
 
 const fn motion(motion: Motion) -> Bound {

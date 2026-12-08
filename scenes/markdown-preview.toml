@@ -1,5 +1,6 @@
-# Markdown のプレビュー（cargo xtask shot markdown-preview）。`<Leader>m` でプレビューにし、`G` で末尾へ、`q` でテキストに戻す
-about = "Markdown のタブを <Space>m でプレビューにする。見出し・リスト・表（罫線と見出しの背景）・コードブロック（日本語も等幅のフォントで）・引用が描かれる。G で末尾へ動き、q でテキストに戻る"
+# Markdown のプレビュー（cargo xtask shot markdown-preview）。`<Leader>m` でプレビューにし、`G` で末尾へ、`?` でキーガイド、
+# `g` の待ちのキーガイドを見て、`q` でテキストに戻す
+about = "Markdown のタブを <Space>m でプレビューにする。見出し・リスト・表（罫線と見出しの背景）・コードブロック（日本語も等幅のフォントで）・引用が描かれる。G で末尾へ動く。? でプレビューのキーの一覧が、テキストと同じキーガイドの帯でステータスバーのすぐ上に出て、? で閉じる。g のあとで間が空くと gg の g が出て、g で先頭へ戻る。q でテキストに戻る"
 size = [1280, 720]
 open = ["notes.md"]
 
@@ -52,6 +53,43 @@ after = 300
 
 [[step]]
 shot = "bottom"
+
+# プレビューのキーの一覧（プレビューにはカーソルがないので、帯はいつも下の端）
+[[step]]
+keys = "?"
+
+[[step]]
+wait_log = "key guide: overview opened by the preview key"
+
+[[step]]
+wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = true)"
+
+[[step]]
+shot = "key-guide"
+
+[[step]]
+keys = "?"
+
+[[step]]
+wait_log = "key guide: overview closed by the preview key"
+
+# `g` の待ちのキーガイド（`gg` の `g`）
+[[step]]
+keys = "g"
+after = 1000
+
+[[step]]
+wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = false)"
+
+[[step]]
+shot = "after-g"
+
+[[step]]
+keys = "g"
+after = 300
+
+[[step]]
+shot = "top"
 
 [[step]]
 keys = "q"
