@@ -6,9 +6,9 @@
 //!    コマンドラインの `vim.command.background` は zz だけのもの）
 //! 3. 組み込みの色（[`BUILT_IN_DARK`] / [`BUILT_IN_LIGHT`]。同梱の zz Dark / zz Light と同じ）
 //!
-//! キーガイドの案内は、モードに合わせて変わらない 1 色。テーマファイルの `status_bar.key_guide.background`、
-//! なければ組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）。モードの色と見分けられるように、同梱の色は
-//! モードの色と同じ明るさの、色味の薄い灰色にした。
+//! キーガイドの案内は、モードに合わせて変わらない 1 色。設定（`[vim]` の `key_guide_color`）、テーマファイルの
+//! `status_bar.key_guide.background`、組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と
+//! 見分けられるように、同梱の色はモードの色と同じ明るさの、色味の薄い灰色にした。
 //!
 //! 文字の色は書かせず、地の色から読みやすいものを選ぶ（[`readable_text`]）。
 //! 利用者が地の色だけを変えても、文字が読めなくならないようにするため。

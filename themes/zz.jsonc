@@ -67,7 +67,7 @@
         "vim.visual_line.background": "#d9b4aa",
         "vim.visual_block.background": "#d7c9aa",
         "vim.command.background": "#d1b3ca",
-        // Key guide hint at the right of the status bar (one color for every mode)
+        // Key guide hint at the right of the status bar, one color for every mode (config.toml can override it)
         "status_bar.key_guide.background": "#c3bfb7",
         "drop_target.background": "#d2cec61f",
         "base.red": "#c9463d",
@@ -199,7 +199,7 @@
         "vim.visual_line.background": "#cea79b",
         "vim.visual_block.background": "#cbbd9a",
         "vim.command.background": "#c5a6bf",
-        // Key guide hint at the right of the status bar (one color for every mode)
+        // Key guide hint at the right of the status bar, one color for every mode (config.toml can override it)
         "status_bar.key_guide.background": "#b6b2ab",
         "drop_target.background": "#1c1c1c1a",
         "base.red": "#b8281f",

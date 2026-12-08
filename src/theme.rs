@@ -16,7 +16,7 @@
 //! - Vim のモード表示（ステータスバーの左下）の色: `colors` の `vim.normal.background` など（Zed のテーマと
 //!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
 //! - キーガイドの案内（ステータスバーの右下）の色: `colors` の `status_bar.key_guide.background`（モードに合わせて
-//!   変わらない 1 色。決め方は `zz_core::config::mode_colors`）
+//!   変わらない 1 色。設定の `vim.key_guide_color` が上書きする。決め方は `zz_core::config::mode_colors`）
 //! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
 //!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
 //!
@@ -676,7 +676,7 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         .unwrap_or_default();
     let badges = mode_badges(config, extras.modes, Theme::global(cx));
     cx.set_global(ModeBadges(badges));
-    let key_guide = key_guide_badge_of(extras.key_guide, Theme::global(cx));
+    let key_guide = key_guide_badge_of(config, extras.key_guide, Theme::global(cx));
     cx.set_global(KeyGuideBadge(key_guide));
     // 列の色の上書き（設定の `csv_palette`）と組み込みの色は、色を付けるときに決める（`crate::highlight`）。
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
@@ -720,15 +720,17 @@ fn mode_badges(
         .mode_badges(&themed, built_in, text_colors(theme))
 }
 
-/// キーガイドの案内を描く色を、テーマファイルの色（なければ組み込みの色）と当てたテーマから決める
-fn key_guide_badge_of(themed: Option<Hsla>, theme: &Theme) -> Badge {
+/// キーガイドの案内を描く色を、設定・テーマファイルの色・当てたテーマから決める
+fn key_guide_badge_of(config: &AppConfig, themed: Option<Hsla>, theme: &Theme) -> Badge {
     let built_in = if theme.mode.is_dark() {
         mode_colors::KEY_GUIDE_DARK
     } else {
         mode_colors::KEY_GUIDE_LIGHT
     };
-    let background = themed.map_or(built_in, |color| on_status_bar(color, theme));
-    Badge::on(background, text_colors(theme))
+    let themed = themed.map(|color| on_status_bar(color, theme));
+    config
+        .vim
+        .key_guide_badge(themed, built_in, text_colors(theme))
 }
 
 /// テーマファイルの色をステータスバーの地に重ねた色（半透明の色を重ねた色にする。透明ならステータスバーの地と同じ）

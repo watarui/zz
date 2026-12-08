@@ -213,6 +213,12 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         let key = format!("vim.{}_color", mode_colors::key(mode));
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
+    r.field(
+        t,
+        "vim.key_guide_color",
+        &mut vim.key_guide_color,
+        some(color),
+    );
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.label_jump", &mut vim.label_jump, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
@@ -954,6 +960,20 @@ command_color = "#666666"
             keys(&invalid),
             ["vim.insert_color", "vim.visual_block_color"]
         );
+    }
+
+    #[test]
+    fn key_guide_color() {
+        // 書かなければテーマの色
+        assert_eq!(VimConfig::default().key_guide_color, None);
+        let outcome = parse("[vim]\nkey_guide_color = \"#123456\"").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert_eq!(outcome.config.vim.key_guide_color, Some(color("#123456")));
+        // モードの色ではないので、ほかのモードの色は変わらない
+        assert_eq!(outcome.config.vim.colors, PerMode::default());
+        let invalid = parse("[vim]\nkey_guide_color = \"gray\"").unwrap();
+        assert_eq!(invalid.config.vim.key_guide_color, None);
+        assert_eq!(keys(&invalid), ["vim.key_guide_color"]);
     }
 
     #[test]

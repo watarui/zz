@@ -337,6 +337,17 @@ fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
         }
     );
     assert_eq!(badges.normal.background, hex("#a1c1e4"));
+    // キーガイドの案内も、設定に書けば設定の色
+    badges_with(cx, "One Dark", |config| {
+        config.vim.key_guide_color = Some(hex("#203050"));
+    });
+    assert_eq!(
+        key_guide(cx),
+        Badge {
+            background: hex("#203050"),
+            text: hex("#dce0e5"),
+        }
+    );
 
     // 色を付けない設定
     let badges = badges_with(cx, "One Dark", |config| {

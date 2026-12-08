@@ -51,6 +51,9 @@ mode_colors = true              # Color the mode indicator per mode
 # visual_line_color = "#d9b4aa"
 # visual_block_color = "#d7c9aa"
 # command_color = "#d1b3ca"
+# Key guide hint color at the right of the status bar, the same in every mode (defaults to the theme:
+# "status_bar.key_guide.background" in the theme file). The text color is picked to stay readable on it
+# key_guide_color = "#c3bfb7"
 escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (empty array to disable)
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")

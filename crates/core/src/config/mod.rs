@@ -343,6 +343,9 @@ pub struct VimConfig {
     pub mode_colors: bool,
     /// モード表示の地の色（`normal_color` など。書いたモードだけ `Some`。書かなければテーマの色）
     pub colors: PerMode<Option<Color>>,
+    /// ステータスバーの右下のキーガイドの案内の地の色（`key_guide_color`。モードに合わせて変わらない。
+    /// 書かなければテーマの色）
+    pub key_guide_color: Option<Color>,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
     /// 2 文字で跳ぶ（`gs`）を使う。切ると `gs` は打ちかけを捨てるだけで、キーガイドにも出ない
@@ -364,6 +367,18 @@ impl VimConfig {
         self.mode_colors
             .then(|| mode_colors::badges(&self.colors, theme, built_in, text))
     }
+
+    /// キーガイドの案内を描く色。地の色は設定 → テーマファイルの色 `theme` → 組み込みの色 `built_in` の順。
+    /// モードの色ではないので、`mode_colors` が OFF でも色を付ける
+    #[must_use]
+    pub fn key_guide_badge(
+        &self,
+        theme: Option<Color>,
+        built_in: Color,
+        text: TextColors,
+    ) -> Badge {
+        Badge::on(self.key_guide_color.or(theme).unwrap_or(built_in), text)
+    }
 }
 
 impl Default for VimConfig {
@@ -374,6 +389,7 @@ impl Default for VimConfig {
             clipboard: ClipboardSync::Always,
             mode_colors: true,
             colors: PerMode::default(),
+            key_guide_color: None,
             key_guide: true,
             label_jump: true,
             leader: Some(VimKey::Char(' ')),
@@ -526,6 +542,37 @@ mod tests {
         assert_eq!(
             plain.mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text),
             None
+        );
+    }
+
+    /// キーガイドの案内の地の色は、設定 → テーマ → 組み込みの順。モードの色を切っても色を付ける
+    #[test]
+    fn key_guide_badge_uses_config_then_theme_then_built_in() {
+        let text = TextColors {
+            surface: Color::rgb(0x1c, 0x1c, 0x1c),
+            foreground: Color::rgb(0xd2, 0xce, 0xc6),
+        };
+        let themed = Some(Color::rgb(0x11, 0x22, 0x33));
+        let built_in = mode_colors::KEY_GUIDE_DARK;
+        let plain = VimConfig::default();
+        assert_eq!(
+            plain.key_guide_badge(None, built_in, text),
+            Badge::on(built_in, text)
+        );
+        assert_eq!(
+            plain.key_guide_badge(themed, built_in, text).background,
+            Color::rgb(0x11, 0x22, 0x33)
+        );
+        let config = VimConfig {
+            key_guide_color: Some(Color::rgb(0xaa, 0xbb, 0xcc)),
+            mode_colors: false,
+            ..VimConfig::default()
+        };
+        let badge = config.key_guide_badge(themed, built_in, text);
+        assert_eq!(badge.background, Color::rgb(0xaa, 0xbb, 0xcc));
+        assert_eq!(
+            badge.text,
+            mode_colors::readable_text(badge.background, text)
         );
     }
 }
