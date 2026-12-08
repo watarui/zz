@@ -141,25 +141,26 @@ fn bundled_themes_color_the_key_guide_hint() {
     assert_eq!(color_of("zz Light"), Some(mode_colors::KEY_GUIDE_LIGHT));
 }
 
-/// 札の色は、zz Dark / zz Light だけが組み込みの色と同じ色を書いている（キーの見本）。
-/// ほかの同梱のテーマは書かずに、組み込みの色を使う
+/// 同梱のテーマはどれも、札の色を書いている。zz Dark / zz Light の色は組み込みの色と同じ
 #[test]
-fn only_the_zz_themes_write_the_label_color() {
-    let mut written = Vec::new();
+fn bundled_themes_color_the_labels() {
+    let mut themes = Vec::new();
     for (_, text) in BUNDLED {
         for (name, extras) in read_extras(&jsonc::to_json(text)) {
-            if let Some(label) = extras.label {
-                written.push((name.to_string(), to_color(label)));
-            }
+            let label = extras.label.map(to_color);
+            assert!(label.is_some(), "{name}");
+            themes.push((name.to_string(), label));
         }
     }
-    assert_eq!(
-        written,
-        [
-            ("zz Dark".to_string(), mode_colors::LABEL_DARK),
-            ("zz Light".to_string(), mode_colors::LABEL_LIGHT),
-        ]
-    );
+    assert_eq!(themes.len(), 11);
+    let color_of = |wanted: &str| {
+        themes
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .and_then(|(_, color)| *color)
+    };
+    assert_eq!(color_of("zz Dark"), Some(mode_colors::LABEL_DARK));
+    assert_eq!(color_of("zz Light"), Some(mode_colors::LABEL_LIGHT));
 }
 
 #[test]
@@ -485,11 +486,33 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         if badge.text != background && badge.text != foreground {
             labels_in_black_or_white.push(name.to_string());
         }
+        // 札の地は、カーソル・検索の印・選択のどれともはっきり違う
+        let others = cx.update(|_, cx| {
+            let theme = Theme::global(cx);
+            [theme.caret, theme.warning, theme.selection].map(to_color)
+        });
+        for other in others {
+            assert!(far_apart(badge.background, other), "{name} {other}");
+        }
     }
     black_or_white.dedup();
     assert_eq!(black_or_white, ["Ayu Light", "Tokyo Day"]);
-    // 札の地が本文の地とほとんど同じ明るさのテーマだけ、白か黒で書く
-    assert_eq!(labels_in_black_or_white, ["Tokyo Day"]);
+    // 札の地が本文の地とも文字色とも近い明るさのテーマだけ、白か黒で書く
+    assert_eq!(
+        labels_in_black_or_white,
+        ["Tokyo Moon", "Tokyo Storm", "Ayu Light", "Tokyo Day"]
+    );
+}
+
+/// 赤・緑・青のどれかが 0x40 以上離れている（目で見分けられる）
+fn far_apart(a: Color, b: Color) -> bool {
+    [
+        (a.red(), b.red()),
+        (a.green(), b.green()),
+        (a.blue(), b.blue()),
+    ]
+    .iter()
+    .any(|&(x, y)| x.abs_diff(y) >= 0x40)
 }
 
 /// 設定フォルダのテーマは、同じ名前の同梱のテーマより優先する（読み直しても入れ替わらない）。
