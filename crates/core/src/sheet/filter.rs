@@ -2,7 +2,8 @@
 //!
 //! 条件は 1 行の文字列で書く（Parse, Don't Validate: 入力欄の文字列を [`Filter`] に直してから使う）。
 //! どんな文字列も条件として読める（total function）ので、打っている途中でもエラーにならない
-//! （正規表現が正しくないときと、表にない列を指したときだけ、その語はどの行にも合わず、[`Filter::error`] で知らせる）。
+//! （正規表現が正しくないとき・正規表現を大小で比べたとき（`B>/x/`）・表にない列を指したときだけ、その語はどの行にも合わず、
+//! [`Filter::error`] で知らせる）。
 //!
 //! ```text
 //! tokyo           どこかの列に tokyo を含む（大文字と小文字は区別しない）
@@ -14,7 +15,7 @@
 //! -B:draft        B 列に draft を含まない（- は列を指した条件にも付けられる）
 //! "new york"      空白を含む語はクォートで囲む（B:"new york" も同じ）
 //! "B:tokyo"       クォートで囲むと、列を指さずに語そのものを探す
-//! /^h\d+$/        正規表現（/ で囲む。B:/^to/ のように列も指せる）
+//! /^h\d+$/        正規表現（/ で囲む。B:/^to/ のように列も指せる。演算子は : = != だけ）
 //! a b OR c        a と b の両方を含む行か、c を含む行（OR は | とも書ける）
 //! ```
 //!
@@ -54,6 +55,8 @@ pub enum FilterError {
     InvalidRegex(String),
     /// 表にない列（書いた英字）
     UnknownColumn(String),
+    /// 正規表現を大小で比べた語（書いた語。`B>/x/`）。正規表現は「合うか」しか見られない
+    ComparedRegex(String),
 }
 
 impl FilterError {
@@ -65,6 +68,10 @@ impl FilterError {
                 crate::message!("Invalid regular expression: /{}/", pattern)
             }
             Self::UnknownColumn(column) => crate::message!("No such column: {}", column),
+            Self::ComparedRegex(term) => crate::message!(
+                "A regular expression cannot be compared with < or >: {}",
+                term
+            ),
         }
     }
 }
@@ -90,6 +97,8 @@ enum Target {
     Anywhere(FilterPattern),
     /// 列を指した条件（`列 演算子 値`）
     Column(Scoped),
+    /// 書けない条件（正規表現を大小で比べる `B>/x/`）。どの行にも合わない（否定していても）
+    Malformed(FilterError),
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +179,14 @@ impl Operator {
             .into_iter()
             .find(|(symbol, _)| rest.starts_with(symbol))
             .map(|(symbol, operator)| (operator, symbol.len()))
+    }
+
+    /// 大小を比べる演算子か（`>` `>=` `<` `<=`）
+    fn orders(self) -> bool {
+        matches!(
+            self,
+            Self::Less | Self::LessOrEqual | Self::Greater | Self::GreaterOrEqual
+        )
     }
 }
 
@@ -352,17 +369,21 @@ impl Term {
         }
         let column = scan.split.and_then(|(before, after, operator)| {
             let operand = scan.raw.get(after..)?;
-            Some(Scoped {
+            let regex = scan.regex_body(after);
+            if regex.is_some() && operator.orders() {
+                return Some(Target::Malformed(FilterError::ComparedRegex(
+                    scan.raw.clone(),
+                )));
+            }
+            Some(Target::Column(Scoped {
                 column: scan.raw.get(..before)?.to_string(),
                 operator,
-                operand: FilterPattern::new(operand, scan.regex_body(after)),
+                operand: FilterPattern::new(operand, regex),
                 number: measure::number(operand),
-            })
+            }))
         });
-        let target = match column {
-            Some(scoped) => Target::Column(scoped),
-            None => Target::Anywhere(FilterPattern::new(&scan.raw, scan.regex_body(0))),
-        };
+        let target = column
+            .unwrap_or_else(|| Target::Anywhere(FilterPattern::new(&scan.raw, scan.regex_body(0))));
         (Some(Self { negated, target }), tail)
     }
 
@@ -376,6 +397,7 @@ impl Term {
                 Some(column) => Bound::Column(column, scoped),
                 None => Bound::Never,
             },
+            Target::Malformed(_) => Bound::Never,
         };
         Test {
             negated: self.negated,
@@ -391,6 +413,7 @@ impl Term {
                 Some(_) => scoped.operand.error(),
                 None => Some(FilterError::UnknownColumn(scoped.column.clone())),
             },
+            Target::Malformed(error) => Some(error.clone()),
         }
     }
 }
@@ -414,7 +437,7 @@ struct Test<'a> {
 enum Bound<'a> {
     Anywhere(&'a FilterPattern),
     Column(usize, &'a Scoped),
-    /// 表にない列か、正しくない正規表現（[`Filter::error`] で知らせる語）。否定していても、どの行にも合わない
+    /// 表にない列か、正しくない正規表現か、書けない条件（[`Filter::error`] で知らせる語）。否定していても、どの行にも合わない
     Never,
 }
 
@@ -434,8 +457,8 @@ impl Test<'_> {
 
 impl Scoped {
     fn accepts(&self, value: &str) -> bool {
-        // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない。大小は比べない）。
-        // 正しくない正規表現の語は、表に当てるときに `Bound::Never` にしてあるので、ここには来ない
+        // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない）。大小の比べは読むときに
+        // `Target::Malformed` にし、正しくない正規表現の語は表に当てるときに `Bound::Never` にしてあるので、ここには来ない
         if let FilterPattern::Regex(regex) = &self.operand {
             return match self.operator {
                 Operator::Contains | Operator::Equal => regex.is_match(value),
@@ -805,6 +828,35 @@ mod tests {
         assert_eq!(
             FilterError::InvalidRegex("(".to_string()).to_string(),
             "Invalid regular expression: /(/"
+        );
+    }
+
+    /// 正規表現は大小で比べられない（`B>/x/`）。黙って 0 行（否定なら全部の行）にせず、誤りとして知らせ、
+    /// 否定していてもどの行にも合わない（正しくない正規表現・表にない列と同じ）
+    #[test]
+    fn comparing_with_a_regex_reports_error_and_matches_nothing() {
+        for query in ["A>/t/", "A>=/t/", "A</t/", "A<=/t/"] {
+            assert_eq!(
+                error(query),
+                Some(FilterError::ComparedRegex(query.to_string())),
+                "{query}"
+            );
+            assert_eq!(rows(query), Vec::<usize>::new(), "{query}");
+            assert_eq!(rows(&format!("-{query}")), Vec::<usize>::new(), "-{query}");
+        }
+        // 知らせには書いた語（否定の - は外す）を出す。ほかの語に合う行は残る
+        assert_eq!(
+            error("tokyo -B>/1/"),
+            Some(FilterError::ComparedRegex("B>/1/".to_string()))
+        );
+        assert_eq!(rows("A>/t/ OR osaka"), [2]);
+        // : = != は今までどおり
+        assert_eq!(error("A:/t/ A=/t/ A!=/t/"), None);
+        // クォートで囲んだ / は正規表現でないので、文字列として比べる
+        assert_eq!(error("A>\"/t/\""), None);
+        assert_eq!(
+            FilterError::ComparedRegex("B>/x/".to_string()).to_string(),
+            "A regular expression cannot be compared with < or >: B>/x/"
         );
     }
 

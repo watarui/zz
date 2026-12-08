@@ -120,6 +120,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Replace モードで、打っていない文字を黙って変える癖。まねても得がない",
     ),
     (
+        "A regular expression cannot be compared with < or >: {}",
+        "正規表現は < や > で比べられません: {}",
+    ),
+    (
         "A sentence ends at `.` `!` `?` followed by a space or the line end. 。！？ do not end one, so `)` in Japanese text without spaces jumps to the next paragraph",
         "文は、後ろに空白か行末がある `.` `!` `?` で終わる。`。！？` では終わらないので、空白のない日本語の文章で `)` を打つと次の段落まで飛ぶ",
     ),
