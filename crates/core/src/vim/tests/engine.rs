@@ -426,7 +426,8 @@ mod edit {
 
 mod mode {
     use super::{Harness, charwise, linewise, register_text};
-    use crate::vim::{Event, ModeKind, Reaction, VimEffect};
+    use crate::text::StringText;
+    use crate::vim::{Event, ModeKind, Reaction, VimEffect, clamp_normal};
 
     #[test]
     fn shift_arrow_selects_in_visual() {
@@ -611,6 +612,21 @@ mod mode {
         let mut vim = Harness::new("ab|\ncd");
         let reaction = vim.handle(Event::SelectionChanged);
         assert_eq!(reaction, Reaction::Handled(vec![VimEffect::MoveCursor(1)]));
+    }
+
+    /// Shell が Vim に知らせずに丸める所は、知らせたときに Vim が丸める所と同じ（行末の改行の上なら行の最後の
+    /// 文字。書記素クラスタは 1 文字。空の行はそのまま）
+    #[test]
+    fn clamp_normal_is_where_selection_changed_clamps() {
+        let text = StringText::new("ab\n\né\u{301}\n".to_string());
+        assert_eq!(clamp_normal(&text, 2), 1);
+        assert_eq!(clamp_normal(&text, 1), 1, "文字の上はそのまま");
+        assert_eq!(clamp_normal(&text, 3), 3, "空の行");
+        // `é` と結合文字（2 + 2 バイト）を 1 文字として、その頭へ
+        assert_eq!(clamp_normal(&text, 8), 4);
+        let mut vim = Harness::new("ab\n\né\u{301}|\n");
+        let reaction = vim.handle(Event::SelectionChanged);
+        assert_eq!(reaction, Reaction::Handled(vec![VimEffect::MoveCursor(4)]));
     }
 }
 

@@ -520,6 +520,89 @@ fn secondary_enter_in_the_replacement_field_does_nothing(cx: &mut TestAppContext
     assert_eq!(text(&view, cx), "dog cat\n");
 }
 
+/// 最後の一致を置き換えても（次の一致を選ばず、選択は置き換えた文字の後ろに残る）、フォーカスは置換欄のまま
+/// （続けて打てる）。置換欄の Enter でも `Replace` のボタンでも、Vim を使うときも使わないときも同じ。
+/// カーソルは置き換えた文字の後ろ（Vim の Normal モードでは、置けない行末なので行の最後の文字）
+#[gpui_kit::test]
+fn replacing_the_last_match_keeps_the_focus_in_the_replacement_field(cx: &mut TestAppContext) {
+    for (style, configure, position) in [
+        (
+            "vim",
+            (|_: &mut _| {}) as fn(&mut zz_core::config::AppConfig),
+            "1:7",
+        ),
+        ("plain", without_vim, "1:8"),
+    ] {
+        for button in [false, true] {
+            let case = format!("{style}, button {button}");
+            let (view, cx) = open(cx, "a.txt", "cat cat\n", configure);
+            find_and_replace(cx, "cat", "dog");
+            for _ in 0..2 {
+                if button {
+                    click(cx, "replace");
+                } else {
+                    keys(cx, "<enter>");
+                }
+            }
+            assert_eq!(text(&view, cx), "dog dog\n", "{case}");
+            assert_eq!(
+                fields(&view, cx),
+                (Some("replacement"), "cat".into(), "dog".into()),
+                "{case}"
+            );
+            assert_eq!(mode(&view, cx), ModeKind::Normal, "{case}");
+            assert_eq!(
+                view.read_with(cx, DocumentView::position),
+                position,
+                "{case}"
+            );
+            keys(cx, "s");
+            assert_eq!(
+                fields(&view, cx).2,
+                "dogs",
+                "{case}: 打った字は置換欄に入る"
+            );
+            assert_eq!(text(&view, cx), "dog dog\n", "{case}");
+        }
+    }
+}
+
+/// Visual モードのまま置換で開いて（選んだ語が検索語）、ただ 1 つの一致を置き換えても、フォーカスは置換欄のまま。
+/// Visual モードは抜けて Normal モードに（一致を選んだときと同じ）、カーソルは置ける所（行の最後の文字）へ。
+/// バーを閉じて打つキーはそこから
+#[gpui_kit::test]
+fn replacing_the_last_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "x cat\n", |_| {});
+    keys(cx, "wviw");
+    press(cx, replace_key());
+    keys(cx, "dog<enter>");
+    assert_eq!(text(&view, cx), "x dog\n");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "cat".into(), "dog".into())
+    );
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(view.read_with(cx, DocumentView::position), "1:5");
+    keys(cx, "<esc>x");
+    assert_eq!(text(&view, cx), "x do\n");
+}
+
+/// 置き換えた文字の後ろが、改行で終わるテキストの後ろの空の行なら、Vim ではそこに入らず最後の行の行頭へ
+/// （本文を押してそこへ動いたときと同じ）。フォーカスは置換欄のまま
+#[gpui_kit::test]
+fn replacing_the_last_match_keeps_the_cursor_off_the_trailing_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "cat\n", |_| {});
+    press(cx, replace_key());
+    click(cx, "regex");
+    click(cx, PATTERN_ID);
+    keys(cx, r"t(\n)");
+    click(cx, REPLACEMENT_ID);
+    keys(cx, "$1<enter>");
+    assert_eq!(text(&view, cx), "ca\n");
+    assert_eq!(fields(&view, cx).0, Some("replacement"));
+    assert_eq!(view.read_with(cx, DocumentView::position), "1:1");
+}
+
 #[gpui_kit::test]
 fn replace_all_replaces_every_match_and_one_undo_brings_them_back(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "cat x cat x cat\n", |_| {});

@@ -70,6 +70,16 @@ pub fn cursor_leaving_insert<T: TextSource + ?Sized>(text: &T, offset: usize) ->
     text::VimText::new(text).cursor_leaving_insert(offset)
 }
 
+/// Normal モードでカーソルを置ける位置に丸めた `offset`（改行の上には置かない: 行末なら行の最後の文字の頭へ。
+/// 空の行はそのまま）。[`Event::SelectionChanged`] を受けた Vim が丸めるのと同じ所。
+///
+/// Shell が自分で置いたカーソルを Vim に知らせずに残すとき（検索バーで最後の一致を置き換えた。知らせると
+/// フォーカスを置き直す）に、知らせたときと同じ所へ直すのに使う
+#[must_use]
+pub fn clamp_normal<T: TextSource + ?Sized>(text: &T, offset: usize) -> usize {
+    text::VimText::new(text).clamp_normal(offset)
+}
+
 /// `]c` `[c` の行き先の行（0 始まり）。`changes` は変更の始まりの行（昇順）、`line` は今の行。
 ///
 /// 回数分たどり、途中で尽きたらそこで止まる。1 つも動けなければ `None`（Neovim の差分モードと同じ。

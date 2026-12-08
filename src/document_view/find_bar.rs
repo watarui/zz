@@ -10,7 +10,8 @@
 //! （ボタンは縮めない）。
 //!
 //! 置換の行は、置換欄と `Replace`（今の一致を置き換えて次の一致を選ぶ。置換欄の Enter も同じ）・`Replace All` の
-//! ボタン。置換欄の Cmd-Enter（Linux は Ctrl-Enter）は何もしない。Esc でバーを閉じる。
+//! ボタン。置換欄の Cmd-Enter（Linux は Ctrl-Enter）は何もしない。Esc でバーを閉じる。置き換えても（最後の一致を
+//! 置き換えて、次に選ぶ一致がなくても）フォーカスは置換欄のままで、続けて打てる。
 //!
 //! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（効いたか断ったか）は、`find bar:` で始まる debug の
 //! ログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。書くのは件数・行と列・欄やボタンの名前だけで、
@@ -36,6 +37,7 @@ use zz_core::app::find::{BarState, Field, FindBar, FindEffect, FindEvent, FindNo
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
 use zz_core::text::TextSource;
+use zz_core::vim::ModeKind;
 
 use super::editor::TextChange;
 use super::shared_text::{SharedSource, TextCopy};
@@ -45,6 +47,7 @@ use crate::actions::{
     FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
 };
 use crate::i18n::{t, tf};
+use crate::rope_text::RopeText;
 
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
 pub(super) const PATTERN_ID: &str = "find-pattern";
@@ -378,6 +381,7 @@ impl DocumentView {
                         verdict = Verdict::Block;
                         break;
                     }
+                    self.expect_replaced_selection(cx);
                     replaced = true;
                     moved = true;
                 }
@@ -403,6 +407,32 @@ impl DocumentView {
         }
         cx.notify();
         verdict
+    }
+
+    /// 置き換えで動いたエディタの選択（置き換えた文字の後ろ）を、検索が置いたものとして覚える。
+    ///
+    /// 次の一致があれば、続く依頼がそれを選び直す。最後の一致だったときは続かないので、この選択が残る。覚えないと
+    /// Vim の外で変わったと取り違えて Vim に知らせ、Vim がフォーカスを本文へ戻す（置換欄から外れ、続けて打てない）。
+    /// 知らせない代わりに、知らせたときに Vim が置くのと同じ所へ、ここで直す（[`Self::check_selection`] と同じく、
+    /// 表表示・Vim を使わないとき・Insert モードでは直さない）: Visual モードを抜け、改行で終わるテキストの後ろの
+    /// 空の行には入らず、Normal モードで置ける所（行末なら行の最後の文字）へ
+    fn expect_replaced_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_table() && !self.typing_directly() {
+            self.vim.machine.leave_visual();
+            if self.vim.mode() == ModeKind::Normal {
+                let (start, placed) = {
+                    let state = self.editor.read(cx);
+                    let text = RopeText(state.text());
+                    let start = state.selected_range().start;
+                    let off_trailing = self.vim.machine.off_trailing_line(&text, start);
+                    (start, zz_core::vim::clamp_normal(&text, off_trailing))
+                };
+                if placed != start {
+                    self.place_cursor(placed, cx);
+                }
+            }
+        }
+        self.expect_current_selection(cx);
     }
 
     /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く。
