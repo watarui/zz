@@ -846,6 +846,24 @@ fn untitled_tab_title_is_first_line() {
     assert_eq!(title(&"あ".repeat(40)), TabName::Text("あ".repeat(40)));
 }
 
+/// 保存先の名前の候補に、パスの区切りを残さない（残すと Linux の保存のダイアログが無いフォルダの下のパスを
+/// 返し、書けない）。ファイルがあればその名前のまま
+#[test]
+fn suggested_name_has_no_path_separator() {
+    use crate::i18n::UiLanguage as Ui;
+    let untitled = Document::untitled();
+    let suggest = |text: &str| untitled.suggested_name(&StringText::new(text), Ui::En);
+    assert_eq!(suggest("2026/12/09 memo"), "2026-12-09 memo.txt");
+    assert_eq!(suggest("/"), "-.txt");
+    assert_eq!(suggest("hello"), "hello.txt");
+    assert_eq!(suggest(""), "Untitled.txt");
+    let named = from_file("/tmp/a b.md", &decoded("x/y"));
+    assert_eq!(
+        named.suggested_name(&StringText::new("x/y"), Ui::En),
+        "a b.md"
+    );
+}
+
 /// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {

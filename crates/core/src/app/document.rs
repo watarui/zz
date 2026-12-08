@@ -1025,6 +1025,28 @@ impl Document {
         }
     }
 
+    /// 保存先を尋ねるときに入れておく名前の候補。ファイルがあればその名前、無題のタブはタイトルに `.txt` を付ける。
+    /// タイトルの中のパスの区切り（`/` など）は `-` にする: 区切りが残ると、Linux の保存のダイアログは
+    /// 名前をフォルダの下のパスとして返し、無いフォルダに書こうとして保存できない（macOS のダイアログは
+    /// 名前の中の `/` を `:` にして書くので起きない）
+    #[must_use]
+    pub fn suggested_name<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        language: crate::i18n::UiLanguage,
+    ) -> String {
+        if let Some(name) = self.path().and_then(Path::file_name) {
+            return name.to_string_lossy().into_owned();
+        }
+        let title: String = self
+            .title(text)
+            .render(language)
+            .chars()
+            .map(|c| if std::path::is_separator(c) { '-' } else { c })
+            .collect();
+        format!("{title}.txt")
+    }
+
     /// `text` の先頭のうち、[`Self::title`] が見る行をすべて含む所まで（行の終わりで切る）。全文を持っているが
     /// 行の索引はまだ作っていないとき（画面を作っていない後回しのタブ）に、先頭だけで同じタイトルを決めるのに使う
     #[must_use]

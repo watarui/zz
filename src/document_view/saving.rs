@@ -27,6 +27,7 @@ use super::editor::TextChange;
 use super::notices::Severity;
 use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
+use crate::rope_text::RopeText;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,10 +146,10 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let directory = self.base_directory();
-        let suggested = match self.document.path().and_then(std::path::Path::file_name) {
-            Some(name) => name.to_string_lossy().into_owned(),
-            None => format!("{}.txt", self.title(cx)),
-        };
+        let suggested = self.document.suggested_name(
+            &RopeText(self.editor.read(cx).text()),
+            crate::i18n::language(),
+        );
         let answer = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = answer.await else {
