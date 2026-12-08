@@ -1438,9 +1438,9 @@ struct KeyTyped {
     before: Option<String>,
     /// Insert モードの `Ctrl-D` `Ctrl-T`（Neovim は何も変えなくても段を始める）
     shifts: bool,
-    /// 数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` のあとも、Visual モードでも）。Neovim は数を探す前に段を始めるので、
-    /// 数がなくて何も変えなくても段を作る
-    adds: bool,
+    /// このキーで終わるコマンドは、何も変えなくても Neovim が段を作る: 数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` の
+    /// あとも、Visual モードでも。Neovim は数を探す前に段を始める）と、Ex の `:>` `:<`
+    steps_anyway: bool,
     /// 置換モードで、Neovim なら段を始める消すキー。そこから始まる zz の段の数
     erasing: Option<usize>,
 }
@@ -1471,12 +1471,7 @@ impl UndoSteps {
         self.key = KeyTyped {
             before: typing.then(|| text.to_string()),
             shifts: matches!(mode, Mode::Insert(_)) && matches!(key, "<C-d>" | "<C-t>"),
-            adds: matches!(mode, Mode::Normal | Mode::Visual(_))
-                && matches!(
-                    vim.vim.pending.continuation,
-                    None | Some(Continuation::Lead(Lead::G))
-                )
-                && matches!(key, "<C-a>" | "<C-x>"),
+            steps_anyway: adds_or_subtracts(vim, key) || ex_shift(vim, key),
             erasing: erasing.then(|| vim.undo_steps() + 1),
         };
     }
@@ -1506,8 +1501,11 @@ impl UndoSteps {
         }
         let repeated = key == "." && last_change.is_some();
         let played = command.played && !vim.vim.failed;
-        let change =
-            recorded || played || repeated || typed.adds || command.keys == self.change_keys;
+        let change = recorded
+            || played
+            || repeated
+            || typed.steps_anyway
+            || command.keys == self.change_keys;
         if change && text == command.start && (command.typed || !command.entered) {
             self.reach(vim.undo_steps());
         }
@@ -1527,6 +1525,30 @@ impl UndoSteps {
                 .reaches
                 .is_some_and(|reaches| vim.undo_steps() < reaches + count)
     }
+}
+
+/// 次に `key` を打つと、数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` のあとも、Visual モードでも）
+fn adds_or_subtracts(vim: &Harness, key: &str) -> bool {
+    matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+        && matches!(
+            vim.vim.pending.continuation,
+            None | Some(Continuation::Lead(Lead::G))
+        )
+        && matches!(key, "<C-a>" | "<C-x>")
+}
+
+/// 次に `key` を打つと、Ex の `:>` `:<` を送る（範囲も。`:'<,'>>` も）
+fn ex_shift(vim: &Harness, key: &str) -> bool {
+    let Mode::CommandLine(command_line) = &vim.vim.mode else {
+        return false;
+    };
+    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
+        return false;
+    }
+    let text = command_line.text.trim_start_matches(':');
+    let text = text.strip_prefix("'<,'>").unwrap_or(text);
+    text.trim_start_matches(|ch: char| ch.is_ascii_digit() || ".,;$%+-".contains(ch))
+        .starts_with(['>', '<'])
 }
 
 /// 次に `key` を打つと、元に戻す・やり直す（Normal モードの `u` `Ctrl-R`。回数も）
@@ -2551,6 +2573,10 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", "<C-a>u"),
         ("|ab", "vg<C-x>u"),
         ("|ab", "xV<C-a>uu"),
+        // Ex の `:>`（空の行）・`:<`（字下げのない行）
+        ("|\nab", ":><CR>u"),
+        ("|ab", ":<<CR>Gu"),
+        ("|ab\ncd", ":%<<CR>u"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2570,6 +2596,7 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("ab |cd", "RZ<C-w>Y<Esc>u"),
         ("|1", "<C-a>u"),
         ("|ab", "x<C-a>"),
+        ("|ab", ":s/z/y/<CR>u"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
