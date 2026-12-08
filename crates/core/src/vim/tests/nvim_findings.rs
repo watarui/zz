@@ -230,6 +230,17 @@ fn charwise_visual_operators_leave_the_final_newline() {
     ]);
 }
 
+/// 空の最後の行の文字の Visual で貼るときは、消すものがないのでレジスタを変えない（`vd` と同じ。続けて `p` で同じ
+/// ものを貼れる）。2026-12-09 の差分テストの seed 1・8・9 で見つけた
+#[test]
+fn putting_over_nothing_on_the_empty_last_line_keeps_the_register() {
+    check(&[
+        ("|abc", "ylo<Esc>vpp", "abc\na|a"),
+        ("|abc", "ylo<Esc>vgpp", "abc\na|a"),
+        ("|abc\n", "ylo<Esc>vpp", "abc\na|a\n"),
+    ]);
+}
+
 /// 行末を越える回数の `r` は何もせずに失敗する（鳴らす。マクロはそこで止まる）。2026-12-07 の seed 7 で、Neovim が
 /// 失敗のすぐあとの `gc`（割り当て）を捨てる癖を見分けるときに見つけた
 #[test]

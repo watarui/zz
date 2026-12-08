@@ -297,7 +297,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && self.text.line(visual.upper()) == self.text.last_line();
         self.vim.mode = Mode::Normal;
         self.save_line_for_put_over(visual, &range);
-        if put == PutOver::Swap {
+        // 文字単位で何も選んでいない（空の最後の行の上）なら、消すものがないのでレジスタは変えない（`vd` と同じ。
+        // Neovim は空の行の文字単位の `d` を何もせずに終える）
+        if put == PutOver::Swap && !(visual.kind == VisualKind::Char && range.is_empty()) {
             // 選択を消したものとして番号のレジスタか `"-` へ（`"a` で貼っても名前を付けずに消す。Neovim と同じ）
             let removal = Removal::of(linewise_selection, &selected, false);
             self.store_register_to(
