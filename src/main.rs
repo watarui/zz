@@ -134,7 +134,6 @@ fn run(requests: Vec<Request>) {
         highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
         instrument::watchdog::start(cx);
-        shortcuts::bind(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -154,31 +153,13 @@ fn run(requests: Vec<Request>) {
             }
         })
         .detach();
-        let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
-        // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
-        let created = host.ensure_config();
-        // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
-        let (config, mut problems) = host.load_config().or_defaults();
-        logger::set_level(config.log.level);
-        i18n::set_language(config.ui.language);
-        shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
-        if let Err(message) = created {
-            problems.push(message);
-        }
-        problems.extend(theme::install_bundled());
-        problems.extend(theme::load(cx));
-        // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
-        problems.extend(languages::load());
-        // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
-        // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）
-        let launch = Launch::of(&requests);
-        let session = match launch {
-            Launch::Normal => session::load().unwrap_or_else(|broken| {
-                problems.push(broken.to_string());
-                None
-            }),
-            Launch::DiffOnly => None,
-        };
+        let Startup {
+            host,
+            config,
+            problems,
+            launch,
+            session,
+        } = Startup::prepare(&requests, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -207,4 +188,53 @@ fn run(requests: Vec<Request>) {
         }
         cx.activate(true);
     });
+}
+
+/// ウインドウを作る前の準備でそろえたもの（[`Startup::prepare`]）
+struct Startup {
+    host: Arc<dyn host::Host>,
+    config: zz_core::config::AppConfig,
+    /// 起動のときに知らせること（設定やセッションを読めなかったなど）
+    problems: Vec<String>,
+    launch: Launch,
+    session: Option<session::Session>,
+}
+
+impl Startup {
+    /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）
+    fn prepare(requests: &[Request], cx: &mut App) -> Self {
+        shortcuts::bind(cx);
+        let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
+        // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
+        let created = host.ensure_config();
+        // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
+        let (config, mut problems) = host.load_config().or_defaults();
+        logger::set_level(config.log.level);
+        i18n::set_language(config.ui.language);
+        shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
+        if let Err(message) = created {
+            problems.push(message);
+        }
+        problems.extend(theme::install_bundled());
+        problems.extend(theme::load(cx));
+        // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
+        problems.extend(languages::load());
+        // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
+        // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）
+        let launch = Launch::of(requests);
+        let session = match launch {
+            Launch::Normal => session::load().unwrap_or_else(|broken| {
+                problems.push(broken.to_string());
+                None
+            }),
+            Launch::DiffOnly => None,
+        };
+        Self {
+            host,
+            config,
+            problems,
+            launch,
+            session,
+        }
+    }
 }
