@@ -142,6 +142,67 @@ fn reloading_the_definitions_keeps_the_folds(cx: &mut TestAppContext) {
     assert_eq!(folded_rows(&view, cx), folded, "畳んだまま");
 }
 
+/// エディタコンポーネントが Tree-sitter の木を描く前に作らない大きさ（256 KiB を超える）のファイルでも、定義を
+/// 読み直して設定を当てると、利用者が畳んだ所は畳んだまま（作り直すと、木ができるまで折りたたみの候補が空になり、
+/// 畳んだ所が消える。裏で木ができて候補が戻っても、畳んだ所は戻らない）
+#[gpui_kit::test]
+fn reloading_the_definitions_keeps_the_folds_of_a_large_file(cx: &mut TestAppContext) {
+    use std::time::Duration;
+
+    // 裏で木を作るのを待つ（エディタコンポーネントは 150 ms 待ってから作る）
+    let parse_in_background = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+    };
+    let filler = "// 折りたたみの候補を描く前に作らない大きさにする\n".repeat(6000);
+    let text = format!("fn f() {{\n    g();\n}}\n{filler}");
+    assert!(text.len() > 256 * 1024);
+    let (view, cx) = open(cx, "a.rs", &text, |_| {});
+    parse_in_background(cx);
+    fold_the_first_line(&view, cx);
+    let folded = folded_rows(&view, cx);
+    assert!(folded.0);
+    crate::languages::install(zz_core::syntax::Languages::builtin());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_config(AppConfig::default(), window, cx);
+        });
+    });
+    assert_eq!(folded_rows(&view, cx), folded, "当てた直後も畳んだまま");
+    parse_in_background(cx);
+    assert_eq!(
+        folded_rows(&view, cx),
+        folded,
+        "裏で木ができたあとも畳んだまま"
+    );
+}
+
+/// 読み直した定義で文法が替わっていれば（言語の名前は同じ）、エディタコンポーネントに新しい文法の名前を渡す
+#[gpui_kit::test]
+fn a_reloaded_definition_with_another_grammar_is_applied(cx: &mut TestAppContext) {
+    use zz_core::app::document::DocumentEvent;
+    use zz_core::syntax::{LanguageDefinition, Languages};
+
+    let editor_language = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.editor.read(cx).language_name().to_string()
+        })
+    };
+    let (view, cx) = open(cx, "a.rs", "fn f() {\n    g();\n}\n", |_| {});
+    assert_eq!(editor_language(&view, cx), "rust");
+    // ほかのテストが見る言語の一覧は替えず、このタブにだけ読み直した定義を渡す
+    let mut languages = Languages::builtin();
+    let definition = "name = \"Rust\"\nextensions = [\"rs\"]\ngrammar = \"python\"\n";
+    languages.add(LanguageDefinition::parse(definition).unwrap());
+    let reloaded = languages.by_name("Rust").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::DefinitionReloaded(reloaded), window, cx);
+        });
+    });
+    assert_eq!(editor_language(&view, cx), "python");
+}
+
 /// Vim の `gc` は言語の行のコメントの記号で付け外しする。記号のない言語（plain text・Markdown）では知らせて
 /// 何もしない（誤りの色にしない）。言語を切り替えたら合わせる
 #[gpui_kit::test]
