@@ -1682,11 +1682,13 @@ fn returning_asks_again_after_a_dropped_reload() {
     file.handle(edited(0), &config());
     assert_eq!(file.changes(), Changes::Saved);
     assert!(!file.is_current(asked));
+    let before = file.disk_ticket();
     assert_eq!(
         file.handle(returned(Some(elsewhere)), &config()),
         read_again(&file, elsewhere)
     );
-    assert!(file.is_current(file.disk_ticket()));
+    // 頼み直した読み直しは新しい世代で頼む（頼み直す前に尋ねたものは古い）
+    assert!(!file.is_current(before));
 }
 
 /// 裏でディスクに尋ねた結果が古いかを見分ける世代は、保存・読み直し・編集（文字コードを変えたのも）・読み直しの
