@@ -249,6 +249,8 @@ pub enum DocumentNotice {
     Editable,
     /// 読み取り専用のタブを編集しようとした
     EditBlocked,
+    /// プレビューで見せている間に編集しようとした
+    PreviewBlocksEdit,
     /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
     SaveBlocked,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
@@ -267,6 +269,7 @@ impl DocumentNotice {
             Self::ReadOnly => Message::new("Switched to read-only"),
             Self::Editable => Message::new("Switched to editable"),
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
+            Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
             // 仮の文言（直すならここと対訳表）。パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
@@ -327,11 +330,12 @@ impl std::fmt::Display for TabName {
     }
 }
 
-/// 操作を通すか（読み取り専用のタブでの Vim の操作・編集・書き込みと、ほかで書き換えられたファイルへの保存）
+/// 操作を通すか（読み取り専用のタブとプレビューの間の Vim の操作・編集、読み取り専用のタブの書き込み、ほかで
+/// 書き換えられたファイルへの保存）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
-    /// 通さない。Vim の操作なら、Shell は Vim の状態を操作の前に戻し、[`DocumentNotice::EditBlocked`] を知らせる
+    /// 通さない。編集なら、Shell は（Vim の操作なら Vim の状態を操作の前に戻して）[`Document::blocked_edit_notice`] を知らせる
     Block,
 }
 
@@ -1000,7 +1004,29 @@ impl Document {
         }
     }
 
-    /// 読み取り専用のタブで、Vim の操作（返した `effects` と、操作の前後のモード）を通すか。
+    /// 編集を止めるわけ（プレビューで見せている間と、読み取り専用のタブ。どちらでもあればプレビュー）。止めないなら `None`
+    fn edit_lock(&self) -> Option<DocumentNotice> {
+        if self.previews() {
+            Some(DocumentNotice::PreviewBlocksEdit)
+        } else {
+            (self.access == Access::ReadOnly).then_some(DocumentNotice::EditBlocked)
+        }
+    }
+
+    /// 編集を止めることがあるか（プレビューで見せている間と、読み取り専用のタブ）。Shell は、Vim の操作を止めたときに
+    /// 戻せるよう、そのときだけ操作の前の Vim を取っておく
+    #[must_use]
+    pub fn guards_edits(&self) -> bool {
+        self.edit_lock().is_some()
+    }
+
+    /// 止めた編集の知らせ（[`Self::judge_vim`]・[`Self::judge_edit`] が止めたとき）
+    #[must_use]
+    pub fn blocked_edit_notice(&self) -> DocumentNotice {
+        self.edit_lock().unwrap_or(DocumentNotice::EditBlocked)
+    }
+
+    /// 読み取り専用のタブとプレビューの間に、Vim の操作（返した `effects` と、操作の前後のモード）を通すか。
     /// テキストを変える操作と、挿入モードに入る操作を止める。カーソルの移動は通す
     #[must_use]
     pub fn judge_vim(
@@ -1009,7 +1035,7 @@ impl Document {
         before: ModeKind,
         after: ModeKind,
     ) -> Verdict {
-        if self.access == Access::Editable {
+        if !self.guards_edits() {
             return Verdict::Allow;
         }
         let edits = effects.iter().any(crate::vim::VimEffect::edits_text);
@@ -1022,12 +1048,13 @@ impl Document {
         }
     }
 
-    /// 読み取り専用のタブで、Vim 以外の編集（変換・置換など）を通すか
+    /// 読み取り専用のタブとプレビューの間に、Vim 以外の編集（変換・置換・メニューの元に戻す・貼り付けなど）を通すか
     #[must_use]
     pub fn judge_edit(&self) -> Verdict {
-        match self.access {
-            Access::Editable => Verdict::Allow,
-            Access::ReadOnly => Verdict::Block,
+        if self.guards_edits() {
+            Verdict::Block
+        } else {
+            Verdict::Allow
         }
     }
 

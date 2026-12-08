@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, Context, Entity, LineWrapper, Task, Window};
-use zz_core::app::document::{Access, Document, DocumentEvent, Verdict};
+use zz_core::app::document::{Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::key::Millis;
@@ -196,8 +196,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // 読み取り専用なら、止めたときに戻せるように操作の前の Vim を取っておく
-        let before = (self.document.access() == Access::ReadOnly).then(|| self.vim.machine.clone());
+        // 読み取り専用・プレビューなら、止めたときに戻せるように操作の前の Vim を取っておく
+        let before = self
+            .document
+            .guards_edits()
+            .then(|| self.vim.machine.clone());
         let cursor_before = self.shown_cursor(cx);
         let reaction = self.handle_in_vim(event, cx);
         // 依頼を当てる間に渡す知らせ（元に戻したあとの `SelectionChanged`）で上書きされる前に読む

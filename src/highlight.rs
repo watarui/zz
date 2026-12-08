@@ -35,6 +35,7 @@ use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
+use zz_core::syntax::registry::code_block_word;
 use zz_core::syntax::{Engine, Language, Languages};
 use zz_core::text::{StringText, TextSource};
 
@@ -328,7 +329,8 @@ pub type CodeBlockHighlighter =
     dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync;
 
 /// Markdown のプレビューのコードブロックに、エディタと同じ色を付けるもの。コードブロックに書いた言語を zz の言語に
-/// 当て（[`Languages::for_code_block`]）、その言語の色の付け方（Tree-sitter・ルール・列の色）で塗る。
+/// 当て（[`Languages::for_code_block`]）、その言語の色の付け方（Tree-sitter・ルール・列の色）で塗る。zz の言語に
+/// なければ、エディタコンポーネントの文法の一覧から名前で引く。
 ///
 /// `TextView` は塗った色を、渡したものが同じ `Arc` の間だけ覚えておくので、作り直すのは決め手（テーマ・言語の一覧・
 /// 列の色）が変わったときだけにする
@@ -339,13 +341,18 @@ pub fn code_block_highlighter(
 ) -> Arc<CodeBlockHighlighter> {
     let colors: Arc<[Hsla]> = columns.colors().iter().copied().collect();
     Arc::new(move |block: &CodeBlock| {
-        let Some(language) = block
-            .lang()
-            .and_then(|info| languages.for_code_block(&info))
-        else {
+        let Some(info) = block.lang() else {
             return Vec::new();
         };
-        code_styles(&language, &block.code(), theme.as_ref(), &colors)
+        let code = block.code();
+        match languages.for_code_block(&info) {
+            Some(language) => code_styles(&language, &code, theme.as_ref(), &colors),
+            // zz の言語にない文法でも、エディタコンポーネントが知っているもの（Astro・Svelte・SCSS・MDX など。
+            // gpui-kit の別名）は、その文法で塗る
+            None => code_block_word(&info)
+                .and_then(|word| LanguageRegistry::singleton().language(word))
+                .map_or_default(|grammar| grammar_styles(&grammar.name, &code, theme.as_ref())),
+        }
     })
 }
 
@@ -772,6 +779,50 @@ scope = "number"
         assert!(painted(Some("rs")));
         assert!(!painted(Some("mermaid")));
         assert!(!painted(None));
+    }
+
+    /// zz の言語にない文法でも、エディタコンポーネントが別名で知っているもの（SCSS・Svelte など）は、その文法で塗る
+    #[test]
+    fn code_blocks_in_grammars_outside_zz_languages_are_painted() {
+        register_grammars();
+        let highlighter = code_block_highlighter(
+            HighlightTheme::default_light(),
+            Arc::new(Languages::builtin()),
+            &ColumnColors::built_in(false),
+        );
+        let painted = |code: &str, lang: &str| {
+            !highlighter(&CodeBlock::from_code(
+                code.to_string(),
+                Some(lang.to_string()),
+            ))
+            .is_empty()
+        };
+        assert!(painted("/* c */ a { color: red; }", "scss"));
+        assert!(painted("<script>let a = 1;</script>", "svelte"));
+        assert!(!painted("graph TD; A-->B", "mermaid"));
+    }
+
+    /// 文法ごとに取っておく道具を使い回しても、別々のコードブロックを交互に塗った色は、1 つずつ新しく塗ったものと同じ
+    #[test]
+    fn reused_grammar_highlighters_paint_each_block_afresh() {
+        let blocks = [
+            "// a\nfn a() {}\n",
+            "let s = \"x\"; // b\n",
+            "/* long\ncomment */ struct S;\n",
+        ];
+        let fresh = |code: &str| {
+            let rope = Rope::from(code);
+            let mut highlighter = SyntaxHighlighter::new("rust");
+            highlighter.update(None, &rope, None);
+            highlighter.styles(&(0..rope.len()), &Kinds)
+        };
+        for code in blocks.iter().chain(blocks.iter().rev()).chain(&blocks) {
+            assert_eq!(
+                grammar_styles("rust", code, &Kinds),
+                fresh(code),
+                "{code:?}"
+            );
+        }
     }
 
     /// 表の色: クォートの中の改行をまたいでも同じ列の色で、列の番号は色の数で繰り返す

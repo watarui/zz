@@ -636,6 +636,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Find works in the text: press q to leave the preview",
         "検索はテキストで使う（q でプレビューを抜ける）",
     ),
+    (
+        "Find works in the text: use Toggle Markdown Preview to leave the preview",
+        "検索はテキストで使う（「Markdown のプレビューを切り替え」でプレビューを抜ける）",
+    ),
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
     ("First / last line", "最初 / 最後の行へ"),
     ("First / last row", "最初 / 最後の行へ"),
@@ -777,8 +781,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
     ),
     (
-        "In the preview (Toggle Markdown Preview, <Leader>m, :set preview) nothing is typed, so these keys read on with or without Vim. Space scrolls, so <Leader> does not work there. Keys opens in the preview.",
-        "プレビュー（「Markdown のプレビューを切り替え」・<Leader>m・:set preview）では文字を打たないので、Vim を使うときも使わないときも、これらのキーで読み進める。Space はスクロールなので、プレビューでは <Leader> は効かない。キーの台帳はプレビューで開く。",
+        "In the preview (Toggle Markdown Preview, :set preview) nothing is typed, so these keys read on with or without Vim. <Leader> keys do not work there. Keys opens in the preview.",
+        "プレビュー（「Markdown のプレビューを切り替え」・:set preview）では文字を打たないので、Vim を使うときも使わないときも、これらのキーで読み進める。プレビューでは <Leader> のキーは効かない。キーの台帳はプレビューで開く。",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),

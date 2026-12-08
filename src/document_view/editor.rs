@@ -461,16 +461,12 @@ impl DocumentView {
         Verdict::Allow
     }
 
-    /// 利用者の編集を通すか。止めたら知らせる（Shell の読み取り専用の判定はここだけ。Vim と表は、状態機械を
-    /// 操作の前に戻すために Core の側でも前もって止める）。
+    /// 利用者の編集を通すか。止めたら知らせる（Shell の読み取り専用とプレビューの判定はここだけ。Vim と表は、
+    /// 状態機械を操作の前に戻すために Core の側でも前もって止める）。
     ///
     /// テキストを変えるのは [`Self::change_text`] だが、メニューの編集（あとでエディタコンポーネントに回す）は、
     /// 状態を動かす前にここで尋ねる
     pub(super) fn admit_edit(&mut self, cx: &mut Context<Self>) -> Verdict {
-        // プレビューの間は、どの道（メニューの元に戻す・Ex コマンド・貼り付け）からもテキストを変えない
-        if self.refuses_edit_in_preview(cx) {
-            return Verdict::Block;
-        }
         let verdict = self.document.judge_edit();
         if verdict == Verdict::Block {
             self.show_edit_blocked();

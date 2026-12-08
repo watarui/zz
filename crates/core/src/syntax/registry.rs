@@ -292,14 +292,12 @@ impl Languages {
             .cloned()
     }
 
-    /// Markdown のコードブロックに書いた言語（```` ```rust ```` の `rust`。`rust,ignore` の `,` から後ろは見ない）に
-    /// 当てる言語。言語の名前・文法の名前（どちらも大文字小文字は問わない）、ファイルの名前（`Makefile`）、
-    /// 拡張子（`rs` `yml`）の順に探す。知らない名前と、色を付けない言語なら `None`
+    /// Markdown のコードブロックに書いた言語（[`code_block_word`]）に当てる言語。言語の名前・文法の名前（どちらも
+    /// 大文字小文字は問わない）、ファイルの名前（`Makefile`）、拡張子（`rs` `yml`）の順に探す。知らない名前と、
+    /// 色を付けない言語なら `None`
     #[must_use]
     pub fn for_code_block(&self, info: &str) -> Option<Language> {
-        let word = info
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .find(|word| !word.is_empty())?;
+        let word = code_block_word(info)?;
         let by_grammar = || {
             self.newest_first()
                 .find(|language| {
@@ -320,6 +318,14 @@ impl Languages {
     fn newest_first(&self) -> impl Iterator<Item = &Language> {
         self.list.iter().rev()
     }
+}
+
+/// Markdown のコードブロックの柵に書いた言語の名前（```` ```rust ```` の `rust`。`rust,ignore` の `,` から後ろと、
+/// 空白から後ろは見ない）。書いていなければ `None`
+#[must_use]
+pub fn code_block_word(info: &str) -> Option<&str> {
+    info.split(|c: char| c.is_whitespace() || c == ',')
+        .find(|word| !word.is_empty())
 }
 
 /// ファイル名の拡張子（小文字）。`.gitignore` のように先頭の `.` だけのものは拡張子なし

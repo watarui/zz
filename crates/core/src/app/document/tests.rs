@@ -798,6 +798,52 @@ fn read_only_blocks_only_unforced_writes_to_its_own_file() {
     );
 }
 
+/// プレビューで見せている間は、書き換えられるタブでも読み取り専用と同じく編集を止める（知らせはプレビューのもの。
+/// 読み取り専用でもあればプレビューのものを先に）。Markdown でなければプレビューにならないので止めない
+#[test]
+fn previewing_blocks_edits_like_read_only() {
+    let mut document = Document::untitled();
+    let config = config();
+    let replace = [VimEffect::Replace {
+        range: 0..1,
+        text: String::new(),
+    }];
+    let normal = ModeKind::Normal;
+    let preview = |document: &mut Document, toggle| {
+        document.handle(
+            DocumentEvent::SetOption(crate::vim::VimOption::Preview, toggle),
+            &config,
+        );
+    };
+    preview(&mut document, crate::vim::Toggle::On);
+    assert!(
+        !document.guards_edits(),
+        "プレーンテキストはプレビューにならない"
+    );
+    document.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
+    assert!(document.guards_edits());
+    assert_eq!(document.judge_edit(), Verdict::Block);
+    assert_eq!(document.judge_vim(&replace, normal, normal), Verdict::Block);
+    assert_eq!(
+        document.judge_vim(&[VimEffect::MoveCursor(1)], normal, normal),
+        Verdict::Allow
+    );
+    assert_eq!(
+        document.blocked_edit_notice(),
+        DocumentNotice::PreviewBlocksEdit
+    );
+    document.handle(DocumentEvent::ToggleReadOnly, &config);
+    assert_eq!(
+        document.blocked_edit_notice(),
+        DocumentNotice::PreviewBlocksEdit
+    );
+    preview(&mut document, crate::vim::Toggle::Off);
+    assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
+    document.handle(DocumentEvent::ToggleReadOnly, &config);
+    assert!(!document.guards_edits());
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+}
+
 #[test]
 fn read_only_blocks_vim_edits_and_insert_mode() {
     let mut document = Document::untitled();

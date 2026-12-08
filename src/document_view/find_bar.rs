@@ -497,17 +497,29 @@ impl DocumentView {
         self.open_bar_at(Field::Replacement, window, cx);
     }
 
-    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる（一致を見せる所がない）
+    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる
     fn open_bar_at(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shows_preview() {
-            self.show_notice_text(
-                t("Find works in the text: press q to leave the preview"),
-                Severity::Error,
-            );
-            cx.notify();
+        if self.refuses_find_in_preview(cx) {
             return;
         }
         self.send_find(FindEvent::Show(field), window, cx);
+    }
+
+    /// プレビューで見せているなら、検索をせずにテキストに戻る道を知らせる（一致を見せる所がなく、下に隠したエディタの
+    /// 選択を黙って動かさない）。知らせたら true。`q` でタブが閉じる使い捨てのタブ（キーの台帳）では、切り替えの
+    /// コマンドを案内する
+    fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.shows_preview() {
+            return false;
+        }
+        let notice = if self.is_disposable() {
+            t("Find works in the text: use Toggle Markdown Preview to leave the preview")
+        } else {
+            t("Find works in the text: press q to leave the preview")
+        };
+        self.show_notice_text(notice, Severity::Error);
+        cx.notify();
+        true
     }
 
     /// Esc: バーを閉じる
@@ -521,6 +533,9 @@ impl DocumentView {
     }
 
     pub(super) fn find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_find_in_preview(cx) {
+            return;
+        }
         self.send_find(FindEvent::Next(Direction::Forward), window, cx);
     }
 
@@ -530,6 +545,9 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuses_find_in_preview(cx) {
+            return;
+        }
         self.send_find(FindEvent::Next(Direction::Backward), window, cx);
     }
 
@@ -539,6 +557,9 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuses_find_in_preview(cx) {
+            return;
+        }
         self.send_find(FindEvent::UseSelection, window, cx);
         self.find.fill_pattern(window, cx);
     }

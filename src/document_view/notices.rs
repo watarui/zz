@@ -42,7 +42,10 @@ impl Notice for DocumentNotice {
 
     fn severity(&self) -> Severity {
         match self {
-            Self::EditBlocked | Self::SaveBlocked | Self::ChangedOnDisk(_) => Severity::Error,
+            Self::EditBlocked
+            | Self::PreviewBlocksEdit
+            | Self::SaveBlocked
+            | Self::ChangedOnDisk(_) => Severity::Error,
             Self::ReadOnly | Self::Editable | Self::TrackedReadOnly => Severity::Info,
         }
     }
@@ -167,9 +170,9 @@ impl DocumentView {
         self.show_notice_text(notice.text(), notice.severity());
     }
 
-    /// 読み取り専用なので編集を止めた、と知らせる
+    /// 編集を止めた（読み取り専用のタブ・プレビューの間）と知らせる
     pub(super) fn show_edit_blocked(&mut self) {
-        self.show_notice(&DocumentNotice::EditBlocked);
+        self.show_notice(&self.document.blocked_edit_notice());
     }
 
     /// 出ている知らせを消す（次の操作を始めたとき）

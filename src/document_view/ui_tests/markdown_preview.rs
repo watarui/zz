@@ -11,10 +11,10 @@ use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::super::DocumentView;
-use super::{count_close_requests, message, open, show, text, without_vim};
-use crate::actions::{OpenReplace, ToggleKeyGuide, TogglePreview};
+use super::{count_close_requests, message, open, open_in, show, text, without_vim};
+use crate::actions::{FindNext, OpenFind, OpenReplace, ToggleKeyGuide, TogglePreview};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard, keys, press, primary};
+use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
 
 const NOTES: &str = "# Title\n\nSome *text*.\n";
 
@@ -146,11 +146,10 @@ fn copy_takes_the_previewed_text(cx: &mut TestAppContext) {
     assert!(!copied.contains('#'), "{copied:?}");
 }
 
-/// 使い捨てのタブ（キーの台帳）の `q` は、タブを閉じる
-#[gpui_kit::test]
-fn q_closes_a_disposable_tab(cx: &mut TestAppContext) {
+/// キーの台帳のような使い捨てのタブを、プレビューで出す
+fn open_disposable(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let (view, cx) = show(
+    show(
         cx,
         zz_core::config::AppConfig::default(),
         |config, window, cx| {
@@ -164,7 +163,13 @@ fn q_closes_a_disposable_tab(cx: &mut TestAppContext) {
             );
             view
         },
-    );
+    )
+}
+
+/// 使い捨てのタブ（キーの台帳）の `q` は、タブを閉じる
+#[gpui_kit::test]
+fn q_closes_a_disposable_tab(cx: &mut TestAppContext) {
+    let (view, cx) = open_disposable(cx);
     assert!(previews(&view, cx));
     let closes = count_close_requests(&view, cx);
     keys(cx, "q");
@@ -221,4 +226,123 @@ fn the_key_overview_does_not_open_in_the_preview(cx: &mut TestAppContext) {
     press(cx, toggle_key());
     act(cx, ToggleKeyGuide);
     assert!(!view.read_with(cx, |view, _| view.overview_shown()));
+}
+
+/// プレビューの間の Vim の編集は、読み取り専用のタブと同じく、操作の前に Vim ごと戻して止める: テキストだけでなく、
+/// レジスタ（クリップボード）も変えず、外部コマンドも動かさない
+#[gpui_kit::test]
+fn vim_edits_in_the_preview_touch_neither_registers_nor_external_commands(cx: &mut TestAppContext) {
+    let path = "/nonexistent/zz/a.md";
+    let host = Arc::new(MemoryHost::default().with_file(path, NOTES));
+    let (view, cx) = open_in(cx, &host, path, |_| {});
+    press(cx, toggle_key());
+    set_clipboard(cx, "keep");
+    keys(cx, ":%d<enter>");
+    assert_eq!(text(&view, cx), NOTES);
+    assert_eq!(clipboard(cx).as_deref(), Some("keep"));
+    assert_eq!(
+        message(&view, cx),
+        ("The preview does not change the text".to_string(), true)
+    );
+    keys(cx, ":r !date<enter>");
+    keys(cx, ":%!sort<enter>");
+    assert_eq!(host.commands(), Vec::<String>::new());
+    assert_eq!(text(&view, cx), NOTES);
+    // 止めたあとも、プレビューのキーが効く（コマンドラインに取り残されない）
+    assert!(previews(&view, cx));
+    keys(cx, "q");
+    assert!(!previews(&view, cx));
+}
+
+/// 検索バーはプレビューでは開かず、テキストに戻る道（`q`）を知らせる
+#[gpui_kit::test]
+fn the_find_notice_tells_how_to_leave_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    press(cx, toggle_key());
+    act(cx, OpenFind);
+    assert_eq!(
+        message(&view, cx).0,
+        "Find works in the text: press q to leave the preview"
+    );
+}
+
+/// `q` でタブが閉じる使い捨てのタブ（キーの台帳）では、検索の知らせは切り替えのコマンドを案内する
+#[gpui_kit::test]
+fn the_find_notice_of_a_disposable_tab_names_the_toggle(cx: &mut TestAppContext) {
+    let (view, cx) = open_disposable(cx);
+    act(cx, OpenFind);
+    assert_eq!(
+        message(&view, cx).0,
+        "Find works in the text: use Toggle Markdown Preview to leave the preview"
+    );
+}
+
+/// プレビューでは、次・前を検索と選択で検索も、下に隠したエディタの選択を動かさずに知らせる
+#[gpui_kit::test]
+fn find_next_in_the_preview_only_tells(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "a\na\na\n", |_| {});
+    keys(cx, "/a<enter>");
+    press(cx, toggle_key());
+    let before = super::selected(&view, cx);
+    act(cx, FindNext);
+    assert_eq!(super::selected(&view, cx), before);
+    assert_eq!(
+        message(&view, cx).0,
+        "Find works in the text: press q to leave the preview"
+    );
+}
+
+/// プレビューにするとき、開いていた検索バーは閉じる
+#[gpui_kit::test]
+fn opening_the_preview_closes_the_find_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    act(cx, OpenFind);
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    press(cx, toggle_key());
+    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
+    assert!(previews(&view, cx));
+}
+
+/// プレビューでの貼り付けは、テキストを変えない
+#[gpui_kit::test]
+fn pasting_in_the_preview_does_not_change_the_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    press(cx, toggle_key());
+    set_clipboard(cx, "pasted");
+    act(cx, gpui_kit::base::input::Paste);
+    press(cx, &crate::test_support::clipboard_key("v"));
+    assert_eq!(text(&view, cx), NOTES);
+}
+
+/// コードブロックの色付けは、描き直しても同じものを使い（`TextView` が塗った色を覚えておけるように）、配色が
+/// 変わったら作り直す
+#[gpui_kit::test]
+fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext) {
+    use zz_core::config::{AppConfig, Appearance};
+    let (view, cx) = open(cx, "a.md", "```rust\nfn main() {}\n```\n", |_| {});
+    press(cx, toggle_key());
+    let made = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+            let super::super::Body::Preview(pane) = &view.read(cx).body else {
+                unreachable!("プレビューで見せていない");
+            };
+            pane.read(cx).made_code_highlighter()
+        })
+        .expect("描いたのにコードブロックの色付けがない")
+    };
+    let apply = |appearance, cx: &mut VisualTestContext| {
+        let mut config = AppConfig::default();
+        config.theme.appearance = appearance;
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    };
+    apply(Appearance::Light, cx);
+    let light = made(cx);
+    assert!(Arc::ptr_eq(&light, &made(cx)));
+    apply(Appearance::Dark, cx);
+    let dark = made(cx);
+    assert!(!Arc::ptr_eq(&light, &dark));
+    assert!(Arc::ptr_eq(&dark, &made(cx)));
 }

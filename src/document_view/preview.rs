@@ -3,7 +3,7 @@
 //! テキストを `TextView` で描き、キー（[`zz_core::app::preview`]）で読み進める。表と同じく、フォーカスはふだんタブの
 //! 置き場所に置く。マウスで文字を選ぶと `TextView` が自分の中にフォーカスを取るが、キーはどちらにあっても `route_key` が
 //! 本文の種類で回し、アクションは根の要素で受ける。エディタコンポーネントはプレビューの下に隠して描き、プレビューの間は
-//! テキストを変えない（どの道の編集も `admit_edit` で止める）。
+//! テキストを変えない（Core の `Document::judge_vim`・`judge_edit` が、読み取り専用のタブと同じく止める）。
 //!
 //! - 画像: ファイルのフォルダからの相対パスと、絶対パスのローカルの画像だけ描く。`http(s)` の画像は読み込まない
 //!   （開いただけで外へ通信しないため）
@@ -13,8 +13,9 @@
 //!   gpui-component の包みでなくそちらで描く
 //! - `q`: 使い捨てのタブ（キーの台帳）なら閉じ、ほかはテキストに戻す
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use data_url::DataUrl;
 use gpui_kit::base::TextView;
@@ -57,6 +58,25 @@ pub(super) struct PreviewPane {
     columns: ColumnColors,
     /// 最後に作ったコードブロックの色付け
     code_colors: Option<CodeColors>,
+    /// 読んだ埋め込みの画像
+    embedded: EmbeddedImages,
+}
+
+/// 埋め込みの画像（`data:`）を読んだものの覚え書き（在りか → 画像。画像でなければ `None`）。`TextView` は描くたびと
+/// 大きさを測るたびに在りかを尋ねるので、base64 を読み直さないよう覚えておく。テキストが変わったら捨てる
+#[derive(Clone, Default)]
+struct EmbeddedImages(Arc<Mutex<HashMap<String, Option<Arc<Image>>>>>);
+
+impl EmbeddedImages {
+    fn get(&self, uri: &str) -> Option<Arc<Image>> {
+        let mut images = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(image) = images.get(uri) {
+            return image.clone();
+        }
+        let image = embedded_image(uri);
+        images.insert(uri.to_string(), image.clone());
+        image
+    }
 }
 
 /// コードブロックの色付けと、作ったときの決め手。決め手が変わったときだけ作り直す（`TextView` は塗った色を、
@@ -82,6 +102,7 @@ impl PreviewPane {
             folder,
             columns,
             code_colors: None,
+            embedded: EmbeddedImages::default(),
         }
     }
 
@@ -107,8 +128,9 @@ impl PreviewPane {
         highlighter
     }
 
-    /// テキストが変わった（ファイルを読み直したときなど）
-    fn set_text(&self, text: &str, cx: &mut App) {
+    /// テキストが変わった（ファイルを読み直したときなど）。読んだ埋め込みの画像は捨てる
+    fn set_text(&mut self, text: &str, cx: &mut App) {
+        self.embedded = EmbeddedImages::default();
         self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
@@ -146,15 +168,15 @@ impl PreviewPane {
         }
     }
 
-    /// 画像の在りか: 相対パスはファイルのフォルダから探す。埋め込みの画像（`data:`）はそのまま読む。`http(s)` は
-    /// 読み込まない（読めない在りかにする）
-    fn image_source(folder: Option<&Path>, uri: &str) -> ImageSource {
+    /// 画像の在りか: 相対パスはファイルのフォルダから探す。埋め込みの画像（`data:`）は中身を読む（読んだものは
+    /// `embedded` に覚えておく）。`http(s)` は読み込まない（読めない在りかにする）
+    fn image_source(folder: Option<&Path>, embedded: &EmbeddedImages, uri: &str) -> ImageSource {
         let nowhere = || ImageSource::Resource(Resource::Path(Arc::from(Path::new(""))));
         if is_web(uri) {
             return nowhere();
         }
         if has_scheme(uri, "data:") {
-            return embedded_image(uri).map_or_else(nowhere, ImageSource::Image);
+            return embedded.get(uri).map_or_else(nowhere, ImageSource::Image);
         }
         // Markdown の在りかは URL の書き方なので、`%20` などは戻す
         let decoded =
@@ -173,6 +195,14 @@ impl PreviewPane {
     #[cfg(test)]
     pub(super) fn scroll_top(&self, cx: &App) -> ListOffset {
         self.state.read(cx).list_state().logical_scroll_top()
+    }
+
+    /// 最後に作ったコードブロックの色付け（まだ描いていなければ `None`）
+    #[cfg(test)]
+    pub(super) fn made_code_highlighter(&self) -> Option<Arc<CodeBlockHighlighter>> {
+        self.code_colors
+            .as_ref()
+            .map(|made| made.highlighter.clone())
     }
 }
 
@@ -209,6 +239,7 @@ impl Render for PreviewPane {
         let width = window.viewport_size().width;
         let side = ((width - READING_WIDTH) / 2.).max(SIDE_MARGIN);
         let folder = self.folder.clone();
+        let embedded = self.embedded.clone();
         let highlighter = self.code_highlighter(cx);
         div().size_full().bg(editor_background(cx)).child(
             TextView::new(&self.state)
@@ -216,7 +247,7 @@ impl Render for PreviewPane {
                 .selectable(true)
                 .shared_code_block_highlighter(highlighter)
                 .image_source(move |uri: &SharedUri| {
-                    Self::image_source(folder.as_deref(), &uri.to_string())
+                    Self::image_source(folder.as_deref(), &embedded, uri.as_ref())
                 })
                 .on_link_click(|url, _, _, cx| {
                     if opens_outside(url) {
@@ -300,16 +331,6 @@ impl DocumentView {
             let text = self.text(cx);
             pane.update(cx, |pane, cx| pane.set_text(&text, cx));
         }
-    }
-
-    /// プレビューの間の編集を止めて知らせる。止めたら true（どの道の編集も `admit_edit` がここで尋ねる）
-    pub(super) fn refuses_edit_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.shows_preview() {
-            return false;
-        }
-        self.show_notice_text(t("The preview does not change the text"), Severity::Error);
-        cx.notify();
-        true
     }
 
     /// プレビューの切り替え（キー・`<Leader>m`・パレット・メニュー）
@@ -460,7 +481,13 @@ mod tests {
             ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
             _ => None,
         };
-        let source = |uri| path(PreviewPane::image_source(Some(folder), uri));
+        let source = |uri| {
+            path(PreviewPane::image_source(
+                Some(folder),
+                &EmbeddedImages::default(),
+                uri,
+            ))
+        };
         assert_eq!(source("img/a.png"), Some(PathBuf::from("/docs/img/a.png")));
         assert_eq!(source("/abs/b.png"), Some(PathBuf::from("/abs/b.png")));
         assert_eq!(
@@ -472,7 +499,11 @@ mod tests {
         }
         // 無題のタブでは、相対パスの画像は探さない
         assert_eq!(
-            path(PreviewPane::image_source(None, "a.png")),
+            path(PreviewPane::image_source(
+                None,
+                &EmbeddedImages::default(),
+                "a.png"
+            )),
             Some(PathBuf::new())
         );
     }
@@ -481,10 +512,11 @@ mod tests {
     #[test]
     fn percent_escapes_in_image_paths_are_decoded() {
         let folder = Path::new("/docs");
-        let path = |uri| match PreviewPane::image_source(Some(folder), uri) {
-            ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
-            _ => None,
-        };
+        let path =
+            |uri| match PreviewPane::image_source(Some(folder), &EmbeddedImages::default(), uri) {
+                ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
+                _ => None,
+            };
         assert_eq!(
             path("my%20pics/%E7%94%BB%E5%83%8F.png"),
             Some(PathBuf::from("/docs/my pics/画像.png"))
@@ -498,7 +530,7 @@ mod tests {
     /// 埋め込みの画像（`data:`）は、中身をそのまま読む。画像でなければ描かない
     #[test]
     fn embedded_images_are_read_from_the_url() {
-        let image = |uri| match PreviewPane::image_source(None, uri) {
+        let image = |uri| match PreviewPane::image_source(None, &EmbeddedImages::default(), uri) {
             ImageSource::Image(image) => Some((image.format(), image.bytes().to_vec())),
             _ => None,
         };
@@ -512,6 +544,19 @@ mod tests {
         );
         assert_eq!(image("data:text/plain;base64,aGVsbG8="), None);
         assert_eq!(image("data:image/png;base64,not*base64"), None);
+    }
+
+    /// 埋め込みの画像は 1 度だけ読み、次からは覚えておいた同じ画像を返す（読めないものも覚えておく）
+    #[test]
+    fn embedded_images_are_read_once() {
+        let embedded = EmbeddedImages::default();
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        let first = embedded.get(png).unwrap();
+        let second = embedded.get(png).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(embedded.get("data:text/plain,x").is_none());
+        let remembered = embedded.0.lock().unwrap().len();
+        assert_eq!(remembered, 2);
     }
 
     #[test]
