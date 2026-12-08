@@ -5,7 +5,7 @@
 //! （エディタコンポーネントから今の選択の一覧を読む手段がないため）。
 //!
 //! Vim の Normal / Visual では使えない（Vim は選択を 1 つとして扱い、足した選択を戻してしまう）。
-//! Insert モードか Vim OFF のときに使う。
+//! Insert モードか Vim OFF のときに使う。Markdown のプレビューでは使えない（検索と同じく知らせる）。
 
 use gpui_kit::{Context, Window};
 use zz_core::pattern::occurrence;
@@ -22,6 +22,10 @@ impl DocumentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // プレビューでは、隠したエディタの選択を黙って動かさない
+        if self.refuses_find_in_preview(cx) {
+            return;
+        }
         if !self.typing_directly() {
             self.show_notice_text(
                 t("Select Next Occurrence works only in Insert mode or with Vim off"),

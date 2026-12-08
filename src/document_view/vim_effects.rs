@@ -44,8 +44,9 @@ pub(super) struct VimSide {
     /// `:!` `:r !` で動かしている外部コマンド。捨てるとプロセスも止まる（タブを閉じたとき・
     /// 次のコマンドを動かしたとき）
     running_command: Option<Task<()>>,
-    /// 最後に [`DocumentView::send_to_vim`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない。
-    /// 依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の残りのキーをやめるのに使う
+    /// 最後に [`DocumentView::send_to_vim`] で渡したイベントでキーが失敗したか（モーションが動けない・戻す段がない・
+    /// 読み取り専用やプレビューで編集を止めた。依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の
+    /// 残りのキーをやめるのに使う
     pub(super) failed: bool,
 }
 
@@ -221,6 +222,8 @@ impl DocumentView {
                 .judge_vim(&effects, before.mode(), self.vim.mode());
             if verdict == Verdict::Block {
                 self.vim.machine = before;
+                // 止めた編集は失敗にする（`:normal` はその行の残りのキーを打たない。Neovim も変えられないバッファでは止まる）
+                self.vim.failed = true;
                 self.show_edit_blocked();
                 // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）

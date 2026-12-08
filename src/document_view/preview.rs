@@ -63,18 +63,19 @@ pub(super) struct PreviewPane {
 }
 
 /// 埋め込みの画像（`data:`）を読んだものの覚え書き（在りか → 画像。画像でなければ `None`）。`TextView` は描くたびと
-/// 大きさを測るたびに在りかを尋ねるので、base64 を読み直さないよう覚えておく。テキストが変わったら捨てる
+/// 大きさを測るたびに在りかを尋ねるので、base64 を読み直さないよう覚えておく。テキストが変わったら捨てる。鍵は
+/// `TextView` が渡す在りかそのもの（写しは `Arc` を増やすだけで、大きな `data:` を写さない）
 #[derive(Clone, Default)]
-struct EmbeddedImages(Arc<Mutex<HashMap<String, Option<Arc<Image>>>>>);
+struct EmbeddedImages(Arc<Mutex<HashMap<SharedUri, Option<Arc<Image>>>>>);
 
 impl EmbeddedImages {
-    fn get(&self, uri: &str) -> Option<Arc<Image>> {
+    fn get(&self, uri: &SharedUri) -> Option<Arc<Image>> {
         let mut images = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(image) = images.get(uri) {
             return image.clone();
         }
-        let image = embedded_image(uri);
-        images.insert(uri.to_string(), image.clone());
+        let image = embedded_image(uri.as_ref());
+        images.insert(uri.clone(), image.clone());
         image
     }
 }
@@ -170,13 +171,20 @@ impl PreviewPane {
 
     /// 画像の在りか: 相対パスはファイルのフォルダから探す。埋め込みの画像（`data:`）は中身を読む（読んだものは
     /// `embedded` に覚えておく）。`http(s)` は読み込まない（読めない在りかにする）
-    fn image_source(folder: Option<&Path>, embedded: &EmbeddedImages, uri: &str) -> ImageSource {
+    fn image_source(
+        folder: Option<&Path>,
+        embedded: &EmbeddedImages,
+        shared: &SharedUri,
+    ) -> ImageSource {
+        let uri: &str = shared.as_ref();
         let nowhere = || ImageSource::Resource(Resource::Path(Arc::from(Path::new(""))));
         if is_web(uri) {
             return nowhere();
         }
         if has_scheme(uri, "data:") {
-            return embedded.get(uri).map_or_else(nowhere, ImageSource::Image);
+            return embedded
+                .get(shared)
+                .map_or_else(nowhere, ImageSource::Image);
         }
         // Markdown の在りかは URL の書き方なので、`%20` などは戻す
         let decoded =
@@ -195,6 +203,16 @@ impl PreviewPane {
     #[cfg(test)]
     pub(super) fn scroll_top(&self, cx: &App) -> ListOffset {
         self.state.read(cx).list_state().logical_scroll_top()
+    }
+
+    /// 覚えている埋め込みの画像の数
+    #[cfg(test)]
+    pub(super) fn remembered_images(&self) -> usize {
+        self.embedded
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
     }
 
     /// 最後に作ったコードブロックの色付け（まだ描いていなければ `None`）
@@ -247,7 +265,7 @@ impl Render for PreviewPane {
                 .selectable(true)
                 .shared_code_block_highlighter(highlighter)
                 .image_source(move |uri: &SharedUri| {
-                    Self::image_source(folder.as_deref(), &embedded, uri.as_ref())
+                    Self::image_source(folder.as_deref(), &embedded, uri)
                 })
                 .on_link_click(|url, _, _, cx| {
                     if opens_outside(url) {
@@ -424,7 +442,10 @@ impl DocumentView {
                 }
             }
             PreviewClip::SelectAll => pane.update(cx, |pane, cx| pane.select_all(cx)),
-            PreviewClip::Ignore => {}
+            PreviewClip::Refuse => {
+                self.show_edit_blocked();
+                cx.notify();
+            }
         }
         true
     }
@@ -466,13 +487,18 @@ impl DocumentView {
 pub(super) enum PreviewClip {
     Copy,
     SelectAll,
-    /// 切り取り・貼り付け（プレビューではテキストを変えない）
-    Ignore,
+    /// 切り取り・貼り付け（プレビューではテキストを変えないので、元に戻すや `:s` と同じく止めて知らせる）
+    Refuse,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 覚え書きのない画像の在りか
+    fn image_source(folder: Option<&Path>, uri: &'static str) -> ImageSource {
+        PreviewPane::image_source(folder, &EmbeddedImages::default(), &SharedUri::from(uri))
+    }
 
     #[test]
     fn images_come_from_the_file_folder_and_never_from_the_web() {
@@ -481,13 +507,7 @@ mod tests {
             ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
             _ => None,
         };
-        let source = |uri| {
-            path(PreviewPane::image_source(
-                Some(folder),
-                &EmbeddedImages::default(),
-                uri,
-            ))
-        };
+        let source = |uri| path(image_source(Some(folder), uri));
         assert_eq!(source("img/a.png"), Some(PathBuf::from("/docs/img/a.png")));
         assert_eq!(source("/abs/b.png"), Some(PathBuf::from("/abs/b.png")));
         assert_eq!(
@@ -498,25 +518,17 @@ mod tests {
             assert_eq!(source(web), Some(PathBuf::new()), "{web}");
         }
         // 無題のタブでは、相対パスの画像は探さない
-        assert_eq!(
-            path(PreviewPane::image_source(
-                None,
-                &EmbeddedImages::default(),
-                "a.png"
-            )),
-            Some(PathBuf::new())
-        );
+        assert_eq!(path(image_source(None, "a.png")), Some(PathBuf::new()));
     }
 
     /// 在りかの `%20` などは戻してから探す
     #[test]
     fn percent_escapes_in_image_paths_are_decoded() {
         let folder = Path::new("/docs");
-        let path =
-            |uri| match PreviewPane::image_source(Some(folder), &EmbeddedImages::default(), uri) {
-                ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
-                _ => None,
-            };
+        let path = |uri| match image_source(Some(folder), uri) {
+            ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
+            _ => None,
+        };
         assert_eq!(
             path("my%20pics/%E7%94%BB%E5%83%8F.png"),
             Some(PathBuf::from("/docs/my pics/画像.png"))
@@ -530,7 +542,7 @@ mod tests {
     /// 埋め込みの画像（`data:`）は、中身をそのまま読む。画像でなければ描かない
     #[test]
     fn embedded_images_are_read_from_the_url() {
-        let image = |uri| match PreviewPane::image_source(None, &EmbeddedImages::default(), uri) {
+        let image = |uri| match image_source(None, uri) {
             ImageSource::Image(image) => Some((image.format(), image.bytes().to_vec())),
             _ => None,
         };
@@ -550,11 +562,15 @@ mod tests {
     #[test]
     fn embedded_images_are_read_once() {
         let embedded = EmbeddedImages::default();
-        let png = "data:image/png;base64,iVBORw0KGgo=";
-        let first = embedded.get(png).unwrap();
-        let second = embedded.get(png).unwrap();
+        let png = SharedUri::from("data:image/png;base64,iVBORw0KGgo=");
+        let first = embedded.get(&png).unwrap();
+        let second = embedded.get(&png).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(embedded.get("data:text/plain,x").is_none());
+        assert!(
+            embedded
+                .get(&SharedUri::from("data:text/plain,x"))
+                .is_none()
+        );
         let remembered = embedded.0.lock().unwrap().len();
         assert_eq!(remembered, 2);
     }

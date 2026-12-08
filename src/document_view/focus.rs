@@ -342,14 +342,14 @@ impl DocumentView {
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
                 if !this.table_op(TableOp::Clip(Clip::Cut), w, cx)
-                    && !this.preview_clip(PreviewClip::Ignore, cx)
+                    && !this.preview_clip(PreviewClip::Refuse, cx)
                 {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
                 if !this.table_op(TableOp::Clip(Clip::Paste), w, cx)
-                    && !this.preview_clip(PreviewClip::Ignore, cx)
+                    && !this.preview_clip(PreviewClip::Refuse, cx)
                 {
                     this.forward_edit(action, w, cx);
                 }

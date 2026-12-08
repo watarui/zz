@@ -35,8 +35,7 @@ use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
-use zz_core::syntax::registry::code_block_word;
-use zz_core::syntax::{Engine, Language, Languages};
+use zz_core::syntax::{Engine, Language, Languages, code_block_word};
 use zz_core::text::{StringText, TextSource};
 
 use crate::rope_text::RopeText;
@@ -348,9 +347,9 @@ pub fn code_block_highlighter(
         match languages.for_code_block(&info) {
             Some(language) => code_styles(&language, &code, theme.as_ref(), &colors),
             // zz の言語にない文法でも、エディタコンポーネントが知っているもの（Astro・Svelte・SCSS・MDX など。
-            // gpui-kit の別名）は、その文法で塗る
+            // gpui-kit の別名）は、その文法で塗る。一覧の名前と別名は小文字なので、小文字にして引く
             None => code_block_word(&info)
-                .and_then(|word| LanguageRegistry::singleton().language(word))
+                .and_then(|word| LanguageRegistry::singleton().language(&word.to_ascii_lowercase()))
                 .map_or_default(|grammar| grammar_styles(&grammar.name, &code, theme.as_ref())),
         }
     })
@@ -799,6 +798,9 @@ scope = "number"
         };
         assert!(painted("/* c */ a { color: red; }", "scss"));
         assert!(painted("<script>let a = 1;</script>", "svelte"));
+        // 大文字で書いても同じ（zz の言語と同じく、大文字小文字は問わない）
+        assert!(painted("/* c */ a { color: red; }", "SCSS"));
+        assert!(painted("<script>let a = 1;</script>", "Svelte"));
         assert!(!painted("graph TD; A-->B", "mermaid"));
     }
 

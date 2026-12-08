@@ -7,4 +7,4 @@ pub mod registry;
 pub mod rules;
 
 pub use definition::{Engine, LanguageDefinition, LanguageDefinitionError};
-pub use registry::{Language, Languages, PLAIN_NAME};
+pub use registry::{Language, Languages, PLAIN_NAME, code_block_word};

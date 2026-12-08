@@ -508,7 +508,7 @@ impl DocumentView {
     /// プレビューで見せているなら、検索をせずにテキストに戻る道を知らせる（一致を見せる所がなく、下に隠したエディタの
     /// 選択を黙って動かさない）。知らせたら true。`q` でタブが閉じる使い捨てのタブ（キーの台帳）では、切り替えの
     /// コマンドを案内する
-    fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.shows_preview() {
             return false;
         }

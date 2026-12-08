@@ -44,6 +44,19 @@ fn scroll_top(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize
     })
 }
 
+/// プレビューが覚えている埋め込みの画像の数。描いてから読む
+fn remembered_images(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        pane.read(cx).remembered_images()
+    })
+}
+
 /// 長い Markdown（段落が `count` 個）
 fn long_notes(count: usize) -> String {
     (0..count)
@@ -244,6 +257,10 @@ fn vim_edits_in_the_preview_touch_neither_registers_nor_external_commands(cx: &m
         message(&view, cx),
         ("The preview does not change the text".to_string(), true)
     );
+    // `:normal` は止めた編集で打つのをやめ、続くキー（`ye` のヤンク）を打たない
+    keys(cx, ":norm Ayes<enter>");
+    assert_eq!(text(&view, cx), NOTES);
+    assert_eq!(clipboard(cx).as_deref(), Some("keep"));
     keys(cx, ":r !date<enter>");
     keys(cx, ":%!sort<enter>");
     assert_eq!(host.commands(), Vec::<String>::new());
@@ -292,6 +309,40 @@ fn find_next_in_the_preview_only_tells(cx: &mut TestAppContext) {
     );
 }
 
+/// プレビューのまま読み直す（`:e!`）と、テキストもプレビューも新しくなり、読んだ埋め込みの画像は捨てる
+#[gpui_kit::test]
+fn reloading_in_the_preview_shows_the_new_text(cx: &mut TestAppContext) {
+    let path = "/nonexistent/zz/b.md";
+    let old = "# Old\n\n![dot](data:image/png;base64,iVBORw0KGgo=)\n";
+    let host = Arc::new(MemoryHost::default().with_file(path, old));
+    let (view, cx) = open_in(cx, &host, path, |_| {});
+    press(cx, toggle_key());
+    assert_eq!(remembered_images(&view, cx), 1);
+    host.write_file(path, "# New\n");
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "# New\n");
+    assert!(previews(&view, cx));
+    assert_eq!(remembered_images(&view, cx), 0);
+    press(cx, &primary("a"));
+    press(cx, &primary("c"));
+    assert_eq!(clipboard(cx).as_deref(), Some("New"));
+}
+
+/// 「次の同じ語を選ぶ」も、プレビューでは隠したエディタの選択を動かさず、テキストに戻る道を知らせる
+/// （Vim なしでも、Vim の Normal でも同じ知らせ）
+#[gpui_kit::test]
+fn select_next_occurrence_in_the_preview_only_tells(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "word word\n", without_vim);
+    press(cx, toggle_key());
+    let before = super::selected(&view, cx);
+    act(cx, crate::actions::SelectNextOccurrence);
+    assert_eq!(super::selected(&view, cx), before);
+    assert_eq!(
+        message(&view, cx).0,
+        "Find works in the text: press q to leave the preview"
+    );
+}
+
 /// プレビューにするとき、開いていた検索バーは閉じる
 #[gpui_kit::test]
 fn opening_the_preview_closes_the_find_bar(cx: &mut TestAppContext) {
@@ -303,15 +354,27 @@ fn opening_the_preview_closes_the_find_bar(cx: &mut TestAppContext) {
     assert!(previews(&view, cx));
 }
 
-/// プレビューでの貼り付けは、テキストを変えない
+/// プレビューでの貼り付け・切り取りは、テキストを変えず、元に戻すや `:s` と同じく知らせる
 #[gpui_kit::test]
 fn pasting_in_the_preview_does_not_change_the_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", NOTES, |_| {});
     press(cx, toggle_key());
     set_clipboard(cx, "pasted");
     act(cx, gpui_kit::base::input::Paste);
+    assert_eq!(
+        message(&view, cx),
+        ("The preview does not change the text".to_string(), true)
+    );
     press(cx, &crate::test_support::clipboard_key("v"));
     assert_eq!(text(&view, cx), NOTES);
+    keys(cx, "<esc>");
+    act(cx, gpui_kit::base::input::Cut);
+    assert_eq!(
+        message(&view, cx),
+        ("The preview does not change the text".to_string(), true)
+    );
+    assert_eq!(text(&view, cx), NOTES);
+    assert_eq!(clipboard(cx).as_deref(), Some("pasted"));
 }
 
 /// コードブロックの色付けは、描き直しても同じものを使い（`TextView` が塗った色を覚えておけるように）、配色が

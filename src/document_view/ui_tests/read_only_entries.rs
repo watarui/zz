@@ -619,6 +619,19 @@ fn read_only_blocks_ex_commands_that_edit(cx: &mut TestAppContext) {
     assert_eq!(host.commands(), ["date"]);
 }
 
+/// 読み取り専用で `:normal` の編集を止めたら、その行の残りのキーは打たない（`A` を止めたあとの `ye` で、
+/// レジスタと OS のクリップボードを書き換えない）
+#[gpui_kit::test]
+fn read_only_stops_the_rest_of_a_normal_command(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", |_| {});
+    act(cx, ToggleReadOnly);
+    set_clipboard(cx, "keep");
+    keys(cx, ":norm Ayes<enter>");
+    assert_eq!(text(&view, cx), "abc def\n");
+    assert_eq!(crate::test_support::clipboard(cx).as_deref(), Some("keep"));
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
 /// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
 #[gpui_kit::test]
 fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
