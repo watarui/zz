@@ -319,6 +319,18 @@ pub enum DocumentNotice {
 }
 
 impl DocumentNotice {
+    /// エラーか（色を変えて出す）。止めた・断ったものがエラー
+    #[must_use]
+    pub const fn is_error(self) -> bool {
+        match self {
+            Self::EditBlocked
+            | Self::PreviewBlocksEdit
+            | Self::SaveBlocked
+            | Self::ChangedOnDisk(_) => true,
+            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly | Self::SlowSoftWrap => false,
+        }
+    }
+
     /// 利用者に見せる文（Shell が今の言語にする）
     #[must_use]
     pub const fn message(self) -> Message {

@@ -1251,6 +1251,28 @@ fn notices_read_in_english() {
     );
 }
 
+/// 止めた・断った知らせだけがエラー（赤く、長めに出す）
+#[test]
+fn only_blocked_and_refused_notices_are_errors() {
+    for notice in [
+        DocumentNotice::EditBlocked,
+        DocumentNotice::PreviewBlocksEdit,
+        DocumentNotice::SaveBlocked,
+        DocumentNotice::ChangedOnDisk(KeyStyle::Vim),
+        DocumentNotice::ChangedOnDisk(KeyStyle::Plain),
+    ] {
+        assert!(notice.is_error(), "{notice}");
+    }
+    for notice in [
+        DocumentNotice::ReadOnly,
+        DocumentNotice::Editable,
+        DocumentNotice::TrackedReadOnly,
+        DocumentNotice::SlowSoftWrap,
+    ] {
+        assert!(!notice.is_error(), "{notice}");
+    }
+}
+
 #[test]
 fn close_check_conditions() {
     let mut untitled = Document::untitled();

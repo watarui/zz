@@ -85,6 +85,15 @@ pub enum FindNotice {
 }
 
 impl FindNotice {
+    /// エラーか（色を変えて出す）
+    #[must_use]
+    pub const fn is_error(self) -> bool {
+        match self {
+            Self::NotFound => true,
+            Self::Replaced(_) => false,
+        }
+    }
+
     /// 利用者に見せる文（Shell が今の言語にする）
     #[must_use]
     pub fn message(self) -> Message {
@@ -678,11 +687,13 @@ mod tests {
             ]
         );
         assert_eq!(FindNotice::Replaced(3).to_string(), "3 replaced");
+        assert!(!FindNotice::Replaced(3).is_error());
         h.send(FindEvent::PatternChanged("z"));
         assert_eq!(
             h.send(FindEvent::ReplaceAll),
             [FindEffect::Notify(FindNotice::NotFound)]
         );
+        assert!(FindNotice::NotFound.is_error());
     }
 
     /// すべて置換したあとのカーソルは、最後に置き換えた所の行の最初の空白でない文字（Neovim の `:%s` と同じ。

@@ -1,7 +1,7 @@
 //! ステータスバーに一時的に出す知らせ。
 //!
 //! 知らせは重さ（[`Severity`]）を持ち、誤りは赤く、長めに出す。状態機械が返す知らせ（`…Notice`）は
-//! [`Notice`] で文と重さに直す（どの知らせを誤りとして見せるかを、ここ 1 か所で決める）。
+//! [`Notice`] で文と重さに直す（どの知らせを誤りとして見せるかは、Core の知らせの `is_error` が決める）。
 //! 出している知らせと、それを消すタイマーをどうするかは Core の [`StatusNotices`]（sans-IO）が決め、
 //! ここはタイマー（GPUI の `Task`）を仕掛けて持つだけ。
 
@@ -28,10 +28,7 @@ impl Notice for FindNotice {
     }
 
     fn severity(&self) -> Severity {
-        match self {
-            Self::NotFound => Severity::Error,
-            Self::Replaced(_) => Severity::Info,
-        }
+        Severity::of_error(self.is_error())
     }
 }
 
@@ -41,15 +38,7 @@ impl Notice for DocumentNotice {
     }
 
     fn severity(&self) -> Severity {
-        match self {
-            Self::EditBlocked
-            | Self::PreviewBlocksEdit
-            | Self::SaveBlocked
-            | Self::ChangedOnDisk(_) => Severity::Error,
-            Self::ReadOnly | Self::Editable | Self::TrackedReadOnly | Self::SlowSoftWrap => {
-                Severity::Info
-            }
-        }
+        Severity::of_error(self.is_error())
     }
 }
 
