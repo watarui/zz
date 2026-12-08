@@ -104,6 +104,18 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab\nde|f", "A<C-o>vkdy<Esc>", "ab|y"),
     ("ab\nde|f", "A<C-o>vk~y<Esc>", "ab|y\nDEF"),
     ("0x|1f\n ", "jIZ Z<C-o>vggUy<Esc>", "0x1f|y\n Z Z"),
+    // 行単位の選択を文字単位のレジスタで置き換えたら、`p` は貼った行の頭、`gp` は次の行の頭。行をすべて選んだなら
+    // `gp` は貼ったものの後ろ（改行で終わるテキストでも）
+    ("ab|c", "yli<C-o>VpZ<Esc>", "|Zc"),
+    ("ab|c\n", "yli<C-o>VpZ<Esc>", "|Zc\n"),
+    ("a|b\ncd\nef\n", "yli<C-o>VjpZ<Esc>", "|Zb\nef\n"),
+    ("a|b\ncd", "yli<C-o>VjpZ<Esc>", "|Zb"),
+    ("ab\nc|d\n", "yli<C-o>VpZ<Esc>", "ab\n|Zd\n"),
+    ("ab|c\nxy\n", "yli<C-o>VgpZ<Esc>", "c\n|Zxy\n"),
+    ("ab\nc|d\n", "yli<C-o>VgpZ<Esc>", "ab\n|Zd\n"),
+    ("ab|c\n", "yli<C-o>VgpZ<Esc>", "c|Z\n"),
+    ("|abc\n", "ly$i<C-o>VgpZ<Esc>", "bc|Z\n"),
+    ("|abc", "ly$i<C-o>VgpZ<Esc>", "bc|Z"),
     // 何も打っていない自動の字下げは消す（列は字下げの後ろのまま）
     ("    a|b\ncd", "o<C-o>:<Esc>y<Esc>", "    ab\n|y\ncd"),
     ("    a|b\ncd", "o<C-o>ky<Esc>", "    |yab\n\ncd"),

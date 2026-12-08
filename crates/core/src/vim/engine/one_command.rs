@@ -24,7 +24,9 @@ use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
-use crate::vim::state::{ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual};
+use crate::vim::state::{
+    ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual, VisualKind,
+};
 use crate::vim::text::DisplayColumn;
 use crate::vim::undo_groups::StepCut;
 
@@ -217,13 +219,31 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 end == line.end && !line.is_empty() && cursor == text.clamp_normal(end)
             }
         };
+        // 行単位の Visual の選択を貼って置き換えた（`Vp` `Vgp`）なら、Neovim は行を消してから貼るので、`p` `P` は
+        // Vim が置いた所（貼った行の頭）、`gp` `gP` も次の行の頭。ただしテキストの行をすべて選んだなら、空になった
+        // バッファに文字単位で貼るので、`gp` `gP` は貼ったものの後ろ（置き換えた終わりの改行は、選択の終わりの改行を
+        // 残したもの）
+        let linewise_visual = visual.is_some_and(|visual| visual.kind == VisualKind::Line);
+        let put_after = pending.continuation == Some(Continuation::Lead(Lead::G));
+        let last_put = edits.last().and_then(|(range, put)| {
+            if !linewise_visual {
+                return Some((range.start, *put));
+            }
+            if !put_after || *range != (0..self.text.len()) {
+                return None;
+            }
+            match put.strip_suffix('\n') {
+                Some(line) if self.text.raw_ends_with_newline() => Some((range.start, line)),
+                _ => Some((range.start, *put)),
+            }
+        });
         let mut target = cursor;
         if (typed('p') || typed('P'))
-            && let Some((range, put)) = edits.last()
+            && let Some((start, put)) = last_put
             && !put.is_empty()
             && !put.contains('\n')
         {
-            target = range.start + put.len();
+            target = start + put.len();
         } else if let [(range, replaced)] = edits.as_slice() {
             let deleted = self.text.substring(range.clone());
             let end = if replaced.is_empty() && !deleted.is_empty() && !deleted.starts_with('\n') {
@@ -239,8 +259,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 target = end;
             }
         }
-        // Visual モードの選択が行末から始まっていた
+        // 文字単位・矩形の Visual モードの選択が行末から始まっていた（行単位の選択は行ごとなので、始まりの列は見ない）
         if let Some(start) = visual.map(Visual::lower)
+            && !linewise_visual
             && left_at_end(start)
         {
             target = start;
