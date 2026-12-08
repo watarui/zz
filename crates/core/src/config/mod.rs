@@ -24,8 +24,7 @@ mod template;
 mod types;
 
 pub use font::{
-    FALLBACK_LANGS, FallbackFont, FontChoice, FontFamilies, FontFamily, fallback_fonts,
-    system_monospace,
+    FALLBACK_LANGS, FallbackFont, FontChoice, FontFamilies, FontFamily, fallback_fonts, system_font,
 };
 pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
@@ -214,7 +213,7 @@ impl Default for PaletteConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorConfig {
-    /// `None` なら OS が等幅に選ぶフォント（[`system_monospace`]。使えなければエディタコンポーネントの既定のフォント）
+    /// `None` なら OS が等幅に選ぶフォント（[`system_font`]。使えなければエディタコンポーネントの既定のフォント）
     pub font_family: Option<FontFamilies>,
     /// 0 より大きく 200 以下
     pub font_size: f64,

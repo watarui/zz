@@ -44,7 +44,7 @@ use gpui_kit::{
 use zz_core::config::mode_colors::{self, Badge, PerMode, TextColors};
 use zz_core::config::{
     AppConfig, Appearance, Color, CursorBlinking, FallbackFont, FontChoice, FontFamilies,
-    TextRendering, fallback_fonts, system_monospace,
+    TextRendering, fallback_fonts, system_font,
 };
 use zz_core::jsonc;
 use zz_core::vim::ModeKind;
@@ -65,6 +65,42 @@ const FALLBACK: &str = "zz";
 /// 使えなければ gpui-component の既定（Menlo・DejaVu Sans Mono など）
 static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
 
+/// GPUI が OS の UI のフォントとして引く名前。テーマファイルが UI のフォント（`font.family`）を決めていないときの値
+const SYSTEM_UI_FONT: &str = ".SystemUIFont";
+
+/// テーマが UI のフォントを決めていないときのフォント（最初に決めて覚えておく。[`default_ui_font`]）
+static DEFAULT_UI_FONT: OnceLock<Option<SharedString>> = OnceLock::new();
+
+/// テーマが UI のフォントを決めていないときのフォント。Linux では fontconfig が UI 向き（`sans-serif`）に選ぶもの
+/// （GPUI の既定は決め打ちの並び（IBM Plex Sans・Noto Sans など）で、OS の設定に従わない。日本語の字も、
+/// ツールチップのように借り先を渡せない所まで、OS が選ぶフォントで描くため）。
+/// ほかの OS と、入っていないときは `None`（GPUI の決め方のまま）。決めたものと、そのわけをログに書く
+fn default_ui_font(cx: &App) -> Option<SharedString> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let system = &system_fonts().sans_serif;
+    match (
+        system_font(system.as_deref(), installed_fonts(false, cx)),
+        system,
+    ) {
+        (FontChoice::Installed(name), _) => {
+            log::debug!("default ui font: {name} (fontconfig sans-serif)");
+            Some(SharedString::from(name.to_string()))
+        }
+        (FontChoice::Default, Some(name)) => {
+            log::debug!(
+                "default ui font: {SYSTEM_UI_FONT} (fontconfig sans-serif {name} is not among the fonts GPUI lists)"
+            );
+            None
+        }
+        (FontChoice::Default, None) => {
+            log::debug!("default ui font: {SYSTEM_UI_FONT} (fontconfig found no sans-serif font)");
+            None
+        }
+    }
+}
+
 /// 設定にフォント名がないときの等幅フォントを決める。決めたものと、そのわけをログに書く
 fn default_mono_font(cx: &App) -> SharedString {
     if let Some(sf_mono) = sf_mono_font(cx) {
@@ -78,7 +114,7 @@ fn default_mono_font(cx: &App) -> SharedString {
     }
     let system = &system_fonts().monospace;
     match (
-        system_monospace(system.as_deref(), installed_fonts(false, cx)),
+        system_font(system.as_deref(), installed_fonts(false, cx)),
         system,
     ) {
         (FontChoice::Installed(name), _) => {
@@ -103,6 +139,8 @@ fn default_mono_font(cx: &App) -> SharedString {
 struct SystemFonts {
     /// 等幅（`monospace`）に選ぶフォント（`fc-match monospace` と同じ）
     monospace: Option<String>,
+    /// UI 向き（`sans-serif`）に選ぶフォント（`fc-match sans-serif` と同じ）
+    sans_serif: Option<String>,
     /// 言語ごと（[`FALLBACK_LANGS`](zz_core::config::FALLBACK_LANGS) の順）に等幅に選ぶフォント
     /// （`fc-match monospace:lang=ja` などと同じ）。本文のフォントにない字を借りる（[`choose_fallbacks`]）
     mono_by_lang: Vec<(&'static str, Option<String>)>,
@@ -130,7 +168,7 @@ pub fn prefetch_system_font() {
     }
 }
 
-/// fontconfig に、選ぶフォントを尋ねる（`monospace` と、字を借りる言語ごとの `monospace`・`sans-serif`）
+/// fontconfig に、選ぶフォントを尋ねる（`monospace`・`sans-serif` と、字を借りる言語ごとのそれぞれ）
 #[cfg(target_os = "linux")]
 fn ask_fontconfig() -> SystemFonts {
     use zz_core::config::FALLBACK_LANGS;
@@ -148,12 +186,16 @@ fn ask_fontconfig() -> SystemFonts {
     };
     let fonts = SystemFonts {
         monospace: fontconfig_family(&fontconfig, MONOSPACE, None),
+        sans_serif: fontconfig_family(&fontconfig, SANS_SERIF, None),
         mono_by_lang: by_lang(MONOSPACE),
         sans_by_lang: by_lang(SANS_SERIF),
     };
     // 尋ねたことは `fc-match` に渡す形で書く（手で同じことを尋ねて比べられるように）
     let answer = |name: &Option<String>| name.as_deref().unwrap_or("(none)").to_string();
-    let mut answers = vec![format!("monospace -> {}", answer(&fonts.monospace))];
+    let mut answers = vec![
+        format!("monospace -> {}", answer(&fonts.monospace)),
+        format!("sans-serif -> {}", answer(&fonts.sans_serif)),
+    ];
     for (generic, by_lang) in [
         ("monospace", &fonts.mono_by_lang),
         ("sans-serif", &fonts.sans_by_lang),
@@ -465,7 +507,7 @@ impl<E: Styled> MonoFallbacks for E {}
 
 /// UI の字を書く要素の根元（作業画面）に、UI のフォントにない字を借りるフォントを当てる（中の要素にも効く。
 /// 等幅の字を書く要素は [`MonoFallbacks`] で当て直す）。ほかの OS では何も変えない。
-/// ツールチップは GPUI がウインドウの根元とは別に描くので届かない
+/// ツールチップは GPUI がウインドウの根元とは別に描くので届かない（UI のフォントそのものにある字は、それで描く。[`default_ui_font`]）
 pub trait UiFallbacks: Styled + Sized {
     #[must_use]
     fn ui_fallbacks(mut self, cx: &App) -> Self {
@@ -525,6 +567,7 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     )
     .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
     let default_font = DEFAULT_FONT.get_or_init(|| default_mono_font(cx)).clone();
+    let ui_font = DEFAULT_UI_FONT.get_or_init(|| default_ui_font(cx)).clone();
     let font_family = config
         .editor
         .font_family
@@ -536,6 +579,13 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         match &file {
             Some(file) => theme.apply_config(file),
             None => theme.mode = mode,
+        }
+        // テーマが UI のフォントを決めていなければ、OS が UI 向きに選ぶもの（Linux だけ）。
+        // gpui-component はこの名前のままなら GPUI が落ち着く先（Noto Sans など）に置き換えるが、決めた名前はそのまま使う
+        if let Some(ui_font) = &ui_font
+            && theme.font_family.as_ref() == SYSTEM_UI_FONT
+        {
+            theme.font_family = ui_font.clone();
         }
         // テーマが選択色を決めているか（決めていなければ、コンポーネントの既定の薄い色になっている）
         let themed_selection = file

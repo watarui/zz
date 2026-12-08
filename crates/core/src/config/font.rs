@@ -5,8 +5,9 @@
 //! 画面は、入っているフォントの名前と比べて最初に見つかったものを使う（[`FontFamilies::choose`]）。
 //! GPUI は見つからない名前のフォントで文字を並べようとすると落ちるので、入っていない名前は使わない。
 //!
-//! 書いていないとき（と候補の `monospace`）は、OS が等幅に選ぶフォントを使う（[`system_monospace`]。
+//! 書いていないとき（と候補の `monospace`）は、OS が等幅に選ぶフォントを使う（[`system_font`]。
 //! Linux は fontconfig の `monospace`。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
+//! UI のフォントも、テーマが決めていなければ Linux では OS が UI 向きに選ぶもの（fontconfig の `sans-serif`）。
 //!
 //! 選んだフォントにない字（DejaVu Sans Mono の日本語など）は、Linux では OS が言語ごとに等幅に選ぶフォント
 //! （fontconfig の `monospace:lang=ja` など）から借りる（[`fallback_fonts`]）。macOS は OS（Core Text）が借りる。
@@ -78,10 +79,11 @@ impl FontFamilies {
     }
 }
 
-/// 設定にフォントが書かれていないときのフォント。OS が等幅に選ぶフォント（`system`。Linux の fontconfig の
-/// `monospace`）が入っていれば（`installed` にあれば）それ。引けなかった・入っていないなら、エディタの既定の等幅フォント
+/// 設定やテーマにフォントが書かれていないときのフォント。OS が選ぶフォント（`system`。Linux の fontconfig の
+/// `monospace` や `sans-serif`）が入っていれば（`installed` にあれば）それ。引けなかった・入っていないなら、
+/// コンポーネントの既定のフォント
 #[must_use]
-pub fn system_monospace<'a>(system: Option<&str>, installed: &'a [String]) -> FontChoice<'a> {
+pub fn system_font<'a>(system: Option<&str>, installed: &'a [String]) -> FontChoice<'a> {
     system
         .and_then(|name| installed_name(name, installed))
         .map_or(FontChoice::Default, FontChoice::Installed)
@@ -272,14 +274,14 @@ mod tests {
 
     /// 書いていないときは、OS が等幅に選ぶフォントが入っていればそれ（入っているフォントの書き方で）
     #[test]
-    fn unset_uses_the_system_monospace_when_installed() {
+    fn unset_uses_the_system_font_when_installed() {
         let fonts = installed(&["DejaVu Sans Mono", "PlemolJP Console NF"]);
         assert_eq!(
-            system_monospace(Some("PlemolJP Console NF"), &fonts),
+            system_font(Some("PlemolJP Console NF"), &fonts),
             FontChoice::Installed("PlemolJP Console NF")
         );
         assert_eq!(
-            system_monospace(Some("dejavu sans mono"), &fonts),
+            system_font(Some("dejavu sans mono"), &fonts),
             FontChoice::Installed("DejaVu Sans Mono")
         );
     }
@@ -288,12 +290,12 @@ mod tests {
     #[test]
     fn unset_falls_back_to_the_default_font() {
         let fonts = installed(&["DejaVu Sans Mono"]);
-        assert_eq!(system_monospace(None, &fonts), FontChoice::Default);
+        assert_eq!(system_font(None, &fonts), FontChoice::Default);
         assert_eq!(
-            system_monospace(Some("PlemolJP Console NF"), &fonts),
+            system_font(Some("PlemolJP Console NF"), &fonts),
             FontChoice::Default
         );
-        assert_eq!(system_monospace(Some("Cica"), &[]), FontChoice::Default);
+        assert_eq!(system_font(Some("Cica"), &[]), FontChoice::Default);
     }
 
     fn fallback(family: &'static str, lang: &'static str) -> FallbackFont<'static> {
