@@ -23,6 +23,9 @@ shot = "visual"
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys = "mark"
 
 [[step]]
@@ -30,6 +33,9 @@ shot = "found"
 
 [[step]]
 keys = "<Esc>"
+
+[[step]]
+wait_log = "find bar: closed"
 
 [[step]]
 keys = "x"
@@ -57,6 +63,10 @@ shot = "block"
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+count = 2
+
+[[step]]
 keys.linux = "<C-a>mark"
 keys.mac = "<D-a>mark"
 
@@ -65,6 +75,10 @@ shot = "block-found"
 
 [[step]]
 keys = "<Esc>"
+
+[[step]]
+wait_log = "find bar: closed"
+count = 2
 
 [[step]]
 shot = "block-closed"

@@ -14,6 +14,9 @@ after = 800
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys = "fox"
 
 [[step]]

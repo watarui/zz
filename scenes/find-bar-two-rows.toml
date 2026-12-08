@@ -20,6 +20,9 @@ id,name,city
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys = "fox"
 
 [[step]]
@@ -29,8 +32,14 @@ shot = "find"
 keys = "<Esc>"
 
 [[step]]
+wait_log = "find bar: closed"
+
+[[step]]
 keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
+
+[[step]]
+wait_log = "find bar: opened, focus on the replace field"
 
 [[step]]
 keys = "cat"
@@ -38,10 +47,18 @@ keys = "cat"
 [[step]]
 keys = "<Esc>"
 
+[[step]]
+wait_log = "find bar: closed"
+count = 2
+
 # 開き直すと、置換欄の中身（cat）が全部選ばれている
 [[step]]
 keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
+
+[[step]]
+wait_log = "find bar: opened, focus on the replace field"
+count = 2
 
 [[step]]
 shot = "replace"
@@ -61,12 +78,20 @@ shot = "tab"
 [[step]]
 keys = "<Esc>"
 
+[[step]]
+wait_log = "find bar: closed"
+count = 3
+
 # 表のタブへ移って /
 [[step]]
 keys = "gt"
 
 [[step]]
 keys = "/"
+
+[[step]]
+wait_log = "find bar: opened, focus on the search field"
+count = 2
 
 [[step]]
 shot = "table"

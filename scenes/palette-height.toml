@@ -160,6 +160,9 @@ keys = "<Esc>"
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys.linux = "<C-S-p>"
 keys.mac = "<D-S-p>"
 

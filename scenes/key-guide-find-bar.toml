@@ -11,6 +11,9 @@ lines = 200
 keys = "<Space>/"
 
 [[step]]
+wait_log = "find bar: opened, focus on the search field"
+
+[[step]]
 keys = "fox"
 
 # 本文の下のほうの行を押す（フォーカスが本文に戻り、カーソルがその行へ）
