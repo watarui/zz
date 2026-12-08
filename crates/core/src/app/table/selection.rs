@@ -22,6 +22,30 @@ fn span(shape: Shape, anchor: CellPos, cursor: CellPos, last: CellPos) -> Rect {
     }
 }
 
+impl Selection {
+    /// 行番号 `row` が選択の中か（行ごとに選んでその行を含むか、すべてを選んでいる）。
+    /// 中なら行番号を選択の色で塗り、右クリックしても選び直さない（見た目と動きを同じ判定にする）
+    #[must_use]
+    pub fn includes_row_number(self, row: usize) -> bool {
+        match self.shape {
+            Shape::All => true,
+            Shape::Rows => self.rect.rows().contains(&row),
+            Shape::Cells | Shape::Columns => false,
+        }
+    }
+
+    /// 列の名前 `column` が選択の中か（列ごとに選んでその列を含むか、すべてを選んでいる）。
+    /// [`Self::includes_row_number`] の列の側
+    #[must_use]
+    pub fn includes_column_label(self, column: usize) -> bool {
+        match self.shape {
+            Shape::All => true,
+            Shape::Columns => self.rect.columns().contains(&column),
+            Shape::Cells | Shape::Rows => false,
+        }
+    }
+}
+
 impl Table {
     /// 選んでいる範囲（選んでいなければ `None`）
     #[must_use]
@@ -124,6 +148,26 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// 行番号と列の名前は、その行・列を行ごと・列ごとに選んだときと、すべてを選んだときだけ選択の中
+    #[test]
+    fn row_numbers_and_column_labels_inside_the_selection() {
+        let rect = Rect::new(CellPos::new(1, 1), CellPos::new(2, 3));
+        let of = |shape| Selection { rect, shape };
+        let rows = |shape| (0..5).filter(move |&row| of(shape).includes_row_number(row));
+        let columns = |shape| (0..5).filter(move |&column| of(shape).includes_column_label(column));
+        assert_eq!(rows(Shape::Rows).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(columns(Shape::Rows).count(), 0);
+        assert_eq!(columns(Shape::Columns).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(rows(Shape::Columns).count(), 0);
+        assert_eq!(
+            rows(Shape::Cells).count() + columns(Shape::Cells).count(),
+            0
+        );
+        // すべてを選んでいれば、矩形にかかわらずどの行番号・列の名前も中
+        assert_eq!(rows(Shape::All).count(), 5);
+        assert_eq!(columns(Shape::All).count(), 5);
+    }
 
     fn pos(last: CellPos) -> impl Strategy<Value = CellPos> {
         (0..=last.row, 0..=last.column).prop_map(|(row, column)| CellPos::new(row, column))

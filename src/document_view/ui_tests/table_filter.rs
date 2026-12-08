@@ -238,6 +238,21 @@ fn right_click_column_header_selects_column(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (0, 1));
 }
 
+/// すべてを選んでいるときは、行番号も列の名前も選択の色で塗っている。右クリックしても選び直さない（選択の中として扱う）
+#[gpui_kit::test]
+fn right_click_keeps_everything_selected(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    keys(cx, "jl");
+    act(cx, gpui_kit::base::input::SelectAll);
+    let all = selection(&view, cx);
+    assert_eq!(all, Some((0, 0, 3, 2)));
+    cx.update(|window, cx| window.right_click(row_number_id(2), cx));
+    assert_eq!(selection(&view, cx), all, "行番号");
+    cx.update(|window, cx| window.right_click(column_number_id(0), cx));
+    assert_eq!(selection(&view, cx), all, "列の名前");
+    assert_eq!(cursor(&view, cx), (1, 1), "カーソルも動かさない");
+}
+
 // MARK: 並べ替えの種類・絞り込みの OR と正規表現
 
 #[gpui_kit::test]

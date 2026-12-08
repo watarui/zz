@@ -189,18 +189,14 @@ pub(super) enum MenuTarget {
 
 impl MenuTarget {
     /// 選んでいる範囲の中を右クリックしたか（中なら、選択はそのままにしてメニューを出す）。
-    /// 行番号・行のセルのない所・列の見出しは、行ごと・列ごとに選んでいるときだけ中とみなす
+    /// 行番号・行のセルのない所・列の名前は、選択の色で塗るときと同じく、行ごと・列ごとに選んでいるときと、
+    /// すべてを選んでいるときだけ中とみなす（[`Selection::includes_row_number`]）
     fn is_inside(self, selection: Option<Selection>) -> bool {
-        selection.is_some_and(|selection| {
-            let Selection { rect, shape } = selection;
-            match self {
-                Self::Cell(pos) => rect.contains(pos),
-                Self::Row(row) | Self::RowEnd(row) => {
-                    shape == Shape::Rows && rect.rows().contains(&row)
-                }
-                Self::Column(column) => shape == Shape::Columns && rect.columns().contains(&column),
-                Self::Table => true,
-            }
+        selection.is_some_and(|selection| match self {
+            Self::Cell(pos) => selection.rect.contains(pos),
+            Self::Row(row) | Self::RowEnd(row) => selection.includes_row_number(row),
+            Self::Column(column) => selection.includes_column_label(column),
+            Self::Table => true,
         })
     }
 
@@ -496,11 +492,25 @@ mod tests {
     }
 
     #[test]
-    fn column_header_is_inside_only_when_columns_are_selected() {
+    fn column_label_is_inside_only_when_columns_are_selected() {
         let columns = Some(selection(Shape::Columns, (0, 1), (3, 2)));
         assert!(MenuTarget::Column(1).is_inside(columns));
         assert!(!MenuTarget::Column(0).is_inside(columns));
         let rows = Some(selection(Shape::Rows, (0, 1), (3, 2)));
         assert!(!MenuTarget::Column(1).is_inside(rows));
+    }
+
+    /// すべてを選んでいるときは、行番号・行の右・列の名前も選択の中（選択の色で塗っているので、選び直さない）
+    #[test]
+    fn everything_is_inside_when_all_is_selected() {
+        let all = Some(selection(Shape::All, (0, 0), (3, 2)));
+        for target in [
+            MenuTarget::Row(2),
+            MenuTarget::RowEnd(0),
+            MenuTarget::Column(1),
+            MenuTarget::Cell(CellPos::new(3, 2)),
+        ] {
+            assert!(target.is_inside(all), "{target:?}");
+        }
     }
 }

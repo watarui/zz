@@ -67,19 +67,6 @@ impl TableDelegate {
         }
     }
 
-    /// 行ごと・列ごとに選んでいるとき、その行番号・見出しも塗る
-    fn selects_number(&self, shape: Shape, index: usize) -> bool {
-        self.selection.is_some_and(|selection| {
-            let rect = selection.rect;
-            match (selection.shape, shape) {
-                (Shape::All, _) => true,
-                (Shape::Rows, Shape::Rows) => rect.rows().contains(&index),
-                (Shape::Columns, Shape::Columns) => rect.columns().contains(&index),
-                _ => false,
-            }
-        })
-    }
-
     /// 見出しのセル 1 つ: 上に列の名前（か左上の角）、その下に固定した行のセル
     fn render_head(band: AnyElement, header_row: Option<AnyElement>, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
@@ -130,7 +117,9 @@ impl TableDelegate {
     fn render_column_number(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (press, menu) = (self.pane.clone(), self.pane.clone());
-        let selected = self.selects_number(Shape::Columns, column);
+        let selected = self
+            .selection
+            .is_some_and(|selection| selection.includes_column_label(column));
         let current = self.cursor.column == column || self.sort_mark(column).is_some();
         let label = self.column_head(column);
         div()
@@ -168,7 +157,9 @@ impl TableDelegate {
     /// 行番号。押すとその行を選び、押したまま動かすと行の範囲を選ぶ
     fn render_row_number(&self, row: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
-        let selected = self.selects_number(Shape::Rows, row);
+        let selected = self
+            .selection
+            .is_some_and(|selection| selection.includes_row_number(row));
         let current = self.cursor.row == row;
         let pos = CellPos::new(row, 0);
         let (press, drag, menu) = (self.pane.clone(), self.pane.clone(), self.pane.clone());
