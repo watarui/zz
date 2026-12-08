@@ -24,7 +24,7 @@ use super::{
     act, empty_tabs, open, open_path, open_wrapped, pinned, render, selected, selected_path,
     session, tab_ids, untitled, wait_for_persist,
 };
-use crate::actions::{CloseTab, CopyPath, SelectLastTab, SelectTab2, TogglePin};
+use crate::actions::{CloseTab, CopyPath, ReopenClosedTab, SelectLastTab, SelectTab2, TogglePin};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{click, clipboard, set_clipboard};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -293,6 +293,13 @@ fn the_os_menu_of_another_tab_closes_it(cx: &mut TestAppContext) {
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
+    );
+    // どのタブのメニューからでも、閉じたタブを戻せる
+    choose_from_os_tab_menu(cx, 0, &ReopenClosedTab);
+    assert_eq!(tab_ids(&workspace, cx).len(), 3);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
     );
 }
 

@@ -845,7 +845,12 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Reopen Closed Tab"),
                 &[],
             )
-            .menu(MenuGroup::FileClose, zz_core::text!("Reopen Closed Tab")),
+            .menu(MenuGroup::FileClose, zz_core::text!("Reopen Closed Tab"))
+            .tab_menu(
+                TabMenuGroup::Close,
+                zz_core::text!("Reopen Closed Tab"),
+                Plain,
+            ),
         command(CommandId::NextTab, NextTab)
             .key(PrimaryOrSuper("shift-]"))
             .key(Exact("ctrl-tab"))

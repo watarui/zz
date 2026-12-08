@@ -629,6 +629,37 @@ mod tests {
         }
     }
 
+    /// どのタブのメニューでも、閉じるのまとまりの終わりで閉じたタブを戻せる（戻すものがなければ、選んだときに
+    /// そう知らせる）
+    #[test]
+    fn the_tab_menu_reopens_a_closed_tab() {
+        for clicked in every_clicked() {
+            let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked)
+                .iter()
+                .skip_while(|entry| !matches!(entry, MenuEntry::Separator))
+                .skip(1)
+                .take_while(|entry| !matches!(entry, MenuEntry::Separator))
+                .filter_map(|entry| match entry {
+                    MenuEntry::Item {
+                        label,
+                        action,
+                        look,
+                    } => Some((*label, action.name(), *look)),
+                    MenuEntry::Separator => None,
+                })
+                .collect();
+            assert_eq!(
+                close_group.last(),
+                Some(&(
+                    "Reopen Closed Tab",
+                    crate::actions::ReopenClosedTab.name(),
+                    Look::Plain
+                )),
+                "{clicked:?}: {close_group:?}"
+            );
+        }
+    }
+
     #[test]
     fn scrolling_stays_between_both_ends() {
         // 左端からは左へ戻れない
