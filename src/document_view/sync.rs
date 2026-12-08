@@ -203,8 +203,10 @@ impl DocumentView {
         let view = cx.entity().downgrade();
         self.invisibles
             .set_shown(invisibles, view, &self.config.invisibles, cx);
-        // 言語を変えてプレビューから表に移るときは、プレビューをしまってから表を出す
+        // 言語を変えて表示が移るとき: プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、
+        // 表をしまって（テキストに戻して）からプレビューを出す
         self.sync_preview(window, cx);
         self.sync_table(window, cx);
+        self.sync_preview(window, cx);
     }
 }

@@ -467,6 +467,10 @@ impl DocumentView {
     /// テキストを変えるのは [`Self::change_text`] だが、メニューの編集（あとでエディタコンポーネントに回す）は、
     /// 状態を動かす前にここで尋ねる
     pub(super) fn admit_edit(&mut self, cx: &mut Context<Self>) -> Verdict {
+        // プレビューの間は、どの道（メニューの元に戻す・Ex コマンド・貼り付け）からもテキストを変えない
+        if self.refuses_edit_in_preview(cx) {
+            return Verdict::Block;
+        }
         let verdict = self.document.judge_edit();
         if verdict == Verdict::Block {
             self.show_edit_blocked();

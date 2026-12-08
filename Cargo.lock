@@ -9587,10 +9587,12 @@ dependencies = [
 name = "zz"
 version = "0.1.0"
 dependencies = [
+ "data-url",
  "fontconfig",
  "gpui-kit",
  "log",
  "objc2-foundation 0.3.2",
+ "percent-encoding",
  "proptest",
  "serde",
  "serde_json",

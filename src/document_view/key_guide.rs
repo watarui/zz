@@ -138,10 +138,10 @@ fn toggles_key_guide(keystroke: &Keystroke, window: &Window) -> bool {
 
 impl DocumentView {
     /// 今、キーガイドを出す相手になる待ち。Vim を使っていて、設定で切っておらず、本文か表にフォーカスがあるときだけ。
-    /// 表表示では表の Vim の待ちを読む
+    /// 表表示では表の Vim の待ちを読む。プレビューでは Vim のキーを使わないので出さない
     fn key_guide_wait(&self, window: &Window, cx: &Context<Self>) -> Option<Wait> {
         let vim = self.active_vim()?;
-        if !self.config.vim.key_guide || !self.guide_focused(window, cx) {
+        if !self.config.vim.key_guide || !self.guide_focused(window, cx) || self.shows_preview() {
             return None;
         }
         match self.body.table().map(|pane| pane.read(cx)) {
@@ -157,9 +157,11 @@ impl DocumentView {
     }
 
     /// 基本のキーの一覧を出せるか: Vim を使っていて、本文か表にフォーカスがあり、セルを書いていない
-    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）
+    /// （設定でキーガイドを切っていても、開くと頼まれたものは出す）。プレビューでは出さない（一覧はテキストの
+    /// Vim のキーで、プレビューのキーはキーの台帳に載せてある）
     fn overview_available(&self, window: &Window, cx: &App) -> bool {
         self.active_vim().is_some()
+            && !self.shows_preview()
             && self.guide_focused(window, cx)
             && self
                 .body

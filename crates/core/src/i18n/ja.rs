@@ -632,6 +632,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Find Bar fields", "検索バーの入力欄"),
     ("Find Next", "次を検索"),
     ("Find Previous", "前を検索"),
+    (
+        "Find works in the text: press q to leave the preview",
+        "検索はテキストで使う（q でプレビューを抜ける）",
+    ),
     ("First / last cell of the row", "行の最初 / 最後のセルへ"),
     ("First / last line", "最初 / 最後の行へ"),
     ("First / last row", "最初 / 最後の行へ"),
@@ -1898,6 +1902,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The point of `gj` and `gk` is to move by the rows you see",
         "`gj` `gk` は、見えている行で動くためのキー",
+    ),
+    (
+        "The preview does not change the text",
+        "プレビューではテキストを変えない",
     ),
     (
         "The preview has no focused text field, so the editor's own shortcuts would not work there",

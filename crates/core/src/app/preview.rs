@@ -43,16 +43,21 @@ pub const KEYS: &[(&[&str], &str)] = &[
 /// プレビューの中で動かす向きと量
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scroll {
-    /// 行（負なら上へ）
-    Lines(i32),
-    /// 半画面（負なら上へ）
-    HalfPages(i32),
-    /// 1 画面（負なら上へ）
-    Pages(i32),
+    Down(Step),
+    Up(Step),
     /// 先頭
     Top,
     /// 末尾
     Bottom,
+}
+
+/// キー 1 つで動かす量
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Line,
+    HalfPage,
+    /// 1 画面（前の画面の最後の数行は残す。残す量は Shell が決める）
+    Page,
 }
 
 /// プレビューのキーで頼むこと
@@ -82,14 +87,14 @@ impl PreviewKeys {
                 self.after_g = true;
                 Reaction::Handled(Vec::new())
             }
-            (Modifier::None, Key::Char('j') | Key::Down) => scroll(Scroll::Lines(1)),
-            (Modifier::None, Key::Char('k') | Key::Up) => scroll(Scroll::Lines(-1)),
-            (Modifier::Control, Key::Char('d')) => scroll(Scroll::HalfPages(1)),
-            (Modifier::Control, Key::Char('u')) => scroll(Scroll::HalfPages(-1)),
+            (Modifier::None, Key::Char('j') | Key::Down) => scroll(Scroll::Down(Step::Line)),
+            (Modifier::None, Key::Char('k') | Key::Up) => scroll(Scroll::Up(Step::Line)),
+            (Modifier::Control, Key::Char('d')) => scroll(Scroll::Down(Step::HalfPage)),
+            (Modifier::Control, Key::Char('u')) => scroll(Scroll::Up(Step::HalfPage)),
             (Modifier::None, Key::Char(' ') | Key::PageDown)
-            | (Modifier::Control, Key::Char('f')) => scroll(Scroll::Pages(1)),
+            | (Modifier::Control, Key::Char('f')) => scroll(Scroll::Down(Step::Page)),
             (Modifier::None, Key::PageUp) | (Modifier::Control, Key::Char('b')) => {
-                scroll(Scroll::Pages(-1))
+                scroll(Scroll::Up(Step::Page))
             }
             (Modifier::None, Key::Home) => scroll(Scroll::Top),
             (Modifier::None, Key::Char('G') | Key::End) => scroll(Scroll::Bottom),
@@ -133,17 +138,17 @@ mod tests {
     fn moves_by_lines_pages_and_ends() {
         let mut keys = PreviewKeys::default();
         let mut scroll = |input| scrolls(&mut keys, input);
-        assert_eq!(scroll(key(Key::Char('j'))), Some(Scroll::Lines(1)));
-        assert_eq!(scroll(key(Key::Down)), Some(Scroll::Lines(1)));
-        assert_eq!(scroll(key(Key::Char('k'))), Some(Scroll::Lines(-1)));
-        assert_eq!(scroll(key(Key::Up)), Some(Scroll::Lines(-1)));
-        assert_eq!(scroll(ctrl('d')), Some(Scroll::HalfPages(1)));
-        assert_eq!(scroll(ctrl('u')), Some(Scroll::HalfPages(-1)));
-        assert_eq!(scroll(key(Key::Char(' '))), Some(Scroll::Pages(1)));
-        assert_eq!(scroll(key(Key::PageDown)), Some(Scroll::Pages(1)));
-        assert_eq!(scroll(ctrl('f')), Some(Scroll::Pages(1)));
-        assert_eq!(scroll(key(Key::PageUp)), Some(Scroll::Pages(-1)));
-        assert_eq!(scroll(ctrl('b')), Some(Scroll::Pages(-1)));
+        assert_eq!(scroll(key(Key::Char('j'))), Some(Scroll::Down(Step::Line)));
+        assert_eq!(scroll(key(Key::Down)), Some(Scroll::Down(Step::Line)));
+        assert_eq!(scroll(key(Key::Char('k'))), Some(Scroll::Up(Step::Line)));
+        assert_eq!(scroll(key(Key::Up)), Some(Scroll::Up(Step::Line)));
+        assert_eq!(scroll(ctrl('d')), Some(Scroll::Down(Step::HalfPage)));
+        assert_eq!(scroll(ctrl('u')), Some(Scroll::Up(Step::HalfPage)));
+        assert_eq!(scroll(key(Key::Char(' '))), Some(Scroll::Down(Step::Page)));
+        assert_eq!(scroll(key(Key::PageDown)), Some(Scroll::Down(Step::Page)));
+        assert_eq!(scroll(ctrl('f')), Some(Scroll::Down(Step::Page)));
+        assert_eq!(scroll(key(Key::PageUp)), Some(Scroll::Up(Step::Page)));
+        assert_eq!(scroll(ctrl('b')), Some(Scroll::Up(Step::Page)));
         assert_eq!(scroll(key(Key::Home)), Some(Scroll::Top));
         assert_eq!(scroll(key(Key::Char('G'))), Some(Scroll::Bottom));
         assert_eq!(scroll(key(Key::End)), Some(Scroll::Bottom));
@@ -161,7 +166,7 @@ mod tests {
         keys.handle(key(Key::Char('g')));
         assert_eq!(
             scrolls(&mut keys, key(Key::Char('j'))),
-            Some(Scroll::Lines(1))
+            Some(Scroll::Down(Step::Line))
         );
         assert_eq!(
             keys.handle(key(Key::Char('g'))),

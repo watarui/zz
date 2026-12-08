@@ -11,7 +11,7 @@ use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
     selected_document_text, selected_path, session, untitled, wait_for_persist, without_vim,
 };
-use crate::actions::{NewTab, SelectLastTab, SelectTab1};
+use crate::actions::{NewTab, SelectLastTab, SelectTab1, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::session::Session;
 use crate::workspace::Workspace;
@@ -83,6 +83,29 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
     // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// Markdown のタブをプレビューで見せていれば、セッションから戻してもプレビューで開く
+#[gpui_kit::test]
+fn a_previewed_markdown_tab_is_restored_as_a_preview(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# A\n"));
+    let previews = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace
+                .selected_document()
+                .is_some_and(|view| view.read(cx).shows_preview())
+        })
+    };
+    let session = {
+        let (workspace, cx) = open_with(cx, &host, None, without_vim());
+        open_path(&workspace, cx, "/w/a.md");
+        act(cx, TogglePreview);
+        assert!(previews(&workspace, cx));
+        wait_for_persist(cx);
+        host.last_session().expect("the session is written")
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    assert!(previews(&workspace, cx));
 }
 
 /// Excel 型の CSV（行は CRLF・セルの中は LF）を開いてから言語をプレーンテキストに変え、保存していない変更の

@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::DocumentEvent;
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::vim::{Toggle, VimOption};
 
 use super::super::DocumentView;
 use super::{count_close_requests, message, open, show, text, without_vim};
-use crate::actions::TogglePreview;
+use crate::actions::{OpenReplace, ToggleKeyGuide, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary};
 
@@ -169,4 +169,56 @@ fn q_closes_a_disposable_tab(cx: &mut TestAppContext) {
     let closes = count_close_requests(&view, cx);
     keys(cx, "q");
     assert_eq!(closes.get(), 1);
+}
+
+/// 言語のメニューで `name` の言語にする（CSV は表で見せる）
+fn choose(view: &Entity<DocumentView>, cx: &mut VisualTestContext, name: &str) {
+    let language = crate::languages::current().by_name(name).unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choice = LanguageChoice::of(&language, true);
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// プレビューのまま言語を CSV（表）にして Markdown に戻すと、またプレビューで見せる
+#[gpui_kit::test]
+fn switching_the_language_to_csv_and_back_shows_the_preview_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "a,b\nc,d\n", |_| {});
+    press(cx, toggle_key());
+    choose(&view, cx, "CSV");
+    assert!(!previews(&view, cx));
+    assert!(view.read_with(cx, |view, _| view.shows_table()));
+    choose(&view, cx, "Markdown");
+    assert!(view.read_with(cx, |view, _| !view.shows_table()));
+    assert!(previews(&view, cx));
+}
+
+/// プレビューの間は、キーのほかの道（元に戻す・Ex コマンド・置換）でもテキストを変えない
+#[gpui_kit::test]
+fn the_text_does_not_change_while_previewing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    keys(cx, "x");
+    let edited = text(&view, cx);
+    assert_ne!(edited, NOTES);
+    press(cx, toggle_key());
+    act(cx, gpui_kit::base::input::Undo);
+    assert_eq!(text(&view, cx), edited);
+    keys(cx, ":s/Title/Name/<enter>");
+    assert_eq!(text(&view, cx), edited);
+    // 検索・置換のバーは開かない（一致を見せる所がない）
+    act(cx, OpenReplace);
+    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
+    assert!(previews(&view, cx));
+}
+
+/// F1 の基本のキーの一覧はテキストの Vim のキーなので、プレビューでは出さない
+#[gpui_kit::test]
+fn the_key_overview_does_not_open_in_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    press(cx, toggle_key());
+    act(cx, ToggleKeyGuide);
+    assert!(!view.read_with(cx, |view, _| view.overview_shown()));
 }

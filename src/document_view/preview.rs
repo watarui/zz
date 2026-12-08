@@ -1,8 +1,9 @@
 //! Markdown のプレビュー（`Body::Preview`）。
 //!
-//! テキストを `TextView` で描き、キー（[`zz_core::app::preview`]）で読み進める。表と同じく、プレビューはフォーカスの
-//! 置き場所を持たない（キーは `handle_key` が本文の種類で回し、アクションは根の要素で受ける）。エディタコンポーネントは
-//! プレビューの下に隠して描き、プレビューの間はテキストを変えない。
+//! テキストを `TextView` で描き、キー（[`zz_core::app::preview`]）で読み進める。表と同じく、フォーカスはふだんタブの
+//! 置き場所に置く。マウスで文字を選ぶと `TextView` が自分の中にフォーカスを取るが、キーはどちらにあっても `route_key` が
+//! 本文の種類で回し、アクションは根の要素で受ける。エディタコンポーネントはプレビューの下に隠して描き、プレビューの間は
+//! テキストを変えない（どの道の編集も `admit_edit` で止める）。
 //!
 //! - 画像: ファイルのフォルダからの相対パスと、絶対パスのローカルの画像だけ描く。`http(s)` の画像は読み込まない
 //!   （開いただけで外へ通信しないため）
@@ -12,14 +13,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use data_url::DataUrl;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, ImageSource,
-    InteractiveElement as _, IntoElement, KeystrokeEvent, ListOffset, ParentElement, Pixels,
-    Render, Resource, SharedUri, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
+    ImageFormat, ImageSource, InteractiveElement as _, IntoElement, KeystrokeEvent, ListOffset,
+    ParentElement, Pixels, Render, Resource, SharedUri, Styled, Window, div, px,
 };
+use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll};
+use zz_core::app::find::FindEvent;
+use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::key::Reaction;
 use zz_core::vim::{Event, Toggle, VimOption};
 
@@ -78,29 +82,34 @@ impl PreviewPane {
         let list = self.state.read(cx).list_state();
         let page = list.viewport_bounds().size.height;
         let line = window.line_height();
-        let by = |unit: Pixels, count: i32| {
-            // 数は 1 か -1（キー 1 つで動かす量）なので、`f32` で表せる
-            #[expect(clippy::cast_precision_loss, reason = "数はキー 1 つぶん（±1）")]
-            let count = count as f32;
-            list.scroll_by(unit * count);
+        let distance = |step| match step {
+            Step::Line => line,
+            Step::HalfPage => page / 2.,
+            // 1 画面送るときは、前の画面の最後の 2 行を残して、どこから続くかを分かるようにする
+            Step::Page => (page - line * 2.).max(line),
         };
         match scroll {
-            Scroll::Lines(count) => by(line, count),
-            Scroll::HalfPages(count) => by(page / 2., count),
-            // 1 画面送るときは、前の画面の最後の 2 行を残して、どこから続くかを分かるようにする
-            Scroll::Pages(count) => by((page - line * 2.).max(line), count),
+            Scroll::Down(step) => list.scroll_by(distance(step)),
+            Scroll::Up(step) => list.scroll_by(-distance(step)),
             Scroll::Top => list.scroll_to(ListOffset::default()),
             Scroll::Bottom => list.scroll_to_end(),
         }
     }
 
-    /// 画像の在りか: 相対パスはファイルのフォルダから探す。`http(s)` は読み込まない（読めない在りかにする）
+    /// 画像の在りか: 相対パスはファイルのフォルダから探す。埋め込みの画像（`data:`）はそのまま読む。`http(s)` は
+    /// 読み込まない（読めない在りかにする）
     fn image_source(folder: Option<&Path>, uri: &str) -> ImageSource {
         let nowhere = || ImageSource::Resource(Resource::Path(Arc::from(Path::new(""))));
         if is_web(uri) {
             return nowhere();
         }
-        let path = Path::new(uri.strip_prefix("file://").unwrap_or(uri));
+        if has_scheme(uri, "data:") {
+            return embedded_image(uri).map_or_else(nowhere, ImageSource::Image);
+        }
+        // Markdown の在りかは URL の書き方なので、`%20` などは戻す
+        let decoded =
+            percent_decode_str(uri.strip_prefix("file://").unwrap_or(uri)).decode_utf8_lossy();
+        let path = Path::new(decoded.as_ref());
         if path.is_absolute() {
             return ImageSource::Resource(Resource::Path(Arc::from(path)));
         }
@@ -115,6 +124,22 @@ impl PreviewPane {
     pub(super) fn scroll_top(&self, cx: &App) -> ListOffset {
         self.state.read(cx).list_state().logical_scroll_top()
     }
+}
+
+/// `scheme`（小文字で `:` まで）で始まる在りかか（大文字小文字は問わない）
+fn has_scheme(uri: &str, scheme: &str) -> bool {
+    uri.trim_start()
+        .get(..scheme.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+}
+
+/// 埋め込みの画像（`data:image/png;base64,…`）。画像でない・読めなければ `None`
+fn embedded_image(uri: &str) -> Option<Arc<Image>> {
+    let data = DataUrl::process(uri.trim_start()).ok()?;
+    let mime = data.mime_type();
+    let format = ImageFormat::from_mime_type(&format!("{}/{}", mime.type_, mime.subtype))?;
+    let (bytes, _) = data.decode_to_vec().ok()?;
+    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 /// 外（ネット）の在りかか
@@ -154,7 +179,7 @@ impl Render for PreviewPane {
 
 impl DocumentView {
     /// プレビューで見せているか
-    pub(super) fn shows_preview(&self) -> bool {
+    pub(crate) fn shows_preview(&self) -> bool {
         matches!(self.body, Body::Preview(_))
     }
 
@@ -164,21 +189,35 @@ impl DocumentView {
         match (&self.body, wanted) {
             (Body::Text, true) => self.open_preview(window, cx),
             (Body::Preview(_), false) => self.close_preview(window, cx),
+            // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる
+            (Body::Preview(pane), true) => {
+                let folder = self.preview_folder();
+                pane.update(cx, |pane, _| pane.folder = folder);
+                return;
+            }
             _ => return,
         }
         cx.notify();
+    }
+
+    /// 相対パスの画像を探すフォルダ（ファイルのあるフォルダ。無題のタブなら `None`）
+    fn preview_folder(&self) -> Option<Arc<Path>> {
+        self.document
+            .path()
+            .and_then(Path::parent)
+            .map(|folder| Arc::from(PathBuf::from(folder)))
     }
 
     fn open_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::instrument::span("preview.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
+        // 検索・置換のバーは閉じる（一致を見せる所がなく、置換はテキストを変える）。フォーカスは下で合わせ直す
+        if self.find.is_open() {
+            self.send_find(FindEvent::Hide, window, cx);
+        }
         let text = self.text(cx);
-        let folder = self
-            .document
-            .path()
-            .and_then(Path::parent)
-            .map(|folder| Arc::from(PathBuf::from(folder)));
+        let folder = self.preview_folder();
         let pane = cx.new(|cx| PreviewPane::new(&text, folder, cx));
         self.body = Body::Preview(pane);
         if self.has_focus(window, cx) {
@@ -201,6 +240,16 @@ impl DocumentView {
             let text = self.text(cx);
             pane.update(cx, |pane, cx| pane.set_text(&text, cx));
         }
+    }
+
+    /// プレビューの間の編集を止めて知らせる。止めたら true（どの道の編集も `admit_edit` がここで尋ねる）
+    pub(super) fn refuses_edit_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.shows_preview() {
+            return false;
+        }
+        self.show_notice_text(t("The preview does not change the text"), Severity::Error);
+        cx.notify();
+        true
     }
 
     /// プレビューの切り替え（キー・`<Leader>m`・パレット・メニュー）
@@ -285,10 +334,12 @@ impl DocumentView {
         };
         let pane = pane.clone();
         match clip {
+            // `TextView` が自分で受けるコピー（中にフォーカスがあるとき）と同じく、前後の空白を落とす
             PreviewClip::Copy => {
                 let text = pane.read(cx).selected_text(cx);
+                let text = text.trim();
                 if !text.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
                 }
             }
             PreviewClip::SelectAll => pane.update(cx, |pane, cx| pane.select_all(cx)),
@@ -364,6 +415,43 @@ mod tests {
             path(PreviewPane::image_source(None, "a.png")),
             Some(PathBuf::new())
         );
+    }
+
+    /// 在りかの `%20` などは戻してから探す
+    #[test]
+    fn percent_escapes_in_image_paths_are_decoded() {
+        let folder = Path::new("/docs");
+        let path = |uri| match PreviewPane::image_source(Some(folder), uri) {
+            ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
+            _ => None,
+        };
+        assert_eq!(
+            path("my%20pics/%E7%94%BB%E5%83%8F.png"),
+            Some(PathBuf::from("/docs/my pics/画像.png"))
+        );
+        assert_eq!(
+            path("file:///a%20b/c.png"),
+            Some(PathBuf::from("/a b/c.png"))
+        );
+    }
+
+    /// 埋め込みの画像（`data:`）は、中身をそのまま読む。画像でなければ描かない
+    #[test]
+    fn embedded_images_are_read_from_the_url() {
+        let image = |uri| match PreviewPane::image_source(None, uri) {
+            ImageSource::Image(image) => Some((image.format(), image.bytes().to_vec())),
+            _ => None,
+        };
+        assert_eq!(
+            image("data:image/png;base64,iVBORw0KGgo="),
+            Some((ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec()))
+        );
+        assert_eq!(
+            image("DATA:image/svg+xml,%3Csvg%3E%3C/svg%3E"),
+            Some((ImageFormat::Svg, b"<svg></svg>".to_vec()))
+        );
+        assert_eq!(image("data:text/plain;base64,aGVsbG8="), None);
+        assert_eq!(image("data:image/png;base64,not*base64"), None);
     }
 
     #[test]

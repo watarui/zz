@@ -647,8 +647,8 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
 const TABLE_TAKES_EDIT_KEYS: &str = zz_core::text!(
     "The table view has no focused text field, so the editor's own shortcuts would not work there"
 );
-/// Markdown のプレビューで受けるコピーとすべてを選ぶのキー
-const PREVIEW_TAKES_COPY_KEYS: &str = zz_core::text!(
+/// Markdown のプレビューで受ける、選んだ文字のコピーとすべてを選ぶのキー
+const PREVIEW_TAKES_SELECTION_KEYS: &str = zz_core::text!(
     "The preview has no focused text field, so the editor's own shortcuts would not work there"
 );
 /// macOS の Cmd-X / C / V を文脈なしにも割り当てる
@@ -1090,7 +1090,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in_because(GLOBAL, MacOs("cmd-c"), CMD_CLIPBOARD_EVERYWHERE)
             .key_in_because(GLOBAL_AND_INPUT, Exact("ctrl-insert"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("c"), TABLE_TAKES_EDIT_KEYS)
-            .key_in_because(PREVIEW, Primary("c"), PREVIEW_TAKES_COPY_KEYS)
+            .key_in_because(PREVIEW, Primary("c"), PREVIEW_TAKES_SELECTION_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Copy"),
@@ -1127,7 +1127,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         command(CommandId::SelectAll, SelectAll)
             .key_in_because(TABLE, Primary("a"), TABLE_TAKES_EDIT_KEYS)
-            .key_in_because(PREVIEW, Primary("a"), PREVIEW_TAKES_COPY_KEYS)
+            .key_in_because(PREVIEW, Primary("a"), PREVIEW_TAKES_SELECTION_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Select All"),

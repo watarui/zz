@@ -40,6 +40,7 @@ use zz_core::text::TextSource;
 use zz_core::vim::ModeKind;
 
 use super::editor::TextChange;
+use super::notices::Severity;
 use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Translate};
 use crate::actions::{
@@ -483,7 +484,7 @@ impl DocumentView {
 
     /// バーを開いて、検索欄にフォーカスする
     pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_find(FindEvent::Show(Field::Pattern), window, cx);
+        self.open_bar_at(Field::Pattern, window, cx);
     }
 
     /// 同じバーを開いて、置換欄にフォーカスする
@@ -493,7 +494,20 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_find(FindEvent::Show(Field::Replacement), window, cx);
+        self.open_bar_at(Field::Replacement, window, cx);
+    }
+
+    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる（一致を見せる所がない）
+    fn open_bar_at(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_preview() {
+            self.show_notice_text(
+                t("Find works in the text: press q to leave the preview"),
+                Severity::Error,
+            );
+            cx.notify();
+            return;
+        }
+        self.send_find(FindEvent::Show(field), window, cx);
     }
 
     /// Esc: バーを閉じる
