@@ -393,11 +393,12 @@ impl DocumentView {
         }
         let state = self.find.state();
         logged.log_state_change(state_before, state);
-        // バーを開いた・閉じたなら、本文の高さが次の配置で変わる。高くなったら、最後の行より下の余分な空きを詰める
-        let resized = state != state_before;
         if moved {
-            Self::reveal_later(resized, window, cx);
-        } else if resized {
+            Self::reveal_later(window, cx);
+        }
+        // バーを開いた・閉じたなら、本文の高さが次の配置で変わる。高くなったら、最後の行より下の余分な空きを詰める
+        // （開く・閉じるだけでは一致へ動かないので、動いたかどうかによらない）
+        if state != state_before {
             self.fit_after_next_layout(cx);
         }
         cx.notify();

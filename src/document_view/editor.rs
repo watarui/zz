@@ -157,24 +157,9 @@ impl Screen {
     /// 見せ方 `how` で、カーソルの段 `row` を見せるときの新しい一番上の段（`text_rows` は文書の段の数、`grown` は
     /// 本文が高くなって増えた段の数）。今の位置のままでよければ `None`
     fn settled_top(&self, row: usize, text_rows: usize, how: Reveal, grown: f64) -> Option<usize> {
-        let revealed = match how {
-            Reveal::Margin | Reveal::MarginAndFit => self.revealed_top(row),
-            Reveal::Fit => None,
-        };
-        if how == Reveal::Margin {
-            return revealed;
-        }
-        match revealed {
-            // 動かさないなら、高くなって増えた分だけを詰める（利用者が空けた分は残す）
-            None => self.fitted_top(row, text_rows, grown),
-            // カーソルへ動かしたなら、前の位置の空きは残す理由がないので、余分な空きを全部詰める
-            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
-            Some(top) => Self {
-                top: top as f64,
-                ..*self
-            }
-            .fitted_top(row, text_rows, f64::INFINITY)
-            .or(revealed),
+        match how {
+            Reveal::Margin => self.revealed_top(row),
+            Reveal::Fit => self.fitted_top(row, text_rows, grown),
         }
     }
 }
@@ -184,9 +169,8 @@ impl Screen {
 enum Reveal {
     /// 位置の段の上下に [`scroll_margin`] の段を空ける（[`Screen::revealed_top`]）
     Margin,
-    /// 上下に余白を空けてから、最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]）
-    MarginAndFit,
-    /// 最後の行より下の余分な空きを詰めるだけ（位置の段の下の余白は残す）
+    /// 最後の行より下の余分な空きを、本文が高くなった分まで詰めるだけ（位置の段の下の余白は残す。
+    /// [`Screen::fitted_top`]）
     Fit,
 }
 
@@ -203,10 +187,9 @@ enum RevealPlan {
 /// 配置のあとに見せ直すための見張り（[`DocumentView::reveal_after_layout`]）。
 ///
 /// 段の数は、エディタコンポーネントが配置してからでないと数えられない。開いたばかりのタブでカーソルを置いたとき
-/// （`zz file:line`）は、配置したあとに見せる。検索バーで動いたのと同じ処理でバーを開いた・閉じたときも、
-/// 変わったあとの高さで見せる（[`DocumentView::reveal_later`]）。
+/// （`zz file:line`）は、配置したあとに見せる。
 ///
-/// バーを開いた・閉じたときは、動いたかどうかによらず、本文が高くなっていたら最後の行より下の余分な空きも詰める
+/// 検索バーを開いた・閉じたときは、次の配置で本文が高くなっていたら最後の行より下の余分な空きを詰める
 /// （[`Screen::fitted_top`]。バーで低い本文でカーソルの下に余白を空けるためスクロールした位置が、閉じて本文が
 /// 高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者がホイールで
 /// 最後の行より下へ自分で空けた分は残す。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
@@ -559,48 +542,19 @@ impl DocumentView {
     /// 離したとき（後回しの仕事）だから。直したあとの所を見せる。
     /// 検索バーの選択は Vim に知らせない（Vim は次のキーでエディタコンポーネントの選択から読む。Visual モードは、
     /// 一致を選んだときに抜けている）。Vim を使うときは一致の頭、使わないときはエディタコンポーネントのカーソル
-    /// （一致の後ろ）を見せる。
-    ///
-    /// `resized` は、同じ処理で検索バーを開いた・閉じたとき（本文の高さが次の配置で変わる）。今の配置は前の
-    /// 高さのままなので、ここで段を数えると違う高さで見せる位置を決めてしまう（バーで低い本文の下に余白を
-    /// 空けるためスクロールし、閉じて高くなってもその位置のまま、ファイルの頭が隠れる）。そのときは
-    /// 配置し直したあとに見せ、本文が高くなっていたら最後の行より下の余分な空きも詰める
-    /// （[`Self::reveal_after_layout`]。1 回だけ前の位置で描く）。動かずに開いた・閉じたときは
-    /// [`Self::fit_after_next_layout`]
-    pub(super) fn reveal_later(resized: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// （一致の後ろ）を見せる
+    pub(super) fn reveal_later(window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 let cursor = this.shown_cursor(cx);
-                if resized {
-                    this.reveal_after_next_layout(cursor, cx);
-                } else {
-                    this.reveal(cursor, cx);
-                }
+                this.reveal(cursor, cx);
             });
         });
     }
 
-    /// `offset` を、次に配置したあとに [`Self::reveal`] と同じく見せる（本文の高さがこれから変わるとき）。
-    /// 本文が高くなっていたら、最後の行より下の余分な空きも詰める（[`Self::fit_after_next_layout`]）。
-    ///
-    /// エディタコンポーネントは、選択を置いたときに前の高さで数えてカーソルへ寄せる位置を予約している。今の位置を
-    /// 置き直してそれを打ち消し、次の描画は今の位置のまま描いてから、変わったあとの高さで決め直す
-    fn reveal_after_next_layout(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.shows_table() {
-            return;
-        }
-        self.layout_watch.pending = Some(offset);
-        self.layout_watch.fit = true;
-        self.editor.update(cx, |state, cx| {
-            let y = state.scroll_y_f64();
-            state.set_scroll_y_f64(y, cx);
-        });
-        cx.notify();
-    }
-
-    /// 検索バーを開いた・閉じたが、カーソルは動かないとき: 次に配置したあと、本文が高くなっていたら
-    /// 最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]。カーソルの下の余白は残す）。
+    /// 検索バーを開いた・閉じたとき: 次に配置したあと、本文が高くなっていたら最後の行より下の余分な空きを詰める
+    /// （[`Screen::fitted_top`]。カーソルの下の余白は残す）。
     ///
     /// カーソルの上下に余白を空け直すことはしない（ホイールでカーソルを画面の外へ出していても、閉じただけでは
     /// カーソルへ戻らない）
@@ -670,9 +624,9 @@ impl DocumentView {
             })
     }
 
-    /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前（か、本文の高さが
-    /// 変わる前）に頼まれていた位置を見せる（余白が足りないときだけ動かす）。検索バーを開いた・閉じて本文が
-    /// 高くなったなら、そのうえで最後の行より下の余分な空きを詰める（[`Screen::fitted_top`]）。
+    /// エディタコンポーネントがこの描画で配置したあとに見る（[`LayoutWatch`]）: 配置する前に頼まれていた位置を
+    /// 見せる（余白が足りないときだけ動かす）。検索バーを開いた・閉じて本文が高くなったなら、最後の行より下の
+    /// 余分な空きを詰める（[`Screen::fitted_top`]）。
     /// 動かしたら true（もう 1 度描く）
     fn reveal_after_layout(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(height) = self
@@ -686,9 +640,9 @@ impl DocumentView {
         let last = self.layout_watch.height.replace(height);
         let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
         let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
+        // 配置する前に頼まれた位置は、初めての配置で見せる（前の高さがないので、高くなって詰めることはない）
         let (offset, how) = match (self.layout_watch.pending.take(), fit) {
-            (Some(offset), false) => (offset, Reveal::Margin),
-            (Some(offset), true) => (offset, Reveal::MarginAndFit),
+            (Some(offset), _) => (offset, Reveal::Margin),
             (None, true) => (self.shown_cursor(cx), Reveal::Fit),
             (None, false) => return false,
         };
@@ -828,8 +782,9 @@ mod tests {
         assert_eq!(screen.fitted_top(200, 201, 0.0), None);
     }
 
+    /// 余白を空けるだけなら、余分な空きは詰めない。詰めるだけなら、カーソルの上下を空け直さない
     #[test]
-    fn settling_reveals_first_and_then_fits() {
+    fn settling_either_reveals_or_fits() {
         let screen = Screen {
             top: 180.0,
             height: 30.0,
@@ -841,17 +796,8 @@ mod tests {
         );
         // 詰めると、カーソルの下にちょうど 3 段
         assert_eq!(
-            screen.settled_top(199, 201, Reveal::MarginAndFit, f64::INFINITY),
-            Some(173)
-        );
-        assert_eq!(
             screen.settled_top(199, 201, Reveal::Fit, f64::INFINITY),
             Some(173)
-        );
-        // カーソルが画面の上の外: 余白を空けて見せてから、余分な空きを詰める
-        assert_eq!(
-            screen.settled_top(100, 201, Reveal::MarginAndFit, f64::INFINITY),
-            Some(97)
         );
         // 詰めるだけなら、カーソルへは戻らない（一番下が最後の段になる所まで）
         assert_eq!(
@@ -900,26 +846,6 @@ mod tests {
                 prop_assert!(moved < top, "{screen:?} {fitted}");
                 prop_assert!(moved >= top - grown - 0.5, "{screen:?} {grown} {fitted}");
             }
-        }
-
-        /// 余白を空けてから詰めても、カーソルの段の上下に余白の段が全部見えている
-        #[test]
-        fn settled_screen_shows_the_margin(
-            top in 0.0f64..300.0,
-            height in 1.0f64..80.0,
-            text_rows in 1usize..400,
-            row in 0usize..400,
-        ) {
-            let row = row % text_rows;
-            let screen = Screen { top, height };
-            let margin = scroll_margin(screen.rows());
-            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
-            let moved = screen
-                .settled_top(row, text_rows, Reveal::MarginAndFit, f64::INFINITY)
-                .map_or(screen, |top| Screen { top: top as f64, height });
-            let full = moved.full_rows();
-            prop_assert!(full.start <= row.saturating_sub(margin), "{moved:?} {row}");
-            prop_assert!(row + margin < full.end, "{moved:?} {row}");
         }
     }
 
