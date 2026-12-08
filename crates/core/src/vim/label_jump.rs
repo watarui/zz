@@ -328,6 +328,25 @@ mod tests {
         assert_eq!(shown(&targets), [(LINE_LIMIT - 2, 's')]);
     }
 
+    /// 64KB の切れ目が全角の字の途中に来ても、字の境界で読む。切れ目の手前までの一致は全部、次の行も探す
+    #[test]
+    fn a_long_line_cut_inside_a_wide_character() {
+        let mut text = "x".repeat(LINE_LIMIT - 1);
+        // 1 つ目の「あ」が LINE_LIMIT - 1 から LINE_LIMIT + 2 まで（切れ目をまたぐ）
+        text.push_str("ああ\nx");
+        let targets = found(&text, "x", 0);
+        assert_eq!(targets.len(), LINE_LIMIT);
+        assert_eq!(
+            targets[LINE_LIMIT - 2].range,
+            LINE_LIMIT - 2..LINE_LIMIT - 1
+        );
+        // 次の行の「x」
+        let next_line = LINE_LIMIT - 1 + "ああ\n".len();
+        assert_eq!(targets[LINE_LIMIT - 1].range, next_line..next_line + 1);
+        // 続く文字（x と「あ」と行末）は札にしない。近い順に a から
+        assert_eq!(shown(&targets[..2]), [(0, 'a'), (1, 's')]);
+    }
+
     #[test]
     fn the_nearest_target_is_on_the_nearest_line() {
         let text = StringText::new("ab\nxxxxxxxxx ab\nab");
@@ -349,12 +368,13 @@ mod tests {
             .collect()
     }
 
-    /// 探す文字・テキスト（絵文字・結合文字・タブ・全角を混ぜる）・見えている行・カーソルを適当に作る
+    /// 探す文字・テキスト（絵文字・結合文字・タブ・全角を混ぜる）・見えている行・カーソルを適当に作る。
+    /// テキストと足す文字には札の字（s d）も混ぜて、札にしたい字が続く文字とぶつかるようにする
     fn case_strategy() -> impl Strategy<Value = (String, String, String, usize, usize, usize)> {
         (
-            "[abAB😀\u{301}\t あ\n]{0,80}",
+            "[absdABSD😀\u{301}\t あ\n]{0,80}",
             "[abAB]{1,2}",
-            "[abAB]{0,2}",
+            "[absdAB]{0,2}",
             0usize..100,
             0usize..8,
             0usize..8,

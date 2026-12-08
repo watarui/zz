@@ -179,7 +179,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// マクロ `name` を回数分だけ再生する（ないなら失敗）。Visual Line なら、選んだ各行で 1 回ずつ
-    /// （[`Self::play_on_lines`]）。文字・矩形の Visual では、Neovim と同じく Visual モードのまま再生する
+    /// （[`Self::play_on_lines`]）。文字・矩形の Visual では、Neovim と同じく Visual モードのまま再生する。
+    /// 2 文字で跳ぶ途中で再生が終わったら（止まったら）、跳ぶ途中をやめる
     fn play(&mut self, name: Option<char>) {
         if let Some(visual) = self.vim.mode.visual()
             && visual.kind == VisualKind::Line
@@ -202,6 +203,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         self.vim.macro_depth -= 1;
+        // 跳ぶ途中で終わった・止まった（探す文字がなかった）なら、やめる。残すと次に打つキーが探す文字になる
+        self.vim.label_jump = None;
         let visual = self.vim.mode.visual().is_some();
         self.out.extend(replay.coalesce(out, visual));
         // マクロの中の変更が `.` の直前の変更（`@a` そのものは `.` で繰り返さない。Vim と同じ）
@@ -213,8 +216,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     ///
     /// Neovim の `:normal` と同じく、行は始めたときの行番号で数え（マクロが行を消したら、次の番号の行は元の
     /// 次の行ではない）、テキストより後ろの番号は最後の行にする。ある行で失敗しても次の行へ進み、終わらなかった
-    /// コマンド（オペレータの待ちなど）は取り消す。Visual モードで終わったら、次の行の前に抜ける（最後の行のあとは
-    /// Visual モードのまま）。`u` 1 回で全部戻る
+    /// コマンド（オペレータの待ち・2 文字で跳ぶ途中など）は取り消す。Visual モードで終わったら、次の行の前に
+    /// 抜ける（最後の行のあとは Visual モードのまま）。`u` 1 回で全部戻る
     fn play_on_lines(&mut self, visual: Visual, name: Option<char>) {
         self.clear_pending();
         let first = self.text.line(visual.lower());
@@ -250,7 +253,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             out.push(replay.move_to_line(line));
             self.vim.failed = false;
             play_once(self.vim, &mut replay, &steps, &mut out, &mut played);
-            // 終わらなかったコマンドは取り消す
+            // 終わらなかったコマンドは取り消す（2 文字で跳ぶ途中もやめる）
+            self.vim.label_jump = None;
             let unfinished = match self.vim.mode {
                 Mode::CommandLine(_) => Some(Event::CommandLineCancelled),
                 Mode::Insert(_) | Mode::Replace(_) => Some(escape()),

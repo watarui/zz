@@ -27,6 +27,7 @@
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
+//! | `label_jump` | 2 文字で跳ぶ（`gs`）の一致と札を本文に重ねて描く。テキストが変わった・タブがフォーカスを失ったら跳ぶ途中をやめる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` `view_toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
@@ -324,10 +325,12 @@ impl DocumentView {
             this.sync_language(cx);
             this.sync_preview(window, cx);
         });
+        let focus = FocusState::new(cx);
+        let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
         let subscriptions = Self::watch_editor(&state, window, cx)
             .into_iter()
             .chain(find_subscriptions)
-            .chain([command_line_subscription, theme_changed])
+            .chain([command_line_subscription, theme_changed, focus_lost])
             .collect();
         let mut this = Self {
             text_copy: TextCopy::default(),
@@ -335,7 +338,7 @@ impl DocumentView {
             applied: Applied::new(&config, &document, column_colors),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(vim_effects::vim_settings(&config, &document), command_line),
-            focus: FocusState::new(cx),
+            focus,
             selection: SelectionWatch::default(),
             cursor: Blink::new(),
             invisibles: InvisibleMarks::new(&state, cx),
@@ -420,6 +423,8 @@ impl DocumentView {
         // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
         // 新しい版の写しを 1 つだけ作って共有する
         self.forget_text_copy();
+        // 2 文字で跳ぶ途中なら、やめる（候補が古いテキストの所を指す。選択が動かない変更では Vim は気づかない）
+        self.vim.machine.stop_label_jump();
         let revision = self.history.revision();
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
@@ -736,7 +741,8 @@ impl Render for DocumentView {
 
 impl DocumentView {
     /// 本文の場所に出すもの: 上の余白・本文（エディタか表）・本文に重ねて描くもの。
-    /// 本文に重ねるもの（検索の印・差分の印・改行の記号・選択の角・カーソル）は、テキストと差分の一覧でだけ描く
+    /// 本文に重ねるもの（検索の印・差分の印・改行の記号・選択の角・カーソル・2 文字で跳ぶの札）は、テキストと
+    /// 差分の一覧でだけ描く
     fn render_body(
         &mut self,
         window: &mut Window,

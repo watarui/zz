@@ -141,7 +141,7 @@ fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
 /// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
 /// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
 /// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）
-fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
+pub(super) fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
     let input = state.input_bounds();
     let rows = state.visible_row_range()?;
     let at = |x, y| match state.hit_test(point(x, y))?.area {
@@ -239,8 +239,8 @@ fn joined<T>(
     joined
 }
 
-/// 一致（重ならず昇順）のうち、`bytes` にかかるもの
-fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
+/// 一致（重ならず昇順。重なっていても、頭と終わりがどちらも昇順ならよい）のうち、`bytes` にかかるもの
+pub(super) fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
     let first = ranges.partition_point(|range| range.end <= bytes.start);
     let end = ranges
         .partition_point(|range| range.start < bytes.end)

@@ -158,12 +158,12 @@ impl Vim {
         }
     }
 
-    /// 設定を変える（設定ファイルを読み直したときなど）。2 文字で跳ぶのを設定で切った（表に跳ぶキーがない）なら、
-    /// 跳ぶ途中もやめる
+    /// 設定を変える（設定ファイルを読み直したときなど）。跳ぶ途中に 2 文字で跳ぶのを設定で切った（表に跳ぶキーが
+    /// ない）なら、跳ぶ途中もやめる（表を見るのは跳ぶ途中のときだけ。ふだんは文書の知らせのたびに呼ばれる）
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
-        if self.label_jump_keys().is_none() {
-            self.label_jump = None;
+        if self.label_jump.is_some() && self.label_jump_keys().is_none() {
+            self.stop_label_jump();
         }
     }
 
@@ -171,6 +171,12 @@ impl Vim {
     /// テキストと同じく、最後の改行は最後の行の終わりの印）。2 文字で跳ぶ途中ならやめる（候補が古いテキストの所になる）
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
+        self.stop_label_jump();
+    }
+
+    /// 2 文字で跳ぶ途中ならやめる（候補と札を捨てる。カーソルも選択もそのまま）。Shell が、選択の動かない
+    /// テキストの変更（候補が古い所を指す）と、タブがフォーカスを失ったときに呼ぶ
+    pub fn stop_label_jump(&mut self) {
         self.label_jump = None;
     }
 

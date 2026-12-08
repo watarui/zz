@@ -1,6 +1,7 @@
 //! 2 文字で跳ぶ（`gs`）を、本物のエディタコンポーネントで: 札の数と位置が候補と合う・折り返した段の候補にも出る・
-//! 跳んだあと・やめたあと・Insert モードで札が残らない・表表示と Vim を使わない設定では出ない・設定で切れて、
-//! 読み直しで効く。
+//! 跳んだあと・やめたあと・Insert モードで札が残らない・選択の動かないテキストの変更でやめる・表表示と Vim を
+//! 使わない設定では出ない・設定で切れて、読み直しで効く。タブを替えて戻ったときは、ウインドウのテスト
+//! （`workspace` の `tabs_tests`）が見る。
 //!
 //! 候補と札の決まり・跳ぶ途中のキーの受け方は `zz-core` のテスト（`vim/label_jump.rs` と `vim/tests/label_jump.rs`）が
 //! 見る。ここでは画面とのつなぎ込み（見えている行を渡すこと・描く所・設定）を見る。
@@ -142,6 +143,28 @@ fn no_label_is_left_after_stopping_jumping_or_inserting(cx: &mut TestAppContext)
     assert_eq!(mode(&view, cx), ModeKind::Insert);
     assert_eq!(places(&view, cx), []);
     assert_eq!(text(&view, cx), TEXT);
+}
+
+/// 選択の動かないテキストの変更（カーソルより後ろだけが変わる。ここではウインドウからの書き換え）でも、跳ぶ途中を
+/// やめる。古い候補の所（字の途中のことも）に札を残さない。次のキーはふつうのキー
+#[gpui_kit::test]
+fn a_text_change_that_keeps_the_selection_stops_the_jump(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "gsb");
+    assert_eq!(places(&view, cx).len(), 3);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.rewrite_text(|text| text.replace("baz", "q"), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "foo bar\nq bar\n");
+    assert_eq!(text_cursor(&view, cx), 0);
+    assert_eq!(targets(&view, cx), []);
+    assert_eq!(places(&view, cx), []);
+    assert_eq!(status(&view, cx), "");
+    keys(cx, "w");
+    assert_eq!(text_cursor(&view, cx), 4);
 }
 
 /// 表表示（CSV）と Vim を使わない設定では効かない

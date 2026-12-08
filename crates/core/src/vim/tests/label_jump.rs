@@ -286,7 +286,7 @@ fn only_visible_lines_are_searched() {
     assert_eq!(labels(&vim), [(4, 's'), (8, 'd')]);
 }
 
-/// マウスで選択を変えた・ファイルを読み直した・Vim を入れ直したら、やめる
+/// マウスで選択を変えた・ファイルを読み直した・Vim を入れ直した・Shell がやめさせたら、やめる
 #[test]
 fn outside_changes_stop_the_jump() {
     let mut vim = on_screen(TEXT);
@@ -307,6 +307,15 @@ fn outside_changes_stop_the_jump() {
     vim.keys("vgsba");
     vim.vim.leave_visual();
     assert_eq!(labels(&vim), []);
+    // Shell がやめさせる（選択の動かないテキストの変更・タブがフォーカスを失った）。カーソルも選択もそのまま
+    let mut vim = on_screen(TEXT);
+    vim.keys("vgsba");
+    vim.vim.stop_label_jump();
+    assert_eq!(labels(&vim), []);
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(vim.mode(), ModeKind::Visual);
+    vim.keys("l");
+    assert_eq!(vim.vim.visual_head(), Some(1));
 }
 
 /// マクロは打ったキーをそのまま記録し、再生ではそのときの画面とカーソルで札を決めて跳ぶ
@@ -322,6 +331,44 @@ fn a_macro_replays_the_typed_keys() {
     // 別の所から再生すると、そこから近い順に配った札で跳ぶ（3 からは 0 が「s」）
     vim.keys("@a");
     assert_eq!(vim.marked(), "|ab ab\nab ab");
+}
+
+/// マクロの再生が跳ぶ途中で止まったら（探す文字がない）、跳ぶ途中を残さない。次のキーはふつうのキー。
+/// Visual Line の行ごとの再生でも同じ
+#[test]
+fn a_macro_stopped_while_jumping_leaves_no_jump() {
+    let mut vim = on_screen(TEXT);
+    // 「x」はないので断られる（記録は続く）。Esc でやめて記録を終える
+    vim.keys("qagsx<Esc>q");
+    vim.keys("@a");
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(labels(&vim), []);
+    vim.keys("j");
+    assert_eq!(vim.marked(), "foo bar\n|baz bar");
+    vim.keys("Vk@a");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(labels(&vim), []);
+    vim.keys("k");
+    assert_eq!(vim.marked(), "|foo bar\nbaz bar");
+}
+
+/// 描く前（見えている行が分からない）にマクロを再生したら、`gs` で失敗にして止める。続く文字をふつうのキーとして
+/// 走らせない（`b` で戻って `a` で入力を始め、札の `d` を打ち込んでしまう）
+#[test]
+fn a_macro_stops_at_gs_without_the_screen() {
+    let mut vim = on_screen(TEXT);
+    vim.keys("qagsbadq");
+    assert_eq!(vim.marked(), "foo bar\n|baz bar");
+    vim.keys("ggw");
+    vim.viewport.visible_lines = None;
+    vim.keys("@a");
+    assert_eq!(vim.marked(), "foo |bar\nbaz bar");
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("The screen is not drawn yet, so gs does nothing")
+    );
 }
 
 /// 設定で切ると、表に `gs` の行がない: 打ちかけを捨てるだけで、知らせず、キーガイドにも出ない
@@ -379,10 +426,10 @@ fn turning_it_off_stops_a_jump() {
 
 proptest! {
     /// 跳ぶ先は文字の境界で、見えている行の中の、打った並びに合う所。Esc でやめたら、カーソル・選択・ジャンプリスト・
-    /// `''` は元のまま。絵文字・結合文字・タブ・全角を混ぜる
+    /// `''` は元のまま。絵文字・結合文字・タブ・全角と、札の字（s d。続く文字とぶつかる）を混ぜる
     #[test]
     fn jumps_land_on_targets_and_escape_changes_nothing(
-        text in "[abAB😀\u{301}\t あ\n]{1,80}",
+        text in "[absdABSD😀\u{301}\t あ\n]{1,80}",
         typed in "[abAB]{1,2}",
         cursor in 0usize..100,
         first in 0usize..6,

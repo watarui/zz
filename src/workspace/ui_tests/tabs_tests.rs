@@ -22,6 +22,7 @@ use crate::actions::{
     OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
 };
 use crate::host::memory::MemoryHost;
+use crate::test_support::keys;
 
 // ---- 選ぶ ----
 
@@ -53,6 +54,39 @@ fn next_and_previous_tab_wrap_around_the_ends(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 3);
     press(cx, "ctrl-shift-tab");
     assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// 2 文字で跳ぶ途中にタブを替えて戻ったら、跳ぶ途中はやめてある（札が残ったまま、次の 1 打で跳ばない）
+#[gpui_kit::test]
+fn switching_tabs_stops_a_label_jump(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let tabs = vec![untitled(1, "foo bar\nbaz bar\n"), untitled(2, "")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    render(cx);
+    let cursor = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let summary = workspace
+                .selected_document()
+                .map_or_else(String::new, |view| view.read(cx).summary(cx));
+            summary
+                .split_whitespace()
+                .find_map(|word| word.strip_prefix("cursor="))
+                .unwrap_or_default()
+                .to_string()
+        })
+    };
+    // 画面が描けていて跳べる（「b」の札は s・d・f）
+    keys(cx, "gsbd");
+    assert_eq!(cursor(cx), "8");
+    keys(cx, "gggsb");
+    press(cx, "ctrl-tab");
+    assert_eq!(selected(&workspace, cx), 2);
+    press(cx, "ctrl-shift-tab");
+    assert_eq!(selected(&workspace, cx), 1);
+    render(cx);
+    // 跳ぶ途中なら「w」は探す文字になり（「bw」はない）、カーソルは動かない
+    keys(cx, "w");
+    assert_eq!(cursor(cx), "4");
 }
 
 /// ウインドウのタイトルは、選んでいるタブの名前

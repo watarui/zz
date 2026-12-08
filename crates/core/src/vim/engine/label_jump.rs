@@ -24,14 +24,18 @@ use super::Step;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `gs`: 跳ぶ途中に入る（打ちかけのキーは、このあと表のコマンドの片付けで捨てる。回数も捨てる）。
-    /// 画面の見えている行が分からなければ（描く前・画面のないテスト）、知らせて何もしない。Insert モードの `Ctrl-O` の
-    /// あとでは何もしない（跳ぶ途中のまま Insert モードへ戻ってしまう）
+    /// 画面の見えている行が分からなければ（描く前・画面のないテスト）、知らせて何もしない（マクロの再生中は失敗にする）。
+    /// Insert モードの `Ctrl-O` のあとでは何もしない（跳ぶ途中のまま Insert モードへ戻ってしまう）
     pub(super) fn start_label_jump(&mut self) {
         if self.vim.one_command.is_some() {
             return;
         }
         if self.view.viewport.visible_lines.is_none() {
             self.notify(Notice::ScreenNotDrawn);
+            // マクロの再生中は失敗にして、再生を止める（続く文字がふつうのキーとして走らないように）
+            if self.vim.macro_depth > 0 {
+                self.vim.failed = true;
+            }
             return;
         }
         self.vim.label_jump = Some(LabelJump::default());

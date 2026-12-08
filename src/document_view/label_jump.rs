@@ -5,22 +5,25 @@
 //! 重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、一致の文字には少し色が付く。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
-//! 見えていない所の候補は描かない（折り返さない長い行の、横にはみ出した所の札も見えない）。
+//! 見えていない所の候補は描かない（折り返さない長い行の、横にはみ出した所の一致は位置も求めない）。
+//!
+//! 跳ぶ途中をやめさせるのもここの入口から: テキストが変わった（選択が動かない変更では Vim は気づかない）・
+//! タブがフォーカスを失った（ほかのタブを選んだ・パレットを開いた）とき。
 
 use std::ops::Range;
 
 use gpui_kit::base::input::EditorState;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, Bounds, ContentMask, Context, Corners, IntoElement as _, Pixels, ShapedLine,
-    Styled as _, TextAlign, Window, canvas, fill, point, px, size,
+    AnyElement, Bounds, ContentMask, Context, Corners, FocusHandle, IntoElement as _, Pixels,
+    ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, size,
 };
 use zz_core::text::{TextSource as _, next_char};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::FOUND_ALPHA;
+use super::match_marks::{FOUND_ALPHA, touching, visible_bytes};
 use super::selection_corners::layout_shapes;
 use crate::rope_text::RopeText;
 
@@ -28,6 +31,20 @@ use crate::rope_text::RopeText;
 const LABEL_RADIUS: Pixels = px(2.);
 
 impl DocumentView {
+    /// タブがフォーカスを失ったら（ほかのタブを選んだ・パレットを開いた）、跳ぶ途中をやめる。戻ってきたときに札が
+    /// 残ったまま、次の 1 打で跳ばないように。フォーカスがタブの中で動く（検索バー・Insert モードのエディタ）
+    /// ときはやめない
+    pub(super) fn stop_jumping_on_focus_out(
+        holder: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.on_focus_out(holder, window, |this, _, _, cx| {
+            this.vim.machine.stop_label_jump();
+            cx.notify();
+        })
+    }
+
     /// 跳ぶ途中なら、一致と札を描く。Vim を使わない設定と、Normal・Visual 以外のモードでは描かない
     pub(super) fn render_label_jump(
         &self,
@@ -49,8 +66,22 @@ impl DocumentView {
             canvas(
                 move |_, window, cx| {
                     let state = editor.read(cx);
+                    // 見えている所にかかる一致だけ位置を求める（読めなければ全部）
+                    let shown = visible_bytes(state).map_or_else(
+                        || matches.clone(),
+                        |visible| {
+                            let mut shown: Vec<_> = visible
+                                .iter()
+                                .flat_map(|(_, bytes)| touching(&matches, bytes))
+                                .cloned()
+                                .collect();
+                            // 折り返した段をまたぐ一致は、どちらの段からも入る
+                            shown.dedup();
+                            shown
+                        },
+                    );
                     let (rows, line_height, input) =
-                        layout_shapes(state, &matches, false, space, window, cx)?;
+                        layout_shapes(state, &shown, false, space, window, cx)?;
                     let places: Vec<(Bounds<Pixels>, ShapedLine)> = labels
                         .into_iter()
                         .filter_map(|(under, glyph)| {

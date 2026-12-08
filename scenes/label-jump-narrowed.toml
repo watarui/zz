@@ -1,6 +1,6 @@
 # 2 文字で跳ぶ: 2 文字打って候補を絞った所と、札で跳んだ所（cargo xtask shot label-jump-narrowed）。
 # 明るいテーマと暗いテーマで撮る
-about = "8 行目で gs のあとに f を打つと、f の一致が塗られ、カーソルに近い順に札が付く（札が尽きた遠い一致は塗りだけ）。続く文字（i o l n r など）は札にならない。続けて i を打つと fi の一致（Find・first・find・prefix・filter）だけが残り、1 文字目で付いた札は同じ札のまま。fi に続く文字（n r x l）は札にならない。Enter でカーソルにいちばん近い一致（12 行目の Find）の頭へ跳び、札と塗りが消える。暗いテーマでも札が読める"
+about = "8 行目で gs のあとに f を打つと、f の一致が塗られ、カーソルに近い順に札が付く（札が尽きた遠い一致は塗りだけ）。続く文字（i o l n r など）は札にならない。続けて i を打つと fi の一致（Find・first・find・prefix・filter）だけが残り、1 文字目で付いた札は同じ札のまま。fi に続く文字（n r x l）は札にならない。パレットを開くと跳ぶ途中はやめるので、暗いテーマにしてから gs fi を打ち直す（暗いテーマでも札が読める）。Enter でカーソルにいちばん近い一致（12 行目の Find）の頭へ跳び、札と塗りが消える"
 size = [1000, 560]
 open = ["report.rs"]
 config = '''
@@ -63,6 +63,10 @@ keys = "select theme<CR>"
 [[step]]
 keys = "zz dark<CR>"
 after = 800
+
+[[step]]
+keys = "gsfi"
+after = 300
 
 [[step]]
 shot = "narrowed-dark"
