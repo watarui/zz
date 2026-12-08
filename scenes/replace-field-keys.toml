@@ -1,5 +1,6 @@
-# 置換欄の Ctrl-Enter・Enter・Esc（cargo xtask shot replace-field-keys）。Ctrl-Enter が何もしないことは、続く
-# Enter のログ（置き換えて次に選んだのが 2 行目）で確かめる（Ctrl-Enter が 1 つ置換していれば 3 行目になる）。
+# 置換欄の Ctrl-Enter・Enter・Esc（cargo xtask shot replace-field-keys）。Ctrl-Enter が何もしないことは、置き換えた
+# ログが出ていないことで確かめる（続く Enter のログでは確かめられない。ログは頭から探すので、Ctrl-Enter が 1 つ
+# 置換していれば、そのときの「次に選んだのが 2 行目」の行に合ってしまう）。
 # 最後の一致を置き換えてもフォーカスが置換欄に残ることは、続く Esc でバーが閉じたログで確かめる（本文へ移って
 # いれば、Esc は Vim に行き、バーは閉じない）。テキストが変わらないことは絵で見る
 about = "置換欄の Ctrl-Enter は何もしない（置き換えず、1 行目の一致を選んだまま）。Enter で 1 行目の fox を置き換えて 2 行目の一致を選ぶ。Esc 1 回でバーが閉じる。開き直して、ただ 1 つの owl（3 行目）を Enter で置き換えても、フォーカスは置換欄のままで、Esc 1 回でバーが閉じる"
@@ -23,6 +24,9 @@ keys = "<Tab>cat"
 keys.linux = "<C-Enter>"
 keys.mac = "<D-CR>"
 after = 500
+
+[[step]]
+no_log = "find bar: replaced"
 
 [[step]]
 shot = "ctrl-enter"

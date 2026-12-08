@@ -1,4 +1,4 @@
-//! 場面の `log`・`wait_log` で探す文字列と、zz の `src/` が書くログの書式を突き合わせる（テストだけが使う）。
+//! 場面の `log`・`no_log`・`wait_log` で探す文字列と、zz の `src/` が書くログの書式を突き合わせる（テストだけが使う）。
 //!
 //! 場面は zz のログの文言に頼るので、`src/` で文言を変えて場面を直し忘れると、手元で流したときに初めて分かる
 //! （CI では場面を流さない）。CI で分かるよう、`src/` の `log::trace!` 〜 `log::error!` の最初の
@@ -181,7 +181,7 @@ mod tests {
     use zz_scene::Step;
 
     /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
-    /// 直し忘れたら、流さなくても CI で分かる）
+    /// 直し忘れたら、流さなくても CI で分かる。`no_log` は、出えない文字列だといつも通ってしまうので、なおさら）
     #[test]
     fn every_logged_text_in_the_scenes_can_come_from_src() {
         let formats = log_formats(&crate::root().join("src"));
@@ -190,7 +190,8 @@ mod tests {
         let mut checked = 0;
         for (name, scene) in &scenes {
             for step in &scene.steps {
-                let (Step::Log(text) | Step::WaitLog { text, .. }) = step else {
+                let (Step::Log(text) | Step::NoLog(text) | Step::WaitLog { text, .. }) = step
+                else {
                     continue;
                 };
                 assert!(

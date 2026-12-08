@@ -109,6 +109,10 @@ pub enum Step {
     Shot(String),
     /// ここまでのログに、この文字列を含む行があること
     Log(String),
+    /// ここまでのログに、この文字列を含む行がないこと（「起きなかった」を確かめる）。待たずにすぐ見るので、
+    /// 起きるならもう書かれている所（キーやクリックの `after` のあと、ほかの `wait_log` のあと）に置く。
+    /// ログは頭から探すので、前に同じ行が出ている場面では使えない
+    NoLog(String),
     /// ログにこの文字列を含む行が `count` 行になるまで待つ（上限つき。そろわなければ失敗）。
     /// ログは頭から探すので、同じ行がもう出ている場面で次の 1 行を待つときは `count` を 2 以上にする
     WaitLog {
@@ -277,6 +281,7 @@ impl Step {
             Self::Wait(ms) => format!("wait {ms} ms"),
             Self::Shot(name) => format!("shot {name:?}"),
             Self::Log(text) => format!("log {text:?}"),
+            Self::NoLog(text) => format!("no_log {text:?}"),
             Self::WaitLog {
                 text,
                 count: 1,
@@ -486,6 +491,7 @@ struct RawStep {
     wait: Option<u64>,
     shot: Option<String>,
     log: Option<String>,
+    no_log: Option<String>,
     wait_log: Option<String>,
     resize: Option<[u32; 2]>,
     copy: Option<[String; 2]>,
@@ -657,6 +663,9 @@ fn step(raw: RawStep) -> Result<Step, String> {
     if let Some(text) = raw.log {
         actions.push(Step::Log(text));
     }
+    if let Some(text) = raw.no_log {
+        actions.push(Step::NoLog(text));
+    }
     if let Some(text) = raw.wait_log {
         let count = raw.count.unwrap_or(1);
         if count == 0 {
@@ -718,7 +727,7 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, click, move, wheel, wait, shot, log, wait_log, resize, copy"
+            "write one of keys, click, move, wheel, wait, shot, log, no_log, wait_log, resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -992,6 +1001,21 @@ resize = [400, 600]
             scene.steps[1].describe(),
             "wait_log \"opened\" (up to 5000 ms)"
         );
+    }
+
+    #[test]
+    fn reads_no_log() {
+        let scene = parse("about = \"x\"\n[[step]]\nno_log = \"find bar: replaced\"").unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::NoLog("find bar: replaced".to_string())
+        );
+        assert_eq!(scene.steps[0].describe(), "no_log \"find bar: replaced\"");
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        // 待たないので、上限と数は添えられない。ほかの動作と同じ手順にも書けない
+        assert!(step("no_log = \"a\"\ntimeout = 100").is_err());
+        assert!(step("no_log = \"a\"\ncount = 2").is_err());
+        assert!(step("no_log = \"a\"\nlog = \"b\"").is_err());
     }
 
     #[test]

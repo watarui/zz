@@ -356,6 +356,12 @@ impl Player {
                     Err("not in the log".to_string())
                 });
             }
+            Step::NoLog(text) => {
+                return Ok(match log_lines_with(text) {
+                    0 => Ok(String::new()),
+                    found => Err(format!("{found} line(s) in the log")),
+                });
+            }
             Step::WaitLog {
                 text,
                 count,
