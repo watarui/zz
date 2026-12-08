@@ -37,8 +37,12 @@ pub(super) const FIXED_ID: &str = "status-fixed";
 /// 選択の要約（位置の左。選んでいる間だけ描く。テストで描いたかを見る）
 pub(super) const SUMMARY_ID: &str = "selection-summary";
 
-/// 右端の、キーガイドを開くキーの案内（Vim を使っている間だけ描く。テストで描いたか・押すとどうなるかを見る）
+/// 右端の、キーガイドを開くキーの案内（Vim を使っている間だけ描く。テストで描いたか・押すとどうなるかを見る。
+/// 場面は `status-bar.key-guide-hint` で押す。`key-guide` はキーガイドの帯そのものの名前）
 pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
+
+/// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、部品の名前）
+const STATUS_BAR_ID: &str = "status-bar";
 
 /// 右端の案内に出す、キーガイドを開くキー（`leader` は `Space ?`、`shortcut` は `F1`）。
 /// macOS は `<Leader>` のほうを出す（Mac のキーボードの F1 は、fn を押さないと明るさのキーになる）。
@@ -266,6 +270,7 @@ impl DocumentView {
                 .into_any_element(),
         };
         h_flex()
+            .id(STATUS_BAR_ID)
             .h(px(28.))
             .flex_none()
             .items_stretch()
