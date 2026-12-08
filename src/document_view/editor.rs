@@ -193,7 +193,10 @@ enum RevealPlan {
 /// 検索バーを開いた・閉じたときは、次の配置で本文が高くなっていたら最後の行より下の余分な空きを詰める
 /// （[`Screen::fitted_top`]。バーで低い本文でカーソルの下に余白を空けるためスクロールした位置が、閉じて本文が
 /// 高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者がホイールで
-/// 最後の行より下へ自分で空けた分は残す。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
+/// 最後の行より下へ自分で空けた分は残す。
+///
+/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）は、前は見えていたカーソルの下の余白が欠けたなら、
+/// 上下に余白を空けて見せ直す（[`Shrunk`]）。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
     /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
@@ -586,8 +589,9 @@ impl DocumentView {
     /// 検索バーを開いた・閉じたとき: 次に配置したあと、本文が高くなっていたら最後の行より下の余分な空きを詰める
     /// （[`Screen::fitted_top`]。カーソルの下の余白は残す）。
     ///
-    /// カーソルの上下に余白を空け直すことはしない（ホイールでカーソルを画面の外へ出していても、閉じただけでは
-    /// カーソルへ戻らない）
+    /// 閉じて高くなったときは、カーソルの上下に余白を空け直すことはしない（ホイールでカーソルを画面の外へ出して
+    /// いても、閉じただけではカーソルへ戻らない）。開いて低くなったときは、見えていたカーソルの下の余白が欠けた
+    /// なら見せ直す（[`Self::reveal_after_layout`]。ウインドウを低くしたときと同じ）
     pub(super) fn fit_after_next_layout(&mut self, cx: &mut Context<Self>) {
         if self.shows_table() {
             return;
@@ -686,8 +690,10 @@ impl DocumentView {
         true
     }
 
-    /// 本文の枠が `last` の高さから低くなったとき、カーソルの段が低くなる前に全部見えていたなら
-    /// [`Shrunk::RevealCursor`]（見せ直す）。前から見えていなければ [`Shrunk::Keep`]
+    /// 本文の枠が `last` の高さから低くなったとき、カーソルの段が低くなる前に全部見えていて、今はその下の
+    /// [`scroll_margin`] の段が欠けたなら [`Shrunk::RevealCursor`]（見せ直す）。低くなって隠れるのは下の端だけ
+    /// なので、下の余白が残っていれば動かさない（上の端のカーソルを、上の余白のために動かさない）。前から
+    /// 見えていなければ [`Shrunk::Keep`]
     fn shrunk(&self, last: Pixels, cx: &App) -> Shrunk {
         if self.shows_table() {
             return Shrunk::Keep;
@@ -701,7 +707,8 @@ impl DocumentView {
             height: f64::from(f32::from(last)) / f64::from(f32::from(line_height)),
             ..screen
         };
-        if before.full_rows().contains(&row) {
+        let lost_bottom = screen.full_rows().end < row + scroll_margin(screen.rows()) + 1;
+        if before.full_rows().contains(&row) && lost_bottom {
             Shrunk::RevealCursor
         } else {
             Shrunk::Keep

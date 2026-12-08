@@ -536,3 +536,39 @@ fn lowering_the_window_leaves_a_cursor_scrolled_away(cx: &mut TestAppContext) {
     let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
     assert!(scroll.abs() < f64::EPSILON, "カーソルへ戻った: {scroll}");
 }
+
+/// 低くなって隠れるのは下の端だけなので、カーソルの下の余白が残っていれば、上の余白のために動かさない
+/// （ホイールでカーソルを一番上の段に置いたあと、ウインドウを少し低くしても上へスクロールしない）
+#[gpui_kit::test]
+fn lowering_the_window_does_not_scroll_for_the_margin_above(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    keys(cx, "100G");
+    // カーソルの段（99）を一番上に置く（ホイールで動かしたのと同じく、zz は余白を空けない）
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
+            state.set_scroll_y_f64(-99.0 * line_height, cx);
+        });
+    });
+    let before = room(&view, cx);
+    assert_eq!((before.row, before.above), (99, 0), "{before:?}");
+    lower_window(cx, 0.9);
+    let after = room(&view, cx);
+    assert_eq!((after.top, after.above), (before.top, 0), "{after:?}");
+}
+
+/// 検索バーを開いて本文が低くなったときも、画面の下のほうのカーソルは下に 3 段を空けて見えたまま
+#[gpui_kit::test]
+fn opening_the_find_bar_keeps_the_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    keys(cx, "120G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    act(cx, OpenFind);
+    let after = room(&view, cx);
+    assert_eq!(after.row, before.row, "{after:?}");
+    assert_eq!(after.below, SCROLL_MARGIN, "{after:?}");
+}
