@@ -126,6 +126,8 @@ fn repeat_held_keys() {
 fn run(requests: Vec<Request>) {
     instrument::started();
     logger::init();
+    // 設定にフォント名がないときの等幅フォントを、OS に尋ね始めておく（ウインドウを作るまでの間に裏で）
+    theme::prefetch_system_font();
     #[cfg(target_os = "macos")]
     repeat_held_keys();
 

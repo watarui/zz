@@ -41,6 +41,7 @@ use gpui_kit::{
 use zz_core::config::mode_colors::{self, Badge, PerMode, TextColors};
 use zz_core::config::{
     AppConfig, Appearance, Color, CursorBlinking, FontChoice, FontFamilies, TextRendering,
+    system_monospace,
 };
 use zz_core::jsonc;
 use zz_core::vim::ModeKind;
@@ -56,9 +57,78 @@ const BUNDLED: [(&str, &str); 4] = [
 /// 見つからないときに使う同梱のテーマの名前
 const FALLBACK: &str = "zz";
 
-/// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく）。
-/// macOS では SF Mono、使えなければ gpui-component の既定（Menlo など）
+/// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく。[`default_mono_font`]）。
+/// macOS では SF Mono、Linux では fontconfig が等幅（`monospace`）に選ぶフォント。
+/// 使えなければ gpui-component の既定（Menlo・DejaVu Sans Mono など）
 static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
+
+/// 設定にフォント名がないときの等幅フォントを決める。決めたものと、そのわけをログに書く
+fn default_mono_font(cx: &App) -> SharedString {
+    if let Some(sf_mono) = sf_mono_font(cx) {
+        log::debug!("default mono font: {sf_mono} (SF Mono)");
+        return sf_mono;
+    }
+    let component = Theme::global(cx).mono_font_family.clone();
+    if !cfg!(target_os = "linux") {
+        log::debug!("default mono font: {component} (the editor component's default)");
+        return component;
+    }
+    let system = FONTCONFIG_MONOSPACE.get_or_init(fontconfig_monospace);
+    match (
+        system_monospace(system.as_deref(), installed_fonts(false, cx)),
+        system,
+    ) {
+        (FontChoice::Installed(name), _) => {
+            log::debug!("default mono font: {name} (fontconfig monospace)");
+            SharedString::from(name.to_string())
+        }
+        (FontChoice::Default, Some(name)) => {
+            log::debug!(
+                "default mono font: {component} (fontconfig monospace {name} is not among the fonts GPUI lists)"
+            );
+            component
+        }
+        (FontChoice::Default, None) => {
+            log::debug!("default mono font: {component} (fontconfig found no monospace font)");
+            component
+        }
+    }
+}
+
+/// fontconfig が等幅（`monospace`）に選ぶフォントの名前（一度だけ尋ねる）
+static FONTCONFIG_MONOSPACE: OnceLock<Option<String>> = OnceLock::new();
+
+/// fontconfig に尋ねるのは 50 ms ほどかかるので、起動のはじめに裏のスレッドで尋ね始めておく
+/// （画面のスレッドは、使うときにまだ答えがなければ待つ）。Linux のほかでは何もしない
+pub fn prefetch_system_font() {
+    if cfg!(target_os = "linux") {
+        // スレッドを作れなければ、使うときに画面のスレッドで尋ねる
+        let _ = std::thread::Builder::new()
+            .name("fontconfig".to_string())
+            .spawn(|| FONTCONFIG_MONOSPACE.get_or_init(fontconfig_monospace));
+    }
+}
+
+/// fontconfig が等幅（`monospace`）に選ぶフォント（`fc-match monospace` と同じ）の名前。引けなければ `None`。
+/// 名前は、選ばれた書体（標準の太さ）のファイルに書かれた名前
+#[cfg(target_os = "linux")]
+fn fontconfig_monospace() -> Option<String> {
+    use zed_font_kit::family_name::FamilyName;
+    use zed_font_kit::properties::Properties;
+    use zed_font_kit::source::SystemSource;
+    let _span = crate::instrument::span("theme.fontconfig");
+    let handle = SystemSource::new()
+        .select_best_match(&[FamilyName::Monospace], &Properties::new())
+        .ok()?;
+    let name = handle.load().ok()?.family_name();
+    (!name.is_empty()).then_some(name)
+}
+
+/// fontconfig は Linux だけで引く
+#[cfg(not(target_os = "linux"))]
+fn fontconfig_monospace() -> Option<String> {
+    None
+}
 
 /// macOS に入っている SF Mono。ふつうのフォントとしては登録されていないので、ファイルを読み込んで使う
 const SF_MONO_FILES: [&str; 2] = [
@@ -68,7 +138,7 @@ const SF_MONO_FILES: [&str; 2] = [
 const SF_MONO_FAMILY: &str = ".SF NS Mono";
 
 /// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めないときは `None`）
-fn system_mono_font(cx: &App) -> Option<SharedString> {
+fn sf_mono_font(cx: &App) -> Option<SharedString> {
     if !cfg!(target_os = "macos") {
         return None;
     }
@@ -329,14 +399,7 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         mode,
     )
     .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
-    let default_font = DEFAULT_FONT
-        .get_or_init(|| {
-            let chosen =
-                system_mono_font(cx).unwrap_or_else(|| Theme::global(cx).mono_font_family.clone());
-            log::debug!("default mono font: {chosen}");
-            chosen
-        })
-        .clone();
+    let default_font = DEFAULT_FONT.get_or_init(|| default_mono_font(cx)).clone();
     let font_family = config
         .editor
         .font_family

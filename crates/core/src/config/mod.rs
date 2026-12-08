@@ -8,9 +8,9 @@
 //!
 //! 決まりごと:
 //! - `window.tabbing`（macOS のウインドウのタブ化）はない。zz は自前のタブバーを使う。
-//! - `editor.font_family` の既定は「指定なし」（エディタコンポーネントの既定のフォント）。
-//!   OS ごとに入っているフォントが違うため。VS Code と同じくカンマで区切って候補を並べられ、
-//!   入っている最初のものを使う（[`FontFamilies`]）。
+//! - `editor.font_family` の既定は「指定なし」（OS が等幅に選ぶフォント。Linux は fontconfig の `monospace`、
+//!   macOS は SF Mono。使えなければエディタコンポーネントの既定のフォント）。OS ごとに入っているフォントが違うため。
+//!   VS Code と同じくカンマで区切って候補を並べられ、入っている最初のものを使う（[`FontFamilies`]）。
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
 pub mod edit;
@@ -22,7 +22,7 @@ mod tab_style;
 mod template;
 mod types;
 
-pub use font::{FontChoice, FontFamilies, FontFamily};
+pub use font::{FontChoice, FontFamilies, FontFamily, system_monospace};
 pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;
 
@@ -210,7 +210,7 @@ impl Default for PaletteConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorConfig {
-    /// `None` ならエディタコンポーネントの既定のフォント
+    /// `None` なら OS が等幅に選ぶフォント（[`system_monospace`]。使えなければエディタコンポーネントの既定のフォント）
     pub font_family: Option<FontFamilies>,
     /// 0 より大きく 200 以下
     pub font_size: f64,

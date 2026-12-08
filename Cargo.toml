@@ -69,6 +69,11 @@ scene-player = ["gpui-kit/test-support", "dep:zz-scene"]
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString"] }
 
+# Linux だけ: 設定にフォントが書かれていないとき、fontconfig が等幅（`monospace`）に選ぶフォントを引く。
+# GPUI が Linux で使っている crate（同じ版）で、fontconfig に尋ねる部分（`source`）を足して使う
+[target.'cfg(target_os = "linux")'.dependencies]
+zed-font-kit = { version = "0.14.1-zed", default-features = false, features = ["source"] }
+
 [dev-dependencies]
 # 文法の feature は [dependencies] のものと合わさる
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }

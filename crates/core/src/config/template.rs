@@ -31,7 +31,7 @@ preset = "zz"                    # Theme: the name of a theme file (*.json / *.j
 # csv_palette = ["#e06c75", "#98c379", "#e5c07b", "#61afef"]  # Column colors for CSV / TSV (overrides "csv.columns" of the theme)
 
 [editor]
-# font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # Editor font: the first installed one of the comma-separated candidates (defaults to the editor's monospace font)
+# font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # Editor font: the first installed one of the comma-separated candidates (defaults to the system's monospace font: fontconfig's on Linux, SF Mono on macOS)
 font_size = 14.0                 # Font size
 font_weight = 400                # Font weight (100-900): 400 regular, 500 medium, 700 bold. Uses the nearest weight the font has
 line_height = 1.6                # Line height (multiple of the font size)
