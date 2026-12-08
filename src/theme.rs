@@ -34,9 +34,14 @@ use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{
     Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry, try_parse_color,
 };
-use gpui_kit::{App, Global, Hsla, Rgba, SharedString, Window, font, px, rgb};
+use gpui_kit::{
+    App, Font, FontWeight, Global, Hsla, Rgba, SharedString, TextRenderingMode, Window, font, px,
+    rgb,
+};
 use zz_core::config::mode_colors::{self, Badge, PerMode, TextColors};
-use zz_core::config::{AppConfig, Appearance, Color, CursorBlinking, FontChoice, FontFamilies};
+use zz_core::config::{
+    AppConfig, Appearance, Color, CursorBlinking, FontChoice, FontFamilies, TextRendering,
+};
 use zz_core::jsonc;
 use zz_core::vim::ModeKind;
 
@@ -121,6 +126,12 @@ impl Global for ModeBadges {}
 struct ThemeColumns(Option<Rc<[Hsla]>>);
 
 impl Global for ThemeColumns {}
+
+/// 本文の文字の太さ（設定の `editor.font_weight`。[`apply`] が決める）。
+/// gpui-component のテーマには等幅フォントの名前と大きさしかないので、太さは別に持つ
+struct MonoFontWeight(FontWeight);
+
+impl Global for MonoFontWeight {}
 
 /// テーマを読み込む。読めなかったファイルは知らせる文にして返す。
 ///
@@ -257,6 +268,21 @@ pub fn csv_columns(cx: &App) -> Option<Rc<[Hsla]>> {
     cx.try_global::<ThemeColumns>()?.0.clone()
 }
 
+/// 本文の文字の太さ（設定の `editor.font_weight`。当てる前は標準の太さ）
+pub fn mono_font_weight(cx: &App) -> FontWeight {
+    cx.try_global::<MonoFontWeight>()
+        .map_or(FontWeight::NORMAL, |weight| weight.0)
+}
+
+/// 本文のフォント（テーマの等幅フォントと、設定の太さ）。エディタコンポーネントの外で本文の字を描くとき
+/// （カーソルの下の字・改行の印・差分の行番号）に使い、エディタコンポーネントが描く本文と同じ形にする
+pub fn mono_font(cx: &App) -> Font {
+    Font {
+        weight: mono_font_weight(cx),
+        ..font(Theme::global(cx).mono_font_family.clone())
+    }
+}
+
 /// 同梱のテーマを、設定フォルダにないものだけ書き出す（利用者が書き換えたものは上書きしない）。
 /// 起動のときに 1 度呼ぶ。書けなかったものは知らせる文にして返す
 pub fn install_bundled() -> Vec<String> {
@@ -289,7 +315,8 @@ fn is_theme_file(path: &Path) -> bool {
 
 /// 設定の配色を当てる。`system` なら今のウインドウの外観に合わせる
 ///
-/// テーマを当てたあと、設定で上書きするもの（本文の背景・文字色・今いる行の色、フォント、カーソル）を重ねる
+/// テーマを当てたあと、設定で上書きするもの（本文の背景・文字色・今いる行の色、フォントと字の太さ、カーソル）を重ねる。
+/// 文字の描き方（`window.text_rendering`）もここで当てる（起動のときと、設定を読み直したときに通る）
 pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     let mode = match config.theme.appearance {
         Appearance::System => ThemeMode::from(window.appearance()),
@@ -338,6 +365,24 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
     // テーマを当てたあとに置いても間に合う
     cx.set_global(ThemeColumns(extras.csv_columns));
+    let weight = FontWeight(f32::from(config.editor.font_weight.get()));
+    cx.set_global(MonoFontWeight(weight));
+    set_text_rendering(config.window.text_rendering, cx);
+}
+
+/// 文字の描き方（設定の `window.text_rendering`）を GPUI に当てる。アプリ全体に効く。
+/// 変わったときだけ、すべてのウインドウを描き直す（描き直さないと、前の描き方で描いた字が残る）
+fn set_text_rendering(rendering: TextRendering, cx: &mut App) {
+    let mode = match rendering {
+        TextRendering::Auto => TextRenderingMode::PlatformDefault,
+        TextRendering::Grayscale => TextRenderingMode::Grayscale,
+        TextRendering::Subpixel => TextRenderingMode::Subpixel,
+    };
+    if cx.text_rendering_mode() != mode {
+        log::debug!("text rendering: {mode:?}");
+        cx.set_text_rendering_mode(mode);
+        cx.refresh_windows();
+    }
 }
 
 /// モード表示を描く色を、設定・テーマファイルの色・当てたテーマから決める。

@@ -12,7 +12,7 @@ use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDec
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Hsla, IntoElement as _, Pixels,
-    SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, font, point, px, size,
+    SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, point, px, size,
 };
 use zz_core::app::diff::{LineInfo, LineKind, Listing, change_starts, copy_text, copy_yanked};
 use zz_core::app::document::Document;
@@ -201,12 +201,12 @@ impl DocumentView {
         let colors = Colors::new(cx);
         let theme = cx.theme();
         let font_size = theme.mono_font_size;
-        let family = theme.mono_font_family.clone();
+        let mono_font = crate::theme::mono_font(cx);
         let gutter = cells(columns.width, font_size);
         let shape = move |text: String, window: &mut Window| {
             let run = TextRun {
                 len: text.len(),
-                font: font(family.clone()),
+                font: mono_font.clone(),
                 color: colors.number,
                 background_color: None,
                 underline: None,

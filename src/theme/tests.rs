@@ -440,6 +440,43 @@ fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(rgb_of(&chosen.colors()), built_in);
 }
 
+/// 設定の字の太さと文字の描き方を当てる。設定を読み直して変えたときも同じ道（[`apply`]）で当たる。
+/// 本文の外で本文の字を描くフォント（[`mono_font`]）は、テーマの等幅フォントに設定の太さを付けたもの
+#[gpui_kit::test]
+fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
+    use zz_core::config::FontWeight as Weight;
+    let cx = bundled_only(cx);
+    let applied = |cx: &mut gpui_kit::VisualTestContext, config: &AppConfig| {
+        cx.update(|window, cx| {
+            apply(config, window, cx);
+            let font = mono_font(cx);
+            assert_eq!(font.family, Theme::global(cx).mono_font_family);
+            assert_eq!(font.weight, mono_font_weight(cx));
+            (font.weight, cx.text_rendering_mode())
+        })
+    };
+    let mut config = AppConfig::default();
+    assert_eq!(
+        applied(cx, &config),
+        (FontWeight::NORMAL, TextRenderingMode::PlatformDefault)
+    );
+    config.editor.font_weight = Weight::new(500).unwrap();
+    config.window.text_rendering = TextRendering::Grayscale;
+    assert_eq!(
+        applied(cx, &config),
+        (FontWeight(500.), TextRenderingMode::Grayscale)
+    );
+    config.window.text_rendering = TextRendering::Subpixel;
+    assert_eq!(
+        applied(cx, &config),
+        (FontWeight(500.), TextRenderingMode::Subpixel)
+    );
+    assert_eq!(
+        applied(cx, &AppConfig::default()),
+        (FontWeight::NORMAL, TextRenderingMode::PlatformDefault)
+    );
+}
+
 #[test]
 fn theme_files_are_json_or_jsonc() {
     assert!(is_theme_file(Path::new("/t/zz.jsonc")));

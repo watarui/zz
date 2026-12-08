@@ -15,7 +15,7 @@ use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
+    FontWeight, InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
     mode_colors,
 };
 
@@ -84,6 +84,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "window", &mut config.window, |r, t, window| {
         r.field(t, "window.command_bar", &mut window.command_bar, boolean);
         r.field(t, "window.tab_style", &mut window.tab_style, choice);
+        r.field(
+            t,
+            "window.text_rendering",
+            &mut window.text_rendering,
+            choice,
+        );
     });
     reader.section(&root, "palette", &mut config.palette, |r, t, palette| {
         r.field(
@@ -145,6 +151,12 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
             .filter(|&n| n > 0.0 && n <= 200.0)
             .ok_or(Problem::Invalid)
     });
+    r.field(
+        t,
+        "editor.font_weight",
+        &mut editor.font_weight,
+        font_weight,
+    );
     r.field(
         t,
         "editor.line_height",
@@ -307,6 +319,14 @@ fn font_families(value: &Value) -> Result<FontFamilies, Problem> {
     value
         .as_str()
         .and_then(FontFamilies::parse)
+        .ok_or(Problem::Invalid)
+}
+
+/// 整数だけ（`500.0` のような小数の表記は読まない）
+fn font_weight(value: &Value) -> Result<FontWeight, Problem> {
+    value
+        .as_integer()
+        .and_then(FontWeight::new)
         .ok_or(Problem::Invalid)
 }
 
@@ -521,6 +541,32 @@ mod tests {
         assert_eq!(size("0"), (default, 1));
         assert_eq!(size("200"), (200.0, 0));
         assert_eq!(size("200.5"), (default, 1));
+    }
+
+    /// 文字の太さは 100 から 900 の整数。書かなければ 400、読めなければ知らせて 400 のまま
+    #[test]
+    fn font_weight_bounds() {
+        let weight = |value: &str| {
+            let outcome = parse(&format!("[editor]\nfont_weight = {value}\n")).unwrap();
+            let warned: Vec<String> = keys(&outcome).into_iter().map(String::from).collect();
+            (outcome.config.editor.font_weight.get(), warned)
+        };
+        assert_eq!(AppConfig::default().editor.font_weight, FontWeight::NORMAL);
+        assert_eq!(weight("100"), (100, vec![]));
+        assert_eq!(weight("450"), (450, vec![]));
+        assert_eq!(weight("900"), (900, vec![]));
+        for written in ["99", "901", "0", "-400", "500.0", "\"500\"", "\"bold\""] {
+            assert_eq!(
+                weight(written),
+                (400, vec!["editor.font_weight".to_string()]),
+                "{written}"
+            );
+        }
+        let outcome = parse("[editor]\nfont_weight = 1000\n").unwrap();
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "Invalid value for editor.font_weight"
+        );
     }
 
     #[test]
@@ -979,6 +1025,39 @@ command_color = "#666666"
         let outcome = parse("[window]\ntab_style = \"tiny\"").unwrap();
         assert_eq!(outcome.config.window.tab_style, TabStyle::Full);
         assert_eq!(keys(&outcome), ["window.tab_style"]);
+    }
+
+    /// 文字の描き方: 既定は `auto`。知らない名前は知らせて `auto` のまま
+    #[test]
+    fn reads_text_rendering() {
+        use crate::config::TextRendering;
+        let rendering = |text: &str| parse(&format!("[window]\ntext_rendering = {text}")).unwrap();
+        assert_eq!(
+            parse("").unwrap().config.window.text_rendering,
+            TextRendering::Auto
+        );
+        for (written, expected) in [
+            ("\"auto\"", TextRendering::Auto),
+            ("\"grayscale\"", TextRendering::Grayscale),
+            ("\"subpixel\"", TextRendering::Subpixel),
+        ] {
+            let outcome = rendering(written);
+            assert_eq!(outcome.warnings, [], "{written}");
+            assert_eq!(outcome.config.window.text_rendering, expected, "{written}");
+        }
+        for written in ["\"lcd\"", "\"Subpixel\"", "true"] {
+            let outcome = rendering(written);
+            assert_eq!(
+                outcome.config.window.text_rendering,
+                TextRendering::Auto,
+                "{written}"
+            );
+            assert_eq!(keys(&outcome), ["window.text_rendering"], "{written}");
+        }
+        assert_eq!(
+            rendering("\"lcd\"").warnings[0].message.to_string(),
+            "window.text_rendering must be one of \"auto\" | \"grayscale\" | \"subpixel\""
+        );
     }
 
     #[test]

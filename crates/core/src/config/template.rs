@@ -16,6 +16,7 @@ language = "en"                  # UI language (menus and messages): "en" / "ja"
 [window]
 command_bar = false              # Always show the command palette input below the tab bar
 tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
+text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS default) / "grayscale" / "subpixel" (uses the red, green and blue of each pixel)
 
 [palette]
 double_shift = true              # Press Shift twice quickly to open Search Everywhere (false to turn off)
@@ -32,6 +33,7 @@ preset = "zz"                    # Theme: the name of a theme file (*.json / *.j
 [editor]
 # font_family = "'SF Mono', 'PlemolJP Console NF', Menlo, monospace"  # Editor font: the first installed one of the comma-separated candidates (defaults to the editor's monospace font)
 font_size = 14.0                 # Font size
+font_weight = 400                # Font weight (100-900): 400 regular, 500 medium, 700 bold. Uses the nearest weight the font has
 line_height = 1.6                # Line height (multiple of the font size)
 highlight_current_line = true    # Highlight the background of the cursor line
 tab_width = 4                    # Tab width (1-16)

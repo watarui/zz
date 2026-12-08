@@ -28,7 +28,7 @@ pub use template::TEMPLATE;
 
 pub use parser::{ConfigError, ConfigWarning, ParseOutcome, parse};
 pub use tab_style::{TabStyle, TabTitle};
-pub use types::{Color, EscapeSequence, NonBlank, Palette, TabWidth};
+pub use types::{Color, EscapeSequence, FontWeight, NonBlank, Palette, TabWidth};
 
 use crate::i18n::UiLanguage;
 use crate::key::VimKey;
@@ -169,6 +169,29 @@ pub struct WindowConfig {
     pub command_bar: bool,
     /// タブバーのスタイル（選んでいないタブの名前をどこまで出すか）
     pub tab_style: TabStyle,
+    /// 文字の描き方（字の縁をぼかす方法）
+    pub text_rendering: TextRendering,
+}
+
+/// 文字の描き方（`window.text_rendering`）。字の縁を灰色の濃淡でぼかすか、画素の赤・緑・青を別々に使って
+/// ぼかすか。どちらがきれいに見えるかは画面の解像度と好みによるので、選べるようにする
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextRendering {
+    /// OS ごとの既定（GPUI が決める）
+    #[default]
+    Auto,
+    /// 灰色の濃淡（グレースケール）
+    Grayscale,
+    /// 画素の赤・緑・青を別々に使う（サブピクセル）。画面が対応していなければ灰色の濃淡になる
+    Subpixel,
+}
+
+impl ConfigEnum for TextRendering {
+    const CHOICES: &[(&str, Self)] = &[
+        ("auto", Self::Auto),
+        ("grayscale", Self::Grayscale),
+        ("subpixel", Self::Subpixel),
+    ];
 }
 
 /// パレットの開き方
@@ -191,6 +214,8 @@ pub struct EditorConfig {
     pub font_family: Option<FontFamilies>,
     /// 0 より大きく 200 以下
     pub font_size: f64,
+    /// 本文の文字の太さ（本文と差分の一覧）
+    pub font_weight: FontWeight,
     /// 0.5 以上 5 以下
     pub line_height: f64,
     pub tab_width: TabWidth,
@@ -208,6 +233,7 @@ impl Default for EditorConfig {
         Self {
             font_family: None,
             font_size: 14.0,
+            font_weight: FontWeight::NORMAL,
             line_height: 1.6,
             tab_width: TabWidth::DEFAULT,
             soft_wrap: true,

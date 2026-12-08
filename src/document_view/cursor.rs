@@ -17,8 +17,8 @@ use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, Focusable as _, Hsla, IntoElement as _, Pixels,
-    ShapedLine, SharedString, Styled as _, Task, TextAlign, TextRun, Window, canvas, fill, font,
-    point, px, size,
+    ShapedLine, SharedString, Styled as _, Task, TextAlign, TextRun, Window, canvas, fill, point,
+    px, size,
 };
 use zz_core::config::CursorBlinking;
 use zz_core::layout::cursor::{self, CursorFrame, Redraw};
@@ -302,7 +302,7 @@ pub(super) fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> Shape
     let theme = cx.theme();
     let run = TextRun {
         len: text.len(),
-        font: font(theme.mono_font_family.clone()),
+        font: crate::theme::mono_font(cx),
         color,
         background_color: None,
         underline: None,

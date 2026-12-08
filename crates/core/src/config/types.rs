@@ -161,6 +161,38 @@ impl Default for TabWidth {
     }
 }
 
+/// 本文の文字の太さ（100 以上 900 以下。CSS の `font-weight` と同じ数で、400 が標準、700 が太字）。
+/// 設定の `editor.font_weight` から [`FontWeight::new`] で作る。
+///
+/// フォントにその太さの書体がなければ、画面は近い太さの書体を使う（太さを作り出しはしない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FontWeight(u16);
+
+impl FontWeight {
+    /// 標準の太さ（既定）
+    pub const NORMAL: Self = Self(400);
+
+    /// 100 以上 900 以下なら作る
+    #[must_use]
+    pub fn new(weight: i64) -> Option<Self> {
+        u16::try_from(weight)
+            .ok()
+            .filter(|weight| (100..=900).contains(weight))
+            .map(Self)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for FontWeight {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+
 /// 空白だけではない文字列（フォント名・プリセット名・コマンドなど）
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NonBlank(String);
@@ -241,6 +273,23 @@ mod tests {
         assert_eq!(TabWidth::new(17), None);
         assert_eq!(TabWidth::new(256 + 4), None, "u8 に切り詰めて 4 にしない");
         assert_eq!(TabWidth::default().get(), 4);
+    }
+
+    #[test]
+    fn font_weight_is_between_100_and_900() {
+        assert_eq!(FontWeight::default(), FontWeight::NORMAL);
+        assert_eq!(FontWeight::NORMAL.get(), 400);
+        assert_eq!(FontWeight::new(99), None);
+        assert_eq!(FontWeight::new(100).map(FontWeight::get), Some(100));
+        assert_eq!(FontWeight::new(450).map(FontWeight::get), Some(450));
+        assert_eq!(FontWeight::new(900).map(FontWeight::get), Some(900));
+        assert_eq!(FontWeight::new(901), None);
+        assert_eq!(FontWeight::new(-400), None);
+        assert_eq!(
+            FontWeight::new(65_536 + 400),
+            None,
+            "u16 に切り詰めて 400 にしない"
+        );
     }
 
     #[test]

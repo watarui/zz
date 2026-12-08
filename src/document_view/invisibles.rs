@@ -12,7 +12,7 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
     AnyElement, App, Entity, Hsla, IntoElement as _, SharedString, Styled as _, Task, TextAlign,
-    TextRun, WeakEntity, Window, canvas, font, rgb,
+    TextRun, WeakEntity, Window, canvas, rgb,
 };
 use zz_core::config::InvisiblesConfig;
 use zz_core::layout::invisibles::{self, Invisible};
@@ -151,7 +151,7 @@ impl InvisibleMarks {
         );
         let run = TextRun {
             len: NEWLINE_MARK.len(),
-            font: font(theme.mono_font_family.clone()),
+            font: crate::theme::mono_font(cx),
             color,
             background_color: None,
             underline: None,

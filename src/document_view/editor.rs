@@ -336,6 +336,8 @@ impl DocumentView {
             // 行番号の左の余白（差分の一覧では、行番号と記号を描く欄）
             .pl(self.left_padding(cx))
             .gutter_style(gutter)
+            // 字の太さは設定のもの（フォントの名前と大きさはエディタコンポーネントがテーマから取る）
+            .font_weight(crate::theme::mono_font_weight(cx))
             .line_height(relative(line_height))
             // 描くたびにエディタコンポーネントの読み取り専用を、この値で決め直す（渡さないと編集できるに戻る）。
             // 止めるのは利用者がエディタコンポーネントで直にする編集だけ。Shell の編集は `change_text` が止める
