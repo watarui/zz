@@ -204,6 +204,12 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Show CSV / TSV as a table (notable for the text view)"),
     )
     .own(crate::text!("Switches CSV / TSV to the table view of zz")),
+    entry(
+        "set preview",
+        &["set nopreview"],
+        crate::text!("Show Markdown as a preview (nopreview for the text)"),
+    )
+    .own(crate::text!("Switches Markdown to the preview of zz")),
     with_argument(
         "tabstyle",
         &[],

@@ -567,6 +567,15 @@ impl Doc {
             ],
             &rows,
         );
+        self.heading(3, crate::text!("Markdown preview"));
+        self.paragraph(crate::text!(
+            "In the preview (Toggle Markdown Preview, <Leader>m, :set preview) nothing is typed, so these keys read on with or without Vim. Space scrolls, so <Leader> does not work there. Keys opens in the preview."
+        ));
+        let rows: Vec<Vec<String>> = super::preview::KEYS
+            .iter()
+            .map(|(keys, about)| vec![codes(keys), self.cell(about)])
+            .collect();
+        self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
     }
 
     /// 5 章のキー 1 つの、コマンドの右のセル（macOS・Linux・効く所・理由）

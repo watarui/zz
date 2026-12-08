@@ -209,6 +209,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Back to the start of the sentence", "文の頭まで戻る"),
     ("Back to the start of the word", "単語の頭まで戻る"),
     (
+        "Back to the text (closes the Keys tab)",
+        "テキストに戻る（キーの台帳のタブなら閉じる）",
+    ),
+    (
         "Before where typing started, the cursor only moves and no character changes (the same keys leave `Qbc`)",
         "打ち始めより前では、カーソルが動くだけで文字は変わらない（同じキーで `Qbc` のまま）",
     ),
@@ -691,6 +695,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "最後の行へ（回数があればその行へ）",
     ),
     ("Go to the other end of the selection", "選択の反対の端へ"),
+    ("Go to the top / bottom", "先頭 / 末尾へ"),
     ("Half a screen down / up", "半画面下 / 上へスクロールする"),
     (
         "Handy for code, as the selection follows its structure. The Vim keys of zz would need to read the structure of the code, which they do not now",
@@ -766,6 +771,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In a block, swaps the left and right corners (otherwise the same as o)",
         "矩形では左右の角を入れ替える（ほかは o と同じ）",
+    ),
+    (
+        "In the preview (Toggle Markdown Preview, <Leader>m, :set preview) nothing is typed, so these keys read on with or without Vim. Space scrolls, so <Leader> does not work there. Keys opens in the preview.",
+        "プレビュー（「Markdown のプレビューを切り替え」・<Leader>m・:set preview）では文字を打たないので、Vim を使うときも使わないときも、これらのキーで読み進める。Space はスクロールなので、プレビューでは <Leader> は効かない。キーの台帳はプレビューで開く。",
     ),
     ("In zz", "zz では"),
     ("Indent", "字下げする"),
@@ -1495,6 +1504,9 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Saved {}", "{} を保存しました"),
     ("Scroll Tabs Left", "左のタブを見る"),
     ("Scroll Tabs Right", "右のタブを見る"),
+    ("Scroll down / up a line", "1 行下 / 上へ"),
+    ("Scroll down / up a screen", "1 画面下 / 上へ"),
+    ("Scroll down / up half a screen", "半画面下 / 上へ"),
     ("Scroll down a screen", "1 画面下へスクロールする"),
     ("Scroll down half a screen", "半画面下へスクロールする"),
     (
@@ -1646,6 +1658,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "CSV / TSV を表で出す（notable でテキスト表示）",
     ),
     ("Show Changes Only", "変更箇所だけを出す"),
+    (
+        "Show Markdown as a preview (nopreview for the text)",
+        "Markdown をプレビューで見せる（nopreview でテキストに戻す）",
+    ),
     ("Show as Text View", "テキスト表示にする"),
     (
         "Show invisible characters (nolist to hide)",
@@ -1735,6 +1751,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Switches CSV / TSV to the table view of zz",
         "CSV / TSV を zz の表表示に切り替える",
+    ),
+    (
+        "Switches Markdown to the preview of zz",
+        "Markdown を zz のプレビューに切り替える",
     ),
     ("Tab", "タブ"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
@@ -2080,6 +2100,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Vim のコマンド（w  %s/前/後/g  ls）",
     ),
     ("Vim command line", "Vim のコマンドライン"),
+    (
+        "Vim command line (with Vim on)",
+        "Vim のコマンドライン（Vim を使うとき）",
+    ),
     ("Vim keys", "Vim のキー"),
     ("Visual", "Visual"),
     ("Visual Block", "Visual Block"),

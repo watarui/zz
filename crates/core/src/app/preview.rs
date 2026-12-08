@@ -14,6 +14,32 @@
 
 use crate::key::{Key, KeyInput, Modifier, Reaction};
 
+/// キーの台帳に出す、プレビューのキー（キーと、何をするか。英語の `crate::text!`）。
+/// どのキーも [`PreviewKeys::handle`] が受け取る（テストで見張る）
+pub const KEYS: &[(&[&str], &str)] = &[
+    (
+        &["j", "k", "Down", "Up"],
+        crate::text!("Scroll down / up a line"),
+    ),
+    (
+        &["Ctrl-D", "Ctrl-U"],
+        crate::text!("Scroll down / up half a screen"),
+    ),
+    (
+        &["Space", "PageDown", "Ctrl-F", "PageUp", "Ctrl-B"],
+        crate::text!("Scroll down / up a screen"),
+    ),
+    (
+        &["gg", "Home", "G", "End"],
+        crate::text!("Go to the top / bottom"),
+    ),
+    (
+        &["q"],
+        crate::text!("Back to the text (closes the Keys tab)"),
+    ),
+    (&[":"], crate::text!("Vim command line (with Vim on)")),
+];
+
 /// プレビューの中で動かす向きと量
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scroll {
@@ -160,6 +186,39 @@ mod tests {
             keys.handle(key(Key::Char(':'))),
             Reaction::Handled(vec![PreviewEffect::CommandLine])
         );
+    }
+
+    /// キーの台帳に出すキーは、どれも受け取る（`gg` は 2 つ続けて）
+    #[test]
+    fn every_key_in_the_ledger_is_handled() {
+        let input = |name: &str| match name {
+            "Down" => key(Key::Down),
+            "Up" => key(Key::Up),
+            "Space" => key(Key::Char(' ')),
+            "PageDown" => key(Key::PageDown),
+            "PageUp" => key(Key::PageUp),
+            "Home" => key(Key::Home),
+            "End" => key(Key::End),
+            _ => match name.strip_prefix("Ctrl-") {
+                Some(letter) => ctrl(letter.to_ascii_lowercase().chars().next().unwrap()),
+                None => key(Key::Char(name.chars().last().unwrap())),
+            },
+        };
+        for (names, _) in KEYS {
+            for name in *names {
+                let mut keys = PreviewKeys::default();
+                let reactions: Vec<_> = name
+                    .chars()
+                    .take(if *name == "gg" { 2 } else { 1 })
+                    .map(|_| keys.handle(input(name)))
+                    .collect();
+                let last = reactions.last().cloned().unwrap();
+                assert!(
+                    matches!(last, Reaction::Handled(ref effects) if !effects.is_empty()),
+                    "{name}: {last:?}"
+                );
+            }
+        }
     }
 
     /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す
