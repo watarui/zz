@@ -376,7 +376,8 @@ impl CursorTracker {
 
 /// `text`（当てる前）に `patch` を当てると変わる行のかたまり（`first` から）が、改行で終わるテキストの後ろの空の行
 /// だけにあるか（終わりの改行を足した・消しただけ）: 当てる前と後のどちらでも、`first` が、終わりの空の行を数えない
-/// 行の数より後ろ
+/// 行の数より後ろで、その行の数が変わらない（`abc` と空の行の、空の行を消す `Gdd` は、終わりの改行の後ろを消したように
+/// 見えるが、中身の行が 1 つ減る）
 fn only_the_empty_last_line<T: TextSource + ?Sized>(
     patch: &TextPatch,
     text: &T,
@@ -395,7 +396,9 @@ fn only_the_empty_last_line<T: TextSource + ?Sized>(
     } else {
         patch.new.ends_with('\n')
     };
-    first >= before - usize::from(ended) && first >= after - usize::from(ends)
+    let lines_before = before - usize::from(ended);
+    let lines_after = after - usize::from(ends);
+    lines_before == lines_after && first >= lines_before
 }
 
 /// 行 `line` の終わり（改行の前）

@@ -582,3 +582,17 @@ fn changing_a_line_of_only_indent_starts_the_step_there() {
         ("|  ", "S<Esc>u", "|  "),
     ]);
 }
+
+/// 改行で終わるテキストの最後の行が空のとき、その行を消して戻すと、その行へ戻る（中身の行の数が変わるので、終わりの
+/// 改行だけを変えたものとは見ない。Neovim と同じ）。行を足した `Go<Esc>` を戻すのも前と同じく最後の行へ
+#[test]
+fn deleting_an_empty_last_line_and_undoing_lands_on_it() {
+    check_marked(&[
+        ("|abc\n\n", "Gddu", "abc\n|\n"),
+        ("|abc\nx\n\n", "Gddu", "abc\nx\n|\n"),
+        ("|abc\n\n\n", "Gddu", "abc\n\n|\n"),
+        ("a|bc\n\n", "Gddggu", "abc\n|\n"),
+        ("|abc\n\n", "Gddu<C-r>", "|abc\n"),
+        ("|abc\nx\n", "Go<Esc>ggu", "abc\n|x\n"),
+    ]);
+}
