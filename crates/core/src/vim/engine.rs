@@ -149,6 +149,8 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
         Event::SelectionChanged => {
             step.vim.label_jump = None;
+            // 元に戻したカーソルをエディタが置いて知らせたら、戻す前に覚えた `''` を決める
+            step.settle_jump_after_insert();
             step.selection_changed();
             true
         }

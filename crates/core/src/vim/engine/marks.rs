@@ -104,6 +104,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
+    /// 元に戻す・やり直す前のカーソル `from` を飛ぶ前の位置として覚える: ジャンプリストに足し、`''` にする（Neovim は
+    /// 戻す段ごとに `setpcmark` し、戻したカーソルが `''` と同じなら `checkpcmark` で前の `''` に戻す）。戻したカーソルは
+    /// エディタが置くので、`''` を決めるのは、置いたと知らせを受けたとき（打つモードなら次の Normal モードのキー。
+    /// [`Self::settle_jump_after_insert`]）。回数があっても、覚えるのは最初の段の前のカーソルだけ（あとの段の前の
+    /// カーソルは、エディタが戻すまで分からない）
+    pub(super) fn remember_rewind_jump(&mut self, from: usize) {
+        let previous = self.vim.memory.marks.get(&CONTEXT_MARK).copied();
+        self.record_jumps(&[from]);
+        self.put_mark(CONTEXT_MARK, from);
+        self.vim.memory.unsettled_jump = previous;
+    }
+
     /// Ex コマンドを始めたときのカーソル（`:` を開く前の位置。[`Self::restore_cursor`] が戻した所）。
     /// Normal モードの `&` など、`:` で確定したのでなければ今のカーソル
     pub(super) fn ex_cursor(&self) -> usize {
@@ -146,7 +158,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `c)` `cas` などの Insert モードを抜けたあとの最初の Normal / Visual モードのキーで、[`Self::settle_context_mark`] が
     /// 後回しにした `''` を決める（抜けたあとのカーソルが `''` と同じなら、1 つ前の `''` に戻す。
-    /// [`crate::vim::Vim::settle_jump`]）
+    /// [`crate::vim::Vim::settle_jump`]）。元に戻す・やり直すのあと、エディタが戻したカーソルを置いたと知らせたときも、
+    /// 同じように決める（[`Self::remember_rewind_jump`]）
     pub(super) fn settle_jump_after_insert(&mut self) {
         let cursor = self.cursor();
         self.vim.settle_jump(self.view.text, cursor);

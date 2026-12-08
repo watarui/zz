@@ -131,6 +131,27 @@ fn the_place_keeps_its_column() {
     }
 }
 
+/// 元に戻す・やり直すは、戻す前のカーソルを覚え、`''` もそこにする。戻したカーソルがそこと同じなら、`''` は前のものに
+/// 戻す（Neovim の `setpcmark` と `checkpcmark`）。戻すものがなければ覚えない
+#[test]
+fn undo_and_redo_remember_the_place_before() {
+    for (keys, after) in [
+        ("lxjllu<C-o>", "x1y\n ab|c\nfoo"),
+        ("lxjllu``", "x1y\n ab|c\nfoo"),
+        ("jlxkllu``", "x1|y\n abc\nfoo"),
+        // 同じ行で戻したので、覚えた位置は動いてからたどる
+        ("lxuj<C-o>", "x|1y\n abc\nfoo"),
+        ("lxujj<C-r>j<C-o>", "xy\n abc\nf|oo"),
+        // 戻したカーソルが戻す前と同じなので、`''` は `3G` の前のまま
+        ("3Gxu``", "|x1y\n abc\nfoo"),
+        ("jlluk<C-o>", "x1|y\n abc\nfoo"),
+    ] {
+        let mut vim = Harness::new("|x1y\n abc\nfoo");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?}");
+    }
+}
+
 /// たどれなければ失敗する（マクロはそこで止まる）
 #[test]
 fn going_nowhere_fails() {

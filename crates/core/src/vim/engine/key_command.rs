@@ -187,15 +187,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // 変わった行に置くときの列は、打ったときの保ちたい列
         let cursor = self.cursor();
         self.vim.prepare_rewind(self.view.text, cursor);
-        if let Some(history) = self.view.history {
-            let steps = if direction == VimEffect::Redo {
+        let steps = self.view.history.map(|history| {
+            if direction == VimEffect::Redo {
                 history.redo_steps()
             } else {
                 history.undo_steps()
-            };
-            if steps < count {
-                self.vim.failed = true;
             }
+        });
+        if steps.is_some_and(|steps| steps < count) {
+            self.vim.failed = true;
+        }
+        // 戻す段があれば、戻す前のカーソルを飛ぶ前の位置として覚える（戻すものがなければ覚えない。Neovim と同じ）
+        if steps != Some(0) {
+            self.remember_rewind_jump(cursor);
         }
         self.out.extend(std::iter::repeat_n(direction, count));
     }

@@ -1346,7 +1346,8 @@ pub struct Memory {
     pub jumps: super::jumplist::JumpList,
     /// `c` に文のモーション・テキストオブジェクト（`c)` `cas`）を当てて Insert モードに入ったときの、1 つ前の
     /// `''`。Insert モードを抜けたあとのカーソルが `''` と同じなら、`''` をこれに戻す（Neovim の `w_prev_pcmark`。
-    /// Neovim は `c` の Insert モードを済ませてから `checkpcmark` する）
+    /// Neovim は `c` の Insert モードを済ませてから `checkpcmark` する）。元に戻す・やり直すも、戻したあとのカーソルを
+    /// エディタが置くので、置いたと知らせを受けてから同じように決める
     pub unsettled_jump: Option<Mark>,
     /// `:&` で繰り返す直前の置換
     pub last_substitute: Option<super::ex::Substitute>,
