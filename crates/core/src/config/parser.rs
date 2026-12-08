@@ -214,6 +214,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
         r.field(t, &key, vim.colors.get_mut(mode), some(color));
     }
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
+    r.field(t, "vim.label_jump", &mut vim.label_jump, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
         Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
@@ -771,6 +772,17 @@ color = "#808080"
         let outcome = parse("[vim]\nkey_guide = false\n").unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.vim.key_guide);
+    }
+
+    #[test]
+    fn label_jump_can_be_turned_off() {
+        assert!(parse("").unwrap().config.vim.label_jump);
+        let outcome = parse("[vim]\nlabel_jump = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(!outcome.config.vim.label_jump);
+        let outcome = parse("[vim]\nlabel_jump = \"no\"\n").unwrap();
+        assert_eq!(keys(&outcome), ["vim.label_jump"]);
+        assert!(outcome.config.vim.label_jump);
     }
 
     /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す

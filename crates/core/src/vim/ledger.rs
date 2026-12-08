@@ -1023,6 +1023,18 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::ctrl('i')]),
+    differs(
+        &["qa", "gs", "@a"],
+        crate::text!("`gs` sleeps for the count in seconds, in a macro too"),
+        crate::text!(
+            "`gs` jumps to a place on the screen. A macro keeps the typed keys, so when played it may jump to another place: the labels depend on the screen and the cursor at that time"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "The labels are given to the places you see, so that one key picks a place. To jump to the same text every time, use `/` in the macro"
+        ),
+    )
+    .on(&[Row::after(G, 's')]),
     // Neovim と違う。差分テストの外
     differs(
         &["/", "?", ":s", ":g"],
@@ -1224,12 +1236,14 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     note(
-        &[],
+        &["dgs", "."],
         crate::text!(
-            "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)"
+            "No built-in way to jump to a place on the screen with a couple of keys. Plugins that add one also work after an operator (`d` and the jump deletes up to the place)"
         ),
         Stance::Planned,
-        crate::text!("Requested. You go to a place you see without counting words or lines"),
+        crate::text!(
+            "`gs` works in Normal and Visual mode only (after an operator, it drops the operator). After an operator, `.` must find the same place again although the labels may have changed"
+        ),
     ),
     // 要望が出たら
     note(

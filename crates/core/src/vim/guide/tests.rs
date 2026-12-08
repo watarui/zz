@@ -48,25 +48,25 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `g8` `gI` `gP` `g#` `g_`（キーガイドを帯に収まる数に
-/// する）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
+/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `ga` `g8` `gI` `gP` `g#` `g_`（キーガイドを帯に収まる
+/// 数にする）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "? w ^ M N E 8 I P # _",
+        unlisted: "? w ^ M N E a 8 I P # _",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
 
 /// Visual モード・オペレータのあとの `g`。`gI` は入力に入らずに 0 桁目へ動くだけ（オペレータは捨てる。
-/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるがキーガイドには出さない（`g^` `gM` `gN` `gE` `g8` `g#` `g_`
-/// も [`g`] と同じく出さない）
+/// Neovim と同じ）。`0` と同じことをする癖なので、受け付けるがキーガイドには出さない（`g^` `gM` `gN` `gE` `ga` `g8` `g#`
+/// `g_` も [`g`] と同じく出さない）
 const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
     Case {
-        // `g8` はオペレータのあとでは受け付けない
+        // `ga` `g8` はオペレータのあとでは受け付けない
         unlisted: if matches!(place, Place::AfterOperator(_)) {
             "I ^ M N E # _"
         } else {
-            "I ^ M N E 8 # _"
+            "I ^ M N E a 8 # _"
         },
         ..case(prefix, Waiting::G(place))
     }
@@ -75,7 +75,7 @@ const fn g_without_insert(prefix: &'static str, place: Place) -> Case {
 /// Visual モードの `g`: [`g_without_insert`] のほか、rot13 の `g?` と `gw` もキーガイドに出さない
 const fn g_in_visual(prefix: &'static str) -> Case {
     Case {
-        unlisted: "I ? w ^ M N E 8 P # _",
+        unlisted: "I ? w ^ M N E a 8 P # _",
         ..case(prefix, Waiting::G(Place::Visual))
     }
 }

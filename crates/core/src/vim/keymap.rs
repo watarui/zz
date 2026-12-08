@@ -18,6 +18,8 @@
 //! `<Leader>`（[`Leader`]）は設定（`vim.leader` と `[keys.leader]`）から作るので表に入れず、[`super::Settings`] の
 //! `leader` で渡す。引くときは表より先に見る（[`lookup_with`]）。
 
+use std::sync::LazyLock;
+
 use crate::command::CommandId;
 use crate::pattern::Direction;
 
@@ -396,6 +398,10 @@ pub enum KeyCommand {
     CharacterCode,
     /// カーソルの文字の UTF-8 のバイトを 16 進でステータスバーに出す（`g8`）
     CharacterBytes,
+    /// 2 文字で跳ぶ（`gs`）: 続けて打った文字の並びに合う画面の中の所に札を出し、札を打つとそこへ跳ぶ
+    /// （`engine/label_jump.rs`）。回数は捨てる。設定（`vim.label_jump`）で切ると、表からこの行を除く
+    /// （[`without_label_jump`]）
+    LabelJump,
 }
 
 /// タブの選び方（[`KeyCommand::Tab`]。回数の読み方は [`tab_requests`]）
@@ -802,9 +808,17 @@ pub const VIM: &[Binding] = &[
     command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
-    // カーソルの文字を調べる（Visual では選んだまま）
+    // 2 文字で跳ぶ（Normal・Visual だけ。オペレータのあとの `dgs` は打ちかけを捨てる）
+    command('s', NO_OPERATOR, KeyCommand::LabelJump)
+        .after(Lead::G)
+        .differs(crate::text!(
+            "In Neovim it sleeps for the count in seconds, which is of no use while editing. zz uses it to jump to a place on the screen"
+        )),
+    // カーソルの文字を調べる（Visual では選んだまま）。`g` のあとのキーガイドは帯に収まる数（20）までなので、
+    // 2 文字で跳ぶ `gs` を出す代わりに、めったに使わない `ga` は出さない（`g8` も同じく出さない）
     command('a', NO_OPERATOR, KeyCommand::CharacterCode)
         .after(Lead::G)
+        .unlisted()
         .differs(crate::text!("zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)")),
     command('8', NO_OPERATOR, KeyCommand::CharacterBytes)
         .after(Lead::G)
@@ -887,6 +901,19 @@ const BUFFERS_ARE_TABS: &str = crate::text!(
 const CHANGES_IN_ANY_TAB: &str = crate::text!(
     "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab"
 );
+
+/// [`VIM`] から 2 文字で跳ぶ行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、
+/// 打ちかけを捨てるだけで、キーガイドにも出ない）
+#[must_use]
+pub fn without_label_jump() -> &'static [Binding] {
+    static TABLE: LazyLock<Vec<Binding>> = LazyLock::new(|| {
+        VIM.iter()
+            .filter(|binding| binding.bound != Bound::Command(KeyCommand::LabelJump))
+            .copied()
+            .collect()
+    });
+    &TABLE
+}
 
 /// 表を引く: 前置き・キー・場所が合う最初の行の割り当て先
 #[must_use]

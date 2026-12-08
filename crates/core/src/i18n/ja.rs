@@ -749,6 +749,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("In Neovim", "Neovim では"),
     (
+        "In Neovim it sleeps for the count in seconds, which is of no use while editing. zz uses it to jump to a place on the screen",
+        "Neovim では数の秒だけ待つ（sleep）が、編集では使い道がない。zz では画面の中の所へ跳ぶのに使う",
+    ),
+    (
         "In Normal mode, `Ctrl-W` and a key split the window, and move between and resize the split windows (`Ctrl-W s`, `Ctrl-W v`, `Ctrl-W w`)",
         "Normal で `Ctrl-W` に続けてキーを打つと、ウィンドウを分け、分けたウィンドウの間を移り、大きさを変える（`Ctrl-W s` `Ctrl-W v` `Ctrl-W w`）",
     ),
@@ -884,6 +888,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Jump to a mark", "印へ飛ぶ"),
     ("Jump to a mark (after ' or `)", "印へ飛ぶ（' か ` のあと）"),
+    (
+        "Jump to a place on the screen: type its first characters, then its label",
+        "画面の中の所へ跳ぶ（その所の頭の文字を打ち、出た札を打つ）",
+    ),
     (
         "Jump to the exact position of a mark",
         "印の位置そのものへ飛ぶ",
@@ -1098,8 +1106,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Next word / back a word", "次の単語へ / 単語の先頭へ戻る"),
     ("No Header Row", "見出しの行なし"),
     (
-        "No built-in way to jump to any place on the screen with a couple of keys (plugins add one)",
-        "画面のどこへでも数打で飛ぶ仕組みは、組み込みにはない（プラグインで足す）",
+        "No built-in way to jump to a place on the screen with a couple of keys. Plugins that add one also work after an operator (`d` and the jump deletes up to the place)",
+        "画面の中の所へ数打で跳ぶ仕組みは、組み込みにはない。それを足すプラグインは、オペレータのあとでも効く（`d` のあとに跳ぶと、その所まで消す）",
     ),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
@@ -1438,10 +1446,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの文字を、次に打つ文字にする（Visual では選んだ文字すべて）",
     ),
     ("Repository: {}", "リポジトリ: {}"),
-    (
-        "Requested. You go to a place you see without counting words or lines",
-        "要望がある。語や行を数えずに、見えている所へ行ける",
-    ),
     ("Reselect the last selection", "直前の選択を選び直す"),
     ("Reveal in File Manager", "ファイルマネージャで表示"),
     (
@@ -1892,6 +1896,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "キーは vim.leader で決める。あとのキーは 6 章",
     ),
     (
+        "The labels are given to the places you see, so that one key picks a place. To jump to the same text every time, use `/` in the macro",
+        "札は見えている所に配るので、1 打で所を選べる。毎回同じ文字列へ跳ぶなら、マクロでは `/` を使う",
+    ),
+    (
         "The left side is the original. Click to swap sides",
         "左が変更前。押すと向きを逆にする",
     ),
@@ -1922,6 +1930,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The same syntax as the find bar, so there is one syntax to learn",
         "検索バーと同じ書き方なので、覚える書き方が 1 つで済む",
+    ),
+    (
+        "The screen is not drawn yet, so gs does nothing",
+        "画面をまだ描いていないので、gs は何もしません",
     ),
     (
         "The settings file is open in a read-only tab",
@@ -2348,6 +2360,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`gm` goes half a window width to the right of the start of the screen row",
         "`gm` は、段の先頭からウィンドウの幅の半分だけ右へ動く",
+    ),
+    (
+        "`gs` jumps to a place on the screen. A macro keeps the typed keys, so when played it may jump to another place: the labels depend on the screen and the cursor at that time",
+        "`gs` は画面の中の所へ跳ぶ。マクロは打ったキーをそのまま覚えるので、再生すると別の所へ跳ぶことがある（札はそのときの画面とカーソルで決まる）",
+    ),
+    (
+        "`gs` sleeps for the count in seconds, in a macro too",
+        "`gs` は数の秒だけ待つ（マクロの中でも）",
+    ),
+    (
+        "`gs` works in Normal and Visual mode only (after an operator, it drops the operator). After an operator, `.` must find the same place again although the labels may have changed",
+        "`gs` が効くのは Normal と Visual モードだけ（オペレータのあとでは、オペレータを捨てる）。オペレータのあとに効かせるなら、札が変わっていても `.` が同じ所を探し直せないといけない",
     ),
     (
         "`gx` opens the URL or file path under the cursor with the app the OS uses for it (a default of Neovim only)",

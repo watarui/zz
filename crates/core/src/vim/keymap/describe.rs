@@ -249,15 +249,7 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::ScrollPage { half, direction } => scroll_page_text(half, direction),
         KeyCommand::ScrollView(Forward) => crate::text!("Scroll the view down a line"),
         KeyCommand::ScrollView(Backward) => crate::text!("Scroll the view up a line"),
-        KeyCommand::ScrollCursorTo(ScreenPosition::Top) => {
-            crate::text!("Scroll the cursor line to the top")
-        }
-        KeyCommand::ScrollCursorTo(ScreenPosition::Center) => {
-            crate::text!("Scroll the cursor line to the center")
-        }
-        KeyCommand::ScrollCursorTo(ScreenPosition::Bottom) => {
-            crate::text!("Scroll the cursor line to the bottom")
-        }
+        KeyCommand::ScrollCursorTo(position) => scroll_cursor_text(position),
         KeyCommand::Jump(direction) => jump_text(direction),
         KeyCommand::Tab(tab) => tab_text(tab),
         KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
@@ -276,6 +268,9 @@ const fn command_text(command: KeyCommand) -> &'static str {
         }
         KeyCommand::CharacterBytes => {
             crate::text!("Show the UTF-8 bytes of the character under the cursor")
+        }
+        KeyCommand::LabelJump => {
+            crate::text!("Jump to a place on the screen: type its first characters, then its label")
         }
     }
 }
@@ -354,6 +349,14 @@ const fn scroll_page_text(half: bool, direction: Direction) -> &'static str {
         (true, Direction::Backward) => crate::text!("Scroll up half a screen"),
         (false, Direction::Forward) => crate::text!("Scroll down a screen"),
         (false, Direction::Backward) => crate::text!("Scroll up a screen"),
+    }
+}
+
+const fn scroll_cursor_text(position: ScreenPosition) -> &'static str {
+    match position {
+        ScreenPosition::Top => crate::text!("Scroll the cursor line to the top"),
+        ScreenPosition::Center => crate::text!("Scroll the cursor line to the center"),
+        ScreenPosition::Bottom => crate::text!("Scroll the cursor line to the bottom"),
     }
 }
 

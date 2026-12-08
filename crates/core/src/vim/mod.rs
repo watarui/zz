@@ -18,6 +18,7 @@ mod highlight;
 mod input;
 mod jumplist;
 pub mod keymap;
+mod label_jump;
 pub mod ledger;
 mod number;
 mod state;
@@ -45,12 +46,14 @@ pub use input::{Event, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
+pub use label_jump::JumpTarget;
 pub use state::Settings;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
-    CommandLineEdit, Highlight, Memory, Mode, OneCommand, Pending, SmartCase, TrailingLine,
+    CommandLineEdit, Highlight, LabelJump, Memory, Mode, OneCommand, Pending, SmartCase,
+    TrailingLine,
 };
 
 /// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
@@ -127,6 +130,8 @@ pub struct Vim {
     /// テキストが Vim の編集で改行で終わったときも覚える（[`TrailingLine::Edited`]）。ファイルを読み直したときも
     /// 忘れる（[`Vim::text_reloaded`]）
     trailing_line: TrailingLine,
+    /// 2 文字で跳ぶ（`gs`）の途中なら `Some`（Normal / Visual モードのときだけ。打ちかけのキーは空のまま）
+    label_jump: Option<LabelJump>,
 }
 
 impl Default for Vim {
@@ -149,18 +154,24 @@ impl Vim {
             retyping: false,
             one_command: None,
             trailing_line: TrailingLine::Forgotten,
+            label_jump: None,
         }
     }
 
-    /// 設定を変える（設定ファイルを読み直したときなど）
+    /// 設定を変える（設定ファイルを読み直したときなど）。2 文字で跳ぶのを設定で切った（表に跳ぶキーがない）なら、
+    /// 跳ぶ途中もやめる
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
+        if self.label_jump_keys().is_none() {
+            self.label_jump = None;
+        }
     }
 
     /// ファイルを読み直した（開き直した）: 終わりの空の行を行として覚えていたら忘れる（ファイルから開いただけの
-    /// テキストと同じく、最後の改行は最後の行の終わりの印）
+    /// テキストと同じく、最後の改行は最後の行の終わりの印）。2 文字で跳ぶ途中ならやめる（候補が古いテキストの所になる）
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
+        self.label_jump = None;
     }
 
     /// Visual モード（文字・行・矩形）なら Normal モードに戻す。エディタへの依頼は出さない。
@@ -176,6 +187,7 @@ impl Vim {
         self.mode = Mode::Normal;
         self.memory.desired_column = None;
         self.pending = Pending::default();
+        self.label_jump = None;
     }
 
     /// Visual モードを抜けるとき（`gv` で選び直すとき）に覚えるもの: 今の選択と、そのとき保っていた列。
@@ -269,6 +281,7 @@ impl Vim {
             && self.one_command.is_none()
             && self.pending.continuation.is_none()
             && self.pending.count.is_none()
+            && self.label_jump.is_none()
     }
 
     /// Visual モードのカーソル（選択の動く側の端の文字）。Visual モードでなければ `None`。
@@ -289,14 +302,40 @@ impl Vim {
     }
 
     /// ステータスバーに出す入力途中のキー（例: `2d`）。Insert モードの `Ctrl-O` のあとは、頭に `(insert)`
-    /// （コマンドを打ち終えたら Insert モードへ戻る。Vim の `-- (insert) --`）
+    /// （コマンドを打ち終えたら Insert モードへ戻る。Vim の `-- (insert) --`）。2 文字で跳ぶ途中は、跳ぶキーと
+    /// そのあとに打った文字（`gsab`）
     #[must_use]
     pub fn pending_keys(&self) -> String {
-        let keys = self.pending.keys_typed();
+        let keys = match &self.label_jump {
+            Some(jump) => format!(
+                "{}{}",
+                self.label_jump_keys().unwrap_or_default(),
+                jump.typed
+            ),
+            None => self.pending.keys_typed(),
+        };
         match self.one_command {
             Some(_) => format!("(insert) {keys}").trim_end().to_string(),
             None => keys,
         }
+    }
+
+    /// 2 文字で跳ぶ（`gs`）の今の候補と札（オフセットの順）。跳ぶ途中でないか、まだ何も打っていなければ空。
+    /// 画面は、一致を塗り、札を一致のすぐ後ろの文字の上に重ねて描く
+    #[must_use]
+    pub fn jump_targets(&self) -> &[JumpTarget] {
+        self.label_jump
+            .as_ref()
+            .map_or(&[], |jump| jump.targets.as_slice())
+    }
+
+    /// 2 文字で跳ぶキーの書き方（表の行から。`gs`）。表に跳ぶキーがなければ `None`（設定で切った）
+    fn label_jump_keys(&self) -> Option<String> {
+        self.settings
+            .bindings
+            .iter()
+            .find(|binding| binding.bound == keymap::Bound::Command(keymap::KeyCommand::LabelJump))
+            .map(|binding| keymap::key_name(binding.lead, binding.chord))
     }
 
     /// 開いているコマンドラインの種類と入力中の文字列

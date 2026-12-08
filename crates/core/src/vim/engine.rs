@@ -31,6 +31,7 @@
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
+//! | `engine/label_jump.rs` | 2 文字で跳ぶ（`gs`）の途中のキー（文字を足す・札で跳ぶ・やめる） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
 //! | `engine/execute.rs` | Ex コマンドの実行（解析は [`super::ex`]） |
@@ -50,6 +51,7 @@ mod insert;
 mod insert_register;
 mod insert_shift;
 mod key_command;
+mod label_jump;
 mod line_undo;
 mod lines;
 mod macros;
@@ -143,7 +145,9 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             step.activate();
             true
         }
+        // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
         Event::SelectionChanged => {
+            step.vim.label_jump = None;
             step.selection_changed();
             true
         }
@@ -228,6 +232,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     fn key(&mut self, input: KeyInput) -> bool {
         let input = paged(input);
+        // 2 文字で跳ぶ途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
+        if self.vim.label_jump.is_some() {
+            return self.label_jump_key(input);
+        }
         if input.modifier == Modifier::Shift {
             // Insert モードの Shift-Tab は、リストの項目の行なら字下げを浅くする（でなければエディタに任せる）
             return self.list_key(input.key, input.modifier) || self.shift_arrow(input);
@@ -308,6 +316,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn activate(&mut self) {
         self.vim.mode = Mode::Normal;
         self.clear_pending();
+        self.vim.label_jump = None;
         let target = self.text.clamp_normal(self.view.selection.start);
         self.move_cursor(target);
     }

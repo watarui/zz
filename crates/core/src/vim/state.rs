@@ -19,6 +19,7 @@ use crate::transform::lists::Lists;
 
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
+use super::label_jump::JumpTarget;
 use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -299,6 +300,15 @@ pub struct OneCommand {
     /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
     /// （Neovim の `ins_at_eol` と `o_lnum`。`0` `^` で動いたら忘れる）
     pub end_of_line: Option<usize>,
+}
+
+/// 2 文字で跳ぶ（`gs`）の途中（候補と札の決め方は [`super::label_jump`]）。モードは Normal / Visual のまま
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LabelJump {
+    /// `gs` のあとに打った文字の並び
+    pub typed: String,
+    /// 今の候補と札（オフセットの順）。打った文字がなければ空
+    pub targets: Vec<JumpTarget>,
 }
 
 impl Insert {

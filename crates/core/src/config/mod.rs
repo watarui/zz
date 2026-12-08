@@ -345,6 +345,8 @@ pub struct VimConfig {
     pub colors: PerMode<Option<Color>>,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
+    /// 2 文字で跳ぶ（`gs`）を使う。切ると `gs` は打ちかけを捨てるだけで、キーガイドにも出ない
+    pub label_jump: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
     pub leader: Option<VimKey>,
 }
@@ -373,6 +375,7 @@ impl Default for VimConfig {
             mode_colors: true,
             colors: PerMode::default(),
             key_guide: true,
+            label_jump: true,
             leader: Some(VimKey::Char(' ')),
         }
     }

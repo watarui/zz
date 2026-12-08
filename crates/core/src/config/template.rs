@@ -55,6 +55,7 @@ escape_sequences = ["jk", "kj"]  # Two-key sequences that leave Insert mode (emp
 escape_timeout_ms = 200          # How long to wait for the second key (milliseconds)
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
 key_guide = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
+label_jump = true                # gs, then the first characters of a place on screen and its label, jumps there
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]

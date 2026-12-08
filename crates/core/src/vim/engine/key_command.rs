@@ -117,6 +117,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             KeyCommand::BlankLines(direction) => self.add_blank_lines(direction),
             KeyCommand::CharacterCode | KeyCommand::CharacterBytes => self.show_character(command),
+            KeyCommand::LabelJump => self.start_label_jump(),
         }
         self.clear_pending();
     }
