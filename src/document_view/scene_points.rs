@@ -40,13 +40,14 @@ impl DocumentView {
         }
     }
 
-    /// 表のセル（`B3` の形）の要素の id。表表示でない・名前が読めないなら `Err`
-    pub(crate) fn cell_element(&self, name: &str) -> Result<ElementId, String> {
-        if self.body.table().is_none() {
+    /// 表のセル（`B3` の形）の要素の id と、見出しに隠れずに見える上の境（ウインドウの座標）。
+    /// 表表示でない・名前が読めないなら `Err`
+    pub(crate) fn cell_element(&self, name: &str, cx: &App) -> Result<(ElementId, Pixels), String> {
+        let Some(table) = self.body.table() else {
             return Err(format!("cell {name}: the tab does not show a table"));
-        }
-        CellPos::parse_a1(name)
-            .map(cell_id)
-            .ok_or_else(|| format!("cell {name:?} is not a cell name like B3"))
+        };
+        let pos = CellPos::parse_a1(name)
+            .ok_or_else(|| format!("cell {name:?} is not a cell name like B3"))?;
+        Ok((cell_id(pos), table.read(cx).uncovered_top(pos.row, cx)))
     }
 }

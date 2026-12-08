@@ -126,7 +126,7 @@ pub(super) fn cell_id(pos: CellPos) -> ElementId {
 pub(crate) const ROW_NUMBER_ID: &str = "table-pane-row";
 
 /// 列の見出しの要素の ID の名前の側（番号の側は列）
-pub(crate) const COLUMN_HEADER_ID: &str = "table-pane-column";
+const COLUMN_HEADER_ID: &str = "table-pane-column";
 
 /// 行番号の要素の ID
 pub(super) fn row_number_id(row: usize) -> ElementId {
@@ -361,6 +361,18 @@ impl TablePane {
     /// 基本のキーの一覧（表で効くキー。セルを書いている途中は `None`）
     pub(super) fn key_guide_overview(&self) -> Option<KeyGuide> {
         self.table.key_guide_overview()
+    }
+
+    /// 行 `row` のセルが、上に動かずに残る見出し（列の英字の段と、その下に固定した行）に隠れない上の境
+    /// （ウインドウの座標）。本体の行は見出しの下、固定した行は英字の段の下から見える。場面がセルを押す前に確かめる
+    #[cfg(feature = "scene-player")]
+    pub(super) fn uncovered_top(&self, row: usize, cx: &App) -> Pixels {
+        let height = metrics::row_height(cx.theme().mono_font_size);
+        let top = self.top.get();
+        match self.header_row() {
+            Some(header_row) if header_row != row => top + height * 2.,
+            _ => top + height,
+        }
     }
 
     /// カーソルの行の、上端と下端（ウインドウの座標。表が最後に配置した場所とスクロールから求める）。

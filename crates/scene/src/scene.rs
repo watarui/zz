@@ -447,7 +447,9 @@ fn is_cell_name(name: &str) -> bool {
 /// `HOME` の中を指さないときは、そう書いた文
 pub fn check_home_path(path: &str) -> Result<&Path, String> {
     let relative = Path::new(path);
-    let inside = relative.components().next().is_some()
+    let inside = relative
+        .components()
+        .any(|component| matches!(component, Component::Normal(_)))
         && relative
             .components()
             .all(|component| matches!(component, Component::Normal(_) | Component::CurDir));
@@ -1132,6 +1134,8 @@ resize = [400, 600]
         assert!(step("resize = [4097, 600]").is_err());
         assert!(step("resize = [4096, 600]").is_ok());
         assert!(step("copy = [\"\", \"a\"]").is_err());
+        assert!(step("copy = [\".\", \"a\"]").is_err());
+        assert!(step("copy = [\"./a\", \"b\"]").is_ok());
         assert!(step("copy = [\"/etc/passwd\", \"a\"]").is_err());
         assert!(step("copy = [\"a\", \"../a\"]").is_err());
         assert!(step("copy = [\"a\"]").is_err());

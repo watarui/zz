@@ -126,7 +126,7 @@ fn sort_input_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
     assert_eq!(place(&view, cx), FocusPlace::Holder);
     keys(cx, "j");
     assert_eq!(cursor(&view, cx), (1, 0));
-    // Enter: 打った鍵（名前。もう並んでいる）で並べ替えて閉じる
+    // Enter: 打った鍵（列の英字。もう並んでいる）で並べ替えて閉じる
     act(cx, OpenSort);
     assert_eq!(place(&view, cx), FocusPlace::SortInput);
     keys(cx, "A<enter>");

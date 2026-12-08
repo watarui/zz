@@ -69,9 +69,9 @@ mod vim_input;
 #[cfg(test)]
 pub use focus::FocusPlace;
 pub use status_menus::FileAction;
-pub use table::sort_items;
 #[cfg(feature = "scene-player")]
-pub(crate) use table::{COLUMN_HEADER_ID, ROW_NUMBER_ID};
+pub(crate) use table::ROW_NUMBER_ID;
+pub use table::sort_items;
 pub use vim_input::UserKeys;
 
 use std::ops::Range;

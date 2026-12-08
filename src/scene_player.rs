@@ -42,7 +42,7 @@ use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
 
-use crate::document_view::{COLUMN_HEADER_ID, DocumentView, ROW_NUMBER_ID};
+use crate::document_view::{DocumentView, ROW_NUMBER_ID};
 use crate::workspace::Workspace;
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
@@ -466,10 +466,10 @@ impl Player {
                 .read(cx)
                 .line_point(*line, cx),
             Target::Cell(name) => {
-                let id = selected_document(&workspace, cx)?
+                let (id, uncovered_top) = selected_document(&workspace, cx)?
                     .read(cx)
-                    .cell_element(name)?;
-                cell_point(window, &id, name)
+                    .cell_element(name, cx)?;
+                cell_point(window, &id, uncovered_top, name)
             }
         })?
     }
@@ -616,7 +616,7 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
     match found.as_slice() {
         [element] => {
             let center = element.bounds().center();
-            if is_unclipped(window, &snapshots, element.path(), center) {
+            if is_unclipped(window, &snapshots, element, center) {
                 Ok(center)
             } else {
                 Err(format!(
@@ -645,9 +645,15 @@ fn selected_document(
 }
 
 /// 表のセルの要素の真ん中。セルがまるごと見えていなければ `Err`（スクロールして見せてから押す）。
-/// まるごと見えているとは、ウインドウと親の要素の中にあり、上に重なる列の見出しの帯の下・行番号の欄の右に
-/// あること（見出しと行番号は動かずに上に描くので、半分隠れたセルの真ん中を押すと見出しや行番号に当たりうる）
-fn cell_point(window: &Window, id: &ElementId, name: &str) -> Result<Point<Pixels>, String> {
+/// まるごと見えているとは、ウインドウと親の要素の中にあり、`uncovered_top`（見出しの下。表の画面が求める）より
+/// 下で、行番号の欄の右にあること（見出しと行番号はスクロールしても動かずに残るので、その下に半分入ったセルの
+/// 真ん中を押すと、見出し・固定した行・行番号に当たりうる）
+fn cell_point(
+    window: &Window,
+    id: &ElementId,
+    uncovered_top: Pixels,
+    name: &str,
+) -> Result<Point<Pixels>, String> {
     let snapshots = gpui_kit::base::test_support::snapshots(window);
     let found: Vec<_> = snapshots
         .iter()
@@ -671,10 +677,10 @@ fn cell_point(window: &Window, id: &ElementId, name: &str) -> Result<Point<Pixel
     ];
     let whole = corners
         .iter()
-        .all(|corner| is_unclipped(window, &snapshots, element.path(), *corner));
-    let header_bottom = edge_of(&snapshots, COLUMN_HEADER_ID, gpui_kit::Bounds::bottom);
+        .all(|corner| is_unclipped(window, &snapshots, element, *corner));
     let numbers_right = edge_of(&snapshots, ROW_NUMBER_ID, gpui_kit::Bounds::right);
-    let uncovered = header_bottom.is_none_or(|bottom| bounds.top() >= bottom)
+    // 境は行の高さから求めるので、線 1 本の分は許す
+    let uncovered = bounds.top() + px(1.) >= uncovered_top
         && numbers_right.is_none_or(|right| bounds.left() >= right);
     if whole && uncovered {
         Ok(bounds.center())
@@ -685,7 +691,7 @@ fn cell_point(window: &Window, id: &ElementId, name: &str) -> Result<Point<Pixel
     }
 }
 
-/// 見えている `kind` の要素（列の見出し・行番号）のうち最も外の端（`edge` で選ぶ）。なければ `None`
+/// 見えている `kind` の要素（行番号）のうち最も外の端（`edge` で選ぶ）。なければ `None`
 fn edge_of(
     snapshots: &[gpui_kit::test::ElementSnapshot],
     kind: &str,
@@ -701,22 +707,26 @@ fn edge_of(
         .reduce(Ord::max)
 }
 
-/// `at` がウインドウの中で、`path` の上に並ぶ要素（覚えているもの）のどれからもはみ出していないか。
+/// `at` がウインドウの中で、`element` の上に並ぶ要素（覚えているもの）からはみ出していないか。
 /// 上流は描いたあとの切り取り（クリップ）や重なりを外に見せないので、親の要素の枠で近く確かめる。
-/// ほかの要素が上に重なっているかは見られないので、押したあとはログで確かめる
+/// 親の枠とまったく重ならない要素は、親の外に描くもの（ボタンから開くメニューのように、後から上に描くもの）と
+/// みなして、その親では確かめない。ほかの要素が上に重なっているかは見られないので、押したあとはログで確かめる
 fn is_unclipped(
     window: &Window,
     snapshots: &[gpui_kit::test::ElementSnapshot],
-    path: &[ElementId],
+    element: &gpui_kit::test::ElementSnapshot,
     at: Point<Pixels>,
 ) -> bool {
     let viewport = window.viewport_size();
     let in_window =
         at.x >= px(0.) && at.y >= px(0.) && at.x < viewport.width && at.y < viewport.height;
+    let path = element.path();
+    let bounds = element.bounds();
     in_window
         && snapshots
             .iter()
             .filter(|parent| parent.path().len() < path.len() && path.starts_with(parent.path()))
+            .filter(|parent| parent.bounds().intersects(&bounds))
             .all(|parent| parent.bounds().contains(&at))
 }
 
