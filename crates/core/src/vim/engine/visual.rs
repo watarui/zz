@@ -12,7 +12,7 @@ use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::keymap::BlockReach;
-use crate::vim::state::{Mode, Operator, TrailingLine, Visual, VisualKind};
+use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
@@ -70,9 +70,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn visual_operand(&self, visual: Visual) -> Range<usize> {
         let range = self.visual_selection(visual);
         if visual.kind == VisualKind::Char {
-            range.start..range.end.min(self.text.content_end().max(range.start))
+            range.start..self.charwise_operand_end(range.start, range.end)
         } else {
             range
+        }
+    }
+
+    /// 文字単位の選択（`start` から `end` の手前まで）に当てる範囲の終わり。最後の行の改行は含めない。ただし Vim の外で
+    /// 最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）選択のままなら、エディタの描く終わりの空の行まで
+    /// 届いているので含める（[`crate::vim::Vim`] の `selected_through_final_newline`）
+    pub(super) fn charwise_operand_end(&self, start: usize, end: usize) -> usize {
+        if self.vim.selected_through_final_newline && end == self.text.len() {
+            end
+        } else {
+            end.min(self.text.content_end().max(start))
         }
     }
 
@@ -400,11 +411,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             head: self.text.previous(selection.end),
         };
         // 改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く
-        // 終わりの空の行まで届いているので、その行を行として覚える（最後の改行は最後の行の終わりの印でなくなり、
-        // `d` で消せる。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）
-        if selection.end == self.text.len() && self.text.raw_ends_with_newline() {
-            self.vim.trailing_line = TrailingLine::Remembered;
-        }
+        // 終わりの空の行まで届いているので、この Visual モードの間は `d` で最後の改行まで消す（その行は行として
+        // 覚えない。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）
+        self.vim.selected_through_final_newline =
+            selection.end == self.text.len() && self.text.raw_ends_with_newline();
         // 右端はそのままで左端だけ動いた（Shift + ← で広げた）なら、左端を動かす側にする
         if let Some(visual) = current
             && visual.kind == VisualKind::Char

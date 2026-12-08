@@ -377,7 +377,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // Visual 以外では、包含モーションでも改行は含めない。Visual でも最後の行の改行は含めない
             // （[`Step::visual_operand`]）
             upper = if visual {
-                next.min(self.text.content_end().max(upper))
+                self.charwise_operand_end(upper, next)
             } else {
                 next.min(self.text.line_range(last_line).end.max(upper))
             };

@@ -88,6 +88,9 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 ) -> Reaction {
     vim.failed = false;
     vim.step_cut = None;
+    if vim.mode.visual().is_none() {
+        vim.selected_through_final_newline = false;
+    }
     let one_command = vim.one_command.is_some();
     let visual = vim.mode.visual();
     let pending = vim.pending;

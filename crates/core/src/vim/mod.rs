@@ -136,6 +136,11 @@ pub struct Vim {
     trailing_line: TrailingLine,
     /// 2 文字で跳ぶ（`gs`）の途中なら `Some`（Normal / Visual モードのときだけ。打ちかけのキーは空のまま）
     label_jump: Option<LabelJump>,
+    /// Vim の外で、改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）Visual モードの間は
+    /// `true`。選択はエディタの描く終わりの空の行まで届いているので、選択がまだ最後の改行まで届いていれば、当てる `d`
+    /// などは最後の改行まで消す（`visual_operand`）。終わりの空の行は行として覚えない（`G` `j` `Go` は変えない）。
+    /// Visual モードを抜けたら `false`
+    selected_through_final_newline: bool,
     /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（元に戻すキーを打ったときの保ちたい列。
     /// [`Vim::prepare_rewind`]・[`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
     rewind_column: text::DisplayColumn,
@@ -163,6 +168,7 @@ impl Vim {
             one_command: None,
             trailing_line: TrailingLine::Forgotten,
             label_jump: None,
+            selected_through_final_newline: false,
             rewind_column: text::DisplayColumn::At(0),
         }
     }
