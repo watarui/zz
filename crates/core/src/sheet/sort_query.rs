@@ -218,12 +218,6 @@ impl Resolved {
     }
 }
 
-/// `column` 列目（0 始まり）だけで並べる書き方。いつも英字（`B`）
-#[must_use]
-pub fn query_for(column: usize) -> String {
-    column_label(column)
-}
-
 /// 見出しに出す印: 鍵の順番（`rank` は 0 始まり）と向き。`①↑` `②↓`（21 番目からは `(21)↑`）
 #[must_use]
 pub fn mark(rank: usize, order: Order) -> String {
@@ -446,13 +440,6 @@ mod tests {
     }
 
     #[test]
-    fn builds_query_for_a_column() {
-        assert_eq!(query_for(0), "A");
-        assert_eq!(query_for(7), "H");
-        assert_eq!(query_for(27), "AB");
-    }
-
-    #[test]
     fn marks_show_rank_and_direction() {
         assert_eq!(mark(0, UP), "①↑");
         assert_eq!(mark(1, DOWN), "②↓");
@@ -562,26 +549,6 @@ mod tests {
             } else {
                 prop_assert_eq!(resolved.error(), Some(&SortError::UnknownColumn(written)));
                 prop_assert_eq!(resolved.keys(), []);
-            }
-        }
-
-        /// 列から作った書き方は英字だけで、表の中の列ならその列だけを昇順の自動で指す（表の外なら「その列はありません」）
-        #[test]
-        fn query_for_a_column_refers_to_that_column(column in 0usize..1000, width in 1usize..800) {
-            let text = ",".repeat(width - 1) + "\n";
-            let sheet = Sheet::parse(&text, Delimiter::Comma);
-            prop_assert_eq!(sheet.column_count(), width);
-            let query = query_for(column);
-            prop_assert!(query.bytes().all(|byte| byte.is_ascii_uppercase()), "{:?}", query);
-            let resolved = SortQuery::parse(&query).resolve(&sheet);
-            if column < width {
-                prop_assert_eq!(resolved.error(), None);
-                prop_assert_eq!(
-                    resolved.keys(),
-                    [SortKey { column, sort: Order::Ascending.into() }]
-                );
-            } else {
-                prop_assert_eq!(resolved.error(), Some(&SortError::UnknownColumn(query)));
             }
         }
 

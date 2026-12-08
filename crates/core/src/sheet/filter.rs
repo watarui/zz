@@ -109,7 +109,7 @@ enum FilterPattern {
     Text(String),
     /// 正規表現（大文字と小文字は区別しない）
     Regex(Regex),
-    /// 正しくない正規表現。どの値にも合わない
+    /// 正しくない正規表現。どの値にも合わず、この語は否定していても（`!=` でも）どの行にも合わない
     Invalid(String),
 }
 
@@ -368,10 +368,12 @@ impl Term {
     /// 列の英字を、この表の列に当てる
     fn bind(&self, sheet: &Sheet) -> Test<'_> {
         let target = match &self.target {
+            Target::Anywhere(FilterPattern::Invalid(_)) => Bound::Never,
             Target::Anywhere(pattern) => Bound::Anywhere(pattern),
             Target::Column(scoped) => match resolve(&scoped.column, sheet) {
+                Some(_) if matches!(scoped.operand, FilterPattern::Invalid(_)) => Bound::Never,
                 Some(column) => Bound::Column(column, scoped),
-                None => Bound::Missing,
+                None => Bound::Never,
             },
         };
         Test {
@@ -411,8 +413,8 @@ struct Test<'a> {
 enum Bound<'a> {
     Anywhere(&'a FilterPattern),
     Column(usize, &'a Scoped),
-    /// 表にない列。否定していても、どの行にも合わない
-    Missing,
+    /// 表にない列か、正しくない正規表現（[`Filter::error`] で知らせる語）。否定していても、どの行にも合わない
+    Never,
 }
 
 impl Test<'_> {
@@ -423,7 +425,7 @@ impl Test<'_> {
             Bound::Column(column, scoped) => {
                 scoped.accepts(&sheet.value(text, CellPos::new(row, column)))
             }
-            Bound::Missing => return false,
+            Bound::Never => return false,
         };
         matched != self.negated
     }
@@ -792,6 +794,11 @@ mod tests {
         );
         assert_eq!(rows("/(/"), Vec::<usize>::new());
         assert_eq!(rows("/(/ OR osaka"), [2]);
+        // 否定しても（`!=` でも）合わない。表にない列と同じく、知らせが出ているのに行が出ることはない
+        assert_eq!(rows("-/(/"), Vec::<usize>::new());
+        assert_eq!(rows("-B:/(/"), Vec::<usize>::new());
+        assert_eq!(rows("B!=/(/"), Vec::<usize>::new());
+        assert_eq!(rows("-/(/ OR osaka"), [2]);
         assert_eq!(error("/a/"), None);
         assert_eq!(
             FilterError::InvalidRegex("(".to_string()).to_string(),
