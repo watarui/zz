@@ -1073,8 +1073,13 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             steps.before(&vim, key);
             let last_change = vim.vim.memory.last_change.clone();
             let rewind = rewinds(&vim, key);
-            // Visual モードの `p` `P`（Neovim は、空のレジスタや入れたもののない `".` でも、行単位なら空の行を足す）
-            let visual_put = vim.vim.mode.visual().is_some() && matches!(key, "p" | "P");
+            // 行単位の Visual モードの `p` `P`（Neovim は、空のレジスタや入れたもののない `".` でも空の行を足す）
+            let visual_put = vim
+                .vim
+                .mode
+                .visual()
+                .is_some_and(|visual| visual.kind == VisualKind::Line)
+                && matches!(key, "p" | "P");
             let text_before = vim.text.as_str().to_string();
             let line_move = moves_lines(&vim, key);
             typed.note(&vim, key);
@@ -1362,41 +1367,39 @@ fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
 /// カーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま。zz は動いた先の列にする。
 /// 保ちたい列が変わったかは、打ったあとに [`remembered_column`] で確かめる）
 fn shifts_lines(vim: &Harness, key: &str) -> bool {
+    submitted_ex_command(vim, key).is_some_and(|rest| rest.starts_with(['>', '<']))
+}
+
+/// 次に `key` を打つと Ex のコマンドを送るなら、その中身から頭の `:` と空白と範囲（`2` `.,$` `%` `'<,'>`
+/// `'a,'b` など）を飛ばした残り
+fn submitted_ex_command<'a>(vim: &'a Harness, key: &str) -> Option<&'a str> {
     let Mode::CommandLine(command_line) = &vim.vim.mode else {
-        return false;
+        return None;
     };
     if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
-        return false;
+        return None;
     }
-    // 範囲（`2` `.,$` `'<,'>` など）を飛ばす
-    let mut rest = command_line.text.trim_start_matches(':');
+    let mut rest = command_line.text.as_str();
     loop {
         rest = rest.trim_start_matches(|ch: char| {
-            ch.is_ascii_digit() || matches!(ch, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
+            ch.is_ascii_digit() || matches!(ch, ':' | '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
         });
+        // 印（`'a` `'<`）は引用符と名前の 1 文字
         let Some(mark) = rest.strip_prefix('\'') else {
-            break;
+            return Some(rest);
         };
         let mut chars = mark.chars();
         chars.next();
         rest = chars.as_str();
     }
-    rest.starts_with(['>', '<'])
 }
 
 /// 次に `key` を打つと、行を動かす Ex コマンド（`:m0` `:g/x/m0` など）を送る。中身の同じ行を入れ替えると
 /// テキストは変わらないが、Neovim は印を行と一緒に動かす（[`MovedMarks`]）
 fn moves_lines(vim: &Harness, key: &str) -> bool {
-    let Mode::CommandLine(command_line) = &vim.vim.mode else {
-        return false;
-    };
-    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
-        return false;
-    }
-    let rest = command_line.text.trim_start_matches(|ch: char| {
-        ch.is_ascii_digit() || matches!(ch, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ' | '\'')
-    });
-    rest.starts_with('m') || (rest.starts_with(['g', 'v']) && rest.contains("/m"))
+    submitted_ex_command(vim, key).is_some_and(|rest| {
+        rest.starts_with('m') || (rest.starts_with(['g', 'v']) && rest.contains("/m"))
+    })
 }
 
 /// 元に戻す段のうち、Neovim と違ってよいと決めたもの（[`Skip::EmptyUndoStep`]）を見分けるために覚えること。
@@ -1527,9 +1530,11 @@ impl UndoSteps {
     }
 }
 
-/// 次に `key` を打つと、数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` のあとも、Visual モードでも）
+/// 次に `key` を打つと、数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` のあとも、Visual モードでも。オペレータのあとは
+/// オペレータを捨てるだけ）
 fn adds_or_subtracts(vim: &Harness, key: &str) -> bool {
     matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+        && vim.vim.pending.operator.is_none()
         && matches!(
             vim.vim.pending.continuation,
             None | Some(Continuation::Lead(Lead::G))
@@ -1541,17 +1546,10 @@ fn adds_or_subtracts(vim: &Harness, key: &str) -> bool {
 /// `:m`（同じ行どうしを入れ替える。動かない `:m` は Neovim も段を作らないが、比べるのは違ったときだけなので、
 /// 見分けすぎても困らない）。範囲も（`:'<,'>>` も）
 fn ex_steps_anyway(vim: &Harness, key: &str) -> bool {
-    let Mode::CommandLine(command_line) = &vim.vim.mode else {
-        return false;
-    };
-    if key != "<CR>" || command_line.prompt != CommandLineKind::Ex {
-        return false;
-    }
-    let text = command_line.text.trim_start_matches(':');
-    let text = text.strip_prefix("'<,'>").unwrap_or(text);
-    let text = text.trim_start_matches(|ch: char| ch.is_ascii_digit() || ".,;$%+-".contains(ch));
-    let name: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
-    text.starts_with(['>', '<']) || matches!(name.as_str(), "m" | "mo" | "mov" | "move")
+    submitted_ex_command(vim, key).is_some_and(|text| {
+        let name: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
+        text.starts_with(['>', '<']) || matches!(name.as_str(), "m" | "mo" | "mov" | "move")
+    })
 }
 
 /// 次に `key` を打つと、元に戻す・やり直す（Normal モードの `u` `Ctrl-R`。回数も）
@@ -2576,13 +2574,16 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", "<C-a>u"),
         ("|ab", "vg<C-x>u"),
         ("|ab", "xV<C-a>uu"),
-        // Ex の `:>`（空の行）・`:<`（字下げのない行）
+        // Ex の `:>`（空の行）・`:<`（字下げのない行）。印の範囲や空白のあとでも
         ("|\nab", ":><CR>u"),
         ("|ab", ":<<CR>Gu"),
         ("|ab\ncd", ":%<<CR>u"),
+        ("|\nab", "ma:'a,'a><CR>u"),
+        ("|\nab", ": ><CR>u"),
         // 同じ行どうしを入れ替える `:m`
         ("\n|\na", ":m0<CR>u"),
         ("ab\n|ab", ":m0<CR>Gu"),
+        ("ab\n|ab", "ma:'am0<CR>Gu"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2604,6 +2605,8 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab", "x<C-a>"),
         ("|ab", ":s/z/y/<CR>u"),
         ("|ab", ":marks<CR>u"),
+        // オペレータのあとの `Ctrl-A` はオペレータを捨てるだけ
+        ("|ab", "d<C-a>u"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
@@ -2642,6 +2645,8 @@ fn only_places_remembered_before_lines_moved_are_skipped() {
         ("|a\nb\nc", "Gyyp<C-i>"),
         ("|a\nb\nc", "maGdd`a"),
         ("|a\na\nb", "G:m0<CR><C-o>"),
+        // 中身の同じ行を印の範囲で入れ替える（テキストは変わらない）
+        ("|a\na", "Gma:'am0<CR><C-o>"),
         ("|a\nb\nc", "G:%s/./Z/<CR>``"),
         // `gc` のあとの `''`（Neovim は消すので `` ` `` `` ` `` は失敗する）。乱数の差分テストの種 2 で見つかった例
         ("b|ar\n009", "\".gcc:2<CR>3<C-i>``"),
@@ -2795,6 +2800,9 @@ fn only_text_put_into_an_emptied_text_ending_with_a_newline_is_skipped() {
         ("|ab\n", "dduix<Esc>"),
         ("|ab\ncd\n", "ddix<Esc>"),
         ("|ab\ncd\n", "ddV\".P"),
+        // 文字単位の Visual の `p` `P` は、空のレジスタなら Neovim も何も足さない
+        ("|ab\n", "ddv\".P"),
+        ("|ab\n", "ddv\"_p"),
     ] {
         // 元に戻したものは、改行で終わるテキストに戻ったので別の見分けで比べない（改行で終わらないファイルとして比べるとき）
         assert_ne!(
