@@ -253,7 +253,8 @@ pub enum DocumentEvent {
     /// 変更がなければ読み直してもらい（[`DocumentEffect::ReadAgain`]。Vim の 'autoread'）、あれば保存の前に止めた
     /// ときと同じ知らせを出す（[`DocumentNotice::ChangedOnDisk`]。Vim の W12）。同じ書き換え（同じ印）には 1 度だけ
     /// 応じる（読めなかった・知らせたあとに戻っても繰り返さない）。ただし応じたあとで保存していない変更のあり・なしが
-    /// 変わったら、もう 1 度応じる（知らせたあとに元に戻して変更がなくなったら読み直す）。消えたファイルには何もしない
+    /// 変わったら、もう 1 度応じる（知らせたあとに元に戻して変更がなくなったら読み直す）。読み直しが届く前に編集・
+    /// 保存して、届いたものを捨てたときも、もう 1 度応じる。消えたファイルには何もしない
     Returned {
         disk: Option<DiskStamp>,
     },
@@ -324,9 +325,11 @@ pub enum DocumentEffect {
     /// ほかで書き換えられたファイルを、今の文字コードで読み直す（[`DocumentEvent::Returned`] で、保存していない
     /// 変更がないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`]（テキストが今のものと
     /// 同じなら [`Reading::Unchanged`]）で渡す。読めなければ Shell が知らせる。`disk` は読む前の印（`Returned` で
-    /// 受け取ったもの。取り直さない）
+    /// 受け取ったもの。取り直さない）。読んだものが届いたら、当てる前に `ticket` が今のものか
+    /// （[`Document::is_current`]）を尋ね、古ければ捨てる
     ReadAgain {
         disk: DiskStamp,
+        ticket: DiskTicket,
     },
     /// シンタックスハイライトをやり直す（間引くのは Shell）
     Highlight,
@@ -549,10 +552,19 @@ pub struct Document {
     /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
     /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは残しておいた印（[`Snapshot::disk`]）
     disk: Option<DiskStamp>,
-    /// タブに戻ったときに、もう応じた（読み直そうとした・知らせた）ほかの書き換えの印と、そのときに保存していない
-    /// 変更があったか。同じ書き換えに何度も応じない（[`DocumentEvent::Returned`]）が、変更のあり・なしが変わったら
-    /// 応じ直す（知らせたあとに元に戻して変更がなくなったら読み直す）。読んだ・保存したら忘れる
-    noticed: Option<(DiskStamp, Changes)>,
+    /// タブに戻ったときに、もう応じたほかの書き換えの印と、どう応じたか。同じ書き換えに何度も応じない
+    /// （[`DocumentEvent::Returned`]）が、応じたときから変わったら応じ直す（[`Answer`]）。読んだ・保存したら忘れる
+    noticed: Option<(DiskStamp, Answer)>,
+}
+
+/// タブに戻ったときに、ほかの書き換えにどう応じたか（[`Document::noticed`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// 保存していない変更があるので知らせた。変更がなくなったら（元に戻した）応じ直して読み直す
+    Told,
+    /// 読み直してもらった（頼んだときの世代）。世代が変わったら（読み直しが届く前に編集した・保存した）、届いた
+    /// 読み直しは捨てられるので、応じ直す。読めなかったときは世代が変わらないので、同じ書き換えに繰り返さない
+    ReadAgain(DiskTicket),
 }
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
@@ -839,8 +851,8 @@ impl Document {
         self.generation
     }
 
-    /// 裏でディスクに尋ねる（タブに戻ったときに印を取る・読み直す）のを始めるときの世代。結果が届いたときに今の
-    /// 世代と比べ、違えば結果を捨てる（[`DiskTicket`]）
+    /// 裏でディスクに尋ねる（タブに戻ったときに印を取る）のを始めるときの世代。結果が届いたら
+    /// [`Self::is_current`] で尋ねる（[`DiskTicket`]）
     #[must_use]
     pub fn disk_ticket(&self) -> DiskTicket {
         DiskTicket {
@@ -848,6 +860,13 @@ impl Document {
             saves: self.saves,
             changes: self.changes(),
         }
+    }
+
+    /// 裏でディスクに尋ねた結果が今のものか（尋ね始めたときの世代 `ticket` から、保存・読み直し・編集がなかったか）。
+    /// 古ければ Shell は結果を捨てる（タブに戻ったときの印・[`DocumentEffect::ReadAgain`] の読み直し）
+    #[must_use]
+    pub fn is_current(&self, ticket: DiskTicket) -> bool {
+        self.disk_ticket() == ticket
     }
 
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
@@ -1176,18 +1195,31 @@ impl Document {
         let Some(now) = now.filter(|&now| self.changed_elsewhere(Some(now))) else {
             return Vec::new();
         };
-        let changes = self.changes();
-        if self.noticed == Some((now, changes)) {
+        if self.answered(now) {
             return Vec::new();
         }
-        self.noticed = Some((now, changes));
-        let effect = match changes {
-            Changes::Saved => DocumentEffect::ReadAgain { disk: now },
+        let effect = match self.changes() {
+            Changes::Saved => {
+                let ticket = self.disk_ticket();
+                self.noticed = Some((now, Answer::ReadAgain(ticket)));
+                DocumentEffect::ReadAgain { disk: now, ticket }
+            }
             Changes::Unsaved => {
+                self.noticed = Some((now, Answer::Told));
                 DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(config.keymap))
             }
         };
         vec![effect]
+    }
+
+    /// 印 `now` の書き換えに、もう応じたか（[`Answer`]）: 知らせたなら、まだ保存していない変更があるうちは応じた。
+    /// 読み直してもらったなら、頼んだときの世代のままなら応じた（読み直しを待っている・読めなかった）
+    fn answered(&self, now: DiskStamp) -> bool {
+        match self.noticed {
+            Some((disk, Answer::Told)) => disk == now && self.changes() == Changes::Unsaved,
+            Some((disk, Answer::ReadAgain(ticket))) => disk == now && self.is_current(ticket),
+            None => false,
+        }
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える

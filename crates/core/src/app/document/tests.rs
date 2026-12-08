@@ -1552,6 +1552,14 @@ fn returned(disk: Option<DiskStamp>) -> DocumentEvent {
     DocumentEvent::Returned { disk }
 }
 
+/// 読み直してと頼んだ（世代は頼んだあとの今のもの）
+fn read_again(file: &Document, disk: DiskStamp) -> [DocumentEffect; 1] {
+    [DocumentEffect::ReadAgain {
+        disk,
+        ticket: file.disk_ticket(),
+    }]
+}
+
 /// 保存していない変更がないタブに戻ったとき、ほかで書き換えられていれば読み直してもらう（読む前の印も渡す）。
 /// 書き換えられていない・消えた・印を持たない（無題のタブ）なら何もしない
 #[test]
@@ -1563,7 +1571,7 @@ fn returning_to_a_tab_without_changes_reads_the_file_again() {
     let elsewhere = stamp(2, 9);
     assert_eq!(
         file.handle(returned(Some(elsewhere)), &config()),
-        [DocumentEffect::ReadAgain { disk: elsewhere }]
+        read_again(&file, elsewhere)
     );
     let mut untitled = Document::untitled();
     assert_eq!(untitled.handle(returned(Some(elsewhere)), &config()), []);
@@ -1609,7 +1617,7 @@ fn returning_answers_each_change_elsewhere_once() {
     file.handle(saved_with(Some(stamp(4, 4))), &config());
     assert_eq!(
         file.handle(returned(Some(stamp(3, 9))), &config()),
-        [DocumentEffect::ReadAgain { disk: stamp(3, 9) }]
+        read_again(&file, stamp(3, 9))
     );
 }
 
@@ -1628,12 +1636,35 @@ fn returning_answers_again_when_the_unsaved_changes_come_or_go() {
     file.handle(edited(0), &config());
     assert_eq!(
         file.handle(returned(Some(elsewhere)), &config()),
-        [DocumentEffect::ReadAgain { disk: elsewhere }]
+        read_again(&file, elsewhere)
     );
     // 読み直せなかった（読み直しの結果が届かない）。そのあとは同じ書き換えに繰り返さない
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), []);
     file.handle(edited(2), &config());
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), told);
+}
+
+/// 読み直してと頼んだあと何もなければ（読み直しを待っている・読めなかった）、同じ書き換えに繰り返さない。届く前に
+/// 編集して元に戻したら、頼んだ読み直しは古い（Shell が捨てる）ので、変更がなくても同じ書き換えにもう 1 度頼む
+#[test]
+fn returning_asks_again_after_a_dropped_reload() {
+    let elsewhere = stamp(2, 9);
+    let mut file = read_with(Some(stamp(1, 4)));
+    assert_eq!(
+        file.handle(returned(Some(elsewhere)), &config()),
+        read_again(&file, elsewhere)
+    );
+    let asked = file.disk_ticket();
+    assert_eq!(file.handle(returned(Some(elsewhere)), &config()), []);
+    file.handle(edited(1), &config());
+    file.handle(edited(0), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+    assert!(!file.is_current(asked));
+    assert_eq!(
+        file.handle(returned(Some(elsewhere)), &config()),
+        read_again(&file, elsewhere)
+    );
+    assert!(file.is_current(file.disk_ticket()));
 }
 
 /// 裏でディスクに尋ねた結果が古いかを見分ける世代は、保存・読み直し・編集（文字コードを変えたのも）で変わり、
@@ -1717,7 +1748,7 @@ fn reading_the_same_text_again_only_takes_the_stamp() {
     let touched = stamp(2, 4);
     assert_eq!(
         file.handle(returned(Some(touched)), &config()),
-        [DocumentEffect::ReadAgain { disk: touched }]
+        read_again(&file, touched)
     );
     let same = DocumentEvent::Loaded {
         path: PathBuf::from("/tmp/a.txt"),
@@ -1795,6 +1826,14 @@ mod disk_model {
         ]
     }
 
+    /// 模型: 読み直してと頼んだ（読めなかった）あとで編集した・元に戻した。読み直しが届いていても捨てるので、
+    /// 同じ書き換えにも応じ直す（知らせたなら、変更のあり・なしで決める）
+    fn forget_reading(noticed: &mut Option<bool>) {
+        if *noticed == Some(false) {
+            *noticed = None;
+        }
+    }
+
     /// 読み直す: 読み込んで、置き換えの結果のテキストの変化（新しい版）も届く。`edits` は今までの版の数
     fn reload(document: &mut Document, disk: Option<DiskStamp>, edits: &mut usize) {
         document.handle(reloaded_with(disk), &config());
@@ -1812,7 +1851,8 @@ mod disk_model {
         /// 時刻は進むので、印は同じにならない）。
         /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更がなければ読み直し
         /// （読めなければそのまま。保存は止めたまま）、あれば知らせる。応じたあとで保存していない変更のあり・なしが
-        /// 変わったら、同じ書き換えにももう 1 度応じる。
+        /// 変わったら、同じ書き換えにももう 1 度応じる。読み直してと頼んだあとで編集した・元に戻したときも
+        /// （届いた読み直しは捨てる）。
         /// zz を閉じて起動し直しても同じ（保存していない変更を残したタブは、閉じている間の書き換えにも気づく）
         #[test]
         fn saving_is_blocked_exactly_after_writes_elsewhere(
@@ -1871,18 +1911,23 @@ mod disk_model {
                         edits += 1;
                         document.handle(edited(edits), &config());
                         unsaved = true;
+                        forget_reading(&mut noticed);
                     }
                     Step::Undo => {
                         if let Some(at) = saved_at {
                             document.handle(edited(at), &config());
                             unsaved = false;
+                            forget_reading(&mut noticed);
                         }
                     }
                     Step::Return(readable) => {
                         let effects = document.handle(returned(disk), &config());
                         let answers = disk.is_some() && written_elsewhere && noticed != Some(unsaved);
                         let expected = match (answers, unsaved, disk) {
-                            (true, false, Some(disk)) => vec![DocumentEffect::ReadAgain { disk }],
+                            (true, false, Some(disk)) => vec![DocumentEffect::ReadAgain {
+                                disk,
+                                ticket: document.disk_ticket(),
+                            }],
                             (true, true, _) => vec![DocumentEffect::Notify(
                                 DocumentNotice::ChangedOnDisk(KeyStyle::Vim),
                             )],

@@ -9,7 +9,9 @@
 //! 読み直すのも裏のスレッドでする（つながらないネットワークのファイルシステムでも、ウインドウを切り替えるだけで
 //! 画面が止まらない）。結果には取り始めたときの付帯情報の世代（[`DiskTicket`]）を添え、届くまでに保存・読み直し・
 //! 編集を挟んでいたら捨てる（保存の前に取った印を保存のあとで比べると、保存した自分の書き込みをほかの書き換えと
-//! 見誤る。読み直しが届くまでに打った文字を、読み直しで消してしまう）。捨てたものは、次に戻ったときに確かめ直す。
+//! 見誤る。読み直しが届くまでに打った文字を、読み直しで消してしまう）。古いかを決めるのは付帯情報
+//! （[`Document::is_current`](zz_core::app::document::Document::is_current)。読み直しの世代も付帯情報が頼むときに
+//! 添える）で、捨てた読み直しには応じていないことになり、次に戻ったときに同じ書き換えでもやり直す。
 //!
 //! 保存の前の判定（`judge_save`）だけは画面のスレッドで印を取る: 書く直前の印と比べないと、その間のほかの書き換えを
 //! 上書きする。`:` のパレットを閉じたときは、ここで確かめ始めてから Ex のコマンドを当てる順のまま。`:w` は届いて
@@ -49,17 +51,17 @@ impl DocumentView {
 
     /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで裏で読み直す
     /// （[`DocumentEffect::ReadAgain`](zz_core::app::document::DocumentEffect::ReadAgain)）。`disk` は読む前に
-    /// 取った印
+    /// 取った印、`ticket` は頼まれたときの世代
     pub(super) fn read_again(
         &mut self,
         disk: DiskStamp,
+        ticket: DiskTicket,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
             return;
         };
-        let ticket = self.document.disk_ticket();
         let loading = self
             .host
             .load_file_as_in_background(&path, self.document.encoding());
@@ -110,10 +112,10 @@ impl DocumentView {
         }
     }
 
-    /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集で古くなったか（古ければ捨てるので、
-    /// ログに書く）
+    /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集で古くなったか（決めるのは付帯情報。
+    /// 古ければ捨てるので、ログに書く）
     fn is_stale(&self, ticket: DiskTicket, what: &str) -> bool {
-        let stale = self.document.disk_ticket() != ticket;
+        let stale = !self.document.is_current(ticket);
         if stale {
             log::debug!(
                 "external change: dropped the {what} asked before a save, a reload or an edit"

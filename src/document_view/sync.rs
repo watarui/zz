@@ -161,7 +161,9 @@ impl DocumentView {
                     self.vim.machine.text_reloaded();
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
-                DocumentEffect::ReadAgain { disk } => self.read_again(disk, window, cx),
+                DocumentEffect::ReadAgain { disk, ticket } => {
+                    self.read_again(disk, ticket, window, cx);
+                }
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),

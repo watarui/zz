@@ -466,6 +466,27 @@ fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) 
     assert_eq!(text(&view, cx), "bc\n");
 }
 
+/// 読み直しが届くまでに編集して元に戻した（変更はないが、届いた読み直しは古いので捨てる）。捨てた読み直しは、次に
+/// 戻ったときに同じ書き換えでもやり直す
+#[gpui_kit::test]
+fn a_dropped_reload_is_tried_again_on_the_next_return(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "from vim\n");
+    host.hold_background();
+    return_to(&view, cx);
+    assert_eq!(host.release_background(), 1);
+    cx.run_until_parked();
+    keys(cx, "xu");
+    release_background(&host, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    assert!(!unsaved(&view, cx));
+    return_to(&view, cx);
+    release_background(&host, cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+}
+
 /// 戻ったときの印が届く前に `:w` しても、`:w` は自分で今の印を取って決める（ほかの書き換えを上書きしない）。
 /// 届いたら、変更のないタブなので読み直す
 #[gpui_kit::test]

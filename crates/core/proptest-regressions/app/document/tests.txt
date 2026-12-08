@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc d413052eef3096a6265ce1d2a6ca3d80fec26d4dd7fa9bad86ea8c2f5feaba89 # shrinks to first_len = 0, steps = [WriteElsewhere(0), Return(false), Edit, Return(false)]
+cc f57588940394235f55f808869745c5a336391d52da156b9f1f090066d29fab8d # shrinks to first_len = 0, steps = [WriteElsewhere(0), Return(false), Undo, Return(false)]
