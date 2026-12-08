@@ -1246,7 +1246,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.continuation.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 18] = [
+    let checks: [(Skip, bool); 19] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -1278,6 +1278,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
             typed.inserted.erasing_replace && reads_last_inserted(vim, key),
         ),
         (Skip::EmptyText, deletes_lines_in_empty_text(vim, key)),
+        (Skip::EmptyText, visual_put_into_empty_text(vim, key)),
         (Skip::LineBreakRetyped, line_break_retyped(vim, key)),
         (Skip::StarRightAfterFind, star_right_after_find),
         (Skip::WideSentenceEnd, wide_sentence_end(vim, key)),
@@ -1798,6 +1799,38 @@ fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
                 && pending.operator.is_none()
                 && pending.continuation.is_none()
                 && matches!(key, "d" | "c" | "S"))
+}
+
+/// 次に `key` を打つと、空のテキストで Visual の `p` `P` が、行のないバッファの Neovim と違うものを残す
+/// （[`Skip::EmptyText`]）。Neovim は選択を消したあとに行のないバッファなら、貼ったあとの最後の空の行を消す:
+/// 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行を 1 つ持つバッファになって、保存すると改行を 1 つ
+/// 書き（zz は空のテキストのままで何も書かない）、文字単位・矩形の選択に行を貼ると、zz が残す終わりの空の行がない
+fn visual_put_into_empty_text(vim: &Harness, key: &str) -> bool {
+    let Some(visual) = vim.vim.mode.visual() else {
+        return false;
+    };
+    if !vim.text.as_str().is_empty() || !matches!(key, "p" | "P") {
+        return false;
+    }
+    let put = match vim.vim.pending.register {
+        Some(RegisterName::BlackHole) => None,
+        Some(RegisterName::ReadOnly(name)) => {
+            vim.vim
+                .memory
+                .read_only_register(name, None)
+                .map(|text| Register {
+                    text,
+                    kind: RegisterKind::Charwise,
+                })
+        }
+        Some(RegisterName::Unsupported(_)) => return false,
+        name => vim.vim.memory.registers.get(name).cloned(),
+    };
+    if visual.kind == VisualKind::Line {
+        put.is_none_or(|put| put.text.is_empty() || put.text == "\n")
+    } else {
+        put.is_some_and(|put| put.kind == RegisterKind::Linewise)
+    }
 }
 
 /// カーソルが行頭にあって、その行がコメントでない（オペレータのあとの `gc` がカーソルの位置の空の範囲になる。
@@ -2783,7 +2816,9 @@ fn only_around_words_that_would_reach_past_the_line_are_skipped() {
 
 /// 改行で終わっていたテキストを空にしてから入れ直したものは、保存で終わりの改行を戻すので、Neovim と同じものを
 /// 書く（Neovim は空でないバッファに最後の改行を付ける。期待値は改行で終わるファイルとして書いたもの）。空にした
-/// あとの、行単位の Visual の `".P` だけは違う（Neovim は空の行を足すので改行 1 つを書き、zz は空のまま）
+/// あとの Visual の `p` `P` には、行のないバッファの Neovim と違うものを残して比べないものがある（行単位の選択に
+/// 何も貼らないか空の行だけを貼ると、Neovim は空の行を残すので改行 1 つを書き、zz は空のまま。文字単位の選択に
+/// 行を貼ると、Neovim は終わりの空の行を消す）
 #[test]
 fn a_text_emptied_and_filled_again_is_saved_like_neovim() {
     let saved_after = |marked: &str, keys: &str| {
@@ -2795,25 +2830,31 @@ fn a_text_emptied_and_filled_again_is_saved_like_neovim() {
         }
         saved_text(&vim, emptied_newline)
     };
-    for (marked, keys, saved) in [
-        ("|ab\n", "ddix<Esc>", "x\n"),
-        ("|ab\n", "ddp", "\nab\n"),
-        ("a|b\ncd\n", "dGOZ<Esc>", "Z\n\n"),
-        ("|ab\n", "dd3] ", "\n\n\n\n"),
-        ("|ab\n", "ddix<CR><Esc>", "x\n\n"),
-        ("|ab\n", "dduix<Esc>", "xab\n"),
-        ("|ab\n", "dd", ""),
-        ("|ab\n", "ddV\".P", ""),
+    let compared = None;
+    let empty_text = Some(Skip::EmptyText);
+    for (marked, keys, saved, skip) in [
+        ("|ab\n", "ddix<Esc>", "x\n", compared),
+        ("|ab\n", "ddp", "\nab\n", compared),
+        ("a|b\ncd\n", "dGOZ<Esc>", "Z\n\n", compared),
+        ("|ab\n", "dd3] ", "\n\n\n\n", compared),
+        ("|ab\n", "ddix<CR><Esc>", "x\n\n", compared),
+        ("|ab\n", "dd", "", compared),
+        ("|ab\n", "yyddVp", "ab\n", compared),
+        ("|ab\n", "ddyyVpix<Esc>", "x\n", empty_text),
+        ("|ab\n", "ddvp", "\nab\n\n", empty_text),
+        ("|ab\n", "\"aylddv\"ap", "a\n", compared),
+        ("|ab\n", "ddV\".P", "", empty_text),
+        ("|ab\n", "ddyyVp", "", empty_text),
+        ("|ab\n", "ddv\".P", "", compared),
         // 改行で終わらなかったテキストは、改行なしのまま（`files.final_newline = "keep"`）
-        ("|ab", "ddix<Esc>", "x"),
+        ("|ab", "ddix<Esc>", "x", compared),
     ] {
         assert_eq!(saved_after(marked, keys), saved, "{marked:?} {keys:?}");
-        // 比べる（元に戻して改行で終わるテキストに戻った例は、改行で終わらないファイルとして比べるときだけ、別の
-        // 見分けで比べない）
-        if !keys.contains('u') {
-            assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
-        }
+        assert_eq!(skipped(marked, keys), skip, "{marked:?} {keys:?}");
     }
+    // 元に戻して改行で終わるテキストに戻ったものは、改行で終わらないファイルとして比べるときだけ、別の見分けで
+    // 比べない
+    assert_eq!(saved_after("|ab\n", "dduix<Esc>"), "xab\n");
 }
 
 /// `iw` `iW` は、空の最後の行（改行で終わるテキストなら、最後の改行の前の空の行）の上でだけ比べない
