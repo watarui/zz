@@ -144,6 +144,10 @@ pub struct Vim {
     /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（元に戻すキーを打ったときの保ちたい列。
     /// [`Vim::prepare_rewind`]・[`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
     rewind_column: text::DisplayColumn,
+    /// 回数付きの元に戻す・やり直す（`2u`）で、このあとエディタが 1 段戻したカーソルを置いて知らせるたびに、その所を
+    /// 次の段の飛ぶ前の位置として覚える残りの数（Neovim は段ごとに戻す前のカーソルで `setpcmark` する）。ほかの
+    /// 知らせやキーを受けたら 0
+    rewind_jumps: usize,
 }
 
 impl Default for Vim {
@@ -170,6 +174,7 @@ impl Vim {
             label_jump: None,
             selected_through_final_newline: false,
             rewind_column: text::DisplayColumn::At(0),
+            rewind_jumps: 0,
         }
     }
 

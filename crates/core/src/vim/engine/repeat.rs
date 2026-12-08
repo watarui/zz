@@ -394,9 +394,25 @@ pub(super) struct Replay<'a> {
     /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
     /// 再生はそこでやめる。[`Self::run`] が読んで下ろす）
     exhausted: bool,
-    /// 直前に当てた依頼の最初の元に戻す・やり直すに、戻す（やり直す）段がなかった。再生の中の Vim は段の数を
-    /// 知らずに飛ぶ前の位置を覚えるので、[`Self::run`] が取り消す（Neovim は戻す段がなければ覚えない）
-    nothing_to_rewind: bool,
+    /// 直前に渡したキーの依頼で当てた、元に戻す・やり直すの結果（[`Self::run`] が下ろす）
+    key_rewinds: KeyRewinds,
+}
+
+/// 1 つのキーの依頼で当てた、元に戻す・やり直すの結果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyRewinds {
+    /// まだ当てていない
+    None,
+    /// 戻した（やり直した）段がある
+    Rewound,
+    /// 最初の元に戻す・やり直すに、戻す（やり直す）段がなかった。再生の中の Vim は段の数を知らずに飛ぶ前の位置を
+    /// 覚えるので、[`Replay::run`] が取り消す（Neovim は戻す段がなければ覚えない）
+    NothingFirst,
+}
+
+/// 元に戻す・やり直すの依頼か
+fn is_rewind(effect: &VimEffect) -> bool {
+    matches!(effect, VimEffect::Undo | VimEffect::Redo)
 }
 
 /// 再生の中の元に戻す・やり直すを、履歴の写しで当てた結果
@@ -503,7 +519,7 @@ impl<'a> Replay<'a> {
             empty_last_line: step.vim.empty_last_line(),
             diverged: false,
             exhausted: false,
-            nothing_to_rewind: false,
+            key_rewinds: KeyRewinds::None,
         }
     }
 
@@ -663,28 +679,73 @@ impl<'a> Replay<'a> {
         let jumps = vim.kept_jumps();
         let effects = self.handle(vim, event);
         self.empty_last_line = vim.empty_last_line();
-        let rewinds = self.apply(&effects);
-        if std::mem::take(&mut self.nothing_to_rewind) {
+        self.key_rewinds = KeyRewinds::None;
+        // 元に戻す・やり直すは 1 段ずつ当て、次の段も戻せるなら、エディタと同じく戻したカーソルを置いて Vim に
+        // 知らせる（回数付きの `u` の、2 段目からの飛ぶ前の位置）
+        let mut rewinds = false;
+        let mut rest = effects.as_slice();
+        while let Some(at) = rest.iter().position(is_rewind) {
+            let (chunk, tail) = rest.split_at(at + 1);
+            rewinds |= self.apply(chunk);
+            rest = tail;
+            if self.diverged {
+                break;
+            }
+            if let Some(next) = tail.first()
+                && is_rewind(next)
+                && self.landing.is_some()
+                && self.can_rewind(*next == VimEffect::Undo)
+            {
+                self.place_landing(vim);
+                self.tell_placed(vim);
+            }
+        }
+        if !self.diverged {
+            rewinds |= self.apply(rest);
+        }
+        if self.key_rewinds == KeyRewinds::NothingFirst {
             vim.restore_jumps(jumps);
         }
         self.change_from = None;
-        if let Some(after) = self.landing.take() {
-            let at = vim.cursor_after_rewind(&self.buffer, after);
-            self.selection = at..at;
-        }
+        self.place_landing(vim);
         if rewinds && !self.diverged {
-            // エディタは元に戻すと、Vim が決めた所にカーソルを置き、それを Vim に知らせる（Normal モードで置ける
-            // 位置に直す）。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
-            // 知らせはキーが失敗したかを変えない（中の再生が元に戻すでやめたなら、この再生もやめる）
-            let failed = vim.failed;
-            let adjust = self.handle(vim, Event::SelectionChanged);
-            self.apply(&adjust);
-            vim.failed |= failed;
+            // 再生の中の Vim は段の数を知らずに回数分を数えているので、戻せなかった段の分は捨てる
+            vim.rewind_jumps = 0;
+            self.tell_placed(vim);
         }
         if self.diverged || std::mem::take(&mut self.exhausted) {
             vim.failed = true;
         }
         effects
+    }
+
+    /// 元に戻した・やり直したなら、Vim が決めた所にカーソルを置く
+    fn place_landing(&mut self, vim: &Vim) {
+        if let Some(after) = self.landing.take() {
+            let at = vim.cursor_after_rewind(&self.buffer, after);
+            self.selection = at..at;
+        }
+    }
+
+    /// 元に戻した・やり直したカーソルを置いたことを Vim に知らせる。エディタも同じく知らせて、Normal モードで置ける
+    /// 位置に直してもらう。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
+    /// 知らせはキーが失敗したかを変えない（中の再生が元に戻すでやめたなら、この再生もやめる）
+    fn tell_placed(&mut self, vim: &mut Vim) {
+        let failed = vim.failed;
+        let adjust = self.handle(vim, Event::SelectionChanged);
+        self.apply(&adjust);
+        vim.failed |= failed;
+    }
+
+    /// 写しの履歴に、まだ戻せる（`undo` が false ならやり直せる）段があるか
+    fn can_rewind(&self, undo: bool) -> bool {
+        self.rewind.as_ref().is_some_and(|rewind| {
+            if undo {
+                rewind.history.undo_steps() > 0
+            } else {
+                rewind.history.redo_steps() > 0
+            }
+        })
     }
 
     /// 今のテキストとカーソルで、Vim に `event` を渡す。中で始まる再生（マクロの中の `@b`）には履歴を渡さない
@@ -709,7 +770,6 @@ impl<'a> Replay<'a> {
     /// [`Self::diverged`] にする）
     pub(super) fn apply(&mut self, effects: &[VimEffect]) -> bool {
         let mut rewinds = false;
-        let mut rewound = false;
         for effect in effects {
             if matches!(
                 effect,
@@ -749,10 +809,16 @@ impl<'a> Replay<'a> {
                 VimEffect::Undo | VimEffect::Redo => {
                     rewinds = true;
                     match self.rewind(*effect == VimEffect::Undo) {
-                        Rewound::Applied => rewound = true,
+                        Rewound::Applied => {
+                            if self.key_rewinds == KeyRewinds::None {
+                                self.key_rewinds = KeyRewinds::Rewound;
+                            }
+                        }
                         Rewound::Nothing => {
                             self.exhausted = true;
-                            self.nothing_to_rewind |= !rewound;
+                            if self.key_rewinds == KeyRewinds::None {
+                                self.key_rewinds = KeyRewinds::NothingFirst;
+                            }
                         }
                         Rewound::Failed => {
                             self.diverged = true;

@@ -91,6 +91,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if vim.mode.visual().is_none() {
         vim.selected_through_final_newline = false;
     }
+    let rewind_jumps = std::mem::take(&mut vim.rewind_jumps);
     let one_command = vim.one_command.is_some();
     let visual = vim.mode.visual();
     let pending = vim.pending;
@@ -152,8 +153,15 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
         Event::SelectionChanged => {
             step.vim.label_jump = None;
-            // 元に戻したカーソルをエディタが置いて知らせたら、戻す前に覚えた `''` を決める
-            step.settle_jump_after_insert();
+            if rewind_jumps > 0 {
+                // 回数付きの元に戻すの途中の段: 置いた所を次の段の飛ぶ前の位置として覚える（`''` はまだ決めない）
+                step.vim.rewind_jumps = rewind_jumps - 1;
+                let cursor = step.cursor();
+                step.remember_rewind_jump(cursor);
+            } else {
+                // 元に戻したカーソルをエディタが置いて知らせたら、戻す前に覚えた `''` を決める
+                step.settle_jump_after_insert();
+            }
             step.selection_changed();
             true
         }

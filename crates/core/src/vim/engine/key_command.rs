@@ -197,9 +197,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if steps.is_some_and(|steps| steps < count) {
             self.vim.failed = true;
         }
-        // 戻す段があれば、戻す前のカーソルを飛ぶ前の位置として覚える（戻すものがなければ覚えない。Neovim と同じ）
+        // 戻す段があれば、戻す前のカーソルを飛ぶ前の位置として覚える（戻すものがなければ覚えない。Neovim と同じ）。
+        // 2 段目からは、エディタが前の段を戻して置いたカーソル（Neovim は段ごとに覚える）
         if steps != Some(0) {
             self.remember_rewind_jump(cursor);
+            let rewound = steps.map_or(count, |steps| steps.min(count));
+            self.vim.rewind_jumps = rewound.saturating_sub(1);
         }
         self.out.extend(std::iter::repeat_n(direction, count));
     }

@@ -152,6 +152,28 @@ fn undo_and_redo_remember_the_place_before() {
     }
 }
 
+/// 回数付きの元に戻す・やり直すは、段ごとに戻す前のカーソルを覚える（Neovim の `setpcmark` は段ごと）。戻せる段が
+/// 回数より少なければ、戻した段の分だけ。マクロの中でも同じ
+#[test]
+fn counted_undo_and_redo_remember_the_place_before_each_step() {
+    for (keys, after) in [
+        ("lxjxjl2u''", "x1y\n|abc\nfoo"),
+        ("lxjxjl2u``", "x1y\na|bc\nfoo"),
+        ("lxjxjl2u<C-o>", "x1y\na|bc\nfoo"),
+        ("lxjxjl2u<C-o><C-o>", "x1y\nabc\nfo|o"),
+        ("lxjxjl3u''", "x1y\n|abc\nfoo"),
+        ("lxjxjl2uGl2<C-r>''", "|xy\nac\nfoo"),
+        ("lxjxjlqq2uq''", "x1y\n|abc\nfoo"),
+        ("lxjxjlqq2uqu<C-r><C-r>Gl@q``", "x1y\na|bc\nfoo"),
+        ("lxjxjlqq3uqu<C-r><C-r>Gl@q``", "x1y\na|bc\nfoo"),
+        ("lxjxjlqq3uqu<C-r><C-r>Gl@q<C-o><C-o>", "x1y\nabc\nfo|o"),
+    ] {
+        let mut vim = Harness::new("|x1y\nabc\nfoo");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?}");
+    }
+}
+
 /// マクロの中でも、戻すものがない `u` `Ctrl-R` は飛ぶ前の位置を覚えない（再生の中の Vim は段の数を知らない。
 /// Neovim は `qauq` `qa<C-r>q` のあとの `Gkw@aj<C-o>` で、`G` の前の 1 行目へ）
 #[test]
