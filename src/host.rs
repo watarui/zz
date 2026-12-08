@@ -52,6 +52,17 @@ pub trait Host: Send + Sync {
     /// 読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
 
+    /// [`Self::disk_stamp`] を裏のスレッドで取る（タブに戻ったときに確かめる。つながらないネットワークのファイル
+    /// システムでも、タブを選ぶ・ウインドウに戻るたびに画面を止めない）
+    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>>;
+
+    /// [`Self::load_file_as`] を裏のスレッドで読む（タブに戻ったときに、ほかで書き換えられたファイルを読み直す）
+    fn load_file_as_in_background(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> HostFuture<Result<DecodedFile, LoadError>>;
+
     /// ファイルのアクセス権
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode>;
 
@@ -189,6 +200,20 @@ impl Host for Disk {
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         crate::file::stamp(path)
+    }
+
+    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>> {
+        let path = path.to_path_buf();
+        Box::pin(smol::unblock(move || crate::file::stamp(&path)))
+    }
+
+    fn load_file_as_in_background(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> HostFuture<Result<DecodedFile, LoadError>> {
+        let path = path.to_path_buf();
+        Box::pin(smol::unblock(move || crate::file::load_as(&path, encoding)))
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

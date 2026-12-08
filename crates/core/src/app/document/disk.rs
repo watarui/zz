@@ -36,6 +36,20 @@ impl DiskStamp {
     }
 }
 
+/// 裏でディスクに尋ねる（タブに戻ったときに印を取る・読み直す）のを始めたときの付帯情報の世代
+/// （[`super::Document::disk_ticket`]）。結果が届いたときに今の世代と違えば、その間に保存・読み直し・編集（文字コード・
+/// 改行コードの変更も）があったので、結果は古い: 保存の前に取った印を保存のあとで比べると、保存した自分の書き込みを
+/// ほかの書き換えと見誤る。読み直しが届くまでに打った文字を、読み直しで消してしまう
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskTicket {
+    /// テキストの世代（編集・読み直しで進む）
+    pub(super) generation: u64,
+    /// 保存した回数
+    pub(super) saves: u64,
+    /// 保存していない変更があるか（文字コード・改行コードを変えても、テキストの世代は進まない）
+    pub(super) changes: super::Changes,
+}
+
 /// 自分のファイルへの保存で、何を押し切るか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveForce {

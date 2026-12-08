@@ -1635,6 +1635,35 @@ fn returning_answers_again_when_the_unsaved_changes_come_or_go() {
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), told);
 }
 
+/// 裏でディスクに尋ねた結果が古いかを見分ける世代は、保存・読み直し・編集（文字コードを変えたのも）で変わり、
+/// タブに戻る・カーソルを動かす・読み取り専用を切り替えるでは変わらない
+#[test]
+fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let ticket = file.disk_ticket();
+    for event in [
+        DocumentEvent::CursorMoved(3),
+        returned(Some(stamp(1, 4))),
+        DocumentEvent::ToggleReadOnly,
+        DocumentEvent::ToggleReadOnly,
+    ] {
+        file.handle(event.clone(), &config());
+        assert_eq!(file.disk_ticket(), ticket, "{event:?}");
+    }
+    for event in [
+        edited(1),
+        saved_with(Some(stamp(2, 4))),
+        // 同じ印で保存し直しても（時刻の粗いファイルシステム）
+        saved_with(Some(stamp(2, 4))),
+        reloaded_with(Some(stamp(3, 4))),
+        DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+    ] {
+        let before = file.disk_ticket();
+        file.handle(event.clone(), &config());
+        assert_ne!(file.disk_ticket(), before, "{event:?}");
+    }
+}
+
 /// ほかで書き換えられたので読み直したときは、カーソルを読む前と同じ行と列に置き（読み直したテキストの端に丸める）、
 /// 読み直したと知らせる。頼まれて読み直したとき（`:e!`）は先頭へ置き、知らせない（開き直したと Shell が知らせる）
 #[test]

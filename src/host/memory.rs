@@ -77,6 +77,9 @@ pub struct MemoryHost {
     loads: Mutex<HashMap<PathBuf, usize>>,
     /// ディスクの印を取った（stat した）回数（たどったあとのパスごと。ファイルがなかったときも数える）
     stamps: Mutex<HashMap<PathBuf, usize>>,
+    /// 裏で読むもの（ディスクの印・読み直し）を待たせているなら、渡すのを待っている結果（頼まれた順。
+    /// [`MemoryHost::hold_background`]）。`None` ならすぐ渡す
+    held: Mutex<Option<Vec<Delivery>>>,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
     /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
@@ -84,6 +87,9 @@ pub struct MemoryHost {
     /// ホームフォルダ（既定は決まっていない）
     home: Option<PathBuf>,
 }
+
+/// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
+type Delivery = Box<dyn FnOnce() + Send>;
 
 /// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
 struct PendingCommand {
@@ -343,6 +349,44 @@ impl MemoryHost {
             .unwrap_or(0)
     }
 
+    /// 裏で読むもの（ディスクの印・読み直し）を、[`Self::release_background`] まで渡さずに待たせる。渡す値は頼まれた
+    /// ときのもの（印を取った・読んだあとで、結果が届くまでの間に保存・編集を挟む順を作る）
+    pub fn hold_background(&self) {
+        lock(&self.held).get_or_insert_with(Vec::new);
+    }
+
+    /// 待たせていた裏の結果を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
+    pub fn release_background(&self) -> usize {
+        let pending = lock(&self.held)
+            .as_mut()
+            .map_or_else(Vec::new, std::mem::take);
+        let count = pending.len();
+        for deliver in pending {
+            deliver();
+        }
+        count
+    }
+
+    /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
+    fn in_background<T: Send + 'static>(&self, value: T) -> HostFuture<T> {
+        let mut held = lock(&self.held);
+        let Some(pending) = held.as_mut() else {
+            return Box::pin(std::future::ready(value));
+        };
+        let (sender, receiver) = smol::channel::bounded(1);
+        pending.push(Box::new(move || {
+            // 待っている側がもういなければ（タブを閉じた）捨てる
+            let _ = sender.try_send(value);
+        }));
+        Box::pin(async move {
+            match receiver.recv().await {
+                Ok(value) => value,
+                // 渡さないまま捨てた（テストが終わった）: 届かない
+                Err(_) => std::future::pending().await,
+            }
+        })
+    }
+
     /// そのファイルのディスクの印を取った回数
     pub fn stamps(&self, path: &Path) -> usize {
         lock(&self.stamps)
@@ -440,6 +484,20 @@ impl Host for MemoryHost {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
             len: u64::try_from(len).unwrap_or(u64::MAX),
         })
+    }
+
+    /// 頼まれたときに取る（数える）。待たせていれば、渡すまで届かない（[`MemoryHost::hold_background`]）
+    fn disk_stamp_in_background(&self, path: &Path) -> HostFuture<Option<DiskStamp>> {
+        self.in_background(self.disk_stamp(path))
+    }
+
+    /// 頼まれたときに読む（数える）。待たせていれば、渡すまで届かない
+    fn load_file_as_in_background(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> HostFuture<Result<DecodedFile, LoadError>> {
+        self.in_background(self.load_file_as(path, encoding))
     }
 
     fn file_mode(&self, path: &Path) -> std::io::Result<FileMode> {

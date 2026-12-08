@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
+    Changes, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
 use zz_core::sheet::line_endings;
 use zz_core::vim::{ModeKind, Overwrite};
@@ -77,7 +77,7 @@ impl DocumentView {
             self.ask_and_save(after, force.overwrite(), window, cx);
             return;
         };
-        let verdict = self.judge_save(force);
+        let (verdict, now) = self.judge_save_now(force);
         // `:wq` `:x` `ZZ` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）も
         // ないなら、書かずに閉じる（Vim の `:x` `ZZ` は変更がなければ書かない。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
@@ -89,7 +89,7 @@ impl DocumentView {
         }
         match verdict {
             SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
-            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(&path),
+            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(&path, now),
             SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
                 if self.write_to(path, force.overwrite(), window, cx) {
                     if verdict == SaveVerdict::WriteOverOtherChanges {
@@ -103,21 +103,29 @@ impl DocumentView {
 
     /// このタブのファイルに保存するか（ディスクの今の印を 1 度だけ取って、付帯情報が決める。`:wa` も使う）
     pub fn judge_save(&self, force: SaveForce) -> SaveVerdict {
+        self.judge_save_now(force).0
+    }
+
+    /// [`Self::judge_save`] と、比べたディスクの今の印（止めたときにログに書く）。
+    ///
+    /// 印は画面のスレッドで取る（タブに戻ったときの確かめと違い、裏に回さない）: 書く直前の印と比べないと、その間の
+    /// ほかの書き換えを黙って上書きする。タブに戻ったときに裏で取り始めた印は待たず、ここで取り直す
+    fn judge_save_now(&self, force: SaveForce) -> (SaveVerdict, Option<DiskStamp>) {
         let now = self
             .document
             .path()
             .and_then(|path| self.host.disk_stamp(path));
-        self.document.judge_save(force, now)
+        (self.document.judge_save(force, now), now)
     }
 
-    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。ログはふだんも残る info の行なので、
-    /// ファイルの名前だけにしてフォルダの名前は書かない）
-    fn show_changed_on_disk(&mut self, path: &Path) {
+    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。`now` は判定に使ったディスクの今の印。
+    /// ログはふだんも残る info の行なので、ファイルの名前だけにしてフォルダの名前は書かない）
+    fn show_changed_on_disk(&mut self, path: &Path, now: Option<DiskStamp>) {
         log::info!(
             "external change: not saved, {} was changed elsewhere since it was read (read {:?}, now {:?})",
             crate::logger::name_of(path),
             self.document.disk(),
-            self.host.disk_stamp(path)
+            now
         );
         self.show_notice(&DocumentNotice::ChangedOnDisk(self.config.keymap));
     }

@@ -351,6 +351,35 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
     );
 }
 
+/// `:` を閉じると、Ex のコマンドより先に戻ったときの確かめを始める（印は裏で取る）。`:w` はその結果を待たずに
+/// 自分で今の印を取るので、届く前でもほかの書き換えを上書きしない。届いたら、変更のないタブなので読み直す
+#[gpui_kit::test]
+fn write_from_the_command_line_does_not_wait_for_the_check_and_does_not_overwrite(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    host.write_file("/w/a.txt", "from vim\n");
+    host.hold_background();
+    let stamps = host.stamps(Path::new("/w/a.txt"));
+    run_command(cx, "w");
+    // 閉じたときの確かめ（裏）と、`:w` の判定（画面のスレッド）の 2 回
+    assert_eq!(host.stamps(Path::new("/w/a.txt")) - stamps, 2);
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(
+        shown_message(&workspace, cx).as_deref(),
+        Some(CHANGED_ELSEWHERE_VIM)
+    );
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("from vim\n")
+    );
+}
+
 /// 差分のタブはファイルではない一覧なので確かめない（ウインドウに戻っても、ディスクの印を取らず、比べたときの
 /// 一覧のまま）。ファイルのタブは、選んだときに確かめる
 #[gpui_kit::test]

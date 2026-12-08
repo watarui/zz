@@ -26,7 +26,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod disk;
 
-pub use disk::{DiskStamp, SaveForce, SaveVerdict};
+pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
 
 use crate::cli::Position;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
@@ -533,6 +533,8 @@ pub struct Document {
     size: TextSize,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
+    /// 保存した回数（裏でディスクに尋ねた結果が古いかの判定に使う: [`DiskTicket`]）
+    saves: u64,
     /// CSV / TSV の見出しにする行（0 始まり）。`None` は見出しなし
     header_row: Option<usize>,
     /// 次に届くテキストの変化が何によるものか
@@ -598,6 +600,7 @@ impl Document {
             options: ViewOptions::default(),
             size: TextSize::Ordinary,
             generation: 0,
+            saves: 0,
             header_row: Some(0),
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
@@ -829,6 +832,17 @@ impl Document {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// 裏でディスクに尋ねる（タブに戻ったときに印を取る・読み直す）のを始めるときの世代。結果が届いたときに今の
+    /// 世代と比べ、違えば結果を捨てる（[`DiskTicket`]）
+    #[must_use]
+    pub fn disk_ticket(&self) -> DiskTicket {
+        DiskTicket {
+            generation: self.generation,
+            saves: self.saves,
+            changes: self.changes(),
+        }
     }
 
     /// CSV / TSV の見出しにする行（0 始まり。ふつうは 1 行目）。`None` は見出しなし
@@ -1087,6 +1101,7 @@ impl Document {
         self.revision = revision;
         self.saved = Some(revision);
         self.format_changed = false;
+        self.saves += 1;
         // 次の保存は、いま書いたものと比べる
         self.disk = disk;
         self.noticed = None;

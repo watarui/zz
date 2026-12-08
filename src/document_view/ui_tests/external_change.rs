@@ -274,6 +274,20 @@ fn forced_saves_read_the_disk_as_often_as_a_plain_save(cx: &mut TestAppContext) 
     assert_eq!(host.stamps(path) - before, plain, "saving overwriting");
 }
 
+/// 止めた保存も、ディスクの印は 1 度だけ取る（ログに書く今の印は、判定に使ったもの）
+#[gpui_kit::test]
+fn a_blocked_save_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
+    // ふだんの起動と同じく info の行を書く細かさにして、ログの引数も求めさせる（テストには書き出し先がないので、
+    // ほかのテストも何も書かない）
+    log::set_max_level(log::LevelFilter::Info);
+    let (host, _view, cx) = edited_then_changed_elsewhere(cx);
+    let path = Path::new("/w/a.txt");
+    let before = host.stamps(path);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(host.stamps(path) - before, 1);
+}
+
 /// `:e!` で読み直すとき、ディスクの印は 1 度だけ取る（読み直したあとの印と、ほかで書き換えられていたかの
 /// ログは、同じ印から出す）
 #[gpui_kit::test]
@@ -385,6 +399,88 @@ fn returning_tells_a_tab_with_changes_once_and_keeps_its_text(cx: &mut TestAppCo
     return_to(&view, cx);
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
     assert_eq!(text(&view, cx), "bc\n");
+}
+
+// MARK: 裏で取る印と読み直しの順
+
+/// 待たせていた裏の結果（ディスクの印・読み直し）を、待っているものがなくなるまで渡す
+fn release_background(host: &MemoryHost, cx: &mut VisualTestContext) {
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+}
+
+/// 戻ったときの印は裏で取り、届くまで画面は待たない。届いてから読み直す
+#[gpui_kit::test]
+fn returning_reads_the_stamp_in_the_background(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "from vim\n");
+    host.hold_background();
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    release_background(&host, cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+}
+
+/// 戻ったときに取り始めた印が、保存のあとで届いても、保存した自分の書き込みをほかの書き換えと見誤らない
+/// （保存の前の印なので捨てる）: 読み直さず、次の保存も止めない
+#[gpui_kit::test]
+fn a_stamp_taken_before_a_save_is_dropped(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    host.hold_background();
+    return_to(&view, cx);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    let loads = host.loads(Path::new("/w/a.txt"));
+    release_background(&host, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), loads);
+    assert!(message(&view, cx).0.starts_with("Saved"));
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
+    assert!(message(&view, cx).0.starts_with("Saved"));
+}
+
+/// 読み直しが届くまでに打った文字は、読み直しで消さない（届いた読み直しは捨てる）。次に戻ったときは、変更が
+/// あるので知らせる
+#[gpui_kit::test]
+fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "from vim\n");
+    host.hold_background();
+    return_to(&view, cx);
+    // 印が届き、読み直しを頼んだ（読んだものはまだ届かない）
+    assert_eq!(host.release_background(), 1);
+    cx.run_until_parked();
+    keys(cx, "x");
+    release_background(&host, cx);
+    assert_eq!(text(&view, cx), "bc\n");
+    assert!(unsaved(&view, cx));
+    return_to(&view, cx);
+    release_background(&host, cx);
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert_eq!(text(&view, cx), "bc\n");
+}
+
+/// 戻ったときの印が届く前に `:w` しても、`:w` は自分で今の印を取って決める（ほかの書き換えを上書きしない）。
+/// 届いたら、変更のないタブなので読み直す
+#[gpui_kit::test]
+fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "from vim\n");
+    host.hold_background();
+    return_to(&view, cx);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    release_background(&host, cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
 /// 知らせたあとに元に戻して保存していない変更がなくなったら、同じ書き換えでも、次に戻ったときに読み直す
