@@ -152,6 +152,17 @@ fn undo_and_redo_remember_the_place_before() {
     }
 }
 
+/// マクロの中でも、戻すものがない `u` `Ctrl-R` は飛ぶ前の位置を覚えない（再生の中の Vim は段の数を知らない。
+/// Neovim は `qauq` `qa<C-r>q` のあとの `Gkw@aj<C-o>` で、`G` の前の 1 行目へ）
+#[test]
+fn rewinding_nothing_in_a_macro_remembers_no_place() {
+    for keys in ["qauqGkw@aj<C-o>", "qa<C-r>qGkw@aj<C-o>"] {
+        let mut vim = Harness::new("|abc def\nxyz uvw\nfoo");
+        vim.keys(keys);
+        assert_eq!(vim.marked(), "|abc def\nxyz uvw\nfoo", "{keys:?}");
+    }
+}
+
 /// たどれなければ失敗する（マクロはそこで止まる）
 #[test]
 fn going_nowhere_fails() {

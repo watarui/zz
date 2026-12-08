@@ -394,6 +394,9 @@ pub(super) struct Replay<'a> {
     /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
     /// 再生はそこでやめる。[`Self::run`] が読んで下ろす）
     exhausted: bool,
+    /// 直前に当てた依頼の最初の元に戻す・やり直すに、戻す（やり直す）段がなかった。再生の中の Vim は段の数を
+    /// 知らずに飛ぶ前の位置を覚えるので、[`Self::run`] が取り消す（Neovim は戻す段がなければ覚えない）
+    nothing_to_rewind: bool,
 }
 
 /// 再生の中の元に戻す・やり直すを、履歴の写しで当てた結果
@@ -500,6 +503,7 @@ impl<'a> Replay<'a> {
             empty_last_line: step.vim.empty_last_line(),
             diverged: false,
             exhausted: false,
+            nothing_to_rewind: false,
         }
     }
 
@@ -656,9 +660,13 @@ impl<'a> Replay<'a> {
             vim.failed = true;
             return Vec::new();
         }
+        let jumps = vim.kept_jumps();
         let effects = self.handle(vim, event);
         self.empty_last_line = vim.empty_last_line();
         let rewinds = self.apply(&effects);
+        if std::mem::take(&mut self.nothing_to_rewind) {
+            vim.restore_jumps(jumps);
+        }
         self.change_from = None;
         if let Some(after) = self.landing.take() {
             let at = vim.cursor_after_rewind(&self.buffer, after);
@@ -701,6 +709,7 @@ impl<'a> Replay<'a> {
     /// [`Self::diverged`] にする）
     pub(super) fn apply(&mut self, effects: &[VimEffect]) -> bool {
         let mut rewinds = false;
+        let mut rewound = false;
         for effect in effects {
             if matches!(
                 effect,
@@ -740,8 +749,11 @@ impl<'a> Replay<'a> {
                 VimEffect::Undo | VimEffect::Redo => {
                     rewinds = true;
                     match self.rewind(*effect == VimEffect::Undo) {
-                        Rewound::Applied => {}
-                        Rewound::Nothing => self.exhausted = true,
+                        Rewound::Applied => rewound = true,
+                        Rewound::Nothing => {
+                            self.exhausted = true;
+                            self.nothing_to_rewind |= !rewound;
+                        }
                         Rewound::Failed => {
                             self.diverged = true;
                             break;
