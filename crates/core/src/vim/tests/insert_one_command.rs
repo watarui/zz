@@ -116,6 +116,10 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab|c\n", "yli<C-o>VgpZ<Esc>", "c|Z\n"),
     ("|abc\n", "ly$i<C-o>VgpZ<Esc>", "bc|Z\n"),
     ("|abc", "ly$i<C-o>VgpZ<Esc>", "bc|Z"),
+    // 行末から（`A`）なら、貼った行の最後の文字に戻ったときだけ行末へ（Neovim の `ins_at_eol`）
+    ("ab|c\nxy", "ylA<C-o>VpZ<Esc>", "c|Z\nxy"),
+    ("|abc\nxy", "yyA<C-o>VpZ<Esc>", "|Zabc\nxy"),
+    ("|abc\nxy", "ylA<C-o>VgpZ<Esc>", "a\n|Zxy"),
     // 何も打っていない自動の字下げは消す（列は字下げの後ろのまま）
     ("    a|b\ncd", "o<C-o>:<Esc>y<Esc>", "    ab\n|y\ncd"),
     ("    a|b\ncd", "o<C-o>ky<Esc>", "    |yab\n\ncd"),
