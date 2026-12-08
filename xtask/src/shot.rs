@@ -1,7 +1,7 @@
 //! `cargo xtask shot`: 場面（`scenes/*.toml`）を、ウインドウを出さずに zz のプロセスの中で流して絵を撮る（Linux と macOS）。
 //!
 //! ```sh
-//! cargo xtask shot                    # scenes/ の場面を全部（scenes/os/ は流さない。そちらは `cargo xtask shot-os`）
+//! cargo xtask shot                    # scenes/ の場面を全部
 //! cargo xtask shot key-guide-top      # 名前を選んで
 //! cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）

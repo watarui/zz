@@ -25,7 +25,7 @@ const DEFAULT_WAIT_LOG_MS: u64 = 5000;
 /// ウインドウが出てから最初の手順までの既定の待ち（ms）
 const DEFAULT_STARTUP_WAIT_MS: u64 = 500;
 
-/// 場面全体の既定の上限（秒）。これを過ぎると sway と zz は自分で止まる（xtask が途中で落ちたときの後始末）
+/// 場面全体の既定の上限（秒）。これを過ぎると zz は場面を止める（xtask もそれより長くは待たない）
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
 
 /// 読み取った場面
@@ -35,8 +35,6 @@ pub struct Scene {
     pub about: String,
     /// 画面の大きさ（論理ピクセル。幅・高さ）
     pub size: [u32; 2],
-    /// 拡大率（1 なら絵は `size` と同じ画素数。2 なら縦横 2 倍）
-    pub scale: f64,
     /// zz の設定ファイル（`config.toml`）の中身。`None` なら作らない
     pub config: Option<String>,
     /// `ZZ_LOG` に入れる細かさ
@@ -71,7 +69,7 @@ pub enum Step {
     Keys {
         /// 送るキー（OS ごとに書き分けられる）
         keys: Keys,
-        /// 送る回数（`j` を押し続けるなど。1 回ごとに sway が受け取り終えるのを待つ）
+        /// 送る回数（`j` を押し続けるなど）
         repeat: usize,
         /// 送ったあとの待ち（ms）
         after_ms: u64,
@@ -117,27 +115,20 @@ pub enum Step {
         /// 上限（ms）
         timeout_ms: u64,
     },
-    /// ウインドウの大きさを変える（論理ピクセル。幅・高さ。アプリの中で流すときだけ）
+    /// ウインドウの大きさを変える（論理ピクセル。幅・高さ）
     Resize {
         /// 新しい大きさ
         size: [u32; 2],
         /// 変えたあとの待ち（ms）
         after_ms: u64,
     },
-    /// `HOME` の中のファイルを写す（ほかのアプリがファイルを書き換えた、の代わり。アプリの中で流すときだけ）
+    /// `HOME` の中のファイルを写す（ほかのアプリがファイルを書き換えた、の代わり）
     Copy {
         /// 元（`HOME` からの相対パス）
         from: String,
         /// 先（`HOME` からの相対パス）
         to: String,
         /// 写したあとの待ち（ms）
-        after_ms: u64,
-    },
-    /// sway の命令（`swaymsg` に渡す。OS 越しに流す場面だけ）
-    Sway {
-        /// 命令
-        command: String,
-        /// 送ったあとの待ち（ms）
         after_ms: u64,
     },
 }
@@ -237,8 +228,6 @@ pub enum Target {
     Line(usize),
     /// 表のセル（`B3`。ステータスバーに出す名前と同じ）
     Cell(String),
-    /// 座標（論理ピクセル。画面の左上から）。OS 越しに流す場面だけ
-    At([f64; 2]),
 }
 
 impl std::fmt::Display for Target {
@@ -247,18 +236,8 @@ impl std::fmt::Display for Target {
             Self::Named(name) => write!(f, "{name:?}"),
             Self::Line(line) => write!(f, "editor line {line}"),
             Self::Cell(cell) => write!(f, "table cell {cell}"),
-            Self::At(at) => write!(f, "at {at:?}"),
         }
     }
-}
-
-/// 場面を流す仕組み
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Runner {
-    /// zz のプロセスの中で、ウインドウを出さずに流す（`cargo xtask shot`。ふだんの場面）
-    InApp,
-    /// 本物の zz に OS 越しにキーとクリックを送る（`cargo xtask shot-os`。Linux の sway。`scenes/os/` の場面）
-    Os,
 }
 
 /// マウスのボタン
@@ -270,54 +249,7 @@ pub enum Button {
     Middle,
 }
 
-impl Button {
-    /// Linux の入力のボタンの番号（`linux/input-event-codes.h` の `BTN_*`）
-    #[must_use]
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Left => 0x110,
-            Self::Right => 0x111,
-            Self::Middle => 0x112,
-        }
-    }
-}
-
 impl Step {
-    /// `runner` で流せる手順か。流せなければ、どうすればよいかを書いた文
-    ///
-    /// # Errors
-    ///
-    /// アプリの中で流すときの `sway` と座標のクリック、OS 越しに流すときの名前のクリック・`resize`・`copy`
-    pub fn check_runner(&self, runner: Runner) -> Result<(), String> {
-        match (runner, self) {
-            (Runner::InApp, Self::Sway { command, .. }) => Err(format!(
-                "`sway = {command:?}` runs only in OS scenes (scenes/os/, cargo xtask shot-os); \
-                 in the app use `resize` or `copy`"
-            )),
-            (
-                Runner::InApp,
-                Self::Click {
-                    target: Target::At(at),
-                    ..
-                },
-            ) => Err(format!(
-                "`click = {at:?}` (a position) runs only in OS scenes (scenes/os/, cargo xtask shot-os); \
-                 in the app click by name (`click = \"status-bar.read-only\"`)"
-            )),
-            (
-                Runner::Os,
-                Self::Click {
-                    target: Target::Named(_) | Target::Line(_) | Target::Cell(_),
-                    ..
-                },
-            ) => Err("OS scenes click by position (`click = [x, y]`)".to_string()),
-            (Runner::Os, Self::Resize { .. } | Self::Copy { .. }) => {
-                Err("`resize` and `copy` run only in the app (cargo xtask shot)".to_string())
-            }
-            _ => Ok(()),
-        }
-    }
-
     /// `result.txt` に書く 1 行の説明
     #[must_use]
     pub fn describe(&self) -> String {
@@ -351,7 +283,6 @@ impl Step {
                 count,
                 timeout_ms,
             } => format!("wait_log {text:?} x{count} (up to {timeout_ms} ms)"),
-            Self::Sway { command, .. } => format!("sway {command:?}"),
         }
     }
 }
@@ -368,7 +299,6 @@ pub fn shot_file_name(step_number: usize, name: &str) -> String {
 struct RawScene {
     about: String,
     size: Option<[u32; 2]>,
-    scale: Option<f64>,
     config: Option<String>,
     log_level: Option<String>,
     #[serde(default)]
@@ -423,7 +353,7 @@ fn keys_of(raw: RawKeys) -> Result<Keys, String> {
     }
 }
 
-/// `click` の TOML の形（座標・名前・部品の中の位置）
+/// `click` の TOML の形（名前・部品の中の位置。座標は読んで断る）
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum RawClick {
@@ -442,7 +372,10 @@ struct RawClickOn {
 
 fn target_of(raw: RawClick) -> Result<Target, String> {
     match raw {
-        RawClick::At(at) => Ok(Target::At(at)),
+        // 座標で押すと、OS やフォントで配置が違うと外れる（外れても場面は気づけない）
+        RawClick::At(at) => Err(format!(
+            "click: {at:?} is a position; click by name (`click = \"status-bar.read-only\"`)"
+        )),
         RawClick::Named(name) if is_element_name(&name) => Ok(Target::Named(name)),
         RawClick::Named(name) => Err(format!(
             "click: {name:?} is not a name like \"status-bar.read-only\" \
@@ -525,7 +458,6 @@ struct RawStep {
     shot: Option<String>,
     log: Option<String>,
     wait_log: Option<String>,
-    sway: Option<String>,
     resize: Option<[u32; 2]>,
     copy: Option<[String; 2]>,
     wheel: Option<i32>,
@@ -549,10 +481,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     if size.contains(&0) {
         return Err(format!("size must not be zero: {size:?}"));
     }
-    let scale = raw.scale.unwrap_or(1.0);
-    if !(scale > 0.0 && scale <= 4.0) {
-        return Err(format!("scale must be in (0, 4]: {scale}"));
-    }
     let files = raw
         .file
         .into_iter()
@@ -567,7 +495,6 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     Ok(Scene {
         about: raw.about,
         size,
-        scale,
         config: raw.config,
         log_level: raw
             .log_level
@@ -718,9 +645,6 @@ fn step(raw: RawStep) -> Result<Step, String> {
     } else if raw.count.is_some() {
         return Err("`count` goes with `wait_log`".to_string());
     }
-    if let Some(command) = raw.sway {
-        actions.push(Step::Sway { command, after_ms });
-    }
     if let Some(size) = raw.resize {
         if size.contains(&0) {
             return Err(format!("resize must not be zero: {size:?}"));
@@ -757,21 +681,19 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
                     | Step::Click { .. }
                     | Step::Move { .. }
                     | Step::Wheel { .. }
-                    | Step::Sway { .. }
                     | Step::Resize { .. }
                     | Step::Copy { .. }
             )
         })
     {
         return Err(
-            "`after` goes with `keys`, `click`, `move`, `wheel`, `sway`, `resize` or `copy`"
-                .to_string(),
+            "`after` goes with `keys`, `click`, `move`, `wheel`, `resize` or `copy`".to_string(),
         );
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, click, move, wheel, wait, shot, log, wait_log, sway, resize, copy"
+            "write one of keys, click, move, wheel, wait, shot, log, wait_log, resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -818,7 +740,7 @@ wait_log = "opened"
 timeout = 2000
 
 [[step]]
-click = [10.5, 20]
+click = "status-bar.read-only"
 button = "right"
 
 [[step]]
@@ -828,14 +750,13 @@ move = [1, 2]
 wait = 100
 
 [[step]]
-sway = "floating enable"
+resize = [400, 600]
 "##;
 
     #[test]
     fn reads_every_kind_of_item() {
         let scene = parse(EXAMPLE).unwrap();
         assert_eq!(scene.size, [1024, 600]);
-        assert!((scene.scale - 1.0).abs() < f64::EPSILON);
         assert_eq!(scene.open, ["sample.txt"]);
         assert_eq!(scene.config.as_deref(), Some("[log]\nlevel = \"debug\"\n"));
         assert_eq!(scene.log_level, "debug");
@@ -869,7 +790,7 @@ sway = "floating enable"
         assert_eq!(
             scene.steps[5],
             Step::Click {
-                target: Target::At([10.5, 20.0]),
+                target: Target::Named("status-bar.read-only".to_string()),
                 button: Button::Right,
                 after_ms: DEFAULT_AFTER_MS
             }
@@ -917,7 +838,8 @@ sway = "floating enable"
         assert!(parse("about = \"x\"\n[[file]]\nname = \"/etc/a\"\nlines = 1").is_err());
         assert!(parse("about = \"x\"\n[[file]]\nname = \"../a\"\nlines = 1").is_err());
         assert!(parse("about = \"x\"\nsize = [0, 1]").is_err());
-        assert!(parse("about = \"x\"\nscale = 0.0").is_err());
+        // もうない項目（拡大率は再生器が決める）
+        assert!(parse("about = \"x\"\nscale = 2.0").is_err());
     }
 
     #[test]
@@ -1101,8 +1023,7 @@ sway = "floating enable"
             "about = \"x\"\n\
              [[step]]\nclick = \"status-bar.read-only\"\n\
              [[step]]\nclick = { on = \"editor\", line = 30 }\n\
-             [[step]]\nclick = { on = \"table\", cell = \"b3\" }\n\
-             [[step]]\nclick = [1, 2]\nbutton = \"right\"",
+             [[step]]\nclick = { on = \"table\", cell = \"b3\" }\nbutton = \"right\"",
         )
         .unwrap();
         let targets: Vec<_> = scene
@@ -1119,7 +1040,6 @@ sway = "floating enable"
                 Target::Named("status-bar.read-only".to_string()),
                 Target::Line(30),
                 Target::Cell("B3".to_string()),
-                Target::At([1.0, 2.0]),
             ]
         );
         assert_eq!(
@@ -1127,8 +1047,7 @@ sway = "floating enable"
             "click Left \"status-bar.read-only\""
         );
         assert_eq!(scene.steps[1].describe(), "click Left editor line 30");
-        assert_eq!(scene.steps[2].describe(), "click Left table cell B3");
-        assert_eq!(scene.steps[3].describe(), "click Right at [1.0, 2.0]");
+        assert_eq!(scene.steps[2].describe(), "click Right table cell B3");
     }
 
     #[test]
@@ -1147,6 +1066,9 @@ sway = "floating enable"
             assert!(step(&format!("{name:?}")).is_err(), "{name}");
         }
         assert!(step("\"find-bar.replace-all\"").is_ok());
+        // 座標では押せない（配置が OS やフォントで違うと外れる）
+        let position = step("[1, 2]").unwrap_err();
+        assert!(position.contains("click by name"), "{position}");
         // 行は 1 から、セルは英字と 0 で始まらない数字
         assert!(step("{ on = \"editor\", line = 0 }").is_err());
         assert!(step("{ on = \"table\", cell = \"B0\" }").is_err());
@@ -1187,34 +1109,6 @@ sway = "floating enable"
         assert!(step("copy = [\"/etc/passwd\", \"a\"]").is_err());
         assert!(step("copy = [\"a\", \"../a\"]").is_err());
         assert!(step("copy = [\"a\"]").is_err());
-    }
-
-    #[test]
-    fn each_runner_refuses_the_steps_it_cannot_do() {
-        let steps = parse(
-            "about = \"x\"\n\
-             [[step]]\nsway = \"exec true\"\n\
-             [[step]]\nclick = [1, 2]\n\
-             [[step]]\nclick = \"status-bar.key-guide\"\n\
-             [[step]]\nresize = [400, 600]\n\
-             [[step]]\ncopy = [\"a\", \"b\"]\n\
-             [[step]]\nkeys = \"j\"",
-        )
-        .unwrap()
-        .steps;
-        let allowed = |runner: Runner| -> Vec<bool> {
-            steps
-                .iter()
-                .map(|step| step.check_runner(runner).is_ok())
-                .collect()
-        };
-        assert_eq!(
-            allowed(Runner::InApp),
-            [false, false, true, true, true, true]
-        );
-        assert_eq!(allowed(Runner::Os), [true, true, false, false, false, true]);
-        let sway = steps[0].check_runner(Runner::InApp).unwrap_err();
-        assert!(sway.contains("shot-os"), "{sway}");
     }
 
     #[test]

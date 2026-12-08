@@ -60,7 +60,7 @@ smol = "2.0.2"
 zz-scene = { path = "crates/scene", optional = true }
 
 [features]
-# 画面を出さずに場面を流して絵を撮る入口（macOS の `cargo xtask shot-mac` が付けて作る。配布物には入れない）。
+# 画面を出さずに場面を流して絵を撮る入口（`cargo xtask shot` が付けて作る。配布物には入れない）。
 # ウインドウは上流の試験用の土台（画面を出さないウインドウと本物の描画）の上に作る
 scene-player = ["gpui-kit/test-support", "dep:zz-scene"]
 

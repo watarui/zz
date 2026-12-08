@@ -16,11 +16,10 @@
 //!   読み替えはせず、キーの割り当てもふつうの起動と同じまま。流している OS のキーがなければ場面を止める
 //! - クリック: 押す所は名前で指す（[`zz_scene::scene::Target`]）。`status-bar.read-only` は、`status-bar` の id を持つ
 //!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行・表の
-//!   セルは、その部品に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める。座標のクリックは断る
-//!   （OS で配置が違うと外れるため。座標は OS 越しの場面だけ）
+//!   セルは、その部品に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
+//!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
-//! - できない手順（`sway`）は、流す前に場面を止める（`ABORT`）。ウインドウの大きさは `resize`、ほかのアプリの
-//!   書き込みは `copy` で代わりにする
+//! - ウインドウの大きさは `resize`、ほかのアプリの書き込みは `copy` で変える
 //! - `HOME` が一時フォルダ（[`std::env::temp_dir`]）の中でなければ流さない。場面は設定・セッションを書き換えるので、
 //!   ふだんの `HOME` で流すと利用者の設定を壊す
 //!
@@ -41,7 +40,7 @@ use gpui_kit::{
 };
 use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
-use zz_scene::scene::{self, Button, Os, Runner, Scene, Step, Target};
+use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
 
 use crate::workspace::Workspace;
 
@@ -101,9 +100,7 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     crate::instrument::started();
     crate::logger::init();
     let mut report = Report::new(&scene);
-    // アプリの中でできない手順（`sway`・座標のクリック）があれば、起動する前に止める
-    let checked = check_steps(&scene);
-    match checked.and_then(|()| Player::start(&scene, &requests)) {
+    match Player::start(&scene, &requests) {
         Ok(mut player) => {
             if let Err(error) = player.play(&scene, out, &mut report) {
                 let _ = writeln!(report.text, "ABORT {error}");
@@ -140,16 +137,7 @@ fn check_home() -> Result<(), String> {
     }
 }
 
-/// 場面の手順が全部アプリの中でできること
-fn check_steps(scene: &Scene) -> Result<(), String> {
-    for (index, step) in scene.steps.iter().enumerate() {
-        step.check_runner(Runner::InApp)
-            .map_err(|error| format!("step {}: {error}", index + 1))?;
-    }
-    Ok(())
-}
-
-/// 1 場面の結果（`result.txt` の形は Linux の `cargo xtask shot` と同じ）
+/// 1 場面の結果（`result.txt`）
 struct Report {
     text: String,
     failed: usize,
@@ -355,7 +343,6 @@ impl Player {
                 copy_in_home(from, to)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
-            Step::Sway { .. } => step.check_runner(Runner::InApp)?,
         }
         Ok(Ok(String::new()))
     }
@@ -451,9 +438,6 @@ impl Player {
             Target::Line(_) | Target::Cell(_) => {
                 Err(format!("clicking {target} is not supported yet"))
             }
-            Target::At(at) => Err(format!(
-                "a click at a position ({at:?}) runs only in OS scenes; click by name"
-            )),
         }
     }
 

@@ -13,8 +13,7 @@
 //! - アプリのショートカットのように OS で違うキーは、手順に `keys.linux = "<C-h>"` と
 //!   `keys.mac = "<D-A-f>"` を書き分ける（[`crate::scene::Keys`]）。読み替えはしない
 //!
-//! 送り方は 2 つ: Linux は xkb の keysym（[`Key::Named`] の名前）で仮想のキーボードから送り、macOS は
-//! [`Stroke::press`] で GPUI のキーの形にして zz のプロセスの中で渡す。
+//! 再生器は [`Stroke::press`] で GPUI のキーの形にして、zz のプロセスの中で渡す。
 
 /// 修飾キー（押す順に並べる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,25 +24,12 @@ pub enum Modifier {
     Super,
 }
 
-impl Modifier {
-    /// 左側のキーの keysym の名前（xkb）
-    #[must_use]
-    pub fn keysym_name(self) -> &'static str {
-        match self {
-            Self::Control => "Control_L",
-            Self::Shift => "Shift_L",
-            Self::Alt => "Alt_L",
-            Self::Super => "Super_L",
-        }
-    }
-}
-
 /// 押すキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     /// 文字のキー（US 配列で打てる ASCII の文字）
     Char(char),
-    /// 名前のあるキー（xkb の keysym の名前）
+    /// 名前のあるキー（GPUI のキーの名前。`enter`・`pageup` など）
     Named(&'static str),
     /// 修飾キーだけを押して離す
     Modifier(Modifier),
@@ -67,40 +53,40 @@ impl Stroke {
     }
 }
 
-/// 名前のあるキー（小文字の名前と、xkb の keysym の名前）
+/// 名前のあるキー（場面に書く小文字の名前と、GPUI のキーの名前）
 const NAMED: &[(&str, &str)] = &[
     ("space", "space"),
-    ("cr", "Return"),
-    ("enter", "Return"),
-    ("return", "Return"),
-    ("esc", "Escape"),
-    ("escape", "Escape"),
-    ("tab", "Tab"),
-    ("bs", "BackSpace"),
-    ("backspace", "BackSpace"),
-    ("del", "Delete"),
-    ("delete", "Delete"),
-    ("up", "Up"),
-    ("down", "Down"),
-    ("left", "Left"),
-    ("right", "Right"),
-    ("home", "Home"),
-    ("end", "End"),
-    ("pageup", "Prior"),
-    ("pagedown", "Next"),
-    ("insert", "Insert"),
-    ("f1", "F1"),
-    ("f2", "F2"),
-    ("f3", "F3"),
-    ("f4", "F4"),
-    ("f5", "F5"),
-    ("f6", "F6"),
-    ("f7", "F7"),
-    ("f8", "F8"),
-    ("f9", "F9"),
-    ("f10", "F10"),
-    ("f11", "F11"),
-    ("f12", "F12"),
+    ("cr", "enter"),
+    ("enter", "enter"),
+    ("return", "enter"),
+    ("esc", "escape"),
+    ("escape", "escape"),
+    ("tab", "tab"),
+    ("bs", "backspace"),
+    ("backspace", "backspace"),
+    ("del", "delete"),
+    ("delete", "delete"),
+    ("up", "up"),
+    ("down", "down"),
+    ("left", "left"),
+    ("right", "right"),
+    ("home", "home"),
+    ("end", "end"),
+    ("pageup", "pageup"),
+    ("pagedown", "pagedown"),
+    ("insert", "insert"),
+    ("f1", "f1"),
+    ("f2", "f2"),
+    ("f3", "f3"),
+    ("f4", "f4"),
+    ("f5", "f5"),
+    ("f6", "f6"),
+    ("f7", "f7"),
+    ("f8", "f8"),
+    ("f9", "f9"),
+    ("f10", "f10"),
+    ("f11", "f11"),
+    ("f12", "f12"),
 ];
 
 /// 修飾キーだけを押すときの名前
@@ -140,8 +126,8 @@ pub fn parse(source: &str) -> Result<Vec<Stroke>, String> {
 /// `<…>` の外の 1 文字
 fn plain_char(c: char) -> Result<Key, String> {
     match c {
-        '\n' => Ok(Key::Named("Return")),
-        '\t' => Ok(Key::Named("Tab")),
+        '\n' => Ok(Key::Named("enter")),
+        '\t' => Ok(Key::Named("tab")),
         ' ' => Ok(Key::Named("space")),
         c if c.is_ascii_graphic() => Ok(Key::Char(c)),
         c => Err(format!(
@@ -192,8 +178,8 @@ fn key_name(name: &str, modifiers: &[Modifier]) -> Result<Key, String> {
     if lower == "lt" {
         return Ok(Key::Char('<'));
     }
-    if let Some((_, keysym)) = NAMED.iter().find(|(known, _)| *known == lower) {
-        return Ok(Key::Named(keysym));
+    if let Some((_, gpui_name)) = NAMED.iter().find(|(known, _)| *known == lower) {
+        return Ok(Key::Named(gpui_name));
     }
     if let Some((_, modifier)) = MODIFIER_TAPS.iter().find(|(known, _)| *known == lower) {
         return Ok(Key::Modifier(*modifier));
@@ -252,7 +238,7 @@ impl Stroke {
     pub fn press(&self) -> Press {
         let (key, needs_shift, typed) = match self.key {
             Key::Modifier(modifier) => return Press::ModifierTap(modifier),
-            Key::Named(keysym) => (gpui_key_name(keysym), false, None),
+            Key::Named(name) => (name.to_string(), false, None),
             Key::Char(c) => {
                 let (base, needs_shift) = us_key(c);
                 (base.to_string(), needs_shift, Some(base))
@@ -301,17 +287,6 @@ fn us_char(base: char, shift: bool) -> char {
         .iter()
         .find(|(_, unshifted)| *unshifted == base)
         .map_or(base, |(shifted, _)| *shifted)
-}
-
-/// xkb の keysym の名前を、GPUI のキーの名前にする
-fn gpui_key_name(keysym: &str) -> String {
-    match keysym {
-        "Return" => "enter".to_string(),
-        "Prior" => "pageup".to_string(),
-        "Next" => "pagedown".to_string(),
-        // Escape・Tab・BackSpace・Delete・矢印・Home・End・Insert・space・F1〜F12 は小文字にした名前
-        other => other.to_ascii_lowercase(),
-    }
 }
 
 #[cfg(test)]
@@ -420,17 +395,17 @@ mod tests {
             ]
         );
         for enter in ["<CR>", "<cr>", "<Enter>", "<RETURN>"] {
-            assert_eq!(parse(enter).unwrap(), [Stroke::plain(Key::Named("Return"))]);
+            assert_eq!(parse(enter).unwrap(), [Stroke::plain(Key::Named("enter"))]);
         }
         assert_eq!(
             parse("<Esc>").unwrap(),
-            [Stroke::plain(Key::Named("Escape"))]
+            [Stroke::plain(Key::Named("escape"))]
         );
         assert_eq!(
             parse("<PageDown>").unwrap(),
-            [Stroke::plain(Key::Named("Next"))]
+            [Stroke::plain(Key::Named("pagedown"))]
         );
-        assert_eq!(parse("<F12>").unwrap(), [Stroke::plain(Key::Named("F12"))]);
+        assert_eq!(parse("<F12>").unwrap(), [Stroke::plain(Key::Named("f12"))]);
         assert_eq!(parse("<lt>").unwrap(), [Stroke::plain(Key::Char('<'))]);
     }
 
@@ -438,7 +413,7 @@ mod tests {
     fn modifiers_stack_in_a_fixed_order() {
         assert_eq!(
             parse("<C-Enter>").unwrap(),
-            [with(&[Modifier::Control], Key::Named("Return"))]
+            [with(&[Modifier::Control], Key::Named("enter"))]
         );
         assert_eq!(
             parse("<S-C-p>").unwrap(),
@@ -446,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             parse("<S-Tab>").unwrap(),
-            [with(&[Modifier::Shift], Key::Named("Tab"))]
+            [with(&[Modifier::Shift], Key::Named("tab"))]
         );
         assert_eq!(
             parse("<M-x><A-x><D-s>").unwrap(),

@@ -181,14 +181,12 @@ mod tests {
     use zz_scene::Step;
 
     /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
-    /// 直し忘れたら、流さなくても CI で分かる）。アプリの中で流す場面も、OS 越しに流す場面も見る
+    /// 直し忘れたら、流さなくても CI で分かる）
     #[test]
     fn every_logged_text_in_the_scenes_can_come_from_src() {
         let formats = log_formats(&crate::root().join("src"));
         assert!(formats.len() > 20, "ログの書式を読めていない");
-        let scenes_dir = crate::root().join("scenes");
-        let mut scenes = zz_scene::load_dir(&scenes_dir, &[]).unwrap();
-        scenes.extend(zz_scene::load_dir(&scenes_dir.join(zz_scene::OS_SCENES_DIR), &[]).unwrap());
+        let scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
         let mut checked = 0;
         for (name, scene) in &scenes {
             for step in &scene.steps {
