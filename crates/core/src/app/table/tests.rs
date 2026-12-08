@@ -1581,7 +1581,7 @@ fn double_click_starts_editing() {
 }
 
 #[test]
-fn clicking_row_number_or_column_header_selects_it() {
+fn clicking_row_number_or_column_label_selects_it() {
     let mut table = Harness::new(TABLE);
     table.press(0, 1);
     table.send(TableEvent::RowPressed {

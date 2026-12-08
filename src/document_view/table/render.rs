@@ -313,7 +313,7 @@ impl Render for TablePane {
             .child(data_table)
             .child(Self::column_lines(cx))
             // セルのない所の右クリック。`DataTable` は右クリックを自分のメニュー（ここでは空で出ない）のために
-            // 止めるので、外側では受けられない。押したことを先（capture）に覚えておき、セル・行番号・列の見出しが
+            // 止めるので、外側では受けられない。押したことを先（capture）に覚えておき、セル・行番号・列の名前が
             // 受けなかったら（受けたら忘れる。`right_clicked`）、配る処理が終わったあとでメニューを出す
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 if event.button != MouseButton::Right {

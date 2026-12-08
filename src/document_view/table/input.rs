@@ -2,7 +2,7 @@
 //! 状態機械の出来事（`TableEvent`）に直す。
 
 use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
-use zz_core::app::table::{Shape, TableEvent};
+use zz_core::app::table::TableEvent;
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
 
@@ -34,12 +34,10 @@ pub(super) enum Ui {
         double: bool,
         extend: bool,
     },
-    /// 行番号（`Shape::Rows`）・列の見出しを押した
-    NumberPressed {
-        shape: Shape,
-        index: usize,
-        extend: bool,
-    },
+    /// 行番号を押した（`extend`: Shift を押したまま）
+    RowNumberPressed { row: usize, extend: bool },
+    /// 列の名前を押した（`extend`: Shift を押したまま）
+    ColumnLabelPressed { column: usize, extend: bool },
     /// 左上の角を押した（すべてを選ぶ）
     CornerPressed,
     /// ボタンを押したまま、セル（か行番号）の上へ動かした
@@ -132,26 +130,18 @@ impl TablePane {
                 };
                 self.pressed(Some(Drag::Cells), pressed, window, cx)
             }
-            Ui::NumberPressed {
-                shape,
-                index,
-                extend,
-            } => {
-                let (pressed, drag) = match shape {
-                    Shape::Rows => (
-                        TableEvent::RowPressed { row: index, extend },
-                        Some(Drag::Rows),
-                    ),
-                    _ => (
-                        TableEvent::ColumnPressed {
-                            column: index,
-                            extend,
-                        },
-                        None,
-                    ),
-                };
-                self.pressed(drag, pressed, window, cx)
-            }
+            Ui::RowNumberPressed { row, extend } => self.pressed(
+                Some(Drag::Rows),
+                TableEvent::RowPressed { row, extend },
+                window,
+                cx,
+            ),
+            Ui::ColumnLabelPressed { column, extend } => self.pressed(
+                None,
+                TableEvent::ColumnPressed { column, extend },
+                window,
+                cx,
+            ),
             Ui::CornerPressed => {
                 let mut outcome = self.handled(TableEvent::SelectAll, window, cx);
                 outcome.push(TablePaneEffect::Refocus);
@@ -171,7 +161,7 @@ impl TablePane {
         }
     }
 
-    /// セル・行番号・列の見出しを押した: 知らせを消し、選んで、フォーカスを置き直す
+    /// セル・行番号・列の名前を押した: 知らせを消し、選んで、フォーカスを置き直す
     fn pressed(
         &mut self,
         drag: Option<Drag>,

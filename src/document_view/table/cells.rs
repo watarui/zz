@@ -14,7 +14,6 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseMoveEvent, ParentElement, Pixels, Styled, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::table::Shape;
 use zz_core::sheet::a1::column_label;
 use zz_core::sheet::found::Hit;
 use zz_core::sheet::{CellPos, measure, sort_query};
@@ -25,13 +24,13 @@ use super::metrics::{
     CELL_PADDING, MAX_FITTED_WIDTH, MIN_COLUMN_WIDTH, cell_label, fitted_width, row_height,
 };
 use super::render::{Colors, TableDelegate};
-use super::{cell_id, column_number_id, row_number_id};
+use super::{cell_id, column_label_id, row_number_id};
 use crate::theme::MonoFallbacks as _;
 
 /// 見出しのセルを右へはみ出させる幅（負の余白）。
 ///
-/// `DataTable` は、余白を自分で決める列の見出しに、並べ替えの印のための右の余白を足す。そのままだと見出しが
-/// セルより狭くなって縦線がずれるので、同じだけ右へ広げて列の幅いっぱいにする
+/// `DataTable` は、余白を自分で決める上の段のセル（列の名前）に、並べ替えの印のための右の余白を足す。そのままだと
+/// 上の段のセルが本体のセルより狭くなって縦線がずれるので、同じだけ右へ広げて列の幅いっぱいにする
 fn header_overhang(cx: &App) -> Pixels {
     let size = Size::Size(row_height(cx.theme().mono_font_size));
     -size.table_cell_padding().right
@@ -51,15 +50,15 @@ impl TableDelegate {
         })
     }
 
-    /// 列の見出しに出す並べ替えの印（鍵の順番と向き。`①↑`）。並べ替えバーで打っている鍵の列にだけ出す
+    /// 列の名前の横に出す並べ替えの印（鍵の順番と向き。`①↑`）。並べ替えバーで打っている鍵の列にだけ出す
     pub(super) fn sort_mark(&self, column: usize) -> Option<String> {
         let rank = self.sort.iter().position(|key| key.column == column)?;
         let key = self.sort.get(rank)?;
         Some(sort_query::mark(rank, key.sort.order))
     }
 
-    /// 列の見出しに出す文字: 列の名前（`A` `B` … `AA`）と、並べ替えバーで打っている鍵の印（`B ①↑`）
-    pub(super) fn column_head(&self, column: usize) -> String {
+    /// 列の名前の段に出す文字: 列の名前（`A` `B` … `AA`）と、並べ替えバーで打っている鍵の印（`B ①↑`）
+    pub(super) fn column_label_text(&self, column: usize) -> String {
         let label = column_label(column);
         match self.sort_mark(column) {
             Some(mark) => format!("{label} {mark}"),
@@ -113,15 +112,15 @@ impl TableDelegate {
             .into_any_element()
     }
 
-    /// 列の見出し（列の名前 `A` `B` … と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
-    fn render_column_number(&self, column: usize, cx: &App) -> AnyElement {
+    /// 列の名前（`A` `B` … と、並べ替えバーで打っている鍵の印）。押すとその列を選ぶ
+    fn render_column_label(&self, column: usize, cx: &App) -> AnyElement {
         let colors = Colors::new(cx);
         let (press, menu) = (self.pane.clone(), self.pane.clone());
         let selected = self
             .selection
             .is_some_and(|selection| selection.includes_column_label(column));
         let current = self.cursor.column == column || self.sort_mark(column).is_some();
-        let label = self.column_head(column);
+        let label = self.column_label_text(column);
         div()
             .size_full()
             .flex()
@@ -136,9 +135,8 @@ impl TableDelegate {
             .child(label)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let pressed = Ui::NumberPressed {
-                    shape: Shape::Columns,
-                    index: column,
+                let pressed = Ui::ColumnLabelPressed {
+                    column,
                     extend: event.modifiers.shift,
                 };
                 let _ = press.update(cx, |pane, cx| pane.report_ui(pressed, window, cx));
@@ -149,7 +147,7 @@ impl TableDelegate {
                 let clicked = Ui::RightClicked(MenuTarget::Column(column), event.position);
                 let _ = menu.update(cx, |pane, cx| pane.report_ui(clicked, window, cx));
             })
-            .id(column_number_id(column))
+            .id(column_label_id(column))
             .test_support()
             .into_any_element()
     }
@@ -184,9 +182,8 @@ impl TableDelegate {
             .child((row + 1).to_string())
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
-                let pressed = Ui::NumberPressed {
-                    shape: Shape::Rows,
-                    index: row,
+                let pressed = Ui::RowNumberPressed {
+                    row,
                     extend: event.modifiers.shift,
                 };
                 let _ = press.update(cx, |pane, cx| pane.report_ui(pressed, window, cx));
@@ -343,7 +340,7 @@ impl DataTableDelegate for TableDelegate {
     ) -> impl IntoElement {
         let (band, header_row) = match col_ix.checked_sub(1) {
             Some(column) => (
-                self.render_column_number(column, cx),
+                self.render_column_label(column, cx),
                 self.header_row
                     .map(|row| self.render_cell(CellPos::new(row, column), cx)),
             ),

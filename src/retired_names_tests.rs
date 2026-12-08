@@ -49,12 +49,21 @@ const RETIRED: &[(&str, &str)] = &[
     ("row_len", "row_cell_count"),
     ("raw_line", "raw_row"),
     ("row_lines", "raw_rows"),
-    ("render_column_header", "render_column_number"),
-    ("column_header_id", "column_number_id"),
-    ("HeaderPressed", "NumberPressed"),
-    ("header_pressed", "number_pressed"),
-    ("selects_header", "selects_number"),
+    ("render_column_header", "render_column_label"),
+    ("column_header_id", "column_label_id"),
+    ("HeaderPressed", "RowNumberPressed"),
+    ("header_pressed", "select_whole"),
+    ("selects_header", "includes_row_number"),
     ("number_column_width", "row_number_column_width"),
+    // 表の上の段は列の名前（column label。A, B, … AA）。「列番号」「列の見出し」と呼ばない
+    ("render_column_number", "render_column_label"),
+    ("column_number_id", "column_label_id"),
+    ("COLUMN_HEADER_ID", "COLUMN_LABEL_ID"),
+    ("NumberPressed", "ColumnLabelPressed"),
+    ("number_pressed", "select_whole"),
+    ("selects_number", "includes_column_label"),
+    ("column_head", "column_label_text"),
+    ("column_heads", "column_labels"),
     ("EditorBlurred", "CellEditorBlurred"),
     ("CellBlurred", "CellEditorBlurred"),
     ("OpenEditor", "OpenCellEditor"),
@@ -207,6 +216,8 @@ const RETIRED: &[(&str, &str)] = &[
 const RETIRED_WORDS: &[(&str, &str)] = &[
     ("スクラッチパッド", "無題のタブ"),
     ("scratchpad", "untitled tab"),
+    ("列の見出し", "列の名前"),
+    ("column header", "column label"),
 ];
 
 /// フォルダの下の `.rs` すべて

@@ -13,7 +13,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
 use super::super::DocumentViewEvent;
-use super::super::table::{TABLE_ID, column_number_id, row_number_id};
+use super::super::table::{TABLE_ID, column_label_id, row_number_id};
 use super::{
     TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
     table, text, text_view,
@@ -202,14 +202,14 @@ fn dragging_selects_range(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn clicking_row_number_or_column_header_selects_it(cx: &mut TestAppContext) {
+fn clicking_row_number_or_column_label_selects_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     cx.update(|window, cx| window.click(row_number_id(1), cx));
     assert_eq!(mode(&view, cx), ModeKind::VisualLine);
     assert_eq!(selection(&view, cx), Some((1, 0, 1, 2)));
     cx.update(|window, cx| window.drag_to(row_number_id(1), row_number_id(3), cx));
     assert_eq!(selection(&view, cx), Some((1, 0, 3, 2)));
-    cx.update(|window, cx| window.click(column_number_id(2), cx));
+    cx.update(|window, cx| window.click(column_label_id(2), cx));
     assert_eq!(selection(&view, cx), Some((0, 2, 3, 2)));
     act(cx, DeleteColumns);
     assert_eq!(text(&view, cx), "a,b\nd,e\ng,h\nj,k\n");
@@ -373,7 +373,7 @@ fn cells_are_laid_out_in_rows_and_columns(cx: &mut TestAppContext) {
         let right = window.find(cell(0, 1));
         let below = window.find(cell(1, 0));
         let number = window.find(row_number_id(0));
-        let header = window.find(column_number_id(0));
+        let header = window.find(column_label_id(0));
         assert!(first.visible() && right.visible() && below.visible());
         let (first, right, below) = (first.bounds(), right.bounds(), below.bounds());
         assert!(first.size.width > gpui_kit::px(20.), "{first:?}");
@@ -382,7 +382,7 @@ fn cells_are_laid_out_in_rows_and_columns(cx: &mut TestAppContext) {
         assert!(right.origin.x >= first.origin.x + first.size.width);
         assert_eq!(below.origin.x, first.origin.x);
         assert!(below.origin.y >= first.origin.y + first.size.height);
-        // 行番号はセルの左、列の見出しはセルの上
+        // 行番号はセルの左、列の名前はセルの上
         assert!(number.bounds().origin.x < first.origin.x);
         assert_eq!(number.bounds().origin.y, first.origin.y);
         assert!(header.bounds().origin.y < first.origin.y);
@@ -576,7 +576,7 @@ fn table_fills_body_without_hiding_status_bar(cx: &mut TestAppContext) {
         // 行番号の列・見出し・セルが、表の中に収まっている
         let first = window.find(cell(0, 0)).bounds();
         let number = window.find(row_number_id(0)).bounds();
-        let header = window.find(column_number_id(0)).bounds();
+        let header = window.find(column_label_id(0)).bounds();
         assert_eq!(number.origin.x, table.origin.x);
         assert_eq!(number.origin.x + number.size.width, first.origin.x);
         assert_eq!(

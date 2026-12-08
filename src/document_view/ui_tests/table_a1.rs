@@ -1,4 +1,4 @@
-//! 表のセルの名前（A1 の書き方）: 列の見出しは A, B, C …（ステータスバーの位置 `B3` は `status_position`）、`:B3` と `:goto b3` で
+//! 表のセルの名前（A1 の書き方）: 列の名前は A, B, C …（ステータスバーの位置 `B3` は `status_position`）、`:B3` と `:goto b3` で
 //! そのセルへ。表の外のセルは知らせて動かない。`:3`（行番号）と小文字の `:c3`（Vim のコマンドとして読む）は
 //! 今までどおり。テキスト表示の `:B3` は読めないコマンドのまま。
 //!
@@ -14,7 +14,7 @@ use crate::actions::OpenSort;
 use crate::test_support::act;
 
 fn heads(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<String> {
-    view.read_with(cx, DocumentView::table_column_heads)
+    view.read_with(cx, DocumentView::table_column_labels)
 }
 
 fn position(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
@@ -28,7 +28,7 @@ fn command_line_closed(view: &Entity<DocumentView>, cx: &mut VisualTestContext) 
 }
 
 #[gpui_kit::test]
-fn column_heads_are_letters(cx: &mut TestAppContext) {
+fn column_labels_are_letters(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "wide.csv", &big(3, 30), table);
     let expected: Vec<String> = ('A'..='Z')
         .map(String::from)

@@ -6,7 +6,7 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Pixels, TestAppContext, VisualTestContext, px};
 
-use super::super::table::column_number_id;
+use super::super::table::column_label_id;
 use super::{cell, cursor, message, open, table, text, text_view};
 use crate::actions::{FitColumnWidths, ResetColumnWidths, ToggleReadOnly};
 use crate::palette_entries::{PaletteGroupScope, entries};
@@ -42,7 +42,7 @@ fn fit_shows_long_values_and_narrows_short_columns_and_reset_goes_back(cx: &mut 
     );
     // 見出しの段も同じ幅で、縦の線がそろう
     cx.update(|window, _| {
-        let number = window.find(column_number_id(1)).bounds();
+        let number = window.find(column_label_id(1)).bounds();
         let head = window.find(cell(0, 1)).bounds();
         assert_eq!((number.size.width, head.size.width), (fitted.1, fitted.1));
     });

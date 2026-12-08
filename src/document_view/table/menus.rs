@@ -4,7 +4,7 @@
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
 use zz_core::app::document::Access;
-use zz_core::app::table::{Selection, Shape, TableEvent};
+use zz_core::app::table::{Selection, TableEvent};
 use zz_core::sheet::CellPos;
 use zz_core::sheet::edit::{Order, Sort, SortBy};
 
@@ -89,7 +89,7 @@ impl MenuContext {
 /// 右クリックメニューに出す項目の範囲（右クリックした所に何があるかで決まる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::document_view) enum MenuScope {
-    /// セル・行番号・列の見出し: すべての項目
+    /// セル・行番号・列の名前: すべての項目
     Cell,
     /// 行はあるがセルのない所（最後の列より右）: 行に当てる項目と、セルによらない項目
     Row,
@@ -313,6 +313,7 @@ impl TablePane {
 mod tests {
     use super::*;
     use crate::document_view::menu_parts::tests::shown_actions;
+    use zz_core::app::table::Shape;
     use zz_core::sheet::Rect;
 
     /// 右クリックしたときの表の様子の 16 通り（読み取り専用・絞り込み・見出しの行の上・見出しの行の有無）

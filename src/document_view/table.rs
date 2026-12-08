@@ -125,17 +125,17 @@ pub(super) fn cell_id(pos: CellPos) -> ElementId {
 /// 行番号の要素の ID の名前の側（番号の側は行）
 pub(crate) const ROW_NUMBER_ID: &str = "table-pane-row";
 
-/// 列の見出しの要素の ID の名前の側（番号の側は列）
-const COLUMN_HEADER_ID: &str = "table-pane-column";
+/// 列の名前の要素の ID の名前の側（番号の側は列）
+const COLUMN_LABEL_ID: &str = "table-pane-column";
 
 /// 行番号の要素の ID
 pub(super) fn row_number_id(row: usize) -> ElementId {
     (ROW_NUMBER_ID, row).into()
 }
 
-/// 列の見出しの要素の ID
-pub(super) fn column_number_id(column: usize) -> ElementId {
-    (COLUMN_HEADER_ID, column).into()
+/// 列の名前の要素の ID
+pub(super) fn column_label_id(column: usize) -> ElementId {
+    (COLUMN_LABEL_ID, column).into()
 }
 
 /// 表を置く場所の要素の ID
@@ -315,7 +315,7 @@ pub(super) struct TablePane {
     /// 表を置いた場所の上端（ウインドウの座標。描くたびに入れる）。固定した見出しの行の、最後の列より右の
     /// 右クリックを見分ける（その行の要素は `DataTable` のもので、右クリックを受けない）
     top: Rc<Cell<Pixels>>,
-    /// 表の中で右ボタンを押した所。セル・行番号・列の見出しが受けたら消し、受けなければセルのない所のメニューを出す
+    /// 表の中で右ボタンを押した所。セル・行番号・列の名前が受けたら消し、受けなければセルのない所のメニューを出す
     right_press: Option<Point<Pixels>>,
     /// 縦線の `canvas` が置かれた場所（テストが、表の場所に重なっていることを確かめる）
     #[cfg(test)]

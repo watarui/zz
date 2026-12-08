@@ -1,4 +1,4 @@
-//! マウス: セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする。
+//! マウス: セル・行番号・列の名前を押す・ドラッグする・ダブルクリックする。
 //!
 //! 書いている途中に別のセルを押したら、書いた値を入れてから動く。その置き換えが当たる前に
 //! 動いた先は、当たったあとにも残す（`sync.rs` の `move_to`）。
@@ -63,7 +63,7 @@ impl Step<'_, '_> {
 
     pub(super) fn row_pressed(&mut self, row: usize, extend: bool) {
         let pos = CellPos::new(row, self.table.cursor.column);
-        self.number_pressed(pos, Shape::Rows, extend);
+        self.select_whole(pos, Shape::Rows, extend);
     }
 
     /// 行番号を押したまま動かした: 行を選んでいれば、その行まで広げる
@@ -78,11 +78,11 @@ impl Step<'_, '_> {
 
     pub(super) fn column_pressed(&mut self, column: usize, extend: bool) {
         let pos = CellPos::new(self.table.cursor.row, column);
-        self.number_pressed(pos, Shape::Columns, extend);
+        self.select_whole(pos, Shape::Columns, extend);
     }
 
-    /// 行番号・列の見出しを押した: その行・列を選ぶ（Shift を押しながらなら、今の位置からそこまで）
-    fn number_pressed(&mut self, pos: CellPos, shape: Shape, extend: bool) {
+    /// 行番号・列の名前を押した: その行・列を選ぶ（Shift を押しながらなら、今の位置からそこまで）
+    fn select_whole(&mut self, pos: CellPos, shape: Shape, extend: bool) {
         let pos = self.sheet().clamp(pos);
         self.finish_editing();
         self.table.pending = Pending::default();

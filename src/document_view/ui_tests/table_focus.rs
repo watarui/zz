@@ -11,7 +11,7 @@ use zz_core::vim::ModeKind;
 
 use super::super::table::{
     SortAToZ, SortAscending, SortDescending, SortLargestFirst, SortLongestFirst, SortNewestFirst,
-    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_number_id,
+    SortOldestFirst, SortShortestFirst, SortSmallestFirst, SortZToA, column_label_id,
     row_number_id,
 };
 use super::super::{DocumentView, FocusPlace};
@@ -342,7 +342,7 @@ fn pressing_below_the_rows_does_not_reach_the_hidden_editor(cx: &mut TestAppCont
     assert_eq!(cursor(&view, cx), (2, 1));
 }
 
-/// 10 に足したもの: セル・行番号・列の見出しを押すと、出ている知らせを消す（次の操作を始めた）。
+/// 10 に足したもの: セル・行番号・列の名前を押すと、出ている知らせを消す（次の操作を始めた）。
 /// 左上の角（すべて選ぶ）と右クリックでは消さない
 #[gpui_kit::test]
 fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
@@ -353,7 +353,7 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
             view.show_notice_text("note", super::super::notices::Severity::Error);
         });
     };
-    for target in [cell(2, 1), row_number_id(1), column_number_id(2)] {
+    for target in [cell(2, 1), row_number_id(1), column_label_id(2)] {
         notify(&view, cx);
         assert_eq!(message(&view, cx), shown);
         click(cx, target.clone());
@@ -364,9 +364,9 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cursor(&view, cx), (1, 1));
     assert_eq!(message(&view, cx), shown);
-    // 左上の角は、行番号の列の見出し（列の見出しの左隣）
+    // 左上の角は、行番号の列の上（列の名前の段の左端）
     let corner = cx.update(|window, _| {
-        let first = window.find(column_number_id(0)).bounds();
+        let first = window.find(column_label_id(0)).bounds();
         point(first.origin.x - px(4.), first.center().y)
     });
     cx.update(|window, cx| {

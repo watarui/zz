@@ -32,7 +32,7 @@
 //! | `paste.rs` | 値を書き込む貼り付け（`p` `P`・Visual の `p`・クリップボードから） |
 //! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableAction`] と `o` `O`） |
-//! | `mouse.rs` | セル・行番号・列の見出しを押す・ドラッグする・ダブルクリックする |
+//! | `mouse.rs` | セル・行番号・列の名前を押す・ドラッグする・ダブルクリックする |
 //! | `sheet_command.rs` | 表に対する宣言的な操作（[`SheetCommand`]。Ex コマンドの `:B11` `:goto B11` から） |
 
 mod actions;
@@ -142,7 +142,7 @@ pub enum TableEvent<'a> {
     },
     /// 行番号を押したまま、別の行の上へ動かした
     RowDragged(usize),
-    /// 列の見出しを押した
+    /// 列の名前を押した
     ColumnPressed {
         column: usize,
         extend: bool,
