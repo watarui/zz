@@ -793,9 +793,10 @@ pub const VIM: &[Binding] = &[
     command('P', NO_OPERATOR, KeyCommand::PutPast(PutSide::Before))
         .after(Lead::G)
         .unlisted(),
-    command('t', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)))
+    // Visual では選択をやめてからタブを移る（`engine/key_command.rs`）
+    command('t', NO_OPERATOR, KeyCommand::Tab(TabMove::Neighbor(Direction::Forward)))
         .after(Lead::G),
-    command('T', NORMAL, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
+    command('T', NO_OPERATOR, KeyCommand::Tab(TabMove::Neighbor(Direction::Backward)))
         .after(Lead::G),
     command('*', ALL, KeyCommand::SearchWordPart(Direction::Forward))
         .after(Lead::G),

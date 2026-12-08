@@ -443,7 +443,9 @@ impl Step<'_, '_> {
                 self.collapse();
                 self.out.push(TableEffect::OpenCommandLine);
             }
+            // テキストと同じく、Visual なら選択をやめてから移る
             TableMeaning::Tab(tab) => {
+                self.collapse();
                 let requests = keymap::tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(TableEffect::Tabs));
             }

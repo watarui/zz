@@ -1004,7 +1004,8 @@ fn tab_requests(table: &mut Harness) -> Vec<TabRequest> {
 }
 
 /// `gt` は次のタブ（`{N}gt` は N 番目）、`gT` は前のタブ（`{N}gT` は N 個前）を頼む。テキストの Vim と同じ。
-/// 表は変わらず、Visual とオペレータのあとでは効かない（打ちかけを捨てるだけ）
+/// 表は変わらない。Visual では選択をやめてから頼み（カーソルは動かした先のまま）、オペレータのあとでは効かない
+/// （打ちかけを捨てるだけ）
 #[test]
 fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
     let mut table = Harness::new(TABLE);
@@ -1021,10 +1022,19 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
     );
     assert_eq!(table.cursor(), (1, 1));
     assert_eq!(table.table.pending_keys(), "");
-    table.keys("vgt");
-    assert_eq!(tab_requests(&mut table), []);
-    assert_eq!(table.table.mode(), ModeKind::Visual);
-    table.keys("<Esc>dgtj");
+    table.keys("vjgt");
+    assert_eq!(tab_requests(&mut table), [TabRequest::Next]);
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.selection(), None);
+    assert_eq!(table.cursor(), (2, 1));
+    table.keys("Vk2gT");
+    assert_eq!(
+        tab_requests(&mut table),
+        [TabRequest::Previous, TabRequest::Previous]
+    );
+    assert_eq!(table.table.mode(), ModeKind::Normal);
+    assert_eq!(table.cursor(), (1, 1));
+    table.keys("dgtj");
     assert_eq!(tab_requests(&mut table), []);
     assert_eq!(table.text, TABLE);
     assert_eq!(table.cursor(), (2, 1));
@@ -1121,8 +1131,8 @@ fn g_hints_list_only_the_keys_the_table_takes() {
     let cases = [
         ("g", Place::Normal, vec!["g", "t", "T"]),
         ("2g", Place::Normal, vec!["g", "t", "T"]),
-        ("vg", Place::Visual, vec!["g"]),
-        ("Vg", Place::Visual, vec!["g"]),
+        ("vg", Place::Visual, vec!["g", "t", "T"]),
+        ("Vg", Place::Visual, vec!["g", "t", "T"]),
         ("dg", Place::AfterOperator(VimOperator::Delete), vec!["g"]),
         ("yg", Place::AfterOperator(VimOperator::Yank), vec!["g"]),
         ("cg", Place::AfterOperator(VimOperator::Change), vec!["g"]),

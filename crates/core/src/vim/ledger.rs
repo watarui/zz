@@ -1224,6 +1224,35 @@ pub const NOTES: &[Note] = &[
         crate::text!("The Vim keys of zz do not know the screen width or the horizontal scroll"),
     )
     .on(&[Row::after(G, '0'), Row::after(G, '^'), Row::after(G, '$')]),
+    differs(
+        &["gt", "gT"],
+        crate::text!(
+            "In Visual mode, `gt` and `gT` end Visual mode when they go to another tab page. When the tab page stays the same (only one tab page, `1gt` on the first one, a count past the last one), Visual mode goes on"
+        ),
+        crate::text!(
+            "Visual mode ends whenever `gt` or `gT` is typed in it, even when the tab stays the same. When the tab changes, it is the same as in Neovim (Normal mode when you come back, and `gv` selects the same text again)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "The Vim keys of zz do not know how many tabs there are or which one is shown, so they cannot tell whether the tab will change"
+        ),
+    )
+    .on(&[Row::after(G, 't'), Row::after(G, 'T')]),
+    // 見た目だけの違い。`j` `G` の行き先は Neovim と同じ（`text.rs` の `last_line`）
+    differs(
+        &["j", "G"],
+        crate::text!(
+            "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only"
+        ),
+        crate::text!(
+            "The editor component also draws an empty row numbered 3 after the final line break. Only the look differs: `j` and `G` stop on line 2 as in Neovim, and clicking that row outside Insert mode puts the cursor at the start of line 2"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "The editor component (an upstream library) draws that row, and zz does not change upstream libraries"
+        ),
+    )
+    .on(&[Row::key('j'), Row::key('G')]),
     // 入れるつもり
     note(
         &["vi\"i\"", "va\"a\""],

@@ -263,6 +263,11 @@ key_table! {
     visual_ctrl_w_closes_the_tab_only_on_linux: Visual, Plain("<c-w>"), Nothing, ClosedTab;
     insert_primary_w_closes_the_tab_only_on_macos: Insert, Primary("w"), ClosedTab, Text("abc \nghi\n", Insert);
     no_vim_primary_w_closes_the_tab: NoVim, Primary("w"), ClosedTab, ClosedTab;
+    // Visual の `gt` `gT` `{N}gt` も、選択をやめてからタブを移る（Neovim と同じ。離れたタブの様子は
+    // `visual_gt_ends_the_selection_and_gv_selects_it_again`）
+    visual_gt_selects_the_next_tab: Visual, Plain("jgt"), SelectedTab(3), SelectedTab(3);
+    visual_capital_gt_selects_the_previous_tab: Visual, Plain("jgT"), SelectedTab(1), SelectedTab(1);
+    visual_count_gt_selects_that_tab: Visual, Plain("j1gt"), SelectedTab(1), SelectedTab(1);
 
     // ---- Insert の Ctrl-W（単語）・Ctrl-U（行頭まで）・Ctrl-R（レジスタ）・Ctrl-T Ctrl-D（字下げ）は、どちらの OS でも Vim ----
     insert_ctrl_t_indents_the_line: Insert, Plain("<c-t>"), Text("    abc def\nghi\n", Insert), Text("    abc def\nghi\n", Insert);
@@ -316,6 +321,45 @@ key_table! {
 
     // ---- Visual の `$` は改行の位置まで（`v$d` で次の行とつながる） ----
     visual_dollar_then_d_joins_the_next_line: Visual, Plain("$d"), Text("ghi\n", Normal), Text("ghi\n", Normal);
+}
+
+/// Visual の `gt` は、選択をやめてから次のタブへ移る。離れたタブは Normal モードで、カーソルは動かしていた側の端。
+/// `gT` で戻って `gv` を打つと、同じ範囲を選び直す（Neovim と同じ）
+#[gpui_kit::test]
+fn visual_gt_ends_the_selection_and_gv_selects_it_again(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/one.txt", "one\n")
+            .with_file("/w/middle.txt", MIDDLE)
+            .with_file("/w/three.txt", "three\n"),
+    );
+    let config = AppConfig {
+        keymap: KeyStyle::Vim,
+        ..AppConfig::default()
+    };
+    let tabs = vec![
+        file(1, "/w/one.txt"),
+        file(2, "/w/middle.txt"),
+        file(3, "/w/three.txt"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 2)), config);
+    let middle = active_view(&workspace, cx).expect("the middle tab is selected");
+    let mode_and_selection = |cx: &mut VisualTestContext| {
+        middle.read_with(cx, |view, cx| {
+            (view.vim_mode(), view.editor().read(cx).selected_range())
+        })
+    };
+    // 1 行目の `b` から 2 行目の `h` まで選ぶ（`abc def\nghi\n`）
+    keys_in(cx, "lvj");
+    assert_eq!(mode_and_selection(cx), (ModeKind::Visual, 1..10));
+    keys_in(cx, "gt");
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(mode_and_selection(cx), (ModeKind::Normal, 9..9));
+    keys_in(cx, "gT");
+    assert_eq!(selected(&workspace, cx), 2);
+    assert_eq!(mode_and_selection(cx), (ModeKind::Normal, 9..9));
+    keys_in(cx, "gv");
+    assert_eq!(mode_and_selection(cx), (ModeKind::Visual, 1..10));
 }
 
 /// Cmd-Z（Linux は Ctrl-Z）は、Vim の Normal モードでもエディタの元に戻す
@@ -438,6 +482,47 @@ fn table_bracket_capital_b_backward_selects_the_first_tab(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn table_ctrl_6_goes_back_to_the_tab_you_came_from(cx: &mut TestAppContext) {
     table_keys_select(cx, "<c-6>", "/w/c.txt");
+}
+
+/// 表のモード（`summary` の `mode=`）
+fn table_mode(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    let summary = view.read_with(cx, DocumentView::summary);
+    summary
+        .split_whitespace()
+        .find(|word| word.starts_with("mode="))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// 表で `vj` と選んでから `keys` を打つと、選択をやめて `path` のタブに移る（テキストと同じ）。離れた表は
+/// Normal モードで、カーソルは動かした先のセル
+fn table_visual_keys_select(cx: &mut TestAppContext, keys: &str, path: &str) {
+    let (workspace, table, cx) = open_table_among_tabs(cx);
+    keys_in(cx, "vj");
+    assert_eq!(table_mode(&table, cx), "mode=Visual", "{keys}");
+    keys_in(cx, keys);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from(path)),
+        "{keys}"
+    );
+    assert_eq!(table_mode(&table, cx), "mode=Normal", "{keys}");
+    assert_eq!(table_cursor(&table, cx), "table=2:1", "{keys}");
+}
+
+#[gpui_kit::test]
+fn table_visual_gt_selects_the_next_tab(cx: &mut TestAppContext) {
+    table_visual_keys_select(cx, "gt", "/w/d.txt");
+}
+
+#[gpui_kit::test]
+fn table_visual_capital_gt_selects_the_previous_tab(cx: &mut TestAppContext) {
+    table_visual_keys_select(cx, "gT", "/w/c.txt");
+}
+
+#[gpui_kit::test]
+fn table_visual_count_gt_selects_that_tab(cx: &mut TestAppContext) {
+    table_visual_keys_select(cx, "2gt", "/w/b.txt");
 }
 
 /// 表から `:` で打った Ex コマンドも、タブの並びに届く（`:tabstyle`）

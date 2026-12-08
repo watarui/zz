@@ -80,6 +80,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）。回数付きの `b` `ge` が途中でテキストの先頭に着いたときは、Neovim と同じく失敗してもそこに残る",
     ),
     (
+        "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only",
+        "最後の改行は最後の行の終わりの印で、その後ろには何も描かない: `a` `b` の 2 行が改行で終わるファイルは、1 行目と 2 行目だけを見せる",
+    ),
+    (
         "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
         "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
     ),
@@ -775,6 +779,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Visual mode, `*` and `#` typed right after `f` and its character search the selection from before `f` moved (and nothing when `f` fails)",
         "Visual で `f` と文字のすぐあとに `*` `#` を打つと、`f` で動く前の選択を探す（`f` が失敗すると探さない）",
+    ),
+    (
+        "In Visual mode, `gt` and `gT` end Visual mode when they go to another tab page. When the tab page stays the same (only one tab page, `1gt` on the first one, a count past the last one), Visual mode goes on",
+        "Visual モードの `gt` `gT` は、ほかのタブページへ移るときに Visual モードを終える。タブページが変わらないとき（タブページが 1 つだけ・1 つ目で `1gt`・最後のタブページより大きい回数）は、Visual モードのまま",
     ),
     (
         "In Visual mode, a quote object again grows the selection: `vi\"` then `i\"` takes the quotes too, and `va\"` then `a\"` adds the next string (on a of `\"ab\" \"cd\"`, `va\"a\"` selects both strings)",
@@ -1818,6 +1826,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "OS の文字入力のキーがそのまま使える（macOS なら Emacs 風の Ctrl-A / E / K など）",
     ),
     (
+        "The Vim keys of zz do not know how many tabs there are or which one is shown, so they cannot tell whether the tab will change",
+        "zz の Vim のキーは、タブがいくつあり、どれを見せているかを知らないので、タブが変わるかを見分けられない",
+    ),
+    (
         "The Vim keys of zz do not know the screen width or the horizontal scroll",
         "zz の Vim のキーは、画面の幅と横のスクロールを知らない",
     ),
@@ -1875,8 +1887,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "エディタコンポーネント（上流のライブラリ）が、確定した文字を上書きで入れる操作を外から呼べる形で出していない",
     ),
     (
+        "The editor component (an upstream library) draws that row, and zz does not change upstream libraries",
+        "その行を描くのはエディタコンポーネント（上流のライブラリ）で、zz は上流のライブラリを変えない",
+    ),
+    (
         "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text",
         "文字を入れてカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、マクロは打った文字をひとまとめに入れ直す。動きも残すには、zz が持つテキストの写しの上で矢印キーを動かすことになる",
+    ),
+    (
+        "The editor component also draws an empty row numbered 3 after the final line break. Only the look differs: `j` and `G` stop on line 2 as in Neovim, and clicking that row outside Insert mode puts the cursor at the start of line 2",
+        "エディタコンポーネントが、最後の改行の後ろにも 3 と番号を付けた空の行を描く。違うのは見た目だけ: `j` `G` は Neovim と同じく 2 行目で止まり、Insert モード以外でその行を押すと、カーソルは 2 行目の行頭へ置き直る",
     ),
     ("The file has not been saved", "保存していないファイルです"),
     (
@@ -2142,6 +2162,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing",
         "空のレジスタ（まだ何も入れていない・空の行の `Y` のように何も取らなかったヤンクのあと）を Visual の `p` `P` で貼ると、選択を消してから E353 で失敗する。`\"_` なら選択を消して何も貼らない",
+    ),
+    (
+        "Visual mode ends whenever `gt` or `gT` is typed in it, even when the tab stays the same. When the tab changes, it is the same as in Neovim (Normal mode when you come back, and `gv` selects the same text again)",
+        "Visual モードで `gt` `gT` を打つと、タブが変わらなくても Visual モードを終える。タブが変わるときは Neovim と同じ（戻ると Normal モードで、`gv` で同じ範囲を選び直す）",
     ),
     (
         "W as w, B as b, e and E as the next cell",

@@ -48,6 +48,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.move_cursor(target);
     }
 
+    /// Visual の `gt` `gT`: タブを移る前に Normal モードに戻る（Neovim はタブを移ると Visual を終える）。
+    /// カーソルは動かす側の端（Esc と同じ）。`gv` と `'<` `'>` のために、キーの入口が抜ける前の選択を覚える。
+    /// Esc と違い、上下に動くときの列は保つ（`vj$gt` で移り、戻って `j` を打つと行末へ。Neovim と同じ）
+    pub(super) fn leave_visual_for_tab(&mut self) {
+        let Some(visual) = self.vim.mode.visual() else {
+            return;
+        };
+        self.vim.mode = Mode::Normal;
+        let target = self.text.clamp_normal(visual.head);
+        self.move_cursor(target);
+    }
+
     pub(super) fn visual_selection(&self, visual: Visual) -> Range<usize> {
         visual_selection(&self.text, visual)
     }

@@ -101,6 +101,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             KeyCommand::Jump(direction) => self.go_through_jumps(direction),
             KeyCommand::Tab(tab) => {
                 let count = self.vim.pending.count;
+                self.leave_visual_for_tab();
                 let requests = tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(VimEffect::Tabs));
             }

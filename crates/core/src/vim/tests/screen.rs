@@ -2,6 +2,7 @@
 //! カーソルの行は Neovim（`nvim --clean --headless`。画面は 22 行、'scrolloff' は 0）で確かめた。
 
 use super::Harness;
+use crate::vim::ModeKind;
 use crate::vim::effect::{ScreenPosition, TabRequest, VimEffect};
 use crate::vim::input::Viewport;
 
@@ -55,13 +56,73 @@ fn gt_and_capital_gt_switch_tabs() {
         assert_eq!(vim.others, expected, "{keys}");
         assert_eq!(vim.vim.pending_keys(), "", "{keys}");
     }
-    // オペレータのあと・Visual では何もしない（打ちかけのキーごと捨てる）
-    for keys in ["dgt", "vgt", "vgT"] {
-        let mut vim = Harness::new("|abc");
+    // オペレータのあとでは何もしない（打ちかけのキーごと捨てる）
+    let mut vim = Harness::new("|abc");
+    vim.keys("dgt");
+    assert_eq!(vim.others, Vec::new());
+    assert_eq!(vim.marked(), "|abc");
+}
+
+/// Visual の `gt` `gT` は、Normal モードに戻ってからタブを移る。カーソルは動かす側の端で、`'<` `'>` と `gv` は
+/// 抜ける前の選択。Neovim（`nvim --clean --headless`。タブページを 4 つ作り、1 つ目の 2 行 2 列目から選んで、
+/// 移ったタブ・モード・戻ったときのカーソル・`'<` `'>`・`gv` の範囲を見た）と同じ
+#[test]
+fn visual_gt_and_capital_gt_end_visual_and_switch_tabs() {
+    const TEXT: &str = "aaaa\nb|bbb\ncccc\ndddd";
+    let cases: &[(&str, &[TabRequest], &str)] = &[
+        ("vjlgt", &[TabRequest::Next], "aaaa\nbbbb\ncc|cc\ndddd"),
+        ("vjl2gt", &[TabRequest::Go(1)], "aaaa\nbbbb\ncc|cc\ndddd"),
+        ("vjlgT", &[TabRequest::Previous], "aaaa\nbbbb\ncc|cc\ndddd"),
+        (
+            "vjl2gT",
+            &[TabRequest::Previous, TabRequest::Previous],
+            "aaaa\nbbbb\ncc|cc\ndddd",
+        ),
+        // 起点の側へ動かしたら、カーソルは起点の側
+        ("vjlogt", &[TabRequest::Next], "aaaa\nb|bbb\ncccc\ndddd"),
+        ("Vjlgt", &[TabRequest::Next], "aaaa\nbbbb\ncc|cc\ndddd"),
+        ("<C-v>jlgt", &[TabRequest::Next], "aaaa\nbbbb\ncc|cc\ndddd"),
+        // 行末の後ろ（`$`）まで選んでいたら、カーソルは最後の文字
+        ("vj$gt", &[TabRequest::Next], "aaaa\nbbbb\nccc|c\ndddd"),
+    ];
+    for &(keys, requests, after) in cases {
+        let mut vim = Harness::new(TEXT);
         vim.keys(keys);
-        assert_eq!(vim.others, Vec::new(), "{keys}");
-        assert_eq!(vim.marked(), "|abc", "{keys}");
+        let expected: Vec<VimEffect> = requests.iter().cloned().map(VimEffect::Tabs).collect();
+        assert_eq!(vim.others, expected, "{keys}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+        assert_eq!(vim.marked(), after, "{keys}");
     }
+    // `'<` `'>` は抜ける前の選択の両端（Neovim: `'<` は 2 行 2 列、`'>` は 3 行 3 列）
+    let mut vim = Harness::new(TEXT);
+    vim.keys("vjlgt`<");
+    assert_eq!(vim.marked(), "aaaa\nb|bbb\ncccc\ndddd");
+    vim.keys("`>");
+    assert_eq!(vim.marked(), "aaaa\nbbbb\ncc|cc\ndddd");
+    // `gv` は同じ範囲・同じ種類を選び直す
+    let reselected = [
+        ("vjlgtgv", ModeKind::Visual, "bbb\nccc"),
+        ("Vjlgtgv", ModeKind::VisualLine, "bbbb\ncccc\n"),
+    ];
+    for (keys, mode, selected) in reselected {
+        let mut vim = Harness::new(TEXT);
+        vim.keys(keys);
+        assert_eq!(vim.mode(), mode, "{keys}");
+        assert_eq!(vim.selected_text(), selected, "{keys}");
+    }
+    let mut vim = Harness::new(TEXT);
+    vim.keys("<C-v>jlgtgv");
+    assert_eq!(vim.mode(), ModeKind::VisualBlock);
+    assert_eq!(vim.block_selections, [6..8, 11..13]);
+    // Esc と違い、上下に動くときの列は保つ（Neovim: `vj$gt` で移って戻り、`j` を打つと行末へ。`vj$<Esc>j` は
+    // 2 列目へ）
+    let mut vim = Harness::new("a|aaa\nbb\ncccccccc\ndddddddddd");
+    vim.keys("vj$gtj");
+    assert_eq!(vim.marked(), "aaaa\nbb\nccccccc|c\ndddddddddd");
+    let mut vim = Harness::new("a|aaa\nbb\ncccccccc\ndddddddddd");
+    vim.keys("vj$<Esc>j");
+    assert_eq!(vim.marked(), "aaaa\nbb\nc|ccccccc\ndddddddddd");
 }
 
 /// `]b` `[b` は回数分だけ次 / 前のタブ（Neovim の `:bnext` `:bprevious`。zz のバッファはタブ）、`]B` `[B` は
