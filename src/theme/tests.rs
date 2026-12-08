@@ -388,6 +388,54 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// UI のフォントは、テーマファイルが決めていればそのまま、決めていなければ OS のもの（なければ GPUI の決め方に任せる名前）
+#[test]
+fn ui_font_follows_the_theme_or_the_system() {
+    let themed = SharedString::new_static("Theme Sans");
+    let system = SharedString::new_static("System Sans");
+    assert_eq!(ui_font_family(Some(&themed), Some(&system)), None);
+    assert_eq!(ui_font_family(Some(&themed), None), None);
+    assert_eq!(ui_font_family(None, Some(&system)), Some(system.clone()));
+    assert_eq!(
+        ui_font_family(None, None),
+        Some(SharedString::new_static(SYSTEM_UI_FONT))
+    );
+}
+
+/// UI のフォントを決めたテーマから、決めていないテーマに替えると、前のテーマのフォントを残さない
+#[gpui_kit::test]
+fn switching_to_a_theme_without_a_ui_font_drops_the_previous_one(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let dir = std::env::temp_dir().join(format!("zz-theme-ui-font-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("fonty.jsonc"),
+        r#"{
+              "name": "Fonty",
+              "themes": [{ "name": "Fonty Dark", "mode": "dark", "font.family": "Fonty Sans", "colors": {} }],
+            }"#,
+    )
+    .unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        assert_eq!(load_from(Some(&dir), cx), Vec::<String>::new());
+    });
+    let cx = cx.add_empty_window();
+    let ui_font = |cx: &mut gpui_kit::VisualTestContext, preset: &str| {
+        let mut config = AppConfig::default();
+        config.theme.preset = zz_core::config::NonBlank::parse(preset).unwrap();
+        cx.update(|window, cx| {
+            apply(&config, window, cx);
+            Theme::global(cx).font_family.clone()
+        })
+    };
+    assert_eq!(ui_font(cx, "Fonty Dark").as_ref(), "Fonty Sans");
+    assert_ne!(ui_font(cx, "zz Dark").as_ref(), "Fonty Sans");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 当てたテーマのファイルに書かれた列の色を使い、書かれていないテーマに替えたら組み込みの色に戻る。
 /// 設定の `csv_palette` はテーマの色より優先する
 #[gpui_kit::test]

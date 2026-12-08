@@ -101,6 +101,25 @@ fn default_ui_font(cx: &App) -> Option<SharedString> {
     }
 }
 
+/// テーマを当てたあとに置く UI のフォント。テーマファイルが決めていれば（`themed`）、gpui-component が当てたまま（`None`）。
+/// 決めていなければ、OS が UI 向きに選ぶもの（`system`。[`default_ui_font`]）か、なければ GPUI の決め方に任せる名前
+/// （gpui-component が、GPUI が落ち着く先（Noto Sans など）に置き換える）。
+/// gpui-component は、テーマが決めていないと前のテーマのフォントを残すので、フォントを決めたテーマから
+/// 決めていないテーマに替えたときも、ここで OS のものに戻す
+fn ui_font_family(
+    themed: Option<&SharedString>,
+    system: Option<&SharedString>,
+) -> Option<SharedString> {
+    match themed {
+        Some(_) => None,
+        None => Some(
+            system
+                .cloned()
+                .unwrap_or_else(|| SharedString::new_static(SYSTEM_UI_FONT)),
+        ),
+    }
+}
+
 /// 設定にフォント名がないときの等幅フォントを決める。決めたものと、そのわけをログに書く
 fn default_mono_font(cx: &App) -> SharedString {
     if let Some(sf_mono) = sf_mono_font(cx) {
@@ -532,7 +551,8 @@ impl<E: Styled> MonoFallbacks for E {}
 
 /// UI の字を書く要素の根元（作業画面）に、UI のフォントにない字を借りるフォントを当てる（中の要素にも効く。
 /// 等幅の字を書く要素は [`MonoFallbacks`] で当て直す）。ほかの OS では何も変えない。
-/// ツールチップは GPUI がウインドウの根元とは別に描くので届かない（UI のフォントそのものにある字は、それで描く。[`default_ui_font`]）
+/// ツールチップ（GPUI がウインドウの根元とは別に描く）と、gpui-component の Root が作業画面のそばに描く層
+/// （ダイアログ・通知。今は使っていない）には届かない（UI のフォントそのものにある字は、それで描く。[`default_ui_font`]）
 pub trait UiFallbacks: Styled + Sized {
     #[must_use]
     fn ui_fallbacks(mut self, cx: &App) -> Self {
@@ -602,15 +622,13 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         });
     Theme::update(cx, |theme| {
         match &file {
-            Some(file) => theme.apply_config(file),
+            Some(file) => {
+                theme.apply_config(file);
+                if let Some(family) = ui_font_family(file.font_family.as_ref(), ui_font.as_ref()) {
+                    theme.font_family = family;
+                }
+            }
             None => theme.mode = mode,
-        }
-        // テーマが UI のフォントを決めていなければ、OS が UI 向きに選ぶもの（Linux だけ）。
-        // gpui-component はこの名前のままなら GPUI が落ち着く先（Noto Sans など）に置き換えるが、決めた名前はそのまま使う
-        if let Some(ui_font) = &ui_font
-            && theme.font_family.as_ref() == SYSTEM_UI_FONT
-        {
-            theme.font_family = ui_font.clone();
         }
         // テーマが選択色を決めているか（決めていなければ、コンポーネントの既定の薄い色になっている）
         let themed_selection = file
