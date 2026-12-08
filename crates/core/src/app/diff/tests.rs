@@ -288,7 +288,11 @@ fn the_file_line_is_the_line_in_the_file_of_the_row() {
     assert_eq!(file_lines(&right), [None, Some(1), Some(2), Some(3)]);
     let no_newline = unified(&self::diff("a\nb\n", "a\nb")).unwrap();
     assert_eq!(file_lines(&no_newline), [Some(1), Some(2), Some(2), None]);
-    let old = (1..=20).map(|n| format!("{n}\n")).collect::<String>();
+    let old = (1..=20).fold(String::new(), |mut text, n| {
+        text.push_str(&n.to_string());
+        text.push('\n');
+        text
+    });
     let skipped = unified(&self::diff(&old, &old.replace("20\n", "twenty\n"))).unwrap();
     assert_eq!(skipped.lines()[0].kind, LineKind::Skipped);
     assert_eq!(skipped.lines()[0].file_line(), None);
