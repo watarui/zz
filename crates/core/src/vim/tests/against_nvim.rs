@@ -1439,7 +1439,7 @@ struct KeyTyped {
     /// Insert モードの `Ctrl-D` `Ctrl-T`（Neovim は何も変えなくても段を始める）
     shifts: bool,
     /// このキーで終わるコマンドは、何も変えなくても Neovim が段を作る: 数を足す・引く（`Ctrl-A` `Ctrl-X`。`g` の
-    /// あとも、Visual モードでも。Neovim は数を探す前に段を始める）と、Ex の `:>` `:<`
+    /// あとも、Visual モードでも。Neovim は数を探す前に段を始める）と、Ex の `:>` `:<` `:m`
     steps_anyway: bool,
     /// 置換モードで、Neovim なら段を始める消すキー。そこから始まる zz の段の数
     erasing: Option<usize>,
@@ -1471,7 +1471,7 @@ impl UndoSteps {
         self.key = KeyTyped {
             before: typing.then(|| text.to_string()),
             shifts: matches!(mode, Mode::Insert(_)) && matches!(key, "<C-d>" | "<C-t>"),
-            steps_anyway: adds_or_subtracts(vim, key) || ex_shift(vim, key),
+            steps_anyway: adds_or_subtracts(vim, key) || ex_steps_anyway(vim, key),
             erasing: erasing.then(|| vim.undo_steps() + 1),
         };
     }
@@ -1537,8 +1537,10 @@ fn adds_or_subtracts(vim: &Harness, key: &str) -> bool {
         && matches!(key, "<C-a>" | "<C-x>")
 }
 
-/// 次に `key` を打つと、Ex の `:>` `:<` を送る（範囲も。`:'<,'>>` も）
-fn ex_shift(vim: &Harness, key: &str) -> bool {
+/// 次に `key` を打つと、何も変えなくても Neovim が段を作る Ex のコマンドを送る: `:>` `:<`（空の行・字下げのない行）と
+/// `:m`（同じ行どうしを入れ替える。動かない `:m` は Neovim も段を作らないが、比べるのは違ったときだけなので、
+/// 見分けすぎても困らない）。範囲も（`:'<,'>>` も）
+fn ex_steps_anyway(vim: &Harness, key: &str) -> bool {
     let Mode::CommandLine(command_line) = &vim.vim.mode else {
         return false;
     };
@@ -1547,8 +1549,9 @@ fn ex_shift(vim: &Harness, key: &str) -> bool {
     }
     let text = command_line.text.trim_start_matches(':');
     let text = text.strip_prefix("'<,'>").unwrap_or(text);
-    text.trim_start_matches(|ch: char| ch.is_ascii_digit() || ".,;$%+-".contains(ch))
-        .starts_with(['>', '<'])
+    let text = text.trim_start_matches(|ch: char| ch.is_ascii_digit() || ".,;$%+-".contains(ch));
+    let name: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
+    text.starts_with(['>', '<']) || matches!(name.as_str(), "m" | "mo" | "mov" | "move")
 }
 
 /// 次に `key` を打つと、元に戻す・やり直す（Normal モードの `u` `Ctrl-R`。回数も）
@@ -2577,6 +2580,9 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|\nab", ":><CR>u"),
         ("|ab", ":<<CR>Gu"),
         ("|ab\ncd", ":%<<CR>u"),
+        // 同じ行どうしを入れ替える `:m`
+        ("\n|\na", ":m0<CR>u"),
+        ("ab\n|ab", ":m0<CR>Gu"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2597,6 +2603,7 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|1", "<C-a>u"),
         ("|ab", "x<C-a>"),
         ("|ab", ":s/z/y/<CR>u"),
+        ("|ab", ":marks<CR>u"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
