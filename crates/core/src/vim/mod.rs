@@ -183,10 +183,17 @@ impl Vim {
         match after {
             crate::text::history::CursorAfter::At(at)
             | crate::text::history::CursorAfter::Unmoved(at) => at,
+            // 打つモード（エディタが Vim のキーを通さずに戻した Cmd-Z）なら、保ちたい列が行末より右なら行末に置く
+            // （Normal モードなら最後の文字の上。Neovim の `Ctrl-O u` も、戻った Insert モードでは行末の後ろへ）
             crate::text::history::CursorAfter::OnLine(line) => {
                 let text = text::VimText::new(text);
                 let width = self.settings.shift_width.get();
-                text.clamp_normal(text.display_offset(line, self.rewind_column, width))
+                let at = text.display_offset(line, self.rewind_column, width);
+                if self.mode().types_text() {
+                    at
+                } else {
+                    text.clamp_normal(at)
+                }
             }
         }
     }

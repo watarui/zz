@@ -5,6 +5,7 @@
 //! `marked` の `|` はカーソル。
 
 use super::Harness;
+use crate::text::history::CursorAfter;
 use crate::vim::Settings;
 
 /// 確かめるテキスト（2 行目の `1` が多くの例の始めのカーソル）
@@ -544,4 +545,25 @@ fn comment_blocks_after_operators_land_like_visual_lines() {
             "x\n|// abc def\n// gh ijkl\n// m\ny\n",
         ),
     ]);
+}
+
+/// エディタが Vim のキーを通さずに戻した（Cmd-Z）とき、変わった行に置くなら、打つモードでは保ちたい列が行末より
+/// 右なら行末へ（Normal モードなら最後の文字の上）
+#[test]
+fn rewinding_while_typing_can_land_after_the_line_end() {
+    let mut vim = Harness::new("ab|c\nxy");
+    vim.keys("A");
+    vim.vim.prepare_rewind(&vim.text, vim.selection.start);
+    assert_eq!(
+        vim.vim
+            .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
+        6
+    );
+    vim.keys("<Esc>$");
+    vim.vim.prepare_rewind(&vim.text, vim.selection.start);
+    assert_eq!(
+        vim.vim
+            .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
+        5
+    );
 }
