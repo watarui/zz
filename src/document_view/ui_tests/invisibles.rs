@@ -10,12 +10,14 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 use zz_core::layout::invisibles::Blank;
 
 use super::super::DocumentView;
-use super::super::invisibles::blank_cells;
+use super::super::cursor::shape;
+use super::super::invisibles::{BlankCell, blank_cells};
 use super::{keys, open};
 
 /// 全角スペース（1..4）と制御文字の BEL（5..6）を含むテキスト
@@ -52,6 +54,18 @@ fn draws_blank_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) ->
     })
 }
 
+/// 見えている所の `blank` の、記号を重ねる場所（本文のスペース 1 つの幅は、描くときと同じく字の形から）
+fn cells(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    blank: Blank,
+) -> Option<Vec<BlankCell>> {
+    cx.update(|window, cx| {
+        let space = shape(window, " ", gpui_kit::Hsla::default(), cx).width;
+        blank_cells(view.read(cx).editor.read(cx), blank, space)
+    })
+}
+
 /// 見えている所の `blank` の場所が、エディタコンポーネントが `ranges` を配置した場所と同じ
 #[track_caller]
 fn assert_cells(
@@ -60,14 +74,14 @@ fn assert_cells(
     blank: Blank,
     ranges: &[Range<usize>],
 ) {
-    let (cells, bounds) = view.read_with(cx, |view, cx| {
+    let bounds: Option<Vec<_>> = view.read_with(cx, |view, cx| {
         let state = view.editor.read(cx);
-        let bounds: Option<Vec<_>> = ranges
+        ranges
             .iter()
             .map(|range| state.range_to_bounds(range))
-            .collect();
-        (blank_cells(state, blank), bounds)
+            .collect()
     });
+    let cells = cells(view, cx, blank).map(|cells| cells.iter().map(|cell| cell.cell).collect());
     assert!(cells.is_some());
     assert_eq!(cells, bounds);
 }
@@ -180,6 +194,77 @@ fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
     assert!(!draws_blank_marks(&view, cx));
 }
 
+/// 折り返した段の末尾に残るスペースにも、その段の中に 1 字分の場所がある（次の段の頭にかからない）
+#[gpui_kit::test]
+fn a_space_at_the_end_of_a_wrapped_row_has_its_own_cell(cx: &mut TestAppContext) {
+    let text = format!("{}\n", "abcd ".repeat(200));
+    let (view, cx) = open(cx, "a.txt", &text, |config| {
+        config.editor.soft_wrap = true;
+        config.invisibles.show = true;
+        config.invisibles.tab = false;
+    });
+    let (line_height, rows) = view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        (state.line_height(), state.display_map().wrap_row_count())
+    });
+    let (cells, line_height) = (
+        cells(&view, cx, Blank::Space).unwrap(),
+        line_height.unwrap(),
+    );
+    assert!(rows > 2, "折り返している（{rows} 段）");
+    assert_eq!(cells.len(), 200);
+    for BlankCell { cell, .. } in cells {
+        assert!(cell.size.width > gpui_kit::px(0.), "{cell:?}");
+        assert_eq!(cell.size.height, line_height, "{cell:?}");
+    }
+}
+
+/// 横にスクロールして、左の端で一部が行番号の欄の下に隠れたタブの記号は、行番号の上に描かない
+#[gpui_kit::test]
+fn a_tab_partly_hidden_at_the_left_edge_is_not_drawn_over_the_line_numbers(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{point, px};
+
+    let text = format!("ab\tc{}\n", "d".repeat(400));
+    let (view, cx) = open(cx, "a.txt", &text, |config| {
+        config.editor.soft_wrap = false;
+        config.invisibles.show = true;
+        config.invisibles.space = false;
+    });
+    // 本文の左端と、タブの場所（まだ横にスクロールしていない）
+    let (left, tab) = view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        (
+            state.range_to_bounds(&(0..0)).unwrap().left(),
+            state.range_to_bounds(&(2..3)).unwrap(),
+        )
+    });
+    // タブの左の 4 分の 1 が隠れるまで横にスクロールする（半分より多く隠れた文字は描かない）
+    let scroll = tab.left() - left + tab.size.width / 4.;
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |state, cx| {
+                state.set_scroll_offset(point(-scroll, px(0.)), cx);
+            });
+        });
+        window.render_frame(cx);
+    });
+    let cells = cells(&view, cx, Blank::Tab).unwrap();
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    let BlankCell { cell, shown } = cells[0];
+    assert!(
+        cell.left() < left,
+        "タブは本文の左端より左から始まる: {cell:?}"
+    );
+    // 本文の左端は、横にスクロールしていると行番号の欄との境を探して読む（0.5 px の幅で）
+    assert!(
+        left <= shown.left() && shown.left() < left + px(0.5),
+        "記号は本文の左端から（{left:?}）: {shown:?}"
+    );
+    assert_eq!(shown.right(), cell.right());
+}
+
 /// 重ねて描くのは見えている所の分だけ（折り返さない長い行でも、描く手間は画面の大きさで決まる）
 #[gpui_kit::test]
 fn blank_marks_are_only_for_the_visible_part(cx: &mut TestAppContext) {
@@ -189,9 +274,7 @@ fn blank_marks_are_only_for_the_visible_part(cx: &mut TestAppContext) {
         config.invisibles.show = true;
         config.invisibles.tab = false;
     });
-    let cells = view.read_with(cx, |view, cx| {
-        blank_cells(view.editor.read(cx), Blank::Space).map(|cells| cells.len())
-    });
+    let cells = cells(&view, cx, Blank::Space).map(|cells| cells.len());
     assert!(
         cells.is_some_and(|cells| 0 < cells && cells < 1000),
         "{cells:?}"

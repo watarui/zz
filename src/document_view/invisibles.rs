@@ -13,14 +13,15 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{ActiveTheme, input::EditorState};
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Entity, Hsla, IntoElement as _, Pixels, SharedString,
-    Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, rgb,
+    Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, rgb, size,
 };
 use zz_core::config::InvisiblesConfig;
 use zz_core::layout::invisibles::{self, Blank, Blanks, Invisible};
 use zz_core::text::TextSource as _;
 
 use super::DocumentView;
-use super::match_marks::visible_bytes;
+use super::cursor::shape;
+use super::match_marks::{text_left, visible_bytes};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
@@ -48,16 +49,50 @@ fn blank_offsets(text: &str, start: usize, blank: Blank) -> impl Iterator<Item =
         .map(move |(offset, _)| start + offset)
 }
 
-/// 見えている所の `blank` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`
-pub(super) fn blank_cells(state: &EditorState, blank: Blank) -> Option<Vec<Bounds<Pixels>>> {
+/// スペースかタブ 1 つの、記号を重ねる場所
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BlankCell {
+    /// 文字が占める場所
+    pub(super) cell: Bounds<Pixels>,
+    /// そのうち見えている所（本文の枠の中。上下の端で欠けて見えている行・横にスクロールして行番号の欄の下に
+    /// 隠れた所は除く）。記号はここからはみ出さない
+    pub(super) shown: Bounds<Pixels>,
+}
+
+/// 見えている所の `blank` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`。
+///
+/// 文字の場所は、文字の頭から同じ段の次の文字の頭まで。折り返した段の末尾に残る文字は、次の文字が次の段の
+/// 頭にあるので、幅を `space`（本文のスペース 1 つの幅。タブも記号 1 つ分）にする
+pub(super) fn blank_cells(
+    state: &EditorState,
+    blank: Blank,
+    space: Pixels,
+) -> Option<Vec<BlankCell>> {
     let text = RopeText(state.text());
+    let input = state.input_bounds();
+    // 左端は本文の左端（行番号の欄の右）
+    let left = text_left(state, state.visible_row_range()?.start)?;
+    let clip = Bounds::from_corners(point(left, input.top()), input.bottom_right());
     let cells = visible_bytes(state)?
         .into_iter()
         .flat_map(|(_, bytes)| {
             let start = bytes.start;
             blank_offsets(&text.slice(bytes), start, blank).collect::<Vec<_>>()
         })
-        .filter_map(|offset| state.range_to_bounds(&(offset..offset + 1)))
+        .filter_map(|offset| {
+            let start = state.range_to_bounds(&(offset..offset))?;
+            let next = state.range_to_bounds(&(offset + 1..offset + 1))?;
+            let width = if next.top() == start.top() {
+                next.left() - start.left()
+            } else {
+                space
+            };
+            let cell = Bounds::new(start.origin, size(width, start.size.height));
+            Some(BlankCell {
+                cell,
+                shown: cell.intersect(&clip),
+            })
+        })
         .collect();
     Some(cells)
 }
@@ -267,26 +302,19 @@ impl InvisibleMarks {
             window
                 .text_system()
                 .shape_line(SharedString::new_static(text), size, &[run], None);
+        let space = shape(window, " ", color, cx).width;
         let state = editor.clone();
         Some(
             canvas(
-                move |_, _, cx| {
-                    let state = state.read(cx);
-                    Some((blank_cells(state, blank)?, state.input_bounds()))
-                },
+                move |_, _, cx| blank_cells(state.read(cx), blank, space),
                 move |_, cells, window, cx| {
-                    let Some((cells, input)) = cells else {
-                        return;
-                    };
-                    for cell in cells {
+                    for BlankCell { cell, shown } in cells.into_iter().flatten() {
                         let origin = match blank {
                             Blank::Space => point(cell.center().x - mark.width / 2., cell.origin.y),
                             Blank::Tab => cell.origin,
                         };
-                        // 上下の端で欠けて見えている行と、タブの幅からはみ出す所は描かない
-                        let shown = ContentMask {
-                            bounds: cell.intersect(&input),
-                        };
+                        // 見えていない所と、タブの幅からはみ出す所は描かない
+                        let shown = ContentMask { bounds: shown };
                         window.with_content_mask(Some(shown), |window| {
                             let _ = mark.paint(
                                 origin,

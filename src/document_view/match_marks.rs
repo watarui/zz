@@ -110,7 +110,7 @@ struct Drawn {
 ///
 /// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外で、
 /// 長い行では x が大きすぎて引き算が合わないので、枠の左端から右へ、行番号の欄を抜ける所を二分して探す
-fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
+pub(super) fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
     if state.scroll_offset().x == px(0.) {
         let first = state.text().line_start_offset(row);
         return Some(state.range_to_bounds(&(first..first))?.left());
