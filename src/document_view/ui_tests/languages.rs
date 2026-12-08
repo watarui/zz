@@ -1,8 +1,10 @@
 //! 言語の定義（定義ファイルのルールで色を付ける言語・定義の読み直し）と、設定の読み直しで入れ直すもの。
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
+use super::super::DocumentView;
 use super::{TABLE, message, open, table, text};
 use crate::test_support::keys;
 
@@ -38,10 +40,7 @@ fn rule_highlighted_language_renders_and_edits(cx: &mut TestAppContext) {
 /// （エディタコンポーネントから読み出す窓口がないので、zz が入れた値を見る。線そのものは人が見る）
 #[gpui_kit::test]
 fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
-    use gpui_kit::Entity;
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
-
-    use super::super::DocumentView;
 
     let guides = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| view.applied.indent_guides())
@@ -69,14 +68,30 @@ fn indent_guides_are_shown_except_for_plain_text(cx: &mut TestAppContext) {
     );
 }
 
-/// 言語を plain text に替えたら、前の言語の折りたたみの候補（行番号の横の印）を残さない。
+/// 1 行目（Rust の関数の頭）を畳む
+fn fold_the_first_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    let folded = view.update(cx, |view, cx| {
+        view.editor
+            .update(cx, |state, cx| state.set_folded(0, true, cx))
+    });
+    assert!(folded, "1 行目は折りたためる");
+}
+
+/// 1 行目を畳んでいるかと、描く段の数（畳んだ行の中は描かない）
+fn folded_rows(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (bool, usize) {
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let map = view.editor.read(cx).display_map();
+        (map.is_folded_at(0), map.display_row_count())
+    })
+}
+
+/// 言語を plain text に替えたら、前の言語の折りたたみの候補（行番号の横の印）を残さず、畳んでいた行も見せる。
 /// ほかの言語に戻したら、その言語の候補がまた入る
 #[gpui_kit::test]
 fn plain_text_drops_the_folds_of_the_previous_language(cx: &mut TestAppContext) {
-    use gpui_kit::Entity;
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
-
-    use super::super::DocumentView;
 
     let folds = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| view.editor.read(cx).fold_candidates().len())
@@ -93,10 +108,38 @@ fn plain_text_drops_the_folds_of_the_previous_language(cx: &mut TestAppContext) 
     };
     let (view, cx) = open(cx, "a.rs", "fn f() {\n    g();\n}\n", |_| {});
     assert!(folds(&view, cx) > 0, "Rust の関数は折りたためる");
+    let (_, rows) = folded_rows(&view, cx);
+    fold_the_first_line(&view, cx);
+    assert!(folded_rows(&view, cx).1 < rows, "畳んだ行の中は描かない");
     choose(&view, cx, zz_core::syntax::PLAIN_NAME);
     assert_eq!(folds(&view, cx), 0, "plain text にしたら印を残さない");
+    assert_eq!(
+        folded_rows(&view, cx),
+        (false, rows),
+        "畳んでいた行も見せる"
+    );
     choose(&view, cx, "Rust");
     assert!(folds(&view, cx) > 0, "Rust に戻したら、また折りたためる");
+}
+
+/// 定義を読み直して設定を当てても（config.toml を保存した・パレットでテーマを選んだ）、言語の名前が変わらなければ、
+/// 利用者が畳んだ所は畳んだまま
+#[gpui_kit::test]
+fn reloading_the_definitions_keeps_the_folds(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.rs", "fn f() {\n    g();\n}\n", |_| {});
+    fold_the_first_line(&view, cx);
+    let folded = folded_rows(&view, cx);
+    assert!(folded.0);
+    let before = view.read_with(cx, |view, _| view.applied.language().clone());
+    crate::languages::install(zz_core::syntax::Languages::builtin());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_config(AppConfig::default(), window, cx);
+        });
+    });
+    let after = view.read_with(cx, |view, _| view.applied.language().clone());
+    assert!(!after.same_definition(&before), "新しい定義に差し替えた");
+    assert_eq!(folded_rows(&view, cx), folded, "畳んだまま");
 }
 
 /// Vim の `gc` は言語の行のコメントの記号で付け外しする。記号のない言語（plain text・Markdown）では知らせて

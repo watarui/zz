@@ -153,21 +153,27 @@ impl DocumentView {
         if language.same_definition(&self.applied.language) && same_colors {
             return;
         }
+        let name = highlight::editor_language(language);
+        // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
+        let renamed = name != highlight::editor_language(&self.applied.language);
         self.applied.language = language.clone();
         // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
         self.vim
             .machine
             .set_settings(vim_settings(&self.config, &self.document));
-        let name = highlight::editor_language(language);
         self.editor.update(cx, |state, cx| {
             if plugs_in {
                 state.set_highlighter_factory(highlight::factory(&colors), cx);
             }
             state.set_highlighter(name, cx);
-            // 前の言語の折りたたみの候補を消す。エディタコンポーネントは、色付けのない言語（plain text）にすると
-            // 候補を作り直さず、前の言語の候補（行番号の横の折りたたみの印）を残す。色付けのある言語なら、次の描画で
-            // 新しい言語の候補が入る
-            state.apply_highlighter_fold_candidates(Vec::new(), cx);
+            // 名前が変わったら、前の言語の折りたたみの候補を消す（畳んでいた所も開く）。エディタコンポーネントは、
+            // 色付けのない言語（plain text）にすると候補を作り直さず、前の言語の候補（行番号の横の折りたたみの印）を
+            // 残す。色付けのある言語なら、次の描画で新しい言語の候補が入る。
+            // 名前が同じなら消さない: 次の描画で同じ言語の候補が入り直し、利用者が畳んだ所は、同じ行から始まる候補が
+            // あれば畳んだまま残る（消すと、設定を読み直すたびに全部開く）
+            if renamed {
+                state.apply_highlighter_fold_candidates(Vec::new(), cx);
+            }
         });
         if plugs_in {
             self.applied.column_colors = colors;
