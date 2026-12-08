@@ -67,7 +67,8 @@ shot = "pending-top"
 [[step]]
 keys = "<Esc>"
 
-# 絞り込みのバー（Ctrl-Shift-F）を出し、表を押してフォーカスを戻してから、いちばん下の行で d
+# 絞り込みのバー（Ctrl-Shift-F）を出し、表を押してフォーカスを戻してから、いちばん下の行で d。
+# 表は下までスクロールしたままなので、押すのは見えている行（B20）
 [[step]]
 keys.linux = "<C-S-f>"
 keys.mac = "<D-S-f>"
@@ -79,7 +80,7 @@ keys = "a"
 shot = "filter-bar"
 
 [[step]]
-click = { on = "table", cell = "B3" }
+click = { on = "table", cell = "B20" }
 
 [[step]]
 keys = "G"

@@ -16,7 +16,7 @@
 //!   読み替えはせず、キーの割り当てもふつうの起動と同じまま。流している OS のキーがなければ場面を止める
 //! - クリック: 押す所は名前で指す（[`zz_scene::scene::Target`]）。`status-bar.read-only` は、`status-bar` の id を持つ
 //!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行・表の
-//!   セルは、その部品に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
+//!   セルは、選んでいるタブの画面に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - ウインドウの大きさは `resize`、ほかのアプリの書き込みは `copy` で変える
@@ -34,14 +34,15 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, InputEvent as _, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, InputEvent as _,
+    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
 
+use crate::document_view::DocumentView;
 use crate::workspace::Workspace;
 
 /// 流している OS（場面のキーの `keys.linux` / `keys.mac` のどちらを使うか）
@@ -189,6 +190,8 @@ type StepOutcome = Result<Result<String, String>, String>;
 struct Player {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
+    /// ウインドウの中身（本文の行・表のセルを押す所を、選んでいるタブに聞く）
+    workspace: Entity<Workspace>,
     /// マウスの今の場所（論理ピクセル）
     mouse: Point<Pixels>,
 }
@@ -232,11 +235,17 @@ impl Player {
                 cx.new(|cx| gpui_kit::base::Root::new(workspace, window, cx))
             })
             .map_err(|error| format!("cannot open the window: {error}"))?;
+        let workspace = cx
+            .update(|cx| handle.read(cx).map(|root| root.view().clone()))
+            .map_err(|error| format!("the window is gone: {error}"))?
+            .downcast::<Workspace>()
+            .map_err(|_| "the window does not hold the workspace".to_string())?;
         let window: AnyWindowHandle = handle.into();
         cx.simulate_window_scale_factor_change(window, SCALE);
         let mut player = Self {
             cx,
             window,
+            workspace,
             mouse: point(width / 2., height / 2.),
         };
         player.with_window(|window, _| window.activate_window())?;
@@ -433,12 +442,19 @@ impl Player {
     fn point_of(&mut self, target: &Target) -> Result<Point<Pixels>, String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
-        match target {
-            Target::Named(name) => self.with_window(|window, _| named_point(window, name))?,
-            Target::Line(_) | Target::Cell(_) => {
-                Err(format!("clicking {target} is not supported yet"))
+        let workspace = self.workspace.clone();
+        self.with_window(|window, cx| match target {
+            Target::Named(name) => named_point(window, name),
+            Target::Line(line) => selected_document(&workspace, cx)?
+                .read(cx)
+                .line_point(*line, cx),
+            Target::Cell(name) => {
+                let id = selected_document(&workspace, cx)?
+                    .read(cx)
+                    .cell_element(name)?;
+                cell_point(window, &id, name)
             }
-        }
+        })?
     }
 
     /// マウスをそこへ動かし、ボタンを押して離す
@@ -586,6 +602,37 @@ fn named_point(window: &Window, name: &str) -> Result<Point<Pixels>, String> {
             "{} visible elements are named {name:?}; name the component too",
             many.len()
         )),
+    }
+}
+
+/// 選んでいるタブの画面（ファイルのタブでなければ `Err`）
+fn selected_document(
+    workspace: &Entity<Workspace>,
+    cx: &gpui_kit::App,
+) -> Result<Entity<DocumentView>, String> {
+    workspace
+        .read(cx)
+        .selected_document()
+        .cloned()
+        .ok_or_else(|| "the selected tab does not show a file".to_string())
+}
+
+/// 表のセルの要素の真ん中。見えていない・ウインドウの外なら `Err`（スクロールして見せてから押す）
+fn cell_point(window: &Window, id: &ElementId, name: &str) -> Result<Point<Pixels>, String> {
+    let found: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+        .into_iter()
+        .filter(gpui_kit::test::ElementSnapshot::visible)
+        .filter(|element| element.path().last() == Some(id))
+        .collect();
+    let [element] = found.as_slice() else {
+        return Err(format!("cell {name} is not shown"));
+    };
+    let center = element.bounds().center();
+    let viewport = window.viewport_size();
+    if center.x < viewport.width && center.y < viewport.height {
+        Ok(center)
+    } else {
+        Err(format!("cell {name} is out of the window"))
     }
 }
 

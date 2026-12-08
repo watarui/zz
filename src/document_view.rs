@@ -50,6 +50,8 @@ mod menu_parts;
 mod multi_cursor;
 mod notices;
 mod saving;
+#[cfg(feature = "scene-player")]
+mod scene_points;
 mod selection;
 mod selection_corners;
 mod selection_summary;

@@ -635,7 +635,7 @@ impl Workspace {
     }
 
     /// 選んでいるタブが文書なら、その画面
-    fn selected_document(&self) -> Option<&Entity<DocumentView>> {
+    pub(crate) fn selected_document(&self) -> Option<&Entity<DocumentView>> {
         self.selected_content()?.document()
     }
 
