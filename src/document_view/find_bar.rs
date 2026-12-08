@@ -387,7 +387,10 @@ impl DocumentView {
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
                 FindBarEffect::Notify(notice) => {
-                    if let FindNotice::Replaced(count) = notice {
+                    // `行:列` を数えるのは、debug のログを書くときだけ
+                    if let FindNotice::Replaced(count) = notice
+                        && log::log_enabled!(log::Level::Debug)
+                    {
                         let at = cursor.map_or_else(String::new, |at| self.position_of(at, cx));
                         log::debug!("find bar: replaced all, {count} replaced, cursor at {at}");
                     }
@@ -439,6 +442,10 @@ impl DocumentView {
     /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く。
     /// 1 つ置き換えて次を選んだ（`replaced`）なら、一致の数はまだ数え直す前なので、行と列だけを書く
     fn log_selected_match(&self, start: usize, replaced: bool, cx: &App) {
+        // `行:列` を数えるのは、debug のログを書くときだけ
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
         let at = self.position_of(start, cx);
         if replaced {
             log::debug!("find bar: replaced one, next match selected at {at}");

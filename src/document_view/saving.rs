@@ -80,7 +80,9 @@ impl DocumentView {
         };
         // 読み取り専用で止めるとき（知らせるのは `write_to`）は、ほかで書き換えられたかは見ない
         let read_only = self.judge_write(&path, overwrite) == Verdict::Block;
-        let changed = !read_only && self.judge_disk(check) == Verdict::Block;
+        // ディスクの今の印は 1 度だけ取り、止めるかと、ほかの変更を押し切ったか（ログ）の両方に使う
+        let now = (!read_only).then(|| self.host.disk_stamp(&path));
+        let changed = now.is_some_and(|now| self.document.judge_disk(now, check) == Verdict::Block);
         // `:wq` `:x` `ZZ` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）も
         // ないなら、書かずに閉じる（Vim の `:x` `ZZ` は変更がなければ書かない。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
@@ -94,10 +96,11 @@ impl DocumentView {
             self.show_changed_on_disk(&path);
             return;
         }
-        // ほかの変更を押し切って書くか（書けたらログに書く。書いたあとは印が新しくなるので、書く前に見る）
-        let overwriting = !read_only
-            && check == DiskCheck::Overwrite
-            && self.judge_disk(DiskCheck::Guard) == Verdict::Block;
+        // ほかの変更を押し切って書くか（書けたらログに書く。書いたあとは印が新しくなるので、書く前の印で見る）
+        let overwriting = check == DiskCheck::Overwrite
+            && now.is_some_and(|now| {
+                self.document.judge_disk(now, DiskCheck::Guard) == Verdict::Block
+            });
         if self.write_to(path, overwrite, window, cx) {
             if overwriting {
                 log::debug!("external change: saved over the changes made elsewhere");

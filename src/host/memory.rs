@@ -73,6 +73,8 @@ pub struct MemoryHost {
     commands: Mutex<Vec<PendingCommand>>,
     /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
     loads: Mutex<HashMap<PathBuf, usize>>,
+    /// ディスクの印を取った（stat した）回数（たどったあとのパスごと。ファイルがなかったときも数える）
+    stamps: Mutex<HashMap<PathBuf, usize>>,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
     /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
@@ -318,6 +320,14 @@ impl MemoryHost {
             .unwrap_or(0)
     }
 
+    /// そのファイルのディスクの印を取った回数
+    pub fn stamps(&self, path: &Path) -> usize {
+        lock(&self.stamps)
+            .get(&self.resolve(path))
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// 最後に書き出されたセッション（本文も含む）
     pub fn last_session(&self) -> Option<Session> {
         lock(&self.last_session).clone()
@@ -397,6 +407,7 @@ impl Host for MemoryHost {
     /// 更新時刻は、書いたときの時計の秒
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         let resolved = self.resolve(path);
+        *lock(&self.stamps).entry(resolved.clone()).or_default() += 1;
         let len = lock(&self.files).get(&resolved)?.len();
         let tick = lock(&self.modified)
             .get(&resolved)

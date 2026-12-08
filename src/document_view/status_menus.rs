@@ -119,8 +119,9 @@ impl DocumentView {
         };
         // ディスクの印は読む前に取る（次の保存は、読み直したものと比べる）
         let disk = self.host.disk_stamp(&path);
-        // 読んだあとにほかで書き換えられていたか（ログに書く）
-        let changed = self.judge_disk(DiskCheck::Guard) == Verdict::Block;
+        // 読んだあとにほかで書き換えられていたか（ログに書く）。いま取った印と比べる（取り直すと、
+        // 間に書き換えられたとき、読み直しの印とログの値が食い違う）
+        let changed = self.document.judge_disk(disk, DiskCheck::Guard) == Verdict::Block;
         match self.host.load_file_as(&path, encoding) {
             Ok(document) => {
                 log::debug!(

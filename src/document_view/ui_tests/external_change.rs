@@ -5,6 +5,7 @@
 //! ウインドウの Action（Cmd-S のキー・パレットの「保存（ほかの変更を上書き）」・`:wa`）は `workspace` の
 //! `external_change_tests`。
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -213,6 +214,44 @@ fn saving_overwriting_overrides_only_the_changes_elsewhere(cx: &mut TestAppConte
 fn save_overwriting(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.save_overwriting(window, cx)));
     cx.run_until_parked();
+}
+
+/// 押し切る保存（`:w!`・パレットの「保存（ほかの変更を上書き）」）も、ふつうの保存（`:w`）と同じ回数だけ
+/// ディスクの印を取る（押し切ったかをログに書くために、取り直さない）
+#[gpui_kit::test]
+fn forced_saves_read_the_disk_as_often_as_a_plain_save(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let path = Path::new("/w/a.txt");
+    let before = host.stamps(path);
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    let plain = host.stamps(path) - before;
+
+    host.write_file("/w/a.txt", "from vim\n");
+    let before = host.stamps(path);
+    keys(cx, "x:w!<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
+    assert_eq!(host.stamps(path) - before, plain, ":w!");
+
+    host.write_file("/w/a.txt", "from vim\n");
+    let before = host.stamps(path);
+    keys(cx, "x");
+    save_overwriting(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"\n".to_vec()));
+    assert_eq!(host.stamps(path) - before, plain, "saving overwriting");
+}
+
+/// `:e!` で読み直すとき、ディスクの印は 1 度だけ取る（読み直したあとの印と、ほかで書き換えられていたかの
+/// ログは、同じ印から出す）
+#[gpui_kit::test]
+fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_then_changed_elsewhere(cx);
+    let path = Path::new("/w/a.txt");
+    let before = host.stamps(path);
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(host.stamps(path) - before, 1);
 }
 
 /// 設定ファイルのタブも同じく止める（ほかのエディタで書き換えた設定を、古い中身で上書きしない）

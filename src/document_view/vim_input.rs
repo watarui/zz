@@ -214,7 +214,13 @@ impl DocumentView {
             }
             KeyRoute::Vim(input) => {
                 self.clear_notice();
-                let jump = self.jump_key(input);
+                // ジャンプリストのキーかは、ログに書くためだけに見る（前置きの文字列を作り、キーの表を引くので、
+                // debug のログが切れていれば見ない）
+                let jump = if log::log_enabled!(log::Level::Debug) {
+                    self.jump_key(input)
+                } else {
+                    None
+                };
                 let handled = self.send_to_vim(Event::Key(input), window, cx);
                 if let Some(direction) = jump {
                     self.log_jump(direction, cx);
