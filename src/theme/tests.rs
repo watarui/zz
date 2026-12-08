@@ -750,6 +750,49 @@ fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
     });
 }
 
+/// 設定の `font_family` で本文のフォントのあとに書いたもののうち、入っているものが、書いた順に本文のフォントにない字を
+/// 借りる先（[`MonoFontExtras`]）に届く（[`apply`] の道を通して確かめる）。あとに何も書いていなければ、Linux では
+/// 空の一覧（OS の借り先はここでは入っていないので除かれる）、ほかの OS では `None`（OS に任せる）
+#[gpui_kit::test]
+fn the_fonts_written_after_the_body_font_are_mono_fallbacks(cx: &mut gpui_kit::TestAppContext) {
+    static INSTALLED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        ["Body Mono", "Kana Mono", "Hangul Mono"]
+            .map(String::from)
+            .to_vec()
+    });
+    let cx = bundled_only(cx);
+    cx.update(|_, cx| cx.set_global(TestInstalledFonts(&INSTALLED)));
+    let applied = |cx: &mut gpui_kit::VisualTestContext, families: Option<&str>| {
+        let mut config = AppConfig::default();
+        config.editor.font_family = families.and_then(FontFamilies::parse);
+        cx.update(|window, cx| {
+            apply(&config, window, cx);
+            let font = mono_font(cx);
+            (font.family, font.fallbacks)
+        })
+    };
+    let fallbacks = |names: &[&str]| {
+        Some(FontFallbacks::from_fonts(
+            names.iter().copied().map(String::from).collect(),
+        ))
+    };
+    let (family, written) = applied(
+        cx,
+        Some("'No Such Mono', Body Mono, No Such Kana, kana mono, Hangul Mono"),
+    );
+    assert_eq!(family.as_ref(), "Body Mono");
+    assert_eq!(written, fallbacks(&["Kana Mono", "Hangul Mono"]));
+    let none_written = if cfg!(target_os = "linux") {
+        fallbacks(&[])
+    } else {
+        None
+    };
+    let (family, only_body) = applied(cx, Some("Body Mono"));
+    assert_eq!(family.as_ref(), "Body Mono");
+    assert_eq!(only_body, none_written);
+    assert_eq!(applied(cx, None).1, none_written);
+}
+
 /// UI の借り先は根元の要素に当たる。中の等幅の要素は、本文の借り先（空の一覧も）で当て直す
 #[gpui_kit::test]
 fn ui_fallbacks_reach_elements_and_mono_replaces_them(cx: &mut gpui_kit::TestAppContext) {

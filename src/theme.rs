@@ -928,10 +928,22 @@ fn font_fallbacks(fonts: &[FallbackFont<'_>]) -> FontFallbacks {
 /// 設定に書く SF Mono の名前
 const SF_MONO_ALIAS: &str = "SF Mono";
 
+/// テストで、入っているフォントの名前にするもの（GPUI のテストの文字の仕組みはフォントの名前を返さない。
+/// [`installed_fonts`] の覚えはプロセスで 1 つなので、それより先に見る）
+#[cfg(test)]
+struct TestInstalledFonts(&'static [String]);
+
+#[cfg(test)]
+impl Global for TestInstalledFonts {}
+
 /// 入っているフォントの名前（一度だけ調べる。macOS では 100 ミリ秒ほどかかる）。
 /// SF Mono をファイルから読み込めていて、フォントとしては入っていなければ `SF Mono` も入っていることにする
 fn installed_fonts(sf_mono_loaded: bool, cx: &App) -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    #[cfg(test)]
+    if let Some(names) = cx.try_global::<TestInstalledFonts>() {
+        return names.0;
+    }
     NAMES.get_or_init(|| {
         let mut names = cx.text_system().all_font_names();
         if sf_mono_loaded && !names.iter().any(|name| name == SF_MONO_ALIAS) {
