@@ -5,9 +5,9 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = ["crates/core", "xtask"]
+members = ["crates/core", "crates/scene", "xtask"]
 # `cargo test` などを引数なしで実行したとき、ロジックの crate と配布物を作る道具も対象にする
-default-members = [".", "crates/core", "xtask"]
+default-members = [".", "crates/core", "crates/scene", "xtask"]
 
 [dependencies]
 # GPUI と部品集（gpui-component）をまとめた crate。中の GPUI（gpui-pre）は版が固定されている。

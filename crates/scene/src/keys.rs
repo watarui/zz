@@ -10,6 +10,9 @@
 //! - 修飾キーだけを 1 回押して離す: `<Shift>` `<Ctrl>` `<Alt>` `<Super>`（Shift 2 回は `<Shift><Shift>`）
 //! - 名前は大文字・小文字を区別しない。閉じていない `<` は書き間違いとして失敗にする（`<` は `<lt>`）
 //! - 日本語などの US 配列で打てない文字は送れない（変換が要るため）
+//!
+//! 送り方は 2 つ: Linux は xkb の keysym（[`Key::Named`] の名前）で仮想のキーボードから送り、macOS は
+//! [`Stroke::press`] で GPUI のキーの形にして zz のプロセスの中で渡す。
 
 /// 修飾キー（押す順に並べる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,6 +25,7 @@ pub enum Modifier {
 
 impl Modifier {
     /// 左側のキーの keysym の名前（xkb）
+    #[must_use]
     pub fn keysym_name(self) -> &'static str {
         match self {
             Self::Control => "Control_L",
@@ -107,6 +111,10 @@ const MODIFIER_TAPS: &[(&str, Modifier)] = &[
 ];
 
 /// キーの書き方を打鍵の並びにする
+///
+/// # Errors
+///
+/// 閉じていない `<`・知らない名前・US 配列で打てない文字があれば、どこがおかしいかを書いた文
 pub fn parse(source: &str) -> Result<Vec<Stroke>, String> {
     let mut strokes = Vec::new();
     let mut rest = source;
@@ -191,9 +199,193 @@ fn key_name(name: &str, modifiers: &[Modifier]) -> Result<Key, String> {
     Err(format!("unknown key <{name}>"))
 }
 
+/// US 配列で Shift を押して打つ記号と、そのキーの Shift なしの文字
+const US_SHIFTED: &[(char, char)] = &[
+    ('~', '`'),
+    ('!', '1'),
+    ('@', '2'),
+    ('#', '3'),
+    ('$', '4'),
+    ('%', '5'),
+    ('^', '6'),
+    ('&', '7'),
+    ('*', '8'),
+    ('(', '9'),
+    (')', '0'),
+    ('_', '-'),
+    ('+', '='),
+    ('{', '['),
+    ('}', ']'),
+    ('|', '\\'),
+    (':', ';'),
+    ('"', '\''),
+    ('<', ','),
+    ('>', '.'),
+    ('?', '/'),
+];
+
+/// 打鍵を、GPUI のキーの形（US 配列の物理のキー）にしたもの。zz のプロセスの中でキーを渡すときに使う
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    /// キーを 1 つ押して離す
+    Key(KeyPress),
+    /// 修飾キーだけを押して離す（GPUI では修飾キーの変化の知らせ 2 つ）
+    ModifierTap(Modifier),
+}
+
+/// GPUI の `Keystroke` に当たる形（GPUI の名前で書く）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPress {
+    /// 押したままにする修飾キー（[`Modifier`] の順。US 配列で Shift が要る文字なら Shift を含む）
+    pub modifiers: Vec<Modifier>,
+    /// 物理のキーの名前（GPUI の書き方。`a`・`/`・`enter`・`pageup` など。英字は小文字）
+    pub key: String,
+    /// 打たれる文字（修飾キーが Shift だけか、ないときの文字のキー。ほかは `None`）
+    pub key_char: Option<String>,
+}
+
+impl Stroke {
+    /// US 配列のキーボードで打ったときの形にする（`<` は Shift と `,`、`G` は Shift と `g`）
+    #[must_use]
+    pub fn press(&self) -> Press {
+        let (key, needs_shift, typed) = match self.key {
+            Key::Modifier(modifier) => return Press::ModifierTap(modifier),
+            Key::Named(keysym) => (gpui_key_name(keysym), false, None),
+            Key::Char(c) => {
+                let (base, needs_shift) = us_key(c);
+                (base.to_string(), needs_shift, Some(base))
+            }
+        };
+        let mut modifiers = self.modifiers.clone();
+        if needs_shift && !modifiers.contains(&Modifier::Shift) {
+            modifiers.push(Modifier::Shift);
+            modifiers.sort_unstable();
+        }
+        let shift = modifiers.contains(&Modifier::Shift);
+        let shortcut = modifiers
+            .iter()
+            .any(|modifier| *modifier != Modifier::Shift);
+        let key_char = typed
+            .filter(|_| !shortcut)
+            .map(|base| us_char(base, shift).to_string());
+        Press::Key(KeyPress {
+            modifiers,
+            key,
+            key_char,
+        })
+    }
+}
+
+/// 文字を打つ US 配列のキー（Shift なしの文字）と、Shift が要るか
+fn us_key(c: char) -> (char, bool) {
+    if c.is_ascii_uppercase() {
+        return (c.to_ascii_lowercase(), true);
+    }
+    US_SHIFTED
+        .iter()
+        .find(|(shifted, _)| *shifted == c)
+        .map_or((c, false), |(_, base)| (*base, true))
+}
+
+/// US 配列のキー（Shift なしの文字）を、Shift を押して（押さずに）打ったときの文字
+fn us_char(base: char, shift: bool) -> char {
+    if !shift {
+        return base;
+    }
+    if base.is_ascii_lowercase() {
+        return base.to_ascii_uppercase();
+    }
+    US_SHIFTED
+        .iter()
+        .find(|(_, unshifted)| *unshifted == base)
+        .map_or(base, |(shifted, _)| *shifted)
+}
+
+/// xkb の keysym の名前を、GPUI のキーの名前にする
+fn gpui_key_name(keysym: &str) -> String {
+    match keysym {
+        "Return" => "enter".to_string(),
+        "Prior" => "pageup".to_string(),
+        "Next" => "pagedown".to_string(),
+        // Escape・Tab・BackSpace・Delete・矢印・Home・End・Insert・space・F1〜F12 は小文字にした名前
+        other => other.to_ascii_lowercase(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn press(source: &str) -> Vec<Press> {
+        parse(source).unwrap().iter().map(Stroke::press).collect()
+    }
+
+    fn key(modifiers: &[Modifier], key: &str, key_char: Option<&str>) -> Press {
+        Press::Key(KeyPress {
+            modifiers: modifiers.to_vec(),
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        })
+    }
+
+    #[test]
+    fn characters_are_typed_on_a_us_keyboard() {
+        assert_eq!(
+            press("gG?<lt>1!"),
+            [
+                key(&[], "g", Some("g")),
+                key(&[Modifier::Shift], "g", Some("G")),
+                key(&[Modifier::Shift], "/", Some("?")),
+                key(&[Modifier::Shift], ",", Some("<")),
+                key(&[], "1", Some("1")),
+                key(&[Modifier::Shift], "1", Some("!")),
+            ]
+        );
+        // Shift を書いても、文字は Shift で打ったもの
+        assert_eq!(press("<S-a>"), [key(&[Modifier::Shift], "a", Some("A"))]);
+    }
+
+    #[test]
+    fn shortcuts_have_no_typed_character() {
+        assert_eq!(press("<C-r>"), [key(&[Modifier::Control], "r", None)]);
+        assert_eq!(
+            press("<C-S-p>"),
+            [key(&[Modifier::Control, Modifier::Shift], "p", None)]
+        );
+        assert_eq!(press("<C-,>"), [key(&[Modifier::Control], ",", None)]);
+        assert_eq!(
+            press("<C-A-v>"),
+            [key(&[Modifier::Control, Modifier::Alt], "v", None)]
+        );
+        assert_eq!(press("<D-s>"), [key(&[Modifier::Super], "s", None)]);
+    }
+
+    #[test]
+    fn named_keys_use_gpui_names() {
+        assert_eq!(
+            press("<CR><Esc><BS><PageUp><PageDown><F1> <Up>"),
+            [
+                key(&[], "enter", None),
+                key(&[], "escape", None),
+                key(&[], "backspace", None),
+                key(&[], "pageup", None),
+                key(&[], "pagedown", None),
+                key(&[], "f1", None),
+                key(&[], "space", None),
+                key(&[], "up", None),
+            ]
+        );
+        assert_eq!(press("<S-Tab>"), [key(&[Modifier::Shift], "tab", None)]);
+        assert_eq!(
+            press("<C-Enter>"),
+            [key(&[Modifier::Control], "enter", None)]
+        );
+    }
+
+    #[test]
+    fn modifier_taps_stay_taps() {
+        assert_eq!(press("<Shift>"), [Press::ModifierTap(Modifier::Shift)]);
+    }
 
     fn with(modifiers: &[Modifier], key: Key) -> Stroke {
         Stroke {

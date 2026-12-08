@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 
-use super::keys::{self, Stroke};
+use crate::keys::{self, Stroke};
 
 /// 既定の画面の大きさ（論理ピクセル）
 const DEFAULT_SIZE: [u32; 2] = [1280, 800];
@@ -139,6 +139,7 @@ pub enum Button {
 
 impl Button {
     /// Linux の入力のボタンの番号（`linux/input-event-codes.h` の `BTN_*`）
+    #[must_use]
     pub fn code(self) -> u32 {
         match self {
             Self::Left => 0x110,
@@ -150,6 +151,7 @@ impl Button {
 
 impl Step {
     /// `result.txt` に書く 1 行の説明
+    #[must_use]
     pub fn describe(&self) -> String {
         match self {
             Self::Keys {
@@ -185,6 +187,7 @@ impl Step {
 }
 
 /// 絵のファイル名（`NN-<名前>.png`。`NN` は手順の番号で、1 から数える）
+#[must_use]
 pub fn shot_file_name(step_number: usize, name: &str) -> String {
     format!("{step_number:02}-{name}.png")
 }
@@ -244,7 +247,11 @@ struct RawStep {
     at: Option<[f64; 2]>,
 }
 
-/// 場面を読む。失敗は、どこがおかしいかを書いた文
+/// 場面を読む
+///
+/// # Errors
+///
+/// TOML として読めない・知らない項目がある・値がおかしいときは、どこがおかしいかを書いた文
 pub fn parse(source: &str) -> Result<Scene, String> {
     let raw: RawScene = toml::from_str(source).map_err(|error| error.to_string())?;
     let size = raw.size.unwrap_or(DEFAULT_SIZE);
@@ -317,6 +324,7 @@ fn file(raw: RawFile) -> Result<File, String> {
 }
 
 /// `lines = N` のファイルの中身: `line 1: …` から `line N: …` まで（行ごとに改行で終わる）
+#[must_use]
 pub fn numbered_lines(count: usize) -> String {
     let mut text = String::new();
     for n in 1..=count {

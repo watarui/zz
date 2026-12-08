@@ -1,0 +1,13 @@
+[package]
+name = "zz-scene"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "動作確認の場面（scenes/*.toml）とキーの書き方を読む（純粋関数。xtask と zz の場面の再生が使う）"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[lints]
+workspace = true

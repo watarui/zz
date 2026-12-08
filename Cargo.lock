@@ -9120,13 +9120,12 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
- "serde",
  "serde_json",
- "toml 1.2.3+spec-1.1.0",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "xkbcommon",
+ "zz-scene",
 ]
 
 [[package]]
@@ -9619,4 +9618,12 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "zz-scene"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
 ]

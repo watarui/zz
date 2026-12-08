@@ -19,10 +19,8 @@
 //! 場面の書き方は [`scene`]、キーの書き方は [`keys`]。
 
 mod input;
-mod keys;
 #[cfg(test)]
 mod log_text;
-mod scene;
 mod session;
 
 use std::fmt::Write as _;
@@ -33,8 +31,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use input::Input;
-use scene::{Scene, Step};
 use session::{Dirs, Session};
+use zz_scene::scene::{self, Scene, Step};
+// 子のモジュール（`input`）が `super::keys` として使う
+use zz_scene::keys;
 
 /// 使い方
 pub const USAGE: &str = "usage: cargo xtask shot [--release] [--keep] [scene…]";
@@ -59,7 +59,7 @@ const TEMP_PREFIX: &str = "zz-shot-";
 pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
     let root = super::root();
-    let scenes = load_scenes(&root.join("scenes"), &options.names)?;
+    let scenes = zz_scene::load_dir(&root.join("scenes"), &options.names)?;
     check_tools()?;
     let binary = build_zz(&root, options.release)?;
     remove_stale_temp_dirs();
@@ -115,48 +115,6 @@ impl Options {
         }
         Ok(options)
     }
-}
-
-/// `scenes/*.toml` を名前の順に読む（`names` が空なら全部）
-fn load_scenes(dir: &Path, names: &[String]) -> Result<Vec<(String, Scene)>, String> {
-    let all = scene_names(dir)?;
-    for name in names {
-        if !all.contains(name) {
-            return Err(format!(
-                "no scene {name:?} in {} (have: {})",
-                dir.display(),
-                all.join(", ")
-            ));
-        }
-    }
-    all.into_iter()
-        .filter(|name| names.is_empty() || names.contains(name))
-        .map(|name| {
-            let path = dir.join(format!("{name}.toml"));
-            let source = fs::read_to_string(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let scene =
-                scene::parse(&source).map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok((name, scene))
-        })
-        .collect()
-}
-
-/// フォルダにある場面の名前（`.toml` を除いた名前。並べて返す）
-fn scene_names(dir: &Path) -> Result<Vec<String>, String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            entry
-                .file_name()
-                .to_str()?
-                .strip_suffix(".toml")
-                .map(str::to_string)
-        })
-        .collect();
-    names.sort();
-    Ok(names)
 }
 
 /// 前の起動が残した一時フォルダ（作った xtask がもう動いていないもの）を消す
@@ -546,24 +504,13 @@ fn finish(mut report: Report, out: &Path, dirs: Option<&Dirs>) -> Report {
 mod tests {
     use super::*;
 
-    /// リポジトリの場面は全部読めること（書き間違いを CI で見つける。流すのは手元だけ）
-    #[test]
-    fn every_scene_in_the_repository_parses() {
-        let dir = crate::root().join("scenes");
-        let scenes = load_scenes(&dir, &[]).unwrap();
-        assert_ne!(scenes.len(), 0);
-        for (name, scene) in &scenes {
-            assert!(!scene.about.is_empty(), "{name}: about is empty");
-        }
-    }
-
     /// 場面がログで探す文字列は、zz の `src/` のどれかのログの書式から出うること（`src/` の文言を変えて場面を
     /// 直し忘れたら、流さなくても CI で分かる）
     #[test]
     fn every_logged_text_in_the_scenes_can_come_from_src() {
         let formats = log_text::log_formats(&crate::root().join("src"));
         assert!(formats.len() > 20, "ログの書式を読めていない");
-        let scenes = load_scenes(&crate::root().join("scenes"), &[]).unwrap();
+        let scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
         let mut checked = 0;
         for (name, scene) in &scenes {
             for step in &scene.steps {
@@ -580,13 +527,6 @@ mod tests {
             }
         }
         assert_ne!(checked, 0);
-    }
-
-    #[test]
-    fn unknown_scene_names_are_errors() {
-        let dir = crate::root().join("scenes");
-        let error = load_scenes(&dir, &["no-such-scene".to_string()]).unwrap_err();
-        assert!(error.contains("no-such-scene"), "{error}");
     }
 
     #[test]
