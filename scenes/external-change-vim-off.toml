@@ -31,7 +31,7 @@ keys.linux = "<C-s>"
 keys.mac = "<D-s>"
 
 [[step]]
-wait_log = "sample.txt was changed elsewhere since it was read"
+wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
 
 [[step]]
 shot = "blocked"

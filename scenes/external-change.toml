@@ -27,7 +27,7 @@ after = 500
 keys = ":w<CR>"
 
 [[step]]
-wait_log = "sample.txt was changed elsewhere since it was read"
+wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
 
 [[step]]
 shot = "blocked"
@@ -56,7 +56,7 @@ keys = ":w<CR>"
 after = 500
 
 [[step]]
-wait_log = "sample.txt was changed elsewhere since it was read"
+wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
 count = 2
 
 [[step]]

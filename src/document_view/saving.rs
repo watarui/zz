@@ -119,11 +119,12 @@ impl DocumentView {
         self.document.judge_disk(now, check)
     }
 
-    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す）
+    /// ほかで書き換えられていたので書かなかった、と知らせる（ログにも残す。ログはふだんも残る info の行なので、
+    /// ファイルの名前だけにしてフォルダの名前は書かない）
     fn show_changed_on_disk(&mut self, path: &Path) {
         log::info!(
             "external change: not saved, {} was changed elsewhere since it was read (read {:?}, now {:?})",
-            path.display(),
+            path.file_name().unwrap_or_default().to_string_lossy(),
             self.document.disk(),
             self.host.disk_stamp(path)
         );
