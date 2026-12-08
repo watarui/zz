@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
@@ -322,13 +324,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         ) {
             let from = change_from.unwrap_or(lower);
             // 2 行以上を行単位で変える `c` は、2 行目の同じ列（Neovim は 2 行目から下を先に消すとき、カーソルを
-            // 1 行下へ動かしてから段を始める。列はその行の長さまでに丸める）
+            // 1 行下へ動かしてから段を始める）
             let from = if operator == Operator::Change
                 && kind == MotionKind::Linewise
                 && last_line > first_line
             {
-                let second = self.text.line_range(first_line + 1);
-                (second.start + self.text.column(from)).min(second.end)
+                self.same_byte_column(from, first_line + 1)
             } else {
                 from
             };
@@ -495,6 +496,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.mode = Mode::Normal;
         let converted = operator.convert_case(&self.text.substring(range.clone()));
         self.replace_changed_and_move(range, converted, |after| after.clamp_normal(cursor));
+    }
+
+    /// `line` 行の、`offset` と同じ列。列は行頭からのバイトで数え（Neovim の列）、行が短ければ行末、文字の途中なら
+    /// その文字の頭
+    fn same_byte_column(&self, offset: usize, line: usize) -> usize {
+        let column = offset - self.text.line_range(self.text.line(offset)).start;
+        let range = self.text.line_range(line);
+        let content = self.text.line_text(line);
+        if column >= content.len() {
+            return range.end;
+        }
+        let within = content
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .take_while(|&at| at <= column)
+            .last()
+            .unwrap_or(0);
+        range.start + within
     }
 
     /// `>` `<`: `first` 行から `last` 行までを `times` 段字下げする / 戻す（[`shift_line`]）。カーソルは `cursor_line` 行の `landing`

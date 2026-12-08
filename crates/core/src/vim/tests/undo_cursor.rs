@@ -204,6 +204,26 @@ fn changing_several_lines_lands_on_the_second_line() {
     ]);
 }
 
+/// 2 行目の同じ列は、1 行目の行頭からのバイトで数える（Neovim の列はバイト。文字の途中なら、その文字の頭）
+#[test]
+fn changing_several_lines_keeps_the_byte_column() {
+    check_marked(&[
+        (
+            "日本語|x\nabcdefghijk",
+            "2ccZ<Esc>u",
+            "日本語x\nabcdefghi|jk",
+        ),
+        (
+            "日本語|x\nabcdefghijk",
+            "cjZ<Esc>u",
+            "日本語x\nabcdefghi|jk",
+        ),
+        ("日本語|x\nabc", "2ccZ<Esc>u", "日本語x\nab|c"),
+        ("ab|c\n日本語x", "2ccZ<Esc>u", "abc\n|日本語x"),
+        ("abcd|e\n日本語x", "2ccZ<Esc>u", "abcde\n日|本語x"),
+    ]);
+}
+
 /// オペレータのあとの `Ctrl-V`（矩形にする）も、Visual の矩形と同じく左上の角（Neovim は当てる前にカーソルを
 /// そこへ動かす）
 #[test]

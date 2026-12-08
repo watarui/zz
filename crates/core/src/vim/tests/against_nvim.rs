@@ -3296,6 +3296,24 @@ fn insert_ctrl_o_is_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// 元に戻す・やり直すのカーソル（2 行以上を行単位で変える `c` の 2 行目の列はバイトで数える）
+#[test]
+fn undo_cursor_is_compared() {
+    let Some(dir) = nvim_temp_dir("undo") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("日本語|x\nabcdefghijk", "2ccZ<Esc>u"),
+            ("日本語|x\nabcdefghijk", "cjZ<Esc>u"),
+            ("abcd|e\n日本語x", "2ccZ<Esc>u"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[test]
 #[ignore = "Neovim が要る（手で動かす）"]
 fn against_nvim() {
