@@ -34,6 +34,10 @@ pub(super) struct Applied {
     language: Language,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
+    /// 読み直した中身で全文を置き換えた直後に、エディタコンポーネントが新しい全文を折り返していたか（古い順。
+    /// 置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を確かめる）
+    #[cfg(test)]
+    reloads: Vec<bool>,
 }
 
 impl Applied {
@@ -51,6 +55,8 @@ impl Applied {
             whitespaces: false,
             language: document.language().clone(),
             column_colors,
+            #[cfg(test)]
+            reloads: Vec::new(),
         }
     }
 
@@ -76,6 +82,20 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn column_colors(&self) -> &ColumnColors {
         &self.column_colors
+    }
+
+    /// 読み直した中身で置き換えた直後に、エディタコンポーネントが折り返していたか（古い順。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn reloads(&self) -> &[bool] {
+        &self.reloads
+    }
+
+    /// 読み直した中身で置き換えた直後の、エディタコンポーネントの折り返しを覚える（折り返していれば、段が行より多い）
+    #[cfg(test)]
+    fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
+        let map = state.display_map();
+        self.reloads
+            .push(map.wrap_row_count() > map.buffer_line_count());
     }
 }
 
@@ -134,6 +154,8 @@ impl DocumentView {
                 // 行として覚えた終わりの空の行を忘れる（開いただけのファイルと同じ）
                 DocumentEffect::Reload { text } => {
                     self.change_text(TextChange::Reload { text: &text }, window, cx);
+                    #[cfg(test)]
+                    self.applied.record_reload(self.editor.read(cx));
                     self.vim.machine.text_reloaded();
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),

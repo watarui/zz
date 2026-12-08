@@ -199,6 +199,26 @@ fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
     assert!(first_line_rows(&view, cx) > 1);
 }
 
+/// 読み直して大きくなるときは、置き換える前に折り返しを切る（折り返したまま置き換えると、エディタコンポーネントは
+/// 新しい全文をその場で折り返す）。置き換えたあとの見た目は切る順によらないので、置き換えた直後に折り返していたかを
+/// 見る。小さいまま読み直すときは折り返したまま置き換え、小さくなるときは置き換えたあとで折り返す
+#[gpui_kit::test]
+fn the_soft_wrap_is_cut_before_a_large_text_replaces_the_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert!(first_line_rows(&view, cx) > 1);
+
+    host.write_file("/w/a.txt", &format!("{}more\n", long_first_line()));
+    keys(cx, ":e!<enter>");
+    host.write_file("/w/a.txt", &large_text());
+    keys(cx, ":e!<enter>");
+    host.write_file("/w/a.txt", &long_first_line());
+    keys(cx, ":e!<enter>");
+    let reloads = view.read_with(cx, |view, _| view.applied.reloads().to_vec());
+    assert_eq!(reloads, [true, false, false]);
+    assert!(first_line_rows(&view, cx) > 1);
+}
+
 /// タブに戻ったときに、ほかで大きく書き換えられていたので読み直したときも、読んだテキストの大きさで決め直す
 /// （折り返しを切ってから置き換える）。また小さくなれば戻す
 #[gpui_kit::test]
