@@ -41,8 +41,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # 場面を流す仕組み（`scene-player` の feature。macOS だけ）は、ふつうのビルドには入らないので別に見る
+      - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       # doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないか
       - run: cargo doc --locked --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo test --locked
