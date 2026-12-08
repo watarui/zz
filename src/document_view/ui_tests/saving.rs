@@ -304,6 +304,46 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppCon
     }
 }
 
+/// 3 行以上のテキストでも、足した改行を元に戻す・やり直すときにカーソルは動かない（足した改行は行を変えないので、
+/// 最後の行へ飛ばない。保存のあとでほかの行へ動いても、その所のまま。Vim を使わないときも）
+#[gpui_kit::test]
+fn undoing_the_added_final_newline_does_not_move_the_cursor(cx: &mut TestAppContext) {
+    let (undo, redo) = (
+        format!("<{}>", primary("z")),
+        format!("<{}>", primary("shift-z")),
+    );
+    let vim = ["l", "j", "u", "<c-r>"];
+    let plain = ["<right>", "<down>", &undo, &redo];
+    for ([start, moved, undo, redo], configure) in [
+        (vim, add_final_newline as fn(&mut AppConfig)),
+        (plain, |config: &mut AppConfig| {
+            add_final_newline(config);
+            without_vim(config);
+        }),
+    ] {
+        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd\nef"));
+        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        let state = |cx: &mut VisualTestContext| {
+            (text(&view, cx), view.read_with(cx, DocumentView::position))
+        };
+        keys(cx, start);
+        save(&view, cx);
+        keys(cx, undo);
+        assert_eq!(state(cx), ("ab\ncd\nef".into(), "1:2".into()), "{undo}");
+        keys(cx, redo);
+        assert_eq!(state(cx), ("ab\ncd\nef\n".into(), "1:2".into()), "{redo}");
+        keys(cx, moved);
+        keys(cx, undo);
+        assert_eq!(
+            state(cx),
+            ("ab\ncd\nef".into(), "2:2".into()),
+            "{moved}{undo}"
+        );
+        keys(cx, redo);
+        assert_eq!(state(cx), ("ab\ncd\nef\n".into(), "2:2".into()), "{redo}");
+    }
+}
+
 /// 行末で打っている途中に保存しても、カーソルは足した改行の前に残り、続けて打てる
 #[gpui_kit::test]
 fn saving_while_typing_at_the_end_keeps_the_cursor_on_the_line(cx: &mut TestAppContext) {

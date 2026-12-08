@@ -49,7 +49,7 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
 use zz_core::text::history::{
-    CursorAfter, CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch,
+    CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision, TextPatch,
 };
 use zz_core::vim::{StepCut, UndoGroups};
 
@@ -270,13 +270,14 @@ impl EditRecorder {
     }
 
     /// 最後の段を元に戻す（やり直す）。当てるパッチの列と、それを今のテキスト `text`（追いついたもの）に当てた後の
-    /// テキストと、カーソルを置く所（`cursor_line` は今のカーソルの行。[`zz_core::text::history::CursorTracker`]）を返す（戻す段がなければ
-    /// `None`）。当てられないパッチがあれば、履歴を捨てて、そのわけを返す
+    /// テキストと、カーソルを置く所（`cursor` は今のカーソル、`empty_last_line` は終わりの空の行を行に数えるか。
+    /// [`zz_core::text::history::CursorTracker`]）を返す（戻す段がなければ `None`）。当てられないパッチがあれば、
+    /// 履歴を捨てて、そのわけを返す
     fn step(
         &mut self,
         direction: UndoDirection,
         text: &Rope,
-        cursor_line: usize,
+        (cursor, empty_last_line): (usize, EmptyLastLine),
     ) -> Result<Option<(Replay, Rope, CursorAfter)>, PatchError> {
         let replay = match direction {
             UndoDirection::Undo => self.history.undo(),
@@ -286,7 +287,7 @@ impl EditRecorder {
             return Ok(None);
         };
         let mut after = text.clone();
-        let mut tracker = replay.cursor_tracker(cursor_line);
+        let mut tracker = replay.cursor_tracker(&RopeText(text), cursor, empty_last_line);
         for patch in replay.patches() {
             if let Err(error) = patch.check(&RopeText(&after)) {
                 self.history.clear();
@@ -489,8 +490,15 @@ impl DocumentView {
         }
         self.catch_up_history(cx);
         let text = self.editor.read(cx).text().clone();
-        let cursor_line = RopeText(&text).line_of(self.editor.read(cx).cursor());
-        let (replay, expected, landing) = match self.history.step(direction, &text, cursor_line) {
+        let cursor = self.editor.read(cx).cursor();
+        // Vim を使わないときは、終わりの空の行を行に数えない（最後の改行は最後の行の終わりの印）
+        let empty_last_line = self
+            .active_vim()
+            .map_or(EmptyLastLine::Uncounted, zz_core::vim::Vim::empty_last_line);
+        let found = self
+            .history
+            .step(direction, &text, (cursor, empty_last_line));
+        let (replay, expected, landing) = match found {
             Ok(Some(found)) => found,
             Ok(None) => return true,
             Err(error) => {
@@ -514,7 +522,7 @@ impl DocumentView {
         let offset = match (self.active_vim(), landing) {
             _ if self.shows_table() => replay.change_start(),
             (Some(vim), landing) => Some(vim.cursor_after_rewind(&RopeText(&expected), landing)),
-            (None, CursorAfter::At(at)) => Some(at),
+            (None, CursorAfter::At(at) | CursorAfter::Unmoved(at)) => Some(at),
             (None, CursorAfter::OnLine(_)) => replay.change_start(),
         };
         if let Some(offset) = offset {
@@ -660,7 +668,7 @@ mod tests {
         recorder.catch_up(&after);
         // 記録し損ねた編集（履歴は `Xbc` だと思っているが、本当は `Ybc`）
         let (_, missed) = edited(&after, 0..1, "Y");
-        let result = recorder.step(UndoDirection::Undo, &missed, 0);
+        let result = recorder.step(UndoDirection::Undo, &missed, (0, EmptyLastLine::Uncounted));
         assert!(matches!(result, Err(PatchError::Mismatch)));
         assert!(!recorder.history().can_undo());
         assert!(!recorder.history().can_redo());

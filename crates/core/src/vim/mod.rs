@@ -169,7 +169,8 @@ impl Vim {
 
     /// 元に戻した・やり直したあとにカーソルを置く所（エディタが履歴のパッチを当てたあとのテキスト `text` の
     /// オフセット）。変える前のカーソルならその所、変わった行ならその行の、元に戻すキーを打ったときの保ちたい列
-    /// （Neovim の既定の `nostartofline`。Normal モードで置ける位置に丸める）。
+    /// （Neovim の既定の `nostartofline`。Normal モードで置ける位置に丸める）。行を変えていなければ元に戻す前のカーソル
+    /// のまま。
     ///
     /// エディタ（Shell・Harness・再生の写し）は、ここへ置いたあと [`Event::SelectionChanged`] を渡す（Normal モードの
     /// 位置に直す）
@@ -180,12 +181,24 @@ impl Vim {
         after: crate::text::history::CursorAfter,
     ) -> usize {
         match after {
-            crate::text::history::CursorAfter::At(at) => at,
+            crate::text::history::CursorAfter::At(at)
+            | crate::text::history::CursorAfter::Unmoved(at) => at,
             crate::text::history::CursorAfter::OnLine(line) => {
                 let text = text::VimText::new(text);
                 let width = self.settings.shift_width.get();
                 text.clamp_normal(text.display_offset(line, self.rewind_column, width))
             }
+        }
+    }
+
+    /// 元に戻した・やり直したカーソルを決めるときに、終わりの空の行を行に数えるか（行として覚えているか。
+    /// [`crate::text::history::Replay::cursor_tracker`] に渡す）
+    #[must_use]
+    pub fn empty_last_line(&self) -> crate::text::history::EmptyLastLine {
+        if self.remembers_trailing_line() {
+            crate::text::history::EmptyLastLine::Counted
+        } else {
+            crate::text::history::EmptyLastLine::Uncounted
         }
     }
 

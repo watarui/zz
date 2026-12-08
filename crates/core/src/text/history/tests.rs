@@ -580,14 +580,26 @@ fn offset_of(text: &str, (line, column): (usize, usize)) -> usize {
 }
 
 /// 元に戻す（やり直す）段を、`cursor`（元に戻す前のカーソル）から当てて、テキストとカーソルを置く所を返す
+/// （終わりの空の行は行に数えない）
 fn rewind(t: &mut Typist, undo: bool, cursor: usize) -> CursorAfter {
+    rewind_counting(t, undo, cursor, EmptyLastLine::Uncounted)
+}
+
+/// [`rewind`] と同じ。終わりの空の行を行に数えるかは `empty_last_line`
+fn rewind_counting(
+    t: &mut Typist,
+    undo: bool,
+    cursor: usize,
+    empty_last_line: EmptyLastLine,
+) -> CursorAfter {
     let replay = if undo {
         t.history.undo()
     } else {
         t.history.redo()
     }
     .unwrap();
-    let mut tracker = replay.cursor_tracker(StringText::new(t.text.as_str()).line_of(cursor));
+    let mut tracker =
+        replay.cursor_tracker(&StringText::new(t.text.as_str()), cursor, empty_last_line);
     for patch in replay.patches() {
         tracker.before_patch(patch, &StringText::new(t.text.as_str()));
         patch.apply(&mut t.text).unwrap();
@@ -618,7 +630,7 @@ fn undo_and_redo(
     let after_undo = rewind(&mut t, true, at);
     let undo = Landed::of(&t.text, after_undo);
     let at = match after_undo {
-        CursorAfter::At(at) => at,
+        CursorAfter::At(at) | CursorAfter::Unmoved(at) => at,
         CursorAfter::OnLine(line) => StringText::new(t.text.as_str()).line_start(line),
     };
     let after_redo = rewind(&mut t, false, at);
@@ -630,17 +642,26 @@ fn undo_and_redo(
 enum Landed {
     At(usize, usize),
     OnLine(usize),
+    Unmoved(usize, usize),
 }
 
 impl Landed {
     fn of(text: &str, after: CursorAfter) -> Self {
         let buffer = StringText::new(text);
+        let place = |at: usize| {
+            let line = buffer.line_of(at);
+            (line, at - buffer.line_start(line))
+        };
         match after {
             CursorAfter::At(at) => {
-                let line = buffer.line_of(at);
-                Self::At(line, at - buffer.line_start(line))
+                let (line, column) = place(at);
+                Self::At(line, column)
             }
             CursorAfter::OnLine(line) => Self::OnLine(line),
+            CursorAfter::Unmoved(at) => {
+                let (line, column) = place(at);
+                Self::Unmoved(line, column)
+            }
         }
     }
 }
@@ -693,6 +714,46 @@ fn rewinding_away_from_the_cursor_lands_on_the_first_changed_line() {
         undo_and_redo(TEXT, (0, 3), &[(28..28, "    qux 12 quux\n")], (3, 4)),
         (Landed::OnLine(3), Landed::OnLine(3))
     );
+}
+
+/// 終わりの改行を足しただけの段（保存で足した改行）は、終わりの空の行を行に数えないなら行を変えていないので、戻しても
+/// やり直してもカーソルを動かさない（変える前のカーソルの行にいなくても）。数えるなら（Vim の編集で足した行）、最後の
+/// 行を足した・消したものとして最後の行へ（Neovim は `ab` `cd` `ef` の 1 行目から `Go<Esc>ggu` で 3 行目へ）
+#[test]
+fn a_step_that_only_adds_the_final_newline_leaves_the_cursor() {
+    let text = "ab\ncd\nef";
+    let record = || {
+        let mut t = Typist::new(text);
+        let from = CursorBefore::at(&StringText::new(text), offset_of(text, (0, 1)));
+        let patch = t.patch(8..8, "\n");
+        t.history.record(patch, from);
+        t.history.seal();
+        t
+    };
+    for (line, column) in [(0, 1), (1, 1), (2, 0)] {
+        let mut t = record();
+        let at = offset_of(&t.text, (line, column));
+        let after = rewind(&mut t, true, at);
+        assert_eq!(t.text, text);
+        assert_eq!(Landed::of(&t.text, after), Landed::Unmoved(line, column));
+        let at = offset_of(&t.text, (line, column));
+        let after = rewind(&mut t, false, at);
+        assert_eq!(Landed::of(&t.text, after), Landed::Unmoved(line, column));
+    }
+    let mut t = record();
+    let at = offset_of(&t.text, (0, 1));
+    let after = rewind_counting(&mut t, true, at, EmptyLastLine::Counted);
+    assert_eq!(Landed::of(&t.text, after), Landed::OnLine(2));
+    // 行を足したものは、数えなくても行を変えている（`ab` `cd` `ef` と終わりの改行の 1 行目から `Go<Esc>ggu`）
+    let text = "ab\ncd\nef\n";
+    let mut t = Typist::new(text);
+    let from = CursorBefore::at(&StringText::new(text), offset_of(text, (2, 1)));
+    let patch = t.patch(8..8, "\n");
+    t.history.record(patch, from);
+    t.history.seal();
+    let at = offset_of(&t.text, (0, 1));
+    let after = rewind(&mut t, true, at);
+    assert_eq!(Landed::of(&t.text, after), Landed::At(2, 1));
 }
 
 /// 当てる順に見て、変える前のカーソルを決めたら、それより下のかたまりは見ない（`x k x` のマクロを戻すと最初の `x` の所）

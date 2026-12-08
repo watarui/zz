@@ -316,7 +316,8 @@ impl Harness {
         let Some(replay) = replay else {
             return;
         };
-        let mut tracker = replay.cursor_tracker(self.text.line_of(self.selection.start));
+        let mut tracker =
+            replay.cursor_tracker(&self.text, self.selection.start, self.vim.empty_last_line());
         for patch in replay.patches() {
             if patch.check(&self.text).is_err() {
                 self.history.clear();

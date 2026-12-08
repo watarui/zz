@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{CursorAfter, CursorBefore, EditHistory, TextPatch};
+use crate::text::history::{CursorAfter, CursorBefore, EditHistory, EmptyLastLine, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
@@ -386,6 +386,9 @@ pub(super) struct Replay<'a> {
     /// 元に戻した・やり直したあとにカーソルを置く所（Vim が列を決める前。[`Self::run`] が置く）。あとの依頼で
     /// カーソルが動いたら捨てる
     landing: Option<CursorAfter>,
+    /// 元に戻した・やり直したカーソルを決めるときに、終わりの空の行を行に数えるか（Vim が覚えているもの。キーを
+    /// 渡すたびに読み直す）
+    empty_last_line: EmptyLastLine,
     /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
     diverged: bool,
     /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
@@ -494,6 +497,7 @@ impl<'a> Replay<'a> {
             first_change_from: None,
             change_from: None,
             landing: None,
+            empty_last_line: step.vim.empty_last_line(),
             diverged: false,
             exhausted: false,
         }
@@ -653,6 +657,7 @@ impl<'a> Replay<'a> {
             return Vec::new();
         }
         let effects = self.handle(vim, event);
+        self.empty_last_line = vim.empty_last_line();
         let rewinds = self.apply(&effects);
         self.change_from = None;
         if let Some(after) = self.landing.take() {
@@ -777,7 +782,8 @@ impl<'a> Replay<'a> {
             return Rewound::Nothing;
         };
         let mut after = self.buffer.clone();
-        let mut tracker = replay.cursor_tracker(self.buffer.line_of(self.selection.start));
+        let mut tracker =
+            replay.cursor_tracker(&self.buffer, self.selection.start, self.empty_last_line);
         for patch in replay.patches() {
             if patch.check(&after).is_err() {
                 return Rewound::Failed;
@@ -791,7 +797,7 @@ impl<'a> Replay<'a> {
         }
         let landing = tracker.finish(&after);
         let at = match landing {
-            CursorAfter::At(at) => at,
+            CursorAfter::At(at) | CursorAfter::Unmoved(at) => at,
             CursorAfter::OnLine(line) => after.line_start(line),
         };
         self.selection = at..at;

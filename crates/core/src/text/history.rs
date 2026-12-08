@@ -285,6 +285,19 @@ pub enum CursorAfter {
     At(usize),
     /// この行の、保ちたい列（Vim の `curswant`。列を決めるのは Vim）
     OnLine(usize),
+    /// 行を変えていない（変えたのが、行に数えない終わりの改行だけ。保存で足した改行など）ので、元に戻す前のカーソルの
+    /// まま（今のテキストのオフセット）
+    Unmoved(usize),
+}
+
+/// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、元に戻した・やり直したカーソルを決めるときに行に数えるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyLastLine {
+    /// 数えない: 最後の改行は最後の行の終わりの印（ファイルから開いただけのテキスト。Vim を使わないときも）。
+    /// その改行を足す・消すだけのパッチは、行を変えないものとして見る
+    Uncounted,
+    /// 数える（Vim が行として覚えている: カーソルが乗った・Vim の編集で足した）
+    Counted,
 }
 
 /// 元に戻す・やり直すのパッチを当てながら、カーソルを置く所を追う（Neovim の `u_undoredo` と同じきまり）。
@@ -293,7 +306,11 @@ pub enum CursorAfter {
 /// 当てる順に見る。変える前のカーソルの行が、かたまりか、その上下 1 行の中なら、変える前のカーソルに決める。
 /// 外れていれば変わった最初の行（行が消えただけのかたまりは、最後のかたまりで、まだ何も決めていないときだけ）。
 /// 決めた行より下のかたまりは見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
-/// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く
+/// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く。
+///
+/// 終わりの空の行を行に数えないなら（[`EmptyLastLine::Uncounted`]）、その行だけを変えるかたまり（終わりの改行を足した・
+/// 消しただけ）は見ない（Neovim の行は改行で終わり、終わりの改行は行でない）。どのかたまりでも決まらなければ、元に戻す前の
+/// カーソルのまま（[`CursorAfter::Unmoved`]）
 #[derive(Debug, Clone)]
 pub struct CursorTracker {
     remembered: CursorBefore,
@@ -303,17 +320,24 @@ pub struct CursorTracker {
     limit: Option<usize>,
     /// まだ見ていないパッチの数
     remaining: usize,
+    /// 元に戻す前のカーソル（当てたパッチの分だけずらす）
+    cursor: usize,
+    empty_last_line: EmptyLastLine,
 }
 
 impl CursorTracker {
     /// パッチ `patch` を `text`（当てる前）に当てる前に呼ぶ（[`Replay::patches`] の順に、全部のパッチで）
     pub fn before_patch<T: TextSource + ?Sized>(&mut self, patch: &TextPatch, text: &T) {
         self.remaining = self.remaining.saturating_sub(1);
+        self.cursor = patch.map_offset(self.cursor);
         if patch.is_noop() {
             return;
         }
         let (first, lines) = changed_lines(patch, text);
-        if self.limit.is_some_and(|limit| first >= limit) {
+        if self.limit.is_some_and(|limit| first >= limit)
+            || (self.empty_last_line == EmptyLastLine::Uncounted
+                && only_the_empty_last_line(patch, text, first))
+        {
             return;
         }
         let remembered = self.remembered.line;
@@ -329,6 +353,9 @@ impl CursorTracker {
     /// 全部のパッチを当てたあとのテキスト `text` で、カーソルを置く所
     #[must_use]
     pub fn finish<T: TextSource + ?Sized>(self, text: &T) -> CursorAfter {
+        if self.limit.is_none() {
+            return CursorAfter::Unmoved(self.cursor.min(text.len()));
+        }
         let count = text.line_count();
         // 改行で終わるテキストの後ろの空の行は、行に数えない（Neovim の行は、どれも改行で終わる）
         let last = if count > 1 && text.line_start(count - 1) == text.len() {
@@ -351,6 +378,30 @@ impl CursorTracker {
         }
         CursorAfter::At(at)
     }
+}
+
+/// `text`（当てる前）に `patch` を当てると変わる行のかたまり（`first` から）が、改行で終わるテキストの後ろの空の行
+/// だけにあるか（終わりの改行を足した・消しただけ）: 当てる前と後のどちらでも、`first` が、終わりの空の行を数えない
+/// 行の数より後ろ
+fn only_the_empty_last_line<T: TextSource + ?Sized>(
+    patch: &TextPatch,
+    text: &T,
+    first: usize,
+) -> bool {
+    let range = patch.old_range();
+    let newlines = |text: &str| text.matches('\n').count();
+    let before = text.line_count();
+    let after = before + newlines(&patch.new) - newlines(&patch.old);
+    let ended = before > 1 && text.line_start(before - 1) == text.len();
+    // 当てた後のテキストの最後の文字が改行か（パッチが終わりまで届かなければ、当てる前と同じ）
+    let ends = if range.end < text.len() {
+        ended
+    } else if patch.new.is_empty() {
+        range.start > 0 && text.line_start(text.line_of(range.start)) == range.start
+    } else {
+        patch.new.ends_with('\n')
+    };
+    first >= before - usize::from(ended) && first >= after - usize::from(ends)
 }
 
 /// 行 `line` の終わり（改行の前）
@@ -450,14 +501,23 @@ impl Replay {
         self.cursor
     }
 
-    /// パッチを当てながらカーソルを置く所を追う係。`cursor_line` は元に戻す前のカーソルの行
+    /// パッチを当てながらカーソルを置く所を追う係。`cursor` は元に戻す前のカーソル（`text` は元に戻す前のテキスト）、
+    /// `empty_last_line` は終わりの空の行を行に数えるか
     #[must_use]
-    pub fn cursor_tracker(&self, cursor_line: usize) -> CursorTracker {
+    pub fn cursor_tracker<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        cursor: usize,
+        empty_last_line: EmptyLastLine,
+    ) -> CursorTracker {
+        let cursor = cursor.min(text.len());
         CursorTracker {
             remembered: self.cursor,
-            line: cursor_line,
+            line: text.line_of(cursor),
             limit: None,
             remaining: self.patches.len(),
+            cursor,
+            empty_last_line,
         }
     }
 
