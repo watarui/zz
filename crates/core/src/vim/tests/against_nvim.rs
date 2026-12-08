@@ -1316,7 +1316,7 @@ enum OnFailure {
 
 /// 次に `key` を打つと、失敗しても Neovim が保ちたい列を変えるモーションで動くなら、変えた先: `$` `g_`（`D` `C` `Y`
 /// の中の `$` も。最後の行で回数を付けると失敗する）、`b` `B` `ge` `gE`（テキストの先頭で失敗する）、検索（`/` `?` の
-/// コマンドラインの Enter。見つからないと失敗する）。zz は失敗したモーションは何も変えない（そのあとの `j` `k` の
+/// コマンドラインの Enter と `n` `N`。見つからない・パターンがないと失敗する）。zz は失敗したモーションは何も変えない（そのあとの `j` `k` の
 /// 行き先が変わることがある。失敗したかと、保ちたい列が違ってしまったかは、打ったあとに確かめる）
 fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
     let pending = &vim.vim.pending;
@@ -1324,7 +1324,7 @@ fn column_on_failure(vim: &Harness, key: &str) -> Option<OnFailure> {
         Mode::Normal | Mode::Visual(_) => match (pending.continuation, key) {
             (None, "$") | (Some(Continuation::Lead(Lead::G)), "_") => Some(OnFailure::LineEnd),
             (None, "D" | "C" | "Y") if pending.operator.is_none() => Some(OnFailure::LineEnd),
-            (None, "b" | "B") | (Some(Continuation::Lead(Lead::G)), "e" | "E") => {
+            (None, "b" | "B" | "n" | "N") | (Some(Continuation::Lead(Lead::G)), "e" | "E") => {
                 Some(OnFailure::Cursor)
             }
             _ => None,
@@ -2881,6 +2881,9 @@ fn only_cases_with_a_failed_motion_that_neovim_remembers_are_skipped() {
         ("a\n|bcd", "$?zzz<CR>k"),
         ("|ab\ncd", "$d/zzz<CR>"),
         ("a\nbc|d", "kbj"),
+        ("    (b\n|\na", "b2ggn2%"),
+        ("|abcdef\nab\nabcdef", "$jNj"),
+        ("|abcdef\nab\nabcdef", "/zz<CR>$jnj"),
     ] {
         assert!(skipped(marked, keys).is_some(), "{marked:?} {keys:?}");
     }
@@ -2899,6 +2902,8 @@ fn only_cases_with_a_failed_motion_that_neovim_remembers_are_skipped() {
         ("|a\nbcd", "/zzz<CR>j"),
         ("|ab\ncd", "d/zzz<CR>"),
         ("ab\n|c", "$3$k"),
+        ("|a\nbcd", "nj"),
+        ("|ab\nbcd", "/b<CR>$nj"),
     ] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }

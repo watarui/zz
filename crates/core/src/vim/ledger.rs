@@ -191,7 +191,7 @@ pub enum Skip {
     /// 始めの行が最後の行より後ろの `:{N},$`。Neovim は入れ替えてよいかを聞き、次に打つキーを答えにする
     BackwardsExRange,
     /// 失敗したモーション（最後の行で回数付きの `$` `g_`、テキストの先頭の `b` `B` `ge` `gE`、見つからない
-    /// `/` `?`）。Neovim は失敗しても保ちたい列を変える
+    /// `/` `?` `n` `N`（パターンがない `n` `N` も））。Neovim は失敗しても保ちたい列を変える
     FailedMotion,
     /// 置換モードで、`r` のあとの `R` で消すキー。Neovim は `r` の replace stack を残していて、打っていない文字を変える
     ReplaceAfterChar,
@@ -633,7 +633,7 @@ pub const NOTES: &[Note] = &[
         ),
     ),
     differs(
-        &["$", "g_", "b", "B", "ge", "gE", "/", "?"],
+        &["$", "g_", "b", "B", "ge", "gE", "/", "?", "n", "N"],
         crate::text!(
             "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)"
         ),
@@ -654,6 +654,8 @@ pub const NOTES: &[Note] = &[
         Row::after(G, 'E'),
         Row::key('/'),
         Row::key('?'),
+        Row::key('n'),
+        Row::key('N'),
     ]),
     differs(
         &["rQlR<BS>"],
