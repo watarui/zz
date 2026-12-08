@@ -134,8 +134,8 @@ pub struct Vim {
     trailing_line: TrailingLine,
     /// 2 文字で跳ぶ（`gs`）の途中なら `Some`（Normal / Visual モードのときだけ。打ちかけのキーは空のまま）
     label_jump: Option<LabelJump>,
-    /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（`u` `Ctrl-R` `:u` `:red` を打ったときの保ちたい列。
-    /// [`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
+    /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（元に戻すキーを打ったときの保ちたい列。
+    /// [`Vim::prepare_rewind`]・[`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
     rewind_column: text::DisplayColumn,
 }
 
@@ -184,6 +184,16 @@ impl Vim {
                 text.clamp_normal(text.display_offset(line, self.rewind_column, width))
             }
         }
+    }
+
+    /// 元に戻す・やり直す前に呼ぶ（`u` `Ctrl-R` `:u` `:red` と、エディタが Vim のキーを通さずに戻すメニュー・Cmd-Z）:
+    /// 変わった行に置くときの列を、今のカーソル `cursor`（`text` の中）の保ちたい列にする。置いたあとの保ちたい列は、
+    /// 置いた所から決め直す（Neovim と同じ）
+    pub fn prepare_rewind<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
+        let width = self.settings.shift_width.get();
+        self.rewind_column = self.memory.desired_column.take().unwrap_or_else(|| {
+            text::DisplayColumn::At(text::VimText::new(text).cursor_display_column(cursor, width))
+        });
     }
 
     /// 設定を変える（設定ファイルを読み直したときなど）。跳ぶ途中に 2 文字で跳ぶのを設定で切った（表に跳ぶキーが

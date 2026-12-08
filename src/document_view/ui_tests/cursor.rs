@@ -8,9 +8,11 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{mode, open, open_untitled, selected, text, text_cursor};
+use gpui_kit::base::input::Undo;
+
+use super::{mode, open, open_untitled, selected, text, text_cursor, without_vim};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{keys, summary};
+use crate::test_support::{act, keys, press, primary, summary};
 
 // MARK: 失敗したときに読む要約
 
@@ -287,7 +289,7 @@ fn an_empty_last_line_made_by_a_vim_edit_stays_a_line(cx: &mut TestAppContext) {
 
 // MARK: 元に戻す / やり直す
 
-/// Vim の `u` で元に戻すと、カーソルは変更の始まりへ動く（エディタコンポーネントは動かさない）
+/// Vim の `u` で元に戻すと、カーソルは段が覚えた所（消す前のカーソル）へ動く（エディタコンポーネントは動かさない）
 #[gpui_kit::test]
 fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\nxyz\nthree\n", |_| {});
@@ -297,7 +299,11 @@ fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 0);
     keys(cx, "u");
     assert_eq!(text(&view, cx), "one\nxyz\nthree\n");
-    assert_eq!(text_cursor(&view, cx), 4, "消した行の頭");
+    assert_eq!(
+        text_cursor(&view, cx),
+        4,
+        "消す前のカーソル（消した行の頭）"
+    );
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
@@ -315,10 +321,11 @@ fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 5);
 }
 
-/// 元に戻す・やり直すのカーソルは、変更の始まり（前と後で同じ頭の文字があっても飛ばさない）。期待値は
-/// `nvim --clean --headless` で確かめたもの（テキストと打つキーと、最後のカーソルの行:列）
+/// 元に戻す・やり直すのカーソルは、段が覚えた変える前のカーソルか、変わった行の保ちたい列（Neovim と同じきまり）。
+/// 前と後で同じ頭の文字があっても飛ばさない。期待値は `nvim --clean --headless` で確かめたもの（テキストと打つキーと、
+/// 最後のカーソルの行:列）
 #[gpui_kit::test]
-fn undo_and_redo_land_where_the_change_starts(cx: &mut TestAppContext) {
+fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
     let cases = [
         // 語を変える（`cat` を `cab` に。頭の `ca` は同じ）。語の途中からでも語の頭
         ("cat cat cat\n", "wciwcab<esc>u", "1:5"),
@@ -359,6 +366,43 @@ fn undo_and_redo_land_where_the_change_starts(cx: &mut TestAppContext) {
         ("cat cat cat\n", "cwcow<esc>w.u0<c-r>", "1:5"),
         ("cat cat cat\n", "qacwcow<esc>qw@au", "1:5"),
         ("cat cat cat\n", "qacwcow<esc>qw@au0<c-r>", "1:5"),
+        // 行・数・貼り付け・Insert の Backspace・Visual（変える前のカーソル。Vim が伝えた所と、エディタが打った所）
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwddu", "2:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwddu<c-r>", "2:3"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jww3ddu<c-r>", "1:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwJu", "2:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwyiwpu", "2:9"),
+        (
+            "abc def ghi\n    qux 12 quux\nend\n",
+            "jwwyiwpu<c-r>",
+            "2:9",
+        ),
+        (
+            "abc def ghi\n    qux 12 quux\nend\n",
+            "jwwoabc<esc>u",
+            "2:9",
+        ),
+        (
+            "abc def ghi\n    qux 12 quux\nend\n",
+            "jwwOabc<esc>u<c-r>",
+            "2:7",
+        ),
+        (
+            "abc def ghi\n    qux 12 quux\nend\n",
+            "jww:d<enter>u",
+            "2:9",
+        ),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jww<c-a>u", "2:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jww>>u<c-r>", "2:9"),
+        (
+            "abc def ghi\n    qux 12 quux\nend\n",
+            "jwwa<bs><bs><esc>u",
+            "2:10",
+        ),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwVjdu", "2:1"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jjdku", "2:1"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwvjdu", "2:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwx$uj", "3:3"),
     ];
     let mut wrong = Vec::new();
     for (before, typed, expected) in cases {
@@ -394,4 +438,41 @@ fn undoing_replacements_from_the_find_bar_lands_on_the_replaced_word(cx: &mut Te
         assert_eq!(position(cx), expected, "やり直す");
     }
     assert_eq!(text(&view, cx), "cow cow cow\n");
+}
+
+/// Vim のキーを通さずに（Cmd-Z・メニューで）元に戻しても、`u` と同じ所。変わった行に置くときの列は、戻す前の
+/// 保ちたい列（`:2t3` で写した行を消し戻すと、写す前のカーソルの行から離れているので、残った最後の行の、`$` の
+/// 保ちたい列。Neovim の `u` と同じ `3:3`）
+#[gpui_kit::test]
+fn undo_from_the_shortcut_or_the_menu_lands_like_vim_undo(cx: &mut TestAppContext) {
+    let undos: [fn(&mut VisualTestContext); 3] = [
+        |cx| keys(cx, "u"),
+        |cx| press(cx, &primary("z")),
+        |cx| act(cx, Undo),
+    ];
+    for undo in undos {
+        let (view, cx) = open(cx, "a.txt", "abc\nfoo bar\nxyz\n", |_| {});
+        keys(cx, "ll:2t3<enter>gg$");
+        undo(cx);
+        assert_eq!(text(&view, cx), "abc\nfoo bar\nxyz\n");
+        assert_eq!(view.read_with(cx, DocumentView::position), "3:3");
+        assert_eq!(mode(&view, cx), ModeKind::Normal);
+    }
+}
+
+/// Vim を使わないときも同じきまり（変わった行に置くなら変更の始まり）。Backspace で消したのを戻すと、消し始めた所
+/// （戻した文字列の後ろ）。打った文字を戻すと、打ち始めた所
+#[gpui_kit::test]
+fn undo_without_vim_lands_on_the_cursor_before_the_change(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", without_vim);
+    keys(cx, "<right><right><right><right><bs><bs>");
+    assert_eq!(text(&view, cx), "abdef\n");
+    press(cx, &primary("z"));
+    assert_eq!(text(&view, cx), "abc def\n");
+    assert_eq!(text_cursor(&view, cx), 4, "消し始めた所");
+    keys(cx, "xy");
+    assert_eq!(text(&view, cx), "abc xydef\n");
+    press(cx, &primary("z"));
+    assert_eq!(text(&view, cx), "abc def\n");
+    assert_eq!(text_cursor(&view, cx), 4, "打ち始めた所");
 }

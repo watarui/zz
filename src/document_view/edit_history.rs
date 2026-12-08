@@ -8,7 +8,7 @@
 //!   - **zz が当てた編集**（`change_text`・元に戻す・やり直す）は、当てた直後に同期で追いつく
 //!     （[`DocumentView::catch_up_history`]: 写しと今のテキストの差分を 1 回の編集として記録する）。範囲を頼んだ
 //!     置き換えは、差分ではなく頼んだ置き換えとして記録する（[`DocumentView::catch_up_replaced`]。元に戻したカーソルを
-//!     置き換えた所の頭に置くため。差分は前と後で同じ頭の文字を削る）。同じ更新の中で
+//!     置く行と、Vim を使わないときに置く所を、置き換えた所の頭から決めるため。差分は前と後で同じ頭の文字を削る）。同じ更新の中で
 //!     編集と元に戻すが続いても（`:norm xu`・`u` を含むマクロ）、元に戻すときの履歴はテキストに追いついている
 //!   - **エディタコンポーネントが直に書いた編集**（打鍵・IME の確定・Backspace・改行・貼り付け・カット）は、範囲つきの
 //!     変化の知らせ（`InputEditsEvent`）から記録する。知らせの編集ごとの範囲から、直前に持っていたテキストの写し
@@ -21,6 +21,10 @@
 //!   印が流れてから届くので記録する
 //! - **大きな範囲は縮める**: IME の確定・ファイルの読み直し・すべて置換は、全文の範囲で知らせが来る。範囲が
 //!   [`SHRINK_ABOVE`] より大きければ、前後のテキストの先頭と末尾の同じ所を削ってから記録する（[`diff_patch`]）
+//! - **変える前のカーソル**: 編集は、当てる直前のカーソルと一緒に記録する（段が覚え、元に戻したカーソルを置く所を
+//!   決める。Neovim と同じきまり: [`zz_core::text::history::CursorTracker`]）。zz が当てた置き換えは頼む前のカーソル
+//!   （Vim が [`zz_core::vim::VimEffect::CursorBeforeChange`] で別の所を伝えたなら、それ。キーの依頼を当て終えたら
+//!   捨てる）、エディタコンポーネントが直に書いた編集は最後に見たカーソル（版が違えばパッチの頭）
 //! - **段の区切り**: 明示の区切り（開く・閉じるも同期。どちらも先に追いつく）は、`change_text` 1 回、Vim に渡した
 //!   キー 1 つで当てる依頼の全部（`send_to_vim`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで（その中で
 //!   Vim の外でカーソルを動かしたら、区切りは開いたまま段を切る。Neovim と同じ）。区切りの外の編集（Vim を
@@ -43,7 +47,9 @@ use gpui_kit::component::input::InputEdit;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
-use zz_core::text::history::{CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch};
+use zz_core::text::history::{
+    CursorAfter, CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch,
+};
 use zz_core::vim::UndoGroups;
 
 use super::DocumentView;
@@ -82,6 +88,9 @@ pub(super) struct EditRecorder {
     cursor: Option<(Revision, usize)>,
     /// Vim で動かすときの段のまとまり（キー 1 つの依頼・Insert・置換モードの間。[`DocumentView::begin_vim_effects`]）
     groups: UndoGroups,
+    /// Vim から預かった、次に zz が当てる置き換えの変える前のカーソル（[`DocumentView::change_from`]。キーの依頼を
+    /// 当て終えたら捨てる）
+    change_from: Option<usize>,
     /// 知らせの範囲が写しと合わず、写しとの差分で記録し直した回数（記録し損ねた編集がある印。テストでは 0）
     resynced: usize,
 }
@@ -95,6 +104,7 @@ impl EditRecorder {
             stale: 0,
             cursor: None,
             groups: UndoGroups::default(),
+            change_from: None,
             resynced: 0,
         }
     }
@@ -204,12 +214,21 @@ impl EditRecorder {
 
     /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
     fn catch_up(&mut self, text: &Rope) -> bool {
+        self.catch_up_from(text, None)
+    }
+
+    /// [`Self::catch_up`] と同じ。変える前のカーソルは `cursor`（写しのテキストで。`None` なら
+    /// [`Self::cursor_before`]）
+    fn catch_up_from(&mut self, text: &Rope, cursor: Option<usize>) -> bool {
         let _span = crate::instrument::span("history.catch_up");
         let Some(patch) = diff_patch(&self.last, text) else {
             self.last = text.clone();
             return false;
         };
-        let cursor = self.cursor_before(&patch);
+        let cursor = cursor.map_or_else(
+            || self.cursor_before(&patch),
+            |at| CursorBefore::at(&RopeText(&self.last), at),
+        );
         self.last = text.clone();
         self.history.record(patch, cursor);
         true
@@ -238,7 +257,7 @@ impl EditRecorder {
             log::debug!(
                 "the replacement did not give the requested text; recording the difference"
             );
-            return self.catch_up(now);
+            return self.catch_up_from(now, Some(cursor));
         };
         let cursor = CursorBefore::at(&RopeText(&self.last), cursor);
         self.last = now.clone();
@@ -250,12 +269,14 @@ impl EditRecorder {
     }
 
     /// 最後の段を元に戻す（やり直す）。当てるパッチの列と、それを今のテキスト `text`（追いついたもの）に当てた後の
-    /// テキストを返す（戻す段がなければ `None`）。当てられないパッチがあれば、履歴を捨てて、そのわけを返す
+    /// テキストと、カーソルを置く所（`cursor_line` は今のカーソルの行。[`zz_core::text::history::CursorTracker`]）を返す（戻す段がなければ
+    /// `None`）。当てられないパッチがあれば、履歴を捨てて、そのわけを返す
     fn step(
         &mut self,
         direction: UndoDirection,
         text: &Rope,
-    ) -> Result<Option<(Replay, Rope)>, PatchError> {
+        cursor_line: usize,
+    ) -> Result<Option<(Replay, Rope, CursorAfter)>, PatchError> {
         let replay = match direction {
             UndoDirection::Undo => self.history.undo(),
             UndoDirection::Redo => self.history.redo(),
@@ -264,14 +285,17 @@ impl EditRecorder {
             return Ok(None);
         };
         let mut after = text.clone();
+        let mut tracker = replay.cursor_tracker(cursor_line);
         for patch in replay.patches() {
             if let Err(error) = patch.check(&RopeText(&after)) {
                 self.history.clear();
                 return Err(error);
             }
+            tracker.before_patch(patch, &RopeText(&after));
             after.replace(patch.old_range(), patch.new_text());
         }
-        Ok(Some((replay, after)))
+        let landing = tracker.finish(&RopeText(&after));
+        Ok(Some((replay, after, landing)))
     }
 
     /// 元に戻すパッチをエディタコンポーネントに当て終えた（`actual` が当てた後のテキスト）。履歴はもう当てた後の版に
@@ -318,9 +342,10 @@ impl DocumentView {
         }
     }
 
-    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]。`cursor` は置き換える前のカーソル）:
-    /// 履歴をその置き換えとして今のテキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついて
-    /// いること）。記録したなら、それまでに出た変化の知らせは、届いても読み飛ばす
+    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]。`cursor` は置き換える前のカーソル。
+    /// Vim から変える前のカーソルを預かっていれば、そちら）: 履歴をその置き換えとして今のテキストに追いつかせる
+    /// （[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、それまでに出た変化の
+    /// 知らせは、届いても読み飛ばす
     pub(super) fn catch_up_replaced(
         &mut self,
         range: Range<usize>,
@@ -329,6 +354,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let now = self.editor.read(cx).text().clone();
+        let cursor = self.history.change_from.take().unwrap_or(cursor);
         if self.history.catch_up_replaced(&now, range, text, cursor) {
             self.skip_queued_notices(cx);
         }
@@ -376,6 +402,13 @@ impl DocumentView {
         recorder
             .groups
             .after_effects(&mut recorder.history, mode, edits);
+        recorder.change_from = None;
+    }
+
+    /// Vim が伝えた、次に当てる置き換えの変える前のカーソル（[`zz_core::vim::VimEffect::CursorBeforeChange`]）を
+    /// 預かる。次の置き換えの記録に使い（[`Self::catch_up_replaced`]）、使わなければキーの依頼を当て終えたときに捨てる
+    pub(super) fn change_from(&mut self, offset: usize) {
+        self.history.change_from = Some(offset);
     }
 
     /// Vim の Insert・置換モードを抜けた（Vim を使わない設定に切り替えた）なら、開いている打つモードのまとまりを
@@ -417,9 +450,11 @@ impl DocumentView {
 
 /// 元に戻す・やり直す
 impl DocumentView {
-    /// 元に戻す / やり直す（Core の履歴で）。カーソルを変更の始まりへ置く（[`Replay::change_start`]。前と後で頭の
-    /// 文字が同じでも飛ばさない。Neovim と同じ。Vim のキーで動かしていて打つモードでなければ、置いたことを Vim に
-    /// 知らせ、Normal モードで置ける位置に直してもらう）。置いたカーソルは、
+    /// 元に戻す / やり直す（Core の履歴で）。カーソルは段が覚えた変える前のカーソルか、変わった行に置く（Neovim と
+    /// 同じきまり: [`zz_core::text::history::CursorTracker`]）。変わった行の列は、Vim のキーで動かしているなら
+    /// 元に戻すキーを打ったときの保ちたい列（[`zz_core::vim::Vim::cursor_after_rewind`]。打つモードでなければ、
+    /// 置いたことを Vim に知らせ、Normal モードで置ける位置に直してもらう）、Vim を使わないなら変更の始まり
+    /// （[`Replay::change_start`]）。表を見せている間は、隠れたカーソルを変更の始まりに置くだけ。置いたカーソルは、
     /// 上下に余白を空けて見せる（Vim の `u` でも、メニュー・Cmd-Z でも。[`DocumentView::reveal_cursor`]）。
     ///
     /// 読み取り専用のタブ・プレビューの間と、日本語の変換中は戻さない。当てる前に、履歴を今のテキストに追いつかせる。
@@ -441,7 +476,8 @@ impl DocumentView {
         }
         self.catch_up_history(cx);
         let text = self.editor.read(cx).text().clone();
-        let (replay, expected) = match self.history.step(direction, &text) {
+        let cursor_line = RopeText(&text).line_of(self.editor.read(cx).cursor());
+        let (replay, expected, landing) = match self.history.step(direction, &text, cursor_line) {
             Ok(Some(found)) => found,
             Ok(None) => return true,
             Err(error) => {
@@ -462,7 +498,13 @@ impl DocumentView {
         let as_expected = self.history.applied(&expected, actual);
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
         self.skip_queued_notices(cx);
-        if let Some(offset) = replay.change_start() {
+        let offset = match (self.active_vim(), landing) {
+            _ if self.shows_table() => replay.change_start(),
+            (Some(vim), landing) => Some(vim.cursor_after_rewind(&RopeText(&expected), landing)),
+            (None, CursorAfter::At(at)) => Some(at),
+            (None, CursorAfter::OnLine(_)) => replay.change_start(),
+        };
+        if let Some(offset) = offset {
             self.place_cursor(offset, cx);
             if !self.typing_directly() && !self.shows_table() {
                 self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
@@ -472,6 +514,23 @@ impl DocumentView {
         }
         cx.notify();
         as_expected
+    }
+
+    /// Vim のキーを通さずに（メニュー・Cmd-Z・エディタコンポーネントの割り当てのキーで）元に戻す / やり直す。
+    /// Vim で動かしているなら、変わった行に置くときの列を、今のカーソルの保ちたい列にしてから（`u` と同じ。
+    /// [`zz_core::vim::Vim::prepare_rewind`]）
+    pub(super) fn undo_or_redo_outside_vim(
+        &mut self,
+        direction: UndoDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_vim_mode().is_some() {
+            let state = self.editor.read(cx);
+            let (text, cursor) = (state.text().clone(), state.cursor());
+            self.vim.machine.prepare_rewind(&RopeText(&text), cursor);
+        }
+        self.undo_or_redo(direction, window, cx);
     }
 }
 
@@ -588,7 +647,7 @@ mod tests {
         recorder.catch_up(&after);
         // 記録し損ねた編集（履歴は `Xbc` だと思っているが、本当は `Ybc`）
         let (_, missed) = edited(&after, 0..1, "Y");
-        let result = recorder.step(UndoDirection::Undo, &missed);
+        let result = recorder.step(UndoDirection::Undo, &missed, 0);
         assert!(matches!(result, Err(PatchError::Mismatch)));
         assert!(!recorder.history().can_undo());
         assert!(!recorder.history().can_redo());

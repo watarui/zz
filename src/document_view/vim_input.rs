@@ -208,11 +208,11 @@ impl DocumentView {
             }
             KeyRoute::List(input) => self.list_key(input, window, cx),
             KeyRoute::Undo => {
-                self.undo_or_redo(UndoDirection::Undo, window, cx);
+                self.undo_or_redo_outside_vim(UndoDirection::Undo, window, cx);
                 true
             }
             KeyRoute::Redo => {
-                self.undo_or_redo(UndoDirection::Redo, window, cx);
+                self.undo_or_redo_outside_vim(UndoDirection::Redo, window, cx);
                 true
             }
             KeyRoute::Vim(input) => {

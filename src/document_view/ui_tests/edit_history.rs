@@ -644,7 +644,7 @@ fn undoing_back_to_the_saved_text_has_no_changes(cx: &mut TestAppContext) {
 // MARK: 入口
 
 /// アプリのショートカットの元に戻す・やり直すは、Vim のどのモードでも zz の履歴で戻す。Insert モードの中で戻しても
-/// 入ってから抜けるまでの区切りは閉じず、そのあと打った文字は新しい段。やり直すとカーソルは変更の始まり
+/// 入ってから抜けるまでの区切りは閉じず、そのあと打った文字は新しい段。やり直すとカーソルは打ち始めた所
 /// （Neovim の `Ctrl-O u`・`Ctrl-O Ctrl-R` と同じ）
 #[gpui_kit::test]
 fn shortcuts_undo_and_redo_in_insert_mode(cx: &mut TestAppContext) {

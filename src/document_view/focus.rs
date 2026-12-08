@@ -272,7 +272,7 @@ impl DocumentView {
             return;
         }
         cx.stop_propagation();
-        self.undo_or_redo(direction, window, cx);
+        self.undo_or_redo_outside_vim(direction, window, cx);
     }
 
     /// メニューから来たアクションをエディタに回す。
