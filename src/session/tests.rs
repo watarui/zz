@@ -23,6 +23,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
                 line_numbers: Override::FollowConfig,
                 invisibles: Override::On,
                 table: Override::On,
+                preview: Override::Off,
                 tab_width: TabWidth::new(2),
             },
             header_row: Some(3),
@@ -51,14 +52,16 @@ mod round_trip {
             override_value(),
             override_value(),
             override_value(),
+            override_value(),
             proptest::option::of(1usize..=16),
         )
             .prop_map(
-                |(wrap, line_numbers, invisibles, table, tab_width)| ViewOptions {
+                |(wrap, line_numbers, invisibles, table, preview, tab_width)| ViewOptions {
                     soft_wrap: wrap,
                     line_numbers,
                     invisibles,
                     table,
+                    preview,
                     tab_width: tab_width.and_then(TabWidth::new),
                 },
             )

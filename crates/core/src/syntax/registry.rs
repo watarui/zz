@@ -114,13 +114,20 @@ impl Language {
         }
     }
 
-    /// Insert モードの Enter と Tab でリストの項目を続ける・字下げを変えるか。Markdown の文法
-    /// （`grammar = "markdown"`）で色を付ける言語だけ（定義ファイルで、ほかの拡張子に Markdown を当てても効く）
+    /// Markdown か: Markdown の文法（`grammar = "markdown"`）で色を付ける言語（定義ファイルで、ほかの拡張子に
+    /// Markdown を当てても Markdown）
+    #[must_use]
+    pub fn is_markdown(&self) -> bool {
+        self.grammar() == Some("markdown")
+    }
+
+    /// Insert モードの Enter と Tab でリストの項目を続ける・字下げを変えるか。Markdown の言語だけ
     #[must_use]
     pub fn lists(&self) -> Lists {
-        match self.grammar() {
-            Some("markdown") => Lists::Markdown,
-            _ => Lists::Off,
+        if self.is_markdown() {
+            Lists::Markdown
+        } else {
+            Lists::Off
         }
     }
 }

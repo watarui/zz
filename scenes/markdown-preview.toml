@@ -1,0 +1,61 @@
+# Markdown のプレビュー（cargo xtask shot markdown-preview）。`<Leader>m` でプレビューにし、`G` で末尾へ、`q` でテキストに戻す
+about = "Markdown のタブを <Space>m でプレビューにする。見出し・リスト・表（罫線と見出しの背景）・コードブロック（日本語も等幅のフォントで）・引用が描かれる。G で末尾へ動き、q でテキストに戻る"
+size = [1280, 720]
+open = ["notes.md"]
+
+[[file]]
+name = "notes.md"
+text = """
+# 日本語の見出し
+
+本文の段落。**太字**と*斜体*と`インラインのコード`。
+
+- 項目 1
+- 項目 2
+  - 入れ子の項目
+
+| 名前 | 値 |
+| --- | ---: |
+| りんご | 120 |
+| みかん | 80 |
+
+```rust
+fn main() {
+    // 日本語のコメント
+    println!("こんにちは");
+}
+```
+
+> 引用の段落。
+
+## 2 つ目の見出し
+
+1. 番号付き
+2. リスト
+
+最後の段落。
+"""
+
+[[step]]
+shot = "text"
+
+[[step]]
+keys = "<Space>m"
+after = 500
+
+[[step]]
+shot = "preview"
+
+[[step]]
+keys = "G"
+after = 300
+
+[[step]]
+shot = "bottom"
+
+[[step]]
+keys = "q"
+after = 300
+
+[[step]]
+shot = "back-to-text"

@@ -551,6 +551,7 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
         "nu" | "number" => VimOption::LineNumbers,
         "list" => VimOption::Invisibles,
         "table" => VimOption::Table,
+        "preview" => VimOption::Preview,
         _ => return None,
     };
     Some(ExCommand::Set(option, toggle))

@@ -30,6 +30,7 @@
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` `view_toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
+//! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描き、フォーカスは持たない。キーで読み進め、`q` でテキストに戻す |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
 mod body_menu;
@@ -49,6 +50,7 @@ mod match_marks;
 mod menu_parts;
 mod multi_cursor;
 mod notices;
+mod preview;
 mod saving;
 #[cfg(feature = "scene-player")]
 mod scene_points;
@@ -96,7 +98,7 @@ use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
-use crate::actions::TABLE_CONTEXT;
+use crate::actions::{PREVIEW_CONTEXT, TABLE_CONTEXT};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::rope_text::RopeText;
@@ -147,6 +149,8 @@ enum Body {
         pane: Entity<table::TablePane>,
         _outcomes: Subscription,
     },
+    /// Markdown のプレビュー（エディタコンポーネントはプレビューの下に隠して描く）
+    Preview(Entity<preview::PreviewPane>),
 }
 
 impl Body {
@@ -154,7 +158,7 @@ impl Body {
     fn table(&self) -> Option<&Entity<table::TablePane>> {
         match self {
             Self::Table { pane, .. } => Some(pane),
-            Self::Text | Self::DiffListing(_) => None,
+            Self::Text | Self::DiffListing(_) | Self::Preview(_) => None,
         }
     }
 
@@ -173,7 +177,7 @@ impl Body {
     fn diff_marks(&self) -> Option<&diff_listing::DiffMarks> {
         match self {
             Self::DiffListing(diff_marks) => Some(diff_marks),
-            Self::Text | Self::Table { .. } => None,
+            Self::Text | Self::Table { .. } | Self::Preview(_) => None,
         }
     }
 }
@@ -417,6 +421,7 @@ impl DocumentView {
         let revision = self.history.revision();
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
+        self.preview_text_changed(cx);
         self.occurrences.clear();
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
@@ -709,7 +714,10 @@ impl Render for DocumentView {
             .relative()
             .track_focus(&self.focus.holder)
             // 表表示のときだけ効くショートカット（コピーなど）のための文脈
-            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT));
+            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT))
+            .when(self.shows_preview(), |this| {
+                this.key_context(PREVIEW_CONTEXT)
+            });
         let root = Self::with_mouse_tracking(root, cx);
         let root = Self::with_edit_actions(root, cx);
         let root = self.with_ignored_edit_notice(root, cx);
@@ -740,6 +748,8 @@ impl DocumentView {
         match self.body {
             // 表表示なら、本文の場所に表を出す（エディタは表の下に隠して描く）
             Body::Table { .. } => (None, self.render_table(editor, cx), Vec::new()),
+            // プレビューなら、本文の場所にプレビューを出す（エディタはプレビューの下に隠して描く）
+            Body::Preview(_) => (None, self.render_preview(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
                 let overlays = [
                     Some(Self::watch_layout(cx)),
@@ -779,6 +789,7 @@ impl DocumentView {
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
             .on_action(cx.listener(Self::toggle_read_only))
+            .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_key_guide))
     }
 }

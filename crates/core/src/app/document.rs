@@ -352,6 +352,8 @@ pub struct ViewOptions {
     pub invisibles: Override,
     /// CSV / TSV を表で見せる
     pub table: Override,
+    /// Markdown をプレビューで見せる（既定は見せない）
+    pub preview: Override,
     /// このタブだけのタブの幅。`None` なら設定ファイルの `editor.tab_width`
     pub tab_width: Option<TabWidth>,
 }
@@ -733,6 +735,12 @@ impl Document {
             .filter(|_| self.options.table.resolve(config.csv.table))
     }
 
+    /// プレビューで見せるか。Markdown でなければ、切り替えにかかわらずテキストで見せる
+    #[must_use]
+    pub fn previews(&self) -> bool {
+        self.language.is_markdown() && self.options.preview.resolve(false)
+    }
+
     /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）
     #[must_use]
     pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> TabName {
@@ -977,6 +985,9 @@ impl Document {
             }
             VimOption::Table => {
                 options.table = options.table.apply(toggle, config.csv.table);
+            }
+            VimOption::Preview => {
+                options.preview = options.preview.apply(toggle, false);
             }
         }
     }

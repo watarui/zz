@@ -67,6 +67,7 @@ const DEFAULT_LEADER: &[(char, CommandId)] = &[
     ('/', CommandId::OpenFind),
     ('d', CommandId::CompareWithHead),
     ('k', CommandId::ShowKeys),
+    ('m', CommandId::TogglePreview),
     ('?', CommandId::ToggleKeyGuide),
 ];
 
@@ -152,6 +153,7 @@ mod tests {
                 ('d', CommandId::CompareWithHead),
                 ('f', CommandId::GoToFile),
                 ('k', CommandId::ShowKeys),
+                ('m', CommandId::TogglePreview),
                 ('p', CommandId::ToggleCommandPalette),
             ]
         );

@@ -49,13 +49,14 @@ use crate::actions::{
     FocusNextFindField, FocusPreviousFindField, GoToFile, InsertColumnLeft, InsertColumnRight,
     InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu,
     OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder,
-    OpenThemesFolder, PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab,
-    ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting,
-    SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys, TABLE_CONTEXT,
-    ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleKeyGuide,
-    ToggleLineNumbers, TogglePin, ToggleReadOnly, ToggleSearchEverywhere, ToggleSoftWrap,
-    ToggleTable, ToggleVim, UseSelectionForFind, UseThisRowAsHeader,
+    OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab, Quit, ReloadFile,
+    ReopenClosedTab, ResetColumnWidths, RevealInFileManager, SORT_CONTEXT, Save, SaveAs,
+    SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3,
+    SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTheme, ShowKeys,
+    TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles,
+    ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
+    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UseSelectionForFind,
+    UseThisRowAsHeader,
 };
 
 use zz_core::app::document::DocumentEvent;
@@ -571,6 +572,7 @@ const FIND_FIELDS: &[Option<&str>] = &[Some("FindBar > Input")];
 const FIND_BAR: &[Option<&str>] = &[Some(FIND_BAR_CONTEXT)];
 const COMMAND_LINE: &[Option<&str>] = &[Some(COMMAND_LINE_CONTEXT)];
 const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
+const PREVIEW: &[Option<&str>] = &[Some(PREVIEW_CONTEXT)];
 const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
 const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
 
@@ -619,13 +621,14 @@ pub fn leader(config: &AppConfig) -> Leader {
 /// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 8] = [
+    let names: [(&[Option<&str>], &'static str); 9] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
         (FIND_FIELDS, zz_core::text!("Find Bar fields")),
         (FIND_BAR, zz_core::text!("Find Bar")),
         (COMMAND_LINE, zz_core::text!("Vim command line")),
         (TABLE, zz_core::text!("Table view")),
+        (PREVIEW, zz_core::text!("Markdown preview")),
         (FILTER, zz_core::text!("Filter Bar")),
         (SORT, zz_core::text!("Sort Bar")),
     ];
@@ -643,6 +646,10 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
 /// 表表示で受ける編集のキー
 const TABLE_TAKES_EDIT_KEYS: &str = zz_core::text!(
     "The table view has no focused text field, so the editor's own shortcuts would not work there"
+);
+/// Markdown のプレビューで受けるコピーとすべてを選ぶのキー
+const PREVIEW_TAKES_COPY_KEYS: &str = zz_core::text!(
+    "The preview has no focused text field, so the editor's own shortcuts would not work there"
 );
 /// macOS の Cmd-X / C / V を文脈なしにも割り当てる
 const CMD_CLIPBOARD_EVERYWHERE: &str = zz_core::text!(
@@ -1083,6 +1090,7 @@ pub fn commands() -> Vec<CommandRow> {
             .key_in_because(GLOBAL, MacOs("cmd-c"), CMD_CLIPBOARD_EVERYWHERE)
             .key_in_because(GLOBAL_AND_INPUT, Exact("ctrl-insert"), INSERT_KEY_CLIPBOARD)
             .key_in_because(TABLE, Primary("c"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(PREVIEW, Primary("c"), PREVIEW_TAKES_COPY_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Copy"),
@@ -1119,6 +1127,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         command(CommandId::SelectAll, SelectAll)
             .key_in_because(TABLE, Primary("a"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(PREVIEW, Primary("a"), PREVIEW_TAKES_COPY_KEYS)
             .menu_os(
                 MenuGroup::EditClipboard,
                 zz_core::text!("Select All"),
@@ -1190,6 +1199,19 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteRun::Document(DocumentEvent::ToggleReadOnly),
             )
             .menu(MenuGroup::FileReadOnly, zz_core::text!("Toggle Read-Only")),
+        // MARK: Markdown のプレビュー（Markdown でないタブでは、知らせるだけ）
+        command(CommandId::TogglePreview, TogglePreview)
+            .key(ViewToggle("m"))
+            .palette(
+                PaletteGroup::Document,
+                "markdown: toggle preview",
+                zz_core::text!("Toggle Markdown Preview"),
+                &["md render view"],
+            )
+            .menu(
+                MenuGroup::ViewToggles,
+                zz_core::text!("Toggle Markdown Preview"),
+            ),
         // MARK: 表（CSV / TSV）
         command(CommandId::ToggleTable, ToggleTable)
             .key(ViewToggle("t"))
@@ -1592,7 +1614,8 @@ mod tests {
                 })
         };
         assert_eq!(chosen(CommandId::TogglePin), Some(1));
-        assert_eq!(chosen(CommandId::Copy), Some(3));
+        // macOS の Cmd-C・Ctrl-Insert・表・プレビュー
+        assert_eq!(chosen(CommandId::Copy), Some(4));
         assert_eq!(chosen(CommandId::ListSelectUp), Some(1));
         assert_eq!(chosen(CommandId::InputMoveUp), Some(1));
         assert_eq!(chosen(CommandId::Save), Some(0));

@@ -18,7 +18,7 @@ use zz_core::text::TextSource as _;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, Settings, View, Viewport, Vim, VimEffect,
-    Wrap,
+    VimOption, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -373,6 +373,10 @@ impl DocumentView {
             VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
+            // `:set preview` は Markdown でなければ知らせるだけ
+            VimEffect::SetOption(VimOption::Preview, toggle) => {
+                self.set_preview(toggle, window, cx);
+            }
             VimEffect::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);
             }

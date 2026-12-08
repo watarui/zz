@@ -126,6 +126,9 @@ gpui_kit::actions!(
         ToggleLineNumbers,
         ToggleInvisibles,
         ToggleReadOnly,
+        // Markdown のプレビュー（`document_view::preview`）
+        /// Markdown をプレビューで見せるか、テキストで見せるかを切り替える
+        TogglePreview,
         // 表表示（`document_view::table`。列ごとの並べ替えは値で増える項目なので、表表示の側に置く）
         /// CSV / TSV を表で見せるか、テキストで見せるかを切り替える
         ToggleTable,
@@ -168,6 +171,9 @@ pub const COMMAND_LINE_CONTEXT: &str = "VimCommandLine";
 
 /// 表表示のキーの文脈（コピー・ペーストなどのショートカットを割り当てる）
 pub const TABLE_CONTEXT: &str = "Table";
+
+/// Markdown のプレビューのキーの文脈（コピーとすべてを選ぶのショートカットを割り当てる）
+pub const PREVIEW_CONTEXT: &str = "MarkdownPreview";
 
 /// 表の絞り込みの入力欄のキーの文脈（`Escape` で絞り込みをやめる）
 pub const FILTER_CONTEXT: &str = "TableFilter";

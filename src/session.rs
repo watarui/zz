@@ -65,6 +65,8 @@ struct TabEntry<'a> {
     invisibles: Option<bool>,
     /// CSV / TSV を表で見せるか
     table: Option<bool>,
+    /// Markdown をプレビューで見せるか
+    preview: Option<bool>,
     /// CSV / TSV の見出しにする行（0 始まり）。見出しなしなら `None`
     header_row: Option<usize>,
     /// このタブだけのタブの幅（範囲の外なら設定に従う）
@@ -317,6 +319,7 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
             line_numbers: to_override(entry.line_numbers),
             invisibles: to_override(entry.invisibles),
             table: to_override(entry.table),
+            preview: to_override(entry.preview),
             tab_width: entry.tab_width.and_then(TabWidth::new),
         },
         header_row: entry.header_row,
@@ -358,6 +361,7 @@ fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
         line_numbers: from_override(snapshot.options.line_numbers),
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),
+        preview: from_override(snapshot.options.preview),
         header_row: snapshot.header_row,
         tab_width: snapshot.options.tab_width.map(TabWidth::get),
     }

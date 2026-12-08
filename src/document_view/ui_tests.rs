@@ -25,6 +25,7 @@ mod key_guide;
 mod languages;
 mod leader;
 mod markdown_lists;
+mod markdown_preview;
 mod match_marks;
 mod measure;
 mod measure_large;

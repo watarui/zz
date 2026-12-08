@@ -1,0 +1,184 @@
+//! Markdown のプレビューのキー（sans-IO）。
+//!
+//! プレビューでは文字を打たないので、Vim を使うときも使わないときも同じキーで読み進める。
+//! 受け取らないキー（アプリのショートカットなど）は渡す。
+//!
+//! | キー | すること |
+//! | --- | --- |
+//! | `j` `Down` / `k` `Up` | 1 行ぶん下 / 上へ |
+//! | `Ctrl-d` / `Ctrl-u` | 半画面下 / 上へ |
+//! | `Space` `PageDown` `Ctrl-f` / `PageUp` `Ctrl-b` | 1 画面下 / 上へ |
+//! | `gg` `Home` / `G` `End` | 先頭 / 末尾へ |
+//! | `q` | プレビューをやめる（使い捨てのタブなら閉じる。決めるのは Shell） |
+//! | `:` | Vim のコマンドラインを開く（Vim を使うときだけ） |
+
+use crate::key::{Key, KeyInput, Modifier, Reaction};
+
+/// プレビューの中で動かす向きと量
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// 行（負なら上へ）
+    Lines(i32),
+    /// 半画面（負なら上へ）
+    HalfPages(i32),
+    /// 1 画面（負なら上へ）
+    Pages(i32),
+    /// 先頭
+    Top,
+    /// 末尾
+    Bottom,
+}
+
+/// プレビューのキーで頼むこと
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewEffect {
+    Scroll(Scroll),
+    /// プレビューをやめる（`q`）
+    Leave,
+    /// Vim のコマンドラインを開く（`:`）
+    CommandLine,
+}
+
+/// プレビューのキーの状態（`g` を 1 つ打って、次の `g` を待っているか）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PreviewKeys {
+    after_g: bool,
+}
+
+impl PreviewKeys {
+    /// キーを受け取る。受け取らないキーは [`Reaction::PassThrough`]
+    pub fn handle(&mut self, input: KeyInput) -> Reaction<PreviewEffect> {
+        let after_g = std::mem::take(&mut self.after_g);
+        let scroll = |scroll| Reaction::Handled(vec![PreviewEffect::Scroll(scroll)]);
+        match (input.modifier, input.key) {
+            (Modifier::None, Key::Char('g')) if after_g => scroll(Scroll::Top),
+            (Modifier::None, Key::Char('g')) => {
+                self.after_g = true;
+                Reaction::Handled(Vec::new())
+            }
+            (Modifier::None, Key::Char('j') | Key::Down) => scroll(Scroll::Lines(1)),
+            (Modifier::None, Key::Char('k') | Key::Up) => scroll(Scroll::Lines(-1)),
+            (Modifier::Control, Key::Char('d')) => scroll(Scroll::HalfPages(1)),
+            (Modifier::Control, Key::Char('u')) => scroll(Scroll::HalfPages(-1)),
+            (Modifier::None, Key::Char(' ') | Key::PageDown)
+            | (Modifier::Control, Key::Char('f')) => scroll(Scroll::Pages(1)),
+            (Modifier::None, Key::PageUp) | (Modifier::Control, Key::Char('b')) => {
+                scroll(Scroll::Pages(-1))
+            }
+            (Modifier::None, Key::Home) => scroll(Scroll::Top),
+            (Modifier::None, Key::Char('G') | Key::End) => scroll(Scroll::Bottom),
+            (Modifier::None, Key::Char('q')) => Reaction::Handled(vec![PreviewEffect::Leave]),
+            (Modifier::None, Key::Char(':')) => Reaction::Handled(vec![PreviewEffect::CommandLine]),
+            // 打ちかけの `g` をやめる
+            (Modifier::None, Key::Escape) => Reaction::Handled(Vec::new()),
+            _ => Reaction::PassThrough,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key::Millis;
+
+    fn key(key: Key) -> KeyInput {
+        KeyInput::plain(key, Millis(0))
+    }
+
+    fn ctrl(ch: char) -> KeyInput {
+        KeyInput {
+            key: Key::Char(ch),
+            modifier: Modifier::Control,
+            at: Millis(0),
+        }
+    }
+
+    fn scrolls(keys: &mut PreviewKeys, input: KeyInput) -> Option<Scroll> {
+        match keys.handle(input) {
+            Reaction::Handled(effects) => match effects.as_slice() {
+                [PreviewEffect::Scroll(scroll)] => Some(*scroll),
+                _ => None,
+            },
+            Reaction::PassThrough => None,
+        }
+    }
+
+    #[test]
+    fn moves_by_lines_pages_and_ends() {
+        let mut keys = PreviewKeys::default();
+        let mut scroll = |input| scrolls(&mut keys, input);
+        assert_eq!(scroll(key(Key::Char('j'))), Some(Scroll::Lines(1)));
+        assert_eq!(scroll(key(Key::Down)), Some(Scroll::Lines(1)));
+        assert_eq!(scroll(key(Key::Char('k'))), Some(Scroll::Lines(-1)));
+        assert_eq!(scroll(key(Key::Up)), Some(Scroll::Lines(-1)));
+        assert_eq!(scroll(ctrl('d')), Some(Scroll::HalfPages(1)));
+        assert_eq!(scroll(ctrl('u')), Some(Scroll::HalfPages(-1)));
+        assert_eq!(scroll(key(Key::Char(' '))), Some(Scroll::Pages(1)));
+        assert_eq!(scroll(key(Key::PageDown)), Some(Scroll::Pages(1)));
+        assert_eq!(scroll(ctrl('f')), Some(Scroll::Pages(1)));
+        assert_eq!(scroll(key(Key::PageUp)), Some(Scroll::Pages(-1)));
+        assert_eq!(scroll(ctrl('b')), Some(Scroll::Pages(-1)));
+        assert_eq!(scroll(key(Key::Home)), Some(Scroll::Top));
+        assert_eq!(scroll(key(Key::Char('G'))), Some(Scroll::Bottom));
+        assert_eq!(scroll(key(Key::End)), Some(Scroll::Bottom));
+    }
+
+    #[test]
+    fn gg_goes_to_the_top_and_other_keys_cancel_the_g() {
+        let mut keys = PreviewKeys::default();
+        assert_eq!(
+            keys.handle(key(Key::Char('g'))),
+            Reaction::Handled(Vec::new())
+        );
+        assert_eq!(scrolls(&mut keys, key(Key::Char('g'))), Some(Scroll::Top));
+        // `g` `j` は `j` だけが効き、次の `g` はまた待つ
+        keys.handle(key(Key::Char('g')));
+        assert_eq!(
+            scrolls(&mut keys, key(Key::Char('j'))),
+            Some(Scroll::Lines(1))
+        );
+        assert_eq!(
+            keys.handle(key(Key::Char('g'))),
+            Reaction::Handled(Vec::new())
+        );
+        // Esc で打ちかけの `g` をやめる
+        keys.handle(key(Key::Escape));
+        assert_eq!(
+            keys.handle(key(Key::Char('g'))),
+            Reaction::Handled(Vec::new())
+        );
+    }
+
+    #[test]
+    fn q_leaves_and_colon_opens_the_command_line() {
+        let mut keys = PreviewKeys::default();
+        assert_eq!(
+            keys.handle(key(Key::Char('q'))),
+            Reaction::Handled(vec![PreviewEffect::Leave])
+        );
+        assert_eq!(
+            keys.handle(key(Key::Char(':'))),
+            Reaction::Handled(vec![PreviewEffect::CommandLine])
+        );
+    }
+
+    /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す
+    #[test]
+    fn passes_keys_it_does_not_use() {
+        let mut keys = PreviewKeys::default();
+        let primary = KeyInput {
+            key: Key::Char('j'),
+            modifier: Modifier::Primary,
+            at: Millis(0),
+        };
+        for input in [
+            primary,
+            ctrl('w'),
+            key(Key::Tab),
+            key(Key::Enter),
+            key(Key::Char('x')),
+        ] {
+            assert_eq!(keys.handle(input), Reaction::PassThrough, "{input:?}");
+        }
+    }
+}

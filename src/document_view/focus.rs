@@ -18,6 +18,7 @@ use zz_core::vim::ModeKind;
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
+use super::preview::PreviewClip;
 use super::table::{Clip, TableOp};
 use super::{Body, DocumentView};
 
@@ -82,6 +83,8 @@ pub(super) enum BodyKind {
     Text,
     /// 表（`editing`: 入力欄でセルを書いている）
     Table { editing: bool },
+    /// Markdown のプレビュー
+    Preview,
 }
 
 impl BodyKind {
@@ -91,6 +94,7 @@ impl BodyKind {
             Body::Table { pane, .. } => Self::Table {
                 editing: pane.read(cx).is_editing(),
             },
+            Body::Preview(_) => Self::Preview,
         }
     }
 }
@@ -113,6 +117,7 @@ pub(super) enum FocusTarget {
 /// フォーカスを置く先を決める。
 ///
 /// - 表表示: コマンドラインを開いていればその入力欄、書いているセルがあればその入力欄、どちらでもなければ置き場所
+/// - プレビュー: コマンドラインを開いていればその入力欄（パレットに出している間は動かさない）、ほかは置き場所
 /// - テキスト: 直接打つ（`typing_directly`: Vim OFF か Insert モード）か置換モードならエディタ（置換モードの文字は
 ///   Vim が上書きするが、日本語入力の変換にはエディタのフォーカスが要る）、コマンドラインを開いていればその入力欄
 ///   （パレットに出している間は動かさない）、それ以外は置き場所
@@ -127,9 +132,15 @@ pub(super) fn focus_target(
         BodyKind::Table { .. } if command => FocusTarget::CommandLine,
         BodyKind::Table { editing: true } => FocusTarget::CellEditor,
         BodyKind::Text if typing_directly || mode == ModeKind::Replace => FocusTarget::Editor,
-        BodyKind::Text if command && ex_ui == (ExUi::Palette { open: true }) => FocusTarget::Leave,
-        BodyKind::Text if command => FocusTarget::CommandLine,
-        BodyKind::Table { editing: false } | BodyKind::Text => FocusTarget::Holder,
+        BodyKind::Text | BodyKind::Preview
+            if command && ex_ui == (ExUi::Palette { open: true }) =>
+        {
+            FocusTarget::Leave
+        }
+        BodyKind::Text | BodyKind::Preview if command => FocusTarget::CommandLine,
+        BodyKind::Table { editing: false } | BodyKind::Text | BodyKind::Preview => {
+            FocusTarget::Holder
+        }
     }
 }
 
@@ -194,8 +205,8 @@ impl DocumentView {
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.press_mouse();
-        // 表表示では、本文は表の下に隠れている
-        let on_text = !self.shows_table()
+        // 表表示とプレビューでは、本文はその下に隠れている
+        let on_text = matches!(self.body, Body::Text | Body::DiffListing(_))
             && self
                 .editor
                 .read(cx)
@@ -330,22 +341,30 @@ impl DocumentView {
                 Self::read_clipboard_later(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Cut), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Cut), w, cx)
+                    && !this.preview_clip(PreviewClip::Ignore, cx)
+                {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Paste), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Paste), w, cx)
+                    && !this.preview_clip(PreviewClip::Ignore, cx)
+                {
                     this.forward_edit(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &Copy, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::Copy), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::Copy), w, cx)
+                    && !this.preview_clip(PreviewClip::Copy, cx)
+                {
                     this.forward(action, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, action: &SelectAll, w, cx| {
-                if !this.table_op(TableOp::Clip(Clip::SelectAll), w, cx) {
+                if !this.table_op(TableOp::Clip(Clip::SelectAll), w, cx)
+                    && !this.preview_clip(PreviewClip::SelectAll, cx)
+                {
                     this.forward(action, w, cx);
                 }
             }))
@@ -433,6 +452,22 @@ mod tests {
         assert_eq!(target(PALETTE_OPEN), FocusTarget::Leave);
         assert_eq!(target(PALETTE_CLOSED), FocusTarget::CommandLine);
         assert_eq!(target(BAR), FocusTarget::CommandLine);
+    }
+
+    /// プレビューでは、Vim を使わないときも Insert モードでもエディタに置かない（打っても変わらない）
+    #[test]
+    fn preview_keeps_focus_off_the_editor() {
+        let target = |typing, mode, ex_ui| focus_target(BodyKind::Preview, typing, mode, ex_ui);
+        assert_eq!(target(true, ModeKind::Insert, BAR), FocusTarget::Holder);
+        assert_eq!(target(false, ModeKind::Normal, BAR), FocusTarget::Holder);
+        assert_eq!(
+            target(false, ModeKind::CommandLine, BAR),
+            FocusTarget::CommandLine
+        );
+        assert_eq!(
+            target(false, ModeKind::CommandLine, PALETTE_OPEN),
+            FocusTarget::Leave
+        );
     }
 
     #[test]

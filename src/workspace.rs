@@ -34,7 +34,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{DiskCheck, DiskStamp, Document, Verdict};
+use zz_core::app::document::{DiskCheck, DiskStamp, Document, DocumentEvent, Verdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
@@ -42,7 +42,7 @@ use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::Launch;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
-use zz_core::vim::{Overwrite, TabRequest};
+use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
 
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
 use crate::actions::{
@@ -495,7 +495,14 @@ impl Workspace {
                 let markdown = crate::languages::current()
                     .by_name("Markdown")
                     .unwrap_or_default();
-                DocumentView::disposable(config, host, text, markdown, window, cx)
+                // 台帳は読むためのものなので、プレビューで開く（`q` で閉じる）
+                let mut view = DocumentView::disposable(config, host, text, markdown, window, cx);
+                view.send_document(
+                    DocumentEvent::SetOption(VimOption::Preview, Toggle::On),
+                    window,
+                    cx,
+                );
+                view
             }
             Open::File { path, loaded, disk } => {
                 DocumentView::file(config, host, path, loaded, disk, window, cx)

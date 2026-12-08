@@ -246,6 +246,8 @@ pub enum VimOption {
     Invisibles,
     /// `table`（Vim にはない。CSV / TSV を表で見せる）
     Table,
+    /// `preview`（Vim にはない。Markdown をプレビューで見せる）
+    Preview,
 }
 
 /// 設定をどうするか（`:set wrap` / `:set nowrap` / `:set wrap!`）

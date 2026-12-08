@@ -106,6 +106,8 @@ command_ids! {
     ToggleLineNumbers => "edit.toggle_line_numbers",
     ToggleInvisibles => "edit.toggle_invisibles",
     ToggleReadOnly => "edit.toggle_read_only",
+    // Markdown のプレビュー
+    TogglePreview => "markdown.toggle_preview",
     // 表（CSV / TSV）
     ToggleTable => "table.toggle",
     InsertRowAbove => "table.insert_row_above",

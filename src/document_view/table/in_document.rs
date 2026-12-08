@@ -73,8 +73,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let current = match &self.body {
-            // 差分の一覧は表にしない
-            Body::DiffListing(_) => return,
+            // 差分の一覧とプレビュー（Markdown）は表にしない
+            Body::DiffListing(_) | Body::Preview(_) => return,
             Body::Text => None,
             Body::Table { pane, .. } => Some(pane.read(cx).data.sheet.delimiter()),
         };

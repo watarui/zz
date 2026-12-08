@@ -970,6 +970,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Many matches in a large file must not freeze the screen",
         "大きなファイルの大量の一致で画面を止めない",
     ),
+    ("Markdown preview", "Markdown のプレビュー"),
     (
         "Marks (`ma`), the place before a jump (`''`), the places in the jump list (`Ctrl-O`) and the selection that `gv` selects again move with lines added or deleted above them, so they keep pointing at the same text. `gc` forgets `''` when it is on a line that `gc` comments or uncomments",
         "印（`ma`）と、飛ぶ前の位置（`''`）、ジャンプリストの位置（`Ctrl-O`）、`gv` で選び直す選択は、上で行を足したり消したりするとそれに合わせて動き、同じ文字を指し続ける。`gc` でコメントにした・外した行にある `''` は消える",
@@ -1164,6 +1165,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Only CSV / TSV can be shown as a table",
         "表で表示できるのは CSV / TSV だけです",
+    ),
+    (
+        "Only Markdown files can be previewed",
+        "プレビューできるのは Markdown のファイルだけ",
     ),
     (
         "Only `Ctrl-I` goes forward. Tab in Normal mode does nothing",
@@ -1875,6 +1880,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`gj` `gk` は、見えている行で動くためのキー",
     ),
     (
+        "The preview has no focused text field, so the editor's own shortcuts would not work there",
+        "プレビューにはフォーカスのある入力欄がなく、エディタのショートカットがそのままでは効かない",
+    ),
+    (
         "The right side is the original. Click to swap sides",
         "右が変更前。押すと向きを逆にする",
     ),
@@ -1988,6 +1997,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Toggle Executable", "実行できるかを切り替え"),
     ("Toggle Invisibles", "不可視文字を切り替え"),
     ("Toggle Line Numbers", "行番号を切り替え"),
+    ("Toggle Markdown Preview", "Markdown のプレビューを切り替え"),
     ("Toggle Pin", "ピン留めを切り替え"),
     ("Toggle Read-Only", "読み取り専用を切り替え"),
     ("Toggle Soft Wrap", "折り返しを切り替え"),

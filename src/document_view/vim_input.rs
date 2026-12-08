@@ -180,6 +180,9 @@ impl DocumentView {
         if self.shows_table() {
             return self.table_key(event, window, cx);
         }
+        if self.shows_preview() {
+            return self.preview_key(event, window, cx);
+        }
         let state = self.editor.read(cx);
         let on_editor = state.focus_handle(cx).is_focused(window);
         let on_holder = self.focus.holder.is_focused(window);
