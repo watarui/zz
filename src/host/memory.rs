@@ -41,6 +41,10 @@ pub struct MemoryHost {
     files: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// ファイルの更新時刻（パス → 書いたときの時計。ディスクの印に使う）
     modified: Mutex<HashMap<PathBuf, u64>>,
+    /// ファイルの番号（パス → inode。置いたときに振り、その場で書き直しても変わらない。ディスクの印に使う）
+    inodes: Mutex<HashMap<PathBuf, u64>>,
+    /// 次に振るファイルの番号から 1 を引いたもの
+    last_inode: AtomicU64,
     /// 更新時刻の時計。ファイルに書くたびに 1 つ進む（同じ時刻の書き込みはない）
     clock: AtomicU64,
     /// シンボリックリンク（リンクのパス → 指す先）。ファイルを読み書きするときはたどる
@@ -137,7 +141,24 @@ impl MemoryHost {
     fn store(&self, path: PathBuf, bytes: Vec<u8>) {
         let tick = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         lock(&self.modified).insert(path.clone(), tick);
+        lock(&self.inodes)
+            .entry(path.clone())
+            .or_insert_with(|| self.new_inode());
         lock(&self.files).insert(path, bytes);
+    }
+
+    /// まだ振っていないファイルの番号
+    fn new_inode(&self) -> u64 {
+        self.last_inode.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// ほかのアプリが一時ファイルに書いて名前を付け替えた（ファイルの番号が変わる）。更新時刻は、前の書き込みと同じ
+    /// 時計の刻みの中（進めない。粗い時計のファイルシステム）。同じ中身なら、番号を保たないファイルシステムで
+    /// 番号だけが変わったのと同じ
+    pub fn replace_file_in_the_same_tick(&self, path: &str, text: &str) {
+        let resolved = self.resolve(Path::new(path));
+        lock(&self.inodes).insert(resolved.clone(), self.new_inode());
+        lock(&self.files).insert(resolved, text.as_bytes().to_vec());
     }
 
     /// ファイルを書き換える（ほかのアプリが書き換えた。更新時刻も変わる。シンボリックリンクはリンク先に書く）。
@@ -248,6 +269,7 @@ impl MemoryHost {
     /// ファイルを消す（ほかのアプリが消した）
     pub fn remove_file(&self, path: &str) {
         lock(&self.files).remove(Path::new(path));
+        lock(&self.inodes).remove(Path::new(path));
     }
 
     /// セッションを書き出せるか（データフォルダに書けなくなった・直った）
@@ -483,7 +505,7 @@ impl Host for MemoryHost {
         Ok(())
     }
 
-    /// 更新時刻は、書いたときの時計の秒。ファイルの番号は持たない（`None`）
+    /// 更新時刻は、書いたときの時計の秒
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
         let resolved = self.resolve(path);
         *lock(&self.stamps).entry(resolved.clone()).or_default() += 1;
@@ -495,7 +517,7 @@ impl Host for MemoryHost {
         Some(DiskStamp {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(tick),
             len: u64::try_from(len).unwrap_or(u64::MAX),
-            inode: None,
+            inode: lock(&self.inodes).get(&resolved).copied(),
         })
     }
 

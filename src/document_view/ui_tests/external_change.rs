@@ -589,6 +589,28 @@ fn returning_after_the_bom_was_removed_elsewhere_keeps_it_removed(cx: &mut TestA
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
 }
 
+/// 前の書き込みと同じ時計の刻みに、同じ大きさで、名前を付け替えて書かれた（時刻と大きさは同じ）: ファイルの番号が
+/// 変わるので気づき、読み直す。中身も同じなら（番号を保たないファイルシステムで番号だけが変わった）、黙って印を
+/// 覚え直し、保存も止めない
+#[gpui_kit::test]
+fn a_file_replaced_by_renaming_in_the_same_tick_is_noticed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.replace_file_in_the_same_tick("/w/a.txt", "xyz\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "xyz\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+
+    host.replace_file_in_the_same_tick("/w/a.txt", "xyz\n");
+    show_other_notice(&view, cx);
+    let loads = host.loads(Path::new("/w/a.txt"));
+    return_to(&view, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), loads + 1);
+    assert_eq!(message(&view, cx).0, "other");
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"yz\n".to_vec()));
+}
+
 /// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
 #[gpui_kit::test]
 fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {

@@ -86,7 +86,7 @@ struct StampEntry {
     seconds: u64,
     nanos: u32,
     len: u64,
-    /// ファイルの番号（取れない OS では `None`）
+    /// ファイルの番号（分からなければ `None`）
     inode: Option<u64>,
 }
 
