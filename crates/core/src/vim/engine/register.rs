@@ -83,10 +83,16 @@ pub(super) fn line_after_put<T: TextSource + ?Sized>(
     after.line_range(line).start
 }
 
-/// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる）
-fn replaced_register(selected: String, linewise_selection: bool) -> Register {
+/// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる。行として数えている
+/// 終わりの空の行まで選んでいたら（`through_trailing_line`）、その行の改行も足す。Neovim と同じく、どの行も改行で
+/// 終わる）
+fn replaced_register(
+    selected: String,
+    linewise_selection: bool,
+    through_trailing_line: bool,
+) -> Register {
     if linewise_selection {
-        let text = if selected.ends_with('\n') {
+        let text = if selected.ends_with('\n') && !through_trailing_line {
             selected
         } else {
             format!("{selected}\n")
@@ -193,10 +199,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.text.line_range_with_newline(first).start..self.text.line_range_with_newline(last).end
     }
 
-    /// `first` 行から `last` 行までを行単位のレジスタにする（最終行に改行がなくても末尾を改行にする）
+    /// `first` 行から `last` 行までを行単位のレジスタにする（最終行に改行がなくても末尾を改行にする。行として
+    /// 数えている終わりの空の行まで取ったら、その行の改行も足す。Neovim と同じく、どの行も改行で終わる）
     pub(super) fn linewise_register(&self, first: usize, last: usize) -> Register {
         let mut text = self.text.substring(self.lines_span(first, last));
-        if !text.ends_with('\n') {
+        let through_trailing_line =
+            last == self.text.raw_last_line() && self.text.counts_trailing_line();
+        if !text.ends_with('\n') || through_trailing_line {
             text.push('\n');
         }
         Register {
@@ -301,6 +310,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let all_lines = linewise_selection
             && self.text.line(visual.lower()) == 0
             && self.text.line(visual.upper()) == self.text.last_line();
+        let through_trailing_line =
+            linewise_selection && self.text.line(visual.upper()) == self.text.raw_last_line();
         self.vim.mode = Mode::Normal;
         self.save_line_for_put_over(visual, &range);
         // 文字単位で何も選んでいない（空の最後の行の上）なら、消すものがないのでレジスタは変えない（`vd` と同じ。
@@ -310,7 +321,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let removal = Removal::of(linewise_selection, &selected, false);
             self.store_register_to(
                 None,
-                replaced_register(selected.clone(), linewise_selection),
+                replaced_register(selected.clone(), linewise_selection, through_trailing_line),
                 Taken::Delete(removal),
                 vec![range.clone()],
             );
@@ -319,8 +330,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.put_block_over_characters(range, &register.text, put_cursor);
             return;
         }
-        let through_trailing_line =
-            linewise_selection && self.text.line(visual.upper()) == self.text.raw_last_line();
         let replacement = put_replacement(
             register,
             &selected,
@@ -404,15 +413,24 @@ mod tests {
     #[test]
     fn replaced_lines_go_to_the_register_ending_with_a_newline() {
         assert_eq!(
-            replaced_register("a".to_string(), true),
+            replaced_register("a".to_string(), true, true),
             register("a\n", RegisterKind::Linewise)
         );
         assert_eq!(
-            replaced_register("a\n".to_string(), true),
+            replaced_register("a\n".to_string(), true, false),
             register("a\n", RegisterKind::Linewise)
         );
+        // 行として数えている終わりの空の行まで
         assert_eq!(
-            replaced_register("a".to_string(), false),
+            replaced_register("a\n".to_string(), true, true),
+            register("a\n\n", RegisterKind::Linewise)
+        );
+        assert_eq!(
+            replaced_register(String::new(), true, true),
+            register("\n", RegisterKind::Linewise)
+        );
+        assert_eq!(
+            replaced_register("a".to_string(), false, false),
             register("a", RegisterKind::Charwise)
         );
     }
