@@ -1741,8 +1741,8 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
     );
 }
 
-/// 読み直したテキストが今のものと同じなら（`touch` だけ）、置き換えも知らせもせず、印と付帯情報（改行コードなど）
-/// だけを読んだものにする（次の保存は止めない）。言語はそのまま。次に届く変化は利用者の編集
+/// 読み直したテキストが今のものと同じなら（`touch` だけ）、置き換えも知らせもせず、印と付帯情報だけを読んだものに
+/// する（次の保存は止めない）。言語はそのまま。次に届く変化は利用者の編集
 #[test]
 fn reading_the_same_text_again_only_takes_the_stamp() {
     let mut file = read_with(Some(stamp(1, 4)));
@@ -1752,13 +1752,7 @@ fn reading_the_same_text_again_only_takes_the_stamp() {
         file.handle(returned(Some(touched)), &config()),
         read_again(&file, touched)
     );
-    let same = DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt"),
-        document: loaded("abc\n", TextEncoding::Utf8, LineEnding::Crlf),
-        language: Language::default(),
-        disk: Some(touched),
-        reading: Reading::Unchanged,
-    };
+    let same = same_text_read_again(TextEncoding::Utf8, LineEnding::Lf, touched);
     assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
     assert_eq!(file.disk(), Some(touched));
     assert_eq!(
@@ -1766,10 +1760,44 @@ fn reading_the_same_text_again_only_takes_the_stamp() {
         SaveVerdict::Write
     );
     assert_eq!(file.language().name(), "Rust");
-    assert_eq!(file.line_endings().line, LineEnding::Crlf);
     assert_eq!(file.changes(), Changes::Saved);
     file.handle(edited(1), &config());
     assert_eq!(file.changes(), Changes::Unsaved);
+}
+
+/// テキストが同じでも、文字コード（BOM のあり・なしも）か改行コードが変わっていれば、読み直したと知らせる
+/// （次の保存は、読んだもので書く）
+#[test]
+fn reading_the_same_text_in_another_format_tells() {
+    let reloaded = [
+        DocumentEffect::Persist,
+        DocumentEffect::Notify(DocumentNotice::Reloaded),
+    ];
+    for (encoding, line_ending) in [
+        (TextEncoding::Utf8, LineEnding::Crlf),
+        (TextEncoding::Utf8Bom, LineEnding::Lf),
+    ] {
+        let mut file = read_with(Some(stamp(1, 4)));
+        let same = same_text_read_again(encoding, line_ending, stamp(2, 4));
+        assert_eq!(file.handle(same, &config()), reloaded);
+        assert_eq!(file.encoding(), encoding);
+        assert_eq!(file.line_endings().line, line_ending);
+    }
+}
+
+/// タブに戻って読み直したら、テキストは今のもの（`abc`）と同じだった
+fn same_text_read_again(
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+    disk: DiskStamp,
+) -> DocumentEvent {
+    DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt"),
+        document: loaded("abc\n", encoding, line_ending),
+        language: Language::default(),
+        disk: Some(disk),
+        reading: Reading::Unchanged,
+    }
 }
 
 /// 止めたときの知らせには、抜け道を添える: Vim なら `:w!` `:e!`、Vim を使わないならパレットの項目

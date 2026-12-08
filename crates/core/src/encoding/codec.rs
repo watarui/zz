@@ -73,17 +73,22 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFile, DecodeError> {
     Ok(make_document(text, encoding))
 }
 
-/// 文字コードを指定して読み込む（「指定の文字コードで開き直す」用）。BOM があれば取り除く。
+/// 文字コードを指定して読み込む（「指定の文字コードで開き直す」・ほかで書き換えられたファイルの読み直し用）。
+/// BOM があれば取り除く。UTF-8 の BOM のあり・なしは、指定より読んだバイト列に従う（BOM のあるファイルを UTF-8 で
+/// 開き直しても BOM を落とさず、ほかで BOM を消したファイルを読み直しても、次の保存で BOM を書き戻さない）。
 ///
 /// # Errors
 ///
 /// その文字コードとして読めなければ [`DecodeError::Invalid`]。
 pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
+    let utf8_bom = bytes.starts_with(TextEncoding::Utf8Bom.byte_order_mark());
+    match encoding {
+        TextEncoding::Utf8 if utf8_bom => return decode_as(bytes, TextEncoding::Utf8Bom),
+        TextEncoding::Utf8Bom if !utf8_bom => return decode_as(bytes, TextEncoding::Utf8),
+        _ => {}
+    }
     let bom = encoding.byte_order_mark();
     let body = bytes.strip_prefix(bom).unwrap_or(bytes);
-    if encoding == TextEncoding::Utf8 && body.starts_with(TextEncoding::Utf8Bom.byte_order_mark()) {
-        return decode_as(bytes, TextEncoding::Utf8Bom);
-    }
     let text = decode_body(body, encoding).ok_or(DecodeError::Invalid(encoding))?;
     Ok(make_document(text, encoding))
 }
@@ -437,6 +442,12 @@ mod tests {
         assert_eq!(
             decode_as(&[0xEF, 0xBB, 0xBF, 0x41], TextEncoding::Utf8),
             Ok(doc("A", TextEncoding::Utf8Bom, LineEnding::Lf))
+        );
+        // BOM のないものを BOM 付きとして読んでも、BOM なし（ほかで BOM を消したファイルを読み直して、次の保存で
+        // BOM を書き戻さない）
+        assert_eq!(
+            decode_as(b"A", TextEncoding::Utf8Bom),
+            Ok(doc("A", TextEncoding::Utf8, LineEnding::Lf))
         );
     }
 

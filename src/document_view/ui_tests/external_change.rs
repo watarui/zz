@@ -576,6 +576,19 @@ fn returning_to_a_touched_file_keeps_the_typing_step(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "one\n");
 }
 
+/// ほかで BOM だけを消した（テキストは同じ）: 戻ったときに読み直したと知らせ、次の保存で BOM を書き戻さない
+#[gpui_kit::test]
+fn returning_after_the_bom_was_removed_elsewhere_keeps_it_removed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", b"\xEF\xBB\xBFabc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.write_file("/w/a.txt", "abc\n");
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+    keys(cx, "x:w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+}
+
 /// 消えたファイルには何もしない（中身も残し、知らせない。保存すれば作り直す）
 #[gpui_kit::test]
 fn returning_to_a_file_removed_elsewhere_does_nothing(cx: &mut TestAppContext) {

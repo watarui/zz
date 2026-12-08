@@ -303,8 +303,8 @@ pub enum Reading {
     /// 読み直したと知らせる
     ChangedElsewhere { cursor: Position },
     /// [`Self::ChangedElsewhere`] と同じく読み直したが、テキストが今のものと同じだった（`touch` で時刻だけ変わった・
-    /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、知らせない。
-    /// 印と、文字コード・改行コードなどの付帯情報だけを読んだものにする
+    /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、印と、
+    /// 文字コード・改行コードなどの付帯情報だけを読んだものにする。文字コード・改行コードも同じなら知らせない
     Unchanged,
 }
 
@@ -1159,9 +1159,20 @@ impl Document {
             Reading::ChangedElsewhere { cursor } => Some(cursor),
             // テキストが同じなので、言語も折り返しもそのまま。置き換えないので、次に届く変化は利用者の編集
             Reading::Unchanged => {
+                let (encoding, line_endings) = (self.encoding, self.line_endings);
+                let original = self.original_line_endings.take();
                 let language = self.language.clone();
                 self.set_file(path, &document, language, disk);
-                return vec![DocumentEffect::Persist];
+                // 文字コード（BOM も）・改行コードが変わっていれば、読み直したと知らせる（次の保存はそれで書く）
+                let same_format = encoding == self.encoding
+                    && line_endings == self.line_endings
+                    && original == self.original_line_endings;
+                let notice =
+                    (!same_format).then_some(DocumentEffect::Notify(DocumentNotice::Reloaded));
+                return [DocumentEffect::Persist]
+                    .into_iter()
+                    .chain(notice)
+                    .collect();
             }
         };
         let wrapped = self.soft_wraps(config);
