@@ -188,6 +188,11 @@ const RETIRED: &[(&str, &str)] = &[
     ("finder_candidates", "go_to_file_candidates"),
     ("unified_wrap", "unified_soft_wrap"),
     ("on_toggle_wrap", "on_toggle_soft_wrap"),
+    ("unwrapped_for_size", "soft_wrap_off_for_size"),
+    ("log_unwrapped_for_size", "log_soft_wrap_off_for_size"),
+    ("Unwrap", "TurnOffSoftWrap"),
+    // 大きいので折り返さずにいるかの `unwrapped` → `turns_off_soft_wrap` と、受け口の `unwrap` → `turn_off_soft_wrap`
+    // は、語 `unwrapped` `unwrap` がほかの意味（折り返していないタブ・Option）でも使われているので表に入れない
     // 差分のバーの `Wrap` → `SoftWrapButton` は、型の名前 `Wrap` を Vim の `:set wrap` の側（`vim::Wrap`
     // `VimOption::Wrap`）が使うので表に入れない
     // 改名の残り
