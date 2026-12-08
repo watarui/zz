@@ -351,9 +351,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         if kind == MotionKind::Inclusive {
             let next = self.text.next(upper);
-            // Visual 以外では、包含モーションでも改行は含めない
+            // Visual 以外では、包含モーションでも改行は含めない。Visual でも最後の行の改行は含めない
+            // （[`Step::visual_operand`]）
             upper = if visual {
-                next
+                next.min(self.text.content_end().max(upper))
             } else {
                 next.min(self.text.line_range(last_line).end.max(upper))
             };

@@ -284,7 +284,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         put: PutOver,
         put_cursor: PutCursor,
     ) {
-        let range = self.visual_selection(visual);
+        let range = self.visual_operand(visual);
         let selected = self.text.substring(range.clone());
         let linewise_selection = visual.kind == VisualKind::Line;
         let linewise_register = register.kind == RegisterKind::Linewise;

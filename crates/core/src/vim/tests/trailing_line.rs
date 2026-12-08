@@ -155,3 +155,31 @@ fn a_click_on_a_remembered_empty_last_line_stays_there() {
     added.keys("] ");
     assert_eq!(added.vim.off_trailing_line(&added.text, 4), 4);
 }
+
+/// Vim の外で最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く終わりの空の行まで
+/// 届いているので覚える: `d` で最後の改行まで消す。Vim のキーで選んだ最後の行の改行は消さない（Neovim と同じ）。
+/// 最後の改行まで届かない選択では覚えない
+#[test]
+fn a_selection_outside_vim_through_the_final_newline_remembers_the_empty_last_line() {
+    let select = |range: std::ops::Range<usize>| {
+        let mut vim = Harness::new("|abc\ndef\n");
+        vim.selection = range;
+        vim.handle(Event::SelectionChanged);
+        vim
+    };
+    let mut vim = select(0..8);
+    vim.keys("d");
+    assert_eq!(vim.marked(), "|");
+    let mut vim = select(4..8);
+    vim.keys("<Esc>G");
+    assert_eq!(vim.marked(), "abc\ndef\n|");
+    let mut vim = select(0..7);
+    vim.keys("d");
+    assert_eq!(vim.marked(), "|\n");
+    let mut vim = select(0..7);
+    vim.keys("<Esc>G");
+    assert_eq!(vim.marked(), "abc\nde|f\n");
+    let mut vim = Harness::new("|abc\ndef\n");
+    vim.keys("vG$d");
+    assert_eq!(vim.marked(), "|\n");
+}

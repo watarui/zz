@@ -210,6 +210,26 @@ fn inner_word_on_an_empty_line_selects_the_line_break() {
     ]);
 }
 
+/// 文字の Visual で消す・変える・ヤンクする・貼るときは、改行で終わるテキストの最後の改行を含めない（最後の改行は
+/// 最後の行の終わりの印で、Neovim の最後の行には含める改行がない）。2026-12-09 に、改行で終わるファイルとして
+/// 比べる差分テスト（`ZZ_VIM_EOL=1`）の seed 2・5 で見つけた
+#[test]
+fn charwise_visual_operators_leave_the_final_newline() {
+    check(&[
+        ("a|bc\n", "v$d", "|a\n"),
+        ("a|bc\n", "v$cZ<Esc>", "a|Z\n"),
+        ("a|bc\n", "ylv$p", "a|b\n"),
+        ("a|bc\n", "v$yP", "ab|cbc\n"),
+        ("a|b\ncd\n", "vj$d", "|a\n"),
+        ("a|bc\ndef\n", "vj$y$p", "abc|bc\ndef\ndef\n"),
+        // 空の最後の行では何も消さない
+        ("abc\n|\n", "vd", "abc\n|\n"),
+        // 前から同じだったもの（改行で終わらないテキスト・Vim の編集で足した終わりの空の行の前の改行）
+        ("a|bc", "v$d", "|a"),
+        ("|abc", "] v$d", "|"),
+    ]);
+}
+
 /// 行末を越える回数の `r` は何もせずに失敗する（鳴らす。マクロはそこで止まる）。2026-12-07 の seed 7 で、Neovim が
 /// 失敗のすぐあとの `gc`（割り当て）を捨てる癖を見分けるときに見つけた
 #[test]

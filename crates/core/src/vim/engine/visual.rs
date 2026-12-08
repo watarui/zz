@@ -12,7 +12,7 @@ use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::keymap::BlockReach;
-use crate::vim::state::{Mode, Operator, Visual, VisualKind};
+use crate::vim::state::{Mode, Operator, TrailingLine, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 
 use super::Step;
@@ -62,6 +62,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     pub(super) fn visual_selection(&self, visual: Visual) -> Range<usize> {
         visual_selection(&self.text, visual)
+    }
+
+    /// Visual モードの選択のうち、消す・貼るときに当たる範囲。文字単位なら、最後の行の改行は含めない（改行で終わる
+    /// テキストの最後の改行は、最後の行の終わりの印。Neovim の最後の行には含める改行がないので、`v$d` で
+    /// 行の中だけを消す）。見せる選択（[`Self::visual_selection`]）は改行を含めたまま
+    pub(super) fn visual_operand(&self, visual: Visual) -> Range<usize> {
+        let range = self.visual_selection(visual);
+        if visual.kind == VisualKind::Char {
+            range.start..range.end.min(self.text.content_end().max(range.start))
+        } else {
+            range
+        }
     }
 
     /// Visual モードの選択範囲をエディタに出す（矩形選択なら行ごとの範囲）
@@ -387,6 +399,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             anchor: selection.start,
             head: self.text.previous(selection.end),
         };
+        // 改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く
+        // 終わりの空の行まで届いているので、その行を行として覚える（最後の改行は最後の行の終わりの印でなくなり、
+        // `d` で消せる。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）
+        if selection.end == self.text.len() && self.text.raw_ends_with_newline() {
+            self.vim.trailing_line = TrailingLine::Remembered;
+        }
         // 右端はそのままで左端だけ動いた（Shift + ← で広げた）なら、左端を動かす側にする
         if let Some(visual) = current
             && visual.kind == VisualKind::Char
