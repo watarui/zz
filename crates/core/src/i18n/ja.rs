@@ -112,6 +112,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
     ),
     (
+        "A question in the middle of typing keys stops them. Nothing is lost by stopping: the other change stays on disk and yours in the tab until you choose with `:w!` or `:e!`",
+        "キーを打っている途中で聞かれると、打つ手が止まる。止めても失うものはない: `:w!` か `:e!` で選ぶまで、ほかの変更はディスクに、自分の変更はタブに残る",
+    ),
+    (
         "A quirk of mappings in Neovim. Matching it gains nothing",
         "Neovim の割り当ての癖。合わせても得がない",
     ),
@@ -548,6 +552,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Discard changes and reload", "変更を捨てて読み直す"),
     ("Does", "すること"),
+    (
+        "Does not ask: `:w` stops without writing (`:wq` also keeps the tab open) and shows a message that names `:w!` (overwrite) and `:e!` (reload). `:wa` saves the other files and names the ones it skipped (`:wa!` overwrites them). `:wq` with no changes closes the tab without writing, as `:x` and `ZZ` do in both",
+        "聞かない: `:w` は書かずに止め（`:wq` もタブを閉じない）、`:w!`（上書き）と `:e!`（読み直す）を挙げた知らせを出す。`:wa` はほかのファイルを保存し、飛ばしたファイルを挙げる（`:wa!` で上書き）。変更のない `:wq` は書かずにタブを閉じる（どちらでも `:x` `ZZ` と同じ）",
+    ),
     ("Does nothing", "何もしない"),
     (
         "Does nothing (like `J` and `2J`)",
@@ -1390,6 +1398,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "めったに使わず、まねるにはレジスタに文字列とは別に矩形の幅を持たせることになる。落ちないことと文字を壊さないことだけを守る",
     ),
     (
+        "Rarely used. zz plays a macro or `.` back within the key that starts it, so there is no moment before the playback to compare with",
+        "めったに使わない。zz はマクロと `.` を、それを始めたキーの中で再生し終えるので、再生の前と比べる時がない",
+    ),
+    (
         "Read-only (click to make editable)",
         "読み取り専用（押すと編集できるようにする）",
     ),
@@ -1668,6 +1680,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Settings reloaded", "設定を読み込みました"),
     ("Settings…", "設定…"),
+    (
+        "Settles `''` after the keys are played back, as if they had been typed (the same keys and `''` go to line 3, where `:g` started, as `:g/c/norm k` does in both)",
+        "キーを再生し終えてから、打ったときと同じに `''` を決める（同じキーのあとの `''` は、`:g` を始めた 3 行目へ。どちらでも `:g/c/norm k` と同じ）",
+    ),
     (
         "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings",
         "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。設定の [palette] に double_shift = false を書くと止まる",
@@ -2189,6 +2205,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）",
     ),
     (
+        "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save",
+        "読んだあとにほかで（ほかのアプリが）書き換えたファイルに `:w` `:wa` を打つと、書き換えられたと知らせ、それでも書くかを聞く（y/n）。`:wq` はいつも書くので、保存する変更がなくても聞く",
+    ),
+    (
         "When there is nothing to put, deleting the selection only loses text. Without a register name the register shares the OS clipboard, so it is rarely empty",
         "貼るものがないのに選択を消すと、文字列を失うだけになる。名前を付けないレジスタは OS のクリップボードとつながっているので、空になることはまずない",
     ),
@@ -2324,6 +2344,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`:>` and `:<` move the cursor to the first non-blank of the shifted line, but the next `j` or `k` goes to the column from before (on d of `abcdef` with a longer line below: `:>` then `j` lands on the 4th character of the line below, the column where d was)",
         "`:>` `:<` はカーソルを字下げした行の最初の空白でない文字へ動かすが、次の `j` `k` は打つ前の列へ行く（下に長い行がある `abcdef` の d の上で `:>` のあと `j` を打つと、下の行の 4 文字目、d のあった列へ）",
+    ),
+    (
+        "`:g/pattern/norm` settles the mark `''` right after the first command on the first line: if the cursor is still where `:g` put it, `''` goes back to the one before. When that command is `@q` or `.`, it ends before the keys are played back, so the cursor has not moved yet (on the lines `a`, `b`, `c` with `k` in register q, `3G:g/c/norm @q` and then `''` goes to line 1)",
+        "`:g/pattern/norm` は、最初の行の最初のコマンドを打ち終えたところで印 `''` を決める: カーソルがまだ `:g` の置いた所なら、`''` は 1 つ前のものに戻る。そのコマンドが `@q` か `.` なら、キーを再生する前に終わるので、カーソルはまだ動いていない（`a` `b` `c` の 3 行で、レジスタ q が `k` なら、`3G:g/c/norm @q` のあとの `''` は 1 行目へ）",
     ),
     (
         "`:map` and its kin change what keys do, and a config file (`init.vim`, `init.lua`) and plugins in Vim script or Lua add commands and keys",

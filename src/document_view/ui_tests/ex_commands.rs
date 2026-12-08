@@ -608,6 +608,25 @@ fn global_norm_settles_the_context_mark_after_its_first_command(cx: &mut TestApp
     }
 }
 
+/// `:g/pattern/norm` の最初のコマンドが `@q` か `.` なら、zz は再生し終えたカーソルで `''` を決める（台帳の
+/// 「Neovim と違う所」。Neovim は再生の前のカーソルで比べるので、どちらも `''` は `G` の前の行: 1 つめは 1 行目、
+/// 2 つめは 2 行目。Neovim で確かめた）。打ったキーで同じに動けば、Neovim と同じ
+#[gpui_kit::test]
+fn global_norm_starting_with_a_replay_settles_the_context_mark_after_the_replay(
+    cx: &mut TestAppContext,
+) {
+    for (keys_to_send, text, line) in [
+        // マクロ q は `k`。再生して 2 行目へ動いたので、`''` は始めた 3 行目
+        ("jqqkq3G:g/c/norm @q<enter>''", "a\nb\nc\n", 2),
+        // `.` は `ox<Esc>`。再生して足した 5 行目へ動いたので、`''` は始めた 4 行目。打ったキーなら Neovim と同じ
+        ("ox<esc>4G:g/c/norm .<enter>''", "a\nx\nb\nc\nx\n", 3),
+        ("ox<esc>4G:g/c/norm ox<enter>''", "a\nx\nb\nc\nx\n", 3),
+    ] {
+        let after = after_keys(cx, "a\nb\nc\n", keys_to_send);
+        assert_eq!(after, (text.to_string(), line), "{keys_to_send}");
+    }
+}
+
 /// `:norm` で `c)` のあとに Insert モードを抜けた `''` は、次の行へ動く前のカーソルで決める（抜けたあとのカーソルが
 /// `''` と同じなので、どの行でも 1 つ前のものに戻る）。期待値は Neovim で確かめた
 #[gpui_kit::test]

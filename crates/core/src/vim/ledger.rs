@@ -1253,6 +1253,36 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::key('j'), Row::key('G')]),
+    // `:g` の中の `:norm` は Shell が打つので、差分テスト（Core だけを動かす）の外
+    differs(
+        &[":g/c/norm @q", ":g/c/norm .", "''"],
+        crate::text!(
+            "`:g/pattern/norm` settles the mark `''` right after the first command on the first line: if the cursor is still where `:g` put it, `''` goes back to the one before. When that command is `@q` or `.`, it ends before the keys are played back, so the cursor has not moved yet (on the lines `a`, `b`, `c` with `k` in register q, `3G:g/c/norm @q` and then `''` goes to line 1)"
+        ),
+        crate::text!(
+            "Settles `''` after the keys are played back, as if they had been typed (the same keys and `''` go to line 3, where `:g` started, as `:g/c/norm k` does in both)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "Rarely used. zz plays a macro or `.` back within the key that starts it, so there is no moment before the playback to compare with"
+        ),
+    )
+    .on(&[Row::Ex("g"), Row::Ex("v"), Row::key('\'')]),
+    // 保存の道は Shell なので、差分テストの外
+    differs(
+        &[":w", ":wa", ":wq"],
+        crate::text!(
+            "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save"
+        ),
+        crate::text!(
+            "Does not ask: `:w` stops without writing (`:wq` also keeps the tab open) and shows a message that names `:w!` (overwrite) and `:e!` (reload). `:wa` saves the other files and names the ones it skipped (`:wa!` overwrites them). `:wq` with no changes closes the tab without writing, as `:x` and `ZZ` do in both"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "A question in the middle of typing keys stops them. Nothing is lost by stopping: the other change stays on disk and yours in the tab until you choose with `:w!` or `:e!`"
+        ),
+    )
+    .on(&[Row::Ex("w"), Row::Ex("wa"), Row::Ex("wq")]),
     // 入れるつもり
     note(
         &["vi\"i\"", "va\"a\""],
