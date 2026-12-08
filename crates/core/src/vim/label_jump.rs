@@ -12,7 +12,7 @@
 //! - 文字を足しても消しても、前に札があった候補は同じ札のまま。ただし、その札が続く文字になったら配り直す
 //! - 札が足りない候補には付けない（一致の色だけ塗る。文字を足して候補が減ると付く）
 //!
-//! 探せるのは ASCII の英数・記号だけ（Normal・Visual では日本語入力がオンでもキーは英数のまま届くので、変換しないと
+//! 探せるのは ASCII の英数・記号と空白だけ（Normal・Visual では日本語入力がオンでもキーは英数のまま届くので、変換しないと
 //! 打てない文字は探せない）。
 
 use std::ops::Range;
@@ -483,7 +483,7 @@ mod tests {
     fn case_strategy() -> impl Strategy<Value = (String, String, String, usize, usize, usize)> {
         (
             "[absdABSD😀\u{301}\t あ\n]{0,80}",
-            "[abAB]{1,2}",
+            "[abAB ]{1,2}",
             "[absdAB]{0,2}",
             0usize..100,
             0usize..100,

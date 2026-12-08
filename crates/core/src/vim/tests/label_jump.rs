@@ -85,7 +85,7 @@ fn escape_stops_without_moving_or_remembering_a_jump() {
 /// 空白・矢印・Tab・Vim の Ctrl のキーでもやめる（キーそのものは効かない）
 #[test]
 fn other_keys_stop_and_are_dropped() {
-    for key in [" ", "<Right>", "<Tab>", "<C-d>", "<S-Right>", "é"] {
+    for key in ["<Right>", "<Tab>", "<C-d>", "<S-Right>", "é"] {
         let mut vim = on_screen(TEXT);
         vim.keys("gsb");
         vim.keys(key);
@@ -94,6 +94,40 @@ fn other_keys_stop_and_are_dropped() {
         assert_eq!(labels(&vim), [], "{key}");
         assert_eq!(vim.mode(), ModeKind::Normal, "{key}");
     }
+}
+
+/// 空白も探す文字（`foo b` を探せる。札は英字だけなので空白とはぶつからない）
+#[test]
+fn a_space_is_typed_like_other_characters() {
+    let mut vim = on_screen("|foo bar\nfoo baz\nfoox");
+    vim.keys("gsfoo ");
+    assert_eq!(vim.vim.pending_keys(), "gsfoo ");
+    // 「foox」は合わない。続く「b」は札にしない
+    assert_eq!(labels(&vim), [(0, 'a'), (8, 's')]);
+    // 「foo b」にすると続く「a」が札にできなくなるので、0 の札は配り直す
+    vim.keys("b");
+    assert_eq!(labels(&vim), [(0, 'd'), (8, 's')]);
+    vim.keys("s");
+    assert_eq!(vim.marked(), "foo bar\n|foo baz\nfoox");
+}
+
+/// 合う所がなくなる空白は受け取らず、跳ぶ途中のまま。続けて打った文字も、ふつうのコマンドとしては走らない
+/// （`gsbar b` の `b` で 1 語戻らない）
+#[test]
+fn a_space_that_leaves_no_target_keeps_the_jump() {
+    let mut vim = on_screen("foo |bar");
+    vim.keys("gsbar ");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("E486: Pattern not found: bar ")
+    );
+    assert_eq!(vim.vim.pending_keys(), "gsbar");
+    vim.keys("b");
+    assert_eq!(vim.vim.pending_keys(), "gsbar");
+    assert_eq!(vim.marked(), "foo |bar");
+    vim.keys("<Esc>");
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(vim.marked(), "foo |bar");
 }
 
 /// アプリのショートカット（Cmd と、Vim が使わない Ctrl のキー）は受け取らず、跳ぶ途中のまま
@@ -490,7 +524,7 @@ proptest! {
     #[test]
     fn jumps_land_on_targets_and_escape_changes_nothing(
         text in "[absdABSD😀\u{301}\t あ\n]{1,80}",
-        typed in "[abAB]{1,2}",
+        typed in "[abAB ]{1,2}",
         cursor in 0usize..100,
         first in 0usize..100,
         count in 0usize..100,
