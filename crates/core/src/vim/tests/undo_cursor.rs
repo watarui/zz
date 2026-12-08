@@ -185,6 +185,24 @@ fn visual_operators_land_on_the_front_of_the_selection() {
     ]);
 }
 
+/// 2 行以上を行単位で変える `c`（`2cc` `cj` `Vjc` `VjC` `2S`）は、2 行目の、範囲の頭の列（Visual は行頭）。
+/// Neovim は 2 行目から下の行を先に消すとき、カーソルを 1 行下へ動かしてから段を始める
+#[test]
+fn changing_several_lines_lands_on_the_second_line() {
+    check(&[
+        ((1, 8), "2ccZ<Esc>", (2, 8), (2, 1)),
+        ((1, 8), "3ccZ<Esc>", (2, 8), (2, 7)),
+        ((1, 8), "cjZ<Esc>", (2, 8), (2, 1)),
+        ((1, 8), "ckZ<Esc>", (1, 8), (1, 8)),
+        ((1, 8), "2SZ<Esc>", (2, 8), (2, 1)),
+        ((1, 8), "VjcZ<Esc>", (2, 0), (2, 0)),
+        ((1, 8), "Vjc<Esc>", (2, 0), (2, 0)),
+        ((1, 8), "VjCZ<Esc>", (2, 0), (2, 0)),
+        ((1, 8), "vjCZ<Esc>", (2, 0), (2, 0)),
+        ((1, 8), "VjSZ<Esc>", (2, 0), (2, 0)),
+    ]);
+}
+
 /// オペレータのあとの `Ctrl-V`（矩形にする）も、Visual の矩形と同じく左上の角（Neovim は当てる前にカーソルを
 /// そこへ動かす）
 #[test]

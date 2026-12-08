@@ -285,12 +285,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             recording.operated = true;
         }
         let (lower, mut upper) = (from.min(to), from.max(to));
-        if !matches!(
-            operator,
-            Operator::Yank | Operator::Format | Operator::FormatKeepCursor
-        ) {
-            self.change_from(change_from.unwrap_or(lower));
-        }
         let (first_line, mut last_line) = (self.text.line(lower), self.text.line(upper));
         // 排他的なモーションの終わりを前の行までに縮めたか（Neovim の `end_adjusted`。`gq}` のカーソル）
         let mut end_adjusted = false;
@@ -321,6 +315,24 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             && self.blank_around(lower, upper, last_line, kind)
         {
             kind = MotionKind::Linewise;
+        }
+        if !matches!(
+            operator,
+            Operator::Yank | Operator::Format | Operator::FormatKeepCursor
+        ) {
+            let from = change_from.unwrap_or(lower);
+            // 2 行以上を行単位で変える `c` は、2 行目の同じ列（Neovim は 2 行目から下を先に消すとき、カーソルを
+            // 1 行下へ動かしてから段を始める。列はその行の長さまでに丸める）
+            let from = if operator == Operator::Change
+                && kind == MotionKind::Linewise
+                && last_line > first_line
+            {
+                let second = self.text.line_range(first_line + 1);
+                (second.start + self.text.column(from)).min(second.end)
+            } else {
+                from
+            };
+            self.change_from(from);
         }
         // 読むだけのレジスタには書けない（`read_only.rs`）
         if self.writes_read_only(operator) {
