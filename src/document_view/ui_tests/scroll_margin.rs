@@ -2,7 +2,7 @@
 //!
 //! キーで上下に動かしたとき（Vim を使うときの `j` `k`、使わないときの ↓ ↑）と、検索バーで一致へ動いたとき・
 //! 置き換えたとき、元に戻す・やり直すのとき（Vim の `u` `Ctrl-R`、メニュー、Cmd-Z）、同じ語を選ぶ（Cmd-D）で
-//! 出現を足したとき。差分の一覧の次の変更 / 前の変更は `diff_view::ui_tests`、`zz file:line` は
+//! 出現を足したとき、ホイールで画面の外へ出したカーソルへキーで戻ったとき。差分の一覧の次の変更 / 前の変更は `diff_view::ui_tests`、`zz file:line` は
 //! `workspace::ui_tests::arguments_tests` で確かめる。
 //!
 //! 数えるのは、本文の枠（エディタコンポーネントが行を並べる所）に全部見えている段。枠がステータスバーに
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::input::{Redo, Undo};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 
 use super::super::DocumentView;
@@ -571,4 +571,69 @@ fn opening_the_find_bar_keeps_the_cursor_in_view(cx: &mut TestAppContext) {
     let after = room(&view, cx);
     assert_eq!(after.row, before.row, "{after:?}");
     assert_eq!(after.below, SCROLL_MARGIN, "{after:?}");
+}
+
+// MARK: ホイールのあと
+
+/// 本文の上でホイールを `lines` 行ぶん回す（正は上へ、負は下へ）。表示だけが動き、カーソルは動かない
+fn wheel(view: &Entity<DocumentView>, cx: &mut VisualTestContext, lines: f32) {
+    let cursor = view.read_with(cx, DocumentView::shown_cursor);
+    cx.update(|window, cx| {
+        let delta = ScrollDelta::Lines(gpui_kit::point(0., lines));
+        window.scroll("input-state", delta, cx);
+    });
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    let after = view.read_with(cx, DocumentView::shown_cursor);
+    assert_eq!(after, cursor, "ホイールでカーソルが動いた");
+}
+
+/// カーソルを 100 行目（段 99）に置いてから、ホイールで画面の外へ出し、`down`・`up` を押す。押すたびに、カーソルの
+/// 所へ戻り、画面の外から来た側にちょうど 3 段を空けて見せる
+fn keys_after_the_wheel_go_back_to_the_cursor(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    down: &str,
+    up: &str,
+) {
+    assert_eq!(room(view, cx).row, 99);
+    // いちばん上まで戻す。カーソルは画面の下の外
+    wheel(view, cx, 300.);
+    let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
+    assert!(
+        scroll.abs() < f64::EPSILON,
+        "いちばん上まで戻っていない: {scroll}"
+    );
+    keys(cx, down);
+    assert_revealed(view, cx, "ホイールで上へ回したあと", 100, Side::Below);
+    // いちばん下まで送る。カーソルは画面の上の外
+    wheel(view, cx, -300.);
+    let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
+    let line_height = view.read_with(cx, |view, cx| {
+        let height = view.editor.read(cx).line_height().expect("laid out");
+        f64::from(f32::from(height))
+    });
+    assert!(
+        -scroll / line_height > 101.0,
+        "段 100 が画面に残る: {scroll}"
+    );
+    keys(cx, up);
+    assert_revealed(view, cx, "ホイールで下へ回したあと", 99, Side::Above);
+}
+
+/// Vim の `j` `k` で
+#[gpui_kit::test]
+fn j_and_k_after_the_wheel_go_back_to_the_cursor_with_the_margin(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    keys(cx, "100G");
+    keys_after_the_wheel_go_back_to_the_cursor(&view, cx, "j", "k");
+}
+
+/// Vim を使わないときの ↓ ↑ も同じ
+#[gpui_kit::test]
+fn arrow_keys_after_the_wheel_go_back_to_the_cursor_with_the_margin(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &numbered(200), without_vim);
+    keys(cx, &"<down>".repeat(99));
+    keys_after_the_wheel_go_back_to_the_cursor(&view, cx, "<down>", "<up>");
 }

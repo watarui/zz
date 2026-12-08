@@ -6,8 +6,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext, px};
+use gpui_kit::{
+    Background, Bounds, Entity, Quad, ScaledPixels, SharedString, TestAppContext,
+    VisualTestContext, px,
+};
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
@@ -18,7 +22,7 @@ use super::{
     palette_open, press, primary, render, selected, selected_document_text, selected_path, session,
     shown, tab_ids, untitled, with_vim, without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, SelectTheme, ToggleCommandPalette};
+use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPalette};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
@@ -321,6 +325,68 @@ fn a_recent_file_that_is_gone_is_reported_from_go_to_file(cx: &mut TestAppContex
     assert_eq!(tab_ids(&workspace, cx), [1]);
     let message = last_notice(&workspace, cx).unwrap_or_default();
     assert!(message.starts_with("Cannot open /w/a.txt: "), "{message}");
+}
+
+// ---- 重ねて描く ----
+
+/// 検索バーを開いたままパレットを開くと、パレットを検索バーの上に描く（検索バーはパレットの下に隠れ、検索バーの
+/// ものはパレットの上に出ない）。
+///
+/// 描いた画素を読む口はないので、描いた四角形の重なる順（`painted_quads`。重なるものは描いた順に並ぶ）で見る:
+/// 検索バーの帯の地はパレットの地より先に描き、パレットの地よりあとに描いてパレットに重なるのは、パレット自身の
+/// 枠と、パレットの枠で切られる中身だけ。狭いウインドウにして、検索バーの欄もパレットの下に入れる。
+/// 文字は四角形ではないので見ていない（重ねる順は四角形と同じく描いた順で決まる）
+#[gpui_kit::test]
+fn the_palette_is_drawn_over_the_find_bar(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![untitled(1, "one two\n")], 1);
+    let (_workspace, cx) = open(cx, &host, Some(session));
+    cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+    act(cx, OpenFind);
+    act(cx, ToggleCommandPalette);
+    render(cx);
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        let bounds = |id: &'static str| window.find(id).bounds().scale(scale);
+        let (palette, field) = (bounds("palette"), bounds("find-pattern"));
+        assert!(field.intersects(&palette), "検索欄がパレットの下にない");
+        // 描く前に画素へ寄せるので、1 画素までのずれは同じとみなす
+        let inside = |inner: &Bounds<ScaledPixels>, outer: &Bounds<ScaledPixels>| {
+            inner.left().0 >= outer.left().0 - 1.
+                && inner.top().0 >= outer.top().0 - 1.
+                && inner.right().0 <= outer.right().0 + 1.
+                && inner.bottom().0 <= outer.bottom().0 + 1.
+        };
+        let same =
+            |a: &Bounds<ScaledPixels>, b: &Bounds<ScaledPixels>| inside(a, b) && inside(b, a);
+        let over_palette = |quad: &Quad| {
+            let shown = quad.bounds.intersect(&quad.content_mask.bounds);
+            let shown = shown.intersect(&palette);
+            shown.size.width.0 > 0. && shown.size.height.0 > 0.
+        };
+        let quads = window.painted_quads();
+        let popover = Background::from(cx.theme().popover);
+        let palette_index = quads
+            .iter()
+            .position(|quad| quad.background == popover && same(&quad.bounds, &palette))
+            .expect("パレットの地");
+        // 検索バーの帯の地（検索欄を囲む、タブバーと同じ色の四角形）
+        let tab_bar = Background::from(cx.theme().tab_bar);
+        let band_index = quads
+            .iter()
+            .position(|quad| quad.background == tab_bar && inside(&field, &quad.bounds))
+            .expect("検索バーの帯の地");
+        assert!(over_palette(&quads[band_index]), "帯がパレットの下にない");
+        assert!(band_index < palette_index, "帯をパレットよりあとに描いた");
+        let over: Vec<&Quad> = quads[palette_index + 1..]
+            .iter()
+            .filter(|quad| over_palette(quad))
+            .filter(|quad| {
+                !inside(&quad.content_mask.bounds, &palette) && !same(&quad.bounds, &palette)
+            })
+            .collect();
+        assert!(over.is_empty(), "パレットの上に出るもの: {over:?}");
+    });
 }
 
 // ---- 常に出す入力欄 ----

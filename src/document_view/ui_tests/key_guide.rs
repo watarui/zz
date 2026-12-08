@@ -617,6 +617,108 @@ fn the_band_moves_to_the_top_when_its_top_padding_would_cover_the_cursor(cx: &mu
     });
 }
 
+/// 出す帯の種類（基本のキーの一覧と、`g` のあとの待ちのキーガイド。高さが違う）
+#[derive(Debug, Clone, Copy)]
+enum BandKind {
+    Overview,
+    Pending,
+}
+
+impl BandKind {
+    /// 帯を出し、出す場所が決まるまで描く
+    fn open(self, cx: &mut VisualTestContext) {
+        match self {
+            Self::Overview => keys(cx, "<f1>"),
+            Self::Pending => {
+                keys(cx, "g");
+                pause(cx);
+            }
+        }
+        render(cx);
+        render(cx);
+    }
+
+    fn close(self, cx: &mut VisualTestContext) {
+        match self {
+            Self::Overview => keys(cx, "<f1>"),
+            Self::Pending => keys(cx, "<esc>"),
+        }
+    }
+}
+
+/// ウインドウの高さを 1 px ずつ変え、高さごとに、下に出す帯の上の端の前後の行へ 1 行ずつカーソルを置いて
+/// 帯を出す。どの高さ・どの行でも、帯はカーソルの行に重ならない（下に出すとかかる行なら、上の端に出る）。
+/// 行の下の端と帯の上の端の重なり方は、高さを 1 行分変えると一巡するので、1 行分を総当たりする。
+/// 帯の種類（高さ）ごとに確かめる。
+///
+/// 帯が本文の半分より高いと、上の端に出してもカーソルの行にかかることがある（帯の高さは変えない）ので、
+/// 帯が本文の半分より低い高さで確かめる
+#[gpui_kit::test]
+fn the_band_never_covers_the_cursor_row_whatever_the_window_height(cx: &mut TestAppContext) {
+    let line = "line\n";
+    let (view, cx) = open(cx, "a.txt", &line.repeat(300), |_| {});
+    let width = cx.update(|window, _| window.viewport_size().width);
+    let line_height = caret_at(&view, cx, 0).size.height;
+    let base = gpui_kit::px(720.);
+    let status_top = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.find(MODE_BADGE_ID).bounds().top())
+    };
+    let (mut above, mut covered) = (0, 0);
+    for kind in [BandKind::Overview, BandKind::Pending] {
+        // 下に出したときの帯の高さ（カーソルは 1 行目で、帯にかからない）。帯の下の端はステータスバーに付く
+        cx.simulate_resize(gpui_kit::size(width, base));
+        keys(cx, "gg");
+        kind.open(cx);
+        let band = cx.update(|window, _| window.find(BAND_ID).bounds());
+        assert!(
+            band.size.height * 2. < band.bottom(),
+            "{kind:?}: 帯 {band:?} が本文の半分より高い"
+        );
+        let from_status = status_top(cx) - band.top();
+        kind.close(cx);
+        let mut extra = gpui_kit::px(0.);
+        while extra <= line_height {
+            let height = base + extra;
+            cx.simulate_resize(gpui_kit::size(width, height));
+            keys(cx, "gg");
+            render(cx);
+            let band_top = status_top(cx) - from_status;
+            // 下に出す帯の上の端から 1 行の高さより近い行
+            let rows = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
+            let near: Vec<usize> = rows
+                .expect("rows are laid out")
+                .filter(|row| {
+                    let row = caret_at(&view, cx, row * line.len());
+                    row.bottom() > band_top - line_height && row.top() < band_top + line_height
+                })
+                .collect();
+            assert!(!near.is_empty(), "{height:?} {kind:?}: {band_top:?}");
+            for row in near {
+                keys(cx, &format!("{}G", row + 1));
+                // 帯は本文を動かさないので、カーソルの行の場所は帯を出してから読んでよい
+                kind.open(cx);
+                let caret = caret(&view, cx);
+                if caret.bottom() > band_top {
+                    covered += 1;
+                } else {
+                    above += 1;
+                }
+                let band = cx.update(|window, _| window.find(BAND_ID).bounds());
+                assert!(
+                    band.bottom() <= caret.top() || caret.bottom() <= band.top(),
+                    "高さ {height:?}・{kind:?}・{} 行目: 帯 {band:?} がカーソルの行 {caret:?} に重なる",
+                    row + 1
+                );
+                kind.close(cx);
+            }
+            extra += gpui_kit::px(1.);
+        }
+        assert!(!drawn(cx), "{kind:?} が閉じない");
+    }
+    // 下に出すとかかる行も、かからない行も確かめた
+    assert!(above > 0 && covered > 0, "{above} {covered}");
+}
+
 /// 帯の中は段組み: 幅があれば横に並べ、狭ければ段を増やす（はみ出さない）
 #[gpui_kit::test]
 fn the_entries_flow_into_as_many_columns_as_fit(cx: &mut TestAppContext) {

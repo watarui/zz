@@ -1,6 +1,6 @@
 # タブの隅の印と名前の幅の上限（cargo xtask shot tab-marks）。タブを読み取り専用にするのはコマンドパレットの
 # 「edit: toggle read only」、ピン留めは「tab: toggle pin」。明るいテーマと暗いテーマで撮る
-about = "保存していない変更のあるタブは右上に warning の色の三角、読み取り専用のタブは左上に控えめな色の三角が出る（ピン留めしたタブも同じ）。名前の横の丸は出ない。40 桁を超える名前は、選んでいるタブでも真ん中を省く"
+about = "保存していない変更のあるタブは右上に warning の色の三角、読み取り専用のタブは左上に控えめな色の三角が出る（ピン留めしたタブも同じ）。名前の横の丸は出ない。40 桁を超える名前は、選んでいるタブでも真ん中を省く。そのタブにマウスを載せると、ツールチップに省かないパス（ホームフォルダの下は ~/…）が出る"
 size = [1280, 480]
 open = ["notes.md", "main.rs", "README.md", "quarterly-sales-report-2026-q4-draft-for-the-board-review-final-revised-v3.md", "todo.txt"]
 config = '''
@@ -82,3 +82,11 @@ after = 800
 
 [[step]]
 shot = "dark"
+
+# 名前を省いたタブ（真ん中あたり）にマウスを載せて、ツールチップが出るのを待つ
+[[step]]
+move = [700, 16]
+after = 1000
+
+[[step]]
+shot = "tooltip"

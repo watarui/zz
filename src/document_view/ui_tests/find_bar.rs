@@ -166,6 +166,49 @@ fn the_fields_shrink_in_a_narrow_window(cx: &mut TestAppContext) {
     assert!(right <= px(360.), "ボタンが右端で切れない: {right:?}");
 }
 
+/// 幅 400 px（と、もっと狭い 360 px）でも、ボタンは広いときと同じ幅のまま（文字が切れない）。どちらの行も、
+/// 欄とボタンは左から順に重ならずに並び、どれもウインドウの中にある
+#[gpui_kit::test]
+fn the_buttons_keep_their_width_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "one\n", |_| {});
+    open_find(cx);
+    let rows: [&[&'static str]; 2] = [
+        &[PATTERN_ID, "case", "regex", "previous", "next", "hide"],
+        &[REPLACEMENT_ID, "replace", "replace-all"],
+    ];
+    let measure = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(size(px(width), px(400.)));
+        render(cx);
+        cx.update(|window, _| {
+            let bounds = |id: &'static str| (id, window.find(id).bounds());
+            rows.map(|row| row.iter().map(|id| bounds(id)).collect::<Vec<_>>())
+        })
+    };
+    let wide = measure(cx, 1200.);
+    for width in [400., 360.] {
+        let narrow = measure(cx, width);
+        for (wide, narrow) in wide.iter().zip(&narrow) {
+            for pair in narrow.windows(2) {
+                let ((left_id, left), (right_id, right)) = (pair[0], pair[1]);
+                assert!(
+                    left.right() <= right.left(),
+                    "幅 {width}: {left_id} {left:?} と {right_id} {right:?} が重なる"
+                );
+            }
+            for ((id, wide), (_, narrow)) in wide.iter().zip(narrow).skip(1) {
+                assert_eq!(
+                    narrow.size.width, wide.size.width,
+                    "幅 {width}: {id} が縮んだ"
+                );
+                assert!(
+                    px(0.) <= narrow.left() && narrow.right() <= px(width),
+                    "幅 {width}: {id} {narrow:?} がウインドウからはみ出す"
+                );
+            }
+        }
+    }
+}
+
 /// macOS では、Vim の Normal モードでも Cmd-F で開く（Linux の Ctrl-F は Vim が先に受ける）
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]

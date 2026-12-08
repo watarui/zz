@@ -1,7 +1,7 @@
 //! タブバーのマウスの操作（選ぶ・閉じる・ピンを外す・中ボタン・右クリック・並べ替え・左右のスクロール）。
 //!
 //! タブの要素は、タブの並び（`tab-strip`）の中で並びの番号（0 始まり）を ID に持つ。
-//! パスのツールチップは、画面を出さないテストでは出ないので確かめない。
+//! パスのツールチップは、画面を出さないテストでは出ないので確かめない（場面 `tab-marks` で撮って見る）。
 //!
 //! 右クリックのメニューは、macOS と Windows では OS が出す（画面を出さないテストでは出ない）。そこで、OS のメニューが
 //! 選んだ項目を送る順に Action を送って確かめる。Linux のメニューは `Root` の上に描くので、`Root` で包んだウインドウで
@@ -502,6 +502,84 @@ fn f10_opens_the_app_menu_and_escape_gives_the_keys_back(cx: &mut TestAppContext
         super::selected_document_text(&workspace, cx).as_deref(),
         Some("lpha\n")
     );
+}
+
+/// キーを順に押し、押すたびにメニューを描き直す
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn press_in_menu(cx: &mut VisualTestContext, keys: &[&str]) {
+    for key in keys {
+        press(cx, key);
+        settle_menu(cx);
+    }
+}
+
+/// 開いている入れ子のメニューの `label` の項目
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn submenu_item(cx: &mut VisualTestContext, label: &str) -> Option<ElementSnapshot> {
+    cx.update(|window, _| {
+        window
+            .try_find("submenu")
+            .and_then(|_| window.within("submenu").try_find_by_label(label))
+    })
+}
+
+/// F10 で開いたメニューは矢印で動ける: ↓ で項目を選び（1 つめは zz、2 つめは File）、→ で入れ子のメニューを開いて
+/// その先頭（New Tab）へ入り、Enter で選ぶ。← で外のメニューへ戻れる
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn the_arrows_open_a_nested_menu_and_enter_chooses_its_item(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    press_in_menu(cx, &["f10", "down", "down"]);
+    assert!(submenu_item(cx, "New Tab").is_some(), "File を選ぶと開く");
+    // 入れ子へ入って戻る。戻ったあとの ↓ は外のメニューで Edit を選ぶ（File の中身は閉じる）
+    press_in_menu(cx, &["right", "left", "down"]);
+    assert!(
+        submenu_item(cx, "New Tab").is_none(),
+        "外のメニューに戻っていない"
+    );
+    press_in_menu(cx, &["up", "right"]);
+    assert!(submenu_item(cx, "New Tab").is_some());
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    press_in_menu(cx, &["enter"]);
+    assert_eq!(tab_ids(&workspace, cx).len(), 2);
+    assert!(!menu_is_open(cx));
+}
+
+/// 外のメニューの Enter でも入れ子のメニューが開く。入れ子のメニューの中で Esc を押すと、外のメニューごと閉じて、
+/// キーはまた本文に届く
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn escape_in_a_nested_menu_closes_all_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    open_path(&workspace, cx, "/w/a.txt");
+    press_in_menu(cx, &["f10", "down", "down", "enter"]);
+    assert!(submenu_item(cx, "New Tab").is_some());
+    press_in_menu(cx, &["escape"]);
+    assert!(!menu_is_open(cx));
+    assert!(submenu_item(cx, "New Tab").is_none());
+    press(cx, "x");
+    assert_eq!(
+        super::selected_document_text(&workspace, cx).as_deref(),
+        Some("lpha\n")
+    );
+}
+
+/// マウスを載せるだけでも入れ子のメニューが開く（押さなくてよい）
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[gpui_kit::test]
+fn hovering_opens_a_nested_menu(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_in_root(cx, &host, AppConfig::default());
+    click(cx, "app-menu");
+    settle_menu(cx);
+    assert!(submenu_item(cx, "New Tab").is_none());
+    let file = menu_item(cx, "File");
+    let id = file.path().last().cloned().expect("a menu item has an id");
+    cx.update(|window, cx| window.within("popup-menu").hover(id, cx));
+    settle_menu(cx);
+    assert!(submenu_item(cx, "New Tab").is_some());
 }
 
 // ---- 左右のスクロール ----
