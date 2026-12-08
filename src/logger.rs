@@ -10,7 +10,10 @@
 //! - 細かさ: 既定は `info`。設定の `[log] level` か、環境変数 `ZZ_LOG`（`ZZ_LOG=trace zz`。設定より優先）で変える。
 //!   `trace` は打ったキーも残すので、調べ終わったら戻す
 //! - 行の形: `起動からの秒 細かさ 出どころ: 本文`
+//! - ふだんも残る `info` 以上の行には、利用者の文字（テキスト・検索語）とフォルダの名前（利用者の名前を含む）を
+//!   書かない。パスは [`name_of`] を通してファイルの名前だけにする（`debug`・`trace` の行は調べるためのものなので書いてよい）
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -99,6 +102,11 @@ pub fn set_level(level: LogLevel) {
 /// 今のログファイル（書いていなければ `None`）
 pub fn current_file() -> Option<PathBuf> {
     DIR.get().map(|dir| dir.join(CURRENT))
+}
+
+/// `info` 以上のログに書くパスの形: ファイルの名前だけ（フォルダの名前は書かない）。名前のないパス（`/` など）は空
+pub fn name_of(path: &Path) -> Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
 }
 
 /// 環境変数の細かさ。`ZZ_LOG=1` のような名前でない値は、いちばん細かい `trace` として扱う
@@ -242,6 +250,14 @@ mod tests {
         // それまでのファイルは 1 つ後ろへ送られている
         assert!(dir.join(file_name(1)).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn paths_in_the_log_keep_only_the_file_name() {
+        assert_eq!(name_of(Path::new("/home/someone/notes/a.txt")), "a.txt");
+        assert_eq!(name_of(Path::new("notes/a.txt")), "a.txt");
+        assert_eq!(name_of(Path::new("a.txt")), "a.txt");
+        assert_eq!(name_of(Path::new("/")), "");
     }
 
     #[test]

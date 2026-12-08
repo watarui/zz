@@ -126,7 +126,7 @@ impl DocumentView {
     fn show_changed_on_disk(&mut self, path: &Path) {
         log::info!(
             "external change: not saved, {} was changed elsewhere since it was read (read {:?}, now {:?})",
-            path.file_name().unwrap_or_default().to_string_lossy(),
+            crate::logger::name_of(path),
             self.document.disk(),
             self.host.disk_stamp(path)
         );

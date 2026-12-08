@@ -138,7 +138,7 @@ fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            log::warn!("cannot read {}: {error}", path.display());
+            log::warn!("cannot read {}: {error}", crate::logger::name_of(path));
             return Err(Broken {
                 kept: None,
                 reason: error.to_string(),
@@ -148,7 +148,7 @@ fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
     match read_json(&bytes, &crate::languages::current()) {
         Ok(session) => Ok(Some(session)),
         Err(error) => {
-            log::warn!("cannot read {}: {error}", path.display());
+            log::warn!("cannot read {}: {error}", crate::logger::name_of(path));
             Err(Broken {
                 kept: keep_broken(path),
                 reason: error.to_string(),
@@ -199,7 +199,10 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
     let kept = path.with_file_name(name);
     match std::fs::rename(path, &kept) {
         Ok(()) => {
-            log::warn!("kept the unreadable session as {}", kept.display());
+            log::warn!(
+                "kept the unreadable session as {}",
+                crate::logger::name_of(&kept)
+            );
             Some(kept)
         }
         Err(error) => {

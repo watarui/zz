@@ -111,7 +111,9 @@ fn resolve() -> OsString {
     let path = zz_core::env_path::with_fallback(&current, home.as_deref(), |path| {
         std::path::Path::new(path).is_dir()
     });
-    log::warn!("cannot read the login PATH; using {path}");
+    // PATH はフォルダの名前（利用者の名前を含む）の並びなので、ふだんも残る行には書かない
+    log::warn!("cannot read the login PATH; using the current PATH and the usual places");
+    log::debug!("PATH for external commands: {path}");
     OsString::from(path)
 }
 

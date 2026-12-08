@@ -96,7 +96,18 @@ impl Workspace {
                 Request::Diff { old, new } => self.compare_files(old, new, window, cx),
             };
             if let Err(message) = opened {
-                log::error!("{message}");
+                // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く
+                match request {
+                    Request::Open { path, .. } => {
+                        log::error!("cannot open {}", crate::logger::name_of(path));
+                    }
+                    Request::Diff { old, new } => log::error!(
+                        "cannot compare {} with {}",
+                        crate::logger::name_of(old),
+                        crate::logger::name_of(new)
+                    ),
+                }
+                log::debug!("{message}");
                 failures.push(message);
             }
         }

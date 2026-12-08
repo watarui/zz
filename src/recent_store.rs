@@ -40,7 +40,7 @@ fn load_list<T: DeserializeOwned>(name: &str) -> Vec<T> {
     path(name).map_or_else(Vec::new, |path| match read(&path) {
         Ok(items) => items,
         Err(error) => {
-            log::warn!("cannot read {}: {error}", path.display());
+            log::warn!("cannot read {}: {error}", crate::logger::name_of(&path));
             Vec::new()
         }
     })
