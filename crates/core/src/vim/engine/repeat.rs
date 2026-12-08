@@ -370,6 +370,10 @@ pub(super) struct Replay<'a> {
     history: Option<&'a EditHistory>,
     /// 再生の中で元に戻す・やり直すを当てた履歴の写し（初めて当てるときに作る）
     rewind: Option<Rewind>,
+    /// 写しの履歴にまだ記録していない置き換え（当てた順。エディタが記録するのと同じパッチ。履歴を渡されたときだけ）
+    unrecorded: Vec<TextPatch>,
+    /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
+    edited_from: Option<usize>,
     /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
     diverged: bool,
     /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
@@ -387,15 +391,14 @@ enum Rewound {
     Failed,
 }
 
-/// 再生の中で元に戻す・やり直すを当てる履歴の写しと、それが知っている最後のテキスト。
+/// 再生の中で元に戻す・やり直すを当てる履歴の写し。
 ///
-/// エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開き、元に戻す前に、それまでの編集を記録してから
-/// 戻す（区切りの中の元に戻すは、区切りを開いたまま、あとの編集を新しい段にする。[`EditHistory::undo`]）。
-/// 写しも同じ順で記録して戻すので、戻すテキストと、カーソルを置く所（最初に変わる所）がエディタと同じになる
+/// エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開き、置き換えの依頼を 1 つ当てるたびに、頼んだ
+/// 置き換えとして記録する（[`TextPatch::replacing`]）。元に戻すのは、それまでの編集を記録してから（区切りの中の
+/// 元に戻すは、区切りを開いたまま、あとの編集を新しい段にする。[`EditHistory::undo`]）。写しも同じパッチを同じ順で
+/// 記録して戻すので、戻すテキストと、カーソルを置く所（変更の始まり）がエディタと同じになる
 struct Rewind {
     history: EditHistory,
-    /// 写しの履歴が知っている最後のテキスト（これと再生のテキストの違いを、元に戻す前に記録する）
-    synced: StringText,
 }
 
 /// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
@@ -473,6 +476,8 @@ impl<'a> Replay<'a> {
             lines: None,
             history: step.view.history,
             rewind: None,
+            unrecorded: Vec::new(),
+            edited_from: None,
             diverged: false,
             exhausted: false,
         }
@@ -520,9 +525,14 @@ impl<'a> Replay<'a> {
         let after = self.buffer.as_str();
         let (range, text) = changed_span(&self.original, after);
         if !range.is_empty() || !text.is_empty() {
+            // 違う所の頭ではなく、置き換え始めた所から（前と後で頭の文字が同じでも、元に戻したカーソルを置き換えた
+            // 所の頭に置く。そこまでは始めたときのテキストのまま）
+            let start = self
+                .edited_from
+                .map_or(range.start, |from| from.min(range.start));
             others.push(VimEffect::Replace {
-                range,
-                text: text.to_string(),
+                range: start..range.end,
+                text: after[start..range.start + text.len()].to_string(),
             });
         }
         // Visual モードで終わったなら最後の選択、でなければ最後のカーソル（編集の後ろに置き直す）
@@ -616,7 +626,7 @@ impl<'a> Replay<'a> {
         let effects = self.handle(vim, event);
         let rewinds = self.apply(&effects);
         if rewinds && !self.diverged {
-            // エディタは元に戻すとカーソルを変わり始めた所に置き、それを Vim に知らせる（Normal モードで置ける
+            // エディタは元に戻すとカーソルを変更の始まりに置き、それを Vim に知らせる（Normal モードで置ける
             // 位置に直す）。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
             // 知らせはキーが失敗したかを変えない（中の再生が元に戻すでやめたなら、この再生もやめる）
             let failed = vim.failed;
@@ -660,6 +670,20 @@ impl<'a> Replay<'a> {
                     if let Some(lines) = &mut self.lines {
                         lines.replace(&self.buffer, range, text);
                     }
+                    // エディタが記録するのと同じパッチを、元に戻すときに写しの履歴に記録する（作れない範囲は
+                    // 当てられないので、そこでやめる）
+                    if self.history.is_some() {
+                        let Ok(patch) = TextPatch::replacing(&self.buffer, range.clone(), text)
+                        else {
+                            self.diverged = true;
+                            break;
+                        };
+                        self.unrecorded.push(patch);
+                    }
+                    self.edited_from = Some(
+                        self.edited_from
+                            .map_or(range.start, |from| from.min(range.start)),
+                    );
                     self.buffer.replace(range.clone(), text);
                     let end = range.start + text.len();
                     self.selection = end..end;
@@ -681,8 +705,9 @@ impl<'a> Replay<'a> {
         rewinds
     }
 
-    /// 元に戻す（`undo` が false ならやり直す）を、履歴の写しでエディタと同じように当てる: それまでの再生の編集を
-    /// 1 回の編集として記録してから戻し、カーソルを変わり始めた所に置く。戻す段がなければ何もしない
+    /// 元に戻す（`undo` が false ならやり直す）を、履歴の写しでエディタと同じように当てる: まだ記録していない
+    /// 再生の置き換えを、エディタと同じく 1 つずつ記録してから戻し、カーソルを変更の始まりに置く。戻す段がなければ
+    /// 何もしない
     fn rewind(&mut self, undo: bool) -> Rewound {
         if self.rewind.is_none() {
             let Some(history) = self.history else {
@@ -691,20 +716,12 @@ impl<'a> Replay<'a> {
             let mut history = history.clone();
             // エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開いてから当てる
             history.begin_group();
-            self.rewind = Some(Rewind {
-                history,
-                synced: StringText::new(self.original.clone()),
-            });
+            self.rewind = Some(Rewind { history });
         }
         let Some(rewind) = &mut self.rewind else {
             return Rewound::Failed;
         };
-        // エディタが元に戻す前に追いつくのと同じく、前に追いついたときからの編集を 1 回の編集として記録する
-        let (range, text) = changed_span(rewind.synced.as_str(), self.buffer.as_str());
-        if !range.is_empty() || !text.is_empty() {
-            let Ok(patch) = TextPatch::new(&rewind.synced, range, text) else {
-                return Rewound::Failed;
-            };
+        for patch in self.unrecorded.drain(..) {
             rewind.history.record(patch);
         }
         let replay = if undo {
@@ -713,7 +730,6 @@ impl<'a> Replay<'a> {
             rewind.history.redo()
         };
         let Some(replay) = replay else {
-            rewind.synced.clone_from(&self.buffer);
             return Rewound::Nothing;
         };
         let mut after = self.buffer.clone();
@@ -727,10 +743,9 @@ impl<'a> Replay<'a> {
             let (range, text) = changed_span(self.buffer.as_str(), after.as_str());
             lines.replace(&self.buffer, &range, text);
         }
-        if let Some(at) = replay.first_change() {
+        if let Some(at) = replay.change_start() {
             self.selection = at..at;
         }
-        rewind.synced.clone_from(&after);
         self.buffer = after;
         Rewound::Applied
     }

@@ -504,13 +504,17 @@ fn patches_check_ranges_and_character_boundaries() {
     assert_eq!(applied, "aあb");
 }
 
-/// 元に戻したあとで最初に変わる所（カーソルを置く所）は、パッチの先頭の同じ所を除いた位置
+/// 元に戻す・やり直すの変更の始まり（カーソルを置く所）は、何かを変えるパッチの頭のうち、いちばん前。
+/// 前と後で頭の文字が同じでも飛ばさない（`cat` を `cow` にしたのを戻すと `c` の所。Neovim と同じ）
 #[test]
-fn first_change_skips_what_the_patch_keeps() {
-    let mut t = Typist::new("one two\n");
-    t.replace(4..7, "TWO");
+fn change_start_is_the_head_of_the_patch() {
+    let mut t = Typist::new("cat cat cat\n");
+    t.replace(8..11, "cow");
     let replay = t.history.clone().undo().unwrap();
-    assert_eq!(replay.first_change(), Some(4));
+    assert_eq!(replay.change_start(), Some(8));
+    t.undo();
+    let replay = t.history.clone().redo().unwrap();
+    assert_eq!(replay.change_start(), Some(8));
 
     let mut t = Typist::new("abc\n");
     t.history.begin_group();
@@ -519,7 +523,51 @@ fn first_change_skips_what_the_patch_keeps() {
     t.replace(3..3, "!");
     t.history.end_group();
     let replay = t.history.clone().undo().unwrap();
-    assert_eq!(replay.first_change(), Some(2));
+    assert_eq!(replay.change_start(), Some(1));
+}
+
+/// 頼んだ置き換えのパッチ: 同じ頭の行と、行頭からなら同じ字下げを削る。行の途中の同じ文字は削らない。同じ末尾は削る
+#[test]
+fn a_requested_replacement_keeps_its_head_inside_the_line() {
+    let replacing = |text: &str, range: Range<usize>, new: &str| {
+        let patch = TextPatch::replacing(&StringText::new(text), range, new).unwrap();
+        (
+            patch.offset(),
+            patch.old_text().to_string(),
+            patch.new_text().to_string(),
+        )
+    };
+    let patch = |offset: usize, old: &str, new: &str| (offset, old.to_string(), new.to_string());
+    // 頭の `c` は同じでも残す
+    assert_eq!(
+        replacing("cat cat cat\n", 8..11, "cow"),
+        patch(8, "cat", "cow")
+    );
+    // 同じ文字が続いても、頼んだ所から（`aab` の頭の `a` を消した）
+    assert_eq!(replacing("aab\n", 0..1, ""), patch(0, "a", ""));
+    // 同じ末尾は削る
+    assert_eq!(replacing("abc def\n", 4..7, "dEf"), patch(4, "de", "dE"));
+    // `:s` のように行の全部を置き換えても、変わった最初の行から
+    assert_eq!(
+        replacing("b b\nb a\nc a\n", 0..11, "b b\nb xy\nc xy"),
+        patch(4, "b a\nc a", "b xy\nc xy")
+    );
+    // 行頭からなら、残した字下げの後から（`cc` `>>`）。行の途中の空白は削らない
+    assert_eq!(replacing("abc\n  def\n", 4..9, "  "), patch(6, "def", ""));
+    assert_eq!(
+        replacing("abc\n  def\n", 4..9, "      def"),
+        patch(6, "", "    ")
+    );
+    assert_eq!(replacing("x  a\n", 1..4, "  b"), patch(1, "  a", "  b"));
+    // 文字の途中では切らない（「あ」と「い」は頭の 2 バイトが、「é」と「ũ」は最後のバイトが同じ）
+    assert_eq!(replacing("xあy\n", 1..4, "い"), patch(1, "あ", "い"));
+    assert_eq!(replacing("xé\n", 1..3, "ũ"), patch(1, "é", "ũ"));
+    // 何も変えない置き換えは、何も変えないパッチ
+    assert!(
+        TextPatch::replacing(&StringText::new("abc\n"), 1..2, "b")
+            .unwrap()
+            .is_noop()
+    );
 }
 
 /// 当てる前の位置は、範囲より前（頭も）はそのまま、後ろ（終わりも）は伸び縮みの分だけずれ、範囲の中は頭へ寄る
@@ -798,5 +846,26 @@ proptest! {
             }
             Err(PatchError::Mismatch) => prop_assert!(false, "作るときには比べない"),
         }
+    }
+
+    /// 頼んだ置き換えのパッチは、当てると頼んだとおりに置き換えたテキストになり、頼んだ範囲の中にあり、文字を割らない
+    #[test]
+    fn a_requested_replacement_gives_the_requested_text(
+        text in "[ab \t\nあé]{0,10}",
+        start in 0usize..20,
+        end in 0usize..20,
+        new in "[ab \t\nあũ]{0,6}",
+    ) {
+        let (start, end) = (start.min(text.len()), end.min(text.len()));
+        prop_assume!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
+        let patch = TextPatch::replacing(&StringText::new(text.as_str()), start..end, &new).unwrap();
+        prop_assert!(start <= patch.old_range().start && patch.old_range().end <= end);
+        prop_assert!(text.is_char_boundary(patch.old_range().start));
+        prop_assert!(text.is_char_boundary(patch.old_range().end));
+        let mut applied = text.clone();
+        patch.apply(&mut applied).unwrap();
+        let mut expected = text.clone();
+        expected.replace_range(start..end, &new);
+        prop_assert_eq!(applied, expected);
     }
 }

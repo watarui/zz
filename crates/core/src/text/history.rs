@@ -83,6 +83,52 @@ impl TextPatch {
         })
     }
 
+    /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。変えない所を削って持つが、
+    /// 頭は頼んだ所から動かしすぎない（元に戻したカーソルを置く所。[`Replay::change_start`]）:
+    ///
+    /// - 前と後で頭から同じ行（改行まで同じ所）は削る（`:s` は範囲の行の全部を置き換えるが、変わった最初の行から）
+    /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` `>>` は字下げの後から）
+    /// - 行の途中で同じ文字は削らない（`cat` を `cow` にしたなら `c` から。Neovim の元に戻すも、変えた所の頭へ置く）
+    /// - 前と後で同じ末尾は削る
+    ///
+    /// # Errors
+    ///
+    /// [`Self::new`] と同じ
+    pub fn replacing<T: TextSource + ?Sized>(
+        text: &T,
+        range: Range<usize>,
+        new: &str,
+    ) -> Result<Self, PatchError> {
+        let start = range.start;
+        let whole = Self::new(text, range, new)?;
+        let (old, new) = (whole.old.as_str(), whole.new.as_str());
+        let common = common_prefix(old, new);
+        let mut head = old[..common].rfind('\n').map_or(0, |newline| newline + 1);
+        if head > 0 || text.line_start(text.line_of(start)) == start {
+            head += old[head..common]
+                .bytes()
+                .take_while(|&byte| byte == b' ' || byte == b'\t')
+                .count();
+        }
+        let room = old.len().min(new.len()) - head;
+        let mut tail = old
+            .bytes()
+            .rev()
+            .zip(new.bytes().rev())
+            .take(room)
+            .take_while(|(a, b)| a == b)
+            .count();
+        // 同じ末尾の頭が文字の途中なら、前と後のどちらも文字の途中（その文字の残りのバイトが同じ）
+        while !old.is_char_boundary(old.len() - tail) {
+            tail -= 1;
+        }
+        Ok(Self {
+            offset: start + head,
+            old: old[head..old.len() - tail].to_string(),
+            new: new[head..new.len() - tail].to_string(),
+        })
+    }
+
     /// 置き換えた位置
     #[must_use]
     pub fn offset(&self) -> usize {
@@ -133,12 +179,6 @@ impl TextPatch {
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.old.len() + self.new.len()
-    }
-
-    /// 当てた後のテキストで、最初に変わる位置（前と後の文字列の、先頭から同じ所は変わらない）。変えないなら `None`
-    #[must_use]
-    pub fn first_change(&self) -> Option<usize> {
-        (!self.is_noop()).then(|| self.offset + common_prefix(&self.old, &self.new))
     }
 
     /// 当てる前のテキストの位置 `offset`（カーソルなど）が、当てた後のテキストでどこになるか。置き換える範囲の頭と
@@ -214,13 +254,16 @@ impl Replay {
         &self.patches
     }
 
-    /// 当てた後のテキストで、最初に変わる位置（カーソルを置く所）。どのパッチも触らない所より前は変わらない。
+    /// 当てた後のテキストで、変更の始まり（元に戻す・やり直すでカーソルを置く所）: 何かを変えるパッチの頭のうち、
+    /// いちばん前。前と後で頭の文字が同じパッチ（`cat` を `cow` に）も、その文字を飛ばさずにパッチの頭
+    /// （Neovim と同じく、変えた所の頭へ。zz が当てた置き換えは [`TextPatch::replacing`] で、頼んだ所から記録する）。
     /// 段の中で書いてから元に戻した所があると、本当に違う所より手前になることがある。何も変えないなら `None`
     #[must_use]
-    pub fn first_change(&self) -> Option<usize> {
+    pub fn change_start(&self) -> Option<usize> {
         self.patches
             .iter()
-            .filter_map(TextPatch::first_change)
+            .filter(|patch| !patch.is_noop())
+            .map(TextPatch::offset)
             .min()
     }
 

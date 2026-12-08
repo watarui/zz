@@ -273,7 +273,7 @@ fn an_empty_last_line_made_by_a_vim_edit_stays_a_line(cx: &mut TestAppContext) {
 
 // MARK: 元に戻す / やり直す
 
-/// Vim の `u` で元に戻すと、カーソルは変わり始めた所へ動く（エディタコンポーネントは動かさない）
+/// Vim の `u` で元に戻すと、カーソルは変更の始まりへ動く（エディタコンポーネントは動かさない）
 #[gpui_kit::test]
 fn undo_moves_the_cursor_to_the_change(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one\nxyz\nthree\n", |_| {});
@@ -299,4 +299,85 @@ fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
     keys(cx, "gg<c-r>");
     assert_eq!(text(&view, cx), "abc\ndf\n");
     assert_eq!(text_cursor(&view, cx), 5);
+}
+
+/// 元に戻す・やり直すのカーソルは、変更の始まり（前と後で同じ頭の文字があっても飛ばさない）。期待値は
+/// `nvim --clean --headless` で確かめたもの（テキストと打つキーと、最後のカーソルの行:列）
+#[gpui_kit::test]
+fn undo_and_redo_land_where_the_change_starts(cx: &mut TestAppContext) {
+    let cases = [
+        // 語を変える（`cat` を `cab` に。頭の `ca` は同じ）。語の途中からでも語の頭
+        ("cat cat cat\n", "wciwcab<esc>u", "1:5"),
+        ("cat cat cat\n", "wlciwcab<esc>u", "1:5"),
+        ("cat cat cat\n", "wciwcab<esc>u0<c-r>", "1:5"),
+        ("cat cat cat\n", "wcwcab<esc>0u", "1:5"),
+        // Insert モードで打った
+        ("abc def\n", "wiabc<esc>0u", "1:5"),
+        ("abc def\n", "wAabc<esc>u", "1:7"),
+        ("abc def\n", "wAabc<esc>u0<c-r>", "1:8"),
+        ("abc def\n", "wadef<esc>u", "1:6"),
+        // 1 文字を消した（同じ文字が続いても、消した所）
+        ("abc def\n", "wxu0<c-r>", "1:5"),
+        ("aab\n", "xu", "1:1"),
+        ("aab\n", "xu$<c-r>", "1:1"),
+        ("aab\n", "lx0u", "1:2"),
+        // カーソルより前から変えた
+        ("abc def\n", "wldb$u", "1:5"),
+        ("abc def\n", "wld0$u", "1:1"),
+        ("abc def\n", "wlviwd$u", "1:5"),
+        ("abc def\n", "wlviwd$u0<c-r>", "1:4"),
+        ("abc def\n", "wlgUiw$u", "1:5"),
+        // 1 文字を置き換えた・大文字と小文字を入れ替えた・置換モードで打った
+        ("cat cat cat\n", "wlrou", "1:6"),
+        ("cat cat cat\n", "wl3~$u", "1:6"),
+        ("cat cat cat\n", "wRdog<esc>u", "1:5"),
+        ("cat cat cat\n", "wRdog<esc>u$<c-r>", "1:5"),
+        // 行ごとの置き換え（`:s` は変えた最初の行の頭、`cc` `gUU` は残した字下げの後）
+        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>u", "2:1"),
+        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>uG<c-r>", "2:1"),
+        ("cat cat cat\n", ":s/cat/cow/g<enter>$u", "1:1"),
+        ("a\ncat x cat x cat\n", ":%s/cat/dog/g<enter>u", "2:1"),
+        ("b b\nb a\nc a\n", ":g/a/s//xy/<enter>u", "2:1"),
+        ("abc\n  def\nghi\n", "jlllccxy<esc>u", "2:3"),
+        ("abc\n  def\nghi\n", "jlllgUU0u", "2:3"),
+        // 繰り返し（`.`・マクロ）
+        ("cat cat cat\n", "cwcow<esc>w.u", "1:5"),
+        ("cat cat cat\n", "cwcow<esc>w.u0<c-r>", "1:5"),
+        ("cat cat cat\n", "qacwcow<esc>qw@au", "1:5"),
+        ("cat cat cat\n", "qacwcow<esc>qw@au0<c-r>", "1:5"),
+    ];
+    let mut wrong = Vec::new();
+    for (before, typed, expected) in cases {
+        let (view, cx) = open(cx, "a.txt", before, |_| {});
+        keys(cx, typed);
+        let found = view.read_with(cx, DocumentView::position);
+        if found != expected {
+            wrong.push(format!(
+                "{before:?} {typed}: {found}（Neovim は {expected}）"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 検索バーで 1 つずつ置き換えた（`cat` を `cow` に。頭の `c` は同じ）のを元に戻すと、置き換えた語の頭へ
+/// （Neovim の `cgn` で置き換えたときと同じ）。やり直しも同じ
+#[gpui_kit::test]
+fn undoing_replacements_from_the_find_bar_lands_on_the_replaced_word(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "cat cat cat\n", |_| {});
+    super::find_bar::find_and_replace(cx, "cat", "cow");
+    keys(cx, "<enter><enter><enter>");
+    assert_eq!(text(&view, cx), "cow cow cow\n");
+    keys(cx, "<esc>");
+    let position = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::position);
+    for expected in ["1:9", "1:5", "1:1"] {
+        keys(cx, "u");
+        assert_eq!(position(cx), expected, "元に戻す");
+    }
+    assert_eq!(text(&view, cx), "cat cat cat\n");
+    for expected in ["1:1", "1:5", "1:9"] {
+        keys(cx, "<c-r>");
+        assert_eq!(position(cx), expected, "やり直す");
+    }
+    assert_eq!(text(&view, cx), "cow cow cow\n");
 }

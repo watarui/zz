@@ -644,7 +644,7 @@ fn undoing_back_to_the_saved_text_has_no_changes(cx: &mut TestAppContext) {
 // MARK: 入口
 
 /// アプリのショートカットの元に戻す・やり直すは、Vim のどのモードでも zz の履歴で戻す。Insert モードの中で戻しても
-/// 入ってから抜けるまでの区切りは閉じず、そのあと打った文字は新しい段。やり直すとカーソルは変わり始めた所
+/// 入ってから抜けるまでの区切りは閉じず、そのあと打った文字は新しい段。やり直すとカーソルは変更の始まり
 /// （Neovim の `Ctrl-O u`・`Ctrl-O Ctrl-R` と同じ）
 #[gpui_kit::test]
 fn shortcuts_undo_and_redo_in_insert_mode(cx: &mut TestAppContext) {
@@ -956,6 +956,43 @@ fn macro_edits_after_undo_where_the_undo_left_the_cursor(cx: &mut TestAppContext
     assert_eq!(text(&view, cx), "abc ef\n");
     keys(cx, "0@a");
     undoes_in_steps(&view, cx, &["abc ef\n", "abc def\n"], vim_undo, vim_redo);
+}
+
+/// マクロの中の `u` も、記録するときに打った `u` と同じく、変更の始まりにカーソルを置き、続きのキーはそこから
+/// （頭の文字が同じ置き換えでも、同じ文字を飛ばさない。期待値は Neovim）
+#[gpui_kit::test]
+fn macro_edits_after_undo_where_the_change_starts(cx: &mut TestAppContext) {
+    let cases = [
+        (
+            "cat cat cat\ncat cat cat\n",
+            "wlqaciwcow<esc>uxqj0wl@a",
+            "cat at cat\ncat at cat\n",
+            "2:5",
+        ),
+        (
+            "cat cat cat\ncat cat cat\n",
+            "qacwcow<esc>uxqj0w@a",
+            "at cat cat\ncat at cat\n",
+            "2:5",
+        ),
+        (
+            "b b\nb a\nc a\nd\n",
+            "qa:s/b/xy/g<enter>uxqj@a",
+            " b\n a\nc a\nd\n",
+            "2:1",
+        ),
+    ];
+    for (before, typed, after, position) in cases {
+        let (view, cx) = open(cx, "a.txt", before, |_| {});
+        keys(cx, typed);
+        assert_eq!(text(&view, cx), after, "{typed}");
+        assert_eq!(
+            view.read_with(cx, DocumentView::position),
+            position,
+            "{typed}"
+        );
+        assert_eq!(resynced(&view, cx), 0, "{typed}");
+    }
 }
 
 /// 別の行の変更を戻してから編集するマクロも、戻した行で続きを当てる

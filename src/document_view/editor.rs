@@ -360,12 +360,15 @@ impl DocumentView {
         self.begin_history_step(cx);
         match change {
             TextChange::Replace { range, text } => {
+                let len = self.editor.read(cx).text().len();
+                let range = range.start.min(len)..range.end.min(len);
                 self.editor.update(cx, |state, cx| {
-                    let len = state.text().len();
-                    let range = range.start.min(len)..range.end.min(len);
-                    state.set_selected_range(range, cx);
+                    state.set_selected_range(range.clone(), cx);
                     state.replace(text.to_string(), window, cx);
                 });
+                // 頼んだ置き換えとして記録する（差分で記録すると、前と後で同じ頭の文字が削られ、元に戻したカーソルが
+                // 置き換えた所の頭からずれる）
+                self.catch_up_replaced(range, text, cx);
             }
             TextChange::Reload { text } => {
                 self.editor.update(cx, |state, cx| {

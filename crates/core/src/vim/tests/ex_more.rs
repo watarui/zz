@@ -558,6 +558,73 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
 }
 
+/// マクロの中の `u` のカーソルは、エディタと同じく変更の始まり: 写しの履歴に、再生の置き換えを 1 つずつ頼んだ
+/// 置き換えとして記録して戻すので、前と後で頭の文字が同じ（`cat` を `cow` に）でも語の頭（Neovim と同じく、
+/// `ciwcow<Esc>ux` は語の頭の `c` を消す）。`u` のないマクロのまとめた置き換えも、置き換え始めた所から
+#[test]
+fn undo_inside_a_macro_lands_where_the_change_starts() {
+    use crate::key::{Key, KeyInput, Millis};
+    use crate::text::StringText;
+    use crate::text::history::EditHistory;
+    use crate::vim::{Event, View, Wrap};
+    let play = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
+        let history = EditHistory::new();
+        let mut last = Vec::new();
+        for ch in keys.chars() {
+            let view = View {
+                text: &vim.text,
+                selection: vim.selection.clone(),
+                viewport: vim.viewport.clone(),
+                changes: &[],
+                wrap: Wrap::Off,
+                history: Some(&history),
+            };
+            let input = KeyInput::plain(Key::Char(ch), Millis(0));
+            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
+        }
+        last
+    };
+    let replaces = |effects: &[VimEffect]| -> Vec<VimEffect> {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
+            .cloned()
+            .collect()
+    };
+    // 記録する間のキーは Harness が当てる（記録だけを使う）
+    let mut vim = Harness::new("|x\n");
+    vim.keys("qaciwcow<Esc>uxq");
+    vim.keys("qbcwcow<Esc>q");
+    vim.text = StringText::new("cat cat cat\n".to_string());
+    vim.selection = 5..5;
+    let effects = play(&mut vim, "@a");
+    let after_undo: Vec<_> = effects
+        .iter()
+        .skip_while(|effect| **effect != VimEffect::Undo)
+        .filter(|effect| matches!(effect, VimEffect::Replace { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        after_undo,
+        [VimEffect::Replace {
+            range: 4..5,
+            text: String::new()
+        }],
+        "{effects:?}"
+    );
+    vim.text = StringText::new("cat cat cat\n".to_string());
+    vim.selection = 4..4;
+    let effects = play(&mut vim, "@b");
+    assert_eq!(
+        replaces(&effects),
+        [VimEffect::Replace {
+            range: 4..7,
+            text: "cow".to_string()
+        }],
+        "{effects:?}"
+    );
+}
+
 /// 戻す（やり直す）段がない `u` `Ctrl-R` `:u` は失敗で、マクロはそこでやめる（Neovim と同じ。`abc` で `@a` が `ux`
 /// なら `abc` のまま）。再生の外の `u` も、エディタの履歴に戻す段が回数より少なければ失敗にする（`:norm` が
 /// その行の残りのキーをやめる。`2u` で 1 段しかなければ、戻せるだけ戻して失敗）

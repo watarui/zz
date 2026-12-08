@@ -6,7 +6,9 @@
 //!
 //! - **記録の口は 2 つ**:
 //!   - **zz が当てた編集**（`change_text`・元に戻す・やり直す）は、当てた直後に同期で追いつく
-//!     （[`DocumentView::catch_up_history`]: 写しと今のテキストの差分を 1 回の編集として記録する）。同じ更新の中で
+//!     （[`DocumentView::catch_up_history`]: 写しと今のテキストの差分を 1 回の編集として記録する）。範囲を頼んだ
+//!     置き換えは、差分ではなく頼んだ置き換えとして記録する（[`DocumentView::catch_up_replaced`]。元に戻したカーソルを
+//!     置き換えた所の頭に置くため。差分は前と後で同じ頭の文字を削る）。同じ更新の中で
 //!     編集と元に戻すが続いても（`:norm xu`・`u` を含むマクロ）、元に戻すときの履歴はテキストに追いついている
 //!   - **エディタコンポーネントが直に書いた編集**（打鍵・IME の確定・Backspace・改行・貼り付け・カット）は、範囲つきの
 //!     変化の知らせ（`InputEditsEvent`）から記録する。知らせの編集ごとの範囲から、直前に持っていたテキストの写し
@@ -33,6 +35,8 @@
 //! 打鍵 1 回あたりの仕事は編集の大きさに比例する: 知らせは範囲の分だけ Rope から写し、全文を写さない。追いつくときと
 //! 縮めるときは前後の Rope を比べるが、片方を写してから編集した Rope どうしは編集の外の塊を共有していて、中身を
 //! 比べずに済む（比べるのはほぼ塊の数だけ。10 MB のテキストで 0.2 ms ほど。Vim にキーを渡すたびに 1 回は追いつく）。
+
+use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::component::input::InputEdit;
@@ -186,6 +190,33 @@ impl EditRecorder {
         true
     }
 
+    /// 写しの `range` を `text` に置き換えて `now` になったなら、その置き換えを 1 回の編集として記録し
+    /// （[`TextPatch::replacing`]: 頼んだ所から）、`now` を写しにする。頼んだとおりの変化でなければ差分で記録する
+    /// （[`Self::catch_up`]）。記録したなら true
+    fn catch_up_replaced(&mut self, now: &Rope, range: Range<usize>, text: &str) -> bool {
+        let _span = crate::instrument::span("history.catch_up");
+        let patch = TextPatch::replacing(&RopeText(&self.last), range, text)
+            .ok()
+            .filter(|patch| {
+                // 写しを頼んだとおりに置き換えたものと比べる（写しから作った Rope どうしは塊を共有していて、安い）
+                let mut expected = self.last.clone();
+                expected.replace(patch.old_range(), patch.new_text());
+                diff_patch(&expected, now).is_none()
+            });
+        let Some(patch) = patch else {
+            log::debug!(
+                "the replacement did not give the requested text; recording the difference"
+            );
+            return self.catch_up(now);
+        };
+        self.last = now.clone();
+        if patch.is_noop() {
+            return false;
+        }
+        self.history.record(patch);
+        true
+    }
+
     /// 最後の段を元に戻す（やり直す）。当てるパッチの列と、それを今のテキスト `text`（追いついたもの）に当てた後の
     /// テキストを返す（戻す段がなければ `None`）。当てられないパッチがあれば、履歴を捨てて、そのわけを返す
     fn step(
@@ -251,6 +282,21 @@ impl DocumentView {
     pub(super) fn catch_up_history(&mut self, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).text().clone();
         if self.history.catch_up(&text) {
+            self.skip_queued_notices(cx);
+        }
+    }
+
+    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]）: 履歴をその置き換えとして今の
+    /// テキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、
+    /// それまでに出た変化の知らせは、届いても読み飛ばす
+    pub(super) fn catch_up_replaced(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.editor.read(cx).text().clone();
+        if self.history.catch_up_replaced(&now, range, text) {
             self.skip_queued_notices(cx);
         }
     }
@@ -334,8 +380,9 @@ impl DocumentView {
 
 /// 元に戻す・やり直す
 impl DocumentView {
-    /// 元に戻す / やり直す（Core の履歴で）。カーソルを変わり始めた所へ置く（Vim と同じ。Vim のキーで動かしていて
-    /// 打つモードでなければ、置いたことを Vim に知らせ、Normal モードで置ける位置に直してもらう）。置いたカーソルは、
+    /// 元に戻す / やり直す（Core の履歴で）。カーソルを変更の始まりへ置く（[`Replay::change_start`]。前と後で頭の
+    /// 文字が同じでも飛ばさない。Neovim と同じ。Vim のキーで動かしていて打つモードでなければ、置いたことを Vim に
+    /// 知らせ、Normal モードで置ける位置に直してもらう）。置いたカーソルは、
     /// 上下に余白を空けて見せる（Vim の `u` でも、メニュー・Cmd-Z でも。[`DocumentView::reveal_cursor`]）。
     ///
     /// 読み取り専用のタブと、日本語の変換中は戻さない。当てる前に、履歴を今のテキストに追いつかせる。
@@ -378,7 +425,7 @@ impl DocumentView {
         let as_expected = self.history.applied(&expected, actual);
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
         self.skip_queued_notices(cx);
-        if let Some(offset) = replay.first_change() {
+        if let Some(offset) = replay.change_start() {
             self.place_cursor(offset, cx);
             if !self.typing_directly() && !self.shows_table() {
                 self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
