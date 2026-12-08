@@ -10,7 +10,8 @@
 use crate::i18n::t;
 use std::path::PathBuf;
 
-use gpui_kit::{App, Menu, MenuItem};
+use gpui_kit::{App, Menu, MenuItem, SharedString};
+use zz_core::i18n::{UiLanguage, translate};
 
 use crate::actions::OpenRecent;
 use crate::registry::{self, CommandRow, MenuGroup};
@@ -81,11 +82,22 @@ fn menus(recent: &[PathBuf]) -> [Menu; 6] {
 /// （gpui-component が描くメニュー。項目の右には、その Action のキーが出る）
 pub fn app_menu(recent: &[PathBuf]) -> gpui_kit::component::native_menu::NativeMenu {
     use gpui_kit::component::native_menu::NativeMenu;
+    let language = crate::i18n::language();
     menus(recent)
         .into_iter()
         .fold(NativeMenu::new(), |native, menu| {
-            native.submenu(menu.name, native_items(menu.items))
+            native.submenu(app_menu_name(menu.name, language), native_items(menu.items))
         })
+}
+
+/// アプリのメニューに出すメニューの名前。Help は macOS のメニューバーのためだけに訳さずに持っている（[`menus`]）ので、
+/// ここで訳す（ほかの名前は訳してある）
+fn app_menu_name(name: SharedString, language: UiLanguage) -> SharedString {
+    if name.as_ref() == "Help" {
+        translate(language, zz_core::text!("Help")).into()
+    } else {
+        name
+    }
 }
 
 /// メニューの項目を、描くメニューの項目にする（入れ子もたどる。OS が管理するメニューは Linux にない）
@@ -210,6 +222,24 @@ mod tests {
             let distinct: BTreeSet<&String> = names.iter().collect();
             assert_eq!(distinct.len(), names.len(), "{}: {names:?}", menu.name);
         }
+    }
+
+    /// Linux のアプリのメニューでは Help も訳す（ほかの名前はそのまま）
+    #[test]
+    fn the_app_menu_translates_help_too() {
+        let names: Vec<SharedString> = menus(&[])
+            .into_iter()
+            .map(|menu| app_menu_name(menu.name, UiLanguage::Ja))
+            .collect();
+        assert_eq!(names.last().map(AsRef::as_ref), Some("ヘルプ"));
+        assert_eq!(
+            app_menu_name(SharedString::from("zz"), UiLanguage::Ja).as_ref(),
+            "zz"
+        );
+        assert_eq!(
+            app_menu_name(SharedString::from("Help"), UiLanguage::En).as_ref(),
+            "Help"
+        );
     }
 
     /// 最後のメニューは訳さない名前の Help で、キーガイド・キーの一覧の順に並ぶ

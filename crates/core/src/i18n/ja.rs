@@ -700,6 +700,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Handy for links in notes. It needs rules for what counts as a link, since it starts another app",
         "メモの中のリンクに便利。ほかのアプリを起動するので、何をリンクとみなすかの決まりが要る",
     ),
+    ("Help", "ヘルプ"),
     (
         "Highlight is always on and cannot be turned off (no `:set hls` or `:set nohls`; `:noh` hides it until the next search, as in Neovim). Only the visible part is painted",
         "強調はいつも入っていて切れない（`:set hls` `:set nohls` はない。`:noh` は Neovim と同じく次の検索まで隠す）。塗るのは見えている所だけ",
