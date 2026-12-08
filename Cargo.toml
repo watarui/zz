@@ -79,6 +79,9 @@ objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString"
 # これは C の関数を安全な API に包んだもので、下の yeslogic-fontconfig-sys は GPUI の依存にすでにある
 [target.'cfg(target_os = "linux")'.dependencies]
 fontconfig = "0.11.0"
+# Linux だけ: fontconfig が選んだフォントのファイルを、GPUI（中の cosmic-text）と同じ読み方で読み、GPUI がその
+# フォントを呼ぶ名前を取る（cosmic-text が使う版。ファイルは読み込まずに写像する）
+fontdb = { version = "0.23.0", default-features = false, features = ["memmap"] }
 
 [dev-dependencies]
 # 文法の feature は [dependencies] のものと合わさる

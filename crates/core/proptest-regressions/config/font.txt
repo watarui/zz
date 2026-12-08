@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d1f434283e44ab013ba4ae15c4d18c02e3d2e5bdbc36415ea5e059e1e773119b # shrinks to written = ["a"], system = [Some("b")], primary = "C", fonts = ["B"]

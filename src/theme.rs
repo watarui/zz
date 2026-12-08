@@ -201,15 +201,21 @@ fn ask_fontconfig() -> SystemFonts {
         log::debug!("fontconfig: cannot initialize");
         return SystemFonts::default();
     };
-    let by_lang = |generic: &CStr| -> Vec<(&'static str, Option<String>)> {
+    let mut names = FaceNames(fontdb::Database::new());
+    let mut ask = |generic: &CStr, lang: Option<&str>| {
+        fontconfig_family(&fontconfig, &mut names, generic, lang)
+    };
+    let monospace = ask(MONOSPACE, None);
+    let sans_serif = ask(SANS_SERIF, None);
+    let mut by_lang = |generic: &CStr| -> Vec<(&'static str, Option<String>)> {
         FALLBACK_LANGS
             .iter()
-            .map(|&lang| (lang, fontconfig_family(&fontconfig, generic, Some(lang))))
+            .map(|&lang| (lang, ask(generic, Some(lang))))
             .collect()
     };
     let fonts = SystemFonts {
-        monospace: fontconfig_family(&fontconfig, MONOSPACE, None),
-        sans_serif: fontconfig_family(&fontconfig, SANS_SERIF, None),
+        monospace,
+        sans_serif,
         mono_by_lang: by_lang(MONOSPACE),
         sans_by_lang: by_lang(SANS_SERIF),
     };
@@ -243,8 +249,8 @@ const MONOSPACE: &CStr = c"monospace";
 #[cfg(target_os = "linux")]
 const SANS_SERIF: &CStr = c"sans-serif";
 
-/// fontconfig が総称の名前（`generic`。`monospace` など）に選ぶフォント（`lang` があれば、その言語の字を描くもの）の
-/// 名前。引けなければ `None`。
+/// fontconfig が総称の名前（`generic`。`monospace` など）に選ぶフォント（`lang` があれば、その言語の字を描くもの）の、
+/// GPUI が呼ぶ名前（[`FaceNames`]）。引けなければ `None`。
 ///
 /// 言語ごとのものは、fontconfig が近い順に並べたフォント（`fc-match -s`）から、その言語を描ける最初のものを選ぶ。
 /// いちばん近いもの（`fc-match`）が描けるとは限らない（等幅を 1 つに決めた設定では、ハングルのない日本語の
@@ -252,44 +258,55 @@ const SANS_SERIF: &CStr = c"sans-serif";
 #[cfg(target_os = "linux")]
 fn fontconfig_family(
     fontconfig: &fontconfig::Fontconfig,
+    names: &mut FaceNames,
     generic: &CStr,
     lang: Option<&str>,
 ) -> Option<String> {
     use fontconfig::{FC_FAMILY, FC_LANG, Pattern, UnicodeCoverage};
-    let Some(lang) = lang else {
-        return english_family(fontconfig, generic);
-    };
     let mut pattern = Pattern::new(fontconfig).ok()?;
     pattern.add_string(FC_FAMILY, generic).ok()?;
+    // 設定の置き換え（`monospace` → 選ぶフォントの名前）と既定の値を当ててから、いちばん合うもの・近い順に選ぶ
+    let Some(lang) = lang else {
+        return names.name(&pattern.font_match().ok()?);
+    };
     pattern
         .add_string(FC_LANG, &std::ffi::CString::new(lang).ok()?)
         .ok()?;
-    // 設定の置き換え（`monospace` → 選ぶフォントの名前）と既定の値を当ててから、近い順に並べる
     let sorted = pattern.sort_fonts(UnicodeCoverage::NoTrim).ok()?;
-    let family = sorted.iter().find_map(|font| {
-        let covers = font
-            .lang_set()
-            .is_ok_and(|mut langs| langs.any(|covered| covered == lang));
-        covers
-            .then(|| font.get_string(FC_FAMILY).ok().map(str::to_string))
-            .flatten()
+    let font = sorted.iter().find(|font| {
+        font.lang_set()
+            .is_ok_and(|mut langs| langs.any(|covered| covered == lang))
     })?;
-    // 並べたものの名前は、フォントに書かれた順の最初のもの（`BIZ UDPゴシック` など）なので、英語の名前を引き直す
-    english_family(fontconfig, &std::ffi::CString::new(family).ok()?)
+    names.name(&font)
 }
 
-/// fontconfig が名前（`family`。総称の名前でもよい）に選ぶフォントの、英語の名前（GPUI は英語の名前で並べる。
-/// `BIZ UDPゴシック` → `BIZ UDPGothic`）。英語のものを先に並べさせて、その先頭を取る。引けなければ `None`
+/// fontconfig が選んだフォントを、GPUI がそのフォントを呼ぶ名前にするための、読んだフォントの一覧。
+///
+/// GPUI（中の cosmic-text）は、フォントのファイルを fontdb で読み、英語（米国）の名前（なければフォントに書かれた
+/// 最初の名前）で並べるので、fontconfig が選んだファイルの同じ番号の字体を同じ fontdb で読んで、その名前を取る。
+/// fontconfig の答えの名前は書かれた順の最初のもの（`BIZ UDPゴシック` など）で、英語の名前を名前で fontconfig に
+/// 引き直すと、利用者の別名・優先の規則で別のフォントの名前に化けうるため。同じファイルは 1 度だけ読む
 #[cfg(target_os = "linux")]
-fn english_family(fontconfig: &fontconfig::Fontconfig, family: &CStr) -> Option<String> {
-    use fontconfig::{FC_FAMILY, FC_FAMILYLANG, Pattern};
-    let mut pattern = Pattern::new(fontconfig).ok()?;
-    pattern.add_string(FC_FAMILY, family).ok()?;
-    pattern.add_string(FC_FAMILYLANG, c"en").ok()?;
-    // 設定の置き換え（`monospace` → 選ぶフォントの名前）と既定の値を当ててから、いちばん合うものを選ぶ
-    let matched = pattern.font_match().ok()?;
-    let name = matched.get_string(FC_FAMILY).ok()?;
-    (!name.is_empty()).then(|| name.to_string())
+struct FaceNames(fontdb::Database);
+
+#[cfg(target_os = "linux")]
+impl FaceNames {
+    /// `font`（ファイルと、その中の番号）を GPUI が呼ぶ名前。読めなければ `None`
+    fn name(&mut self, font: &fontconfig::Pattern<'_>) -> Option<String> {
+        let file = Path::new(font.filename().ok()?);
+        // 可変フォントの名前付きの字体は、上の 16 ビットに字体の番号が入る（下の 16 ビットがファイルの中の番号）
+        let index = u32::try_from(font.face_index().ok()? & 0xFFFF).ok()?;
+        let in_file = |face: &&fontdb::FaceInfo| matches!(&face.source, fontdb::Source::File(path) if path == file);
+        if !self.0.faces().any(|face| in_file(&face)) {
+            self.0.load_font_file(file).ok()?;
+        }
+        let face = self
+            .0
+            .faces()
+            .filter(in_file)
+            .find(|face| face.index == index)?;
+        face.families.first().map(|(name, _)| name.clone())
+    }
 }
 
 /// fontconfig は Linux だけで引く
@@ -390,8 +407,8 @@ impl Global for ThemeColumns {}
 struct MonoFontExtras {
     /// 文字の太さ（設定の `editor.font_weight`）
     weight: FontWeight,
-    /// 本文のフォントにない字を借りるフォント（[`choose_fallbacks`]。Linux だけで、借りるものがなくても空の一覧を持つ。
-    /// ほかの OS では `None`）
+    /// 本文のフォントにない字を借りるフォント（[`choose_fallbacks`]。Linux では借りるものがなくても空の一覧を持つ。
+    /// ほかの OS では、設定の `font_family` に書いた借り先がなければ `None`）
     fallbacks: Option<FontFallbacks>,
 }
 
@@ -574,7 +591,7 @@ fn heading_weight(body: FontWeight) -> FontWeight {
     FontWeight((body.0 + 200.).min(FontWeight::BLACK.0))
 }
 
-/// 本文のフォントにない字を借りるフォント（Linux だけ。当てる前とほかの OS では `None`）
+/// 本文のフォントにない字を借りるフォント（当てる前と、ほかの OS で借り先を書いていなければ `None`）
 fn mono_font_fallbacks(cx: &App) -> Option<FontFallbacks> {
     cx.try_global::<MonoFontExtras>()?.fallbacks.clone()
 }
@@ -591,7 +608,8 @@ pub fn mono_font(cx: &App) -> Font {
 
 /// テーマの等幅フォントで字を書く要素（エディタコンポーネント・表・キーの名前）に、本文のフォントにない字を
 /// 借りるフォントを当てる（中の要素にも効く）。Linux では借りるものがなくても空の一覧を当て、外側の
-/// UI の借り先（[`UiFallbacks`]。等幅でない）を受け継がないようにする。ほかの OS では何も変えない
+/// UI の借り先（[`UiFallbacks`]。等幅でない）を受け継がないようにする。ほかの OS では、設定に書いた借り先が
+/// なければ何も変えない
 pub trait MonoFallbacks: Styled + Sized {
     #[must_use]
     fn mono_fallbacks(mut self, cx: &App) -> Self {
@@ -666,13 +684,10 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     .or_else(|| find(ThemeRegistry::global(cx), FALLBACK, mode));
     let default_font = DEFAULT_FONT.get_or_init(|| default_mono_font(cx)).clone();
     let ui_font = DEFAULT_UI_FONT.get_or_init(|| default_ui_font(cx)).clone();
-    let font_family = config
-        .editor
-        .font_family
-        .as_ref()
-        .map_or(default_font.clone(), |families| {
-            choose_font(families, default_font, cx)
-        });
+    let (font_family, written_fallbacks) = match &config.editor.font_family {
+        Some(families) => choose_fonts(families, &default_font, cx),
+        None => (default_font, Vec::new()),
+    };
     Theme::update(cx, |theme| {
         match &file {
             Some(file) => {
@@ -703,7 +718,7 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
     // タブは配色が変わった知らせ（`Theme` の global）で色を付け直す。知らせは今の更新が終わってから届くので、
     // テーマを当てたあとに置いても間に合う
     cx.set_global(ThemeColumns(extras.csv_columns));
-    set_mono_font_extras(config, cx);
+    set_mono_font_extras(config, &written_fallbacks, cx);
     set_ui_font_fallbacks(cx);
     set_text_rendering(config.window.text_rendering, cx);
 }
@@ -795,26 +810,43 @@ fn to_color(color: Hsla) -> Color {
     Color::rgb(channel(rgba.r), channel(rgba.g), channel(rgba.b))
 }
 
-/// 設定のフォントの候補から、入っている最初のものを選ぶ（なければ既定の等幅フォント）。
+/// 設定のフォントの候補から、本文のフォント（入っている最初のもの。なければ既定の等幅フォント）と、そのあとに
+/// 書いた入っているもの（本文のフォントにない字を借りる先。書いた順）を選ぶ。
 /// 入っていない名前を渡すと GPUI は文字を並べるときに落ちるので、必ず入っているものにする
-fn choose_font(families: &FontFamilies, default_font: SharedString, cx: &App) -> SharedString {
+fn choose_fonts(
+    families: &FontFamilies,
+    default_font: &SharedString,
+    cx: &App,
+) -> (SharedString, Vec<SharedString>) {
     let sf_mono_loaded = default_font.as_ref() == SF_MONO_FAMILY;
-    let chosen = match families.choose(installed_fonts(sf_mono_loaded, cx)) {
+    let chosen = families.choose(installed_fonts(sf_mono_loaded, cx));
+    let name = |choice: FontChoice<'_>| match choice {
         // ファイルから読み込んだ SF Mono は `.SF NS Mono` という名前で引く
-        FontChoice::Installed(SF_MONO_ALIAS) if sf_mono_loaded => default_font,
+        FontChoice::Installed(SF_MONO_ALIAS) if sf_mono_loaded => default_font.clone(),
         FontChoice::Installed(name) => SharedString::from(name.to_string()),
-        FontChoice::Default => default_font,
+        FontChoice::Default => default_font.clone(),
     };
-    log::debug!("font_family {families} -> {chosen}");
-    chosen
+    let primary = name(chosen.primary);
+    let fallbacks: Vec<SharedString> = chosen.fallbacks.into_iter().map(name).collect();
+    log::debug!(
+        "font_family {families} -> {primary}{}",
+        if fallbacks.is_empty() {
+            String::new()
+        } else {
+            format!(" (then {})", fallbacks.join(", "))
+        }
+    );
+    (primary, fallbacks)
 }
 
-/// 本文のフォントの太さ（設定）と、字を借りるフォント（[`choose_fallbacks`]）を決めて覚える。
-/// 借りるフォントが変わったら（起動のときも）ログに書く
-fn set_mono_font_extras(config: &AppConfig, cx: &mut App) {
+/// 本文のフォントの太さ（設定）と、字を借りるフォント（`written`（設定の `font_family` で本文のフォントのあとに
+/// 書いたもの）と OS が選ぶもの。[`choose_fallbacks`]）を決めて覚える。借りるフォントが変わったら（起動のときも）
+/// ログに書く
+fn set_mono_font_extras(config: &AppConfig, written: &[SharedString], cx: &mut App) {
     let weight = FontWeight(f32::from(config.editor.font_weight.get()));
     let primary = Theme::global(cx).mono_font_family.clone();
-    let fonts = choose_fallbacks(&primary, &system_fonts().mono_by_lang, cx);
+    let written: Vec<&str> = written.iter().map(SharedString::as_ref).collect();
+    let fonts = choose_fallbacks(&primary, &written, &system_fonts().mono_by_lang, cx);
     let fallbacks = fonts.as_deref().map(font_fallbacks);
     let changed = cx
         .try_global::<MonoFontExtras>()
@@ -830,7 +862,7 @@ fn set_mono_font_extras(config: &AppConfig, cx: &mut App) {
 /// （置き換えたあとの名前と同じフォントを借りても、先に UI のフォントで描くので見た目は変わらない）
 fn set_ui_font_fallbacks(cx: &mut App) {
     let primary = Theme::global(cx).font_family.clone();
-    let fonts = choose_fallbacks(&primary, &system_fonts().sans_by_lang, cx);
+    let fonts = choose_fallbacks(&primary, &[], &system_fonts().sans_by_lang, cx);
     let fallbacks = fonts.as_deref().map(font_fallbacks);
     let changed = cx
         .try_global::<UiFontFallbacks>()
@@ -841,7 +873,7 @@ fn set_ui_font_fallbacks(cx: &mut App) {
     cx.set_global(UiFontFallbacks(fallbacks));
 }
 
-/// 字を借りるフォントをログに書く（Linux だけ。`kind` は本文・UI のどちらか）
+/// 字を借りるフォントをログに書く（当てるときだけ。`kind` は本文・UI のどちらか）
 fn log_fallbacks(kind: &str, primary: &str, fonts: Option<&[FallbackFont<'_>]>) {
     let Some(fonts) = fonts else {
         return;
@@ -857,27 +889,30 @@ fn log_fallbacks(kind: &str, primary: &str, fonts: Option<&[FallbackFont<'_>]>) 
     );
 }
 
-/// フォント（`primary`）にない字を借りるフォント（借りる順）。Linux では fontconfig が言語ごとに選ぶもの
-/// （`by_lang`。GPUI の既定は cosmic-text の決め打ちの一覧で、OS の設定に従わない）を、借りるものがなくても
-/// 空の一覧で返す（空でも当てて、外側の要素の借り先を受け継がないように）。macOS では OS（Core Text）が
-/// 借りるので `None`
-fn choose_fallbacks(
+/// フォント（`primary`）にない字を借りるフォント（借りる順）。設定に書いた借り先（`written`。UI のフォントには
+/// ない）を先に、そのあとに fontconfig が言語ごとに選ぶもの（`by_lang`。Linux だけ。GPUI の既定は cosmic-text の
+/// 決め打ちの一覧で、OS の設定に従わない）を並べる。
+///
+/// Linux では借りるものがなくても空の一覧で返す（空でも当てて、外側の要素の借り先を受け継がないように）。
+/// macOS では書いた借り先があればそれだけを返し（GPUI が Core Text に、OS の借り先より前に見るものとして渡す）、
+/// なければ `None`（OS が借りる）
+fn choose_fallbacks<'a>(
     primary: &str,
-    by_lang: &[(&'static str, Option<String>)],
+    written: &[&'a str],
+    by_lang: &'a [(&'static str, Option<String>)],
     cx: &App,
-) -> Option<Vec<FallbackFont<'static>>> {
-    if !cfg!(target_os = "linux") {
+) -> Option<Vec<FallbackFont<'a>>> {
+    let linux = cfg!(target_os = "linux");
+    // macOS で書いた借り先がないときは、入っているフォントを調べずに済ませる（調べると 100 ミリ秒ほどかかる）
+    if !linux && written.is_empty() {
         return None;
     }
     let by_lang: Vec<(&'static str, Option<&str>)> = by_lang
         .iter()
         .map(|(lang, name)| (*lang, name.as_deref()))
         .collect();
-    Some(fallback_fonts(
-        &by_lang,
-        primary,
-        installed_fonts(false, cx),
-    ))
+    let fonts = fallback_fonts(written, &by_lang, primary, installed_fonts(false, cx));
+    (linux || !fonts.is_empty()).then_some(fonts)
 }
 
 /// GPUI に渡す形の、字を借りるフォント

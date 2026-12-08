@@ -11,7 +11,8 @@
 //! - `editor.font_family` の既定は「指定なし」（OS が等幅に選ぶフォント。Linux は fontconfig の `monospace`、
 //!   macOS は SF Mono。使えなければエディタコンポーネントの既定のフォント）。OS ごとに入っているフォントが違うため。
 //!   VS Code と同じくカンマで区切って候補を並べられ、入っている最初のものを使う（[`FontFamilies`]）。
-//!   選んだフォントにない字は、Linux では OS が言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
+//!   選んだフォントにない字は、そのあとに書いた入っているフォントから書いた順に借り、Linux ではさらに OS が
+//!   言語ごとに等幅に選ぶフォントから借りる（[`fallback_fonts`]）。
 //! - 色は文字列ではなく [`Color`]、CSV の色は空にできない [`Palette`] で持つ。
 
 pub mod edit;
@@ -24,7 +25,8 @@ mod template;
 mod types;
 
 pub use font::{
-    FALLBACK_LANGS, FallbackFont, FontChoice, FontFamilies, FontFamily, fallback_fonts, system_font,
+    ChosenFonts, FALLBACK_LANGS, FallbackFont, FallbackSource, FontChoice, FontFamilies,
+    FontFamily, fallback_fonts, system_font,
 };
 pub use keys::{KeysConfig, ShortcutKey};
 pub use template::TEMPLATE;

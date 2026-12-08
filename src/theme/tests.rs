@@ -725,7 +725,7 @@ fn the_heading_stays_bolder_than_the_body(cx: &mut gpui_kit::TestAppContext) {
 }
 
 /// 本文のフォントにない字を借りるフォントは、本文の外で本文の字を描くフォント（[`mono_font`]）にも、
-/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。`None`（Linux のほかの OS）なら付けない
+/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。`None`（ほかの OS で借り先を書いていない）なら付けない
 /// （要素は外の要素のものを引き継ぐ）
 #[gpui_kit::test]
 fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
