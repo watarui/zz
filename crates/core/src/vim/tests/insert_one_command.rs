@@ -42,6 +42,14 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ab|cd\nef gh", "ix<C-o>Dy<Esc>", "abx|y\nef gh"),
     ("ab|cd\nef gh", "ix<C-o>dwy<Esc>", "abx|y\nef gh"),
     ("ab|cd\nef gh", "ix<C-o>Xy<Esc>", "ab|ycd\nef gh"),
+    // カーソルより前を消すコマンド（`X` `db` `dF` `da"`）も、行末で押して最後の文字の上に残ったら・消して行末に
+    // 残ったら、行末から
+    ("ab|c", "A<C-o>Xy<Esc>", "ac|y"),
+    ("abc d|ef", "A<C-o>dby<Esc>", "abc f|y"),
+    ("abc d|ef", "A<C-o>dFcy<Esc>", "abf|y"),
+    ("a|bc def", "i<C-o>Xy<Esc>", "|ybc def"),
+    (" | ", "OZ<C-o>Xy<Esc>", " Z|y\n  "),
+    ("|b7 009 \"q r\"", "IZ<C-o>da\"y<Esc>", "Zb7 009|y"),
     ("ab\nc|d\nef\n\ngh", "i<C-o>2Dy<Esc>", "ab\nc|y\n\ngh"),
     ("ab\nc|d\nef\n\ngh", "i<C-o>d}y<Esc>", "ab\nc|y\n\ngh"),
     ("ab|cd\nef gh", "ix<C-o>ddy<Esc>", "ef |ygh"),
