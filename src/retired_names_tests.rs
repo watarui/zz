@@ -9,6 +9,9 @@
 //!   その語の並びが続けて出たら当たる（`grid` は `grid_pinned` にも `open_grid` にも当たる）。今の名前の一部として
 //!   出たものは当たらない（`number_column_width` は `row_number_column_width` には当たらない）
 //! - そのほか（型・定数）: 識別子がそれと同じときだけ当たる（`Grid` は `GridLines` には当たらない）
+//!
+//! 呼び名そのものをやめたときは、言葉の表（[`RETIRED_WORDS`]）にも足す。こちらはコメントと文字列も見て、
+//! 大文字と小文字を区別せずに、どこかに含まれていれば当たる（日本語の呼び名・UI の文言・文書のコメント）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -189,6 +192,21 @@ const RETIRED: &[(&str, &str)] = &[
     // 検索バーを 1 本に（検索だけのバーと置換つきのバーの区別をなくした）
     ("Panel", "BarState"),
     ("find_panel", "find_bar_state"),
+    // ファイルに結び付いていない文書のタブを「無題のタブ」と呼ぶ（もとはスクラッチパッド）
+    ("Scratch", "Untitled"),
+    ("ScratchState", "UntitledState"),
+    ("StartupScratch", "StartupUntitled"),
+    ("ScratchContent", "UntitledContent"),
+    ("scratch", "untitled"),
+    ("scratches", "untitled_tabs"),
+    ("scratchpad", "untitled_tab"),
+    ("scratchpads", "untitled_tabs"),
+];
+
+/// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）
+const RETIRED_WORDS: &[(&str, &str)] = &[
+    ("スクラッチパッド", "無題のタブ"),
+    ("scratchpad", "untitled tab"),
 ];
 
 /// フォルダの下の `.rs` すべて
@@ -250,12 +268,23 @@ fn is_retired(identifier: &str, retired: &str, current: &str) -> bool {
     })
 }
 
-#[test]
-fn retired_names_are_not_used() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// Core と Shell の `.rs` すべて
+fn source_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     rust_files(&root.join("crates/core/src"), &mut files);
     rust_files(&root.join("src"), &mut files);
+    assert!(
+        files.len() > 300,
+        "ソースをたどれていない（{} 個）",
+        files.len()
+    );
+    files
+}
+
+#[test]
+fn retired_names_are_not_used() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = source_files(root);
     let mut checked = 0;
     let mut found = Vec::new();
     for file in &files {
@@ -272,15 +301,36 @@ fn retired_names_are_not_used() {
             }
         }
     }
-    assert!(
-        files.len() > 300,
-        "ソースをたどれていない（{} 個）",
-        files.len()
-    );
     assert!(checked > 100_000, "識別子を拾えていない（{checked} 個）");
     assert!(
         found.is_empty(),
         "やめた名前を使っている（今の名前を使う）:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn retired_words_are_not_used() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for file in source_files(root) {
+        // この表そのものは除く
+        if file.ends_with(file!()) {
+            continue;
+        }
+        let text = fs::read_to_string(&file).unwrap().to_lowercase();
+        for (index, line) in text.lines().enumerate() {
+            for (retired, current) in RETIRED_WORDS {
+                if line.contains(&retired.to_lowercase()) {
+                    let file = file.strip_prefix(root).unwrap_or(&file).display();
+                    found.push(format!("{file}:{}: {retired} → {current}", index + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "やめた言葉を使っている（今の言葉を使う）:\n{}",
         found.join("\n")
     );
 }
