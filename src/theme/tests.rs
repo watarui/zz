@@ -478,7 +478,7 @@ fn applies_font_weight_and_text_rendering(cx: &mut gpui_kit::TestAppContext) {
 }
 
 /// 本文のフォントにない字を借りるフォントは、本文の外で本文の字を描くフォント（[`mono_font`]）にも、
-/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。借りるものがなければ付けない
+/// 等幅フォントで字を書く要素（[`MonoFallbacks`]）にも付く。`None`（Linux のほかの OS）なら付けない
 /// （要素は外の要素のものを引き継ぐ）
 #[gpui_kit::test]
 fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
@@ -499,6 +499,30 @@ fn mono_fallbacks_reach_fonts_and_elements(cx: &mut gpui_kit::TestAppContext) {
         });
         assert_eq!(mono_font(cx).fallbacks, None);
         let mut element = gpui_kit::div().mono_fallbacks(cx);
+        assert_eq!(element.text_style().font_fallbacks, None);
+    });
+}
+
+/// UI の借り先は根元の要素に当たる。中の等幅の要素は、本文の借り先（空の一覧も）で当て直す
+#[gpui_kit::test]
+fn ui_fallbacks_reach_elements_and_mono_replaces_them(cx: &mut gpui_kit::TestAppContext) {
+    let cx = bundled_only(cx);
+    cx.update(|_, cx| {
+        let ui = FontFallbacks::from_fonts(vec!["BIZ UDPGothic".to_string()]);
+        cx.set_global(UiFontFallbacks(Some(ui.clone())));
+        let mut element = gpui_kit::div().ui_fallbacks(cx);
+        assert_eq!(element.text_style().font_fallbacks, Some(ui));
+
+        let none = FontFallbacks::from_fonts(Vec::new());
+        cx.set_global(MonoFontExtras {
+            weight: FontWeight::NORMAL,
+            fallbacks: Some(none.clone()),
+        });
+        let mut element = gpui_kit::div().ui_fallbacks(cx).mono_fallbacks(cx);
+        assert_eq!(element.text_style().font_fallbacks, Some(none));
+
+        cx.set_global(UiFontFallbacks(None));
+        let mut element = gpui_kit::div().ui_fallbacks(cx);
         assert_eq!(element.text_style().font_fallbacks, None);
     });
 }

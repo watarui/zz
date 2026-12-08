@@ -57,6 +57,7 @@ use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
 use crate::session::Session;
 use crate::tab_content::TabContent;
+use crate::theme::UiFallbacks as _;
 
 mod arguments;
 mod close;
@@ -940,6 +941,8 @@ impl Render for Workspace {
             .size_full()
             .relative()
             .bg(cx.theme().background)
+            // UI のフォントにない字（日本語など）を、OS が選ぶフォントから借りる（Linux だけ）
+            .ui_fallbacks(cx)
             // Finder などからファイルを落としたら、それぞれタブで開く
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                 this.open_paths(dropped.paths(), window, cx);
