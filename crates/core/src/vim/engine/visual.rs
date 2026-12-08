@@ -356,7 +356,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         if selection.is_empty() {
-            self.vim.mode = Mode::Normal;
+            // マウスのクリックなどで Visual モードを抜けた: 検索バーで抜けたときと同じく、`gv` のために覚える
+            self.vim.leave_visual();
             self.clear_pending();
             let clamped = self.text.clamp_normal(selection.start);
             if clamped != selection.start {

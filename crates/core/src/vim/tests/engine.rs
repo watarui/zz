@@ -1005,6 +1005,23 @@ mod external_selection {
         assert_eq!(left.head, 1, "動いた左端がカーソル側");
         assert_eq!(left.anchor, 3);
     }
+
+    /// マウスのクリックで Visual モードを抜けても、`gv` は抜ける前の選択を選び直す（Neovim と同じ。検索バーで
+    /// 抜けたときと同じ道）。カーソルはクリックした所で、打ちかけの回数は捨てる
+    #[test]
+    fn clicking_out_of_visual_keeps_the_selection_for_gv() {
+        let mut vim = Harness::new("|abc\ndef\nghi");
+        vim.keys("Vj2");
+        // `gh` の `h` をクリックした
+        vim.selection = 9..9;
+        vim.handle(Event::SelectionChanged);
+        assert_eq!(vim.mode(), ModeKind::Normal);
+        vim.keys("x");
+        assert_eq!(vim.marked(), "abc\ndef\ng|i");
+        vim.keys("gv");
+        assert_eq!(vim.mode(), ModeKind::VisualLine);
+        assert_eq!(vim.selected_text(), "abc\ndef\n");
+    }
 }
 
 mod text_object {

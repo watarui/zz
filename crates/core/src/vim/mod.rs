@@ -183,8 +183,9 @@ impl Vim {
     /// Visual モード（文字・行・矩形）なら Normal モードに戻す。エディタへの依頼は出さない。
     ///
     /// Shell が自分で選択を置いて、Visual モードの選択を捨てるときに呼ぶ（検索バーが一致を選んだとき）。
+    /// マウスのクリックなど Vim の外で選択が空になったとき（[`Event::SelectionChanged`]）も、Vim がここを通る。
     /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
-    /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ）
+    /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ。Neovim はどう抜けても覚える）
     pub fn leave_visual(&mut self) {
         let Some(last) = self.visual_to_remember() else {
             return;

@@ -8,7 +8,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::{mode, open, open_untitled, text, text_cursor};
+use super::{mode, open, open_untitled, selected, text, text_cursor};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{keys, summary};
 
@@ -197,6 +197,20 @@ fn a_click_after_the_final_newline_lands_on_the_last_line(cx: &mut TestAppContex
         keys(cx, keys_to_send);
         assert_eq!(text_cursor(&fresh, cx), expected, "{keys_to_send}");
     }
+}
+
+/// Visual モードを本文のクリックで抜けても、`gv` は抜ける前の選択を選び直す（Neovim と同じ。検索バーで抜けた
+/// ときと同じ）。カーソルは押した所
+#[gpui_kit::test]
+fn a_click_out_of_visual_mode_keeps_the_selection_for_gv(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    keys(cx, "Vj");
+    click_at(&view, cx, 9);
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text_cursor(&view, cx), 9);
+    keys(cx, "gv");
+    assert_eq!(mode(&view, cx), ModeKind::VisualLine);
+    assert_eq!(selected(&view, cx), 0..8);
 }
 
 // MARK: 終わりの空の行
