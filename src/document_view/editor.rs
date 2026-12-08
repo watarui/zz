@@ -204,6 +204,28 @@ pub(super) struct LayoutWatch {
     fit: bool,
 }
 
+/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）、前に見えていたカーソルを見せ直すか
+/// （[`DocumentView::reveal_after_layout`]）。Vim は画面の大きさが変わってもカーソルを見せたままにする
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shrunk {
+    /// 低くなっていない・カーソルは前から見えていなかった（ホイールで外へ出していた）
+    Keep,
+    /// 前は見えていたカーソルを、上下に余白を空けて見せ直す
+    RevealCursor,
+}
+
+/// `offset`（テキストの長さで切る）のある段（折り返したあとの画面の行。0 始まり）
+fn display_row(state: &EditorState, offset: usize) -> usize {
+    let text = RopeText(state.text());
+    let offset = offset.min(text.len());
+    let line = text.line_of(offset);
+    let column = offset - text.line_start(line);
+    state
+        .display_map()
+        .buffer_pos_to_display_pos(BufferPoint::new(line, column))
+        .row
+}
+
 /// エディタコンポーネントにフォーカスがあり、利用者の編集を受けない（読み取り専用の）とき true
 fn refuses_direct_edits(state: &Entity<EditorState>, window: &Window, cx: &App) -> bool {
     let editor = state.read(cx);
@@ -608,14 +630,8 @@ impl DocumentView {
         let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
             return RevealPlan::NotLaidOut;
         };
-        let text = RopeText(state.text());
-        let offset = offset.min(text.len());
-        let line = text.line_of(offset);
-        let column = offset - text.line_start(line);
+        let row = display_row(state, offset);
         let display = state.display_map();
-        let row = display
-            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
-            .row;
         let line_height = f64::from(f32::from(line_height));
         // 増えた段は、全部見えている段の数の差で数える（前の下の端で欠けていた段も、増えた空きに入る）
         let before = Screen {
@@ -648,11 +664,16 @@ impl DocumentView {
         let last = self.layout_watch.height.replace(height);
         let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
         let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
+        let shrunk = match last {
+            Some(last) if height < last => self.shrunk(last, cx),
+            _ => Shrunk::Keep,
+        };
         // 配置する前に頼まれた位置は、初めての配置で見せる（前の高さがないので、高くなって詰めることはない）
-        let (offset, how) = match (self.layout_watch.pending.take(), fit) {
-            (Some(offset), _) => (offset, Reveal::Margin),
-            (None, true) => (self.shown_cursor(cx), Reveal::Fit),
-            (None, false) => return false,
+        let (offset, how) = match (self.layout_watch.pending.take(), fit, shrunk) {
+            (Some(offset), _, _) => (offset, Reveal::Margin),
+            (None, true, _) => (self.shown_cursor(cx), Reveal::Fit),
+            (None, false, Shrunk::RevealCursor) => (self.shown_cursor(cx), Reveal::Margin),
+            (None, false, Shrunk::Keep) => return false,
         };
         if self.shows_table() {
             return false;
@@ -663,6 +684,28 @@ impl DocumentView {
         self.editor
             .update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
         true
+    }
+
+    /// 本文の枠が `last` の高さから低くなったとき、カーソルの段が低くなる前に全部見えていたなら
+    /// [`Shrunk::RevealCursor`]（見せ直す）。前から見えていなければ [`Shrunk::Keep`]
+    fn shrunk(&self, last: Pixels, cx: &App) -> Shrunk {
+        if self.shows_table() {
+            return Shrunk::Keep;
+        }
+        let state = self.editor.read(cx);
+        let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
+            return Shrunk::Keep;
+        };
+        let row = display_row(state, self.shown_cursor(cx));
+        let before = Screen {
+            height: f64::from(f32::from(last)) / f64::from(f32::from(line_height)),
+            ..screen
+        };
+        if before.full_rows().contains(&row) {
+            Shrunk::RevealCursor
+        } else {
+            Shrunk::Keep
+        }
     }
 
     /// 本文に重ねる大きさ 0 の `canvas`。エディタコンポーネントがこの描画で配置したあと（prepaint）に

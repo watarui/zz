@@ -497,3 +497,42 @@ fn undo_from_the_menu_shows_the_change_with_the_margin(cx: &mut TestAppContext) 
     keys(cx, "ggu");
     assert_revealed(&view, cx, "u", 149, Side::Below);
 }
+
+/// 今のウインドウの高さを `ratio` 倍にする（幅はそのまま）
+fn lower_window(cx: &mut VisualTestContext, ratio: f32) {
+    let viewport = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(gpui_kit::size(viewport.width, viewport.height * ratio));
+}
+
+/// ウインドウを低くしても、見えていたカーソルは上下に 3 段を空けて見えたまま（Vim は画面の大きさが変わっても
+/// カーソルを見せる）。前はスクロールの位置がそのままで、画面の下のほうのカーソルが外に出ていた
+#[gpui_kit::test]
+fn lowering_the_window_keeps_the_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    keys(cx, "120G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    lower_window(cx, 0.6);
+    let after = room(&view, cx);
+    assert_eq!(after.row, before.row, "{after:?}");
+    assert_eq!(after.below, SCROLL_MARGIN, "{after:?}");
+}
+
+/// ホイールなどでカーソルを画面の外へ出していたときは、ウインドウを低くしてもカーソルへ戻らない
+#[gpui_kit::test]
+fn lowering_the_window_leaves_a_cursor_scrolled_away(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &numbered(200));
+    keys(cx, "G");
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(0.0, cx));
+    });
+    cx.update(TestWindowExt::render_frame);
+    lower_window(cx, 0.6);
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
+    assert!(scroll.abs() < f64::EPSILON, "カーソルへ戻った: {scroll}");
+}
