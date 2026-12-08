@@ -54,6 +54,14 @@ impl TabContent {
         }
     }
 
+    /// 読み取り専用にした文書か（差分ビューアはもとから書き換えられないので、印を出さない `false`）
+    pub fn is_read_only(&self, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).is_read_only(),
+            Self::Diff(_) => false,
+        }
+    }
+
     pub fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Document(view) => view.read(cx).close_check(cx),

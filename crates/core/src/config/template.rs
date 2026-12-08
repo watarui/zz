@@ -15,7 +15,7 @@ language = "en"                  # UI language (menus and messages): "en" / "ja"
 
 [window]
 command_bar = false              # Always show the command palette input below the tab bar
-tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). The selected tab always shows its whole name
+tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). Every tab, the selected one too, shows up to 40 columns
 text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS default) / "grayscale" / "subpixel" (uses the red, green and blue of each pixel)
 
 [palette]

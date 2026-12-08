@@ -13,8 +13,8 @@ use std::sync::Arc;
 use gpui_kit::test::{ClickOptions, ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{
     Action, Context, ElementId, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext, VisualTestContext,
-    Window, div, px, size,
+    ParentElement as _, PlatformInput, Render, ScrollDelta, ScrollEvent, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use zz_core::app::tabs::Pin;
 use zz_core::config::AppConfig;
@@ -471,6 +471,25 @@ fn the_arrows_scroll_tabs_that_do_not_fit(cx: &mut TestAppContext) {
     }
     assert_eq!(tab(cx, 0).bounds().origin.x, start);
     assert!(enabled(cx, "tabs-right"));
+}
+
+/// マウスの縦のホイールでも、収まらないタブを横に送る（下へ回すと右のタブが出てくる）。
+/// マウスには横のホイールがないため
+#[gpui_kit::test]
+fn the_vertical_wheel_scrolls_tabs_that_do_not_fit(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
+    narrow_window(cx);
+    let start = tab(cx, 0).bounds().origin.x;
+    let position = tab(cx, 0).bounds().center();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        ..Default::default()
+    });
+    render(cx);
+    assert!(tab(cx, 0).bounds().origin.x < start);
+    assert!(enabled(cx, "tabs-left"));
 }
 
 /// 見えていないタブを（キーなどで）選ぶと、見える位置まで送る

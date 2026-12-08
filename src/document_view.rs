@@ -625,6 +625,11 @@ impl DocumentView {
         self.document.changes() == Changes::Unsaved
     }
 
+    /// 読み取り専用か（タブの印に使う）
+    pub fn is_read_only(&self) -> bool {
+        self.document.access() == Access::ReadOnly
+    }
+
     /// タブを閉じる前に確かめるか
     pub fn close_check(&self, cx: &App) -> CloseCheck {
         self.document

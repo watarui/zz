@@ -78,7 +78,7 @@ fn minimal_shortens_them_further(cx: &mut TestAppContext) {
     assert_eq!(labels(&workspace, cx), ["very….rs", "日….txt", "a.md"]);
 }
 
-/// 選んでいるタブは、どのスタイルでも名前を全部出す（選び直せば、出す名前も入れ替わる）
+/// 選んでいるタブは、どのスタイルでも名前を上限の幅（40 桁）まで出す（選び直せば、出す名前も入れ替わる）
 #[gpui_kit::test]
 fn the_selected_tab_always_shows_its_whole_name(cx: &mut TestAppContext) {
     let (host, session) = long_names(1);
@@ -140,11 +140,11 @@ fn diff_tab_names_keep_the_arrow_between_both_sides(cx: &mut TestAppContext) {
     assert_eq!(labels(&workspace, cx)[1], "ver…ed) ↔ ve….rs");
     act(cx, CycleTabStyle);
     assert_eq!(labels(&workspace, cx)[1], "v…) ↔ v…");
-    // 選べば全部出す
+    // 選べば上限の幅（40 桁）まで出す。全部（55 桁）は収まらないので、左右をそれぞれ切る
     act(cx, SelectTab2);
     assert_eq!(
         labels(&workspace, cx)[1],
-        "very-long-file-name.rs (saved) ↔ very-long-file-name.rs"
+        "very-long…s (saved) ↔ very-long…-name.rs"
     );
 }
 

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Changes, CloseCheck, DiskCheck, DiskStamp, Document, TabName, Verdict, WriteTarget,
+    Access, Changes, CloseCheck, DiskCheck, DiskStamp, Document, TabName, Verdict, WriteTarget,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -96,6 +96,10 @@ impl Deferred {
     pub(super) fn has_unsaved_changes(&self) -> bool {
         self.session_tab.snapshot.changes == Changes::Unsaved
     }
+
+    pub(super) fn is_read_only(&self) -> bool {
+        self.session_tab.snapshot.access == Access::ReadOnly
+    }
 }
 
 /// 付帯情報だけの文書（名前と閉じる前の確認を、画面と同じ規則で決める）
@@ -163,6 +167,14 @@ impl TabSlot {
         match self {
             Self::Shown { content, .. } => content.has_unsaved_changes(cx),
             Self::Deferred(deferred) => deferred.has_unsaved_changes(),
+        }
+    }
+
+    /// 読み取り専用の文書のタブか（まだ作っていないタブは、保存しておいた付帯情報で答える）
+    pub(super) fn is_read_only(&self, cx: &App) -> bool {
+        match self {
+            Self::Shown { content, .. } => content.is_read_only(cx),
+            Self::Deferred(deferred) => deferred.is_read_only(),
         }
     }
 

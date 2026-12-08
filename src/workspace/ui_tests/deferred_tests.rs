@@ -376,6 +376,39 @@ fn read_only_edited(id: u128, path: &str, text: &str) -> SessionTab {
     session_tab
 }
 
+/// 読み取り専用のタブ（並びの順。タブの隅の印に使う）
+fn read_only(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u128> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .slots_in_order()
+            .filter(|(_, slot)| slot.is_read_only(cx))
+            .map(|(tab, _)| tab.id.get())
+            .collect()
+    })
+}
+
+/// 読み取り専用は、まだ画面を作っていないタブでも、保存しておいた付帯情報で分かる（作ったあとも同じ）
+#[gpui_kit::test]
+fn a_read_only_tab_is_known_before_it_is_created(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "a\n")
+            .with_file("/w/b.txt", "b\n"),
+    );
+    let mut locked = file(2, "/w/b.txt");
+    locked.snapshot.access = Access::ReadOnly;
+    let (workspace, cx) = open(
+        cx,
+        &host,
+        Some(session(vec![file(1, "/w/a.txt"), locked], 1)),
+    );
+    assert_eq!(created(&workspace, cx), [1]);
+    assert_eq!(read_only(&workspace, cx), [2]);
+    act(cx, SelectTab2);
+    assert_eq!(created(&workspace, cx), [1, 2]);
+    assert_eq!(read_only(&workspace, cx), [2]);
+}
+
 /// 選んでいるタブの画面の要約（ステータスバーの知らせも入る）
 fn active_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
