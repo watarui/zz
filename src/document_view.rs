@@ -342,7 +342,7 @@ impl DocumentView {
             vim: VimSide::new(vim_effects::vim_settings(&config, &document), command_line),
             focus,
             selection: SelectionWatch::default(),
-            cursor: Blink::new(),
+            cursor: Blink::new(cx.background_executor().now()),
             invisibles: InvisibleMarks::new(&state, cx),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),

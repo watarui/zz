@@ -3,6 +3,10 @@
 //! 点滅の見え方（[`CursorBlinking`]）は `zz-core` の [`cursor::frame`]。ここは見え方を受け取って描き、
 //! 次に描き直す時（毎フレームか、何ミリ秒後か）を仕掛ける。
 //!
+//! 点滅は GPUI の時計（`BackgroundExecutor::now`。描き直すタイマーと同じ時計）で数える。ふだんの起動では本物の時計と
+//! 同じで、テストでは進めたときだけ進む試験用の時計になる。本物の時計で数えると、テストの機械が遅くて止めずに見せる間
+//! （`HOLD_MS`）を過ぎたときだけ毎フレーム描き直す点滅に入り、フレームを進めるテストで次のフレームの仕事がなくならない。
+//!
 //! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（エディタコンポーネントのカーソルは幅 1px の縦線だけ）。
 //!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
 //!   Visual モードでは選択の動く側の端の文字に描き、選んでいる間もどこにカーソルがあるかわかるようにする。
@@ -57,10 +61,11 @@ pub(super) struct Blink {
 }
 
 impl Blink {
-    pub(super) fn new() -> Self {
+    /// `now` は GPUI の時計の今（`BackgroundExecutor::now`。以下の `now` も同じ）
+    pub(super) fn new(now: Instant) -> Self {
         Self {
             drawn: None,
-            since: Instant::now(),
+            since: now,
             timer: None,
         }
     }
@@ -77,21 +82,26 @@ impl Blink {
     }
 
     /// 描くモードと位置を合わせる。変わっていたら点滅を始めから数え直し、true を返す（描き直しが要る）
-    fn follow(&mut self, mode: ModeKind, offset: usize) -> bool {
+    fn follow(&mut self, mode: ModeKind, offset: usize, now: Instant) -> bool {
         let drawn = (mode, offset);
         if self.drawn == Some(drawn) {
             return false;
         }
         self.drawn = Some(drawn);
-        self.since = Instant::now();
+        self.since = now;
         true
     }
 
     /// 今の見え方と、次に描き直す時（`animate` でなければ、点滅させずに見せたまま）
-    fn frame(&self, blinking: CursorBlinking, animate: bool) -> (CursorFrame, Redraw) {
+    fn frame(
+        &self,
+        blinking: CursorBlinking,
+        animate: bool,
+        now: Instant,
+    ) -> (CursorFrame, Redraw) {
         if animate {
-            let since = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
-            cursor::frame(blinking, since)
+            let since = now.saturating_duration_since(self.since).as_millis();
+            cursor::frame(blinking, u64::try_from(since).unwrap_or(u64::MAX))
         } else {
             (CursorFrame::VISIBLE, Redraw::Never)
         }
@@ -103,14 +113,20 @@ impl Blink {
     }
 
     /// 次に描き直す時を仕掛ける
-    fn schedule(&mut self, redraw: Redraw, window: &Window, cx: &mut Context<DocumentView>) {
+    fn schedule(
+        &mut self,
+        redraw: Redraw,
+        now: Instant,
+        window: &Window,
+        cx: &mut Context<DocumentView>,
+    ) {
         match redraw {
             Redraw::EveryFrame => {
                 self.timer = None;
                 window.request_animation_frame();
             }
             Redraw::After(ms) => {
-                let due = Instant::now() + Duration::from_millis(ms);
+                let due = now + Duration::from_millis(ms);
                 // 同じころに仕掛けたものが残っていれば、それを待つ
                 if self
                     .timer
@@ -138,7 +154,8 @@ impl DocumentView {
     /// カーソルの位置かモードが変わった: 点滅をやめて、しばらく見せたままにする
     pub(super) fn sync_cursor(&mut self, cx: &mut Context<Self>) {
         let mode = self.active_vim_mode().unwrap_or(ModeKind::Insert);
-        if self.cursor.follow(mode, self.shown_cursor(cx)) {
+        let now = cx.background_executor().now();
+        if self.cursor.follow(mode, self.shown_cursor(cx), now) {
             cx.notify();
         }
     }
@@ -177,8 +194,9 @@ impl DocumentView {
             self.cursor.stop();
             return None;
         };
-        let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate);
-        self.cursor.schedule(redraw, window, cx);
+        let now = cx.background_executor().now();
+        let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate, now);
+        self.cursor.schedule(redraw, now, window, cx);
 
         let theme = cx.theme();
         let color = theme.caret.opacity(frame.opacity);
@@ -348,21 +366,26 @@ mod tests {
 
     #[test]
     fn blink_restarts_only_when_mode_or_position_changes() {
-        let mut blink = Blink::new();
-        assert!(blink.follow(ModeKind::Normal, 3));
-        assert!(!blink.follow(ModeKind::Normal, 3));
-        assert!(blink.follow(ModeKind::Normal, 4));
-        assert!(blink.follow(ModeKind::Insert, 4));
+        let start = Instant::now();
+        let later = start + Duration::from_secs(1);
+        let mut blink = Blink::new(start);
+        assert!(blink.follow(ModeKind::Normal, 3, start));
+        assert!(!blink.follow(ModeKind::Normal, 3, later));
+        assert_eq!(blink.started(), start, "同じなら数え直さない");
+        assert!(blink.follow(ModeKind::Normal, 4, later));
+        assert_eq!(blink.started(), later);
+        assert!(blink.follow(ModeKind::Insert, 4, later));
         blink.forget();
-        assert!(blink.follow(ModeKind::Insert, 4));
+        assert!(blink.follow(ModeKind::Insert, 4, later));
     }
 
     #[test]
     fn cursor_stays_visible_without_animation() {
-        let blink = Blink::new();
+        let start = Instant::now();
+        let blink = Blink::new(start);
         for blinking in [CursorBlinking::Blink, CursorBlinking::Smooth] {
             assert_eq!(
-                blink.frame(blinking, false),
+                blink.frame(blinking, false, start + Duration::from_secs(1)),
                 (CursorFrame::VISIBLE, Redraw::Never)
             );
         }
