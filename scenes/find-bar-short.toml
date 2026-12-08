@@ -1,0 +1,77 @@
+# 短いファイルで検索バーを閉じたあとの表示（cargo xtask shot find-bar-short）。
+# 行の数は、最後の行の下に 3 段を空けても、バーを閉じた本文には収まり、バーを開いた本文には収まらない長さ
+# （1280x800 の画面の絵で数えた）。バーを開いたまま最後の行へ動くと、カーソルの下に 3 段を空けるため
+# スクロールする（余白の決まりのとおり）。Esc でバーを閉じると、カーソルは動かないが本文が高くなり、
+# 最後の行より下に空きができる。そのうちカーソルの下の 3 段より余分な所を詰めて、ファイルの頭から見せる
+# （頭が見えるので上には余白を空けない）。すべて置換のボタンで最後の行へ動いてから閉じても同じ。行と列・
+# 置き換えた数・ボタンを押せたことはログで、どの行から見えるかは絵で見る。ボタンの位置は 1280 px の画面の絵で測った
+about = "29 行で検索バーを開き、検索欄で Shift-Enter（最後の一致の 29 行目へ）: 4 行目から表示し、29 行目の下に 3 段。Esc でバーを閉じると 1 行目から表示に戻り、カーソルは 29 行目の fox の頭（29:26）のまま。Ctrl-H で開き直し、すべて置換のボタンで置き換えると、カーソルは 29:1 で 4 行目から表示。Esc で閉じるとまた 1 行目から表示（欠けない）"
+open = ["sample.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.txt"
+lines = 29
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<S-CR>"
+after = 800
+
+[[step]]
+wait_log = "find bar: match 29 of 29 selected at 29:26"
+
+[[step]]
+shot = "last-match"
+
+[[step]]
+keys = "<Esc>"
+after = 800
+
+[[step]]
+wait_log = "find bar: closed"
+
+[[step]]
+shot = "bar-closed"
+
+[[step]]
+keys = "<C-h>"
+
+[[step]]
+wait_log = "find bar: opened, focus on the replace field"
+
+[[step]]
+keys = "cat"
+
+# すべて置換のボタン
+[[step]]
+click = [426, 76]
+after = 800
+
+[[step]]
+wait_log = "find bar: the replace-all button was pressed (done)"
+
+[[step]]
+log = "find bar: replaced all, 29 replaced, cursor at 29:1"
+
+[[step]]
+shot = "replaced-all"
+
+[[step]]
+keys = "<Esc>"
+after = 800
+
+[[step]]
+wait_log = "find bar: closed"
+count = 2
+
+[[step]]
+shot = "replaced-all-closed"

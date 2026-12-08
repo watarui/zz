@@ -1,0 +1,57 @@
+# 読み取り専用のタブで置き換える（cargo xtask shot replace-readonly）。タブを読み取り専用にするのはコマンド
+# パレットの「edit: toggle read only」。ボタンの位置は 1280 px の画面の絵で測った。Enter とボタンが断られたことは
+# ログで、断りの知らせとテキストが変わらないことは絵で見る
+about = "読み取り専用のタブで、置換欄の Enter・置換・すべて置換のボタンを押すと、断りの知らせが出て、テキストは変わらない"
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 40
+
+[[step]]
+keys = "<C-S-p>"
+
+[[step]]
+keys = "toggle read only"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+keys = "fox"
+
+[[step]]
+keys = "<Tab>cat"
+
+[[step]]
+keys = "<CR>"
+after = 500
+
+[[step]]
+wait_log = "find bar: replacing refused, the tab is read only"
+
+[[step]]
+shot = "enter-refused"
+
+[[step]]
+click = [372, 76]
+after = 500
+
+[[step]]
+wait_log = "find bar: the replace button was pressed (refused, the tab is read only)"
+
+[[step]]
+shot = "replace-refused"
+
+[[step]]
+click = [426, 76]
+after = 500
+
+[[step]]
+wait_log = "find bar: the replace-all button was pressed (refused, the tab is read only)"
+
+[[step]]
+shot = "replace-all-refused"
