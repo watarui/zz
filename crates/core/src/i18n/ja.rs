@@ -2075,7 +2075,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "They stay put (the same line and column, or the same character position for `gv`), so after `dd` above them they point elsewhere",
         "動かない（同じ行と列、`gv` は同じ文字の位置のまま）ので、上で `dd` をすると別の所を指す",
     ),
-    // 仮の文言（外で書き換えられたファイルを保存しようとして止めたとき。直すなら `DocumentNotice::message` と一緒に）
+    // 外で書き換えられたファイルを保存しようとして止めたとき（直すなら `DocumentNotice::message` と一緒に）
     (
         "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
         "このファイルは開いたあとにほかで書き換えられています。上書きするにはコマンドパレットの「保存（ほかの変更を上書き）」、読み直すには「ファイルを読み直す」",

@@ -22,7 +22,7 @@ use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, primary};
 
-/// 止めたときの知らせ（Vim を使っているとき。仮の文言）
+/// 止めたときの知らせ（Vim を使っているとき）
 const CHANGED_ELSEWHERE: &str =
     "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!";
 
@@ -321,7 +321,7 @@ fn save_as_does_not_check_and_follows_the_new_file(cx: &mut TestAppContext) {
 
 // MARK: タブに戻ったとき
 
-/// 戻ったときに読み直した知らせ（仮の文言）
+/// 戻ったときに読み直した知らせ
 const RELOADED: &str = "Reloaded: the file was changed elsewhere";
 
 /// タブ（ウインドウ）に戻った

@@ -24,10 +24,10 @@ use crate::host::memory::MemoryHost;
 use crate::session::Session;
 use crate::workspace::Workspace;
 
-/// Vim を使わないときに止めた知らせ（仮の文言）
+/// Vim を使わないときに止めた知らせ
 const CHANGED_ELSEWHERE_PLAIN: &str = "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette";
 
-/// Vim を使うときに止めた知らせ（仮の文言）
+/// Vim を使うときに止めた知らせ
 const CHANGED_ELSEWHERE_VIM: &str =
     "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!";
 

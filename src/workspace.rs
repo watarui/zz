@@ -757,7 +757,6 @@ impl Workspace {
         if !skipped.is_empty() {
             problems.push(tf!("Read-only tabs were not saved: {}", skipped.join(", ")));
         }
-        // 仮の文言（直すなら対訳表も）
         if !changed.is_empty() {
             problems.push(tf!(
                 "Files changed elsewhere were not saved (:wa! to overwrite): {}",

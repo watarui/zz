@@ -382,14 +382,13 @@ impl DocumentNotice {
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
             Self::SlowSoftWrap => Message::new("Large text: wrapping lines may take a while"),
-            // 仮の文言（直すならここと対訳表）。パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
+            // パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
             Self::ChangedOnDisk(KeyStyle::Vim) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!",
             ),
             Self::ChangedOnDisk(KeyStyle::Plain) => Message::new(
                 "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
             ),
-            // 仮の文言（直すならここと対訳表）
             Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
         }
     }
