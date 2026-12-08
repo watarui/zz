@@ -53,6 +53,11 @@ pub enum VimEffect {
     },
     Undo,
     Redo,
+    /// 次にテキストを変える依頼の、変える前のカーソル（元に戻す段が覚えるカーソル。エディタのカーソルと違うときだけ
+    /// 出す: オペレータは範囲の頭・`:d` は範囲の最初の行・`:s` は最初に置き換えた行の行頭など。Neovim は変える前に
+    /// カーソルをそこへ動かす）。エディタは預かって次の記録に使い、使わなかったらキーの依頼を当て終えたときに捨てる。
+    /// カーソルは動かさない
+    CursorBeforeChange(usize),
     /// `/` `?` `:` のコマンドラインを開く
     OpenCommandLine(CommandLineKind),
     /// ステータスバーに一時的に出す知らせ
@@ -135,6 +140,7 @@ impl VimEffect {
             | Self::FilterThroughExternal { .. } => true,
             // `:norm` はキーを 1 つずつ Vim に渡し直すので、編集はそこで止まる
             Self::RunNormal { .. }
+            | Self::CursorBeforeChange(_)
             | Self::MoveCursor(_)
             | Self::Select(_)
             | Self::SelectBlock(_)

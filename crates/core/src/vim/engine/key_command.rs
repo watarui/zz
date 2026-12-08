@@ -184,6 +184,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// エディタの履歴が渡っていて、戻す段が `count` より少なければキーは失敗（エディタは戻せるだけ戻し、マクロ・
     /// `:norm` はそこでやめる。Neovim と同じ）。再生の中では、再生が履歴の写しで当てて確かめる（`repeat.rs`）
     pub(super) fn rewind_history(&mut self, direction: VimEffect, count: usize) {
+        // 変わった行に置くときの列は、打ったときの保ちたい列。置いたあとは、置いた所から決め直す（Neovim と同じ）
+        self.vim.rewind_column = self.kept_column(self.cursor());
+        self.vim.memory.desired_column = None;
         if let Some(history) = self.view.history {
             let steps = if direction == VimEffect::Redo {
                 history.redo_steps()

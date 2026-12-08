@@ -77,6 +77,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
         // Neovim は最初に置き換える行だけを、変える前に覚える（覚えるときのカーソルは行頭）
+        let first_line = first_original.as_ref().map(|(line, _)| *line);
         if let Some((line, original)) = first_original {
             self.save_line_as(line, original, 0);
         }
@@ -86,6 +87,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .map(|line| line.matches('\n').count())
             .sum();
         let since = self.out.len();
+        // 元に戻す段が覚えるカーソルは、最初に置き換えた行の行頭（Neovim と同じ）
+        let first_changed = first_line.unwrap_or(command.lines.start);
+        self.change_from(self.text.line_range(first_changed).start);
         self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
             after.first_non_blank(last_changed + added)
         });

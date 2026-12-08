@@ -505,8 +505,8 @@ fn patches_check_ranges_and_character_boundaries() {
     assert_eq!(applied, "aあb");
 }
 
-/// 元に戻す・やり直すの変更の始まり（カーソルを置く所）は、何かを変えるパッチの頭のうち、いちばん前。
-/// 前と後で頭の文字が同じでも飛ばさない（`cat` を `cow` にしたのを戻すと `c` の所。Neovim と同じ）
+/// 元に戻す・やり直すの変更の始まり（Vim を使わないときにカーソルを置く所）は、何かを変えるパッチの頭のうち、
+/// いちばん前。前と後で頭の文字が同じでも飛ばさない（`cat` を `cow` にしたのを戻すと `c` の所）
 #[test]
 fn change_start_is_the_head_of_the_patch() {
     let mut t = Typist::new("cat cat cat\n");

@@ -415,6 +415,8 @@ impl DocumentView {
             VimEffect::IndentBackspace { start, fill } => {
                 self.backspace_in_indent(start, fill, window, cx);
             }
+            // 元に戻す段が覚えるカーソルは、まだエディタのカーソルで足りる（元に戻したカーソルは変更の始まりに置く）
+            VimEffect::CursorBeforeChange(_) => {}
             // 履歴のとおりに当てられなかったら、続きは当てない（マクロの中の `u` のあとの依頼は、Vim が戻した後の
             // テキストで求めたもので、戻していないテキストに当てると違う所を変える）
             VimEffect::Undo => return self.undo_or_redo(UndoDirection::Undo, window, cx),

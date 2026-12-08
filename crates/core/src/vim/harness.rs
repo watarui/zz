@@ -3,11 +3,17 @@
 //! [`Harness`] は Vim が返した依頼（[`VimEffect`]）をテキストとカーソルに当てる。zz-core のテストと、Shell の
 //! 差分テスト（本物のエディタコンポーネントと結果を比べる）が使う。Shell からは `test-support` の機能で使う。
 //! カーソル位置はテキスト中の `|` で表す（`|` 自体はテキストに含めない）。
+//!
+//! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
+//! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
+//! 編集は当てる直前のカーソル（[`Harness::selection`] の頭。Vim が [`VimEffect::CursorBeforeChange`] で伝えたなら
+//! それ）と一緒に記録する
 
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::UndoGroups;
 use super::state::{Insert, Mode};
 use super::text::{VimText, grapheme_width};
 use super::{
@@ -15,6 +21,7 @@ use super::{
     Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::text::history::{CursorBefore, EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない。
@@ -55,9 +62,12 @@ pub struct Harness {
     /// 長い行の段（`gj` `gk`）。`None` なら折り返さない（`nowrap`）
     pub wrap: Option<Box<dyn ScreenRows>>,
     pub(in crate::vim) now: u64,
-    /// 元に戻す履歴（1 回の反応で当てた編集を 1 つにまとめる）
-    history: Vec<(String, Range<usize>)>,
-    redo: Vec<(String, Range<usize>)>,
+    /// 元に戻す履歴（Shell と同じもの）
+    history: EditHistory,
+    /// 元に戻す段のまとまり（Shell と同じもの）
+    groups: UndoGroups,
+    /// 預かった、次の置き換えの変える前のカーソル（[`VimEffect::CursorBeforeChange`]。キーの依頼を当て終えたら捨てる）
+    change_from: Option<usize>,
     /// 知らせ（文面）
     pub messages: Vec<String>,
     /// テキスト・カーソル・履歴・知らせ以外の依頼
@@ -94,8 +104,9 @@ impl Harness {
             changes: Vec::new(),
             wrap: None,
             now: 1_000,
-            history: Vec::new(),
-            redo: Vec::new(),
+            history: EditHistory::new(),
+            groups: UndoGroups::default(),
+            change_from: None,
             messages: Vec::new(),
             others: Vec::new(),
             block_selections: Vec::new(),
@@ -172,12 +183,11 @@ impl Harness {
         match (reaction, modifier, key) {
             // エディタが文字を入力したことにする
             (Reaction::PassThrough, Modifier::None, Key::Char(ch)) => {
-                self.record_history();
                 let at = self.selection.clone();
                 self.replace(at, &ch.to_string());
             }
             // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）。動いたら、Shell と同じく
-            // Insert モードの Vim に知らせる
+            // 打つモードの元に戻す段を切り、Insert モードの Vim に知らせる
             (Reaction::PassThrough, Modifier::None, Key::Left | Key::Right) => {
                 let text = VimText::new(&self.text);
                 let at = self.selection.start;
@@ -187,14 +197,12 @@ impl Harness {
                     text.next(at).min(self.text.len())
                 };
                 self.selection = to..to;
-                if to != at && self.mode() == ModeKind::Insert {
+                if to != at && self.groups.cut(&mut self.history) && self.mode() == ModeKind::Insert
+                {
                     self.handle(Event::InsertCursorMoved { from: at });
                 }
             }
-            (Reaction::PassThrough, Modifier::None, Key::Enter) => {
-                self.record_history();
-                self.enter();
-            }
+            (Reaction::PassThrough, Modifier::None, Key::Enter) => self.enter(),
             // エディタの Backspace: 選択があれば消し、なければカーソルの前の 1 文字を消す
             (Reaction::PassThrough, Modifier::None, Key::Backspace) => {
                 let at = self.selection.clone();
@@ -204,7 +212,6 @@ impl Harness {
                     at.start
                 };
                 if start < at.end {
-                    self.record_history();
                     self.replace(start..at.end, "");
                 }
             }
@@ -252,6 +259,8 @@ impl Harness {
         self.handle(Event::CommandLineSubmitted(input));
     }
 
+    /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
+    /// 元に戻す 1 段にまとめる）
     pub fn handle(&mut self, event: Event<'_>) -> Reaction {
         let view = View {
             text: &self.text,
@@ -259,39 +268,64 @@ impl Harness {
             viewport: self.viewport.clone(),
             changes: &self.changes,
             wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
-            history: None,
+            history: Some(&self.history),
         };
         let reaction = self.vim.handle(event, &view);
-        self.apply(reaction.effects());
+        if let Reaction::Handled(effects) = &reaction {
+            let edits = effects.iter().any(VimEffect::edits_text);
+            let mode = Some(self.mode());
+            self.groups.before_effects(&mut self.history, mode, edits);
+            self.apply(effects);
+            let mode = Some(self.mode());
+            self.groups.after_effects(&mut self.history, mode, edits);
+            self.change_from = None;
+        }
         reaction
     }
 
-    fn record_history(&mut self) {
-        self.history
-            .push((self.text.as_str().to_string(), self.selection.clone()));
-        self.redo.clear();
-    }
-
+    /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
+    /// （Shell と同じく、頼んだ置き換えのパッチ: [`TextPatch::replacing`]）
     fn replace(&mut self, range: Range<usize>, text: &str) {
+        let cursor = self.change_from.take().unwrap_or(self.selection.start);
+        if let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text) {
+            self.history
+                .record(patch, CursorBefore::at(&self.text, cursor));
+        }
         self.text.replace(range.clone(), text);
         let end = range.start + text.len();
         self.selection = end..end;
     }
 
-    fn apply(&mut self, effects: &[VimEffect]) {
-        // 元に戻す / やり直すは履歴を動かすので、ここでは積まない
-        if effects.iter().any(|effect| {
-            matches!(
-                effect,
-                VimEffect::Replace { .. }
-                    | VimEffect::EraseTypedEscape
-                    | VimEffect::BreakLine { .. }
-                    | VimEffect::InsertTab { .. }
-                    | VimEffect::IndentBackspace { .. }
-            )
-        }) {
-            self.record_history();
+    /// 元に戻す（`undo` が false ならやり直す）。Shell と同じく、パッチを当てながら置く所を追い、Vim が決めた所へ
+    /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す）
+    fn rewind(&mut self, undo: bool) {
+        let replay = if undo {
+            self.history.undo()
+        } else {
+            self.history.redo()
+        };
+        let Some(replay) = replay else {
+            return;
+        };
+        let mut tracker = replay.cursor_tracker(self.text.line_of(self.selection.start));
+        for patch in replay.patches() {
+            if patch.check(&self.text).is_err() {
+                self.history.clear();
+                return;
+            }
+            tracker.before_patch(patch, &self.text);
+            self.text.replace(patch.old_range(), patch.new_text());
         }
+        let at = self
+            .vim
+            .cursor_after_rewind(&self.text, tracker.finish(&self.text));
+        self.selection = at..at;
+        if !self.mode().types_text() {
+            self.handle(Event::SelectionChanged);
+        }
+    }
+
+    fn apply(&mut self, effects: &[VimEffect]) {
         for effect in effects {
             match effect {
                 VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
@@ -325,26 +359,13 @@ impl Harness {
                 VimEffect::BreakLine { strip } => {
                     self.enter();
                     let cursor = self.selection.start;
-                    self.text.replace(strip.clone(), "");
+                    self.replace(strip.clone(), "");
                     let cursor = cursor - strip.len();
                     self.selection = cursor..cursor;
                 }
-                VimEffect::Undo => {
-                    if let Some((text, selection)) = self.history.pop() {
-                        self.redo
-                            .push((self.text.as_str().to_string(), self.selection.clone()));
-                        self.text = StringText::new(text);
-                        self.selection = selection.start..selection.start;
-                    }
-                }
-                VimEffect::Redo => {
-                    if let Some((text, selection)) = self.redo.pop() {
-                        self.history
-                            .push((self.text.as_str().to_string(), self.selection.clone()));
-                        self.text = StringText::new(text);
-                        self.selection = selection;
-                    }
-                }
+                VimEffect::CursorBeforeChange(at) => self.change_from = Some(*at),
+                VimEffect::Undo => self.rewind(true),
+                VimEffect::Redo => self.rewind(false),
                 VimEffect::Notify(notice) => self.messages.push(notice.to_string()),
                 other => self.others.push(other.clone()),
             }

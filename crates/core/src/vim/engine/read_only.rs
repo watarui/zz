@@ -120,6 +120,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let earlier = std::mem::take(&mut self.out);
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
+        // Neovim は入力し直す前に、元に戻す段を今のカーソルで始める（`do_put` の `u_save`）
+        replay.change_from_start();
         replay.apply(&earlier);
         let mut out = earlier;
         out.extend(play(self.vim, &mut replay));

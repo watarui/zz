@@ -263,6 +263,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
     }
 
+    /// Visual モードの選択を変えたときに、元に戻す段が覚えるカーソル（Neovim と同じ）: 行単位なら起点の行の行頭と
+    /// カーソルの前の方、矩形なら左上の角、文字単位なら選択の頭
+    pub(super) fn visual_change_from(&self, visual: Visual) -> usize {
+        match visual.kind {
+            VisualKind::Block => self
+                .block_ranges(visual)
+                .first()
+                .map_or(visual.lower(), |range| range.start),
+            VisualKind::Line | VisualKind::Char => self.visual_start(visual),
+        }
+    }
+
     /// Visual モードの `r{char}`: 選択した文字を（改行以外）すべて置き換える
     pub(super) fn replace_visual(&mut self, replacement: char) {
         if replacement == '\n' {

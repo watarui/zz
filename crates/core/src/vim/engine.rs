@@ -181,6 +181,35 @@ fn is_vim_edit(effect: &VimEffect) -> bool {
     effect.edits_text() && !matches!(effect, VimEffect::Undo | VimEffect::Redo)
 }
 
+/// 依頼 `effects` を当てたあと、エディタが次の置き換えと一緒に記録するカーソル（`selection` は依頼の前のエディタの
+/// カーソル）: 最後の編集より後ろで預けた変える前のカーソル、なければ依頼で動いた所。エディタに任せた編集で動いて
+/// 分からなければ `None`
+fn recorded_cursor(effects: &[VimEffect], selection: usize) -> Option<usize> {
+    let mut deposit = None;
+    let mut editor = None;
+    for effect in effects.iter().rev() {
+        let at = match effect {
+            VimEffect::CursorBeforeChange(at) => {
+                deposit.get_or_insert(*at);
+                continue;
+            }
+            VimEffect::MoveCursor(at) => Some(*at),
+            VimEffect::Select(range) => Some(range.start),
+            VimEffect::SelectBlock(ranges) => ranges.first().map(|range| range.start),
+            VimEffect::Replace { range, text } => Some(range.start + text.len()),
+            // エディタに任せた編集で動いた所は分からない
+            effect if effect.edits_text() => None,
+            _ => continue,
+        };
+        editor.get_or_insert(at);
+        // 編集より前に預けたものは、その編集が使った
+        if effect.edits_text() {
+            break;
+        }
+    }
+    deposit.or_else(|| editor.unwrap_or(Some(selection)))
+}
+
 /// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-F` / `Ctrl-B`（1 画面。Vim と同じ）。
 /// Ctrl の一部を別のキーに割り当て直している環境では、Ctrl-F / Ctrl-B が届かないため。
 /// 入口で読み替えるので、`.` とマクロにも `Ctrl-F` / `Ctrl-B` として残る（どのモードでも同じ。
@@ -296,7 +325,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let before = self.vim.visual_to_remember();
                 let selection_keys =
                     before.map(|last| self.visual_selection_keys(last.selection, input.at));
+                let visual_from = before.map(|last| self.visual_change_from(last.selection));
                 self.normal_key(key, control);
+                // Visual モードの選択を変えたなら、元に戻す段が覚えるカーソルは選択の頭（オペレータは自分で出す）
+                if let Some(from) = visual_from
+                    && !self
+                        .out
+                        .iter()
+                        .any(|effect| matches!(effect, VimEffect::CursorBeforeChange(_)))
+                {
+                    self.change_from_before_edits(from);
+                }
                 if let Some(before) = before
                     && self.vim.mode.visual().is_none()
                 {
@@ -386,6 +425,25 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     fn move_cursor(&mut self, offset: usize) {
         self.out.push(VimEffect::MoveCursor(offset));
+    }
+
+    /// 次の置き換えの、変える前のカーソルを `offset` にする（元に戻す段が覚えるカーソル。[`VimEffect::CursorBeforeChange`]）。
+    /// エディタがその置き換えと一緒に記録するカーソル（ここまでの依頼で預けた所か、動いた所）と同じなら出さない
+    fn change_from(&mut self, offset: usize) {
+        if recorded_cursor(&self.out, self.view.selection.start) != Some(offset) {
+            self.out.push(VimEffect::CursorBeforeChange(offset));
+        }
+    }
+
+    /// [`Self::change_from`] を、積んだ依頼のうち最初にテキストを変えるものの前に入れる（変えるものがなければ何もしない）
+    fn change_from_before_edits(&mut self, offset: usize) {
+        let Some(first) = self.out.iter().position(VimEffect::edits_text) else {
+            return;
+        };
+        if recorded_cursor(&self.out[..first], self.view.selection.start) != Some(offset) {
+            self.out
+                .insert(first, VimEffect::CursorBeforeChange(offset));
+        }
     }
 
     /// Normal モードならカーソルを、Visual モードなら選択の動く側の端を動かす

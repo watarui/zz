@@ -207,6 +207,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let since = self.out.len();
         let cursor = self.text.line_range(lines.start).start;
         let last = lines.end - 1;
+        // 元に戻す段が覚えるカーソルは、範囲の最初の行の保ちたい列（Neovim は先にそこへ動く）
+        let kept = self.kept_landing(self.cursor()).on(&self.text, lines.start);
+        self.change_from(kept);
         self.apply_linewise(
             Operator::Delete,
             lines.start,
@@ -230,6 +233,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             !content.is_empty() && shift_line(&content, direction, width) == content
         });
         let kept = self.kept_landing(self.cursor());
+        // 元に戻す段が覚えるカーソルは、範囲の最初の行の保ちたい列（Neovim は先にそこへ動く）
+        self.change_from(kept.on(&self.text, lines.start));
         // 1 行なら変える前に覚える。`U` のあとのカーソルは、その行の保っていた列（Neovim は先にそこへ動く）
         if lines.len() == 1 {
             let at = kept.on(&self.text, lines.start);

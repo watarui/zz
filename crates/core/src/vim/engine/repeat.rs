@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{CursorBefore, EditHistory, TextPatch};
+use crate::text::history::{CursorAfter, CursorBefore, EditHistory, TextPatch};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
@@ -375,6 +375,17 @@ pub(super) struct Replay<'a> {
     unrecorded: Vec<(TextPatch, CursorBefore)>,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
+    /// 再生を始めたときのエディタのカーソル
+    started_at: usize,
+    /// 再生の最初の置き換えの、変える前のカーソル（[`Self::coalesce`] がまとめた置き換えの前に伝える。最初の
+    /// 置き換えまではテキストは始めたときのまま）
+    first_change_from: Option<usize>,
+    /// 預かった、次の置き換えの変える前のカーソル（[`VimEffect::CursorBeforeChange`]。キー 1 つの依頼を当て終えたら
+    /// 捨てる）
+    change_from: Option<usize>,
+    /// 元に戻した・やり直したあとにカーソルを置く所（Vim が列を決める前。[`Self::run`] が置く）。あとの依頼で
+    /// カーソルが動いたら捨てる
+    landing: Option<CursorAfter>,
     /// 元に戻す・やり直すを写しで当てられなかった（このあとの依頼は当てず、再生をやめる）
     diverged: bool,
     /// 直前に当てた依頼の中に、戻す（やり直す）段のなかった元に戻す・やり直すがあった（キーの失敗。Neovim と同じく
@@ -395,9 +406,9 @@ enum Rewound {
 /// 再生の中で元に戻す・やり直すを当てる履歴の写し。
 ///
 /// エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開き、置き換えの依頼を 1 つ当てるたびに、頼んだ
-/// 置き換えとして記録する（[`TextPatch::replacing`]）。元に戻すのは、それまでの編集を記録してから（区切りの中の
-/// 元に戻すは、区切りを開いたまま、あとの編集を新しい段にする。[`EditHistory::undo`]）。写しも同じパッチを同じ順で
-/// 記録して戻すので、戻すテキストと、カーソルを置く所（変更の始まり）がエディタと同じになる
+/// 置き換えとして、変える前のカーソルと一緒に記録する（[`TextPatch::replacing`]）。元に戻すのは、それまでの編集を
+/// 記録してから（区切りの中の元に戻すは、区切りを開いたまま、あとの編集を新しい段にする。[`EditHistory::undo`]）。
+/// 写しも同じパッチを同じ順で記録して戻すので、戻すテキストと、カーソルを置く所がエディタと同じになる
 struct Rewind {
     history: EditHistory,
 }
@@ -479,9 +490,19 @@ impl<'a> Replay<'a> {
             rewind: None,
             unrecorded: Vec::new(),
             edited_from: None,
+            started_at: step.view.selection.start,
+            first_change_from: None,
+            change_from: None,
+            landing: None,
             diverged: false,
             exhausted: false,
         }
+    }
+
+    /// まとめた置き換えの、元に戻す段が覚えるカーソルを、再生を始めたときのカーソルにする（中の最初の置き換えの所に
+    /// しない）
+    pub(super) fn change_from_start(&mut self) {
+        self.first_change_from = Some(self.started_at);
     }
 
     /// 元に戻す・やり直すを写しの履歴で当てられず、再生をやめたか（続きを当てると違うテキストになる）
@@ -502,6 +523,7 @@ impl<'a> Replay<'a> {
                     | VimEffect::Select(_)
                     | VimEffect::SelectBlock(_)
                     | VimEffect::Replace { .. }
+                    | VimEffect::CursorBeforeChange(_)
                     | VimEffect::Notify(_)
                     | VimEffect::CopyToClipboard { .. }
                     | VimEffect::ScrollLines(_)
@@ -516,7 +538,7 @@ impl<'a> Replay<'a> {
         let mut others = Vec::new();
         for effect in effects {
             match effect {
-                VimEffect::Replace { .. } => {}
+                VimEffect::Replace { .. } | VimEffect::CursorBeforeChange(_) => {}
                 VimEffect::MoveCursor(_) | VimEffect::Select(_) | VimEffect::SelectBlock(_) => {
                     selection = Some(effect);
                 }
@@ -531,6 +553,12 @@ impl<'a> Replay<'a> {
             let start = self
                 .edited_from
                 .map_or(range.start, |from| from.min(range.start));
+            // 元に戻す段が覚えるカーソルは、再生の最初の置き換えのもの（Neovim と同じく、段は 1 つで、最初の変更の所）
+            if let Some(from) = self.first_change_from
+                && from != self.started_at
+            {
+                others.push(VimEffect::CursorBeforeChange(from));
+            }
             others.push(VimEffect::Replace {
                 range: start..range.end,
                 text: after[start..range.start + text.len()].to_string(),
@@ -626,8 +654,13 @@ impl<'a> Replay<'a> {
         }
         let effects = self.handle(vim, event);
         let rewinds = self.apply(&effects);
+        self.change_from = None;
+        if let Some(after) = self.landing.take() {
+            let at = vim.cursor_after_rewind(&self.buffer, after);
+            self.selection = at..at;
+        }
         if rewinds && !self.diverged {
-            // エディタは元に戻すとカーソルを変更の始まりに置き、それを Vim に知らせる（Normal モードで置ける
+            // エディタは元に戻すと、Vim が決めた所にカーソルを置き、それを Vim に知らせる（Normal モードで置ける
             // 位置に直す）。直す依頼はエディタが自分で当てるので、ここでは写しに当てるだけで返さない。
             // 知らせはキーが失敗したかを変えない（中の再生が元に戻すでやめたなら、この再生もやめる）
             let failed = vim.failed;
@@ -664,10 +697,19 @@ impl<'a> Replay<'a> {
     pub(super) fn apply(&mut self, effects: &[VimEffect]) -> bool {
         let mut rewinds = false;
         for effect in effects {
+            if matches!(
+                effect,
+                VimEffect::MoveCursor(_) | VimEffect::Select(_) | VimEffect::Replace { .. }
+            ) {
+                self.landing = None;
+            }
             match effect {
                 VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
                 VimEffect::Select(range) => self.selection = range.clone(),
+                VimEffect::CursorBeforeChange(offset) => self.change_from = Some(*offset),
                 VimEffect::Replace { range, text } => {
+                    let cursor = self.change_from.take().unwrap_or(self.selection.start);
+                    self.first_change_from.get_or_insert(cursor);
                     if let Some(lines) = &mut self.lines {
                         lines.replace(&self.buffer, range, text);
                     }
@@ -679,7 +721,7 @@ impl<'a> Replay<'a> {
                             self.diverged = true;
                             break;
                         };
-                        let cursor = CursorBefore::at(&self.buffer, self.selection.start);
+                        let cursor = CursorBefore::at(&self.buffer, cursor);
                         self.unrecorded.push((patch, cursor));
                     }
                     self.edited_from = Some(
@@ -708,8 +750,8 @@ impl<'a> Replay<'a> {
     }
 
     /// 元に戻す（`undo` が false ならやり直す）を、履歴の写しでエディタと同じように当てる: まだ記録していない
-    /// 再生の置き換えを、エディタと同じく 1 つずつ記録してから戻し、カーソルを変更の始まりに置く。戻す段がなければ
-    /// 何もしない
+    /// 再生の置き換えを、エディタと同じく 1 つずつ記録してから戻し、カーソルを置く所を決める（列を決めるのは Vim。
+    /// [`Self::run`]。ここでは行の頭に置いておく）。戻す段がなければ何もしない
     fn rewind(&mut self, undo: bool) -> Rewound {
         if self.rewind.is_none() {
             let Some(history) = self.history else {
@@ -735,19 +777,25 @@ impl<'a> Replay<'a> {
             return Rewound::Nothing;
         };
         let mut after = self.buffer.clone();
+        let mut tracker = replay.cursor_tracker(self.buffer.line_of(self.selection.start));
         for patch in replay.patches() {
             if patch.check(&after).is_err() {
                 return Rewound::Failed;
             }
+            tracker.before_patch(patch, &after);
             after.replace(patch.old_range(), patch.new_text());
         }
         if let Some(lines) = &mut self.lines {
             let (range, text) = changed_span(self.buffer.as_str(), after.as_str());
             lines.replace(&self.buffer, &range, text);
         }
-        if let Some(at) = replay.change_start() {
-            self.selection = at..at;
-        }
+        let landing = tracker.finish(&after);
+        let at = match landing {
+            CursorAfter::At(at) => at,
+            CursorAfter::OnLine(line) => after.line_start(line),
+        };
+        self.selection = at..at;
+        self.landing = Some(landing);
         self.buffer = after;
         Rewound::Applied
     }

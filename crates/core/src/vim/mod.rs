@@ -134,6 +134,9 @@ pub struct Vim {
     trailing_line: TrailingLine,
     /// 2 文字で跳ぶ（`gs`）の途中なら `Some`（Normal / Visual モードのときだけ。打ちかけのキーは空のまま）
     label_jump: Option<LabelJump>,
+    /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（`u` `Ctrl-R` `:u` `:red` を打ったときの保ちたい列。
+    /// [`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
+    rewind_column: text::DisplayColumn,
 }
 
 impl Default for Vim {
@@ -157,6 +160,29 @@ impl Vim {
             one_command: None,
             trailing_line: TrailingLine::Forgotten,
             label_jump: None,
+            rewind_column: text::DisplayColumn::At(0),
+        }
+    }
+
+    /// 元に戻した・やり直したあとにカーソルを置く所（エディタが履歴のパッチを当てたあとのテキスト `text` の
+    /// オフセット）。変える前のカーソルならその所、変わった行ならその行の、元に戻すキーを打ったときの保ちたい列
+    /// （Neovim の既定の `nostartofline`。Normal モードで置ける位置に丸める）。
+    ///
+    /// エディタ（Shell・Harness・再生の写し）は、ここへ置いたあと [`Event::SelectionChanged`] を渡す（Normal モードの
+    /// 位置に直す）
+    #[must_use]
+    pub fn cursor_after_rewind<T: TextSource + ?Sized>(
+        &self,
+        text: &T,
+        after: crate::text::history::CursorAfter,
+    ) -> usize {
+        match after {
+            crate::text::history::CursorAfter::At(at) => at,
+            crate::text::history::CursorAfter::OnLine(line) => {
+                let text = text::VimText::new(text);
+                let width = self.settings.shift_width.get();
+                text.clamp_normal(text.display_offset(line, self.rewind_column, width))
+            }
         }
     }
 

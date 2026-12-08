@@ -220,6 +220,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.forget_line_undo();
         let from = self.ex_cursor();
         let cursor_deleted = deleted.contains(&self.text.line(from));
+        // 元に戻す段が覚えるカーソルは、最初に消した行の保ちたい列（Neovim は行ごとの `:d` の前にそこへ動く）
+        if let Some(&first) = deleted.first() {
+            let kept = self.kept_landing(self.cursor()).on(&self.text, first);
+            self.change_from(kept);
+        }
         // 行ごとの `:d` と同じく、消した行を順に番号のレジスタへ入れる（名前のないレジスタには最後に消した行が
         // 残る。Vim と同じ）
         for line in deleted {

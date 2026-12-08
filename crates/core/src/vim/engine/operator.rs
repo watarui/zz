@@ -123,7 +123,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         } else {
             self.text.first_non_blank(last)
         };
-        self.apply_operator(operator, cursor, target, MotionKind::Linewise, false);
+        // 元に戻す段が覚えるカーソルは、範囲の頭（`cc` `guu` はカーソルと最初の空白でない文字の前の方）。`dd` だけは
+        // 打つ前のカーソル（Neovim と同じ。`target` は消したあとのカーソルにも使うので変えない）
+        let change_from = (operator == Operator::Delete).then_some(cursor);
+        self.apply_operator_from(
+            operator,
+            (cursor, target),
+            MotionKind::Linewise,
+            false,
+            change_from,
+        );
     }
 
     /// 行をまたぐ文字単位の範囲 `lower..upper`（終わりは `last_line`）の始まりより前と終わりより後ろが空白だけか。
@@ -238,6 +247,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         kind: MotionKind,
         visual: bool,
     ) {
+        self.apply_operator_from(operator, (from, to), kind, visual, None);
+    }
+
+    /// [`Self::apply_operator`] と同じ。元に戻す段が覚えるカーソル（変える前のカーソル）は `change_from`
+    /// （`None` なら範囲の頭: 打つ前のカーソルと行き先の前の方。Neovim は当てる前にカーソルをそこへ動かす）。
+    /// ヤンクと整形（`gq` `gw`。Neovim は元に戻すためにカーソルを戻す）は、打つ前のカーソルのまま
+    fn apply_operator_from(
+        &mut self,
+        operator: Operator,
+        (from, to): (usize, usize),
+        kind: MotionKind,
+        visual: bool,
+        change_from: Option<usize>,
+    ) {
         let Some((to, mut kind, forced)) = self.apply_force(operator, (from, to), kind, visual)
         else {
             return;
@@ -251,6 +274,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             recording.operated = true;
         }
         let (lower, mut upper) = (from.min(to), from.max(to));
+        if !matches!(
+            operator,
+            Operator::Yank | Operator::Format | Operator::FormatKeepCursor
+        ) {
+            self.change_from(change_from.unwrap_or(lower));
+        }
         let (first_line, mut last_line) = (self.text.line(lower), self.text.line(upper));
         // 排他的なモーションの終わりを前の行までに縮めたか（Neovim の `end_adjusted`。`gq}` のカーソル）
         let mut end_adjusted = false;
