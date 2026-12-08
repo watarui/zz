@@ -287,15 +287,9 @@ impl DocumentView {
         // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
         let edits = effects.iter().any(VimEffect::edits_text);
         let scrolls = effects.iter().any(scrolls_view);
-        self.open_typing_step(cx);
-        if edits {
-            self.begin_history_step(cx);
-        }
+        self.begin_vim_effects(edits, cx);
         self.apply_all(effects, window, cx);
-        if edits {
-            self.commit_history_step(cx);
-        }
-        self.close_typing_step(cx);
+        self.end_vim_effects(edits, cx);
         // キーでカーソルが動いたら、上下に余白を空けて見せる。スクロールの依頼（`Ctrl-E` `zt` など）があれば、
         // Vim がその表示の中で余白を空けた所にカーソルを置いているので、表示はその依頼に任せる
         if follows_keys(&event) && !scrolls && self.shown_cursor(cx) != cursor_before {

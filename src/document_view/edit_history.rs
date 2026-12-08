@@ -44,7 +44,7 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
 use zz_core::text::history::{CursorBefore, EditHistory, PatchError, Replay, Revision, TextPatch};
-use zz_core::vim::ModeKind;
+use zz_core::vim::UndoGroups;
 
 use super::DocumentView;
 use super::notices::Severity;
@@ -80,8 +80,8 @@ pub(super) struct EditRecorder {
     stale: usize,
     /// 最後に見たカーソルと、そのときの版（テキストを変えずにカーソルが動いたかを見る）
     cursor: Option<(Revision, usize)>,
-    /// Insert・置換モードの段の区切りを開いているか（[`DocumentView::open_typing_step`]）
-    typing: bool,
+    /// Vim で動かすときの段のまとまり（キー 1 つの依頼・Insert・置換モードの間。[`DocumentView::begin_vim_effects`]）
+    groups: UndoGroups,
     /// 知らせの範囲が写しと合わず、写しとの差分で記録し直した回数（記録し損ねた編集がある印。テストでは 0）
     resynced: usize,
 }
@@ -94,7 +94,7 @@ impl EditRecorder {
             last: text,
             stale: 0,
             cursor: None,
-            typing: false,
+            groups: UndoGroups::default(),
             resynced: 0,
         }
     }
@@ -356,50 +356,54 @@ impl DocumentView {
         self.history.history.end_group();
     }
 
-    /// Vim の Insert・置換モードに入ったなら、抜けるまでの編集を 1 段にする区切りを開く（Vim に渡したキーの依頼を
-    /// 当てる前に呼ぶ。入ったキーの編集も同じ段に入る: `cw` の消す編集）。
-    ///
-    /// Insert モードの `Ctrl-O` は Normal モードのコマンドを 1 つ待つ間に区切りを閉じ、戻ったら開き直す（Neovim と同じく、
-    /// `Ctrl-O` の前と後は別の段）
-    pub(super) fn open_typing_step(&mut self, cx: &mut Context<Self>) {
-        if self.types_in_vim() && !self.history.typing {
-            self.history.typing = true;
-            self.begin_history_step(cx);
-        }
+    /// Vim に渡したキーの依頼を当てる前に、段のまとまりを開く（[`UndoGroups::before_effects`]。`edits` は依頼に
+    /// テキストを変えるものがあるか）。それまでの編集は、まとまりの外のものとして先に記録する
+    pub(super) fn begin_vim_effects(&mut self, edits: bool, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        let mode = self.active_vim_mode();
+        let recorder = &mut self.history;
+        recorder
+            .groups
+            .before_effects(&mut recorder.history, mode, edits);
     }
 
-    /// Vim の Insert・置換モードを抜けた（Vim を使わない設定に切り替えた）なら、開いている区切りを閉じる（Vim に
-    /// 渡したキーの依頼を当てたあとに呼ぶ。抜ける Esc で当てる編集も同じ段に入る）
+    /// Vim に渡したキーの依頼を当てたあとに、段のまとまりを閉じる（[`UndoGroups::after_effects`]）。まとまりの中の
+    /// 編集を記録してから閉じる
+    pub(super) fn end_vim_effects(&mut self, edits: bool, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        let mode = self.active_vim_mode();
+        let recorder = &mut self.history;
+        recorder
+            .groups
+            .after_effects(&mut recorder.history, mode, edits);
+    }
+
+    /// Vim の Insert・置換モードを抜けた（Vim を使わない設定に切り替えた）なら、開いている打つモードのまとまりを
+    /// 閉じる。まとまりの中の編集を記録してから閉じる
     pub(super) fn close_typing_step(&mut self, cx: &mut Context<Self>) {
-        if !self.types_in_vim() && self.history.typing {
-            self.history.typing = false;
-            self.commit_history_step(cx);
-        }
+        self.catch_up_history(cx);
+        let mode = self.active_vim_mode();
+        let recorder = &mut self.history;
+        recorder.groups.leave_typing(&mut recorder.history, mode);
     }
 
     /// Vim の Insert・置換モードで、Vim の外（矢印キー・マウス）でテキストを変えずにカーソルが `from` から動いた:
-    /// 元に戻す段を切る（区切りは開いたまま、次の編集から新しい段。Neovim と同じく、動く前と後の入力は別々に
+    /// 元に戻す段を切る（まとまりは開いたまま、次の編集から新しい段。Neovim と同じく、動く前と後の入力は別々に
     /// 戻る）。Insert モードなら Vim にも知らせる（`.` の記録を区切る）
     pub(super) fn moved_while_typing(&mut self, from: usize, cx: &mut Context<Self>) {
-        if !self.history.typing {
+        let recorder = &mut self.history;
+        if !recorder.groups.cut(&mut recorder.history) {
             return;
         }
         log::debug!("moved in insert mode from {from}: cut the undo step");
-        self.history.history.cut();
         self.tell_vim_insert_moved(from, cx);
     }
 
-    /// Vim の Insert・置換モードで打っている途中（区切りを開いている）なら、次の編集から新しい段にする
-    /// （区切りは開いたまま。[`DocumentView::rewrite_text`] が、書き換えのあとに打つ分を書き換えと別の段にする）
+    /// Vim の Insert・置換モードで打っている途中（まとまりを開いている）なら、次の編集から新しい段にする
+    /// （まとまりは開いたまま。[`DocumentView::rewrite_text`] が、書き換えのあとに打つ分を書き換えと別の段にする）
     pub(super) fn cut_typing_step(&mut self) {
-        if self.history.typing {
-            self.history.history.cut();
-        }
-    }
-
-    /// Vim のキーで動かしていて、Insert・置換モードか
-    fn types_in_vim(&self) -> bool {
-        self.active_vim_mode().is_some_and(ModeKind::types_text)
+        let recorder = &mut self.history;
+        recorder.groups.cut(&mut recorder.history);
     }
 
     /// 次の編集を新しい段にする（保存した。区切りの中では何もしない）。それまでの編集を記録してから切り、

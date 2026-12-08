@@ -23,6 +23,7 @@ pub mod ledger;
 mod number;
 mod state;
 mod text;
+mod undo_groups;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod harness;
@@ -48,6 +49,7 @@ pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use label_jump::JumpTarget;
 pub use state::Settings;
+pub use undo_groups::UndoGroups;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
