@@ -18,7 +18,7 @@ use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext};
 use zz_core::app::find::BarState;
 
 use super::super::DocumentView;
-use super::super::editor::SCROLL_MARGIN;
+use super::super::editor::{SCROLL_MARGIN, display_row};
 use super::super::status_bar::MODE_BADGE_ID;
 use super::find_bar::find_and_replace;
 use super::{act, keys, open, open_untitled, press, primary, summary, without_vim};
@@ -500,8 +500,24 @@ fn undo_from_the_menu_shows_the_change_with_the_margin(cx: &mut TestAppContext) 
 
 /// 今のウインドウの高さを `ratio` 倍にする（幅はそのまま）
 fn lower_window(cx: &mut VisualTestContext, ratio: f32) {
+    resize_window(cx, 1.0, ratio);
+}
+
+/// 今のウインドウの幅を `width` 倍、高さを `height` 倍にする（1 度に変える）
+fn resize_window(cx: &mut VisualTestContext, width: f32, height: f32) {
     let viewport = cx.update(|window, _| window.viewport_size());
-    cx.simulate_resize(gpui_kit::size(viewport.width, viewport.height * ratio));
+    cx.simulate_resize(gpui_kit::size(
+        viewport.width * width,
+        viewport.height * height,
+    ));
+}
+
+/// `l1`〜`l{count}` に、折り返す長さの語を続けた行（最後に改行）
+fn long_lines(count: usize) -> String {
+    let lines: Vec<String> = (1..=count)
+        .map(|line| format!("l{line} {}", "wrapping words ".repeat(8)))
+        .collect();
+    lines.join("\n") + "\n"
 }
 
 /// ウインドウを低くしても、見えていたカーソルは上下に 3 段を空けて見えたまま（Vim は画面の大きさが変わっても
@@ -636,4 +652,82 @@ fn arrow_keys_after_the_wheel_go_back_to_the_cursor_with_the_margin(cx: &mut Tes
     let (view, cx) = open(cx, "a.txt", &numbered(200), without_vim);
     keys(cx, &"<down>".repeat(99));
     keys_after_the_wheel_go_back_to_the_cursor(&view, cx, "<down>", "<up>");
+}
+
+/// カーソルの段（折り返したあとの画面の行。0 始まり）
+fn cursor_row(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| {
+        display_row(view.editor.read(cx), view.shown_cursor(cx))
+    })
+}
+
+/// 幅と高さを 1 度に変えて折り返しが変わり、カーソルの段が増えても、見えていたカーソルは下に 3 段を空けて
+/// 見えたまま。前に見えていたかは、前の描画で覚えたもので決める（新しい折り返しの段を前の高さで見ると、
+/// 狭めて段が増えたカーソルを「前から見えていなかった」とみなし、画面の外へ出したままにしていた）
+#[gpui_kit::test]
+fn narrowing_and_lowering_the_window_keeps_a_wrapped_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    keys(cx, "60G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    resize_window(cx, 0.3, 0.9);
+    let after = room(&view, cx);
+    assert!(
+        after.row > before.row,
+        "折り返しで段が増えていない: {after:?}"
+    );
+    assert_eq!(after.below, SCROLL_MARGIN, "{after:?}");
+}
+
+/// 幅と高さを 1 度に変えて折り返しが減り、カーソルの段が減って画面の上へ外れても、見えていたカーソルは上に
+/// 3 段を空けて見えたまま（低くなって隠れるのは下の端だけだが、折り返しが変わると上の端からも外れる）
+#[gpui_kit::test]
+fn widening_and_lowering_the_window_keeps_a_wrapped_cursor_in_view(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    resize_window(cx, 0.3, 1.0);
+    keys(cx, "60G");
+    let before = room(&view, cx);
+    assert_eq!(before.below, SCROLL_MARGIN, "{before:?}");
+    resize_window(cx, 1.0 / 0.3, 0.9);
+    let after = room(&view, cx);
+    assert!(
+        after.row < before.row,
+        "折り返しで段が減っていない: {after:?}"
+    );
+    assert_eq!(after.above, SCROLL_MARGIN, "{after:?}");
+}
+
+/// 幅と高さを 1 度に変えて折り返しが減り、画面の外へ出していたカーソルの段が前の高さの内に入っても、
+/// 前の描画で見えていなかったのでカーソルへ戻らない
+#[gpui_kit::test]
+fn widening_and_lowering_the_window_leaves_a_wrapped_cursor_scrolled_away(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &long_lines(200));
+    resize_window(cx, 0.3, 1.0);
+    let rows = room(&view, cx);
+    let rows = rows.below + rows.above + 1;
+    // 広げると（1 行 1 段）カーソルの段が、少し低くした画面の下の余白にかかる行。狭い今は 2 段以上に折り返す
+    let line = rows - 2;
+    keys(cx, &format!("{line}G"));
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(0.0, cx));
+    });
+    cx.update(TestWindowExt::render_frame);
+    assert!(
+        cursor_row(&view, cx) >= rows,
+        "カーソルが画面の内にある（前提）"
+    );
+    resize_window(cx, 1.0 / 0.3, 0.95);
+    cx.update(TestWindowExt::render_frame);
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_row(&view, cx),
+        line - 1,
+        "1 行 1 段に戻っていない（前提）"
+    );
+    let scroll = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_y_f64());
+    assert!(scroll.abs() < f64::EPSILON, "カーソルへ戻った: {scroll}");
 }

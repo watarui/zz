@@ -196,16 +196,39 @@ enum RevealPlan {
 /// 高くなってもそのまま残り、上が隠れて下が空くのを防ぐ）。詰めるのは高くなった分までで、利用者がホイールで
 /// 最後の行より下へ自分で空けた分は残す。
 ///
-/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）は、前は見えていたカーソルの下の余白が欠けたなら、
-/// 上下に余白を空けて見せ直す（[`Shrunk`]）。見せ直した位置は次の描画から当たる（1 回だけ前の位置で描く）
+/// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）は、前の描画で見えていたカーソルが外れたか、
+/// 下の余白が欠けたなら、上下に余白を空けて見せ直す（[`Shrunk`]）。見せ直した位置は次の描画から当たる
+/// （1 回だけ前の位置で描く）
 #[derive(Debug, Default)]
 pub(super) struct LayoutWatch {
     /// 前の描画の本文の枠（エディタコンポーネントが行を並べる所）の高さ
     height: Option<Pixels>,
+    /// 前の描画で、カーソルの段が全部見えていたか（幅も変わると折り返しで段が動くので、今の配置からは決められない）
+    cursor: Sight,
     /// まだ配置していないときに頼まれた、見せる位置
     pending: Option<usize>,
     /// 検索バーを開いた・閉じた: 次の配置で本文が高くなっていたら、最後の行より下の余分な空きを詰める
     fit: bool,
+}
+
+/// カーソルの段が全部見えているか（[`LayoutWatch`] が前の描画のものを覚える）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Sight {
+    /// 見えていない（上下の端で欠けている・ホイールで外へ出した）か、まだ配置していない
+    #[default]
+    Hidden,
+    Shown,
+}
+
+impl Sight {
+    /// 見えている所 `screen` で、カーソルの段 `row` が全部見えているか
+    fn of(screen: &Screen, row: usize) -> Self {
+        if screen.full_rows().contains(&row) {
+            Self::Shown
+        } else {
+            Self::Hidden
+        }
+    }
 }
 
 /// 本文が低くなったとき（ウインドウを低くした・検索バーを開いた）、前に見えていたカーソルを見せ直すか
@@ -218,8 +241,23 @@ enum Shrunk {
     RevealCursor,
 }
 
+impl Shrunk {
+    /// 前の描画で見えていたカーソル（今の段は `row`）が、本文の枠が低くなった今の `screen` で外れたか、
+    /// その下の [`scroll_margin`] の段が欠けたなら見せ直す。低くなって隠れるのは下の端だけなので、下の余白が
+    /// 残っていれば動かさない（上の端のカーソルを、上の余白のために動かさない）。幅も変わって折り返しで段が
+    /// 減ると、カーソルは上の端からも外れる
+    fn after(screen: &Screen, row: usize) -> Self {
+        let lost_bottom = screen.full_rows().end < row + scroll_margin(screen.rows()) + 1;
+        if Sight::of(screen, row) == Sight::Hidden || lost_bottom {
+            Self::RevealCursor
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 /// `offset`（テキストの長さで切る）のある段（折り返したあとの画面の行。0 始まり）
-fn display_row(state: &EditorState, offset: usize) -> usize {
+pub(super) fn display_row(state: &EditorState, offset: usize) -> usize {
     let text = RopeText(state.text());
     let offset = offset.min(text.len());
     let line = text.line_of(offset);
@@ -667,10 +705,17 @@ impl DocumentView {
             return false;
         };
         let last = self.layout_watch.height.replace(height);
+        // 前に見えていたかは、前の描画で覚えたもので決める（幅も変わると折り返しで段が動くので、今の段を
+        // 前の高さで見ても決められない）
+        let now = self.cursor_on_screen(cx);
+        let sight = now.map_or(Sight::Hidden, |(screen, row)| Sight::of(&screen, row));
+        let seen = std::mem::replace(&mut self.layout_watch.cursor, sight);
         let grown = last.map_or(px(0.), |last| (height - last).max(px(0.)));
         let fit = std::mem::take(&mut self.layout_watch.fit) && grown > px(0.);
-        let shrunk = match last {
-            Some(last) if height < last => self.shrunk(last, cx),
+        let shrunk = match (last, now) {
+            (Some(last), Some((screen, row))) if height < last && seen == Sight::Shown => {
+                Shrunk::after(&screen, row)
+            }
             _ => Shrunk::Keep,
         };
         // 配置する前に頼まれた位置は、初めての配置で見せる（前の高さがないので、高くなって詰めることはない）
@@ -691,29 +736,13 @@ impl DocumentView {
         true
     }
 
-    /// 本文の枠が `last` の高さから低くなったとき、カーソルの段が低くなる前に全部見えていて、今はその下の
-    /// [`scroll_margin`] の段が欠けたなら [`Shrunk::RevealCursor`]（見せ直す）。低くなって隠れるのは下の端だけ
-    /// なので、下の余白が残っていれば動かさない（上の端のカーソルを、上の余白のために動かさない）。前から
-    /// 見えていなければ [`Shrunk::Keep`]
-    fn shrunk(&self, last: Pixels, cx: &App) -> Shrunk {
-        if self.shows_table() {
-            return Shrunk::Keep;
-        }
+    /// 今の配置で見えている所と、カーソルの段（まだ描いていなければ `None`）
+    fn cursor_on_screen(&self, cx: &App) -> Option<(Screen, usize)> {
         let state = self.editor.read(cx);
-        let (Some(line_height), Some(screen)) = (state.line_height(), Screen::of(state)) else {
-            return Shrunk::Keep;
-        };
-        let row = display_row(state, self.shown_cursor(cx));
-        let before = Screen {
-            height: f64::from(f32::from(last)) / f64::from(f32::from(line_height)),
-            ..screen
-        };
-        let lost_bottom = screen.full_rows().end < row + scroll_margin(screen.rows()) + 1;
-        if before.full_rows().contains(&row) && lost_bottom {
-            Shrunk::RevealCursor
-        } else {
-            Shrunk::Keep
-        }
+        Some((
+            Screen::of(state)?,
+            display_row(state, self.shown_cursor(cx)),
+        ))
     }
 
     /// 本文に重ねる大きさ 0 の `canvas`。エディタコンポーネントがこの描画で配置したあと（prepaint）に
