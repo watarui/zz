@@ -7,13 +7,15 @@ use std::sync::Arc;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::encoding::{FileMode, TextEncoding};
+use zz_core::vim::ModeKind;
 
 use super::{
-    count_close_requests, message, open_in, open_untitled, plain_table, save, shows, text,
-    text_cursor,
+    count_close_requests, message, mode, open_in, open_untitled, plain_table, save, selected,
+    shows, text, text_cursor, without_vim,
 };
+use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::keys;
+use crate::test_support::{act, keys, press, primary};
 
 // MARK: ファイルの保存・開き直し・アクセス権（外界は記憶だけの MemoryHost）
 
@@ -277,6 +279,117 @@ fn saving_while_typing_at_the_end_keeps_the_cursor_on_the_line(cx: &mut TestAppC
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
     keys(cx, "d<esc>");
     assert_eq!(text(&view, cx), "abcd\n");
+}
+
+/// Insert モードの途中で保存して足しても、打鍵の区切りは切らない: 回数つきの `A` の回数も、`.` で繰り返す入力も
+/// 保存の前後をつないだもの。足した改行は打っている段に入り、抜けてから `u` 1 回で入力ごと戻る
+#[gpui_kit::test]
+fn saving_in_insert_mode_keeps_the_count_and_the_repeat(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "x"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    keys(cx, "3Aab");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"xab\n".to_vec()));
+    keys(cx, "c<esc>");
+    assert_eq!(text(&view, cx), "xabcabcabc\n");
+    keys(cx, ".");
+    assert_eq!(text(&view, cx), "xabcabcabcabcabcabc\n");
+    keys(cx, "uu");
+    assert_eq!(text(&view, cx), "x");
+}
+
+/// 足しても選択は動かさない: Vim を使わないときの Shift+矢印の選択は、向きごと残る
+#[gpui_kit::test]
+fn saving_keeps_a_selection_and_its_direction(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        without_vim(config);
+        add_final_newline(config);
+    });
+    keys(cx, "<right><right><s-left><s-left>");
+    assert_eq!(selected(&view, cx), 0..2);
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\ncd\n".to_vec()));
+    assert_eq!(selected(&view, cx), 0..2);
+    // 動く側の端は左のまま（Shift+→ で縮む）
+    keys(cx, "<s-right>");
+    assert_eq!(selected(&view, cx), 1..2);
+}
+
+/// 足しても、次の同じ語を選んで足した選択（複数のカーソル）は残る。続けて次の出現を足せ、打つとまとめて書き換える
+#[gpui_kit::test]
+fn saving_keeps_the_added_occurrences(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "foo bar foo baz foo"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        without_vim(config);
+        add_final_newline(config);
+    });
+    press(cx, &primary("d"));
+    press(cx, &primary("d"));
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/a.txt"),
+        Some(b"foo bar foo baz foo\n".to_vec())
+    );
+    press(cx, &primary("d"));
+    keys(cx, "X");
+    assert_eq!(text(&view, cx), "X bar X baz X\n");
+}
+
+/// 足しても Vim の Visual モードの選択は動かさない（Vim の外で選択が変わったと取り違えない）。矩形選択も
+#[gpui_kit::test]
+fn saving_keeps_the_visual_selection(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    keys(cx, "vl");
+    save(&view, cx);
+    assert_eq!(text(&view, cx), "ab\ncd\n");
+    assert_eq!(
+        (mode(&view, cx), selected(&view, cx)),
+        (ModeKind::Visual, 0..2)
+    );
+    keys(cx, "d");
+    assert_eq!(text(&view, cx), "\ncd\n");
+
+    let host = Arc::new(MemoryHost::default().with_file("/w/b.txt", "ab\ncd"));
+    let (view, cx) = open_in(cx, &host, "/w/b.txt", add_final_newline);
+    keys(cx, "<c-v>jl");
+    save(&view, cx);
+    assert_eq!(mode(&view, cx), ModeKind::VisualBlock);
+    keys(cx, "d");
+    assert_eq!(text(&view, cx), "\n\n");
+}
+
+/// 書けなかったら足さない（本文は変えず、変更のなかったタブは変更なしのまま）
+#[gpui_kit::test]
+fn a_failed_save_does_not_add_a_final_newline(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/locked.txt", "ab")
+            .with_unwritable("/w/locked.txt"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/locked.txt", add_final_newline);
+    save(&view, cx);
+    assert!(message(&view, cx).1);
+    assert_eq!(text(&view, cx), "ab");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    assert_eq!(host.bytes("/w/locked.txt"), Some(b"ab".to_vec()));
+}
+
+/// 読み取り専用で止めた保存では本文を変えない。`:w!` で押し切って書くときも足さない（利用者の編集を止めている）
+#[gpui_kit::test]
+fn a_read_only_tab_does_not_get_a_final_newline(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    act(cx, ToggleReadOnly);
+    save(&view, cx);
+    assert!(message(&view, cx).1);
+    assert_eq!(text(&view, cx), "ab");
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, ":w!<enter>");
+    assert!(message(&view, cx).0.starts_with("Saved"));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"ab".to_vec()));
+    assert_eq!(text(&view, cx), "ab");
 }
 
 /// 既定（`keep`）では足さない

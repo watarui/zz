@@ -7,9 +7,11 @@
 //! 別のファイルへの名前を付けて保存は、読み取り専用のタブでも通し、ほかで書き換えられたかも確かめない
 //! （[`Document::judge_write`](zz_core::app::document::Document::judge_write)）。
 //!
-//! 設定で、書く前に本文の末尾に改行を足す（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
-//! 足すのは書くと決めたあと（止めた保存では本文を変えない）。
+//! 設定で、本文の末尾に改行を足して書く（[`Document::adds_final_newline`](zz_core::app::document::Document::adds_final_newline)）。
+//! 本文に足すのは書けたあと（止めた保存・書けなかった保存では本文を変えない）。
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -18,8 +20,9 @@ use zz_core::app::document::{
     Changes, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
 use zz_core::sheet::line_endings;
-use zz_core::vim::Overwrite;
+use zz_core::vim::{ModeKind, Overwrite};
 
+use super::editor::TextChange;
 use super::notices::Severity;
 use super::{DocumentView, DocumentViewEvent};
 use crate::i18n::tf;
@@ -171,25 +174,33 @@ impl DocumentView {
             self.show_notice(&DocumentNotice::SaveBlocked);
             return false;
         }
-        // 末尾に改行を足す設定なら、書く前に本文にも足す（ふつうの編集の 1 段なので元に戻せ、書いた中身と画面が
-        // そろう。カーソルは動かさない）
-        if self
-            .document
-            .adds_final_newline(&self.text(cx), &self.config)
-            && self.rewrite_text(|text| format!("{text}\n"), window, cx) == Verdict::Allow
-        {
-            log::debug!("save: added a newline at the end of the text");
-        }
         let encoding = self.document.encoding();
         // 保存の前と後の打鍵を 1 段にまとめない（保存した版を履歴に残し、元に戻して保存した時に戻れるように）
         let revision = self.seal_history(cx);
         let text = self.text(cx);
+        // 末尾に改行を足す設定なら、足したものを書く。本文に足すのは書けたあと（書けなければ本文を変えない）
+        let final_newline = self.document.adds_final_newline(&text, &self.config);
+        let written: Cow<'_, str> = if final_newline {
+            Cow::Owned(format!("{text}\n"))
+        } else {
+            Cow::Borrowed(&text)
+        };
         // 変わっていない行は、読み込んだときの改行コードのまま書く（比べるのは上限の時刻まで）
         let deadline = Instant::now() + line_endings::TIME_LIMIT;
-        let line_endings = self.document.save_line_endings(&text, Some(deadline));
-        match self.host.save_file(&path, &text, encoding, &line_endings) {
+        let line_endings = self.document.save_line_endings(&written, Some(deadline));
+        match self
+            .host
+            .save_file(&path, &written, encoding, &line_endings)
+        {
             Ok(()) => {
-                let original_line_endings = self.document.after_save(&text, &line_endings);
+                // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版
+                let revision = if final_newline {
+                    self.append_final_newline(window, cx);
+                    self.seal_history(cx)
+                } else {
+                    revision
+                };
+                let original_line_endings = self.document.after_save(&written, &line_endings);
                 self.show_notice_text(tf!("Saved {}", path.display()), Severity::Info);
                 let detected = crate::languages::detect_path(&path);
                 // 次の保存は、いま書いたものと比べる
@@ -215,6 +226,56 @@ impl DocumentView {
                 false
             }
         }
+    }
+
+    /// 書けたあとで、本文の末尾にも改行を足す（ふつうの編集なので元に戻せる。Vim の Insert モードの途中なら、
+    /// 打っている段に入る）。
+    ///
+    /// 選択とカーソルは動かさない: 末尾に足すので位置はずれないが、エディタコンポーネントは編集した所へカーソルを
+    /// 寄せて選択を 1 つにするので、足す前の選択に戻す。エディタコンポーネントから選択の一覧は読めないので、戻せる
+    /// のは今の選択（向きも）と、zz が覚えている矩形選択・次の同じ語を選んで足した選択。
+    /// Vim の外でカーソルが動いたことにもしない（Insert モードの回数と `.` の記録を、保存の前後でつなぐ）
+    fn append_final_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (end, active, reversed) = {
+            let state = self.editor.read(cx);
+            (
+                state.text().len(),
+                state.selected_range(),
+                state.is_selection_reversed(),
+            )
+        };
+        let others = self.other_selections(&active);
+        let change = TextChange::Replace {
+            range: end..end,
+            text: "\n",
+        };
+        if self.change_text(change, window, cx) == Verdict::Block {
+            return;
+        }
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(active, reversed, cx);
+            for range in others {
+                state.add_selection(range, cx);
+            }
+        });
+        log::debug!("save: added a newline at the end of the text");
+    }
+
+    /// 今の選択 `active` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで
+    /// 足した選択。足した選択は、今の選択がその 1 つのときだけ）
+    fn other_selections(&self, active: &Range<usize>) -> Vec<Range<usize>> {
+        let known = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
+            &self.vim.block
+        } else if self.occurrences.contains(active) {
+            &self.occurrences
+        } else {
+            return Vec::new();
+        };
+        known
+            .iter()
+            .filter(|range| *range != active)
+            .cloned()
+            .collect()
     }
 
     /// `path` に書くのを通すか（読み取り専用のタブのファイルへの上書きを止める）

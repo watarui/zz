@@ -436,7 +436,12 @@ impl DocumentView {
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
         self.preview_text_changed(cx);
-        self.occurrences.clear();
+        // 次の同じ語を選んで足した選択は、テキストが変わると古くなる（打つと、書き換えた所へカーソルが動く）。
+        // 今の選択がまだその 1 つなら残す（保存で末尾に改行を足し、選択を戻したとき）
+        let selection = self.editor.read(cx).selected_range();
+        if !self.occurrences.contains(&selection) {
+            self.occurrences.clear();
+        }
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
             let view = cx.entity().downgrade();
