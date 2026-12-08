@@ -434,11 +434,12 @@ impl Test<'_> {
 
 impl Scoped {
     fn accepts(&self, value: &str) -> bool {
-        // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない。大小は比べない）
-        if let FilterPattern::Regex(_) | FilterPattern::Invalid(_) = self.operand {
+        // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない。大小は比べない）。
+        // 正しくない正規表現の語は、表に当てるときに `Bound::Never` にしてあるので、ここには来ない
+        if let FilterPattern::Regex(regex) = &self.operand {
             return match self.operator {
-                Operator::Contains | Operator::Equal => self.operand.found_in(value),
-                Operator::NotEqual => !self.operand.found_in(value),
+                Operator::Contains | Operator::Equal => regex.is_match(value),
+                Operator::NotEqual => !regex.is_match(value),
                 _ => false,
             };
         }
@@ -851,6 +852,33 @@ mod tests {
             let query = cell_query(&text, row, 1);
             assert_eq!(rows_in(&text, &query), [row], "{query:?}");
         }
+    }
+
+    /// 幅の広い表（27 列）: `Z` の次の `AA` が 27 列目に当たり、その次の `AB` は表にない列
+    #[test]
+    fn two_letter_columns_reach_the_edge_of_a_wide_table() {
+        let row = |first: &str| {
+            std::iter::once(first.to_string())
+                .chain((1..27).map(|column| column.to_string()))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let text = [row("h"), row("x"), row("y")].join("\n") + "\n";
+        let rows = |query: &str| {
+            let sheet = Sheet::parse(&text, Delimiter::Comma);
+            let filter = Filter::parse(query);
+            (filter.rows(&sheet, &text, Some(0)), filter.error(&sheet))
+        };
+        assert_eq!(rows("AA=26"), (vec![1, 2], None));
+        assert_eq!(rows("Z=25"), (vec![1, 2], None));
+        assert_eq!(rows("A=y"), (vec![2], None));
+        assert_eq!(
+            rows("AB=1"),
+            (
+                Vec::new(),
+                Some(FilterError::UnknownColumn("AB".to_string()))
+            )
+        );
     }
 
     /// 見出しの名前が英字の形（`A`）でも、セルから作る条件はそのセルの列の英字で書き、その列を指す
