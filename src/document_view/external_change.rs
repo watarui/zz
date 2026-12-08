@@ -135,13 +135,9 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // テキストが同じなら言語はそのまま（付帯情報も今の言語を使う）なので、判定し直さない
-        let language = match reading {
-            Reading::Unchanged => self.document.language().clone(),
-            Reading::Asked | Reading::ChangedElsewhere { .. } => {
-                crate::languages::detect(&path, &document.text)
-            }
-        };
+        // 同じファイルを読み直すだけなので、言語はそのまま（言語のメニューで選んだものも保つ）。ファイルの名前と
+        // 中身から決め直さない
+        let language = self.document.language().clone();
         self.send_document(
             DocumentEvent::Loaded {
                 path,

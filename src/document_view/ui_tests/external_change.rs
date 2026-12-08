@@ -676,6 +676,49 @@ fn returning_reloads_a_previewed_markdown_tab(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
+/// 言語のメニューで選んだ言語は、中身が変わった読み直し（戻ったとき・`:e!`・文字コードを指定して開き直す）でも
+/// 保つ（読み直しは編集ではない。ファイルの名前と中身から決め直さない）
+#[gpui_kit::test]
+fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+    use zz_core::encoding::TextEncoding;
+
+    use super::super::FileAction;
+
+    fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |view, _| view.document.language().name().to_string())
+    }
+
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "{\"a\": 1}\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let json = crate::languages::current().by_name("JSON").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choice = LanguageChoice::of(&json, false);
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(language(&view, cx), "JSON");
+
+    host.write_file("/w/a.txt", "{\"a\": 2}\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "{\"a\": 2}\n");
+    assert_eq!(language(&view, cx), "JSON");
+
+    host.write_file("/w/a.txt", "{\"a\": 3}\n");
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "{\"a\": 3}\n");
+    assert_eq!(language(&view, cx), "JSON");
+
+    host.write_file("/w/a.txt", "{\"a\": 4}\n");
+    let reopen = FileAction::Reopen(TextEncoding::Utf8);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(reopen, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "{\"a\": 4}\n");
+    assert_eq!(language(&view, cx), "JSON");
+}
+
 /// 読み取り専用のタブも、変更がなければ読み直す（読み直しは編集ではない）。読み取り専用のまま
 #[gpui_kit::test]
 fn returning_reloads_a_read_only_tab(cx: &mut TestAppContext) {
