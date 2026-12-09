@@ -23,7 +23,10 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
 
-use super::{TextSource, common_prefix};
+use super::{
+    COMPARE_BLOCK, TextSource, common_prefix, common_suffix, floor_char_boundary, same_head,
+    same_tail,
+};
 
 /// 段が持つ文字列のバイト数の合計の上限（置き換える前と後の文字列の長さの和を数える）
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
@@ -87,12 +90,7 @@ impl TextPatch {
         range: Range<usize>,
         new: impl Into<String>,
     ) -> Result<Self, PatchError> {
-        if range.start > range.end || range.end > text.len() {
-            return Err(PatchError::OutOfRange);
-        }
-        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
-            return Err(PatchError::NotCharBoundary);
-        }
+        check_range(text, &range)?;
         Ok(Self {
             offset: range.start,
             old: text.slice(range),
@@ -111,6 +109,9 @@ impl TextPatch {
     /// - 行の途中で同じ文字は削らない（`cat` を `cow` にしたなら `c` から）
     /// - 前と後で同じ末尾は削る
     ///
+    /// 削る所は、置き換える範囲を塊ずつ読んで比べて決め、削ったあとの分だけを写す（全体を置き換える頼みで 1 字だけ
+    /// 違っても、大きなテキストの全部は写さない）
+    ///
     /// # Errors
     ///
     /// [`Self::new`] と同じ
@@ -120,38 +121,47 @@ impl TextPatch {
         new: &str,
         saved: SavedLines,
     ) -> Result<Self, PatchError> {
-        let start = range.start;
-        let whole = Self::new(text, range, new)?;
         if saved == SavedLines::Range {
-            return Ok(Self { saved, ..whole });
+            return Ok(Self {
+                saved,
+                ..Self::new(text, range, new)?
+            });
         }
-        let (old, new) = (whole.old.as_str(), whole.new.as_str());
-        let common = common_prefix(old, new);
-        let mut head = old[..common].rfind('\n').map_or(0, |newline| newline + 1);
+        check_range(text, &range)?;
+        let start = range.start;
+        // 前と後で同じ頭（ここまでは前と後が同じバイトなので、`new` で見てよい）
+        let common = same_head_in(text, range.clone(), new);
+        let mut head = new[..common].rfind('\n').map_or(0, |newline| newline + 1);
         if head > 0 || text.line_start(text.line_of(start)) == start {
-            head += old[head..common]
+            head += new[head..common]
                 .bytes()
                 .take_while(|&byte| byte == b' ' || byte == b'\t')
                 .count();
         }
-        let room = old.len().min(new.len()) - head;
-        let mut tail = old
-            .bytes()
-            .rev()
-            .zip(new.bytes().rev())
-            .take(room)
-            .take_while(|(a, b)| a == b)
-            .count();
-        // 同じ末尾の頭が文字の途中なら、前と後のどちらも文字の途中（その文字の残りのバイトが同じ）
-        while !old.is_char_boundary(old.len() - tail) {
-            tail -= 1;
-        }
+        let room = range.len().min(new.len()) - head;
+        let tail = same_tail_in(text, range.clone(), new, room);
         Ok(Self {
             offset: start + head,
-            old: old[head..old.len() - tail].to_string(),
+            old: text.slice(start + head..range.end - tail),
             new: new[head..new.len() - tail].to_string(),
             saved,
         })
+    }
+
+    /// 本当に変わる所: 置き換える前と後で同じ頭と末尾を削った、当てる前のテキストの範囲と、そこに入れる文字列
+    /// （何も変えないパッチなら `None`）。当てた結果はパッチを当てたものと同じ。
+    ///
+    /// エディタコンポーネントに当てるときに使う（大きな置き換えの、変わらない所まで入れ直させない）。履歴に
+    /// 残すパッチは削らない（元に戻したカーソルを置く所は、頼んだ所から決める: [`Self::replacing`]）
+    #[must_use]
+    pub fn changed(&self) -> Option<(Range<usize>, &str)> {
+        let head = common_prefix(&self.old, &self.new);
+        if head == self.old.len() && head == self.new.len() {
+            return None;
+        }
+        let tail = common_suffix(&self.old[head..], &self.new[head..]);
+        let range = self.offset + head..self.offset + self.old.len() - tail;
+        Some((range, &self.new[head..self.new.len() - tail]))
     }
 
     /// 置き換えた位置
@@ -260,6 +270,73 @@ impl TextPatch {
             None => Err(PatchError::NotCharBoundary),
         }
     }
+}
+
+/// 範囲がテキストの中にあり、向きが正しく、端が文字の境界にあるか
+fn check_range<T: TextSource + ?Sized>(text: &T, range: &Range<usize>) -> Result<(), PatchError> {
+    if range.start > range.end || range.end > text.len() {
+        return Err(PatchError::OutOfRange);
+    }
+    if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
+        return Err(PatchError::NotCharBoundary);
+    }
+    Ok(())
+}
+
+/// `text` の `range`（端は文字の境界）と `new` の、先頭から同じ部分のバイト数（文字の途中では切らない）。
+/// 範囲は [`COMPARE_BLOCK`] ずつ写して比べ、違った所で止める（範囲の全部は写さない）
+fn same_head_in<T: TextSource + ?Sized>(text: &T, range: Range<usize>, new: &str) -> usize {
+    let shared = range.len().min(new.len());
+    let mut len = 0;
+    while len < shared {
+        let window = (shared - len).min(COMPARE_BLOCK);
+        // 塊の終わりが文字の途中なら、手前の境界まで縮める（次の塊は文字の頭から）
+        let start = range.start + len;
+        let end = floor_char_boundary(text, start + window);
+        if end == start {
+            break;
+        }
+        let block = text.slice(start..end);
+        let same = same_head(block.as_bytes(), &new.as_bytes()[len..]);
+        len += same;
+        if same < block.len() {
+            break;
+        }
+    }
+    // `new` の文字の境目なら、範囲でも境目（そこまでは同じバイトで、どちらもそこで文字が終わっている）
+    while !new.is_char_boundary(len) {
+        len -= 1;
+    }
+    len
+}
+
+/// `text` の `range`（端は文字の境界）と `new` の、末尾から同じ部分のバイト数（`limit` まで。文字の途中では
+/// 切らない）。範囲は [`COMPARE_BLOCK`] ずつ後ろから写して比べ、違った所で止める
+fn same_tail_in<T: TextSource + ?Sized>(
+    text: &T,
+    range: Range<usize>,
+    new: &str,
+    limit: usize,
+) -> usize {
+    let mut len = 0;
+    while len < limit {
+        let end = range.end - len;
+        let window = (limit - len).min(COMPARE_BLOCK);
+        // 塊の頭が文字の途中なら、手前の境界から始める（少し長い。`limit` を越えた分はあとで切る。次の塊の
+        // 終わりは文字の頭）
+        let block = text.slice(floor_char_boundary(text, end - window)..end);
+        let same = same_tail(block.as_bytes(), &new.as_bytes()[..new.len() - len]);
+        len += same;
+        if block.is_empty() || same < block.len() {
+            break;
+        }
+    }
+    let mut len = len.min(limit);
+    // 同じ末尾の頭が文字の途中なら、前と後のどちらも文字の途中（その文字の残りのバイトが同じ）
+    while !new.is_char_boundary(new.len() - len) {
+        len -= 1;
+    }
+    len
 }
 
 /// テキストの状態の番号（[`EditHistory::revision`]）。番号が同じならテキストも同じ（違う番号で同じテキストのことはある）。

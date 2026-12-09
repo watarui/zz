@@ -595,6 +595,141 @@ fn a_requested_replacement_keeps_its_head_inside_the_line() {
     );
 }
 
+/// 本当に変わる所は、頭と末尾の同じ所を文字の境目で削ったもの。何も変えないなら `None`
+#[test]
+fn the_changed_part_drops_the_same_head_and_tail() {
+    let changed = |offset: usize, old: &str, new: &str| {
+        let patch = TextPatch {
+            offset,
+            old: old.to_string(),
+            new: new.to_string(),
+            saved: SavedLines::Range,
+        };
+        patch
+            .changed()
+            .map(|(range, text)| (range, text.to_string()))
+    };
+    assert_eq!(changed(4, "cat", "cow"), Some((5..7, "ow".to_string())));
+    assert_eq!(changed(0, "abc", "abXc"), Some((2..2, "X".to_string())));
+    assert_eq!(changed(0, "aXa", "aa"), Some((1..2, String::new())));
+    assert_eq!(changed(1, "あé", "い©"), Some((1..6, "い©".to_string())));
+    assert_eq!(changed(3, "same", "same"), None);
+    assert_eq!(changed(3, "", ""), None);
+}
+
+/// 頼んだ置き換えのパッチを、範囲の全部を写してから削って作る（前の作り方。塊ずつ比べる今の作り方と比べる）
+fn replacing_by_copying(
+    text: &StringText,
+    range: Range<usize>,
+    new: &str,
+) -> Result<TextPatch, PatchError> {
+    let start = range.start;
+    let whole = TextPatch::new(text, range, new)?;
+    let (old, new) = (whole.old.as_str(), whole.new.as_str());
+    let mut common = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(common) {
+        common -= 1;
+    }
+    let mut head = old[..common].rfind('\n').map_or(0, |newline| newline + 1);
+    if head > 0 || text.line_start(text.line_of(start)) == start {
+        head += old[head..common]
+            .bytes()
+            .take_while(|&byte| byte == b' ' || byte == b'\t')
+            .count();
+    }
+    let room = old.len().min(new.len()) - head;
+    let mut tail = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(old.len() - tail) {
+        tail -= 1;
+    }
+    Ok(TextPatch {
+        offset: start + head,
+        old: old[head..old.len() - tail].to_string(),
+        new: new[head..new.len() - tail].to_string(),
+        saved: SavedLines::Changed,
+    })
+}
+
+/// 塊をいくつもまたぐテキストと、その中の範囲と、範囲の中の 1 か所を変えた置き換え（頭と末尾の同じ所が長い）
+fn long_replacement() -> impl Strategy<Value = (String, Range<usize>, String)> {
+    (
+        "[ab \t\nあé😀]{1,5}",
+        0usize..1_500,
+        any::<(prop::sample::Index, prop::sample::Index)>(),
+        any::<(prop::sample::Index, prop::sample::Index)>(),
+        "[ab \t\nいé©]{0,3}",
+    )
+        .prop_map(|(unit, count, (a, b), (c, d), inserted)| {
+            let text = unit.repeat(count);
+            let pick = |text: &str, a: prop::sample::Index, b: prop::sample::Index| {
+                let boundaries: Vec<usize> = (0..=text.len())
+                    .filter(|&at| text.is_char_boundary(at))
+                    .collect();
+                let (a, b) = (
+                    boundaries[a.index(boundaries.len())],
+                    boundaries[b.index(boundaries.len())],
+                );
+                a.min(b)..a.max(b)
+            };
+            let range = pick(&text, a, b);
+            let old = &text[range.clone()];
+            let inner = pick(old, c, d);
+            let new = format!("{}{inserted}{}", &old[..inner.start], &old[inner.end..]);
+            (text, range, new)
+        })
+}
+
+proptest! {
+    /// 範囲を塊ずつ比べて作ったパッチは、範囲の全部を写してから削ったものと同じ
+    #[test]
+    fn replacing_compares_in_blocks_like_copying_the_whole_range(
+        (text, range, new) in long_replacement(),
+    ) {
+        let text = StringText::new(text);
+        let patch = TextPatch::replacing(&text, range.clone(), &new, SavedLines::Changed);
+        prop_assert_eq!(patch, replacing_by_copying(&text, range, &new));
+    }
+
+    /// 本当に変わる所だけを当てても、パッチを当てたのと同じテキストになる。変わる所はパッチの範囲の中で、
+    /// それ以上縮まない（置き換える前と後の、最初の文字どうし・最後の文字どうしが違う。片方が空なら挿入か削除）
+    #[test]
+    fn applying_only_the_changed_part_gives_the_same_text(
+        (text, range, new) in long_replacement(),
+        saved in prop_oneof![Just(SavedLines::Changed), Just(SavedLines::Range)],
+    ) {
+        let patch = TextPatch::replacing(&StringText::new(text.as_str()), range, &new, saved).unwrap();
+        let mut expected = text.clone();
+        patch.apply(&mut expected).unwrap();
+        let mut applied = text.clone();
+        match patch.changed() {
+            None => prop_assert!(patch.is_noop()),
+            Some((range, replacement)) => {
+                let whole = patch.old_range();
+                prop_assert!(whole.start <= range.start && range.end <= whole.end);
+                let removed = &text[range.clone()];
+                prop_assert!(
+                    removed.is_empty()
+                        || replacement.is_empty()
+                        || (removed.chars().next() != replacement.chars().next()
+                            && removed.chars().last() != replacement.chars().last())
+                );
+                applied.replace_range(range, replacement);
+            }
+        }
+        prop_assert!(applied == expected, "当てたテキストが違う");
+    }
+}
+
 // MARK: 元に戻した・やり直したあとのカーソル
 
 /// `text` の (行, 列)
