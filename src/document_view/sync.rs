@@ -7,7 +7,7 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent, DocumentNotice};
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
@@ -23,6 +23,8 @@ pub(super) struct Applied {
     waiting_soft_wrap: bool,
     /// インデントの線を出すかどうか（言語で決める）
     indent_guides: bool,
+    /// タブの幅（エディタコンポーネントは、同じ幅を入れても描き直す）
+    tab_width: TabWidth,
     /// ハイライトに設定している言語
     language: Language,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -44,6 +46,7 @@ impl Applied {
             soft_wrap: document.soft_wraps(config),
             waiting_soft_wrap: false,
             indent_guides: indent_guides(document.language()),
+            tab_width: document.tab_width(config),
             language: document.language().clone(),
             column_colors,
             #[cfg(test)]
@@ -284,8 +287,8 @@ impl DocumentView {
     }
 
     /// 折り返し・行番号・インデントの線・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
-    /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・スペースとタブの記号は、
-    /// こちらで変わったときに限る）
+    /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・タブの幅・スペースとタブの
+    /// 記号は、こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
         // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
@@ -315,9 +318,14 @@ impl DocumentView {
         let invisibles = self.document.shows_invisibles();
         // スペースとタブの記号はエディタコンポーネントに描かせない（行の全部の空白の場所を毎回求めるので、折り返さない
         // 長い行で固まる）。`InvisibleMarks` が見えている所だけに重ねて描く
-        let tab = tab_size(self.document.tab_width(&self.config));
+        // タブの幅は、変わったときだけ入れる（エディタコンポーネントは同じ幅でも描き直す。付帯情報に起きたこと
+        // ごとに、カーソルを動かしただけでもここへ来る）
+        let tab = self.document.tab_width(&self.config);
+        let tab_changed = std::mem::replace(&mut self.applied.tab_width, tab) != tab;
         self.editor.update(cx, |state, cx| {
-            state.set_tab_size(tab, cx);
+            if tab_changed {
+                state.set_tab_size(tab_size(tab), cx);
+            }
             state.set_readonly(read_only, cx);
             if wrap_changed {
                 state.set_soft_wrap(wrap, window, cx);
