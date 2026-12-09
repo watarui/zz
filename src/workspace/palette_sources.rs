@@ -22,12 +22,13 @@ use zz_core::app::search_everywhere;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 use zz_core::config::edit::set_string;
+use zz_core::message;
 
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
 use super::{Unopened, Workspace};
 use crate::host::Host;
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::palette_view::{PaletteContent, PreviewSource};
 use crate::tab_content::TabContent;
 
@@ -180,9 +181,9 @@ impl Workspace {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
         match self.write_theme(name, window, cx) {
-            Ok(()) => self.show_info(tf!("Theme set to {}", name), cx),
+            Ok(()) => self.show_info(&message!("Theme set to {}", name), cx),
             Err(error) => self.show_error(
-                tf!("Cannot write the theme to the settings file: {}", error),
+                &message!("Cannot write the theme to the settings file: {}", error),
                 cx,
             ),
         }

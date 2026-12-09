@@ -38,12 +38,13 @@ use gpui_kit::{
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
+use zz_core::message;
 
 use crate::actions::ChooseTabStyle;
 
 use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::registry::{self, TabMenuGroup, TabMenuState};
 use corner_marks::{CornerMarks, MarkColors};
 
@@ -158,7 +159,7 @@ impl Workspace {
     /// タブバーのスタイルを `style` にする（`:tabstyle minimal`。このウインドウの間だけ）
     pub(super) fn choose_tab_style(&mut self, style: TabStyle, cx: &mut Context<Self>) {
         self.tab_bar.style = Some(style);
-        self.show_info(tf!("Tab bar style: {}", style.name()), cx);
+        self.show_info(&message!("Tab bar style: {}", style.name()), cx);
         cx.notify();
     }
 

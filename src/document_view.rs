@@ -77,6 +77,7 @@ mod vim_input;
 
 #[cfg(test)]
 pub use focus::FocusPlace;
+pub(crate) use notices::Shown;
 pub use status_menus::FileAction;
 #[cfg(feature = "scene-player")]
 pub(crate) use table::ROW_NUMBER_ID;

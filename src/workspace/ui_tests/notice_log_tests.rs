@@ -1,7 +1,8 @@
-//! 利用者に出した知らせのログの行（`notice.shown`）。
+//! 利用者に出した知らせのログの行（`notice.shown`・`notice.dropped`）。
 //!
-//! `debug`（エラーは `warn`）の行には文のひな形か Vim の知らせの形だけを書き、差し込んだ値（パス・検索語）を
-//! 書かない。全文は `trace` の行にだけ書く。
+//! `debug`（エラーは `warn`）の行には文のひな形・Vim の知らせの形・出来上がった文しか届かない所の名前だけを書き、
+//! 差し込んだ値（パス・検索語）を書かない。全文は `trace` の行にだけ書く。見せる先がない（差分のタブを選んでいる）
+//! ときは、捨てたことを書く。
 //!
 //! テストのビルドは利用者の文字を見せる（`zz_core::user_text`）ので、Vim の知らせの形は中身つきで出る。伏せた形は
 //! 漏れの見張りの場面（`log-canary`）が確かめる。
@@ -10,7 +11,8 @@ use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
 
-use super::{open_path, open_with, session, untitled, with_vim};
+use super::{act, open_path, open_with, session, set_clipboard, untitled, with_vim};
+use crate::actions::{CompareWithClipboard, CompareWithSaved, ReopenClosedTab};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, capture_log, keys};
 
@@ -60,7 +62,7 @@ fn a_saved_notice_logs_its_template_and_the_full_text_only_at_trace(cx: &mut Tes
     assert_not_logged_above_trace(&lines, "note.txt");
 }
 
-/// エラーの知らせは `warn` の行
+/// エラーの知らせは `warn` の行（ウインドウからの知らせも、タブの画面の口が書く）
 #[gpui_kit::test]
 fn an_error_notice_is_a_warn_line(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -70,7 +72,10 @@ fn an_error_notice_is_a_warn_line(cx: &mut TestAppContext) {
         Some(session(vec![untitled(1, "abc")], 1)),
         with_vim(),
     );
-    let lines = capture_log(|| keys(cx, ":e!<enter>"));
+    let lines = capture_log(|| {
+        keys(cx, ":e!<enter>");
+        act(cx, ReopenClosedTab);
+    });
     assert_eq!(
         notice_lines(&lines),
         [
@@ -81,6 +86,14 @@ fn an_error_notice_is_a_warn_line(cx: &mut TestAppContext) {
             (
                 log::Level::Trace,
                 r#"notice.shown kind=error text="The file has not been saved""#
+            ),
+            (
+                log::Level::Warn,
+                r#"notice.shown kind=error template="No closed tab to reopen""#
+            ),
+            (
+                log::Level::Trace,
+                r#"notice.shown kind=error text="No closed tab to reopen""#
             ),
         ]
     );
@@ -107,6 +120,60 @@ fn a_vim_pattern_not_found_logs_the_notice_shape(cx: &mut TestAppContext) {
             (
                 log::Level::Trace,
                 r#"notice.shown kind=error text="E486: Pattern not found: zzq""#
+            ),
+        ]
+    );
+}
+
+/// 差分のタブを選んでいるときのウインドウからの知らせは、見せる先がないので捨て、捨てたことを書く
+#[gpui_kit::test]
+fn a_notice_while_a_diff_tab_is_selected_is_logged_as_dropped(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![untitled(1, "abc")], 1)),
+        with_vim(),
+    );
+    set_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    let lines = capture_log(|| act(cx, ReopenClosedTab));
+    assert_eq!(
+        notice_lines(&lines),
+        [
+            (
+                log::Level::Warn,
+                r#"notice.dropped kind=error template="No closed tab to reopen" reason=no_document"#
+            ),
+            (
+                log::Level::Trace,
+                r#"notice.dropped kind=error text="No closed tab to reopen" reason=no_document"#
+            ),
+        ]
+    );
+}
+
+/// 出来上がった文しか届かない所の知らせは、場所の名前だけを書く（文は `trace` の行にだけ）
+#[gpui_kit::test]
+fn an_opaque_notice_logs_its_site_but_not_its_text(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![untitled(1, "abc")], 1)),
+        with_vim(),
+    );
+    let lines = capture_log(|| act(cx, CompareWithSaved));
+    assert_eq!(
+        notice_lines(&lines),
+        [
+            (
+                log::Level::Warn,
+                "notice.shown kind=error template=unknown site=compare_saved"
+            ),
+            (
+                log::Level::Trace,
+                r#"notice.shown kind=error text="Cannot compare: the tab has not been saved""#
             ),
         ]
     );

@@ -38,11 +38,14 @@ use zz_core::app::closed::ClosedTabs;
 use zz_core::app::document::{DiskStamp, Document, DocumentEvent, SaveForce, SaveVerdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
+use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
 use zz_core::cli::{self, Launch};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
+use zz_core::i18n::Message;
+use zz_core::message;
 use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
 
 // 機能ごとのモジュールは、この取り込みを通して `super::actions::…` で使う
@@ -53,9 +56,9 @@ use crate::actions::{
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin,
     ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent, FileAction};
+use crate::document_view::{DocumentView, DocumentViewEvent, FileAction, Shown};
 use crate::host::{Host, Reveal};
-use crate::i18n::{t, tf};
+use crate::i18n::tf;
 use crate::registry::OnCommand as _;
 use crate::session::Session;
 use crate::tab_content::TabContent;
@@ -244,7 +247,7 @@ impl Workspace {
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
         if !problems.is_empty() {
-            this.show_error(problems.join(" / "), cx);
+            this.post_notice(Shown::opaque("startup_problems", problems.join(" / ")), cx);
         }
         this.focus_selected(window, cx);
         this
@@ -311,7 +314,7 @@ impl Workspace {
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(message) = self.open_or_select(path, None, window, cx) {
-            self.show_error(message, cx);
+            self.post_notice(Shown::opaque("open_failed", message), cx);
         }
     }
 
@@ -389,7 +392,7 @@ impl Workspace {
                 Err(error) => {
                     crate::usage::tally(cx).put_back(taken);
                     log::warn!("usage.save_failed error={}", crate::logger::value(&error));
-                    self.show_error(tf!("Cannot save the usage counts: {}", error), cx);
+                    self.show_error(&message!("Cannot save the usage counts: {}", error), cx);
                     return;
                 }
             },
@@ -421,7 +424,7 @@ impl Workspace {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
             Ok(path) => self.open_path(&path, window, cx),
-            Err(message) => self.show_error(message, cx),
+            Err(message) => self.post_notice(Shown::opaque("ensure_config", message), cx),
         }
     }
 
@@ -431,19 +434,24 @@ impl Workspace {
         log::logger().flush();
         match crate::logger::current_file() {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.show_error(t("Logging is not available"), cx),
+            None => self.show_error(&Message::new("Logging is not available"), cx),
         }
     }
 
     /// 設定フォルダの中のフォルダ（テーマ・言語の定義）を、なければ作ってファイルマネージャで開く
     fn open_folder(&self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(dir) = dir else {
-            self.show_error(t("Cannot locate the settings folder (HOME is not set)"), cx);
+            self.show_error(
+                &Message::new("Cannot locate the settings folder (HOME is not set)"),
+                cx,
+            );
             return;
         };
         match self.host.create_dir(&dir) {
             Ok(()) => self.host.reveal(&dir, Reveal::Open, cx),
-            Err(error) => self.show_error(tf!("Cannot create {}: {}", dir.display(), error), cx),
+            Err(error) => {
+                self.show_error(&message!("Cannot create {}: {}", dir.display(), error), cx);
+            }
         }
     }
 
@@ -542,7 +550,7 @@ impl Workspace {
                 self.insert_document(id, open, window, cx);
                 // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
                 if let Some(problem) = opening.problem {
-                    self.show_error(problem, cx);
+                    self.post_notice(Shown::opaque("restore_problem", problem), cx);
                 }
                 Ok(())
             }
@@ -589,7 +597,7 @@ impl Workspace {
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
-            self.show_error(failures.join(" / "), cx);
+            self.post_notice(Shown::opaque("deferred_failed", failures.join(" / ")), cx);
         }
     }
 
@@ -833,21 +841,46 @@ impl Workspace {
     }
 
     /// 選んでいるタブのステータスバーに、うまくいかなかったことを知らせる
-    fn show_error(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.post_notice_text(text.into(), true, cx);
+    fn show_error(&self, message: &Message, cx: &mut Context<Self>) {
+        self.post_notice(Shown::error(message), cx);
     }
 
     /// 選んでいるタブのステータスバーに、したことを知らせる
-    fn show_info(&self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.post_notice_text(text.into(), false, cx);
+    fn show_info(&self, message: &Message, cx: &mut Context<Self>) {
+        self.post_notice(Shown::info(message), cx);
     }
 
-    fn post_notice_text(&self, text: String, error: bool, cx: &mut Context<Self>) {
+    /// 選んでいるタブのステータスバーに知らせる（ログはタブの画面の口が書く）。選んでいるタブが文書でなければ
+    /// （差分のタブ・まだ画面を作っていないタブ）見せる先がないので捨て、捨てたことをログに書く（`debug`、エラーは
+    /// `warn` の行にはひな形だけ。全文は `trace` の行に）
+    fn post_notice(&self, shown: Shown, cx: &mut Context<Self>) {
         #[cfg(test)]
-        self.notices_shown.borrow_mut().push(text.clone());
-        if let Some(view) = self.selected_document().cloned() {
-            view.update(cx, |view, cx| view.post_notice_text(text, error, cx));
-        }
+        self.notices_shown
+            .borrow_mut()
+            .push(shown.text().to_string());
+        let Some(view) = self.selected_document().cloned() else {
+            match shown.severity() {
+                Severity::Info => {
+                    log::debug!(
+                        "notice.dropped kind=info{} reason=no_document",
+                        shown.logged()
+                    );
+                }
+                Severity::Error => {
+                    log::warn!(
+                        "notice.dropped kind=error{} reason=no_document",
+                        shown.logged()
+                    );
+                }
+            }
+            log::trace!(
+                "notice.dropped kind={} text={} reason=no_document",
+                shown.kind(),
+                crate::logger::value(shown.text())
+            );
+            return;
+        };
+        view.update(cx, |view, cx| view.post_notice(shown, cx));
     }
 
     // ---- 選んでいるタブへの操作 ----
@@ -901,7 +934,10 @@ impl Workspace {
         }
         for &id in &writes {
             if let Err(unopened) = self.load_deferred(id, window, cx) {
-                self.show_error(unopened.into_message(), cx);
+                self.post_notice(
+                    Shown::opaque("deferred_failed", unopened.into_message()),
+                    cx,
+                );
             }
         }
         let views: Vec<_> = self
@@ -914,16 +950,19 @@ impl Workspace {
         }
         let mut problems = Vec::new();
         if !skipped.is_empty() {
-            problems.push(tf!("Read-only tabs were not saved: {}", skipped.join(", ")));
+            problems.push(message!(
+                "Read-only tabs were not saved: {}",
+                skipped.join(", ")
+            ));
         }
         if !changed.is_empty() {
-            problems.push(tf!(
+            problems.push(message!(
                 "Files changed elsewhere were not saved (:wa! to overwrite): {}",
                 changed.join(", ")
             ));
         }
         if !problems.is_empty() {
-            self.show_error(problems.join(" / "), cx);
+            self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
     }
 
@@ -931,7 +970,7 @@ impl Workspace {
         if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            self.show_info(tf!("Copied path: {}", text), cx);
+            self.show_info(&message!("Copied path: {}", text), cx);
         }
     }
 
@@ -944,7 +983,7 @@ impl Workspace {
         self.closed = closed;
         match path {
             Some(path) => self.open_path(&path, window, cx),
-            None => self.show_error(t("No closed tab to reopen"), cx),
+            None => self.show_error(&Message::new("No closed tab to reopen"), cx),
         }
     }
 

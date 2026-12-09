@@ -168,8 +168,11 @@ const RETIRED: &[(&str, &str)] = &[
     ("Messages", "Notices"),
     ("StatusMessages", "StatusNotices"),
     ("status_message", "status_notice"),
-    ("show_message", "post_notice_text"),
-    ("notify_message", "show_notice_text"),
+    ("show_message", "post_notice"),
+    ("notify_message", "show_notice"),
+    // 知らせの口は、出来上がった文でなく Shown（ひな形つき）を受ける
+    ("post_notice_text", "post_notice"),
+    ("show_notice_text", "show_notice"),
     ("clear_message", "clear_notice"),
     ("schedule_message_clear", "schedule_notice_clear"),
     ("notify_edit_blocked", "show_edit_blocked"),

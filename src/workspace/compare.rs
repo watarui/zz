@@ -21,7 +21,7 @@ use zz_core::sheet::Delimiter;
 use super::Workspace;
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
 use crate::diff_view::{DiffEvent, DiffView};
-use crate::document_view::DocumentView;
+use crate::document_view::{DocumentView, Shown};
 use crate::host::Host;
 use crate::i18n::{t, tf};
 use crate::registry::{Compare, OnCommand as _};
@@ -58,7 +58,7 @@ impl Workspace {
                         let title = tf!("{} (saved)", file_name(&path));
                         self.compare_with_file(path, title, new, Reading::LikeTheTab, window, cx);
                     }
-                    Err(message) => self.show_error(message, cx),
+                    Err(message) => self.post_notice(Shown::opaque("compare_saved", message), cx),
                 }
                 return;
             }
@@ -66,7 +66,7 @@ impl Workspace {
             Compare::Head => {
                 match saved_path(&view, cx) {
                     Ok(path) => self.compare_with_head(path, new, window, cx),
-                    Err(message) => self.show_error(message, cx),
+                    Err(message) => self.post_notice(Shown::opaque("compare_head", message), cx),
                 }
                 return;
             }
@@ -84,7 +84,7 @@ impl Workspace {
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
                 if let Err(unopened) = self.load_deferred(id, window, cx) {
-                    self.show_error(unopened.into_message(), cx);
+                    self.post_notice(Shown::opaque("compare_tab", unopened.into_message()), cx);
                     return;
                 }
                 let Some(other) = self.content(id).and_then(TabContent::document) else {
@@ -211,7 +211,7 @@ impl Workspace {
     ) {
         match old {
             Ok(old) => self.open_diff(old, new, window, cx),
-            Err(message) => self.show_error(message, cx),
+            Err(message) => self.post_notice(Shown::opaque("compare_old", message), cx),
         }
     }
 

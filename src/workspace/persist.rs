@@ -21,6 +21,7 @@ use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
 use super::{Open, Workspace};
+use crate::document_view::Shown;
 use crate::host::Host;
 use crate::i18n::tf;
 use crate::session::{Session, SessionTab};
@@ -56,7 +57,9 @@ impl Workspace {
                 .spawn(async move { writer.write(ticket, host.as_ref(), &session) })
                 .await;
             if let Some(message) = failure {
-                let _ = this.update(cx, |this, cx| this.show_error(message, cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.post_notice(Shown::opaque("session_write_failed", message), cx);
+                });
             }
         }));
     }
@@ -236,18 +239,13 @@ pub(super) fn open_from_session<E: Display>(
                     Arc::from(loaded.text.into_inner())
                 }
                 Err(error) => {
-                    // ふだんも残る行にはファイルの名前だけを書き、フォルダの名前を含む文面は debug に
+                    // ログにはファイルの名前だけを書く（フォルダの名前を含む知らせの文は、trace の行にだけ出る）
                     log::warn!(
                         "session.reopen_failed name={} error={}",
                         crate::logger::file_value(path),
                         crate::logger::value(&error)
                     );
-                    let message = tf!("Cannot open {}: {}", path.display(), error);
-                    log::debug!(
-                        "notice.shown source=session text={}",
-                        crate::logger::value(&message)
-                    );
-                    return Err(message);
+                    return Err(tf!("Cannot open {}: {}", path.display(), error));
                 }
             }
         }

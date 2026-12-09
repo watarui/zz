@@ -11,11 +11,13 @@ use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
 use zz_core::config::KeyStyle;
+use zz_core::i18n::Message;
+use zz_core::message;
 
 use super::Workspace;
 use crate::config_file::Loaded;
+use crate::document_view::Shown;
 use crate::host::Host;
-use crate::i18n::{t, tf};
 use crate::tab_content::TabContent;
 
 /// 設定ファイルが変わったかを見る間隔
@@ -84,7 +86,7 @@ impl Workspace {
             Loaded::Usable { config, problems } => (*config, problems),
             Loaded::Unusable { problem } => {
                 self.show_error(
-                    tf!(
+                    &message!(
                         "Settings not reloaded (keeping the current ones): {}",
                         problem
                     ),
@@ -111,9 +113,9 @@ impl Workspace {
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         if problems.is_empty() {
-            self.show_info(t("Settings reloaded"), cx);
+            self.show_info(&Message::new("Settings reloaded"), cx);
         } else {
-            self.show_error(problems.join(" / "), cx);
+            self.post_notice(Shown::opaque("config_problems", problems.join(" / ")), cx);
         }
     }
 }

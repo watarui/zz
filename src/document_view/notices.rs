@@ -150,12 +150,33 @@ impl Shown {
         Self::new(message, Severity::Error)
     }
 
+    /// いくつかの文を ` / ` でつないだ 1 つの知らせ（ひな形も ` / ` でつなぐ）
+    pub(crate) fn joined(messages: &[Message], severity: Severity) -> Self {
+        let text: Vec<String> = messages.iter().map(crate::i18n::render).collect();
+        let templates: Vec<&str> = messages.iter().map(Message::template).collect();
+        Self {
+            text: text.join(JOINER),
+            severity,
+            logged: Logged::Template(Cow::Owned(templates.join(JOINER))),
+        }
+    }
+
     /// 状態機械が返した知らせから
     pub(crate) fn of(notice: &impl Notice) -> Self {
         Self {
             text: notice.text(),
             severity: notice.severity(),
             logged: notice.logged(),
+        }
+    }
+
+    /// 出来上がった文しか届かない所のエラーの知らせ（ひな形が分からないので、ログには `site` の名前だけを書く）。
+    /// 文を作る深い所を [`Message`] で返すように直すまでの仮の口で、使う所はテストの表（`PENDING`）に載せる
+    pub(crate) fn opaque(site: &'static str, text: String) -> Self {
+        Self {
+            text,
+            severity: Severity::Error,
+            logged: Logged::Opaque(site),
         }
     }
 
@@ -188,17 +209,20 @@ impl<N: Notice> From<&N> for Shown {
     }
 }
 
+/// つないだ知らせの区切り
+const JOINER: &str = " / ";
+
 /// ログの `debug`・`warn` の行に書く、知らせの形（利用者の文字を含まない）。
 ///
 /// 行には、頭に空白を付けた `key=value` の並びとして書く（[`fmt::Display`]。`notice.shown kind=info{}` の `{}`）:
 /// ` template="Saved {}"`・` shape="PatternNotFound(<8 bytes>)"`・` template=unknown site=open_failed`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Logged {
-    /// 文のひな形（英語の決まった文）
+    /// 文のひな形（英語の決まった文。つないだ知らせは ` / ` でつないだもの）
     Template(Cow<'static, str>),
     /// ひな形に割らない知らせ（Vim の文）の `Debug` の形。利用者の文字は伏せた形（`trace` のときだけ中身が出る）
     Shape(String),
-    /// 出来上がった文しか届かない所の名前
+    /// 出来上がった文しか届かない所（[`Shown::opaque`]）の名前
     Opaque(&'static str),
 }
 
@@ -283,19 +307,9 @@ impl Notices {
 }
 
 impl DocumentView {
-    /// ステータスバーに知らせを出す（設定ファイルの問題など）。出来上がった文で届くので、ひな形が分からず、
-    /// ログには `site=unconverted` とだけ書く（ウインドウの側を `Message` で渡す形に直すまでの仮の口）
-    pub fn post_notice_text(
-        &mut self,
-        text: impl Into<String>,
-        error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_notice(Shown {
-            text: text.into(),
-            severity: Severity::of_error(error),
-            logged: Logged::Opaque("unconverted"),
-        });
+    /// ステータスバーに知らせを出して描き直す（ウインドウからの知らせ。設定ファイルの問題など）
+    pub fn post_notice(&mut self, shown: Shown, cx: &mut Context<Self>) {
+        self.show_notice(shown);
         cx.notify();
     }
 
@@ -391,12 +405,26 @@ mod tests {
         assert_eq!(all.logged().to_string(), r#" template="Sorted by {}""#);
     }
 
-    /// ログに書く形: 文はひな形だけ、Vim の文は知らせの Debug の形。差し込んだ値はひな形に入らない
+    /// ログに書く形: 文はひな形だけ（つないだ知らせは ` / ` でつなぐ）、Vim の文は知らせの Debug の形、
+    /// 出来上がった文しか届かない所は場所の名前だけ。差し込んだ値はどれにも入らない
     #[test]
-    fn logged_forms_carry_templates_or_shapes_but_no_values() {
+    fn logged_forms_carry_templates_shapes_or_sites_but_no_values() {
         let saved = Shown::info(&zz_core::message!("Saved {}", "/home/someone/a.txt"));
         assert_eq!(saved.logged().to_string(), r#" template="Saved {}""#);
         assert_eq!(saved.kind(), "info");
+
+        let joined = Shown::joined(
+            &[
+                zz_core::message!("Saved {}", "a.txt"),
+                zz_core::message!("Cannot save: {}", "denied"),
+            ],
+            Severity::Error,
+        );
+        assert_eq!(
+            joined.logged().to_string(),
+            r#" template="Saved {} / Cannot save: {}""#
+        );
+        assert_eq!(joined.kind(), "error");
 
         // テストのビルドは利用者の文字を見せるので、Debug の形に検索語が出る（伏せた形は場面の never_log で見る）
         let not_found = Shown::of(&zz_core::vim::Notice::PatternNotFound("foo".into()));
@@ -410,5 +438,117 @@ mod tests {
             no_comment.logged().to_string(),
             r#" template="This language has no line comment, so gc does nothing""#
         );
+
+        let opaque = Shown::opaque("open_failed", "Cannot open /home/someone/a.txt".into());
+        assert_eq!(
+            opaque.logged().to_string(),
+            " template=unknown site=open_failed"
+        );
+        assert_eq!(opaque.text(), "Cannot open /home/someone/a.txt");
+        assert_eq!(opaque.severity(), Severity::Error);
+    }
+
+    /// 出来上がった文しか届かない知らせ（[`Shown::opaque`]）を使う所（ファイルと場所の名前）。
+    ///
+    /// 増やさない（新しい知らせは `Message` で渡す）。文を作る深い所を `Message` で返すように直して減らしたら、
+    /// その行を消す（表が空になったら、表と `Shown::opaque` を消す）
+    const PENDING: &[(&str, &str)] = &[
+        ("src/workspace.rs", "deferred_failed"),
+        ("src/workspace.rs", "deferred_failed"),
+        ("src/workspace.rs", "ensure_config"),
+        ("src/workspace.rs", "open_failed"),
+        ("src/workspace.rs", "restore_problem"),
+        ("src/workspace.rs", "startup_problems"),
+        ("src/workspace/arguments.rs", "launch_failed"),
+        ("src/workspace/compare.rs", "compare_head"),
+        ("src/workspace/compare.rs", "compare_old"),
+        ("src/workspace/compare.rs", "compare_saved"),
+        ("src/workspace/compare.rs", "compare_tab"),
+        ("src/workspace/config_watch.rs", "config_problems"),
+        ("src/workspace/persist.rs", "session_write_failed"),
+    ];
+
+    /// `source` の製品のコードの中の `Shown::opaque("名前"` の名前（コメント・文字列・テストの項目の中は見ない）
+    fn opaque_sites(source: &str) -> Vec<String> {
+        use zz_core::layering::{code_only, without_test_items};
+
+        const CALL: &str = "Shown::opaque(";
+        // コメントと文字列を空白にしても、文字の数は変わらない（名前は元のソースの同じ位置から読む）
+        let code: Vec<char> = without_test_items(&code_only(source)).chars().collect();
+        let chars: Vec<char> = source.chars().collect();
+        assert_eq!(code.len(), chars.len());
+        let call: Vec<char> = CALL.chars().collect();
+        let mut sites = Vec::new();
+        for at in 0..code.len() {
+            if !code[at..].starts_with(&call) {
+                continue;
+            }
+            let rest: String = chars[at + call.len()..].iter().collect();
+            let name = rest
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|rest| rest.split_once('"'))
+                .map(|(name, _)| name.to_string());
+            assert!(
+                name.is_some(),
+                "{CALL} の最初の引数は、場所の名前の文字列で書く: {rest:.40}"
+            );
+            sites.extend(name);
+        }
+        sites
+    }
+
+    /// `Shown::opaque` を使う所は、表（[`PENDING`]）と同じ
+    #[test]
+    fn opaque_notices_are_only_the_pending_ones() {
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        crate::retired_names_tests::rust_files(&root.join("src"), &mut files);
+        let mut found: Vec<(String, String)> = Vec::new();
+        for file in &files {
+            let relative = file
+                .strip_prefix(root)
+                .unwrap_or(file)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let is_test = relative.contains("/ui_tests/")
+                || relative.ends_with("_tests.rs")
+                || relative.ends_with("/tests.rs");
+            if is_test {
+                continue;
+            }
+            let source = std::fs::read_to_string(file).unwrap();
+            for site in opaque_sites(&source) {
+                found.push((relative.clone(), site));
+            }
+        }
+        found.sort();
+        let mut pending: Vec<(String, String)> = PENDING
+            .iter()
+            .map(|(file, site)| ((*file).to_string(), (*site).to_string()))
+            .collect();
+        pending.sort();
+        assert_eq!(
+            found, pending,
+            "Shown::opaque は増やさない（知らせは Message で渡す）。深い所を直して減らしたら PENDING の行を消す"
+        );
+    }
+
+    /// 読み方: コメント・文字列・テストの項目の中の呼び出しは数えない
+    #[test]
+    fn opaque_sites_skip_comments_strings_and_tests() {
+        let source = r#"
+// Shown::opaque("in_comment", text)
+fn a() { show(Shown::opaque("real", text)); let s = "Shown::opaque(\"in_string\""; }
+fn b() { show(Shown::opaque(
+    "split_line",
+    text,
+)); }
+#[cfg(test)]
+mod tests { fn c() { Shown::opaque("in_test", text); } }
+"#;
+        assert_eq!(opaque_sites(source), ["real", "split_line"]);
     }
 }

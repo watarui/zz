@@ -16,6 +16,7 @@ use zz_core::cli::{
 };
 
 use super::{Opening, Workspace};
+use crate::document_view::Shown;
 use crate::open_urls;
 
 impl Workspace {
@@ -114,10 +115,6 @@ impl Workspace {
                         crate::logger::file_value(new)
                     ),
                 }
-                log::debug!(
-                    "notice.shown source=launch text={}",
-                    crate::logger::value(&message)
-                );
                 failures.push(message);
             }
         }
@@ -136,7 +133,7 @@ impl Workspace {
             self.settle_startup(startup, opened, window, cx);
         }
         if !notices.is_empty() {
-            self.show_error(notices.join(" / "), cx);
+            self.post_notice(Shown::opaque("launch_failed", notices.join(" / ")), cx);
         }
         failures
     }

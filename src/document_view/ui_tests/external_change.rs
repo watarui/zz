@@ -14,9 +14,10 @@ use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, FinalNewline};
+use zz_core::i18n::Message;
 use zz_core::vim::ModeKind;
 
-use super::super::DocumentView;
+use super::super::{DocumentView, Shown};
 use super::edit_history::{replace, watch_edits};
 use super::{
     count_close_requests, keys, message, mode, open_in, save, text, text_cursor, without_vim,
@@ -386,7 +387,9 @@ fn return_to(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
 
 /// ほかの知らせを出しておく（同じ知らせを出し直したかを見分ける）
 fn show_other_notice(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
-    view.update(cx, |view, cx| view.post_notice_text("other", false, cx));
+    view.update(cx, |view, cx| {
+        view.post_notice(Shown::info(&Message::from("other")), cx);
+    });
 }
 
 /// 保存していない変更のないタブは、戻ったときに黙って読み直して知らせる。カーソルは同じ行と列に残り
