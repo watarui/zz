@@ -1,24 +1,32 @@
 //! 使用回数: どのアプリのコマンド・Ex コマンド・Vim のキーを何回使ったかの累計（[`UsageTotals`]）と、
-//! 前に書いてからの増分（[`UsageDelta`]）、その読み書き（1 つの読める TOML）。
+//! 前に書いてからの増分（[`UsageDelta`]）、その読み書き（1 つの読める TOML）と、見せる表（[`markdown()`]）。
 //!
-//! 1 か月の普段使いのあとに、1 度も使っていない機能を見つけて引き算する材料にする。
+//! 1 か月の普段使いのあとに、1 度も使っていない機能を見つけて引き算する材料にする。そのため見せる表は、
+//! どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先）。
 //!
 //! 名前は文字列のまま持つ（節は [`UsageSection`]）: アプリは [`CommandId::as_str`]、Ex は一覧の名前
 //! （[`ExEntry::name`]）、表表示の Ex は [`SheetExEntry::name`]、Vim は「打った場所の字 + 空白 + キーの書き方」
 //! （`"N d"`・`"O w"`・`"N g Ctrl-A"`）。**一覧にない名前も捨てない**（開発のビルドと入れてあるビルドが同じファイルを
-//! 読み書きするので、落とすと古いほうが新しいほうの数を消す）。
+//! 読み書きするので、落とすと古いほうが新しいほうの数を消す）。見せる表では、Vim の名前を割り当ての表の行へ寄せ、
+//! 場所ごとの回数を内訳にする（行の場所を変えても・行を 2 つに分けても、累計は壊れない）。
 //!
 //! 数えるのと、ファイルを読み書きするのと、時計から今日の日付を取るのは Shell。ここは純粋な関数だけ
 //! （同じ入力なら同じ出力）。
 //!
-//! [`CommandId::as_str`]: crate::command::CommandId::as_str
 //! [`ExEntry::name`]: crate::vim::ex_catalog::ExEntry::name
 //! [`SheetExEntry::name`]: crate::app::table::SheetExEntry::name
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use toml::{Table, Value};
+
+use crate::app::table::SHEET_EX_COMMANDS;
+use crate::command::CommandId;
+use crate::i18n::{UiLanguage, fill, translate};
+use crate::vim::ex_catalog::EX_COMMANDS;
+use crate::vim::keymap::{self, Lead, Operator, Place, Places, VimKey, key_name};
+use crate::vim::ledger::UNBOUND_KEYS;
 
 /// ファイルの頭に書く 1 行のコメント
 const HEADER: &str =
@@ -291,6 +299,413 @@ pub fn utc_date(days_since_epoch: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// Vim のキーの場所（見せる表の内訳の列の順。オペレータのあとは `d` で代表する。鍵の字は場所の種類だけで決まる）
+const PLACES: [Place; 3] = [
+    Place::Normal,
+    Place::Visual,
+    Place::AfterOperator(Operator::Delete),
+];
+
+/// 行が効く場所（[`PLACES`] の順）
+fn places_of(places: Places) -> impl Iterator<Item = Place> {
+    PLACES
+        .into_iter()
+        .filter(move |&place| places.contains(place))
+}
+
+/// 場所の字（キーの台帳と同じ `N` `V` `O`）
+const fn place_letter(place: Place) -> &'static str {
+    match place {
+        Place::Normal => "N",
+        Place::Visual => "V",
+        Place::AfterOperator(_) => "O",
+    }
+}
+
+/// Vim のキーの、ファイルの鍵: 打った場所の字（`N` `V` `O`）+ 空白 + キーの書き方（[`key_name`]）。
+/// `"N d"`・`"O w"`・`"V d"`・`"N g Ctrl-A"`。
+///
+/// 数える側（Vim のエンジンが返す、走った割り当ての `usage_name`）も同じ文字列を作る。鍵を作る所を 2 つにしないよう、
+/// 2 つを合わせる時に vim の側の 1 つに寄せ、ここはそれを呼ぶだけにする（app は vim を使えるが、逆は層が許さない）
+fn vim_key(place: Place, lead: Option<Lead>, chord: VimKey) -> String {
+    format!("{} {}", place_letter(place), key_name(lead, chord))
+}
+
+/// 空のセルに出すもの
+const NONE: &str = "—";
+
+/// 使用回数の表（Markdown）。頭（数え始めた日と、一覧ごとの「行の数 / 0 回の数」）→ アプリのコマンド →
+/// Ex コマンド（表表示の Ex も）→ Vim のキー → 一覧にない名前（あれば）→ 数えていないもの。
+///
+/// どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先。同じ回数は一覧の順）。
+/// アプリのコマンドは [`CommandId::ALL`] の全部で、`app_names` はその名前（英語の `crate::text!`。Shell がコマンドの
+/// 表から作って渡す。名前のないコマンドは ID だけ）。Vim のキーは割り当ての表（[`keymap::VIM`]）の行ごとで、
+/// 行の回数は、その行が効く場所ごとの回数（N / V / O の内訳）の合計。同じ入力なら同じ出力
+#[must_use]
+pub fn markdown(
+    language: UiLanguage,
+    totals: &UsageTotals,
+    app_names: &[(CommandId, &'static str)],
+) -> String {
+    let mut doc = Doc {
+        language,
+        out: String::new(),
+    };
+    let app = least_first(doc.app_lines(totals, app_names));
+    let ex = least_first(ex_lines(totals));
+    let sheet_ex = least_first(sheet_ex_lines(totals));
+    let vim = least_first(doc.vim_lines(totals));
+    let app_title = crate::text!("App commands");
+    let ex_title = crate::text!("Ex commands");
+    let sheet_ex_title = crate::text!("Ex commands in the table");
+    let vim_title = crate::text!("Vim keys");
+
+    doc.heading(1, crate::text!("Usage"));
+    let since = totals.since().map_or_else(|| NONE.to_string(), printable);
+    let opening = fill(
+        doc.t(crate::text!(
+            "Counted since {}, on this computer only. In each table the least used come first: 0 means not used once."
+        )),
+        &[since],
+    );
+    doc.paragraph(&opening);
+    for (title, lines) in [
+        (app_title, &app),
+        (ex_title, &ex),
+        (sheet_ex_title, &sheet_ex),
+        (vim_title, &vim),
+    ] {
+        let unused = lines.iter().filter(|line| line.count == 0).count();
+        let summary = fill(
+            doc.t(crate::text!("{}: {} listed, {} not used")),
+            &[
+                doc.t(title).to_string(),
+                lines.len().to_string(),
+                unused.to_string(),
+            ],
+        );
+        doc.bullet(&summary);
+    }
+    doc.out.push('\n');
+
+    let command = [
+        crate::text!("Command"),
+        crate::text!("Also"),
+        crate::text!("Count"),
+    ];
+    doc.heading(2, app_title);
+    doc.table(&["ID", crate::text!("Name"), crate::text!("Count")], &app);
+    doc.heading(2, ex_title);
+    doc.table(&command, &ex);
+    doc.heading(3, sheet_ex_title);
+    doc.table(&command, &sheet_ex);
+    doc.heading(2, vim_title);
+    doc.paragraph(doc.t(crate::text!(
+        "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
+    )));
+    doc.table(
+        &[
+            crate::text!("Key"),
+            crate::text!("Where"),
+            crate::text!("Does"),
+            crate::text!("Count"),
+            "N",
+            "V",
+            "O",
+        ],
+        &vim,
+    );
+    doc.unlisted(totals);
+    doc.not_counted();
+    doc.out
+}
+
+/// 表の 1 行（回数のセルも入れたもの）と、並べるための回数
+struct Line {
+    cells: Vec<String>,
+    count: u64,
+}
+
+/// 回数の少ないものから（安定な並べ替えなので、同じ回数は一覧の順のまま）
+fn least_first(mut lines: Vec<Line>) -> Vec<Line> {
+    lines.sort_by_key(|line| line.count);
+    lines
+}
+
+/// Ex の行（名前・ほかの名前・回数）
+fn ex_line(name: &str, also: &[&str], count: u64) -> Line {
+    let also: Vec<String> = also
+        .iter()
+        .map(|alias| code(&format!(":{alias}")))
+        .collect();
+    Line {
+        cells: vec![code(&format!(":{name}")), also.join(" "), count.to_string()],
+        count,
+    }
+}
+
+/// Ex コマンドの行（名前・ほかの名前と近いコマンド・回数。一覧の順）
+fn ex_lines(totals: &UsageTotals) -> Vec<Line> {
+    EX_COMMANDS
+        .iter()
+        .map(|entry| {
+            let also: Vec<&str> = entry.aliases.iter().chain(entry.related).copied().collect();
+            ex_line(
+                entry.name,
+                &also,
+                totals.count(UsageSection::Ex, entry.name),
+            )
+        })
+        .collect()
+}
+
+/// 表表示の Ex の行（ほかの名前はない。一覧の順）
+fn sheet_ex_lines(totals: &UsageTotals) -> Vec<Line> {
+    SHEET_EX_COMMANDS
+        .iter()
+        .map(|entry| {
+            ex_line(
+                entry.name,
+                &[],
+                totals.count(UsageSection::SheetEx, entry.name),
+            )
+        })
+        .collect()
+}
+
+/// 一覧にある名前か（Vim は、割り当ての表の行が効く場所ごとの鍵。`vim` に渡す）
+fn is_listed(section: UsageSection, name: &str, vim: &BTreeSet<String>) -> bool {
+    match section {
+        UsageSection::App => CommandId::parse(name).is_some(),
+        UsageSection::Ex => EX_COMMANDS.iter().any(|entry| entry.name == name),
+        UsageSection::SheetEx => SHEET_EX_COMMANDS.iter().any(|entry| entry.name == name),
+        UsageSection::Vim => vim.contains(name),
+    }
+}
+
+/// 書きかけの表
+struct Doc {
+    language: UiLanguage,
+    out: String,
+}
+
+impl Doc {
+    fn t(&self, english: &'static str) -> &'static str {
+        translate(self.language, english)
+    }
+
+    fn heading(&mut self, level: usize, english: &'static str) {
+        let title = self.t(english);
+        self.out.push_str(&"#".repeat(level));
+        self.out.push(' ');
+        self.out.push_str(title);
+        self.out.push_str("\n\n");
+    }
+
+    fn paragraph(&mut self, text: &str) {
+        self.out.push_str(text);
+        self.out.push_str("\n\n");
+    }
+
+    fn bullet(&mut self, text: &str) {
+        self.out.push_str("- ");
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    /// 表。見出しは英語（訳す）で、セルは書き上げたもの（空なら「—」）
+    fn table(&mut self, header: &[&'static str], lines: &[Line]) {
+        let header: Vec<&str> = header.iter().map(|title| self.t(title)).collect();
+        self.row(&header);
+        self.out.push('|');
+        self.out.push_str(&" --- |".repeat(header.len()));
+        self.out.push('\n');
+        for line in lines {
+            let cells: Vec<&str> = line
+                .cells
+                .iter()
+                .map(|cell| if cell.is_empty() { NONE } else { cell.as_str() })
+                .collect();
+            self.row(&cells);
+        }
+        self.out.push('\n');
+    }
+
+    fn row(&mut self, cells: &[&str]) {
+        self.out.push_str("| ");
+        self.out.push_str(&cells.join(" | "));
+        self.out.push_str(" |\n");
+    }
+
+    /// アプリのコマンドの行（ID・名前・回数。[`CommandId::ALL`] の順）
+    fn app_lines(&self, totals: &UsageTotals, names: &[(CommandId, &'static str)]) -> Vec<Line> {
+        CommandId::ALL
+            .iter()
+            .map(|&id| {
+                let count = totals.count(UsageSection::App, id.as_str());
+                let name = names
+                    .iter()
+                    .find(|(named, _)| *named == id)
+                    .map_or_else(String::new, |(_, name)| escape(self.t(name)));
+                Line {
+                    cells: vec![code(id.as_str()), name, count.to_string()],
+                    count,
+                }
+            })
+            .collect()
+    }
+
+    /// Vim のキーの行（キー・場所・すること・回数・N / V / O の内訳。割り当ての表の順）。効かない場所の内訳は空
+    fn vim_lines(&self, totals: &UsageTotals) -> Vec<Line> {
+        keymap::VIM
+            .iter()
+            .map(|binding| {
+                let split: Vec<Option<u64>> = PLACES
+                    .iter()
+                    .map(|&place| {
+                        binding.places.contains(place).then(|| {
+                            let name = vim_key(place, binding.lead, binding.chord);
+                            totals.count(UsageSection::Vim, &name)
+                        })
+                    })
+                    .collect();
+                let count = split
+                    .iter()
+                    .flatten()
+                    .fold(0, |sum, &count| plus(sum, count));
+                let places: Vec<&str> = places_of(binding.places).map(place_letter).collect();
+                let mut cells = vec![
+                    code(&key_name(binding.lead, binding.chord)),
+                    places.join(" "),
+                    escape(self.t(keymap::describe(binding.bound))),
+                    count.to_string(),
+                ];
+                cells.extend(
+                    split
+                        .iter()
+                        .map(|count| count.map_or_else(String::new, |count| count.to_string())),
+                );
+                Line { cells, count }
+            })
+            .collect()
+    }
+
+    /// ファイルにあって一覧にない名前（節の順、節の中は名前の順）。なければ章ごと出さない
+    fn unlisted(&mut self, totals: &UsageTotals) {
+        let listed: BTreeSet<String> = keymap::VIM
+            .iter()
+            .flat_map(|binding| {
+                places_of(binding.places).map(|place| vim_key(place, binding.lead, binding.chord))
+            })
+            .collect();
+        let vim = &listed;
+        let lines: Vec<Line> = UsageSection::ALL
+            .iter()
+            .flat_map(|&section| {
+                totals
+                    .counts
+                    .of(section)
+                    .iter()
+                    .filter(move |(name, _)| !is_listed(section, name, vim))
+                    .map(move |(name, &count)| Line {
+                        cells: vec![
+                            code(&format!("[{}]", section.key())),
+                            code(&printable(name)),
+                            count.to_string(),
+                        ],
+                        count,
+                    })
+            })
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        self.heading(2, crate::text!("Names not in the lists"));
+        self.paragraph(self.t(crate::text!(
+            "Names in the file that this zz does not list (counted by another version of zz, or renamed since). They stay in the file."
+        )));
+        self.table(
+            &[
+                crate::text!("Where"),
+                crate::text!("Name"),
+                crate::text!("Count"),
+            ],
+            &lines,
+        );
+    }
+
+    /// 数えていないもの（0 回と取り違えないため）
+    fn not_counted(&mut self) {
+        self.heading(2, crate::text!("Not counted"));
+        // キーの台帳の 2 章の表と同じく、モードを添える（Visual 矩形の `I` は、表の Normal の `I` とは別）
+        let keys: Vec<String> = UNBOUND_KEYS
+            .iter()
+            .filter(|key| !key.keys.is_empty())
+            .map(|key| {
+                let codes: Vec<String> = key.keys.iter().map(|key| inline_code(key)).collect();
+                fill(
+                    self.t(crate::text!("{} ({})")),
+                    &[codes.join(" "), self.t(key.mode).to_string()],
+                )
+            })
+            .collect();
+        let outside = fill(
+            self.t(crate::text!("Keys outside the Vim table: {}")),
+            &[keys.join(self.t(crate::text!(", ")))],
+        );
+        self.bullet(&outside);
+        for english in [
+            crate::text!(
+                "The key after a key that waits for one more (text objects after i or a, registers, marks, the character after f or r), and keys replayed by ., a macro, :g or :norm"
+            ),
+            crate::text!(
+                "`<Leader>` and the key after it, which count as the app command they run"
+            ),
+            crate::text!(
+                "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar"
+            ),
+            crate::text!(
+                "Undo, Redo, Cut, Copy, Paste, Select All and the keys of input fields and lists, which the editor and list components handle themselves"
+            ),
+        ] {
+            let text = self.t(english);
+            self.bullet(text);
+        }
+    }
+}
+
+/// Markdown のコード（文の中に置く）。バッククォートを含むなら 2 重のバッククォートで囲む
+fn inline_code(text: &str) -> String {
+    if text.contains('`') {
+        format!("`` {text} ``")
+    } else {
+        format!("`{text}`")
+    }
+}
+
+/// Markdown のコード（表のセルの中に置く）。`|` は `\|` にする
+fn code(text: &str) -> String {
+    inline_code(&text.replace('|', "\\|"))
+}
+
+/// 表のセルに入れる文（`|` は `\|` に）
+fn escape(text: &str) -> String {
+    text.replace('|', "\\|")
+}
+
+/// ファイルから読んだ文字列を、表と文に置ける形にする（改行などの制御文字は `\n` `\u{1b}` の書き方に）
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_control() {
+                ch.escape_default().to_string()
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,6 +944,458 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Vim のキーの鍵は「場所の字 + 空白 + キーの書き方」で、割り当ての表のどの行のどの場所とも重ならない
+    /// （見せる表で、ファイルの鍵を行へ寄せられる）
+    #[test]
+    fn vim_keys_name_one_place_of_one_row() {
+        assert_eq!(vim_key(Place::Normal, None, VimKey::Char('d')), "N d");
+        assert_eq!(
+            vim_key(
+                Place::AfterOperator(Operator::Yank),
+                None,
+                VimKey::Char('w')
+            ),
+            "O w"
+        );
+        assert_eq!(vim_key(Place::Visual, None, VimKey::Char('d')), "V d");
+        assert_eq!(
+            vim_key(Place::Normal, Some(Lead::G), VimKey::Control('a')),
+            "N g Ctrl-A"
+        );
+        assert_eq!(vim_key(Place::Normal, None, VimKey::Char(' ')), "N Space");
+        let mut seen = BTreeSet::new();
+        let mut pairs = 0;
+        for binding in keymap::VIM {
+            for place in PLACES {
+                if binding.places.contains(place) {
+                    pairs += 1;
+                    let name = vim_key(place, binding.lead, binding.chord);
+                    assert!(seen.insert(name.clone()), "{name} が 2 つの行に当たる");
+                }
+            }
+        }
+        assert_eq!(seen.len(), pairs);
+    }
+
+    /// 見本の名前（Shell がコマンドの表から渡すものの代わり）
+    fn app_names() -> Vec<(CommandId, &'static str)> {
+        vec![
+            (CommandId::Save, crate::text!("Save")),
+            (CommandId::NewTab, crate::text!("New Tab")),
+            (CommandId::ShowKeys, crate::text!("Keys")),
+        ]
+    }
+
+    /// 見本の累計: どの節にも数えたものがあり、同じ回数の行と、一覧にない名前もある
+    fn sample() -> UsageTotals {
+        let mut totals = UsageTotals::default();
+        totals.merge(
+            &delta(&[
+                (App, "file.save", 5),
+                (App, "workspace.new_tab", 2),
+                (App, "zz.show_keys", 2),
+                (App, "future.command", 7),
+                (Ex, "w", 3),
+                (Ex, "q", 1),
+                (Ex, "nope", 1),
+                (SheetEx, "B11", 1),
+                (Vim, "N d", 4),
+                (Vim, "V d", 1),
+                (Vim, "O d", 2),
+                (Vim, "N j", 9),
+                (Vim, "V g Ctrl-A", 1),
+                (Vim, "V Z", 1),
+                (Vim, "X d", 1),
+            ]),
+            "2026-12-10",
+        );
+        totals
+    }
+
+    fn usage(language: UiLanguage) -> String {
+        markdown(language, &sample(), &app_names())
+    }
+
+    /// `## {title}` の章の、見出しのあとから次の章の前まで
+    fn chapter<'a>(text: &'a str, title: &str) -> &'a str {
+        let part = text.split(&format!("\n## {title}\n\n")).nth(1).unwrap();
+        part.split("\n## ").next().unwrap()
+    }
+
+    /// 表の行（`|` で始まる行）のセル。`\|` は区切りに数えない
+    fn cells(line: &str) -> Vec<String> {
+        let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
+        let mut cells = vec![String::new()];
+        let mut chars = inner.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' if chars.peek() == Some(&'|') => {
+                    chars.next();
+                    cells.last_mut().unwrap().push('|');
+                }
+                '|' => cells.push(String::new()),
+                _ => cells.last_mut().unwrap().push(ch),
+            }
+        }
+        cells.iter().map(|cell| cell.trim().to_string()).collect()
+    }
+
+    /// 文の中の、最初の表の行（見出しと区切りの行を除く）
+    fn rows(part: &str) -> Vec<Vec<String>> {
+        part.lines()
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'))
+            .skip(2)
+            .map(cells)
+            .collect()
+    }
+
+    /// セルに出るコード（`cells` は `\|` を `|` に戻すので、ここもそろえる）
+    fn cell_code(text: &str) -> String {
+        code(text).replace("\\|", "|")
+    }
+
+    /// 割り当ての表の行が、見せる表に出る頭（キーと場所のセル）
+    fn vim_row_head(binding: &keymap::Binding) -> (String, String) {
+        let places: Vec<&str> = places_of(binding.places).map(place_letter).collect();
+        (
+            cell_code(&key_name(binding.lead, binding.chord)),
+            places.join(" "),
+        )
+    }
+
+    /// 行の回数（回数の列）
+    fn count_of(row: &[String], column: usize) -> u64 {
+        row[column].parse().unwrap()
+    }
+
+    /// アプリのコマンド・Ex・表表示の Ex・Vim のキーの一覧の行は、どれも 1 回ずつ出る（0 回のものも）
+    #[test]
+    fn every_listed_row_appears_once() {
+        let text = usage(UiLanguage::En);
+        let app: Vec<String> = rows(chapter(&text, "App commands"))
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect();
+        let mut expected: Vec<String> = CommandId::ALL
+            .iter()
+            .map(|id| cell_code(id.as_str()))
+            .collect();
+        let mut sorted = app.clone();
+        sorted.sort();
+        expected.sort();
+        assert_eq!(sorted, expected);
+
+        let ex_chapter = chapter(&text, "Ex commands");
+        let mut ex: Vec<String> = rows(ex_chapter)
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect();
+        let mut expected: Vec<String> = EX_COMMANDS
+            .iter()
+            .map(|entry| cell_code(&format!(":{}", entry.name)))
+            .collect();
+        ex.sort();
+        expected.sort();
+        assert_eq!(ex, expected);
+
+        let sheet = ex_chapter
+            .split("### Ex commands in the table\n\n")
+            .nth(1)
+            .unwrap();
+        let mut sheet: Vec<String> = rows(sheet).into_iter().map(|row| row[0].clone()).collect();
+        let mut expected: Vec<String> = SHEET_EX_COMMANDS
+            .iter()
+            .map(|entry| cell_code(&format!(":{}", entry.name)))
+            .collect();
+        sheet.sort();
+        expected.sort();
+        assert_eq!(sheet, expected);
+
+        let mut vim: Vec<(String, String)> = rows(chapter(&text, "Vim keys"))
+            .into_iter()
+            .map(|row| (row[0].clone(), row[1].clone()))
+            .collect();
+        let mut expected: Vec<(String, String)> = keymap::VIM.iter().map(vim_row_head).collect();
+        vim.sort();
+        expected.sort();
+        assert_eq!(vim, expected);
+    }
+
+    /// どの一覧も回数の少ないものから並び（0 回が先）、同じ回数は一覧の順のまま
+    #[test]
+    fn least_used_come_first_and_ties_keep_the_list_order() {
+        let text = usage(UiLanguage::En);
+        let app = rows(chapter(&text, "App commands"));
+        let position = |cell: &str| {
+            CommandId::ALL
+                .iter()
+                .position(|id| cell_code(id.as_str()) == cell)
+                .unwrap()
+        };
+        for pair in app.windows(2) {
+            let (above, below) = (count_of(&pair[0], 2), count_of(&pair[1], 2));
+            assert!(above <= below, "{pair:?}");
+            if above == below {
+                assert!(position(&pair[0][0]) < position(&pair[1][0]), "{pair:?}");
+            }
+        }
+        assert_eq!(count_of(&app[0], 2), 0, "0 回が先");
+        let tail: Vec<(&str, &str, &str)> = app[app.len() - 3..]
+            .iter()
+            .map(|row| (row[0].as_str(), row[1].as_str(), row[2].as_str()))
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                ("`workspace.new_tab`", "New Tab", "2"),
+                ("`zz.show_keys`", "Keys", "2"),
+                ("`file.save`", "Save", "5"),
+            ]
+        );
+        assert_eq!(app[0][1], "—", "名前のないコマンドは ID だけ");
+
+        let ex = rows(chapter(&text, "Ex commands"));
+        let position = |cell: &str| {
+            EX_COMMANDS
+                .iter()
+                .position(|entry| cell_code(&format!(":{}", entry.name)) == cell)
+                .unwrap()
+        };
+        for pair in ex.windows(2) {
+            let (above, below) = (count_of(&pair[0], 2), count_of(&pair[1], 2));
+            assert!(above <= below, "{pair:?}");
+            if above == below {
+                assert!(position(&pair[0][0]) < position(&pair[1][0]), "{pair:?}");
+            }
+        }
+        let last: Vec<&str> = ex[ex.len() - 2..]
+            .iter()
+            .map(|row| row[0].as_str())
+            .collect();
+        assert_eq!(last, ["`:q`", "`:w`"]);
+
+        let vim = rows(chapter(&text, "Vim keys"));
+        let position = |row: &[String]| {
+            keymap::VIM
+                .iter()
+                .position(|binding| vim_row_head(binding) == (row[0].clone(), row[1].clone()))
+                .unwrap()
+        };
+        for pair in vim.windows(2) {
+            let (above, below) = (count_of(&pair[0], 3), count_of(&pair[1], 3));
+            assert!(above <= below, "{pair:?}");
+            if above == below {
+                assert!(position(&pair[0]) < position(&pair[1]), "{pair:?}");
+            }
+        }
+    }
+
+    /// Vim の行の回数は、その行が効く場所ごとの回数（N / V / O）の合計。効かない場所の内訳は「—」。
+    /// ファイルの鍵は、打った場所の行へ寄る
+    #[test]
+    fn vim_rows_add_up_their_places() {
+        let text = usage(UiLanguage::En);
+        let vim = rows(chapter(&text, "Vim keys"));
+        let row = |key: &str, places: &str| -> Vec<String> {
+            let found = vim.iter().find(|row| row[0] == key && row[1] == places);
+            assert!(found.is_some(), "{key} {places}");
+            found.unwrap().clone()
+        };
+        assert_eq!(
+            row("`d`", "N V O")[3..],
+            ["7", "4", "1", "2"].map(String::from)
+        );
+        assert_eq!(
+            row("`j`", "N V O")[3..],
+            ["9", "9", "0", "0"].map(String::from)
+        );
+        assert_eq!(
+            row("`g Ctrl-A`", "V")[3..],
+            ["1", "—", "1", "—"].map(String::from)
+        );
+        assert_eq!(row("`Z`", "N")[3..], ["0", "0", "—", "—"].map(String::from));
+        for row in &vim {
+            let split: u64 = row[4..]
+                .iter()
+                .filter(|cell| *cell != "—")
+                .map(|cell| cell.parse::<u64>().unwrap())
+                .sum();
+            assert_eq!(count_of(row, 3), split, "{row:?}");
+        }
+    }
+
+    /// 頭: 数え始めた日と、一覧ごとの「行の数 / 0 回の数」
+    #[test]
+    fn the_opening_counts_listed_and_unused_rows() {
+        let text = usage(UiLanguage::En);
+        assert!(text.starts_with("# Usage\n\nCounted since 2026-12-10, on this computer only."));
+        let bullets: Vec<&str> = text
+            .lines()
+            .take_while(|line| !line.starts_with("## "))
+            .filter(|line| line.starts_with("- "))
+            .collect();
+        assert_eq!(
+            bullets,
+            [
+                format!(
+                    "- App commands: {} listed, {} not used",
+                    CommandId::ALL.len(),
+                    CommandId::ALL.len() - 3
+                ),
+                format!(
+                    "- Ex commands: {} listed, {} not used",
+                    EX_COMMANDS.len(),
+                    EX_COMMANDS.len() - 2
+                ),
+                "- Ex commands in the table: 2 listed, 1 not used".to_string(),
+                format!(
+                    "- Vim keys: {} listed, {} not used",
+                    keymap::VIM.len(),
+                    keymap::VIM.len() - 3
+                ),
+            ]
+        );
+        // まだ何も足していない累計
+        let empty = markdown(UiLanguage::En, &UsageTotals::default(), &[]);
+        assert!(empty.starts_with("# Usage\n\nCounted since —, on this computer only."));
+        assert!(empty.contains(&format!(
+            "- Vim keys: {0} listed, {0} not used",
+            keymap::VIM.len()
+        )));
+    }
+
+    /// ファイルにだけある名前（一覧にない名前）は、節の順・名前の順で、自分の章に出る。なければ章ごと出さない
+    #[test]
+    fn names_not_in_the_lists_have_their_own_chapter() {
+        let text = usage(UiLanguage::En);
+        let part = chapter(&text, "Names not in the lists");
+        assert_eq!(
+            rows(part),
+            [
+                ["`[app]`", "`future.command`", "7"],
+                ["`[ex]`", "`nope`", "1"],
+                ["`[vim]`", "`V Z`", "1"],
+                ["`[vim]`", "`X d`", "1"],
+            ]
+        );
+        let empty = markdown(UiLanguage::En, &UsageTotals::default(), &app_names());
+        assert!(!empty.contains("Names not in the lists"));
+        // 一覧の名前だけなら出さない
+        let mut listed = UsageTotals::default();
+        listed.merge(
+            &delta(&[(App, "file.save", 1), (Vim, "O w", 1)]),
+            "2026-12-10",
+        );
+        let text = markdown(UiLanguage::En, &listed, &app_names());
+        assert!(!text.contains("Names not in the lists"));
+    }
+
+    /// 一覧にない名前に `|` や改行があっても、表の行は 1 行のまま、セルの数も崩れない
+    #[test]
+    fn odd_names_do_not_break_the_table() {
+        let mut totals = UsageTotals::default();
+        totals.merge(
+            &delta(&[(Vim, "N |x\ny", 1), (Ex, "a`b", 2)]),
+            "line\nbreak",
+        );
+        let text = markdown(UiLanguage::En, &totals, &[]);
+        let part = chapter(&text, "Names not in the lists");
+        assert_eq!(
+            rows(part),
+            [["`[ex]`", "`` a`b ``", "2"], ["`[vim]`", "`N |x\\ny`", "1"],]
+        );
+        assert!(text.contains("Counted since line\\nbreak,"));
+    }
+
+    /// 最後の章: 数えていないもの。表の外のキーをすべて並べる
+    #[test]
+    fn the_last_chapter_lists_what_is_not_counted() {
+        let text = usage(UiLanguage::En);
+        let (_, last) = text.rsplit_once("\n## ").unwrap();
+        assert!(last.starts_with("Not counted\n\n"), "{last}");
+        let outside = last
+            .lines()
+            .find(|line| line.starts_with("- Keys outside the Vim table: "))
+            .unwrap();
+        for key in UNBOUND_KEYS.iter().flat_map(|key| key.keys) {
+            assert!(outside.contains(&inline_code(key)), "{key}");
+        }
+        assert_eq!(
+            last.lines().filter(|line| line.starts_with("- ")).count(),
+            5
+        );
+    }
+
+    /// どの表の行も見出しと同じ数のセルを持ち、空のセルがない（日本語でも）。日本語では見出しと文が訳で出る
+    #[test]
+    fn every_table_stays_whole_in_both_languages() {
+        for language in [UiLanguage::En, UiLanguage::Ja] {
+            let text = usage(language);
+            let mut columns = None;
+            let mut tables = 0;
+            for line in text.lines() {
+                if !line.starts_with('|') {
+                    columns = None;
+                    continue;
+                }
+                let row = cells(line);
+                if columns.is_none() {
+                    tables += 1;
+                }
+                let columns = *columns.get_or_insert(row.len());
+                assert_eq!(row.len(), columns, "{line}");
+                assert!(row.iter().all(|cell| !cell.is_empty()), "{line}");
+            }
+            assert_eq!(tables, 5, "アプリ・Ex・表の Ex・Vim・一覧にない名前");
+        }
+        let japanese = usage(UiLanguage::Ja);
+        for heading in [
+            "# 使用回数\n",
+            "\n## アプリのコマンド\n",
+            "\n## Ex コマンド\n",
+            "\n### 表の Ex コマンド\n",
+            "\n## Vim のキー\n",
+            "\n## 一覧にない名前\n",
+            "\n## 数えていないもの\n",
+        ] {
+            assert!(japanese.contains(heading), "{heading}");
+        }
+        assert!(japanese.contains("- アプリのコマンド: 一覧 "));
+        assert!(japanese.contains("| ID | 名前 | 回数 |"));
+        assert!(japanese.contains("| `file.save` | "));
+        let save = translate(UiLanguage::Ja, crate::text!("Save"));
+        assert!(japanese.contains(&format!("| `file.save` | {save} | 5 |")));
+        let english = keymap::describe(keymap::VIM[0].bound);
+        let does = translate(UiLanguage::Ja, english);
+        assert_ne!(does, english);
+        assert!(japanese.contains(&format!(" | {does} | ")), "{does}");
+        assert!(!japanese.contains("App commands"));
+        assert!(!japanese.contains("Not counted"));
+    }
+
+    /// 同じ入力なら同じ出力
+    #[test]
+    fn the_same_input_makes_the_same_text() {
+        assert_eq!(usage(UiLanguage::En), usage(UiLanguage::En));
+        assert_eq!(usage(UiLanguage::Ja), usage(UiLanguage::Ja));
+        // 足した順が違っても、累計が同じなら同じ
+        let mut reversed = UsageTotals::default();
+        reversed.merge(
+            &delta(&[(Vim, "N j", 9), (App, "file.save", 5)]),
+            "2026-12-10",
+        );
+        let mut forward = UsageTotals::default();
+        forward.merge(
+            &delta(&[(App, "file.save", 5), (Vim, "N j", 9)]),
+            "2026-12-10",
+        );
+        assert_eq!(
+            markdown(UiLanguage::En, &reversed, &app_names()),
+            markdown(UiLanguage::En, &forward, &app_names())
+        );
     }
 
     fn section() -> impl Strategy<Value = UsageSection> {

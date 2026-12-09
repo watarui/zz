@@ -203,6 +203,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかのモーション・テキストオブジェクトも使えます",
     ),
     ("Anywhere", "どこでも"),
+    ("App commands", "アプリのコマンド"),
     (
         "App commands, as in the text",
         "テキストと同じアプリのコマンド",
@@ -493,6 +494,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Copying the row is more common in a table. It does not match D (to the end of the row), knowingly",
         "表では行のコピーのほうがよく使う。D（行の終わりまで）とそろわないのは承知のうえ",
     ),
+    ("Count", "回数"),
     (
         "Count for the next command (0 only after another digit)",
         "次のコマンドの回数（0 はほかの数字のあとだけ）",
@@ -501,6 +503,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Count: {}  Sum: {}  Avg: {}",
         "個数: {}  合計: {}  平均: {}",
+    ),
+    (
+        "Counted since {}, on this computer only. In each table the least used come first: 0 means not used once.",
+        "{} から、このコンピュータの中だけで数えた回数。どの表も回数の少ないものが先で、0 は 1 度も使っていないもの。",
     ),
     (
         "Counts columns by characters (a full-width character is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)",
@@ -1023,6 +1029,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette.",
         "キーはアプリが読む書き方のまま（macOS の cmd は Command、alt は Option）。表示の切り替えは同じ組み合わせにそろえている: macOS は ctrl-cmd、Linux は ctrl-alt。キーのないコマンドはコマンドパレットから使う。",
     ),
+    (
+        "Keys outside the Vim table: {}",
+        "Vim の割り当ての表の外のキー: {}",
+    ),
     ("Keys outside the table", "割り当ての表の外のキー"),
     ("Language", "言語"),
     ("Language: {}", "言語: {}"),
@@ -1229,11 +1239,17 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Moving the cursor when nothing happened is a Vim quirk. Matching it gains nothing",
         "何も起きないのにカーソルが動くのは Vim の癖。まねても得がない",
     ),
+    ("Name", "名前"),
     ("Named register", "名前付きのレジスタ"),
     (
         "Names a cell as a spreadsheet does. Lowercase is left to the Vim commands (:b2 goes to tab 2, :t1 copies a line), so only uppercase names a cell",
         "表計算ソフトと同じ名前でセルを指す。小文字は Vim のコマンドに残す（:b2 は 2 番目のタブへ、:t1 は行を写す）ので、セルを指すのは大文字だけ",
     ),
+    (
+        "Names in the file that this zz does not list (counted by another version of zz, or renamed since). They stay in the file.",
+        "ファイルにあって、この zz の一覧にない名前（ほかの版の zz が数えたものか、あとで名前が変わったもの）。ファイルには残す。",
+    ),
+    ("Names not in the lists", "一覧にない名前"),
     (
         "Natural word breaks for Japanese",
         "日本語として自然な語の切れ目",
@@ -1321,6 +1337,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Not accepted (the digit drops the pending keys)",
         "受け付けない（数字で打ちかけを捨てる）",
     ),
+    ("Not counted", "数えていないもの"),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
     (
@@ -1462,6 +1479,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Pads the other lines to the widest line of the block, the line of spaces included (line 3 becomes `efgh h`, and `0P` makes `c  abc`, `   d`, `gh efgh`). The cursor may also end up in another place than in Neovim",
         "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`。`0P` は `c  abc` `   d` `gh efgh`）。カーソルの行き先も Neovim と違うことがある",
+    ),
+    (
+        "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar",
+        "値から作るパレットの項目（言語・文字コード・改行コードなど）、ステータスバーのメニュー、タブバーの × と + のボタン",
     ),
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
@@ -2124,6 +2145,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ジャンプリストはほかのファイルの位置も覚えていて、`Ctrl-O` で前にいたファイルへ戻る",
     ),
     (
+        "The key after a key that waits for one more (text objects after i or a, registers, marks, the character after f or r), and keys replayed by ., a macro, :g or :norm",
+        "もう 1 つ待つキーのあとのキー（i・a のあとのテキストオブジェクト、レジスタ、マーク、f・r のあとの文字）と、.・マクロ・:g・:norm が打ち直すキー",
+    ),
+    (
         "The key is set with vim.leader. The keys after it are in chapter 6",
         "キーは vim.leader で決める。あとのキーは 6 章",
     ),
@@ -2328,6 +2353,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Undo all the changes on the last changed line",
         "最後に変えた行の変更をまとめて戻す",
     ),
+    (
+        "Undo, Redo, Cut, Copy, Paste, Select All and the keys of input fields and lists, which the editor and list components handle themselves",
+        "取り消す・やり直す・カット・コピー・ペースト・すべてを選択と、入力欄と一覧のキー（エディタコンポーネントと一覧のコンポーネントが自分で受ける）",
+    ),
     ("Unfreeze Columns", "列の固定をやめる"),
     ("Unified View", "上下に並べる"),
     (
@@ -2358,6 +2387,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Up to the first non-blank character of the line",
         "上の行の、最初の空白でない文字へ",
     ),
+    ("Usage", "使用回数"),
     ("Use Selection for Find", "選んだテキストを検索の語にする"),
     ("Use This Row as Header", "この行を見出しにする"),
     (
@@ -2577,6 +2607,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`:set noet` は Tab キーでタブ文字を入れるようにし、`:set sts=4` は Tab と Backspace で動く幅を字下げの幅と別に決める",
     ),
     (
+        "`<Leader>` and the key after it, which count as the app command they run",
+        "`<Leader>` とそのあとのキー（呼んだアプリのコマンドとして数える）",
+    ),
+    (
         "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader]).",
         "`<Leader>` は使わない設定（vim.leader = \"none\"）。キーを決めると、そのキーと次のキーでアプリのコマンドを呼べる（[keys.leader]）。",
     ),
@@ -2783,6 +2817,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("{} · {}", "{}・{}"),
     ("{}+ matches", "{} 件以上"),
+    ("{}: {} listed, {} not used", "{}: 一覧 {}、うち 0 回 {}"),
     ("⋯ {} lines", "⋯ {} 行"),
     (
         "。！？ also end a sentence, even with no space after them (closing 」』） may follow)",
