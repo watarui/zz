@@ -18,6 +18,7 @@ use super::{
     text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
+use crate::external_command::CommandFailure;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, act, capture_log};
 
@@ -439,7 +440,7 @@ fn bang_reports_a_failed_command_as_an_error(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", "abc\n");
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     keys(cx, ":!false<enter>");
-    assert!(host.finish_command(0, Err("exit status: 1".to_string())));
+    assert!(host.finish_command(0, Err(CommandFailure::new("exit status: 1", Some(1)))));
     cx.run_until_parked();
     assert_eq!(
         message(&view, cx),
@@ -626,7 +627,7 @@ fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "one\nhi\n");
     // 失敗はエラーとして知らせ、テキストは変えない
     keys(cx, ":r !nope<enter>");
-    assert!(host.finish_command(1, Err("not found".to_string())));
+    assert!(host.finish_command(1, Err(CommandFailure::new("not found", Some(127)))));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "one\nhi\n");
     let (shown, error) = message(&view, cx);
@@ -843,4 +844,103 @@ fn ex_ran_names_only_the_submitted_command(cx: &mut TestAppContext) {
     assert_eq!(logged(&replayed, Debug, "ex."), Vec::<&str>::new());
     let set = capture_log(|| keys(cx, ":set nowrap<enter>"));
     assert_eq!(logged(&set, Debug, "ex.ran"), ["ex.ran name=\"set wrap\""]);
+}
+
+/// 外部コマンドの行のうち、`ex.external_` で始まる行（かかった時間は毎回違うので `ms=_` にそろえる）
+fn external_lines(lines: &[LogLine]) -> Vec<(log::Level, String)> {
+    lines
+        .iter()
+        .filter(|line| line.text.starts_with("ex.external_"))
+        .map(|line| {
+            let text = line
+                .text
+                .split(' ')
+                .map(|pair| {
+                    if pair.starts_with("ms=") {
+                        "ms=_"
+                    } else {
+                        pair
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            (line.level, text)
+        })
+        .collect()
+}
+
+/// 外部コマンドを動かし始めた（使い方と入力の大きさ）・終わった（成否・終了コード・かかった時間・出力の大きさ）を
+/// 書く。成功は debug、失敗は warn。コマンドの文・入力・出力・失敗の文は書かない
+#[gpui_kit::test]
+fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
+    use log::Level::{Debug, Warn};
+
+    let host = host_with("/w/a.txt", "b\na\nc\n");
+    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let run = capture_log(|| {
+        keys(cx, ":!echo ZZSECRET<enter>");
+        assert!(host.finish_command(0, Ok("ZZSECRET\n".to_string())));
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        external_lines(&run),
+        [
+            (
+                Debug,
+                "ex.external_started kind=run input_bytes=0".to_string()
+            ),
+            (
+                Debug,
+                "ex.external_finished ok=true code=0 ms=_ output_bytes=9".to_string()
+            ),
+        ]
+    );
+    let filter = capture_log(|| {
+        keys(cx, ":%!sort -ZZSECRET<enter>");
+        assert!(host.finish_command(
+            1,
+            Err(CommandFailure::new(
+                "sort: invalid option ZZSECRET",
+                Some(2)
+            ))
+        ));
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        external_lines(&filter),
+        [
+            (
+                Debug,
+                "ex.external_started kind=filter input_bytes=6".to_string()
+            ),
+            (
+                Warn,
+                "ex.external_finished ok=false code=2 ms=_".to_string()
+            ),
+        ]
+    );
+    // 動かせなかった・シグナルで止まったなど、終了コードがない失敗は `code=none`
+    let read = capture_log(|| {
+        keys(cx, ":r !ZZSECRET<enter>");
+        assert!(host.finish_command(2, Err(CommandFailure::new("Cannot start ZZSECRET", None))));
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        external_lines(&read),
+        [
+            (
+                Debug,
+                "ex.external_started kind=read input_bytes=0".to_string()
+            ),
+            (
+                Warn,
+                "ex.external_finished ok=false code=none ms=_".to_string()
+            ),
+        ]
+    );
+    for line in run.iter().chain(&filter).chain(&read) {
+        if line.text.starts_with("ex.external_") {
+            assert!(!line.text.contains("ZZSECRET"), "{line:?}");
+        }
+    }
 }

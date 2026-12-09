@@ -15,6 +15,7 @@ use zz_core::git::GitInfo;
 
 use super::{Host, HostFuture, Reveal};
 use crate::config_file::Loaded;
+use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
 
@@ -125,7 +126,7 @@ struct PendingCommand {
     command: String,
     /// 標準入力に渡すもの
     input: String,
-    result: smol::channel::Sender<Result<String, String>>,
+    result: smol::channel::Sender<Result<String, CommandFailure>>,
 }
 
 /// 毒されたロックでも中身を使う（テストの途中で落ちたスレッドがあっても、続きの確かめを止めない）
@@ -388,13 +389,13 @@ impl MemoryHost {
             receiver
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err("the test dropped the command".to_string()))
+                .unwrap_or_else(|_| Err(CommandFailure::new("the test dropped the command", None)))
         })
     }
 
     /// `index` 番目に頼まれた外部コマンドを終わらせる。待っている側がもういなければ（取り消されていれば）
     /// `false`
-    pub fn finish_command(&self, index: usize, result: Result<String, String>) -> bool {
+    pub fn finish_command(&self, index: usize, result: Result<String, CommandFailure>) -> bool {
         lock(&self.commands)
             .get(index)
             .is_some_and(|pending| pending.result.try_send(result).is_ok())

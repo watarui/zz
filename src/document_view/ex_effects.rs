@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
@@ -21,6 +22,7 @@ use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
 use super::DocumentView;
 use super::editor::TextChange;
 use super::notices::Shown;
+use crate::external_command::CommandFailure;
 use crate::rope_text::RopeText;
 
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語。対訳表のキー）
@@ -101,6 +103,7 @@ impl DocumentView {
                 // 待っている間に打った分で差し込む位置がずれていないか、終わってから比べる（Rope の写しは安い）
                 let before = self.editor.read(cx).text().clone();
                 self.spawn_command(
+                    External::Read,
                     command,
                     String::new(),
                     move |this, output, window, cx| {
@@ -162,6 +165,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         self.spawn_command(
+            External::Run,
             command,
             String::new(),
             |this, output, _, cx| {
@@ -188,6 +192,7 @@ impl DocumentView {
         let input = self.text_in(&range, cx);
         let had_newline = input.ends_with('\n');
         self.spawn_command(
+            External::Filter,
             command,
             input.clone(),
             move |this, output, window, cx| {
@@ -221,15 +226,23 @@ impl DocumentView {
         text.slice(range.start.min(end)..end).to_string()
     }
 
-    /// 外部コマンドを裏で動かし、成功したら `done` を呼ぶ。失敗したらステータスバーに出す
+    /// 外部コマンドを裏で動かし、成功したら `done` を呼ぶ。失敗したらステータスバーに出す。
+    /// 動かし始めた・終わったことをログに書く（`external` は使い方。コマンドの文・入力・出力は書かない）
     fn spawn_command(
         &mut self,
+        external: External,
         command: UserText,
         input: String,
         done: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        log::debug!(
+            "ex.external_started kind={} input_bytes={}",
+            external.name(),
+            input.len()
+        );
+        let started = Instant::now();
         let directory = self.base_directory();
         self.show_notice(Shown::info(&message!("Running: {}", command)));
         cx.notify();
@@ -237,7 +250,7 @@ impl DocumentView {
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
         // 前のコマンドの結果が、あとから当たることもない
         self.vim.run(cx.spawn_in(window, async move |this, cx| {
-            let result = job.await;
+            let result = finished(job.await, started);
             let _ = this.update_in(cx, |this, window, cx| {
                 // 終わった。このあとに `.await` はないので、ここで自分を捨てても取り消しにはならない
                 this.vim.finished();
@@ -340,6 +353,51 @@ impl DocumentView {
                 &RopeText(self.editor.read(cx).text()),
                 self.shown_cursor(cx),
             );
+        }
+    }
+}
+
+/// 外部コマンドの使い方（ログの `ex.external_started kind=`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum External {
+    /// `:!コマンド`（出力をステータスバーに出す）
+    Run,
+    /// `:r !コマンド`（出力を差し込む）
+    Read,
+    /// `:{範囲}!コマンド`（範囲を入力に渡し、出力で置き換える）
+    Filter,
+}
+
+impl External {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Read => "read",
+            Self::Filter => "filter",
+        }
+    }
+}
+
+/// 外部コマンドが終わった: 成否・終了コード・かかった時間・出力の大きさをログに書き（成功は debug、失敗は warn。
+/// コマンドの文と出力・失敗の文は書かない）、失敗は利用者に見せる文にする
+fn finished(result: Result<String, CommandFailure>, started: Instant) -> Result<String, String> {
+    let ms = started.elapsed().as_millis();
+    match result {
+        Ok(output) => {
+            log::debug!(
+                "ex.external_finished ok=true code=0 ms={ms} output_bytes={}",
+                output.len()
+            );
+            Ok(output)
+        }
+        Err(failure) => {
+            log::warn!(
+                "ex.external_finished ok=false code={} ms={ms}",
+                failure
+                    .code
+                    .map_or_else(|| "none".to_string(), |code| code.to_string())
+            );
+            Err(failure.message.into_inner())
         }
     }
 }

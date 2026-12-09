@@ -26,6 +26,7 @@ use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
+use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::session::{Session, TextFile, TextProblem};
 use crate::usage_store::UsageStore;
@@ -173,8 +174,8 @@ pub trait Host: Send + Sync {
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
-/// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由）を待つ Future
-pub type CommandOutput = HostFuture<Result<String, String>>;
+/// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由と終了コード）を待つ Future
+pub type CommandOutput = HostFuture<Result<String, CommandFailure>>;
 
 /// ファイルマネージャでの見せ方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,15 +11,34 @@ use std::path::Path;
 use std::process::Stdio;
 
 use smol::io::AsyncWriteExt as _;
+use zz_core::user_text::UserText;
+
+/// 外部コマンドが失敗したこと: 利用者に見せる文（標準エラーの最後の行など。コマンドの文や出力を含むので、
+/// `Debug` では伏せる）と、終了コード（動かせなかった・結果を読めなかった・シグナルで止まったなら `None`。
+/// 入力を渡しきれなかったときは、コマンドが終わったときのコード）。ログには終了コードだけを書く
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandFailure {
+    pub message: UserText,
+    pub code: Option<i32>,
+}
+
+impl CommandFailure {
+    pub fn new(message: impl Into<String>, code: Option<i32>) -> Self {
+        Self {
+            message: UserText::from(message.into()),
+            code,
+        }
+    }
+}
 
 /// `command` を `directory` で動かし、`input` を標準入力に渡して標準出力を返す。
-/// 失敗したら利用者に見せる文（標準エラーの最後の行など）を返す
+/// 失敗したら利用者に見せる文（標準エラーの最後の行など）と終了コードを返す
 pub async fn run(
     command: &str,
     input: &str,
     directory: &Path,
     env: &ChildEnv,
-) -> Result<String, String> {
+) -> Result<String, CommandFailure> {
     let shell = std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());
@@ -35,7 +54,7 @@ pub async fn run(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| tf!("Cannot start {}: {}", command, error))?;
+        .map_err(|error| CommandFailure::new(tf!("Cannot start {}: {}", command, error), None))?;
     // 入力を書くのと、結果を読むのを同時に進める。書き終えてから読むと、パイプのバッファ（64 KB ほど）が
     // 埋まったところで、コマンドは出力を書けず、こちらは入力を書けずに、互いに待ち合って止まる
     let stdin = child.stdin.take();
@@ -49,11 +68,16 @@ pub async fn run(
         written
     };
     let (written, output) = smol::future::zip(write, child.output()).await;
-    let output = output.map_err(|error| tf!("Cannot read the result: {}", error))?;
+    let output = output
+        .map_err(|error| CommandFailure::new(tf!("Cannot read the result: {}", error), None))?;
+    let code = output.status.code();
     match written {
         // 入力を読み切らずに終わるコマンド（`head` など）では、残りを書けない。結果で判断する
         Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
-            return Err(tf!("Cannot pass the input: {}", error));
+            return Err(CommandFailure::new(
+                tf!("Cannot pass the input: {}", error),
+                code,
+            ));
         }
         _ => {}
     }
@@ -75,7 +99,7 @@ pub async fn run(
             || output.status.to_string(),
             |line| tf!("{} ({})", line, output.status),
         );
-    Err(detail)
+    Err(CommandFailure::new(detail, code))
 }
 
 #[cfg(test)]
@@ -83,7 +107,7 @@ mod tests {
     use super::*;
 
     /// 親の環境のまま動かす
-    async fn run(command: &str, input: &str, directory: &Path) -> Result<String, String> {
+    async fn run(command: &str, input: &str, directory: &Path) -> Result<String, CommandFailure> {
         super::run(command, input, directory, &ChildEnv::default()).await
     }
 
@@ -115,7 +139,10 @@ mod tests {
             "",
             Path::new("/"),
         ));
-        assert_eq!(output, Err("two (exit status: 3)".to_string()));
+        assert_eq!(
+            output,
+            Err(CommandFailure::new("two (exit status: 3)", Some(3)))
+        );
     }
 
     #[test]
@@ -123,7 +150,20 @@ mod tests {
         let output = smol::block_on(run("echo 'Prompt is too long'; exit 1", "", Path::new("/")));
         assert_eq!(
             output,
-            Err("Prompt is too long (exit status: 1)".to_string())
+            Err(CommandFailure::new(
+                "Prompt is too long (exit status: 1)",
+                Some(1)
+            ))
+        );
+    }
+
+    /// シグナルで止まったコマンドには終了コードがない
+    #[test]
+    fn a_command_killed_by_a_signal_has_no_exit_code() {
+        let output = smol::block_on(run("kill -KILL $$", "", Path::new("/")));
+        assert!(
+            matches!(&output, Err(CommandFailure { code: None, .. })),
+            "{output:?}"
         );
     }
 
@@ -134,12 +174,12 @@ mod tests {
     }
 
     /// `run` に時間切れを付ける（止まったままのときに、テストが待ち続けないように）
-    fn run_with_timeout(command: &str, input: &str) -> Result<String, String> {
+    fn run_with_timeout(command: &str, input: &str) -> Result<String, CommandFailure> {
         smol::block_on(smol::future::or(
             run(command, input, Path::new("/")),
             async {
                 smol::Timer::after(std::time::Duration::from_secs(20)).await;
-                Err("timed out".to_string())
+                Err(CommandFailure::new("timed out", None))
             },
         ))
     }
