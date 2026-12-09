@@ -56,6 +56,7 @@ mod menu_parts;
 mod multi_cursor;
 mod notices;
 mod preview;
+mod reformat;
 mod saving;
 #[cfg(feature = "scene-player")]
 mod scene_points;
@@ -834,7 +835,7 @@ impl DocumentView {
         }
     }
 
-    /// 検索・同じ語を選ぶ・表示の切り替え・キーガイドのアクションを受ける
+    /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイドのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
             .on_action(cx.listener(Self::open_find))
@@ -844,6 +845,8 @@ impl DocumentView {
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::use_selection_for_find))
             .on_action(cx.listener(Self::select_next_occurrence))
+            .on_action(cx.listener(Self::format_json))
+            .on_action(cx.listener(Self::compact_json))
             .on_action(cx.listener(Self::toggle_soft_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))

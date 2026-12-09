@@ -117,6 +117,11 @@ gpui_kit::actions!(
         // 同じ語を選ぶ（`document_view::multi_cursor`）
         /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
         SelectNextOccurrence,
+        // JSON の整形（`document_view::reformat`）
+        /// テキストの全体を JSON として整形する（文字列とコメントの外の空白を、改行と字下げに置き直す）
+        FormatJson,
+        /// テキストの全体を JSON として詰める（文字列とコメントの外の空白を除く）
+        CompactJson,
         // Vim のコマンドライン（`document_view::command_line`）
         /// コマンドラインを閉じる（`Escape`）
         CancelCommandLine,
