@@ -274,6 +274,13 @@ impl FindBar {
         self.freshness == Freshness::Fresh && self.counted.ranges.is_empty()
     }
 
+    /// 数えた一覧（[`Self::matches`]・[`Self::current`]）が、今の検索語とテキストのものか。開いていて、数え直しを
+    /// 待っていないときだけ（閉じている間はテキストが変わっても数え直さないので、一覧は古いかもしれない）
+    #[must_use]
+    pub fn is_counted(&self) -> bool {
+        self.state == BarState::Open && self.freshness == Freshness::Fresh
+    }
+
     /// 選んでいる一致の番号（0 始まり）。選択が数えた一致のどれかと同じときだけ（数えた一覧を二分探索する）
     #[must_use]
     pub fn current(&self) -> Option<usize> {
@@ -935,6 +942,23 @@ mod tests {
             [FindEffect::Select(5..7)]
         );
         assert_eq!(h.bar.current(), Some(1));
+    }
+
+    /// 数えた一覧が今のものか: 開いていて、数え直しを待っていないときだけ
+    #[test]
+    fn the_count_is_current_only_while_open_and_not_waiting() {
+        let mut h = Harness::new("ab ab");
+        assert!(!h.bar.is_counted(), "閉じている");
+        h.send(FindEvent::Show);
+        h.send_raw(FindEvent::PatternChanged("ab"));
+        assert!(!h.bar.is_counted(), "数え直しを待っている");
+        h.send(FindEvent::TextChanged);
+        assert!(h.bar.is_counted());
+        h.send(FindEvent::Hide);
+        assert!(
+            !h.bar.is_counted(),
+            "閉じたら、テキストが変わっても数え直さない"
+        );
     }
 
     #[test]

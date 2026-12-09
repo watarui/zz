@@ -233,10 +233,16 @@ impl FindBarView {
         input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）
+    /// 開いていれば、今のテキストでの一致（昇順）と選んでいる一致の番号（表の検索の色付けが読む）。
+    /// 数え直しを待っている間は空（前の検索語・テキストの一致で、違う所を塗らない）
     pub(super) fn open_matches(&self) -> Option<(&[Range<usize>], Option<usize>)> {
-        self.is_open()
-            .then(|| (self.machine.matches(), self.machine.current()))
+        self.is_open().then(|| {
+            if self.machine.is_counted() {
+                (self.machine.matches(), self.machine.current())
+            } else {
+                (&[][..], None)
+            }
+        })
     }
 
     /// 状態機械（テストで確かめる）
@@ -562,7 +568,8 @@ impl DocumentView {
     }
 
     /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く。
-    /// 1 つ置き換えて次を選んだ（`replaced`）なら、一致の数はまだ数え直す前なので、行と列だけを書く
+    /// 1 つ置き換えて次を選んだ（`replaced`）なら、一致の数はまだ数え直す前なので、行と列だけを書く。
+    /// 閉じている・数え直しを待っているときも、一覧が古いかもしれないので行と列だけを書く
     fn log_selected_match(&self, start: usize, replaced: bool, cx: &App) {
         // `行:列` を数えるのは、debug のログを書くときだけ
         if !log::log_enabled!(log::Level::Debug) {
@@ -574,6 +581,10 @@ impl DocumentView {
             return;
         }
         let bar = &self.find.machine;
+        if !bar.is_counted() {
+            log::debug!("find bar: match selected at {at}");
+            return;
+        }
         log::debug!(
             "find bar: match {} of {}{} selected at {at}",
             bar.current().map_or(0, |current| current + 1),
