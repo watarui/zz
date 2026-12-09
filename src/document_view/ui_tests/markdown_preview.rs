@@ -559,7 +559,8 @@ fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext)
 }
 
 /// 次のフレームの仕事を動かしてから描くのを、数フレーム繰り返す（プレビューを開いたときの位置へ送るのは、一覧を
-/// 配置したあと。`settle_frames` は使わない: プレビューの間は下に隠したエディタのカーソルが描き直しを頼み続ける）
+/// 配置したあと。`settle_frames` は使わない: 遠くへスクロールすると、上流のスクロールバーの表示などのアニメーションが
+/// 数秒のあいだ毎フレーム描き直しを頼む。テストの時計は進まないので終わらない。実物では数秒で止まる）
 fn frames(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.update(|window, cx| {
