@@ -69,6 +69,44 @@ impl PaletteScope {
                 | (Self::Themes, Self::Themes)
         )
     }
+
+    /// ログの名前（`palette.opened kind=`）
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Commands => "commands",
+            Self::Files => "files",
+            Self::Everywhere => "everywhere",
+            Self::Themes => "themes",
+            Self::Ex(_) => "ex",
+        }
+    }
+}
+
+/// パレットを閉じたわけ（ログの `palette.closed by=`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PaletteClosedBy {
+    /// 何も選ばずに閉じた（Esc・パレットの外を押した）
+    Dismissed,
+    /// 選んだ（コマンド・タブ・ファイル・テーマ・`:` のコマンド）
+    Chosen,
+    /// 開いたままタブを移った
+    TabSwitch,
+    /// 開いているパレットと同じ操作をもう一度した
+    Toggle,
+    /// ほかのパレットを開いた（`:` のパレットを開き直したときも）
+    Replaced,
+}
+
+impl PaletteClosedBy {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Dismissed => "dismissed",
+            Self::Chosen => "chosen",
+            Self::TabSwitch => "tab_switch",
+            Self::Toggle => "toggle",
+            Self::Replaced => "replaced",
+        }
+    }
 }
 
 impl Workspace {
@@ -166,11 +204,17 @@ impl Workspace {
     ) {
         if let Some(open) = &self.palette {
             let again = open.scope.toggles(&scope);
-            self.close_palette(window, cx);
+            let by = if again {
+                PaletteClosedBy::Toggle
+            } else {
+                PaletteClosedBy::Replaced
+            };
+            self.close_palette(by, window, cx);
             if again {
                 return;
             }
         }
+        log::debug!("palette.opened kind={}", scope.name());
         let content = content(self, window, cx);
         let placement = if self.config.window.command_bar {
             Placement::OverCommandBar
@@ -192,9 +236,13 @@ impl Workspace {
     /// パレットで選ばれたことを解釈する
     fn palette_event(&mut self, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            PaletteEvent::Dismissed => self.close_palette(window, cx),
+            PaletteEvent::Dismissed => self.close_palette(PaletteClosedBy::Dismissed, window, cx),
             PaletteEvent::Run { run, id } => {
-                self.close_palette(window, cx);
+                match id {
+                    Some(id) => log::debug!("palette.chose kind=command id={}", id.as_str()),
+                    None => log::debug!("palette.chose kind=command run={}", run_kind(run)),
+                }
+                self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 if let Some(id) = *id {
                     self.remember_command(id);
                     count_palette_run(run, id, cx);
@@ -202,28 +250,45 @@ impl Workspace {
                 self.run_command(run.clone(), window, cx);
             }
             PaletteEvent::SelectTab(id) => {
-                self.close_palette(window, cx);
+                log::debug!("palette.chose kind=tab tab={}", id.get());
+                self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 self.send(TabsEvent::Select(*id), window, cx);
             }
+            // ファイルの名前は書かない（パレットで選んだことだけ。開いたファイルは `file.opened` の行）
             PaletteEvent::OpenPath(path) => {
-                self.close_palette(window, cx);
+                log::debug!("palette.chose kind=file");
+                self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 self.open_path(path, window, cx);
             }
             PaletteEvent::PreviewTheme(name) => self.preview_theme(name, window, cx),
+            // 名前を書くのは同梱のテーマだけ（利用者が置いたテーマの名前は書かない）
             PaletteEvent::ChooseTheme(name) => {
-                self.close_palette(window, cx);
+                if crate::theme::is_bundled(name.as_str()) {
+                    log::debug!(
+                        "palette.chose kind=theme builtin=true name={}",
+                        crate::logger::value(name.as_str())
+                    );
+                } else {
+                    log::debug!("palette.chose kind=theme builtin=false");
+                }
+                self.close_palette(PaletteClosedBy::Chosen, window, cx);
                 self.choose_theme(name, window, cx);
             }
             PaletteEvent::SubmitEx(text) => self.submit_ex(text, window, cx),
         }
     }
 
-    /// パレットを閉じ、開いていた機能の後始末をして、選んでいるタブにフォーカスを戻す
-    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// パレットを閉じ、開いていた機能の後始末をして、選んでいるタブにフォーカスを戻す（`by` は閉じたわけ）
+    pub(super) fn close_palette(
+        &mut self,
+        by: PaletteClosedBy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(open) = self.palette.take() else {
             return;
         };
-        log::debug!("palette.closed");
+        log::debug!("palette.closed by={}", by.name());
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
             PaletteScope::Ex(view) => {
@@ -248,7 +313,7 @@ impl Workspace {
             return;
         };
         // 打った文字は利用者の文字なので trace の行にだけ書く
-        log::debug!("palette.closed with=ex");
+        log::debug!("palette.closed with=ex by=chosen");
         log::trace!("palette.closed with=ex text={}", crate::logger::value(text));
         self.focus_selected(window, cx);
         cx.notify();
@@ -332,6 +397,16 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// コマンドの ID のない項目（値で増える項目）の、することの種類（ログの `palette.chose kind=command run=`）
+const fn run_kind(run: &palette_entries::Run) -> &'static str {
+    match run {
+        palette_entries::Run::Action(_) => "action",
+        palette_entries::Run::Document(_) => "document",
+        palette_entries::Run::Compare(_) => "compare",
+        palette_entries::Run::File(_) => "file",
     }
 }
 

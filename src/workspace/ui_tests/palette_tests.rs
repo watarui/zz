@@ -26,6 +26,7 @@ use crate::actions::{CloseTab, GoToFile, OpenFind, SelectTheme, ToggleCommandPal
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
+use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 
 /// 今当たっているテーマの名前
@@ -667,4 +668,179 @@ fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+}
+
+// ---- ログ ----
+
+/// 捕まえた行のうち、debug の `palette.` の行（Event → Effect の行 `palette.handled` は除く）
+fn palette_lines(lines: &[LogLine]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| {
+            line.level == log::Level::Debug
+                && line.text.starts_with("palette.")
+                && !line.text.starts_with("palette.handled ")
+        })
+        .map(|line| line.text.clone())
+        .collect()
+}
+
+/// パレットを開いた（種類）・閉じた（わけ: 同じ操作・ほかのパレット・Esc・選んだ・タブを移った）を debug の行に書く
+#[gpui_kit::test]
+fn opening_and_closing_the_palette_are_logged_with_the_reason(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![untitled(1, ""), untitled(2, "")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    let toggled = capture_log(|| {
+        act(cx, ToggleCommandPalette);
+        act(cx, GoToFile);
+        act(cx, GoToFile);
+    });
+    assert_eq!(
+        palette_lines(&toggled),
+        [
+            "palette.opened kind=commands",
+            "palette.closed by=replaced",
+            "palette.opened kind=files",
+            "palette.closed by=toggle",
+        ]
+    );
+    let dismissed = capture_log(|| {
+        act(cx, SelectTheme);
+        press(cx, "escape");
+    });
+    assert_eq!(
+        palette_lines(&dismissed),
+        ["palette.opened kind=themes", "palette.closed by=dismissed"]
+    );
+    act(cx, ToggleCommandPalette);
+    let switched = capture_log(|| press(cx, &primary("2")));
+    assert_eq!(palette_lines(&switched), ["palette.closed by=tab_switch"]);
+}
+
+/// パレットで選んだものを debug の行に書く: コマンドは ID（ID のない項目は、することの種類）、開いているタブは
+/// タブの ID、ファイルは選んだことだけ（名前は書かない）。打った文字も書かない
+#[gpui_kit::test]
+fn what_was_chosen_in_the_palette_is_logged_without_names(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/secret.txt", "beta\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    let command = capture_log(|| run_from_palette(cx, "workspace: new tab"));
+    assert_eq!(
+        palette_lines(&command),
+        [
+            "palette.opened kind=commands",
+            "palette.chose kind=command id=workspace.new_tab",
+            "palette.closed by=chosen",
+        ]
+    );
+    act(cx, CloseTab);
+    let valued = capture_log(|| run_from_palette(cx, "permissions: toggle executable"));
+    assert_eq!(
+        palette_lines(&valued)[1..],
+        [
+            "palette.chose kind=command run=file",
+            "palette.closed by=chosen"
+        ]
+    );
+    let file = capture_log(|| {
+        act(cx, GoToFile);
+        input(cx, "secret.txt");
+        press(cx, "enter");
+    });
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/secret.txt"))
+    );
+    assert_eq!(
+        palette_lines(&file),
+        [
+            "palette.opened kind=files",
+            "palette.chose kind=file",
+            "palette.closed by=chosen",
+        ]
+    );
+    let tab = capture_log(|| {
+        act(cx, GoToFile);
+        input(cx, "a.txt");
+        press(cx, "enter");
+    });
+    assert_eq!(selected(&workspace, cx), 2);
+    assert_eq!(
+        palette_lines(&tab),
+        [
+            "palette.opened kind=files",
+            "palette.chose kind=tab tab=2",
+            "palette.closed by=chosen",
+        ]
+    );
+    for line in command.iter().chain(&valued).chain(&file).chain(&tab) {
+        if line.level <= log::Level::Debug {
+            assert!(!line.text.contains("secret"), "{line:?}");
+        }
+    }
+}
+
+/// 自分で置いたテーマの名前（同梱でないテーマ）
+const SECRET_THEME: &str = r#"{
+  "name": "Secret",
+  "themes": [{ "name": "My Secret Dark", "mode": "dark", "highlight": { "syntax": {} } }]
+}"#;
+
+/// テーマを決めたときの行: 同梱のテーマは名前を書き、利用者が置いたテーマは名前を書かない
+#[gpui_kit::test]
+fn a_chosen_theme_is_named_only_when_it_is_bundled(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_workspace, cx) = open_with(cx, &host, None, dark_theme());
+    let configured = theme(cx);
+    let bundled = capture_log(|| {
+        act(cx, SelectTheme);
+        press(cx, "enter");
+    });
+    assert_eq!(
+        palette_lines(&bundled),
+        [
+            "palette.opened kind=themes".to_string(),
+            format!(
+                "palette.chose kind=theme builtin=true name={}",
+                crate::logger::value(&configured)
+            ),
+            "palette.closed by=chosen".to_string(),
+        ]
+    );
+    cx.update(|_, cx| assert_eq!(crate::theme::register(SECRET_THEME, cx), Ok(())));
+    let user = capture_log(|| {
+        act(cx, SelectTheme);
+        let names = theme_names(cx);
+        let at = |name: &str| {
+            names
+                .iter()
+                .position(|shown| shown.as_ref() == name)
+                .unwrap()
+        };
+        let (from, to) = (at(&configured), at("My Secret Dark"));
+        let key = if to < from { "up" } else { "down" };
+        for _ in 0..from.abs_diff(to) {
+            press(cx, key);
+        }
+        assert_eq!(theme(cx).as_ref(), "My Secret Dark");
+        press(cx, "enter");
+    });
+    assert_eq!(
+        palette_lines(&user),
+        [
+            "palette.opened kind=themes",
+            "palette.chose kind=theme builtin=false",
+            "palette.closed by=chosen",
+        ]
+    );
+    assert!(
+        user.iter()
+            .all(|line| !line.text.contains("Secret") || line.level == log::Level::Trace),
+        "{user:#?}"
+    );
 }

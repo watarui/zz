@@ -716,7 +716,9 @@ impl Workspace {
                 // パレットを開いたままタブを移った（キーで選んだ・閉じた）なら、パレットを閉じる。
                 // 開いたままだと、フォーカスは移った先のタブにあるのにパレットが残り、`:` のパレットなら
                 // 前のタブの Vim がコマンドラインのまま、テーマなら試しに当てたテーマのままになる
-                TabsEffect::Show(_) if self.palette.is_some() => self.close_palette(window, cx),
+                TabsEffect::Show(_) if self.palette.is_some() => {
+                    self.close_palette(palette_control::PaletteClosedBy::TabSwitch, window, cx);
+                }
                 TabsEffect::Show(_) => self.focus_selected(window, cx),
                 TabsEffect::Discard(id) => {
                     // ファイルのあるタブなら、開き直せるように覚える（まだ画面を作っていないタブも。

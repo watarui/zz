@@ -497,6 +497,16 @@ fn theme_files(dir: Option<&Path>) -> Vec<PathBuf> {
     paths
 }
 
+/// 同梱のテーマの名前か（ログに名前を書いてよいかを決める。利用者が置いたテーマの名前は書かない）。
+/// 同梱のテーマファイルを読み直して比べるので、テーマを決めたときのような 1 回きりの所で呼ぶ
+pub(crate) fn is_bundled(name: &str) -> bool {
+    BUNDLED.iter().any(|(_, text)| {
+        read_extras(&jsonc::to_json(text))
+            .iter()
+            .any(|(bundled, _)| bundled.as_ref() == name)
+    })
+}
+
 /// テーマファイル 1 つ分を登録する（gpui-component のテーマと、zz だけが読む色）。
 /// テストでは、設定フォルダに置く代わりにこれでテーマを足す
 pub(crate) fn register(text: &str, cx: &mut App) -> Result<(), String> {

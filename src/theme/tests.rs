@@ -61,6 +61,17 @@ fn bundled_themes_load_with_dark_and_light() {
     ]
     .map(|(name, mode, highlight, selection)| (name.to_string(), mode, highlight, selection));
     assert_eq!(themes, expected);
+    for (name, ..) in &expected {
+        assert!(is_bundled(name), "{name}");
+    }
+}
+
+/// 同梱でないテーマの名前（利用者が置いたもの）は、ログに名前を書かない
+#[test]
+fn only_bundled_theme_names_are_bundled() {
+    for name in ["My Theme", "zz", "One", "zz dark", ""] {
+        assert!(!is_bundled(name), "{name}");
+    }
 }
 
 #[test]
