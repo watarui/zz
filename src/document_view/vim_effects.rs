@@ -25,6 +25,7 @@ use zz_core::vim::{
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::{Screen, TextChange};
+use super::preview::PreviewCloser;
 use super::saving::AfterSave;
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
@@ -513,7 +514,7 @@ impl DocumentView {
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
             // `:set preview` は Markdown でなければ知らせるだけ
             VimEffect::SetOption(VimOption::Preview, toggle) => {
-                self.set_preview(toggle, window, cx);
+                self.set_preview(toggle, PreviewCloser::Toggle, window, cx);
             }
             VimEffect::SetOption(option, toggle) => {
                 self.send_document(DocumentEvent::SetOption(option, toggle), window, cx);

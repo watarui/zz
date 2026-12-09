@@ -227,6 +227,93 @@ fn preview_keys_are_logged_at_debug_only_without_the_key(cx: &mut TestAppContext
     );
 }
 
+/// 捕まえた行のうち、debug の `preview.` の節目の行（開いた・数えた・閉じた・リンク）
+fn preview_milestones(lines: &[LogLine]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| {
+            line.level == log::Level::Debug
+                && line.text.starts_with("preview.")
+                && !line.text.starts_with("preview.handled ")
+        })
+        .map(|line| line.text.clone())
+        .collect()
+}
+
+/// プレビューの節目の行（debug）: 開いた（テキストの大きさ）・ブロックを数え終えた（数）・閉じた（閉じた操作:
+/// 切り替え・プレビューのキー・言語が変わった）。本文は書かない
+#[gpui_kit::test]
+fn opening_counting_and_closing_the_preview_are_logged(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+    let opened = capture_log(|| {
+        press(cx, toggle_key());
+        cx.run_until_parked();
+    });
+    assert_eq!(counted_blocks(&view, cx), Some(2));
+    assert_eq!(
+        preview_milestones(&opened),
+        [
+            format!("preview.opened bytes={}", NOTES.len()),
+            "preview.blocks_counted blocks=2".to_string()
+        ]
+    );
+    let toggled = capture_log(|| keys(cx, "<space>m"));
+    assert!(!previews(&view, cx));
+    assert_eq!(preview_milestones(&toggled), ["preview.closed by=toggle"]);
+    keys(cx, ":set preview<enter>");
+    let set = capture_log(|| keys(cx, ":set nopreview<enter>"));
+    assert_eq!(preview_milestones(&set), ["preview.closed by=toggle"]);
+    press(cx, toggle_key());
+    let left = capture_log(|| keys(cx, "q"));
+    assert!(!previews(&view, cx));
+    assert_eq!(preview_milestones(&left), ["preview.closed by=key"]);
+    // 閉じていれば、閉じない切り替え（`:set nopreview` をもう 1 度）は書かない
+    let again = capture_log(|| keys(cx, ":set nopreview<enter>"));
+    assert_eq!(preview_milestones(&again), Vec::<String>::new());
+    press(cx, toggle_key());
+    let switched = capture_log(|| choose(&view, cx, "Rust"));
+    assert!(!previews(&view, cx));
+    assert_eq!(
+        preview_milestones(&switched),
+        ["preview.closed by=language"]
+    );
+}
+
+/// リンクを押したときの行: 開いたリンクは scheme の名前だけ、開かないリンクは `scheme=other` だけを書き、
+/// リンクの先は書かない
+#[gpui_kit::test]
+fn clicking_a_link_logs_only_its_scheme(cx: &mut TestAppContext) {
+    let opened = capture_log(|| {
+        cx.update(|cx| super::super::preview::open_link("https://example.com/secret", cx));
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/secret")
+    );
+    assert_eq!(
+        preview_milestones(&opened),
+        ["preview.link_opened scheme=https"]
+    );
+    let mail = capture_log(|| {
+        cx.update(|cx| super::super::preview::open_link("mailto:someone@example.com", cx));
+    });
+    assert_eq!(
+        preview_milestones(&mail),
+        ["preview.link_opened scheme=mailto"]
+    );
+    let ignored = capture_log(|| {
+        cx.update(|cx| super::super::preview::open_link("secret/other.md", cx));
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("mailto:someone@example.com")
+    );
+    assert_eq!(
+        preview_milestones(&ignored),
+        ["preview.link_ignored scheme=other"]
+    );
+}
+
 /// 窓の `position` でホイールを下へ 3 行回したあとのスクロールの位置（先頭から回す）
 fn wheel_down_at(
     view: &Entity<DocumentView>,

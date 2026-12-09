@@ -44,6 +44,13 @@ shot = "text"
 keys = "<Space>m"
 after = 500
 
+# 開いた・ブロックを数え終えた（本文の大きさと数だけ）
+[[step]]
+wait_log = "preview.opened bytes="
+
+[[step]]
+wait_log = "preview.blocks_counted blocks="
+
 [[step]]
 shot = "preview"
 
@@ -98,6 +105,9 @@ shot = "top"
 [[step]]
 keys = "q"
 after = 300
+
+[[step]]
+wait_log = "preview.closed by=key"
 
 [[step]]
 shot = "back-to-text"

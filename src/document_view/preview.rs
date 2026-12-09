@@ -191,6 +191,7 @@ impl PreviewPane {
         let work = cx.spawn(async move |this, cx| {
             let blocks = counting.await;
             let _ = this.update(cx, |pane, cx| {
+                log::debug!("preview.blocks_counted blocks={}", blocks.len());
                 pane.blocks = Blocks::Counted(blocks);
                 cx.notify();
             });
@@ -464,10 +465,29 @@ fn is_web(uri: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")
 }
 
-/// OS に開いてもらうリンクか（`http(s)` と `mailto:`）
-fn opens_outside(url: &str) -> bool {
+/// OS に開いてもらうリンクなら、その scheme の名前（`http(s)` と `mailto:`）。ほかは `None`
+fn outside_scheme(url: &str) -> Option<&'static str> {
     let lower = url.trim_start().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+    [
+        ("http", "http://"),
+        ("https", "https://"),
+        ("mailto", "mailto:"),
+    ]
+    .into_iter()
+    .find(|(_, head)| lower.starts_with(head))
+    .map(|(scheme, _)| scheme)
+}
+
+/// プレビューのリンクを押した: `http(s)` と `mailto:` は OS に開いてもらい、ほかは何もしない。ログには scheme の
+/// 名前だけを書く（リンクの先は利用者の文字なので書かない。知らない scheme の名前も書かない）
+pub(super) fn open_link(url: &str, cx: &mut App) {
+    match outside_scheme(url) {
+        Some(scheme) => {
+            log::debug!("preview.link_opened scheme={scheme}");
+            cx.open_url(url);
+        }
+        None => log::debug!("preview.link_ignored scheme=other"),
+    }
 }
 
 /// プレビューの装い。gpui-component が全部の `TextView` に配る既定（テーマの色・表と枠の角の丸み）と同じものに、
@@ -585,11 +605,7 @@ impl Render for PreviewPane {
                     .image_source(move |uri: &SharedUri| {
                         Self::image_source(folder.as_deref(), &embedded, uri)
                     })
-                    .on_link_click(|url, _, _, cx| {
-                        if opens_outside(url) {
-                            cx.open_url(url);
-                        }
-                    })
+                    .on_link_click(|url, _, _, cx| open_link(url, cx))
                     .px(side)
                     .py(VERTICAL_MARGIN),
             )
@@ -608,7 +624,13 @@ impl DocumentView {
         let wanted = self.document.previews();
         match (&self.body, wanted) {
             (Body::Text, true) => self.open_preview(window, cx),
-            (Body::Preview(_), false) => self.close_preview(window, cx),
+            (Body::Preview(_), false) => {
+                self.close_preview(window, cx);
+                // 切り替えで閉じたときは、切り替えた側（`set_preview`）が書く
+                if !self.document.language().is_markdown() {
+                    log::debug!("preview.closed by=language");
+                }
+            }
             // 名前を付けて保存したら、相対パスの画像を探すフォルダが変わる。設定と配色が変わったら、列の色も変わる
             (Body::Preview(pane), true) => {
                 let folder = self.preview_folder();
@@ -640,6 +662,7 @@ impl DocumentView {
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
         let text = self.text(cx);
+        log::debug!("preview.opened bytes={}", text.len());
         let folder = self.preview_folder();
         let columns = ColumnColors::current(&self.config, cx);
         // カーソルの行を、エディタで見えていた高さに見せる（まだ描いていなければ一番上に）
@@ -714,13 +737,15 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_preview(Toggle::Flip, window, cx);
+        self.set_preview(Toggle::Flip, PreviewCloser::Toggle, window, cx);
     }
 
-    /// プレビューで見せるかを変える（`:set preview` も）。Markdown でなければ知らせるだけ
+    /// プレビューで見せるかを変える（`:set preview` も）。Markdown でなければ知らせるだけ。閉じたら、閉じた操作
+    /// （`by`）をログに書く
     pub(super) fn set_preview(
         &mut self,
         toggle: Toggle,
+        by: PreviewCloser,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -731,11 +756,15 @@ impl DocumentView {
             cx.notify();
             return;
         }
+        let shown = self.shows_preview();
         self.send_document(
             DocumentEvent::SetOption(VimOption::Preview, toggle),
             window,
             cx,
         );
+        if shown && !self.shows_preview() {
+            log::debug!("preview.closed by={}", by.name());
+        }
     }
 
     /// プレビューのときのキー。処理した（ほかに渡さない）なら true
@@ -791,7 +820,9 @@ impl DocumentView {
                 PreviewEffect::Leave if self.is_disposable() => {
                     cx.emit(DocumentViewEvent::CloseRequested);
                 }
-                PreviewEffect::Leave => self.set_preview(Toggle::Off, window, cx),
+                PreviewEffect::Leave => {
+                    self.set_preview(Toggle::Off, PreviewCloser::Key, window, cx);
+                }
                 // Vim を使わないときはコマンドラインがない
                 PreviewEffect::CommandLine if self.active_vim().is_none() => return false,
                 PreviewEffect::CommandLine => {
@@ -873,6 +904,25 @@ impl DocumentView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// プレビューを閉じうる操作（閉じたときのログの `preview.closed by=`）。言語が変わって閉じたときの `by=language` は、
+/// 付帯情報に合わせるとき（[`DocumentView::sync_preview`]）に書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreviewCloser {
+    /// 切り替え（ショートカット・`<Leader>m`・パレット・メニュー・`:set nopreview`）
+    Toggle,
+    /// プレビューのキー（`q`）
+    Key,
+}
+
+impl PreviewCloser {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Toggle => "toggle",
+            Self::Key => "key",
+        }
     }
 }
 
@@ -978,10 +1028,12 @@ mod tests {
 
     #[test]
     fn only_web_and_mail_links_open_outside() {
-        assert!(opens_outside("https://example.com"));
-        assert!(opens_outside("mailto:someone@example.com"));
-        assert!(!opens_outside("other.md"));
-        assert!(!opens_outside("file:///etc/passwd"));
-        assert!(!opens_outside("javascript:alert(1)"));
+        assert_eq!(outside_scheme("https://example.com"), Some("https"));
+        assert_eq!(outside_scheme(" HTTP://example.com"), Some("http"));
+        assert_eq!(outside_scheme("mailto:someone@example.com"), Some("mailto"));
+        assert_eq!(outside_scheme("other.md"), None);
+        assert_eq!(outside_scheme("httpx://example.com"), None);
+        assert_eq!(outside_scheme("file:///etc/passwd"), None);
+        assert_eq!(outside_scheme("javascript:alert(1)"), None);
     }
 }
