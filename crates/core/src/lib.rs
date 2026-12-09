@@ -29,3 +29,5 @@ pub mod layering;
 mod layering_tests;
 #[cfg(test)]
 mod robustness_tests;
+#[cfg(test)]
+mod user_text_fields_tests;

@@ -37,7 +37,12 @@ const LAYERS: &[&[&str]] = &[
 ];
 
 /// crate の根に置いた、モジュールをまたぐテストと、層のテストの道具（層には入れない。どのモジュールからも使わない）
-const CRATE_TESTS: &[&str] = &["robustness_tests", "layering_tests", "layering"];
+const CRATE_TESTS: &[&str] = &[
+    "robustness_tests",
+    "layering_tests",
+    "layering",
+    "user_text_fields_tests",
+];
 
 /// モジュールのソース（`name.rs` と `name/` の下の `.rs` すべて）
 fn files_of(src: &Path, module: &str) -> Vec<PathBuf> {
