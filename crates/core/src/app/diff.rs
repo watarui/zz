@@ -8,6 +8,8 @@
 //! 範囲（変更箇所だけ / 全行）の切り替えも差分は取り直さない: 比べた結果はいつも変更箇所だけの行で持ち、
 //! 全行は、省いた所を変更前のテキストから戻して作る（行の数だけかかるので、これも [`Job`] の中でする）。
 //! 向きの切り替えも差分は取り直さない: 比べた行の左右を入れ替える（[`line_diff::reversed`]。これも [`Job`] の中でする）。
+//! 画面に渡す一覧（[`Listings`]）も、全行なら比べたテキストと同じくらいの長さになるので、計算と一緒に [`Job`] の中で作れる
+//! （[`Job::listed_in`]）。並べ方を切り替えたら、一覧だけを [`ListingJob`] で作り直す。
 //!
 //! 行はテキストへの範囲で持つ（行を写さない）。一覧（[`Listing`]）を作るときに、持っているテキストから引く。
 
@@ -108,9 +110,23 @@ pub struct Job {
     granularity: Granularity,
     /// もう比べてあれば、その結果（範囲か向きを切り替えただけなら、差分は取り直さない）
     prior: Option<Prior>,
+    /// 頼んだときの並べ方と向き（一覧も作るなら、この並べ方で作る）
+    layout: DiffLayout,
+    direction: CompareDirection,
+    /// 一覧も作るなら、その文の言語（[`Job::listed_in`]）
+    language: Option<UiLanguage>,
 }
 
 impl Job {
+    /// 比べたあと、頼んだときの並べ方の一覧も作る（飛ばした行の数などの文は `language` で書く）。
+    /// 計算と同じスレッドで作るので、画面のスレッドで全行を写さずに済む（受け取るのは [`Diff::take_listings`]）
+    pub fn listed_in(self, language: UiLanguage) -> Self {
+        Self {
+            language: Some(language),
+            ..self
+        }
+    }
+
     /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）。
     /// 範囲か向きを切り替えただけなら比べ直さないので、粗いかどうかは前に比べたときのまま
     #[must_use]
@@ -141,14 +157,117 @@ impl Job {
             },
             Prior::into_compared,
         );
-        let all = match self.scope {
+        let all: Option<Arc<[Row]>> = match self.scope {
             DiffScope::Changes => None,
-            DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old)),
+            DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old).into()),
         };
+        let listed = self.language.map(|language| {
+            let rows = all.as_deref().unwrap_or(&compared.rows);
+            let sources = Sources {
+                old: &self.old,
+                new: &self.new,
+            };
+            Listed::new(
+                self.generation,
+                rows,
+                sources,
+                (self.layout, self.direction),
+                language,
+            )
+        });
         Computed {
             generation: self.generation,
             compared,
             all,
+            listed,
+        }
+    }
+}
+
+/// 並べ方を切り替えたあとの一覧を作る仕事（比べた行とテキストは共有するだけ。差分は取り直さない）。
+/// どのスレッドで動かしてもよい。作った一覧は [`Diff::accept_listings`] に渡す
+#[derive(Debug, Clone)]
+#[must_use = "作って Diff::accept_listings に渡さないと、一覧はできない"]
+pub struct ListingJob {
+    generation: u64,
+    /// 今の範囲の、左右に並べた行
+    rows: Arc<[Row]>,
+    old: Arc<str>,
+    new: Arc<str>,
+    layout: DiffLayout,
+    direction: CompareDirection,
+    language: UiLanguage,
+}
+
+impl ListingJob {
+    /// 一覧を作る（上下なら行を組み直してから。行の数と一覧の長さに比例する）
+    #[must_use]
+    pub fn run(self) -> Listed {
+        let sources = Sources {
+            old: &self.old,
+            new: &self.new,
+        };
+        Listed::new(
+            self.generation,
+            &self.rows,
+            sources,
+            (self.layout, self.direction),
+            self.language,
+        )
+    }
+}
+
+/// 裏で作った一覧と、作ったときの世代・並べ方・言語（違えば受け取らない）
+#[derive(Debug, Clone)]
+pub struct Listed {
+    generation: u64,
+    layout: DiffLayout,
+    language: UiLanguage,
+    listings: Listings,
+}
+
+impl Listed {
+    fn new(
+        generation: u64,
+        rows: &[Row],
+        sources: Sources,
+        (layout, direction): (DiffLayout, CompareDirection),
+        language: UiLanguage,
+    ) -> Self {
+        Self {
+            generation,
+            layout,
+            language,
+            listings: arrange(rows, sources, (layout, direction), language),
+        }
+    }
+}
+
+/// 左右に並べた行（今の範囲）を、その並べ方の一覧にする。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる
+fn arrange(
+    rows: &[Row],
+    sources: Sources,
+    (layout, direction): (DiffLayout, CompareDirection),
+    language: UiLanguage,
+) -> Listings {
+    match layout {
+        DiffLayout::Unified => Listings::Unified(Listing::unified(
+            &line_diff::unified(rows),
+            sources,
+            language,
+        )),
+        DiffLayout::Split => {
+            let (old, new) = Listing::split(rows, sources, language);
+            match direction {
+                CompareDirection::LeftToRight => Listings::Split {
+                    left: old,
+                    right: new,
+                },
+                CompareDirection::RightToLeft => Listings::Split {
+                    left: new,
+                    right: old,
+                },
+            }
         }
     }
 }
@@ -211,31 +330,17 @@ impl Prior {
 pub struct Computed {
     generation: u64,
     compared: Compared,
-    /// 全行を出すなら、省いた所を戻した行
-    all: Option<Vec<Row>>,
+    /// 全行を出すなら、省いた所を戻した行（並べ方を切り替えて一覧を作り直すときに共有する）
+    all: Option<Arc<[Row]>>,
+    /// 一覧も作ったなら、その一覧（[`Job::listed_in`]）
+    listed: Option<Listed>,
 }
 
-/// 描く行。並べ方ごとに行の形が違うので sum type にした
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 描く行。並べ方ごとに行の形が違うので sum type にした。左右なら持っている [`Row`] をそのまま、上下なら組み直した行
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lines<'a> {
-    Unified(&'a [UnifiedLine]),
-    Split(&'a [Row]),
-}
-
-/// 今の並べ方の行の形。左右なら持っている [`Row`] をそのまま描くので、上下のときだけ組み直した行を持つ
-#[derive(Debug, Clone)]
-enum Shape {
     Unified(Vec<UnifiedLine>),
-    Split,
-}
-
-impl Shape {
-    fn new(rows: &[Row], layout: DiffLayout) -> Self {
-        match layout {
-            DiffLayout::Unified => Self::Unified(line_diff::unified(rows)),
-            DiffLayout::Split => Self::Split,
-        }
-    }
+    Split(&'a [Row]),
 }
 
 impl Lines<'_> {
@@ -460,14 +565,22 @@ pub enum Listings {
 struct Ready {
     compared: Compared,
     /// 全行を出しているなら、省いた所を戻した行
-    all: Option<Vec<Row>>,
-    shape: Shape,
+    all: Option<Arc<[Row]>>,
+    /// 裏で作って、まだ画面に渡していない一覧（[`Diff::take_listings`]）
+    listed: Option<Listed>,
 }
 
 impl Ready {
     /// 左右に並べた行（今の範囲）。並べ方を切り替えても取り直さない
     fn rows(&self) -> &[Row] {
         self.all.as_deref().unwrap_or(&self.compared.rows)
+    }
+
+    /// [`Self::rows`] を、裏の仕事に渡せるように共有する
+    fn shared_rows(&self) -> Arc<[Row]> {
+        self.all
+            .clone()
+            .unwrap_or_else(|| self.compared.rows.clone())
     }
 }
 
@@ -529,32 +642,79 @@ impl Diff {
             scope: self.scope,
             granularity: self.granularity,
             prior,
+            layout: self.layout,
+            direction: self.direction,
+            language: None,
         }
     }
 
-    /// 計算の結果を受け取る。最後に頼んだ計算の結果なら当てて `true`、古ければ捨てて `false`
+    /// 計算の結果を受け取る。最後に頼んだ計算の結果なら当てて `true`、古ければ捨てて `false`。
+    /// 一覧も作ってあれば、今の並べ方のものなら取っておく（計算中に並べ方を切り替えたなら捨てる）
     pub fn finish(&mut self, computed: Computed) -> bool {
         if computed.generation != self.generation {
             return false;
         }
-        let rows = computed.all.as_deref().unwrap_or(&computed.compared.rows);
         self.state = State::Ready(Ready {
-            shape: Shape::new(rows, self.layout),
             compared: computed.compared,
             all: computed.all,
+            listed: computed
+                .listed
+                .filter(|listed| listed.layout == self.layout),
         });
         true
     }
 
-    /// 並べ方を切り替える（持っている行から組み直す。差分は取り直さない。計算中なら結果をその並べ方で受け取る）
+    /// 並べ方を切り替える（差分は取り直さない。計算中なら結果をその並べ方で受け取る）。
+    /// 持っている行から一覧を作り直すのは、[`Self::listing_job`] か [`Self::take_listings`]
     pub fn toggle_layout(&mut self) {
         self.layout = match self.layout {
             DiffLayout::Unified => DiffLayout::Split,
             DiffLayout::Split => DiffLayout::Unified,
         };
-        if let State::Ready(ready) = &mut self.state {
-            ready.shape = Shape::new(ready.rows(), self.layout);
+    }
+
+    /// 今の並べ方の一覧を裏で作る仕事（計算中なら `None`。計算が済めば、その結果と一緒に作る）
+    #[must_use]
+    pub fn listing_job(&self, language: UiLanguage) -> Option<ListingJob> {
+        let State::Ready(ready) = &self.state else {
+            return None;
+        };
+        Some(ListingJob {
+            generation: self.generation,
+            rows: ready.shared_rows(),
+            old: self.old.text.clone(),
+            new: self.new.text.clone(),
+            layout: self.layout,
+            direction: self.direction,
+            language,
+        })
+    }
+
+    /// 裏で作った一覧を受け取る。今の結果の、今の並べ方のものなら取っておいて `true`（画面に渡すのは
+    /// [`Self::take_listings`]）。作っている間に切り替えたなら捨てて `false`
+    pub fn accept_listings(&mut self, listed: Listed) -> bool {
+        match &mut self.state {
+            State::Ready(ready)
+                if listed.generation == self.generation && listed.layout == self.layout =>
+            {
+                ready.listed = Some(listed);
+                true
+            }
+            _ => false,
         }
+    }
+
+    /// 画面に渡す一覧（計算中なら `None`）。裏で作って取っておいた今の並べ方・言語の一覧があればそれを渡し（渡すのは
+    /// 1 回だけ）、なければここで作る（[`Self::listings`]）
+    pub fn take_listings(&mut self, language: UiLanguage) -> Option<Listings> {
+        if let State::Ready(ready) = &mut self.state
+            && let Some(listed) = ready.listed.take()
+            && listed.layout == self.layout
+            && listed.language == language
+        {
+            return Some(listed.listings);
+        }
+        self.listings(language)
     }
 
     /// 変更箇所だけ / 全行を切り替える（比べてあれば差分は取り直さない。返る [`Job`] は行を作り直すだけ）
@@ -638,47 +798,38 @@ impl Diff {
         self.scope
     }
 
-    /// 今の並べ方の行（計算中なら空）
+    /// 今の並べ方の行（計算中なら空）。上下なら、呼ぶたびに持っている行から組み直す（行の数に比例する）
     #[must_use]
     pub fn lines(&self) -> Lines<'_> {
         match (&self.state, self.layout) {
-            (State::Ready(ready), _) => match &ready.shape {
-                Shape::Unified(lines) => Lines::Unified(lines),
-                Shape::Split => Lines::Split(ready.rows()),
-            },
-            (State::Computing(_), DiffLayout::Unified) => Lines::Unified(&[]),
+            (State::Ready(ready), DiffLayout::Unified) => {
+                Lines::Unified(line_diff::unified(ready.rows()))
+            }
+            (State::Ready(ready), DiffLayout::Split) => Lines::Split(ready.rows()),
+            (State::Computing(_), DiffLayout::Unified) => Lines::Unified(Vec::new()),
             (State::Computing(_), DiffLayout::Split) => Lines::Split(&[]),
         }
     }
 
     /// エディタに入れる形にした差分（計算中なら `None`）。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
+    /// 呼ぶたびに作る（全行なら、比べたテキストと同じくらいの長さを写す）。
     ///
     /// 飛ばした行の数（`⋯ 12 lines`）は本文に入れる文なので、見せる言語を引数で受け取る
     #[must_use]
     pub fn listings(&self, language: UiLanguage) -> Option<Listings> {
-        let State::Ready(_) = self.state else {
+        let State::Ready(ready) = &self.state else {
             return None;
         };
         let sources = Sources {
             old: &self.old.text,
             new: &self.new.text,
         };
-        Some(match self.lines() {
-            Lines::Unified(lines) => Listings::Unified(Listing::unified(lines, sources, language)),
-            Lines::Split(rows) => {
-                let (old, new) = Listing::split(rows, sources, language);
-                match self.direction {
-                    CompareDirection::LeftToRight => Listings::Split {
-                        left: old,
-                        right: new,
-                    },
-                    CompareDirection::RightToLeft => Listings::Split {
-                        left: new,
-                        right: old,
-                    },
-                }
-            }
-        })
+        Some(arrange(
+            ready.rows(),
+            sources,
+            (self.layout, self.direction),
+            language,
+        ))
     }
 
     /// 追加・削除した行数（計算中なら 0）

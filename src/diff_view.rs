@@ -7,12 +7,14 @@
 //! 並べ方などを切り替えたら、差分を作り直して画面ごと入れ替える。
 //!
 //! 差分の計算（[`Job::run`]）は大きなテキストでは時間がかかるので、裏のスレッドで動かす。タブは先に開いて
-//! 「計算中」を出し、済んだら一覧の画面を作る。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
+//! 「計算中」を出し、済んだら一覧の画面を作る。一覧（全行なら比べたテキストと同じくらいの長さ）も、計算と一緒に裏で作る
+//! （[`Job::listed_in`]）。計算中に向きや範囲を切り替えたら、前の計算の結果は当てない
 //! （[`Diff::finish`] が世代で見分ける）。タブを閉じたら、待っている仕事（`Task`）ごと捨てる。
 //!
 //! 並べ方と折り返しの切り替えは、押されたらすぐ状態（[`Diff`] の並べ方・選んだ折り返し）だけを変え、一覧に当てるのは
-//! 画面のスレッドの次の仕事にする（[`DiffView::settle`]）。大きい差分で一覧を作り直している間（画面のスレッドが
-//! 止まっている間）に押されたものは、止まっていた間にたまったまま一度に届くので、最後の状態にまとめて 1 回だけ当てる
+//! 画面のスレッドの次の仕事にする（[`DiffView::settle`]）。並べ方が変わったら、一覧を裏で作り直し（[`DiffView::reshape`]）、
+//! 済むまでは前の一覧を見せておく。大きい差分で画面を作り直している間（画面のスレッドが止まっている間）に押されたものは、
+//! 止まっていた間にたまったまま一度に届くので、最後の状態にまとめて 1 回だけ当てる
 //! （行って戻っただけなら作り直さない）。1 回ごとに作り直すと、押した数だけ止まり直す。
 
 use std::rc::Rc;
@@ -99,6 +101,8 @@ pub struct DiffView {
     pending_soft_wrap: Option<bool>,
     /// 並べ方・折り返しの切り替えを一覧に当てる仕事（[`Self::settle`]。待っている間に来た切り替えはここにまとめる）
     settling: Option<Task<()>>,
+    /// 並べ方を切り替えたあと、裏で一覧を作っている仕事（[`Self::reshape`]。捨てると受け取らない）
+    reshaping: Option<Task<()>>,
     /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
     time_limit: Duration,
     /// 画面を作り直したら、カーソルを置く行（並べ方・範囲・向きを切り替える前にカーソルのいた行）
@@ -176,6 +180,7 @@ impl DiffView {
             soft_wrap: Override::FollowConfig,
             pending_soft_wrap: None,
             settling: None,
+            reshaping: None,
             keep: None,
         }
     }
@@ -254,7 +259,7 @@ impl DiffView {
         let span = crate::instrument::span("diff.rebuild");
         self.choose_pending_soft_wrap();
         if let Some((body, subscriptions)) = build(
-            &self.diff,
+            &mut self.diff,
             &self.config,
             &self.host,
             self.soft_wrap,
@@ -281,6 +286,8 @@ impl DiffView {
         self.body = DiffBody::Computing {
             _work: compute(job, self.time_limit, window, cx),
         };
+        // 計算が済んだら、その結果と一緒に作った一覧を見せる
+        self.reshaping = None;
         self.subscriptions.clear();
         self.awaited = [None; 2];
         self.focused_half = Half::Left;
@@ -301,11 +308,7 @@ impl DiffView {
     fn toggle_layout(&mut self, _: &ToggleDiffLayout, window: &mut Window, cx: &mut Context<Self>) {
         // まとめて当てるまで見せている一覧は前のままなので、その一覧でのカーソルの行を覚える
         self.keep = self.cursor_anchor(window, cx);
-        {
-            // 上下にするときは、行を上下の形に組み直す（行の数に比例する）
-            let _span = crate::instrument::span("diff.reshape");
-            self.diff.toggle_layout();
-        }
+        self.diff.toggle_layout();
         self.settle_later(window, cx);
     }
 
@@ -320,8 +323,9 @@ impl DiffView {
     }
 
     /// たまった並べ方・折り返しの切り替えを、最後の状態にまとめて一覧に当てる。
-    /// 並べ方が見せているものと違えば作り直し（選んだ折り返しもそこで当たる）、同じなら（行って戻った）
-    /// 選んだ折り返しだけを当てる。計算中なら、計算が済んだときに今の状態で作るので何もしない
+    /// 並べ方が見せているものと違えば裏で一覧を作り直し（[`Self::reshape`]。選んだ折り返しは画面を作るときに当たる）、
+    /// 同じなら（行って戻った）作りかけの一覧を捨てて、選んだ折り返しだけを当てる。計算中なら、計算が済んだときに
+    /// 今の状態で作るので何もしない
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settling = None;
         let chosen = self.choose_pending_soft_wrap();
@@ -332,6 +336,7 @@ impl DiffView {
         };
         if shown == self.diff.layout() {
             self.keep = None;
+            self.reshaping = None;
             if let (DiffBody::Unified { view, .. }, Some(wrap)) = (&self.body, chosen)
                 && view.read(cx).soft_wraps() != wrap
             {
@@ -340,7 +345,32 @@ impl DiffView {
             cx.notify();
             return;
         }
-        self.rebuild(window, cx);
+        // 並べ方は 2 つなので、作りかけの一覧があれば今の並べ方のもの
+        if self.reshaping.is_none() {
+            self.reshape(window, cx);
+        }
+    }
+
+    /// 今の並べ方の一覧を裏で作り、済んだら画面を作る（それまでは前の並べ方の一覧を見せておく）。
+    /// 作っている間に並べ方・範囲・向きを切り替えたら、作った一覧は受け取らない
+    fn reshape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(job) = self.diff.listing_job(crate::i18n::language()) else {
+            return;
+        };
+        let work = cx.background_spawn(async move {
+            // 上下なら行を上下の形に組み直し、一覧の文字列と行の情報を作る（行の数と一覧の長さに比例する）
+            let _span = crate::instrument::span("diff.reshape");
+            job.run()
+        });
+        self.reshaping = Some(cx.spawn_in(window, async move |this, cx| {
+            let listed = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.reshaping = None;
+                if this.diff.accept_listings(listed) {
+                    this.rebuild(window, cx);
+                }
+            });
+        }));
     }
 
     fn toggle_scope(&mut self, _: &ToggleDiffScope, window: &mut Window, cx: &mut Context<Self>) {
@@ -487,7 +517,7 @@ impl DiffView {
     }
 }
 
-/// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。
+/// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。一覧も一緒に裏で作る。
 /// 上限の時刻は、裏で計算を始めたときから数える
 fn compute(
     job: Job,
@@ -495,6 +525,7 @@ fn compute(
     window: &mut Window,
     cx: &mut Context<DiffView>,
 ) -> Task<()> {
+    let job = job.listed_in(crate::i18n::language());
     let work = cx.background_spawn(async move {
         let _span = crate::instrument::span("diff.compute");
         job.run(Some(Instant::now() + time_limit))
@@ -510,7 +541,7 @@ fn compute(
 /// 連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、エディタコンポーネントが幅 0 で
 /// 全文を折り返す。[`DocumentView::diff_listing`]）
 fn build(
-    diff: &Diff,
+    diff: &mut Diff,
     config: &AppConfig,
     host: &Arc<dyn Host>,
     choice: Override,
@@ -533,9 +564,10 @@ fn build(
             | DocumentViewEvent::FilesDropped(_) => {}
         })
     };
+    // ふつうは裏で作ってある（計算か、並べ方の切り替えのあとに）。計算中に並べ方を切り替えたときなどは、ここで作る
     let listings = {
         let _span = crate::instrument::span("diff.listings");
-        diff.listings(crate::i18n::language())?
+        diff.take_listings(crate::i18n::language())?
     };
     Some(match listings {
         Listings::Unified(listing) => {

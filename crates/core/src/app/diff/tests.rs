@@ -570,6 +570,108 @@ proptest::proptest! {
     }
 }
 
+/// 切り替えの 1 つ（[`a_listing_made_with_the_job_is_the_same_as_one_made_on_demand`]）
+#[derive(Debug, Clone, Copy)]
+enum Switch {
+    Layout,
+    Scope,
+    Reverse,
+}
+
+fn switches() -> impl proptest::strategy::Strategy<Value = Vec<(Switch, bool)>> {
+    use proptest::prelude::*;
+    let switch = prop_oneof![
+        Just(Switch::Layout),
+        Just(Switch::Scope),
+        Just(Switch::Reverse)
+    ];
+    proptest::collection::vec((switch, any::<bool>()), 0..6)
+}
+
+proptest::proptest! {
+    /// 計算と一緒に作った一覧も、並べ方を切り替えて裏で作り直した一覧も、その場で作った一覧（[`Diff::listings`]）と同じ。
+    /// 作っている間に切り替えたら、作った一覧は受け取らない（どの切り替えを、計算を待つ間にしても済んだあとにしても）
+    #[test]
+    fn a_listing_made_with_the_job_is_the_same_as_one_made_on_demand(
+        old in "[abあ\n]{0,12}",
+        new in "[abあ\n]{0,12}",
+        switches in switches(),
+        japanese: bool,
+    ) {
+        let language = if japanese { UiLanguage::Ja } else { UiLanguage::En };
+        let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
+        let mut pending = Some(job);
+        let mut reshaping = None;
+        for (switch, wait) in switches {
+            // 前の切り替えのあとの計算・一覧づくりを済ませてから切り替えるか、待たずに切り替えるか
+            if wait {
+                if let Some(job) = pending.take() {
+                    proptest::prop_assert!(diff.finish(job.listed_in(language).run(None)));
+                }
+                if let Some(job) = reshaping.take() {
+                    proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
+                }
+            }
+            match switch {
+                Switch::Layout => {
+                    diff.toggle_layout();
+                    // 作りかけの一覧は、並べ方が違うので受け取らない
+                    if let Some(job) = reshaping.take() {
+                        proptest::prop_assert!(!diff.accept_listings(ListingJob::run(job)));
+                    }
+                    reshaping = diff.listing_job(language);
+                }
+                Switch::Scope | Switch::Reverse => {
+                    let job = match switch {
+                        Switch::Scope => diff.toggle_scope(),
+                        _ => diff.reverse(),
+                    };
+                    // 前に頼んだ計算と一覧づくりの結果は受け取らない
+                    if let Some(stale) = pending.replace(job) {
+                        proptest::prop_assert!(!diff.finish(stale.listed_in(language).run(None)));
+                    }
+                    if let Some(stale) = reshaping.take() {
+                        proptest::prop_assert!(!diff.accept_listings(ListingJob::run(stale)));
+                    }
+                }
+            }
+        }
+        if let Some(job) = pending.take() {
+            proptest::prop_assert!(diff.finish(job.listed_in(language).run(None)));
+        }
+        if let Some(job) = reshaping.take() {
+            proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
+        }
+        let on_demand = diff.listings(language);
+        proptest::prop_assert!(on_demand.is_some());
+        proptest::prop_assert_eq!(diff.take_listings(language), on_demand.clone());
+        // 取っておいた一覧を渡すのは 1 回だけ。そのあとはその場で作る
+        proptest::prop_assert_eq!(diff.take_listings(language), on_demand);
+    }
+}
+
+/// 裏で作った一覧は、作ったときの言語でなければ渡さず、その場で作り直す
+#[test]
+fn a_listing_in_another_language_is_made_again() {
+    let old = (1..=20).fold(String::new(), |mut text, n| {
+        text.push_str(&n.to_string());
+        text.push('\n');
+        text
+    });
+    let new = old.replace("10\n", "ten\n");
+    let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
+    assert!(diff.finish(job.listed_in(UiLanguage::Ja).run(None)));
+    let text = |listings: Option<Listings>| match listings {
+        Some(Listings::Unified(listing)) => listing.text().to_string(),
+        _ => String::new(),
+    };
+    assert!(text(diff.take_listings(UiLanguage::En)).starts_with("⋯ 6 lines\n"));
+    let _ = diff.toggle_scope();
+    let job = diff.toggle_scope().listed_in(UiLanguage::Ja);
+    assert!(diff.finish(job.run(None)));
+    assert!(text(diff.take_listings(UiLanguage::Ja)).starts_with("⋯ 6 行\n"));
+}
+
 #[test]
 fn identical_has_no_lines() {
     let diff = diff("a\n", "a\n");

@@ -802,6 +802,55 @@ fn layout_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext)
     assert!(listing_focused(&view, cx));
 }
 
+/// 並べ方を切り替えたら、一覧は裏で作り、済むまでは前の並べ方の一覧を見せておく。作っている間に並べ方を戻したら、
+/// 作った一覧は当てない（作り直さない）。作っている間に向きや範囲を切り替えたら、その計算の結果だけを出す
+#[gpui_kit::test]
+fn a_listing_for_the_new_layout_is_made_in_the_background(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    let before = view_ids(&view, cx);
+    let shown_before = shown(&view, cx);
+    // 並べ方を切り替えて、一覧に当てる仕事まで済ませる（裏の仕事はまだ動かさない）
+    let toggle_and_settle = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.toggle_layout(&ToggleDiffLayout, window, cx);
+                view.settle(window, cx);
+            });
+        });
+    };
+    toggle_and_settle(cx);
+    assert!(view.read_with(cx, |view, _| view.reshaping.is_some()));
+    assert_eq!(view_ids(&view, cx), before, "済むまでは前の一覧のまま");
+    assert_eq!(shown(&view, cx), shown_before);
+    toggle_and_settle(cx);
+    assert!(view.read_with(cx, |view, _| view.reshaping.is_none()));
+    cx.run_until_parked();
+    assert_eq!(view_ids(&view, cx), before, "行って戻ったら作り直さない");
+    assert_eq!(state(&view, cx).0, DiffLayout::Unified);
+
+    toggle_and_settle(cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.reverse(window, cx)));
+    assert!(view.read_with(cx, |view, _| view.reshaping.is_none()));
+    cx.run_until_parked();
+    assert_eq!(
+        state(&view, cx),
+        (
+            DiffLayout::Split,
+            DiffScope::Changes,
+            CompareDirection::RightToLeft
+        )
+    );
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    assert_eq!(shown(&view, cx).len(), 2);
+
+    toggle_and_settle(cx);
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx).0, DiffLayout::Unified);
+    assert_eq!(shown(&view, cx), expected(&view, cx));
+    assert!(listing_focused(&view, cx));
+}
+
 /// 折り返しの切り替えが一度に届いたら、最後の状態だけを当てる。並べ方の切り替えと混ざっても同じ
 #[gpui_kit::test]
 fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
