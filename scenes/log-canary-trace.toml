@@ -2,7 +2,7 @@
 # Ex の引数に入れ、細かさを trace にすると、目印が trace の行（Event → Effect の行と、パレットに打った Ex の行）に
 # そのまま出ることを確かめる。目印がログの道まで届いていること、つまり log-canary の never_log の見張りが落ちうる
 # ことの証し（trace でだけ中身を見せる切り替えが効いていることも、result.txt の user text: revealed で見る）
-about = "細かさを trace にして ZZCANARY-dir/note.md を開き、/ZZCANARY と /ZZCANARYnone（E486）で探し、:s・:e・知らないコマンド・:g に目印を入れると、目印が vim.handled と palette.closed の trace の行にそのまま出る。利用者の文字を見せている（user text: revealed）"
+about = "細かさを trace にして ZZCANARY-dir/note.md を開き、/ZZCANARY と /ZZCANARYnone（E486）で探し、:s・:e・知らないコマンド・:g に目印を入れると、目印が vim.handled・ex.handled と palette.closed の行にそのまま出る。利用者の文字を見せている（user text: revealed）"
 open = ["ZZCANARY-dir/note.md"]
 log_level = "trace"
 
@@ -41,13 +41,13 @@ log = "palette.closed with=ex text=s/ZZCANARY/ZZCANARYB/"
 keys = ":e ZZCANARY-dir/none.md<CR>"
 
 [[step]]
-log = "vim.handled CommandLineSubmitted(\"e ZZCANARY-dir/none.md\")"
+log = "ex.handled CommandLineSubmitted(\"e ZZCANARY-dir/none.md\")"
 
 [[step]]
 keys = ":ZZCANARYcmd<CR>"
 
 [[step]]
-log = "vim.handled CommandLineSubmitted(\"ZZCANARYcmd\")"
+log = "ex.handled CommandLineSubmitted(\"ZZCANARYcmd\")"
 
 [[step]]
 keys = ":g/ZZCANARY/normal AZZCANARY<CR>"

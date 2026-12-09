@@ -106,6 +106,13 @@ log = "palette.closed with=ex"
 [[step]]
 log = "palette.handled Choose("
 
+# Ex の確定は debug に書き、打った文字は伏せた形で出る
+[[step]]
+log = "ex.handled CommandLineSubmitted(<"
+
+[[step]]
+log = "ex.ran name="
+
 # 外部コマンドの文と出力
 [[step]]
 keys = ":!echo ZZCANARY<CR>"

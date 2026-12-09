@@ -18,8 +18,8 @@ use zz_core::text::TextSource as _;
 use zz_core::transform::lists::Lists;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
-    Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
-    VimEffect, VimOption, Wrap,
+    CommandLineKind, Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings,
+    View, Viewport, Vim, VimEffect, VimOption, VimUse, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -332,7 +332,8 @@ impl DocumentView {
 
     /// Vim に `event` を渡し、反応を返す（依頼は当てない）。Vim に渡す元に戻す履歴は、今のテキストに追いついたもの
     /// （マクロの中の `u` を写しで当てる）。走った割り当ての表の行か Ex コマンドの一覧の行は、使用回数に数える
-    /// （[`VimSide::uncounted`] の間は数えない）。
+    /// （[`VimSide::uncounted`] の間は数えない）。`:` の確定は、Event → Effect の行（`ex.handled`）と走った一覧の行の
+    /// 名前（`ex.ran`）を debug に書く（ほかの Event は `vim.handled` を trace に）。
     ///
     /// テキストは行を Rope から読み、全文が要るとき（検索）だけ版の写しを借りる（写すのは版ごとに 1 回。`/` で打つ
     /// 1 文字ごと・`n` のたびには写さない）
@@ -363,21 +364,43 @@ impl DocumentView {
         };
         let mode = self.vim.mode();
         let jumping = !self.vim.machine.jump_targets().is_empty();
+        // `:` のコマンドラインの確定（Ex）か。確定するとコマンドラインは閉じるので、渡す前に見る
+        let ex = matches!(event, Event::CommandLineSubmitted(_))
+            && matches!(
+                self.vim.machine.command_line(),
+                Some((CommandLineKind::Ex, _))
+            );
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
-        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
+        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）。
+        // 読むのは 1 回で、数えるのにもログに書くのにも使う
+        let used = self.vim.machine.used();
         if self.vim.uncounted == 0
-            && let Some(used) = self.vim.machine.used()
+            && let Some(used) = used
         {
             crate::usage::tally(cx).count_vim(used);
         }
-        // Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも行が伸びない）
-        if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
+        // Event → Effect の行。Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも
+        // 行が伸びない）。`:` の確定は、どのコマンドが走ったかを追えるよう debug に書く（打った文字は伏せた形で
+        // 出る）。キーと `/` `?` の確定は trace にだけ書く
+        if ex {
+            if let Some(shown) = crate::logger::shape_at(log::Level::Debug, &event) {
+                log::debug!(
+                    "ex.handled {shown} -> {}",
+                    crate::logger::shape(&reaction.effects())
+                );
+            }
+        } else if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
             log::trace!(
                 "vim.handled {shown} {mode:?} -> {:?} {}",
                 self.vim.mode(),
                 crate::logger::shape(&reaction)
             );
+        }
+        // 走った Ex コマンドの一覧の行の名前（一覧にある決まった名前なので debug に書く）。再生の中（`:g` の中の
+        // コマンド・マクロ・`@:`）で走ったものは入らない（`:g` そのものは入る）。`:norm` が打つキーはキーの行だけ
+        if let Some(VimUse::Ex(name)) = used {
+            log::debug!("ex.ran name={}", crate::logger::value(name));
         }
         // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
         if jumping && self.vim.machine.jump_targets().is_empty() {

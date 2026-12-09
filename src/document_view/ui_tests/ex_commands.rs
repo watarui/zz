@@ -19,7 +19,7 @@ use super::{
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::act;
+use crate::test_support::{LogLine, act, capture_log};
 
 /// ホームフォルダ（無題のタブの相対パスと外部コマンドの基準）。記憶の中だけに置く
 const HOME: &str = "/home/u";
@@ -758,4 +758,89 @@ fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "b\nc\na\n");
     keys(cx, ":t0<enter>");
     assert_eq!(text(&view, cx), "a\nb\nc\na\n");
+}
+
+// MARK: ログの行
+
+/// 捕まえた行のうち、細かさが `level` で `head` で始まる行の本文
+fn logged<'a>(lines: &'a [LogLine], level: log::Level, head: &str) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter(|line| line.level == level && line.text.starts_with(head))
+        .map(|line| line.text.as_str())
+        .collect()
+}
+
+/// `:` で確定したコマンドは、Event → Effect の行（`ex.handled`）と走った一覧の行の名前（`ex.ran`）を debug に
+/// 1 行ずつ書く（確定を `vim.handled` には書かない）。キーを打つだけなら、debug には `ex.` の行も `vim.handled` も
+/// 書かず、`vim.handled` を trace にだけ書く
+#[gpui_kit::test]
+fn a_submitted_ex_command_is_logged_at_debug_and_keys_only_at_trace(cx: &mut TestAppContext) {
+    use log::Level::{Debug, Trace};
+
+    let host = host_with("/w/a.txt", "abc\n");
+    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let typed = capture_log(|| keys(cx, "x"));
+    assert_eq!(logged(&typed, Debug, "ex."), Vec::<&str>::new());
+    assert_eq!(logged(&typed, Debug, "vim.handled"), Vec::<&str>::new());
+    assert_eq!(
+        logged(&typed, Trace, "vim.handled Key(").len(),
+        1,
+        "{typed:#?}"
+    );
+    let written = capture_log(|| keys(cx, ":w<enter>"));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(
+        logged(&written, Debug, "ex."),
+        [
+            "ex.handled CommandLineSubmitted(\"w\") -> [MoveCursor(0), Write(Guarded)]",
+            "ex.ran name=w",
+        ]
+    );
+    assert_eq!(logged(&written, Debug, "vim.handled"), Vec::<&str>::new());
+    assert_eq!(
+        logged(&written, Trace, "vim.handled CommandLineSubmitted("),
+        Vec::<&str>::new()
+    );
+    // 開いた `:` と打った文字は trace に
+    assert!(
+        !logged(&written, Trace, "vim.handled Key(").is_empty(),
+        "{written:#?}"
+    );
+}
+
+/// `/` `?` の確定は検索で、Ex コマンドではない: `ex.` の行を書かず、`vim.handled` を trace にだけ書く
+#[gpui_kit::test]
+fn a_submitted_search_is_not_logged_as_an_ex_command(cx: &mut TestAppContext) {
+    use log::Level::{Debug, Trace};
+
+    let (_view, cx) = open(cx, "a.txt", "abc\nfoo\n", text_view);
+    let searched = capture_log(|| keys(cx, "/foo<enter>?abc<enter>"));
+    assert_eq!(logged(&searched, Debug, "ex."), Vec::<&str>::new());
+    assert_eq!(logged(&searched, Debug, "vim.handled"), Vec::<&str>::new());
+    let submitted = logged(&searched, Trace, "vim.handled CommandLineSubmitted(");
+    assert_eq!(submitted.len(), 2, "{searched:#?}");
+    assert!(submitted[0].starts_with("vim.handled CommandLineSubmitted(\"foo\") "));
+    assert!(submitted[1].starts_with("vim.handled CommandLineSubmitted(\"abc\") "));
+}
+
+/// `ex.ran` は打って確定したコマンドの 1 行だけ: `:g` の中で走るコマンド・`:norm` が打つキー・マクロで再生した
+/// コマンドは書かない。名前に空白のある一覧の行は `"…"` で書く
+#[gpui_kit::test]
+fn ex_ran_names_only_the_submitted_command(cx: &mut TestAppContext) {
+    use log::Level::Debug;
+
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
+    let global = capture_log(|| keys(cx, ":g/[ab]/norm A;<enter>"));
+    assert_eq!(text(&view, cx), "a;\nb;\nc\n");
+    assert_eq!(logged(&global, Debug, "ex.ran"), ["ex.ran name=g"]);
+    let normal = capture_log(|| keys(cx, ":%norm A!<enter>"));
+    assert_eq!(text(&view, cx), "a;!\nb;!\nc!\n");
+    assert_eq!(logged(&normal, Debug, "ex.ran"), ["ex.ran name=norm"]);
+    keys(cx, "ggqq:s/!/?/<enter>jq");
+    let replayed = capture_log(|| keys(cx, "@q"));
+    assert_eq!(text(&view, cx), "a;?\nb;?\nc!\n");
+    assert_eq!(logged(&replayed, Debug, "ex."), Vec::<&str>::new());
+    let set = capture_log(|| keys(cx, ":set nowrap<enter>"));
+    assert_eq!(logged(&set, Debug, "ex.ran"), ["ex.ran name=\"set wrap\""]);
 }

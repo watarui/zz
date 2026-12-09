@@ -11,7 +11,7 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::{PEOPLE, TABLE, big, cursor, keys, message, mode, open, table, text_cursor, text_view};
 use crate::actions::OpenSort;
-use crate::test_support::act;
+use crate::test_support::{LogLine, act, capture_log};
 
 fn heads(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, DocumentView::table_column_labels)
@@ -67,6 +67,31 @@ fn colon_goto_takes_a_cell_name_in_either_case(cx: &mut TestAppContext) {
     keys(cx, ":goto b4<enter>");
     assert_eq!(cursor(&view, cx), (3, 1));
     assert!(command_line_closed(&view, cx));
+}
+
+/// 表のコマンドは、走った一覧の行の名前をテキストの Ex と同じ `ex.ran` の行に `in=table` を付けて debug に 1 行
+/// 書く（Vim には渡さないので `ex.handled` は書かない）。表で Vim に渡す `:3` は、テキストの Ex と同じ 2 行
+#[gpui_kit::test]
+fn a_table_command_is_logged_with_its_name(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let ex_lines = |lines: &[LogLine]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.level == log::Level::Debug && line.text.starts_with("ex."))
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let goto = capture_log(|| keys(cx, ":goto b4<enter>"));
+    assert_eq!(cursor(&view, cx), (3, 1));
+    assert_eq!(ex_lines(&goto), ["ex.ran name=\"goto B11\" in=table"]);
+    let cell = capture_log(|| keys(cx, ":C3<enter>"));
+    assert_eq!(ex_lines(&cell), ["ex.ran name=B11 in=table"]);
+    let line = capture_log(|| keys(cx, ":1<enter>"));
+    assert_eq!(cursor(&view, cx), (0, 2));
+    let line = ex_lines(&line);
+    assert_eq!(line.len(), 2, "{line:#?}");
+    assert!(line[0].starts_with("ex.handled CommandLineSubmitted(\"1\") -> ["));
+    assert_eq!(line[1], "ex.ran name=10");
 }
 
 /// 行の多い表で、見えていない所のセルへも動き、見える所までスクロールする

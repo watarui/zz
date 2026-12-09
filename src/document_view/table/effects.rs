@@ -53,7 +53,12 @@ impl TablePane {
             Some(TableUse::Key { lead, chord, place }) => {
                 crate::usage::tally(cx).count_vim(VimUse::Key { lead, chord, place });
             }
-            Some(TableUse::SheetEx(name)) => crate::usage::tally(cx).count_sheet_ex(name),
+            // 走った表のコマンドの一覧の行の名前は、テキストの Ex と同じ `ex.ran` の行に `in=table` を付けて書く
+            // （一覧にある決まった名前なので debug に。打った文字と着いたセルは `table.ex_read` の行に）
+            Some(TableUse::SheetEx(name)) => {
+                crate::usage::tally(cx).count_sheet_ex(name);
+                log::debug!("ex.ran name={} in=table", crate::logger::value(name));
+            }
             None => {}
         }
         // Event と反応は別々に上限で切る（長いセルを貼る・消す置き換えでも行が伸びない）
