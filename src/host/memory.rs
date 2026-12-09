@@ -90,6 +90,9 @@ pub struct MemoryHost {
     git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// ホームフォルダ（既定は決まっていない）
     home: Option<PathBuf>,
+    /// クリップボードを読むと返す、書く前の中身（Wayland で、zz が書いた直後にデスクトップの知らせが届くまでの間。
+    /// [`MemoryHost::lag_clipboard`]）。`None` なら GPUI のクリップボードをそのまま読む
+    stale_clipboard: Mutex<Option<String>>,
 }
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
@@ -290,6 +293,12 @@ impl MemoryHost {
     /// OS の通知に出すよう頼まれたもの（題と本文。頼まれた順）
     pub fn os_notifications(&self) -> Vec<(String, String)> {
         lock(&self.os_notifications).clone()
+    }
+
+    /// Wayland のように、クリップボードを読むと、書いても `old`（書く前の中身）が返るようにする。
+    /// `None` で、デスクトップの知らせが届いたことにする（書いた中身が読める）
+    pub fn lag_clipboard(&self, old: Option<&str>) {
+        *lock(&self.stale_clipboard) = old.map(str::to_string);
     }
 
     /// 動かすよう頼まれた外部コマンド（古い順）
@@ -579,6 +588,13 @@ impl Host for MemoryHost {
 
     fn reveal(&self, path: &Path, how: Reveal, _: &gpui_kit::App) {
         lock(&self.revealed).push((path.to_path_buf(), how));
+    }
+
+    fn read_clipboard(&self, cx: &gpui_kit::App) -> Option<String> {
+        if let Some(old) = lock(&self.stale_clipboard).clone() {
+            return Some(old);
+        }
+        cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     fn notify_os(&self, title: &str, body: &str, _: &gpui_kit::App) {

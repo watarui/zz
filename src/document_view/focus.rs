@@ -228,8 +228,8 @@ impl DocumentView {
         self.table_released(window, cx);
         log::debug!("mouse released");
         self.check_selection(window, cx);
-        // バーのコピーのボタンなどを押したかもしれない
-        self.read_clipboard(window, cx);
+        // バーのコピーのボタンなどを押したかもしれない（書いた直後には読まない: [`Self::read_clipboard_before_next_key`]）
+        self.vim.clipboard_unread = true;
         // 検索バーなど、ほかの入力欄を押したときはフォーカスを動かさない
         if self.editor.read(cx).focus_handle(cx).is_focused(window) {
             self.sync_focus(window, cx);
@@ -328,17 +328,17 @@ impl DocumentView {
             .capture_action(cx.listener(|this, _: &Redo, window, cx| {
                 this.capture_undo(UndoDirection::Redo, window, cx);
             }))
-            // エディタや入力欄でコピー・カットしたら、書き終えたあとでクリップボードを読み直す
+            // エディタや入力欄でコピー・カットしたら、次のキーの前にクリップボードを読み直す
             // （エディタに回すときは、回したアクションがここをもう一度通ったときの読み直しだけが読む）。
             // 差分の一覧では、省略の行・空き行を除いて自分で写す（エディタコンポーネントには回さない）
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
                 if this.copy_listing_selection(cx) {
                     cx.stop_propagation();
                 }
-                Self::read_clipboard_later(window, cx);
+                Self::read_clipboard_before_next_key(window, cx);
             }))
             .capture_action(cx.listener(|_, _: &Cut, window, cx| {
-                Self::read_clipboard_later(window, cx);
+                Self::read_clipboard_before_next_key(window, cx);
             }))
             .on_action(cx.listener(|this, action: &Cut, w, cx| {
                 if !this.table_op(TableOp::Clip(Clip::Cut), w, cx)

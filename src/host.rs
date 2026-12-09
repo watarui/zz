@@ -84,6 +84,10 @@ pub trait Host: Send + Sync {
     /// ファイルマネージャで見せる。`Reveal::Open` はフォルダを開き、`Reveal::Select` は親のフォルダで選ぶ
     fn reveal(&self, path: &Path, how: Reveal, cx: &App);
 
+    /// OS のクリップボードのテキスト。Linux の Wayland では、zz が書いた直後は、デスクトップから知らせが
+    /// 届くまで書く前の中身が返る（GPUI は届いた知らせで読む先を替える）
+    fn read_clipboard(&self, cx: &App) -> Option<String>;
+
     /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
     #[cfg_attr(
@@ -256,6 +260,10 @@ impl Host for Disk {
             Reveal::Open => cx.open_with_system(path),
             Reveal::Select => cx.reveal_path(path),
         }
+    }
+
+    fn read_clipboard(&self, cx: &App) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     /// GPUI の OS の通知（Linux は freedesktop の通知、macOS は通知センター）に渡す。印はいつも同じにして、

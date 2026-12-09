@@ -51,6 +51,9 @@ pub(super) struct VimSide {
     /// 読み取り専用やプレビューで編集を止めた。依頼を当てる間に Vim に渡した知らせは数えない）。`:norm` がその行の
     /// 残りのキーをやめるのに使う
     pub(super) failed: bool,
+    /// このタブでコピーしたかもしれず、クリップボードをまだ読んでいない（次のキーを Vim に渡す前に読む。
+    /// [`DocumentView::read_clipboard_before_next_key`]）
+    pub(super) clipboard_unread: bool,
 }
 
 impl VimSide {
@@ -68,6 +71,7 @@ impl VimSide {
             ex_ui: ExUi::Bar,
             running_command: None,
             failed: false,
+            clipboard_unread: false,
         }
     }
 
@@ -246,12 +250,16 @@ impl DocumentView {
     }
 
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
+    /// このタブでコピーしたあと読んでいないクリップボードは、キーを渡す前に読む（`p` が写したものを貼るように）
     pub(super) fn send_to_vim(
         &mut self,
         event: Event<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(event, Event::Key(_)) && self.vim.clipboard_unread {
+            self.read_clipboard(window, cx);
+        }
         // 読み取り専用・プレビューなら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = self
             .document
@@ -551,17 +559,20 @@ impl DocumentView {
         self.select(cursor..cursor, cx);
     }
 
-    /// 今の処理（コピーなど）が終わってからクリップボードを読む。
+    /// このタブでコピー・カットした: 今の処理が終わってから、切り取りで変わった選択を Vim に知らせ、クリップボードは
+    /// 次のキーを Vim に渡す前に読む。
     ///
-    /// そのときアクションをエディタコンポーネントへ回している最中（[`DocumentView::forward`] が後回しにした送りが
-    /// まだ）なら、クリップボードはまだ書かれていないので読まない。回したコピー・カットは捕捉の段をもう一度通り、
-    /// そこで足した読み直しが書き終えたあとに読む
-    pub(super) fn read_clipboard_later(window: &mut Window, cx: &mut Context<Self>) {
+    /// 書いた直後には読まない: Linux の Wayland では、デスクトップから知らせが届くまで書く前の中身が返り、それを
+    /// ほかでコピーしたものとして `p` で貼ってしまう（知らせは次のキーより先に届く）。
+    /// アクションをエディタコンポーネントへ回している最中（[`DocumentView::forward`] が後回しにした送りがまだ）なら
+    /// 何もしない。回したコピー・カットは捕捉の段をもう一度通り、そこで足したものが書き終えたあとにする
+    pub(super) fn read_clipboard_before_next_key(window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             let _ = this.update(cx, |this, cx| {
-                if !this.focus.is_forwarding() {
-                    this.read_clipboard(window, cx);
+                if !this.focus.is_forwarding() && this.active_vim().is_some() {
+                    this.check_selection(window, cx);
+                    this.vim.clipboard_unread = true;
                 }
             });
         });
@@ -577,16 +588,17 @@ impl DocumentView {
 
     /// OS のクリップボードを読んで Vim に知らせる（ほかでコピーしたものを `p` と `"+p` で貼れるように）。
     /// クリップボードとつながない設定（`vim.clipboard = "never"`）でも、`"+` のために読む（`p` には入れない）。
-    /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったとき・
-    /// このタブでコピーしたとき・マウスでボタンを押したあとに読む
+    /// キーのたびには読まない（Linux ではほかのアプリとのやり取りになる）。ウインドウやタブに戻ったときと、
+    /// このタブでコピーした・マウスでボタンを押したあとの次のキーの前に読む
     pub(super) fn read_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.clipboard_unread = false;
         if self.active_vim().is_none() {
             return;
         }
         // 切り取りで選択がなくなっていれば、先に Vim に知らせる（Visual から Normal へ戻る）。下の `send_to_vim` は、終わりに
         // 今の選択を自分で置いたものとして覚えるので、あとから見ても変わったことに気づけない
         self.check_selection(window, cx);
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = self.host.read_clipboard(cx) else {
             return;
         };
         let text = text.replace("\r\n", "\n");
