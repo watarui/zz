@@ -115,25 +115,22 @@ fn global_takes_any_command_but_another_global() {
     let global = |matching, command| {
         Some(ExCommand::Global {
             lines: 0..4,
-            pattern: "a".to_string(),
+            pattern: "a".into(),
             matching,
             command,
         })
     };
     assert_eq!(
         parse("g/a/s/x/y/"),
-        global(Matching::Matching, GlobalCommand::Ex("s/x/y/".to_string()))
+        global(Matching::Matching, GlobalCommand::Ex("s/x/y/".into()))
     );
     assert_eq!(
         parse("v/a/ m0"),
-        global(Matching::NonMatching, GlobalCommand::Ex("m0".to_string()))
+        global(Matching::NonMatching, GlobalCommand::Ex("m0".into()))
     );
     assert_eq!(
         parse("g!/a/norm A;"),
-        global(
-            Matching::NonMatching,
-            GlobalCommand::Normal("A;".to_string())
-        )
+        global(Matching::NonMatching, GlobalCommand::Normal("A;".into()))
     );
     assert!(matches!(
         parse("g/a/delete"),
@@ -180,11 +177,11 @@ fn parses_tab_commands() {
     assert_eq!(parse("tabnew"), tabs(TabRequest::New));
     assert_eq!(
         parse("e ~/memo.txt"),
-        tabs(TabRequest::Edit("~/memo.txt".to_string()))
+        tabs(TabRequest::Edit("~/memo.txt".into()))
     );
     assert_eq!(
         parse("tabe a b.md"),
-        tabs(TabRequest::Edit("a b.md".to_string()))
+        tabs(TabRequest::Edit("a b.md".into()))
     );
     assert_eq!(parse("bd"), Some(ExCommand::Quit));
 }
@@ -251,20 +248,20 @@ fn parses_substitute() {
         substitute,
         Some(Substitute {
             lines: 0..1,
-            pattern: "a/b".to_string(),
-            replacement: "c".to_string(),
+            pattern: "a/b".into(),
+            replacement: "c".into(),
             occurrences: Occurrences::All,
             case: Some(crate::pattern::CaseSensitivity::Sensitive),
         })
     );
     assert_eq!(
         Substitute::parse("//c/", 0..1).map(|substitute| substitute.pattern),
-        Some(String::new()),
+        Some("".into()),
         "空のパターンは直前の検索のパターン（実行するときに決める）"
     );
     assert_eq!(
         Substitute::parse("/a/b\\/c/", 0..1).map(|substitute| substitute.replacement),
-        Some("b\\/c".to_string()),
+        Some("b\\/c".into()),
         "区切りの前の `\\` は置換文字列に残す"
     );
     assert_eq!(Substitute::parse("/a/b/x", 0..1), None, "知らないフラグ");
@@ -275,7 +272,7 @@ fn parses_substitute() {
     );
     assert_eq!(
         Substitute::parse(" /a/b/", 0..1).map(|substitute| substitute.pattern),
-        Some("a".to_string()),
+        Some("a".into()),
         "区切りの前の空白は飛ばす"
     );
     assert_eq!(Substitute::parse("  ", 0..1), None);

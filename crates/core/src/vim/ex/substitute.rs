@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::pattern::{CaseChange, Replacement, ReplacementPiece};
+use crate::user_text::UserText;
 
 use super::is_space;
 
@@ -11,11 +12,11 @@ use super::is_space;
 pub struct Substitute {
     pub lines: Range<usize>,
     /// 空なら直前の検索のパターン（`*` のあとの `:%s//new/g`）
-    pub pattern: String,
+    pub pattern: UserText,
     /// 置換文字列（Vim の書き方のまま）。`~`（前の置換文字列）は実行するときの前の置換文字列で決まるので、
     /// 実行するたびに [`expand_previous_replacement`] で広げてから [`replacement_from_vim`] で読む
     /// （`:&` で繰り返すと、そのときの前の置換文字列で広げ直す。Neovim と同じ）
-    pub replacement: String,
+    pub replacement: UserText,
     pub occurrences: Occurrences,
     /// `None` なら smartcase（パターンに大文字があれば区別する）
     pub case: Option<crate::pattern::CaseSensitivity>,
@@ -77,8 +78,8 @@ impl Substitute {
         };
         Some(Self {
             lines,
-            pattern,
-            replacement,
+            pattern: pattern.into(),
+            replacement: replacement.into(),
             occurrences: if flags.contains('g') {
                 Occurrences::All
             } else {

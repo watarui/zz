@@ -11,6 +11,7 @@ use crate::config::{TabStyle, TabWidth};
 use crate::text::history::SavedLines;
 #[cfg(doc)]
 use crate::text::history::{EditHistory, TextPatch};
+use crate::user_text::UserText;
 
 /// エディタへの依頼。並んだ順に当てる。
 ///
@@ -95,7 +96,7 @@ pub enum VimEffect {
     SetTabWidth(TabWidth),
     /// `:sav ファイル`（名前を付けて保存し、このタブをそのファイルにする）
     SaveAs {
-        name: String,
+        name: UserText,
         overwrite: Overwrite,
     },
     /// `:e!`（保存していない変更を捨てて、ファイルを読み直す）
@@ -110,18 +111,18 @@ pub enum VimEffect {
         newline_before: bool,
     },
     /// `:!コマンド`（出力をステータスバーに出す）
-    RunExternal(String),
+    RunExternal(UserText),
     /// `:{範囲}!コマンド`（範囲の行を標準入力に渡し、出力で置き換える）
     FilterThroughExternal {
         range: Range<usize>,
-        command: String,
+        command: UserText,
     },
     /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
     /// Shell が増減した行数をあとの行にずらしながら順に当てる）。行頭へ動くのは飛ぶ移動として覚えない
     /// （[`crate::vim::Vim::kept_jumps`]）
     RunNormal {
         lines: Vec<usize>,
-        keys: String,
+        keys: UserText,
         /// `:g` から: 押したキーの飛ぶ移動も覚えないので、押し終えたらこれ（`:g` が始める前の位置を覚えたあとの `''` と
         /// ジャンプリスト）に戻す（Neovim は `:g` の中では `''` もジャンプリストも変えない）。`''` は、最初の行の最初の
         /// コマンドを打ち終えたときのカーソルで決める（[`KeptJumps::settle`]。Neovim の `checkpcmark`）
@@ -196,9 +197,9 @@ pub enum ScreenPosition {
 /// `:r` で差し込むもの
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsertSource {
-    File(String),
+    File(UserText),
     /// コマンドの標準出力
-    External(String),
+    External(UserText),
 }
 
 /// タブ（Vim のバッファ）を扱う Ex コマンドの頼み
@@ -219,7 +220,7 @@ pub enum TabRequest {
     /// `:enew` `:tabnew`（新しい空のタブ）
     New,
     /// `:e ファイル` `:tabe ファイル`（開いていればそのタブ、なければ新しいタブで開く）
-    Edit(String),
+    Edit(UserText),
     /// `:wa` `:wa!`（変更のあるタブをすべて保存）
     WriteAll(Overwrite),
     /// `:qa`（すべてのタブを閉じる）

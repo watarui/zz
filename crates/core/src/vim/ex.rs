@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::config::{ConfigEnum as _, TabStyle, TabWidth};
+use crate::user_text::UserText;
 
 use super::effect::{InsertSource, Overwrite, TabRequest, Toggle, VimOption};
 
@@ -32,14 +33,14 @@ pub enum ExCommand {
     DeleteMatching {
         lines: Range<usize>,
         /// 空なら直前の検索のパターン
-        pattern: String,
+        pattern: UserText,
         delete: Matching,
     },
     /// `:g/pattern/コマンド`（`d` のほか）。一致した行（`:g!` `:v` は一致しない行）ごとに、その行でコマンドを動かす
     Global {
         lines: Range<usize>,
         /// 空なら直前の検索のパターン
-        pattern: String,
+        pattern: UserText,
         matching: Matching,
         command: GlobalCommand,
     },
@@ -74,7 +75,7 @@ pub enum ExCommand {
     WriteQuitAll(Overwrite),
     /// `:sav ファイル` `:sav! ファイル`
     SaveAs {
-        name: String,
+        name: UserText,
         overwrite: Overwrite,
     },
     /// `:e!`
@@ -92,7 +93,7 @@ pub enum ExCommand {
     /// `:norm キー`
     Normal {
         lines: Range<usize>,
-        keys: String,
+        keys: UserText,
     },
     /// `:retab` `:retab 4`（タブを空白に直す。幅を書けばタブの幅も変える）
     Retab {
@@ -100,7 +101,7 @@ pub enum ExCommand {
         width: Option<TabWidth>,
     },
     /// `:reg` `:di`（`:reg a0` なら書いた名前のレジスタだけ）
-    Registers(String),
+    Registers(UserText),
     /// `:marks`
     Marks,
     /// `:pwd`
@@ -111,11 +112,11 @@ pub enum ExCommand {
         source: InsertSource,
     },
     /// `:!コマンド`
-    External(String),
+    External(UserText),
     /// `:{範囲}!コマンド`
     Filter {
         lines: Range<usize>,
-        command: String,
+        command: UserText,
     },
     /// `:&`（`keep_flags` なら `:&&`。前の置換の `g` などを引き継ぐ）
     RepeatSubstitute {
@@ -150,9 +151,9 @@ pub enum Matching {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlobalCommand {
     /// `norm キー`（Shell がエディタで押す。[`ExCommand::Normal`] と同じ）
-    Normal(String),
+    Normal(UserText),
     /// ほかの Ex コマンド（`s/a/b/` `m0` `t$` `j` `>` …）。行ごとに読み直す（`.` がその行になる）
-    Ex(String),
+    Ex(UserText),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,9 +254,9 @@ impl ExCommand {
             return Some(match explicit {
                 Some(lines) => Self::Filter {
                     lines,
-                    command: command.to_string(),
+                    command: command.into(),
                 },
-                None => Self::External(command.to_string()),
+                None => Self::External(command.into()),
             });
         }
         if let Some(flags) = body.strip_prefix('&') {
@@ -285,7 +286,7 @@ impl ExCommand {
                 };
                 let name = name.trim_matches(is_space);
                 (!name.is_empty()).then(|| Self::SaveAs {
-                    name: name.to_string(),
+                    name: name.into(),
                     overwrite,
                 })
             }
@@ -305,7 +306,7 @@ impl ExCommand {
                 let keys = keys.strip_prefix(is_space).unwrap_or(keys);
                 (!keys.is_empty()).then(|| Self::Normal {
                     lines: range(),
-                    keys: keys.to_string(),
+                    keys: keys.into(),
                 })
             }
             "ret" | "retab" => {
@@ -324,18 +325,22 @@ impl ExCommand {
                 })
             }
             "reg" | "registers" | "di" | "display" => Some(Self::Registers(
-                argument.chars().filter(|ch| !is_space(*ch)).collect(),
+                argument
+                    .chars()
+                    .filter(|ch| !is_space(*ch))
+                    .collect::<String>()
+                    .into(),
             )),
             "marks" => Some(Self::Marks),
             "pw" | "pwd" => bare(Self::WorkingDirectory),
             "r" | "read" => {
                 let source = match argument.strip_prefix('!') {
                     Some(command) if !command.trim_matches(is_space).is_empty() => {
-                        InsertSource::External(command.trim_matches(is_space).to_string())
+                        InsertSource::External(command.trim_matches(is_space).into())
                     }
                     Some(_) => return None,
                     None if argument.is_empty() => return None,
-                    None => InsertSource::File(argument.to_string()),
+                    None => InsertSource::File(argument.into()),
                 };
                 // `:0r` は先頭に差し込む
                 let to =
@@ -409,7 +414,7 @@ impl ExCommand {
                 if matches!(command, "d" | "delete") {
                     return Some(Self::DeleteMatching {
                         lines: range,
-                        pattern: pattern.to_string(),
+                        pattern: pattern.into(),
                         delete: matching,
                     });
                 }
@@ -419,11 +424,11 @@ impl ExCommand {
                     _ if command.is_empty() => return None,
                     Ok(Self::Normal { keys, .. }) => GlobalCommand::Normal(keys),
                     Ok(Self::Global { .. } | Self::DeleteMatching { .. }) | Err(_) => return None,
-                    Ok(_) => GlobalCommand::Ex(command.to_string()),
+                    Ok(_) => GlobalCommand::Ex(command.into()),
                 };
                 Some(Self::Global {
                     lines: range,
-                    pattern: pattern.to_string(),
+                    pattern: pattern.into(),
                     matching,
                     command,
                 })
@@ -498,7 +503,7 @@ fn parse_tabs(name: &str, argument: &str) -> Option<TabRequest> {
             Some(TabRequest::New)
         }
         "e" | "edit" | "tabe" | "tabedit" | "tabnew" | "new" if !argument.is_empty() => {
-            Some(TabRequest::Edit(argument.to_string()))
+            Some(TabRequest::Edit(argument.into()))
         }
         // 引数（`:help dd` の項目）は見ない。台帳を開いて、その中を検索してもらう
         "h" | "help" => Some(TabRequest::Keys),

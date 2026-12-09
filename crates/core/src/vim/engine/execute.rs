@@ -168,7 +168,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let Some((pattern, smart_case)) = self.ex_pattern(&substitute.pattern) else {
             return;
         };
-        substitute.pattern = pattern;
+        substitute.pattern = pattern.into();
         self.substitute(&substitute, smart_case);
         // `:&` で繰り返すのは、パターンを書いた置換（`:&` 自身はフラグを書き換えない）
         self.vim.memory.last_substitute = Some(substitute);

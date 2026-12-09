@@ -13,6 +13,7 @@ use zz_core::key::{Key, KeyInput};
 use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
+use zz_core::user_text::UserText;
 use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
 
 use super::DocumentView;
@@ -152,7 +153,7 @@ impl DocumentView {
     /// `:!コマンド`
     pub(super) fn run_external(
         &mut self,
-        command: String,
+        command: UserText,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -174,7 +175,7 @@ impl DocumentView {
     pub(super) fn filter(
         &mut self,
         range: Range<usize>,
-        command: String,
+        command: UserText,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -217,7 +218,7 @@ impl DocumentView {
     /// 外部コマンドを裏で動かし、成功したら `done` を呼ぶ。失敗したらステータスバーに出す
     fn spawn_command(
         &mut self,
-        command: String,
+        command: UserText,
         input: String,
         done: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -237,7 +238,10 @@ impl DocumentView {
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
-                        this.show_notice_text(format!("{command}: {error}"), Severity::Error);
+                        this.show_notice_text(
+                            format!("{}: {error}", command.as_str()),
+                            Severity::Error,
+                        );
                         cx.notify();
                     }
                 }

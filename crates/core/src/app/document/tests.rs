@@ -1596,13 +1596,13 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     );
     // `:r` と `:{範囲}!` は、外部コマンドを動かす前に止める
     let read = VimEffect::InsertLines {
-        source: crate::vim::InsertSource::External("date".to_string()),
+        source: crate::vim::InsertSource::External("date".into()),
         at: 0,
         newline_before: false,
     };
     let filter = VimEffect::FilterThroughExternal {
         range: 0..1,
-        command: "sort".to_string(),
+        command: "sort".into(),
     };
     for effect in [read, filter] {
         assert_eq!(
@@ -1616,11 +1616,7 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
         Verdict::Allow
     );
     assert_eq!(
-        document.judge_vim(
-            &[VimEffect::RunExternal("date".to_string())],
-            normal,
-            normal
-        ),
+        document.judge_vim(&[VimEffect::RunExternal("date".into())], normal, normal),
         Verdict::Allow
     );
 }
