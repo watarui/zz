@@ -578,8 +578,18 @@ fn is_inside(relative: &Path) -> bool {
             .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
 }
 
+/// 書いて読み直すと同じ押す所になるか（名前・行と桁・セルの名前の形。セルの名前は読むと大文字になるので、大文字だけ）。
+/// 入力の記録が、押す所を手順にしてよいかを見る
+pub(crate) fn is_readable_target(target: &Target) -> bool {
+    match target {
+        Target::Named(name) => is_element_name(name),
+        Target::Line { line, column } => *line >= 1 && *column >= 1,
+        Target::Cell(name) => is_cell_name(name) && !name.bytes().any(|b| b.is_ascii_lowercase()),
+    }
+}
+
 /// ウインドウの大きさ（`size`・`resize`。論理ピクセル）が 0 でなく、上限を超えないか
-fn check_size(item: &str, size: [u32; 2]) -> Result<(), String> {
+pub(crate) fn check_size(item: &str, size: [u32; 2]) -> Result<(), String> {
     if size.contains(&0) {
         Err(format!("{item} must not be zero: {size:?}"))
     } else if size.iter().any(|side| *side > MAX_SIDE) {

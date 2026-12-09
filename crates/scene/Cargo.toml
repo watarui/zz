@@ -3,11 +3,14 @@ name = "zz-scene"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "動作確認の場面（scenes/*.toml）とキーの書き方を読む（純粋関数。xtask と zz の場面の再生が使う）"
+description = "動作確認の場面（scenes/*.toml）とキーの書き方を読み書きし、記録した入力を場面に畳む（純粋関数。xtask と zz の場面の再生が使う）"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+
+[dev-dependencies]
+proptest = "1.12.0"
 
 [lints]
 workspace = true
