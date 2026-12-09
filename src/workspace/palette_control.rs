@@ -340,9 +340,9 @@ impl Workspace {
                 }
             }
             palette_entries::Run::Compare(with) => self.compare(with, window, cx),
-            palette_entries::Run::File(action) => {
+            palette_entries::Run::File(op) => {
                 if let Some(view) = self.selected_document().cloned() {
-                    view.update(cx, |view, cx| view.file_action(action, window, cx));
+                    view.update(cx, |view, cx| view.file_op(op, window, cx));
                 }
             }
         }

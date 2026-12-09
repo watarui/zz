@@ -10,7 +10,7 @@ use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px
 use zz_core::config::AppConfig;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
-use super::super::{DocumentView, FileAction};
+use super::super::{DocumentView, FileOp};
 use super::{keys, message, open, open_in, open_untitled, save, table, text};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
@@ -337,15 +337,15 @@ fn an_untitled_tab_has_no_permission_menu(cx: &mut TestAppContext) {
 
 /// コマンドパレットからファイルの操作を選んでも、無題のタブには当てるファイルがない
 #[gpui_kit::test]
-fn file_actions_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
+fn file_ops_on_an_untitled_tab_say_it_has_not_been_saved(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (view, cx) = open_untitled(cx, &host, "memo\n");
-    for action in [
-        FileAction::ToggleExecutable,
-        FileAction::SetMode(FileMode::from_bits(0o600)),
-        FileAction::Reopen(TextEncoding::ShiftJis),
+    for op in [
+        FileOp::ToggleExecutable,
+        FileOp::SetMode(FileMode::from_bits(0o600)),
+        FileOp::Reopen(TextEncoding::ShiftJis),
     ] {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(action, window, cx)));
+        cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(op, window, cx)));
         assert_eq!(
             message(&view, cx),
             ("The file has not been saved".to_string(), true)

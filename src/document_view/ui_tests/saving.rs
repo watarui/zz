@@ -92,18 +92,18 @@ fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
-    use super::super::FileAction;
+    use super::super::FileOp;
     let host = Arc::new(MemoryHost::default().with_file("/w/run.sh", "echo\n"));
     let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
     let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
-    let act_on_file = |action, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(action, window, cx)));
+    let act_on_file = |op, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(op, window, cx)));
         cx.run_until_parked();
     };
-    act_on_file(FileAction::ToggleExecutable, cx);
+    act_on_file(FileOp::ToggleExecutable, cx);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o755)));
-    act_on_file(FileAction::SetMode(FileMode::from_bits(0o600)), cx);
+    act_on_file(FileOp::SetMode(FileMode::from_bits(0o600)), cx);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o600)));
     assert_eq!(
         crate::host::Host::file_mode(host.as_ref(), std::path::Path::new("/w/run.sh")).ok(),
@@ -114,14 +114,14 @@ fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
 /// 文字コードを指定して開き直す（保存していない変更がなければ確かめない）
 #[gpui_kit::test]
 fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
-    use super::super::FileAction;
+    use super::super::FileOp;
     // 「あいa」の Shift_JIS（5 バイト）
     let host =
         Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2, b'a']));
     let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+            view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
         });
     });
     cx.run_until_parked();
@@ -134,7 +134,7 @@ fn reopening_with_an_encoding_reads_the_file_again(cx: &mut TestAppContext) {
     // UTF-16 としては読めない（奇数のバイト数）ので、知らせて元のまま
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.file_action(FileAction::Reopen(TextEncoding::Utf16Le), window, cx);
+            view.file_op(FileOp::Reopen(TextEncoding::Utf16Le), window, cx);
         });
     });
     cx.run_until_parked();
@@ -164,12 +164,12 @@ fn read_command_inserts_a_file_below_the_cursor(cx: &mut TestAppContext) {
 /// 文字コードを指定して開き直しても、中身はファイルと同じなので「保存していない」にはしない
 #[gpui_kit::test]
 fn reopening_with_an_encoding_leaves_the_tab_saved(cx: &mut TestAppContext) {
-    use super::super::FileAction;
+    use super::super::FileOp;
     let host = Arc::new(MemoryHost::default().with_bytes("/w/sjis.txt", &[0x82, 0xA0, 0x82, 0xA2]));
     let (view, cx) = open_in(cx, &host, "/w/sjis.txt", |_| {});
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.file_action(FileAction::Reopen(TextEncoding::ShiftJis), window, cx);
+            view.file_op(FileOp::Reopen(TextEncoding::ShiftJis), window, cx);
         });
     });
     cx.run_until_parked();

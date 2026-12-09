@@ -326,7 +326,7 @@ fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
     use zz_core::encoding::TextEncoding;
 
-    use super::super::FileAction;
+    use super::super::FileOp;
 
     let host = host_with("/w/a.txt", &numbered(40, "line"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
@@ -347,8 +347,8 @@ fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
     assert_eq!(place(&view, cx), "10:2");
 
     host.write_file("/w/a.txt", &numbered(40, "line"));
-    let reopen = FileAction::Reopen(TextEncoding::Utf8);
-    cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(reopen, window, cx)));
+    let reopen = FileOp::Reopen(TextEncoding::Utf8);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(reopen, window, cx)));
     cx.run_until_parked();
     assert_eq!(place(&view, cx), "10:2");
 

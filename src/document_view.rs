@@ -81,7 +81,7 @@ mod vim_input;
 pub use focus::FocusPlace;
 pub(crate) use notices::Shown;
 pub use recording_parts::{MAX_BODY_BYTES, Refusal};
-pub use status_menus::FileAction;
+pub use status_menus::FileOp;
 #[cfg(feature = "scene-player")]
 pub(crate) use table::ROW_NUMBER_ID;
 pub use table::sort_items;

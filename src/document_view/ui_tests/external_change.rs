@@ -820,7 +820,7 @@ fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
     use zz_core::encoding::TextEncoding;
 
-    use super::super::FileAction;
+    use super::super::FileOp;
 
     fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
         view.read_with(cx, |view, _| view.document.language().name().to_string())
@@ -849,8 +849,8 @@ fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
     assert_eq!(language(&view, cx), "JSON");
 
     host.write_file("/w/a.txt", "{\"a\": 4}\n");
-    let reopen = FileAction::Reopen(TextEncoding::Utf8);
-    cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(reopen, window, cx)));
+    let reopen = FileOp::Reopen(TextEncoding::Utf8);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.file_op(reopen, window, cx)));
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "{\"a\": 4}\n");
     assert_eq!(language(&view, cx), "JSON");

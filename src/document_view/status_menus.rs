@@ -27,7 +27,7 @@ use crate::i18n::{t, tf};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileAction {
+pub enum FileOp {
     SetMode(FileMode),
     /// 実行できるかを切り替える（`chmod +x` / `-x`）
     ToggleExecutable,
@@ -50,21 +50,21 @@ impl DocumentView {
             .and_then(|path| self.host.file_mode(path).ok());
     }
 
-    pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn file_op(&mut self, op: FileOp, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             self.show_notice(Shown::error(&Message::new("The file has not been saved")));
             cx.notify();
             return;
         };
-        match action {
-            FileAction::SetMode(mode) => self.set_file_mode(&path, mode),
-            FileAction::ToggleExecutable => {
+        match op {
+            FileOp::SetMode(mode) => self.set_file_mode(&path, mode),
+            FileOp::ToggleExecutable => {
                 if let Some(mode) = self.file_mode {
                     self.set_file_mode(&path, mode.toggling_executable());
                 }
             }
-            FileAction::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
-            FileAction::Reload => self.confirm_reopen(self.document.encoding(), window, cx),
+            FileOp::Reopen(encoding) => self.confirm_reopen(encoding, window, cx),
+            FileOp::Reload => self.confirm_reopen(self.document.encoding(), window, cx),
         }
         cx.notify();
     }
@@ -266,14 +266,14 @@ fn file_item(
     label: impl Into<gpui_kit::SharedString>,
     checked: bool,
     this: &WeakEntity<DocumentView>,
-    action: FileAction,
+    op: FileOp,
 ) -> PopupMenuItem {
     let this = this.clone();
     PopupMenuItem::new(label)
         .checked(checked)
         .on_click(move |_, window, cx| {
             send(&this, window, cx, |view, window, cx| {
-                view.file_action(action, window, cx);
+                view.file_op(op, window, cx);
             });
         })
 }
@@ -296,7 +296,7 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
                     format!("{}  {}", preset.octal(), preset.symbolic()),
                     preset == mode,
                     &this,
-                    FileAction::SetMode(preset),
+                    FileOp::SetMode(preset),
                 )
             });
             let toggle = if mode.is_executable() {
@@ -307,12 +307,7 @@ fn mode_menu(mode: FileMode, this: WeakEntity<DocumentView>) -> AnyElement {
             presets
                 .fold(menu, PopupMenu::item)
                 .separator()
-                .item(file_item(
-                    toggle,
-                    false,
-                    &this,
-                    FileAction::ToggleExecutable,
-                ))
+                .item(file_item(toggle, false, &this, FileOp::ToggleExecutable))
         })
         .into_any_element()
 }
@@ -404,7 +399,7 @@ fn encoding_menu(
                         encoding.display_name(),
                         false,
                         &this,
-                        FileAction::Reopen(encoding),
+                        FileOp::Reopen(encoding),
                     )
                 })
                 .fold(

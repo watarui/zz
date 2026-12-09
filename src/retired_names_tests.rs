@@ -229,6 +229,10 @@ const RETIRED: &[(&str, &str)] = &[
     // `Action` は GPUI の Action だけ。表の操作はアプリのコマンドと 1 対 1 なので `Command`（モジュール
     // `table/actions.rs` とメソッド `act` `begin_action` はそのまま）
     ("TableAction", "TableCommand"),
+    // メニュー・パレットからのファイルの操作は、表の `TableOp` と同じく `Op`（`Workspace` の GPUI の Action の
+    // 受け口 `file_actions` はそのまま。語の並びが違うので `file_action` の行には当たらない）
+    ("FileAction", "FileOp"),
+    ("file_action", "file_op"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）

@@ -56,7 +56,7 @@ use crate::actions::{
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, TogglePin,
     ToggleVim,
 };
-use crate::document_view::{DocumentView, DocumentViewEvent, FileAction, Shown};
+use crate::document_view::{DocumentView, DocumentViewEvent, FileOp, Shown};
 use crate::host::{Host, Reveal};
 use crate::registry::OnCommand as _;
 use crate::session::Session;
@@ -927,7 +927,7 @@ impl Workspace {
     fn reload_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.selected_document().cloned() {
             view.update(cx, |view, cx| {
-                view.file_action(FileAction::Reload, window, cx);
+                view.file_op(FileOp::Reload, window, cx);
             });
         }
     }

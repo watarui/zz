@@ -18,7 +18,7 @@ use zz_core::i18n::{UiLanguage, translate};
 
 use zz_core::app::tabs::TabId;
 
-use crate::document_view::{FileAction, sort_items};
+use crate::document_view::{FileOp, sort_items};
 use crate::registry::{self, CommandRow, Compare, PaletteGroup, PaletteRun};
 
 /// パレットで選ばれたときにすること
@@ -30,7 +30,7 @@ pub enum Run {
     /// 選んでいるタブを比べて差分ビューアを開く
     Compare(Compare),
     /// 選んでいるタブのファイルに触れる操作（アクセス権・開き直し）
-    File(FileAction),
+    File(FileOp),
 }
 
 /// パレットは選ばれた項目をイベントで返すので、写しを作れるようにする（Action は `boxed_clone` で写す）
@@ -221,7 +221,7 @@ fn file_entries() -> Vec<Entry> {
         entry(
             tf!("Reopen with Encoding: {}", name),
             format!("encoding: reopen as {name}"),
-            Run::File(FileAction::Reopen(encoding)),
+            Run::File(FileOp::Reopen(encoding)),
         )
         .with_keywords(&["charset"])
     }));
@@ -229,7 +229,7 @@ fn file_entries() -> Vec<Entry> {
         entry(
             t("Toggle Executable"),
             "permissions: toggle executable",
-            Run::File(FileAction::ToggleExecutable),
+            Run::File(FileOp::ToggleExecutable),
         )
         .with_keywords(&["chmod permission mode"]),
     );
@@ -237,7 +237,7 @@ fn file_entries() -> Vec<Entry> {
         entry(
             tf!("Permissions: {}  {}", mode.octal(), mode.symbolic()),
             format!("permissions: set {}", mode.octal()),
-            Run::File(FileAction::SetMode(mode)),
+            Run::File(FileOp::SetMode(mode)),
         )
         .with_keywords(&["chmod mode"])
     }));
