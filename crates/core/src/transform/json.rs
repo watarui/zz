@@ -523,7 +523,9 @@ mod tests {
 
     #[test]
     fn unclosed_brackets_grow_the_output_only_in_proportion() {
-        let text = "[".repeat(100_000);
+        // 上限がなければ 2 乗（2000 個で 32 MB）になって落ちる。大きくしすぎると、上限が外れたときにテストが
+        // 落ちる前にメモリを使い切るので、この大きさにとどめる
+        let text = "[".repeat(2_000);
         let formatted = pretty(&text, 16);
         assert!(formatted.len() <= text.len() * (MAX_INDENT_COLUMNS + 2));
     }
