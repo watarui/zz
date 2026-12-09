@@ -842,14 +842,14 @@ fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContex
 /// 時間の上限を過ぎたら、粗い差分（まとめて置き換え）で出し、そのことをツールバーで知らせる
 #[gpui_kit::test]
 fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
-    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nX\nd\n", Duration::ZERO);
+    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nb\nd\n", Duration::ZERO);
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
         DiffProgress::Ready(Precision::Coarse)
     );
     assert!(shows(cx, "diff-simplified"));
-    // 共通の先頭と末尾のほかは、まとめて置き換える
-    assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nX\nd"]);
+    // 共通の先頭と末尾のほかは、まとめて置き換える（入れ替えた b と c）
+    assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nb\nd"]);
 }
 
 // ---- 変更へ飛ぶ・切り替えても行を保つ・コピー ----

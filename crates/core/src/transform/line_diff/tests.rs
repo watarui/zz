@@ -216,18 +216,19 @@ fn splits_lines_into_ranges_without_newlines() {
     assert_eq!(split("a\n\n"), [0..1, 2..2]);
 }
 
-/// 上限の時刻を過ぎていたら、共通の先頭と末尾のほかはまとめて置き換える（粗い差分だと知らせる）
+/// 上限の時刻を過ぎていたら、共通の先頭と末尾のほかはまとめて置き換える（粗い差分だと知らせる）。
+/// 入れ替えた 2 行（どちらも相手側にある行）は、最後まで比べれば 1 行が変わらない行になる
 #[test]
 fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
-    let (old, new) = ("a\nb\nc\nd\ne\n", "a\nc\nX\nd\ne\n");
+    let (old, new) = ("a\nb\nc\nd\ne\n", "a\nc\nb\nd\ne\n");
     let exact = lines(old, new, None);
     assert_eq!(
         described(&exact.changes, old, new),
         [
             ('=', "a"),
-            ('-', "b"),
-            ('=', "c"),
-            ('+', "X"),
+            ('+', "c"),
+            ('=', "b"),
+            ('-', "c"),
             ('=', "d"),
             ('=', "e")
         ]
@@ -241,7 +242,7 @@ fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
             ('-', "b"),
             ('-', "c"),
             ('+', "c"),
-            ('+', "X"),
+            ('+', "b"),
             ('=', "d"),
             ('=', "e")
         ]
@@ -257,6 +258,34 @@ fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
     // 時刻がまだなら細かい
     let later = Instant::now() + Duration::from_secs(3600);
     assert_eq!(lines(old, new, Some(later)), exact);
+}
+
+/// ほとんどの行が違う 2 つ（別のファイルどうし）でも、差分ビューアの時間の上限までに最後まで比べる。
+/// 変わった行の数に比例して時間のかかる比べ方（Myers）に、相手にない行を渡さない
+#[test]
+fn texts_with_few_lines_in_common_are_compared_exactly() {
+    let text = |side: &str| -> String {
+        (0..100_000)
+            .map(|n| {
+                if n % 1000 == 0 {
+                    format!("same {n}\n")
+                } else {
+                    format!("{side} {n}\n")
+                }
+            })
+            .collect()
+    };
+    let (old, new) = (text("old"), text("new"));
+    // 差分ビューアの時間の上限（`app::diff::TIME_LIMIT`）と同じ
+    let limit = Duration::from_secs(5);
+    let diff = lines(&old, &new, Some(Instant::now() + limit));
+    assert_eq!(diff.precision, Precision::Exact);
+    let same = diff
+        .changes
+        .iter()
+        .filter(|change| matches!(change, LineChange::Same { .. }))
+        .count();
+    assert_eq!(same, 100);
 }
 
 #[test]
@@ -435,6 +464,23 @@ fn join(lines: &[&str]) -> String {
     })
 }
 
+/// 最長共通部分列の長さ（表を埋めて数える。小さい入力の答え合わせ用）
+fn longest_common_subsequence<T: PartialEq>(old: &[T], new: &[T]) -> usize {
+    let mut previous = vec![0; new.len() + 1];
+    for item in old {
+        let mut row = vec![0; new.len() + 1];
+        for (j, other) in new.iter().enumerate() {
+            row[j + 1] = if item == other {
+                previous[j] + 1
+            } else {
+                row[j].max(previous[j + 1])
+            };
+        }
+        previous = row;
+    }
+    previous[new.len()]
+}
+
 fn text() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec("[abあ😀]{0,3}", 0..12)
 }
@@ -566,19 +612,33 @@ proptest! {
         let missing = missing_newline(&old, &new);
         let old_texts = keys(&old, &split(&old), missing == Some(DiffSide::Old));
         let new_texts = keys(&new, &split(&new), missing == Some(DiffSide::New));
+        let (old_ids, new_ids) = number(&old_texts, &new_texts);
         let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, None);
-        let mut removed = vec![false; old_texts.len()];
-        let mut inserted = vec![false; new_texts.len()];
-        for op in by_text {
-            let (tag, old_range, new_range) = op.as_tag_tuple();
-            if matches!(tag, DiffTag::Delete | DiffTag::Replace) { removed[old_range].fill(true); }
-            if matches!(tag, DiffTag::Insert | DiffTag::Replace) { inserted[new_range].fill(true); }
-        }
-        let changes = lines(&old, &new, None).changes;
-        let removed_by_ids: Vec<bool> = (1..=old_texts.len()).map(|n| changes.iter().any(|c| matches!(c, LineChange::Removed { old, .. } if *old == n))).collect();
-        let inserted_by_ids: Vec<bool> = (1..=new_texts.len()).map(|n| changes.iter().any(|c| matches!(c, LineChange::Added { new, .. } if *new == n))).collect();
-        prop_assert_eq!(removed_by_ids, removed);
-        prop_assert_eq!(inserted_by_ids, inserted);
+        let by_ids = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
+        prop_assert_eq!(by_ids, by_text);
+    }
+
+    /// 相手にない行を除いてから比べても、変わらない行の数は最長共通部分列の長さで、除かずに比べたときと同じ。
+    /// 変わった行と変わらない行の印を元の位置に戻すので、差分を当てると変更後になる（`applying_the_diff_to_old_gives_new`）
+    #[test]
+    fn unchanged_lines_are_a_longest_common_subsequence(
+        old in "[abc\n]{0,24}",
+        new in "[abcd\n]{0,24}",
+    ) {
+        let diff = lines(&old, &new, None);
+        let same = diff.changes.iter().filter(|change| matches!(change, LineChange::Same { .. })).count();
+        let missing = missing_newline(&old, &new);
+        let old_keys = keys(&old, &split(&old), missing == Some(DiffSide::Old));
+        let new_keys = keys(&new, &split(&new), missing == Some(DiffSide::New));
+        prop_assert_eq!(same, longest_common_subsequence(&old_keys, &new_keys));
+        let undiscarded: usize = capture_diff_slices_deadline(Algorithm::Myers, &old_keys, &new_keys, None)
+            .iter()
+            .map(|op| match op.as_tag_tuple() {
+                (DiffTag::Equal, range, _) => range.len(),
+                _ => 0,
+            })
+            .sum();
+        prop_assert_eq!(same, undiscarded);
     }
 
     /// 行に振る番号は、同じ中身なら同じ・違う中身なら違う。変更前の先頭から順に、初めて出た中身に 0 から振る
@@ -737,8 +797,11 @@ fn measure_line_diff_stages() {
     timed("number the lines", started);
     let started = Instant::now();
     let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
-    timed("Myers on the numbers", started);
+    timed("Myers on all the numbers (without discarding)", started);
     eprintln!("{} ops", ops.len());
+    let started = Instant::now();
+    let _ = changed_lines(&old_ids, &new_ids, None);
+    timed("discard lines on one side, then Myers", started);
 
     let started = Instant::now();
     let diff = lines(&old, &new, None);

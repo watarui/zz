@@ -158,6 +158,46 @@ fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
     (number(old), number(new))
 }
 
+/// 番号を振った行（[`number`]）を比べて、変わった行に印を付ける: 変更前で消えた行（1 つ目）と、変更後で増えた行（2 つ目）。
+///
+/// 相手側に同じ中身の行がない行は、どう並べても変わった行になる（共通の行にならない）。Myers は変わった行の数に比例して
+/// 時間がかかる（`O((N + M) D)`）ので、そういう行を先に除いてから比べ、変わらなかった行の印だけを元の位置で外す
+/// （GNU diff が比べる前に行を捨てるのと同じ考え）。除いても変わらない行の数（最長共通部分列の長さ）は同じだが、
+/// 同じ長さの並べ方がいくつもあるとき、どれを選ぶかは変わりうる。別のファイルどうしのように、ほとんどの行が違うときに効く
+fn changed_lines(
+    old_ids: &[usize],
+    new_ids: &[usize],
+    deadline: Option<Instant>,
+) -> (Vec<bool>, Vec<bool>) {
+    // 番号は 0 から振るので、両側の行の数の和より小さい
+    let mut in_old = vec![false; old_ids.len() + new_ids.len()];
+    let mut in_new = in_old.clone();
+    for &id in old_ids {
+        in_old[id] = true;
+    }
+    for &id in new_ids {
+        in_new[id] = true;
+    }
+    // 相手側にもある行の、元の位置と番号
+    let shared = |ids: &[usize], other: &[bool]| -> (Vec<usize>, Vec<usize>) {
+        ids.iter().enumerate().filter(|&(_, &id)| other[id]).unzip()
+    };
+    let (old_at, old_shared) = shared(old_ids, &in_new);
+    let (new_at, new_shared) = shared(new_ids, &in_old);
+    let mut removed = vec![true; old_ids.len()];
+    let mut inserted = vec![true; new_ids.len()];
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_shared, &new_shared, deadline) {
+        let (tag, old_range, new_range) = op.as_tag_tuple();
+        if tag == DiffTag::Equal {
+            for (&old, &new) in old_at[old_range].iter().zip(&new_at[new_range]) {
+                removed[old] = false;
+                inserted[new] = false;
+            }
+        }
+    }
+    (removed, inserted)
+}
+
 /// `condense` の 1 行。変わっていない行をまとめて省いたところは [`CondensedLine::Skipped`]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CondensedLine {
@@ -177,18 +217,7 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     let new_keys = keys(new, &new_lines, missing_newline == Some(DiffSide::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
     let (old_ids, new_ids) = number(&old_keys, &new_keys);
-    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, deadline);
-    let mut removed = vec![false; old_lines.len()];
-    let mut inserted = vec![false; new_lines.len()];
-    for op in ops {
-        let (tag, old_range, new_range) = op.as_tag_tuple();
-        if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
-            removed[old_range].fill(true);
-        }
-        if matches!(tag, DiffTag::Insert | DiffTag::Replace) {
-            inserted[new_range].fill(true);
-        }
-    }
+    let (removed, inserted) = changed_lines(&old_ids, &new_ids, deadline);
     let precision = Precision::after(deadline);
 
     let mut changes = Vec::with_capacity(old_lines.len().max(new_lines.len()));

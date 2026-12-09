@@ -100,13 +100,13 @@ fn results_of_jobs_asked_before_a_switch_are_dropped() {
 /// 上限の時刻を過ぎた計算は粗いと知らせる
 #[test]
 fn a_job_past_its_deadline_is_marked_coarse() {
-    let (mut diff, job) = Diff::new(side("前", "a\nb\nc\n"), side("後", "a\nc\nd\n"));
+    let (mut diff, job) = Diff::new(side("前", "a\nb\nc\nd\n"), side("後", "a\nc\nb\nd\n"));
     assert!(diff.finish(job.run(Some(past()))));
     assert_eq!(diff.status(), DiffProgress::Ready(Precision::Coarse));
-    // 変わった所（b c → c d）をまとめて置き換える
+    // 変わった所（b c → c b）をまとめて置き換える
     assert_eq!(
         unified(&diff).map(|listing| listing.text().to_string()),
-        Some("a\nb\nc\nc\nd".to_string())
+        Some("a\nb\nc\nc\nb\nd".to_string())
     );
 }
 
