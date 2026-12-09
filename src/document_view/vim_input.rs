@@ -4,13 +4,19 @@
 //! （渡したあと、返った依頼を当てるのは `vim_effects`）。表表示のときは表に回す（`table_key`）。
 //! 利用者が設定で割り当てたキー（[`UserKeys`]）は、その前に横取りをやめてアプリに任せる。
 //! キーをどこへ回すか（[`route`]）と、Vim に渡すキーの選り分け（[`for_vim`]）は GPUI の画面に触らない関数にして、
-//! テストで確かめる。
+//! テストで確かめる。元に戻す・やり直すとして横取りするキー（[`HistoryKeys`]）は、コマンドの表から引いて渡す。
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use gpui_kit::{
     App, Context, Focusable as _, Global, KeyBinding, KeyContext, Keymap, Keystroke,
-    KeystrokeEvent, Window,
+    KeystrokeEvent, OperatingSystem, Window,
 };
 use zz_core::app::document::Verdict;
+use zz_core::command::CommandId;
+use zz_core::config::ShortcutKey;
 use zz_core::key::{Key, KeyInput, Millis, Modifier, VimKey};
 use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
@@ -22,6 +28,7 @@ use super::DocumentView;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::key_input::key_input;
+use crate::registry::{self, CommandRow, KeyNotation};
 use crate::rope_text::RopeText;
 
 /// 利用者が設定の `[keys.shortcuts]` で割り当てたキー（`shortcuts` が割り当てるときに置く）。
@@ -83,12 +90,142 @@ enum KeyRoute {
     Vim(KeyInput),
 }
 
-/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`shortcuts` と同じ）
+/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`shortcuts` の
+/// `PrimaryOrSuper` と同じ）。表のキーの書き方の `Primary` も、本文の横取りではこれで読む（[`HistoryKey::Primary`]）
 fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
     if cfg!(target_os = "macos") {
         modifiers.platform
     } else {
         modifiers.control || modifiers.platform
+    }
+}
+
+/// 本文で、元に戻す・やり直すとして横取りするキー（[`route`] が見る。Vim のどのモードでも、Vim を使わないときも
+/// Core の履歴で当てるため）。
+///
+/// コマンドの表（[`registry`]）の「元に戻す」「やり直す」の行の既定のキーから作る（キーを書いてあるのは表だけ）。
+/// 行のキーを割り当てる文脈（表表示・入力欄）は見ない: 本文はどちらの文脈でもないが、ここで横取りする。
+/// 設定の `[keys.shortcuts]` で割り当て直したコマンドは、既定のキーの代わりに利用者のキーを横取りする
+/// （空の並びなら横取りしない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HistoryKeys {
+    undo: Vec<HistoryKey>,
+    redo: Vec<HistoryKey>,
+}
+
+/// 横取りするキー 1 つ
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HistoryKey {
+    /// 表の既定のキー（書き方 `Primary` `PrimaryOrSuper`）: アプリのショートカットの修飾キー（[`is_primary`]。
+    /// Linux では Ctrl か Super）があり、Shift・Alt とキーの名前が書いたとおり。Linux の Super は、表の行が
+    /// `Primary`（表表示と入力欄では Ctrl だけ）でも受ける
+    Primary(Keystroke),
+    /// 設定で割り当て直したキー: 修飾キーもキーの名前も書いたとおり
+    Exact(Keystroke),
+}
+
+impl HistoryKey {
+    /// 表の既定のキー。読めるのはアプリのショートカットの修飾キーの書き方だけ（ほかの書き方をその OS のキーに
+    /// するのは上の層の `shortcuts` で、ここからは使えない。元に戻す・やり直すの行がほかの書き方になれば、
+    /// テストの `every_key_of_the_undo_and_redo_rows_is_intercepted` が落ちる）
+    fn of_default(keys: KeyNotation) -> Option<Self> {
+        match keys {
+            KeyNotation::Primary(keys) | KeyNotation::PrimaryOrSuper(keys) => {
+                Keystroke::parse(keys).ok().map(Self::Primary)
+            }
+            KeyNotation::Exact(_)
+            | KeyNotation::ViewToggle(_)
+            | KeyNotation::PerOs { .. }
+            | KeyNotation::MacOs(_)
+            | KeyNotation::Linux(_) => None,
+        }
+    }
+
+    /// 設定で割り当て直したキー（GPUI の読めないキーは `None`。割り当てるときに `shortcuts` がログに書く）
+    fn of_shortcut(key: &ShortcutKey) -> Option<Self> {
+        let os = if cfg!(target_os = "macos") {
+            OperatingSystem::Mac
+        } else {
+            OperatingSystem::Linux
+        };
+        Keystroke::parse_with_os(key.as_str(), os)
+            .ok()
+            .map(Self::Exact)
+    }
+
+    fn takes(&self, keystroke: &Keystroke) -> bool {
+        let modifiers = keystroke.modifiers;
+        match self {
+            Self::Primary(written) => {
+                is_primary(modifiers)
+                    && modifiers.shift == written.modifiers.shift
+                    && modifiers.alt == written.modifiers.alt
+                    && keystroke.key == written.key
+            }
+            Self::Exact(written) => modifiers == written.modifiers && keystroke.key == written.key,
+        }
+    }
+}
+
+impl HistoryKeys {
+    /// 表 `commands` の「元に戻す」「やり直す」の行の既定のキー（同じキーは 1 つにまとめる）
+    fn of_table(commands: &[CommandRow]) -> Self {
+        let keys = |id: CommandId| {
+            let mut keys: Vec<HistoryKey> = Vec::new();
+            let written = commands
+                .iter()
+                .filter(|command| command.id == id)
+                .flat_map(|command| &command.keys)
+                .filter_map(|key| HistoryKey::of_default(key.keys));
+            for key in written {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            keys
+        };
+        Self {
+            undo: keys(CommandId::Undo),
+            redo: keys(CommandId::Redo),
+        }
+    }
+
+    /// コマンドの表の既定のキー（表を引くのは初めの 1 回だけ。キーを打つたびには組み立てない）
+    fn defaults() -> &'static Self {
+        static DEFAULTS: OnceLock<HistoryKeys> = OnceLock::new();
+        DEFAULTS.get_or_init(|| Self::of_table(&registry::commands()))
+    }
+
+    /// 既定のキーに、設定の `[keys.shortcuts]` で割り当て直したものを重ねる（元に戻す・やり直すを割り当て直して
+    /// いなければ、既定のキーを借りる）
+    fn with_shortcuts(shortcuts: &BTreeMap<CommandId, Vec<ShortcutKey>>) -> Cow<'static, Self> {
+        let defaults = Self::defaults();
+        let given = |id| {
+            shortcuts.get(&id).map(|keys| {
+                keys.iter()
+                    .filter_map(HistoryKey::of_shortcut)
+                    .collect::<Vec<_>>()
+            })
+        };
+        match (given(CommandId::Undo), given(CommandId::Redo)) {
+            (None, None) => Cow::Borrowed(defaults),
+            (undo, redo) => Cow::Owned(Self {
+                undo: undo.unwrap_or_else(|| defaults.undo.clone()),
+                redo: redo.unwrap_or_else(|| defaults.redo.clone()),
+            }),
+        }
+    }
+
+    /// 元に戻す・やり直すのキーなら、その回し先
+    fn route(&self, keystroke: &Keystroke) -> Option<KeyRoute> {
+        let takes = |keys: &[HistoryKey]| keys.iter().any(|key| key.takes(keystroke));
+        if takes(&self.undo) {
+            Some(KeyRoute::Undo)
+        } else if takes(&self.redo) {
+            Some(KeyRoute::Redo)
+        } else {
+            None
+        }
     }
 }
 
@@ -107,8 +244,9 @@ fn types_text(keystroke: &Keystroke) -> bool {
 
 /// キーをどこへ回すかを決める。
 ///
-/// - 元に戻す / やり直す（アプリのショートカットの修飾キーと Z・Shift-Z）: Vim を使うときも使わないときも、どのモードでも
-///   Core の履歴で当てる（エディタコンポーネントの割り当てには任せない。Linux の Ctrl-Shift-Z もやり直す）
+/// - 元に戻す / やり直す（`history` のキー。既定はアプリのショートカットの修飾キーと Z・Shift-Z）: Vim を使うときも
+///   使わないときも、どのモードでも Core の履歴で当てる（エディタコンポーネントの割り当てには任せない。Linux の
+///   Ctrl-Shift-Z もやり直す）
 /// - Vim OFF（`vim` が `None`）: 普通のエディタとして、Esc で選択を外すだけ（エディタコンポーネントは Esc で何もしない）。
 ///   Enter・Tab・Shift-Tab は、先にリストの項目かを見る
 /// - Vim ON: Vim のキーに直せるものを Vim に渡す
@@ -117,15 +255,12 @@ fn route(
     vim: Option<ModeKind>,
     has_selection: bool,
     at: Millis,
+    history: &HistoryKeys,
 ) -> KeyRoute {
     let modifiers = keystroke.modifiers;
     // 読み取り専用なら、元に戻す / やり直すは `undo_or_redo` が止める
-    if is_primary(modifiers) && !modifiers.alt && keystroke.key == "z" {
-        return if modifiers.shift {
-            KeyRoute::Redo
-        } else {
-            KeyRoute::Undo
-        };
+    if let Some(route) = history.route(keystroke) {
+        return route;
     }
     let Some(_) = vim else {
         let deselects = keystroke.key == "escape" && !modifiers.modified() && has_selection;
@@ -200,7 +335,15 @@ impl DocumentView {
         let vim = self.active_vim_mode();
         let has_selection = !state.selected_range().is_empty();
         let cursor = state.cursor();
-        let handled = match route(&event.keystroke, vim, has_selection, self.vim.now()) {
+        let history = HistoryKeys::with_shortcuts(&self.config.keys.shortcuts);
+        let to = route(
+            &event.keystroke,
+            vim,
+            has_selection,
+            self.vim.now(),
+            &history,
+        );
+        let handled = match to {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
                 self.select(cursor..cursor, cx);
@@ -332,6 +475,8 @@ impl DocumentView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::{Basis, DefaultKey};
+    use crate::test_support::primary;
 
     /// Vim に渡るキー
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
@@ -420,7 +565,24 @@ mod tests {
 
     fn routed(keys: &'static str, vim: Option<ModeKind>, has_selection: bool) -> KeyRoute {
         let keystroke = Keystroke::parse(keys).unwrap();
-        route(&keystroke, vim, has_selection, Millis(0))
+        route(
+            &keystroke,
+            vim,
+            has_selection,
+            Millis(0),
+            HistoryKeys::defaults(),
+        )
+    }
+
+    /// 元に戻す・やり直すのキーを `history` にしたときの回し先（選択なし）
+    fn routed_with(history: &HistoryKeys, keys: &str, vim: Option<ModeKind>) -> KeyRoute {
+        let os = if cfg!(target_os = "macos") {
+            OperatingSystem::Mac
+        } else {
+            OperatingSystem::Linux
+        };
+        let keystroke = Keystroke::parse_with_os(keys, os).unwrap();
+        route(&keystroke, vim, false, Millis(0), history)
     }
 
     #[test]
@@ -505,6 +667,110 @@ mod tests {
             assert_eq!(routed("cmd-z", mode, true), KeyRoute::Undo, "{mode:?}");
             assert_eq!(routed("cmd-shift-z", mode, false), KeyRoute::Redo);
         }
+    }
+
+    /// 横取りするキーは表の行から引く: 「元に戻す」「やり直す」の行のキーを変えると、横取りするキーも変わる
+    /// （Z を直に書いた横取りに戻すと落ちる）
+    #[test]
+    fn the_intercepted_keys_follow_the_undo_and_redo_rows() {
+        let mut commands = registry::commands();
+        for command in &mut commands {
+            let keys = match command.id {
+                CommandId::Undo => KeyNotation::Primary("y"),
+                CommandId::Redo => KeyNotation::Primary("alt-y"),
+                _ => continue,
+            };
+            command.keys = vec![DefaultKey {
+                contexts: &[Some("Table")],
+                keys,
+                basis: Basis::Common,
+            }];
+        }
+        let history = HistoryKeys::of_table(&commands);
+        for mode in [Some(ModeKind::Normal), Some(ModeKind::Insert), None] {
+            assert_eq!(
+                routed_with(&history, &primary("y"), mode),
+                KeyRoute::Undo,
+                "{mode:?}"
+            );
+            assert_eq!(
+                routed_with(&history, &primary("alt-y"), mode),
+                KeyRoute::Redo,
+                "{mode:?}"
+            );
+            for keys in [primary("z"), primary("shift-z")] {
+                let to = routed_with(&history, &keys, mode);
+                assert!(
+                    !matches!(to, KeyRoute::Undo | KeyRoute::Redo),
+                    "{keys} {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// 表の「元に戻す」「やり直す」の行のキーは、どれも横取りが読める書き方（アプリのショートカットの修飾キー）
+    #[test]
+    fn every_key_of_the_undo_and_redo_rows_is_intercepted() {
+        let mut rows = 0;
+        for command in registry::commands() {
+            if !matches!(command.id, CommandId::Undo | CommandId::Redo) {
+                continue;
+            }
+            rows += 1;
+            for key in &command.keys {
+                assert!(
+                    HistoryKey::of_default(key.keys).is_some(),
+                    "{:?} {:?}",
+                    command.id,
+                    key.keys
+                );
+            }
+        }
+        assert_eq!(rows, 2);
+        // やり直すの行は同じキーを表表示と入力欄に割り当てるので、横取りするキーは 1 つにまとまる
+        let defaults = HistoryKeys::defaults();
+        assert_eq!((defaults.undo.len(), defaults.redo.len()), (1, 1));
+    }
+
+    /// 設定の `[keys.shortcuts]` で割り当て直すと、既定のキーの代わりに、書いたとおりのキーを横取りする
+    /// （割り当て直していないほうは既定のまま。空の並びなら横取りしない）
+    #[test]
+    fn keys_given_in_settings_replace_the_intercepted_keys() {
+        let stroke = |key| ShortcutKey::parse(key).unwrap();
+        let undo_on_f5 = BTreeMap::from([(CommandId::Undo, vec![stroke("f5")])]);
+        let history = HistoryKeys::with_shortcuts(&undo_on_f5);
+        for mode in [Some(ModeKind::Normal), Some(ModeKind::Insert), None] {
+            assert_eq!(
+                routed_with(&history, "f5", mode),
+                KeyRoute::Undo,
+                "{mode:?}"
+            );
+            assert_ne!(
+                routed_with(&history, &primary("z"), mode),
+                KeyRoute::Undo,
+                "{mode:?}"
+            );
+            assert_eq!(
+                routed_with(&history, &primary("shift-z"), mode),
+                KeyRoute::Redo,
+                "{mode:?}"
+            );
+        }
+        // 修飾キーも書いたとおりに比べる
+        assert_ne!(routed_with(&history, "shift-f5", None), KeyRoute::Undo);
+        let no_redo = BTreeMap::from([(CommandId::Redo, Vec::new())]);
+        let history = HistoryKeys::with_shortcuts(&no_redo);
+        assert_ne!(
+            routed_with(&history, &primary("shift-z"), None),
+            KeyRoute::Redo
+        );
+        assert_eq!(routed_with(&history, &primary("z"), None), KeyRoute::Undo);
+        // ほかのコマンドだけを割り当て直したなら、既定のキーを借りる
+        let others = BTreeMap::from([(CommandId::Save, vec![stroke("f2")])]);
+        assert!(matches!(
+            HistoryKeys::with_shortcuts(&others),
+            Cow::Borrowed(_)
+        ));
     }
 
     /// Ctrl-A は、どの OS でも Vim に渡す（Normal・Visual で数を足す。Linux の全選択は右クリックのメニューから）。
