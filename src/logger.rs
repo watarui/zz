@@ -25,6 +25,8 @@
 //!   行に分ける（`palette.closed with=ex` と、打った文字を添えた `trace` の同じ名前の行）。Event と Effect の欄の文字は
 //!   `zz_core::user_text` の型が、`trace` のときだけ中身を見せる。場面の `never_log` が、目印の文字が `trace` で
 //!   ないログに 1 度も出ないことを見張る
+//! - `error=` の値に書いてよいのは OS のエラー（`io::Error`）と、zz のエラー型のうちパスや利用者の文字を含まない
+//!   ものだけ（利用者に見せるエラーの文は、知らせの行がひな形だけを書く）
 
 use std::borrow::Cow;
 use std::fs::File;
