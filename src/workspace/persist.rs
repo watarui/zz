@@ -20,10 +20,12 @@ use zz_core::cli::Launch;
 use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
+use zz_core::i18n::Message;
+use zz_core::message;
+
 use super::{Open, Workspace};
 use crate::document_view::Shown;
 use crate::host::Host;
-use crate::i18n::tf;
 use crate::session::{Session, SessionTab};
 
 /// 最初に変わってから書き出すまでの待ち時間。待っている間の変化はまとめて 1 回で書く（続けて変わっていても、
@@ -58,7 +60,7 @@ impl Workspace {
                 .await;
             if let Some(message) = failure {
                 let _ = this.update(cx, |this, cx| {
-                    this.post_notice(Shown::opaque("session_write_failed", message), cx);
+                    this.post_notice(Shown::error(&message), cx);
                 });
             }
         }));
@@ -144,7 +146,7 @@ impl SessionPersister {
 
     /// `ticket` を取ったときの中身を書き出す。もっと新しい中身をもう書いていれば何もしない。
     /// 返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）
-    pub(super) fn write(&self, ticket: u64, host: &dyn Host, session: &Session) -> Option<String> {
+    pub(super) fn write(&self, ticket: u64, host: &dyn Host, session: &Session) -> Option<Message> {
         let mut state = self
             .state
             .lock()
@@ -167,7 +169,7 @@ impl SessionPersister {
                 let first = state.health == Health::Writing;
                 state.health = Health::Failing;
                 first.then(|| {
-                    tf!(
+                    message!(
                         "Cannot save the session (open tabs and untitled tabs): {}",
                         error
                     )
@@ -208,7 +210,7 @@ pub(super) fn restore(session: Option<Session>) -> (Tabs, Vec<SessionTab>) {
 pub(super) fn open_from_session<E: Display>(
     session_tab: SessionTab,
     read: impl Fn(&Path, Option<TextEncoding>) -> Result<DecodedFile, E>,
-) -> Result<Open, String> {
+) -> Result<Open, Message> {
     let mut snapshot = session_tab.snapshot;
     let mut original = None;
     // ファイルにある本文は、画面を作る前に読んである（`Deferred::opening`）
@@ -245,7 +247,7 @@ pub(super) fn open_from_session<E: Display>(
                         crate::logger::file_value(path),
                         crate::logger::value(&error)
                     );
-                    return Err(tf!("Cannot open {}: {}", path.display(), error));
+                    return Err(message!("Cannot open {}: {}", path.display(), error));
                 }
             }
         }
@@ -372,7 +374,7 @@ mod tests {
 
     /// 戻したドキュメントの文字コード・改行コードと中身
     fn restored(
-        open: &Result<Open, String>,
+        open: &Result<Open, Message>,
     ) -> Option<(TextEncoding, zz_core::encoding::LineEnding, &str)> {
         match open {
             Ok(Open::Restored { document, text, .. }) => {
@@ -456,7 +458,7 @@ mod tests {
     #[test]
     fn an_unreadable_file_is_told_with_its_path() {
         let opened = open_from_session(file(1, "/gone/a.txt"), read);
-        assert!(matches!(&opened, Err(message) if message.contains("/gone/a.txt")));
+        assert!(matches!(&opened, Err(message) if message.to_string().contains("/gone/a.txt")));
     }
 
     /// 保存していない変更のあるタブの元のファイルを、混在の記録のために読み直せなかったとき、フォルダの名前は
@@ -566,7 +568,7 @@ mod tests {
         let config = zz_core::config::AppConfig::default();
         let large = "line of text\n".repeat(LARGE_TEXT_BYTES / 13 + 1);
         assert!(large.len() > LARGE_TEXT_BYTES);
-        let wraps = |opened: Result<Open, String>| match opened {
+        let wraps = |opened: Result<Open, Message>| match opened {
             Ok(Open::Restored { document, .. }) => Some(document.soft_wraps(&config)),
             _ => None,
         };
@@ -586,7 +588,7 @@ mod tests {
         assert_eq!(wraps(opened), Some(false));
     }
 
-    fn status(opened: &Result<Open, String>) -> Option<LineEndingStatus> {
+    fn status(opened: &Result<Open, Message>) -> Option<LineEndingStatus> {
         match opened {
             Ok(Open::Restored { document, .. }) => Some(document.line_ending_status()),
             _ => None,

@@ -453,19 +453,14 @@ mod tests {
     /// 増やさない（新しい知らせは `Message` で渡す）。文を作る深い所を `Message` で返すように直して減らしたら、
     /// その行を消す（表が空になったら、表と `Shown::opaque` を消す）
     const PENDING: &[(&str, &str)] = &[
-        ("src/workspace.rs", "deferred_failed"),
-        ("src/workspace.rs", "deferred_failed"),
         ("src/workspace.rs", "ensure_config"),
         ("src/workspace.rs", "open_failed"),
-        ("src/workspace.rs", "restore_problem"),
         ("src/workspace.rs", "startup_problems"),
         ("src/workspace/arguments.rs", "launch_failed"),
         ("src/workspace/compare.rs", "compare_head"),
         ("src/workspace/compare.rs", "compare_old"),
         ("src/workspace/compare.rs", "compare_saved"),
-        ("src/workspace/compare.rs", "compare_tab"),
         ("src/workspace/config_watch.rs", "config_problems"),
-        ("src/workspace/persist.rs", "session_write_failed"),
     ];
 
     /// `source` の製品のコードの中の `Shown::opaque("名前"` の名前（コメント・文字列・テストの項目の中は見ない）

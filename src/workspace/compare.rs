@@ -84,7 +84,7 @@ impl Workspace {
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
                 if let Err(unopened) = self.load_deferred(id, window, cx) {
-                    self.post_notice(Shown::opaque("compare_tab", unopened.into_message()), cx);
+                    self.show_error(&unopened.into_message(), cx);
                     return;
                 }
                 let Some(other) = self.content(id).and_then(TabContent::document) else {

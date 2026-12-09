@@ -90,14 +90,14 @@ use tab_slot::{Deferred, TabSlot};
 /// まだ画面を作っていないタブを開けなかったわけ（[`Workspace::load_deferred`]）
 enum Unopened {
     /// 開けない（ファイルを読めないなど）。選んでいたなら、タブを閉じる
-    Failed(String),
+    Failed(Message),
     /// 残した本文を今は読めない（一時的かもしれない）。タブはそのまま残し、もう 1 度選ばれたら読み直す
-    Postponed(String),
+    Postponed(Message),
 }
 
 impl Unopened {
     /// 知らせる文
-    fn into_message(self) -> String {
+    fn into_message(self) -> Message {
         match self {
             Self::Failed(message) | Self::Postponed(message) => message,
         }
@@ -550,7 +550,7 @@ impl Workspace {
                 self.insert_document(id, open, window, cx);
                 // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
                 if let Some(problem) = opening.problem {
-                    self.post_notice(Shown::opaque("restore_problem", problem), cx);
+                    self.post_notice(Shown::error(&problem), cx);
                 }
                 Ok(())
             }
@@ -597,7 +597,7 @@ impl Workspace {
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
-            self.post_notice(Shown::opaque("deferred_failed", failures.join(" / ")), cx);
+            self.post_notice(Shown::joined(&failures, Severity::Error), cx);
         }
     }
 
@@ -936,10 +936,7 @@ impl Workspace {
         }
         for &id in &writes {
             if let Err(unopened) = self.load_deferred(id, window, cx) {
-                self.post_notice(
-                    Shown::opaque("deferred_failed", unopened.into_message()),
-                    cx,
-                );
+                self.show_error(&unopened.into_message(), cx);
             }
         }
         let views: Vec<_> = self
