@@ -664,14 +664,25 @@ pub(crate) fn character_changes(
     new: &str,
     deadline: Option<Instant>,
 ) -> CharacterChanges {
+    character_changes_up_to(old, new, deadline, CHARACTER_DIFF_LIMIT)
+}
+
+/// [`character_changes`] の中身。比べる書記素の数の合計が `limit` を超える対は比べない
+fn character_changes_up_to(
+    old: &str,
+    new: &str,
+    deadline: Option<Instant>,
+    limit: usize,
+) -> CharacterChanges {
     if passed(deadline) {
         return CharacterChanges::default();
     }
-    let old_graphemes: Vec<(usize, &str)> = old.grapheme_indices(true).collect();
-    let new_graphemes: Vec<(usize, &str)> = new.grapheme_indices(true).collect();
-    if old_graphemes.len() + new_graphemes.len() > CHARACTER_DIFF_LIMIT {
+    let Some(old_graphemes) = graphemes_up_to(old, limit) else {
         return CharacterChanges::default();
-    }
+    };
+    let Some(new_graphemes) = graphemes_up_to(new, limit - old_graphemes.len()) else {
+        return CharacterChanges::default();
+    };
     let old_texts: Vec<&str> = old_graphemes.iter().map(|&(_, g)| g).collect();
     let new_texts: Vec<&str> = new_graphemes.iter().map(|&(_, g)| g).collect();
     let mut changes = CharacterChanges::default();
@@ -762,6 +773,16 @@ fn push_cells(ranges: &mut Vec<Range<usize>>, range: Option<Range<usize>>) {
     if let Some(range) = range.filter(|range| !range.is_empty()) {
         push_merged(ranges, range);
     }
+}
+
+/// 行の書記素と、その始まりのバイトオフセット。`limit` 個を超えるなら `None`。
+/// 長い行（1 行が数 MB）で書記素を全部集めないよう、超えたところで集めるのをやめる
+fn graphemes_up_to(line: &str, limit: usize) -> Option<Vec<(usize, &str)>> {
+    let graphemes: Vec<(usize, &str)> = line
+        .grapheme_indices(true)
+        .take(limit.saturating_add(1))
+        .collect();
+    (graphemes.len() <= limit).then_some(graphemes)
 }
 
 /// 書記素の番号の範囲を、バイトの範囲にする

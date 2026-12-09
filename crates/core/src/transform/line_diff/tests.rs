@@ -723,7 +723,30 @@ proptest! {
     }
 }
 
+/// 書記素を両方の行とも全部集めてから、数の合計を上限と比べる（集めながら上限を見る前の作り。答え合わせ用）
+fn character_changes_counting_all(old: &str, new: &str, limit: usize) -> CharacterChanges {
+    let count = |line: &str| line.grapheme_indices(true).count();
+    if count(old) + count(new) > limit {
+        CharacterChanges::default()
+    } else {
+        character_changes_up_to(old, new, None, usize::MAX)
+    }
+}
+
 proptest! {
+    /// 書記素を集めながら上限を見ても、全部集めてから上限を見たときと同じ（上限のちょうど前後も）
+    #[test]
+    fn checking_the_limit_while_collecting_graphemes_keeps_the_changes(
+        old in "[abあ😀\u{301}]{0,8}",
+        new in "[abあ😀\u{301}]{0,8}",
+        limit in 0usize..18,
+    ) {
+        prop_assert_eq!(
+            character_changes_up_to(&old, &new, None, limit),
+            character_changes_counting_all(&old, &new, limit)
+        );
+    }
+
     /// 変わった文字の範囲は昇順で、続いているものは 1 つにまとまっている（隣り合う範囲を残さない）
     #[test]
     fn changed_character_ranges_never_touch(old in "[ab]{0,8}", new in "[ab]{0,8}") {
