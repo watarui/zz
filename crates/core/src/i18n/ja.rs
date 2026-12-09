@@ -291,6 +291,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot freeze: the columns up to here are wider than the table",
         "ここまでの列は表より広いため固定できません",
     ),
+    (
+        "Cannot keep the damaged saved text of {} aside, so the tab is not opened: {}",
+        "{} の残した本文が壊れていますが、退避できないのでタブを開きません: {}",
+    ),
     ("Cannot locate the file", "ファイルの場所が分かりません"),
     (
         "Cannot locate the settings file (HOME is not set)",
@@ -312,6 +316,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "同梱のテーマ {} を読めません: {}",
     ),
     ("Cannot read the result: {}", "結果を読めません: {}"),
+    (
+        "Cannot read the saved text of {} now, so the tab is not opened (select it again to try again): {}",
+        "{} の残した本文を今は読めないので、タブを開きません（もう 1 度選ぶと読み直します）: {}",
+    ),
     ("Cannot read theme {}: {}", "テーマ {} を読めません: {}"),
     ("Cannot read {}: {}", "{} を読めません: {}"),
     (
@@ -328,12 +336,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "前回のタブを戻せません: {}",
     ),
     (
-        "Cannot restore the text of this untitled tab (the saved text is missing or unreadable), so it is empty",
-        "この無題のタブの本文を戻せません（残した本文がないか、読めません）。空で開きました",
+        "Cannot restore the text of this untitled tab (the saved text is missing), so it is empty",
+        "この無題のタブの本文を戻せません（残した本文がありません）。空で開きました",
     ),
     (
-        "Cannot restore the unsaved changes of {} (the saved text is missing or damaged), so the file on disk is opened",
-        "{} の保存していない変更を戻せません（残した本文がないか、壊れています）。ディスクのファイルを開きました",
+        "Cannot restore the unsaved changes of {} (the saved text is damaged and is kept in {}), so the file on disk is opened",
+        "{} の保存していない変更を戻せません（残した本文が壊れています。{} に残しました）。ディスクのファイルを開きました",
+    ),
+    (
+        "Cannot restore the unsaved changes of {} (the saved text is missing), so the file on disk is opened",
+        "{} の保存していない変更を戻せません（残した本文がありません）。ディスクのファイルを開きました",
     ),
     (
         "Cannot save the session (open tabs and untitled tabs): {}",
@@ -2145,8 +2157,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "検索バーと同じ書き方なので、覚える書き方が 1 つで済む",
     ),
     (
-        "The saved text of this untitled tab is damaged, so only what could be read is restored",
-        "この無題のタブの残した本文が壊れています。読めた所だけを戻しました",
+        "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in {})",
+        "この無題のタブの残した本文が壊れています。読めた所だけを戻しました（残した本文は {} にあります）",
     ),
     (
         "The screen is not drawn yet, so gs does nothing",
