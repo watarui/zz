@@ -426,6 +426,7 @@ impl Player {
                 }
                 self.pass(Duration::from_millis(*after_ms))?;
             }
+            Step::Text { .. } => return Err("the `text` step is not played yet".to_string()),
             Step::Click {
                 target,
                 button,
@@ -577,9 +578,10 @@ impl Player {
         let workspace = self.workspace.clone();
         self.with_window(|window, cx| match target {
             Target::Named(name) => named_point(window, name),
-            Target::Line(line) => selected_document(&workspace, cx)?
+            Target::Line { line, column: 1 } => selected_document(&workspace, cx)?
                 .read(cx)
                 .line_point(*line, cx),
+            Target::Line { column, .. } => Err(format!("click: column {column} is not played yet")),
             Target::Cell(name) => {
                 let (id, uncovered_top) = selected_document(&workspace, cx)?
                     .read(cx)

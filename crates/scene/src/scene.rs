@@ -12,25 +12,25 @@ use serde::Deserialize;
 use crate::keys::{self, Stroke};
 
 /// 既定の画面の大きさ（論理ピクセル）
-const DEFAULT_SIZE: [u32; 2] = [1280, 800];
+pub(crate) const DEFAULT_SIZE: [u32; 2] = [1280, 800];
 
 /// ウインドウの 1 辺の上限（論理ピクセル）。絵は倍率 2 で描くので、描画のテクスチャの上限（多くの GPU で 8192）に収める
 const MAX_SIDE: u32 = 4096;
 
 /// 既定のログの細かさ（`ZZ_LOG`）
-const DEFAULT_LOG_LEVEL: &str = "debug";
+pub(crate) const DEFAULT_LOG_LEVEL: &str = "debug";
 
 /// キーやクリックを送ったあとの既定の待ち（ms）
 pub const DEFAULT_AFTER_MS: u64 = 300;
 
 /// `wait_log` の既定の上限（ms）
-const DEFAULT_WAIT_LOG_MS: u64 = 5000;
+pub(crate) const DEFAULT_WAIT_LOG_MS: u64 = 5000;
 
 /// ウインドウが出てから最初の手順までの既定の待ち（ms）
-const DEFAULT_STARTUP_WAIT_MS: u64 = 500;
+pub(crate) const DEFAULT_STARTUP_WAIT_MS: u64 = 500;
 
 /// 場面全体の既定の上限（秒）。これを過ぎると zz は場面を止める（xtask もそれより長くは待たない）
-const DEFAULT_TIMEOUT_SECS: u64 = 60;
+pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 60;
 
 /// 読み取った場面
 #[derive(Debug, Clone, PartialEq)]
@@ -58,15 +58,45 @@ pub struct Scene {
     pub steps: Vec<Step>,
 }
 
+impl Scene {
+    /// 頭の欄が既定の値で、ファイルも手順もない場面（書いた場面を `about` だけで読んだときと同じ）
+    #[must_use]
+    pub fn new(about: String) -> Self {
+        Self {
+            about,
+            size: DEFAULT_SIZE,
+            config: None,
+            log_level: DEFAULT_LOG_LEVEL.to_string(),
+            never_log: Vec::new(),
+            open: Vec::new(),
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
+            files: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+}
+
 /// 起動の前に作るファイル
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     /// 作業フォルダからの相対パス（途中のフォルダも作る）
     pub name: String,
     /// 中身
-    pub text: String,
+    pub content: FileContent,
     /// 書き込みを禁じる（権限を 0o444 にする）
     pub read_only: bool,
+}
+
+/// 起動の前に作るファイルの中身
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileContent {
+    /// 場面に書いた文字列（`text`、`lines` と `line.N`。UTF-8 のまま書く）
+    Text(String),
+    /// 場面のファイルのあるフォルダからの相対パス（`source`）。そのファイルのバイト列をそのまま写す
+    /// （UTF-8 でない文字コード・改行コードを保つため。入力の記録が、記録を始めたときのタブの本文を置く）。
+    /// 場面のフォルダの外を指すもの（`..`・絶対パス）は読み取りで断る
+    Source(String),
 }
 
 /// 手順 1 つ
@@ -79,6 +109,14 @@ pub enum Step {
         /// 送る回数（`j` を押し続けるなど）
         repeat: usize,
         /// 送ったあとの待ち（ms）
+        after_ms: u64,
+    },
+    /// 文字を入れ、`after_ms` 待つ（`text = "日本語"`。日本語入力で確定した文字と同じく、選んでいるタブの本文の
+    /// 入力欄に直に入る。キーの割り当ては通らない）
+    Text {
+        /// 入れる文字（空でない）
+        text: TypedText,
+        /// 入れたあとの待ち（ms）
         after_ms: u64,
     },
     /// マウスのボタンを押して離し、`after_ms` 待つ
@@ -149,6 +187,31 @@ pub enum Step {
     },
 }
 
+/// 手順 `text` で入れる文字（空でない）。入力の記録では利用者が打った文字そのものなので、`Debug` は長さだけを
+/// 出す（ログやテストの失敗の文に中身を出さない）。中身は [`Self::as_str`] で読む
+#[derive(Clone, PartialEq, Eq)]
+pub struct TypedText(String);
+
+impl TypedText {
+    /// 空なら `None`（何も入れない手順は書き間違い）
+    #[must_use]
+    pub fn new(text: String) -> Option<Self> {
+        (!text.is_empty()).then_some(Self(text))
+    }
+
+    /// 入れる文字
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for TypedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
+
 /// 場面を流す OS。アプリのショートカットは OS で違う（Linux は Ctrl、macOS は Cmd）ので、キーを書き分ける
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -177,7 +240,12 @@ pub struct KeyText {
 }
 
 impl KeyText {
-    fn parse(source: String) -> Result<Self, String> {
+    /// キーの書き方を読む（[`crate::keys::parse`]）
+    ///
+    /// # Errors
+    ///
+    /// 書き方が読めないときは、どこがおかしいかを書いた文
+    pub fn parse(source: String) -> Result<Self, String> {
         let strokes = keys::parse(&source)?;
         Ok(Self { source, strokes })
     }
@@ -240,8 +308,14 @@ impl Keys {
 pub enum Target {
     /// 名前を付けたコンポーネントの真ん中（`status-bar.read-only`。コンポーネントの名前と中の名前を `.` で区切る）
     Named(String),
-    /// 本文の行（1 から数える）の頭の文字
-    Line(usize),
+    /// 本文の行と桁（どちらも 1 から数える。桁は文字で数え、行の終わりの次の桁まで）の文字の左の端。
+    /// 書かなければ桁は 1（行の頭）
+    Line {
+        /// 行
+        line: usize,
+        /// 桁
+        column: usize,
+    },
     /// 表のセル（`B3`。ステータスバーに出す名前と同じ）
     Cell(String),
 }
@@ -250,7 +324,8 @@ impl std::fmt::Display for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Named(name) => write!(f, "{name:?}"),
-            Self::Line(line) => write!(f, "editor line {line}"),
+            Self::Line { line, column: 1 } => write!(f, "editor line {line}"),
+            Self::Line { line, column } => write!(f, "editor line {line} column {column}"),
             Self::Cell(cell) => write!(f, "table cell {cell}"),
         }
     }
@@ -274,6 +349,7 @@ impl Step {
                 keys, repeat: 1, ..
             } => format!("keys {}", keys.describe()),
             Self::Keys { keys, repeat, .. } => format!("keys {} x{repeat}", keys.describe()),
+            Self::Text { text, .. } => format!("text {:?}", text.as_str()),
             Self::Click { target, button, .. } => format!("click {button:?} {target}"),
             Self::Resize { size, .. } => format!("resize to {size:?}"),
             Self::Copy { from, to, .. } => format!("copy {from:?} to {to:?}"),
@@ -337,6 +413,7 @@ struct RawFile {
     name: String,
     text: Option<String>,
     lines: Option<usize>,
+    source: Option<String>,
     /// `lines` の中の行を置き換える（`line.20 = "…"`。キーは 1 から数えた行の番号）
     #[serde(default)]
     line: BTreeMap<String, String>,
@@ -387,6 +464,7 @@ enum RawClick {
 struct RawClickOn {
     on: String,
     line: Option<usize>,
+    column: Option<usize>,
     cell: Option<String>,
 }
 
@@ -404,17 +482,24 @@ fn target_of(raw: RawClick) -> Result<Target, String> {
         RawClick::On(RawClickOn {
             on,
             line: Some(line),
+            column,
             cell: None,
         }) if on == "editor" => {
             if line == 0 {
                 Err("click: `line` counts from 1".to_string())
+            } else if column == Some(0) {
+                Err("click: `column` counts from 1".to_string())
             } else {
-                Ok(Target::Line(line))
+                Ok(Target::Line {
+                    line,
+                    column: column.unwrap_or(1),
+                })
             }
         }
         RawClick::On(RawClickOn {
             on,
             line: None,
+            column: None,
             cell: Some(cell),
         }) if on == "table" => {
             if is_cell_name(&cell) {
@@ -424,7 +509,8 @@ fn target_of(raw: RawClick) -> Result<Target, String> {
             }
         }
         RawClick::On(_) => Err(
-            "click: write `{ on = \"editor\", line = N }` or `{ on = \"table\", cell = \"B3\" }`"
+            "click: write `{ on = \"editor\", line = N }` (`column = M` too if not the line's head) \
+             or `{ on = \"table\", cell = \"B3\" }`"
                 .to_string(),
         ),
     }
@@ -463,19 +549,23 @@ fn is_cell_name(name: &str) -> bool {
 /// `HOME` の中を指さないときは、そう書いた文
 pub fn check_home_path(path: &str) -> Result<&Path, String> {
     let relative = Path::new(path);
-    let inside = relative
-        .components()
-        .any(|component| matches!(component, Component::Normal(_)))
-        && relative
-            .components()
-            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir));
-    if inside {
+    if is_inside(relative) {
         Ok(relative)
     } else {
         Err(format!(
             "copy: {path:?} must be a path relative to HOME without `..`"
         ))
     }
+}
+
+/// そのフォルダの中を指す相対パスか（空・絶対パス・`..` で外へ出るものは `false`）
+fn is_inside(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|component| matches!(component, Component::Normal(_)))
+        && relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
 }
 
 /// ウインドウの大きさ（`size`・`resize`。論理ピクセル）が 0 でなく、上限を超えないか
@@ -496,6 +586,7 @@ fn check_size(item: &str, size: [u32; 2]) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 struct RawStep {
     keys: Option<RawKeys>,
+    text: Option<String>,
     click: Option<RawClick>,
     #[serde(rename = "move")]
     move_to: Option<[f64; 2]>,
@@ -566,26 +657,38 @@ fn file(raw: RawFile) -> Result<File, String> {
             raw.name
         ));
     }
-    let text = match (raw.text, raw.lines) {
-        (Some(_), None) if !raw.line.is_empty() => {
+    let content = match (raw.text, raw.lines, raw.source) {
+        (Some(_), None, None) | (None, None, Some(_)) if !raw.line.is_empty() => {
             return Err(format!(
-                "file {:?}: `line` goes with `lines`, not `text`",
+                "file {:?}: `line` goes with `lines`, not `text` or `source`",
                 raw.name
             ));
         }
-        (Some(text), None) => text,
-        (None, Some(lines)) => replace_lines(&numbered_lines(lines), &raw.line)
-            .map_err(|error| format!("file {:?}: {error}", raw.name))?,
+        (Some(text), None, None) => FileContent::Text(text),
+        (None, Some(lines), None) => FileContent::Text(
+            replace_lines(&numbered_lines(lines), &raw.line)
+                .map_err(|error| format!("file {:?}: {error}", raw.name))?,
+        ),
+        (None, None, Some(source)) => {
+            if !is_inside(Path::new(&source)) {
+                return Err(format!(
+                    "file {:?}: `source` must be a path relative to the scene's folder without `..`: \
+                     {source:?}",
+                    raw.name
+                ));
+            }
+            FileContent::Source(source)
+        }
         _ => {
             return Err(format!(
-                "file {:?}: write exactly one of `text` and `lines`",
+                "file {:?}: write exactly one of `text`, `lines` and `source`",
                 raw.name
             ));
         }
     };
     Ok(File {
         name: raw.name,
-        text,
+        content,
         read_only: raw.read_only,
     })
 }
@@ -650,6 +753,10 @@ fn step(raw: RawStep) -> Result<Step, String> {
         });
     } else if raw.repeat.is_some() {
         return Err("`repeat` goes with `keys`".to_string());
+    }
+    if let Some(text) = raw.text {
+        let text = TypedText::new(text).ok_or("`text` must not be empty")?;
+        actions.push(Step::Text { text, after_ms });
     }
     if let Some(click) = raw.click {
         actions.push(Step::Click {
@@ -736,6 +843,7 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
             matches!(
                 action,
                 Step::Keys { .. }
+                    | Step::Text { .. }
                     | Step::Click { .. }
                     | Step::Move { .. }
                     | Step::Wheel { .. }
@@ -745,14 +853,15 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
         })
     {
         return Err(
-            "`after` goes with `keys`, `click`, `move`, `wheel`, `resize` or `copy`".to_string(),
+            "`after` goes with `keys`, `text`, `click`, `move`, `wheel`, `resize` or `copy`"
+                .to_string(),
         );
     }
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, click, move, wheel, wait, shot, log, no_log, wait_log, allow_log, \
-             resize, copy"
+            "write one of keys, text, click, move, wheel, wait, shot, log, no_log, wait_log, \
+             allow_log, resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -762,6 +871,14 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 場面に書いた中身（`text`・`lines`）のファイルの中身（`source` なら空）
+    fn text_of(file: &File) -> &str {
+        match &file.content {
+            FileContent::Text(text) => text,
+            FileContent::Source(_) => "",
+        }
+    }
 
     const EXAMPLE: &str = r##"
 about = "カーソルが下にあるとき、基本のキーの一覧が上の端に見える"
@@ -820,7 +937,7 @@ resize = [400, 600]
         assert_eq!(scene.config.as_deref(), Some("[log]\nlevel = \"debug\"\n"));
         assert_eq!(scene.log_level, "debug");
         assert_eq!(scene.files.len(), 2);
-        assert_eq!(scene.files[0].text.lines().count(), 3);
+        assert_eq!(text_of(&scene.files[0]).lines().count(), 3);
         assert!(!scene.files[0].read_only);
         assert_eq!(scene.files[1].name, "dir/note.md");
         assert!(scene.files[1].read_only);
@@ -918,7 +1035,7 @@ resize = [400, 600]
         )
         .unwrap();
         assert_eq!(
-            scene.files[0].text,
+            text_of(&scene.files[0]),
             "first\nline 2: the quick brown fox jumps over the lazy dog\n    x mark\n"
         );
     }
@@ -953,7 +1070,7 @@ resize = [400, 600]
         assert!(parse(&file("line.3 = \"a\"\nline.\"+3\" = \"b\"")).is_err());
         // 違う行なら、いくつ書いてもよい
         let scene = parse(&file("line.2 = \"two\"\nline.20 = \"twenty\"")).unwrap();
-        let lines: Vec<&str> = scene.files[0].text.lines().collect();
+        let lines: Vec<&str> = text_of(&scene.files[0]).lines().collect();
         assert_eq!((lines[1], lines[19]), ("two", "twenty"));
     }
 
@@ -1154,7 +1271,10 @@ resize = [400, 600]
             targets,
             [
                 Target::Named("status-bar.read-only".to_string()),
-                Target::Line(30),
+                Target::Line {
+                    line: 30,
+                    column: 1
+                },
                 Target::Cell("B3".to_string()),
             ]
         );
@@ -1194,7 +1314,10 @@ resize = [400, 600]
         assert!(step("{ on = \"table\", line = 3 }").is_err());
         assert!(step("{ on = \"editor\", cell = \"B3\" }").is_err());
         assert!(step("{ on = \"status-bar\" }").is_err());
-        assert!(step("{ on = \"editor\", line = 3, column = 2 }").is_err());
+        // 桁は本文の行だけ。1 から数える
+        assert!(step("{ on = \"editor\", column = 2 }").is_err());
+        assert!(step("{ on = \"editor\", line = 3, column = 0 }").is_err());
+        assert!(step("{ on = \"table\", cell = \"B3\", column = 2 }").is_err());
     }
 
     #[test]
@@ -1241,6 +1364,118 @@ resize = [400, 600]
         // OS ごとのキーも読み取りの時点で確かめる
         let typo = step("keys.linux = \"<C-h>\"\nkeys.mac = \"<Spcae>\"").unwrap_err();
         assert!(typo.contains("step 1"), "{typo}");
+    }
+
+    #[test]
+    fn reads_text_steps() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\ntext = \"日本語\"\n\
+             [[step]]\ntext = \"a\\\"b\\n\"\nafter = 50",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::Text {
+                text: TypedText::new("日本語".to_string()).unwrap(),
+                after_ms: DEFAULT_AFTER_MS
+            }
+        );
+        assert_eq!(scene.steps[0].describe(), "text \"日本語\"");
+        assert!(matches!(
+            &scene.steps[1],
+            Step::Text { text, after_ms: 50 } if text.as_str() == "a\"b\n"
+        ));
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        // 空の文字は書き間違い。ほかの動作と同じ手順には書けない・`repeat` は添えられない
+        let empty = step("text = \"\"").unwrap_err();
+        assert!(empty.contains("`text` must not be empty"), "{empty}");
+        assert!(step("text = \"a\"\nkeys = \"j\"").is_err());
+        assert!(step("text = \"a\"\nrepeat = 2").is_err());
+    }
+
+    /// 入れる文字は利用者の文字なので、`Debug` には長さだけを出す
+    #[test]
+    fn typed_text_debug_shows_only_the_length() {
+        let text = TypedText::new("秘密".to_string()).unwrap();
+        assert_eq!(format!("{text:?}"), "<6 bytes>");
+        let step = Step::Text {
+            text,
+            after_ms: 300,
+        };
+        assert!(!format!("{step:?}").contains("秘密"));
+        assert_eq!(TypedText::new(String::new()), None);
+    }
+
+    #[test]
+    fn reads_click_columns() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[step]]\nclick = { on = \"editor\", line = 2, column = 5 }\n\
+             [[step]]\nclick = { on = \"editor\", line = 2, column = 1 }",
+        )
+        .unwrap();
+        assert!(matches!(
+            &scene.steps[0],
+            Step::Click {
+                target: Target::Line { line: 2, column: 5 },
+                ..
+            }
+        ));
+        assert_eq!(
+            scene.steps[0].describe(),
+            "click Left editor line 2 column 5"
+        );
+        // 1 桁目は書かないのと同じ
+        assert!(matches!(
+            &scene.steps[1],
+            Step::Click {
+                target: Target::Line { line: 2, column: 1 },
+                ..
+            }
+        ));
+        assert_eq!(scene.steps[1].describe(), "click Left editor line 2");
+    }
+
+    #[test]
+    fn reads_file_sources() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[file]]\nname = \"note.md\"\nsource = \"files/note.md\"\nread_only = true\n\
+             [[file]]\nname = \"b.txt\"\nsource = \"./b.txt\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.files[0],
+            File {
+                name: "note.md".to_string(),
+                content: FileContent::Source("files/note.md".to_string()),
+                read_only: true,
+            }
+        );
+        assert_eq!(
+            scene.files[1].content,
+            FileContent::Source("./b.txt".to_string())
+        );
+        let file = |extra: &str| parse(&format!("about = \"x\"\n[[file]]\nname = \"a\"\n{extra}"));
+        // 場面のフォルダの外は指せない
+        for outside in ["../a.txt", "files/../../a.txt", "/etc/passwd", "", "."] {
+            let error = file(&format!("source = {outside:?}")).unwrap_err();
+            assert!(
+                error.contains("relative to the scene's folder"),
+                "{outside}: {error}"
+            );
+        }
+        // `text`・`lines` とは並べられない。`line.N` は `lines` だけ
+        assert!(file("source = \"a\"\ntext = \"b\"").is_err());
+        assert!(file("source = \"a\"\nlines = 3").is_err());
+        let line = file("source = \"a\"\nline.1 = \"x\"").unwrap_err();
+        assert!(line.contains("`line` goes with `lines`"), "{line}");
+    }
+
+    #[test]
+    fn new_scene_has_the_defaults_of_a_written_scene() {
+        assert_eq!(Scene::new("x".to_string()), parse("about = \"x\"").unwrap());
     }
 
     #[test]

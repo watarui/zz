@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use zz_scene::Scene;
 use zz_scene::log_check::STALLS_IN_RESULT;
+use zz_scene::scene::FileContent;
 
 /// 使い方
 pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--dir <folder>] [scene…]";
@@ -176,7 +177,8 @@ fn run_scene(
 ) -> Result<(bool, String), String> {
     remove_dir(out)?;
     fs::create_dir_all(out).map_err(|error| format!("{}: {error}", out.display()))?;
-    let work = prepare(scene, temp)?;
+    let scene_dir = scene_file.parent().unwrap_or_else(|| Path::new("."));
+    let work = prepare(scene, scene_dir, temp)?;
     let stderr_path = out.join("zz.stderr.txt");
     let stderr = fs::File::create(&stderr_path)
         .map_err(|error| format!("{}: {error}", stderr_path.display()))?;
@@ -235,8 +237,9 @@ fn wait_with_limit(mut child: Child, limit: Duration) -> Result<std::process::Ex
 }
 
 /// 一時フォルダ（zz の `HOME`）を作り、作業フォルダ（`~/work`）に場面のファイルを、`~/.config/zz/` に設定を書く。
+/// `source` のファイルは、場面のファイルのあるフォルダ `scene_dir` から、バイト列をそのまま写す。
 /// 作業フォルダを返す
-fn prepare(scene: &Scene, temp: &Path) -> Result<PathBuf, String> {
+fn prepare(scene: &Scene, scene_dir: &Path, temp: &Path) -> Result<PathBuf, String> {
     remove_dir(temp)?;
     let work = temp.join("work");
     fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
@@ -245,7 +248,14 @@ fn prepare(scene: &Scene, temp: &Path) -> Result<PathBuf, String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
         }
-        fs::write(&path, &file.text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let bytes = match &file.content {
+            FileContent::Text(text) => text.as_bytes().to_vec(),
+            FileContent::Source(source) => {
+                let source = scene_dir.join(source);
+                fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?
+            }
+        };
+        fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
         if file.read_only {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -281,5 +291,33 @@ mod tests {
         assert!(options.keep);
         assert_eq!(options.names, ["a", "b"]);
         assert!(Options::parse(&["--release".to_string()]).is_err());
+    }
+
+    /// `source` のファイルは、場面のフォルダからバイト列のまま写す（UTF-8 でない文字コードも保つ）
+    #[test]
+    fn prepare_copies_source_files_byte_for_byte() {
+        let base = std::env::temp_dir().join(format!("zz-xtask-source-{}", std::process::id()));
+        let scene_dir = base.join("scenes");
+        fs::create_dir_all(scene_dir.join("files")).unwrap();
+        // Shift_JIS の「日本」と CRLF
+        let bytes = [0x93, 0xfa, 0x96, 0x7b, b'\r', b'\n'];
+        fs::write(scene_dir.join("files/note.txt"), bytes).unwrap();
+        let scene = zz_scene::scene::parse(
+            "about = \"x\"\n\
+             [[file]]\nname = \"dir/note.txt\"\nsource = \"files/note.txt\"\n\
+             [[file]]\nname = \"a.txt\"\ntext = \"a\\n\"",
+        )
+        .unwrap();
+        let work = prepare(&scene, &scene_dir, &base.join("home")).unwrap();
+        assert_eq!(fs::read(work.join("dir/note.txt")).unwrap(), bytes);
+        assert_eq!(fs::read(work.join("a.txt")).unwrap(), b"a\n");
+        // ないファイルは止める
+        let missing = zz_scene::scene::parse(
+            "about = \"x\"\n[[file]]\nname = \"a\"\nsource = \"files/none.txt\"",
+        )
+        .unwrap();
+        let error = prepare(&missing, &scene_dir, &base.join("home")).unwrap_err();
+        assert!(error.contains("none.txt"), "{error}");
+        remove_dir(&base).unwrap();
     }
 }
