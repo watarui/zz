@@ -10,7 +10,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
 use zz_scene::record::Input;
 use zz_scene::scene::{self, FileContent, Scene};
 
@@ -129,25 +132,42 @@ fn the_mark_stops_without_recording_the_click(cx: &mut TestAppContext) {
     wait(cx, 200);
     click(cx, "recording-mark");
     assert!(!recording(&workspace, cx));
-    let scene = read_scene(&only_recording(&host));
-    assert_eq!(steps(&scene), ["keys \"j\""]);
+    let saved = only_recording(&host);
+    assert_eq!(steps(&read_scene(&saved)), ["keys \"j\""]);
+    assert!(!saved.scene.contains("not recorded"), "{}", saved.scene);
 }
 
-/// 記録していない間は、キーの横取りを登録しない（打っても呼ばれない）。止めたあとも外れる
+/// 打つ・押す・回す・大きさを変える（どれも貯める所に入る入力）
+fn every_input(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, width: f32) {
+    strokes(cx, &["j", "k"]);
+    let at = text_point(workspace, cx, 5);
+    cx.simulate_click(at, Modifiers::none());
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        ..ScrollEvent::default()
+    });
+    cx.simulate_resize(size(px(width), px(500.)));
+    cx.run_until_parked();
+}
+
+/// 記録していない間は、キーの横取りも、マウスとウインドウの大きさの見張りも登録しない（打っても・押しても
+/// 呼ばれない）。止めたあとも外れる
 #[gpui_kit::test]
 fn nothing_is_intercepted_while_not_recording(cx: &mut TestAppContext) {
     let host = host_with_file();
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
     open_path(&workspace, cx, "/w/a.txt");
     INTERCEPTED.with(|count| count.set(0));
-    strokes(cx, &["j", "k", "l"]);
+    every_input(&workspace, cx, 700.);
     assert_eq!(INTERCEPTED.with(std::cell::Cell::get), 0);
     run(cx, "zz: record a scene");
-    strokes(cx, &["j"]);
-    assert!(INTERCEPTED.with(std::cell::Cell::get) > 0);
+    INTERCEPTED.with(|count| count.set(0));
+    every_input(&workspace, cx, 800.);
+    assert_eq!(INTERCEPTED.with(std::cell::Cell::get), 5);
     click(cx, "recording-mark");
     INTERCEPTED.with(|count| count.set(0));
-    strokes(cx, &["j", "k"]);
+    every_input(&workspace, cx, 900.);
     assert_eq!(INTERCEPTED.with(std::cell::Cell::get), 0);
 }
 
@@ -335,4 +355,142 @@ fn closing_stops_and_writes(cx: &mut TestAppContext) {
     workspace.update(cx, |workspace, cx| workspace.stop_recording_on_exit(cx));
     assert_eq!(only_recording(&host).rewrites, 1);
     assert_eq!(last_notice(&workspace, cx), notice);
+}
+
+/// 選んでいるタブの、本文のバイトの位置 `offset` の文字を押す所
+fn text_point(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+) -> Point<Pixels> {
+    workspace.read_with(cx, |workspace, cx| {
+        let view = workspace.selected_document().unwrap().read(cx);
+        view.point_at_offset(offset, cx).unwrap()
+    })
+}
+
+/// 本文を押すと、行と桁の手順になる。ドラッグ・ダブルクリック・本文の外・修飾キーつきは、座標つきの覚え書きになる
+#[gpui_kit::test]
+fn clicks_in_the_text_become_lines_and_columns(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    // 2 行目の 2 桁目（`y`。行の最後の文字は、左半分を押しても行の終わりに当たる）
+    let at = text_point(&workspace, cx, 5);
+    cx.simulate_click(at, Modifiers::none());
+    wait(cx, 400);
+    // ドラッグ（押したまま 1 行目へ動かす）
+    let from = text_point(&workspace, cx, 1);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    wait(cx, 400);
+    // 修飾キーつき
+    cx.simulate_click(from, Modifiers::shift());
+    wait(cx, 400);
+    // 本文の外（ステータスバーの左の端）
+    let outside = cx.update(|window, _| {
+        let size = window.viewport_size();
+        point(px(2.), size.height - px(4.))
+    });
+    cx.simulate_click(outside, Modifiers::none());
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    let scene = read_scene(&saved);
+    assert_eq!(
+        steps(&scene),
+        ["click Left editor line 2 column 2"],
+        "{}",
+        saved.scene
+    );
+    let notes: Vec<&str> = saved
+        .scene
+        .lines()
+        .filter(|line| line.starts_with("# not recorded: click"))
+        .collect();
+    assert_eq!(notes.len(), 3, "{}", saved.scene);
+    assert!(notes[0].ends_with("(dragged)"), "{notes:?}");
+    assert!(notes[1].ends_with("(with shift)"), "{notes:?}");
+    assert!(notes[2].ends_with("(outside the text)"), "{notes:?}");
+}
+
+/// 表のセルを押すと、セルの名前の手順になる
+#[gpui_kit::test]
+fn clicks_on_table_cells_become_cell_names(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/t.csv", "a,b,c\n1,2,3\n4,5,6\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/t.csv");
+    run(cx, "zz: record a scene");
+    // B2（行 1・列 1。どちらも 0 から）
+    click(cx, ("table-pane-cell", (1_usize << 32) | 1));
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let scene = read_scene(&only_recording(&host));
+    assert_eq!(steps(&scene), ["click Left table cell B2"]);
+}
+
+/// ホイールは、場面の向き（下が正）の目盛りになる。続けて回したものは 1 つにまとめる。横だけのスクロールは
+/// 1 つの覚え書き
+#[gpui_kit::test]
+fn wheels_become_notches_downward(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    let at = text_point(&workspace, cx, 0);
+    let scroll = |cx: &mut VisualTestContext, delta: ScrollDelta| {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta,
+            ..ScrollEvent::default()
+        });
+    };
+    // GPUI の負は下（場面の正）
+    scroll(cx, ScrollDelta::Lines(point(0., -3.)));
+    scroll(cx, ScrollDelta::Lines(point(0., -3.)));
+    wait(cx, 400);
+    scroll(cx, ScrollDelta::Lines(point(0., 3.)));
+    wait(cx, 400);
+    scroll(cx, ScrollDelta::Lines(point(2., 0.)));
+    scroll(cx, ScrollDelta::Lines(point(2., 0.)));
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    let scene = read_scene(&saved);
+    let [x, y] = [at.x, at.y].map(|side| f64::from(side.as_f32()));
+    assert_eq!(
+        steps(&scene),
+        [
+            format!("wheel 2 at {:?}", [x, y]),
+            format!("wheel -1 at {:?}", [x, y]),
+        ],
+        "{}",
+        saved.scene
+    );
+    assert_eq!(
+        saved
+            .scene
+            .matches("# not recorded: wheel sideways")
+            .count(),
+        1,
+        "{}",
+        saved.scene
+    );
+}
+
+/// ウインドウの大きさを変えると、大きさの手順になる（続けて変えたら最後の大きさ）
+#[gpui_kit::test]
+fn resizing_becomes_a_step(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    cx.simulate_resize(size(px(700.), px(500.)));
+    cx.simulate_resize(size(px(800.), px(600.)));
+    wait(cx, 400);
+    click(cx, "recording-mark");
+    let scene = read_scene(&only_recording(&host));
+    assert_eq!(steps(&scene), ["resize to [800, 600]"]);
 }

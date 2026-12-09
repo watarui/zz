@@ -1,11 +1,13 @@
-//! 入力の記録を始める時に写す、タブの今の状態（[`StartingTab`]）と、記録を断るわけ（[`Refusal`]）。
+//! 入力の記録を始める時に写す、タブの今の状態（[`StartingTab`]）と、記録を断るわけ（[`Refusal`]）。記録して
+//! いる間にマウスで押した所を、場面の押す所（本文の行と桁）に直す口（[`DocumentView::line_target`]）も置く。
 //!
 //! 本文は保存と同じ道（文書の文字コードと改行）でバイト列にする。記録した場面は、このバイト列をそのまま
 //! 置いてから流し直す（UTF-8 でない文字コード・改行コードを保つため）。
 
-use gpui_kit::App;
-use gpui_kit::base::input::RopeExt as _;
+use gpui_kit::base::input::{InputHitArea, RopeExt as _};
+use gpui_kit::{App, Pixels, Point};
 use zz_core::app::document::{Changes, Location, Override};
+use zz_scene::scene::Target;
 
 use super::DocumentView;
 
@@ -114,10 +116,19 @@ impl DocumentView {
             || "without Vim".to_string(),
             |mode| format!("Vim mode {mode:?}"),
         );
+        let endings = snapshot.line_endings;
+        let endings = if endings.is_uniform() {
+            endings.line.display_name().to_string()
+        } else {
+            format!(
+                "{} (in cells {})",
+                endings.line.display_name(),
+                endings.in_cell.display_name()
+            )
+        };
         let mut notes = vec![format!(
-            "the file: {name}, {}, line endings {:?}, {}, {mode}",
+            "the file: {name}, {}, line endings {endings}, {}, {mode}",
             snapshot.encoding.display_name(),
-            snapshot.line_endings,
             snapshot.language.name(),
         )];
         if untitled && bytes.is_some() {
@@ -138,5 +149,52 @@ impl DocumentView {
             column,
             notes,
         })
+    }
+
+    /// 押した所（ウインドウの座標）を、本文の行と桁（どちらも 1 から。桁は文字で数える）にする。押すとカーソルが
+    /// 来る所（上流の当たりの判定）で数える。表表示・本文の外・行番号の欄・折り返しの間なら `None`
+    pub fn line_target(&self, at: Point<Pixels>, cx: &App) -> Option<Target> {
+        if self.body.table().is_some() {
+            return None;
+        }
+        let state = self.editor.read(cx);
+        let hit = state.hit_test(at)?;
+        let InputHitArea::Text { offset, .. } = hit.area else {
+            return None;
+        };
+        let row = hit.row.filter(|_| !hit.spacer)?;
+        let text = state.text();
+        let mut bytes = text.line_start_offset(row);
+        let mut column = 1;
+        for ch in text.slice_line(row).chars() {
+            if bytes >= offset {
+                break;
+            }
+            bytes += ch.len_utf8();
+            column += 1;
+        }
+        Some(Target::Line {
+            line: row + 1,
+            column,
+        })
+    }
+
+    /// 本文の 1 行の高さ（論理ピクセル。トラックパッドのホイールを行に直す）。表表示・まだ描いていなければ `None`
+    pub fn body_line_height(&self, cx: &App) -> Option<f64> {
+        if self.body.table().is_some() {
+            return None;
+        }
+        let height = self.editor.read(cx).line_height()?;
+        Some(f64::from(height.as_f32()))
+    }
+
+    /// テストが押す所: 本文のバイトの位置 `offset` の文字の左半分（ウインドウの座標）。まだ描いていなければ `None`
+    #[cfg(test)]
+    pub fn point_at_offset(&self, offset: usize, cx: &App) -> Option<Point<Pixels>> {
+        let caret = self.editor.read(cx).range_to_bounds(&(offset..offset))?;
+        Some(gpui_kit::point(
+            caret.left() + gpui_kit::px(2.),
+            caret.center().y,
+        ))
     }
 }

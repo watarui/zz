@@ -246,6 +246,8 @@ impl TableDelegate {
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 // フォーカスは自分で置く（DataTable に移させない）
                 window.prevent_default();
+                // 入力の記録: 捕まえる段で貯めたクリックの押す所を、このセルにする
+                crate::recording::Recorder::clicked_cell(pos, cx);
                 let pressed = Ui::Pressed {
                     pos,
                     double: event.click_count >= 2,

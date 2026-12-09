@@ -12,9 +12,11 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Global, Keystroke};
+use gpui_kit::{App, Global, Keystroke, Modifiers};
+use zz_core::sheet::CellPos;
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::record::{Input, RecordedInput};
+use zz_scene::scene::{Button, Target};
 
 /// 記録している間の入力（アプリに 1 つ）。呼び名は「貯める所」
 #[derive(Default)]
@@ -56,12 +58,15 @@ pub struct Taken {
     pub ended_ms: u64,
 }
 
+/// ボタンを押したまま、これより遠く（論理ピクセル）へ動いたらドラッグとみなす
+const DRAG_SLOP: f64 = 3.0;
+
 /// パレットを開いた入力とみなす、最後の入力からの間（ms）
 const OPENED_BY_LAST_MS: u64 = 100;
 
 #[cfg(test)]
 thread_local! {
-    /// 横取りが呼ばれた回数（記録していない間は登録しない、をテストで確かめる）
+    /// 貯める所に入力を渡した回数（キーの横取り・マウスの見張り。記録していない間は登録しない、をテストで確かめる）
     pub static INTERCEPTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -84,6 +89,8 @@ impl Recorder {
 
     /// 記録している間なら、入力を今の時刻で足す
     pub fn push(input: Input, cx: &mut App) {
+        #[cfg(test)]
+        INTERCEPTED.with(|count| count.set(count.get() + 1));
         let now = cx.background_executor().now();
         if let Some(Some(capture)) = capture_mut(cx) {
             let at_ms = millis(now.saturating_duration_since(capture.started));
@@ -93,9 +100,60 @@ impl Recorder {
 
     /// キーの横取りから: 打鍵を、場面のキーの形にそろえて足す（[`key_input`]）
     pub fn push_keystroke(keystroke: &Keystroke, cx: &mut App) {
-        #[cfg(test)]
-        INTERCEPTED.with(|count| count.set(count.get() + 1));
         Self::push(key_input(keystroke), cx);
+    }
+
+    /// マウスの見張りから: ボタンを押したままマウスが動いた。最後の入力が押した所から [`DRAG_SLOP`] より離れた
+    /// クリックなら、ドラッグがあったことにする（ボタンを押している間の動きは、この 1 つにまとめる）
+    pub fn dragged_to(at: [f64; 2], cx: &mut App) {
+        if let Some(Some(capture)) = capture_mut(cx)
+            && let Some(RecordedInput {
+                input: Input::Click(click),
+                ..
+            }) = capture.inputs.last_mut()
+            && !click.dragged
+            && (at[0] - click.at[0]).hypot(at[1] - click.at[1]) > DRAG_SLOP
+        {
+            click.dragged = true;
+        }
+    }
+
+    /// 表のセルの押下から（マウスの見張りが捕まえる段で足したクリックのあとに呼ばれる）: 最後の入力が、押す所に
+    /// 直せていない左ボタンのクリックなら、押す所をそのセル（`B3` の形）にする
+    pub fn clicked_cell(pos: CellPos, cx: &mut App) {
+        if let Some(Some(capture)) = capture_mut(cx)
+            && let Some(RecordedInput {
+                input: Input::Click(click),
+                ..
+            }) = capture.inputs.last_mut()
+            && click.target.is_none()
+            && click.button == Button::Left
+        {
+            click.target = Some(Target::Cell(pos.to_a1()));
+        }
+    }
+
+    /// 最後の入力が、説明 `note` の手順にできない入力か（同じ覚え書きを続けて足さないため）
+    pub fn last_is_unplayable(note: &str, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|recorder| recorder.capture.as_ref())
+            .and_then(|capture| capture.inputs.last())
+            .is_some_and(|last| matches!(&last.input, Input::Unplayable(text) if text == note))
+    }
+
+    /// `REC` の印の押下から: 捕まえる段で足した、その押下のクリックを落とす（印の押下は記録しない）
+    pub fn forget_last_click(cx: &mut App) {
+        if let Some(Some(capture)) = capture_mut(cx)
+            && matches!(
+                capture.inputs.last(),
+                Some(RecordedInput {
+                    input: Input::Click(_),
+                    ..
+                })
+            )
+        {
+            capture.inputs.pop();
+        }
     }
 
     /// パレットを開いた（パレットから止めたときは、開いた入力から後ろを落とす）。キーで開いたときは、開いたキーが
@@ -185,15 +243,7 @@ pub fn key_input(keystroke: &Keystroke) -> Input {
     {
         return Input::Key(Press::ModifierTap(modifier));
     }
-    let modifiers: Vec<Modifier> = [
-        (held.control, Modifier::Control),
-        (held.shift, Modifier::Shift),
-        (held.alt, Modifier::Alt),
-        (held.platform, Modifier::Super),
-    ]
-    .into_iter()
-    .filter_map(|(on, modifier)| on.then_some(modifier))
-    .collect();
+    let modifiers = held_modifiers(held);
     let shortcut = held.control || held.alt || held.platform;
     let named = keystroke.key.chars().nth(1).is_some();
     let key_char = if shortcut || named {
@@ -206,6 +256,20 @@ pub fn key_input(keystroke: &Keystroke) -> Input {
         key: keystroke.key.clone(),
         key_char,
     }))
+}
+
+/// 押したままの修飾キー（場面の順: Ctrl・Shift・Alt・Super。Fn は入れない）
+#[must_use]
+pub fn held_modifiers(held: Modifiers) -> Vec<Modifier> {
+    [
+        (held.control, Modifier::Control),
+        (held.shift, Modifier::Shift),
+        (held.alt, Modifier::Alt),
+        (held.platform, Modifier::Super),
+    ]
+    .into_iter()
+    .filter_map(|(on, modifier)| on.then_some(modifier))
+    .collect()
 }
 
 #[cfg(test)]

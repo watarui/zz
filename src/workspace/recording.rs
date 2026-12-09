@@ -20,20 +20,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    App, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px,
+    App, AppContext as _, Context, DispatchPhase, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, ScrollDelta,
+    ScrollEvent, Styled as _, Subscription, Task, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::config::{ConfigEnum as _, KeyStyle, non_default};
 use zz_core::i18n::Message;
 use zz_core::message;
-use zz_scene::record::{FoldRules, Stop, fold};
-use zz_scene::scene::{File, FileContent, Os, Scene};
+use zz_scene::record::{Click, FoldRules, Input, Stop, Wheel, WheelAmount, fold};
+use zz_scene::scene::{Button, File, FileContent, Os, Scene};
 use zz_scene::write::{SceneDraft, write};
 
 use super::Workspace;
 use crate::document_view::{MAX_BODY_BYTES, Refusal};
 use crate::host::Host;
-use crate::recording::{Recorder, Taken};
+use crate::recording::{Recorder, Taken, held_modifiers};
 use crate::recording_store::{BodyFile, RecordingFiles, folder_name};
 
 /// 記録した OS（Ctrl・Super の付く打鍵を、この OS のキーとして書く）
@@ -59,8 +60,12 @@ pub(super) struct Recording {
     written: Arc<Mutex<Written>>,
     /// 最後に途中の書き出しを頼んだときの入力の数
     copied_inputs: usize,
+    /// 最後に記録したウインドウの大きさ（動かしただけでは記録しない）
+    size: [u32; 2],
     /// キーの横取り（落とすと外れる）
     _keys: Subscription,
+    /// ウインドウの大きさの見張り（落とすと外れる）
+    _bounds: Subscription,
     /// 上限と途中の書き出しを見る見張り（落とすと止まる）
     _watching: Task<()>,
 }
@@ -85,6 +90,9 @@ pub(super) enum StopBy {
     /// 上限（[`LONGEST_RECORDING`] か [`MOST_INPUTS`]）に達した
     Limit,
 }
+
+/// 横だけのスクロールの覚え書き
+const SIDEWAYS: &str = "wheel sideways";
 
 /// 記録の長さの上限。超えたら止めて知らせる（記録のファイルが際限なく大きくならないように）
 const LONGEST_RECORDING: Duration = Duration::from_mins(10);
@@ -163,18 +171,8 @@ impl Workspace {
             .map_or(0, |since| since.as_secs());
         let name = folder_name(seconds);
         let mut scene = Scene::new(format!("recorded with zz ({name})"));
-        let viewport = window.viewport_size();
-        scene.size = [viewport.width, viewport.height].map(|side| {
-            // 場面の大きさは 1〜4096 の整数
-            let side = side.as_f32().round().clamp(1.0, 4096.0);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "1〜4096 に収めてから変える"
-            )]
-            let side = side as u32;
-            side
-        });
+        let scene_size = viewport_size(window);
+        scene.size = scene_size;
         let mut notes = vec![
             format!(
                 "recorded by zz {} on {}",
@@ -228,12 +226,15 @@ impl Workspace {
             Recorder::push_keystroke(&event.keystroke, cx);
         });
         let watching = Self::spawn_recording_watch(cx);
+        let bounds = cx.observe_window_bounds(window, Self::record_resize);
         self.recording = Some(Recording {
             draft,
             folder,
             written: Arc::default(),
             copied_inputs: 0,
+            size: scene_size,
             _keys: keys,
+            _bounds: bounds,
             _watching: watching,
         });
         log::info!("recording.started");
@@ -345,6 +346,121 @@ impl Workspace {
         })
     }
 
+    /// 根のいちばん前の子に置く、マウスの押下・ドラッグ・ホイールを捕まえる段で見る要素（何も描かない。場所も
+    /// 取らない）。記録している間だけ置く（置かなければ何も登録しない）
+    pub(super) fn render_recording_mouse(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.recording.as_ref()?;
+        let workspace = cx.entity().downgrade();
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |_, (), window, _| {
+                    let scrolled = workspace.clone();
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ =
+                                workspace.update(cx, |this, cx| this.record_mouse_down(event, cx));
+                        }
+                    });
+                    window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && event.pressed_button.is_some() {
+                            Recorder::dragged_to(window_point(event.position), cx);
+                        }
+                    });
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = scrolled.update(cx, |this, cx| this.record_wheel(event, cx));
+                        }
+                    });
+                },
+            )
+            .absolute(),
+        )
+    }
+
+    /// マウスのボタンの押下を貯める。押した所が選んでいるタブの本文なら行と桁に直す（表のセルは、セルの押下が
+    /// あとで直す。[`Recorder::clicked_cell`]）。パレットを開いている間は、下の本文に当たっても直さない
+    fn record_mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let button = match event.button {
+            MouseButton::Left => Button::Left,
+            MouseButton::Right => Button::Right,
+            MouseButton::Middle => Button::Middle,
+            MouseButton::Navigate(_) => {
+                Recorder::push(
+                    Input::Unplayable("click with a side button".to_string()),
+                    cx,
+                );
+                return;
+            }
+        };
+        let target = if self.palette.is_some() {
+            None
+        } else {
+            self.selected_document()
+                .and_then(|view| view.read(cx).line_target(event.position, cx))
+        };
+        let click = Click {
+            at: window_point(event.position),
+            target,
+            button,
+            count: event.click_count,
+            modifiers: held_modifiers(event.modifiers),
+            dragged: false,
+        };
+        Recorder::push(Input::Click(click), cx);
+    }
+
+    /// ホイールを貯める。向きは場面に合わせて逆にする（GPUI は上へ回すと正、場面は下へが正）。トラックパッドの
+    /// ピクセルの量は、選んでいるタブの本文の行の高さとともに渡す（行に直して丸めるのは畳み込み）。横だけの
+    /// スクロールは手順にできない（続けたものは 1 つの覚え書きにする）
+    fn record_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let (amount, sideways) = match event.delta {
+            ScrollDelta::Lines(delta) => (
+                WheelAmount::Lines(-f64::from(delta.y)),
+                delta.y == 0.0 && delta.x != 0.0,
+            ),
+            ScrollDelta::Pixels(delta) => {
+                let line_height = self
+                    .selected_document()
+                    .and_then(|view| view.read(cx).body_line_height(cx))
+                    .unwrap_or(0.0);
+                let (x, y) = (delta.x.as_f32(), delta.y.as_f32());
+                (
+                    WheelAmount::Pixels {
+                        pixels: -f64::from(y),
+                        line_height,
+                    },
+                    y == 0.0 && x != 0.0,
+                )
+            }
+        };
+        if sideways {
+            if !Recorder::last_is_unplayable(SIDEWAYS, cx) {
+                Recorder::push(Input::Unplayable(SIDEWAYS.to_string()), cx);
+            }
+            return;
+        }
+        let wheel = Wheel {
+            at: window_point(event.position),
+            amount,
+        };
+        Recorder::push(Input::Wheel(wheel), cx);
+    }
+
+    /// ウインドウの大きさが変わったら貯める（動かしただけ・同じ大きさなら貯めない）
+    fn record_resize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let size = viewport_size(window);
+        if let Some(recording) = &mut self.recording
+            && recording.size != size
+        {
+            recording.size = size;
+            Recorder::push(Input::Resize(size), cx);
+        }
+    }
+
     /// 見張りを動かし始める（[`WATCH_INTERVAL`] ごとに [`Workspace::watch_recording`]）
     fn spawn_recording_watch(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
@@ -426,6 +542,7 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
+                    Recorder::forget_last_click(cx);
                     this.stop_recording(StopBy::Mark, cx);
                 }),
             )
@@ -442,6 +559,26 @@ impl Workspace {
                 .child(mark),
         )
     }
+}
+
+/// ウインドウの中の大きさ（場面の `size` と同じ、1〜4096 の整数の論理ピクセル）
+fn viewport_size(window: &Window) -> [u32; 2] {
+    let viewport = window.viewport_size();
+    [viewport.width, viewport.height].map(|side| {
+        let side = side.as_f32().round().clamp(1.0, 4096.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "1〜4096 に収めてから変える"
+        )]
+        let side = side as u32;
+        side
+    })
+}
+
+/// ウインドウの座標（論理ピクセル）
+fn window_point(position: Point<Pixels>) -> [f64; 2] {
+    [position.x, position.y].map(|side| f64::from(side.as_f32()))
 }
 
 /// 貯めた入力を畳んで、場面の TOML と手順の数・手順にできなかった入力の数にする
