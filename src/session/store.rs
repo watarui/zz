@@ -157,7 +157,10 @@ impl Store {
                 // 残す（次の書き出しで、前の本文を消さず、`session.json` も上書きしない）。`session.json` を
                 // 移せなければ、本文だけを移して続ける
                 Err(error) => {
-                    log::warn!("cannot read {FILE_NAME}: {error}");
+                    log::warn!(
+                        "session.read_failed name={FILE_NAME} error={}",
+                        crate::logger::value(&error)
+                    );
                     self.keep_texts_aside();
                     return Err(Broken {
                         kept: keep_broken(&self.index),
@@ -168,7 +171,10 @@ impl Store {
             let session = match read_json(&bytes, &self.folder, languages) {
                 Ok(session) => session,
                 Err(error) => {
-                    log::warn!("cannot read {FILE_NAME}: {error}");
+                    log::warn!(
+                        "session.read_failed name={FILE_NAME} error={}",
+                        crate::logger::value(&error)
+                    );
                     self.keep_texts_aside();
                     return Err(Broken {
                         kept: keep_broken(&self.index),
@@ -181,7 +187,7 @@ impl Store {
                 return Ok(Some(adoption.session));
             }
             // 読んでからリンクするまでの間に、ほかの zz が新しいセッションを書いて前の本文を消した
-            log::info!("a saved text was removed while restoring; reading the session again");
+            log::info!("session.read_again reason=saved_text_removed");
             remove_files(&adoption.linked);
             attempt += 1;
         }
@@ -193,7 +199,10 @@ impl Store {
         let mut owner = match owner(self.fs, &mut self.owner, &self.folder) {
             Ok(owner) => Some(owner),
             Err(error) => {
-                log::warn!("cannot make a folder for the saved texts: {error}");
+                log::warn!(
+                    "session.texts_folder_failed error={}",
+                    crate::logger::value(&error)
+                );
                 None
             }
         };
@@ -206,7 +215,10 @@ impl Store {
             match adopt_file(self.fs, owner.as_deref_mut(), session_tab.tab.id, file) {
                 Ok(link) => linked.extend(link),
                 Err(error) => {
-                    log::warn!("cannot restore a saved text: {error}");
+                    log::warn!(
+                        "session.text_restore_failed error={}",
+                        crate::logger::value(&error)
+                    );
                     missing |= error.kind() == std::io::ErrorKind::NotFound;
                 }
             }
@@ -260,7 +272,7 @@ impl Store {
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         });
         if lost {
-            log::warn!("the folder for the saved texts was removed; making it again");
+            log::warn!("session.texts_folder_remade");
             self.owner = None;
             self.ledger = Ledger::default();
         }
@@ -360,8 +372,10 @@ impl Store {
                 Err(error) => {
                     // 続けて読めないときは書き残さない（書き出しのたびに残さない）
                     if !failed_before {
+                        // 読めないので、終わった zz の残した本文を片付けない
                         log::warn!(
-                            "cannot read {FILE_NAME}.broken, so the saved texts of finished zz are not removed: {error}"
+                            "session.cleanup_skipped reason=broken_unreadable error={}",
+                            crate::logger::value(&error)
                         );
                     }
                     None
@@ -434,16 +448,20 @@ impl Store {
             };
             match move_folder(&dir, &kept.join(&name)) {
                 Ok(()) => {
-                    log::warn!("kept the saved texts of the unreadable session in {BROKEN_FOLDER}");
+                    log::warn!("session.texts_kept_aside folder={BROKEN_FOLDER}");
                 }
                 // 移せなければ `lock` を消して、`lock` のない持ち分にする（どの zz の書き出しも消さない。どの
                 // `session.json` も指さないまま 30 日たったら片付ける）
                 Err(error) => {
                     log::warn!(
-                        "cannot keep the saved texts aside, so they are left without the lock: {error}"
+                        "session.texts_keep_aside_failed left=unlocked error={}",
+                        crate::logger::value(&error)
                     );
                     if let Err(error) = std::fs::remove_file(dir.join(LOCK)) {
-                        log::warn!("cannot remove the lock of the saved texts: {error}");
+                        log::warn!(
+                            "session.lock_remove_failed error={}",
+                            crate::logger::value(&error)
+                        );
                     }
                 }
             }
@@ -571,7 +589,7 @@ fn lock_new(fs: Fs, dir: &Path) -> std::io::Result<Option<File>> {
     match (fs.try_lock)(&lock) {
         Ok(()) => {}
         Err(std::fs::TryLockError::Error(error)) => {
-            log::warn!("cannot lock the folder for the saved texts, so it has no lock: {error}");
+            log::warn!("session.lock_failed error={}", crate::logger::value(&error));
             drop(lock);
             std::fs::remove_file(&path)?;
             return Ok(None);
@@ -637,7 +655,10 @@ fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> 
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                log::warn!("cannot remove a saved text: {error}");
+                log::warn!(
+                    "session.text_remove_failed error={}",
+                    crate::logger::value(&error)
+                );
                 emptied = false;
             }
         }
@@ -659,7 +680,10 @@ fn adopt_file(
         let (path, name) = owner.next_file(id);
         let adopted = match (fs.link)(&file.path, &path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                log::warn!("cannot link a saved text, so it is copied: {error}");
+                log::warn!(
+                    "session.text_link_failed fallback=copy error={}",
+                    crate::logger::value(&error)
+                );
                 copy_text(fs, &file.path, &path)
             }
             linked => linked,
@@ -672,7 +696,10 @@ fn adopt_file(
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
             // 写せもしなければ、元のファイルを指したまま（ほかの zz が消すかもしれない）
-            Err(error) => log::warn!("cannot copy a saved text: {error}"),
+            Err(error) => log::warn!(
+                "session.text_copy_failed error={}",
+                crate::logger::value(&error)
+            ),
         }
     }
     match read_head(&file.path) {
@@ -681,7 +708,10 @@ fn adopt_file(
         Err(error) if linked.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
             return Err(error);
         }
-        Err(error) => log::warn!("cannot read the head of a saved text: {error}"),
+        Err(error) => log::warn!(
+            "session.text_head_read_failed error={}",
+            crate::logger::value(&error)
+        ),
     }
     Ok(linked)
 }
@@ -752,7 +782,10 @@ fn write_into(file: File, text: &SessionText) -> std::io::Result<(File, u64)> {
 /// あり、できないファイルシステムもある）
 fn sync_folder(fs: Fs, dir: &Path) {
     if let Err(error) = File::open(dir).and_then(|file| (fs.sync)(dir, &file)) {
-        log::debug!("cannot sync the folder of the saved texts: {error}");
+        log::debug!(
+            "session.texts_folder_sync_failed error={}",
+            crate::logger::value(&error)
+        );
     }
 }
 

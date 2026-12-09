@@ -90,7 +90,10 @@ impl Deferred {
                 Err(TextProblem::Unreadable(error))
                     if error.kind() != std::io::ErrorKind::NotFound =>
                 {
-                    log::warn!("cannot read the saved text of a tab now: {error}");
+                    log::warn!(
+                        "session.text_read_failed error={}",
+                        crate::logger::value(&error)
+                    );
                     return Err(tf!(
                         "Cannot read the saved text of {} now, so the tab is not opened (select it again to try again): {}",
                         self.title,
@@ -100,20 +103,23 @@ impl Deferred {
                 // 前に壊れていて移した（移したあとで開けなかった・落ちた）なら、移した先を知らせる
                 Err(TextProblem::Unreadable(error)) => {
                     problem = Some(if let Some(kept) = host.kept_session_text_path(file) {
-                        log::warn!("the saved text of a tab was kept aside before: {error}");
+                        log::warn!(
+                            "session.text_kept_aside_before error={}",
+                            crate::logger::value(&error)
+                        );
                         Self::damaged(&mut session_tab, None, &kept)
                     } else {
-                        log::warn!("the saved text of a tab is missing: {error}");
+                        log::warn!(
+                            "session.text_missing error={}",
+                            crate::logger::value(&error)
+                        );
                         Self::missing(&mut session_tab)
                     });
                 }
                 Err(TextProblem::Damaged(text)) => {
-                    log::warn!(
-                        "the saved text of a tab is damaged ({} bytes could be read)",
-                        text.len()
-                    );
+                    log::warn!("session.text_damaged readable_bytes={}", text.len());
                     let kept = host.keep_session_text_aside(file).map_err(|error| {
-                        log::warn!("cannot keep the damaged saved text aside: {error}");
+                        log::warn!("session.text_keep_aside_failed error={}", crate::logger::value(&error));
                         tf!(
                             "Cannot keep the damaged saved text of {} aside, so the tab is not opened: {}",
                             self.title,

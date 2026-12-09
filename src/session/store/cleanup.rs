@@ -79,9 +79,11 @@ pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
             Ok(bytes) => referenced.extend(text_names(&bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
+                // 読めないので、今回は古い残りを片付けない
                 log::warn!(
-                    "cannot read {}, so old leftovers of sessions are not removed this time: {error}",
-                    crate::logger::name_of(&path)
+                    "session.cleanup_skipped reason=unreadable name={} error={}",
+                    crate::logger::file_value(&path),
+                    crate::logger::value(&error)
                 );
                 return 0;
             }
@@ -102,7 +104,7 @@ pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
         let _ = std::fs::remove_dir(kept);
     }
     if removed > 0 {
-        log::info!("removed {removed} old leftovers of sessions");
+        log::info!("session.leftovers_removed count={removed}");
     }
     removed
 }
@@ -233,19 +235,22 @@ fn remove(leftover: &Leftover) -> bool {
     match result {
         Ok(()) => {
             log::debug!(
-                "removed an old leftover of sessions: {}",
-                crate::logger::name_of(&leftover.path)
+                "session.leftover_removed name={}",
+                crate::logger::file_value(&leftover.path)
             );
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
         // 集めたあとで持ち分のフォルダに書かれた（使われている）
         Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-            log::info!("an old folder for saved texts was written again, so it is kept");
+            log::info!("session.leftover_kept reason=written_again");
             false
         }
         Err(error) => {
-            log::warn!("cannot remove an old leftover of sessions: {error}");
+            log::warn!(
+                "session.leftover_remove_failed error={}",
+                crate::logger::value(&error)
+            );
             false
         }
     }
@@ -267,7 +272,10 @@ pub(in crate::session) fn mark_kept(path: &Path) {
         .open(path)
         .and_then(|file| file.set_modified(SystemTime::now()));
     if let Err(error) = marked {
-        log::warn!("cannot mark when a session file was kept aside: {error}");
+        log::warn!(
+            "session.kept_mark_failed error={}",
+            crate::logger::value(&error)
+        );
     }
 }
 

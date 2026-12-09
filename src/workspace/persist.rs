@@ -147,7 +147,10 @@ impl SessionPersister {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if ticket <= state.last {
-            log::debug!("skip an older session ({ticket} <= {})", state.last);
+            log::debug!(
+                "session.save_skipped reason=older ticket={ticket} last={}",
+                state.last
+            );
             return None;
         }
         state.last = ticket;
@@ -157,7 +160,7 @@ impl SessionPersister {
                 None
             }
             Err(error) => {
-                log::warn!("cannot save the session: {error}");
+                log::warn!("session.save_failed error={}", crate::logger::value(&error));
                 let first = state.health == Health::Writing;
                 state.health = Health::Failing;
                 first.then(|| {
@@ -209,7 +212,7 @@ pub(super) fn open_from_session<E: Display>(
     let text = session_tab.text.and_then(|text| {
         let loaded = text.loaded();
         if loaded.is_none() {
-            log::warn!("the saved text of a restored tab is not read yet");
+            log::warn!("session.text_not_read_yet");
         }
         loaded
     });
@@ -234,9 +237,16 @@ pub(super) fn open_from_session<E: Display>(
                 }
                 Err(error) => {
                     // ふだんも残る行にはファイルの名前だけを書き、フォルダの名前を含む文面は debug に
-                    log::warn!("cannot reopen {}: {error}", crate::logger::name_of(path));
+                    log::warn!(
+                        "session.reopen_failed name={} error={}",
+                        crate::logger::file_value(path),
+                        crate::logger::value(&error)
+                    );
                     let message = tf!("Cannot open {}: {}", path.display(), error);
-                    log::debug!("{message}");
+                    log::debug!(
+                        "notice.shown source=session text={}",
+                        crate::logger::value(&message)
+                    );
                     return Err(message);
                 }
             }
@@ -272,10 +282,14 @@ fn mixed_record<E: Display>(
         Ok(loaded) => judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter).original,
         Err(error) => {
             log::warn!(
-                "cannot reread line endings of {}: {error}",
-                crate::logger::name_of(path)
+                "session.line_endings_reread_failed name={} error={}",
+                crate::logger::file_value(path),
+                crate::logger::value(&error)
             );
-            log::debug!("cannot reread line endings of {}", path.display());
+            log::debug!(
+                "session.line_endings_reread_failed path={}",
+                crate::logger::value(path.display())
+            );
             None
         }
     }

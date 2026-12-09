@@ -447,7 +447,10 @@ fn clean_up_in_background() {
             store::cleanup::clean_up(&dir, std::time::SystemTime::now());
         });
     if let Err(error) = spawned {
-        log::warn!("cannot start cleaning up old leftovers of sessions: {error}");
+        log::warn!(
+            "session.cleanup_start_failed error={}",
+            crate::logger::value(&error)
+        );
     }
 }
 
@@ -643,13 +646,16 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
     match std::fs::rename(path, &kept) {
         Ok(()) => {
             log::warn!(
-                "kept the unreadable session as {}",
-                crate::logger::name_of(&kept)
+                "session.kept_aside name={}",
+                crate::logger::file_value(&kept)
             );
             Some(kept)
         }
         Err(error) => {
-            log::warn!("cannot keep the unreadable session: {error}");
+            log::warn!(
+                "session.keep_aside_failed error={}",
+                crate::logger::value(&error)
+            );
             None
         }
     }
