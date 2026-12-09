@@ -21,6 +21,7 @@ use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
 use crate::session::{Session, SessionTab, SessionText};
+use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
@@ -284,6 +285,84 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         notices_shown(&workspace, cx)
             .iter()
             .any(|text| text.contains("/w/gone.txt"))
+    );
+}
+
+/// `tabs`（`selected` を選んでいる）のセッションを戻し、その間に書いた Event → Effect の行（`tabs.handled`。どれも
+/// debug）と、戻したあとのタブ（並びの順）
+fn restored_tabs_handled(
+    cx: &mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    tabs: Vec<SessionTab>,
+    selected: u128,
+) -> (Vec<String>, Vec<u128>) {
+    let mut ids = Vec::new();
+    let lines = capture_log(|| {
+        let (workspace, cx) = open_with(cx, host, Some(session(tabs, selected)), without_vim());
+        ids = tab_ids(&workspace, cx);
+    });
+    let handled = lines
+        .iter()
+        .filter(|line| line.text.starts_with("tabs.handled "))
+        .map(|line| {
+            assert_eq!(line.level, log::Level::Debug, "{}", line.text);
+            line.text.clone()
+        })
+        .collect();
+    (handled, ids)
+}
+
+/// 戻す途中でタブの並びを変える所（開けないタブを閉じる・今は読めないタブの代わりにほかのタブを選ぶ・無題のタブを
+/// 開く）は、返った依頼を当てずに捨てるが、Event → Effect の行（`tabs.handled`）はほかの操作と同じ形で debug に書く
+#[gpui_kit::test]
+fn restoring_writes_the_tab_events_it_handles_on_the_way(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_session_text("/s/1.txt", b"one\n"),
+    );
+    host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
+    let unreadable = || with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n");
+
+    // 開けないタブを閉じて、隣のタブを選ぶ
+    let tabs = vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")];
+    let (handled, _) = restored_tabs_handled(cx, &host, tabs, 2);
+    assert_eq!(
+        handled,
+        ["tabs.handled Close(TabId(2), Force) -> [Discard(TabId(2)), Show(TabId(1))]"]
+    );
+
+    // 開けないタブしかなければ、無題のタブを開いて選んでから閉じる
+    let (handled, ids) = restored_tabs_handled(cx, &host, vec![file(1, "/w/gone.txt")], 1);
+    let [new] = ids[..] else {
+        unreachable!("無題のタブだけが残る: {ids:?}");
+    };
+    assert_eq!(
+        handled,
+        [
+            format!("tabs.handled Open(TabId({new})) -> [Show(TabId({new}))]"),
+            "tabs.handled Close(TabId(1), Force) -> [Discard(TabId(1))]".to_string(),
+        ]
+    );
+
+    // 今は読めない本文のタブは残して、ほかのタブを選ぶ
+    let tabs = vec![unreadable(), file(2, "/w/a.txt")];
+    let (handled, _) = restored_tabs_handled(cx, &host, tabs, 1);
+    assert_eq!(
+        handled,
+        ["tabs.handled Select(TabId(2)) -> [Show(TabId(2))]"]
+    );
+
+    // ほかに選べるタブがなければ、無題のタブを開く
+    let (handled, ids) = restored_tabs_handled(cx, &host, vec![unreadable()], 1);
+    let [1, new] = ids[..] else {
+        unreachable!("無題のタブが 1 つ増える: {ids:?}");
+    };
+    assert_eq!(
+        handled,
+        [format!(
+            "tabs.handled Open(TabId({new})) -> [Show(TabId({new}))]"
+        )]
     );
 }
 

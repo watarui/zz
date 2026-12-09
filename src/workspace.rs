@@ -535,11 +535,11 @@ impl Workspace {
             if self.tabs.tabs().len() == 1 {
                 let untitled = self.next_id();
                 self.insert_document(untitled, Open::Untitled, window, cx);
-                self.tabs.handle(TabsEvent::Open(untitled));
+                self.handle_tabs(TabsEvent::Open(untitled));
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
             self.slots.remove(&id);
-            self.tabs.handle(TabsEvent::Close(id, CloseMode::Force));
+            self.handle_tabs(TabsEvent::Close(id, CloseMode::Force));
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
@@ -638,10 +638,21 @@ impl Workspace {
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let effects = self.tabs.handle(event);
-        log::debug!("tabs.handled {event:?} -> {effects:?}");
+        let effects = self.handle_tabs(event);
         self.apply(effects, window, cx);
         self.schedule_persist(cx);
+    }
+
+    /// タブの状態機械に入力を渡し、Event → Effect の行（`tabs.handled`）を書く。返った依頼を当てるのは呼ぶ側
+    /// （[`Self::send`]。セッションを戻す途中で画面を作っているループは、当てずに捨てる）
+    fn handle_tabs(&mut self, event: TabsEvent) -> Vec<TabsEffect> {
+        let effects = self.tabs.handle(event);
+        log::debug!(
+            "tabs.handled {} -> {}",
+            crate::logger::shape(&event),
+            crate::logger::shape(&effects)
+        );
+        effects
     }
 
     /// タブの並びの依頼を当てる
@@ -759,11 +770,11 @@ impl Workspace {
             .filter_map(|index| ids.get(index).copied())
             .find(|id| !skipped.contains(id));
         if let Some(id) = nearest {
-            self.tabs.handle(TabsEvent::Select(id));
+            self.handle_tabs(TabsEvent::Select(id));
         } else {
             let untitled = self.next_id();
             self.insert_document(untitled, Open::Untitled, window, cx);
-            self.tabs.handle(TabsEvent::Open(untitled));
+            self.handle_tabs(TabsEvent::Open(untitled));
         }
     }
 
