@@ -149,7 +149,9 @@ impl DocumentView {
         let this = cx.entity().downgrade();
         let document = &self.document;
         let mut items = Vec::new();
-        if let Some(mode) = self.file_mode {
+        if self.config.window.status_bar_permissions
+            && let Some(mode) = self.file_mode
+        {
             items.push(mode_menu(mode, this.clone()));
         }
         // 読み取り専用と折り返しの切り替え（Zed のように小さなアイコンで）

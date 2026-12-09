@@ -193,6 +193,9 @@ pub struct WindowConfig {
     pub tab_style: TabStyle,
     /// 文字の描き方（字の縁をぼかす方法）
     pub text_rendering: TextRendering,
+    /// ステータスバーにファイルのアクセス権（`644` など。押すと変えるメニュー）を出す（既定は出さない。
+    /// パレットの Change Permissions はいつも使える）
+    pub status_bar_permissions: bool,
 }
 
 /// 文字の描き方（`window.text_rendering`）。字の縁を灰色の濃淡でぼかすか、画素の赤・緑・青を別々に使って

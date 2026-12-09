@@ -86,6 +86,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         r.field(t, "window.tab_style", &mut window.tab_style, choice);
         r.field(
             t,
+            "window.status_bar_permissions",
+            &mut window.status_bar_permissions,
+            boolean,
+        );
+        r.field(
+            t,
             "window.text_rendering",
             &mut window.text_rendering,
             choice,

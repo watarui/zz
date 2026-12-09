@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, VisualTestContext, point, px};
+use zz_core::config::AppConfig;
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 
 use super::super::{DocumentView, FileAction};
@@ -267,10 +268,33 @@ fn the_encoding_menu_of_an_untitled_tab_has_no_reopen_items(cx: &mut TestAppCont
 
 // MARK: アクセス権
 
+/// ステータスバーにアクセス権を出す設定
+fn show_permissions(config: &mut AppConfig) {
+    config.window.status_bar_permissions = true;
+}
+
+/// アクセス権は、設定で出すと決めたときだけステータスバーに出す（既定は出さない）
+#[gpui_kit::test]
+fn the_permission_menu_is_shown_only_when_turned_on(cx: &mut TestAppContext) {
+    let host = host_with("/w/run.sh", "echo\n");
+    let (_view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("file-mode").is_none());
+        assert!(window.try_find("encoding").is_some());
+    });
+    let host = host_with("/w/run.sh", "echo\n");
+    let (_view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("file-mode").is_some());
+    });
+}
+
 #[gpui_kit::test]
 fn the_permission_menu_sets_the_chosen_mode(cx: &mut TestAppContext) {
     let host = host_with("/w/run.sh", "echo\n");
-    let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let (view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
     choose(cx, "file-mode", mode_item(FileMode::from_bits(0o600)));
     assert_eq!(
         host.file_mode(Path::new("/w/run.sh")).ok(),
@@ -290,7 +314,7 @@ fn the_permission_menu_sets_the_chosen_mode(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_permission_change_that_fails_is_reported(cx: &mut TestAppContext) {
     let host = host_with("/w/run.sh", "echo\n");
-    let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let (view, cx) = open_in(cx, &host, "/w/run.sh", show_permissions);
     host.remove_file("/w/run.sh");
     choose(cx, "file-mode", mode_item(FileMode::from_bits(0o755)));
     let (shown, error) = message(&view, cx);
