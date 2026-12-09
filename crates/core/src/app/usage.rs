@@ -374,24 +374,44 @@ fn vim_key(place: Place, lead: Option<Lead>, chord: VimKey) -> String {
 /// 空のセルに出すもの
 const NONE: &str = "—";
 
+/// 見せる表に出すアプリのコマンド 1 つ（Shell がコマンドの表から作って渡す。Core は Action を知らない）。
+/// 呼び名は「表に出すコマンド」
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageCommand {
+    pub id: CommandId,
+    /// 名前（英語の `crate::text!`。パレット・メニューに出す名前。どこにも出さないコマンドは `None` で、ID だけを出す）
+    pub label: Option<&'static str>,
+    /// 数えるか（決めるのは Shell。数えないものは表に出さず、「数えていないもの」に並べる）
+    pub counting: Counting,
+}
+
+/// アプリのコマンドを数えるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counting {
+    /// 数える
+    Counted,
+    /// 数えない（受け口が上流のコンポーネントにあり、走ったかが zz に見えない。0 回と取り違えないよう、表に出さない）
+    NotCounted,
+}
+
 /// 使用回数の表（Markdown）。頭（数え始めた日と、一覧ごとの「行の数 / 0 回の数」）→ アプリのコマンド →
 /// Ex コマンド（表表示の Ex も）→ Vim のキー → 一覧にない名前（あれば）→ 数えていないもの。
 ///
 /// どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先。同じ回数は一覧の順）。
-/// アプリのコマンドは [`CommandId::ALL`] の全部で、`app_names` はその名前（英語の `crate::text!`。Shell がコマンドの
-/// 表から作って渡す。名前のないコマンドは ID だけ）。Vim のキーは割り当ての表（[`keymap::VIM`]）の行ごとで、
-/// 行の回数は、その行が効く場所ごとの回数（N / V / O の内訳）の合計。同じ入力なら同じ出力
+/// アプリのコマンドは [`CommandId::ALL`] の全部で、名前と数えるかは `commands` に従う（ないコマンドは、名前なしで
+/// 数えるものとする）。Vim のキーは割り当ての表（[`keymap::VIM`]）の行ごとで、行の回数は、その行が効く場所ごとの
+/// 回数（N / V / O の内訳）の合計。同じ入力なら同じ出力
 #[must_use]
-pub fn markdown(
-    language: UiLanguage,
-    totals: &UsageTotals,
-    app_names: &[(CommandId, &'static str)],
-) -> String {
+pub fn markdown(language: UiLanguage, totals: &UsageTotals, commands: &[UsageCommand]) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
     };
-    let app = least_first(doc.app_lines(totals, app_names));
+    let (counted, apart): (Vec<UsageCommand>, Vec<UsageCommand>) = CommandId::ALL
+        .iter()
+        .map(|&id| command_of(commands, id))
+        .partition(|command| command.counting == Counting::Counted);
+    let app = least_first(doc.app_lines(totals, &counted));
     let ex = least_first(ex_lines(totals));
     let sheet_ex = least_first(sheet_ex_lines(totals));
     let vim = least_first(doc.vim_lines(totals));
@@ -409,19 +429,28 @@ pub fn markdown(
         &[since],
     );
     doc.paragraph(&opening);
+    // アプリのコマンドは、数えないものの数も添える
+    let app_summary = fill(
+        doc.t(crate::text!("{}: {} listed, {} not used, {} not counted")),
+        &[
+            doc.t(app_title).to_string(),
+            app.len().to_string(),
+            unused(&app).to_string(),
+            apart.len().to_string(),
+        ],
+    );
+    doc.bullet(&app_summary);
     for (title, lines) in [
-        (app_title, &app),
         (ex_title, &ex),
         (sheet_ex_title, &sheet_ex),
         (vim_title, &vim),
     ] {
-        let unused = lines.iter().filter(|line| line.count == 0).count();
         let summary = fill(
             doc.t(crate::text!("{}: {} listed, {} not used")),
             &[
                 doc.t(title).to_string(),
                 lines.len().to_string(),
-                unused.to_string(),
+                unused(lines).to_string(),
             ],
         );
         doc.bullet(&summary);
@@ -456,7 +485,7 @@ pub fn markdown(
         &vim,
     );
     doc.unlisted(totals);
-    doc.not_counted();
+    doc.not_counted(&apart);
     doc.out
 }
 
@@ -464,6 +493,11 @@ pub fn markdown(
 struct Line {
     cells: Vec<String>,
     count: u64,
+}
+
+/// 0 回の行の数
+fn unused(lines: &[Line]) -> usize {
+    lines.iter().filter(|line| line.count == 0).count()
 }
 
 /// 回数の少ないものから（安定な並べ替えなので、同じ回数は一覧の順のまま）
@@ -511,6 +545,19 @@ fn sheet_ex_lines(totals: &UsageTotals) -> Vec<Line> {
             )
         })
         .collect()
+}
+
+/// `commands` の中の `id`（なければ、名前なしで数えるもの）
+fn command_of(commands: &[UsageCommand], id: CommandId) -> UsageCommand {
+    commands
+        .iter()
+        .find(|command| command.id == id)
+        .copied()
+        .unwrap_or(UsageCommand {
+            id,
+            label: None,
+            counting: Counting::Counted,
+        })
 }
 
 /// 一覧にある名前か（Vim は、割り当ての表の行が効く場所ごとの鍵。`vim` に渡す）
@@ -577,18 +624,18 @@ impl Doc {
         self.out.push_str(" |\n");
     }
 
-    /// アプリのコマンドの行（ID・名前・回数。[`CommandId::ALL`] の順）
-    fn app_lines(&self, totals: &UsageTotals, names: &[(CommandId, &'static str)]) -> Vec<Line> {
-        CommandId::ALL
+    /// アプリのコマンドの行（ID・名前・回数。`counted` の順）
+    fn app_lines(&self, totals: &UsageTotals, counted: &[UsageCommand]) -> Vec<Line> {
+        counted
             .iter()
-            .map(|&id| {
-                let count = totals.count(UsageSection::App, id.as_str());
-                let name = names
-                    .iter()
-                    .find(|(named, _)| *named == id)
-                    .map_or_else(String::new, |(_, name)| escape(self.t(name)));
+            .map(|command| {
+                let id = command.id.as_str();
+                let count = totals.count(UsageSection::App, id);
+                let name = command
+                    .label
+                    .map_or_else(String::new, |label| escape(self.t(label)));
                 Line {
-                    cells: vec![code(id.as_str()), name, count.to_string()],
+                    cells: vec![code(id), name, count.to_string()],
                     count,
                 }
             })
@@ -674,8 +721,8 @@ impl Doc {
         );
     }
 
-    /// 数えていないもの（0 回と取り違えないため）
-    fn not_counted(&mut self) {
+    /// 数えていないもの（0 回と取り違えないため）。`apart` は数えないアプリのコマンド（コマンドの表の順）
+    fn not_counted(&mut self, apart: &[UsageCommand]) {
         self.heading(2, crate::text!("Not counted"));
         // キーの台帳の 2 章の表と同じく、モードを添える（Visual 矩形の `I` は、表の Normal の `I` とは別）
         let keys: Vec<String> = UNBOUND_KEYS
@@ -704,13 +751,33 @@ impl Doc {
             crate::text!(
                 "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar"
             ),
-            crate::text!(
-                "Undo, Redo, Cut, Copy, Paste, Select All and the keys of input fields and lists, which the editor and list components handle themselves"
-            ),
         ] {
             let text = self.t(english);
             self.bullet(text);
         }
+        if apart.is_empty() {
+            return;
+        }
+        let commands: Vec<String> = apart
+            .iter()
+            .map(|command| {
+                let id = inline_code(command.id.as_str());
+                match command.label {
+                    Some(label) => fill(
+                        self.t(crate::text!("{} ({})")),
+                        &[id, self.t(label).to_string()],
+                    ),
+                    None => id,
+                }
+            })
+            .collect();
+        let apart = fill(
+            self.t(crate::text!(
+                "App commands that the editor and list components handle themselves: {}"
+            )),
+            &[commands.join(self.t(crate::text!(", ")))],
+        );
+        self.bullet(&apart);
     }
 }
 
@@ -1065,14 +1132,45 @@ mod tests {
         assert_eq!(seen.len(), pairs);
     }
 
-    /// 見本の名前（Shell がコマンドの表から渡すものの代わり）
-    fn app_names() -> Vec<(CommandId, &'static str)> {
+    /// 見本の表に出すコマンド（Shell がコマンドの表から渡すものの代わり）。数えないものが 3 つ（名前のないものも）
+    fn app_names() -> Vec<UsageCommand> {
+        let command = |id, label, counting| UsageCommand {
+            id,
+            label,
+            counting,
+        };
         vec![
-            (CommandId::Save, crate::text!("Save")),
-            (CommandId::NewTab, crate::text!("New Tab")),
-            (CommandId::ShowKeys, crate::text!("Keys")),
+            command(
+                CommandId::Save,
+                Some(crate::text!("Save")),
+                Counting::Counted,
+            ),
+            command(
+                CommandId::NewTab,
+                Some(crate::text!("New Tab")),
+                Counting::Counted,
+            ),
+            command(
+                CommandId::ShowKeys,
+                Some(crate::text!("Keys")),
+                Counting::Counted,
+            ),
+            command(
+                CommandId::Undo,
+                Some(crate::text!("Undo")),
+                Counting::NotCounted,
+            ),
+            command(
+                CommandId::Copy,
+                Some(crate::text!("Copy")),
+                Counting::NotCounted,
+            ),
+            command(CommandId::InputDelete, None, Counting::NotCounted),
         ]
     }
+
+    /// 見本で数えないコマンドの数
+    const NOT_COUNTED: usize = 3;
 
     /// 見本の累計: どの節にも数えたものがあり、同じ回数の行と、一覧にない名前もある
     fn sample() -> UsageTotals {
@@ -1165,8 +1263,14 @@ mod tests {
             .into_iter()
             .map(|row| row[0].clone())
             .collect();
+        let not_counted = app_names()
+            .into_iter()
+            .filter(|command| command.counting == Counting::NotCounted)
+            .map(|command| command.id)
+            .collect::<Vec<_>>();
         let mut expected: Vec<String> = CommandId::ALL
             .iter()
+            .filter(|id| !not_counted.contains(id))
             .map(|id| cell_code(id.as_str()))
             .collect();
         let mut sorted = app.clone();
@@ -1327,9 +1431,9 @@ mod tests {
             bullets,
             [
                 format!(
-                    "- App commands: {} listed, {} not used",
-                    CommandId::ALL.len(),
-                    CommandId::ALL.len() - 3
+                    "- App commands: {} listed, {} not used, {NOT_COUNTED} not counted",
+                    CommandId::ALL.len() - NOT_COUNTED,
+                    CommandId::ALL.len() - NOT_COUNTED - 3
                 ),
                 format!(
                     "- Ex commands: {} listed, {} not used",
@@ -1413,6 +1517,48 @@ mod tests {
             last.lines().filter(|line| line.starts_with("- ")).count(),
             5
         );
+    }
+
+    /// 数えないコマンド（決めるのは Shell）は、アプリのコマンドの表に出さず、「数えていないもの」に ID と名前で
+    /// （コマンドの表の順に）並ぶ。どのコマンドも、表か「数えていないもの」のどちらかに 1 回ずつ出る。
+    /// 数えないものがなければ、その文を出さない
+    #[test]
+    fn commands_not_counted_are_listed_apart_from_the_table() {
+        let text = usage(UiLanguage::En);
+        let table: Vec<String> = rows(chapter(&text, "App commands"))
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect();
+        let apart = chapter(&text, "Not counted")
+            .lines()
+            .find(|line| line.starts_with("- App commands "))
+            .unwrap_or_default();
+        assert!(
+            apart.ends_with(": `edit.undo` (Undo), `edit.copy` (Copy), `input.delete`"),
+            "{apart}"
+        );
+        for id in CommandId::ALL {
+            let code = cell_code(id.as_str());
+            let in_table = table.iter().filter(|cell| **cell == code).count();
+            assert_eq!(in_table + apart.matches(&code).count(), 1, "{id:?}");
+        }
+        let japanese = usage(UiLanguage::Ja);
+        assert!(
+            japanese.contains("`edit.undo`（取り消す）、`edit.copy`（コピー）、`input.delete`"),
+            "{japanese}"
+        );
+        // 数えないものがなければ文を出さない（どのコマンドも表に出る）
+        let all = markdown(UiLanguage::En, &sample(), &[]);
+        assert!(!chapter(&all, "Not counted").contains("- App commands "));
+        assert_eq!(
+            rows(chapter(&all, "App commands")).len(),
+            CommandId::ALL.len()
+        );
+        assert!(all.contains(&format!(
+            "- App commands: {} listed, {} not used, 0 not counted\n",
+            CommandId::ALL.len(),
+            CommandId::ALL.len() - 3
+        )));
     }
 
     /// どの表の行も見出しと同じ数のセルを持ち、空のセルがない（日本語でも）。日本語では見出しと文が訳で出る

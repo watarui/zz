@@ -205,6 +205,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Anywhere", "どこでも"),
     ("App commands", "アプリのコマンド"),
     (
+        "App commands that the editor and list components handle themselves: {}",
+        "エディタコンポーネントと一覧のコンポーネントが自分で受けるアプリのコマンド: {}",
+    ),
+    (
         "App commands, as in the text",
         "テキストと同じアプリのコマンド",
     ),
@@ -2353,10 +2357,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Undo all the changes on the last changed line",
         "最後に変えた行の変更をまとめて戻す",
     ),
-    (
-        "Undo, Redo, Cut, Copy, Paste, Select All and the keys of input fields and lists, which the editor and list components handle themselves",
-        "取り消す・やり直す・カット・コピー・ペースト・すべてを選択と、入力欄と一覧のキー（エディタコンポーネントと一覧のコンポーネントが自分で受ける）",
-    ),
     ("Unfreeze Columns", "列の固定をやめる"),
     ("Unified View", "上下に並べる"),
     (
@@ -2818,6 +2818,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} · {}", "{}・{}"),
     ("{}+ matches", "{} 件以上"),
     ("{}: {} listed, {} not used", "{}: 一覧 {}、うち 0 回 {}"),
+    (
+        "{}: {} listed, {} not used, {} not counted",
+        "{}: 一覧 {}、うち 0 回 {}。ほかに数えないもの {}",
+    ),
     ("⋯ {} lines", "⋯ {} 行"),
     (
         "。！？ also end a sentence, even with no space after them (closing 」』） may follow)",
