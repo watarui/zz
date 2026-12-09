@@ -1027,3 +1027,37 @@ fn a_lost_owner_folder_is_made_again() {
     drop((next, store));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `session.json` を読めなかった（ないのではない。権限・入出力のエラー）ときも、壊れていたときと同じく、持ち主の
+/// 終わった持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移して残す（次の書き出しで
+/// 前の本文を消さず、`session.json` も上書きしない）
+#[test]
+fn texts_are_kept_aside_when_the_index_cannot_be_read() {
+    let dir = temp_dir("unreadable-index");
+    let mut finished = Store::new(&dir);
+    finished
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let name = named_texts(&dir).remove(0);
+    let index = std::fs::read(dir.join(FILE_NAME)).unwrap();
+    drop(finished);
+    let mut next = Store::new(&dir);
+    let broken = next
+        .load_with(&languages(), || {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+    assert_eq!(broken.kept, Some(broken_path(&dir.join(FILE_NAME))));
+    assert_eq!(
+        std::fs::read(broken_path(&dir.join(FILE_NAME))).unwrap(),
+        index
+    );
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join(BROKEN_FOLDER).join(&name)).unwrap(),
+        "precious"
+    );
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}

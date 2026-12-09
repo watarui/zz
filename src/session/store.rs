@@ -24,8 +24,10 @@
 //! - 消すのは、自分の持ち分のうち今書いた `session.json` が指さないものと、`lock` をつかめた（持ち主が終わった）
 //!   持ち分のうち今書いた `session.json` が指さないものだけ。`lock` のない持ち分（作っている途中かもしれない）には
 //!   触らない
-//! - `session.json` が読めなかったときは、持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
-//!   `session.json` が指していた本文を、次の書き出しで消さない）
+//! - `session.json` が読めなかったときは（壊れていた・権限や入出力のエラーで読めなかった）、持ち主の終わった
+//!   持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移す（読めなかった
+//!   `session.json` が指していた本文を、次の書き出しで消さず、`session.json` も上書きしない）。
+//!   `session.json` を移せなければ本文だけを移して続ける
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
 //!   持ち分のものでなければ写す）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
@@ -146,10 +148,14 @@ impl Store {
             let bytes = match read() {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                // 読めないだけで中身は無事かもしれない: 壊れていたときと同じく、本文と `session.json` を移して
+                // 残す（次の書き出しで、前の本文を消さず、`session.json` も上書きしない）。`session.json` を
+                // 移せなければ、本文だけを移して続ける
                 Err(error) => {
                     log::warn!("cannot read {FILE_NAME}: {error}");
+                    self.keep_texts_aside();
                     return Err(Broken {
-                        kept: None,
+                        kept: keep_broken(&self.index),
                         reason: error.to_string(),
                     });
                 }
