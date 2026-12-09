@@ -318,7 +318,7 @@ impl FindBar {
     ///
     /// 探すのは行の頭から（`bytes` が行の頭から [`OVERHANG`] より遠ければ、`bytes` のそれだけ前から）、`bytes` の
     /// 終わりの [`OVERHANG`] 先まで。行の途中から探すときは前の 1 文字も読んで、`^` や `\b` を判じる（テキストの頭や
-    /// 行の頭とはみなさない）。今いる一致は、選択がそこから探した一致そのもの（選択が一致）のとき
+    /// 行の頭とはみなさない）。今いる一致は、塗る一致のうち選択と同じもの
     #[must_use]
     pub fn marks_within<T: TextSource + ?Sized>(
         &self,
@@ -363,17 +363,9 @@ impl FindBar {
             .take_while(|range| range.start < wanted.end)
             .take(limit)
             .collect();
-        let selection = &self.selection;
-        let touches = selection.start < wanted.end && wanted.start < selection.end;
-        let current = (touches && read_from <= selection.start && selection.end <= end)
-            .then(|| {
-                query
-                    .matches_from(&window, selection.start - read_from)
-                    .next()
-                    .map(absolute)
-            })
-            .flatten()
-            .filter(|found| found == selection);
+        let current = ranges
+            .contains(&self.selection)
+            .then(|| self.selection.clone());
         match_marks::marks(&ranges, current)
     }
 
@@ -916,6 +908,35 @@ mod tests {
         assert_eq!(h.bar.current(), Some(1));
     }
 
+    /// 選択が貪欲な一致の途中にあっても、一致のしっぽは選ばない: 打つ・次へは、集めた一致のうち選択の位置から後ろで
+    /// 始まる最初のもの（なければ先頭へ回る）。だから何番目かが分かり、1 つ置換も一致の全体を置き換える
+    #[test]
+    fn the_tail_of_a_match_is_never_selected() {
+        let mut h = Harness::new("id 12345 x");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::ToggleRegex);
+        h.select(5..5);
+        assert_eq!(
+            h.send(FindEvent::PatternChanged(r"\d+")),
+            [FindEffect::Select(3..8)]
+        );
+        assert_eq!(h.bar.current(), Some(0));
+        h.send(FindEvent::ReplacementChanged("N"));
+        h.replace_current();
+        assert_eq!(h.text.as_str(), "id N x");
+        // 単語の途中から次へ: 今の単語の残りでなく、次の単語
+        let mut h = Harness::new("abcd ef");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged(r"\w+"));
+        h.select(1..1);
+        assert_eq!(
+            h.send(FindEvent::Next(Direction::Forward)),
+            [FindEffect::Select(5..7)]
+        );
+        assert_eq!(h.bar.current(), Some(1));
+    }
+
     #[test]
     fn notifies_when_not_found() {
         let mut h = Harness::new("abc");
@@ -1306,7 +1327,8 @@ mod tests {
     }
 
     /// とても長い行の奥を頼まれたら、行の頭からでなく頼まれた所の少し前から探す。そのとき前の 1 文字も読み、
-    /// `^` や `\b` を行の頭とみなさない。自分に重なる一致を選んでいれば（`aaa` の `1..3`）、それを今いる一致にする
+    /// `^` や `\b` を行の頭とみなさない。今いる一致は塗る一致のうち選択と同じもの（自分に重なる一致 `aaa` の `1..3`
+    /// を選んでも、塗る一致（`0..2`）ではないので今いる一致にしない）
     #[test]
     fn marks_far_into_a_long_line() {
         use MatchMarkKind::{Current, Match};
@@ -1332,8 +1354,9 @@ mod tests {
         let mut h = Harness::new("aaa");
         h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("aa"));
+        assert_eq!(marked(&h, 0..1), [(0..2, Current)]);
         h.select(1..3);
-        assert_eq!(marked(&h, 0..1), [(0..1, Match), (1..3, Current)]);
+        assert_eq!(marked(&h, 0..1), [(0..2, Match)]);
     }
 
     /// 大文字小文字と正規表現の切り替えに従う。読めない正規表現なら塗らない

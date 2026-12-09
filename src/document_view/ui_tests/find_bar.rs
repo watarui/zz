@@ -272,6 +272,24 @@ fn the_count_shows_the_selected_match_among_all(cx: &mut TestAppContext) {
     assert_eq!(shown_count(&view, cx), "0 matches");
 }
 
+/// カーソルが一致の途中にあっても、一致のしっぽは選ばない（一致の全体を選ぶので、何番目かも出る）。
+/// 1 つ置換は一致の全体を置き換える
+#[gpui_kit::test]
+fn the_cursor_inside_a_match_selects_the_whole_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "id 12345 x\n", |_| {});
+    keys(cx, "5l");
+    open_find(cx);
+    click(cx, "regex");
+    click(cx, PATTERN_ID);
+    keys(cx, r"\d+");
+    assert_eq!(selected(&view, cx), 3..8);
+    assert_eq!(shown_count(&view, cx), "1/1");
+    click(cx, REPLACEMENT_ID);
+    keys(cx, "N");
+    click(cx, "replace");
+    assert_eq!(text(&view, cx), "id N x\n");
+}
+
 /// 大きいテキストでは、打っている間は一致を数えない（打ち終わって少し待ってから、裏で数える）。数え終わるまでは
 /// 前に数えた一覧のままで、次・前のボタンは押せる。上限より多ければ、上限まで数えて `+` を付ける。
 /// 一致を選ぶのは数えるのを待たない（上限より後ろの一致も選べる）
