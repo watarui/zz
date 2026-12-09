@@ -22,6 +22,14 @@
 //!   `$` は `\n` の前だけに一致する（`\r` の前では一致しない）。テキストは LF に正規化して持つので、ふだんは問題にならない。
 //! - [`Pattern::replace_at`] で範囲の先頭から一致を調べるとき、範囲より前の文字も見る（`^` や `\b` が行の途中で
 //!   一致しない）。範囲の先頭をテキストの先頭とはみなさない。
+//!
+//! 次の一致（[`Pattern::find_next`]）は、テキストの頭からすべての一致を集めずに探す。手間は探し始めた所から
+//! 見つかった一致までの長さで決まる（大きいテキストでも、打つたび・Enter のたびに全体をなめない）:
+//! - 前へは、探し始めた所から最も左の一致（[`Pattern::matches_from`]）。自分に重なる一致（`aaaa` の `aa`）では、
+//!   頭から順に集めた一致（[`Pattern::find_all`]）とずれることがある（1 文字目から探すと `1..3`）。
+//! - 後ろへは、探し始めた所の少し前の行頭から順に探し、そこより前で始まる最後の一致を返す。見つからなければ、
+//!   見る所を倍々に前へ広げる。行をまたがない一致なら、頭から順に集めた一致のうち、そこより前で始まる最後のもの
+//!   と同じ。後ろへ探すときは、探し始めた所から [`OVERHANG`] より先は読まないので、それより長い一致は切れる。
 
 pub mod match_marks;
 pub mod occurrence;
@@ -60,6 +68,13 @@ pub enum Direction {
     Forward,
     Backward,
 }
+
+/// 探す所の外に読む長さ（バイト）。
+///
+/// 後ろへ探すときは、探し始めた所よりこれだけ先までを読み（そこより後ろに一致がないとき、テキストの終わりまで
+/// 探しに行かない）、最初はこれだけ前の行頭から探す。画面に見えている所の一致を探すときも、見えている所の前後に
+/// これだけ読む。これより長い一致は、読んだ所の端で切れることがある
+pub const OVERHANG: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatternError {
@@ -132,6 +147,19 @@ pub struct ReplaceAllResult {
     pub count: usize,
     /// 置換後のテキストで、最後に置き換えた部分の範囲（置き換えなければ `None`）
     pub last_replaced: Option<Range<usize>>,
+}
+
+/// [`Pattern::replace_span`] の結果: すべての一致を置き換えるのと同じになる、1 か所の置き換え
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpanReplaced {
+    /// 元のテキストで、最初の一致の頭から最後の一致の終わりまで
+    pub range: Range<usize>,
+    /// `range` に入れる文字列（一致の間の文字は元のまま）
+    pub text: String,
+    /// 置き換えた数（1 以上）
+    pub count: usize,
+    /// 置換後のテキスト全体で、最後に置き換えた部分の範囲
+    pub last_replaced: Range<usize>,
 }
 
 impl Pattern {
@@ -207,29 +235,73 @@ impl Pattern {
         self.matches(text).collect()
     }
 
+    /// `from` から探し始めて、一致する範囲を前から順に返す。空の一致は除く。
+    ///
+    /// 最初に返すのは `from` 以降で始まる最も左の一致。`from` より前の文字も `^` や `\b` の判じに使う（`from` を
+    /// テキストの頭とはみなさない）。`from` が文字の途中なら次の文字から、テキストの外なら何も返さない。
+    /// `from` が 0 なら [`Self::matches`] と同じ
+    pub fn matches_from<'a>(
+        &'a self,
+        text: &'a str,
+        from: usize,
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        let mut at = (from <= text.len()).then(|| text.ceil_char_boundary(from));
+        std::iter::from_fn(move || {
+            let regex = self.regex.as_ref()?;
+            loop {
+                let found = regex.find_at(text, at?)?;
+                if found.is_empty() {
+                    // 同じ所で何度も一致しないように 1 文字進める。末尾なら終わり
+                    at = text[found.end()..]
+                        .chars()
+                        .next()
+                        .map(|next| found.end() + next.len_utf8());
+                    continue;
+                }
+                at = Some(found.end());
+                return Some(found.range());
+            }
+        })
+    }
+
     /// `from` から `direction` の向きへ次の一致を探す。端まで行ったら反対側から探し直す。
     ///
-    /// 前方検索は `from` 以降で始まる一致、後方検索は `from` より前で始まる一致を返す。
+    /// 前方検索は `from` 以降で始まる最も左の一致、後方検索は `from` より前で始まる一致のうち最後のものを返す
+    /// （どちらも全体を集めずに探す。決まりはモジュールの説明）。
     #[must_use]
     pub fn find_next(&self, text: &str, from: usize, direction: Direction) -> Option<Range<usize>> {
         match direction {
-            Direction::Forward => {
-                let mut matches = self.matches(text);
-                let first = matches.next()?;
-                if first.start >= from {
-                    return Some(first);
-                }
-                matches.find(|range| range.start >= from).or(Some(first))
+            Direction::Forward => self
+                .matches_from(text, from)
+                .next()
+                .or_else(|| self.matches(text).next()),
+            Direction::Backward => self
+                .find_before(text, from)
+                .or_else(|| self.find_before(text, text.len())),
+        }
+    }
+
+    /// `before` より前で始まる一致のうち、最後のもの。
+    ///
+    /// `before` の少し前の行頭から順に探し、なければ見る所を倍々に前へ広げる（行頭から探すので、行をまたがない
+    /// 一致は、テキストの頭から順に集めた一致と同じものが見つかる）。読むのは `before` から [`OVERHANG`] 先まで
+    fn find_before(&self, text: &str, before: usize) -> Option<Range<usize>> {
+        let before = before.min(text.len());
+        let haystack = &text[..text.floor_char_boundary(before.saturating_add(OVERHANG))];
+        let mut start = before;
+        let mut reach = OVERHANG;
+        loop {
+            // 前に見た所より必ず前から探す（長い行では、同じ行頭から探し直さない）
+            let probe = before.saturating_sub(reach).min(start.saturating_sub(1));
+            start = line_start(text, probe);
+            let last = self
+                .matches_from(haystack, start)
+                .take_while(|range| range.start < before)
+                .last();
+            if last.is_some() || start == 0 {
+                return last;
             }
-            Direction::Backward => {
-                let matches = self.find_all(text);
-                matches
-                    .iter()
-                    .rev()
-                    .find(|range| range.start < from)
-                    .or(matches.last())
-                    .cloned()
-            }
+            reach = reach.saturating_mul(2);
         }
     }
 
@@ -254,6 +326,23 @@ impl Pattern {
         range: Range<usize>,
         replacement: &Replacement,
     ) -> Option<Replaced> {
+        let inserted = self.expand_at(text, range.clone(), replacement)?;
+        let replaced_range = range.start..range.start + inserted.len();
+        Some(Replaced {
+            text: [&text[..range.start], &inserted, &text[range.end..]].concat(),
+            replaced_range,
+        })
+    }
+
+    /// `range` がちょうど一致しているときだけ、そこに入れる文字列（置換文字列の参照を一致で埋めたもの）。
+    /// 一致していなければ `None`。テキストは作り直さない（置き換えは呼んだ側が 1 か所の編集として当てる）
+    #[must_use]
+    pub fn expand_at(
+        &self,
+        text: &str,
+        range: Range<usize>,
+        replacement: &Replacement,
+    ) -> Option<String> {
         let regex = self.regex.as_ref()?;
         if range.start > range.end
             || !text.is_char_boundary(range.start)
@@ -266,12 +355,7 @@ impl Pattern {
         if captures.get(0)?.range() != range {
             return None;
         }
-        let inserted = replacement.expand(&captures);
-        let replaced_range = range.start..range.start + inserted.len();
-        Some(Replaced {
-            text: [&text[..range.start], &inserted, &text[range.end..]].concat(),
-            replaced_range,
-        })
+        Some(replacement.expand(&captures))
     }
 
     /// 一致する箇所をすべて置き換える（空の一致も置き換える）。
@@ -281,31 +365,53 @@ impl Pattern {
     /// この空の一致を飛ばす（`XbXcX`）ので使わない。
     #[must_use]
     pub fn replace_all(&self, text: &str, replacement: &Replacement) -> ReplaceAllResult {
-        let Some(regex) = &self.regex else {
+        let Some(span) = self.replace_span(text, replacement) else {
             return ReplaceAllResult {
                 text: text.to_string(),
                 count: 0,
                 last_replaced: None,
             };
         };
-        // `copied`: 元のテキストをどこまで写したか
-        let (mut result, copied, count, last_replaced) = all_captures(regex, text).fold(
-            (String::with_capacity(text.len()), 0, 0, None),
-            |(mut result, copied, count, _), (whole, captures)| {
-                result.push_str(&text[copied..whole.start]);
-                let start = result.len();
-                result.push_str(&replacement.expand(&captures));
-                let replaced = start..result.len();
-                (result, whole.end, count + 1, Some(replaced))
-            },
-        );
-        result.push_str(&text[copied..]);
+        let mut result = String::with_capacity(text.len() - span.range.len() + span.text.len());
+        result.push_str(&text[..span.range.start]);
+        result.push_str(&span.text);
+        result.push_str(&text[span.range.end..]);
         ReplaceAllResult {
             text: result,
-            count,
-            last_replaced,
+            count: span.count,
+            last_replaced: Some(span.last_replaced),
         }
     }
+
+    /// [`Self::replace_all`] と同じ置き換えを、最初の一致の頭から最後の一致の終わりまでの 1 か所の置き換えにする
+    /// （テキスト全体は作らない。一致が一部にしかなければ、置き換える所も狭い）。一致がなければ `None`
+    #[must_use]
+    pub fn replace_span(&self, text: &str, replacement: &Replacement) -> Option<SpanReplaced> {
+        let regex = self.regex.as_ref()?;
+        let mut found = all_captures(regex, text);
+        let (first, captures) = found.next()?;
+        let mut replaced = replacement.expand(&captures);
+        // `copied`: 元のテキストをどこまで写したか
+        let (mut copied, mut count, mut last) = (first.end, 1, 0..replaced.len());
+        for (whole, captures) in found {
+            replaced.push_str(&text[copied..whole.start]);
+            let start = replaced.len();
+            replaced.push_str(&replacement.expand(&captures));
+            (copied, count, last) = (whole.end, count + 1, start..replaced.len());
+        }
+        Some(SpanReplaced {
+            range: first.start..copied,
+            text: replaced,
+            count,
+            last_replaced: first.start + last.start..first.start + last.end,
+        })
+    }
+}
+
+/// `offset` を含む行の頭（`offset` が文字の途中でもよい）
+fn line_start(text: &str, offset: usize) -> usize {
+    let end = text.floor_char_boundary(offset);
+    text[..end].rfind('\n').map_or(0, |newline| newline + 1)
 }
 
 /// 一致を順に返す: 空の一致のあとは 1 文字進めて探し、空でない一致のあとはその末尾から探す
@@ -413,6 +519,93 @@ mod tests {
         assert_eq!(query.find_next(text, 7, Direction::Forward), Some(0..1));
         assert_eq!(query.find_next(text, 3, Direction::Backward), Some(0..1));
         assert_eq!(query.find_next(text, 0, Direction::Backward), Some(6..7));
+    }
+
+    /// 前へは探し始めた所から最も左の一致（自分に重なる一致では、頭から順に集めた一致とずれる）。後ろへは行頭から
+    /// 順に探した一致のうち、探し始めた所より前で始まる最後のもの（頭から順に集めた一致と同じ）
+    #[test]
+    fn find_next_on_self_overlapping_matches() {
+        let query = literal("aa");
+        assert_eq!(query.find_all("aaaa"), [0..2, 2..4]);
+        assert_eq!(query.find_next("aaaa", 1, Direction::Forward), Some(1..3));
+        assert_eq!(query.find_next("aaa", 3, Direction::Backward), Some(0..2));
+        assert_eq!(
+            query.find_next("b\naaa", 5, Direction::Backward),
+            Some(2..4),
+            "行頭から数える"
+        );
+    }
+
+    /// 後ろへ探すとき、近くになければ見る所を前へ広げる（長い行の中でも、行をまたいでも）。文字の途中から探しても
+    /// 文字の境界の一致を返す
+    #[test]
+    fn find_previous_reaches_far_back() {
+        let query = literal("fox");
+        let filler = "-".repeat(5 * OVERHANG);
+        let one_line = format!("fox{filler}fox{filler}");
+        let second = 3 + filler.len();
+        assert_eq!(
+            query.find_next(&one_line, one_line.len(), Direction::Backward),
+            Some(second..second + 3)
+        );
+        assert_eq!(
+            query.find_next(&one_line, second, Direction::Backward),
+            Some(0..3)
+        );
+        let lines = format!("fox\n{}", "-\n".repeat(4 * OVERHANG));
+        assert_eq!(
+            query.find_next(&lines, lines.len(), Direction::Backward),
+            Some(0..3)
+        );
+        assert_eq!(
+            literal("い").find_next("あい", 4, Direction::Backward),
+            Some(3..6)
+        );
+        assert_eq!(
+            literal("い").find_next("あい", 1, Direction::Forward),
+            Some(3..6)
+        );
+    }
+
+    /// 探し始めた所より前の文字も `^` と `\b` の判じに使う
+    #[test]
+    fn matches_from_sees_the_text_before_it() {
+        assert_eq!(
+            regex("^a").matches_from("ba\na", 1).collect::<Vec<_>>(),
+            [3..4]
+        );
+        assert_eq!(
+            regex(r"\ba").matches_from("ba a", 1).collect::<Vec<_>>(),
+            [3..4]
+        );
+        assert_eq!(literal("a").matches_from("a", 2).count(), 0, "テキストの外");
+        assert_eq!(literal("").matches_from("a", 0).count(), 0);
+    }
+
+    /// すべて置換を、最初の一致の頭から最後の一致の終わりまでの 1 か所にする（間の文字はそのまま）
+    #[test]
+    fn replace_span_covers_the_first_to_the_last_match() {
+        let query = literal("ab");
+        assert_eq!(
+            query.replace_span("x ab y ab z", &query.replacement("cd")),
+            Some(SpanReplaced {
+                range: 2..9,
+                text: "cd y cd".into(),
+                count: 2,
+                last_replaced: 7..9,
+            })
+        );
+        assert_eq!(query.replace_span("x", &query.replacement("cd")), None);
+        let empty = regex("a*");
+        assert_eq!(
+            empty.replace_span("baaac", &empty.replacement("X")),
+            Some(SpanReplaced {
+                range: 0..5,
+                text: "XbXXcX".into(),
+                count: 4,
+                last_replaced: 5..6,
+            })
+        );
     }
 
     #[test]
@@ -634,9 +827,11 @@ mod tests {
                 prop_assert_eq!(result.text, text);
             }
 
-            /// 次の一致は、一致があれば必ず見つかり、一致のどれか
+            /// 次の一致は、一致があれば必ず見つかり、その頭から探したときの一致そのもの。後ろへは（行をまたがない
+            /// 一致なので）頭から順に集めた一致のうち、探し始めた所より前で始まる最後のもの（なければ最後の一致）。
+            /// 前へは、自分に重なる一致では集めた一致とずれることがあるので、一覧と比べない（下の法則で比べる）
             #[test]
-            fn next_match_is_one_of_all_matches(
+            fn next_match_is_a_match_found_from_its_start(
                 query in any_query(),
                 text in TEXT,
                 from in 0usize..50,
@@ -646,8 +841,54 @@ mod tests {
                 let matches = query.find_all(&text);
                 let next = query.find_next(&text, from, direction);
                 prop_assert_eq!(next.is_some(), !matches.is_empty());
-                if let Some(next) = next {
-                    prop_assert!(matches.contains(&next));
+                if let Some(next) = next.clone() {
+                    prop_assert_eq!(query.matches_from(&text, next.start).next(), Some(next));
+                }
+                if !forward {
+                    let before = matches.iter().rev().find(|range| range.start < from);
+                    prop_assert_eq!(next.as_ref(), before.or(matches.last()));
+                }
+            }
+
+            /// 前へ探した一致は、探し始めた所から最も左の一致（なければテキストで最も左の一致）。
+            /// 文字どおりで大文字小文字を区別するパターンを、文字列の `find` と比べる
+            #[test]
+            fn next_match_forward_is_the_leftmost_from_the_start(
+                pattern in PATTERN,
+                text in TEXT,
+                from in 0usize..50,
+            ) {
+                let at = text.ceil_char_boundary(from.min(text.len()));
+                let leftmost = |from: usize| {
+                    text[from..].find(pattern.as_str()).map(|at| from + at..from + at + pattern.len())
+                };
+                let expected = if from <= text.len() { leftmost(at) } else { None }.or_else(|| leftmost(0));
+                prop_assert_eq!(sensitive(&pattern).find_next(&text, from, Direction::Forward), expected);
+            }
+
+            /// 頭から探した一致の並びは、集めた一致と同じ
+            #[test]
+            fn matches_from_the_head_are_all_matches(query in any_query(), text in TEXT) {
+                prop_assert_eq!(query.matches_from(&text, 0).collect::<Vec<_>>(), query.find_all(&text));
+            }
+
+            /// 1 か所の置き換えを当てると、すべて置換したテキストと同じ（数と最後に置き換えた所も）
+            #[test]
+            fn replacing_the_span_equals_replacing_all(pattern in "[ab.*+?|()]{1,6}", text in TEXT) {
+                let Ok(query) = Pattern::new(&pattern, PatternKind::Regex, CaseSensitivity::Insensitive)
+                else {
+                    return Ok(());
+                };
+                let replacement = query.replacement("<$0>");
+                let all = query.replace_all(&text, &replacement);
+                match query.replace_span(&text, &replacement) {
+                    None => prop_assert_eq!(all.count, 0),
+                    Some(span) => {
+                        let applied = [&text[..span.range.start], &span.text, &text[span.range.end..]].concat();
+                        prop_assert_eq!(applied, all.text);
+                        prop_assert_eq!(span.count, all.count);
+                        prop_assert_eq!(Some(span.last_replaced), all.last_replaced);
+                    }
                 }
             }
         }
