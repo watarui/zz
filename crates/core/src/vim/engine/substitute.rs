@@ -371,11 +371,15 @@ mod tests {
         const TIMES: u32 = 2_000;
         let report = |name: &str, time: std::time::Duration| eprintln!("{name:<44} {time:>10.2?}");
         // 当たり続けるよう、2 つのコマンドを交互に打つ（quick と slow はどちらも小文字なので、既定では大文字小文字を
-        // 区別しない）
+        // 区別しない）。同じパターンなら `:g` の中と同じく使い回せる。交互のパターンは毎回組み立てる
         let mut harness = Harness::new("|the quick brown fox\nthe end\n");
         for (name, commands) in [
-            (":s（区別しない）", ["s/quick/slow/", "s/slow/quick/"]),
-            (":s（I で区別する）", ["s/quick/slow/I", "s/slow/quick/I"]),
+            (":s（同じパターン・区別しない）", ["s/quick/quick/"; 2]),
+            (":s（同じパターン・I で区別する）", ["s/quick/quick/I"; 2]),
+            (
+                ":s（交互のパターン・区別しない）",
+                ["s/quick/slow/", "s/slow/quick/"],
+            ),
             (":> と :<（比べる）", [">", "<"]),
         ] {
             let mut turn = 0;
@@ -429,13 +433,6 @@ mod tests {
                 }),
             );
         }
-        report(
-            "置換文字列の変換（~ と replacement_from_vim）",
-            per_call(TIMES, || {
-                let source = expand_previous_replacement("slow", "fast");
-                std::hint::black_box(replacement_from_vim(&source));
-            }),
-        );
         let text = StringText::new("the quick brown fox\nthe end\n".to_string());
         let query =
             Pattern::new("quick", PatternKind::Regex, CaseSensitivity::Insensitive).unwrap();
