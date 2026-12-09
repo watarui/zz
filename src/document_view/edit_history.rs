@@ -147,10 +147,18 @@ impl EditRecorder {
 
     /// テキストが変わったことを機能に配るなら、その版（今の版を配ったと覚える）。前に配った版と同じなら、
     /// テキストも同じなので `None`（`:norm` は行ごとに変化の知らせが来るが、届く前に履歴は全部の行に追いついている）。
-    /// 履歴を今のテキストに追いつかせてから尋ねること（版が同じならテキストも同じ、に頼る）
+    /// 版が同じならテキストも同じ、に頼るので、[`Self::unchanged_since_distributed`] なら追いついてから尋ねる
     pub(super) fn revision_to_distribute(&mut self) -> Option<Revision> {
         let revision = self.history.revision();
         (self.distributed.replace(revision) != Some(revision)).then_some(revision)
+    }
+
+    /// 前に配った版のままで、同期で追いついたあとの古い知らせを読み飛ばしている途中でもない。変化の知らせが来たのに
+    /// こうなら、記録し損ねた編集がないかを、追いついて確かめてから配るのを省く（読み飛ばしている途中なら、履歴は
+    /// 追いついたときのテキストにあり、そのあとの編集の知らせはまだ届いていないだけなので、確かめなくてよい。
+    /// `:g` は行ごとに変化の知らせが来るので、そのたびに全文を比べない）
+    pub(super) fn unchanged_since_distributed(&self) -> bool {
+        self.stale == 0 && self.distributed == Some(self.history.revision())
     }
 
     /// 配った版を忘れる（次の変化の知らせは、版が同じでも配る）。テキストを変えずに変化を配りたいとき

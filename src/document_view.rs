@@ -432,8 +432,10 @@ impl DocumentView {
     /// 来るが、全部の行を当ててから届くので、配るのは 1 回）
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::instrument::span("document.text_changed");
-        // 版が同じならテキストも同じ、に頼るので、記録し損ねた編集を先に記録する
-        self.catch_up_history(cx);
+        // 版が同じならテキストも同じ、に頼って省くので、省く前に記録し損ねた編集を記録する
+        if self.history.unchanged_since_distributed() {
+            self.catch_up_history(cx);
+        }
         let Some(revision) = self.history.revision_to_distribute() else {
             return;
         };
