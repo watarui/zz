@@ -279,10 +279,8 @@ pub(crate) fn sort_rows(
             .find(|ordering| ordering.is_ne())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let lines: Vec<String> = keyed
-        .into_iter()
-        .map(|(_, line)| line.to_string())
-        .collect();
+    // 行は元のテキストから借りたまま並べ、入れ替える文字列 1 つにだけ書く（行ごとに写さない）
+    let lines: Vec<&str> = keyed.into_iter().map(|(_, line)| line).collect();
     splice(sheet, text, rows, &lines)
 }
 
@@ -540,15 +538,27 @@ fn join(cells: &[Cow<'_, str>], delimiter: Delimiter) -> String {
 ///
 /// 入れ替えたあとの行は「`rows` より前の行・`lines`・`rows` より後ろの行」。テキストが改行で終わるか
 /// どうかは保つ。ただし、空の行で終わるようになるときは改行で閉じる（閉じないと行にならないため）。
-fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Option<TextEdit> {
+fn splice(
+    sheet: &Sheet,
+    text: &str,
+    rows: Range<usize>,
+    lines: &[impl AsRef<str>],
+) -> Option<TextEdit> {
     let rows = clamp(sheet, rows);
+    // 入れる行と、それぞれの改行（と、空の行を閉じる改行）の分
+    let capacity = lines
+        .iter()
+        .map(|line| line.as_ref().len() + 1)
+        .sum::<usize>()
+        + 1;
     let (range, replacement) = if rows.end < sheet.row_count() {
         // 後ろに行が残る: 入れる行をそれぞれ改行で閉じる
         let range = sheet.row_start(rows.start)?..sheet.row_start(rows.end)?;
-        let mut replacement: String = lines
-            .iter()
-            .flat_map(|line| [line.as_str(), "\n"])
-            .collect();
+        let mut replacement = String::with_capacity(capacity);
+        for line in lines {
+            replacement.push_str(line.as_ref());
+            replacement.push('\n');
+        }
         // 空のテキスト（空の行 1 つ）の前に入れるときは、残る空の行を閉じる
         if sheet.text_len() == 0 && !lines.is_empty() {
             replacement.push('\n');
@@ -560,16 +570,16 @@ fn splice(sheet: &Sheet, text: &str, rows: Range<usize>, lines: &[String]) -> Op
         let total = kept + lines.len();
         let previous = kept.checked_sub(1).and_then(|row| sheet.row_range(row));
         let ends_blank = match lines.last() {
-            Some(line) => line.is_empty(),
+            Some(line) => line.as_ref().is_empty(),
             None => previous.as_ref().is_some_and(Range::is_empty),
         };
         let closed = total > 0 && (sheet.ends_with_newline() || (ends_blank && total > 1));
-        let mut replacement = String::new();
+        let mut replacement = String::with_capacity(capacity);
         for (index, line) in lines.iter().enumerate() {
             if kept > 0 || index > 0 {
                 replacement.push('\n');
             }
-            replacement.push_str(line);
+            replacement.push_str(line.as_ref());
         }
         if closed {
             replacement.push('\n');
