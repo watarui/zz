@@ -169,9 +169,10 @@ impl DefaultLineEndings {
 /// テキストの写しは持たず、行ごとのハッシュで保存のときの差分をとる。
 ///
 /// `Debug` は手書き: 行ごとのハッシュは本文から作った値なので、行の数だけを出す（調べる役にも立たない）。
-/// 改行ごとの改行コードと種類は決まった名前なので、そのまま出す
-/// （`OriginalLineEndings { lines: <3 lines>, endings: [(Crlf, Line), (Lf, Line)] }`。数は長い記録の形が上限で
-/// 切れても残るよう先に書く）
+/// 改行ごとの改行コードと種類は、改行コードと種類ごとの数にまとめる（1 行ずつ並べると、大きいファイルでは
+/// ログの上限で切れて何もわからない）。セルの中の改行は ` in cell` をつけて分ける（CSV / TSV で、行の区切りと
+/// セルの中で改行コードが違うのが、混在したファイルのよくある形なので）
+/// （`OriginalLineEndings { lines: <4 lines>, endings: <2 CRLF, 1 LF in cell> }`。行の数は先に書く）
 #[derive(Clone, PartialEq, Eq)]
 pub struct OriginalLineEndings {
     /// 改行ごとの改行コードと種類
@@ -184,8 +185,51 @@ impl std::fmt::Debug for OriginalLineEndings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OriginalLineEndings")
             .field("lines", &format_args!("<{} lines>", self.lines.len()))
-            .field("endings", &self.endings)
+            .field("endings", &EndingCounts(&self.endings))
             .finish()
+    }
+}
+
+/// 改行の記録の、改行コードと種類ごとの数（`Debug` だけに使う）。多い順に並べ、同じ数なら行の区切り・セルの中、
+/// LF・CRLF・CR の順。改行がなければ `<none>`
+struct EndingCounts<'a>(&'a [(LineEnding, BreakKind)]);
+
+impl std::fmt::Debug for EndingCounts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let index = |ending: LineEnding| match ending {
+            LineEnding::Lf => 0,
+            LineEnding::Crlf => 1,
+            LineEnding::Cr => 2,
+        };
+        let (mut line, mut in_cell) = ([0_usize; 3], [0_usize; 3]);
+        for &(ending, kind) in self.0 {
+            match kind {
+                BreakKind::Line => line[index(ending)] += 1,
+                BreakKind::InCell => in_cell[index(ending)] += 1,
+            }
+        }
+        let mut counts: Vec<(usize, LineEnding, &str)> = [(line, ""), (in_cell, " in cell")]
+            .into_iter()
+            .flat_map(|(counts, suffix)| {
+                LineEnding::ALL
+                    .into_iter()
+                    .map(move |ending| (counts[index(ending)], ending, suffix))
+            })
+            .filter(|&(count, ..)| count > 0)
+            .collect();
+        // 同じ数の並びは保つ（安定な並べ替え）
+        counts.sort_by_key(|&(count, ..)| std::cmp::Reverse(count));
+        if counts.is_empty() {
+            return f.write_str("<none>");
+        }
+        f.write_str("<")?;
+        for (position, (count, ending, suffix)) in counts.into_iter().enumerate() {
+            if position > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{count} {}{suffix}", ending.display_name())?;
+        }
+        f.write_str(">")
     }
 }
 
@@ -300,22 +344,40 @@ mod tests {
     }
 
     /// 改行の記録の `Debug`（保存した Event の Debug に入ってログに出る）は、行ごとのハッシュ（本文から作った値）を
-    /// 出さず、行の数だけを出す
+    /// 出さず、行の数だけを出す。改行は、改行コードと種類ごとの数にまとめる（多い順。セルの中は ` in cell`）
     #[test]
-    fn original_line_endings_debug_shows_only_the_number_of_lines() {
+    fn original_line_endings_debug_shows_only_counts() {
         let endings = vec![
             (LineEnding::Crlf, BreakKind::Line),
             (LineEnding::Lf, BreakKind::InCell),
+            (LineEnding::Crlf, BreakKind::Line),
         ];
-        let original = OriginalLineEndings::new("a\n\"b\nc\"", endings).unwrap();
+        let original = OriginalLineEndings::new("a\n\"b\nc\"\nd", endings).unwrap();
         let shown = format!("{original:?}");
         assert_eq!(
             shown,
-            "OriginalLineEndings { lines: <3 lines>, endings: [(Crlf, Line), (Lf, InCell)] }"
+            "OriginalLineEndings { lines: <4 lines>, endings: <2 CRLF, 1 LF in cell> }"
         );
         for hash in original.lines() {
             assert!(!shown.contains(&hash.to_string()), "{shown}");
         }
+        // 同じ数なら行の区切りが先で、LF・CRLF・CR の順
+        let endings = vec![
+            (LineEnding::Cr, BreakKind::InCell),
+            (LineEnding::Cr, BreakKind::Line),
+            (LineEnding::Lf, BreakKind::Line),
+        ];
+        let original = OriginalLineEndings::new("a\nb\nc\n", endings).unwrap();
+        assert_eq!(
+            format!("{original:?}"),
+            "OriginalLineEndings { lines: <3 lines>, endings: <1 LF, 1 CR, 1 CR in cell> }"
+        );
+        // 改行がなければ none
+        let original = OriginalLineEndings::new("abc", Vec::new()).unwrap();
+        assert_eq!(
+            format!("{original:?}"),
+            "OriginalLineEndings { lines: <1 lines>, endings: <none> }"
+        );
     }
 
     mod properties {
