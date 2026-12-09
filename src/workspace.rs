@@ -75,6 +75,7 @@ mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
+mod usage_write;
 
 use double_shift::DoubleShiftWatch;
 use huge_line::{HugeLineQueue, Opening};
@@ -144,6 +145,8 @@ pub struct Workspace {
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
+    /// 貯めた使用回数を一定の間隔で書き戻す処理
+    _writing_usage: Task<()>,
     /// ステータスバーで知らせたこと（古い順。画面を出さないテストで確かめる）
     #[cfg(test)]
     notices_shown: std::cell::RefCell<Vec<String>>,
@@ -212,6 +215,7 @@ impl Workspace {
             huge_lines: HugeLineQueue::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
+            _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
             config,
             keymap: None,
             host,
@@ -266,10 +270,14 @@ impl Workspace {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
             }),
-            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに書き出す
-            cx.on_release(|this, cx| this.persist_now(cx)),
+            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、セッションと使用回数を書き出す
+            cx.on_release(|this, cx| {
+                this.persist_now(cx);
+                this.write_usage_now(cx);
+            }),
             cx.on_app_quit(|this, cx| {
                 this.persist_now(cx);
+                this.write_usage_now(cx);
                 async {}
             }),
         ]

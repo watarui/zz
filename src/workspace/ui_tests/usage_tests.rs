@@ -4,9 +4,11 @@
 //! （`crate::usage_store`）はそれぞれのモジュールのテストにある。どのキーがどの鍵になるかは Core の Vim と表表示の
 //! テストにある。ここでは、ウインドウで打ったキー・確定した Ex コマンド・パレットで選んだものが貯める所に 1 回ずつ
 //! 入ること（再生の中と `:norm` が打つキーは入らない）と、貯めたものが表を開くときに外界（`MemoryHost`）の累計へ
-//! 書き戻され、読むだけの Markdown のタブに出ることを確かめる。
+//! 書き戻され、読むだけの Markdown のタブに出ることを確かめる。ほかに書き戻す時（一定の間隔ごと・ウインドウを
+//! 閉じた時・終了する時）も確かめる（間隔は時計を進めて待たない）。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::base::input::Copy;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -24,6 +26,7 @@ use crate::actions::{Save, SelectTab1, ToggleCommandPalette};
 use crate::host::memory::{MemoryHost, USAGE_TODAY};
 use crate::test_support::{keys, primary};
 use crate::workspace::Workspace;
+use crate::workspace::usage_write::USAGE_WRITE_INTERVAL;
 
 /// 表の見出し（テストは英語で動く）
 const HEADING: &str = "# Usage\n";
@@ -489,4 +492,82 @@ fn commands_handled_upstream_are_not_counted(cx: &mut TestAppContext) {
     ] {
         assert_eq!(section(&totals, part), Vec::<String>::new(), "{part:?}");
     }
+}
+
+// ---- 書き戻す時 ----
+
+/// 時間を `by` だけ進める（書き戻しの間隔が来れば、裏の書き戻しまで済ませる）
+fn advance(cx: &mut VisualTestContext, by: Duration) {
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
+}
+
+/// 貯めたものは一定の間隔ごとに外界の累計へ書き戻す（間隔が来るまでは書かない）。書いたら貯める所は空になり、
+/// 次の間隔では、そのあとに数えたものを足す
+#[gpui_kit::test]
+fn counts_are_written_back_at_intervals(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_file(cx, "/w/a.txt", "abc\n");
+    keys(cx, "x");
+    advance(
+        cx,
+        USAGE_WRITE_INTERVAL.saturating_sub(Duration::from_secs(1)),
+    );
+    assert_eq!(host.usage(), UsageTotals::default(), "まだ書かない");
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(host.usage().since(), Some(USAGE_TODAY));
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
+    assert_eq!(
+        section(&tallied(cx), UsageSection::Vim),
+        Vec::<String>::new(),
+        "書いたら空"
+    );
+    keys(cx, "x");
+    advance(cx, USAGE_WRITE_INTERVAL);
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 2);
+}
+
+/// 間隔が来ても、何も数えていなければ書かない（累計のファイルを作らない）
+#[gpui_kit::test]
+fn nothing_is_written_at_intervals_when_nothing_was_counted(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_, cx) = open_with(cx, &host, None, without_vim());
+    advance(cx, USAGE_WRITE_INTERVAL + Duration::from_secs(1));
+    assert_eq!(host.usage(), UsageTotals::default());
+}
+
+/// 間隔ごとの書き戻しに失敗したら、貯める所へ戻し（知らせない）、次の間隔で、そのあとに数えたものと合わせて書く
+#[gpui_kit::test]
+fn a_failed_write_at_an_interval_is_written_next_time(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abcd\n");
+    host.set_usage_writable(false);
+    keys(cx, "x");
+    advance(cx, USAGE_WRITE_INTERVAL);
+    assert_eq!(host.usage(), UsageTotals::default());
+    assert_eq!(section(&tallied(cx), UsageSection::Vim), ["\"N x\" = 1"]);
+    assert_eq!(last_notice(&workspace, cx), None, "知らせない");
+    host.set_usage_writable(true);
+    keys(cx, "x");
+    advance(cx, USAGE_WRITE_INTERVAL);
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 2);
+}
+
+/// 終了する時に、貯めたものをその場で書き戻す（`Workspace` を持ったままにして、消える時の書き戻しと分ける）
+#[gpui_kit::test]
+fn counts_are_written_back_when_quitting(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abc\n");
+    keys(cx, "x");
+    cx.quit();
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
+    drop(workspace);
+}
+
+/// ウインドウを閉じた時（`Workspace` が消える時）に、貯めたものをその場で書き戻す
+#[gpui_kit::test]
+fn counts_are_written_back_when_the_window_closes(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abc\n");
+    keys(cx, "x");
+    drop(workspace);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
 }

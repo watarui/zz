@@ -112,6 +112,11 @@ pub struct TakenUsage {
 }
 
 impl TakenUsage {
+    /// 何も数えていないか（書き戻すものがない）
+    pub fn is_empty(&self) -> bool {
+        self.app.is_empty() && self.vim.is_empty() && self.sheet_ex.is_empty()
+    }
+
     /// 書き戻す形（名前の文字列）にする。アプリのコマンドは `CommandId::as_str`、Vim のキーは Vim の節、Ex コマンドは
     /// Ex の節に `VimUse::usage_name`、表表示の Ex は一覧の行の名前
     pub fn delta(&self) -> UsageDelta {
@@ -254,6 +259,20 @@ mod tests {
             tally(cx).count_command(CommandId::Save);
             assert_eq!(tally(cx).take(), None);
         });
+    }
+
+    /// 何も数えていなければ、取り出したものは空（書き戻さない）。どの節でも 1 つ数えれば空でない
+    #[test]
+    fn taken_usage_is_empty_until_something_is_counted() {
+        let mut tally = UsageTally::default();
+        assert!(tally.take().expect("counting").is_empty());
+        tally.count_command(CommandId::Save);
+        assert!(!tally.take().expect("counting").is_empty());
+        tally.count_vim(VimUse::Ex("w"));
+        assert!(!tally.take().expect("counting").is_empty());
+        tally.count_sheet_ex("B11");
+        assert!(!tally.take().expect("counting").is_empty());
+        assert!(tally.take().expect("counting").is_empty());
     }
 
     /// 足し算は飽和する（回数が溢れてもアプリを落とさない）
