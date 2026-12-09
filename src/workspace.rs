@@ -275,11 +275,11 @@ impl Workspace {
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、セッションと使用回数を書き出す
             cx.on_release(|this, cx| {
                 this.persist_now(cx);
-                this.write_usage_now(cx);
+                this.write_usage_now("close", cx);
             }),
             cx.on_app_quit(|this, cx| {
                 this.persist_now(cx);
-                this.write_usage_now(cx);
+                this.write_usage_now("quit", cx);
                 async {}
             }),
         ]
@@ -382,7 +382,10 @@ impl Workspace {
     fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let totals = match crate::usage::tally(cx).take() {
             Some(taken) => match self.host.merge_usage(&taken.delta()) {
-                Ok(totals) => totals,
+                Ok(totals) => {
+                    usage_write::log_saved("table", &taken);
+                    totals
+                }
                 Err(error) => {
                     crate::usage::tally(cx).put_back(taken);
                     log::warn!("usage.save_failed error={}", crate::logger::value(&error));

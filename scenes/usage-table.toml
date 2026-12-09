@@ -1,0 +1,56 @@
+# 使用回数の表（cargo xtask shot usage-table）。Vim のキーと Ex コマンドを打ち、パレットで表示を切り替えてから
+# 表を開く。書き戻した名前の数（ログの `names=`）で、どれも 1 回ずつ数えたことを確かめる: Vim の `d`（Normal と
+# オペレータのあと）と `:`、Ex の `w`、パレットを開くコマンド、行番号の表示の切り替え、表を開くコマンドの 7 つ。
+# 一時フォルダを HOME にして、開発のビルドで動くので、書くのは一時フォルダの `usage.dev.toml`
+about = "Vim で dd と :w を打ち、パレットで行番号の表示を 2 回切り替えてから zz: show usage を選ぶと、使用回数の表が読むだけの Markdown のプレビューのタブに開く。頭に数え始めた日（今日）と、一覧ごとの「行の数 / 0 回の数」が出る（アプリ・Ex・Vim のどれも、使ったものの分だけ 0 回が減っている）。どの一覧も 0 回の行が先。G で末尾へ動くと、Vim のキーの表の最後に使った : （計 1。N 1）と d（計 2。N 1・O 1）が並び、そのあとに「数えていないもの」（表の外のキー・上流のコマンドなど）が続く"
+open = ["a.txt"]
+
+[[file]]
+name = "a.txt"
+lines = 20
+
+[[step]]
+keys = "dd"
+after = 200
+
+[[step]]
+keys = ":w<CR>"
+after = 300
+
+# 行番号の表示を 2 回切り替える（元に戻る）
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "toggle line numbers<CR>"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "toggle line numbers<CR>"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "show usage<CR>"
+
+[[step]]
+wait_log = "usage.saved at=table names=7"
+
+[[step]]
+wait = 500
+
+[[step]]
+shot = "table"
+
+[[step]]
+keys = "G"
+after = 300
+
+[[step]]
+shot = "bottom"

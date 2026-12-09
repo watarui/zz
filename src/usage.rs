@@ -110,6 +110,11 @@ impl TakenUsage {
         self.app.is_empty() && self.vim.is_empty() && self.sheet_ex.is_empty()
     }
 
+    /// 数えた名前の数（どの節も合わせて。回数ではない）
+    pub fn len(&self) -> usize {
+        self.app.len() + self.vim.len() + self.sheet_ex.len()
+    }
+
     /// 書き戻す形（名前の文字列）にする。アプリのコマンドは `CommandId::as_str`、Vim のキーは Vim の節、Ex コマンドは
     /// Ex の節に `VimUse::usage_name`、表表示の Ex は一覧の行の名前
     pub fn delta(&self) -> UsageDelta {
@@ -179,6 +184,7 @@ mod tests {
         tally.count_vim(VimUse::Ex("w"));
         tally.count_sheet_ex("B11");
         let taken = tally.take().expect("counting");
+        assert_eq!(taken.len(), 6, "名前の数");
         let totals = totals(&taken);
         for (section, name, count) in [
             (UsageSection::App, "file.save", 2),
