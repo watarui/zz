@@ -552,6 +552,39 @@ fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
     assert_eq!(taken(&events), [format!("run {}", NewTab.name())]);
 }
 
+/// 一覧の名前・別名をそのまま打って Enter を押すと、打ったとおりのコマンドを Vim に渡す（`:set syntax` で
+/// `:set wrap` を渡さない）。同じ意味の別名（`set nu`・`bN`）は一覧の行の名前で渡す。一覧のどの名前・どの別名でも
+/// そうなることは `zz-core` の `app::ex_palette` のテストが総なめで確かめる
+#[gpui_kit::test]
+fn ex_enter_hands_over_the_command_as_typed(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: commands(),
+    };
+    let (view, events, cx) = open(cx, content);
+    for (typed, handed) in [
+        ("set syntax", "set syntax"),
+        ("set nosyntax", "set nosyntax"),
+        ("set nowrap", "set nowrap"),
+        ("set list", "set list"),
+        ("set number", "set number"),
+        ("set nu", "set number"),
+        ("bN", "bp"),
+        ("&&", "&&"),
+        ("10", "10"),
+    ] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.state
+                    .update(cx, |state, cx| state.set_query("", window, cx));
+            });
+        });
+        input(cx, typed);
+        press(cx, "enter");
+        assert_eq!(taken(&events), [format!("ex {handed}")], "{typed}");
+    }
+}
+
 /// 入力が空のコマンドパレットは、最近使ったので上に来ている行の右に `recently used` と添える。打ち始めたら添えない
 #[gpui_kit::test]
 fn recent_commands_are_marked_while_the_query_is_empty(cx: &mut TestAppContext) {

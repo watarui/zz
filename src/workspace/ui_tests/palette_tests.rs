@@ -634,6 +634,30 @@ fn vim_colon_opens_the_palette_and_escape_also_closes_the_command_line(cx: &mut 
     );
 }
 
+/// `:` のパレットで一覧の行と同じ名前の `:set` を打って Enter を押すと、打ったとおりに切り替わる
+/// （`:set nowrap` で折り返しが切れる。`:set syntax`・`:set nosyntax`・`:set list`・`:set number` では、
+/// 一覧の先頭の `:set wrap` を走らせて折り返しを入れたりしない）
+#[gpui_kit::test]
+fn vim_colon_palette_runs_the_set_command_as_typed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    assert_eq!(soft_wraps(&workspace, cx), [true]);
+    let run = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+        assert!(!palette_open(&workspace, cx), "{command}");
+    };
+    run(cx, "set nowrap");
+    assert_eq!(soft_wraps(&workspace, cx), [false], "set nowrap");
+    for command in ["set syntax", "set nosyntax", "set list", "set number"] {
+        run(cx, command);
+        assert_eq!(soft_wraps(&workspace, cx), [false], "{command}");
+    }
+    run(cx, "set wrap");
+    assert_eq!(soft_wraps(&workspace, cx), [true], "set wrap");
+}
+
 #[gpui_kit::test]
 fn vim_colon_palette_hands_the_command_to_vim(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
