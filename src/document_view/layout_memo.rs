@@ -1,4 +1,5 @@
-//! 配置の覚え: エディタコンポーネントが最後に配置したものから求めた値を、配置が変わるまで覚える。
+//! 配置の覚え: エディタコンポーネントが最後に配置したものから求めた値を、配置が変わるまで覚える。見えている行に
+//! 長い行があるか（[`shows_long_line`]）もここで読む。
 //!
 //! 本文に重ねて描くもの（検索の一致の塗り・カーソル）は、描くたびにエディタコンポーネントに位置を尋ねる。
 //! 尋ねる手間は行頭からの長さに比例する（折り返さない長い行の終わりの方では 1 回で数十ミリ秒）ので、配置が
@@ -13,6 +14,8 @@
 //!   覚えたものを使う（スクロールは次の配置で効くので、配置はまだ前のまま）。ほかが違えばその場で求めて覚えない。
 //!
 //! 検索の塗りが長い行にある編集のフレームだけ、見えているバイトの範囲を 2 回求める（描く前と配置のあと）。
+//!
+//! 値の求め方は使う側が渡す（見えているバイトの範囲は `match_marks` の `visible_bytes`、カーソルの枠は `cursor`）。
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -21,7 +24,21 @@ use std::rc::Rc;
 use gpui_kit::base::input::EditorState;
 use gpui_kit::{Bounds, Pixels};
 
-use super::match_marks::{VisibleBytes, visible_bytes};
+use crate::rope_text::RopeText;
+
+/// 見えている行ごとの、行の番号（折り返す前の行）と見えているバイトの範囲
+pub(super) type VisibleBytes = Vec<(usize, Range<usize>)>;
+
+/// エディタコンポーネントが最後に配置した見えている行に、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より
+/// 長い行）があるか。配置の前は `false`。行頭の位置だけで決めるので、覚えなくても軽い。
+///
+/// 長い行が見えている間は、行頭からの長さに比例して重くなるもの（角を丸める・カーソルの点滅で描き直し続ける）を
+/// しない
+pub(super) fn shows_long_line(state: &EditorState) -> bool {
+    state
+        .visible_row_range()
+        .is_some_and(|rows| zz_core::layout::has_long_line(&RopeText(state.text()), rows))
+}
 
 /// 配置を読む時
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +125,7 @@ impl<T> Default for Slot<T> {
 struct Memo {
     /// 覚えた値を求めたときの印（配置のあとに覚えたもの）
     stamp: Option<LayoutStamp>,
-    /// 見えている行ごとの見えているバイトの範囲（[`visible_bytes`]）
+    /// 見えている行ごとの見えているバイトの範囲
     visible: Slot<Option<VisibleBytes>>,
     /// カーソルの枠と文字の幅（カーソルの文字ごと）
     cursor: Slot<(CursorKey, Option<CursorBox>)>,
@@ -128,20 +145,15 @@ impl Memo {
 pub(super) struct LayoutMemo(Rc<RefCell<Memo>>);
 
 impl LayoutMemo {
-    /// 見えている行ごとの、見えているバイトの範囲（[`visible_bytes`]）
+    /// 見えている行ごとの、見えているバイトの範囲。同じ配置で求めたものがなければ `compute` で求める
     pub(super) fn visible_bytes(
         &self,
         state: &EditorState,
         phase: LayoutPhase,
+        compute: impl FnOnce() -> Option<VisibleBytes>,
     ) -> Option<VisibleBytes> {
         let stamp = LayoutStamp::of(state);
-        self.read(
-            &stamp,
-            phase,
-            |memo| &mut memo.visible,
-            |_| true,
-            || visible_bytes(state),
-        )
+        self.read(&stamp, phase, |memo| &mut memo.visible, |_| true, compute)
     }
 
     /// カーソルの文字（`offset..next`）の枠と幅。配置のあとに読む。前に求めたのと同じ文字で配置も同じなら、

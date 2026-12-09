@@ -36,7 +36,7 @@ use zz_core::vim::SearchHighlight;
 use super::DocumentView;
 use super::editor::editor_background;
 use super::find_bar::FindBarView;
-use super::layout_memo::{LayoutMemo, LayoutPhase};
+use super::layout_memo::{LayoutMemo, LayoutPhase, VisibleBytes, shows_long_line};
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
@@ -146,9 +146,6 @@ pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pix
     Some(text)
 }
 
-/// 見えている行ごとの、行の番号と見えているバイトの範囲
-pub(super) type VisibleBytes = Vec<(usize, Range<usize>)>;
-
 /// 見えている行ごとの、見えているバイトの範囲（エディタコンポーネントが最後に配置したもの）。
 ///
 /// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
@@ -186,17 +183,6 @@ pub(super) fn visible_bytes_where(
         })
         .collect();
     Some(bytes)
-}
-
-/// エディタコンポーネントが最後に配置した見えている行に、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より
-/// 長い行）があるか。配置の前は `false`。
-///
-/// 長い行が見えている間は、行頭からの長さに比例して重くなるもの（角を丸める・カーソルの点滅で描き直し続ける）を
-/// しない
-pub(super) fn shows_long_line(state: &EditorState) -> bool {
-    state
-        .visible_row_range()
-        .is_some_and(|rows| zz_core::layout::has_long_line(&RopeText(state.text()), rows))
 }
 
 /// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）
@@ -347,7 +333,10 @@ impl MatchMarks {
             &text,
             &lines,
             drawn.as_ref().and_then(|drawn| drawn.sought.as_deref()),
-            || self.layout.visible_bytes(state, phase),
+            || {
+                self.layout
+                    .visible_bytes(state, phase, || visible_bytes(state))
+            },
         );
         let (sought, shown) = match long {
             Some(long) => (Some(long.sought), long.shown),
