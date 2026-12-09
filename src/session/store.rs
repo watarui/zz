@@ -158,7 +158,7 @@ impl Store {
                 // 移せなければ、本文だけを移して続ける
                 Err(error) => {
                     log::warn!(
-                        "session.read_failed name={FILE_NAME} error={}",
+                        "session.read_failed name={FILE_NAME} reason=io error={}",
                         crate::logger::value(&error)
                     );
                     self.keep_texts_aside();
@@ -171,7 +171,12 @@ impl Store {
             let session = match read_json(&bytes, &self.folder, languages) {
                 Ok(session) => session,
                 Err(error) => {
+                    // 誤りの文は、誤った所の値（パスや本文）を引くことがあるので trace の行にだけ
                     log::warn!(
+                        "session.read_failed name={FILE_NAME} reason={}",
+                        error.log_reason()
+                    );
+                    log::trace!(
                         "session.read_failed name={FILE_NAME} error={}",
                         crate::logger::value(&error)
                     );

@@ -40,22 +40,49 @@ fn load_list<T: DeserializeOwned>(name: &str) -> Vec<T> {
     path(name).map_or_else(Vec::new, |path| match read(&path) {
         Ok(items) => items,
         Err(error) => {
-            log::warn!(
-                "recent.read_failed name={} error={}",
-                crate::logger::file_value(&path),
-                crate::logger::value(error)
-            );
+            log_read_failed(&path, &error);
             Vec::new()
         }
     })
 }
 
+/// 一覧を読めなかったわけ
+#[derive(Debug)]
+enum ReadError {
+    /// 読めない（OS のエラー）
+    Io(std::io::Error),
+    /// JSON として読めない・文字列の配列でない（誤りの文は、誤った所の値（パスなど）を引くことがある）
+    Json(serde_json::Error),
+}
+
+/// 読めなかったことを書く: `warn` の行には種類と、JSON なら行・列だけ（`reason=syntax line=1 column=12`）。
+/// JSON の誤りの文（パスを引くことがある）は `trace` の行にだけ書く
+fn log_read_failed(path: &Path, error: &ReadError) {
+    let name = crate::logger::file_value(path);
+    match error {
+        ReadError::Io(error) => log::warn!(
+            "recent.read_failed name={name} reason=io error={}",
+            crate::logger::value(error)
+        ),
+        ReadError::Json(error) => {
+            log::warn!(
+                "recent.read_failed name={name} reason={}",
+                crate::logger::json_error(error)
+            );
+            log::trace!(
+                "recent.read_failed name={name} error={}",
+                crate::logger::value(error)
+            );
+        }
+    }
+}
+
 /// 一覧を読む。ないときは空。壊れていれば理由
-fn read<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, ReadError> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(ReadError::Json),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(ReadError::Io(error)),
     }
 }
 
@@ -91,21 +118,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE_NAME);
-        assert_eq!(read::<PathBuf>(&path), Ok(Vec::new()));
+        assert_eq!(read::<PathBuf>(&path).unwrap(), Vec::<PathBuf>::new());
         std::fs::write(&path, r#"["/w/a.txt","/w/b.txt"]"#).unwrap();
         assert_eq!(
-            read(&path),
-            Ok(vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")])
+            read::<PathBuf>(&path).unwrap(),
+            vec![PathBuf::from("/w/a.txt"), PathBuf::from("/w/b.txt")]
         );
         std::fs::write(&path, r#"["/w/a.txt","#).unwrap();
         assert!(read::<PathBuf>(&path).is_err());
         // コマンドの ID の一覧も同じ形（文字列の配列）
         std::fs::write(&path, r#"["tab.close","zz.open_log"]"#).unwrap();
         assert_eq!(
-            read::<String>(&path),
-            Ok(vec!["tab.close".to_string(), "zz.open_log".to_string()])
+            read::<String>(&path).unwrap(),
+            vec!["tab.close".to_string(), "zz.open_log".to_string()]
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 読めない一覧の `warn` の行は、JSON の誤りの種類と行・列だけで、誤りの文（誤った所の値を引く）を書かない。
+    /// 全文は `trace` の行にだけ出る
+    #[test]
+    fn a_broken_list_logs_the_kind_and_position_without_the_values() {
+        let dir = std::env::temp_dir().join(format!("zz-recent-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, r#"["/w/secret-dir/a.txt", 3]"#).unwrap();
+        let error = read::<PathBuf>(&path).unwrap_err();
+        assert!(
+            error_text(&error).contains("invalid type: integer `3`"),
+            "{error:?}"
+        );
+        let lines = crate::test_support::capture_log(|| log_read_failed(&path, &error));
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| (line.level, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts[0],
+            (
+                log::Level::Warn,
+                "recent.read_failed name=recent.json reason=data line=1 column=25"
+            )
+        );
+        assert_eq!(texts[1].0, log::Level::Trace);
+        assert!(
+            texts[1].1.contains("invalid type: integer `3`"),
+            "{texts:?}"
+        );
+        assert_eq!(texts.len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn error_text(error: &ReadError) -> String {
+        match error {
+            ReadError::Io(error) => error.to_string(),
+            ReadError::Json(error) => error.to_string(),
+        }
     }
 
     /// コマンドの ID でないものは読み飛ばし、残りを新しい順のまま読む

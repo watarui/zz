@@ -26,7 +26,10 @@
 //!   `zz_core::user_text` の型が、`trace` のときだけ中身を見せる。場面の `never_log` が、目印の文字が `trace` で
 //!   ないログに 1 度も出ないことを見張る
 //! - `error=` の値に書いてよいのは OS のエラー（`io::Error`）と、zz のエラー型のうちパスや利用者の文字を含まない
-//!   ものだけ（利用者に見せるエラーの文は、知らせの行がひな形だけを書く）
+//!   ものだけ（利用者に見せるエラーの文は、知らせの行がひな形だけを書く）。JSON・TOML・正規表現の誤りの文（serde・
+//!   toml・regex の `Display`）は、誤った所の値やキーの名前を引くので、`debug` 以上の行には書かない。種類と、あれば
+//!   ファイルの行・列だけを `reason=` に書き（JSON は [`json_error`]）、全文は同じ名前の `trace` の行に書く。
+//!   設定ファイル・テーマ・言語の定義の中身（キーの名前・値・フォントの名前）も、利用者の文字と同じに扱う
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -147,6 +150,19 @@ pub fn value(text: impl std::fmt::Display) -> String {
 /// `info` 以上のログに書くファイルの値: ファイルの名前だけ（[`name_of`]）を [`value`] の形にしたもの
 pub fn file_value(path: &Path) -> String {
     value(name_of(path))
+}
+
+/// `debug` 以上のログに書く JSON の誤り: 種類（`syntax`・`data`（形が合わない）・`eof`（途中で終わった）・`io`）と
+/// 1 始まりの行・列だけ（`reason=` の値として `reason=data line=3 column=17` と書く）。`serde_json` の誤りの文は、
+/// 誤った所の値（`invalid type: string "…"`）を引くので書かない
+pub fn json_error(error: &serde_json::Error) -> String {
+    let kind = match error.classify() {
+        serde_json::error::Category::Io => "io",
+        serde_json::error::Category::Syntax => "syntax",
+        serde_json::error::Category::Data => "data",
+        serde_json::error::Category::Eof => "eof",
+    };
+    format!("{kind} line={} column={}", error.line(), error.column())
 }
 
 /// [`shape`] の上限（バイト）。超えた分は作らずに [`CUT`] を付ける

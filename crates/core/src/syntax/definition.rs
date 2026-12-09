@@ -66,6 +66,19 @@ pub enum LanguageDefinitionError {
 }
 
 impl LanguageDefinitionError {
+    /// 誤りの種類（ログの値。キーの名前や TOML の誤りの文のような、定義ファイルの中身は含まない）
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Toml(_) => "toml",
+            Self::MissingName => "missing_name",
+            Self::UnknownKey(_) => "unknown_key",
+            Self::Invalid(_) => "invalid",
+            Self::Regex { .. } => "regex",
+            Self::SeveralEngines => "several_engines",
+        }
+    }
+
     /// 利用者に見せる文
     #[must_use]
     pub fn message(&self) -> Message {
@@ -509,6 +522,32 @@ grammar = "bash"
             error("name = \"A\"\nfirst_line = \"(\""),
             LanguageDefinitionError::Regex { key, .. } if key == "first_line"
         ));
+    }
+
+    /// 誤りの種類（ログの値）は決まった語だけで、書いたキーの名前や値を含まない
+    #[test]
+    fn the_kind_of_a_mistake_holds_no_written_text() {
+        let error = |text: &str| LanguageDefinition::parse(text).unwrap_err();
+        let kinds = [
+            error("name = 'secret"),
+            error("extensions = ['secret']"),
+            error("name = 'A'\nsecret = 1"),
+            error("name = 'A'\nextensions = 'secret'"),
+            error("name = 'A'\nfirst_line = '(secret'"),
+            error("name = 'A'\ngrammar = 'json'\ntable = ','"),
+        ]
+        .map(|error| error.kind());
+        assert_eq!(
+            kinds,
+            [
+                "toml",
+                "missing_name",
+                "unknown_key",
+                "invalid",
+                "regex",
+                "several_engines"
+            ]
+        );
     }
 
     #[test]

@@ -515,6 +515,18 @@ enum ReadError {
     Text { id: String, file: String },
 }
 
+impl ReadError {
+    /// ログの `debug` 以上の行に書くわけ（`reason=` の値）: JSON の誤りは種類と行・列、版は書いてあった版の数、
+    /// 本文のタブは種類だけ。JSON の誤りの文と、書いてあった ID・本文のファイルの名前は書かない
+    fn log_reason(&self) -> String {
+        match self {
+            Self::Json(error) => crate::logger::json_error(error),
+            Self::Version(found) => format!("version found={found}"),
+            Self::Text { .. } => "bad_text_entry".to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -812,7 +812,7 @@ fn a_chosen_theme_is_named_only_when_it_is_bundled(cx: &mut TestAppContext) {
             "palette.closed by=chosen".to_string(),
         ]
     );
-    cx.update(|_, cx| assert_eq!(crate::theme::register(SECRET_THEME, cx), Ok(())));
+    cx.update(|_, cx| crate::theme::register(SECRET_THEME, cx).unwrap());
     let user = capture_log(|| {
         act(cx, SelectTheme);
         let names = theme_names(cx);

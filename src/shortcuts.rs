@@ -78,7 +78,18 @@ fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
 struct Loader<'a> {
     cx: &'a App,
     bindings: Vec<KeyBinding>,
-    problems: Vec<String>,
+    problems: Vec<BindProblem>,
+}
+
+/// 割り当てられなかったもの（[`Loader`]）
+#[derive(Debug, PartialEq, Eq)]
+struct BindProblem {
+    /// コマンドの ID（表の名前）
+    command: &'static str,
+    /// 読めなかった所: `context`（文脈の書き方）か `keystroke`（キーの書き方）
+    part: &'static str,
+    /// 理由の文（書いた文脈・キーを引く）
+    text: String,
 }
 
 impl<'a> Loader<'a> {
@@ -101,8 +112,11 @@ impl<'a> Loader<'a> {
         let predicate = match context.map(KeyBindingContextPredicate::parse).transpose() {
             Ok(predicate) => predicate.map(Rc::new),
             Err(error) => {
-                self.problems
-                    .push(format!("{id}: context {context:?}: {error}"));
+                self.problems.push(BindProblem {
+                    command: id,
+                    part: "context",
+                    text: format!("{id}: context {context:?}: {error}"),
+                });
                 return;
             }
         };
@@ -116,12 +130,16 @@ impl<'a> Loader<'a> {
                 self.cx,
             ) {
                 Ok(binding) => self.bindings.push(binding),
-                Err(error) => self.problems.push(format!("{id}: {keystroke:?}: {error}")),
+                Err(error) => self.problems.push(BindProblem {
+                    command: id,
+                    part: "keystroke",
+                    text: format!("{id}: {keystroke:?}: {error}"),
+                }),
             }
         }
     }
 
-    fn finish(self) -> (Vec<KeyBinding>, Vec<String>) {
+    fn finish(self) -> (Vec<KeyBinding>, Vec<BindProblem>) {
         (self.bindings, self.problems)
     }
 }
@@ -133,7 +151,7 @@ fn key_bindings(
     replaced: &Shortcuts,
     os: Os,
     cx: &App,
-) -> (Vec<KeyBinding>, Vec<String>) {
+) -> (Vec<KeyBinding>, Vec<BindProblem>) {
     let mut loader = Loader::new(cx);
     for command in commands {
         if replaced.contains_key(&command.id) {
@@ -155,7 +173,7 @@ fn user_bindings(
     commands: &[CommandRow],
     shortcuts: &Shortcuts,
     cx: &App,
-) -> (Vec<KeyBinding>, Vec<String>) {
+) -> (Vec<KeyBinding>, Vec<BindProblem>) {
     let mut loader = Loader::new(cx);
     for command in commands {
         let Some(strokes) = shortcuts.get(&command.id) else {
@@ -281,19 +299,33 @@ fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     // 表の既定のキーを割り当てられないのは不具合。利用者の書いたキーを読めないのは設定の誤り（外の事情）
     for problem in &problems {
         log::error!(
-            "keys.bind_failed source=default problem={}",
-            crate::logger::value(problem)
+            "keys.bind_failed source=default command={} part={} problem={}",
+            problem.command,
+            problem.part,
+            crate::logger::value(&problem.text)
         );
     }
-    for problem in &user_problems {
-        log::warn!(
-            "keys.bind_failed source=user problem={}",
-            crate::logger::value(problem)
-        );
-    }
+    log_user_problems(&user_problems);
     cx.bind_keys(defaults);
     cx.bind_keys(user.iter().cloned());
     cx.set_global(UserKeys::new(user));
+}
+
+/// 利用者の書いたキーを割り当てられなかったことを書く: `warn` の行にはコマンドの ID と読めなかった所だけ。
+/// 理由の文は書いたキーを引くので、同じ名前の `trace` の行にだけ書く
+fn log_user_problems(problems: &[BindProblem]) {
+    for problem in problems {
+        log::warn!(
+            "keys.bind_failed source=user command={} part={}",
+            problem.command,
+            problem.part
+        );
+        log::trace!(
+            "keys.bind_failed source=user command={} problem={}",
+            problem.command,
+            crate::logger::value(&problem.text)
+        );
+    }
 }
 
 #[cfg(test)]
@@ -461,7 +493,7 @@ mod tests {
     /// 表から作る、その OS の割り当て（割り当てる順）
     fn bindings(os: Os, cx: &App) -> Vec<KeyBinding> {
         let (bindings, problems) = key_bindings(&registry::commands(), &Shortcuts::new(), os, cx);
-        assert_eq!(problems, Vec::<String>::new(), "{os:?}");
+        assert_eq!(problems, Vec::<BindProblem>::new(), "{os:?}");
         bindings
     }
 
@@ -484,6 +516,36 @@ mod tests {
         binding.predicate().map(|predicate| predicate.to_string())
     }
 
+    /// 割り当てられなかった利用者のキーは、`warn` の行にコマンドの ID と読めなかった所だけを書き、書いたキーは
+    /// `trace` の行にだけ出る
+    #[gpui_kit::test]
+    fn a_user_key_that_cannot_be_bound_is_logged_without_the_key(cx: &mut TestAppContext) {
+        let problems = cx.update(|cx| {
+            let commands = registry::commands();
+            let mut loader = Loader::new(cx);
+            loader.load(&commands[0], None, ["secret-x"]);
+            loader.finish().1
+        });
+        let command = registry::commands()[0].id.as_str();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].part, "keystroke");
+        let lines = crate::test_support::capture_log(|| log_user_problems(&problems));
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| (line.level, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts[0],
+            (
+                log::Level::Warn,
+                format!("keys.bind_failed source=user command={command} part=keystroke").as_str()
+            )
+        );
+        assert_eq!(texts[1].0, log::Level::Trace);
+        assert!(texts[1].1.contains("secret-x"), "{texts:?}");
+        assert_eq!(texts.len(), 2);
+    }
+
     /// 表のキーと文脈に書き間違いがない（どちらの OS でも、すべて GPUI の割り当てになる）
     #[gpui_kit::test]
     fn every_key_of_the_table_loads_on_both_oses(cx: &mut TestAppContext) {
@@ -496,7 +558,7 @@ mod tests {
                     .map(|binding| binding.contexts.len() * os_keys(binding.keys, os).len())
                     .sum();
                 let (bindings, problems) = key_bindings(&commands, &Shortcuts::new(), os, cx);
-                assert_eq!(problems, Vec::<String>::new(), "{os:?}");
+                assert_eq!(problems, Vec::<BindProblem>::new(), "{os:?}");
                 assert_eq!(bindings.len(), expected, "{os:?}");
             }
         });

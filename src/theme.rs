@@ -458,13 +458,18 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
     let mut problems = Vec::new();
     for path in theme_files(dir) {
         let loaded = std::fs::read_to_string(&path)
-            .map_err(|error| error.to_string())
+            .map_err(ThemeError::Io)
             .and_then(|text| register(&text, cx));
         if let Err(error) = loaded {
-            // ふだんも残る行にはファイルの名前だけを書く（フォルダの名前は知らせの文面にだけ）
+            // ふだんも残る行にはファイルの名前と誤りの種類だけを書く（フォルダの名前と誤りの文は知らせの文面と
+            // trace の行にだけ）
+            let name = crate::logger::file_value(&path);
             log::warn!(
-                "theme.load_failed name={} error={}",
-                crate::logger::file_value(&path),
+                "theme.load_failed name={name} reason={}",
+                error.log_reason()
+            );
+            log::trace!(
+                "theme.load_failed name={name} error={}",
                 crate::logger::value(&error)
             );
             problems.push(message!("Cannot read theme {}: {}", path.display(), error));
@@ -474,6 +479,11 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
         if let Err(error) = register(text, cx) {
             // 同梱のテーマはテストで読めることを確かめてあるので、読めなければ不具合
             log::error!(
+                "theme.load_failed name={} builtin=true reason={}",
+                crate::logger::value(name),
+                error.log_reason()
+            );
+            log::trace!(
                 "theme.load_failed name={} builtin=true error={}",
                 crate::logger::value(name),
                 crate::logger::value(&error)
@@ -512,13 +522,50 @@ pub(crate) fn is_bundled(name: &str) -> bool {
     })
 }
 
+/// テーマファイルを読めなかったわけ（[`load_from`]）。知らせの文には全文（[`std::fmt::Display`]）を入れ、ログの
+/// `debug` 以上の行には種類と位置（[`Self::log_reason`]）だけを書く
+#[derive(Debug)]
+pub(crate) enum ThemeError {
+    /// 読めない（OS のエラー）
+    Io(std::io::Error),
+    /// JSON として読めない・テーマの形に合わない（誤りの文は、誤った所の値を引くことがある）
+    Json(serde_json::Error),
+    /// gpui-component のそのほかの誤り（今は JSON の誤りしか返さない。文はログに書かない）
+    Other(String),
+}
+
+impl ThemeError {
+    /// ログの `reason=` の値: `io error="…"`（OS のエラー）・`syntax line=3 column=7`・`other`
+    fn log_reason(&self) -> String {
+        match self {
+            Self::Io(error) => format!("io error={}", crate::logger::value(error)),
+            Self::Json(error) => crate::logger::json_error(error),
+            Self::Other(_) => "other".to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => error.fmt(f),
+            Self::Json(error) => error.fmt(f),
+            Self::Other(error) => error.fmt(f),
+        }
+    }
+}
+
 /// テーマファイル 1 つ分を登録する（gpui-component のテーマと、zz だけが読む色）。
 /// テストでは、設定フォルダに置く代わりにこれでテーマを足す
-pub(crate) fn register(text: &str, cx: &mut App) -> Result<(), String> {
+pub(crate) fn register(text: &str, cx: &mut App) -> Result<(), ThemeError> {
     let json = jsonc::to_json(text);
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(&json)
-        .map_err(|error| error.to_string())?;
+        // gpui-component の誤りの中は serde_json の誤り
+        .map_err(|error| match error.downcast::<serde_json::Error>() {
+            Ok(json) => ThemeError::Json(json),
+            Err(other) => ThemeError::Other(other.to_string()),
+        })?;
     let known = &mut cx.default_global::<ThemeExtras>().0;
     for (name, extras) in read_extras(&json) {
         known.entry(name).or_insert(extras);
@@ -556,11 +603,7 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
                 let value = theme.colors.get(key)?;
                 let parsed = value.as_str().and_then(|text| try_parse_color(text).ok());
                 if parsed.is_none() {
-                    log::warn!(
-                        "theme.invalid_color theme={} key={key} value={}",
-                        crate::logger::value(&theme.name),
-                        crate::logger::value(value)
-                    );
+                    log_invalid_color(&theme.name, key, value);
                 }
                 parsed
             };
@@ -575,11 +618,7 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
                 .and_then(|value| {
                     let parsed = read_color_list(value);
                     if parsed.is_none() {
-                        log::warn!(
-                            "theme.invalid_color theme={} key={CSV_COLUMNS} value={}",
-                            crate::logger::value(&theme.name),
-                            crate::logger::value(value)
-                        );
+                        log_invalid_color(&theme.name, CSV_COLUMNS, value);
                     }
                     parsed
                 });
@@ -592,6 +631,26 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
             (theme.name, extras)
         })
         .collect()
+}
+
+/// 読めない色を書く: `warn` の行には色の項目（zz が決めた名前）と、書いてあった値の JSON の型だけ
+/// （`theme.invalid_color key=vim.normal.background kind=string`）。テーマの名前と値は利用者が書いたものなので、
+/// 同じ名前の `trace` の行にだけ書く
+fn log_invalid_color(theme: &str, key: &str, value: &serde_json::Value) {
+    let kind = match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "bool",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    };
+    log::warn!("theme.invalid_color key={key} kind={kind}");
+    log::trace!(
+        "theme.invalid_color key={key} theme={} value={}",
+        crate::logger::value(theme),
+        crate::logger::value(value)
+    );
 }
 
 /// 1 色以上の色の配列。どれか 1 つでも読めなければ、全体を読めないものとする
@@ -881,11 +940,15 @@ fn choose_fonts(
     };
     let primary = name(chosen.primary);
     let fallbacks: Vec<SharedString> = chosen.fallbacks.into_iter().map(name).collect();
+    // 決めたものは入っているフォントの名前か既定のものだけ。設定に書いた名前（入っていないものも）は trace の行に
     log::debug!(
-        "font.family_resolved asked={} primary={} fallbacks={}",
-        crate::logger::value(families),
+        "font.family_resolved primary={} fallbacks={}",
         crate::logger::value(&primary),
         crate::logger::value(fallbacks.join(", "))
+    );
+    log::trace!(
+        "font.family_resolved asked={}",
+        crate::logger::value(families)
     );
     (primary, fallbacks)
 }

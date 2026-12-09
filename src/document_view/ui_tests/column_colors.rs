@@ -73,7 +73,7 @@ fn palette(colors: &[&str]) -> Palette {
 #[gpui_kit::test]
 fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, text_view);
-    cx.update(|_, cx| assert_eq!(crate::theme::register(THEME, cx), Ok(())));
+    cx.update(|_, cx| crate::theme::register(THEME, cx).unwrap());
     // テーマファイルの列の色（同じ #rrggbb を設定に書いたときと同じ色になる）
     apply_theme("Columns Dark", cx);
     let themed = ColumnColors::from(&palette(&["#112233", "#445566"]));

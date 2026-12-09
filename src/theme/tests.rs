@@ -612,6 +612,77 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 読めないテーマファイルと読めない色は、`warn` の行に種類と位置（JSON の行・列、色の項目と値の型）だけを書く。
+/// 誤りの文・テーマの名前・書いた値は、同じ名前の `trace` の行にだけ出る
+#[gpui_kit::test]
+fn theme_problems_log_their_kind_without_the_written_values(cx: &mut gpui_kit::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("zz-theme-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("broken.json"), r#"{"themes": "secret-themes"}"#).unwrap();
+    std::fs::write(
+        dir.join("odd.jsonc"),
+        r#"{
+              "name": "Secret Set",
+              "themes": [{
+                "name": "Secret Dark",
+                "mode": "dark",
+                "colors": {
+                  "vim.normal.background": "secret-color",
+                  "label_jump.label.background": 7,
+                },
+              }],
+            }"#,
+    )
+    .unwrap();
+    let mut problems = Vec::new();
+    let lines = crate::test_support::capture_log(|| {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            problems = load_from(Some(&dir), cx);
+        });
+    });
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let above_trace: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("theme.") && line.level != log::Level::Trace)
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        above_trace,
+        [
+            (
+                log::Level::Warn,
+                "theme.load_failed name=broken.json reason=data line=1 column=26"
+            ),
+            (
+                log::Level::Warn,
+                "theme.invalid_color key=vim.normal.background kind=string"
+            ),
+            (
+                log::Level::Warn,
+                "theme.invalid_color key=label_jump.label.background kind=number"
+            ),
+        ]
+    );
+    let traced: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("theme.") && line.level == log::Level::Trace)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(traced.len(), 3, "{traced:#?}");
+    assert!(traced[0].contains("secret-themes"), "{traced:#?}");
+    assert!(traced[1].contains("Secret Dark") && traced[1].contains("secret-color"));
+    let leaks: Vec<_> = lines
+        .iter()
+        .filter(|line| {
+            line.level != log::Level::Trace && line.text.to_lowercase().contains("secret")
+        })
+        .collect();
+    assert!(leaks.is_empty(), "{leaks:#?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// UI のフォントは、テーマファイルが決めていればそのまま、決めていなければ OS のもの（なければ GPUI の決め方に任せる名前）
 #[test]
 fn ui_font_follows_the_theme_or_the_system() {
@@ -679,7 +750,7 @@ fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
                     "highlight": { "csv.columns": ["#112233", "#445566"], "syntax": {} },
                 }],
             }"##;
-        assert_eq!(register(theme, cx), Ok(()));
+        register(theme, cx).unwrap();
     });
     // `preset` のテーマを `configure` した設定で当て、テーマに書かれた列の色と、使う列の色を返す
     let columns_with =

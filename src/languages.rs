@@ -82,20 +82,34 @@ fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<Message> {
     paths.sort();
     let mut problems = Vec::new();
     for path in paths {
-        let parsed = std::fs::read_to_string(&path)
-            .map_err(|error| error.to_string())
-            .and_then(|text| {
-                LanguageDefinition::parse(&text).map_err(|error| render(&error.message()))
-            });
-        match parsed {
-            Ok(syntax) => languages.add(syntax),
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
             Err(error) => {
                 log::warn!(
-                    "syntax.load_failed name={} error={}",
+                    "syntax.load_failed name={} reason=io error={}",
                     crate::logger::file_value(&path),
                     crate::logger::value(&error)
                 );
                 problems.push(message!("Cannot read syntax {}: {}", path.display(), error));
+                continue;
+            }
+        };
+        match LanguageDefinition::parse(&text) {
+            Ok(syntax) => languages.add(syntax),
+            Err(error) => {
+                // 誤りの文は、書いたキーの名前や TOML の誤った所を引くので trace の行にだけ
+                let name = crate::logger::file_value(&path);
+                let message = render(&error.message());
+                log::warn!("syntax.load_failed name={name} reason={}", error.kind());
+                log::trace!(
+                    "syntax.load_failed name={name} error={}",
+                    crate::logger::value(&message)
+                );
+                problems.push(message!(
+                    "Cannot read syntax {}: {}",
+                    path.display(),
+                    message
+                ));
             }
         }
     }
@@ -138,9 +152,30 @@ scope = "keyword"
         std::fs::write(dir.join("notes.txt"), "not a definition").unwrap();
         let mut languages = Languages::builtin();
         let before = languages.all().len();
-        let problems = add_from_dir(&mut languages, &dir);
+        let (problems, lines) = {
+            let mut problems = Vec::new();
+            let lines = crate::test_support::capture_log(|| {
+                problems = add_from_dir(&mut languages, &dir);
+            });
+            (problems, lines)
+        };
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].to_string().contains("broken.toml"));
+        // ログの warn の行は種類だけ。誤りの文（TOML の誤った所）は trace の行にだけ
+        let failed: Vec<_> = lines
+            .iter()
+            .filter(|line| line.text.starts_with("syntax.load_failed"))
+            .map(|line| (line.level, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            failed[0],
+            (
+                log::Level::Warn,
+                "syntax.load_failed name=broken.toml reason=toml"
+            )
+        );
+        assert_eq!(failed[1].0, log::Level::Trace);
+        assert_eq!(failed.len(), 2);
         assert_eq!(languages.all().len(), before + 1);
         let log = languages.by_name("Log").unwrap();
         assert!(log.rules().is_some());

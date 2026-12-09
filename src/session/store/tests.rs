@@ -533,6 +533,48 @@ fn a_session_without_tabs_or_with_a_bad_text_name_is_unreadable() {
     }
 }
 
+/// 読めない `session.json` の `warn` の行は、わけの種類（JSON の誤りなら行・列、版なら書いてあった版の数）だけで、
+/// 誤りの文が引く値（書いてあった ID・本文のファイルの名前・パス）を書かない。全文は `trace` の行にだけ出る
+#[test]
+fn an_unreadable_session_logs_the_reason_without_the_values() {
+    let cases = [
+        (
+            r#"{"version":6,"tabs":[{"id":"secret-id","path":7}]}"#,
+            "session.read_failed name=session.json reason=data line=1 column=47",
+        ),
+        (
+            r#"{"version":6,"tabs":[{"id":"1","text":{"file":"../secret.txt","len":6}}]}"#,
+            "session.read_failed name=session.json reason=bad_text_entry",
+        ),
+        (
+            r#"{"version":99,"secret":1}"#,
+            "session.read_failed name=session.json reason=version found=99",
+        ),
+    ];
+    for (index, (json, expected)) in cases.into_iter().enumerate() {
+        let dir = temp_dir(&format!("log-reason-{index}"));
+        std::fs::write(dir.join(FILE_NAME), json).unwrap();
+        let mut store = Store::new(&dir);
+        let lines = crate::test_support::capture_log(|| {
+            assert!(store.load(&languages()).is_err(), "{json}");
+        });
+        let read_failed: Vec<_> = lines
+            .iter()
+            .filter(|line| line.text.starts_with("session.read_failed"))
+            .collect();
+        assert_eq!(read_failed[0].level, log::Level::Warn, "{json}");
+        assert_eq!(read_failed[0].text, expected, "{json}");
+        assert_eq!(read_failed[1].level, log::Level::Trace, "{json}");
+        assert_eq!(read_failed.len(), 2, "{read_failed:#?}");
+        let leaks: Vec<_> = lines
+            .iter()
+            .filter(|line| line.level != log::Level::Trace && line.text.contains("secret"))
+            .collect();
+        assert!(leaks.is_empty(), "{leaks:#?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 // ---- いくつも動いている zz ----
 
 /// 動いているほかの zz の本文は消さない。互いに書き合っても、どちらの書いたセッションも読める
