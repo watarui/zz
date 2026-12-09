@@ -232,7 +232,7 @@ const RETIRED_WORDS: &[(&str, &str)] = &[
 ];
 
 /// フォルダの下の `.rs` すべて
-fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+pub(crate) fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
