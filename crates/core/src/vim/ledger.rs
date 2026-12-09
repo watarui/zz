@@ -851,12 +851,12 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::after(G, 'c')]),
     differs(
-        &["ddS<C-r>1"],
+        &["ddS<C-r>1", "ddV\"_P", "ddvp"],
         crate::text!(
-            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)"
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`)"
         ),
         crate::text!(
-            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line)"
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`"
         ),
         skipped(Skip::EmptyText),
         crate::text!("Rarely met. Gives the same result as long as the text has a line"),

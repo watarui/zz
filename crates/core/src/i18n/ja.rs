@@ -2056,8 +2056,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表表示にはフォーカスのある入力欄がなく、エディタのショートカットがそのままでは効かない",
     ),
     (
-        "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line)",
-        "テキストにはいつも行があるので、そこでの `S` は空の行を `\"1` に入れる（同じキーは空の行を入れる）",
+        "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`",
+        "テキストにはいつも行があるので、そこでの `S` は空の行を `\"1` に入れる（同じキーは空の行を入れる）。`ddV\"_P` のあとはテキストが空のままで、保存しても何も書かない。`ddvp` のあとは `ab` の後ろに空の最後の行が残る",
     ),
     (
         "The text changed while waiting, so the result was not applied",
@@ -2250,8 +2250,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "矩形（`Ctrl-V`）が全角の文字にかかると、列を見た目の幅で数え（全角は 2 列）、半分だけかかった文字は空白に割る（`abcde` の b から下の `テスト` の ス までを `<C-v>jld` で消すと、`ae` と、空白と ト が残る）",
     ),
     (
-        "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back)",
-        "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）",
+        "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`)",
+        "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）。そこでの Visual の `p` `P` は、終わりに残る空の行を消す: 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行が 1 つ残り、保存すると改行を 1 つ書く（`ab` で `ddV\"_P`）。文字単位の選択に行を貼ると、貼った行の後ろに空の行が残らない（`ab` で `ddvp` は、空の行と `ab`）",
     ),
     (
         "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save",
