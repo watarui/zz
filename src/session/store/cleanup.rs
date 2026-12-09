@@ -5,13 +5,17 @@
 //! `session.json` と残っている `session.json.broken` が指していなくて、最後に変わってから [`KEEP_FOR`] を超えた
 //! ものだけを消す。`lock` のある持ち分には触らない（持ち主が終わったものは、書き出しのたびに片付ける）。
 //!
-//! 移して残すときは、移した時刻を最後に変わった時刻にする（[`mark_kept`]。移す前のファイルの時刻のままだと、
-//! 古い本文は移したすぐあとの片付けで消える）。
+//! 古さは、最後に変わった時刻から数える。中身の更新時刻だけでなく、名前を付け替えた・リンクした時刻（Unix の
+//! ctime）も見て、新しいほうにする（移すと更新時刻は元のままなので、更新時刻だけだと、古い本文や長く使わなかった
+//! セッションは移したすぐあとの片付けで消える）。持ち分ごと移した本文は、中のファイルの名前は付け替わらないので、
+//! 入っている `session.broken/<持ち分>/` の時刻も合わせて、いちばん新しいもので数える。移して残すときは、移した
+//! 時刻を更新時刻にもする（[`mark_kept`]。ctime を持たないファイルシステムでも移した時刻から数える）。
 //!
 //! `session.json.broken` を消しても、それが指していた本文はその回は残す（指していたかは消す前に読む）。次の
 //! 片付けで、ほかの決まりに従って消える。
 
 use std::collections::HashSet;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -25,8 +29,9 @@ pub(in crate::session) const KEEP_FOR: Duration = Duration::from_hours(30 * 24);
 pub(super) struct Leftover {
     pub(super) path: PathBuf,
     pub(super) kind: Kind,
-    /// 最後に変わった時刻（フォルダは、中のファイルも合わせていちばん新しいもの）
-    pub(super) modified: SystemTime,
+    /// 最後に変わった時刻になりうるもの（更新時刻と ctime。持ち分のフォルダは中のファイルの分も、移した本文は
+    /// 入っているフォルダの分も）。いちばん新しいもので古さを数える
+    pub(super) times: Vec<SystemTime>,
 }
 
 /// 片付けの候補の種類
@@ -43,10 +48,12 @@ pub(super) enum Kind {
 impl Leftover {
     /// `now` に消してよいか。`referenced` は今の `session.json` と `session.json.broken` が指す本文の名前
     pub(super) fn expired(&self, referenced: &HashSet<String>, now: SystemTime) -> bool {
-        // 最後に変わった時刻が今より先（時計が戻った）なら古くない
-        let old = now
-            .duration_since(self.modified)
-            .is_ok_and(|age| age > KEEP_FOR);
+        // 時刻が分からない・最後に変わった時刻が今より先（時計が戻った）なら古くない
+        let old = self
+            .times
+            .iter()
+            .max()
+            .is_some_and(|&newest| now.duration_since(newest).is_ok_and(|age| age > KEEP_FOR));
         old && match &self.kind {
             Kind::BrokenIndex => true,
             Kind::Kept { name } => !referenced.contains(name),
@@ -89,47 +96,51 @@ pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
 fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
     let mut found = Vec::new();
     let broken = broken_path(index);
-    if let Some(modified) = file_modified(&broken) {
+    if let Some(metadata) = file_metadata(&broken) {
         found.push(Leftover {
             path: broken,
             kind: Kind::BrokenIndex,
-            modified,
+            times: times(&metadata).collect(),
         });
     }
     for (dir, owner) in owner_folders(&data_dir.join(BROKEN_FOLDER)) {
-        for (path, file, modified) in files(&dir) {
+        let Ok(folder) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        for (path, file, metadata) in files(&dir) {
             found.push(Leftover {
                 path,
                 kind: Kind::Kept {
                     name: format!("{owner}/{file}"),
                 },
-                modified,
+                times: times(&metadata).chain(times(&folder)).collect(),
             });
         }
     }
     for (dir, owner) in owner_folders(&data_dir.join(TEXT_FOLDER)) {
-        let Some(mut modified) = modified(&dir) else {
+        let Ok(folder) = std::fs::symlink_metadata(&dir) else {
             continue;
         };
+        let mut all_times: Vec<SystemTime> = times(&folder).collect();
         let mut names = Vec::new();
         let mut locked = false;
-        for (_, file, file_modified) in files(&dir) {
+        for (_, file, metadata) in files(&dir) {
             locked |= file == LOCK;
-            modified = modified.max(file_modified);
+            all_times.extend(times(&metadata));
             names.push(format!("{owner}/{file}"));
         }
         found.push(Leftover {
             path: dir,
             kind: Kind::Owner { names, locked },
-            modified,
+            times: all_times,
         });
     }
     found
 }
 
-/// フォルダ `dir` の中のファイル（場所・名前・最後に変わった時刻）。名前が UTF-8 でないものも入れる
-/// （指されることはないので、名前は損なってよい）
-fn files(dir: &Path) -> Vec<(PathBuf, String, SystemTime)> {
+/// フォルダ `dir` の中のファイル（場所・名前・メタデータ）。名前が UTF-8 でないものも入れる（指されることは
+/// ないので、名前は損なってよい）
+fn files(dir: &Path) -> Vec<(PathBuf, String, Metadata)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -137,26 +148,40 @@ fn files(dir: &Path) -> Vec<(PathBuf, String, SystemTime)> {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            let modified = file_modified(&path)?;
+            let metadata = file_metadata(&path)?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            Some((path, name, modified))
+            Some((path, name, metadata))
         })
         .collect()
 }
 
-/// ファイルなら、その最後に変わった時刻（リンクはたどらない）
-fn file_modified(path: &Path) -> Option<SystemTime> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    metadata
-        .file_type()
-        .is_file()
-        .then(|| metadata.modified().ok())
+/// ファイルなら、そのメタデータ（リンクはたどらない）
+fn file_metadata(path: &Path) -> Option<Metadata> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|metadata| metadata.file_type().is_file())
+}
+
+/// 最後に変わった時刻になりうるもの: 更新時刻と、名前を付け替えた・リンクした時刻（取れないものは除く）
+fn times(metadata: &Metadata) -> impl Iterator<Item = SystemTime> {
+    [metadata.modified().ok(), changed(metadata)]
+        .into_iter()
         .flatten()
 }
 
-/// 最後に変わった時刻（リンクはたどらない）
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::symlink_metadata(path).ok()?.modified().ok()
+/// 名前を付け替えた・リンクした・属性を変えた時刻（Unix の ctime）
+#[cfg(unix)]
+fn changed(metadata: &Metadata) -> Option<SystemTime> {
+    use std::os::unix::fs::MetadataExt as _;
+    let seconds = Duration::from_secs(u64::try_from(metadata.ctime()).ok()?);
+    let nanos = Duration::from_nanos(u64::try_from(metadata.ctime_nsec()).ok()?);
+    std::time::UNIX_EPOCH.checked_add(seconds.checked_add(nanos)?)
+}
+
+/// ctime のない OS では、作った時刻（移すと作り直すファイルシステムなら、移した時刻になる）
+#[cfg(not(unix))]
+fn changed(metadata: &Metadata) -> Option<SystemTime> {
+    metadata.created().ok()
 }
 
 /// 候補を消す。消せた（もうなかった）なら `true`。持ち分のフォルダは、集めたときにあったファイルだけを消して
