@@ -1,6 +1,7 @@
 //! `:` を押したときに候補として並べる Ex コマンドの一覧と、その絞り込み。
 //!
-//! 読み取り（`ExCommand::parse`）が受け付けるものを、見せる名前と説明つきで並べる。
+//! 読み取り（`ExCommand::parse`）が受け付けるものを、見せる名前と説明つきで並べる。読み取りが受ける名前は、
+//! どれもこの一覧のどこか（見せる名前・ほかの名前・近いコマンド）に載せる（突き合わせるのは `vim/ex/catalog_tests.rs`）。
 //! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは `app::ex_palette`）。
 //! キーの台帳（`app::key_ledger`）もこの一覧を並べ、Neovim との関係（[`ExEntry::origin`]）を出す。
 
@@ -114,7 +115,15 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     .differs(BUFFERS_ARE_TABS),
     entry(
         "bp",
-        &["bprevious", "bN", "tabp", "tabprevious"],
+        &[
+            "bprevious",
+            "bN",
+            "bNext",
+            "tabp",
+            "tabprevious",
+            "tabN",
+            "tabNext",
+        ],
         crate::text!("Previous tab"),
     )
     .differs(BUFFERS_ARE_TABS),
@@ -245,7 +254,12 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         "Opens the list of zz keys (which key does what, and how it differs from Neovim) instead of the Vim help"
     )),
     entry("wa", &["wall"], crate::text!("Save all tabs")),
-    entry("qa", &["qall", "quitall"], crate::text!("Close all tabs")).differs(CLOSES_TABS),
+    entry(
+        "qa",
+        &["qall", "quita", "quitall"],
+        crate::text!("Close all tabs"),
+    )
+    .differs(CLOSES_TABS),
     entry(
         "wqa",
         &["xa", "wqall", "xall"],

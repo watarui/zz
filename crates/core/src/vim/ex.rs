@@ -202,7 +202,10 @@ impl ExCommand {
     }
 
     /// 範囲を読んだあとの残り（`rest`。コマンド名と引数）を読む。範囲は最後の行で切り詰めていない。
-    /// `trimmed` は範囲を含めた入力全体
+    /// `trimmed` は範囲を含めた入力全体。
+    ///
+    /// 受ける名前を足したら、`:` の候補の一覧（[`super::ex_catalog`]）にも載せる（`ex/catalog_tests.rs` が、
+    /// ここと [`parse_tabs`]・[`parse_set`] の `match name` の腕を読んで突き合わせる）
     #[expect(
         clippy::too_many_lines,
         reason = "コマンド名ごとの分岐を 1 つの match に並べる"
@@ -558,5 +561,7 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
     Some(ExCommand::Set(option, toggle))
 }
 
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod tests;
