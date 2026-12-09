@@ -25,8 +25,12 @@ use crate::test_support::{act, settle_frames};
 /// 大きいテキストに折り返しを入れる前の知らせ（英語の文）
 const SLOW_SOFT_WRAP: &str = "Large text: wrapping lines may take a while";
 
-/// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき）
+/// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき。色のある言語）
 const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
+
+/// 同じ（プレーンテキスト。色はもともとないので挙げない）
+const LARGE_PLAIN_TEXT: &str =
+    "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list";
 
 /// 長い 1 行目（折り返せば何段にもなる）と短い 2 行目
 fn long_first_line() -> String {
@@ -86,7 +90,7 @@ fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
     assert_eq!(first_line_rows(&view, cx), 1);
     assert_eq!(
         message(&view, cx),
-        (LARGE_TEXT.to_string(), false),
+        (LARGE_PLAIN_TEXT.to_string(), false),
         "切ったものと戻し方を知らせる"
     );
     keys(cx, ":set wrap<enter>");
@@ -390,16 +394,31 @@ fn a_large_file_of_a_rule_language_opens_without_rules(cx: &mut TestAppContext) 
     assert_eq!(editor_language(&view, cx), "zz-rules:Config");
 }
 
-/// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（折り返しと不可視文字は切る）
+/// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（不可視文字は切る。折り返しは
+/// CSV の設定 `csv.soft_wrap` が折り返すときだけ切る）。知らせは切ったものだけを挙げ、色付けには触れない
 #[gpui_kit::test]
 fn a_large_csv_keeps_its_column_colors(cx: &mut TestAppContext) {
     let mut text = String::new();
     while text.len() <= LARGE_TEXT_BYTES {
         text.push_str("a,b,c\n");
     }
-    let (view, cx) = open(cx, "large.csv", &text, |config| config.csv.table = false);
+    let (view, cx) = open(cx, "large.csv", &text, |config| {
+        config.csv.table = false;
+        assert!(!config.csv.soft_wrap);
+    });
     assert_eq!(editor_language(&view, cx), "csv");
-    assert_eq!(message(&view, cx).0, LARGE_TEXT);
+    assert_eq!(
+        message(&view, cx).0,
+        "Large text: invisibles are off. To turn on: :set list"
+    );
+    let (view, cx) = open(cx, "large.csv", &text, |config| {
+        config.csv.table = false;
+        config.csv.soft_wrap = true;
+    });
+    assert_eq!(
+        message(&view, cx).0,
+        "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list"
+    );
 }
 
 /// 読み直す（`:e!`・タブに戻ったらほかで書き換えられていた）たびに、読んだテキストの大きさで色付けを決め直す。

@@ -911,7 +911,7 @@ fn opening_a_large_text_tells_what_is_off() {
         config.keymap = keymap;
         assert_eq!(
             document.opening_notice(&config),
-            Some(DocumentNotice::LargeText(keymap))
+            Some(DocumentNotice::LargeText(ALL_OFF, keymap))
         );
     }
     let at_the_limit = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES)));
@@ -968,7 +968,13 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
         notices(reload(&mut document, &large)),
         [
             DocumentNotice::Reloaded,
-            DocumentNotice::LargeText(config.keymap)
+            DocumentNotice::LargeText(
+                TurnedOff {
+                    highlight: false,
+                    ..ALL_OFF
+                },
+                config.keymap
+            )
         ]
     );
     assert_eq!(
@@ -993,6 +999,13 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
 // MARK: 長い行のあるテキストは折り返さずに開く
 
 /// `bytes` バイトの 1 行（改行は数えない）を、短い行で挟んだテキスト
+/// 大きいので、折り返し・不可視文字・色付けのどれも切った
+const ALL_OFF: TurnedOff = TurnedOff {
+    soft_wrap: true,
+    invisibles: true,
+    highlight: true,
+};
+
 fn with_a_line_of(bytes: usize) -> String {
     format!("[\n{}\n]\n", "x".repeat(bytes))
 }
@@ -1067,16 +1080,132 @@ fn opening_a_text_with_a_long_line_tells_how_to_wrap_and_format() {
         &config,
     );
     assert_eq!(wrapped.opening_notice(&config), None);
-    let mut wrapped_large = from_file("/tmp/a.txt", &decoded(&large_and_long));
+    let mut wrapped_large = from_file("/tmp/a.rs", &decoded(&large_and_long));
     wrapped_large.handle(
         DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
         &config,
     );
     assert_eq!(
         wrapped_large.opening_notice(&config),
-        Some(DocumentNotice::LargeText(config.keymap)),
+        Some(DocumentNotice::LargeText(
+            TurnedOff {
+                soft_wrap: false,
+                ..ALL_OFF
+            },
+            config.keymap
+        )),
         "大きいので切ったもの（不可視文字・色付け）を知らせる"
     );
+    // 設定でもともと折り返さないなら、長い行があっても切ったものはない
+    let mut unwrapped = config.clone();
+    unwrapped.editor.soft_wrap = false;
+    assert_eq!(
+        from_file("/tmp/a.txt", &decoded(&long)).opening_notice(&unwrapped),
+        None
+    );
+}
+
+/// 大きいテキストの知らせは、大きいので切ったものだけを挙げる（CSV / TSV の列の色は切らず、プレーンテキストには
+/// 色がないので色付けを挙げない・設定でもともと折り返さないなら折り返しを挙げない・このタブで選び直したものは
+/// 挙げない）。文もそれに合わせる
+#[test]
+fn the_large_text_notice_names_only_what_was_turned_off() {
+    let large = text_of(LARGE_TEXT_BYTES + 1);
+    let mut config = config();
+    config.csv.soft_wrap = true;
+    let off = |path: &str, config: &AppConfig| {
+        let notice = from_file(path, &decoded(&large)).opening_notice(config);
+        let Some(DocumentNotice::LargeText(off, _)) = notice else {
+            unreachable!("{path}: {notice:?}");
+        };
+        off
+    };
+    assert_eq!(off("/tmp/a.rs", &config), ALL_OFF);
+    let nothing_to_color = TurnedOff {
+        highlight: false,
+        ..ALL_OFF
+    };
+    assert_eq!(
+        off("/tmp/a.txt", &config),
+        nothing_to_color,
+        "プレーンテキストに色はない"
+    );
+    let csv = TurnedOff {
+        highlight: false,
+        ..ALL_OFF
+    };
+    assert_eq!(off("/tmp/a.csv", &config), csv);
+    let message = DocumentNotice::LargeText(csv, KeyStyle::Vim)
+        .message()
+        .to_string();
+    assert!(!message.contains("syntax"), "{message}");
+    let mut unwrapped = config.clone();
+    unwrapped.editor.soft_wrap = false;
+    unwrapped.csv.soft_wrap = false;
+    assert_eq!(
+        off("/tmp/a.rs", &unwrapped),
+        TurnedOff {
+            soft_wrap: false,
+            ..ALL_OFF
+        }
+    );
+    assert_eq!(
+        off("/tmp/a.csv", &unwrapped),
+        TurnedOff {
+            invisibles: true,
+            ..TurnedOff::default()
+        }
+    );
+    // 選び直して読み直した（重さは変わらない）なら、選び直したものは挙げない
+    let mut chosen = from_file("/tmp/a.rs", &decoded(&large));
+    chosen.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+        &config,
+    );
+    assert_eq!(
+        chosen.opening_notice(&config),
+        Some(DocumentNotice::LargeText(
+            TurnedOff {
+                soft_wrap: false,
+                ..ALL_OFF
+            },
+            config.keymap
+        ))
+    );
+}
+
+/// 文はどの組み合わせでも、挙げたものと戻し方だけを書く（Vim なら `:set`、使わないならパレットの項目）
+#[test]
+fn the_large_text_notice_says_what_it_names() {
+    let parts = [
+        ("soft wrap", ":set wrap", "Toggle Soft Wrap"),
+        ("invisibles", ":set list", "Toggle Invisibles"),
+        (
+            "syntax highlighting",
+            ":set syntax",
+            "Toggle Syntax Highlighting",
+        ),
+    ];
+    for bits in 1..8_u8 {
+        let off = TurnedOff {
+            soft_wrap: bits & 1 != 0,
+            invisibles: bits & 2 != 0,
+            highlight: bits & 4 != 0,
+        };
+        let named = [off.soft_wrap, off.invisibles, off.highlight];
+        let vim = DocumentNotice::LargeText(off, KeyStyle::Vim)
+            .message()
+            .to_string();
+        let plain = DocumentNotice::LargeText(off, KeyStyle::Plain)
+            .message()
+            .to_string();
+        for ((name, set, item), named) in parts.iter().zip(named) {
+            assert_eq!(vim.contains(name), named, "{vim}");
+            assert_eq!(vim.contains(set), named, "{vim}");
+            assert_eq!(plain.contains(name), named, "{plain}");
+            assert_eq!(plain.contains(item), named, "{plain}");
+        }
+    }
 }
 
 #[test]
