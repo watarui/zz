@@ -1,7 +1,7 @@
 //! 今の版の全文の写しを貸す口。
 //!
 //! テキスト本体はエディタコンポーネントの Rope にある。全文を 1 つの文字列で使う処理（セッション・表の索引・
-//! 不可視文字・検索バー・保存・差分）はそれを写すので、同じ版を何度も写さないよう、写しを
+//! 不可視文字・検索バー・Vim の検索・保存・差分）はそれを写すので、同じ版を何度も写さないよう、写しを
 //! [`Document`](zz_core::app::document::Document) の版と組にして持ち、版が同じなら前の写し（同じ `Arc`）を貸す。
 //!
 //! 版は、エディタコンポーネントの変化の知らせ（`InputEvent::Change`）を受けたときに上がる。知らせは今の処理が
@@ -26,6 +26,9 @@ use crate::rope_text::RopeText;
 #[derive(Default)]
 pub(super) struct TextCopy {
     latest: Cell<Option<Copied>>,
+    /// 写した回数（テストで、同じ版を写し直していないかを見る）
+    #[cfg(test)]
+    copies: Cell<usize>,
 }
 
 #[derive(Clone)]
@@ -41,9 +44,13 @@ impl TextCopy {
             .latest
             .take()
             .filter(|copied| copied.generation == generation && copied.text.len() == rope.len())
-            .unwrap_or_else(|| Copied {
-                generation,
-                text: copy(rope),
+            .unwrap_or_else(|| {
+                #[cfg(test)]
+                self.copies.set(self.copies.get() + 1);
+                Copied {
+                    generation,
+                    text: copy(rope),
+                }
             });
         let text = copied.text.clone();
         self.latest.set(Some(copied));
@@ -53,6 +60,12 @@ impl TextCopy {
     /// 写しを捨てる（テキストが変わった・変わったかもしれない）
     pub(super) fn forget(&self) {
         self.latest.take();
+    }
+
+    /// これまでに写した回数
+    #[cfg(test)]
+    pub(super) fn copies(&self) -> usize {
+        self.copies.get()
     }
 }
 
@@ -66,8 +79,8 @@ fn copy(rope: &Rope) -> Arc<str> {
     Arc::from(text)
 }
 
-/// 行は Rope から読み、全体が要るときだけ版の写しを借りる [`TextSource`]（検索バーに渡す）。
-/// 全体を使わない依頼（バーを閉じるなど）では写さない
+/// 行は Rope から読み、全体が要るときだけ版の写しを借りる [`TextSource`]（検索バーと Vim に渡す）。
+/// 全体を使わない依頼（バーを閉じる・Vim の検索でないキーなど）では写さない
 pub(super) struct SharedSource<'a> {
     rope: RopeText<'a>,
     copy: &'a TextCopy,
@@ -116,6 +129,11 @@ impl TextSource for SharedSource<'_> {
             self.whole
                 .get_or_init(|| self.copy.get(self.generation, self.rope.0)),
         )
+    }
+
+    /// 行を写さずに Rope に尋ねる（既定は行を読むので、改行のない長い行を写す）
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        self.rope.is_char_boundary(offset)
     }
 }
 

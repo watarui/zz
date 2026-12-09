@@ -61,6 +61,27 @@ fn a_copy_lent_right_after_a_replacement_has_the_new_text(cx: &mut TestAppContex
     assert_eq!(text(&view, cx), lent(&view, cx).as_ref());
 }
 
+/// Vim の検索は、全文の写しを版ごとに 1 回だけ作る（`/` で打つ 1 文字ごと・確定・`n` のたびには写さない）。
+/// テキストが変わったら、新しい版で探す
+#[gpui_kit::test]
+fn vim_searches_copy_the_text_once_per_version(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "ab\nab\nab\n");
+    let copies = |view: &gpui_kit::Entity<DocumentView>, cx: &mut gpui_kit::VisualTestContext| {
+        view.read_with(cx, |view, _| view.text_copy.copies())
+    };
+    // 開いたときに写したもの（不可視文字の枠など）は数えない
+    view.read_with(cx, |view, _| view.text_copy.forget());
+    let before = copies(&view, cx);
+    keys(cx, "/ab<enter>nn");
+    assert_eq!(copies(&view, cx) - before, 1);
+    // 3 行目の `ab` から回り込んで 1 行目へ
+    assert_eq!(super::text_cursor(&view, cx), 0);
+    keys(cx, "Ix<esc>n");
+    assert_eq!(text(&view, cx), "xab\nab\nab\n");
+    assert_eq!(super::text_cursor(&view, cx), 1, "新しい版で探していない");
+}
+
 /// 変わったテキストは、検索バーにも保存にも新しい版で届く（写しを共有しても古い中身で探さない・書かない）
 #[gpui_kit::test]
 fn the_find_bar_and_saving_see_the_latest_version(cx: &mut TestAppContext) {

@@ -26,6 +26,7 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::{Screen, TextChange};
 use super::saving::AfterSave;
+use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
 
@@ -326,13 +327,17 @@ impl DocumentView {
     }
 
     /// Vim に `event` を渡し、反応を返す（依頼は当てない）。Vim に渡す元に戻す履歴は、今のテキストに追いついたもの
-    /// （マクロの中の `u` を写しで当てる）
+    /// （マクロの中の `u` を写しで当てる）。
+    ///
+    /// テキストは行を Rope から読み、全文が要るとき（検索）だけ版の写しを借りる（写すのは版ごとに 1 回。`/` で打つ
+    /// 1 文字ごと・`n` のたびには写さない）
     fn handle_in_vim(&mut self, event: Event<'_>, cx: &mut Context<Self>) -> Reaction {
         self.catch_up_history(cx);
         let state = self.editor.read(cx);
         let rows = EditorRows(state);
+        let text = SharedSource::new(state.text(), &self.text_copy, self.document.generation());
         let view = View {
-            text: &RopeText(state.text()),
+            text: &text,
             selection: state.selected_range(),
             head: if state.is_selection_reversed() {
                 SelectionHead::Start
