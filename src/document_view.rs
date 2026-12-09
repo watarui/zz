@@ -50,6 +50,7 @@ mod invisibles;
 mod key_guide;
 mod key_input;
 mod label_jump;
+mod layout_memo;
 mod match_marks;
 mod menu_parts;
 mod multi_cursor;

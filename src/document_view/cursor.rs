@@ -15,9 +15,10 @@
 //!   エディタコンポーネントが描けないので、エディタコンポーネントのカーソルを透明にしてここで描く。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
 //!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする（[`DocumentView::restyle_editor`]）。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
+use gpui_kit::base::input::{DiagnosticColors, EditorState, InputEditorStyle};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, Focusable as _, Hsla, IntoElement as _, Pixels,
@@ -31,6 +32,7 @@ use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
 use super::editor::editor_background;
+use super::layout_memo::CursorBox;
 use crate::rope_text::RopeText;
 
 /// 自分で描く縦線のカーソルの幅（下線の太さの下限）
@@ -247,17 +249,15 @@ impl DocumentView {
         });
         let space = shape(window, " ", color, cx).width;
         let state = self.editor.clone();
+        let memo = self.match_marks.layout().clone();
         Some(
             canvas(
                 move |_, _, cx| {
                     let _span = crate::instrument::span("cursor.prepaint");
                     let state = state.read(cx);
-                    let caret = state.range_to_bounds(&(offset..offset))?;
-                    // 文字の幅（全角・タブ）。折り返しの境目などで同じ行にないときは半角の幅
-                    let width = state
-                        .range_to_bounds(&(offset..next))
-                        .filter(|bounds| bounds.top() == caret.top() && bounds.size.width > px(0.))
-                        .map_or(space, |bounds| bounds.size.width);
+                    let (caret, width) = memo.cursor(state, (offset..next, space), || {
+                        cursor_box(state, offset..next, space)
+                    })?;
                     Some((caret, width, state.input_bounds()))
                 },
                 move |_, layout, window, cx| {
@@ -339,6 +339,28 @@ impl DocumentView {
             offset
         }
     }
+}
+
+/// カーソルの文字（`under`）の枠（左上と高さ。幅は 0）と文字の幅（全角・タブ）。エディタコンポーネントが最後に
+/// 配置したもので、配置の前は `None`。
+///
+/// 位置を尋ねる手間は行頭からの長さに比例するので、文字の範囲を 1 度に尋ね、同じ段に収まって幅があれば、その左上と
+/// 幅を使う。改行の上・テキストの終わり・折り返しの境目など、同じ段にないか幅がないときは、カーソルの位置を
+/// 尋ね直して、幅は `space`（半角の幅）にする
+fn cursor_box(state: &EditorState, under: Range<usize>, space: Pixels) -> Option<CursorBox> {
+    let whole = state.range_to_bounds(&under);
+    if let (Some(whole), Some(line_height)) = (whole, state.line_height())
+        && whole.size.height < line_height * 1.5
+        && whole.size.width > px(0.)
+    {
+        let caret = Bounds::new(whole.origin, size(px(0.), whole.size.height));
+        return Some((caret, whole.size.width));
+    }
+    let caret = state.range_to_bounds(&(under.start..under.start))?;
+    let width = whole
+        .filter(|bounds| bounds.top() == caret.top() && bounds.size.width > px(0.))
+        .map_or(space, |bounds| bounds.size.width);
+    Some((caret, width))
 }
 
 /// 1 文字（か空白 1 つ）を本文の文字の形にする

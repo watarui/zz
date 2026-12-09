@@ -9,9 +9,10 @@
 //!
 //! 1 行がとても長いテキスト（改行のない JSON など）では、見えている行 = ほぼ全文になり、一致が上限まで増える。
 //! エディタコンポーネントは塗る範囲 1 つごとに見えている行の折り返しの段をすべてなめるので、10 MB の 1 行では
-//! 1 回の描画が秒の単位になる。求める行に [`LONG_LINE`] より長い行があるときは、見えている行ごとに、見えている
-//! バイトの範囲にかかる一致だけを塗る（[`LongLine`]。一致を求めるのは、その前後 1 画面分まで）。折り返さずに横へ
-//! スクロールしているときは、見えている桁の一致になる。
+//! 1 回の描画が秒の単位になる。求める行に長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）があるときは、
+//! 見えている行ごとに、見えているバイトの範囲にかかる一致だけを塗る（[`LongLine`]。一致を求めるのは、その前後
+//! 1 画面分まで）。折り返さずに横へスクロールしているときは、見えている桁の一致になる。見えているバイトの範囲は、
+//! 配置が変わらない間は覚えたものを使う（[`LayoutMemo`]）。
 //!
 //! 範囲の装飾は四角くしか塗れないので、選択の角（`selection_corners`）と同じく、塗ったあとに角へ小さな扇形を
 //! 重ねて丸く見せる。
@@ -21,7 +22,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::input::{
-    InputHitArea, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
+    InputHitArea, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
 };
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
@@ -30,12 +31,12 @@ use gpui_kit::{
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
-use zz_core::text::TextSource as _;
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
 use super::editor::editor_background;
 use super::find_bar::FindBarView;
+use super::layout_memo::{LayoutMemo, LayoutPhase};
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
@@ -46,9 +47,6 @@ pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
 
 /// 1 度に塗る一致の数の上限（見えている行の前後 1 画面分なので、ふつうは届かない）
 const LIMIT: usize = 10_000;
-
-/// 一致を求める行（見えている行の前後 1 画面分）にこのバイト数より長い行があれば、見えているバイトの範囲だけを塗る
-const LONG_LINE: usize = 64 * 1024;
 
 /// 一致を塗る色
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +89,8 @@ enum Source {
 pub(super) struct MatchMarks {
     marks: RangeDecorationCollection,
     drawn: Rc<RefCell<Option<Drawn>>>,
+    /// エディタコンポーネントの配置から求めた値の覚え。カーソルと選択の角も読む
+    layout: LayoutMemo,
 }
 
 /// 塗ったもの
@@ -120,6 +120,7 @@ pub(super) fn text_left(state: &EditorState) -> Option<Pixels> {
 /// 枠の左端から右へ、行番号の欄を抜ける所を 0.5 px まで二分して探す
 #[cfg(test)]
 pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pixels> {
+    use gpui_kit::base::input::RopeExt as _;
     if state.scroll_offset().x == px(0.) {
         let first = state.text().line_start_offset(row);
         return Some(state.range_to_bounds(&(first..first))?.left());
@@ -145,6 +146,9 @@ pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pix
     Some(text)
 }
 
+/// 見えている行ごとの、行の番号と見えているバイトの範囲
+pub(super) type VisibleBytes = Vec<(usize, Range<usize>)>;
+
 /// 見えている行ごとの、見えているバイトの範囲（エディタコンポーネントが最後に配置したもの）。
 ///
 /// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
@@ -152,7 +156,7 @@ pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pix
 /// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）。
 ///
 /// 位置を読む手間は、行ごとに行頭からの長さに比例する（折り返さない長い行の終わりの方では重い）
-pub(super) fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
+pub(super) fn visible_bytes(state: &EditorState) -> Option<VisibleBytes> {
     let rows = state.visible_row_range()?;
     let left = text_left(state)?;
     let input = state.input_bounds();
@@ -186,22 +190,21 @@ struct LongLine {
 }
 
 impl LongLine {
-    /// 求める行（`lines`）に [`LONG_LINE`] より長い行があるときの範囲。見えている所が `drawn`（前に一致を求めた範囲）の
-    /// 中にあれば、求める範囲はそれをそのまま使う。どの行もふつうの長さなら `None`（行の中の一致をすべて塗る）。
-    /// 見えている位置を読めないときも `None`
+    /// 求める行（`lines`）に長い行があるときの範囲。見えているバイトの範囲（[`visible_bytes`]）は、長い行が
+    /// あるときだけ `visible` で読む。見えている所が `drawn`（前に一致を求めた範囲）の中にあれば、求める範囲はそれを
+    /// そのまま使う。どの行もふつうの長さなら `None`（行の中の一致をすべて塗る）。見えている位置を読めないときも `None`
     fn new(
-        state: &EditorState,
         text: &RopeText,
         lines: &Range<usize>,
         drawn: Option<&[(usize, Range<usize>)]>,
+        visible: impl FnOnce() -> Option<VisibleBytes>,
     ) -> Option<Self> {
-        let line =
-            |row: usize| zz_core::pattern::match_marks::line_span(text, row..row.saturating_add(1));
-        let end = lines.end.min(text.line_count());
-        if !(lines.start..end).any(|row| line(row).is_some_and(|span| span.len() > LONG_LINE)) {
+        if !zz_core::layout::has_long_line(text, lines.clone()) {
             return None;
         }
-        let visible = visible_bytes(state)?;
+        let line =
+            |row: usize| zz_core::pattern::match_marks::line_span(text, row..row.saturating_add(1));
+        let visible = visible()?;
         let kept = drawn.filter(|drawn| {
             drawn.len() == visible.len()
                 && drawn.iter().zip(&visible).all(|(drawn, shown)| {
@@ -267,7 +270,13 @@ impl MatchMarks {
         Self {
             marks,
             drawn: Rc::default(),
+            layout: LayoutMemo::default(),
         }
+    }
+
+    /// エディタコンポーネントの配置から求めた値の覚え
+    pub(super) fn layout(&self) -> &LayoutMemo {
+        &self.layout
     }
 
     /// 塗っている範囲（テストで確かめる）
@@ -295,13 +304,15 @@ impl MatchMarks {
         }
     }
 
-    /// エディタコンポーネントが最後に配置した見えている行で、塗るものを求める。塗り直す必要がなければ `None`
+    /// エディタコンポーネントが最後に配置した見えている行で、塗るものを求める。塗り直す必要がなければ `None`。
+    /// `phase` は読む時（描く前か、エディタコンポーネントがこのフレームを配置したあとか）
     fn plan(
         &self,
         state: &EditorState,
         source: &Source,
         bar: &FindBarView,
         generation: u64,
+        phase: LayoutPhase,
         colors: Colors,
     ) -> Option<Drawn> {
         let _span = crate::instrument::span("match_marks.plan");
@@ -314,10 +325,10 @@ impl MatchMarks {
             .unwrap_or_else(|| padded(&rows));
         let text = RopeText(state.text());
         let long = LongLine::new(
-            state,
             &text,
             &lines,
             drawn.as_ref().and_then(|drawn| drawn.sought.as_deref()),
+            || self.layout.visible_bytes(state, phase),
         );
         let (sought, shown) = match long {
             Some(long) => (Some(long.sought), long.shown),
@@ -465,6 +476,7 @@ impl DocumentView {
             &source,
             &self.find,
             generation,
+            LayoutPhase::Before,
             colors,
         );
         if let Some(next) = plan {
@@ -543,6 +555,12 @@ impl DocumentView {
         )
     }
 
+    /// 配置の覚えが、値ごとに求めた回数（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn layout_computed(&self) -> super::layout_memo::Computed {
+        self.match_marks.layout.computed()
+    }
+
     /// 検索の一致を塗っている範囲（テストで確かめる）
     #[cfg(test)]
     pub(crate) fn match_mark_ranges(&self, cx: &App) -> Vec<Range<usize>> {
@@ -588,6 +606,7 @@ fn refresh_after_layout(
         source,
         &view.read(cx).find,
         generation,
+        LayoutPhase::After,
         colors,
     );
     let Some(next) = next else {

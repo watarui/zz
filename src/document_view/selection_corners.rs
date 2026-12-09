@@ -175,11 +175,8 @@ pub(super) fn layout_shapes(
     cx: &gpui_kit::App,
 ) -> Option<(Vec<Vec<Row>>, Pixels, Bounds<Pixels>)> {
     let input = state.input_bounds();
-    // 見えている最初の行の高さ（スクロールしていると 1 行目は配置されていない）
-    let first = state
-        .text()
-        .line_start_offset(state.visible_row_range()?.start);
-    let line_height = state.range_to_bounds(&(first..first))?.size.height;
+    // 行の高さはエディタコンポーネントが配置したときのもの（行頭の位置を尋ねなくても読める）
+    let line_height = state.line_height()?;
     let active_row = state.text().offset_to_point(state.cursor()).row;
     let layout = Layout {
         state,

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, size};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -142,6 +142,114 @@ fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) 
         cursor_look(&view, cx),
         Some((super::super::cursor::Look::Line, true))
     );
+}
+
+// MARK: カーソルの位置の覚え
+
+/// 点滅させずに開く（点滅すると描き続ける）
+fn open_solid<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    open(cx, "a.txt", text, |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Solid;
+    })
+}
+
+/// 次のフレームの仕事を動かしながら 3 フレーム描く。スクロールしたあとはスクロールバーが実時間で薄くなる間
+/// 描き続けるので、仕事がなくなるまでは待たない
+fn frames(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// 何もせずに描き直す（配置は変わらない）
+fn redraw(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    view.update(cx, |_, cx| cx.notify());
+    frames(cx);
+}
+
+/// 描いてから、カーソルの枠を求めた回数を読む
+fn cursor_measured(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    frames(cx);
+    view.read_with(cx, |view, _| view.layout_computed().cursor)
+}
+
+/// 本文を縦に `rows` 行分スクロールする（カーソルは動かさない）
+fn scroll_down(view: &Entity<DocumentView>, cx: &mut VisualTestContext, rows: f32) {
+    view.update(cx, |view, cx| {
+        view.editor.update(cx, |state, cx| {
+            let line_height = state.line_height().expect("the editor has been laid out");
+            let offset = state.scroll_offset();
+            state.set_scroll_offset(point(offset.x, offset.y - line_height * rows), cx);
+        });
+    });
+}
+
+/// カーソルの位置は、配置が変わったときだけ尋ね直す: 同じ配置を描き直しても尋ねず、スクロール・編集・幅の
+/// 変更・カーソルの移動で 1 回だけ尋ねる
+#[gpui_kit::test]
+fn the_cursor_is_measured_once_per_layout(cx: &mut TestAppContext) {
+    let (view, cx) = open_solid(cx, &"abc def\n".repeat(200));
+    keys(cx, "100G");
+    let start = cursor_measured(&view, cx);
+    for _ in 0..3 {
+        redraw(&view, cx);
+    }
+    assert_eq!(cursor_measured(&view, cx), start, "同じ配置");
+    scroll_down(&view, cx, 1.);
+    assert_eq!(cursor_measured(&view, cx), start + 1, "スクロール");
+    keys(cx, "x");
+    assert_eq!(cursor_measured(&view, cx), start + 2, "編集");
+    let viewport = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(size(viewport.width * 0.8, viewport.height));
+    assert_eq!(cursor_measured(&view, cx), start + 3, "幅の変更");
+    keys(cx, "l");
+    assert_eq!(cursor_measured(&view, cx), start + 4, "カーソルの移動");
+    redraw(&view, cx);
+    assert_eq!(cursor_measured(&view, cx), start + 4, "同じ配置");
+}
+
+/// 覚えた枠で描いても、カーソルは今の文字の上にあり、幅は今の文字の幅。編集・取り消し・移動・スクロールのあとも
+#[gpui_kit::test]
+fn the_cursor_box_follows_the_layout(cx: &mut TestAppContext) {
+    let (view, cx) = open_solid(cx, &"aあb\n".repeat(200));
+    keys(cx, "100Gl");
+    // 覚えたカーソルの文字・左上・幅と、今尋ねたもの
+    let read = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        frames(cx);
+        view.read_with(cx, |view, cx| {
+            let state = view.editor.read(cx);
+            let offset = view.shown_cursor(cx);
+            let next = zz_core::text::next_char(&crate::rope_text::RopeText(state.text()), offset);
+            let caret = state.range_to_bounds(&(offset..offset)).expect("laid out");
+            let width = state
+                .range_to_bounds(&(offset..next))
+                .expect("laid out")
+                .size
+                .width;
+            let (range, found) = view
+                .match_marks
+                .layout()
+                .remembered_cursor()
+                .expect("measured when drawn");
+            let found = found.expect("laid out");
+            (
+                (range, found.0.origin, found.1),
+                (offset..next, caret.origin, width),
+            )
+        })
+    };
+    for typed in ["", "x", "u", "j", "<c-e>", "$"] {
+        keys(cx, typed);
+        let (remembered, asked) = read(&view, cx);
+        assert_eq!(remembered, asked, "{typed}");
+    }
 }
 
 // MARK: 今の行の印

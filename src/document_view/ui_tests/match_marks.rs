@@ -7,14 +7,14 @@
 
 use std::ops::Range;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::super::match_marks::{text_left, text_left_by_search};
 use super::{act, keys, open, selected, text};
 use crate::actions::OpenFind;
-use crate::test_support::render;
+use crate::test_support::{render, settle_frames};
 
 const NONE: [Range<usize>; 0] = [];
 
@@ -291,6 +291,44 @@ fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mu
     }
 }
 
+// MARK: 見えているバイトの範囲の覚え
+
+/// 描いてから、見えているバイトの範囲を求めた回数を読む
+fn visible_measured(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    settle_frames(cx);
+    view.read_with(cx, |view, _| view.layout_computed().visible)
+}
+
+/// 長い行の一致を塗っている間、見えているバイトの範囲を求めるのは配置が変わったときだけ: 同じ配置を描き直しても
+/// 求めず、横のスクロール・幅の変更で 1 回、編集で 2 回（描く前と、配置のあと）
+#[gpui_kit::test]
+fn visible_bytes_of_a_long_line_are_found_once_per_layout(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
+    keys(cx, &format!("/fox<enter>{}|", MIDDLE * UNIT + 1));
+    let start = visible_measured(&view, cx);
+    assert!(start > 0);
+    for _ in 0..3 {
+        view.update(cx, |_, cx| cx.notify());
+        settle_frames(cx);
+    }
+    assert_eq!(visible_measured(&view, cx), start, "同じ配置");
+    view.update(cx, |view, cx| {
+        view.editor.update(cx, |state, cx| {
+            let offset = state.scroll_offset();
+            state.set_scroll_offset(point(offset.x - px(50.), offset.y), cx);
+        });
+    });
+    assert_eq!(visible_measured(&view, cx), start + 1, "横のスクロール");
+    let viewport = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(size(viewport.width * 0.8, viewport.height));
+    assert_eq!(visible_measured(&view, cx), start + 2, "幅の変更");
+    keys(cx, "x");
+    assert_eq!(visible_measured(&view, cx), start + 4, "編集");
+    // 覚えた範囲で塗っても、見えている一致を塗っている
+    keys(cx, "u");
+    assert_marked_around(&marks(&view, cx), MIDDLE);
+}
+
 // MARK: 本文の左端
 
 /// 本文の左端の式（[`text_left`]）と、前の求め方（行頭の位置か、行番号の欄との境を探す）の差（px）。描いてから読む
@@ -380,7 +418,7 @@ fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppCo
     cx.run_until_parked();
     render(cx);
     let listings = diff.read_with(cx, |diff, _| diff.listing_views());
-    assert!(!listings.is_empty());
+    assert_ne!(listings.len(), 0);
     for listing in &listings {
         let gap = left_gap(listing, cx);
         assert!(gap < 0.5, "{gap} px");
