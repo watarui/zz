@@ -12,11 +12,11 @@ use crate::vim::effect::{InsertSource, Notice, TabRequest, Toggle, VimEffect};
 use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
-use crate::vim::text::Column;
+use crate::vim::text::{Column, VimText};
 
 use super::Step;
 use super::operator::{Landing, shift_line};
-use super::repeat::Replay;
+use super::repeat::{Replay, replacements};
 use crate::vim::state::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -136,13 +136,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         // `J` と違い、カーソルはつないだ行の最初の空白でない文字（Vim と同じ）。つなぐのは行末より後ろ
         // だけなので、字下げの終わりの位置は変わらない（空白だけの行なら、そこへつないだ文字が来る。空の行だけを
-        // つないで空白だけの行のままなら、最後の文字）
-        let mut replay = Replay::new(self);
-        replay.apply(&self.out);
-        let target = replay
-            .text_and_cursor()
-            .0
-            .clamp_normal(self.text.indent_end(lines.start));
+        // つないで空白だけの行のままなら、最後の文字）。置き換えはつないだ行の 1 つなので、テキストを写さずに
+        // 置き換えたあとのテキストを読む
+        let indent_end = self.text.indent_end(lines.start);
+        let target = if let [(range, text)] = replacements(&self.out).as_slice() {
+            VimText::new(&self.text.patched(range.clone(), text)).clamp_normal(indent_end)
+        } else {
+            let mut replay = Replay::new(self);
+            replay.apply(&self.out);
+            replay.text_and_cursor().0.clamp_normal(indent_end)
+        };
         self.remove_cursor_moves();
         self.move_cursor(target);
     }

@@ -27,12 +27,12 @@ use crate::vim::keymap::Lead;
 use crate::vim::state::{
     ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual, VisualKind,
 };
-use crate::vim::text::DisplayColumn;
+use crate::vim::text::{DisplayColumn, VimText};
 use crate::vim::undo_groups::StepCut;
 
 use super::Step;
 use super::insert::untouched_indent;
-use super::repeat::Replay;
+use super::repeat::{Replay, cursor_after, replacements};
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードの `Ctrl-O`: 入力を終えて Normal モードへ。コマンドを 1 つ打ち終えたら戻る
@@ -199,17 +199,35 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !known {
             return None;
         }
-        let mut replay = Replay::new(self);
-        replay.apply(&self.out);
-        let (text, cursor) = replay.text_and_cursor();
-        let edits: Vec<_> = self
-            .out
-            .iter()
-            .filter_map(|effect| match effect {
-                VimEffect::Replace { range, text, .. } => Some((range.clone(), text.as_str())),
-                _ => None,
-            })
-            .collect();
+        // 置き換えが 1 つまでなら、テキストを写さずに、置き換えたあとのテキストを読む
+        let cursor = cursor_after(&self.out, self.view.selection.start);
+        let target = match replacements(&self.out).as_slice() {
+            [] => self.place_after(&self.text, cursor, one, key, visual, pending),
+            [(range, text)] => {
+                let patched = self.text.patched(range.clone(), text);
+                self.place_after(&VimText::new(&patched), cursor, one, key, visual, pending)
+            }
+            _ => {
+                let mut replay = Replay::new(self);
+                replay.apply(&self.out);
+                let (text, cursor) = replay.text_and_cursor();
+                self.place_after(&text, cursor, one, key, visual, pending)
+            }
+        };
+        Some(target)
+    }
+
+    /// [`Self::insert_position`] の続き: コマンドの依頼を当てたあとのテキスト `text` とカーソル `cursor` で決める
+    fn place_after<S: TextSource + ?Sized>(
+        &self,
+        text: &VimText<'_, S>,
+        cursor: usize,
+        one: OneCommand,
+        key: Option<KeyInput>,
+        visual: Option<Visual>,
+        pending: Pending,
+    ) -> usize {
+        let edits = replacements(&self.out);
         let typed = |ch: char| {
             key.is_some_and(|input| input.key == Key::Char(ch) && input.modifier == Modifier::None)
         };
@@ -284,6 +302,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if on_last && (one.end_of_line == Some(line) || right_of) {
             target = range.end;
         }
-        Some(target)
+        target
     }
 }

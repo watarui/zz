@@ -55,6 +55,28 @@ pub(super) fn changed_span<'b>(before: &str, after: &'b str) -> (Range<usize>, &
     )
 }
 
+/// 依頼の中の置き換え（範囲と入れる文字列。並んだ順）
+pub(super) fn replacements(effects: &[VimEffect]) -> Vec<(Range<usize>, &str)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            VimEffect::Replace { range, text, .. } => Some((range.clone(), text.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `from` にあったカーソルの、依頼を当てたあとの所（[`Replay::apply`] と同じく、動かした所・選んだ範囲の頭・
+/// 置き換えた所の後ろ）
+pub(super) fn cursor_after(effects: &[VimEffect], from: usize) -> usize {
+    effects.iter().fold(from, |cursor, effect| match effect {
+        VimEffect::MoveCursor(offset) => *offset,
+        VimEffect::Select(range) => range.start,
+        VimEffect::Replace { range, text, .. } => range.start + text.len(),
+        _ => cursor,
+    })
+}
+
 /// 記録したキーの頭の回数を `count` に差し替える（`3dw` を `5.` で繰り返すと `5dw`）。
 ///
 /// 記録は入力途中のキーがないところから始まり、テキストを変えたものだけが残る。`0` だけでは
@@ -496,6 +518,7 @@ impl Unchanged {
 impl ReplayText {
     fn new(text: String) -> Self {
         let len = text.len();
+        tally(len);
         let original = StringText::new(text);
         // 空のテキストは、はじめから全部が頭
         let moved_line = if len == 0 { original.line_count() } else { 0 };
@@ -1307,6 +1330,23 @@ mod tests {
         let small = tally_of_global_substitute(2_000);
         let large = tally_of_global_substitute(4_000);
         assert!(large < small * 3, "2,000 行で {small}、4,000 行で {large}");
+    }
+
+    /// `:j` と、Insert モードの `Ctrl-O` で打ったコマンドは、置き換えが 1 つまでなら、テキストを写さずに
+    /// カーソルを決める（置き換えたあとのテキストは [`crate::text::Patched`] で読む）
+    #[test]
+    fn join_and_one_command_do_not_copy_the_text() {
+        let text = numbered_lines(1_000);
+        for keys in [
+            ":j<CR>", ":3j!<CR>", "A<C-o>x", "i<C-o>dd", "i<C-o>j", "i<C-o>p",
+        ] {
+            let mut harness = Harness::new(&format!("|{text}"));
+            harness.keys("yy");
+            let before = TALLY.with(std::cell::Cell::get);
+            harness.keys(keys);
+            let tally = TALLY.with(std::cell::Cell::get) - before;
+            assert!(tally < 100, "{keys}: {tally}");
+        }
     }
 
     #[test]
