@@ -42,7 +42,7 @@ fn click_tab(cx: &mut VisualTestContext, index: usize) {
     cx.run_until_parked();
 }
 
-/// タブ `id`（ドキュメントの ID）の閉じるボタン
+/// タブ `id`（文書の ID）の閉じるボタン
 fn close_button(id: u64) -> ElementId {
     ElementId::from(("close", id))
 }

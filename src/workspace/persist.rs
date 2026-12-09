@@ -372,7 +372,7 @@ mod tests {
         session_tab
     }
 
-    /// 戻したドキュメントの文字コード・改行コードと中身
+    /// 戻した文書の文字コード・改行コードと中身
     fn restored(
         open: &Result<Open, Message>,
     ) -> Option<(TextEncoding, zz_core::encoding::LineEnding, &str)> {

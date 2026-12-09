@@ -234,6 +234,8 @@ const RETIRED_WORDS: &[(&str, &str)] = &[
     ("scratchpad", "untitled tab"),
     ("列の見出し", "列の名前"),
     ("column header", "column label"),
+    // 文書のことは「文書」、`Document` の値は「付帯情報」、rustdoc のものは「doc コメント」
+    ("ドキュメント", "文書"),
 ];
 
 /// フォルダの下の `.rs` すべて

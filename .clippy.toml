@@ -13,9 +13,9 @@ too-many-lines-threshold = 100
 array-size-threshold = 512000
 vec-box-size-threshold = 4096
 
-# ドキュメント関連
+# doc コメント関連
 missing-docs-in-crate-items = true
-# ドキュメントの中でそのまま書いてよい語（".." は既定の一覧も残す）
+# doc コメントの中でそのまま書いてよい語（".." は既定の一覧も残す）
 doc-valid-idents = ["Shift_JIS", ".."]
 
 # テスト関連

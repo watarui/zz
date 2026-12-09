@@ -40,7 +40,7 @@ fn language(name: &str) -> Language {
     Languages::builtin().by_name(name).unwrap()
 }
 
-/// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルのドキュメントを作る
+/// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルの付帯情報を作る
 fn from_file(path: &str, document: &DecodedFile) -> Document {
     let language = Languages::builtin().detect(path, &document.text);
     Document::from_file(PathBuf::from(path), document, language, None)

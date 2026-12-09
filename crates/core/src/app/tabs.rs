@@ -6,10 +6,10 @@
 //! - ピン留めしたタブは左端に寄っている（ピン留めしたタブの後ろにピン留めしていないタブだけが並ぶ）。
 //! - 前に選んでいたタブ（`Ctrl-^` で戻る先）は、あれば並びの中にあり、選んでいるタブと違う。
 //!
-//! 閉じる前の確認（未保存の変更があるか）はドキュメントの情報が要るので、
+//! 閉じる前の確認（未保存の変更があるか）は付帯情報が要るので、
 //! Shell が [`super::document::Document::close_check`] で確かめてから [`TabsEvent::Close`] を送る。
 
-/// ドキュメント（タブ）の ID。作るのは Shell（乱数は Core で扱わない）
+/// 文書（タブ）の ID。作るのは Shell（乱数は Core で扱わない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(u128);
 
@@ -70,9 +70,9 @@ pub enum TabsEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabsEffect {
-    /// このタブのドキュメントを見せる
+    /// このタブの中身を見せる
     Show(TabId),
-    /// このドキュメントを片付ける（タブを閉じた）
+    /// このタブの中身を片付ける（タブを閉じた）
     Discard(TabId),
     /// 最後のタブを閉じたので、ウインドウを閉じる
     CloseWindow,

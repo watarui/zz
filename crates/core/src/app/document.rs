@@ -1,4 +1,4 @@
-//! タブ 1 つ分のドキュメントの情報（場所・文字コード・言語・未保存か・表示の切り替え）の状態機械。
+//! タブ 1 つ分の文書の付帯情報（場所・文字コード・言語・未保存か・表示の切り替え）の状態機械。
 //!
 //! テキスト本体はエディタコンポーネントが持つ。ここではテキストの「付帯情報」だけを持ち、
 //! テキストは [`TextSource`] で読む。
@@ -138,7 +138,7 @@ use crate::text::{
 use crate::user_text::{UserPath, UserText};
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
-/// ドキュメントの置き場所
+/// 文書の置き場所
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     /// ファイルに結び付いていない無題のタブ
@@ -277,7 +277,7 @@ impl LanguageChoice {
     }
 }
 
-/// ドキュメントへの入力
+/// 付帯情報（[`Document`]）への入力
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEvent {
     /// エディタでテキストが変わった。今のテキストの版（元に戻す履歴の版。保存した版に戻れば、保存していない変更はない）
@@ -409,7 +409,7 @@ impl KeptCursor {
     }
 }
 
-/// ドキュメントが Shell にしてほしいこと
+/// 付帯情報（[`Document`]）が Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentEffect {
     /// 折り返しを、続く置き換え（[`Self::Reload`]）より先に切る。読み直して折り返さなくなるとき（大きいテキストを
@@ -859,7 +859,7 @@ impl Document {
         }
     }
 
-    /// ファイルから読み込んだドキュメント。`language` は、パスと中身から Shell が判定した言語、`disk` は読む前に
+    /// ファイルから読み込んだ文書の付帯情報。`language` は、パスと中身から Shell が判定した言語、`disk` は読む前に
     /// 取ったディスクの印。git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
     pub fn from_file(
