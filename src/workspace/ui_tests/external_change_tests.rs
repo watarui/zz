@@ -54,7 +54,7 @@ fn host() -> Arc<MemoryHost> {
     Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"))
 }
 
-/// Vim の `:` のコマンドを打って実行する
+/// Vim の Ex コマンドを打って実行する
 fn run_command(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
     input(cx, command);

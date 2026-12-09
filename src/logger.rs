@@ -256,7 +256,7 @@ pub const FEATURES: &[&str] = &[
     "document",
     // Shift 2 回
     "double_shift",
-    // Vim の `:` のコマンド（Ex）と、表表示の `:` のコマンド
+    // Vim の Ex コマンドと、表表示の Ex コマンド
     "ex",
     // 外の変更（ほかのアプリがファイルを書き換えた）
     "external_change",

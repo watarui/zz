@@ -87,7 +87,7 @@ impl PaletteScope {
 pub(super) enum PaletteClosedBy {
     /// 何も選ばずに閉じた（Esc・パレットの外を押した）
     Dismissed,
-    /// 選んだ（コマンド・タブ・ファイル・テーマ・`:` のコマンド）
+    /// 選んだ（コマンド・タブ・ファイル・テーマ・Ex コマンド）
     Chosen,
     /// 開いたままタブを移った
     TabSwitch,

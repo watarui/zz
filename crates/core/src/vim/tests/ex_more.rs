@@ -1,4 +1,4 @@
-//! 行の移動・写し・印・置換の繰り返しなど、`:` のコマンド
+//! 行の移動・写し・印・置換の繰り返しなど、Ex コマンド
 
 use super::Harness;
 use crate::config::TabWidth;

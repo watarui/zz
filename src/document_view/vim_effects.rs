@@ -1,7 +1,7 @@
 //! Vim の状態機械に起きたこと（キー・選択の変化・クリップボード）を渡し、返った依頼（[`VimEffect`]）を当てる。
 //!
 //! effects as data の解釈器。エディタコンポーネントへの選択・置き換え・元に戻す、ほかの機能（コマンドライン・
-//! 付帯情報・タブの並び）への頼みに直す。`:` コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
+//! 付帯情報・タブの並び）への頼みに直す。Ex コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
 
 use std::ops::Range;
@@ -300,7 +300,7 @@ impl DocumentView {
                 // 止めた編集は失敗にする（`:normal` はその行の残りのキーを打たない。Neovim も変えられないバッファでは止まる）
                 self.vim.failed = true;
                 self.show_edit_blocked();
-                // 止めた `:` のコマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
+                // 止めた Ex コマンドは、コマンドラインを閉じて Normal モードに戻す（戻した Vim はコマンドラインの
                 // 中にいる。`:` をパレットに出していると、見えない入力欄にキーが取られたままになる）
                 if matches!(event, Event::CommandLineSubmitted(_)) {
                     self.send_to_vim(Event::CommandLineCancelled, window, cx);
