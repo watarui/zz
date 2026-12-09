@@ -13,7 +13,7 @@
 //! - その文字が語の頭（文字列の先頭・空白や記号の直後・小文字から大文字に変わる所）にあるか、すぐ前の文字に
 //!   続いて一致したら、さらに [`BONUS`] 点
 //!
-//! どの文字も 1 + 2 = 3 点が上限なので、入力で取れる最高点（[`FuzzyQuery::full_score`]）は「文字の数 × 3」。
+//! どの文字も 1 + 2 = 3 点が上限なので、入力で取れる最高点は「文字の数 × 3」。
 //! 候補の名前をそのまま打つと、どの語も語の頭から続けて一致するので最高点になる。
 //!
 //! 例（入力 `tab cy`）: `tab bar: cycle style` は `tab` が先頭から、`cy` が語の頭から続けて一致するので
@@ -99,12 +99,6 @@ impl FuzzyQuery {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
-    }
-
-    /// この入力で取れる最高点（どの文字も語の頭か、続いた一致のとき）
-    #[must_use]
-    pub fn full_score(&self) -> usize {
-        self.words.iter().map(Vec::len).sum::<usize>() * (MATCH + BONUS)
     }
 
     /// 候補（`texts` の文字列のどれか）に一致するか。入力が空なら、点数 0 で一致する
@@ -674,18 +668,21 @@ mod tests {
             }
         }
 
-        /// 候補の文字列そのものを打つと、必ず一致して最高点になり、語は打った順に現れる。どの候補も最高点を超えない
+        /// 候補の文字列そのものを打つと、必ず一致して最高点（空白でない文字の数 × 3）になり、語は打った順に現れる。
+        /// どの候補も最高点を超えない
         #[test]
         fn a_text_itself_matches_with_the_full_score(text in text(), others in texts()) {
             let query = FuzzyQuery::new(&text);
+            let full_score = text.split_whitespace().map(|word| word.chars().count()).sum::<usize>()
+                * (MATCH + BONUS);
             let mut texts = borrowed(&others);
             texts.push(&text);
             prop_assert_eq!(
                 query.matches(&texts).map(|found| (found.score, found.ordered)),
-                Some((query.full_score(), true))
+                Some((full_score, true))
             );
             if let Some(found) = query.matches(&borrowed(&others)) {
-                prop_assert!(found.score <= query.full_score());
+                prop_assert!(found.score <= full_score);
             }
         }
 
