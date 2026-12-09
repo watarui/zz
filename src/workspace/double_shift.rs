@@ -27,6 +27,8 @@
 //!   Shift を押したままこのウインドウの上でスクロールすると、離した Shift はこのウインドウには来ないので、`ShiftScrolled` を
 //!   渡すと「次の Shift を数えない」が残り、前面に戻ってからの Shift 2 回で開かなくなる。前面でなくなったときに
 //!   `WindowDeactivated` で数え直しているので、渡さなくても数え方は変わらない。
+//! - 開いたら、使用回数ではすべてを検索のコマンド（`palette.search_everywhere`）に数える（Action を送らずに開くので、
+//!   受け口は数えない）。
 //! - 時刻は、見張りを作ってからのミリ秒（Vim の `jk` と同じ形の `Millis`）。時計は GPUI の
 //!   `BackgroundExecutor::now`（アプリでは本物の時刻、テストでは `advance_clock` で進む）。
 //! - ログ（debug）は、`shift` の打鍵を受けたとき・数え直しが起きたとき・開いたときだけ（実機で `shift` が届くかを確かめるため。
@@ -39,6 +41,7 @@ use gpui_kit::{
     Subscription, Window, canvas,
 };
 use zz_core::app::double_shift::{DoubleShift, DoubleShiftEvent};
+use zz_core::command::CommandId;
 use zz_core::key::Millis;
 
 use super::Workspace;
@@ -190,6 +193,7 @@ impl Workspace {
             _ => {}
         }
         if opened {
+            crate::usage::tally(cx).count_command(CommandId::ToggleSearchEverywhere);
             Self::later(window, cx, |this, window, cx| {
                 this.search_everywhere(window, cx);
             });

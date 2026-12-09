@@ -204,10 +204,13 @@ impl DocumentView {
                     };
                     self.send_find(event, window, cx);
                 }
-                // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）
+                // コマンドラインはテキストの Vim のものを使う（`:w` `:q` `:%s/…/…/` `:set`）。`:` は表が使用回数に
+                // 数えたので、テキストの Vim では数えない
                 TablePaneEffect::OpenCommandLine => {
                     let colon = KeyInput::plain(Key::Char(':'), self.vim.now());
+                    self.vim.uncounted += 1;
                     self.send_to_vim(vim::Event::Key(colon), window, cx);
+                    self.vim.uncounted -= 1;
                 }
                 // `gt` `gT`: テキストの Vim と同じく、タブの並びに頼む
                 TablePaneEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request.clone())),

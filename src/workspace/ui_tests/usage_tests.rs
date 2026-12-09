@@ -1,13 +1,14 @@
-//! 使用回数の表のタブ（パレットの `zz: show usage`）。
+//! 使用回数: 数える所と、表のタブ（パレットの `zz: show usage`）。
 //!
 //! 表の中身（章・並び・行）は Core の `app::usage` のテストに、貯める所（`crate::usage`）と書き戻し
-//! （`crate::usage_store`）はそれぞれのモジュールのテストにある。ここでは、数える口で貯めたものが、表を開くときに
-//! 外界（`MemoryHost`）の累計へ書き戻され、読むだけの Markdown のタブに出ることを確かめる（実機の数える所は、
-//! まだつないでいないので、数える口を直に呼ぶ）。
+//! （`crate::usage_store`）はそれぞれのモジュールのテストにある。どのキーがどの鍵になるかは Core の Vim と表表示の
+//! テストにある。ここでは、ウインドウで打ったキー・確定した Ex コマンド・パレットで選んだものが貯める所に 1 回ずつ
+//! 入ること（再生の中と `:norm` が打つキーは入らない）と、貯めたものが表を開くときに外界（`MemoryHost`）の累計へ
+//! 書き戻され、読むだけの Markdown のタブに出ることを確かめる。
 
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Override};
 use zz_core::app::usage::{UsageSection, UsageTotals};
 use zz_core::command::CommandId;
@@ -15,11 +16,12 @@ use zz_core::vim::keymap::VimKey;
 use zz_core::vim::{UsePlace, VimUse};
 
 use super::{
-    act, input, last_notice, open_with, press, selected, selected_document_text, tab_ids,
-    without_vim,
+    PaletteScope, act, file, input, last_notice, open_path, open_with, palette_open, press,
+    selected, selected_document_text, session, shown, tab_ids, with_vim, without_vim,
 };
 use crate::actions::{SelectTab1, ToggleCommandPalette};
 use crate::host::memory::{MemoryHost, USAGE_TODAY};
+use crate::test_support::keys;
 use crate::workspace::Workspace;
 
 /// 表の見出し（テストは英語で動く）
@@ -50,6 +52,52 @@ fn count(cx: &mut VisualTestContext, commands: &[CommandId], vim: &[VimUse]) {
             tally.count_vim(used);
         }
     });
+}
+
+/// 貯める所の今の回数（取り出して、そのまま戻す）を、節と名前で引ける累計の形にする
+fn tallied(cx: &mut VisualTestContext) -> UsageTotals {
+    cx.update(|_, cx| {
+        let tally = crate::usage::tally(cx);
+        let mut totals = UsageTotals::default();
+        if let Some(taken) = tally.take() {
+            totals.merge(&taken.delta(), USAGE_TODAY);
+            tally.put_back(taken);
+        }
+        totals
+    })
+}
+
+/// 貯める所を空にする（下ごしらえで数えたものを捨てる）
+fn forget(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::usage::tally(cx).take();
+    });
+}
+
+/// 累計の節 `section` の行（`"N d" = 1` の形。名前の順）
+fn section(totals: &UsageTotals, section: UsageSection) -> Vec<String> {
+    let text = totals.to_toml();
+    let head = format!("\n[{}]\n", section.key());
+    let part = text.split(&head).nth(1).unwrap_or_default();
+    part.lines()
+        .take_while(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Vim を使い、`text` を中身にした保存済みのファイル `path` のタブ 1 つで始める
+fn open_file<'a>(
+    cx: &'a mut TestAppContext,
+    path: &str,
+    text: &str,
+) -> (
+    Arc<MemoryHost>,
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file(path, text));
+    let (workspace, cx) = open_with(cx, &host, Some(session(vec![file(1, path)], 1)), with_vim());
+    (host, workspace, cx)
 }
 
 /// 選んでいるタブの中身（使用回数の表）。読むだけの Markdown をプレビューで見せていて、知らせは出ていないこと
@@ -236,4 +284,133 @@ fn when_not_counting_nothing_is_written(cx: &mut TestAppContext) {
     let text = usage_tab(&workspace, cx);
     assert_eq!(host.usage(), UsageTotals::default());
     assert!(text.contains("| `file.save` | Save | 0 |"));
+}
+
+// ---- 数える所 ----
+
+/// Vim のキーは打った場所ごとの鍵（`dw` は Normal の `d` とオペレータのあとの `w`）で、確定した Ex コマンドは一覧の
+/// 行の名前で、それぞれ 1 回ずつ数える（`:` を打ったのも Vim のキー）
+#[gpui_kit::test]
+fn vim_keys_and_ex_commands_are_counted(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_file(cx, "/w/a.txt", "abc def\nghi\n");
+    keys(cx, "dw");
+    assert_eq!(
+        section(&tallied(cx), UsageSection::Vim),
+        ["\"N d\" = 1", "\"O w\" = 1"]
+    );
+    keys(cx, ":w<enter>");
+    let totals = tallied(cx);
+    assert_eq!(section(&totals, UsageSection::Ex), ["\"w\" = 1"]);
+    assert_eq!(
+        section(&totals, UsageSection::Vim),
+        ["\"N :\" = 1", "\"N d\" = 1", "\"O w\" = 1"]
+    );
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"def\nghi\n"[..]));
+}
+
+/// `:norm` が打つキーは数えない（行の数だけ増えない）。数えるのは `:norm` そのものと、それを打った `:` だけ
+#[gpui_kit::test]
+fn keys_typed_by_norm_are_not_counted(cx: &mut TestAppContext) {
+    let (_, workspace, cx) = open_file(cx, "/w/a.txt", "a1\nb2\nc3\nd4\n");
+    keys(cx, ":%norm x<enter>");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("1\n2\n3\n4\n")
+    );
+    let totals = tallied(cx);
+    assert_eq!(section(&totals, UsageSection::Ex), ["\"norm\" = 1"]);
+    assert_eq!(section(&totals, UsageSection::Vim), ["\"N :\" = 1"]);
+}
+
+/// `.` とマクロが打ち直すキーは数えない（`.` は割り当ての表の外のキーで、`@a` は `@` だけ）
+#[gpui_kit::test]
+fn repeats_and_macros_count_only_the_key_that_started_them(cx: &mut TestAppContext) {
+    let (_, workspace, cx) = open_file(cx, "/w/a.txt", "abcdef\n");
+    keys(cx, "x");
+    forget(cx);
+    keys(cx, "3.");
+    assert_eq!(
+        section(&tallied(cx), UsageSection::Vim),
+        Vec::<String>::new()
+    );
+    keys(cx, "qaxq");
+    forget(cx);
+    keys(cx, "@a");
+    assert_eq!(section(&tallied(cx), UsageSection::Vim), ["\"N @\" = 1"]);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("\n"),
+        "キーは効いた"
+    );
+}
+
+/// 表表示で打った Vim のキーは、テキストの Vim と同じ鍵で数える。表の Ex は一覧の行の名前で数え、表が開いた
+/// コマンドラインの `:` は 1 回だけ（表が数え、テキストの Vim は数えない）
+#[gpui_kit::test]
+fn table_keys_and_table_ex_commands_are_counted(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abc\n");
+    host.write_file("/w/t.csv", "a,b,c\nd,e,f\ng,h,i\n");
+    open_path(&workspace, cx, "/w/t.csv");
+    let summary = workspace.read_with(cx, |workspace, cx| {
+        let view = workspace.selected_document().expect("a document tab");
+        view.read(cx).summary(cx)
+    });
+    assert!(summary.contains("table=0:0"), "表で開く: {summary}");
+    forget(cx);
+    keys(cx, "jl");
+    keys(cx, ":C3<enter>");
+    keys(cx, "dd");
+    let totals = tallied(cx);
+    assert_eq!(
+        section(&totals, UsageSection::Vim),
+        [
+            "\"N :\" = 1",
+            "\"N d\" = 1",
+            "\"N j\" = 1",
+            "\"N l\" = 1",
+            "\"O d\" = 1"
+        ]
+    );
+    assert_eq!(section(&totals, UsageSection::SheetEx), ["\"B11\" = 1"]);
+    assert_eq!(section(&totals, UsageSection::Ex), Vec::<String>::new());
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("a,b,c\nd,e,f\n"),
+        "表のキーは効いた"
+    );
+}
+
+/// パレットで選んだ、Action を送らずに走るコマンド（表示の切り替え）も 1 回数える
+#[gpui_kit::test]
+fn palette_items_that_run_without_an_action_are_counted(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    act(cx, ToggleCommandPalette);
+    input(cx, "edit: toggle soft wrap");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(
+        tallied(cx).count(UsageSection::App, "edit.toggle_soft_wrap"),
+        1
+    );
+}
+
+/// Shift 2 回は、すべてを検索のコマンドとして 1 回数える（Action を送らずに開く）
+#[gpui_kit::test]
+fn double_shift_counts_as_search_everywhere(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    for _ in 0..2 {
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_modifiers_change(Modifiers::none());
+    }
+    cx.run_until_parked();
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Everywhere
+    )));
+    assert_eq!(
+        tallied(cx).count(UsageSection::App, "palette.search_everywhere"),
+        1
+    );
 }

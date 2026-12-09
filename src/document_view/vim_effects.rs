@@ -56,6 +56,9 @@ pub(super) struct VimSide {
     /// このタブでコピーしたかもしれず、クリップボードをまだ読んでいない（次のキーを Vim に渡す前に読む。
     /// [`DocumentView::read_clipboard_before_next_key`]）
     pub(super) clipboard_unread: bool,
+    /// 使用回数に数えないキーを Vim に渡している入れ子の深さ（0 なら数える）。`:norm` が打つキー（数えると、1000 行に
+    /// 当てた `:norm dd` で `d` が 1000 増える）と、表表示がコマンドラインを開くために渡す `:`（表が数えた）
+    pub(super) uncounted: usize,
 }
 
 impl VimSide {
@@ -74,6 +77,7 @@ impl VimSide {
             running_command: None,
             failed: false,
             clipboard_unread: false,
+            uncounted: 0,
         }
     }
 
@@ -327,7 +331,8 @@ impl DocumentView {
     }
 
     /// Vim に `event` を渡し、反応を返す（依頼は当てない）。Vim に渡す元に戻す履歴は、今のテキストに追いついたもの
-    /// （マクロの中の `u` を写しで当てる）。
+    /// （マクロの中の `u` を写しで当てる）。走った割り当ての表の行か Ex コマンドの一覧の行は、使用回数に数える
+    /// （[`VimSide::uncounted`] の間は数えない）。
     ///
     /// テキストは行を Rope から読み、全文が要るとき（検索）だけ版の写しを借りる（写すのは版ごとに 1 回。`/` で打つ
     /// 1 文字ごと・`n` のたびには写さない）
@@ -360,6 +365,12 @@ impl DocumentView {
         let jumping = !self.vim.machine.jump_targets().is_empty();
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
+        // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）
+        if self.vim.uncounted == 0
+            && let Some(used) = self.vim.machine.used()
+        {
+            crate::usage::tally(cx).count_vim(used);
+        }
         log::trace!(
             "vim.handled {event:?} {mode:?} -> {:?} {reaction:?}",
             self.vim.mode()

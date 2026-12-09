@@ -8,15 +8,17 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::table::{Caret, Draft, Reaction, TableEffect, TableEvent, View};
+use zz_core::app::table::{Caret, Draft, Reaction, TableEffect, TableEvent, TableUse, View};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
+use zz_core::vim::VimUse;
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
 use crate::rope_text::RopeText;
 
 impl TablePane {
     /// 起きたことを状態機械に渡し、返った依頼のうち表の中で済むものを済ませて、残りを返す。受け取らなかったら `None`。
+    /// 走った割り当ての表の行（テキストの Vim と同じ鍵）と、表の Ex コマンドの一覧の行は、使用回数に数える。
     ///
     /// テキストの置き換えを頼まなかったら、描くための写しを入れ直し、カーソルを見える位置に保って、
     /// 最後に [`TablePaneEffect::Settled`] を足す（頼んだら、テキストが変わった知らせのあとで同じことをする）
@@ -47,6 +49,13 @@ impl TablePane {
             let _span = crate::instrument::span("table.key");
             self.table.handle(event, &view)
         };
+        match self.table.used() {
+            Some(TableUse::Key { lead, chord, place }) => {
+                crate::usage::tally(cx).count_vim(VimUse::Key { lead, chord, place });
+            }
+            Some(TableUse::SheetEx(name)) => crate::usage::tally(cx).count_sheet_ex(name),
+            None => {}
+        }
         log::trace!(
             "table.handled {event:?} -> {:?} {:?} {reaction:?}",
             self.table.mode(),

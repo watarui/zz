@@ -196,6 +196,7 @@ impl Workspace {
                 self.close_palette(window, cx);
                 if let Some(id) = *id {
                     self.remember_command(id);
+                    count_palette_run(run, id, cx);
                 }
                 self.run_command(run.clone(), window, cx);
             }
@@ -330,5 +331,16 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// パレットで選んだコマンド `id` の使用回数を数える。Action を送らずに直に走らせるもの（表示の切り替え・比べる）だけ
+/// （Action を送るものは受け口で数える。ここでも数えると 2 回になる）
+fn count_palette_run(run: &palette_entries::Run, id: CommandId, cx: &mut App) {
+    match run {
+        palette_entries::Run::Document(_) | palette_entries::Run::Compare(_) => {
+            crate::usage::tally(cx).count_command(id);
+        }
+        palette_entries::Run::Action(_) | palette_entries::Run::File(_) => {}
     }
 }

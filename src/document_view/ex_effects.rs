@@ -268,6 +268,8 @@ impl DocumentView {
         let count = |this: &Self, cx: &Context<Self>| this.editor.read(cx).text().lines_len();
         let mut shift: isize = 0;
         self.begin_history_step(cx);
+        // 打つキーは使用回数に数えない（`:norm` そのものは数えた）
+        self.vim.uncounted += 1;
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
                 break;
@@ -316,6 +318,7 @@ impl DocumentView {
         if let Some(kept) = global_jumps {
             self.vim.machine.restore_jumps(kept);
         }
+        self.vim.uncounted -= 1;
         self.commit_history_step(cx);
     }
 
