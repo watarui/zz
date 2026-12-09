@@ -275,6 +275,10 @@ impl DocumentView {
     /// 新しい段にする。Neovim と同じ）。キーが失敗したら（モーションが動けない・戻す段がない）、その行の残りのキーは
     /// 押さず、次の行へ進む（Neovim と同じ）。
     ///
+    /// キーでコマンドライン（`:` `/` `?`）を開いたら、その行の残りのキーはその入力で、本文には入れない。行のキーが
+    /// 終わっても開いていれば取りやめる（Neovim と同じ。キーは 1 行の入力欄で打ったものなので、確定する Enter は
+    /// 入らない）。開いたコマンドラインは画面に出さない（[`super::vim_effects::VimSide::pressing_normal`]）。
+    ///
     /// `:g` から頼まれたら（`global_jumps`）、押したキーの飛ぶ移動は覚えず、押し終えたら `global_jumps` の `''` と
     /// ジャンプリストに戻す。その `''` は、最初の行の最初のコマンドを打ち終えたときに決める（Neovim と同じ）
     pub(super) fn run_normal(
@@ -290,6 +294,7 @@ impl DocumentView {
         self.begin_history_step(cx);
         // 打つキーは使用回数に数えない（`:norm` そのものは数えた）
         self.vim.uncounted += 1;
+        self.vim.pressing_normal += 1;
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
                 break;
@@ -309,7 +314,8 @@ impl DocumentView {
                 let handled =
                     self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
                 self.settle_global_jump(global_jumps.as_mut(), cx);
-                if handled && self.vim.failed {
+                // 開いたコマンドラインには Enter が届かないので、残りのキーは打たずに下で取りやめる
+                if (handled && self.vim.failed) || self.vim.machine.command_line().is_some() {
                     break;
                 }
                 // Insert モードの文字は Vim が受け取らない（ふだんはエディタコンポーネントが入れる）ので、ここで入れる
@@ -322,6 +328,10 @@ impl DocumentView {
                     };
                     self.change_text(change, window, cx);
                 }
+            }
+            // コマンドラインは Esc を受け取らない（ふだんは入力欄が受ける）ので、取りやめを渡す
+            if self.vim.machine.command_line().is_some() {
+                self.send_to_vim(Event::CommandLineCancelled, window, cx);
             }
             self.send_to_vim(Event::Key(KeyInput::plain(Key::Escape, at)), window, cx);
             // 打ちかけ・Insert モードのまま行のキーが終わったら、Esc で最初のコマンドを終える
@@ -338,6 +348,7 @@ impl DocumentView {
         if let Some(kept) = global_jumps {
             self.vim.machine.restore_jumps(kept);
         }
+        self.vim.pressing_normal -= 1;
         self.vim.uncounted -= 1;
         self.commit_history_step(cx);
     }

@@ -20,7 +20,7 @@ use super::{
 use crate::actions::ToggleReadOnly;
 use crate::external_command::CommandFailure;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{LogLine, act, capture_log};
+use crate::test_support::{LogLine, act, capture_log, summary};
 
 /// ホームフォルダ（無題のタブの相対パスと外部コマンドの基準）。記憶の中だけに置く
 const HOME: &str = "/home/u";
@@ -750,6 +750,124 @@ fn norm_settles_the_context_mark_before_moving_to_the_next_line(cx: &mut TestApp
         let after = after_keys(cx, text, keys_to_send);
         assert_eq!(after, (changed.to_string(), line), "{keys_to_send}");
     }
+}
+
+/// `:norm` の中で開くコマンドラインのテストで開く本文
+const NORM_TEXT: &str = "x a\nb a\nc b\n";
+
+/// [`NORM_TEXT`] を開いて `keys_to_send` を打ったあとの、本文・カーソル（`行:列`。1 から）・モード・
+/// コマンドラインが開いているか
+fn after_norm(cx: &mut TestAppContext, keys_to_send: &str) -> (String, String, ModeKind, bool) {
+    let (view, cx) = open(cx, "a.txt", NORM_TEXT, text_view);
+    keys(cx, keys_to_send);
+    let open = view.read_with(cx, |view, _| view.vim.machine.command_line().is_some());
+    (text(&view, cx), place(&view, cx), mode(&view, cx), open)
+}
+
+/// `:norm` のキーの中で開いたコマンドライン（`:` `/` `?`）が行のキーの終わりまで開いていれば、取りやめる
+/// （`:help :normal`。Enter で確定していないので走らせない）。そのあとの文字は本文に入れず、打ち終えたら Normal
+/// モードで、コマンドラインは開いていない。開く前のキーは押し、Insert モードの中の `:` `/` `?` は文字として入る。
+/// 期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn norm_cancels_a_command_line_left_open_by_its_keys(cx: &mut TestAppContext) {
+    let cases = [
+        (":%norm :s/a/x/<enter>", NORM_TEXT, "3:1"),
+        (":1,2norm /b<enter>", NORM_TEXT, "2:1"),
+        (":2,3norm ?b<enter>", NORM_TEXT, "3:1"),
+        (":g/b/norm :s/a/x/<enter>", NORM_TEXT, "3:1"),
+        (":%norm x/b<enter>", " a\n a\n b\n", "3:1"),
+        // Visual モードから開いたコマンドラインも取りやめ、抜ける Esc で Normal モードへ
+        (":%norm wv:s/a/x/<enter>", NORM_TEXT, "3:3"),
+        (
+            ":%norm ia:b/c?d<enter>",
+            "a:b/c?dx a\na:b/c?db a\na:b/c?dc b\n",
+            "3:7",
+        ),
+    ];
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, ..)| (keys_to_send, after_norm(cx, keys_to_send)))
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, text, place)| {
+            let after = (text.to_string(), place.to_string(), ModeKind::Normal, false);
+            (keys_to_send, after)
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// `:norm` で取りやめたコマンドラインは、`''` も最後の検索（`n` で探すもの）も変えない（`:g` の中なら、最初の
+/// コマンドを打ち終えたときに `''` を決める）。`@:` で繰り返した `:norm` の中で取りやめたあとも、続けて打つキーは
+/// Vim に届く。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn norm_cancelling_a_command_line_keeps_the_context_mark_and_the_last_search(
+    cx: &mut TestAppContext,
+) {
+    let cases = [
+        ("3Ggg:1,2norm /b<enter>''", NORM_TEXT, "3:1"),
+        ("3Ggg:1,2norm :s/a/x/<enter>''", NORM_TEXT, "3:1"),
+        ("2Ggg:g/x/norm :s/a/b/<enter>''", NORM_TEXT, "2:1"),
+        // 最後の検索は `c` のまま（`b` なら 3 行目の `b` へ）
+        ("/c<enter>gg:1,2norm /b<enter>n", NORM_TEXT, "3:1"),
+        // フォーカスを描いていない入力欄に残さない（残すと `x` が Vim に届かない）
+        (":1,2norm /b<enter>gg@:x", "x a\n a\nc b\n", "2:1"),
+    ];
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, ..)| {
+            let (text, place, ..) = after_norm(cx, keys_to_send);
+            (keys_to_send, text, place)
+        })
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, text, place)| (keys_to_send, text.to_string(), place.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// `:` をパレットに出すタブでも、`:norm` の中で開いたコマンドラインはパレットに出さず（出してほしいと知らせるのは、
+/// 打った `:` の分だけ）、打ち終えたらパレットを閉じた形（`ExUi::Palette { open: false }`）に戻っている。
+/// 続けて打つキーは Vim に届く
+#[gpui_kit::test]
+fn norm_does_not_ask_for_the_palette_for_a_command_line_in_its_keys(cx: &mut TestAppContext) {
+    use super::super::DocumentViewEvent;
+    use super::super::command_line::ExUi;
+
+    let (view, cx) = open(cx, "a.txt", NORM_TEXT, text_view);
+    view.update(cx, |view, _| view.use_ex_palette());
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
+            if matches!(event, DocumentViewEvent::ExPalette(_)) {
+                counter.set(counter.get() + 1);
+            }
+        })
+        .detach();
+    });
+    for (typed, command) in ["%norm :s/a/x/", "1,2norm /b", "g/b/norm ?b"]
+        .into_iter()
+        .enumerate()
+    {
+        keys(cx, ":");
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.submit_ex_palette(command, window, cx));
+        });
+        cx.run_until_parked();
+        let shown = summary(&view, cx);
+        assert_eq!(asked.get(), typed + 1, "{command}\n{shown}");
+        assert_eq!(text(&view, cx), NORM_TEXT, "{command}\n{shown}");
+        assert_eq!(mode(&view, cx), ModeKind::Normal, "{command}\n{shown}");
+        view.read_with(cx, |view, _| {
+            assert!(view.vim.machine.command_line().is_none(), "{command}");
+            assert_eq!(view.vim.ex_ui, ExUi::Palette { open: false }, "{command}");
+        });
+    }
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "x a\nb a\n b\n");
 }
 
 #[gpui_kit::test]
