@@ -29,7 +29,7 @@ use super::DocumentView;
 use super::notices::Severity;
 use crate::file::LoadError;
 use crate::i18n::tf;
-use crate::rope_text::RopeText;
+use crate::rope_text::{RopeText, same_text};
 
 impl DocumentView {
     /// タブに戻った: ファイルのタブなら、ディスクの今の印を裏で取り、届いたら付帯情報に渡す
@@ -91,7 +91,8 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         match loaded {
-            Ok(document) if *self.text(cx) == *document.text => {
+            // 全文を写さずに、Rope の塊と読んだ中身を前から比べる（違った所で止める）
+            Ok(document) if same_text(self.editor.read(cx).text(), &document.text) => {
                 log::debug!("external change: only the disk stamp changed, the text is the same");
                 self.apply_reading(path, document, Some(disk), Reading::Unchanged, window, cx);
             }

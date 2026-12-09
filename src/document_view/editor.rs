@@ -20,7 +20,8 @@
 use zz_core::text::TextSource as _;
 use zz_core::text::history::SavedLines;
 
-use crate::rope_text::{RopeText, diff_patch};
+use super::edit_history::SHRINK_ABOVE;
+use crate::rope_text::{RopeText, diff_patch, diff_patch_str};
 use std::ops::Range;
 
 use gpui_kit::base::input::{
@@ -479,11 +480,20 @@ impl DocumentView {
                 self.replace_text(range, text, saved, window, cx);
             }
             TextChange::Reload { text } => {
-                self.editor.update(cx, |state, cx| {
-                    let all = 0..state.text().len();
-                    state.set_selected_range(all, cx);
-                    state.replace(text.to_string(), window, cx);
-                });
+                // 違う所だけを置き換える（1 行だけ違う大きなファイルを、全文入れ直させない）
+                let patch = diff_patch_str(self.editor.read(cx).text(), text);
+                if let Some(patch) = patch {
+                    self.editor.update(cx, |state, cx| {
+                        state.set_selected_range(patch.old_range(), cx);
+                        state.replace(patch.new_text().to_string(), window, cx);
+                    });
+                } else {
+                    // 同じ中身なので、エディタコンポーネントは変化を知らせない。付帯情報は読み直しのあとの最初の
+                    // 変化を読み直しのものとして待っているので（そのテキストを保存したものにする）、変化を 1 回配る
+                    // （版は変わらないので、配った版を忘れてから）
+                    self.history.forget_distributed();
+                    cx.defer_in(window, |this, window, cx| this.text_changed(window, cx));
+                }
             }
             TextChange::Action(action) => {
                 // その場で処理される（後回しにされない）ので、戻ってきたときにはテキストが変わっている
@@ -497,7 +507,11 @@ impl DocumentView {
 
     /// `range` を `text` に置き換え、頼んだ置き換えとして、置き換える前のカーソルと一緒に記録する（差分で記録すると、
     /// 前と後で同じ頭の文字が削られ、元に戻したカーソルが置き換えた所の頭からずれる。`saved` は元に戻す段が
-    /// 保存する行）
+    /// 保存する行）。カーソルは置き換えた文字列の後ろ。
+    ///
+    /// 何も変わらないなら、エディタコンポーネントには当てない（カーソルだけ置く）。頼んだ範囲と文字列が大きければ
+    /// （[`SHRINK_ABOVE`] より）、前と後で同じ頭と末尾を削った所だけを当てる（全体を置き換える頼みで数文字しか
+    /// 変わらなくても、全文を入れ直させない）。記録するのは頼んだ置き換え
     fn replace_text(
         &mut self,
         range: Range<usize>,
@@ -511,12 +525,30 @@ impl DocumentView {
             (state.text().len(), state.selected_range().start)
         };
         let range = range.start.min(len)..range.end.min(len);
+        // 履歴の写しは、区切りを開いたときに今のテキストに追いついている
+        let patch = self.history.replacing(range.clone(), text, saved).ok();
+        let end = range.start + text.len();
         self.editor.update(cx, |state, cx| {
             let _span = crate::instrument::span("editor.replace");
-            state.set_selected_range(range.clone(), cx);
-            state.replace(text.to_string(), window, cx);
+            match &patch {
+                Some(patch) if patch.is_noop() => {}
+                Some(patch) if range.len() + text.len() > SHRINK_ABOVE => {
+                    if let Some((changed, replacement)) = patch.changed() {
+                        state.set_selected_range(changed, cx);
+                        state.replace(replacement.to_string(), window, cx);
+                    }
+                }
+                // 小さい置き換えと、パッチにできない範囲（文字の途中）は、頼んだとおりに当てる
+                _ => {
+                    state.set_selected_range(range.clone(), cx);
+                    state.replace(text.to_string(), window, cx);
+                    return;
+                }
+            }
+            // 削って当てた（当てなかった）なら、上流が置いたカーソルは頼んだ終わりと違う
+            state.set_selected_range(end..end, cx);
         });
-        self.catch_up_replaced(range, text, cursor, saved, cx);
+        self.catch_up_replaced(patch, cursor, cx);
     }
 
     /// Vim の外から本文を書き換える（Vim のキーの依頼ではなく、Shell が自分の都合で変える: テーマを選んだときの

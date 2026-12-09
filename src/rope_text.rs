@@ -55,14 +55,88 @@ impl TextSource for RopeText<'_> {
     }
 }
 
+/// 前からも後ろからも塊で読めるテキスト。Rope どうしも、Rope と 1 つの文字列も、同じ関数で比べる
+/// （読み直した中身を、Rope にせずに今のテキストと比べる）
+trait Chunked {
+    /// バイト数
+    fn bytes_len(&self) -> usize;
+
+    /// 前から順の塊
+    fn front_chunks(&self) -> impl Iterator<Item = &[u8]>;
+
+    /// 後ろから順の塊
+    fn back_chunks(&self) -> impl Iterator<Item = &[u8]>;
+
+    /// `offset` が文字の境界か
+    fn is_boundary(&self, offset: usize) -> bool;
+
+    /// 範囲の文字列（端は文字の境界）
+    fn copy(&self, range: Range<usize>) -> String;
+}
+
+impl Chunked for Rope {
+    fn bytes_len(&self) -> usize {
+        self.len()
+    }
+
+    fn front_chunks(&self) -> impl Iterator<Item = &[u8]> {
+        self.chunks().map(str::as_bytes)
+    }
+
+    fn back_chunks(&self) -> impl Iterator<Item = &[u8]> {
+        let (mut chunks, _) = self.chunks_at(self.len());
+        std::iter::from_fn(move || chunks.prev()).map(str::as_bytes)
+    }
+
+    fn is_boundary(&self, offset: usize) -> bool {
+        RopeText(self).is_char_boundary(offset)
+    }
+
+    fn copy(&self, range: Range<usize>) -> String {
+        RopeText(self).slice(range)
+    }
+}
+
+impl Chunked for str {
+    fn bytes_len(&self) -> usize {
+        self.len()
+    }
+
+    fn front_chunks(&self) -> impl Iterator<Item = &[u8]> {
+        std::iter::once(self.as_bytes())
+    }
+
+    fn back_chunks(&self) -> impl Iterator<Item = &[u8]> {
+        std::iter::once(self.as_bytes())
+    }
+
+    fn is_boundary(&self, offset: usize) -> bool {
+        self.is_char_boundary(offset)
+    }
+
+    fn copy(&self, range: Range<usize>) -> String {
+        self.get(range).unwrap_or_default().to_string()
+    }
+}
+
 /// 2 つの Rope が最初に違う位置（`new` のバイトオフセット。文字の途中なら手前の境界）。同じなら `None`。
 ///
 /// 結果は行ごとに比べる `zz_core::text::first_difference` と同じ。こちらは塊をそのまま比べるので、
 /// 末尾の近くで違う大きなテキストでも、行の数だけ Rope を引かない（元に戻すたびに呼ぶ）。
 /// 両方が共有している塊（片方を写してから編集した、編集の外の塊）は、中身を比べずに同じとみなす
 pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
-    let mut old_chunks = old.chunks().map(str::as_bytes);
-    let mut new_chunks = new.chunks().map(str::as_bytes);
+    difference(old, new)
+}
+
+/// Rope と文字列が同じテキストか。文字列を Rope にせず、塊を前から順に比べて、違った所で止める
+pub fn same_text(rope: &Rope, text: &str) -> bool {
+    rope.len() == text.len() && difference(rope, text).is_none()
+}
+
+/// [`first_difference`] の中身（`new` は Rope でも文字列でもよい）
+fn difference(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized)) -> Option<usize> {
+    let mut old_chunks = old.front_chunks();
+    let mut new_chunks = new.front_chunks();
     let (mut before, mut after): (&[u8], &[u8]) = (&[], &[]);
     let mut offset = 0;
     loop {
@@ -89,7 +163,11 @@ pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
                 .zip(after_head)
                 .take_while(|(old, new)| old == new)
                 .count();
-            return Some(floor_char_boundary(&RopeText(new), offset + same));
+            let mut at = offset + same;
+            while !new.is_boundary(at) {
+                at -= 1;
+            }
+            return Some(at);
         }
         (before, after) = (before_rest, after_rest);
         offset += shared;
@@ -101,25 +179,23 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
-/// 2 つの Rope の、末尾から同じ部分のバイト数（`limit` まで。`new` の文字の途中では切らない）。
+/// 2 つのテキストの、末尾から同じ部分のバイト数（`limit` まで。`new` の文字の途中では切らない）。
 /// 塊を後ろから比べるので、写さない
-fn same_tail(old: &Rope, new: &Rope, limit: usize) -> usize {
-    let (mut old_chunks, _) = old.chunks_at(old.len());
-    let (mut new_chunks, _) = new.chunks_at(new.len());
+fn same_tail(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized), limit: usize) -> usize {
+    let mut old_chunks = old.back_chunks();
+    let mut new_chunks = new.back_chunks();
     let (mut before, mut after): (&[u8], &[u8]) = (&[], &[]);
     let mut same = 0;
     while same < limit {
-        while before.is_empty() {
-            let Some(chunk) = old_chunks.prev() else {
-                break;
-            };
-            before = chunk.as_bytes();
+        if before.is_empty() {
+            before = old_chunks
+                .find(|chunk| !chunk.is_empty())
+                .unwrap_or_default();
         }
-        while after.is_empty() {
-            let Some(chunk) = new_chunks.prev() else {
-                break;
-            };
-            after = chunk.as_bytes();
+        if after.is_empty() {
+            after = new_chunks
+                .find(|chunk| !chunk.is_empty())
+                .unwrap_or_default();
         }
         let shared = before.len().min(after.len()).min(limit - same);
         if shared == 0 {
@@ -140,7 +216,7 @@ fn same_tail(old: &Rope, new: &Rope, limit: usize) -> usize {
         same += shared;
     }
     // 文字の途中から同じなら、文字の始まりまで減らす（同じ部分はどちらでも文字の始まりから始まる）
-    while same > 0 && !new.is_char_boundary(new.len() - same) {
+    while same > 0 && !new.is_boundary(new.bytes_len() - same) {
         same -= 1;
     }
     same
@@ -152,9 +228,20 @@ fn same_tail(old: &Rope, new: &Rope, limit: usize) -> usize {
 /// （大きなテキストの 1 文字が変わっても、写すのは数バイト）。比べる手間は同じ所の長さに比例するが、
 /// 共有している塊は中身を比べないので、片方を写してから編集した Rope どうしなら、ほぼ塊の数だけ
 pub fn diff_patch(old: &Rope, new: &Rope) -> Option<TextPatch> {
-    let start = first_difference(old, new)?;
-    let tail = same_tail(old, new, old.len().min(new.len()) - start);
-    let replacement = RopeText(new).slice(start..new.len() - tail);
+    patch_between(old, new)
+}
+
+/// Rope を文字列 `new` にする、違う所だけを置き換えるパッチ（同じなら `None`）。[`diff_patch`] と同じだが、
+/// `new` を Rope にしない（読み直した中身をエディタコンポーネントに当てる前に、変わる所だけを求める）
+pub fn diff_patch_str(old: &Rope, new: &str) -> Option<TextPatch> {
+    patch_between(old, new)
+}
+
+/// [`diff_patch`] の中身（`new` は Rope でも文字列でもよい）
+fn patch_between(old: &Rope, new: &(impl Chunked + ?Sized)) -> Option<TextPatch> {
+    let start = difference(old, new)?;
+    let tail = same_tail(old, new, old.len().min(new.bytes_len()) - start);
+    let replacement = new.copy(start..new.bytes_len() - tail);
     TextPatch::new(&RopeText(old), start..old.len() - tail, replacement).ok()
 }
 
@@ -319,15 +406,19 @@ mod tests {
     }
 
     /// 違う所だけのパッチを `old` に当てると `new` になり、パッチはそれ以上縮まない（置き換える前と後の文字列の、
-    /// 最初の文字どうし・最後の文字どうしが違う。片方が空なら挿入か削除）
+    /// 最初の文字どうし・最後の文字どうしが違う。片方が空なら挿入か削除）。`new` を文字列のまま比べても、
+    /// 同じパッチになり、同じテキストかどうかも合う
     fn check_diff_patch(
         old: &Rope,
         new: &Rope,
     ) -> Result<(), proptest::test_runner::TestCaseError> {
         use proptest::prelude::*;
         let mut text = old.to_string();
+        let new_text = new.to_string();
+        prop_assert!(diff_patch_str(old, &new_text) == diff_patch(old, new));
+        prop_assert_eq!(same_text(old, &new_text), text == new_text);
         let Some(patch) = diff_patch(old, new) else {
-            prop_assert_eq!(text, new.to_string());
+            prop_assert_eq!(text, new_text);
             return Ok(());
         };
         patch.apply(&mut text).unwrap();
@@ -388,6 +479,9 @@ mod tests {
             assert_eq!(patch.offset(), at);
             assert_eq!(patch.bytes(), 1 + "xい".len());
         }
+        let patch = diff_patch_str(&old, &edited.to_string()).unwrap();
+        assert_eq!(patch.offset(), at);
+        assert_eq!(patch.bytes(), 1 + "xい".len());
     }
 
     /// 文字の境界も、`String` に写して調べたときと同じ（末尾とその外も）

@@ -428,15 +428,20 @@ impl DocumentView {
 
 /// 起きたことを機能に配る
 impl DocumentView {
-    /// テキストが変わった
+    /// テキストが変わった。前に配ったときと同じ版（同じテキスト）なら配らない（`:norm` は行ごとに変化の知らせが
+    /// 来るが、全部の行を当ててから届くので、配るのは 1 回）
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = crate::instrument::span("document.text_changed");
+        // 版が同じならテキストも同じ、に頼るので、記録し損ねた編集を先に記録する
+        self.catch_up_history(cx);
+        let Some(revision) = self.history.revision_to_distribute() else {
+            return;
+        };
         // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
         // 新しい版の写しを 1 つだけ作って共有する
         self.forget_text_copy();
         // 2 文字で跳ぶ途中なら、やめる（候補が古いテキストの所を指す。選択が動かない変更では Vim は気づかない）
         self.vim.machine.stop_label_jump();
-        let revision = self.history.revision();
         // 改行で終わっていたテキストを空にしたかを、付帯情報が追う（保存で終わりの改行を戻す）
         self.document
             .note_text(&RopeText(self.editor.read(cx).text()));

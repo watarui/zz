@@ -95,6 +95,8 @@ pub(super) struct EditRecorder {
     change_from: Option<usize>,
     /// 知らせの範囲が写しと合わず、写しとの差分で記録し直した回数（記録し損ねた編集がある印。テストでは 0）
     resynced: usize,
+    /// テキストが変わったことを最後に配った版（[`Self::revision_to_distribute`]。同じ版を 2 度配らない）
+    distributed: Option<Revision>,
 }
 
 impl EditRecorder {
@@ -108,6 +110,7 @@ impl EditRecorder {
             groups: UndoGroups::default(),
             change_from: None,
             resynced: 0,
+            distributed: None,
         }
     }
 
@@ -138,6 +141,20 @@ impl EditRecorder {
     /// 履歴が知っている最後のテキストの版
     pub(super) fn revision(&self) -> Revision {
         self.history.revision()
+    }
+
+    /// テキストが変わったことを機能に配るなら、その版（今の版を配ったと覚える）。前に配った版と同じなら、
+    /// テキストも同じなので `None`（`:norm` は行ごとに変化の知らせが来るが、届く前に履歴は全部の行に追いついている）。
+    /// 履歴を今のテキストに追いつかせてから尋ねること（版が同じならテキストも同じ、に頼る）
+    pub(super) fn revision_to_distribute(&mut self) -> Option<Revision> {
+        let revision = self.history.revision();
+        (self.distributed.replace(revision) != Some(revision)).then_some(revision)
+    }
+
+    /// 配った版を忘れる（次の変化の知らせは、版が同じでも配る）。テキストを変えずに変化を配りたいとき
+    /// （同じ中身を読み直した）と、版のテキストが今のテキストと違うかもしれないとき（元に戻した結果が履歴と違った）
+    pub(super) fn forget_distributed(&mut self) {
+        self.distributed = None;
     }
 
     /// 変化の知らせ 1 つ（当てた順の編集と、それぞれの後のテキスト）を、1 回の編集として記録する。
@@ -236,26 +253,28 @@ impl EditRecorder {
         true
     }
 
-    /// 写しの `range` を `text` に置き換えて `now` になったなら、その置き換えを 1 回の編集として記録し
-    /// （[`TextPatch::replacing`]: 頼んだ所から。`cursor` は置き換える前のカーソル、`saved` は段が保存する行）、`now` を
-    /// 写しにする。頼んだとおりの変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
-    fn catch_up_replaced(
-        &mut self,
-        now: &Rope,
+    /// 写しの `range` を `text` に置き換える置き換え（[`TextPatch::replacing`]: 頼んだ所から。`saved` は段が保存する
+    /// 行）。写しが今のテキストに追いついているときに作る（[`DocumentView::begin_history_step`] のあと）
+    pub(super) fn replacing(
+        &self,
         range: Range<usize>,
         text: &str,
-        cursor: usize,
         saved: SavedLines,
-    ) -> bool {
+    ) -> Result<TextPatch, PatchError> {
+        TextPatch::replacing(&RopeText(&self.last), range, text, saved)
+    }
+
+    /// 写しに `patch`（[`Self::replacing`] で作ったもの）を当てて `now` になったなら、それを 1 回の編集として記録し
+    /// （`cursor` は置き換える前のカーソル）、`now` を写しにする。パッチがない（頼んだ範囲が文字の途中だった）か、
+    /// 頼んだとおりの変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
+    fn catch_up_replaced(&mut self, now: &Rope, patch: Option<TextPatch>, cursor: usize) -> bool {
         let _span = crate::instrument::span("history.catch_up");
-        let patch = TextPatch::replacing(&RopeText(&self.last), range, text, saved)
-            .ok()
-            .filter(|patch| {
-                // 写しを頼んだとおりに置き換えたものと比べる（写しから作った Rope どうしは塊を共有していて、安い）
-                let mut expected = self.last.clone();
-                expected.replace(patch.old_range(), patch.new_text());
-                diff_patch(&expected, now).is_none()
-            });
+        let patch = patch.filter(|patch| {
+            // 写しを頼んだとおりに置き換えたものと比べる（写しから作った Rope どうしは塊を共有していて、安い）
+            let mut expected = self.last.clone();
+            expected.replace(patch.old_range(), patch.new_text());
+            diff_patch(&expected, now).is_none()
+        });
         let Some(patch) = patch else {
             log::debug!(
                 "the replacement did not give the requested text; recording the difference"
@@ -309,6 +328,8 @@ impl EditRecorder {
         if differs {
             self.resynced += 1;
             log::warn!("undoing gave a different text than the history expected");
+            // 版のテキストと今のテキストが違う。同じ版でも配る
+            self.forget_distributed();
         }
         self.last = actual;
         !differs
@@ -346,24 +367,19 @@ impl DocumentView {
         }
     }
 
-    /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]。`cursor` は置き換える前のカーソル。
-    /// Vim から変える前のカーソルを預かっていれば、そちら。`saved` は段が保存する行）: 履歴をその置き換えとして今の
-    /// テキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、
-    /// それまでに出た変化の知らせは、届いても読み飛ばす
+    /// 頼んだ置き換え `patch`（[`EditRecorder::replacing`]）を当てた（[`Self::change_text`]。`cursor` は置き換える前の
+    /// カーソル。Vim から変える前のカーソルを預かっていれば、そちら）: 履歴をその置き換えとして今のテキストに
+    /// 追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、それまでに出た
+    /// 変化の知らせは、届いても読み飛ばす
     pub(super) fn catch_up_replaced(
         &mut self,
-        range: Range<usize>,
-        text: &str,
+        patch: Option<TextPatch>,
         cursor: usize,
-        saved: SavedLines,
         cx: &mut Context<Self>,
     ) {
         let now = self.editor.read(cx).text().clone();
         let cursor = self.history.change_from.take().unwrap_or(cursor);
-        if self
-            .history
-            .catch_up_replaced(&now, range, text, cursor, saved)
-        {
+        if self.history.catch_up_replaced(&now, patch, cursor) {
             self.skip_queued_notices(cx);
         }
     }
@@ -524,8 +540,17 @@ impl DocumentView {
         self.forget_text_copy();
         self.editor.update(cx, |state, cx| {
             for patch in replay.patches() {
-                state.set_selected_range(patch.old_range(), cx);
-                state.replace(patch.new_text().to_string(), window, cx);
+                // 大きいパッチは、前と後で同じ頭と末尾を削って当てる（変わらない所まで入れ直させない）
+                let (range, text) = if patch.bytes() > SHRINK_ABOVE {
+                    match patch.changed() {
+                        Some(changed) => changed,
+                        None => continue,
+                    }
+                } else {
+                    (patch.old_range(), patch.new_text())
+                };
+                state.set_selected_range(range, cx);
+                state.replace(text.to_string(), window, cx);
             }
         });
         let actual = self.editor.read(cx).text().clone();
