@@ -172,23 +172,23 @@ keys.mac = "<D-S-p>"
 [[step]]
 keys = "copy path<CR>"
 
-# プレビューの検索バー
+# プレビューの検索バー（プレビューの / で開く。Linux の Ctrl-F はプレビューのキーが先に受ける）
 [[step]]
 keys = "<Space>m"
 after = 500
 
 [[step]]
-keys.linux = "<C-f>"
-keys.mac = "<D-f>"
+keys = "/"
+after = 300
 
 [[step]]
 keys = "ZZCANARY<CR>"
 
 [[step]]
-keys = "<Esc>"
+shot = "preview-find"
 
 [[step]]
-shot = "preview-find"
+keys = "<Esc>"
 
 [[step]]
 keys = "q"
