@@ -189,7 +189,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("unified_wrap", "unified_soft_wrap"),
     ("on_toggle_wrap", "on_toggle_soft_wrap"),
     ("unwrapped_for_size", "soft_wrap_off_for_size"),
-    ("log_unwrapped_for_size", "log_soft_wrap_off_for_size"),
+    // 大きいので折り返さずにいることだけでなく、テキストの重さ（大きさ・長い行）をまとめてログに書く
+    ("log_unwrapped_for_size", "log_weight"),
+    ("log_soft_wrap_off_for_size", "log_weight"),
     ("Unwrap", "TurnOffSoftWrap"),
     // 大きいので折り返さずにいるかの `unwrapped` → `turns_off_soft_wrap` と、受け口の `unwrap` → `turn_off_soft_wrap`
     // は、語 `unwrapped` `unwrap` がほかの意味（折り返していないタブ・Option）でも使われているので表に入れない
@@ -215,6 +217,10 @@ const RETIRED: &[(&str, &str)] = &[
     ("scratches", "untitled_tabs"),
     ("scratchpad", "untitled_tab"),
     ("scratchpads", "untitled_tabs"),
+    // ファイルを読んでタブで開くのは 1 か所（起動の引数も、開く前に尋ねる決まりを通す）
+    ("open_argument", "open_or_select"),
+    // セッションの書き出しは置き場所（`session::store::Store`）がする
+    ("persist_to", "persist"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）
