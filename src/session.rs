@@ -542,11 +542,33 @@ fn write_json(
     serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
+/// 読めなかったファイルを移す先（隣の `….broken`）
+fn broken_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".broken");
+    path.with_file_name(name)
+}
+
+/// 今の版の `session.json` の中身なら、指す本文のファイルの名前（`<持ち分>/<ファイル>`）。ほかの版・読めない
+/// ものなら空
+fn text_names(bytes: &[u8]) -> Vec<String> {
+    let Ok(VersionOnly { version: VERSION }) = serde_json::from_slice(bytes) else {
+        return Vec::new();
+    };
+    let Ok(file) = serde_json::from_slice::<SessionFile<TextRef>>(bytes) else {
+        return Vec::new();
+    };
+    file.tabs
+        .into_iter()
+        .filter_map(|entry| entry.text)
+        .map(|text| text.file)
+        .collect()
+}
+
 /// 読めなかったファイルを隣の `….broken` に移す（前に移したものがあれば置き換える）
 fn keep_broken(path: &Path) -> Option<PathBuf> {
-    let mut name = path.file_name()?.to_os_string();
-    name.push(".broken");
-    let kept = path.with_file_name(name);
+    path.file_name()?;
+    let kept = broken_path(path);
     match std::fs::rename(path, &kept) {
         Ok(()) => {
             log::warn!(

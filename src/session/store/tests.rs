@@ -727,6 +727,31 @@ fn texts_of_an_unreadable_session_are_kept_aside() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 前の版の zz が今の版の `session.json` を読めずに `session.json.broken` へ移し、版 5 で書いても、移した
+/// `session.json` が指す本文は消さない（移したものを戻せば、そのセッションを読める）
+#[test]
+fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
+    let dir = temp_dir("kept-by-older");
+    let mut first = Store::new(&dir);
+    first
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    drop(first);
+    // 前の版の zz: 読めない session.json を移し、版 5 で書く
+    let kept = dir.join("session.json.broken");
+    std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
+    let older = r#"{"version":5,"tabs":[{"id":"2","text":"older"}]}"#;
+    std::fs::write(dir.join(FILE_NAME), older).unwrap();
+    let (mut next, back) = restore(&dir);
+    assert_eq!(texts(&back), [Ok("older".to_string())]);
+    next.persist(&back).unwrap();
+    std::fs::rename(&kept, dir.join(FILE_NAME)).unwrap();
+    let (_third, again) = restore(&dir);
+    assert_eq!(texts(&again), [Ok("precious".to_string())]);
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 書き出しのたびに `session.json` は 1 つの持ち分の本文だけを指し、指す本文はどれもある
 #[test]
 fn the_index_names_only_existing_texts_after_each_write() {

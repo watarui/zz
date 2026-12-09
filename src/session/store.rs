@@ -25,6 +25,7 @@
 //!   触らない
 //! - `session.json` が読めなかったときは、持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
 //!   `session.json` が指していた本文を、次の書き出しで消さない）
+//! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -39,7 +40,7 @@ use zz_core::syntax::Languages;
 
 use super::{
     Broken, FILE_NAME, HEAD_BYTES, Ledger, Session, SessionText, TEXT_FOLDER, TextFile, TextRef,
-    Written, format_id, keep_broken, read_json, write_json,
+    Written, broken_path, format_id, keep_broken, read_json, text_names, write_json,
 };
 
 /// 持ち分のフォルダの中の、持ち主が動いている間つかんでおくファイル
@@ -261,12 +262,17 @@ impl Store {
 
     /// 書き出しが終わった: 控えを置き換え、どれも指さなくなった本文を消す
     fn finish(&mut self, written: Written) {
-        let referenced: HashSet<String> = written
+        let mut referenced: HashSet<String> = written
             .texts
             .iter()
             .flatten()
             .map(|text| text.file.clone())
             .collect();
+        // 移して残した `session.json.broken` が今の版なら、それが指す本文も消さない（前の版の zz は今の版を
+        // 読めずに移し、本文を残さずに前の版で書く。移したものを戻せば、そのセッションを読める）
+        if let Ok(bytes) = std::fs::read(broken_path(&self.index)) {
+            referenced.extend(text_names(&bytes));
+        }
         self.ledger.commit(written);
         self.collect_garbage(&referenced);
     }
