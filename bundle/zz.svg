@@ -1,20 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- zz のアイコン: 枡記号（〼）。上の辺・斜線・下の辺を太くして、四角の中に「Z」を浮かべる。
-       艶のない黒の地に生成りの線だけ（グラデーションや影は付けない）。
+  <!-- zz のアイコン: 小文字の z を 2 つ、同じ太さの線で同じ大きさに並べる（2 つ目だけ色を変える）。
+       艶のない黒の地に線だけ（グラデーションや影は付けない）。
        macOS の bundle/zz.icns はこの絵から作ったもの（作り方は xtask の `icon`） -->
-  <defs>
-    <clipPath id="square">
-      <rect x="272" y="272" width="480" height="480"/>
-    </clipPath>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="184" fill="#121212"/>
-  <g fill="#ebe7df" stroke="#ebe7df" clip-path="url(#square)">
-    <!-- 左右の辺は細く -->
-    <rect x="272" y="272" width="12" height="480" stroke="none"/>
-    <rect x="740" y="272" width="12" height="480" stroke="none"/>
-    <!-- Z: 上の辺・斜線・下の辺 -->
-    <rect x="272" y="272" width="480" height="68" stroke="none"/>
-    <rect x="272" y="684" width="480" height="68" stroke="none"/>
-    <line x1="752" y1="272" x2="272" y2="752" stroke-width="68" fill="none"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#111214"/>
+  <g fill="none" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 408 H462 L262 616 H462" stroke="#f4f2ee"/>
+    <path d="M562 408 H762 L562 616 H762" stroke="#4fd1a5"/>
   </g>
 </svg>
