@@ -1713,15 +1713,13 @@ fn returning_answers_again_when_the_unsaved_changes_come_or_go() {
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), told);
 }
 
-/// やり直せる段があれば、保存していない変更がなくても読み直さずに知らせる（読み直すと、元に戻した変更へやり直しで
-/// 戻れなくなる）。知らせたあとは、変更かやり直せる段が残るうちは同じ書き換えに繰り返さず、どちらもなくなったら
-/// （やり直しを使い切って、保存した版に戻った）読み直す。知らせたあとも、保存は止めたまま
+/// やり直せる段があれば、保存していない変更がなくても、読んで中身を比べるだけ（読み直すと、元に戻した変更へ
+/// やり直しで戻れなくなる）。違えば置き換えずに知らせる。知らせたあとは、変更かやり直せる段が残るうちは同じ
+/// 書き換えに繰り返さず、どちらもなくなったら（やり直しを使い切って、保存した版に戻った）読み直す。知らせたあとも、
+/// 保存は止めたまま
 #[test]
-fn returning_tells_instead_of_reading_while_it_can_redo() {
+fn returning_while_it_can_redo_tells_instead_of_reading_a_different_text() {
     let elsewhere = stamp(2, 9);
-    let told = [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
-        KeyStyle::Vim,
-    ))];
     let mut file = read_with(Some(stamp(1, 4)));
     file.handle(edited(1), &config());
     // 元に戻して、読んだときの版になった（打った分へやり直せる）
@@ -1729,8 +1727,15 @@ fn returning_tells_instead_of_reading_while_it_can_redo() {
     assert_eq!(file.changes(), Changes::Saved);
     assert_eq!(
         file.handle(returned_with_redo(Some(elsewhere)), &config()),
-        told
+        read_again(&file, elsewhere)
     );
+    assert_eq!(
+        file.handle(different_text_read_again(elsewhere), &config()),
+        [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+            KeyStyle::Vim,
+        ))]
+    );
+    assert_eq!(file.disk(), Some(stamp(1, 4)));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
@@ -1751,6 +1756,31 @@ fn returning_tells_instead_of_reading_while_it_can_redo() {
     assert_eq!(
         file.handle(returned(Some(elsewhere)), &config()),
         read_again(&file, elsewhere)
+    );
+}
+
+/// やり直せる段があっても、読んだ中身が同じなら（`touch`・整形ツールが同じ結果を書いた）、黙って印だけ覚え直す
+/// （テキストも履歴も触らないので、やり直しの段は残る）。次の保存は止めない
+#[test]
+fn returning_while_it_can_redo_takes_the_stamp_of_the_same_text() {
+    let touched = stamp(2, 4);
+    let mut file = read_with(Some(stamp(1, 4)));
+    file.handle(edited(1), &config());
+    file.handle(edited(0), &config());
+    assert_eq!(
+        file.handle(returned_with_redo(Some(touched)), &config()),
+        read_again(&file, touched)
+    );
+    let same = same_text_read_again(TextEncoding::Utf8, LineEnding::Lf, touched);
+    assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
+    assert_eq!(file.disk(), Some(touched));
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(touched)),
+        SaveVerdict::Write
+    );
+    assert_eq!(
+        file.handle(returned_with_redo(Some(touched)), &config()),
+        []
     );
 }
 
@@ -1989,6 +2019,24 @@ fn same_text_read_again(
     }
 }
 
+/// タブに戻って読み直したら、テキストは今のもの（`abc`）と違った
+fn different_text_read_again(disk: DiskStamp) -> DocumentEvent {
+    DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt"),
+        document: loaded("from elsewhere\n", TextEncoding::Utf8, LineEnding::Lf),
+        language: Language::default(),
+        detected_before: Language::default(),
+        disk: Some(disk),
+        reading: Reading::ChangedElsewhere {
+            cursor: KeptCursor {
+                line: 0,
+                byte: 0,
+                on_char: false,
+            },
+        },
+    }
+}
+
 /// 止めたときの知らせには、抜け道を添える: Vim なら `:w!` `:e!`、Vim を使わないならパレットの項目
 #[test]
 fn the_changed_on_disk_notice_names_the_way_out_for_each_key_style() {
@@ -2049,10 +2097,19 @@ mod disk_model {
         ]
     }
 
+    /// 模型: 今のほかの書き換えに、タブに戻ったときどう応じたか
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Noticed {
+        /// 知らせた（読み直して失うもの（変更かやり直せる段）がなくなるまでは応じた）
+        Told,
+        /// 読み直して（比べて）と頼んだ（読めなかった）
+        Reading,
+    }
+
     /// 模型: 読み直してと頼んだ（読めなかった）あとで編集した・元に戻した。読み直しが届いていても捨てるので、
     /// 同じ書き換えにも応じ直す（知らせたなら、変更のあり・なしで決める）
-    fn forget_reading(noticed: &mut Option<bool>) {
-        if *noticed == Some(false) {
+    fn forget_reading(noticed: &mut Option<Noticed>) {
+        if *noticed == Some(Noticed::Reading) {
             *noticed = None;
         }
     }
@@ -2072,9 +2129,10 @@ mod disk_model {
         /// 確かめる保存（`Guarded`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
         /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに
         /// 時刻は進むので、印は同じにならない）。
-        /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更もやり直せる段も
-        /// なければ読み直し（読めなければそのまま。保存は止めたまま）、あれば知らせる。応じたあとでそのあり・なしが
-        /// 変わったら、同じ書き換えにももう 1 度応じる。読み直してと頼んだあとで編集した・元に戻した・やり直した
+        /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更があれば知らせ、
+        /// なければ読み直す（読めなければそのまま。保存は止めたまま）。やり直せる段があれば、読んで比べ、（ほかの
+        /// アプリが書いたものは違うので）置き換えずに知らせる（保存は止めたまま）。知らせたあとで変更かやり直せる段の
+        /// あり・なしが変わったら、同じ書き換えにももう 1 度応じる。読み直してと頼んだあとで編集した・元に戻した・やり直した
         /// ときも（届いた読み直しは捨てる）。
         /// zz を閉じて起動し直しても同じ（保存していない変更を残したタブは、閉じている間の書き換えにも気づく）
         #[test]
@@ -2088,11 +2146,10 @@ mod disk_model {
             // 模型: 最後に zz が読んだ・書いたあとに、ほかのアプリが書いたか
             let mut written_elsewhere = false;
             // 模型: 保存していない変更があるか・やり直せる段があるか・今のほかの書き換えに、タブに戻ったときもう
-            // 応じたか（応じたなら、そのときに読み直して失うもの（変更かやり直せる段）があったか）・読んだ・保存した版
-            // （何回目の編集の版か。ないこともある）
+            // 応じたか（[`Noticed`]）・読んだ・保存した版（何回目の編集の版か。ないこともある）
             let mut unsaved = false;
             let mut redo = false;
-            let mut noticed: Option<bool> = None;
+            let mut noticed: Option<Noticed> = None;
             let mut edits = 0;
             let mut saved_at = Some(0);
             for step in steps {
@@ -2159,26 +2216,37 @@ mod disk_model {
                     Step::Return(readable) => {
                         let event = DocumentEvent::Returned { disk, can_redo: redo };
                         let effects = document.handle(event, &config());
-                        let keeps = unsaved || redo;
-                        let answers = disk.is_some() && written_elsewhere && noticed != Some(keeps);
-                        let expected = match (answers, keeps, disk) {
+                        let answered = match noticed {
+                            Some(Noticed::Told) => unsaved || redo,
+                            Some(Noticed::Reading) => true,
+                            None => false,
+                        };
+                        let answers = disk.is_some() && written_elsewhere && !answered;
+                        let told = vec![DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+                            KeyStyle::Vim,
+                        ))];
+                        let expected = match (answers, unsaved, disk) {
                             (true, false, Some(disk)) => vec![DocumentEffect::ReadAgain {
                                 disk,
                                 ticket: document.disk_ticket(),
                             }],
-                            (true, true, _) => vec![DocumentEffect::Notify(
-                                DocumentNotice::ChangedOnDisk(KeyStyle::Vim),
-                            )],
+                            (true, true, _) => told.clone(),
                             _ => Vec::new(),
                         };
                         prop_assert_eq!(&effects, &expected);
                         if answers {
-                            noticed = Some(keeps);
+                            noticed = Some(if unsaved { Noticed::Told } else { Noticed::Reading });
                         }
-                        if answers && !keeps && readable {
-                            reload(&mut document, disk, &mut edits);
-                            written_elsewhere = false;
-                            saved_at = Some(edits);
+                        if answers && !unsaved && readable {
+                            if let Some(disk) = disk.filter(|_| redo) {
+                                let read = different_text_read_again(disk);
+                                prop_assert_eq!(document.handle(read, &config()), told);
+                                noticed = Some(Noticed::Told);
+                            } else {
+                                reload(&mut document, disk, &mut edits);
+                                written_elsewhere = false;
+                                saved_at = Some(edits);
+                            }
                         }
                     }
                     Step::Restart => {

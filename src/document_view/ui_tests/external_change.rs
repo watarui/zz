@@ -580,8 +580,26 @@ fn returning_after_undoing_the_changes_keeps_the_redo_steps(cx: &mut TestAppCont
     assert_eq!(message(&view, cx).0, "other");
 }
 
+/// やり直せる段があっても、ほかで同じ中身のまま書き直された（`touch`・整形ツールが同じ結果を書いた）なら、戻った
+/// ときに読んで比べ、黙って印だけ覚え直す（テキストも履歴も触らない）: 知らせず、`Ctrl-R` で打った分へ戻れ、
+/// `:w` も書ける
+#[gpui_kit::test]
+fn returning_with_redo_steps_to_the_same_text_keeps_quiet(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "xu");
+    host.write_file("/w/a.txt", "abc\n");
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx).0, "other");
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+}
+
 /// 保存していない変更がなくても、やり直せる段があれば（打って元に戻した）、戻ったときに読み直さずに知らせる
-/// （読み直すと、打った分へ `Ctrl-R` で戻れなくなる）。`:e!` で読み直せる
+/// （読み直すと、打った分へ `Ctrl-R` で戻れなくなる。読んで中身を比べ、違うときだけ）。`:e!` で読み直せる
 #[gpui_kit::test]
 fn returning_with_redo_steps_tells_instead_of_reading(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));

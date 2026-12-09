@@ -254,12 +254,12 @@ pub enum DocumentEvent {
     /// `disk` は Shell が取ったディスクの今の印（ファイルがない・取れなければ `None`）。
     ///
     /// 読んだあと（保存したあと）にほかで書き換えられていれば（[`Document::changed_elsewhere`]）、保存していない
-    /// 変更もやり直せる段もなければ読み直してもらい（[`DocumentEffect::ReadAgain`]。Vim の 'autoread'）、どちらかが
-    /// あれば保存の前に止めたときと同じ知らせを出す（[`DocumentNotice::ChangedOnDisk`]。Vim の W12。読み直すと、
-    /// 元に戻した変更へやり直しで戻れなくなる）。同じ書き換え（同じ印）には 1 度だけ応じる（読めなかった・知らせた
-    /// あとに戻っても繰り返さない）。ただし知らせたあとで、保存していない変更もやり直せる段もなくなったら、もう 1 度
-    /// 応じて読み直す。読み直しが届く前に編集・保存して、届いたものを捨てたときも、もう 1 度応じる。消えたファイル
-    /// には何もしない
+    /// 変更がなければ読み直してもらい（[`DocumentEffect::ReadAgain`]。Vim の 'autoread'）、あれば保存の前に止めた
+    /// ときと同じ知らせを出す（[`DocumentNotice::ChangedOnDisk`]。Vim の W12）。やり直せる段があれば、読んで中身を
+    /// 比べ、同じなら印だけ覚え直し、違えば読み直さずに知らせる（読み直すと、元に戻した変更へやり直しで戻れなく
+    /// なる）。同じ書き換え（同じ印）には 1 度だけ応じる（読めなかった・知らせたあとに戻っても繰り返さない）。
+    /// ただし知らせたあとで、保存していない変更もやり直せる段もなくなったら、もう 1 度応じて読み直す。読み直しが
+    /// 届く前に編集・保存して、届いたものを捨てたときも、もう 1 度応じる。消えたファイルには何もしない
     Returned {
         disk: Option<DiskStamp>,
         /// 元に戻す履歴にやり直せる段があるか（履歴は Shell が持つ）
@@ -377,8 +377,9 @@ pub enum DocumentEffect {
     /// カーソルの行を画面の真ん中に置く（`zz` と同じ。利用者が頼んだ読み直しのあと: [`Reading::Asked`]）
     CenterCursorLine,
     /// ほかで書き換えられたファイルを、今の文字コードで読み直す（[`DocumentEvent::Returned`] で、保存していない
-    /// 変更もやり直せる段もないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`]
-    /// （テキストが今のものと同じなら [`Reading::Unchanged`]）で渡す。読めなければ Shell が知らせる。`disk` は
+    /// 変更がないとき。やり直せる段があれば、中身が違っても置き換えずに知らせる）。読めたら
+    /// [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`]（テキストが今のものと同じなら
+    /// [`Reading::Unchanged`]）で渡す。読めなければ Shell が知らせる。`disk` は
     /// 読む前の印（`Returned` で受け取ったもの。取り直さない）。読んだものが届いたら、当てる前に `ticket` が今の
     /// ものか（[`Document::is_current`]）を尋ね、古ければ捨てる
     ReadAgain {
@@ -628,6 +629,9 @@ enum Answer {
     /// 読み直してもらった（頼んだときの世代）。世代が変わったら（読み直しが届く前に編集した・保存した）、届いた
     /// 読み直しは捨てられるので、応じ直す。読めなかったときは世代が変わらないので、同じ書き換えに繰り返さない
     ReadAgain(DiskTicket),
+    /// やり直せる段があるので、読んで中身を比べてもらった（頼んだときの世代。世代の扱いは [`Self::ReadAgain`] と
+    /// 同じ）。同じなら印だけ覚え直し、違えば読み直さずに知らせる（[`Self::Told`] になる）
+    Compare(DiskTicket),
 }
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
@@ -1286,6 +1290,13 @@ impl Document {
         let (cursor, after) = match reading {
             Reading::Asked { cursor } => (cursor, DocumentEffect::CenterCursorLine),
             Reading::ChangedElsewhere { cursor } => {
+                // やり直せる段があるので比べてもらい、中身が違った: 読み直さずに知らせる（やり直しの段を残す。印は
+                // 覚え直さないので、保存は止めたまま）
+                if let Some((disk, Answer::Compare(_))) = self.noticed {
+                    self.noticed = Some((disk, Answer::Told));
+                    let notice = DocumentNotice::ChangedOnDisk(config.keymap);
+                    return vec![DocumentEffect::Notify(notice)];
+                }
                 (cursor, DocumentEffect::Notify(DocumentNotice::Reloaded))
             }
             // テキストが同じなので、言語も折り返しもそのまま。置き換えないので、次に届く変化は利用者の編集
@@ -1342,8 +1353,9 @@ impl Document {
     }
 
     /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ
-    /// （[`Self::answered`]）、読み直して失うもの（[`Self::reading_loses`]）がなければ新しい世代で読み直してもらい、
-    /// あれば知らせる。どう応じたかを覚える（[`Answer`]）
+    /// （[`Self::answered`]）、保存していない変更があれば知らせ、なければ新しい世代で読み直してもらう。やり直せる段が
+    /// あれば、読んで中身を比べるだけ（同じなら印だけ覚え直し、違えば読み直さずに知らせる: [`Self::loaded`]）。
+    /// どう応じたかを覚える（[`Answer`]）
     fn returned(
         &mut self,
         now: Option<DiskStamp>,
@@ -1356,30 +1368,37 @@ impl Document {
         if self.answered(now, can_redo) {
             return Vec::new();
         }
-        let effect = if self.reading_loses(can_redo) {
+        let effect = if self.changes() == Changes::Unsaved {
             self.noticed = Some((now, Answer::Told));
             DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(config.keymap))
         } else {
             self.reads += 1;
             let ticket = self.disk_ticket();
-            self.noticed = Some((now, Answer::ReadAgain(ticket)));
+            let answer = if can_redo {
+                Answer::Compare(ticket)
+            } else {
+                Answer::ReadAgain(ticket)
+            };
+            self.noticed = Some((now, answer));
             DocumentEffect::ReadAgain { disk: now, ticket }
         };
         vec![effect]
     }
 
     /// 黙って読み直すと失うものがあるか: 保存していない変更か、やり直せる段（`can_redo`。読み直しは編集なので、
-    /// 元に戻した変更へやり直しで戻れなくなる）
+    /// 元に戻した変更へやり直しで戻れなくなる）。知らせたあと、これがなくなったら応じ直す
     fn reading_loses(&self, can_redo: bool) -> bool {
         self.changes() == Changes::Unsaved || can_redo
     }
 
     /// 印 `now` の書き換えに、もう応じたか（[`Answer`]）: 知らせたなら、まだ読み直して失うものがあるうちは応じた。
-    /// 読み直してもらったなら、頼んだときの世代のままなら応じた（読み直しを待っている・読めなかった）
+    /// 読み直して（比べて）もらったなら、頼んだときの世代のままなら応じた（読み直しを待っている・読めなかった）
     fn answered(&self, now: DiskStamp, can_redo: bool) -> bool {
         match self.noticed {
             Some((disk, Answer::Told)) => disk == now && self.reading_loses(can_redo),
-            Some((disk, Answer::ReadAgain(ticket))) => disk == now && self.is_current(ticket),
+            Some((disk, Answer::ReadAgain(ticket) | Answer::Compare(ticket))) => {
+                disk == now && self.is_current(ticket)
+            }
             None => false,
         }
     }
