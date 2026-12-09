@@ -144,7 +144,21 @@ pub(super) const TABLE_ID: &str = "table-pane";
 /// テキストから表の索引を作る
 fn parse_sheet(text: &str, delimiter: Delimiter) -> Sheet {
     let _span = crate::instrument::span("sheet.parse");
+    #[cfg(test)]
+    PARSES.with(|parses| parses.set(parses.get() + 1));
     Sheet::parse(text, delimiter)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで索引を作った回数（画面のテストが、作り直さずに済む所で作り直していないかを数える）
+    static PARSES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// このスレッドで索引を作った回数
+#[cfg(test)]
+pub(super) fn sheet_parses() -> usize {
+    PARSES.with(Cell::get)
 }
 
 /// 固定して描く見出しの行（見出しなしの表と、表にその行がないときは固定しない）

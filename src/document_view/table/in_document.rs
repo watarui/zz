@@ -8,6 +8,8 @@
 //! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
 //! - 本文の場所に表（の Entity）を置く所と、絞り込み・並べ替えバーを置く所
 
+use std::sync::Arc;
+
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, ExternalPaths, InteractiveElement as _,
     IntoElement, KeystrokeEvent, ParentElement, Styled, Window, canvas, div,
@@ -138,11 +140,18 @@ impl DocumentView {
             return;
         };
         // 表のカーソルがあったセルから続ける。確定で変わったかもしれないので、今のテキストで位置を決める
+        // （表が索引を作った写しのままなら、変わっていないので、その索引を使う。大きい表で作り直さない）
         let offset = {
             let text = self.text(cx);
             let pane = pane.read(cx);
-            let sheet = parse_sheet(&text, pane.data.sheet.delimiter());
-            pane.entry.resume(&sheet, &text, pane.table.cursor())
+            let reindexed;
+            let sheet = if Arc::ptr_eq(&text, &pane.data.text) {
+                &pane.data.sheet
+            } else {
+                reindexed = parse_sheet(&text, pane.data.sheet.delimiter());
+                &reindexed
+            };
+            pane.entry.resume(sheet, &text, pane.table.cursor())
         };
         self.place_cursor(offset, cx);
         self.reset_vim_to_normal(window, cx);

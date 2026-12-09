@@ -13,7 +13,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::{ModeKind, TabRequest};
 
 use super::super::DocumentViewEvent;
-use super::super::table::{TABLE_ID, column_label_id, row_number_id};
+use super::super::table::{TABLE_ID, column_label_id, row_number_id, sheet_parses};
 use super::{
     TABLE, big, cell, cursor, draft, mode, open, open_restored, plain_table, selection, shows,
     table, text, text_view,
@@ -274,6 +274,38 @@ fn toggling_keeps_position_within_cell(cx: &mut TestAppContext) {
     act(cx, ToggleTable);
     keys(cx, "x");
     assert_eq!(text(&view, cx), "abc,defg\nhij,kln\n");
+}
+
+/// 表を出して、何も変えずにしまうだけなら、索引は出したときの 1 回しか作らない（しまうときは、その索引で
+/// テキストのカーソルの位置を決める）
+#[gpui_kit::test]
+fn closing_an_unchanged_table_does_not_index_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", TABLE, text_view);
+    let before = sheet_parses();
+    keys(cx, "jll");
+    act(cx, ToggleTable);
+    keys(cx, "j");
+    act(cx, ToggleTable);
+    assert!(!view.read_with(cx, |view, _| view.shows_table()));
+    assert_eq!(sheet_parses() - before, 1);
+    // 表で動いた先のセルの頭から続ける
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "a,b,c\nd,e,f\ng,,i\nj,k,l\n");
+}
+
+/// 書きかけのセルがあるまましまうと、確定したテキストでカーソルの位置を決める（出したときの索引は使わない）
+#[gpui_kit::test]
+fn closing_while_writing_a_cell_places_the_cursor_in_the_written_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.csv", "abc,defg\nhij,klmn\n", text_view);
+    // 2 行目の 2 列目の 3 文字目（m）から表にして、そのセルを短く書きかけたまま戻す
+    keys(cx, "jfm");
+    act(cx, ToggleTable);
+    keys(cx, "sx");
+    act(cx, ToggleTable);
+    assert_eq!(text(&view, cx), "abc,defg\nhij,x\n");
+    // セルが短くなったので、セルの終わりにいる
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "abc,defg\nhij,\n");
 }
 
 #[gpui_kit::test]
