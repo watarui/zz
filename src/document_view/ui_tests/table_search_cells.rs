@@ -1,12 +1,14 @@
 //! 表の検索の色付け: 検索バーが開いていて語があるとき、一致を含むセルを塗り、選んでいる一致のセルは濃く塗る。
 //! 閉じたら消す。テキストの変更・語の変更・絞り込み・スクロール・表とテキストの切り替えについていく。
 //! 絞り込みで隠した行は塗らない。大きい表では、見えている所（の前後 1 画面分）だけを求める。
+//! 一致が数える上限より多い表では、上限までの一致のセルだけを塗る（仮の既定）。
 //!
 //! どのセルが一致を含むかの決まりは `zz_core::sheet::found` のテストで確かめている。ここでは画面とのつなぎ込みを確かめる。
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, Hsla, ScrollDelta, TestAppContext, VisualTestContext, point};
+use zz_core::app::find::COUNT_LIMIT;
 use zz_core::sheet::CellPos;
 use zz_core::sheet::found::Hit;
 
@@ -60,6 +62,11 @@ fn visible(
 fn find(cx: &mut VisualTestContext, pattern: &str) {
     act(cx, OpenFind);
     keys(cx, pattern);
+}
+
+/// 検索語の入力欄の右端に出している一致の数（`1/3`・`3 matches`）
+fn shown_count(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| view.find.shown_count())
 }
 
 #[gpui_kit::test]
@@ -167,9 +174,11 @@ fn rows_hidden_by_the_filter_are_not_colored(cx: &mut TestAppContext) {
 }
 
 /// どのセルにも一致する大きな表でも、求めるのは見えている所の前後 1 画面分だけ。スクロールするとついていく
+/// （一致は 18,000 で、数える上限より少ない）
 #[gpui_kit::test]
 fn a_large_table_searches_only_cells_in_view(cx: &mut TestAppContext) {
-    let (rows, columns) = (400, 60);
+    let (rows, columns) = (300, 60);
+    assert!(rows * columns <= COUNT_LIMIT);
     let (view, cx) = open(cx, "big.csv", &big(rows, columns), table);
     // どのセルも r{行}-c{列}
     find(cx, "-c");
@@ -218,6 +227,57 @@ fn a_large_table_searches_only_cells_in_view(cx: &mut TestAppContext) {
     );
     assert!(cells.iter().any(|&(row, ..)| row == 0), "見出しの行も塗る");
     assert!(cells.len() < rows * columns / 4, "{}", cells.len());
+}
+
+/// 一致が数える上限より多い表（24,000）: 数えた一致（前から 20,000 個）のセルまで塗り、その先は塗らない
+/// （仮の既定）。上限より後ろの一致も選べて、表はそこへ動く。数の表示は `20000+`
+#[gpui_kit::test]
+fn a_table_with_more_matches_than_the_limit_colors_up_to_the_limit(cx: &mut TestAppContext) {
+    let (rows, columns) = (400, 60);
+    assert!(rows * columns > COUNT_LIMIT);
+    let (view, cx) = open(cx, "big.csv", &big(rows, columns), table);
+    // 数えた最後の一致（1 行に 60 なので 333 行目の 19 列目）。塗るのはそこまで
+    let (last_row, last_column) = ((COUNT_LIMIT - 1) / columns, (COUNT_LIMIT - 1) % columns);
+    let within_limit = |cells: &[(usize, usize, Hit)]| {
+        cells
+            .iter()
+            .all(|&(row, column, _)| (row, column) <= (last_row, last_column))
+    };
+    find(cx, "-c");
+    assert_eq!(shown_count(&view, cx), "1/20000+");
+    // 前へ（端から反対側へ回って最後の一致）: 表は右下の端へ動くが、そこは上限より後ろなので塗らない。
+    // 上限の内にある固定した見出しの行は塗る
+    act(cx, FindPrevious);
+    assert_eq!(cursor(&view, cx), (rows - 1, columns - 1));
+    assert!(shows(cx, rows - 1, columns - 1));
+    let cells = found(&view, cx);
+    assert!(cells.iter().any(|&(row, ..)| row == 0), "見出しの行は塗る");
+    assert!(within_limit(&cells), "{cells:?}");
+    assert_eq!(shown_count(&view, cx), "20000+ matches");
+    // 数えた最後の一致を選んでから、どのセルにもある語に打ち直す（打ち直すと、選んでいる所から探す）
+    let last = format!("r{last_row}-c{last_column}");
+    keys(cx, &format!("<bs><bs>{last}"));
+    keys(cx, &format!("{}-c", "<bs>".repeat(last.len())));
+    assert_eq!(cursor(&view, cx), (last_row, last_column));
+    assert_eq!(shown_count(&view, cx), "20000/20000+");
+    assert!(shows(cx, last_row, last_column + 1));
+    let cells = found(&view, cx);
+    assert!(cells.contains(&(last_row, last_column, Hit::Current)));
+    assert!(cells.contains(&(last_row, last_column - 1, Hit::Match)));
+    // 上限は一致の順で決まる（1 つ上の行は、列が後ろでも上限の内）
+    assert!(cells.contains(&(last_row - 1, last_column + 1, Hit::Match)));
+    assert!(within_limit(&cells), "上限より後ろは塗らない: {cells:?}");
+    // 次へ: 上限より後ろの一致へ動く。選んでいる一致のセルは塗らない
+    keys(cx, "<enter>");
+    assert_eq!(cursor(&view, cx), (last_row, last_column + 1));
+    assert_eq!(shown_count(&view, cx), "20000+ matches");
+    let cells = found(&view, cx);
+    assert!(cells.contains(&(last_row, last_column, Hit::Match)));
+    assert!(
+        cells.iter().all(|&(.., hit)| hit == Hit::Match),
+        "{cells:?}"
+    );
+    assert!(within_limit(&cells), "{cells:?}");
 }
 
 /// マウスのホイールで表だけがスクロールしても（画面の状態は変わらない）、その描画のうちに見えてきたセルを求める
