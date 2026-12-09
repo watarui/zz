@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex, window_border};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, ExternalPaths,
@@ -962,8 +962,8 @@ impl Render for Workspace {
             .children(command_bar)
             .child(div().flex_1().min_h_0().children(selected))
             .children(palette);
-        // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）ので、影とリサイズの縁を付ける。
-        // 枠をデスクトップが描くとき（macOS など）は、包むだけで何もしない
-        window_border().child(content)
+        // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）が、影とリサイズの縁は
+        // gpui-kit の Root が付ける（ここで包むと 2 重になり、中身が内側へずれる）
+        content
     }
 }

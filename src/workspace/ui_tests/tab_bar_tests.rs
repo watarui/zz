@@ -731,3 +731,34 @@ fn selecting_a_tab_out_of_view_scrolls_it_into_view(cx: &mut TestAppContext) {
     assert!(tab(cx, 19).visible());
     assert!(!tab(cx, 0).visible());
 }
+
+/// 枠を自分で描くとき（Linux）、ウインドウの枠（影とリサイズの縁）は 1 重だけ: 並べたウインドウでは影 20px と
+/// 線 1px の内側に中身があり、四方を並べたウインドウでは端まで中身がある（2 重に包むと、中身がさらに内側へずれる）。
+/// 影を付けるのは Linux だけ
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_client_decorated_window_has_one_frame(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![untitled(1, "abc")], 1);
+    let (_workspace, cx) = open_wrapped(
+        cx,
+        &host,
+        Some(session),
+        AppConfig::default(),
+        gpui_kit::base::Root::new,
+    );
+    let handle = cx.update(|window, _| window.window_handle());
+    for (tiling, inset) in [
+        (gpui_kit::Tiling::default(), px(21.)),
+        (gpui_kit::Tiling::tiled(), px(0.)),
+    ] {
+        cx.simulate_window_decorations_change(handle, gpui_kit::Decorations::Client { tiling });
+        render(cx);
+        cx.update(|window, _| {
+            let width = window.viewport_size().width;
+            let left = window.find("mode").bounds().left();
+            let right = window.find("key-guide-hint").bounds().right();
+            assert_eq!((left, right), (inset, width - inset), "{tiling:?}");
+        });
+    }
+}
