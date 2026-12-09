@@ -3,7 +3,9 @@
 //! 見るのは識別子だけ。コメントと文字列は見ない（ソースの読み方は `zz_core::layering` の `code_only`。
 //! 文字列は UI の文言のテストで見る）。テストのコードも見る（名前は製品と揃える）。
 //!
-//! 表（[`RETIRED`]）は「やめた名前 → 今の名前」。名前を変えたら 1 行足す。やめた名前の当て方は 2 つ:
+//! 表（[`RETIRED`]）は「やめた名前 → 今の名前」。名前を変えたら 1 行足す。今の名前をもう一度変えたら、その名前を
+//! 今の名前に持つ行も直す（今の名前がコードのどこかにあることもテストで確かめる。機能ごと消えた名前の行は消す）。
+//! やめた名前の当て方は 2 つ:
 //!
 //! - 小文字だけの名前（`grid` `key_hints`）: 小文字の識別子（関数・変数・モジュール）を `_` で切った語の並びに、
 //!   その語の並びが続けて出たら当たる（`grid` は `grid_pinned` にも `open_grid` にも当たる）。今の名前の一部として
@@ -13,6 +15,7 @@
 //! 呼び名そのものをやめたときは、言葉の表（[`RETIRED_WORDS`]）にも足す。こちらはコメントと文字列も見て、
 //! 大文字と小文字を区別せずに、どこかに含まれていれば当たる（日本語の呼び名・UI の文言・文書のコメント）。
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -150,7 +153,6 @@ const RETIRED: &[(&str, &str)] = &[
     ("Annotations", "DiffMarks"),
     ("annotations", "diff_listing"),
     ("is_listing", "is_diff_listing"),
-    ("DiffRows", "DiffPreview"),
     ("Surface", "BodyKind"),
     ("EditorMenuGroup", "BodyMenuGroup"),
     ("EditorMenuState", "BodyMenuState"),
@@ -159,7 +161,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("SavedTab", "SessionTab"),
     ("saved_parts", "session_parts"),
     ("open_saved", "open_from_session"),
-    ("into_saved", "into_session_tab"),
+    ("into_saved", "session_tab"),
     ("save_session", "persist_session"),
     ("SessionWriter", "SessionPersister"),
     ("session_writer", "session_persister"),
@@ -331,6 +333,43 @@ fn retired_names_are_not_used() {
         found.is_empty(),
         "やめた名前を使っている（今の名前を使う）:\n{}",
         found.join("\n")
+    );
+}
+
+/// 名前 `name` が、識別子の集まり `identifiers` の中で使われているか（当て方はやめた名前と同じ。小文字だけの名前は
+/// 小文字の識別子の語の並びの中に、そのほかは識別子ごと）
+fn is_used(identifiers: &HashSet<String>, name: &str) -> bool {
+    if name.chars().any(char::is_uppercase) {
+        return identifiers.contains(name);
+    }
+    let name: Vec<&str> = name.split('_').collect();
+    identifiers.iter().any(|identifier| {
+        let words: Vec<&str> = identifier.split('_').collect();
+        identifier.chars().all(|c| !c.is_uppercase())
+            && words.windows(name.len()).any(|window| window == name)
+    })
+}
+
+/// 表の今の名前は、どれもコードのどこかにある（機能ごと消えた名前・もう一度変えた名前を指す行を残さない）
+#[test]
+fn retired_names_point_to_names_in_use() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut used = HashSet::new();
+    for file in source_files(root) {
+        let code = code_only(&fs::read_to_string(&file).unwrap());
+        for (_, identifier) in identifiers(&code) {
+            used.insert(identifier.to_owned());
+        }
+    }
+    let missing: Vec<String> = RETIRED
+        .iter()
+        .filter(|(_, current)| !is_used(&used, current))
+        .map(|(retired, current)| format!("{retired} → {current}"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "今の名前がコードにない（行の今の名前を直すか、行を消す）:\n{}",
+        missing.join("\n")
     );
 }
 
