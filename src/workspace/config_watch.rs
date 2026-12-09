@@ -99,6 +99,8 @@ impl Workspace {
         self.config = config;
         crate::logger::set_level(self.config.log.level);
         crate::i18n::set_language(self.config.ui.language);
+        // 数えないことにしたら、貯めたものを捨てて、数えるのも書くのも止める
+        crate::usage::tally(cx).set_enabled(self.config.usage.enabled);
         // 割り当て直したキー（`[keys.shortcuts]`）が変わったかもしれない
         crate::shortcuts::apply_shortcuts(&self.config.keys.shortcuts, cx);
         // 言語・キーが変わったかもしれないので、メニューを作り直す

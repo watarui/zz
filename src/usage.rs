@@ -39,13 +39,6 @@ impl Default for UsageTally {
 impl Global for UsageTally {}
 
 /// 数える口（キーごとに呼ばれる）と、数えるかの切り替え
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "数える口と設定の口だけを先に作った。数える所と設定は、あとでつなぐ（テストは使う）"
-    )
-)]
 impl UsageTally {
     /// アプリのコマンドを 1 回数える
     pub fn count_command(&mut self, id: CommandId) {

@@ -191,6 +191,8 @@ impl Workspace {
         let session = session.filter(|_| launch == Launch::Normal);
         let (tabs, restored) = persist::restore(session);
         crate::theme::apply(&config, window, cx);
+        // 使用回数を数えるか（設定を読み直したときは `apply_config` で）
+        crate::usage::tally(cx).set_enabled(config.usage.enabled);
         let last_id = tabs
             .tabs()
             .iter()

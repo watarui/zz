@@ -20,7 +20,8 @@ use zz_core::vim::{UsePlace, VimUse};
 
 use super::{
     PaletteScope, act, file, input, last_notice, open_path, open_with, palette_open, press,
-    selected, selected_document_text, session, shown, tab_ids, with_vim, without_vim,
+    reload_settings, selected, selected_document_text, session, shown, tab_ids, with_vim,
+    without_vim,
 };
 use crate::actions::{Save, SelectTab1, ToggleCommandPalette};
 use crate::host::memory::{MemoryHost, USAGE_TODAY};
@@ -569,5 +570,52 @@ fn counts_are_written_back_when_the_window_closes(cx: &mut TestAppContext) {
     drop(workspace);
     cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
+    assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
+}
+
+// ---- 設定 `[usage] enabled` ----
+
+/// 貯める所が数えていないこと（取り出せない）
+fn not_counting(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| crate::usage::tally(cx).take().is_none())
+}
+
+/// 数えない設定で開いたウインドウは、キーもコマンドも数えず、間隔が来ても終了しても何も書かない
+#[gpui_kit::test]
+fn a_window_opened_with_usage_off_counts_and_writes_nothing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let mut config = with_vim();
+    config.usage.enabled = false;
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![file(1, "/w/a.txt")], 1)),
+        config,
+    );
+    keys(cx, "x");
+    press(cx, &primary("s"));
+    assert!(not_counting(cx));
+    advance(cx, USAGE_WRITE_INTERVAL);
+    cx.quit();
+    assert_eq!(host.usage(), UsageTotals::default());
+    drop(workspace);
+}
+
+/// 設定を読み直して数えないことにすると、貯めたものを捨て（書き戻さない）、数えるのも書くのも止める。
+/// 数えることに戻すと、そこから数える（止めていた間のものは入らない）
+#[gpui_kit::test]
+fn turning_usage_off_in_the_settings_stops_counting_and_writing(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_file(cx, "/w/a.txt", "abcdef\n");
+    keys(cx, "x");
+    host.write_config("[usage]\nenabled = false\n");
+    reload_settings(cx);
+    keys(cx, "x");
+    assert!(not_counting(cx));
+    advance(cx, USAGE_WRITE_INTERVAL);
+    assert_eq!(host.usage(), UsageTotals::default());
+    host.write_config("[usage]\nenabled = true\n");
+    reload_settings(cx);
+    keys(cx, "x");
+    advance(cx, USAGE_WRITE_INTERVAL);
     assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
 }
