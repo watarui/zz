@@ -28,6 +28,8 @@
 //!   `session.json` が指していた本文を、次の書き出しで消さない）
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`keep_text_aside`]）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない
+//! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
+//!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -319,20 +321,27 @@ impl Store {
 }
 
 /// 持ち分のフォルダ `dir` を `to` へ移す。`to` がもうあれば（戻せなかった本文を 1 つずつ移してあった）、中の本文を
-/// 1 つずつ移してから、`lock` とフォルダを消す
+/// 1 つずつ移してから、`lock` とフォルダを消す。移したものは、移した時刻から古さを数える（[`cleanup::mark_kept`]）
 fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
     match std::fs::rename(dir, to) {
-        Ok(()) => return Ok(()),
+        Ok(()) => {
+            for entry in std::fs::read_dir(to)?.flatten() {
+                cleanup::mark_kept(&entry.path());
+            }
+            return Ok(());
+        }
         Err(_) if to.is_dir() => {}
         Err(error) => return Err(error),
     }
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name() != LOCK {
-            std::fs::rename(entry.path(), to.join(entry.file_name()))?;
+            let kept = to.join(entry.file_name());
+            std::fs::rename(entry.path(), &kept)?;
+            cleanup::mark_kept(&kept);
         }
     }
     let _ = std::fs::remove_file(dir.join(LOCK));
@@ -347,6 +356,7 @@ pub(super) fn keep_text_aside(path: &Path) -> std::io::Result<PathBuf> {
     let dir = kept.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
     std::fs::rename(path, &kept)?;
+    cleanup::mark_kept(&kept);
     // 移した先と移す前のフォルダをディスクまで書き切る（移す前の名前は、次の書き出しで指さなくなる）
     sync_folder(Fs::default(), dir);
     if let Some(from) = path.parent() {
@@ -640,6 +650,8 @@ fn remove_files(paths: &[PathBuf]) {
         let _ = std::fs::remove_file(path);
     }
 }
+
+pub(super) mod cleanup;
 
 #[cfg(test)]
 mod tests;

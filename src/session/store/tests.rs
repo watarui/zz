@@ -842,3 +842,49 @@ fn the_index_names_only_existing_texts_after_each_write() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 移して残したもの（1 つずつ移した本文・持ち分ごと移した本文・`session.json.broken`）は、移した時刻から古さを
+/// 数える。古い本文や長く使わなかったセッションを移しても、すぐあとの片付けでは消えない
+#[test]
+fn what_is_kept_aside_is_not_cleaned_up_right_away() {
+    let dir = temp_dir("kept-fresh");
+    // 1 つずつ移した本文のある持ち分（あとで中身を合わせて移す）と、フォルダごと移す持ち分
+    let mut finished = Store::new(&dir);
+    finished
+        .persist(&session(vec![
+            untitled(1, live("one", 1, 0)),
+            untitled(2, live("two", 2, 0)),
+        ]))
+        .unwrap();
+    let mut names = named_texts(&dir);
+    let mut other = Store::new(&dir);
+    other
+        .persist(&session(vec![untitled(3, live("three", 3, 0))]))
+        .unwrap();
+    names.extend(named_texts(&dir));
+    drop((finished, other));
+    let year_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(365 * 24);
+    let age = |path: &Path| {
+        let times = std::fs::FileTimes::new().set_modified(year_ago);
+        File::open(path).unwrap().set_times(times).unwrap();
+    };
+    for name in &names {
+        age(&dir.join(TEXT_FOLDER).join(name));
+    }
+    keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0])).unwrap();
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    age(&dir.join(FILE_NAME));
+    assert!(Store::new(&dir).load(&languages()).is_err());
+    assert_eq!(cleanup::clean_up(&dir, std::time::SystemTime::now()), 0);
+    for name in &names {
+        assert!(dir.join(BROKEN_FOLDER).join(name).exists(), "{name}");
+    }
+    assert!(broken_path(&dir.join(FILE_NAME)).exists());
+    // 30 日を超えたあとの片付けでは消える
+    let later =
+        std::time::SystemTime::now() + cleanup::KEEP_FOR + std::time::Duration::from_mins(1);
+    assert!(cleanup::clean_up(&dir, later) > 0);
+    assert!(!dir.join(BROKEN_FOLDER).exists());
+    assert!(!broken_path(&dir.join(FILE_NAME)).exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

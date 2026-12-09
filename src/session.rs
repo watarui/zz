@@ -426,9 +426,28 @@ impl std::fmt::Display for Broken {
 /// 本文は先頭だけを読む（全文は、タブが選ばれたときに [`read_text`] で）
 pub fn load() -> Result<Option<Session>, Broken> {
     let _span = crate::instrument::span("session.load");
-    match data_store() {
+    let loaded = match data_store() {
         Some(mut store) => store.load(&crate::languages::current()),
         None => Ok(None),
+    };
+    clean_up_in_background();
+    loaded
+}
+
+/// 古い残りもの（壊れていて移して残したもの・`lock` のない持ち分）を、裏のスレッドで 1 回片付ける（起動のとき。
+/// [`store::cleanup`]）
+fn clean_up_in_background() {
+    let Some(dir) = crate::paths::data_dir() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("session cleanup".to_string())
+        .spawn(move || {
+            let _span = crate::instrument::span("session.clean_up");
+            store::cleanup::clean_up(&dir, std::time::SystemTime::now());
+        });
+    if let Err(error) = spawned {
+        log::warn!("cannot start cleaning up old leftovers of sessions: {error}");
     }
 }
 
@@ -614,6 +633,7 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
     let kept = broken_path(path);
     match std::fs::rename(path, &kept) {
         Ok(()) => {
+            store::cleanup::mark_kept(&kept);
             log::warn!(
                 "kept the unreadable session as {}",
                 crate::logger::name_of(&kept)
