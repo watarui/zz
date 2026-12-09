@@ -62,11 +62,13 @@ impl TablePane {
                     outcome.push(TablePaneEffect::Replace(replacement));
                 }
                 TableEffect::OpenCellEditor { text, caret } => {
-                    self.open_cell_editor(text, caret, window, cx);
+                    self.open_cell_editor(text.into_inner(), caret, window, cx);
                 }
                 // フォーカスは、表の状態が落ち着いたとき（`TablePaneEffect::Settled`）に表へ戻す
                 TableEffect::CloseCellEditor => {}
-                TableEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                TableEffect::Copy(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.into_inner()));
+                }
                 TableEffect::Undo => outcome.push(TablePaneEffect::Undo),
                 TableEffect::Redo => outcome.push(TablePaneEffect::Redo),
                 TableEffect::Find(request) => outcome.push(TablePaneEffect::Find(request)),

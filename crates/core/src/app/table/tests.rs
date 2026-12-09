@@ -147,10 +147,10 @@ impl Harness {
                     Caret::End | Caret::SelectAll => text.len(),
                 };
                 self.selected_all = caret == Caret::SelectAll;
-                self.editor = Some((text, at));
+                self.editor = Some((text.into_inner(), at));
             }
             TableEffect::CloseCellEditor => self.editor = None,
-            TableEffect::Copy(text) => self.clipboard = Some(text),
+            TableEffect::Copy(text) => self.clipboard = Some(text.into_inner()),
             TableEffect::Undo => {
                 if let Some((before, at)) = self.undo.pop() {
                     let current = mem::replace(&mut self.text, before);
@@ -927,7 +927,7 @@ fn read_only_ignores_cut_paste_and_menu_actions() {
     let mut table = Harness::new(TABLE);
     table.access = Access::ReadOnly;
     table.send(TableEvent::Cut);
-    table.send(TableEvent::Paste("x"));
+    table.send(TableEvent::Paste("x".into()));
     table.send(TableEvent::Do(TableAction::DeleteRows));
     assert_eq!(table.text, TABLE);
 }
@@ -1642,19 +1642,19 @@ fn cut_copies_and_clears() {
 fn pastes_from_clipboard() {
     let mut table = Harness::new(TABLE);
     table.keys("jl");
-    table.send(TableEvent::Paste("1\t2\n3\t4\n"));
+    table.send(TableEvent::Paste("1\t2\n3\t4\n".into()));
     assert_eq!(table.text, "a,b,c\nd,1,2\ng,3,4\nj,k,l\n");
     assert_eq!(table.cursor(), (1, 1));
     // カンマでは分けない（1 つの値として、クォートして入れる）
-    table.send(TableEvent::Paste("x,y"));
+    table.send(TableEvent::Paste("x,y".into()));
     assert_eq!(table.text, "a,b,c\nd,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 値が 1 つなら、選んだ範囲を埋める
     table.keys("gg0vj");
-    table.send(TableEvent::Paste("z"));
+    table.send(TableEvent::Paste("z".into()));
     assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,l\n");
     // 表からはみ出す分は、行と列を足す
     table.keys("G$");
-    table.send(TableEvent::Paste("1\t2\n3\t4"));
+    table.send(TableEvent::Paste("1\t2\n3\t4".into()));
     assert_eq!(table.text, "z,b,c\nz,\"x,y\",2\ng,3,4\nj,k,1,2\n,,3,4\n");
 }
 
@@ -1883,7 +1883,7 @@ fn filtered_cell_selection_clears_only_shown_rows() {
     // 1 つの値を選んだ範囲に貼るときも同じ
     let mut table = filtered("tokyo");
     table.keys("jlvG");
-    table.send(TableEvent::Paste("x"));
+    table.send(TableEvent::Paste("x".into()));
     assert_eq!(
         table.text,
         "name,city\nann,x\nbob,osaka\ncid,x\ndan,kyoto\neve,x\n"
@@ -1894,7 +1894,7 @@ fn filtered_cell_selection_clears_only_shown_rows() {
 fn filtered_paste_fills_shown_rows_then_appends() {
     let mut table = filtered("tokyo");
     table.press(1, 0);
-    table.send(TableEvent::Paste("x\ny\nz\nw"));
+    table.send(TableEvent::Paste("x\ny\nz\nw".into()));
     assert_eq!(
         table.text,
         "name,city\nx,tokyo\nbob,osaka\ny,tokyo\ndan,kyoto\nz,tokyo\nw\n"

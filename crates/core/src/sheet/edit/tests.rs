@@ -36,7 +36,7 @@ fn apply(text: &str, replacement: Option<&TextEdit>) -> String {
         Some(replacement) => format!(
             "{}{}{}",
             &text[..replacement.range.start],
-            replacement.text,
+            replacement.text.as_str(),
             &text[replacement.range.end..]
         ),
         None => text.to_string(),
@@ -136,9 +136,7 @@ fn minimal_byte_by_byte(text: &str, range: Range<usize>, replacement: &str) -> O
     }
     Some(TextEdit {
         range: range.start + prefix..range.end - suffix,
-        text: replacement
-            .get(prefix..replacement.len() - suffix)?
-            .to_string(),
+        text: replacement.get(prefix..replacement.len() - suffix)?.into(),
     })
 }
 
@@ -200,7 +198,7 @@ fn writes_value_to_cell() {
         set_cell(&sheet, text, CellPos::new(1, 0), "x"),
         Some(TextEdit {
             range: 4..5,
-            text: "x".to_string()
+            text: "x".into()
         }),
         "置き換えるのはそのセルだけ"
     );
@@ -233,7 +231,7 @@ fn replaces_only_changed_part() {
         set_cell(&sheet, text, CellPos::new(0, 1), "help"),
         Some(TextEdit {
             range: 5..7,
-            text: "p".to_string()
+            text: "p".into()
         })
     );
     // 文字の途中では切らない（「あ」と「い」は先頭の 2 バイトが同じ）
@@ -243,7 +241,7 @@ fn replaces_only_changed_part() {
         set_cell(&sheet, text, CellPos::new(0, 0), "い"),
         Some(TextEdit {
             range: 0..3,
-            text: "い".to_string()
+            text: "い".into()
         })
     );
 }

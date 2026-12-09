@@ -603,9 +603,7 @@ fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<TextEdi
     let suffix = common_suffix(old.get(prefix..)?, replacement.get(prefix..)?);
     Some(TextEdit {
         range: range.start + prefix..range.end - suffix,
-        text: replacement
-            .get(prefix..replacement.len() - suffix)?
-            .to_string(),
+        text: replacement.get(prefix..replacement.len() - suffix)?.into(),
     })
 }
 

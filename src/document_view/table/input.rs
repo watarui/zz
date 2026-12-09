@@ -5,6 +5,7 @@ use gpui_kit::{App, Context, Focusable as _, Pixels, Point, Window};
 use zz_core::app::table::TableEvent;
 use zz_core::key::{KeyInput, Modifier};
 use zz_core::sheet::CellPos;
+use zz_core::user_text::UserText;
 
 use super::menus::MenuTarget;
 use super::{Outcome, TablePane, TablePaneEffect};
@@ -199,7 +200,7 @@ impl TablePane {
                     .read_from_clipboard()
                     .and_then(|item| item.text())
                     .unwrap_or_default();
-                self.handled(TableEvent::Paste(&text), window, cx)
+                self.handled(TableEvent::Paste(UserText::new(&text)), window, cx)
             }
         }
     }

@@ -65,7 +65,10 @@ impl Step<'_, '_> {
         self.table.mode = Mode::Editing {
             pending_escape: None,
         };
-        self.out.push(TableEffect::OpenCellEditor { text, caret });
+        self.out.push(TableEffect::OpenCellEditor {
+            text: text.into(),
+            caret,
+        });
     }
 
     /// 書いている途中のキー。受け取らなかったら `false`（入力欄に任せる）

@@ -14,7 +14,7 @@ impl Step<'_, '_> {
         let rows = self.displayed_within(rect.rows());
         let values = edit::values(self.sheet(), self.view.text, &rows, &rect.columns());
         self.out
-            .push(TableEffect::Copy(edit::to_clipboard(&values)));
+            .push(TableEffect::Copy(edit::to_clipboard(&values).into()));
     }
 
     /// Markdown の表として置く。範囲は、2 つ以上のセルを選んでいればその矩形、そうでなければ表のすべて
@@ -56,8 +56,9 @@ impl Step<'_, '_> {
             .and_then(|row| edit::values(sheet, text, &[row], &columns).pop())
             .unwrap_or_default();
         let body = edit::values(sheet, text, body, &columns);
-        self.out
-            .push(TableEffect::Copy(markdown::to_markdown(&header, &body)));
+        self.out.push(TableEffect::Copy(
+            markdown::to_markdown(&header, &body).into(),
+        ));
     }
 
     pub(super) fn cut(&mut self) {

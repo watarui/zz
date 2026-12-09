@@ -60,6 +60,7 @@ use crate::sheet::shown::Shown;
 use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::TextEdit;
+use crate::user_text::UserText;
 use crate::vim::keymap::{self, Binding, Leader, PutSide};
 use crate::vim::{ModeKind, TabRequest};
 
@@ -155,7 +156,7 @@ pub enum TableEvent<'a> {
     CopyMarkdown,
     Cut,
     /// クリップボードの文字列を貼る
-    Paste(&'a str),
+    Paste(UserText<&'a str>),
     SelectAll,
     Do(TableAction),
     /// テキストが変わった（索引は作り直してある）。`offset` は変わり始めた位置で、
@@ -200,12 +201,12 @@ pub enum TableEffect {
     Replace(TextEdit),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
     OpenCellEditor {
-        text: String,
+        text: UserText,
         caret: Caret,
     },
     CloseCellEditor,
     /// システムのクリップボードに置く
-    Copy(String),
+    Copy(UserText),
     Undo,
     Redo,
     Find(FindRequest),
@@ -454,7 +455,7 @@ impl Step<'_, '_> {
             TableEvent::Copy => self.copy(),
             TableEvent::CopyMarkdown => self.copy_markdown(),
             TableEvent::Cut => self.cut(),
-            TableEvent::Paste(text) => self.paste_clipboard(text),
+            TableEvent::Paste(text) => self.paste_clipboard(text.into_inner()),
             TableEvent::SelectAll => self.select_all(),
             TableEvent::Do(action) => self.act(action),
             TableEvent::TextChanged { offset } => self.text_changed(offset),
