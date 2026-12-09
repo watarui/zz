@@ -11,6 +11,8 @@
 //! 入っている `session.broken/<持ち分>/` の時刻も合わせて、いちばん新しいもので数える。移して残すときは、移した
 //! 時刻を更新時刻にもする（[`mark_kept`]。ctime を持たないファイルシステムでも移した時刻から数える）。
 //!
+//! `session.broken`・`session`・`session.json.broken` そのものがシンボリックリンクなら、その先には触らない。
+//!
 //! `session.json.broken` を消しても、それが指していた本文はその回は残す（指していたかは消す前に読む）。次の
 //! 片付けで、ほかの決まりに従って消える。
 
@@ -84,10 +86,12 @@ pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
     }
     // 空になった `session.broken/<持ち分>/` と `session.broken/` も消す（中が残っていれば消えない）
     let kept = data_dir.join(BROKEN_FOLDER);
-    for (dir, _) in owner_folders(&kept) {
-        let _ = std::fs::remove_dir(dir);
+    if is_real_folder(&kept) {
+        for (dir, _) in owner_folders(&kept) {
+            let _ = std::fs::remove_dir(dir);
+        }
+        let _ = std::fs::remove_dir(kept);
     }
-    let _ = std::fs::remove_dir(kept);
     if removed > 0 {
         log::info!("removed {removed} old leftovers of sessions");
     }
@@ -106,7 +110,7 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
             contents: Vec::new(),
         });
     }
-    for (dir, owner) in owner_folders(&data_dir.join(BROKEN_FOLDER)) {
+    for (dir, owner) in real_owner_folders(&data_dir.join(BROKEN_FOLDER)) {
         let Ok(folder) = std::fs::symlink_metadata(&dir) else {
             continue;
         };
@@ -121,7 +125,7 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
             });
         }
     }
-    for (dir, owner) in owner_folders(&data_dir.join(TEXT_FOLDER)) {
+    for (dir, owner) in real_owner_folders(&data_dir.join(TEXT_FOLDER)) {
         let Ok(folder) = std::fs::symlink_metadata(&dir) else {
             continue;
         };
@@ -143,6 +147,21 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
         });
     }
     found
+}
+
+/// `folder`（`session/`・`session.broken/`）の中の持ち分のフォルダ。`folder` そのものがシンボリックリンクなら、
+/// その先には触らないので空（中の持ち分のフォルダも、リンクはたどらない）
+fn real_owner_folders(folder: &Path) -> Vec<(PathBuf, String)> {
+    if is_real_folder(folder) {
+        owner_folders(folder)
+    } else {
+        Vec::new()
+    }
+}
+
+/// シンボリックリンクでないフォルダか
+fn is_real_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_dir())
 }
 
 /// フォルダ `dir` の中のファイル（場所・名前・メタデータ）。名前が UTF-8 でないものも入れる（指されることは

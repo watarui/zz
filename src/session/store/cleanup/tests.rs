@@ -260,6 +260,28 @@ fn an_owner_folder_keeps_files_written_after_it_was_looked_at() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `session.broken`・`session`・`session.json.broken` そのものがシンボリックリンクなら、その先には触らない
+#[test]
+fn symbolic_links_are_not_followed() {
+    let dir = temp_dir("links");
+    let elsewhere = temp_dir("links-elsewhere");
+    write_aged(&elsewhere.join("kept/o/1-1.txt"), "x", DAY);
+    write_aged(&elsewhere.join("texts/o/1-1.txt"), "x", DAY);
+    write_aged(&elsewhere.join("index"), "{", DAY);
+    let link =
+        |to: &str, name: &Path| std::os::unix::fs::symlink(elsewhere.join(to), name).unwrap();
+    link("kept", &dir.join(BROKEN_FOLDER));
+    link("texts", &dir.join(TEXT_FOLDER));
+    link("index", &broken_path(&dir.join(FILE_NAME)));
+    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    assert!(elsewhere.join("kept/o/1-1.txt").exists());
+    assert!(elsewhere.join("texts/o/1-1.txt").exists());
+    assert!(elsewhere.join("index").exists());
+    assert!(dir.join(BROKEN_FOLDER).symlink_metadata().is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
 /// 何もないデータフォルダ（初めての起動）でも何もしない
 #[test]
 fn an_empty_data_folder_has_nothing_to_clean_up() {
