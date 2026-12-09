@@ -1349,6 +1349,50 @@ mod tests {
         }
     }
 
+    /// マクロの中の範囲つき `:s` のあと、同じ再生の中の編集が上の変わらない行を途中から変えると、まとめた置き換えの
+    /// パッチの頭は行頭でなく、その編集の所になる（`:s` を含まないマクロと同じ決まり: 再生で変わった所の外枠を 1 つの
+    /// 置き換えにまとめ、エディタはそれを頼んだ置き換えとして記録する）
+    #[test]
+    fn macro_patch_starts_where_the_first_change_is_even_after_a_ranged_substitute() {
+        use crate::text::history::TextPatch;
+        let mut harness = Harness::new("|x1 a\nb\nx2 a\n  x3 a a\nc\nx4\nlast x a\n");
+        harness.keys("qq:%s/a/b/<CR>gglxqu");
+        let before = harness.text.clone();
+        harness.keys("@");
+        let effects = match harness.handle(Event::Key(KeyInput::plain(Key::Char('q'), Millis(0)))) {
+            Reaction::Handled(effects) => effects,
+            Reaction::PassThrough => Vec::new(),
+        };
+        let patches: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                VimEffect::Replace { range, text, saved } => {
+                    TextPatch::replacing(&before, range.clone(), text, *saved).ok()
+                }
+                _ => None,
+            })
+            .map(|patch| {
+                (
+                    patch.offset(),
+                    patch.old_text().to_string(),
+                    patch.new_text().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            patches,
+            [(
+                1,
+                "1 b\nb\nx2 b\n  x3 b a\nc\nx4\nlbst x a".to_string(),
+                " b\nb\nx2 b\n  x3 b b\nc\nx4\nlbst x b".to_string(),
+            )]
+        );
+        assert_eq!(
+            harness.marked(),
+            "x| b\nb\nx2 b\n  x3 b b\nc\nx4\nlbst x b\n"
+        );
+    }
+
     #[test]
     fn count_replaces_the_recorded_count() {
         assert_eq!(with_count(&keys("3dw"), 5, Millis(0)), keys("5dw"));
