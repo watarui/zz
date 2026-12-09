@@ -57,6 +57,7 @@ use zz_core::text::history::{
 use zz_core::vim::{StepCut, UndoGroups};
 
 use super::DocumentView;
+use super::editor::replace_in;
 use super::notices::Severity;
 use crate::i18n::t;
 use crate::rope_text::{RopeText, diff_patch};
@@ -565,8 +566,8 @@ impl DocumentView {
                 } else {
                     (patch.old_range(), patch.new_text())
                 };
-                state.set_selected_range(range, cx);
-                state.replace(text.to_string(), window, cx);
+                // カーソルは、当て終えてから置く
+                replace_in(state, range, text, window, cx);
             }
         });
         let actual = self.editor.read(cx).text().clone();

@@ -17,10 +17,11 @@
 //! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
 //! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
-use zz_core::text::TextSource as _;
+use zz_core::text::TextSource;
 use zz_core::text::history::SavedLines;
 
 use crate::rope_text::{RopeText, diff_patch, diff_patch_str};
+use std::borrow::Cow;
 use std::ops::Range;
 
 use gpui_kit::base::input::{
@@ -331,6 +332,48 @@ fn notice_ignored<A: Action>(
     })
 }
 
+/// エディタコンポーネントの `range` を `text` に置き換える（範囲を選んで置き換える。上流はカーソルを入れた文字列の
+/// 後ろに置く）。範囲の端が `\r` と `\n` の間なら広げて当てる（[`keep_crlf_whole`]）。広げずに当てたなら true
+/// （カーソルは `range.start + text.len()`）
+pub(super) fn replace_in(
+    state: &mut EditorState,
+    range: Range<usize>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) -> bool {
+    let (widened, text) = keep_crlf_whole(&RopeText(state.text()), range.clone(), text);
+    let kept = widened == range;
+    state.set_selected_range(widened, cx);
+    state.replace(text.into_owned(), window, cx);
+    kept
+}
+
+/// エディタコンポーネントに渡す範囲と文字列。エディタコンポーネントは `\r\n` の間の位置を手前へ寄せる（選んだ範囲の
+/// 終わりが `\r` と `\n` の間なら、`\r` を置き換えずに残す）ので、範囲の端が `\r` と `\n` の間なら 1 バイト広げ、
+/// 文字列にもその `\r`（頭）・`\n`（終わり）を足す。当てた結果は `range` を `text` にしたものと同じ
+fn keep_crlf_whole<'a>(
+    source: &(impl TextSource + ?Sized),
+    range: Range<usize>,
+    text: &'a str,
+) -> (Range<usize>, Cow<'a, str>) {
+    let splits = |at: usize| at > 0 && at < source.len() && source.slice(at - 1..at + 1) == "\r\n";
+    let (head, tail) = (splits(range.start), splits(range.end));
+    if !head && !tail {
+        return (range, Cow::Borrowed(text));
+    }
+    let mut widened = String::with_capacity(text.len() + 2);
+    if head {
+        widened.push('\r');
+    }
+    widened.push_str(text);
+    if tail {
+        widened.push('\n');
+    }
+    let range = range.start - usize::from(head)..range.end + usize::from(tail);
+    (range, Cow::Owned(widened))
+}
+
 /// エディタコンポーネントに渡すタブの設定（タブはいつもスペースにする）
 pub(super) fn tab_size(width: TabWidth) -> TabSize {
     TabSize {
@@ -479,18 +522,17 @@ impl DocumentView {
                 self.replace_text(range, text, saved, window, cx);
             }
             TextChange::Reload { text } => {
+                // 付帯情報は読み直しのあとの最初の変化を読み直しのものとして待っている（そのテキストを保存した
+                // ものにする）。版が前に配ったときと同じでも、変化を必ず 1 回配る
+                self.history.forget_distributed();
                 // 違う所だけを置き換える（1 行だけ違う大きなファイルを、全文入れ直させない）
                 let patch = diff_patch_str(self.editor.read(cx).text(), text);
                 if let Some(patch) = patch {
                     self.editor.update(cx, |state, cx| {
-                        state.set_selected_range(patch.old_range(), cx);
-                        state.replace(patch.new_text().to_string(), window, cx);
+                        replace_in(state, patch.old_range(), patch.new_text(), window, cx);
                     });
                 } else {
-                    // 同じ中身なので、エディタコンポーネントは変化を知らせない。付帯情報は読み直しのあとの最初の
-                    // 変化を読み直しのものとして待っているので（そのテキストを保存したものにする）、変化を 1 回配る
-                    // （版は変わらないので、配った版を忘れてから）
-                    self.history.forget_distributed();
+                    // 同じ中身なので、エディタコンポーネントは変化を知らせない。自分で 1 回配る
                     cx.defer_in(window, Self::text_changed);
                 }
             }
@@ -529,23 +571,21 @@ impl DocumentView {
         let end = range.start + text.len();
         self.editor.update(cx, |state, cx| {
             let _span = crate::instrument::span("editor.replace");
-            match &patch {
-                Some(patch) if patch.is_noop() => {}
+            let placed = match &patch {
+                Some(patch) if patch.is_noop() => false,
                 Some(patch) if Self::shrinks_before_applying(range.len() + text.len()) => {
                     if let Some((changed, replacement)) = patch.changed() {
-                        state.set_selected_range(changed, cx);
-                        state.replace(replacement.to_string(), window, cx);
+                        replace_in(state, changed, replacement, window, cx);
                     }
+                    false
                 }
                 // 小さい置き換えと、パッチにできない範囲（文字の途中）は、頼んだとおりに当てる
-                _ => {
-                    state.set_selected_range(range.clone(), cx);
-                    state.replace(text.to_string(), window, cx);
-                    return;
-                }
+                _ => replace_in(state, range.clone(), text, window, cx),
+            };
+            // 削って当てた・広げて当てた・当てなかったなら、上流が置いたカーソルは頼んだ終わりと違う
+            if !placed {
+                state.set_selected_range(end..end, cx);
             }
-            // 削って当てた（当てなかった）なら、上流が置いたカーソルは頼んだ終わりと違う
-            state.set_selected_range(end..end, cx);
         });
         self.catch_up_replaced(patch, cursor, cx);
     }
@@ -907,6 +947,29 @@ impl DocumentView {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use zz_core::text::StringText;
+
+    proptest! {
+        /// `\r\n` の間の端を広げても、当てた結果は同じ。広げた範囲は元の範囲を含み、端は `\r\n` の間にない
+        #[test]
+        fn widening_around_a_crlf_gives_the_same_text(
+            text in "[ab\r\n]{0,12}",
+            ends in any::<(prop::sample::Index, prop::sample::Index)>(),
+            new in "[ab\r\n]{0,4}",
+        ) {
+            let (a, b) = (ends.0.index(text.len() + 1), ends.1.index(text.len() + 1));
+            let (start, end) = (a.min(b), a.max(b));
+            let (range, widened) = keep_crlf_whole(&StringText::new(text.as_str()), start..end, &new);
+            let mut expected = text.clone();
+            expected.replace_range(start..end, &new);
+            let mut applied = text.clone();
+            applied.replace_range(range.clone(), &widened);
+            prop_assert_eq!(applied, expected);
+            prop_assert!(range.start <= start && end <= range.end);
+            let splits = |at: usize| at > 0 && at < text.len() && &text[at - 1..=at] == "\r\n";
+            prop_assert!(!splits(range.start) && !splits(range.end), "{range:?}");
+        }
+    }
 
     #[test]
     fn the_margin_is_three_rows_unless_the_screen_is_low() {

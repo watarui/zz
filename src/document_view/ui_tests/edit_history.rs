@@ -666,24 +666,26 @@ pub(super) fn watch_edits(
     sizes
 }
 
-/// zz が `range` を `text` に置き換える（Vim・検索バー・表が頼む置き換えと同じ入口）
-fn replace(
+/// zz がテキストを変える（Vim・検索バー・表が頼む置き換えと同じ入口）
+fn change(view: &Entity<DocumentView>, cx: &mut VisualTestContext, change: TextChange<'_>) {
+    let verdict =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.change_text(change, window, cx)));
+    assert_eq!(verdict, Verdict::Allow);
+    cx.run_until_parked();
+}
+
+/// zz が `range` を `text` に置き換える
+pub(super) fn replace(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
     range: std::ops::Range<usize>,
     text: &str,
 ) {
-    let verdict = cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.change_text(TextChange::Replace { range, text }, window, cx)
-        })
-    });
-    assert_eq!(verdict, Verdict::Allow);
-    cx.run_until_parked();
+    change(view, cx, TextChange::Replace { range, text });
 }
 
 /// 全体を置き換える頼みで 1 文字しか変わらないなら、エディタコンポーネントに当てるのはその文字だけ（全文を
-/// 入れ直させない）。カーソルは頼んだ置き換えの終わりに置き、元に戻すと前のテキスト
+/// 入れ直させない）。カーソルは頼んだ置き換えの終わりに置き（変わった所の後ろではなく）、元に戻すと前のテキスト
 #[gpui_kit::test]
 fn a_whole_text_replacement_applies_only_the_change(cx: &mut TestAppContext) {
     let initial = "line of text\n".repeat(1_000);
@@ -692,9 +694,11 @@ fn a_whole_text_replacement_applies_only_the_change(cx: &mut TestAppContext) {
     let mut replaced = initial.clone();
     let at = initial.len() / 2;
     replaced.replace_range(at..=at, "X");
-    replace(&view, cx, 0..initial.len(), &replaced);
+    // テキストの終わりの手前までを置き換える頼み
+    let end = initial.len() - 100;
+    replace(&view, cx, 0..end, &replaced[..end]);
     assert_eq!(text(&view, cx), replaced);
-    assert_eq!(selected(&view, cx), replaced.len()..replaced.len());
+    assert_eq!(selected(&view, cx), end..end);
     assert_eq!(*edits.borrow(), [2]);
     // 頼んだ置き換えの途中から終わりまで
     replace(&view, cx, at - 5..initial.len(), &replaced[at - 5..]);
@@ -704,6 +708,72 @@ fn a_whole_text_replacement_applies_only_the_change(cx: &mut TestAppContext) {
         &view,
         cx,
         &[&replaced, &initial],
+        shortcut_undo,
+        shortcut_redo,
+    );
+}
+
+/// 置き換える範囲の端が `\r` と `\n` の間でも、頼んだとおりに置き換わる（エディタコンポーネントは `\r\n` の間の
+/// 位置を手前へ寄せる）。小さい置き換えも、大きい置き換えの変わった所だけを当てるときも、カーソルは頼んだ終わり。
+/// 開いたファイルの `\r\n` は `\n` になるので、`\r` は編集で入れる
+#[gpui_kit::test]
+fn a_replacement_ending_inside_a_crlf_is_applied(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", without_vim);
+    replace(&view, cx, 3..3, "\r");
+    assert_eq!(text(&view, cx), "abc\r\ndef\n");
+    replace(&view, cx, 3..4, "");
+    assert_eq!(text(&view, cx), "abc\ndef\n");
+    assert_eq!(selected(&view, cx), 3..3);
+    replace(&view, cx, 4..4, "x\r");
+    assert_eq!(text(&view, cx), "abc\nx\rdef\n");
+    replace(&view, cx, 6..6, "\n");
+    assert_eq!(text(&view, cx), "abc\nx\r\ndef\n");
+    assert_eq!(selected(&view, cx), 7..7);
+    // `\r` と `\n` の間に入れる
+    replace(&view, cx, 6..6, "y");
+    assert_eq!(text(&view, cx), "abc\nx\ry\ndef\n");
+    assert_eq!(selected(&view, cx), 7..7);
+
+    let (lf, crlf) = ("line\n".repeat(1_000), "line\r\n".repeat(1_000));
+    let (view, cx) = open(cx, "b.txt", &lf, without_vim);
+    replace(&view, cx, 0..lf.len(), &crlf);
+    assert_eq!(text(&view, cx), crlf);
+    // 真ん中の行の `\r` を消す
+    let at = crlf.len() / 2 + 4;
+    let mut replaced = crlf.clone();
+    replaced.replace_range(at..=at, "");
+    replace(&view, cx, 0..crlf.len(), &replaced);
+    assert_eq!(text(&view, cx), replaced);
+    assert_eq!(selected(&view, cx), replaced.len()..replaced.len());
+    undoes_in_steps(
+        &view,
+        cx,
+        &[&replaced, &crlf, &lf],
+        shortcut_undo,
+        shortcut_redo,
+    );
+}
+
+/// 範囲の全部を元に戻す段に保存する大きな置き換えで、変わった所の端が `\r` と `\n` の間でも、元に戻す・やり直すは
+/// 履歴のとおりになる
+#[gpui_kit::test]
+fn undoing_a_large_replacement_inside_a_crlf_follows_the_history(cx: &mut TestAppContext) {
+    let (lf, crlf) = ("line\n".repeat(1_000), "line\r\n".repeat(1_000));
+    let (view, cx) = open(cx, "a.txt", &lf, without_vim);
+    replace(&view, cx, 0..lf.len(), &crlf);
+    let at = crlf.len() / 2 + 4;
+    let mut replaced = crlf.clone();
+    replaced.replace_range(at..=at, "");
+    let whole = TextChange::ReplaceSaving {
+        range: 0..crlf.len(),
+        text: &replaced,
+        saved: zz_core::text::history::SavedLines::Range,
+    };
+    change(&view, cx, whole);
+    undoes_in_steps(
+        &view,
+        cx,
+        &[&replaced, &crlf, &lf],
         shortcut_undo,
         shortcut_redo,
     );

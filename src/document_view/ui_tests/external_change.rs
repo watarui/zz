@@ -17,7 +17,7 @@ use zz_core::config::{AppConfig, FinalNewline};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::edit_history::watch_edits;
+use super::edit_history::{replace, watch_edits};
 use super::{
     count_close_requests, keys, message, mode, open_in, save, text, text_cursor, without_vim,
 };
@@ -952,9 +952,8 @@ fn reloading_a_large_file_applies_only_the_changed_line(cx: &mut TestAppContext)
     return_to(&view, cx);
     assert_eq!(text(&view, cx), after);
     assert!(!unsaved(&view, cx));
-    let edits = edits.borrow();
-    assert_eq!(edits.len(), 1);
-    assert!(edits[0] <= 4 * 1024, "{edits:?}");
+    // `line` を `changed` に（前と後のバイト数の和）
+    assert_eq!(*edits.borrow(), ["line".len() + "changed".len()]);
 }
 
 /// 同じ中身を `:e!` で読み直しても（エディタコンポーネントに当てるものがない）、そのあとの編集は保存していない変更
@@ -972,6 +971,23 @@ fn editing_after_reloading_the_same_text_is_unsaved(cx: &mut TestAppContext) {
     // 元に戻して同じ中身にしてからでも同じ
     keys(cx, "u:e!<enter>x");
     assert_eq!(text(&view, cx), "bc\n");
+    assert!(unsaved(&view, cx));
+}
+
+/// 読み直しで違う所の端が `\r` と `\n` の間でも、読み直した中身になり（エディタコンポーネントは `\r\n` の間の位置を
+/// 手前へ寄せる）、そのあとの編集は保存していない変更
+#[gpui_kit::test]
+fn reloading_over_a_carriage_return_before_a_newline(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\ndef\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    replace(&view, cx, 3..3, "\r");
+    assert_eq!(text(&view, cx), "abc\r\ndef\n");
+    assert!(unsaved(&view, cx));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "abc\ndef\n");
+    assert!(!unsaved(&view, cx));
+    keys(cx, "j0x");
+    assert_eq!(text(&view, cx), "abc\nef\n");
     assert!(unsaved(&view, cx));
 }
 
