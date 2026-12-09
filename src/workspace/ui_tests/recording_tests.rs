@@ -17,8 +17,9 @@ use gpui_kit::{
 use zz_scene::record::Input;
 use zz_scene::scene::{self, FileContent, Scene};
 
-use super::{act, last_notice, open_path, open_with, press, with_vim};
+use super::{act, last_notice, open_path, open_with, press, selected_document_text, with_vim};
 use crate::actions::{ShowKeys, ToggleVim};
+use crate::document_view::DocumentView;
 use crate::host::memory::{MemoryHost, RECORDINGS_DIR, SavedRecording};
 use crate::recording::{INTERCEPTED, Recorder};
 use crate::test_support::{capture_log, click, input, primary};
@@ -493,4 +494,59 @@ fn resizing_becomes_a_step(cx: &mut TestAppContext) {
     click(cx, "recording-mark");
     let scene = read_scene(&only_recording(&host));
     assert_eq!(steps(&scene), ["resize to [800, 600]"]);
+}
+
+/// 日本語入力の文字を、選んでいるタブの本文に打つ（`marked` なら変換の途中）
+fn ime(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str, marked: bool) {
+    let view = workspace.read_with(cx, |workspace, _| {
+        workspace.selected_document().unwrap().clone()
+    });
+    cx.update(|window, cx| DocumentView::type_by_ime(&view, text, marked, window, cx));
+    cx.run_until_parked();
+}
+
+/// 日本語入力で確定した文字（打鍵で説明のつかない本文の直の編集）は、手順 `text` になる。打鍵で打った文字・
+/// 貼り付けは、キーの手順だけ（文字は二重にしない）。変換の途中は記録せず、確定した文字だけ。取り消した変換は
+/// 何も残さない
+#[gpui_kit::test]
+fn committed_text_becomes_a_text_step(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    strokes(cx, &["i", "a", "b"]);
+    wait(cx, 300);
+    ime(&workspace, cx, "日本", false);
+    wait(cx, 300);
+    // 変換の途中（読み → 変換）と確定
+    ime(&workspace, cx, "ご", true);
+    wait(cx, 200);
+    ime(&workspace, cx, "語", true);
+    wait(cx, 200);
+    ime(&workspace, cx, "語", false);
+    wait(cx, 300);
+    // 取り消した変換（下線の文字を消して終わる）
+    ime(&workspace, cx, "か", true);
+    wait(cx, 200);
+    ime(&workspace, cx, "", false);
+    wait(cx, 300);
+    strokes(cx, &["escape"]);
+    wait(cx, 300);
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(
+        steps(&read_scene(&saved)),
+        [
+            "keys \"iab\"",
+            "text \"日本\"",
+            "text \"語\"",
+            "keys \"<Esc>\"",
+        ],
+        "{}",
+        saved.scene
+    );
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("ab日本語abc\nxyz\n")
+    );
 }

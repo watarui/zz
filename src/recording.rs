@@ -1,7 +1,7 @@
 //! 入力の記録で、記録している間の入力を貯める所（[`Recorder`]。アプリに 1 つの GPUI のグローバル）。
 //!
-//! 記録係（`workspace::recording`）が、キーの横取り・マウスの見張り・日本語入力の確定から [`Recorder::push`] で
-//! 入力を渡す。ここは入力を写して `Vec` に足すだけで、ファイルもログも触らない（畳み込みと TOML 作りは止めた時か、
+//! 記録係（`workspace::recording`）が、キーの横取り・マウスの見張りから、タブの画面が本文の直の編集（日本語入力の
+//! 確定）から [`Recorder::push`] で入力を渡す。ここは入力を写して `Vec` に足すだけで、ファイルもログも触らない（畳み込みと TOML 作りは止めた時か、
 //! 入力が途切れた時）。時刻は GPUI の時計で測る（テストでは試験用の時計）。
 //!
 //! 記録していない間は何も貯めない。キーの横取りとマウスの見張りも登録しない（記録係が、始めた時に登録し、止めた
@@ -12,6 +12,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::input::Rope;
 use gpui_kit::{App, Global, Keystroke, Modifiers};
 use zz_core::sheet::CellPos;
 use zz_scene::keys::{KeyPress, Modifier, Press};
@@ -33,6 +34,10 @@ struct Capture {
     started: Instant,
     /// 記録した入力（古い順）
     inputs: Vec<RecordedInput>,
+    /// 最後に打鍵を貯めた時刻（本文の直の編集が、打鍵で説明がつくかを見る。[`Recorder::key_explains`]）
+    last_key: Option<Instant>,
+    /// 日本語入力で変換を始める前の本文（変換の途中で覚え、確定した時に比べる。[`Recorder::composing_from`]）
+    composing_from: Option<Rope>,
     /// 最後にパレットを開いた入力の番号（止めるために打った入力を落とす所。[`Recorder::palette_opened`]）
     palette_mark: Option<usize>,
 }
@@ -57,6 +62,10 @@ pub struct Taken {
     /// 始めてから止めるまでの時間（ms）
     pub ended_ms: u64,
 }
+
+/// 打鍵を貯めてから、本文の直の編集をその打鍵で説明がつくとみなす間（同じ打鍵を配る間に起きる編集は、これより
+/// ずっと短い間に来る）
+const KEY_EXPLAINS: Duration = Duration::from_millis(50);
 
 /// ボタンを押したまま、これより遠く（論理ピクセル）へ動いたらドラッグとみなす
 const DRAG_SLOP: f64 = 3.0;
@@ -84,6 +93,8 @@ impl Recorder {
             started,
             inputs: Vec::new(),
             palette_mark: None,
+            last_key: None,
+            composing_from: None,
         });
     }
 
@@ -100,6 +111,10 @@ impl Recorder {
 
     /// キーの横取りから: 打鍵を、場面のキーの形にそろえて足す（[`key_input`]）
     pub fn push_keystroke(keystroke: &Keystroke, cx: &mut App) {
+        let now = cx.background_executor().now();
+        if let Some(Some(capture)) = capture_mut(cx) {
+            capture.last_key = Some(now);
+        }
         Self::push(key_input(keystroke), cx);
     }
 
@@ -131,6 +146,31 @@ impl Recorder {
         {
             click.target = Some(Target::Cell(pos.to_a1()));
         }
+    }
+
+    /// 本文の直の編集（エディタコンポーネントが自分で書いた編集）が、打鍵で説明がつくか: 最後に打鍵を貯めてから
+    /// [`KEY_EXPLAINS`] の内なら、その打鍵が打った文字か、その打鍵の働き（貼り付けなど）とみなす。日本語入力の
+    /// 変換と確定のキーは GPUI に配られない（日本語入力が先に受ける）ので、確定の編集は説明がつかない
+    pub fn key_explains(cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        cx.try_global::<Self>()
+            .and_then(|recorder| recorder.capture.as_ref())
+            .and_then(|capture| capture.last_key)
+            .is_some_and(|at| now.saturating_duration_since(at) <= KEY_EXPLAINS)
+    }
+
+    /// 変換の途中の直の編集から: 変換を始める前の本文 `before` を覚える（もう覚えていれば何もしない）
+    pub fn composing_from(before: &Rope, cx: &mut App) {
+        if let Some(Some(capture)) = capture_mut(cx)
+            && capture.composing_from.is_none()
+        {
+            capture.composing_from = Some(before.clone());
+        }
+    }
+
+    /// 変換を始める前の本文を取り出す（変換していなければ `None`）
+    pub fn take_composing_from(cx: &mut App) -> Option<Rope> {
+        capture_mut(cx)?.as_mut()?.composing_from.take()
     }
 
     /// 最後の入力が、説明 `note` の手順にできない入力か（同じ覚え書きを続けて足さないため）

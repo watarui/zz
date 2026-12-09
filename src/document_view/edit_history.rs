@@ -170,6 +170,12 @@ impl EditRecorder {
 
     /// 変化の知らせ 1 つ（当てた順の編集と、それぞれの後のテキスト）を、1 回の編集として記録する。
     /// 同期で追いついたあとの古い知らせなら、もう記録してあるので読み飛ばす
+    /// 次の変化の知らせを、エディタコンポーネントが直に書いた編集として記録するなら、その前のテキスト（写し）。
+    /// zz が当てて、もう記録した編集の知らせなら `None`（入力の記録が、打鍵で説明のつかない編集を見る）
+    pub(super) fn direct_before(&self) -> Option<&Rope> {
+        (self.stale == 0).then_some(&self.last)
+    }
+
     pub(super) fn record(&mut self, edits: &[(InputEdit, Rope)]) {
         if self.stale > 0 {
             return;

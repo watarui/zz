@@ -404,6 +404,7 @@ impl DocumentView {
             }),
             // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、元に戻す履歴に記録する
             cx.subscribe(state, |this, state, event: &InputEditsEvent, cx| {
+                this.record_direct_edit(event.edits(), cx);
                 this.history.record(event.edits());
                 this.history.edited_at(state.read(cx).cursor());
             }),

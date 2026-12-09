@@ -1,15 +1,20 @@
 //! 入力の記録を始める時に写す、タブの今の状態（[`StartingTab`]）と、記録を断るわけ（[`Refusal`]）。記録して
-//! いる間にマウスで押した所を、場面の押す所（本文の行と桁）に直す口（[`DocumentView::line_target`]）も置く。
+//! いる間にマウスで押した所を、場面の押す所（本文の行と桁）に直す口（[`DocumentView::line_target`]）と、本文の
+//! 直の編集のうち打鍵で説明のつかないもの（日本語入力の確定）を拾う口（[`DocumentView::record_direct_edit`]）も置く。
 //!
 //! 本文は保存と同じ道（文書の文字コードと改行）でバイト列にする。記録した場面は、このバイト列をそのまま
 //! 置いてから流し直す（UTF-8 でない文字コード・改行コードを保つため）。
 
-use gpui_kit::base::input::{InputHitArea, RopeExt as _};
+use gpui_kit::base::input::{InputHitArea, Rope, RopeExt as _};
+use gpui_kit::component::input::InputEdit;
 use gpui_kit::{App, Pixels, Point};
 use zz_core::app::document::{Changes, Location, Override};
+use zz_scene::record::Input;
 use zz_scene::scene::Target;
 
 use super::DocumentView;
+use crate::recording::Recorder;
+use crate::rope_text::diff_patch;
 
 /// 写す本文の大きさの上限（バイト。UTF-8 で数える）。超えたら始めずに知らせる
 pub const MAX_BODY_BYTES: usize = 100 * 1024 * 1024;
@@ -196,5 +201,56 @@ impl DocumentView {
             caret.left() + gpui_kit::px(2.),
             caret.center().y,
         ))
+    }
+
+    /// 本文の変化の知らせ（履歴に記録する前）から: エディタコンポーネントが直に書いた編集のうち、打鍵で説明の
+    /// つかないもの（日本語入力の確定・絵文字の選択など）を、確定した文字として貯める所に渡す。変換の途中（下線の
+    /// 付いた文字）は渡さず、変換を始める前の本文を覚えておいて、確定した時にそれと比べる（取り消せば何も
+    /// 渡さない）。記録していない・zz が当てた編集なら何もしない
+    pub(super) fn record_direct_edit(&self, edits: &[(InputEdit, Rope)], cx: &mut App) {
+        if !Recorder::is_recording(cx) {
+            return;
+        }
+        let (Some(before), Some((_, after))) = (self.history.direct_before(), edits.last()) else {
+            return;
+        };
+        let composing = self.editor.read(cx).is_composing();
+        if Recorder::key_explains(cx) {
+            if !composing {
+                Recorder::take_composing_from(cx);
+            }
+            return;
+        }
+        if composing {
+            Recorder::composing_from(before, cx);
+            return;
+        }
+        let base = Recorder::take_composing_from(cx).unwrap_or_else(|| before.clone());
+        if let Some(patch) = diff_patch(&base, after)
+            && !patch.new_text().is_empty()
+        {
+            Recorder::push(Input::Text(patch.new_text().to_string()), cx);
+        }
+    }
+
+    /// テストが打つ、日本語入力の文字: `marked` なら変換の途中（下線の付いた文字）、でなければ確定した文字
+    /// （手順 `text` の再生と同じ口。範囲なしで、今の選択か変換中の文字を置き換える）
+    #[cfg(test)]
+    pub fn type_by_ime(
+        this: &gpui_kit::Entity<Self>,
+        text: &str,
+        marked: bool,
+        window: &mut gpui_kit::Window,
+        cx: &mut App,
+    ) {
+        use gpui_kit::EntityInputHandler as _;
+        let editor = this.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            if marked {
+                state.replace_and_mark_text_in_range(None, text, None, window, cx);
+            } else {
+                state.replace_text_in_range(None, text, window, cx);
+            }
+        });
     }
 }
