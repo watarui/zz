@@ -314,7 +314,7 @@ fn an_empty_group_makes_no_step() {
     let revision = t.history.revision();
     t.history.begin_group();
     t.history.end_group();
-    assert!(!t.history.can_undo());
+    assert_eq!(t.history.undo_steps(), 0);
     assert_eq!(t.history.revision(), revision);
 }
 
@@ -454,7 +454,7 @@ fn clear_forgets_the_steps_and_issues_a_new_revision() {
     t.type_at(0, "ab");
     let revision = t.history.revision();
     t.history.clear();
-    assert!(!t.history.can_undo());
+    assert_eq!(t.history.undo_steps(), 0);
     assert_ne!(t.history.revision(), revision);
     assert_eq!(t.history.bytes(), 0);
 }

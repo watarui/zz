@@ -932,12 +932,6 @@ impl EditHistory {
         self.revision
     }
 
-    /// 元に戻せる段があるか
-    #[must_use]
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
     /// やり直せる段があるか
     #[must_use]
     pub fn can_redo(&self) -> bool {

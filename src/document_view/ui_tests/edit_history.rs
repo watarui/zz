@@ -788,7 +788,10 @@ fn a_replacement_that_changes_nothing_is_not_applied(cx: &mut TestAppContext) {
     replace(&view, cx, 4..7, "def");
     assert_eq!(selected(&view, cx), 7..7);
     assert!(edits.borrow().is_empty());
-    assert!(!view.read_with(cx, |view, _| view.history.history().can_undo()));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.history.history().undo_steps()),
+        0
+    );
 }
 
 /// 範囲の全部を元に戻す段に保存する大きな置き換え（全体の `gu`）で 1 文字しか変わらないなら、当てるのも、それを

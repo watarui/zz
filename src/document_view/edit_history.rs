@@ -725,7 +725,7 @@ mod tests {
         let (_, missed) = edited(&after, 0..1, "Y");
         let result = recorder.step(UndoDirection::Undo, &missed, (0, EmptyLastLine::Uncounted));
         assert!(matches!(result, Err(PatchError::Mismatch)));
-        assert!(!recorder.history().can_undo());
+        assert_eq!(recorder.history().undo_steps(), 0);
         assert!(!recorder.history().can_redo());
     }
 }
