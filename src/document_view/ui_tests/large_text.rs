@@ -425,3 +425,89 @@ fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut Tes
     assert_eq!(editor_language(&view, cx), "text");
     assert_eq!(message(&view, cx).0, LARGE_TEXT);
 }
+
+// MARK: 計測
+
+/// 5 MB ほどの本文（`block` を番号を変えて並べる）
+fn five_megabytes(block: impl Fn(usize) -> String) -> String {
+    let mut text = String::new();
+    let mut index = 0;
+    while text.len() < 5 * 1024 * 1024 {
+        text.push_str(&block(index));
+        index += 1;
+    }
+    text
+}
+
+/// 5 MB の Markdown・Rust・JSON（整形した短い行）を開いて 1 字打つ時間を、色付けを切ったまま（今の既定）と、
+/// `:set syntax` で入れたとき（切る前と同じ）で比べる。1 字は「Insert モードで 1 字打ち、上流が解析し直すまで
+/// 時計を 200 ms 進め、裏の仕事が終わるまで待ち、1 フレーム描く」。テストの実行環境は裏の仕事も同じスレッドで
+/// 流すので、色付けありの値は画面の止まりの上限。速さを見るので release で動かす:
+///
+/// ```sh
+/// cargo test --release -p zz typing_in_large_texts_with_and_without_highlighting -- --ignored --nocapture
+/// ```
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn typing_in_large_texts_with_and_without_highlighting(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    const ROUNDS: usize = 7;
+    let markdown = five_megabytes(|i| {
+        format!(
+            "# Heading {i}\n\nSome *emphasis* and **strong** text with `code` and a [link](https://example.com/{i}).\n\n- item one\n- item two with `inline`\n\n```rust\nfn f{i}() -> u32 {{ {i} }}\n```\n\n"
+        )
+    });
+    let rust = five_megabytes(|i| {
+        format!(
+            "/// Doc comment {i}\npub fn function_{i}(x: u32) -> u32 {{\n    let y = x.wrapping_mul({i});\n    if y > 10 {{ y - 1 }} else {{ y + 1 }}\n}}\n\n"
+        )
+    });
+    let mut json = String::from("[\n");
+    json.push_str(&five_megabytes(|i| {
+        format!(
+            "  {{\n    \"id\": {i},\n    \"name\": \"item {i}\",\n    \"tags\": [\"a\", \"b\"],\n    \"value\": 1.5\n  }},\n"
+        )
+    }));
+    json.push_str("  {}\n]\n");
+    // 1 字打って、上流が待ってから解析し直すまで時計を進め、描く。中央値を返す
+    let type_one = |cx: &mut VisualTestContext| {
+        keys(cx, "i");
+        let mut times: Vec<Duration> = (0..ROUNDS)
+            .map(|_| {
+                let started = Instant::now();
+                keys(cx, "a");
+                cx.executor().advance_clock(Duration::from_millis(200));
+                cx.run_until_parked();
+                cx.update(TestWindowExt::render_frame);
+                started.elapsed()
+            })
+            .collect();
+        keys(cx, "<esc>");
+        times.sort();
+        times[ROUNDS / 2]
+    };
+    let mut report = Vec::new();
+    for (name, body) in [("a.md", &markdown), ("a.rs", &rust), ("a.json", &json)] {
+        let started = Instant::now();
+        let (view, cx) = open(cx, name, body, |_| {});
+        let opened = started.elapsed();
+        let language = editor_language(&view, cx);
+        let plain = type_one(cx);
+        let started = Instant::now();
+        keys(cx, ":set syntax<enter>");
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(TestWindowExt::render_frame);
+        let colored_in = started.elapsed();
+        let highlighted = editor_language(&view, cx);
+        let colored = type_one(cx);
+        report.push(format!(
+            "{name} ({} bytes): open {opened:?}; 1 char without highlighting ({language}) {plain:?}; :set syntax until colored {colored_in:?}; 1 char with highlighting ({highlighted}) {colored:?}",
+            body.len()
+        ));
+    }
+    for line in report {
+        eprintln!("{line}");
+    }
+}
