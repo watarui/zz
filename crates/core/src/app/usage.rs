@@ -5,8 +5,9 @@
 //! どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先）。
 //!
 //! 名前は文字列のまま持つ（節は [`UsageSection`]）: アプリは [`CommandId::as_str`]、Ex は一覧の名前
-//! （[`ExEntry::name`]）、表表示の Ex は [`SheetExEntry::name`]、Vim は「打った場所の字 + 空白 + キーの書き方」
-//! （`"N d"`・`"O w"`・`"N g Ctrl-A"`）。**一覧にない名前も、知らない節も捨てない**（開発のビルドと入れてあるビルドが
+//! （[`ExEntry::name`]）、表表示の Ex は [`SheetExEntry::name`]、Vim は Vim が数えるのと同じ鍵
+//! （[`VimUse::usage_name`]。「打った場所の字 + 空白 + キーの書き方」で `"N d"`・`"O w"`・`"N g Ctrl-A"`）。
+//! **一覧にない名前も、知らない節も捨てない**（開発のビルドと入れてあるビルドが
 //! 同じファイルを読み書きするので、落とすと古いほうが新しいほうの数を消す）。見せる表では、Vim の名前を割り当ての表の行へ寄せ、
 //! 場所ごとの回数を内訳にする（行の場所を変えても・行を 2 つに分けても、累計は壊れない）。
 //!
@@ -26,8 +27,9 @@ use crate::app::table::SHEET_EX_COMMANDS;
 use crate::command::CommandId;
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
-use crate::vim::keymap::{self, Lead, Leader, Operator, Place, VimKey, key_name};
+use crate::vim::keymap::{self, Binding, Leader, Operator, Place, key_name};
 use crate::vim::ledger::UNBOUND_KEYS;
+use crate::vim::{UsePlace, VimUse};
 
 /// ファイルの頭に書く 1 行のコメント
 const HEADER: &str =
@@ -340,30 +342,31 @@ pub fn utc_date(days_since_epoch: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// Vim のキーの場所（見せる表の内訳の列の順。オペレータのあとは `d` で代表する。鍵の字は場所の種類だけで決まる）。
-/// 行を打てる場所（[`typed_places`]）も、この 3 つの値で返る
+/// Vim のキーの場所（見せる表の内訳の列の順。オペレータのあとは `d` で代表する。鍵の字は場所の種類
+/// （[`UsePlace`]）だけで決まる）。行を打てる場所（[`typed_places`]）も、この 3 つの値で返る
 const PLACES: [Place; 3] = [
     Place::Normal,
     Place::Visual,
     Place::AfterOperator(Operator::Delete),
 ];
 
-/// 場所の字（キーの台帳と同じ `N` `V` `O`）
-const fn place_letter(place: Place) -> &'static str {
-    match place {
-        Place::Normal => "N",
-        Place::Visual => "V",
-        Place::AfterOperator(_) => "O",
+/// 行 `binding` を場所 `place` で打ったときの、使った割り当て。ファイルの鍵はその [`VimUse::usage_name`] で、
+/// 数える側（Vim のエンジン）と同じ所で作る（鍵を作る所を 2 つにしない）
+fn key_use(binding: &Binding, place: Place) -> VimUse {
+    VimUse::Key {
+        lead: binding.lead,
+        chord: binding.chord,
+        place: UsePlace::of(place),
     }
 }
 
-/// Vim のキーの、ファイルの鍵: 打った場所の字（`N` `V` `O`）+ 空白 + キーの書き方（[`key_name`]）。
-/// `"N d"`・`"O w"`・`"V d"`・`"N g Ctrl-A"`。
-///
-/// 数える側（Vim のエンジンが返す、走った割り当ての `usage_name`）も同じ文字列を作る。鍵を作る所を 2 つにしないよう、
-/// 2 つを合わせる時に vim の側の 1 つに寄せ、ここはそれを呼ぶだけにする（app は vim を使えるが、逆は層が許さない）
-fn vim_key(place: Place, lead: Option<Lead>, chord: VimKey) -> String {
-    format!("{} {}", place_letter(place), key_name(lead, chord))
+/// 場所の字（`N V O`。鍵の頭の字と同じ [`UsePlace::letter`]）を空白で並べる
+fn place_letters(places: &[Place]) -> String {
+    let letters: Vec<String> = places
+        .iter()
+        .map(|&place| UsePlace::of(place).letter().to_string())
+        .collect();
+    letters.join(" ")
 }
 
 /// 空のセルに出すもの
@@ -658,7 +661,7 @@ impl Doc {
                     .iter()
                     .map(|place| {
                         places.contains(place).then(|| {
-                            let name = vim_key(*place, binding.lead, binding.chord);
+                            let name = key_use(binding, *place).usage_name();
                             totals.count(UsageSection::Vim, &name)
                         })
                     })
@@ -667,10 +670,9 @@ impl Doc {
                     .iter()
                     .flatten()
                     .fold(0, |sum, &count| plus(sum, count));
-                let letters: Vec<&str> = places.iter().copied().map(place_letter).collect();
                 let mut cells = vec![
                     code(&key_name(binding.lead, binding.chord)),
-                    letters.join(" "),
+                    place_letters(&places),
                     escape(self.t(keymap::describe(binding.bound))),
                     count.to_string(),
                 ];
@@ -692,7 +694,7 @@ impl Doc {
             .flat_map(|binding| {
                 typed_places(binding, leader)
                     .into_iter()
-                    .map(|place| vim_key(place, binding.lead, binding.chord))
+                    .map(|place| key_use(binding, place).usage_name())
             })
             .collect();
         let vim = &listed;
@@ -835,6 +837,7 @@ fn printable(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vim::keymap::VimKey;
     use proptest::prelude::*;
 
     use UsageSection::{App, Ex, SheetEx, Vim};
@@ -1118,37 +1121,48 @@ mod tests {
         }
     }
 
-    /// Vim のキーの鍵は「場所の字 + 空白 + キーの書き方」で、割り当ての表のどの行のどの場所とも重ならない
-    /// （見せる表で、ファイルの鍵を行へ寄せられる）
+    /// 表が引く鍵は、Vim が数える鍵と同じ: Vim に実際に打たせて、返った使った割り当て（[`crate::vim::Vim::used`]。
+    /// Harness が `uses` に貯める）の [`VimUse::usage_name`] を足すと、どれも Vim のキーの表の、その行の打った場所の
+    /// 内訳に数えられ、一覧にない名前に回らない（鍵を作る所がまた 2 か所に分かれたら落ちる）
     #[test]
-    fn vim_keys_name_one_place_of_one_row() {
-        assert_eq!(vim_key(Place::Normal, None, VimKey::Char('d')), "N d");
-        assert_eq!(
-            vim_key(
-                Place::AfterOperator(Operator::Yank),
-                None,
-                VimKey::Char('w')
-            ),
-            "O w"
-        );
-        assert_eq!(vim_key(Place::Visual, None, VimKey::Char('d')), "V d");
-        assert_eq!(
-            vim_key(Place::Normal, Some(Lead::G), VimKey::Control('a')),
-            "N g Ctrl-A"
-        );
-        assert_eq!(vim_key(Place::Normal, None, VimKey::Char(' ')), "N Space");
-        let mut seen = BTreeSet::new();
-        let mut pairs = 0;
-        for binding in keymap::VIM {
-            for place in PLACES {
-                if binding.places.contains(place) {
-                    pairs += 1;
-                    let name = vim_key(place, binding.lead, binding.chord);
-                    assert!(seen.insert(name.clone()), "{name} が 2 つの行に当たる");
-                }
-            }
+    fn keys_counted_by_vim_land_on_their_rows() {
+        let mut vim = crate::vim::harness::Harness::new("abc def\nghi |jkl\nmno pqr\n");
+        // Normal とオペレータのあと（`dw`）、Visual（`vjd`）、前置きのある Visual だけの行（`v` `g Ctrl-A`）
+        vim.keys("dwvjdvg<C-a>");
+        let names: Vec<String> = vim.uses.iter().map(VimUse::usage_name).collect();
+        for letter in ["N", "V", "O"] {
+            assert!(
+                names
+                    .iter()
+                    .any(|name| name.starts_with(&format!("{letter} "))),
+                "{names:?}"
+            );
         }
-        assert_eq!(seen.len(), pairs);
+        let mut adds = UsageDelta::default();
+        for name in &names {
+            adds.add(Vim, name, 1);
+        }
+        let mut totals = UsageTotals::default();
+        totals.merge(&adds, "2026-12-10");
+        let text = markdown(UiLanguage::En, &totals, &[], &leader());
+
+        assert!(!text.contains("\n## Names not in the lists\n"), "{text}");
+        let vim_rows = rows(chapter(&text, "Vim keys"));
+        let counted: u64 = vim_rows.iter().map(|row| count_of(row, 3)).sum();
+        assert_eq!(
+            counted,
+            names.len() as u64,
+            "どの鍵も、どこかの行に 1 回ずつ数える"
+        );
+        // 打った行の、打った場所の内訳（列は N 4・V 5・O 6）
+        let split = |key: &str, column: usize| -> u64 {
+            let row = vim_rows.iter().find(|row| row[0] == key).unwrap();
+            count_of(row, column)
+        };
+        assert_eq!(split("`d`", 4), 1);
+        assert_eq!(split("`d`", 5), 1);
+        assert_eq!(split("`w`", 6), 1);
+        assert_eq!(split("`g Ctrl-A`", 5), 1);
     }
 
     /// 見本の表に出すコマンド（Shell がコマンドの表から渡すものの代わり）。数えないものが 3 つ（名前のないものも）
@@ -1270,13 +1284,9 @@ mod tests {
 
     /// 割り当ての表の行が、既定の `<Leader>` で見せる表に出る頭（キーと打てる場所のセル）
     fn vim_row_head(binding: &keymap::Binding) -> (String, String) {
-        let places: Vec<&str> = typed_places(binding, &leader())
-            .into_iter()
-            .map(place_letter)
-            .collect();
         (
             cell_code(&key_name(binding.lead, binding.chord)),
-            places.join(" "),
+            place_letters(&typed_places(binding, &leader())),
         )
     }
 
