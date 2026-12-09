@@ -986,3 +986,44 @@ fn a_damaged_text_of_another_owner_is_copied_aside() {
     drop((running, ours));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 動いている間に持ち分のフォルダが消えたら（`lock` のない持ち分が片付けられた）、持ち分と控えを作り直して全部の
+/// 本文を書き直す（書き出しが失敗し続けず、変わっていない本文も消えたフォルダを指さない）
+#[test]
+fn a_lost_owner_folder_is_made_again() {
+    let dir = temp_dir("lost-owner");
+    let mut store = Store::new(&dir);
+    let owner_dir = |dir: &Path| {
+        let name = named_texts(dir).remove(0);
+        dir.join(TEXT_FOLDER).join(name.split('/').next().unwrap())
+    };
+    store
+        .persist(&session(vec![
+            untitled(1, live("one", 1, 0)),
+            untitled(2, live("two", 2, 0)),
+        ]))
+        .unwrap();
+    // 本文が変わったタブがあるとき
+    std::fs::remove_dir_all(owner_dir(&dir)).unwrap();
+    let changed = session(vec![
+        untitled(1, live("one", 1, 0)),
+        untitled(2, live("two!", 2, 1)),
+    ]);
+    store.persist(&changed).unwrap();
+    let (next, back) = restore(&dir);
+    assert_eq!(
+        texts(&back),
+        [Ok("one".to_string()), Ok("two!".to_string())]
+    );
+    drop(next);
+    // どの本文も変わっていないとき
+    std::fs::remove_dir_all(owner_dir(&dir)).unwrap();
+    store.persist(&changed).unwrap();
+    let (next, back) = restore(&dir);
+    assert_eq!(
+        texts(&back),
+        [Ok("one".to_string()), Ok("two!".to_string())]
+    );
+    drop((next, store));
+    std::fs::remove_dir_all(dir).unwrap();
+}

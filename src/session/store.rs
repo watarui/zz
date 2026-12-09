@@ -225,8 +225,42 @@ impl Store {
     }
 
     /// 本文が変わったタブの本文を、自分の持ち分に書く（ディスクまで書き切る）。返すのは本文の参照と、作った
-    /// ファイル。書けなければ、作ったファイルを消して失敗を返す
+    /// ファイル。書けなければ、作ったファイルを消して失敗を返す。
+    ///
+    /// 持ち分のフォルダが消えていたら（`lock` のない持ち分が、動いている間に片付けられた）、持ち分と控えを捨てて
+    /// 作り直し、全部の本文を書き直す（書く途中で消えたときも 1 度だけ）
     fn write_texts(&mut self, session: &Session) -> std::io::Result<(Written, Vec<PathBuf>)> {
+        self.forget_lost_owner();
+        match self.write_changed_texts(session) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound && self.forget_lost_owner() =>
+            {
+                self.write_changed_texts(session)
+            }
+            written => written,
+        }
+    }
+
+    /// 自分の持ち分のフォルダが消えていたら、持ち分と控えを捨てる（次に書くとき、作り直して全部の本文を書く）。
+    /// 捨てたら `true`
+    fn forget_lost_owner(&mut self) -> bool {
+        let lost = self.owner.as_ref().is_some_and(|owner| {
+            std::fs::symlink_metadata(&owner.dir)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        });
+        if lost {
+            log::warn!("the folder for the saved texts was removed; making it again");
+            self.owner = None;
+            self.ledger = Ledger::default();
+        }
+        lost
+    }
+
+    /// [`Self::write_texts`] の 1 回分
+    fn write_changed_texts(
+        &mut self,
+        session: &Session,
+    ) -> std::io::Result<(Written, Vec<PathBuf>)> {
         let fs = self.fs;
         let owner = owner(self.fs, &mut self.owner, &self.folder)?;
         let mut created = Vec::new();
