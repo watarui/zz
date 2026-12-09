@@ -4,11 +4,25 @@
 # 場面の終わりに確かめる。ファイルの名前には入れない（ファイルの名前はログに書いてよい決まり）。
 # 目印がログの道まで届いていること（見張りが落ちうること）は、対の場面 log-canary-trace で見る。
 # 開けない起動の引数（ZZCANARY-dir/missing.md）も渡す: 知らせの行 notice.shown は文のひな形だけを書き、フォルダつきの
-# パスを書かない
-about = "ZZCANARY-dir/note.md と、開けない ZZCANARY-dir/missing.md を渡して起動し、目印 ZZCANARY を本文・検索・置換・Ex・外部コマンド・クリップボード・パレット・プレビューの検索・表のセルと絞り込み・比べる・外の変更に通しても、debug のログに目印が 1 度も出ない。開く・開けない・置換・Ex・保存・タブ・外の変更の行と知らせの行（Vim の文は伏せた形）は出ていて、外部コマンドの出力と貼り付けは保存したバイト数に入っている（空振りでない）。利用者の文字は伏せている（user text: hidden）"
+# パスを書かない。
+# 設定ファイル（フォントの名前・読めない値・知らないコマンド・読めないキー・構文の誤り）とテーマ（読めない JSON・
+# テーマの名前・読めない色）にも目印を入れる: 設定とテーマの行は問題の数と誤りの種類・位置だけを書き、書いた値も
+# 誤りの文（誤った所の値を引く）も書かない
+about = "目印 ZZCANARY を入れた設定ファイルと、ZZCANARY-dir/note.md と、開けない ZZCANARY-dir/missing.md を渡して起動し、読めないテーマと読めない色のテーマを置いて設定を読み直し、構文の誤りのある設定に書き換え、さらに目印を本文・検索・置換・Ex・外部コマンド・クリップボード・パレット・プレビューの検索・表のセルと絞り込み・比べる・外の変更に通しても、debug のログに目印が 1 度も出ない。設定を読んだ・読み直した・読み直せなかった・テーマを読めない・読めない色の行と、開く・開けない・置換・Ex・保存・タブ・外の変更の行と知らせの行（Vim の文は伏せた形）は出ていて、外部コマンドの出力と貼り付けは保存したバイト数に入っている（空振りでない）。利用者の文字は伏せている（user text: hidden）"
 open = ["ZZCANARY-dir/note.md", "ZZCANARY-dir/missing.md"]
 never_log = ["ZZCANARY"]
 timeout = 120
+config = '''
+[editor]
+font_family = "ZZCANARYfont"
+
+[window]
+tab_style = "ZZCANARY"
+
+[keys.shortcuts]
+"ZZCANARYcmd" = "ctrl-k"
+"zz.open_log" = "ZZCANARY-x"
+'''
 
 [[file]]
 name = "ZZCANARY-dir/note.md"
@@ -34,6 +48,49 @@ text = """
 ZZCANARY written by another app.
 """
 
+# 設定フォルダへ写すもの: 読み直させる設定（頭の設定に注釈を足しただけ）・構文の誤りのある設定・JSON の形が
+# 合わないテーマ・読めない色のあるテーマ
+[[file]]
+name = "setup/changed-config.toml"
+text = '''
+# ZZCANARY changed
+[editor]
+font_family = "ZZCANARYfont"
+
+[window]
+tab_style = "ZZCANARY"
+
+[keys.shortcuts]
+"ZZCANARYcmd" = "ctrl-k"
+"zz.open_log" = "ZZCANARY-x"
+'''
+
+[[file]]
+name = "setup/broken-config.toml"
+text = '''
+[editor]
+ZZCANARY = = 1
+'''
+
+[[file]]
+name = "setup/broken.json"
+text = '''
+{"themes": "ZZCANARY"}
+'''
+
+[[file]]
+name = "setup/odd.json"
+text = '''
+{
+  "name": "ZZCANARY set",
+  "themes": [{
+    "name": "ZZCANARY Dark",
+    "mode": "dark",
+    "colors": { "vim.normal.background": "ZZCANARYcolor" }
+  }]
+}
+'''
+
 [[step]]
 log = "file.opened name=note.md"
 
@@ -42,7 +99,44 @@ log = "file.opened name=note.md"
 log = "file.open_failed name=missing.md"
 
 [[step]]
-log = "notice.shown kind=error template=\"Cannot open {}: {}\""
+log = "notice.shown kind=error template=\"config.toml: {}: {} / config.toml: {}: {} / config.toml: {}: {} / Cannot open {}: {}\""
+
+# 頭の設定の問題（読めないタブバーのスタイル・知らないコマンド・読めないキー）: 起動の行は問題の数だけ
+[[step]]
+log = "config.loaded problems=3"
+
+# 設定フォルダに読めないテーマと読めない色のテーマを置き、設定ファイルを書き換えて読み直させる（テーマも読み直す）。
+# テーマの行はファイルの名前と誤りの種類・位置、色の項目と値の型だけ
+[[step]]
+copy = ["work/setup/broken.json", ".config/zz/themes/broken.json"]
+
+[[step]]
+copy = ["work/setup/odd.json", ".config/zz/themes/odd.json"]
+
+[[step]]
+copy = ["work/setup/changed-config.toml", ".config/zz/config.toml"]
+
+[[step]]
+wait_log = "config.reloaded problems=3 theme_changed=false language_changed=false keymap_changed=false"
+
+[[step]]
+log = "theme.load_failed name=broken.json reason=data line=1 column="
+
+[[step]]
+log = "theme.invalid_color key=vim.normal.background kind=string"
+
+[[step]]
+log = "notice.shown kind=error template=\"config.toml: {}: {} / config.toml: {}: {} / config.toml: {}: {} / Cannot read theme {}: {}\""
+
+# 構文の誤りのある設定に書き換える: 今の設定のまま、誤りの行と列だけを書く
+[[step]]
+copy = ["work/setup/broken-config.toml", ".config/zz/config.toml"]
+
+[[step]]
+wait_log = "config.reload_failed reason=syntax line=2 column="
+
+[[step]]
+log = "notice.shown kind=error template=\"Settings not reloaded (keeping the current ones): {}\""
 
 # 打った本文
 [[step]]
