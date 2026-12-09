@@ -552,20 +552,13 @@ fn a_failed_write_at_an_interval_is_written_next_time(cx: &mut TestAppContext) {
     assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 2);
 }
 
-/// 終了する時に、貯めたものをその場で書き戻す（`Workspace` を持ったままにして、消える時の書き戻しと分ける）。
-///
-/// macOS では流さない: テストの途中で `TestAppContext::quit` を呼ぶと、macOS ではテストの実行ファイルが
-/// SIGSEGV で落ちる（原因はまだ分かっていない。Linux では通る）。終了する時の処理そのものは、どのテストの
-/// 後始末でも走っている
+/// 終了する時に、貯めたものをその場で書き戻す（`Workspace` を持ったままにして、消える時の書き戻しと分ける）
 #[gpui_kit::test]
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "テストの途中で終了を呼ぶと、macOS ではテストの実行ファイルが落ちる"
-)]
 fn counts_are_written_back_when_quitting(cx: &mut TestAppContext) {
     let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abc\n");
     keys(cx, "x");
-    cx.quit();
+    // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
+    cx.cx.clone().quit();
     assert_eq!(host.usage().count(UsageSection::Vim, "N x"), 1);
     drop(workspace);
 }
@@ -604,9 +597,8 @@ fn a_window_opened_with_usage_off_counts_and_writes_nothing(cx: &mut TestAppCont
     press(cx, &primary("s"));
     assert!(not_counting(cx));
     advance(cx, USAGE_WRITE_INTERVAL);
-    // macOS では、テストの途中で終了を呼ぶとテストの実行ファイルが落ちるので、終了は Linux でだけ確かめる
-    #[cfg(not(target_os = "macos"))]
-    cx.quit();
+    // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
+    cx.cx.clone().quit();
     assert_eq!(host.usage(), UsageTotals::default());
     drop(workspace);
 }
