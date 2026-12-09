@@ -1,0 +1,263 @@
+# ログの漏れの見張り（cargo xtask shot log-canary）。利用者の文字に見立てた目印 ZZCANARY を、フォルダの名前と
+# ファイルの中身・打つ本文・検索語・置換語・Ex の引数・外部コマンド・クリップボード・パレットの入力・表のセルと
+# 絞り込みに入れて一通り操作し、既定の細かさ（debug）のログに目印が 1 度も出ないことを、頭の never_log で
+# 場面の終わりに確かめる。ファイルの名前には入れない（ファイルの名前はログに書いてよい決まり）。
+# 目印がログの道まで届いていること（見張りが落ちうること）は、対の場面 log-canary-trace で見る。
+# 開けない起動の引数（ZZCANARY-dir/missing.md）は入れない: 知らせの行 notice.shown が、まだ知らせの文の全部
+# （フォルダつきのパス）を debug に書くため。知らせの行が文を書かなくなったら足す
+about = "ZZCANARY-dir/note.md を開き、目印 ZZCANARY を本文・検索・置換・Ex・外部コマンド・クリップボード・パレット・プレビューの検索・表のセルと絞り込み・比べる・外の変更に通しても、debug のログに目印が 1 度も出ない。開く・置換・Ex・保存・タブ・外の変更の行は出ていて、外部コマンドの出力と貼り付けは保存したバイト数に入っている（空振りでない）。利用者の文字は伏せている（user text: hidden）"
+open = ["ZZCANARY-dir/note.md"]
+never_log = ["ZZCANARY"]
+timeout = 120
+
+[[file]]
+name = "ZZCANARY-dir/note.md"
+text = """
+# note
+
+ZZCANARY in the text.
+"""
+
+[[file]]
+name = "ZZCANARY-dir/data.csv"
+text = """
+name,value
+ZZCANARY,1
+other,2
+"""
+
+[[file]]
+name = "ZZCANARY-dir/changed.md"
+text = """
+# note
+
+ZZCANARY written by another app.
+"""
+
+[[step]]
+log = "file.opened name=note.md"
+
+# 打った本文
+[[step]]
+keys = "GoZZCANARY typed<Esc>"
+
+# Vim の検索語と、見つからない知らせ（E486）
+[[step]]
+keys = "/ZZCANARY<CR>"
+
+[[step]]
+keys = "/ZZCANARYnone<CR>"
+
+# 検索バーの検索語・置換語（すべて置換のボタン）
+[[step]]
+keys.linux = "<C-h>"
+keys.mac = "<D-A-f>"
+
+[[step]]
+wait_log = "find_bar.opened focus=search"
+
+[[step]]
+keys = "ZZCANARY"
+
+[[step]]
+keys = "<Tab>ZZCANARYNEW"
+
+[[step]]
+click = "find-bar.replace-all"
+after = 800
+
+[[step]]
+wait_log = "find_bar.replaced_all count=2"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "find_bar.closed"
+
+# Ex の引数（置換・開けないファイル・知らないコマンド・フォルダ・レジスタ・:g と :normal）
+[[step]]
+keys = ":s/ZZCANARY/ZZCANARYB/<CR>"
+
+[[step]]
+keys = ":e ZZCANARY-dir/none.md<CR>"
+
+[[step]]
+keys = ":ZZCANARYcmd<CR>"
+
+[[step]]
+keys = ":pwd<CR>"
+
+[[step]]
+keys = ":reg<CR>"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = ":g/ZZCANARY/normal AZZCANARY<CR>"
+
+[[step]]
+log = "palette.closed with=ex"
+
+# 外部コマンドの文と出力
+[[step]]
+keys = ":!echo ZZCANARY<CR>"
+after = 1000
+
+[[step]]
+shot = "external"
+
+[[step]]
+keys = ":r !echo ZZCANARYread<CR>"
+after = 1000
+
+# クリップボード: 目印のある 3 行目を写して、終わりに貼る
+[[step]]
+keys = "3GyyGp"
+
+# パレットの入力（コマンドパレット・ファイルの検索・Shift 2 回のすべてを検索）
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "ZZCANARY"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys.linux = "<C-p>"
+keys.mac = "<D-p>"
+
+[[step]]
+keys = "ZZCANARY"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "<Shift><Shift>"
+
+[[step]]
+wait_log = "double_shift.fired"
+
+[[step]]
+keys = "ZZCANARY"
+
+[[step]]
+keys = "<Esc>"
+
+# 保存とパスの写し。保存したバイト数には、:r ! の出力の行（13）と、p で貼った 3 行目（33）が入っている
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=note.md bytes=114"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "copy path<CR>"
+
+# プレビューの検索バー
+[[step]]
+keys = "<Space>m"
+after = 500
+
+[[step]]
+keys.linux = "<C-f>"
+keys.mac = "<D-f>"
+
+[[step]]
+keys = "ZZCANARY<CR>"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+shot = "preview-find"
+
+[[step]]
+keys = "q"
+
+# 表: ファイルの検索で同じフォルダの CSV を選び、セルに打ち、絞り込みに打つ
+[[step]]
+keys.linux = "<C-p>"
+keys.mac = "<D-p>"
+
+[[step]]
+keys = "data<CR>"
+
+[[step]]
+wait_log = "file.opened name=data.csv"
+
+[[step]]
+keys = "jaZZCANARY cell<CR>"
+
+[[step]]
+keys.linux = "<C-S-f>"
+keys.mac = "<D-S-f>"
+
+[[step]]
+keys = "ZZCANARY"
+
+[[step]]
+shot = "table-filter"
+
+[[step]]
+keys = "<Esc>"
+
+# 比べる: 保存していない変更のある文書を、保存されているファイルと比べる
+[[step]]
+keys.linux = "<C-1>"
+keys.mac = "<D-1>"
+
+[[step]]
+keys = "oZZCANARY unsaved<Esc>"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "compare with saved<CR>"
+after = 500
+
+[[step]]
+log = "tabs.handled Open("
+
+[[step]]
+shot = "diff"
+
+[[step]]
+keys.linux = "<C-1>"
+keys.mac = "<D-1>"
+
+# 外の変更: 保存して別のタブへ移り、ほかのアプリが書き換えたら、戻ったときに読み直す
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=note.md bytes=131"
+
+[[step]]
+keys.linux = "<C-2>"
+keys.mac = "<D-2>"
+
+[[step]]
+copy = ["work/ZZCANARY-dir/changed.md", "work/ZZCANARY-dir/note.md"]
+after = 500
+
+[[step]]
+keys.linux = "<C-1>"
+keys.mac = "<D-1>"
+
+[[step]]
+wait_log = "external_change.reloaded"
+
+[[step]]
+shot = "end"
