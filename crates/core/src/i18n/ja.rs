@@ -1039,6 +1039,23 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Lists", "一覧"),
     ("Logging is not available", "ログを書けない環境です"),
+    // 長い行のあるテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
+    (
+        "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap",
+        "長い行があるので、折り返しを切りました。行を短くするにはコマンドパレットの「JSON を整形」、折り返すには :set wrap",
+    ),
+    (
+        "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\", to wrap: \"Toggle Soft Wrap\" in the command palette",
+        "長い行があるので、折り返しを切りました。行を短くするにはコマンドパレットの「JSON を整形」、折り返すには「折り返しを切り替え」",
+    ),
+    (
+        "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
+        "長い行があるので、折り返しを切りました。折り返すにはコマンドパレットの「折り返しを切り替え」",
+    ),
+    (
+        "Long lines: soft wrap is off. To wrap: :set wrap",
+        "長い行があるので、折り返しを切りました。折り返すには :set wrap",
+    ),
     ("Longest First", "長い順"),
     (
         "Looked up per place (Ctrl-R does nothing in Visual)",
