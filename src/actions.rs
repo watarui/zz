@@ -15,6 +15,11 @@ use std::path::PathBuf;
 
 use zz_core::config::TabStyle;
 
+/// zz の Action の名前の頭（`zz::Save`。下の `actions!` の名前空間）。ほかの名前空間の Action（元に戻す・コピー・
+/// 一覧の上下・入力欄のキーなど）は上流のコンポーネントのもので、受け口も上流にある
+/// （[`crate::registry::CommandRow::handled_upstream`]）
+pub const NAMESPACE: &str = "zz::";
+
 gpui_kit::actions!(
     zz,
     [
@@ -48,6 +53,9 @@ gpui_kit::actions!(
         OpenLog,
         /// キーの台帳（どのキーが何をするか・Neovim と同じか）を、読み取り専用の Markdown のタブで開く
         ShowKeys,
+        /// 使用回数の表（どのコマンド・Ex コマンド・Vim のキーを何回使ったか。0 回のものが先）を、読み取り専用の
+        /// Markdown のタブで開く（開く前に、貯めた回数を書き戻す）
+        ShowUsage,
         /// アプリのメニュー（macOS のメニューバーと同じもの）を、タイトルバーの左の ≡ ボタンの下に出す
         /// （Linux だけ。macOS は OS のメニューバーがある）
         OpenAppMenu,

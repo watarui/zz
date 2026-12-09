@@ -53,7 +53,7 @@ use crate::actions::{
     PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths,
     RevealInFileManager, SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectLastTab,
     SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-    SelectTab7, SelectTab8, SelectTheme, ShowKeys, TABLE_CONTEXT, ToggleCommandPalette,
+    SelectTab7, SelectTab8, SelectTheme, ShowKeys, ShowUsage, TABLE_CONTEXT, ToggleCommandPalette,
     ToggleDiffLayout, ToggleDiffScope, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide,
     ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere,
     ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
@@ -62,6 +62,7 @@ use crate::actions::{
 
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
+use zz_core::app::usage::{Counting, UsageCommand};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::vim::keymap::{Leader, LeaderCommand};
@@ -398,6 +399,14 @@ impl CommandRow {
             .or(self.about)
     }
 
+    /// 行の Action の受け口が上流のコンポーネントにあるか（Action の名前空間が zz の [`crate::actions::NAMESPACE`]
+    /// でない: 元に戻す・コピー・すべて選ぶ・一覧の上下・入力欄の Emacs 風のキー）。走ったかが zz に見えないので、
+    /// 使用回数は数えない（[`usage_commands`]）。宣言した Action の見張り（`actions` のテスト）も、同じ名前空間で
+    /// zz の Action を見分ける
+    pub fn handled_upstream(&self) -> bool {
+        !self.action.name().starts_with(crate::actions::NAMESPACE)
+    }
+
     /// 既定のキーを割り当てる文脈（重ねずに、出てきた順。`None` は文脈なし）。キーのないコマンドは文脈なし。
     /// 設定（`[keys.shortcuts]`）で割り当て直したキーは、ここに割り当てる
     pub fn contexts(&self) -> Vec<Option<&'static str>> {
@@ -609,6 +618,23 @@ pub fn name_of(id: CommandId) -> &'static str {
         .unwrap_or(id.as_str())
 }
 
+/// 使用回数の表（Core の `app::usage::markdown`）に渡すアプリのコマンド（表の行の順）。名前は [`CommandRow::name`]、
+/// 受け口が上流のコンポーネントにある行（[`CommandRow::handled_upstream`]）は数えない
+pub fn usage_commands() -> Vec<UsageCommand> {
+    commands()
+        .iter()
+        .map(|command| UsageCommand {
+            id: command.id,
+            label: command.name(),
+            counting: if command.handled_upstream() {
+                Counting::NotCounted
+            } else {
+                Counting::Counted
+            },
+        })
+        .collect()
+}
+
 /// 設定の `<Leader>`（`vim.leader` と `[keys.leader]`）を、Vim と表に渡す形にする（キーガイドに出す名前を付ける）
 pub fn leader(config: &AppConfig) -> Leader {
     Leader {
@@ -779,6 +805,13 @@ pub fn commands() -> Vec<CommandRow> {
                 &["keybindings shortcuts keymap vim cheat sheet help"],
             )
             .menu(MenuGroup::Help, zz_core::text!("Keys")),
+        // 1 か月使ったあとに、使っていない機能を見つける。入口はパレットだけ（キー・メニュー・`<Leader>` は付けない）
+        command(CommandId::ShowUsage, ShowUsage).palette(
+            PaletteGroup::Workspace,
+            "zz: show usage",
+            zz_core::text!("Usage"),
+            &["counts statistics unused commands keys"],
+        ),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,
@@ -1683,6 +1716,49 @@ mod tests {
         assert_eq!(chosen(CommandId::ListSelectUp), Some(1));
         assert_eq!(chosen(CommandId::InputMoveUp), Some(1));
         assert_eq!(chosen(CommandId::Save), Some(0));
+    }
+
+    /// 使用回数で数えないのは、受け口が上流のコンポーネントにある 15 行（編集の 6 つ・一覧の上下・入力欄のキー 7 つ）
+    /// だけ。どの行も名前を持って表に渡る
+    #[test]
+    fn usage_does_not_count_the_rows_handled_upstream() {
+        let not_counted: Vec<&str> = usage_commands()
+            .iter()
+            .filter(|command| command.counting == Counting::NotCounted)
+            .map(|command| command.id.as_str())
+            .collect();
+        assert_eq!(
+            not_counted,
+            [
+                "edit.undo",
+                "edit.redo",
+                "edit.cut",
+                "edit.copy",
+                "edit.paste",
+                "edit.select_all",
+                "list.select_down",
+                "list.select_up",
+                "input.delete_to_end_of_line",
+                "input.delete",
+                "input.backspace",
+                "input.move_right",
+                "input.move_left",
+                "input.move_down",
+                "input.move_up",
+            ]
+        );
+        let commands = usage_commands();
+        assert_eq!(commands.len(), CommandId::ALL.len());
+        let unnamed: Vec<&str> = commands
+            .iter()
+            .filter(|command| command.label.is_none())
+            .map(|command| command.id.as_str())
+            .collect();
+        assert_eq!(unnamed, Vec::<&str>::new());
+        let show = commands
+            .iter()
+            .find(|command| command.id == CommandId::ShowUsage);
+        assert_eq!(show.and_then(|command| command.label), Some("Usage"));
     }
 
     /// 同じ Action を 2 つのコマンドに書かない（Action からコマンドが 1 つに決まる）

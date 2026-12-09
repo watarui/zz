@@ -147,24 +147,10 @@ pub trait Host: Send + Sync {
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()>;
 
     /// 使用回数の累計を読む（ない・読めない・壊れているときは空。壊れたファイルは、次に書き戻すときに退ける）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "使用回数の口だけを先に作った。表を開く所は、あとでつなぐ（テストは使う）"
-        )
-    )]
     fn load_usage(&self) -> UsageTotals;
 
     /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
     /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "使用回数の口だけを先に作った。表を開く所と書く時は、あとでつなぐ（テストは使う）"
-        )
-    )]
     fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。

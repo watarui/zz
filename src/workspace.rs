@@ -151,7 +151,7 @@ pub struct Workspace {
 /// 開くもの
 pub enum Open {
     Untitled,
-    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）
+    /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）。使用回数の表も同じ道で開く
     Keys(String),
     /// 読んだファイル（[`Workspace::read_file`]）
     File {
@@ -361,6 +361,38 @@ impl Workspace {
             &crate::shortcuts::app_command_keys(&self.config.keys.shortcuts),
             &crate::registry::leader(&self.config),
         );
+        self.open_disposable(text, window, cx);
+    }
+
+    /// 使用回数の表を開く: 貯めた回数を取り出して外界の累計に書き戻し（何もなくても書く。数え始めた日が入る）、
+    /// 今の表示言語と今の設定の `<Leader>` で表を作って、キーの台帳と同じく読むだけの使い捨てのタブで開く。
+    /// 数えないことにしていれば、書き戻さずに今の累計を読むだけ。書き戻せなければ、取り出したものを貯める所へ戻し
+    /// （次に書き戻すときに入る）、表は開かずに知らせる
+    fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let totals = match crate::usage::tally(cx).take() {
+            Some(taken) => match self.host.merge_usage(&taken.delta()) {
+                Ok(totals) => totals,
+                Err(error) => {
+                    crate::usage::tally(cx).put_back(taken);
+                    log::warn!("usage.save_failed error={}", crate::logger::value(&error));
+                    self.show_error(tf!("Cannot save the usage counts: {}", error), cx);
+                    return;
+                }
+            },
+            None => self.host.load_usage(),
+        };
+        let text = zz_core::app::usage::markdown(
+            crate::i18n::language(),
+            &totals,
+            &crate::registry::usage_commands(),
+            &crate::registry::leader(&self.config),
+        );
+        self.open_disposable(text, window, cx);
+    }
+
+    /// zz が作った Markdown（キーの台帳・使用回数の表）を、読むだけの使い捨てのタブで開く。同じ中身のタブ
+    /// （使い捨てのまま）があれば、新しく開かずにそのタブを選ぶ
+    fn open_disposable(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.slots_in_order().find_map(|(tab, slot)| {
             let view = slot.content()?.document()?.read(cx);
             (view.is_disposable() && *view.text(cx) == *text).then_some(tab.id)
@@ -1008,6 +1040,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
             .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
                 this.open_keys(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::ShowUsage, window, cx| {
+                this.open_usage(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);

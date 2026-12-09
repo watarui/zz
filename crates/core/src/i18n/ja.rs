@@ -361,6 +361,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "セッション（開いているタブと無題のタブ）を保存できません: {}",
     ),
     (
+        "Cannot save the usage counts: {}",
+        "使用回数を保存できません: {}",
+    ),
+    (
         "Cannot save: the tab is read-only",
         "読み取り専用のため保存できません",
     ),

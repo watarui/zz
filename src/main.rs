@@ -54,13 +54,6 @@ mod tab_content;
 #[cfg(test)]
 mod test_support;
 mod theme;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "貯める所だけを先に作った。書き戻す所と数える所は、あとでつなぐ（テストは使う）"
-    )
-)]
 mod usage;
 mod usage_store;
 mod workspace;

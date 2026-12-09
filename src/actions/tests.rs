@@ -17,8 +17,10 @@
 //!   `select_tab_actions!(root, cx, [SelectTab1 => 0])`
 //!
 //! 受け口のメソッドを渡す所（`.on_action(cx.listener(Self::save))`）を消しても、メソッドが残っていれば数えてしまう
-//! （使われないメソッドは、clippy の `dead_code` が見つける）。表の行の Action のうち上流のもの（`Undo` `Copy` など）は、
-//! 受け口が上流のコンポーネントにあるので見ない。テストのコードで Action を宣言するときは、名前空間を `zz` にしない。
+//! （使われないメソッドは、clippy の `dead_code` が見つける）。表の行の Action のうち上流のもの（`Undo` `Copy` など。
+//! 名前空間が [`NAMESPACE`] でないもの。どれが上流かは [`registry::CommandRow::handled_upstream`] と同じ見分け方で、
+//! 使用回数はこれを数えない）は、受け口が上流のコンポーネントにあるので見ない。テストのコードで Action を宣言する
+//! ときは、名前空間を `zz` にしない。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -26,10 +28,8 @@ use std::path::{Path, PathBuf};
 
 use zz_core::layering::{code_only, declared_modules, without_test_items};
 
+use super::NAMESPACE;
 use crate::registry;
-
-/// zz の Action の名前の頭（`zz::Save`）
-const NAMESPACE: &str = "zz::";
 
 /// 列ごとの並べ替え（値で増える項目）が表に行を持たないわけ
 const SORT_BY_VALUE: &str = "列ごとの並べ替えは、パレットと表のセルの右クリックメニューに、値の一覧（`sort_items`）から並べる";
