@@ -103,7 +103,7 @@ struct Observed {
     dialog: bool,
 }
 
-fn active_view(
+fn selected_view(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<DocumentView>> {
@@ -111,7 +111,7 @@ fn active_view(
 }
 
 fn observe(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Observed {
-    let view = active_view(workspace, cx);
+    let view = selected_view(workspace, cx);
     let (mode, line, find) = view.map_or((None, None, None), |view| {
         view.read_with(cx, |view, cx| {
             let state = view.editor().read(cx);
@@ -343,7 +343,7 @@ fn visual_gt_ends_the_selection_and_gv_selects_it_again(cx: &mut TestAppContext)
         file(3, "/w/three.txt"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 2)), config);
-    let middle = active_view(&workspace, cx).expect("the middle tab is selected");
+    let middle = selected_view(&workspace, cx).expect("the middle tab is selected");
     let mode_and_selection = |cx: &mut VisualTestContext| {
         middle.read_with(cx, |view, cx| {
             (view.vim_mode(), view.editor().read(cx).selected_range())
@@ -418,7 +418,7 @@ fn open_table_among_tabs(
     };
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 3)), config);
     open_path(&workspace, cx, "/w/t.csv");
-    let table = active_view(&workspace, cx).expect("the table tab is selected");
+    let table = selected_view(&workspace, cx).expect("the table tab is selected");
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 5, 4]);
     // キーが表に届いている（表のカーソルが動く）
     keys_in(cx, "jl");

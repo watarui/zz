@@ -676,14 +676,14 @@ mod tests {
         assert_eq!(joined(Vec::new(), same, 2), Vec::<Range<usize>>::new());
     }
 
-    fn row(cells: Range<usize>, active: bool) -> Row {
+    fn row(cells: Range<usize>, current: bool) -> Row {
         Row {
             span: Span {
                 left: 0.,
                 right: 10.,
             },
             top: px(0.),
-            active,
+            current,
             cells,
         }
     }
@@ -694,7 +694,7 @@ mod tests {
     fn convex_corners_are_cut_with_the_color_under_the_mark() {
         let ground = Ground {
             plain: hsla(0., 0., 0.1, 1.),
-            active: hsla(0., 0., 0.2, 1.),
+            current: hsla(0., 0., 0.2, 1.),
         };
         let selection = hsla(0.5, 0.5, 0.5, 0.3);
         let (left, right) = (Toward::Right, Toward::Left);
@@ -703,10 +703,10 @@ mod tests {
             ground_under(&plain, left, ground, &[], selection),
             ground.plain
         );
-        let active = row(4..7, true);
+        let current = row(4..7, true);
         assert_eq!(
-            ground_under(&active, right, ground, &[], selection),
-            ground.active
+            ground_under(&current, right, ground, &[], selection),
+            ground.current
         );
         // 選択 0..5 は左の角の文字（4）を含み、右の角の文字（6）を含まない
         let selected = [0..5];

@@ -401,7 +401,7 @@ impl DiffView {
     }
 
     /// カーソルのある一覧の画面（左右ならフォーカスのある側。なければ最後にあった側）
-    fn active_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
+    fn cursor_view(&self, window: &Window, cx: &App) -> Option<Entity<DocumentView>> {
         match &self.body {
             DiffBody::Computing { .. } => None,
             DiffBody::Unified { view, .. } => Some(view.clone()),
@@ -441,7 +441,7 @@ impl DiffView {
 
     /// カーソルのいる行。計算中なら、計算の前に覚えた行
     fn cursor_anchor(&self, window: &Window, cx: &App) -> Option<Anchor> {
-        let Some(view) = self.active_view(window, cx) else {
+        let Some(view) = self.cursor_view(window, cx) else {
             return self.keep;
         };
         let lines = self.listing_lines(cx);
@@ -461,7 +461,7 @@ impl DiffView {
 
     /// 次 / 前の変更へ（パレットから。カーソルのある側で）
     fn jump_to_change(&self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active_view(window, cx) {
+        if let Some(view) = self.cursor_view(window, cx) {
             view.update(cx, |view, cx| view.jump_to_change(direction, window, cx));
         }
     }

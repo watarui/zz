@@ -136,7 +136,7 @@ impl DocumentView {
     fn close_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 書きかけのセルは確定する
         self.table_event(TableEvent::CellEditorBlurred, window, cx);
-        let active = self.has_focus(window, cx);
+        let focused = self.has_focus(window, cx);
         let Some(pane) = self.body.take_table() else {
             return;
         };
@@ -156,7 +156,7 @@ impl DocumentView {
         };
         self.place_cursor(offset, cx);
         self.reset_vim_to_normal(window, cx);
-        if active {
+        if focused {
             self.sync_focus(window, cx);
         }
     }

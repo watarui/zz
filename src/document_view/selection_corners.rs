@@ -33,7 +33,7 @@ pub(super) struct Row {
     /// 表示行の上端（ウインドウの座標）
     pub(super) top: Pixels,
     /// エディタコンポーネントが今の行として背景を塗っている行か
-    pub(super) active: bool,
+    pub(super) current: bool,
     /// この表示行の文字（選んだ改行も含む）
     pub(super) cells: Range<usize>,
 }
@@ -52,12 +52,16 @@ impl Row {
 #[derive(Clone, Copy)]
 pub(super) struct Ground {
     pub(super) plain: Hsla,
-    pub(super) active: Hsla,
+    pub(super) current: Hsla,
 }
 
 impl Ground {
     pub(super) fn of(&self, row: &Row) -> Hsla {
-        if row.active { self.active } else { self.plain }
+        if row.current {
+            self.current
+        } else {
+            self.plain
+        }
     }
 }
 
@@ -139,13 +143,13 @@ impl DocumentView {
     /// 塗らない。[`DocumentView::current_line_mark`]）
     pub(super) fn corner_ground(&self, cx: &gpui_kit::App) -> Ground {
         let background = editor_background(cx);
-        let active_line = self
+        let current_line = self
             .current_line_mark(cx)
             .background
             .filter(|_| !self.is_diff_listing() && self.document.shows_line_numbers(&self.config));
         Ground {
             plain: background,
-            active: active_line.map_or(background, |line| background.blend(line)),
+            current: current_line.map_or(background, |line| background.blend(line)),
         }
     }
 
@@ -183,7 +187,7 @@ pub(super) fn layout_shapes(
     let input = state.input_bounds();
     // 行の高さはエディタコンポーネントが配置したときのもの（行頭の位置を尋ねなくても読める）
     let line_height = state.line_height()?;
-    let active_row = state.text().offset_to_point(state.cursor()).row;
+    let current_row = state.text().offset_to_point(state.cursor()).row;
     let layout = Layout {
         state,
         window,
@@ -197,13 +201,13 @@ pub(super) fn layout_shapes(
             ranges
                 .iter()
                 .filter(|range| !range.is_empty())
-                .flat_map(|range| layout.rows(range.clone(), active_row))
+                .flat_map(|range| layout.rows(range.clone(), current_row))
                 .collect(),
         ]
     } else {
         ranges
             .iter()
-            .map(|range| layout.rows(range.clone(), active_row))
+            .map(|range| layout.rows(range.clone(), current_row))
             .collect()
     };
     Some((shapes, line_height, input))
@@ -280,8 +284,8 @@ impl Layout<'_> {
     }
 
     /// `range` が見えている表示行ごとに、エディタコンポーネントが塗る選択の左右の端
-    fn rows(&self, range: Range<usize>, active_row: usize) -> Vec<Row> {
-        if let Some(rows) = self.single_row(&range, active_row) {
+    fn rows(&self, range: Range<usize>, current_row: usize) -> Vec<Row> {
+        if let Some(rows) = self.single_row(&range, current_row) {
             return rows;
         }
         let text = self.state.text();
@@ -302,7 +306,7 @@ impl Layout<'_> {
             if from > to || (from == to && !newline) {
                 continue;
             }
-            self.line_rows(from, to, newline, line == active_row, &mut rows);
+            self.line_rows(from, to, newline, line == current_row, &mut rows);
         }
         rows
     }
@@ -311,7 +315,7 @@ impl Layout<'_> {
     ///
     /// 位置を読むのは 1 度だけ（両端を 1 度に読む）。エディタコンポーネントは位置を読むたびに見えている行を
     /// 頭から数えるので、見えている検索の一致が多いときに、表示行に分ける道（端ごとに読む）より速い
-    fn single_row(&self, range: &Range<usize>, active_row: usize) -> Option<Vec<Row>> {
+    fn single_row(&self, range: &Range<usize>, current_row: usize) -> Option<Vec<Row>> {
         if range.is_empty() {
             return None;
         }
@@ -324,17 +328,17 @@ impl Layout<'_> {
         if top < self.visible.start || top > self.visible.end {
             return Some(Vec::new());
         }
-        let active = self.state.text().offset_to_point(range.start).row == active_row;
+        let current = self.state.text().offset_to_point(range.start).row == current_row;
         Some(vec![row(
             bounds.origin,
             bounds.right(),
-            active,
+            current,
             range.clone(),
         )])
     }
 
     /// 1 つの行（`from..to`）を折り返しの表示行に分ける
-    fn line_rows(&self, from: usize, to: usize, newline: bool, active: bool, rows: &mut Vec<Row>) {
+    fn line_rows(&self, from: usize, to: usize, newline: bool, current: bool, rows: &mut Vec<Row>) {
         let Some(end) = self.at(to) else {
             return;
         };
@@ -353,7 +357,7 @@ impl Layout<'_> {
             if end.y <= start.y {
                 let right = if newline { end.x + self.space } else { end.x };
                 let last = if newline { to + 1 } else { to };
-                rows.push(row(start, right, active, cursor..last));
+                rows.push(row(start, right, current, cursor..last));
                 return;
             }
             // 次の表示行の頭と、この表示行の最後の文字
@@ -364,7 +368,7 @@ impl Layout<'_> {
                 shape(self.window, &ch.to_string(), Hsla::default(), self.cx).width
             });
             let right = self.at(last).map_or(start.x, |at| at.x + width);
-            rows.push(row(start, right, active, cursor..next));
+            rows.push(row(start, right, current, cursor..next));
             cursor = next;
         }
     }
@@ -388,14 +392,14 @@ impl Layout<'_> {
     }
 }
 
-fn row(start: Point<Pixels>, right: Pixels, active: bool, cells: Range<usize>) -> Row {
+fn row(start: Point<Pixels>, right: Pixels, current: bool, cells: Range<usize>) -> Row {
     Row {
         span: Span {
             left: start.x.into(),
             right: right.into(),
         },
         top: start.y,
-        active,
+        current,
         cells,
     }
 }

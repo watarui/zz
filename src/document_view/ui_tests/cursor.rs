@@ -317,7 +317,7 @@ fn visual_modes_leave_the_current_line_unmarked(cx: &mut TestAppContext) {
         assert_ne!(unmarked.number, marked.number, "{typed}");
         assert!(restyled, "{typed}");
         let ground = view.read_with(cx, DocumentView::corner_ground);
-        assert_eq!(ground.active, ground.plain, "{typed}");
+        assert_eq!(ground.current, ground.plain, "{typed}");
         keys(cx, "<esc>");
         assert_eq!(current_line(&view, cx), (marked, false), "{typed}");
     }

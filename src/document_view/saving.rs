@@ -254,7 +254,7 @@ impl DocumentView {
     /// のは今の選択（向きも）と、zz が覚えている矩形選択・次の同じ語を選んで足した選択。
     /// Vim の外でカーソルが動いたことにもしない（Insert モードの回数と `.` の記録を、保存の前後でつなぐ）
     fn append_final_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (end, active, reversed) = {
+        let (end, current, reversed) = {
             let state = self.editor.read(cx);
             (
                 state.text().len(),
@@ -262,7 +262,7 @@ impl DocumentView {
                 state.is_selection_reversed(),
             )
         };
-        let others = self.other_selections(&active);
+        let others = self.other_selections(&current);
         let change = TextChange::Replace {
             range: end..end,
             text: "\n",
@@ -271,7 +271,7 @@ impl DocumentView {
             return;
         }
         self.editor.update(cx, |state, cx| {
-            state.set_selected_range_with_direction(active, reversed, cx);
+            state.set_selected_range_with_direction(current, reversed, cx);
             for range in others {
                 state.add_selection(range, cx);
             }
@@ -279,18 +279,18 @@ impl DocumentView {
         log::debug!("file.final_newline_added");
     }
 
-    /// 今の選択 `active` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで
+    /// 今の選択 `current` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで
     /// 足した選択。足した選択は、今の選択がその 1 つのときだけ: [`Self::keep_occurrences_with`]）
-    fn other_selections(&mut self, active: &Range<usize>) -> Vec<Range<usize>> {
+    fn other_selections(&mut self, current: &Range<usize>) -> Vec<Range<usize>> {
         let known = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             &self.vim.block
         } else {
-            self.keep_occurrences_with(active);
+            self.keep_occurrences_with(current);
             &self.occurrences
         };
         known
             .iter()
-            .filter(|range| *range != active)
+            .filter(|range| *range != current)
             .cloned()
             .collect()
     }

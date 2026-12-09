@@ -245,6 +245,14 @@ const RETIRED: &[(&str, &str)] = &[
     ("shown_message", "notice_text"),
     // 知らせを `message` と呼んでいたテストの名前も `notice` に直した。語 `message` は i18n の `Message`
     // （画面に出す文のデータ）でも使うので表に入れない
+    // `active` は使わない: 選んでいるタブは `selected`（差分のカーソルのある側の画面は `cursor_view`）、
+    // エディタコンポーネントが今の行として塗る行と今の選択は `current`、フォーカスは `focused`。
+    // 裸の `active` は上流の名前（`is_window_active` `ActiveTheme`）と、ウインドウが手前にあるかのログの欄
+    // `window_active=` が使うので表に入れない。`active_line` も上流の `editor_active_line` に当たるので入れない。
+    // `active_vim` `active_vim_mode`（Vim のキーで動かしているときの Vim の状態機械）は今の名前として残す
+    ("active_view", "selected_view"),
+    ("active_summary", "selected_summary"),
+    ("active_row", "current_row"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）

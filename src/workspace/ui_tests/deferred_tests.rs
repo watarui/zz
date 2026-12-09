@@ -492,7 +492,7 @@ fn a_read_only_tab_is_known_before_it_is_created(cx: &mut TestAppContext) {
 }
 
 /// 選んでいるタブの画面の要約（ステータスバーの知らせも入る）
-fn active_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+fn selected_summary(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()
@@ -514,7 +514,7 @@ fn saving_a_restored_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppC
         press(cx, &primary("s"));
         assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"on disk\n"[..]));
         assert_eq!(labels(&workspace, cx), [("a.txt".to_string(), true)]);
-        let summary = active_summary(&workspace, cx);
+        let summary = selected_summary(&workspace, cx);
         assert!(
             summary.contains("Cannot save: the tab is read-only"),
             "{summary}"

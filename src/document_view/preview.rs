@@ -681,7 +681,7 @@ impl DocumentView {
     }
 
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.has_focus(window, cx);
+        let focused = self.has_focus(window, cx);
         let seen = match &self.body {
             Body::Preview(pane) => pane.read(cx).seen_line(cx),
             _ => None,
@@ -698,7 +698,7 @@ impl DocumentView {
         if let Some((line, position)) = seen {
             self.place_cursor_at_line(line, position, window, cx);
         }
-        if active {
+        if focused {
             self.sync_focus(window, cx);
         }
     }
