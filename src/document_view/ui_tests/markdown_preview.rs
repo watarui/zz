@@ -165,11 +165,17 @@ fn wheel_down_at(
     scroll_top(view, cx)
 }
 
-/// 左右と上の余白の上でホイールを回しても、本文の上と同じだけ流れる（余白は流れる一覧の外にある）
+/// 左右と上の余白の上でホイールを回しても、本文の上と同じだけ流れる（余白は流れる一覧の外にある。文字が大きくても）
 #[gpui_kit::test]
 fn the_wheel_over_the_margins_scrolls_like_over_the_text(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
     press(cx, toggle_key());
+    // 本文の上のホイールの 1 段は、ウインドウの行の高さ（文字の大きさで変わる）だけ流れる。余白でも同じ量にする
+    // （行の高さを既定の 20 px から変えて確かめる）
+    let line_height = cx.update(|window, _| {
+        window.set_rem_size(px(30.));
+        window.line_height()
+    });
     let size = cx.update(|window, _| window.viewport_size());
     let middle = size.height / 2.;
     let over_text = wheel_down_at(&view, cx, point(size.width / 2., middle));
@@ -179,7 +185,11 @@ fn the_wheel_over_the_margins_scrolls_like_over_the_text(cx: &mut TestAppContext
         point(size.width - px(40.), middle),
         point(size.width / 2., px(4.)),
     ] {
-        assert_eq!(wheel_down_at(&view, cx, margin), over_text, "{margin:?}");
+        assert_eq!(
+            wheel_down_at(&view, cx, margin),
+            over_text,
+            "{margin:?} {line_height:?}"
+        );
     }
 }
 

@@ -284,6 +284,7 @@ impl Render for PreviewPane {
                 if list.viewport_bounds().contains(&event.position) {
                     return;
                 }
+                // 1 段はウインドウの行の高さ（本文の上と同じ量。UI テストで文字を大きくして確かめている）
                 list.scroll_by(-event.delta.pixel_delta(window.line_height()).y);
                 cx.notify();
             }))
