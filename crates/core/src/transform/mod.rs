@@ -5,6 +5,7 @@
 
 pub mod command_output;
 pub mod edit;
+pub mod json;
 pub mod line_diff;
 pub mod lists;
 pub mod typing;
