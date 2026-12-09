@@ -164,7 +164,7 @@ fn show_usage_writes_back_the_counts_and_opens_the_table(cx: &mut TestAppContext
         &[CommandId::Save, CommandId::Save, CommandId::Save],
         &[NORMAL_D, NORMAL_D, VimUse::Ex("w")],
     );
-    cx.update(|_, cx| crate::usage::tally(cx).count_sheet_ex("B11"));
+    cx.update(|_, cx| crate::usage::tally(cx).count_table_ex("B11"));
     show_usage(cx);
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     let text = usage_tab(&workspace, cx);
@@ -203,7 +203,7 @@ fn show_usage_writes_back_the_counts_and_opens_the_table(cx: &mut TestAppContext
         (UsageSection::App, "file.save", 3),
         (UsageSection::Vim, "N d", 2),
         (UsageSection::Ex, "w", 1),
-        (UsageSection::SheetEx, "B11", 1),
+        (UsageSection::TableEx, "B11", 1),
     ] {
         assert_eq!(totals.count(section, name), count, "{section:?} {name}");
     }
@@ -382,7 +382,7 @@ fn table_keys_and_table_ex_commands_are_counted(cx: &mut TestAppContext) {
             "\"O d\" = 1"
         ]
     );
-    assert_eq!(section(&totals, UsageSection::SheetEx), ["\"B11\" = 1"]);
+    assert_eq!(section(&totals, UsageSection::TableEx), ["\"B11\" = 1"]);
     assert_eq!(section(&totals, UsageSection::Ex), Vec::<String>::new());
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
@@ -488,7 +488,7 @@ fn commands_handled_upstream_are_not_counted(cx: &mut TestAppContext) {
     for part in [
         UsageSection::App,
         UsageSection::Ex,
-        UsageSection::SheetEx,
+        UsageSection::TableEx,
         UsageSection::Vim,
     ] {
         assert_eq!(section(&totals, part), Vec::<String>::new(), "{part:?}");

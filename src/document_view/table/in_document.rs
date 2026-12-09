@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
-use zz_core::app::table::{FindRequest, Settings, SheetEx, TableCommand, TableEvent};
+use zz_core::app::table::{FindRequest, Settings, TableCommand, TableEvent, TableEx};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
@@ -292,7 +292,7 @@ impl DocumentView {
         self.table_event(TableEvent::Located { offset }, window, cx);
     }
 
-    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`SheetEx::parse`]）なら、表が受けて true。
+    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`TableEx::parse`]）なら、表が受けて true。
     /// Vim のコマンドラインは実行せずに閉じる（開く前のモードとカーソルに戻ってから、表がセルへ動く）。
     /// 表表示でない・表のコマンドでなければ false（テキストの Vim に渡す。`:B11` は今までどおり読めないコマンド）
     pub(in crate::document_view) fn table_ex(
@@ -304,7 +304,7 @@ impl DocumentView {
         let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let Some(ex) = SheetEx::parse(text) else {
+        let Some(ex) = TableEx::parse(text) else {
             return false;
         };
         self.send_to_vim(vim::Event::CommandLineCancelled, window, cx);

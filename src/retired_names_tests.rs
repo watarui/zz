@@ -233,6 +233,14 @@ const RETIRED: &[(&str, &str)] = &[
     // 受け口 `file_actions` はそのまま。語の並びが違うので `file_action` の行には当たらない）
     ("FileAction", "FileOp"),
     ("file_action", "file_op"),
+    // 表表示の Ex コマンドは、索引（`Sheet`）でなく表（`Table`）の言葉で呼ぶ。使用回数のファイルの節も
+    // `[sheet_ex]` → `[table_ex]`
+    ("SheetCommand", "TableExCommand"),
+    ("SheetEx", "TableEx"),
+    ("SheetExEntry", "TableExEntry"),
+    ("SHEET_EX_COMMANDS", "TABLE_EX_COMMANDS"),
+    ("sheet_ex", "table_ex"),
+    ("sheet_command", "ex"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）

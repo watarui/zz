@@ -2462,7 +2462,7 @@ fn shift_press_after_a_row_selection_extends_from_the_cursor() {
 
 /// `:` のあとに打った文字列を表のコマンドとして読み、表に渡す
 fn go_to(table: &mut Harness, input: &str) {
-    let ex = SheetEx::parse(input).expect("表のコマンド");
+    let ex = TableEx::parse(input).expect("表のコマンド");
     table.send(TableEvent::Ex(ex));
 }
 
@@ -2587,7 +2587,7 @@ fn use_name(used: TableUse) -> String {
         TableUse::Key { lead, chord, place } => {
             crate::vim::VimUse::Key { lead, chord, place }.usage_name()
         }
-        TableUse::SheetEx(name) => format!(":{name}"),
+        TableUse::TableEx(name) => format!(":{name}"),
     }
 }
 
@@ -2668,7 +2668,7 @@ fn leader_keys_name_no_row_in_the_table() {
 /// 表表示の Ex コマンドは、読んだ一覧の行の名前で入る（`goto` のあとの小文字も同じ行）。表の外のセルでも、打った
 /// コマンドは数える
 #[test]
-fn sheet_ex_commands_name_their_rows() {
+fn table_ex_commands_name_their_rows() {
     let mut table = Harness::new(TABLE);
     for input in ["C3", "goto b2", "D9"] {
         go_to(&mut table, input);

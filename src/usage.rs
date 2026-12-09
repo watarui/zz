@@ -1,7 +1,7 @@
 //! 使用回数を貯める所（[`UsageTally`]。アプリに 1 つの GPUI のグローバル）。
 //!
 //! どのアプリのコマンド・Ex コマンド・Vim のキーを何回使ったかを、書き戻すまでの間ここに貯める（[`tally`] で引く）。
-//! 数える口（[`UsageTally::count_command`]・[`UsageTally::count_vim`]・[`UsageTally::count_sheet_ex`]）はキーごとに
+//! 数える口（[`UsageTally::count_command`]・[`UsageTally::count_vim`]・[`UsageTally::count_table_ex`]）はキーごとに
 //! 呼ばれるので、文字列を作らず、`Copy` の鍵で `HashMap` を 1 回足すだけにする。名前の文字列（ファイルの鍵）に
 //! するのは、書く時に増分（[`UsageDelta`]）を作る [`TakenUsage::delta`] だけ。
 //!
@@ -55,9 +55,9 @@ impl UsageTally {
     }
 
     /// 表表示でだけ読む Ex コマンド（一覧の行の名前）を 1 回数える
-    pub fn count_sheet_ex(&mut self, name: &'static str) {
+    pub fn count_table_ex(&mut self, name: &'static str) {
         if self.enabled {
-            add(&mut self.counts.sheet_ex, name, 1);
+            add(&mut self.counts.table_ex, name, 1);
         }
     }
 
@@ -88,8 +88,8 @@ impl UsageTally {
         for (used, count) in taken.vim {
             add(&mut self.counts.vim, used, count);
         }
-        for (name, count) in taken.sheet_ex {
-            add(&mut self.counts.sheet_ex, name, count);
+        for (name, count) in taken.table_ex {
+            add(&mut self.counts.table_ex, name, count);
         }
     }
 }
@@ -101,18 +101,18 @@ pub struct TakenUsage {
     app: HashMap<CommandId, u64>,
     /// Vim のキーと Ex コマンド（どちらも `Vim::used` が返す）
     vim: HashMap<VimUse, u64>,
-    sheet_ex: HashMap<&'static str, u64>,
+    table_ex: HashMap<&'static str, u64>,
 }
 
 impl TakenUsage {
     /// 何も数えていないか（書き戻すものがない）
     pub fn is_empty(&self) -> bool {
-        self.app.is_empty() && self.vim.is_empty() && self.sheet_ex.is_empty()
+        self.app.is_empty() && self.vim.is_empty() && self.table_ex.is_empty()
     }
 
     /// 数えた名前の数（どの節も合わせて。回数ではない）
     pub fn len(&self) -> usize {
-        self.app.len() + self.vim.len() + self.sheet_ex.len()
+        self.app.len() + self.vim.len() + self.table_ex.len()
     }
 
     /// 書き戻す形（名前の文字列）にする。アプリのコマンドは `CommandId::as_str`、Vim のキーは Vim の節、Ex コマンドは
@@ -129,8 +129,8 @@ impl TakenUsage {
             };
             delta.add(section, &used.usage_name(), count);
         }
-        for (&name, &count) in &self.sheet_ex {
-            delta.add(UsageSection::SheetEx, name, count);
+        for (&name, &count) in &self.table_ex {
+            delta.add(UsageSection::TableEx, name, count);
         }
         delta
     }
@@ -182,7 +182,7 @@ mod tests {
         tally.count_vim(key('d', UsePlace::Normal));
         tally.count_vim(key('w', UsePlace::Operator));
         tally.count_vim(VimUse::Ex("w"));
-        tally.count_sheet_ex("B11");
+        tally.count_table_ex("B11");
         let taken = tally.take().expect("counting");
         assert_eq!(taken.len(), 6, "名前の数");
         let totals = totals(&taken);
@@ -192,7 +192,7 @@ mod tests {
             (UsageSection::Vim, "N d", 2),
             (UsageSection::Vim, "O w", 1),
             (UsageSection::Ex, "w", 1),
-            (UsageSection::SheetEx, "B11", 1),
+            (UsageSection::TableEx, "B11", 1),
         ] {
             assert_eq!(totals.count(section, name), count, "{section:?} {name}");
         }
@@ -210,7 +210,7 @@ mod tests {
         tally.set_enabled(false);
         tally.count_command(CommandId::Save);
         tally.count_vim(key('d', UsePlace::Normal));
-        tally.count_sheet_ex("B11");
+        tally.count_table_ex("B11");
         assert_eq!(tally.take(), None);
         // 数え直すと、切っていた間のものも、切る前のものもない
         tally.set_enabled(true);
@@ -228,12 +228,12 @@ mod tests {
         tally.count_vim(VimUse::Ex("w"));
         let taken = tally.take().expect("counting");
         tally.count_command(CommandId::Save);
-        tally.count_sheet_ex("B11");
+        tally.count_table_ex("B11");
         tally.put_back(taken);
         let totals = totals(&tally.take().expect("counting"));
         assert_eq!(totals.count(UsageSection::App, "file.save"), 2);
         assert_eq!(totals.count(UsageSection::Ex, "w"), 1);
-        assert_eq!(totals.count(UsageSection::SheetEx, "B11"), 1);
+        assert_eq!(totals.count(UsageSection::TableEx, "B11"), 1);
         // 取り出している間に数えないことにしたら、戻しても捨てる
         tally.count_command(CommandId::Save);
         let taken = tally.take().expect("counting");
@@ -249,11 +249,11 @@ mod tests {
         cx.update(|cx| {
             tally(cx).count_command(CommandId::Save);
             tally(cx).count_vim(VimUse::Ex("w"));
-            tally(cx).count_sheet_ex("B11");
+            tally(cx).count_table_ex("B11");
             let totals = totals(&tally(cx).take().expect("counting"));
             assert_eq!(totals.count(UsageSection::App, "file.save"), 1);
             assert_eq!(totals.count(UsageSection::Ex, "w"), 1);
-            assert_eq!(totals.count(UsageSection::SheetEx, "B11"), 1);
+            assert_eq!(totals.count(UsageSection::TableEx, "B11"), 1);
             tally(cx).set_enabled(false);
             tally(cx).count_command(CommandId::Save);
             assert_eq!(tally(cx).take(), None);
@@ -269,7 +269,7 @@ mod tests {
         assert!(!tally.take().expect("counting").is_empty());
         tally.count_vim(VimUse::Ex("w"));
         assert!(!tally.take().expect("counting").is_empty());
-        tally.count_sheet_ex("B11");
+        tally.count_table_ex("B11");
         assert!(!tally.take().expect("counting").is_empty());
         assert!(tally.take().expect("counting").is_empty());
     }

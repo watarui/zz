@@ -5,7 +5,7 @@
 //! どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先）。
 //!
 //! 名前は文字列のまま持つ（節は [`UsageSection`]）: アプリは [`CommandId::as_str`]、Ex は一覧の名前
-//! （[`ExEntry::name`]）、表表示の Ex は [`SheetExEntry::name`]、Vim は Vim が数えるのと同じ鍵
+//! （[`ExEntry::name`]）、表表示の Ex は [`TableExEntry::name`]、Vim は Vim が数えるのと同じ鍵
 //! （[`VimUse::usage_name`]。「打った場所の字 + 空白 + キーの書き方」で `"N d"`・`"O w"`・`"N g Ctrl-A"`）。
 //! **一覧にない名前も、知らない節も捨てない**（開発のビルドと入れてあるビルドが
 //! 同じファイルを読み書きするので、落とすと古いほうが新しいほうの数を消す）。見せる表では、Vim の名前を割り当ての表の行へ寄せ、
@@ -15,7 +15,7 @@
 //! （同じ入力なら同じ出力）。
 //!
 //! [`ExEntry::name`]: crate::vim::ex_catalog::ExEntry::name
-//! [`SheetExEntry::name`]: crate::app::table::SheetExEntry::name
+//! [`TableExEntry::name`]: crate::app::table::TableExEntry::name
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use toml::{Table, Value};
 
 use crate::app::key_ledger::typed_places;
-use crate::app::table::SHEET_EX_COMMANDS;
+use crate::app::table::TABLE_EX_COMMANDS;
 use crate::command::CommandId;
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
@@ -48,15 +48,15 @@ pub enum UsageSection {
     App,
     /// Ex コマンド（`[ex]`。名前は `EX_COMMANDS` の行の名前）
     Ex,
-    /// 表表示でだけ読む Ex コマンド（`[sheet_ex]`。名前は `SHEET_EX_COMMANDS` の行の名前）
-    SheetEx,
+    /// 表表示でだけ読む Ex コマンド（`[table_ex]`。名前は `TABLE_EX_COMMANDS` の行の名前）
+    TableEx,
     /// Vim のキー（`[vim]`。名前は「打った場所の字 + 空白 + キーの書き方」）
     Vim,
 }
 
 impl UsageSection {
     /// すべての節（ファイルに書く順）
-    pub const ALL: [Self; 4] = [Self::App, Self::Ex, Self::SheetEx, Self::Vim];
+    pub const ALL: [Self; 4] = [Self::App, Self::Ex, Self::TableEx, Self::Vim];
 
     /// ファイルの表の名前
     #[must_use]
@@ -64,7 +64,7 @@ impl UsageSection {
         match self {
             Self::App => "app",
             Self::Ex => "ex",
-            Self::SheetEx => "sheet_ex",
+            Self::TableEx => "table_ex",
             Self::Vim => "vim",
         }
     }
@@ -75,7 +75,7 @@ impl UsageSection {
 struct Counts {
     app: BTreeMap<String, u64>,
     ex: BTreeMap<String, u64>,
-    sheet_ex: BTreeMap<String, u64>,
+    table_ex: BTreeMap<String, u64>,
     vim: BTreeMap<String, u64>,
 }
 
@@ -84,7 +84,7 @@ impl Counts {
         match section {
             UsageSection::App => &self.app,
             UsageSection::Ex => &self.ex,
-            UsageSection::SheetEx => &self.sheet_ex,
+            UsageSection::TableEx => &self.table_ex,
             UsageSection::Vim => &self.vim,
         }
     }
@@ -93,7 +93,7 @@ impl Counts {
         match section {
             UsageSection::App => &mut self.app,
             UsageSection::Ex => &mut self.ex,
-            UsageSection::SheetEx => &mut self.sheet_ex,
+            UsageSection::TableEx => &mut self.table_ex,
             UsageSection::Vim => &mut self.vim,
         }
     }
@@ -417,11 +417,11 @@ pub fn markdown(
         .partition(|command| command.counting == Counting::Counted);
     let app = least_first(doc.app_lines(totals, &counted));
     let ex = least_first(ex_lines(totals));
-    let sheet_ex = least_first(sheet_ex_lines(totals));
+    let table_ex = least_first(table_ex_lines(totals));
     let vim = least_first(doc.vim_lines(totals, leader));
     let app_title = crate::text!("App commands");
     let ex_title = crate::text!("Ex commands");
-    let sheet_ex_title = crate::text!("Ex commands in the table");
+    let table_ex_title = crate::text!("Ex commands in the table");
     let vim_title = crate::text!("Vim keys");
 
     doc.heading(1, crate::text!("Usage"));
@@ -446,7 +446,7 @@ pub fn markdown(
     doc.bullet(&app_summary);
     for (title, lines) in [
         (ex_title, &ex),
-        (sheet_ex_title, &sheet_ex),
+        (table_ex_title, &table_ex),
         (vim_title, &vim),
     ] {
         let summary = fill(
@@ -470,8 +470,8 @@ pub fn markdown(
     doc.table(&["ID", crate::text!("Name"), crate::text!("Count")], &app);
     doc.heading(2, ex_title);
     doc.table(&command, &ex);
-    doc.heading(3, sheet_ex_title);
-    doc.table(&command, &sheet_ex);
+    doc.heading(3, table_ex_title);
+    doc.table(&command, &table_ex);
     doc.heading(2, vim_title);
     doc.paragraph(doc.t(crate::text!(
         "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
@@ -539,14 +539,14 @@ fn ex_lines(totals: &UsageTotals) -> Vec<Line> {
 }
 
 /// 表表示の Ex の行（ほかの名前はない。一覧の順）
-fn sheet_ex_lines(totals: &UsageTotals) -> Vec<Line> {
-    SHEET_EX_COMMANDS
+fn table_ex_lines(totals: &UsageTotals) -> Vec<Line> {
+    TABLE_EX_COMMANDS
         .iter()
         .map(|entry| {
             ex_line(
                 entry.name,
                 &[],
-                totals.count(UsageSection::SheetEx, entry.name),
+                totals.count(UsageSection::TableEx, entry.name),
             )
         })
         .collect()
@@ -570,7 +570,7 @@ fn is_listed(section: UsageSection, name: &str, vim: &BTreeSet<String>) -> bool 
     match section {
         UsageSection::App => CommandId::parse(name).is_some(),
         UsageSection::Ex => EX_COMMANDS.iter().any(|entry| entry.name == name),
-        UsageSection::SheetEx => SHEET_EX_COMMANDS.iter().any(|entry| entry.name == name),
+        UsageSection::TableEx => TABLE_EX_COMMANDS.iter().any(|entry| entry.name == name),
         UsageSection::Vim => vim.contains(name),
     }
 }
@@ -840,7 +840,7 @@ mod tests {
     use crate::vim::keymap::VimKey;
     use proptest::prelude::*;
 
-    use UsageSection::{App, Ex, SheetEx, Vim};
+    use UsageSection::{App, Ex, TableEx, Vim};
 
     fn delta(adds: &[(UsageSection, &str, u64)]) -> UsageDelta {
         let mut delta = UsageDelta::default();
@@ -858,7 +858,7 @@ mod tests {
             &delta(&[
                 (App, "file.save", 2),
                 (Ex, "w", 1),
-                (SheetEx, "B11", 1),
+                (TableEx, "B11", 1),
                 (Vim, "N d", 3),
                 (Vim, "O d", 1),
             ]),
@@ -876,7 +876,7 @@ mod tests {
              [ex]\n\
              \"w\" = 1\n\
              \n\
-             [sheet_ex]\n\
+             [table_ex]\n\
              \"B11\" = 1\n\
              \n\
              [vim]\n\
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(totals.since(), Some("2026-12-10"));
         assert_eq!(
             totals.to_toml(),
-            format!("{HEADER}since = \"2026-12-10\"\n\n[app]\n\n[ex]\n\n[sheet_ex]\n\n[vim]\n")
+            format!("{HEADER}since = \"2026-12-10\"\n\n[app]\n\n[ex]\n\n[table_ex]\n\n[vim]\n")
         );
         // `since` のない累計は `since` の行を書かない
         let text = UsageTotals::default().to_toml();
@@ -953,7 +953,7 @@ mod tests {
             .collect();
         assert_eq!(app, [("file.save", 2), ("tab.pin", 0)]);
         assert!(totals.counts.ex.is_empty());
-        assert!(totals.counts.sheet_ex.is_empty());
+        assert!(totals.counts.table_ex.is_empty());
         assert!(totals.counts.vim.is_empty());
         // 手で引用符を外した日付も読む
         let totals = UsageTotals::parse("since = 2026-12-10\n").unwrap();
@@ -1217,7 +1217,7 @@ mod tests {
                 (Ex, "w", 3),
                 (Ex, "q", 1),
                 (Ex, "nope", 1),
-                (SheetEx, "B11", 1),
+                (TableEx, "B11", 1),
                 (Vim, "N d", 4),
                 (Vim, "V d", 1),
                 (Vim, "O d", 2),
@@ -1336,7 +1336,7 @@ mod tests {
             .nth(1)
             .unwrap();
         let mut sheet: Vec<String> = rows(sheet).into_iter().map(|row| row[0].clone()).collect();
-        let mut expected: Vec<String> = SHEET_EX_COMMANDS
+        let mut expected: Vec<String> = TABLE_EX_COMMANDS
             .iter()
             .map(|entry| cell_code(&format!(":{}", entry.name)))
             .collect();
@@ -1760,7 +1760,7 @@ mod tests {
     }
 
     fn section() -> impl Strategy<Value = UsageSection> {
-        prop_oneof![Just(App), Just(Ex), Just(SheetEx), Just(Vim)]
+        prop_oneof![Just(App), Just(Ex), Just(TableEx), Just(Vim)]
     }
 
     fn counts() -> impl Strategy<Value = BTreeMap<String, u64>> {
@@ -1787,12 +1787,12 @@ mod tests {
             counts(),
             unknown(),
         )
-            .prop_map(|(since, app, ex, sheet_ex, vim, unknown)| UsageTotals {
+            .prop_map(|(since, app, ex, table_ex, vim, unknown)| UsageTotals {
                 since,
                 counts: Counts {
                     app,
                     ex,
-                    sheet_ex,
+                    table_ex,
                     vim,
                 },
                 unknown,

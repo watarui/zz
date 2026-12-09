@@ -55,8 +55,8 @@ impl TablePane {
             }
             // 走った表のコマンドの一覧の行の名前は、テキストの Ex と同じ `ex.ran` の行に `in=table` を付けて書く
             // （一覧にある決まった名前なので debug に。打った文字と着いたセルは `table.ex_read` の行に）
-            Some(TableUse::SheetEx(name)) => {
-                crate::usage::tally(cx).count_sheet_ex(name);
+            Some(TableUse::TableEx(name)) => {
+                crate::usage::tally(cx).count_table_ex(name);
                 log::debug!("ex.ran name={} in=table", crate::logger::value(name));
             }
             None => {}

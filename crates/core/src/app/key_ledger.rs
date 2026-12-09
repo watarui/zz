@@ -459,7 +459,7 @@ impl Doc {
         self.paragraph(crate::text!(
             "Besides the Ex commands (chapter 4), : in the table view reads these. In the text view they are not commands."
         ));
-        let rows: Vec<Vec<String>> = table::SHEET_EX_COMMANDS
+        let rows: Vec<Vec<String>> = table::TABLE_EX_COMMANDS
             .iter()
             .map(|entry| {
                 vec![

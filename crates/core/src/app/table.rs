@@ -33,11 +33,12 @@
 //! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableCommand`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の名前を押す・ドラッグする・ダブルクリックする |
-//! | `sheet_command.rs` | 表に対する宣言的な操作（[`SheetCommand`]。Ex コマンドの `:B11` `:goto B11` から） |
+//! | `ex.rs` | 表表示の Ex コマンド（`:B11` `:goto B11`。[`TableEx`]）と、表に対する宣言的な操作（[`TableExCommand`]） |
 
 mod actions;
 mod clipboard;
 mod editing;
+mod ex;
 mod filter;
 mod keys;
 mod motion;
@@ -45,7 +46,6 @@ mod mouse;
 mod operator;
 mod paste;
 mod selection;
-mod sheet_command;
 mod sync;
 mod vim_keys;
 
@@ -65,8 +65,8 @@ use crate::vim::keymap::{self, Binding, Lead, Leader, PutSide, VimKey};
 use crate::vim::{ModeKind, TabRequest, UsePlace};
 
 use super::document::Access;
+pub use ex::{TABLE_EX_COMMANDS, TableEx, TableExCommand, TableExEntry};
 use operator::Register;
-pub use sheet_command::{SHEET_EX_COMMANDS, SheetCommand, SheetEx, SheetExEntry};
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
@@ -178,7 +178,7 @@ pub enum TableEvent<'a> {
     /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableCommand::Sort`] と同じ）
     SortByKeys(&'a SortKeys),
     /// `:` で打った表のコマンド（`:B11` `:goto B11`）
-    Ex(SheetEx),
+    Ex(TableEx),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -233,8 +233,8 @@ pub enum TableUse {
         chord: VimKey,
         place: UsePlace,
     },
-    /// 表表示でだけ読む Ex コマンドの一覧（[`SHEET_EX_COMMANDS`]）の行の名前（[`SheetEx::name`]）
-    SheetEx(&'static str),
+    /// 表表示でだけ読む Ex コマンドの一覧（[`TABLE_EX_COMMANDS`]）の行の名前（[`TableEx::name`]）
+    TableEx(&'static str),
 }
 
 /// 入力欄を開いたときのカーソル
