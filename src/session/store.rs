@@ -28,7 +28,8 @@
 //!   `session.json` が指していた本文を、次の書き出しで消さない）
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
 //!   持ち分のものでなければ写す）
-//! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない
+//! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
+//!   消さないのは、`session.json.broken` がほかのものに置き換わるか、片付けで消える（30 日）まで
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
 //!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）
 
