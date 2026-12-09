@@ -777,8 +777,10 @@ fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
         ]))
         .unwrap();
     let names = named_texts(&dir);
+    let kept = finished
+        .keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0]))
+        .unwrap();
     drop(finished);
-    let kept = keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0])).unwrap();
     assert_eq!(kept, dir.join(BROKEN_FOLDER).join(&names[0]));
     assert!(!dir.join(TEXT_FOLDER).join(&names[0]).exists());
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
@@ -862,7 +864,6 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
         .persist(&session(vec![untitled(3, live("three", 3, 0))]))
         .unwrap();
     names.extend(named_texts(&dir));
-    drop((finished, other));
     let year_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(365 * 24);
     let age = |path: &Path| {
         let times = std::fs::FileTimes::new().set_modified(year_ago);
@@ -871,7 +872,10 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
     for name in &names {
         age(&dir.join(TEXT_FOLDER).join(name));
     }
-    keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0])).unwrap();
+    finished
+        .keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0]))
+        .unwrap();
+    drop((finished, other));
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
     age(&dir.join(FILE_NAME));
     assert!(Store::new(&dir).load(&languages()).is_err());
@@ -941,5 +945,44 @@ fn a_kept_index_is_read_again_only_when_it_changes() {
     std::fs::remove_file(&kept).unwrap();
     persist(&mut store);
     assert_eq!(KEPT_INDEX_READS.get(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 戻せなかった本文が自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、
+/// 移さずに写す（ほかの zz がまだ使っているかもしれない）。自分の持ち分のものは移す
+#[test]
+fn a_damaged_text_of_another_owner_is_copied_aside() {
+    let dir = temp_dir("kept-copy");
+    let mut running = Store::new(&dir);
+    running
+        .persist(&session(vec![untitled(1, live("one", 1, 0))]))
+        .unwrap();
+    let theirs = named_texts(&dir).remove(0);
+    let mut ours = Store::new(&dir);
+    ours.persist(&session(vec![untitled(2, live("two", 2, 0))]))
+        .unwrap();
+    let own = named_texts(&dir).remove(0);
+    let kept = ours
+        .keep_text_aside(&dir.join(TEXT_FOLDER).join(&theirs))
+        .unwrap();
+    assert_eq!(kept, dir.join(BROKEN_FOLDER).join(&theirs));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "one");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(TEXT_FOLDER).join(&theirs)).unwrap(),
+        "one",
+        "ほかの zz の本文は残す"
+    );
+    // もう写してあれば、それを返す
+    assert_eq!(
+        ours.keep_text_aside(&dir.join(TEXT_FOLDER).join(&theirs))
+            .unwrap(),
+        kept
+    );
+    let kept = ours
+        .keep_text_aside(&dir.join(TEXT_FOLDER).join(&own))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "two");
+    assert!(!dir.join(TEXT_FOLDER).join(&own).exists());
+    drop((running, ours));
     std::fs::remove_dir_all(dir).unwrap();
 }

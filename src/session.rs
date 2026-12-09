@@ -481,7 +481,9 @@ pub fn decode_text(bytes: Vec<u8>, len: u64) -> Result<Arc<str>, TextProblem> {
 
 /// 壊れていて戻せなかった本文のファイルを `session.broken/` へ移す（次の書き出しで消さない）。返すのは移した先
 pub fn keep_text_aside(file: &TextFile) -> std::io::Result<PathBuf> {
-    store::keep_text_aside(&file.path)
+    data_store()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?
+        .keep_text_aside(&file.path)
 }
 
 /// 本文のファイルを `session.broken/` へ移してあれば、その場所（[`keep_text_aside`]）

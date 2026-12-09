@@ -26,7 +26,8 @@
 //!   触らない
 //! - `session.json` が読めなかったときは、持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
 //!   `session.json` が指していた本文を、次の書き出しで消さない）
-//! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`keep_text_aside`]）
+//! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
+//!   持ち分のものでなければ写す）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
 //!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）
@@ -326,6 +327,33 @@ impl Store {
         }
     }
 
+    /// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
+    /// 自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、移さずに写す（ほかの
+    /// zz がまだ使っているかもしれない）。返すのは移した先
+    pub(super) fn keep_text_aside(&self, path: &Path) -> std::io::Result<PathBuf> {
+        let kept = kept_text_path(path)
+            .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
+        let dir = kept.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let own = self.owner.as_ref().map(|owner| owner.dir.as_path());
+        if path.parent().is_some_and(|from| Some(from) == own) {
+            std::fs::rename(path, &kept)?;
+            cleanup::mark_kept(&kept);
+            // 移す前の名前は、次の書き出しで指さなくなる
+            if let Some(from) = path.parent() {
+                sync_folder(self.fs, from);
+            }
+        } else {
+            match copy_text(self.fs, path, &kept) {
+                // もう写してあった（本文のファイルは書き換えないので、中身は同じ）
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                copied => copied?,
+            }
+        }
+        sync_folder(self.fs, dir);
+        Ok(kept)
+    }
+
     /// `session.json` が読めなかった: 持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
     /// `session.json` が指していたかもしれない本文を、次の書き出しで消さない）
     fn keep_texts_aside(&self) {
@@ -374,23 +402,6 @@ fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     }
     let _ = std::fs::remove_file(dir.join(LOCK));
     std::fs::remove_dir(dir)
-}
-
-/// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
-/// 返すのは移した先
-pub(super) fn keep_text_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let kept = kept_text_path(path)
-        .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
-    let dir = kept.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    std::fs::rename(path, &kept)?;
-    cleanup::mark_kept(&kept);
-    // 移した先と移す前のフォルダをディスクまで書き切る（移す前の名前は、次の書き出しで指さなくなる）
-    sync_folder(Fs::default(), dir);
-    if let Some(from) = path.parent() {
-        sync_folder(Fs::default(), from);
-    }
-    Ok(kept)
 }
 
 /// 戻すセッションの本文をリンクした結果
