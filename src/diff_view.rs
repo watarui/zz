@@ -38,7 +38,7 @@ use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
 use crate::diff_toolbar::{DiffToolbar, SoftWrapButton, toolbar};
-use crate::document_view::{DocumentView, DocumentViewEvent};
+use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
 use crate::host::Host;
 use crate::i18n::t;
 use crate::registry::OnCommand as _;
@@ -198,11 +198,33 @@ impl DiffView {
         self.diff.tab_title()
     }
 
-    pub fn on_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.body.first() {
-            Some(view) => view.update(cx, |view, cx| view.on_selected(window, cx)),
+    pub fn on_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.body.first().cloned() {
+            Some(view) => {
+                // 左右なら左にフォーカスを置くので、ステータスバーを出す側も左にする（描き直す前に届いたウインドウからの
+                // 知らせも、このあと見える左に出す: [`Self::post_notice`]）
+                self.focused_half = Half::Left;
+                view.update(cx, |view, cx| view.on_selected(window, cx));
+            }
             None => window.focus(&self.focus, cx),
         }
+    }
+
+    /// ウインドウからの知らせを、一覧の画面のステータスバーに出す（ログは一覧の画面の口が書く）。上下なら一覧の画面、
+    /// 左右ならステータスバーを出している側（フォーカスのある側。なければ最後にあった側）。ウインドウを持たずに
+    /// 呼ばれるので、今のフォーカスは読まず、最後に描いたとき（か選び直したとき）に決めた側に出す。
+    /// 計算中で一覧の画面がなければ、出さずにそのまま返す
+    pub fn post_notice(&mut self, shown: Shown, cx: &mut Context<Self>) -> Result<(), Shown> {
+        let view = match &self.body {
+            DiffBody::Computing { .. } => return Err(shown),
+            DiffBody::Unified { view, .. } => view,
+            DiffBody::Split { left, right } => match self.focused_half {
+                Half::Left => left,
+                Half::Right => right,
+            },
+        };
+        view.update(cx, |view, cx| view.post_notice(shown, cx));
+        Ok(())
     }
 
     /// 比べている差分（ウインドウの画面を出さないテストで確かめる）

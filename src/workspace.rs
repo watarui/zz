@@ -869,37 +869,45 @@ impl Workspace {
         self.post_notice(Shown::info(message), cx);
     }
 
-    /// 選んでいるタブのステータスバーに知らせる（ログはタブの画面の口が書く）。選んでいるタブが文書でなければ
-    /// （差分のタブ・まだ画面を作っていないタブ）見せる先がないので捨て、捨てたことをログに書く（`debug`、エラーは
+    /// 選んでいるタブのステータスバーに知らせる（ログはタブの画面の口が書く）。差分のタブなら、差分の一覧の画面の
+    /// ステータスバーに出す（[`DiffView::post_notice`](crate::diff_view::DiffView::post_notice)）。見せる先がなければ
+    /// （差分を計算している間・まだ画面を作っていないタブ）捨て、捨てたことをログに書く（`debug`、エラーは
     /// `warn` の行にはひな形だけ。全文は `trace` の行に）
     fn post_notice(&self, shown: Shown, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.notices_shown
             .borrow_mut()
             .push(shown.text().to_string());
-        let Some(view) = self.selected_document().cloned() else {
-            match shown.severity() {
-                Severity::Info => {
-                    log::debug!(
-                        "notice.dropped kind=info{} reason=no_document",
-                        shown.logged()
-                    );
-                }
-                Severity::Error => {
-                    log::warn!(
-                        "notice.dropped kind=error{} reason=no_document",
-                        shown.logged()
-                    );
-                }
+        let posted = match self.selected_content().cloned() {
+            Some(TabContent::Document(view)) => {
+                view.update(cx, |view, cx| view.post_notice(shown, cx));
+                Ok(())
             }
-            log::trace!(
-                "notice.dropped kind={} text={} reason=no_document",
-                shown.kind(),
-                crate::logger::value(shown.text())
-            );
+            Some(TabContent::Diff(view)) => view.update(cx, |view, cx| view.post_notice(shown, cx)),
+            None => Err(shown),
+        };
+        let Err(shown) = posted else {
             return;
         };
-        view.update(cx, |view, cx| view.post_notice(shown, cx));
+        match shown.severity() {
+            Severity::Info => {
+                log::debug!(
+                    "notice.dropped kind=info{} reason=no_document",
+                    shown.logged()
+                );
+            }
+            Severity::Error => {
+                log::warn!(
+                    "notice.dropped kind=error{} reason=no_document",
+                    shown.logged()
+                );
+            }
+        }
+        log::trace!(
+            "notice.dropped kind={} text={} reason=no_document",
+            shown.kind(),
+            crate::logger::value(shown.text())
+        );
     }
 
     // ---- 選んでいるタブへの操作 ----

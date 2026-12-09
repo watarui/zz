@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::diff::{DiffInput, DiffLayout};
 use zz_core::app::tabs::TabId;
@@ -18,12 +19,12 @@ use super::{
     untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{
-    CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
-    SelectTab2, ToggleCommandPalette,
+    CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved,
+    ReopenClosedTab, SelectTab1, SelectTab2, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
-use crate::test_support::{LogLine, capture_log};
+use crate::test_support::{LogLine, capture_log, click};
 use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> DiffInput {
@@ -350,6 +351,77 @@ fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {
     host.write_config("[editor]\nsoft_wrap = false\n");
     reload_settings(cx);
     assert_eq!(soft_wraps(&workspace, cx), [false]);
+}
+
+// ---- 差分のタブでのウインドウからの知らせ ----
+
+/// 閉じたタブがないときの知らせ（ウインドウから出す知らせの例）
+const NO_CLOSED_TAB: &str = "No closed tab to reopen";
+
+/// 選んでいる差分のタブの、一覧の画面ごとの知らせ（上下なら 1 つ、左右なら左・右）
+fn listing_notices(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<Option<String>> {
+    let Some(view) = selected_diff(workspace, cx) else {
+        return Vec::new();
+    };
+    view.read_with(cx, |view, cx| {
+        view.listing_views()
+            .iter()
+            .map(|listing| listing.read(cx).notice_text().map(str::to_string))
+            .collect()
+    })
+}
+
+/// 左右に並べ、右の一覧をクリックしてフォーカスを置く
+fn split_and_focus_the_right(cx: &mut VisualTestContext) {
+    click(cx, "diff-split");
+    cx.update(|window, cx| window.within("diff-right").click("input-state", cx));
+    cx.run_until_parked();
+}
+
+/// 上下の一覧なら、ウインドウからの知らせ（閉じたタブがない）はその一覧のステータスバーに出す
+#[gpui_kit::test]
+fn a_notice_on_a_unified_diff_is_shown_in_its_listing(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    act(cx, ReopenClosedTab);
+    assert_eq!(
+        listing_notices(&workspace, cx),
+        [Some(NO_CLOSED_TAB.to_string())]
+    );
+}
+
+/// 左右に並べているなら、フォーカスのある側（ステータスバーを出している側）に出す
+#[gpui_kit::test]
+fn a_notice_on_a_split_diff_goes_to_the_focused_side(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    split_and_focus_the_right(cx);
+    act(cx, ReopenClosedTab);
+    assert_eq!(
+        listing_notices(&workspace, cx),
+        [None, Some(NO_CLOSED_TAB.to_string())]
+    );
+}
+
+/// パレットを閉じると左の一覧にフォーカスが戻るので、パレットで選んだコマンドの知らせは、描き直す前に出しても
+/// 左（このあとステータスバーを出す側）に出す
+#[gpui_kit::test]
+fn a_notice_from_the_palette_on_a_split_diff_goes_to_the_side_focused_on_return(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_clipboard_diff(cx, &host);
+    split_and_focus_the_right(cx);
+    act(cx, ToggleCommandPalette);
+    input(cx, "tab: reopen closed");
+    press(cx, "enter");
+    assert_eq!(
+        listing_notices(&workspace, cx),
+        [Some(NO_CLOSED_TAB.to_string()), None]
+    );
 }
 
 /// 開いているコマンドパレットに並ぶコマンドの名前
