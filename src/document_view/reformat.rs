@@ -16,7 +16,7 @@
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
-use zz_core::transform::json::{JsonLayout, reformat};
+use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::Event;
 
 use super::DocumentView;
@@ -98,106 +98,5 @@ impl DocumentView {
         }
         self.reveal_cursor(cx);
         cx.notify();
-    }
-}
-
-/// 置き直しが足し引きする空白（Core の [`reformat`] が字句の間に見る 4 つ）
-const fn is_blank(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
-}
-
-/// 置き直す前の `before` の `offset` にあった字が、置き直したあとの `after` のどこにあるか。
-///
-/// 置き直しは字句の間の空白だけを足し引きし、字句（文字列・コメントを含む）には触らない。だから空白を除いた
-/// バイトの並びは前後で同じになる。`offset` より前にある空白でないバイトを数え、`after` で同じ数だけ数えた
-/// 次の空白でないバイトの所を返す（同じ字の頭なので、文字の境界）。`offset` が空白の上なら、その後ろの最初の
-/// 字へ寄る（文字列の中の空白も数えないので、そこにあったカーソルも後ろの字へ寄る）。後ろに字がなければ
-/// `after` の終わり
-pub(super) fn same_char(before: &str, offset: usize, after: &str) -> usize {
-    let head = before.as_bytes().get(..offset).unwrap_or(before.as_bytes());
-    let preceding = head.iter().filter(|&&byte| !is_blank(byte)).count();
-    after
-        .bytes()
-        .enumerate()
-        .filter(|&(_, byte)| !is_blank(byte))
-        .nth(preceding)
-        .map_or(after.len(), |(at, _)| at)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-    use zz_core::config::TabWidth;
-
-    fn pretty() -> JsonLayout {
-        JsonLayout::Pretty(TabWidth::new(2).expect("2 is a tab width"))
-    }
-
-    fn blank_char(ch: char) -> bool {
-        matches!(ch, ' ' | '\t' | '\n' | '\r')
-    }
-
-    /// 字の上のカーソルは、整形したあとも同じ字の上
-    #[test]
-    fn cursor_on_a_character_stays_on_it() {
-        let before = r#"{"a":[1,2],"b":"x"}"#;
-        let after = reformat(before, pretty());
-        assert_eq!(
-            after,
-            "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": \"x\"\n}"
-        );
-        for (offset, ch) in before.char_indices() {
-            let mapped = same_char(before, offset, &after);
-            assert_eq!(after[mapped..].chars().next(), Some(ch), "{offset}");
-        }
-    }
-
-    /// 空白の上のカーソルは、その後ろの最初の字へ。後ろに字がなければ終わりへ
-    #[test]
-    fn cursor_on_blanks_moves_to_the_next_character() {
-        let before = "[1,   2]\n\n";
-        let after = reformat(before, JsonLayout::Compact);
-        assert_eq!(after, "[1,2]\n");
-        assert_eq!(same_char(before, 4, &after), 3);
-        assert_eq!(same_char(before, 9, &after), after.len());
-        assert_eq!(same_char(before, before.len(), &after), after.len());
-        // 範囲の外は終わりへ
-        assert_eq!(same_char(before, before.len() + 5, &after), after.len());
-    }
-
-    /// 文字列とコメントの中の字も、同じ字の上（中の空白は数えない）
-    #[test]
-    fn cursor_inside_strings_and_comments_stays_on_the_same_character() {
-        let before = "{\"k\" : \"a b\", // c d\n \"z\":[ ]}";
-        let after = reformat(before, pretty());
-        for (offset, ch) in before.char_indices().filter(|&(_, ch)| !blank_char(ch)) {
-            let mapped = same_char(before, offset, &after);
-            assert_eq!(after[mapped..].chars().next(), Some(ch), "{offset}");
-        }
-    }
-
-    proptest! {
-        /// どの文字の境界のカーソルも、置き直したあとの文字の境界へ移り、そこにある字は、前のカーソルから後ろの
-        /// 最初の空白でない字（なければ終わり）
-        #[test]
-        fn cursor_lands_on_the_first_character_at_or_after_it(
-            before in r#"[\[\]{}:,"\\/* \t\r\na-c0-9あ]{0,40}"#,
-            at in any::<prop::sample::Index>(),
-            compact in any::<bool>(),
-        ) {
-            let boundaries: Vec<usize> = before
-                .char_indices()
-                .map(|(offset, _)| offset)
-                .chain([before.len()])
-                .collect();
-            let offset = boundaries[at.index(boundaries.len())];
-            let layout = if compact { JsonLayout::Compact } else { pretty() };
-            let after = reformat(&before, layout);
-            let mapped = same_char(&before, offset, &after);
-            prop_assert!(after.is_char_boundary(mapped));
-            let expected = before[offset..].chars().find(|&ch| !blank_char(ch));
-            prop_assert_eq!(after[mapped..].chars().next(), expected);
-        }
     }
 }

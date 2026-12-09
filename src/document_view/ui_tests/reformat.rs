@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::TabWidth;
-use zz_core::transform::json::{JsonLayout, reformat};
+use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -344,14 +344,14 @@ fn measure_pure_parts(one_line: &str) {
     let compacted = reformat(&formatted, JsonLayout::Compact);
     let compact = started.elapsed();
     let started = Instant::now();
-    let moved = super::super::reformat::same_char(one_line, one_line.len() / 2, &formatted);
-    let same_char = started.elapsed();
+    let moved = same_char(one_line, one_line.len() / 2, &formatted);
+    let moved_in = started.elapsed();
     assert_eq!(compacted, one_line);
     assert!(moved < formatted.len());
     for (label, elapsed) in [
         ("pure: reformat to pretty", format),
         ("pure: reformat to compact", compact),
-        ("pure: same_char from the middle", same_char),
+        ("pure: same_char from the middle", moved_in),
     ] {
         eprintln!("{label:<58} {:>10.2} ms", elapsed.as_secs_f64() * 1000.);
     }

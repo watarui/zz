@@ -58,6 +58,31 @@ pub fn reformat(text: &str, layout: JsonLayout) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
+/// 置き直す前の `before` の `offset` にあった字が、置き直したあと（[`reformat`] の結果）の `after` のどこにあるか
+/// （置き直したあとにカーソルを同じ字に置くため）。
+///
+/// 置き直しは字句の間の空白だけを足し引きし、字句（文字列・コメントを含む）には触らない。だから空白を除いた
+/// バイトの並びは前後で同じになる。`offset` より前にある空白でないバイトを数え、`after` で同じ数だけ数えた
+/// 次の空白でないバイトの所を返す（同じ字の頭なので、文字の境界）。`offset` が空白の上なら、その後ろの最初の
+/// 字へ寄る（文字列の中の空白も数えないので、そこにあったカーソルも後ろの字へ寄る）。後ろに字がなければ
+/// `after` の終わり。`offset` がテキストの外なら、終わりとして扱う
+#[must_use]
+pub fn same_char(before: &str, offset: usize, after: &str) -> usize {
+    let head = before.as_bytes().get(..offset).unwrap_or(before.as_bytes());
+    let preceding = head.iter().filter(|&&byte| !is_blank(byte)).count();
+    after
+        .bytes()
+        .enumerate()
+        .filter(|&(_, byte)| !is_blank(byte))
+        .nth(preceding)
+        .map_or(after.len(), |(at, _)| at)
+}
+
+/// 字句の間の空白（置き直しが足し引きするのはこれだけ）
+const fn is_blank(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
 /// 字句の種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -113,7 +138,7 @@ impl<'a> Iterator for Tokens<'a> {
         while let Some(&byte) = bytes.get(self.at) {
             match byte {
                 b'\n' => newline_before = true,
-                b' ' | b'\t' | b'\r' => {}
+                byte if is_blank(byte) => {}
                 _ => break,
             }
             self.at += 1;
@@ -816,6 +841,74 @@ mod tests {
             let text = lines.join("\n") + "\n";
             prop_assert_eq!(compact(&text), text.clone());
             prop_assert_eq!(compact(&pretty(&text, width)), text);
+        }
+    }
+
+    // 置き直したあとのカーソル（`same_char`）
+
+    fn blank_char(ch: char) -> bool {
+        matches!(ch, ' ' | '\t' | '\n' | '\r')
+    }
+
+    /// 字の上のカーソルは、整形したあとも同じ字の上
+    #[test]
+    fn cursor_on_a_character_stays_on_it() {
+        let before = r#"{"a":[1,2],"b":"x"}"#;
+        let after = pretty(before, 2);
+        assert_eq!(
+            after,
+            "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": \"x\"\n}"
+        );
+        for (offset, ch) in before.char_indices() {
+            let moved = same_char(before, offset, &after);
+            assert_eq!(after[moved..].chars().next(), Some(ch), "{offset}");
+        }
+    }
+
+    /// 空白の上のカーソルは、その後ろの最初の字へ。後ろに字がなければ終わりへ
+    #[test]
+    fn cursor_on_blanks_moves_to_the_next_character() {
+        let before = "[1,   2]\n\n";
+        let after = compact(before);
+        assert_eq!(after, "[1,2]\n");
+        assert_eq!(same_char(before, 4, &after), 3);
+        assert_eq!(same_char(before, 9, &after), after.len());
+        assert_eq!(same_char(before, before.len(), &after), after.len());
+        // テキストの外は終わりへ
+        assert_eq!(same_char(before, before.len() + 5, &after), after.len());
+    }
+
+    /// 文字列とコメントの中の字も、同じ字の上（中の空白は数えない）
+    #[test]
+    fn cursor_inside_strings_and_comments_stays_on_the_same_character() {
+        let before = "{\"k\" : \"a b\", // c d\n \"z\":[ ]}";
+        let after = pretty(before, 2);
+        for (offset, ch) in before.char_indices().filter(|&(_, ch)| !blank_char(ch)) {
+            let moved = same_char(before, offset, &after);
+            assert_eq!(after[moved..].chars().next(), Some(ch), "{offset}");
+        }
+    }
+
+    proptest! {
+        /// どの文字の境界のカーソルも、置き直したあとの文字の境界へ移り、そこにある字は、前のカーソルから後ろの
+        /// 最初の空白でない字（なければ終わり）
+        #[test]
+        fn cursor_lands_on_the_first_character_at_or_after_it(
+            before in noisy(),
+            at in any::<prop::sample::Index>(),
+            layout in layouts(),
+        ) {
+            let boundaries: Vec<usize> = before
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .chain([before.len()])
+                .collect();
+            let offset = boundaries[at.index(boundaries.len())];
+            let after = reformat(&before, layout);
+            let moved = same_char(&before, offset, &after);
+            prop_assert!(after.is_char_boundary(moved));
+            let expected = before[offset..].chars().find(|&ch| !blank_char(ch));
+            prop_assert_eq!(after[moved..].chars().next(), expected);
         }
     }
 
