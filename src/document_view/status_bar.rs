@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn status_shows_pending_keys_before_message() {
+    fn status_shows_pending_keys_before_notice() {
         assert_eq!(status_text(String::new(), None), "");
         assert_eq!(status_text("2d".to_string(), None), "2d");
         assert_eq!(status_text(String::new(), Some("Saved")), "Saved");

@@ -803,7 +803,7 @@ mod search {
     }
 
     #[test]
-    fn not_found_shows_message_and_stays() {
+    fn not_found_shows_notice_and_stays() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
         vim.command_line("zzz");

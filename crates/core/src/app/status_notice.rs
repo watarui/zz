@@ -134,7 +134,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn a_newer_message_replaces_the_older_one() {
+    fn a_newer_notice_replaces_the_older_one() {
         let mut notices = StatusNotices::default();
         assert_eq!(notices.text(), None);
         notices.show("first".to_string(), Severity::Info);
@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn the_timer_is_cancelled_without_a_message() {
+    fn the_timer_is_cancelled_without_a_notice() {
         let mut notices = StatusNotices::default();
         assert_eq!(notices.plan_timer(), TimerPlan::Cancel);
     }
@@ -173,7 +173,7 @@ mod tests {
 
     /// 同じ知らせのタイマーは仕掛け直さない。消えたら捨て、次の知らせでまた仕掛ける
     #[test]
-    fn a_timer_is_started_once_per_message() {
+    fn a_timer_is_started_once_per_notice() {
         let mut notices = StatusNotices::default();
         notices.show("saved".to_string(), Severity::Info);
         assert!(matches!(notices.plan_timer(), TimerPlan::Start { .. }));
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn expiring_an_older_message_keeps_the_newer_one() {
+    fn expiring_an_older_notice_keeps_the_newer_one() {
         let mut notices = StatusNotices::default();
         notices.show("first".to_string(), Severity::Info);
         notices.show("second".to_string(), Severity::Info);
@@ -222,7 +222,7 @@ mod tests {
         /// どんな順で起きても: 知らせが出ていればタイマーは今の知らせのためのもの（決め直せば `Keep`）、
         /// 出ていなければ捨てる。タイマーが来て消えるのは、その番号の知らせだけ
         #[test]
-        fn the_timer_always_follows_the_current_message(steps in proptest::collection::vec(step(), 0..20)) {
+        fn the_timer_always_follows_the_current_notice(steps in proptest::collection::vec(step(), 0..20)) {
             let mut notices = StatusNotices::default();
             for step in steps {
                 match step {

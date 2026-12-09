@@ -345,7 +345,7 @@ fn pressing_below_the_rows_does_not_reach_the_hidden_editor(cx: &mut TestAppCont
 /// 10 に足したもの: セル・行番号・列の名前を押すと、出ている知らせを消す（次の操作を始めた）。
 /// 左上の角（すべて選ぶ）と右クリックでは消さない
 #[gpui_kit::test]
-fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
+fn pressing_the_table_clears_the_notice(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, table);
     let shown = (String::from("note"), true);
     let notify = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
