@@ -65,3 +65,11 @@ wait_log = "external change: reloaded as UTF-8 (changed elsewhere since it was r
 
 [[step]]
 shot = "reloaded"
+
+# ふだんも残る info の保存のログには、ファイルの名前だけを書き、フォルダの名前は書かない（書いたのは `/` で始まる
+# 絶対パス。開くのログは、場面が相対パスで開くので見ても確かめにならない）
+[[step]]
+log = "save sample.txt ("
+
+[[step]]
+no_log = "save /"
