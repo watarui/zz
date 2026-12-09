@@ -166,13 +166,27 @@ impl DefaultLineEndings {
 }
 
 /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）。
-/// テキストの写しは持たず、行ごとのハッシュで保存のときの差分をとる
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// テキストの写しは持たず、行ごとのハッシュで保存のときの差分をとる。
+///
+/// `Debug` は手書き: 行ごとのハッシュは本文から作った値なので、行の数だけを出す（調べる役にも立たない）。
+/// 改行ごとの改行コードと種類は決まった名前なので、そのまま出す
+/// （`OriginalLineEndings { lines: <3 lines>, endings: [(Crlf, Line), (Lf, Line)] }`。数は長い記録の形が上限で
+/// 切れても残るよう先に書く）
+#[derive(Clone, PartialEq, Eq)]
 pub struct OriginalLineEndings {
     /// 改行ごとの改行コードと種類
     endings: Vec<(LineEnding, BreakKind)>,
     /// 行ごとのハッシュ（[`line_hashes`]）
     lines: Vec<u64>,
+}
+
+impl std::fmt::Debug for OriginalLineEndings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginalLineEndings")
+            .field("lines", &format_args!("<{} lines>", self.lines.len()))
+            .field("endings", &self.endings)
+            .finish()
+    }
 }
 
 impl OriginalLineEndings {
@@ -283,6 +297,25 @@ mod tests {
     fn display_names() {
         let names: Vec<&str> = LineEnding::ALL.iter().map(|e| e.display_name()).collect();
         assert_eq!(names, ["LF", "CRLF", "CR"]);
+    }
+
+    /// 改行の記録の `Debug`（保存した Event の Debug に入ってログに出る）は、行ごとのハッシュ（本文から作った値）を
+    /// 出さず、行の数だけを出す
+    #[test]
+    fn original_line_endings_debug_shows_only_the_number_of_lines() {
+        let endings = vec![
+            (LineEnding::Crlf, BreakKind::Line),
+            (LineEnding::Lf, BreakKind::InCell),
+        ];
+        let original = OriginalLineEndings::new("a\n\"b\nc\"", endings).unwrap();
+        let shown = format!("{original:?}");
+        assert_eq!(
+            shown,
+            "OriginalLineEndings { lines: <3 lines>, endings: [(Crlf, Line), (Lf, InCell)] }"
+        );
+        for hash in original.lines() {
+            assert!(!shown.contains(&hash.to_string()), "{shown}");
+        }
     }
 
     mod properties {
