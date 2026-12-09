@@ -2,8 +2,7 @@
 //!
 //! - [`parse`] — 引数の並びを「やること」（[`Invocation`]）にする。使い方の誤りは [`UsageError`]
 //! - [`candidates`] — `パス:行:列` の読み方の候補（どれが実際にあるファイルかは Shell が見て選ぶ）
-//! - [`offset_at`] — 行・列（1 始まり）をテキストのオフセットにする（範囲の外は端に丸める）。逆は [`position_at`]
-//!   （ほかで書き換えられたファイルを読み直すとき、カーソルの行と列を保つのにも使う）
+//! - [`offset_at`] — 行・列（1 始まり）をテキストのオフセットにする（範囲の外は端に丸める）
 //! - [`Launch::startup_untitled`] — 引数を開き終えたあとに、起動のときにあった空の無題のタブを閉じるか
 //!
 //! ファイルがあるかどうかはここでは見ない。どんな引数を渡しても落ちない（total function）。
@@ -319,19 +318,6 @@ pub fn offset_at<T: TextSource + ?Sized>(text: &T, position: Position) -> usize 
         .nth(skip)
         .map_or(head.len(), |(at, _)| at);
     start + within
-}
-
-/// オフセットの行・列（1 始まり。列は文字で数える）。[`offset_at`] の逆で、文字の途中のオフセットは前の文字の境界に、
-/// テキストの外は末尾に丸める。読むのは行の先頭からオフセットまでだけ
-#[must_use]
-pub fn position_at<T: TextSource + ?Sized>(text: &T, offset: usize) -> Position {
-    let offset = floor_char_boundary(text, offset);
-    let line = text.line_of(offset);
-    let before = text.slice(text.line_start(line)..offset);
-    Position {
-        line: line + 1,
-        column: before.chars().count() + 1,
-    }
 }
 
 #[cfg(test)]
@@ -931,36 +917,6 @@ mod tests {
             let length = buffer.line(expected_line).chars().count();
             prop_assert_eq!(before.chars().count(), column.saturating_sub(1).min(length));
         }
-
-        /// 行・列にして戻すと、同じオフセット（文字の途中なら前の文字の境界・外なら末尾）
-        #[test]
-        fn position_at_is_the_inverse_of_offset_at(
-            text in "[aあ\u{1F600}\n]{0,24}",
-            offset in 0..120usize,
-        ) {
-            let buffer = StringText::new(text.as_str());
-            let position = position_at(&buffer, offset);
-            let rounded = floor_char_boundary(&buffer, offset);
-            prop_assert_eq!(offset_at(&buffer, position), rounded);
-        }
-    }
-
-    /// 行・列は 1 始まりで、列は文字で数える。改行の上は、その行の最後の文字の次の列
-    #[test]
-    fn position_at_counts_characters_from_one() {
-        let text = StringText::new("ab\nあい\n");
-        let at = |offset| {
-            let Position { line, column } = position_at(&text, offset);
-            (line, column)
-        };
-        assert_eq!(at(0), (1, 1));
-        assert_eq!(at(2), (1, 3));
-        assert_eq!(at(3), (2, 1));
-        assert_eq!(at(6), (2, 2));
-        // 「あ」の途中は「あ」の前
-        assert_eq!(at(4), (2, 1));
-        assert_eq!(at(10), (3, 1));
-        assert_eq!(at(99), (3, 1));
     }
 
     /// 引数らしい文字の並び（記号・数字・`:`・`+`・`-` を多めに）
