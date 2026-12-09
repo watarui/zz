@@ -1,0 +1,59 @@
+# 入力の記録の往復（cargo xtask shot --replay record-replay）。CRLF の改行と日本語のある本文を開き、パレットで記録を
+# 始め、Vim のキーと日本語入力の確定（手順 text）で書き換えて :w で保存し、パレットで止める。--replay を付けると、
+# 書き出された scene.toml を 2 本目の場面として流し、2 本の終わりの work/a.txt がバイト単位で同じなら通る
+# （記録が、本文のバイト列・カーソルの場所・打ったキーと間・確定した文字を、流し直せる形で残していること）
+about = "CRLF の改行と日本語のある a.txt を開き、パレットの zz: record a scene で記録を始めると、ステータスバーの真ん中に REC の印が出る。2 行目の末尾に打ち足し、1 行目の末尾に日本語を確定して入れ、1 行目の頭の 1 文字を消して :w で保存し、zz: stop recording で止めると印が消え、手順の数と記録したフォルダの知らせが出る"
+open = ["a.txt"]
+timeout = 60
+
+[[file]]
+name = "a.txt"
+text = "first line\r\nsecond 行\r\nthird\r\n"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "zz: record a scene<CR>"
+
+[[step]]
+wait_log = "recording.started"
+
+[[step]]
+shot = "recording"
+
+[[step]]
+keys = "jA added<Esc>"
+
+[[step]]
+keys = "kA "
+
+# 日本語入力の確定と同じ口（打鍵で説明がつかないので、記録では手順 text になる）
+[[step]]
+text = "日本語"
+
+[[step]]
+keys = "<Esc>0x"
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=a.txt"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "zz: stop recording<CR>"
+
+[[step]]
+wait_log = "recording.saved folder="
+
+[[step]]
+log = "recording.stopped inputs="
+
+[[step]]
+shot = "stopped"
