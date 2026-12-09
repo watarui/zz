@@ -666,7 +666,8 @@ pub struct Document {
     format_changed: bool,
     access: Access,
     options: ViewOptions,
-    /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない）
+    /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない。JSON の置き直しで重くなるときだけ、
+    /// 置き換えの前に決め直す: [`Document::reweigh`]）
     weight: TextWeight,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
