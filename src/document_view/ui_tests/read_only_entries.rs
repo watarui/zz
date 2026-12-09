@@ -13,7 +13,9 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use crate::actions::{DeleteRows, InsertRowBelow, OpenSort, ToggleReadOnly};
+use crate::actions::{
+    CompactJson, DeleteRows, FormatJson, InsertRowBelow, OpenSort, ToggleReadOnly,
+};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
@@ -428,6 +430,25 @@ const ENTRIES: &[Entry] = &[
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<s-tab>"),
+        notifies: true,
+    },
+    // JSON の整形・詰め（パレットのコマンド）
+    Entry {
+        name: "format json",
+        file: "a.json",
+        text: "[1,2]\n",
+        configure: with_vim,
+        before: nothing,
+        after: |_, cx| act(cx, FormatJson),
+        notifies: true,
+    },
+    Entry {
+        name: "compact json without vim",
+        file: "a.json",
+        text: "[\n  1,\n  2\n]\n",
+        configure: without_vim,
+        before: nothing,
+        after: |_, cx| act(cx, CompactJson),
         notifies: true,
     },
     Entry {

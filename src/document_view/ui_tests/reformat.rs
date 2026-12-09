@@ -175,17 +175,22 @@ fn read_only_tab_is_not_reformatted(cx: &mut TestAppContext) {
     assert!(!unsaved(&view, cx));
 }
 
-/// Markdown のプレビューの間も変えない（ほかの編集と同じ）
+/// Markdown のプレビューの間も変えない（ほかの編集と同じ）。プレビューの中を検索バーで探している間も同じ
 #[gpui_kit::test]
 fn preview_does_not_reformat(cx: &mut TestAppContext) {
+    let blocked = ("The preview does not change the text".to_string(), true);
     let (view, cx) = open(cx, "a.md", "[1,2]\n", |_| {});
     act(cx, TogglePreview);
     act(cx, FormatJson);
     assert_eq!(text(&view, cx), "[1,2]\n");
-    assert_eq!(
-        message(&view, cx),
-        ("The preview does not change the text".to_string(), true)
-    );
+    assert_eq!(message(&view, cx), blocked);
+    keys(cx, "/2");
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    act(cx, CompactJson);
+    act(cx, FormatJson);
+    assert_eq!(text(&view, cx), "[1,2]\n");
+    assert_eq!(message(&view, cx), blocked);
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
 }
 
 // MARK: カーソルと表示
