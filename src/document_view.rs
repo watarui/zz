@@ -668,14 +668,23 @@ impl DocumentView {
     }
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
-    /// テキストは無題のタブと保存していないファイルだけ。前に書き出したときから版が変わっていなければ、
-    /// そのときの写し（同じ `Arc`）を貸すので写さない
-    pub fn session_parts(&self, cx: &App) -> (Snapshot, Option<Arc<str>>, usize) {
+    /// テキストは無題のタブと保存していないファイルだけ。エディタコンポーネントの Rope の clone（O(1)）を渡し、
+    /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）
+    pub fn session_parts(
+        &self,
+        cx: &App,
+    ) -> (Snapshot, Option<crate::session::SessionText>, usize) {
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
-        let text = keep_text.then(|| self.text(cx));
-        (snapshot, text, self.editor.read(cx).cursor())
+        let editor = self.editor.read(cx);
+        let text = keep_text.then(|| crate::session::SessionText::Live(editor.text().clone()));
+        (snapshot, text, editor.cursor())
+    }
+
+    /// 本文が 0 文字か（写さずに長さで答える）
+    pub fn is_text_empty(&self, cx: &App) -> bool {
+        self.editor.read(cx).text().len() == 0
     }
 
     /// エディタコンポーネントの状態（差分ビューアが左右のスクロールをそろえるのに使う）

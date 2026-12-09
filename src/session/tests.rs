@@ -34,7 +34,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
             }),
             frozen_columns: 2,
         },
-        text: text.map(Arc::from),
+        text: text.map(SessionText::from),
         cursor: 7,
     }
 }
@@ -145,13 +145,23 @@ mod round_trip {
             })
     }
 
+    /// 本文。改行・引用符・バックスラッシュ・制御文字・全角・絵文字を含む。画面の本文（Rope）は繰り返して、
+    /// 塊（1 KiB ほど）をまたぐ長さにもする（塊の境でエスケープが崩れないことを見る）
+    fn session_text() -> impl Strategy<Value = SessionText> {
+        let text = "[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}";
+        prop_oneof![
+            text.prop_map(|text| SessionText::from(text.as_str())),
+            (text, 1..100usize)
+                .prop_map(|(text, times)| SessionText::Live(Rope::from(text.repeat(times)))),
+        ]
+    }
+
     fn saved_tab() -> impl Strategy<Value = SessionTab> {
         (
             any::<u128>(),
             any::<bool>(),
             snapshot(),
-            // 本文は改行・引用符・バックスラッシュ・制御文字・全角・絵文字を含む
-            proptest::option::of("[a-z\n\r\t\"\\\\\u{0}\u{1b}あ😀 ]{0,40}"),
+            proptest::option::of(session_text()),
             any::<usize>(),
         )
             .prop_map(|(id, pinned, snapshot, text, cursor)| SessionTab {
@@ -160,7 +170,7 @@ mod round_trip {
                     pin: if pinned { Pin::Pinned } else { Pin::Unpinned },
                 },
                 snapshot,
-                text: text.as_deref().map(Arc::from),
+                text,
                 cursor,
             })
     }
@@ -181,7 +191,56 @@ mod round_trip {
             let back = read_json(&bytes, &LANGUAGES).unwrap();
             prop_assert_eq!(back, session);
         }
+
+        /// 画面の本文（Rope）を塊ごとに流して書いた JSON は、同じ本文を 1 つの文字列で書いた JSON と
+        /// バイト列まで同じ
+        #[test]
+        fn a_rope_is_written_like_the_same_string(text in session_text()) {
+            let session = |text: SessionText| Session {
+                tabs: vec![SessionTab {
+                    text: Some(text),
+                    ..session_tab(Location::Untitled, None)
+                }],
+                selected: None,
+            };
+            let written = |session: &Session| {
+                let mut bytes = Vec::new();
+                write_json(&mut bytes, session).unwrap();
+                bytes
+            };
+            let whole = SessionText::Stored(text.whole());
+            prop_assert_eq!(written(&session(text)), written(&session(whole)));
+        }
     }
+}
+
+/// 書き出す中身は裏のスレッドへ渡して書く。画面の本文（Rope）の clone も渡せる
+#[test]
+fn the_session_can_be_handed_to_another_thread() {
+    fn assert<T: Send + Sync>() {}
+    assert::<Rope>();
+    assert::<Session>();
+}
+
+/// 塊をいくつもまたぐ画面の本文（Rope）も、書いて読むと元と同じ（エスケープの要る文字・全角・絵文字が
+/// 塊の境に来ても崩れない）
+#[test]
+fn a_rope_spanning_many_chunks_reads_back_the_same() {
+    let text = "a\"b\\c\nあ😀\t\u{1}".repeat(10_000);
+    let rope = Rope::from(text.as_str());
+    assert!(rope.chunks().count() > 10, "塊をまたがない");
+    let session = Session {
+        tabs: vec![SessionTab {
+            text: Some(SessionText::Live(rope)),
+            ..session_tab(Location::Untitled, None)
+        }],
+        selected: None,
+    };
+    let mut bytes = Vec::new();
+    write_json(&mut bytes, &session).unwrap();
+    let back = read_json(&bytes, &Languages::builtin()).unwrap();
+    assert_eq!(back.tabs[0].text, Some(SessionText::from(text.as_str())));
+    assert_eq!(back, session);
 }
 
 /// テストごとの空のフォルダ
@@ -208,29 +267,49 @@ fn written_session_is_read_back() {
     let back = load_from(&path).unwrap().unwrap();
     assert_eq!(back.selected, session.selected);
     assert_eq!(back.tabs.len(), 1);
-    assert_eq!(back.tabs[0].text.as_deref(), Some("memo"));
+    assert_eq!(back.tabs[0].text, Some(SessionText::from("memo")));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 保存していない大きなタブを 3 つ持つセッションを、ファイルに書き出す時間を測る（落とさない）。
+/// 保存していない大きなタブを持つセッションを書き出す時間を測る（落とさない）。10 MB のタブ 3 つと 100 MB の
+/// タブ 1 つを、本文が 1 つの文字列のときと Rope のときで、JSON を作る時間（書き捨て）とファイルに書くまでの
+/// 時間を分けて出す。
 /// `cargo test --release -p zz measure_session_save -- --ignored --nocapture`
 #[test]
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_session_save() {
     let line = "the quick brown fox jumps over the lazy dog 0123456789\n";
-    let text = line.repeat(10 * 1024 * 1024 / line.len());
-    let session = Session {
-        tabs: (0..3)
-            .map(|_| session_tab(Location::Untitled, Some(&text)))
-            .collect(),
-        selected: None,
-    };
     let dir = temp_dir("measure");
     let path = dir.join(FILE_NAME);
-    for _ in 0..5 {
-        let started = std::time::Instant::now();
-        persist_to(&path, &session).unwrap();
-        eprintln!("save 3 x {} bytes: {:?}", text.len(), started.elapsed());
+    for (tabs, megabytes) in [(3, 10), (1, 100)] {
+        let text = line.repeat(megabytes * 1024 * 1024 / line.len());
+        // 読んだ本文（1 つの文字列）と、画面の本文（Rope。塊ごとに流す）
+        let texts = [
+            ("stored", SessionText::from(text.as_str())),
+            ("rope", SessionText::Live(Rope::from(text.as_str()))),
+        ];
+        for (kind, text) in texts {
+            let session = Session {
+                tabs: (0..tabs)
+                    .map(|_| SessionTab {
+                        text: Some(text.clone()),
+                        ..session_tab(Location::Untitled, None)
+                    })
+                    .collect(),
+                selected: None,
+            };
+            let label = format!("{kind} {tabs} x {megabytes} MB");
+            for _ in 0..3 {
+                let started = std::time::Instant::now();
+                write_json(&mut std::io::sink(), &session).unwrap();
+                eprintln!("json {label}: {:?}", started.elapsed());
+            }
+            for _ in 0..3 {
+                let started = std::time::Instant::now();
+                persist_to(&path, &session).unwrap();
+                eprintln!("save {label}: {:?}", started.elapsed());
+            }
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

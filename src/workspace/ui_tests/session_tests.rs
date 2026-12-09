@@ -1,11 +1,10 @@
-//! セッションの書き出し（タブが変わった少しあとに書く・保存していない本文・写しの使い回し・書けないときの知らせ）。
+//! セッションの書き出し（タブが変わった少しあとに書く・保存していない本文・本文を写さずに渡す・書けないときの知らせ）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::tabs::TabId;
 
 use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
@@ -13,7 +12,7 @@ use super::{
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
-use crate::session::Session;
+use crate::session::{Session, SessionText};
 use crate::workspace::Workspace;
 
 #[gpui_kit::test]
@@ -68,8 +67,8 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
         );
         host.last_session().expect("the session is written")
     };
-    let texts: Vec<Option<&str>> = session.tabs.iter().map(|tab| tab.text.as_deref()).collect();
-    assert_eq!(texts, [Some("aXlpha\n")]);
+    let texts: Vec<Option<SessionText>> = session.tabs.iter().map(|tab| tab.text.clone()).collect();
+    assert_eq!(texts, [Some(SessionText::from("aXlpha\n"))]);
     assert_eq!(session.tabs[0].cursor, 2);
     let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     assert_eq!(
@@ -152,37 +151,33 @@ fn an_excel_style_csv_turned_into_plain_text_keeps_its_line_endings_after_a_rest
     );
 }
 
-/// 書き出すたびに、変わっていないタブの本文は前に書き出したときの写し（同じ `Arc`）を渡し、写さない。
-/// 変わったタブだけ新しい版の本文になり、そのセッションから戻すとどのタブの本文も戻る
+/// 書き出す本文は、画面を作ったタブのエディタコンポーネントの Rope をそのまま渡す（画面のスレッドで全文を
+/// 写さない）。書き出したあとに打っても、書き出した本文は変わらない。そのセッションから戻すと、どのタブの本文も戻る
 #[gpui_kit::test]
-fn unchanged_tabs_reuse_the_copy_written_last_time(cx: &mut TestAppContext) {
+fn the_session_takes_the_rope_without_copying_the_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(vec![untitled(1, "one\n"), untitled(2, "two\n")], 1);
-    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    let (_workspace, cx) = open_with(cx, &host, Some(session), without_vim());
     // 選んでいないタブは画面を作っていないので、選んで作ってから元のタブに戻って打つ
     act(cx, SelectLastTab);
     act(cx, SelectTab1);
     input(cx, "a");
     wait_for_persist(cx);
     let first = host.last_session().expect("the session is written");
+    assert!(
+        first
+            .tabs
+            .iter()
+            .all(|tab| matches!(tab.text, Some(SessionText::Live(_)))),
+        "本文を写した: {first:?}"
+    );
     input(cx, "b");
     wait_for_persist(cx);
     let second = host.last_session().expect("the session is written");
-    let text = |session: &Session, index: usize| session.tabs[index].text.clone().unwrap();
-    assert_eq!(&*text(&first, 0), "aone\n");
-    assert_eq!(&*text(&second, 0), "abone\n");
-    assert!(
-        Arc::ptr_eq(&text(&first, 1), &text(&second, 1)),
-        "変わっていないタブを写した"
-    );
-    // 書き出したものと、タブが今貸す写しも同じ
-    let lent = workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .documents()
-            .find(|(tab, _)| tab.id == TabId::new(2))
-            .map(|(_, view)| view.read(cx).text(cx))
-    });
-    assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &text(&second, 1))));
+    let text = |session: &Session, index: usize| session.tabs[index].text.clone();
+    assert_eq!(text(&first, 0), Some(SessionText::from("aone\n")));
+    assert_eq!(text(&second, 0), Some(SessionText::from("abone\n")));
+    assert_eq!(text(&second, 1), Some(SessionText::from("two\n")));
     let (workspace, cx) = open_with(cx, &host, Some(second), without_vim());
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),

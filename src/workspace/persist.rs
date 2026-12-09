@@ -86,9 +86,9 @@ impl Workspace {
     /// 選んでおく。
     /// まだ画面を作っていないタブは、戻したときの中身をそのまま残す。
     ///
-    /// 保存していないタブの全文は、タブが版ごとに持つ写し（[`DocumentView::text`](crate::document_view::DocumentView::text)）を
-    /// 借りる。前に書き出したときから版が変わっていないタブは、そのときの写し（同じ `Arc`）をそのまま渡すので写さない。
-    /// 打っている間に写すのは、打っているタブの新しい版の 1 回だけ（`session.snapshot` のスパンで測る）
+    /// 保存していないタブの全文は、エディタコンポーネントの Rope の clone（O(1)。
+    /// [`SessionText::Live`](crate::session::SessionText::Live)）で渡し、画面のスレッドでは写さない
+    /// （書くのは裏のスレッドで、塊ごとに流す。`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
         let _span = crate::instrument::span("session.snapshot");
         let tabs: Vec<SessionTab> = self
@@ -209,9 +209,9 @@ pub(super) fn open_from_session<E: Display>(
             if snapshot.mixed_line_endings {
                 original = mixed_record(path, &snapshot, &read);
             }
-            text
+            text.whole()
         }
-        (Some(text), Location::Untitled) => text,
+        (Some(text), Location::Untitled) => text.whole(),
         (None, Location::File(path)) => {
             match read_again(path, snapshot.encoding, &read) {
                 Ok(loaded) => {
@@ -275,6 +275,7 @@ fn mixed_record<E: Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SessionText;
     use zz_core::app::document::{LARGE_TEXT_BYTES, LineEndingStatus};
     use zz_core::app::tabs::{self, Pin};
     use zz_core::encoding::LineEnding;
@@ -551,9 +552,9 @@ mod tests {
         assert_eq!(
             session_tabs
                 .iter()
-                .map(|s| s.text.as_deref())
+                .map(|s| s.text.clone())
                 .collect::<Vec<_>>(),
-            [Some("first")]
+            [Some(SessionText::from("first"))]
         );
     }
 

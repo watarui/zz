@@ -23,7 +23,7 @@ use zz_core::text::StringText;
 
 use crate::document_view::DocumentView;
 use crate::host::Host;
-use crate::session::SessionTab;
+use crate::session::{SessionTab, SessionText};
 use crate::tab_content::TabContent;
 
 /// タブに載せているもの
@@ -55,7 +55,8 @@ pub(super) struct Deferred {
 impl Deferred {
     /// 戻したタブ 1 つ
     pub(super) fn new(session_tab: SessionTab) -> Self {
-        let head = session_tab.text.as_deref().map_or("", Document::title_head);
+        let text = session_tab.text.as_ref().map(SessionText::whole);
+        let head = text.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
         Self { session_tab, title }
     }
@@ -90,8 +91,11 @@ impl Deferred {
 /// 文書を作り直して大きさを決める（`persist::open_from_session`）。そのあとに読み直すときは、置き換える前に
 /// 折り返しを切るかを Core が決める
 fn document(session_tab: &SessionTab) -> Document {
-    let text = session_tab.text.as_deref().unwrap_or_default();
-    Document::restore(session_tab.snapshot.clone(), text)
+    let text = session_tab.text.as_ref().map(SessionText::whole);
+    Document::restore(
+        session_tab.snapshot.clone(),
+        text.as_deref().unwrap_or_default(),
+    )
 }
 
 impl TabSlot {
@@ -165,13 +169,14 @@ impl TabSlot {
         }
     }
 
-    /// 本文が 0 文字か（空白だけでも空ではない。差分ビューアは空でない扱い）。まだ作っていないタブは、
-    /// 保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、読まないと分からないので空でない扱い）
+    /// 本文が 0 文字か（空白だけでも空ではない。差分ビューアは空でない扱い）。全文は写さず長さで答える。
+    /// まだ作っていないタブは、保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、
+    /// 読まないと分からないので空でない扱い）
     pub(super) fn is_text_empty(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content
                 .document()
-                .is_some_and(|view| view.read(cx).text(cx).is_empty()),
+                .is_some_and(|view| view.read(cx).is_text_empty(cx)),
             Self::Deferred(deferred) => match (&deferred.session_tab.text, deferred.path()) {
                 (Some(text), _) => text.is_empty(),
                 // 本文のない無題のタブは、空で開く（`persist::open_from_session`）
@@ -200,8 +205,9 @@ impl TabSlot {
         match self {
             Self::Shown { content, .. } => content.close_check(cx),
             Self::Deferred(deferred) => {
-                let text = deferred.session_tab.text.as_deref().unwrap_or_default();
-                document(&deferred.session_tab).close_check(&StringText::new(text))
+                let text = deferred.session_tab.text.as_ref().map(SessionText::whole);
+                document(&deferred.session_tab)
+                    .close_check(&StringText::new(text.as_deref().unwrap_or_default()))
             }
         }
     }
@@ -210,7 +216,11 @@ impl TabSlot {
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
-            Self::Deferred(deferred) => deferred.session_tab.text.clone().map(TabText::FromSession),
+            Self::Deferred(deferred) => deferred
+                .session_tab
+                .text
+                .as_ref()
+                .map(|text| TabText::FromSession(text.whole())),
         }
     }
 
@@ -242,8 +252,6 @@ impl TabSlot {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use zz_core::app::document::Location;
     use zz_core::app::tabs::{Pin, TabId};
 
@@ -259,7 +267,7 @@ mod tests {
                 pin: Pin::Unpinned,
             },
             snapshot,
-            text: text.map(Arc::from),
+            text: text.map(SessionText::from),
             cursor: 3,
         }
     }

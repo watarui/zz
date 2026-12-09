@@ -20,7 +20,7 @@ use super::{
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
-use crate::session::{Session, SessionTab};
+use crate::session::{Session, SessionTab, SessionText};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
@@ -158,12 +158,15 @@ fn writing_the_session_keeps_tabs_not_yet_created_as_they_were(cx: &mut TestAppC
     wait_for_persist(cx);
     let written = host.last_session().expect("the session is written");
     assert_eq!(written.tabs[..2], untouched[..]);
-    assert_eq!(written.tabs[2].text.as_deref(), Some("x"));
+    assert_eq!(written.tabs[2].text, Some(SessionText::from("x")));
     // 本文は写さず、戻したときのものをそのまま渡す
-    let text = |session: &Session, index: usize| session.tabs[index].text.clone();
+    let stored = |session_tab: &SessionTab| match &session_tab.text {
+        Some(SessionText::Stored(text)) => Some(text.clone()),
+        _ => None,
+    };
     assert!(Arc::ptr_eq(
-        &text(&written, 1).expect("memo"),
-        untouched[1].text.as_ref().expect("memo")
+        &stored(&written.tabs[1]).expect("memo"),
+        &stored(&untouched[1]).expect("memo")
     ));
     // 終了するときの書き出しでも同じ
     let at_quit = persist_now(&workspace, &host, cx);

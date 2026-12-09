@@ -6,6 +6,8 @@
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! テキストは無題のタブと保存していないファイルだけ残し、保存済みのファイルは開き直す。
+//! 画面を作ってあるタブの本文は、エディタコンポーネントの Rope のまま受け取り（[`SessionText::Live`]）、
+//! 書くときに塊ごとに JSON へ流す（全文の文字列を作らない）。
 //! ファイルのタブは、読んだとき・保存したときのディスクの印も残す（保存していない変更を残したタブが、閉じている
 //! 間にほかで書き換えられたことに次の起動で気づくため）。
 
@@ -14,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use gpui_kit::base::input::Rope;
+use serde::{Deserialize, Serialize, Serializer};
 use zz_core::app::document::{
     Access, Changes, DiskStamp, Location, Override, Snapshot, ViewOptions,
 };
@@ -30,13 +33,14 @@ const FILE_NAME: &str = "session.json";
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
 const VERSION: u32 = 5;
 
-/// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）
+/// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）。
+/// `T` は本文の項目の型で、書くときは [`&SessionText`](SessionText)（塊ごとに流す）、読むときは `String`
 #[derive(Debug, Serialize, Deserialize)]
-struct SessionFile<'a> {
+struct SessionFile<'a, T> {
     version: u32,
     selected: Option<String>,
     #[serde(borrow)]
-    tabs: Vec<TabEntry<'a>>,
+    tabs: Vec<TabEntry<'a, T>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,13 +48,12 @@ struct SessionFile<'a> {
     clippy::struct_excessive_bools,
     reason = "JSON の形そのもの。読み込んだあとは Snapshot の enum に直す"
 )]
-struct TabEntry<'a> {
+struct TabEntry<'a, T> {
     id: String,
     pinned: bool,
     path: Option<Cow<'a, Path>>,
     /// 無題のタブと保存していないファイルだけ
-    #[serde(borrow)]
-    text: Option<Cow<'a, str>>,
+    text: Option<T>,
     cursor: usize,
     #[serde(borrow)]
     language: Cow<'a, str>,
@@ -97,9 +100,79 @@ struct StampEntry {
 pub struct SessionTab {
     pub tab: Tab,
     pub snapshot: Snapshot,
-    /// `None` なら保存済みのファイルなので開き直す。タブの版の写しを共有する（書き出しのたびに写さない）
-    pub text: Option<Arc<str>>,
+    /// `None` なら保存済みのファイルなので開き直す
+    pub text: Option<SessionText>,
     pub cursor: usize,
+}
+
+/// 残すタブの本文。
+///
+/// 画面を作ってあるタブは、エディタコンポーネントの Rope をそのまま持つ（clone は O(1) で中身を共有し、
+/// Send + Sync なので裏のスレッドへ渡せる）。書き出しのたびに画面のスレッドで全文を写さないため。
+/// 書くときは塊ごとに JSON へ流すので、裏のスレッドでも全文の文字列を作らない。
+/// `session.json` から読んだ本文（まだ画面を作っていないタブ）は、読んだ文字列のまま持つ
+#[derive(Debug, Clone)]
+pub enum SessionText {
+    /// 画面を作ってあるタブの、書き出すときの本文
+    Live(Rope),
+    /// `session.json` から読んだ本文
+    Stored(Arc<str>),
+}
+
+impl SessionText {
+    /// 空か（どちらも写さずに答える）
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Live(rope) => rope.len() == 0,
+            Self::Stored(text) => text.is_empty(),
+        }
+    }
+
+    /// 全文の文字列（戻すとき・まだ画面を作っていないタブの本文を読むときに使う）。読んだ本文はそのまま貸し、
+    /// 画面の本文（Rope）は写す。アプリで戻すのは `session.json` から読んだ本文だけなので、写すのは
+    /// 書き出したものをそのまま戻すテストだけ
+    pub fn whole(&self) -> Arc<str> {
+        match self {
+            Self::Live(rope) => {
+                let mut text = String::with_capacity(rope.len());
+                for chunk in rope.chunks() {
+                    text.push_str(chunk);
+                }
+                Arc::from(text)
+            }
+            Self::Stored(text) => text.clone(),
+        }
+    }
+}
+
+/// 中身が同じなら等しい（持ち方は問わない）
+impl PartialEq for SessionText {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Live(a), Self::Live(b)) => a == b,
+            (Self::Stored(a), Self::Stored(b)) => a == b,
+            (Self::Live(rope), Self::Stored(text)) | (Self::Stored(text), Self::Live(rope)) => {
+                *rope == **text
+            }
+        }
+    }
+}
+
+impl From<&str> for SessionText {
+    fn from(text: &str) -> Self {
+        Self::Stored(Arc::from(text))
+    }
+}
+
+/// JSON の文字列として書く。Rope の `Display` は塊ごとに書くので、`collect_str` に渡すと `serde_json` が
+/// 塊ごとにエスケープして書く（全文の文字列を作らない）
+impl Serialize for SessionText {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Live(rope) => serializer.collect_str(rope),
+            Self::Stored(text) => serializer.serialize_str(text),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,7 +270,7 @@ impl std::fmt::Display for ReadError {
 /// `session.json` の中身を読む（言語は `languages` から名前で探す）。
 /// 版が今のものと違えば読まない（古い形・新しい形を救わない）
 fn read_json(bytes: &[u8], languages: &Languages) -> Result<Session, ReadError> {
-    let file: SessionFile = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+    let file: SessionFile<String> = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
     if file.version != VERSION {
         return Err(ReadError::Version(file.version));
     }
@@ -248,9 +321,9 @@ fn persist_to(path: &Path, session: &Session) -> std::io::Result<()> {
     crate::file::write_replacing_with(path, |out| write_json(out, session))
 }
 
-/// `session.json` の中身を書く。本文とパスは借りたまま直列化する（写さない）
+/// `session.json` の中身を書く。本文とパスは借りたまま直列化する（写さない。Rope の本文は塊ごとに流す）
 fn write_json(out: &mut dyn std::io::Write, session: &Session) -> std::io::Result<()> {
-    let file = SessionFile {
+    let file = SessionFile::<&SessionText> {
         version: VERSION,
         selected: session.selected.map(format_id),
         tabs: session.tabs.iter().map(to_entry).collect(),
@@ -333,7 +406,7 @@ fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Langua
     })
 }
 
-fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> {
+fn from_entry(entry: TabEntry<'_, String>, languages: &Languages) -> Option<SessionTab> {
     let id = parse_id(&entry.id)?;
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
@@ -380,18 +453,18 @@ fn from_entry(entry: TabEntry<'_>, languages: &Languages) -> Option<SessionTab> 
             },
         },
         snapshot,
-        text: entry.text.as_deref().map(Arc::from),
+        text: entry.text.map(|text| SessionText::Stored(Arc::from(text))),
         cursor: entry.cursor,
     })
 }
 
-fn to_entry(session_tab: &SessionTab) -> TabEntry<'_> {
+fn to_entry(session_tab: &SessionTab) -> TabEntry<'_, &SessionText> {
     let snapshot = &session_tab.snapshot;
     TabEntry {
         id: format_id(session_tab.tab.id),
         pinned: session_tab.tab.pin == Pin::Pinned,
         path: snapshot.location.path().map(Cow::Borrowed),
-        text: session_tab.text.as_deref().map(Cow::Borrowed),
+        text: session_tab.text.as_ref(),
         cursor: session_tab.cursor,
         language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),
