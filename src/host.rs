@@ -21,12 +21,14 @@ use gpui_kit::App;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
 use crate::file::{LoadError, SaveError};
 use crate::session::{Session, TextFile, TextProblem};
+use crate::usage_store::UsageStore;
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -144,6 +146,27 @@ pub trait Host: Send + Sync {
     /// コマンドパレットで最近使ったコマンドを書き出す
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()>;
 
+    /// 使用回数の累計を読む（ない・読めない・壊れているときは空。壊れたファイルは、次に書き戻すときに退ける）
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "使用回数の口だけを先に作った。表を開く所は、あとでつなぐ（テストは使う）"
+        )
+    )]
+    fn load_usage(&self) -> UsageTotals;
+
+    /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
+    /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "使用回数の口だけを先に作った。表を開く所と書く時は、あとでつなぐ（テストは使う）"
+        )
+    )]
+    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals>;
+
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
     fn run_external_command(&self, command: &str, input: String, directory: &Path)
@@ -180,6 +203,8 @@ pub enum Reveal {
 pub struct Disk {
     /// 外部コマンドに渡す環境（macOS の GUI 起動ではログインシェルの `PATH`）
     child_env: crate::login_path::ChildEnv,
+    /// 使用回数のファイル（書き戻すのを 1 つずつ通す）
+    usage: UsageStore,
 }
 
 impl Disk {
@@ -187,6 +212,7 @@ impl Disk {
     pub fn new() -> Self {
         Self {
             child_env: crate::login_path::ChildEnv::detect(),
+            usage: UsageStore::default(),
         }
     }
 }
@@ -348,6 +374,14 @@ impl Host for Disk {
         crate::recent_store::save_commands(recent)
     }
 
+    fn load_usage(&self) -> UsageTotals {
+        crate::usage_store::load()
+    }
+
+    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
+        self.usage.merge(delta)
+    }
+
     fn run_external_command(
         &self,
         command: &str,
@@ -395,6 +429,7 @@ mod tests {
     fn disk_posts_os_notifications_that_replace_each_other(cx: &mut TestAppContext) {
         let disk = Disk {
             child_env: crate::login_path::ChildEnv::default(),
+            usage: crate::usage_store::UsageStore::default(),
         };
         cx.update(|cx| {
             cx.set_app_identity("zz", "zz");
@@ -416,6 +451,31 @@ mod tests {
         let delivered = cx.delivered_system_notifications();
         assert_eq!(delivered.len(), 1, "{delivered:?}");
         assert_eq!(delivered[0].title.as_ref(), "Done");
+    }
+
+    /// テストの環境は、書き戻された使用回数を足して覚える（数え始めた日は決まった日）。書けないようにすると失敗し、
+    /// 累計は変わらない
+    #[test]
+    fn memory_host_merges_usage() {
+        use zz_core::app::usage::{UsageDelta, UsageSection};
+
+        use super::memory::USAGE_TODAY;
+
+        let host = MemoryHost::default();
+        let mut delta = UsageDelta::default();
+        delta.add(UsageSection::App, "file.save", 2);
+        let merged = host.merge_usage(&delta).unwrap();
+        assert_eq!(merged.since(), Some(USAGE_TODAY));
+        assert_eq!(
+            host.merge_usage(&delta)
+                .unwrap()
+                .count(UsageSection::App, "file.save"),
+            4
+        );
+        host.set_usage_writable(false);
+        assert!(host.merge_usage(&delta).is_err());
+        assert_eq!(host.load_usage(), host.usage());
+        assert_eq!(host.usage().count(UsageSection::App, "file.save"), 4);
     }
 
     /// テストの環境は、出すよう頼まれた通知を覚えておく（出した順）

@@ -8,6 +8,7 @@ use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
+use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
@@ -85,6 +86,10 @@ pub struct MemoryHost {
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
     recent_commands: Mutex<Vec<CommandId>>,
+    /// 書き戻された使用回数の累計
+    usage: Mutex<UsageTotals>,
+    /// 使用回数を書き戻せない（データフォルダに書けない）
+    usage_unwritable: Mutex<bool>,
     /// 設定ファイル
     config: Mutex<ConfigFile>,
     /// 設定ファイルへの書き込み（節・キー・値）
@@ -111,6 +116,9 @@ pub struct MemoryHost {
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
 type Delivery = Box<dyn FnOnce() + Send>;
+
+/// テストの環境の今日（時計を読まない。使用回数の数え始めた日になる）
+pub const USAGE_TODAY: &str = "2026-12-10";
 
 /// 動かすよう頼まれた外部コマンドと、その結果を渡す口（待っている側が捨てられると送れなくなる）
 struct PendingCommand {
@@ -514,6 +522,16 @@ impl MemoryHost {
         lock(&self.recent_commands).clone()
     }
 
+    /// 書き戻された使用回数の累計
+    pub fn usage(&self) -> UsageTotals {
+        lock(&self.usage).clone()
+    }
+
+    /// 使用回数を書き戻せるか（データフォルダに書けなくなった・直った）
+    pub fn set_usage_writable(&self, writable: bool) {
+        *lock(&self.usage_unwritable) = !writable;
+    }
+
     pub fn config_writes(&self) -> Vec<(String, String, String)> {
         lock(&self.config_writes).clone()
     }
@@ -774,6 +792,20 @@ impl Host for MemoryHost {
     fn save_recent_commands(&self, recent: &RecentCommands) -> std::io::Result<()> {
         *lock(&self.recent_commands) = recent.ids().to_vec();
         Ok(())
+    }
+
+    fn load_usage(&self) -> UsageTotals {
+        lock(&self.usage).clone()
+    }
+
+    /// 本物と同じく、空の増分でも数え始めた日を入れる。今日はいつも [`USAGE_TODAY`]
+    fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals> {
+        if *lock(&self.usage_unwritable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let mut usage = lock(&self.usage);
+        usage.merge(delta, USAGE_TODAY);
+        Ok(usage.clone())
     }
 
     fn run_external_command(

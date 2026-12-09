@@ -62,6 +62,7 @@ mod theme;
     )
 )]
 mod usage;
+mod usage_store;
 mod workspace;
 
 use std::ffi::OsString;

@@ -282,6 +282,8 @@ pub const FEATURES: &[&str] = &[
     "tabs",
     // テーマ
     "theme",
+    // 使用回数（貯める・書き戻す・表）
+    "usage",
     // Vim
     "vim",
 ];
