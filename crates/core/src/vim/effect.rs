@@ -117,11 +117,11 @@ pub enum VimEffect {
         range: Range<usize>,
         command: UserText,
     },
-    /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（行は 0 始まりの昇順。押すたびに行数が変わるので、
+    /// `:norm キー` `:g/x/norm キー`。各行で行頭からキーを押す（[`NormalLines`]。押すたびに行数が変わるので、
     /// Shell が増減した行数をあとの行にずらしながら順に当てる）。行頭へ動くのは飛ぶ移動として覚えない
     /// （[`crate::vim::Vim::kept_jumps`]）
     RunNormal {
-        lines: Vec<usize>,
+        lines: NormalLines,
         keys: UserText,
         /// `:g` から: 押したキーの飛ぶ移動も覚えないので、押し終えたらこれ（`:g` が始める前の位置を覚えたあとの `''` と
         /// ジャンプリスト）に戻す（Neovim は `:g` の中では `''` もジャンプリストも変えない）。`''` は、最初の行の最初の
@@ -200,6 +200,22 @@ pub enum InsertSource {
     File(UserText),
     /// コマンドの標準出力
     External(UserText),
+}
+
+/// `:norm` がキーを押す所（[`VimEffect::RunNormal`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NormalLines {
+    /// 範囲のない `:norm`: 今のカーソルのまま 1 度押す（行頭へ動かない。Neovim と同じ）
+    Cursor,
+    /// 範囲のある `:norm`（Visual モードから開いたものも）と `:g/x/norm`: 各行で行頭から押す（行は 0 始まりの昇順）
+    Starts(Vec<usize>),
+}
+
+impl From<Option<Range<usize>>> for NormalLines {
+    /// `:norm` の範囲（Visual モードから開いたなら選んだ行）から。なければ今のカーソル
+    fn from(lines: Option<Range<usize>>) -> Self {
+        lines.map_or(Self::Cursor, |lines| Self::Starts(lines.collect()))
+    }
 }
 
 /// タブ（Vim のバッファ）を扱う Ex コマンドの頼み

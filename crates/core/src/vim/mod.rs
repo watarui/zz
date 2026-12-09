@@ -35,8 +35,8 @@ mod tests;
 /// 外からは Vim のモードとしてこの名前で使う
 pub use crate::mode::ModeKind;
 pub use effect::{
-    CommandLineKind, InsertSource, Notice, Overwrite, Reaction, ScreenPosition, TabRequest, Toggle,
-    VimEffect, VimOption,
+    CommandLineKind, InsertSource, NormalLines, Notice, Overwrite, Reaction, ScreenPosition,
+    TabRequest, Toggle, VimEffect, VimOption,
 };
 pub(crate) use guide::overview;
 pub use guide::{

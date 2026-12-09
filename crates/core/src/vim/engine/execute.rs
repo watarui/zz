@@ -95,7 +95,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::Normal { lines, keys } => {
                 self.vim.mode = Mode::Normal;
                 self.out.push(VimEffect::RunNormal {
-                    lines: lines.collect(),
+                    lines: lines.into(),
                     keys,
                     global_jumps: None,
                 });

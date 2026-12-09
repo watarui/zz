@@ -90,9 +90,9 @@ pub enum ExCommand {
         lines: Range<usize>,
         to: usize,
     },
-    /// `:norm キー`
+    /// `:norm キー`。範囲がなければ（Visual モードから開いたのでもなければ）`lines` は `None`
     Normal {
-        lines: Range<usize>,
+        lines: Option<Range<usize>>,
         keys: UserText,
     },
     /// `:retab` `:retab 4`（タブを空白に直す。幅を書けばタブの幅も変える）
@@ -305,7 +305,7 @@ impl ExCommand {
                 let keys = after_name.strip_prefix('!').unwrap_or(after_name);
                 let keys = keys.strip_prefix(is_space).unwrap_or(keys);
                 (!keys.is_empty()).then(|| Self::Normal {
-                    lines: range(),
+                    lines: explicit.or_else(|| lines.visual.clone()),
                     keys: keys.into(),
                 })
             }

@@ -17,7 +17,7 @@ use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
 use zz_core::user_text::UserText;
-use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
+use zz_core::vim::{Event, InsertSource, KeptJumps, NormalLines, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;
@@ -269,7 +269,7 @@ impl DocumentView {
         }));
     }
 
-    /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける。
+    /// `:norm キー`。各行で `{行}G0` のあとにキーを押し、最後に Esc で抜ける（範囲がなければ今のカーソルで押す）。
     /// キーで行が増えたり減ったりするので、その分だけ次の行をずらす（`lines` は昇順）。
     /// 元に戻す履歴では、全部の行の変更を 1 段にする（中の `u` は、それまでのこの段の変更を戻し、そのあとの変更を
     /// 新しい段にする。Neovim と同じ）。キーが失敗したら（モーションが動けない・戻す段がない）、その行の残りのキーは
@@ -283,7 +283,7 @@ impl DocumentView {
     /// ジャンプリストに戻す。その `''` は、最初の行の最初のコマンドを打ち終えたときに決める（Neovim と同じ）
     pub(super) fn run_normal(
         &mut self,
-        lines: Vec<usize>,
+        lines: NormalLines,
         keys: &str,
         mut global_jumps: Option<KeptJumps>,
         window: &mut Window,
@@ -296,21 +296,27 @@ impl DocumentView {
         self.vim.uncounted += 1;
         self.vim.pressing_normal += 1;
         self.vim.machine.normal_keys_started();
+        let lines = match lines {
+            NormalLines::Cursor => vec![None],
+            NormalLines::Starts(lines) => lines.into_iter().map(Some).collect(),
+        };
         for line in lines {
-            let Some(target) = line.checked_add_signed(shift) else {
-                break;
-            };
-            if target >= count(self, cx) {
-                break;
-            }
             let before = count(self, cx);
             let at = self.vim.now();
-            // 行頭へ動く `G` は、飛ぶ移動として覚えない（Neovim は `:norm` の行へカーソルを置くだけ）
-            let kept = self.vim.machine.kept_jumps();
-            for ch in format!("{}G0", target + 1).chars() {
-                self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+            if let Some(line) = line {
+                let Some(target) = line.checked_add_signed(shift) else {
+                    break;
+                };
+                if target >= before {
+                    break;
+                }
+                // 行頭へ動く `G` は、飛ぶ移動として覚えない（Neovim は `:norm` の行へカーソルを置くだけ）
+                let kept = self.vim.machine.kept_jumps();
+                for ch in format!("{}G0", target + 1).chars() {
+                    self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);
+                }
+                self.vim.machine.restore_jumps(kept);
             }
-            self.vim.machine.restore_jumps(kept);
             for ch in keys.chars() {
                 let handled =
                     self.send_to_vim(Event::Key(KeyInput::plain(Key::Char(ch), at)), window, cx);

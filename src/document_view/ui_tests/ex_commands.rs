@@ -664,6 +664,53 @@ fn norm_runs_keys_on_each_line(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "c;\nc;\n");
 }
 
+/// 範囲のない `:norm` は、今のカーソルのままキーを押す（行頭へ動かない。`$` で決めた上下に動く列も保つ）。範囲が
+/// あれば（`:.norm` `:1norm` `:%norm`、Visual モードから開いた `:norm`、`:g/…/norm`）、各行の行頭から押す。
+/// `@:` で繰り返しても同じ。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn norm_without_a_range_presses_the_keys_at_the_cursor(cx: &mut TestAppContext) {
+    let text = "abc\ndefgh\nij\n";
+    let cases = [
+        ("$:norm x<enter>", "ab\ndefgh\nij\n", "1:2"),
+        ("$:norm jx<enter>", "abc\ndefg\nij\n", "2:4"),
+        ("$:norm j<enter>", text, "2:5"),
+        // Insert モードを抜けたあとの桁（行の終わりを越えた所から 1 つ戻る）
+        ("$:norm ay<enter>", "abcy\ndefgh\nij\n", "1:4"),
+        ("$:norm a<enter>", text, "1:3"),
+        ("$:norm A<enter>j", text, "2:3"),
+        ("l:norm a<enter>", text, "1:2"),
+        ("$:norm x<enter>j$@:", "ab\ndefg\nij\n", "2:4"),
+        ("$:norm x<enter>u", text, "1:3"),
+        // `''` とジャンプリストは `G` で覚えたまま
+        ("jG$:norm x<enter>''", "abc\ndefgh\ni\n", "2:1"),
+        ("jG$:norm x<enter><c-o>", "abc\ndefgh\ni\n", "2:1"),
+        ("$:norm x<enter><c-o>", "ab\ndefgh\nij\n", "1:2"),
+        // 範囲があれば行頭から
+        ("$:.norm x<enter>", "bc\ndefgh\nij\n", "1:1"),
+        ("j$:1norm x<enter>", "bc\ndefgh\nij\n", "1:1"),
+        ("$:3norm x<enter>", "abc\ndefgh\nj\n", "3:1"),
+        ("$:%norm x<enter>", "bc\nefgh\nj\n", "3:1"),
+        ("lvj:norm x<enter>", "bc\nefgh\nij\n", "2:1"),
+        ("l:g/e/norm x<enter>", "abc\nefgh\nij\n", "2:1"),
+        ("$:.norm x<enter>j$@:", "bc\nefgh\nij\n", "2:1"),
+        ("$:.norm x<enter>u", text, "1:1"),
+        ("jG$:.norm x<enter><c-o>", "abc\ndefgh\nj\n", "2:1"),
+    ];
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, ..)| {
+            let (view, cx) = open(cx, "a.txt", text, text_view);
+            keys(cx, keys_to_send);
+            (keys_to_send, super::text(&view, cx), place(&view, cx))
+        })
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, text, place)| (keys_to_send, text.to_string(), place.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
 /// `:norm` が各行の行頭へ動くのは、飛ぶ移動として覚えない（`Ctrl-O` で戻らない。Neovim と同じ）
 #[gpui_kit::test]
 fn norm_keeps_its_moves_to_the_lines_out_of_the_jump_list(cx: &mut TestAppContext) {

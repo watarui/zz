@@ -3,7 +3,9 @@
 use super::Harness;
 use crate::config::TabWidth;
 use crate::text::history::SavedLines;
-use crate::vim::{CommandLineKind, Event, InsertSource, Overwrite, TabRequest, VimEffect};
+use crate::vim::{
+    CommandLineKind, Event, InsertSource, NormalLines, Overwrite, TabRequest, VimEffect,
+};
 
 fn run(marked: &str, command: &str) -> Harness {
     let mut vim = Harness::new(marked);
@@ -290,12 +292,13 @@ fn read_file_or_command_output() {
     }
 }
 
+/// 範囲があれば（Visual モードから開いたなら選んだ行）各行の行頭から、なければ今のカーソルのまま押す（Neovim と同じ）
 #[test]
 fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("|a\nb\nc", "%norm A;").others,
         [VimEffect::RunNormal {
-            lines: vec![0, 1, 2],
+            lines: NormalLines::Starts(vec![0, 1, 2]),
             keys: "A;".into(),
             global_jumps: None,
         }]
@@ -303,7 +306,26 @@ fn normal_runs_keys_on_each_line() {
     assert_eq!(
         run("a\n|b", "norm! x").others,
         [VimEffect::RunNormal {
-            lines: vec![1],
+            lines: NormalLines::Cursor,
+            keys: "x".into(),
+            global_jumps: None,
+        }]
+    );
+    assert_eq!(
+        run("a\n|b", ".norm x").others,
+        [VimEffect::RunNormal {
+            lines: NormalLines::Starts(vec![1]),
+            keys: "x".into(),
+            global_jumps: None,
+        }]
+    );
+    let mut vim = Harness::new("|a\nb\nc");
+    vim.keys("Vj");
+    run_on(&mut vim, "norm x");
+    assert_eq!(
+        vim.others,
+        [VimEffect::RunNormal {
+            lines: NormalLines::Starts(vec![0, 1]),
             keys: "x".into(),
             global_jumps: None,
         }]
@@ -325,7 +347,7 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
     };
     let mut vim = Harness::new("|a\nb\nc");
     vim.keys("qq:norm Ax<CR>");
-    press(&mut vim, "1G0Ax<Esc>");
+    press(&mut vim, "Ax<Esc>");
     let recording = vim.vim.memory.macro_recording.clone().unwrap();
     assert_eq!(recording.insert_start, None);
     assert!(
@@ -343,7 +365,7 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
     assert_eq!(
         vim.others,
         [VimEffect::RunNormal {
-            lines: vec![1],
+            lines: NormalLines::Cursor,
             keys: "Ax".into(),
             global_jumps: None,
         }]
@@ -351,7 +373,7 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
 
     let mut vim = Harness::new("|a\nb\nc");
     vim.keys(":norm qwAy<CR>");
-    press(&mut vim, "1G0qwAy<Esc>");
+    press(&mut vim, "qwAy<Esc>");
     vim.keys("jAz<Esc>qgg@w");
     assert_eq!(vim.marked(), "ay\nbz|z\nc");
 }

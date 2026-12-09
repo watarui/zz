@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis};
 use crate::text::TextSource;
-use crate::vim::effect::{Notice, VimEffect};
+use crate::vim::effect::{NormalLines, Notice, VimEffect};
 use crate::vim::ex::{GlobalCommand, Matching};
 use crate::vim::input::Event;
 use crate::vim::state::Mode;
@@ -56,7 +56,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             GlobalCommand::Normal(keys) => {
                 let global_jumps = self.remember_global_jump(from);
                 self.out.push(VimEffect::RunNormal {
-                    lines: marked,
+                    lines: NormalLines::Starts(marked),
                     keys,
                     global_jumps: Some(global_jumps),
                 });
