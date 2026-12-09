@@ -229,10 +229,16 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// 行の範囲（改行は含まない）
+    /// 行の範囲（改行は含まない）。終わりは次の行頭の手前の改行（最後の行ならテキストの終わり）で、行を読まない
+    /// （長さを知るためだけに、改行のない長い行を写さない）
     pub fn line_range(&self, line: usize) -> Range<usize> {
         let start = self.source.line_start(line);
-        start..start + self.with_line(line, str::len)
+        let end = if line < self.source.line_count().saturating_sub(1) {
+            self.source.line_start(line + 1).saturating_sub(1)
+        } else {
+            self.source.len()
+        };
+        start..end.max(start)
     }
 
     /// 改行まで含めた行の範囲。最終行に改行がなければ改行なし。
@@ -555,5 +561,39 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             }
         }
         Err(current)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::StringText;
+
+    proptest::proptest! {
+        /// 行の範囲は、行頭から行の中身の長さだけ（行頭の差で求めても、行を読んで求めたのと同じ。範囲の外の行は
+        /// 最後の行）。編集を当てたテキスト（Patched）でも同じ
+        #[test]
+        fn line_ranges_agree_with_the_line_contents(
+            text in "[ab\nあ]{0,16}",
+            replacement in "[x\n]{0,4}",
+            at in 0usize..20,
+        ) {
+            let buffer = StringText::new(text.as_str());
+            let at = (0..=at.min(text.len()))
+                .rev()
+                .find(|&at| text.is_char_boundary(at))
+                .unwrap_or(0);
+            let patched = Patched::new(&buffer, at..at, &replacement);
+            for source in [&buffer as &dyn TextSource, &patched] {
+                let vim_text = VimText::new(source);
+                for line in 0..source.line_count() + 2 {
+                    let start = source.line_start(line);
+                    proptest::prop_assert_eq!(
+                        vim_text.line_range(line),
+                        start..start + source.line(line).len()
+                    );
+                }
+            }
+        }
     }
 }
