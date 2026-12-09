@@ -11,7 +11,9 @@ use super::{
     selected_document_text, selected_path, session, untitled, wait_for_persist, with_vim,
     without_vim,
 };
-use crate::actions::{NewTab, SelectLastTab, SelectTab1, SelectTab2, TogglePreview};
+use crate::actions::{
+    NewTab, SelectLastTab, SelectTab1, SelectTab2, ToggleHighlight, TogglePreview,
+};
 use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::session::{Session, SessionText};
 use crate::workspace::Workspace;
@@ -311,4 +313,86 @@ fn a_session_that_cannot_be_written_is_reported_once(cx: &mut TestAppContext) {
         "{:?}",
         notices_shown(&workspace, cx)
     );
+}
+
+/// 色を切る大きさ（[`zz_core::app::document::LARGE_TEXT_BYTES`]）を超える Rust のテキスト
+fn large_rust() -> String {
+    let mut text = "fn f() {\n    g();\n}\n".to_string();
+    while text.len() <= zz_core::app::document::LARGE_TEXT_BYTES {
+        text.push_str("// a line of a comment\n");
+    }
+    text
+}
+
+/// Rust のファイルのタブ（セッションに残した言語が Rust）
+fn rust_file(id: u128, path: &str) -> crate::session::SessionTab {
+    let mut tab = file(id, path);
+    tab.snapshot.language = zz_core::syntax::Languages::builtin()
+        .by_name("Rust")
+        .expect("Rust is built in");
+    tab
+}
+
+/// 選んでいるタブのエディタコンポーネントに渡した言語の名前（色を付けないタブは `zz-plain:` で始まる）
+fn editor_language(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .map_or_else(String::new, |view| {
+                view.read(cx).editor().read(cx).language_name().to_string()
+            })
+    })
+}
+
+/// 色付けの選び直し（大きいファイルで色を付ける・小さいファイルで切る。Toggle Syntax Highlighting）はセッションに
+/// 残り、戻したタブにも当たる。選び直していないタブは、戻したテキストの重さで決める。
+///
+/// `:set syntax` / `:set nosyntax` も同じ `SetOption(Highlight)` を送る（`:` のパレットを通すので、ここでは
+/// メニューと同じ Action で選ぶ）
+#[gpui_kit::test]
+fn the_highlight_choice_is_restored_with_the_session(cx: &mut TestAppContext) {
+    let large = large_rust();
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/large.rs", &large)
+            .with_file("/w/small.rs", "fn f() {}\n")
+            .with_file("/w/other.rs", &large),
+    );
+    let tabs = vec![
+        rust_file(1, "/w/large.rs"),
+        rust_file(2, "/w/small.rs"),
+        rust_file(3, "/w/other.rs"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    act(cx, ToggleHighlight);
+    assert_eq!(editor_language(&workspace, cx), "rust");
+    act(cx, SelectTab2);
+    assert_eq!(editor_language(&workspace, cx), "rust");
+    act(cx, ToggleHighlight);
+    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    act(cx, SelectTab1);
+    wait_for_persist(cx);
+    let saved = host.last_session().expect("the session is written");
+
+    let (workspace, cx) = open_with(cx, &host, Some(saved), with_vim());
+    assert_eq!(editor_language(&workspace, cx), "rust");
+    act(cx, SelectTab2);
+    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    act(cx, SelectLastTab);
+    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+}
+
+/// 色付けを切り替える（メニュー・パレット）だけでも、セッションを書き出す
+#[gpui_kit::test]
+fn toggling_the_highlight_writes_the_session(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/small.rs", "fn f() {}\n"));
+    let tabs = vec![rust_file(1, "/w/small.rs")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    wait_for_persist(cx);
+    let written = host.sessions().len();
+    act(cx, ToggleHighlight);
+    assert_eq!(editor_language(&workspace, cx), "zz-plain:rust");
+    wait_for_persist(cx);
+    assert_eq!(host.sessions().len(), written + 1);
 }

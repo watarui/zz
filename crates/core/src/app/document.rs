@@ -8,7 +8,7 @@
 //! - 保存していない変更があるか（`Changes`）は、テキストの版（元に戻す履歴の [`Revision`]）で決める: 保存した版に
 //!   戻れば（元に戻して保存した時のテキストになれば）、保存していない変更はない。文字コード・改行コードだけを
 //!   変えたときは、テキストが同じでも保存していない変更にする。
-//! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
+//! - 表示の切り替え（折り返し・行番号・不可視文字・言語の色付け）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
 //! - 開いたときのテキストが重い（[`LARGE_TEXT_BYTES`] を超える・[`crate::layout::LONG_LINE_BYTES`] を超える行がある）
@@ -604,6 +604,8 @@ pub struct ViewOptions {
     pub preview: Override,
     /// このタブだけのタブの幅。`None` なら設定ファイルの `editor.tab_width`
     pub tab_width: Option<TabWidth>,
+    /// 言語の色付け（`:set syntax`・メニュー・パレット。選んでいなければ、開いたときのテキストの重さで決める）
+    pub highlight: Override,
 }
 
 /// 次に起動したときのために保存しておく付帯情報（テキストとカーソルの位置は Shell が別に持つ）。
@@ -666,9 +668,6 @@ pub struct Document {
     options: ViewOptions,
     /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない）
     weight: TextWeight,
-    /// 色付けをこのタブだけ変えているか（`:set syntax`・メニュー・パレット）。セッションには残さない（戻したタブは、
-    /// 戻したテキストの重さで決め直す）
-    highlight: Override,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
     /// 保存した回数（裏でディスクに尋ねた結果が古いかの判定に使う: [`DiskTicket`]）
@@ -765,7 +764,6 @@ impl Document {
             access: Access::Editable,
             options: ViewOptions::default(),
             weight: TextWeight::default(),
-            highlight: Override::FollowConfig,
             generation: 0,
             saves: 0,
             reads: 0,
@@ -1125,7 +1123,7 @@ impl Document {
     /// 言語の色を付けるか。付けないなら、Shell はエディタコンポーネントに言語を渡さない（プレーンテキストにする）
     #[must_use]
     pub fn highlights(&self) -> bool {
-        self.highlight.resolve(self.default_highlight())
+        self.options.highlight.resolve(self.default_highlight())
     }
 
     /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
@@ -1153,7 +1151,7 @@ impl Document {
             soft_wrap,
             invisibles: self.options.invisibles == Override::FollowConfig
                 && !self.weight.shows_invisibles(),
-            highlight: self.highlight == Override::FollowConfig
+            highlight: self.options.highlight == Override::FollowConfig
                 && !self.default_highlight()
                 && !self.language.is_plain(),
         };
@@ -1560,8 +1558,8 @@ impl Document {
             .collect()
     }
 
-    /// 表示の切り替えをこのタブだけ変える。色付けを選び直したら色を付け直してもらう（セッションには残さないので、
-    /// 書き出しは頼まない）。ほかは書き出してもらう
+    /// 表示の切り替えをこのタブだけ変え、書き出してもらう（セッションに残す）。色付けを選び直したら、色も付け直して
+    /// もらう
     fn set_option(
         &mut self,
         option: VimOption,
@@ -1591,8 +1589,8 @@ impl Document {
                 options.preview = options.preview.apply(toggle, false);
             }
             VimOption::Highlight => {
-                self.highlight = self.highlight.apply(toggle, default_highlight);
-                return vec![DocumentEffect::Highlight];
+                options.highlight = options.highlight.apply(toggle, default_highlight);
+                return vec![DocumentEffect::Highlight, DocumentEffect::Persist];
             }
         }
         vec![DocumentEffect::Persist]

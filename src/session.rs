@@ -111,6 +111,8 @@ struct TabEntry<'a, T> {
     table: Option<bool>,
     /// Markdown をプレビューで見せるか
     preview: Option<bool>,
+    /// 言語の色付け（このタブで選び直していなければ `None`。開いたときのテキストの重さで決める）
+    highlight: Option<bool>,
     /// CSV / TSV の見出しにする行（0 始まり）。見出しなしなら `None`
     header_row: Option<usize>,
     /// CSV / TSV の表で左から固定する列の数。固定しないなら `None`
@@ -144,6 +146,7 @@ impl<T> Default for TabEntry<'_, T> {
             invisibles: None,
             table: None,
             preview: None,
+            highlight: None,
             header_row: None,
             frozen_columns: None,
             tab_width: None,
@@ -736,6 +739,7 @@ fn from_entry<T>(
             table: to_override(entry.table),
             preview: to_override(entry.preview),
             tab_width: entry.tab_width.and_then(TabWidth::new),
+            highlight: to_override(entry.highlight),
         },
         header_row: entry.header_row,
         disk: entry.disk.as_ref().and_then(from_stamp_entry),
@@ -783,6 +787,7 @@ fn to_entry<'a>(
         invisibles: from_override(snapshot.options.invisibles),
         table: from_override(snapshot.options.table),
         preview: from_override(snapshot.options.preview),
+        highlight: from_override(snapshot.options.highlight),
         header_row: snapshot.header_row,
         frozen_columns: (snapshot.frozen_columns > 0).then_some(snapshot.frozen_columns),
         tab_width: snapshot.options.tab_width.map(TabWidth::get),

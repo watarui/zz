@@ -834,8 +834,11 @@ fn a_large_text_opens_without_highlighting_until_set_syntax() {
     assert!(at_the_limit.highlights());
     let mut large = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
     assert!(!large.highlights());
-    // 色付けをやり直してもらう（セッションには残さないので、書き出しは頼まない）
-    assert_eq!(set(&mut large, Toggle::On), vec![DocumentEffect::Highlight]);
+    // 色付けをやり直してもらい、セッションに書き出してもらう
+    assert_eq!(
+        set(&mut large, Toggle::On),
+        vec![DocumentEffect::Highlight, DocumentEffect::Persist]
+    );
     assert!(large.highlights());
     set(&mut large, Toggle::Off);
     assert!(!large.highlights());
@@ -848,6 +851,36 @@ fn a_large_text_opens_without_highlighting_until_set_syntax() {
     assert!(small.highlights());
     set(&mut small, Toggle::Flip);
     assert!(!small.highlights());
+}
+
+/// 色付けの選び直しは付帯情報に入り（セッションに残す）、戻したタブにも当たる。選び直していなければ、戻した
+/// テキストの重さで決める
+#[test]
+fn the_highlight_choice_is_kept_in_the_snapshot() {
+    let config = config();
+    let set = |document: &mut Document, toggle: Toggle| {
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Highlight, toggle),
+            &config,
+        );
+    };
+    let large_text = text_of(LARGE_TEXT_BYTES + 1);
+    let mut large = from_file("/tmp/a.rs", &decoded(&large_text));
+    set(&mut large, Toggle::On);
+    assert_eq!(large.snapshot().options.highlight, Override::On);
+    assert!(Document::restore(large.snapshot(), &large_text).highlights());
+    let small_text = "fn f() {}\n";
+    let mut small = from_file("/tmp/a.rs", &decoded(small_text));
+    set(&mut small, Toggle::Off);
+    assert_eq!(small.snapshot().options.highlight, Override::Off);
+    assert!(!Document::restore(small.snapshot(), small_text).highlights());
+    let untouched = from_file("/tmp/a.rs", &decoded(&large_text));
+    assert_eq!(
+        untouched.snapshot().options.highlight,
+        Override::FollowConfig
+    );
+    assert!(!Document::restore(untouched.snapshot(), &large_text).highlights());
+    assert!(Document::restore(untouched.snapshot(), small_text).highlights());
 }
 
 /// CSV / TSV の列の色は、見えている行だけに付けるので、大きくても切らない。`:set nosyntax` で選べば切る
@@ -864,7 +897,7 @@ fn columns_are_colored_even_in_a_large_csv() {
 }
 
 /// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、
-/// 読み直しても保つが、セッションには残さない（戻したタブは、戻したテキストの大きさで決める）
+/// 読み直しても保ち、セッションにも残す（戻したタブにも当たる）
 #[test]
 fn highlighting_is_decided_again_when_read() {
     let config = config();
@@ -894,7 +927,7 @@ fn highlighting_is_decided_again_when_read() {
     reload(&mut document, &large);
     assert!(document.highlights(), "このタブで選んだものは保つ");
     let restored = Document::restore(document.snapshot(), &large);
-    assert!(!restored.highlights(), "セッションには残さない");
+    assert!(restored.highlights(), "選んだものはセッションに残る");
     assert!(Document::restore(document.snapshot(), small).highlights());
 }
 

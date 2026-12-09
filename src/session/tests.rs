@@ -26,6 +26,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
                 table: Override::On,
                 preview: Override::Off,
                 tab_width: TabWidth::new(2),
+                highlight: Override::On,
             },
             header_row: Some(3),
             disk: Some(DiskStamp {
@@ -61,15 +62,19 @@ mod round_trip {
             override_value(),
             override_value(),
             proptest::option::of(1usize..=16),
+            override_value(),
         )
             .prop_map(
-                |(wrap, line_numbers, invisibles, table, preview, tab_width)| ViewOptions {
-                    soft_wrap: wrap,
-                    line_numbers,
-                    invisibles,
-                    table,
-                    preview,
-                    tab_width: tab_width.and_then(TabWidth::new),
+                |(wrap, line_numbers, invisibles, table, preview, tab_width, highlight)| {
+                    ViewOptions {
+                        soft_wrap: wrap,
+                        line_numbers,
+                        invisibles,
+                        table,
+                        preview,
+                        tab_width: tab_width.and_then(TabWidth::new),
+                        highlight,
+                    }
                 },
             )
     }
@@ -609,6 +614,7 @@ fn missing_fields_read_as_defaults_and_unknown_fields_are_skipped() {
     assert_eq!(tab.snapshot.changes, Changes::Unsaved);
     assert_eq!(tab.snapshot.encoding, TextEncoding::Utf8);
     assert_eq!(tab.snapshot.options.soft_wrap, Override::FollowConfig);
+    assert_eq!(tab.snapshot.options.highlight, Override::FollowConfig);
     assert_eq!(tab.snapshot.language.name(), "Plain Text");
     // 版がなければ読めない（ほかの形かもしれない）
     let error = read_json(br#"{"tabs":[]}"#, Path::new("/s"), &Languages::builtin());
@@ -629,6 +635,26 @@ fn a_stamp_out_of_range_is_not_kept() {
     let huge = serde_json::json!({ "seconds": u64::MAX, "nanos": 999_999_999, "len": 3 });
     let back = read_patched(&serde_json::json!({ "disk": huge })).unwrap();
     assert_eq!(back.snapshot.disk, None);
+}
+
+/// 色付けの選び直しは `highlight` に書き、欄がなければ（足す前に書いた版 6）選び直していないものとして読む
+#[test]
+fn the_highlight_choice_is_read_from_its_field() {
+    let read = |highlight: serde_json::Value| {
+        read_patched(&serde_json::json!({ "highlight": highlight }))
+            .unwrap()
+            .snapshot
+            .options
+            .highlight
+    };
+    assert_eq!(read(serde_json::json!(true)), Override::On);
+    assert_eq!(read(serde_json::json!(false)), Override::Off);
+    assert_eq!(read(serde_json::Value::Null), Override::FollowConfig);
+    let mut original = session_tab(Location::File(PathBuf::from("/w/a.rs")), None);
+    original.snapshot.options.highlight = Override::Off;
+    assert_eq!(entry_json(&original)["highlight"], serde_json::json!(false));
+    original.snapshot.options.highlight = Override::FollowConfig;
+    assert_eq!(entry_json(&original)["highlight"], serde_json::Value::Null);
 }
 
 /// 手で書き換えたなどで範囲の外になったタブの幅は、設定に従う
