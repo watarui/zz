@@ -509,6 +509,38 @@ fn a_restored_text_survives_its_writer_moving_on() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// ファイルの読み書きの許しを変える
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// 戻すときに本文の先頭を読めなくても（読む許しがないなど）、リンクした本文を指したままにする（次の書き出しで
+/// 指す本文がなくならない・元の本文を消さない）
+#[test]
+fn a_text_whose_head_cannot_be_read_stays_named() {
+    let dir = temp_dir("head-unreadable");
+    let mut writer = Store::new(&dir);
+    writer
+        .persist(&session(vec![untitled(1, live("kept", 1, 0))]))
+        .unwrap();
+    drop(writer);
+    let name = named_texts(&dir).remove(0);
+    set_mode(&dir.join(TEXT_FOLDER).join(&name), 0o000);
+    let (mut reader, back) = restore(&dir);
+    reader.persist(&back).unwrap();
+    let named = named_texts(&dir);
+    for name in &named {
+        let path = dir.join(TEXT_FOLDER).join(name);
+        assert!(path.exists(), "指す本文がない: {name}");
+        set_mode(&path, 0o644);
+    }
+    let (_third, again) = restore(&dir);
+    assert_eq!(texts(&again), [Ok("kept".to_string())]);
+    drop(reader);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 終わった zz の持ち分は、どの本文も指さなくなったら消す（フォルダも）
 #[test]
 fn texts_of_a_finished_zz_are_removed() {

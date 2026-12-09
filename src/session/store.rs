@@ -407,7 +407,8 @@ fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> 
 }
 
 /// 戻すタブ 1 つの本文のファイルを、持ち分 `owner` へリンクして指し直し、先頭を読む。返すのはリンクしたファイル。
-/// 元のファイルがなければ `NotFound`
+/// 元のファイルがなければ `NotFound`。先頭を読めなければ（読む許しがないなど）、先頭は空のまま指し直した
+/// ファイルを指し続ける（選ばれたときにもう 1 度読む。リンクを消すと、指す本文がなくなる）
 fn adopt_file(
     owner: Option<&mut Owner>,
     id: TabId,
@@ -427,15 +428,14 @@ fn adopt_file(
         }
     }
     match read_head(&file.path) {
-        Ok(head) => {
-            file.head = head;
-            Ok(linked)
+        Ok(head) => file.head = head,
+        // 指し直す前の名前がもうない（ほかの zz が消した）
+        Err(error) if linked.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(error);
         }
-        Err(error) => {
-            remove_files(linked.as_slice());
-            Err(error)
-        }
+        Err(error) => log::warn!("cannot read the head of a saved text: {error}"),
     }
+    Ok(linked)
 }
 
 /// ファイルの先頭（[`HEAD_BYTES`] まで。UTF-8 として読める所まで）
