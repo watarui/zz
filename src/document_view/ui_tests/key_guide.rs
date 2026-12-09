@@ -651,8 +651,8 @@ impl BandKind {
 /// 行の下の端と帯の上の端の重なり方は、高さを 1 行分変えると一巡するので、1 行分を総当たりする。
 /// 帯の種類（高さ）ごとに確かめる。
 ///
-/// 帯が本文の半分より高いと、上の端に出してもカーソルの行にかかることがある（帯の高さは変えない）ので、
-/// 帯が本文の半分より低い高さで確かめる
+/// 帯が本文の半分で切られない高さで確かめる（切られる低いウインドウは
+/// [`a_tall_band_in_a_low_window_is_cut_to_half_the_body_and_scrolls`]）
 #[gpui_kit::test]
 fn the_band_never_covers_the_cursor_row_whatever_the_window_height(cx: &mut TestAppContext) {
     let line = "line\n";
@@ -717,6 +717,63 @@ fn the_band_never_covers_the_cursor_row_whatever_the_window_height(cx: &mut Test
     }
     // 下に出すとかかる行も、かからない行も確かめた
     assert!(above > 0 && covered > 0, "{above} {covered}");
+}
+
+/// 低いウインドウでは、帯は本文から 1 行を除いた半分の高さまでにして（収まらない所は帯の中でスクロール）、どの行に
+/// カーソルがあっても、上か下のどちらかの端の帯はカーソルの行にかからない
+#[gpui_kit::test]
+fn a_tall_band_in_a_low_window_is_cut_to_half_the_body_and_scrolls(cx: &mut TestAppContext) {
+    let line = "line\n";
+    let (view, cx) = open(cx, "a.txt", &line.repeat(300), |_| {});
+    let width = cx.update(|window, _| window.viewport_size().width);
+    let line_height = caret_at(&view, cx, 0).size.height;
+    cx.simulate_resize(gpui_kit::size(width, gpui_kit::px(260.)));
+    keys(cx, "gg");
+    keys(cx, "<f1>");
+    let band = cx.update(|window, _| window.find(BAND_ID).bounds());
+    let body = cx.update(|window, _| window.find(MODE_BADGE_ID).bounds().top());
+    assert!(
+        band.size.height * 2. <= body - line_height + gpui_kit::px(1.),
+        "帯 {band:?} が本文 {body:?} から 1 行を除いた半分より高い"
+    );
+    // 帯の上でホイールを回すと、帯の中だけが流れる（下の本文は流れない）
+    let scrolled = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.key_guide.scroll.offset().y)
+    };
+    let first_row = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.editor
+                .read(cx)
+                .visible_row_range()
+                .map(|rows| rows.start)
+        })
+    };
+    assert_eq!(scrolled(&view, cx), gpui_kit::px(0.));
+    let top = first_row(&view, cx);
+    cx.simulate_event(gpui_kit::ScrollEvent {
+        position: band.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -3.)),
+        ..Default::default()
+    });
+    render(cx);
+    assert!(scrolled(&view, cx) < gpui_kit::px(0.), "帯の中が流れない");
+    assert_eq!(first_row(&view, cx), top, "本文も流れた");
+    keys(cx, "<f1>");
+    let rows = view.read_with(cx, |view, cx| view.editor.read(cx).visible_row_range());
+    for row in rows.expect("rows are laid out") {
+        keys(cx, &format!("{}G", row + 1));
+        keys(cx, "<f1>");
+        let caret = caret(&view, cx);
+        let band = cx.update(|window, _| window.find(BAND_ID).bounds());
+        assert!(
+            band.bottom() <= caret.top() || caret.bottom() <= band.top(),
+            "{} 行目: 帯 {band:?} がカーソルの行 {caret:?} に重なる",
+            row + 1
+        );
+        // 開き直した帯は頭から見せる
+        assert_eq!(scrolled(&view, cx), gpui_kit::px(0.));
+        keys(cx, "<f1>");
+    }
 }
 
 /// 帯の中は段組み: 幅があれば横に並べ、狭ければ段を増やす（はみ出さない）

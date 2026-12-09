@@ -27,13 +27,16 @@
 //! 本文に重ねるもの（カーソルなど）の上に描く。色はステータスバーと同じものを使い、影や枠は足さない。
 //! カーソルの行（表表示ではカーソルのセルの行）が帯にかかるとき（画面のいちばん下の行にいる）だけ、本文の上の端に
 //! 出す。帯の高さは描くまで分からないので、始めの 1 フレームは下に見えない帯を描き、帯の全体（上下の余白と
-//! 枠線も）がカーソルの行にかかるかを確かめる（[`Placement`]）。
+//! 枠線も）がカーソルの行にかかるかを確かめる（[`Placement`]）。帯の高さは、本文から 1 行を除いた半分までにする
+//! （収まらない所は帯の中でスクロールする）。そうすれば、どの行にカーソルがあっても、上か下のどちらかの端の帯は
+//! カーソルの行にかからない。
 
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement, Styled, Task, TestSupportExt as _, Window, canvas, div, px,
+    Keystroke, ParentElement, ScrollHandle, StatefulInteractiveElement as _, Styled, Task,
+    TestSupportExt as _, Window, canvas, div, px, relative,
 };
 use zz_core::command::CommandId;
 use zz_core::i18n::{UiLanguage, translate};
@@ -68,12 +71,22 @@ pub(super) struct KeyGuideBand {
     timer: Option<Task<()>>,
     /// 帯を出す場所（待ちが変わるたびと、基本のキーの一覧を開け閉めするたびに決め直す）
     placement: Placement,
+    /// 帯の中のスクロール（帯が本文の半分に収まらないとき。場所を決め直すたびに頭へ戻す）
+    pub(super) scroll: ScrollHandle,
     /// 基本のキーの一覧（F1・`<Leader>?`）を出しているか。出している間は、待ちのキーガイドの代わりに出す
     overview: bool,
     /// 基本のキーの一覧を `<Leader>` のキーで閉じ、Vim がそのあとのキーを待っている（キーを処理し終えるたびに
     /// 決め直す。[`DocumentView::note_overview_leader`]）。そのキーで一覧を開くコマンドを呼んでも開き直さない
     /// （[`DocumentView::keeps_overview_closed`]。一覧を `<Leader>?` でも閉じられるように）
     closed_by_leader: bool,
+}
+
+impl KeyGuideBand {
+    /// 帯の中身が変わる: 出す場所を決め直し、帯の中のスクロールを頭へ戻す
+    fn place_again(&mut self) {
+        self.placement = Placement::Measuring;
+        self.scroll = ScrollHandle::default();
+    }
 }
 
 /// 帯を出す場所
@@ -236,7 +249,7 @@ impl DocumentView {
             "closed"
         } else if self.overview_available(window, cx) {
             self.key_guide.overview = true;
-            self.key_guide.placement = Placement::Measuring;
+            self.key_guide.place_again();
             "opened"
         } else {
             "not opened (cannot be shown)"
@@ -258,7 +271,7 @@ impl DocumentView {
 
     fn close_overview(&mut self) {
         self.key_guide.overview = false;
-        self.key_guide.placement = Placement::Measuring;
+        self.key_guide.place_again();
     }
 
     /// 基本のキーの一覧を出している間に打ったキー（キーの処理のいちばん先に見る）。Esc は閉じるだけで、ほかへ回さない
@@ -364,7 +377,7 @@ impl DocumentView {
             return;
         }
         self.key_guide.shown = false;
-        self.key_guide.placement = Placement::Measuring;
+        self.key_guide.place_again();
         self.key_guide.timer = wait.as_ref().map(|(waiting, _)| {
             let delay = waiting.delay();
             cx.spawn(async move |this, cx| {
@@ -486,10 +499,21 @@ impl DocumentView {
                 std::iter::once(title).chain(entries).collect::<Vec<_>>()
             })
             .collect();
+        // 帯の高さの上限から除く 1 行（カーソルの行の高さ。まだ並べていなければウインドウの行の高さ）
+        let line_height = self
+            .editor
+            .read(cx)
+            .line_height()
+            .unwrap_or_else(|| window.line_height());
         let theme = cx.theme();
         let band = div()
             .id(BAND_ID)
             .w_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.key_guide.scroll)
+            // 帯の上のマウス（ホイールも）は下の本文へ通さない（帯の中だけを流す）
+            .occlude()
             .px_3()
             .py_1p5()
             .flex()
@@ -509,18 +533,28 @@ impl DocumentView {
             .children(sections)
             .children(note.map(|note| div().w_full().child(note)))
             .test_support();
-        // 帯を本文の場所の端に重ねる枠。余白も枠線も持たないので、中に重ねた測る要素は帯の全体と同じ場所になる
-        // （帯の中に置くと、帯の余白と枠線の内側しか測れない）
-        let frame = div()
-            .absolute()
-            .left_0()
+        // 帯を包む箱。余白も枠線も持たないので、中に重ねた測る要素は帯の全体と同じ場所になる（帯の中に置くと、
+        // 帯の余白と枠線の内側しか測れない）。高さは枠（本文から 1 行を除いた所）の半分まで
+        let holder = div()
+            .relative()
             .w_full()
-            .map(|frame| match placement {
-                Placement::Top => frame.top_0(),
-                Placement::Bottom | Placement::Measuring => frame.bottom_0(),
-            })
+            .max_h(relative(0.5))
+            .flex()
+            .flex_col()
             .child(band)
             .children(measure);
+        // 帯を本文の場所の端に寄せる枠。本文の場所いっぱいに置き、帯と反対の側を 1 行空ける。枠は何も受けないので、
+        // 帯の外の本文はマウスで触れる
+        let frame = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .map(|frame| match placement {
+                Placement::Top => frame.justify_start().pb(line_height),
+                Placement::Bottom | Placement::Measuring => frame.justify_end().pt(line_height),
+            })
+            .child(holder);
         Some(frame.into_any_element())
     }
 }

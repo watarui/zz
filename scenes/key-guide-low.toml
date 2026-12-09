@@ -1,0 +1,48 @@
+# 低いウインドウのキーガイド（cargo xtask shot key-guide-low）。一覧は本文の半分より高くなるので、帯の高さを
+# 本文から 1 行を除いた半分までにして、収まらない所は帯の中でスクロールする
+about = "高さ 360 のウインドウで、カーソルが上（H）で F1 を押すと、一覧は下の端に本文の半分ほどの高さで出て、下が切れている。帯の上でホイールを回すと帯の中だけが流れ、本文は動かない。Esc で閉じ、カーソルが下（L）で F1 を押すと上の端に同じ高さで出て、カーソルの行は見えている"
+size = [1280, 360]
+open = ["sample.txt"]
+
+[[file]]
+name = "sample.txt"
+lines = 200
+
+[[step]]
+keys = "H"
+
+[[step]]
+keys = "<F1>"
+
+[[step]]
+wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = true)"
+
+[[step]]
+shot = "bottom"
+
+# 帯の上（ウインドウの下のほう）でホイールを下へ
+[[step]]
+wheel = 3
+at = [640, 280]
+after = 300
+
+[[step]]
+shot = "bottom-scrolled"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "key guide: overview closed by the key \"escape\" (used up)"
+
+[[step]]
+keys = "L"
+
+[[step]]
+keys = "<F1>"
+
+[[step]]
+wait_log = "key guide: band placed at Top (cursor row covered = true, overview = true)"
+
+[[step]]
+shot = "top"
