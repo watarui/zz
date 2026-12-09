@@ -3,7 +3,10 @@
 //! 今は Ex コマンド（表表示の `:B11` `:goto B11`）から作る。キーやマウスと違って「どのセルへ」を名前で
 //! 言えるので、外からの操作（CLI など）を足すときも、この形に読んでから表に渡せばよい。
 //!
-//! Ex コマンドの読み方（[`SheetCommand::parse_ex`]）:
+//! Ex コマンドを読んだもの（[`SheetEx`]）は、操作と、読んだ一覧（[`SHEET_EX_COMMANDS`]）の行を持つ（行の名前で
+//! 使用回数を数える。[`super::Table::used`]）。
+//!
+//! Ex コマンドの読み方（[`SheetEx::parse`]）:
 //! - `B11` のように **大文字** の列の名前と行の数だけなら、そのセルへ。小文字（`:b2`）は読まない。Vim の
 //!   コマンドの名前は小文字で（`:b2` はタブの 2 番目、`:t1` は行を写す）、大文字で始まる名前は利用者が
 //!   作るコマンドのために空けてあるので、大文字だけにすれば Vim のどのコマンドとも重ならない。
@@ -16,7 +19,7 @@
 use crate::sheet::CellPos;
 use crate::vim::keymap::Origin;
 
-use super::{Notice, Step};
+use super::{Notice, Step, TableUse};
 
 /// 表に対する操作
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,15 +31,25 @@ pub enum SheetCommand {
 /// `goto` のあとにセルの名前を書くコマンドの名前
 const GOTO: &str = "goto";
 
-impl SheetCommand {
+/// `:` のあとに打った、表のコマンドを読んだもの（[`SheetEx::parse`]）: 表に対する操作と、読んだ一覧
+/// （[`SHEET_EX_COMMANDS`]）の行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SheetEx {
+    command: SheetCommand,
+    /// 読んだ一覧の行
+    entry: &'static SheetExEntry,
+}
+
+impl SheetEx {
     /// `:` のあとに打った文字列を、表のコマンドとして読む（前後の空白は除く）。表のコマンドでなければ `None`
     #[must_use]
-    pub fn parse_ex(input: &str) -> Option<Self> {
+    pub fn parse(input: &str) -> Option<Self> {
         let input = input.trim_matches(is_space);
         if let Some(name) = input.strip_prefix(GOTO)
             && name.starts_with(is_space)
         {
-            return CellPos::parse_a1(name.trim_start_matches(is_space)).map(Self::Goto);
+            return CellPos::parse_a1(name.trim_start_matches(is_space))
+                .map(|pos| Self::goto(pos, &GOTO_ROW));
         }
         let uppercase = input.starts_with(|ch: char| ch.is_ascii_uppercase())
             && input
@@ -46,7 +59,27 @@ impl SheetCommand {
         uppercase
             .then(|| CellPos::parse_a1(input))
             .flatten()
-            .map(Self::Goto)
+            .map(|pos| Self::goto(pos, &CELL_ROW))
+    }
+
+    /// 一覧の行 `entry` で読んだ、セル `pos` へ動く操作
+    const fn goto(pos: CellPos, entry: &'static SheetExEntry) -> Self {
+        Self {
+            command: SheetCommand::Goto(pos),
+            entry,
+        }
+    }
+
+    /// 表に対する操作
+    #[must_use]
+    pub const fn command(self) -> SheetCommand {
+        self.command
+    }
+
+    /// 読んだ一覧の行の名前（`B11` `goto B11`。使用回数の鍵）
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.entry.name
     }
 }
 
@@ -67,28 +100,37 @@ pub struct SheetExEntry {
 }
 
 /// 表表示でだけ読む Ex コマンドの一覧
-pub const SHEET_EX_COMMANDS: &[SheetExEntry] = &[
-    SheetExEntry {
-        name: "B11",
-        description: crate::text!(
-            "Go to the cell: the column letters shown above the table and the row number on the left. Uppercase letters only"
-        ),
-        origin: Origin::Own(crate::text!(
-            "Names a cell as a spreadsheet does. Lowercase is left to the Vim commands (:b2 goes to tab 2, :t1 copies a line), so only uppercase names a cell"
-        )),
-    },
-    SheetExEntry {
-        name: "goto B11",
-        description: crate::text!("Go to the cell (the letters may be lowercase: :goto b11)"),
-        origin: Origin::Differs(crate::text!(
-            "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell"
-        )),
-    },
-];
+pub const SHEET_EX_COMMANDS: &[SheetExEntry] = &[CELL_ROW, GOTO_ROW];
+
+/// 一覧の行: セルの名前だけ（`:B11`）
+const CELL_ROW: SheetExEntry = SheetExEntry {
+    name: "B11",
+    description: crate::text!(
+        "Go to the cell: the column letters shown above the table and the row number on the left. Uppercase letters only"
+    ),
+    origin: Origin::Own(crate::text!(
+        "Names a cell as a spreadsheet does. Lowercase is left to the Vim commands (:b2 goes to tab 2, :t1 copies a line), so only uppercase names a cell"
+    )),
+};
+
+/// 一覧の行: `goto` とセルの名前（`:goto B11`）
+const GOTO_ROW: SheetExEntry = SheetExEntry {
+    name: "goto B11",
+    description: crate::text!("Go to the cell (the letters may be lowercase: :goto b11)"),
+    origin: Origin::Differs(crate::text!(
+        "Neovim's :goto goes to a byte of the buffer. zz reads it only in the table view, as a cell"
+    )),
+};
 
 impl Step<'_, '_> {
+    /// `:` で打った表のコマンドをする（読んだ一覧の行を使った）
+    pub(super) fn run_ex(&mut self, ex: SheetEx) {
+        self.note_use(TableUse::SheetEx(ex.name()));
+        self.run_command(ex.command());
+    }
+
     /// 表に対する操作をする
-    pub(super) fn run_command(&mut self, command: SheetCommand) {
+    fn run_command(&mut self, command: SheetCommand) {
         match command {
             SheetCommand::Goto(pos) => self.go_to_cell(pos),
         }
@@ -114,7 +156,8 @@ mod tests {
 
     /// `input` を読んだ結果が、`row` 行 `column` 列（0 始まり）へ動くコマンド
     fn reads_goto(input: &str, row: usize, column: usize) -> bool {
-        SheetCommand::parse_ex(input) == Some(SheetCommand::Goto(CellPos::new(row, column)))
+        SheetEx::parse(input).map(SheetEx::command)
+            == Some(SheetCommand::Goto(CellPos::new(row, column)))
     }
 
     #[test]
@@ -149,15 +192,32 @@ mod tests {
             .chain(goto)
             .chain(other_goto)
         {
-            assert_eq!(SheetCommand::parse_ex(input), None, "{input:?}");
+            assert_eq!(SheetEx::parse(input), None, "{input:?}");
         }
+    }
+
+    /// 一覧のどの行も、その書き方の例を読ませると、その行で読める（使用回数はその行の名前に入る）。`goto` のあとの
+    /// セルの名前は小文字でも同じ行
+    #[test]
+    fn each_row_of_the_list_reads_its_own_example() {
+        for entry in SHEET_EX_COMMANDS {
+            assert_eq!(
+                SheetEx::parse(entry.name).map(SheetEx::name),
+                Some(entry.name)
+            );
+        }
+        assert_eq!(
+            SheetEx::parse("goto b11").map(SheetEx::name),
+            Some("goto B11")
+        );
+        assert_eq!(SheetEx::parse(" C3 ").map(SheetEx::name), Some("B11"));
     }
 
     proptest! {
         /// どんな文字列でも落ちない。読めたなら、大文字のセルの名前か `goto` のあとのセルの名前
         #[test]
         fn parsing_is_total(input in "[ A-Za-z0-9$:]{0,16}") {
-            if let Some(SheetCommand::Goto(pos)) = SheetCommand::parse_ex(&input) {
+            if let Some(SheetCommand::Goto(pos)) = SheetEx::parse(&input).map(SheetEx::command) {
                 let name = input.trim().strip_prefix(GOTO).map_or(input.trim(), str::trim);
                 prop_assert_eq!(CellPos::parse_a1(name), Some(pos));
             }
@@ -167,9 +227,9 @@ mod tests {
         #[test]
         fn written_cell_names_are_read_back(row in 0usize..100_000, column in 0usize..20_000) {
             let pos = CellPos::new(row, column);
-            prop_assert_eq!(SheetCommand::parse_ex(&pos.to_a1()), Some(SheetCommand::Goto(pos)));
+            prop_assert_eq!(SheetEx::parse(&pos.to_a1()).map(SheetEx::command), Some(SheetCommand::Goto(pos)));
             let lower = format!("goto {}", pos.to_a1().to_ascii_lowercase());
-            prop_assert_eq!(SheetCommand::parse_ex(&lower), Some(SheetCommand::Goto(pos)));
+            prop_assert_eq!(SheetEx::parse(&lower).map(SheetEx::command), Some(SheetCommand::Goto(pos)));
         }
     }
 }

@@ -8,6 +8,8 @@
 //! 読み替えると今の表の動きと違ってしまう少しのキーは、表を引く前に見る（[`meaning`]）。
 //!
 //! キーガイド（[`Table::key_guide`]。`guide`）も同じ表から作り、読み替えられる行だけを出す。
+//!
+//! 表が受け付けた行は、使った割り当て（[`Table::used`]）として覚える（テキストの Vim と同じ鍵で使用回数に数える）。
 
 mod guide;
 pub(super) mod ledger;
@@ -16,14 +18,14 @@ use std::iter;
 
 use super::motion::{Motion, first_row, last_row};
 use super::operator::Operator;
-use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect};
+use super::{Caret, FindRequest, Mode, Selection, Shape, Step, Table, TableEffect, TableUse};
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, MAX_COUNT, Modifier};
 use crate::pattern::Direction;
-use crate::vim::CommandLineKind;
 use crate::vim::keymap::{
     self, Binding, Bound, InsertAt, KeyCommand, Lead, Leader, PutSide, TabMove, VimKey, VisualKind,
 };
+use crate::vim::{CommandLineKind, UsePlace};
 
 /// 入力途中のキー（`2d3` `dg` など）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -359,6 +361,8 @@ impl Step<'_, '_> {
         let Some(key) = bound.and_then(|bound| translated(bound, place)) else {
             return false;
         };
+        // 表を引いた Normal の場所の行として数える（打った場所によらず、Normal の行が効く）
+        self.note_key(key, None, VimKey::Control(ch), keymap::Place::Normal);
         self.run(
             key,
             Pending {
@@ -385,13 +389,36 @@ impl Step<'_, '_> {
             _ => {}
         }
         let settings = &self.table.settings;
-        let key = self.table.place().and_then(|place| {
+        let found = self.table.place().and_then(|place| {
             meaning(settings.bindings, &settings.leader, pending.lead, ch, place)
+                .map(|key| (key, place))
         });
-        match key {
-            Some(key) => self.run(key, pending),
+        match found {
+            Some((key, place)) => {
+                self.note_key(key, pending.lead, VimKey::Char(ch), place);
+                self.run(key, pending);
+            }
             None => self.table.pending = Pending::default(),
         }
+    }
+
+    /// 表で引いて受け付けた行（前置き `lead`・キー `chord`・引いた場所 `place`）を使った（[`Table::used`]）。
+    /// `<Leader>` とそのあとのキーは表の行でないので数えない（呼んだアプリのコマンドで数える）
+    fn note_key(
+        &mut self,
+        key: TableMeaning,
+        lead: Option<Lead>,
+        chord: VimKey,
+        place: keymap::Place,
+    ) {
+        if matches!(key, TableMeaning::Lead(Lead::Leader) | TableMeaning::App(_)) {
+            return;
+        }
+        self.note_use(TableUse::Key {
+            lead,
+            chord,
+            place: UsePlace::of(place),
+        });
     }
 
     /// 読み替えたキーを当てる。前置きなら打ちかけに足して続きを待ち、そうでなければ打ちかけを捨ててから当てる

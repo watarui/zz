@@ -61,12 +61,12 @@ use crate::sheet::sort_query::Sorted;
 use crate::sheet::{CellPos, Quotes, Rect, Sheet};
 use crate::transform::edit::TextEdit;
 use crate::user_text::UserText;
-use crate::vim::keymap::{self, Binding, Leader, PutSide};
-use crate::vim::{ModeKind, TabRequest};
+use crate::vim::keymap::{self, Binding, Lead, Leader, PutSide, VimKey};
+use crate::vim::{ModeKind, TabRequest, UsePlace};
 
 use super::document::Access;
 use operator::Register;
-pub use sheet_command::{SHEET_EX_COMMANDS, SheetCommand, SheetExEntry};
+pub use sheet_command::{SHEET_EX_COMMANDS, SheetCommand, SheetEx, SheetExEntry};
 use sync::{After, Return};
 use vim_keys::Pending;
 pub use vim_keys::ledger::{
@@ -177,8 +177,8 @@ pub enum TableEvent<'a> {
     Filtered,
     /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableAction::Sort`] と同じ）
     SortByKeys(&'a SortKeys),
-    /// 表に対する操作（Ex コマンドの `:B11` など）
-    Command(SheetCommand),
+    /// `:` で打った表のコマンド（`:B11` `:goto B11`）
+    Ex(SheetEx),
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -219,6 +219,22 @@ pub enum TableEffect {
     NotifySorted(Sorted),
     /// アプリのコマンドを呼ぶ（`<Leader>` のあとのキー）
     RunApp(CommandId),
+}
+
+/// 直前の [`Table::handle`] で走った、キーの割り当ての表の行か、表表示でだけ読む Ex コマンドの一覧の行
+/// （[`Table::used`]）。Shell が使用回数に数える。依頼（[`TableEffect`]）には入れない（テキストの Vim の
+/// [`crate::vim::VimUse`] と同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TableUse {
+    /// キーの割り当ての表（テキストの Vim と同じ表）の行（前置き・キー）を、その場所で打った。テキストの Vim と
+    /// 同じ鍵（[`crate::vim::VimUse::Key`]）で数える
+    Key {
+        lead: Option<Lead>,
+        chord: VimKey,
+        place: UsePlace,
+    },
+    /// 表表示でだけ読む Ex コマンドの一覧（[`SHEET_EX_COMMANDS`]）の行の名前（[`SheetEx::name`]）
+    SheetEx(&'static str),
 }
 
 /// 入力欄を開いたときのカーソル
@@ -358,6 +374,8 @@ pub struct Table {
     leaving: Option<Return>,
     /// 当たった置き換えの前のテキストとカーソル（新しいものが後ろ）。元に戻したときに戻る先
     returns: Vec<Return>,
+    /// 直前の [`Table::handle`] で走った行（[`Table::used`]）
+    used: Option<TableUse>,
 }
 
 impl Default for Table {
@@ -379,6 +397,7 @@ impl Table {
             after: None,
             leaving: None,
             returns: Vec::new(),
+            used: None,
         }
     }
 
@@ -413,8 +432,22 @@ impl Table {
         matches!(self.mode, Mode::Editing { .. })
     }
 
+    /// 直前の [`Table::handle`] で走った、キーの割り当ての表の行か、表表示でだけ読む Ex コマンドの一覧の行（なければ
+    /// `None`。1 回の `handle` で高々 1 つ）。Shell は `handle` のたびに読んで数える。
+    ///
+    /// キーは、テキストの Vim と同じ表を引いて、表が受け付けた行（読み替えられない行は受け付けずに捨てるので
+    /// 入らない）。打った場所で数え、Ctrl と文字のキーは、表を引く Normal の場所で数える（表ではモードによらず同じに
+    /// 効く）。前置き（`g` `]` `[`）も入る。入らないもの: 回数・表のための矢印や Tab や Enter などのキー・セルを
+    /// 書いている途中のキー・Vim を使わないときのキー・`<Leader>` とそのあとのキー（呼んだアプリのコマンドで数える）。
+    /// 表にはキーを打ち直す再生（`.`・マクロ）がないので、入るのはいつも打ったキー
+    #[must_use]
+    pub fn used(&self) -> Option<TableUse> {
+        self.used
+    }
+
     /// 起きたことを受け取って状態を進め、画面への依頼を返す
     pub fn handle(&mut self, event: TableEvent<'_>, view: &View<'_>) -> Reaction {
+        self.used = None;
         // 表が縮んでいたら、カーソルと選択の起点を表の中に戻す
         self.cursor = view.sheet.clamp(self.cursor);
         if let Mode::Visual { anchor, .. } = &mut self.mode {
@@ -463,7 +496,7 @@ impl Step<'_, '_> {
             TableEvent::Opened { offset } => self.opened(offset),
             TableEvent::Filtered => self.filtered(),
             TableEvent::SortByKeys(keys) => self.sort_by(keys),
-            TableEvent::Command(command) => self.run_command(command),
+            TableEvent::Ex(ex) => self.run_ex(ex),
         }
         true
     }
@@ -486,6 +519,11 @@ impl Step<'_, '_> {
 
     fn notify(&mut self, notice: Notice) {
         self.out.push(TableEffect::Notify(notice));
+    }
+
+    /// 割り当ての表の行か、表表示の Ex コマンドの一覧の行を使った（[`Table::used`]）
+    fn note_use(&mut self, used: TableUse) {
+        self.table.used = Some(used);
     }
 
     /// テキストを書き換えられるか。できなければ理由を知らせる（書き換える操作はどれも最初にこれを見る）

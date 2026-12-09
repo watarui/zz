@@ -2,6 +2,7 @@
 //!
 //! 画面の代わりをする [`Harness`] が、返った依頼を当てる: 置き換えはテキストに当てて
 //! [`TableEvent::TextChanged`] を返し、入力欄への文字入力（受け取らなかったキー）は下書きに入れる。
+//! 使った割り当て（[`Table::used`]）は、Shell と同じく `handle` のたびに依頼を当てる前に読んで `uses` に足す。
 
 use std::mem;
 
@@ -37,6 +38,8 @@ struct Harness {
     now: u64,
     /// 1 回の返事に置き換えが 2 つ以上あった
     double_replace: bool,
+    /// 使った割り当て（`handle` のたびに読む）
+    uses: Vec<TableUse>,
 }
 
 impl Harness {
@@ -67,6 +70,7 @@ impl Harness {
             log: Vec::new(),
             now: 0,
             double_replace: false,
+            uses: Vec::new(),
         }
     }
 
@@ -114,7 +118,9 @@ impl Harness {
                 caret,
             },
         };
-        let Reaction::Handled(effects) = self.table.handle(event, &view) else {
+        let reaction = self.table.handle(event, &view);
+        self.uses.extend(self.table.used());
+        let Reaction::Handled(effects) = reaction else {
             return false;
         };
         let replaces = effects
@@ -2154,7 +2160,9 @@ proptest! {
         if read_only {
             table.access = Access::ReadOnly;
         }
-        let state = table.table.clone();
+        let mut state = table.table.clone();
+        // コピーは割り当ての表の行を使わない（直前のキーで使った行は、次の `handle` で消える）
+        state.used = None;
         let copied = copied_markdown(&mut table);
         prop_assert_eq!(&table.text, &text);
         prop_assert_eq!(&table.table, &state);
@@ -2454,8 +2462,8 @@ fn shift_press_after_a_row_selection_extends_from_the_cursor() {
 
 /// `:` のあとに打った文字列を表のコマンドとして読み、表に渡す
 fn go_to(table: &mut Harness, input: &str) {
-    let command = SheetCommand::parse_ex(input).expect("表のコマンド");
-    table.send(TableEvent::Command(command));
+    let ex = SheetEx::parse(input).expect("表のコマンド");
+    table.send(TableEvent::Ex(ex));
 }
 
 #[test]
@@ -2560,5 +2568,168 @@ proptest! {
         prop_assert_eq!(table.cursor(), if inside { (row, column) } else { (1, 1) });
         prop_assert_eq!(table.notices().is_empty(), inside);
         prop_assert_eq!(table.text.as_str(), TABLE);
+    }
+}
+
+// MARK: 使った割り当て（使用回数）
+
+/// 下ごしらえの `setup` を打ってから `keys` を打ったときに使った割り当ての鍵（テキストの Vim と同じ鍵。
+/// 表表示の Ex コマンドは `:` と一覧の行の名前）
+fn uses_after(mut table: Harness, setup: &str, keys: &str) -> Vec<String> {
+    table.keys(setup);
+    table.uses.clear();
+    table.keys(keys);
+    table.uses.iter().map(|used| use_name(*used)).collect()
+}
+
+fn use_name(used: TableUse) -> String {
+    match used {
+        TableUse::Key { lead, chord, place } => {
+            crate::vim::VimUse::Key { lead, chord, place }.usage_name()
+        }
+        TableUse::SheetEx(name) => format!(":{name}"),
+    }
+}
+
+/// `keys` を打ったときに使った割り当ての鍵
+fn table_uses(keys: &str) -> Vec<String> {
+    uses_after(Harness::new(TABLE), "", keys)
+}
+
+/// 表が受け付けたキーは、テキストの Vim と同じ鍵になる: 回数は数えない。オペレータのあとのキーはオペレータのあとの
+/// 場所（`dd` の 2 つ目の `d` も `d` の行）。前置き（`gg` の 1 つ目の `g`）も数える。Ctrl と文字は表を引く Normal の
+/// 場所で数える
+#[test]
+fn table_keys_name_the_rows_they_ran() {
+    assert_eq!(table_uses("2dd"), ["N d", "O d"]);
+    assert_eq!(table_uses("dj"), ["N d", "O j"]);
+    assert_eq!(table_uses("gg"), ["N g", "N gg"]);
+    assert_eq!(table_uses("gt"), ["N g", "N gt"]);
+    assert_eq!(table_uses("]b"), ["N ]", "N ]b"]);
+    assert_eq!(table_uses("vjd"), ["N v", "V j", "V d"]);
+    assert_eq!(table_uses("Vy"), ["N V", "V y"]);
+    assert_eq!(table_uses("<C-d>"), ["N Ctrl-D"]);
+    assert_eq!(table_uses("v<C-d>"), ["N v", "N Ctrl-D"]);
+    assert_eq!(table_uses("x"), ["N x"]);
+    assert_eq!(table_uses(":"), ["N :"]);
+    assert_eq!(
+        table_uses("ix<Esc>"),
+        ["N i"],
+        "セルを書いている途中のキーは数えない"
+    );
+}
+
+/// 表が受け付けないキーは数えない: 回数・表のための矢印や Enter や Tab・Esc・読み替えられない割り当て
+/// （1 文字待ち・テキストオブジェクト）・前置きのあとの数字・Vim を使わないときのキー
+#[test]
+fn keys_the_table_does_not_take_name_no_row() {
+    for keys in [
+        "3",
+        "<Down><Right>",
+        "<S-Down>",
+        "<Tab>",
+        "<Esc>",
+        "<PgDn>",
+        "<Del>",
+        "fz",
+    ] {
+        assert_eq!(table_uses(keys), Vec::<String>::new(), "{keys:?}");
+    }
+    assert_eq!(table_uses("g3"), ["N g"], "前置きのあとの数字");
+    assert_eq!(
+        table_uses("di"),
+        ["N d"],
+        "テキストオブジェクトは受け付けない"
+    );
+    assert_eq!(
+        table_uses("d<C-r>"),
+        ["N d", "N Ctrl-R"],
+        "Ctrl のキーは打ちかけを捨てて、Normal の行を引く"
+    );
+    let plain = uses_after(Harness::plain(TABLE), "", "hjkldd<Esc>");
+    assert_eq!(plain, Vec::<String>::new(), "Vim を使わないとき");
+    // 書き始めたセルに打つ文字は、入力欄が受ける
+    assert_eq!(
+        uses_after(Harness::new(TABLE), "a", "dd<Esc>"),
+        Vec::<String>::new()
+    );
+}
+
+/// `<Leader>` とそのあとのキーは数えない（呼んだアプリのコマンドで数える）。オペレータのあとの `<Leader>` のキー
+/// （何もしない）も数えない
+#[test]
+fn leader_keys_name_no_row_in_the_table() {
+    assert_eq!(uses_after(with_leader(' '), "", " f"), Vec::<String>::new());
+    assert_eq!(uses_after(with_leader(' '), "", "vj f"), ["N v", "V j"]);
+    assert_eq!(uses_after(with_leader(' '), "", "d "), ["N d"]);
+    assert_eq!(uses_after(with_leader(','), "", ",fj"), ["N j"]);
+}
+
+/// 表表示の Ex コマンドは、読んだ一覧の行の名前で入る（`goto` のあとの小文字も同じ行）。表の外のセルでも、打った
+/// コマンドは数える
+#[test]
+fn sheet_ex_commands_name_their_rows() {
+    let mut table = Harness::new(TABLE);
+    for input in ["C3", "goto b2", "D9"] {
+        go_to(&mut table, input);
+    }
+    let names: Vec<String> = table.uses.iter().map(|used| use_name(*used)).collect();
+    assert_eq!(names, [":B11", ":goto B11", ":B11"]);
+}
+
+/// 1 回の `handle` で入るのは高々 1 つで、キーでない出来事（押す・テキストの変化・絞り込み）では入らない。
+/// 前の `handle` で入ったものは、次の `handle` で消える
+#[test]
+fn one_handle_names_one_row_at_most() {
+    let mut table = Harness::new(TABLE);
+    table.keys("j");
+    assert!(table.table.used().is_some());
+    table.press(2, 2);
+    assert_eq!(table.table.used(), None);
+    table.filter("a");
+    assert_eq!(table.table.used(), None);
+    table.keys("dd");
+    assert_eq!(
+        table.uses.len(),
+        3,
+        "j と dd（テキストの変化の知らせでは入らない）"
+    );
+}
+
+proptest! {
+    /// 表で数えた鍵は、どれも使用回数の表が並べる鍵（割り当ての表のどこかの行の、打てる場所の鍵）になる
+    /// （一覧にない名前に回らない）
+    #[test]
+    fn keys_counted_in_the_table_land_on_listed_rows(
+        keys in prop::collection::vec(
+            prop::sample::select(vec![
+                "h", "j", "k", "l", "w", "b", "e", "0", "$", "G", "g", "t", "T", "]", "[", "B",
+                "d", "y", "c", "x", "s", "D", "Y", "p", "P", "v", "V", "o", "O", "u", "n", "N",
+                ":", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-r>", "<C-v>", "<Esc>", "2", " ",
+            ]),
+            0..12,
+        ),
+        leader in any::<bool>(),
+    ) {
+        let table = if leader { with_leader(' ') } else { Harness::new(TABLE) };
+        let settings_leader = table.table.settings.leader.clone();
+        let listed: std::collections::BTreeSet<String> = crate::vim::keymap::VIM
+            .iter()
+            .flat_map(|binding| {
+                crate::app::key_ledger::typed_places(binding, &settings_leader)
+                    .into_iter()
+                    .map(move |place| {
+                        use_name(TableUse::Key {
+                            lead: binding.lead,
+                            chord: binding.chord,
+                            place: crate::vim::UsePlace::of(place),
+                        })
+                    })
+            })
+            .collect();
+        let names = uses_after(table, "", &keys.concat());
+        for name in names {
+            prop_assert!(listed.contains(&name), "{}", name);
+        }
     }
 }

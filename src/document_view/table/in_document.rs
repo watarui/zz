@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
-use zz_core::app::table::{FindRequest, Settings, SheetCommand, TableAction, TableEvent};
+use zz_core::app::table::{FindRequest, Settings, SheetEx, TableAction, TableEvent};
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
@@ -288,7 +288,7 @@ impl DocumentView {
         self.table_event(TableEvent::Located { offset }, window, cx);
     }
 
-    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`SheetCommand::parse_ex`]）なら、表が受けて true。
+    /// `:` で決めた文字列が表のコマンド（`:B11` `:goto B11`。[`SheetEx::parse`]）なら、表が受けて true。
     /// Vim のコマンドラインは実行せずに閉じる（開く前のモードとカーソルに戻ってから、表がセルへ動く）。
     /// 表表示でない・表のコマンドでなければ false（テキストの Vim に渡す。`:B11` は今までどおり読めないコマンド）
     pub(in crate::document_view) fn table_ex(
@@ -300,18 +300,18 @@ impl DocumentView {
         let Some(pane) = self.body.table().cloned() else {
             return false;
         };
-        let Some(command) = SheetCommand::parse_ex(text) else {
+        let Some(ex) = SheetEx::parse(text) else {
             return false;
         };
         self.send_to_vim(vim::Event::CommandLineCancelled, window, cx);
-        let handled = self.table_event(TableEvent::Command(command), window, cx);
+        let handled = self.table_event(TableEvent::Ex(ex), window, cx);
         // 打った文字は利用者の文字なので trace の行にだけ書く（debug には着いた先のセルだけ）
         let cursor = pane.read(cx).position();
         log::debug!("table.ex_read cursor={cursor}");
         log::trace!(
             "table.ex_read text={} command={} cursor={cursor}",
             crate::logger::value(text.trim()),
-            crate::logger::value(format_args!("{command:?}"))
+            crate::logger::value(format_args!("{:?}", ex.command()))
         );
         handled
     }
