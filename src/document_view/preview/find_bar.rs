@@ -6,7 +6,8 @@
 //! - 一致: すべての一致をテーマの `warning` で薄く、今の一致を濃く塗る（上流の `TextViewState::set_range_highlights`。
 //!   レイアウトを変えずに文字の後ろを塗る）。今の一致へは `reveal_range` でプレビューを送る
 //! - 選択: 状態機械が「選んでいる所」として読むのは、今の一致（`PreviewMatches::found`）か、マウスで選んだ文字
-//!   （開くときと「選択で検索」が検索語にする）。下に隠したエディタの選択は動かさない
+//!   （開くときと「選択で検索」が検索語にする）。一致を選んだら、マウスで選んだ文字の選択は消す（エディタで一致を
+//!   選ぶと前の選択が一致に替わるのと同じく、選んでいる所を今の一致にする）。下に隠したエディタの選択は動かさない
 //! - 置換: 欄とボタンはいつものまま見せて打てるが、置き換えは断って「プレビューはテキストを変えない」と知らせる
 //!   （貼り付けや元に戻すと同じ知らせ）
 //! - 描いた文字が変わったら（大きいテキストは裏で読む・読み直した）探し直す
@@ -16,6 +17,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::{RangeHighlight, RenderedText};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::{App, Context, Entity, Subscription, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::find::FindEvent;
@@ -64,6 +66,14 @@ impl PreviewPane {
             .searched
             .as_ref()
             .is_none_or(|(searched, _)| *searched != self.state.read(cx).rendered_text())
+    }
+
+    /// 状態機械が選んだ一致を、今の一致にする。マウスで選んだ文字の選択は消す（エディタで一致を選ぶと、前の選択が
+    /// 一致に替わるのと同じ。残すと [`Self::find_selection`] がいつも選んだ所を渡し、Enter・`n` `N` が選んだ所から
+    /// 探し直して、同じ一致から動かない）
+    fn choose_match(&mut self, found: Range<usize>, cx: &mut App) {
+        self.matches.found = Some(found);
+        self.state.update(cx, TextViewState::clear_selection);
     }
 
     /// 状態機械に渡す選択: マウスで選んだ文字があればそれ（描いた文字の範囲）、なければ今の一致
@@ -150,7 +160,7 @@ impl DocumentView {
         {
             match effect {
                 FindBarEffect::Select(range) => {
-                    pane.update(cx, |pane, _| pane.matches.found = Some(range));
+                    pane.update(cx, |pane, cx| pane.choose_match(range, cx));
                     moved = true;
                 }
                 FindBarEffect::Replace { .. } => {

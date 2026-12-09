@@ -451,6 +451,77 @@ fn a_large_text_is_searched_once_it_is_read(cx: &mut TestAppContext) {
     assert_eq!(count(&view, cx).0, 1000);
 }
 
+/// `BOLD`（一致が 2 つ）をプレビューで開き（`select_all` なら、すべてを選んでから）、`/bold` と打ってから Enter・
+/// Esc（バーを閉じる）・`n`・`n`・`N` と打つ。打つたびの一致の数と今の一致の番号
+fn go_through_bold(
+    cx: &mut TestAppContext,
+    select_all: bool,
+) -> (Vec<(usize, Option<usize>)>, Option<String>) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    scroll_top(&view, cx);
+    if select_all {
+        press(cx, &primary("a"));
+    }
+    let counts = ["/bold", "<enter>", "<esc>", "n", "n", "N"]
+        .into_iter()
+        .map(|typed| {
+            keys(cx, typed);
+            count(&view, cx)
+        })
+        .collect();
+    (counts, found_text(&view, cx))
+}
+
+/// 打つたびの一致の数と番号: 打つと 1 つ目、Enter で 2 つ目、Esc で閉じてもそのまま、`n` `n` `N` でめぐる
+const THROUGH_BOLD: [(usize, Option<usize>); 6] = [
+    (2, Some(0)),
+    (2, Some(1)),
+    (2, Some(1)),
+    (2, Some(0)),
+    (2, Some(1)),
+    (2, Some(0)),
+];
+
+/// 何も選ばずに探すと、Enter・`n` `N` で一致をめぐる（すべてを選んでから探すときの対照）
+#[gpui_kit::test]
+fn enter_and_n_go_through_the_matches_without_a_selection(cx: &mut TestAppContext) {
+    let (counts, found) = go_through_bold(cx, false);
+    assert_eq!(counts, THROUGH_BOLD);
+    assert_eq!(found.as_deref(), Some("bold"));
+}
+
+/// すべてを選んでから探しても、Enter・`n` `N` は今の一致から次の一致へ進む（選んだ所から探し直して、同じ一致に
+/// 止まらない）。一致を選んだら、プレビューの選択は消す（エディタで一致を選ぶと、前の選択が一致に替わるのと同じ）
+#[gpui_kit::test]
+fn enter_and_n_go_through_the_matches_after_selecting_all(cx: &mut TestAppContext) {
+    let (counts, found) = go_through_bold(cx, true);
+    assert_eq!(counts, THROUGH_BOLD);
+    assert_eq!(found.as_deref(), Some("bold"));
+}
+
+/// 一致を選んだら、プレビューの中で選んでいた文字の選択は消える（選んでいる所が一致に替わる）
+#[gpui_kit::test]
+fn choosing_a_match_clears_the_selection_in_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    scroll_top(&view, cx);
+    press(cx, &primary("a"));
+    assert_ne!(preview_selection(&view, cx), "");
+    keys(cx, "/bold");
+    assert_eq!(preview_selection(&view, cx), "");
+}
+
+/// プレビューの中で選んでいる文字
+fn preview_selection(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| {
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        pane.read(cx).selected_text(cx)
+    })
+}
+
 /// `n` は、まだ何も探していなければ検索バーを開く
 #[gpui_kit::test]
 fn n_without_a_pattern_opens_the_find_bar(cx: &mut TestAppContext) {
