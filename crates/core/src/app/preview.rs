@@ -9,6 +9,8 @@
 //! | `Ctrl-d` / `Ctrl-u` | 半画面下 / 上へ |
 //! | `Space` `PageDown` `Ctrl-f` / `PageUp` `Ctrl-b` | 1 画面下 / 上へ |
 //! | `gg` `Home` / `G` `End` | 先頭 / 末尾へ |
+//! | `/` | 検索バーを開く（探すのは描いた文字） |
+//! | `n` / `N` | 次 / 前の一致へ |
 //! | `q` | プレビューをやめる（使い捨てのタブなら閉じる。決めるのは Shell） |
 //! | `:` | Vim のコマンドラインを開く（Vim を使うときだけ） |
 //! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
@@ -21,6 +23,7 @@ pub mod blocks;
 use std::borrow::Cow;
 
 use crate::key::{Key, KeyInput, Modifier, Reaction};
+use crate::pattern::Direction;
 use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
 
 /// キーガイドを開く / 閉じるキー（ステータスバーの案内にも出す。プレビューでは `<Leader>` が効かないので、
@@ -45,6 +48,8 @@ pub const KEYS: &[(&[&str], &str)] = &[
     // `g` の待ちのキーガイドに `gg` だけを出せるよう、先頭と末尾は分けて書く
     (&["gg", "Home"], crate::text!("Go to the top")),
     (&["G", "End"], crate::text!("Go to the bottom")),
+    (&["/"], crate::text!("Open the Find Bar")),
+    (&["n", "N"], crate::text!("Next / previous match")),
     (
         &["q"],
         crate::text!("Back to the text (closes the Keys tab)"),
@@ -113,6 +118,10 @@ pub enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewEffect {
     Scroll(Scroll),
+    /// 検索バーを開く（`/`）
+    Find,
+    /// 次 / 前の一致へ（`n` / `N`）
+    FindNext(Direction),
     /// プレビューをやめる（`q`）
     Leave,
     /// Vim のコマンドラインを開く（`:`）
@@ -149,6 +158,13 @@ impl PreviewKeys {
             }
             (Modifier::None, Key::Home) => scroll(Scroll::Top),
             (Modifier::None, Key::Char('G') | Key::End) => scroll(Scroll::Bottom),
+            (Modifier::None, Key::Char('/')) => Reaction::Handled(vec![PreviewEffect::Find]),
+            (Modifier::None, Key::Char('n')) => {
+                Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Forward)])
+            }
+            (Modifier::None, Key::Char('N')) => {
+                Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Backward)])
+            }
             (Modifier::None, Key::Char('q')) => Reaction::Handled(vec![PreviewEffect::Leave]),
             (Modifier::None, Key::Char(':')) => Reaction::Handled(vec![PreviewEffect::CommandLine]),
             (Modifier::None, Key::Char('?')) => Reaction::Handled(vec![PreviewEffect::KeyGuide]),
@@ -246,6 +262,24 @@ mod tests {
         assert_eq!(
             keys.handle(key(Key::Char('g'))),
             Reaction::Handled(Vec::new())
+        );
+    }
+
+    /// `/` は検索バーを開き、`n` / `N` は次 / 前の一致へ
+    #[test]
+    fn slash_opens_the_find_bar_and_n_moves_between_matches() {
+        let mut keys = PreviewKeys::default();
+        assert_eq!(
+            keys.handle(key(Key::Char('/'))),
+            Reaction::Handled(vec![PreviewEffect::Find])
+        );
+        assert_eq!(
+            keys.handle(key(Key::Char('n'))),
+            Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Forward)])
+        );
+        assert_eq!(
+            keys.handle(key(Key::Char('N'))),
+            Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Backward)])
         );
     }
 

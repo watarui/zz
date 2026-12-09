@@ -1,5 +1,6 @@
 //! Markdown のプレビュー: 切り替え（キー・`<Leader>m`・`:set preview`・メニューの Action）、Markdown でないタブ、
-//! プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、キーの台帳のような使い捨てのタブ。
+//! プレビューのキー（スクロール・`q`・打っても変わらない）、コピー、キーの台帳のような使い捨てのタブ、
+//! 開く・閉じるときに見ていた所を保つこと、プレビューの中の検索（`/` `n` `N` と検索バー）。
 //!
 //! キーの意味（どのキーでどれだけ動くか）は `zz_core::app::preview` のテスト。プレビューのキーガイド（`?`・F1・
 //! `g` の待ち）は `key_guide` の UI テスト。
@@ -274,9 +275,18 @@ fn the_text_does_not_change_while_previewing(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), edited);
     keys(cx, ":s/Title/Name/<enter>");
     assert_eq!(text(&view, cx), edited);
-    // 検索・置換のバーは開かない（一致を見せる所がない）
+    // 置換のバーは開くが、置き換えは断る
     act(cx, OpenReplace);
-    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    keys(cx, "itle");
+    keys(cx, "<tab>Name<enter>");
+    assert_eq!(text(&view, cx), edited);
+    assert_eq!(
+        message(&view, cx),
+        ("The preview does not change the text".to_string(), true)
+    );
+    crate::test_support::click(cx, "replace-all");
+    assert_eq!(text(&view, cx), edited);
     assert!(previews(&view, cx));
 }
 
@@ -310,42 +320,106 @@ fn vim_edits_in_the_preview_touch_neither_registers_nor_external_commands(cx: &m
     assert!(!previews(&view, cx));
 }
 
-/// 検索バーはプレビューでは開かず、テキストに戻る道（`q`）を知らせる
-#[gpui_kit::test]
-fn the_find_notice_tells_how_to_leave_the_preview(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
-    press(cx, toggle_key());
-    act(cx, OpenFind);
-    assert_eq!(
-        message(&view, cx).0,
-        "Find works in the text: press q to leave the preview"
-    );
+/// 検索バーの一致の数と今の一致の番号
+fn count(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, Option<usize>) {
+    view.read_with(cx, |view, _| {
+        let machine = view.find.machine();
+        (machine.matches().len(), machine.current())
+    })
 }
 
-/// `q` でタブが閉じる使い捨てのタブ（キーの台帳）では、検索の知らせは切り替えのコマンドを案内する
+/// プレビューの今の一致の、描いた文字
+fn found_text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        pane.read(cx).found_text(cx)
+    })
+}
+
+const BOLD: &str = "# Title\n\nSome **bold** text.\n\nMore bold.\n";
+
+/// プレビューの `/` は検索バーを開き、描いた文字（`**bold**` は `bold`）を探す
 #[gpui_kit::test]
-fn the_find_notice_of_a_disposable_tab_names_the_toggle(cx: &mut TestAppContext) {
+fn slash_opens_the_find_bar_and_finds_the_rendered_text(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    keys(cx, "/");
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    assert!(previews(&view, cx));
+    keys(cx, "bold");
+    assert_eq!(count(&view, cx), (2, Some(0)));
+    assert_eq!(found_text(&view, cx).as_deref(), Some("bold"));
+    // 描いていない印は見つからない
+    keys(cx, "<bs><bs><bs><bs>**bold");
+    assert_eq!(count(&view, cx), (0, None));
+    assert_eq!(text(&view, cx), BOLD);
+}
+
+/// 検索のアクション（メニュー・Cmd-F）も、使い捨てのタブ（キーの台帳）でも、プレビューの中を探す。Enter・次を検索・
+/// `n` `N` で一致をめぐり、下に隠したエディタの選択は動かさない
+#[gpui_kit::test]
+fn enter_find_next_and_n_go_through_the_matches(cx: &mut TestAppContext) {
     let (view, cx) = open_disposable(cx);
+    let before = super::selected(&view, cx);
     act(cx, OpenFind);
-    assert_eq!(
-        message(&view, cx).0,
-        "Find works in the text: use Toggle Markdown Preview to leave the preview"
-    );
+    keys(cx, "t");
+    let (total, _) = count(&view, cx);
+    assert!(total >= 3, "{total}");
+    keys(cx, "<enter>");
+    assert_eq!(count(&view, cx), (total, Some(1)));
+    act(cx, FindNext);
+    assert_eq!(count(&view, cx), (total, Some(2)));
+    // Esc でバーを閉じても、`n` `N` で動ける
+    keys(cx, "<esc>");
+    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
+    keys(cx, "N");
+    assert_eq!(count(&view, cx), (total, Some(1)));
+    // 大文字小文字は区別しない（バーの既定）
+    let found = found_text(&view, cx).unwrap_or_default();
+    assert!(found.eq_ignore_ascii_case("t"), "{found}");
+    keys(cx, "n");
+    assert_eq!(count(&view, cx), (total, Some(2)));
+    assert_eq!(super::selected(&view, cx), before);
+    assert!(previews(&view, cx));
 }
 
-/// プレビューでは、次・前を検索と選択で検索も、下に隠したエディタの選択を動かさずに知らせる
+/// 一致へ動くと、プレビューをその一致まで送る
 #[gpui_kit::test]
-fn find_next_in_the_preview_only_tells(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.md", "a\na\na\n", |_| {});
-    keys(cx, "/a<enter>");
+fn moving_to_a_match_scrolls_the_preview(cx: &mut TestAppContext) {
+    let notes = long_notes(200) + "The needle.\n";
+    let (view, cx) = open(cx, "a.md", &notes, |_| {});
     press(cx, toggle_key());
-    let before = super::selected(&view, cx);
-    act(cx, FindNext);
-    assert_eq!(super::selected(&view, cx), before);
-    assert_eq!(
-        message(&view, cx).0,
-        "Find works in the text: press q to leave the preview"
-    );
+    frames(cx);
+    assert_eq!(scroll_top(&view, cx).0, 0);
+    keys(cx, "/needle<enter>");
+    frames(cx);
+    let (top, _) = scroll_top(&view, cx);
+    assert!(top > 150, "{top}");
+    assert_eq!(found_text(&view, cx).as_deref(), Some("needle"));
+}
+
+/// 大きいテキスト（上流が裏で読む）でも、読み終えたら描いた文字で探し直す
+#[gpui_kit::test]
+fn a_large_text_is_searched_once_it_is_read(cx: &mut TestAppContext) {
+    let notes = long_notes(1000);
+    assert!(notes.len() > 8 * 1024);
+    let (view, cx) = open(cx, "a.md", &notes, without_vim);
+    act(cx, OpenFind);
+    keys(cx, "Paragraph");
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(count(&view, cx).0, 1000);
+}
+
+/// `n` は、まだ何も探していなければ検索バーを開く
+#[gpui_kit::test]
+fn n_without_a_pattern_opens_the_find_bar(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    keys(cx, "n");
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
 }
 
 /// プレビューのまま読み直す（`:e!`）と、テキストもプレビューも新しくなり、読んだ埋め込みの画像は捨てる
@@ -382,15 +456,20 @@ fn select_next_occurrence_in_the_preview_only_tells(cx: &mut TestAppContext) {
     );
 }
 
-/// プレビューにするとき、開いていた検索バーは閉じる
+/// プレビューにしても開いていた検索バーは閉じず、描いた文字で探し直す。テキストに戻ると、テキストで探し直す
 #[gpui_kit::test]
-fn opening_the_preview_closes_the_find_bar(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.md", NOTES, |_| {});
+fn the_find_bar_stays_open_across_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "**a** **a**\n", without_vim);
     act(cx, OpenFind);
-    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    keys(cx, "**a");
+    assert_eq!(count(&view, cx).0, 2);
     press(cx, toggle_key());
-    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
     assert!(previews(&view, cx));
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    assert_eq!(count(&view, cx).0, 0);
+    press(cx, toggle_key());
+    assert!(!previews(&view, cx));
+    assert_eq!(count(&view, cx).0, 2);
 }
 
 /// プレビューでの貼り付け・切り取りは、テキストを変えず、元に戻すや `:s` と同じく知らせる
@@ -505,6 +584,22 @@ fn opening_shows_the_cursor_block_at_the_height_the_line_was_seen(cx: &mut TestA
     press(cx, toggle_key());
     let (top, count) = item_top(&view, cx, 50);
     assert_eq!(count, 200);
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+/// 大きいテキスト（上流が裏で読む）でも、読み終えてから同じ所に見せる
+#[gpui_kit::test]
+fn opening_a_large_text_waits_until_it_is_read(cx: &mut TestAppContext) {
+    let notes = long_notes(1000);
+    assert!(notes.len() > 8 * 1024);
+    let (view, cx) = open(cx, "a.md", &notes, |_| {});
+    keys(cx, "1501Gzt");
+    let height = cursor_height(&view, cx);
+    press(cx, toggle_key());
+    let (top, count) = item_top(&view, cx, 750);
+    assert_eq!(count, 1000);
     let top = top.expect("ブロックが見えている");
     let line_height = cx.update(|window, _| f32::from(window.line_height()));
     assert!((top - height).abs() <= line_height, "{top} {height}");

@@ -294,6 +294,36 @@ impl FindBarView {
         bar_effects
     }
 
+    /// [`Self::handle`] の、探す相手（`text`）と選択（`selection`）を渡す版（プレビューは描いた文字で探す）
+    pub(super) fn handle_in<T: TextSource + ?Sized>(
+        &mut self,
+        event: FindEvent<'_>,
+        text: &T,
+        selection: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<DocumentView>,
+    ) -> Vec<FindBarEffect> {
+        let mut bar_effects = Vec::new();
+        for effect in self.machine.handle(event, text, selection) {
+            match effect {
+                FindEffect::FocusField(field) => self.focus_field(field, window, cx),
+                FindEffect::Beep => {}
+                FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
+                FindEffect::Replace { range, text } => {
+                    bar_effects.push(FindBarEffect::Replace { range, text });
+                }
+                FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
+                FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
+            }
+        }
+        bar_effects
+    }
+
+    /// 検索語（プレビューの `n` が、まだ何も探していないときにバーを開くのに読む）
+    pub(super) fn pattern(&self) -> &str {
+        self.machine.pattern()
+    }
+
     /// 検索語の入力欄に今の検索語を入れ（開くときに選択から検索語を決めたことがある）、`field` の欄に
     /// フォーカスを置いて全体を選ぶ
     fn focus_field(&self, field: Field, window: &mut Window, cx: &mut App) {
@@ -344,6 +374,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Verdict {
+        // プレビューでは描いた文字を探す（`preview/find_bar.rs`）
+        if self.shows_preview() {
+            return self.run_find_in_preview(event, window, cx);
+        }
         let _span = crate::instrument::span("find.handle");
         let text = (&self.text_copy, self.document.generation());
         let state_before = self.find.state();
@@ -498,17 +532,14 @@ impl DocumentView {
         self.open_bar(window, cx);
     }
 
-    /// バーを開いて検索欄にフォーカスする。プレビューでは開かず知らせる。2 文字で跳ぶ途中ならやめる
+    /// バーを開いて検索欄にフォーカスする（プレビューでも開き、描いた文字を探す）。2 文字で跳ぶ途中ならやめる
     /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻ると札が残ったまま、次の 1 打で跳んでしまう）
     fn open_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuses_find_in_preview(cx) {
-            return;
-        }
         self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::Show, window, cx);
     }
 
-    /// プレビューで見せているなら、検索をせずにテキストに戻る道を知らせる（一致を見せる所がなく、下に隠したエディタの
+    /// プレビューで見せているなら、次の同じ語を選ばずにテキストに戻る道を知らせる（下に隠したエディタの
     /// 選択を黙って動かさない）。知らせたら true。`q` でタブが閉じる使い捨てのタブ（キーの台帳）では、切り替えの
     /// コマンドを案内する
     pub(super) fn refuses_find_in_preview(&mut self, cx: &mut Context<Self>) -> bool {
@@ -536,9 +567,6 @@ impl DocumentView {
     }
 
     pub(super) fn find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuses_find_in_preview(cx) {
-            return;
-        }
         self.send_find(FindEvent::Next(Direction::Forward), window, cx);
     }
 
@@ -548,9 +576,6 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.refuses_find_in_preview(cx) {
-            return;
-        }
         self.send_find(FindEvent::Next(Direction::Backward), window, cx);
     }
 
@@ -560,9 +585,6 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.refuses_find_in_preview(cx) {
-            return;
-        }
         self.send_find(FindEvent::UseSelection, window, cx);
         self.find.fill_pattern(window, cx);
     }

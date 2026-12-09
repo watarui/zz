@@ -451,8 +451,12 @@ impl MatchMarks {
 
 impl DocumentView {
     /// 何を塗るか: バーを開いていればバーの一致、閉じていれば Vim の検索（Vim OFF・`:noh` のあと・
-    /// まだ探していないなら何も塗らない）
+    /// まだ探していないなら何も塗らない）。プレビューの間は何も塗らない（エディタは下に隠していて、バーの一致は
+    /// 描いた文字の範囲）
     fn match_mark_source(&self, cx: &App) -> Option<Source> {
+        if self.shows_preview() {
+            return None;
+        }
         if self.find.is_open() {
             return Some(Source::Bar);
         }

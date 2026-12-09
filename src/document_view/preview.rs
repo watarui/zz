@@ -17,6 +17,9 @@
 //!   プレビューで見えている所の上端のブロックに当たる行へカーソルを置き、エディタの上の方に見せる（末尾まで送って
 //!   いたら最後の行、先頭なら先頭の行。開いたときから動かしていなければカーソルは動かさない）。行とブロックの対応は
 //!   Core の [`BlockLines`]
+//! - 検索: いつもの検索バー（`/`・`n` `N`・Cmd-F / Ctrl-F）で、描いた文字を探す（[`find_bar`]）
+
+mod find_bar;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,10 +50,11 @@ use super::editor::editor_background;
 use super::key_input::key_input;
 use super::notices::Severity;
 use super::{Body, DocumentView, DocumentViewEvent};
-use crate::actions::TogglePreview;
+use crate::actions::{OpenFind, TogglePreview};
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::i18n::t;
 use crate::rope_text::RopeText;
+use find_bar::PreviewMatches;
 
 /// 読みやすい本文の幅。これより広いときは、左右の余白を広げて真ん中に置く
 const READING_WIDTH: Pixels = px(820.);
@@ -77,6 +81,8 @@ pub(super) struct PreviewPane {
     blocks: BlockLines,
     /// 開いたときに見せる所と、そのあと動かしたか
     anchor: Anchor,
+    /// 検索バーで探した一致（描いた文字で探す）
+    matches: PreviewMatches,
 }
 
 /// 開いたときに見せる所（[`PreviewPane::settle`]）と、そのあと動かしたか（[`PreviewPane::seen_line`]）
@@ -154,6 +160,7 @@ impl PreviewPane {
             embedded: EmbeddedImages::default(),
             blocks,
             anchor,
+            matches: PreviewMatches::default(),
         }
     }
 
@@ -261,6 +268,7 @@ impl PreviewPane {
         self.embedded = EmbeddedImages::default();
         self.blocks = BlockLines::of(text);
         self.anchor = Anchor::Unknown;
+        self.matches.forget_found();
         self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
@@ -502,10 +510,6 @@ impl DocumentView {
         let _span = crate::instrument::span("preview.open");
         // テキストの側は Normal モードにしておく（戻ったときに、書きかけの状態が残らないように）
         self.reset_vim_to_normal(window, cx);
-        // 検索・置換のバーは閉じる（一致を見せる所がなく、置換はテキストを変える）。フォーカスは下で合わせ直す
-        if self.find.is_open() {
-            self.send_find(FindEvent::Hide, window, cx);
-        }
         let text = self.text(cx);
         let folder = self.preview_folder();
         let columns = ColumnColors::current(&self.config, cx);
@@ -513,7 +517,9 @@ impl DocumentView {
         let (line, height) = self.cursor_line_and_height(cx);
         let cursor = (line, height.unwrap_or_default());
         let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cursor, cx));
-        self.body = Body::Preview(pane);
+        self.body = Body::Preview(pane.clone());
+        // 開いている検索バーは閉じず、描いた文字で探し直す
+        self.start_preview_find(&pane, window, cx);
         // キーガイドはテキストのキーのものなので、作り直す（キーを通らないメニューからの切り替えでも、一覧を
         // テキストでの置き場所のまま残さない）
         self.restart_key_guide();
@@ -532,6 +538,10 @@ impl DocumentView {
         // キーガイドはプレビューのキーのものなので、作り直す（開くときと同じ）
         self.restart_key_guide();
         self.reset_vim_to_normal(window, cx);
+        // 開いている検索バーは、テキストで探し直す
+        if self.find.is_open() {
+            self.send_find(FindEvent::TextChanged, window, cx);
+        }
         // プレビューで見ていた所の行へカーソルを置いて見せる
         if let Some((line, position)) = seen {
             self.place_cursor_at_line(line, position, window, cx);
@@ -626,6 +636,10 @@ impl DocumentView {
                 PreviewEffect::Scroll(scroll) => {
                     pane.read(cx).scroll(scroll, window, cx);
                     pane.update(cx, |_, cx| cx.notify());
+                }
+                PreviewEffect::Find => self.open_find(&OpenFind, window, cx),
+                PreviewEffect::FindNext(direction) => {
+                    self.send_find(FindEvent::Next(direction), window, cx);
                 }
                 PreviewEffect::Leave if self.is_disposable() => {
                     cx.emit(DocumentViewEvent::CloseRequested);
