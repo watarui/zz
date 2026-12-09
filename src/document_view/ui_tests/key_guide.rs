@@ -1052,16 +1052,11 @@ fn click_hint(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 右端の案内は、Linux は F1、macOS は `Space ?`（Mac の F1 は fn が要る）。押しても一覧を開き、もう一度押すと閉じる
+/// 右端の案内は、どちらの OS も `Space ?`（F1 も効くが見せない）。押しても一覧を開き、もう一度押すと閉じる
 #[gpui_kit::test]
 fn the_status_bar_shows_the_key_and_a_click_opens_the_overview(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
-    let expected = if cfg!(target_os = "macos") {
-        "Space ?"
-    } else {
-        "F1"
-    };
-    assert_eq!(hint(&view, cx).as_deref(), Some(expected));
+    assert_eq!(hint(&view, cx).as_deref(), Some("Space ?"));
     click_hint(cx);
     assert!(overview(&view, cx).is_some());
     assert!(drawn(cx));
@@ -1305,12 +1300,11 @@ fn the_band_in_the_preview_sits_just_above_the_status_bar(cx: &mut TestAppContex
 }
 
 /// プレビューでは `<Leader>` が効かない（Space はページ送り）ので、案内は `<Leader>` のキーの代わりにプレビューの
-/// `?` を出す（macOS は `?`、Linux は F1 のまま）。押すとプレビューのキーの一覧を開く
+/// `?` を出す。押すとプレビューのキーの一覧を開く
 #[gpui_kit::test]
 fn the_status_bar_in_the_preview_shows_the_preview_key(cx: &mut TestAppContext) {
     let (view, cx) = open_preview(cx, NOTES, |_| {});
-    let expected = if cfg!(target_os = "macos") { "?" } else { "F1" };
-    assert_eq!(hint(&view, cx).as_deref(), Some(expected));
+    assert_eq!(hint(&view, cx).as_deref(), Some("?"));
     click_hint(cx);
     let sections = overview(&view, cx).expect("the overview is shown");
     assert_eq!(titles(&sections), [PREVIEW_TITLE]);

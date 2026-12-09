@@ -47,15 +47,11 @@ pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
 
-/// 右端の案内に出す、キーガイドを開くキー（`leader` は `Space ?`、`shortcut` は `F1`）。
-/// macOS は `<Leader>` のほうを出す（Mac のキーボードの F1 は、fn を押さないと明るさのキーになる）。
-/// 出すほうを割り当てていなければもう片方を、どちらもなければ出さない
+/// 右端の案内に出す、キーガイドを開くキー（`leader` は `Space ?`、`shortcut` は `F1`）。どちらの OS も `<Leader>`
+/// のほうを出す（F1 はそのまま効くが見せない。Mac のキーボードの F1 は fn が要るので、そろえて `<Leader>` に）。
+/// `<Leader>` のキーを割り当てていなければ F1 を、どちらもなければ出さない
 fn key_guide_keys(leader: Option<String>, shortcut: Option<String>) -> Option<String> {
-    if cfg!(target_os = "macos") {
-        leader.or(shortcut)
-    } else {
-        shortcut.or(leader)
-    }
+    leader.or(shortcut)
 }
 
 /// どこでも（文脈なしで）`action` を呼ぶアプリのショートカットの名前（`F1`。続けて打つキーは空白で区切る）
@@ -324,17 +320,12 @@ mod tests {
         assert_eq!(status_text("2d".to_string(), Some("Saved")), "2d  Saved");
     }
 
-    /// キーガイドの案内は、macOS は `<Leader>` のキー、ほかは F1 を出し、出すほうがなければもう片方を出す
+    /// キーガイドの案内は、どちらの OS も `<Leader>` のキーを出し、なければ F1 を出す
     #[test]
-    fn the_key_guide_hint_prefers_the_leader_on_macos_and_f1_elsewhere() {
+    fn the_key_guide_hint_prefers_the_leader() {
         let leader = || Some("Space ?".to_string());
         let f1 = || Some("F1".to_string());
-        let preferred = if cfg!(target_os = "macos") {
-            "Space ?"
-        } else {
-            "F1"
-        };
-        assert_eq!(key_guide_keys(leader(), f1()).as_deref(), Some(preferred));
+        assert_eq!(key_guide_keys(leader(), f1()), leader());
         assert_eq!(key_guide_keys(leader(), None), leader());
         assert_eq!(key_guide_keys(None, f1()), f1());
         assert_eq!(key_guide_keys(None, None), None);
