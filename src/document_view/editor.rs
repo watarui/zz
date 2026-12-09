@@ -512,6 +512,7 @@ impl DocumentView {
         };
         let range = range.start.min(len)..range.end.min(len);
         self.editor.update(cx, |state, cx| {
+            let _span = crate::instrument::span("editor.replace");
             state.set_selected_range(range.clone(), cx);
             state.replace(text.to_string(), window, cx);
         });

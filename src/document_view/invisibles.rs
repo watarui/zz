@@ -81,6 +81,7 @@ pub(super) fn blank_cells(
     blanks: &[Blank],
     space: Pixels,
 ) -> Option<Vec<BlankCell>> {
+    let _span = crate::instrument::span("invisibles.cells");
     let text = RopeText(state.text());
     let input = state.input_bounds();
     let line_height = state.line_height()?;

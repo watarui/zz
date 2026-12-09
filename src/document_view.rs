@@ -429,6 +429,7 @@ impl DocumentView {
 impl DocumentView {
     /// テキストが変わった
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _span = crate::instrument::span("document.text_changed");
         // 先に付帯情報に知らせて版を上げる。そのあとで全文を借りる表の索引・検索バー・不可視文字が、
         // 新しい版の写しを 1 つだけ作って共有する
         self.forget_text_copy();
@@ -801,7 +802,15 @@ impl DocumentView {
                 let top_margin = div().h(px(6.)).flex_none().bg(editor_background(cx));
                 (
                     Some(top_margin),
-                    Some(editor.into_any_element()),
+                    Some(
+                        // エディタコンポーネントの配置と描画（中にスパンを置けないので外から測る）
+                        crate::instrument::element::timed(
+                            editor,
+                            "editor.prepaint",
+                            "editor.paint",
+                        )
+                        .into_any_element(),
+                    ),
                     overlays.into_iter().flatten().collect(),
                 )
             }

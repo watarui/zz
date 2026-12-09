@@ -250,6 +250,7 @@ impl DocumentView {
         Some(
             canvas(
                 move |_, _, cx| {
+                    let _span = crate::instrument::span("cursor.prepaint");
                     let state = state.read(cx);
                     let caret = state.range_to_bounds(&(offset..offset))?;
                     // 文字の幅（全角・タブ）。折り返しの境目などで同じ行にないときは半角の幅

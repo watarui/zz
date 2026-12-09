@@ -344,6 +344,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Verdict {
+        let _span = crate::instrument::span("find.handle");
         let text = (&self.text_copy, self.document.generation());
         let state_before = self.find.state();
         let logged = LoggedEvent::of(&event);

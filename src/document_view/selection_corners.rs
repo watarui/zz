@@ -98,6 +98,7 @@ impl DocumentView {
         Some(
             canvas(
                 move |_, window, cx| {
+                    let _span = crate::instrument::span("selection.corners");
                     layout_shapes(state.read(cx), &ranges, block, space, window, cx)
                 },
                 move |_, layout, window, _| {

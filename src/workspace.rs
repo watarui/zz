@@ -933,6 +933,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 1 フレーム分（ここから、ウインドウの中身を描き終えるまで）を `frame` として測る
+        let frame_started = std::time::Instant::now();
         crate::instrument::frame_drawn();
         if let Some(content) = self.selected_content() {
             let title = content.title(cx);
@@ -964,6 +966,7 @@ impl Render for Workspace {
             .children(palette);
         // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）が、影とリサイズの縁は
         // gpui-kit の Root が付ける（ここで包むと 2 重になり、中身が内側へずれる）
-        content
+        crate::instrument::element::timed(content, "workspace.prepaint", "workspace.paint")
+            .since("frame", frame_started)
     }
 }

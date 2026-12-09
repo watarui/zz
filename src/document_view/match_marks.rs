@@ -301,6 +301,7 @@ impl MatchMarks {
         generation: u64,
         colors: Colors,
     ) -> Option<Drawn> {
+        let _span = crate::instrument::span("match_marks.plan");
         let rows = state.visible_row_range()?;
         let drawn = self.drawn.borrow();
         let lines = drawn
