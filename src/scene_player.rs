@@ -18,8 +18,12 @@
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
-//!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。画面のスレッドが止まった回数
-//!   （`perf.stall`）は、落とさずに `result.txt` に書く
+//!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
+//!   1 つでもあれば落とす（`result.txt` には行の頭だけを書く）。画面のスレッドが止まった回数（`perf.stall`）は、
+//!   落とさずに `result.txt` に書く
+//! - 利用者の文字（`zz_core::user_text`）: 中身を見せているかを `result.txt` に書く（`user text: hidden` /
+//!   `revealed`）。見せるのはログが `trace` のときだけなので、細かさと合わなければ場面を始めない（場面のビルドに
+//!   `zz-core` の `test-support` が混ざった・切り替えが壊れた、を見つける。混ざると `never_log` の見張りが効かない）
 //! - ウインドウの大きさは `resize`、ほかのアプリの書き込みは `copy` で変える
 //! - `HOME`（と、あれば `XDG_CONFIG_HOME` などの置き場）が一時フォルダ（[`std::env::temp_dir`]）の中でなければ
 //!   流さない。場面は設定・セッションを書き換えるので、ふだんの置き場で流すと利用者の設定を壊す
@@ -103,7 +107,7 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     crate::instrument::started();
     crate::logger::init();
     let mut report = Report::new(&scene);
-    match Player::start(&scene, &requests) {
+    match check_user_text(&mut report).and_then(|()| Player::start(&scene, &requests)) {
         Ok(mut player) => {
             if let Err(error) = player.play(&scene, out, &mut report) {
                 let _ = writeln!(report.text, "ABORT {error}");
@@ -117,6 +121,26 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     }
     report.finish(out);
     Ok(report.passed())
+}
+
+/// 利用者の文字（`zz_core::user_text`）の中身を見せているかを `result.txt` に書き、ログの細かさと合っているかを
+/// 確かめる（見せるのは `trace` のときだけ）。合わなければ `Err`（場面を始めない）
+fn check_user_text(report: &mut Report) -> Result<(), String> {
+    let revealed = zz_core::user_text::is_revealed();
+    let level = log::max_level();
+    let _ = writeln!(
+        report.text,
+        "user text: {}",
+        if revealed { "revealed" } else { "hidden" }
+    );
+    match (revealed, level == log::LevelFilter::Trace) {
+        (true, false) => Err(format!(
+            "user text is revealed though the log level is {level}: the scene build must not have \
+             zz-core's test-support, and only the trace level reveals it"
+        )),
+        (false, true) => Err("user text is hidden though the log level is trace".to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// 設定・データの置き場を決める環境変数のうち、`HOME` のほかに見るもの（あれば `HOME` より先に使われる）
@@ -165,8 +189,12 @@ struct Report {
     aborted: Option<String>,
     /// `allow_log` の手順で許した ERROR の行
     allowances: Vec<Allowance>,
+    /// ログに 1 度も出てはならない目印（場面の頭の `never_log`）
+    never_log: Vec<String>,
     /// ログにあった、許していない ERROR の行の数（場面の終わりに数える）
     errors: usize,
+    /// ログにあった、`never_log` の目印を含む行の数（場面の終わりに数える）
+    leaks: usize,
     /// 画面のスレッドが止まり始めた回数（場面の終わりに数える。場面は落とさない）
     stalls: usize,
 }
@@ -179,13 +207,15 @@ impl Report {
             done: 0,
             aborted: None,
             allowances: Vec::new(),
+            never_log: scene.never_log.clone(),
             errors: 0,
+            leaks: 0,
             stalls: 0,
         }
     }
 
     fn passed(&self) -> bool {
-        self.failed == 0 && self.aborted.is_none() && self.errors == 0
+        self.failed == 0 && self.aborted.is_none() && self.errors == 0 && self.leaks == 0
     }
 
     fn summary(&self) -> String {
@@ -196,6 +226,9 @@ impl Report {
         };
         if self.errors > 0 {
             let _ = write!(summary, ", {} ERROR line(s) in the log", self.errors);
+        }
+        if self.leaks > 0 {
+            let _ = write!(summary, ", {} never_log line(s) in the log", self.leaks);
         }
         if self.stalls > 0 {
             let _ = write!(summary, ", {} stall(s)", self.stalls);
@@ -211,7 +244,7 @@ impl Report {
         });
     }
 
-    /// ログの ERROR の行と止まった回数を確かめて書く（[`log_check`]）
+    /// ログの ERROR の行・`never_log` の目印を含む行と、止まった回数を確かめて書く（[`log_check`]）
     fn check_log(&mut self) {
         let log = current_log();
         let checked = log_check::check(&log, &self.allowances);
@@ -222,6 +255,21 @@ impl Report {
             let _ = writeln!(self.text, "ok    allowed ERROR: {}", line.trim_start());
         }
         self.errors = checked.errors.len();
+        // 目印を含む行は、行の頭だけを書く（行の残りは zz.log で見る）
+        for mark in &self.never_log {
+            let leaks = log_check::leaks(&log, mark);
+            if leaks.is_empty() {
+                let _ = writeln!(self.text, "ok    never_log {mark:?}");
+            }
+            for leak in &leaks {
+                let _ = writeln!(
+                    self.text,
+                    "FAIL  never_log {mark:?} in zz.log line {}: {}",
+                    leak.line, leak.head
+                );
+            }
+            self.leaks += leaks.len();
+        }
         self.stalls = checked.stalls;
         let _ = writeln!(
             self.text,

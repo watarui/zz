@@ -6,6 +6,8 @@
 //!   許す: 1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行で、その文字列を含むもの
 //! - 画面のスレッドが止まり始めた行（[`STALL_STARTED`]）は、場面を落とさずに数える（GPU のない機械の描画では、
 //!   製品の不具合でなくても止まりうるため）
+//! - 場面の頭の `never_log` の目印を含む行は、どの細かさの行でも 1 つでもあれば場面を落とす（[`leaks`]。
+//!   利用者の文字に見立てた目印が、ログに出ていないことの見張り）
 
 /// ERROR の行の、細かさの欄（zz のログの行の形は `起動からの秒 細かさ 出どころ: 本文`）
 const ERROR_LEVEL: &str = "ERROR";
@@ -59,6 +61,49 @@ pub fn check<'a>(log: &'a str, allowances: &[Allowance]) -> LogCheck<'a> {
     checked
 }
 
+/// `never_log` の目印を含んだ行 1 つ（[`leaks`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leak<'a> {
+    /// ログの何行目か（1 から数える）
+    pub line: usize,
+    /// 行の頭（起動からの秒・細かさ・出どころと、本文の頭の語 = 出来事の名前）。`result.txt` に書くもの。目印のほかの
+    /// 文字を写さないよう、本文の 2 つ目の語からあとと、目印からあとは入れない。頭のない行（複数行の本文の続き）は空
+    pub head: &'a str,
+}
+
+/// ログ全体のうち、`mark` を含む行（場面の頭の `never_log`）
+#[must_use]
+pub fn leaks<'a>(log: &'a str, mark: &str) -> Vec<Leak<'a>> {
+    log.lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(mark))
+        .map(|(index, line)| Leak {
+            line: index + 1,
+            head: head_of(line, mark),
+        })
+        .collect()
+}
+
+/// 行の頭（[`Leak::head`]）
+fn head_of<'a>(line: &'a str, mark: &str) -> &'a str {
+    let Some(colon) = line.find(": ").filter(|_| starts_with_seconds(line)) else {
+        return "";
+    };
+    let body = colon + 2;
+    let end = line[body..]
+        .find(' ')
+        .map_or(line.len(), |space| body + space);
+    let end = line.find(mark).map_or(end, |at| end.min(at));
+    line[..end].trim_start()
+}
+
+/// ログの行の頭の語が、起動からの秒か（複数行の本文の続きの行は、頭が秒でない）
+fn starts_with_seconds(line: &str) -> bool {
+    line.split_whitespace()
+        .next()
+        .is_some_and(|seconds| seconds.parse::<f64>().is_ok())
+}
+
 /// ログの今の行の数（手順を始めるときに数え、次の `allow_log` がそこからあとを許す）
 #[must_use]
 pub fn line_count(log: &str) -> usize {
@@ -67,11 +112,7 @@ pub fn line_count(log: &str) -> usize {
 
 /// ERROR の行か（頭の語が秒で、細かさの欄（2 つ目の語）が ERROR。複数行の本文の続きの行は、頭が秒でないので当たらない）
 fn is_error(line: &str) -> bool {
-    let mut words = line.split_whitespace();
-    words
-        .next()
-        .is_some_and(|seconds| seconds.parse::<f64>().is_ok())
-        && words.next() == Some(ERROR_LEVEL)
+    starts_with_seconds(line) && line.split_whitespace().nth(1) == Some(ERROR_LEVEL)
 }
 
 #[cfg(test)]
@@ -130,5 +171,53 @@ name  ERROR  1
         assert_eq!(check(log, &[]), LogCheck::default());
         assert_eq!(line_count(log), 3);
         assert_eq!(line_count(""), 0);
+    }
+
+    #[test]
+    fn never_log_finds_every_line_with_the_mark() {
+        let log = "\
+     0.010 INFO  zz::file: file.opened name=note.md
+     0.020 DEBUG zz::workspace::persist: session.line_endings_reread_failed path=\"/tmp/ZZCANARY-dir/note.md\"
+     0.030 TRACE zz::document_view::vim_effects: vim.handled Key(KeyInput { key: Char('Z') }) Insert -> [Insert(\"ZZCANARY typed\")]
+     0.040 WARN  gpui::window: ZZCANARY at the head
+name  ZZCANARY  1
+";
+        let found = leaks(log, "ZZCANARY");
+        assert_eq!(
+            found,
+            [
+                Leak {
+                    line: 2,
+                    head: "0.020 DEBUG zz::workspace::persist: session.line_endings_reread_failed"
+                },
+                Leak {
+                    line: 3,
+                    head: "0.030 TRACE zz::document_view::vim_effects: vim.handled"
+                },
+                // 目印より前まで
+                Leak {
+                    line: 4,
+                    head: "0.040 WARN  gpui::window: "
+                },
+                // 頭のない行（複数行の本文の続き）は、頭を書かない
+                Leak { line: 5, head: "" },
+            ]
+        );
+        // 行の頭には、目印のほかの文字（フォルダの名前・打った文字）を入れない
+        assert!(found.iter().all(|leak| !leak.head.contains("ZZCANARY")
+            && !leak.head.contains("/tmp")
+            && !leak.head.contains("typed")));
+    }
+
+    #[test]
+    fn never_log_passes_a_log_without_the_mark() {
+        let log = "     0.010 DEBUG zz::file: file.opened name=note.md\n";
+        assert_eq!(leaks(log, "ZZCANARY"), []);
+        assert_eq!(leaks("", "ZZCANARY"), []);
+        // 大文字と小文字は区別する（目印はそのまま探す）
+        assert_eq!(
+            leaks("     0.010 DEBUG zz::x: a.b text=zzcanary\n", "ZZCANARY"),
+            []
+        );
     }
 }
