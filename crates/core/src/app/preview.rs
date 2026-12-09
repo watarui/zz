@@ -16,9 +16,15 @@
 //! | `?` | キーガイド（このキーの一覧）を開く / 閉じる（帯はテキストと同じ。出すのは Shell） |
 //! | `<Leader>`（既定は Space） | テキストと同じく、次の 1 文字でアプリのコマンドを呼ぶ（`<Leader>?` でキーガイド、`<Leader>m` でテキストへ） |
 //!
-//! キーの台帳の表（[`KEYS`]）から、キーガイドも作る: 一覧（[`key_guide_overview`]）は表をそのまま 1 段に、
-//! `g` の待ち（[`PreviewKeys::key_guide`]）は表の `g` で始まるキー（`gg`）の続きを、`<Leader>` の待ちはテキストと同じ
-//! コマンドの一覧を並べる。
+//! キーの表（[`KEYS`]）が正本で、キーの台帳の節も、キーガイドも、キーを受け取るのもこの表から引く（表にキーを足せば、
+//! 台帳とキーガイドに出て、打てば効く）:
+//! - キーガイドの一覧（[`key_guide_overview`]）は表をそのまま 1 段に、`g` の待ち（[`PreviewKeys::key_guide`]）は
+//!   表の `g` で始まるキー（`gg`）の続きを並べる
+//! - [`PreviewKeys::handle`] は、打ったキーを台帳の書き方（`j` `Ctrl-D` `PageDown`。`g` のあとなら `gg`）にして
+//!   表を引く。`g` を打って続きを待つのは、表に `g` で始まるキーがあるとき
+//!
+//! 表で決まらないものは表から引かない: `<Leader>`（行はあるが、打つキーと次の 1 文字で呼ぶコマンドはテキストと同じ
+//! 設定から引く。待ちのキーガイドもテキストと同じコマンドの一覧）と、打ちかけの `g` をやめる Esc（台帳に出さない）。
 
 pub mod blocks;
 
@@ -27,7 +33,7 @@ use std::borrow::Cow;
 use crate::command::CommandId;
 use crate::key::{Key, KeyInput, Modifier, Reaction};
 use crate::pattern::Direction;
-use crate::vim::keymap::{Leader, VimKey};
+use crate::vim::keymap::{self, Leader, VimKey};
 use crate::vim::{GuideEntry, GuideSection, KeyGuide, Place, Waiting, overview};
 
 /// キーガイドを開く / 閉じるキー（`<Leader>` を使わないとき、ステータスバーの案内に出す。`<Leader>?` も効く）
@@ -36,34 +42,181 @@ pub const KEY_GUIDE_KEY: &str = "?";
 /// キーの台帳での `<Leader>` の書き方（[`KEYS`]）
 pub const LEADER_KEY: &str = "<Leader>";
 
-/// キーの台帳とキーガイドに出す、プレビューのキー（キーと、何をするか。英語の `crate::text!`）。
-/// どのキーも [`PreviewKeys::handle`] が受け取る（テストで見張る）
-pub const KEYS: &[(&[&str], &str)] = &[
-    (
-        &["j", "k", "Down", "Up"],
+/// プレビューのキーの表。キーの台帳とキーガイドに出し（行ごとに、キーと何をするか）、[`PreviewKeys::handle`] が
+/// 打ったキーを引く
+pub const KEYS: &[PreviewKeyRow] = &[
+    row(
+        &[
+            scroll("j", Scroll::Down(Step::Line)),
+            scroll("k", Scroll::Up(Step::Line)),
+            scroll("Down", Scroll::Down(Step::Line)),
+            scroll("Up", Scroll::Up(Step::Line)),
+        ],
         crate::text!("Scroll down / up a line"),
     ),
-    (
-        &["Ctrl-D", "Ctrl-U"],
+    row(
+        &[
+            scroll("Ctrl-D", Scroll::Down(Step::HalfPage)),
+            scroll("Ctrl-U", Scroll::Up(Step::HalfPage)),
+        ],
         crate::text!("Scroll down / up half a screen"),
     ),
-    (
-        &["PageDown", "Ctrl-F", "PageUp", "Ctrl-B"],
+    row(
+        &[
+            scroll("PageDown", Scroll::Down(Step::Page)),
+            scroll("Ctrl-F", Scroll::Down(Step::Page)),
+            scroll("PageUp", Scroll::Up(Step::Page)),
+            scroll("Ctrl-B", Scroll::Up(Step::Page)),
+        ],
         crate::text!("Scroll down / up a screen"),
     ),
     // `g` の待ちのキーガイドに `gg` だけを出せるよう、先頭と末尾は分けて書く
-    (&["gg", "Home"], crate::text!("Go to the top")),
-    (&["G", "End"], crate::text!("Go to the bottom")),
-    (&["/"], crate::text!("Open the Find Bar")),
-    (&["n", "N"], crate::text!("Next / previous match")),
-    (
-        &["q"],
+    row(
+        &[scroll("gg", Scroll::Top), scroll("Home", Scroll::Top)],
+        crate::text!("Go to the top"),
+    ),
+    row(
+        &[scroll("G", Scroll::Bottom), scroll("End", Scroll::Bottom)],
+        crate::text!("Go to the bottom"),
+    ),
+    row(
+        &[key("/", PreviewEffect::Find)],
+        crate::text!("Open the Find Bar"),
+    ),
+    row(
+        &[
+            key("n", PreviewEffect::FindNext(Direction::Forward)),
+            key("N", PreviewEffect::FindNext(Direction::Backward)),
+        ],
+        crate::text!("Next / previous match"),
+    ),
+    row(
+        &[key("q", PreviewEffect::Leave)],
         crate::text!("Back to the text (closes the Keys tab)"),
     ),
-    (&[":"], crate::text!("Vim command line (with Vim on)")),
-    (&[LEADER_KEY], crate::text!("App commands, as in the text")),
-    (&[KEY_GUIDE_KEY], crate::text!("Key Guide")),
+    row(
+        &[key(":", PreviewEffect::CommandLine)],
+        crate::text!("Vim command line (with Vim on)"),
+    ),
+    row(
+        &[RowKey {
+            name: LEADER_KEY,
+            does: Does::Leader,
+        }],
+        crate::text!("App commands, as in the text"),
+    ),
+    row(
+        &[key(KEY_GUIDE_KEY, PreviewEffect::KeyGuide)],
+        crate::text!("Key Guide"),
+    ),
 ];
+
+/// プレビューのキーの表の 1 行（台帳とキーガイドの一覧の 1 行）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewKeyRow {
+    /// 行のキー（並べる順）
+    keys: &'static [RowKey],
+    /// 何をするか（英語の `crate::text!`）
+    pub description: &'static str,
+}
+
+impl PreviewKeyRow {
+    /// 行のキーの、台帳での書き方（並べる順）
+    #[must_use]
+    pub fn names(&self) -> Vec<&'static str> {
+        self.keys.iter().map(|key| key.name).collect()
+    }
+}
+
+/// 表の行のキー 1 つ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowKey {
+    /// 台帳での書き方（`j` `Ctrl-D` `PageDown` `gg`）。[`typed_name`] が打ったキーをこの書き方にして引く
+    name: &'static str,
+    does: Does,
+}
+
+/// 表のキーを打ったときにすること
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Does {
+    /// この依頼を返す
+    Effect(PreviewEffect),
+    /// `<Leader>`: 打つキーも、次の 1 文字で呼ぶコマンドも設定で決まるので、表からは引かない
+    /// （[`PreviewKeys::handle`] がテキストと同じ `<Leader>` の設定から引く）
+    Leader,
+}
+
+/// 表の行
+const fn row(keys: &'static [RowKey], description: &'static str) -> PreviewKeyRow {
+    PreviewKeyRow { keys, description }
+}
+
+/// 打つと `effect` を頼むキー
+const fn key(name: &'static str, effect: PreviewEffect) -> RowKey {
+    RowKey {
+        name,
+        does: Does::Effect(effect),
+    }
+}
+
+/// 打つと `scroll` へ動かすキー
+const fn scroll(name: &'static str, scroll: Scroll) -> RowKey {
+    key(name, PreviewEffect::Scroll(scroll))
+}
+
+/// 表のキーをすべて（行の順・行の中の順）
+fn row_keys() -> impl Iterator<Item = &'static RowKey> {
+    KEYS.iter().flat_map(|row| row.keys)
+}
+
+/// 表で `name` と書くキーを打ったときの依頼（表にない・`<Leader>` なら `None`）
+fn effect_of(name: &str) -> Option<PreviewEffect> {
+    row_keys()
+        .find(|key| key.name == name)
+        .and_then(|key| match key.does {
+            Does::Effect(effect) => Some(effect),
+            Does::Leader => None,
+        })
+}
+
+/// 表のキーのうち `g` で始まるもの（`gg`）の、`g` のあとの書き方（`g`）
+fn after_g_name(name: &str) -> Option<&str> {
+    name.strip_prefix('g').filter(|rest| !rest.is_empty())
+}
+
+/// 打ったキーの、台帳での書き方（表のキーと比べて引く）。`lead` は前置き（`g` のあとなら `gg`）。
+/// 書き方があるのは、修飾なしの文字と Ctrl と文字（[`keymap::key_name`] の書き方）と、前置きのないときの修飾なしの
+/// 文字でないキー（[`key_label`]）。`Ctrl-D` は Ctrl と `d` で、Ctrl と大文字（Shell は送らない）は書き方を持たない
+fn typed_name(input: KeyInput, lead: Option<keymap::Lead>) -> Option<String> {
+    let chord = match (input.modifier, input.key) {
+        (Modifier::None, Key::Char(ch)) => VimKey::Char(ch),
+        (Modifier::Control, Key::Char(ch)) if !ch.is_ascii_uppercase() => VimKey::Control(ch),
+        (Modifier::None, key) if lead.is_none() => return key_label(key).map(str::to_string),
+        _ => return None,
+    };
+    Some(keymap::key_name(lead, chord))
+}
+
+/// 文字でないキーの、台帳での書き方（文字のキーは `None`）
+const fn key_label(key: Key) -> Option<&'static str> {
+    Some(match key {
+        Key::Char(_) => return None,
+        Key::Escape => "Esc",
+        Key::Enter => "Enter",
+        Key::Backspace => "Backspace",
+        Key::Tab => "Tab",
+        Key::Delete => "Delete",
+        Key::Left => "Left",
+        Key::Right => "Right",
+        Key::Up => "Up",
+        Key::Down => "Down",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "PageUp",
+        Key::PageDown => "PageDown",
+        Key::F2 => "F2",
+    })
+}
 
 /// プレビューの基本のキーの一覧（F1・[`KEY_GUIDE_KEY`]）: キーの台帳と同じ表を、見出しつきの 1 段にする
 /// （テキストの一覧と同じく、最後に閉じ方を添える）
@@ -71,9 +224,9 @@ pub const KEYS: &[(&[&str], &str)] = &[
 pub fn key_guide_overview() -> KeyGuide {
     let entries = KEYS
         .iter()
-        .map(|(keys, description)| GuideEntry {
-            keys: Cow::Owned(keys.join(" ")),
-            description,
+        .map(|row| GuideEntry {
+            keys: Cow::Owned(row.names().join(" ")),
+            description: row.description,
         })
         .collect();
     KeyGuide {
@@ -89,12 +242,11 @@ pub fn key_guide_overview() -> KeyGuide {
 /// `g` のあとに打てるキー: 表の `g` で始まるキー（`gg`）の続きと、その行の説明
 fn after_g() -> Vec<GuideEntry> {
     KEYS.iter()
-        .flat_map(|&(keys, description)| {
-            keys.iter().filter_map(move |&key| {
-                let rest = key.strip_prefix('g').filter(|rest| !rest.is_empty())?;
+        .flat_map(|row| {
+            row.keys.iter().filter_map(move |key| {
                 Some(GuideEntry {
-                    keys: Cow::Borrowed(rest),
-                    description,
+                    keys: Cow::Borrowed(after_g_name(key.name)?),
+                    description: row.description,
                 })
             })
         })
@@ -157,10 +309,10 @@ pub struct PreviewKeys {
 }
 
 impl PreviewKeys {
-    /// キーを受け取る。受け取らないキーは [`Reaction::PassThrough`]。`leader` はテキストと同じ `<Leader>` の設定
+    /// キーを受け取る。受け取らないキーは [`Reaction::PassThrough`]。`leader` はテキストと同じ `<Leader>` の設定。
+    /// 打ったキーは表（[`KEYS`]）から引く
     pub fn handle(&mut self, input: KeyInput, leader: &Leader) -> Reaction<PreviewEffect> {
         let lead = std::mem::take(&mut self.lead);
-        let scroll = |scroll| Reaction::Handled(vec![PreviewEffect::Scroll(scroll)]);
         let plain = match (input.modifier, input.key) {
             (Modifier::None, Key::Char(ch)) => Some(VimKey::Char(ch)),
             _ => None,
@@ -174,34 +326,23 @@ impl PreviewKeys {
             self.lead = Lead::Leader;
             return Reaction::Handled(Vec::new());
         }
+        // `g` のあとは、まず `g` で始まるキー（`gg`）として引く。表になければ `g` をやめて、そのキーだけで引く
+        if lead == Lead::G
+            && let Some(effect) =
+                typed_name(input, Some(keymap::Lead::G)).and_then(|name| effect_of(&name))
+        {
+            return Reaction::Handled(vec![effect]);
+        }
+        if plain == Some(VimKey::Char('g'))
+            && row_keys().any(|key| after_g_name(key.name).is_some())
+        {
+            self.lead = Lead::G;
+            return Reaction::Handled(Vec::new());
+        }
+        if let Some(effect) = typed_name(input, None).and_then(|name| effect_of(&name)) {
+            return Reaction::Handled(vec![effect]);
+        }
         match (input.modifier, input.key) {
-            (Modifier::None, Key::Char('g')) if lead == Lead::G => scroll(Scroll::Top),
-            (Modifier::None, Key::Char('g')) => {
-                self.lead = Lead::G;
-                Reaction::Handled(Vec::new())
-            }
-            (Modifier::None, Key::Char('j') | Key::Down) => scroll(Scroll::Down(Step::Line)),
-            (Modifier::None, Key::Char('k') | Key::Up) => scroll(Scroll::Up(Step::Line)),
-            (Modifier::Control, Key::Char('d')) => scroll(Scroll::Down(Step::HalfPage)),
-            (Modifier::Control, Key::Char('u')) => scroll(Scroll::Up(Step::HalfPage)),
-            (Modifier::None, Key::PageDown) | (Modifier::Control, Key::Char('f')) => {
-                scroll(Scroll::Down(Step::Page))
-            }
-            (Modifier::None, Key::PageUp) | (Modifier::Control, Key::Char('b')) => {
-                scroll(Scroll::Up(Step::Page))
-            }
-            (Modifier::None, Key::Home) => scroll(Scroll::Top),
-            (Modifier::None, Key::Char('G') | Key::End) => scroll(Scroll::Bottom),
-            (Modifier::None, Key::Char('/')) => Reaction::Handled(vec![PreviewEffect::Find]),
-            (Modifier::None, Key::Char('n')) => {
-                Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Forward)])
-            }
-            (Modifier::None, Key::Char('N')) => {
-                Reaction::Handled(vec![PreviewEffect::FindNext(Direction::Backward)])
-            }
-            (Modifier::None, Key::Char('q')) => Reaction::Handled(vec![PreviewEffect::Leave]),
-            (Modifier::None, Key::Char(':')) => Reaction::Handled(vec![PreviewEffect::CommandLine]),
-            (Modifier::None, Key::Char('?')) => Reaction::Handled(vec![PreviewEffect::KeyGuide]),
             // 打ちかけの `g` をやめる（`<Leader>` は上でやめる）
             (Modifier::None, Key::Escape) => Reaction::Handled(Vec::new()),
             _ => Reaction::PassThrough,
@@ -352,7 +493,10 @@ mod tests {
         );
     }
 
-    /// キーの台帳に出すキーは、どれも受け取る（`gg` は 2 つ続けて）
+    /// キーの台帳に出すキーは、どれも打つとその行に書いた依頼になる（`gg` は 2 つ続けて。`<Leader>` は表では
+    /// 決まらないので `<Leader>?` で、設定のコマンドを呼ぶ）。台帳の書き方を打つキーにするのは、`handle` の
+    /// 読み方（[`typed_name`]）と別に書く（書き間違えたキー・同じ書き方の 2 つ目のキー・`<Leader>` や `g` の待ちに
+    /// 取られるキーを見つける）
     #[test]
     fn every_key_in_the_ledger_is_handled() {
         let input = |name: &str| match name {
@@ -368,24 +512,31 @@ mod tests {
                 None => key(Key::Char(name.chars().last().unwrap())),
             },
         };
-        for (names, _) in KEYS {
-            for name in *names {
+        for row in KEYS {
+            for &RowKey { name, does } in row.keys {
                 let mut keys = PreviewKeys::default();
-                // `gg` は 2 つ続けて、`<Leader>` は `<Leader>?` で
                 let mut typed = vec![input(name)];
-                match *name {
-                    "gg" => typed.push(input(name)),
-                    LEADER_KEY => typed.push(key(Key::Char('?'))),
-                    _ => {}
+                if name == "gg" {
+                    typed.push(input(name));
                 }
+                let expected = match does {
+                    Does::Effect(effect) => effect,
+                    Does::Leader => {
+                        typed.push(key(Key::Char('?')));
+                        PreviewEffect::RunApp(CommandId::ToggleKeyGuide)
+                    }
+                };
                 let reactions: Vec<_> = typed
                     .into_iter()
                     .map(|typed| press(&mut keys, typed))
                     .collect();
-                let last = reactions.last().cloned().unwrap();
+                let (last, before) = reactions.split_last().unwrap();
+                assert_eq!(last, &Reaction::Handled(vec![expected]), "{name}");
                 assert!(
-                    matches!(last, Reaction::Handled(ref effects) if !effects.is_empty()),
-                    "{name}: {last:?}"
+                    before
+                        .iter()
+                        .all(|reaction| reaction == &Reaction::Handled(Vec::new())),
+                    "{name}: {before:?}"
                 );
             }
         }
@@ -416,7 +567,7 @@ mod tests {
             .collect();
         let ledger: Vec<(String, &str)> = KEYS
             .iter()
-            .map(|(keys, description)| (keys.join(" "), *description))
+            .map(|row| (row.names().join(" "), row.description))
             .collect();
         let ledger: Vec<(&str, &str)> = ledger
             .iter()
@@ -452,7 +603,8 @@ mod tests {
         assert_eq!(keys.waiting(), None);
     }
 
-    /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す
+    /// アプリのショートカット（Cmd・Ctrl-Tab など）と、プレビューで使わないキーは渡す。`Ctrl-D` は Ctrl と `d` で、
+    /// Ctrl と `D` は渡す
     #[test]
     fn passes_keys_it_does_not_use() {
         let mut keys = PreviewKeys::default();
@@ -461,9 +613,16 @@ mod tests {
             modifier: Modifier::Primary,
             at: Millis(0),
         };
+        let shifted_down = KeyInput {
+            key: Key::Down,
+            modifier: Modifier::Shift,
+            at: Millis(0),
+        };
         for input in [
             primary,
             ctrl('w'),
+            ctrl('D'),
+            shifted_down,
             key(Key::Tab),
             key(Key::Enter),
             key(Key::Char('x')),

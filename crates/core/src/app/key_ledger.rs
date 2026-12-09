@@ -575,7 +575,7 @@ impl Doc {
         ));
         let rows: Vec<Vec<String>> = super::preview::KEYS
             .iter()
-            .map(|(keys, about)| vec![codes(keys), self.cell(about)])
+            .map(|row| vec![codes(&row.names()), self.cell(row.description)])
             .collect();
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
     }

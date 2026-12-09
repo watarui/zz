@@ -1243,7 +1243,7 @@ fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext
     let listed = section_keys(&sections, PREVIEW_TITLE);
     let ledger: Vec<String> = zz_core::app::preview::KEYS
         .iter()
-        .map(|(keys, _)| keys.join(" "))
+        .map(|row| row.names().join(" "))
         .collect();
     assert_eq!(listed, ledger);
     assert!(drawn(cx));
