@@ -35,6 +35,7 @@ mod mode_badge;
 mod multi_cursor;
 mod normal_mode_selection;
 mod read_only_entries;
+mod reformat;
 mod replace_mode;
 mod right_click_menus;
 mod saving;

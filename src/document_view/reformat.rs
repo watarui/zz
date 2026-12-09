@@ -113,7 +113,7 @@ const fn is_blank(byte: u8) -> bool {
 /// 次の空白でないバイトの所を返す（同じ字の頭なので、文字の境界）。`offset` が空白の上なら、その後ろの最初の
 /// 字へ寄る（文字列の中の空白も数えないので、そこにあったカーソルも後ろの字へ寄る）。後ろに字がなければ
 /// `after` の終わり
-fn same_char(before: &str, offset: usize, after: &str) -> usize {
+pub(super) fn same_char(before: &str, offset: usize, after: &str) -> usize {
     let head = before.as_bytes().get(..offset).unwrap_or(before.as_bytes());
     let preceding = head.iter().filter(|&&byte| !is_blank(byte)).count();
     after
