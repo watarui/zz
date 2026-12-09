@@ -83,8 +83,8 @@ impl Workspace {
                 .ok_or_else(|| t("No text on the clipboard").to_string()),
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
-                if let Err(message) = self.load_deferred(id, window, cx) {
-                    self.show_error(message, cx);
+                if let Err(unopened) = self.load_deferred(id, window, cx) {
+                    self.show_error(unopened.into_message(), cx);
                     return;
                 }
                 let Some(other) = self.content(id).and_then(TabContent::document) else {

@@ -124,6 +124,10 @@ pub trait Host: Send + Sync {
     /// セッションに残した本文を読む（戻したタブが選ばれたとき）
     fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem>;
 
+    /// セッションに残した本文のうち、壊れていて戻せなかったものを `session.broken/` へ移す（次の書き出しで
+    /// 消さない）。返すのは移した先
+    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf>;
+
     /// 最近使ったファイルを読む（ない・読めないときは空）
     fn load_recent(&self, limit: usize) -> RecentFiles;
 
@@ -314,6 +318,10 @@ impl Host for Disk {
 
     fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
         crate::session::read_text(file)
+    }
+
+    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
+        crate::session::keep_text_aside(file)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

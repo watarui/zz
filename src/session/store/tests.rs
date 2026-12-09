@@ -762,6 +762,33 @@ fn texts_of_an_unreadable_session_are_kept_aside() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 戻せなかった本文は 1 つずつ `session.broken/<持ち分>/<ファイル>` へ移せる。そのあとで同じ持ち分を
+/// `session.broken/` へ移すときは、中身を合わせる（先に移したものも、あとの本文も残る）
+#[test]
+fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
+    let dir = temp_dir("kept-alone");
+    let mut finished = Store::new(&dir);
+    finished
+        .persist(&session(vec![
+            untitled(1, live("one", 1, 0)),
+            untitled(2, live("two", 2, 0)),
+        ]))
+        .unwrap();
+    let names = named_texts(&dir);
+    drop(finished);
+    let kept = keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0])).unwrap();
+    assert_eq!(kept, dir.join(BROKEN_FOLDER).join(&names[0]));
+    assert!(!dir.join(TEXT_FOLDER).join(&names[0]).exists());
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    assert!(Store::new(&dir).load(&languages()).is_err());
+    for (name, text) in names.iter().zip(["one", "two"]) {
+        let kept = dir.join(BROKEN_FOLDER).join(name);
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), text);
+    }
+    assert_eq!(text_files(&dir), Vec::<String>::new());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 前の版の zz が今の版の `session.json` を読めずに `session.json.broken` へ移し、版 5 で書いても、移した
 /// `session.json` が指す本文は消さない（移したものを戻せば、そのセッションを読める）
 #[test]

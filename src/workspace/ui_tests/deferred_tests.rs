@@ -572,3 +572,82 @@ fn a_restored_file_tab_without_its_text_opens_the_file_with_a_notice(cx: &mut Te
         "{messages:?}"
     );
 }
+
+/// 戻したタブの本文を今は読めなければ（ないのではない。一時的かもしれない）、タブは開かずに残し、ほかのタブを
+/// 選んで知らせる。本文のファイルは指したままで、もう 1 度選ばれたら読み直す
+#[gpui_kit::test]
+fn a_restored_text_that_cannot_be_read_now_leaves_its_tab_unopened(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_session_text("/s/1.txt", b"one\n")
+            .with_session_text("/s/2.txt", b"two\n"),
+    );
+    host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
+    let tabs = vec![
+        with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n"),
+        with_text_file(untitled(2, ""), "/s/2.txt", 4, "two\n"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected(&workspace, cx), 2);
+    let messages = notices_shown(&workspace, cx);
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("Cannot read the saved text of one now")),
+        "{messages:?}"
+    );
+    wait_for_persist(cx);
+    let kept = host.last_session().unwrap().tabs[0].text.clone();
+    assert!(
+        matches!(&kept, Some(SessionText::File(file)) if file.path() == Path::new("/s/1.txt")),
+        "{kept:?}"
+    );
+    host.set_session_text_error("/s/1.txt", None);
+    act(cx, SelectTab1);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("one\n")
+    );
+}
+
+/// 今は読めない本文のタブしかなければ、そのタブを残したまま空の無題のタブを開いて選ぶ
+#[gpui_kit::test]
+fn a_lone_tab_whose_text_cannot_be_read_now_stays_beside_a_new_untitled_tab(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_session_text("/s/1.txt", b"one\n"));
+    host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
+    let tabs = vec![with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    let ids = tab_ids(&workspace, cx);
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(ids[0], 1);
+    assert_eq!(selected(&workspace, cx), ids[1]);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+}
+
+/// 戻したタブの本文が壊れていたら、本文のファイルを `session.broken/` へ移してから開き、移した先を知らせる
+#[gpui_kit::test]
+fn a_damaged_restored_text_is_kept_aside_when_its_tab_opens(cx: &mut TestAppContext) {
+    let saved = "/data/session/o/1-1.txt";
+    let host = Arc::new(MemoryHost::default().with_session_text(saved, b"on"));
+    let tabs = vec![with_text_file(untitled(1, ""), saved, 4, "on")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("on")
+    );
+    assert_eq!(
+        host.kept_session_text("/data/session.broken/o/1-1.txt")
+            .as_deref(),
+        Some(&b"on"[..])
+    );
+    let messages = notices_shown(&workspace, cx);
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("kept in /data/session.broken/o/1-1.txt")),
+        "{messages:?}"
+    );
+}

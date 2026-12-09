@@ -23,9 +23,9 @@ use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 use zz_core::config::edit::set_string;
 
-use super::Workspace;
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
+use super::{Unopened, Workspace};
 use crate::host::Host;
 use crate::i18n::{t, tf};
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -204,7 +204,8 @@ impl Workspace {
             [id] => *id,
             _ => return Err(t("The settings file is open in more than one tab").to_string()),
         };
-        self.load_deferred(id, window, cx)?;
+        self.load_deferred(id, window, cx)
+            .map_err(Unopened::into_message)?;
         // ファイルを開いているのは文書のタブだけ（差分ビューアにはパスがない）なので、読み込めば画面がある
         // （なければ、開いていないときと同じくディスクに書く）
         let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {

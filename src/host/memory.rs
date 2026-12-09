@@ -73,6 +73,12 @@ pub struct MemoryHost {
     session_text_writes: Mutex<Vec<u128>>,
     /// セッションに残した本文のファイル（場所 → 中身。戻したタブが選ばれたときに読む）
     session_texts: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// 読むと失敗する、セッションに残した本文のファイル（場所 → 失敗の種類）
+    session_text_errors: Mutex<HashMap<PathBuf, std::io::ErrorKind>>,
+    /// `session.broken/` へ移した本文のファイル（移した先 → 中身）
+    kept_session_texts: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// セッションに残した本文を `session.broken/` へ移せない
+    session_texts_unmovable: Mutex<bool>,
     /// 最後に書き出された最近使ったファイル
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
@@ -290,6 +296,25 @@ impl MemoryHost {
     pub fn with_session_text(self, path: &str, bytes: &[u8]) -> Self {
         lock(&self.session_texts).insert(PathBuf::from(path), bytes.to_vec());
         self
+    }
+
+    /// セッションに残した本文のファイルを、読むと `error` で失敗するようにする（`None` なら直す）
+    pub fn set_session_text_error(&self, path: &str, error: Option<std::io::ErrorKind>) {
+        let mut errors = lock(&self.session_text_errors);
+        match error {
+            Some(error) => errors.insert(PathBuf::from(path), error),
+            None => errors.remove(Path::new(path)),
+        };
+    }
+
+    /// セッションに残した本文を `session.broken/` へ移せるか
+    pub fn set_session_texts_movable(&self, movable: bool) {
+        *lock(&self.session_texts_unmovable) = !movable;
+    }
+
+    /// `session.broken/` へ移した本文のファイルの中身
+    pub fn kept_session_text(&self, path: &str) -> Option<Vec<u8>> {
+        lock(&self.kept_session_texts).get(Path::new(path)).cloned()
     }
 
     /// 本文を書いたタブの ID（セッションを書き出すたびに、本文が変わったタブだけ。書いた順）
@@ -692,11 +717,27 @@ impl Host for MemoryHost {
     }
 
     fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
+        if let Some(&error) = lock(&self.session_text_errors).get(file.path()) {
+            return Err(TextProblem::Unreadable(std::io::Error::from(error)));
+        }
         let bytes = lock(&self.session_texts).get(file.path()).cloned();
         let bytes = bytes.ok_or_else(|| {
             TextProblem::Unreadable(std::io::Error::from(std::io::ErrorKind::NotFound))
         })?;
         crate::session::decode_text(bytes, file.written_len())
+    }
+
+    fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
+        if *lock(&self.session_texts_unmovable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let kept = crate::session::kept_text_path(file.path())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let bytes = lock(&self.session_texts)
+            .remove(file.path())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        lock(&self.kept_session_texts).insert(kept.clone(), bytes);
+        Ok(kept)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

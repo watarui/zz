@@ -45,6 +45,9 @@ const FILE_NAME: &str = "session.json";
 /// 本文のファイルを置くフォルダ（`session.json` の隣）
 const TEXT_FOLDER: &str = "session";
 
+/// 戻せなかった本文を移すフォルダ（`session/` の隣。中の形は `session/` と同じ `<持ち分>/<ファイル>`）
+const BROKEN_FOLDER: &str = "session.broken";
+
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版と [`INLINE_TEXT_VERSION`]）
 const VERSION: u32 = 6;
 
@@ -452,6 +455,21 @@ pub fn decode_text(bytes: Vec<u8>, len: u64) -> Result<Arc<str>, TextProblem> {
             String::from_utf8_lossy(error.as_bytes()).into_owned(),
         )),
     }
+}
+
+/// 壊れていて戻せなかった本文のファイルを `session.broken/` へ移す（次の書き出しで消さない）。返すのは移した先
+pub fn keep_text_aside(file: &TextFile) -> std::io::Result<PathBuf> {
+    store::keep_text_aside(&file.path)
+}
+
+/// 本文のファイル（`<データフォルダ>/session/<持ち分>/<ファイル>`）を移す先
+/// （`<データフォルダ>/session.broken/<持ち分>/<ファイル>`）
+pub fn kept_text_path(path: &Path) -> Option<PathBuf> {
+    let file = path.file_name()?;
+    let owner_dir = path.parent()?;
+    let owner = owner_dir.file_name()?;
+    let folder = owner_dir.parent()?;
+    Some(folder.with_file_name(BROKEN_FOLDER).join(owner).join(file))
 }
 
 /// `session.json` の中身が読めなかった理由

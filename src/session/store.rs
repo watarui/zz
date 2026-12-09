@@ -40,15 +40,13 @@ use zz_core::app::tabs::TabId;
 use zz_core::syntax::Languages;
 
 use super::{
-    Broken, FILE_NAME, HEAD_BYTES, Ledger, Session, SessionText, TEXT_FOLDER, TextFile, TextRef,
-    Written, broken_path, format_id, keep_broken, read_json, text_names, write_json,
+    BROKEN_FOLDER, Broken, FILE_NAME, HEAD_BYTES, Ledger, Session, SessionText, TEXT_FOLDER,
+    TextFile, TextRef, Written, broken_path, format_id, keep_broken, kept_text_path, read_json,
+    text_names, write_json,
 };
 
 /// 持ち分のフォルダの中の、持ち主が動いている間つかんでおくファイル
 const LOCK: &str = "lock";
-
-/// `session.json` が読めなかったときに、本文の持ち分を移すフォルダ（`session/` の隣）
-const BROKEN_FOLDER: &str = "session.broken";
 
 /// 持ち分を作る・戻す本文をリンクするのを試す回数（ほかの zz と重なったら、やり直す）
 const ATTEMPTS: usize = 3;
@@ -309,9 +307,7 @@ impl Store {
             let Some(_lock) = lock_finished(self.fs, &dir) else {
                 continue;
             };
-            let moved = std::fs::create_dir_all(&kept)
-                .and_then(|()| std::fs::rename(&dir, kept.join(&name)));
-            match moved {
+            match move_folder(&dir, &kept.join(&name)) {
                 Ok(()) => {
                     log::warn!("kept the saved texts of the unreadable session in {BROKEN_FOLDER}");
                 }
@@ -319,6 +315,43 @@ impl Store {
             }
         }
     }
+}
+
+/// 持ち分のフォルダ `dir` を `to` へ移す。`to` がもうあれば（戻せなかった本文を 1 つずつ移してあった）、中の本文を
+/// 1 つずつ移してから、`lock` とフォルダを消す
+fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::rename(dir, to) {
+        Ok(()) => return Ok(()),
+        Err(_) if to.is_dir() => {}
+        Err(error) => return Err(error),
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name() != LOCK {
+            std::fs::rename(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    let _ = std::fs::remove_file(dir.join(LOCK));
+    std::fs::remove_dir(dir)
+}
+
+/// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
+/// 返すのは移した先
+pub(super) fn keep_text_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let kept = kept_text_path(path)
+        .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
+    let dir = kept.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    std::fs::rename(path, &kept)?;
+    // 移した先と移す前のフォルダをディスクまで書き切る（移す前の名前は、次の書き出しで指さなくなる）
+    sync_folder(Fs::default(), dir);
+    if let Some(from) = path.parent() {
+        sync_folder(Fs::default(), from);
+    }
+    Ok(kept)
 }
 
 /// 戻すセッションの本文をリンクした結果

@@ -82,6 +82,23 @@ use recent_files::RecentFilesTracker;
 use tab_bar::TabBarState;
 use tab_slot::{Deferred, TabSlot};
 
+/// まだ画面を作っていないタブを開けなかったわけ（[`Workspace::load_deferred`]）
+enum Unopened {
+    /// 開けない（ファイルを読めないなど）。選んでいたなら、タブを閉じる
+    Failed(String),
+    /// 残した本文を今は読めない（一時的かもしれない）。タブはそのまま残し、もう 1 度選ばれたら読み直す
+    Postponed(String),
+}
+
+impl Unopened {
+    /// 知らせる文
+    fn into_message(self) -> String {
+        match self {
+            Self::Failed(message) | Self::Postponed(message) => message,
+        }
+    }
+}
+
 pub struct Workspace {
     /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
     config: AppConfig,
@@ -451,7 +468,7 @@ impl Workspace {
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Unopened> {
         let deferred = match self.slots.remove(&id) {
             Some(TabSlot::Deferred(deferred)) => deferred,
             Some(shown) => {
@@ -462,7 +479,13 @@ impl Workspace {
         };
         let host = self.host.clone();
         // ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに残した印のまま）
-        let opening = deferred.opening(host.as_ref());
+        let opening = match deferred.opening(host.as_ref()) {
+            Ok(opening) => opening,
+            Err(message) => {
+                self.slots.insert(id, TabSlot::Deferred(deferred));
+                return Err(Unopened::Postponed(message));
+            }
+        };
         let opened =
             persist::open_from_session(opening.session_tab, |path, encoding| match encoding {
                 Some(encoding) => host.load_file_as(path, encoding),
@@ -479,19 +502,28 @@ impl Workspace {
             }
             Err(message) => {
                 self.slots.insert(id, TabSlot::Deferred(deferred));
-                Err(message)
+                Err(Unopened::Failed(message))
             }
         }
     }
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
-    /// （最後のタブなら空の無題のタブを開いてから）、次に選ばれたタブで知らせる
+    /// （最後のタブなら空の無題のタブを開いてから）、次に選ばれたタブで知らせる。残した本文を今は読めなければ、
+    /// タブは閉じずにほかのタブを選ぶ（なければ空の無題のタブを開く。もう 1 度選ばれたら読み直す）
     fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut failures = Vec::new();
+        let mut postponed = Vec::new();
         loop {
             let id = self.tabs.selected();
-            let Err(message) = self.load_deferred(id, window, cx) else {
-                break;
+            let message = match self.load_deferred(id, window, cx) {
+                Ok(()) => break,
+                Err(Unopened::Postponed(message)) => {
+                    failures.push(message);
+                    postponed.push(id);
+                    self.select_other_than(&postponed, window, cx);
+                    continue;
+                }
+                Err(Unopened::Failed(message)) => message,
             };
             failures.push(message);
             if self.tabs.tabs().len() == 1 {
@@ -702,6 +734,36 @@ impl Workspace {
         )
     }
 
+    /// `skipped` でないタブのうち、選んでいるタブにいちばん近いものを選ぶ（右を先に見る）。なければ空の無題の
+    /// タブを開いて選ぶ
+    fn select_other_than(
+        &mut self,
+        skipped: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<TabId> = self.tabs.tabs().iter().map(|tab| tab.id).collect();
+        let at = ids
+            .iter()
+            .position(|&id| id == self.tabs.selected())
+            .unwrap_or(0);
+        let nearest = (1..ids.len())
+            .flat_map(|distance| [at.checked_add(distance), at.checked_sub(distance)])
+            .flatten()
+            .filter_map(|index| ids.get(index).copied())
+            .find(|id| !skipped.contains(id));
+        match nearest {
+            Some(id) => {
+                self.tabs.handle(TabsEvent::Select(id));
+            }
+            None => {
+                let untitled = self.next_id();
+                self.insert_document(untitled, Open::Untitled, window, cx);
+                self.tabs.handle(TabsEvent::Open(untitled));
+            }
+        }
+    }
+
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
     fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_selected_deferred(window, cx);
@@ -778,8 +840,8 @@ impl Workspace {
             }
         }
         for &id in &writes {
-            if let Err(message) = self.load_deferred(id, window, cx) {
-                self.show_error(message, cx);
+            if let Err(unopened) = self.load_deferred(id, window, cx) {
+                self.show_error(unopened.into_message(), cx);
             }
         }
         let views: Vec<_> = self
