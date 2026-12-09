@@ -946,6 +946,17 @@ fn measure_line_diff_stages() {
     let expanded = expand(&some.rows, &old);
     timed("expand (changes only -> all lines)", started);
     assert_eq!(expanded.len(), all.rows.len());
+    // 向きを逆にする（比べ直す代わりに、行の左右を入れ替える）
+    let started = Instant::now();
+    let flipped = reversed(&some.rows);
+    timed("reversed (changes only)", started);
+    let started = Instant::now();
+    let _ = reversed(&all.rows);
+    timed("reversed (all lines)", started);
+    let started = Instant::now();
+    let _ = side_by_side(&new, &old, DEFAULT_CONTEXT, None, Unit::Grapheme);
+    timed("side_by_side (changes only) the other way", started);
+    assert_eq!(flipped.len(), some.rows.len());
 }
 
 // セルごとに比べる
