@@ -9,8 +9,8 @@
 
 use super::Harness;
 use crate::text::StringText;
-use crate::vim::Event;
 use crate::vim::state::{Register, RegisterKind};
+use crate::vim::{Event, SelectionHead};
 
 /// 新しいタブで打って足した終わりの空の行は、カーソルが離れても行のまま（`k` で上がって `j` で戻れる。
 /// Neovim は空のファイルから同じキーで同じ行とカーソル）
@@ -234,6 +234,35 @@ fn a_selection_outside_vim_through_the_final_newline_does_not_remember_the_empty
     let mut vim = Harness::new("|abc\ndef\n");
     vim.keys("vG$d");
     assert_eq!(vim.marked(), "|\n");
+}
+
+/// Visual モードの途中で Vim の外から最後の改行まで選んでも同じ: Vim のキーで選んだ範囲と同じ（`ggvG$` のあとの
+/// すべてを選択）でも、下から上へ引っ張った後ろ向きの選択でも、`d` は最後の改行まで消す
+#[test]
+fn a_selection_outside_vim_during_visual_mode_reaches_the_final_newline() {
+    let reselect = |before: &str, range: std::ops::Range<usize>, head: SelectionHead| {
+        let mut vim = Harness::new("|abc\ndef\n");
+        vim.keys(before);
+        vim.selection = range;
+        vim.head = head;
+        vim.handle(Event::SelectionChanged);
+        vim.keys("d");
+        vim.marked()
+    };
+    for before in ["ggvG$", "v", "Vj", "Gvgg0"] {
+        for head in [SelectionHead::End, SelectionHead::Start] {
+            assert_eq!(reselect(before, 0..8, head), "|", "{before} {head:?}");
+        }
+    }
+    // 後ろ向きでも、最後の改行まで届かなければ最後の行の改行は消さない
+    assert_eq!(reselect("v", 0..7, SelectionHead::Start), "|\n");
+    // Normal から後ろ向きに選んでも同じ
+    let mut vim = Harness::new("|abc\ndef\n");
+    vim.selection = 4..8;
+    vim.head = SelectionHead::Start;
+    vim.handle(Event::SelectionChanged);
+    vim.keys("d");
+    assert_eq!(vim.marked(), "abc\n|");
 }
 
 /// 行として数えている終わりの空の行まで行単位で取ったら、レジスタにもその行を入れる（Neovim は `abc` で

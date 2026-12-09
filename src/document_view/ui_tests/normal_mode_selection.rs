@@ -40,6 +40,20 @@ fn select_all_enters_visual_mode(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "");
 }
 
+/// Visual モードの途中で「すべてを選択」しても、Normal から選んだときと同じく `d` は最後の改行まで消す
+/// （Vim のキーで最後の行の終わりまで選んでいて、選択の範囲が変わらなくても）
+#[gpui_kit::test]
+fn select_all_in_visual_mode_reaches_the_final_newline(cx: &mut TestAppContext) {
+    for before in ["v", "ggvG$", "Vj", "Gvgg0"] {
+        let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+        keys(cx, before);
+        act(cx, SelectAll);
+        assert_eq!(selected(&view, cx), 0..8, "{before}");
+        keys(cx, "d");
+        assert_eq!(text(&view, cx), "", "{before}");
+    }
+}
+
 /// マウスのドラッグで選び、Visual モードに入る（編集したあとでも）
 #[gpui_kit::test]
 fn dragging_enters_visual_mode(cx: &mut TestAppContext) {

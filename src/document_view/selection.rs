@@ -18,6 +18,8 @@ use crate::rope_text::RopeText;
 pub(super) struct SelectionWatch {
     /// 自分で（Vim の依頼などで）置いた選択範囲。これと違えば、外（マウスなど）で変わった
     expected: Range<usize>,
+    /// 次に見る選択は、置いた範囲と同じでも外で選んだもの（すべてを選択。[`Self::choose_outside`]）
+    chosen_outside: bool,
     /// 付帯情報に最後に知らせたカーソルの位置
     reported_cursor: usize,
 }
@@ -39,15 +41,23 @@ impl SelectionWatch {
         (cursor != std::mem::replace(&mut self.reported_cursor, cursor)).then_some(cursor)
     }
 
-    /// `selection` は自分で置いたものか（覚えたものは変えない）
-    pub(super) fn placed(&self, selection: &Range<usize>) -> bool {
-        *selection == self.expected
+    /// 次に見る選択は、置いた範囲と同じでも外で選んだものとする。すべてを選択は利用者が選び直したもので、Vim が
+    /// 最後の行の終わりまで選んでいて範囲が変わらなくても、最後の改行まで届く選択として Vim に知らせる
+    pub(super) fn choose_outside(&mut self) {
+        self.chosen_outside = true;
     }
 
-    /// 今の選択を見る。自分で置いたものと違えば、置いたはずだった範囲（Vim の外で変わった）。
-    /// 見た選択は、次から自分で置いたものとして扱う
+    /// `selection` は自分で置いたものか（覚えたものは変えない）
+    pub(super) fn placed(&self, selection: &Range<usize>) -> bool {
+        !self.chosen_outside && *selection == self.expected
+    }
+
+    /// 今の選択を見る。自分で置いたものと違えば（外で選び直したなら同じでも）、置いたはずだった範囲（Vim の外で
+    /// 変わった）。見た選択は、次から自分で置いたものとして扱う
     fn changed_from(&mut self, selection: Range<usize>) -> Option<Range<usize>> {
-        (selection != self.expected).then(|| std::mem::replace(&mut self.expected, selection))
+        let outside = std::mem::take(&mut self.chosen_outside);
+        (outside || selection != self.expected)
+            .then(|| std::mem::replace(&mut self.expected, selection))
     }
 }
 
@@ -138,6 +148,17 @@ mod tests {
         assert_eq!(watch.changed_from(1..6), Some(2..4));
         // 見た選択は覚えるので、同じ選択のままなら 2 度は知らせない
         assert_eq!(watch.changed_from(1..6), None);
+    }
+
+    /// 外で選び直したら、範囲が置いたものと同じでも 1 度だけ知らせる
+    #[test]
+    fn selection_chosen_outside_is_reported_once_even_if_unchanged() {
+        let mut watch = SelectionWatch::default();
+        watch.expect(0..8);
+        watch.choose_outside();
+        assert!(!watch.placed(&(0..8)));
+        assert_eq!(watch.changed_from(0..8), Some(0..8));
+        assert_eq!(watch.changed_from(0..8), None);
     }
 
     #[test]

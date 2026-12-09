@@ -365,6 +365,8 @@ impl DocumentView {
                 if !this.table_op(TableOp::Clip(Clip::SelectAll), w, cx)
                     && !this.preview_clip(PreviewClip::SelectAll, cx)
                 {
+                    // Visual で全部を選んでいて範囲が変わらなくても、Vim には外で選んだと知らせる
+                    this.selection.choose_outside();
                     this.forward(action, w, cx);
                 }
             }))

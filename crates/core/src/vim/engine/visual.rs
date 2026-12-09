@@ -413,6 +413,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             return;
         }
+        // 改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く
+        // 終わりの空の行まで届いているので、この Visual モードの間は `d` で最後の改行まで消す（その行は行として
+        // 覚えない。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）。今の Visual と同じ範囲を
+        // 選び直した（`ggvG$` のあとのすべてを選択）ときも、外で選んだので決め直す
+        self.vim.selected_through_final_newline =
+            selection.end == self.text.len() && self.text.raw_ends_with_newline();
         if let Some(visual) = current
             && selection == self.visual_selection(visual)
         {
@@ -423,11 +429,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             anchor: selection.start,
             head: self.text.previous(selection.end),
         };
-        // 改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く
-        // 終わりの空の行まで届いているので、この Visual モードの間は `d` で最後の改行まで消す（その行は行として
-        // 覚えない。Vim のキーで選んだ最後の行の改行は消さない: [`Self::visual_operand`]）
-        self.vim.selected_through_final_newline =
-            selection.end == self.text.len() && self.text.raw_ends_with_newline();
         // カーソルが選択の始まりの側にある（下から上へ引っ張った）か、右端はそのままで左端だけ動いた（Shift + ← で
         // 広げた）なら、左端を動かす側にする
         let left_moved = current.is_some_and(|visual| {
