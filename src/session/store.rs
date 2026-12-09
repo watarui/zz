@@ -26,6 +26,7 @@
 //!   触らない
 //! - `session.json` が読めなかったときは、持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
 //!   `session.json` が指していた本文を、次の書き出しで消さない）
+//! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`keep_text_aside`]）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない
 
 use std::collections::HashSet;
