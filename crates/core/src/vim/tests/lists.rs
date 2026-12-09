@@ -1,7 +1,7 @@
-//! Markdown のリスト（言語が Markdown のときの Insert モードの Enter・Tab・Shift-Tab）。
+//! Markdown のリスト（言語が Markdown のときの Insert モードの Enter・Tab・Shift-Tab と、Normal の `o` `O`）。
 //!
-//! 行の置き換えそのものの仕様は `transform::lists`。ここでは Insert モードの経路（`.` の繰り返し・マクロ・
-//! 元に戻す単位・`o` `O`・言語が Markdown でないとき）を確かめる。Neovim は filetype が markdown でも
+//! 行の置き換えそのものの仕様は `transform::lists`。ここでは Vim の経路（`.` の繰り返し・マクロ・元に戻す単位・
+//! 回数・設定で切ったとき・言語が Markdown でないとき）を確かめる。Neovim は filetype が markdown でも
 //! リストを続けないので、差分テスト（`against_nvim`）は言語を決めずに比べ、この動きは比べない。
 
 use super::Harness;
@@ -9,9 +9,11 @@ use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::transform::lists::Lists;
 use crate::vim::{Event, ModeKind, Settings, VimEffect};
 
+/// 言語が Markdown のタブの設定（`o` `O` でも続ける。設定 `vim.open_list_items` の既定）
 fn markdown() -> Settings {
     Settings {
         lists: Lists::Markdown,
+        open_lists: Lists::Markdown,
         ..Settings::default()
     }
 }
@@ -51,14 +53,93 @@ fn enter_in_insert_mode_continues_and_ends_items() {
     ]);
 }
 
-/// Neovim は filetype が markdown でも `formatoptions` に `o` がなく、`o` `O` で印を入れない（同じにする）
+/// `o` は、今の行の行末で Enter を打ったときと同じ印の行を下に開く。`O` は、今の行と同じ印（番号も今の行の
+/// もの）の行を上に開く。どちらも下の番号は振り直さない（Enter と同じ）
 #[test]
-fn open_line_does_not_continue_items() {
+fn open_line_continues_items() {
     check(&[
+        ("- fo|o", "ox<Esc>", "- foo\n- |x"),
+        ("- fo|o", "Ox<Esc>", "- |x\n- foo"),
+        ("  * f|oo\nbar", "ox<Esc>", "  * foo\n  * |x\nbar"),
+        ("- [x] d|one", "ox<Esc>", "- [x] done\n- [ ] |x"),
+        ("- [x] d|one", "Ox<Esc>", "- [ ] |x\n- [x] done"),
+        ("1. |a\n2. b", "ox<Esc>", "1. a\n2. |x\n2. b"),
+        ("1. a\n2. |b\n3. c", "Ox<Esc>", "1. a\n2. |x\n2. b\n3. c"),
+        // 同じ番号が続いていれば同じ番号
+        ("1. a\n1. |b", "ox<Esc>", "1. a\n1. b\n1. |x"),
+        ("1. |a\n1. b", "ox<Esc>", "1. a\n1. |x\n1. b"),
+        // 打たずに抜けても印は残る（自動の字下げのように消さない）。続けて Enter を打てば、Insert モードの Enter と
+        // 同じくリストを終える
+        ("- fo|o", "o<Esc>", "- foo\n-| "),
+        ("- fo|o", "o<CR>x<Esc>", "- foo\n|x"),
+        // 項目でない行は、今までどおり字下げだけ
+        ("  fo|o", "ox<Esc>", "  foo\n  |x"),
+    ]);
+}
+
+/// 中身のない項目の上の `o` `O` は、印を入れない（字下げだけ。Neovim と同じ）。そこで Enter を打てばリストを
+/// 終えるので、中身のない項目をもう 1 つ増やさない。今の行は変えない
+#[test]
+fn open_line_on_an_empty_item_adds_no_marker() {
+    check(&[
+        ("- a\n- |", "ox<Esc>", "- a\n- \n|x"),
+        ("- a\n  - |", "ox<Esc>", "- a\n  - \n  |x"),
+        ("- [ ] |", "Ox<Esc>", "|x\n- [ ] "),
+    ]);
+}
+
+/// 回数付きの `o` `O` は、開いた項目の下に、前の項目の行末で Enter を打ったときと同じ印で回数の分だけ続ける
+/// （番号は進む。同じ番号が続いていれば同じ番号。打たずに抜けても続ける）
+#[test]
+fn counted_open_line_continues_items() {
+    check(&[
+        ("- fo|o", "3ox<Esc>", "- foo\n- x\n- x\n- |x"),
+        (
+            "1. fo|o\n9. z",
+            "3ox<Esc>",
+            "1. foo\n2. x\n3. x\n4. |x\n9. z",
+        ),
+        ("1. a\n2. |b", "3Ox<Esc>", "1. a\n2. x\n3. x\n4. |x\n2. b"),
+        ("1. a\n1. |b", "2ox<Esc>", "1. a\n1. b\n1. x\n1. |x"),
+        ("- fo|o", "3o<Esc>", "- foo\n- \n- \n-| "),
+    ]);
+}
+
+/// `.` は `o` `O` を打ち直すので、繰り返す所の行で印を決め直す。元に戻すは 1 回で開く前に戻る。マクロも同じ
+#[test]
+fn repeating_undoing_and_macros_open_items_again() {
+    check(&[
+        ("1. |a", "ox<Esc>.", "1. a\n2. x\n3. |x"),
+        ("- |a\n- b", "ox<Esc>j.", "- a\n- x\n- b\n- |x"),
+        ("- a\n- |b", "Ox<Esc>j.", "- a\n- x\n- |x\n- b"),
+        ("- |a", "ox<Esc>2.", "- a\n- x\n- x\n- |x"),
+        ("- |a\n- b", "qaox<Esc>jq@a", "- a\n- x\n- b\n- |x"),
+        ("1. |a\n2. b", "qaOx<Esc>jjq@a", "1. x\n1. a\n2. x\n2. |b"),
+    ]);
+    for keys in ["ox<Esc>u", "3Ox<Esc>u", "2o<Esc>u"] {
+        let mut vim = Harness::with_settings("1. a\n2. |b", markdown());
+        vim.keys(keys);
+        assert_eq!(vim.text.as_str(), "1. a\n2. b", "{keys:?}");
+    }
+}
+
+/// 設定で切れば（`vim.open_list_items = false`）、`o` `O` は Neovim と同じく字下げだけ。Insert モードの Enter は続ける
+#[test]
+fn open_line_without_list_items_keeps_the_indent_only() {
+    let settings = Settings {
+        open_lists: Lists::Off,
+        ..markdown()
+    };
+    for (before, keys, after) in [
         ("- fo|o", "ox<Esc>", "- foo\n|x"),
         ("- fo|o", "Ox<Esc>", "|x\n- foo"),
-        ("  - fo|o", "ox<Esc>", "  - foo\n  |x"),
-    ]);
+        ("  - fo|o", "3ox<Esc>", "  - foo\n  x\n  x\n  |x"),
+        ("- fo|o", "A<CR>x<Esc>", "- foo\n- |x"),
+    ] {
+        let mut vim = Harness::with_settings(before, settings.clone());
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
 }
 
 /// Tab は上の項目の中身の始まりまで下げて子にし、Shift-Tab は親の字下げへ戻す（字下げの幅の設定ではなく、リストの形）

@@ -352,6 +352,10 @@ impl Default for ThemeConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
+)]
 pub struct VimConfig {
     /// Insert から Normal へ抜ける 2 文字のシーケンス。空なら無効
     pub escape_sequences: Vec<EscapeSequence>,
@@ -369,6 +373,9 @@ pub struct VimConfig {
     pub key_guide: bool,
     /// 2 文字で跳ぶ（`gs`）を使う。切ると `gs` は打ちかけを捨てるだけで、キーガイドにも出ない
     pub label_jump: bool,
+    /// Markdown のリストの項目の行で、`o` `O` が開く行に項目の印を入れる（切ると Neovim と同じく字下げだけ。
+    /// Insert モードの Enter はいつも続ける）
+    pub open_list_items: bool,
     /// `<Leader>` にするキー（既定は Space。`None` なら使わない）。そのあとのキーは [`KeysConfig::leader`]
     pub leader: Option<VimKey>,
 }
@@ -411,6 +418,7 @@ impl Default for VimConfig {
             key_guide_color: None,
             key_guide: true,
             label_jump: true,
+            open_list_items: true,
             leader: Some(VimKey::Char(' ')),
         }
     }

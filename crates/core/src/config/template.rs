@@ -59,6 +59,7 @@ escape_timeout_ms = 200          # How long to wait for the second key (millisec
 clipboard = "always"             # Share yanks and deletes with the OS clipboard ("always" / "yank" for yanks only / "never")
 key_guide = true                 # Show the keys you can press next when you pause in the middle of a command (after g, d, " and so on)
 label_jump = true                # gs, then the first characters of a place on screen and its label, jumps there
+open_list_items = true           # In Markdown, o and O on a list item open a new item with its marker (false: only the indent, as in Neovim)
 leader = " "                     # The <Leader> key (" " is Space): one character, or "none". The keys after it are in [keys.leader]
 
 [cursor]

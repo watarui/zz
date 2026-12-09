@@ -1125,6 +1125,20 @@ pub const NOTES: &[Note] = &[
         crate::text!("Rarely needed: `gg` goes to the top of the file"),
     )
     .on(&[Row::key('\''), Row::ctrl('o')]),
+    differs(
+        &["o", "O"],
+        crate::text!(
+            "`o` and `O` open a line with the indent only, also on a Markdown list item (formatoptions has no o): `ob` on `- a` makes the new line `b`"
+        ),
+        crate::text!(
+            "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. Not on an item with nothing after the marker. Turned off with `vim.open_list_items = false`"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "In a Markdown list, the next item is what you open a line for. It follows the same rules as Enter in Insert mode, so `o` and Enter give the same marker"
+        ),
+    )
+    .on(&[Row::key_in('o', Places::NORMAL), Row::key_in('O', Places::NORMAL)]),
     // カーソルを動かすキー（`j` `k` `G` など）はどれも 3 行を残してスクロールするが、行き先は Neovim と同じなので、
     // 文の例に出すだけでキーの欄には載せず、行も指さない（載せたキーの行は指す決まり）。行き先が変わる `H` `L` と、
     // 表示の位置を決めるキーだけを指す（`M` の行き先は真ん中の行のままで、Neovim と同じ）

@@ -38,8 +38,11 @@ pub struct Settings {
     /// `<Leader>` とそのあとのキー（設定から作る。既定は使わない。Neovim と比べるテストもこのまま流す）
     pub leader: Leader,
     /// Insert モードの Enter・Tab・Shift-Tab でリストの項目を続ける・字下げを変えるか（言語で決まる。既定は続けない）。
-    /// zz が言語で Vim の動きを変えるのはここと `line_comment` だけ
+    /// zz が言語で Vim の動きを変えるのはここと `open_lists` `line_comment` だけ
     pub lists: Lists,
+    /// Normal の `o` `O` で開く行に、リストの項目の印を入れるか（言語と設定 `vim.open_list_items` で決まる。既定は
+    /// 入れない。Neovim と同じ）
+    pub open_lists: Lists,
     /// `gc` で付け外しする行のコメントの記号（`//` `#` `--`。言語で決まる）。ない言語では `gc` は知らせて何もしない
     pub line_comment: Option<String>,
     /// `"%` で読むファイルの名前（絶対パス）。保存していなければ `None`
@@ -56,6 +59,7 @@ impl Default for Settings {
             bindings: keymap::VIM,
             leader: Leader::default(),
             lists: Lists::Off,
+            open_lists: Lists::Off,
             line_comment: None,
             file_name: None,
         }
@@ -292,6 +296,8 @@ pub enum RepeatPlace {
     Inline,
     /// 下に同じ字下げの行を開いて 1 回ずつ（`o` `O`。何も打っていなければ空行）
     NewLines,
+    /// 下にリストの項目を開いて 1 回ずつ（Markdown のリストの項目の行の `o` `O`。印は前の項目から続ける）
+    NewItems,
 }
 
 /// Insert モードの `Ctrl-O` のあと、Normal モードのコマンドを 1 つ待っている（打ち終えたら Insert モードへ戻る）

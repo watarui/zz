@@ -791,6 +791,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "In Insert mode, `^ Ctrl-D` deletes all the indent of the line and gives it back on the next line (for a label in code)",
         "Insert モードの `^ Ctrl-D` は、行の字下げをすべて消し、次の行で字下げを戻す（コードのラベルのため）",
     ),
+    (
+        "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. Not on an item with nothing after the marker. Turned off with `vim.open_list_items = false`",
+        "Markdown では、リストの項目の上の `o` は行末で打つ Enter と同じく次の項目を開き（`1. a` の上の `ob` は `2. b`）、`O` は同じ印と番号の項目を上に開く（下の番号は変えない）。`3o` は 3 つの項目を開く。印のあとに何もない項目の上では開かない。`vim.open_list_items = false` で切れる",
+    ),
     ("In Neovim", "Neovim では"),
     (
         "In Neovim it sleeps for the count in seconds, which is of no use while editing. zz uses it to jump to a place on the screen",
@@ -827,6 +831,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "In Visual mode, a quote object again grows the selection: `vi\"` then `i\"` takes the quotes too, and `va\"` then `a\"` adds the next string (on a of `\"ab\" \"cd\"`, `va\"a\"` selects both strings)",
         "Visual で引用符のテキストオブジェクトをもう一度打つと、選択を広げる: `vi\"` に続く `i\"` は引用符も含め、`va\"` に続く `a\"` は次の文字列まで足す（`\"ab\" \"cd\"` の a の上で `va\"a\"` は 2 つの文字列を選ぶ）",
+    ),
+    (
+        "In a Markdown list, the next item is what you open a line for. It follows the same rules as Enter in Insert mode, so `o` and Enter give the same marker",
+        "Markdown のリストで行を開くのは、次の項目を書くため。Insert モードの Enter と同じ決まりなので、`o` と Enter で同じ印になる",
     ),
     (
         "In a block, swaps the left and right corners (otherwise the same as o)",
@@ -2501,6 +2509,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`j` and `k` are easier to follow when they move from where you see the cursor",
         "`j` `k` は、カーソルが見えている所から動くほうが分かりやすい",
+    ),
+    (
+        "`o` and `O` open a line with the indent only, also on a Markdown list item (formatoptions has no o): `ob` on `- a` makes the new line `b`",
+        "`o` `O` は、Markdown のリストの項目の上でも字下げだけの行を開く（formatoptions に o がない）: `- a` の上の `ob` は、新しい行を `b` にする",
     ),
     (
         "`scrolloff` is 0 by default, so the cursor can be on the top or bottom row: `j` on the bottom row scrolls one line and the cursor stays there, and `G` puts the last line on the bottom row. `H` and `L` go to the top and bottom rows, `zt` puts the cursor line at the very top of the screen and `zb` at the very bottom, and with `Ctrl-E` and `Ctrl-Y` the cursor can reach the edge rows",

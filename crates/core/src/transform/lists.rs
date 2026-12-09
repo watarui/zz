@@ -11,6 +11,14 @@
 //! - Shift-Tab: 上の項目のうち、字下げが浅いいちばん近いもの（親）の字下げまで戻す（親の兄弟になる）。親の
 //!   中身の始まりより右にいれば（下げすぎ）、まずそこまで戻す（兄弟のない項目で Tab を押したら、Shift-Tab で
 //!   元に戻る）。親が見つからなければ、自分の印の幅だけ戻す（行頭より左へは行かない）
+//! - Normal の `o`（下に行を開く）: 開く行に、今の行の行末で Enter を打ったときと同じ印を入れる（[`Lists::open_below`]）
+//! - Normal の `O`（上に行を開く）: 開く行に、今の行と同じ印を入れる（番号も今の行のもの。下の番号は振り直さない。
+//!   Enter も振り直さない。[`Lists::open_above`]）
+//!
+//! `o` `O` は、中身のない項目の上では印を入れない（ふつうの `o` `O`）。そこで Enter を打てばリストを終えるので、
+//! 中身のない項目をもう 1 つ増やさない。打った行は変えない（`o` `O` は今の行に触らない）。回数付き（`3o`）なら、
+//! 開いた項目の下に、前の項目の行末で Enter を打ったときと同じ印で回数の分だけ続ける（[`Lists::next_item`]。中身を
+//! 打たなくても続ける。Neovim の回数付きの `o` は、打った文字列を改行のあとに打ち直す）。
 //!
 //! Markdown の仕様では、子の項目は親の中身の始まりの列から下げる。字下げの幅の設定（既定 4）で下げると `- ` の下が
 //! 2 つ余計に下がるので、Tab と Shift-Tab はリストの形に合わせる。ただし字下げにタブ文字のある項目は、今までどおり
@@ -19,17 +27,18 @@
 //! 上の項目（Enter の兄弟は下の項目も）は、行を近い順に見て探す（`nearby_items`）。空の行と字下げのある行（項目の
 //! 続きの段落）は飛ばし、字下げのない項目でない行（段落・見出し・区切り線など）でリストが終わったとみなして止める。
 //!
-//! どれもカーソルの行と上の行の文字列から、行の中の置き換え（[`LineEdit`]）を決める純粋関数。リストの項目で
-//! なければ `None` を返し、呼び出し側はふつうの Enter・Tab にする。Vim の Insert モード（`vim::engine`）と、
-//! Vim を使わないときの Shell が同じものを使う。Neovim は filetype が markdown でも `formatoptions` に `r` `o` を
-//! 持たず、リストを続けない。これは zz が足すもので、Vim の `o` `O` には効かせない。
+//! どれもカーソルの行と上の行の文字列から、行の中の置き換え（[`LineEdit`]）か開く行の頭を決める純粋関数。リストの
+//! 項目でなければ `None` を返し、呼び出し側はふつうの Enter・Tab・`o` `O` にする。Vim の Insert モードと `o` `O`
+//! （`vim::engine`）と、Vim を使わないときの Shell が同じものを使う。Neovim は filetype が markdown でも
+//! `formatoptions` に `r` `o` を持たず、リストを続けない。これは zz が足すもの（`o` `O` は設定 `vim.open_list_items`
+//! で切れる）。
 
 use std::ops::Range;
 
 use crate::config::TabWidth;
 use crate::key::{Key, Modifier};
 
-/// 改行と Tab でリストの項目を続ける・字下げを変えるか。言語で決まる（`syntax::Language::lists`）
+/// 改行と Tab（と Vim の `o` `O`）でリストの項目を続ける・字下げを変えるか。言語で決まる（`syntax::Language::lists`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lists {
     /// 続けない（Markdown 以外）
@@ -108,15 +117,14 @@ impl Lists {
         A: IntoIterator<Item: AsRef<str>>,
         B: IntoIterator<Item: AsRef<str>>,
     {
-        let Around { above, below } = around;
         let item = self.item(line)?;
         let rest = line.get(at..)?;
         if at < item.content {
             return None;
         }
         // 中身のない項目（中身の始まりが行末）: 字下げがあれば 1 段浅くする。なければ印を消して、項目を終える
-        if item.content == line.len() {
-            if let Some(edit) = self.shift(line, at, above, Depth::Shallower, width) {
+        if item.is_empty(line) {
+            if let Some(edit) = self.shift(line, at, around.above, Depth::Shallower, width) {
                 return Some(edit);
             }
             return Some(LineEdit {
@@ -127,16 +135,54 @@ impl Lists {
         }
         // カーソルの後ろの空白は、新しい項目の印の空白と重なるので消す
         let blanks = rest.len() - rest.trim_start_matches(is_blank).len();
-        // 兄弟（字下げが同じでいちばん近い項目。子は飛ばし、親かリストの終わりで止まる）の印。上になければ
-        // （最初の項目）、下の兄弟
-        let own = item.columns(width.get()).indent;
-        let sibling = sibling(above, own, width.get()).or_else(|| sibling(below, own, width.get()));
-        let text = format!("\n{}", item.next_prefix(sibling));
+        let text = format!("\n{}", item.next_prefix(around, width));
         Some(LineEdit {
             range: at..at + blanks,
             cursor: at + text.len(),
             text,
         })
+    }
+
+    /// Normal の `o` で `line` の下に開く行の頭（字下げ・印・空白・空のチェックボックス）。`line` の行末で Enter を
+    /// 打ったときに続ける項目と同じ（`around` は `line` の上と下の行、近い順）。項目の行でない・中身のない項目なら
+    /// `None`（ふつうの `o`）
+    #[must_use]
+    pub fn open_below<A, B>(
+        self,
+        line: &str,
+        around: Around<A, B>,
+        width: TabWidth,
+    ) -> Option<String>
+    where
+        A: IntoIterator<Item: AsRef<str>>,
+        B: IntoIterator<Item: AsRef<str>>,
+    {
+        let item = self.item(line).filter(|item| !item.is_empty(line))?;
+        Some(item.next_prefix(around, width))
+    }
+
+    /// Normal の `O` で `line` の上に開く行の頭。`line` と同じ字下げ・印・空白で、番号も `line` のもの（下の番号は
+    /// 振り直さない）。チェックボックスは空。項目の行でない・中身のない項目なら `None`（ふつうの `O`）
+    #[must_use]
+    pub fn open_above(self, line: &str) -> Option<String> {
+        let item = self.item(line).filter(|item| !item.is_empty(line))?;
+        Some(item.prefix(item.marker))
+    }
+
+    /// 回数付きの `o` `O`（`3o`）で、開いた項目の下に足す項目の頭: `line` の行末で Enter を打ったときに続ける項目と
+    /// 同じ。中身のない項目でも続ける（回数の分だけ項目を開く）。項目の行でなければ `None`
+    #[must_use]
+    pub fn next_item<A, B>(
+        self,
+        line: &str,
+        around: Around<A, B>,
+        width: TabWidth,
+    ) -> Option<String>
+    where
+        A: IntoIterator<Item: AsRef<str>>,
+        B: IntoIterator<Item: AsRef<str>>,
+    {
+        Some(self.item(line)?.next_prefix(around, width))
     }
 
     /// `line` で Tab（[`Depth::Deeper`]）/ Shift-Tab（[`Depth::Shallower`]）を打った: 項目の字下げを、上の行
@@ -275,28 +321,57 @@ impl<'a> Item<'a> {
         })
     }
 
-    /// 次の項目の頭（字下げ・印・空白・空のチェックボックス）。番号は 1 つ増やす。ただし上の兄弟（`sibling`）が
-    /// 同じ番号と区切りなら（`1.` `1.` と続けて、表示するときに数え直す書き方）、同じ番号のままにする
-    fn next_prefix(&self, sibling: Option<Marker>) -> String {
+    /// 印だけで中身がない（中身の始まりが行末）
+    fn is_empty(&self, line: &str) -> bool {
+        self.content == line.len()
+    }
+
+    /// 次の項目の頭（字下げ・印・空白・空のチェックボックス）。番号は 1 つ増やす。ただし兄弟（字下げが同じで
+    /// いちばん近い項目。子は飛ばし、親かリストの終わりで止まる。上になければ下）が同じ番号と区切りなら（`1.` `1.`
+    /// と続けて、表示するときに数え直す書き方）、同じ番号のままにする
+    fn next_prefix<A, B>(&self, around: Around<A, B>, width: TabWidth) -> String
+    where
+        A: IntoIterator<Item: AsRef<str>>,
+        B: IntoIterator<Item: AsRef<str>>,
+    {
         let marker = match self.marker {
-            Marker::Bullet(bullet) => bullet.to_string(),
+            Marker::Bullet(_) => self.marker,
             Marker::Ordered {
                 number,
                 digits,
                 delimiter,
             } => {
+                let own = self.columns(width.get()).indent;
+                let sibling = sibling(around.above, own, width.get())
+                    .or_else(|| sibling(around.below, own, width.get()));
                 let repeats = matches!(
                     sibling,
-                    Some(Marker::Ordered { number: above, delimiter: mark, .. })
-                        if above == number && mark == delimiter
+                    Some(Marker::Ordered { number: other, delimiter: mark, .. })
+                        if other == number && mark == delimiter
                 );
-                let next = if repeats {
-                    number
-                } else {
-                    number.saturating_add(1)
-                };
-                format!("{next:0digits$}{delimiter}")
+                Marker::Ordered {
+                    number: if repeats {
+                        number
+                    } else {
+                        number.saturating_add(1)
+                    },
+                    digits,
+                    delimiter,
+                }
             }
+        };
+        self.prefix(marker)
+    }
+
+    /// この項目と同じ字下げと空白で、印を `marker` にした頭（チェックボックスは空）
+    fn prefix(&self, marker: Marker) -> String {
+        let marker = match marker {
+            Marker::Bullet(bullet) => bullet.to_string(),
+            Marker::Ordered {
+                number,
+                digits,
+                delimiter,
+            } => format!("{number:0digits$}{delimiter}"),
         };
         let task = self.task.map_or_else(String::new, |spacing| {
             format!("[ ]{}", if spacing.is_empty() { " " } else { spacing })
@@ -630,6 +705,112 @@ mod tests {
             below: [""; 0],
         };
         assert_eq!(Lists::Off.break_line("- foo", 5, nothing, WIDTH), None);
+    }
+
+    /// `|` のある行で `o`（`below`）か `O` を打って開いた行に、頭を入れたテキスト（`|` は頭の後ろ）。印を入れない
+    /// なら `None`
+    fn opened(marked: &str, below: bool) -> Option<String> {
+        let cursor = marked.find('|').expect("a cursor");
+        let text = marked.replacen('|', "", 1);
+        let start = text[..cursor].rfind('\n').map_or(0, |newline| newline + 1);
+        let end = text[cursor..]
+            .find('\n')
+            .map_or(text.len(), |newline| cursor + newline);
+        let line = &text[start..end];
+        let around = Around {
+            above: text[..start].lines().rev(),
+            below: text[end..].lines().skip(1),
+        };
+        Some(if below {
+            let head = Lists::Markdown.open_below(line, around, WIDTH)?;
+            format!("{}\n{head}|{}", &text[..end], &text[end..])
+        } else {
+            let head = Lists::Markdown.open_above(line)?;
+            format!("{}{head}|\n{}", &text[..start], &text[start..])
+        })
+    }
+
+    /// `o` は、今の行の行末で Enter を打ったときと同じ印の行を下に開く（カーソルの列によらない）
+    #[test]
+    fn open_below_continues_like_enter_at_the_line_end() {
+        assert_eq!(opened("- f|oo", true).as_deref(), Some("- foo\n- |"));
+        assert_eq!(
+            opened("|  * foo\nbar", true).as_deref(),
+            Some("  * foo\n  * |\nbar")
+        );
+        assert_eq!(opened("9) ni|ne", true).as_deref(), Some("9) nine\n10) |"));
+        assert_eq!(
+            opened("- [x] d|one", true).as_deref(),
+            Some("- [x] done\n- [ ] |")
+        );
+        // 兄弟（上になければ下）と同じ番号が続いていれば、同じ番号
+        assert_eq!(
+            opened("1. a\n1. |b", true).as_deref(),
+            Some("1. a\n1. b\n1. |")
+        );
+        assert_eq!(
+            opened("1. |a\n1. b", true).as_deref(),
+            Some("1. a\n1. |\n1. b")
+        );
+        // 下の番号は振り直さない
+        assert_eq!(
+            opened("1. |a\n2. b", true).as_deref(),
+            Some("1. a\n2. |\n2. b")
+        );
+    }
+
+    /// `O` は、今の行と同じ印（番号も今の行のもの）の行を上に開く。下の番号は振り直さない
+    #[test]
+    fn open_above_takes_the_marker_of_the_line() {
+        assert_eq!(opened("- f|oo", false).as_deref(), Some("- |\n- foo"));
+        assert_eq!(
+            opened("1. a\n2. |b\n3. c", false).as_deref(),
+            Some("1. a\n2. |\n2. b\n3. c")
+        );
+        assert_eq!(
+            opened("- a\n  010) |b", false).as_deref(),
+            Some("- a\n  010) |\n  010) b")
+        );
+        assert_eq!(
+            opened("- [x] d|one", false).as_deref(),
+            Some("- [ ] |\n- [x] done")
+        );
+        assert_eq!(
+            opened("1. a\n1. |b", false).as_deref(),
+            Some("1. a\n1. |\n1. b")
+        );
+    }
+
+    /// 中身のない項目（そこで Enter を打てばリストを終える）と項目でない行では、`o` `O` は印を入れない
+    #[test]
+    fn opening_from_an_empty_item_or_another_line_adds_no_marker() {
+        for marked in ["- |", "  1. |", "- [ ] |", "fo|o", "|", "- - -|", "-foo|"] {
+            assert_eq!(opened(marked, true), None, "{marked:?}");
+            assert_eq!(opened(marked, false), None, "{marked:?}");
+        }
+        let nothing = Around {
+            above: [""; 0],
+            below: [""; 0],
+        };
+        assert_eq!(Lists::Off.open_below("- foo", nothing, WIDTH), None);
+        assert_eq!(Lists::Off.open_above("- foo"), None);
+    }
+
+    /// 回数付きの `o` `O` の続きは、中身のない項目からも続ける
+    #[test]
+    fn next_item_continues_even_an_empty_item() {
+        let next = |line: &str| {
+            let nothing = Around {
+                above: [""; 0],
+                below: [""; 0],
+            };
+            Lists::Markdown.next_item(line, nothing, WIDTH)
+        };
+        assert_eq!(next("- ").as_deref(), Some("- "));
+        assert_eq!(next("  3. ").as_deref(), Some("  4. "));
+        assert_eq!(next("- [x] ").as_deref(), Some("- [ ] "));
+        assert_eq!(next("- a").as_deref(), Some("- "));
+        assert_eq!(next("foo"), None);
     }
 
     /// Tab: 上の兄弟の中身の始まりまで下げて、その子にする（`- ` の下は 2、`1. ` の下は 3、`10. ` の下は 4）
@@ -1105,8 +1286,41 @@ mod tests {
             for depth in [Depth::Deeper, Depth::Shallower] {
                 prop_assert_eq!(Lists::Markdown.shift(&line, at, above.clone(), depth, WIDTH), None);
             }
-            let around = Around { above, below: &below };
+            let around = Around { above: above.clone(), below: &below };
             prop_assert_eq!(Lists::Markdown.break_line(&line, at, around, WIDTH), None);
+            let around = Around { above, below: &below };
+            prop_assert_eq!(Lists::Markdown.open_below(&line, around, WIDTH), None);
+            prop_assert_eq!(Lists::Markdown.open_above(&line), None);
+        }
+
+        /// `o` の頭は、行末で打つ Enter が入れる頭と同じ。`O` の頭は、同じ字下げ・印（番号も）・空白の、中身のない
+        /// 項目。中身のない項目では、どちらも印を入れない
+        #[test]
+        fn opening_a_line_matches_enter_at_the_line_end(
+            line in item_line(),
+            above in lines_above(),
+            below in lines_above(),
+        ) {
+            let around = || Around { above: above.iter().rev(), below: &below };
+            let item = Item::parse(&line).expect("an item");
+            let open = Lists::Markdown.open_below(&line, around(), WIDTH);
+            let back = Lists::Markdown.open_above(&line);
+            if item.is_empty(&line) {
+                prop_assert_eq!(open, None);
+                prop_assert_eq!(back, None);
+                return Ok(());
+            }
+            let enter = Lists::Markdown
+                .break_line(&line, line.len(), around(), WIDTH)
+                .expect("an item with content");
+            prop_assert_eq!(open.map(|head| format!("\n{head}")), Some(enter.text));
+            let back = back.expect("an item with content");
+            let new = Item::parse(&back).expect("an item");
+            prop_assert!(new.is_empty(&back));
+            prop_assert_eq!(new.indent, item.indent);
+            prop_assert_eq!(new.spacing, item.spacing);
+            prop_assert_eq!(new.marker, item.marker);
+            prop_assert_eq!(new.task.is_some(), item.task.is_some());
         }
     }
 }

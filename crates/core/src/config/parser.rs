@@ -222,6 +222,7 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
     );
     r.field(t, "vim.key_guide", &mut vim.key_guide, boolean);
     r.field(t, "vim.label_jump", &mut vim.label_jump, boolean);
+    r.field(t, "vim.open_list_items", &mut vim.open_list_items, boolean);
     r.field(t, "vim.leader", &mut vim.leader, |v| match v.as_str() {
         Some("none") => Ok(None),
         Some(text) => one_key(text).map(|key| Some(VimKey::Char(key))),
@@ -790,6 +791,17 @@ color = "#808080"
         let outcome = parse("[vim]\nlabel_jump = \"no\"\n").unwrap();
         assert_eq!(keys(&outcome), ["vim.label_jump"]);
         assert!(outcome.config.vim.label_jump);
+    }
+
+    #[test]
+    fn list_items_on_open_can_be_turned_off() {
+        assert!(parse("").unwrap().config.vim.open_list_items);
+        let outcome = parse("[vim]\nopen_list_items = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(!outcome.config.vim.open_list_items);
+        let outcome = parse("[vim]\nopen_list_items = 1\n").unwrap();
+        assert_eq!(keys(&outcome), ["vim.open_list_items"]);
+        assert!(outcome.config.vim.open_list_items);
     }
 
     /// `[keys.shortcuts]`: コマンドの ID ごとに、キー 1 つか配列。空の配列は既定のキーを外す

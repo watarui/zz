@@ -15,6 +15,7 @@ use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
+use zz_core::transform::lists::Lists;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::vim::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
@@ -99,8 +100,8 @@ impl VimSide {
     }
 }
 
-/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で。
-/// 2 文字で跳ぶ（`gs`）を切ったなら、その行を除いた表）
+/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で、
+/// `o` `O` で続けるかは言語と設定 `vim.open_list_items` で。2 文字で跳ぶ（`gs`）を切ったなら、その行を除いた表）
 pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
     let bindings = if config.vim.label_jump {
         zz_core::vim::keymap::VIM
@@ -115,6 +116,11 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
         bindings,
         leader: crate::registry::leader(config),
         lists: document.language().lists(),
+        open_lists: if config.vim.open_list_items {
+            document.language().lists()
+        } else {
+            Lists::Off
+        },
         file_name: document.path().map(|path| path.display().to_string()),
         line_comment: document.language().line_comment().map(str::to_string),
     }

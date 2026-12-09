@@ -454,11 +454,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line_range(number);
         let width = self.vim.settings.shift_width;
         let text = self.text.substring(line.clone());
-        // 上と下の行（近い順）は、字下げの行き先と続ける番号を決める項目を探すのに使う
-        let around = Around {
-            above: (0..number).rev().map(|above| self.text.line_text(above)),
-            below: (number + 1..=self.text.raw_last_line()).map(|below| self.text.line_text(below)),
-        };
+        let around = self.lines_around(number);
         let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, around, width)
         else {
             return false;
@@ -477,6 +473,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.replace(range, edit.text);
         self.move_cursor(line.start + edit.cursor);
         true
+    }
+
+    /// `number` の行の上と下の行（どちらも近い順）。リストの字下げの行き先と、続ける番号を決める項目を探すのに使う
+    /// （リストの終わりで探すのをやめるので、遅れて読む）
+    fn lines_around(
+        &self,
+        number: usize,
+    ) -> Around<impl Iterator<Item = String> + '_, impl Iterator<Item = String> + '_> {
+        Around {
+            above: (0..number).rev().map(|above| self.text.line_text(above)),
+            below: (number + 1..=self.text.raw_last_line()).map(|below| self.text.line_text(below)),
+        }
     }
 
     /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`VimEffect::InsertTab`]）
@@ -548,27 +556,50 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `o`（`Forward`）`O`（`Backward`）: カーソルの行の下 / 上に、同じ字下げの行を足して入力を始める。
-    /// 回数があれば、抜けるときに同じ行をその数だけにする
+    /// Markdown のリストの項目の行なら、字下げのあとに項目の印も入れる（[`Lists::open_below`] [`Lists::open_above`]。
+    /// 設定で切れる）。回数があれば、抜けるときに同じ行（項目なら続きの項目）をその数だけにする
     pub(super) fn open_line(&mut self, direction: Direction, count: usize) {
         let line = self.text.line(self.cursor());
         let line_range = self.text.line_range(line);
-        let indent = self.text.indentation(line);
+        let item = self.opened_item(line, direction);
+        let (head, place) = match item {
+            Some(item) => (item, RepeatPlace::NewItems),
+            None => (self.text.indentation(line), RepeatPlace::NewLines),
+        };
         // 行を足すので、`U` で戻す行は忘れる（Neovim と同じ。足した行で打てば、その行を覚える）
         self.forget_line_undo();
         let at = match direction {
             Direction::Forward => {
-                let at = line_range.end + 1 + indent.len();
-                self.replace(line_range.end..line_range.end, format!("\n{indent}"));
+                let at = line_range.end + 1 + head.len();
+                self.replace(line_range.end..line_range.end, format!("\n{head}"));
                 at
             }
             Direction::Backward => {
-                let at = line_range.start + indent.len();
-                self.replace(line_range.start..line_range.start, format!("{indent}\n"));
+                let at = line_range.start + head.len();
+                self.replace(line_range.start..line_range.start, format!("{head}\n"));
                 at
             }
         };
+        // 何も打たずに抜けたら自動の字下げを消す（項目の頭は印があって空白だけにならないので、消さない）
         self.enter_insert(at, OnLeave::StripAutoIndent);
-        self.repeat_insert_on_leave(at, count, RepeatPlace::NewLines);
+        self.repeat_insert_on_leave(at, count, place);
+    }
+
+    /// `o` `O` で `line` の下 / 上に開く行に入れる、リストの項目の頭（字下げ・印・空白）。項目を続けないなら `None`
+    fn opened_item(&self, line: usize, direction: Direction) -> Option<String> {
+        let lists = self.vim.settings.open_lists;
+        if matches!(lists, Lists::Off) {
+            return None;
+        }
+        let text = self.text.line_text(line);
+        match direction {
+            Direction::Forward => lists.open_below(
+                &text,
+                self.lines_around(line),
+                self.vim.settings.shift_width,
+            ),
+            Direction::Backward => lists.open_above(&text),
+        }
     }
 
     /// 回数付きで入ったなら、抜けるときに足す回数と場所を覚える
@@ -598,12 +629,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             RepeatPlace::NewLines => {
                 // 行を足すので、`U` で戻す行は忘れる（Neovim は 1 行ずつ開く）
                 self.forget_line_undo();
-                let indent = if typed.is_empty() {
-                    String::new()
-                } else {
-                    self.text.indentation(self.text.line(repeat.start))
-                };
-                (line_end, format!("\n{indent}{typed}").repeat(repeat.times))
+                (line_end, self.repeated_lines(repeat, typed))
+            }
+            RepeatPlace::NewItems => {
+                self.forget_line_undo();
+                let added = self
+                    .repeated_items(repeat.times, self.text.line(end), typed)
+                    .unwrap_or_else(|| self.repeated_lines(repeat, typed));
+                (line_end, added)
             }
         };
         // 抜けたあとは足した最後の文字の上（空行を足したなら、最後の空行）
@@ -616,6 +649,46 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.replace(at..at, added);
         self.move_cursor(target);
+    }
+
+    /// 回数付きの `o` `O` で足す行: 入力を始めた行と同じ字下げで打った文字列を、改行のあとに回数の分だけ（何も
+    /// 打っていなければ空行）
+    fn repeated_lines(&self, repeat: InsertRepeat, typed: &str) -> String {
+        let indent = if typed.is_empty() {
+            String::new()
+        } else {
+            self.text.indentation(self.text.line(repeat.start))
+        };
+        format!("\n{indent}{typed}").repeat(repeat.times)
+    }
+
+    /// 回数付きの `o` `O` でリストの項目を開いたときに足す行: `times` 個の項目で、どれも改行のあとに、前の項目の
+    /// 行末で Enter を打ったときの頭（[`Lists::next_item`]。番号は進む）と打った文字列。前の項目は、入力を終えた
+    /// 行（`last`）から始まる。その行がもう項目でない（打っている間に印を消した）なら `None`
+    fn repeated_items(&self, times: usize, last: usize, typed: &str) -> Option<String> {
+        let lists = self.vim.settings.open_lists;
+        let width = self.vim.settings.shift_width;
+        // 入力を終えた行と、そのあとに足す行（上から）。いちばん下の行が前の項目
+        let mut lines = vec![self.text.line_text(last)];
+        for _ in 0..times {
+            let (previous, above) = lines.split_last()?;
+            let around = Around {
+                above: above
+                    .iter()
+                    .rev()
+                    .cloned()
+                    .chain((0..last).rev().map(|line| self.text.line_text(line))),
+                below: self.lines_around(last).below,
+            };
+            let head = lists.next_item(previous, around, width)?;
+            lines.extend(format!("{head}{typed}").split('\n').map(str::to_string));
+        }
+        let mut added = String::new();
+        for line in lines.iter().skip(1) {
+            added.push('\n');
+            added.push_str(line);
+        }
+        Some(added)
     }
 
     /// Insert モードを抜ける前に、入力した文字列を記録し、矩形選択の挿入をほかの行にも入れる。
