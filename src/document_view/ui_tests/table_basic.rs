@@ -19,7 +19,7 @@ use super::{
     table, text, text_view,
 };
 use crate::actions::{DeleteColumns, InsertRowBelow, ToggleTable};
-use crate::test_support::{act, clipboard, clipboard_key, keys, primary};
+use crate::test_support::{act, capture_log, clipboard, clipboard_key, keys, primary};
 
 // MARK: キーで動かす・書く
 
@@ -234,6 +234,45 @@ fn copy_cut_and_paste(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), ",1,2\nd,3,4\na,b,i\nj,k,l\n");
     act(cx, SelectAll);
     assert_eq!(selection(&view, cx), Some((0, 0, 3, 2)));
+}
+
+/// 数万文字のセルを貼っても、表の Event → Effect の行（`table.handled`。trace）は、Event（貼った文字列）と反応
+/// （置き換えの依頼）のそれぞれが上限で切れ、貼った長さに比例して伸びない
+#[gpui_kit::test]
+fn the_handled_line_of_a_long_paste_is_cut_at_the_limit(cx: &mut TestAppContext) {
+    use crate::logger::{CUT, SHAPE_LIMIT};
+
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let long = "0123456789".repeat(5000);
+    cx.write_to_clipboard(ClipboardItem::new_string(long.clone()));
+    let lines = capture_log(|| act(cx, Paste));
+    assert_eq!(
+        text(&view, cx),
+        format!("{long},b,c\nd,e,f\ng,h,i\nj,k,l\n")
+    );
+    let pasted: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("table.handled Paste("))
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(pasted.len(), 1, "{lines:#?}");
+    let (event, reaction) = pasted[0]
+        .strip_prefix("table.handled ")
+        .and_then(|shown| shown.split_once(" -> "))
+        .expect("Event と反応の形");
+    assert!(event.ends_with(CUT), "Event が切れていない: {event}");
+    assert!(
+        event.len() - CUT.len() <= SHAPE_LIMIT,
+        "{} バイト",
+        event.len()
+    );
+    assert!(reaction.ends_with(CUT), "反応が切れていない: {reaction}");
+    // 反応の前のモードとカーソルの分だけ足したもの
+    assert!(
+        reaction.len() <= SHAPE_LIMIT + CUT.len() + 64,
+        "{} バイト",
+        reaction.len()
+    );
 }
 
 #[gpui_kit::test]

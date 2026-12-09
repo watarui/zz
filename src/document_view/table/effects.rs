@@ -56,11 +56,15 @@ impl TablePane {
             Some(TableUse::SheetEx(name)) => crate::usage::tally(cx).count_sheet_ex(name),
             None => {}
         }
-        log::trace!(
-            "table.handled {event:?} -> {:?} {:?} {reaction:?}",
-            self.table.mode(),
-            self.table.cursor()
-        );
+        // Event と反応は別々に上限で切る（長いセルを貼る・消す置き換えでも行が伸びない）
+        if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
+            log::trace!(
+                "table.handled {shown} -> {:?} {:?} {}",
+                self.table.mode(),
+                self.table.cursor(),
+                crate::logger::shape(&reaction)
+            );
+        }
         let Reaction::Handled(effects) = reaction else {
             return None;
         };

@@ -371,10 +371,14 @@ impl DocumentView {
         {
             crate::usage::tally(cx).count_vim(used);
         }
-        log::trace!(
-            "vim.handled {event:?} {mode:?} -> {:?} {reaction:?}",
-            self.vim.mode()
-        );
+        // Event と反応は別々に上限で切る（貼り付けた本文・クリップボードの全部を持つものでも行が伸びない）
+        if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
+            log::trace!(
+                "vim.handled {shown} {mode:?} -> {:?} {}",
+                self.vim.mode(),
+                crate::logger::shape(&reaction)
+            );
+        }
         // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
         if jumping && self.vim.machine.jump_targets().is_empty() {
             let landed = reaction.effects().iter().find_map(|effect| match effect {
