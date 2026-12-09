@@ -13,13 +13,14 @@
 //! 3. [`FoldRules::longest_wait_ms`] を超える間は切り詰め、本当の間を覚え書きに残す
 //! 4. Ctrl・Super の付く打鍵は `keys.<記録した OS>` に書く（もう一方の OS で流すと、再生器が止まる。違うキーを黙って
 //!    送らない）
-//! 5. `keys` に書けない打鍵（[`notation`] が `None`）: 修飾キーなし（Shift は可）で ASCII でない文字を打ったもの →
-//!    手順 `text`。ほか（Fn・知らないキー・修飾キーと ASCII でない文字の組）→ 覚え書き
+//! 5. `keys` に書けない打鍵（[`notation`] が `None`）: 修飾キーなし（Shift は可）で文字を打ったものは、ASCII の印字
+//!    できる 1 文字なら US 配列でその文字を打つキー（JIS などの配列で打った記号。物理のキーは変わる）、ASCII でない
+//!    文字なら手順 `text`。ほか（Fn・知らないキー・修飾キーと ASCII でない文字の組）→ 覚え書き
 //! 6. クリック: 押す所の名前（本文の行と桁・表のセル）に直せた、1 回の、修飾キーなしの、動かさないクリックだけを
 //!    手順にする。ほかは座標つきの覚え書き
-//! 7. ホイール: 同じ所で同じ向きに続けて回したもの（間が [`FoldRules::merge_gap_ms`] 以下）をまとめ、行の数を目盛り
-//!    （[`WHEEL_LINES`] 行）に直す。ピクセルの単位は行の高さで割る。目盛りに丸めたら覚え書きに残す（半目盛りに
-//!    満たなければ手順にせず覚え書きだけ）
+//! 7. ホイール: 同じ向きに続けて回したもの（間が [`FoldRules::merge_gap_ms`] 以下）を最初の座標でまとめ、行の数を
+//!    目盛り（[`WHEEL_LINES`] 行）に直す。ピクセルの単位は行の高さで割る。目盛りに丸めたら覚え書きに残す（半目盛りに
+//!    満たなければ手順にせず覚え書きだけ）。続けて変えたウインドウの大きさも、間が短ければ最後の大きさ 1 つにする
 //! 8. 止めるために打った入力（パレットを開いたキーから Enter まで）は落とす（[`Stop::ByInputs`]）
 //!
 //! 手順にできない入力に出会っても畳み込みは止めず、その場所に覚え書き（`not recorded: …`）を残す。覚え書きの
@@ -355,12 +356,33 @@ fn key_body(press: &Press) -> Result<Body, String> {
             .modifiers
             .iter()
             .all(|modifier| *modifier == Modifier::Shift)
-        && let Some(typed) = key.key_char.as_ref().filter(|typed| !typed.is_ascii())
-        && let Some(text) = TypedText::new(typed.clone())
+        && let Some(typed) = &key.key_char
     {
-        return Ok(Body::Text(text));
+        // US 配列でない配列（JIS など）で打った ASCII の文字は、US 配列でその文字を打つキーとして書く（物理のキーは
+        // 変わるが、打たれる文字は同じ）
+        if let Some(written) = typed_ascii(typed) {
+            return Ok(Body::Keys {
+                per_os: false,
+                written,
+            });
+        }
+        if !typed.is_ascii()
+            && let Some(text) = TypedText::new(typed.clone())
+        {
+            return Ok(Body::Text(text));
+        }
     }
     Err(format!("key {}", press_name(press)))
+}
+
+/// 打たれた文字が ASCII の印字できる 1 文字なら、それを打つキーの書き方（`<` は `<lt>`）
+fn typed_ascii(typed: &str) -> Option<String> {
+    let mut chars = typed.chars();
+    match (chars.next(), chars.next()) {
+        (Some('<'), None) => Some("<lt>".to_string()),
+        (Some(c), None) if c.is_ascii_graphic() => Some(c.to_string()),
+        _ => None,
+    }
 }
 
 /// OS で違うキー（Ctrl・Super が付く。修飾キーだけの打鍵も）か
@@ -480,7 +502,7 @@ fn push_body(parts: &mut Vec<Part>, body: Body, at_ms: u64, merge_gap_ms: u64) {
     }));
 }
 
-/// `next` を `run` にまとめられればまとめて `true`（同じ種類のキー・同じ所で同じ向きのホイール）
+/// `next` を `run` にまとめられればまとめて `true`（同じ種類のキー・同じ向きのホイール・大きさの変化）
 fn merge(run: &mut Body, next: &Body) -> bool {
     match (run, next) {
         (
@@ -493,17 +515,19 @@ fn merge(run: &mut Body, next: &Body) -> bool {
             written.push_str(next_written);
             true
         }
+        // 回している間にマウスが少し動いても（トラックパッドでは動きやすい）、最初の座標で回したことにする
         (
-            Body::Wheel { at, lines },
+            Body::Wheel { lines, .. },
             Body::Wheel {
-                at: next_at,
-                lines: next_lines,
+                lines: next_lines, ..
             },
-        ) if at.map(f64::to_bits) == next_at.map(f64::to_bits)
-            && (*lines > 0.0) == (*next_lines > 0.0) =>
-        {
-            // 同じ所 = 記録係が渡した座標がそのまま同じ（ずれれば、書く `at` が 1 つに決まらない）
+        ) if (*lines > 0.0) == (*next_lines > 0.0) => {
             *lines += next_lines;
+            true
+        }
+        // 縁をつかんで動かしている間の大きさは、最後の大きさだけを残す
+        (Body::Resize(size), Body::Resize(next_size)) => {
+            *size = *next_size;
             true
         }
         _ => false,
@@ -794,7 +818,8 @@ mod tests {
         }
     }
 
-    /// 決まりの 5: 書けない打鍵は、ASCII でない文字なら `text`、ほかは覚え書き
+    /// 決まりの 5: 書けない打鍵は、ASCII の文字を打ったなら US 配列でその文字を打つキー、ASCII でない文字なら
+    /// `text`、ほかは覚え書き
     #[test]
     fn keys_that_cannot_be_written() {
         let typed_char = |modifiers: Vec<Modifier>, key: &str, key_char: Option<&str>| {
@@ -809,21 +834,23 @@ mod tests {
             (1000, typed_char(vec![Modifier::Shift], "é", Some("É"))),
             (2000, typed_char(Vec::new(), "f13", None)),
             (3000, typed_char(vec![Modifier::Control], "é", None)),
-            // US 配列で打った形と違う（Shift と `2` で `"`）
+            // JIS 配列などで打った記号（US 配列で打った形と違う: Shift と `2` で `"`、Shift と `;` で `+`）
             (4000, typed_char(vec![Modifier::Shift], "2", Some("\""))),
+            (4100, typed_char(vec![Modifier::Shift], ";", Some("+"))),
+            (4200, typed_char(Vec::new(), "intlbackslash", Some("<"))),
         ];
         let folded = fold(&inputs(list), Stop::At { at_ms: 5000 }, &linux());
         assert_eq!(
             folded.entries,
             vec![
                 text_step("é", 970),
-                text_step("É", 5000 - 1000 - 30),
+                text_step("É", 4000 - 1000 - 30),
                 note("not recorded: key f13"),
                 note("not recorded: key ctrl-é"),
-                note("not recorded: key shift-2"),
+                keys_step("\"+<lt>", 5000 - 4200 - 30),
             ]
         );
-        assert_eq!((folded.steps(), folded.unplayable), (2, 3));
+        assert_eq!((folded.steps(), folded.unplayable), (3, 2));
     }
 
     /// 決まりの 6: 押す所に直せた 1 回のクリックだけを手順に。ほかは座標つきの覚え書き
@@ -899,7 +926,7 @@ mod tests {
             (100, wheel(at, WheelAmount::Lines(3.0))),
             // 向きが変わると分ける
             (200, wheel(at, WheelAmount::Lines(-3.0))),
-            // 所が変わると分ける
+            // 回している間にマウスが動いても、最初の座標でまとめる
             (300, wheel([10.0, 10.0], WheelAmount::Lines(-3.0))),
             // ピクセル: 100 / 20 = 5 行 = 1.67 目盛り → 2
             (
@@ -928,8 +955,7 @@ mod tests {
             folded.entries,
             vec![
                 wheel_step(2, at, 100),
-                wheel_step(-1, at, 100),
-                wheel_step(-1, [10.0, 10.0], 700),
+                wheel_step(-2, at, 700),
                 note("the wheel turned 1.67 notches; the scene turns 2"),
                 wheel_step(2, at, 2500),
                 note("not recorded: wheel by 0.33 notches (less than half a notch)"),
@@ -937,6 +963,23 @@ mod tests {
             ]
         );
         assert_eq!(folded.unplayable, 2);
+    }
+
+    /// 続けて変えたウインドウの大きさは、最後の大きさだけを残す（間が長ければ分ける）
+    #[test]
+    fn resizes_in_a_row_keep_the_last_size() {
+        let list = vec![
+            (0, Input::Resize([800, 600])),
+            (50, Input::Resize([810, 600])),
+            (100, Input::Resize([820, 610])),
+            (1000, Input::Resize([900, 700])),
+        ];
+        let folded = fold(&inputs(list), Stop::At { at_ms: 1500 }, &linux());
+        let resize = |size, after_ms| Entry::Step(Step::Resize { size, after_ms });
+        assert_eq!(
+            folded.entries,
+            vec![resize([820, 610], 900), resize([900, 700], 500)]
+        );
     }
 
     /// 決まりの 8: 止めるための入力（パレットを開いたキーから Enter まで）は落とし、その最初の入力の時刻で終わる
@@ -1151,28 +1194,36 @@ mod tests {
         clippy::cast_possible_truncation,
         reason = "作るホイールは、ちょうど数目盛りの量だけ"
     )]
-    fn expected(inputs: &[RecordedInput]) -> Vec<(u64, Played)> {
-        let mut out = Vec::new();
+    fn expected(inputs: &[RecordedInput]) -> Vec<(u64, u64, Played)> {
+        let mut out: Vec<(u64, u64, Played)> = Vec::new();
+        // 続けて変えた大きさ（最後に足した大きさの番号と時刻）。手順にならない入力（空の文字）は素通りする
+        let mut resizing: Option<(usize, u64)> = None;
         for input in inputs {
             let at = input.at_ms;
-            match &input.input {
-                Input::Key(press) if notation(press).is_some() => {
-                    out.push((at, Played::Key(press.clone())));
-                }
+            let sent: Vec<Played> = match &input.input {
+                Input::Key(press) if notation(press).is_some() => vec![Played::Key(press.clone())],
                 Input::Key(Press::Key(key))
                     if key.modifiers.iter().all(|m| *m == Modifier::Shift) =>
                 {
-                    if let Some(typed) = key.key_char.as_ref().filter(|t| !t.is_ascii()) {
-                        out.push((at, Played::Text(typed.clone())));
+                    match key.key_char.as_deref() {
+                        Some(typed) if typed_ascii(typed).is_some() => {
+                            let written = typed_ascii(typed).unwrap();
+                            vec![Played::Key(press(&written))]
+                        }
+                        Some(typed) if !typed.is_ascii() => vec![Played::Text(typed.to_string())],
+                        _ => Vec::new(),
                     }
                 }
-                Input::Text(text) if !text.is_empty() => out.push((at, Played::Text(text.clone()))),
+                Input::Text(text) if text.is_empty() => continue,
+                Input::Text(text) => vec![Played::Text(text.clone())],
                 Input::Click(click)
                     if click.count == 1 && click.modifiers.is_empty() && !click.dragged =>
                 {
-                    if let Some(target) = &click.target {
-                        out.push((at, Played::Click(target.clone(), click.button)));
-                    }
+                    click
+                        .target
+                        .iter()
+                        .map(|target| Played::Click(target.clone(), click.button))
+                        .collect()
                 }
                 Input::Wheel(wheel) => {
                     let lines = match wheel.amount {
@@ -1183,15 +1234,26 @@ mod tests {
                         } => pixels / line_height,
                     };
                     let notches = (lines / f64::from(WHEEL_LINES)) as i32;
-                    for _ in 0..notches.unsigned_abs() {
-                        out.push((at, Played::Wheel(notches.signum())));
-                    }
+                    (0..notches.unsigned_abs())
+                        .map(|_| Played::Wheel(notches.signum()))
+                        .collect()
                 }
                 Input::Resize(size) if check_size("resize", *size).is_ok() => {
-                    out.push((at, Played::Resize(*size)));
+                    if let Some((index, last)) = resizing
+                        && at - last <= FoldRules::DEFAULT_MERGE_GAP_MS
+                    {
+                        out[index] = (out[index].0, at, Played::Resize(*size));
+                        resizing = Some((index, at));
+                        continue;
+                    }
+                    resizing = Some((out.len(), at));
+                    out.push((at, at, Played::Resize(*size)));
+                    continue;
                 }
-                _ => {}
-            }
+                _ => Vec::new(),
+            };
+            resizing = None;
+            out.extend(sent.into_iter().map(|played| (at, at, played)));
         }
         out
     }
@@ -1213,6 +1275,8 @@ mod tests {
                 (vec![Modifier::Shift], "é", Some("É")),
                 (vec![], "f13", None),
                 (vec![Modifier::Control], "é", None),
+                (vec![Modifier::Shift], "2", Some("\"")),
+                (vec![], "intlbackslash", Some("<")),
             ])
             .prop_map(|(modifiers, key, key_char)| {
                 Input::Key(Press::Key(KeyPress {
@@ -1354,14 +1418,14 @@ mod tests {
                 let want = expected(kept);
                 let (played, finished, stopped) = replay(&scene.steps, os);
                 prop_assert!(!stopped);
-                let want_inputs: Vec<&Played> = want.iter().map(|(_, input)| input).collect();
+                let want_inputs: Vec<&Played> = want.iter().map(|(_, _, input)| input).collect();
                 let played_inputs: Vec<&Played> = played.iter().map(|(_, input)| input).collect();
                 prop_assert_eq!(want_inputs, played_inputs);
 
                 let longest = rules.longest_wait_ms;
                 for (index, pair) in want.windows(2).enumerate() {
-                    let ((at, input), (next_at, next)) = (&pair[0], &pair[1]);
-                    let gap = next_at - at;
+                    let ((_, last, input), (next_first, _, next)) = (&pair[0], &pair[1]);
+                    let gap = next_first - last;
                     let replayed = played[index + 1].0 - played[index].0;
                     let cut = replayed == gap.min(longest).max(input.lead());
                     let merged = gap <= rules.merge_gap_ms && input.inside(next) == Some(replayed);
@@ -1370,10 +1434,10 @@ mod tests {
                         "input {} ({:?}): observed {} ms, replayed {} ms", index, input, gap, replayed
                     );
                 }
-                if let (Some((at, input)), Some((played_at, _))) = (want.last(), played.last()) {
+                if let (Some((_, last, input)), Some((played_at, _))) = (want.last(), played.last()) {
                     prop_assert_eq!(
                         finished - played_at,
-                        end_ms.saturating_sub(*at).min(longest).max(input.lead())
+                        end_ms.saturating_sub(*last).min(longest).max(input.lead())
                     );
                 }
 
