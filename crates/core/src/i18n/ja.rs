@@ -177,6 +177,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`r` で 1 文字を置き換えたあと、Replace モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
     ),
     ("After z", "z のあと"),
+    ("Already compact", "もう詰めてあります"),
+    ("Already formatted", "もう整形されています"),
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     (
@@ -406,6 +408,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行のコメントを付け外しする",
     ),
     ("Commit: {} (detached)", "コミット: {}（ブランチにいない）"),
+    ("Compact JSON", "JSON を詰める"),
     ("Compare", "比較"),
     ("Compare with HEAD", "HEAD と比べる"),
     ("Compare: Choose File", "比較: ファイルを選ぶ"),
@@ -699,6 +702,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Flexible", "短く（flexible）"),
     ("Folder of the current file", "今のファイルのフォルダ"),
+    ("Format JSON", "JSON を整形"),
     ("Format the lines", "行を整形する"),
     (
         "Format the lines and keep the cursor",
