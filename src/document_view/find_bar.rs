@@ -45,6 +45,7 @@ use zz_core::app::find::{
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
 use zz_core::text::TextSource;
+use zz_core::user_text::UserText;
 use zz_core::vim::ModeKind;
 
 use super::editor::TextChange;
@@ -80,7 +81,7 @@ pub(super) enum FindBarEffect {
     /// テキストを置き換える（読み取り専用なら止める）
     Replace {
         range: Range<usize>,
-        text: String,
+        text: UserText,
     },
     /// フォーカスをエディタ側へ戻す
     FocusEditor,
@@ -111,7 +112,11 @@ impl FindBarView {
                 |this, input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         let pattern = input.read(cx).value();
-                        this.send_find(FindEvent::PatternChanged(&pattern), window, cx);
+                        this.send_find(
+                            FindEvent::PatternChanged(UserText::new(&pattern)),
+                            window,
+                            cx,
+                        );
                     }
                     InputEvent::PressEnter { shift, .. } => {
                         let direction = if *shift {
@@ -130,7 +135,11 @@ impl FindBarView {
                 |this, input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         let replacement = input.read(cx).value();
-                        this.send_find(FindEvent::ReplacementChanged(&replacement), window, cx);
+                        this.send_find(
+                            FindEvent::ReplacementChanged(UserText::new(&replacement)),
+                            window,
+                            cx,
+                        );
                     }
                     // Enter・Shift-Enter は 1 つ置換
                     InputEvent::PressEnter {

@@ -25,6 +25,7 @@ use crate::i18n::Message;
 use crate::pattern::match_marks::{self, MatchMark};
 use crate::pattern::{CaseSensitivity, Direction, OVERHANG, Pattern, PatternError, PatternKind};
 use crate::text::{Patched, TextSource, floor_char_boundary, previous_char};
+use crate::user_text::UserText;
 
 /// 一致を数える上限（これより多ければ「20000+」と見せる）
 pub const COUNT_LIMIT: usize = 20_000;
@@ -53,8 +54,8 @@ pub enum FindEvent<'a> {
     /// バーを開いて、検索欄にフォーカスする。1 行の選択があれば、それを検索語にする
     Show,
     Hide,
-    PatternChanged(&'a str),
-    ReplacementChanged(&'a str),
+    PatternChanged(UserText<&'a str>),
+    ReplacementChanged(UserText<&'a str>),
     ToggleCaseSensitivity,
     ToggleRegex,
     /// 次（前）の一致を選ぶ
@@ -90,7 +91,7 @@ pub enum FindEffect {
     /// [`FindEvent::Replaced`] を渡す
     Replace {
         range: Range<usize>,
-        text: String,
+        text: UserText,
     },
     /// 入力欄にフォーカスを置いて、中身を全部選ぶ（検索欄の中身は今の検索語にそろえる）
     FocusField(Field),
@@ -410,11 +411,11 @@ impl FindBar {
                 vec![FindEffect::FocusEditor]
             }
             FindEvent::PatternChanged(pattern) => {
-                pattern.clone_into(&mut self.pattern);
+                pattern.as_str().clone_into(&mut self.pattern);
                 self.incremental(text, &selection)
             }
             FindEvent::ReplacementChanged(replacement) => {
-                replacement.clone_into(&mut self.replacement);
+                replacement.as_str().clone_into(&mut self.replacement);
                 Vec::new()
             }
             FindEvent::ToggleCaseSensitivity => {
@@ -565,7 +566,7 @@ impl FindBar {
         match inserted {
             Some(inserted) => vec![FindEffect::Replace {
                 range: selection,
-                text: inserted,
+                text: inserted.into(),
             }],
             None => self.next(text, &selection, Direction::Forward),
         }
@@ -609,7 +610,7 @@ impl FindBar {
         vec![
             FindEffect::Replace {
                 range: span.range,
-                text: span.text,
+                text: span.text.into(),
             },
             FindEffect::Select(cursor..cursor),
             FindEffect::Notify(FindNotice::Replaced(span.count)),
@@ -730,7 +731,7 @@ mod tests {
             [FindEffect::FocusField(Field::Pattern)]
         );
         assert_eq!(
-            h.send(FindEvent::PatternChanged("a")),
+            h.send(FindEvent::PatternChanged("a".into())),
             [FindEffect::Select(0..1)]
         );
         assert_eq!(h.bar.matches().len(), 3);
@@ -743,9 +744,9 @@ mod tests {
     fn typing_selects_one_match_and_asks_to_count_the_rest() {
         let mut h = Harness::new("a1 a2 a3 a2");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!(h.bar.matches(), [0..1, 3..4, 6..7, 9..10]);
-        let effects = h.send_raw(FindEvent::PatternChanged("a2"));
+        let effects = h.send_raw(FindEvent::PatternChanged("a2".into()));
         let (generation, query) = count_request(&effects);
         assert_eq!(
             effects,
@@ -823,7 +824,7 @@ mod tests {
             whole: std::cell::Cell::new(0),
         };
         bar.handle(FindEvent::Show, &text, 0..0);
-        bar.handle(FindEvent::PatternChanged("ab"), &text, 0..0);
+        bar.handle(FindEvent::PatternChanged("ab".into()), &text, 0..0);
         let read = text.whole.get();
         let effects = bar.handle(FindEvent::TextChanged, &text, 0..0);
         assert!(
@@ -839,12 +840,12 @@ mod tests {
     fn nothing_to_count_for_an_empty_or_invalid_pattern() {
         let mut h = Harness::new("a(");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
-        assert_eq!(h.send_raw(FindEvent::PatternChanged("")), []);
+        h.send(FindEvent::PatternChanged("a".into()));
+        assert_eq!(h.send_raw(FindEvent::PatternChanged("".into())), []);
         assert!(h.bar.has_no_matches());
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
         h.send(FindEvent::ToggleRegex);
-        assert_eq!(h.send_raw(FindEvent::PatternChanged("(")), []);
+        assert_eq!(h.send_raw(FindEvent::PatternChanged("(".into())), []);
         assert!(h.bar.has_no_matches());
     }
 
@@ -864,7 +865,7 @@ mod tests {
         );
         let mut h = Harness::new(&"a".repeat(COUNT_LIMIT + 1));
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!((h.bar.matches().len(), h.bar.more()), (COUNT_LIMIT, true));
     }
 
@@ -873,13 +874,13 @@ mod tests {
         let mut h = Harness::new("ab ab ab");
         h.select(4..4);
         assert_eq!(
-            h.send(FindEvent::PatternChanged("ab")),
+            h.send(FindEvent::PatternChanged("ab".into())),
             [FindEffect::Select(6..8)]
         );
         h.select(7..7);
         // 後ろになければ先頭に戻る
         assert_eq!(
-            h.send(FindEvent::PatternChanged("ab")),
+            h.send(FindEvent::PatternChanged("ab".into())),
             [FindEffect::Select(0..2)]
         );
     }
@@ -888,7 +889,7 @@ mod tests {
     fn next_and_previous() {
         let mut h = Harness::new("a1 a2 a3");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         h.select(0..1);
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
@@ -907,7 +908,7 @@ mod tests {
     fn next_does_not_recount() {
         let mut h = Harness::new("a1 a2 a3");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!(
             h.send_raw(FindEvent::Next(Direction::Forward)),
             [FindEffect::Select(3..4)]
@@ -924,18 +925,18 @@ mod tests {
         h.send(FindEvent::ToggleRegex);
         h.select(5..5);
         assert_eq!(
-            h.send(FindEvent::PatternChanged(r"\d+")),
+            h.send(FindEvent::PatternChanged(r"\d+".into())),
             [FindEffect::Select(3..8)]
         );
         assert_eq!(h.bar.current(), Some(0));
-        h.send(FindEvent::ReplacementChanged("N"));
+        h.send(FindEvent::ReplacementChanged("N".into()));
         h.replace_current();
         assert_eq!(h.text.as_str(), "id N x");
         // 単語の途中から次へ: 今の単語の残りでなく、次の単語
         let mut h = Harness::new("abcd ef");
         h.send(FindEvent::Show);
         h.send(FindEvent::ToggleRegex);
-        h.send(FindEvent::PatternChanged(r"\w+"));
+        h.send(FindEvent::PatternChanged(r"\w+".into()));
         h.select(1..1);
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
@@ -950,7 +951,7 @@ mod tests {
         let mut h = Harness::new("ab ab");
         assert!(!h.bar.is_counted(), "閉じている");
         h.send(FindEvent::Show);
-        h.send_raw(FindEvent::PatternChanged("ab"));
+        h.send_raw(FindEvent::PatternChanged("ab".into()));
         assert!(!h.bar.is_counted(), "数え直しを待っている");
         h.send(FindEvent::TextChanged);
         assert!(h.bar.is_counted());
@@ -964,7 +965,7 @@ mod tests {
     #[test]
     fn notifies_when_not_found() {
         let mut h = Harness::new("abc");
-        h.send(FindEvent::PatternChanged("x"));
+        h.send(FindEvent::PatternChanged("x".into()));
         assert_eq!(
             h.send(FindEvent::Next(Direction::Forward)),
             [FindEffect::Notify(FindNotice::NotFound)]
@@ -1005,14 +1006,14 @@ mod tests {
     fn replace_then_select_next() {
         let mut h = Harness::new("cat cat");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("cat"));
-        h.send(FindEvent::ReplacementChanged("dog"));
+        h.send(FindEvent::PatternChanged("cat".into()));
+        h.send(FindEvent::ReplacementChanged("dog".into()));
         h.select(0..3);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
             [FindEffect::Replace {
                 range: 0..3,
-                text: "dog".to_string()
+                text: "dog".into()
             }]
         );
         h.apply(0..3, "dog");
@@ -1029,25 +1030,25 @@ mod tests {
     fn the_next_match_is_found_in_the_replaced_text() {
         let mut h = Harness::new("ab ab");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("ab"));
-        h.send(FindEvent::ReplacementChanged("xyz"));
+        h.send(FindEvent::PatternChanged("ab".into()));
+        h.send(FindEvent::ReplacementChanged("xyz".into()));
         assert_eq!(
             h.replace_current(),
             [
                 FindEffect::Replace {
                     range: 0..2,
-                    text: "xyz".to_string()
+                    text: "xyz".into()
                 },
                 FindEffect::Select(4..6)
             ]
         );
         assert_eq!(h.text.as_str(), "xyz ab");
-        h.send(FindEvent::ReplacementChanged("c"));
+        h.send(FindEvent::ReplacementChanged("c".into()));
         assert_eq!(
             h.replace_current(),
             [FindEffect::Replace {
                 range: 4..6,
-                text: "c".to_string()
+                text: "c".into()
             }]
         );
         assert_eq!(h.text.as_str(), "xyz c");
@@ -1057,7 +1058,7 @@ mod tests {
     #[test]
     fn selects_next_without_replacing_if_no_match_selected() {
         let mut h = Harness::new("cat cat");
-        h.send(FindEvent::PatternChanged("cat"));
+        h.send(FindEvent::PatternChanged("cat".into()));
         h.select(1..1);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
@@ -1069,14 +1070,14 @@ mod tests {
     fn replace_with_regex_references() {
         let mut h = Harness::new("a@b");
         h.send(FindEvent::ToggleRegex);
-        h.send(FindEvent::PatternChanged(r"(\w)@(\w)"));
-        h.send(FindEvent::ReplacementChanged("$2 at $1"));
+        h.send(FindEvent::PatternChanged(r"(\w)@(\w)".into()));
+        h.send(FindEvent::ReplacementChanged("$2 at $1".into()));
         h.select(0..3);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
             [FindEffect::Replace {
                 range: 0..3,
-                text: "b at a".to_string()
+                text: "b at a".into()
             }]
         );
     }
@@ -1084,15 +1085,15 @@ mod tests {
     #[test]
     fn replace_all_matches() {
         let mut h = Harness::new("a-a-a");
-        h.send(FindEvent::PatternChanged("a"));
-        h.send(FindEvent::ReplacementChanged("b"));
+        h.send(FindEvent::PatternChanged("a".into()));
+        h.send(FindEvent::ReplacementChanged("b".into()));
         let effects = h.send(FindEvent::ReplaceAll);
         assert_eq!(
             effects,
             [
                 FindEffect::Replace {
                     range: 0..5,
-                    text: "b-b-b".to_string()
+                    text: "b-b-b".into()
                 },
                 FindEffect::Select(0..0),
                 FindEffect::Notify(FindNotice::Replaced(3)),
@@ -1100,7 +1101,7 @@ mod tests {
         );
         assert_eq!(FindNotice::Replaced(3).to_string(), "3 replaced");
         assert!(!FindNotice::Replaced(3).is_error());
-        h.send(FindEvent::PatternChanged("z"));
+        h.send(FindEvent::PatternChanged("z".into()));
         assert_eq!(
             h.send(FindEvent::ReplaceAll),
             [FindEffect::Notify(FindNotice::NotFound)]
@@ -1112,13 +1113,13 @@ mod tests {
     #[test]
     fn replace_all_replaces_from_the_first_to_the_last_match() {
         let mut h = Harness::new("x cat y cat z\nend\n");
-        h.send(FindEvent::PatternChanged("cat"));
-        h.send(FindEvent::ReplacementChanged("dog"));
+        h.send(FindEvent::PatternChanged("cat".into()));
+        h.send(FindEvent::ReplacementChanged("dog".into()));
         assert_eq!(
             h.send(FindEvent::ReplaceAll)[0],
             FindEffect::Replace {
                 range: 2..11,
-                text: "dog y dog".to_string()
+                text: "dog y dog".into()
             }
         );
     }
@@ -1131,8 +1132,8 @@ mod tests {
         let cursor = |text: &str, pattern: &str, replacement: &str| {
             let mut h = Harness::new(text);
             h.send(FindEvent::ToggleRegex);
-            h.send(FindEvent::PatternChanged(pattern));
-            h.send(FindEvent::ReplacementChanged(replacement));
+            h.send(FindEvent::PatternChanged(pattern.into()));
+            h.send(FindEvent::ReplacementChanged(replacement.into()));
             let effects = h.send(FindEvent::ReplaceAll);
             let replaced = effects.iter().find_map(|effect| match effect {
                 FindEffect::Replace { range, text } => Some((range.clone(), text.clone())),
@@ -1185,7 +1186,7 @@ mod tests {
     fn invalid_regex_holds_error() {
         let mut h = Harness::new("a(");
         h.send(FindEvent::ToggleRegex);
-        assert_eq!(h.send(FindEvent::PatternChanged("(")), []);
+        assert_eq!(h.send(FindEvent::PatternChanged("(".into())), []);
         assert!(matches!(
             h.bar.error(),
             Some(PatternError::InvalidPattern { pattern, .. }) if pattern == "("
@@ -1204,7 +1205,7 @@ mod tests {
     fn toggle_case_sensitivity() {
         let mut h = Harness::new("A a");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!(h.bar.matches().len(), 2);
         h.send(FindEvent::ToggleCaseSensitivity);
         assert_eq!(h.bar.matches(), [2..3]);
@@ -1218,7 +1219,7 @@ mod tests {
         assert_eq!(h.bar.pattern_kind(), PatternKind::Literal);
         h.send(FindEvent::ToggleCaseSensitivity);
         h.send(FindEvent::ToggleRegex);
-        h.send(FindEvent::ReplacementChanged("b"));
+        h.send(FindEvent::ReplacementChanged("b".into()));
         assert_eq!(h.bar.case_sensitivity(), CaseSensitivity::Sensitive);
         assert_eq!(h.bar.pattern_kind(), PatternKind::Regex);
         assert_eq!(h.bar.replacement(), "b");
@@ -1230,7 +1231,7 @@ mod tests {
     fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         h.text = StringText::new("aaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches().len(), 3);
@@ -1291,7 +1292,7 @@ mod tests {
         assert_eq!(marked(&h, 0..9), [], "開いていない");
         h.send(FindEvent::Show);
         assert_eq!(marked(&h, 0..9), [], "語がない");
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!(
             marked(&h, 0..9),
             [
@@ -1329,7 +1330,7 @@ mod tests {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("ab ab\nab\n");
         h.send(FindEvent::Show);
-        h.send_raw(FindEvent::PatternChanged("ab"));
+        h.send_raw(FindEvent::PatternChanged("ab".into()));
         assert_eq!(h.bar.matches(), [] as [Range<usize>; 0], "まだ数えていない");
         assert_eq!(
             marked(&h, 0..2),
@@ -1337,7 +1338,7 @@ mod tests {
         );
         let mut many = Harness::new(&format!("{}\nab\n", "a".repeat(COUNT_LIMIT + 10)));
         many.send(FindEvent::Show);
-        many.send(FindEvent::PatternChanged("a"));
+        many.send(FindEvent::PatternChanged("a".into()));
         assert!(many.bar.more());
         let last = COUNT_LIMIT + 11;
         assert_eq!(
@@ -1365,7 +1366,7 @@ mod tests {
         let mut h = Harness::new(&line);
         h.send(FindEvent::Show);
         h.send(FindEvent::ToggleRegex);
-        h.send(FindEvent::PatternChanged(r"\ba\w*"));
+        h.send(FindEvent::PatternChanged(r"\ba\w*".into()));
         let at = 3 * OVERHANG;
         assert_eq!(&line[at..], "xa ax");
         let found: Vec<_> = h
@@ -1377,7 +1378,7 @@ mod tests {
         assert_eq!(found, [at + 3..at + 5], "語の途中の a から始まる一致はない");
         let mut h = Harness::new("aaa");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("aa"));
+        h.send(FindEvent::PatternChanged("aa".into()));
         assert_eq!(marked(&h, 0..1), [(0..2, Current)]);
         h.select(1..3);
         assert_eq!(marked(&h, 0..1), [(0..2, Match)]);
@@ -1389,18 +1390,18 @@ mod tests {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("A a.b ab");
         h.send(FindEvent::Show);
-        h.send(FindEvent::PatternChanged("a"));
+        h.send(FindEvent::PatternChanged("a".into()));
         assert_eq!(
             marked(&h, 0..1),
             [(0..1, Current), (2..3, Match), (6..7, Match)]
         );
         h.send(FindEvent::ToggleCaseSensitivity);
         assert_eq!(marked(&h, 0..1), [(2..3, Current), (6..7, Match)]);
-        h.send(FindEvent::PatternChanged("a."));
+        h.send(FindEvent::PatternChanged("a.".into()));
         assert_eq!(marked(&h, 0..1), [(2..4, Current)]);
         h.send(FindEvent::ToggleRegex);
         assert_eq!(marked(&h, 0..1), [(2..4, Current), (6..8, Match)]);
-        h.send(FindEvent::PatternChanged("a("));
+        h.send(FindEvent::PatternChanged("a(".into()));
         assert_eq!(marked(&h, 0..1), []);
     }
 
@@ -1417,7 +1418,7 @@ mod tests {
         ) {
             let mut h = Harness::new(&text);
             h.send(FindEvent::Show);
-            h.send(FindEvent::PatternChanged(&pattern));
+            h.send(FindEvent::PatternChanged(UserText::new(&pattern)));
             let all = h.bar.matches().to_vec();
             if let Some(chosen) = all.get(pick) {
                 h.select(chosen.clone());
@@ -1467,7 +1468,7 @@ mod tests {
                 h.send(FindEvent::ToggleRegex);
             }
             h.send(FindEvent::Show);
-            h.send(FindEvent::PatternChanged(&pattern));
+            h.send(FindEvent::PatternChanged(UserText::new(&pattern)));
             proptest::prop_assert_eq!(h.bar.matches(), &all[..]);
         }
 
@@ -1482,9 +1483,9 @@ mod tests {
         ) {
             let mut h = Harness::new(&text);
             h.send(FindEvent::Show);
-            let (generation, _) = count_request(&h.send_raw(FindEvent::PatternChanged(&pattern)));
+            let (generation, _) = count_request(&h.send_raw(FindEvent::PatternChanged(UserText::new(&pattern))));
             // 次に打ったので、前の頼みは古い
-            h.send(FindEvent::PatternChanged(&later));
+            h.send(FindEvent::PatternChanged(UserText::new(&later)));
             let before = (
                 h.bar.matches().to_vec(),
                 h.bar.more(),
@@ -1510,7 +1511,7 @@ mod tests {
     fn ranges_are_byte_offsets() {
         let mut h = Harness::new("あい😀い");
         assert_eq!(
-            h.send(FindEvent::PatternChanged("い")),
+            h.send(FindEvent::PatternChanged("い".into())),
             [FindEffect::Select(3..6)]
         );
         h.select(3..6);

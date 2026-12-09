@@ -39,6 +39,7 @@ mod replacement;
 use std::ops::Range;
 
 use crate::i18n::Message;
+use crate::user_text::UserText;
 
 use regex::{Captures, Regex, RegexBuilder};
 
@@ -114,9 +115,11 @@ impl std::error::Error for PatternError {}
 /// 不透明型: フィールドは公開せず、[`Pattern::new`]（smart constructor）でだけ作る。
 /// 組み立てた正規表現を持つので、不正なパターンを持つクエリはありえない（Make Illegal States Unrepresentable）。
 /// 空のパターンは「何にも一致しない」クエリになる。
-#[derive(Debug, Clone)]
+///
+/// `Debug` は手書き: 組み立てた正規表現の `Debug` はパターンをそのまま出すので、出さない（検索語は伏せた形で出る）
+#[derive(Clone)]
 pub struct Pattern {
-    text: String,
+    text: UserText,
     kind: PatternKind,
     case: CaseSensitivity,
     /// 空のパターンなら `None`
@@ -131,6 +134,17 @@ impl PartialEq for Pattern {
 }
 
 impl Eq for Pattern {}
+
+/// 正規表現（`regex`）はパターンと設定から決まり、`Debug` が検索語をそのまま出すので書かない
+impl std::fmt::Debug for Pattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pattern")
+            .field("text", &self.text)
+            .field("kind", &self.kind)
+            .field("case", &self.case)
+            .finish_non_exhaustive()
+    }
+}
 
 /// [`Pattern::replace_at`] の結果
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,7 +207,7 @@ impl Pattern {
             Some(regex)
         };
         Ok(Self {
-            text: pattern.to_string(),
+            text: pattern.into(),
             kind,
             case,
             regex,
@@ -202,7 +216,7 @@ impl Pattern {
 
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
     }
 
     #[must_use]

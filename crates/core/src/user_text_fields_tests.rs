@@ -43,10 +43,16 @@ const MORE_ROOTS: &[(&str, &str)] = &[
 ];
 
 /// 手書きの `Debug` を持つ型（中は見ない）と、どう伏せるか
-const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[(
-    "syntax::registry::Language",
-    "言語の名前だけを出す（定義の中身は出さない）",
-)];
+const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
+    (
+        "syntax::registry::Language",
+        "言語の名前だけを出す（定義の中身は出さない）",
+    ),
+    (
+        "pattern::Pattern",
+        "検索語は UserText で伏せ、正規表現（Debug が検索語を出す）は出さない",
+    ),
+];
 
 /// 決まった名前（Core が作る名前）を持つ欄（型・欄・理由）
 const FIXED_NAMES: &[(&str, &str, &str)] = &[(
@@ -62,9 +68,6 @@ const PENDING: &[(&str, &str)] = &[
     ("app::document::DocumentEvent", "Saved.path"),
     ("app::ex_palette::ExChoice", "Submit.0"),
     ("app::ex_palette::ExItem", "Run.0"),
-    ("app::find::FindEffect", "Replace.text"),
-    ("app::find::FindEvent", "PatternChanged.0"),
-    ("app::find::FindEvent", "ReplacementChanged.0"),
     ("app::table::TableEffect", "Copy.0"),
     ("app::table::TableEffect", "OpenCellEditor.text"),
     ("app::table::TableEvent", "Paste.0"),
@@ -72,8 +75,6 @@ const PENDING: &[(&str, &str)] = &[
     ("cli::Request", "Diff.old"),
     ("cli::Request", "Open.path"),
     ("encoding::codec::DecodedFile", "text"),
-    ("pattern::Pattern", "regex"),
-    ("pattern::Pattern", "text"),
     ("transform::edit::TextEdit", "text"),
     ("vim::effect::InsertSource", "External.0"),
     ("vim::effect::InsertSource", "File.0"),
