@@ -5,7 +5,8 @@
 //! 埋める。扇形は行の高さの 15% ほどなので、重ねても文字にはまずかからない。
 //!
 //! 行ごとの選択の左右の端は、エディタコンポーネントが配置した位置（`range_to_bounds`）を読んで求める。折り返した行は、
-//! 表示行が変わる位置を二分探索で探す。
+//! 表示行が変わる位置を二分探索で探す。位置を尋ねる手間は行頭からの長さに比例するので、長い行が見えている間は
+//! 丸めない（[`shows_long_line`]）。
 
 use std::ops::Range;
 
@@ -21,6 +22,7 @@ use zz_core::vim::ModeKind;
 use super::DocumentView;
 use super::cursor::shape;
 use super::editor::editor_background;
+use super::match_marks::shows_long_line;
 
 /// 角の半径（行の高さに対する割合）。Zed と同じくらい
 pub(super) const RADIUS_RATIO: f32 = 0.15;
@@ -99,7 +101,11 @@ impl DocumentView {
             canvas(
                 move |_, window, cx| {
                     let _span = crate::instrument::span("selection.corners");
-                    layout_shapes(state.read(cx), &ranges, block, space, window, cx)
+                    let state = state.read(cx);
+                    if shows_long_line(state) {
+                        return None;
+                    }
+                    layout_shapes(state, &ranges, block, space, window, cx)
                 },
                 move |_, layout, window, _| {
                     let Some((shapes, line_height, input)) = layout else {

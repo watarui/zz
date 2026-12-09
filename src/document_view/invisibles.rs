@@ -3,6 +3,9 @@
 //! スペースとタブは、エディタコンポーネントと同じ記号を、見えている所のその文字に重ねて描く（エディタコンポーネント
 //! にも描く口があるが、行の全部の空白の場所を毎回求めるので、折り返さない長い行で固まる。片方だけも選べない）。
 //! 全角スペースと制御文字は範囲の装飾（枠）で示し、改行の記号は見えている行の行末に重ねて描く。
+//!
+//! 記号を置く位置を尋ねる手間は行頭からの長さに比例するので、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）には
+//! スペース・タブ・改行の記号を描かない（行ごとに長さを見て飛ばす）。
 
 use std::ops::Range;
 use std::time::Duration;
@@ -16,12 +19,13 @@ use gpui_kit::{
     Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, rgb, size,
 };
 use zz_core::config::InvisiblesConfig;
+use zz_core::layout::has_long_line;
 use zz_core::layout::invisibles::{self, Blank, Invisible};
 use zz_core::text::TextSource as _;
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::{text_left, visible_bytes};
+use super::match_marks::{text_left, visible_bytes_where};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
@@ -70,6 +74,7 @@ pub(super) struct BlankCell {
 }
 
 /// 見えている所の `blanks` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`。
+/// 長い行の文字は入らない。
 ///
 /// 文字の場所は、文字の頭から同じ段の次の文字の頭まで。折り返した段の末尾に残る文字は、次の文字が次の段の
 /// 頭にあるので、幅を `space`（本文のスペース 1 つの幅。タブも記号 1 つ分）にする。
@@ -88,7 +93,7 @@ pub(super) fn blank_cells(
     // 左端は本文の左端（行番号の欄の右）
     let left = text_left(state)?;
     let clip = Bounds::from_corners(point(left, input.top()), input.bottom_right());
-    let cells = visible_bytes(state)?
+    let cells = visible_bytes_where(state, |row| !has_long_line(&text, row..row + 1))?
         .into_iter()
         .flat_map(|(_, bytes)| {
             let start = bytes.start;
@@ -114,9 +119,10 @@ pub(super) fn blank_cells(
 }
 
 /// 改行の記号を置く位置: 見えている行（`rows`。折り返す前の行の番号）のうち、改行で終わる行の行末。
-/// 最後の行の後ろには改行がないので置かない
+/// 最後の行の後ろには改行がないので置かない。長い行の後ろにも置かない
 fn newline_mark_offsets(text: &Rope, rows: Range<usize>) -> Vec<usize> {
-    rows.map(|row| text.line_end_offset(row))
+    rows.filter(|row| !has_long_line(&RopeText(text), *row..row + 1))
+        .map(|row| text.line_end_offset(row))
         .filter(|end| *end < text.len())
         .collect()
 }
@@ -413,5 +419,22 @@ mod tests {
         // 改行で終わるテキストの、そのあとの空の行にも置かない
         let text = Rope::from("ab\n");
         assert_eq!(newline_mark_offsets(&text, 0..2), [2]);
+    }
+
+    /// 長い行（上限より 1 バイト長い行）の後ろには置かない。上限ちょうどの行と、長い行の前後の行には置く
+    #[test]
+    fn newline_marks_skip_long_lines() {
+        use zz_core::layout::LONG_LINE_BYTES;
+        let long = LONG_LINE_BYTES + 1;
+        let text = Rope::from(
+            format!(
+                "ab\n{}\n{}\ncd\n",
+                "x".repeat(long),
+                "y".repeat(LONG_LINE_BYTES)
+            )
+            .as_str(),
+        );
+        let limit = 3 + long + 1 + LONG_LINE_BYTES;
+        assert_eq!(newline_mark_offsets(&text, 0..4), [2, limit, limit + 3]);
     }
 }

@@ -12,7 +12,7 @@ use gpui_kit::base::input::Undo;
 
 use super::{mode, open, open_untitled, selected, text, text_cursor, without_vim};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, keys, press, primary, summary};
+use crate::test_support::{act, keys, press, primary, render, summary};
 
 // MARK: 失敗したときに読む要約
 
@@ -250,6 +250,39 @@ fn the_cursor_box_follows_the_layout(cx: &mut TestAppContext) {
         let (remembered, asked) = read(&view, cx);
         assert_eq!(remembered, asked, "{typed}");
     }
+}
+
+// MARK: 長い行での点滅
+
+/// 動いてから点滅が始まるまで（0.5 s）を過ぎたあと、描いたら次のフレームを頼むか（毎フレーム描き直す点滅）
+fn requests_frames_while_blinking(name: &str, text: &str, cx: &mut TestAppContext) -> bool {
+    let (_view, cx) = open(cx, name, text, |config| {
+        config.cursor.blinking = zz_core::config::CursorBlinking::Expand;
+        config.editor.soft_wrap = false;
+    });
+    keys(cx, "l");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    render(cx);
+    cx.update(gpui_kit::Window::simulate_next_frame) > 0
+}
+
+/// 長い行が見えている間は、カーソルを点滅させずに見せたままにする（毎フレーム描き直さない）。ふつうの長さの
+/// 行では点滅する
+#[gpui_kit::test]
+fn the_cursor_does_not_blink_while_a_long_line_is_visible(cx: &mut TestAppContext) {
+    let limit = zz_core::layout::LONG_LINE_BYTES;
+    assert!(requests_frames_while_blinking(
+        "a.txt",
+        &format!("{}\n", "a".repeat(limit)),
+        cx
+    ));
+    assert!(!requests_frames_while_blinking(
+        "b.txt",
+        &format!("ab\n{}\n", "a".repeat(limit + 1)),
+        cx
+    ));
 }
 
 // MARK: 今の行の印

@@ -157,7 +157,15 @@ pub(super) type VisibleBytes = Vec<(usize, Range<usize>)>;
 ///
 /// 位置を読む手間は、行ごとに行頭からの長さに比例する（折り返さない長い行の終わりの方では重い）
 pub(super) fn visible_bytes(state: &EditorState) -> Option<VisibleBytes> {
-    let rows = state.visible_row_range()?;
+    visible_bytes_where(state, |_| true)
+}
+
+/// [`visible_bytes`] のうち、`wanted` の行（折り返す前の行の番号）だけ。ほかの行の位置は尋ねない
+pub(super) fn visible_bytes_where(
+    state: &EditorState,
+    wanted: impl Fn(usize) -> bool,
+) -> Option<VisibleBytes> {
+    let rows = state.visible_row_range()?.filter(|row| wanted(*row));
     let left = text_left(state)?;
     let input = state.input_bounds();
     let at = |x, y| match state.hit_test(point(x, y))?.area {
@@ -178,6 +186,17 @@ pub(super) fn visible_bytes(state: &EditorState) -> Option<VisibleBytes> {
         })
         .collect();
     Some(bytes)
+}
+
+/// エディタコンポーネントが最後に配置した見えている行に、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より
+/// 長い行）があるか。配置の前は `false`。
+///
+/// 長い行が見えている間は、行頭からの長さに比例して重くなるもの（角を丸める・カーソルの点滅で描き直し続ける）を
+/// しない
+pub(super) fn shows_long_line(state: &EditorState) -> bool {
+    state
+        .visible_row_range()
+        .is_some_and(|rows| zz_core::layout::has_long_line(&RopeText(state.text()), rows))
 }
 
 /// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）
@@ -459,7 +478,7 @@ impl DocumentView {
     ///
     /// 描く前に、前の配置の見えている行で塗る（パターンやテキストが変わったら、この描画から塗った所を出す）。
     /// エディタコンポーネントがこの描画で配置したあと（`canvas` の prepaint）にもう 1 度確かめ、スクロールで
-    /// 求めた行から出ていたら塗り直して、もう 1 度描く
+    /// 求めた行から出ていたら塗り直して、もう 1 度描く。長い行が見えている間は角を丸めない
     pub(super) fn render_match_marks(
         &self,
         window: &mut Window,
@@ -500,6 +519,10 @@ impl DocumentView {
                     }
                     let _span = crate::instrument::span("match_marks.corners");
                     let state = editor.read(cx);
+                    // 長い行が見えている間は丸めない（角の位置を尋ねる手間が行頭からの長さに比例する）
+                    if shows_long_line(state) {
+                        return None;
+                    }
                     let shown = marks.visible(state);
                     let ranges: Vec<Range<usize>> =
                         shown.iter().map(|mark| mark.range.clone()).collect();

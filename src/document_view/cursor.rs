@@ -6,6 +6,10 @@
 //! 点滅は GPUI の時計（`BackgroundExecutor::now`。描き直すタイマーと同じ時計）で数える。ふだんの起動では本物の時計と
 //! 同じで、テストでは進めたときだけ進む試験用の時計になる。本物の時計で数えると、テストの機械が遅くて止めずに見せる間
 //! （`HOLD_MS`）を過ぎたときだけ毎フレーム描き直す点滅に入り、フレームを進めるテストで次のフレームの仕事がなくならない。
+//! 長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）が見えている間は点滅させずに見せたままにする（点滅のたびに
+//! 全体を描き直すと、長い行の配置を繰り返す）。
+//!
+//! カーソルの位置は、配置が変わらない間は覚えたものを使う（[`super::layout_memo::LayoutMemo`]）。
 //!
 //! - Normal モードと Visual モードのブロックカーソルは、いつもここで描く（エディタコンポーネントのカーソルは幅 1px の縦線だけ）。
 //!   四角を塗り、その中にカーソルの下の文字を背景色で描く。縮んだり薄くなったりすると、下の文字が見えてくる。
@@ -33,6 +37,7 @@ use zz_core::vim::{ModeKind, Vim};
 use super::DocumentView;
 use super::editor::editor_background;
 use super::layout_memo::CursorBox;
+use super::match_marks::shows_long_line;
 use crate::rope_text::RopeText;
 
 /// 自分で描く縦線のカーソルの幅（下線の太さの下限）
@@ -225,6 +230,7 @@ impl DocumentView {
             self.cursor.stop();
             return None;
         };
+        let animate = animate && !shows_long_line(self.editor.read(cx));
         let now = cx.background_executor().now();
         let (frame, redraw) = self.cursor.frame(self.config.cursor.blinking, animate, now);
         self.cursor.schedule(redraw, now, window, cx);

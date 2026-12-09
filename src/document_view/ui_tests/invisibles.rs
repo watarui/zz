@@ -13,6 +13,7 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
+use zz_core::layout::LONG_LINE_BYTES;
 use zz_core::layout::invisibles::Blank;
 
 use super::super::DocumentView;
@@ -193,19 +194,44 @@ fn spaces_and_tabs_are_drawn_over_the_editor(cx: &mut TestAppContext) {
     assert!(!draws_blank_marks(&view, cx));
 }
 
-/// 既定（不可視文字を見せる）で、折り返さない長い 1 行を開いても、記号は見えている所の分だけ（固まらない）
+/// 既定（不可視文字を見せる）で、折り返さない長い 1 行を開いても、記号は見えている所の分だけ（固まらない）。
+/// 長さが上限ちょうどの行には描き、上限を 1 バイトでも超える行（長い行）には描かない
 #[gpui_kit::test]
 fn a_long_unwrapped_line_opens_with_the_invisibles_shown(cx: &mut TestAppContext) {
-    let text = format!("{}\n", "fox\tbar ".repeat(20_000));
-    let (view, cx) = open(cx, "a.txt", &text, |config| config.editor.soft_wrap = false);
-    keys(cx, "$");
-    for blank in [Blank::Space, Blank::Tab] {
-        let cells = cells(&view, cx, blank).map(|cells| cells.len());
-        assert!(
-            cells.is_some_and(|cells| 0 < cells && cells < 1000),
-            "{blank:?}: {cells:?}"
-        );
+    let unit = "fox\tbar ";
+    let at_limit = unit.repeat(LONG_LINE_BYTES / unit.len());
+    assert_eq!(at_limit.len(), LONG_LINE_BYTES);
+    for (name, line, drawn) in [
+        ("a.txt", at_limit.clone(), true),
+        ("b.txt", format!("{at_limit}x"), false),
+    ] {
+        let (view, cx) = open(cx, name, &format!("{line}\n"), |config| {
+            config.editor.soft_wrap = false;
+        });
+        keys(cx, "$");
+        for blank in [Blank::Space, Blank::Tab] {
+            let cells = cells(&view, cx, blank).map(|cells| cells.len());
+            let expected = if drawn {
+                cells.is_some_and(|cells| 0 < cells && cells < 1000)
+            } else {
+                cells == Some(0)
+            };
+            assert!(expected, "{name} {blank:?}: {cells:?}");
+        }
     }
+}
+
+/// 長い行の前後のふつうの行には、スペースとタブの記号を描く（飛ばすのは長い行だけ。長い行にもスペースとタブを
+/// 入れておく）
+#[gpui_kit::test]
+fn the_lines_around_a_long_line_keep_their_invisibles(cx: &mut TestAppContext) {
+    let long = "x \t".repeat(LONG_LINE_BYTES / 3 + 1);
+    assert!(long.len() > LONG_LINE_BYTES);
+    let text = format!("a b\n{long}\nc\td\n");
+    let (view, cx) = open(cx, "a.txt", &text, |config| config.editor.soft_wrap = false);
+    let tab = 4 + long.len() + 1 + 1;
+    assert_cells(&view, cx, Blank::Space, &[1..2]);
+    assert_cells(&view, cx, Blank::Tab, &[tab..tab + 1]);
 }
 
 /// 折り返した段の末尾に残るスペースにも、その段の中に 1 字分の場所がある（次の段の頭にかからない）
