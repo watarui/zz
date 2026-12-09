@@ -1091,12 +1091,11 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                 && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
             let on_failure = column_on_failure(&vim, key);
             let before_shift = shifts_lines(&vim, key).then(|| remembered_column(&vim));
-            let screen_line_start_from =
-                screen_line_start(&vim, key).then(|| vim.selection.clone());
+            let screen_line_start_from = screen_line_start(&vim, key).then(|| vim_cursor(&vim));
             vim.keys(key);
             // `g^` で動かなかったのに、保ちたい列が 0 でない（[`Skip::ScreenLineStartInPlace`]）
             let in_place = screen_line_start_from.is_some_and(|from| {
-                from == vim.selection && remembered_column(&vim) != DisplayColumn::At(0)
+                from == vim_cursor(&vim) && kept_column_at_cursor(&vim) != DisplayColumn::At(0)
             });
             known = known.or(in_place.then_some(Skip::ScreenLineStartInPlace));
             failed_before = vim.vim.failed;
@@ -1686,6 +1685,23 @@ fn replaced_by_comment(before: &[&str], after: &[&str]) -> Option<RangeInclusive
         .take_while(|&line| blank(line))
         .last();
     Some(start.unwrap_or(first)..=end.unwrap_or(last))
+}
+
+/// Vim のカーソル（Visual では選択の動く端）
+fn vim_cursor(vim: &Harness) -> usize {
+    vim.vim
+        .mode
+        .visual()
+        .map_or(vim.selection.start, |visual| visual.head)
+}
+
+/// `j` `k` で保ちたい列（決めていなければ、Vim のカーソルの列。Visual でも動く端で数える）
+fn kept_column_at_cursor(vim: &Harness) -> DisplayColumn {
+    vim.vim.memory.desired_column.unwrap_or_else(|| {
+        let text = VimText::new(&vim.text);
+        let width = vim.vim.settings.shift_width.get();
+        DisplayColumn::At(text.cursor_display_column(vim_cursor(vim), width))
+    })
 }
 
 /// 次に `key` を打つと、Normal か Visual のモーションの `g^`（オペレータのあとは除く。[`Skip::ScreenLineStartInPlace`]）
@@ -3002,6 +3018,21 @@ fn only_cases_with_a_failed_motion_that_neovim_remembers_are_skipped() {
         ("|a\nbcd", "nj"),
         ("|ab\nbcd", "/b<CR>$nj"),
     ] {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
+    }
+}
+
+/// 動かない `g^` は、Normal でも Visual でも比べない。動いた `g^` は比べる（差分テストの seed 9 で見つけた形も）
+#[test]
+fn only_a_screen_line_start_in_place_is_skipped() {
+    for (marked, keys) in [("  |ab\n0123", "g^j"), ("    |テスト。\n//", "Vg^D")] {
+        assert_eq!(
+            skipped(marked, keys),
+            Some(Skip::ScreenLineStartInPlace),
+            "{marked:?} {keys:?}"
+        );
+    }
+    for (marked, keys) in [("  a|b\n0123", "g^j"), ("|  ab\n0123", "Vg^D")] {
         assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
     }
 }
