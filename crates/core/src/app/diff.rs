@@ -633,19 +633,22 @@ impl Diff {
         }
     }
 
-    /// 上下に並べた一覧を折り返すか。`choice` は利用者が選んだもの（選んでいなければ設定に従う）、`listing` は
-    /// 一覧のテキストの大きさ。
+    /// 上下に並べた一覧を作るときに折り返すか。`choice` は利用者が上のバーのボタンで選んだもの（選んでいなければ
+    /// 設定に従う）、`listing` は一覧のテキストの大きさ。
     ///
     /// CSV / TSV どうしの差分（セルごとに比べる）は、表のタブと同じく `csv.soft_wrap`（既定は折り返さない。
-    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`。選んでいなければ、
-    /// 大きい一覧は設定にかかわらず折り返さない（ファイルのタブと同じ。[`TextSize`]）
+    /// 行が長く数も多いので、全行を幅で測ると画面が止まる）、ほかは `editor.soft_wrap`。
+    ///
+    /// 大きい一覧（[`TextSize`]）は、選んでいても設定でも、作るときは折り返さない。一覧は範囲・並べ方・向きを
+    /// 切り替えるたびに作り直すので、そのたびに全行を幅で測ると、知らせも出ないまま画面が止まる。大きい一覧を
+    /// 折り返すのは、見せている一覧でボタンを押したときだけ（知らせを出してから入れる）。選んだものは覚えておき、
+    /// 普通の大きさの一覧を作るときに当てる
     #[must_use]
     pub fn soft_wraps(&self, choice: Override, config: &AppConfig, listing: TextSize) -> bool {
-        choice.resolve(listing.soft_wrap(self.configured_soft_wrap(config)))
+        listing.soft_wrap(choice.resolve(self.configured_soft_wrap(config)))
     }
 
-    /// 一覧が大きいので折り返さずにいるか（選んでおらず、設定では折り返す。[`TextSize::turns_off_soft_wrap`]）。
-    /// Shell がログに書く
+    /// 一覧が大きいので折り返さずに作るか（選んだもの・設定では折り返す。[`Self::soft_wraps`]）。Shell がログに書く
     #[must_use]
     pub fn soft_wrap_off_for_size(
         &self,
@@ -653,7 +656,7 @@ impl Diff {
         config: &AppConfig,
         listing: TextSize,
     ) -> bool {
-        listing.turns_off_soft_wrap(choice, self.configured_soft_wrap(config))
+        listing == TextSize::Large && choice.resolve(self.configured_soft_wrap(config))
     }
 
     /// 設定の折り返し: CSV / TSV どうしは `csv.soft_wrap`、ほかは `editor.soft_wrap`

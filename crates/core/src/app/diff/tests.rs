@@ -582,10 +582,10 @@ fn csv_and_tsv_diffs_wrap_by_the_csv_setting() {
     }
 }
 
-/// 大きい一覧（[`LARGE_TEXT_BYTES`] を超える）は、設定が折り返すでも、選んでいなければ折り返さない。
-/// ボタンで選べば折り返す
+/// 大きい一覧（[`LARGE_TEXT_BYTES`] を超える）は、設定が折り返すでも、ボタンで折り返しを選んでいても、作るときは
+/// 折り返さない（切り替えるたびに作り直すので）。普通の大きさの一覧には、選んだものが当たる
 #[test]
-fn a_large_listing_is_not_wrapped_unless_chosen() {
+fn a_large_listing_is_built_without_wrapping() {
     let mut config = AppConfig::default();
     config.csv.soft_wrap = true;
     let text = Diff::new(side("前", "a\n"), side("後", "b\n")).0;
@@ -598,14 +598,17 @@ fn a_large_listing_is_not_wrapped_unless_chosen() {
         assert!(!diff.soft_wrap_off_for_size(follow, &config, TextSize::of(&at_the_limit)));
         assert!(!diff.soft_wraps(follow, &config, TextSize::of(&over_the_limit)));
         assert!(diff.soft_wrap_off_for_size(follow, &config, TextSize::of(&over_the_limit)));
-        assert!(diff.soft_wraps(Override::On, &config, TextSize::Large));
-        assert!(!diff.soft_wrap_off_for_size(Override::On, &config, TextSize::Large));
+        assert!(!diff.soft_wraps(Override::On, &config, TextSize::Large));
+        assert!(diff.soft_wrap_off_for_size(Override::On, &config, TextSize::Large));
+        assert!(diff.soft_wraps(Override::On, &config, TextSize::Ordinary));
         assert!(!diff.soft_wrap_off_for_size(Override::Off, &config, TextSize::Large));
         assert!(!diff.soft_wraps(Override::Off, &config, TextSize::Ordinary));
     }
-    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない（表は csv.soft_wrap）
+    // 設定がもともと折り返さないなら、大きさのせいで折り返さないのではない（表は csv.soft_wrap）。
+    // 選んでいれば、大きさのせいで折り返さない
     config.editor.soft_wrap = false;
     assert!(!text.soft_wrap_off_for_size(follow, &config, TextSize::Large));
+    assert!(text.soft_wrap_off_for_size(Override::On, &config, TextSize::Large));
     assert!(table.soft_wrap_off_for_size(follow, &config, TextSize::Large));
     config.csv.soft_wrap = false;
     assert!(!table.soft_wrap_off_for_size(follow, &config, TextSize::Large));

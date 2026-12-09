@@ -339,7 +339,8 @@ fn a_csv_diff_follows_the_csv_wrap_setting(cx: &mut TestAppContext) {
 }
 
 /// 一覧のテキストが大きい（`LARGE_TEXT_BYTES` を超える）なら、設定が折り返すでも折り返さない（ファイルのタブと
-/// 同じ）。一覧を作るたびに、その一覧の大きさで決める。ボタンで選んだものは、大きい一覧にも当たる
+/// 同じ）。一覧を作るたびに、その一覧の大きさで決める。見せている大きい一覧でボタンを押せば折り返すが、
+/// 作り直した大きい一覧は折り返さない
 #[gpui_kit::test]
 fn a_large_listing_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
     let old = lines("a line of the old text", 60_000);
@@ -370,9 +371,35 @@ fn a_large_listing_is_not_wrapped_unless_chosen(cx: &mut TestAppContext) {
     click(cx, "diff-scope");
     assert_eq!(
         soft_wraps(&view, cx),
-        [true],
-        "選んだものは作り直しても保つ"
+        [false],
+        "作り直した大きい一覧は折り返さない"
     );
+}
+
+/// 折り返しを選んだあとでも、大きい一覧は作り直すとき（範囲・向き・並べ方の切り替え）に折り返さない（作り直すたびに
+/// 全行を幅で測ると、そのたびに画面が止まる）。選んだものは覚えておき、普通の大きさの一覧を作るときに当てる
+#[gpui_kit::test]
+fn a_large_listing_is_rebuilt_without_wrapping_even_after_choosing_to_wrap(
+    cx: &mut TestAppContext,
+) {
+    let old = lines("a line of the old text", 60_000);
+    let new = old.replace(" 30000\n", " thirty thousand\n");
+    let mut config = AppConfig::default();
+    config.editor.soft_wrap = false;
+    let (view, cx) = open_with(cx, &old, &new, config);
+    assert_eq!(soft_wraps(&view, cx), [false]);
+    click(cx, "diff-wrap");
+    assert_eq!(soft_wraps(&view, cx), [true]);
+    click(cx, "diff-scope");
+    assert!(shown(&view, cx).concat().len() > zz_core::app::document::LARGE_TEXT_BYTES);
+    assert_eq!(soft_wraps(&view, cx), [false], "全行にした");
+    click(cx, "diff-reverse");
+    assert_eq!(soft_wraps(&view, cx), [false], "向きを逆にした");
+    click(cx, "diff-split");
+    click(cx, "diff-unified");
+    assert_eq!(soft_wraps(&view, cx), [false], "左右から上下に戻した");
+    click(cx, "diff-scope");
+    assert_eq!(soft_wraps(&view, cx), [true], "変更箇所だけに戻した");
 }
 
 /// 上下の一覧のエディタコンポーネントが、本当に折り返しているか（描いたあとの段の数が行の数より多い。

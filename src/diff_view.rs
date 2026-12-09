@@ -55,8 +55,8 @@ pub enum DiffEvent {
 enum DiffBody {
     /// 計算を待っている（仕事を捨てると、結果を受け取らない）
     Computing { _work: Task<()> },
-    /// 上下に並べた一覧。`size` は一覧のテキストの大きさ（作るたびに決める。大きければ、選んでいない折り返しは
-    /// 設定にかかわらず切る。[`TextSize`]）
+    /// 上下に並べた一覧。`size` は一覧のテキストの大きさ（作るたびに決める。大きければ、作るときは選んだものにも
+    /// 設定にもかかわらず折り返さない。[`Diff::soft_wraps`]）
     Unified {
         view: Entity<DocumentView>,
         size: TextSize,
@@ -92,7 +92,8 @@ pub struct DiffView {
     /// 左右に並べているとき、最後にフォーカスがあった側（その側のステータスバーを出す）
     focused_half: Half,
     /// 上下に並べているときの折り返し。ボタンで選ぶまでは設定に従う。
-    /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した一覧に当てる
+    /// 一覧は切り替えるたびに作り直すので、選んだものはここに覚えておき、作り直した普通の大きさの一覧に当てる
+    /// （大きい一覧は作るときは折り返さない）
     soft_wrap: Override,
     /// 折り返しのボタンで選んで、まだ一覧に当てていない折り返し（当てるのは [`Self::settle`]）
     pending_soft_wrap: Option<bool>,
@@ -230,7 +231,7 @@ impl DiffView {
     }
 
     /// 設定が変わった。上下の一覧の折り返しは、ボタンで選んでいなければ設定に合わせる（CSV / TSV どうしは表のタブと
-    /// 同じ設定。大きい一覧は、選んでいなければ設定にかかわらず折り返さない）。設定から決まる値が変わったときだけ当て直す
+    /// 同じ設定。大きい一覧は設定にかかわらず折り返さない）。設定から決まる値が変わったときだけ当て直す
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.config, config);
         for view in self.views() {
@@ -505,7 +506,7 @@ fn compute(
 }
 
 /// 差分から画面を作る（計算中なら `None`）。上下なら、選んだ折り返し（`choice`）と設定と一覧の大きさから
-/// 決めた折り返しで作り、一覧の大きさを画面と一緒に持つ。左右なら行の高さをそろえるために折り返さずに作り、スクロールを
+/// 決めた折り返し（大きい一覧は折り返さない）で作り、一覧の大きさを画面と一緒に持つ。左右なら行の高さをそろえるために折り返さずに作り、スクロールを
 /// 連動させる。折り返しは作るときに渡す（作ったあと最初に配置する前に変えると、エディタコンポーネントが幅 0 で
 /// 全文を折り返す。[`DocumentView::diff_listing`]）
 fn build(
@@ -540,7 +541,7 @@ fn build(
         Listings::Unified(listing) => {
             let size = TextSize::of(listing.text());
             let wrap = diff.soft_wraps(choice, config, size);
-            // 大きいので折り返さないなら、ログに書く（利用者には知らせない）
+            // 大きいので折り返さずに作るなら、ログに書く（利用者には知らせない。ボタンで折り返せる）
             if diff.soft_wrap_off_for_size(choice, config, size) {
                 let bytes = listing.text().len();
                 log::debug!("large text: diff listing without soft wrap ({bytes} bytes)");
