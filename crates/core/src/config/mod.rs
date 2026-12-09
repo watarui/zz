@@ -247,8 +247,6 @@ pub struct EditorConfig {
     pub soft_wrap: bool,
     /// 行番号を表示するか
     pub line_numbers: bool,
-    /// 折り返す位置
-    pub wrap_at: WrapPosition,
     /// カーソルのある行の背景に色を付けるか
     pub highlight_current_line: bool,
 }
@@ -263,7 +261,6 @@ impl Default for EditorConfig {
             tab_width: TabWidth::DEFAULT,
             soft_wrap: true,
             line_numbers: true,
-            wrap_at: WrapPosition::Character,
             highlight_current_line: true,
         }
     }
@@ -293,20 +290,6 @@ impl ConfigEnum for ClipboardSync {
         ("yank", Self::Yank),
         ("never", Self::Never),
     ];
-}
-
-/// 折り返す位置
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WrapPosition {
-    /// 幅に達した文字で折り返す（CSV のようにスペースのないデータ向け）
-    #[default]
-    Character,
-    /// 単語の切れ目で折り返す
-    Word,
-}
-
-impl ConfigEnum for WrapPosition {
-    const CHOICES: &[(&str, Self)] = &[("character", Self::Character), ("word", Self::Word)];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -427,24 +410,6 @@ impl Default for VimConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorShape {
-    /// 文字を覆う四角
-    Block,
-    /// 縦線
-    Bar,
-    /// 下線
-    Underline,
-}
-
-impl ConfigEnum for CursorShape {
-    const CHOICES: &[(&str, Self)] = &[
-        ("block", Self::Block),
-        ("bar", Self::Bar),
-        ("underline", Self::Underline),
-    ];
-}
-
 /// カーソルの点滅のしかた（`cursor.blinking`。VS Code の `editor.cursorBlinking` と同じ名前）。
 /// 動きそのもの（経過時間ごとの見え方）は [`crate::layout::cursor`]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -472,14 +437,11 @@ impl ConfigEnum for CursorBlinking {
     ];
 }
 
-/// カーソルの色と形。形は Vim のモードごとに決める（Vim OFF のときは `insert` を使う）。
+/// カーソルの色と点滅のしかた
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
     /// `None` なら文字色
     pub color: Option<Color>,
-    pub normal: CursorShape,
-    pub insert: CursorShape,
-    pub visual: CursorShape,
     pub blinking: CursorBlinking,
 }
 
@@ -487,9 +449,6 @@ impl Default for CursorConfig {
     fn default() -> Self {
         Self {
             color: None,
-            normal: CursorShape::Block,
-            insert: CursorShape::Bar,
-            visual: CursorShape::Block,
             blinking: CursorBlinking::Expand,
         }
     }

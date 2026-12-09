@@ -173,7 +173,6 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
     r.field(t, "editor.tab_width", &mut editor.tab_width, tab_width);
     r.field(t, "editor.soft_wrap", &mut editor.soft_wrap, boolean);
     r.field(t, "editor.line_numbers", &mut editor.line_numbers, boolean);
-    r.field(t, "editor.wrap_at", &mut editor.wrap_at, choice);
     r.field(
         t,
         "editor.highlight_current_line",
@@ -238,9 +237,6 @@ fn read_vim(r: &mut Reader, t: &Table, vim: &mut VimConfig) {
 
 fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
     r.field(t, "cursor.color", &mut cursor.color, some(color));
-    r.field(t, "cursor.normal", &mut cursor.normal, choice);
-    r.field(t, "cursor.insert", &mut cursor.insert, choice);
-    r.field(t, "cursor.visual", &mut cursor.visual, choice);
     r.field(t, "cursor.blinking", &mut cursor.blinking, choice);
 }
 
@@ -520,7 +516,7 @@ fn message(key: &str, problem: &Problem) -> Message {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Appearance, CursorBlinking, CursorShape, KeyStyle, WrapPosition};
+    use super::super::{Appearance, CursorBlinking, KeyStyle};
     use super::*;
     use crate::config::mode_colors::{MODES, PerMode};
     use crate::config::{ClipboardSync, KeysConfig};
@@ -662,10 +658,7 @@ mode_colors = false
             r##"
 [cursor]
 color = "#ff8800"
-normal = "underline"
-insert = "block"
-visual = "bar"
-blinking = "expand"
+blinking = "smooth"
 "##,
         )
         .unwrap();
@@ -674,18 +667,15 @@ blinking = "expand"
             outcome.config.cursor,
             CursorConfig {
                 color: Some(color("#ff8800")),
-                normal: CursorShape::Underline,
-                insert: CursorShape::Block,
-                visual: CursorShape::Bar,
-                blinking: CursorBlinking::Expand,
+                blinking: CursorBlinking::Smooth,
             }
         );
-        let invalid = parse("[cursor]\ncolor = \"orange\"\nnormal = \"beam\"").unwrap();
+        let invalid = parse("[cursor]\ncolor = \"orange\"\nblinking = \"beam\"").unwrap();
         assert_eq!(invalid.config.cursor, CursorConfig::default());
-        assert_eq!(keys(&invalid), ["cursor.color", "cursor.normal"]);
+        assert_eq!(keys(&invalid), ["cursor.color", "cursor.blinking"]);
         assert_eq!(
             invalid.warnings[1].message.to_string(),
-            "cursor.normal must be one of \"block\" | \"bar\" | \"underline\""
+            "cursor.blinking must be one of \"blink\" | \"smooth\" | \"phase\" | \"expand\" | \"solid\""
         );
     }
 
@@ -696,7 +686,6 @@ blinking = "expand"
             r##"
 [editor]
 line_numbers = false
-wrap_at = "word"
 
 [invisibles]
 newline = false
@@ -710,12 +699,6 @@ color = "#808080"
         .unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.editor.line_numbers);
-        assert_eq!(outcome.config.editor.wrap_at, WrapPosition::Word);
-        assert_eq!(
-            AppConfig::default().editor.wrap_at,
-            WrapPosition::Character,
-            "CSV などスペースのないデータでも幅いっぱいで折り返す"
-        );
         assert_eq!(
             outcome.config.invisibles,
             InvisiblesConfig {
