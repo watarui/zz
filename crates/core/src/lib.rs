@@ -20,6 +20,7 @@ pub mod sheet;
 pub mod syntax;
 pub mod text;
 pub mod transform;
+pub mod user_text;
 pub mod vim;
 
 #[cfg(any(test, feature = "test-support"))]

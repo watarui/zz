@@ -90,7 +90,7 @@ pub fn init() {
     let _ = DIR.set(dir);
     let from_env = level_from_env();
     let _ = FROM_ENV.set(from_env.is_some());
-    log::set_max_level(filter(from_env.unwrap_or_default()));
+    apply_level(from_env.unwrap_or_default());
     log_panics();
     log::info!(
         "app.started version={} os={} unix_time={}",
@@ -105,8 +105,15 @@ pub fn init() {
 /// 設定の細かさにする（環境変数で決まっていれば変えない）
 pub fn set_level(level: LogLevel) {
     if FROM_ENV.get().copied() == Some(false) {
-        log::set_max_level(filter(level));
+        apply_level(level);
     }
+}
+
+/// 細かさを当てる。利用者の文字（`zz_core::user_text`）の中身は `trace` のときだけ見せ、ほかは伏せる
+/// （Event と Effect の Debug の形に、本文や検索語が出なくなる）
+fn apply_level(level: LogLevel) {
+    log::set_max_level(filter(level));
+    zz_core::user_text::reveal(level == LogLevel::Trace);
 }
 
 /// 今のログファイル（書いていなければ `None`）
