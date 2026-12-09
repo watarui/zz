@@ -16,7 +16,9 @@
 //! - 見ていた所を保つ: 開くときは、カーソルの行のブロックを、エディタでその行が見えていた高さに見せる。閉じるときは、
 //!   プレビューで見えている所の上端のブロックに当たる行へカーソルを置き、エディタの上の方に見せる（末尾まで送って
 //!   いたら最後の行、先頭なら先頭の行。開いたときから動かしていなければカーソルは動かさない）。行とブロックの対応は
-//!   Core の [`BlockLines`]
+//!   Core の [`BlockLines`] で、解析が大きさの 2 乗になりうるので裏で数える（スパン `preview.blocks`）。開いたときの
+//!   位置へ送るのは届いてから。届く前に閉じた・テキストが [`MAX_COUNTED_BYTES`] を超えて数えないときは、対応が
+//!   分からないのでカーソルを動かさない
 //! - 検索: いつもの検索バー（`/`・`n` `N`・Cmd-F / Ctrl-F）で、描いた文字を探す（[`find_bar`]）
 
 mod find_bar;
@@ -34,12 +36,12 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
     HighlightStyle, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
     Keystroke, KeystrokeEvent, ListOffset, ParentElement, Pixels, Rems, Render, Resource,
-    ScrollEvent, SharedUri, StyleRefinement, Styled, Window, canvas, div, px, rems,
+    ScrollEvent, SharedUri, StyleRefinement, Styled, Task, Window, canvas, div, px, rems,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
-use zz_core::app::preview::blocks::{BlockLines, Spot};
+use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES, Spot};
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::key::Reaction;
 use zz_core::syntax::Languages;
@@ -78,23 +80,35 @@ pub(super) struct PreviewPane {
     /// 読んだ埋め込みの画像
     embedded: EmbeddedImages,
     /// テキストの行とブロックの対応（開いた・閉じたときに、見ていた所を保つ）
-    blocks: BlockLines,
+    blocks: Blocks,
     /// 開いたときに見せる所と、そのあと動かしたか
     anchor: Anchor,
     /// 検索バーで探した一致（描いた文字で探す）
     matches: PreviewMatches,
 }
 
+/// テキストの行とブロックの対応（[`BlockLines`]）。数える解析は大きさの 2 乗になりうるので、画面のスレッドでは
+/// 数えない（[`PreviewPane::count_blocks`]）
+enum Blocks {
+    /// 裏で数えている。届いたら [`Blocks::Counted`] にする（持ち替える・捨てると、前の仕事の結果は受け取らない）
+    Counting { _work: Task<()> },
+    /// 数え終えた
+    Counted(BlockLines),
+    /// 数えない（テキストが [`MAX_COUNTED_BYTES`] を超える）。対応は分からない
+    Skipped,
+}
+
 /// 開いたときに見せる所（[`PreviewPane::settle`]）と、そのあと動かしたか（[`PreviewPane::seen_line`]）
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Anchor {
-    /// まだ送っていない: ブロックの中の位置 `spot` を、一覧の上から `y` の高さに見せる（`frames` は待った描画の数）
-    Pending { spot: Spot, y: Pixels, frames: u32 },
+    /// まだ送っていない: 行 `line` に当たるブロックの中の位置を、一覧の上から `y` の高さに見せる。対応（[`Blocks`]）が
+    /// 届くのを待ち、届いたら上流がブロックを読んで測り終えるのを待つ（`frames` は上流を待った描画の数）
+    Pending { line: usize, y: Pixels, frames: u32 },
     /// 送った（次の配置で、送ったあとの位置を覚える）
     Sent,
     /// 送ったあとの位置。ここから動いていなければ、閉じてもカーソルを動かさない
     Rest(ListOffset),
-    /// 開いたときの位置を覚えていない（ブロックの数が合わない・待ちきれなかった・テキストが変わった）
+    /// 開いたときの位置を覚えていない（ブロックの数が合わない・待ちきれなかった・テキストが変わった・対応を数えない）
     Unknown,
 }
 
@@ -135,22 +149,19 @@ struct CodeColors {
 impl PreviewPane {
     /// `cursor` はカーソルの行と、エディタでその行が見えていた高さ（本文の枠の上から）
     fn new(
-        text: &str,
+        text: Arc<str>,
         folder: Option<Arc<Path>>,
         columns: ColumnColors,
         cursor: (usize, Pixels),
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = cx.new(|cx| TextViewState::markdown(text, cx));
-        let blocks = BlockLines::of(text);
+        let state = cx.new(|cx| TextViewState::markdown(&text, cx));
+        let blocks = Self::count_blocks(text, cx);
         let (line, y) = cursor;
-        let anchor = blocks
-            .spot_of(line)
-            .map_or(Anchor::Unknown, |spot| Anchor::Pending {
-                spot,
-                y,
-                frames: 0,
-            });
+        let anchor = match blocks {
+            Blocks::Skipped => Anchor::Unknown,
+            Blocks::Counting { .. } | Blocks::Counted(_) => Anchor::Pending { line, y, frames: 0 },
+        };
         Self {
             state,
             keys: PreviewKeys::default(),
@@ -164,19 +175,54 @@ impl PreviewPane {
         }
     }
 
-    /// 開いたときの位置へ送る（一覧を配置したあとに呼ぶ）。ブロックを読んで測り終えるまでは待ち、測れたら、カーソルの
-    /// 行のブロックの中の位置が、エディタでその行が見えていた高さに来るようにスクロールする。送った次の配置で、送った
-    /// あとの位置を覚える。もう 1 度描いてほしければ true
+    /// テキストの行とブロックの対応を、裏で数え始める（大きいテキストは数えない）。届いたら覚えて描き直す
+    fn count_blocks(text: Arc<str>, cx: &mut Context<Self>) -> Blocks {
+        if text.len() > MAX_COUNTED_BYTES {
+            log::debug!(
+                "preview.blocks_skipped reason=large_text bytes={}",
+                text.len()
+            );
+            return Blocks::Skipped;
+        }
+        let counting = cx.background_spawn(async move {
+            let _span = crate::instrument::span("preview.blocks");
+            BlockLines::of(&text)
+        });
+        let work = cx.spawn(async move |this, cx| {
+            let blocks = counting.await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.blocks = Blocks::Counted(blocks);
+                cx.notify();
+            });
+        });
+        Blocks::Counting { _work: work }
+    }
+
+    /// 開いたときの位置へ送る（一覧を配置したあとに呼ぶ）。行とブロックの対応が届き、上流がブロックを読んで測り
+    /// 終えるまでは待ち、測れたら、カーソルの行のブロックの中の位置が、エディタでその行が見えていた高さに来るように
+    /// スクロールする。送った次の配置で、送ったあとの位置を覚える。もう 1 度描いてほしければ true
     fn settle(&mut self, cx: &App) -> bool {
         let list = self.state.read(cx).list_state().clone();
         match self.anchor {
-            Anchor::Pending { spot, y, frames } => {
+            Anchor::Pending { line, y, frames } => {
+                let blocks = match &self.blocks {
+                    // 届いたら描き直す（`count_blocks`）ので、それまでは描くのを頼まずに待つ
+                    Blocks::Counting { .. } => return false,
+                    Blocks::Counted(blocks) => blocks,
+                    Blocks::Skipped => {
+                        self.anchor = Anchor::Unknown;
+                        return false;
+                    }
+                };
                 let count = list.item_count();
-                // 上流のブロックと数が合わなければ、対応が取れないのであきらめる
-                if count != 0 && count != self.blocks.len() {
+                // ブロックがない・上流のブロックと数が合わなければ、対応が取れないのであきらめる
+                let spot = blocks
+                    .spot_of(line)
+                    .filter(|_| count == 0 || count == blocks.len());
+                let Some(spot) = spot else {
                     self.anchor = Anchor::Unknown;
                     return false;
-                }
+                };
                 let height = (count != 0)
                     .then(|| list.bounds_for_item(spot.block()))
                     .flatten()
@@ -184,7 +230,7 @@ impl PreviewPane {
                 let Some(height) = height else {
                     self.anchor = if frames < SETTLE_FRAMES {
                         Anchor::Pending {
-                            spot,
+                            line,
                             y,
                             frames: frames + 1,
                         }
@@ -213,7 +259,7 @@ impl PreviewPane {
 
     /// 閉じるとき、カーソルを置く行と、エディタのどこに見せるか。見えている所の上端のブロックに当たる行を上の方に
     /// 見せる。末尾まで送っていたら最後の行を下の方に、先頭なら先頭の行を見せる。開いたときから動かしていない・
-    /// 対応が取れないなら `None`（カーソルを動かさない）
+    /// 対応が取れない（数えている途中・数えないも）なら `None`（カーソルを動かさない）
     fn seen_line(&self, cx: &App) -> Option<(usize, ScreenPosition)> {
         let list = self.state.read(cx).list_state();
         let top = list.logical_scroll_top();
@@ -222,13 +268,16 @@ impl PreviewPane {
             Anchor::Rest(rest) if rest == top => return None,
             Anchor::Rest(_) | Anchor::Unknown => {}
         }
+        let Blocks::Counted(blocks) = &self.blocks else {
+            return None;
+        };
         if list.is_scrolled_to_end() == Some(true) {
-            return Some((self.blocks.last_line(), ScreenPosition::Bottom));
+            return Some((blocks.last_line(), ScreenPosition::Bottom));
         }
         if top == ListOffset::default() {
             return Some((0, ScreenPosition::Top));
         }
-        if list.item_count() != self.blocks.len() {
+        if list.item_count() != blocks.len() {
             return None;
         }
         let height = list.bounds_for_item(top.item_ix)?.size.height;
@@ -237,7 +286,7 @@ impl PreviewPane {
         } else {
             0.0
         };
-        let line = self.blocks.line_at(Spot::new(top.item_ix, fraction));
+        let line = blocks.line_at(Spot::new(top.item_ix, fraction));
         Some((line, ScreenPosition::Top))
     }
 
@@ -263,13 +312,14 @@ impl PreviewPane {
         highlighter
     }
 
-    /// テキストが変わった（ファイルを読み直したときなど）。読んだ埋め込みの画像は捨てる
-    fn set_text(&mut self, text: &str, cx: &mut App) {
+    /// テキストが変わった（ファイルを読み直したときなど）。読んだ埋め込みの画像は捨て、行とブロックの対応は数え直す
+    /// （前のテキストを数えている途中なら、その結果は受け取らない）
+    fn set_text(&mut self, text: Arc<str>, cx: &mut Context<Self>) {
         self.embedded = EmbeddedImages::default();
-        self.blocks = BlockLines::of(text);
+        self.state.update(cx, |state, cx| state.set_text(&text, cx));
+        self.blocks = Self::count_blocks(text, cx);
         self.anchor = Anchor::Unknown;
         self.matches.forget_found();
-        self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
     /// プレビューの中で選んでいる文字（選んでいなければ空）
@@ -345,6 +395,15 @@ impl PreviewPane {
     #[cfg(test)]
     pub(super) fn inner_focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
         self.state.read(cx).focus_handle().clone()
+    }
+
+    /// 数え終えた、行と対応を取ったブロックの数（数えている途中・数えないなら `None`。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn counted_blocks(&self) -> Option<usize> {
+        match &self.blocks {
+            Blocks::Counted(blocks) => Some(blocks.len()),
+            Blocks::Counting { .. } | Blocks::Skipped => None,
+        }
     }
 
     /// 今のスクロールの位置（テストで確かめる）
@@ -586,7 +645,7 @@ impl DocumentView {
         // カーソルの行を、エディタで見えていた高さに見せる（まだ描いていなければ一番上に）
         let (line, height) = self.cursor_line_and_height(cx);
         let cursor = (line, height.unwrap_or_default());
-        let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cursor, cx));
+        let pane = cx.new(|cx| PreviewPane::new(text, folder, columns, cursor, cx));
         self.body = Body::Preview(pane.clone());
         // 開いている検索バーは閉じず、描いた文字で探し直す
         self.start_preview_find(&pane, window, cx);
@@ -644,7 +703,7 @@ impl DocumentView {
     pub(super) fn preview_text_changed(&self, cx: &mut Context<Self>) {
         if let Body::Preview(pane) = &self.body {
             let text = self.text(cx);
-            pane.update(cx, |pane, cx| pane.set_text(&text, cx));
+            pane.update(cx, |pane, cx| pane.set_text(text, cx));
         }
     }
 

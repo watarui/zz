@@ -12,6 +12,7 @@ use gpui_kit::{
     Entity, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::app::preview::blocks::MAX_COUNTED_BYTES;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::super::DocumentView;
@@ -637,9 +638,10 @@ fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext)
     assert!(Arc::ptr_eq(&dark, &made(cx)));
 }
 
-/// 次のフレームの仕事を動かしてから描くのを、数フレーム繰り返す（プレビューを開いたときの位置へ送るのは、一覧を
-/// 配置したあと。`settle_frames` は使わない: 遠くへスクロールすると、上流のスクロールバーの表示などのアニメーションが
-/// 数秒のあいだ毎フレーム描き直しを頼む。テストの時計は進まないので終わらない。実物では数秒で止まる）
+/// 次のフレームの仕事を動かしてから描くのを、数フレーム繰り返す（プレビューを開いたときの位置へ送るのは、裏で数える
+/// 行とブロックの対応が届き、一覧を配置したあと。対応は実行器を進めると届く。`settle_frames` は使わない: 遠くへ
+/// スクロールすると、上流のスクロールバーの表示などのアニメーションが数秒のあいだ毎フレーム描き直しを頼む。テストの
+/// 時計は進まないので終わらない。実物では数秒で止まる）
 fn frames(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.update(|window, cx| {
@@ -772,6 +774,78 @@ fn toggling_without_scrolling_keeps_the_cursor(cx: &mut TestAppContext) {
     press(cx, toggle_key());
     frames(cx);
     press(cx, toggle_key());
+    assert_eq!(super::text_cursor(&view, cx), before);
+}
+
+/// プレビューが数え終えた、行と対応を取ったブロックの数（数えている途中・数えないなら `None`）。実行器を進めずに読む
+fn counted_blocks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<usize> {
+    cx.update(|_, cx| {
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        pane.read(cx).counted_blocks()
+    })
+}
+
+/// 開くとき、行とブロックの対応は画面のスレッドで数えず、裏で数える（解析は大きさの 2 乗で、大きい Markdown で
+/// 画面を止める）。開いた直後はまだ数え終わっておらず、裏の仕事が済んで届いてから、開いたときの位置へ送る
+#[gpui_kit::test]
+fn opening_counts_the_blocks_in_the_background(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
+    keys(cx, "101Gzz");
+    let height = cursor_height(&view, cx);
+    // 実行器を進めずに開く（テストの実行器は、進めるまで裏の仕事を動かさない）
+    cx.update(|window, cx| window.press(toggle_key(), cx));
+    assert!(previews(&view, cx));
+    assert_eq!(counted_blocks(&view, cx), None);
+    let (top, count) = item_top(&view, cx, 50);
+    assert_eq!((count, counted_blocks(&view, cx)), (200, Some(200)));
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+/// 読み直したテキストをプレビューに入れ直すときも、対応は画面のスレッドで数えず、裏で数え直す
+#[gpui_kit::test]
+fn reloading_counts_the_blocks_in_the_background(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(counted_blocks(&view, cx), Some(200));
+    // 読み直しは、裏で読んだ中身をこの道で当てる（実行器を進めずに当てる）
+    let reloaded = "# New\n\nParagraph.\n";
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let change = super::super::editor::TextChange::Reload { text: reloaded };
+            let _verdict = view.change_text(change, window, cx);
+        });
+    });
+    assert_eq!(text(&view, cx), reloaded);
+    assert_eq!(counted_blocks(&view, cx), None);
+    cx.run_until_parked();
+    assert_eq!(counted_blocks(&view, cx), Some(2));
+}
+
+/// 大きいテキスト（[`MAX_COUNTED_BYTES`] を超える）では、行とブロックの対応を数えない。対応が分からないので、
+/// プレビューを動かして閉じても、カーソルは動かさない
+#[gpui_kit::test]
+fn a_large_text_is_previewed_without_counting_the_blocks(cx: &mut TestAppContext) {
+    // 1 つの字下げのコードブロック（ブロックが少ないので、上流の解析は大きさの 2 乗にならない）
+    let mut notes = String::new();
+    while notes.len() <= MAX_COUNTED_BYTES {
+        notes.push_str("    code line\n");
+    }
+    let (view, cx) = open(cx, "a.md", &notes, |_| {});
+    keys(cx, "1001G4l");
+    let before = super::text_cursor(&view, cx);
+    press(cx, toggle_key());
+    frames(cx);
+    assert_eq!(counted_blocks(&view, cx), None);
+    keys(cx, "<pagedown><pagedown>");
+    frames(cx);
+    assert!(scroll_top(&view, cx) > (0, 0.));
+    keys(cx, "q");
+    assert!(!previews(&view, cx));
     assert_eq!(super::text_cursor(&view, cx), before);
 }
 

@@ -14,6 +14,16 @@ use std::ops::Range;
 use markdown::ParseOptions;
 use markdown::mdast::Node;
 
+use crate::app::document::LARGE_TEXT_BYTES;
+
+/// これより大きい（改行を LF にそろえた UTF-8 のバイト数）テキストでは、ブロックを数えない（Shell は
+/// [`BlockLines::of`] を呼ばず、行とブロックの対応をあきらめる。開いた・閉じたときに見ていた所は保たない）。
+///
+/// 解析器（`markdown::to_mdast`）の手間は、ブロックの多いテキストでは大きさの 2 乗になる（release で 1 MiB に
+/// 約 2 秒、10 MiB に約 3 分）。上流のプレビューも同じ解析を裏で回すので、大きいテキストで同じ解析を二重に回して、
+/// 裏のコアを分の単位で使い続けないため。境目は大きいテキストの上限（[`LARGE_TEXT_BYTES`]）にそろえる
+pub const MAX_COUNTED_BYTES: usize = LARGE_TEXT_BYTES;
+
 /// テキストの行（0 始まり）と、プレビューのブロックの対応
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockLines {
