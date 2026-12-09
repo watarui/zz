@@ -452,6 +452,7 @@ fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
         ("\n\n\nab\ncd\n", "V3jrxu", "1:1"),
         ("a\nb\nc\n1\ne\n", "V3j<c-a>u", "1:1"),
         ("a\nb\nc\nz\ny\n", ":1,5sort<enter>u", "1:1"),
+        ("a\nb\n    c\nd\n", "ggVGgqu", "4:1"),
         (
             "abc def ghi\n    qux 12 quux\nend\n",
             "jwwa<bs><bs><esc>u",

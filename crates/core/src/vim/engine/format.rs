@@ -76,7 +76,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.forget_line_undo();
         }
         let on_stuck = Cell::new(false);
-        self.replace_changed_and_move(range, text, SavedLines::Changed, |after| {
+        // Neovim は整形する行の全部を保存する（変わらない頭の行も）
+        self.replace_changed_and_move(range, text, SavedLines::Range, |after| {
             let last_line = after.last_line_for_cursor(ended_with_newline);
             let cursor = match (cursor, target) {
                 (FormatCursor::Keep(_), Some((line, column))) => {

@@ -226,7 +226,8 @@ fn changing_several_lines_keeps_the_byte_column() {
 
 /// Neovim が範囲の全部を保存するコマンド（`>` `<` `g~` `gu` `gU` `g?`、Visual の `r` `p` `Ctrl-A`、矩形の `>` `<`、
 /// `:>` `:<` `:sort`）は、頭の行が変わらなくても、範囲の中にあった変える前のカーソルへ戻す（やり直しも）。
-/// 変わった行ごとに保存する `:s` `:retab` `:m` は、変わった最初の行のまま
+/// `gq` `gw` も（覚えるカーソルはオペレータを打った所）。変わった行ごとに保存する `:s` `:retab` `:m` は、
+/// 変わった最初の行のまま
 #[test]
 fn commands_saving_the_whole_range_go_back_to_the_cursor_in_it() {
     let blank = "|\n\n\nab\ncd";
@@ -260,6 +261,14 @@ fn commands_saving_the_whole_range_go_back_to_the_cursor_in_it() {
         (blank, "4>>u<C-r>", "|\n\n\n    ab\ncd"),
         (indented, "4<<u<C-r>", "|a\nb\nc\nd\ne"),
         ("|a\nb\nc\nz\ny", ":1,5sort<CR>u<C-r>", "|a\nb\nc\ny\nz"),
+        // `gq` `gw` も整形する行の全部を保存し、覚えるカーソルはオペレータを打った所（Visual なら動く側の端）
+        ("|a\n\nb\nc", "gq3ju", "|a\n\nb\nc"),
+        ("|a\n\nb\nc", "gw3ju", "|a\n\nb\nc"),
+        ("|a\n\nb\nc", "V3jgqu", "a\n\nb\n|c"),
+        ("|a\nb\n    c\nd", "ggVGgqu", "a\nb\n    c\n|d"),
+        ("|a\nb\n    c\nd", "ggVGgwu", "a\nb\n    c\n|d"),
+        ("a\n\nb\n|c", "V3kgqu", "|a\n\nb\nc"),
+        ("a\n\nb\n|c", "gq<C-v>3ku", "a\n\nb\n|c"),
         // 変わった行ごとに保存するもの
         ("|a\nb\nc\nd\ne", ":1,4s/d/x/<CR>u", "a\nb\nc\n|d\ne"),
         ("|a\nb\nc\n\td\ne", ":1,4retab!<CR>u", "a\nb\nc\n|\td\ne"),

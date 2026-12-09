@@ -444,7 +444,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// 次の置き換えの、変える前のカーソルを `offset` にする（元に戻す段が覚えるカーソル。[`VimEffect::CursorBeforeChange`]）。
     /// エディタがその置き換えと一緒に記録するカーソル（ここまでの依頼で預けた所か、動いた所）と同じなら出さない
-    fn change_from(&mut self, offset: usize) {
+    pub(super) fn change_from(&mut self, offset: usize) {
         if recorded_cursor(&self.out, self.view.selection.start) != Some(offset) {
             self.out.push(VimEffect::CursorBeforeChange(offset));
         }

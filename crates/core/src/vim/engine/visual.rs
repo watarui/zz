@@ -236,6 +236,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if first == last {
                 self.save_line_at(visual.head);
             }
+            // 元に戻す段が覚えるカーソルは、オペレータを打ったときのカーソル（動く側の端。Neovim の `cursor_start`）
+            if !self
+                .out
+                .iter()
+                .any(|effect| matches!(effect, VimEffect::CursorBeforeChange(_)))
+            {
+                self.change_from(visual.head);
+            }
             self.format_lines(first, last, cursor);
             return;
         }
