@@ -48,7 +48,7 @@ impl TablePane {
             self.table.handle(event, &view)
         };
         log::trace!(
-            "table {event:?} -> {:?} {:?} {reaction:?}",
+            "table.handled {event:?} -> {:?} {:?} {reaction:?}",
             self.table.mode(),
             self.table.cursor()
         );

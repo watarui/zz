@@ -305,10 +305,13 @@ impl DocumentView {
         };
         self.send_to_vim(vim::Event::CommandLineCancelled, window, cx);
         let handled = self.table_event(TableEvent::Command(command), window, cx);
-        log::debug!(
-            "table: `:{}` read as {command:?}, cursor at {}",
-            text.trim(),
-            pane.read(cx).position()
+        // 打った文字は利用者の文字なので trace の行にだけ書く（debug には着いた先のセルだけ）
+        let cursor = pane.read(cx).position();
+        log::debug!("table.ex_read cursor={cursor}");
+        log::trace!(
+            "table.ex_read text={} command={} cursor={cursor}",
+            crate::logger::value(text.trim()),
+            crate::logger::value(format_args!("{command:?}"))
         );
         handled
     }

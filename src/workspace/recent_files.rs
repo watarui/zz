@@ -63,9 +63,12 @@ impl RecentFilesTracker {
 
     /// 変わった: 書き出して、メニューを作り直す（書けなくても続ける）
     fn changed(&self, cx: &mut App) {
-        log::debug!("recent files: {}", self.list.paths().len());
+        log::debug!("recent.files_saved count={}", self.list.paths().len());
         if let Err(error) = self.host.save_recent(&self.list) {
-            log::warn!("cannot save the recent files: {error}");
+            log::warn!(
+                "recent.files_save_failed error={}",
+                crate::logger::value(error)
+            );
         }
         self.refresh_menus(cx);
     }

@@ -108,7 +108,10 @@ impl Workspace {
                 // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す。読めなかったものは
                 // 読むときにファイルの名前だけでログに書くので、フォルダの名前を含む文面は debug に
                 for problem in crate::theme::load(cx) {
-                    log::debug!("{problem}");
+                    log::debug!(
+                        "palette.source_failed source=themes problem={}",
+                        crate::logger::value(problem)
+                    );
                 }
                 PaletteContent::Themes {
                     names: crate::theme::names(cx),

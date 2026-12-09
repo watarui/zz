@@ -80,7 +80,7 @@ shot = "commands-up"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "palette closed"
+wait_log = "palette.closed"
 
 [[step]]
 keys.linux = "<C-p>"

@@ -69,7 +69,7 @@ shot = "commands-only"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "palette closed"
+wait_log = "palette.closed"
 
 [[step]]
 keys = "x"

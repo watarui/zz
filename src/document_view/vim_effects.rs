@@ -252,7 +252,7 @@ impl DocumentView {
         }
         match crate::registry::action(command) {
             Some(action) => window.dispatch_action(action, cx),
-            None => log::error!("no action for the command {}", command.as_str()),
+            None => log::error!("vim.command_without_action command={}", command.as_str()),
         }
     }
 
@@ -361,7 +361,7 @@ impl DocumentView {
         let _span = crate::instrument::span("vim.key");
         let reaction = self.vim.machine.handle(event, &view);
         log::trace!(
-            "vim {event:?} {mode:?} -> {:?} {reaction:?}",
+            "vim.handled {event:?} {mode:?} -> {:?} {reaction:?}",
             self.vim.mode()
         );
         // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）

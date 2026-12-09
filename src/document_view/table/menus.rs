@@ -288,7 +288,11 @@ impl TablePane {
         let width = self.data_table.read(cx).delegate().frozen_width(count);
         let table = self.area.get().size.width;
         if width >= table {
-            log::debug!("table: {count} columns not frozen ({width} wide, the table {table})");
+            log::debug!(
+                "table.freeze_refused columns={count} width={} table_width={}",
+                crate::logger::value(width),
+                crate::logger::value(table)
+            );
             return Outcome::from(TablePaneEffect::Notify(Notice::FrozenColumnsTooWide));
         }
         self.set_frozen_columns(count, cx)
@@ -296,7 +300,7 @@ impl TablePane {
 
     /// 左から固定する列の数を変える（0 は固定しない）。付帯情報に入れるのはタブの画面、表の写しはここで入れ直す
     fn set_frozen_columns(&mut self, count: usize, cx: &mut App) -> Outcome {
-        log::debug!("table: {count} columns frozen");
+        log::debug!("table.frozen columns={count}");
         self.set_document(self.access, self.header_row, count, cx);
         // 横にスクロールする所は、固定した列のすぐ右の列から見せる（前に右へスクロールしていた分のまま、
         // 間の列が隠れないように）。カーソルがスクロールする所にあれば、そのあとで見える所まで動かす

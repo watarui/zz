@@ -36,7 +36,7 @@ keys = "freeze columns up"
 keys = "<CR>"
 
 [[step]]
-wait_log = "table: 2 columns frozen"
+wait_log = "table.frozen columns=2"
 
 [[step]]
 shot = "frozen"
@@ -70,7 +70,7 @@ keys = "freeze columns up"
 keys = "<CR>"
 
 [[step]]
-wait_log = "table: 30 columns not frozen"
+wait_log = "table.freeze_refused columns=30"
 
 [[step]]
 shot = "too-wide"
@@ -87,7 +87,7 @@ keys = "unfreeze"
 keys = "<CR>"
 
 [[step]]
-wait_log = "table: 0 columns frozen"
+wait_log = "table.frozen columns=0"
 
 [[step]]
 shot = "unfrozen"

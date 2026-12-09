@@ -639,7 +639,7 @@ impl Workspace {
     /// タブの状態機械に入力を渡し、返った依頼を当てる
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
         let effects = self.tabs.handle(event);
-        log::debug!("tabs {event:?} -> {effects:?}");
+        log::debug!("tabs.handled {event:?} -> {effects:?}");
         self.apply(effects, window, cx);
         self.schedule_persist(cx);
     }

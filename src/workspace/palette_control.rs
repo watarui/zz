@@ -116,7 +116,10 @@ impl Workspace {
         if self.recent_commands.ran(id)
             && let Err(error) = self.host.save_recent_commands(&self.recent_commands)
         {
-            log::warn!("failed to save recent commands: {error}");
+            log::warn!(
+                "recent.commands_save_failed error={}",
+                crate::logger::value(error)
+            );
         }
     }
 
@@ -218,7 +221,7 @@ impl Workspace {
         let Some(open) = self.palette.take() else {
             return;
         };
-        log::debug!("palette closed");
+        log::debug!("palette.closed");
         match open.scope {
             // Vim の `:` を開いていたら、Vim のコマンドラインも閉じる（実行するときは [`Self::submit_ex`]）
             PaletteScope::Ex(view) => {
@@ -242,7 +245,9 @@ impl Workspace {
         else {
             return;
         };
-        log::debug!("palette closed with :{text}");
+        // 打った文字は利用者の文字なので trace の行にだけ書く
+        log::debug!("palette.closed with=ex");
+        log::trace!("palette.closed with=ex text={}", crate::logger::value(text));
         self.focus_selected(window, cx);
         cx.notify();
         view.update(cx, |view, cx| view.submit_ex_palette(text, window, cx));

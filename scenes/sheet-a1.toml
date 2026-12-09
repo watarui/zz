@@ -36,17 +36,18 @@ shot = "heads"
 keys = ":AB5<CR>"
 
 [[step]]
-wait_log = "cursor at AB5"
+wait_log = "table.ex_read cursor=AB5"
 
 [[step]]
 shot = "at-ab5"
 
-# 表の外のセル。知らせて、カーソルは AB5 のまま（ログは頭から探すので、別の文字列で待つ）
+# 表の外のセル。知らせて、カーソルは AB5 のまま（打った文字はログに出ないので、AB5 の行が 2 つになるのを待つ）
 [[step]]
 keys = ":AE1<CR>"
 
 [[step]]
-wait_log = "`:AE1` read as"
+wait_log = "table.ex_read cursor=AB5"
+count = 2
 
 [[step]]
 shot = "no-such-cell"
