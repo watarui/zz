@@ -3,8 +3,9 @@
 //!
 //! 知らせそのもの（出す・消す）は `notices`。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Rope, RopeExt as _};
-use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, h_flex, kbd::Kbd, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext, Keystroke,
@@ -127,7 +128,7 @@ impl DocumentView {
         status_text(pending, self.notices.text())
     }
 
-    /// モード表示に出すモード（Vim を使わないときは `None`。表示は「VIM OFF」）
+    /// モード表示に出すモード（Vim を使わないときは `None`。表示はキーボードのアイコン）
     fn badge_mode(&self, cx: &App) -> Option<ModeKind> {
         self.active_vim().map(|_| self.shown_mode(cx))
     }
@@ -137,12 +138,16 @@ impl DocumentView {
         crate::theme::mode_badge(self.badge_mode(cx)?, cx)
     }
 
-    /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする
+    /// ステータスバー左のモード表示。押すと Vim を ON / OFF にする。Vim を使うときはモードの名前（`NORMAL` など）、
+    /// 使わないときはキーボードのアイコンだけを控えめな色で出す（「VIM OFF」の文字や、Vim のモードの名前に見える文字は出さない）
     fn render_mode_badge(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let label = self
-            .badge_mode(cx)
-            .map_or("VIM OFF", ModeKind::display_name);
+        let mode = self.badge_mode(cx);
+        let tooltip = if mode.is_some() {
+            t("Toggle Vim on / off")
+        } else {
+            t("Vim is off (click to turn on)")
+        };
         // ステータスバーの左下の角を、高さいっぱいにモードの色で塗る（ボタンの形にはしない）
         let badge = div()
             .id(MODE_BADGE_ID)
@@ -152,9 +157,16 @@ impl DocumentView {
             .items_center()
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .tooltip(|window, cx| Tooltip::new(t("Toggle Vim on / off")).build(window, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx))
-            .child(label);
+            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleVim), cx));
+        let badge = match mode {
+            Some(mode) => badge.child(mode.display_name()),
+            None => badge.child(
+                Icon::new(IconName::Keyboard)
+                    .small()
+                    .text_color(theme.muted_foreground),
+            ),
+        };
         match self.mode_badge(cx) {
             Some(colors) => badge
                 .bg(rgb(colors.background.to_u32()))

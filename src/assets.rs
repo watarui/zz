@@ -28,7 +28,8 @@ icon_assets!(
         ChevronLeft,
         ChevronRight,
         GitBranch,
-        Menu
+        Menu,
+        Keyboard
     ]
 );
 
@@ -73,6 +74,7 @@ mod tests {
             IconName::Folder,
             IconName::File,
             IconName::FileSearch,
+            IconName::Keyboard,
             IconName::ChevronLeft,
             IconName::ChevronRight,
             IconName::GitBranch,

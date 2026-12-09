@@ -2233,6 +2233,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Vim command line (with Vim on)",
         "Vim のコマンドライン（Vim を使うとき）",
     ),
+    ("Vim is off (click to turn on)", "Vim はオフ（押すとオン）"),
     ("Vim keys", "Vim のキー"),
     ("Visual", "Visual"),
     ("Visual Block", "Visual Block"),
