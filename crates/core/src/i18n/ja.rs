@@ -1250,8 +1250,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表計算ソフトと同じ名前でセルを指す。小文字は Vim のコマンドに残す（:b2 は 2 番目のタブへ、:t1 は行を写す）ので、セルを指すのは大文字だけ",
     ),
     (
-        "Names in the file that this zz does not list (counted by another version of zz, or renamed since). They stay in the file.",
-        "ファイルにあって、この zz の一覧にない名前（ほかの版の zz が数えたものか、あとで名前が変わったもの）。ファイルには残す。",
+        "Names in the file that this zz does not list (counted by another version of zz, with another `<Leader>`, or renamed since). They stay in the file.",
+        "ファイルにあって、この zz の一覧にない名前（ほかの版の zz か、ほかの `<Leader>` で数えたものか、あとで名前が変わったもの）。ファイルには残す。",
     ),
     ("Names not in the lists", "一覧にない名前"),
     (
@@ -2607,8 +2607,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`:set noet` は Tab キーでタブ文字を入れるようにし、`:set sts=4` は Tab と Backspace で動く幅を字下げの幅と別に決める",
     ),
     (
-        "`<Leader>` and the key after it, which count as the app command they run",
-        "`<Leader>` とそのあとのキー（呼んだアプリのコマンドとして数える）",
+        "`<Leader>` ({0}) and the key after it, which count as the app command they run. The Vim keys do not count {0} in Normal and Visual",
+        "`<Leader>`（{0}）とそのあとのキー（呼んだアプリのコマンドとして数える）。Vim のキーの表は、{0} を Normal と Visual で数えない",
+    ),
+    (
+        "`<Leader>` ({0}) and the key after it, which count as the app command they run. The Vim keys do not count {0} in Normal and Visual, and leave out the row of {0}, which has no other place to type it",
+        "`<Leader>`（{0}）とそのあとのキー（呼んだアプリのコマンドとして数える）。Vim のキーの表は、{0} を Normal と Visual で数えず、ほかに打てる場所のない {0} の行を出さない",
     ),
     (
         "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader]).",

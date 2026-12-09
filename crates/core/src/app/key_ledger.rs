@@ -20,7 +20,7 @@ use crate::config::{KeysConfig, VimConfig};
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
 use crate::vim::keymap::{
-    self, Bound, Lead, Leader, Operator, Origin, Place, Places, VimKey, key_name,
+    self, Binding, Bound, Lead, Leader, Operator, Origin, Place, Places, VimKey, key_name,
 };
 use crate::vim::ledger::{self, Row, Stance};
 use crate::vim::{GuideEntry, ledger::Note};
@@ -303,12 +303,7 @@ impl Doc {
                     .iter()
                     .filter(|binding| belongs(binding.lead))
                     .filter_map(|binding| {
-                        let places: Vec<Place> = places_in(binding.places)
-                            .into_iter()
-                            .filter(|&place| {
-                                binding.lead.is_some() || !leader.starts(binding.chord, place)
-                            })
-                            .collect();
+                        let places = typed_places(binding, leader);
                         (!places.is_empty()).then(|| {
                             vec![
                                 code(&key_name(binding.lead, binding.chord)),
@@ -730,6 +725,16 @@ fn places_in(places: Places) -> Vec<Place> {
     ];
     all.into_iter()
         .filter(|&place| places.contains(place))
+        .collect()
+}
+
+/// 割り当ての表の行を打てる場所（Normal・Visual・オペレータのあとの順）: `<Leader>` のキーの前置きのない行からは、
+/// `<Leader>` になる場所（Normal・Visual）を外す（残らなければ空）。使用回数の表（[`crate::app::usage`]）も、
+/// この決め方で Vim のキーの行の場所を出す
+pub(crate) fn typed_places(binding: &Binding, leader: &Leader) -> Vec<Place> {
+    places_in(binding.places)
+        .into_iter()
+        .filter(|&place| binding.lead.is_some() || !leader.starts(binding.chord, place))
         .collect()
 }
 

@@ -21,11 +21,12 @@ use std::fmt::Write as _;
 
 use toml::{Table, Value};
 
+use crate::app::key_ledger::typed_places;
 use crate::app::table::SHEET_EX_COMMANDS;
 use crate::command::CommandId;
 use crate::i18n::{UiLanguage, fill, translate};
 use crate::vim::ex_catalog::EX_COMMANDS;
-use crate::vim::keymap::{self, Lead, Operator, Place, Places, VimKey, key_name};
+use crate::vim::keymap::{self, Lead, Leader, Operator, Place, VimKey, key_name};
 use crate::vim::ledger::UNBOUND_KEYS;
 
 /// ファイルの頭に書く 1 行のコメント
@@ -339,19 +340,13 @@ pub fn utc_date(days_since_epoch: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// Vim のキーの場所（見せる表の内訳の列の順。オペレータのあとは `d` で代表する。鍵の字は場所の種類だけで決まる）
+/// Vim のキーの場所（見せる表の内訳の列の順。オペレータのあとは `d` で代表する。鍵の字は場所の種類だけで決まる）。
+/// 行を打てる場所（[`typed_places`]）も、この 3 つの値で返る
 const PLACES: [Place; 3] = [
     Place::Normal,
     Place::Visual,
     Place::AfterOperator(Operator::Delete),
 ];
-
-/// 行が効く場所（[`PLACES`] の順）
-fn places_of(places: Places) -> impl Iterator<Item = Place> {
-    PLACES
-        .into_iter()
-        .filter(move |&place| places.contains(place))
-}
 
 /// 場所の字（キーの台帳と同じ `N` `V` `O`）
 const fn place_letter(place: Place) -> &'static str {
@@ -399,10 +394,16 @@ pub enum Counting {
 ///
 /// どの一覧も行をすべて出し、回数の少ないものから並べる（0 回のものが先。同じ回数は一覧の順）。
 /// アプリのコマンドは [`CommandId::ALL`] の全部で、名前と数えるかは `commands` に従う（ないコマンドは、名前なしで
-/// 数えるものとする）。Vim のキーは割り当ての表（[`keymap::VIM`]）の行ごとで、行の回数は、その行が効く場所ごとの
-/// 回数（N / V / O の内訳）の合計。同じ入力なら同じ出力
+/// 数えるものとする）。Vim のキーは割り当ての表（[`keymap::VIM`]）の行ごとで、行の回数は、その行を打てる場所ごとの
+/// 回数（N / V / O の内訳）の合計。`leader` は設定の `<Leader>`（キーの台帳と同じく、そのキーの行からは `<Leader>`
+/// になる場所を外す）。同じ入力なら同じ出力
 #[must_use]
-pub fn markdown(language: UiLanguage, totals: &UsageTotals, commands: &[UsageCommand]) -> String {
+pub fn markdown(
+    language: UiLanguage,
+    totals: &UsageTotals,
+    commands: &[UsageCommand],
+    leader: &Leader,
+) -> String {
     let mut doc = Doc {
         language,
         out: String::new(),
@@ -414,7 +415,7 @@ pub fn markdown(language: UiLanguage, totals: &UsageTotals, commands: &[UsageCom
     let app = least_first(doc.app_lines(totals, &counted));
     let ex = least_first(ex_lines(totals));
     let sheet_ex = least_first(sheet_ex_lines(totals));
-    let vim = least_first(doc.vim_lines(totals));
+    let vim = least_first(doc.vim_lines(totals, leader));
     let app_title = crate::text!("App commands");
     let ex_title = crate::text!("Ex commands");
     let sheet_ex_title = crate::text!("Ex commands in the table");
@@ -484,8 +485,9 @@ pub fn markdown(language: UiLanguage, totals: &UsageTotals, commands: &[UsageCom
         ],
         &vim,
     );
-    doc.unlisted(totals);
-    doc.not_counted(&apart);
+    doc.unlisted(totals, leader);
+    let dropped = vim.len() < keymap::VIM.len();
+    doc.not_counted(&apart, leader, dropped);
     doc.out
 }
 
@@ -642,16 +644,21 @@ impl Doc {
             .collect()
     }
 
-    /// Vim のキーの行（キー・場所・すること・回数・N / V / O の内訳。割り当ての表の順）。効かない場所の内訳は空
-    fn vim_lines(&self, totals: &UsageTotals) -> Vec<Line> {
+    /// Vim のキーの行（キー・場所・すること・回数・N / V / O の内訳。割り当ての表の順）。場所は打てる場所
+    /// （[`typed_places`]。`<Leader>` になる場所を外す）で、打てない場所の内訳は空。打てる場所の残らない行は出さない
+    fn vim_lines(&self, totals: &UsageTotals, leader: &Leader) -> Vec<Line> {
         keymap::VIM
             .iter()
-            .map(|binding| {
+            .filter_map(|binding| {
+                let places = typed_places(binding, leader);
+                if places.is_empty() {
+                    return None;
+                }
                 let split: Vec<Option<u64>> = PLACES
                     .iter()
-                    .map(|&place| {
-                        binding.places.contains(place).then(|| {
-                            let name = vim_key(place, binding.lead, binding.chord);
+                    .map(|place| {
+                        places.contains(place).then(|| {
+                            let name = vim_key(*place, binding.lead, binding.chord);
                             totals.count(UsageSection::Vim, &name)
                         })
                     })
@@ -660,10 +667,10 @@ impl Doc {
                     .iter()
                     .flatten()
                     .fold(0, |sum, &count| plus(sum, count));
-                let places: Vec<&str> = places_of(binding.places).map(place_letter).collect();
+                let letters: Vec<&str> = places.iter().copied().map(place_letter).collect();
                 let mut cells = vec![
                     code(&key_name(binding.lead, binding.chord)),
-                    places.join(" "),
+                    letters.join(" "),
                     escape(self.t(keymap::describe(binding.bound))),
                     count.to_string(),
                 ];
@@ -672,17 +679,20 @@ impl Doc {
                         .iter()
                         .map(|count| count.map_or_else(String::new, |count| count.to_string())),
                 );
-                Line { cells, count }
+                Some(Line { cells, count })
             })
             .collect()
     }
 
-    /// ファイルにあって一覧にない名前（節の順、節の中は名前の順）。なければ章ごと出さない
-    fn unlisted(&mut self, totals: &UsageTotals) {
+    /// ファイルにあって一覧にない名前（節の順、節の中は名前の順）。Vim は、打てる場所（[`typed_places`]）の鍵の
+    /// ほか（`<Leader>` になる場所で数えた鍵も）。なければ章ごと出さない
+    fn unlisted(&mut self, totals: &UsageTotals, leader: &Leader) {
         let listed: BTreeSet<String> = keymap::VIM
             .iter()
             .flat_map(|binding| {
-                places_of(binding.places).map(|place| vim_key(place, binding.lead, binding.chord))
+                typed_places(binding, leader)
+                    .into_iter()
+                    .map(|place| vim_key(place, binding.lead, binding.chord))
             })
             .collect();
         let vim = &listed;
@@ -709,7 +719,7 @@ impl Doc {
         }
         self.heading(2, crate::text!("Names not in the lists"));
         self.paragraph(self.t(crate::text!(
-            "Names in the file that this zz does not list (counted by another version of zz, or renamed since). They stay in the file."
+            "Names in the file that this zz does not list (counted by another version of zz, with another `<Leader>`, or renamed since). They stay in the file."
         )));
         self.table(
             &[
@@ -721,8 +731,9 @@ impl Doc {
         );
     }
 
-    /// 数えていないもの（0 回と取り違えないため）。`apart` は数えないアプリのコマンド（コマンドの表の順）
-    fn not_counted(&mut self, apart: &[UsageCommand]) {
+    /// 数えていないもの（0 回と取り違えないため）。`apart` は数えないアプリのコマンド（コマンドの表の順）、
+    /// `dropped` は、`<Leader>` のキーの行で打てる場所の残らないものを Vim のキーの表から外したか
+    fn not_counted(&mut self, apart: &[UsageCommand], leader: &Leader, dropped: bool) {
         self.heading(2, crate::text!("Not counted"));
         // キーの台帳の 2 章の表と同じく、モードを添える（Visual 矩形の `I` は、表の Normal の `I` とは別）
         let keys: Vec<String> = UNBOUND_KEYS
@@ -741,20 +752,28 @@ impl Doc {
             &[keys.join(self.t(crate::text!(", ")))],
         );
         self.bullet(&outside);
-        for english in [
-            crate::text!(
-                "The key after a key that waits for one more (text objects after i or a, registers, marks, the character after f or r), and keys replayed by ., a macro, :g or :norm"
-            ),
-            crate::text!(
-                "`<Leader>` and the key after it, which count as the app command they run"
-            ),
-            crate::text!(
-                "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar"
-            ),
-        ] {
-            let text = self.t(english);
-            self.bullet(text);
+        let waits = self.t(crate::text!(
+            "The key after a key that waits for one more (text objects after i or a, registers, marks, the character after f or r), and keys replayed by ., a macro, :g or :norm"
+        ));
+        self.bullet(waits);
+        // `<Leader>` を使わない設定なら、どのキーもふつうに数えるので触れない
+        if let Some(key) = leader.key {
+            let template = if dropped {
+                crate::text!(
+                    "`<Leader>` ({0}) and the key after it, which count as the app command they run. The Vim keys do not count {0} in Normal and Visual, and leave out the row of {0}, which has no other place to type it"
+                )
+            } else {
+                crate::text!(
+                    "`<Leader>` ({0}) and the key after it, which count as the app command they run. The Vim keys do not count {0} in Normal and Visual"
+                )
+            };
+            let text = fill(self.t(template), &[inline_code(&key_name(None, key))]);
+            self.bullet(&text);
         }
+        let values = self.t(crate::text!(
+            "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar"
+        ));
+        self.bullet(values);
         if apart.is_empty() {
             return;
         }
@@ -1199,7 +1218,7 @@ mod tests {
     }
 
     fn usage(language: UiLanguage) -> String {
-        markdown(language, &sample(), &app_names())
+        markdown(language, &sample(), &app_names(), &leader())
     }
 
     /// `## {title}` の章の、見出しのあとから次の章の前まで
@@ -1241,9 +1260,20 @@ mod tests {
         code(text).replace("\\|", "|")
     }
 
-    /// 割り当ての表の行が、見せる表に出る頭（キーと場所のセル）
+    /// 既定の設定の `<Leader>`（Space。あとのキーは見せる表に要らない）
+    fn leader() -> Leader {
+        Leader {
+            key: crate::config::VimConfig::default().leader,
+            commands: Vec::new(),
+        }
+    }
+
+    /// 割り当ての表の行が、既定の `<Leader>` で見せる表に出る頭（キーと打てる場所のセル）
     fn vim_row_head(binding: &keymap::Binding) -> (String, String) {
-        let places: Vec<&str> = places_of(binding.places).map(place_letter).collect();
+        let places: Vec<&str> = typed_places(binding, &leader())
+            .into_iter()
+            .map(place_letter)
+            .collect();
         (
             cell_code(&key_name(binding.lead, binding.chord)),
             places.join(" "),
@@ -1308,7 +1338,11 @@ mod tests {
             .into_iter()
             .map(|row| (row[0].clone(), row[1].clone()))
             .collect();
-        let mut expected: Vec<(String, String)> = keymap::VIM.iter().map(vim_row_head).collect();
+        let mut expected: Vec<(String, String)> = keymap::VIM
+            .iter()
+            .map(vim_row_head)
+            .filter(|(_, places)| !places.is_empty())
+            .collect();
         vim.sort();
         expected.sort();
         assert_eq!(vim, expected);
@@ -1417,6 +1451,86 @@ mod tests {
         }
     }
 
+    /// `<Leader>` のキー（既定は Space）の行からは、キーの台帳と同じく `<Leader>` になる場所（Normal・Visual）を外す
+    /// （内訳は「—」）。外した場所で数えた鍵は「一覧にない名前」に回る。打てる場所の残らない行は表から外し、
+    /// 「数えていないもの」の `<Leader>` の文で触れる。`<Leader>` を使わない設定なら、どの場所も残し、その文を出さない
+    #[test]
+    fn the_leader_key_leaves_out_the_places_where_it_is_the_leader() {
+        let mut totals = sample();
+        totals.merge(
+            &delta(&[(Vim, "N Space", 2), (Vim, "O Space", 1)]),
+            "2026-12-10",
+        );
+        let render = |key: Option<VimKey>| {
+            let leader = Leader {
+                key,
+                commands: Vec::new(),
+            };
+            markdown(UiLanguage::En, &totals, &app_names(), &leader)
+        };
+        let rows_of = |text: &str, key: &str| -> Vec<Vec<String>> {
+            rows(chapter(text, "Vim keys"))
+                .into_iter()
+                .filter(|row| row[0] == key)
+                .collect()
+        };
+        let leader_line = |text: &str| -> Option<String> {
+            chapter(text, "Not counted")
+                .lines()
+                .find(|line| line.starts_with("- `<Leader>`"))
+                .map(String::from)
+        };
+
+        // Space（既定）: オペレータのあとだけが残る
+        let text = render(Some(VimKey::Char(' ')));
+        let space = rows_of(&text, "`Space`");
+        assert_eq!(space.len(), 1, "{space:?}");
+        assert_eq!(space[0][1], "O");
+        assert_eq!(space[0][3..], ["1", "—", "—", "1"].map(String::from));
+        assert!(
+            rows(chapter(&text, "Names not in the lists"))
+                .contains(&["`[vim]`", "`N Space`", "2"].map(String::from).to_vec())
+        );
+        let line = leader_line(&text).unwrap_or_default();
+        assert!(line.starts_with("- `<Leader>` (`Space`) "), "{line}");
+        assert!(
+            line.ends_with("do not count `Space` in Normal and Visual"),
+            "行を外していなければ、外したことに触れない: {line}"
+        );
+        assert!(text.contains(&format!("- Vim keys: {} listed,", keymap::VIM.len())));
+
+        // Z: 前置きのない `Z` の行は Normal だけなので、行ごと外す（`ZZ` `ZQ` は残る）
+        let text = render(Some(VimKey::Char('Z')));
+        assert_eq!(rows_of(&text, "`Z`"), Vec::<Vec<String>>::new());
+        assert_eq!(rows_of(&text, "`ZZ`").len(), 1);
+        assert_eq!(rows_of(&text, "`Space`")[0][1], "N V O");
+        assert!(text.contains(&format!("- Vim keys: {} listed,", keymap::VIM.len() - 1)));
+        let line = leader_line(&text).unwrap_or_default();
+        assert!(line.starts_with("- `<Leader>` (`Z`) "), "{line}");
+        assert!(
+            line.ends_with("leave out the row of `Z`, which has no other place to type it"),
+            "{line}"
+        );
+        let japanese = markdown(
+            UiLanguage::Ja,
+            &totals,
+            &app_names(),
+            &Leader {
+                key: Some(VimKey::Char('Z')),
+                commands: Vec::new(),
+            },
+        );
+        assert!(japanese.contains("ほかに打てる場所のない `Z` の行を出さない"));
+
+        // 使わない: どの場所も残し、`<Leader>` の文を出さない
+        let text = render(None);
+        let space = rows_of(&text, "`Space`");
+        assert_eq!(space[0][1], "N V O");
+        assert_eq!(space[0][3..], ["3", "2", "0", "1"].map(String::from));
+        assert_eq!(leader_line(&text), None);
+        assert!(!text.contains("`N Space`"));
+    }
+
     /// 頭: 数え始めた日と、一覧ごとの「行の数 / 0 回の数」
     #[test]
     fn the_opening_counts_listed_and_unused_rows() {
@@ -1449,7 +1563,7 @@ mod tests {
             ]
         );
         // まだ何も足していない累計
-        let empty = markdown(UiLanguage::En, &UsageTotals::default(), &[]);
+        let empty = markdown(UiLanguage::En, &UsageTotals::default(), &[], &leader());
         assert!(empty.starts_with("# Usage\n\nCounted since —, on this computer only."));
         assert!(empty.contains(&format!(
             "- Vim keys: {0} listed, {0} not used",
@@ -1471,7 +1585,12 @@ mod tests {
                 ["`[vim]`", "`X d`", "1"],
             ]
         );
-        let empty = markdown(UiLanguage::En, &UsageTotals::default(), &app_names());
+        let empty = markdown(
+            UiLanguage::En,
+            &UsageTotals::default(),
+            &app_names(),
+            &leader(),
+        );
         assert!(!empty.contains("Names not in the lists"));
         // 一覧の名前だけなら出さない
         let mut listed = UsageTotals::default();
@@ -1479,7 +1598,7 @@ mod tests {
             &delta(&[(App, "file.save", 1), (Vim, "O w", 1)]),
             "2026-12-10",
         );
-        let text = markdown(UiLanguage::En, &listed, &app_names());
+        let text = markdown(UiLanguage::En, &listed, &app_names(), &leader());
         assert!(!text.contains("Names not in the lists"));
     }
 
@@ -1491,7 +1610,7 @@ mod tests {
             &delta(&[(Vim, "N |x\ny", 1), (Ex, "a`b", 2)]),
             "line\nbreak",
         );
-        let text = markdown(UiLanguage::En, &totals, &[]);
+        let text = markdown(UiLanguage::En, &totals, &[], &leader());
         let part = chapter(&text, "Names not in the lists");
         assert_eq!(
             rows(part),
@@ -1548,7 +1667,7 @@ mod tests {
             "{japanese}"
         );
         // 数えないものがなければ文を出さない（どのコマンドも表に出る）
-        let all = markdown(UiLanguage::En, &sample(), &[]);
+        let all = markdown(UiLanguage::En, &sample(), &[], &leader());
         assert!(!chapter(&all, "Not counted").contains("- App commands "));
         assert_eq!(
             rows(chapter(&all, "App commands")).len(),
@@ -1625,8 +1744,8 @@ mod tests {
             "2026-12-10",
         );
         assert_eq!(
-            markdown(UiLanguage::En, &reversed, &app_names()),
-            markdown(UiLanguage::En, &forward, &app_names())
+            markdown(UiLanguage::En, &reversed, &app_names(), &leader()),
+            markdown(UiLanguage::En, &forward, &app_names(), &leader())
         );
     }
 
