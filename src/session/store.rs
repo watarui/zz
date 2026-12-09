@@ -8,9 +8,10 @@
 //! ```
 //!
 //! 本文はタブごとのファイルに UTF-8 のまま書く（エディタの本文そのまま。BOM も改行の変換もない）。名前は書くたびに
-//! 変え、書いたファイルは書き換えない。書く順は 本文（ディスクまで書き切る）→ `session.json`（別名で書いてから
-//! 置き換える）→ 要らなくなった本文を消す。どこで止まっても、残った `session.json` は前の本文か今度の本文の
-//! どちらかをそろって指す（書きかけの本文と消し損ねた本文は、どの `session.json` も指さないので、あとで消す）。
+//! 変え、書いたファイルは書き換えない。書く順は 本文（ディスクまで書き切る）→ `session.json`（別名で書いて
+//! ディスクまで書き切ってから置き換え、置き換えた名前も書き切る）→ 要らなくなった本文を消す。どこで止まっても、
+//! 残った `session.json` は前の本文か今度の本文のどちらかをそろって指す（書きかけの本文と消し損ねた本文は、
+//! どの `session.json` も指さないので、あとで消す）。
 //!
 //! 同じデータフォルダを使う zz がいくつも動くことがある（Linux では、端末から起動するたびに別のプロセスが同じ
 //! セッションを戻す）。互いの本文を消さないよう、プロセスごとに持ち分のフォルダを作り、その `lock` を動いている間
@@ -72,12 +73,21 @@ pub(super) struct Store {
 struct Fs {
     /// ハードリンクを作る（元、作る名前）
     link: fn(&Path, &Path) -> std::io::Result<()>,
+    /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
+    sync: fn(&Path, &File) -> std::io::Result<()>,
 }
 
 impl Default for Fs {
     fn default() -> Self {
         Self {
             link: |from, to| std::fs::hard_link(from, to),
+            sync: |_, file| {
+                if file.metadata()?.is_dir() {
+                    file.sync_all()
+                } else {
+                    file.sync_data()
+                }
+            },
         }
     }
 }
@@ -179,7 +189,7 @@ impl Store {
         if let Some(owner) = owner
             && !linked.is_empty()
         {
-            sync_folder(&owner.dir);
+            sync_folder(self.fs, &owner.dir);
         }
         Adoption {
             session,
@@ -202,18 +212,19 @@ impl Store {
     /// 本文が変わったタブの本文を、自分の持ち分に書く（ディスクまで書き切る）。返すのは本文の参照と、作った
     /// ファイル。書けなければ、作ったファイルを消して失敗を返す
     fn write_texts(&mut self, session: &Session) -> std::io::Result<(Written, Vec<PathBuf>)> {
+        let fs = self.fs;
         let owner = owner(&mut self.owner, &self.folder)?;
         let mut created = Vec::new();
         let written = self.ledger.write(session, |id, text| {
             let (path, name) = owner.next_file(id);
-            let len = write_text(&path, text)?;
+            let len = write_text(fs, &path, text)?;
             created.push(path);
             Ok(TextRef::new(name, len))
         });
         match written {
             Ok(written) => {
                 if !created.is_empty() {
-                    sync_folder(&owner.dir);
+                    sync_folder(fs, &owner.dir);
                 }
                 Ok((written, created))
             }
@@ -224,14 +235,28 @@ impl Store {
         }
     }
 
-    /// `session.json` を置き換える（別名で書いてから）
+    /// `session.json` を置き換える。別名で書いてディスクまで書き切ってから置き換え、置き換えた名前（データ
+    /// フォルダ）も書き切る（このあとで前の本文を消すので、止まっても、消した本文を指す `session.json` は残らない）
     fn write_index(&self, session: &Session, written: &Written) -> std::io::Result<()> {
-        if let Some(dir) = self.index.parent() {
-            std::fs::create_dir_all(dir)?;
+        let dir = self.index.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let temporary = temporary_name(&self.index);
+        let replaced = File::create(&temporary)
+            .and_then(|file| {
+                let mut out = BufWriter::new(file);
+                write_json(&mut out, session, &written.texts)?;
+                let file = out
+                    .into_inner()
+                    .map_err(std::io::IntoInnerError::into_error)?;
+                (self.fs.sync)(&temporary, &file)
+            })
+            .and_then(|()| std::fs::rename(&temporary, &self.index));
+        if replaced.is_err() {
+            let _ = std::fs::remove_file(&temporary);
         }
-        crate::file::write_replacing_with(&self.index, |out| {
-            write_json(out, session, &written.texts)
-        })
+        replaced?;
+        sync_folder(self.fs, dir);
+        Ok(())
     }
 
     /// 書き出しが終わった: 控えを置き換え、どれも指さなくなった本文を消す
@@ -346,6 +371,15 @@ fn unique_name() -> String {
     format!("{:x}-{nanos:x}-{count}", std::process::id())
 }
 
+/// `path` を置き換えるために書く一時ファイルの名前（プロセスの番号と、プロセスの中の通し番号で、ほかと重ならない）
+fn temporary_name(path: &Path) -> PathBuf {
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.{serial}.tmp", std::process::id()));
+    path.with_file_name(name)
+}
+
 /// 持ち分のフォルダ `dir` を作り、`lock` をつかむ。できなければ作ったものを消す
 fn claim(dir: &Path) -> std::io::Result<File> {
     std::fs::create_dir(dir)?;
@@ -446,7 +480,7 @@ fn adopt_file(
         let adopted = match (fs.link)(&file.path, &path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 log::warn!("cannot link a saved text, so it is copied: {error}");
-                copy_text(&file.path, &path)
+                copy_text(fs, &file.path, &path)
             }
             linked => linked,
         };
@@ -474,11 +508,11 @@ fn adopt_file(
 
 /// 本文のファイル `from` を新しいファイル `to` に写し、ディスクまで書き切る（ハードリンクできないとき）。
 /// 写せなければ写しかけのファイルを消す
-fn copy_text(from: &Path, to: &Path) -> std::io::Result<()> {
+fn copy_text(fs: Fs, from: &Path, to: &Path) -> std::io::Result<()> {
     let mut source = File::open(from)?;
     let mut copy = File::options().write(true).create_new(true).open(to)?;
     // ファイルからファイルへは、Linux ではカーネルの中で写す（copy_file_range）
-    let copied = std::io::copy(&mut source, &mut copy).and_then(|_| copy.sync_data());
+    let copied = std::io::copy(&mut source, &mut copy).and_then(|_| (fs.sync)(to, &copy));
     if copied.is_err() {
         let _ = std::fs::remove_file(to);
     }
@@ -499,16 +533,20 @@ fn read_head(path: &Path) -> std::io::Result<Arc<str>> {
 
 /// 本文 1 つを新しいファイル `path` に書き、ディスクまで書き切る。返すのは長さ（バイト）。
 /// 書けなければ書きかけのファイルを消す
-fn write_text(path: &Path, text: &SessionText) -> std::io::Result<u64> {
+fn write_text(fs: Fs, path: &Path, text: &SessionText) -> std::io::Result<u64> {
     let file = File::options().write(true).create_new(true).open(path)?;
-    let written = write_into(file, text);
+    let written = write_into(file, text).and_then(|(file, len)| {
+        (fs.sync)(path, &file)?;
+        Ok(len)
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(path);
     }
     written
 }
 
-fn write_into(file: File, text: &SessionText) -> std::io::Result<u64> {
+/// 本文を `file` に書く。返すのは書き終えたファイルと長さ（バイト）
+fn write_into(file: File, text: &SessionText) -> std::io::Result<(File, u64)> {
     let mut out = BufWriter::with_capacity(WRITE_BUFFER, file);
     let len = match text {
         SessionText::Live(live) => {
@@ -527,14 +565,13 @@ fn write_into(file: File, text: &SessionText) -> std::io::Result<u64> {
     let file = out
         .into_inner()
         .map_err(std::io::IntoInnerError::into_error)?;
-    file.sync_data()?;
-    Ok(len)
+    Ok((file, len))
 }
 
 /// フォルダの中の名前の変化（作ったファイル）をディスクまで書き切る。できなくても続ける（本文はもう書き切って
 /// あり、できないファイルシステムもある）
-fn sync_folder(dir: &Path) {
-    if let Err(error) = File::open(dir).and_then(|dir| dir.sync_all()) {
+fn sync_folder(fs: Fs, dir: &Path) {
+    if let Err(error) = File::open(dir).and_then(|file| (fs.sync)(dir, &file)) {
         log::debug!("cannot sync the folder of the saved texts: {error}");
     }
 }

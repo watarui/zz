@@ -349,6 +349,77 @@ fn a_failed_index_write_removes_the_new_texts() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+thread_local! {
+    /// ディスクまで書き切ったファイル・フォルダ（[`record_sync`] を使うテストの中で、書き切った順）
+    static SYNCED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 書き切ったものを [`SYNCED`] に残してから書き切る
+fn record_sync(path: &Path, file: &File) -> std::io::Result<()> {
+    SYNCED.with_borrow_mut(|synced| synced.push(path.to_path_buf()));
+    (Fs::default().sync)(path, file)
+}
+
+/// `session.json` を置き換える一時ファイルか
+fn is_temporary_index(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("session.json.") && name.ends_with(".tmp"))
+}
+
+/// `session.json` は、別名で書いたものをディスクまで書き切ってから置き換え、置き換えた名前（データフォルダ）も
+/// 書き切る（そのあとで前の本文を消す）
+#[test]
+fn the_index_reaches_the_disk_before_old_texts_are_removed() {
+    let dir = temp_dir("index-synced");
+    let mut store = Store::new(&dir);
+    store.fs.sync = record_sync;
+    store
+        .persist(&session(vec![untitled(1, live("old", 1, 0))]))
+        .unwrap();
+    let owner_dir = store.owner.as_ref().unwrap().dir.clone();
+    let synced = SYNCED.with_borrow_mut(std::mem::take);
+    assert_eq!(synced.len(), 4, "{synced:?}");
+    assert_eq!(synced[0].parent(), Some(owner_dir.as_path()), "{synced:?}");
+    assert_eq!(synced[1], owner_dir, "{synced:?}");
+    assert!(is_temporary_index(&synced[2]), "{synced:?}");
+    assert_eq!(synced[3], dir, "{synced:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `session.json` をディスクまで書き切れなければ、置き換えずに書き出しは失敗する（前のセッションと本文が残る）
+#[test]
+fn an_index_that_cannot_reach_the_disk_leaves_the_previous_session() {
+    let dir = temp_dir("index-not-synced");
+    let mut store = Store::new(&dir);
+    store
+        .persist(&session(vec![untitled(1, live("old", 1, 0))]))
+        .unwrap();
+    let before = text_files(&dir);
+    store.fs.sync = |path, file| {
+        if is_temporary_index(path) {
+            Err(std::io::Error::other("cannot sync"))
+        } else {
+            (Fs::default().sync)(path, file)
+        }
+    };
+    assert!(
+        store
+            .persist(&session(vec![untitled(1, live("new", 1, 1))]))
+            .is_err()
+    );
+    assert_eq!(text_files(&dir), before);
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(left.len(), 2, "一時ファイルが残った: {left:?}");
+    let (_other, back) = restore(&dir);
+    assert_eq!(texts(&back), [Ok("old".to_string())]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // ---- 本文のファイルがない・壊れている ----
 
 /// 指された本文のファイルがなければ、そのタブだけ読めない本文として戻す（ほかのタブは戻る）
