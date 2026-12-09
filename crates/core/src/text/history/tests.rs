@@ -531,7 +531,8 @@ fn change_start_is_the_head_of_the_patch() {
 #[test]
 fn a_requested_replacement_keeps_its_head_inside_the_line() {
     let replacing = |text: &str, range: Range<usize>, new: &str| {
-        let patch = TextPatch::replacing(&StringText::new(text), range, new).unwrap();
+        let patch =
+            TextPatch::replacing(&StringText::new(text), range, new, SavedLines::Changed).unwrap();
         (
             patch.offset(),
             patch.old_text().to_string(),
@@ -565,7 +566,7 @@ fn a_requested_replacement_keeps_its_head_inside_the_line() {
     assert_eq!(replacing("xé\n", 1..3, "ũ"), patch(1, "é", "ũ"));
     // 何も変えない置き換えは、何も変えないパッチ
     assert!(
-        TextPatch::replacing(&StringText::new("abc\n"), 1..2, "b")
+        TextPatch::replacing(&StringText::new("abc\n"), 1..2, "b", SavedLines::Changed)
             .unwrap()
             .is_noop()
     );
@@ -1111,7 +1112,8 @@ proptest! {
     ) {
         let (start, end) = (start.min(text.len()), end.min(text.len()));
         prop_assume!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
-        let patch = TextPatch::replacing(&StringText::new(text.as_str()), start..end, &new).unwrap();
+        let patch = TextPatch::replacing(&StringText::new(text.as_str()), start..end, &new, SavedLines::Changed)
+            .unwrap();
         prop_assert!(start <= patch.old_range().start && patch.old_range().end <= end);
         prop_assert!(text.is_char_boundary(patch.old_range().start));
         prop_assert!(text.is_char_boundary(patch.old_range().end));

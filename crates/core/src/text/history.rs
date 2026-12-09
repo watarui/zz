@@ -37,6 +37,20 @@ pub struct TextPatch {
     offset: usize,
     old: String,
     new: String,
+    saved: SavedLines,
+}
+
+/// 置き換えを元に戻す段に記録するときに、段が保存する行（Neovim の `u_save` の範囲）。元に戻した・やり直した
+/// カーソルを、保存した行に変える前のカーソルがあればそこへ戻すのに使う（[`CursorTracker`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SavedLines {
+    /// 変わった行だけ（Neovim は変える行ごとに保存する: `:s` `:g` `:retab` `:m`、打った文字など）。置き換えは、前と
+    /// 後で同じ頭の行を削って記録する（[`TextPatch::replacing`]）
+    #[default]
+    Changed,
+    /// 置き換える範囲にかかる行の全部（Neovim は、変わらない行も含めて範囲の全部を保存する: `>` `<` `g~` `gu`
+    /// `gU` `g?`、Visual の `r` `p` `Ctrl-A`、`:>` `:<` `:sort`）。置き換えは頼んだ範囲のまま記録する
+    Range,
 }
 
 /// パッチを作れない・当てられないわけ
@@ -83,15 +97,17 @@ impl TextPatch {
             offset: range.start,
             old: text.slice(range),
             new: new.into(),
+            saved: SavedLines::Changed,
         })
     }
 
-    /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。変えない所を削って持つが、
-    /// 頭は頼んだ所から動かしすぎない（元に戻したカーソルを置く行と所の元。[`Replay::cursor_tracker`]・
+    /// `text` の `range` を `new` に置き換えると頼んで当てた編集（zz が当てた置き換え）。段が保存する行が範囲の全部
+    /// （[`SavedLines::Range`]）なら、頼んだ範囲のまま持つ。変わった行だけ（[`SavedLines::Changed`]）なら、変えない所を
+    /// 削って持つが、頭は頼んだ所から動かしすぎない（元に戻したカーソルを置く行と所の元。[`Replay::cursor_tracker`]・
     /// [`Replay::change_start`]）:
     ///
     /// - 前と後で頭から同じ行（改行まで同じ所）は削る（`:s` は範囲の行の全部を置き換えるが、変わった最初の行から）
-    /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` `>>` は字下げの後から）
+    /// - そこが行頭なら、前と後で同じ字下げ（空白とタブ）も削る（`cc` は字下げの後から）
     /// - 行の途中で同じ文字は削らない（`cat` を `cow` にしたなら `c` から）
     /// - 前と後で同じ末尾は削る
     ///
@@ -102,9 +118,13 @@ impl TextPatch {
         text: &T,
         range: Range<usize>,
         new: &str,
+        saved: SavedLines,
     ) -> Result<Self, PatchError> {
         let start = range.start;
         let whole = Self::new(text, range, new)?;
+        if saved == SavedLines::Range {
+            return Ok(Self { saved, ..whole });
+        }
         let (old, new) = (whole.old.as_str(), whole.new.as_str());
         let common = common_prefix(old, new);
         let mut head = old[..common].rfind('\n').map_or(0, |newline| newline + 1);
@@ -130,6 +150,7 @@ impl TextPatch {
             offset: start + head,
             old: old[head..old.len() - tail].to_string(),
             new: new[head..new.len() - tail].to_string(),
+            saved,
         })
     }
 
@@ -170,6 +191,7 @@ impl TextPatch {
             offset: self.offset,
             old: self.new.clone(),
             new: self.old.clone(),
+            saved: self.saved,
         }
     }
 
@@ -297,9 +319,10 @@ pub enum EmptyLastLine {
 /// 元に戻す・やり直すのパッチを当てながら、カーソルを置く所を追う（Neovim の `u_undoredo` と同じきまり）。
 ///
 /// パッチごとに、変わる行のかたまり（最初の行 f と、当てたあとの行数 n。前と後で同じ頭と末尾の行は数えない）を
-/// 当てる順に見る。変える前のカーソルの行が、かたまりか、その上下 1 行の中なら、変える前のカーソルに決める。
+/// 当てる順に見る。変える前のカーソルの行が、段が保存した行（[`SavedLines`]。変わった行だけなら変わる行のかたまり、
+/// 範囲の全部ならパッチの範囲にかかる行）か、その上下 1 行の中なら、変える前のカーソルに決める。
 /// 外れていれば変わった最初の行（行が消えただけのかたまりは、最後のかたまりで、まだ何も決めていないときだけ）。
-/// 決めた行より下のかたまりは見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
+/// 決めた行より下から保存した行は見ない。決めた行が変える前のカーソルの 1 つ下なら 1 つ上にし、変える前のカーソルの行に
 /// なれば変える前のカーソルへ、ならなければその行の保ちたい列へ置く。
 ///
 /// 終わりの空の行を行に数えないなら（[`EmptyLastLine::Uncounted`]）、その行だけを変えるかたまり（終わりの改行を足した・
@@ -328,14 +351,22 @@ impl CursorTracker {
             return;
         }
         let (first, lines) = changed_lines(patch, text);
-        if self.limit.is_some_and(|limit| first >= limit)
+        // 段が保存した行（Neovim の `u_save` の範囲。範囲の全部なら、変わらない頭と末尾の行も）
+        let (top, size) = match patch.saved {
+            SavedLines::Changed => (first, lines),
+            SavedLines::Range => (
+                text.line_of(patch.offset),
+                patch.new.matches('\n').count() + 1,
+            ),
+        };
+        if self.limit.is_some_and(|limit| top >= limit)
             || (self.empty_last_line == EmptyLastLine::Uncounted
                 && only_the_empty_last_line(patch, text, first))
         {
             return;
         }
         let remembered = self.remembered.line;
-        if first <= remembered + 1 && remembered <= first + lines {
+        if top <= remembered + 1 && remembered <= top + size {
             self.line = remembered;
             self.limit = Some(remembered);
         } else if lines > 0 || (self.remaining == 0 && self.limit.is_none()) {

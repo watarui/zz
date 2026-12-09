@@ -8,6 +8,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::jumplist::KeptJumps;
 use crate::command::CommandId;
 use crate::config::{TabStyle, TabWidth};
+use crate::text::history::SavedLines;
+#[cfg(doc)]
+use crate::text::history::TextPatch;
 
 /// エディタへの依頼。並んだ順に当てる。
 ///
@@ -19,9 +22,12 @@ pub enum VimEffect {
     Select(Range<usize>),
     /// 行ごとの範囲を選ぶ（矩形選択）。先頭が上の行。空にはしない
     SelectBlock(Vec<Range<usize>>),
+    /// `range` を `text` に置き換える。`saved` は、元に戻す段がこの置き換えで保存する行（Neovim の `u_save` の範囲。
+    /// 元に戻したカーソルを決める。履歴はそれに合わせて記録する: [`TextPatch::replacing`]）
     Replace {
         range: Range<usize>,
         text: String,
+        saved: SavedLines,
     },
     /// `jk` などで Insert モードを抜けた: 打った 1 文字目を、どのカーソルの前からも 1 文字消す（エディタの
     /// Backspace と同じ）。そのあと主のカーソルを [`cursor_leaving_insert`](crate::vim::cursor_leaving_insert)

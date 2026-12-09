@@ -446,6 +446,12 @@ fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
         ),
         ("abc def ghi\n    qux 12 quux\nend\n", "jww<c-a>u", "2:9"),
         ("abc def ghi\n    qux 12 quux\nend\n", "jww>>u<c-r>", "2:9"),
+        // 範囲の全部を保存するコマンドは、頭の行が変わらなくても範囲の中の変える前のカーソルへ
+        ("\n\n\nab\ncd\n", "4>>u", "1:1"),
+        ("\n\n\nab\ncd\n", "4>>u<c-r>", "1:1"),
+        ("\n\n\nab\ncd\n", "V3jrxu", "1:1"),
+        ("a\nb\nc\n1\ne\n", "V3j<c-a>u", "1:1"),
+        ("a\nb\nc\nz\ny\n", ":1,5sort<enter>u", "1:1"),
         (
             "abc def ghi\n    qux 12 quux\nend\n",
             "jwwa<bs><bs><esc>u",

@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::ShiftDirection;
 use crate::vim::state::{Mode, OnLeave, Operator, Visual, VisualKind};
@@ -404,7 +405,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Operator::Delete => {
                 self.vim.mode = Mode::Normal;
-                self.replace_changed_and_move(range, String::new(), |after| {
+                self.replace_changed_and_move(range, String::new(), SavedLines::Changed, |after| {
                     after.clamp_normal(lower)
                 });
             }
@@ -495,7 +496,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn convert_case(&mut self, operator: Operator, range: Range<usize>, cursor: usize) {
         self.vim.mode = Mode::Normal;
         let converted = operator.convert_case(&self.text.substring(range.clone()));
-        self.replace_changed_and_move(range, converted, |after| after.clamp_normal(cursor));
+        // Neovim は範囲の全部を保存する（変わらない行も）
+        self.replace_changed_and_move(range, converted, SavedLines::Range, |after| {
+            after.clamp_normal(cursor)
+        });
     }
 
     /// `line` 行の、`offset` と同じ列。列は行頭からのバイトで数え（Neovim の列）、行が短ければ行末、文字の途中なら
@@ -538,7 +542,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .join("\n");
         let start = self.text.line_range(first).start;
         let range = start..self.text.line_range(last).end;
-        self.replace_changed_and_move(range, replacement, |after| landing.on(after, cursor_line));
+        // Neovim は範囲の全部を保存する（字下げの変わらない行も）
+        self.replace_changed_and_move(range, replacement, SavedLines::Range, |after| {
+            landing.on(after, cursor_line)
+        });
     }
 }
 

@@ -417,8 +417,13 @@ impl DocumentView {
                 self.vim.block.clone_from(&ranges);
                 self.select_block(ranges, cx);
             }
-            VimEffect::Replace { range, text } => {
-                self.change_text(TextChange::Replace { range, text: &text }, window, cx);
+            VimEffect::Replace { range, text, saved } => {
+                let change = TextChange::ReplaceSaving {
+                    range,
+                    text: &text,
+                    saved,
+                };
+                self.change_text(change, window, cx);
             }
             // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
             // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする

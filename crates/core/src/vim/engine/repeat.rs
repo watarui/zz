@@ -7,7 +7,9 @@
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{CursorAfter, CursorBefore, EditHistory, EmptyLastLine, TextPatch};
+use crate::text::history::{
+    CursorAfter, CursorBefore, EditHistory, EmptyLastLine, SavedLines, TextPatch,
+};
 use crate::text::{StringText, TextSource};
 use crate::vim::Vim;
 use crate::vim::effect::{CommandLineKind, Reaction, VimEffect};
@@ -375,6 +377,9 @@ pub(super) struct Replay<'a> {
     unrecorded: Vec<(TextPatch, CursorBefore)>,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
+    /// まとめた置き換えで元に戻す段が保存する行（再生のあいだの置き換えのどれかが範囲の全部を保存したなら、
+    /// まとめた範囲の全部）
+    saved: SavedLines,
     /// 再生を始めたときのエディタのカーソル
     started_at: usize,
     /// 再生の最初の置き換えの、変える前のカーソル（[`Self::coalesce`] がまとめた置き換えの前に伝える。最初の
@@ -512,6 +517,7 @@ impl<'a> Replay<'a> {
             rewind: None,
             unrecorded: Vec::new(),
             edited_from: None,
+            saved: SavedLines::Changed,
             started_at: step.view.selection.start,
             first_change_from: None,
             change_from: None,
@@ -586,6 +592,7 @@ impl<'a> Replay<'a> {
             others.push(VimEffect::Replace {
                 range: start..range.end,
                 text: after[start..range.start + text.len()].to_string(),
+                saved: self.saved,
             });
         }
         // Visual モードで終わったなら最後の選択、でなければ最後のカーソル（編集の後ろに置き直す）
@@ -664,6 +671,7 @@ impl<'a> Replay<'a> {
             VimEffect::Replace {
                 range: start..at,
                 text: inserted.to_string(),
+                saved: SavedLines::Changed,
             },
             VimEffect::MoveCursor(start + inserted.len()),
         ];
@@ -782,8 +790,11 @@ impl<'a> Replay<'a> {
                 VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
                 VimEffect::Select(range) => self.selection = range.clone(),
                 VimEffect::CursorBeforeChange(offset) => self.change_from = Some(*offset),
-                VimEffect::Replace { range, text } => {
+                VimEffect::Replace { range, text, saved } => {
                     let cursor = self.change_from.take().unwrap_or(self.selection.start);
+                    if *saved == SavedLines::Range {
+                        self.saved = SavedLines::Range;
+                    }
                     self.first_change_from.get_or_insert(cursor);
                     if let Some(lines) = &mut self.lines {
                         lines.replace(&self.buffer, range, text);
@@ -791,7 +802,8 @@ impl<'a> Replay<'a> {
                     // エディタが記録するのと同じパッチを、元に戻すときに写しの履歴に記録する（作れない範囲は
                     // 当てられないので、そこでやめる）
                     if self.history.is_some() {
-                        let Ok(patch) = TextPatch::replacing(&self.buffer, range.clone(), text)
+                        let Ok(patch) =
+                            TextPatch::replacing(&self.buffer, range.clone(), text, *saved)
                         else {
                             self.diverged = true;
                             break;

@@ -10,6 +10,7 @@ use regex::Regex;
 
 use crate::config::TabWidth;
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::effect::Notice;
 use crate::vim::ex::{Matching, SortOptions};
 use crate::vim::state::Mode;
@@ -87,11 +88,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         lines.map(|line| self.text.line_text(line)).collect()
     }
 
-    /// 行をまとめて置き換え、`cursor_line` 行の `landing` にカーソルを置く
+    /// 行をまとめて置き換え、`cursor_line` 行の `landing` にカーソルを置く（`saved` は元に戻す段が保存する行）
     fn replace_lines(
         &mut self,
         lines: Range<usize>,
         new_lines: &[String],
+        saved: SavedLines,
         cursor_line: usize,
         landing: Landing,
     ) {
@@ -113,7 +115,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.remove_cursor_moves();
         let ended_with_newline = self.text.ends_with_newline();
-        self.replace_changed_and_move(range, replacement, |after| {
+        self.replace_changed_and_move(range, replacement, saved, |after| {
             landing.on(
                 after,
                 cursor_line.min(after.last_line_for_cursor(ended_with_newline)),
@@ -131,11 +133,23 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let mut new_lines = moved;
             let count = new_lines.len();
             new_lines.extend(self.line_contents(to..lines.start));
-            self.replace_lines(to..lines.end, &new_lines, to + count - 1, landing);
+            self.replace_lines(
+                to..lines.end,
+                &new_lines,
+                SavedLines::Changed,
+                to + count - 1,
+                landing,
+            );
         } else {
             let mut new_lines = self.line_contents(lines.end..to);
             new_lines.extend(moved);
-            self.replace_lines(lines.start..to, &new_lines, to - 1, landing);
+            self.replace_lines(
+                lines.start..to,
+                &new_lines,
+                SavedLines::Changed,
+                to - 1,
+                landing,
+            );
         }
     }
 
@@ -148,11 +162,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if to == 0 {
             let mut new_lines = copied;
             new_lines.extend(self.line_contents(0..1));
-            self.replace_lines(0..1, &new_lines, count - 1, landing);
+            self.replace_lines(0..1, &new_lines, SavedLines::Changed, count - 1, landing);
         } else {
             let mut new_lines = self.line_contents(to - 1..to);
             new_lines.extend(copied);
-            self.replace_lines(to - 1..to, &new_lines, to - 1 + count, landing);
+            self.replace_lines(
+                to - 1..to,
+                &new_lines,
+                SavedLines::Changed,
+                to - 1 + count,
+                landing,
+            );
         }
     }
 
@@ -173,14 +193,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 .text
                 .line(self.cursor())
                 .clamp(lines.start, lines.end - 1);
-            self.replace_lines(lines, &expanded, cursor, Landing::FirstNonBlank);
+            self.replace_lines(
+                lines,
+                &expanded,
+                SavedLines::Changed,
+                cursor,
+                Landing::FirstNonBlank,
+            );
         }
     }
 
     /// `:sort`
     pub(super) fn sort_lines(&mut self, lines: Range<usize>, options: SortOptions) {
         let sorted = sorted(self.line_contents(lines.clone()), options);
-        self.replace_lines(lines.clone(), &sorted, lines.start, Landing::FirstNonBlank);
+        // Neovim の `:sort` は範囲の全部を保存する（並びの変わらない頭の行も）
+        self.replace_lines(
+            lines.clone(),
+            &sorted,
+            SavedLines::Range,
+            lines.start,
+            Landing::FirstNonBlank,
+        );
     }
 
     /// `:g/pattern/d` `:v/pattern/d`（空のパターンは直前の検索のパターン）
@@ -233,7 +266,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.store_register(register, Taken::Delete(Removal::LINES), vec![from]);
         }
         let since = self.out.len();
-        self.replace_lines(lines, &kept, cursor_line, Landing::FirstNonBlank);
+        self.replace_lines(
+            lines,
+            &kept,
+            SavedLines::Changed,
+            cursor_line,
+            Landing::FirstNonBlank,
+        );
         // `:g` は始める前の位置を飛ぶ前の位置として覚える（その行を消したなら、`:d` と同じくジャンプリストにだけ）
         if cursor_deleted {
             self.record_jumps(&[from]);

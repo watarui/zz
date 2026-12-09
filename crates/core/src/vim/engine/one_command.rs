@@ -205,7 +205,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .out
             .iter()
             .filter_map(|effect| match effect {
-                VimEffect::Replace { range, text } => Some((range.clone(), text.as_str())),
+                VimEffect::Replace { range, text, .. } => Some((range.clone(), text.as_str())),
                 _ => None,
             })
             .collect();

@@ -8,6 +8,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{
     AutoIndent, BlockInsert, Mode, OnLeave, Operator, Register, RegisterKind, Removal, ShortLines,
@@ -278,9 +279,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let tab_width = self.vim.settings.shift_width.get();
         let width = tab_width * times;
         let top_left = self.text.offset(first, Column::At(left));
-        // 下の行から書き換えると、上の行の位置がずれない。最初の行の編集は最後に当て、カーソルの位置を決める
-        let mut top_edit = None;
-        for line in (first..=last).rev() {
+        let mut edits = Vec::new();
+        for line in first..=last {
             let line_range = self.text.line_range(line);
             let line_end = line_range.end;
             // 左の列に届かない行と、空行は飛ばす（空行に空白を足さない。Vim と同じ）
@@ -313,21 +313,22 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             if edit.0.is_empty() && edit.1.is_empty() {
                 continue;
             }
-            if line == first {
-                top_edit = Some(edit);
-            } else {
-                self.replace(edit.0, edit.1);
-            }
+            edits.push(edit);
         }
-        let target = match top_edit {
-            Some((range, text)) => {
-                let target = self.after(range.clone(), &text, |after| after.clamp_normal(top_left));
-                self.replace(range, text);
-                target
-            }
-            None => self.text.clamp_normal(top_left),
-        };
-        self.move_cursor(target);
+        if edits.is_empty() {
+            self.move_cursor(self.text.clamp_normal(top_left));
+            return;
+        }
+        // Neovim は矩形の行の全部を保存する（ずらさない行も）ので、まとめて 1 つの置き換えにする（下の行から
+        // 書き換えると、上の行の位置がずれない）
+        let lines = self.text.line_range(first).start..self.text.line_range(last).end;
+        let mut shifted = self.text.substring(lines.clone());
+        for (range, text) in edits.iter().rev() {
+            shifted.replace_range(range.start - lines.start..range.end - lines.start, text);
+        }
+        self.replace_saving_and_move(lines, shifted, SavedLines::Range, |after| {
+            after.clamp_normal(top_left)
+        });
     }
 
     /// 矩形選択の各行の部分を置き換える（`r` `~` `u` `U`）

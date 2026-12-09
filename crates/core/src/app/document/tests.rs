@@ -1068,6 +1068,7 @@ fn previewing_blocks_edits_like_read_only() {
     let replace = [VimEffect::Replace {
         range: 0..1,
         text: String::new(),
+        saved: crate::text::history::SavedLines::Changed,
     }];
     let normal = ModeKind::Normal;
     let preview = |document: &mut Document, toggle| {
@@ -1111,6 +1112,7 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     let replace = [VimEffect::Replace {
         range: 0..1,
         text: String::new(),
+        saved: crate::text::history::SavedLines::Changed,
     }];
     let normal = ModeKind::Normal;
     assert_eq!(document.judge_vim(&replace, normal, normal), Verdict::Allow);

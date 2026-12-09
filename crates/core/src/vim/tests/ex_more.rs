@@ -2,6 +2,7 @@
 
 use super::Harness;
 use crate::config::TabWidth;
+use crate::text::history::SavedLines;
 use crate::vim::{CommandLineKind, Event, InsertSource, Overwrite, TabRequest, VimEffect};
 
 fn run(marked: &str, command: &str) -> Harness {
@@ -484,7 +485,10 @@ fn replays_ask_for_a_single_edit() {
     assert_eq!(edits(effects), 1, "{effects:?}");
     let mut text = "xa\nb\nxc\nxd\n".to_string();
     for effect in effects {
-        if let VimEffect::Replace { range, text: new } = effect {
+        if let VimEffect::Replace {
+            range, text: new, ..
+        } = effect
+        {
             text.replace_range(range.clone(), new);
         }
     }
@@ -546,7 +550,8 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
         edits_after_undo(&effects),
         [VimEffect::Replace {
             range: 4..5,
-            text: String::new()
+            text: String::new(),
+            saved: SavedLines::Changed
         }],
         "戻した `d` を消す（再生の前のカーソルの `a` ではない）: {effects:?}"
     );
@@ -616,7 +621,8 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
         after_undo,
         [VimEffect::Replace {
             range: 4..5,
-            text: String::new()
+            text: String::new(),
+            saved: SavedLines::Changed
         }],
         "{effects:?}"
     );
@@ -627,7 +633,8 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
         replaces(&effects),
         [VimEffect::Replace {
             range: 4..7,
-            text: "cow".to_string()
+            text: "cow".to_string(),
+            saved: SavedLines::Changed
         }],
         "{effects:?}"
     );

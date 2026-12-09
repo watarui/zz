@@ -190,7 +190,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             })
             .unwrap_or_else(|| self.cursor());
         let mut replaced = effects.iter().filter_map(|effect| match effect {
-            VimEffect::Replace { range, text } => Some((range, text)),
+            VimEffect::Replace { range, text, .. } => Some((range, text)),
             _ => None,
         });
         match (replaced.next(), replaced.next()) {

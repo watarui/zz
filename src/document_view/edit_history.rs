@@ -49,7 +49,8 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::text::TextSource as _;
 use zz_core::text::history::{
-    CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision, TextPatch,
+    CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision,
+    SavedLines, TextPatch,
 };
 use zz_core::vim::{StepCut, UndoGroups};
 
@@ -236,17 +237,18 @@ impl EditRecorder {
     }
 
     /// 写しの `range` を `text` に置き換えて `now` になったなら、その置き換えを 1 回の編集として記録し
-    /// （[`TextPatch::replacing`]: 頼んだ所から。`cursor` は置き換える前のカーソル）、`now` を写しにする。頼んだとおりの
-    /// 変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
+    /// （[`TextPatch::replacing`]: 頼んだ所から。`cursor` は置き換える前のカーソル、`saved` は段が保存する行）、`now` を
+    /// 写しにする。頼んだとおりの変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
     fn catch_up_replaced(
         &mut self,
         now: &Rope,
         range: Range<usize>,
         text: &str,
         cursor: usize,
+        saved: SavedLines,
     ) -> bool {
         let _span = crate::instrument::span("history.catch_up");
-        let patch = TextPatch::replacing(&RopeText(&self.last), range, text)
+        let patch = TextPatch::replacing(&RopeText(&self.last), range, text, saved)
             .ok()
             .filter(|patch| {
                 // 写しを頼んだとおりに置き換えたものと比べる（写しから作った Rope どうしは塊を共有していて、安い）
@@ -345,19 +347,23 @@ impl DocumentView {
     }
 
     /// 写しの `range` を `text` に置き換えると頼んで当てた（[`Self::change_text`]。`cursor` は置き換える前のカーソル。
-    /// Vim から変える前のカーソルを預かっていれば、そちら）: 履歴をその置き換えとして今のテキストに追いつかせる
-    /// （[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、それまでに出た変化の
-    /// 知らせは、届いても読み飛ばす
+    /// Vim から変える前のカーソルを預かっていれば、そちら。`saved` は段が保存する行）: 履歴をその置き換えとして今の
+    /// テキストに追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、
+    /// それまでに出た変化の知らせは、届いても読み飛ばす
     pub(super) fn catch_up_replaced(
         &mut self,
         range: Range<usize>,
         text: &str,
         cursor: usize,
+        saved: SavedLines,
         cx: &mut Context<Self>,
     ) {
         let now = self.editor.read(cx).text().clone();
         let cursor = self.history.change_from.take().unwrap_or(cursor);
-        if self.history.catch_up_replaced(&now, range, text, cursor) {
+        if self
+            .history
+            .catch_up_replaced(&now, range, text, cursor, saved)
+        {
             self.skip_queued_notices(cx);
         }
     }

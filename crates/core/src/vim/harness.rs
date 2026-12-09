@@ -21,7 +21,7 @@ use super::{
     VimEffect, Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::{CursorBefore, EditHistory, TextPatch};
+use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
 use crate::text::{StringText, TextSource};
 
 /// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない。
@@ -304,10 +304,15 @@ impl Harness {
     }
 
     /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
-    /// （Shell と同じく、頼んだ置き換えのパッチ: [`TextPatch::replacing`]）
+    /// （Shell と同じく、頼んだ置き換えのパッチ: [`TextPatch::replacing`]。段は変わった行だけを保存する）
     fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.replace_saving(range, text, SavedLines::Changed);
+    }
+
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Vim の置き換えの依頼のとおり）
+    fn replace_saving(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
         let cursor = self.change_from.take().unwrap_or(self.selection.start);
-        if let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text) {
+        if let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) {
             self.history
                 .record(patch, CursorBefore::at(&self.text, cursor));
         }
@@ -358,7 +363,9 @@ impl Harness {
                     }
                     self.block_selections.clone_from(ranges);
                 }
-                VimEffect::Replace { range, text } => self.replace(range.clone(), text),
+                VimEffect::Replace { range, text, saved } => {
+                    self.replace_saving(range.clone(), text, *saved);
+                }
                 // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（Harness のカーソルは 1 つ）
                 VimEffect::EraseTypedEscape => {
                     let cursor = self.selection.start;

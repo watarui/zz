@@ -72,6 +72,7 @@ mod visual;
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Modifier};
+use crate::text::history::SavedLines;
 use crate::text::{Patched, TextSource};
 
 use super::Vim;
@@ -210,7 +211,7 @@ fn recorded_cursor(effects: &[VimEffect], selection: usize) -> Option<usize> {
             VimEffect::MoveCursor(at) => Some(*at),
             VimEffect::Select(range) => Some(range.start),
             VimEffect::SelectBlock(ranges) => ranges.first().map(|range| range.start),
-            VimEffect::Replace { range, text } => Some(range.start + text.len()),
+            VimEffect::Replace { range, text, .. } => Some(range.start + text.len()),
             // エディタに任せた編集で動いた所は分からない
             effect if effect.edits_text() => None,
             _ => continue,
@@ -478,12 +479,20 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .retain(|effect| !matches!(effect, VimEffect::MoveCursor(_)));
     }
 
-    /// テキストを変えたら、上下に動くときの列は決め直す（`r` `p` `~` のあとの `j` は今の列から。Vim と同じ）
+    /// テキストを変えたら、上下に動くときの列は決め直す（`r` `p` `~` のあとの `j` は今の列から。Vim と同じ）。
+    /// 元に戻す段は変わった行だけを保存する（[`SavedLines::Changed`]）
     fn replace(&mut self, range: Range<usize>, text: impl Into<String>) {
+        self.replace_saving(range, text, SavedLines::Changed);
+    }
+
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Neovim がコマンドの範囲の全部を
+    /// 保存するなら [`SavedLines::Range`]）
+    fn replace_saving(&mut self, range: Range<usize>, text: impl Into<String>, saved: SavedLines) {
         self.vim.memory.desired_column = None;
         self.out.push(VimEffect::Replace {
             range,
             text: text.into(),
+            saved,
         });
     }
 
@@ -494,22 +503,34 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         text: String,
         cursor: impl FnOnce(&VimText<'_, Patched<'_, T>>) -> usize,
     ) {
+        self.replace_saving_and_move(range, text, SavedLines::Changed, cursor);
+    }
+
+    /// [`Self::replace_and_move`] と同じだが、元に戻す段が保存する行を `saved` にする
+    fn replace_saving_and_move(
+        &mut self,
+        range: Range<usize>,
+        text: String,
+        saved: SavedLines,
+        cursor: impl FnOnce(&VimText<'_, Patched<'_, T>>) -> usize,
+    ) {
         let target = self.after(range.clone(), &text, cursor);
-        self.replace(range, text);
+        self.replace_saving(range, text, saved);
         self.move_cursor(target);
     }
 
-    /// [`Self::replace_and_move`] と同じだが、中身が変わらなければ置き換えない
+    /// [`Self::replace_saving_and_move`] と同じだが、中身が変わらなければ置き換えない
     /// （変わらない編集で、`.` の記録や元に戻す履歴を増やさないため）
     fn replace_changed_and_move(
         &mut self,
         range: Range<usize>,
         text: String,
+        saved: SavedLines,
         cursor: impl FnOnce(&VimText<'_, Patched<'_, T>>) -> usize,
     ) {
         let target = self.after(range.clone(), &text, cursor);
         if text != self.text.substring(range.clone()) {
-            self.replace(range, text);
+            self.replace_saving(range, text, saved);
         }
         self.move_cursor(target);
     }

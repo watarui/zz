@@ -15,6 +15,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
 use crate::vim::text::DisplayColumn;
@@ -107,7 +108,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let range = self.text.line_range(first).start..self.text.line_range(last).end;
         let line = self.text.line(start);
         let column = start - self.text.line_range(line).start;
-        self.replace_changed_and_move(range, toggled, |after| {
+        self.replace_changed_and_move(range, toggled, SavedLines::Changed, |after| {
             let content = after.line_text(line);
             let head = content
                 .grapheme_indices(true)

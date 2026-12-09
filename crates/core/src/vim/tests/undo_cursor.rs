@@ -224,6 +224,49 @@ fn changing_several_lines_keeps_the_byte_column() {
     ]);
 }
 
+/// Neovim が範囲の全部を保存するコマンド（`>` `<` `g~` `gu` `gU` `g?`、Visual の `r` `p` `Ctrl-A`、矩形の `>` `<`、
+/// `:>` `:<` `:sort`）は、頭の行が変わらなくても、範囲の中にあった変える前のカーソルへ戻す（やり直しも）。
+/// 変わった行ごとに保存する `:s` `:retab` `:m` は、変わった最初の行のまま
+#[test]
+fn commands_saving_the_whole_range_go_back_to_the_cursor_in_it() {
+    let blank = "|\n\n\nab\ncd";
+    let indented = "|a\nb\nc\n    d\ne";
+    check_marked(&[
+        (blank, "4>>u", blank),
+        (indented, "4<<u", indented),
+        (blank, ">3ju", blank),
+        (blank, "V3j>u", blank),
+        (indented, "V3j<u", indented),
+        (blank, ":1,4><CR>u", blank),
+        (indented, ":1,4<<CR>u", indented),
+        (blank, "<C-v>3j>u", blank),
+        (indented, "<C-v>3j<u", indented),
+        (blank, "g~3ju", blank),
+        ("|\n\n\nAB\ncd", "gu3ju", "|\n\n\nAB\ncd"),
+        (blank, "gU3ju", blank),
+        (blank, "g?3ju", blank),
+        (blank, "4g~~u", blank),
+        (blank, "V3j~u", blank),
+        (blank, "V3jUu", blank),
+        (blank, "V3jrxu", blank),
+        (blank, "v3jrxu", blank),
+        ("|a\nb\nc\n1\ne", "V3j<C-a>u", "|a\nb\nc\n1\ne"),
+        ("|a\nb\nc\n1\ne", "V3jg<C-a>u", "|a\nb\nc\n1\ne"),
+        ("|a\nb\nc\nd\ne", "yGV3jpu", "|a\nb\nc\nd\ne"),
+        ("|a\nb\nc\nz\ny", ":1,5sort<CR>u", "|a\nb\nc\nz\ny"),
+        ("\n|\n\nab\ncd\nef", "4>>u", "\n|\n\nab\ncd\nef"),
+        ("a|bc\nb\nc\n    d\ne", "4<<u", "a|bc\nb\nc\n    d\ne"),
+        // やり直しも
+        (blank, "4>>u<C-r>", "|\n\n\n    ab\ncd"),
+        (indented, "4<<u<C-r>", "|a\nb\nc\nd\ne"),
+        ("|a\nb\nc\nz\ny", ":1,5sort<CR>u<C-r>", "|a\nb\nc\ny\nz"),
+        // 変わった行ごとに保存するもの
+        ("|a\nb\nc\nd\ne", ":1,4s/d/x/<CR>u", "a\nb\nc\n|d\ne"),
+        ("|a\nb\nc\n\td\ne", ":1,4retab!<CR>u", "a\nb\nc\n|\td\ne"),
+        ("|a\nb\nc\nd\ne", ":4m5<CR>u", "a\nb\nc\n|d\ne"),
+    ]);
+}
+
 /// オペレータのあとの `Ctrl-V`（矩形にする）も、Visual の矩形と同じく左上の角（Neovim は当てる前にカーソルを
 /// そこへ動かす）
 #[test]

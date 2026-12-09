@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::effect::VimEffect;
 use crate::vim::ex::Joining;
 use crate::vim::input::SelectionHead;
@@ -343,7 +344,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let content = transform(&self.text.substring(range.clone()));
         self.vim.mode = Mode::Normal;
         let start = self.visual_start(visual);
-        self.replace_and_move(range, content, |after| after.clamp_normal(start));
+        // Neovim は選択の行の全部を保存する（変わらない行も）
+        self.replace_saving_and_move(range, content, SavedLines::Range, |after| {
+            after.clamp_normal(start)
+        });
     }
 
     /// Shift と矢印キー: 普通のエディタと同じく範囲を選ぶ。Normal なら Visual にしてから動かし、

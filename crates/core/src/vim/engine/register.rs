@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::keymap::PutSide;
 use crate::vim::state::{
@@ -339,7 +340,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let start = range.start;
         let end = start + replacement.len();
         let ends_line = replacement.ends_with('\n');
-        self.replace_and_move(range, replacement, |after| {
+        // Neovim は選択を消すときに選択の行の全部を保存する（貼り直して変わらない行も）
+        self.replace_saving_and_move(range, replacement, SavedLines::Range, |after| {
             let lines = linewise_register || linewise_selection;
             match put_cursor {
                 // 行として貼ったら、貼った最初の行の先頭（空白以外）へ

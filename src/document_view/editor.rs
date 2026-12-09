@@ -18,6 +18,7 @@
 //! 先に受けて止め、編集のアクションは [`DocumentView::with_ignored_edit_notice`] が受ける）。
 
 use zz_core::text::TextSource as _;
+use zz_core::text::history::SavedLines;
 
 use crate::rope_text::{RopeText, diff_patch};
 use std::ops::Range;
@@ -397,8 +398,15 @@ pub(super) struct CurrentLineMark {
 
 /// Shell がテキストを変える頼み（[`DocumentView::change_text`] に渡す）
 pub(super) enum TextChange<'a> {
-    /// 利用者の編集: 範囲を置き換える（範囲はテキストの長さで切る）
+    /// 利用者の編集: 範囲を置き換える（範囲はテキストの長さで切る）。元に戻す段は変わった行だけを保存する
     Replace { range: Range<usize>, text: &'a str },
+    /// [`Self::Replace`] と同じだが、元に戻す段が保存する行を添える（Vim の置き換えの依頼のとおり。Neovim の
+    /// `u_save` の範囲で、元に戻したカーソルを決める）
+    ReplaceSaving {
+        range: Range<usize>,
+        text: &'a str,
+        saved: SavedLines,
+    },
     /// 利用者の編集: テキストを変えるアクション（Backspace・改行・字下げ）を、その場でエディタコンポーネントに送る
     /// （フォーカスがなくても届く）。元に戻す・やり直すは送らない（[`DocumentView::undo_or_redo`] が Core の履歴で当てる）
     Action(&'a dyn Action),
@@ -410,7 +418,7 @@ impl TextChange<'_> {
     /// 利用者の編集か（読み取り専用のタブとプレビューの間に止めるもの）
     const fn is_edit(&self) -> bool {
         match self {
-            Self::Replace { .. } | Self::Action(_) => true,
+            Self::Replace { .. } | Self::ReplaceSaving { .. } | Self::Action(_) => true,
             Self::Reload { .. } => false,
         }
     }
@@ -465,18 +473,10 @@ impl DocumentView {
         self.begin_history_step(cx);
         match change {
             TextChange::Replace { range, text } => {
-                let (len, cursor) = {
-                    let state = self.editor.read(cx);
-                    (state.text().len(), state.selected_range().start)
-                };
-                let range = range.start.min(len)..range.end.min(len);
-                self.editor.update(cx, |state, cx| {
-                    state.set_selected_range(range.clone(), cx);
-                    state.replace(text.to_string(), window, cx);
-                });
-                // 頼んだ置き換えとして、置き換える前のカーソルと一緒に記録する（差分で記録すると、前と後で同じ頭の
-                // 文字が削られ、元に戻したカーソルが置き換えた所の頭からずれる）
-                self.catch_up_replaced(range, text, cursor, cx);
+                self.replace_text(range, text, SavedLines::Changed, window, cx);
+            }
+            TextChange::ReplaceSaving { range, text, saved } => {
+                self.replace_text(range, text, saved, window, cx);
             }
             TextChange::Reload { text } => {
                 self.editor.update(cx, |state, cx| {
@@ -493,6 +493,29 @@ impl DocumentView {
         }
         self.commit_history_step(cx);
         Verdict::Allow
+    }
+
+    /// `range` を `text` に置き換え、頼んだ置き換えとして、置き換える前のカーソルと一緒に記録する（差分で記録すると、
+    /// 前と後で同じ頭の文字が削られ、元に戻したカーソルが置き換えた所の頭からずれる。`saved` は元に戻す段が
+    /// 保存する行）
+    fn replace_text(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        saved: SavedLines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (len, cursor) = {
+            let state = self.editor.read(cx);
+            (state.text().len(), state.selected_range().start)
+        };
+        let range = range.start.min(len)..range.end.min(len);
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range(range.clone(), cx);
+            state.replace(text.to_string(), window, cx);
+        });
+        self.catch_up_replaced(range, text, cursor, saved, cx);
     }
 
     /// Vim の外から本文を書き換える（Vim のキーの依頼ではなく、Shell が自分の都合で変える: テーマを選んだときの

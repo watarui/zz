@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::number;
 use crate::vim::state::{Mode, Visual, VisualKind};
 
@@ -41,8 +42,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let step = signed(count, add);
         self.save_line_for_visual(visual);
         let pieces = self.visual_pieces(visual);
+        // 選んだ行（Neovim は数のない行も含めて、選んだ行の全部を保存する）
+        let lines = match (pieces.first(), pieces.last()) {
+            (Some(first), Some(last)) => {
+                self.text.line_range(self.text.line(first.start)).start
+                    ..self.text.line_range(self.text.line(last.end)).end
+            }
+            _ => 0..0,
+        };
         let mut found = 0;
-        // 後ろの行から置き換えると、前の行の位置がずれない。何倍にするかは前の行から数える
+        // 何倍にするかは前の行から数える
         let mut edits = Vec::new();
         for piece in pieces {
             let content = self.text.substring(piece.clone());
@@ -63,8 +72,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
-        for (range, text) in edits.into_iter().rev() {
-            self.replace(range, text);
+        if !edits.is_empty() {
+            // 選んだ行をまとめて 1 つの置き換えにする（後ろの数から置き換えると、前の数の位置がずれない）
+            let mut replaced = self.text.substring(lines.clone());
+            for (range, text) in edits.into_iter().rev() {
+                replaced.replace_range(range.start - lines.start..range.end - lines.start, &text);
+            }
+            self.replace_saving(lines, replaced, SavedLines::Range);
         }
         // 数を変えるのは頭より後ろなので、変える前のテキストで丸めてよい
         self.move_cursor(self.text.clamp_normal(start));

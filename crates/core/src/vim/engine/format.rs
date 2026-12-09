@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use crate::text::TextSource;
+use crate::text::history::SavedLines;
 use crate::vim::format::{self, DEFAULT_TEXT_WIDTH};
 use crate::vim::state::{Mode, Operator};
 use crate::vim::text::DisplayColumn;
@@ -75,7 +76,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.forget_line_undo();
         }
         let on_stuck = Cell::new(false);
-        self.replace_changed_and_move(range, text, |after| {
+        self.replace_changed_and_move(range, text, SavedLines::Changed, |after| {
             let last_line = after.last_line_for_cursor(ended_with_newline);
             let cursor = match (cursor, target) {
                 (FormatCursor::Keep(_), Some((line, column))) => {
