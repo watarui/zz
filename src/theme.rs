@@ -89,17 +89,25 @@ fn default_ui_font(cx: &App) -> Option<SharedString> {
         system,
     ) {
         (FontChoice::Installed(name), _) => {
-            log::debug!("default ui font: {name} (fontconfig sans-serif)");
+            log::debug!(
+                "font.ui_default name={} source=fontconfig",
+                crate::logger::value(name)
+            );
             Some(SharedString::from(name.to_string()))
         }
         (FontChoice::Default, Some(name)) => {
             log::debug!(
-                "default ui font: {SYSTEM_UI_FONT} (fontconfig sans-serif {name} is not among the fonts GPUI lists)"
+                "font.ui_default name={} reason=not_listed fontconfig={}",
+                crate::logger::value(SYSTEM_UI_FONT),
+                crate::logger::value(name)
             );
             None
         }
         (FontChoice::Default, None) => {
-            log::debug!("default ui font: {SYSTEM_UI_FONT} (fontconfig found no sans-serif font)");
+            log::debug!(
+                "font.ui_default name={} reason=fontconfig_none",
+                crate::logger::value(SYSTEM_UI_FONT)
+            );
             None
         }
     }
@@ -127,12 +135,18 @@ fn ui_font_family(
 /// 設定にフォント名がないときの等幅フォントを決める。決めたものと、そのわけをログに書く
 fn default_mono_font(cx: &App) -> SharedString {
     if let Some(sf_mono) = sf_mono_font(cx) {
-        log::debug!("default mono font: {sf_mono} (SF Mono)");
+        log::debug!(
+            "font.mono_default name={} source=sf_mono",
+            crate::logger::value(&sf_mono)
+        );
         return sf_mono;
     }
     let component = Theme::global(cx).mono_font_family.clone();
     if !cfg!(target_os = "linux") {
-        log::debug!("default mono font: {component} (the editor component's default)");
+        log::debug!(
+            "font.mono_default name={} source=component",
+            crate::logger::value(&component)
+        );
         return component;
     }
     let system = &system_fonts().monospace;
@@ -141,17 +155,25 @@ fn default_mono_font(cx: &App) -> SharedString {
         system,
     ) {
         (FontChoice::Installed(name), _) => {
-            log::debug!("default mono font: {name} (fontconfig monospace)");
+            log::debug!(
+                "font.mono_default name={} source=fontconfig",
+                crate::logger::value(name)
+            );
             SharedString::from(name.to_string())
         }
         (FontChoice::Default, Some(name)) => {
             log::debug!(
-                "default mono font: {component} (fontconfig monospace {name} is not among the fonts GPUI lists)"
+                "font.mono_default name={} reason=not_listed fontconfig={}",
+                crate::logger::value(&component),
+                crate::logger::value(name)
             );
             component
         }
         (FontChoice::Default, None) => {
-            log::debug!("default mono font: {component} (fontconfig found no monospace font)");
+            log::debug!(
+                "font.mono_default name={} reason=fontconfig_none",
+                crate::logger::value(&component)
+            );
             component
         }
     }
@@ -198,7 +220,7 @@ fn ask_fontconfig() -> SystemFonts {
     let _span = crate::instrument::span("theme.fontconfig");
     let started = std::time::Instant::now();
     let Some(fontconfig) = fontconfig::Fontconfig::new() else {
-        log::debug!("fontconfig: cannot initialize");
+        log::debug!("font.fontconfig_init_failed");
         return SystemFonts::default();
     };
     let mut names = FaceNames(fontdb::Database::new());
@@ -236,9 +258,9 @@ fn ask_fontconfig() -> SystemFonts {
         );
     }
     log::debug!(
-        "fontconfig ({} ms): {}",
+        "font.fontconfig_asked ms={} answers={}",
         started.elapsed().as_millis(),
-        answers.join(", ")
+        crate::logger::value(answers.join(", "))
     );
     fonts
 }
@@ -440,15 +462,21 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
         if let Err(error) = loaded {
             // ふだんも残る行にはファイルの名前だけを書く（フォルダの名前は知らせの文面にだけ）
             log::warn!(
-                "theme {} failed to load: {error}",
-                crate::logger::name_of(&path)
+                "theme.load_failed name={} error={}",
+                crate::logger::file_value(&path),
+                crate::logger::value(&error)
             );
             problems.push(tf!("Cannot read theme {}: {}", path.display(), error));
         }
     }
     for (name, text) in BUNDLED {
         if let Err(error) = register(text, cx) {
-            log::warn!("built-in theme {name} failed to load: {error}");
+            // 同梱のテーマはテストで読めることを確かめてあるので、読めなければ不具合
+            log::error!(
+                "theme.load_failed name={} builtin=true error={}",
+                crate::logger::value(name),
+                crate::logger::value(&error)
+            );
             problems.push(tf!("Cannot read the built-in theme {}: {}", name, error));
         }
     }
@@ -513,7 +541,11 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
                 let value = theme.colors.get(key)?;
                 let parsed = value.as_str().and_then(|text| try_parse_color(text).ok());
                 if parsed.is_none() {
-                    log::warn!("theme {}: invalid color for {key}: {value}", theme.name);
+                    log::warn!(
+                        "theme.invalid_color theme={} key={key} value={}",
+                        crate::logger::value(&theme.name),
+                        crate::logger::value(value)
+                    );
                 }
                 parsed
             };
@@ -529,8 +561,9 @@ fn read_extras(json: &str) -> Vec<(SharedString, Extras)> {
                     let parsed = read_color_list(value);
                     if parsed.is_none() {
                         log::warn!(
-                            "theme {}: invalid colors for {CSV_COLUMNS}: {value}",
-                            theme.name
+                            "theme.invalid_color theme={} key={CSV_COLUMNS} value={}",
+                            crate::logger::value(&theme.name),
+                            crate::logger::value(value)
                         );
                     }
                     parsed
@@ -737,7 +770,7 @@ fn set_text_rendering(rendering: TextRendering, cx: &mut App) {
         TextRendering::Subpixel => TextRenderingMode::Subpixel,
     };
     if cx.text_rendering_mode() != mode {
-        log::debug!("text rendering: {mode:?}");
+        log::debug!("theme.text_rendering mode={mode:?}");
         cx.set_text_rendering_mode(mode);
         cx.refresh_windows();
     }
@@ -834,12 +867,10 @@ fn choose_fonts(
     let primary = name(chosen.primary);
     let fallbacks: Vec<SharedString> = chosen.fallbacks.into_iter().map(name).collect();
     log::debug!(
-        "font_family {families} -> {primary}{}",
-        if fallbacks.is_empty() {
-            String::new()
-        } else {
-            format!(" (then {})", fallbacks.join(", "))
-        }
+        "font.family_resolved asked={} primary={} fallbacks={}",
+        crate::logger::value(families),
+        crate::logger::value(&primary),
+        crate::logger::value(fallbacks.join(", "))
     );
     (primary, fallbacks)
 }
@@ -885,12 +916,9 @@ fn log_fallbacks(kind: &str, primary: &str, fonts: Option<&[FallbackFont<'_>]>) 
     };
     let listed: Vec<String> = fonts.iter().map(ToString::to_string).collect();
     log::debug!(
-        "{kind} font fallbacks for {primary}: {}",
-        if listed.is_empty() {
-            "(none)".to_string()
-        } else {
-            listed.join(", ")
-        }
+        "font.fallbacks kind={kind} primary={} list={}",
+        crate::logger::value(primary),
+        crate::logger::value(listed.join(", "))
     );
 }
 

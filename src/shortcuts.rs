@@ -260,7 +260,7 @@ pub fn bind(cx: &mut App) {
 /// [`bind`] のあとに呼ぶ
 pub fn apply_shortcuts(shortcuts: &Shortcuts, cx: &mut App) {
     let Some(bound) = cx.try_global::<Bound>() else {
-        log::error!("key shortcuts applied before the default keys were bound");
+        log::error!("keys.applied_before_defaults");
         return;
     };
     if bound.shortcuts == *shortcuts {
@@ -278,8 +278,18 @@ fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     let commands = registry::commands();
     let (defaults, problems) = key_bindings(&commands, shortcuts, Os::CURRENT, cx);
     let (user, user_problems) = user_bindings(&commands, shortcuts, cx);
-    for problem in problems.iter().chain(&user_problems) {
-        log::error!("cannot bind a key: {problem}");
+    // 表の既定のキーを割り当てられないのは不具合。利用者の書いたキーを読めないのは設定の誤り（外の事情）
+    for problem in &problems {
+        log::error!(
+            "keys.bind_failed source=default problem={}",
+            crate::logger::value(problem)
+        );
+    }
+    for problem in &user_problems {
+        log::warn!(
+            "keys.bind_failed source=user problem={}",
+            crate::logger::value(problem)
+        );
     }
     cx.bind_keys(defaults);
     cx.bind_keys(user.iter().cloned());

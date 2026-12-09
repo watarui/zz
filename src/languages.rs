@@ -88,8 +88,9 @@ fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<String> {
             Ok(syntax) => languages.add(syntax),
             Err(error) => {
                 log::warn!(
-                    "syntax {} failed to load: {error}",
-                    crate::logger::name_of(&path)
+                    "syntax.load_failed name={} error={}",
+                    crate::logger::file_value(&path),
+                    crate::logger::value(&error)
                 );
                 problems.push(tf!("Cannot read syntax {}: {}", path.display(), error));
             }

@@ -190,7 +190,7 @@ fn run(requests: Vec<Request>) {
             })
         });
         if let Err(error) = opened {
-            log::error!("cannot open the window: {error}");
+            log::error!("app.window_failed error={}", logger::value(&error));
             eprintln!("zz: {error}");
             cx.quit();
             return;

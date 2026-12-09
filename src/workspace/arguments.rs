@@ -43,7 +43,7 @@ impl Workspace {
             })
             .collect();
         if !arrived.is_empty() {
-            log::info!("{} file(s) were handed over at launch", arrived.len());
+            log::info!("app.files_handed_over count={}", arrived.len());
         }
         let failures = self.open_arguments(&[requests, &arrived].concat(), window, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -102,18 +102,22 @@ impl Workspace {
                 asked += 1;
             }
             if let Err(message) = opened {
-                // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く
+                // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。開けないのは
+                // 外の事情（ない・読めない）なので warn
                 match request {
                     Request::Open { path, .. } => {
-                        log::error!("cannot open {}", crate::logger::name_of(path));
+                        log::warn!("file.open_failed name={}", crate::logger::file_value(path));
                     }
-                    Request::Diff { old, new } => log::error!(
-                        "cannot compare {} with {}",
-                        crate::logger::name_of(old),
-                        crate::logger::name_of(new)
+                    Request::Diff { old, new } => log::warn!(
+                        "diff.compare_failed old={} new={}",
+                        crate::logger::file_value(old),
+                        crate::logger::file_value(new)
                     ),
                 }
-                log::debug!("{message}");
+                log::debug!(
+                    "notice.shown source=launch text={}",
+                    crate::logger::value(&message)
+                );
                 failures.push(message);
             }
         }

@@ -83,7 +83,7 @@ pub fn init() {
     log::set_max_level(filter(from_env.unwrap_or_default()));
     log_panics();
     log::info!(
-        "zz {} started on {} (unix time {})",
+        "app.started version={} os={} unix_time={}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::time::SystemTime::now()
@@ -107,6 +107,24 @@ pub fn current_file() -> Option<PathBuf> {
 /// `info` 以上のログに書くパスの形: ファイルの名前だけ（フォルダの名前は書かない）。名前のないパス（`/` など）は空
 pub fn name_of(path: &Path) -> Cow<'_, str> {
     path.file_name().unwrap_or_default().to_string_lossy()
+}
+
+/// ログの `key=value` の値の形。空白・引用符・`=`・`\` を含む値と空の値は、文字列の Debug の形（`"…"`）にし、
+/// ほかはそのまま書く（`name=a.txt`・`error="No such file or directory"`）。引用符と改行は `\"` `\n` になるので、値は
+/// 1 行で終わり、行を空白で区切って読める。エラーの文・ファイルやフォントの名前・型の Debug の形のように、
+/// 空白を含みうる値はこれを通す
+pub fn value(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    let plain = !text.is_empty()
+        && !text
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '=' | '\\'));
+    if plain { text } else { format!("{text:?}") }
+}
+
+/// `info` 以上のログに書くファイルの値: ファイルの名前だけ（[`name_of`]）を [`value`] の形にしたもの
+pub fn file_value(path: &Path) -> String {
+    value(name_of(path))
 }
 
 /// 環境変数の細かさ。`ZZ_LOG=1` のような名前でない値は、いちばん細かい `trace` として扱う
@@ -150,10 +168,10 @@ fn file_name(index: u32) -> String {
 fn log_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("panic at {}", panic_place(info.location()));
+        log::error!("app.panicked at={}", panic_place(info.location()));
         log::debug!(
-            "panic message: {}",
-            info.payload_as_str().unwrap_or("(not text)")
+            "app.panic_message text={}",
+            value(info.payload_as_str().unwrap_or("(not text)"))
         );
         log::logger().flush();
         previous(info);
@@ -164,7 +182,7 @@ fn log_panics() {
 /// フォルダの名前は書かない。[`name_of`]）
 fn panic_place(location: Option<&std::panic::Location<'_>>) -> String {
     location.map_or_else(
-        || "an unknown place".to_string(),
+        || "unknown".to_string(),
         |location| {
             format!(
                 "{}:{}:{}",
@@ -242,7 +260,7 @@ mod tests {
             panic_place(Some(here)),
             format!("logger.rs:{}:{}", here.line(), here.column())
         );
-        assert_eq!(panic_place(None), "an unknown place");
+        assert_eq!(panic_place(None), "unknown");
     }
 
     #[test]
@@ -289,6 +307,21 @@ mod tests {
         assert_eq!(name_of(Path::new("notes/a.txt")), "a.txt");
         assert_eq!(name_of(Path::new("a.txt")), "a.txt");
         assert_eq!(name_of(Path::new("/")), "");
+    }
+
+    #[test]
+    fn values_with_spaces_or_quotes_are_quoted_on_one_line() {
+        assert_eq!(value("a.txt"), "a.txt");
+        assert_eq!(value(42), "42");
+        assert_eq!(value("No such file"), "\"No such file\"");
+        assert_eq!(value(""), "\"\"");
+        assert_eq!(value("a=b"), "\"a=b\"");
+        assert_eq!(value("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(value("two\nlines"), "\"two\\nlines\"");
+        assert_eq!(
+            file_value(Path::new("/home/someone/my notes.txt")),
+            "\"my notes.txt\""
+        );
     }
 
     #[test]

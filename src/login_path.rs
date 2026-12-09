@@ -76,7 +76,11 @@ impl ChildEnv {
                 path: Some(pending),
             },
             Err(error) => {
-                log::warn!("cannot start reading the login PATH: {error}");
+                // logger より下の層なので、値は文字列の Debug の形で 1 行に書く
+                log::warn!(
+                    "login_path.read_failed stage=start error={:?}",
+                    error.to_string()
+                );
                 Self::default()
             }
         }
@@ -103,7 +107,7 @@ impl ChildEnv {
 fn resolve() -> OsString {
     let started = Instant::now();
     if let Some(path) = login_shell_path() {
-        log::info!("login PATH read in {:?}", started.elapsed());
+        log::info!("login_path.read took={:?}", started.elapsed());
         return OsString::from(path);
     }
     let current = std::env::var("PATH").unwrap_or_default();
@@ -112,8 +116,8 @@ fn resolve() -> OsString {
         std::path::Path::new(path).is_dir()
     });
     // PATH はフォルダの名前（利用者の名前を含む）の並びなので、ふだんも残る行には書かない
-    log::warn!("cannot read the login PATH; using the current PATH and the usual places");
-    log::debug!("PATH for external commands: {path}");
+    log::warn!("login_path.read_failed fallback=current_path");
+    log::debug!("login_path.resolved path={path:?}");
     OsString::from(path)
 }
 
