@@ -101,7 +101,7 @@ impl Workspace {
         self.open_diff_or_tell(old, new, window, cx);
     }
 
-    /// 最後のコミットに入っている中身を git から（[`Host`](crate::host::Host) 越しに）読み、裏で文字コードを
+    /// 最後のコミットに入っている中身を git から（[`Host`] 越しに）読み、裏で文字コードを
     /// 判別してから差分ビューアを開く
     fn compare_with_head(
         &self,
