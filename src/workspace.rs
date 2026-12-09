@@ -191,7 +191,9 @@ impl Workspace {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::instrument::span("session.restore");
         let session = session.filter(|_| launch == Launch::Normal);
+        let from_session = session.is_some();
         let (tabs, restored) = persist::restore(session);
+        let restored_tabs = restored.len();
         crate::theme::apply(&config, window, cx);
         // 使用回数を数えるか（設定を読み直したときは `apply_config` で）
         crate::usage::tally(cx).set_enabled(config.usage.enabled);
@@ -236,6 +238,15 @@ impl Workspace {
         }
         // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）
         this.load_selected_deferred(window, cx);
+        if from_session {
+            // 戻したタブの数と、そのうちまだ読み込んでいない（選ばれたときに読む）タブの数
+            let deferred = this
+                .slots
+                .values()
+                .filter(|slot| matches!(slot, TabSlot::Deferred(_)))
+                .count();
+            log::info!("session.restored tabs={restored_tabs} deferred={deferred}");
+        }
         // 起動のときにあった無題のタブ（保存先のない文書のタブ）。作ったものも戻したものも同じに扱う
         this.startup_untitled_tabs = this
             .slots_in_order()
@@ -535,6 +546,7 @@ impl Workspace {
         let opening = match deferred.opening(host.as_ref()) {
             Ok(opening) => opening,
             Err(message) => {
+                log::warn!("session.tab_postponed tab={}", id.get());
                 self.slots.insert(id, TabSlot::Deferred(deferred));
                 return Err(Unopened::Postponed(message));
             }

@@ -734,6 +734,50 @@ fn a_lone_tab_whose_text_cannot_be_read_now_stays_beside_a_new_untitled_tab(
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
 }
 
+/// セッションを戻したことは、戻したタブの数とまだ読み込んでいないタブの数を `info` の行に書く。今は読めない
+/// 本文のタブは、タブの番号だけを `warn` の行に書く。タブの名前（本文の始め）とフォルダの名前は、trace でない
+/// 行に出ない
+#[gpui_kit::test]
+fn restoring_the_session_logs_counts_and_postponed_tabs_without_names(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_session_text("/s/1.txt", b"secret memo\n")
+            .with_file("/w/secret-dir/a.txt", "a\n")
+            .with_file("/w/secret-dir/b.txt", "b\n"),
+    );
+    host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
+    let tabs = vec![
+        with_text_file(untitled(1, ""), "/s/1.txt", 12, "secret memo\n"),
+        file(2, "/w/secret-dir/a.txt"),
+        file(3, "/w/secret-dir/b.txt"),
+    ];
+    let mut ids = Vec::new();
+    let lines = capture_log(|| {
+        let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+        ids = tab_ids(&workspace, cx);
+    });
+    assert_eq!(ids, [1, 2, 3]);
+    let texts: Vec<(log::Level, &str)> = lines
+        .iter()
+        .filter(|line| {
+            line.text.starts_with("session.restored") || line.text.starts_with("session.tab_")
+        })
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (log::Level::Warn, "session.tab_postponed tab=1"),
+            (log::Level::Info, "session.restored tabs=3 deferred=2"),
+        ]
+    );
+    let leaks: Vec<_> = lines
+        .iter()
+        .filter(|line| line.level != log::Level::Trace && line.text.contains("secret"))
+        .collect();
+    assert!(leaks.is_empty(), "{leaks:#?}");
+}
+
 /// 戻したタブの本文が壊れていたら、本文のファイルを `session.broken/` へ移してから開き、移した先を知らせる
 #[gpui_kit::test]
 fn a_damaged_restored_text_is_kept_aside_when_its_tab_opens(cx: &mut TestAppContext) {
