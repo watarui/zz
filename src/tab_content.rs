@@ -85,6 +85,14 @@ impl TabContent {
         }
     }
 
+    /// ほかのタブを選んで離れた: Visual モードを抜ける（差分ビューアなら、一覧の画面のどれも）
+    pub fn on_left(&self, cx: &mut App) {
+        match self {
+            Self::Document(view) => view.update(cx, DocumentView::on_left),
+            Self::Diff(view) => view.update(cx, DiffView::on_left),
+        }
+    }
+
     pub fn view(&self) -> AnyView {
         match self {
             Self::Document(view) => view.clone().into(),

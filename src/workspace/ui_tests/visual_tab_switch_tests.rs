@@ -1,0 +1,198 @@
+//! Visual モードのまま、Vim の `gt` `gT` 以外の入口（Ctrl-Tab・番号のショートカット・タブバー・パレット・
+//! ファイルを開いて新しいタブができる・差分のタブを開く）でタブを移っても、離れた文書は `gt` と同じく
+//! Visual モードを抜ける（Normal モードで、カーソルは動かしていた側の端。戻って `gv` で選び直せる）。
+//!
+//! 抜けるのは選んでいるタブが替わったときだけ: 同じタブを選び直したとき・ほかのタブを閉じたときは Visual のまま。
+//! `gt` の道（Core が抜けてからタブを移る）は `vim_keys_tests` の `visual_gt_ends_the_selection_and_gv_selects_it_again`。
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::tabs::TabId;
+use zz_core::vim::ModeKind;
+
+use super::{
+    act, file, input, open_path, open_with, press, selected, selected_diff, session, set_clipboard,
+    tab_ids, with_vim,
+};
+use crate::actions::{
+    CloseOtherTabs, CloseTab, CompareWithClipboard, GoToFile, NewTab, SelectTab1, SelectTab2,
+};
+use crate::document_view::DocumentView;
+use crate::host::memory::MemoryHost;
+use crate::tab_content::TabContent;
+use crate::test_support::keys;
+use crate::workspace::Workspace;
+
+/// 1 つ目のタブの中身
+const FIRST: &str = "abc def\nghi\n";
+
+/// 1 行目の `b` から 2 行目の `h` まで選んだ Visual モードの選択（エディタの選択は `h` の後ろまで）
+const SELECTED: Range<usize> = 1..10;
+
+/// Visual モードを抜けたあとのカーソル（動かしていた側の端の `h`）
+const HEAD: Range<usize> = 9..9;
+
+/// `/w/a.txt`（`FIRST`）と `/w/b.txt` の 2 つのタブ。1 つ目を選び、`lvj` で Visual モードにしたところ
+fn visual_in_the_first_tab(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", FIRST)
+            .with_file("/w/b.txt", "b\n")
+            .with_file("/w/c.txt", "c\n"),
+    );
+    let tabs = vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    keys(cx, "lvj");
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
+    (workspace, cx)
+}
+
+/// タブ `id` の文書の画面
+fn document(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: u128,
+) -> Entity<DocumentView> {
+    workspace
+        .read_with(cx, |workspace, _| {
+            workspace
+                .content(TabId::new(id))
+                .and_then(TabContent::document)
+                .cloned()
+        })
+        .expect("the tab shows a document")
+}
+
+/// タブ `id` の文書の Vim のモードと、エディタの選択
+fn state(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: u128,
+) -> (ModeKind, Range<usize>) {
+    let view = document(workspace, cx, id);
+    view.read_with(cx, |view, cx| {
+        (view.vim_mode(), view.editor().read(cx).selected_range())
+    })
+}
+
+/// 1 つ目のタブから `leave` で離れる。離れた文書は Visual モードを抜けている（カーソルは動かしていた側の端）。
+/// 戻って `gv` を打つと、同じ範囲を選び直す
+fn leaving_ends_the_selection(cx: &mut TestAppContext, leave: impl FnOnce(&mut VisualTestContext)) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    leave(cx);
+    assert_ne!(selected(&workspace, cx), 1);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, HEAD));
+    act(cx, SelectTab1);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, HEAD));
+    keys(cx, "gv");
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    leaving_ends_the_selection(cx, |cx| press(cx, "ctrl-tab"));
+}
+
+#[gpui_kit::test]
+fn a_number_shortcut_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    leaving_ends_the_selection(cx, |cx| act(cx, SelectTab2));
+}
+
+#[gpui_kit::test]
+fn clicking_another_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    leaving_ends_the_selection(cx, |cx| {
+        cx.update(|window, cx| window.within("tab-strip").click(1, cx));
+        cx.run_until_parked();
+    });
+}
+
+#[gpui_kit::test]
+fn choosing_an_open_file_in_the_palette_ends_the_selection_of_the_tab_left(
+    cx: &mut TestAppContext,
+) {
+    leaving_ends_the_selection(cx, |cx| {
+        act(cx, GoToFile);
+        input(cx, "b.txt");
+        press(cx, "enter");
+    });
+}
+
+#[gpui_kit::test]
+fn opening_a_file_in_a_new_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    open_path(&workspace, cx, "/w/c.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, HEAD));
+}
+
+#[gpui_kit::test]
+fn a_new_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    leaving_ends_the_selection(cx, |cx| act(cx, NewTab));
+}
+
+/// 差分のタブを開いて移っても抜ける
+#[gpui_kit::test]
+fn opening_a_diff_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
+    leaving_ends_the_selection(cx, |cx| {
+        set_clipboard(cx, "abc\n");
+        act(cx, CompareWithClipboard);
+    });
+}
+
+/// 差分の一覧の Visual モードも、ほかのタブへ移ったら抜ける（`gt` と同じ）
+#[gpui_kit::test]
+fn leaving_a_diff_tab_ends_the_selection_of_its_listing(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    set_clipboard(cx, "abc\nxyz\n");
+    act(cx, CompareWithClipboard);
+    let diff = selected(&workspace, cx);
+    let listing = selected_diff(&workspace, cx)
+        .and_then(|view| view.read_with(cx, |view, _| view.listing_views().first().cloned()))
+        .expect("the diff is listed");
+    let mode = |cx: &mut VisualTestContext| listing.read_with(cx, |view, _| view.vim_mode());
+    keys(cx, "vj");
+    assert_eq!(mode(cx), ModeKind::Visual);
+    act(cx, SelectTab1);
+    assert_eq!(mode(cx), ModeKind::Normal);
+    let selection = listing.read_with(cx, |view, cx| view.editor().read(cx).selected_range());
+    assert!(selection.is_empty(), "{selection:?}");
+    // 戻っても Normal モードのまま
+    press(cx, "ctrl-tab");
+    assert_eq!(selected(&workspace, cx), diff);
+    assert_eq!(mode(cx), ModeKind::Normal);
+}
+
+/// 同じタブを選び直しても、タブは替わらないので Visual モードのまま
+#[gpui_kit::test]
+fn selecting_the_same_tab_again_keeps_the_selection(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    act(cx, SelectTab1);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
+}
+
+/// ほかのタブを閉じても、選んでいるタブは替わらないので Visual モードのまま
+#[gpui_kit::test]
+fn closing_the_other_tabs_keeps_the_selection(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    act(cx, CloseOtherTabs);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
+}
+
+/// Visual モードのまま選んでいるタブを閉じると、隣のタブが選ばれ、そのタブはそのまま使える
+#[gpui_kit::test]
+fn closing_the_selected_tab_in_visual_mode_selects_the_next_one(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    assert_eq!(state(&workspace, cx, 2), (ModeKind::Normal, 0..0));
+    keys(cx, "v");
+    assert_eq!(state(&workspace, cx, 2), (ModeKind::Visual, 0..1));
+}

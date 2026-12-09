@@ -210,6 +210,13 @@ impl DiffView {
         }
     }
 
+    /// ほかのタブを選んで離れた: 一覧の画面のどれも、Visual モードなら抜ける（[`DocumentView::on_left`]）
+    pub fn on_left(&mut self, cx: &mut Context<Self>) {
+        for view in self.views() {
+            view.update(cx, DocumentView::on_left);
+        }
+    }
+
     /// ウインドウからの知らせを、一覧の画面のステータスバーに出す（ログは一覧の画面の口が書く）。上下なら一覧の画面、
     /// 左右ならステータスバーを出している側（フォーカスのある側。なければ最後にあった側）。ウインドウを持たずに
     /// 呼ばれるので、今のフォーカスは読まず、最後に描いたとき（か選び直したとき）に決めた側に出す。

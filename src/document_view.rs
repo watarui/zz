@@ -512,6 +512,29 @@ impl DocumentView {
         self.returned(window, cx);
     }
 
+    /// ほかのタブを選んで、このタブを離れた: Visual モードなら抜ける（Vim の `gt` `gT` と同じく Normal モードに戻り、
+    /// カーソルは動かしていた側の端に置く。抜ける前の選択は `gv` のために Vim が覚える）。
+    /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示とプレビューでは、テキストの Vim はいつも
+    /// Normal モードなので何もしない
+    pub fn on_left(&mut self, cx: &mut Context<Self>) {
+        let Some(head) = self.active_vim().and_then(Vim::visual_head) else {
+            return;
+        };
+        self.vim.machine.leave_visual();
+        let cursor = {
+            let text = RopeText(self.editor.read(cx).text());
+            let head = zz_core::text::floor_char_boundary(&text, head);
+            if self.vim.mode() == ModeKind::Normal {
+                zz_core::vim::clamp_normal(&text, head)
+            } else {
+                head
+            }
+        };
+        self.place_cursor(cursor, cx);
+        log::debug!("vim.visual_left by=tab_switch");
+        cx.notify();
+    }
+
     /// タブやウインドウに戻ってきた。ほかのところでファイルを書き換えた・コミットした・コピーしたかもしれないので
     /// 読み直す（ファイルは、ほかで書き換えられていれば）。
     /// カーソルの点滅も始めから数え直す（動かさずにいて点滅をやめていても、戻ってきたらまた点滅する）
