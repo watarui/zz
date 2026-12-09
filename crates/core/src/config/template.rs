@@ -3,7 +3,8 @@
 //! 今の画面で効くキーだけを、デフォルト値で書く（効かないキーを書くと、変えても何も起きずに迷うため）。
 //! 読むだけで効かないキーは、設定の型にも読み取りにも持たない（古い設定ファイルに残っていれば、ほかの知らないキーと
 //! 同じく黙って読まない）。
-//! ひな形を読むとデフォルト値の設定になることを、テストで確かめる。
+//! ひな形を読むとデフォルト値の設定になることと、`[keys.leader]` の行が既定の割り当てと過不足なく一致することを、
+//! テストで確かめる。
 
 /// `config.toml` のひな形
 pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file is saved.
@@ -103,19 +104,46 @@ p = "palette.commands"           # Command palette
 "/" = "find.open"                # Find Bar
 d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Keys
+m = "markdown.toggle_preview"    # Markdown Preview
 "?" = "key_guide.toggle"         # Key guide
 " " = "palette.search_everywhere"  # Search Everywhere (files and commands)
 "##;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
-    use crate::config::{AppConfig, parse};
+    use crate::command::CommandId;
+    use crate::config::{AppConfig, KeysConfig, parse};
 
     #[test]
     fn template_yields_default_values() {
         let outcome = parse(TEMPLATE).unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(outcome.config, AppConfig::default());
+    }
+
+    /// ひな形の `[keys.leader]` に書いた行（コメントでない行）は、既定の割り当て（正本は `keys.rs` の
+    /// `DEFAULT_LEADER`。`KeysConfig::default` がそれから作る）とキーもコマンドも過不足なく一致する。
+    /// 設定は既定に重ねて読むので、[`template_yields_default_values`] では行の書き漏れに気づかない
+    #[test]
+    fn template_writes_every_default_leader_key() {
+        let root: toml::Table = TEMPLATE.parse().unwrap();
+        let leader = root
+            .get("keys")
+            .and_then(|keys| keys.get("leader"))
+            .and_then(toml::Value::as_table)
+            .unwrap();
+        let written: BTreeMap<char, Option<CommandId>> = leader
+            .iter()
+            .map(|(typed, id)| {
+                let mut chars = typed.chars();
+                let key = chars.next().unwrap();
+                assert_eq!(chars.next(), None, "{typed:?} は 1 文字");
+                (key, id.as_str().and_then(CommandId::parse))
+            })
+            .collect();
+        assert_eq!(written, KeysConfig::default().leader);
     }
 }
