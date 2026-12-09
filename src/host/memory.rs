@@ -75,6 +75,8 @@ pub struct MemoryHost {
     session_texts: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// 読むと失敗する、セッションに残した本文のファイル（場所 → 失敗の種類）
     session_text_errors: Mutex<HashMap<PathBuf, std::io::ErrorKind>>,
+    /// セッションに残した本文のファイルを読もうとした回数（場所 → 回数。失敗したものも数える）
+    session_text_reads: Mutex<HashMap<PathBuf, usize>>,
     /// `session.broken/` へ移した本文のファイル（移した先 → 中身）
     kept_session_texts: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// セッションに残した本文を `session.broken/` へ移せない
@@ -310,6 +312,14 @@ impl MemoryHost {
     /// セッションに残した本文を `session.broken/` へ移せるか
     pub fn set_session_texts_movable(&self, movable: bool) {
         *lock(&self.session_texts_unmovable) = !movable;
+    }
+
+    /// セッションに残した本文のファイル `path` を読もうとした回数（失敗したものも数える）
+    pub fn session_text_reads(&self, path: &str) -> usize {
+        lock(&self.session_text_reads)
+            .get(Path::new(path))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// `session.broken/` へ移した本文のファイルの中身
@@ -717,6 +727,9 @@ impl Host for MemoryHost {
     }
 
     fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
+        *lock(&self.session_text_reads)
+            .entry(file.path().to_path_buf())
+            .or_default() += 1;
         if let Some(&error) = lock(&self.session_text_errors).get(file.path()) {
             return Err(TextProblem::Unreadable(std::io::Error::from(error)));
         }

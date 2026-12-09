@@ -611,6 +611,34 @@ fn a_restored_text_that_cannot_be_read_now_leaves_its_tab_unopened(cx: &mut Test
     );
 }
 
+/// 今は読めない本文のタブのあとで選んだタブも開けずに閉じたら、今は読めないタブには戻らない（同じ知らせを
+/// 並べず、同じ本文を読み直さない）。ほかに選べるタブがなければ、空の無題のタブを開いて選ぶ
+#[gpui_kit::test]
+fn a_tab_whose_text_cannot_be_read_now_is_not_tried_twice(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_session_text("/s/1.txt", b"one\n"));
+    host.set_session_text_error("/s/1.txt", Some(std::io::ErrorKind::PermissionDenied));
+    let tabs = vec![
+        with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n"),
+        file(2, "/w/gone.txt"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    assert_eq!(host.session_text_reads("/s/1.txt"), 1);
+    let ids = tab_ids(&workspace, cx);
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(ids[0], 1);
+    assert_eq!(selected(&workspace, cx), ids[1]);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    let shown = notices_shown(&workspace, cx).join("\n");
+    assert_eq!(
+        shown
+            .matches("Cannot read the saved text of one now")
+            .count(),
+        1,
+        "{shown}"
+    );
+    assert!(shown.contains("/w/gone.txt"), "{shown}");
+}
+
 /// 今は読めない本文のタブしかなければ、そのタブを残したまま空の無題のタブを開いて選ぶ
 #[gpui_kit::test]
 fn a_lone_tab_whose_text_cannot_be_read_now_stays_beside_a_new_untitled_tab(

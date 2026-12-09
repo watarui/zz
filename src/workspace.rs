@@ -515,6 +515,12 @@ impl Workspace {
         let mut postponed = Vec::new();
         loop {
             let id = self.tabs.selected();
+            // 開けなかったタブを閉じて、今は読めなかったタブが選ばれた: 戻らない（同じ知らせを並べず、同じ本文を
+            // 読み直さない）。ほかのタブか、なければ新しい無題のタブを選ぶ
+            if postponed.contains(&id) {
+                self.select_other_than(&postponed, window, cx);
+                continue;
+            }
             let message = match self.load_deferred(id, window, cx) {
                 Ok(()) => break,
                 Err(Unopened::Postponed(message)) => {
