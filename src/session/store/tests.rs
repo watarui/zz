@@ -888,3 +888,58 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+thread_local! {
+    /// [`record_kept_index_read`] で `session.json.broken` を読んだ回数
+    static KEPT_INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// 読んだ回数を [`KEPT_INDEX_READS`] に数えてから読む
+fn record_kept_index_read(path: &Path) -> std::io::Result<Vec<u8>> {
+    KEPT_INDEX_READS.set(KEPT_INDEX_READS.get() + 1);
+    std::fs::read(path)
+}
+
+/// 移して残した `session.json.broken` は、変わっていなければ書き出しのたびに読み直さない（指す本文は覚えておく）。
+/// 置き換わったら読み直し、なくなったら読まない
+#[test]
+fn a_kept_index_is_read_again_only_when_it_changes() {
+    let dir = temp_dir("kept-index-reads");
+    let mut first = Store::new(&dir);
+    first
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    drop(first);
+    let kept = broken_path(&dir.join(FILE_NAME));
+    std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
+    let mut store = Store::new(&dir);
+    store.fs.read_kept_index = record_kept_index_read;
+    KEPT_INDEX_READS.set(0);
+    let mut generation = 0;
+    let mut persist = |store: &mut Store| {
+        generation += 1;
+        store
+            .persist(&session(vec![untitled(2, live("x", 2, generation))]))
+            .unwrap();
+    };
+    for _ in 0..3 {
+        persist(&mut store);
+    }
+    assert_eq!(KEPT_INDEX_READS.get(), 1);
+    assert!(precious.exists(), "覚えておいた名前の本文は消さない");
+    // 別の中身に置き換わった（何も指さない）: 読み直し、指さなくなった本文を消す
+    let replacement = dir.join("replacement");
+    std::fs::write(&replacement, r#"{"version":6,"tabs":[]}"#).unwrap();
+    std::fs::rename(&replacement, &kept).unwrap();
+    persist(&mut store);
+    assert_eq!(KEPT_INDEX_READS.get(), 2);
+    assert!(!precious.exists());
+    persist(&mut store);
+    assert_eq!(KEPT_INDEX_READS.get(), 2);
+    // なくなった
+    std::fs::remove_file(&kept).unwrap();
+    persist(&mut store);
+    assert_eq!(KEPT_INDEX_READS.get(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}

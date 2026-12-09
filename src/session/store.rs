@@ -39,6 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use zz_core::app::document::DiskStamp;
 use zz_core::app::tabs::TabId;
 use zz_core::syntax::Languages;
 
@@ -67,6 +68,8 @@ pub(super) struct Store {
     owner: Option<Owner>,
     /// 書いた本文の控え
     ledger: Ledger,
+    /// 移して残した `session.json.broken` の印と、それが指す本文の名前（印が変わったときだけ読み直す）
+    kept_index: Option<(DiskStamp, Vec<String>)>,
     /// ファイルシステムへの頼み（テストは失敗するものに差し替える）
     fs: Fs,
 }
@@ -80,6 +83,8 @@ struct Fs {
     sync: fn(&Path, &File) -> std::io::Result<()>,
     /// `lock` をつかむ（待たない）
     try_lock: fn(&File) -> Result<(), std::fs::TryLockError>,
+    /// 移して残した `session.json.broken` を読む
+    read_kept_index: fn(&Path) -> std::io::Result<Vec<u8>>,
 }
 
 impl Default for Fs {
@@ -94,6 +99,7 @@ impl Default for Fs {
                 }
             },
             try_lock: File::try_lock,
+            read_kept_index: |path| std::fs::read(path),
         }
     }
 }
@@ -116,6 +122,7 @@ impl Store {
             folder: data_dir.join(TEXT_FOLDER),
             owner: None,
             ledger: Ledger::default(),
+            kept_index: None,
             fs: Fs::default(),
         }
     }
@@ -275,11 +282,32 @@ impl Store {
             .collect();
         // 移して残した `session.json.broken` が今の版なら、それが指す本文も消さない（前の版の zz は今の版を
         // 読めずに移し、本文を残さずに前の版で書く。移したものを戻せば、そのセッションを読める）
-        if let Ok(bytes) = std::fs::read(broken_path(&self.index)) {
-            referenced.extend(text_names(&bytes));
-        }
+        referenced.extend(self.kept_index_names().iter().cloned());
         self.ledger.commit(written);
         self.collect_garbage(&referenced);
+    }
+
+    /// 移して残した `session.json.broken` が指す本文の名前。印（更新時刻・大きさ・inode）が前と同じなら読み直さない
+    /// （書き出しのたびに全部を読んで解読しない）。ない・読めないなら空
+    fn kept_index_names(&mut self) -> &[String] {
+        let path = broken_path(&self.index);
+        let Some(stamp) = crate::file::stamp(&path) else {
+            self.kept_index = None;
+            return &[];
+        };
+        if self
+            .kept_index
+            .as_ref()
+            .is_none_or(|(known, _)| *known != stamp)
+        {
+            // 読めなければ覚えない（次の書き出しで読み直す）
+            self.kept_index = (self.fs.read_kept_index)(&path)
+                .ok()
+                .map(|bytes| (stamp, text_names(&bytes)));
+        }
+        self.kept_index
+            .as_ref()
+            .map_or(&[], |(_, names)| names.as_slice())
     }
 
     /// 今書いた `session.json` が指さない本文を消す（自分の持ち分と、持ち主の終わった持ち分だけ）。
