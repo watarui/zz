@@ -13,9 +13,11 @@
 //! - キー: 場面の `keys.linux` / `keys.mac`（流している OS のほう。どの OS でも同じなら `keys`）をそのまま渡す。
 //!   読み替えはせず、キーの割り当てもふつうの起動と同じまま。流している OS のキーがなければ場面を止める
 //! - クリック: 押す所は名前で指す（[`zz_scene::scene::Target`]）。`status-bar.read-only` は、`status-bar` の id を持つ
-//!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行・表の
+//!   要素の下の `read-only` の id の要素（上流の試験の道具が、描いた要素の id と場所を覚えている）。本文の行と桁・表の
 //!   セルは、選んでいるタブの画面に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
+//! - 文字（手順 `text`）: 選んでいるタブの本文の入力欄に、日本語入力の確定と同じ口で入れる（キーの割り当てを通らない）。
+//!   本文の入力欄にフォーカスがなければ場面を止める
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
 //!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
@@ -61,8 +63,8 @@ const OS: Os = if cfg!(target_os = "macos") {
 /// 絵の倍率（macOS の Retina の画面と同じ）
 const SCALE: f32 = 2.0;
 
-/// 1 打鍵ごとに進める時計（実機の打鍵の間に近い）
-const STROKE_GAP: Duration = Duration::from_millis(30);
+/// 1 打鍵ごと（手順 `text` は入れたあと）に進める時計（値は入力の記録の畳み込みと同じものを引く）
+const STROKE_GAP: Duration = Duration::from_millis(scene::STROKE_GAP_MS);
 
 /// `wait_log` でログを見直す間（時計を進める分）
 const LOG_POLL: Duration = Duration::from_millis(50);
@@ -72,9 +74,6 @@ const LOG_POLL_REAL: Duration = Duration::from_millis(10);
 
 /// 打鍵や時計を進めたあと、次のフレームの仕事がなくなるまで描く回数の上限（点滅などで仕事が尽きないときのため）
 const MAX_FRAMES: usize = 8;
-
-/// 1 回のホイールの目盛りで動く行の数（Linux の GPUI と同じ）
-const WHEEL_LINES: f32 = 3.0;
 
 /// 場面の再生を頼まれていれば流して、終了コードを返す（頼まれていなければ `None`）
 pub fn run_if_requested() -> Option<ExitCode> {
@@ -426,7 +425,11 @@ impl Player {
                 }
                 self.pass(Duration::from_millis(*after_ms))?;
             }
-            Step::Text { .. } => return Err("the `text` step is not played yet".to_string()),
+            Step::Text { text, after_ms } => {
+                self.type_text(text.as_str())?;
+                self.pass(STROKE_GAP)?;
+                self.pass(Duration::from_millis(*after_ms))?;
+            }
             Step::Click {
                 target,
                 button,
@@ -552,6 +555,16 @@ impl Player {
         }
     }
 
+    /// 文字を、選んでいるタブの本文の入力欄に入れる（日本語入力の確定と同じ口。[`DocumentView::type_text`]）
+    fn type_text(&mut self, text: &str) -> Result<(), String> {
+        self.settle()?;
+        let workspace = self.workspace.clone();
+        self.with_window(|window, cx| {
+            DocumentView::type_text(&selected_document(&workspace, cx)?, text, window, cx)
+        })??;
+        self.settle()
+    }
+
     /// マウスを動かす
     fn move_to(&mut self, at: [f64; 2]) -> Result<(), String> {
         let position = position(at);
@@ -578,10 +591,9 @@ impl Player {
         let workspace = self.workspace.clone();
         self.with_window(|window, cx| match target {
             Target::Named(name) => named_point(window, name),
-            Target::Line { line, column: 1 } => selected_document(&workspace, cx)?
+            Target::Line { line, column } => selected_document(&workspace, cx)?
                 .read(cx)
-                .line_point(*line, cx),
-            Target::Line { column, .. } => Err(format!("click: column {column} is not played yet")),
+                .line_point(*line, *column, cx),
             Target::Cell(name) => {
                 let (id, uncovered_top) = selected_document(&workspace, cx)?
                     .read(cx)
@@ -635,9 +647,9 @@ impl Player {
     fn wheel(&mut self, notches: i32) -> Result<(), String> {
         let position = self.mouse;
         let lines = if notches > 0 {
-            -WHEEL_LINES
+            -scene::WHEEL_LINES
         } else {
-            WHEEL_LINES
+            scene::WHEEL_LINES
         };
         for _ in 0..notches.unsigned_abs() {
             self.with_window(|window, cx| {

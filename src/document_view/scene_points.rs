@@ -1,16 +1,27 @@
-//! 場面（`scene-player` の feature）が、本文の行・表のセルを押す所を、タブの画面に聞く
+//! 場面（`scene-player` の feature）が、本文の行と桁・表のセルを押す所をタブの画面に聞き、本文に文字を入れる
 
 use gpui_kit::base::input::{InputHitArea, RopeExt as _};
-use gpui_kit::{App, ElementId, Pixels, Point, point, px};
+use gpui_kit::{
+    App, ElementId, Entity, EntityInputHandler as _, Focusable as _, Pixels, Point, Window, point,
+    px,
+};
 use zz_core::sheet::CellPos;
 
 use super::DocumentView;
 use super::table::cell_id;
 
+/// 本文の桁を押す所を探すとき、その桁の縦棒からずらして試す幅（論理ピクセル。試す順）
+const NUDGES: [f32; 4] = [1., -1., 2., -2.];
+
 impl DocumentView {
-    /// 本文の `line` 行目（1 から）の頭の文字の左の端（ウインドウの座標）。表表示・行がない・本文の見えている所の
-    /// 外なら `Err`（押しても思った所に当たらない）
-    pub(crate) fn line_point(&self, line: usize, cx: &App) -> Result<Point<Pixels>, String> {
+    /// 本文の `line` 行目の `column` 桁目（どちらも 1 から。桁は文字で数え、行の終わりの次の桁まで）の文字の左の端
+    /// （ウインドウの座標）。表表示・行や桁がない・本文の見えている所の外なら `Err`（押しても思った所に当たらない）
+    pub(crate) fn line_point(
+        &self,
+        line: usize,
+        column: usize,
+        cx: &App,
+    ) -> Result<Point<Pixels>, String> {
         if self.body.table().is_some() {
             return Err(format!("line {line}: the tab shows a table"));
         }
@@ -20,24 +31,44 @@ impl DocumentView {
         let Some(index) = line.checked_sub(1).filter(|index| *index < count) else {
             return Err(format!("line {line}: the text has {count} lines"));
         };
-        let offset = text.line_start_offset(index);
+        let line_text = text.slice_line(index);
+        let length = line_text.chars().count();
+        let Some(skip) = column.checked_sub(1).filter(|skip| *skip <= length) else {
+            return Err(format!(
+                "line {line} column {column}: the line has {length} characters"
+            ));
+        };
+        let offset = text.line_start_offset(index)
+            + line_text
+                .chars()
+                .take(skip)
+                .map(char::len_utf8)
+                .sum::<usize>();
         let Some(caret) = state.range_to_bounds(&(offset..offset)) else {
             return Err(format!("line {line} is not laid out"));
         };
-        // 縦棒の少し右（頭の文字の左半分）を押す。縦棒そのものの上は、行番号との境に近い
-        let at = point(caret.left() + px(1.), caret.center().y);
-        // 描いた結果で、そこがその行の文字の上かを確かめる（横にスクロールしていると行番号の欄に重なり、
-        // 本文の外なら当たらない）
-        match state.hit_test(at) {
-            Some(hit)
-                if matches!(hit.area, InputHitArea::Text { .. })
-                    && !hit.spacer
-                    && hit.row == Some(index) =>
-            {
-                Ok(at)
-            }
-            _ => Err(format!("line {line} is out of the view")),
-        }
+        // 縦棒の近くで、押すとその行のその桁にカーソルが来る所を、描いた結果（上流の当たりの判定）で探す。まず縦棒の
+        // 少し右（その桁の文字の左半分。縦棒そのものの上は、行の頭では行番号との境に近い）。行の最後の文字は、左半分を
+        // 押しても行の終わりに当たる（上流の判定）ので、縦棒の少し左（前の文字の右半分）も試す。横にスクロールしていると
+        // 行番号の欄に重なり、本文の外なら当たらない
+        let hits_the_column = |at: Point<Pixels>| {
+            state.hit_test(at).is_some_and(|hit| {
+                !hit.spacer
+                    && hit.row == Some(index)
+                    && matches!(hit.area, InputHitArea::Text { offset: found, .. } if found == offset)
+            })
+        };
+        NUDGES
+            .iter()
+            .map(|nudge| point(caret.left() + px(*nudge), caret.center().y))
+            .find(|at| hits_the_column(*at))
+            .ok_or_else(|| {
+                if column == 1 {
+                    format!("line {line} is out of the view")
+                } else {
+                    format!("line {line} column {column} is out of the view")
+                }
+            })
     }
 
     /// 表のセル（`B3` の形）の要素の id と、見出しに隠れずに見える上の境（ウインドウの座標）。
@@ -49,5 +80,25 @@ impl DocumentView {
         let pos = CellPos::parse_a1(name)
             .ok_or_else(|| format!("cell {name:?} is not a cell name like B3"))?;
         Ok((cell_id(pos), table.read(cx).uncovered_top(pos.row, cx)))
+    }
+
+    /// 文字を本文の入力欄に入れる。日本語入力で確定した文字と同じ口（上流の入力欄の `replace_text_in_range` に
+    /// 範囲なしで渡し、今の選択か変換中の文字を置き換える）なので、キーの割り当ても Vim のキーも通らない。
+    /// 本文の入力欄にフォーカスがない（検索バー・パレット・表のセルなど）なら `Err`（ほかの入力欄は場面の手順で
+    /// まだ入れられない）
+    pub(crate) fn type_text(
+        this: &Entity<Self>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let editor = this.read(cx).editor.clone();
+        if !editor.read(cx).focus_handle(cx).is_focused(window) {
+            return Err("text: the text of the selected tab does not have the focus".to_string());
+        }
+        editor.update(cx, |state, cx| {
+            state.replace_text_in_range(None, text, window, cx);
+        });
+        Ok(())
     }
 }

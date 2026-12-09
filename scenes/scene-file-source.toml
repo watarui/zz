@@ -1,0 +1,17 @@
+# 場面の `[[file]]` の `source`（場面のフォルダのファイルを、バイト列のまま作業フォルダへ写す）を確かめる。
+# Shift_JIS のファイルを写して開き、:e! で読み直したときのログの文字コードで、UTF-8 に直されずに届いたことを見る
+about = "source で写した Shift_JIS のファイルが、Shift_JIS のまま開ける"
+open = ["note.txt"]
+
+[[file]]
+name = "note.txt"
+source = "files/shift-jis.txt"
+
+[[step]]
+keys = ":e!<CR>"
+
+[[step]]
+wait_log = "external_change.reloaded_as encoding=Shift_JIS"
+
+[[step]]
+shot = "opened"

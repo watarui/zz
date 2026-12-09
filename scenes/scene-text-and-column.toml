@@ -1,0 +1,41 @@
+# 場面の手順 `text`（日本語入力で確定した文字と同じ口で本文に入れる）と、クリックの `column`（行の頭でない桁）を
+# 確かめる。入った文字と桁は、保存したときのバイト数で見る（`file.saved` の bytes は本文の UTF-8 のバイト数）
+about = "手順 text で入れた日本語が本文に入り、2 行目の 3 桁目を押したあとに入れた文字がその桁に入る"
+open = ["a.txt"]
+
+[[file]]
+name = "a.txt"
+text = "abc\nxyz\n"
+
+# Insert モードで「日本語」（9 バイト）を入れて保存する: 8 + 9 = 17 バイト
+[[step]]
+keys = "i"
+
+[[step]]
+text = "日本語"
+
+[[step]]
+keys = "<Esc>:w<CR>"
+
+[[step]]
+wait_log = "file.saved name=a.txt bytes=17"
+
+# 2 行目の 3 桁目（z）を押して、その前に「語」を入れ、z を消す: 2 行目は「xy語」で 17 + 3 - 1 = 19 バイト。
+# 押した桁が違えば消える字の数が違う（1 桁目なら「語」だけが残って 17、2 桁目なら「x語」で 18）
+[[step]]
+click = { on = "editor", line = 2, column = 3 }
+
+[[step]]
+keys = "i"
+
+[[step]]
+text = "語"
+
+[[step]]
+keys = "<Esc>lD:w<CR>"
+
+[[step]]
+wait_log = "file.saved name=a.txt bytes=19"
+
+[[step]]
+shot = "typed"

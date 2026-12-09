@@ -23,6 +23,15 @@ pub(crate) const DEFAULT_LOG_LEVEL: &str = "debug";
 /// キーやクリックを送ったあとの既定の待ち（ms）
 pub const DEFAULT_AFTER_MS: u64 = 300;
 
+/// 再生器が 1 打鍵ごと（手順 `text` は入れたあと）に進める時計（ms。実機の打鍵の間に近い）。手順 `keys` の打鍵の間は
+/// この値で、手順の最後の打鍵から次の手順の最初の入力までは、この値と `after`。入力の記録の畳み込みも、この値で
+/// 手順の間から `after` を決める（再生器と同じ値を引く）
+pub const STROKE_GAP_MS: u64 = 30;
+
+/// 再生器がホイールの 1 目盛りで送る行の数（Linux の GPUI と同じ）。入力の記録の畳み込みも、回した行の数を
+/// 目盛りに直すのに使う
+pub const WHEEL_LINES: f32 = 3.0;
+
 /// `wait_log` の既定の上限（ms）
 pub(crate) const DEFAULT_WAIT_LOG_MS: u64 = 5000;
 
@@ -102,7 +111,7 @@ pub enum FileContent {
 /// 手順 1 つ
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    /// キーを `repeat` 回送り、`after_ms` 待つ
+    /// キーを `repeat` 回送り、`after_ms` 待つ（1 打鍵ごとに [`STROKE_GAP_MS`] 進めてから）
     Keys {
         /// 送るキー（OS ごとに書き分けられる）
         keys: Keys,
@@ -111,8 +120,9 @@ pub enum Step {
         /// 送ったあとの待ち（ms）
         after_ms: u64,
     },
-    /// 文字を入れ、`after_ms` 待つ（`text = "日本語"`。日本語入力で確定した文字と同じく、選んでいるタブの本文の
-    /// 入力欄に直に入る。キーの割り当ては通らない）
+    /// 文字を入れ、`after_ms` 待つ（入れたあと [`STROKE_GAP_MS`] 進めてから）。`text = "日本語"`。日本語入力で
+    /// 確定した文字と同じく、選んでいるタブの本文の入力欄に直に入る（キーの割り当ては通らない）。本文の入力欄に
+    /// フォーカスがなければ、再生器は場面を止める
     Text {
         /// 入れる文字（空でない）
         text: TypedText,
@@ -135,7 +145,7 @@ pub enum Step {
         /// 動かしたあとの待ち（ms）
         after_ms: u64,
     },
-    /// マウスのホイールを縦に回す（正は下へ、負は上へ。1 は 1 目盛り）
+    /// マウスのホイールを縦に回す（正は下へ、負は上へ。1 は 1 目盛りで [`WHEEL_LINES`] 行）
     Wheel {
         /// 回す目盛りの数
         notches: i32,
