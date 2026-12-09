@@ -1425,8 +1425,10 @@ struct UndoSteps {
     key: KeyTyped,
     /// zz の元に戻せる段がこの数より多くないときに `u` を打つと、Neovim と違う段を戻す
     reaches: Option<usize>,
-    /// 何も変えない段を Neovim が作ったとき、zz にやり直せる段があった（Neovim は段を作ってやり直せる段を捨て、
-    /// zz は残すので、`Ctrl-R` が違う。zz がテキストを変えてやり直せる段を捨てるまで）
+    /// 何も変えない段を Neovim が作ったとき、zz にやり直せる段が残った（Neovim は段を作ってやり直せる段を捨てるので、
+    /// `Ctrl-R` が違う。zz がテキストを変えてやり直せる段を捨てるまで）。zz も何も変えない変更の多くでやり直せる段を
+    /// 捨てる（[`crate::vim::VimEffect::DropRedo`]）ので、残るのは何も変えないマクロ（差分テストは、マクロを動かしたら
+    /// 何も変えなくても段を作ったと見る）など
     redo_kept: bool,
 }
 
@@ -2631,9 +2633,6 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("\n|\na", ":m0<CR>u"),
         ("ab\n|ab", ":m0<CR>Gu"),
         ("ab\n|ab", "ma:'am0<CR>Gu"),
-        // やり直せる段があるときの、何も変えない変更のあとの `Ctrl-R`（Neovim はやり直す段を捨てている）
-        ("|ab\ncd", "xu<<<C-r>"),
-        ("|ab\ncd", "xujguu<C-r>"),
     ] {
         assert_eq!(
             skipped(marked, keys),
@@ -2652,6 +2651,14 @@ fn only_undo_after_unchanged_edits_is_skipped() {
         ("|ab\ncd", "xu<C-r>"),
         ("|ab\ncd", "xu<<x<C-r>"),
         ("|ab\ncd", "xu<<xu<C-r>"),
+        // zz も何も変えない変更でやり直せる段を捨てる（`<<` `gu` `r` `~` `Ctrl-A`、空の範囲の `d` `c`、Insert モードの
+        // `Ctrl-D` など）
+        ("|ab\ncd", "xui<C-d><Esc><C-r>"),
+        ("|ab\ncd", "xu<<<C-r>"),
+        ("|ab\ncd", "xujguu<C-r>"),
+        ("|ab\ncd", "xura<C-r>"),
+        ("|ab\ncd", "xu<C-a><C-r>"),
+        ("|ab\ncd", "xud0<C-r>"),
         ("a|b", "RZ<BS>Y<Esc>u"),
         ("ab |cd", "RZ<C-w>Y<Esc>u"),
         ("|1", "<C-a>u"),
@@ -3304,6 +3311,59 @@ fn insert_ctrl_o_is_compared() {
             ("ab|cd\nef gh", "3ix<C-o>0y<Esc>j."),
             ("ab|cd\nef gh", "ix<C-o>x<Esc>."),
             ("ab|cd\nef gh", "qqA!<C-o>0-<Esc>jq@q"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// 何も変えない変更のあとの `Ctrl-R`（Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
+#[test]
+fn redo_after_a_change_that_changes_nothing_is_compared() {
+    let Some(dir) = nvim_temp_dir("redo") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("|ab", "xu<<<C-r>"),
+            ("|\nab", "jxuk>><C-r>"),
+            ("|ab", "xura<C-r>"),
+            ("|1b", "xu~<C-r>"),
+            ("|ab", "xuguu<C-r>"),
+            ("|ab", "xud0<C-r>"),
+            ("|\nab", "jxukx<C-r>"),
+            ("|ab", "xuc0<Esc><C-r>"),
+            ("|\nab", "jxukS<Esc><C-r>"),
+            ("|ab", "xu<C-a><C-r>"),
+            ("|ab", "xuV<C-a><C-r>"),
+            ("|ab", "xu:<<CR><C-r>"),
+            ("|a\nb", "xu:sort<CR><C-r>"),
+            ("|ab", "xugqq<C-r>"),
+            ("|aa", "xuVra<C-r>"),
+            ("|1b", "xuv~<C-r>"),
+            ("|ab", "xu<<.<C-r>"),
+            ("|ab", "ra:s/b/x/<CR>u.<C-r>"),
+            ("|ab", "qqraqxu@q<C-r>"),
+            ("|abc", "qqxura<C-r>$q0@q"),
+            ("|ab", "xui<C-o><<<Esc><C-r>"),
+            ("|ab", "xui<C-d><Esc><C-r>"),
+            ("|ab", "xuA<C-d><Esc><C-r>"),
+            ("|ab", "xui<Esc><C-r>"),
+            ("|\nab", "jxukD<C-r>"),
+            ("|\nab", "jxukdiw<C-r>"),
+            ("|ab", "xudh<C-r>"),
+            ("|ab", "xud|<C-r>"),
+            ("|ab", "xudfz<C-r>"),
+            ("|ab", "xu:s/z/y/<CR><C-r>"),
+            ("ab\n|ab", "xuk:m0<CR><C-r>"),
+            ("ab\n|ab", "xu:m0<CR><C-r>"),
+            ("|a\na\na", "xu:1,2m3<CR><C-r>"),
+            ("|\n\nab", "jjxugg<C-v>j><C-r>"),
+            ("|a\nb\nab", "jjxugg<C-v>j<<C-r>"),
+            ("|1\n2\nab", "jjxugg<C-v>j~<C-r>"),
+            ("|a\na\nab", "jjxugg<C-v>jra<C-r>"),
+            ("|a\nb\nab", "jjxugg<C-v>ju<C-r>"),
         ],
         &dir,
     );

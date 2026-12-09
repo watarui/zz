@@ -293,6 +293,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.vim.memory.desired_column = Some(column);
             }
             self.register_one = motion.deletes_to_register_one();
+            // 動かない排他的なモーション（行頭の `d0`、空の行の `x`）の `d` も、Neovim は段を作り、やり直せる段を
+            // 捨てる（`oap->empty`。包含的なモーションで空の行を消す `D` と、空の行の `diw` は段を作らない）
+            if operator == Operator::Delete && kind == MotionKind::Exclusive && from == target {
+                self.drop_redo();
+            }
             self.apply_operator(operator, from, target, kind, false);
             self.clear_pending();
             return;

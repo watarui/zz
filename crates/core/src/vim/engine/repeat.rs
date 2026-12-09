@@ -186,11 +186,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         match self.vim.mode {
             Mode::Normal if self.vim.pending.is_idle() => {
+                // 何も変えない変更（やり直せる段を捨てただけ）も、`.` で繰り返す
                 let changed = recording.operated
-                    || self
-                        .out
-                        .iter()
-                        .any(|effect| matches!(effect, VimEffect::Replace { .. }));
+                    || self.out.iter().any(|effect| {
+                        matches!(effect, VimEffect::Replace { .. } | VimEffect::DropRedo)
+                    });
                 if changed {
                     memory.last_change = Some(LastChange {
                         keys: recording.keys.clone(),
@@ -375,6 +375,8 @@ pub(super) struct Replay<'a> {
     /// 写しの履歴にまだ記録していない置き換え（当てた順。エディタが記録するのと同じパッチと、当てる前のカーソル。
     /// 履歴を渡されたときだけ）
     unrecorded: Vec<(TextPatch, CursorBefore)>,
+    /// 写しの履歴を作る前に、何も変えない変更をした（[`VimEffect::DropRedo`]。写しを作ったら、やり直せる段を捨てる）
+    redo_dropped: bool,
     /// 再生のあいだに置き換えた所の頭のうち、いちばん前（[`Self::coalesce`] がまとめた置き換えをここから始める）
     edited_from: Option<usize>,
     /// まとめた置き換えで元に戻す段が保存する行（再生のあいだの置き換えのどれかが範囲の全部を保存したなら、
@@ -516,6 +518,7 @@ impl<'a> Replay<'a> {
             history: step.view.history,
             rewind: None,
             unrecorded: Vec::new(),
+            redo_dropped: false,
             edited_from: None,
             saved: SavedLines::Changed,
             started_at: step.view.selection.start,
@@ -554,6 +557,7 @@ impl<'a> Replay<'a> {
                     | VimEffect::SelectBlock(_)
                     | VimEffect::Replace { .. }
                     | VimEffect::CursorBeforeChange(_)
+                    | VimEffect::DropRedo
                     | VimEffect::Notify(_)
                     | VimEffect::CopyToClipboard { .. }
                     | VimEffect::ScrollLines(_)
@@ -819,6 +823,16 @@ impl<'a> Replay<'a> {
                     let end = range.start + text.len();
                     self.selection = end..end;
                 }
+                // エディタと同じく、やり直せる段を捨てる（まだ記録していない置き換えを記録してから）
+                VimEffect::DropRedo => match &mut self.rewind {
+                    Some(rewind) => {
+                        for (patch, cursor) in self.unrecorded.drain(..) {
+                            rewind.history.record(patch, cursor);
+                        }
+                        rewind.history.drop_redo();
+                    }
+                    None => self.redo_dropped = true,
+                },
                 VimEffect::Undo | VimEffect::Redo => {
                     rewinds = true;
                     match self.rewind(*effect == VimEffect::Undo) {
@@ -863,6 +877,9 @@ impl<'a> Replay<'a> {
         };
         for (patch, cursor) in self.unrecorded.drain(..) {
             rewind.history.record(patch, cursor);
+        }
+        if std::mem::take(&mut self.redo_dropped) {
+            rewind.history.drop_redo();
         }
         let replay = if undo {
             rewind.history.undo()

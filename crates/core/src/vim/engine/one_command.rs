@@ -186,6 +186,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     | VimEffect::Select(_)
                     | VimEffect::Replace { .. }
                     | VimEffect::CursorBeforeChange(_)
+                    | VimEffect::DropRedo
                     | VimEffect::Notify(_)
                     | VimEffect::CopyToClipboard { .. }
                     | VimEffect::ScrollLines(_)

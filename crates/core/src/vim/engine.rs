@@ -191,9 +191,14 @@ pub(super) fn handle<T: TextSource + ?Sized>(
 }
 
 /// 終わりの空の行を足したら覚える Vim の編集か（[`TrailingLine::Edited`]）: テキストを変える依頼のうち、
-/// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（台帳の決めごと）
+/// 元に戻す・やり直すを除くもの。戻す・やり直すは前のテキストに戻すだけで、足した行の覚えは戻さない（台帳の決めごと）。
+/// やり直せる段を捨てるだけのものも除く（テキストを変えない）
 fn is_vim_edit(effect: &VimEffect) -> bool {
-    effect.edits_text() && !matches!(effect, VimEffect::Undo | VimEffect::Redo)
+    effect.edits_text()
+        && !matches!(
+            effect,
+            VimEffect::Undo | VimEffect::Redo | VimEffect::DropRedo
+        )
 }
 
 /// 依頼 `effects` を当てたあと、エディタが次の置き換えと一緒に記録するカーソル（`selection` は依頼の前のエディタの
@@ -208,6 +213,8 @@ fn recorded_cursor(effects: &[VimEffect], selection: usize) -> Option<usize> {
                 deposit.get_or_insert(*at);
                 continue;
             }
+            // テキストもカーソルも変えない
+            VimEffect::DropRedo => continue,
             VimEffect::MoveCursor(at) => Some(*at),
             VimEffect::Select(range) => Some(range.start),
             VimEffect::SelectBlock(ranges) => ranges.first().map(|range| range.start),
@@ -489,11 +496,30 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 保存するなら [`SavedLines::Range`]）
     fn replace_saving(&mut self, range: Range<usize>, text: impl Into<String>, saved: SavedLines) {
         self.vim.memory.desired_column = None;
-        self.out.push(VimEffect::Replace {
-            range,
-            text: text.into(),
-            saved,
-        });
+        let text = text.into();
+        // 範囲の全部を保存するもの（Neovim の `u_save`）は、何も変えなくても Neovim が段を作り、やり直せる段を捨てる。
+        // zz は何も変えない段は作らないが、やり直せる段は同じく捨てる
+        if saved == SavedLines::Range && text == self.text.substring(range.clone()) {
+            self.drop_redo();
+            return;
+        }
+        self.out.push(VimEffect::Replace { range, text, saved });
+    }
+
+    /// 何も変えない変更をした: やり直せる段を捨てる（[`VimEffect::DropRedo`]）
+    fn drop_redo(&mut self) {
+        self.out.push(VimEffect::DropRedo);
+    }
+
+    /// [`Self::replace`] と同じだが、何も変えないなら置き換えずに、やり直せる段を捨てる（Neovim が変える前に段を
+    /// 始めるもの: 同じ文字への `r`、文字でないものの `~`）
+    fn replace_or_drop_redo(&mut self, range: Range<usize>, text: String) {
+        if text == self.text.substring(range.clone()) {
+            self.vim.memory.desired_column = None;
+            self.drop_redo();
+        } else {
+            self.replace(range, text);
+        }
     }
 
     /// `range` を `text` に置き換え、置き換えたあとのテキストで決めた位置（`cursor`）へカーソルを動かす
@@ -529,7 +555,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         cursor: impl FnOnce(&VimText<'_, Patched<'_, T>>) -> usize,
     ) {
         let target = self.after(range.clone(), &text, cursor);
-        if text != self.text.substring(range.clone()) {
+        // 範囲の全部を保存するものは、変わらなくても渡す（やり直せる段を捨てる: [`Self::replace_saving`]）
+        if saved == SavedLines::Range || text != self.text.substring(range.clone()) {
             self.replace_saving(range, text, saved);
         }
         self.move_cursor(target);

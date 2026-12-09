@@ -10,7 +10,7 @@ use crate::command::CommandId;
 use crate::config::{TabStyle, TabWidth};
 use crate::text::history::SavedLines;
 #[cfg(doc)]
-use crate::text::history::TextPatch;
+use crate::text::history::{EditHistory, TextPatch};
 
 /// エディタへの依頼。並んだ順に当てる。
 ///
@@ -59,6 +59,10 @@ pub enum VimEffect {
     },
     Undo,
     Redo,
+    /// 何も変えない変更をした: やり直せる段を捨てる（[`EditHistory::drop_redo`]。Neovim は変える前に段を始めるので、
+    /// 何も変えなくても段を作り、やり直せる段を捨てる: 字下げのない行の `<`、同じ文字への `r`、数のない行の
+    /// `Ctrl-A`、空の範囲の `d` など）。テキストもカーソルも変えない
+    DropRedo,
     /// 次にテキストを変える依頼の、変える前のカーソル（元に戻す段が覚えるカーソル。エディタのカーソルと違うときだけ
     /// 出す: オペレータは範囲の頭・`:d` は範囲の最初の行・`:s` は最初に置き換えた行の行頭など。Neovim は変える前に
     /// カーソルをそこへ動かす）。エディタは預かって次の記録に使い、使わなかったらキーの依頼を当て終えたときに捨てる。
@@ -142,6 +146,7 @@ impl VimEffect {
             | Self::IndentBackspace { .. }
             | Self::Undo
             | Self::Redo
+            | Self::DropRedo
             | Self::InsertLines { .. }
             | Self::FilterThroughExternal { .. } => true,
             // `:norm` はキーを 1 つずつ Vim に渡し直すので、編集はそこで止まる

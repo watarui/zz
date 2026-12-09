@@ -394,6 +394,7 @@ impl Harness {
                 VimEffect::CursorBeforeChange(at) => self.change_from = Some(*at),
                 VimEffect::Undo => self.rewind(true),
                 VimEffect::Redo => self.rewind(false),
+                VimEffect::DropRedo => self.history.drop_redo(),
                 VimEffect::Notify(notice) => self.messages.push(notice.to_string()),
                 other => self.others.push(other.clone()),
             }

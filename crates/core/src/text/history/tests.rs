@@ -383,6 +383,29 @@ fn a_new_edit_drops_the_steps_to_redo() {
     assert_eq!(t.undo_steps(), ["ab", ""]);
 }
 
+/// 何も変えない変更（[`EditHistory::drop_redo`]）は、段を作らずにやり直せる段を捨て、版も変えない。打鍵の
+/// つながりも切る
+#[test]
+fn a_change_that_changes_nothing_drops_the_steps_to_redo() {
+    let mut t = Typist::new("");
+    t.type_at(0, "ab");
+    t.replace(2..2, "\n");
+    assert!(t.undo());
+    let (revision, bytes) = (t.history.revision(), t.history.bytes());
+    t.history.drop_redo();
+    assert!(!t.history.can_redo());
+    assert!(!t.redo());
+    assert_eq!(t.history.revision(), revision);
+    assert!(t.history.bytes() < bytes, "捨てた段の大きさは数えない");
+    assert_eq!(t.undo_steps(), [""]);
+    // 打っている途中でも、そのあとの打鍵は前の打鍵につなげない
+    let mut t = Typist::new("");
+    t.type_at(0, "ab");
+    t.history.drop_redo();
+    t.type_at(2, "c");
+    assert_eq!(t.undo_steps(), ["ab", ""]);
+}
+
 /// 元に戻してやり直すと、同じテキスト・同じ版に戻る
 #[test]
 fn undo_then_redo_comes_back_to_the_same_text_and_revision() {

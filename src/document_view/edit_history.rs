@@ -430,6 +430,13 @@ impl DocumentView {
         self.history.change_from = Some(offset);
     }
 
+    /// Vim が何も変えない変更をした（[`zz_core::vim::VimEffect::DropRedo`]）: 履歴を今のテキストに追いつかせてから、
+    /// やり直せる段を捨てる（Neovim は何も変えなくても段を作り、やり直せる段を捨てる）
+    pub(super) fn drop_redo(&mut self, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        self.history.history.drop_redo();
+    }
+
     /// Vim の Insert・置換モードを抜けた（Vim を使わない設定に切り替えた）なら、開いている打つモードのまとまりを
     /// 閉じる。まとまりの中の編集を記録してから閉じる
     pub(super) fn close_typing_step(&mut self, cx: &mut Context<Self>) {

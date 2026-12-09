@@ -25,6 +25,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line_range(self.text.line(cursor));
         let content = self.text.substring(line.clone());
         let Some((range, text)) = number::add(&content, cursor - line.start, delta) else {
+            // 数がなくても、Neovim は数を探す前に段を始めるので、やり直せる段を捨てる
+            self.drop_redo();
             self.vim.failed = true;
             return;
         };
@@ -72,7 +74,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.vim.mode = Mode::Normal;
         self.vim.memory.desired_column = None;
-        if !edits.is_empty() {
+        if edits.is_empty() {
+            self.drop_redo();
+        } else {
             // 選んだ行をまとめて 1 つの置き換えにする（後ろの数から置き換えると、前の数の位置がずれない）
             let mut replaced = self.text.substring(lines.clone());
             for (range, text) in edits.into_iter().rev() {

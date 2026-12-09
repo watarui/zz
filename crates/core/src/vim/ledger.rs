@@ -260,7 +260,8 @@ pub enum Skip {
     /// Backspace、字下げのない行の Insert モードの `Ctrl-D`、何も変えないマクロなど）か、置換モードで何も変えない
     /// 消すキー（`Ctrl-W` `Ctrl-U`、まだテキストを変えていないときの Backspace）を打った入力のあとの `u` `Ctrl-R`。
     /// Neovim は何も変えない段を作り、置換モードではその消すキーを打った所から段を始める。zz はテキストを変えた
-    /// ものだけを、変えた所から段にする
+    /// ものだけを、変えた所から段にする。`Ctrl-R` は、zz がやり直せる段を残したときだけ（zz も何も変えない変更の
+    /// 多くでやり直せる段を捨てる）
     EmptyUndoStep,
     /// 元に戻す・やり直すで、改行で終わるテキストになる（後ろに空の最後の行が戻る）。Neovim はその空の行を行として
     /// 数え、zz はカーソルが乗るまで数えない
@@ -1033,7 +1034,7 @@ pub const NOTES: &[Note] = &[
             "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)"
         ),
         crate::text!(
-            "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed)"
+            "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed). A change that changes nothing still drops the steps to redo, as in Neovim, except typing the same characters over in Replace mode and `di(` on empty brackets"
         ),
         skipped(Skip::EmptyUndoStep),
         crate::text!(

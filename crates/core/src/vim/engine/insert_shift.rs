@@ -76,7 +76,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             column - body_start + new_indent
         };
         let target = line_range.start + new_column;
-        if new_line != original {
+        if new_line == original {
+            // 字下げのない行の `Ctrl-D` も、Neovim は段を始め、やり直せる段を捨てる
+            self.drop_redo();
+        } else {
             self.save_line_before_typing(cursor);
             let (span, replacement) = changed_span(&original, &new_line);
             let range = line_range.start + span.start..line_range.start + span.end;

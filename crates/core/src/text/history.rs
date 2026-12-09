@@ -942,6 +942,15 @@ impl EditHistory {
         self.tail = self.restarted();
     }
 
+    /// 何も変えない変更をした: やり直せる段を捨て、打鍵のつながりを切る（Neovim は何も変えなくても段を作り、
+    /// やり直せる段を捨てる。何も変えない段は作らない: [`Self::record_edit`]）
+    pub fn drop_redo(&mut self) {
+        for step in self.redo.drain(..) {
+            self.bytes -= step.bytes;
+        }
+        self.seal();
+    }
+
     /// 1 か所の編集を記録する（[`Self::record_edit`]）
     pub fn record(&mut self, patch: TextPatch, cursor: CursorBefore) {
         self.record_edit(vec![patch], cursor);

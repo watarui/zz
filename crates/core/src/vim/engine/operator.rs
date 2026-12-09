@@ -410,7 +410,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 });
             }
             Operator::Change => {
-                if !range.is_empty() {
+                // 空の範囲の `c`（行頭の `c0`、空の行の `C` など）も、Neovim は段を作り、やり直せる段を捨てる
+                if range.is_empty() {
+                    self.drop_redo();
+                } else {
                     self.replace(range, "");
                 }
                 self.enter_insert(lower, OnLeave::Nothing);
@@ -473,6 +476,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let start = self.text.line_range(first).start;
                 let content_end = self.text.line_range(last).end;
                 let at = start + indent.len();
+                // 空の行・字下げだけの行の `cc` も、Neovim は段を作り、やり直せる段を捨てる（何も変えない置き換えも
+                // 渡す: 段は抜けて字下げを消しても、打っても、`cc` のカーソルから）
+                if indent == self.text.substring(start..content_end) {
+                    self.drop_redo();
+                }
                 self.replace(start..content_end, indent);
                 self.enter_insert(at, OnLeave::StripAutoIndent);
             }

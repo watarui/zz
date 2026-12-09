@@ -316,6 +316,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             edits.push(edit);
         }
         if edits.is_empty() {
+            // ずらす行がなくても、Neovim は段を作り、やり直せる段を捨てる
+            self.drop_redo();
             self.move_cursor(self.text.clamp_normal(top_left));
             return;
         }
@@ -340,6 +342,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let mut top_text = self.text.substring(top.clone());
+        let mut changed = false;
         for range in ranges.iter().rev().filter(|range| !range.is_empty()) {
             let original = self.text.substring(range.clone());
             let replaced = transform(&original);
@@ -347,8 +350,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 top_text.clone_from(&replaced);
             }
             if replaced != original {
+                changed = true;
                 self.replace(range.clone(), replaced);
             }
+        }
+        // 何も変えなくても、Neovim は段を作り、やり直せる段を捨てる
+        if !changed {
+            self.drop_redo();
         }
         // 下の行の編集は上の行の位置を変えないので、最初の行の編集だけを当てて位置を決める
         let target = self.after(top.clone(), &top_text, |after| {

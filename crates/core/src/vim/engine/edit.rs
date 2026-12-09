@@ -87,7 +87,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let content = replacement.to_string().repeat(count);
         let target = cursor + content.len() - replacement.len_utf8();
-        self.replace(cursor..end, content);
+        self.replace_or_drop_redo(cursor..end, content);
         self.move_cursor(target);
     }
 
@@ -123,7 +123,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         });
         let toggled = Operator::ToggleCase.convert_case(&self.text.substring(cursor..end));
         let next = cursor + toggled.len();
-        self.replace_and_move(cursor..end, toggled, |after| after.clamp_normal(next));
+        let target = self.after(cursor..end, &toggled, |after| after.clamp_normal(next));
+        self.replace_or_drop_redo(cursor..end, toggled);
+        self.move_cursor(target);
     }
 
     /// `J` `gJ`: `from_line`（なければカーソルの行）から `count` 行を 1 行につなげる（[`join`]）。

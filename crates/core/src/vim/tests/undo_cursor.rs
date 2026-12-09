@@ -640,6 +640,51 @@ fn rewinding_while_typing_can_land_after_the_line_end() {
     );
 }
 
+/// 何も変えない変更（字下げのない行の `<<`、同じ文字への `r`、数のない行の `Ctrl-A`、空の範囲の `d` `c` など）の
+/// あとは、やり直せない（Neovim は何も変えなくても段を作り、やり直せる段を捨てる）。段を作らない入力・`:s`・`yy`・
+/// 包含的なモーションで空の行を消す `D`・空の行の `diw` のあとは、やり直せる
+#[test]
+fn a_change_that_changes_nothing_drops_the_steps_to_redo() {
+    check_marked(&[
+        ("|ab", "xu<<<C-r>", "|ab"),
+        ("|\nab", "jxuk>><C-r>", "|\nab"),
+        ("|ab", "xura<C-r>", "|ab"),
+        ("|1b", "xu~<C-r>", "1|b"),
+        ("|ab", "xuguu<C-r>", "|ab"),
+        ("|ab", "xud0<C-r>", "|ab"),
+        ("|\nab", "jxukx<C-r>", "|\nab"),
+        ("|ab", "xuc0<Esc><C-r>", "|ab"),
+        ("|\nab", "jxukcc<Esc><C-r>", "|\nab"),
+        ("|ab", "xu<C-a><C-r>", "|ab"),
+        ("|ab", "xuV<C-a><C-r>", "|ab"),
+        ("|ab", "xu:<<CR><C-r>", "|ab"),
+        ("|a\nb", "xu:sort<CR><C-r>", "|a\nb"),
+        ("|ab", "xugqq<C-r>", "|ab"),
+        ("|aa", "xuVra<C-r>", "|aa"),
+        ("|ab", "xu<<.<C-r>", "|ab"),
+        ("|ab", "ra:s/b/x/<CR>u.<C-r>", "|ab"),
+        ("|ab", "qqraqxu@q<C-r>", "|ab"),
+        ("|abc", "qqxura<C-r>$q0@q", "|abc"),
+        ("|ab", "xui<C-o><<<Esc><C-r>", "|ab"),
+        ("|ab", "xui<C-d><Esc><C-r>", "|ab"),
+        ("|ab", "xuA<C-d><Esc><C-r>", "a|b"),
+        ("ab\n|ab", "xu:m0<CR><C-r>", "|ab\nab"),
+        ("|\n\nab", "jjxugg<C-v>j><C-r>", "|\n\nab"),
+        ("|1\n2\nab", "jjxugg<C-v>j~<C-r>", "|1\n2\nab"),
+        ("|a\na\nab", "jjxugg<C-v>jra<C-r>", "|a\na\nab"),
+        // やり直せる
+        ("|ab", "xui<Esc><C-r>", "|b"),
+        ("|\nab", "jxukD<C-r>", "\n|b"),
+        ("|\nab", "jxukdiw<C-r>", "\n|b"),
+        ("|ab", "xu:s/z/y/<CR><C-r>", "|b"),
+        ("|ab", "xuyy<C-r>", "|b"),
+        ("ab\n|ab", "xuk:m0<CR><C-r>", "ab\n|b"),
+        ("ab\n|ab", "xu:m1<CR><C-r>", "ab\n|b"),
+        // 何も変えない段は作らない（`u` は前の変更を戻す）
+        ("|ab", "x<<u", "|ab"),
+    ]);
+}
+
 /// 字下げだけの行の `cc` `S` は何も変えないが、段はそこから始まる（抜けて字下げを消しても、打っても、`cc` の
 /// カーソルへ戻る。Neovim は変える前に段を始める）
 #[test]

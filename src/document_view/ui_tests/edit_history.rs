@@ -888,6 +888,19 @@ fn norm_x_u_undoes_only_its_own_change(cx: &mut TestAppContext) {
     );
 }
 
+/// Vim の何も変えない変更（同じ文字への `r`、行頭の `d0`。`.` で繰り返しても）のあとは、やり直せない（Neovim は
+/// 何も変えなくても段を作り、やり直せる段を捨てる）。何も打たない入力のあとは、やり直せる
+#[gpui_kit::test]
+fn vim_change_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\n", |_| {});
+    for typed in ["xura<c-r>", "xud0<c-r>", ":s/b/x/<enter>u.<c-r>"] {
+        keys(cx, typed);
+        assert_eq!(text(&view, cx), "ab\n", "{typed}");
+    }
+    keys(cx, "xui<esc><c-r>");
+    assert_eq!(text(&view, cx), "b\n");
+}
+
 /// 別の行の `:2norm xu` も、その行の `x` だけを戻す（前の行の `x` の位置に文字を入れない）
 #[gpui_kit::test]
 fn norm_x_u_on_another_line(cx: &mut TestAppContext) {
