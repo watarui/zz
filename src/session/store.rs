@@ -27,7 +27,8 @@
 //! - `session.json` が読めなかったときは（壊れていた・権限や入出力のエラーで読めなかった）、持ち主の終わった
 //!   持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移す（読めなかった
 //!   `session.json` が指していた本文を、次の書き出しで消さず、`session.json` も上書きしない）。
-//!   `session.json` を移せなければ本文だけを移して続ける
+//!   `session.json` を移せなければ本文だけを移して続ける。持ち分を移せなければ、`lock` を消して `lock` のない
+//!   持ち分にする
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
 //!   持ち分のものでなければ写す）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
@@ -420,7 +421,7 @@ impl Store {
     }
 
     /// `session.json` が読めなかった: 持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
-    /// `session.json` が指していたかもしれない本文を、次の書き出しで消さない）
+    /// `session.json` が指していたかもしれない本文を、次の書き出しで消さない。移せなければ `lock` のない持ち分にする）
     fn keep_texts_aside(&self) {
         let own = self.owner.as_ref().map(|owner| owner.name.as_str());
         let kept = self.folder.with_file_name(BROKEN_FOLDER);
@@ -435,7 +436,16 @@ impl Store {
                 Ok(()) => {
                     log::warn!("kept the saved texts of the unreadable session in {BROKEN_FOLDER}");
                 }
-                Err(error) => log::warn!("cannot keep the saved texts aside: {error}"),
+                // 移せなければ `lock` を消して、`lock` のない持ち分にする（どの zz の書き出しも消さない。どの
+                // `session.json` も指さないまま 30 日たったら片付ける）
+                Err(error) => {
+                    log::warn!(
+                        "cannot keep the saved texts aside, so they are left without the lock: {error}"
+                    );
+                    if let Err(error) = std::fs::remove_file(dir.join(LOCK)) {
+                        log::warn!("cannot remove the lock of the saved texts: {error}");
+                    }
+                }
             }
         }
     }

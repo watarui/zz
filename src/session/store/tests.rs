@@ -1095,3 +1095,33 @@ fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
     drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `session.json` が読めなかったときに持ち分を `session.broken/` へ移せなければ、`lock` のない持ち分にして、
+/// どの zz の書き出しでも消さない
+#[test]
+fn texts_that_cannot_be_kept_aside_are_not_removed() {
+    let dir = temp_dir("unmovable-owner");
+    let mut finished = Store::new(&dir);
+    finished
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    drop(finished);
+    // session.broken がフォルダでないので、移せない
+    std::fs::write(dir.join(BROKEN_FOLDER), "not a folder").unwrap();
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    let mut next = Store::new(&dir);
+    assert!(next.load(&languages()).is_err());
+    assert!(!precious.with_file_name(LOCK).exists());
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    drop(next);
+    // 次の起動でも消さない
+    let mut last = Store::new(&dir);
+    assert!(last.load(&languages()).unwrap().is_some());
+    last.persist(&session(vec![untitled(3, live("newer", 3, 0))]))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "precious");
+    drop(last);
+    std::fs::remove_dir_all(dir).unwrap();
+}
