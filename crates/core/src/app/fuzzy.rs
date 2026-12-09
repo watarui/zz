@@ -65,9 +65,11 @@ pub struct FuzzyMatch {
     pub positions: Vec<(usize, usize)>,
 }
 
+#[cfg(test)]
 impl FuzzyMatch {
-    /// `text` 番目の文字列で一致した文字の位置（バイト。昇順）
-    pub fn positions_in(&self, text: usize) -> impl Iterator<Item = usize> + '_ {
+    /// `text` 番目の文字列で一致した文字の位置（バイト。昇順）。製品は [`FuzzyMatch::positions`] を [`emphasis`] に
+    /// 渡す。テストで、一致した文字を文字列ごとに拾うのに使う
+    pub(crate) fn positions_in(&self, text: usize) -> impl Iterator<Item = usize> + '_ {
         self.positions
             .iter()
             .filter(move |(at_text, _)| *at_text == text)
