@@ -160,6 +160,9 @@ keys = ":w<CR>"
 wait_log = "file.saved name=note.md bytes=114"
 
 [[step]]
+log = "document.handled"
+
+[[step]]
 keys.linux = "<C-S-p>"
 keys.mac = "<D-S-p>"
 

@@ -6,7 +6,7 @@ use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::{TABLE, message, open, table, text};
-use crate::test_support::keys;
+use crate::test_support::{LogLine, capture_log, keys};
 
 /// 定義ファイルのルールで色を付ける言語（Config）でも、描けて、編集できる
 #[gpui_kit::test]
@@ -258,6 +258,54 @@ fn reloaded_definition_replaces_the_open_tab_language(cx: &mut TestAppContext) {
     // 編集もできる
     keys(cx, "x");
     assert_eq!(text(&view, cx), "=1\n");
+}
+
+/// 文書の Event → Effect の行（`document.handled`）: 状態が変わる Event（言語を選ぶ）は debug に書き、打つたび・
+/// 動くたびに来るもの（テキストが変わった・カーソルが動いた）は trace にだけ書く
+#[gpui_kit::test]
+fn choosing_a_language_is_logged_at_debug_and_typing_only_at_trace(cx: &mut TestAppContext) {
+    use zz_core::app::document::{DocumentEvent, LanguageChoice};
+
+    let handled = |lines: &[LogLine], level: log::Level| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.level == level && line.text.starts_with("document.handled "))
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let (view, cx) = open(cx, "a.txt", "one\n", |_| {});
+    let typed = capture_log(|| keys(cx, "ix<esc>"));
+    assert_eq!(text(&view, cx), "xone\n");
+    // 開いたときに裏で読んだもの（ディスクの印・git の状態）は、届いたここで debug に書く
+    let debug = handled(&typed, log::Level::Debug);
+    let trace = handled(&typed, log::Level::Trace);
+    for event in ["TextChanged(", "CursorMoved("] {
+        let head = format!("document.handled {event}");
+        assert!(
+            !debug.iter().any(|text| text.starts_with(&head)),
+            "{debug:#?}"
+        );
+        assert!(
+            trace.iter().any(|text| text.starts_with(&head)),
+            "{typed:#?}"
+        );
+    }
+    let rust = crate::languages::current().by_name("Rust").unwrap();
+    let chosen = capture_log(|| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let choice = LanguageChoice::of(&rust, false);
+                view.send_document(DocumentEvent::Choose(choice), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        handled(&chosen, log::Level::Debug),
+        [
+            "document.handled Choose(LanguageChoice { language: Language(Rust), layout: Plain }) -> [Highlight, Persist]"
+        ]
+    );
 }
 
 // MARK: 設定の読み直し

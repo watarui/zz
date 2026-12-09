@@ -148,10 +148,10 @@ pub fn file_value(path: &Path) -> String {
 }
 
 /// [`shape`] の上限（バイト）。超えた分は作らずに [`CUT`] を付ける
-const SHAPE_LIMIT: usize = 1024;
+pub(crate) const SHAPE_LIMIT: usize = 1024;
 
 /// [`shape`] が上限で切ったときに付ける印
-const CUT: &str = "…(cut)";
+pub(crate) const CUT: &str = "…(cut)";
 
 /// 型の Debug の形（`{:?}`）を、上限つきで 1 行の文字列にする。Event → Effect の行（`<機能>.handled`）に書く形。
 ///

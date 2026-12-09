@@ -141,14 +141,40 @@ impl DocumentView {
         }
     }
 
-    /// 付帯情報の状態機械に起きたことを渡し、返った依頼を当てる
+    /// 付帯情報の状態機械に起きたことを渡し、返った依頼を当てる。
+    ///
+    /// Event → Effect の行（`document.handled`）を書く。打つたび・動くたびに来るもの（テキストが変わった・カーソルが
+    /// 動いた）は trace だけ、ほかは debug。Event は渡すと無くなるので、形は渡す前に取る（書かない細かさなら作らない。
+    /// 読んだ本文の全部を持つ `Loaded` も、形は上限で切れる）
     pub fn send_document(
         &mut self,
         event: DocumentEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for effect in self.document.handle(event, &self.config) {
+        let quiet = matches!(
+            event,
+            DocumentEvent::TextChanged(_) | DocumentEvent::CursorMoved(_)
+        );
+        let level = if quiet {
+            log::Level::Trace
+        } else {
+            log::Level::Debug
+        };
+        let shown = crate::logger::shape_at(level, &event);
+        let effects = self.document.handle(event, &self.config);
+        match shown {
+            Some(event) if quiet => log::trace!(
+                "document.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            Some(event) => log::debug!(
+                "document.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            None => {}
+        }
+        for effect in effects {
             match effect {
                 DocumentEffect::TurnOffSoftWrap => self.turn_off_soft_wrap(window, cx),
                 // ファイルを読み直した中身で全体を置き換える（読み取り専用でも通す。Insert モードで打っている途中

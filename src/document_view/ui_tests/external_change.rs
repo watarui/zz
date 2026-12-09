@@ -308,6 +308,38 @@ fn revert_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
     assert_eq!(host.stamps(path) - before, 1);
 }
 
+/// 読んだ本文の全部を持つ Event（`:e!` の `Loaded`）でも、Event → Effect の行（`document.handled`）は、Event と
+/// Effect のそれぞれが上限で切れ、本文の長さに比例して伸びない
+#[gpui_kit::test]
+fn the_handled_line_of_a_large_reading_is_cut_at_the_limit(cx: &mut TestAppContext) {
+    use crate::logger::{CUT, SHAPE_LIMIT};
+
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let long = format!("{}\n", "0123456789".repeat(10)).repeat(2000);
+    host.write_file("/w/a.txt", &long);
+    let lines = capture_log(|| keys(cx, ":e!<enter>"));
+    assert_eq!(text(&view, cx), long);
+    let loaded: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("document.handled Loaded "))
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(loaded.len(), 1, "{lines:#?}");
+    let (event, effects) = loaded[0]
+        .strip_prefix("document.handled ")
+        .and_then(|shown| shown.split_once(" -> "))
+        .expect("Event と Effect の形");
+    for shown in [event, effects] {
+        assert!(shown.ends_with(CUT), "上限で切れていない: {shown}");
+        assert!(
+            shown.len() - CUT.len() <= SHAPE_LIMIT,
+            "{} バイト",
+            shown.len()
+        );
+    }
+}
+
 /// 設定ファイルのタブも同じく止める（ほかのエディタで書き換えた設定を、古い中身で上書きしない）
 #[gpui_kit::test]
 fn the_settings_file_is_guarded_the_same_way(cx: &mut TestAppContext) {
