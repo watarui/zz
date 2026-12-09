@@ -1,4 +1,5 @@
-//! やめた名前が、Core と Shell のコードに戻ってこないことを、ソースを読んで確かめる（層のテストと同じ作り）。
+//! やめた名前が、Core・Shell・場面（`zz-scene`）・`xtask` のコードに戻ってこないことを、ソースを読んで確かめる
+//! （層のテストと同じ作り。crate を足しても `crates` の下なら見る）。
 //!
 //! 見るのは識別子だけ。コメントと文字列は見ない（ソースの読み方は `zz_core::layering` の `code_only`。
 //! 文字列は UI の文言のテストで見る）。テストのコードも見る（名前は製品と揃える）。
@@ -331,11 +332,12 @@ fn is_retired(identifier: &str, retired: &str, current: &str) -> bool {
     })
 }
 
-/// Core と Shell の `.rs` すべて
+/// `crates` の下（Core・場面）と Shell・`xtask` の `.rs` すべて
 fn source_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    rust_files(&root.join("crates/core/src"), &mut files);
+    rust_files(&root.join("crates"), &mut files);
     rust_files(&root.join("src"), &mut files);
+    rust_files(&root.join("xtask/src"), &mut files);
     assert!(
         files.len() > 300,
         "ソースをたどれていない（{} 個）",
