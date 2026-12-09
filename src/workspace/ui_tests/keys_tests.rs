@@ -27,7 +27,7 @@ const HEADING: &str = "# Keys\n";
 fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let text = selected_document_text(workspace, cx).unwrap_or_default();
     assert!(text.starts_with(HEADING), "{}", &text[..text.len().min(80)]);
-    let (language, access, preview, message) = workspace.read_with(cx, |workspace, cx| {
+    let (language, access, preview, notice) = workspace.read_with(cx, |workspace, cx| {
         let view = workspace
             .selected_document()
             .expect("a document tab")
@@ -37,13 +37,13 @@ fn assert_keys_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
             snapshot.language.name().to_string(),
             snapshot.access,
             snapshot.options.preview,
-            view.shown_message(),
+            view.notice_text().map(str::to_string),
         )
     });
     assert_eq!(language, "Markdown");
     assert_eq!(access, Access::ReadOnly);
     assert_eq!(preview, Override::On, "台帳はプレビューで開く");
-    assert_eq!(message, None, "開いただけで知らせない");
+    assert_eq!(notice, None, "開いただけで知らせない");
 }
 
 /// パレットの `zz: show keys` は、台帳を読むだけの Markdown の新しいタブで開く（読み取り専用にした知らせは

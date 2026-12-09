@@ -569,12 +569,6 @@ impl DocumentView {
         self.cursor.started()
     }
 
-    /// テストが読む、ステータスバーに出ている知らせ
-    #[cfg(test)]
-    pub fn shown_message(&self) -> Option<String> {
-        self.notices.text().map(str::to_string)
-    }
-
     /// テストが失敗したときに読む、今の状態の要約（モード・カーソル・選択・見えている行・表・知らせ・テキスト）
     #[cfg(test)]
     pub fn summary(&self, cx: &App) -> String {

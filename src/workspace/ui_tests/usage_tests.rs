@@ -109,7 +109,7 @@ fn open_file<'a>(
 fn usage_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     let text = selected_document_text(workspace, cx).unwrap_or_default();
     assert!(text.starts_with(HEADING), "{}", &text[..text.len().min(80)]);
-    let (language, access, preview, message) = workspace.read_with(cx, |workspace, cx| {
+    let (language, access, preview, notice) = workspace.read_with(cx, |workspace, cx| {
         let view = workspace
             .selected_document()
             .expect("a document tab")
@@ -119,13 +119,13 @@ fn usage_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Strin
             snapshot.language.name().to_string(),
             snapshot.access,
             snapshot.options.preview,
-            view.shown_message(),
+            view.notice_text().map(str::to_string),
         )
     });
     assert_eq!(language, "Markdown");
     assert_eq!(access, Access::ReadOnly);
     assert_eq!(preview, Override::On, "表はプレビューで開く");
-    assert_eq!(message, None, "開いただけで知らせない");
+    assert_eq!(notice, None, "開いただけで知らせない");
     text
 }
 

@@ -218,11 +218,11 @@ fn diff_with_a_missing_file_is_reported_instead_of_opened(cx: &mut TestAppContex
 }
 
 /// 選んでいるタブのステータスバーに出ている知らせ（差分のタブなら `None`）
-fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()
-            .and_then(|view| view.read(cx).shown_message())
+            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
     })
 }
 
@@ -245,7 +245,7 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
 }
 
 /// 開けなかった差分のあとの差分が開けても、知らせは消えない（始めの無題のタブを閉じない）
@@ -266,7 +266,7 @@ fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppCon
     assert_eq!(selected(&workspace, cx), 1);
     // 2 つの失敗をまとめて出す
     assert_eq!(failures.len(), 2, "{failures:?}");
-    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
 }
 
 /// 起動のときの問題（設定ファイルの誤りなど）も、差分を開いたあとに見える
@@ -298,7 +298,7 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some("config.toml: bad value")
     );
 }
@@ -555,7 +555,7 @@ fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
     let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
 }
 
 /// 渡したファイルがどれも開けなければ、無題のタブを残して、そこで知らせる（タブを 0 にしない）
@@ -566,7 +566,7 @@ fn the_untitled_tab_stays_if_no_argument_opens(cx: &mut TestAppContext) {
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert_eq!(selected_path(&workspace, cx), None);
     assert_eq!(failures.len(), 2, "{failures:?}");
-    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
 }
 
 /// 引数なしの起動は今までどおり、無題のタブ 1 つ
@@ -636,7 +636,7 @@ fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContex
     let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
 }
 
 /// 引数なしの起動では、戻した空の無題のタブをそのまま残す
@@ -743,7 +743,7 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
         failures[0].starts_with("Cannot open /w/gone.txt: "),
         "{failures:?}"
     );
-    assert_eq!(shown_message(&workspace, cx), failures.first().cloned());
+    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
 }
 
 /// 渡されたパスは、名前のまま開く（引数と違い、末尾の `:行` を位置として読まない。Finder が渡すのは実際のファイル）
@@ -757,9 +757,9 @@ fn a_handed_name_is_not_read_as_a_position(cx: &mut TestAppContext) {
     let (workspace, cx, _) = launch_handed(cx, &host, None, receiver);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert!(
-        shown_message(&workspace, cx).is_some_and(|text| text.starts_with("Cannot open /w/a:2: ")),
+        notice_text(&workspace, cx).is_some_and(|text| text.starts_with("Cannot open /w/a:2: ")),
         "{:?}",
-        shown_message(&workspace, cx)
+        notice_text(&workspace, cx)
     );
 }
 
@@ -815,7 +815,7 @@ fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
         "{failures:?}"
     );
     // 2 つの失敗をまとめて出す
-    assert_eq!(shown_message(&workspace, cx), Some(failures.join(" / ")));
+    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
 }
 
 /// 起動のときの問題（設定ファイルの誤りなど）も、引数のファイルを開いたあとに、選んでいるタブで見える
@@ -842,12 +842,12 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(
-        shown_message(&workspace, cx),
+        notice_text(&workspace, cx),
         Some(format!("config.toml: bad value / {}", failures.join(" / ")))
     );
     // あとから開いたもの（起動の引数ではない）には、起動のときの問題を繰り返さない
     let later = open_arguments(&workspace, cx, &["/w/missing.txt"]);
-    assert_eq!(shown_message(&workspace, cx), later.first().cloned());
+    assert_eq!(notice_text(&workspace, cx), later.first().cloned());
 }
 
 // ---- 見える所 ----

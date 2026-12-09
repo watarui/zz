@@ -241,6 +241,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("SHEET_EX_COMMANDS", "TABLE_EX_COMMANDS"),
     ("sheet_ex", "table_ex"),
     ("sheet_command", "ex"),
+    // 知らせは `message` と呼ばない。テストが知らせの文を読む口は 1 つ
+    ("shown_message", "notice_text"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）

@@ -35,11 +35,11 @@ const CHANGED_ELSEWHERE_VIM: &str =
 const ELSEWHERE: &[u8] = b"from vim\n";
 
 /// 選んでいるタブのステータスバーに出ている知らせ
-fn shown_message(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+fn notice_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()
-            .and_then(|view| view.read(cx).shown_message())
+            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
     })
 }
 
@@ -74,7 +74,7 @@ fn without_vim_the_save_key_and_the_menu_stop_and_the_palette_overwrites(cx: &mu
     press(cx, &primary("s"));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_PLAIN)
     );
     act(cx, Save);
@@ -171,7 +171,7 @@ fn a_restored_tab_is_guarded_from_when_it_was_restored(cx: &mut TestAppContext) 
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -200,13 +200,13 @@ fn a_restored_tab_with_unsaved_changes_is_guarded_before_it_is_selected(cx: &mut
     );
     // 選んだときに気づいて知らせる（読み直さない）
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     act(cx, Save);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -254,7 +254,7 @@ fn a_file_changed_while_zz_was_closed_is_noticed_at_the_next_start(cx: &mut Test
         Some("ef\n")
     );
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     run_command(cx, "wa");
@@ -276,7 +276,7 @@ fn a_file_changed_while_zz_was_closed_is_noticed_at_the_next_start(cx: &mut Test
         Some("bc\n")
     );
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -305,7 +305,7 @@ fn a_saved_file_changed_while_zz_was_closed_is_read_silently_at_the_next_start(
         selected_document_text(&workspace, cx).as_deref(),
         Some("b from vim\n")
     );
-    assert_eq!(shown_message(&workspace, cx), None);
+    assert_eq!(notice_text(&workspace, cx), None);
     input(cx, "x");
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b" from vim\n"[..]));
@@ -314,7 +314,7 @@ fn a_saved_file_changed_while_zz_was_closed_is_read_silently_at_the_next_start(
         selected_document_text(&workspace, cx).as_deref(),
         Some("a from vim\n")
     );
-    assert_eq!(shown_message(&workspace, cx), None);
+    assert_eq!(notice_text(&workspace, cx), None);
     input(cx, "x");
     run_command(cx, "w");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b" from vim\n"[..]));
@@ -374,7 +374,7 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
         Some("b from vim\n")
     );
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some("Reloaded: the file was changed elsewhere")
     );
     assert_eq!(host.loads(Path::new("/w/a.txt")), a_loads);
@@ -385,7 +385,7 @@ fn returning_to_the_window_checks_the_selected_tab_and_selecting_checks_the_othe
         Some("bc\n")
     );
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
@@ -407,7 +407,7 @@ fn write_from_the_command_line_does_not_wait_for_the_check_and_does_not_overwrit
     assert_eq!(host.stamps(Path::new("/w/a.txt")) - stamps, 2);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
     while host.release_background() > 0 {
@@ -437,7 +437,7 @@ fn a_diff_tab_is_not_checked(cx: &mut TestAppContext) {
 
     input(cx, "gT");
     assert_eq!(
-        shown_message(&workspace, cx).as_deref(),
+        notice_text(&workspace, cx).as_deref(),
         Some(CHANGED_ELSEWHERE_VIM)
     );
 }
