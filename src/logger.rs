@@ -144,6 +144,96 @@ pub fn file_value(path: &Path) -> String {
     value(name_of(path))
 }
 
+/// [`shape`] の上限（バイト）。超えた分は作らずに [`CUT`] を付ける
+const SHAPE_LIMIT: usize = 1024;
+
+/// [`shape`] が上限で切ったときに付ける印
+const CUT: &str = "…(cut)";
+
+/// 型の Debug の形（`{:?}`）を、上限つきで 1 行の文字列にする。Event → Effect の行（`<機能>.handled`）に書く形。
+///
+/// 上限（[`SHAPE_LIMIT`]）を超えた所で書式を止めるので、行ごとの `Vec` や 2 万個の範囲の残りの Debug は作らない。
+/// 切るのは文字の境目で、切ったら [`CUT`] を付ける。改行は `\n`・`\r` と書いて 1 行にする
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Event → Effect の行に掛ける口を先に作った。呼ぶ側はまだない（テストは使う）"
+    )
+)]
+pub fn shape(value: &impl std::fmt::Debug) -> String {
+    shape_within(value, SHAPE_LIMIT)
+}
+
+/// その細かさの行を書くときだけ [`shape`] を作る（書かないなら `None` で、Debug を作らない）。Event は `handle` に
+/// 渡すと無くなるので、渡す前に形を取っておく
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Event → Effect の行に掛ける口を先に作った。呼ぶ側はまだない（テストは使う）"
+    )
+)]
+pub fn shape_at(level: Level, value: &impl std::fmt::Debug) -> Option<String> {
+    log::log_enabled!(level).then(|| shape(value))
+}
+
+/// `value` の Debug の形を、`limit` バイトまでで作る（[`shape`]）
+fn shape_within(value: &impl std::fmt::Debug, limit: usize) -> String {
+    let mut shaped = Bounded {
+        text: String::new(),
+        limit,
+        cut: false,
+    };
+    // 上限で止めたときと、型の Debug が自分で失敗したときは `Err`。止めたときだけ印を付ける
+    let _ = std::fmt::write(&mut shaped, format_args!("{value:?}"));
+    if shaped.cut {
+        shaped.text.push_str(CUT);
+    }
+    shaped.text
+}
+
+/// [`shape`] の書き先: `limit` バイトを超える分が来たら、収まる所までを文字の境目で書いて `Err` を返す
+/// （書式はそこで止まり、残りの欄の Debug を作らない）
+struct Bounded {
+    text: String,
+    limit: usize,
+    cut: bool,
+}
+
+impl Bounded {
+    fn push(&mut self, piece: &str) -> std::fmt::Result {
+        let room = self.limit - self.text.len();
+        if piece.len() <= room {
+            self.text.push_str(piece);
+            return Ok(());
+        }
+        let mut end = room;
+        while !piece.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.text.push_str(&piece[..end]);
+        self.cut = true;
+        Err(std::fmt::Error)
+    }
+}
+
+impl std::fmt::Write for Bounded {
+    fn write_str(&mut self, mut rest: &str) -> std::fmt::Result {
+        // 型の Debug が改行をそのまま書いても、ログの行は 1 行で終える
+        while let Some(at) = rest.find(['\n', '\r']) {
+            self.push(&rest[..at])?;
+            self.push(if rest.as_bytes()[at] == b'\n' {
+                "\\n"
+            } else {
+                "\\r"
+            })?;
+            rest = &rest[at + 1..];
+        }
+        self.push(rest)
+    }
+}
+
 /// ログの行の頭の機能の名前（`<機能>.<出来事>` の `<機能>`。用語の表の英語の名前を `snake_case` にしたもの）。
 /// 名前のテスト（`log_names_tests`）が、`src/` のログの行がどれもこの名前のどれかで始まることと、この名前が
 /// どれもどこかの行で使われていることを確かめる。機能を足したら 1 行足す
@@ -408,5 +498,86 @@ mod tests {
     fn file_names_count_back_from_the_current_log() {
         assert_eq!(file_name(0), "zz.log");
         assert_eq!(file_name(2), "zz.2.log");
+    }
+
+    /// Debug を作った回数を数える型（[`shape`] が上限で書式を止めることを見る）
+    struct Counted<'a>(&'a std::cell::Cell<usize>);
+
+    impl std::fmt::Debug for Counted<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.set(self.0.get() + 1);
+            f.write_str("Counted")
+        }
+    }
+
+    #[test]
+    fn a_short_shape_is_the_debug_form_as_it_is() {
+        let value = (Some("a b"), vec![1, 2], 'x');
+        assert_eq!(shape(&value), format!("{value:?}"));
+        assert_eq!(shape(&""), "\"\"");
+    }
+
+    #[test]
+    fn a_long_shape_is_cut_at_the_limit() {
+        let shaped = shape(&"x".repeat(5000));
+        assert_eq!(
+            shaped,
+            format!("\"{}{CUT}", "x".repeat(SHAPE_LIMIT - 1)),
+            "頭の引用符を入れて上限のバイトまで"
+        );
+        // ちょうど上限に収まるものは切らない
+        let fits = "y".repeat(SHAPE_LIMIT - 2);
+        assert_eq!(shape(&fits), format!("{fits:?}"));
+        assert!(shape(&format!("{fits}y")).ends_with(CUT));
+    }
+
+    #[test]
+    fn a_shape_is_cut_between_characters() {
+        // `"`（1 バイト）と `あ`（3 バイト）のあと、2 つ目の `あ` の途中が上限
+        assert_eq!(shape_within(&"あああ", 5), format!("\"あ{CUT}"));
+        assert_eq!(shape_within(&"あああ", 4), format!("\"あ{CUT}"));
+        assert_eq!(shape_within(&"あああ", 3), format!("\"{CUT}"));
+        // 上限の長さでも、切る所は文字の境目（1 + 2 + 3 × 340 = 1023 バイトで、次の `あ` は入らない）
+        let shaped = shape(&format!("ab{}", "あ".repeat(2000)));
+        let kept = shaped.strip_suffix(CUT).unwrap();
+        assert_eq!(kept.len(), SHAPE_LIMIT - 1);
+        assert!(kept.ends_with('あ'));
+    }
+
+    #[test]
+    fn a_cut_shape_does_not_make_the_rest() {
+        let calls = std::cell::Cell::new(0);
+        let many: Vec<Counted> = (0..100_000).map(|_| Counted(&calls)).collect();
+        let shaped = shape(&many);
+        assert!(shaped.starts_with("[Counted, Counted"));
+        assert!(shaped.ends_with(CUT));
+        // 1 つの形は 7 バイト以上なので、上限までに作るのはそれだけ（10 万個の全部は作らない）
+        assert!(
+            calls.get() <= SHAPE_LIMIT / "Counted".len() + 1,
+            "{} 個の Debug を作った",
+            calls.get()
+        );
+    }
+
+    #[test]
+    fn a_shape_is_one_line() {
+        struct Lines;
+        impl std::fmt::Debug for Lines {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("first\nsecond\r\nthird")
+            }
+        }
+        assert_eq!(shape(&Lines), "first\\nsecond\\r\\nthird");
+        // 改行を書いた分も上限に数える
+        assert_eq!(shape_within(&Lines, 7), format!("first\\n{CUT}"));
+    }
+
+    #[test]
+    fn a_shape_at_a_level_not_written_is_not_made() {
+        // このスレッドではログを捕まえていないので、どの細かさも書かない
+        let calls = std::cell::Cell::new(0);
+        assert_eq!(shape_at(Level::Error, &Counted(&calls)), None);
+        assert_eq!(shape_at(Level::Trace, &Counted(&calls)), None);
+        assert_eq!(calls.get(), 0);
     }
 }
