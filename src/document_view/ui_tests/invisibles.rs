@@ -62,7 +62,7 @@ fn cells(
 ) -> Option<Vec<BlankCell>> {
     cx.update(|window, cx| {
         let space = shape(window, " ", gpui_kit::Hsla::default(), cx).width;
-        blank_cells(view.read(cx).editor.read(cx), blank, space)
+        blank_cells(view.read(cx).editor.read(cx), &[blank], space)
     })
 }
 
@@ -101,16 +101,18 @@ fn showing_invisibles_frames_full_width_spaces_and_control_characters(cx: &mut T
     assert_eq!(framed(&view, cx), [1..4, 5..6]);
 }
 
+/// 不可視文字は、開いたときから見せる（見せるかどうかの設定はない。`:set nolist`・メニューでタブごとに隠す）
 #[gpui_kit::test]
-fn invisibles_on_in_the_settings_are_framed_when_the_file_opens(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", MIXED, |config| config.invisibles.show = true);
+fn invisibles_are_framed_when_the_file_opens(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", MIXED, |_| {});
     wait_for_marks(cx);
     assert_eq!(framed(&view, cx), [1..4, 5..6]);
+    assert!(draws_newline_marks(&view, cx));
 }
 
 #[gpui_kit::test]
 fn frames_follow_the_text_after_a_short_pause(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "ab\n", |config| config.invisibles.show = true);
+    let (view, cx) = open(cx, "a.txt", "ab\n", |_| {});
     keys(cx, "i\u{3000}<esc>");
     wait_for_marks(cx);
     assert_eq!(framed(&view, cx), [0..3]);
@@ -121,7 +123,7 @@ fn frames_follow_the_text_after_a_short_pause(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn hiding_invisibles_removes_the_frames_at_once(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", MIXED, |config| config.invisibles.show = true);
+    let (view, cx) = open(cx, "a.txt", MIXED, |_| {});
     wait_for_marks(cx);
     keys(cx, ":set nolist<enter>");
     assert_eq!(framed(&view, cx), [0usize..0; 0]);
@@ -134,13 +136,11 @@ fn hiding_invisibles_removes_the_frames_at_once(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_settings_choose_which_kinds_are_framed(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", MIXED, |config| {
-        config.invisibles.show = true;
         config.invisibles.full_width_space = false;
     });
     wait_for_marks(cx);
     assert_eq!(framed(&view, cx), [5..6]);
     let mut config = AppConfig::default();
-    config.invisibles.show = true;
     config.invisibles.control = false;
     set_config(&view, cx, config);
     wait_for_marks(cx);
@@ -150,48 +150,39 @@ fn the_settings_choose_which_kinds_are_framed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn newline_marks_are_drawn_only_while_invisibles_are_shown(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |_| {});
-    assert!(!draws_newline_marks(&view, cx));
-    keys(cx, ":set list<enter>");
     assert!(draws_newline_marks(&view, cx));
     keys(cx, ":set nolist<enter>");
     assert!(!draws_newline_marks(&view, cx));
+    keys(cx, ":set list<enter>");
+    assert!(draws_newline_marks(&view, cx));
 }
 
 #[gpui_kit::test]
 fn newline_marks_can_be_turned_off_in_the_settings(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "ab\ncd\n", |config| {
-        config.invisibles.show = true;
         config.invisibles.newline = false;
     });
     assert!(!draws_newline_marks(&view, cx));
 }
 
-/// スペースとタブの記号をエディタコンポーネントに描かせているか
-fn editor_draws_blanks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |view, _| view.applied.whitespaces())
-}
-
-/// スペースとタブの両方を描くときはエディタコンポーネントに任せ、片方だけのときに重ねて描く
+/// スペースとタブは、設定で選んだ種類の記号を重ねて描く（両方でも片方だけでも。エディタコンポーネントには
+/// 描かせない）
 #[gpui_kit::test]
-fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, "a.txt", "a b\tc\n", |config| {
-        config.invisibles.show = true;
-    });
-    assert!(editor_draws_blanks(&view, cx));
-    assert!(!draws_blank_marks(&view, cx));
+fn spaces_and_tabs_are_drawn_over_the_editor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a b\tc\n", |_| {});
+    assert!(draws_blank_marks(&view, cx));
+    assert_cells(&view, cx, Blank::Space, &[1..2]);
+    assert_cells(&view, cx, Blank::Tab, &[3..4]);
     let only = |space, tab| {
         let mut config = AppConfig::default();
-        config.invisibles.show = true;
         config.invisibles.space = space;
         config.invisibles.tab = tab;
         config
     };
     set_config(&view, cx, only(false, true));
-    assert!(!editor_draws_blanks(&view, cx));
     assert!(draws_blank_marks(&view, cx));
     assert_cells(&view, cx, Blank::Tab, &[3..4]);
     set_config(&view, cx, only(true, false));
-    assert!(!editor_draws_blanks(&view, cx));
     assert!(draws_blank_marks(&view, cx));
     assert_cells(&view, cx, Blank::Space, &[1..2]);
     // 隠すと描かない
@@ -199,13 +190,22 @@ fn one_of_spaces_and_tabs_is_drawn_over_the_editor(cx: &mut TestAppContext) {
     assert!(!draws_blank_marks(&view, cx));
     set_config(&view, cx, only(false, false));
     keys(cx, ":set list<enter>");
-    assert!(!editor_draws_blanks(&view, cx));
     assert!(!draws_blank_marks(&view, cx));
-    // 両方に戻すとエディタコンポーネントに任せ、隠せば任せない
-    set_config(&view, cx, only(true, true));
-    assert!(editor_draws_blanks(&view, cx));
-    keys(cx, ":set nolist<enter>");
-    assert!(!editor_draws_blanks(&view, cx));
+}
+
+/// 既定（不可視文字を見せる）で、折り返さない長い 1 行を開いても、記号は見えている所の分だけ（固まらない）
+#[gpui_kit::test]
+fn a_long_unwrapped_line_opens_with_the_invisibles_shown(cx: &mut TestAppContext) {
+    let text = format!("{}\n", "fox\tbar ".repeat(20_000));
+    let (view, cx) = open(cx, "a.txt", &text, |config| config.editor.soft_wrap = false);
+    keys(cx, "$");
+    for blank in [Blank::Space, Blank::Tab] {
+        let cells = cells(&view, cx, blank).map(|cells| cells.len());
+        assert!(
+            cells.is_some_and(|cells| 0 < cells && cells < 1000),
+            "{blank:?}: {cells:?}"
+        );
+    }
 }
 
 /// 折り返した段の末尾に残るスペースにも、その段の中に 1 字分の場所がある（次の段の頭にかからない）
@@ -214,7 +214,6 @@ fn a_space_at_the_end_of_a_wrapped_row_has_its_own_cell(cx: &mut TestAppContext)
     let text = format!("{}\n", "abcd ".repeat(200));
     let (view, cx) = open(cx, "a.txt", &text, |config| {
         config.editor.soft_wrap = true;
-        config.invisibles.show = true;
         config.invisibles.tab = false;
     });
     let (line_height, rows) = view.read_with(cx, |view, cx| {
@@ -243,7 +242,6 @@ fn a_tab_partly_hidden_at_the_left_edge_is_not_drawn_over_the_line_numbers(
     let text = format!("ab\tc{}\n", "d".repeat(400));
     let (view, cx) = open(cx, "a.txt", &text, |config| {
         config.editor.soft_wrap = false;
-        config.invisibles.show = true;
         config.invisibles.space = false;
     });
     // 本文の左端と、タブの場所（まだ横にスクロールしていない）
@@ -266,7 +264,7 @@ fn a_tab_partly_hidden_at_the_left_edge_is_not_drawn_over_the_line_numbers(
     });
     let cells = cells(&view, cx, Blank::Tab).unwrap();
     assert_eq!(cells.len(), 1, "{cells:?}");
-    let BlankCell { cell, shown } = cells[0];
+    let BlankCell { cell, shown, .. } = cells[0];
     assert!(
         cell.left() < left,
         "タブは本文の左端より左から始まる: {cell:?}"
@@ -285,7 +283,6 @@ fn blank_marks_are_only_for_the_visible_part(cx: &mut TestAppContext) {
     let text = format!("{}\n", "a ".repeat(5000));
     let (view, cx) = open(cx, "a.txt", &text, |config| {
         config.editor.soft_wrap = false;
-        config.invisibles.show = true;
         config.invisibles.tab = false;
     });
     let cells = cells(&view, cx, Blank::Space).map(|cells| cells.len());

@@ -142,27 +142,35 @@ pub(super) fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
 /// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
 /// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）
 pub(super) fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
-    let input = state.input_bounds();
     let rows = state.visible_row_range()?;
+    let left = text_left(state, rows.start)?;
+    Some(visible_bytes_from(state, rows, left))
+}
+
+/// [`visible_bytes`] の、見えている行（`rows`）と本文の左端（`left`。[`text_left`]）を読んだあと。左端は
+/// 横にスクロールしていると探すのが重い（長い行の終わりの方では 1 回で数十ミリ秒）ので、読んだ所から渡す
+pub(super) fn visible_bytes_from(
+    state: &EditorState,
+    rows: Range<usize>,
+    left: Pixels,
+) -> Vec<(usize, Range<usize>)> {
+    let input = state.input_bounds();
     let at = |x, y| match state.hit_test(point(x, y))?.area {
         InputHitArea::Text { offset, .. } => Some(offset),
         _ => None,
     };
-    let left = text_left(state, rows.start)?;
     let right = input.right() - px(1.);
-    let shown = rows
-        .filter_map(|row| {
-            let bounds = state.row_bounds(row)?;
-            let top = bounds.top().max(input.top());
-            let bottom = bounds.bottom().min(input.bottom()) - px(1.);
-            if bottom < top {
-                return None;
-            }
-            let (start, end) = (at(left, top)?, at(right, bottom)?);
-            (start <= end).then_some((row, start..end.saturating_add(1)))
-        })
-        .collect();
-    Some(shown)
+    rows.filter_map(|row| {
+        let bounds = state.row_bounds(row)?;
+        let top = bounds.top().max(input.top());
+        let bottom = bounds.bottom().min(input.bottom()) - px(1.);
+        if bottom < top {
+            return None;
+        }
+        let (start, end) = (at(left, top)?, at(right, bottom)?);
+        (start <= end).then_some((row, start..end.saturating_add(1)))
+    })
+    .collect()
 }
 
 /// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）

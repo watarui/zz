@@ -239,7 +239,6 @@ fn read_cursor(r: &mut Reader, t: &Table, cursor: &mut CursorConfig) {
 }
 
 fn read_invisibles(r: &mut Reader, t: &Table, invisibles: &mut InvisiblesConfig) {
-    r.field(t, "invisibles.show", &mut invisibles.show, boolean);
     r.field(t, "invisibles.newline", &mut invisibles.newline, boolean);
     r.field(t, "invisibles.tab", &mut invisibles.tab, boolean);
     r.field(t, "invisibles.space", &mut invisibles.space, boolean);
@@ -687,7 +686,6 @@ blinking = "expand"
     #[test]
     fn line_number_and_invisibles_settings() {
         assert!(AppConfig::default().editor.line_numbers);
-        assert!(!AppConfig::default().invisibles.show);
         let outcome = parse(
             r##"
 [editor]
@@ -695,7 +693,6 @@ line_numbers = false
 wrap_at = "word"
 
 [invisibles]
-show = true
 newline = false
 tab = true
 space = false
@@ -716,7 +713,6 @@ color = "#808080"
         assert_eq!(
             outcome.config.invisibles,
             InvisiblesConfig {
-                show: true,
                 newline: false,
                 tab: true,
                 space: false,
@@ -725,9 +721,9 @@ color = "#808080"
                 color: Some(color("#808080")),
             }
         );
-        let invalid = parse("[invisibles]\nshow = \"yes\"\ncolor = \"gray\"").unwrap();
+        let invalid = parse("[invisibles]\nnewline = \"yes\"\ncolor = \"gray\"").unwrap();
         assert_eq!(invalid.config.invisibles, InvisiblesConfig::default());
-        assert_eq!(keys(&invalid), ["invisibles.show", "invisibles.color"]);
+        assert_eq!(keys(&invalid), ["invisibles.newline", "invisibles.color"]);
     }
 
     /// キーの流儀は一番上の `keymap`。書かなければ Vim、知らない値も Vim（知らせる）

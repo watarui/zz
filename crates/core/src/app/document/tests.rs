@@ -413,7 +413,7 @@ fn view_options_are_per_tab_and_survive_config_reload() {
     );
 
     assert!(document.shows_line_numbers(&config));
-    assert!(!document.shows_invisibles(&config));
+    assert!(document.shows_invisibles(), "開いたタブではいつも見せる");
     document.handle(
         DocumentEvent::SetOption(VimOption::LineNumbers, Toggle::Off),
         &config,
@@ -423,7 +423,7 @@ fn view_options_are_per_tab_and_survive_config_reload() {
         &config,
     );
     assert!(!document.shows_line_numbers(&config));
-    assert!(document.shows_invisibles(&config));
+    assert!(!document.shows_invisibles());
 }
 
 #[test]

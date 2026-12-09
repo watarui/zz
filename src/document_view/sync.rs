@@ -8,7 +8,6 @@
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent, DocumentNotice};
 use zz_core::config::AppConfig;
-use zz_core::layout::invisibles::Blanks;
 use zz_core::syntax::Language;
 
 use super::editor::{TextChange, indent_guides, tab_size};
@@ -17,10 +16,6 @@ use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "エディタコンポーネントに入れたオンとオフ（折り返し・インデントの線・スペースとタブの記号）と、折り返しを待っているかを、それぞれ覚える"
-)]
 pub(super) struct Applied {
     /// 折り返すかどうか
     soft_wrap: bool,
@@ -28,8 +23,6 @@ pub(super) struct Applied {
     waiting_soft_wrap: bool,
     /// インデントの線を出すかどうか（言語で決める）
     indent_guides: bool,
-    /// スペースとタブの記号をエディタコンポーネントに描かせるかどうか（両方を見せるときだけ）
-    whitespaces: bool,
     /// ハイライトに設定している言語
     language: Language,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
@@ -51,8 +44,6 @@ impl Applied {
             soft_wrap: document.soft_wraps(config),
             waiting_soft_wrap: false,
             indent_guides: indent_guides(document.language()),
-            // `new_state` は渡さない（エディタコンポーネントの既定は描かない）
-            whitespaces: false,
             language: document.language().clone(),
             column_colors,
             #[cfg(test)]
@@ -64,12 +55,6 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn indent_guides(&self) -> bool {
         self.indent_guides
-    }
-
-    /// スペースとタブの記号をエディタコンポーネントに描かせているか（テストで確かめる）
-    #[cfg(test)]
-    pub(super) fn whitespaces(&self) -> bool {
-        self.whitespaces
     }
 
     /// ハイライトに設定している言語（テストで確かめる）
@@ -327,12 +312,9 @@ impl DocumentView {
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
         let line_numbers =
             !self.is_diff_listing() && self.document.shows_line_numbers(&self.config);
-        let invisibles = self.document.shows_invisibles(&self.config);
-        // エディタコンポーネントはスペースとタブを一緒にしか描けないので、両方を描くときだけ任せる
-        // （片方だけのときは `InvisibleMarks` が重ねて描く）
-        let whitespaces = invisibles && Blanks::of(&self.config.invisibles) == Blanks::Both;
-        let whitespaces_changed =
-            std::mem::replace(&mut self.applied.whitespaces, whitespaces) != whitespaces;
+        let invisibles = self.document.shows_invisibles();
+        // スペースとタブの記号はエディタコンポーネントに描かせない（行の全部の空白の場所を毎回求めるので、折り返さない
+        // 長い行で固まる）。`InvisibleMarks` が見えている所だけに重ねて描く
         let tab = tab_size(self.document.tab_width(&self.config));
         self.editor.update(cx, |state, cx| {
             state.set_tab_size(tab, cx);
@@ -343,9 +325,6 @@ impl DocumentView {
             state.set_line_number(line_numbers, window, cx);
             if guides_changed {
                 state.set_indent_guides(guides, window, cx);
-            }
-            if whitespaces_changed {
-                state.set_show_whitespaces(whitespaces, window, cx);
             }
         });
         let view = cx.entity().downgrade();

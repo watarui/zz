@@ -36,7 +36,7 @@ fn shows_line_numbers(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -
 }
 
 fn shows_invisibles(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |view, _| view.document.shows_invisibles(&view.config))
+    view.read_with(cx, |view, _| view.document.shows_invisibles())
 }
 
 /// 描き直したあとの、エディタコンポーネントが置いた `offset` の位置
@@ -163,16 +163,18 @@ fn line_numbers_shortcut_hides_and_shows_the_gutter(cx: &mut TestAppContext) {
     assert_eq!(text_origin(&view, cx), with_numbers);
 }
 
+/// 不可視文字は開いたときから見せていて、ショートカットで隠し、もう一度押すと見せる
 #[gpui_kit::test]
-fn invisibles_shortcut_shows_and_hides_invisible_characters(cx: &mut TestAppContext) {
+fn invisibles_shortcut_hides_and_shows_invisible_characters(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a b\n", |_| {});
-    assert!(!shows_invisibles(&view, cx));
-    press(cx, &toggle_key("i"));
     assert!(shows_invisibles(&view, cx));
     assert!(view.read_with(cx, |view, _| view.invisibles.is_shown()));
     press(cx, &toggle_key("i"));
     assert!(!shows_invisibles(&view, cx));
     assert!(!view.read_with(cx, |view, _| view.invisibles.is_shown()));
+    press(cx, &toggle_key("i"));
+    assert!(shows_invisibles(&view, cx));
+    assert!(view.read_with(cx, |view, _| view.invisibles.is_shown()));
 }
 
 /// メニューの Action でも同じ（Vim を使わないとき、エディタにフォーカスがあっても届く）
@@ -184,7 +186,7 @@ fn menu_actions_toggle_the_view_without_vim(cx: &mut TestAppContext) {
     act(cx, ToggleInvisibles);
     assert!(!soft_wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
-    assert!(shows_invisibles(&view, cx));
+    assert!(!shows_invisibles(&view, cx));
 }
 
 #[gpui_kit::test]
@@ -237,10 +239,10 @@ fn set_nonu_and_set_number_choose_line_numbers(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn set_list_and_set_nolist_choose_invisibles(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set list<enter>");
-    assert!(shows_invisibles(&view, cx));
     keys(cx, ":set nolist<enter>");
     assert!(!shows_invisibles(&view, cx));
+    keys(cx, ":set list<enter>");
+    assert!(shows_invisibles(&view, cx));
 }
 
 #[gpui_kit::test]
@@ -257,7 +259,7 @@ fn set_with_an_unknown_option_is_reported(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn options_switched_in_the_tab_survive_a_settings_reload(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
-    keys(cx, ":set nowrap<enter>:set nonu<enter>:set list<enter>");
+    keys(cx, ":set nowrap<enter>:set nonu<enter>:set nolist<enter>");
     let with_numbers_hidden = text_origin(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -267,7 +269,7 @@ fn options_switched_in_the_tab_survive_a_settings_reload(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(!soft_wraps(&view, cx));
     assert!(!shows_line_numbers(&view, cx));
-    assert!(shows_invisibles(&view, cx));
+    assert!(!shows_invisibles(&view, cx));
     assert_eq!(text_origin(&view, cx), with_numbers_hidden);
 }
 
@@ -280,7 +282,6 @@ fn options_left_alone_follow_the_reloaded_settings(cx: &mut TestAppContext) {
             let mut config = AppConfig::default();
             config.editor.soft_wrap = false;
             config.editor.line_numbers = false;
-            config.invisibles.show = true;
             view.set_config(config, window, cx);
         });
     });

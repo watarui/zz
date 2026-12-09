@@ -1,8 +1,8 @@
-//! 不可視文字のうち、エディタコンポーネントが描かないものを重ねて描く。
+//! 不可視文字を本文に重ねて描く。
 //!
-//! スペースとタブは、両方を描くときはエディタコンポーネントが描く（片方だけは選べない）。片方だけのときは、
-//! エディタコンポーネントと同じ記号を、見えている所のその文字に重ねて描く。全角スペースと制御文字は範囲の
-//! 装飾（枠）で示し、改行の記号は見えている行の行末に重ねて描く。
+//! スペースとタブは、エディタコンポーネントと同じ記号を、見えている所のその文字に重ねて描く（エディタコンポーネント
+//! にも描く口があるが、行の全部の空白の場所を毎回求めるので、折り返さない長い行で固まる。片方だけも選べない）。
+//! 全角スペースと制御文字は範囲の装飾（枠）で示し、改行の記号は見えている行の行末に重ねて描く。
 
 use std::ops::Range;
 use std::time::Duration;
@@ -16,12 +16,12 @@ use gpui_kit::{
     Styled as _, Task, TextAlign, TextRun, WeakEntity, Window, canvas, point, rgb, size,
 };
 use zz_core::config::InvisiblesConfig;
-use zz_core::layout::invisibles::{self, Blank, Blanks, Invisible};
+use zz_core::layout::invisibles::{self, Blank, Invisible};
 use zz_core::text::TextSource as _;
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::{text_left, visible_bytes};
+use super::match_marks::{text_left, visible_bytes_from};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
@@ -35,7 +35,7 @@ const SPACE_MARK: &str = "•";
 /// タブの記号（エディタコンポーネントと同じ。字の大きさで、タブの幅の左端に置き、はみ出す所は切る）
 const TAB_MARK: &str = "→";
 
-/// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブはエディタコンポーネントが描く
+/// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブは記号を重ねて描く
 fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
     invisibles::ranges(text, config)
         .filter(|(_, kind)| matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_)))
@@ -43,15 +43,25 @@ fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// `text`（`start` から始まる所）の中の、`blank` の文字の位置
-fn blank_offsets(text: &str, start: usize, blank: Blank) -> impl Iterator<Item = usize> + '_ {
-    text.match_indices(blank.char())
-        .map(move |(offset, _)| start + offset)
+/// `text`（`start` から始まる所）の中の、`blanks` のどれかの文字の位置と種類
+fn blank_offsets<'a>(
+    text: &'a str,
+    start: usize,
+    blanks: &'a [Blank],
+) -> impl Iterator<Item = (usize, Blank)> + 'a {
+    text.char_indices().filter_map(move |(offset, ch)| {
+        blanks
+            .iter()
+            .find(|blank| blank.char() == ch)
+            .map(|blank| (start + offset, *blank))
+    })
 }
 
 /// スペースかタブ 1 つの、記号を重ねる場所
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct BlankCell {
+    /// 文字の種類
+    pub(super) blank: Blank,
     /// 文字が占める場所
     pub(super) cell: Bounds<Pixels>,
     /// そのうち見えている所（本文の枠の中。上下の端で欠けて見えている行・横にスクロールして行番号の欄の下に
@@ -59,36 +69,42 @@ pub(super) struct BlankCell {
     pub(super) shown: Bounds<Pixels>,
 }
 
-/// 見えている所の `blank` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`。
+/// 見えている所の `blanks` の文字が占める場所（エディタコンポーネントが最後に配置したもの）。描く前なら `None`。
 ///
 /// 文字の場所は、文字の頭から同じ段の次の文字の頭まで。折り返した段の末尾に残る文字は、次の文字が次の段の
-/// 頭にあるので、幅を `space`（本文のスペース 1 つの幅。タブも記号 1 つ分）にする
+/// 頭にあるので、幅を `space`（本文のスペース 1 つの幅。タブも記号 1 つ分）にする。
+///
+/// 位置を読む手間は行の頭からの長さに比例する（折り返さない長い行の終わりの方では重い）ので、1 文字に 1 回だけ、
+/// 文字の頭から次の文字の頭までの範囲で読む
 pub(super) fn blank_cells(
     state: &EditorState,
-    blank: Blank,
+    blanks: &[Blank],
     space: Pixels,
 ) -> Option<Vec<BlankCell>> {
     let text = RopeText(state.text());
     let input = state.input_bounds();
+    let line_height = state.line_height()?;
     // 左端は本文の左端（行番号の欄の右）
-    let left = text_left(state, state.visible_row_range()?.start)?;
+    let rows = state.visible_row_range()?;
+    let left = text_left(state, rows.start)?;
     let clip = Bounds::from_corners(point(left, input.top()), input.bottom_right());
-    let cells = visible_bytes(state)?
+    let cells = visible_bytes_from(state, rows, left)
         .into_iter()
         .flat_map(|(_, bytes)| {
             let start = bytes.start;
-            blank_offsets(&text.slice(bytes), start, blank).collect::<Vec<_>>()
+            blank_offsets(&text.slice(bytes), start, blanks).collect::<Vec<_>>()
         })
-        .filter_map(|offset| {
-            let start = state.range_to_bounds(&(offset..offset))?;
-            let next = state.range_to_bounds(&(offset + 1..offset + 1))?;
-            let width = if next.top() == start.top() {
-                next.left() - start.left()
+        .filter_map(|(offset, blank)| {
+            // 頭から次の文字の頭までの範囲。同じ段なら高さは 1 行分、次の文字が次の段にあれば 2 行分以上
+            let range = state.range_to_bounds(&(offset..offset + 1))?;
+            let width = if range.size.height < line_height * 1.5 {
+                range.size.width
             } else {
                 space
             };
-            let cell = Bounds::new(start.origin, size(width, start.size.height));
+            let cell = Bounds::new(range.origin, size(width, line_height));
             Some(BlankCell {
+                blank,
                 cell,
                 shown: cell.intersect(&clip),
             })
@@ -263,10 +279,10 @@ impl InvisibleMarks {
         )
     }
 
-    /// 不可視文字を出していて、スペースとタブの片方だけを描くときの、その記号。
+    /// 不可視文字を出しているときの、スペースとタブの記号。
     ///
-    /// エディタコンポーネントは両方を一緒にしか描かないので、片方だけのときは任せずに、見えている所のその文字の
-    /// 場所（`range_to_bounds`）を読んで、エディタコンポーネントと同じ記号・色・置き方で重ねる
+    /// 見えている所のその文字の場所（`range_to_bounds`）を読んで、エディタコンポーネントと同じ記号・色・置き方で
+    /// 重ねる（描く手間は見えている所の大きさで決まる）
     pub(super) fn render_blank_marks(
         &self,
         editor: &Entity<EditorState>,
@@ -274,10 +290,8 @@ impl InvisibleMarks {
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let Blanks::Only(blank) = Blanks::of(config) else {
-            return None;
-        };
-        if !self.shown {
+        let blanks: Vec<Blank> = Blank::shown_in(config).collect();
+        if !self.shown || blanks.is_empty() {
             return None;
         }
         let theme = cx.theme();
@@ -286,32 +300,35 @@ impl InvisibleMarks {
             .style
             .editor_invisible
             .unwrap_or(theme.muted_foreground);
-        let (text, size) = match blank {
-            Blank::Space => (SPACE_MARK, theme.mono_font_size / 2.),
-            Blank::Tab => (TAB_MARK, theme.mono_font_size),
-        };
-        let run = TextRun {
-            len: text.len(),
-            font: crate::theme::mono_font(cx),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let mark =
+        let font = crate::theme::mono_font(cx);
+        let shape_mark = |text: &'static str, size: Pixels| {
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
             window
                 .text_system()
-                .shape_line(SharedString::new_static(text), size, &[run], None);
+                .shape_line(SharedString::new_static(text), size, &[run], None)
+        };
+        let space_mark = shape_mark(SPACE_MARK, theme.mono_font_size / 2.);
+        let tab_mark = shape_mark(TAB_MARK, theme.mono_font_size);
         let space = shape(window, " ", color, cx).width;
         let state = editor.clone();
         Some(
             canvas(
-                move |_, _, cx| blank_cells(state.read(cx), blank, space),
+                move |_, _, cx| blank_cells(state.read(cx), &blanks, space),
                 move |_, cells, window, cx| {
-                    for BlankCell { cell, shown } in cells.into_iter().flatten() {
-                        let origin = match blank {
-                            Blank::Space => point(cell.center().x - mark.width / 2., cell.origin.y),
-                            Blank::Tab => cell.origin,
+                    for BlankCell { blank, cell, shown } in cells.into_iter().flatten() {
+                        let (mark, origin) = match blank {
+                            Blank::Space => (
+                                &space_mark,
+                                point(cell.center().x - space_mark.width / 2., cell.origin.y),
+                            ),
+                            Blank::Tab => (&tab_mark, cell.origin),
                         };
                         // 見えていない所と、タブの幅からはみ出す所は描かない
                         let shown = ContentMask { bounds: shown };
@@ -368,13 +385,21 @@ mod tests {
     #[test]
     fn blank_offsets_are_in_the_whole_text() {
         let text = "a b\tc  \t";
+        let offsets = |blanks: &[Blank]| blank_offsets(text, 10, blanks).collect::<Vec<_>>();
         assert_eq!(
-            blank_offsets(text, 10, Blank::Space).collect::<Vec<_>>(),
-            [11, 15, 16]
+            offsets(&[Blank::Space]),
+            [(11, Blank::Space), (15, Blank::Space), (16, Blank::Space)]
         );
+        assert_eq!(offsets(&[Blank::Tab]), [(13, Blank::Tab), (17, Blank::Tab)]);
         assert_eq!(
-            blank_offsets(text, 10, Blank::Tab).collect::<Vec<_>>(),
-            [13, 17]
+            offsets(&[Blank::Space, Blank::Tab]),
+            [
+                (11, Blank::Space),
+                (13, Blank::Tab),
+                (15, Blank::Space),
+                (16, Blank::Space),
+                (17, Blank::Tab)
+            ]
         );
     }
 

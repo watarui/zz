@@ -28,7 +28,7 @@ mod disk;
 
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
 
-use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
+use crate::config::{AppConfig, FinalNewline, InvisiblesConfig, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
@@ -1028,8 +1028,8 @@ impl Document {
     }
 
     #[must_use]
-    pub fn shows_invisibles(&self, config: &AppConfig) -> bool {
-        self.options.invisibles.resolve(config.invisibles.show)
+    pub fn shows_invisibles(&self) -> bool {
+        self.options.invisibles.resolve(InvisiblesConfig::SHOWN)
     }
 
     /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
@@ -1394,7 +1394,7 @@ impl Document {
                     .apply(toggle, config.editor.line_numbers);
             }
             VimOption::Invisibles => {
-                options.invisibles = options.invisibles.apply(toggle, config.invisibles.show);
+                options.invisibles = options.invisibles.apply(toggle, InvisiblesConfig::SHOWN);
             }
             VimOption::Table => {
                 options.table = options.table.apply(toggle, config.csv.table);

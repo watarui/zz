@@ -492,14 +492,14 @@ impl Default for CursorConfig {
     }
 }
 
-/// 不可視文字の表示。`show` が全体の ON / OFF で、残りは種類ごとの ON / OFF。
+/// 不可視文字の表示: 種類ごとの ON / OFF と色。見せるかどうかの設定はなく、開いたタブではいつも見せる
+/// （[`Self::SHOWN`]。タブごとに `:set list` / `nolist`・メニューで切り替える）
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
 )]
 pub struct InvisiblesConfig {
-    pub show: bool,
     /// 改行
     pub newline: bool,
     pub tab: bool,
@@ -513,10 +513,14 @@ pub struct InvisiblesConfig {
     pub color: Option<Color>,
 }
 
+impl InvisiblesConfig {
+    /// 開いたタブで不可視文字を見せるか（タブごとに切り替えるまで）
+    pub const SHOWN: bool = true;
+}
+
 impl Default for InvisiblesConfig {
     fn default() -> Self {
         Self {
-            show: false,
             newline: true,
             tab: true,
             space: true,

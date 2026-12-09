@@ -113,27 +113,15 @@ impl Blank {
             Self::Tab => '\t',
         }
     }
-}
 
-/// 半角スペースとタブのうち、記号を描くもの。全体の ON / OFF（`show`）は見ない（画面側で見る）。
-///
-/// 画面は両方をまとめてしか描けないエディタコンポーネントを使うので、両方か片方だけかを分けて答える
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Blanks {
-    Neither,
-    Both,
-    Only(Blank),
-}
-
-impl Blanks {
-    #[must_use]
-    pub const fn of(config: &InvisiblesConfig) -> Self {
-        match (config.space, config.tab) {
-            (true, true) => Self::Both,
-            (true, false) => Self::Only(Blank::Space),
-            (false, true) => Self::Only(Blank::Tab),
-            (false, false) => Self::Neither,
-        }
+    /// 記号を描く種類（設定の種類ごとの ON / OFF。見せるかどうかは画面側で見る）
+    pub fn shown_in(config: &InvisiblesConfig) -> impl Iterator<Item = Self> + '_ {
+        [Self::Space, Self::Tab]
+            .into_iter()
+            .filter(|blank| match blank {
+                Self::Space => config.space,
+                Self::Tab => config.tab,
+            })
     }
 }
 
@@ -203,19 +191,20 @@ mod tests {
     }
 
     #[test]
-    fn spaces_and_tabs_are_drawn_together_or_one_of_them() {
+    fn spaces_and_tabs_are_drawn_as_the_settings_choose() {
         let blanks = |space, tab| {
-            Blanks::of(&InvisiblesConfig {
+            Blank::shown_in(&InvisiblesConfig {
                 tab,
                 space,
                 ..InvisiblesConfig::default()
             })
+            .collect::<Vec<_>>()
         };
-        assert_eq!(blanks(true, true), Blanks::Both);
-        assert_eq!(blanks(true, false), Blanks::Only(Blank::Space));
-        assert_eq!(blanks(false, true), Blanks::Only(Blank::Tab));
-        assert_eq!(blanks(false, false), Blanks::Neither);
-        // 片方だけのとき、その種類は描く種類と一致する
+        assert_eq!(blanks(true, true), [Blank::Space, Blank::Tab]);
+        assert_eq!(blanks(true, false), [Blank::Space]);
+        assert_eq!(blanks(false, true), [Blank::Tab]);
+        assert_eq!(blanks(false, false), []);
+        // 描く種類は、不可視文字の種類の ON / OFF と一致する
         for blank in [Blank::Space, Blank::Tab] {
             let config = InvisiblesConfig {
                 tab: blank == Blank::Tab,

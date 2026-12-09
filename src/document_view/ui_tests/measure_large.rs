@@ -140,6 +140,9 @@ fn open_file<'a>(
     &'a mut VisualTestContext,
 ) {
     let host = Arc::new(MemoryHost::default().with_file(path, text));
+    // 動きは減らす（端を越えたスクロールの戻りは GPUI の時計で進み、テストの時計は進めたときだけ進むので、
+    // 戻りきらずに毎フレーム描き直し、フレームを進めても次のフレームの仕事がなくならない）
+    cx.update(|cx| cx.set_reduce_motion(true));
     let started = Instant::now();
     let (view, cx) = open_in(cx, &host, path, configure);
     eprintln!(
@@ -194,6 +197,8 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
     timed(cx, "toggle wrapping", |cx| act(cx, ToggleSoftWrap));
     key(cx, "move after toggling: j", "j");
     timed(cx, "toggle wrapping back", |cx| act(cx, ToggleSoftWrap));
+    // 不可視文字は開いたときから見せている
+    timed(cx, "toggle invisibles off", |cx| act(cx, ToggleInvisibles));
     timed(cx, "toggle invisibles on", |cx| act(cx, ToggleInvisibles));
     timed(cx, "invisibles: frames (background)", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));
@@ -204,7 +209,6 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
         cx.executor().advance_clock(Duration::from_millis(200));
         cx.run_until_parked();
     });
-    timed(cx, "toggle invisibles off", |cx| act(cx, ToggleInvisibles));
 
     timed(cx, "switch to this tab (on_selected)", |cx| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.on_selected(window, cx)));
