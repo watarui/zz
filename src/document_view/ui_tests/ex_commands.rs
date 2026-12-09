@@ -964,6 +964,149 @@ fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a\nb\nc\na\n");
 }
 
+// MARK: 回数を付けた `:`
+
+/// 回数を付けた `:` で開く本文（5 行）
+const COUNTED_TEXT: &str = "abc\ndef\nghi\njkl\nmno\n";
+/// 回数を付けた `:` を繰り返す（マクロ・`@:`・`.`）本文（8 行）
+const COUNTED_LONG_TEXT: &str = "abc\ndef\nghi\njkl\nmno\npqr\nstu\nvwx\n";
+
+/// 回数を付けて `:` を打つと、入力欄に範囲（`3:` は `.,.+2`、`1:` は `.`）を入れて開き、続けて打ったコマンドはその
+/// 行に当たる（Neovim の `N:`）。行の数を越える範囲は当てない（E16）。Visual モードからは回数を使わず選んだ行に、
+/// Esc で閉じれば回数は残らない。Insert モードの `Ctrl-O` のあとも同じ。`":` と `@:` は範囲ごと、マクロは打った
+/// 回数と `:` を残す（再生すると、そのときの行から数える）。期待値は Neovim で確かめた（`":` は `.,.+2norm x`、
+/// マクロのレジスタは `3:norm x^M`）
+#[gpui_kit::test]
+fn a_count_before_colon_puts_a_range_in_the_command_line(cx: &mut TestAppContext) {
+    let cases = [
+        (
+            COUNTED_TEXT,
+            "l3:norm x<enter>",
+            "bc\nef\nhi\njkl\nmno\n",
+            "3:1",
+        ),
+        (
+            COUNTED_TEXT,
+            "j1:norm x<enter>",
+            "abc\nef\nghi\njkl\nmno\n",
+            "2:1",
+        ),
+        (
+            COUNTED_TEXT,
+            "j4:norm x<enter>",
+            "abc\nef\nhi\nkl\nno\n",
+            "5:1",
+        ),
+        (COUNTED_TEXT, "jl9:norm x<enter>", COUNTED_TEXT, "2:2"),
+        (
+            COUNTED_TEXT,
+            "vj3:norm x<enter>",
+            "bc\nef\nghi\njkl\nmno\n",
+            "2:1",
+        ),
+        (
+            COUNTED_TEXT,
+            "jl3:<esc>x",
+            "abc\ndf\nghi\njkl\nmno\n",
+            "2:2",
+        ),
+        (
+            COUNTED_TEXT,
+            "ji<c-o>3:s/^./Z/<enter>Y<esc>",
+            "abc\nZef\nZhi\nYZkl\nmno\n",
+            "4:1",
+        ),
+        (
+            COUNTED_TEXT,
+            "l3:norm x<enter>G\":p",
+            "bc\nef\nhi\njkl\nm.,.+2norm xno\n",
+            "5:12",
+        ),
+        (
+            COUNTED_LONG_TEXT,
+            "qa3:norm x<enter>qj@a",
+            "bc\nef\nhi\nkl\nno\nqr\nstu\nvwx\n",
+            "6:1",
+        ),
+        (
+            COUNTED_LONG_TEXT,
+            "qa3:norm x<enter>q@a",
+            "bc\nef\ni\nkl\nno\npqr\nstu\nvwx\n",
+            "5:1",
+        ),
+        (
+            COUNTED_LONG_TEXT,
+            "l3:norm x<enter>j@:",
+            "bc\nef\nhi\nkl\nno\nqr\nstu\nvwx\n",
+            "6:1",
+        ),
+        (
+            COUNTED_LONG_TEXT,
+            "l3:norm x<enter>j.",
+            "bc\nef\nhi\nkl\nmno\npqr\nstu\nvwx\n",
+            "4:1",
+        ),
+    ];
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(before, keys_to_send, ..)| {
+            let (view, cx) = open(cx, "a.txt", before, text_view);
+            keys(cx, keys_to_send);
+            (keys_to_send, text(&view, cx), place(&view, cx))
+        })
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(_, keys_to_send, text, place)| (keys_to_send, text.to_string(), place.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// 回数を付けて開いた `:` は、入力欄（浮かせたバー）にも、パレットに頼む文字にも範囲が入っている。行の数を越える
+/// 範囲を確定したら、範囲が正しくないと知らせる
+#[gpui_kit::test]
+fn the_range_of_a_counted_colon_shows_in_the_bar_and_the_palette(cx: &mut TestAppContext) {
+    use super::super::DocumentViewEvent;
+
+    let (view, cx) = open(cx, "a.txt", COUNTED_TEXT, text_view);
+    let field = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.vim.command_line.read(cx).value().to_string()
+        })
+    };
+    keys(cx, "3:");
+    assert_eq!(field(&view, cx), ".,.+2");
+    keys(cx, "<esc>1:");
+    assert_eq!(field(&view, cx), ".");
+    keys(cx, "<esc>:");
+    assert_eq!(field(&view, cx), "");
+    keys(cx, "<esc>9:d<enter>");
+    assert_eq!(text(&view, cx), COUNTED_TEXT);
+    let (shown, error) = message(&view, cx);
+    assert!(error && shown.contains("Invalid range"), "{shown}");
+
+    view.update(cx, |view, _| view.use_ex_palette());
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
+            if let DocumentViewEvent::ExPalette(text) = event {
+                seen.borrow_mut().push(text.clone());
+            }
+        })
+        .detach();
+    });
+    keys(cx, "2:");
+    assert_eq!(*asked.borrow(), [".,.+1"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.submit_ex_palette(".,.+1norm x", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "bc\nef\nghi\njkl\nmno\n");
+}
+
 // MARK: ログの行
 
 /// 捕まえた行のうち、細かさが `level` で `head` で始まる行の本文

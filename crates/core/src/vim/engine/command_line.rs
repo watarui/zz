@@ -14,21 +14,31 @@ use super::search::{Quiet, split_search};
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `operator` は、オペレータのあとの `/` `?`（`d/foo`）で、確定したら見つけた所までに当てる。`/` `?` は
-    /// 前に打った回数を取っておく（`3/foo`）
+    /// 前に打った回数を取っておく（`3/foo`）。`:` は前に打った回数を範囲にして入力に入れておく（`3:` は `.,.+2`。
+    /// Shell は開いた入力欄に入れる）
     pub(super) fn open_command_line(
         &mut self,
         prompt: CommandLineKind,
         operator: Option<Operator>,
     ) {
-        let count = match prompt {
-            CommandLineKind::SearchForward | CommandLineKind::SearchBackward => self.take_count(),
-            CommandLineKind::Ex => 1,
+        let visual = self.vim.mode.visual();
+        let (count, text) = match prompt {
+            CommandLineKind::SearchForward | CommandLineKind::SearchBackward => {
+                (self.take_count(), String::new())
+            }
+            // Visual モードからは回数を使わず、選んだ行に当てる（Neovim も回数によらず `'<,'>`）
+            CommandLineKind::Ex => {
+                let range = match (self.vim.pending.count, visual) {
+                    (Some(count), None) => counted_range(count),
+                    _ => String::new(),
+                };
+                (1, range)
+            }
         };
         let origin = self.cursor();
-        let visual = self.vim.mode.visual();
         self.vim.mode = Mode::CommandLine(CommandLine {
             prompt,
-            text: String::new(),
+            text,
             origin,
             visual,
             operator,
@@ -145,5 +155,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.move_cursor(target);
             target
         }
+    }
+}
+
+/// 回数 `count` を付けた `:` で入れておく範囲: 今の行から `count` 行（Neovim の `N:` と同じ書き方。`1:` は `.`、
+/// `3:` は `.,.+2`）
+fn counted_range(count: usize) -> String {
+    match count.saturating_sub(1) {
+        0 => ".".to_string(),
+        more => format!(".,.+{more}"),
     }
 }

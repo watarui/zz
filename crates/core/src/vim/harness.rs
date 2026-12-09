@@ -401,6 +401,14 @@ impl Harness {
                 VimEffect::Redo => self.rewind(false),
                 VimEffect::DropRedo => self.history.drop_redo(),
                 VimEffect::Notify(notice) => self.messages.push(notice.to_string()),
+                // 画面の側の入力欄と同じく、Vim が入れておく入力（`3:` の `.,.+2`）から打ち始める
+                VimEffect::OpenCommandLine(_) => {
+                    self.typed_command = self
+                        .vim
+                        .command_line()
+                        .map_or_else(String::new, |(_, text)| text.to_string());
+                    self.others.push(effect.clone());
+                }
                 other => self.others.push(other.clone()),
             }
         }

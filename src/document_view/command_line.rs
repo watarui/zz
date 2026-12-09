@@ -61,7 +61,7 @@ pub(super) fn create(
 }
 
 impl DocumentView {
-    /// コマンドラインを開いた: Vim が持っている入力（`:'<,'>` など）を入れる
+    /// コマンドラインを開いた: Vim が入れておく入力（回数を付けた `3:` の範囲 `.,.+2`。ほかは空）を入れる
     pub(super) fn fill_command_line(&self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self
             .vim

@@ -350,7 +350,7 @@ pub const EX_COMMANDS: &[ExEntry] = &[
 
 /// `:` のあとに打った文字（`text`）に合う候補。空なら全部。
 ///
-/// 範囲（`%` `'<,'>` `3,5`）を前に付けていても、そのあとのコマンド名で選ぶ
+/// 範囲（`%` `'<,'>` `3,5` `.,.+2`）を前に付けていても、そのあとのコマンド名で選ぶ
 #[must_use]
 pub fn matching(text: &str) -> Vec<&'static ExEntry> {
     let name = command_name(text).to_lowercase();
@@ -369,7 +369,7 @@ pub fn matching(text: &str) -> Vec<&'static ExEntry> {
         .collect()
 }
 
-/// 範囲（`%` `.` `$` `3,5` `'<,'>`）を除いたコマンド名（空白と `/` より前）
+/// 範囲（`%` `.` `$` `3,5` `'<,'>`、回数を付けた `:` が入れる `.,.+2`）を除いたコマンド名（空白と `/` より前）
 fn command_name(text: &str) -> &str {
     let mut rest = text.trim_start();
     loop {
@@ -380,7 +380,9 @@ fn command_name(text: &str) -> &str {
                 chars.next();
                 rest = chars.as_str();
             }
-            Some(ch) if ch.is_ascii_digit() || matches!(ch, '%' | '.' | '$' | ',' | ';') => {
+            Some(ch)
+                if ch.is_ascii_digit() || matches!(ch, '%' | '.' | '$' | ',' | ';' | '+' | '-') =>
+            {
                 rest = chars.as_str();
             }
             _ => break,
@@ -646,6 +648,10 @@ mod tests {
         assert!(commands("%s/a/b/").contains(&"s"));
         assert!(commands("'<,'>sort").contains(&"sort"));
         assert_eq!(commands("3,5d"), commands("d"));
+        // 回数を付けた `:` が入れる範囲（`3:` の `.,.+2`）と、`+` `-` のずれも範囲（`'<,'>` と同じ扱い）
+        assert_eq!(commands(".,.+2"), commands(""));
+        assert_eq!(commands(".,.+2norm"), commands("norm"));
+        assert_eq!(commands(".-1,+3s"), commands("s"));
     }
 
     /// 引数を続けないコマンドは、見せる名前でも、ほかの名前でも、近いコマンドでも、打てば実行できる（読み取りが受け付ける）

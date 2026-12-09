@@ -117,6 +117,8 @@ fn ex_commands_name_their_row_once_read() {
     // `:` を開いて Enter（コマンドラインを開いた `:` のキーと、確定した Ex コマンド）。Visual から開いても同じ
     assert_eq!(used(":w<CR>"), ["N :", "w"]);
     assert_eq!(used("vj:d<CR>"), ["N v", "V j", "V :", "d"]);
+    // 回数を付けて開いても同じ（回数は数えず、入れておいた範囲 `.,.+1` も数えない）
+    assert_eq!(used("2:d<CR>"), ["N :", "d"]);
 }
 
 /// 同じオペレータを重ねた 2 つ目のキー（`guu` の `u`）は、そのオペレータの行をオペレータのあとの場所で数える

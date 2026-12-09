@@ -292,6 +292,40 @@ fn read_file_or_command_output() {
     }
 }
 
+/// 回数を付けて `:` を打つと、範囲を入れてコマンドラインを開く（Neovim の `N:`。`3:` は `.,.+2`、`1:` は `.`）。
+/// Visual モードからは回数を使わない（選んだ行に当てる。Neovim も回数によらず `'<,'>`）。Insert モードの `Ctrl-O` の
+/// あとも同じ。回数は使い切る（Esc で閉じても、次のキーに残らない）。期待値は Neovim で確かめた
+#[test]
+fn a_count_before_colon_puts_a_range_in_the_command_line() {
+    let opened = |keys: &str| {
+        let mut vim = Harness::new("a|bc\ndef\nghi\njkl\n");
+        vim.keys(keys);
+        vim.vim
+            .command_line()
+            .map(|(prompt, text)| (prompt, text.to_string()))
+    };
+    let ex = |text: &str| Some((CommandLineKind::Ex, text.to_string()));
+    assert_eq!(opened("3:"), ex(".,.+2"));
+    assert_eq!(opened("1:"), ex("."));
+    assert_eq!(opened("10:"), ex(".,.+9"));
+    assert_eq!(opened(":"), ex(""));
+    assert_eq!(opened("vj3:"), ex(""));
+    assert_eq!(opened("V3:"), ex(""));
+    assert_eq!(opened("i<C-o>3:"), ex(".,.+2"));
+    // 検索は回数を数として持つ（`3/` は 3 つ目の一致）
+    assert_eq!(
+        opened("3/"),
+        Some((CommandLineKind::SearchForward, String::new()))
+    );
+    // 続けて打ったコマンドは、入れておいた範囲に当たる
+    let mut vim = Harness::new("a|bc\ndef\nghi\njkl\n");
+    vim.keys("3:s/^./Z/<CR>");
+    assert_eq!(vim.marked(), "Zbc\nZef\n|Zhi\njkl\n");
+    let mut vim = Harness::new("a|bc\ndef\nghi\njkl\n");
+    vim.keys("3:<Esc>x");
+    assert_eq!(vim.marked(), "a|c\ndef\nghi\njkl\n");
+}
+
 /// 範囲があれば（Visual モードから開いたなら選んだ行）各行の行頭から、なければ今のカーソルのまま押す（Neovim と同じ）
 #[test]
 fn normal_runs_keys_on_each_line() {
