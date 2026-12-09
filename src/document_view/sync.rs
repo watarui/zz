@@ -399,8 +399,13 @@ impl DocumentView {
             .set_shown(invisibles, view, &self.config.invisibles, cx);
         // 言語を変えて表示が移るとき: プレビューから表へは、プレビューをしまってから表を出す。表からプレビューへは、
         // 表をしまって（テキストに戻して）からプレビューを出す
+        let shown = std::mem::discriminant(&self.body);
         self.sync_preview(window, cx);
         self.sync_table(window, cx);
         self.sync_preview(window, cx);
+        // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
+        if std::mem::discriminant(&self.body) != shown {
+            self.body_switched();
+        }
     }
 }

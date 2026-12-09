@@ -670,11 +670,9 @@ impl DocumentView {
         let cursor = (line, height.unwrap_or_default());
         let pane = cx.new(|cx| PreviewPane::new(text, folder, columns, cursor, cx));
         self.body = Body::Preview(pane.clone());
-        // 開いている検索バーは閉じず、描いた文字で探し直す
+        // 開いている検索バーは閉じず、描いた文字で探し直す（キーガイドは、表示を替えた所でまとめて作り直す:
+        // `body_switched`）
         self.start_preview_find(&pane, window, cx);
-        // キーガイドはテキストのキーのものなので、作り直す（キーを通らないメニューからの切り替えでも、一覧を
-        // テキストでの置き場所のまま残さない）
-        self.restart_key_guide();
         if self.has_focus(window, cx) {
             self.sync_focus(window, cx);
         }
@@ -687,8 +685,6 @@ impl DocumentView {
             _ => None,
         };
         self.body = Body::Text;
-        // キーガイドはプレビューのキーのものなので、作り直す（開くときと同じ）
-        self.restart_key_guide();
         self.reset_vim_to_normal(window, cx);
         // 開いている検索バーは、テキストで探し直す
         if self.find.is_open() {

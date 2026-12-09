@@ -1456,3 +1456,27 @@ fn switching_between_the_text_and_the_preview_without_keys_closes_the_overview(
     assert!(!previews(&view, cx));
     assert_eq!(overview(&view, cx), None);
 }
+
+/// 一覧を出したまま、キーを通らない切り替え（macOS のメニューバーの「Toggle Table View」）でテキストと表を
+/// 行き来しても、一覧は閉じる（前の本文での置き場所のまま残らない）
+#[gpui_kit::test]
+fn switching_between_the_text_and_the_table_without_keys_closes_the_overview(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.csv", TABLE, table);
+    let shows_table = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.shows_table())
+    };
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    act(cx, crate::actions::ToggleTable);
+    assert!(!shows_table(&view, cx));
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    act(cx, crate::actions::ToggleTable);
+    assert!(shows_table(&view, cx));
+    assert_eq!(overview(&view, cx), None);
+    assert!(!drawn(cx));
+}

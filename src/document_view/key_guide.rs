@@ -397,6 +397,16 @@ impl DocumentView {
         self.key_guide.wait = wait;
     }
 
+    /// 本文の場所に出すもの（テキスト・表・プレビュー）を替えた: キーガイドを作り直す。待ちのキーガイドも基本のキーの
+    /// 一覧も前の本文のキーのもので、置き場所も前の本文で決めたもの（キーを通らない切り替え（macOS のメニューバー）
+    /// でも、一覧を前の本文での置き場所のまま残さない）。一覧を出していたら、閉じたことを debug のログに書く
+    pub(super) fn body_switched(&mut self) {
+        if self.key_guide.overview {
+            log::debug!("key_guide.overview_closed by=body_switched");
+        }
+        self.restart_key_guide();
+    }
+
     /// タブに戻ってきたら、間を数え直す。描かれていない間は待ちの変わり目を見ていないので、その間に切れた
     /// タイマーで戻ったとたんに帯を出さないよう、掛けていた待ちを忘れる（次に描くときに掛け直す）
     pub(super) fn restart_key_guide(&mut self) {
