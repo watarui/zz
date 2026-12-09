@@ -77,9 +77,22 @@ fn vim_searches_copy_the_text_once_per_version(cx: &mut TestAppContext) {
     assert_eq!(copies(&view, cx) - before, 1);
     // 3 行目の `ab` から回り込んで 1 行目へ
     assert_eq!(super::text_cursor(&view, cx), 0);
-    keys(cx, "Ix<esc>n");
-    assert_eq!(text(&view, cx), "xab\nab\nab\n");
-    assert_eq!(super::text_cursor(&view, cx), 1, "新しい版で探していない");
+    // 長さの変わらない書き換えで確かめる（長さが変われば、写しは長さの違いだけで写し直すので、写しを捨てたか・版を
+    // 上げたかが分からない）。3 行目の `ab` を `xb` にして 2 行目へ戻り、`n` は回り込んで 1 行目へ（古い写しなら 3 行目）
+    keys(cx, "jjrxk");
+    assert_eq!(text(&view, cx), "ab\nab\nxb\n");
+    assert_eq!(super::text_cursor(&view, cx), 3);
+    keys(cx, "n");
+    assert_eq!(super::text_cursor(&view, cx), 0, "新しい版で探していない");
+    // `:norm` はキーを 1 回の処理の中で続けて渡すので、書き換えたあとの `n` は版が上がる前に探す（古い写しを貸さないのは、
+    // 書き換えたときに写しを捨てるから）。2 行目を `xb` にして 1 行目へ戻り、`n` は回り込んで 1 行目（古い写しなら 2 行目）
+    keys(cx, ":norm jrxkn<enter>");
+    assert_eq!(text(&view, cx), "ab\nxb\nxb\n");
+    assert_eq!(
+        super::text_cursor(&view, cx),
+        0,
+        "書き換えた直後に古い写しで探した"
+    );
 }
 
 /// 変わったテキストは、検索バーにも保存にも新しい版で届く（写しを共有しても古い中身で探さない・書かない）
