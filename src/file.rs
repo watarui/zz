@@ -57,7 +57,8 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     let _span = crate::instrument::span("file.load");
     log::info!("open {}", crate::logger::name_of(path));
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
-    let document = zz_core::encoding::decode(&bytes).map_err(|_| LoadError::UnknownEncoding)?;
+    // 読んだバイト列ごと渡す（UTF-8 ならそのまま文字列にして、全文を写さない）
+    let document = zz_core::encoding::decode(bytes).map_err(|_| LoadError::UnknownEncoding)?;
     // 相対パスで開いても、保存先がずれないように絶対パスにしておく
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     Ok((path, document))
@@ -67,7 +68,7 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
 pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
     let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
-    zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+    zz_core::encoding::decode_as(bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
 }
 
 /// ファイルのアクセス権（シンボリックリンクならリンク先のもの）
@@ -95,7 +96,7 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
     })
 }
 
-/// 文字コード・改行コードを変えて保存する。
+/// 文字コード・改行コードを変えて保存する（UTF-8・LF ならテキストを写さずに書く）。
 /// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない
 pub fn save(
     path: &Path,

@@ -261,7 +261,12 @@ mod tests {
             judged.original.as_ref(),
             None,
         );
-        String::from_utf8(encode(text, TextEncoding::Utf8, &save).unwrap()).unwrap()
+        String::from_utf8(
+            encode(text, TextEncoding::Utf8, &save)
+                .unwrap()
+                .into_owned(),
+        )
+        .unwrap()
     }
 
     fn split(line: LineEnding, in_cell: LineEnding) -> DefaultLineEndings {

@@ -1,5 +1,7 @@
 //! バイト列と [`DecodedFile`] を相互に変換する
 
+use std::borrow::Cow;
+
 use encoding_rs::{EUC_JP, Encoding, SHIFT_JIS};
 
 use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
@@ -37,30 +39,35 @@ pub enum EncodeError {
 /// 2. 厳密な UTF-8
 /// 3. Shift_JIS / EUC-JP（バイト列の構造と、読めた文字の日本語らしさで判定）
 ///
+/// 読んだバイト列をそのまま渡せば（`Vec<u8>`）、UTF-8 はその場で文字列にする（大きいファイルでも全文を写さない）。
+/// 借りたバイト列（`&[u8]`）なら写す。
+///
 /// # Errors
 ///
 /// どの文字コードとしても読めなければ [`DecodeError::UnknownEncoding`]。
 /// BOM があるのに中身がその文字コードとして読めなければ [`DecodeError::Invalid`]。
-pub fn decode(bytes: &[u8]) -> Result<DecodedFile, DecodeError> {
+pub fn decode<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<DecodedFile, DecodeError> {
+    let bytes = bytes.into();
     for encoding in [
         TextEncoding::Utf8Bom,
         TextEncoding::Utf16Le,
         TextEncoding::Utf16Be,
     ] {
         if bytes.starts_with(encoding.byte_order_mark()) {
-            return decode_as(bytes, encoding);
+            return decode_with(bytes, encoding);
         }
     }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok(make_document(text.to_string(), TextEncoding::Utf8));
-    }
+    let bytes = match utf8(bytes) {
+        Ok(text) => return Ok(make_document(text, TextEncoding::Utf8)),
+        Err(bytes) => bytes,
+    };
 
     let mut best: Option<(TextEncoding, String, usize)> = None;
     for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
-        if !japanese::is_valid(bytes, encoding) {
+        if !japanese::is_valid(&bytes, encoding) {
             continue;
         }
-        let Some(text) = decode_body(bytes, encoding) else {
+        let Some(text) = decode_body(Cow::Borrowed(&bytes), encoding) else {
             continue;
         };
         let score = japanese::score(&text);
@@ -76,42 +83,59 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFile, DecodeError> {
 /// 文字コードを指定して読み込む（「指定の文字コードで開き直す」・ほかで書き換えられたファイルの読み直し用）。
 /// BOM があれば取り除く。UTF-8 の BOM のあり・なしは、指定より読んだバイト列に従う（BOM のあるファイルを UTF-8 で
 /// 開き直しても BOM を落とさず、ほかで BOM を消したファイルを読み直しても、次の保存で BOM を書き戻さない）。
+/// バイト列の持ち方は [`decode`] と同じ（`Vec<u8>` を渡せば UTF-8 は写さない）。
 ///
 /// # Errors
 ///
 /// その文字コードとして読めなければ [`DecodeError::Invalid`]。
-pub fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
+pub fn decode_as<'a>(
+    bytes: impl Into<Cow<'a, [u8]>>,
+    encoding: TextEncoding,
+) -> Result<DecodedFile, DecodeError> {
+    decode_with(bytes.into(), encoding)
+}
+
+/// [`decode_as`] の本体（[`decode`] が BOM で文字コードを決めたときにも使う）
+fn decode_with(bytes: Cow<'_, [u8]>, encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
     let utf8_bom = bytes.starts_with(TextEncoding::Utf8Bom.byte_order_mark());
-    match encoding {
-        TextEncoding::Utf8 if utf8_bom => return decode_as(bytes, TextEncoding::Utf8Bom),
-        TextEncoding::Utf8Bom if !utf8_bom => return decode_as(bytes, TextEncoding::Utf8),
-        _ => {}
-    }
-    let bom = encoding.byte_order_mark();
-    let body = bytes.strip_prefix(bom).unwrap_or(bytes);
+    let encoding = match encoding {
+        TextEncoding::Utf8 if utf8_bom => TextEncoding::Utf8Bom,
+        TextEncoding::Utf8Bom if !utf8_bom => TextEncoding::Utf8,
+        _ => encoding,
+    };
+    let body = without_bom(bytes, encoding.byte_order_mark());
     let text = decode_body(body, encoding).ok_or(DecodeError::Invalid(encoding))?;
     Ok(make_document(text, encoding))
 }
 
 /// LF 正規化済みのテキストを、指定の改行コード（改行ごとにも指定できる）・文字コードのバイト列にする。
 ///
+/// UTF-8（BOM なし）で改行を LF のまま書くなら、`text` を写さずに貸す（大きいファイルの保存で全文を写さない）。
+///
 /// # Errors
 ///
 /// その文字コードで表せない文字があれば、最初のものを [`EncodeError::Unrepresentable`] で返す。
-pub fn encode(
-    text: &str,
+pub fn encode<'a>(
+    text: &'a str,
     encoding: TextEncoding,
     line_endings: &SaveLineEndings,
-) -> Result<Vec<u8>, EncodeError> {
+) -> Result<Cow<'a, [u8]>, EncodeError> {
     let converted = line_endings.apply(text);
-    let mut bytes = encoding.byte_order_mark().to_vec();
-    match encoding {
-        TextEncoding::Utf8 | TextEncoding::Utf8Bom => bytes.extend_from_slice(converted.as_bytes()),
+    let bom = encoding.byte_order_mark();
+    let body = match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => match converted {
+            Cow::Borrowed(converted) => Cow::Borrowed(converted.as_bytes()),
+            Cow::Owned(converted) => Cow::Owned(converted.into_bytes()),
+        },
         TextEncoding::Utf16Le => {
+            let mut bytes = bom.to_vec();
             bytes.extend(converted.encode_utf16().flat_map(u16::to_le_bytes));
+            return Ok(Cow::Owned(bytes));
         }
         TextEncoding::Utf16Be => {
+            let mut bytes = bom.to_vec();
             bytes.extend(converted.encode_utf16().flat_map(u16::to_be_bytes));
+            return Ok(Cow::Owned(bytes));
         }
         TextEncoding::ShiftJis | TextEncoding::EucJp => {
             let codec = legacy_codec(encoding);
@@ -119,23 +143,53 @@ pub fn encode(
             if had_errors {
                 return Err(first_unrepresentable(text, encoding, codec));
             }
-            bytes.extend_from_slice(&body);
+            Cow::Owned(body.into_owned())
         }
+    };
+    if bom.is_empty() {
+        return Ok(body);
     }
-    Ok(bytes)
+    let mut bytes = Vec::with_capacity(bom.len() + body.len());
+    bytes.extend_from_slice(bom);
+    bytes.extend_from_slice(&body);
+    Ok(Cow::Owned(bytes))
 }
 
-/// BOM を除いた本文を読む。読めなければ `None`。
-fn decode_body(body: &[u8], encoding: TextEncoding) -> Option<String> {
-    match encoding {
-        TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
-            std::str::from_utf8(body).ok().map(str::to_string)
+/// 頭の `bom` を除く（なければそのまま）。持っているバイト列は、その場で詰める（写さない）
+fn without_bom<'a>(bytes: Cow<'a, [u8]>, bom: &[u8]) -> Cow<'a, [u8]> {
+    match bytes {
+        Cow::Borrowed(bytes) => Cow::Borrowed(bytes.strip_prefix(bom).unwrap_or(bytes)),
+        Cow::Owned(mut bytes) => {
+            if bytes.starts_with(bom) {
+                bytes.drain(..bom.len());
+            }
+            Cow::Owned(bytes)
         }
-        TextEncoding::Utf16Le => decode_utf16(body, u16::from_le_bytes),
-        TextEncoding::Utf16Be => decode_utf16(body, u16::from_be_bytes),
+    }
+}
+
+/// BOM を除いた本文を読む。読めなければ `None`
+fn decode_body(body: Cow<'_, [u8]>, encoding: TextEncoding) -> Option<String> {
+    match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => utf8(body).ok(),
+        TextEncoding::Utf16Le => decode_utf16(&body, u16::from_le_bytes),
+        TextEncoding::Utf16Be => decode_utf16(&body, u16::from_be_bytes),
         TextEncoding::ShiftJis | TextEncoding::EucJp => legacy_codec(encoding)
-            .decode_without_bom_handling_and_without_replacement(body)
-            .map(std::borrow::Cow::into_owned),
+            .decode_without_bom_handling_and_without_replacement(&body)
+            .map(Cow::into_owned),
+    }
+}
+
+/// UTF-8 として読む。持っているバイト列はそのまま文字列にし（写さない）、借りたバイト列は写す。
+/// 読めなければ、受け取ったバイト列を返す（ほかの文字コードで読み直す）
+fn utf8(bytes: Cow<'_, [u8]>) -> Result<String, Cow<'_, [u8]>> {
+    match bytes {
+        Cow::Owned(bytes) => {
+            String::from_utf8(bytes).map_err(|error| Cow::Owned(error.into_bytes()))
+        }
+        Cow::Borrowed(bytes) => std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| Cow::Borrowed(bytes)),
     }
 }
 
@@ -161,8 +215,8 @@ fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
 fn make_document(raw: String, encoding: TextEncoding) -> DecodedFile {
     let line_endings = DetectedLineEndings::detect(&raw);
     let normalized = match LineEnding::normalize(&raw) {
-        std::borrow::Cow::Owned(normalized) => Some(normalized),
-        std::borrow::Cow::Borrowed(_) => None,
+        Cow::Owned(normalized) => Some(normalized),
+        Cow::Borrowed(_) => None,
     };
     DecodedFile {
         text: normalized.unwrap_or(raw),
@@ -352,8 +406,57 @@ mod tests {
                 "a\nb",
                 TextEncoding::Utf8Bom,
                 &SaveLineEndings::Uniform(LineEnding::Crlf)
-            ),
+            )
+            .map(Cow::into_owned),
             Ok(vec![0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0x62])
+        );
+    }
+
+    /// UTF-8（BOM なし）・LF で書くなら、テキストを写さずに貸す（`normalizing_text_without_cr_does_not_copy`
+    /// と同じく、大きいファイルの保存で全文を写さないため）。改行を変える・BOM を付ける・ほかの文字コードは写す
+    #[test]
+    fn encoding_utf8_with_lf_does_not_copy() {
+        let text = "a,b\nc,d\n";
+        let lf = SaveLineEndings::Uniform(LineEnding::Lf);
+        let encoded = encode(text, TextEncoding::Utf8, &lf).unwrap();
+        assert!(matches!(encoded, Cow::Borrowed(bytes) if std::ptr::eq(bytes, text.as_bytes())));
+        // 改行のないテキストは、どの改行コードで書いても同じなので写さない
+        let crlf = SaveLineEndings::Uniform(LineEnding::Crlf);
+        assert!(matches!(
+            encode("a,b", TextEncoding::Utf8, &crlf),
+            Ok(Cow::Borrowed(b"a,b"))
+        ));
+        assert!(matches!(
+            encode(text, TextEncoding::Utf8, &crlf),
+            Ok(Cow::Owned(_))
+        ));
+        assert!(matches!(
+            encode(text, TextEncoding::Utf8Bom, &lf),
+            Ok(Cow::Owned(_))
+        ));
+        assert!(matches!(
+            encode(text, TextEncoding::ShiftJis, &lf),
+            Ok(Cow::Owned(_))
+        ));
+    }
+
+    /// 読んだバイト列を渡せば、UTF-8 はその場で文字列にする（写さない。BOM はその場で詰める）
+    #[test]
+    fn decoding_owned_utf8_does_not_copy() {
+        let bytes = b"a,b\nc,d\n".to_vec();
+        let address = bytes.as_ptr();
+        let decoded = decode(bytes).unwrap();
+        assert_eq!(decoded.text.as_ptr(), address);
+        let bytes = [&[0xEF, 0xBB, 0xBF][..], b"a,b\n"].concat();
+        let address = bytes.as_ptr();
+        let decoded = decode_as(bytes, TextEncoding::Utf8).unwrap();
+        assert_eq!(
+            (
+                decoded.text.as_str(),
+                decoded.encoding,
+                decoded.text.as_ptr()
+            ),
+            ("a,b\n", TextEncoding::Utf8Bom, address)
         );
     }
 
@@ -364,7 +467,7 @@ mod tests {
             let bytes =
                 encode(text, encoding, &SaveLineEndings::Uniform(LineEnding::Crlf)).unwrap();
             assert_eq!(&bytes[..2], encoding.byte_order_mark());
-            assert_eq!(decode(&bytes), Ok(doc(text, encoding, LineEnding::Crlf)));
+            assert_eq!(decode(bytes), Ok(doc(text, encoding, LineEnding::Crlf)));
         }
     }
 
@@ -380,7 +483,7 @@ mod tests {
         // 「日」= 0x93FA
         assert_eq!(&bytes[..2], &[0x93, 0xFA]);
         assert_eq!(
-            decode(&bytes),
+            decode(bytes),
             Ok(doc(text, TextEncoding::ShiftJis, LineEnding::Crlf))
         );
     }
@@ -397,7 +500,7 @@ mod tests {
         // 「日」= 0xC6FC
         assert_eq!(&bytes[..2], &[0xC6, 0xFC]);
         assert_eq!(
-            decode(&bytes),
+            decode(bytes),
             Ok(doc(text, TextEncoding::EucJp, LineEnding::Lf))
         );
     }
@@ -408,7 +511,7 @@ mod tests {
             for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
                 let bytes =
                     encode(text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)).unwrap();
-                assert_eq!(decode(&bytes).unwrap().encoding, encoding, "{text}");
+                assert_eq!(decode(bytes).unwrap().encoding, encoding, "{text}");
             }
         }
     }
@@ -431,11 +534,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            decode_as(&bytes, TextEncoding::Utf8),
+            decode_as(&bytes[..], TextEncoding::Utf8),
             Err(DecodeError::Invalid(TextEncoding::Utf8))
         );
         assert_eq!(
-            decode_as(&bytes, TextEncoding::ShiftJis).unwrap().text,
+            decode_as(&bytes[..], TextEncoding::ShiftJis).unwrap().text,
             "テスト"
         );
         // BOM 付きを UTF-8 として開き直しても BOM は本文に混ざらない。
@@ -467,11 +570,246 @@ mod tests {
         );
     }
 
+    /// 前の読み書き（読んだバイト列を写して文字列にし、改行を 1 バイトずつ見て調べる。書くときは改行を当てた写しを
+    /// 作り、BOM のあとに写す）。いまの読み書きが、同じ中身・同じバイト列になるかを比べる
+    mod before {
+        use super::super::*;
+
+        pub(super) fn decode(bytes: &[u8]) -> Result<DecodedFile, DecodeError> {
+            for encoding in [
+                TextEncoding::Utf8Bom,
+                TextEncoding::Utf16Le,
+                TextEncoding::Utf16Be,
+            ] {
+                if bytes.starts_with(encoding.byte_order_mark()) {
+                    return decode_as(bytes, encoding);
+                }
+            }
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                return Ok(document(text, TextEncoding::Utf8));
+            }
+            let mut best: Option<(TextEncoding, String, usize)> = None;
+            for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
+                if !japanese::is_valid(bytes, encoding) {
+                    continue;
+                }
+                let Some(text) = body(bytes, encoding) else {
+                    continue;
+                };
+                let score = japanese::score(&text);
+                if best.as_ref().is_none_or(|(_, _, best)| score > *best) {
+                    best = Some((encoding, text, score));
+                }
+            }
+            let (encoding, text, _) = best.ok_or(DecodeError::UnknownEncoding)?;
+            Ok(document(&text, encoding))
+        }
+
+        pub(super) fn decode_as(
+            bytes: &[u8],
+            encoding: TextEncoding,
+        ) -> Result<DecodedFile, DecodeError> {
+            let utf8_bom = bytes.starts_with(TextEncoding::Utf8Bom.byte_order_mark());
+            match encoding {
+                TextEncoding::Utf8 if utf8_bom => return decode_as(bytes, TextEncoding::Utf8Bom),
+                TextEncoding::Utf8Bom if !utf8_bom => return decode_as(bytes, TextEncoding::Utf8),
+                _ => {}
+            }
+            let bom = encoding.byte_order_mark();
+            let text = body(bytes.strip_prefix(bom).unwrap_or(bytes), encoding)
+                .ok_or(DecodeError::Invalid(encoding))?;
+            Ok(document(&text, encoding))
+        }
+
+        fn body(body: &[u8], encoding: TextEncoding) -> Option<String> {
+            match encoding {
+                TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
+                    std::str::from_utf8(body).ok().map(str::to_string)
+                }
+                TextEncoding::Utf16Le => decode_utf16(body, u16::from_le_bytes),
+                TextEncoding::Utf16Be => decode_utf16(body, u16::from_be_bytes),
+                TextEncoding::ShiftJis | TextEncoding::EucJp => legacy_codec(encoding)
+                    .decode_without_bom_handling_and_without_replacement(body)
+                    .map(Cow::into_owned),
+            }
+        }
+
+        fn document(raw: &str, encoding: TextEncoding) -> DecodedFile {
+            DecodedFile {
+                text: LineEnding::normalize(raw).into_owned(),
+                encoding,
+                line_endings: line_endings(raw),
+            }
+        }
+
+        /// 改行を頭から 1 つずつ拾う
+        fn line_endings(raw: &str) -> DetectedLineEndings {
+            let mut all = Vec::new();
+            let mut rest = raw;
+            while let Some(index) = rest.find(['\r', '\n']) {
+                let (ending, len) = if rest[index..].starts_with("\r\n") {
+                    (LineEnding::Crlf, 2)
+                } else if rest[index..].starts_with('\r') {
+                    (LineEnding::Cr, 1)
+                } else {
+                    (LineEnding::Lf, 1)
+                };
+                all.push(ending);
+                rest = &rest[index + len..];
+            }
+            match all.first() {
+                None => DetectedLineEndings::None,
+                Some(first) if all.iter().all(|ending| ending == first) => {
+                    DetectedLineEndings::Uniform(*first)
+                }
+                Some(_) => DetectedLineEndings::Mixed(all),
+            }
+        }
+
+        pub(super) fn encode(
+            text: &str,
+            encoding: TextEncoding,
+            line_endings: &SaveLineEndings,
+        ) -> Result<Vec<u8>, EncodeError> {
+            let converted = match line_endings {
+                SaveLineEndings::Uniform(ending) => text.replace('\n', ending.as_str()),
+                SaveLineEndings::PerLine(endings) => {
+                    let mut endings = endings.iter().copied();
+                    let mut out = String::new();
+                    for (index, piece) in text.split('\n').enumerate() {
+                        if index > 0 {
+                            out.push_str(endings.next().unwrap_or(LineEnding::Lf).as_str());
+                        }
+                        out.push_str(piece);
+                    }
+                    out
+                }
+            };
+            let mut bytes = encoding.byte_order_mark().to_vec();
+            match encoding {
+                TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
+                    bytes.extend_from_slice(converted.as_bytes());
+                }
+                TextEncoding::Utf16Le => {
+                    bytes.extend(converted.encode_utf16().flat_map(u16::to_le_bytes));
+                }
+                TextEncoding::Utf16Be => {
+                    bytes.extend(converted.encode_utf16().flat_map(u16::to_be_bytes));
+                }
+                TextEncoding::ShiftJis | TextEncoding::EucJp => {
+                    let codec = legacy_codec(encoding);
+                    let (body, _, had_errors) = codec.encode(&converted);
+                    if had_errors {
+                        return Err(first_unrepresentable(text, encoding, codec));
+                    }
+                    bytes.extend_from_slice(&body);
+                }
+            }
+            Ok(bytes)
+        }
+    }
+
     mod properties {
         use super::super::*;
+        use super::before;
         use proptest::prelude::*;
 
+        /// 読んだファイルを、読んだときの改行コードのまま書く
+        fn as_read(detected: &DetectedLineEndings) -> SaveLineEndings {
+            match detected {
+                DetectedLineEndings::None => SaveLineEndings::Uniform(LineEnding::Lf),
+                DetectedLineEndings::Uniform(ending) => SaveLineEndings::Uniform(*ending),
+                DetectedLineEndings::Mixed(all) => SaveLineEndings::PerLine(all.clone()),
+            }
+        }
+
+        /// 読むバイト列: BOM（なし・UTF-8・UTF-16 LE / BE）のあとに、改行（LF・CRLF・CR）・ASCII・日本語の UTF-8・
+        /// でたらめなバイトを並べたもの
+        fn file_bytes() -> impl Strategy<Value = Vec<u8>> {
+            let bom = prop_oneof![
+                Just(Vec::new()),
+                Just(vec![0xEF, 0xBB, 0xBF]),
+                Just(vec![0xFF, 0xFE]),
+                Just(vec![0xFE, 0xFF]),
+            ];
+            let piece = prop_oneof![
+                4 => prop_oneof![Just("\n"), Just("\r\n"), Just("\r")].prop_map(|ending| ending.as_bytes().to_vec()),
+                4 => "[a-z,]{1,4}".prop_map(String::into_bytes),
+                4 => "[あ-ん漢😀]{1,2}".prop_map(String::into_bytes),
+                1 => proptest::collection::vec(any::<u8>(), 1..3),
+            ];
+            (bom, proptest::collection::vec(piece, 0..24))
+                .prop_map(|(bom, pieces)| [bom, pieces.concat()].concat())
+        }
+
         proptest! {
+            /// 読んで書くと、前の読み書き（[`before`]）と同じ中身・1 バイトも違わないバイト列になる。持っている
+            /// バイト列を渡しても、借りたバイト列を渡しても同じに読む
+            #[test]
+            fn reading_and_writing_give_the_same_bytes_as_before(bytes in file_bytes()) {
+                let decoded = decode(bytes.clone());
+                prop_assert_eq!(&decoded, &decode(bytes.as_slice()));
+                prop_assert_eq!(&decoded, &before::decode(&bytes));
+                for encoding in TextEncoding::ALL {
+                    let reopened = decode_as(bytes.clone(), encoding);
+                    prop_assert_eq!(&reopened, &decode_as(bytes.as_slice(), encoding));
+                    prop_assert_eq!(&reopened, &before::decode_as(&bytes, encoding));
+                }
+                if let Ok(file) = decoded {
+                    let line_endings = as_read(&file.line_endings);
+                    for encoding in TextEncoding::ALL {
+                        prop_assert_eq!(
+                            encode(&file.text, encoding, &line_endings).map(Cow::into_owned),
+                            before::encode(&file.text, encoding, &line_endings)
+                        );
+                    }
+                }
+            }
+
+            /// 書くとき、改行コード（1 種類・改行ごと）と文字コードのどの組でも、前の書き方と 1 バイトも違わない
+            /// （表せない文字の誤りも同じ）
+            #[test]
+            fn writing_gives_the_same_bytes_as_before(
+                text in "[a,あ漢😀\n]*",
+                ending in 0usize..3,
+                per_line in proptest::collection::vec(0usize..3, 0..6),
+            ) {
+                let per_line = per_line.into_iter().map(|index| LineEnding::ALL[index]).collect();
+                for line_endings in [
+                    SaveLineEndings::Uniform(LineEnding::ALL[ending]),
+                    SaveLineEndings::PerLine(per_line),
+                ] {
+                    for encoding in TextEncoding::ALL {
+                        prop_assert_eq!(
+                            encode(&text, encoding, &line_endings).map(Cow::into_owned),
+                            before::encode(&text, encoding, &line_endings)
+                        );
+                    }
+                }
+            }
+
+            /// Unicode のファイルは、読んで、読んだときの文字コード・BOM・改行コードのまま書くと、1 バイトも
+            /// 違わずに戻る
+            #[test]
+            fn unicode_files_are_written_back_byte_for_byte(text in "[a,あ😀\r\n]*", encoding in 0usize..4) {
+                let encoding = [
+                    TextEncoding::Utf8,
+                    TextEncoding::Utf8Bom,
+                    TextEncoding::Utf16Le,
+                    TextEncoding::Utf16Be,
+                ][encoding];
+                // 改行を LF にそろえずに書いたファイル
+                let mut bytes = encoding.byte_order_mark().to_vec();
+                match encoding {
+                    TextEncoding::Utf16Le => bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes)),
+                    TextEncoding::Utf16Be => bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes)),
+                    _ => bytes.extend_from_slice(text.as_bytes()),
+                }
+                let file = decode(bytes.clone()).unwrap();
+                prop_assert_eq!(file.encoding, encoding);
+                let written = encode(&file.text, file.encoding, &as_read(&file.line_endings)).unwrap();
+                prop_assert_eq!(&*written, bytes.as_slice());
+            }
             /// Unicode で表せるテキストは、UTF-8 / UTF-16 のどれで保存しても読み戻すと同じになる
             #[test]
             fn unicode_encodings_round_trip(text in "\\PC*", ending_index in 0usize..3) {
@@ -479,7 +817,7 @@ mod tests {
                 let ending = LineEnding::ALL[ending_index];
                 for encoding in [TextEncoding::Utf8Bom, TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
                     let bytes = encode(&text, encoding, &SaveLineEndings::Uniform(ending)).unwrap();
-                    prop_assert_eq!(&decode_as(&bytes, encoding).unwrap().text, &text);
+                    prop_assert_eq!(&decode_as(bytes, encoding).unwrap().text, &text);
                 }
             }
 
@@ -488,7 +826,7 @@ mod tests {
             fn encodable_japanese_round_trips(text in "[ぁ-んァ-ヶ一-龠a-z0-9、。\n]*") {
                 for encoding in [TextEncoding::ShiftJis, TextEncoding::EucJp] {
                     if let Ok(bytes) = encode(&text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)) {
-                        prop_assert_eq!(decode_as(&bytes, encoding).unwrap().text, text.clone());
+                        prop_assert_eq!(decode_as(bytes, encoding).unwrap().text, text.clone());
                     }
                 }
             }

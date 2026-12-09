@@ -51,10 +51,14 @@ impl LineEnding {
         Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     }
 
-    /// LF をこの改行コードに置き換える。
+    /// LF をこの改行コードに置き換える。LF のままでよいとき・改行がないときは写さない（大きいファイルの保存で
+    /// 全文を写さないため）
     #[must_use]
-    pub fn apply(self, text: &str) -> String {
-        text.replace('\n', self.as_str())
+    pub fn apply(self, text: &str) -> Cow<'_, str> {
+        if self == Self::Lf || !text.contains('\n') {
+            return Cow::Borrowed(text);
+        }
+        Cow::Owned(text.replace('\n', self.as_str()))
     }
 }
 
@@ -74,6 +78,14 @@ impl DetectedLineEndings {
     #[must_use]
     pub fn detect(raw: &str) -> Self {
         let bytes = raw.as_bytes();
+        // CR がなければ、改行はどれも LF（大きいファイルでも 1 バイトずつ見て回らない）
+        if !bytes.contains(&b'\r') {
+            return if bytes.contains(&b'\n') {
+                Self::Uniform(LineEnding::Lf)
+            } else {
+                Self::None
+            };
+        }
         let mut first: Option<(LineEnding, usize)> = None;
         let mut mixed: Option<Vec<LineEnding>> = None;
         let mut index = 0;
@@ -219,9 +231,9 @@ pub enum SaveLineEndings {
 }
 
 impl SaveLineEndings {
-    /// LF をこの改行コードに置き換える
+    /// LF をこの改行コードに置き換える。すべて LF で書くなら写さない（[`LineEnding::apply`]）
     #[must_use]
-    pub fn apply(&self, text: &str) -> String {
+    pub fn apply<'a>(&self, text: &'a str) -> Cow<'a, str> {
         match self {
             Self::Uniform(ending) => ending.apply(text),
             Self::PerLine(endings) => {
@@ -234,7 +246,7 @@ impl SaveLineEndings {
                         out.push_str(endings.next().copied().unwrap_or(LineEnding::Lf).as_str());
                     }
                 }
-                out
+                Cow::Owned(out)
             }
         }
     }

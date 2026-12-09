@@ -510,7 +510,7 @@ impl Host for MemoryHost {
         let bytes =
             zz_core::encoding::encode(text, encoding, line_endings).map_err(SaveError::Encode)?;
         // シンボリックリンクは、リンク先に書く
-        self.write_bytes(&self.resolve(path), bytes);
+        self.write_bytes(&self.resolve(path), bytes.into_owned());
         Ok(())
     }
 
