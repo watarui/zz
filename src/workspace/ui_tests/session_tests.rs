@@ -10,7 +10,7 @@ use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
     selected_document_text, selected_path, session, untitled, wait_for_persist, without_vim,
 };
-use crate::actions::{NewTab, SelectLastTab, SelectTab1, TogglePreview};
+use crate::actions::{NewTab, SelectLastTab, SelectTab1, SelectTab2, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
 use crate::session::{Session, SessionText};
 use crate::workspace::Workspace;
@@ -188,6 +188,37 @@ fn the_session_takes_the_rope_without_copying_the_text(cx: &mut TestAppContext) 
         selected_document_text(&workspace, cx).as_deref(),
         Some("two\n")
     );
+}
+
+/// 打って書き出すときに本文を書くのは、打ったタブだけ（画面を作ったタブも、まだ作っていないタブも、変わって
+/// いなければ書き直さない）。タブを移っただけでは本文を書かない
+#[gpui_kit::test]
+fn only_the_text_of_the_tab_typed_in_is_written(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let tabs = vec![
+        untitled(1, "one\n"),
+        untitled(2, "two\n"),
+        untitled(3, "three\n"),
+    ];
+    let (_workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    // 2 も画面を作ってから 1 に戻る（3 はまだ作らない）
+    act(cx, SelectTab2);
+    act(cx, SelectTab1);
+    wait_for_persist(cx);
+    let written = host.session_text_writes().len();
+    let since = || host.session_text_writes()[written..].to_vec();
+    input(cx, "a");
+    wait_for_persist(cx);
+    assert_eq!(since(), [1]);
+    input(cx, "b");
+    wait_for_persist(cx);
+    assert_eq!(since(), [1, 1]);
+    act(cx, SelectTab2);
+    wait_for_persist(cx);
+    assert_eq!(since(), [1, 1], "タブを移っただけで本文を書いた");
+    input(cx, "c");
+    wait_for_persist(cx);
+    assert_eq!(since(), [1, 1, 2]);
 }
 
 /// セッションを書き出せなかったと知らせた回数

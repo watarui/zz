@@ -1,23 +1,31 @@
-//! タブの並びと無題のタブの保存・復元（`session.json`）。
+//! タブの並びと無題のタブの保存・復元（`session.json` と、本文を置く `session/` フォルダ）。
 //!
 //! 何を残すかは `zz-core` の [`Snapshot`] が決め、ここは JSON との相互変換と読み書きだけをする。
-//! 書くのは zz だけなので、読むのも今の形だけ（欠けた項目を既定値で埋めない。版が違うものも読まない。
-//! 読めなければ壊れたものとして退避する）。
+//! 本文は無題のタブと保存していないファイルだけ残し、保存済みのファイルは開き直す。
+//! `session.json` には付帯情報と本文のファイルの名前だけを書き、本文はタブごとのファイルに UTF-8 のまま置く。
+//! 書き直すのは本文が変わったタブだけ（置き場所と書く順は [`store`]）。
+//!
+//! 項目を足しやすいよう、知らない項目は読み飛ばし、ない項目は既定値で読む（タブの ID が読めなければそのタブを
+//! 落とす）。版が違うものは読まない（読めないものとして退避する）。ただし版 5（本文を `session.json` の中に
+//! 持っていた形）は読み替える（[`INLINE_TEXT_VERSION`]）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
-//! テキストは無題のタブと保存していないファイルだけ残し、保存済みのファイルは開き直す。
 //! 画面を作ってあるタブの本文は、エディタコンポーネントの Rope のまま受け取り（[`SessionText::Live`]）、
-//! 書くときに塊ごとに JSON へ流す（全文の文字列を作らない）。
+//! 書くときに塊ごとにファイルへ流す（全文の文字列を作らない）。
+//! 戻したタブの本文は、選ばれたときに読む（[`SessionText::File`]。それまでは先頭だけを持つ）。
 //! ファイルのタブは、読んだとき・保存したときのディスクの印も残す（保存していない変更を残したタブが、閉じている
 //! 間にほかで書き換えられたことに次の起動で気づくため）。
 
+mod ledger;
+mod store;
+
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use gpui_kit::base::input::Rope;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use zz_core::app::document::{
     Access, Changes, DiskStamp, Location, Override, Snapshot, ViewOptions,
 };
@@ -28,22 +36,45 @@ use zz_core::i18n::Message;
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::{Language, Languages};
 
+pub use ledger::{Ledger, Written};
+use store::Store;
+
 const FILE_NAME: &str = "session.json";
 
-/// 書き出す形式の版（形を変えたら上げる。読むのはこの版だけ）
-const VERSION: u32 = 5;
+/// 本文のファイルを置くフォルダ（`session.json` の隣）
+const TEXT_FOLDER: &str = "session";
 
-/// `session.json` の形。書き出すときはタブの本文とパスを借りたまま直列化する（写さない）。
-/// `T` は本文の項目の型で、書くときは [`&SessionText`](SessionText)（塊ごとに流す）、読むときは `String`
+/// 書き出す形式の版（形を変えたら上げる。読むのはこの版と [`INLINE_TEXT_VERSION`]）
+const VERSION: u32 = 6;
+
+/// 本文を `session.json` の中に文字列で持っていた前の版。読むだけ（次に書くときに今の形になる）
+const INLINE_TEXT_VERSION: u32 = 5;
+
+/// 戻したタブの本文のうち、選ばれる前から読んでおく先頭の長さ（タブのタイトルと、ファイルの検索のプレビュー。
+/// プレビューがファイルの頭を読む長さと同じ）
+pub const HEAD_BYTES: usize = 64 * 1024;
+
+/// `session.json` の形。書き出すときはパスを借りたまま直列化する（写さない）。
+/// `T` は本文の項目の型で、今の版は [`TextRef`]（本文のファイルの名前と長さ）、版 5 は `String`（本文そのもの）。
+/// ない項目は既定値で読む（項目を足しても、足す前に書いたものを読める）
 #[derive(Debug, Serialize, Deserialize)]
 struct SessionFile<'a, T> {
     version: u32,
+    #[serde(default)]
     selected: Option<String>,
-    #[serde(borrow)]
+    #[serde(borrow, default)]
     tabs: Vec<TabEntry<'a, T>>,
 }
 
+/// 版だけを先に読む（版で読み方を変える）
+#[derive(Deserialize)]
+struct VersionOnly {
+    version: u32,
+}
+
+/// タブ 1 つの項目。ない項目は既定値で読む（[`Default`]。項目を足すときは、足す前に書いたものを読める既定値にする）
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "JSON の形そのもの。読み込んだあとは Snapshot の enum に直す"
@@ -85,6 +116,36 @@ struct TabEntry<'a, T> {
     disk: Option<StampEntry>,
 }
 
+/// ない項目の既定値（ID が空ならタブを落とす。ほかは名前の分からない列挙型と同じく、それぞれのデフォルト値）
+impl<T> Default for TabEntry<'_, T> {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            pinned: false,
+            path: None,
+            text: None,
+            cursor: 0,
+            language: Cow::Borrowed(""),
+            encoding: String::new(),
+            line_ending: String::new(),
+            cell_line_ending: String::new(),
+            cell_delimiter: String::new(),
+            mixed_line_endings: false,
+            unsaved: false,
+            read_only: false,
+            soft_wrap: None,
+            line_numbers: None,
+            invisibles: None,
+            table: None,
+            preview: None,
+            header_row: None,
+            frozen_columns: None,
+            tab_width: None,
+            disk: None,
+        }
+    }
+}
+
 /// ディスクの印（更新時刻は 1970 年からの秒とナノ秒）
 #[derive(Debug, Serialize, Deserialize)]
 struct StampEntry {
@@ -93,6 +154,22 @@ struct StampEntry {
     len: u64,
     /// ファイルの番号（分からなければ `None`）
     inode: Option<u64>,
+}
+
+/// 本文のファイルの参照（`session.json` に書く）。ない項目は既定値で読み、そのときは読めない本文になる
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextRef {
+    /// `session/` からの名前（`<持ち分>/<タブの ID>-<通し番号>.txt`。[`store`]）
+    file: String,
+    /// 本文の長さ（バイト）。読むときに、書き終えたファイルかを確かめる
+    len: u64,
+}
+
+impl TextRef {
+    pub fn new(file: String, len: u64) -> Self {
+        Self { file, len }
+    }
 }
 
 /// 1 つのタブの保存する中身
@@ -109,51 +186,172 @@ pub struct SessionTab {
 ///
 /// 画面を作ってあるタブは、エディタコンポーネントの Rope をそのまま持つ（clone は O(1) で中身を共有し、
 /// Send + Sync なので裏のスレッドへ渡せる）。書き出しのたびに画面のスレッドで全文を写さないため。
-/// 書くときは塊ごとに JSON へ流すので、裏のスレッドでも全文の文字列を作らない。
-/// `session.json` から読んだ本文（まだ画面を作っていないタブ）は、読んだ文字列のまま持つ
+/// 書くときは塊ごとにファイルへ流すので、裏のスレッドでも全文の文字列を作らない。
+/// 戻したがまだ選んでいないタブは、本文のファイルを指すだけで、中身は選ばれたときに読む
 #[derive(Debug, Clone)]
 pub enum SessionText {
     /// 画面を作ってあるタブの、書き出すときの本文
-    Live(Rope),
-    /// `session.json` から読んだ本文
+    Live(LiveText),
+    /// 読んである本文（版 5 の `session.json` から読んだもの・選ばれたときにファイルから読んだもの）
     Stored(Arc<str>),
+    /// 本文のファイル（戻したが、まだ読んでいない）
+    File(TextFile),
+}
+
+/// 画面を作ってあるタブの本文と、その版
+#[derive(Debug, Clone)]
+pub struct LiveText {
+    pub rope: Rope,
+    pub version: TextVersion,
+}
+
+/// 画面の本文の版。同じ画面で同じ版なら、本文も同じ（中身を比べずに、書き直すかを決める。[`Ledger`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextVersion {
+    /// 本文を持つ画面（エディタコンポーネント）の番号
+    pub view: u64,
+    /// 文書の世代（本文が変わるたびに進む）
+    pub generation: u64,
+}
+
+/// 戻したタブの本文のファイル
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextFile {
+    /// 読むファイル
+    path: PathBuf,
+    /// `session.json` に書く参照（次の書き出しでも同じファイルを指す）
+    reference: TextRef,
+    /// 先頭（[`HEAD_BYTES`] まで。字の途中では切らない。タイトルとプレビューに使う）
+    head: Arc<str>,
+}
+
+impl TextFile {
+    #[cfg(test)]
+    pub fn new(path: PathBuf, reference: TextRef, head: &str) -> Self {
+        Self {
+            path,
+            reference,
+            head: Arc::from(head),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 書いたときの長さ（バイト）
+    pub fn written_len(&self) -> u64 {
+        self.reference.len
+    }
+
+    pub fn reference(&self) -> &TextRef {
+        &self.reference
+    }
+}
+
+/// 残した本文を読めなかったわけ
+#[derive(Debug)]
+pub enum TextProblem {
+    /// ファイルがない・読めない
+    Unreadable(std::io::Error),
+    /// 長さが書いたときと違う・UTF-8 として読めない（書き終える前に止まった・外で書き換えられた）。
+    /// 持つのは読めた所まで（読めない字は置き換える）
+    Damaged(String),
+}
+
+/// ログに書く文（読めた中身は書かない）
+impl std::fmt::Display for TextProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(error) => error.fmt(f),
+            Self::Damaged(text) => write!(f, "damaged ({} bytes could be read)", text.len()),
+        }
+    }
 }
 
 impl SessionText {
-    /// 空か（どちらも写さずに答える）
+    /// 画面の本文
+    pub fn live(rope: Rope, version: TextVersion) -> Self {
+        Self::Live(LiveText { rope, version })
+    }
+
+    /// 長さ（バイト。どれも読まずに答える）
+    pub fn len(&self) -> u64 {
+        let len = match self {
+            Self::Live(live) => live.rope.len(),
+            Self::Stored(text) => text.len(),
+            Self::File(file) => return file.written_len(),
+        };
+        u64::try_from(len).unwrap_or(u64::MAX)
+    }
+
+    /// 空か（どれも読まずに長さで答える）
     pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 先頭（[`HEAD_BYTES`] まで。字の途中では切らない）。画面の本文は先頭だけを写す
+    pub fn head(&self) -> Cow<'_, str> {
         match self {
-            Self::Live(rope) => rope.len() == 0,
-            Self::Stored(text) => text.is_empty(),
+            Self::Live(live) => {
+                let mut head = String::new();
+                for chunk in live.rope.chunks() {
+                    let room = HEAD_BYTES - head.len();
+                    if chunk.len() >= room {
+                        head.push_str(&chunk[..chunk.floor_char_boundary(room)]);
+                        break;
+                    }
+                    head.push_str(chunk);
+                }
+                Cow::Owned(head)
+            }
+            Self::Stored(text) => Cow::Borrowed(&text[..text.floor_char_boundary(HEAD_BYTES)]),
+            Self::File(file) => Cow::Borrowed(&file.head),
         }
     }
 
-    /// 全文の文字列（戻すとき・まだ画面を作っていないタブの本文を読むときに使う）。読んだ本文はそのまま貸し、
-    /// 画面の本文（Rope）は写す。アプリで戻すのは `session.json` から読んだ本文だけなので、写すのは
-    /// 書き出したものをそのまま戻すテストだけ
-    pub fn whole(&self) -> Arc<str> {
+    /// 先頭が本文の全部か
+    pub fn head_is_whole(&self) -> bool {
+        u64::try_from(self.head().len()).is_ok_and(|head| head == self.len())
+    }
+
+    /// ファイルの検索のプレビューに見せる本文（読んである本文は全部、ファイルの本文は先頭）
+    pub fn preview(&self) -> Arc<str> {
         match self {
-            Self::Live(rope) => {
-                let mut text = String::with_capacity(rope.len());
-                for chunk in rope.chunks() {
+            Self::Stored(text) => text.clone(),
+            Self::File(file) => file.head.clone(),
+            Self::Live(_) => Arc::from(self.head()),
+        }
+    }
+
+    /// 読んである全文（戻すとき）。読んだ本文はそのまま貸し、画面の本文（Rope）は写す（書き出したものを
+    /// そのまま戻すテストだけ）。ファイルの本文はまだ読んでいないので `None`（読むのは [`read_text`]）
+    pub fn loaded(&self) -> Option<Arc<str>> {
+        match self {
+            Self::Live(live) => {
+                let mut text = String::with_capacity(live.rope.len());
+                for chunk in live.rope.chunks() {
                     text.push_str(chunk);
                 }
-                Arc::from(text)
+                Some(Arc::from(text))
             }
-            Self::Stored(text) => text.clone(),
+            Self::Stored(text) => Some(text.clone()),
+            Self::File(_) => None,
         }
     }
 }
 
-/// 中身が同じなら等しい（持ち方は問わない）
+/// 中身が同じなら等しい（持ち方は問わない）。ファイルの本文は読まないので、同じファイルを指すときだけ等しい
 impl PartialEq for SessionText {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Live(a), Self::Live(b)) => a == b,
+            (Self::Live(a), Self::Live(b)) => a.rope == b.rope,
             (Self::Stored(a), Self::Stored(b)) => a == b,
-            (Self::Live(rope), Self::Stored(text)) | (Self::Stored(text), Self::Live(rope)) => {
-                *rope == **text
+            (Self::Live(live), Self::Stored(text)) | (Self::Stored(text), Self::Live(live)) => {
+                live.rope == **text
             }
+            (Self::File(a), Self::File(b)) => a.path == b.path && a.reference == b.reference,
+            (Self::File(_), _) | (_, Self::File(_)) => false,
         }
     }
 }
@@ -164,25 +362,23 @@ impl From<&str> for SessionText {
     }
 }
 
-/// JSON の文字列として書く。Rope の `Display` は塊ごとに書くので、`collect_str` に渡すと `serde_json` が
-/// 塊ごとにエスケープして書く（全文の文字列を作らない）
-impl Serialize for SessionText {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Live(rope) => serializer.collect_str(rope),
-            Self::Stored(text) => serializer.serialize_str(text),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub tabs: Vec<SessionTab>,
     pub selected: Option<TabId>,
 }
 
-fn path() -> Option<PathBuf> {
-    crate::paths::data_dir().map(|dir| dir.join(FILE_NAME))
+/// データフォルダの置き場所（プロセスに 1 つ。データフォルダが決まらなければ `None`）
+fn data_store() -> Option<MutexGuard<'static, Store>> {
+    static STORE: OnceLock<Option<Mutex<Store>>> = OnceLock::new();
+    let store = STORE
+        .get_or_init(|| crate::paths::data_dir().map(|dir| Mutex::new(Store::new(&dir))))
+        .as_ref()?;
+    Some(
+        store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 /// 読めなかった `session.json`。前回のタブは戻せないが、中身は別の名前で残して知らせる
@@ -216,45 +412,50 @@ impl std::fmt::Display for Broken {
 }
 
 /// 保存しておいたセッションを読む。ないときは `Ok(None)`。
-/// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる
+/// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる。
+/// 本文は先頭だけを読む（全文は、タブが選ばれたときに [`read_text`] で）
 pub fn load() -> Result<Option<Session>, Broken> {
     let _span = crate::instrument::span("session.load");
-    match path() {
-        Some(path) => load_from(&path),
+    match data_store() {
+        Some(mut store) => store.load(&crate::languages::current()),
         None => Ok(None),
     }
 }
 
-fn load_from(path: &Path) -> Result<Option<Session>, Broken> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            log::warn!("cannot read {}: {error}", crate::logger::name_of(path));
-            return Err(Broken {
-                kept: None,
-                reason: error.to_string(),
-            });
-        }
-    };
-    match read_json(&bytes, &crate::languages::current()) {
-        Ok(session) => Ok(Some(session)),
-        Err(error) => {
-            log::warn!("cannot read {}: {error}", crate::logger::name_of(path));
-            Err(Broken {
-                kept: keep_broken(path),
-                reason: error.to_string(),
-            })
-        }
+/// セッションを書き出す（本文が変わったタブだけ本文のファイルを書き、`session.json` を置き換える）
+pub fn persist(session: &Session) -> std::io::Result<()> {
+    let _span = crate::instrument::span("session.persist");
+    match data_store() {
+        Some(mut store) => store.persist(session),
+        None => Ok(()),
+    }
+}
+
+/// 戻したタブの本文を読む（選ばれたとき）
+pub fn read_text(file: &TextFile) -> Result<Arc<str>, TextProblem> {
+    let _span = crate::instrument::span("session.read_text");
+    let bytes = std::fs::read(&file.path).map_err(TextProblem::Unreadable)?;
+    decode_text(bytes, file.written_len())
+}
+
+/// 本文のファイルの中身を、書いたときの長さ `len` と比べて UTF-8 として読む
+pub fn decode_text(bytes: Vec<u8>, len: u64) -> Result<Arc<str>, TextProblem> {
+    let complete = u64::try_from(bytes.len()).is_ok_and(|read| read == len);
+    match String::from_utf8(bytes) {
+        Ok(text) if complete => Ok(Arc::from(text)),
+        Ok(text) => Err(TextProblem::Damaged(text)),
+        Err(error) => Err(TextProblem::Damaged(
+            String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        )),
     }
 }
 
 /// `session.json` の中身が読めなかった理由
 #[derive(Debug)]
 enum ReadError {
-    /// JSON として読めない・項目が欠けている
+    /// JSON として読めない
     Json(serde_json::Error),
-    /// 版が今のもの（[`VERSION`]）と違う（書いてあった版）
+    /// 版が読めるもの（[`VERSION`]・[`INLINE_TEXT_VERSION`]）と違う（書いてあった版）
     Version(u32),
 }
 
@@ -267,21 +468,78 @@ impl std::fmt::Display for ReadError {
     }
 }
 
-/// `session.json` の中身を読む（言語は `languages` から名前で探す）。
-/// 版が今のものと違えば読まない（古い形・新しい形を救わない）
-fn read_json(bytes: &[u8], languages: &Languages) -> Result<Session, ReadError> {
-    let file: SessionFile<String> = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
-    if file.version != VERSION {
-        return Err(ReadError::Version(file.version));
+/// `session.json` の中身を読む（言語は `languages` から名前で探す。本文のファイルは `folder` の下）。
+/// 今の版の本文はファイルを指すだけ（先頭はまだ空。[`store`] が読む）。版 5 の本文は読んだ文字列のまま。
+/// ほかの版は読まない
+fn read_json(bytes: &[u8], folder: &Path, languages: &Languages) -> Result<Session, ReadError> {
+    let VersionOnly { version } = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+    match version {
+        VERSION => {
+            let file: SessionFile<TextRef> =
+                serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+            Ok(session_of(file, languages, |reference| {
+                SessionText::File(TextFile {
+                    path: text_path(folder, &reference.file),
+                    reference,
+                    head: Arc::from(""),
+                })
+            }))
+        }
+        INLINE_TEXT_VERSION => {
+            let file: SessionFile<String> =
+                serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+            Ok(session_of(file, languages, |text| {
+                SessionText::Stored(Arc::from(text))
+            }))
+        }
+        other => Err(ReadError::Version(other)),
     }
-    Ok(Session {
+}
+
+/// 読んだ形からセッションに直す（`text` は本文の項目を直す）
+fn session_of<T>(
+    file: SessionFile<'_, T>,
+    languages: &Languages,
+    mut text: impl FnMut(T) -> SessionText,
+) -> Session {
+    Session {
         selected: file.selected.as_deref().and_then(parse_id),
         tabs: file
             .tabs
             .into_iter()
-            .filter_map(|entry| from_entry(entry, languages))
+            .filter_map(|entry| from_entry(entry, languages, &mut text))
             .collect(),
-    })
+    }
+}
+
+/// 本文のファイルの名前から場所を決める。`<持ち分>/<ファイル>` の形でなければ（手で書き換えたなど）、
+/// どこも指さない（読めない本文になる）
+fn text_path(folder: &Path, name: &str) -> PathBuf {
+    let components: Vec<Component<'_>> = Path::new(name).components().collect();
+    match components.as_slice() {
+        [Component::Normal(_), Component::Normal(_)] => folder.join(name),
+        _ => PathBuf::new(),
+    }
+}
+
+/// `session.json` の中身を書く。本文は書き終えたファイルの参照（`texts` はタブと同じ並び）。
+/// パスは借りたまま直列化する（写さない）
+fn write_json(
+    out: &mut dyn std::io::Write,
+    session: &Session,
+    texts: &[Option<TextRef>],
+) -> std::io::Result<()> {
+    let file = SessionFile::<&TextRef> {
+        version: VERSION,
+        selected: session.selected.map(format_id),
+        tabs: session
+            .tabs
+            .iter()
+            .zip(texts)
+            .map(|(session_tab, text)| to_entry(session_tab, text.as_ref()))
+            .collect(),
+    };
+    serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
 /// 読めなかったファイルを隣の `….broken` に移す（前に移したものがあれば置き換える）
@@ -302,33 +560,6 @@ fn keep_broken(path: &Path) -> Option<PathBuf> {
             None
         }
     }
-}
-
-/// セッションを書き出す（書きかけのファイルを残さないよう、別名で書いてから置き換える）
-pub fn persist(session: &Session) -> std::io::Result<()> {
-    let _span = crate::instrument::span("session.persist");
-    match path() {
-        Some(path) => persist_to(&path, session),
-        None => Ok(()),
-    }
-}
-
-fn persist_to(path: &Path, session: &Session) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // 一時ファイルへ直に書く（JSON の文字列をメモリの上に作らない）
-    crate::file::write_replacing_with(path, |out| write_json(out, session))
-}
-
-/// `session.json` の中身を書く。本文とパスは借りたまま直列化する（写さない。Rope の本文は塊ごとに流す）
-fn write_json(out: &mut dyn std::io::Write, session: &Session) -> std::io::Result<()> {
-    let file = SessionFile::<&SessionText> {
-        version: VERSION,
-        selected: session.selected.map(format_id),
-        tabs: session.tabs.iter().map(to_entry).collect(),
-    };
-    serde_json::to_writer(out, &file).map_err(std::io::Error::other)
 }
 
 fn format_id(id: TabId) -> String {
@@ -406,7 +637,12 @@ fn language_of(name: &str, path: Option<&Path>, languages: &Languages) -> Langua
     })
 }
 
-fn from_entry(entry: TabEntry<'_, String>, languages: &Languages) -> Option<SessionTab> {
+/// 読んだタブ 1 つ（`text` は本文の項目を直す）。ID が読めなければ落とす
+fn from_entry<T>(
+    entry: TabEntry<'_, T>,
+    languages: &Languages,
+    text: impl FnOnce(T) -> SessionText,
+) -> Option<SessionTab> {
     let id = parse_id(&entry.id)?;
     let language = language_of(&entry.language, entry.path.as_deref(), languages);
     let location = match entry.path {
@@ -453,18 +689,22 @@ fn from_entry(entry: TabEntry<'_, String>, languages: &Languages) -> Option<Sess
             },
         },
         snapshot,
-        text: entry.text.map(|text| SessionText::Stored(Arc::from(text))),
+        text: entry.text.map(text),
         cursor: entry.cursor,
     })
 }
 
-fn to_entry(session_tab: &SessionTab) -> TabEntry<'_, &SessionText> {
+/// 書くタブ 1 つ（本文は書き終えたファイルの参照 `text`）
+fn to_entry<'a>(
+    session_tab: &'a SessionTab,
+    text: Option<&'a TextRef>,
+) -> TabEntry<'a, &'a TextRef> {
     let snapshot = &session_tab.snapshot;
     TabEntry {
         id: format_id(session_tab.tab.id),
         pinned: session_tab.tab.pin == Pin::Pinned,
         path: snapshot.location.path().map(Cow::Borrowed),
-        text: session_tab.text.as_ref(),
+        text,
         cursor: session_tab.cursor,
         language: Cow::Borrowed(snapshot.language.name()),
         encoding: format!("{:?}", snapshot.encoding),

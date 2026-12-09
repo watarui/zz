@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use zz_core::app::document::DiskStamp;
@@ -15,7 +15,7 @@ use zz_core::git::GitInfo;
 use super::{Host, HostFuture, Reveal};
 use crate::config_file::Loaded;
 use crate::file::{LoadError, SaveError};
-use crate::session::Session;
+use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +67,12 @@ pub struct MemoryHost {
     last_session: Mutex<Option<Session>>,
     /// セッションを書き出せない（データフォルダに書けない）
     session_unwritable: Mutex<bool>,
+    /// 書いた本文の控え（本物と同じく、変わっていないタブの本文は書き直さない）
+    session_ledger: Mutex<Ledger>,
+    /// 本文を書いたタブの ID（書いた順）
+    session_text_writes: Mutex<Vec<u128>>,
+    /// セッションに残した本文のファイル（場所 → 中身。戻したタブが選ばれたときに読む）
+    session_texts: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// 最後に書き出された最近使ったファイル
     recent: Mutex<Vec<PathBuf>>,
     /// 最後に書き出された、パレットで最近使ったコマンド
@@ -278,6 +284,17 @@ impl MemoryHost {
     /// セッションを書き出せるか（データフォルダに書けなくなった・直った）
     pub fn set_session_writable(&self, writable: bool) {
         *lock(&self.session_unwritable) = !writable;
+    }
+
+    /// セッションに残した本文のファイルを置く（中身はバイト列のまま。壊れたものも置ける）
+    pub fn with_session_text(self, path: &str, bytes: &[u8]) -> Self {
+        lock(&self.session_texts).insert(PathBuf::from(path), bytes.to_vec());
+        self
+    }
+
+    /// 本文を書いたタブの ID（セッションを書き出すたびに、本文が変わったタブだけ。書いた順）
+    pub fn session_text_writes(&self) -> Vec<u128> {
+        lock(&self.session_text_writes).clone()
     }
 
     /// 作ったフォルダ（作った順）
@@ -652,6 +669,16 @@ impl Host for MemoryHost {
         if *lock(&self.session_unwritable) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
+        let mut ledger = lock(&self.session_ledger);
+        let written = ledger.write(session, |id, text| {
+            let mut writes = lock(&self.session_text_writes);
+            writes.push(id.get());
+            Ok(TextRef::new(
+                format!("{:x}-{}.txt", id.get(), writes.len()),
+                text.len(),
+            ))
+        })?;
+        ledger.commit(written);
         lock(&self.sessions).push(PersistedSession {
             tabs: session
                 .tabs
@@ -662,6 +689,14 @@ impl Host for MemoryHost {
         });
         *lock(&self.last_session) = Some(session.clone());
         Ok(())
+    }
+
+    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
+        let bytes = lock(&self.session_texts).get(file.path()).cloned();
+        let bytes = bytes.ok_or_else(|| {
+            TextProblem::Unreadable(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })?;
+        crate::session::decode_text(bytes, file.written_len())
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

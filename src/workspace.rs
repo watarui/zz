@@ -462,14 +462,19 @@ impl Workspace {
         };
         let host = self.host.clone();
         // ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに残した印のまま）
-        let session_tab = deferred.opening(host.as_ref());
-        let opened = persist::open_from_session(session_tab, |path, encoding| match encoding {
-            Some(encoding) => host.load_file_as(path, encoding),
-            None => host.load_file(path).map(|(_, loaded)| loaded),
-        });
+        let opening = deferred.opening(host.as_ref());
+        let opened =
+            persist::open_from_session(opening.session_tab, |path, encoding| match encoding {
+                Some(encoding) => host.load_file_as(path, encoding),
+                None => host.load_file(path).map(|(_, loaded)| loaded),
+            });
         match opened {
             Ok(open) => {
                 self.insert_document(id, open, window, cx);
+                // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
+                if let Some(problem) = opening.problem {
+                    self.show_error(problem, cx);
+                }
                 Ok(())
             }
             Err(message) => {

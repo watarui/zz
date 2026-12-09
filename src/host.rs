@@ -14,6 +14,7 @@ use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui_kit::App;
@@ -25,7 +26,7 @@ use zz_core::git::GitInfo;
 
 use crate::config_file::Loaded;
 use crate::file::{LoadError, SaveError};
-use crate::session::Session;
+use crate::session::{Session, TextFile, TextProblem};
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -119,6 +120,9 @@ pub trait Host: Send + Sync {
 
     /// タブの並びと無題のタブを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
+
+    /// セッションに残した本文を読む（戻したタブが選ばれたとき）
+    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem>;
 
     /// 最近使ったファイルを読む（ない・読めないときは空）
     fn load_recent(&self, limit: usize) -> RecentFiles;
@@ -306,6 +310,10 @@ impl Host for Disk {
 
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {
         crate::session::persist(session)
+    }
+
+    fn load_session_text(&self, file: &TextFile) -> Result<Arc<str>, TextProblem> {
+        crate::session::read_text(file)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {

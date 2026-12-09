@@ -678,16 +678,24 @@ impl DocumentView {
 
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
     /// テキストは無題のタブと保存していないファイルだけ。エディタコンポーネントの Rope の clone（O(1)）を渡し、
-    /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）
+    /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）。
+    /// 版（この画面の番号と文書の世代）を添え、前に書いたときから本文が変わっていなければ書き直させない
     pub fn session_parts(
         &self,
         cx: &App,
     ) -> (Snapshot, Option<crate::session::SessionText>, usize) {
+        use crate::session::{SessionText, TextVersion};
         let snapshot = self.document.snapshot();
         let keep_text =
             snapshot.location == Location::Untitled || snapshot.changes == Changes::Unsaved;
         let editor = self.editor.read(cx);
-        let text = keep_text.then(|| crate::session::SessionText::Live(editor.text().clone()));
+        let text = keep_text.then(|| {
+            let version = TextVersion {
+                view: self.editor.entity_id().as_u64(),
+                generation: self.document.generation(),
+            };
+            SessionText::live(editor.text().clone(), version)
+        });
         (snapshot, text, editor.cursor())
     }
 

@@ -491,3 +491,84 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブにする
+fn with_text_file(mut session_tab: SessionTab, path: &str, len: u64, head: &str) -> SessionTab {
+    let reference = crate::session::TextRef::new(path.to_string(), len);
+    let file = crate::session::TextFile::new(PathBuf::from(path), reference, head);
+    session_tab.text = Some(SessionText::File(file));
+    session_tab
+}
+
+/// 戻したタブの本文は、選ばれたときにファイルから読む。それまでのタイトルは読んでおいた先頭で決める
+#[gpui_kit::test]
+fn a_restored_text_is_read_from_its_file_when_selected(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_session_text("/s/1.txt", b"one\n")
+            .with_session_text("/s/2.txt", b"two\nrest\n"),
+    );
+    let tabs = vec![
+        with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n"),
+        with_text_file(untitled(2, ""), "/s/2.txt", 9, "two\n"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("one\n")
+    );
+    assert_eq!(labels(&workspace, cx)[1].0, "two");
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("two\nrest\n")
+    );
+    let messages = notices_shown(&workspace, cx);
+    assert!(messages.is_empty(), "{messages:?}");
+}
+
+/// 本文のファイルがない無題のタブは、選ばれたら空で開いて知らせる（ほかのタブはそのまま戻る）
+#[gpui_kit::test]
+fn a_restored_untitled_tab_without_its_text_opens_empty_with_a_notice(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_session_text("/s/2.txt", b"two\n"));
+    let tabs = vec![
+        with_text_file(untitled(1, ""), "/s/1.txt", 4, "one\n"),
+        with_text_file(untitled(2, ""), "/s/2.txt", 4, "two\n"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    let messages = notices_shown(&workspace, cx);
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("Cannot restore the text of this untitled tab")),
+        "{messages:?}"
+    );
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("two\n")
+    );
+}
+
+/// 保存していない変更の本文を読めないファイルのタブは、ディスクのファイルを保存済みとして開いて知らせる
+#[gpui_kit::test]
+fn a_restored_file_tab_without_its_text_opens_the_file_with_a_notice(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "on disk\n"));
+    let mut edited = with_text_file(file(1, "/w/a.txt"), "/s/1.txt", 7, "edited\n");
+    edited.snapshot.changes = Changes::Unsaved;
+    let (workspace, cx) = open_with(cx, &host, Some(session(vec![edited], 1)), without_vim());
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("on disk\n")
+    );
+    assert_eq!(labels(&workspace, cx), [("a.txt".to_string(), false)]);
+    let messages = notices_shown(&workspace, cx);
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("Cannot restore the unsaved changes of /w/a.txt")),
+        "{messages:?}"
+    );
+}

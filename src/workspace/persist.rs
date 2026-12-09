@@ -1,7 +1,8 @@
 //! セッション（タブの並びと無題のタブ）の書き出しと復元。
 //!
-//! 変わってから少し待って `session.json` に書き出す（[`crate::session`]）。終了するとき・ウインドウを
-//! 閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは [`SessionPersister`] が順に通す。
+//! 変わってから少し待って `session.json` と本文のファイルに書き出す（[`crate::session`]。本文は変わったタブ
+//! だけ書く）。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
+//! [`SessionPersister`] が順に通す。
 //!
 //! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_from_session`] で開く。
 //! [`open_from_session`] はファイルを読む関数を引数で受けるので、何を開くかの判断をディスクなしで確かめられる。
@@ -88,7 +89,7 @@ impl Workspace {
     ///
     /// 保存していないタブの全文は、エディタコンポーネントの Rope の clone（O(1)。
     /// [`SessionText::Live`](crate::session::SessionText::Live)）で渡し、画面のスレッドでは写さない
-    /// （書くのは裏のスレッドで、塊ごとに流す。`session.snapshot` のスパンで測る）
+    /// （書くのは裏のスレッドで、本文が変わったタブだけ塊ごとに流す。`session.snapshot` のスパンで測る）
     fn session(&self, cx: &App) -> Session {
         let _span = crate::instrument::span("session.snapshot");
         let tabs: Vec<SessionTab> = self
@@ -204,14 +205,22 @@ pub(super) fn open_from_session<E: Display>(
 ) -> Result<Open, String> {
     let mut snapshot = session_tab.snapshot;
     let mut original = None;
-    let text = match (session_tab.text, &snapshot.location) {
+    // ファイルにある本文は、画面を作る前に読んである（`Deferred::opening`）
+    let text = session_tab.text.and_then(|text| {
+        let loaded = text.loaded();
+        if loaded.is_none() {
+            log::warn!("the saved text of a restored tab is not read yet");
+        }
+        loaded
+    });
+    let text = match (text, &snapshot.location) {
         (Some(text), Location::File(path)) => {
             if snapshot.mixed_line_endings {
                 original = mixed_record(path, &snapshot, &read);
             }
-            text.whole()
+            text
         }
-        (Some(text), Location::Untitled) => text.whole(),
+        (Some(text), Location::Untitled) => text,
         (None, Location::File(path)) => {
             match read_again(path, snapshot.encoding, &read) {
                 Ok(loaded) => {
