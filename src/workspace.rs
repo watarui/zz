@@ -73,6 +73,7 @@ mod palette_control;
 mod palette_sources;
 mod persist;
 mod recent_files;
+mod recording;
 mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
@@ -144,6 +145,8 @@ pub struct Workspace {
     startup_untitled_tabs: Vec<TabId>,
     /// 開く前に尋ねるファイル（いちばん長い行がとても長いもの）の列
     huge_lines: HugeLineQueue,
+    /// 入力の記録（記録している間だけ）
+    recording: Option<recording::Recording>,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -219,6 +222,7 @@ impl Workspace {
             startup_problems: problems.to_vec(),
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
+            recording: None,
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
@@ -1107,6 +1111,12 @@ impl Workspace {
             .on_command(cx.listener(|this, _: &actions::ShowUsage, window, cx| {
                 this.open_usage(window, cx);
             }))
+            .on_command(cx.listener(|this, _: &actions::RecordScene, window, cx| {
+                this.record_scene(window, cx);
+            }))
+            .on_command(cx.listener(|this, _: &actions::StopRecording, _, cx| {
+                this.stop_recording(recording::StopBy::Palette, cx);
+            }))
             .on_command(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))
@@ -1174,6 +1184,7 @@ impl Render for Workspace {
             .child(title_bar)
             .children(command_bar)
             .child(div().flex_1().min_h_0().children(selected))
+            .children(self.render_recording_mark(cx))
             .children(palette);
         // Linux ではウインドウの枠を自分で描く（デスクトップのタイトルバーを出さない）が、影とリサイズの縁は
         // gpui-kit の Root が付ける（ここで包むと 2 重になり、中身が内側へずれる）

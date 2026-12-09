@@ -10,10 +10,6 @@
 //!
 //! 中身は利用者の打った文字と本文そのものなので、ここの型の `Debug` は長さだけを出し、ログにはフォルダの名前
 //! （日時だけ）しか書かない。
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
-)]
 
 use std::path::{Component, Path, PathBuf};
 

@@ -230,6 +230,8 @@ impl Workspace {
             scope,
             _events: events,
         });
+        // 入力の記録: パレットから止めたときに、開いたキーから後ろを落とす
+        crate::recording::Recorder::palette_opened(cx);
         cx.notify();
     }
 

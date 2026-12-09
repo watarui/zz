@@ -23,6 +23,7 @@
 //! | [`git_tests`] | ステータスバーの git の表示（読み直すとき）と HEAD との比較（git は `MemoryHost` から渡す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
+//! | [`recording_tests`] | 入力の記録（パレットで始める・止める・`REC` の印。書き出した場面の中身・止めるための入力を落とす・断るわけ・設定の既定と違う所・ログにキーが出ない・記録していない間は横取りを登録しない） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
 //! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
@@ -68,6 +69,7 @@ mod keys_tests;
 mod measure_tests;
 mod notice_log_tests;
 mod palette_tests;
+mod recording_tests;
 mod reopen_tests;
 mod session_tests;
 mod settings_tests;

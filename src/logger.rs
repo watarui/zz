@@ -292,6 +292,8 @@ pub const FEATURES: &[&str] = &[
     "preview",
     // 最近使ったもの（ファイル・コマンド）
     "recent",
+    // 入力の記録（始める・止める・書き出す）
+    "recording",
     // 選択
     "selection",
     // セッション（読む・書く・片付け）

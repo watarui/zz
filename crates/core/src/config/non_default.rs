@@ -13,13 +13,19 @@ use toml::{Table, Value};
 use super::TEMPLATE;
 use super::parser::{ConfigError, table};
 
-/// 設定ファイルの文字列から、ひな形の既定の値と同じキーを落とした TOML の文字列を作る（全部が既定なら空）
+/// 設定ファイルの文字列から、ひな形の既定の値と同じキーを落とした TOML の文字列を作る（全部が既定なら空）。
+///
+/// `overrides` は、落とす前に表の頭のキー（`keymap` など）を文字列の値で置き換えるもの（実行中に切り替えた値を
+/// 写すため）。置き換えた値も既定と同じなら落ちる
 ///
 /// # Errors
 ///
 /// TOML として壊れている場合は [`ConfigError::Syntax`]（[`super::parse`] と同じ）
-pub fn non_default(text: &str) -> Result<String, ConfigError> {
+pub fn non_default(text: &str, overrides: &[(&str, &str)]) -> Result<String, ConfigError> {
     let mut written = table(text)?;
+    for (key, value) in overrides {
+        written.insert((*key).to_string(), Value::String((*value).to_string()));
+    }
     // ひな形は読める（テストで確かめている）。読めなければ既定を空として、全部を残す
     let defaults = table(TEMPLATE).unwrap_or_default();
     drop_defaults(&mut written, &defaults);
@@ -54,16 +60,19 @@ mod tests {
 
     #[test]
     fn the_template_has_nothing_but_defaults() {
-        assert_eq!(non_default(TEMPLATE).unwrap(), "");
-        assert_eq!(non_default("").unwrap(), "");
+        assert_eq!(non_default(TEMPLATE, &[]).unwrap(), "");
+        assert_eq!(non_default("", &[]).unwrap(), "");
     }
 
     #[test]
     fn one_changed_key_is_all_that_is_left() {
         let text = template_with("font_size = 14.0 ", "font_size = 16.0 ");
-        assert_eq!(non_default(&text).unwrap(), "[editor]\nfont_size = 16.0\n");
+        assert_eq!(
+            non_default(&text, &[]).unwrap(),
+            "[editor]\nfont_size = 16.0\n"
+        );
         let text = template_with("keymap = \"vim\"", "keymap = \"plain\"");
-        assert_eq!(non_default(&text).unwrap(), "keymap = \"plain\"\n");
+        assert_eq!(non_default(&text, &[]).unwrap(), "keymap = \"plain\"\n");
     }
 
     /// 表の中も既定と比べる（`[keys.leader]` の既定と同じ行は落ち、空の表は残らない）
@@ -74,7 +83,7 @@ mod tests {
                     [keys.leader]\nf = \"palette.go_to_file\"\nk = \"palette.commands\"\n\n\
                     [usage]\nenabled = true\n";
         assert_eq!(
-            non_default(text).unwrap(),
+            non_default(text, &[]).unwrap(),
             "[keys.leader]\nk = \"palette.commands\"\n\n[keys.shortcuts]\n\"file.save\" = \"ctrl-s\"\n"
         );
     }
@@ -85,15 +94,29 @@ mod tests {
         let text = "unknown = 1\n\n[theme]\nselection = \"#3b82f6\"\npreset = \"zz\"\n\n\
                     [editor]\ntab_width = 99\nfont_size = 14\n";
         assert_eq!(
-            non_default(text).unwrap(),
+            non_default(text, &[]).unwrap(),
             "unknown = 1\n\n[editor]\nfont_size = 14\ntab_width = 99\n\n[theme]\nselection = \"#3b82f6\"\n"
+        );
+    }
+
+    /// 置き換えた値は既定と比べてから残す（既定と同じなら、元のファイルに違う値があっても落ちる）
+    #[test]
+    fn overrides_replace_top_level_keys() {
+        let text = "keymap = \"plain\"\n\n[editor]\nfont_size = 16.0\n";
+        assert_eq!(
+            non_default(text, &[("keymap", "vim")]).unwrap(),
+            "[editor]\nfont_size = 16.0\n"
+        );
+        assert_eq!(
+            non_default("", &[("keymap", "plain")]).unwrap(),
+            "keymap = \"plain\"\n"
         );
     }
 
     #[test]
     fn broken_toml_is_the_same_error_as_reading_it() {
         let text = "[editor]\nfont_size = = 3\n";
-        let error = non_default(text).unwrap_err();
+        let error = non_default(text, &[]).unwrap_err();
         assert!(
             matches!(error, ConfigError::Syntax { line: 2, .. }),
             "{error}"
@@ -146,10 +169,10 @@ mod tests {
         /// 残したものを読むと、元の文字列を読んだのと同じ設定と警告になる
         #[test]
         fn what_is_left_reads_as_the_same_config(text in edited_template()) {
-            let left = non_default(&text).unwrap();
+            let left = non_default(&text, &[]).unwrap();
             prop_assert_eq!(parse(&left), parse(&text));
             // 残したものは既定と違うキーだけなので、もう 1 度通しても変わらない
-            prop_assert_eq!(non_default(&left).unwrap(), left);
+            prop_assert_eq!(non_default(&left, &[]).unwrap(), left);
         }
     }
 }

@@ -183,6 +183,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("After z", "z のあと"),
     ("Already compact", "もう詰めてあります"),
     ("Already formatted", "もう整形されています"),
+    ("Already recording a scene", "もう記録しています"),
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
     (
@@ -328,6 +329,26 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Cannot read theme {}: {}", "テーマ {} を読めません: {}"),
     ("Cannot read {}: {}", "{} を読めません: {}"),
     (
+        "Cannot record a scene in a diff tab",
+        "差分のタブでは記録できません",
+    ),
+    (
+        "Cannot record a scene in a table view switched by hand",
+        "手で切り替えた表表示では記録できません",
+    ),
+    (
+        "Cannot record a scene in the preview",
+        "プレビューでは記録できません",
+    ),
+    (
+        "Cannot record a scene in this tab",
+        "このタブでは記録できません",
+    ),
+    (
+        "Cannot record a scene: the text cannot be written in its encoding",
+        "記録できません: 本文をその文字コードで書けません",
+    ),
+    (
         "Cannot reload the file changed elsewhere: {}",
         "ほかで書き換えられたファイルを読み直せません: {}",
     ),
@@ -356,6 +377,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot restore the unsaved changes of {} (the saved text is missing), so the file on disk is opened",
         "{} の保存していない変更を戻せません（残した本文がありません）。ディスクのファイルを開きました",
     ),
+    ("Cannot save the recording: {}", "記録を保存できません: {}"),
     (
         "Cannot save the session (open tabs and untitled tabs): {}",
         "セッション（開いているタブと無題のタブ）を保存できません: {}",
@@ -1348,6 +1370,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Not counted", "数えていないもの"),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
+    ("Not recording a scene", "記録していません"),
     (
         "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one",
         "VS Code の Cmd-K Shift-Enter のような 2 打鍵にはしない。zz のショートカットはどれも 1 打鍵で、次のキーを待つキーを作らない",
@@ -1615,13 +1638,19 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Read-only: last insert, command line, file name, search",
         "読むだけ: 最後の入力・コマンドライン・ファイルの名前・検索",
     ),
+    ("Record a Scene", "場面を記録する"),
     ("Record a macro", "マクロを記録する"),
     ("Record a macro (after q)", "マクロを記録する（q のあと）"),
     (
         "Record a macro (again to stop recording)",
         "マクロを記録する（もう一度で記録をやめる）",
     ),
+    ("Recorded {} steps: {}", "{} 個の手順を記録しました: {}"),
     ("Recording @{}", "記録中 @{}"),
+    (
+        "Recording input. Everything you type until you stop is kept in a file",
+        "入力を記録しています。止めるまでに打ったものは全部ファイルに残ります",
+    ),
     ("Redo", "やり直す"),
     ("Registers (after \")", "レジスタ（\" のあと）"),
     ("Regular expression", "正規表現"),
@@ -1967,6 +1996,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Stays on the line (deletes only the trailing blanks: `ab`)",
         "その行の中にとどまる（行末の空白だけを消して `ab`）",
     ),
+    ("Stop Recording", "記録を止める"),
     (
         "Stops at the end of the line (Neovim goes on to the next line). Rarely relied on",
         "行末で止まる（Neovim は次の行へ進む）。めったに頼らない",
@@ -2243,6 +2273,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The text changed while waiting, so the result was not applied",
         "待っている間にテキストが変わったので、当てませんでした",
+    ),
+    (
+        "The text is too large to record a scene (over {} MB)",
+        "本文が大きすぎて記録できません（{} MB まで）",
     ),
     (
         "The undo history did not match the text, so it was cleared (nothing was undone)",

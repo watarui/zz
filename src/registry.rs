@@ -865,6 +865,19 @@ pub fn commands() -> Vec<CommandRow> {
             zz_core::text!("Usage"),
             &["counts statistics unused commands keys"],
         ),
+        // 打った入力を、流し直せる場面としてファイルに残す（不具合の報告に添える）。入口はパレットだけ
+        command(CommandId::RecordScene, crate::actions::RecordScene).palette(
+            PaletteGroup::Workspace,
+            "zz: record a scene",
+            zz_core::text!("Record a Scene"),
+            &["record input keys replay reproduce bug report macro"],
+        ),
+        command(CommandId::StopRecording, crate::actions::StopRecording).palette(
+            PaletteGroup::Workspace,
+            "zz: stop recording",
+            zz_core::text!("Stop Recording"),
+            &["record scene end finish save"],
+        ),
         command(CommandId::OpenThemesFolder, OpenThemesFolder)
             .palette(
                 PaletteGroup::Workspace,

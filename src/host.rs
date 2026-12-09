@@ -157,24 +157,12 @@ pub trait Host: Send + Sync {
 
     /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
     /// `-2` などを付ける）に書き出し、作ったフォルダを返す
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
-    )]
     fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf>;
 
     /// [`Host::save_recording`] で作ったフォルダの `scene.toml` を書き直す
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
-    )]
     fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()>;
 
     /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
-    )]
     fn config_text(&self) -> std::io::Result<Option<String>>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。

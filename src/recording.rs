@@ -1,0 +1,243 @@
+//! 入力の記録で、記録している間の入力を貯める所（[`Recorder`]。アプリに 1 つの GPUI のグローバル）。
+//!
+//! 記録係（`workspace::recording`）が、キーの横取り・マウスの見張り・日本語入力の確定から [`Recorder::push`] で
+//! 入力を渡す。ここは入力を写して `Vec` に足すだけで、ファイルもログも触らない（畳み込みと TOML 作りは止めた時か、
+//! 入力が途切れた時）。時刻は GPUI の時計で測る（テストでは試験用の時計）。
+//!
+//! 記録していない間は何も貯めない。キーの横取りとマウスの見張りも登録しない（記録係が、始めた時に登録し、止めた
+//! 時に外す）。
+//!
+//! 貯めるのは利用者の打った文字そのものなので、ここの型は `Debug` を持たない（[`RecordedInput`] の `Debug` は
+//! 種類と時刻だけ）。
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::{App, Global, Keystroke};
+use zz_scene::keys::{KeyPress, Modifier, Press};
+use zz_scene::record::{Input, RecordedInput};
+
+/// 記録している間の入力（アプリに 1 つ）。呼び名は「貯める所」
+#[derive(Default)]
+pub struct Recorder {
+    /// 記録している間だけ `Some`
+    capture: Option<Capture>,
+}
+
+impl Global for Recorder {}
+
+/// 記録している間の入力
+struct Capture {
+    /// 始めた時刻
+    started: Instant,
+    /// 記録した入力（古い順）
+    inputs: Vec<RecordedInput>,
+    /// 最後にパレットを開いた入力の番号（止めるために打った入力を落とす所。[`Recorder::palette_opened`]）
+    palette_mark: Option<usize>,
+}
+
+/// 止めた時に取り出したもの
+pub struct Taken {
+    /// 記録した入力
+    pub inputs: Vec<RecordedInput>,
+    /// 最後にパレットを開いた所（パレットから止めたなら、ここから後ろは止めるための入力）
+    pub palette_mark: Option<usize>,
+    /// 始めてから止めるまでの時間（ms）
+    pub ended_ms: u64,
+}
+
+/// パレットを開いた入力とみなす、最後の入力からの間（ms）
+const OPENED_BY_LAST_MS: u64 = 100;
+
+#[cfg(test)]
+thread_local! {
+    /// 横取りが呼ばれた回数（記録していない間は登録しない、をテストで確かめる）
+    pub static INTERCEPTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Recorder {
+    /// 記録しているか
+    pub fn is_recording(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|recorder| recorder.capture.is_some())
+    }
+
+    /// 記録を始める（前に貯めたものは捨てる）
+    pub fn start(cx: &mut App) {
+        let started = cx.background_executor().now();
+        cx.default_global::<Self>().capture = Some(Capture {
+            started,
+            inputs: Vec::new(),
+            palette_mark: None,
+        });
+    }
+
+    /// 記録している間なら、入力を今の時刻で足す
+    pub fn push(input: Input, cx: &mut App) {
+        let now = cx.background_executor().now();
+        if let Some(Some(capture)) = capture_mut(cx) {
+            let at_ms = millis(now.saturating_duration_since(capture.started));
+            capture.inputs.push(RecordedInput { at_ms, input });
+        }
+    }
+
+    /// キーの横取りから: 打鍵を、場面のキーの形にそろえて足す（[`key_input`]）
+    pub fn push_keystroke(keystroke: &Keystroke, cx: &mut App) {
+        #[cfg(test)]
+        INTERCEPTED.with(|count| count.set(count.get() + 1));
+        Self::push(key_input(keystroke), cx);
+    }
+
+    /// パレットを開いた（パレットから止めたときは、開いた入力から後ろを落とす）。キーで開いたときは、開いたキーが
+    /// 開くより前に足されている（キーの横取りは、割り当てを引く前に呼ばれる）ので、最後の入力から落とす。
+    /// `<Leader>` で開いたとき（タブの画面の横取りが先に開く）は、最後の入力が `<Leader>` のキーなので、それも落ちる。
+    /// メニューから開いたときのように最後の入力が古ければ（[`OPENED_BY_LAST_MS`] より前）、何も落とさない
+    pub fn palette_opened(cx: &mut App) {
+        let now = cx.background_executor().now();
+        if let Some(Some(capture)) = capture_mut(cx) {
+            let now_ms = millis(now.saturating_duration_since(capture.started));
+            let len = capture.inputs.len();
+            capture.palette_mark = Some(match capture.inputs.last() {
+                Some(last) if now_ms.saturating_sub(last.at_ms) <= OPENED_BY_LAST_MS => len - 1,
+                _ => len,
+            });
+        }
+    }
+
+    /// 記録を止めて、貯めた入力を取り出す（記録していなければ `None`）
+    pub fn stop(cx: &mut App) -> Option<Taken> {
+        let now = cx.background_executor().now();
+        let capture = capture_mut(cx).and_then(Option::take)?;
+        Some(Taken {
+            ended_ms: millis(now.saturating_duration_since(capture.started)),
+            inputs: capture.inputs,
+            palette_mark: capture.palette_mark,
+        })
+    }
+}
+
+/// 記録している間の入力（記録していなければ `None`）
+fn capture_mut(cx: &mut App) -> Option<&mut Option<Capture>> {
+    if cx.has_global::<Recorder>() {
+        Some(&mut cx.global_mut::<Recorder>().capture)
+    } else {
+        None
+    }
+}
+
+/// 経った時間を ms にする
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// GPUI の打鍵を、場面のキーの形にそろえる。修飾キーは場面の順（Ctrl・Shift・Alt・Super）。名前のあるキー
+/// （`space`・`enter` など）と、Ctrl・Alt・Super の付く打鍵は、打たれる文字を持たない形にする（GPUI は打鍵に
+/// 打たれる文字を足すことがあるが、場面の再生器が送る形は持たない）。Fn の付く打鍵は手順にできない
+#[must_use]
+pub fn key_input(keystroke: &Keystroke) -> Input {
+    let held = keystroke.modifiers;
+    if held.function {
+        return Input::Unplayable(format!("key fn-{}", keystroke.key));
+    }
+    let tap = match keystroke.key.as_str() {
+        "shift" => Some(Modifier::Shift),
+        "control" => Some(Modifier::Control),
+        "alt" => Some(Modifier::Alt),
+        "platform" => Some(Modifier::Super),
+        "function" => return Input::Unplayable("key fn alone".to_string()),
+        _ => None,
+    };
+    if let Some(modifier) = tap
+        && !held.modified()
+    {
+        return Input::Key(Press::ModifierTap(modifier));
+    }
+    let modifiers: Vec<Modifier> = [
+        (held.control, Modifier::Control),
+        (held.shift, Modifier::Shift),
+        (held.alt, Modifier::Alt),
+        (held.platform, Modifier::Super),
+    ]
+    .into_iter()
+    .filter_map(|(on, modifier)| on.then_some(modifier))
+    .collect();
+    let shortcut = held.control || held.alt || held.platform;
+    let named = keystroke.key.chars().nth(1).is_some();
+    let key_char = if shortcut || named {
+        None
+    } else {
+        keystroke.key_char.clone()
+    };
+    Input::Key(Press::Key(KeyPress {
+        modifiers,
+        key: keystroke.key.clone(),
+        key_char,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Modifiers;
+    use zz_scene::keys::notation;
+
+    use super::*;
+
+    fn keystroke(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        }
+    }
+
+    fn written(input: &Input) -> Option<String> {
+        match input {
+            Input::Key(press) => notation(press),
+            _ => None,
+        }
+    }
+
+    /// GPUI が足す打たれる文字（`space` の ` `、Ctrl の付く打鍵の文字）を落とすと、場面のキーの書き方にできる
+    #[test]
+    fn keystrokes_become_scene_keys() {
+        let none = Modifiers::default();
+        let shift = Modifiers::shift();
+        let control = Modifiers::control();
+        let control_shift = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        let cases = [
+            (keystroke("a", Some("a"), none), "a"),
+            (keystroke("g", Some("G"), shift), "G"),
+            (keystroke("space", Some(" "), none), "<Space>"),
+            (keystroke("enter", Some("\n"), none), "<CR>"),
+            (keystroke("escape", None, none), "<Esc>"),
+            (keystroke("tab", Some("\t"), shift), "<S-Tab>"),
+            (keystroke("s", Some("s"), control), "<C-s>"),
+            (keystroke("p", Some("P"), control_shift), "<C-S-p>"),
+            (keystroke("shift", None, none), "<Shift>"),
+            (keystroke("platform", None, none), "<Super>"),
+        ];
+        for (keystroke, want) in cases {
+            assert_eq!(
+                written(&key_input(&keystroke)).as_deref(),
+                Some(want),
+                "{keystroke:?}"
+            );
+        }
+    }
+
+    /// Fn の付く打鍵は手順にできない
+    #[test]
+    fn function_keys_are_unplayable() {
+        let function = Modifiers {
+            function: true,
+            ..Modifiers::default()
+        };
+        assert!(matches!(
+            key_input(&keystroke("up", None, function)),
+            Input::Unplayable(_)
+        ));
+    }
+}

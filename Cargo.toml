@@ -60,13 +60,14 @@ smol = "2.0.2"
 # 依存にある版）
 data-url = "0.3.2"
 percent-encoding = "2.3.2"
-# 動作確認の場面（scenes/*.toml）を読む。`scene-player` の feature のときだけ
-zz-scene = { path = "crates/scene", optional = true }
+# 動作確認の場面（scenes/*.toml）を読み書きする。`scene-player` の feature では場面を流し、ふつうのビルドでは
+# 入力の記録が、記録した入力を場面に畳んで書く
+zz-scene = { path = "crates/scene" }
 
 [features]
 # 画面を出さずに場面を流して絵を撮る入口（`cargo xtask shot` が付けて作る。配布物には入れない）。
 # ウインドウは上流の試験用の土台（画面を出さないウインドウと本物の描画）の上に作る
-scene-player = ["gpui-kit/test-support", "dep:zz-scene"]
+scene-player = ["gpui-kit/test-support"]
 
 # 画面を出さずにウインドウを動かすテスト（キーやクリックを送って、状態を確かめる）。macOS と Linux で動かす
 # macOS だけ: アプリの設定（`NSUserDefaults`）を書く（キーを押し続けたときの文字の候補を止める）

@@ -1,0 +1,241 @@
+//! 入力の記録（パレットの `zz: record a scene` / `zz: stop recording` と `REC` の印）。
+//!
+//! 畳み込みの決まりは `zz_scene::record` のテストに、書き出すフォルダの決まりは `crate::recording_store` のテストに
+//! ある。ここでは、ウインドウで打ったキーが貯める所に入り、止めると外界（`MemoryHost`）に場面として書かれること
+//! （場面として読めて、手順・`open`・`size`・`config`・本文のバイト列が期待どおり）、断るわけ、印、ログにキーが
+//! 出ないこと、記録していない間は横取りを登録しないことを確かめる。時刻は GPUI の時計を進める。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_scene::scene::{self, FileContent, Scene};
+
+use super::{act, last_notice, open_path, open_with, press, with_vim};
+use crate::actions::{ShowKeys, ToggleVim};
+use crate::host::memory::{MemoryHost, RECORDINGS_DIR, SavedRecording};
+use crate::recording::INTERCEPTED;
+use crate::test_support::{capture_log, click, input, primary};
+use crate::workspace::Workspace;
+
+/// 記録を始めた時の知らせ（テストは英語で動く）
+const STARTED: &str = "Recording input. Everything you type until you stop is kept in a file";
+
+/// パレットでコマンドを走らせる（開くのはキー。止めるときに、開いたキーから後ろが落ちる）
+fn run(cx: &mut VisualTestContext, title: &str) {
+    press(cx, &primary("shift-p"));
+    input(cx, title);
+    press(cx, "enter");
+}
+
+/// キーを 1 つずつ打つ（GPUI の書き方。文字は `window.press` で、キーの横取りを通る）
+fn strokes(cx: &mut VisualTestContext, keys: &[&str]) {
+    for key in keys {
+        press(cx, key);
+    }
+}
+
+fn wait(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+fn recording(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.recording.is_some())
+}
+
+/// 書き出された記録 1 つ（ちょうど 1 つであること）
+fn only_recording(host: &MemoryHost) -> SavedRecording {
+    let recordings = host.recordings();
+    assert_eq!(recordings.len(), 1, "{recordings:?}");
+    recordings[0].clone()
+}
+
+/// 書き出された場面を読む
+fn read_scene(saved: &SavedRecording) -> Scene {
+    scene::parse(&saved.scene).unwrap()
+}
+
+/// 場面の手順の説明（`result.txt` に書くもの）
+fn steps(scene: &Scene) -> Vec<String> {
+    scene.steps.iter().map(scene::Step::describe).collect()
+}
+
+fn host_with_file() -> Arc<MemoryHost> {
+    Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\nxyz\n"))
+}
+
+/// 始めると、本文と始めの場面をフォルダに書き、知らせて印を出す。打ったキーは間とともに手順になり、パレットから
+/// 止めると、パレットを開いたキーから後ろは落ちる。止めると場面を書き直し、手順の数と場所を知らせる
+#[gpui_kit::test]
+fn recording_keeps_the_keys_and_the_text_as_a_scene(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    strokes(cx, &["j", "l"]);
+    run(cx, "zz: record a scene");
+    assert!(recording(&workspace, cx));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(STARTED));
+    let started = only_recording(&host);
+    assert_eq!(
+        started.body,
+        Some(("a.txt".to_string(), b"abc\nxyz\n".to_vec()))
+    );
+    let head = read_scene(&started);
+    assert_eq!(head.open, ["a.txt:2:2"]);
+    assert_eq!(head.files.len(), 1);
+    assert_eq!(
+        head.files[0].content,
+        FileContent::Source("a.txt".to_string())
+    );
+    assert_eq!(head.steps, []);
+    assert!(started.scene.contains("# this scene holds what was typed"));
+
+    strokes(cx, &["x"]);
+    wait(cx, 500);
+    strokes(cx, &[":", "w", "enter"]);
+    wait(cx, 1000);
+    run(cx, "zz: stop recording");
+    assert!(!recording(&workspace, cx));
+    let saved = only_recording(&host);
+    assert_eq!(saved.rewrites, 1);
+    let scene = read_scene(&saved);
+    assert_eq!(
+        steps(&scene),
+        ["keys \"x\"", "keys \":w<CR>\""],
+        "{}",
+        saved.scene
+    );
+    assert!(saved.scene.contains("after = 470\n"), "{}", saved.scene);
+    assert!(saved.scene.contains("after = 970\n"), "{}", saved.scene);
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!("Recorded 2 steps: {RECORDINGS_DIR}/{}", saved.name))
+    );
+}
+
+/// 止める入力（パレットを開いたキーから Enter まで）は手順にならない。印で止めたときは、印の押下も記録しない
+#[gpui_kit::test]
+fn the_mark_stops_without_recording_the_click(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    strokes(cx, &["j"]);
+    wait(cx, 200);
+    click(cx, "recording-mark");
+    assert!(!recording(&workspace, cx));
+    let scene = read_scene(&only_recording(&host));
+    assert_eq!(steps(&scene), ["keys \"j\""]);
+}
+
+/// 記録していない間は、キーの横取りを登録しない（打っても呼ばれない）。止めたあとも外れる
+#[gpui_kit::test]
+fn nothing_is_intercepted_while_not_recording(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    INTERCEPTED.with(|count| count.set(0));
+    strokes(cx, &["j", "k", "l"]);
+    assert_eq!(INTERCEPTED.with(std::cell::Cell::get), 0);
+    run(cx, "zz: record a scene");
+    strokes(cx, &["j"]);
+    assert!(INTERCEPTED.with(std::cell::Cell::get) > 0);
+    click(cx, "recording-mark");
+    INTERCEPTED.with(|count| count.set(0));
+    strokes(cx, &["j", "k"]);
+    assert_eq!(INTERCEPTED.with(std::cell::Cell::get), 0);
+}
+
+/// 始められないとき（記録中・使い捨てのタブ・書けない）は知らせて断り、何も書かない
+#[gpui_kit::test]
+fn refusals_are_told_and_write_nothing(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    act(cx, ShowKeys);
+    run(cx, "zz: record a scene");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot record a scene in this tab")
+    );
+    assert_eq!(host.recordings(), []);
+
+    open_path(&workspace, cx, "/w/a.txt");
+    host.set_recordings_writable(false);
+    run(cx, "zz: record a scene");
+    assert!(
+        last_notice(&workspace, cx)
+            .is_some_and(|notice| notice.starts_with("Cannot save the recording: ")),
+    );
+    assert!(!recording(&workspace, cx));
+    host.set_recordings_writable(true);
+
+    run(cx, "zz: record a scene");
+    run(cx, "zz: record a scene");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Already recording a scene")
+    );
+    assert_eq!(host.recordings().len(), 1);
+    click(cx, "recording-mark");
+    run(cx, "zz: stop recording");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Not recording a scene")
+    );
+}
+
+/// 場面の `config` は設定ファイルの既定と違う所だけ。実行中に切り替えたキーの流儀も写す。中身のない無題のタブは
+/// 本文のファイルを置かない
+#[gpui_kit::test]
+fn the_config_keeps_only_what_differs(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("keymap = \"vim\"\n\n[editor]\nfont_size = 16.0\ntab_width = 4\n"),
+    );
+    let (_workspace, cx) = open_with(cx, &host, None, with_vim());
+    act(cx, ToggleVim);
+    run(cx, "zz: record a scene");
+    let started = only_recording(&host);
+    let head = read_scene(&started);
+    assert_eq!(
+        head.config.as_deref(),
+        Some("keymap = \"plain\"\n\n[editor]\nfont_size = 16.0\n")
+    );
+    assert_eq!(started.body, None);
+    assert!(head.open.is_empty() && head.files.is_empty());
+}
+
+/// ログには数とフォルダの名前（日時）だけ。打ったキーは debug 以上の行に出ない
+#[gpui_kit::test]
+fn the_log_has_counts_but_no_keys(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    let lines = capture_log(|| {
+        run(cx, "zz: record a scene");
+        strokes(cx, &["i", "q", "z", "v"]);
+        wait(cx, 300);
+        click(cx, "recording-mark");
+    });
+    let name = only_recording(&host).name;
+    let texts: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("recording."))
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "recording.started".to_string(),
+            "recording.stopped inputs=4 steps=1 unplayable=0".to_string(),
+            format!("recording.saved folder={name} steps=1 unplayable=0"),
+        ]
+    );
+    let leaked: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.level <= log::Level::Debug && line.text.contains("iqzv"))
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+}
