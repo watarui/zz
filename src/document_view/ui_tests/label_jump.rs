@@ -253,6 +253,8 @@ fn only_what_is_visible_gets_targets(cx: &mut TestAppContext) {
 fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext) {
     let content = "ab ".repeat(30_000);
     let (view, cx) = open(cx, "a.txt", &content, |_| {});
+    // 長い行のあるテキストは折り返さずに開くので、折り返す
+    keys(cx, ":set wrap<enter>");
     // 1 行だけで、カーソルを行の真ん中へ動かして見せる（行の頭と終わりは見えていない）
     keys(cx, "45000|");
     cx.update(TestWindowExt::render_frame);

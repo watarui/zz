@@ -426,6 +426,86 @@ fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut Tes
     assert_eq!(message(&view, cx).0, LARGE_TEXT);
 }
 
+// MARK: 長い行
+
+/// 長い行のあるテキストを開いたときの知らせ（英語の文。Vim を使うとき。JSON でない言語）
+const LONG_LINE: &str = "Long lines: soft wrap is off. To wrap: :set wrap";
+
+/// 同じ（JSON の言語）
+const LONG_LINE_JSON: &str = "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap";
+
+/// [`zz_core::layout::LONG_LINE_BYTES`] を超える 1 行目（語の並び。折り返せば何段にもなる）と短い 2 行目。
+/// 全体は [`LARGE_TEXT_BYTES`] よりずっと小さい
+fn long_line() -> String {
+    let line = "word ".repeat(zz_core::layout::LONG_LINE_BYTES / 5 + 1);
+    assert!(line.len() > zz_core::layout::LONG_LINE_BYTES);
+    format!("{line}\nend\n")
+}
+
+/// 長い行のあるファイルは、1 MiB 未満でも、設定が折り返す（既定）でも折り返さずに開き、そう知らせる。不可視文字と
+/// 色付けは切らない。`:set wrap` で、知らせを待たずにその場で折り返す
+#[gpui_kit::test]
+fn a_file_with_a_long_line_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &long_line(), |config| {
+        assert!(config.editor.soft_wrap);
+    });
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(first_line_rows(&view, cx), 1);
+    assert_eq!(message(&view, cx), (LONG_LINE.to_string(), false));
+    assert!(view.read_with(cx, |view, _| view.document.shows_invisibles()));
+    keys(cx, ":set wrap<enter>");
+    assert!(first_line_rows(&view, cx) > 1, "その場で折り返す");
+    assert_eq!(message(&view, cx).0, "");
+}
+
+/// JSON の言語なら、長い行の知らせに整形（Format JSON）を添える。色付けは切らない
+#[gpui_kit::test]
+fn a_json_file_with_a_long_line_suggests_formatting(cx: &mut TestAppContext) {
+    let json = format!(
+        "[{}1]\n",
+        "1, ".repeat(zz_core::layout::LONG_LINE_BYTES / 3 + 1)
+    );
+    let (view, cx) = open(cx, "a.json", &json, |_| {});
+    assert_eq!(message(&view, cx).0, LONG_LINE_JSON);
+    assert_eq!(editor_language(&view, cx), "json");
+    assert_eq!(first_line_rows(&view, cx), 1);
+}
+
+/// 大きくて長い行もあるファイルは、長い行の知らせを出す（大きいので切ったものはログに書く）
+#[gpui_kit::test]
+fn a_large_file_with_a_long_line_tells_about_the_long_line(cx: &mut TestAppContext) {
+    let text = format!("{}{}", long_line(), large_text());
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    assert_eq!(message(&view, cx).0, LONG_LINE);
+    assert!(!view.read_with(cx, |view, _| view.document.shows_invisibles()));
+}
+
+/// 読み直して（`:e!`・タブに戻ったらほかで書き換えられていた）長い行ができたら、置き換える前に折り返しを切る。
+/// タブに戻って読み直したときは知らせる。長い行がなくなれば戻す
+#[gpui_kit::test]
+fn reading_a_long_line_again_turns_off_wrapping(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert!(first_line_rows(&view, cx) > 1);
+
+    host.write_file("/w/a.txt", &long_line());
+    keys(cx, ":e!<enter>");
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(first_line_rows(&view, cx), 1);
+
+    host.write_file("/w/a.txt", &long_first_line());
+    keys(cx, ":e!<enter>");
+    assert!(first_line_rows(&view, cx) > 1);
+
+    host.write_file("/w/a.txt", &long_line());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(first_line_rows(&view, cx), 1);
+    assert_eq!(message(&view, cx).0, LONG_LINE);
+    let reloads = view.read_with(cx, |view, _| view.applied.reloads().to_vec());
+    assert_eq!(reloads, [false, false, false], "置き換える前に切る");
+}
+
 // MARK: 計測
 
 /// 5 MB ほどの本文（`block` を番号を変えて並べる）
