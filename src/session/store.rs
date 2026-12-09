@@ -16,7 +16,8 @@
 //! セッションを戻す）。互いの本文を消さないよう、プロセスごとに持ち分のフォルダを作り、その `lock` を動いている間
 //! つかんでおく。
 //! - 書くのは自分の持ち分にだけ
-//! - 戻すときは、指された本文を自分の持ち分へハードリンクしてから使う（ほかの zz が元の名前を消しても中身は残る）。
+//! - 戻すときは、指された本文を自分の持ち分へハードリンクしてから使う（ほかの zz が元の名前を消しても中身は残る。
+//!   リンクできなければ写す）。
 //!   リンクする前に消されていたら（ほかの zz が新しいセッションを書いた）、`session.json` を読み直す
 //! - 消すのは、自分の持ち分のうち今書いた `session.json` が指さないものと、`lock` をつかめた（持ち主が終わった）
 //!   持ち分のうち今書いた `session.json` が指さないものだけ。`lock` のない持ち分（作っている途中かもしれない）には
@@ -62,6 +63,23 @@ pub(super) struct Store {
     owner: Option<Owner>,
     /// 書いた本文の控え
     ledger: Ledger,
+    /// ファイルシステムへの頼み（テストは失敗するものに差し替える）
+    fs: Fs,
+}
+
+/// ファイルシステムへの頼みのうち、テストで失敗させたいもの
+#[derive(Clone, Copy)]
+struct Fs {
+    /// ハードリンクを作る（元、作る名前）
+    link: fn(&Path, &Path) -> std::io::Result<()>,
+}
+
+impl Default for Fs {
+    fn default() -> Self {
+        Self {
+            link: |from, to| std::fs::hard_link(from, to),
+        }
+    }
 }
 
 /// プロセスの持ち分のフォルダ（`session/<名前>/`）。中の `lock` を動いている間つかんでおく
@@ -82,6 +100,7 @@ impl Store {
             folder: data_dir.join(TEXT_FOLDER),
             owner: None,
             ledger: Ledger::default(),
+            fs: Fs::default(),
         }
     }
 
@@ -132,8 +151,8 @@ impl Store {
         }
     }
 
-    /// 戻すセッションの本文のファイルを自分の持ち分へリンクし、先頭を読む。持ち分を作れない・リンクできない
-    /// （ハードリンクのないファイルシステム）なら、元のファイルを指したまま
+    /// 戻すセッションの本文のファイルを自分の持ち分へリンクし、先頭を読む。リンクできなければ（ハードリンクの
+    /// ないファイルシステム）写す。持ち分を作れない・写せないなら、元のファイルを指したまま
     fn adopt(&mut self, mut session: Session) -> Adoption {
         let mut owner = match owner(&mut self.owner, &self.folder) {
             Ok(owner) => Some(owner),
@@ -148,13 +167,19 @@ impl Store {
             let Some(SessionText::File(file)) = &mut session_tab.text else {
                 continue;
             };
-            match adopt_file(owner.as_deref_mut(), session_tab.tab.id, file) {
+            match adopt_file(self.fs, owner.as_deref_mut(), session_tab.tab.id, file) {
                 Ok(link) => linked.extend(link),
                 Err(error) => {
                     log::warn!("cannot restore a saved text: {error}");
                     missing |= error.kind() == std::io::ErrorKind::NotFound;
                 }
             }
+        }
+        // リンクした・写した名前も、次の session.json が指す前にディスクまで書き切る
+        if let Some(owner) = owner
+            && !linked.is_empty()
+        {
+            sync_folder(&owner.dir);
         }
         Adoption {
             session,
@@ -410,6 +435,7 @@ fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> 
 /// 元のファイルがなければ `NotFound`。先頭を読めなければ（読む許しがないなど）、先頭は空のまま指し直した
 /// ファイルを指し続ける（選ばれたときにもう 1 度読む。リンクを消すと、指す本文がなくなる）
 fn adopt_file(
+    fs: Fs,
     owner: Option<&mut Owner>,
     id: TabId,
     file: &mut TextFile,
@@ -417,14 +443,22 @@ fn adopt_file(
     let mut linked = None;
     if let Some(owner) = owner {
         let (path, name) = owner.next_file(id);
-        match std::fs::hard_link(&file.path, &path) {
+        let adopted = match (fs.link)(&file.path, &path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                log::warn!("cannot link a saved text, so it is copied: {error}");
+                copy_text(&file.path, &path)
+            }
+            linked => linked,
+        };
+        match adopted {
             Ok(()) => {
                 file.path.clone_from(&path);
                 file.reference.file = name;
                 linked = Some(path);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
-            Err(error) => log::warn!("cannot link a saved text: {error}"),
+            // 写せもしなければ、元のファイルを指したまま（ほかの zz が消すかもしれない）
+            Err(error) => log::warn!("cannot copy a saved text: {error}"),
         }
     }
     match read_head(&file.path) {
@@ -436,6 +470,19 @@ fn adopt_file(
         Err(error) => log::warn!("cannot read the head of a saved text: {error}"),
     }
     Ok(linked)
+}
+
+/// 本文のファイル `from` を新しいファイル `to` に写し、ディスクまで書き切る（ハードリンクできないとき）。
+/// 写せなければ写しかけのファイルを消す
+fn copy_text(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = File::open(from)?;
+    let mut copy = File::options().write(true).create_new(true).open(to)?;
+    // ファイルからファイルへは、Linux ではカーネルの中で写す（copy_file_range）
+    let copied = std::io::copy(&mut source, &mut copy).and_then(|_| copy.sync_data());
+    if copied.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
 }
 
 /// ファイルの先頭（[`HEAD_BYTES`] まで。UTF-8 として読める所まで）

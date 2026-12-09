@@ -509,6 +509,29 @@ fn a_restored_text_survives_its_writer_moving_on() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// ハードリンクできなければ（できないファイルシステム）、戻す本文を自分の持ち分へ写して指す（書いた zz が先へ
+/// 進んで元の名前を消しても読める）
+#[test]
+fn a_text_that_cannot_be_linked_is_copied() {
+    let dir = temp_dir("not-linked");
+    let mut writer = Store::new(&dir);
+    writer
+        .persist(&session(vec![untitled(1, live("before", 1, 0))]))
+        .unwrap();
+    let mut reader = Store::new(&dir);
+    reader.fs.link = |_, _| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    let restored = reader.load(&languages()).unwrap().unwrap();
+    writer
+        .persist(&session(vec![untitled(1, live("after", 1, 1))]))
+        .unwrap();
+    assert_eq!(texts(&restored), [Ok("before".to_string())]);
+    reader.persist(&restored).unwrap();
+    let (_third, back) = restore(&dir);
+    assert_eq!(texts(&back), [Ok("before".to_string())]);
+    drop(writer);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// ファイルの読み書きの許しを変える
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
