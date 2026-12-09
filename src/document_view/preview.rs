@@ -33,8 +33,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
     HighlightStyle, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
-    Keystroke, KeystrokeEvent, ListOffset, ParentElement, Pixels, Render, Resource, ScrollEvent,
-    SharedUri, StyleRefinement, Styled, Window, canvas, div, px,
+    Keystroke, KeystrokeEvent, ListOffset, ParentElement, Pixels, Rems, Render, Resource,
+    ScrollEvent, SharedUri, StyleRefinement, Styled, Window, canvas, div, px, rems,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
@@ -414,11 +414,16 @@ fn opens_outside(url: &str) -> bool {
 /// プレビューの装い。gpui-component が全部の `TextView` に配る既定（テーマの色・表と枠の角の丸み）と同じものに、
 /// 見出しの装いを足す: どの段の見出しも、エディタで Markdown の見出しを塗る色付けのキー `title`（色と太さ。テーマに
 /// なければ本文の色）で描き、太さは [`heading_weight`]。
-/// 大きさと上下の間は上流のまま。
+/// H1・H2 は下に線を引く（GitHub と同じく、線の色はテーマの枠の色）。大きさと上の間は上流のまま。
 ///
 /// 上流の既定は外から読めない（`TextViewDefaults` の装いは crate の中だけ）ので、gpui-component の
 /// `base_text_view_style` と同じ形でここで作る。`.style` を渡すと、入れ物の文字の色に合わせる働きは効かなくなるが、
 /// プレビューは自分の地（エディタの地）で描くので要らない
+/// 下に線を引く見出しの段（この段まで。H1・H2）
+const UNDERLINED_HEADING: u8 = 2;
+/// 見出しの下の線と、次のブロックの間
+const HEADING_RULE_GAP: Rems = rems(0.6);
+
 /// プレビューの見出しの太さ: テーマの `title` の太さと太字の太い方（上流の既定のセミボールドや、`title` が
 /// セミボールドのテーマでも、本文と見分けやすいよう少なくとも太字にする）
 pub(super) fn heading_weight(title: Option<FontWeight>) -> FontWeight {
@@ -443,6 +448,7 @@ pub(super) fn preview_style(cx: &App) -> TextViewStyle {
     let color = title
         .and_then(|title| title.color)
         .unwrap_or(theme.foreground);
+    let rule = theme.border;
     let weight = heading_weight(title.and_then(|title| title.font_weight));
     TextViewStyle::default()
         .with_foreground(theme.foreground)
@@ -461,10 +467,16 @@ pub(super) fn preview_style(cx: &App) -> TextViewStyle {
             ..HighlightStyle::default()
         })
         .with_dark(theme.is_dark())
-        .with_heading(move |_| {
-            StyleRefinement::default()
+        .with_heading(move |level| {
+            let heading = StyleRefinement::default()
                 .text_color(color)
-                .font_weight(weight)
+                .font_weight(weight);
+            if level <= UNDERLINED_HEADING {
+                // 見出しの下の間（上流の下の余白）のあとに線を引き、線と次のブロックの間を空ける
+                heading.border_b_1().border_color(rule).mb(HEADING_RULE_GAP)
+            } else {
+                heading
+            }
         })
 }
 

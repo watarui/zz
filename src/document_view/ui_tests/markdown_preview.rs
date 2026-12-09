@@ -82,7 +82,7 @@ fn the_toggle_key_switches_a_markdown_tab_to_the_preview_and_back(cx: &mut TestA
     assert!(previews(&view, cx));
 }
 
-/// プレビューの見出しは、どの段もエディタの見出しと同じ色付けのキー（`title`）の色で、少なくとも太字で描く（本文の色・
+/// プレビューの見出しは、どの段もエディタの見出しと同じ色付けのキー（`title`）の色で、少なくとも太字で描く。H1・H2 は下に線（本文の色・
 /// 上流の既定のセミボールドのままにしない）。`title` がなければ本文の色
 #[gpui_kit::test]
 fn headings_take_the_title_color_and_bold(cx: &mut TestAppContext) {
@@ -101,6 +101,12 @@ fn headings_take_the_title_color_and_bold(cx: &mut TestAppContext) {
             let heading = style.heading(level);
             assert_eq!(heading.text.color, Some(color), "H{level}");
             assert_eq!(heading.text.font_weight, Some(weight), "H{level}");
+            // H1・H2 だけ、下にテーマの枠の色の線
+            let underlined = heading.border_widths.bottom.is_some();
+            assert_eq!(underlined, level <= 2, "H{level}");
+            if underlined {
+                assert_eq!(heading.border_color, Some(theme.border), "H{level}");
+            }
         }
         assert_eq!(style.foreground(), theme.foreground);
     });
