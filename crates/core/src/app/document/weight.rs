@@ -9,7 +9,14 @@
 //! - 大きさ（[`TextSize`]）: テキスト全体が [`LARGE_TEXT_BYTES`] を超えるか。全行を相手にする仕事（折り返し・
 //!   不可視文字・色付けの解析）が重くなる
 //! - 行の長さ（[`LineLength`]）: いちばん長い行が [`LONG_LINE_BYTES`] を超えるか。行の全部を相手にする仕事
-//!   （1 行の組み直し）が重くなる
+//!   （1 行の組み直し）が重くなる。折り返すと、打つたびに長い行を折り返し直すので、1 字が折り返さないときの
+//!   約 5 倍かかる（64 KiB の行で 72 ms、1 MB の行で 1.1 秒）
+//!
+//! | 機能 | 切る重さ |
+//! | --- | --- |
+//! | 折り返し | 大きい・長い行がある |
+//! | 不可視文字 | 大きい |
+//! | 色付け（Tree-sitter・正規表現のルール。CSV / TSV の列の色は切らない） | 大きい |
 //!
 //! 行数や平均の行の長さは持たない（それで決まる機能がない）。
 
@@ -124,16 +131,20 @@ impl TextWeight {
         self.lines
     }
 
-    /// 切り替えていないときの折り返し（[`TextSize::soft_wrap`]）
+    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストと長い行のあるテキストは折り返さない
     #[must_use]
     pub const fn soft_wrap(self, config: bool) -> bool {
-        self.size.soft_wrap(config)
+        match self.lines {
+            LineLength::Ordinary => self.size.soft_wrap(config),
+            LineLength::Long => false,
+        }
     }
 
-    /// 重いので折り返さずにいるか（[`TextSize::turns_off_soft_wrap`]）
+    /// 重い（大きい・長い行がある）ので折り返さずにいるか: 重く、このタブで選んでおらず（`choice`）、設定（`config`）
+    /// では折り返す。Shell がログに書く
     #[must_use]
     pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
-        self.size.turns_off_soft_wrap(choice, config)
+        choice == Override::FollowConfig && config && !self.soft_wrap(config)
     }
 
     /// 切り替えていないときに不可視文字を見せるか（[`TextSize::shows_invisibles`]）

@@ -979,6 +979,104 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
         notices(reload(&mut document, small)),
         [DocumentNotice::Reloaded]
     );
+    // 長い行ができたときも重くなった
+    let long = format!("{}\n", "x".repeat(crate::layout::LONG_LINE_BYTES + 1));
+    assert_eq!(
+        notices(reload(&mut document, &long)),
+        [
+            DocumentNotice::Reloaded,
+            DocumentNotice::LongLine(LongLineRemedy::SoftWrap, config.keymap)
+        ]
+    );
+}
+
+// MARK: 長い行のあるテキストは折り返さずに開く
+
+/// `bytes` バイトの 1 行（改行は数えない）を、短い行で挟んだテキスト
+fn with_a_line_of(bytes: usize) -> String {
+    format!("[\n{}\n]\n", "x".repeat(bytes))
+}
+
+/// いちばん長い行が 64 KiB を超えるテキストは、1 MiB 未満でも、設定が折り返すでも折り返さない（64 KiB ちょうどは
+/// 折り返す）。CSV / TSV の設定（`csv.soft_wrap`）でも同じ。不可視文字と色付けは大きさだけで決める（切らない）
+#[test]
+fn a_text_with_a_long_line_opens_without_wrapping() {
+    use crate::layout::LONG_LINE_BYTES;
+
+    let mut config = config();
+    config.csv.soft_wrap = true;
+    for path in ["/tmp/a.json", "/tmp/a.csv"] {
+        let at_the_limit = from_file(path, &decoded(&with_a_line_of(LONG_LINE_BYTES)));
+        assert!(at_the_limit.soft_wraps(&config), "{path}");
+        assert!(!at_the_limit.soft_wrap_off_for_size(&config), "{path}");
+        let long = from_file(path, &decoded(&with_a_line_of(LONG_LINE_BYTES + 1)));
+        assert!(!long.soft_wraps(&config), "{path}");
+        assert!(long.soft_wrap_off_for_size(&config), "{path}");
+        assert!(long.shows_invisibles(), "{path}");
+        assert!(long.highlights(), "{path}");
+    }
+    // `:set wrap` で選べば折り返し、セッションから戻しても残る
+    let text = with_a_line_of(LONG_LINE_BYTES + 1);
+    let mut document = from_file("/tmp/a.json", &decoded(&text));
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::Flip),
+        &config,
+    );
+    assert!(document.soft_wraps(&config));
+    assert!(!document.soft_wrap_off_for_size(&config));
+    assert!(Document::restore(document.snapshot(), &text).soft_wraps(&config));
+    // 戻したタブも、戻したテキストの行の長さで決める
+    let untitled = Document::untitled().snapshot();
+    assert!(!Document::restore(untitled, &text).soft_wraps(&config));
+}
+
+/// 長い行のあるテキストを開いたら、折り返しを切ったことと戻し方を知らせる。JSON の言語なら整形も勧める。
+/// 大きくもあれば、長い行の知らせだけを出す（大きいほうはログに書く）。折り返しているなら（このタブで選んだ）
+/// 長い行の知らせは出さない
+#[test]
+fn opening_a_text_with_a_long_line_tells_how_to_wrap_and_format() {
+    use crate::layout::LONG_LINE_BYTES;
+
+    let mut config = config();
+    let long = with_a_line_of(LONG_LINE_BYTES + 1);
+    for keymap in [KeyStyle::Vim, KeyStyle::Plain] {
+        config.keymap = keymap;
+        let text = from_file("/tmp/a.txt", &decoded(&long));
+        assert_eq!(
+            text.opening_notice(&config),
+            Some(DocumentNotice::LongLine(LongLineRemedy::SoftWrap, keymap))
+        );
+        let json = from_file("/tmp/a.json", &decoded(&long));
+        assert_eq!(
+            json.opening_notice(&config),
+            Some(DocumentNotice::LongLine(LongLineRemedy::FormatJson, keymap))
+        );
+    }
+    let large_and_long = format!("{long}{}", text_of(LARGE_TEXT_BYTES));
+    let document = from_file("/tmp/a.txt", &decoded(&large_and_long));
+    assert_eq!(
+        document.opening_notice(&config),
+        Some(DocumentNotice::LongLine(
+            LongLineRemedy::SoftWrap,
+            config.keymap
+        ))
+    );
+    let mut wrapped = from_file("/tmp/a.txt", &decoded(&long));
+    wrapped.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+        &config,
+    );
+    assert_eq!(wrapped.opening_notice(&config), None);
+    let mut wrapped_large = from_file("/tmp/a.txt", &decoded(&large_and_long));
+    wrapped_large.handle(
+        DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+        &config,
+    );
+    assert_eq!(
+        wrapped_large.opening_notice(&config),
+        Some(DocumentNotice::LargeText(config.keymap)),
+        "大きいので切ったもの（不可視文字・色付け）を知らせる"
+    );
 }
 
 #[test]

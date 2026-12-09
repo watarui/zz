@@ -11,8 +11,8 @@
 //! - 表示の切り替え（折り返し・行番号・不可視文字）は「設定ファイルに従う」「このタブだけ ON / OFF」の 3 つ。
 //!   タブの幅は「設定ファイルに従う」か「このタブだけの幅」。
 //!   設定ファイルを読み直しても、このタブで切り替えたものは保つ。
-//! - 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、このタブで切り替えていなければ
-//!   折り返さない（[`TextSize`]）。あとから折り返しを入れるときは、先に知らせる（[`Document::soft_wrap_notice`]）。
+//! - 開いたときのテキストが重い（[`LARGE_TEXT_BYTES`] を超える・[`crate::layout::LONG_LINE_BYTES`] を超える行がある）
+//!   タブは、このタブで切り替えていなければ折り返さない（[`TextWeight`]）。あとから折り返しを入れるときは、先に知らせる（[`Document::soft_wrap_notice`]）。
 //! - ファイルを読んだとき・保存したときのディスクの印（[`DiskStamp`]）を覚え、今の印と比べてほかで書き換えられたかを
 //!   決める（[`Document::changed_elsewhere`]。印を取るのは Shell）。保存の前なら書かずに止め
 //!   （[`Document::judge_save`]）、タブに戻ったときなら、保存していない変更もやり直せる段もなければ読み直し、
@@ -29,6 +29,15 @@ mod weight;
 
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
 pub use weight::{LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
+
+/// 長い行の知らせ（[`DocumentNotice::LongLine`]）に添える直し方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LongLineRemedy {
+    /// 折り返しを入れる
+    SoftWrap,
+    /// JSON の言語なので、整形して行を短くする（コマンドパレットの「Format JSON」）か、折り返しを入れる
+    FormatJson,
+}
 
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
@@ -374,6 +383,9 @@ pub enum DocumentNotice {
     /// （[`Document::opening_notice`]）。文には戻し方を添える。キーの流儀で書き方を変える（Vim なら `:set`、
     /// Vim を使わないならコマンドパレットの項目）
     LargeText(KeyStyle),
+    /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。直し方（JSON なら整形）と戻し方を
+    /// 添える（書き方は [`Self::LargeText`] と同じくキーの流儀で変える）
+    LongLine(LongLineRemedy, KeyStyle),
 }
 
 impl DocumentNotice {
@@ -390,7 +402,8 @@ impl DocumentNotice {
             | Self::TrackedReadOnly
             | Self::SlowSoftWrap
             | Self::Reloaded
-            | Self::LargeText(_) => false,
+            | Self::LargeText(_)
+            | Self::LongLine(..) => false,
         }
     }
 
@@ -418,6 +431,18 @@ impl DocumentNotice {
             ),
             Self::LargeText(KeyStyle::Plain) => Message::new(
                 "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
+            ),
+            Self::LongLine(LongLineRemedy::SoftWrap, KeyStyle::Vim) => {
+                Message::new("Long lines: soft wrap is off. To wrap: :set wrap")
+            }
+            Self::LongLine(LongLineRemedy::SoftWrap, KeyStyle::Plain) => Message::new(
+                "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
+            ),
+            Self::LongLine(LongLineRemedy::FormatJson, KeyStyle::Vim) => Message::new(
+                "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap",
+            ),
+            Self::LongLine(LongLineRemedy::FormatJson, KeyStyle::Plain) => Message::new(
+                "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\", to wrap: \"Toggle Soft Wrap\" in the command palette",
             ),
         }
     }
@@ -969,8 +994,8 @@ impl Document {
             .resolve(self.default_soft_wrap(config))
     }
 
-    /// 開いたときのテキストが大きいので、折り返さずにいるか（設定では折り返すが、このタブで切り替えていない）。
-    /// Shell がログに書く
+    /// 開いたときのテキストが重い（大きい・長い行がある）ので、折り返さずにいるか（設定では折り返すが、このタブで
+    /// 切り替えていない）。Shell がログに書く
     #[must_use]
     pub fn soft_wrap_off_for_size(&self, config: &AppConfig) -> bool {
         self.weight
@@ -990,7 +1015,7 @@ impl Document {
     }
 
     /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの
-    /// テキストが大きければ折り返さない
+    /// テキストが重ければ（大きい・長い行がある）折り返さない
     fn default_soft_wrap(&self, config: &AppConfig) -> bool {
         self.weight.soft_wrap(self.configured_soft_wrap(config))
     }
@@ -1031,17 +1056,28 @@ impl Document {
     }
 
     /// 開いたとき・読み直して重くなったときに出す知らせ: テキストが重いので、このタブで選んでいない機能を切った。
-    /// 切ったものがない（どれもこのタブで選び直した）・zz が作った読むだけのタブ（差分の一覧。折り返しは差分の
-    /// ビューアが決める）なら出さない
+    /// 長い行があって折り返していなければ、長い行の知らせ（大きくもあれば、大きいほうは Shell がログに書く）。
+    /// そうでなく大きければ、大きいので切ったもの。切ったものがない（どれもこのタブで選び直した）・zz が作った
+    /// 読むだけのタブ（差分の一覧。折り返しは差分のビューアが決める）なら出さない
     #[must_use]
     pub fn opening_notice(&self, config: &AppConfig) -> Option<DocumentNotice> {
         if self.is_disposable() {
             return None;
         }
+        if self.weight.lines() == LineLength::Long && !self.soft_wraps(config) {
+            let remedy = if self.language.grammar() == Some("json") {
+                LongLineRemedy::FormatJson
+            } else {
+                LongLineRemedy::SoftWrap
+            };
+            return Some(DocumentNotice::LongLine(remedy, config.keymap));
+        }
         let invisibles_off =
             self.options.invisibles == Override::FollowConfig && !self.weight.shows_invisibles();
         let highlight_off = self.highlight == Override::FollowConfig && !self.default_highlight();
-        (self.soft_wrap_off_for_size(config) || invisibles_off || highlight_off)
+        let soft_wrap_off =
+            self.weight.size() == TextSize::Large && self.soft_wrap_off_for_size(config);
+        (soft_wrap_off || invisibles_off || highlight_off)
             .then_some(DocumentNotice::LargeText(config.keymap))
     }
 
