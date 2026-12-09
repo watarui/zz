@@ -170,4 +170,33 @@ mod tests {
         let lent = source.whole.get().cloned();
         assert!(lent.is_some_and(|lent| Arc::ptr_eq(&lent, &copy.get(1, &rope))));
     }
+
+    proptest::proptest! {
+        /// Vim が行の範囲を求めるのに読むもの（行の数・長さ・行頭。範囲の外の行は最後の行の行頭）は、Rope から読んでも
+        /// 文字列から読んだ（`StringText`）のと同じ。行の範囲は行頭の差で求めるので、範囲の外の行も含めて
+        /// `StringText` と同じ範囲になる。範囲の中の行は中身も同じ（Rope の塊をまたぐ大きさも作る）
+        #[test]
+        fn rope_lines_agree_with_the_string(
+            piece in "[ab\nあ]{0,16}",
+            repeat in 1usize..80,
+        ) {
+            let text = piece.repeat(repeat);
+            let string = zz_core::text::StringText::new(text.as_str());
+            let rope = Rope::from(text.as_str());
+            let copy = TextCopy::default();
+            let shared = SharedSource::new(&rope, &copy, 1);
+            for source in [&RopeText(&rope) as &dyn TextSource, &shared] {
+                proptest::prop_assert_eq!(source.line_count(), string.line_count());
+                proptest::prop_assert_eq!(source.len(), string.len());
+                for line in 0..string.line_count() + 2 {
+                    let start = string.line_start(line);
+                    proptest::prop_assert_eq!(source.line_start(line), start, "{}", line);
+                    if line < string.line_count() {
+                        let content = string.line(line);
+                        proptest::prop_assert_eq!(source.line(line), content, "{}", line);
+                    }
+                }
+            }
+        }
+    }
 }
