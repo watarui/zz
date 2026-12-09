@@ -11,24 +11,107 @@ use crate::vim::state::{Mode, SmartCase};
 use super::Step;
 use super::search::vim_query;
 
-/// 1 行を置換した結果と、置き換えた数
+/// 1 行を置換した結果と、置き換えた数（置き換えなければ `None`）
 fn substitute_line(
     query: &Pattern,
-    content: String,
+    content: &str,
     replacement: &Replacement,
     occurrences: Occurrences,
-) -> (String, usize) {
+) -> Option<(String, usize)> {
     match occurrences {
         Occurrences::All => {
-            let result = query.replace_all(&content, replacement);
-            (result.text, result.count)
+            let result = query.replace_all(content, replacement);
+            (result.count > 0).then_some((result.text, result.count))
         }
         Occurrences::First => query
             .regex()
-            .and_then(|regex| regex.find(&content))
-            .and_then(|found| query.replace_at(&content, found.range(), replacement))
-            .map_or((content, 0), |replaced| (replaced.text, 1)),
+            .and_then(|regex| regex.find(content))
+            .and_then(|found| query.replace_at(content, found.range(), replacement))
+            .map(|replaced| (replaced.text, 1)),
     }
+}
+
+/// 前と後の両方にある所で違う（どちらも、もう片方の頭になっていない）
+fn differ_inside(before: &str, after: &str) -> bool {
+    before.bytes().zip(after.bytes()).any(|(a, b)| a != b)
+}
+
+/// 範囲の行を置換した結果。置き換えるのは、置き換えた最初の行から最後の行まで
+#[derive(Debug)]
+struct Substituted {
+    /// テキストの置き換える範囲（最初に置き換えた行の頭から、最後に置き換えた行の終わりまで。改行は含めない）
+    range: Range<usize>,
+    /// 範囲に入れる文字列（間の置き換えなかった行は、そのまま）
+    text: String,
+    /// 最初に置き換えた行と、その変える前の中身（`U`）
+    first: (usize, String),
+    /// 最後に置き換えた行
+    last: usize,
+    /// 置き換えで増えた改行（`\r`）の数
+    added: usize,
+    /// 置き換えた数
+    substitutions: usize,
+    /// 置き換えた行の数
+    changed_lines: usize,
+    /// 範囲の終わりの行まで置き換える（[`substitute_lines`]）
+    to_range_end: bool,
+}
+
+/// `lines` の各行を置換する。どの行も置き換えなければ `None`。
+///
+/// 範囲の行の全部でなく、置き換えた最初の行から最後の行までを置き換える（読む行は 1 回だけ写し、置き換えなかった
+/// 行は写さない。間の行は、そのまま写す）。元に戻す履歴のパッチ（[`crate::text::history::TextPatch::replacing`]）は
+/// 前と後の同じ頭の行と同じ末尾を削るので、範囲の全部を置き換えたときと同じになる。ただし最初に置き換えた行の前と後の
+/// 片方がもう片方の頭なら（`:s/$/x/`）、同じ頭が次の行まで続くことがあり、削る所が変わるので、範囲の終わりの行まで
+/// 置き換える
+fn substitute_lines<T: TextSource + ?Sized>(
+    source: &T,
+    lines: Range<usize>,
+    query: &Pattern,
+    replacement: &Replacement,
+    occurrences: Occurrences,
+) -> Option<Substituted> {
+    let mut found: Option<Substituted> = None;
+    for line in lines.clone() {
+        let content = source.line(line);
+        let Some((result, count)) = substitute_line(query, &content, replacement, occurrences)
+        else {
+            continue;
+        };
+        let start = source.line_start(line);
+        let end = start + content.len();
+        let added = result.matches('\n').count();
+        if let Some(found) = &mut found {
+            // 間の置き換えなかった行（前に置き換えた行の終わりの改行から、この行の頭まで）
+            found.text.push_str(&source.slice(found.range.end..start));
+            found.text.push_str(&result);
+            found.range.end = end;
+            found.last = line;
+            found.added += added;
+            found.substitutions += count;
+            found.changed_lines += 1;
+        } else {
+            let to_range_end = !differ_inside(&content, &result);
+            found = Some(Substituted {
+                range: start..end,
+                text: result,
+                first: (line, content.into_owned()),
+                last: line,
+                added,
+                substitutions: count,
+                changed_lines: 1,
+                to_range_end,
+            });
+        }
+    }
+    let mut found = found?;
+    if found.to_range_end {
+        let last = lines.end - 1;
+        let end = source.line_start(last) + source.line(last).len();
+        found.text.push_str(&source.slice(found.range.end..end));
+        found.range.end = end;
+    }
+    Some(found)
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
@@ -49,50 +132,35 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         );
         let replacement = replacement_from_vim(&source);
         self.vim.memory.previous_replacement = source;
-        let mut replaced_lines = Vec::new();
-        let mut substitutions = 0;
-        let mut changed_lines = 0;
-        let mut last_changed = None;
-        // 最初に置き換えた行の、変える前の中身（`U`）
-        let mut first_original = None;
-        for line in command.lines.clone() {
-            let content = self.text.line_text(line);
-            let original = content.clone();
-            let (result, count) =
-                substitute_line(&query, content, &replacement, command.occurrences);
-            if count > 0 {
-                substitutions += count;
-                changed_lines += 1;
-                last_changed = Some(line);
-                first_original.get_or_insert((line, original));
-            }
-            replaced_lines.push(result);
-        }
-        let Some(last_changed) = last_changed else {
+        let Some(Substituted {
+            range,
+            text,
+            first: (first_line, original),
+            last,
+            added,
+            substitutions,
+            changed_lines,
+            ..
+        }) = substitute_lines(
+            self.view.text,
+            command.lines.clone(),
+            &query,
+            &replacement,
+            command.occurrences,
+        )
+        else {
             self.notify(Notice::PatternNotFound(command.pattern.clone()));
             return;
         };
-        let start = self.text.line_range(command.lines.start).start;
-        let end = self.text.line_range(command.lines.end - 1).end;
         self.vim.mode = Mode::Normal;
         self.remove_cursor_moves();
         // Neovim は最初に置き換える行だけを、変える前に覚える（覚えるときのカーソルは行頭）
-        let first_line = first_original.as_ref().map(|(line, _)| *line);
-        if let Some((line, original)) = first_original {
-            self.save_line_as(line, original, 0);
-        }
-        // カーソルは最後に置き換えた行。置き換えで増えた改行（`\r`）の分だけ下へずれる
-        let added: usize = replaced_lines[..=last_changed - command.lines.start]
-            .iter()
-            .map(|line| line.matches('\n').count())
-            .sum();
+        self.save_line_as(first_line, original, 0);
         let since = self.out.len();
         // 元に戻す段が覚えるカーソルは、最初に置き換えた行の行頭（Neovim と同じ）
-        let first_changed = first_line.unwrap_or(command.lines.start);
-        self.change_from(self.text.line_range(first_changed).start);
-        self.replace_and_move(start..end, replaced_lines.join("\n"), |after| {
-            after.first_non_blank(last_changed + added)
-        });
+        self.change_from(range.start);
+        // カーソルは最後に置き換えた行。置き換えで増えた改行の分だけ下へずれる
+        self.replace_and_move(range, text, |after| after.first_non_blank(last + added));
         // 1 つでも置き換えたら、始める前の位置を飛ぶ前の位置として覚える（Neovim の `do_sub`）
         self.settle_jumps(&[from], since);
         // 2 行以上に当たったなら 2 か所以上なので、数だけで決まる
@@ -116,5 +184,116 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             command.case = None;
         }
         self.substitute(&command, SmartCase::Applies);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pattern::{CaseSensitivity, PatternKind};
+    use crate::text::StringText;
+    use crate::text::history::{SavedLines, TextPatch};
+    use proptest::prelude::*;
+
+    /// 範囲の行の全部を置き換える形（狭める前）の、置き換える範囲と入れる文字列
+    fn whole_range(
+        text: &StringText,
+        lines: Range<usize>,
+        query: &Pattern,
+        replacement: &Replacement,
+        occurrences: Occurrences,
+    ) -> (Range<usize>, String) {
+        let replaced: Vec<String> = lines
+            .clone()
+            .map(|line| {
+                let content = text.line(line);
+                substitute_line(query, &content, replacement, occurrences)
+                    .map_or_else(|| content.into_owned(), |(result, _)| result)
+            })
+            .collect();
+        let last = lines.end - 1;
+        let range = text.line_start(lines.start)..text.line_start(last) + text.line(last).len();
+        (range, replaced.join("\n"))
+    }
+
+    fn applied(text: &str, range: Range<usize>, new: &str) -> String {
+        format!("{}{new}{}", &text[..range.start], &text[range.end..])
+    }
+
+    #[test]
+    fn replaces_only_from_the_first_to_the_last_changed_line() {
+        let text = StringText::new("b\na\nb\nab\nb\na\n".to_string());
+        let query = Pattern::new("a", PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
+        let found = substitute_lines(
+            &text,
+            0..5,
+            &query,
+            &replacement_from_vim("x"),
+            Occurrences::All,
+        )
+        .unwrap();
+        assert_eq!((found.range, found.text.as_str()), (2..8, "x\nb\nxb"));
+        assert_eq!(found.first, (1, "a".to_string()));
+        assert_eq!((found.last, found.substitutions), (3, 2));
+    }
+
+    /// 最初に置き換えた行の前が後の頭（行末に足した）なら、範囲の終わりの行まで置き換える
+    #[test]
+    fn appending_to_the_first_line_replaces_up_to_the_range_end() {
+        let text = StringText::new("abc\nyz\nq".to_string());
+        let query = Pattern::new("c$", PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
+        let found = substitute_lines(
+            &text,
+            0..2,
+            &query,
+            &replacement_from_vim("c\\ry"),
+            Occurrences::All,
+        )
+        .unwrap();
+        assert_eq!((found.range, found.text.as_str()), (0..6, "abc\ny\nyz"));
+    }
+
+    proptest! {
+        /// 置き換えた最初の行から最後の行までの置き換えは、範囲の行の全部の置き換えと、当てた結果も、元に戻す履歴の
+        /// パッチも同じ
+        #[test]
+        fn narrowed_replace_gives_the_same_text_and_patch(
+            lines in prop::collection::vec("[ab \t]{0,4}", 1..8),
+            newline_at_end: bool,
+            first in 0usize..8,
+            count in 1usize..8,
+            pattern in prop::sample::select(vec![
+                "a", "b", "$", "^", "a*", "^\\s*", "b$", "ab", " ", "\\s", "^a", "a\\|b$",
+            ]),
+            replacement in prop::sample::select(vec![
+                "", "a", "b", "&&", "\\r", "a\\rb", "x", " ", "\t", "&\\r", "\\r&",
+            ]),
+            all: bool,
+        ) {
+            let mut content = lines.join("\n");
+            if newline_at_end {
+                content.push('\n');
+            }
+            let text = StringText::new(content.clone());
+            let first = first.min(text.line_count() - 1);
+            let lines = first..(first + count).min(text.line_count());
+            let query = Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
+            let replacement = replacement_from_vim(replacement);
+            let occurrences = if all { Occurrences::All } else { Occurrences::First };
+            let found = substitute_lines(&text, lines.clone(), &query, &replacement, occurrences);
+            let (whole, new) = whole_range(&text, lines, &query, &replacement, occurrences);
+            let Some(found) = found else {
+                prop_assert_eq!(&new, &content[whole]);
+                return Ok(());
+            };
+            prop_assert_eq!(
+                applied(&content, found.range.clone(), &found.text),
+                applied(&content, whole.clone(), &new)
+            );
+            prop_assert_eq!(
+                TextPatch::replacing(&text, found.range, &found.text, SavedLines::Changed),
+                TextPatch::replacing(&text, whole, &new, SavedLines::Changed)
+            );
+        }
     }
 }
