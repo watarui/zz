@@ -328,6 +328,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "前回のタブを戻せません: {}",
     ),
     (
+        "Cannot restore the text of this untitled tab (the saved text is missing or unreadable), so it is empty",
+        "この無題のタブの本文を戻せません（残した本文がないか、読めません）。空で開きました",
+    ),
+    (
+        "Cannot restore the unsaved changes of {} (the saved text is missing or damaged), so the file on disk is opened",
+        "{} の保存していない変更を戻せません（残した本文がないか、壊れています）。ディスクのファイルを開きました",
+    ),
+    (
         "Cannot save the session (open tabs and untitled tabs): {}",
         "セッション（開いているタブと無題のタブ）を保存できません: {}",
     ),
@@ -2135,6 +2143,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The same syntax as the find bar, so there is one syntax to learn",
         "検索バーと同じ書き方なので、覚える書き方が 1 つで済む",
+    ),
+    (
+        "The saved text of this untitled tab is damaged, so only what could be read is restored",
+        "この無題のタブの残した本文が壊れています。読めた所だけを戻しました",
     ),
     (
         "The screen is not drawn yet, so gs does nothing",
