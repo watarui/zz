@@ -20,6 +20,7 @@
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
+use crate::user_text::UserText;
 use crate::vim::Vim;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::input::Event;
@@ -105,12 +106,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// `:reg` に並べる読むだけのレジスタ（[`READ_ONLY_REGISTERS`] の順。ないものは出さない）。
     /// `names` が空でなければ、そこに書いた名前だけ
-    pub(super) fn read_only_listing(&self, names: &str) -> Vec<(char, String)> {
+    pub(super) fn read_only_listing(&self, names: &str) -> Vec<(char, UserText)> {
         let file_name = self.vim.settings.file_name.as_deref();
         READ_ONLY_REGISTERS
             .into_iter()
             .filter(|key| names.is_empty() || names.contains(*key))
-            .filter_map(|key| Some((key, self.vim.memory.read_only_register(key, file_name)?)))
+            .filter_map(|key| {
+                let text = self.vim.memory.read_only_register(key, file_name)?;
+                Some((key, text.into()))
+            })
             .collect()
     }
 

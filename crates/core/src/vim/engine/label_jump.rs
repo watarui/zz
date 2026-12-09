@@ -96,7 +96,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 {
                     self.jump_to(target.range.start);
                 } else if let Some(head) = jump.head() {
-                    self.notify(Notice::PatternNotFound(format!("{}{head}{ch}", jump.typed)));
+                    self.notify(Notice::PatternNotFound(
+                        format!("{}{head}{ch}", jump.typed).into(),
+                    ));
                 } else if shown
                     .iter()
                     .any(|target| matches!(target.label, Some(Label::Two(first, _)) if first == ch))
@@ -108,7 +110,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     let typed = format!("{}{ch}", jump.typed);
                     let targets = self.find_targets(&jump, &typed);
                     if targets.is_empty() {
-                        self.notify(Notice::PatternNotFound(typed));
+                        self.notify(Notice::PatternNotFound(typed.into()));
                     } else {
                         let mut jump = jump;
                         jump.push(ch, targets);

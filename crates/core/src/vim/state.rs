@@ -18,6 +18,7 @@ use crate::pattern::{
     CaseSensitivity, Direction, Pattern, PatternError, PatternKind, lower, upper,
 };
 use crate::transform::lists::Lists;
+use crate::user_text::UserText;
 
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
@@ -1179,14 +1180,14 @@ impl Registers {
     /// `:reg` に並べる中身（`""` `"0` `"1`〜`"9` `"a`〜`"z` `"-` `"+` の順。Neovim と同じ。空のものは出さない）。
     /// `names` が空でなければ、そこに書いた名前だけ（`:reg a0`）
     #[must_use]
-    pub fn listing(&self, names: &str) -> Vec<(char, String)> {
+    pub fn listing(&self, names: &str) -> Vec<(char, UserText)> {
         let wanted = |key: char| names.is_empty() || names.contains(key);
         let mut shown = Vec::new();
         let mut add = |key: char, register: Option<&Register>| {
             if let Some(register) = register
                 && wanted(key)
             {
-                shown.push((key, register.text.clone()));
+                shown.push((key, register.text.as_str().into()));
             }
         };
         add('"', self.unnamed.as_ref());

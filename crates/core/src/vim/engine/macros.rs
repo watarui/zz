@@ -325,7 +325,9 @@ fn play_once(
         let effects = match step {
             ReplayStep::Key(input) => replay.run(vim, Event::Key(*input)),
             ReplayStep::Typed(text) => replay.type_text(vim, text),
-            ReplayStep::Submitted(text) => replay.run(vim, Event::CommandLineSubmitted(text)),
+            ReplayStep::Submitted(text) => {
+                replay.run(vim, Event::CommandLineSubmitted(text.as_str().into()))
+            }
             ReplayStep::Cancelled => replay.run(vim, Event::CommandLineCancelled),
         };
         out.extend(

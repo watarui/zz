@@ -216,7 +216,7 @@ fn plus_register_is_the_clipboard_even_when_not_synced() {
     vim.keys("j\"*yy");
     assert_eq!(vim.others.len(), 2);
     // ほかのアプリでコピーしたものは `"+` で貼れる（つないでいないので `p` は自分のヤンクのまま）
-    vim.handle(crate::vim::Event::ClipboardRead("elsewhere"));
+    vim.handle(crate::vim::Event::ClipboardRead("elsewhere".into()));
     vim.keys("\"+P");
     assert_eq!(vim.marked(), "foo\nelsewher|ebar");
     // `"*yy` で名前のないレジスタも `bar` になっている

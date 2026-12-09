@@ -465,7 +465,7 @@ impl DocumentView {
             }
             VimEffect::Notify(notice) => self.show_notice(&notice),
             VimEffect::CopyToClipboard { text, from } => {
-                let text = self.listing_copy(text, &from, cx);
+                let text = self.listing_copy(text.into_inner(), &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
@@ -619,6 +619,6 @@ impl DocumentView {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        self.send_to_vim(Event::ClipboardRead(&text), window, cx);
+        self.send_to_vim(Event::ClipboardRead(text.as_str().into()), window, cx);
     }
 }

@@ -1531,7 +1531,7 @@ fn previewing_blocks_edits_like_read_only() {
     let config = config();
     let replace = [VimEffect::Replace {
         range: 0..1,
-        text: String::new(),
+        text: String::new().into(),
         saved: crate::text::history::SavedLines::Changed,
     }];
     let normal = ModeKind::Normal;
@@ -1575,7 +1575,7 @@ fn read_only_blocks_vim_edits_and_insert_mode() {
     let mut document = Document::untitled();
     let replace = [VimEffect::Replace {
         range: 0..1,
-        text: String::new(),
+        text: String::new().into(),
         saved: crate::text::history::SavedLines::Changed,
     }];
     let normal = ModeKind::Normal;

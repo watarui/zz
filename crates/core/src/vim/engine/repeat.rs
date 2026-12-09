@@ -344,7 +344,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 Key::Char(ch) => typed.push(ch),
                 Key::Enter => {
                     let submitted = std::mem::take(&mut typed);
-                    let effects = replay.run(self.vim, Event::CommandLineSubmitted(&submitted));
+                    let effects = replay.run(
+                        self.vim,
+                        Event::CommandLineSubmitted(submitted.as_str().into()),
+                    );
                     self.out.extend(effects);
                 }
                 _ => {}
@@ -941,7 +944,7 @@ impl<'a> Replay<'a> {
             }
             others.push(VimEffect::Replace {
                 range: start..range.end,
-                text: self.buffer.slice(start..end),
+                text: self.buffer.slice(start..end).into(),
                 saved: self.saved,
             });
         }
@@ -1032,7 +1035,7 @@ impl<'a> Replay<'a> {
         let effects = vec![
             VimEffect::Replace {
                 range: start..at,
-                text: inserted.to_string(),
+                text: inserted.into(),
                 saved: SavedLines::Changed,
             },
             VimEffect::MoveCursor(start + inserted.len()),

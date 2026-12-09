@@ -237,7 +237,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let pattern = pattern.as_str();
         let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
-            self.notify(Notice::InvalidPattern(pattern.to_string()));
+            self.notify(Notice::InvalidPattern(pattern.into()));
             return;
         };
         let contents = self.line_contents(lines.clone());
@@ -256,7 +256,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         if deleted.is_empty() {
-            self.notify(Notice::PatternNotFound(pattern.to_string()));
+            self.notify(Notice::PatternNotFound(pattern.into()));
             return;
         }
         self.forget_line_undo();

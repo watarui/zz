@@ -291,7 +291,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .iter()
             .filter(|(_, mark)| mark.line <= last)
             .map(|(name, mark)| {
-                let text = self.text.line_text(mark.line).trim().to_string();
+                let text = self.text.line_text(mark.line).trim().into();
                 (*name, mark.line + 1, mark.column, text)
             })
             .collect();

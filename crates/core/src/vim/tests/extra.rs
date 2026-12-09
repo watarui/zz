@@ -515,7 +515,7 @@ fn copied(vim: &Harness) -> Vec<String> {
     vim.others
         .iter()
         .filter_map(|effect| match effect {
-            VimEffect::CopyToClipboard { text, .. } => Some(text.clone()),
+            VimEffect::CopyToClipboard { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect()
@@ -560,7 +560,7 @@ fn never_setting_does_not_touch_clipboard() {
     let mut vim = with_clipboard("|ab\n", ClipboardSync::Never);
     vim.keys("yy");
     assert_eq!(copied(&vim), Vec::<String>::new());
-    vim.handle(Event::ClipboardRead("x"));
+    vim.handle(Event::ClipboardRead("x".into()));
     vim.keys("p");
     assert_eq!(vim.text.as_str(), "ab\nab\n");
 }
@@ -568,11 +568,11 @@ fn never_setting_does_not_touch_clipboard() {
 #[test]
 fn p_pastes_text_copied_elsewhere() {
     let mut vim = Harness::new("|ab\n");
-    vim.handle(Event::ClipboardRead("xy"));
+    vim.handle(Event::ClipboardRead("xy".into()));
     vim.keys("p");
     assert_eq!(vim.marked(), "ax|yb\n");
     // 末尾が改行なら行として貼る
-    vim.handle(Event::ClipboardRead("line\n"));
+    vim.handle(Event::ClipboardRead("line\n".into()));
     vim.keys("p");
     assert_eq!(vim.marked(), "axyb\n|line\n");
 }
@@ -583,14 +583,14 @@ fn rereading_own_clipboard_keeps_register() {
     // クリップボードを読み直してもレジスタに残る
     let mut vim = with_clipboard("|ab\n", ClipboardSync::Yank);
     vim.keys("yyx");
-    vim.handle(Event::ClipboardRead("ab\n"));
+    vim.handle(Event::ClipboardRead("ab\n".into()));
     vim.keys("p");
     assert_eq!(vim.text.as_str(), "ba\n");
     // 矩形でヤンクしたものは、読み直しても矩形のまま
     let mut vim = Harness::new("|ab\ncd\n");
     vim.control('v');
     vim.keys("jy");
-    vim.handle(Event::ClipboardRead("a\nc"));
+    vim.handle(Event::ClipboardRead("a\nc".into()));
     vim.keys("$p");
     assert_eq!(vim.text.as_str(), "aba\ncdc\n");
 }

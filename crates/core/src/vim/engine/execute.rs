@@ -28,7 +28,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Ok(command) => command,
             Err(ParseError::Unknown) => {
                 let input = input.trim_matches([' ', '\t']).to_string();
-                self.notify(Notice::NotAnEditorCommand(input));
+                self.notify(Notice::NotAnEditorCommand(input.into()));
                 return;
             }
             Err(ParseError::InvalidRange) => {

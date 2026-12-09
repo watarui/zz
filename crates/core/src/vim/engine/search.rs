@@ -647,7 +647,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         for _ in 0..count {
             let found = haystack.next_match(&self.text, at, direction, offset.end, true);
             let Some(found) = found else {
-                self.notify(Notice::PatternNotFound(pattern.to_string()));
+                self.notify(Notice::PatternNotFound(pattern.into()));
                 return None;
             };
             at = Some(if offset.end {
@@ -751,7 +751,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         let Ok(query) = built_vim_query(&mut self.vim.memory.built_pattern, pattern, None, options)
         else {
             if quiet == Quiet::No {
-                self.notify(Notice::InvalidPattern(pattern.to_string()));
+                self.notify(Notice::InvalidPattern(pattern.into()));
             }
             return None;
         };
@@ -781,7 +781,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
             at = range.start;
         }
         if found.is_none() && quiet == Quiet::No {
-            self.notify(Notice::PatternNotFound(pattern.to_string()));
+            self.notify(Notice::PatternNotFound(pattern.into()));
         }
         found
     }
@@ -801,7 +801,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         let selected =
             haystack.and_then(|haystack| self.match_to_select(&haystack, direction, count));
         let Some((anchor, head)) = selected else {
-            self.notify(Notice::PatternNotFound(search.pattern));
+            self.notify(Notice::PatternNotFound(search.pattern.into()));
             self.vim.failed = true;
             return;
         };

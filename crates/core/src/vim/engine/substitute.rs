@@ -125,7 +125,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         // `:g` は一致した行ごとに `:s` を動かすので、同じパターンなら組み立て直さない
         let built = &mut self.vim.memory.built_pattern;
         let Ok(query) = built_vim_query(built, &command.pattern, command.case, options) else {
-            self.notify(Notice::InvalidPattern(command.pattern.to_string()));
+            self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
         let source = expand_previous_replacement(
@@ -151,7 +151,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             command.occurrences,
         )
         else {
-            self.notify(Notice::PatternNotFound(command.pattern.to_string()));
+            self.notify(Notice::PatternNotFound(command.pattern.clone()));
             return;
         };
         self.vim.mode = Mode::Normal;
@@ -388,7 +388,7 @@ mod tests {
                 per_call(TIMES, || {
                     turn ^= 1;
                     harness.keys(":");
-                    harness.handle(Event::CommandLineSubmitted(commands[turn]));
+                    harness.handle(Event::CommandLineSubmitted(commands[turn].into()));
                 }),
             );
         }

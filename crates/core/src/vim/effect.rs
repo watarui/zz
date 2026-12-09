@@ -27,7 +27,7 @@ pub enum VimEffect {
     /// 元に戻したカーソルを決める。履歴はそれに合わせて記録する: [`TextPatch::replacing`]）
     Replace {
         range: Range<usize>,
-        text: String,
+        text: UserText,
         saved: SavedLines,
     },
     /// `jk` などで Insert モードを抜けた: 打った 1 文字目を、どのカーソルの前からも 1 文字消す（エディタの
@@ -76,7 +76,7 @@ pub enum VimEffect {
     /// OS のクリップボードに書く（ヤンク・削除したとき）。`from` は写したテキストの範囲（矩形なら行ごと、行単位なら
     /// 最後の行の改行まで）。`text` はその文字列を改行でつなぎ、行単位なら末尾を改行にそろえたもの
     CopyToClipboard {
-        text: String,
+        text: UserText,
         from: Vec<Range<usize>>,
     },
     /// `:w` `:w!`
@@ -299,11 +299,11 @@ pub enum Notice {
     /// E348
     NoStringUnderCursor,
     /// E486
-    PatternNotFound(String),
+    PatternNotFound(UserText),
     /// E383
-    InvalidPattern(String),
+    InvalidPattern(UserText),
     /// E492
-    NotAnEditorCommand(String),
+    NotAnEditorCommand(UserText),
     /// E16（行範囲が最後の行を越える）
     InvalidRange,
     LinesYanked(usize),
@@ -321,13 +321,13 @@ pub enum Notice {
     /// E354（zz が持たないレジスタ。`"#` `"=`）
     InvalidRegister(char),
     /// `:reg`（レジスタの名前と中身。空のレジスタは並べない）
-    Registers(Vec<(char, String)>),
+    Registers(Vec<(char, UserText)>),
     /// `:marks`（印・行（1 始まり）・列（0 始まり）・その行の文字）
-    Marks(Vec<(char, usize, usize, String)>),
+    Marks(Vec<(char, usize, usize, UserText)>),
     /// `ga`（カーソルの文字。合成する文字も含めた見た目の 1 文字。空の行なら空）
-    CharacterCode(String),
+    CharacterCode(UserText),
     /// `g8`（[`Notice::CharacterCode`] と同じ文字の UTF-8 のバイト）
-    CharacterBytes(String),
+    CharacterBytes(UserText),
 }
 
 impl Notice {
@@ -380,9 +380,15 @@ impl fmt::Display for Notice {
             Self::ScreenNotDrawn => f.write_str("The screen is not drawn yet, so gs does nothing"),
             Self::ViewMoved => f.write_str("The view moved, so gs stopped (type gs again)"),
             Self::NoStringUnderCursor => f.write_str("E348: No string under cursor"),
-            Self::PatternNotFound(pattern) => write!(f, "E486: Pattern not found: {pattern}"),
-            Self::InvalidPattern(pattern) => write!(f, "E383: Invalid search string: {pattern}"),
-            Self::NotAnEditorCommand(input) => write!(f, "E492: Not an editor command: {input}"),
+            Self::PatternNotFound(pattern) => {
+                write!(f, "E486: Pattern not found: {}", pattern.as_str())
+            }
+            Self::InvalidPattern(pattern) => {
+                write!(f, "E383: Invalid search string: {}", pattern.as_str())
+            }
+            Self::NotAnEditorCommand(input) => {
+                write!(f, "E492: Not an editor command: {}", input.as_str())
+            }
             Self::InvalidRange => f.write_str("E16: Invalid range"),
             // 1 のときは単数形（Vim と同じ文面）
             Self::LinesYanked(1) => f.write_str("1 line yanked"),
@@ -539,8 +545,8 @@ mod tests {
     /// （Tab・記号・`€` など）では `Octal` を `Oct` と書いて `, Digr HT` などを足すが、zz はダイグラフを持たない
     #[test]
     fn character_code_and_bytes_read_as_in_neovim() {
-        let code = |character: &str| Notice::CharacterCode(character.to_string()).to_string();
-        let bytes = |character: &str| Notice::CharacterBytes(character.to_string()).to_string();
+        let code = |character: &str| Notice::CharacterCode(character.into()).to_string();
+        let bytes = |character: &str| Notice::CharacterBytes(character.into()).to_string();
         assert_eq!(code("a"), "<a>  97,  Hex 61,  Octal 141");
         assert_eq!(code(""), "NUL");
         assert_eq!(code("\t"), "<^I>  9,  Hex 09,  Octal 011");
@@ -579,7 +585,7 @@ mod tests {
     /// レジスタと印の中身は、改行やタブを記号にして 1 行に収め、長ければ縮める
     #[test]
     fn register_and_marks_are_shown_on_one_line() {
-        let one = |text: &str| Notice::Registers(vec![('"', text.to_string())]).to_string();
+        let one = |text: &str| Notice::Registers(vec![('"', text.into())]).to_string();
         assert_eq!(one("a\tb\nc"), "\"\"  a^Ib^Jc");
         let long = "x".repeat(61);
         assert_eq!(one(&long), format!("\"\"  {}…", "x".repeat(60)));

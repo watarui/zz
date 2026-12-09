@@ -47,7 +47,7 @@ pub(super) fn create(
         |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value();
-                this.send_to_vim(Event::CommandLineChanged(&text), window, cx);
+                this.send_to_vim(Event::CommandLineChanged(text.as_str().into()), window, cx);
             }
             InputEvent::PressEnter { .. } => {
                 let text = input.read(cx).value();
@@ -115,7 +115,7 @@ impl DocumentView {
         if ex && self.table_ex(text, window, cx) {
             return;
         }
-        self.send_to_vim(Event::CommandLineSubmitted(text), window, cx);
+        self.send_to_vim(Event::CommandLineSubmitted(text.into()), window, cx);
         // 表表示なら、`:10` などで動いたエディタのカーソルのセルへ付いていく
         self.table_follow_editor_later(window, cx);
     }

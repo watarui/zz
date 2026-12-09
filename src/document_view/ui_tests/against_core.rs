@@ -253,7 +253,7 @@ fn core(
     marked.insert(start.cursor, '|');
     let mut harness = Harness::with_settings(&marked, settings);
     // タブを開いたときに Shell が OS のクリップボードを読むのと同じ
-    harness.handle(Event::ClipboardRead(start.clipboard));
+    harness.handle(Event::ClipboardRead(start.clipboard.into()));
     for command in commands {
         harness.keys(
             &command

@@ -4,15 +4,16 @@ use std::ops::{Range, RangeInclusive};
 
 use crate::key::KeyInput;
 use crate::text::history::EditHistory;
+use crate::user_text::UserText;
 
 /// Vim に起きたこと
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event<'a> {
     Key(KeyInput),
     /// コマンドラインの文字が変わった（`/` `?` ならインクリメンタル検索する）
-    CommandLineChanged(&'a str),
+    CommandLineChanged(UserText<&'a str>),
     /// コマンドラインで Enter を押した
-    CommandLineSubmitted(&'a str),
+    CommandLineSubmitted(UserText<&'a str>),
     /// コマンドラインを Esc で閉じた
     CommandLineCancelled,
     /// Vim を ON にした・ファイルを開いた。Normal モードにしてカーソルを置ける位置に直す
@@ -25,7 +26,7 @@ pub enum Event<'a> {
         from: usize,
     },
     /// OS のクリップボードの今の中身（ウインドウに戻ったとき・エディタでコピーしたときに Shell が読む）
-    ClipboardRead(&'a str),
+    ClipboardRead(UserText<&'a str>),
 }
 
 /// 画面に見えている範囲

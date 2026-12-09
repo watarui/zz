@@ -144,7 +144,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let copied = self.vim.memory.registers.write(name, register, taken, sync);
         if let Some(copied) = copied {
             self.out.push(VimEffect::CopyToClipboard {
-                text: copied.text,
+                text: copied.text.into(),
                 from,
             });
         }

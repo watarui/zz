@@ -72,18 +72,6 @@ const PENDING: &[(&str, &str)] = &[
     ("cli::Request", "Diff.old"),
     ("cli::Request", "Open.path"),
     ("encoding::codec::DecodedFile", "text"),
-    ("vim::effect::Notice", "CharacterBytes.0"),
-    ("vim::effect::Notice", "CharacterCode.0"),
-    ("vim::effect::Notice", "InvalidPattern.0"),
-    ("vim::effect::Notice", "Marks.0"),
-    ("vim::effect::Notice", "NotAnEditorCommand.0"),
-    ("vim::effect::Notice", "PatternNotFound.0"),
-    ("vim::effect::Notice", "Registers.0"),
-    ("vim::effect::VimEffect", "CopyToClipboard.text"),
-    ("vim::effect::VimEffect", "Replace.text"),
-    ("vim::input::Event", "ClipboardRead.0"),
-    ("vim::input::Event", "CommandLineChanged.0"),
-    ("vim::input::Event", "CommandLineSubmitted.0"),
 ];
 
 /// 読んだソースの 1 ファイル

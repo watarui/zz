@@ -254,16 +254,16 @@ impl Harness {
             Key::Char(ch) => {
                 self.typed_command.push(ch);
                 let typed = self.typed_command.clone();
-                self.handle(Event::CommandLineChanged(&typed));
+                self.handle(Event::CommandLineChanged(typed.as_str().into()));
             }
             Key::Backspace if !self.typed_command.is_empty() => {
                 self.typed_command.pop();
                 let typed = self.typed_command.clone();
-                self.handle(Event::CommandLineChanged(&typed));
+                self.handle(Event::CommandLineChanged(typed.as_str().into()));
             }
             Key::Enter => {
                 let typed = std::mem::take(&mut self.typed_command);
-                self.handle(Event::CommandLineSubmitted(&typed));
+                self.handle(Event::CommandLineSubmitted(typed.as_str().into()));
             }
             Key::Escape | Key::Backspace => {
                 self.typed_command.clear();
@@ -275,8 +275,8 @@ impl Harness {
 
     /// コマンドラインに入力して Enter を押す
     pub fn command_line(&mut self, input: &str) {
-        self.handle(Event::CommandLineChanged(input));
-        self.handle(Event::CommandLineSubmitted(input));
+        self.handle(Event::CommandLineChanged(input.into()));
+        self.handle(Event::CommandLineSubmitted(input.into()));
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を

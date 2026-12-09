@@ -138,12 +138,12 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     let handled = match event {
         Event::Key(input) => step.key(input),
         Event::CommandLineChanged(input) => {
-            step.command_line_changed(input);
+            step.command_line_changed(input.into_inner());
             true
         }
         Event::CommandLineSubmitted(input) => {
             step.record_macro_step(ReplayStep::Submitted(input.to_string()));
-            step.submit_command_line(input);
+            step.submit_command_line(input.into_inner());
             step.finish_recording();
             true
         }
@@ -177,7 +177,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
             true
         }
         Event::ClipboardRead(text) => {
-            step.clipboard_read(text);
+            step.clipboard_read(text.into_inner());
             true
         }
     };
@@ -528,7 +528,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.drop_redo();
             return;
         }
-        self.out.push(VimEffect::Replace { range, text, saved });
+        self.out.push(VimEffect::Replace {
+            range,
+            text: text.into(),
+            saved,
+        });
     }
 
     /// 何も変えない変更をした: やり直せる段を捨てる（[`VimEffect::DropRedo`]）

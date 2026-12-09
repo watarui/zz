@@ -281,9 +281,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             String::new()
         };
         self.notify(if command == KeyCommand::CharacterBytes {
-            Notice::CharacterBytes(character)
+            Notice::CharacterBytes(character.into())
         } else {
-            Notice::CharacterCode(character)
+            Notice::CharacterCode(character.into())
         });
     }
 }

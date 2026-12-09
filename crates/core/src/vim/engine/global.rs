@@ -34,7 +34,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let options = self.case_options(smart_case);
         let built = &mut self.vim.memory.built_pattern;
         let Ok(query) = built_vim_query(built, pattern, None, options) else {
-            self.notify(Notice::InvalidPattern(pattern.to_string()));
+            self.notify(Notice::InvalidPattern(pattern.into()));
             return;
         };
         let marked: Vec<usize> = lines
@@ -46,7 +46,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             })
             .collect();
         if marked.is_empty() {
-            self.notify(Notice::PatternNotFound(pattern.to_string()));
+            self.notify(Notice::PatternNotFound(pattern.into()));
             return;
         }
         self.vim.mode = Mode::Normal;
@@ -87,7 +87,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             out.push(replay.move_to_line(line));
             let colon = KeyInput::plain(Key::Char(':'), Millis(0));
             let mut effects = replay.run(self.vim, Event::Key(colon));
-            effects.extend(replay.run(self.vim, Event::CommandLineSubmitted(command)));
+            effects.extend(replay.run(self.vim, Event::CommandLineSubmitted(command.into())));
             out.extend(effects.into_iter().filter(|effect| {
                 !matches!(effect, VimEffect::OpenCommandLine(_) | VimEffect::Notify(_))
             }));

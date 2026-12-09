@@ -798,7 +798,7 @@ mod search {
     fn incremental_search_selects_match() {
         let mut vim = Harness::new("|abc abd");
         vim.keys("/");
-        let reaction = vim.handle(Event::CommandLineChanged("abd"));
+        let reaction = vim.handle(Event::CommandLineChanged("abd".into()));
         assert_eq!(reaction, Reaction::Handled(vec![VimEffect::Select(4..7)]));
     }
 
@@ -815,10 +815,10 @@ mod search {
     fn incremental_search_does_not_report_errors_while_typing() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
-        vim.handle(Event::CommandLineChanged("zzz"));
-        vim.handle(Event::CommandLineChanged("("));
+        vim.handle(Event::CommandLineChanged("zzz".into()));
+        vim.handle(Event::CommandLineChanged("(".into()));
         assert_eq!(vim.messages, Vec::<String>::new());
-        vim.handle(Event::CommandLineSubmitted("("));
+        vim.handle(Event::CommandLineSubmitted("(".into()));
         assert_eq!(vim.messages, vec!["E383: Invalid search string: ("]);
     }
 
@@ -826,7 +826,7 @@ mod search {
     fn cancel_returns_to_original_position() {
         let mut vim = Harness::new("a|bc");
         vim.keys("/");
-        vim.handle(Event::CommandLineChanged("c"));
+        vim.handle(Event::CommandLineChanged("c".into()));
         vim.handle(Event::CommandLineCancelled);
         assert_eq!(vim.marked(), "a|bc");
         assert_eq!(vim.mode(), ModeKind::Normal);
