@@ -19,7 +19,7 @@ use crate::transform::lists::Lists;
 
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
-use super::label_jump::JumpTarget;
+use super::label_jump::{JumpTarget, Label};
 use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -332,6 +332,8 @@ pub struct LabelJump {
     /// 跳ぶ途中に入ったときに見えていた文字（[`super::Viewport::visible_text`]）。ここから候補を探し、見えている所が
     /// 変わったら（ホイール・ウインドウの大きさ・折り返し）やめる
     pub seen: Vec<Range<usize>>,
+    /// 打った 2 文字の札の頭（[`Label::Two`] の頭）。打ったら、その頭の候補だけを残して 2 文字目を待つ
+    head: Option<char>,
 }
 
 impl LabelJump {
@@ -342,13 +344,39 @@ impl LabelJump {
             typed: String::new(),
             steps: Vec::new(),
             seen,
+            head: None,
         }
     }
 
-    /// 今の候補と札（オフセットの順）。何も打っていなければ空
+    /// 打った並びの候補と札（オフセットの順。2 文字の札の頭を打っていても全部）。何も打っていなければ空
     #[must_use]
     pub fn targets(&self) -> &[JumpTarget] {
         self.steps.last().map_or(&[], Vec::as_slice)
+    }
+
+    /// 打った 2 文字の札の頭（打っていなければ `None`）
+    #[must_use]
+    pub const fn head(&self) -> Option<char> {
+        self.head
+    }
+
+    /// 見せる候補と、あと打つ札（オフセットの順）。2 文字の札の頭を打っていれば、その頭の候補だけで、札は
+    /// 2 文字目（[`Label::One`]）。打っていなければ [`Self::targets`] のまま
+    #[must_use]
+    pub fn shown(&self) -> Vec<JumpTarget> {
+        let Some(head) = self.head else {
+            return self.targets().to_vec();
+        };
+        self.targets()
+            .iter()
+            .filter_map(|target| match target.label {
+                Some(Label::Two(first, second)) if first == head => Some(JumpTarget {
+                    range: target.range.clone(),
+                    label: Some(Label::One(second)),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// 1 文字 `ch` を足して、その候補と札が `targets` になった
@@ -357,8 +385,17 @@ impl LabelJump {
         self.steps.push(targets);
     }
 
-    /// 最後の 1 文字を消し、前の候補と札に戻す。何も残らなければ false（跳ぶのをやめる）
+    /// 2 文字の札の頭 `head` を打った
+    pub const fn choose_head(&mut self, head: char) {
+        self.head = Some(head);
+    }
+
+    /// 最後の 1 文字を消し、前の候補と札に戻す（2 文字の札の頭を打っていれば、頭だけを消して全部の候補に戻す）。
+    /// 何も残らなければ false（跳ぶのをやめる）
     pub fn pop(&mut self) -> bool {
+        if self.head.take().is_some() {
+            return true;
+        }
         self.typed.pop();
         self.steps.pop();
         !self.typed.is_empty()

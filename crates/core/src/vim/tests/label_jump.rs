@@ -15,7 +15,7 @@ use crate::key::{Key, Modifier};
 use crate::text::TextSource;
 use crate::vim::keymap::{self, Lead, Place};
 use crate::vim::state::Mode;
-use crate::vim::{Event, ModeKind, Settings, Waiting};
+use crate::vim::{Event, Label, ModeKind, Settings, Waiting};
 
 /// 全部が見えている画面で始める
 fn on_screen(marked: &str) -> Harness {
@@ -30,14 +30,126 @@ fn show_everything(harness: &mut Harness) {
     harness.viewport.visible_text = Some(vec![0..harness.text.len()]);
 }
 
-/// 今の候補を「頭のオフセットと札」で並べる（札がなければ `-`）
+/// 今の候補を「頭のオフセットと札」で並べる（札がなければ `-`。2 文字の札は `+`: 1 文字の札だけの例に使う）
 fn labels(harness: &Harness) -> Vec<(usize, char)> {
     harness
         .vim
         .jump_targets()
         .iter()
-        .map(|target| (target.range.start, target.label.unwrap_or('-')))
+        .map(|target| {
+            let label = match target.label {
+                Some(Label::One(label)) => label,
+                Some(Label::Two(..)) => '+',
+                None => '-',
+            };
+            (target.range.start, label)
+        })
         .collect()
+}
+
+/// 今の候補を「頭のオフセットと、あと打つ札を書いた字」で並べる（札がなければ空）
+fn written(harness: &Harness) -> Vec<(usize, String)> {
+    harness
+        .vim
+        .jump_targets()
+        .iter()
+        .map(|target| {
+            let label = target
+                .label
+                .map_or_else(String::new, |label| label.to_string());
+            (target.range.start, label)
+        })
+        .collect()
+}
+
+/// 「x」の候補が 30 個（0 から 2 バイトおき）。続く空白は札でないので使える字は 26 で、近い 25 個に m を除く
+/// 1 文字の札、遠い 5 個（50・52・54・56・58）に m で始まる 2 文字の札
+fn many() -> String {
+    format!("|{}", "x ".repeat(30))
+}
+
+/// 遠い 5 個に付く 2 文字の札（頭は m）
+fn far() -> Vec<(usize, String)> {
+    ["ma", "ms", "md", "mf", "mg"]
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (50 + 2 * index, (*label).to_string()))
+        .collect()
+}
+
+#[test]
+fn two_letter_labels_narrow_by_their_head_and_jump_by_the_second() {
+    let mut vim = on_screen(&many());
+    vim.keys("gsx");
+    let all = written(&vim);
+    assert_eq!(all.len(), 30);
+    assert_eq!(all[0], (0, "a".to_string()));
+    assert_eq!(all[25..], far()[..]);
+    // 頭を打つと、その頭の候補だけが残り、札は 2 文字目
+    vim.keys("m");
+    assert_eq!(vim.vim.pending_keys(), "gsxm");
+    assert_eq!(
+        labels(&vim),
+        [(50, 'a'), (52, 's'), (54, 'd'), (56, 'f'), (58, 'g')]
+    );
+    assert!(!vim.vim.ended_command());
+    vim.keys("d");
+    assert_eq!(vim.selection, 54..54);
+    assert_eq!(labels(&vim), []);
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert!(vim.vim.ended_command());
+    // 跳ぶ前の位置へ戻れる
+    vim.keys("``");
+    assert_eq!(vim.selection, 0..0);
+}
+
+/// 頭のあとに 2 文字目でない字を打つと、受け取らずに見つからないと知らせる（頭も打った並びもそのまま）。
+/// Backspace は頭だけを消し、Esc はやめる
+#[test]
+fn after_a_head_a_wrong_key_is_refused_and_backspace_drops_the_head() {
+    let mut vim = on_screen(&many());
+    vim.keys("gsxm");
+    vim.keys("z");
+    assert_eq!(
+        vim.messages.last().map(String::as_str),
+        Some("E486: Pattern not found: xmz")
+    );
+    assert_eq!(vim.vim.pending_keys(), "gsxm");
+    assert_eq!(labels(&vim).len(), 5);
+    assert_eq!(vim.selection, 0..0);
+    vim.keys("<BS>");
+    assert_eq!(vim.vim.pending_keys(), "gsx");
+    assert_eq!(written(&vim)[25..], far()[..]);
+    // 1 文字の札はそのまま跳ぶ
+    vim.keys("s");
+    assert_eq!(vim.selection, 2..2);
+    vim.keys("gsxm<Esc>");
+    assert_eq!(vim.vim.pending_keys(), "");
+    assert_eq!(labels(&vim), []);
+    assert_eq!(vim.selection, 2..2);
+}
+
+/// 頭を打ったあとの Enter は、残った候補のうちカーソルにいちばん近いものへ
+#[test]
+fn enter_after_a_head_goes_to_the_nearest_remaining_target() {
+    let mut vim = on_screen(&many());
+    vim.keys("gsxm<CR>");
+    assert_eq!(vim.selection, 50..50);
+}
+
+#[test]
+fn two_letter_labels_work_in_visual_mode() {
+    for (keys, kind) in [
+        ("v", ModeKind::Visual),
+        ("V", ModeKind::VisualLine),
+        ("<C-v>", ModeKind::VisualBlock),
+    ] {
+        let mut vim = on_screen(&many());
+        vim.keys(keys);
+        vim.keys("gsxmf");
+        assert_eq!(vim.mode(), kind, "{keys}");
+        assert_eq!(vim.vim.visual_head(), Some(56), "{keys}");
+    }
 }
 
 /// 「b」の候補は 4（s）・8（d）・12（f）。続く「a」は札にしない。「ba」にしても札は同じ（続く r と z も札でない）
@@ -544,11 +656,15 @@ proptest! {
             vim.vim.memory.jumps.clone(),
             vim.vim.memory.marks.clone(),
         );
-        // 打った並びの文字を打つ。今の札と同じ文字は、跳んでしまうので打たない
+        // 打った並びの文字を打つ。今の札・2 文字の札の頭と同じ文字は、跳んでしまうので打たない
         let type_in = |vim: &mut Harness| {
             vim.keys("gs");
             for ch in typed.chars() {
-                if !vim.vim.jump_targets().iter().any(|target| target.label == Some(ch)) {
+                let label = vim.vim.jump_targets().iter().any(|target| match target.label {
+                    Some(Label::One(label) | Label::Two(label, _)) => label == ch,
+                    None => false,
+                });
+                if !label {
                     vim.keys(&ch.to_string());
                 }
             }

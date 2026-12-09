@@ -1062,7 +1062,7 @@ pub const NOTES: &[Note] = &[
         ),
         NOT_GENERATED,
         crate::text!(
-            "The labels are given to the places you see, so that one key picks a place. To jump to the same text every time, use `/` in the macro"
+            "The labels are given to the places you see, so that a key or two pick a place. To jump to the same text every time, use `/` in the macro"
         ),
     )
     .on(&[Row::after(G, 's')]),

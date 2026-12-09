@@ -1,7 +1,7 @@
 //! 2 文字で跳ぶ（`gs`）の候補と札
 //!
 //! `gs` のあとに打った文字の並び（打った文字そのまま。正規表現ではない）に合う所（候補）を、画面に見えている所から
-//! 全部探し（カーソルの前も後ろも）、候補ごとに 1 文字の札を配る。札を打つと、その候補の頭へ跳ぶ。
+//! 全部探し（カーソルの前も後ろも）、候補ごとに札（1 文字か 2 文字）を配る。札を打つと、その候補の頭へ跳ぶ。
 //! 候補は頭から終わりまで見えているものだけ（折り返した行の、見えていない所にかかる一致には札を描けない）。
 //! ここは画面に触らない関数だけ。キーの受け方は `engine/label_jump.rs`、描くのは Shell。
 //!
@@ -9,12 +9,20 @@
 //! - 候補のすぐ後ろに続く文字は、札に使わない（打った文字が続きか札かが必ず決まる）。大文字・小文字を区別しない
 //!   ときは、続く文字も区別せずに外す
 //! - カーソルに近い候補から順に [`LABELS`] を配る（行の隔たりで比べ、同じ行の隔たりなら位置の隔たりで比べる）
-//! - 文字を足しても消しても、前に札があった候補は同じ札のまま。ただし、その札が続く文字になったら配り直す
-//! - 札が足りない候補には付けない（一致の色だけ塗る。文字を足して候補が減ると付く）
+//! - 1 文字の札で足りなければ、2 文字の札（[`Label::Two`]。頭の文字と 2 文字目）を混ぜる: 使える字（続く文字でない
+//!   [`LABELS`]）の後ろから頭に回し、近い候補から 1 文字の札、残りの候補に 2 文字の札を配る。頭に回した字は 1 文字の札に
+//!   使わない（打った字が 1 文字の札か頭かが必ず決まる）。2 文字目は [`LABELS`] の全部（頭を打てば札を打っていると
+//!   決まるので、続く文字でもよい）。頭に回す字は、全部の候補に札が付く最も少ない数にする（1 文字の札をなるべく残す）
+//! - 文字を足しても消しても、前に札があった候補は同じ札のまま。ただし、その札が続く文字になったら配り直す。
+//!   2 文字の札が混ざるときは、前の札が今の配り方でも使える（1 文字の札なら頭に回した字でない・2 文字の札なら頭が
+//!   今も頭）ときだけ同じ札のまま（候補の数で頭に回す字の数が変わるので、1 文字だけのときほどは残らない）
+//! - 札が足りない候補には付けない（一致の色だけ塗る。使える字を全部頭に回しても足りないとき。文字を足して候補が
+//!   減ると付く）
 //!
 //! 探せるのは ASCII の英数・記号と空白だけ（Normal・Visual では日本語入力がオンでもキーは英数のまま届くので、変換しないと
 //! 打てない文字は探せない）。
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::pattern::CaseSensitivity;
@@ -30,13 +38,42 @@ pub const LINE_LIMIT: usize = 64 * 1024;
 /// 続く文字を読むために、探す所より先に読むバイト数（UTF-8 の 1 文字は 4 バイトまで）
 const NEXT_CHAR_BYTES: usize = 4;
 
+/// 札
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Label {
+    /// 1 文字の札
+    One(char),
+    /// 2 文字の札（頭の文字と 2 文字目）。頭の文字は、どの 1 文字の札とも違う
+    Two(char, char),
+}
+
+impl Label {
+    /// 札の字の数（描くとき、一致の後ろの何文字ぶんに重ねるか）
+    #[must_use]
+    pub const fn char_count(self) -> usize {
+        match self {
+            Self::One(_) => 1,
+            Self::Two(..) => 2,
+        }
+    }
+}
+
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::One(label) => write!(f, "{label}"),
+            Self::Two(head, second) => write!(f, "{head}{second}"),
+        }
+    }
+}
+
 /// 候補 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JumpTarget {
     /// 合った所（テキスト全体のバイトオフセット）。跳ぶ先は頭（`range.start`）
     pub range: Range<usize>,
     /// 札。札が足りなければ `None`
-    pub label: Option<char>,
+    pub label: Option<Label>,
 }
 
 /// 探して見つけた所（札を配る前）
@@ -167,7 +204,7 @@ fn labels(
     cursor: usize,
     cursor_line: usize,
     previous: &[JumpTarget],
-) -> Vec<Option<char>> {
+) -> Vec<Option<Label>> {
     let continuing: Vec<char> = found
         .iter()
         .filter_map(|found| found.next)
@@ -176,20 +213,29 @@ fn labels(
             CaseSensitivity::Sensitive => next,
         })
         .collect();
-    let usable = |label: char| !continuing.contains(&label);
-    let mut labels: Vec<Option<char>> = vec![None; found.len()];
-    let mut used = Vec::new();
+    let usable: Vec<char> = LABELS
+        .chars()
+        .filter(|label| !continuing.contains(label))
+        .collect();
+    let pool = pool(&usable, found.len());
+    let place: HashMap<Label, usize> = pool
+        .iter()
+        .enumerate()
+        .map(|(index, &label)| (label, index))
+        .collect();
+    let mut used = vec![false; pool.len()];
+    let mut labels: Vec<Option<Label>> = vec![None; found.len()];
     for (index, found) in found.iter().enumerate() {
         let kept = previous
             .binary_search_by_key(&found.range.start, |target| target.range.start)
             .ok()
-            .and_then(|at| previous[at].label);
-        if let Some(label) = kept
-            && usable(label)
-            && !used.contains(&label)
+            .and_then(|at| previous[at].label)
+            .and_then(|label| Some((label, *place.get(&label)?)));
+        if let Some((label, at)) = kept
+            && !used[at]
         {
             labels[index] = Some(label);
-            used.push(label);
+            used[at] = true;
         }
     }
     let mut nearest: Vec<usize> = (0..found.len()).collect();
@@ -201,15 +247,37 @@ fn labels(
             found.range.start,
         )
     });
-    let mut free = LABELS
-        .chars()
-        .filter(|&label| usable(label) && !used.contains(&label));
+    let mut free = pool
+        .iter()
+        .zip(&used)
+        .filter(|(_, used)| !**used)
+        .map(|(&label, _)| label);
     for index in nearest {
         if labels[index].is_none() {
             labels[index] = free.next();
         }
     }
     labels
+}
+
+/// `count` 個の候補に配る札（配る順）。`usable` は札に使える字（続く文字でないもの。[`LABELS`] の順）。
+/// 足りる限り 1 文字の札だけ。足りなければ `usable` の後ろから頭に回し、全部に札が付く最も少ない数にする
+/// （全部を頭に回しても足りなければ全部）
+fn pool(usable: &[char], count: usize) -> Vec<Label> {
+    let seconds = LABELS.chars().count();
+    let heads = (0..=usable.len())
+        .find(|&heads| usable.len() - heads + heads * seconds >= count)
+        .unwrap_or(usable.len());
+    let (singles, heads) = usable.split_at(usable.len() - heads);
+    singles
+        .iter()
+        .map(|&label| Label::One(label))
+        .chain(
+            heads
+                .iter()
+                .flat_map(|&head| LABELS.chars().map(move |second| Label::Two(head, second))),
+        )
+        .collect()
 }
 
 /// いちばん近い候補（Enter で跳ぶ先）。比べ方は札を配る順と同じ
@@ -244,11 +312,30 @@ mod tests {
         vec![0..text.len()]
     }
 
-    /// 候補を「頭のオフセットと札」で並べる（札がなければ `-`）
+    /// 候補を「頭のオフセットと札」で並べる（札がなければ `-`。2 文字の札は `+`: 1 文字の札だけの例に使う）
     fn shown(targets: &[JumpTarget]) -> Vec<(usize, char)> {
         targets
             .iter()
-            .map(|target| (target.range.start, target.label.unwrap_or('-')))
+            .map(|target| {
+                let label = match target.label {
+                    Some(Label::One(label)) => label,
+                    Some(Label::Two(..)) => '+',
+                    None => '-',
+                };
+                (target.range.start, label)
+            })
+            .collect()
+    }
+
+    /// 札を書いた字で（札がなければ空）
+    fn written(targets: &[JumpTarget]) -> Vec<String> {
+        targets
+            .iter()
+            .map(|target| {
+                target
+                    .label
+                    .map_or_else(String::new, |label| label.to_string())
+            })
             .collect()
     }
 
@@ -286,22 +373,94 @@ mod tests {
         assert_eq!(shown(&targets), [(0, 'a')]);
     }
 
+    /// 1 文字の札で足りなければ、使える字の後ろ（m）を頭に回し、近い候補から 1 文字の札（m を除く 25 字）、
+    /// 残りに 2 文字の札
     #[test]
-    fn targets_beyond_the_labels_get_none() {
+    fn two_letter_labels_are_mixed_in_when_one_letter_is_not_enough() {
         let text = "x ".repeat(LABELS.len() + 2);
         let targets = found(&text, "x", 0);
         assert_eq!(targets.len(), LABELS.len() + 2);
-        let labelled = targets
+        let written = written(&targets);
+        let singles: Vec<String> = LABELS
+            .chars()
+            .filter(|&label| label != 'm')
+            .map(String::from)
+            .collect();
+        assert_eq!(written[..25], singles[..]);
+        assert_eq!(written[25..], ["ma", "ms", "md"]);
+    }
+
+    /// 頭に回す字は、全部に札が付く最も少ない数。続く文字（s）は頭にも 1 文字の札にも使わないが、2 文字目には使う
+    #[test]
+    fn as_few_heads_as_needed_and_none_continues_a_target() {
+        // 「xs」の候補が 60 個。使える字は s を除く 25 字で、頭が 2 つ（n と m）なら 23 + 52 = 75 個
+        let text = "xs ".repeat(60);
+        let targets = found(&text, "x", 0);
+        let written = written(&targets);
+        assert!(written.iter().all(|label| !label.is_empty()));
+        let heads: Vec<char> = targets
             .iter()
-            .filter(|target| target.label.is_some())
-            .count();
-        assert_eq!(labelled, LABELS.len());
+            .filter_map(|target| match target.label {
+                Some(Label::Two(head, _)) => Some(head),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heads.first(), Some(&'n'));
+        assert_eq!(heads.last(), Some(&'m'));
+        assert!(written.iter().all(|label| !label.starts_with('s')));
+        assert!(
+            written
+                .iter()
+                .all(|label| label.len() == 2 || !"nm".contains(label.as_str()))
+        );
+        assert_eq!(written[23], "na");
+        assert_eq!(written[24], "ns");
+    }
+
+    #[test]
+    fn targets_beyond_the_labels_get_none() {
+        // 使える字を全部頭に回しても（26 × 26）足りない
+        let all = LABELS.len() * LABELS.len();
+        let text = "x ".repeat(all + 2);
+        let targets = found(&text, "x", 0);
+        assert_eq!(targets.len(), all + 2);
         // 遠い 2 つ（最後の 2 つ）に札がない
         assert!(
-            targets[LABELS.len()..]
+            targets[..all]
                 .iter()
-                .all(|target| target.label.is_none())
+                .all(|target| matches!(target.label, Some(Label::Two(..))))
         );
+        assert!(targets[all..].iter().all(|target| target.label.is_none()));
+    }
+
+    /// 2 文字の札が混ざるときも、前の札が今の配り方で使えれば同じ札のまま
+    #[test]
+    fn a_two_letter_label_is_kept_while_its_head_stays_a_head() {
+        // 「xa」「xb」が交互に 20 個ずつ。「x」なら 40 個で頭は m の 1 つ、「xb」なら 20 個で 1 文字の札だけ
+        let text = StringText::new("xa xb ".repeat(20));
+        let visible = everything(&text);
+        let case = CaseSensitivity::Insensitive;
+        let first = targets(&text, &visible, "x", case, 0, &[]);
+        let second = targets(&text, &visible, "x ", case, 0, &first);
+        assert_eq!(second, []);
+        // 頭のままなら 2 文字の札は残る（打った並びを変えずに、前の札から決め直す）
+        let again = targets(&text, &visible, "x", case, 0, &first);
+        assert_eq!(again, first);
+        let narrower = targets(&text, &visible, "xb", case, 0, &first);
+        assert!(
+            narrower
+                .iter()
+                .all(|target| matches!(target.label, Some(Label::One(_))))
+        );
+        // 1 文字の札だった候補は同じ札のまま
+        for target in &narrower {
+            let before = first
+                .iter()
+                .find(|old| old.range.start == target.range.start);
+            if let Some(Label::One(label)) = before.and_then(|old| old.label) {
+                assert_eq!(target.label, Some(Label::One(label)));
+            }
+        }
     }
 
     #[test]
@@ -446,8 +605,13 @@ mod tests {
         // 次の行の「x」
         let next_line = LINE_LIMIT - 1 + "ああ\n".len();
         assert_eq!(targets[LINE_LIMIT - 1].range, next_line..next_line + 1);
-        // 続く文字（x と「あ」と行末）は札にしない。近い順に a から
-        assert_eq!(shown(&targets[..2]), [(0, 'a'), (1, 's')]);
+        // 候補が多いので、続く文字（x と「あ」と行末）でない 25 字を全部頭に回す。近い順に aa から
+        assert_eq!(written(&targets[..2]), ["aa", "as"]);
+        assert!(
+            targets[25 * LABELS.len()..]
+                .iter()
+                .all(|target| target.label.is_none())
+        );
     }
 
     #[test]
@@ -505,19 +669,49 @@ mod tests {
             let case = crate::vim::state::CaseOptions::default().sensitivity(&typed);
             let targets = targets(&text, std::slice::from_ref(&visible), &typed, case, cursor, &[]);
             let continuing = continuing(&text, &targets, case);
-            let labels: Vec<char> = targets.iter().filter_map(|target| target.label).collect();
-            let mut unique = labels.clone();
+            let labels: Vec<Label> = targets.iter().filter_map(|target| target.label).collect();
+            let mut unique: Vec<String> = labels.iter().map(ToString::to_string).collect();
             unique.sort_unstable();
             unique.dedup();
             prop_assert_eq!(unique.len(), labels.len());
-            for label in &labels {
+            let singles: Vec<char> = labels
+                .iter()
+                .filter_map(|label| match label {
+                    Label::One(label) => Some(*label),
+                    Label::Two(..) => None,
+                })
+                .collect();
+            let heads: Vec<char> = labels
+                .iter()
+                .filter_map(|label| match label {
+                    Label::Two(head, _) => Some(*head),
+                    Label::One(_) => None,
+                })
+                .collect();
+            // 1 文字の札も頭も続く文字でなく、頭は 1 文字の札と重ならない（打った字がどれか必ず決まる）
+            for label in singles.iter().chain(&heads) {
                 prop_assert!(!continuing.contains(label), "{:?} は続く文字", label);
+                prop_assert!(LABELS.contains(*label));
             }
-            // 札のない候補があるのは、使える札を使い切ったときだけ
+            for head in &heads {
+                prop_assert!(!singles.contains(head), "{:?} は 1 文字の札で頭", head);
+            }
+            let usable = LABELS.chars().filter(|label| !continuing.contains(label)).count();
+            if heads.is_empty() {
+                // 1 文字の札で足りるなら 2 文字の札は使わない
+                prop_assert!(targets.len() > usable || targets.iter().all(|target| target.label.is_some()));
+            } else {
+                // 2 文字の札を使うのは 1 文字の札で足りないときだけで、頭に回す字は最も少ない
+                prop_assert!(targets.len() > usable);
+                let mut distinct = heads.clone();
+                distinct.sort_unstable();
+                distinct.dedup();
+                let fewer = distinct.len() - 1;
+                prop_assert!(usable - fewer + fewer * LABELS.len() < targets.len());
+            }
+            // 札のない候補があるのは、使える字を全部頭に回しても足りないときだけ
             if targets.iter().any(|target| target.label.is_none()) {
-                for label in LABELS.chars() {
-                    prop_assert!(labels.contains(&label) || continuing.contains(&label));
-                }
+                prop_assert!(targets.len() > usable * LABELS.len());
             }
             for target in &targets {
                 prop_assert!(text.is_char_boundary(target.range.start));
@@ -546,7 +740,45 @@ mod tests {
             prop_assert_eq!(starts, expected);
         }
 
-        /// 文字を足しても消しても、前に札があった候補は、その札が続く文字にならない限り同じ札のまま
+        /// 配る札は、使える字のどの組み合わせ・候補の数でも: 重ならず、接頭辞にならない（1 文字の札と頭が違う）。
+        /// 1 文字の札と頭は使える字だけ。足りる限り数は候補以上で、頭に回す字は最も少ない
+        #[test]
+        fn the_pool_is_prefix_free_and_uses_as_few_heads_as_needed(
+            unusable in proptest::collection::vec(proptest::sample::select(LABELS.chars().collect::<Vec<_>>()), 0..26),
+            count in 0usize..800,
+        ) {
+            let usable: Vec<char> = LABELS.chars().filter(|label| !unusable.contains(label)).collect();
+            let pool = pool(&usable, count);
+            let mut unique = pool.clone();
+            unique.sort_unstable_by_key(ToString::to_string);
+            unique.dedup();
+            prop_assert_eq!(unique.len(), pool.len());
+            let mut heads = Vec::new();
+            for label in &pool {
+                match *label {
+                    Label::One(label) => {
+                        prop_assert!(usable.contains(&label));
+                        prop_assert!(!pool.contains(&Label::Two(label, 'a')));
+                    }
+                    Label::Two(head, second) => {
+                        prop_assert!(usable.contains(&head));
+                        prop_assert!(LABELS.contains(second));
+                        prop_assert!(!pool.contains(&Label::One(head)));
+                        if !heads.contains(&head) {
+                            heads.push(head);
+                        }
+                    }
+                }
+            }
+            let capacity = usable.len() * LABELS.len();
+            prop_assert_eq!(pool.len() >= count, count <= capacity.max(usable.len()));
+            if let Some(fewer) = heads.len().checked_sub(1) {
+                prop_assert!(usable.len() - fewer + fewer * LABELS.len() < count);
+            }
+        }
+
+        /// 文字を足しても消しても、1 文字の札だけのあいだは、前に札があった候補は、その札が続く文字にならない限り
+        /// 同じ札のまま
         #[test]
         fn labels_stay_while_typing(
             (text, typed, more, cursor, _, _) in case_strategy()
@@ -561,15 +793,21 @@ mod tests {
                 let case = options.sensitivity(to);
                 let after = targets(&text, &visible, to, case, cursor, &before);
                 let continuing = continuing(&text, &after, case);
+                let one_letter = |targets: &[JumpTarget]| {
+                    targets.iter().all(|target| !matches!(target.label, Some(Label::Two(..))))
+                };
+                if !one_letter(&before) || !one_letter(&after) {
+                    continue;
+                }
                 for target in &after {
                     let kept = before
                         .iter()
                         .find(|old| old.range.start == target.range.start)
                         .and_then(|old| old.label);
-                    if let Some(kept) = kept
+                    if let Some(Label::One(kept)) = kept
                         && !continuing.contains(&kept)
                     {
-                        prop_assert_eq!(target.label, Some(kept), "{:?} → {:?}", from, to);
+                        prop_assert_eq!(target.label, Some(Label::One(kept)), "{:?} → {:?}", from, to);
                     }
                 }
             }

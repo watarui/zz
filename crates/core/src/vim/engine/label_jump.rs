@@ -4,11 +4,15 @@
 //! （[`Step::key`]）で、表を引く前にここへ回す（`.` も `g` も、打った文字として受ける）。候補と札を決めるのは
 //! [`crate::vim::label_jump`]。
 //!
-//! - 文字（ASCII の英数・記号と空白。`foo b` も探せる）: 今の札なら、その候補の頭へ跳ぶ。札でなければ打った並びに
+//! - 文字（ASCII の英数・記号と空白。`foo b` も探せる）: 今の 1 文字の札なら、その候補の頭へ跳ぶ。2 文字の札の頭
+//!   なら、その頭の候補だけを残して 2 文字目を見せる（ほかの候補は札も一致の色も消す）。どちらでもなければ打った並びに
 //!   足し、候補と札を決め直す。足すと候補がなくなる文字は受け取らず、見つからないと知らせる（打った並びは変えず、
 //!   跳ぶ途中のまま。続けて打った文字がふつうのコマンドとして走らない）
-//! - Backspace: 1 文字消して、前の候補と札に戻す（何も打っていなければやめる）。Enter: カーソルにいちばん近い候補へ
-//!   跳ぶ（なければ何もしない）
+//! - 2 文字の札の頭を打ったあとの文字: 2 文字目なら、その候補の頭へ跳ぶ。2 文字目でなければ、札でも続きでもない字と
+//!   同じく受け取らず、見つからないと知らせる（打った並び・頭はそのまま。頭は続く文字でないので、打った並びに頭と
+//!   その字を足した所はない）
+//! - Backspace: 1 文字消して、前の候補と札に戻す（2 文字の札の頭を打っていれば、頭を消して全部の候補に戻す。何も
+//!   打っていなければやめる）。Enter: 見せている候補のうち、カーソルにいちばん近いものへ跳ぶ（なければ何もしない）
 //! - Esc（`Ctrl-[` `Ctrl-C`）と、ほかのキー（矢印・Tab・Vim の Ctrl のキー・ASCII でない文字）: やめる。カーソルも
 //!   選択も元のまま
 //! - アプリのショートカット（Cmd・Vim が使わない Ctrl のキー）と表のためのキー（Delete など）: 受け取らず、途中のまま
@@ -22,7 +26,7 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
 use crate::vim::keymap;
-use crate::vim::label_jump::{self, JumpTarget};
+use crate::vim::label_jump::{self, JumpTarget, Label};
 use crate::vim::state::{LabelJump, ReplayStep};
 
 use super::Step;
@@ -79,17 +83,27 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             Key::Enter if plain => {
                 let cursor = self.cursor();
-                if let Some(target) = label_jump::nearest(self.view.text, jump.targets(), cursor) {
+                let shown = jump.shown();
+                if let Some(target) = label_jump::nearest(self.view.text, &shown, cursor) {
                     self.jump_to(target.range.start);
                 }
             }
             Key::Char(ch) if plain && (ch.is_ascii_graphic() || ch == ' ') => {
-                if let Some(target) = jump
-                    .targets()
+                let shown = jump.shown();
+                if let Some(target) = shown
                     .iter()
-                    .find(|target| target.label == Some(ch))
+                    .find(|target| target.label == Some(Label::One(ch)))
                 {
                     self.jump_to(target.range.start);
+                } else if let Some(head) = jump.head() {
+                    self.notify(Notice::PatternNotFound(format!("{}{head}{ch}", jump.typed)));
+                } else if shown
+                    .iter()
+                    .any(|target| matches!(target.label, Some(Label::Two(first, _)) if first == ch))
+                {
+                    let mut jump = jump;
+                    jump.choose_head(ch);
+                    self.vim.label_jump = Some(jump);
                 } else {
                     let typed = format!("{}{ch}", jump.typed);
                     let targets = self.find_targets(&jump, &typed);

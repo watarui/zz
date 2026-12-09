@@ -1,9 +1,10 @@
 //! 2 文字で跳ぶ（`gs`）の一致と札を、本文に重ねて描く。
 //!
 //! 候補と札は Vim が決める（[`Vim::jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
-//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字の上に、札の色（[`crate::theme::label_badge`]。カーソルとも検索の印とも
-//! 見分けられる濃い桃色）の地に 1 文字で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、一致の文字には
-//! 少し色が付く。
+//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字（2 文字の札なら 2 文字）の上に、札の色（[`crate::theme::label_badge`]。
+//! カーソルとも検索の印とも見分けられる濃い桃色）の地で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、
+//! 一致の文字には少し色が付く。2 文字の札の頭を打ったあとは、残った候補だけを塗り、札は 2 文字目だけを描く
+//! （Vim が見せる候補と、あと打つ札をそう渡す）。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
 //! 候補は Vim が見えている所から選ぶ（`vim_effects::viewport` が渡す、全部見えている段の見えている文字）。
@@ -21,7 +22,7 @@ use gpui_kit::{
     ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, rgb, size,
 };
 use zz_core::text::{TextSource as _, next_char};
-use zz_core::vim::{ModeKind, Vim};
+use zz_core::vim::{Label, ModeKind, Vim};
 
 use super::DocumentView;
 use super::cursor::shape;
@@ -68,7 +69,7 @@ impl DocumentView {
         );
         let space = shape(window, " ", ink, cx).width;
         let (matches, spots) = spots(vim, &RopeText(self.editor.read(cx).text()));
-        let labels: Vec<(Range<usize>, ShapedLine)> = spots
+        let labels: Vec<(Vec<Range<usize>>, ShapedLine)> = spots
             .into_iter()
             .map(|(label, under)| (under, shape(window, &label.to_string(), ink, cx)))
             .collect();
@@ -119,7 +120,7 @@ impl DocumentView {
                             window.paint_quad(
                                 fill(bounds, ground).corner_radii(Corners::all(LABEL_RADIUS)),
                             );
-                            // 札の文字は枠の真ん中に（全角の文字の上なら枠が広い）
+                            // 札の文字は枠の真ん中に（全角の文字の上なら枠が広い。2 文字の札は 2 文字ぶんの枠）
                             let left = bounds.left() + (bounds.size.width - glyph.width) / 2.;
                             glyph
                                 .paint(
@@ -157,7 +158,7 @@ impl DocumentView {
         &self,
         window: &Window,
         cx: &gpui_kit::App,
-    ) -> Vec<(char, Bounds<Pixels>)> {
+    ) -> Vec<(String, Bounds<Pixels>)> {
         let Some(vim) = self.jumping_vim() else {
             return Vec::new();
         };
@@ -166,41 +167,71 @@ impl DocumentView {
         let (_, spots) = spots(vim, &RopeText(state.text()));
         spots
             .into_iter()
-            .filter_map(|(label, under)| Some((label, label_bounds(state, &under, space)?)))
+            .filter_map(|(label, under)| {
+                Some((label.to_string(), label_bounds(state, &under, space)?))
+            })
             .collect()
     }
 }
 
-/// 札と、それを重ねる文字の範囲
-type LabelSpot = (char, Range<usize>);
+/// 札と、それを重ねる文字の範囲（札の字の数だけ）
+type LabelSpot = (Label, Vec<Range<usize>>);
 
-/// 塗る一致と、札とそれを重ねる文字（一致のすぐ後ろの文字。行末なら改行、テキストの終わりなら空）。
+/// 塗る一致と、札とそれを重ねる文字（一致のすぐ後ろから札の字の数だけ。行末なら改行、テキストの終わりなら空）。
 /// テキストが変わったら跳ぶ途中はやめるが、やめる前に描くことがあっても読み出しを越えないよう、テキストの外の候補は除く
 fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) {
     let length = text.len();
     let shown: Vec<_> = vim
         .jump_targets()
-        .iter()
+        .into_iter()
         .filter(|target| target.range.end <= length)
         .collect();
     let matches = shown.iter().map(|target| target.range.clone()).collect();
     let labels = shown
         .iter()
         .filter_map(|target| {
-            let at = target.range.end;
-            Some((target.label?, at..next_char(text, at)))
+            let label = target.label?;
+            let mut at = target.range.end;
+            let under = (0..label.char_count())
+                .map(|_| {
+                    let next = next_char(text, at);
+                    let under = at..next;
+                    at = next;
+                    under
+                })
+                .collect();
+            Some((label, under))
         })
         .collect();
     (matches, labels)
 }
 
-/// 札の枠: 一致のすぐ後ろの文字（`under`）の上。文字の幅（全角・タブ）で、行末（改行の上）・テキストの終わり・
-/// 折り返しの境目では半角の幅（`space`）。配置されていなければ `None`
+/// 札の枠: 一致のすぐ後ろの文字（`under`。札の字の数だけ）の上。頭の文字の所から、文字ごとの幅を足した幅。
+/// 2 つ目からは、前の文字と同じ段の右に続くときだけその文字の幅で、前の文字が行末（改行）・テキストの終わり・
+/// 折り返しの境目なら半角の幅（`space`）。配置されていなければ `None`
 fn label_bounds(
     state: &EditorState,
-    under: &Range<usize>,
+    under: &[Range<usize>],
     space: Pixels,
 ) -> Option<Bounds<Pixels>> {
+    let (first, rest) = under.split_first()?;
+    let head = cell_bounds(state, first, space)?;
+    let mut right = head.right();
+    for under in rest {
+        let width = cell_bounds(state, under, space)
+            .filter(|cell| cell.top() == head.top() && cell.left() >= right)
+            .map_or(space, |cell| cell.size.width);
+        right += width;
+    }
+    Some(Bounds::new(
+        head.origin,
+        size(right - head.left(), head.size.height),
+    ))
+}
+
+/// 1 文字（`under`）の上の枠。文字の幅（全角・タブ）で、行末（改行の上）・テキストの終わり・折り返しの境目では
+/// 半角の幅（`space`）。配置されていなければ `None`
+fn cell_bounds(state: &EditorState, under: &Range<usize>, space: Pixels) -> Option<Bounds<Pixels>> {
     let caret = state.range_to_bounds(&(under.start..under.start))?;
     let width = state
         .range_to_bounds(under)

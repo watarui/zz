@@ -47,7 +47,7 @@ pub use input::{Event, SelectionHead, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
-pub use label_jump::JumpTarget;
+pub use label_jump::{JumpTarget, Label};
 pub use state::Settings;
 pub use undo_groups::{StepCut, UndoGroups};
 
@@ -412,9 +412,10 @@ impl Vim {
     pub fn pending_keys(&self) -> String {
         let keys = match &self.label_jump {
             Some(jump) => format!(
-                "{}{}",
+                "{}{}{}",
                 self.label_jump_keys().unwrap_or_default(),
-                jump.typed
+                jump.typed,
+                jump.head().map_or_else(String::new, String::from)
             ),
             None => self.pending.keys_typed(),
         };
@@ -424,11 +425,14 @@ impl Vim {
         }
     }
 
-    /// 2 文字で跳ぶ（`gs`）の今の候補と札（オフセットの順）。跳ぶ途中でないか、まだ何も打っていなければ空。
-    /// 画面は、一致を塗り、札を一致のすぐ後ろの文字の上に重ねて描く
+    /// 2 文字で跳ぶ（`gs`）の今の候補と、あと打つ札（オフセットの順）。跳ぶ途中でないか、
+    /// まだ何も打っていなければ空。2 文字の札の頭を打ったら、その頭の候補だけで、札は 2 文字目。
+    /// 画面は、一致を塗り、札を一致のすぐ後ろの文字（2 文字の札なら 2 文字）の上に重ねて描く
     #[must_use]
-    pub fn jump_targets(&self) -> &[JumpTarget] {
-        self.label_jump.as_ref().map_or(&[], LabelJump::targets)
+    pub fn jump_targets(&self) -> Vec<JumpTarget> {
+        self.label_jump
+            .as_ref()
+            .map_or_else(Vec::new, LabelJump::shown)
     }
 
     /// 次の入力で、見えている文字（[`Viewport::visible_text`]）を読むかもしれないか: 跳ぶ途中か、キーを打ちかけて

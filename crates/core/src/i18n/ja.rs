@@ -1996,8 +1996,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "キーは vim.leader で決める。あとのキーは 6 章",
     ),
     (
-        "The labels are given to the places you see, so that one key picks a place. To jump to the same text every time, use `/` in the macro",
-        "札は見えている所に配るので、1 打で所を選べる。毎回同じ文字列へ跳ぶなら、マクロでは `/` を使う",
+        "The labels are given to the places you see, so that a key or two pick a place. To jump to the same text every time, use `/` in the macro",
+        "札は見えている所に配るので、1 打か 2 打で所を選べる。毎回同じ文字列へ跳ぶなら、マクロでは `/` を使う",
     ),
     (
         "The left side is the original. Click to swap sides",

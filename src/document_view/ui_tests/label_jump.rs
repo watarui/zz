@@ -25,23 +25,39 @@ use crate::actions::OpenFind;
 const TEXT: &str = "foo bar\nbaz bar\n";
 
 /// 描き直してから、描く札とその枠
-fn places(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(char, Bounds<Pixels>)> {
+fn places(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, Bounds<Pixels>)> {
     cx.update(|window, cx| {
         window.render_frame(cx);
         view.read(cx).label_places(window, cx)
     })
 }
 
-/// 今の候補（頭のオフセットと札。札がなければ `-`）
-fn targets(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, char)> {
+/// 今の候補（頭のオフセットと、あと打つ札。札がなければ `-`）
+fn targets(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
     view.read_with(cx, |view, _| {
         view.vim
             .machine
             .jump_targets()
             .iter()
-            .map(|target| (target.range.start, target.label.unwrap_or('-')))
+            .map(|target| {
+                let label = target
+                    .label
+                    .map_or_else(|| "-".to_string(), |label| label.to_string());
+                (target.range.start, label)
+            })
             .collect()
     })
+}
+
+/// 候補を、頭のオフセットと札で書く（期待する値）
+fn expected(labels: &[(usize, &str)]) -> Vec<(usize, String)> {
+    labels
+        .iter()
+        .map(|(start, label)| (*start, (*label).to_string()))
+        .collect()
 }
 
 /// 描き直したあとの、`offset` の文字の頭の位置（ウインドウの座標）
@@ -87,7 +103,7 @@ fn labels_sit_on_the_character_after_each_match(cx: &mut TestAppContext) {
     keys(cx, "gsba");
     assert_eq!(status(&view, cx), "gsba");
     let found = targets(&view, cx);
-    assert_eq!(found, [(4, 's'), (8, 'd'), (12, 'f')]);
+    assert_eq!(found, expected(&[(4, "s"), (8, "d"), (12, "f")]));
     let shown = places(&view, cx);
     assert_eq!(shown.len(), found.len());
     for ((start, label), (shown_label, bounds)) in found.iter().zip(&shown) {
@@ -97,6 +113,53 @@ fn labels_sit_on_the_character_after_each_match(cx: &mut TestAppContext) {
     }
     keys(cx, "d");
     assert_eq!(text_cursor(&view, cx), 8);
+    assert_eq!(places(&view, cx), []);
+    assert_eq!(status(&view, cx), "");
+}
+
+/// 候補が多いと、遠い候補には 2 文字の札が出て、一致のすぐ後ろの 2 文字ぶんに重なる（行末なら改行の上と、その右の
+/// 半角ぶん）。頭を打つと、その頭の候補だけに 2 文字目が出て、2 文字目で跳ぶ
+#[gpui_kit::test]
+fn two_letter_labels_are_drawn_narrowed_and_jumped_to(cx: &mut TestAppContext) {
+    // 「x」が 30 個（0 から 2 バイトおき。最後は行末）。遠い 5 個（50 から）に m で始まる札
+    let content = format!("{}x\nend\n", "x ".repeat(29));
+    let (view, cx) = open(cx, "a.txt", &content, |_| {});
+    keys(cx, "gsx");
+    let found = targets(&view, cx);
+    assert_eq!(found.len(), 30);
+    assert_eq!(
+        found[25..],
+        expected(&[(50, "ma"), (52, "ms"), (54, "md"), (56, "mf"), (58, "mg")])[..]
+    );
+    let shown = places(&view, cx);
+    assert_eq!(shown.len(), 30);
+    let one = shown[0].1;
+    for ((start, label), (shown_label, bounds)) in found.iter().zip(&shown) {
+        assert_eq!(label, shown_label);
+        assert_eq!(bounds.origin, origin_of(&view, start + 1, cx), "{label}");
+        // 2 文字の札は 1 文字の札の 2 倍の幅（半角の 2 文字ぶん）
+        let cells = if label.len() == 2 { 2. } else { 1. };
+        assert!(
+            (bounds.size.width - one.size.width * cells).abs() < gpui_kit::px(0.5),
+            "{label} {bounds:?}"
+        );
+    }
+    keys(cx, "m");
+    assert_eq!(status(&view, cx), "gsxm");
+    assert_eq!(
+        targets(&view, cx),
+        expected(&[(50, "a"), (52, "s"), (54, "d"), (56, "f"), (58, "g")])
+    );
+    let narrowed = places(&view, cx);
+    assert_eq!(narrowed.len(), 5);
+    for (label, bounds) in &narrowed {
+        assert!(
+            (bounds.size.width - one.size.width).abs() < gpui_kit::px(0.5),
+            "{label} {bounds:?}"
+        );
+    }
+    keys(cx, "g");
+    assert_eq!(text_cursor(&view, cx), 58);
     assert_eq!(places(&view, cx), []);
     assert_eq!(status(&view, cx), "");
 }
@@ -160,7 +223,7 @@ fn targets_on_wrapped_rows_get_labels(cx: &mut TestAppContext) {
     let shown = places(&view, cx);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].1.origin, origin_of(&view, at + 2, cx));
-    keys(cx, &shown[0].0.to_string());
+    keys(cx, &shown[0].0);
     assert_eq!(text_cursor(&view, cx), at);
     assert_eq!(places(&view, cx), []);
 }
@@ -205,9 +268,10 @@ fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext
         "上に隠れた段の一致はない"
     );
     assert!(found.len() < 30_000, "下に隠れた段の一致はない");
-    // 札は見えている段の候補に、近い順に配る（全部に札が付くか、札を使い切るか）
-    let labelled = found.iter().filter(|(_, label)| *label != '-').count();
-    assert_eq!(labelled, found.len().min(25));
+    // 札は見えている段の候補に、近い順に配る（1 文字の札で足りなければ 2 文字の札を混ぜる。続く「b」でない 25 字を
+    // 全部頭に回しても足りなければ、遠い候補には付かない）
+    let labelled = found.iter().filter(|(_, label)| label != "-").count();
+    assert_eq!(labelled, found.len().min(25 * 26));
     let shown = places(&view, cx);
     assert_eq!(shown.len(), labelled);
     for (label, bounds) in shown {
@@ -222,12 +286,12 @@ fn scrolling_while_jumping_stops_at_the_next_key(cx: &mut TestAppContext) {
     let content = "ab\n".repeat(300);
     let (view, cx) = open(cx, "a.txt", &content, |_| {});
     keys(cx, "gsa");
-    let label = targets(&view, cx)[0].1;
+    let label = targets(&view, cx)[0].1.clone();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| view.scroll_lines(10, cx));
         window.render_frame(cx);
     });
-    keys(cx, &label.to_string());
+    keys(cx, &label);
     assert_eq!(text_cursor(&view, cx), 0);
     assert_eq!(targets(&view, cx), []);
     let pending = view.read_with(cx, |view, _| view.vim.machine.pending_keys());
