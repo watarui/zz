@@ -5,6 +5,10 @@
 //! 置き直しの形（字下げ・コメント・JSON Lines・壊れた入力）は `zz_core::transform::json` のテストで確かめている。
 //! ここでは画面とのつなぎ込みを確かめる。
 //!
+//! 置き直して重い行ができるときは、開くときと同じ決まりにする: 長い行（`LONG_LINE_BYTES` 超え）ができるなら、
+//! 置き換える前に重さを決め直して折り返しを切り、とても長い行（`HUGE_LINE_BYTES` 以上）ができるなら、当てる前に
+//! 尋ねる。どちらも置き直しで境目をまたいだときだけ（境目と、前から超えていた場合は Core のテスト）。
+//!
 //! 大きいテキストでの時間は `measure_*` で測る（落とさない。release で 1 つずつ動かす）:
 //!
 //! ```sh
@@ -19,6 +23,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::TabWidth;
+use zz_core::layout::{HUGE_LINE_BYTES, LONG_LINE_BYTES};
 use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::ModeKind;
 
@@ -76,6 +81,35 @@ fn place_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset:
 fn char_at_cursor(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<char> {
     let at = text_cursor(view, cx);
     text(view, cx)[at..].chars().next()
+}
+
+/// 付帯情報が折り返すとしているか
+fn soft_wraps(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.soft_wraps())
+}
+
+/// 描き直したあとの、エディタコンポーネントが 1 行目を描く段の数（折り返していなければ 1）
+fn first_line_rows(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        view.editor
+            .read(cx)
+            .display_map()
+            .buffer_line_to_display_row_range(0)
+            .map_or(0, |rows| rows.len())
+    })
+}
+
+/// 尋ねているダイアログの題と説明を確かめて、`button` で答える
+fn answer(cx: &mut VisualTestContext, button: &str) {
+    let (title, detail) = cx.pending_prompt().expect("asks before making a huge line");
+    assert_eq!(title, "Make a very long line?");
+    assert!(
+        detail.starts_with("The longest line will be 4.0 MB."),
+        "{detail}"
+    );
+    cx.simulate_prompt_answer(button);
+    cx.run_until_parked();
 }
 
 // MARK: 置き直して元に戻す
@@ -299,6 +333,124 @@ fn cursor_after_a_long_line_is_scrolled_into_view_sideways(cx: &mut TestAppConte
         text_bounds.left() <= cursor.left() && cursor.left() < text_bounds.right(),
         "{cursor:?} {text_bounds:?}"
     );
+}
+
+// MARK: 重い行ができるとき
+
+/// JSON の言語のタブで、詰めて長い行ができたときの知らせ（Vim を使うとき）。長い行のある JSON を開いたときと同じ
+const LONG_JSON_LINES: &str = "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap";
+
+/// `element` を並べた JSON の配列を整形したもの（行の多い形）。詰めると、`bytes` を少し超える 1 行になる。
+/// 大きさは境目を少し超える下限にする（テストの時間とメモリーを抑える）。このテキストどうしは `assert!(a == b, …)` で
+/// 比べる（`assert_eq!` は落ちたときに全文を出す）
+fn formatted_array(element: &str, bytes: usize) -> String {
+    let mut one_line = String::from("[");
+    while one_line.len() <= bytes {
+        one_line.push_str(element);
+        one_line.push(',');
+    }
+    one_line.push_str("0]\n");
+    reformat(&one_line, JsonLayout::Pretty(TabWidth::DEFAULT))
+}
+
+/// 行の多い JSON を詰めて長い行ができたら、置き換える前に重さを決め直して折り返しを切り、開いたときと同じ知らせを
+/// 出す。元に戻しても切ったまま（重さは編集では軽くしない）。もう切ってあれば、詰め直しても二度は知らせない
+#[gpui_kit::test]
+fn compacting_into_a_long_line_turns_off_soft_wrap(cx: &mut TestAppContext) {
+    let formatted = formatted_array("12345", LONG_LINE_BYTES);
+    let (view, cx) = open(cx, "a.json", &formatted, |_| {});
+    assert!(soft_wraps(&view, cx), "行が短いので折り返して開く");
+    run_palette(cx, "edit: compact json");
+    assert!(!cx.has_pending_prompt(), "とても長い行ではないので尋ねない");
+    let compacted = text(&view, cx);
+    assert_eq!(compacted.lines().count(), 1);
+    assert!(compacted.len() > LONG_LINE_BYTES, "{}", compacted.len());
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(
+        first_line_rows(&view, cx),
+        1,
+        "エディタコンポーネントも折り返さない"
+    );
+    // 置き換えたあとの見た目は切る順によらないので、置き換えた直後に折り返していたかを見る
+    let replaced = view.read_with(cx, |view, _| view.applied.reloads().to_vec());
+    assert_eq!(replaced, [false], "置き換える前に折り返しを切る");
+    assert_eq!(message(&view, cx), (LONG_JSON_LINES.to_string(), false));
+    keys(cx, "u");
+    assert!(text(&view, cx) == formatted, "元に戻すと行の多い形");
+    assert!(!soft_wraps(&view, cx), "元に戻しても切ったまま");
+    run_palette(cx, "edit: compact json");
+    assert!(text(&view, cx) == compacted, "また同じ 1 行に詰める");
+    assert_ne!(message(&view, cx).0, LONG_JSON_LINES, "もう切ってある");
+}
+
+/// このタブで選んだ折り返し（`:set wrap`）は、詰めて長い行ができても保つ（開くときと同じ）。折り返したまま置き換え、
+/// 切ったものがないので知らせない
+#[gpui_kit::test]
+fn a_soft_wrap_chosen_in_the_tab_is_kept_when_compacting(cx: &mut TestAppContext) {
+    let formatted = formatted_array("12345", LONG_LINE_BYTES);
+    let (view, cx) = open(cx, "a.json", &formatted, |_| {});
+    keys(cx, ":set wrap<enter>");
+    run_palette(cx, "edit: compact json");
+    assert!(soft_wraps(&view, cx));
+    let replaced = view.read_with(cx, |view, _| view.applied.reloads().to_vec());
+    assert_eq!(replaced, [true], "折り返したまま置き換える");
+    assert!(first_line_rows(&view, cx) > 1);
+    assert_ne!(message(&view, cx).0, LONG_JSON_LINES);
+}
+
+/// 詰めるととても長い行（`HUGE_LINE_BYTES` 以上）ができるなら、当てる前に尋ねる。やめればテキストに触れない
+/// （変更にも、元に戻す段にもならない）。続ければ詰めて、折り返しを切ったまま重さを決め直して知らせる
+#[gpui_kit::test]
+fn compacting_into_a_huge_line_asks_first(cx: &mut TestAppContext) {
+    // 行を長くして、整形した形と詰めた形の大きさを近づける（テストのメモリーと時間を抑える）
+    let element = format!("\"{}\"", "x".repeat(4000));
+    let formatted = formatted_array(&element, HUGE_LINE_BYTES);
+    let (view, cx) = open(cx, "a.json", &formatted, |_| {});
+    act(cx, CompactJson);
+    answer(cx, "Cancel");
+    assert!(text(&view, cx) == formatted, "やめれば変えない");
+    assert!(!unsaved(&view, cx));
+    keys(cx, "u");
+    assert!(text(&view, cx) == formatted, "元に戻す段もない");
+    act(cx, CompactJson);
+    answer(cx, "Continue");
+    let compacted = text(&view, cx);
+    assert!(
+        compacted == reformat(&formatted, JsonLayout::Compact),
+        "続ければ詰める"
+    );
+    assert!(compacted.len() >= HUGE_LINE_BYTES, "{}", compacted.len());
+    assert!(unsaved(&view, cx));
+    assert!(!soft_wraps(&view, cx));
+    assert_eq!(message(&view, cx), (LONG_JSON_LINES.to_string(), false));
+    keys(cx, "u");
+    assert!(text(&view, cx) == formatted, "元に戻す 1 回で戻る");
+}
+
+/// 尋ねている間にテキストを変えたら、続けると答えても、置き直したもの（変える前のテキストから作った）は当てない
+/// （当てると、その間の変更が消える）
+#[gpui_kit::test]
+fn text_changed_while_asking_is_not_overwritten(cx: &mut TestAppContext) {
+    let element = format!("\"{}\"", "x".repeat(4000));
+    let formatted = formatted_array(&element, HUGE_LINE_BYTES);
+    let (view, cx) = open(cx, "a.json", &formatted, |_| {});
+    act(cx, CompactJson);
+    keys(cx, "x");
+    let edited = text(&view, cx);
+    assert!(edited != formatted, "尋ねている間に 1 字消した");
+    answer(cx, "Continue");
+    assert!(text(&view, cx) == edited, "打った分が残る");
+}
+
+/// 小さい JSON は今までどおり: 尋ねず、折り返しも変えず、重さの知らせも出さない
+#[gpui_kit::test]
+fn compacting_a_small_json_neither_asks_nor_turns_off_soft_wrap(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.json", FORMATTED, |_| {});
+    run_palette(cx, "edit: compact json");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(text(&view, cx), COMPACTED);
+    assert!(soft_wraps(&view, cx));
+    assert_eq!(message(&view, cx), (String::new(), false));
 }
 
 // MARK: 大きいテキストの計測（落とさない。release で 1 つずつ）

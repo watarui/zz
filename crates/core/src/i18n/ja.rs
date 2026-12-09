@@ -458,6 +458,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Computing differences…", "差分を計算しています…"),
     ("Computing…", "計算中…"),
     ("Conflicted", "競合"),
+    ("Continue", "続ける"),
     (
         "Convert tabs to spaces (:retab 2 also changes the width)",
         "タブを空白に直す（:retab 2 で幅も変える）",
@@ -1160,6 +1161,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Make Executable", "実行できるようにする"),
     ("Make Non-Executable", "実行できないようにする"),
+    // JSON の置き直しでとても長い行ができる前に尋ねる文（直すなら `HugeLine::reformat_detail` の文と一緒に）
+    ("Make a very long line?", "とても長い行を作りますか？"),
     ("Make lowercase", "小文字にする"),
     (
         "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)",
@@ -2131,6 +2134,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The left side is the original. Click to swap sides",
         "左が変更前。押すと向きを逆にする",
+    ),
+    (
+        "The longest line will be {} MB. Moving in it and typing will be slow.",
+        "いちばん長い行が {} MB になります。カーソルを動かすのも、打つのも遅くなります。",
     ),
     (
         "The matchit plugin, which Neovim loads by default, extends `%`: by file type it also jumps between word pairs such as `if` and `endif`, and between HTML tags",

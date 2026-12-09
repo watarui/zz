@@ -2,7 +2,9 @@
 //!
 //! 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）に 1 度だけ決め、重いテキストでは、画面を
 //! 止める機能を、このタブで切り替えていなければ切る。決めるのは読んだときだけで、編集で重さが変わっても決め直さない
-//! （打っている途中で急に全行を折り返したり解析し直したりして止まらないように）。
+//! （打っている途中で急に全行を折り返したり解析し直したりして止まらないように）。ただし JSON の置き直し（整形・詰め）で
+//! 重くなるときだけは、読んだときと同じく決め直す（[`TextWeight::after_reformat`]。利用者が頼んだ全文の置き換えで、
+//! 行の多い JSON を詰めると長い 1 行ができる。決め直さないと、折り返したまま長い行を打つことになる）。
 //!
 //! 重さの軸は 2 つで、互いに独立している（大きくて行が短い・小さくて行が長い、のどちらも起きる）:
 //!
@@ -21,14 +23,14 @@
 //! 行数や平均の行の長さは持たない（それで決まる機能がない）。
 //!
 //! いちばん長い行が [`crate::layout::HUGE_LINE_BYTES`] 以上のファイルは、切っても重いので、開く前に尋ねる
-//! （[`HugeLine`]。尋ねるのは Shell）。
+//! （[`HugeLine`]。尋ねるのは Shell）。JSON の置き直しでそういう行ができるときも、当てる前に尋ねる。
 
 use crate::config::InvisiblesConfig;
 use crate::i18n::Message;
 use crate::layout::{LONG_LINE_BYTES, huge_line};
 use crate::syntax::Language;
 
-use super::{LongLineRemedy, Override};
+use super::{Document, LongLineRemedy, Override};
 
 /// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
 ///
@@ -177,7 +179,8 @@ impl TextWeight {
 ///
 /// 行の長さは読むまで分からないので、Shell は読んだあと・タブを作る前に尋ね、やめたら何も開かない。尋ねるのは
 /// 利用者が開いたとき（ファイルを開く・最近使ったファイル・コマンドラインの引数・ドロップ）だけで、もう開いている
-/// もの（セッションから戻す・読み直す）には尋ねない
+/// もの（セッションから戻す・読み直す）には尋ねない。JSON の置き直しでそういう行が初めてできるときも、当てる前に
+/// 尋ねる（[`Self::after_reformat`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HugeLine {
     /// いちばん長い行のバイト数
@@ -203,9 +206,6 @@ impl HugeLine {
     /// 整形できること
     #[must_use]
     pub fn detail(self, language: &Language) -> Message {
-        const MIB: usize = 1024 * 1024;
-        let tenths = self.bytes.saturating_mul(10) / MIB;
-        let megabytes = format!("{}.{}", tenths / 10, tenths % 10);
         let template = match LongLineRemedy::for_language(language) {
             LongLineRemedy::SoftWrap => crate::text!(
                 "Its longest line is {} MB. Opening it, moving in it and typing will be slow."
@@ -214,7 +214,66 @@ impl HugeLine {
                 "Its longest line is {} MB. Opening it, moving in it and typing will be slow. After opening, \"Format JSON\" in the command palette shortens the lines."
             ),
         };
-        Message::with(template, vec![megabytes])
+        Message::with(template, vec![self.megabytes()])
+    }
+
+    /// JSON の置き直しの前に尋ねるときの説明: できる行の長さ（書き方は [`Self::detail`] と同じ）と、重くなること
+    #[must_use]
+    pub fn reformat_detail(self) -> Message {
+        Message::with(
+            crate::text!("The longest line will be {} MB. Moving in it and typing will be slow."),
+            vec![self.megabytes()],
+        )
+    }
+
+    /// いちばん長い行の長さ（MB。小数 1 桁で、切り捨て）
+    fn megabytes(self) -> String {
+        const MIB: usize = 1024 * 1024;
+        let tenths = self.bytes.saturating_mul(10) / MIB;
+        format!("{}.{}", tenths / 10, tenths % 10)
+    }
+}
+
+// JSON の置き直し（整形・詰め）で重い行ができるとき。
+//
+// 開くときと同じ決まりにする。Shell は次の順に尋ねる:
+//
+// 1. とても長い行が初めてできるなら、当てる前に尋ねる（`HugeLine::after_reformat`。やめたらテキストに触れない）
+// 2. 重くなる（長い行ができる・大きくなる）なら、置き換えの前に重さを決め直す（`TextWeight::after_reformat` と
+//    `Document::reweigh`。読み直したときと同じく、先に折り返しを切ってから置き換え、置き換えたあとで開いたときと
+//    同じ知らせとログを出す）
+//
+// どちらも置き直しで境目をまたいだときだけ: 前のテキストにもうとても長い行があれば（開くときに「開く」と答えた）
+// 尋ね直さず、今の重さがもう重ければ（開いたときから切ってある）決め直さない（知らせ直さない）。軽くなるとき
+// （ふつうの整形）も決め直さない（編集と同じ。切ったものは切ったまま）。
+
+impl HugeLine {
+    /// JSON の置き直しでテキストを `before` から `after` にするときに、当てる前に尋ねる行: `after` にとても長い行が
+    /// 初めてできるときだけ（`before` にもうあれば `None`。開くときに「開く」と答えたので尋ね直さない）
+    #[must_use]
+    pub fn after_reformat(before: &str, after: &str) -> Option<Self> {
+        Self::of(after).filter(|_| Self::of(before).is_none())
+    }
+}
+
+impl TextWeight {
+    /// 今の重さが `self`（開いたとき・読み直したときに決めたもの）のタブで、JSON の置き直しでテキストを `after` に
+    /// するときに決め直す重さ: `after` の重さのほうが重いときだけ、その重さ（どちらかの軸で軽い側から重い側に
+    /// 変わる。もう一方の軸が軽くなっても、読み直したときと同じく `after` の重さにする）。今の重さがもう重い・
+    /// 軽くなるなら `None`
+    #[must_use]
+    pub fn after_reformat(self, after: &str) -> Option<Self> {
+        let weight = Self::of(after);
+        weight.heavier_than(self).then_some(weight)
+    }
+}
+
+impl Document {
+    /// 重さを、JSON を置き直したテキストの重さ `weight`（[`TextWeight::after_reformat`]）に決め直す（読んだときの
+    /// ほかに重さを決め直すのはここだけ）。Shell は置き換えの前に呼び、このタブが折り返さなくなるなら先に折り返しを
+    /// 切ってから置き換え、置き換えたあとで開いたときと同じ知らせ（[`Document::opening_notice`]）を出す
+    pub fn reweigh(&mut self, weight: TextWeight) {
+        self.weight = weight;
     }
 }
 
@@ -283,6 +342,84 @@ mod tests {
                 .to_string()
                 .ends_with("\"Format JSON\" in the command palette shortens the lines.")
         );
+    }
+
+    /// JSON の置き直しで尋ねるのは、とても長い行（ちょうど上限の長さから）が初めてできるときだけ。前のテキストに
+    /// もうあれば（開くときに「開く」と答えた）尋ねない。説明は長さを MB で書く
+    #[test]
+    fn a_huge_line_made_by_reformatting_is_asked_about_only_the_first_time() {
+        use crate::layout::HUGE_LINE_BYTES;
+
+        let lines = "[\n1,\n2\n]\n";
+        // `[` と `]` も行のうち
+        let at_the_limit = format!("[{}]\n", "x".repeat(HUGE_LINE_BYTES - 2));
+        let below = format!("[{}]\n", "x".repeat(HUGE_LINE_BYTES - 3));
+        let asked = HugeLine::after_reformat(lines, &at_the_limit).unwrap();
+        assert_eq!(asked.bytes(), HUGE_LINE_BYTES);
+        assert_eq!(HugeLine::after_reformat(lines, &below), None);
+        let longer = format!("[{}]\n", "y".repeat(HUGE_LINE_BYTES));
+        assert_eq!(
+            HugeLine::after_reformat(&at_the_limit, &longer),
+            None,
+            "前からある"
+        );
+        assert_eq!(
+            asked.reformat_detail().to_string(),
+            "The longest line will be 4.0 MB. Moving in it and typing will be slow."
+        );
+    }
+
+    /// 重さを決め直すのは、置き直したテキストのほうが重いときだけ（長い行は上限を 1 バイトでも超えたら）。今の重さが
+    /// もう重い（開いたときから切ってある）・軽くなる（ふつうの整形）なら決め直さない。決め直すなら、置き直した
+    /// テキストの重さ（もう一方の軸が軽くなっても、読み直したときと同じ）
+    #[test]
+    fn reformatting_reweighs_only_when_the_text_gets_heavier() {
+        let lines = "[\n1,\n2\n]\n";
+        let ordinary = TextWeight::of(lines);
+        let at_the_limit = "x".repeat(LONG_LINE_BYTES);
+        let long = format!("{at_the_limit}x\n");
+        assert_eq!(ordinary.after_reformat(&at_the_limit), None);
+        assert_eq!(ordinary.after_reformat(&long), Some(TextWeight::of(&long)));
+        let heavy = TextWeight::of(&long);
+        assert_eq!(heavy.after_reformat(&long), None, "もう切ってある");
+        assert_eq!(heavy.after_reformat(lines), None, "軽くなる");
+        // 整形で大きくなった（長い行はなくなった）
+        let large = "line\n".repeat(LARGE_TEXT_BYTES / 5 + 1);
+        let reweighed = heavy.after_reformat(&large).unwrap();
+        assert_eq!(
+            (reweighed.size(), reweighed.lines()),
+            (TextSize::Large, LineLength::Ordinary)
+        );
+    }
+
+    /// 決め直した重さで、開いたときと同じく折り返しを切って知らせる。このタブで選んだ折り返しは保つ
+    #[test]
+    fn reweighing_turns_off_soft_wrap_as_when_opening() {
+        use crate::app::document::{DocumentEvent, DocumentNotice};
+        use crate::config::AppConfig;
+        use crate::vim::{Toggle, VimOption};
+
+        let config = AppConfig::default();
+        let long = TextWeight::of(&"x".repeat(LONG_LINE_BYTES + 1));
+        let mut document = Document::untitled();
+        assert!(document.soft_wraps(&config));
+        document.reweigh(long);
+        assert!(!document.soft_wraps(&config));
+        assert_eq!(
+            document.opening_notice(&config),
+            Some(DocumentNotice::LongLine(
+                LongLineRemedy::SoftWrap,
+                config.keymap
+            ))
+        );
+        let mut chosen = Document::untitled();
+        chosen.handle(
+            DocumentEvent::SetOption(VimOption::Wrap, Toggle::On),
+            &config,
+        );
+        chosen.reweigh(long);
+        assert!(chosen.soft_wraps(&config));
+        assert_eq!(chosen.opening_notice(&config), None);
     }
 
     proptest! {

@@ -13,9 +13,20 @@
 //! - タブの言語は見ない（JSON と分かっていないタブでも、頼まれたら置き直す。元に戻せる）
 //! - 選択があっても全体を置き直す（Visual モードは抜ける）
 //! - カーソルは置き直す前と同じ字に置き（[`same_char`]）、そこが見えるようにスクロールする
+//!
+//! 置き直して重い行ができるときは、開くときと同じ決まりにする（決めるのは Core。境目をまたいだときだけ）:
+//!
+//! - とても長い行（[`HugeLine`]）が初めてできるなら、当てる前に尋ねる（開くときと同じ種類のダイアログ）。やめたら
+//!   テキストに触れない。答えるまでにテキストが変わっていたら、置き直したものは古いので当てない
+//! - 重くなる（長い行ができる・大きくなる）なら、置き換えの前に重さを決め直し、このタブが折り返さなくなるなら先に
+//!   折り返しを切る（エディタコンポーネントは、折り返したまま置き換えると、新しい全文をその場で折り返す）。置き換えた
+//!   あとで、開いたときと同じ知らせとログ（`heavy text …`）を出す。元に戻しても重さは決め直さない（編集と同じ。
+//!   切ったものは切ったまま）
 
-use gpui_kit::{Context, Window};
-use zz_core::app::document::Verdict;
+use std::sync::Arc;
+
+use gpui_kit::{Context, PromptLevel, Window};
+use zz_core::app::document::{HugeLine, Verdict};
 use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::Event;
 
@@ -31,6 +42,9 @@ const ALREADY_FORMATTED: &str = zz_core::text!("Already formatted");
 
 /// 詰めても変わらなかったときの知らせ（英語。対訳表のキー）
 const ALREADY_COMPACT: &str = zz_core::text!("Already compact");
+
+/// とても長い行ができる前に尋ねるダイアログの題（英語。対訳表のキー。説明は [`HugeLine::reformat_detail`]）
+const MAKE_A_HUGE_LINE: &str = zz_core::text!("Make a very long line?");
 
 impl DocumentView {
     /// 整形する。字下げはこのタブのタブの幅のスペース（`:set ts` で変えていれば、その幅）
@@ -53,7 +67,7 @@ impl DocumentView {
         self.reformat_json(JsonLayout::Compact, window, cx);
     }
 
-    /// テキストの全体を `layout` の形に置き直す
+    /// テキストの全体を `layout` の形に置き直す。とても長い行が初めてできるなら、当てる前に尋ねる
     fn reformat_json(&mut self, layout: JsonLayout, window: &mut Window, cx: &mut Context<Self>) {
         // 当てられないなら、大きいテキストを変換する前に止める
         if self.admit_edit(cx) == Verdict::Block {
@@ -73,16 +87,86 @@ impl DocumentView {
             cx.notify();
             return;
         }
+        match HugeLine::after_reformat(&before, &after) {
+            Some(huge) => self.ask_before_reformatting(huge, before, after, window, cx),
+            None => self.apply_reformatted(&before, &after, window, cx),
+        }
+    }
+
+    /// とても長い行ができるので、置き直した `after` を当てる前に尋ねる（開くときと同じ種類のダイアログ）。続けると
+    /// 答えたら当てる
+    fn ask_before_reformatting(
+        &mut self,
+        huge: HugeLine,
+        before: Arc<str>,
+        after: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::info!(
+            "document.reformat_asked longest_line_bytes={}",
+            huge.bytes()
+        );
+        let detail = huge.reformat_detail().render(crate::i18n::language());
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            t(MAKE_A_HUGE_LINE),
+            Some(&detail),
+            &[t("Continue"), t("Cancel")],
+            cx,
+        );
+        let generation = self.document.generation();
+        cx.spawn_in(window, async move |this, cx| {
+            let go_on = answer.await == Ok(0);
+            // タブを閉じていれば何もしない
+            let _ = this.update_in(cx, |this, window, cx| {
+                log::info!("document.reformat_answered continue={go_on}");
+                if !go_on {
+                    return;
+                }
+                // 尋ねている間に打った・読み直したなら、置き直したものは古い（当てると、その変更が消える）
+                if this.document.generation() != generation {
+                    log::info!("document.reformat_dropped reason=text_changed");
+                    return;
+                }
+                // 尋ねている間に読み取り専用にした・プレビューにしたなら、ほかの編集と同じく止めて知らせる
+                if this.admit_edit(cx) == Verdict::Block {
+                    return;
+                }
+                this.apply_reformatted(&before, &after, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 置き直したテキスト `after` を、`before` の全体の置き換え 1 回で当てる。重くなるなら、置き換えの前に重さを
+    /// 決め直して折り返しを切り、置き換えたあとで開いたときと同じ知らせとログを出す
+    fn apply_reformatted(
+        &mut self,
+        before: &str,
+        after: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let cursor = self.shown_cursor(cx);
+        let heavier = self.document.weight().after_reformat(after);
+        if let Some(weight) = heavier {
+            self.document.reweigh(weight);
+            if !self.document.soft_wraps(&self.config) {
+                self.turn_off_soft_wrap(window, cx);
+            }
+        }
         let change = TextChange::Replace {
             range: 0..before.len(),
-            text: &after,
+            text: after,
         };
         // Insert モードで打っている途中なら、打った分と別の段にする
         if self.change_text_outside_vim(change, window, cx) == Verdict::Block {
             return;
         }
-        let mut cursor = same_char(&before, cursor, &after);
+        #[cfg(test)]
+        self.applied.record_reload(self.editor.read(cx));
+        let mut cursor = same_char(before, cursor, after);
         // 置き方は元に戻したときと同じ: Vim のキーで動かしているなら、Vim に置ける所へ直してもらう（Visual モードは
         // 選択が空になったので抜ける）。終わりの改行の後ろの空の行には置かない（Vim はそこを行に数えない）
         let vim_places = !self.typing_directly() && !self.shows_table();
@@ -97,6 +181,12 @@ impl DocumentView {
             self.send_to_vim(Event::SelectionChanged, window, cx);
         }
         self.reveal_cursor(cx);
+        if heavier.is_some() {
+            // 色付けと不可視文字も決め直した重さに合わせ、開いたときと同じく知らせてログに書く
+            self.sync_language(cx);
+            self.sync_view_options(window, cx);
+            self.tell_weight(cx);
+        }
         cx.notify();
     }
 }

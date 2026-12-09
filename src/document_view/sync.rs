@@ -33,8 +33,9 @@ pub(super) struct Applied {
     highlighter: String,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
-    /// 読み直した中身で全文を置き換えた直後に、エディタコンポーネントが新しい全文を折り返していたか（古い順。
-    /// 置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を確かめる）
+    /// 読み直した中身（と JSON を置き直したもの）で全文を置き換えた直後に、エディタコンポーネントが新しい全文を
+    /// 折り返していたか（古い順。置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を
+    /// 確かめる）
     #[cfg(test)]
     reloads: Vec<bool>,
 }
@@ -89,9 +90,10 @@ impl Applied {
         &self.reloads
     }
 
-    /// 読み直した中身で置き換えた直後の、エディタコンポーネントの折り返しを覚える（折り返していれば、段が行より多い）
+    /// 読み直した中身（と JSON を置き直したもの）で置き換えた直後の、エディタコンポーネントの折り返しを覚える
+    /// （折り返していれば、段が行より多い）
     #[cfg(test)]
-    fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
+    pub(super) fn record_reload(&mut self, state: &gpui_kit::component::input::EditorState) {
         let map = state.display_map();
         self.reloads
             .push(map.wrap_row_count() > map.buffer_line_count());
@@ -241,8 +243,8 @@ impl DocumentView {
 
     /// 読み直しの置き換えの前に、折り返しを切る（[`DocumentEffect::TurnOffSoftWrap`]。エディタコンポーネントは、
     /// 折り返したまま置き換えると、新しい全文をその場で折り返す）。折り返すようになるときは、置き換えたあとで入れる
-    /// （`sync_view_options`。先に入れると、今の全文を折り返す）
-    fn turn_off_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// （`sync_view_options`。先に入れると、今の全文を折り返す）。JSON の置き直しで重くなったときも、置き換えの前に呼ぶ
+    pub(super) fn turn_off_soft_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.applied.soft_wrap, false) {
             return;
         }
