@@ -16,7 +16,8 @@
 //! - `measure_large_diff` / `measure_huge_diff`: 少し変えた CSV どうしの差分を開く・動く・切り替える
 //! - `measure_large_csv_diff_toggles`: CSV どうしの差分で、上のバーの折り返しと並べ方を往復する（1 回ずつと連打）
 //! - `measure_large_text` / `measure_large_text_with_wrapping` / `measure_large_csv_as_text`: 行の多いテキスト
-//! - `measure_large_single_line`: 改行のない 1 行
+//! - `measure_huge_text` / `measure_giant_text`: 行の多いテキスト（50 MB / 100 MB）
+//! - `measure_large_single_line`: 改行のない 1 行（行の頭・真ん中・終わりでの移動も）
 //! - `measure_single_line_search`: 改行のない 1 行で、検索の一致を塗る所だけ
 
 use std::fmt::Write as _;
@@ -47,9 +48,14 @@ const SIZE: usize = 10 * 1024 * 1024;
 
 /// 20 万行ほどのテキスト（1 行 50 バイトほど。行ごとに番号が違う）
 fn many_lines() -> String {
-    let mut text = String::with_capacity(SIZE + 64);
+    many_lines_of(SIZE)
+}
+
+/// `size` バイトほどの、行の多いテキスト（1 行 50 バイトほど。行ごとに番号が違う）
+fn many_lines_of(size: usize) -> String {
+    let mut text = String::with_capacity(size + 64);
     let mut row = 0;
-    while text.len() < SIZE {
+    while text.len() < size {
         let _ = writeln!(text, "line {row:06}: the quick brown fox jumps over a dog");
         row += 1;
     }
@@ -153,8 +159,15 @@ fn open_file<'a>(
     (host, view, cx)
 }
 
-/// テキストのエディタでの操作（行の多いテキストと 1 行のテキストで同じものを測る）
-fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, middle: &str) {
+/// テキストのエディタでの操作（行の多いテキストと 1 行のテキストで同じものを測る）。`host` の `path` が開いたファイル
+/// （保存したあと、ほかで書き換えられたことにして読み直す）
+fn measure_editing(
+    host: &MemoryHost,
+    path: &str,
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    middle: &str,
+) {
     key(cx, "move: l", "l");
     timed(cx, "status bar: draw again without a change", |_| {});
     key(cx, "insert at the start: i", "i");
@@ -215,12 +228,43 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
         cx.run_until_parked();
     });
     key(cx, "save: :w", ":w<enter>");
+    // ほかで頭に 1 行足されたことにして、タブに戻る（保存していない変更がないので読み直す）
+    let changed = format!(
+        "changed elsewhere\n{}",
+        view.read_with(cx, DocumentView::text)
+    );
+    host.write_file(path, &changed);
+    drop(changed);
+    timed(cx, "reload: changed elsewhere, then return", |cx| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+        cx.run_until_parked();
+    });
     key(cx, "select all: ggVG", "ggVG");
+    each(cx, "move in a selection of everything", &["k", "k"]);
     key(cx, "leave visual: <esc>", "<esc>");
     key(cx, ":%s/fox/cat/g", ":%s/fox/cat/g<enter>");
     key(cx, "u (after :%s)", "u");
+    // 10 行に 1 行ほど（行の番号が 9 で終わる行）に当たる
+    key(cx, ":g/9: /s/quick/slow/", ":g/9: /s/quick/slow/<enter>");
+    key(cx, "u (after :g)", "u");
+    timed(cx, "find bar: open for replace, type", |cx| {
+        super::find_bar::find_and_replace(cx, "fox", "cat");
+    });
+    timed(cx, "find bar: replace all", |cx| click(cx, "replace-all"));
+    timed(cx, "find bar: close", |cx| act(cx, CloseFind));
+    key(cx, "u (after replace all)", "u");
     key(cx, "delete all: ggdG", "ggdG");
     key(cx, "u (after ggdG)", "u");
+}
+
+/// 行の中の場所ごとの移動（1 行がとても長いとき、行の頭からの長さに比例する仕事が見える）
+fn measure_moves_in_a_line(cx: &mut VisualTestContext, middle: &str) {
+    for (place, jump) in [("start", "0"), ("middle", middle), ("end", "$")] {
+        key(cx, &format!("jump to the {place} of the line"), jump);
+        timed(cx, &format!("draw again (at the {place})"), render);
+        each(cx, &format!("move at the {place}"), &["h", "l", "b", "w"]);
+    }
+    key(cx, "back to the start: 0", "0");
 }
 
 /// 1 MiB を超えるので、折り返さずに開く
@@ -229,8 +273,33 @@ fn measure_editing(view: &Entity<DocumentView>, cx: &mut VisualTestContext, midd
 fn measure_large_text(cx: &mut TestAppContext) {
     let text = many_lines();
     eprintln!("text: {} bytes, {} lines", text.len(), text.lines().count());
-    let (_, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
-    measure_editing(&view, cx, "100000G");
+    let (host, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
+    measure_editing(&host, "/w/large.txt", &view, cx, "100000G");
+    eprintln!("{}", crate::instrument::report());
+}
+
+/// 50 MB・100 万行ほど（折り返さずに開く）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_huge_text(cx: &mut TestAppContext) {
+    measure_text_of(cx, 5 * SIZE);
+}
+
+/// 100 MB・200 万行ほど（折り返さずに開く）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_giant_text(cx: &mut TestAppContext) {
+    measure_text_of(cx, 10 * SIZE);
+}
+
+/// `size` バイトほどの行の多いテキストで、[`measure_editing`] を測る
+fn measure_text_of(cx: &mut TestAppContext, size: usize) {
+    let text = many_lines_of(size);
+    let lines = text.lines().count();
+    eprintln!("text: {} bytes, {lines} lines", text.len());
+    let (host, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
+    drop(text);
+    measure_editing(&host, "/w/large.txt", &view, cx, &format!("{}G", lines / 2));
     eprintln!("{}", crate::instrument::report());
 }
 
@@ -239,9 +308,9 @@ fn measure_large_text(cx: &mut TestAppContext) {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_text_with_wrapping(cx: &mut TestAppContext) {
     let text = many_lines();
-    let (_, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
+    let (host, view, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
     key(cx, "wrap: :set wrap", ":set wrap<enter>");
-    measure_editing(&view, cx, "100000G");
+    measure_editing(&host, "/w/large.txt", &view, cx, "100000G");
     eprintln!("{}", crate::instrument::report());
 }
 
@@ -251,8 +320,9 @@ fn measure_large_text_with_wrapping(cx: &mut TestAppContext) {
 fn measure_large_single_line(cx: &mut TestAppContext) {
     let text = single_line();
     eprintln!("single line: {} bytes", text.len());
-    let (_, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
-    measure_editing(&view, cx, "5000000|");
+    let (host, view, cx) = open_file(cx, "/w/large.json", &text, |_| {});
+    measure_moves_in_a_line(cx, "5000000|");
+    measure_editing(&host, "/w/large.json", &view, cx, "5000000|");
     eprintln!("{}", crate::instrument::report());
 }
 
@@ -637,7 +707,7 @@ fn measure_huge_diff(cx: &mut TestAppContext) {
 #[ignore = "測るだけ（手で動かす。release で）"]
 fn measure_large_csv_as_text(cx: &mut TestAppContext) {
     let text = wide_csv(SIZE);
-    let (_, view, cx) = open_file(cx, "/w/large.csv", &text, text_view);
-    measure_editing(&view, cx, "50000G");
+    let (host, view, cx) = open_file(cx, "/w/large.csv", &text, text_view);
+    measure_editing(&host, "/w/large.csv", &view, cx, "50000G");
     eprintln!("{}", crate::instrument::report());
 }
