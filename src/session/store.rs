@@ -16,7 +16,8 @@
 //! 同じデータフォルダを使う zz がいくつも動くことがある（Linux では、端末から起動するたびに別のプロセスが同じ
 //! セッションを戻す）。互いの本文を消さないよう、プロセスごとに持ち分のフォルダを作り、その `lock` を動いている間
 //! つかんでおく。
-//! - 書くのは自分の持ち分にだけ
+//! - 書くのは自分の持ち分にだけ。`lock` を使えないファイルシステムでは、`lock` を置かない持ち分にする（ほかの zz
+//!   は触らない）
 //! - 戻すときは、指された本文を自分の持ち分へハードリンクしてから使う（ほかの zz が元の名前を消しても中身は残る。
 //!   リンクできなければ写す）。
 //!   リンクする前に消されていたら（ほかの zz が新しいセッションを書いた）、`session.json` を読み直す
@@ -76,6 +77,8 @@ struct Fs {
     link: fn(&Path, &Path) -> std::io::Result<()>,
     /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
     sync: fn(&Path, &File) -> std::io::Result<()>,
+    /// `lock` をつかむ（待たない）
+    try_lock: fn(&File) -> Result<(), std::fs::TryLockError>,
 }
 
 impl Default for Fs {
@@ -89,6 +92,7 @@ impl Default for Fs {
                     file.sync_data()
                 }
             },
+            try_lock: File::try_lock,
         }
     }
 }
@@ -97,8 +101,8 @@ impl Default for Fs {
 struct Owner {
     name: String,
     dir: PathBuf,
-    /// つかんでいる `lock`（プロセスが終わると放す）
-    _lock: File,
+    /// つかんでいる `lock`（プロセスが終わると放す）。`lock` を使えないファイルシステムでは `None`
+    _lock: Option<File>,
     /// 最後に使った本文のファイルの通し番号
     serial: u64,
 }
@@ -165,7 +169,7 @@ impl Store {
     /// 戻すセッションの本文のファイルを自分の持ち分へリンクし、先頭を読む。リンクできなければ（ハードリンクの
     /// ないファイルシステム）写す。持ち分を作れない・写せないなら、元のファイルを指したまま
     fn adopt(&mut self, mut session: Session) -> Adoption {
-        let mut owner = match owner(&mut self.owner, &self.folder) {
+        let mut owner = match owner(self.fs, &mut self.owner, &self.folder) {
             Ok(owner) => Some(owner),
             Err(error) => {
                 log::warn!("cannot make a folder for the saved texts: {error}");
@@ -214,7 +218,7 @@ impl Store {
     /// ファイル。書けなければ、作ったファイルを消して失敗を返す
     fn write_texts(&mut self, session: &Session) -> std::io::Result<(Written, Vec<PathBuf>)> {
         let fs = self.fs;
-        let owner = owner(&mut self.owner, &self.folder)?;
+        let owner = owner(self.fs, &mut self.owner, &self.folder)?;
         let mut created = Vec::new();
         let written = self.ledger.write(session, |id, text| {
             let (path, name) = owner.next_file(id);
@@ -284,7 +288,7 @@ impl Store {
         for (dir, name) in owner_folders(&self.folder) {
             if Some(name.as_str()) == own {
                 remove_unreferenced(&dir, &name, referenced);
-            } else if let Some(_lock) = lock_finished(&dir)
+            } else if let Some(_lock) = lock_finished(self.fs, &dir)
                 && remove_unreferenced(&dir, &name, referenced)
             {
                 let _ = std::fs::remove_file(dir.join(LOCK));
@@ -302,7 +306,7 @@ impl Store {
             if Some(name.as_str()) == own {
                 continue;
             }
-            let Some(_lock) = lock_finished(&dir) else {
+            let Some(_lock) = lock_finished(self.fs, &dir) else {
                 continue;
             };
             let moved = std::fs::create_dir_all(&kept)
@@ -327,9 +331,13 @@ struct Adoption {
 }
 
 /// このプロセスの持ち分（なければ作る）
-fn owner<'a>(owner: &'a mut Option<Owner>, folder: &Path) -> std::io::Result<&'a mut Owner> {
+fn owner<'a>(
+    fs: Fs,
+    owner: &'a mut Option<Owner>,
+    folder: &Path,
+) -> std::io::Result<&'a mut Owner> {
     if owner.is_none() {
-        *owner = Some(Owner::create(folder)?);
+        *owner = Some(Owner::create(fs, folder)?);
     }
     owner
         .as_mut()
@@ -338,13 +346,13 @@ fn owner<'a>(owner: &'a mut Option<Owner>, folder: &Path) -> std::io::Result<&'a
 
 impl Owner {
     /// `folder` の下に、ほかと重ならない名前で持ち分を作り、`lock` をつかむ
-    fn create(folder: &Path) -> std::io::Result<Self> {
+    fn create(fs: Fs, folder: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(folder)?;
         let mut failure = std::io::Error::other("cannot make a folder for the saved texts");
         for _ in 0..ATTEMPTS {
             let name = unique_name();
             let dir = folder.join(&name);
-            match claim(&dir) {
+            match claim(fs, &dir) {
                 Ok(lock) => {
                     return Ok(Self {
                         name,
@@ -387,26 +395,37 @@ fn temporary_name(path: &Path) -> PathBuf {
 }
 
 /// 持ち分のフォルダ `dir` を作り、`lock` をつかむ。できなければ作ったものを消す
-fn claim(dir: &Path) -> std::io::Result<File> {
+fn claim(fs: Fs, dir: &Path) -> std::io::Result<Option<File>> {
     std::fs::create_dir(dir)?;
-    let claimed = lock_new(dir);
+    let claimed = lock_new(fs, dir);
     if claimed.is_err() {
         let _ = std::fs::remove_dir_all(dir);
     }
     claimed
 }
 
-fn lock_new(dir: &Path) -> std::io::Result<File> {
+/// 持ち分の `lock` を作ってつかむ。`lock` を使えないファイルシステム（NFS の一部・FUSE）なら、`lock` を置かずに
+/// `None`（ほかの zz は `lock` のない持ち分に触らないので、本文を消されない。終わったあとも片付けられない）
+fn lock_new(fs: Fs, dir: &Path) -> std::io::Result<Option<File>> {
     let path = dir.join(LOCK);
     let lock = File::options()
         .read(true)
         .write(true)
         .create_new(true)
         .open(&path)?;
-    lock.try_lock()?;
+    match (fs.try_lock)(&lock) {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::Error(error)) => {
+            log::warn!("cannot lock the folder for the saved texts, so it has no lock: {error}");
+            drop(lock);
+            std::fs::remove_file(&path)?;
+            return Ok(None);
+        }
+        Err(would_block) => return Err(would_block.into()),
+    }
     // 作ってからつかむまでの間に、ほかの zz が持ち主の終わった持ち分として消していないか
     if same_file(&lock, &path) {
-        Ok(lock)
+        Ok(Some(lock))
     } else {
         Err(std::io::Error::other(
             "the folder for the saved texts was removed while making it",
@@ -435,9 +454,9 @@ fn owner_folders(folder: &Path) -> Vec<(PathBuf, String)> {
 }
 
 /// 持ち主の終わった持ち分なら、その `lock` をつかんで返す（動いている・`lock` がない・調べられないなら `None`）
-fn lock_finished(dir: &Path) -> Option<File> {
+fn lock_finished(fs: Fs, dir: &Path) -> Option<File> {
     let lock = File::open(dir.join(LOCK)).ok()?;
-    lock.try_lock().ok()?;
+    (fs.try_lock)(&lock).ok()?;
     Some(lock)
 }
 

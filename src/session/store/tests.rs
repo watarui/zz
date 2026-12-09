@@ -657,6 +657,35 @@ fn texts_of_a_finished_zz_are_removed() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `lock` をつかめないファイルシステム（NFS の一部・FUSE）でも書き出せる。その持ち分は `lock` を置かない
+/// （ほかの zz は `lock` のない持ち分に触らないので、その本文を消さない）
+#[test]
+fn texts_are_written_where_locks_cannot_be_used() {
+    let dir = temp_dir("no-locking");
+    let mut lockless = Store::new(&dir);
+    lockless.fs.try_lock = |_| {
+        Err(std::fs::TryLockError::Error(std::io::Error::from(
+            std::io::ErrorKind::Unsupported,
+        )))
+    };
+    lockless
+        .persist(&session(vec![untitled(1, live("lockless", 1, 0))]))
+        .unwrap();
+    let owner_dir = lockless.owner.as_ref().unwrap().dir.clone();
+    assert!(!owner_dir.join(LOCK).exists());
+    let written = text_files(&dir);
+    let (_reader, back) = restore(&dir);
+    assert_eq!(texts(&back), [Ok("lockless".to_string())]);
+    drop(lockless);
+    let mut other = Store::new(&dir);
+    other
+        .persist(&session(vec![untitled(2, live("other", 2, 0))]))
+        .unwrap();
+    let left = text_files(&dir);
+    assert!(written.iter().all(|name| left.contains(name)), "{left:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `lock` のない持ち分（ほかの zz が作っている途中かもしれない）には触らない
 #[test]
 fn a_folder_without_a_lock_is_left_alone() {
