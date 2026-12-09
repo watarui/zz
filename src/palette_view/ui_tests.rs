@@ -20,7 +20,7 @@ use super::list_height::{self, VISIBLE_ROWS};
 use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette_entries::{Entry, Run};
-use crate::test_support::{input, press, primary};
+use crate::test_support::{capture_log, input, press, primary};
 
 /// 受け取ったイベント（読みやすい文にしたもの）
 type Events = Rc<RefCell<Vec<String>>>;
@@ -520,6 +520,34 @@ fn ex_starts_with_the_text_from_vim_and_submits_typed_commands(cx: &mut TestAppC
     input(cx, "sort");
     press(cx, "enter");
     assert_eq!(taken(&events), ["ex '<,'>sort"]);
+}
+
+/// `:` で決めたことは、Event → Effect の行（`palette.handled`）に Enter 1 回で 1 行、debug に書く（打つたびの
+/// 候補の作り直しは書かない。入力欄の文字は書かず、Vim に渡す文字は伏せた形）
+#[gpui_kit::test]
+fn ex_writes_one_handled_line_per_enter(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: String::new(),
+        entries: commands(),
+    };
+    let (_, events, cx) = open(cx, content);
+    let lines = capture_log(|| {
+        input(cx, "sort");
+        press(cx, "enter");
+    });
+    assert_eq!(taken(&events), ["ex sort"]);
+    let handled: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("palette.handled "))
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        handled,
+        [(
+            log::Level::Debug,
+            "palette.handled Choose(0) -> Submit(\"sort\")"
+        )]
+    );
 }
 
 #[gpui_kit::test]

@@ -240,7 +240,16 @@ impl PaletteView {
             OpenContent::Themes(themes) => themes.name(row).map(PaletteEvent::ChooseTheme),
             OpenContent::Ex(ex) => {
                 let query = self.state.read(cx).query(cx);
-                match ex.choose(&query, row) {
+                let choice = ex.choose(&query, row);
+                // Event → Effect の行（Enter 1 回に 1 行）。入力欄の文字は書かず、選んだ行と、することの形だけ
+                // （Vim に渡す文字は伏せた形）。打つたびの候補の作り直しは書かない
+                log::debug!(
+                    "palette.handled Choose({row}) -> {}",
+                    choice
+                        .as_ref()
+                        .map_or_else(|| "None".to_string(), crate::logger::shape)
+                );
+                match choice {
                     // 引数を打つもの: 名前を入力欄に入れて、開いたまま
                     Some(ExChoice::Fill(text)) => {
                         self.state

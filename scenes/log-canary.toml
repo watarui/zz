@@ -103,6 +103,9 @@ keys = ":g/ZZCANARY/normal AZZCANARY<CR>"
 [[step]]
 log = "palette.closed with=ex"
 
+[[step]]
+log = "palette.handled Choose("
+
 # 外部コマンドの文と出力
 [[step]]
 keys = ":!echo ZZCANARY<CR>"
