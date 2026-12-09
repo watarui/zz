@@ -338,8 +338,9 @@ impl Store {
         std::fs::create_dir_all(dir)?;
         let own = self.owner.as_ref().map(|owner| owner.dir.as_path());
         if path.parent().is_some_and(|from| Some(from) == own) {
+            // 印は移す前に付ける（[`move_folder`]）
+            cleanup::mark_kept(path);
             std::fs::rename(path, &kept)?;
-            cleanup::mark_kept(&kept);
             // 移す前の名前は、次の書き出しで指さなくなる
             if let Some(from) = path.parent() {
                 sync_folder(self.fs, from);
@@ -383,22 +384,19 @@ fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // 印は移す前に付ける（移したあとに付けると、その間に片付けが古い時刻を見るかもしれない）
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        cleanup::mark_kept(&entry.path());
+    }
     match std::fs::rename(dir, to) {
-        Ok(()) => {
-            for entry in std::fs::read_dir(to)?.flatten() {
-                cleanup::mark_kept(&entry.path());
-            }
-            return Ok(());
-        }
+        Ok(()) => return Ok(()),
         Err(_) if to.is_dir() => {}
         Err(error) => return Err(error),
     }
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name() != LOCK {
-            let kept = to.join(entry.file_name());
-            std::fs::rename(entry.path(), &kept)?;
-            cleanup::mark_kept(&kept);
+            std::fs::rename(entry.path(), to.join(entry.file_name()))?;
         }
     }
     let _ = std::fs::remove_file(dir.join(LOCK));

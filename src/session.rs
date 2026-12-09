@@ -638,9 +638,10 @@ fn text_names(bytes: &[u8]) -> Vec<String> {
 fn keep_broken(path: &Path) -> Option<PathBuf> {
     path.file_name()?;
     let kept = broken_path(path);
+    // 移した時刻から古さを数える（印は移す前に付ける）
+    store::cleanup::mark_kept(path);
     match std::fs::rename(path, &kept) {
         Ok(()) => {
-            store::cleanup::mark_kept(&kept);
             log::warn!(
                 "kept the unreadable session as {}",
                 crate::logger::name_of(&kept)
