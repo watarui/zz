@@ -370,6 +370,10 @@ pub enum DocumentNotice {
     ChangedOnDisk(KeyStyle),
     /// タブに戻ったときに、ほかで書き換えられていたので読み直した（保存していない変更はなかった）
     Reloaded,
+    /// 開いた（読み直して重くなった）テキストが大きいので、折り返し・不可視文字・色付けを切った
+    /// （[`Document::opening_notice`]）。文には戻し方を添える。キーの流儀で書き方を変える（Vim なら `:set`、
+    /// Vim を使わないならコマンドパレットの項目）
+    LargeText(KeyStyle),
 }
 
 impl DocumentNotice {
@@ -385,7 +389,8 @@ impl DocumentNotice {
             | Self::Editable
             | Self::TrackedReadOnly
             | Self::SlowSoftWrap
-            | Self::Reloaded => false,
+            | Self::Reloaded
+            | Self::LargeText(_) => false,
         }
     }
 
@@ -408,6 +413,12 @@ impl DocumentNotice {
                 "This file was changed elsewhere after it was opened. To overwrite: \"Save (Overwrite Other Changes)\", to reload: \"Reload File\" in the command palette",
             ),
             Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
+            Self::LargeText(KeyStyle::Vim) => Message::new(
+                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax",
+            ),
+            Self::LargeText(KeyStyle::Plain) => Message::new(
+                "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
+            ),
         }
     }
 }
@@ -551,6 +562,9 @@ pub struct Document {
     options: ViewOptions,
     /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない）
     weight: TextWeight,
+    /// 色付けをこのタブだけ変えているか（`:set syntax`・メニュー・パレット）。セッションには残さない（戻したタブは、
+    /// 戻したテキストの重さで決め直す）
+    highlight: Override,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
     /// 保存した回数（裏でディスクに尋ねた結果が古いかの判定に使う: [`DiskTicket`]）
@@ -647,6 +661,7 @@ impl Document {
             access: Access::Editable,
             options: ViewOptions::default(),
             weight: TextWeight::default(),
+            highlight: Override::FollowConfig,
             generation: 0,
             saves: 0,
             reads: 0,
@@ -997,6 +1012,33 @@ impl Document {
             .resolve(self.weight.shows_invisibles())
     }
 
+    /// 言語の色を付けるか。付けないなら、Shell はエディタコンポーネントに言語を渡さない（プレーンテキストにする）
+    #[must_use]
+    pub fn highlights(&self) -> bool {
+        self.highlight.resolve(self.default_highlight())
+    }
+
+    /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
+    /// CSV / TSV の列の色は、見えている行にだけ付けるので、重くても付ける
+    fn default_highlight(&self) -> bool {
+        self.language.delimiter().is_some() || self.weight.highlights()
+    }
+
+    /// 開いたとき・読み直して重くなったときに出す知らせ: テキストが重いので、このタブで選んでいない機能を切った。
+    /// 切ったものがない（どれもこのタブで選び直した）・zz が作った読むだけのタブ（差分の一覧。折り返しは差分の
+    /// ビューアが決める）なら出さない
+    #[must_use]
+    pub fn opening_notice(&self, config: &AppConfig) -> Option<DocumentNotice> {
+        if self.is_disposable() {
+            return None;
+        }
+        let invisibles_off =
+            self.options.invisibles == Override::FollowConfig && !self.weight.shows_invisibles();
+        let highlight_off = self.highlight == Override::FollowConfig && !self.default_highlight();
+        (self.soft_wrap_off_for_size(config) || invisibles_off || highlight_off)
+            .then_some(DocumentNotice::LargeText(config.keymap))
+    }
+
     /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
     #[must_use]
     pub fn tab_width(&self, config: &AppConfig) -> TabWidth {
@@ -1170,10 +1212,7 @@ impl Document {
                 self.mark_format_changed();
                 vec![Persist]
             }
-            DocumentEvent::SetOption(option, toggle) => {
-                self.set_option(option, toggle, config);
-                vec![Persist]
-            }
+            DocumentEvent::SetOption(option, toggle) => self.set_option(option, toggle, config),
             DocumentEvent::SetTabWidth(width) => {
                 // 設定と同じ幅でも覚える（設定を変えても、`:set ts` で決めたタブは変わらない。`:set wrap` と同じ）
                 self.options.tab_width = Some(width);
@@ -1286,9 +1325,17 @@ impl Document {
             }
         };
         let wrapped = self.soft_wraps(config);
+        let before = self.weight;
         self.set_file(path, &document, language, disk);
         let turn_off =
             (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
+        // 重くなったら、切ったものを知らせる（読み直したという知らせより後に出して、そちらを見せる）
+        let heavier = self
+            .weight
+            .heavier_than(before)
+            .then(|| self.opening_notice(config))
+            .flatten()
+            .map(DocumentEffect::Notify);
         // 置き換えの結果として届く次の変化の版を、ファイルと同じ版にする。届くまでは今の版を同じとみなす
         self.saved = Some(self.revision);
         self.format_changed = false;
@@ -1307,6 +1354,7 @@ impl Document {
                 DocumentEffect::Persist,
                 after,
             ])
+            .chain(heavier)
             .collect()
     }
 
@@ -1390,9 +1438,17 @@ impl Document {
             .collect()
     }
 
-    fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
+    /// 表示の切り替えをこのタブだけ変える。色付けを選び直したら色を付け直してもらう（セッションには残さないので、
+    /// 書き出しは頼まない）。ほかは書き出してもらう
+    fn set_option(
+        &mut self,
+        option: VimOption,
+        toggle: Toggle,
+        config: &AppConfig,
+    ) -> Vec<DocumentEffect> {
         let default_soft_wrap = self.default_soft_wrap(config);
         let default_invisibles = self.weight.shows_invisibles();
+        let default_highlight = self.default_highlight();
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
@@ -1412,7 +1468,12 @@ impl Document {
             VimOption::Preview => {
                 options.preview = options.preview.apply(toggle, false);
             }
+            VimOption::Highlight => {
+                self.highlight = self.highlight.apply(toggle, default_highlight);
+                return vec![DocumentEffect::Highlight];
+            }
         }
+        vec![DocumentEffect::Persist]
     }
 
     /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（無題のタブは変えない）。

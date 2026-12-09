@@ -434,6 +434,27 @@ mod ex_command {
         );
     }
 
+    /// `:set syntax` は zz の色付けの入り切り（Neovim の `syntax` は色付けの名前を持つ文字列の設定）
+    #[test]
+    fn set_syntax_turns_the_highlighting_on_and_off() {
+        let cases = [
+            ("set syntax", Toggle::On),
+            ("set syn", Toggle::On),
+            ("set nosyntax", Toggle::Off),
+            ("set nosyn", Toggle::Off),
+            ("set syntax!", Toggle::Flip),
+            ("set invsyntax", Toggle::Flip),
+        ];
+        for (command, toggle) in cases {
+            assert!(
+                run("|a", command)
+                    .others
+                    .contains(&VimEffect::SetOption(VimOption::Highlight, toggle)),
+                "{command}"
+            );
+        }
+    }
+
     #[test]
     fn visual_range() {
         let mut vim = Harness::new("|c\nb\na\nz");

@@ -210,6 +210,14 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Show Markdown as a preview (nopreview for the text)"),
     )
     .own(crate::text!("Switches Markdown to the preview of zz")),
+    entry(
+        "set syntax",
+        &["set syn", "set nosyntax"],
+        crate::text!("Syntax highlighting (nosyntax to turn off)"),
+    )
+    .own(crate::text!(
+        "Turns the highlighting of zz on and off for the tab (large text opens without it). In Neovim, syntax names the syntax file"
+    )),
     with_argument(
         "tabstyle",
         &[],

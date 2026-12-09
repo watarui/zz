@@ -817,6 +817,170 @@ fn wrapping_a_large_text_later_is_noticed_first() {
     assert!(!Document::diff_listing(false, &large).soft_wrap_off_for_size(&config));
 }
 
+// MARK: 大きいテキストは色を付けずに開く
+
+/// 開いたときのテキストが 1 MiB を超えるタブは、色を付けない（1 MiB ちょうどは付ける）。`:set syntax` / `nosyntax` /
+/// `syntax!` で、このタブだけ選び直せる
+#[test]
+fn a_large_text_opens_without_highlighting_until_set_syntax() {
+    let config = config();
+    let set = |document: &mut Document, toggle: Toggle| {
+        document.handle(
+            DocumentEvent::SetOption(VimOption::Highlight, toggle),
+            &config,
+        )
+    };
+    let at_the_limit = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    assert!(at_the_limit.highlights());
+    let mut large = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    assert!(!large.highlights());
+    // 色付けをやり直してもらう（セッションには残さないので、書き出しは頼まない）
+    assert_eq!(set(&mut large, Toggle::On), vec![DocumentEffect::Highlight]);
+    assert!(large.highlights());
+    set(&mut large, Toggle::Off);
+    assert!(!large.highlights());
+    set(&mut large, Toggle::Flip);
+    assert!(large.highlights());
+    set(&mut large, Toggle::Flip);
+    assert!(!large.highlights());
+    // 普通の大きさでも切れる
+    let mut small = from_file("/tmp/a.rs", &decoded("fn f() {}\n"));
+    assert!(small.highlights());
+    set(&mut small, Toggle::Flip);
+    assert!(!small.highlights());
+}
+
+/// CSV / TSV の列の色は、見えている行だけに付けるので、大きくても切らない。`:set nosyntax` で選べば切る
+#[test]
+fn columns_are_colored_even_in_a_large_csv() {
+    let config = config();
+    let mut csv = from_file("/tmp/a.csv", &decoded(&text_of(LARGE_TEXT_BYTES + 1)));
+    assert!(csv.highlights());
+    csv.handle(
+        DocumentEvent::SetOption(VimOption::Highlight, Toggle::Off),
+        &config,
+    );
+    assert!(!csv.highlights());
+}
+
+/// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、
+/// 読み直しても保つが、セッションには残さない（戻したタブは、戻したテキストの大きさで決める）
+#[test]
+fn highlighting_is_decided_again_when_read() {
+    let config = config();
+    let reload = |document: &mut Document, text: &str| {
+        document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from("/tmp/a.rs"),
+                document: decoded(text),
+                language: language("Rust"),
+                detected_before: language("Rust"),
+                disk: None,
+                reading: ASKED,
+            },
+            &config,
+        )
+    };
+    let (small, large) = ("fn f() {}\n", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.rs", &decoded(small));
+    reload(&mut document, &large);
+    assert!(!document.highlights());
+    reload(&mut document, small);
+    assert!(document.highlights());
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Highlight, Toggle::On),
+        &config,
+    );
+    reload(&mut document, &large);
+    assert!(document.highlights(), "このタブで選んだものは保つ");
+    let restored = Document::restore(document.snapshot(), &large);
+    assert!(!restored.highlights(), "セッションには残さない");
+    assert!(Document::restore(document.snapshot(), small).highlights());
+}
+
+// MARK: 重いテキストを開いたときの知らせ
+
+/// 大きいテキストを開いたら、折り返し・不可視文字・色付けを切ったと知らせる（戻し方はキーの流儀で書き分ける）。
+/// 普通の大きさ・このタブで全部を選び直したタブ・zz が作った読むだけのタブ（差分の一覧）には知らせない
+#[test]
+fn opening_a_large_text_tells_what_is_off() {
+    let mut config = config();
+    let large = text_of(LARGE_TEXT_BYTES + 1);
+    let document = from_file("/tmp/a.rs", &decoded(&large));
+    for keymap in [KeyStyle::Vim, KeyStyle::Plain] {
+        config.keymap = keymap;
+        assert_eq!(
+            document.opening_notice(&config),
+            Some(DocumentNotice::LargeText(keymap))
+        );
+    }
+    let at_the_limit = from_file("/tmp/a.rs", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    assert_eq!(at_the_limit.opening_notice(&config), None);
+    // 1 つでも大きさのせいで切っていれば知らせる
+    let mut chosen = from_file("/tmp/a.rs", &decoded(&large));
+    for option in [VimOption::Wrap, VimOption::Invisibles, VimOption::Highlight] {
+        assert!(chosen.opening_notice(&config).is_some(), "{option:?}");
+        chosen.handle(DocumentEvent::SetOption(option, Toggle::On), &config);
+    }
+    assert_eq!(chosen.opening_notice(&config), None);
+    assert_eq!(
+        Document::diff_listing(false, &large).opening_notice(&config),
+        None
+    );
+}
+
+/// 読み直して重くなったら、開いたときと同じ知らせを、ほかの知らせ（読み直した）より後に出す。重さが変わらない・
+/// 軽くなったときは出さない
+#[test]
+fn reading_a_heavier_text_again_tells_what_is_off() {
+    let config = config();
+    let reload = |document: &mut Document, text: &str| {
+        document.handle(
+            DocumentEvent::Loaded {
+                path: PathBuf::from("/tmp/a.txt"),
+                document: decoded(text),
+                language: language("Plain Text"),
+                detected_before: language("Plain Text"),
+                disk: None,
+                reading: Reading::ChangedElsewhere {
+                    cursor: KeptCursor {
+                        line: 0,
+                        byte: 0,
+                        on_char: true,
+                    },
+                },
+            },
+            &config,
+        )
+    };
+    let notices = |effects: Vec<DocumentEffect>| {
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                DocumentEffect::Notify(notice) => Some(notice),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (small, large) = ("abc\n", text_of(LARGE_TEXT_BYTES + 1));
+    let mut document = from_file("/tmp/a.txt", &decoded(small));
+    assert_eq!(
+        notices(reload(&mut document, &large)),
+        [
+            DocumentNotice::Reloaded,
+            DocumentNotice::LargeText(config.keymap)
+        ]
+    );
+    assert_eq!(
+        notices(reload(&mut document, &large)),
+        [DocumentNotice::Reloaded]
+    );
+    assert_eq!(
+        notices(reload(&mut document, small)),
+        [DocumentNotice::Reloaded]
+    );
+}
+
 #[test]
 fn table_view_only_for_csv_and_tsv() {
     let mut config = AppConfig::default();

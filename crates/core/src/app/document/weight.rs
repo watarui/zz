@@ -141,6 +141,20 @@ impl TextWeight {
     pub const fn shows_invisibles(self) -> bool {
         self.size.shows_invisibles()
     }
+
+    /// 切り替えていないときに言語の色を付けるか。大きいテキストは付けない（Tree-sitter は、編集のたびに少し待って
+    /// 全文を解析し直し、折りたたみの候補も全文から取り直す。大きさで打ち切らないので、裏で CPU を使い続け、
+    /// 古い木を捨てる仕事は画面のスレッドに残る。正規表現のルールの言語も同じく切る）
+    #[must_use]
+    pub const fn highlights(self) -> bool {
+        matches!(self.size, TextSize::Ordinary)
+    }
+
+    /// `before` より重いか（どちらかの軸で軽い側から重い側に変わった）
+    #[must_use]
+    pub fn heavier_than(self, before: Self) -> bool {
+        self.size > before.size || self.lines > before.lines
+    }
 }
 
 #[cfg(test)]

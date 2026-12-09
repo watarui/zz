@@ -265,6 +265,8 @@ pub enum VimOption {
     Table,
     /// `preview`（Vim にはない。Markdown をプレビューで見せる）
     Preview,
+    /// `syntax`（このタブの色付けを入り切りする。Neovim の `syntax` は色付けの名前を持つ文字列の設定で、別のもの）
+    Highlight,
 }
 
 /// 設定をどうするか（`:set wrap` / `:set nowrap` / `:set wrap!`）

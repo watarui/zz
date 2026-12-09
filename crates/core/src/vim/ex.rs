@@ -552,6 +552,7 @@ fn parse_set(argument: &str) -> Option<ExCommand> {
         "list" => VimOption::Invisibles,
         "table" => VimOption::Table,
         "preview" => VimOption::Preview,
+        "syn" | "syntax" => VimOption::Highlight,
         _ => return None,
     };
     Some(ExCommand::Set(option, toggle))
