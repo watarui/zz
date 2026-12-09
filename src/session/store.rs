@@ -262,12 +262,13 @@ impl Store {
     /// ファイル。書けなければ、作ったファイルを消して失敗を返す。
     ///
     /// 持ち分のフォルダが消えていたら（`lock` のない持ち分が、動いている間に片付けられた）、持ち分と控えを捨てて
-    /// 作り直し、全部の本文を書き直す（書く途中で消えたときも 1 度だけ）
+    /// 作り直し、メモリーにある本文を全部書き直す（書く途中で消えたときも 1 度だけ。[`Self::forget_lost_owner`]）
     fn write_texts(&mut self, session: &Session) -> std::io::Result<(Written, Vec<PathBuf>)> {
-        self.forget_lost_owner();
+        self.forget_lost_owner(session);
         match self.write_changed_texts(session) {
             Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound && self.forget_lost_owner() =>
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && self.forget_lost_owner(session) =>
             {
                 self.write_changed_texts(session)
             }
@@ -275,15 +276,25 @@ impl Store {
         }
     }
 
-    /// 自分の持ち分のフォルダが消えていたら、持ち分と控えを捨てる（次に書くとき、作り直して全部の本文を書く）。
-    /// 捨てたら `true`
-    fn forget_lost_owner(&mut self) -> bool {
-        let lost = self.owner.as_ref().is_some_and(|owner| {
-            std::fs::symlink_metadata(&owner.dir)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        });
+    /// 自分の持ち分のフォルダが消えていたら、持ち分と控えを捨てる（次に書くとき、作り直してメモリーにある本文を
+    /// 全部書く）。捨てたら `true`。
+    ///
+    /// 戻したがまだ選んでいないタブの本文（[`SessionText::File`]。メモリーには先頭しかない）は、消えたフォルダに
+    /// あったなら書き直せない。ほかの本文にすり替えず、消えたファイルを指したまま書く（選ばれたとき・次の起動で、
+    /// 本文がないと知らせる）。いくつ読めなくなったかを書き残す
+    fn forget_lost_owner(&mut self, session: &Session) -> bool {
+        let lost = self.owner.as_ref().is_some_and(|owner| is_gone(&owner.dir));
         if lost {
-            log::warn!("session.texts_folder_remade");
+            let missing = session
+                .tabs
+                .iter()
+                .filter_map(|session_tab| match &session_tab.text {
+                    Some(SessionText::File(file)) => Some(file),
+                    _ => None,
+                })
+                .filter(|file| is_gone(&file.path))
+                .count();
+            log::warn!("session.texts_folder_remade missing_texts={missing}");
             self.owner = None;
             self.ledger = Ledger::default();
         }
@@ -820,6 +831,11 @@ fn remove_files(paths: &[PathBuf]) {
     for path in paths {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// `path` がもうない（調べられないだけなら `false`。リンクはたどらない）
+fn is_gone(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 pub(super) mod cleanup;

@@ -1113,6 +1113,61 @@ fn a_lockless_owner_in_use_is_not_cleaned_up() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 持ち分のフォルダが片付けで消えたら（`lock` のない持ち主が、書き出さないまま 30 日を超えた）、戻したがまだ選んで
+/// いないタブの本文は、もうどこにもない（メモリーには先頭しかない）。ほかの本文にすり替えず、消えたファイルを
+/// 指したまま書く（選ばれたとき・次の起動で、本文がないと知らせる）。いくつ失ったかを warn の行に書く（本文も
+/// フォルダの名前も書かない）。ほかのタブの本文は、作り直した持ち分に書き直す
+#[test]
+fn a_restored_text_lost_with_its_owner_folder_is_reported_missing() {
+    let dir = temp_dir("lost-restored-text");
+    let mut writer = Store::new(&dir);
+    writer
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    drop(writer);
+    let mut lockless = Store::new(&dir);
+    lockless.fs.try_lock = no_locking;
+    let mut back = lockless.load(&languages()).unwrap().expect("a session");
+    back.tabs.push(untitled(2, live("typed", 2, 0)));
+    lockless.persist(&back).unwrap();
+    let owner_dir = lockless.owner.as_ref().unwrap().dir.clone();
+    let mut other = Store::new(&dir);
+    other
+        .persist(&session(vec![untitled(3, live("other", 3, 0))]))
+        .unwrap();
+    let later = SystemTime::now() + cleanup::KEEP_FOR + std::time::Duration::from_mins(1);
+    assert_eq!(cleanup::clean_up(&dir, later), 1);
+    assert!(!owner_dir.exists());
+    let lines = crate::test_support::capture_log(|| lockless.persist(&back).unwrap());
+    let remade: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("session.texts_folder_remade"))
+        .collect();
+    assert_eq!(remade.len(), 1, "{lines:#?}");
+    assert_eq!(remade[0].level, log::Level::Warn);
+    assert_eq!(
+        remade[0].text,
+        "session.texts_folder_remade missing_texts=1"
+    );
+    let owner_name = owner_dir.file_name().unwrap().to_str().unwrap();
+    let leaks: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.contains("precious") || line.text.contains(owner_name))
+        .collect();
+    assert!(leaks.is_empty(), "{leaks:#?}");
+    let (_reader, again) = restore(&dir);
+    let texts = texts(&again);
+    assert!(
+        texts[0]
+            .as_ref()
+            .is_err_and(|error| error.contains("NotFound")),
+        "{texts:?}"
+    );
+    assert_eq!(texts[1], Ok("typed".to_string()));
+    drop((lockless, other));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `session.json` を読めなかった（ないのではない。権限・入出力のエラー）ときも、壊れていたときと同じく、持ち主の
 /// 終わった持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移して残す（次の書き出しで
 /// 前の本文を消さず、`session.json` も上書きしない）
