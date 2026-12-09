@@ -10,6 +10,7 @@
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, InteractiveElement as _, Window};
 use zz_core::app::diff::{self, Granularity};
@@ -21,6 +22,7 @@ use super::Workspace;
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
+use crate::host::Host;
 use crate::i18n::{t, tf};
 use crate::registry::Compare;
 use crate::tab_content::TabContent;
@@ -49,9 +51,17 @@ impl Workspace {
         };
         let new = side_of(&view, cx);
         let old = match with {
-            Compare::Saved => saved_path(&view, cx)
-                .and_then(|path| self.read_side(&path, tf!("{} (saved)", file_name(&path))))
-                .map(|old| old.read_like(&new)),
+            // 裏で読んでから開く。同じファイルの別の版なので、タブの区切り文字で読む
+            Compare::Saved => {
+                match saved_path(&view, cx) {
+                    Ok(path) => {
+                        let title = tf!("{} (saved)", file_name(&path));
+                        self.compare_with_file(path, title, new, Reading::LikeTheTab, window, cx);
+                    }
+                    Err(message) => self.show_error(message, cx),
+                }
+                return;
+            }
             // git から読むのを待ってから開く
             Compare::Head => {
                 match saved_path(&view, cx) {
@@ -91,7 +101,8 @@ impl Workspace {
         self.open_diff_or_tell(old, new, window, cx);
     }
 
-    /// 最後のコミットに入っている中身を git から（[`Host`](crate::host::Host) 越しに）読んでから差分ビューアを開く
+    /// 最後のコミットに入っている中身を git から（[`Host`](crate::host::Host) 越しに）読み、裏で文字コードを
+    /// 判別してから差分ビューアを開く
     fn compare_with_head(
         &self,
         path: PathBuf,
@@ -101,17 +112,25 @@ impl Workspace {
     ) {
         let head = self.host.git_head_contents(&path);
         cx.spawn_in(window, async move |this, cx| {
-            let old = head
-                .await
-                .and_then(|bytes| {
-                    zz_core::encoding::decode(&bytes).map_err(|_| t("Unknown encoding").to_string())
-                })
-                .map(|document| Compared {
+            let decoded = match head.await {
+                // 判別と、比べるテキストへの写しは中身の長さに比例するので、画面のスレッドでしない
+                Ok(bytes) => cx
+                    .background_executor()
+                    .spawn(async move {
+                        zz_core::encoding::decode(&bytes)
+                            .map(|document| Arc::<str>::from(document.text))
+                    })
+                    .await
+                    .map_err(|_| t("Unknown encoding").to_string()),
+                Err(error) => Err(error),
+            };
+            let old = decoded
+                .map(|text| Compared {
                     // 同じファイルの別の版なので、タブの区切り文字で読む
                     delimiter: new.delimiter,
                     side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
-                        text: document.text.into(),
+                        text,
                     },
                 })
                 .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
@@ -128,13 +147,41 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let old = this.read_side(&path, file_name(&path));
-            this.open_diff_or_tell(old, new, window, cx);
+            let title = file_name(&path);
+            this.compare_with_file(path, title, new, Reading::ByItself, window, cx);
         });
     }
 
+    /// ファイルを裏で読んで（[`read_side`]）から差分ビューアを開く。読めなければ理由を知らせる
+    fn compare_with_file(
+        &self,
+        path: PathBuf,
+        title: String,
+        new: Compared,
+        reading: Reading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.host.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { read_side(host.as_ref(), &path, title) });
+        cx.spawn_in(window, async move |this, cx| {
+            let old = read.await.map(|old| match reading {
+                Reading::LikeTheTab => old.read_like(&new),
+                Reading::ByItself => old,
+            });
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_diff_or_tell(old, new, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// 2 つのファイル（`old` が変更前、`new` が変更後）を比べて差分ビューアを開く。読めなければ理由。
-    /// 名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられるように渡されたパスをそのまま見出しにする
+    /// 名前が同じなら（`a/x.txt` と `b/x.txt`）、見分けられるように渡されたパスをそのまま見出しにする。
+    ///
+    /// 起動の引数から呼ぶ。読めなかった理由を呼んだ側へ返すので、ファイルはここで（画面のスレッドで）読む
     pub(super) fn compare_files(
         &mut self,
         old: &Path,
@@ -148,8 +195,8 @@ impl Workspace {
             }
             names => names,
         };
-        let old = self.read_side(old, old_title)?;
-        let new = self.read_side(new, new_title)?;
+        let old = read_side(self.host.as_ref(), old, old_title)?;
+        let new = read_side(self.host.as_ref(), new, new_title)?;
         self.open_diff(old, new, window, cx);
         Ok(())
     }
@@ -203,20 +250,6 @@ impl Workspace {
         self.send(TabsEvent::Open(id), window, cx);
     }
 
-    /// ファイルを読んで、比べる片側にする。読めなければ理由
-    fn read_side(&self, path: &Path, title: String) -> Result<Compared, String> {
-        self.host
-            .load_file(path)
-            .map(|(_, loaded)| Compared {
-                delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
-                side: diff::DiffInput {
-                    title,
-                    text: loaded.text.into(),
-                },
-            })
-            .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
-    }
-
     /// 比べる相手にできるほかの文書のタブ（ID と名前。まだ画面を作っていないタブも）
     pub(super) fn other_documents(&self, cx: &App) -> Vec<(TabId, String)> {
         let selected = self.tabs.selected();
@@ -231,6 +264,29 @@ impl Workspace {
 struct Compared {
     side: diff::DiffInput,
     delimiter: Option<Delimiter>,
+}
+
+/// 読んだファイルの区切り文字の決め方
+#[derive(Clone, Copy)]
+enum Reading {
+    /// タブと同じファイルの別の版（保存されているもの）なので、タブの区切り文字で読む（[`Compared::read_like`]）
+    LikeTheTab,
+    /// ほかのファイルなので、パスと中身から決める
+    ByItself,
+}
+
+/// ファイルを読んで、比べる片側にする（区切り文字はパスと中身から決める）。読めなければ理由。
+/// 読むのも判別もファイルの長さに比例するので、どのスレッドで呼んでもよい
+fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, String> {
+    host.load_file(path)
+        .map(|(_, loaded)| Compared {
+            delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
+            side: diff::DiffInput {
+                title,
+                text: loaded.text.into(),
+            },
+        })
+        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
 }
 
 impl Compared {

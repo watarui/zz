@@ -426,6 +426,24 @@ fn the_diff_tab_opens_before_the_diff_is_computed(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |view, _| view.listing_views().len()), 1);
 }
 
+/// 保存されているファイルは裏で読み（大きいファイルでも画面を止めない）、読めてから差分のタブを開く
+#[gpui_kit::test]
+fn the_saved_file_is_read_in_the_background(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    dispatch(cx, CompareWithSaved);
+    assert_eq!(
+        tab_ids(&workspace, cx),
+        [1, 2],
+        "読み終えるまでタブは開かない"
+    );
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    let (old, _) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(old, side("a.txt (saved)", "alpha\n"));
+}
+
 /// 計算中にタブを閉じたら、計算の結果は当てずに捨てる（差分ビューアは残らず、知らせも出ない）
 #[gpui_kit::test]
 fn closing_the_diff_tab_while_computing_drops_the_result(cx: &mut TestAppContext) {
