@@ -8,7 +8,8 @@ use zz_core::app::document::DocumentEvent;
 
 use super::{
     AFTER_PERSIST, act, file, input, notices_shown, open, open_path, open_with, press, primary,
-    selected_document_text, selected_path, session, untitled, wait_for_persist, without_vim,
+    selected_document_text, selected_path, session, untitled, wait_for_persist, with_vim,
+    without_vim,
 };
 use crate::actions::{NewTab, SelectLastTab, SelectTab1, SelectTab2, TogglePreview};
 use crate::host::memory::{MemoryHost, PersistedSession};
@@ -219,6 +220,51 @@ fn only_the_text_of_the_tab_typed_in_is_written(cx: &mut TestAppContext) {
     input(cx, "c");
     wait_for_persist(cx);
     assert_eq!(since(), [1, 1, 2]);
+}
+
+/// 長さの変わらない変更（1 字の置き換え・元に戻す・やり直す）でも、変えたタブの本文は書き直す（控えは長さだけで
+/// なく、文書の世代でも見分ける）
+#[gpui_kit::test]
+fn a_change_that_keeps_the_length_is_written(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let tabs = vec![untitled(1, "abc\n"), untitled(2, "two\n")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    // 両方のタブの本文を 1 度書いてから数える
+    act(cx, SelectTab2);
+    act(cx, SelectTab1);
+    wait_for_persist(cx);
+    let written = host.session_text_writes().len();
+    let since = || host.session_text_writes()[written..].to_vec();
+    let saved = || {
+        let session = host.last_session().unwrap_or_else(|| Session {
+            tabs: Vec::new(),
+            selected: None,
+        });
+        let text = session.tabs.first().and_then(|tab| tab.text.as_ref());
+        text.and_then(SessionText::loaded)
+            .map(|text| text.to_string())
+    };
+    press(cx, "r");
+    press(cx, "x");
+    wait_for_persist(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xbc\n")
+    );
+    assert_eq!(since(), [1]);
+    assert_eq!(saved().as_deref(), Some("xbc\n"));
+    press(cx, "u");
+    wait_for_persist(cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc\n")
+    );
+    assert_eq!(since(), [1, 1]);
+    assert_eq!(saved().as_deref(), Some("abc\n"));
+    press(cx, "ctrl-r");
+    wait_for_persist(cx);
+    assert_eq!(since(), [1, 1, 1]);
+    assert_eq!(saved().as_deref(), Some("xbc\n"));
 }
 
 /// セッションを書き出せなかったと知らせた回数
