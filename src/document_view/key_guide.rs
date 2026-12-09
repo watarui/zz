@@ -15,7 +15,7 @@
 //! いちばん先に見る。`<Leader>?` は `<Leader>` のキーで閉じ、続くキーで開き直さない）。
 //! ステータスバーの右端の案内を押しても、macOS のメニューバーの Help から選んでも同じように開く。
 //! Vim を使っていないとき・本文か表にフォーカスがないときは開かない。
-//! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key guide:` で始まる debug のログに書く
+//! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key_guide.` で始まる debug のログに書く
 //! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
 //! Markdown のプレビューでは、プレビューのキー（[`zz_core::app::preview`]。キーの台帳と同じ表）を同じ帯に出す:
@@ -205,24 +205,28 @@ impl DocumentView {
         shortcut || self.preview_toggles_key_guide(keystroke, cx)
     }
 
-    /// ログに書く、基本のキーの一覧を出せるかに効くもの（Vim・モード・フォーカス・表）。一覧が開かないときに
-    /// どの道で開かなかったかを、あとでログから見分ける
-    fn overview_conditions(&self, window: &Window, cx: &App) -> String {
+    /// 基本のキーの一覧を出せるかに効くもの（Vim・モード・フォーカス・表）を、1 行の debug のログに書く
+    /// （`key_guide.conditions`。一覧を開いた / 閉じた行のすぐあと）。一覧が開かないときに、どの道で開かなかったかを
+    /// あとでログから見分ける
+    fn log_overview_conditions(&self, window: &Window, cx: &App) {
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
         let on_editor = self.editor.read(cx).focus_handle(cx).is_focused(window);
         let on_holder = self.focus.holder.is_focused(window);
         let table_editing = self.body.table().map(|pane| pane.read(cx).is_editing());
-        format!(
-            "vim = {}, preview = {}, mode = {:?}, editor focused = {on_editor}, holder focused = {on_holder}, \
-             focus in this tab = {}, table editing = {table_editing:?}, window focus = {:?}, \
-             holder = {:?}, window active = {}",
+        log::debug!(
+            "key_guide.conditions vim={} preview={} mode={:?} editor_focused={on_editor} \
+             holder_focused={on_holder} focus_in_tab={} table_editing={table_editing:?} window_focus={} \
+             holder={} window_active={}",
             self.active_vim().is_some(),
             self.shows_preview(),
             self.shown_mode(cx),
             self.has_focus(window, cx),
-            window.focused(cx),
-            self.focus.holder,
+            crate::logger::value(format_args!("{:?}", window.focused(cx))),
+            crate::logger::value(format_args!("{:?}", self.focus.holder)),
             window.is_window_active(),
-        )
+        );
     }
 
     /// 基本のキーの一覧を開く / 閉じるコマンド（F1・`<Leader>?`・macOS のメニューバーの Help）
@@ -232,11 +236,12 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_overview("the command", window, cx);
+        self.toggle_overview("command", window, cx);
     }
 
     /// 基本のキーの一覧を開く / 閉じる（[`Self::toggle_key_guide`] とステータスバーの案内）。出せないときは開かない。
-    /// 開いた / 閉じた / 開かなかったを、そのときのフォーカスなどと 1 行で debug のログに書く（`from`: 何で頼まれたか）
+    /// 開いた / 閉じた / 開かなかったと、そのときのフォーカスなど（`key_guide.conditions`）を debug のログに書く
+    /// （`from`: 何で頼まれたか。ログの `by=` に書く決まった語: `command`・`status_bar_click`・`preview_key`）
     pub(super) fn toggle_overview(
         &mut self,
         from: &str,
@@ -244,27 +249,33 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let (overview, placement) = (self.key_guide.overview, self.key_guide.placement);
-        let done = if self.key_guide.overview {
+        let leader = self.key_guide.closed_by_leader;
+        if self.key_guide.overview {
             self.close_overview();
-            "closed"
+            log::debug!(
+                "key_guide.overview_closed by={from} before_overview={overview} \
+                 before_placement={placement:?} closed_by_leader={leader}"
+            );
         } else if self.overview_available(window, cx) {
             self.key_guide.overview = true;
             self.key_guide.place_again();
-            "opened"
+            log::debug!(
+                "key_guide.overview_opened by={from} before_overview={overview} \
+                 before_placement={placement:?} closed_by_leader={leader}"
+            );
         } else {
-            "not opened (cannot be shown)"
-        };
-        log::debug!(
-            "key guide: overview {done} by {from} (before: overview = {overview}, placement = {placement:?}, closed by <Leader> = {}; {})",
-            self.key_guide.closed_by_leader,
-            self.overview_conditions(window, cx)
-        );
+            log::debug!(
+                "key_guide.overview_unavailable by={from} before_overview={overview} \
+                 before_placement={placement:?} closed_by_leader={leader}"
+            );
+        }
+        self.log_overview_conditions(window, cx);
         // 開いても、表の Vim が一覧を返さなければ何も出ない
         if self.key_guide.overview
             && log::log_enabled!(log::Level::Debug)
             && self.shown_key_guide(cx).is_none()
         {
-            log::debug!("key guide: overview opened, but there is nothing to show");
+            log::debug!("key_guide.overview_empty");
         }
         cx.notify();
     }
@@ -295,13 +306,8 @@ impl DocumentView {
         cx.notify();
         let used_up = keystroke.key == "escape" && !keystroke.modifiers.modified();
         log::debug!(
-            "key guide: overview closed by the key {:?} ({})",
-            keystroke.key,
-            if used_up {
-                "used up"
-            } else {
-                "handled as usual"
-            }
+            "key_guide.overview_closed by=key key={:?} used_up={used_up}",
+            keystroke.key
         );
         used_up
     }
@@ -352,14 +358,11 @@ impl DocumentView {
         }
         let keeps = self.key_guide.closed_by_leader;
         if keeps {
-            log::debug!(
-                "key guide: <Leader> command ignored, the same <Leader> key closed the overview"
-            );
+            // 同じ `<Leader>` のキーで一覧を閉じた
+            log::debug!("key_guide.leader_ignored reason=closed_overview");
         } else {
-            log::debug!(
-                "key guide: <Leader> command sent to the focused element (overview = {})",
-                self.key_guide.overview
-            );
+            // フォーカスのある要素へ送る
+            log::debug!("key_guide.leader_sent overview={}", self.key_guide.overview);
         }
         keeps
     }
@@ -369,10 +372,8 @@ impl DocumentView {
     /// 基本のキーの一覧は、出せなくなったら（フォーカスがほかへ移った・Vim をやめた）閉じる
     fn sync_key_guide(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.key_guide.overview && !self.overview_available(window, cx) {
-            log::debug!(
-                "key guide: overview closed, it can no longer be shown ({})",
-                self.overview_conditions(window, cx)
-            );
+            log::debug!("key_guide.overview_closed by=conditions");
+            self.log_overview_conditions(window, cx);
             self.close_overview();
         }
         let wait = self.key_guide_wait(window, cx);
@@ -455,7 +456,7 @@ impl DocumentView {
                                 Placement::Bottom
                             };
                             log::debug!(
-                                "key guide: band placed at {:?} (cursor row covered = {covered}, overview = {})",
+                                "key_guide.band_placed at={:?} cursor_row_covered={covered} overview={}",
                                 this.key_guide.placement,
                                 this.key_guide.overview
                             );

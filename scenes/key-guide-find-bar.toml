@@ -11,7 +11,7 @@ lines = 200
 keys = "<Space>/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys = "fox"
@@ -24,7 +24,7 @@ click = { on = "editor", line = 30 }
 keys = "<F1>"
 
 [[step]]
-wait_log = "key guide: band placed at Top (cursor row covered = true, overview = true)"
+wait_log = "key_guide.band_placed at=Top cursor_row_covered=true overview=true"
 
 [[step]]
 shot = "below-find-bar"

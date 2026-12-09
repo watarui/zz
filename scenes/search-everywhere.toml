@@ -54,7 +54,7 @@ keys.mac = "<D-w>"
 keys = "<Shift><Shift>"
 
 [[step]]
-wait_log = "the second: open (or close) search everywhere"
+wait_log = "double_shift.fired"
 
 [[step]]
 shot = "empty-input"

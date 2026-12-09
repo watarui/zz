@@ -23,7 +23,7 @@ keys = "d"
 after = 1500
 
 [[step]]
-wait_log = "key guide: band placed at Top (cursor row covered = true, overview = false)"
+wait_log = "key_guide.band_placed at=Top cursor_row_covered=true overview=false"
 
 [[step]]
 shot = "pending-top"

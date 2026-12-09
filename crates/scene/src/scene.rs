@@ -783,10 +783,10 @@ after = 800
 shot = "overview"
 
 [[step]]
-log = "key guide: band placed at Top"
+log = "key_guide.band_placed at=Top"
 
 [[step]]
-wait_log = "opened"
+wait_log = "find_bar.opened"
 timeout = 2000
 
 [[step]]
@@ -827,12 +827,12 @@ resize = [400, 600]
         assert_eq!(scene.steps[2], Step::Shot("overview".to_string()));
         assert_eq!(
             scene.steps[3],
-            Step::Log("key guide: band placed at Top".to_string())
+            Step::Log("key_guide.band_placed at=Top".to_string())
         );
         assert_eq!(
             scene.steps[4],
             Step::WaitLog {
-                text: "opened".to_string(),
+                text: "find_bar.opened".to_string(),
                 count: 1,
                 timeout_ms: 2000
             }
@@ -1021,12 +1021,15 @@ resize = [400, 600]
 
     #[test]
     fn reads_no_log() {
-        let scene = parse("about = \"x\"\n[[step]]\nno_log = \"find bar: replaced\"").unwrap();
+        let scene = parse("about = \"x\"\n[[step]]\nno_log = \"find_bar.replaced_all\"").unwrap();
         assert_eq!(
             scene.steps[0],
-            Step::NoLog("find bar: replaced".to_string())
+            Step::NoLog("find_bar.replaced_all".to_string())
         );
-        assert_eq!(scene.steps[0].describe(), "no_log \"find bar: replaced\"");
+        assert_eq!(
+            scene.steps[0].describe(),
+            "no_log \"find_bar.replaced_all\""
+        );
         let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
         // 待たないので、上限と数は添えられない。ほかの動作と同じ手順にも書けない
         assert!(step("no_log = \"a\"\ntimeout = 100").is_err());

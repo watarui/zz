@@ -22,7 +22,7 @@ keys = "<CR>"
 keys = "<Space>/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys = "fox"
@@ -35,7 +35,7 @@ keys = "<CR>"
 after = 500
 
 [[step]]
-wait_log = "find bar: replacing refused, the tab is read only"
+wait_log = "find_bar.replace_refused reason=read_only"
 
 [[step]]
 shot = "enter-refused"
@@ -45,7 +45,7 @@ click = "find-bar.replace"
 after = 500
 
 [[step]]
-wait_log = "find bar: the replace button was pressed (refused, the tab is read only)"
+wait_log = "find_bar.button_pressed button=replace outcome=refused reason=read_only"
 
 [[step]]
 shot = "replace-refused"
@@ -55,10 +55,13 @@ click = "find-bar.replace-all"
 after = 500
 
 [[step]]
-wait_log = "find bar: the replace-all button was pressed (refused, the tab is read only)"
+wait_log = "find_bar.button_pressed button=replace-all outcome=refused reason=read_only"
 
 [[step]]
 shot = "replace-all-refused"
 
 [[step]]
-no_log = "find bar: replaced"
+no_log = "find_bar.replaced_one"
+
+[[step]]
+no_log = "find_bar.replaced_all"

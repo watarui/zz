@@ -372,8 +372,8 @@ impl DocumentView {
                 _ => None,
             });
             match landed {
-                Some(at) => log::debug!("label jump: jumped to offset {at}"),
-                None => log::debug!("label jump: stopped"),
+                Some(at) => log::debug!("label_jump.jumped offset={at}"),
+                None => log::debug!("label_jump.stopped"),
             }
         }
         reaction

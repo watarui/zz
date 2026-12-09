@@ -17,7 +17,7 @@
 //! 頼み直したら前の数えは捨てる。大きいテキストでは少し待ってから数え始める（打っている間は数えない）。
 //! 数えるのは上限（[`COUNT_LIMIT`]）までで、それより多ければ `20000+` と出す。
 //!
-//! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（効いたか断ったか）は、`find bar:` で始まる debug の
+//! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（断らなかったか断ったか）は、`find_bar.` で始まる debug の
 //! ログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。書くのは件数・行と列・欄やボタンの名前だけで、
 //! 検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が変わって一致を選び直すときは書かない
 
@@ -500,7 +500,7 @@ impl DocumentView {
                     let end = range.start + text.len();
                     let change = TextChange::Replace { range, text: &text };
                     if self.change_text(change, window, cx) == Verdict::Block {
-                        log::debug!("find bar: replacing refused, the tab is read only");
+                        log::debug!("find_bar.replace_refused reason=read_only");
                         verdict = Verdict::Block;
                         break;
                     }
@@ -519,8 +519,9 @@ impl DocumentView {
                     if let FindNotice::Replaced(count) = notice
                         && log::log_enabled!(log::Level::Debug)
                     {
-                        let at = cursor.map_or_else(String::new, |at| self.position_of(at, cx));
-                        log::debug!("find bar: replaced all, {count} replaced, cursor at {at}");
+                        let at = cursor
+                            .map_or_else(|| "none".to_string(), |at| self.position_of(at, cx));
+                        log::debug!("find_bar.replaced_all count={count} cursor={at}");
                     }
                     self.show_notice(&notice);
                 }
@@ -577,16 +578,16 @@ impl DocumentView {
         }
         let at = self.position_of(start, cx);
         if replaced {
-            log::debug!("find bar: replaced one, next match selected at {at}");
+            log::debug!("find_bar.replaced_one next={at}");
             return;
         }
         let bar = &self.find.machine;
         if !bar.is_counted() {
-            log::debug!("find bar: match selected at {at}");
+            log::debug!("find_bar.match_selected at={at}");
             return;
         }
         log::debug!(
-            "find bar: match {} of {}{} selected at {at}",
+            "find_bar.match_selected current={} total={}{} at={at}",
             bar.current().map_or(0, |current| current + 1),
             bar.matches().len(),
             if bar.more() { "+" } else { "" }
@@ -599,7 +600,7 @@ impl DocumentView {
         format!("{}:{}", at.line + 1, at.character + 1)
     }
 
-    /// 検索バーのボタン（名前は `button`）を押した: `event` を渡し、どのボタンか、効いたか断ったかをログに書く
+    /// 検索バーのボタン（名前は `button`）を押した: `event` を渡し、どのボタンか、断らなかったか断ったかをログに書く
     fn press_find_button(
         &mut self,
         button: &'static str,
@@ -608,9 +609,11 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         match self.run_find(event, window, cx) {
-            Verdict::Allow => log::debug!("find bar: the {button} button was pressed (done)"),
+            Verdict::Allow => {
+                log::debug!("find_bar.button_pressed button={button} outcome=accepted");
+            }
             Verdict::Block => log::debug!(
-                "find bar: the {button} button was pressed (refused, the tab is read only)"
+                "find_bar.button_pressed button={button} outcome=refused reason=read_only"
             ),
         }
     }
@@ -905,15 +908,16 @@ impl LoggedEvent {
                 // 開くのは `Show` だけ（ほかで開いたら、欄を書かない）
                 match self {
                     Self::Show => {
-                        log::debug!("find bar: opened, focus on the search field");
+                        log::debug!("find_bar.opened focus=search");
                     }
+                    // フォーカスは動かさない
                     Self::ReplaceAll | Self::Quiet | Self::Other => {
-                        log::debug!("find bar: opened");
+                        log::debug!("find_bar.opened focus=unchanged");
                     }
                 }
             }
             (BarState::Open, BarState::Hidden) => {
-                log::debug!("find bar: closed");
+                log::debug!("find_bar.closed");
             }
             (BarState::Hidden, BarState::Hidden) | (BarState::Open, BarState::Open) => {}
         }

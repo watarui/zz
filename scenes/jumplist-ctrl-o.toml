@@ -1,5 +1,5 @@
 # ジャンプリストの Ctrl-O・Ctrl-I（cargo xtask shot jumplist-ctrl-o）。打ったキーが Vim に渡ったかを trace のログで、
-# どこへ動いたかを debug のログ（`jump list:`）で見る
+# どこへ動いたかを debug のログ（`jump_list.`）で見る
 # （Linux の Ctrl-O はアプリの「ファイルを開く」でもある。Vim ON の Normal では Vim が先に取る）
 about = "G のあと Ctrl-O で 1 行目へ戻り、Ctrl-I で最後の行へ進む。Normal の Ctrl-O は Vim に渡り、ファイルを開くダイアログは出ない。Insert の Ctrl-O（1 つだけ Normal のコマンド）も今までどおり"
 open = ["sample.txt"]
@@ -23,7 +23,7 @@ keys = "<C-o>"
 log = "vim Key(KeyInput { key: Char('o'), modifier: Control"
 
 [[step]]
-wait_log = "jump list: Ctrl-O moved the cursor to 1:1"
+wait_log = "jump_list.moved key=Ctrl-O cursor=1:1"
 
 [[step]]
 shot = "ctrl-o"
@@ -35,7 +35,7 @@ keys = "<C-i>"
 log = "vim Key(KeyInput { key: Char('i'), modifier: Control"
 
 [[step]]
-wait_log = "jump list: Ctrl-I moved the cursor to 200:1"
+wait_log = "jump_list.moved key=Ctrl-I cursor=200:1"
 
 [[step]]
 shot = "ctrl-i"

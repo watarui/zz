@@ -138,15 +138,12 @@ impl Workspace {
         }
         let (turned_on, active) = (self.config.palette.double_shift, window.is_window_active());
         if !(turned_on && active) {
-            log::debug!(
-                "double shift: shift keystroke from GPUI, not counted (palette.double_shift = {turned_on}, window active = {active})"
-            );
+            // GPUI から来た Shift の打鍵を数えない
+            log::debug!("double_shift.ignored enabled={turned_on} window_active={active}");
             return;
         }
         if self.composing(window, cx) {
-            log::debug!(
-                "double shift: shift keystroke from GPUI while composing, counted as a key"
-            );
+            log::debug!("double_shift.counted_as_key reason=composing");
             self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
             return;
         }
@@ -174,16 +171,21 @@ impl Workspace {
         let opened = self.double_shift.machine.handle(event);
         let after = self.double_shift.machine;
         match event {
-            DoubleShiftEvent::ShiftTapped(at) if opened => log::debug!(
-                "double shift: shift keystroke from GPUI at {} ms, the second: open (or close) search everywhere",
-                at.0
-            ),
+            // 2 回目: どこでも検索を開く（開いていれば閉じる）
+            DoubleShiftEvent::ShiftTapped(at) if opened => {
+                log::debug!("double_shift.fired at_ms={}", at.0);
+            }
             DoubleShiftEvent::ShiftTapped(at) => log::debug!(
-                "double shift: shift keystroke from GPUI at {} ms ({before:?} -> {after:?})",
-                at.0
+                "double_shift.shift at_ms={} from={} to={}",
+                at.0,
+                crate::logger::value(format_args!("{before:?}")),
+                crate::logger::value(format_args!("{after:?}"))
             ),
             _ if after != before => log::debug!(
-                "double shift: counting restarted by {event:?} ({before:?} -> {after:?})"
+                "double_shift.restarted by={} from={} to={}",
+                crate::logger::value(format_args!("{event:?}")),
+                crate::logger::value(format_args!("{before:?}")),
+                crate::logger::value(format_args!("{after:?}"))
             ),
             _ => {}
         }

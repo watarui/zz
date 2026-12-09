@@ -232,7 +232,7 @@ impl DocumentView {
             .cursor_pointer()
             .tooltip(|window, cx| Tooltip::new(t("Key Guide")).build(window, cx))
             .on_click(cx.listener(|view, _, window, cx| {
-                view.toggle_overview("a click on the status bar", window, cx);
+                view.toggle_overview("status_bar_click", window, cx);
             }))
             .child(keys);
         Some(match crate::theme::key_guide_badge(cx) {

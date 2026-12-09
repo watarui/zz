@@ -104,7 +104,7 @@ keys = "<Esc>"
 keys = "<Shift><Shift>"
 
 [[step]]
-wait_log = "the second: open (or close) search everywhere"
+wait_log = "double_shift.fired"
 
 # 空の入力では最近使ったものしか出ないので、> でコマンドの一覧にして 9 個より多くする
 [[step]]
@@ -160,7 +160,7 @@ keys = "<Esc>"
 keys = "<Space>/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys.linux = "<C-S-p>"

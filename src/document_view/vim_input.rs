@@ -412,9 +412,9 @@ impl DocumentView {
         };
         let at = self.position(cx);
         if self.vim.machine.failed() {
-            log::debug!("jump list: {key} could not move, cursor stays at {at}");
+            log::debug!("jump_list.stayed key={key} cursor={at}");
         } else {
-            log::debug!("jump list: {key} moved the cursor to {at}");
+            log::debug!("jump_list.moved key={key} cursor={at}");
         }
     }
 

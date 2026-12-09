@@ -18,10 +18,10 @@ shot = "before"
 click = "status-bar.key-guide-hint"
 
 [[step]]
-wait_log = "key guide: overview opened by a click on the status bar"
+wait_log = "key_guide.overview_opened by=status_bar_click"
 
 [[step]]
-wait_log = "key guide: band placed at Top (cursor row covered = true, overview = true)"
+wait_log = "key_guide.band_placed at=Top cursor_row_covered=true overview=true"
 
 [[step]]
 shot = "click-top"
@@ -30,7 +30,7 @@ shot = "click-top"
 click = "status-bar.key-guide-hint"
 
 [[step]]
-wait_log = "key guide: overview closed by a click on the status bar"
+wait_log = "key_guide.overview_closed by=status_bar_click"
 
 [[step]]
 keys = "H"
@@ -39,10 +39,10 @@ keys = "H"
 keys = "<F1>"
 
 [[step]]
-wait_log = "key guide: overview opened by the command"
+wait_log = "key_guide.overview_opened by=command"
 
 [[step]]
-wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = true)"
+wait_log = "key_guide.band_placed at=Bottom cursor_row_covered=false overview=true"
 
 [[step]]
 shot = "f1-bottom"
@@ -51,7 +51,7 @@ shot = "f1-bottom"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "key guide: overview closed by the key \"escape\" (used up)"
+wait_log = "key_guide.overview_closed by=key key=\"escape\" used_up=true"
 
 [[step]]
 shot = "closed"

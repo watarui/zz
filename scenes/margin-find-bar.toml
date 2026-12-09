@@ -20,7 +20,7 @@ keys = "140G"
 keys = "<Space>/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys = "mark"
@@ -44,7 +44,7 @@ shot = "enter-to-140"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 
 [[step]]
 keys.linux = "<C-g>"

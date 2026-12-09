@@ -27,7 +27,7 @@ keys = "<S-CR>"
 after = 800
 
 [[step]]
-wait_log = "find bar: match 29 of 29 selected at 29:26"
+wait_log = "find_bar.match_selected current=29 total=29 at=29:26"
 
 [[step]]
 shot = "last-match"
@@ -37,7 +37,7 @@ keys = "<Esc>"
 after = 800
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 
 [[step]]
 shot = "bar-closed"
@@ -47,7 +47,7 @@ keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 count = 2
 
 [[step]]
@@ -59,10 +59,10 @@ click = "find-bar.replace-all"
 after = 800
 
 [[step]]
-wait_log = "find bar: the replace-all button was pressed (done)"
+wait_log = "find_bar.button_pressed button=replace-all outcome=accepted"
 
 [[step]]
-log = "find bar: replaced all, 29 replaced, cursor at 29:1"
+log = "find_bar.replaced_all count=29 cursor=29:1"
 
 [[step]]
 shot = "replaced-all"
@@ -72,7 +72,7 @@ keys = "<Esc>"
 after = 800
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 count = 2
 
 [[step]]

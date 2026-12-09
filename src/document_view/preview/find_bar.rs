@@ -140,7 +140,7 @@ impl DocumentView {
         };
         let pane = pane.clone();
         if matches!(event, FindEvent::ReplaceCurrent | FindEvent::ReplaceAll) {
-            log::debug!("find bar: replacing refused in the preview");
+            log::debug!("find_bar.replace_refused reason=preview");
             self.show_edit_blocked();
             cx.notify();
             return Verdict::Block;

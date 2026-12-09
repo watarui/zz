@@ -20,7 +20,7 @@ id,name,city
 keys = "<Space>/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys = "fox"
@@ -32,14 +32,14 @@ shot = "find"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 
 [[step]]
 keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 count = 2
 
 [[step]]
@@ -49,7 +49,7 @@ keys = "<Tab>cat"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 count = 2
 
 # 開き直すと検索欄にフォーカスがあり、検索欄の中身（fox）が全部選ばれている。置換欄には cat が残っている
@@ -58,7 +58,7 @@ keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 count = 3
 
 [[step]]
@@ -80,7 +80,7 @@ shot = "tab"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 count = 3
 
 # 表のタブへ移って /
@@ -91,7 +91,7 @@ keys = "gt"
 keys = "/"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 count = 4
 
 [[step]]

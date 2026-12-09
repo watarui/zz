@@ -780,7 +780,7 @@ impl DocumentView {
                 PreviewEffect::CommandLine => {
                     self.send_to_vim(Event::Key(input), window, cx);
                 }
-                PreviewEffect::KeyGuide => self.toggle_overview("the preview key", window, cx),
+                PreviewEffect::KeyGuide => self.toggle_overview("preview_key", window, cx),
                 PreviewEffect::RunApp(command) => self.run_app(command, window, cx),
             }
         }

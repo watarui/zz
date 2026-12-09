@@ -20,7 +20,7 @@ keys.linux = "<C-h>"
 keys.mac = "<D-A-f>"
 
 [[step]]
-wait_log = "find bar: opened, focus on the search field"
+wait_log = "find_bar.opened focus=search"
 
 [[step]]
 keys = "mark"
@@ -34,10 +34,10 @@ click = "find-bar.replace-all"
 after = 800
 
 [[step]]
-wait_log = "find bar: the replace-all button was pressed (done)"
+wait_log = "find_bar.button_pressed button=replace-all outcome=accepted"
 
 [[step]]
-log = "find bar: replaced all, 3 replaced, cursor at 150:5"
+log = "find_bar.replaced_all count=3 cursor=150:5"
 
 [[step]]
 shot = "replaced-all"
@@ -46,7 +46,7 @@ shot = "replaced-all"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "find bar: closed"
+wait_log = "find_bar.closed"
 
 [[step]]
 keys = "u"
@@ -77,11 +77,11 @@ click = "find-bar.replace-all"
 after = 800
 
 [[step]]
-wait_log = "find bar: the replace-all button was pressed (done)"
+wait_log = "find_bar.button_pressed button=replace-all outcome=accepted"
 count = 2
 
 [[step]]
-wait_log = "find bar: replaced all, 3 replaced, cursor at 150:5"
+wait_log = "find_bar.replaced_all count=3 cursor=150:5"
 count = 2
 
 [[step]]

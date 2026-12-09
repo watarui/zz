@@ -13,7 +13,7 @@ keys = "G"
 keys = "<Space>?"
 
 [[step]]
-wait_log = "key guide: band placed at Top (cursor row covered = true, overview = true)"
+wait_log = "key_guide.band_placed at=Top cursor_row_covered=true overview=true"
 
 [[step]]
 shot = "overview"

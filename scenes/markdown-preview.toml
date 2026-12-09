@@ -59,10 +59,10 @@ shot = "bottom"
 keys = "?"
 
 [[step]]
-wait_log = "key guide: overview opened by the preview key"
+wait_log = "key_guide.overview_opened by=preview_key"
 
 [[step]]
-wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = true)"
+wait_log = "key_guide.band_placed at=Bottom cursor_row_covered=false overview=true"
 
 [[step]]
 shot = "key-guide"
@@ -71,7 +71,7 @@ shot = "key-guide"
 keys = "?"
 
 [[step]]
-wait_log = "key guide: overview closed by the preview key"
+wait_log = "key_guide.overview_closed by=preview_key"
 
 # `g` の待ちのキーガイド（`gg` の `g`）
 [[step]]
@@ -79,7 +79,7 @@ keys = "g"
 after = 1000
 
 [[step]]
-wait_log = "key guide: band placed at Bottom (cursor row covered = false, overview = false)"
+wait_log = "key_guide.band_placed at=Bottom cursor_row_covered=false overview=false"
 
 [[step]]
 shot = "after-g"
