@@ -42,6 +42,7 @@ mod palette_entries;
 mod palette_view;
 mod paths;
 mod recent_store;
+mod recording_store;
 mod registry;
 #[cfg(test)]
 mod retired_names_tests;

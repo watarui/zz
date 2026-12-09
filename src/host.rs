@@ -28,6 +28,7 @@ use zz_core::git::GitInfo;
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
+use crate::recording_store::RecordingFiles;
 use crate::session::{Session, TextFile, TextProblem};
 use crate::usage_store::UsageStore;
 
@@ -153,6 +154,28 @@ pub trait Host: Send + Sync {
     /// 使用回数の増分を累計に足して書き戻し（読む → 足す → 書く。ファイルがなければ作り、壊れていれば退けて
     /// 作り直す）、足したあとの累計を返す。数え始めた日がまだなければ今日にする（空の増分でも）
     fn merge_usage(&self, delta: &UsageDelta) -> std::io::Result<UsageTotals>;
+
+    /// 入力の記録を、データフォルダの `recordings` の下の新しいフォルダ（名前は `files.name`。同じ名前があれば
+    /// `-2` などを付ける）に書き出し、作ったフォルダを返す
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
+    )]
+    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf>;
+
+    /// [`Host::save_recording`] で作ったフォルダの `scene.toml` を書き直す
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
+    )]
+    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()>;
+
+    /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "入力の記録のコマンドを足すまで、テストだけが使う")
+    )]
+    fn config_text(&self) -> std::io::Result<Option<String>>;
 
     /// 外部コマンド（Vim の `:!` `:r !`）を `directory` で動かし、`input` を標準入力に渡す。
     /// 返した Future を捨てるとプロセスも止まる
@@ -369,6 +392,25 @@ impl Host for Disk {
         self.usage.merge(delta)
     }
 
+    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
+        crate::recording_store::save(files)
+    }
+
+    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
+        crate::recording_store::rewrite_scene(folder, scene)
+    }
+
+    fn config_text(&self) -> std::io::Result<Option<String>> {
+        let Some(path) = crate::paths::config_file() else {
+            return Ok(None);
+        };
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn run_external_command(
         &self,
         command: &str,
@@ -463,6 +505,51 @@ mod tests {
         assert!(host.merge_usage(&delta).is_err());
         assert_eq!(host.load_usage(), host.usage());
         assert_eq!(host.usage().count(UsageSection::App, "file.save"), 4);
+    }
+
+    /// テストの環境は、書き出された入力の記録を覚える。同じ名前なら `-2`、書き直すと `scene.toml` が置き換わる。
+    /// 書けないようにすると失敗する
+    #[test]
+    fn memory_host_keeps_recordings() {
+        use super::memory::RECORDINGS_DIR;
+        use crate::recording_store::{BodyFile, RecordingFiles};
+
+        let host = MemoryHost::default();
+        let files = RecordingFiles {
+            name: "2026-12-10T04-08-33Z".to_string(),
+            scene: "about = \"a\"\n".to_string(),
+            body: Some(BodyFile {
+                name: "note.md".to_string(),
+                bytes: b"x\r\n".to_vec(),
+            }),
+        };
+        let first = host.save_recording(&files).unwrap();
+        let second = host.save_recording(&files).unwrap();
+        assert_eq!(
+            first,
+            std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z")
+        );
+        assert_eq!(
+            second,
+            std::path::Path::new(RECORDINGS_DIR).join("2026-12-10T04-08-33Z-2")
+        );
+        host.rewrite_recording(&first, "about = \"b\"\n").unwrap();
+        let saved = host.recordings();
+        assert_eq!(saved[0].scene, "about = \"b\"\n");
+        assert_eq!(saved[0].rewrites, 1);
+        assert_eq!(
+            saved[0].body,
+            Some(("note.md".to_string(), b"x\r\n".to_vec()))
+        );
+        assert!(
+            host.rewrite_recording(std::path::Path::new("/nowhere"), "")
+                .is_err()
+        );
+        host.set_recordings_writable(false);
+        assert!(host.save_recording(&files).is_err());
+        assert!(host.rewrite_recording(&first, "").is_err());
+        assert_eq!(host.recordings().len(), 2);
+        assert_eq!(super::Host::config_text(&host).unwrap(), None);
     }
 
     /// テストの環境は、出すよう頼まれた通知を覚えておく（出した順）

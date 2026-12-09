@@ -17,6 +17,7 @@ use super::{Host, HostFuture, Reveal};
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
+use crate::recording_store::RecordingFiles;
 use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
@@ -91,6 +92,10 @@ pub struct MemoryHost {
     usage: Mutex<UsageTotals>,
     /// 使用回数を書き戻せない（データフォルダに書けない）
     usage_unwritable: Mutex<bool>,
+    /// 書き出された入力の記録（作った順。`scene.toml` は書き直すと置き換わる）
+    recordings: Mutex<Vec<SavedRecording>>,
+    /// 入力の記録を書き出せない（データフォルダに書けない）
+    recordings_unwritable: Mutex<bool>,
     /// 設定ファイル
     config: Mutex<ConfigFile>,
     /// 設定ファイルへの書き込み（節・キー・値）
@@ -117,6 +122,24 @@ pub struct MemoryHost {
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
 type Delivery = Box<dyn FnOnce() + Send>;
+
+/// 書き出された入力の記録（[`MemoryHost::recordings`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    /// フォルダ（`/data/recordings/<名前>`）
+    pub folder: PathBuf,
+    /// フォルダの名前の元（記録を始めた日時）
+    pub name: String,
+    /// `scene.toml` の中身（最後に書いたもの）
+    pub scene: String,
+    /// 書き直した回数（作った時の 1 回を除く）
+    pub rewrites: usize,
+    /// 本文のファイル（名前と中身）
+    pub body: Option<(String, Vec<u8>)>,
+}
+
+/// テストの環境で入力の記録を置くフォルダ
+pub const RECORDINGS_DIR: &str = "/data/recordings";
 
 /// テストの環境の今日（時計を読まない。使用回数の数え始めた日になる）
 pub const USAGE_TODAY: &str = "2026-12-10";
@@ -533,6 +556,16 @@ impl MemoryHost {
         *lock(&self.usage_unwritable) = !writable;
     }
 
+    /// 書き出された入力の記録（作った順）
+    pub fn recordings(&self) -> Vec<SavedRecording> {
+        lock(&self.recordings).clone()
+    }
+
+    /// 入力の記録を書き出せるか（データフォルダに書けなくなった・直った）
+    pub fn set_recordings_writable(&self, writable: bool) {
+        *lock(&self.recordings_unwritable) = !writable;
+    }
+
     pub fn config_writes(&self) -> Vec<(String, String, String)> {
         lock(&self.config_writes).clone()
     }
@@ -807,6 +840,50 @@ impl Host for MemoryHost {
         let mut usage = lock(&self.usage);
         usage.merge(delta, USAGE_TODAY);
         Ok(usage.clone())
+    }
+
+    /// 本物と同じく、同じ名前のフォルダがあれば `-2` などを付ける
+    fn save_recording(&self, files: &RecordingFiles) -> std::io::Result<PathBuf> {
+        if *lock(&self.recordings_unwritable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let mut recordings = lock(&self.recordings);
+        let taken = |folder: &Path| recordings.iter().any(|saved| saved.folder == folder);
+        let mut folder = Path::new(RECORDINGS_DIR).join(&files.name);
+        let mut suffix = 1;
+        while taken(&folder) {
+            suffix += 1;
+            folder = Path::new(RECORDINGS_DIR).join(format!("{}-{suffix}", files.name));
+        }
+        recordings.push(SavedRecording {
+            folder: folder.clone(),
+            name: files.name.clone(),
+            scene: files.scene.clone(),
+            rewrites: 0,
+            body: files
+                .body
+                .as_ref()
+                .map(|body| (body.name.clone(), body.bytes.clone())),
+        });
+        Ok(folder)
+    }
+
+    fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
+        if *lock(&self.recordings_unwritable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let mut recordings = lock(&self.recordings);
+        let saved = recordings
+            .iter_mut()
+            .find(|saved| saved.folder == folder)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        saved.scene = scene.to_string();
+        saved.rewrites += 1;
+        Ok(())
+    }
+
+    fn config_text(&self) -> std::io::Result<Option<String>> {
+        Ok(lock(&self.config).text.clone())
     }
 
     fn run_external_command(
