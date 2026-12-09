@@ -68,7 +68,7 @@ blinking = "expand"              # Blinking: "blink" / "smooth" (fades) / "phase
 # The cursor stops blinking a few seconds after it last moved (it stays shown), and blinks again when it moves or you come back to the window or tab
 
 [invisibles]
-# Invisible characters are shown in every tab; :set list / nolist or the View menu shows or hides them per tab
+# Invisible characters are shown in every tab, except a text over 1 MiB; :set list / nolist or the View menu shows or hides them per tab
 newline = true                   # Newline ↵
 tab = true                       # Tab →
 space = true                     # Space ·

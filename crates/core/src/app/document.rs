@@ -121,7 +121,10 @@ pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
 /// 数秒かかり、メモリも数倍になる）。そこで大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`
 /// `csv.soft_wrap`）が折り返すでも折り返さない。決めるのは読んだときだけで、編集で大きさが変わっても決め直さない
 /// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める。
-/// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`Document::soft_wrap_notice`]）
+/// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`Document::soft_wrap_notice`]）。
+///
+/// 不可視文字も、大きいテキストでは、このタブで切り替えていなければ見せない（記号を重ねる場所を読む手間が行の頭からの
+/// 長さに比例し、改行のない長い行の終わりの方では 1 フレームごとに重くなる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextSize {
     Ordinary,
@@ -144,6 +147,15 @@ impl TextSize {
     pub const fn soft_wrap(self, config: bool) -> bool {
         match self {
             Self::Ordinary => config,
+            Self::Large => false,
+        }
+    }
+
+    /// 切り替えていないときに不可視文字を見せるか（[`InvisiblesConfig::SHOWN`]）。大きいテキストなら見せない
+    #[must_use]
+    pub const fn shows_invisibles(self) -> bool {
+        match self {
+            Self::Ordinary => InvisiblesConfig::SHOWN,
             Self::Large => false,
         }
     }
@@ -1037,7 +1049,9 @@ impl Document {
 
     #[must_use]
     pub fn shows_invisibles(&self) -> bool {
-        self.options.invisibles.resolve(InvisiblesConfig::SHOWN)
+        self.options
+            .invisibles
+            .resolve(self.size.shows_invisibles())
     }
 
     /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
@@ -1424,6 +1438,7 @@ impl Document {
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
         let default_soft_wrap = self.default_soft_wrap(config);
+        let default_invisibles = self.size.shows_invisibles();
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
@@ -1435,7 +1450,7 @@ impl Document {
                     .apply(toggle, config.editor.line_numbers);
             }
             VimOption::Invisibles => {
-                options.invisibles = options.invisibles.apply(toggle, InvisiblesConfig::SHOWN);
+                options.invisibles = options.invisibles.apply(toggle, default_invisibles);
             }
             VimOption::Table => {
                 options.table = options.table.apply(toggle, config.csv.table);

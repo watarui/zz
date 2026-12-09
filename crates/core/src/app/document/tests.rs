@@ -605,6 +605,25 @@ fn a_text_over_the_limit_opens_without_wrapping() {
     assert!(!large.soft_wrap_off_for_size(&config));
 }
 
+/// 開いたときのテキストが 1 MiB を超えるタブは、不可視文字を見せない（1 MiB ちょうどは見せる）。`:set list` で
+/// 選べば見せ、セッションから戻しても残る
+#[test]
+fn a_text_over_the_limit_opens_without_invisibles() {
+    let config = config();
+    let at_the_limit = from_file("/tmp/a.txt", &decoded(&text_of(LARGE_TEXT_BYTES)));
+    assert!(at_the_limit.shows_invisibles());
+    let large = text_of(LARGE_TEXT_BYTES + 1);
+    let mut document = from_file("/tmp/a.txt", &decoded(&large));
+    assert!(!document.shows_invisibles());
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
+        &config,
+    );
+    assert!(document.shows_invisibles());
+    let restored = Document::restore(document.snapshot(), &large);
+    assert!(restored.shows_invisibles());
+}
+
 /// このタブで選んだ折り返し（`:set wrap`・ボタン・メニュー・セッションに残ったもの）は、大きさより優先する
 #[test]
 fn wrapping_chosen_for_the_tab_wins_over_the_size() {

@@ -493,7 +493,8 @@ impl Default for CursorConfig {
 }
 
 /// 不可視文字の表示: 種類ごとの ON / OFF と色。見せるかどうかの設定はなく、開いたタブではいつも見せる
-/// （[`Self::SHOWN`]。タブごとに `:set list` / `nolist`・メニューで切り替える）
+/// （[`Self::SHOWN`]。開いたときのテキストが 1 MiB を超えるタブは見せない。タブごとに `:set list` / `nolist`・
+/// メニューで切り替える）
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -514,7 +515,8 @@ pub struct InvisiblesConfig {
 }
 
 impl InvisiblesConfig {
-    /// 開いたタブで不可視文字を見せるか（タブごとに切り替えるまで）
+    /// 開いたタブで不可視文字を見せるか（タブごとに切り替えるまで。大きいテキストは別:
+    /// [`crate::app::document::TextSize::shows_invisibles`]）
     pub const SHOWN: bool = true;
 }
 
