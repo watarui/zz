@@ -31,7 +31,9 @@
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
 //!   持ち分のものでなければ写す）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
-//!   消さないのは、`session.json.broken` がほかのものに置き換わるか、片付けで消える（30 日）まで
+//!   消さないのは、`session.json.broken` がほかのものに置き換わるか、片付けで消える（30 日）まで。
+//!   `session.json.broken` があるのに読めなければ、どれを指すか分からないので、その書き出しでは持ち主の終わった
+//!   持ち分の本文を消さない
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
 //!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）
 
@@ -72,8 +74,9 @@ pub(super) struct Store {
     owner: Option<Owner>,
     /// 書いた本文の控え
     ledger: Ledger,
-    /// 移して残した `session.json.broken` の印と、それが指す本文の名前（印が変わったときだけ読み直す）
-    kept_index: Option<(DiskStamp, Vec<String>)>,
+    /// 移して残した `session.json.broken` の印と、それが指す本文の名前（印が変わったときだけ読み直す）。
+    /// 名前が `None` なら、その印のときに読めなかった（次の書き出しで読み直す）
+    kept_index: Option<(DiskStamp, Option<Vec<String>>)>,
     /// ファイルシステムへの頼み（テストは失敗するものに差し替える）
     fs: Fs,
 }
@@ -324,42 +327,61 @@ impl Store {
             .collect();
         // 移して残した `session.json.broken` が今の版なら、それが指す本文も消さない（前の版の zz は今の版を
         // 読めずに移し、本文を残さずに前の版で書く。移したものを戻せば、そのセッションを読める）
-        referenced.extend(self.kept_index_names().iter().cloned());
+        // あるのに読めなければ、どの本文を指すか分からないので、この書き出しでは持ち主の終わった持ち分を消さない
+        // （自分の持ち分は消す。書き出しのたびに増えるので。自分の持ち分を指す `session.json.broken` は、動いている
+        // 間にほかの zz が移したものだけ）
+        let known = match self.kept_index_names() {
+            Some(names) => {
+                referenced.extend(names.iter().cloned());
+                true
+            }
+            None => false,
+        };
         self.ledger.commit(written);
-        self.collect_garbage(&referenced);
+        self.collect_garbage(&referenced, known);
     }
 
-    /// 移して残した `session.json.broken` が指す本文の名前。印（更新時刻・大きさ・inode）が前と同じなら読み直さない
-    /// （書き出しのたびに全部を読んで解読しない）。ない・読めないなら空
-    fn kept_index_names(&mut self) -> &[String] {
+    /// 移して残した `session.json.broken` が指す本文の名前（なければ空）。あるのに読めなければ `None`。
+    /// 印（更新時刻・大きさ・inode）が前と同じなら読み直さない（書き出しのたびに全部を読んで解読しない）
+    fn kept_index_names(&mut self) -> Option<&[String]> {
         let path = broken_path(&self.index);
         let Some(stamp) = crate::file::stamp(&path) else {
             self.kept_index = None;
-            return &[];
+            // ないのか、あるのに調べられないのか
+            return matches!(path.try_exists(), Ok(false)).then_some(&[]);
         };
-        if self
-            .kept_index
-            .as_ref()
-            .is_none_or(|(known, _)| *known != stamp)
-        {
-            // 読めなければ覚えない（次の書き出しで読み直す）
-            self.kept_index = (self.fs.read_kept_index)(&path)
-                .ok()
-                .map(|bytes| (stamp, text_names(&bytes)));
+        let failed_before = matches!(&self.kept_index, Some((known, None)) if *known == stamp);
+        let read_before = matches!(&self.kept_index, Some((known, Some(_))) if *known == stamp);
+        if !read_before {
+            let names = match (self.fs.read_kept_index)(&path) {
+                Ok(bytes) => Some(text_names(&bytes)),
+                Err(error) => {
+                    // 続けて読めないときは書き残さない（書き出しのたびに残さない）
+                    if !failed_before {
+                        log::warn!(
+                            "cannot read {FILE_NAME}.broken, so the saved texts of finished zz are not removed: {error}"
+                        );
+                    }
+                    None
+                }
+            };
+            self.kept_index = Some((stamp, names));
         }
         self.kept_index
             .as_ref()
-            .map_or(&[], |(_, names)| names.as_slice())
+            .and_then(|(_, names)| names.as_deref())
     }
 
     /// 今書いた `session.json` が指さない本文を消す（自分の持ち分と、持ち主の終わった持ち分だけ）。
-    /// 持ち主の終わった持ち分が空になったら、`lock` とフォルダも消す
-    fn collect_garbage(&self, referenced: &HashSet<String>) {
+    /// 持ち主の終わった持ち分が空になったら、`lock` とフォルダも消す。`finished_too` でなければ、持ち主の終わった
+    /// 持ち分には触らない
+    fn collect_garbage(&self, referenced: &HashSet<String>, finished_too: bool) {
         let own = self.owner.as_ref().map(|owner| owner.name.as_str());
         for (dir, name) in owner_folders(&self.folder) {
             if Some(name.as_str()) == own {
                 remove_unreferenced(&dir, &name, referenced);
-            } else if let Some(_lock) = lock_finished(self.fs, &dir)
+            } else if finished_too
+                && let Some(_lock) = lock_finished(self.fs, &dir)
                 && remove_unreferenced(&dir, &name, referenced)
             {
                 let _ = std::fs::remove_file(dir.join(LOCK));

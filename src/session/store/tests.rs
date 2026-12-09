@@ -1061,3 +1061,37 @@ fn texts_are_kept_aside_when_the_index_cannot_be_read() {
     drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 移して残した `session.json.broken` があるのに読めなければ、どの本文を指すか分からないので、その書き出しでは
+/// 持ち主の終わった持ち分の本文を消さない（自分の持ち分は消す）。読めるようになったら、また片付ける
+#[test]
+fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
+    let dir = temp_dir("unreadable-kept-index");
+    let mut finished = Store::new(&dir);
+    finished
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    // session.json.broken が指さないもの
+    let stray = precious.with_file_name("9-1.txt");
+    std::fs::write(&stray, "stray").unwrap();
+    drop(finished);
+    std::fs::rename(dir.join(FILE_NAME), broken_path(&dir.join(FILE_NAME))).unwrap();
+    let mut next = Store::new(&dir);
+    next.fs.read_kept_index = |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    next.persist(&session(vec![untitled(2, live("newer", 2, 1))]))
+        .unwrap();
+    assert!(precious.exists());
+    assert!(stray.exists());
+    assert_eq!(text_files(&dir).len(), 3, "{:?}", text_files(&dir));
+    next.fs.read_kept_index = |path| std::fs::read(path);
+    next.persist(&session(vec![untitled(2, live("newest", 2, 2))]))
+        .unwrap();
+    assert!(precious.exists(), "session.json.broken が指す");
+    assert!(!stray.exists());
+    assert_eq!(text_files(&dir).len(), 2, "{:?}", text_files(&dir));
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}
