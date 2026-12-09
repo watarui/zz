@@ -32,6 +32,8 @@ pub(super) struct Leftover {
     /// 最後に変わった時刻になりうるもの（更新時刻と ctime。持ち分のフォルダは中のファイルの分も、移した本文は
     /// 入っているフォルダの分も）。いちばん新しいもので古さを数える
     pub(super) times: Vec<SystemTime>,
+    /// 持ち分のフォルダなら、集めたときに中にあったファイル（消すのはこれだけ）
+    pub(super) contents: Vec<PathBuf>,
 }
 
 /// 片付けの候補の種類
@@ -101,6 +103,7 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
             path: broken,
             kind: Kind::BrokenIndex,
             times: times(&metadata).collect(),
+            contents: Vec::new(),
         });
     }
     for (dir, owner) in owner_folders(&data_dir.join(BROKEN_FOLDER)) {
@@ -114,6 +117,7 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
                     name: format!("{owner}/{file}"),
                 },
                 times: times(&metadata).chain(times(&folder)).collect(),
+                contents: Vec::new(),
             });
         }
     }
@@ -123,16 +127,19 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
         };
         let mut all_times: Vec<SystemTime> = times(&folder).collect();
         let mut names = Vec::new();
+        let mut contents = Vec::new();
         let mut locked = false;
-        for (_, file, metadata) in files(&dir) {
+        for (path, file, metadata) in files(&dir) {
             locked |= file == LOCK;
             all_times.extend(times(&metadata));
             names.push(format!("{owner}/{file}"));
+            contents.push(path);
         }
         found.push(Leftover {
             path: dir,
             kind: Kind::Owner { names, locked },
             times: all_times,
+            contents,
         });
     }
     found
@@ -189,9 +196,10 @@ fn changed(metadata: &Metadata) -> Option<SystemTime> {
 fn remove(leftover: &Leftover) -> bool {
     let result = match &leftover.kind {
         Kind::BrokenIndex | Kind::Kept { .. } => remove_file(&leftover.path),
-        Kind::Owner { .. } => files(&leftover.path)
-            .into_iter()
-            .try_for_each(|(path, _, _)| remove_file(&path))
+        Kind::Owner { .. } => leftover
+            .contents
+            .iter()
+            .try_for_each(|path| remove_file(path))
             .and_then(|()| std::fs::remove_dir(&leftover.path)),
     };
     match result {
@@ -203,6 +211,11 @@ fn remove(leftover: &Leftover) -> bool {
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        // 集めたあとで持ち分のフォルダに書かれた（使われている）
+        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+            log::info!("an old folder for saved texts was written again, so it is kept");
+            false
+        }
         Err(error) => {
             log::warn!("cannot remove an old leftover of sessions: {error}");
             false

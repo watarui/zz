@@ -17,6 +17,7 @@ fn aged(kind: Kind, age: Duration) -> Leftover {
         path: PathBuf::from("/data/x"),
         kind,
         times: vec![now() - age],
+        contents: Vec::new(),
     }
 }
 
@@ -93,6 +94,7 @@ fn the_newest_time_counts() {
         path: PathBuf::from("/data/x"),
         kind: kept("o/1-1.txt"),
         times: times.iter().map(|&age| now() - age).collect(),
+        contents: Vec::new(),
     };
     // 古い更新時刻のまま、きのう移した
     assert!(!with_times(&[DAY * 365, DAY]).expired(&none, now()));
@@ -239,6 +241,22 @@ fn what_was_just_moved_with_an_old_time_is_not_removed() {
     // 30 日を超えたあとの片付けでは消える
     assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 31), 3);
     assert!(!kept.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 持ち分のフォルダは、集めたときにあったファイルだけを消す（そのあとに書かれたファイルがあれば、フォルダごと
+/// 残る）
+#[test]
+fn an_owner_folder_keeps_files_written_after_it_was_looked_at() {
+    let dir = temp_dir("written-after");
+    let owner = dir.join(TEXT_FOLDER).join("o");
+    write_aged(&owner.join("1-1.txt"), "x", DAY);
+    let found = leftovers(&dir, &dir.join(FILE_NAME));
+    assert_eq!(found.len(), 1, "{found:?}");
+    std::fs::write(owner.join("2-1.txt"), "y").unwrap();
+    assert!(!remove(&found[0]));
+    assert!(!owner.join("1-1.txt").exists());
+    assert!(owner.join("2-1.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
