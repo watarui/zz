@@ -109,6 +109,74 @@ fn minimal_replacement_keeps_whole_characters() {
     assert_eq!(replacement.text, "ũ");
 }
 
+/// 前の [`minimal`]（前後を 1 バイトずつ比べ、後ろは前の同じ所と重ならない長さまで）を写したもの
+fn minimal_byte_by_byte(text: &str, range: Range<usize>, replacement: &str) -> Option<TextEdit> {
+    let old = text.get(range.clone())?;
+    if old == replacement {
+        return None;
+    }
+    let mut prefix = old
+        .bytes()
+        .zip(replacement.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let limit = old.len().min(replacement.len()) - prefix;
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(replacement.bytes().rev())
+        .take(limit)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(old.len() - suffix) {
+        suffix -= 1;
+    }
+    Some(TextEdit {
+        range: range.start + prefix..range.end - suffix,
+        text: replacement
+            .get(prefix..replacement.len() - suffix)?
+            .to_string(),
+    })
+}
+
+/// 同じ所が比べる塊（4 KiB）をまたぐ長さにもなる、短い字の並びの繰り返し（先頭のバイトだけ同じ字 `あ` `い` も入れる）
+fn repeated() -> impl Strategy<Value = String> {
+    ("[ab,\nあい😀]{0,6}", 0usize..1500).prop_map(|(unit, times)| unit.repeat(times))
+}
+
+proptest! {
+    /// 前後の同じ所を塊ずつ比べても、1 バイトずつ比べたときと同じ置き換えになる
+    #[test]
+    fn minimal_is_the_same_as_comparing_byte_by_byte(
+        head in repeated(),
+        old_middle in "[ab,\nあい😀]{0,4}",
+        new_middle in "[ab,\nあい😀]{0,4}",
+        tail in repeated(),
+        before in "[ab\n]{0,3}",
+        after in "[ab\n]{0,3}",
+    ) {
+        let old = format!("{head}{old_middle}{tail}");
+        let text = format!("{before}{old}{after}");
+        let range = before.len()..before.len() + old.len();
+        // 前も後ろも同じ（前の同じ所と後ろの同じ所が重なりうる）
+        let replacement = format!("{head}{new_middle}{tail}");
+        prop_assert_eq!(
+            minimal(&text, range.clone(), &replacement),
+            minimal_byte_by_byte(&text, range.clone(), &replacement)
+        );
+        // 前だけ同じ・後ろだけ同じ
+        for replacement in [format!("{head}{new_middle}"), format!("{new_middle}{tail}")] {
+            prop_assert_eq!(
+                minimal(&text, range.clone(), &replacement),
+                minimal_byte_by_byte(&text, range.clone(), &replacement)
+            );
+        }
+    }
+}
+
 /// 末尾の空のセルは、表にある行では書き足した分を落とすが、新しく足す行では貼った形のまま残す
 #[test]
 fn trailing_empty_cells_are_kept_only_on_added_rows() {

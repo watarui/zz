@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::{CellPos, Delimiter, Sheet, measure, quote, unquote};
+use crate::text::{common_prefix, common_suffix};
 use crate::transform::edit::TextEdit;
 
 /// セルに値を書く。行にない列なら、間を空のセルで埋める。値が同じなら `None`
@@ -596,26 +597,10 @@ fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<TextEdi
     if old == replacement {
         return None;
     }
-    let mut prefix = old
-        .bytes()
-        .zip(replacement.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    // 文字の途中まで同じ（先頭のバイトだけ同じ別の文字）なら、文字の境目まで戻す
-    while !old.is_char_boundary(prefix) {
-        prefix -= 1;
-    }
-    let limit = old.len().min(replacement.len()) - prefix;
-    let mut suffix = old
-        .bytes()
-        .rev()
-        .zip(replacement.bytes().rev())
-        .take(limit)
-        .take_while(|(a, b)| a == b)
-        .count();
-    while !old.is_char_boundary(old.len() - suffix) {
-        suffix -= 1;
-    }
+    // 前後の同じ所は文字の途中では切らない（並べ替えでは範囲が表の全体になるので、塊ずつ比べる）
+    let prefix = common_prefix(old, replacement);
+    // 後ろは前の同じ所より後ろだけで比べる（前と後ろの同じ所が重ならない）
+    let suffix = common_suffix(old.get(prefix..)?, replacement.get(prefix..)?);
     Some(TextEdit {
         range: range.start + prefix..range.end - suffix,
         text: replacement
