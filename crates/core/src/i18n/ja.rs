@@ -340,6 +340,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "この無題のタブの本文を戻せません（残した本文がありません）。空で開きました",
     ),
     (
+        "Cannot restore the text of this untitled tab (the saved text was damaged and is kept in {}), so it is empty",
+        "この無題のタブの本文を戻せません（残した本文が壊れていたので {} に残しました）。空で開きました",
+    ),
+    (
         "Cannot restore the unsaved changes of {} (the saved text is damaged and is kept in {}), so the file on disk is opened",
         "{} の保存していない変更を戻せません（残した本文が壊れています。{} に残しました）。ディスクのファイルを開きました",
     ),
