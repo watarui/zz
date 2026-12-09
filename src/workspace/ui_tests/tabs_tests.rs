@@ -639,6 +639,25 @@ fn a_new_tab_opens_right_after_the_selected_tab(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 4);
 }
 
+/// タブを開いた Event と、返った Effect の行（`tabs.handled`）は debug に書く。ログを捕まえる道具は、GPUI の
+/// テストの中で流す仕事（Action を送って当てるまで）も、同じスレッドで捕まえる
+#[gpui_kit::test]
+fn opening_a_tab_writes_its_event_and_effects_at_debug(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (_, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    let lines = crate::test_support::capture_log(|| act(cx, NewTab));
+    let handled: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("tabs.handled "))
+        .collect();
+    assert_eq!(handled.len(), 1, "{lines:#?}");
+    assert_eq!(handled[0].level, log::Level::Debug);
+    assert_eq!(
+        handled[0].text,
+        "tabs.handled Open(TabId(4)) -> [Show(TabId(4))]"
+    );
+}
+
 /// Vim の検索の強調表示はタブごと。ほかのタブへ持ち込まず、戻れば残っている。`:noh` はそのタブだけ消す
 #[gpui_kit::test]
 fn match_marks_belong_to_their_own_tab(cx: &mut TestAppContext) {

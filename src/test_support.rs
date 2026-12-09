@@ -1,8 +1,12 @@
 //! 画面を出さないテスト（`ui_tests`）が共通に使う補助関数。
 //!
 //! キーを押す・文字を打つ・アクションを送る・要素を押す・クリップボードを読み書きする・描く、と、
-//! 失敗したときに読む状態の要約、本文のカーソルの上下に見えている段の数（Vim の 'scrolloff'）。
+//! 失敗したときに読む状態の要約、本文のカーソルの上下に見えている段の数（Vim の 'scrolloff'）、
+//! ログの行を捕まえる道具（[`capture_log`]）。
 //! 画面ごとの開き方や読み方は、それぞれの `ui_tests` に置く。
+
+use std::cell::RefCell;
+use std::sync::Once;
 
 use gpui_kit::base::input::BufferPoint;
 use gpui_kit::test::TestWindowExt;
@@ -126,6 +130,100 @@ pub fn summary(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Strin
     view.read_with(cx, DocumentView::summary)
 }
 
+/// 捕まえたログの 1 行（[`capture_log`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    pub level: log::Level,
+    /// 行の本文（`<機能>.<出来事> …`。ファイルに書くときの頭の秒・細かさ・出どころは付けない）
+    pub text: String,
+}
+
+/// `run` を動かす間に、このスレッドで zz が書いたログの行を、書いた順に捕まえて返す
+/// （`let lines = capture_log(|| { … });`）。
+///
+/// - `#[gpui_kit::test]` の中の仕事（`cx.run_until_parked` で流すもの）も、テストと同じスレッドで動くので捕まる
+/// - 捕まえるのは zz 自身の行（出どころが `zz` で始まる）の、`trace` までの全部の細かさ
+/// - ほかのスレッドで動くテストの行は混ざらない。捕まえていないスレッドでは、行の書式を作らない
+///   （受け口の `enabled` が断る。[`crate::logger::shape_at`] も作らない）
+/// - 細かさの上限（`log::set_max_level`）はプロセスに 1 つなので、初めて捕まえたときに `trace` にしたままにする。
+///   そのあとは、捕まえていないテストでもログのマクロの引数の式は評価される（書式は作らない）。テストの中で
+///   `log::set_max_level` を呼ばない（並べて動く、捕まえているテストの行が欠ける。ログの引数を求めさせたいテストは、
+///   これで捕まえる）
+/// - 利用者の文字（`zz_core::user_text`）は、テストのビルドでは初めから中身を見せている。捕まえた行の伏せた形を
+///   確かめるのには使えない（それは場面の `never_log` で見る）
+///
+/// 製品のログの受け口（[`crate::logger::init`]）はテストでは入れないので、ぶつからない
+pub fn capture_log(run: impl FnOnce()) -> Vec<LogLine> {
+    INSTALL.call_once(|| {
+        assert!(
+            log::set_logger(&CAPTURE).is_ok(),
+            "テストの中で、ほかのログの受け口がもう入っている"
+        );
+        log::set_max_level(log::LevelFilter::Trace);
+    });
+    let capturing = Capturing::start();
+    run();
+    let lines = CAPTURED.with_borrow_mut(Option::take).unwrap_or_default();
+    drop(capturing);
+    lines
+}
+
+/// テストのログの受け口（[`capture_log`] が初めて呼ばれたときに入れる）
+static CAPTURE: CaptureLog = CaptureLog;
+
+/// 受け口を入れるのは 1 度だけ
+static INSTALL: Once = Once::new();
+
+thread_local! {
+    /// このスレッドで捕まえている間だけ `Some`。行を貯める
+    static CAPTURED: RefCell<Option<Vec<LogLine>>> = const { RefCell::new(None) };
+}
+
+/// このスレッドで捕まえている間。落とすと捕まえ終える（`run` が落ちても、捕まえたままにしない）
+struct Capturing;
+
+impl Capturing {
+    fn start() -> Self {
+        CAPTURED.with_borrow_mut(|captured| {
+            assert!(captured.is_none(), "ログを捕まえている間に、また捕まえた");
+            *captured = Some(Vec::new());
+        });
+        Self
+    }
+}
+
+impl Drop for Capturing {
+    fn drop(&mut self) {
+        CAPTURED.set(None);
+    }
+}
+
+struct CaptureLog;
+
+impl log::Log for CaptureLog {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target().starts_with("zz") && CAPTURED.with_borrow(Option::is_some)
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        // 書式は貯め場所を借りる前に作る（型の Debug がログを書いても、借りたままにならない）
+        let line = LogLine {
+            level: record.level(),
+            text: record.args().to_string(),
+        };
+        CAPTURED.with_borrow_mut(|captured| {
+            if let Some(lines) = captured {
+                lines.push(line);
+            }
+        });
+    }
+
+    fn flush(&self) {}
+}
+
 /// 本文のカーソルの段の上と下に、全部見えている段の数（[`room_at`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Room {
@@ -182,4 +280,59 @@ pub fn room_at(
             top: first,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use log::Level;
+
+    use super::*;
+
+    fn line(level: Level, text: &str) -> LogLine {
+        LogLine {
+            level,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn capture_log_keeps_the_lines_of_this_thread_in_order() {
+        let lines = capture_log(|| {
+            log::debug!("tabs.handled first");
+            log::trace!("input.key keystroke=a");
+            // ほかのスレッドの行は混ざらない
+            std::thread::spawn(|| log::debug!("tabs.handled elsewhere"))
+                .join()
+                .unwrap();
+            log::warn!("history.missed_change");
+        });
+        assert_eq!(
+            lines,
+            [
+                line(Level::Debug, "tabs.handled first"),
+                line(Level::Trace, "input.key keystroke=a"),
+                line(Level::Warn, "history.missed_change"),
+            ]
+        );
+        // 捕まえていない間の行は残らない
+        log::debug!("tabs.handled after");
+        assert_eq!(capture_log(|| {}), []);
+    }
+
+    #[test]
+    fn a_failing_run_does_not_leave_the_thread_capturing() {
+        let failed = std::panic::catch_unwind(|| {
+            capture_log(|| std::panic::resume_unwind(Box::new("わざと落とす")))
+        });
+        assert!(failed.is_err());
+        // 捕まえていない間は、受け口が断る（書式を作らない）
+        let metadata = log::MetadataBuilder::new()
+            .level(Level::Error)
+            .target("zz")
+            .build();
+        assert!(!log::Log::enabled(&CAPTURE, &metadata));
+        // また捕まえられる
+        let lines = capture_log(|| log::info!("tabs.handled again"));
+        assert_eq!(lines, [line(Level::Info, "tabs.handled again")]);
+    }
 }

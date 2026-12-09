@@ -580,4 +580,15 @@ mod tests {
         assert_eq!(shape_at(Level::Trace, &Counted(&calls)), None);
         assert_eq!(calls.get(), 0);
     }
+
+    #[test]
+    fn a_shape_at_a_level_written_is_made() {
+        let mut shaped = None;
+        let lines = crate::test_support::capture_log(|| {
+            shaped = shape_at(Level::Trace, &Some("a"));
+        });
+        assert_eq!(shaped.as_deref(), Some("Some(\"a\")"));
+        // 形を作るだけで、行は書かない
+        assert_eq!(lines, []);
+    }
 }

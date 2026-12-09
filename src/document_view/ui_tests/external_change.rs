@@ -23,7 +23,7 @@ use super::{
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, primary};
+use crate::test_support::{act, capture_log, primary};
 
 /// 止めたときの知らせ（Vim を使っているとき）
 const CHANGED_ELSEWHERE: &str =
@@ -280,13 +280,18 @@ fn forced_saves_read_the_disk_as_often_as_a_plain_save(cx: &mut TestAppContext) 
 /// 止めた保存も、ディスクの印は 1 度だけ取る（ログに書く今の印は、判定に使ったもの）
 #[gpui_kit::test]
 fn a_blocked_save_reads_the_disk_stamp_once(cx: &mut TestAppContext) {
-    // ふだんの起動と同じく info の行を書く細かさにして、ログの引数も求めさせる（テストには書き出し先がないので、
-    // ほかのテストも何も書かない）
-    log::set_max_level(log::LevelFilter::Info);
     let (host, _view, cx) = edited_then_changed_elsewhere(cx);
     let path = Path::new("/w/a.txt");
     let before = host.stamps(path);
-    keys(cx, ":w<enter>");
+    // ログを捕まえて、行の引数も求めさせる（細かさはプロセスに 1 つなので、テストで `log::set_max_level` を
+    // 呼ぶと、ほかのテストが捕まえている行が欠ける）
+    let lines = capture_log(|| keys(cx, ":w<enter>"));
+    assert!(
+        lines.iter().any(|line| line
+            .text
+            .starts_with("external_change.save_refused name=a.txt ")),
+        "{lines:#?}"
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(host.stamps(path) - before, 1);
 }
