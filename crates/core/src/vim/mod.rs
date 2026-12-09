@@ -385,6 +385,17 @@ impl Vim {
         self.mode.visual().map(|visual| visual.head)
     }
 
+    /// 今の行に印（行の背景と行番号の色）を付けるか。Visual の選択が画面に残っている間
+    /// （Visual モードと、Visual から開いたコマンドライン）は付けない。
+    ///
+    /// エディタコンポーネントは選択の終わりの行を今の行として塗る。Visual の選択の終わりはカーソルの行とは
+    /// 限らない（行単位の選択の終わりは次の行の頭、上へ伸ばした選択の終わりは起点の側）ので、塗るとカーソルと
+    /// 違う行に印が付く。選択の色で範囲は見えているので、選択が見えている間は印を出さない
+    #[must_use]
+    pub fn marks_current_line(&self) -> bool {
+        !self.mode.shows_visual_selection()
+    }
+
     /// 記録中のマクロのレジスタ（`qa` のあとなら `a`）。ステータスバーに出す
     #[must_use]
     pub fn recording_macro(&self) -> Option<char> {

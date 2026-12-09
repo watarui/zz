@@ -40,7 +40,7 @@ use gpui_kit::{
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
-use zz_core::vim::{ModeKind, ScreenPosition};
+use zz_core::vim::{ScreenPosition, Vim};
 
 use super::DocumentView;
 use crate::highlight::{self, ColumnColors};
@@ -840,11 +840,10 @@ impl DocumentView {
         .into_any_element()
     }
 
-    /// 今の行に印（背景と行番号の色）を付けるか。Vim のモードで決まり（[`ModeKind::marks_current_line`]。Visual の
-    /// 間は付けない）、Vim を使わないときはいつも付ける
+    /// 今の行に印（背景と行番号の色）を付けるか。Vim が決め（[`Vim::marks_current_line`]。Visual の選択が画面に
+    /// 残っている間は付けない）、Vim を使わないときはいつも付ける
     pub(super) fn marks_current_line(&self) -> bool {
-        self.active_vim_mode()
-            .is_none_or(ModeKind::marks_current_line)
+        self.active_vim().is_none_or(Vim::marks_current_line)
     }
 
     /// 今の行の印の色。付けないときは、背景を塗らず、行番号はほかの行と同じ色（どちらも上流のエディタコンポーネントの

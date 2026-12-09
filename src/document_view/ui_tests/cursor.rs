@@ -182,6 +182,36 @@ fn visual_modes_leave_the_current_line_unmarked(cx: &mut TestAppContext) {
     }
 }
 
+/// Visual から開いたコマンドライン（`Vj:` で範囲を打つ間・`vj/` で探す間）も、選択が画面に残っているので今の行の
+/// 印を出さない。Esc で Visual に戻っても出さず、Normal に戻ると（もう一度の Esc・`:` の Enter）出す
+#[gpui_kit::test]
+fn the_command_line_from_visual_mode_leaves_the_current_line_unmarked(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\ngh\n", |_| {});
+    let (marked, _) = current_line(&view, cx);
+    for opened in ["Vj:", "vj/", "<c-v>j?"] {
+        keys(cx, opened);
+        assert_eq!(mode(&view, cx), ModeKind::CommandLine, "{opened}");
+        let (unmarked, restyled) = current_line(&view, cx);
+        assert_eq!(unmarked.background, None, "{opened}");
+        assert_ne!(unmarked.number, marked.number, "{opened}");
+        assert!(restyled, "{opened}");
+        keys(cx, "<esc>");
+        assert_ne!(mode(&view, cx), ModeKind::Normal, "{opened}");
+        assert_eq!(current_line(&view, cx).0.background, None, "{opened}");
+        keys(cx, "<esc>");
+        assert_eq!(current_line(&view, cx), (marked, false), "{opened}");
+    }
+    keys(cx, "Vj:");
+    assert_eq!(current_line(&view, cx).0.background, None);
+    keys(cx, "<enter>");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(current_line(&view, cx), (marked, false));
+    // Normal から開いたコマンドラインでは、今までどおり出す
+    keys(cx, ":");
+    assert_eq!(current_line(&view, cx), (marked, false));
+    keys(cx, "<esc>");
+}
+
 /// Vim を使わないときは、選んでいても今の行の印を出す
 #[gpui_kit::test]
 fn selecting_without_vim_keeps_the_current_line_marked(cx: &mut TestAppContext) {

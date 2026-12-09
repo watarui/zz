@@ -132,6 +132,19 @@ impl Mode {
             _ => None,
         }
     }
+
+    /// Visual の選択が画面に残っているか: Visual モード（キーを待っている途中も）と、Visual モードから開いた
+    /// コマンドライン（`Vjj:` で範囲を打つ間・`v/` で探す間。閉じると Visual に戻るか、`:` を確定して Normal へ）
+    pub fn shows_visual_selection(&self) -> bool {
+        matches!(
+            self,
+            Self::Visual(_)
+                | Self::CommandLine(CommandLine {
+                    visual: Some(_),
+                    ..
+                })
+        )
+    }
 }
 
 /// 改行で終わるテキストの後ろの空の行（終わりの空の行）を、行として覚えているか。キーなどを受けるたびに、その
