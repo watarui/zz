@@ -752,7 +752,8 @@ fn returning_reloads_a_previewed_markdown_tab(cx: &mut TestAppContext) {
 }
 
 /// 言語のメニューで選んだ言語は、中身が変わった読み直し（戻ったとき・`:e!`・文字コードを指定して開き直す）でも
-/// 保つ（読み直しは編集ではない。ファイルの名前と中身から決め直さない）
+/// 保つ（読み直しは編集ではない。ファイルの名前と中身から決め直さない）。決め直すのは、今の言語がファイルの名前と
+/// 読み直す前の中身から決めたものと同じとき（[`reloading_detects_the_language_again_unless_chosen`]）
 #[gpui_kit::test]
 fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
     use zz_core::app::document::{DocumentEvent, LanguageChoice};
@@ -792,6 +793,27 @@ fn reloading_keeps_the_chosen_language(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "{\"a\": 4}\n");
     assert_eq!(language(&view, cx), "JSON");
+}
+
+/// 言語を選んでいなければ（今の言語がファイルの名前と読み直す前の中身から決めたもの）、読み直した中身から決め直す:
+/// 拡張子のない空のファイルに、ほかで `#!/usr/bin/env python` が書かれたら Python にする（戻ったとき・`:e!`）
+#[gpui_kit::test]
+fn reloading_detects_the_language_again_unless_chosen(cx: &mut TestAppContext) {
+    fn language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |view, _| view.document.language().name().to_string())
+    }
+
+    let host = Arc::new(MemoryHost::default().with_file("/w/script", ""));
+    let (view, cx) = open_in(cx, &host, "/w/script", |_| {});
+    assert_eq!(language(&view, cx), "Plain Text");
+    host.write_file("/w/script", "#!/usr/bin/env python\nprint(1)\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "#!/usr/bin/env python\nprint(1)\n");
+    assert_eq!(language(&view, cx), "Python");
+
+    host.write_file("/w/script", "print(2)\n");
+    keys(cx, ":e!<enter>");
+    assert_eq!(language(&view, cx), "Plain Text");
 }
 
 /// 読み取り専用のタブも、変更がなければ読み直す（読み直しは編集ではない）。読み取り専用のまま

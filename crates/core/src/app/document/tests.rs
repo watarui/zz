@@ -295,6 +295,7 @@ fn load_file() {
             path: PathBuf::from("/tmp/x.csv"),
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
             language: language("CSV"),
+            detected_before: Language::default(),
             disk: None,
             reading: ASKED,
         },
@@ -344,6 +345,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
             path: PathBuf::from("/tmp/a.txt"),
             document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
             language: language("Plain Text"),
+            detected_before: Language::default(),
             disk: None,
             reading: ASKED,
         },
@@ -669,6 +671,7 @@ fn reading_again_decides_the_size_again() {
                 path: PathBuf::from("/tmp/a.txt"),
                 document: decoded(text),
                 language: language("Plain Text"),
+                detected_before: Language::default(),
                 disk: None,
                 reading: ASKED,
             },
@@ -700,6 +703,7 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
                 path: PathBuf::from(path),
                 document: decoded(text),
                 language: Languages::builtin().detect(path, text),
+                detected_before: Language::default(),
                 disk: None,
                 reading: ASKED,
             },
@@ -981,6 +985,7 @@ fn only_the_first_git_read_after_opening_decides() {
         path: PathBuf::from("/repo/a.txt"),
         document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
         language: language("Plain Text"),
+        detected_before: Language::default(),
         disk: None,
         reading: ASKED,
     };
@@ -1221,6 +1226,7 @@ fn loading_bumps_the_generation() {
             path: PathBuf::from("/tmp/x.txt"),
             document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
             language: language("Plain Text"),
+            detected_before: Language::default(),
             disk: None,
             reading: ASKED,
         },
@@ -1479,6 +1485,7 @@ fn reloaded_with(disk: Option<DiskStamp>) -> DocumentEvent {
         path: PathBuf::from("/tmp/a.txt"),
         document: loaded("xyz\n", TextEncoding::Utf8, LineEnding::Lf),
         language: Language::default(),
+        detected_before: Language::default(),
         disk,
         reading: ASKED,
     }
@@ -1814,6 +1821,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         path: PathBuf::from("/tmp/a.txt"),
         document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
         language: language("Plain Text"),
+        detected_before: Language::default(),
         disk: Some(stamp(2, 9)),
         reading,
     };
@@ -1896,6 +1904,31 @@ fn the_kept_cursor_counts_bytes_from_the_line_start() {
     assert_eq!(KeptCursor::at(&text, 99, false), kept(2, 0));
 }
 
+/// 読み直したときの言語: 今の言語がファイルの名前と読む前の中身から決めたものと同じなら、読んだ中身から決めたものに
+/// する（`#!` を書き足されたなど）。違えば（言語のメニューで選んだ）今の言語を保つ
+#[test]
+fn reading_again_detects_the_language_again_unless_chosen() {
+    let again = |detected_before: &str| DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/script"),
+        document: loaded(
+            "#!/usr/bin/env python\n",
+            TextEncoding::Utf8,
+            LineEnding::Lf,
+        ),
+        language: language("Python"),
+        detected_before: language(detected_before),
+        disk: None,
+        reading: ASKED,
+    };
+    let mut detected = from_file("/tmp/script", &decoded(""));
+    detected.handle(again("Plain Text"), &config());
+    assert_eq!(detected.language().name(), "Python");
+    let mut chosen = from_file("/tmp/script", &decoded(""));
+    chosen.handle(DocumentEvent::SetLanguage(language("Rust")), &config());
+    chosen.handle(again("Plain Text"), &config());
+    assert_eq!(chosen.language().name(), "Rust");
+}
+
 /// 読み直したテキストが今のものと同じなら（`touch` だけ）、置き換えも知らせもせず、印と付帯情報だけを読んだものに
 /// する（次の保存は止めない）。言語はそのまま。次に届く変化は利用者の編集
 #[test]
@@ -1950,6 +1983,7 @@ fn same_text_read_again(
         path: PathBuf::from("/tmp/a.txt"),
         document: loaded("abc\n", encoding, line_ending),
         language: Language::default(),
+        detected_before: Language::default(),
         disk: Some(disk),
         reading: Reading::Unchanged,
     }

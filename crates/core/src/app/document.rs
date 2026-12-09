@@ -240,9 +240,11 @@ pub enum DocumentEvent {
     Loaded {
         path: PathBuf,
         document: DecodedFile,
-        /// 言語（言語の一覧は Shell が持つ）。読み直したときは今の言語（言語のメニューで選んだものも保つ。ファイルの
-        /// 名前と中身から決め直さない）
+        /// ファイルの名前と読んだ中身から Shell が決めた言語（言語の一覧は Shell が持つ）
         language: Language,
+        /// ファイルの名前と読む前の中身から Shell が決めた言語。今の言語がこれと違えば（言語のメニューで選んだ）、
+        /// 読み直しても今の言語を保つ。同じなら `language` にする（`#!` を書き足されたなど）
+        detected_before: Language,
         /// 読む前に取ったディスクの印（取れなければ `None`）
         disk: Option<DiskStamp>,
         /// 何のために読んだか（読んだあとのカーソルと知らせが変わる）
@@ -1118,14 +1120,12 @@ impl Document {
             DocumentEvent::TextChanged(revision) => {
                 self.generation += 1;
                 self.revision = revision;
+                // 元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる（ファイルと同じ中身）
+                if self.saved == Some(revision) {
+                    self.emptied_newline.forget();
+                }
                 match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
-                    ChangeSource::Edit => {
-                        // 元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる（ファイルと同じ中身）
-                        if self.saved == Some(revision) {
-                            self.emptied_newline.forget();
-                        }
-                        vec![Highlight, Persist]
-                    }
+                    ChangeSource::Edit => vec![Highlight, Persist],
                     // 読み直した中身はファイルと同じ。読み込んだときに、ハイライトと書き出しは頼んである
                     ChangeSource::Reload => {
                         self.saved = Some(revision);
@@ -1141,9 +1141,13 @@ impl Document {
                 path,
                 document,
                 language,
+                detected_before,
                 disk,
                 reading,
-            } => self.loaded(path, document, language, disk, reading, config),
+            } => {
+                let language = self.language_after_reading(language, &detected_before);
+                self.loaded(path, document, language, disk, reading, config)
+            }
             DocumentEvent::Returned { disk, can_redo } => self.returned(disk, can_redo, config),
             DocumentEvent::Saved {
                 path,
@@ -1325,6 +1329,16 @@ impl Document {
                 after,
             ])
             .collect()
+    }
+
+    /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
+    /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ
+    fn language_after_reading(&self, detected: Language, detected_before: &Language) -> Language {
+        if self.language == *detected_before {
+            detected
+        } else {
+            self.language.clone()
+        }
     }
 
     /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ

@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{DiskStamp, DiskTicket, DocumentEvent, KeptCursor, Reading};
 use zz_core::encoding::DecodedFile;
+use zz_core::text::{TextSource as _, line_end};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
@@ -143,14 +144,19 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 同じファイルを読み直すだけなので、言語はそのまま（言語のメニューで選んだものも保つ）。ファイルの名前と
-        // 中身から決め直さない
-        let language = self.document.language().clone();
+        // 言語は、ファイルの名前と読んだ中身から決めたものと、読む前の中身から決めたもの（中身で見るのは 1 行目
+        // だけ）を渡し、どちらにするかは付帯情報が決める（言語のメニューで選んだものは保つ）
+        let language = crate::languages::detect(&path, &document.text);
+        let detected_before = {
+            let text = RopeText(self.editor.read(cx).text());
+            crate::languages::detect(&path, &text.slice(0..line_end(&text, 0)))
+        };
         self.send_document(
             DocumentEvent::Loaded {
                 path,
                 document,
                 language,
+                detected_before,
                 disk,
                 reading,
             },
