@@ -13,6 +13,8 @@
 
 use std::path::PathBuf;
 
+use zz_core::config::TabStyle;
+
 gpui_kit::actions!(
     zz,
     [
@@ -184,6 +186,13 @@ pub const FILTER_CONTEXT: &str = "TableFilter";
 
 /// 表の並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
 pub const SORT_CONTEXT: &str = "TableSort";
+
+/// タブバーのスタイルを選ぶ（タブの右クリックメニューの項目ごとにスタイルを持つ。このウインドウの間だけ）
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = zz, no_json)]
+pub struct ChooseTabStyle {
+    pub style: TabStyle,
+}
 
 /// 最近使ったファイルを開く（メニューの項目ごとにパスを持つ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]

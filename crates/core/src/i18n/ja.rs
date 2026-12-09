@@ -697,6 +697,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "First tab (with a count, the tab of that number)",
         "最初のタブ（回数でその番号のタブ）",
     ),
+    ("Flexible", "短く（flexible）"),
     ("Folder of the current file", "今のファイルのフォルダ"),
     ("Format the lines", "行を整形する"),
     (
@@ -712,6 +713,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の中の、次に打つ文字の手前まで進む",
     ),
     ("Freeze Columns up to Here", "ここまでの列を固定"),
+    ("Full", "そのまま（full）"),
     (
         "Go back to an older place in the jump list",
         "ジャンプリストを古い位置へ戻る",
@@ -1060,6 +1062,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Middle of the line (with a count, that percentage of its width)",
         "行の真ん中（回数があれば、幅のその割合の所）",
     ),
+    ("Minimal", "もっと短く（minimal）"),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
@@ -1839,6 +1842,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Markdown を zz のプレビューに切り替える",
     ),
     ("Tab", "タブ"),
+    ("Tab Bar Style", "タブバーのスタイル"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
     (
         "Tab is the same key as `Ctrl-I`: in Normal mode it goes forward in the jump list",

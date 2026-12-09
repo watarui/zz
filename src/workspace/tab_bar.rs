@@ -37,6 +37,8 @@ use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
 use zz_core::config::TabStyle;
 
+use crate::actions::ChooseTabStyle;
+
 use super::tab_slot::TabSlot;
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
@@ -448,21 +450,7 @@ impl Workspace {
             pinned: tab_queries::pin_of(self.tabs.tabs(), self.tabs.selected()) == Pin::Pinned,
             has_path: self.selected_path(cx).is_some(),
         };
-        tab_menu(clicked)
-            .into_iter()
-            .fold(NativeMenu::new(), |menu, entry| match entry {
-                MenuEntry::Item {
-                    label,
-                    action,
-                    look,
-                } => match look {
-                    Look::Plain => menu.menu(label, action),
-                    Look::Checked => menu.menu_with_check(label, true, action),
-                    Look::Disabled => menu.menu_with_disabled(label, true, action),
-                },
-                MenuEntry::Separator => menu.separator(),
-            })
-            .show(position, window, cx);
+        native_menu(tab_menu(clicked, self.tab_style())).show(position, window, cx);
     }
 }
 
@@ -480,7 +468,31 @@ enum MenuEntry {
         action: Box<dyn Action>,
         look: Look,
     },
+    /// 入れ子のメニュー（タブバーのスタイル）
+    Submenu {
+        label: &'static str,
+        entries: Vec<MenuEntry>,
+    },
     Separator,
+}
+
+/// 並びを OS のメニューにする
+fn native_menu(entries: Vec<MenuEntry>) -> NativeMenu {
+    entries
+        .into_iter()
+        .fold(NativeMenu::new(), |menu, entry| match entry {
+            MenuEntry::Item {
+                label,
+                action,
+                look,
+            } => match look {
+                Look::Plain => menu.menu(label, action),
+                Look::Checked => menu.menu_with_check(label, true, action),
+                Look::Disabled => menu.menu_with_disabled(label, true, action),
+            },
+            MenuEntry::Submenu { label, entries } => menu.submenu(label, native_menu(entries)),
+            MenuEntry::Separator => menu.separator(),
+        })
 }
 
 /// 項目の見せ方
@@ -505,8 +517,8 @@ impl Clicked {
 }
 
 /// タブの右クリックメニューの並び: まとまり（ピン留め・閉じる・ファイル）の順に、間に区切りを入れ、
-/// まとまりの中はコマンドの表の順
-fn tab_menu(clicked: Clicked) -> Vec<MenuEntry> {
+/// まとまりの中はコマンドの表の順。終わりに、タブバーのスタイル（今の `style` に印）の入れ子のメニュー
+fn tab_menu(clicked: Clicked, style: TabStyle) -> Vec<MenuEntry> {
     let commands = registry::commands();
     let mut entries = Vec::new();
     for group in [TabMenuGroup::Pin, TabMenuGroup::Close, TabMenuGroup::File] {
@@ -525,7 +537,32 @@ fn tab_menu(clicked: Clicked) -> Vec<MenuEntry> {
             })
         }));
     }
+    entries.push(MenuEntry::Separator);
+    entries.push(MenuEntry::Submenu {
+        label: t(zz_core::text!("Tab Bar Style")),
+        entries: style_menu(style),
+    });
     entries
+}
+
+/// タブバーのスタイルを選ぶ項目（名前は設定の値と同じ。今のスタイルに印）
+fn style_menu(current: TabStyle) -> Vec<MenuEntry> {
+    [
+        (TabStyle::Full, zz_core::text!("Full")),
+        (TabStyle::Flexible, zz_core::text!("Flexible")),
+        (TabStyle::Minimal, zz_core::text!("Minimal")),
+    ]
+    .into_iter()
+    .map(|(style, label)| MenuEntry::Item {
+        label: t(label),
+        action: Box::new(ChooseTabStyle { style }),
+        look: if style == current {
+            Look::Checked
+        } else {
+            Look::Plain
+        },
+    })
+    .collect()
 }
 
 /// マウスを載せると、全部の名前を出す（ファイルならフルパス。ホームフォルダの下は `~/…`）。
@@ -604,7 +641,7 @@ mod tests {
             .collect();
         placed.sort_unstable();
         for clicked in every_clicked() {
-            let entries = tab_menu(clicked);
+            let entries = tab_menu(clicked, TabStyle::Full);
             let mut shown: Vec<&str> = Vec::new();
             let mut labels = std::collections::BTreeSet::new();
             for entry in &entries {
@@ -633,7 +670,7 @@ mod tests {
     #[test]
     fn the_tab_menu_reopens_a_closed_tab() {
         for clicked in every_clicked() {
-            let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked)
+            let close_group: Vec<(&str, &str, Look)> = tab_menu(clicked, TabStyle::Full)
                 .iter()
                 .skip_while(|entry| !matches!(entry, MenuEntry::Separator))
                 .skip(1)
@@ -644,7 +681,7 @@ mod tests {
                         action,
                         look,
                     } => Some((*label, action.name(), *look)),
-                    MenuEntry::Separator => None,
+                    MenuEntry::Submenu { .. } | MenuEntry::Separator => None,
                 })
                 .collect();
             assert_eq!(
@@ -656,6 +693,61 @@ mod tests {
                 )),
                 "{clicked:?}: {close_group:?}"
             );
+        }
+    }
+
+    /// どのタブのメニューでも、終わりにタブバーのスタイルの入れ子のメニューがあり、3 つのスタイルを選べる
+    /// （今のスタイルに印）
+    #[test]
+    fn the_tab_menu_ends_with_the_tab_bar_styles() {
+        for style in [TabStyle::Full, TabStyle::Flexible, TabStyle::Minimal] {
+            for clicked in every_clicked() {
+                let entries = tab_menu(clicked, style);
+                let submenu = match entries.last() {
+                    Some(MenuEntry::Submenu { label, entries }) => Some((*label, entries)),
+                    _ => None,
+                };
+                let (label, entries) = submenu.expect("the last entry is a submenu");
+                assert_eq!(label, "Tab Bar Style");
+                let choices: Vec<Option<(&str, Option<TabStyle>, Look)>> = entries
+                    .iter()
+                    .map(|entry| match entry {
+                        MenuEntry::Item {
+                            label,
+                            action,
+                            look,
+                        } => Some((
+                            *label,
+                            action
+                                .as_any()
+                                .downcast_ref::<ChooseTabStyle>()
+                                .map(|action| action.style),
+                            *look,
+                        )),
+                        MenuEntry::Submenu { .. } | MenuEntry::Separator => None,
+                    })
+                    .collect();
+                let look = |choice| {
+                    if choice == style {
+                        Look::Checked
+                    } else {
+                        Look::Plain
+                    }
+                };
+                assert_eq!(
+                    choices,
+                    [
+                        Some(("Full", Some(TabStyle::Full), look(TabStyle::Full))),
+                        Some((
+                            "Flexible",
+                            Some(TabStyle::Flexible),
+                            look(TabStyle::Flexible)
+                        )),
+                        Some(("Minimal", Some(TabStyle::Minimal), look(TabStyle::Minimal))),
+                    ],
+                    "{clicked:?}"
+                );
+            }
         }
     }
 

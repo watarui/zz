@@ -908,6 +908,11 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
                 this.cycle_tab_style(cx);
             }))
+            .on_action(
+                cx.listener(|this, action: &actions::ChooseTabStyle, _, cx| {
+                    this.choose_tab_style(action.style, cx);
+                }),
+            )
             // 終了。閉じてよければ、アプリの受け口（終了する）に渡す。確かめるときは、答えを待って
             // ウインドウを閉じる（ウインドウがなくなればアプリは終わる）
             .on_action(cx.listener(|this, _: &Quit, window, cx| {

@@ -17,14 +17,16 @@ use gpui_kit::{
     TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use zz_core::app::tabs::Pin;
-use zz_core::config::AppConfig;
+use zz_core::config::{AppConfig, TabStyle};
 
 use super::super::Workspace;
 use super::{
-    act, empty_tabs, open, open_path, open_wrapped, pinned, render, selected, selected_path,
-    session, tab_ids, untitled, wait_for_persist,
+    act, empty_tabs, last_notice, open, open_path, open_wrapped, pinned, render, selected,
+    selected_path, session, tab_ids, untitled, wait_for_persist,
 };
-use crate::actions::{CloseTab, CopyPath, ReopenClosedTab, SelectLastTab, SelectTab2, TogglePin};
+use crate::actions::{
+    ChooseTabStyle, CloseTab, CopyPath, ReopenClosedTab, SelectLastTab, SelectTab2, TogglePin,
+};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{click, clipboard, set_clipboard};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -270,6 +272,45 @@ fn choose_from_os_tab_menu(cx: &mut VisualTestContext, index: usize, action: &dy
         window.dispatch_action(action.boxed_clone(), cx);
     });
     cx.run_until_parked();
+}
+
+/// タブの右クリックメニューの「Tab Bar Style」で選ぶと、タブバーのスタイルが変わる（選んでいないタブの名前が短くなる）
+#[gpui_kit::test]
+fn the_os_menu_of_a_tab_chooses_the_tab_bar_style(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/very-long-file-name.rs", "")
+            .with_file("/w/a.md", ""),
+    );
+    let (workspace, cx) = open_wrapped(cx, &host, None, AppConfig::default(), |workspace, _, _| {
+        OsMenuWindow(workspace)
+    });
+    open_path(&workspace, cx, "/w/very-long-file-name.rs");
+    open_path(&workspace, cx, "/w/a.md");
+    let labels = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.read_with(cx, Workspace::tab_labels)
+    };
+    let before = labels(&workspace, cx);
+    let index = before
+        .iter()
+        .position(|label| label == "a.md")
+        .expect("a.md is open");
+    choose_from_os_tab_menu(
+        cx,
+        index,
+        &ChooseTabStyle {
+            style: TabStyle::Minimal,
+        },
+    );
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Tab bar style: minimal")
+    );
+    let after = labels(&workspace, cx);
+    assert!(
+        after.iter().any(|label| label.contains('…')),
+        "{before:?} → {after:?}"
+    );
 }
 
 /// 選んでいないタブを右クリックして OS のメニューで「Copy Path」を選ぶと、そのタブのパスをコピーする
