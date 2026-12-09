@@ -108,6 +108,7 @@ use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 use crate::actions::{PREVIEW_CONTEXT, TABLE_CONTEXT};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
+use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
 use cursor::Blink;
 use editor::editor_background;
@@ -854,21 +855,21 @@ impl DocumentView {
     /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイドのアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
-            .on_action(cx.listener(Self::open_find))
-            .on_action(cx.listener(Self::open_replace))
-            .on_action(cx.listener(Self::close_find))
-            .on_action(cx.listener(Self::find_next))
-            .on_action(cx.listener(Self::find_previous))
-            .on_action(cx.listener(Self::use_selection_for_find))
-            .on_action(cx.listener(Self::select_next_occurrence))
-            .on_action(cx.listener(Self::format_json))
-            .on_action(cx.listener(Self::compact_json))
-            .on_action(cx.listener(Self::toggle_soft_wrap))
-            .on_action(cx.listener(Self::toggle_line_numbers))
-            .on_action(cx.listener(Self::toggle_invisibles))
-            .on_action(cx.listener(Self::toggle_highlight))
-            .on_action(cx.listener(Self::toggle_read_only))
-            .on_action(cx.listener(Self::toggle_preview))
-            .on_action(cx.listener(Self::toggle_key_guide))
+            .on_command(cx.listener(Self::open_find))
+            .on_command(cx.listener(Self::open_replace))
+            .on_command(cx.listener(Self::close_find))
+            .on_command(cx.listener(Self::find_next))
+            .on_command(cx.listener(Self::find_previous))
+            .on_command(cx.listener(Self::use_selection_for_find))
+            .on_command(cx.listener(Self::select_next_occurrence))
+            .on_command(cx.listener(Self::format_json))
+            .on_command(cx.listener(Self::compact_json))
+            .on_command(cx.listener(Self::toggle_soft_wrap))
+            .on_command(cx.listener(Self::toggle_line_numbers))
+            .on_command(cx.listener(Self::toggle_invisibles))
+            .on_command(cx.listener(Self::toggle_highlight))
+            .on_command(cx.listener(Self::toggle_read_only))
+            .on_command(cx.listener(Self::toggle_preview))
+            .on_command(cx.listener(Self::toggle_key_guide))
     }
 }

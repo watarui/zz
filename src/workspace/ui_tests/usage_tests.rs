@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use gpui_kit::base::input::Copy;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Access, Override};
 use zz_core::app::usage::{UsageSection, UsageTotals};
@@ -19,9 +20,9 @@ use super::{
     PaletteScope, act, file, input, last_notice, open_path, open_with, palette_open, press,
     selected, selected_document_text, session, shown, tab_ids, with_vim, without_vim,
 };
-use crate::actions::{SelectTab1, ToggleCommandPalette};
+use crate::actions::{Save, SelectTab1, ToggleCommandPalette};
 use crate::host::memory::{MemoryHost, USAGE_TODAY};
-use crate::test_support::keys;
+use crate::test_support::{keys, primary};
 use crate::workspace::Workspace;
 
 /// 表の見出し（テストは英語で動く）
@@ -210,7 +211,8 @@ fn show_usage_writes_back_the_counts_and_opens_the_table(cx: &mut TestAppContext
     );
 }
 
-/// 続けて開いても、中身が同じならそのタブへ移る（新しく開かない）。書き戻すものがなくても数え始めた日は入る
+/// 続けて開いても、中身が同じならそのタブへ移る（新しく開かない）。書き戻すものがなくても数え始めた日は入る。
+/// パレットから開くとパレットと表のコマンドが数えられて中身が変わるので、2 回目は数えずに直に開く
 #[gpui_kit::test]
 fn showing_the_same_usage_again_goes_to_its_tab(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
@@ -221,12 +223,17 @@ fn showing_the_same_usage_again_goes_to_its_tab(cx: &mut TestAppContext) {
     assert_eq!(host.usage().since(), Some(USAGE_TODAY));
     act(cx, SelectTab1);
     assert_ne!(selected(&workspace, cx), usage);
-    show_usage(cx);
+    forget(cx);
+    let open_usage = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.update_in(cx, Workspace::open_usage);
+        cx.run_until_parked();
+    };
+    open_usage(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx).len(), 2);
     assert_eq!(selected(&workspace, cx), usage);
     // 数が変われば中身も変わるので、新しいタブで開く
     count(cx, &[CommandId::NewTab], &[]);
-    show_usage(cx);
+    open_usage(&workspace, cx);
     assert_eq!(tab_ids(&workspace, cx).len(), 3);
     assert_ne!(selected(&workspace, cx), usage);
 }
@@ -413,4 +420,73 @@ fn double_shift_counts_as_search_everywhere(cx: &mut TestAppContext) {
         tallied(cx).count(UsageSection::App, "palette.search_everywhere"),
         1
     );
+}
+
+/// アプリのコマンドは受け口で数える: キー・メニュー（メニューは Action を送るだけなので、ここでは直に送る）・
+/// パレット・`<Leader>` のどれから走らせても、1 回の操作で 1 回（パレットで選んだものも 2 回にならない）。
+/// `<Leader>` とそのあとのキーは Vim のキーとして数えない
+#[gpui_kit::test]
+fn app_commands_are_counted_once_from_every_entrance(cx: &mut TestAppContext) {
+    let (host, workspace, cx) = open_file(cx, "/w/a.txt", "abc\n");
+    keys(cx, "x");
+    forget(cx);
+    press(cx, &primary("s"));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    assert_eq!(
+        section(&tallied(cx), UsageSection::App),
+        ["\"file.save\" = 1"]
+    );
+    act(cx, Save);
+    assert_eq!(
+        section(&tallied(cx), UsageSection::App),
+        ["\"file.save\" = 2"]
+    );
+    act(cx, ToggleCommandPalette);
+    input(cx, "file: save");
+    press(cx, "enter");
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(
+        section(&tallied(cx), UsageSection::App),
+        ["\"file.save\" = 3", "\"palette.commands\" = 1"]
+    );
+    forget(cx);
+    keys(cx, "<space><space>");
+    assert!(shown(&workspace, cx, |scope| matches!(
+        scope,
+        PaletteScope::Everywhere
+    )));
+    let totals = tallied(cx);
+    assert_eq!(
+        section(&totals, UsageSection::App),
+        ["\"palette.search_everywhere\" = 1"]
+    );
+    assert_eq!(section(&totals, UsageSection::Vim), Vec::<String>::new());
+}
+
+/// 受け口が上流のコンポーネントにあるコマンド（すべて選択・コピー）は数えない
+#[gpui_kit::test]
+fn commands_handled_upstream_are_not_counted(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![file(1, "/w/a.txt")], 1)),
+        without_vim(),
+    );
+    forget(cx);
+    press(cx, &primary("a"));
+    press(cx, &primary("c"));
+    act(cx, Copy);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("abc\n"), "コピーは効いた");
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    let totals = tallied(cx);
+    for part in [
+        UsageSection::App,
+        UsageSection::Ex,
+        UsageSection::SheetEx,
+        UsageSection::Vim,
+    ] {
+        assert_eq!(section(&totals, part), Vec::<String>::new(), "{part:?}");
+    }
 }

@@ -59,6 +59,7 @@ use crate::actions::{
     FocusPreviousFindField, OpenFind, OpenReplace, UseSelectionForFind,
 };
 use crate::i18n::{t, tf};
+use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
 
 /// 検索語・置換文字列の入力欄を包む要素の ID（押してフォーカスを移すテストに使う）
@@ -817,10 +818,10 @@ impl FindBarView {
                 // 場面が `find-bar.<ボタンの id>`（`find-bar.replace-all` など）で押す所を探すときの、コンポーネントの名前
                 .id("find-bar")
                 .key_context(FIND_BAR_CONTEXT)
-                .on_action(cx.listener(|this, _: &FocusNextFindField, window, cx| {
+                .on_command(cx.listener(|this, _: &FocusNextFindField, window, cx| {
                     this.find.move_field(window, cx);
                 }))
-                .on_action(cx.listener(|this, _: &FocusPreviousFindField, window, cx| {
+                .on_command(cx.listener(|this, _: &FocusPreviousFindField, window, cx| {
                     this.find.move_field(window, cx);
                 }))
                 .flex_none()

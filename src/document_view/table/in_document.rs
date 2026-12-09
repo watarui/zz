@@ -42,6 +42,7 @@ use crate::document_view::key_input::key_input;
 use crate::document_view::notices::Severity;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 use crate::i18n::t;
+use crate::registry::OnCommand as _;
 
 impl DocumentView {
     /// 表表示にしているか
@@ -394,7 +395,7 @@ impl DocumentView {
     ) -> Div {
         use {Order::Ascending as Up, Order::Descending as Down};
         fn on<A: Action>(element: Div, op: TableOp, cx: &mut Context<DocumentView>) -> Div {
-            element.on_action(cx.listener(move |this, _: &A, window, cx| {
+            element.on_command(cx.listener(move |this, _: &A, window, cx| {
                 if !this.table_op(op, window, cx) {
                     this.notify_table_only(cx);
                 }
@@ -402,11 +403,11 @@ impl DocumentView {
         }
         let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
         let element = element
-            .on_action(cx.listener(Self::toggle_table))
-            .on_action(cx.listener(|this, _: &ClearFilter, window, cx| {
+            .on_command(cx.listener(Self::toggle_table))
+            .on_command(cx.listener(|this, _: &ClearFilter, window, cx| {
                 this.table_op(TableOp::ClearFilter, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseSort, window, cx| {
+            .on_command(cx.listener(|this, _: &CloseSort, window, cx| {
                 this.table_op(TableOp::CloseSort, window, cx);
             }));
         let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);

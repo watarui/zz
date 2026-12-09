@@ -38,6 +38,7 @@ use crate::diff_toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 use crate::document_view::{DocumentView, DocumentViewEvent};
 use crate::host::Host;
 use crate::i18n::t;
+use crate::registry::OnCommand as _;
 
 #[cfg(test)]
 mod ui_tests;
@@ -734,12 +735,12 @@ impl Render for DiffView {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
-            .on_action(cx.listener(Self::toggle_layout))
-            .on_action(cx.listener(Self::toggle_scope))
-            .on_action(cx.listener(|this, _: &NextDiffChange, window, cx| {
+            .on_command(cx.listener(Self::toggle_layout))
+            .on_command(cx.listener(Self::toggle_scope))
+            .on_command(cx.listener(|this, _: &NextDiffChange, window, cx| {
                 this.jump_to_change(Direction::Forward, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
+            .on_command(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
                 this.jump_to_change(Direction::Backward, window, cx);
             }))
             .child(self.render_toolbar(cx))

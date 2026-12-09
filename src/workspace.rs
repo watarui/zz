@@ -56,6 +56,7 @@ use crate::actions::{
 use crate::document_view::{DocumentView, DocumentViewEvent, FileAction};
 use crate::host::{Host, Reveal};
 use crate::i18n::{t, tf};
+use crate::registry::OnCommand as _;
 use crate::session::Session;
 use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
@@ -967,7 +968,7 @@ impl Workspace {
 /// `Cmd-1`〜`Cmd-8` の受け口。Action は番号ごとに別の型なので、型と番号（0 始まり）の表から作る
 macro_rules! select_tab_actions {
     ($root:expr, $cx:expr, [$($action:ident => $index:expr),* $(,)?]) => {
-        $root$(.on_action($cx.listener(|this, _: &$action, window, cx| {
+        $root$(.on_command($cx.listener(|this, _: &$action, window, cx| {
             this.select_index($index, window, cx);
         })))*
     };
@@ -977,31 +978,31 @@ impl Workspace {
     /// タブの並びへの操作の受け口
     fn tab_actions(root: Div, cx: &mut Context<Self>) -> Div {
         let root = root
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+            .on_command(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open(Open::Untitled, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+            .on_command(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close(this.tabs.selected(), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+            .on_command(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
                 this.reopen_closed_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+            .on_command(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 this.close_others(Others::All, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
+            .on_command(cx.listener(|this, _: &CloseTabsToRight, window, cx| {
                 this.close_others(Others::ToRight, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+            .on_command(cx.listener(|this, _: &NextTab, window, cx| {
                 this.send(TabsEvent::SelectNext, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+            .on_command(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.send(TabsEvent::SelectPrevious, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SelectLastTab, window, cx| {
+            .on_command(cx.listener(|this, _: &SelectLastTab, window, cx| {
                 this.send(TabsEvent::SelectLast, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &TogglePin, window, cx| {
+            .on_command(cx.listener(|this, _: &TogglePin, window, cx| {
                 this.send(TabsEvent::TogglePin(this.tabs.selected()), window, cx);
             }));
         select_tab_actions!(root, cx, [
@@ -1018,15 +1019,15 @@ impl Workspace {
 
     /// ファイルと設定への操作の受け口
     fn file_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveOverwriting, window, cx| {
+        root.on_command(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
+            .on_command(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
+            .on_command(cx.listener(|this, _: &SaveOverwriting, window, cx| {
                 this.save_overwriting(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ReloadFile, window, cx| {
+            .on_command(cx.listener(|this, _: &ReloadFile, window, cx| {
                 this.reload_file(window, cx);
             }))
-            .on_action(cx.listener(|_, _: &OpenFile, window, cx| {
+            .on_command(cx.listener(|_, _: &OpenFile, window, cx| {
                 Self::ask_for_files(true, window, cx, |this, paths, window, cx| {
                     this.open_paths(&paths, window, cx);
                 });
@@ -1034,26 +1035,26 @@ impl Workspace {
             .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
                 this.open_path(&action.path, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+            .on_command(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
-            .on_action(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
+            .on_command(cx.listener(|this, _: &OpenLog, window, cx| this.open_log(window, cx)))
+            .on_command(cx.listener(|this, _: &actions::ShowKeys, window, cx| {
                 this.open_keys(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &actions::ShowUsage, window, cx| {
+            .on_command(cx.listener(|this, _: &actions::ShowUsage, window, cx| {
                 this.open_usage(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
+            .on_command(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenSyntaxFolder, _, cx| {
+            .on_command(cx.listener(|this, _: &OpenSyntaxFolder, _, cx| {
                 this.open_folder(crate::paths::syntax_dir(), cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleVim, window, cx| {
+            .on_command(cx.listener(|this, _: &ToggleVim, window, cx| {
                 this.toggle_vim(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
+            .on_command(cx.listener(|this, _: &actions::CycleTabStyle, _, cx| {
                 this.cycle_tab_style(cx);
             }))
             .on_action(
@@ -1063,17 +1064,17 @@ impl Workspace {
             )
             // 終了。閉じてよければ、アプリの受け口（終了する）に渡す。確かめるときは、答えを待って
             // ウインドウを閉じる（ウインドウがなくなればアプリは終わる）
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+            .on_command(cx.listener(|this, _: &Quit, window, cx| {
                 if this.may_close_window(window, cx) {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
-            .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| {
+            .on_command(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
+            .on_command(cx.listener(|this, _: &RevealInFileManager, _, cx| {
                 this.reveal_in_file_manager(cx);
             }))
             // 届くのは Linux だけ（macOS には F10 の割り当ても ≡ ボタンもない）
-            .on_action(cx.listener(|this, _: &actions::OpenAppMenu, window, cx| {
+            .on_command(cx.listener(|this, _: &actions::OpenAppMenu, window, cx| {
                 this.show_app_menu(window, cx);
             }))
     }

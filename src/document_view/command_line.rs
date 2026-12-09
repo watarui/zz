@@ -23,6 +23,7 @@ const EX_BAR_TOP: Pixels = px(11.);
 
 use super::DocumentView;
 use crate::actions::{COMMAND_LINE_CONTEXT, CancelCommandLine};
+use crate::registry::OnCommand as _;
 
 /// コマンドラインの入力欄（テストで位置を読む）
 pub(super) const INPUT_ID: &str = "command-line-input";
@@ -172,7 +173,7 @@ impl DocumentView {
             .key_context(COMMAND_LINE_CONTEXT)
             .flex_1()
             .min_w_0()
-            .on_action(cx.listener(Self::cancel_command_line))
+            .on_command(cx.listener(Self::cancel_command_line))
             // 空のまま BackSpace を押したら閉じる（Vim と同じ）
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "backspace"

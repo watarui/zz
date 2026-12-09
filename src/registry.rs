@@ -30,7 +30,15 @@
 //! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
+//!
+//! # 受け口と使用回数
+//!
+//! 表の Action（上流のコンポーネントが受けるものを除く）の受け口は、`on_action` でなく [`OnCommand::on_command`] で
+//! 付ける。受け口が走るたびに、Action の型から表の行を引いて、そのコマンドの使用回数を 1 回数える
+//! （キー・メニュー・パレット・`<Leader>` のどれから送っても、走る受け口は 1 つ）。付け忘れは `actions` のテストが
+//! 見張る。
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -39,7 +47,7 @@ use gpui_kit::base::input::{
     Backspace, Copy, Cut, Delete, DeleteToEndOfLine, MoveDown, MoveLeft, MoveRight, MoveUp, Paste,
     Redo, SelectAll, Undo,
 };
-use gpui_kit::{Action, OsAction};
+use gpui_kit::{Action, App, Global, InteractiveElement, OsAction, Window};
 
 use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
@@ -616,6 +624,51 @@ pub fn name_of(id: CommandId) -> &'static str {
         .get(&id)
         .copied()
         .unwrap_or(id.as_str())
+}
+
+/// アプリのコマンドの受け口を付ける口（`on_action` の代わり。[`OnCommand::on_command`]）
+pub trait OnCommand: InteractiveElement {
+    /// コマンドの表の Action `A` の受け口 `listener` を付ける。受け口が走るたびに、`A` のコマンドの使用回数を
+    /// 1 回数えてから `listener` を呼ぶ（表にない Action と、上流のコンポーネントが受ける行は数えない）
+    #[must_use]
+    fn on_command<A: Action>(self, listener: impl Fn(&A, &mut Window, &mut App) + 'static) -> Self {
+        self.on_action(move |action: &A, window: &mut Window, cx: &mut App| {
+            count_command(TypeId::of::<A>(), cx);
+            listener(action, window, cx);
+        })
+    }
+}
+
+impl<E: InteractiveElement> OnCommand for E {}
+
+/// Action の型からコマンドを引く表（アプリに 1 つの GPUI のグローバル。初めて数えるときに、コマンドの表から作る。
+/// 上流のコンポーネントが受ける行は入れない）
+struct CommandsByAction(HashMap<TypeId, CommandId>);
+
+impl Global for CommandsByAction {}
+
+impl Default for CommandsByAction {
+    fn default() -> Self {
+        Self(
+            commands()
+                .iter()
+                .filter(|command| !command.handled_upstream())
+                .map(|command| (command.action.as_any().type_id(), command.id))
+                .collect(),
+        )
+    }
+}
+
+/// 型が `action` の Action のコマンドの使用回数を 1 回数える（受け口が走るたびに呼ぶ。表にない Action は数えない）
+fn count_command(action: TypeId, cx: &mut App) {
+    let id = cx
+        .default_global::<CommandsByAction>()
+        .0
+        .get(&action)
+        .copied();
+    if let Some(id) = id {
+        crate::usage::tally(cx).count_command(id);
+    }
 }
 
 /// 使用回数の表（Core の `app::usage::markdown`）に渡すアプリのコマンド（表の行の順）。名前は [`CommandRow::name`]、
