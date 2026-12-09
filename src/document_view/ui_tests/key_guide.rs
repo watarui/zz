@@ -16,7 +16,7 @@ use zz_core::app::find::BarState;
 use zz_core::command::CommandId;
 use zz_core::config::ShortcutKey;
 use zz_core::vim::keymap::VimKey;
-use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
+use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind, Place, Waiting};
 
 use super::super::DocumentView;
 use super::super::find_bar::REPLACEMENT_ID;
@@ -1356,29 +1356,58 @@ fn the_band_in_the_preview_sits_just_above_the_status_bar(cx: &mut TestAppContex
     assert_band_drawn_over_the_body(cx);
 }
 
-/// プレビューでは `<Leader>` が効かない（Space はページ送り）ので、案内は `<Leader>` のキーの代わりにプレビューの
-/// `?` を出す。押すとプレビューのキーの一覧を開く
+/// プレビューでも `<Leader>` はテキストと同じなので、案内は `Space ?`。押すとプレビューのキーの一覧を開く
 #[gpui_kit::test]
-fn the_status_bar_in_the_preview_shows_the_preview_key(cx: &mut TestAppContext) {
+fn the_status_bar_in_the_preview_shows_the_leader_key(cx: &mut TestAppContext) {
     let (view, cx) = open_preview(cx, NOTES, |_| {});
-    assert_eq!(hint(&view, cx).as_deref(), Some("?"));
+    assert_eq!(hint(&view, cx).as_deref(), Some("Space ?"));
     click_hint(cx);
     let sections = overview(&view, cx).expect("the overview is shown");
     assert_eq!(titles(&sections), [PREVIEW_TITLE]);
 }
 
-/// F1 を外すと、プレビューの案内はどちらの OS でも `?`（テキストでは `Space ?`）
+/// `<Leader>?` に何も割り当てていなければ、プレビューの案内はプレビューの `?`（テキストでは出さない）
 #[gpui_kit::test]
-fn the_status_bar_in_the_preview_shows_the_question_mark_without_f1(cx: &mut TestAppContext) {
+fn the_status_bar_in_the_preview_shows_the_question_mark_without_the_leader_key(
+    cx: &mut TestAppContext,
+) {
     let (view, cx) = open_preview(cx, NOTES, |config| {
         config
             .keys
             .shortcuts
             .insert(CommandId::ToggleKeyGuide, Vec::new());
+        config.keys.leader.insert('?', None);
     });
     assert_eq!(hint(&view, cx).as_deref(), Some("?"));
     keys(cx, "q");
-    assert_eq!(hint(&view, cx).as_deref(), Some("Space ?"));
+    assert_eq!(hint(&view, cx).as_deref(), None);
+}
+
+/// プレビューの `<Leader>?` でプレビューのキーの一覧を開き、もう 1 度の `<Leader>?` で閉じる（Vim を使わないときも）。
+/// `<Leader>` を打つとテキストと同じ `<Leader>` のキーガイドを出す
+#[gpui_kit::test]
+fn leader_question_mark_toggles_the_overview_in_the_preview(cx: &mut TestAppContext) {
+    for vim in [true, false] {
+        let (view, cx) = open_preview(cx, NOTES, |config| {
+            if !vim {
+                super::without_vim(config);
+            }
+        });
+        keys(cx, "<space>?");
+        let sections = overview(&view, cx).expect("the overview is shown");
+        assert_eq!(titles(&sections), [PREVIEW_TITLE], "vim {vim}");
+        keys(cx, "<space>?");
+        assert!(overview(&view, cx).is_none(), "vim {vim}");
+        keys(cx, "<space>");
+        let waiting = view.read_with(cx, |view, cx| {
+            let super::super::Body::Preview(pane) = &view.body else {
+                unreachable!("プレビューで見せていない");
+            };
+            pane.read(cx).keys().waiting()
+        });
+        assert_eq!(waiting, Some(Waiting::Leader(Place::Normal)), "vim {vim}");
+        keys(cx, "<escape>");
+    }
 }
 
 /// 一覧を出したまま、キーを通らない切り替え（macOS のメニューバーの「Toggle Markdown Preview」）でテキストと

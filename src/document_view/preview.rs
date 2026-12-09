@@ -696,7 +696,8 @@ impl DocumentView {
         let Some(input) = key_input(&event.keystroke, self.vim.now()) else {
             return false;
         };
-        let effects = match pane.update(cx, |pane, _| pane.keys.handle(input)) {
+        let leader = crate::registry::leader(&self.config);
+        let effects = match pane.update(cx, |pane, _| pane.keys.handle(input, &leader)) {
             Reaction::Handled(effects) => effects,
             Reaction::PassThrough => return false,
         };
@@ -721,6 +722,7 @@ impl DocumentView {
                     self.send_to_vim(Event::Key(input), window, cx);
                 }
                 PreviewEffect::KeyGuide => self.toggle_overview("the preview key", window, cx),
+                PreviewEffect::RunApp(command) => self.run_app(command, window, cx),
             }
         }
         cx.notify();
@@ -737,7 +739,8 @@ impl DocumentView {
             return false;
         };
         let mut keys = pane.read(cx).keys();
-        keys.handle(input) == Reaction::Handled(vec![PreviewEffect::KeyGuide])
+        let leader = crate::registry::leader(&self.config);
+        keys.handle(input, &leader) == Reaction::Handled(vec![PreviewEffect::KeyGuide])
     }
 
     /// メニュー・ショートカットのコピーとすべてを選ぶを、プレビューに当てる。プレビューでなければ false

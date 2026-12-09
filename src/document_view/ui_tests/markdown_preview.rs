@@ -135,6 +135,11 @@ fn leader_m_and_set_preview_switch_and_q_goes_back_to_the_text(cx: &mut TestAppC
     let (view, cx) = open(cx, "a.md", NOTES, |_| {});
     keys(cx, "<space>m");
     assert!(previews(&view, cx));
+    // プレビューの中でも `<Leader>` はテキストと同じ
+    keys(cx, "<space>m");
+    assert!(!previews(&view, cx));
+    keys(cx, "<space>m");
+    assert!(previews(&view, cx));
     keys(cx, "q");
     assert!(!previews(&view, cx));
     keys(cx, ":set preview<enter>");
@@ -174,7 +179,10 @@ fn keys_scroll_the_preview(cx: &mut TestAppContext) {
     keys(cx, "j");
     let line = scroll_top(&view, cx);
     assert!(line > (0, 0.), "{line:?}");
-    keys(cx, "<space>");
+    // Space は `<Leader>` なので送らない（Esc で打ちかけをやめる）
+    keys(cx, "<space><escape>");
+    assert_eq!(scroll_top(&view, cx), line);
+    keys(cx, "<pagedown>");
     let page = scroll_top(&view, cx);
     assert!(page.0 > line.0 + 3, "{line:?} {page:?}");
     keys(cx, "k");
@@ -671,7 +679,7 @@ fn closing_in_the_middle_moves_the_cursor_to_the_top_block(cx: &mut TestAppConte
     let (view, cx) = open(cx, "a.md", &long_notes(200), without_vim);
     press(cx, toggle_key());
     frames(cx);
-    keys(cx, "    ");
+    keys(cx, "<pagedown><pagedown><pagedown><pagedown>");
     let (block, _) = scroll_top(&view, cx);
     assert!(block > 10, "{block}");
     keys(cx, "q");

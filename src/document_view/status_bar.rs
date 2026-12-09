@@ -199,16 +199,16 @@ impl DocumentView {
     }
 
     /// ステータスバーの右端に出す、キーガイドを開くキー（[`key_guide_keys`]）。キーガイドは Vim のキーの一覧なので、
-    /// Vim を使っていないときは出さない。プレビューでは `<Leader>` が効かない（Space はページ送り）ので、`<Leader>` の
-    /// キーの代わりにプレビューのキー（`?`）を出す。プレビューのキーガイドは Vim によらないので、Vim を使っていなくても出す
+    /// Vim を使っていないときは出さない。プレビューのキーガイドは Vim によらないので、Vim を使っていなくても出す。
+    /// プレビューでも `<Leader>` はテキストと同じ（`Space ?`）。`<Leader>` で開けない設定なら、プレビューのキー（`?`）を出す
     pub(super) fn key_guide_hint(&self, window: &Window) -> Option<String> {
         let shortcut = shortcut_keys(&ToggleKeyGuide, window);
+        let leader = crate::registry::leader(&self.config).keys_for(CommandId::ToggleKeyGuide);
         if self.shows_preview() {
-            let key = zz_core::app::preview::KEY_GUIDE_KEY.to_string();
+            let key = leader.unwrap_or_else(|| zz_core::app::preview::KEY_GUIDE_KEY.to_string());
             return key_guide_keys(Some(key), shortcut);
         }
         self.active_vim()?;
-        let leader = crate::registry::leader(&self.config).keys_for(CommandId::ToggleKeyGuide);
         key_guide_keys(leader, shortcut)
     }
 

@@ -203,6 +203,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかのモーション・テキストオブジェクトも使えます",
     ),
     ("Anywhere", "どこでも"),
+    (
+        "App commands, as in the text",
+        "テキストと同じアプリのコマンド",
+    ),
     ("App shortcuts", "アプリのショートカット"),
     ("Append to a macro", "マクロの後ろに足して記録する"),
     (

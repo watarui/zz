@@ -327,8 +327,11 @@ impl DocumentView {
             was_shown && !self.key_guide.overview && self.waits_after_leader(cx);
     }
 
-    /// Vim（表表示では表の Vim）が `<Leader>` のあとのキーを待っているか
+    /// Vim（表表示では表の Vim、プレビューではプレビューのキー）が `<Leader>` のあとのキーを待っているか
     fn waits_after_leader(&self, cx: &App) -> bool {
+        if let Body::Preview(pane) = &self.body {
+            return matches!(pane.read(cx).keys().waiting(), Some(Waiting::Leader(_)));
+        }
         let Some(vim) = self.active_vim() else {
             return false;
         };
@@ -412,7 +415,10 @@ impl DocumentView {
         }
         match &self.body {
             Body::Table { pane, .. } => pane.read(cx).key_guide(),
-            Body::Preview(pane) => pane.read(cx).keys().key_guide(),
+            Body::Preview(pane) => pane
+                .read(cx)
+                .keys()
+                .key_guide(&crate::registry::leader(&self.config)),
             Body::Text | Body::DiffListing(_) => {
                 let state = self.editor.read(cx);
                 self.vim.machine.key_guide(&RopeText(state.text()))
