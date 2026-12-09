@@ -3,18 +3,21 @@
 //! 畳み込みの決まりは `zz_scene::record` のテストに、書き出すフォルダの決まりは `crate::recording_store` のテストに
 //! ある。ここでは、ウインドウで打ったキーが貯める所に入り、止めると外界（`MemoryHost`）に場面として書かれること
 //! （場面として読めて、手順・`open`・`size`・`config`・本文のバイト列が期待どおり）、断るわけ、印、ログにキーが
-//! 出ないこと、記録していない間は横取りを登録しないことを確かめる。時刻は GPUI の時計を進める。
+//! 出ないこと、記録していない間は横取りを登録しないこと、上限・途中の書き出し・閉じる時の書き出しを確かめる。
+//! 時刻は GPUI の時計を進める（10 分も待たない）。閉じる時・終了する時の処理は、`cx.quit()` を呼ばずに、
+//! そのメソッド（[`Workspace::stop_recording_on_exit`]）を直に呼ぶ。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_scene::record::Input;
 use zz_scene::scene::{self, FileContent, Scene};
 
 use super::{act, last_notice, open_path, open_with, press, with_vim};
 use crate::actions::{ShowKeys, ToggleVim};
 use crate::host::memory::{MemoryHost, RECORDINGS_DIR, SavedRecording};
-use crate::recording::INTERCEPTED;
+use crate::recording::{INTERCEPTED, Recorder};
 use crate::test_support::{capture_log, click, input, primary};
 use crate::workspace::Workspace;
 
@@ -98,7 +101,8 @@ fn recording_keeps_the_keys_and_the_text_as_a_scene(cx: &mut TestAppContext) {
     run(cx, "zz: stop recording");
     assert!(!recording(&workspace, cx));
     let saved = only_recording(&host);
-    assert_eq!(saved.rewrites, 1);
+    // 途中の書き出し（`:w<CR>` のあと 1 秒あいた）と、止めた時
+    assert_eq!(saved.rewrites, 2);
     let scene = read_scene(&saved);
     assert_eq!(
         steps(&scene),
@@ -238,4 +242,97 @@ fn the_log_has_counts_but_no_keys(cx: &mut TestAppContext) {
         .map(|line| line.text.as_str())
         .collect();
     assert!(leaked.is_empty(), "{leaked:?}");
+}
+
+/// 入力が 1 秒途切れたら、そこまでの場面を裏で書き直す（落ちても残る）。新しい入力がなければ書き直さない
+#[gpui_kit::test]
+fn a_pause_writes_the_scene_so_far(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    wait(cx, 2000);
+    assert_eq!(only_recording(&host).rewrites, 0);
+    strokes(cx, &["j"]);
+    wait(cx, 500);
+    assert_eq!(only_recording(&host).rewrites, 0);
+    wait(cx, 1000);
+    let written = only_recording(&host);
+    assert_eq!(written.rewrites, 1);
+    assert_eq!(steps(&read_scene(&written)), ["keys \"j\""]);
+    wait(cx, 3000);
+    assert_eq!(only_recording(&host).rewrites, 1);
+    assert!(recording(&workspace, cx));
+    click(cx, "recording-mark");
+    let saved = only_recording(&host);
+    assert_eq!(saved.rewrites, 2);
+    assert_eq!(steps(&read_scene(&saved)), ["keys \"j\""]);
+}
+
+/// 入力が 5000 個に達したら止めて、上限で止めたことを知らせる
+#[gpui_kit::test]
+fn too_many_inputs_stop_the_recording(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    cx.update(|_, cx| {
+        for _ in 0..4999 {
+            Recorder::push(Input::Unplayable("focus left the window".to_string()), cx);
+        }
+    });
+    wait(cx, 500);
+    assert!(recording(&workspace, cx));
+    strokes(cx, &["j"]);
+    wait(cx, 300);
+    assert!(!recording(&workspace, cx));
+    let saved = only_recording(&host);
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!(
+            "Recording stopped at the limit (10 minutes or 5000 inputs). Recorded 1 steps: {RECORDINGS_DIR}/{}",
+            saved.name
+        ))
+    );
+    assert_eq!(steps(&read_scene(&saved)), ["keys \"j\""]);
+}
+
+/// 10 分たったら止める（入力がなくても）
+#[gpui_kit::test]
+fn ten_minutes_stop_the_recording(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    strokes(cx, &["j"]);
+    wait(cx, 10 * 60 * 1000 - 500);
+    assert!(recording(&workspace, cx));
+    wait(cx, 500);
+    assert!(!recording(&workspace, cx));
+    assert!(
+        last_notice(&workspace, cx)
+            .is_some_and(|notice| notice.starts_with("Recording stopped at the limit")),
+    );
+    let scene = read_scene(&only_recording(&host));
+    assert_eq!(steps(&scene), ["keys \"j\""]);
+}
+
+/// ウインドウを閉じる時・終了する時は、止めて書き出す（知らせない）。記録していなければ何もしない
+#[gpui_kit::test]
+fn closing_stops_and_writes(cx: &mut TestAppContext) {
+    let host = host_with_file();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    run(cx, "zz: record a scene");
+    strokes(cx, &["j", "l"]);
+    let notice = last_notice(&workspace, cx);
+    workspace.update(cx, |workspace, cx| workspace.stop_recording_on_exit(cx));
+    assert!(!recording(&workspace, cx));
+    let saved = only_recording(&host);
+    assert_eq!(saved.rewrites, 1);
+    assert_eq!(steps(&read_scene(&saved)), ["keys \"jl\""]);
+    assert_eq!(last_notice(&workspace, cx), notice);
+    workspace.update(cx, |workspace, cx| workspace.stop_recording_on_exit(cx));
+    assert_eq!(only_recording(&host).rewrites, 1);
+    assert_eq!(last_notice(&workspace, cx), notice);
 }

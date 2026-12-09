@@ -291,10 +291,12 @@ impl Workspace {
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、セッションと使用回数を書き出す
             cx.on_release(|this, cx| {
+                this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("close", cx);
             }),
             cx.on_app_quit(|this, cx| {
+                this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("quit", cx);
                 async {}

@@ -1651,6 +1651,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Recording input. Everything you type until you stop is kept in a file",
         "入力を記録しています。止めるまでに打ったものは全部ファイルに残ります",
     ),
+    (
+        "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
+        "上限（{} 分か入力 {} 個）に達したので記録を止めました。{} 個の手順を記録しました: {}",
+    ),
     ("Redo", "やり直す"),
     ("Registers (after \")", "レジスタ（\" のあと）"),
     ("Regular expression", "正規表現"),

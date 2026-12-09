@@ -35,6 +35,17 @@ struct Capture {
     palette_mark: Option<usize>,
 }
 
+/// 記録している間の数（[`Recorder::status`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    /// 貯めた入力の数
+    pub inputs: usize,
+    /// 始めてからの時間（ms）
+    pub elapsed_ms: u64,
+    /// 最後の入力からの時間（ms。入力がなければ始めてからの時間）
+    pub idle_ms: u64,
+}
+
 /// 止めた時に取り出したもの
 pub struct Taken {
     /// 記録した入力
@@ -101,6 +112,29 @@ impl Recorder {
                 _ => len,
             });
         }
+    }
+
+    /// 今の数（記録していなければ `None`）: 貯めた入力の数・始めてからの時間・最後の入力からの時間（ms）
+    pub fn status(cx: &App) -> Option<Status> {
+        let now = cx.background_executor().now();
+        let capture = cx.try_global::<Self>()?.capture.as_ref()?;
+        let elapsed_ms = millis(now.saturating_duration_since(capture.started));
+        Some(Status {
+            inputs: capture.inputs.len(),
+            elapsed_ms,
+            idle_ms: elapsed_ms.saturating_sub(capture.inputs.last().map_or(0, |last| last.at_ms)),
+        })
+    }
+
+    /// 貯めた入力の写し（途中の書き出し用。記録は続ける）
+    pub fn copy(cx: &App) -> Option<Taken> {
+        let status = Self::status(cx)?;
+        let capture = cx.try_global::<Self>()?.capture.as_ref()?;
+        Some(Taken {
+            inputs: capture.inputs.clone(),
+            palette_mark: None,
+            ended_ms: status.elapsed_ms,
+        })
     }
 
     /// 記録を止めて、貯めた入力を取り出す（記録していなければ `None`）
