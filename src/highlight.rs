@@ -21,9 +21,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::base::input::language_config::LanguageConfig;
 use gpui_kit::base::input::{
-    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
-    InputHighlighterFactory, Rope,
+    AutoClosingPair, BracketPair, EditorState, FoldRange, HighlightStyleResolver, InputEdit,
+    InputHighlighter, InputHighlighterFactory, Rope, SyntaxContext, set_language_config,
 };
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::component::ActiveTheme as _;
@@ -56,6 +57,48 @@ pub fn editor_language(language: &Language) -> String {
         Engine::Table(Delimiter::Tab) => "tsv".to_string(),
         Engine::Rules(_) => format!("{RULES_PREFIX}{}", language.name()),
     }
+}
+
+/// 色を付けないタブで、エディタコンポーネントに渡す言語の名前の頭。文法の一覧にない名前にして、Tree-sitter の
+/// 解析（色付け・折りたたみの候補・括弧を補うときに文字列の中かを見る解析）をどれも作らせない
+const PLAIN_PREFIX: &str = "zz-plain:";
+
+/// 色を付けないタブ（大きいテキスト・`:set nosyntax`）で、エディタコンポーネントに渡す言語の名前。
+///
+/// エディタコンポーネントは、渡した名前で色の付け方と編集の決まり（括弧・引用符を補う・括弧のあとの字下げ）の
+/// 両方を引く。プレーンテキストの名前（`text`）にすると、編集の決まりもプレーンテキストのもの（どれもしない）に
+/// なるので、文法の一覧にない名前（`zz-plain:rust` など）にして、編集の決まりは元の言語と同じにする。
+/// エディタコンポーネントの決まりは、JSON・Python・プレーンテキストのほかは、知らない名前と同じ既定のもの（丸・
+/// 角・波括弧と 2 種の引用符を補い、括弧で字下げする）。JSON の決まりは、この名前に写す
+/// （[`register_editing_rules`]）。Python の `:` のあとの字下げは写さない（決まりに正規表現が要る）。
+/// 文字列やコメントの中かは見ない（解析しないので、どこでも括弧を補う）
+pub fn unhighlighted_language(language: &Language) -> String {
+    match language.engine() {
+        Engine::Plain => editor_language(language),
+        Engine::Grammar(_) | Engine::Table(_) | Engine::Rules(_) => {
+            format!("{PLAIN_PREFIX}{}", editor_language(language))
+        }
+    }
+}
+
+/// 色を付けない JSON のタブの名前（[`unhighlighted_language`]）
+const PLAIN_JSON: &str = "zz-plain:json";
+
+/// 色を付けないタブの名前（[`unhighlighted_language`]）に、元の言語の編集の決まりを写す。既定の決まりと違う
+/// 言語（JSON）だけ。写すのは gpui-component の JSON の決まり（波括弧・角括弧と `"` だけを補い、文字列と
+/// コメントの中では補わない）と同じもの。エディタを作るたびに呼んでよい（同じ名前の決まりを置き換える）
+pub fn register_editing_rules(cx: &mut App) {
+    let pairs = [
+        AutoClosingPair::new("{", "}"),
+        AutoClosingPair::new("[", "]"),
+        AutoClosingPair::new("\"", "\""),
+    ]
+    .into_iter()
+    .map(|pair| pair.not_in([SyntaxContext::String, SyntaxContext::Comment]));
+    let json = LanguageConfig::default()
+        .brackets([BracketPair::new("{", "}"), BracketPair::new("[", "]")])
+        .auto_closing_pairs(pairs);
+    set_language_config(PLAIN_JSON, json, cx);
 }
 
 /// gpui-kit の文法の一覧にない Tree-sitter の文法を、エディタコンポーネントの文法の一覧に足す
@@ -592,6 +635,34 @@ scope = "number"
             let plugged = delimiter_for(&editor_language(language)).is_some()
                 || editor_language(language).starts_with(RULES_PREFIX);
             assert_eq!(plugs_in(language), plugged, "{}", language.name());
+        }
+    }
+
+    /// 色を付けないタブの名前は、プレーンテキストなら `text`、ほかは元の名前に `zz-plain:` を付けたもの。どれも
+    /// エディタコンポーネントの文法の一覧になく（Tree-sitter のハイライタも、括弧を補うときの解析も作られない）、
+    /// 差し込み口（[`factory`]）も色を付けない
+    #[test]
+    fn unhighlighted_names_have_no_grammar() {
+        register_grammars();
+        let languages = Languages::builtin();
+        let name = |language: &str| unhighlighted_language(&languages.by_name(language).unwrap());
+        assert_eq!(unhighlighted_language(&languages.plain()), "text");
+        assert_eq!(name("Rust"), "zz-plain:rust");
+        assert_eq!(name("JSON"), PLAIN_JSON);
+        assert_eq!(name("CSV"), "zz-plain:csv");
+        assert_eq!(name("Config"), "zz-plain:zz-rules:Config");
+        let factory = factory(&ColumnColors::built_in(false));
+        for language in languages
+            .all()
+            .iter()
+            .filter(|language| !language.is_plain())
+        {
+            let name = unhighlighted_language(language);
+            assert!(
+                LanguageRegistry::singleton().language(&name).is_none(),
+                "{name}"
+            );
+            assert!(factory(&name).is_none(), "{name}");
         }
     }
 

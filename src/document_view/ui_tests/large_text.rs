@@ -276,7 +276,7 @@ fn large_rust() -> String {
 /// [`large_rust`] の頭だけ（普通の大きさ）
 const SMALL_RUST: &str = "fn f() {\n    g();\n}\n";
 
-/// エディタコンポーネントに渡した言語の名前（色を付けないならプレーンテキストの `text`）
+/// エディタコンポーネントに渡した言語の名前（色を付けないなら文法の一覧にない `zz-plain:` で始まる名前）
 fn editor_language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| {
         assert_eq!(
@@ -298,7 +298,7 @@ fn folds(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.editor.read(cx).fold_candidates().len())
 }
 
-/// 大きいファイルは、言語の色を付けずに開く（エディタコンポーネントに渡すのはプレーンテキストの名前で、文法が
+/// 大きいファイルは、言語の色を付けずに開く（エディタコンポーネントに渡すのは文法の一覧にない名前で、文法が
 /// ないので折りたたみの候補もない）。`:set syntax` で元の言語に戻り、`:set nosyntax` でまた切れる。普通の大きさの
 /// ファイルは今までどおり色を付け、知らせない
 #[gpui_kit::test]
@@ -310,7 +310,7 @@ fn a_large_file_opens_without_highlighting_until_set_syntax(cx: &mut TestAppCont
         assert_eq!(message(&small, cx).0, "");
     }
     let (view, cx) = open(cx, "large.rs", &large_rust(), |_| {});
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(folds(&view, cx), 0);
     assert_eq!(message(&view, cx).0, LARGE_TEXT);
     keys(cx, ":set syntax<enter>");
@@ -320,8 +320,45 @@ fn a_large_file_opens_without_highlighting_until_set_syntax(cx: &mut TestAppCont
         "Rust の木ができて、関数を折りたためる"
     );
     keys(cx, ":set nosyntax<enter>");
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(folds(&view, cx), 0, "前の言語の候補を残さない");
+}
+
+/// `name` のファイル（本文 `body`）の頭の上に行を開いて `typed` を打って抜け、足した所（本文の前）を返す
+fn typed_on_top(cx: &mut TestAppContext, name: &str, body: &str, typed: &str) -> String {
+    let (view, cx) = open(cx, name, body, |_| {});
+    keys(cx, &format!("ggO{typed}<esc>"));
+    let text = text(&view, cx);
+    text.strip_suffix(body)
+        .expect("本文の前に足した")
+        .to_string()
+}
+
+/// 1 行が短い（整形した）JSON で、全体で [`LARGE_TEXT_BYTES`] を超えるもの
+fn large_json() -> String {
+    let mut text = "[\n".to_string();
+    while text.len() <= LARGE_TEXT_BYTES {
+        text.push_str("  1,\n");
+    }
+    text.push_str("  1\n]\n");
+    text
+}
+
+/// 色を切った大きいテキストでも、括弧・引用符を補い、`{` のあとの Enter で字下げする（同じ言語の普通の大きさの
+/// テキストと同じ編集の決まり。JSON は `(` を補わない）
+#[gpui_kit::test]
+fn a_large_text_still_closes_brackets_and_indents(cx: &mut TestAppContext) {
+    for (name, small, large, typed) in [
+        ("a.rs", SMALL_RUST.to_string(), large_rust(), "f({<enter>x"),
+        ("a.json", "[]\n".to_string(), large_json(), "{<enter>(\"k"),
+    ] {
+        let expected = typed_on_top(cx, name, &small, typed);
+        assert!(
+            expected.contains('}') && expected.contains("\n    "),
+            "{name}: 普通の大きさなら補って字下げする: {expected:?}"
+        );
+        assert_eq!(typed_on_top(cx, name, &large, typed), expected, "{name}");
+    }
 }
 
 /// メニュー・パレットの切り替え（`ToggleHighlight`）も `:set syntax!` と同じ。Vim を使わないときの知らせは、戻し方を
@@ -337,7 +374,7 @@ fn the_highlight_toggle_turns_highlighting_back_on(cx: &mut TestAppContext) {
     act(cx, ToggleHighlight);
     assert_eq!(editor_language(&view, cx), "rust");
     act(cx, ToggleHighlight);
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
 }
 
 /// 正規表現のルールで色を付ける言語も、大きければ差し込まずに開き、`:set syntax` で差し込む
@@ -348,7 +385,7 @@ fn a_large_file_of_a_rule_language_opens_without_rules(cx: &mut TestAppContext) 
         text.push_str("# comment\nport = 1\n");
     }
     let (view, cx) = open(cx, "large.conf", &text, |_| {});
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:zz-rules:Config");
     keys(cx, ":set syntax<enter>");
     assert_eq!(editor_language(&view, cx), "zz-rules:Config");
 }
@@ -375,7 +412,7 @@ fn reading_the_file_again_decides_the_highlighting_again(cx: &mut TestAppContext
 
     host.write_file("/w/a.rs", &large_rust());
     keys(cx, ":e!<enter>");
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(folds(&view, cx), 0);
     assert_eq!(message(&view, cx).0, "Reopened with UTF-8");
 
@@ -387,7 +424,7 @@ fn reading_the_file_again_decides_the_highlighting_again(cx: &mut TestAppContext
     host.write_file("/w/a.rs", &large_rust());
     cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
     cx.run_until_parked();
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(message(&view, cx).0, LARGE_TEXT, "重くなったので知らせる");
 }
 
@@ -406,7 +443,7 @@ fn reloading_the_settings_keeps_the_highlighting(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     reload_settings(cx);
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(folds(&view, cx), 0);
     keys(cx, ":set syntax<enter>");
     reload_settings(cx);
@@ -422,7 +459,7 @@ fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut Tes
         ..Document::untitled().snapshot()
     };
     let (view, cx) = open_restored(cx, snapshot, &large_rust(), 0);
-    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(editor_language(&view, cx), "zz-plain:rust");
     assert_eq!(message(&view, cx).0, LARGE_TEXT);
 }
 
