@@ -207,3 +207,7 @@ pub struct ChooseTabStyle {
 pub struct OpenRecent {
     pub path: PathBuf,
 }
+
+// 宣言した Action が、コマンドの表に行を持ち、受け口を持つかのテスト（受け口はソースを読む）
+#[cfg(test)]
+mod tests;
