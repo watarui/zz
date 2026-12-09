@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
-use zz_core::app::table::{FindRequest, Settings, SheetEx, TableAction, TableEvent};
+use zz_core::app::table::{FindRequest, Settings, SheetEx, TableCommand, TableEvent};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
@@ -401,7 +401,7 @@ impl DocumentView {
                 }
             }))
         }
-        let sort = |by, order| TableOp::Do(TableAction::Sort(Sort::new(by, order)));
+        let sort = |by, order| TableOp::Do(TableCommand::Sort(Sort::new(by, order)));
         let element = element
             .on_command(cx.listener(Self::toggle_table))
             .on_command(cx.listener(|this, _: &ClearFilter, window, cx| {
@@ -420,14 +420,14 @@ impl DocumentView {
         let element = on::<UnfreezeColumns>(element, TableOp::UnfreezeColumns, cx);
         let element = on::<FitColumnWidths>(element, TableOp::FitColumnWidths, cx);
         let element = on::<ResetColumnWidths>(element, TableOp::ResetColumnWidths, cx);
-        let element = on::<InsertRowAbove>(element, TableOp::Do(TableAction::InsertRowAbove), cx);
-        let element = on::<InsertRowBelow>(element, TableOp::Do(TableAction::InsertRowBelow), cx);
-        let element = on::<DeleteRows>(element, TableOp::Do(TableAction::DeleteRows), cx);
+        let element = on::<InsertRowAbove>(element, TableOp::Do(TableCommand::InsertRowAbove), cx);
+        let element = on::<InsertRowBelow>(element, TableOp::Do(TableCommand::InsertRowBelow), cx);
+        let element = on::<DeleteRows>(element, TableOp::Do(TableCommand::DeleteRows), cx);
         let element =
-            on::<InsertColumnLeft>(element, TableOp::Do(TableAction::InsertColumnLeft), cx);
+            on::<InsertColumnLeft>(element, TableOp::Do(TableCommand::InsertColumnLeft), cx);
         let element =
-            on::<InsertColumnRight>(element, TableOp::Do(TableAction::InsertColumnRight), cx);
-        let element = on::<DeleteColumns>(element, TableOp::Do(TableAction::DeleteColumns), cx);
+            on::<InsertColumnRight>(element, TableOp::Do(TableCommand::InsertColumnRight), cx);
+        let element = on::<DeleteColumns>(element, TableOp::Do(TableCommand::DeleteColumns), cx);
         let element = on::<SortAscending>(element, sort(SortBy::Auto, Up), cx);
         let element = on::<SortDescending>(element, sort(SortBy::Auto, Down), cx);
         let element = on::<SortAToZ>(element, sort(SortBy::Text, Up), cx);

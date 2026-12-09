@@ -38,7 +38,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("GridEvent", "TableEvent"),
     ("GridData", "TableData"),
     ("GridDelegate", "TableDelegate"),
-    ("GridAction", "TableAction"),
+    ("GridAction", "TableCommand"),
     ("GridNote", "TableNote"),
     ("GridOtherKey", "TableUnboundKey"),
     ("GRID_NOTES", "TABLE_NOTES"),
@@ -226,6 +226,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("open_argument", "open_or_select"),
     // セッションの書き出しは置き場所（`session::store::Store`）がする
     ("persist_to", "persist"),
+    // `Action` は GPUI の Action だけ。表の操作はアプリのコマンドと 1 対 1 なので `Command`（モジュール
+    // `table/actions.rs` とメソッド `act` `begin_action` はそのまま）
+    ("TableAction", "TableCommand"),
 ];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）

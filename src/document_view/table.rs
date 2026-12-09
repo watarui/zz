@@ -73,7 +73,7 @@ use gpui_kit::{
     Subscription, Window,
 };
 use zz_core::app::document::Access;
-use zz_core::app::table::{self, FindRequest, Notice, TableAction};
+use zz_core::app::table::{self, FindRequest, Notice, TableCommand};
 use zz_core::command::CommandId;
 use zz_core::sheet::resume::TableEntry;
 use zz_core::sheet::shown::Shown;
@@ -260,7 +260,7 @@ pub(super) enum TableOp {
     FitColumnWidths,
     ResetColumnWidths,
     /// 行・列の挿入と削除、並べ替え
-    Do(TableAction),
+    Do(TableCommand),
     /// コピー・カット・貼り付け・すべて選ぶ
     Clip(Clip),
 }

@@ -934,7 +934,7 @@ fn read_only_ignores_cut_paste_and_menu_actions() {
     table.access = Access::ReadOnly;
     table.send(TableEvent::Cut);
     table.send(TableEvent::Paste("x".into()));
-    table.send(TableEvent::Do(TableAction::DeleteRows));
+    table.send(TableEvent::Do(TableCommand::DeleteRows));
     assert_eq!(table.text, TABLE);
 }
 
@@ -1690,33 +1690,33 @@ fn inserts_and_deletes_rows_and_columns() {
         (table.text.clone(), table.cursor())
     };
     assert_eq!(
-        act(&mut table, TableAction::InsertRowBelow),
+        act(&mut table, TableCommand::InsertRowBelow),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut table, TableAction::InsertRowAbove),
+        act(&mut table, TableCommand::InsertRowAbove),
         ("a,b\n,\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut table, TableAction::DeleteRows),
+        act(&mut table, TableCommand::DeleteRows),
         ("a,b\n,\nc,d\n".to_string(), (1, 0))
     );
     assert_eq!(
-        act(&mut table, TableAction::InsertColumnRight),
+        act(&mut table, TableCommand::InsertColumnRight),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut table, TableAction::InsertColumnLeft),
+        act(&mut table, TableCommand::InsertColumnLeft),
         ("a,,,b\n,,,\nc,,,d\n".to_string(), (1, 1))
     );
     assert_eq!(
-        act(&mut table, TableAction::DeleteColumns),
+        act(&mut table, TableCommand::DeleteColumns),
         ("a,,b\n,,\nc,,d\n".to_string(), (1, 1))
     );
     // 選んでいる範囲に当てる
     table.keys("ggVj");
     assert_eq!(
-        act(&mut table, TableAction::DeleteRows),
+        act(&mut table, TableCommand::DeleteRows),
         ("c,,d\n".to_string(), (0, 1))
     );
     assert_eq!(table.selection(), None);
@@ -1726,17 +1726,17 @@ fn inserts_and_deletes_rows_and_columns() {
 fn sorts_rows_by_cursor_column() {
     let mut table = Harness::new("name,n\nb,10\na,9\nc,100\n");
     table.keys("jjl");
-    table.send(TableEvent::Do(TableAction::Sort(Order::Ascending.into())));
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
     assert_eq!(
         table.text, "name,n\na,9\nb,10\nc,100\n",
         "見出しは動かさない"
     );
     assert_eq!(table.cursor(), (2, 1), "カーソルは同じ場所");
-    table.send(TableEvent::Do(TableAction::Sort(Order::Descending.into())));
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Descending.into())));
     assert_eq!(table.text, "name,n\nc,100\nb,10\na,9\n");
     // 行を選んでいれば、その行だけ（見出しの行も動く。数は文字列より前）
     table.keys("ggVj");
-    table.send(TableEvent::Do(TableAction::Sort(Order::Ascending.into())));
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
     assert_eq!(table.text, "c,100\nname,n\nb,10\na,9\n");
     assert_eq!(table.selection(), None);
     // 1 回で元に戻せる
@@ -2324,7 +2324,7 @@ fn filtered_sort_by_keys_also_orders_hidden_rows() {
 #[test]
 fn filtered_sort_also_reorders_shown_rows() {
     let mut table = filtered("tokyo");
-    table.send(TableEvent::Do(TableAction::Sort(Order::Descending.into())));
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Descending.into())));
     assert_eq!(
         table.text,
         "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
