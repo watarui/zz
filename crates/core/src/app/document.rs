@@ -28,7 +28,7 @@ mod disk;
 mod weight;
 
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
-pub use weight::{LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
+pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
 /// 長い行の知らせ（[`DocumentNotice::LongLine`]）に添える直し方
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,18 @@ pub enum LongLineRemedy {
     SoftWrap,
     /// JSON の言語なので、整形して行を短くする（コマンドパレットの「Format JSON」）か、折り返しを入れる
     FormatJson,
+}
+
+impl LongLineRemedy {
+    /// `language` のテキストの長い行の直し方。整形できるのは JSON の文法の言語だけ
+    #[must_use]
+    pub fn for_language(language: &Language) -> Self {
+        if language.grammar() == Some("json") {
+            Self::FormatJson
+        } else {
+            Self::SoftWrap
+        }
+    }
 }
 
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
@@ -1065,11 +1077,7 @@ impl Document {
             return None;
         }
         if self.weight.lines() == LineLength::Long && !self.soft_wraps(config) {
-            let remedy = if self.language.grammar() == Some("json") {
-                LongLineRemedy::FormatJson
-            } else {
-                LongLineRemedy::SoftWrap
-            };
+            let remedy = LongLineRemedy::for_language(&self.language);
             return Some(DocumentNotice::LongLine(remedy, config.keymap));
         }
         let invisibles_off =

@@ -21,9 +21,11 @@
 //! 行数や平均の行の長さは持たない（それで決まる機能がない）。
 
 use crate::config::InvisiblesConfig;
-use crate::layout::LONG_LINE_BYTES;
+use crate::i18n::Message;
+use crate::layout::{LONG_LINE_BYTES, huge_line};
+use crate::syntax::Language;
 
-use super::Override;
+use super::{LongLineRemedy, Override};
 
 /// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
 ///
@@ -168,6 +170,52 @@ impl TextWeight {
     }
 }
 
+/// 開く前に尋ねるファイル: いちばん長い行が [`crate::layout::HUGE_LINE_BYTES`] 以上（開くだけで秒の単位で止まる）。
+///
+/// 行の長さは読むまで分からないので、Shell は読んだあと・タブを作る前に尋ね、やめたら何も開かない。尋ねるのは
+/// 利用者が開いたとき（ファイルを開く・最近使ったファイル・コマンドラインの引数・ドロップ）だけで、もう開いている
+/// もの（セッションから戻す・読み直す）には尋ねない
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HugeLine {
+    /// いちばん長い行のバイト数
+    bytes: usize,
+    remedy: LongLineRemedy,
+}
+
+impl HugeLine {
+    /// 読んだ本文 `text` と、その言語から。尋ねなくてよければ `None`
+    #[must_use]
+    pub fn of(text: &str, language: &Language) -> Option<Self> {
+        huge_line(text).map(|bytes| Self {
+            bytes,
+            remedy: LongLineRemedy::for_language(language),
+        })
+    }
+
+    /// いちばん長い行のバイト数（Shell がログに書く）
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        self.bytes
+    }
+
+    /// 尋ねるときの説明: 長い行の長さ（MB。小数 1 桁）と、重くなること。JSON の言語なら、開いたあとで整形できること
+    #[must_use]
+    pub fn detail(self) -> Message {
+        const MIB: usize = 1024 * 1024;
+        let tenths = self.bytes.saturating_mul(10) / MIB;
+        let megabytes = format!("{}.{}", tenths / 10, tenths % 10);
+        let template = match self.remedy {
+            LongLineRemedy::SoftWrap => crate::text!(
+                "Its longest line is {} MB. Opening it, moving in it and typing will be slow."
+            ),
+            LongLineRemedy::FormatJson => crate::text!(
+                "Its longest line is {} MB. Opening it, moving in it and typing will be slow. After opening, \"Format JSON\" in the command palette shortens the lines."
+            ),
+        };
+        Message::with(template, vec![megabytes])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -208,6 +256,32 @@ mod tests {
             assert_eq!((weight.size(), weight.lines()), (size, lines));
         }
         assert_eq!(TextWeight::default(), TextWeight::of(""));
+    }
+
+    /// 開く前に尋ねるのは、いちばん長い行が 4 MiB 以上のファイル。説明は長さを MB で書き、JSON の言語なら整形を添える
+    #[test]
+    fn a_file_with_a_huge_line_is_asked_about_before_opening() {
+        use crate::layout::HUGE_LINE_BYTES;
+        use crate::syntax::Languages;
+
+        let languages = Languages::builtin();
+        let (plain, json) = (languages.plain(), languages.by_name("JSON").unwrap());
+        let below = "x".repeat(HUGE_LINE_BYTES - 1);
+        assert_eq!(HugeLine::of(&below, &plain), None);
+        let huge = format!("[{}]\n", "1,".repeat(HUGE_LINE_BYTES / 2));
+        let asked = HugeLine::of(&huge, &plain).unwrap();
+        assert_eq!(asked.bytes(), HUGE_LINE_BYTES + 2, "[ と ] も行のうち");
+        assert_eq!(
+            asked.detail().to_string(),
+            "Its longest line is 4.0 MB. Opening it, moving in it and typing will be slow."
+        );
+        let asked = HugeLine::of(&huge, &json).unwrap();
+        assert!(
+            asked
+                .detail()
+                .to_string()
+                .ends_with("\"Format JSON\" in the command palette shortens the lines.")
+        );
     }
 
     proptest! {

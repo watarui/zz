@@ -16,6 +16,18 @@ use crate::text::{TextSource, line_end};
 /// 値は仮のもので、1 行の長さを変えて描く重さを測ってから決める
 pub const LONG_LINE_BYTES: usize = 64 * 1024;
 
+/// 開く前に尋ねる行の長さ（改行を除いたバイト数）。これ以上長い行のあるファイルは、開くだけで秒の単位で止まり、
+/// 開いたあとも 1 字ごとに秒に近い時間がかかる（4 MB の行で開くのに 1.3 秒・1 字 0.9 秒。10 MB の行はメモリーも
+/// 2〜3 GB 使う）
+pub const HUGE_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+/// `text` のいちばん長い行が [`HUGE_LINE_BYTES`] 以上なら、その長さ（バイト。改行は数えない）
+#[must_use]
+pub fn huge_line(text: &str) -> Option<usize> {
+    let longest = text.split('\n').map(str::len).max().unwrap_or(0);
+    (longest >= HUGE_LINE_BYTES).then_some(longest)
+}
+
 /// `lines`（0 始まりの行の番号。テキストの外は除く）に、[`LONG_LINE_BYTES`] より長い行があるか。
 /// 行を写さずに、行頭の位置だけで決める
 #[must_use]
@@ -30,6 +42,20 @@ mod tests {
 
     use super::*;
     use crate::text::StringText;
+
+    /// 開く前に尋ねるのは、いちばん長い行が上限ちょうど以上のとき。長さは改行を数えない、いちばん長い行のもの
+    #[test]
+    fn a_huge_line_is_at_least_the_limit() {
+        let below = "a".repeat(HUGE_LINE_BYTES - 1);
+        assert_eq!(huge_line(&format!("{below}\n{below}\n")), None);
+        assert_eq!(huge_line(""), None);
+        let at = "a".repeat(HUGE_LINE_BYTES);
+        assert_eq!(huge_line(&format!("b\n{at}\nc")), Some(HUGE_LINE_BYTES));
+        assert_eq!(
+            huge_line(&format!("{at}b\n{at}")),
+            Some(HUGE_LINE_BYTES + 1)
+        );
+    }
 
     /// ちょうど上限の長さの行は長くない。1 バイトでも超えれば長い（改行は数えない）
     #[test]
