@@ -66,6 +66,12 @@ impl Language {
         self.0.name()
     }
 
+    /// この言語のファイルにふつう付ける拡張子（定義の `extensions` の先頭。なければ `None`）
+    #[must_use]
+    pub fn usual_extension(&self) -> Option<&str> {
+        self.0.detection.extensions.first().map(String::as_str)
+    }
+
     /// 色を付けない言語（プレーンテキスト）か
     #[must_use]
     pub fn is_plain(&self) -> bool {

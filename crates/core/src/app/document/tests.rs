@@ -896,6 +896,22 @@ fn suggested_name_has_no_path_separator() {
     );
 }
 
+/// 無題のタブの保存先の名前の候補は、選んだ言語の拡張子を付ける（Markdown なら `.md`）。拡張子のない言語と
+/// プレーンテキストは `.txt`
+#[test]
+fn suggested_name_takes_the_extension_of_the_language() {
+    use crate::i18n::UiLanguage as Ui;
+    let languages = Languages::builtin();
+    let suggest = |name: &str| {
+        let mut untitled = Document::untitled();
+        untitled.language = languages.by_name(name).unwrap();
+        untitled.suggested_name(&StringText::new("notes"), Ui::En)
+    };
+    assert_eq!(suggest("Markdown"), "notes.md");
+    assert_eq!(suggest("JSON"), "notes.json");
+    assert_eq!(suggest("Plain Text"), "notes.txt");
+}
+
 /// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {

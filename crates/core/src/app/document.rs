@@ -1098,7 +1098,8 @@ impl Document {
         }
     }
 
-    /// 保存先を尋ねるときに入れておく名前の候補。ファイルがあればその名前、無題のタブはタイトルに `.txt` を付ける。
+    /// 保存先を尋ねるときに入れておく名前の候補。ファイルがあればその名前、無題のタブはタイトルに言語の拡張子
+    /// （Markdown なら `.md`。拡張子のない言語とプレーンテキストは `.txt`）を付ける。
     /// タイトルの中のパスの区切り（`/` など）は `-` にする: 区切りが残ると、Linux の保存のダイアログは
     /// 名前をフォルダの下のパスとして返し、無いフォルダに書こうとして保存できない（macOS のダイアログは
     /// 名前の中の `/` を `:` にして書くので起きない）
@@ -1117,7 +1118,8 @@ impl Document {
             .chars()
             .map(|c| if std::path::is_separator(c) { '-' } else { c })
             .collect();
-        format!("{title}.txt")
+        let extension = self.language.usual_extension().unwrap_or("txt");
+        format!("{title}.{extension}")
     }
 
     /// `text` の先頭のうち、[`Self::title`] が見る行をすべて含む所まで（行の終わりで切る）。全文を持っているが
