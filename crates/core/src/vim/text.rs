@@ -2,6 +2,7 @@
 //!
 //! テキストは [`TextSource`] から行単位で読み、直前に読んだ 1 行を覚えておく（同じ行の中を動くことが多いので）。
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 
@@ -312,6 +313,12 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     pub fn substring(&self, range: Range<usize>) -> String {
         self.source.slice(range)
+    }
+
+    /// 全体の文字列。全体を 1 つの文字列で持つテキスト（Shell の版ごとの写しなど）は写さずに貸す
+    /// （[`TextSource::whole`]。検索がキーのたびに全文を写さないため）
+    pub fn whole(&self) -> Cow<'a, str> {
+        self.source.whole()
     }
 
     pub fn class(&self, offset: usize) -> CharClass {

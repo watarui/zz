@@ -54,15 +54,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             CommandLineKind::SearchBackward => Direction::Backward,
         };
         let (pattern, _) = split_search(input, direction);
-        let mut found = None;
-        let mut from = origin;
-        for _ in 0..count {
-            found = self.find(pattern, SmartCase::Applies, from, direction, Quiet::Yes);
-            let Some(range) = &found else {
-                break;
-            };
-            from = range.start;
-        }
+        let found = self.find(
+            pattern,
+            SmartCase::Applies,
+            origin,
+            direction,
+            count,
+            Quiet::Yes,
+        );
         if let Mode::CommandLine(line) = &mut self.vim.mode {
             line.typing = CommandLineEdit::Started {
                 target: found.clone(),
