@@ -118,7 +118,7 @@ impl Workspace {
                     .background_executor()
                     .spawn(async move {
                         zz_core::encoding::decode(&bytes)
-                            .map(|document| Arc::<str>::from(document.text))
+                            .map(|document| Arc::<str>::from(document.text.into_inner()))
                     })
                     .await
                     .map_err(|_| t("Unknown encoding").to_string()),
@@ -283,7 +283,7 @@ fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, St
             delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
             side: diff::DiffInput {
                 title,
-                text: loaded.text.into(),
+                text: loaded.text.into_inner().into(),
             },
         })
         .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))

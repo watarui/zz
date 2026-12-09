@@ -233,7 +233,7 @@ pub(super) fn open_from_session<E: Display>(
                     let judged = judge(&loaded.text, &loaded.line_endings, snapshot.cell_delimiter);
                     snapshot.line_endings = judged.defaults;
                     original = judged.original;
-                    Arc::from(loaded.text)
+                    Arc::from(loaded.text.into_inner())
                 }
                 Err(error) => {
                     // ふだんも残る行にはファイルの名前だけを書き、フォルダの名前を含む文面は debug に
@@ -338,7 +338,7 @@ mod tests {
             Err("no such file".to_string())
         } else {
             Ok(DecodedFile {
-                text: format!("contents of {}", path.display()),
+                text: format!("contents of {}", path.display()).into(),
                 encoding: encoding.unwrap_or(TextEncoding::Utf8),
                 line_endings: zz_core::encoding::DetectedLineEndings::None,
             })

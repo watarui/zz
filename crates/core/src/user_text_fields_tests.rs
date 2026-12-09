@@ -52,6 +52,10 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "pattern::Pattern",
         "検索語は UserText で伏せ、正規表現（Debug が検索語を出す）は出さない",
     ),
+    (
+        "user_text::UserPath",
+        "ファイルの名前だけを出す（フォルダの名前は出さない）",
+    ),
 ];
 
 /// 決まった名前（Core が作る名前）を持つ欄（型・欄・理由）
@@ -63,15 +67,8 @@ const FIXED_NAMES: &[(&str, &str, &str)] = &[(
 
 /// まだ包んでいない欄（型・欄）。包むたびに行を消し、なくなったら表ごと消す
 const PENDING: &[(&str, &str)] = &[
-    ("app::document::DocumentEffect", "Reload.text"),
-    ("app::document::DocumentEvent", "Loaded.path"),
-    ("app::document::DocumentEvent", "Saved.path"),
     ("app::ex_palette::ExChoice", "Submit.0"),
     ("app::ex_palette::ExItem", "Run.0"),
-    ("cli::Request", "Diff.new"),
-    ("cli::Request", "Diff.old"),
-    ("cli::Request", "Open.path"),
-    ("encoding::codec::DecodedFile", "text"),
 ];
 
 /// 読んだソースの 1 ファイル

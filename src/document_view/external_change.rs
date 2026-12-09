@@ -153,7 +153,7 @@ impl DocumentView {
         };
         self.send_document(
             DocumentEvent::Loaded {
-                path,
+                path: path.into(),
                 document,
                 language,
                 detected_before,

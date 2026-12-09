@@ -249,7 +249,7 @@ mod tests {
     fn read(raw: &str, delimiter: Option<Delimiter>) -> (String, Judged) {
         let decoded = decode(raw.as_bytes()).unwrap();
         let judged = judge(&decoded.text, &decoded.line_endings, delimiter);
-        (decoded.text, judged)
+        (decoded.text.into_inner(), judged)
     }
 
     /// 編集したテキストを保存したときのバイト列

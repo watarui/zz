@@ -135,6 +135,7 @@ use crate::text::history::Revision;
 use crate::text::{
     EmptiedNewline, StringText, TextSource, floor_char_boundary, last_char_on_line, line_end,
 };
+use crate::user_text::{UserPath, UserText};
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -286,7 +287,7 @@ pub enum DocumentEvent {
     /// ファイルを読み込んだ（開いた・文字コードを指定して開き直した・ほかで書き換えられたので読み直した）。
     /// テキストの置き換えを返し、その結果として次に届く [`Self::TextChanged`] は、保存していない変更にしない
     Loaded {
-        path: PathBuf,
+        path: UserPath,
         document: DecodedFile,
         /// ファイルの名前と読んだ中身から Shell が決めた言語（言語の一覧は Shell が持つ）
         language: Language,
@@ -315,7 +316,7 @@ pub enum DocumentEvent {
     },
     /// ファイルに保存した
     Saved {
-        path: PathBuf,
+        path: UserPath,
         /// 保存したテキストの版
         revision: Revision,
         encoding: TextEncoding,
@@ -419,7 +420,7 @@ pub enum DocumentEffect {
     TurnOffSoftWrap,
     /// ファイルを読み直した中身でテキスト全体を置き換える（利用者の編集ではないので、読み取り専用のタブでも通す）
     Reload {
-        text: String,
+        text: UserText,
     },
     MoveCursor(usize),
     /// カーソルの行を画面の真ん中に置く（`zz` と同じ。利用者が頼んだ読み直しのあと: [`Reading::Asked`]）
@@ -1281,7 +1282,7 @@ impl Document {
                 reading,
             } => {
                 let language = self.language_after_reading(language, &detected_before);
-                self.loaded(path, document, language, disk, reading, config)
+                self.loaded(path.into_inner(), document, language, disk, reading, config)
             }
             DocumentEvent::Returned { disk, can_redo } => self.returned(disk, can_redo, config),
             DocumentEvent::Saved {
@@ -1292,7 +1293,7 @@ impl Document {
                 detected,
                 disk,
             } => self.saved(
-                path,
+                path.into_inner(),
                 revision,
                 encoding,
                 original_line_endings,
@@ -1462,13 +1463,13 @@ impl Document {
         self.format_changed = false;
         self.generation += 1;
         self.next_change = ChangeSource::Reload;
-        let text = StringText::new(document.text);
+        let text = StringText::new(document.text.into_inner());
         let cursor = cursor.offset_in(&text);
         turn_off
             .into_iter()
             .chain([
                 DocumentEffect::Reload {
-                    text: text.into_string(),
+                    text: text.into_string().into(),
                 },
                 DocumentEffect::MoveCursor(cursor),
                 DocumentEffect::Highlight,

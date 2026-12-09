@@ -4,12 +4,14 @@ use std::borrow::Cow;
 
 use encoding_rs::{EUC_JP, Encoding, SHIFT_JIS};
 
+use crate::user_text::UserText;
+
 use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFile {
-    pub text: String,
+    pub text: UserText,
     pub encoding: TextEncoding,
     /// 読んだままのテキストにあった改行コード（`text` の `\n` と出てきた順に 1 対 1）
     pub line_endings: DetectedLineEndings,
@@ -219,7 +221,7 @@ fn make_document(raw: String, encoding: TextEncoding) -> DecodedFile {
         Cow::Borrowed(_) => None,
     };
     DecodedFile {
-        text: normalized.unwrap_or(raw),
+        text: normalized.unwrap_or(raw).into(),
         encoding,
         line_endings,
     }
@@ -323,7 +325,7 @@ mod tests {
     /// 読んだ結果。改行がなければ改行コードは `None`、あれば `line_ending` の 1 種類
     fn doc(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {
         DecodedFile {
-            text: text.to_string(),
+            text: text.into(),
             encoding,
             line_endings: if text.contains('\n') {
                 DetectedLineEndings::Uniform(line_ending)
@@ -640,7 +642,7 @@ mod tests {
 
         fn document(raw: &str, encoding: TextEncoding) -> DecodedFile {
             DecodedFile {
-                text: LineEnding::normalize(raw).into_owned(),
+                text: LineEnding::normalize(raw).into_owned().into(),
                 encoding,
                 line_endings: line_endings(raw),
             }

@@ -38,7 +38,7 @@ impl Workspace {
             .flatten()
             .filter_map(|url| open_urls::file_path(&url))
             .map(|path| Request::Open {
-                path,
+                path: path.into(),
                 place: Place::AsIs,
             })
             .collect();

@@ -49,7 +49,7 @@ fn from_file(path: &str, document: &DecodedFile) -> Document {
 /// 読んだ結果（改行コードは `line_ending` の 1 種類）
 fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {
     DecodedFile {
-        text: text.to_string(),
+        text: text.into(),
         encoding,
         line_endings: DetectedLineEndings::Uniform(line_ending),
     }
@@ -155,7 +155,7 @@ fn saving_replaces_the_mixed_record() {
     assert!(original.is_some());
     file.handle(
         DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/a.txt"),
+            path: PathBuf::from("/tmp/a.txt").into(),
             revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: original,
@@ -196,7 +196,7 @@ fn going_back_to_the_saved_revision_has_no_changes() {
     file.handle(edited(2), &config());
     file.handle(
         DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/a.txt"),
+            path: PathBuf::from("/tmp/a.txt").into(),
             revision: revision(2),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
@@ -292,7 +292,7 @@ fn load_file() {
     document.handle(edited(1), &config());
     let effects = document.handle(
         DocumentEvent::Loaded {
-            path: PathBuf::from("/tmp/x.csv"),
+            path: PathBuf::from("/tmp/x.csv").into(),
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
             language: language("CSV"),
             detected_before: Language::default(),
@@ -307,7 +307,7 @@ fn load_file() {
         [
             DocumentEffect::TurnOffSoftWrap,
             DocumentEffect::Reload {
-                text: "a,b\n".to_string()
+                text: "a,b\n".into()
             }
         ]
     );
@@ -342,7 +342,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
     assert_eq!(document.changes(), Changes::Unsaved);
     document.handle(
         DocumentEvent::Loaded {
-            path: PathBuf::from("/tmp/a.txt"),
+            path: PathBuf::from("/tmp/a.txt").into(),
             document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
             language: language("Plain Text"),
             detected_before: Language::default(),
@@ -375,7 +375,7 @@ fn save_as_detects_language() {
     document.handle(edited(1), &config());
     document.handle(
         DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/x.tsv"),
+            path: PathBuf::from("/tmp/x.tsv").into(),
             revision: revision(1),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
@@ -654,7 +654,7 @@ fn editing_and_saving_keep_the_wrapping_decided_when_read() {
     let saved = |document: &mut Document| {
         document.handle(
             DocumentEvent::Saved {
-                path: PathBuf::from("/tmp/a.txt"),
+                path: PathBuf::from("/tmp/a.txt").into(),
                 revision: revision(1),
                 encoding: TextEncoding::Utf8,
                 original_line_endings: None,
@@ -687,7 +687,7 @@ fn reading_again_decides_the_size_again() {
     let reload = |document: &mut Document, text: &str| {
         document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from("/tmp/a.txt"),
+                path: PathBuf::from("/tmp/a.txt").into(),
                 document: decoded(text),
                 language: language("Plain Text"),
                 detected_before: Language::default(),
@@ -719,7 +719,7 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
     let reload = |document: &mut Document, path: &str, text: &str| {
         let effects = document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from(path),
+                path: PathBuf::from(path).into(),
                 document: decoded(text),
                 language: Languages::builtin().detect(path, text),
                 detected_before: Language::default(),
@@ -904,7 +904,7 @@ fn highlighting_is_decided_again_when_read() {
     let reload = |document: &mut Document, text: &str| {
         document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from("/tmp/a.rs"),
+                path: PathBuf::from("/tmp/a.rs").into(),
                 document: decoded(text),
                 language: language("Rust"),
                 detected_before: language("Rust"),
@@ -970,7 +970,7 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
     let reload = |document: &mut Document, text: &str| {
         document.handle(
             DocumentEvent::Loaded {
-                path: PathBuf::from("/tmp/a.txt"),
+                path: PathBuf::from("/tmp/a.txt").into(),
                 document: decoded(text),
                 language: language("Plain Text"),
                 detected_before: language("Plain Text"),
@@ -1441,7 +1441,7 @@ fn only_the_first_git_read_after_opening_decides() {
     document.handle(tracked(), &on);
     document.handle(DocumentEvent::ToggleReadOnly, &on);
     let reloaded = DocumentEvent::Loaded {
-        path: PathBuf::from("/repo/a.txt"),
+        path: PathBuf::from("/repo/a.txt").into(),
         document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
         language: language("Plain Text"),
         detected_before: Language::default(),
@@ -1658,7 +1658,7 @@ fn saving_a_file_keeps_its_language() {
     assert!(document.language().is_plain());
     let effects = document.handle(
         DocumentEvent::Saved {
-            path: PathBuf::from("/tmp/notes.tsv"),
+            path: PathBuf::from("/tmp/notes.tsv").into(),
             revision: Revision::default(),
             encoding: TextEncoding::Utf8,
             original_line_endings: None,
@@ -1678,7 +1678,7 @@ fn loading_bumps_the_generation() {
     let before = document.generation();
     document.handle(
         DocumentEvent::Loaded {
-            path: PathBuf::from("/tmp/x.txt"),
+            path: PathBuf::from("/tmp/x.txt").into(),
             document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
             language: language("Plain Text"),
             detected_before: Language::default(),
@@ -2068,7 +2068,7 @@ fn read_with(disk: Option<DiskStamp>) -> Document {
 /// 保存して、書いたあとに `disk` の印を取った
 fn saved_with(disk: Option<DiskStamp>) -> DocumentEvent {
     DocumentEvent::Saved {
-        path: PathBuf::from("/tmp/a.txt"),
+        path: PathBuf::from("/tmp/a.txt").into(),
         revision: Revision::default(),
         encoding: TextEncoding::Utf8,
         original_line_endings: None,
@@ -2080,7 +2080,7 @@ fn saved_with(disk: Option<DiskStamp>) -> DocumentEvent {
 /// 読み直して（`:e!`）、読む前に `disk` の印を取った（プレーンテキスト）
 fn reloaded_with(disk: Option<DiskStamp>) -> DocumentEvent {
     DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt"),
+        path: PathBuf::from("/tmp/a.txt").into(),
         document: loaded("xyz\n", TextEncoding::Utf8, LineEnding::Lf),
         language: Language::default(),
         detected_before: Language::default(),
@@ -2446,7 +2446,7 @@ fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
 fn reading_again_keeps_the_line_and_column_of_the_cursor() {
     let mut file = read_with(Some(stamp(1, 4)));
     let again = |text: &str, reading| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt"),
+        path: PathBuf::from("/tmp/a.txt").into(),
         document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
         language: language("Plain Text"),
         detected_before: Language::default(),
@@ -2465,7 +2465,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         file.handle(again("one\nあいう\n", changed(1, 4)), &config()),
         [
             DocumentEffect::Reload {
-                text: "one\nあいう\n".to_string()
+                text: "one\nあいう\n".into()
             },
             DocumentEffect::MoveCursor(4 + 3),
             DocumentEffect::Highlight,
@@ -2509,7 +2509,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         file.handle(again("one\ntwo\n", asked), &config()),
         [
             DocumentEffect::Reload {
-                text: "one\ntwo\n".to_string()
+                text: "one\ntwo\n".into()
             },
             DocumentEffect::MoveCursor(5),
             DocumentEffect::Highlight,
@@ -2537,7 +2537,7 @@ fn the_kept_cursor_counts_bytes_from_the_line_start() {
 #[test]
 fn reading_again_detects_the_language_again_unless_chosen() {
     let again = |detected_before: &str| DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/script"),
+        path: PathBuf::from("/tmp/script").into(),
         document: loaded(
             "#!/usr/bin/env python\n",
             TextEncoding::Utf8,
@@ -2608,7 +2608,7 @@ fn same_text_read_again(
     disk: DiskStamp,
 ) -> DocumentEvent {
     DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt"),
+        path: PathBuf::from("/tmp/a.txt").into(),
         document: loaded("abc\n", encoding, line_ending),
         language: Language::default(),
         detected_before: Language::default(),
@@ -2620,7 +2620,7 @@ fn same_text_read_again(
 /// タブに戻って読み直したら、テキストは今のもの（`abc`）と違った
 fn different_text_read_again(disk: DiskStamp) -> DocumentEvent {
     DocumentEvent::Loaded {
-        path: PathBuf::from("/tmp/a.txt"),
+        path: PathBuf::from("/tmp/a.txt").into(),
         document: loaded("from elsewhere\n", TextEncoding::Utf8, LineEnding::Lf),
         language: Language::default(),
         detected_before: Language::default(),
@@ -2927,7 +2927,7 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
     assert!(!document.adds_final_newline("x\n", false, &keep));
     assert!(document.adds_final_newline("x\n", true, &keep));
     let saved = DocumentEvent::Saved {
-        path: PathBuf::from("/repo/a.txt"),
+        path: PathBuf::from("/repo/a.txt").into(),
         revision: Revision::default(),
         encoding: TextEncoding::Utf8,
         original_line_endings: None,

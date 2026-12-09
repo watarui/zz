@@ -289,7 +289,14 @@ impl DocumentView {
     ) -> Self {
         let language = crate::languages::detect(&path, &loaded.text);
         let document = Document::from_file(path, &loaded, language, disk);
-        Self::new(config, host, document, loaded.text.into(), window, cx)
+        Self::new(
+            config,
+            host,
+            document,
+            loaded.text.into_inner().into(),
+            window,
+            cx,
+        )
     }
 
     /// 保存しておいた付帯情報とテキストから戻す（テキストはセッションから読んだものを写さずに渡す）

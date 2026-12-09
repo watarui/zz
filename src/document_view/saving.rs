@@ -225,7 +225,7 @@ impl DocumentView {
                 let disk = self.host.disk_stamp(&path);
                 self.send_document(
                     DocumentEvent::Saved {
-                        path,
+                        path: path.into(),
                         revision,
                         encoding,
                         original_line_endings,

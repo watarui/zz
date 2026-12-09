@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::i18n::UiLanguage;
 use crate::text::{TextSource, floor_char_boundary, line_end};
+use crate::user_text::UserPath;
 
 /// `--help` で出す使い方
 pub const USAGE: &str = "\
@@ -56,9 +57,9 @@ pub enum Invocation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// ファイルをタブで開く
-    Open { path: PathBuf, place: Place },
+    Open { path: UserPath, place: Place },
     /// 2 つのファイルを比べた差分のタブを開く（`old` が変更前、`new` が変更後）
-    Diff { old: PathBuf, new: PathBuf },
+    Diff { old: UserPath, new: UserPath },
 }
 
 /// 起動の種類（前回のセッションをどう扱うか）
@@ -220,8 +221,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                         return Err(UsageError::DiffNeedsTwoFiles);
                     };
                     requests.push(Request::Diff {
-                        old: PathBuf::from(old),
-                        new: PathBuf::from(new),
+                        old: PathBuf::from(old).into(),
+                        new: PathBuf::from(new).into(),
                     });
                 }
                 _ => return Err(UsageError::UnknownOption(text.to_string())),
@@ -239,7 +240,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
             .take()
             .map_or(Place::FromName, |(line, _)| Place::Line(line));
         requests.push(Request::Open {
-            path: PathBuf::from(argument),
+            path: PathBuf::from(argument).into(),
             place,
         });
     }
@@ -333,22 +334,22 @@ mod tests {
 
     fn open(path: &str) -> Request {
         Request::Open {
-            path: PathBuf::from(path),
+            path: PathBuf::from(path).into(),
             place: Place::FromName,
         }
     }
 
     fn open_at(path: &str, line: usize) -> Request {
         Request::Open {
-            path: PathBuf::from(path),
+            path: PathBuf::from(path).into(),
             place: Place::Line(line),
         }
     }
 
     fn diff(old: &str, new: &str) -> Request {
         Request::Diff {
-            old: PathBuf::from(old),
-            new: PathBuf::from(new),
+            old: PathBuf::from(old).into(),
+            new: PathBuf::from(new).into(),
         }
     }
 
@@ -564,7 +565,7 @@ mod tests {
         assert_eq!(
             parse(std::slice::from_ref(&name)),
             Ok(run(vec![Request::Open {
-                path: PathBuf::from(&name),
+                path: PathBuf::from(&name).into(),
                 place: Place::FromName
             }]))
         );
