@@ -1587,9 +1587,20 @@ fn a_restored_document_keeps_the_stamp_it_had() {
     );
 }
 
-/// タブに戻った（ディスクの今の印は `disk`）
+/// タブに戻った（ディスクの今の印は `disk`。やり直せる段はない）
 fn returned(disk: Option<DiskStamp>) -> DocumentEvent {
-    DocumentEvent::Returned { disk }
+    DocumentEvent::Returned {
+        disk,
+        can_redo: false,
+    }
+}
+
+/// やり直せる段があるときに、タブに戻った（ディスクの今の印は `disk`）
+fn returned_with_redo(disk: Option<DiskStamp>) -> DocumentEvent {
+    DocumentEvent::Returned {
+        disk,
+        can_redo: true,
+    }
 }
 
 /// 読み直してと頼んだ（世代は頼んだあとの今のもの）
@@ -1662,7 +1673,7 @@ fn returning_answers_each_change_elsewhere_once() {
 }
 
 /// 応じたあとで保存していない変更のあり・なしが変わったら、同じ書き換えにももう 1 度応じる: 知らせたあとに
-/// 元に戻して変更がなくなったら読み直し、読み直せなかったあとに編集したら知らせる
+/// 元に戻して変更がなくなり、やり直せる段もなければ読み直し、読み直せなかったあとに編集したら知らせる
 #[test]
 fn returning_answers_again_when_the_unsaved_changes_come_or_go() {
     let elsewhere = stamp(2, 9);
@@ -1682,6 +1693,47 @@ fn returning_answers_again_when_the_unsaved_changes_come_or_go() {
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), []);
     file.handle(edited(2), &config());
     assert_eq!(file.handle(returned(Some(elsewhere)), &config()), told);
+}
+
+/// やり直せる段があれば、保存していない変更がなくても読み直さずに知らせる（読み直すと、元に戻した変更へやり直しで
+/// 戻れなくなる）。知らせたあとは、変更かやり直せる段が残るうちは同じ書き換えに繰り返さず、どちらもなくなったら
+/// （やり直しを使い切って、保存した版に戻った）読み直す。知らせたあとも、保存は止めたまま
+#[test]
+fn returning_tells_instead_of_reading_while_it_can_redo() {
+    let elsewhere = stamp(2, 9);
+    let told = [DocumentEffect::Notify(DocumentNotice::ChangedOnDisk(
+        KeyStyle::Vim,
+    ))];
+    let mut file = read_with(Some(stamp(1, 4)));
+    file.handle(edited(1), &config());
+    // 元に戻して、読んだときの版になった（打った分へやり直せる）
+    file.handle(edited(0), &config());
+    assert_eq!(file.changes(), Changes::Saved);
+    assert_eq!(
+        file.handle(returned_with_redo(Some(elsewhere)), &config()),
+        told
+    );
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        SaveVerdict::ChangedElsewhere
+    );
+    assert_eq!(
+        file.handle(returned_with_redo(Some(elsewhere)), &config()),
+        []
+    );
+    // やり直して打った分に戻った（変更がある）・また元に戻した（やり直せる段がある）
+    file.handle(edited(1), &config());
+    assert_eq!(file.handle(returned(Some(elsewhere)), &config()), []);
+    file.handle(edited(0), &config());
+    assert_eq!(
+        file.handle(returned_with_redo(Some(elsewhere)), &config()),
+        []
+    );
+    // やり直せる段がなくなった
+    assert_eq!(
+        file.handle(returned(Some(elsewhere)), &config()),
+        read_again(&file, elsewhere)
+    );
 }
 
 /// 読み直してと頼んだあと何もなければ（読み直しを待っている・読めなかった）、同じ書き換えに繰り返さない。届く前に
@@ -1872,8 +1924,11 @@ mod disk_model {
         Reload,
         /// zz で編集する（保存していない変更ができる）
         Edit,
-        /// zz で元に戻して、読んだ・保存した版に戻る（保存していない変更がなくなる。その版がなければ何もしない）
+        /// zz で元に戻して、読んだ・保存した版に戻る（保存していない変更がなくなる。その版がなければ何もしない）。
+        /// 戻した変更へは、やり直しで戻れる
         Undo,
+        /// zz でやり直しを使い切る（元に戻した変更があれば、最後の版に戻る）
+        Redo,
         /// タブに戻る。読み直してと頼まれたら、読める（`true`）か読めない（`false`）
         Return(bool),
         /// zz を閉じて、次に起動する（セッションから戻す）
@@ -1893,6 +1948,7 @@ mod disk_model {
             Just(Step::Reload),
             Just(Step::Edit),
             Just(Step::Undo),
+            Just(Step::Redo),
             any::<bool>().prop_map(Step::Return),
             Just(Step::Restart),
         ]
@@ -1921,10 +1977,10 @@ mod disk_model {
         /// 確かめる保存（`Guarded`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
         /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに
         /// 時刻は進むので、印は同じにならない）。
-        /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更がなければ読み直し
-        /// （読めなければそのまま。保存は止めたまま）、あれば知らせる。応じたあとで保存していない変更のあり・なしが
-        /// 変わったら、同じ書き換えにももう 1 度応じる。読み直してと頼んだあとで編集した・元に戻したときも
-        /// （届いた読み直しは捨てる）。
+        /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更もやり直せる段も
+        /// なければ読み直し（読めなければそのまま。保存は止めたまま）、あれば知らせる。応じたあとでそのあり・なしが
+        /// 変わったら、同じ書き換えにももう 1 度応じる。読み直してと頼んだあとで編集した・元に戻した・やり直した
+        /// ときも（届いた読み直しは捨てる）。
         /// zz を閉じて起動し直しても同じ（保存していない変更を残したタブは、閉じている間の書き換えにも気づく）
         #[test]
         fn saving_is_blocked_exactly_after_writes_elsewhere(
@@ -1936,9 +1992,11 @@ mod disk_model {
             let mut document = read_with(disk);
             // 模型: 最後に zz が読んだ・書いたあとに、ほかのアプリが書いたか
             let mut written_elsewhere = false;
-            // 模型: 保存していない変更があるか・今のほかの書き換えに、タブに戻ったときもう応じたか（応じたなら、
-            // そのときに保存していない変更があったか）・読んだ・保存した版（何回目の編集の版か。ないこともある）
+            // 模型: 保存していない変更があるか・やり直せる段があるか・今のほかの書き換えに、タブに戻ったときもう
+            // 応じたか（応じたなら、そのときに読み直して失うもの（変更かやり直せる段）があったか）・読んだ・保存した版
+            // （何回目の編集の版か。ないこともある）
             let mut unsaved = false;
+            let mut redo = false;
             let mut noticed: Option<bool> = None;
             let mut edits = 0;
             let mut saved_at = Some(0);
@@ -1976,6 +2034,7 @@ mod disk_model {
                             reload(&mut document, disk, &mut edits);
                             written_elsewhere = false;
                             unsaved = false;
+                            redo = false;
                             saved_at = Some(edits);
                         }
                     }
@@ -1983,19 +2042,31 @@ mod disk_model {
                         edits += 1;
                         document.handle(edited(edits), &config());
                         unsaved = true;
+                        redo = false;
                         forget_reading(&mut noticed);
                     }
                     Step::Undo => {
                         if let Some(at) = saved_at {
                             document.handle(edited(at), &config());
+                            redo |= unsaved;
                             unsaved = false;
                             forget_reading(&mut noticed);
                         }
                     }
+                    Step::Redo => {
+                        if redo {
+                            document.handle(edited(edits), &config());
+                            unsaved = saved_at != Some(edits);
+                            redo = false;
+                            forget_reading(&mut noticed);
+                        }
+                    }
                     Step::Return(readable) => {
-                        let effects = document.handle(returned(disk), &config());
-                        let answers = disk.is_some() && written_elsewhere && noticed != Some(unsaved);
-                        let expected = match (answers, unsaved, disk) {
+                        let event = DocumentEvent::Returned { disk, can_redo: redo };
+                        let effects = document.handle(event, &config());
+                        let keeps = unsaved || redo;
+                        let answers = disk.is_some() && written_elsewhere && noticed != Some(keeps);
+                        let expected = match (answers, keeps, disk) {
                             (true, false, Some(disk)) => vec![DocumentEffect::ReadAgain {
                                 disk,
                                 ticket: document.disk_ticket(),
@@ -2007,9 +2078,9 @@ mod disk_model {
                         };
                         prop_assert_eq!(&effects, &expected);
                         if answers {
-                            noticed = Some(unsaved);
+                            noticed = Some(keeps);
                         }
-                        if answers && !unsaved && readable {
+                        if answers && !keeps && readable {
                             reload(&mut document, disk, &mut edits);
                             written_elsewhere = false;
                             saved_at = Some(edits);
@@ -2028,6 +2099,7 @@ mod disk_model {
                         }
                         document = Document::restore(snapshot, "");
                         noticed = None;
+                        redo = false;
                         // 戻したタブの版は新しい履歴の最初の版。保存していない変更を残したなら、保存した版はない
                         saved_at = (!unsaved).then_some(0);
                     }

@@ -1,9 +1,9 @@
 //! ほかで書き換えられたファイルに、タブに戻ったときに気づく（タブを選んだ・ウインドウにフォーカスが戻った・
 //! 起動して選んでいるタブを見せた）。
 //!
-//! 書き換えられたか・どうするか（保存していない変更がなければ読み直す・あれば知らせる）は付帯情報が決める
-//! （[`DocumentEvent::Returned`]。比べ方は保存の前の判定と同じ）。ここはディスクの今の印を取って渡し、
-//! 頼まれたら読み直す。
+//! 書き換えられたか・どうするか（保存していない変更もやり直せる段もなければ読み直す・あれば知らせる）は付帯情報が
+//! 決める（[`DocumentEvent::Returned`]。比べ方は保存の前の判定と同じ）。ここはディスクの今の印と、元に戻す履歴に
+//! やり直せる段があるかを渡し、頼まれたら読み直す。
 //!
 //! ファイルの見張り（watcher）は使わない。印を取る（stat する）のは、ファイルのタブに戻るたびに 1 回。印を取るのも
 //! 読み直すのも裏のスレッドでする（つながらないネットワークのファイルシステムでも、ウインドウを切り替えるだけで
@@ -42,7 +42,8 @@ impl DocumentView {
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.is_stale(ticket, "disk stamp") {
-                    this.send_document(DocumentEvent::Returned { disk }, window, cx);
+                    let can_redo = this.history.history().can_redo();
+                    this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
                 }
             });
         })

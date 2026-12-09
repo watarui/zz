@@ -1,5 +1,5 @@
 //! 読んだあとにほかのアプリが書き換えたファイルを、黙って上書き保存しない（保存のときに確かめる）。
-//! タブに戻ったときにも気づき、保存していない変更がなければ読み直し、あれば知らせる。
+//! タブに戻ったときにも気づき、保存していない変更もやり直せる段もなければ読み直し、あれば知らせる。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。ほかのアプリの書き込みは [`MemoryHost::write_file`]（更新時刻も進む）。
 //! 保存の道（Cmd-S・メニュー・パレットの保存）は [`DocumentView::save`] を、Vim の道は `:w` などを打って確かめる。
@@ -467,9 +467,9 @@ fn typing_before_a_reload_arrives_keeps_the_typed_text(cx: &mut TestAppContext) 
 }
 
 /// 読み直しが届くまでに編集して元に戻した（変更はないが、届いた読み直しは古いので捨てる）。捨てた読み直しは、次に
-/// 戻ったときに同じ書き換えでもやり直す
+/// 戻ったときに同じ書き換えでも応じ直す（やり直せる段があるので、読み直さずに知らせる）
 #[gpui_kit::test]
-fn a_dropped_reload_is_tried_again_on_the_next_return(cx: &mut TestAppContext) {
+fn a_dropped_reload_is_answered_again_on_the_next_return(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     host.write_file("/w/a.txt", "from vim\n");
@@ -483,8 +483,8 @@ fn a_dropped_reload_is_tried_again_on_the_next_return(cx: &mut TestAppContext) {
     assert!(!unsaved(&view, cx));
     return_to(&view, cx);
     release_background(&host, cx);
-    assert_eq!(text(&view, cx), "from vim\n");
-    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
 /// 読み直しを 2 度頼み（1 度目が届く前に、また時刻だけ変わった）、あとで頼んだものが先に届いた: 先に頼んだものは
@@ -528,14 +528,61 @@ fn writing_before_the_stamp_arrives_still_checks_the_disk(cx: &mut TestAppContex
     assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
 }
 
-/// 知らせたあとに元に戻して保存していない変更がなくなったら、同じ書き換えでも、次に戻ったときに読み直す
+/// 知らせたあとに元に戻して保存していない変更がなくなっても、やり直せる段があるうちは、戻っても読み直さず
+/// （打った分へ `Ctrl-R` で戻れる）、同じ書き換えには知らせ直さない。保存は止めたまま
 #[gpui_kit::test]
-fn returning_after_undoing_the_changes_reloads(cx: &mut TestAppContext) {
-    let (_host, view, cx) = edited_then_changed_elsewhere(cx);
+fn returning_after_undoing_the_changes_keeps_the_redo_steps(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_then_changed_elsewhere(cx);
     return_to(&view, cx);
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
     keys(cx, "u");
     assert_eq!(text(&view, cx), "abc\n");
+    assert!(!unsaved(&view, cx));
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(message(&view, cx).0, "other");
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "bc\n");
+    show_other_notice(&view, cx);
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx).0, "other");
+}
+
+/// 保存していない変更がなくても、やり直せる段があれば（打って元に戻した）、戻ったときに読み直さずに知らせる
+/// （読み直すと、打った分へ `Ctrl-R` で戻れなくなる）。`:e!` で読み直せる
+#[gpui_kit::test]
+fn returning_with_redo_steps_tells_instead_of_reading(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "xu");
+    assert!(!unsaved(&view, cx));
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc\n");
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "bc\n");
+    keys(cx, "u:e!<enter>");
+    assert_eq!(text(&view, cx), "from vim\n");
+}
+
+/// 知らせたあとにやり直しを使い切って保存した版に戻ったら（保存していない変更もやり直せる段もない）、同じ書き換え
+/// でも、次に戻ったときに読み直す
+#[gpui_kit::test]
+fn returning_after_using_up_the_redo_steps_reloads(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x:w<enter>u");
+    assert_eq!(text(&view, cx), "abc\n");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&view, cx);
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "bc\n");
     assert!(!unsaved(&view, cx));
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "from vim\n");

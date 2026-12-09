@@ -7,7 +7,7 @@
 //! - 保存の前（[`super::Document::judge_save`]）: 書かずに止める（Vim の
 //!   "WARNING: The file has been changed since reading it"）。
 //! - タブに戻ったとき（[`super::DocumentEvent::Returned`]。タブを選んだ・ウインドウにフォーカスが戻った）:
-//!   保存していない変更がなければ読み直し、あれば知らせる（Vim の 'autoread' と W12）。
+//!   保存していない変更もやり直せる段もなければ読み直し、あれば知らせる（Vim の 'autoread' と W12）。
 //!
 //! 印を取るのは Shell（`Host`）で、ここは比べるだけ。
 //!
