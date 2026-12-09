@@ -75,12 +75,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
         let mut out = Vec::new();
-        let tags = replay.track_lines();
-        let marked: Vec<u64> = marked
-            .iter()
-            .filter_map(|&line| tags.get(line).copied())
-            .collect();
-        for tag in marked {
+        // 名札は始めたときの行番号。印の行を前から順に尋ねる
+        replay.track_lines();
+        for &tag in marked {
             let Some(line) = replay.line_of_tag(tag) else {
                 continue;
             };

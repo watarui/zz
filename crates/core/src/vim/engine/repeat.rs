@@ -4,6 +4,7 @@
 //! Insert モードに入ったなら、抜けるときに入力した文字列も加える。`.` は記録したキーを処理し直す。
 //! Visual モードの選択に当てた変更は、選択を作り直すキーを頭に足して残す（[`Step::record_visual_selection`]）。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::key::{Key, KeyInput, Millis, Modifier};
@@ -350,7 +351,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
 /// `.` とマクロの再生で、キーごとに依頼を当てていくテキスト（エディタの代わり）。
 ///
-/// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ。
+/// キーごとに前のキーの編集を当てたテキストが要るので、テキストを写して持つ（[`ReplayText`]。写すのは 1 度）。
 ///
 /// 折り返し（`wrap`）は始めたときのエディタのもの。段を尋ねるときに行の中身も渡すので、再生の途中で変えた行は
 /// 答えが返らず、折り返していない行として動く（[`crate::vim::ScreenRows`]）。
@@ -360,9 +361,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 /// （エディタは依頼を並んだ順に当てるので、続きの編集の位置は戻した後のテキストのもの）。写しのパッチが写しの
 /// テキストと合わなければ、そこで再生をやめる（[`Replay::diverged`]。違うテキストの上で続きを当てない）
 pub(super) struct Replay<'a> {
-    /// 再生を始めたときのテキスト（[`Replay::coalesce`] で比べる）
-    original: String,
-    buffer: StringText,
+    buffer: ReplayText,
     selection: Range<usize>,
     viewport: Viewport,
     wrap: Wrap<'a>,
@@ -442,29 +441,346 @@ struct Rewind {
     history: EditHistory,
 }
 
-/// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
-/// （Vim が行に付けた印を、行の追加・削除に合わせて動かすのと同じ役目）
-struct LineTags {
-    tags: Vec<u64>,
-    next: u64,
+#[cfg(test)]
+thread_local! {
+    /// 再生のテキストと名札で、動かしたり見たりした量の合計（テストで、行数の 2 乗にならないかを見る）
+    static TALLY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl LineTags {
-    fn new(count: usize) -> Self {
+/// 再生のテキストと名札で、動かしたり見たりした量を数える（テストのときだけ）
+#[cfg(test)]
+fn tally(amount: usize) {
+    TALLY.with(|tally| tally.set(tally.get() + amount));
+}
+
+#[cfg(not(test))]
+fn tally(_: usize) {}
+
+/// 再生で依頼を当てていくテキスト。
+///
+/// 始めたときのテキストを 1 度だけ写して持ち（`original`）、編集が届いた所までを頭（`head`）に写して編集する。
+/// まだ編集が届いていない後ろ（残り）は、始めたときのテキストのまま `original` から読む。`:g` は印の行の順に
+/// 編集するので、編集はいつも頭の終わりの近くに当たり、編集のたびに動かすのは頭の終わりまでの数行だけになる
+/// （全体を 1 つの String に持つと、編集のたびに後ろの全部を動かし、印の行の数 × テキストの大きさの時間になる）。
+///
+/// 頭は、空か、`original` の行頭 `moved` の手前の改行で終わる（編集は頭の最後の改行より前にしか当てない）。
+/// `moved` が `original` の終わりなら、頭がテキストの全部
+struct ReplayText {
+    original: StringText,
+    /// 頭へ写した所の終わり（`original` の行頭か終わり）
+    moved: usize,
+    /// `moved` の行（`original` の行番号。残りの最初の行）
+    moved_line: usize,
+    head: StringText,
+    /// 始めたときと同じだと分かっている、頭と終わりのバイト数（[`Self::changed_span`] は、この外を比べない）
+    unchanged: Unchanged,
+}
+
+/// 再生を始めたときのテキストと同じだと分かっている所: 前から `prefix` バイトと、後ろの `suffix` バイト。
+/// 置き換えた範囲の前は動かず、後ろは終わりからの距離が変わらないので、置き換えた範囲の頭と、終わりからの距離の
+/// いちばん小さいものまで
+#[derive(Debug, Clone, Copy)]
+struct Unchanged {
+    prefix: usize,
+    suffix: usize,
+}
+
+impl Unchanged {
+    /// 長さ `len` のテキストの `range` を置き換えた
+    fn replaced(&mut self, range: &Range<usize>, len: usize) {
+        self.prefix = self.prefix.min(range.start);
+        self.suffix = self.suffix.min(len - range.end);
+    }
+}
+
+impl ReplayText {
+    fn new(text: String) -> Self {
+        let len = text.len();
+        let original = StringText::new(text);
+        // 空のテキストは、はじめから全部が頭
+        let moved_line = if len == 0 { original.line_count() } else { 0 };
         Self {
-            tags: (0..count as u64).collect(),
-            next: count as u64,
+            original,
+            moved: 0,
+            moved_line,
+            head: StringText::new(String::new()),
+            unchanged: Unchanged {
+                prefix: len,
+                suffix: len,
+            },
         }
     }
 
-    fn fresh(&mut self) -> u64 {
+    /// 全部を頭へ写したか（頭がテキストの全部）
+    fn all_moved(&self) -> bool {
+        self.moved == self.original.len()
+    }
+
+    /// 頭にある、改行で終わる行の数（全部を写していなければ、残りの最初の行の今の行番号）
+    fn head_lines(&self) -> usize {
+        self.head.line_count() - 1
+    }
+
+    /// 頭を、今のテキストの `end` のある行の改行の後ろまで広げる（その行が最後の行なら全部）。返すのは、頭へ写した
+    /// 行（`original` の行番号）
+    fn reach(&mut self, end: usize) -> Range<usize> {
+        let end = end.min(self.len());
+        if self.all_moved() || end < self.head.len() {
+            return self.moved_line..self.moved_line;
+        }
+        let from = self.moved_line;
+        let line = self.original.line_of(end - self.head.len() + self.moved);
+        let count = self.original.line_count();
+        let to = if line + 1 < count {
+            self.original.line_start(line + 1)
+        } else {
+            self.original.len()
+        };
+        let moved = self
+            .original
+            .as_str()
+            .get(self.moved..to)
+            .unwrap_or_default();
+        tally(moved.len());
+        let len = self.head.len();
+        self.head.replace(len..len, moved);
+        self.moved = to;
+        self.moved_line = if self.all_moved() { count } else { line + 1 };
+        from..self.moved_line
+    }
+
+    /// `range` を `text` に置き換える（[`StringText::replace`] と同じく、範囲は末尾と文字の境界に丸める）。
+    /// 行を追うなら、置き換える行は先に [`Self::reach`] で頭へ写して、名札も写しておく（ここでも写すが、写した行は
+    /// 返さない）
+    fn replace(&mut self, range: &Range<usize>, text: &str) {
+        self.reach(range.end);
+        let end = self.floor_char_boundary(range.end);
+        let start = self.floor_char_boundary(range.start.min(end));
+        self.unchanged.replaced(&(start..end), self.len());
+        tally(self.head.len() - end);
+        self.head.replace(start..end, text);
+    }
+
+    /// 全部を頭へ写した今のテキストを `after` にする（元に戻す・やり直す。`range` は違う所。[`changed_span`]）
+    fn rewound(&mut self, after: StringText, range: &Range<usize>) {
+        self.unchanged.replaced(range, self.head.len());
+        self.head = after;
+    }
+
+    fn floor_char_boundary(&self, offset: usize) -> usize {
+        let mut at = offset.min(self.len());
+        while !self.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    }
+
+    /// まだ編集が届いていない残り（始めたときのテキストのまま）
+    fn rest(&self) -> &str {
+        self.original.as_str().get(self.moved..).unwrap_or_default()
+    }
+
+    /// 今のテキストの `range` のバイトを、頭の分と残りの分に分けて（範囲は文字の境界でなくてよい）
+    fn bytes(&self, range: Range<usize>) -> (&[u8], &[u8]) {
+        let (head, rest) = (self.head.as_str().as_bytes(), self.rest().as_bytes());
+        let split = head.len();
+        let in_rest = |at: usize| at.saturating_sub(split).min(rest.len());
+        (
+            head.get(range.start.min(split)..range.end.min(split))
+                .unwrap_or_default(),
+            rest.get(in_rest(range.start)..in_rest(range.end))
+                .unwrap_or_default(),
+        )
+    }
+
+    /// 始めたときのテキストと今のテキストの違う所（`changed_span(始めたとき, 今)` と同じもの）: 始めたときの
+    /// テキストの中の範囲と、今のテキストでその代わりになる所の終わり。
+    ///
+    /// 外枠（[`Unchanged`]）の外は同じと分かっているので比べない。比べ方は [`changed_span`] と同じ（前から同じ所を
+    /// 数えてから、残りの長さを越えずに後ろから数え、どちらも文字の途中なら戻す）
+    fn changed_span(&self) -> (Range<usize>, usize) {
+        let before = self.original.as_str();
+        let (before_len, after_len) = (before.len(), self.len());
+        let known = self.unchanged.prefix.min(before_len).min(after_len);
+        let (head, rest) = self.bytes(known..after_len);
+        let mut prefix = known
+            + before.as_bytes()[known..]
+                .iter()
+                .zip(head.iter().chain(rest))
+                .take_while(|(a, b)| a == b)
+                .count();
+        while !before.is_char_boundary(prefix) {
+            prefix -= 1;
+        }
+        let room = before_len.min(after_len) - prefix;
+        let known = self.unchanged.suffix.min(room);
+        let (head, rest) = self.bytes(0..after_len - known);
+        let mut suffix = known
+            + before.as_bytes()[..before_len - known]
+                .iter()
+                .rev()
+                .zip(head.iter().chain(rest).rev())
+                .take(room - known)
+                .take_while(|(a, b)| a == b)
+                .count();
+        while !before.is_char_boundary(before_len - suffix) {
+            suffix -= 1;
+        }
+        (prefix..before_len - suffix, after_len - suffix)
+    }
+}
+
+impl TextSource for ReplayText {
+    fn len(&self) -> usize {
+        self.head.len() + self.original.len() - self.moved
+    }
+
+    fn line_count(&self) -> usize {
+        if self.all_moved() {
+            return self.head.line_count();
+        }
+        self.head_lines() + self.original.line_count() - self.moved_line
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        if self.all_moved() || line < self.head_lines() {
+            return self.head.line_start(line);
+        }
+        let line = line - self.head_lines() + self.moved_line;
+        self.head.len() + self.original.line_start(line) - self.moved
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        if self.all_moved() || offset < self.head.len() {
+            return self.head.line_of(offset);
+        }
+        let line = self.original.line_of(offset - self.head.len() + self.moved);
+        self.head_lines() + line - self.moved_line
+    }
+
+    fn line(&self, line: usize) -> Cow<'_, str> {
+        if self.all_moved() || line < self.head_lines() {
+            return self.head.line(line);
+        }
+        self.original
+            .line(line - self.head_lines() + self.moved_line)
+    }
+
+    fn slice(&self, range: Range<usize>) -> String {
+        let end = self.floor_char_boundary(range.end);
+        let start = self.floor_char_boundary(range.start.min(end));
+        let (head, rest) = self.bytes(start..end);
+        // 文字の境界で切り、頭と残りの境目は行頭なので、どちらも文字の並び
+        let mut text = String::with_capacity(end - start);
+        text.push_str(std::str::from_utf8(head).unwrap_or_default());
+        text.push_str(std::str::from_utf8(rest).unwrap_or_default());
+        text
+    }
+
+    fn whole(&self) -> Cow<'_, str> {
+        if self.all_moved() {
+            Cow::Borrowed(self.head.as_str())
+        } else if self.moved == 0 {
+            Cow::Borrowed(self.original.as_str())
+        } else {
+            Cow::Owned(self.slice(0..self.len()))
+        }
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        if self.all_moved() || offset < self.head.len() {
+            return self.head.is_char_boundary(offset);
+        }
+        self.rest().is_char_boundary(offset - self.head.len())
+    }
+}
+
+/// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
+/// （Vim が行に付けた印を、行の追加・削除に合わせて動かすのと同じ役目）。名札は、行を追い始めたときの行番号。
+///
+/// 持つのは [`ReplayText`] の頭の行の名札だけ。残りの行は変えていないので、名札は追い始めたときの行番号のまま
+/// （残りの最初の行の名札が `moved`）。追い始めたときの行の名札は、いつも行の順に並ぶ（置き換えは残す名札の順を
+/// 変えず、足した行には追い始めたときの行の数より大きい名札を付ける）
+struct LineTags {
+    /// 頭の行の名札（行番号の順）
+    tags: Vec<usize>,
+    next: usize,
+    /// 追い始めたときの行の数（これより小さい名札が、そのときの行のもの）
+    lines: usize,
+    /// 頭へ写した、追い始めたときの行の数（残りの最初の行の名札）
+    moved: usize,
+    /// 前に尋ねた、追い始めたときの行の名札（[`Self::line_of`]）
+    asked: usize,
+    /// 次に尋ねる名札を探し始める所（`tags` の位置）。ここより前の、追い始めたときの行の名札は `asked` より小さい
+    from: usize,
+}
+
+impl LineTags {
+    /// `lines` 行のテキストで追い始める。頭の行が `moved` 行
+    fn new(lines: usize, moved: usize) -> Self {
+        Self {
+            tags: (0..moved).collect(),
+            next: lines,
+            lines,
+            moved,
+            asked: 0,
+            from: 0,
+        }
+    }
+
+    fn fresh(&mut self) -> usize {
         self.next += 1;
         self.next
     }
 
+    /// 頭へ写した行（[`ReplayText::reach`]。名札は追い始めたときの行番号のまま）
+    fn moved(&mut self, lines: Range<usize>) {
+        if lines.is_empty() {
+            return;
+        }
+        self.moved = lines.end;
+        self.tags.extend(lines);
+    }
+
+    /// 名札の付いた行の今の行番号（消えていれば `None`）。
+    ///
+    /// `:g` は印の行を前から順に尋ねるので、追い始めたときの行の名札は、前に尋ねた所から後ろへ探す（名札は行の順に
+    /// 並んでいるので、尋ねた名札以上のものに当たったら止める）。探す合計は行の数に比例する
+    fn line_of(&mut self, tag: usize) -> Option<usize> {
+        if (self.moved..self.lines).contains(&tag) {
+            return Some(self.tags.len() + tag - self.moved);
+        }
+        if tag >= self.lines {
+            // 再生の中で足した行（並びが決まっていないので、頭から）
+            let found = self.tags.iter().position(|&t| t == tag);
+            tally(found.map_or(self.tags.len(), |at| at + 1));
+            return found;
+        }
+        if tag < self.asked {
+            self.from = 0;
+        }
+        self.asked = tag;
+        let lines = self.lines;
+        let skipped = self
+            .tags
+            .get(self.from..)
+            .unwrap_or_default()
+            .iter()
+            .position(|&t| t < lines && t >= tag);
+        tally(skipped.map_or(self.tags.len() - self.from, |skipped| skipped + 1));
+        let Some(skipped) = skipped else {
+            self.from = self.tags.len();
+            return None;
+        };
+        self.from += skipped;
+        (self.tags.get(self.from) == Some(&tag)).then_some(self.from)
+    }
+
     /// `buffer`（置き換える前）の `range` を `text` にしたときの名札の付け替え。変わった行のかたまりの中身を比べ、
     /// 同じ中身の行と、同じ数の行どうしで書き換わった行（`:s` で変えた行）に名札を引き継ぐ。消えた行の名札は
-    /// なくなり、足した行には新しい名札を付ける（`:m$` で動かした行は、消えて足されたことになる）
+    /// なくなり、足した行には新しい名札を付ける（`:m$` で動かした行は、消えて足されたことになる）。
+    ///
+    /// `buffer` は [`ReplayText`] の頭（置き換える行は、頭へ写してある）
     fn replace(&mut self, buffer: &StringText, range: &Range<usize>, text: &str) {
         let first = buffer.line_of(range.start);
         let last = buffer.line_of(range.end);
@@ -481,7 +797,7 @@ impl LineTags {
         let after = format!("{head}{text}{tail}");
         let old: Vec<&str> = before.split('\n').collect();
         let new: Vec<&str> = after.split('\n').collect();
-        let Some(span) = self.tags.get(first..=last).map(<[u64]>::to_vec) else {
+        let Some(span) = self.tags.get(first..=last).map(<[usize]>::to_vec) else {
             return;
         };
         let mut replaced = Vec::with_capacity(new.len());
@@ -501,16 +817,24 @@ impl LineTags {
                 }
             }
         }
+        let (removed, added) = (span.len(), replaced.len());
+        if added != removed {
+            tally(self.tags.len() - last - 1);
+        }
         self.tags.splice(first..=last, replaced);
+        // 探し始める所を、置き換えた行の数の違いだけずらす（置き換えた行の中なら、その頭へ）
+        if self.from > last {
+            self.from = self.from - removed + added;
+        } else if self.from > first {
+            self.from = first;
+        }
     }
 }
 
 impl<'a> Replay<'a> {
     pub(super) fn new<T: TextSource + ?Sized>(step: &Step<'_, 'a, T>) -> Self {
-        let original = step.text.substring(0..step.text.len());
         Self {
-            buffer: StringText::new(original.clone()),
-            original,
+            buffer: ReplayText::new(step.text.substring(0..step.text.len())),
             selection: step.view.selection.clone(),
             viewport: step.view.viewport.clone(),
             wrap: step.view.wrap,
@@ -579,9 +903,8 @@ impl<'a> Replay<'a> {
                 other => others.push(other),
             }
         }
-        let after = self.buffer.as_str();
-        let (range, text) = changed_span(&self.original, after);
-        if !range.is_empty() || !text.is_empty() {
+        let (range, end) = self.buffer.changed_span();
+        if !range.is_empty() || end > range.start {
             // 違う所の頭ではなく、置き換え始めた所から（前と後で頭の文字が同じでも、元に戻したカーソルを置き換えた
             // 所の頭に置く。そこまでは始めたときのテキストのまま）
             let start = self
@@ -595,7 +918,7 @@ impl<'a> Replay<'a> {
             }
             others.push(VimEffect::Replace {
                 range: start..range.end,
-                text: after[start..range.start + text.len()].to_string(),
+                text: self.buffer.slice(start..end),
                 saved: self.saved,
             });
         }
@@ -619,17 +942,29 @@ impl<'a> Replay<'a> {
         VimText::new(&self.buffer).line(self.selection.start)
     }
 
-    /// 行を追い始める。返すのは今の行ごとの名札（行番号の順）
-    pub(super) fn track_lines(&mut self) -> Vec<u64> {
-        let tags = LineTags::new(self.buffer.line_count());
-        let current = tags.tags.clone();
-        self.lines = Some(tags);
-        current
+    /// 行を追い始める。行の名札は今の行番号（[`Self::line_of_tag`] で、編集のあとの行番号を尋ねる）
+    pub(super) fn track_lines(&mut self) {
+        // 残りの行の名札は始めたときの行番号なので、もう編集したなら全部を頭へ写してから
+        if self.buffer.moved > 0 {
+            self.buffer.reach(self.buffer.len());
+        }
+        let lines = self.buffer.line_count();
+        let moved = if self.buffer.all_moved() { lines } else { 0 };
+        self.lines = Some(LineTags::new(lines, moved));
     }
 
-    /// 名札の付いた行の今の行番号（消えていれば `None`）
-    pub(super) fn line_of_tag(&self, tag: u64) -> Option<usize> {
-        self.lines.as_ref()?.tags.iter().position(|&t| t == tag)
+    /// 名札の付いた行の今の行番号（消えていれば `None`）。追い始めたときの行は、前から順に尋ねると速い
+    /// （[`LineTags::line_of`]）
+    pub(super) fn line_of_tag(&mut self, tag: usize) -> Option<usize> {
+        self.lines.as_mut()?.line_of(tag)
+    }
+
+    /// 頭を、今のテキストの `end` のある行まで広げる（行を追うなら、写した行の名札も）
+    fn reach(&mut self, end: usize) {
+        let moved = self.buffer.reach(end);
+        if let Some(lines) = &mut self.lines {
+            lines.moved(moved);
+        }
     }
 
     /// 今のテキストの行の数
@@ -638,7 +973,7 @@ impl<'a> Replay<'a> {
     }
 
     /// 今のテキストとカーソル
-    pub(super) fn text_and_cursor(&self) -> (VimText<'_, StringText>, usize) {
+    pub(super) fn text_and_cursor(&self) -> (VimText<'_, impl TextSource>, usize) {
         (VimText::new(&self.buffer), self.selection.start)
     }
 
@@ -800,8 +1135,10 @@ impl<'a> Replay<'a> {
                         self.saved = SavedLines::Range;
                     }
                     self.first_change_from.get_or_insert(cursor);
+                    // 置き換える行までを頭へ写してから、名札を付け替える
+                    self.reach(range.end);
                     if let Some(lines) = &mut self.lines {
-                        lines.replace(&self.buffer, range, text);
+                        lines.replace(&self.buffer.head, range, text);
                     }
                     // エディタが記録するのと同じパッチを、元に戻すときに写しの履歴に記録する（作れない範囲は
                     // 当てられないので、そこでやめる）
@@ -819,7 +1156,7 @@ impl<'a> Replay<'a> {
                         self.edited_from
                             .map_or(range.start, |from| from.min(range.start)),
                     );
-                    self.buffer.replace(range.clone(), text);
+                    self.buffer.replace(range, text);
                     let end = range.start + text.len();
                     self.selection = end..end;
                 }
@@ -889,9 +1226,12 @@ impl<'a> Replay<'a> {
         let Some(replay) = replay else {
             return Rewound::Nothing;
         };
-        let mut after = self.buffer.clone();
+        // 戻すパッチはテキストのどこにでも当たるので、全部を頭へ写してから当てる
+        self.reach(self.buffer.len());
+        let current = &self.buffer.head;
+        let mut after = current.clone();
         let mut tracker =
-            replay.cursor_tracker(&self.buffer, self.selection.start, self.empty_last_line);
+            replay.cursor_tracker(current, self.selection.start, self.empty_last_line);
         for patch in replay.patches() {
             if patch.check(&after).is_err() {
                 return Rewound::Failed;
@@ -899,9 +1239,9 @@ impl<'a> Replay<'a> {
             tracker.before_patch(patch, &after);
             after.replace(patch.old_range(), patch.new_text());
         }
+        let (range, text) = changed_span(current.as_str(), after.as_str());
         if let Some(lines) = &mut self.lines {
-            let (range, text) = changed_span(self.buffer.as_str(), after.as_str());
-            lines.replace(&self.buffer, &range, text);
+            lines.replace(current, &range, text);
         }
         let landing = tracker.finish(&after);
         let at = match landing {
@@ -910,7 +1250,7 @@ impl<'a> Replay<'a> {
         };
         self.selection = at..at;
         self.landing = Some(landing);
-        self.buffer = after;
+        self.buffer.rewound(after, &range);
         Rewound::Applied
     }
 }
@@ -918,6 +1258,7 @@ impl<'a> Replay<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vim::harness::Harness;
     use proptest::prelude::*;
 
     fn keys(text: &str) -> Vec<KeyInput> {
@@ -936,6 +1277,36 @@ mod tests {
         assert_eq!(changed_span("xあy", "xいy"), (1..4, "い"));
         // 「é」と「ũ」は最後のバイトが同じでも、文字の途中からは残さない
         assert_eq!(changed_span("xé", "xũ"), (1..3, "ũ"));
+    }
+
+    /// `count` 行のテキスト（行ごとに番号が違う）
+    fn numbered_lines(count: usize) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for row in 0..count {
+            let _ = writeln!(text, "line {row:06}: the quick brown fox");
+        }
+        text
+    }
+
+    /// `:g` で印の行ごとに `:s` を動かしたときの、再生のテキストと名札で動かしたり見たりした量
+    fn tally_of_global_substitute(lines: usize) -> usize {
+        let mut harness = Harness::new(&format!("|{}", numbered_lines(lines)));
+        let before = TALLY.with(std::cell::Cell::get);
+        harness.keys(":g/9: /s/quick/slow/<CR>");
+        let tally = TALLY.with(std::cell::Cell::get) - before;
+        let expected = numbered_lines(lines).replace("9: the quick", "9: the slow");
+        assert_eq!(harness.text.as_str(), expected);
+        tally
+    }
+
+    /// `:g` の印の行ごとの仕事は、テキストの大きさによらない（行数を 2 倍にしても、合計は 2 倍ほど。
+    /// 印の行ごとにテキストの後ろを全部動かしたり、名札を頭から探したりすると 4 倍になる）
+    #[test]
+    fn global_substitute_takes_time_proportional_to_the_lines() {
+        let small = tally_of_global_substitute(2_000);
+        let large = tally_of_global_substitute(4_000);
+        assert!(large < small * 3, "2,000 行で {small}、4,000 行で {large}");
     }
 
     #[test]
@@ -964,6 +1335,115 @@ mod tests {
         fn replacing_the_count_is_idempotent(recorded in "([1-9][0-9]{0,2})?[a-z]{1,4}", count in 1usize..1000) {
             let once = with_count(&keys(&recorded), count, Millis(0));
             prop_assert_eq!(with_count(&once, count, Millis(0)), once.clone());
+        }
+    }
+
+    /// 文字の境界の全部
+    fn boundaries(text: &str) -> Vec<usize> {
+        (0..=text.len())
+            .filter(|&at| text.is_char_boundary(at))
+            .collect()
+    }
+
+    /// 境界の番号 `a` `b`（大きければ回す）から、前から後ろへの範囲
+    fn range_in(text: &str, a: usize, b: usize) -> Range<usize> {
+        let at = boundaries(text);
+        let (a, b) = (at[a % at.len()], at[b % at.len()]);
+        a.min(b)..a.max(b)
+    }
+
+    /// 再生のテキストを、同じ中身の `StringText` と同じに読める
+    fn reads_like(replay: &ReplayText, expected: &StringText) -> Result<(), TestCaseError> {
+        prop_assert_eq!(replay.len(), expected.len());
+        prop_assert_eq!(replay.line_count(), expected.line_count());
+        prop_assert_eq!(replay.whole(), expected.as_str());
+        // 範囲の外の行・位置は丸める
+        for line in 0..expected.line_count() + 2 {
+            prop_assert_eq!(replay.line_start(line), expected.line_start(line));
+            prop_assert_eq!(replay.line(line), expected.line(line));
+        }
+        for offset in 0..=expected.len() + 1 {
+            prop_assert_eq!(replay.line_of(offset), expected.line_of(offset));
+            prop_assert_eq!(
+                replay.is_char_boundary(offset),
+                expected.is_char_boundary(offset)
+            );
+        }
+        // 文字の途中の端は丸める
+        for start in 0..=expected.len() + 1 {
+            for end in start..=expected.len() + 1 {
+                prop_assert_eq!(replay.slice(start..end), expected.slice(start..end));
+            }
+        }
+        Ok(())
+    }
+
+    proptest! {
+        /// 再生のテキストは、同じ編集を当てた `StringText` と同じに読め、始めたときとの違う所は、全体を比べたもの
+        /// （[`changed_span`]）と同じ。編集はどこに当ててもよく、元に戻す・やり直す（全部を写してから全体を
+        /// 置き換える）が混じってもよい
+        #[test]
+        fn replay_text_reads_and_compares_like_the_whole_text(
+            text in "[ab\nあ]{0,12}",
+            edits in prop::collection::vec(
+                (0usize..40, 0usize..40, "[ab\nあ]{0,5}", prop::bool::weighted(0.15)),
+                0..6,
+            ),
+        ) {
+            let mut replay = ReplayText::new(text.clone());
+            let mut expected = StringText::new(text.clone());
+            reads_like(&replay, &expected)?;
+            for (a, b, replacement, rewinds) in edits {
+                let range = range_in(expected.as_str(), a, b);
+                if rewinds {
+                    replay.reach(replay.len());
+                    let mut after = expected.clone();
+                    after.replace(range, &replacement);
+                    let (changed, _) = changed_span(expected.as_str(), after.as_str());
+                    replay.rewound(after.clone(), &changed);
+                    expected = after;
+                } else {
+                    replay.replace(&range, &replacement);
+                    expected.replace(range, &replacement);
+                }
+                reads_like(&replay, &expected)?;
+            }
+            let (range, end) = replay.changed_span();
+            let (whole_range, whole_text) = changed_span(&text, expected.as_str());
+            prop_assert_eq!(range, whole_range.clone());
+            prop_assert_eq!(end, whole_range.start + whole_text.len());
+        }
+
+        /// 頭の行だけに名札を持っても、全部の行に名札を持つのと同じ名札の並びになり、同じ行番号を答える
+        /// （尋ねる順はばらばらでもよい。`:g` は前から順に尋ねる）
+        #[test]
+        fn tags_of_the_head_answer_like_tags_of_every_line(
+            text in "[ab\n]{0,16}",
+            steps in prop::collection::vec((0usize..40, 0usize..40, "[ab\n]{0,4}", 0usize..24), 0..8),
+        ) {
+            let mut replay = ReplayText::new(text.clone());
+            let lines = replay.line_count();
+            // 空のテキストは、はじめから全部が頭（[`Replay::track_lines`] と同じ）
+            let mut tags = LineTags::new(lines, if replay.all_moved() { lines } else { 0 });
+            let mut whole = StringText::new(text);
+            let mut every = LineTags::new(lines, lines);
+            for (a, b, replacement, tag) in steps {
+                let found = every.tags.iter().position(|&t| t == tag);
+                prop_assert_eq!(tags.line_of(tag), found);
+                let range = range_in(whole.as_str(), a, b);
+                tags.moved(replay.reach(range.end));
+                tags.replace(&replay.head, &range, &replacement);
+                replay.replace(&range, &replacement);
+                every.replace(&whole, &range, &replacement);
+                whole.replace(range, &replacement);
+                let mut all = tags.tags.clone();
+                all.extend(tags.moved..tags.lines);
+                prop_assert_eq!(&all, &every.tags);
+            }
+            for tag in 0..lines + 4 {
+                let found = every.tags.iter().position(|&t| t == tag);
+                prop_assert_eq!(tags.line_of(tag), found);
+            }
         }
     }
 }
