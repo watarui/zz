@@ -1,0 +1,220 @@
+//! テキストの重さ（[`TextWeight`]）。
+//!
+//! 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）に 1 度だけ決め、重いテキストでは、画面を
+//! 止める機能を、このタブで切り替えていなければ切る。決めるのは読んだときだけで、編集で重さが変わっても決め直さない
+//! （打っている途中で急に全行を折り返したり解析し直したりして止まらないように）。
+//!
+//! 重さの軸は 2 つで、互いに独立している（大きくて行が短い・小さくて行が長い、のどちらも起きる）:
+//!
+//! - 大きさ（[`TextSize`]）: テキスト全体が [`LARGE_TEXT_BYTES`] を超えるか。全行を相手にする仕事（折り返し・
+//!   不可視文字・色付けの解析）が重くなる
+//! - 行の長さ（[`LineLength`]）: いちばん長い行が [`LONG_LINE_BYTES`] を超えるか。行の全部を相手にする仕事
+//!   （1 行の組み直し）が重くなる
+//!
+//! 行数や平均の行の長さは持たない（それで決まる機能がない）。
+
+use crate::config::InvisiblesConfig;
+use crate::layout::LONG_LINE_BYTES;
+
+use super::Override;
+
+/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
+///
+/// 数えるのは、改行を LF にそろえた UTF-8 のテキストのバイト数で、ディスクの上のファイルの大きさではない
+/// （CRLF のファイルは改行の数だけ、Shift_JIS・UTF-16 のファイルは文字コードの違いの分だけ、ディスクの大きさとずれる）
+pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
+
+/// 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）のテキストの大きさ。
+///
+/// エディタコンポーネントは、折り返すなら開くときに全行を画面のスレッドで折り返す（10 MB のログで開くのに
+/// 数秒かかり、メモリも数倍になる）。そこで大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`
+/// `csv.soft_wrap`）が折り返すでも折り返さない。差分の一覧も、一覧のテキストの大きさで同じに決める。
+/// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`super::Document::soft_wrap_notice`]）。
+///
+/// 不可視文字も、大きいテキストでは、このタブで切り替えていなければ見せない（記号を重ねる場所を読む手間が行の頭からの
+/// 長さに比例し、改行のない長い行の終わりの方では 1 フレームごとに重くなる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum TextSize {
+    #[default]
+    Ordinary,
+    /// [`LARGE_TEXT_BYTES`] を超える
+    Large,
+}
+
+impl TextSize {
+    #[must_use]
+    pub const fn of(text: &str) -> Self {
+        if text.len() > LARGE_TEXT_BYTES {
+            Self::Large
+        } else {
+            Self::Ordinary
+        }
+    }
+
+    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストなら折り返さない
+    #[must_use]
+    pub const fn soft_wrap(self, config: bool) -> bool {
+        match self {
+            Self::Ordinary => config,
+            Self::Large => false,
+        }
+    }
+
+    /// 切り替えていないときに不可視文字を見せるか（[`InvisiblesConfig::SHOWN`]）。大きいテキストなら見せない
+    #[must_use]
+    pub const fn shows_invisibles(self) -> bool {
+        match self {
+            Self::Ordinary => InvisiblesConfig::SHOWN,
+            Self::Large => false,
+        }
+    }
+
+    /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
+    /// 設定（`config`）では折り返す。Shell がログに書く
+    #[must_use]
+    pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
+        self == Self::Large && choice == Override::FollowConfig && config
+    }
+}
+
+/// 開いたときのテキストの、いちばん長い行の長さ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum LineLength {
+    #[default]
+    Ordinary,
+    /// [`LONG_LINE_BYTES`] を超える行がある（改行は数えない）
+    Long,
+}
+
+impl LineLength {
+    #[must_use]
+    pub fn of(text: &str) -> Self {
+        if text.split('\n').any(|line| line.len() > LONG_LINE_BYTES) {
+            Self::Long
+        } else {
+            Self::Ordinary
+        }
+    }
+}
+
+/// テキストの重さ: 大きさと行の長さ（モジュールの説明）。作るのは [`Self::of`] だけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextWeight {
+    size: TextSize,
+    lines: LineLength,
+}
+
+impl TextWeight {
+    /// `text` の重さ。大きさはバイト数で決まるので、なめるのは行の長さを見る 1 回だけ
+    #[must_use]
+    pub fn of(text: &str) -> Self {
+        Self {
+            size: TextSize::of(text),
+            lines: LineLength::of(text),
+        }
+    }
+
+    #[must_use]
+    pub const fn size(self) -> TextSize {
+        self.size
+    }
+
+    #[must_use]
+    pub const fn lines(self) -> LineLength {
+        self.lines
+    }
+
+    /// 切り替えていないときの折り返し（[`TextSize::soft_wrap`]）
+    #[must_use]
+    pub const fn soft_wrap(self, config: bool) -> bool {
+        self.size.soft_wrap(config)
+    }
+
+    /// 重いので折り返さずにいるか（[`TextSize::turns_off_soft_wrap`]）
+    #[must_use]
+    pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
+        self.size.turns_off_soft_wrap(choice, config)
+    }
+
+    /// 切り替えていないときに不可視文字を見せるか（[`TextSize::shows_invisibles`]）
+    #[must_use]
+    pub const fn shows_invisibles(self) -> bool {
+        self.size.shows_invisibles()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// 大きさは [`TextSize::of`] と同じで、行の長さは「改行で区切った行のどれかが上限より長い」と同じ
+    #[test]
+    fn the_two_axes_are_decided_independently() {
+        let long = "x".repeat(LONG_LINE_BYTES + 1);
+        let at_the_limit = "x".repeat(LONG_LINE_BYTES);
+        let large = "line\n".repeat(LARGE_TEXT_BYTES / 5 + 1);
+        let cases = [
+            (
+                "abc\n".to_string(),
+                TextSize::Ordinary,
+                LineLength::Ordinary,
+            ),
+            (
+                at_the_limit.clone(),
+                TextSize::Ordinary,
+                LineLength::Ordinary,
+            ),
+            (
+                format!("{at_the_limit}\n{long}"),
+                TextSize::Ordinary,
+                LineLength::Long,
+            ),
+            (large.clone(), TextSize::Large, LineLength::Ordinary),
+            (
+                format!("{large}{long}\n"),
+                TextSize::Large,
+                LineLength::Long,
+            ),
+        ];
+        for (text, size, lines) in cases {
+            let weight = TextWeight::of(&text);
+            assert_eq!((weight.size(), weight.lines()), (size, lines));
+        }
+        assert_eq!(TextWeight::default(), TextWeight::of(""));
+    }
+
+    proptest! {
+        /// [`TextWeight::of`] の大きさは [`TextSize::of`] と同じで、行の長さは、行（改行を除く）を 1 つずつ写して
+        /// 長さを比べたものと同じ。行の長さは上限の前後を、行の数と全体の大きさは上限をまたぐように選ぶ
+        #[test]
+        fn weight_is_the_size_and_the_longest_line(
+            lengths in proptest::collection::vec(
+                prop_oneof![
+                    0usize..8,
+                    LONG_LINE_BYTES - 2..LONG_LINE_BYTES + 3,
+                ],
+                0..20,
+            ),
+            padding in prop_oneof![Just(0usize), LARGE_TEXT_BYTES - 64..LARGE_TEXT_BYTES + 64],
+            ends_with_newline in any::<bool>(),
+        ) {
+            let mut text = lengths
+                .iter()
+                .map(|&length| "y".repeat(length))
+                .collect::<Vec<_>>()
+                .join("\n");
+            // 短い行を並べて、全体を上限の前後の大きさにする
+            let missing = padding.saturating_sub(text.len());
+            text.push_str(&"\nab".repeat(missing.div_ceil(3)));
+            if ends_with_newline {
+                text.push('\n');
+            }
+            let weight = TextWeight::of(&text);
+            prop_assert_eq!(weight.size(), TextSize::of(&text));
+            let longest = text.lines().map(str::len).max().unwrap_or(0);
+            prop_assert_eq!(weight.lines() == LineLength::Long, longest > LONG_LINE_BYTES);
+        }
+    }
+}

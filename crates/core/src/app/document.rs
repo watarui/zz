@@ -25,10 +25,12 @@ use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod disk;
+mod weight;
 
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
+pub use weight::{LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
-use crate::config::{AppConfig, FinalNewline, InvisiblesConfig, KeyStyle, TabWidth};
+use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
 };
@@ -106,65 +108,6 @@ impl Override {
             Toggle::Flip => !self.resolve(config),
         };
         if on { Self::On } else { Self::Off }
-    }
-}
-
-/// 開いたときのテキストがこのバイト数を超えたら、大きいテキストとして折り返さずに開く（[`TextSize`]）。
-///
-/// 数えるのは、改行を LF にそろえた UTF-8 のテキストのバイト数で、ディスクの上のファイルの大きさではない
-/// （CRLF のファイルは改行の数だけ、Shift_JIS・UTF-16 のファイルは文字コードの違いの分だけ、ディスクの大きさとずれる）
-pub const LARGE_TEXT_BYTES: usize = 1024 * 1024;
-
-/// 開いたとき（ファイルを読んだ・読み直した・セッションから戻した）のテキストの大きさ。
-///
-/// エディタコンポーネントは、折り返すなら開くときに全行を画面のスレッドで折り返す（10 MB のログで開くのに
-/// 数秒かかり、メモリも数倍になる）。そこで大きいテキストは、このタブで切り替えていなければ、設定（`editor.soft_wrap`
-/// `csv.soft_wrap`）が折り返すでも折り返さない。決めるのは読んだときだけで、編集で大きさが変わっても決め直さない
-/// （打っている途中で急に全行を折り返して止まらないように）。差分の一覧も、一覧のテキストの大きさで同じに決める。
-/// 大きいテキストに、あとから折り返しを入れるときは、止まるわけを先に知らせる（[`Document::soft_wrap_notice`]）。
-///
-/// 不可視文字も、大きいテキストでは、このタブで切り替えていなければ見せない（記号を重ねる場所を読む手間が行の頭からの
-/// 長さに比例し、改行のない長い行の終わりの方では 1 フレームごとに重くなる）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextSize {
-    Ordinary,
-    /// [`LARGE_TEXT_BYTES`] を超える
-    Large,
-}
-
-impl TextSize {
-    #[must_use]
-    pub const fn of(text: &str) -> Self {
-        if text.len() > LARGE_TEXT_BYTES {
-            Self::Large
-        } else {
-            Self::Ordinary
-        }
-    }
-
-    /// 切り替えていないときの折り返し。`config` は設定の値で、大きいテキストなら折り返さない
-    #[must_use]
-    pub const fn soft_wrap(self, config: bool) -> bool {
-        match self {
-            Self::Ordinary => config,
-            Self::Large => false,
-        }
-    }
-
-    /// 切り替えていないときに不可視文字を見せるか（[`InvisiblesConfig::SHOWN`]）。大きいテキストなら見せない
-    #[must_use]
-    pub const fn shows_invisibles(self) -> bool {
-        match self {
-            Self::Ordinary => InvisiblesConfig::SHOWN,
-            Self::Large => false,
-        }
-    }
-
-    /// 大きいので折り返さずにいるか: 大きく、このタブ（差分の一覧なら上のバーのボタン）で選んでおらず（`choice`）、
-    /// 設定（`config`）では折り返す。Shell がログに書く
-    #[must_use]
-    pub fn turns_off_soft_wrap(self, choice: Override, config: bool) -> bool {
-        self == Self::Large && choice == Override::FollowConfig && config
     }
 }
 
@@ -606,8 +549,8 @@ pub struct Document {
     format_changed: bool,
     access: Access,
     options: ViewOptions,
-    /// 開いたときのテキストの大きさ（読むたびに決め直す。編集では変えない）
-    size: TextSize,
+    /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない）
+    weight: TextWeight,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
     /// 保存した回数（裏でディスクに尋ねた結果が古いかの判定に使う: [`DiskTicket`]）
@@ -703,7 +646,7 @@ impl Document {
             format_changed: false,
             access: Access::Editable,
             options: ViewOptions::default(),
-            size: TextSize::Ordinary,
+            weight: TextWeight::default(),
             generation: 0,
             saves: 0,
             reads: 0,
@@ -736,7 +679,7 @@ impl Document {
                 soft_wrap,
                 ..ViewOptions::default()
             },
-            size: TextSize::of(text),
+            weight: TextWeight::of(text),
             ..Self::untitled()
         }
     }
@@ -753,7 +696,7 @@ impl Document {
     }
 
     /// 保存しておいた付帯情報と、戻したタブのテキスト（ファイルを読み直したもの・セッションに残したもの）から
-    /// 戻す。テキストの大きさは、ここで決め直す（[`TextSize`]）。混在の記録はない（ファイルを読んで作り直したら
+    /// 戻す。テキストの重さは、ここで決め直す（[`TextWeight`]）。混在の記録はない（ファイルを読んで作り直したら
     /// [`Self::set_original_line_endings`] で渡す）。ディスクの印は、残しておいたもの（[`Snapshot::disk`]）
     #[must_use]
     pub fn restore(snapshot: Snapshot, text: &str) -> Self {
@@ -770,7 +713,7 @@ impl Document {
             },
             access: snapshot.access,
             options: snapshot.options,
-            size: TextSize::of(text),
+            weight: TextWeight::of(text),
             header_row: snapshot.header_row,
             disk: snapshot.disk,
             frozen_columns: snapshot.frozen_columns,
@@ -815,7 +758,7 @@ impl Document {
     }
 
     /// 読んだファイルから決まる付帯情報（場所・言語・文字コード・改行コード・区切り文字・ディスクの印・
-    /// テキストの大きさ）を、そのファイルのものにする（開いたとき・読み直したとき）
+    /// テキストの重さ）を、そのファイルのものにする（開いたとき・読み直したとき）
     fn set_file(
         &mut self,
         path: PathBuf,
@@ -834,7 +777,7 @@ impl Document {
         self.original_line_endings = original;
         self.disk = disk;
         self.noticed = None;
-        self.size = TextSize::of(&document.text);
+        self.weight = TextWeight::of(&document.text);
     }
 
     #[must_use]
@@ -1009,7 +952,7 @@ impl Document {
     /// Shell がログに書く
     #[must_use]
     pub fn soft_wrap_off_for_size(&self, config: &AppConfig) -> bool {
-        self.size
+        self.weight
             .turns_off_soft_wrap(self.options.soft_wrap, self.configured_soft_wrap(config))
     }
 
@@ -1021,14 +964,14 @@ impl Document {
     /// を作るときに折り返しを渡すので（`wrapped` が初めから今の値）、知らせない
     #[must_use]
     pub fn soft_wrap_notice(&self, wrapped: bool, config: &AppConfig) -> Option<DocumentNotice> {
-        (self.size == TextSize::Large && !wrapped && self.soft_wraps(config))
+        (self.weight.size() == TextSize::Large && !wrapped && self.soft_wraps(config))
             .then_some(DocumentNotice::SlowSoftWrap)
     }
 
     /// タブで切り替えていないときの折り返し: 設定の値（[`Self::configured_soft_wrap`]）。ただし開いたときの
     /// テキストが大きければ折り返さない
     fn default_soft_wrap(&self, config: &AppConfig) -> bool {
-        self.size.soft_wrap(self.configured_soft_wrap(config))
+        self.weight.soft_wrap(self.configured_soft_wrap(config))
     }
 
     /// 設定の折り返し: CSV / TSV は `csv.soft_wrap`、ほかは `editor.soft_wrap`
@@ -1051,7 +994,7 @@ impl Document {
     pub fn shows_invisibles(&self) -> bool {
         self.options
             .invisibles
-            .resolve(self.size.shows_invisibles())
+            .resolve(self.weight.shows_invisibles())
     }
 
     /// タブの幅（エディタのタブの表示と、Vim の `>>` `<<` `:retab` の幅）
@@ -1449,7 +1392,7 @@ impl Document {
 
     fn set_option(&mut self, option: VimOption, toggle: Toggle, config: &AppConfig) {
         let default_soft_wrap = self.default_soft_wrap(config);
-        let default_invisibles = self.size.shows_invisibles();
+        let default_invisibles = self.weight.shows_invisibles();
         let options = &mut self.options;
         match option {
             VimOption::Wrap => {
