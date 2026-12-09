@@ -1318,6 +1318,149 @@ mod title_head {
     }
 }
 
+/// 読んだバイト数を数えるテキスト（行・範囲・全体で渡した文字列の長さを足す）
+struct ReadCounter {
+    text: StringText,
+    read: std::cell::Cell<usize>,
+}
+
+impl ReadCounter {
+    fn new(text: &str) -> Self {
+        Self {
+            text: StringText::new(text),
+            read: std::cell::Cell::new(0),
+        }
+    }
+
+    fn counted<S: AsRef<str>>(&self, read: S) -> S {
+        self.read.set(self.read.get() + read.as_ref().len());
+        read
+    }
+}
+
+impl TextSource for ReadCounter {
+    fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    fn line_count(&self) -> usize {
+        self.text.line_count()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        self.text.line_start(line)
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        self.text.line_of(offset)
+    }
+
+    fn line(&self, line: usize) -> std::borrow::Cow<'_, str> {
+        self.counted(self.text.line(line))
+    }
+
+    fn slice(&self, range: std::ops::Range<usize>) -> String {
+        self.counted(self.text.slice(range))
+    }
+
+    fn whole(&self) -> std::borrow::Cow<'_, str> {
+        self.counted(self.text.whole())
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        self.text.is_char_boundary(offset)
+    }
+}
+
+/// 無題のタブのタイトルは、1 行がとても長くても（大きなテキストを 1 行で貼った）、行の頭の 4 KiB しか読まない
+/// （描くたびに呼ぶ）
+#[test]
+fn the_title_of_a_long_single_line_reads_only_its_head() {
+    let line = format!("  {}", "あいう😀".repeat(100_000));
+    let text = ReadCounter::new(&line);
+    let head: String = line.trim().chars().take(40).collect();
+    assert_eq!(
+        Document::untitled().title(&text),
+        TabName::Text(format!("{head}…"))
+    );
+    assert!(
+        text.read.get() <= 4 * 1024,
+        "{} バイト読んだ",
+        text.read.get()
+    );
+}
+
+/// 4 KiB の先にしか字がない行は、空白だけの行とみなす（その次の行は、見る所の外）
+#[test]
+fn a_line_blank_for_its_first_4_kib_counts_as_blank() {
+    let late = format!("{}x", " ".repeat(4 * 1024));
+    assert_eq!(
+        Document::untitled().title(&StringText::new(late)),
+        TabName::Untitled
+    );
+    let early = format!("{}x", " ".repeat(4 * 1024 - 1));
+    assert_eq!(
+        Document::untitled().title(&StringText::new(early)),
+        TabName::Text("x".into())
+    );
+}
+
+mod title_reads_heads {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// 行を丸ごと読んで決める、前のタイトルの決め方
+    fn whole_line_title(text: &StringText) -> TabName {
+        let first = (0..text.line_count())
+            .take_while(|&line| text.line_start(line) < TITLE_LOOKS_AT)
+            .map(|line| text.line(line))
+            .find(|line| !line.trim().is_empty());
+        let Some(line) = first else {
+            return TabName::Untitled;
+        };
+        let mut graphemes = line.trim().graphemes(true);
+        let head: String = graphemes.by_ref().take(40).collect();
+        if graphemes.next().is_some() {
+            TabName::Text(format!("{head}…"))
+        } else {
+            TabName::Text(head)
+        }
+    }
+
+    /// 行の頭の `bytes` バイトまで（文字の途中なら手前で切る）
+    fn cut(line: &str, bytes: usize) -> &str {
+        let end = (0..=bytes.min(line.len()))
+            .rev()
+            .find(|&at| line.is_char_boundary(at))
+            .unwrap_or(0);
+        &line[..end]
+    }
+
+    /// 頭の空白と、字の並びの繰り返し（4 KiB の前後の長さになる）
+    fn line() -> impl Strategy<Value = String> {
+        (0..4_200usize, "[aあ😀 ]{0,12}", 0..600usize).prop_map(|(spaces, body, times)| {
+            format!("{}{}", " ".repeat(spaces), body.repeat(times))
+        })
+    }
+
+    proptest! {
+        /// タイトルは、どの行も頭の 4 KiB に切ったテキストから前の決め方で決めたものと同じ
+        /// （4 KiB より短い行だけなら、前と同じ）
+        #[test]
+        fn the_title_is_the_title_of_the_lines_cut_to_4_kib(
+            lines in proptest::collection::vec(line(), 0..4)
+        ) {
+            let text = lines.join("\n");
+            let heads: Vec<&str> = lines.iter().map(|line| cut(line, 4 * 1024)).collect();
+            prop_assert_eq!(
+                Document::untitled().title(&StringText::new(text.as_str())),
+                whole_line_title(&StringText::new(heads.join("\n")))
+            );
+        }
+    }
+}
+
 #[test]
 fn notices_read_in_english() {
     assert_eq!(

@@ -1074,16 +1074,25 @@ impl Document {
         self.language.is_markdown() && self.options.preview.resolve(false)
     }
 
-    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）
+    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）。
+    ///
+    /// 行は頭の 4 KiB だけを読む（描くたびに呼ぶので、100 MB の 1 行を貼った無題のタブでも行を丸ごと読まない。
+    /// 4 KiB の先にしか字がない行は、空白だけの行とみなす）
     #[must_use]
     pub fn title<T: TextSource + ?Sized>(&self, text: &T) -> TabName {
         const LIMIT: usize = 40;
+        const READS: usize = 4 * 1024;
         if let Some(name) = self.path().and_then(Path::file_name) {
             return TabName::Text(name.to_string_lossy().into_owned());
         }
+        let head = |line: usize| {
+            let start = text.line_start(line);
+            let end = line_end(text, line).min(start.saturating_add(READS));
+            text.slice(start..floor_char_boundary(text, end))
+        };
         let first = (0..text.line_count())
             .take_while(|&line| text.line_start(line) < TITLE_LOOKS_AT)
-            .map(|line| text.line(line))
+            .map(head)
             .find(|line| !line.trim().is_empty());
         let Some(line) = first else {
             return TabName::Untitled;
