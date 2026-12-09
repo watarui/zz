@@ -324,15 +324,70 @@ impl<T: TextSource + ?Sized> TextSource for Patched<'_, T> {
     }
 }
 
+/// 同じ所を比べるときの塊の大きさ（バイト）。塊ごとに `==` で比べ（まとめて比べるので、1 バイトずつより
+/// ずっと速い）、違った塊の中だけを 1 バイトずつ見る
+const COMPARE_BLOCK: usize = 4 * 1024;
+
 /// 2 つのテキストの、先頭から同じ部分のバイト数（文字の途中では切らない）。
 ///
 /// テキストが外から変わったときに、どこから変わったかを知るのに使う（その場所へカーソルを付いていかせる）。
+/// 大きなテキストの全体どうしも比べるので、[`COMPARE_BLOCK`] ずつ比べる
 #[must_use]
 pub fn common_prefix(a: &str, b: &str) -> usize {
-    let mut len = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
-    // 文字の途中まで同じ（先頭のバイトだけ同じ別の文字）なら、文字の境目まで戻す
+    let mut len = same_head(a.as_bytes(), b.as_bytes());
+    // 文字の途中まで同じ（先頭のバイトだけ同じ別の文字）なら、文字の境目まで戻す。`a` の境目なら `b` でも境目
+    // （そこまでは同じバイトで、`b` もそこで文字が終わっている）
     while !a.is_char_boundary(len) {
         len -= 1;
+    }
+    len
+}
+
+/// 2 つのテキストの、末尾から同じ部分のバイト数（文字の途中では切らない）。[`COMPARE_BLOCK`] ずつ比べる
+#[must_use]
+pub fn common_suffix(a: &str, b: &str) -> usize {
+    let mut len = same_tail(a.as_bytes(), b.as_bytes());
+    // 同じ部分の頭が文字の途中なら、前と後のどちらも文字の途中（その文字の残りのバイトが同じ）
+    while !a.is_char_boundary(a.len() - len) {
+        len -= 1;
+    }
+    len
+}
+
+/// 2 つのバイト列の、先頭から同じ部分のバイト数（文字の境界は見ない）
+fn same_head(a: &[u8], b: &[u8]) -> usize {
+    let shared = a.len().min(b.len());
+    let mut len = 0;
+    while len < shared {
+        let end = (len + COMPARE_BLOCK).min(shared);
+        let (x, y) = (&a[len..end], &b[len..end]);
+        if x != y {
+            return len + x.iter().zip(y).take_while(|(x, y)| x == y).count();
+        }
+        len = end;
+    }
+    len
+}
+
+/// 2 つのバイト列の、末尾から同じ部分のバイト数（文字の境界は見ない）
+fn same_tail(a: &[u8], b: &[u8]) -> usize {
+    let shared = a.len().min(b.len());
+    let mut len = 0;
+    while len < shared {
+        let end = (len + COMPARE_BLOCK).min(shared);
+        let (x, y) = (
+            &a[a.len() - end..a.len() - len],
+            &b[b.len() - end..b.len() - len],
+        );
+        if x != y {
+            return len
+                + x.iter()
+                    .rev()
+                    .zip(y.iter().rev())
+                    .take_while(|(x, y)| x == y)
+                    .count();
+        }
+        len = end;
     }
     len
 }
@@ -441,6 +496,39 @@ mod tests {
         "[ab\nあ]{0,12}"
     }
 
+    #[test]
+    fn common_suffix_length() {
+        assert_eq!(common_suffix("abc", "xbc"), 2);
+        assert_eq!(common_suffix("abc", "abc"), 3);
+        assert_eq!(common_suffix("abc", "zabc"), 3);
+        assert_eq!(common_suffix("", "abc"), 0);
+        // 「é」と「©」は最後のバイトが同じ
+        assert_eq!(common_suffix("éx", "©x"), 1);
+    }
+
+    /// 1 バイトずつ比べた、先頭から同じ部分（塊で比べる前のもの）
+    fn common_prefix_by_bytes(a: &str, b: &str) -> usize {
+        let mut len = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+        while !a.is_char_boundary(len) {
+            len -= 1;
+        }
+        len
+    }
+
+    /// 1 バイトずつ比べた、末尾から同じ部分
+    fn common_suffix_by_bytes(a: &str, b: &str) -> usize {
+        let mut len = a
+            .bytes()
+            .rev()
+            .zip(b.bytes().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
+        while !a.is_char_boundary(a.len() - len) {
+            len -= 1;
+        }
+        len
+    }
+
     proptest! {
         /// 同じ部分は両方の文字の境目で終わり、その先の文字は違う
         #[test]
@@ -449,6 +537,28 @@ mod tests {
             prop_assert!(a.is_char_boundary(len) && b.is_char_boundary(len));
             prop_assert_eq!(&a[..len], &b[..len]);
             prop_assert!(a[len..].chars().next().is_none() || a[len..].chars().next() != b[len..].chars().next());
+        }
+
+        /// 塊ずつ比べても、1 バイトずつ比べたのと同じ（塊をいくつもまたぐ長さで、同じ所に別々の文字を入れた 2 つ。
+        /// 文字は、先頭のバイトだけ同じもの（あ・い）と末尾のバイトだけ同じもの（é・©）を混ぜる）
+        #[test]
+        fn comparing_in_blocks_matches_comparing_bytes(
+            unit in "[ab\nあé😀]{1,5}",
+            count in 0usize..2_500,
+            at in any::<prop::sample::Index>(),
+            a_part in "[ab\nいé©😀]{0,3}",
+            b_part in "[ab\nいé©😀]{0,3}",
+        ) {
+            let base = unit.repeat(count);
+            let boundaries: Vec<usize> = (0..=base.len()).filter(|&at| base.is_char_boundary(at)).collect();
+            let at = boundaries[at.index(boundaries.len())];
+            let a = format!("{}{a_part}{}", &base[..at], &base[at..]);
+            let b = format!("{}{b_part}{}", &base[..at], &base[at..]);
+            prop_assert_eq!(common_prefix(&a, &b), common_prefix_by_bytes(&a, &b));
+            prop_assert_eq!(common_suffix(&a, &b), common_suffix_by_bytes(&a, &b));
+            // 片方がもう片方の頭・末尾だけのとき
+            prop_assert_eq!(common_prefix(&a, &base[..at]), common_prefix_by_bytes(&a, &base[..at]));
+            prop_assert_eq!(common_suffix(&b, &base[at..]), common_suffix_by_bytes(&b, &base[at..]));
         }
 
         /// Patched は、同じ編集を当てた StringText と同じ行・位置を返す
