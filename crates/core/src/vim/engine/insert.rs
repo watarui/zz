@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::pattern::Direction;
 use crate::text::TextSource;
-use crate::transform::lists::Lists;
+use crate::transform::lists::{Around, Lists};
 use crate::vim::effect::VimEffect;
 use crate::vim::state::{
     AutoIndent, ChangeRecording, Insert, InsertRepeat, Mode, OnLeave, RepeatPlace,
@@ -454,9 +454,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line_range(number);
         let width = self.vim.settings.shift_width;
         let text = self.text.substring(line.clone());
-        // 上の行（近い順）は、字下げの行き先を決める上の項目を探すのに使う
-        let above = (0..number).rev().map(|above| self.text.line_text(above));
-        let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, above, width)
+        // 上と下の行（近い順）は、字下げの行き先と続ける番号を決める項目を探すのに使う
+        let around = Around {
+            above: (0..number).rev().map(|above| self.text.line_text(above)),
+            below: (number + 1..=self.text.raw_last_line()).map(|below| self.text.line_text(below)),
+        };
+        let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, around, width)
         else {
             return false;
         };

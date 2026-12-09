@@ -1,8 +1,9 @@
 //! リストの項目の行で打つ Enter・Tab・Shift-Tab（Markdown）。
 //!
-//! - Enter: 項目の中身の途中・行末なら、次の行に同じ字下げと印を入れる（番号は 1 つ増やす。ただし上の兄弟と
-//!   同じ番号が続いていれば（`1.` `1.`）同じ番号にする。チェックボックスは空の `[ ]` にする）。印だけで中身のない項目なら、字下げがあれば Shift-Tab と同じく 1 段浅くし、なければ
-//!   印を消して項目を終える（行を空にする）
+//! - Enter: 項目の中身の途中・行末なら、次の行に同じ字下げと印を入れる（番号は 1 つ増やす。ただし兄弟（上に
+//!   なければ下）と同じ番号が続いていれば（`1.` `1.`）同じ番号にする。チェックボックスは空の `[ ]` にする）。
+//!   印だけで中身のない項目なら、字下げがあれば Shift-Tab と同じく 1 段浅くし、なければ印を消して項目を終える
+//!   （行を空にする）
 //! - Tab: 項目の行のどこにカーソルがあっても、その項目を 1 つ上の兄弟の子にする。上の項目のうち、字下げが同じか
 //!   浅いいちばん近いもの（兄弟）の中身の始まりの列まで下げる（`- ` の下は 2、`1. ` の下は 3、`10. ` の下は 4）。
 //!   その列が今の字下げより右にない（上の項目の子になっている・上に項目がない）なら、自分の印の幅（印と後ろの
@@ -15,8 +16,8 @@
 //! 2 つ余計に下がるので、Tab と Shift-Tab はリストの形に合わせる。ただし字下げにタブ文字のある項目は、今までどおり
 //! 字下げの幅（`editor.tab_width`・`:set ts`）1 つ分ずつ変える（タブで字下げした文書は、タブ 1 つを 1 段として書く）。
 //!
-//! 上の項目は、上の行を近い順に見て探す（`items_above`）。空の行と字下げのある行（項目の続きの段落）は飛ばし、
-//! 字下げのない項目でない行（段落・見出し・区切り線など）でリストが終わったとみなして止める。
+//! 上の項目（Enter の兄弟は下の項目も）は、行を近い順に見て探す（`nearby_items`）。空の行と字下げのある行（項目の
+//! 続きの段落）は飛ばし、字下げのない項目でない行（段落・見出し・区切り線など）でリストが終わったとみなして止める。
 //!
 //! どれもカーソルの行と上の行の文字列から、行の中の置き換え（[`LineEdit`]）を決める純粋関数。リストの項目で
 //! なければ `None` を返し、呼び出し側はふつうの Enter・Tab にする。Vim の Insert モード（`vim::engine`）と、
@@ -47,6 +48,13 @@ pub enum Depth {
     Shallower,
 }
 
+/// カーソルの行のまわりの行: 上の行と下の行（どちらもカーソルの行に近い順）
+#[derive(Debug, Clone)]
+pub struct Around<A, B> {
+    pub above: A,
+    pub below: B,
+}
+
 /// 行の中の置き換え。位置はどれも行頭からのバイト数
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineEdit {
@@ -60,21 +68,28 @@ pub struct LineEdit {
 
 impl Lists {
     /// Insert モード（Vim を使わないときはいつも）で打ったキーの置き換え。Enter・Tab・Shift-Tab のほかは `None`。
-    /// `line` はカーソル（行頭から `at` バイト）のある行、`above` はその上の行を近い順に（字下げの行き先を決める）
+    /// `line` はカーソル（行頭から `at` バイト）のある行、`around` はその上と下の行（字下げの行き先と、続ける番号を
+    /// 決める）
     #[must_use]
-    pub fn key_edit<L: AsRef<str>>(
+    pub fn key_edit<A, B>(
         self,
         key: Key,
         modifier: Modifier,
         line: &str,
         at: usize,
-        above: impl IntoIterator<Item = L>,
+        around: Around<A, B>,
         width: TabWidth,
-    ) -> Option<LineEdit> {
+    ) -> Option<LineEdit>
+    where
+        A: IntoIterator<Item: AsRef<str>>,
+        B: IntoIterator<Item: AsRef<str>>,
+    {
         match (key, modifier) {
-            (Key::Enter, Modifier::None) => self.break_line(line, at, above, width),
-            (Key::Tab, Modifier::None) => self.shift(line, at, above, Depth::Deeper, width),
-            (Key::Tab, Modifier::Shift) => self.shift(line, at, above, Depth::Shallower, width),
+            (Key::Enter, Modifier::None) => self.break_line(line, at, around, width),
+            (Key::Tab, Modifier::None) => self.shift(line, at, around.above, Depth::Deeper, width),
+            (Key::Tab, Modifier::Shift) => {
+                self.shift(line, at, around.above, Depth::Shallower, width)
+            }
             _ => None,
         }
     }
@@ -82,13 +97,18 @@ impl Lists {
     /// `line` の `at` で Enter を打った: 項目を続ける・浅くする（Shift-Tab と同じ）・終える置き換え。
     /// 項目の行でない・カーソルが中身より前なら `None`
     #[must_use]
-    pub fn break_line<L: AsRef<str>>(
+    pub fn break_line<A, B>(
         self,
         line: &str,
         at: usize,
-        above: impl IntoIterator<Item = L>,
+        around: Around<A, B>,
         width: TabWidth,
-    ) -> Option<LineEdit> {
+    ) -> Option<LineEdit>
+    where
+        A: IntoIterator<Item: AsRef<str>>,
+        B: IntoIterator<Item: AsRef<str>>,
+    {
+        let Around { above, below } = around;
         let item = self.item(line)?;
         let rest = line.get(at..)?;
         if at < item.content {
@@ -107,12 +127,10 @@ impl Lists {
         }
         // カーソルの後ろの空白は、新しい項目の印の空白と重なるので消す
         let blanks = rest.len() - rest.trim_start_matches(is_blank).len();
-        // 上の兄弟（字下げが同じでいちばん近い項目。子は飛ばし、親で止まる）の印
+        // 兄弟（字下げが同じでいちばん近い項目。子は飛ばし、親かリストの終わりで止まる）の印。上になければ
+        // （最初の項目）、下の兄弟
         let own = item.columns(width.get()).indent;
-        let sibling = items_above(above, width.get())
-            .find(|(columns, _)| columns.indent <= own)
-            .filter(|(columns, _)| columns.indent == own)
-            .map(|(_, marker)| marker);
+        let sibling = sibling(above, own, width.get()).or_else(|| sibling(below, own, width.get()));
         let text = format!("\n{}", item.next_prefix(sibling));
         Some(LineEdit {
             range: at..at + blanks,
@@ -146,7 +164,7 @@ impl Lists {
                 Depth::Shallower => own.indent.saturating_sub(width),
             }
         } else {
-            let above = items_above(above, width).map(|(columns, _)| columns);
+            let above = nearby_items(above, width).map(|(columns, _)| columns);
             match depth {
                 Depth::Deeper => own.deeper(above),
                 Depth::Shallower => own.shallower(above)?,
@@ -336,9 +354,9 @@ impl Columns {
     }
 }
 
-/// 上の行（近い順）にある項目の列と印。空の行と字下げのある行（項目の続きの段落など）は飛ばし、字下げのない
-/// 項目でない行（段落・見出し・区切り線など。リストの終わり）で止める
-fn items_above<L: AsRef<str>>(
+/// 近い順に並べた上か下の行にある項目の列と印。空の行と字下げのある行（項目の続きの段落など）は飛ばし、字下げの
+/// ない項目でない行（段落・見出し・区切り線など。リストの終わり）で止める
+fn nearby_items<L: AsRef<str>>(
     above: impl IntoIterator<Item = L>,
     width: usize,
 ) -> impl Iterator<Item = (Columns, Marker)> {
@@ -353,6 +371,19 @@ fn items_above<L: AsRef<str>>(
             }
         })
         .flatten()
+}
+
+/// 近い順に並べた上か下の行から、字下げの列が `indent` の兄弟（いちばん近いもの）の印。子（字下げが深い項目）は
+/// 飛ばし、親（浅い項目）かリストの終わりで止まる
+fn sibling<L: AsRef<str>>(
+    lines: impl IntoIterator<Item = L>,
+    indent: usize,
+    width: usize,
+) -> Option<Marker> {
+    nearby_items(lines, width)
+        .find(|(columns, _)| columns.indent <= indent)
+        .filter(|(columns, _)| columns.indent == indent)
+        .map(|(_, marker)| marker)
 }
 
 /// 行頭（字下げの後ろ）の印と、その長さ（バイト）。番号は 1〜9 桁（CommonMark と同じ）
@@ -412,8 +443,8 @@ mod tests {
 
     const WIDTH: TabWidth = TabWidth::DEFAULT;
 
-    /// `|` をカーソルとして書いたテキスト（カーソルの行の上の行が、字下げの行き先を決める）に、キーの置き換えを
-    /// 当てたあとのテキスト（同じく `|` がカーソル）。リストでなければ `None`
+    /// `|` をカーソルとして書いたテキスト（カーソルの行の上と下の行が、字下げの行き先と続ける番号を決める）に、
+    /// キーの置き換えを当てたあとのテキスト（同じく `|` がカーソル）。リストでなければ `None`
     fn typed_with(marked: &str, key: Key, modifier: Modifier, width: TabWidth) -> Option<String> {
         let cursor = marked.find('|').expect("a cursor");
         let start = marked[..cursor]
@@ -424,8 +455,11 @@ mod tests {
             .map_or(marked.len(), |newline| cursor + newline);
         let (before, after) = (&marked[..start], &marked[end..]);
         let line = marked[start..end].replacen('|', "", 1);
-        let above = before.lines().rev();
-        let edit = Lists::Markdown.key_edit(key, modifier, &line, cursor - start, above, width)?;
+        let around = Around {
+            above: before.lines().rev(),
+            below: after.lines().skip(1),
+        };
+        let edit = Lists::Markdown.key_edit(key, modifier, &line, cursor - start, around, width)?;
         Some(format!("{before}{}{after}", marked_after(&line, &edit)))
     }
 
@@ -506,6 +540,25 @@ mod tests {
         assert_eq!(enter("- a\n1. b|").as_deref(), Some("- a\n1. b\n2. |"));
     }
 
+    /// 上に兄弟がなければ（最初の項目）、下のいちばん近い兄弟（子は飛ばし、親かリストの終わりで止まる）を見る
+    #[test]
+    fn enter_on_the_first_item_looks_at_the_sibling_below() {
+        assert_eq!(enter("1. a|\n1. b").as_deref(), Some("1. a\n1. |\n1. b"));
+        assert_eq!(
+            enter("1. a|\n   - x\n\n1. b").as_deref(),
+            Some("1. a\n1. |\n   - x\n\n1. b")
+        );
+        assert_eq!(enter("1. a|\n2. b").as_deref(), Some("1. a\n2. |\n2. b"));
+        assert_eq!(
+            enter("- p\n  1. a|\n- q\n  1. b").as_deref(),
+            Some("- p\n  1. a\n  2. |\n- q\n  1. b")
+        );
+        assert_eq!(
+            enter("1. a|\nxyz\n1. b").as_deref(),
+            Some("1. a\n2. |\nxyz\n1. b")
+        );
+    }
+
     #[test]
     fn enter_continues_tasks_with_an_empty_box() {
         assert_eq!(enter("- [ ] a|").as_deref(), Some("- [ ] a\n- [ ] |"));
@@ -572,7 +625,11 @@ mod tests {
             assert_eq!(enter(marked), None, "{marked:?}");
         }
         // 言語が Markdown でなければ何もしない
-        assert_eq!(Lists::Off.break_line("- foo", 5, [""; 0], WIDTH), None);
+        let nothing = Around {
+            above: [""; 0],
+            below: [""; 0],
+        };
+        assert_eq!(Lists::Off.break_line("- foo", 5, nothing, WIDTH), None);
     }
 
     /// Tab: 上の兄弟の中身の始まりまで下げて、その子にする（`- ` の下は 2、`1. ` の下は 3、`10. ` の下は 4）
@@ -862,16 +919,18 @@ mod tests {
 
     proptest! {
         /// Enter の置き換えは行の中の文字の境界にあり、カーソルは入れた文字列の後ろ。続けたなら、新しい行は
-        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は 1 つ増える。上の兄弟が同じ番号と区切りなら
-        /// 同じ番号のまま。チェックボックスは空）。中身のない
-        /// 項目なら、Shift-Tab と同じ置き換え（印から後ろはそのままで、カーソルは行末）か、字下げがなければ行を空にする
+        /// 同じ字下げの項目で、カーソルはその中身の始まり（番号は同じか 1 つ増える。チェックボックスは空）。中身の
+        /// ない項目なら、Shift-Tab と同じ置き換え（印から後ろはそのままで、カーソルは行末）か、字下げがなければ
+        /// 行を空にする
         #[test]
         fn enter_opens_an_item_of_the_same_shape(
             (line, at) in line_and_cursor(item_line()),
             above in lines_above(),
+            below in lines_above(),
         ) {
             let above = above.iter().rev();
-            let Some(edit) = Lists::Markdown.break_line(&line, at, above.clone(), WIDTH) else {
+            let around = Around { above: above.clone(), below: &below };
+            let Some(edit) = Lists::Markdown.break_line(&line, at, around, WIDTH) else {
                 // 続けないのは、カーソルが中身より前のときだけ
                 let item = Item::parse(&line).expect("an item");
                 prop_assert!(at < item.content);
@@ -912,16 +971,8 @@ mod tests {
                     Marker::Ordered { number: a, delimiter: x, .. },
                     Marker::Ordered { number: b, delimiter: y, .. },
                 ) => {
-                    let own = indent_column(old.indent, WIDTH.get());
-                    let sibling = items_above(above, WIDTH.get())
-                        .find(|(columns, _)| columns.indent <= own)
-                        .filter(|(columns, _)| columns.indent == own)
-                        .map(|(_, marker)| marker);
-                    let repeats = matches!(
-                        sibling,
-                        Some(Marker::Ordered { number, delimiter, .. }) if number == a && delimiter == x
-                    );
-                    prop_assert_eq!(if repeats { a } else { a + 1 }, b);
+                    // 同じ番号のままにするか 1 つ増やすかは、兄弟で決まる（単体テスト）
+                    prop_assert!(b == a || b == a + 1, "{a} became {b}");
                     prop_assert_eq!(x, y);
                 }
                 (old, new) => prop_assert!(false, "{old:?} became {new:?}"),
@@ -1048,12 +1099,14 @@ mod tests {
         fn lines_without_a_marker_are_left_alone(
             (line, at) in line_and_cursor("[ \\ta-z>#|`.]{0,12}"),
             above in lines_above(),
+            below in lines_above(),
         ) {
             let above = above.iter().rev();
             for depth in [Depth::Deeper, Depth::Shallower] {
                 prop_assert_eq!(Lists::Markdown.shift(&line, at, above.clone(), depth, WIDTH), None);
             }
-            prop_assert_eq!(Lists::Markdown.break_line(&line, at, above, WIDTH), None);
+            let around = Around { above, below: &below };
+            prop_assert_eq!(Lists::Markdown.break_line(&line, at, around, WIDTH), None);
         }
     }
 }

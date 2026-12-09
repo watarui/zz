@@ -51,7 +51,8 @@ fn insert_mode_enter_continues_and_ends_items(cx: &mut TestAppContext) {
     assert_eq!(mode(&view, cx), ModeKind::Normal);
 }
 
-/// `1.` `1.` と同じ番号が続いていれば、次の項目も同じ番号にする（Vim の Insert モードでも、Vim を使わないときも）
+/// `1.` `1.` と同じ番号が続いていれば、次の項目も同じ番号にする（Vim の Insert モードでも、Vim を使わないときも。
+/// 最初の項目では下の兄弟を見る）
 #[gpui_kit::test]
 fn enter_repeats_the_number_of_items_numbered_alike(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.md", "1. cat\n1. dog\n", |_| {});
@@ -67,6 +68,23 @@ fn enter_repeats_the_number_of_items_numbered_alike(cx: &mut TestAppContext) {
     assert_eq!(
         text(&view, cx),
         "1. cat\n1. dog\n1. owl\n",
+        "{}",
+        summary(&view, cx)
+    );
+    // 最初の項目では、下の兄弟を見る
+    let (view, cx) = open(cx, "a.md", "1. cat\n1. dog\n", |_| {});
+    keys(cx, "A<enter>owl<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n1. owl\n1. dog\n",
+        "{}",
+        summary(&view, cx)
+    );
+    let (view, cx) = open(cx, "a.md", "1. cat\n1. dog\n", without_vim);
+    keys(cx, "<end><enter>owl");
+    assert_eq!(
+        text(&view, cx),
+        "1. cat\n1. owl\n1. dog\n",
         "{}",
         summary(&view, cx)
     );

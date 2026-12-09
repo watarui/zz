@@ -14,7 +14,7 @@ use zz_core::app::document::Verdict;
 use zz_core::key::{Key, KeyInput, Millis, Modifier, VimKey};
 use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
-use zz_core::transform::lists::Lists;
+use zz_core::transform::lists::{Around, Lists};
 use zz_core::vim::keymap::{self, Bound, KeyCommand};
 use zz_core::vim::{Event, ModeKind, Place};
 
@@ -297,14 +297,17 @@ impl DocumentView {
             let line = text.line_of(selection.start);
             let start = text.line_start(line);
             let at = selection.start - start;
-            // 上の行（近い順）は、字下げの行き先を決める上の項目を探すのに使う
-            let above = (0..line).rev().map(|above| text.line(above));
+            // 上と下の行（近い順）は、字下げの行き先と続ける番号を決める項目を探すのに使う
+            let around = Around {
+                above: (0..line).rev().map(|above| text.line(above)),
+                below: (line + 1..text.line_count()).map(|below| text.line(below)),
+            };
             let edit = lists.key_edit(
                 input.key,
                 input.modifier,
                 &text.line(line),
                 at,
-                above,
+                around,
                 width,
             );
             (start, edit)
