@@ -2633,6 +2633,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "保存していない変更のあるタブが {} 個あります。閉じますか？",
     ),
     ("{} · {}", "{}・{}"),
+    ("{}+ matches", "{} 件以上"),
     ("⋯ {} lines", "⋯ {} 行"),
     (
         "。！？ also end a sentence, even with no space after them (closing 」』） may follow)",
