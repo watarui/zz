@@ -21,7 +21,7 @@ use zz_core::text::TextSource as _;
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::{text_left, visible_bytes_from};
+use super::match_marks::{text_left, visible_bytes};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
@@ -86,10 +86,9 @@ pub(super) fn blank_cells(
     let input = state.input_bounds();
     let line_height = state.line_height()?;
     // 左端は本文の左端（行番号の欄の右）
-    let rows = state.visible_row_range()?;
-    let left = text_left(state, rows.start)?;
+    let left = text_left(state)?;
     let clip = Bounds::from_corners(point(left, input.top()), input.bottom_right());
-    let cells = visible_bytes_from(state, rows, left)
+    let cells = visible_bytes(state)?
         .into_iter()
         .flat_map(|(_, bytes)| {
             let start = bytes.start;

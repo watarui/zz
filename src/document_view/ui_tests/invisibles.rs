@@ -269,7 +269,7 @@ fn a_tab_partly_hidden_at_the_left_edge_is_not_drawn_over_the_line_numbers(
         cell.left() < left,
         "タブは本文の左端より左から始まる: {cell:?}"
     );
-    // 本文の左端は、横にスクロールしていると行番号の欄との境を探して読む（0.5 px の幅で）
+    // 本文の左端は、横にスクロールしていても枠の左端に行番号の欄の幅を足した所
     assert!(
         left <= shown.left() && shown.left() < left + px(0.5),
         "記号は本文の左端から（{left:?}）: {shown:?}"

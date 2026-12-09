@@ -11,6 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
+use super::super::match_marks::{text_left, text_left_by_search};
 use super::{act, keys, open, selected, text};
 use crate::actions::OpenFind;
 use crate::test_support::render;
@@ -287,6 +288,102 @@ fn ordinary_wide_lines_are_marked_whole_with_the_lines_around_the_screen(cx: &mu
             let found = found.start + at * line..found.end + at * line;
             assert!(painted.contains(&found), "{place}の {index} 個目");
         }
+    }
+}
+
+// MARK: 本文の左端
+
+/// 本文の左端の式（[`text_left`]）と、前の求め方（行頭の位置か、行番号の欄との境を探す）の差（px）。描いてから読む
+fn left_gap(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> f32 {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let rows = state
+            .visible_row_range()
+            .expect("the editor has been laid out");
+        let formula = text_left(state).expect("the editor has been laid out");
+        let searched = text_left_by_search(state, rows.start).expect("the gutter is found");
+        (f32::from(formula) - f32::from(searched)).abs()
+    })
+}
+
+/// 本文の左端は、式でも前の求め方と 0.5 px より近い: 行番号あり・なし、横にスクロールしていない・行の途中・行末
+#[gpui_kit::test]
+fn the_text_left_formula_matches_the_search_with_and_without_line_numbers(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &"fox bar ".repeat(COUNT), unwrapped);
+    let middle = format!("{}|", MIDDLE * UNIT + 1);
+    for (typed, scrolled) in [
+        ("", false),
+        (middle.as_str(), true),
+        ("$", true),
+        ("0", false),
+    ] {
+        for numbers in [":set nu<enter>", ":set nonu<enter>"] {
+            keys(cx, numbers);
+            keys(cx, typed);
+            let gap = left_gap(&view, cx);
+            assert!(gap < 0.5, "{typed} {numbers}: {gap} px");
+            let x = view.read_with(cx, |view, cx| view.editor.read(cx).scroll_offset().x);
+            assert_eq!(x < gpui_kit::px(0.), scrolled, "{typed} {numbers}: {x:?}");
+        }
+    }
+}
+
+/// 行番号の桁が増える前後（9,999 行から 10,000 行へ。少ない桁は欄の幅が変わらない）も、式は前の求め方と 0.5 px
+/// より近い
+#[gpui_kit::test]
+fn the_text_left_formula_follows_a_wider_line_number_column(cx: &mut TestAppContext) {
+    let text = format!("{}abc", "abc\n".repeat(9_998));
+    let (view, cx) = open(cx, "a.txt", &text, |_| {});
+    let before = view.read_with(cx, |view, cx| text_left(view.editor.read(cx)));
+    assert!(left_gap(&view, cx) < 0.5);
+    keys(cx, "yyp");
+    let gap = left_gap(&view, cx);
+    let after = view.read_with(cx, |view, cx| text_left(view.editor.read(cx)));
+    assert!(gap < 0.5, "{gap} px");
+    assert!(after > before, "行番号の欄が広がる: {before:?} → {after:?}");
+}
+
+/// 差分の一覧（行番号の左に記号の欄がある）でも、式は前の求め方と 0.5 px より近い
+#[gpui_kit::test]
+fn the_text_left_formula_matches_the_search_in_a_diff_listing(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use gpui_kit::AppContext as _;
+    use zz_core::app::diff::DiffInput;
+
+    use crate::diff_view::DiffView;
+    use crate::host::memory::MemoryHost;
+
+    let side = |title: &str, text: String| DiffInput {
+        title: title.to_string(),
+        text: text.into(),
+    };
+    let old = side("old.txt", "abc\n".repeat(30));
+    let new = side(
+        "new.txt",
+        format!("{}x\n{}", "abc\n".repeat(15), "abc\n".repeat(15)),
+    );
+    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::shortcuts::bind(cx);
+        crate::theme::load(cx);
+    });
+    let (holder, cx) = cx.add_window_view(|_, _| super::measure::Holder(None));
+    cx.update(|window, _| window.activate_window());
+    let diff = cx.update(|window, cx| {
+        let view = cx.new(|cx| DiffView::new(old, new, AppConfig::default(), host, window, cx));
+        holder.update(cx, |holder, _| holder.0 = Some(view.clone()));
+        view
+    });
+    cx.run_until_parked();
+    render(cx);
+    let listings = diff.read_with(cx, |diff, _| diff.listing_views());
+    assert!(!listings.is_empty());
+    for listing in &listings {
+        let gap = left_gap(listing, cx);
+        assert!(gap < 0.5, "{gap} px");
     }
 }
 

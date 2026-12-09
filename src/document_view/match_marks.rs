@@ -106,11 +106,20 @@ struct Drawn {
     colors: Colors,
 }
 
-/// 本文の左端の x（行番号の欄の右）。
+/// 本文の左端の x（行番号の欄の右）。エディタコンポーネントが最後に配置したもので、配置の前は `None`。
 ///
-/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外で、
-/// 長い行では x が大きすぎて引き算が合わないので、枠の左端から右へ、行番号の欄を抜ける所を二分して探す
-pub(super) fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
+/// 枠の左端に、行番号の欄の幅（本文の原点までの距離）を足した所。横にスクロールしていても変わらない
+/// （行頭の位置から求めると、長い行の終わりの方では位置を読む手間が行頭からの長さに比例する）
+pub(super) fn text_left(state: &EditorState) -> Option<Pixels> {
+    Some(state.input_bounds().left() + state.text_origin_offset()?)
+}
+
+/// 本文の左端の x の、前の求め方（テストで [`text_left`] の式と比べる）。
+///
+/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外なので、
+/// 枠の左端から右へ、行番号の欄を抜ける所を 0.5 px まで二分して探す
+#[cfg(test)]
+pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pixels> {
     if state.scroll_offset().x == px(0.) {
         let first = state.text().line_start_offset(row);
         return Some(state.range_to_bounds(&(first..first))?.left());
@@ -140,37 +149,31 @@ pub(super) fn text_left(state: &EditorState, row: usize) -> Option<Pixels> {
 ///
 /// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
 /// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
-/// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）
+/// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）。
+///
+/// 位置を読む手間は、行ごとに行頭からの長さに比例する（折り返さない長い行の終わりの方では重い）
 pub(super) fn visible_bytes(state: &EditorState) -> Option<Vec<(usize, Range<usize>)>> {
     let rows = state.visible_row_range()?;
-    let left = text_left(state, rows.start)?;
-    Some(visible_bytes_from(state, rows, left))
-}
-
-/// [`visible_bytes`] の、見えている行（`rows`）と本文の左端（`left`。[`text_left`]）を読んだあと。左端は
-/// 横にスクロールしていると探すのが重い（長い行の終わりの方では 1 回で数十ミリ秒）ので、読んだ所から渡す
-pub(super) fn visible_bytes_from(
-    state: &EditorState,
-    rows: Range<usize>,
-    left: Pixels,
-) -> Vec<(usize, Range<usize>)> {
+    let left = text_left(state)?;
     let input = state.input_bounds();
     let at = |x, y| match state.hit_test(point(x, y))?.area {
         InputHitArea::Text { offset, .. } => Some(offset),
         _ => None,
     };
     let right = input.right() - px(1.);
-    rows.filter_map(|row| {
-        let bounds = state.row_bounds(row)?;
-        let top = bounds.top().max(input.top());
-        let bottom = bounds.bottom().min(input.bottom()) - px(1.);
-        if bottom < top {
-            return None;
-        }
-        let (start, end) = (at(left, top)?, at(right, bottom)?);
-        (start <= end).then_some((row, start..end.saturating_add(1)))
-    })
-    .collect()
+    let bytes = rows
+        .filter_map(|row| {
+            let bounds = state.row_bounds(row)?;
+            let top = bounds.top().max(input.top());
+            let bottom = bounds.bottom().min(input.bottom()) - px(1.);
+            if bottom < top {
+                return None;
+            }
+            let (start, end) = (at(left, top)?, at(right, bottom)?);
+            (start <= end).then_some((row, start..end.saturating_add(1)))
+        })
+        .collect();
+    Some(bytes)
 }
 
 /// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）
