@@ -23,7 +23,7 @@ use zz_core::layering::{
 /// モジュールの層（下から順）
 const LAYERS: &[&[&str]] = &[
     // 土台（ほかのモジュールを使わない）: Action の定義・同梱の資産・訳・ログインシェルの PATH・
-    // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装
+    // 開くよう頼まれた URL・フォルダの場所・Rope を読む型・計装・使用回数を貯める所
     &[
         "actions",
         "assets",
@@ -33,6 +33,7 @@ const LAYERS: &[&[&str]] = &[
         "open_urls",
         "paths",
         "rope_text",
+        "usage",
     ],
     // ログ（フォルダの場所だけを使う。外界の層もログに書くパスの形を使うので、その下に置く）
     &["logger"],
