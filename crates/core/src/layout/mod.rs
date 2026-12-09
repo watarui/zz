@@ -21,9 +21,13 @@ pub const LONG_LINE_BYTES: usize = 64 * 1024;
 /// メモリーも 2〜3 GB 使う）
 pub const HUGE_LINE_BYTES: usize = 4 * 1024 * 1024;
 
-/// `text` のいちばん長い行が [`HUGE_LINE_BYTES`] 以上なら、その長さ（バイト。改行は数えない）
+/// `text` のいちばん長い行が [`HUGE_LINE_BYTES`] 以上なら、その長さ（バイト。改行は数えない）。
+/// 全体がそれより短ければ、なめずに `None`（開くたびに呼ぶので、ふつうのファイルでは手間をかけない）
 #[must_use]
 pub fn huge_line(text: &str) -> Option<usize> {
+    if text.len() < HUGE_LINE_BYTES {
+        return None;
+    }
     let longest = text.split('\n').map(str::len).max().unwrap_or(0);
     (longest >= HUGE_LINE_BYTES).then_some(longest)
 }

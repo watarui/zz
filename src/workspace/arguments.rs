@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
 use smol::channel::Receiver;
+use zz_core::app::open_queue::Startup;
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::{
@@ -118,16 +119,36 @@ impl Workspace {
         }
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(failures.iter().cloned());
-        // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。やめたときにタブがなくならないよう、
-        // 尋ねているものしかなければ、無題のタブを閉じない
+        // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。尋ねているものしかなければ、
+        // 無題のタブは答えのあとで片付ける（先に閉じると、やめたときにタブがなくなる）
         let opened = failures.len() + asked < requests.len();
-        for untitled in std::mem::take(&mut self.startup_untitled_tabs) {
-            self.settle_startup_untitled(untitled, opened, !notices.is_empty(), window, cx);
+        let startup = Startup {
+            untitled: std::mem::take(&mut self.startup_untitled_tabs),
+            notices: !notices.is_empty(),
+        };
+        if asked > 0 && !opened {
+            self.hold_startup(startup, window, cx);
+        } else {
+            self.settle_startup(startup, opened, window, cx);
         }
         if !notices.is_empty() {
             self.show_error(notices.join(" / "), cx);
         }
         failures
+    }
+
+    /// 起動のときにあった無題のタブを、それぞれ片付ける（[`Self::settle_startup_untitled`]）。`opened` は引数で
+    /// 開けたものがあるか
+    pub(super) fn settle_startup(
+        &mut self,
+        startup: Startup,
+        opened: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for untitled in startup.untitled {
+            self.settle_startup_untitled(untitled, opened, startup.notices, window, cx);
+        }
     }
 
     /// 起動のときにあった無題のタブを、引数を開き終えたあとに閉じる・選ぶ

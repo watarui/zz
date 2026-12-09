@@ -5,34 +5,27 @@
 //! ファイル・コマンドラインの引数・ドロップ・`:e ファイル`）だけ。セッションから戻す・ほかで書き換えられて読み直す・
 //! `:e!` はここを通らないので尋ねない。
 //!
-//! ダイアログは重ねずに 1 つずつ出す（いくつも落としたときなど）。答えを待つ間に読んだものは列に並べ、答えが出たら
-//! 次を尋ねる
+//! 列の決まり（1 つずつ尋ねる・同じファイルは 1 回・起動のときの無題のタブを答えのあとで片付ける）は Core の
+//! [`OpenQueue`]。ここはダイアログを出して、答えのとおりに開く
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, PromptLevel, Window};
 use zz_core::app::document::HugeLine;
+use zz_core::app::open_queue::{OpenQueue, Startup, Waiting};
 use zz_core::cli::Position;
+use zz_core::syntax::Language;
 
 use super::{Open, Workspace};
 use crate::i18n::{t, tf};
 
 /// 開く前に尋ねるファイルの列（[`Workspace`] に 1 つ）
-#[derive(Default)]
-pub(super) struct HugeLineQueue {
-    waiting: VecDeque<Waiting>,
-    /// ダイアログを出して、答えを待っているか
-    asking: bool,
-}
+pub(super) type HugeLineQueue = OpenQueue<Pending>;
 
-/// 尋ねて、答えを待っているファイル（読んだもの）
-struct Waiting {
-    path: PathBuf,
+/// 尋ねて、開くのを待っているもの: 読んだファイル（[`Open::File`]）と、そのいちばん長い行
+pub(super) struct Pending {
     open: Open,
     huge: HugeLine,
-    /// 開いたらカーソルを置く所（コマンドラインの引数の `:行`）
-    position: Option<Position>,
 }
 
 /// 読んだファイルをどうしたか（[`Workspace::open_read`]）
@@ -45,6 +38,19 @@ pub(super) enum Opening {
 }
 
 impl Workspace {
+    /// 同じファイルかを比べるパス（[`OpenQueue`] の列のパス）: 実体のパス。解けなければそのまま
+    fn same_file(&self, path: &Path) -> PathBuf {
+        self.host
+            .canonical_path(path)
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+
+    /// `path` を尋ねているなら、開いたときの位置を `position` にして `true`（読み直さない）
+    pub(super) fn waiting_to_open(&mut self, path: &Path, position: Option<Position>) -> bool {
+        let path = self.same_file(path);
+        self.huge_lines.wait_again(&path, position)
+    }
+
     /// 読んだもの `open` をタブで開き、`position` があればカーソルを置く。読んだファイルのいちばん長い行が
     /// とても長ければ、開かずに尋ねる（[`Opening::Asked`]）
     pub(super) fn open_read(
@@ -54,15 +60,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Opening {
-        let Open::File { path, loaded, .. } = &open else {
-            self.open(open, window, cx);
-            return Opening::Opened;
+        let huge = match &open {
+            Open::File { path, loaded, .. } => {
+                HugeLine::of(&loaded.text).map(|huge| (path.clone(), huge))
+            }
+            Open::Untitled | Open::Keys(_) | Open::Restored { .. } => None,
         };
-        let path = path.clone();
-        let language = crate::languages::detect(&path, &loaded.text);
-        let Some(huge) = HugeLine::of(&loaded.text, &language) else {
+        let Some((path, huge)) = huge else {
+            let path = file_path(&open).map(Path::to_path_buf);
             self.open(open, window, cx);
-            if let Some(position) = position {
+            if let (Some(path), Some(position)) = (path, position) {
                 self.go_to_position(&path, position, window, cx);
             }
             return Opening::Opened;
@@ -72,10 +79,9 @@ impl Workspace {
             crate::logger::name_of(&path),
             huge.bytes()
         );
-        self.huge_lines.waiting.push_back(Waiting {
-            path,
-            open,
-            huge,
+        self.huge_lines.push(Waiting {
+            path: self.same_file(&path),
+            item: Pending { open, huge },
             position,
         });
         self.ask_next_huge_line(window, cx);
@@ -84,15 +90,24 @@ impl Workspace {
 
     /// 列の先頭のファイルを尋ねる（尋ねている間・列が空なら何もしない）
     fn ask_next_huge_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.huge_lines.asking {
-            return;
-        }
-        let Some(waiting) = self.huge_lines.waiting.front() else {
+        let Some(waiting) = self.huge_lines.ask() else {
             return;
         };
-        let title = tf!("Open \"{}\"?", crate::logger::name_of(&waiting.path));
-        let detail = waiting.huge.detail().render(crate::i18n::language());
-        self.huge_lines.asking = true;
+        let (title, detail) = match &waiting.item.open {
+            Open::File { path, loaded, .. } => {
+                let language = crate::languages::detect(path, &loaded.text);
+                (
+                    tf!("Open \"{}\"?", crate::logger::name_of(path)),
+                    waiting.item.huge.detail(&language),
+                )
+            }
+            // 並べるのは読んだファイルだけ
+            Open::Untitled | Open::Keys(_) | Open::Restored { .. } => (
+                tf!("Open \"{}\"?", crate::logger::name_of(&waiting.path)),
+                waiting.item.huge.detail(&Language::default()),
+            ),
+        };
+        let detail = detail.render(crate::i18n::language());
         let answer = window.prompt(
             PromptLevel::Warning,
             &title,
@@ -109,21 +124,46 @@ impl Workspace {
         .detach();
     }
 
-    /// 尋ねた答え。開くなら開いて、次を尋ねる
+    /// 尋ねた答え。開くなら開いて、預かった起動のときの無題のタブを片付け、次を尋ねる
     fn answered_huge_line(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.huge_lines.asking = false;
-        if let Some(waiting) = self.huge_lines.waiting.pop_front() {
-            let name = crate::logger::name_of(&waiting.path);
-            if open {
-                log::info!("opening {name} after asking");
-                self.open(waiting.open, window, cx);
-                if let Some(position) = waiting.position {
-                    self.go_to_position(&waiting.path, position, window, cx);
+        let answered = self.huge_lines.answer(open);
+        match answered.open {
+            Some(waiting) => {
+                let path = file_path(&waiting.item.open).map(Path::to_path_buf);
+                if let Some(path) = &path {
+                    log::info!("opening {} after asking", crate::logger::name_of(path));
                 }
-            } else {
-                log::info!("not opening {name}");
+                self.open(waiting.item.open, window, cx);
+                if let (Some(path), Some(position)) = (path, waiting.position) {
+                    self.go_to_position(&path, position, window, cx);
+                }
             }
+            None => log::info!("not opening a file with a huge line"),
+        }
+        if let Some((startup, opened)) = answered.settle {
+            self.settle_startup(startup, opened, window, cx);
         }
         self.ask_next_huge_line(window, cx);
+    }
+
+    /// 起動の引数で尋ねているものしかないときに、起動のときの無題のタブを答えのあとまで預ける
+    /// （尋ねているものがなければ、開けたものがないとしてすぐ片付ける）
+    pub(super) fn hold_startup(
+        &mut self,
+        startup: Startup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(startup) = self.huge_lines.hold_startup(startup) {
+            self.settle_startup(startup, false, window, cx);
+        }
+    }
+}
+
+/// 読んだファイルのパス（開くパス）
+fn file_path(open: &Open) -> Option<&Path> {
+    match open {
+        Open::File { path, .. } => Some(path),
+        Open::Untitled | Open::Keys(_) | Open::Restored { .. } => None,
     }
 }

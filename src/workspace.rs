@@ -289,7 +289,7 @@ impl Workspace {
 
     /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。
     /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）。
-    /// いちばん長い行がとても長いファイルは、開く前に尋ねる（[`Self::open_read`]）
+    /// いちばん長い行がとても長いファイルは、開く前に尋ねる（[`Self::open_read`]。尋ねている間は読み直さない）
     fn open_or_select(
         &mut self,
         path: &Path,
@@ -302,6 +302,9 @@ impl Workspace {
                 self.go_to_position(path, position, window, cx);
             }
             return Ok(Opening::Opened);
+        }
+        if self.waiting_to_open(path, position) {
+            return Ok(Opening::Asked);
         }
         let open = self
             .read_file(path)

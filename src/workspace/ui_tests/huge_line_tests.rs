@@ -106,8 +106,8 @@ fn files_opened_together_are_asked_about_one_at_a_time(cx: &mut TestAppContext) 
     );
 }
 
-/// コマンドラインの引数でも尋ねる。開くなら引数の行にカーソルを置く。尋ねているものしかなければ、起動のときの
-/// 無題のタブは閉じない（やめたときにタブがなくならないように）
+/// コマンドラインの引数でも尋ねる。開くなら引数の行にカーソルを置き、起動のときの空の無題のタブを閉じる
+/// （ふつうのファイルを開いたときと同じ）。答えるまでは閉じない
 #[gpui_kit::test]
 fn a_file_given_at_launch_is_asked_about_too(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host(), None);
@@ -115,13 +115,56 @@ fn a_file_given_at_launch_is_asked_about_too(cx: &mut TestAppContext) {
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(tab_ids(&workspace, cx), [1]);
     answer(cx, "Open");
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(tab_ids(&workspace, cx), [2]);
     let cursor = workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()
             .map(|view| view.read(cx).editor().read(cx).cursor())
     });
     assert_eq!(cursor, Some(HUGE_LINE_BYTES + 11), "2 行目の頭");
+}
+
+/// 起動の引数で尋ねたものを全部やめたら、起動のときの無題のタブを残す（タブがなくならないように）
+#[gpui_kit::test]
+fn cancelling_every_file_given_at_launch_keeps_the_untitled_tab(cx: &mut TestAppContext) {
+    let host = host();
+    host.write_file(
+        "/w/huge.json",
+        &format!("[{}1]\n", "1,".repeat(HUGE_LINE_BYTES / 2)),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_arguments(&workspace, cx, &["/w/huge.txt", "/w/huge.json"]);
+    answer(cx, "Cancel");
+    answer(cx, "Cancel");
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(!cx.has_pending_prompt());
+}
+
+/// 尋ねている間に同じファイルをまた開いても、尋ねるのは 1 回。位置は新しいほう
+#[gpui_kit::test]
+fn the_same_file_opened_again_while_asking_is_asked_about_once(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    open_paths(&workspace, cx, &["/w/huge.txt", "/w/huge.txt"]);
+    open_arguments(&workspace, cx, &["/w/huge.txt:2"]);
+    assert_eq!(
+        host.loads(Path::new("/w/huge.txt")),
+        1,
+        "尋ねている間は読み直さない"
+    );
+    answer(cx, "Open");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(
+        tab_ids(&workspace, cx),
+        [2],
+        "引数で開けたので、起動のときの無題のタブを閉じた"
+    );
+    let cursor = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .map(|view| view.read(cx).editor().read(cx).cursor())
+    });
+    assert_eq!(cursor, Some(HUGE_LINE_BYTES + 11), "あとから渡した位置");
 }
 
 /// セッションから戻すときは尋ねない（前に開いたもの）

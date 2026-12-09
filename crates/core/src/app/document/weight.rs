@@ -182,17 +182,15 @@ impl TextWeight {
 pub struct HugeLine {
     /// いちばん長い行のバイト数
     bytes: usize,
-    remedy: LongLineRemedy,
 }
 
 impl HugeLine {
-    /// 読んだ本文 `text` と、その言語から。尋ねなくてよければ `None`
+    /// 読んだ本文 `text` から。尋ねなくてよければ `None`（[`HUGE_LINE_BYTES`] より短い本文はなめない）
+    ///
+    /// [`HUGE_LINE_BYTES`]: crate::layout::HUGE_LINE_BYTES
     #[must_use]
-    pub fn of(text: &str, language: &Language) -> Option<Self> {
-        huge_line(text).map(|bytes| Self {
-            bytes,
-            remedy: LongLineRemedy::for_language(language),
-        })
+    pub fn of(text: &str) -> Option<Self> {
+        huge_line(text).map(|bytes| Self { bytes })
     }
 
     /// いちばん長い行のバイト数（Shell がログに書く）
@@ -201,13 +199,14 @@ impl HugeLine {
         self.bytes
     }
 
-    /// 尋ねるときの説明: 長い行の長さ（MB。小数 1 桁）と、重くなること。JSON の言語なら、開いたあとで整形できること
+    /// 尋ねるときの説明: 長い行の長さ（MB。小数 1 桁）と、重くなること。JSON の言語（`language`）なら、開いたあとで
+    /// 整形できること
     #[must_use]
-    pub fn detail(self) -> Message {
+    pub fn detail(self, language: &Language) -> Message {
         const MIB: usize = 1024 * 1024;
         let tenths = self.bytes.saturating_mul(10) / MIB;
         let megabytes = format!("{}.{}", tenths / 10, tenths % 10);
-        let template = match self.remedy {
+        let template = match LongLineRemedy::for_language(language) {
             LongLineRemedy::SoftWrap => crate::text!(
                 "Its longest line is {} MB. Opening it, moving in it and typing will be slow."
             ),
@@ -270,18 +269,17 @@ mod tests {
         let languages = Languages::builtin();
         let (plain, json) = (languages.plain(), languages.by_name("JSON").unwrap());
         let below = "x".repeat(HUGE_LINE_BYTES - 1);
-        assert_eq!(HugeLine::of(&below, &plain), None);
+        assert_eq!(HugeLine::of(&below), None);
         let huge = format!("[{}]\n", "1,".repeat(HUGE_LINE_BYTES / 2));
-        let asked = HugeLine::of(&huge, &plain).unwrap();
+        let asked = HugeLine::of(&huge).unwrap();
         assert_eq!(asked.bytes(), HUGE_LINE_BYTES + 2, "[ と ] も行のうち");
         assert_eq!(
-            asked.detail().to_string(),
+            asked.detail(&plain).to_string(),
             "Its longest line is 4.0 MB. Opening it, moving in it and typing will be slow."
         );
-        let asked = HugeLine::of(&huge, &json).unwrap();
         assert!(
             asked
-                .detail()
+                .detail(&json)
                 .to_string()
                 .ends_with("\"Format JSON\" in the command palette shortens the lines.")
         );
