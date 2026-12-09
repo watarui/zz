@@ -18,6 +18,8 @@ mod ja;
 #[cfg(test)]
 mod catalog_tests;
 
+use crate::user_text::UserText;
+
 /// 画面に出す言葉の言語
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum UiLanguage {
@@ -41,7 +43,10 @@ pub fn translate(language: UiLanguage, english: &'static str) -> &'static str {
 ///
 /// Core のエラーや知らせは、文字列ではなくこの形で返す。どの言語で見せるかは Shell が決める
 /// （effects as data と同じく、文面を作るのを最後まで遅らせる）。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// 値にはパス・検索語・ファイルの中身のような利用者の文字が入るので、`Debug` は値を利用者の文字として伏せる
+/// （[`crate::user_text::UserText`] と同じ。ひな形はコードに書いた決まった文なので、そのまま出す）
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Message {
     template: &'static str,
     args: Vec<String>,
@@ -73,6 +78,21 @@ impl Message {
     #[must_use]
     pub fn render(&self, language: UiLanguage) -> String {
         fill(translate(language, self.template), &self.args)
+    }
+}
+
+/// `derive(Debug)` と同じ形で、値だけを [`UserText`] として出す（伏せていれば `<5 bytes>`、見せていれば `"a.txt"`）
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let args: Vec<UserText<&str>> = self
+            .args
+            .iter()
+            .map(|arg| UserText::new(arg.as_str()))
+            .collect();
+        f.debug_struct("Message")
+            .field("template", &self.template)
+            .field("args", &args)
+            .finish()
     }
 }
 
@@ -209,6 +229,22 @@ mod tests {
         assert_eq!(message.to_string(), "Line 3 of 10");
         assert_eq!(message.template(), "Line {} of {}");
         assert_eq!(Message::from("Save").render(UiLanguage::En), "Save");
+    }
+
+    /// `Debug` は `derive` と同じ形（テストのビルドは利用者の文字を見せる）。値は利用者の文字として出すので、
+    /// 伏せているときは長さだけになる（伏せた形は `user_text` のテストが確かめる）
+    #[test]
+    fn message_debug_reads_as_derived_and_shows_the_values_as_user_text() {
+        let message = crate::message!("Saved {}", "/home/someone/a.txt");
+        assert_eq!(
+            format!("{message:?}"),
+            r#"Message { template: "Saved {}", args: ["/home/someone/a.txt"] }"#
+        );
+        let args = [UserText::new("/home/someone/a.txt")];
+        assert_eq!(
+            format!("{message:?}"),
+            format!(r#"Message {{ template: "Saved {{}}", args: {args:?} }}"#)
+        );
     }
 
     proptest! {
