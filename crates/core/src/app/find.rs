@@ -162,7 +162,7 @@ impl Counted {
 }
 
 /// `text` で `query` に一致する範囲を、前から `limit` 個まで数える（純粋。テキスト全体をなめるので、Shell は
-/// 画面のスレッドの外で呼ぶ）。範囲は [`Pattern::find_all`] の前から `limit` 個と同じ
+/// 画面のスレッドの外で呼ぶ）。範囲は [`Pattern::matches`] の前から `limit` 個
 #[must_use]
 pub fn count(query: &Pattern, text: &str, limit: usize) -> Counted {
     let mut matches = query.matches(text);
