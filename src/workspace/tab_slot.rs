@@ -98,16 +98,15 @@ impl Deferred {
                     ));
                 }
                 // 前に壊れていて移した（移したあとで開けなかった・落ちた）なら、移した先を知らせる
-                Err(TextProblem::Unreadable(error)) => match host.kept_session_text_path(file) {
-                    Some(kept) => {
+                Err(TextProblem::Unreadable(error)) => {
+                    problem = Some(if let Some(kept) = host.kept_session_text_path(file) {
                         log::warn!("the saved text of a tab was kept aside before: {error}");
-                        problem = Some(Self::damaged(&mut session_tab, None, &kept));
-                    }
-                    None => {
+                        Self::damaged(&mut session_tab, None, &kept)
+                    } else {
                         log::warn!("the saved text of a tab is missing: {error}");
-                        problem = Some(Self::missing(&mut session_tab));
-                    }
-                },
+                        Self::missing(&mut session_tab)
+                    });
+                }
                 Err(TextProblem::Damaged(text)) => {
                     log::warn!(
                         "the saved text of a tab is damaged ({} bytes could be read)",
