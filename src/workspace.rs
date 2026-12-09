@@ -752,15 +752,12 @@ impl Workspace {
             .flatten()
             .filter_map(|index| ids.get(index).copied())
             .find(|id| !skipped.contains(id));
-        match nearest {
-            Some(id) => {
-                self.tabs.handle(TabsEvent::Select(id));
-            }
-            None => {
-                let untitled = self.next_id();
-                self.insert_document(untitled, Open::Untitled, window, cx);
-                self.tabs.handle(TabsEvent::Open(untitled));
-            }
+        if let Some(id) = nearest {
+            self.tabs.handle(TabsEvent::Select(id));
+        } else {
+            let untitled = self.next_id();
+            self.insert_document(untitled, Open::Untitled, window, cx);
+            self.tabs.handle(TabsEvent::Open(untitled));
         }
     }
 

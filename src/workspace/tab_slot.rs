@@ -114,7 +114,7 @@ impl Deferred {
                             error
                         )
                     })?;
-                    problem = Some(Self::damaged(&mut session_tab, text, &kept));
+                    problem = Some(Self::damaged(&mut session_tab, &text, &kept));
                 }
             }
         }
@@ -150,7 +150,7 @@ impl Deferred {
 
     /// 本文のファイルが壊れていた（`kept` へ移した）タブを、ファイルのタブはディスクのファイルで、無題のタブは
     /// 読めた所 `text` までで開くようにする。返すのは知らせる文
-    fn damaged(session_tab: &mut SessionTab, text: String, kept: &Path) -> String {
+    fn damaged(session_tab: &mut SessionTab, text: &str, kept: &Path) -> String {
         let kept = crate::paths::abbreviate_home(kept);
         match &session_tab.snapshot.location {
             Location::File(path) => {
@@ -163,7 +163,7 @@ impl Deferred {
                 message
             }
             Location::Untitled => {
-                session_tab.text = Some(SessionText::from(text.as_str()));
+                session_tab.text = Some(SessionText::from(text));
                 tf!(
                     "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in {})",
                     kept

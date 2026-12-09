@@ -362,9 +362,11 @@ fn record_sync(path: &Path, file: &File) -> std::io::Result<()> {
 
 /// `session.json` を置き換える一時ファイルか
 fn is_temporary_index(path: &Path) -> bool {
-    path.file_name()
+    let named = path
+        .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("session.json.") && name.ends_with(".tmp"))
+        .is_some_and(|name| name.starts_with("session.json."));
+    named && path.extension().is_some_and(|extension| extension == "tmp")
 }
 
 /// `session.json` は、別名で書いたものをディスクまで書き切ってから置き換え、置き換えた名前（データフォルダ）も
