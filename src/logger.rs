@@ -145,14 +145,35 @@ fn file_name(index: u32) -> String {
     }
 }
 
-/// 落ちたときの場所と文をログに残す（そのあとは今までどおり標準エラーにも出る）
+/// 落ちたときの場所をログに残す（そのあとは今までどおり標準エラーにも出る）。文には利用者の文字が入りうるので、
+/// `error` には場所（[`panic_place`]）だけを書き、文は `debug` のときだけ書く
 fn log_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("panic: {info}");
+        log::error!("panic at {}", panic_place(info.location()));
+        log::debug!(
+            "panic message: {}",
+            info.payload_as_str().unwrap_or("(not text)")
+        );
         log::logger().flush();
         previous(info);
     }));
+}
+
+/// `error` のログに書く、落ちた場所: ソースのファイルの名前と行と列（依存の crate のソースは手元のフォルダにあるので、
+/// フォルダの名前は書かない。[`name_of`]）
+fn panic_place(location: Option<&std::panic::Location<'_>>) -> String {
+    location.map_or_else(
+        || "an unknown place".to_string(),
+        |location| {
+            format!(
+                "{}:{}:{}",
+                name_of(Path::new(location.file())),
+                location.line(),
+                location.column()
+            )
+        },
+    )
 }
 
 impl Log for FileLogger {
@@ -212,6 +233,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zz-logger-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_panic_place_is_the_file_name_line_and_column_only() {
+        let here = std::panic::Location::caller();
+        assert_eq!(
+            panic_place(Some(here)),
+            format!("logger.rs:{}:{}", here.line(), here.column())
+        );
+        assert_eq!(panic_place(None), "an unknown place");
     }
 
     #[test]
