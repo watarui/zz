@@ -3,6 +3,7 @@
 //! Linux では、タブの並びの左に ≡ ボタンを置き、アプリのメニュー（macOS のメニューバーと同じもの）を出す。
 //!
 //! タブが多くて収まらないときは、タブの並びだけを横にスクロールする（右端のボタンは隠れない）。
+//! 並びの上でマウスのホイールを縦に回すと、選ぶタブを左右に移す（トラックパッドの送りは並びを横に送る）。
 //! スクロールの状態は [`TabBarState`] が持ち、[`Workspace`] のほかの所からは触らない。
 //! タブの操作そのもの（選ぶ・閉じる・動かす）は `Workspace::send` と `request_close` に頼む。
 //!
@@ -29,9 +30,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
+    Action, AppContext as _, Context, DispatchPhase, HitboxBehavior, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, canvas, div, px,
 };
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
@@ -104,6 +106,34 @@ struct Arrows {
 /// 送ったあとの位置。位置は 0（左端）から `-max`（右端）までの負の値で、その範囲に収める
 fn scrolled(offset: Pixels, step: Pixels, max: Pixels) -> Pixels {
     (offset + step).min(px(0.)).max(-max)
+}
+
+/// ホイールで選ぶタブを移す向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WheelStep {
+    Previous,
+    Next,
+}
+
+/// タブの並びの上のホイール 1 回で、選ぶタブを移す向き。移さない（並びを横に送る）なら `None`。
+///
+/// 移すのは、マウスのホイールの目盛り（[`ScrollDelta::Lines`]）で、縦に回したときだけ: 下へ回すと右のタブ、上へ回すと
+/// 左のタブ。1 回に何行ぶん回っても 1 つだけ移す。トラックパッドなどの細かい送り（[`ScrollDelta::Pixels`]。指を
+/// 離したあとも惰性で続くので、タブが次々に変わってしまう）・横のホイール・Shift を押しながらのホイールは、
+/// 今までどおり並びに渡す（横の送りは並びを横に送る）
+fn wheel_step(delta: &ScrollDelta, shift: bool) -> Option<WheelStep> {
+    let ScrollDelta::Lines(lines) = delta else {
+        return None;
+    };
+    if shift || !lines.y.is_finite() || lines.y == 0. || lines.y.abs() < lines.x.abs() {
+        return None;
+    }
+    // 下へ回すと負（並びを右へ送るのと同じ向き）
+    Some(if lines.y < 0. {
+        WheelStep::Next
+    } else {
+        WheelStep::Previous
+    })
 }
 
 /// 位置から、左右にまだ送れるかを決める（右端は 1px 未満の端数を送れる扱いにしない）
@@ -198,11 +228,56 @@ impl Workspace {
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
+                    .relative()
                     // ホイールで並びが動いたら、左右の矢印の押せる / 押せないを描き直す
                     .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                    .child(self.render_tabs(selected_index, cx)),
+                    .child(self.render_tabs(selected_index, cx))
+                    .child(Self::wheel_switches_tabs(cx)),
             )
             .child(self.render_tab_tools(cx))
+    }
+
+    /// タブの並びの上で回したマウスのホイールで、選ぶタブを左右に移す（[`wheel_step`]）。並びの上に重ねた箱で、
+    /// 並びより先に（capture で）受け、移したら並びには渡さない（並びは縦のホイールを横の送りにするので、渡すと
+    /// タブも並びも動く）。トラックパッドなどの細かい送りは、今までどおり並びを横に送る
+    fn wheel_switches_tabs(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let workspace = cx.weak_entity();
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    let Some(step) = wheel_step(&event.delta, event.modifiers.shift) else {
+                        return;
+                    };
+                    let switched = workspace.update(cx, |this, cx| {
+                        this.step_tab_by_wheel(step, window, cx);
+                    });
+                    if switched.is_ok() {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// ホイールで、選ぶタブを 1 つ左右に移す（端では止まる。キーの「次のタブ」と違い、端から反対の端へ回らない）
+    fn step_tab_by_wheel(&mut self, step: WheelStep, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.tabs.tabs();
+        let Some(current) = tab_queries::position(tabs, self.tabs.selected()) else {
+            return;
+        };
+        let target = match step {
+            WheelStep::Previous => current.checked_sub(1),
+            WheelStep::Next => Some(current + 1).filter(|&next| next < tabs.len()),
+        };
+        if let Some(target) = target {
+            self.send(TabsEvent::SelectIndex(target), window, cx);
+        }
     }
 
     /// タブの並びの左の ≡ ボタン（Linux だけ）。押すと、アプリのメニューを出す
@@ -759,6 +834,23 @@ mod tests {
         // 右端（-max）で止まる
         assert_eq!(scrolled(px(-400.), px(-240.), px(500.)), px(-500.));
         assert_eq!(scrolled(px(-100.), px(240.), px(500.)), px(0.));
+    }
+
+    #[test]
+    fn only_vertical_wheel_notches_switch_tabs() {
+        let lines = |x, y| ScrollDelta::Lines(gpui_kit::point(x, y));
+        assert_eq!(wheel_step(&lines(0., -1.), false), Some(WheelStep::Next));
+        assert_eq!(wheel_step(&lines(0., 3.), false), Some(WheelStep::Previous));
+        // 斜めでも縦が勝てば縦
+        assert_eq!(wheel_step(&lines(0.5, -1.), false), Some(WheelStep::Next));
+        // 横のホイール・Shift・動かない・トラックパッドは並びを送る
+        assert_eq!(wheel_step(&lines(-1., 0.), false), None);
+        assert_eq!(wheel_step(&lines(-2., 1.), false), None);
+        assert_eq!(wheel_step(&lines(0., -1.), true), None);
+        assert_eq!(wheel_step(&lines(0., 0.), false), None);
+        assert_eq!(wheel_step(&lines(0., f32::NAN), false), None);
+        let pixels = ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-30.)));
+        assert_eq!(wheel_step(&pixels, false), None);
     }
 
     #[test]

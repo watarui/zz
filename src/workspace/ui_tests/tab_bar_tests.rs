@@ -699,23 +699,70 @@ fn the_arrows_scroll_tabs_that_do_not_fit(cx: &mut TestAppContext) {
     assert!(enabled(cx, "tabs-right"));
 }
 
-/// マウスの縦のホイールでも、収まらないタブを横に送る（下へ回すと右のタブが出てくる）。
-/// マウスには横のホイールがないため
+/// トラックパッドの横の送りは、収まらないタブを横に送る（選ぶタブは変えない）
 #[gpui_kit::test]
-fn the_vertical_wheel_scrolls_tabs_that_do_not_fit(cx: &mut TestAppContext) {
+fn the_horizontal_trackpad_scroll_scrolls_tabs_that_do_not_fit(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(20, 1)));
     narrow_window(cx);
     let start = tab(cx, 0).bounds().origin.x;
     let position = tab(cx, 0).bounds().center();
     cx.simulate_event(ScrollEvent {
         position,
-        delta: ScrollDelta::Lines(point(0., -3.)),
+        delta: ScrollDelta::Pixels(point(px(-60.), px(0.))),
         ..Default::default()
     });
     render(cx);
     assert!(tab(cx, 0).bounds().origin.x < start);
     assert!(enabled(cx, "tabs-left"));
+    assert_eq!(selected(&workspace, cx), 1);
+}
+
+/// タブの並びの上でマウスのホイールを縦に回すと、選ぶタブを移す（下へ回すと右、上へ回すと左。端では止まる）。
+/// 並びは、選んだタブが見える所まで送るだけ（ホイールそのものでは送らない）
+#[gpui_kit::test]
+fn the_mouse_wheel_on_the_tabs_switches_the_selected_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    render(cx);
+    let start = tab(cx, 0).bounds().origin.x;
+    let wheel = |cx: &mut VisualTestContext, lines: f32| {
+        let position = tab(cx, 0).bounds().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
+        render(cx);
+    };
+    wheel(cx, -1.);
+    assert_eq!(selected(&workspace, cx), 2);
+    // 1 回に何行ぶん回っても、移すのは 1 つ
+    wheel(cx, -3.);
+    assert_eq!(selected(&workspace, cx), 3);
+    wheel(cx, -1.);
+    assert_eq!(selected(&workspace, cx), 3);
+    wheel(cx, 1.);
+    wheel(cx, 1.);
+    wheel(cx, 1.);
+    assert_eq!(selected(&workspace, cx), 1);
+    assert_eq!(tab(cx, 0).bounds().origin.x, start);
+}
+
+/// 本文の上のホイールではタブを移さない
+#[gpui_kit::test]
+fn the_mouse_wheel_on_the_text_does_not_switch_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, Some(empty_tabs(3, 1)));
+    render(cx);
+    let below = tab(cx, 0).bounds().bottom_left() + point(px(40.), px(80.));
+    cx.simulate_event(ScrollEvent {
+        position: below,
+        delta: ScrollDelta::Lines(point(0., -1.)),
+        ..Default::default()
+    });
+    render(cx);
+    assert_eq!(selected(&workspace, cx), 1);
 }
 
 /// 見えていないタブを（キーなどで）選ぶと、見える位置まで送る
