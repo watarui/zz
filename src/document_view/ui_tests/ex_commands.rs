@@ -306,6 +306,77 @@ fn revert_forgets_the_empty_last_line_the_cursor_has_been_on(cx: &mut TestAppCon
     assert_eq!(text_cursor(&view, cx), 0);
 }
 
+/// `line1 abcdefghij` から `{prefix}{count} abcdefghij` までの行（最後に改行）
+fn numbered(count: usize, prefix: &str) -> String {
+    let lines: Vec<String> = (1..=count)
+        .map(|line| format!("{prefix}{line} abcdefghij\n"))
+        .collect();
+    lines.concat()
+}
+
+/// カーソルの行と列（1 から。ステータスバーと同じ）
+fn place(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, DocumentView::position)
+}
+
+/// `:e!`（と文字コードを指定して開き直す）は、読み直す前のカーソルの行と列に置く（Neovim と同じ）。列はバイトで
+/// 保つ。行が減ったら最後の行に、列は行の終わりの文字に丸め、文字の途中なら文字の頭へ
+#[gpui_kit::test]
+fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
+    use zz_core::encoding::TextEncoding;
+
+    use super::super::FileAction;
+
+    let host = host_with("/w/a.txt", &numbered(40, "line"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "20G5l");
+    assert_eq!(place(&view, cx), "20:6");
+    host.write_file("/w/a.txt", &numbered(40, "other"));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), numbered(40, "other"));
+    assert_eq!(place(&view, cx), "20:6");
+
+    host.write_file("/w/a.txt", &numbered(10, "line"));
+    keys(cx, ":e!<enter>");
+    assert_eq!(place(&view, cx), "10:6");
+
+    let short = numbered(40, "line").replace("line10 abcdefghij\n", "ab\n");
+    host.write_file("/w/a.txt", &short);
+    keys(cx, ":e!<enter>");
+    assert_eq!(place(&view, cx), "10:2");
+
+    host.write_file("/w/a.txt", &numbered(40, "line"));
+    let reopen = FileAction::Reopen(TextEncoding::Utf8);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.file_action(reopen, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(place(&view, cx), "10:2");
+
+    // 7 バイト目（`g`）は、読み直したテキストでは 2 文字目の頭からの 1 バイト目（`語` の頭）
+    host.write_file("/w/a.txt", "abcdefghijkl\n");
+    keys(cx, ":e!<enter>0fg");
+    host.write_file("/w/a.txt", "日本語日本語\n");
+    keys(cx, ":e!<enter>");
+    assert_eq!(text_cursor(&view, cx), "日本".len());
+}
+
+/// `:e!` のあとは、カーソルの行を画面の真ん中に置く（Neovim と同じ。`zz` と同じ所）
+#[gpui_kit::test]
+fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
+    use crate::test_support::room_at;
+
+    let host = host_with("/w/a.txt", &numbered(100, "line"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "50Gzt");
+    let top = room_at(&view, cx, DocumentView::shown_cursor).top;
+    keys(cx, ":e!<enter>");
+    assert_eq!(place(&view, cx), "50:1");
+    let reverted = room_at(&view, cx, DocumentView::shown_cursor).top;
+    keys(cx, "zz");
+    let centered = room_at(&view, cx, DocumentView::shown_cursor).top;
+    assert_ne!(top, centered);
+    assert_eq!(reverted, centered);
+}
+
 // MARK: `:pwd`
 
 #[gpui_kit::test]

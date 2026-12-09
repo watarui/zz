@@ -129,7 +129,10 @@ impl DocumentView {
                 log::debug!(
                     "external change: reloaded as {read_as} (changed elsewhere since it was read = {changed})"
                 );
-                self.apply_reading(path, document, disk, Reading::Asked, window, cx);
+                let reading = Reading::Asked {
+                    cursor: self.kept_cursor(cx),
+                };
+                self.apply_reading(path, document, disk, reading, window, cx);
                 self.show_notice_text(tf!("Reopened with {}", read_as), Severity::Info);
             }
             Err(error) => self.show_notice_text(tf!("Cannot reopen: {}", error), Severity::Error),

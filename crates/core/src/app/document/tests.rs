@@ -4,6 +4,15 @@ use crate::text::StringText;
 use crate::text::history::{CursorBefore, EditHistory, TextPatch};
 use crate::vim::VimEffect;
 
+/// 頼まれて読み直した（`:e!`。カーソルは先頭にあった）
+const ASKED: Reading = Reading::Asked {
+    cursor: KeptCursor {
+        line: 0,
+        byte: 0,
+        on_char: true,
+    },
+};
+
 fn config() -> AppConfig {
     AppConfig::default()
 }
@@ -287,7 +296,7 @@ fn load_file() {
             document: loaded("a,b\n", TextEncoding::Utf8Bom, LineEnding::Crlf),
             language: language("CSV"),
             disk: None,
-            reading: Reading::Asked,
+            reading: ASKED,
         },
         &config(),
     );
@@ -336,7 +345,7 @@ fn text_change_from_reload_keeps_the_document_saved() {
             document: loaded("abc", TextEncoding::ShiftJis, LineEnding::Lf),
             language: language("Plain Text"),
             disk: None,
-            reading: Reading::Asked,
+            reading: ASKED,
         },
         &config(),
     );
@@ -661,7 +670,7 @@ fn reading_again_decides_the_size_again() {
                 document: decoded(text),
                 language: language("Plain Text"),
                 disk: None,
-                reading: Reading::Asked,
+                reading: ASKED,
             },
             &config,
         );
@@ -692,7 +701,7 @@ fn reading_again_turns_off_soft_wrap_before_the_text_is_replaced_only_when_the_w
                 document: decoded(text),
                 language: Languages::builtin().detect(path, text),
                 disk: None,
-                reading: Reading::Asked,
+                reading: ASKED,
             },
             &config,
         );
@@ -973,7 +982,7 @@ fn only_the_first_git_read_after_opening_decides() {
         document: loaded("b\n", TextEncoding::ShiftJis, LineEnding::Lf),
         language: language("Plain Text"),
         disk: None,
-        reading: Reading::Asked,
+        reading: ASKED,
     };
     document.handle(reloaded, &on);
     assert_eq!(document.handle(tracked(), &on), []);
@@ -1211,7 +1220,7 @@ fn loading_bumps_the_generation() {
             document: loaded("a", TextEncoding::Utf8, LineEnding::Lf),
             language: language("Plain Text"),
             disk: None,
-            reading: Reading::Asked,
+            reading: ASKED,
         },
         &config(),
     );
@@ -1469,7 +1478,7 @@ fn reloaded_with(disk: Option<DiskStamp>) -> DocumentEvent {
         document: loaded("xyz\n", TextEncoding::Utf8, LineEnding::Lf),
         language: Language::default(),
         disk,
-        reading: Reading::Asked,
+        reading: ASKED,
     }
 }
 
@@ -1792,27 +1801,35 @@ fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
     }
 }
 
-/// ほかで書き換えられたので読み直したときは、カーソルを読む前と同じ行と列に置き（読み直したテキストの端に丸める）、
-/// 読み直したと知らせる。頼まれて読み直したとき（`:e!`）は先頭へ置き、知らせない（開き直したと Shell が知らせる）
+/// 読み直したときは、カーソルを読む前と同じ行と列（バイト）に置く（Neovim と同じ）。読み直したテキストの端に丸め
+/// （改行で終わるテキストの終わりの空の行は、Vim と同じく行に数えない）、文字の途中なら文字の頭へ。ほかで書き換え
+/// られたので読み直したときは読み直したと知らせ、頼まれて読み直したとき（`:e!`）はカーソルの行を画面の真ん中に置く
+/// （知らせない。開き直したと Shell が知らせる）
 #[test]
 fn reading_again_keeps_the_line_and_column_of_the_cursor() {
     let mut file = read_with(Some(stamp(1, 4)));
-    let again = |text: &str, line, column| DocumentEvent::Loaded {
+    let again = |text: &str, reading| DocumentEvent::Loaded {
         path: PathBuf::from("/tmp/a.txt"),
         document: loaded(text, TextEncoding::Utf8, LineEnding::Lf),
         language: language("Plain Text"),
         disk: Some(stamp(2, 9)),
-        reading: Reading::ChangedElsewhere {
-            cursor: Position { line, column },
+        reading,
+    };
+    let changed = |line, byte| Reading::ChangedElsewhere {
+        cursor: KeptCursor {
+            line,
+            byte,
+            on_char: false,
         },
     };
+    // 2 行目の 5 バイト目は `い` の途中
     assert_eq!(
-        file.handle(again("one\nあいう\n", 2, 3), &config()),
+        file.handle(again("one\nあいう\n", changed(1, 4)), &config()),
         [
             DocumentEffect::Reload {
                 text: "one\nあいう\n".to_string()
             },
-            DocumentEffect::MoveCursor(4 + 6),
+            DocumentEffect::MoveCursor(4 + 3),
             DocumentEffect::Highlight,
             DocumentEffect::Persist,
             DocumentEffect::Notify(DocumentNotice::Reloaded),
@@ -1820,19 +1837,61 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
     );
     assert_eq!(file.disk(), Some(stamp(2, 9)));
     // 短くなっていれば、端に丸める
-    let shorter = file.handle(again("ab\n", 5, 9), &config());
+    let shorter = file.handle(again("ab\n", changed(4, 9)), &config());
     assert!(
-        shorter.contains(&DocumentEffect::MoveCursor(3)),
+        shorter.contains(&DocumentEffect::MoveCursor(2)),
         "{shorter:?}"
     );
-    let asked = file.handle(reloaded_with(Some(stamp(3, 1))), &config());
-    assert!(asked.contains(&DocumentEffect::MoveCursor(0)), "{asked:?}");
+    let emptied = file.handle(again("", changed(4, 9)), &config());
     assert!(
-        !asked
-            .iter()
-            .any(|effect| matches!(effect, DocumentEffect::Notify(_))),
-        "{asked:?}"
+        emptied.contains(&DocumentEffect::MoveCursor(0)),
+        "{emptied:?}"
     );
+    // 文字の上に置くなら（Normal モード）、行の終わりより後ろは最後の文字へ
+    let on_char = Reading::ChangedElsewhere {
+        cursor: KeptCursor {
+            line: 4,
+            byte: 9,
+            on_char: true,
+        },
+    };
+    let shorter = file.handle(again("ab\n", on_char), &config());
+    assert!(
+        shorter.contains(&DocumentEffect::MoveCursor(1)),
+        "{shorter:?}"
+    );
+    let asked = Reading::Asked {
+        cursor: KeptCursor {
+            line: 1,
+            byte: 1,
+            on_char: true,
+        },
+    };
+    assert_eq!(
+        file.handle(again("one\ntwo\n", asked), &config()),
+        [
+            DocumentEffect::Reload {
+                text: "one\ntwo\n".to_string()
+            },
+            DocumentEffect::MoveCursor(5),
+            DocumentEffect::Highlight,
+            DocumentEffect::Persist,
+            DocumentEffect::CenterCursorLine,
+        ]
+    );
+}
+
+/// 読み直しても保つカーソルの所は、行の頭からのバイト数（テキストの外は末尾）
+#[test]
+fn the_kept_cursor_counts_bytes_from_the_line_start() {
+    let text = StringText::new("one\nあいう\n".to_string());
+    let kept = |line, byte| KeptCursor {
+        line,
+        byte,
+        on_char: false,
+    };
+    assert_eq!(KeptCursor::at(&text, 4 + 3, false), kept(1, 3));
+    assert_eq!(KeptCursor::at(&text, 99, false), kept(2, 0));
 }
 
 /// 読み直したテキストが今のものと同じなら（`touch` だけ）、置き換えも知らせもせず、印と付帯情報だけを読んだものに

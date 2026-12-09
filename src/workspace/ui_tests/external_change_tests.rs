@@ -88,7 +88,7 @@ fn without_vim_the_save_key_and_the_menu_stop_and_the_palette_overwrites(cx: &mu
 }
 
 /// パレットの「ファイルを読み直す」は、保存していない変更があれば確かめてから、ほかのアプリの中身を読む。
-/// 読み直したあとは保存できる
+/// 読み直したあとは保存できる。カーソルは読み直す前の行と列に残る（`:e!` と同じ）
 #[gpui_kit::test]
 fn the_palette_reloads_the_file_after_asking(cx: &mut TestAppContext) {
     let host = host();
@@ -108,7 +108,7 @@ fn the_palette_reloads_the_file_after_asking(cx: &mut TestAppContext) {
     );
     input(cx, "x");
     act(cx, Save);
-    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"xfrom vim\n"[..]));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"fxrom vim\n"[..]));
 }
 
 /// Action を直に送っても同じ（メニューやキーに割り当てたとき）。変更がなければ確かめずに読み直す

@@ -161,6 +161,9 @@ impl DocumentView {
                     self.vim.machine.text_reloaded();
                 }
                 DocumentEffect::MoveCursor(offset) => self.select(offset..offset, cx),
+                DocumentEffect::CenterCursorLine => {
+                    self.scroll_cursor_to(zz_core::vim::ScreenPosition::Center, cx);
+                }
                 DocumentEffect::ReadAgain { disk, ticket } => {
                     self.read_again(disk, ticket, window, cx);
                 }

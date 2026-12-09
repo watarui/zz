@@ -20,8 +20,9 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{DiskStamp, DiskTicket, DocumentEvent, Reading};
+use zz_core::app::document::{DiskStamp, DiskTicket, DocumentEvent, KeptCursor, Reading};
 use zz_core::encoding::DecodedFile;
+use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::notices::Severity;
@@ -95,11 +96,9 @@ impl DocumentView {
             }
             Ok(document) => {
                 log::debug!("external change: reloaded a tab without unsaved changes");
-                let cursor = {
-                    let editor = self.editor.read(cx);
-                    zz_core::cli::position_at(&RopeText(editor.text()), editor.cursor())
+                let reading = Reading::ChangedElsewhere {
+                    cursor: self.kept_cursor(cx),
                 };
-                let reading = Reading::ChangedElsewhere { cursor };
                 self.apply_reading(path, document, Some(disk), reading, window, cx);
             }
             Err(error) => {
@@ -111,6 +110,14 @@ impl DocumentView {
                 cx.notify();
             }
         }
+    }
+
+    /// 読み直しても保つ、今のカーソルの行と列（`:e!` もほかで書き換えられたときの読み直しも同じ）。Normal モードなら
+    /// 文字の上に置く
+    pub(super) fn kept_cursor(&self, cx: &Context<Self>) -> KeptCursor {
+        let editor = self.editor.read(cx);
+        let on_char = self.active_vim_mode() == Some(ModeKind::Normal);
+        KeptCursor::at(&RopeText(editor.text()), editor.cursor(), on_char)
     }
 
     /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集・新しい読み直しの依頼で古くなったか（決める

@@ -28,7 +28,6 @@ mod disk;
 
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
 
-use crate::cli::Position;
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
@@ -38,7 +37,9 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
-use crate::text::{EmptiedNewline, StringText, TextSource};
+use crate::text::{
+    EmptiedNewline, StringText, TextSource, floor_char_boundary, last_char_on_line, line_end,
+};
 use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
 
 /// ドキュメントの置き場所
@@ -298,19 +299,62 @@ pub enum DocumentEvent {
     GitRead(Option<FileStatus>),
 }
 
-/// 何のためにファイルを読んだか（[`DocumentEvent::Loaded`]）
+/// 何のためにファイルを読んだか（[`DocumentEvent::Loaded`]）。どれもカーソルは読む前と同じ行と列（`cursor`）に置く
+/// （Neovim の `:e!` と 'autoread' と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
-    /// 利用者が頼んだ（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。カーソルは先頭へ
-    Asked,
-    /// タブに戻ったときに、ほかで書き換えられていたので読み直した（[`DocumentEffect::ReadAgain`]）。カーソルは
-    /// 読む前と同じ行と列（`cursor`。読み直したテキストの端に丸める）に置き（Neovim の 'autoread' と同じ）、
-    /// 読み直したと知らせる
-    ChangedElsewhere { cursor: Position },
+    /// 利用者が頼んだ（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。カーソルの行を画面の
+    /// 真ん中に置く（[`DocumentEffect::CenterCursorLine`]。Neovim の `:e!` と同じ）
+    Asked { cursor: KeptCursor },
+    /// タブに戻ったときに、ほかで書き換えられていたので読み直した（[`DocumentEffect::ReadAgain`]）。画面は動かさず
+    /// （Neovim の 'autoread' と同じ）、読み直したと知らせる
+    ChangedElsewhere { cursor: KeptCursor },
     /// [`Self::ChangedElsewhere`] と同じく読み直したが、テキストが今のものと同じだった（`touch` で時刻だけ変わった・
     /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、印と、
     /// 文字コード・改行コードなどの付帯情報だけを読んだものにする。文字コード・改行コードも同じなら知らせない
     Unchanged,
+}
+
+/// 読み直しても保つカーソルの所（[`Reading`]）: 行（0 から）と、行の頭からのバイト数（Neovim と同じく、列は文字
+/// でなくバイトで保つ）。`on_char` はカーソルを文字の上に置くか（Vim の Normal モード。行の終わりより後ろに
+/// 置かない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptCursor {
+    pub line: usize,
+    pub byte: usize,
+    pub on_char: bool,
+}
+
+impl KeptCursor {
+    /// `text` の `offset` の所（テキストの外は末尾）
+    #[must_use]
+    pub fn at<T: TextSource + ?Sized>(text: &T, offset: usize, on_char: bool) -> Self {
+        let offset = offset.min(text.len());
+        let line = text.line_of(offset);
+        Self {
+            line,
+            byte: offset - text.line_start(line),
+            on_char,
+        }
+    }
+
+    /// 読み直した `text` での所: ない行は最後の行に（改行で終わるテキストの終わりの空の行は、Vim と同じく行に
+    /// 数えない）、行の長さを超える列は行の終わり（文字の上に置くなら最後の文字）に、文字の途中は文字の頭に丸める
+    fn offset_in<T: TextSource + ?Sized>(self, text: &T) -> usize {
+        let mut last = text.line_count().saturating_sub(1);
+        if last > 0 && text.line_start(last) == text.len() {
+            last -= 1;
+        }
+        let line = self.line.min(last);
+        let start = text.line_start(line);
+        let end = line_end(text, line).max(start);
+        let offset = floor_char_boundary(text, start.saturating_add(self.byte).min(end));
+        if self.on_char {
+            last_char_on_line(text, offset)
+        } else {
+            offset
+        }
+    }
 }
 
 /// ドキュメントが Shell にしてほしいこと
@@ -327,6 +371,8 @@ pub enum DocumentEffect {
         text: String,
     },
     MoveCursor(usize),
+    /// カーソルの行を画面の真ん中に置く（`zz` と同じ。利用者が頼んだ読み直しのあと: [`Reading::Asked`]）
+    CenterCursorLine,
     /// ほかで書き換えられたファイルを、今の文字コードで読み直す（[`DocumentEvent::Returned`] で、保存していない
     /// 変更もやり直せる段もないとき）。読めたら [`DocumentEvent::Loaded`] を [`Reading::ChangedElsewhere`]
     /// （テキストが今のものと同じなら [`Reading::Unchanged`]）で渡す。読めなければ Shell が知らせる。`disk` は
@@ -1224,9 +1270,11 @@ impl Document {
         reading: Reading,
         config: &AppConfig,
     ) -> Vec<DocumentEffect> {
-        let kept_cursor = match reading {
-            Reading::Asked => None,
-            Reading::ChangedElsewhere { cursor } => Some(cursor),
+        let (cursor, after) = match reading {
+            Reading::Asked { cursor } => (cursor, DocumentEffect::CenterCursorLine),
+            Reading::ChangedElsewhere { cursor } => {
+                (cursor, DocumentEffect::Notify(DocumentNotice::Reloaded))
+            }
             // テキストが同じなので、言語も折り返しもそのまま。置き換えないので、次に届く変化は利用者の編集
             Reading::Unchanged => {
                 let (encoding, line_endings) = (self.encoding, self.line_endings);
@@ -1254,24 +1302,19 @@ impl Document {
         self.format_changed = false;
         self.generation += 1;
         self.next_change = ChangeSource::Reload;
-        let (text, cursor, notice) = match kept_cursor {
-            None => (document.text, 0, None),
-            Some(cursor) => {
-                let text = StringText::new(document.text);
-                let cursor = crate::cli::offset_at(&text, cursor);
-                let notice = DocumentEffect::Notify(DocumentNotice::Reloaded);
-                (text.into_string(), cursor, Some(notice))
-            }
-        };
+        let text = StringText::new(document.text);
+        let cursor = cursor.offset_in(&text);
         turn_off
             .into_iter()
             .chain([
-                DocumentEffect::Reload { text },
+                DocumentEffect::Reload {
+                    text: text.into_string(),
+                },
                 DocumentEffect::MoveCursor(cursor),
                 DocumentEffect::Highlight,
                 DocumentEffect::Persist,
+                after,
             ])
-            .chain(notice)
             .collect()
     }
 

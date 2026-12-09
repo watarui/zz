@@ -377,6 +377,34 @@ fn returning_reloads_a_tab_without_changes_and_keeps_the_cursor(cx: &mut TestApp
     );
 }
 
+/// 戻ったときの黙った読み直しは、`:e!` と同じく列をバイトで保ち（文字の途中なら文字の頭へ）、画面の位置は
+/// 動かさない（Neovim の 'autoread' と同じ。`:e!` と違い、カーソルの行を真ん中へ寄せない）
+#[gpui_kit::test]
+fn returning_reloads_without_moving_the_screen(cx: &mut TestAppContext) {
+    use crate::test_support::room_at;
+
+    let numbered = |prefix: &str| -> String {
+        let lines: Vec<String> = (1..=100).map(|line| format!("{prefix}{line}")).collect();
+        lines.join("\n") + "\n"
+    };
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &numbered("line")));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "50Gzt");
+    let top = room_at(&view, cx, DocumentView::shown_cursor).top;
+    host.write_file("/w/a.txt", &numbered("other"));
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), numbered("other"));
+    assert_eq!(view.read_with(cx, DocumentView::position), "50:1");
+    assert_eq!(room_at(&view, cx, DocumentView::shown_cursor).top, top);
+
+    // 7 バイト目（`g`）は、読み直したテキストでは `語` の頭
+    host.write_file("/w/a.txt", "abcdefghijkl\n");
+    keys(cx, ":e!<enter>0fg");
+    host.write_file("/w/a.txt", "日本語日本語\n");
+    return_to(&view, cx);
+    assert_eq!(text_cursor(&view, cx), "日本".len());
+}
+
 /// 保存していない変更のあるタブは、読み直さずに、保存の前に止めたときと同じ知らせを出す。同じ書き換えには
 /// 1 度だけ知らせ、保存は止めたまま。また書き換えられたら、また知らせる
 #[gpui_kit::test]
