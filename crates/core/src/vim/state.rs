@@ -14,7 +14,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::config::{ClipboardSync, EscapeSequence, TabWidth};
 use crate::key::{KeyInput, Millis};
 use crate::mode::ModeKind;
-use crate::pattern::{CaseSensitivity, Direction, lower, upper};
+use crate::pattern::{
+    CaseSensitivity, Direction, Pattern, PatternError, PatternKind, lower, upper,
+};
 use crate::transform::lists::Lists;
 
 use super::effect::CommandLineKind;
@@ -681,6 +683,64 @@ impl CaseOptions {
         } else {
             CaseSensitivity::Sensitive
         }
+    }
+}
+
+/// 最後に組み立てたパターン。パターンの文字列・種類・大文字小文字の扱いが前と同じなら、組み立て直さずに使い回す
+/// （`:g/pat/s/a/b/` は一致した行ごとに `:s` を動かす。大文字小文字を区別しない正規表現は組み立てに数十 µs
+/// かかるので、毎回組み立てると、一致した行の数だけ掛かる）。
+///
+/// 組み立てたものはこの 3 つだけで決まるので、使い回しても結果は同じ。ignorecase・smartcase は大文字小文字の
+/// 扱いを決めてから引くので、設定が変わって扱いが変われば、引き当たらずに組み立て直す。
+///
+/// 使い回すための控えで、Vim の振る舞いを変えないので、覚えているもの（[`Memory`]）を比べるときは比べない
+/// （いつも等しい）
+#[derive(Debug, Clone, Default)]
+pub struct BuiltPattern {
+    last: Option<Pattern>,
+    /// 組み立てた回数（使い回したかをテストで確かめる）
+    #[cfg(test)]
+    pub(crate) builds: usize,
+}
+
+impl PartialEq for BuiltPattern {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for BuiltPattern {}
+
+impl BuiltPattern {
+    /// `pattern` を `kind` と `case` で組み立てたもの（[`Pattern::new`] と同じ）。前に組み立てたものと同じなら、
+    /// それを返す
+    ///
+    /// # Errors
+    ///
+    /// [`Pattern::new`] と同じ（正しくないパターンは控えず、前に組み立てたものも捨てる）
+    pub fn build(
+        &mut self,
+        pattern: &str,
+        kind: PatternKind,
+        case: CaseSensitivity,
+    ) -> Result<&Pattern, PatternError> {
+        let built = match self.last.take() {
+            Some(last)
+                if last.text() == pattern
+                    && last.kind() == kind
+                    && last.case_sensitivity() == case =>
+            {
+                last
+            }
+            _ => {
+                #[cfg(test)]
+                {
+                    self.builds += 1;
+                }
+                Pattern::new(pattern, kind, case)?
+            }
+        };
+        Ok(self.last.insert(built))
     }
 }
 
@@ -1427,12 +1487,93 @@ pub struct Memory {
     pub text_width: usize,
     /// `U` で戻す行
     pub line_undo: LineUndo,
+    /// 最後に組み立てたパターン（`:s` `:g` と検索で使い回す）
+    pub built_pattern: BuiltPattern,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    proptest! {
+        /// 使い回したパターンは、毎回組み立てたものと同じ（同じパターン・種類・大文字小文字の扱いで、同じ所に
+        /// 一致する。正しくないパターンは同じ誤り）
+        #[test]
+        fn built_pattern_gives_what_building_every_time_gives(
+            requests in prop::collection::vec(
+                (
+                    prop::sample::select(vec!["a", "A", "a.", "(", "", "^b", "ß", "K"]),
+                    prop::bool::ANY,
+                    prop::bool::ANY,
+                ),
+                1..20,
+            ),
+        ) {
+            let mut built = BuiltPattern::default();
+            let sample = "a A a. ab ß SS ss K \u{212A} k\nb B";
+            for (pattern, regex, sensitive) in requests {
+                let kind = if regex { PatternKind::Regex } else { PatternKind::Literal };
+                let case = if sensitive {
+                    CaseSensitivity::Sensitive
+                } else {
+                    CaseSensitivity::Insensitive
+                };
+                let fresh = Pattern::new(pattern, kind, case);
+                match (built.build(pattern, kind, case), fresh) {
+                    (Ok(reused), Ok(fresh)) => {
+                        prop_assert_eq!(reused, &fresh);
+                        prop_assert_eq!(reused.find_all(sample), fresh.find_all(sample));
+                    }
+                    (Err(reused), Err(fresh)) => prop_assert_eq!(reused, fresh),
+                    (reused, fresh) => prop_assert!(false, "{reused:?} と {fresh:?}"),
+                }
+            }
+        }
+    }
+
+    /// 同じパターン・種類・大文字小文字の扱いなら組み立て直さない。どれか 1 つでも違えば組み立て直す
+    #[test]
+    fn built_pattern_builds_again_only_when_something_differs() {
+        let mut built = BuiltPattern::default();
+        let requests = [
+            ("a", PatternKind::Regex, CaseSensitivity::Insensitive),
+            ("a", PatternKind::Regex, CaseSensitivity::Insensitive),
+            ("a", PatternKind::Regex, CaseSensitivity::Sensitive),
+            ("a", PatternKind::Literal, CaseSensitivity::Sensitive),
+            ("b", PatternKind::Literal, CaseSensitivity::Sensitive),
+            ("b", PatternKind::Literal, CaseSensitivity::Sensitive),
+        ];
+        let builds: Vec<usize> = requests
+            .iter()
+            .map(|&(pattern, kind, case)| {
+                built.build(pattern, kind, case).unwrap();
+                built.builds
+            })
+            .collect();
+        assert_eq!(builds, [1, 1, 2, 3, 4, 4]);
+        // 正しくないパターンは控えない（前に組み立てたものも捨てる）
+        assert!(
+            built
+                .build("(", PatternKind::Regex, CaseSensitivity::Sensitive)
+                .is_err()
+        );
+        built
+            .build("b", PatternKind::Literal, CaseSensitivity::Sensitive)
+            .unwrap();
+        assert_eq!(built.builds, 6);
+    }
+
+    /// 覚えているものを比べるときは、控えたパターンを比べない
+    #[test]
+    fn memories_are_equal_whatever_pattern_was_built() {
+        let mut memory = Memory::default();
+        memory
+            .built_pattern
+            .build("a", PatternKind::Regex, CaseSensitivity::Sensitive)
+            .unwrap();
+        assert_eq!(memory, Memory::default());
+    }
 
     #[test]
     fn mode_names_are_distinct_and_visual_modes_are_marked() {

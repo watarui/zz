@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 952c6af2682aa4a700821b1eb306f24ce02fc6a91ce23c7816d02c413bbb0157 # shrinks to lines = ["a", ""], newline_at_end = false, first = 0, count = 2, pattern = "^a", replacement = "a", all = false
+cc adb596ba2e4c86f6022f3eed1fd4656dfdbb783952b27f90966a0e384203ebac # shrinks to commands = [":s/a/z/I", ":s/a/w/i"]

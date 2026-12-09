@@ -12,8 +12,8 @@ use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternK
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
 use crate::vim::state::{
-    CaseOptions, CommandLine, Highlight, LastSearch, Operator, SearchOffset, SearchSource,
-    SmartCase, Visual, VisualKind,
+    BuiltPattern, CaseOptions, CommandLine, Highlight, LastSearch, Operator, SearchOffset,
+    SearchSource, SmartCase, Visual, VisualKind,
 };
 use crate::vim::text::VimText;
 
@@ -36,6 +36,17 @@ pub(super) fn vim_query(
 ) -> Result<Pattern, PatternError> {
     let case = case.unwrap_or_else(|| options.sensitivity(pattern));
     Pattern::new(pattern, PatternKind::Regex, case)
+}
+
+/// [`vim_query`] と同じパターン。前に組み立てたものと同じなら、組み立て直さずに使い回す（[`BuiltPattern`]）
+pub(super) fn built_vim_query<'b>(
+    built: &'b mut BuiltPattern,
+    pattern: &str,
+    case: Option<CaseSensitivity>,
+    options: CaseOptions,
+) -> Result<&'b Pattern, PatternError> {
+    let case = case.unwrap_or_else(|| options.sensitivity(pattern));
+    built.build(pattern, PatternKind::Regex, case)
 }
 
 /// `*` `#` で探すパターン。英数字の単語だけ単語境界を付ける（日本語の単語に `\b` は効かない）
@@ -736,7 +747,9 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         if pattern.is_empty() {
             return None;
         }
-        let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
+        let options = self.case_options(smart_case);
+        let Ok(query) = built_vim_query(&mut self.vim.memory.built_pattern, pattern, None, options)
+        else {
             if quiet == Quiet::No {
                 self.notify(Notice::InvalidPattern(pattern.to_string()));
             }

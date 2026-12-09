@@ -9,7 +9,7 @@ use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, repla
 use crate::vim::state::{Mode, SmartCase};
 
 use super::Step;
-use super::search::vim_query;
+use super::search::built_vim_query;
 
 /// 1 行を置換した結果と、置き換えた数（置き換えなければ `None`）
 fn substitute_line(
@@ -122,7 +122,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     pub(super) fn substitute(&mut self, command: &Substitute, smart_case: SmartCase) {
         let from = self.ex_cursor();
         let options = self.case_options(smart_case);
-        let Ok(query) = vim_query(&command.pattern, command.case, options) else {
+        // `:g` は一致した行ごとに `:s` を動かすので、同じパターンなら組み立て直さない
+        let built = &mut self.vim.memory.built_pattern;
+        let Ok(query) = built_vim_query(built, &command.pattern, command.case, options) else {
             self.notify(Notice::InvalidPattern(command.pattern.clone()));
             return;
         };
@@ -144,7 +146,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }) = substitute_lines(
             self.view.text,
             command.lines.clone(),
-            &query,
+            query,
             &replacement,
             command.occurrences,
         )
@@ -294,6 +296,52 @@ mod tests {
                 TextPatch::replacing(&text, found.range, &found.text, SavedLines::Changed),
                 TextPatch::replacing(&text, whole, &new, SavedLines::Changed)
             );
+        }
+    }
+
+    /// `:g` で一致した行ごとの `:s` は、パターンを組み立て直さない（`:g` のパターンと `:s` のパターンで 2 回。
+    /// `:s` のパターンが空なら `:g` のものを使い回して 1 回）
+    #[test]
+    fn global_substitute_builds_each_pattern_once() {
+        use crate::vim::harness::Harness;
+        for (command, builds) in [("g/fox/s/quick/slow/", 2), ("g/quick/s//slow/", 1)] {
+            let text = "the quick fox\n".repeat(50);
+            let mut harness = Harness::new(&format!("|{text}"));
+            harness.keys(":");
+            harness.command_line(command);
+            assert_eq!(harness.marked().matches("slow").count(), 50, "{command}");
+            assert_eq!(harness.vim.memory.built_pattern.builds, builds, "{command}");
+        }
+    }
+
+    proptest! {
+        /// 使い回したパターンで置換・検索した結果は、毎回組み立てた結果と同じ（ignorecase・smartcase を変えても、
+        /// `I` `i` で大文字小文字の扱いを決めても）
+        #[test]
+        fn reusing_built_patterns_gives_what_building_every_time_gives(
+            commands in prop::collection::vec(
+                prop::sample::select(vec![
+                    ":s/a/x/", ":s/A/y/", ":s/a/z/I", ":s/a/w/i", ":%s/a/q/g", ":%s/b/B/g",
+                    ":s//v/", ":&&", ":g/a/s/b/c/", ":g/B/s//d/", ":set ic", ":set noic",
+                    ":set scs", ":set noscs", ":2", ":$", "/a", "/A", "n", "N",
+                ]),
+                1..12,
+            ),
+        ) {
+            use crate::vim::harness::Harness;
+            use crate::vim::state::BuiltPattern;
+            let text = "aAbB\nAbab\nbaBA\nab\n";
+            let mut reused = Harness::new(&format!("|{text}"));
+            let mut fresh = Harness::new(&format!("|{text}"));
+            for command in commands {
+                fresh.vim.memory.built_pattern = BuiltPattern::default();
+                for harness in [&mut reused, &mut fresh] {
+                    harness.keys(command);
+                    harness.keys("<CR>");
+                }
+                prop_assert_eq!(reused.marked(), fresh.marked(), "{}", command);
+                prop_assert_eq!(&reused.messages, &fresh.messages, "{}", command);
+            }
         }
     }
 

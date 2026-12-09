@@ -15,7 +15,7 @@ use crate::vim::state::Mode;
 
 use super::Step;
 use super::repeat::Replay;
-use super::search::vim_query;
+use super::search::built_vim_query;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `:g/pattern/コマンド` `:v/pattern/コマンド`（空のパターンは直前の検索のパターン）
@@ -30,7 +30,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         };
         let pattern = pattern.as_str();
-        let Ok(query) = vim_query(pattern, None, self.case_options(smart_case)) else {
+        // 中の `:s` が同じパターン（`:g/pat/s//x/`）なら、ここで組み立てたものを使い回す
+        let options = self.case_options(smart_case);
+        let built = &mut self.vim.memory.built_pattern;
+        let Ok(query) = built_vim_query(built, pattern, None, options) else {
             self.notify(Notice::InvalidPattern(pattern.to_string()));
             return;
         };
