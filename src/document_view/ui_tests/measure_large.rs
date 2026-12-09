@@ -623,7 +623,7 @@ fn measure_large_csv_diff_toggles_replaced(cx: &mut TestAppContext) {
 /// 上のバーの折り返しと並べ方を往復する。変更箇所だけと全行の両方で、1 回ずつと連打（描き直さずに 5 回）を測る。
 ///
 /// テストの実行環境の文字の計測は何もしない偽物（`NoopTextSystem`。1 文字を決まった幅にするだけ）なので、
-/// 折り返しの計算（全行を幅で測る）は実機よりずっと軽く出る。実機の重さはログの `slow:` と `stall:` の行で見る
+/// 折り返しの計算（全行を幅で測る）は実機よりずっと軽く出る。実機の重さはログの `perf.slow` と `perf.stall` の行で見る
 fn measure_toggles(cx: &mut TestAppContext, old: String, new: String) {
     eprintln!(
         "csv: {} / {} bytes, {} / {} lines",

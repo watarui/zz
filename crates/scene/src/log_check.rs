@@ -1,0 +1,134 @@
+//! 場面を流したあとのログ（`zz.log`）の確かめ（純粋関数。zz の `scene_player` が場面の終わりに呼ぶ）。
+//!
+//! - ERROR の行が 1 つでもあれば、場面を落とす。ERROR は「出たら不具合」と言える行だけに使う決まりなので、手順の
+//!   確かめが全部通っても見逃さない。panic も、zz の panic の受け口が ERROR の行（`app.panicked`）を書くので、これで落ちる
+//! - わざと失敗させる場面と、上流（GPUI）が出す害のない ERROR は、`allow_log` の手順（[`crate::Step::AllowLog`]）で
+//!   許す: 1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行で、その文字列を含むもの
+//! - 画面のスレッドが止まり始めた行（[`STALL_STARTED`]）は、場面を落とさずに数える（GPU のない機械の描画では、
+//!   製品の不具合でなくても止まりうるため）
+
+/// ERROR の行の、細かさの欄（zz のログの行の形は `起動からの秒 細かさ 出どころ: 本文`）
+const ERROR_LEVEL: &str = "ERROR";
+
+/// 画面のスレッドが止まり始めたときの行の頭（zz の計装の見張りが書く。まだ止まっている・動き出したの行は数えない）
+pub const STALL_STARTED: &str = "perf.stall state=started";
+
+/// `result.txt` に止まり始めた回数を書く行の頭（`perf.stall: 2`。`cargo xtask shot` が読んで、全部の場面の分を足す）
+pub const STALLS_IN_RESULT: &str = "perf.stall: ";
+
+/// `allow_log` の手順 1 つ: ログの `from_line` 行目（0 から数える）からあとの行で、`text` を含む ERROR の行を許す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Allowance {
+    /// 1 つ前の手順を始めたときのログの行の数（最初の手順なら 0。それより前に書かれた行は許さない）
+    pub from_line: usize,
+    /// 許す行が含む文字列
+    pub text: String,
+}
+
+/// 確かめた結果
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LogCheck<'a> {
+    /// 許していない ERROR の行（1 つでもあれば場面は落ちる）
+    pub errors: Vec<&'a str>,
+    /// `allow_log` で許した ERROR の行
+    pub allowed: Vec<&'a str>,
+    /// 画面のスレッドが止まり始めた回数
+    pub stalls: usize,
+}
+
+/// ログ全体を確かめる
+#[must_use]
+pub fn check<'a>(log: &'a str, allowances: &[Allowance]) -> LogCheck<'a> {
+    let mut checked = LogCheck::default();
+    for (index, line) in log.lines().enumerate() {
+        if line.contains(STALL_STARTED) {
+            checked.stalls += 1;
+        }
+        if !is_error(line) {
+            continue;
+        }
+        let allowed = allowances
+            .iter()
+            .any(|allowance| index >= allowance.from_line && line.contains(&allowance.text));
+        if allowed {
+            checked.allowed.push(line);
+        } else {
+            checked.errors.push(line);
+        }
+    }
+    checked
+}
+
+/// ログの今の行の数（手順を始めるときに数え、次の `allow_log` がそこからあとを許す）
+#[must_use]
+pub fn line_count(log: &str) -> usize {
+    log.lines().count()
+}
+
+/// ERROR の行か（頭の語が秒で、細かさの欄（2 つ目の語）が ERROR。複数行の本文の続きの行は、頭が秒でないので当たらない）
+fn is_error(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words
+        .next()
+        .is_some_and(|seconds| seconds.parse::<f64>().is_ok())
+        && words.next() == Some(ERROR_LEVEL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOG: &str = "\
+     0.010 INFO  zz::logger: app.started version=0.1.0 os=linux unix_time=1
+     0.020 ERROR zz::shortcuts: keys.bind_failed source=default problem=\"x\"
+     1.500 WARN  zz::instrument::watchdog: perf.stall state=started ms=2000
+     3.000 WARN  zz::instrument::watchdog: perf.stall state=resumed ms=2500
+     4.000 ERROR gpui::window: dispatching input for window 3: window not found
+     5.000 DEBUG zz::document_view::find_bar: find_bar.closed
+     6.000 ERROR zz::logger: app.panicked at=a.rs:1:2
+";
+
+    #[test]
+    fn every_error_line_fails_unless_allowed() {
+        let checked = check(LOG, &[]);
+        assert_eq!(checked.errors.len(), 3);
+        assert!(checked.errors[0].contains("keys.bind_failed"));
+        assert!(checked.errors[2].contains("app.panicked"));
+        assert_eq!(checked.allowed, Vec::<&str>::new());
+        // 止まり始めだけを数える（動き出したの行は数えない）
+        assert_eq!(checked.stalls, 1);
+    }
+
+    #[test]
+    fn allow_log_allows_matching_lines_written_after_the_step() {
+        let allow = |from_line: usize, text: &str| Allowance {
+            from_line,
+            text: text.to_string(),
+        };
+        // 1 つ前の手順を始めたときに 4 行あった: 5 行目（index 4）の GPUI の行は許す
+        let checked = check(LOG, &[allow(4, "window not found")]);
+        assert_eq!(checked.allowed.len(), 1);
+        assert!(checked.allowed[0].contains("window not found"));
+        assert_eq!(checked.errors.len(), 2);
+        // 手順より前に書かれた行は、同じ文字列を含んでいても許さない
+        let early = check(LOG, &[allow(5, "window not found")]);
+        assert_eq!(early.errors.len(), 3);
+        assert_eq!(early.allowed, Vec::<&str>::new());
+        // 文字列を含まない行は許さない
+        let other = check(LOG, &[allow(0, "no such text")]);
+        assert_eq!(other.errors.len(), 3);
+    }
+
+    #[test]
+    fn only_the_level_column_makes_an_error_line() {
+        // 本文に ERROR と書いてあるだけの行・複数行の本文の続きの行は、ERROR の行ではない
+        let log = "\
+     0.100 DEBUG zz::x: notice.shown text=\"ERROR in the file\"
+     0.200 INFO  zz::instrument: perf.report
+name  ERROR  1
+";
+        assert_eq!(check(log, &[]), LogCheck::default());
+        assert_eq!(line_count(log), 3);
+        assert_eq!(line_count(""), 0);
+    }
+}

@@ -2,7 +2,8 @@
 //!
 //! 画面のスレッドが重い処理で長く止まると、ウインドウが応答しなくなる（Wayland ではコンポジタに切られて
 //! 落ちることもある）。止まっている間は画面のスレッドからは何も書けないので、裏のスレッドから見張り、
-//! 止まっていればログに `stall:` の行を書く。
+//! 止まっていればログに `perf.stall` の行を書く（`perf.stall state=started ms=2000 spans=diff.build>diff.listings`）。
+//! 場面（`cargo xtask shot`）は、止まり始めの行（`state=started`）を数えて報告する（場面は落とさない）。
 //!
 //! - 画面のスレッドは [`BEAT`] ごとに、動いている時刻を残す（[`Pulse`]）
 //! - 裏のスレッドは [`BEAT`] ごとにその時刻を見て、[`THRESHOLD`] より古ければ止まり始めとして書く。
@@ -18,9 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, BackgroundExecutor};
-use zz_core::metrics::format_micros;
 
-use super::{lock, micros};
+use super::lock;
 
 /// これより長く画面のスレッドから応答がなければ、止まっているとしてログに書く
 pub const THRESHOLD: Duration = Duration::from_secs(2);
@@ -32,7 +32,12 @@ pub const BEAT: Duration = Duration::from_millis(500);
 pub fn start(cx: &mut App) {
     super::mark_ui_thread();
     start_with(cx, |finding| {
-        log::warn!("{}", describe(finding, &super::running()));
+        log::warn!(
+            "perf.stall state={} ms={}{}",
+            finding.state(),
+            finding.length().as_millis(),
+            spans(finding, &super::running())
+        );
     });
 }
 
@@ -96,26 +101,31 @@ enum Finding {
     Resumed(Duration),
 }
 
-/// 見つけたことをログの 1 行にする（`running` は画面のスレッドで走っている途中のスパン）
-fn describe(finding: Finding, running: &[&str]) -> String {
-    let running = if running.is_empty() {
+impl Finding {
+    /// ログの `state=` に書く語
+    fn state(self) -> &'static str {
+        match self {
+            Self::Stalled(_) => "started",
+            Self::Still(_) => "still",
+            Self::Resumed(_) => "resumed",
+        }
+    }
+
+    /// ログの `ms=` に書く長さ（止まり始め・まだ止まっているは応答のない長さ、動き出したは止まっていた長さ）
+    fn length(self) -> Duration {
+        match self {
+            Self::Stalled(length) | Self::Still(length) | Self::Resumed(length) => length,
+        }
+    }
+}
+
+/// ログの行の終わりに添える、画面のスレッドで走っている途中のスパン（` spans=diff.build>diff.listings`。外側から順に）。
+/// 止まっている間の行だけに添え、走っているものがなければ添えない
+fn spans(finding: Finding, running: &[&str]) -> String {
+    if running.is_empty() || matches!(finding, Finding::Resumed(_)) {
         String::new()
     } else {
-        format!(" (running: {})", running.join(" > "))
-    };
-    match finding {
-        Finding::Stalled(silent) => format!(
-            "stall: the UI thread has not responded for {}{running}",
-            format_micros(micros(silent))
-        ),
-        Finding::Still(silent) => format!(
-            "stall: the UI thread still has not responded after {}{running}",
-            format_micros(micros(silent))
-        ),
-        Finding::Resumed(length) => format!(
-            "stall: the UI thread responded again after {}",
-            format_micros(micros(length))
-        ),
+        format!(" spans={}", running.join(">"))
     }
 }
 
@@ -236,20 +246,29 @@ mod tests {
 
     #[test]
     fn findings_name_the_spans_running_on_the_ui_thread() {
+        let line = |finding: Finding, running: &[&str]| {
+            format!(
+                "perf.stall state={} ms={}{}",
+                finding.state(),
+                finding.length().as_millis(),
+                spans(finding, running)
+            )
+        };
+        // 場面（`cargo xtask shot`）は、止まり始めの行の頭（`perf.stall state=started`）を数える
         assert_eq!(
-            describe(
+            line(
                 Finding::Stalled(ms(2_000)),
                 &["diff.build", "diff.listings"]
             ),
-            "stall: the UI thread has not responded for 2.00s (running: diff.build > diff.listings)"
+            "perf.stall state=started ms=2000 spans=diff.build>diff.listings"
         );
         assert_eq!(
-            describe(Finding::Still(ms(4_500)), &[]),
-            "stall: the UI thread still has not responded after 4.50s"
+            line(Finding::Still(ms(4_500)), &[]),
+            "perf.stall state=still ms=4500"
         );
         assert_eq!(
-            describe(Finding::Resumed(ms(41_250)), &["diff.build"]),
-            "stall: the UI thread responded again after 41.25s"
+            line(Finding::Resumed(ms(41_250)), &["diff.build"]),
+            "perf.stall state=resumed ms=41250"
         );
     }
 

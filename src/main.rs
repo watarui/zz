@@ -141,7 +141,7 @@ fn run(requests: Vec<Request>) {
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         highlight::register_grammars();
-        // 画面のスレッドが長く止まったら、裏のスレッドからログに `stall:` の行を書く
+        // 画面のスレッドが長く止まったら、裏のスレッドからログに `perf.stall` の行を書く
         instrument::watchdog::start(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）

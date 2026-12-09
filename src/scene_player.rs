@@ -17,6 +17,9 @@
 //!   セルは、選んでいるタブの画面に場所を聞く。見つからない・2 つ以上ある・画面の外なら場面を止める（座標では押さない。
 //!   OS やフォントで配置が違うと外れ、外れても場面は気づけないため）
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
+//! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
+//!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。画面のスレッドが止まった回数
+//!   （`perf.stall`）は、落とさずに `result.txt` に書く
 //! - ウインドウの大きさは `resize`、ほかのアプリの書き込みは `copy` で変える
 //! - `HOME`（と、あれば `XDG_CONFIG_HOME` などの置き場）が一時フォルダ（[`std::env::temp_dir`]）の中でなければ
 //!   流さない。場面は設定・セッションを書き換えるので、ふだんの置き場で流すと利用者の設定を壊す
@@ -38,6 +41,7 @@ use gpui_kit::{
 };
 use zz_core::cli::{self, Invocation, Request};
 use zz_scene::keys::{KeyPress, Modifier, Press};
+use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
 
 use crate::document_view::{DocumentView, ROW_NUMBER_ID};
@@ -159,6 +163,12 @@ struct Report {
     failed: usize,
     done: usize,
     aborted: Option<String>,
+    /// `allow_log` の手順で許した ERROR の行
+    allowances: Vec<Allowance>,
+    /// ログにあった、許していない ERROR の行の数（場面の終わりに数える）
+    errors: usize,
+    /// 画面のスレッドが止まり始めた回数（場面の終わりに数える。場面は落とさない）
+    stalls: usize,
 }
 
 impl Report {
@@ -168,26 +178,65 @@ impl Report {
             failed: 0,
             done: 0,
             aborted: None,
+            allowances: Vec::new(),
+            errors: 0,
+            stalls: 0,
         }
     }
 
     fn passed(&self) -> bool {
-        self.failed == 0 && self.aborted.is_none()
+        self.failed == 0 && self.aborted.is_none() && self.errors == 0
     }
 
     fn summary(&self) -> String {
-        match &self.aborted {
+        let mut summary = match &self.aborted {
             Some(reason) => format!("aborted after {} steps: {reason}", self.done),
             None if self.failed > 0 => format!("{} of {} steps failed", self.failed, self.done),
             None => format!("{} steps", self.done),
+        };
+        if self.errors > 0 {
+            let _ = write!(summary, ", {} ERROR line(s) in the log", self.errors);
         }
+        if self.stalls > 0 {
+            let _ = write!(summary, ", {} stall(s)", self.stalls);
+        }
+        summary
     }
 
-    /// ログを写し、`result.txt` を書く
+    /// `allow_log` の手順: ログの `from_line` 行目（0 から数える）からあとの、`text` を含む ERROR の行を許す
+    fn allow(&mut self, from_line: usize, text: &str) {
+        self.allowances.push(Allowance {
+            from_line,
+            text: text.to_string(),
+        });
+    }
+
+    /// ログの ERROR の行と止まった回数を確かめて書く（[`log_check`]）
+    fn check_log(&mut self) {
+        let log = current_log();
+        let checked = log_check::check(&log, &self.allowances);
+        for line in &checked.errors {
+            let _ = writeln!(self.text, "FAIL  ERROR in the log: {}", line.trim_start());
+        }
+        for line in &checked.allowed {
+            let _ = writeln!(self.text, "ok    allowed ERROR: {}", line.trim_start());
+        }
+        self.errors = checked.errors.len();
+        self.stalls = checked.stalls;
+        let _ = writeln!(
+            self.text,
+            "{}{}",
+            log_check::STALLS_IN_RESULT,
+            checked.stalls
+        );
+    }
+
+    /// ログを写して確かめ、`result.txt` を書く
     fn finish(&mut self, out: &Path) {
         if let Some(log) = crate::logger::current_file() {
             log::logger().flush();
             let _ = std::fs::copy(log, out.join("zz.log"));
+            self.check_log();
         }
         let verdict = if self.passed() { "ok" } else { "FAIL" };
         let _ = writeln!(self.text, "result: {verdict} ({})", self.summary());
@@ -272,6 +321,13 @@ impl Player {
     /// 手順を順に行う。途中で続けられなくなったら `Err`（ログの確かめが落ちても続ける）
     fn play(&mut self, scene: &Scene, out: &Path, report: &mut Report) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(scene.timeout_secs);
+        // `allow_log` が許すのは、1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれた行。
+        // 手順を始めたときのログの行の数を覚えておく（`allow_log` のない場面では数えない）
+        let allows = scene
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::AllowLog(_)));
+        let mut previous_start = 0;
         for (index, step) in scene.steps.iter().enumerate() {
             let number = index + 1;
             if Instant::now() > deadline {
@@ -279,6 +335,11 @@ impl Player {
                     "the scene took longer than {} s",
                     scene.timeout_secs
                 ));
+            }
+            if let Step::AllowLog(text) = step {
+                report.allow(previous_start, text);
+            } else if allows {
+                previous_start = log_check::line_count(&current_log());
             }
             let outcome = self.act(step, number, out)?;
             report.done += 1;
@@ -373,6 +434,8 @@ impl Player {
                 copy_in_home(from, to)?;
                 self.pass(Duration::from_millis(*after_ms))?;
             }
+            // 許す行は結果（[`Report::allow`]）が覚える。ここでは何もしない
+            Step::AllowLog(_) => {}
         }
         Ok(Ok(String::new()))
     }
@@ -787,9 +850,15 @@ fn modifiers(held: &[Modifier]) -> Modifiers {
 
 /// 今のログで `text` を含む行の数（ログを書いていなければ 0）
 fn log_lines_with(text: &str) -> usize {
+    current_log()
+        .lines()
+        .filter(|line| line.contains(text))
+        .count()
+}
+
+/// 今のログの中身（書いていない・読めなければ空）
+fn current_log() -> String {
     crate::logger::current_file()
         .and_then(|file| std::fs::read_to_string(file).ok())
-        .map_or(0, |log| {
-            log.lines().filter(|line| line.contains(text)).count()
-        })
+        .unwrap_or_default()
 }

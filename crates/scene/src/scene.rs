@@ -123,6 +123,11 @@ pub enum Step {
         /// 上限（ms）
         timeout_ms: u64,
     },
+    /// ログの ERROR の行のうち、1 つ前の手順を始めたとき（最初の手順なら起動したとき）からあとに書かれ、この文字列を
+    /// 含むものでは場面を落とさない（[`crate::log_check`]。わざと失敗させる場面と、上流が出す害のない ERROR のため）。
+    /// ERROR を出す手順の前にもあとにも置ける（続けて置いた `allow_log` は、同じ手順から数える）。
+    /// 待たず、何も確かめない（許した行が出なくても落ちない）
+    AllowLog(String),
     /// ウインドウの大きさを変える（論理ピクセル。幅・高さ）
     Resize {
         /// 新しい大きさ
@@ -292,6 +297,7 @@ impl Step {
                 count,
                 timeout_ms,
             } => format!("wait_log {text:?} x{count} (up to {timeout_ms} ms)"),
+            Self::AllowLog(text) => format!("allow_log {text:?}"),
         }
     }
 }
@@ -493,6 +499,7 @@ struct RawStep {
     log: Option<String>,
     no_log: Option<String>,
     wait_log: Option<String>,
+    allow_log: Option<String>,
     resize: Option<[u32; 2]>,
     copy: Option<[String; 2]>,
     wheel: Option<i32>,
@@ -681,6 +688,14 @@ fn step(raw: RawStep) -> Result<Step, String> {
     } else if raw.count.is_some() {
         return Err("`count` goes with `wait_log`".to_string());
     }
+    if let Some(text) = raw.allow_log {
+        if text.is_empty() {
+            return Err(
+                "`allow_log` must not be empty (it would allow every ERROR line)".to_string(),
+            );
+        }
+        actions.push(Step::AllowLog(text));
+    }
     if let Some(size) = raw.resize {
         check_size("resize", size)?;
         actions.push(Step::Resize { size, after_ms });
@@ -727,7 +742,8 @@ fn only_action(mut actions: Vec<Step>, after_written: bool) -> Result<Step, Stri
     match actions.len() {
         1 => Ok(actions.remove(0)),
         0 => Err(
-            "write one of keys, click, move, wheel, wait, shot, log, no_log, wait_log, resize, copy"
+            "write one of keys, click, move, wheel, wait, shot, log, no_log, wait_log, allow_log, \
+             resize, copy"
                 .to_string(),
         ),
         _ => Err("write only one action per step".to_string()),
@@ -1016,6 +1032,24 @@ resize = [400, 600]
         assert!(step("no_log = \"a\"\ntimeout = 100").is_err());
         assert!(step("no_log = \"a\"\ncount = 2").is_err());
         assert!(step("no_log = \"a\"\nlog = \"b\"").is_err());
+    }
+
+    #[test]
+    fn reads_allow_log() {
+        let scene = parse("about = \"x\"\n[[step]]\nallow_log = \"window not found\"").unwrap();
+        assert_eq!(
+            scene.steps[0],
+            Step::AllowLog("window not found".to_string())
+        );
+        assert_eq!(scene.steps[0].describe(), "allow_log \"window not found\"");
+        let step = |body: &str| parse(&format!("about = \"x\"\n[[step]]\n{body}"));
+        // 空の文字列はどの行にも含まれるので、ERROR の行を全部許してしまう
+        let empty = step("allow_log = \"\"").unwrap_err();
+        assert!(empty.contains("must not be empty"), "{empty}");
+        // 待たないので、上限・数・待ちは添えられない。ほかの動作と同じ手順にも書けない
+        assert!(step("allow_log = \"a\"\ntimeout = 100").is_err());
+        assert!(step("allow_log = \"a\"\nafter = 100").is_err());
+        assert!(step("allow_log = \"a\"\nkeys = \"j\"").is_err());
     }
 
     #[test]

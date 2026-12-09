@@ -8,13 +8,14 @@
 //! ```
 //!
 //! - 名前ごとに、回数・合計・平均・百分位・最大を覚える（集計は `zz_core::metrics`。1 件ずつは覚えないので軽い）
-//! - [`SLOW`] より長くかかったものは、その場でログに 1 行書く（何が引っかかったかが時刻つきで残る）
-//! - 終了するときと、ログを開くとき（`Open Log`）に、表をログに書く
+//! - [`SLOW`] より長くかかったものは、その場でログに 1 行書く（`perf.slow span=file.load ms=45`。何が引っかかったかが
+//!   時刻つきで残る）
+//! - 終了するときと、ログを開くとき（`Open Log`）に、表をログに書く（`perf.report` の行のあとに表）
 //! - 環境変数 `ZZ_SPANS_JSON` にパスを入れておくと、終了するときにそこへ同じ集計を JSON でも書く
 //!   （直す前と後を、機械で比べるため）
 //! - 起動から最初の描画までを `startup` として 1 回だけ記録する
 //! - 画面のスレッドで走っている途中のスパンの名前を覚えておき、画面のスレッドが止まったときに
-//!   見張り（[`watchdog`]）が「何の途中で止まっているか」をログに書く
+//!   見張り（[`watchdog`]）が「何の途中で止まっているか」をログに書く（`perf.stall`）
 //! - 中にスパンを置けない要素（エディタコンポーネント）の配置と描画は、包む要素（[`element::timed`]）で外から測る
 //!
 //! 名前は `機能.処理`（`file.load` `vim.key` `table.render`）。測るのは、利用者の操作 1 回に当たるもの
@@ -30,7 +31,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use zz_core::metrics::{Histogram, format_micros, report as format_report};
+use zz_core::metrics::{Histogram, report as format_report};
 
 /// これより長くかかった処理は、その場でログに書く（60 fps の 2 コマ分。操作が引っかかって感じられるあたり）
 const SLOW: Duration = Duration::from_millis(32);
@@ -108,7 +109,7 @@ fn micros(elapsed: Duration) -> u64 {
 pub fn record(name: &'static str, elapsed: Duration) {
     let micros = micros(elapsed);
     if elapsed >= SLOW {
-        log::info!("slow: {name} took {}", format_micros(micros));
+        log::info!("perf.slow span={name} ms={}", elapsed.as_millis());
     }
     lock(&SPANS).entry(name).or_default().record(micros);
 }
@@ -119,9 +120,9 @@ pub fn report() -> String {
     format_report(spans.iter().map(|(name, histogram)| (*name, histogram)))
 }
 
-/// 集計の表をログに書く
+/// 集計の表をログに書く（`perf.report` の行のあとに、改行して表）
 pub fn log_report() {
-    log::info!("performance report\n{}", report());
+    log::info!("perf.report\n{}", report());
 }
 
 /// 集計を JSON で書き出す先を指す環境変数（終了するときに書く。AI やスクリプトが前後を比べるため）
@@ -161,7 +162,8 @@ pub fn write_report_json() {
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::fs::write(&path, bytes));
     if let Err(error) = written {
-        log::warn!("cannot write the span report: {error}");
+        // 計装は logger より下の層なので、値の形（logger::value）は使わず、文字列の Debug の形で 1 行に書く
+        log::warn!("perf.report_write_failed error={:?}", error.to_string());
     }
 }
 

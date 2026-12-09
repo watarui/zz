@@ -16,7 +16,8 @@
 //! （`VK_DRIVER_FILES=<lvp_icd の json>`。環境変数はそのまま zz に渡る）。
 //!
 //! 出力は `target/shots/<場面>/`: `NN-<名前>.png`（倍率 2）、`zz.log`、`result.txt`、`zz.stderr.txt`。
-//! ログの確かめが 1 つでも落ちた・途中で止まった場面があれば、終了コードは 0 以外。
+//! ログの確かめが 1 つでも落ちた・ログに ERROR の行があった・途中で止まった場面があれば、終了コードは 0 以外。
+//! 画面のスレッドが止まった回数（`perf.stall`）は場面を落とさず、終わりに全部の場面の分を足して出す。
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -26,6 +27,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use zz_scene::Scene;
+use zz_scene::log_check::STALLS_IN_RESULT;
 
 /// 使い方
 pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--dir <folder>] [scene…]";
@@ -55,6 +57,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let binary = build_zz(&root)?;
     let temp_base = std::env::temp_dir();
     let mut all_passed = true;
+    // 画面のスレッドが止まった回数と、止まった場面
+    let mut stalls = (0, Vec::new());
     for (index, (name, scene)) in scenes.iter().enumerate() {
         let out = root.join("target").join("shots").join(name);
         let temp = temp_base.join(format!("zz-shot-app-{}-{index}", std::process::id()));
@@ -75,6 +79,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             Ok(result) => result,
             Err(error) => (false, error),
         };
+        let stalled = stalls_in(&out);
+        if stalled > 0 {
+            stalls.0 += stalled;
+            stalls.1.push(name.as_str());
+        }
         println!(
             "{} {name}: {summary} ({:.1} s) -> {}",
             if passed { "ok  " } else { "FAIL" },
@@ -83,7 +92,26 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         );
         all_passed &= passed;
     }
+    // 止まっても場面は落とさない（GPU のない機械の描画では、製品の不具合でなくても止まりうる）。数だけ出す
+    println!(
+        "{STALLS_IN_RESULT}{} (UI thread stalls; not failures){}",
+        stalls.0,
+        if stalls.1.is_empty() {
+            String::new()
+        } else {
+            format!(" in {}", stalls.1.join(", "))
+        }
+    );
     Ok(all_passed)
+}
+
+/// 場面の `result.txt` に書いた、画面のスレッドが止まり始めた回数（書いていなければ 0）
+fn stalls_in(out: &Path) -> usize {
+    fs::read_to_string(out.join("result.txt"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix(STALLS_IN_RESULT)?.parse().ok())
+        .unwrap_or(0)
 }
 
 /// コマンドの引数
