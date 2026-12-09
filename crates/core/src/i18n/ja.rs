@@ -984,6 +984,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Keys outside the table", "割り当ての表の外のキー"),
     ("Language", "言語"),
     ("Language: {}", "言語: {}"),
+    // 大きいテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
+    (
+        "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
+        "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるにはコマンドパレットの「折り返しを切り替え」「不可視文字を切り替え」「色付けを切り替え」",
+    ),
+    (
+        "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax",
+        "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるには :set wrap 、:set list 、:set syntax",
+    ),
     (
         "Large text: wrapping lines may take a while",
         "大きいテキストなので、折り返しに時間がかかります",
@@ -1853,6 +1862,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Switches Markdown to the preview of zz",
         "Markdown を zz のプレビューに切り替える",
     ),
+    (
+        "Syntax highlighting (nosyntax to turn off)",
+        "色付け（nosyntax で切る）",
+    ),
     ("Tab", "タブ"),
     ("Tab Bar Style", "タブバーのスタイル"),
     ("Tab bar style: {}", "タブバーのスタイル: {}"),
@@ -2153,6 +2166,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Toggle Pin", "ピン留めを切り替え"),
     ("Toggle Read-Only", "読み取り専用を切り替え"),
     ("Toggle Soft Wrap", "折り返しを切り替え"),
+    ("Toggle Syntax Highlighting", "色付けを切り替え"),
     ("Toggle Tab Pin", "タブのピン留めを切り替え"),
     (
         "Toggle Table View (CSV / TSV)",
@@ -2160,6 +2174,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Toggle Vim", "Vim を切り替え"),
     ("Toggle Vim on / off", "Vim の ON / OFF を切り替え"),
+    (
+        "Turns the highlighting of zz on and off for the tab (large text opens without it). In Neovim, syntax names the syntax file",
+        "このタブの zz の色付けを入り切りする（大きいテキストは切って開く）。Neovim の syntax は色付けのファイルの名前",
+    ),
     (
         "Type : and the command. The list that opens shows these commands as you type.",
         ": に続けてコマンドを打つ。開く一覧には、打つにつれてこれらのコマンドが出る。",
