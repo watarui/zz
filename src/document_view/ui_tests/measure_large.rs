@@ -33,12 +33,13 @@ use zz_core::app::diff::{DiffInput, Granularity};
 use zz_core::sheet::Delimiter;
 
 use super::super::DocumentView;
+use super::super::find_bar::REPLACEMENT_ID;
 use super::super::table::SortAscending;
 use super::{open_in, table, text_view};
 use crate::actions::{
-    ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, ResetColumnWidths,
-    ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap, ToggleTable,
-    UseThisRowAsHeader,
+    ClearFilter, CloseFind, FitColumnWidths, NoHeaderRow, OpenFilter, OpenFind, OpenReplace,
+    ResetColumnWidths, ToggleDiffLayout, ToggleDiffScope, ToggleInvisibles, ToggleSoftWrap,
+    ToggleTable, UseThisRowAsHeader,
 };
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -247,10 +248,18 @@ fn measure_editing(
     // 10 行に 1 行ほど（行の番号が 9 で終わる行）に当たる
     key(cx, ":g/9: /s/quick/slow/", ":g/9: /s/quick/slow/<enter>");
     key(cx, "u (after :g)", "u");
-    timed(cx, "find bar: open for replace, type", |cx| {
-        super::find_bar::find_and_replace(cx, "fox", "cat");
+    // 検索欄には前に打った語（fox）が残っているので、置換欄にだけ打つ
+    timed(cx, "find bar: open for replace", |cx| act(cx, OpenReplace));
+    timed(cx, "find bar: type the replacement", |cx| {
+        click(cx, REPLACEMENT_ID);
+        keys(cx, "cat");
     });
     timed(cx, "find bar: replace all", |cx| click(cx, "replace-all"));
+    let replaced = view
+        .read_with(cx, DocumentView::text)
+        .matches("cat")
+        .count();
+    eprintln!("{:<58} {replaced:>10} replaced", "find bar: replace all");
     timed(cx, "find bar: close", |cx| act(cx, CloseFind));
     key(cx, "u (after replace all)", "u");
     key(cx, "delete all: ggdG", "ggdG");
@@ -461,6 +470,8 @@ fn measure_diff(cx: &mut TestAppContext, old: &str) {
     let (old, new) = (side("old.csv", old.into()), side("new.csv", new.into()));
     let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
     cx.update(|cx| {
+        // 動きは減らす（端を越えたスクロールの戻りが試験用の時計では終わらず、フレームを進めても落ち着かない）
+        cx.set_reduce_motion(true);
         gpui_kit::init(cx);
         crate::shortcuts::bind(cx);
         crate::theme::load(cx);
