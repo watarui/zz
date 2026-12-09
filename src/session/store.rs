@@ -35,7 +35,8 @@
 //!   `session.json.broken` があるのに読めなければ、どれを指すか分からないので、その書き出しでは持ち主の終わった
 //!   持ち分の本文を消さない
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
-//!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）
+//!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）。`session.json` か
+//!   `session.json.broken` があるのに読めなければ、その回は何も片付けない
 
 use std::collections::HashSet;
 use std::fs::File;

@@ -72,10 +72,19 @@ impl Leftover {
 pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
     let index = data_dir.join(FILE_NAME);
     // 指しているかは、消す前に読む（消した `session.json.broken` が指していた本文は、この回は残す）
+    // あるのに読めなければ、どの本文を指すか分からないので、この回は何も片付けない
     let mut referenced = HashSet::new();
     for path in [index.clone(), broken_path(&index)] {
-        if let Ok(bytes) = std::fs::read(&path) {
-            referenced.extend(text_names(&bytes));
+        match std::fs::read(&path) {
+            Ok(bytes) => referenced.extend(text_names(&bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::warn!(
+                    "cannot read {}, so old leftovers of sessions are not removed this time: {error}",
+                    crate::logger::name_of(&path)
+                );
+                return 0;
+            }
         }
     }
     let mut removed = 0;

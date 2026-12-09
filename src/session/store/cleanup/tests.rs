@@ -282,6 +282,24 @@ fn symbolic_links_are_not_followed() {
     let _ = std::fs::remove_dir_all(&elsewhere);
 }
 
+/// `session.json` か `session.json.broken` があるのに読めなければ、どの本文を指すか分からないので、その回は
+/// 何も片付けない
+#[test]
+fn nothing_is_removed_while_an_index_cannot_be_read() {
+    let dir = temp_dir("unreadable");
+    write_aged(&dir.join(BROKEN_FOLDER).join("o/1-1.txt"), "x", DAY);
+    // 読もうとすると失敗する（フォルダ）
+    std::fs::create_dir_all(dir.join(FILE_NAME)).unwrap();
+    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    assert!(dir.join(BROKEN_FOLDER).join("o/1-1.txt").exists());
+    std::fs::remove_dir(dir.join(FILE_NAME)).unwrap();
+    std::fs::create_dir_all(broken_path(&dir.join(FILE_NAME))).unwrap();
+    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    std::fs::remove_dir(broken_path(&dir.join(FILE_NAME))).unwrap();
+    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 何もないデータフォルダ（初めての起動）でも何もしない
 #[test]
 fn an_empty_data_folder_has_nothing_to_clean_up() {
