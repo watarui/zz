@@ -1,7 +1,9 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
 
-use crate::i18n::{t, tf};
+use crate::i18n::tf;
 use zz_core::config::{AppConfig, parse};
+use zz_core::i18n::Message;
+use zz_core::message;
 
 /// 設定ファイルを読んだ結果。
 ///
@@ -13,15 +15,15 @@ pub enum Loaded {
     /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）
     Usable {
         config: Box<AppConfig>,
-        problems: Vec<String>,
+        problems: Vec<Message>,
     },
     /// 読めない・構文に誤りがある。中身は 1 つも使わない
-    Unusable { problem: String },
+    Unusable { problem: Message },
 }
 
 impl Loaded {
     /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる
-    pub fn or_defaults(self) -> (AppConfig, Vec<String>) {
+    pub fn or_defaults(self) -> (AppConfig, Vec<Message>) {
         match self {
             Self::Usable { config, problems } => (*config, problems),
             Self::Unusable { problem } => (AppConfig::default(), vec![problem]),
@@ -39,7 +41,7 @@ pub fn load() -> Loaded {
         Ok(text) => from_text(&text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => defaults(),
         Err(error) => Loaded::Unusable {
-            problem: tf!("Cannot read {}: {}", path.display(), error),
+            problem: message!("Cannot read {}: {}", path.display(), error),
         },
     }
 }
@@ -53,7 +55,7 @@ pub fn from_text(text: &str) -> Loaded {
                 .warnings
                 .into_iter()
                 .map(|warning| {
-                    tf!(
+                    message!(
                         "config.toml: {}: {}",
                         warning.key,
                         crate::i18n::render(&warning.message)
@@ -62,15 +64,15 @@ pub fn from_text(text: &str) -> Loaded {
                 .collect(),
         },
         Err(error) => Loaded::Unusable {
-            problem: error.to_string(),
+            problem: error.message(),
         },
     }
 }
 
 /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
-pub fn ensure() -> Result<std::path::PathBuf, String> {
+pub fn ensure() -> Result<std::path::PathBuf, Message> {
     let path = crate::paths::config_file()
-        .ok_or_else(|| t("Cannot locate the settings file (HOME is not set)").to_string())?;
+        .ok_or_else(|| Message::new("Cannot locate the settings file (HOME is not set)"))?;
     if path.exists() {
         return Ok(path);
     }
@@ -80,14 +82,14 @@ pub fn ensure() -> Result<std::path::PathBuf, String> {
         }
         std::fs::write(&path, zz_core::config::TEMPLATE)
     };
-    write().map_err(|error| tf!("Cannot create {}: {}", path.display(), error))?;
+    write().map_err(|error| message!("Cannot create {}: {}", path.display(), error))?;
     Ok(path)
 }
 
 /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える（なければひな形を作ってから）。
 /// コメントやほかの値はそのまま残す
 pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), String> {
-    let path = ensure()?;
+    let path = ensure().map_err(|problem| crate::i18n::render(&problem))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))?;
     let edited = zz_core::config::edit::set_string(&text, section, key, value);

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
+use zz_core::app::status_notice::Severity;
 use zz_core::config::KeyStyle;
 use zz_core::i18n::Message;
 use zz_core::message;
@@ -88,7 +89,7 @@ impl Workspace {
                 self.show_error(
                     &message!(
                         "Settings not reloaded (keeping the current ones): {}",
-                        problem
+                        crate::i18n::render(&problem)
                     ),
                     cx,
                 );
@@ -115,7 +116,7 @@ impl Workspace {
         if problems.is_empty() {
             self.show_info(&Message::new("Settings reloaded"), cx);
         } else {
-            self.post_notice(Shown::opaque("config_problems", problems.join(" / ")), cx);
+            self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
     }
 }

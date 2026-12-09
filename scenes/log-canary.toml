@@ -3,8 +3,8 @@
 # 絞り込みに入れて一通り操作し、既定の細かさ（debug）のログに目印が 1 度も出ないことを、頭の never_log で
 # 場面の終わりに確かめる。ファイルの名前には入れない（ファイルの名前はログに書いてよい決まり）。
 # 目印がログの道まで届いていること（見張りが落ちうること）は、対の場面 log-canary-trace で見る。
-# 開けない起動の引数（ZZCANARY-dir/missing.md）も渡す: 知らせの行 notice.shown は文のひな形（ここは出来上がった文しか
-# 届かない所なので、その場所の名前）だけを書き、フォルダつきのパスを書かない
+# 開けない起動の引数（ZZCANARY-dir/missing.md）も渡す: 知らせの行 notice.shown は文のひな形だけを書き、フォルダつきの
+# パスを書かない
 about = "ZZCANARY-dir/note.md と、開けない ZZCANARY-dir/missing.md を渡して起動し、目印 ZZCANARY を本文・検索・置換・Ex・外部コマンド・クリップボード・パレット・プレビューの検索・表のセルと絞り込み・比べる・外の変更に通しても、debug のログに目印が 1 度も出ない。開く・開けない・置換・Ex・保存・タブ・外の変更の行と知らせの行（Vim の文は伏せた形）は出ていて、外部コマンドの出力と貼り付けは保存したバイト数に入っている（空振りでない）。利用者の文字は伏せている（user text: hidden）"
 open = ["ZZCANARY-dir/note.md", "ZZCANARY-dir/missing.md"]
 never_log = ["ZZCANARY"]
@@ -37,12 +37,12 @@ ZZCANARY written by another app.
 [[step]]
 log = "file.opened name=note.md"
 
-# 開けない起動の引数: 知らせの行は場所の名前だけ（文のフォルダつきのパスは trace の行にだけ）
+# 開けない起動の引数: 知らせの行は文のひな形だけ（文のフォルダつきのパスは trace の行にだけ）
 [[step]]
 log = "file.open_failed name=missing.md"
 
 [[step]]
-log = "notice.shown kind=error template=unknown site=launch_failed"
+log = "notice.shown kind=error template=\"Cannot open {}: {}\""
 
 # 打った本文
 [[step]]

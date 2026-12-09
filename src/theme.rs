@@ -36,7 +36,6 @@ use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "linux")]
 use std::ffi::CStr;
 
-use crate::i18n::tf;
 use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{
     Theme, ThemeConfig as ThemeFile, ThemeMode, ThemeRegistry, try_parse_color,
@@ -50,7 +49,9 @@ use zz_core::config::{
     AppConfig, Appearance, Color, CursorBlinking, FallbackFont, FontChoice, FontFamilies,
     TextRendering, fallback_fonts, system_font,
 };
+use zz_core::i18n::Message;
 use zz_core::jsonc;
+use zz_core::message;
 use zz_core::vim::ModeKind;
 
 /// 同梱のテーマ（設定フォルダに書き出すときのファイル名と中身）
@@ -447,12 +448,12 @@ impl Global for UiFontFallbacks {}
 ///
 /// 何度呼んでもよい。テーマの一覧を開くたびに呼べば、置いたばかりのファイルも選べる
 /// （登録済みの名前のテーマは置き換わらない）
-pub fn load(cx: &mut App) -> Vec<String> {
+pub fn load(cx: &mut App) -> Vec<Message> {
     load_from(crate::paths::themes_dir().as_deref(), cx)
 }
 
 /// `dir` のテーマファイル、同梱のテーマの順に登録する（同じ名前ならフォルダのものが勝つ）
-fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
+fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<Message> {
     let _span = crate::instrument::span("theme.load");
     let mut problems = Vec::new();
     for path in theme_files(dir) {
@@ -466,7 +467,7 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
                 crate::logger::file_value(&path),
                 crate::logger::value(&error)
             );
-            problems.push(tf!("Cannot read theme {}: {}", path.display(), error));
+            problems.push(message!("Cannot read theme {}: {}", path.display(), error));
         }
     }
     for (name, text) in BUNDLED {
@@ -477,7 +478,11 @@ fn load_from(dir: Option<&Path>, cx: &mut App) -> Vec<String> {
                 crate::logger::value(name),
                 crate::logger::value(&error)
             );
-            problems.push(tf!("Cannot read the built-in theme {}: {}", name, error));
+            problems.push(message!(
+                "Cannot read the built-in theme {}: {}",
+                name,
+                error
+            ));
         }
     }
     problems
@@ -686,11 +691,11 @@ impl<E: Styled> UiFallbacks for E {}
 
 /// 同梱のテーマを、設定フォルダにないものだけ書き出す（利用者が書き換えたものは上書きしない）。
 /// 起動のときに 1 度呼ぶ。書けなかったものは知らせる文にして返す
-pub fn install_bundled() -> Vec<String> {
+pub fn install_bundled() -> Vec<Message> {
     crate::paths::themes_dir().map_or_else(Vec::new, |dir| export_bundled(&dir))
 }
 
-fn export_bundled(dir: &Path) -> Vec<String> {
+fn export_bundled(dir: &Path) -> Vec<Message> {
     let mut problems = Vec::new();
     for (name, text) in BUNDLED {
         let path = dir.join(name);
@@ -699,7 +704,7 @@ fn export_bundled(dir: &Path) -> Vec<String> {
         }
         let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text));
         if let Err(error) = written {
-            problems.push(tf!("Cannot write {}: {}", path.display(), error));
+            problems.push(message!("Cannot write {}: {}", path.display(), error));
         }
     }
     problems

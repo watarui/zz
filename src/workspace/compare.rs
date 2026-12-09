@@ -16,12 +16,14 @@ use gpui_kit::{App, AppContext as _, Context, Div, Entity, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::encoding::LineEnding;
+use zz_core::i18n::Message;
+use zz_core::message;
 use zz_core::sheet::Delimiter;
 
 use super::Workspace;
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
 use crate::diff_view::{DiffEvent, DiffView};
-use crate::document_view::{DocumentView, Shown};
+use crate::document_view::DocumentView;
 use crate::host::Host;
 use crate::i18n::{t, tf};
 use crate::registry::{Compare, OnCommand as _};
@@ -58,7 +60,7 @@ impl Workspace {
                         let title = tf!("{} (saved)", file_name(&path));
                         self.compare_with_file(path, title, new, Reading::LikeTheTab, window, cx);
                     }
-                    Err(message) => self.post_notice(Shown::opaque("compare_saved", message), cx),
+                    Err(message) => self.show_error(&message, cx),
                 }
                 return;
             }
@@ -66,7 +68,7 @@ impl Workspace {
             Compare::Head => {
                 match saved_path(&view, cx) {
                     Ok(path) => self.compare_with_head(path, new, window, cx),
-                    Err(message) => self.post_notice(Shown::opaque("compare_head", message), cx),
+                    Err(message) => self.show_error(&message, cx),
                 }
                 return;
             }
@@ -80,7 +82,7 @@ impl Workspace {
                     },
                     delimiter: None,
                 })
-                .ok_or_else(|| t("No text on the clipboard").to_string()),
+                .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
                 // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
                 if let Err(unopened) = self.load_deferred(id, window, cx) {
@@ -133,7 +135,7 @@ impl Workspace {
                         text,
                     },
                 })
-                .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
+                .map_err(|error| message!("Cannot compare with HEAD: {}", error));
             let _ = this.update_in(cx, |this, window, cx| {
                 this.open_diff_or_tell(old, new, Compare::Head, window, cx);
             });
@@ -193,7 +195,7 @@ impl Workspace {
         new: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         let (old_title, new_title) = match (file_name(old), file_name(new)) {
             (old_name, new_name) if old_name == new_name => {
                 (old.display().to_string(), new.display().to_string())
@@ -209,7 +211,7 @@ impl Workspace {
     /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる（`with` は変更前の種類）
     fn open_diff_or_tell(
         &mut self,
-        old: Result<Compared, String>,
+        old: Result<Compared, Message>,
         new: Compared,
         with: Compare,
         window: &mut Window,
@@ -217,7 +219,7 @@ impl Workspace {
     ) {
         match old {
             Ok(old) => self.open_diff(old, new, with, window, cx),
-            Err(message) => self.post_notice(Shown::opaque("compare_old", message), cx),
+            Err(message) => self.show_error(&message, cx),
         }
     }
 
@@ -290,7 +292,7 @@ enum Reading {
 
 /// ファイルを読んで、比べる片側にする（区切り文字はパスと中身から決める）。読めなければ理由。
 /// 読むのも判別もファイルの長さに比例するので、どのスレッドで呼んでもよい
-fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, String> {
+fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, Message> {
     host.load_file(path)
         .map(|(_, loaded)| Compared {
             delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
@@ -299,7 +301,7 @@ fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, St
                 text: loaded.text.into_inner().into(),
             },
         })
-        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))
+        .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
 }
 
 impl Compared {
@@ -345,11 +347,11 @@ const fn granularity_name(granularity: Granularity) -> &'static str {
 }
 
 /// タブのファイルの場所。保存していないタブなら、比べられない理由
-fn saved_path(view: &Entity<DocumentView>, cx: &App) -> Result<PathBuf, String> {
+fn saved_path(view: &Entity<DocumentView>, cx: &App) -> Result<PathBuf, Message> {
     view.read(cx)
         .path()
         .map(Path::to_path_buf)
-        .ok_or_else(|| t("Cannot compare: the tab has not been saved").to_string())
+        .ok_or(Message::new("Cannot compare: the tab has not been saved"))
 }
 
 fn file_name(path: &Path) -> String {

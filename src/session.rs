@@ -402,7 +402,7 @@ pub struct Broken {
 impl Broken {
     /// 知らせる文。残したファイルは名前だけにする（フォルダまで書くと長くて、ステータスバーで切れる。
     /// 場所は移したときにログに書いてある）
-    fn message(&self) -> Message {
+    pub fn message(&self) -> Message {
         match &self.kept {
             Some(kept) => zz_core::message!(
                 "Cannot restore the previous session (kept as {}): {}",

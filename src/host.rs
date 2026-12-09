@@ -110,10 +110,10 @@ pub trait Host: Send + Sync {
     fn config_modified(&self) -> Option<SystemTime>;
 
     /// 設定フォルダのテーマと言語の定義ファイルを読み直す（設定を読み直したとき）。返すのは知らせること
-    fn reload_definitions(&self, cx: &mut App) -> Vec<String>;
+    fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message>;
 
-    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す
-    fn ensure_config(&self) -> Result<PathBuf, String>;
+    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message>;
 
     /// 設定ファイルの場所（作らない。ファイルはないこともある）。決まらなければ（HOME がない）`None`
     fn config_path(&self) -> Option<PathBuf>;
@@ -311,13 +311,13 @@ impl Host for Disk {
         crate::config_file::modified()
     }
 
-    fn reload_definitions(&self, cx: &mut App) -> Vec<String> {
+    fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message> {
         let mut problems = crate::theme::load(cx);
         problems.extend(crate::languages::load());
         problems
     }
 
-    fn ensure_config(&self) -> Result<PathBuf, String> {
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
         crate::config_file::ensure()
     }
 

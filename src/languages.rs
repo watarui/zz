@@ -13,7 +13,10 @@ use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use zz_core::app::document::LanguageChoice;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
-use crate::i18n::{render, t, tf};
+use zz_core::i18n::Message;
+use zz_core::message;
+
+use crate::i18n::{render, t};
 
 /// 今の一覧。[`load`] を呼ぶまでは組み込みの言語だけ
 static CURRENT: LazyLock<RwLock<Arc<Languages>>> =
@@ -31,7 +34,7 @@ pub fn current() -> Arc<Languages> {
 /// 言語の定義を読み込む。読めなかったファイルは知らせる文にして返す。
 ///
 /// 何度呼んでもよい（毎回、組み込みの言語から作り直す。消した定義ファイルの言語は一覧から消える）
-pub fn load() -> Vec<String> {
+pub fn load() -> Vec<Message> {
     let _span = crate::instrument::span("languages.load");
     let mut languages = Languages::builtin();
     let problems =
@@ -67,7 +70,7 @@ pub fn label(choice: &LanguageChoice) -> String {
 
 /// フォルダの `*.toml` を名前順に読んで足す。読めなかったファイルは知らせる文にして返す。
 /// フォルダがなければ何もしない
-fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<String> {
+fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<Message> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -92,7 +95,7 @@ fn add_from_dir(languages: &mut Languages, dir: &Path) -> Vec<String> {
                     crate::logger::file_value(&path),
                     crate::logger::value(&error)
                 );
-                problems.push(tf!("Cannot read syntax {}: {}", path.display(), error));
+                problems.push(message!("Cannot read syntax {}: {}", path.display(), error));
             }
         }
     }
@@ -137,7 +140,7 @@ scope = "keyword"
         let before = languages.all().len();
         let problems = add_from_dir(&mut languages, &dir);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("broken.toml"), "{problems:?}");
+        assert!(problems[0].to_string().contains("broken.toml"));
         assert_eq!(languages.all().len(), before + 1);
         let log = languages.by_name("Log").unwrap();
         assert!(log.rules().is_some());
@@ -155,7 +158,7 @@ scope = "keyword"
         .unwrap();
         let mut languages = Languages::builtin();
         let before = languages.all().len();
-        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<String>::new());
+        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<Message>::new());
         assert_eq!(languages.all().len(), before);
         let json = languages.detect_path("/tmp/a.json");
         assert_eq!(json.name(), "JSON");
@@ -167,7 +170,7 @@ scope = "keyword"
     fn missing_folder_is_not_a_problem() {
         let dir = temporary_dir("missing").join("nowhere");
         let mut languages = Languages::builtin();
-        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<String>::new());
+        assert_eq!(add_from_dir(&mut languages, &dir), Vec::<Message>::new());
     }
 
     #[test]

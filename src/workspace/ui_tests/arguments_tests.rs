@@ -279,7 +279,7 @@ fn startup_problems_stay_visible_after_a_diff_opens(cx: &mut TestAppContext) {
         crate::theme::load(cx);
     });
     let shared: Arc<dyn crate::host::Host> = host.clone();
-    let problems = ["config.toml: bad value".to_string()];
+    let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
         Workspace::new(
@@ -697,6 +697,7 @@ fn launch_handed<'a>(
         })
     });
     cx.run_until_parked();
+    let failures = failures.iter().map(crate::i18n::render).collect();
     (workspace, cx, failures)
 }
 
@@ -827,7 +828,7 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
         crate::theme::load(cx);
     });
     let shared: Arc<dyn crate::host::Host> = host.clone();
-    let problems = ["config.toml: bad value".to_string()];
+    let problems = [zz_core::i18n::Message::from("config.toml: bad value")];
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let config = AppConfig::default();
         Workspace::new(config, None, Launch::Normal, &problems, shared, window, cx)

@@ -119,7 +119,7 @@ impl Workspace {
                 for problem in problems {
                     log::trace!(
                         "palette.source_failed source=themes problem={}",
-                        crate::logger::value(problem)
+                        crate::logger::value(crate::i18n::render(&problem))
                     );
                 }
                 PaletteContent::Themes {

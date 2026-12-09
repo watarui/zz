@@ -9,11 +9,13 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Context, Window};
 use smol::channel::Receiver;
 use zz_core::app::open_queue::Startup;
+use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::{
     self, AfterArguments, Place, Position, Request, StartupUntitled, UntitledState,
 };
+use zz_core::i18n::Message;
 
 use super::{Opening, Workspace};
 use crate::document_view::Shown;
@@ -34,7 +36,7 @@ impl Workspace {
         handed: Receiver<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<String> {
+    ) -> Vec<Message> {
         let arrived: Vec<_> = std::iter::from_fn(|| handed.try_recv().ok())
             .flatten()
             .filter_map(|url| open_urls::file_path(&url))
@@ -86,7 +88,7 @@ impl Workspace {
         requests: &[Request],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<String> {
+    ) -> Vec<Message> {
         let mut failures = Vec::new();
         let mut asked = 0;
         for request in requests {
@@ -133,7 +135,7 @@ impl Workspace {
             self.settle_startup(startup, opened, window, cx);
         }
         if !notices.is_empty() {
-            self.post_notice(Shown::opaque("launch_failed", notices.join(" / ")), cx);
+            self.post_notice(Shown::joined(&notices, Severity::Error), cx);
         }
         failures
     }

@@ -30,15 +30,29 @@ pub enum ConfigError {
     },
 }
 
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl ConfigError {
+    /// 利用者に見せる文（Shell が今の言語にする。TOML の誤りの文は値に入る）
+    #[must_use]
+    pub fn message(&self) -> Message {
         match self {
             Self::Syntax {
                 message,
                 line,
                 column,
-            } => write!(f, "config.toml: {message} (line {line}, column {column})"),
+            } => crate::message!(
+                "config.toml: {} (line {}, column {})",
+                message,
+                line,
+                column
+            ),
         }
+    }
+}
+
+/// 英語の文（[`Self::message`]）
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message().fmt(f)
     }
 }
 

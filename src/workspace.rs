@@ -58,7 +58,6 @@ use crate::actions::{
 };
 use crate::document_view::{DocumentView, DocumentViewEvent, FileAction, Shown};
 use crate::host::{Host, Reveal};
-use crate::i18n::tf;
 use crate::registry::OnCommand as _;
 use crate::session::Session;
 use crate::tab_content::TabContent;
@@ -139,7 +138,7 @@ pub struct Workspace {
     launch: Launch,
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
     /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
-    startup_problems: Vec<String>,
+    startup_problems: Vec<Message>,
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
     startup_untitled_tabs: Vec<TabId>,
@@ -184,7 +183,7 @@ impl Workspace {
         config: AppConfig,
         session: Option<Session>,
         launch: Launch,
-        problems: &[String],
+        problems: &[Message],
         host: Arc<dyn Host>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -247,7 +246,7 @@ impl Workspace {
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
         if !problems.is_empty() {
-            this.post_notice(Shown::opaque("startup_problems", problems.join(" / ")), cx);
+            this.post_notice(Shown::joined(problems, Severity::Error), cx);
         }
         this.focus_selected(window, cx);
         this
@@ -314,7 +313,7 @@ impl Workspace {
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(message) = self.open_or_select(path, None, window, cx) {
-            self.post_notice(Shown::opaque("open_failed", message), cx);
+            self.show_error(&message, cx);
         }
     }
 
@@ -327,7 +326,7 @@ impl Workspace {
         position: Option<cli::Position>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Opening, String> {
+    ) -> Result<Opening, Message> {
         if self.select_open_file(path, window, cx) {
             if let Some(position) = position {
                 self.go_to_position(path, position, window, cx);
@@ -339,7 +338,7 @@ impl Workspace {
         }
         let open = self
             .read_file(path)
-            .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
+            .map_err(|error| message!("Cannot open {}: {}", path.display(), error))?;
         Ok(self.open_read(open, position, window, cx))
     }
 
@@ -424,7 +423,7 @@ impl Workspace {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
             Ok(path) => self.open_path(&path, window, cx),
-            Err(message) => self.post_notice(Shown::opaque("ensure_config", message), cx),
+            Err(message) => self.show_error(&message, cx),
         }
     }
 

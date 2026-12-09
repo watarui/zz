@@ -188,7 +188,7 @@ fn run(requests: Vec<Request>) {
                     Workspace::new(config, session, launch, &problems, host, window, cx);
                 // 読めないファイルは知らせて飛ばす
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
-                    eprintln!("zz: {failure}");
+                    eprintln!("zz: {}", i18n::render(&failure));
                 }
                 workspace
             })
@@ -208,7 +208,7 @@ struct Startup {
     host: Arc<dyn host::Host>,
     config: zz_core::config::AppConfig,
     /// 起動のときに知らせること（設定やセッションを読めなかったなど）
-    problems: Vec<String>,
+    problems: Vec<zz_core::i18n::Message>,
     launch: Launch,
     session: Option<session::Session>,
 }
@@ -237,7 +237,7 @@ impl Startup {
         let launch = Launch::of(requests);
         let session = match launch {
             Launch::Normal => session::load().unwrap_or_else(|broken| {
-                problems.push(broken.to_string());
+                problems.push(broken.message());
                 None
             }),
             Launch::DiffOnly => None,

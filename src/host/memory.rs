@@ -686,17 +686,17 @@ impl Host for MemoryHost {
     }
 
     /// 利用者の設定フォルダは読まない（組み込みのテーマと言語だけ）
-    fn reload_definitions(&self, _: &mut gpui_kit::App) -> Vec<String> {
+    fn reload_definitions(&self, _: &mut gpui_kit::App) -> Vec<zz_core::i18n::Message> {
         Vec::new()
     }
 
     /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いてその場所を返す
-    fn ensure_config(&self) -> Result<PathBuf, String> {
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
         let (path, exists) = {
             let config = lock(&self.config);
             (config.path.clone(), config.text.is_some())
         };
-        let path = path.ok_or_else(|| "no settings file in tests".to_string())?;
+        let path = path.ok_or(zz_core::i18n::Message::from("no settings file in tests"))?;
         if !exists {
             self.write_config(zz_core::config::TEMPLATE);
         }

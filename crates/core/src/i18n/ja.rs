@@ -2715,6 +2715,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
     ),
     ("aligned with Vim", "Vim に寄せた"),
+    (
+        "config.toml: {} (line {}, column {})",
+        "config.toml: {} (line {}, column {})",
+    ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("differs", "違う"),
     (

@@ -78,14 +78,14 @@ fn only_bundled_theme_names_are_bundled() {
 fn exports_missing_bundled_themes_without_overwriting() {
     let dir = std::env::temp_dir().join(format!("zz-theme-export-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(export_bundled(&dir), Vec::<String>::new());
+    assert_eq!(export_bundled(&dir), Vec::<zz_core::i18n::Message>::new());
     for (name, text) in BUNDLED {
         assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
     }
     let path = dir.join("zz.jsonc");
     // 書き換えたものはそのまま残す
     std::fs::write(&path, "{}").unwrap();
-    assert_eq!(export_bundled(&dir), Vec::<String>::new());
+    assert_eq!(export_bundled(&dir), Vec::<zz_core::i18n::Message>::new());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -350,7 +350,7 @@ fn bundled_zz_themes_write_the_built_in_csv_columns() {
 fn bundled_only(cx: &mut gpui_kit::TestAppContext) -> &mut gpui_kit::VisualTestContext {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        assert_eq!(load_from(None, cx), Vec::<String>::new());
+        assert_eq!(load_from(None, cx), Vec::<zz_core::i18n::Message>::new());
     });
     cx.add_empty_window()
 }
@@ -580,8 +580,14 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     .unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        assert_eq!(load_from(Some(&dir), cx), Vec::<String>::new());
-        assert_eq!(load_from(Some(&dir), cx), Vec::<String>::new());
+        assert_eq!(
+            load_from(Some(&dir), cx),
+            Vec::<zz_core::i18n::Message>::new()
+        );
+        assert_eq!(
+            load_from(Some(&dir), cx),
+            Vec::<zz_core::i18n::Message>::new()
+        );
     });
     let cx = cx.add_empty_window();
     let badges = badges_with(cx, "zz Dark", |_| {}).unwrap();
@@ -638,7 +644,10 @@ fn switching_to_a_theme_without_a_ui_font_drops_the_previous_one(
     .unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        assert_eq!(load_from(Some(&dir), cx), Vec::<String>::new());
+        assert_eq!(
+            load_from(Some(&dir), cx),
+            Vec::<zz_core::i18n::Message>::new()
+        );
     });
     let cx = cx.add_empty_window();
     let ui_font = |cx: &mut gpui_kit::VisualTestContext, preset: &str| {

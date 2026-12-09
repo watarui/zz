@@ -1,7 +1,7 @@
 //! 利用者に出した知らせのログの行（`notice.shown`・`notice.dropped`）。
 //!
-//! `debug`（エラーは `warn`）の行には文のひな形・Vim の知らせの形・出来上がった文しか届かない所の名前だけを書き、
-//! 差し込んだ値（パス・検索語）を書かない。全文は `trace` の行にだけ書く。見せる先がない（差分のタブを選んでいる）
+//! `debug`（エラーは `warn`）の行には文のひな形か Vim の知らせの形だけを書き、差し込んだ値（パス・検索語）を
+//! 書かない。全文は `trace` の行にだけ書く。見せる先がない（差分のタブを選んでいる）
 //! ときは、捨てたことを書く。
 //!
 //! テストのビルドは利用者の文字を見せる（`zz_core::user_text`）ので、Vim の知らせの形は中身つきで出る。伏せた形は
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use gpui_kit::TestAppContext;
 
 use super::{act, open_path, open_with, session, set_clipboard, untitled, with_vim};
-use crate::actions::{CompareWithClipboard, CompareWithSaved, ReopenClosedTab};
+use crate::actions::{CompareWithClipboard, ReopenClosedTab};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{LogLine, capture_log, keys};
 
@@ -153,28 +153,34 @@ fn a_notice_while_a_diff_tab_is_selected_is_logged_as_dropped(cx: &mut TestAppCo
     );
 }
 
-/// 出来上がった文しか届かない所の知らせは、場所の名前だけを書く（文は `trace` の行にだけ）
+/// 深い所（ファイルを読む所）で作った知らせも、ひな形を書く（フォルダつきのパスは `trace` の行にだけ）
 #[gpui_kit::test]
-fn an_opaque_notice_logs_its_site_but_not_its_text(cx: &mut TestAppContext) {
+fn a_notice_made_deep_inside_logs_its_template(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open_with(
+    let (workspace, cx) = open_with(
         cx,
         &host,
         Some(session(vec![untitled(1, "abc")], 1)),
         with_vim(),
     );
-    let lines = capture_log(|| act(cx, CompareWithSaved));
+    let lines = capture_log(|| open_path(&workspace, cx, "/w/secret-dir/gone.txt"));
+    let notices = notice_lines(&lines);
     assert_eq!(
-        notice_lines(&lines),
-        [
-            (
-                log::Level::Warn,
-                "notice.shown kind=error template=unknown site=compare_saved"
-            ),
-            (
-                log::Level::Trace,
-                r#"notice.shown kind=error text="Cannot compare: the tab has not been saved""#
-            ),
-        ]
+        notices.first(),
+        Some(&(
+            log::Level::Warn,
+            r#"notice.shown kind=error template="Cannot open {}: {}""#
+        )),
+        "{notices:#?}"
     );
+    assert!(
+        notices
+            .iter()
+            .any(|(level, line)| *level == log::Level::Trace
+                && line.starts_with(
+                    r#"notice.shown kind=error text="Cannot open /w/secret-dir/gone.txt: "#
+                )),
+        "{notices:#?}"
+    );
+    assert_not_logged_above_trace(&lines, "secret-dir");
 }

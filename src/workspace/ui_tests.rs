@@ -440,7 +440,7 @@ fn open_arguments(
         })
     });
     cx.run_until_parked();
-    failures
+    failures.iter().map(crate::i18n::render).collect()
 }
 
 /// 起動引数のファイルがセッションにもあれば、戻したタブを選ぶだけで、ファイルは 1 回しか読まない
