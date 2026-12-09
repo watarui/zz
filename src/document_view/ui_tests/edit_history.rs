@@ -8,12 +8,18 @@
 //! Vim を使わないときは、Core の打鍵の自動結合の規則で区切る。後半は、元に戻す・やり直すの入口（キー・メニュー・
 //! ほかの入力欄）と、同じ更新の中の編集と元に戻す（`:norm`・マクロの中の `u`）。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::base::input::{Cut, Paste, Redo, Undo};
+use gpui_kit::component::input::InputEditsEvent;
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
+use zz_core::app::document::Verdict;
 
 use super::super::DocumentView;
+use super::super::editor::TextChange;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
-use super::{TABLE, message, open, table, text, without_vim};
+use super::{TABLE, message, open, selected, table, text, text_cursor, without_vim};
 use crate::rope_text::RopeText;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -632,6 +638,123 @@ fn reload_is_one_step(cx: &mut TestAppContext) {
     keys(cx, ":e!<enter>");
     let trail = ["abc\n", "c\n", "bc\n", "abc\n"];
     undoes_in_steps(&view, cx, &trail, vim_undo, vim_redo);
+}
+
+// MARK: 大きな置き換え
+
+/// エディタコンポーネントが知らせた編集の大きさ（知らせごとの、置き換える前と後のバイト数の和）を、これから集める
+pub(super) fn watch_edits(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<usize>>> {
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        let sizes = sizes.clone();
+        cx.subscribe(&editor, move |_, event: &InputEditsEvent, _| {
+            let size = event
+                .edits()
+                .iter()
+                .map(|(edit, _)| {
+                    (edit.old_end_byte - edit.start_byte) + (edit.new_end_byte - edit.start_byte)
+                })
+                .sum();
+            sizes.borrow_mut().push(size);
+        })
+        .detach();
+    });
+    sizes
+}
+
+/// zz が `range` を `text` に置き換える（Vim・検索バー・表が頼む置き換えと同じ入口）
+fn replace(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    range: std::ops::Range<usize>,
+    text: &str,
+) {
+    let verdict = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.change_text(TextChange::Replace { range, text }, window, cx)
+        })
+    });
+    assert_eq!(verdict, Verdict::Allow);
+    cx.run_until_parked();
+}
+
+/// 全体を置き換える頼みで 1 文字しか変わらないなら、エディタコンポーネントに当てるのはその文字だけ（全文を
+/// 入れ直させない）。カーソルは頼んだ置き換えの終わりに置き、元に戻すと前のテキスト
+#[gpui_kit::test]
+fn a_whole_text_replacement_applies_only_the_change(cx: &mut TestAppContext) {
+    let initial = "line of text\n".repeat(1_000);
+    let (view, cx) = open(cx, "a.txt", &initial, without_vim);
+    let edits = watch_edits(&view, cx);
+    let mut replaced = initial.clone();
+    let at = initial.len() / 2;
+    replaced.replace_range(at..at + 1, "X");
+    replace(&view, cx, 0..initial.len(), &replaced);
+    assert_eq!(text(&view, cx), replaced);
+    assert_eq!(selected(&view, cx), replaced.len()..replaced.len());
+    assert_eq!(*edits.borrow(), [2]);
+    // 頼んだ置き換えの途中から終わりまで
+    replace(&view, cx, at - 5..initial.len(), &replaced[at - 5..]);
+    assert_eq!(selected(&view, cx), replaced.len()..replaced.len());
+    assert_eq!(*edits.borrow(), [2], "何も変えない置き換えは当てない");
+    undoes_in_steps(
+        &view,
+        cx,
+        &[&replaced, &initial],
+        shortcut_undo,
+        shortcut_redo,
+    );
+}
+
+/// 何も変えない置き換えは、小さくてもエディタコンポーネントに当てない（変化の知らせも元に戻す段もできない）。
+/// カーソルは頼んだ置き換えの終わり
+#[gpui_kit::test]
+fn a_replacement_that_changes_nothing_is_not_applied(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc def\n", without_vim);
+    let edits = watch_edits(&view, cx);
+    replace(&view, cx, 4..7, "def");
+    assert_eq!(selected(&view, cx), 7..7);
+    assert!(edits.borrow().is_empty());
+    assert!(!view.read_with(cx, |view, _| view.history.history().can_undo()));
+}
+
+/// 範囲の全部を元に戻す段に保存する大きな置き換え（全体の `gu`）で 1 文字しか変わらないなら、当てるのも、それを
+/// 元に戻す・やり直すときに当てるのもその文字だけ。元に戻す段は前と同じ（カーソルも同じ所に戻る）
+#[gpui_kit::test]
+fn undoing_a_large_replacement_applies_only_the_change(cx: &mut TestAppContext) {
+    let line = "line of text\n";
+    let initial = format!("{}Line of text\n{}", line.repeat(500), line.repeat(500));
+    let lowered = initial.to_lowercase();
+    let (view, cx) = open(cx, "a.txt", &initial, |_| {});
+    let edits = watch_edits(&view, cx);
+    keys(cx, "ggguG");
+    assert_eq!(text(&view, cx), lowered);
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), initial);
+    assert_eq!(text_cursor(&view, cx), 0);
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), lowered);
+    assert_eq!(*edits.borrow(), [2, 2, 2]);
+    assert_eq!(resynced(&view, cx), 0);
+}
+
+/// `:norm` は行ごとに変化の知らせが来るが、付帯情報などに配るのは全部の行を当てたあとの 1 回
+#[gpui_kit::test]
+fn norm_tells_the_text_change_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", |_| {});
+    let generation =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.document.generation());
+    let before = generation(cx);
+    keys(cx, ":%norm Ax<enter>");
+    assert_eq!(text(&view, cx), "ax\nbx\ncx\n");
+    assert_eq!(generation(cx), before + 1);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "a\nb\nc\n");
+    assert_eq!(generation(cx), before + 2);
 }
 
 // MARK: 保存していない変更
