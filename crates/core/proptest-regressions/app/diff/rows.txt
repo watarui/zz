@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 1c035f72188e378f10aef3bbcdf5ca69e51315327bb8e1ebec0d5989eaffd762 # shrinks to old = "ba", new = "ba"
+cc 4eb3cb8dc7f240f6b971119808a68ab5010c3fd1f88cd0ec4a1f5681f8f16905 # shrinks to old = "\n\n\n\n\n\n\naa", new = "a\n\n\n\n\n\n\n\n\n\n\n\na", split = false, all = false, reversed = false, ends = [1791053773167285318, 34867595136153396, 71118098951944, 9119284334917178172]

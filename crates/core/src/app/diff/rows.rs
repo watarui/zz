@@ -554,10 +554,7 @@ mod tests {
             let scope = if all { DiffScope::All } else { DiffScope::Changes };
             for listing in listings(&old, &new, layout, scope, reversed) {
                 let text = listing.text();
-                // 一覧の中の範囲（文字はどれも 1 バイト）。始まりと終わりの組を順に
-                let mut ends: Vec<usize> = ends.iter().map(|end| end % (text.len() + 1)).collect();
-                ends.sort_unstable();
-                let pieces: Vec<Range<usize>> = ends.as_chunks::<2>().0.iter().map(|&[start, end]| start..end).collect();
+                let pieces = pieces_in(text, &ends);
                 for pieces in [&pieces[..1], &pieces[..]] {
                     proptest::prop_assert_eq!(
                         copy_text(&source(text), listing.lines(), pieces),
@@ -602,6 +599,48 @@ mod tests {
             }
         }
         kept.join("\n")
+    }
+
+    /// 一覧の中の範囲（選択と同じく、端は文字の境界）。`ends` を一覧の長さで割った余りを文字の境界に寄せて並べ、
+    /// 始まりと終わりの組にする。省略の行の印 `⋯` は 3 バイトなので、寄せないと文字の途中を指す
+    fn pieces_in(text: &str, ends: &[usize]) -> Vec<Range<usize>> {
+        let mut ends: Vec<usize> = ends
+            .iter()
+            .map(|end| crate::text::floor_char_boundary(&source(text), end % (text.len() + 1)))
+            .collect();
+        ends.sort_unstable();
+        ends.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[start, end]| start..end)
+            .collect()
+    }
+
+    /// 範囲の端が省略の行の印 `⋯`（3 バイト）の前後にあっても、範囲にかかる行だけを読んで写したものは、全体を数えて
+    /// 写したものと同じ（`copying_reads_only_the_lines_of_the_range` で見つかった入力。左右の左の一覧は
+    /// `a`、空の行 4 つ、`a`、空の行、`⋯ 1 lines` で、範囲は `⋯` の手前で終わる）
+    #[test]
+    fn copying_ranges_around_the_skipped_marker() {
+        let (old, new) = ("a\n\n\n\n\na\n\n\n", "aaaa\n\na\n\n\n");
+        let ends = [
+            15_960_654_930_975_254_725,
+            9_064_085_280_150_944_544,
+            460_173_966_957_716_437,
+            9_491_441_668_119_123_562,
+        ];
+        let split = listings(old, new, DiffLayout::Split, DiffScope::Changes, false);
+        assert_eq!(split[0].text(), "a\n\n\n\n\na\n\n⋯ 1 lines");
+        assert_eq!(pieces_in(split[0].text(), &ends), [1..9, 13..18]);
+        for listing in &split {
+            let pieces = pieces_in(listing.text(), &ends);
+            for pieces in [&pieces[..1], &pieces[..]] {
+                assert_eq!(
+                    copy_text(&source(listing.text()), listing.lines(), pieces),
+                    copy_text_counting_all(listing.text(), listing.lines(), pieces),
+                    "{pieces:?}"
+                );
+            }
+        }
     }
 
     /// 文字単位のヤンクは写した文字列のまま、行単位のヤンク（末尾に改行を足したもの）は末尾を改行にそろえる
