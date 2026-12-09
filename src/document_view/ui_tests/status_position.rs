@@ -23,6 +23,26 @@ fn text_shows_line_and_column(cx: &mut TestAppContext) {
     assert_eq!(position(&view, cx), "1:1");
 }
 
+/// テキストを持つ塊をまたぐ長い行（全角と絵文字まじり）でも、列は行頭から数えた文字の数（全角も絵文字も 1 文字）
+#[gpui_kit::test]
+fn a_long_line_with_wide_characters_and_emoji_counts_characters(cx: &mut TestAppContext) {
+    let line = "aあ😀".repeat(20_000);
+    let (view, cx) = open(cx, "a.txt", &format!("first\n{line}\nlast\n"), |config| {
+        config.editor.soft_wrap = false;
+    });
+    for (typed, expected) in [
+        ("j$", "2:60000"),
+        ("0", "2:1"),
+        ("29999l", "2:30000"),
+        ("l", "2:30001"),
+        ("j", "3:4"),
+        ("k$", "2:60000"),
+    ] {
+        keys(cx, typed);
+        assert_eq!(position(&view, cx), expected, "{typed}");
+    }
+}
+
 /// 選んでいる間も、ブロックカーソルを描いている文字の位置を出す（選んだ広さは左の要約が出す）。
 /// エディタコンポーネントの選択の端（カーソルの文字の後ろ）ではない。Neovim のルーラーと同じ数
 #[gpui_kit::test]

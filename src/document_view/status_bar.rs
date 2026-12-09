@@ -3,7 +3,7 @@
 //!
 //! 知らせそのもの（出す・消す）は `notices`。
 
-use gpui_kit::base::input::RopeExt as _;
+use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::component::{ActiveTheme, h_flex, kbd::Kbd, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -70,6 +70,18 @@ fn shortcut_keys(action: &dyn Action, window: &Window) -> Option<String> {
         })
         .collect();
     Some(keys.join(" "))
+}
+
+/// `offset` の行と列（どちらも 1 始まり。列は行頭から数えた文字の数）。テキストの外はテキストの終わり、文字の途中は
+/// その文字にする。
+///
+/// 列は Rope の文字の索引の差で数える（行頭から数え直すと、長い行の終わりの方では手間が行頭からの長さに比例する）
+fn line_and_column(text: &Rope, offset: usize) -> (usize, usize) {
+    let offset = offset.min(text.len());
+    let row = text.offset_to_point(offset).row;
+    let start = text.line_start_offset(row);
+    let column = text.byte_to_char_idx(offset) - text.byte_to_char_idx(start);
+    (row + 1, column + 1)
 }
 
 /// モード表示の右に出す文字（打ちかけのキーと知らせ）
@@ -165,10 +177,9 @@ impl DocumentView {
         }
         let offset = self.shown_cursor(cx);
         let text = self.editor.read(cx).text();
-        let position = text.offset_to_position(offset);
-        let column = position.character + 1;
+        let (line, column) = line_and_column(text, offset);
         match self.body.diff_marks() {
-            None => format!("{}:{column}", position.line + 1),
+            None => format!("{line}:{column}"),
             Some(marks) => marks
                 .file_line(RopeText(text).line_of(offset))
                 .map_or_else(String::new, |line| format!("{line}:{column}")),
@@ -310,7 +321,62 @@ impl DocumentView {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    /// 前の求め方（行頭から文字を数える。エディタコンポーネントの `offset_to_position`）の行と列（1 始まり）
+    fn counted(text: &Rope, offset: usize) -> (usize, usize) {
+        let position = text.offset_to_position(offset);
+        (position.line as usize + 1, position.character as usize + 1)
+    }
+
+    /// 1 文字の並びを作る材料: 半角・全角・絵文字（UTF-16 で 2 つ）・結合文字・改行
+    const PIECES: [&str; 6] = ["a", "あ", "😀", "e\u{301}", "\n", "bc"];
+
+    /// 塊をまたぐ長い行（全角と絵文字まじり）の、行頭・途中・行末と文字の途中で、前の求め方と同じ
+    #[test]
+    fn columns_in_a_long_line_across_chunks_match_counting() {
+        let line = "aあ😀".repeat(20_000);
+        let text = Rope::from(format!("first\n{line}\nlast").as_str());
+        let start = "first\n".len();
+        for offset in [
+            0,
+            3,
+            start,
+            start + 1,
+            start + 4,
+            start + 8,
+            start + line.len() / 2,
+            start + line.len() / 2 + 2,
+            start + line.len() - 4,
+            start + line.len() - 2,
+            start + line.len(),
+            text.len(),
+            text.len() + 10,
+        ] {
+            assert_eq!(
+                line_and_column(&text, offset),
+                counted(&text, offset),
+                "{offset}"
+            );
+        }
+        assert_eq!(line_and_column(&text, start + line.len()), (2, 60_001));
+    }
+
+    proptest! {
+        /// どのテキストのどの位置でも（文字の途中・テキストの外も）、行頭から数えた行と列と同じ
+        #[test]
+        fn line_and_column_match_counting_from_the_line_start(
+            pieces in proptest::collection::vec(0..PIECES.len(), 0..400),
+            at in 0usize..2_000,
+        ) {
+            let text: String = pieces.iter().map(|&piece| PIECES[piece]).collect();
+            let rope = Rope::from(text.as_str());
+            let offset = at % (text.len() + 2);
+            prop_assert_eq!(line_and_column(&rope, offset), counted(&rope, offset));
+        }
+    }
 
     #[test]
     fn status_shows_pending_keys_before_message() {
