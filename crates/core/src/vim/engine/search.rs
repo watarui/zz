@@ -122,14 +122,21 @@ impl Iterator for VimMatches<'_> {
 impl<'t> VimHaystack<'t> {
     fn new(text: Cow<'t, str>, regex: Regex) -> Self {
         let len = text.len();
-        let text = if text.ends_with('\n') {
-            text
-        } else {
-            // 番兵の改行の分も先に取る（写してから足すと、足すときにもう 1 回写し直す）
-            let mut owned = String::with_capacity(len + 1);
-            owned.push_str(&text);
-            owned.push('\n');
-            Cow::Owned(owned)
+        let text = match text {
+            text if text.ends_with('\n') => text,
+            // 写しをもらったときは、それに足す（写しはちょうどの大きさなので、1 文字分だけ広げる）
+            Cow::Owned(mut owned) => {
+                owned.reserve_exact(1);
+                owned.push('\n');
+                Cow::Owned(owned)
+            }
+            // 借りたときは、番兵の改行の分も先に取って写す（写してから足すと、足すときにもう 1 回写し直す）
+            Cow::Borrowed(borrowed) => {
+                let mut owned = String::with_capacity(len + 1);
+                owned.push_str(borrowed);
+                owned.push('\n');
+                Cow::Owned(owned)
+            }
         };
         Self {
             text,
@@ -1062,17 +1069,33 @@ mod tests {
     }
 
     fn haystack_of<'t>(text: &'t str, pattern: &str, first_chunk: usize) -> VimHaystack<'t> {
+        VimHaystack {
+            first_chunk,
+            ..VimHaystack::new(Cow::Borrowed(text), regex_of(pattern))
+        }
+    }
+
+    fn regex_of(pattern: &str) -> Regex {
         let query = vim_query(
             pattern,
             Some(CaseSensitivity::Sensitive),
             case(false, false),
         )
         .expect("正しいパターン");
-        let regex = query.regex().expect("空でないパターン").clone();
-        VimHaystack {
-            first_chunk,
-            ..VimHaystack::new(Cow::Borrowed(text), regex)
-        }
+        query.regex().expect("空でないパターン").clone()
+    }
+
+    /// 写しをもらったテキスト（`whole` が写して返すもの）が改行で終わらなければ、その写しに番兵の改行を足す
+    /// （もう 1 度写さない。広げる余地があれば、同じ場所のまま）
+    #[test]
+    fn the_haystack_appends_the_sentinel_to_a_copy_it_owns() {
+        let mut copy = String::with_capacity(3);
+        copy.push_str("ab");
+        let at = copy.as_ptr();
+        let haystack = VimHaystack::new(Cow::Owned(copy), regex_of("a"));
+        assert!(matches!(&haystack.text, Cow::Owned(text) if text == "ab\n"));
+        assert_eq!(haystack.text.as_ptr(), at, "写し直した");
+        assert_eq!(haystack.len, 2);
     }
 
     /// 改行で終わるテキストは写さずに借り、終わらなければ写して番兵の改行を足す
