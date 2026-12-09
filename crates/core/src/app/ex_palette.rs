@@ -1,7 +1,8 @@
 //! Vim の `:` で開くパレットの候補と、選んだ候補ですること。
 //!
 //! 候補は次の順に並べる。
-//! 1. 打った Ex コマンドをそのまま実行（何か打っていて、一覧の行とそのまま同じでないとき）
+//! 1. 打った Ex コマンドをそのまま実行（何か打っていて、一覧の行とそのまま同じでないとき）。
+//!    一覧の行の名前か同じコマンドのほかの名前とそのまま同じなら、代わりにその行を先頭に出す（Enter で打ったとおりに走る）
 //! 2. Vim の `:` コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
@@ -88,14 +89,18 @@ impl ExPalette {
     pub fn items(&self, query: &str) -> Vec<ExItem> {
         let text = ex_text(query);
         let trimmed = text.trim();
-        let catalog = ex_catalog::matching(text);
-        // 一覧にそのまま一致するものがあれば、打ったものを実行する行は要らない（一覧の行を選べばよい）
-        let listed = catalog.iter().any(|entry| {
+        let mut catalog = ex_catalog::matching(text);
+        // 一覧の行の名前か同じコマンドのほかの名前にそのまま一致すれば、その行を先頭にし、打ったものを実行する行は
+        // 出さない（Enter でその行を選ぶ）。ほかの行の並びは変えない。することの違う近いコマンド（`set nowrap`）は
+        // 一致に数えず、打ったものを実行する行を出す
+        let listed = catalog.iter().position(|entry| {
             entry.argument.is_none() && (entry.name == trimmed || entry.aliases.contains(&trimmed))
         });
         let mut items = Vec::new();
-        if !trimmed.is_empty() && !listed {
-            items.push(ExItem::Run(trimmed.to_string()));
+        match listed {
+            Some(row) => items.push(ExItem::Catalog(catalog.remove(row))),
+            None if !trimmed.is_empty() => items.push(ExItem::Run(trimmed.to_string())),
+            None => {}
         }
         items.extend(catalog.into_iter().map(ExItem::Catalog));
         let needle = trimmed.to_lowercase();
@@ -125,6 +130,7 @@ pub fn ex_text(query: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vim::{ExCommand, Lines};
     use proptest::prelude::*;
 
     fn palette() -> ExPalette {
@@ -169,6 +175,39 @@ mod tests {
         assert_eq!(palette().items("e")[0], ExItem::Run("e".to_string()));
     }
 
+    fn catalog_names(items: &[ExItem]) -> Vec<&'static str> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                ExItem::Catalog(entry) => Some(entry.name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 一覧の行とそのまま同じ名前を打つと、その行が先頭に来て、ほかの行は一覧の順のまま続く。することの違う
+    /// 近いコマンド（`set nowrap`）を打つと、打ったものを実行する行が先頭で、一覧の行は同じ名前で探したときと同じに並ぶ
+    #[test]
+    fn an_exactly_typed_name_comes_first_and_the_rest_keeps_its_order() {
+        let palette = palette();
+        let set = catalog_names(&palette.items("set"));
+        let syntax = palette.items("set syntax");
+        assert!(matches!(syntax[0], ExItem::Catalog(entry) if entry.name == "set syntax"));
+        let rest: Vec<&str> = set
+            .iter()
+            .copied()
+            .filter(|name| *name != "set syntax")
+            .collect();
+        assert_eq!(catalog_names(&syntax[1..]), rest);
+        let nowrap = palette.items("set nowrap");
+        assert_eq!(nowrap[0], ExItem::Run("set nowrap".to_string()));
+        assert_eq!(catalog_names(&nowrap), set);
+        // 大文字小文字も見る: `bN` は前のタブ（`bp` の別名）で、`bn` ではない
+        assert!(matches!(palette.items("bN")[0], ExItem::Catalog(entry) if entry.name == "bp"));
+        // 行の番号だけの行（`10`）は、範囲として読むので一覧の全部が並ぶ。その中でも先頭に来る
+        assert!(matches!(palette.items("10")[0], ExItem::Catalog(entry) if entry.name == "10"));
+    }
+
     #[test]
     fn leading_colon_is_ignored() {
         assert_eq!(palette().items(":w"), palette().items("w"));
@@ -211,6 +250,97 @@ mod tests {
             Some(ExChoice::AppCommand(1))
         );
         assert_eq!(palette.choose("close", close + 1), None);
+    }
+
+    /// `typed` を打って Enter（先頭の行を選ぶ）を押したとき、打ったとおりのコマンドが走るか。
+    /// 渡すものが打ったものと同じ文字か、読んだ結果が同じコマンドなら走る（`write` を打って `w` を渡すのはよい）。
+    /// 走らなければ、何を打って何を選んだかの文
+    fn runs_as_typed(palette: &ExPalette, typed: &str) -> Result<(), String> {
+        let lines = Lines {
+            current: 0,
+            last: 20,
+            visual: None,
+            marks: Vec::new(),
+        };
+        let parse = |text: &str| ExCommand::parse(text, &lines).ok();
+        let expected = ex_text(typed).trim();
+        let submitted = match palette.choose(typed, 0) {
+            Some(ExChoice::Submit(submitted)) => submitted,
+            other => return Err(format!("{typed:?}: 先頭の行は {other:?}")),
+        };
+        let typed_command = parse(expected);
+        if submitted == expected || (typed_command.is_some() && parse(&submitted) == typed_command)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "{typed:?}（{typed_command:?}）: 先頭の行は {submitted:?}（{:?}）",
+                parse(&submitted)
+            ))
+        }
+    }
+
+    /// 一覧に載るどの名前（見せる名前・別名・近いコマンド）と、`:set` のオプションのどの書き方（`no` `inv` `!` `?`
+    /// `=値`、縮めた `se`）も、前後に空白を付けても `:` を付けても
+    fn typed_names() -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for entry in ex_catalog::EX_COMMANDS {
+            names.push(entry.name.to_string());
+            names.extend(entry.aliases.iter().map(ToString::to_string));
+            names.extend(entry.related.iter().map(ToString::to_string));
+        }
+        // `:set` のオプションの名前（`no` を除き、`=` より前）と、値を書くものか
+        let mut options: Vec<(String, bool)> = Vec::new();
+        for name in &names {
+            let Some(option) = name.strip_prefix("set ") else {
+                continue;
+            };
+            let (option, valued) = match option.split_once('=') {
+                Some((option, _)) => (option, true),
+                None => (option.strip_prefix("no").unwrap_or(option), false),
+            };
+            if !options.iter().any(|(known, _)| known == option) {
+                options.push((option.to_string(), valued));
+            }
+        }
+        for (option, valued) in options {
+            let forms = if valued {
+                ["=0", "=2", "=4", "=8", "=79", "?", ""]
+                    .map(|value| format!("{option}{value}"))
+                    .to_vec()
+            } else {
+                vec![
+                    option.clone(),
+                    format!("no{option}"),
+                    format!("inv{option}"),
+                    format!("{option}!"),
+                    format!("{option}?"),
+                ]
+            };
+            for form in forms {
+                names.push(format!("set {form}"));
+                names.push(format!("se {form}"));
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
+            .into_iter()
+            .flat_map(|name| [format!(":{name}"), format!("  {name} "), name])
+            .collect()
+    }
+
+    /// 一覧のどの名前・どの別名・`:set` のどの書き方をそのまま打って Enter を押しても、打ったとおりのコマンドが走る
+    /// （`:set syntax` で `:set wrap`、`:set nowrap` で折り返しが入る、`:10` で保存する、`:bN` で次のタブへ、
+    /// `:&&` でフラグを引き継がない、といった取り違えをしない）
+    #[test]
+    fn enter_on_an_exactly_typed_name_runs_what_was_typed() {
+        let palette = palette();
+        let wrong: Vec<String> = typed_names()
+            .iter()
+            .filter_map(|typed| runs_as_typed(&palette, typed).err())
+            .collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     fn query() -> impl Strategy<Value = String> {

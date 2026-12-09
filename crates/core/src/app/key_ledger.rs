@@ -492,9 +492,11 @@ impl Doc {
         let rows: Vec<Vec<String>> = EX_COMMANDS
             .iter()
             .map(|entry| {
+                // 同じコマンドのほかの名前と、することの違う近いコマンド（`:set nowrap`）を並べる
                 let aliases: Vec<String> = entry
                     .aliases
                     .iter()
+                    .chain(entry.related)
                     .map(|alias| code(&format!(":{alias}")))
                     .collect();
                 vec![

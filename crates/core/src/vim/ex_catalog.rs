@@ -1,7 +1,7 @@
 //! `:` を押したときに候補として並べる Ex コマンドの一覧と、その絞り込み。
 //!
 //! 読み取り（`ExCommand::parse`）が受け付けるものを、見せる名前と説明つきで並べる。
-//! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは Shell）。
+//! 一覧にないものも打てば実行できる（候補の先頭に「そのまま実行」を出すのは `app::ex_palette`）。
 //! キーの台帳（`app::key_ledger`）もこの一覧を並べ、Neovim との関係（[`ExEntry::origin`]）を出す。
 
 use super::keymap::Origin;
@@ -11,8 +11,11 @@ use super::keymap::Origin;
 pub struct ExEntry {
     /// 見せる名前（`:` のあと）。範囲や引数の書き方の例を含めてよい
     pub name: &'static str,
-    /// 探すときに一致させるほかの名前（`buffers` など）
+    /// 同じコマンドのほかの名前（`buffers` など）。探すときに一致させ、そのまま打てばこの行を選ぶ
     pub aliases: &'static [&'static str],
+    /// 探すときに一致させる、することの違う近いコマンド（`set nowrap` `&&` など）。そのまま打っても
+    /// この行は選ばず、打ったものを実行する（[`Self::name`] を実行すると、打ったものと違うことをするため）
+    pub related: &'static [&'static str],
     /// 説明（英語。Shell が今の言語に訳す）
     pub description: &'static str,
     /// 続けて引数を打つもの（選んでも実行せず、名前を入力欄に入れる）
@@ -37,6 +40,11 @@ impl ExEntry {
             ..self
         }
     }
+
+    /// することの違う近いコマンド（[`Self::related`]）
+    const fn with_related(self, related: &'static [&'static str]) -> Self {
+        Self { related, ..self }
+    }
 }
 
 const fn entry(
@@ -47,6 +55,7 @@ const fn entry(
     ExEntry {
         name,
         aliases,
+        related: &[],
         description,
         argument: None,
         origin: Origin::Neovim,
@@ -62,6 +71,7 @@ const fn with_argument(
     ExEntry {
         name,
         aliases,
+        related: &[],
         description,
         argument: Some(argument),
         origin: Origin::Neovim,
@@ -185,36 +195,42 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     ),
     entry(
         "set wrap",
-        &["set nowrap"],
+        &[],
         crate::text!("Wrap lines (nowrap to turn off)"),
-    ),
+    )
+    .with_related(&["set nowrap"]),
     entry(
         "set number",
-        &["set nu", "set nonumber"],
+        &["set nu"],
         crate::text!("Show line numbers (nonumber to hide)"),
-    ),
+    )
+    .with_related(&["set nonumber"]),
     entry(
         "set list",
-        &["set nolist"],
+        &[],
         crate::text!("Show invisible characters (nolist to hide)"),
-    ),
+    )
+    .with_related(&["set nolist"]),
     entry(
         "set table",
-        &["set notable"],
+        &[],
         crate::text!("Show CSV / TSV as a table (notable for the text view)"),
     )
+    .with_related(&["set notable"])
     .own(crate::text!("Switches CSV / TSV to the table view of zz")),
     entry(
         "set preview",
-        &["set nopreview"],
+        &[],
         crate::text!("Show Markdown as a preview (nopreview for the text)"),
     )
+    .with_related(&["set nopreview"])
     .own(crate::text!("Switches Markdown to the preview of zz")),
     entry(
         "set syntax",
-        &["set syn", "set nosyntax"],
+        &["set syn"],
         crate::text!("Syntax highlighting (nosyntax to turn off)"),
     )
+    .with_related(&["set nosyntax"])
     .own(crate::text!(
         "Turns the highlighting of zz on and off for the tab (large text opens without it). In Neovim, syntax names the syntax file"
     )),
@@ -289,14 +305,16 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     ),
     entry(
         "&",
-        &["&&"],
+        &[],
         crate::text!("Repeat the last replace (&& keeps the flags)"),
-    ),
+    )
+    .with_related(&["&&"]),
     entry(
         "set ignorecase",
-        &["set ic", "set noic", "set smartcase", "set scs"],
+        &["set ic"],
         crate::text!("Ignore case in search (noic to match case)"),
-    ),
+    )
+    .with_related(&["set noic", "set smartcase", "set scs"]),
     entry("set tabstop=4", &["set ts=4"], crate::text!("Tab width")),
     entry(
         "set shiftwidth=4",
@@ -325,7 +343,12 @@ pub fn matching(text: &str) -> Vec<&'static ExEntry> {
     let hits = |candidate: &str| candidate.to_lowercase().starts_with(&name);
     EX_COMMANDS
         .iter()
-        .filter(|entry| hits(entry.name) || entry.aliases.iter().any(|alias| hits(alias)))
+        .filter(|entry| {
+            std::iter::once(&entry.name)
+                .chain(entry.aliases)
+                .chain(entry.related)
+                .any(|candidate| hits(candidate))
+        })
         .collect()
 }
 
@@ -386,7 +409,7 @@ mod tests {
         assert_eq!(commands("3,5d"), commands("d"));
     }
 
-    /// 引数を続けないコマンドは、見せる名前でも、ほかの名前でも、打てば実行できる（読み取りが受け付ける）
+    /// 引数を続けないコマンドは、見せる名前でも、ほかの名前でも、近いコマンドでも、打てば実行できる（読み取りが受け付ける）
     #[test]
     fn every_name_without_an_argument_runs() {
         let lines = super::super::ex::Lines {
@@ -396,7 +419,10 @@ mod tests {
             marks: Vec::new(),
         };
         for entry in EX_COMMANDS.iter().filter(|entry| entry.argument.is_none()) {
-            for name in std::iter::once(&entry.name).chain(entry.aliases) {
+            let names = std::iter::once(&entry.name)
+                .chain(entry.aliases)
+                .chain(entry.related);
+            for name in names {
                 assert!(
                     super::super::ex::ExCommand::parse(name, &lines).is_ok(),
                     "{name} ({})",

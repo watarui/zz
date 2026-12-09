@@ -51,6 +51,10 @@ pub use label_jump::{JumpTarget, Label};
 pub use state::Settings;
 pub use undo_groups::{StepCut, UndoGroups};
 
+/// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）
+#[cfg(test)]
+pub(crate) use ex::{ExCommand, Lines};
+
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
