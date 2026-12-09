@@ -202,6 +202,45 @@ fn colon_tabstyle_cycles_or_chooses_a_style(cx: &mut TestAppContext) {
     assert_eq!(host.config_writes(), []);
 }
 
+/// スタイルを変えたことは `debug` の行に、新しいスタイルと何で変えたか（コマンド・設定）を書く。
+/// 設定のスタイルが変わっても、今出ているスタイルと同じなら書かない
+#[gpui_kit::test]
+fn a_style_change_is_logged_with_what_changed_it(cx: &mut TestAppContext) {
+    let (host, session) = long_names(3);
+    host.write_config("");
+    let (_workspace, cx) = open(cx, &host, Some(session));
+    let lines = crate::test_support::capture_log(|| {
+        act(cx, CycleTabStyle);
+        host.write_config("[window]\ntab_style = \"minimal\"\n");
+        reload_settings(cx);
+        act(cx, CycleTabStyle);
+        host.write_config("[window]\ntab_style = \"full\"\n");
+        reload_settings(cx);
+    });
+    let texts: Vec<(log::Level, &str)> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("tabs.style_changed"))
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (
+                log::Level::Debug,
+                "tabs.style_changed style=flexible by=command"
+            ),
+            (
+                log::Level::Debug,
+                "tabs.style_changed style=minimal by=config"
+            ),
+            (
+                log::Level::Debug,
+                "tabs.style_changed style=full by=command"
+            ),
+        ]
+    );
+}
+
 /// 設定ファイルの値を変えると、読み直しで変わる
 #[gpui_kit::test]
 fn reloading_the_settings_changes_the_style(cx: &mut TestAppContext) {

@@ -158,6 +158,7 @@ impl Workspace {
 
     /// タブバーのスタイルを `style` にする（`:tabstyle minimal`。このウインドウの間だけ）
     pub(super) fn choose_tab_style(&mut self, style: TabStyle, cx: &mut Context<Self>) {
+        log::debug!("tabs.style_changed style={} by=command", style.name());
         self.tab_bar.style = Some(style);
         self.show_info(&message!("Tab bar style: {}", style.name()), cx);
         cx.notify();
@@ -167,6 +168,9 @@ impl Workspace {
     /// （設定ファイルを書き換えたのに何も変わらない、とならないように。ほかの項目だけを変えたときは残す）
     pub(super) fn follow_tab_style(&mut self, reloaded: TabStyle) {
         if reloaded != self.config.window.tab_style {
+            if self.tab_style() != reloaded {
+                log::debug!("tabs.style_changed style={} by=config", reloaded.name());
+            }
             self.tab_bar.style = None;
         }
     }

@@ -22,7 +22,7 @@ use crate::actions::{
     OpenLog, OpenRecent, OpenSettings, SelectTab1, SelectTab2, SelectTab5, TogglePin,
 };
 use crate::host::memory::MemoryHost;
-use crate::test_support::{keys, settle_frames};
+use crate::test_support::{capture_log, keys, settle_frames};
 
 // ---- 選ぶ ----
 
@@ -201,6 +201,50 @@ fn closing_others_with_one_tab_to_confirm_names_that_tab(cx: &mut TestAppContext
     cx.simulate_prompt_answer("Close");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [3]);
+}
+
+/// 閉じる前に尋ねたことは、失うタブの数と失うものの種類だけを `debug` の行に書き、答えも書く。
+/// タブの名前（無題のタブの中身の始め）は書かない
+#[gpui_kit::test]
+fn the_close_prompt_logs_the_count_the_loss_and_the_answer(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(
+        vec![
+            untitled(1, "secret memo"),
+            untitled(2, "secret note"),
+            untitled(3, ""),
+        ],
+        3,
+    );
+    let (workspace, cx) = open(cx, &host, Some(session));
+    let lines = capture_log(|| {
+        act(cx, CloseOtherTabs);
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        act(cx, SelectTab1);
+        act(cx, CloseTab);
+        cx.simulate_prompt_answer("Close");
+        cx.run_until_parked();
+    });
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    let texts: Vec<(log::Level, &str)> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("tabs.close_"))
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (log::Level::Debug, "tabs.close_asked count=2 loss=several"),
+            (log::Level::Debug, "tabs.close_answered close=false"),
+            (log::Level::Debug, "tabs.close_asked count=1 loss=untitled"),
+            (log::Level::Debug, "tabs.close_answered close=true"),
+        ]
+    );
+    assert!(
+        lines.iter().all(|line| !line.text.contains("secret")),
+        "{lines:#?}"
+    );
 }
 
 #[gpui_kit::test]
