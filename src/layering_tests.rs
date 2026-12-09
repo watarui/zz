@@ -159,6 +159,39 @@ fn modules_use_only_lower_layers() {
     );
 }
 
+/// 外界の層のうち、外界への入口（`host`）を通してだけ使うもの。層の決まりだけでは、`host` より上の層からも使えてしまう
+const BEHIND_HOST: &[&str] = &["git"];
+
+#[test]
+fn only_the_host_uses_modules_behind_it() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut violations = Vec::new();
+    let mut seen = BTreeSet::new();
+    for module in production_modules(&src) {
+        for file in files_of(&src, &module) {
+            for (line, used) in crate_references(&production_code(&file)) {
+                if !BEHIND_HOST.contains(&used.as_str()) || module == used {
+                    continue;
+                }
+                seen.insert(module.clone());
+                if module != "host" {
+                    let file = file.strip_prefix(&src).unwrap_or(&file).display();
+                    violations.push(format!("{file}:{line}: {module} → {used}"));
+                }
+            }
+        }
+    }
+    assert!(
+        seen.contains("host"),
+        "host が使っていることを拾えていない: {seen:?}"
+    );
+    assert!(
+        violations.is_empty(),
+        "{BEHIND_HOST:?} は host を通して使う:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// 宣言をたどると、テストのモジュール（`ui_tests` など）のファイルは入らず、入れ子のモジュールは入る
 #[test]
 fn module_files_follow_declarations_but_not_tests() {
