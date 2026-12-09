@@ -19,7 +19,9 @@ use super::super::DocumentView;
 use super::{count_close_requests, message, open, open_in, show, text, without_vim};
 use crate::actions::{FindNext, OpenFind, OpenReplace, TogglePreview};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
+use crate::test_support::{
+    LogLine, act, capture_log, clipboard, keys, press, primary, set_clipboard,
+};
 use zz_core::text::TextSource as _;
 
 const NOTES: &str = "# Title\n\nSome *text*.\n";
@@ -188,6 +190,41 @@ fn keys_scroll_the_preview(cx: &mut TestAppContext) {
     assert!(page.0 > line.0 + 3, "{line:?} {page:?}");
     keys(cx, "k");
     assert!(scroll_top(&view, cx) < page);
+}
+
+/// プレビューのキーの Event → Effect の行（`preview.handled`）: 打ったキーは trace の行にだけ書く。読み進めるキー
+/// （スクロール）は debug に書かず、ほかの依頼（`q` でテキストに戻る）は、キーを書かずに依頼だけを debug に書く
+#[gpui_kit::test]
+fn preview_keys_are_logged_at_debug_only_without_the_key(cx: &mut TestAppContext) {
+    let handled = |lines: &[LogLine], level: log::Level| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.level == level && line.text.starts_with("preview.handled "))
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let (view, cx) = open(cx, "a.md", &long_notes(50), |_| {});
+    press(cx, toggle_key());
+    let scrolled = capture_log(|| keys(cx, "j"));
+    assert_eq!(handled(&scrolled, log::Level::Debug), Vec::<String>::new());
+    let trace = handled(&scrolled, log::Level::Trace);
+    assert!(
+        matches!(trace.as_slice(), [text] if text.contains("Char('j')")
+            && text.ends_with("-> Handled([Scroll(Down(Line))])")),
+        "{scrolled:#?}"
+    );
+    let left = capture_log(|| keys(cx, "q"));
+    assert!(!previews(&view, cx));
+    assert_eq!(
+        handled(&left, log::Level::Debug),
+        ["preview.handled key -> [Leave]"]
+    );
+    let trace = handled(&left, log::Level::Trace);
+    assert!(
+        matches!(trace.as_slice(), [text] if text.contains("Char('q')")
+            && text.ends_with("-> Handled([Leave])")),
+        "{left:#?}"
+    );
 }
 
 /// 窓の `position` でホイールを下へ 3 行回したあとのスクロールの位置（先頭から回す）

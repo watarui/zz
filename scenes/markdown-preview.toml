@@ -61,6 +61,10 @@ keys = "?"
 [[step]]
 wait_log = "key_guide.overview_opened by=preview_key"
 
+# スクロール以外の依頼（キーガイド）は、打ったキーを書かずに debug の行に出る
+[[step]]
+log = "preview.handled key -> ["
+
 [[step]]
 wait_log = "key_guide.band_placed at=Bottom cursor_row_covered=false overview=true"
 

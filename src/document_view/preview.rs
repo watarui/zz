@@ -756,10 +756,25 @@ impl DocumentView {
             return false;
         };
         let leader = crate::registry::leader(&self.config);
-        let effects = match pane.update(cx, |pane, _| pane.keys.handle(input, &leader)) {
+        let reaction = pane.update(cx, |pane, _| pane.keys.handle(input, &leader));
+        // Event → Effect の行（`preview.handled`）: 打ったキーは trace の行にだけ書く。debug には、スクロール
+        // 以外の依頼が返ったときだけ、キーを書かずに依頼を書く（読み進めるキーは打つたびに来る）
+        if let Some(key) = crate::logger::shape_at(log::Level::Trace, &input) {
+            log::trace!(
+                "preview.handled {key} -> {}",
+                crate::logger::shape(&reaction)
+            );
+        }
+        let effects = match reaction {
             Reaction::Handled(effects) => effects,
             Reaction::PassThrough => return false,
         };
+        if effects
+            .iter()
+            .any(|effect| !matches!(effect, PreviewEffect::Scroll(_)))
+        {
+            log::debug!("preview.handled key -> {}", crate::logger::shape(&effects));
+        }
         self.clear_notice();
         for effect in effects {
             match effect {
