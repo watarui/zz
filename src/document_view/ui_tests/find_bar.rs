@@ -19,7 +19,7 @@ use super::{
     text_cursor, without_vim,
 };
 use crate::actions::OpenFind;
-use crate::test_support::{click, render, set_clipboard};
+use crate::test_support::{LogLine, capture_log, click, render, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）
 pub(super) fn replace_key() -> &'static str {
@@ -797,5 +797,39 @@ fn replace_all_in_a_read_only_tab_does_not_claim_to_have_replaced(cx: &mut TestA
     assert_eq!(
         message(&view, cx),
         ("Cannot edit: the tab is read-only".to_string(), true)
+    );
+}
+
+// MARK: ログ
+
+/// Event → Effect の行（`find_bar.handled`）のうち、`level` の細かさのもの（書いた順）
+fn handled_at(lines: &[LogLine], level: log::Level) -> Vec<&str> {
+    lines
+        .iter()
+        .filter(|line| line.level == level && line.text.starts_with("find_bar.handled "))
+        .map(|line| line.text.as_str())
+        .collect()
+}
+
+/// Event → Effect の行（`find_bar.handled`）の細かさ: 開く（`Show`）は debug に書き、打つたびに来る検索語の変化
+/// （`PatternChanged`）は trace にだけ書く
+#[gpui_kit::test]
+fn showing_the_bar_is_logged_at_debug_and_typing_only_at_trace(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, "a.txt", "one two\nthree two\n", |_| {});
+    let shown = capture_log(|| open_find(cx));
+    let debug = handled_at(&shown, log::Level::Debug);
+    assert_eq!(debug.len(), 1, "{shown:#?}");
+    assert!(
+        debug[0].starts_with("find_bar.handled Show -> ["),
+        "{shown:#?}"
+    );
+    let typed = capture_log(|| keys(cx, "two"));
+    assert_eq!(handled_at(&typed, log::Level::Debug), Vec::<&str>::new());
+    let trace = handled_at(&typed, log::Level::Trace);
+    assert!(
+        trace
+            .iter()
+            .any(|text| text.starts_with("find_bar.handled PatternChanged(\"two\") -> [")),
+        "{typed:#?}"
     );
 }

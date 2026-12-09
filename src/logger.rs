@@ -157,26 +157,12 @@ const CUT: &str = "…(cut)";
 ///
 /// 上限（[`SHAPE_LIMIT`]）を超えた所で書式を止めるので、行ごとの `Vec` や 2 万個の範囲の残りの Debug は作らない。
 /// 切るのは文字の境目で、切ったら [`CUT`] を付ける。改行は `\n`・`\r` と書いて 1 行にする
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Event → Effect の行に掛ける口を先に作った。呼ぶ側はまだない（テストは使う）"
-    )
-)]
 pub fn shape(value: &impl std::fmt::Debug) -> String {
     shape_within(value, SHAPE_LIMIT)
 }
 
 /// その細かさの行を書くときだけ [`shape`] を作る（書かないなら `None` で、Debug を作らない）。Event は `handle` に
 /// 渡すと無くなるので、渡す前に形を取っておく
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Event → Effect の行に掛ける口を先に作った。呼ぶ側はまだない（テストは使う）"
-    )
-)]
 pub fn shape_at(level: Level, value: &impl std::fmt::Debug) -> Option<String> {
     log::log_enabled!(level).then(|| shape(value))
 }

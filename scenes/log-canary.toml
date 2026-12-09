@@ -75,6 +75,9 @@ keys = "<Esc>"
 [[step]]
 wait_log = "find_bar.closed"
 
+[[step]]
+log = "find_bar.handled"
+
 # Ex の引数（置換・開けないファイル・知らないコマンド・フォルダ・レジスタ・:g と :normal）
 [[step]]
 keys = ":s/ZZCANARY/ZZCANARYB/<CR>"

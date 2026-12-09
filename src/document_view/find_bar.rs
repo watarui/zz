@@ -19,7 +19,9 @@
 //!
 //! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（断らなかったか断ったか）は、`find_bar.` で始まる debug の
 //! ログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。書くのは件数・行と列・欄やボタンの名前だけで、
-//! 検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が変わって一致を選び直すときは書かない
+//! 検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が変わって一致を選び直すときは書かない。
+//! 状態機械に渡した Event と返った Effect は `find_bar.handled` の行に書く（検索語・置換文字列は伏せた形。打つたびに
+//! 来るものは trace だけ。[`FindBarView::handle_logged`]）
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -306,7 +308,7 @@ impl FindBarView {
         let effects = {
             let state = editor.read(cx);
             let source = SharedSource::new(state.text(), copy, generation);
-            self.machine.handle(event, &source, state.selected_range())
+            self.handle_logged(event, &source, state.selected_range())
         };
         let mut bar_effects = Vec::new();
         for effect in effects {
@@ -344,7 +346,7 @@ impl FindBarView {
         let mut bar_effects = Vec::new();
         // 選んだ所（数えた結果を渡すときの選択。一致を選んだら、その一致）
         let mut selected = selection.clone();
-        for effect in self.machine.handle(event, text, selection) {
+        for effect in self.handle_logged(event, text, selection) {
             match effect {
                 FindEffect::FocusField(field) => self.focus_field(field, window, cx),
                 FindEffect::Beep => {}
@@ -366,11 +368,42 @@ impl FindBarView {
                         generation,
                         matches,
                     };
-                    let _none = self.machine.handle(counted, text, selected.clone());
+                    let _none = self.handle_logged(counted, text, selected.clone());
                 }
             }
         }
         bar_effects
+    }
+
+    /// 状態機械に起きたことを渡し、Event → Effect の行（`find_bar.handled`）を書く。打つたび・テキストや選択が
+    /// 変わるたび・数え終わったときに来るもの（[`LoggedEvent::Quiet`]）は trace だけ、ほかは debug。Event は渡すと
+    /// 無くなるので、形は渡す前に取る（書かない細かさなら作らない）
+    fn handle_logged<T: TextSource + ?Sized>(
+        &mut self,
+        event: FindEvent<'_>,
+        text: &T,
+        selection: Range<usize>,
+    ) -> Vec<FindEffect> {
+        let quiet = LoggedEvent::of(&event) == LoggedEvent::Quiet;
+        let level = if quiet {
+            log::Level::Trace
+        } else {
+            log::Level::Debug
+        };
+        let shown = crate::logger::shape_at(level, &event);
+        let effects = self.machine.handle(event, text, selection);
+        match shown {
+            Some(event) if quiet => log::trace!(
+                "find_bar.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            Some(event) => log::debug!(
+                "find_bar.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            None => {}
+        }
+        effects
     }
 
     /// 検索語（プレビューの `n` が、まだ何も探していないときにバーを開くのに読む）
