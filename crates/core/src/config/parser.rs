@@ -67,16 +67,7 @@ pub struct ParseOutcome {
 ///
 /// TOML として壊れている場合だけ [`ConfigError::Syntax`] を返す。
 pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
-    let root: Table = text.parse().map_err(|error: toml::de::Error| {
-        let (line, column) = error
-            .span()
-            .map_or((0, 0), |span| line_and_column(text, span.start));
-        ConfigError::Syntax {
-            message: error.message().to_string(),
-            line,
-            column,
-        }
-    })?;
+    let root = table(text)?;
 
     let mut reader = Reader::default();
     let mut config = AppConfig::default();
@@ -436,6 +427,24 @@ fn some<T>(
 }
 
 /// バイトオフセットを 1 始まりの行と列（文字数）にする
+/// 設定ファイルの文字列を TOML の表として読む（値はまだ確かめない）
+///
+/// # Errors
+///
+/// TOML として壊れている場合は [`ConfigError::Syntax`]（壊れている所の行と桁つき）
+pub(super) fn table(text: &str) -> Result<Table, ConfigError> {
+    text.parse().map_err(|error: toml::de::Error| {
+        let (line, column) = error
+            .span()
+            .map_or((0, 0), |span| line_and_column(text, span.start));
+        ConfigError::Syntax {
+            message: error.message().to_string(),
+            line,
+            column,
+        }
+    })
+}
+
 fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
     let before = text.get(..offset).unwrap_or(text);
     let line = before.matches('\n').count() + 1;
