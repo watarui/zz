@@ -60,6 +60,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "検索のオフセットの後ろの `;` は、見つけた一致からさらに探す（`/foo/;/bar` は次の foo の後ろの bar へ）",
     ),
     (
+        "A `g^` that does not move (the cursor is already on the first non-blank) sets the column that `j` and `k` keep to the start of the line (on a of `    abc` with a longer line below: `g^j` lands at the start of the line below)",
+        "動かない `g^`（カーソルがもう最初の空白でない文字にある）は、`j` `k` で保つ列を行頭にする（下に長い行がある `    abc` の a の上で `g^j` は下の行の行頭へ）",
+    ),
+    (
         "A backwards range (`:3,1d` in a 3-line text, `:2,$>` in a one-line text) asks whether to swap it (y/n) and takes the next key as the answer (y swaps and runs it; `:2,$>` still has no line 2, so E16)",
         "後ろ向きの範囲（3 行のテキストで `:3,1d`、1 行のテキストで `:2,$>`）を打つと、入れ替えてよいか（y/n）を聞き、次に打つキーを答えにする（y なら入れ替えて実行する。`:2,$>` は入れ替えても 2 行目がないので E16）",
     ),
@@ -637,8 +641,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Encoding for saving", "保存する文字コード"),
     ("End of the screen line", "段の最後の文字"),
     (
-        "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost",
-        "Neovim と違う結果になる（同じキーで d を消し、1 行目は `ab c`）。前の行の元の文字が消えることがある",
+        "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost. The same goes for a count (`3R`), which retypes these keys when leaving Replace mode",
+        "Neovim と違う結果になる（同じキーで d を消し、1 行目は `ab c`）。前の行の元の文字が消えることがある。回数付き（`3R`）も同じ（置換モードを抜けるときにこれらのキーを打ち直す）",
     ),
     (
         "Enter in Insert mode (the line break and the kept indent) is what the editor component (an upstream library) does. Removing the blanks would mean rebuilding Enter in zz",
@@ -1117,6 +1121,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Looked up per place (Ctrl-R does nothing in Visual)",
         "場所ごとに引く（Visual の Ctrl-R は何もしない）",
+    ),
+    (
+        "Looks like a quirk of Neovim: when `g^` moves, Neovim also keeps the column it moved to",
+        "Neovim の癖とみている: `g^` で動いたときは、Neovim も動いた先の列を保つ",
     ),
     (
         "Losing what you copied when nothing was deleted is a loss. One rule then covers d and c: nothing deleted, registers unchanged",
@@ -2568,6 +2576,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`g0` `g^` `g$` go to the start, the first non-blank and the end of the screen row. Without wrapping, they use the columns shown on the screen (after scrolling sideways)",
         "`g0` `g^` `g$` は、段の先頭・最初の空白でない文字・最後へ動く。折り返さないときは、画面に見えている列を使う（横にスクロールしたあとの列）",
+    ),
+    (
+        "`g^` keeps the column of the cursor whether it moves or not (the same keys land on the 5th character of the line below)",
+        "`g^` は、動いても動かなくてもカーソルの列を保つ（同じキーは下の行の 5 文字目へ）",
     ),
     (
         "`gc` and `gcc` use the `commentstring` of the file type, which may be a block comment: each line is wrapped in `<!-- -->` in Markdown and HTML, and in `/* */` in CSS. With no `commentstring`, `gc` warns",

@@ -1091,7 +1091,14 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
                 && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_));
             let on_failure = column_on_failure(&vim, key);
             let before_shift = shifts_lines(&vim, key).then(|| remembered_column(&vim));
+            let screen_line_start_from =
+                screen_line_start(&vim, key).then(|| vim.selection.clone());
             vim.keys(key);
+            // `g^` で動かなかったのに、保ちたい列が 0 でない（[`Skip::ScreenLineStartInPlace`]）
+            let in_place = screen_line_start_from.is_some_and(|from| {
+                from == vim.selection && remembered_column(&vim) != DisplayColumn::At(0)
+            });
+            known = known.or(in_place.then_some(Skip::ScreenLineStartInPlace));
             failed_before = vim.vim.failed;
             let failed = on_failure
                 .is_some_and(|on_failure| vim.vim.failed && kept_column_differs(&vim, on_failure));
@@ -1679,6 +1686,15 @@ fn replaced_by_comment(before: &[&str], after: &[&str]) -> Option<RangeInclusive
         .take_while(|&line| blank(line))
         .last();
     Some(start.unwrap_or(first)..=end.unwrap_or(last))
+}
+
+/// 次に `key` を打つと、Normal か Visual のモーションの `g^`（オペレータのあとは除く。[`Skip::ScreenLineStartInPlace`]）
+fn screen_line_start(vim: &Harness, key: &str) -> bool {
+    let pending = &vim.vim.pending;
+    key == "^"
+        && matches!(vim.vim.mode, Mode::Normal | Mode::Visual(_))
+        && pending.operator.is_none()
+        && pending.continuation == Some(Continuation::Lead(Lead::G))
 }
 
 /// `j` `k` で保ちたい列（決めていなければカーソルの列）
@@ -2319,9 +2335,15 @@ fn put_kind(vim: &Harness, how: RegisterInsert, name: char) -> Option<RegisterKi
 /// - 行頭から前の行へ戻った `Ctrl-W` `Ctrl-U` のすぐあとの消すキーと、空白だけの行へ戻る消すキー（`Ctrl-W`
 ///   `Ctrl-U` か、それを打ったあとの Backspace）（[`Skip::WordEraseCombination`]。Neovim は前の行へ戻ると
 ///   replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる。前の行へ戻るキーそのものと、
-///   Backspace だけで戻るのは比べる）
+///   Backspace だけで戻るのは比べる）。回数が 3 以上の置換モード（`3R`）で `Ctrl-W` `Ctrl-U` を打ってから抜ける Esc も
+///   （どちらも抜けるときに打ったキーを打ち直し、2 回目の打ち直しの `Ctrl-W` `Ctrl-U` が前の行へ戻ったあとの消すキーで
+///   違う。差分テストの seed 7 で見つけた `3R<C-u><Tab><BS><Esc>`。回数が 2 の形は比べて同じ）
 fn replace_quirk(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
     let erases = erases(key);
+    let counted = matches!(&vim.vim.mode, Mode::Replace(replace) if replace.count > 2);
+    if key == "<Esc>" && counted && typed.replace.word_erased {
+        return Some(Skip::WordEraseCombination);
+    }
     if erases && typed.replaced_char {
         Some(Skip::ReplaceAfterChar)
     } else if erases
@@ -2579,6 +2601,7 @@ fn every_skip_has_a_case() {
             Skip::FailedMotion => ("|a\nbcd", "$bj"),
             Skip::ReplaceAfterChar => ("|abc", "rQlRZ<BS><BS>"),
             Skip::WordEraseCombination => (" | ", "R<CR><C-w><BS>"),
+            Skip::ScreenLineStartInPlace => ("  |ab\n0123", "g^j"),
             Skip::ShiftCommandColumn => ("  a|bc", ":<<CR>"),
             Skip::ChangedNothing => ("|\nab", "CZ<Esc>p"),
             Skip::BracketObjectPastTheLine => ("|x\n(a)", "di("),
@@ -2997,6 +3020,8 @@ fn only_replace_quirks_are_skipped() {
         ("ab cd| ef", "R<CR><C-w><BS><Esc>"),
         (" | ", "R<CR><C-w><BS><Esc>"),
         ("   | ", "R<CR><BS><C-u><Esc>"),
+        // 回数が 3 以上の `R` で `Ctrl-U` を打って抜ける（seed 7 × 1500）
+        ("0x1f\n  <i>t</i> , |foo.bar", "3R<C-u><Tab><BS><Esc>"),
     ] {
         assert_eq!(
             skipped(marked, keys),

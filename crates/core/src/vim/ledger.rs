@@ -196,8 +196,12 @@ pub enum Skip {
     /// 置換モードで、`r` のあとの `R` で消すキー。Neovim は `r` の replace stack を残していて、打っていない文字を変える
     ReplaceAfterChar,
     /// 置換モードで、`Ctrl-W` `Ctrl-U` で行頭から前の行へ戻った直後に消す・`Ctrl-W` `Ctrl-U` がからんで空白だけの
-    /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる
+    /// 行へ戻る。Neovim は前の行へ戻ると replace stack がずれ、そのあとに消すと元の文字や空白だけの行の扱いが変わる。
+    /// 回数が 3 以上の置換モード（`3R`）で `Ctrl-W` `Ctrl-U` を打ってから抜けるときも（抜けるときに打ち直した分で起きる）
     WordEraseCombination,
+    /// カーソルがもう行（折り返さないので画面の行も同じ）の最初の空白でない文字にあって動かない `g^`（Normal・Visual）。
+    /// Neovim は `j` `k` で保ちたい列を 0 にする（動いたときは zz と同じく今の列）
+    ScreenLineStartInPlace,
     /// Ex の `:>` `:<` のあと。Neovim はカーソルを最初の空白でない文字へ動かすが、`j` `k` で保ちたい列は打つ前のまま
     ShiftCommandColumn,
     /// 消すものがない `c`（空の行の `C` `ciw` など）のあとに貼る。Neovim はレジスタを空にする
@@ -278,6 +282,7 @@ impl Skip {
         Self::FailedMotion,
         Self::ReplaceAfterChar,
         Self::WordEraseCombination,
+        Self::ScreenLineStartInPlace,
         Self::ShiftCommandColumn,
         Self::ChangedNothing,
         Self::BracketObjectPastTheLine,
@@ -676,7 +681,7 @@ pub const NOTES: &[Note] = &[
             "In Replace mode (`R`), erasing right after `Ctrl-W` or `Ctrl-U` goes back to the line above, or erasing back to a line with only blanks with `Ctrl-W` or `Ctrl-U` (or with Backspace after them), may turn original characters into spaces (on the space after d of `ab cd ef`: `R<CR><C-w><BS><Esc>` turns d into a space, leaving `ab c` and a space on line 1)"
         ),
         crate::text!(
-            "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost"
+            "Ends up unlike Neovim (the same keys delete d, leaving `ab c` on line 1). An original character on the line above may be lost. The same goes for a count (`3R`), which retypes these keys when leaving Replace mode"
         ),
         skipped(Skip::WordEraseCombination),
         crate::text!(
@@ -684,6 +689,20 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(REPLACE_MODE),
+    differs(
+        &["g^"],
+        crate::text!(
+            "A `g^` that does not move (the cursor is already on the first non-blank) sets the column that `j` and `k` keep to the start of the line (on a of `    abc` with a longer line below: `g^j` lands at the start of the line below)"
+        ),
+        crate::text!(
+            "`g^` keeps the column of the cursor whether it moves or not (the same keys land on the 5th character of the line below)"
+        ),
+        skipped(Skip::ScreenLineStartInPlace),
+        crate::text!(
+            "Looks like a quirk of Neovim: when `g^` moves, Neovim also keeps the column it moved to"
+        ),
+    )
+    .on(&[Row::after(G, '^')]),
     differs(
         &[":>", ":<"],
         crate::text!(
