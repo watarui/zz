@@ -18,6 +18,7 @@ use super::{count_close_requests, message, open, open_in, show, text, without_vi
 use crate::actions::{FindNext, OpenFind, OpenReplace, TogglePreview};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, clipboard, keys, press, primary, set_clipboard};
+use zz_core::text::TextSource as _;
 
 const NOTES: &str = "# Title\n\nSome *text*.\n";
 
@@ -446,4 +447,140 @@ fn the_code_highlighter_is_kept_until_the_theme_changes(cx: &mut TestAppContext)
     let dark = made(cx);
     assert!(!Arc::ptr_eq(&light, &dark));
     assert!(Arc::ptr_eq(&dark, &made(cx)));
+}
+
+/// 次のフレームの仕事を動かしてから描くのを、数フレーム繰り返す（プレビューを開いたときの位置へ送るのは、一覧を
+/// 配置したあと。`settle_frames` は使わない: プレビューの間は下に隠したエディタのカーソルが描き直しを頼み続ける）
+fn frames(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// カーソルの行（0 始まり）
+fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        crate::rope_text::RopeText(state.text()).line_of(state.cursor())
+    })
+}
+
+/// プレビューのブロック `ix` の頭が、見えている所の上からどれだけ下にあるかと、一覧の項目の数。送り終えるまで描いて
+/// から読む
+fn item_top(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    ix: usize,
+) -> (Option<f32>, usize) {
+    frames(cx);
+    cx.update(|_, cx| {
+        let super::super::Body::Preview(pane) = &view.read(cx).body else {
+            unreachable!("プレビューで見せていない");
+        };
+        let (top, count) = pane.read(cx).item_top(ix, cx);
+        (top.map(f32::from), count)
+    })
+}
+
+/// エディタでカーソルの行が見えている高さ（本文の枠の上から）
+fn cursor_height(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> f32 {
+    frames(cx);
+    view.read_with(cx, |view, cx| {
+        f32::from(view.cursor_line_and_height(cx).1.expect("描いた"))
+    })
+}
+
+/// 開くとき、カーソルの行のブロックを、エディタでその行が見えていた高さくらいに見せる
+#[gpui_kit::test]
+fn opening_shows_the_cursor_block_at_the_height_the_line_was_seen(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
+    // 101 行目（`Paragraph 50.`）を画面の真ん中あたりに
+    keys(cx, "101Gzz");
+    let height = cursor_height(&view, cx);
+    assert!(height > 100., "{height}");
+    press(cx, toggle_key());
+    let (top, count) = item_top(&view, cx, 50);
+    assert_eq!(count, 200);
+    let top = top.expect("ブロックが見えている");
+    let line_height = cx.update(|window, _| f32::from(window.line_height()));
+    assert!((top - height).abs() <= line_height, "{top} {height}");
+}
+
+/// 閉じるとき、プレビューを末尾まで送っていたら最後の行に、先頭なら先頭の行にカーソルを置く（Vim のカーソルも）
+#[gpui_kit::test]
+fn closing_at_the_bottom_or_the_top_moves_the_cursor_there(cx: &mut TestAppContext) {
+    let notes = long_notes(200);
+    let last = notes.lines().count() - 1;
+    let (view, cx) = open(cx, "a.md", &notes, |_| {});
+    keys(cx, "gg");
+    press(cx, toggle_key());
+    frames(cx);
+    keys(cx, "G");
+    frames(cx);
+    keys(cx, "q");
+    assert!(!previews(&view, cx));
+    assert_eq!(cursor_line(&view, cx), last);
+    // エディタもその行を見せる
+    crate::test_support::room_at(&view, cx, |view, cx| view.editor().read(cx).cursor());
+    // Vim も同じ行にいる
+    keys(cx, "k");
+    assert_eq!(cursor_line(&view, cx), last - 1);
+    keys(cx, "<space>m");
+    frames(cx);
+    keys(cx, "gg");
+    frames(cx);
+    // `:set nopreview` で閉じても同じ
+    keys(cx, ":set nopreview<enter>");
+    assert!(!previews(&view, cx));
+    assert_eq!(cursor_line(&view, cx), 0);
+}
+
+/// 途中まで送って閉じると、見えている所の上端のブロックの行にカーソルを置き、エディタに見せる
+#[gpui_kit::test]
+fn closing_in_the_middle_moves_the_cursor_to_the_top_block(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), without_vim);
+    press(cx, toggle_key());
+    frames(cx);
+    keys(cx, "    ");
+    let (block, _) = scroll_top(&view, cx);
+    assert!(block > 10, "{block}");
+    keys(cx, "q");
+    let line = cursor_line(&view, cx);
+    // `Paragraph n.` は 2n 行目、その下の空行は 2n + 1 行目
+    assert!(
+        (2 * block..=2 * block + 1).contains(&line),
+        "{block} {line}"
+    );
+    crate::test_support::room_at(&view, cx, |view, cx| view.editor().read(cx).cursor());
+}
+
+/// 開いて動かさずに閉じたら、カーソルは動かさない
+#[gpui_kit::test]
+fn toggling_without_scrolling_keeps_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", &long_notes(200), |_| {});
+    keys(cx, "151G4l");
+    let before = super::text_cursor(&view, cx);
+    press(cx, toggle_key());
+    frames(cx);
+    press(cx, toggle_key());
+    assert_eq!(super::text_cursor(&view, cx), before);
+}
+
+/// プレビューのブロックの数は、Core が数えるブロックの数と合う（見出し・リスト・コード・表・引用・数式・HTML・定義）
+#[gpui_kit::test]
+fn the_preview_blocks_match_the_blocks_counted_in_core(cx: &mut TestAppContext) {
+    let notes = "# Title\n\nSome *text*\nmore.\n\n- a\n- b\n\n  nested\n\n1. one\n\n```rust\nfn x() {}\n```\n\n\
+                 | a | b |\n| - | - |\n| 1 | 2 |\n\n> quote\n> more\n\n$$\nx^2\n$$\n\n<div>\nhtml\n</div>\n\n\
+                 [ref]: https://example.com\n\n---\n\n    code\n\nend [ref]\n";
+    let (view, cx) = open(cx, "a.md", notes, |_| {});
+    press(cx, toggle_key());
+    let (_, count) = item_top(&view, cx, 0);
+    assert_eq!(
+        count,
+        zz_core::app::preview::blocks::BlockLines::of(notes).len()
+    );
 }

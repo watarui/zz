@@ -885,6 +885,27 @@ impl DocumentView {
         true
     }
 
+    /// カーソル（[`Self::shown_cursor`]）の行と、その段の頭が本文の枠（エディタコンポーネントが行を並べる所）の上から
+    /// どれだけ下に見えているか（枠の外なら枠の端に丸める）。まだ配置していなければ高さは `None`。
+    /// プレビューを開くとき、同じ高さにその行のブロックを見せるのに使う
+    pub(super) fn cursor_line_and_height(&self, cx: &App) -> (usize, Option<Pixels>) {
+        let cursor = self.shown_cursor(cx);
+        let state = self.editor.read(cx);
+        let line = RopeText(state.text()).line_of(cursor.min(state.text().len()));
+        let height = state
+            .line_height()
+            .zip(Screen::of(state))
+            .map(|(line_height, screen)| {
+                #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+                let rows =
+                    (display_row(state, cursor) as f64 - screen.top).clamp(0.0, screen.height);
+                #[expect(clippy::cast_possible_truncation, reason = "画面の中の高さ")]
+                let rows = rows as f32;
+                line_height * rows
+            });
+        (line, height)
+    }
+
     /// 今の配置で見えている所と、カーソルの段（まだ描いていなければ `None`）
     fn cursor_on_screen(&self, cx: &App) -> Option<(Screen, usize)> {
         let state = self.editor.read(cx);

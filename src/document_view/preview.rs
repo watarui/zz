@@ -13,6 +13,10 @@
 //!   gpui-component の包みでなくそちらで描く
 //! - `q`: 使い捨てのタブ（キーの台帳）なら閉じ、ほかはテキストに戻す
 //! - `?`（と F1）: プレビューのキーの一覧を、テキストと同じキーガイドの帯に出す（`key_guide`）
+//! - 見ていた所を保つ: 開くときは、カーソルの行のブロックを、エディタでその行が見えていた高さに見せる。閉じるときは、
+//!   プレビューで見えている所の上端のブロックに当たる行へカーソルを置き、エディタの上の方に見せる（末尾まで送って
+//!   いたら最後の行、先頭なら先頭の行。開いたときから動かしていなければカーソルは動かさない）。行とブロックの対応は
+//!   Core の [`BlockLines`]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,15 +31,17 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
     ImageFormat, ImageSource, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent,
     ListOffset, ParentElement, Pixels, Render, Resource, ScrollEvent, SharedUri, Styled, Window,
-    div, px,
+    canvas, div, px,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
+use zz_core::app::preview::blocks::{BlockLines, Spot};
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::key::Reaction;
 use zz_core::syntax::Languages;
-use zz_core::vim::{Event, Toggle, VimOption};
+use zz_core::text::TextSource as _;
+use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
 use super::editor::editor_background;
 use super::key_input::key_input;
@@ -44,6 +50,7 @@ use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::TogglePreview;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::i18n::t;
+use crate::rope_text::RopeText;
 
 /// 読みやすい本文の幅。これより広いときは、左右の余白を広げて真ん中に置く
 const READING_WIDTH: Pixels = px(820.);
@@ -51,6 +58,8 @@ const READING_WIDTH: Pixels = px(820.);
 const SIDE_MARGIN: Pixels = px(24.);
 /// 上下の余白（本文の頭と終わりが、タブバーとステータスバーに付かないように）
 const VERTICAL_MARGIN: Pixels = px(16.);
+/// 開いたときの位置へ送るのに、ブロックを読んで測り終えるのを待つ描画の数の上限（大きいテキストは裏で読む）
+const SETTLE_FRAMES: u32 = 600;
 
 /// 本文の場所に出す Markdown のプレビュー
 pub(super) struct PreviewPane {
@@ -64,6 +73,30 @@ pub(super) struct PreviewPane {
     code_colors: Option<CodeColors>,
     /// 読んだ埋め込みの画像
     embedded: EmbeddedImages,
+    /// テキストの行とブロックの対応（開いた・閉じたときに、見ていた所を保つ）
+    blocks: BlockLines,
+    /// 開いたときに見せる所と、そのあと動かしたか
+    anchor: Anchor,
+}
+
+/// 開いたときに見せる所（[`PreviewPane::settle`]）と、そのあと動かしたか（[`PreviewPane::seen_line`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Anchor {
+    /// まだ送っていない: ブロックの中の位置 `spot` を、一覧の上から `y` の高さに見せる（`frames` は待った描画の数）
+    Pending { spot: Spot, y: Pixels, frames: u32 },
+    /// 送った（次の配置で、送ったあとの位置を覚える）
+    Sent,
+    /// 送ったあとの位置。ここから動いていなければ、閉じてもカーソルを動かさない
+    Rest(ListOffset),
+    /// 開いたときの位置を覚えていない（ブロックの数が合わない・待ちきれなかった・テキストが変わった）
+    Unknown,
+}
+
+impl Anchor {
+    /// まだ送り終えていないか（送っている間はカーソルを動かさない）
+    const fn settling(self) -> bool {
+        matches!(self, Self::Pending { .. } | Self::Sent)
+    }
 }
 
 /// 埋め込みの画像（`data:`）を読んだものの覚え書き（在りか → 画像。画像でなければ `None`）。`TextView` は描くたびと
@@ -94,13 +127,24 @@ struct CodeColors {
 }
 
 impl PreviewPane {
+    /// `cursor` はカーソルの行と、エディタでその行が見えていた高さ（本文の枠の上から）
     fn new(
         text: &str,
         folder: Option<Arc<Path>>,
         columns: ColumnColors,
+        cursor: (usize, Pixels),
         cx: &mut Context<Self>,
     ) -> Self {
         let state = cx.new(|cx| TextViewState::markdown(text, cx));
+        let blocks = BlockLines::of(text);
+        let (line, y) = cursor;
+        let anchor = blocks
+            .spot_of(line)
+            .map_or(Anchor::Unknown, |spot| Anchor::Pending {
+                spot,
+                y,
+                frames: 0,
+            });
         Self {
             state,
             keys: PreviewKeys::default(),
@@ -108,7 +152,86 @@ impl PreviewPane {
             columns,
             code_colors: None,
             embedded: EmbeddedImages::default(),
+            blocks,
+            anchor,
         }
+    }
+
+    /// 開いたときの位置へ送る（一覧を配置したあとに呼ぶ）。ブロックを読んで測り終えるまでは待ち、測れたら、カーソルの
+    /// 行のブロックの中の位置が、エディタでその行が見えていた高さに来るようにスクロールする。送った次の配置で、送った
+    /// あとの位置を覚える。もう 1 度描いてほしければ true
+    fn settle(&mut self, cx: &App) -> bool {
+        let list = self.state.read(cx).list_state().clone();
+        match self.anchor {
+            Anchor::Pending { spot, y, frames } => {
+                let count = list.item_count();
+                // 上流のブロックと数が合わなければ、対応が取れないのであきらめる
+                if count != 0 && count != self.blocks.len() {
+                    self.anchor = Anchor::Unknown;
+                    return false;
+                }
+                let height = (count != 0)
+                    .then(|| list.bounds_for_item(spot.block()))
+                    .flatten()
+                    .map(|bounds| bounds.size.height);
+                let Some(height) = height else {
+                    self.anchor = if frames < SETTLE_FRAMES {
+                        Anchor::Pending {
+                            spot,
+                            y,
+                            frames: frames + 1,
+                        }
+                    } else {
+                        Anchor::Unknown
+                    };
+                    return self.anchor.settling();
+                };
+                #[expect(clippy::cast_possible_truncation, reason = "0 から 1 の割合")]
+                let within = height * spot.fraction() as f32;
+                list.scroll_to(ListOffset {
+                    item_ix: spot.block(),
+                    offset_in_item: within,
+                });
+                list.scroll_by(-y);
+                self.anchor = Anchor::Sent;
+                true
+            }
+            Anchor::Sent => {
+                self.anchor = Anchor::Rest(list.logical_scroll_top());
+                false
+            }
+            Anchor::Rest(_) | Anchor::Unknown => false,
+        }
+    }
+
+    /// 閉じるとき、カーソルを置く行と、エディタのどこに見せるか。見えている所の上端のブロックに当たる行を上の方に
+    /// 見せる。末尾まで送っていたら最後の行を下の方に、先頭なら先頭の行を見せる。開いたときから動かしていない・
+    /// 対応が取れないなら `None`（カーソルを動かさない）
+    fn seen_line(&self, cx: &App) -> Option<(usize, ScreenPosition)> {
+        let list = self.state.read(cx).list_state();
+        let top = list.logical_scroll_top();
+        match self.anchor {
+            Anchor::Pending { .. } | Anchor::Sent => return None,
+            Anchor::Rest(rest) if rest == top => return None,
+            Anchor::Rest(_) | Anchor::Unknown => {}
+        }
+        if list.is_scrolled_to_end() == Some(true) {
+            return Some((self.blocks.last_line(), ScreenPosition::Bottom));
+        }
+        if top == ListOffset::default() {
+            return Some((0, ScreenPosition::Top));
+        }
+        if list.item_count() != self.blocks.len() {
+            return None;
+        }
+        let height = list.bounds_for_item(top.item_ix)?.size.height;
+        let fraction = if height > px(0.) {
+            f64::from(top.offset_in_item / height)
+        } else {
+            0.0
+        };
+        let line = self.blocks.line_at(Spot::new(top.item_ix, fraction));
+        Some((line, ScreenPosition::Top))
     }
 
     /// コードブロックの色付け（テーマ・言語の一覧・列の色が前と同じなら、前に作ったもの）
@@ -136,6 +259,8 @@ impl PreviewPane {
     /// テキストが変わった（ファイルを読み直したときなど）。読んだ埋め込みの画像は捨てる
     fn set_text(&mut self, text: &str, cx: &mut App) {
         self.embedded = EmbeddedImages::default();
+        self.blocks = BlockLines::of(text);
+        self.anchor = Anchor::Unknown;
         self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
@@ -220,6 +345,17 @@ impl PreviewPane {
         self.state.read(cx).list_state().logical_scroll_top()
     }
 
+    /// ブロック `ix` の頭が、一覧の見えている所の上からどれだけ下にあるか（測っていない・上に隠れていれば `None`）と、
+    /// 一覧の項目の数（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn item_top(&self, ix: usize, cx: &App) -> (Option<Pixels>, usize) {
+        let list = self.state.read(cx).list_state();
+        let top = list
+            .bounds_for_item(ix)
+            .map(|bounds| bounds.top() - list.viewport_bounds().top());
+        (top, list.item_count())
+    }
+
     /// 覚えている埋め込みの画像の数
     #[cfg(test)]
     pub(super) fn remembered_images(&self) -> usize {
@@ -274,7 +410,23 @@ impl Render for PreviewPane {
         let folder = self.folder.clone();
         let embedded = self.embedded.clone();
         let highlighter = self.code_highlighter(cx);
+        // 開いたときの位置へ、一覧を配置したあと（prepaint）に送る
+        let settling = self.anchor.settling().then(|| {
+            let pane = cx.entity().downgrade();
+            canvas(
+                move |_, window, cx| {
+                    let again = pane.update(cx, |pane, cx| pane.settle(cx)).unwrap_or(false);
+                    if again {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0()
+        });
         div()
+            .relative()
             .size_full()
             .bg(editor_background(cx))
             // 余白は `TextView` の外側の箱にあり、流れる一覧の外なので、余白の上のホイールもここで一覧に渡す。
@@ -304,6 +456,7 @@ impl Render for PreviewPane {
                     .px(side)
                     .py(VERTICAL_MARGIN),
             )
+            .children(settling)
     }
 }
 
@@ -356,7 +509,10 @@ impl DocumentView {
         let text = self.text(cx);
         let folder = self.preview_folder();
         let columns = ColumnColors::current(&self.config, cx);
-        let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cx));
+        // カーソルの行を、エディタで見えていた高さに見せる（まだ描いていなければ一番上に）
+        let (line, height) = self.cursor_line_and_height(cx);
+        let cursor = (line, height.unwrap_or_default());
+        let pane = cx.new(|cx| PreviewPane::new(&text, folder, columns, cursor, cx));
         self.body = Body::Preview(pane);
         // キーガイドはテキストのキーのものなので、作り直す（キーを通らないメニューからの切り替えでも、一覧を
         // テキストでの置き場所のまま残さない）
@@ -368,13 +524,40 @@ impl DocumentView {
 
     fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.has_focus(window, cx);
+        let seen = match &self.body {
+            Body::Preview(pane) => pane.read(cx).seen_line(cx),
+            _ => None,
+        };
         self.body = Body::Text;
         // キーガイドはプレビューのキーのものなので、作り直す（開くときと同じ）
         self.restart_key_guide();
         self.reset_vim_to_normal(window, cx);
+        // プレビューで見ていた所の行へカーソルを置いて見せる
+        if let Some((line, position)) = seen {
+            self.place_cursor_at_line(line, position, window, cx);
+        }
         if active {
             self.sync_focus(window, cx);
         }
+    }
+
+    /// 行 `line`（範囲の外は最後の行）の頭にカーソルを置き（Vim にも知らせる）、エディタの `position` に見せる
+    fn place_cursor_at_line(
+        &mut self,
+        line: usize,
+        position: ScreenPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = {
+            let text = RopeText(self.editor.read(cx).text());
+            text.line_start(line.min(text.line_of(text.len())))
+        };
+        self.place_cursor(offset, cx);
+        if !self.typing_directly() {
+            self.send_to_vim(Event::SelectionChanged, window, cx);
+        }
+        self.scroll_cursor_to(position, cx);
     }
 
     /// テキストが変わったら、プレビューも描き直す

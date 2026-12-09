@@ -18,6 +18,9 @@ similar = "2.7.0"
 unicode-segmentation = "1.13.3"
 # Vim の保ちたい列（Neovim の `curswant`）を見た目の列で数える（全角は 2。曖昧な幅は 1 = Neovim の既定の `ambiwidth=single`）
 unicode-width = "0.2.3"
+# Markdown のプレビューのブロックとテキストの行の対応（`app::preview::blocks`）。プレビュー（gpui-base）が使う解析器と
+# 同じ版・同じ設定で読み、一番上の段のブロックの頭の行を数える（上流は行の対応を出さないので、同じ解析器で数えて合わせる）
+markdown = "1.0.0"
 
 [features]
 # Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）と、層のテストのソースの読み方

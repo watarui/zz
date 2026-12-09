@@ -16,6 +16,8 @@
 //! キーの台帳の表（[`KEYS`]）から、キーガイドも作る: 一覧（[`key_guide_overview`]）は表をそのまま 1 段に、
 //! `g` の待ち（[`PreviewKeys::key_guide`]）は表の `g` で始まるキー（`gg`）の続きを並べる。
 
+pub mod blocks;
+
 use std::borrow::Cow;
 
 use crate::key::{Key, KeyInput, Modifier, Reaction};
