@@ -135,6 +135,9 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     reader.section(&root, "log", &mut config.log, |r, t, log| {
         r.field(t, "log.level", &mut log.level, choice);
     });
+    reader.section(&root, "usage", &mut config.usage, |r, t, usage| {
+        r.field(t, "usage.enabled", &mut usage.enabled, boolean);
+    });
     reader.section(&root, "keys", &mut config.keys, |r, t, keys| {
         r.section(t, "keys.shortcuts", &mut keys.shortcuts, read_shortcuts);
         r.section(t, "keys.leader", &mut keys.leader, read_leader);
@@ -757,6 +760,29 @@ color = "#808080"
         let outcome = parse("palette = false\n").unwrap();
         assert_eq!(keys(&outcome), ["palette"]);
         assert!(outcome.config.palette.double_shift);
+    }
+
+    /// `[usage] enabled`: 既定は ON（数える）で、`false` で止める。真偽でなければ知らせて既定のまま。
+    /// 知らないキーは、ほかの表と同じく黙って読まない
+    #[test]
+    fn usage_counting_can_be_turned_off() {
+        assert!(parse("").unwrap().config.usage.enabled);
+        let outcome = parse("[usage]\nenabled = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(!outcome.config.usage.enabled);
+        let outcome = parse("[usage]\nenabled = 0\n").unwrap();
+        assert!(outcome.config.usage.enabled, "不正なら既定（ON）");
+        assert_eq!(keys(&outcome), ["usage.enabled"]);
+        assert_eq!(
+            outcome.warnings[0].message.to_string(),
+            "usage.enabled must be true or false"
+        );
+        let outcome = parse("[usage]\ncount = false\n").unwrap();
+        assert_eq!(outcome.warnings, []);
+        assert!(outcome.config.usage.enabled);
+        let outcome = parse("usage = false\n").unwrap();
+        assert_eq!(keys(&outcome), ["usage"]);
+        assert!(outcome.config.usage.enabled);
     }
 
     #[test]

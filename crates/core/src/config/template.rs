@@ -91,6 +91,9 @@ final_newline = "keep"           # When saving a file that does not end with a n
 [log]
 level = "info"                   # Log verbosity (open it with "zz: open log" in the palette): "off" / "error" / "warn" / "info" / "debug" / "trace" (also records typed keys)
 
+[usage]
+enabled = true                   # Count how many times each command, Ex command and Vim key is used, in a file kept on this computer only (false to stop counting)
+
 [keys.shortcuts]
 # Keys of app commands: "command id" = "key" or ["key", ...]. They replace the default keys of the command (an empty array only removes them)
 # and win over Vim keys. Quote the id; the ids are in Keys ("zz: show keys" in the palette). Write keys as ctrl-s, cmd-shift-p, alt-enter

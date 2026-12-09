@@ -54,6 +54,7 @@ pub struct AppConfig {
     pub files: FilesConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
+    pub usage: UsageConfig,
     /// キーの割り当て（`[keys]`）
     pub keys: KeysConfig,
 }
@@ -127,6 +128,19 @@ impl LogLevel {
             .iter()
             .find(|(choice, _)| choice.eq_ignore_ascii_case(name))
             .map(|(_, level)| *level)
+    }
+}
+
+/// 使用回数（どのコマンド・Ex コマンド・Vim のキーを何回使ったか）を数えるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageConfig {
+    /// 数えてファイルに貯める（`false` で、数えるのも書くのも止める。貯める形は [`crate::app::usage`]。数えるのと書くのは Shell）
+    pub enabled: bool,
+}
+
+impl Default for UsageConfig {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 
