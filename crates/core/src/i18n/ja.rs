@@ -993,7 +993,47 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Keys outside the table", "割り当ての表の外のキー"),
     ("Language", "言語"),
     ("Language: {}", "言語: {}"),
-    // 大きいテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
+    // 大きいテキストを開いたとき（直すなら `TurnedOff::message` と一緒に）
+    (
+        "Large text: invisibles and syntax highlighting are off. To turn on: \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
+        "大きいテキストなので、不可視文字・色付けを切りました。入れるにはコマンドパレットの「不可視文字を切り替え」「色付けを切り替え」",
+    ),
+    (
+        "Large text: invisibles and syntax highlighting are off. To turn on: :set list, :set syntax",
+        "大きいテキストなので、不可視文字・色付けを切りました。入れるには :set list 、:set syntax",
+    ),
+    (
+        "Large text: invisibles are off. To turn on: \"Toggle Invisibles\" in the command palette",
+        "大きいテキストなので、不可視文字を切りました。入れるにはコマンドパレットの「不可視文字を切り替え」",
+    ),
+    (
+        "Large text: invisibles are off. To turn on: :set list",
+        "大きいテキストなので、不可視文字を切りました。入れるには :set list",
+    ),
+    (
+        "Large text: soft wrap and invisibles are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\" in the command palette",
+        "大きいテキストなので、折り返し・不可視文字を切りました。入れるにはコマンドパレットの「折り返しを切り替え」「不可視文字を切り替え」",
+    ),
+    (
+        "Large text: soft wrap and invisibles are off. To turn on: :set wrap, :set list",
+        "大きいテキストなので、折り返し・不可視文字を切りました。入れるには :set wrap 、:set list",
+    ),
+    (
+        "Large text: soft wrap and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Syntax Highlighting\" in the command palette",
+        "大きいテキストなので、折り返し・色付けを切りました。入れるにはコマンドパレットの「折り返しを切り替え」「色付けを切り替え」",
+    ),
+    (
+        "Large text: soft wrap and syntax highlighting are off. To turn on: :set wrap, :set syntax",
+        "大きいテキストなので、折り返し・色付けを切りました。入れるには :set wrap 、:set syntax",
+    ),
+    (
+        "Large text: soft wrap is off. To turn on: \"Toggle Soft Wrap\" in the command palette",
+        "大きいテキストなので、折り返しを切りました。入れるにはコマンドパレットの「折り返しを切り替え」",
+    ),
+    (
+        "Large text: soft wrap is off. To turn on: :set wrap",
+        "大きいテキストなので、折り返しを切りました。入れるには :set wrap",
+    ),
     (
         "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: \"Toggle Soft Wrap\", \"Toggle Invisibles\", \"Toggle Syntax Highlighting\" in the command palette",
         "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるにはコマンドパレットの「折り返しを切り替え」「不可視文字を切り替え」「色付けを切り替え」",
@@ -1001,6 +1041,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax",
         "大きいテキストなので、折り返し・不可視文字・色付けを切りました。入れるには :set wrap 、:set list 、:set syntax",
+    ),
+    (
+        "Large text: syntax highlighting is off. To turn on: \"Toggle Syntax Highlighting\" in the command palette",
+        "大きいテキストなので、色付けを切りました。入れるにはコマンドパレットの「色付けを切り替え」",
+    ),
+    (
+        "Large text: syntax highlighting is off. To turn on: :set syntax",
+        "大きいテキストなので、色付けを切りました。入れるには :set syntax",
     ),
     (
         "Large text: wrapping lines may take a while",
