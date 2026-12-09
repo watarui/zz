@@ -197,13 +197,7 @@ impl DocumentView {
                 // 言語が変わった: エディタコンポーネントのハイライトを合わせる
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
-                DocumentEffect::Notify(notice) => {
-                    log::debug!(
-                        "notice.shown source=document text={}",
-                        crate::logger::value(notice)
-                    );
-                    self.show_notice(&notice);
-                }
+                DocumentEffect::Notify(notice) => self.show_notice(&notice),
             }
         }
         // `"%` のファイルの名前（名前を付けて保存したら変わる）

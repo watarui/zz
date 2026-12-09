@@ -66,6 +66,7 @@ mod git_tests;
 mod huge_line_tests;
 mod keys_tests;
 mod measure_tests;
+mod notice_log_tests;
 mod palette_tests;
 mod reopen_tests;
 mod session_tests;

@@ -104,7 +104,7 @@ after = 500
 keys = "gT"
 
 [[step]]
-wait_log = "notice.shown source=document text=\"This file was changed"
+wait_log = "notice.shown kind=error template=\"This file was changed"
 
 [[step]]
 shot = "told-on-return"
