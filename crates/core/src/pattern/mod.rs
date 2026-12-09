@@ -629,7 +629,7 @@ mod tests {
         );
         let line = format!("x{dashes}y\nx\n");
         let last = line.len() - 2..line.len() - 1;
-        assert_eq!(query.find_all(&line), [last.clone()]);
+        assert_eq!(query.find_all(&line), std::slice::from_ref(&last));
         assert_eq!(
             query.find_next(&line, 1, Direction::Backward),
             Some(last),
