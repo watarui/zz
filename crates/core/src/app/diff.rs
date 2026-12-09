@@ -7,6 +7,7 @@
 //! 並べ方（上下 / 左右）の切り替えは、持っている左右の行（[`Row`]）から組み直す（差分は取り直さない）。
 //! 範囲（変更箇所だけ / 全行）の切り替えも差分は取り直さない: 比べた結果はいつも変更箇所だけの行で持ち、
 //! 全行は、省いた所を変更前のテキストから戻して作る（行の数だけかかるので、これも [`Job`] の中でする）。
+//! 向きの切り替えも差分は取り直さない: 比べた行の左右を入れ替える（[`line_diff::reversed`]。これも [`Job`] の中でする）。
 //!
 //! 行はテキストへの範囲で持つ（行を写さない）。一覧（[`Listing`]）を作るときに、持っているテキストから引く。
 
@@ -105,38 +106,41 @@ pub struct Job {
     new: Arc<str>,
     scope: DiffScope,
     granularity: Granularity,
-    /// もう比べてあれば、その結果（範囲を切り替えただけなら、差分は取り直さない）
-    compared: Option<Compared>,
+    /// もう比べてあれば、その結果（範囲か向きを切り替えただけなら、差分は取り直さない）
+    prior: Option<Prior>,
 }
 
 impl Job {
     /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）。
-    /// 範囲を切り替えただけなら比べ直さないので、粗いかどうかは前に比べたときのまま
+    /// 範囲か向きを切り替えただけなら比べ直さないので、粗いかどうかは前に比べたときのまま
     #[must_use]
     pub fn run(self, deadline: Option<Instant>) -> Computed {
-        let compared = self.compared.unwrap_or_else(|| {
-            let cells;
-            let unit = match self.granularity {
-                Granularity::Characters => line_diff::Unit::Grapheme,
-                Granularity::Cells(delimiter) => {
-                    cells = move |line: &str| sheet::line_cells(line, delimiter);
-                    line_diff::Unit::Cell(&cells)
+        let compared = self.prior.map_or_else(
+            || {
+                let cells;
+                let unit = match self.granularity {
+                    Granularity::Characters => line_diff::Unit::Grapheme,
+                    Granularity::Cells(delimiter) => {
+                        cells = move |line: &str| sheet::line_cells(line, delimiter);
+                        line_diff::Unit::Cell(&cells)
+                    }
+                };
+                let SideBySide { rows, precision } = line_diff::side_by_side(
+                    &self.old,
+                    &self.new,
+                    line_diff::DEFAULT_CONTEXT,
+                    deadline,
+                    unit,
+                );
+                Compared {
+                    counts: line_diff::counts(&rows),
+                    identical: self.old == self.new,
+                    rows: rows.into(),
+                    precision,
                 }
-            };
-            let SideBySide { rows, precision } = line_diff::side_by_side(
-                &self.old,
-                &self.new,
-                line_diff::DEFAULT_CONTEXT,
-                deadline,
-                unit,
-            );
-            Compared {
-                counts: line_diff::counts(&rows),
-                identical: self.old == self.new,
-                rows: rows.into(),
-                precision,
-            }
-        });
+            },
+            Prior::into_compared,
+        );
         let all = match self.scope {
             DiffScope::Changes => None,
             DiffScope::All => Some(line_diff::expand(&compared.rows, &self.old)),
@@ -149,7 +153,7 @@ impl Job {
     }
 }
 
-/// 2 つのテキストを比べた結果（向きを変えるまで同じものを使う。範囲の切り替えで [`Job`] に渡すので、行は共有する）
+/// 2 つのテキストを比べた結果（範囲や向きの切り替えで [`Job`] に渡すので、行は共有する）
 #[derive(Debug, Clone)]
 struct Compared {
     /// 左右に並べた、変更箇所だけの行
@@ -158,6 +162,48 @@ struct Compared {
     /// 同じ中身か（比べたときに 1 回だけ見る。ツールバーを描くたびに全文を比べない）
     identical: bool,
     precision: Precision,
+}
+
+impl Compared {
+    /// 向きを逆にした結果（比べ直さない。粗いかどうかもそのまま）
+    fn reversed(&self) -> Self {
+        Self {
+            rows: line_diff::reversed(&self.rows).into(),
+            counts: Counts {
+                added: self.counts.removed,
+                removed: self.counts.added,
+            },
+            identical: self.identical,
+            precision: self.precision,
+        }
+    }
+}
+
+/// 前に比べた結果と、それを今の向きでどう使うか
+#[derive(Debug, Clone)]
+enum Prior {
+    /// そのまま使う（範囲を切り替えただけ）
+    Same(Compared),
+    /// 変更前と変更後を入れ替えて使う（向きを逆にした）
+    Reversed(Compared),
+}
+
+impl Prior {
+    /// 向きをもう一度逆にする
+    fn reversed(self) -> Self {
+        match self {
+            Self::Same(compared) => Self::Reversed(compared),
+            Self::Reversed(compared) => Self::Same(compared),
+        }
+    }
+
+    /// 今の向きの結果（逆にするなら、行の数に比例する時間がかかる）
+    fn into_compared(self) -> Compared {
+        match self {
+            Self::Same(compared) => compared,
+            Self::Reversed(compared) => compared.reversed(),
+        }
+    }
 }
 
 /// [`Job::run`] の結果
@@ -427,8 +473,8 @@ impl Ready {
 
 #[derive(Debug, Clone)]
 enum State {
-    /// 計算を待っている。範囲を切り替えただけなら、比べた結果は持ったまま
-    Computing(Option<Compared>),
+    /// 計算を待っている。範囲か向きを切り替えただけなら、比べた結果は持ったまま
+    Computing(Option<Prior>),
     Ready(Ready),
 }
 
@@ -472,17 +518,17 @@ impl Diff {
         (diff, job)
     }
 
-    /// 計算をし直す（前に頼んだ計算の結果は受け取らない）。`compared` があれば比べ直さず、今の範囲の行だけ作る
-    fn recompute(&mut self, compared: Option<Compared>) -> Job {
+    /// 計算をし直す（前に頼んだ計算の結果は受け取らない）。`prior` があれば比べ直さず、今の向きと範囲の行だけ作る
+    fn recompute(&mut self, prior: Option<Prior>) -> Job {
         self.generation = self.generation.wrapping_add(1);
-        self.state = State::Computing(compared.clone());
+        self.state = State::Computing(prior.clone());
         Job {
             generation: self.generation,
             old: self.old.text.clone(),
             new: self.new.text.clone(),
             scope: self.scope,
             granularity: self.granularity,
-            compared,
+            prior,
         }
     }
 
@@ -517,21 +563,26 @@ impl Diff {
             DiffScope::Changes => DiffScope::All,
             DiffScope::All => DiffScope::Changes,
         };
-        let compared = match &self.state {
-            State::Computing(compared) => compared.clone(),
-            State::Ready(ready) => Some(ready.compared.clone()),
+        let prior = match &self.state {
+            State::Computing(prior) => prior.clone(),
+            State::Ready(ready) => Some(Prior::Same(ready.compared.clone())),
         };
-        self.recompute(compared)
+        self.recompute(prior)
     }
 
-    /// 比べる向きを逆にする（変更前と変更後を入れ替える）
+    /// 比べる向きを逆にする（変更前と変更後を入れ替える）。比べてあれば差分は取り直さず、返る [`Job`] は比べた行の
+    /// 左右を入れ替える（粗い差分は粗いまま）。最初の計算を待っているなら、逆の向きで比べる
     pub fn reverse(&mut self) -> Job {
         std::mem::swap(&mut self.old, &mut self.new);
         self.direction = match self.direction {
             CompareDirection::LeftToRight => CompareDirection::RightToLeft,
             CompareDirection::RightToLeft => CompareDirection::LeftToRight,
         };
-        self.recompute(None)
+        let prior = match &self.state {
+            State::Computing(prior) => prior.clone().map(Prior::reversed),
+            State::Ready(ready) => Some(Prior::Reversed(ready.compared.clone())),
+        };
+        self.recompute(prior)
     }
 
     #[must_use]

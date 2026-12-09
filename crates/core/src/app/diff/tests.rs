@@ -149,6 +149,41 @@ fn all_scope_has_no_skipped_lines() {
     assert_eq!(diff.lines().len(), 21);
 }
 
+/// 向きを逆にしても比べ直さない（比べた行の左右を入れ替える）。粗さは比べたときのまま: 上限を過ぎた計算でも
+/// 細かい差分は細かいまま、粗い差分は上限なしで計算しても粗いまま
+#[test]
+fn reversing_does_not_compare_again() {
+    let mut diff = diff("a\nb\nc\nd\n", "a\nc\nb\nd\n");
+    let kinds = |diff: &Diff| -> Vec<(LineKind, String)> {
+        let listing = unified(diff).unwrap_or_default();
+        listing
+            .lines()
+            .iter()
+            .zip(listing.text().split('\n'))
+            .map(|(line, text)| (line.kind, text.to_string()))
+            .collect()
+    };
+    let same = |text: &str| (LineKind::Same, text.to_string());
+    let removed = |text: &str| (LineKind::Removed, text.to_string());
+    let added = |text: &str| (LineKind::Added, text.to_string());
+    assert_eq!(
+        kinds(&diff),
+        [same("a"), added("c"), same("b"), removed("c"), same("d")]
+    );
+    let job = diff.reverse();
+    assert!(diff.finish(job.run(Some(past()))));
+    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
+    assert_eq!(
+        kinds(&diff),
+        [same("a"), removed("c"), same("b"), added("c"), same("d")]
+    );
+    let (mut coarse, job) = Diff::new(side("前", "a\nb\nc\nd\n"), side("後", "a\nc\nb\nd\n"));
+    assert!(coarse.finish(job.run(Some(past()))));
+    let job = coarse.reverse();
+    finish(&mut coarse, job);
+    assert_eq!(coarse.status(), DiffProgress::Ready(Precision::Coarse));
+}
+
 #[test]
 fn reverse_swaps_old_and_new_but_keeps_title_order() {
     let mut diff = diff("a\n", "a\nb\n");
@@ -392,6 +427,61 @@ proptest::proptest! {
             }
         }
     }
+
+    /// 比べたあとに向きを逆にした差分（比べ直さない）: 増減は入れ替わり、同じ中身か・粗いかは変わらない。一覧の行は、
+    /// その段の側のファイルで同じ中身の行を指す。もう一度逆にすると元の一覧に戻る（計算を待つ間に範囲を行き来しても。
+    /// 上下・左右、変更箇所だけ・全行、粗い差分でも）
+    #[test]
+    fn reversing_a_compared_diff_twice_gives_it_back(
+        old in "[abあ\n]{0,12}",
+        new in "[abあ\n]{0,12}",
+        split: bool,
+        all: bool,
+        coarse: bool,
+        scope_while_computing: bool,
+    ) {
+        let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
+        if split { diff.toggle_layout(); }
+        proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
+        if all {
+            let job = diff.toggle_scope();
+            proptest::prop_assert!(diff.finish(job.run(None)));
+        }
+        let before = diff.listings(UiLanguage::En);
+        let counts = diff.counts();
+        let (identical, status) = (diff.is_identical(), diff.status());
+        let reverse = |diff: &mut Diff| {
+            let mut job = diff.reverse();
+            if scope_while_computing {
+                let _ = diff.toggle_scope();
+                job = diff.toggle_scope();
+            }
+            diff.finish(job.run(None))
+        };
+        proptest::prop_assert!(reverse(&mut diff));
+        proptest::prop_assert_eq!(diff.counts(), Counts { added: counts.removed, removed: counts.added });
+        proptest::prop_assert_eq!(diff.is_identical(), identical);
+        proptest::prop_assert_eq!(diff.status(), status);
+        let listings = match diff.listings(UiLanguage::En) {
+            Some(Listings::Unified(listing)) => vec![listing],
+            Some(Listings::Split { left, right }) => vec![left, right],
+            None => vec![],
+        };
+        for listing in listings {
+            for (text, info) in listing.text().split('\n').zip(listing.lines()) {
+                let Some(line) = info.file_line() else {
+                    continue;
+                };
+                let file = match info.new {
+                    Some(_) => &diff.new_side().text,
+                    None => &diff.old().text,
+                };
+                proptest::prop_assert_eq!(file.lines().nth(line - 1), Some(text));
+            }
+        }
+        proptest::prop_assert!(reverse(&mut diff));
+        proptest::prop_assert_eq!(diff.listings(UiLanguage::En), before);
+    }
 }
 
 /// 最初からその向き・並べ方・範囲で作って計算した差分
@@ -413,6 +503,7 @@ fn built(
 
 proptest::proptest! {
     /// 並べ方を切り替えて持っている行から組み直したものは、最初からその並べ方で作ったものと同じ
+    /// （逆にしたなら、最初からその並べ方で作ってから逆にしたものと同じ）
     #[test]
     fn toggled_layout_matches_building_in_that_layout(
         old in "[ab\n]{0,16}",
@@ -431,9 +522,13 @@ proptest::proptest! {
             finish(&mut toggled, job);
         }
         for _ in 0..toggles { toggled.toggle_layout(); }
-        let (first, second) = if reversed { (&new, &old) } else { (&old, &new) };
         let scope = if all { DiffScope::All } else { DiffScope::Changes };
-        let fresh = built(first, second, toggled.direction(), toggled.layout(), scope);
+        // 逆の向きで比べ直すと、同じ長さの並べ方の選び方が違いうるので、逆にするのは作ってから
+        let mut fresh = built(&old, &new, CompareDirection::LeftToRight, toggled.layout(), scope);
+        if reversed {
+            let job = fresh.reverse();
+            finish(&mut fresh, job);
+        }
         proptest::prop_assert_eq!(toggled.lines(), fresh.lines());
         proptest::prop_assert_eq!(toggled.counts(), fresh.counts());
         proptest::prop_assert_eq!(toggled.is_identical(), fresh.is_identical());

@@ -338,6 +338,18 @@ impl Pair {
             Self::Removed(_) => None,
         }
     }
+
+    /// 左右（削除と追加）を入れ替える。変わった所は、消えた字が増えた字になり、増えた字が消えた字になる
+    fn reversed(&self) -> Self {
+        match self {
+            Self::Both { left, right } => Self::Both {
+                left: right.clone(),
+                right: left.clone(),
+            },
+            Self::Removed(side) => Self::Added(side.clone()),
+            Self::Added(side) => Self::Removed(side.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,6 +478,46 @@ pub(crate) fn expand(rows: &[Row], old: &str) -> Vec<Row> {
         expanded.push(row.clone());
     }
     expanded
+}
+
+/// 比べる向きを逆にした行（変更前と変更後を入れ替える）。`rows` は [`side_by_side`]（か [`expand`]）の行で、
+/// 結果の行の範囲は、変わらない行なら新しい変更前（今の変更後）のテキストを指す。
+///
+/// 比べ直さない: 削除と追加・左と右・最後の改行がない印の側を入れ替え、変わらない行の範囲を引き直す。変わらない行と
+/// 省いた行は両方のテキストで同じ中身なので、前の行の終わりから変わらない行の始まりまでのバイト数も両方で同じ。
+/// そこで変更後のテキストを読まず、行の数に比例する時間で引き直せる。
+///
+/// 変わらない行の数（最長共通部分列の長さ）は、逆の向きで比べ直したときと同じ。同じ長さの並べ方がいくつもあるときは、
+/// 比べ直したときと違う並べ方になりうる（Myers の選び方は左右で対称でない）
+#[must_use]
+pub(crate) fn reversed(rows: &[Row]) -> Vec<Row> {
+    // 次に来る行の始まり（変更前と変更後のテキストの中）
+    let (mut old_next, mut new_next) = (0, 0);
+    rows.iter()
+        .map(|row| match row {
+            Row::Same { old, new, line } => {
+                let start = new_next + line.start.saturating_sub(old_next);
+                let moved = start..start + line.len();
+                (old_next, new_next) = (line.end + 1, moved.end + 1);
+                Row::Same {
+                    old: *new,
+                    new: *old,
+                    line: moved,
+                }
+            }
+            Row::Changed(pair) => {
+                if let Some(left) = pair.left() {
+                    old_next = left.line.end + 1;
+                }
+                if let Some(right) = pair.right() {
+                    new_next = right.line.end + 1;
+                }
+                Row::Changed(pair.reversed())
+            }
+            Row::Skipped(count) => Row::Skipped(*count),
+            Row::NoNewline(version) => Row::NoNewline(version.other()),
+        })
+        .collect()
 }
 
 /// 左右に並べている途中（たまった削除と追加）

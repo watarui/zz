@@ -343,6 +343,58 @@ fn side_by_side_rows() {
     );
 }
 
+/// 向きを逆にすると、比べ直さずに左右（削除と追加・変わった字）を入れ替え、変わらない行の範囲は変更後のテキストに引き直す。
+/// 省いた行の分も、変更前と変更後で同じバイト数だけ進める
+#[test]
+fn reversing_swaps_sides_and_moves_unchanged_lines_into_the_other_text() {
+    let (old, new) = ("1\n2\n3\n4\nlong line\nx\n", "1\n2\n3\n4\nl\nx\nadd\n");
+    let rows = side_by_side(old, new, 1, None, Unit::Grapheme).rows;
+    let flipped = reversed(&rows);
+    assert_eq!(
+        flipped,
+        [
+            Row::Skipped(3),
+            Row::Same {
+                old: 4,
+                new: 4,
+                line: 6..7
+            },
+            Row::Changed(Pair::Both {
+                left: SplitHalf {
+                    number: 5,
+                    line: 8..9,
+                    changed: vec![]
+                },
+                right: SplitHalf {
+                    number: 5,
+                    line: 8..17,
+                    changed: vec![1..9]
+                },
+            }),
+            Row::Same {
+                old: 6,
+                new: 6,
+                line: 10..11
+            },
+            Row::Changed(Pair::Removed(SplitHalf {
+                number: 7,
+                line: 12..15,
+                changed: vec![]
+            })),
+        ]
+    );
+    assert_eq!(
+        described_rows(&flipped, new, old),
+        [
+            ("⋯", "⋯"),
+            ("4", "4"),
+            ("l", "long line"),
+            ("x", "x"),
+            ("add", "")
+        ]
+    );
+}
+
 #[test]
 fn rearrange_as_unified() {
     let (old, new) = ("a\nb\nc\n", "a\nB\nC\nd\n");
@@ -703,6 +755,57 @@ proptest! {
         let all = side_by_side(&old, &new, usize::MAX, deadline(coarse), Unit::Grapheme);
         prop_assert_eq!(expand(&some.rows, &old), all.rows.clone());
         prop_assert_eq!(expand(&all.rows, &old), all.rows);
+    }
+
+    /// 向きを逆にした行（[`reversed`]）は、変更後から変更前への差分として正しい: 全行の両側を番号の順に組み立て直すと
+    /// 変更後と変更前に戻り、変わらない行の数は逆の向きで比べ直したときと同じ。最後の改行がない印の側も、比べ直したときと
+    /// 同じ。省いた所を戻すのは、逆にする前でも後でもよい。もう一度逆にすると元の行に戻る（粗い差分でも）
+    #[test]
+    fn reversed_rows_are_a_diff_from_new_to_old(
+        old in "[ab\n]{0,24}",
+        new in "[ab\n]{0,24}",
+        context in 0usize..4,
+        coarse: bool,
+    ) {
+        let rows = side_by_side(&old, &new, context, deadline(coarse), Unit::Grapheme).rows;
+        let flipped = reversed(&rows);
+        prop_assert_eq!(&reversed(&flipped), &rows);
+        let all = reversed(&expand(&rows, &old));
+        prop_assert_eq!(&expand(&flipped, &new), &all);
+        // 変更がなければ行もない
+        prop_assume!(old != new);
+        // 逆にした行の変更前は今の変更後、変更後は今の変更前
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        for row in &all {
+            match row {
+                Row::Same { old: number, new: other, line } => {
+                    first.push((*number, line_text(&new, line)));
+                    second.push((*other, line_text(&new, line)));
+                }
+                Row::Changed(pair) => {
+                    first.extend(pair.left().map(|side| (side.number, side.text(&new))));
+                    second.extend(pair.right().map(|side| (side.number, side.text(&old))));
+                }
+                Row::Skipped(_) | Row::NoNewline(_) => {}
+            }
+        }
+        for (lines, text) in [(&first, &new), (&second, &old)] {
+            prop_assert!(lines.iter().enumerate().all(|(index, (number, _))| *number == index + 1));
+            let joined = lines.iter().map(|(_, line)| *line).collect::<Vec<_>>().join("\n");
+            prop_assert_eq!(joined.as_str(), text.strip_suffix('\n').unwrap_or(text));
+        }
+        let markers = |rows: &[Row]| -> Vec<DiffSide> {
+            rows.iter().filter_map(|row| match row {
+                Row::NoNewline(version) => Some(*version),
+                _ => None,
+            }).collect()
+        };
+        let compared_again = side_by_side(&new, &old, usize::MAX, None, Unit::Grapheme).rows;
+        prop_assert_eq!(markers(&all), markers(&compared_again));
+        if !coarse {
+            let same = |rows: &[Row]| rows.iter().filter(|row| matches!(row, Row::Same { .. })).count();
+            prop_assert_eq!(same(&all), same(&compared_again));
+        }
     }
 
     /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
