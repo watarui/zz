@@ -50,10 +50,15 @@ fn word_pattern(word: &str) -> String {
 
 /// Vim の検索が当てる一致を前から順に並べる（空の一致は除く）。行ごとに行頭から重ならないように探し、
 /// 行をまたぐ一致のあとは次の行の行頭から探し直す（Vim の `cpoptions` の `c`）。そのため、行をまたぐ一致と
-/// 次の行の一致は重なることがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）
+/// 次の行の一致は重なることがある（`abc\nabc\nabc` の `c\nabc` は 1 行目と 2 行目の `c` から）。
+///
+/// 一致の行の終わりは、一致がその行を越えたときだけ探し直す（一致ごとに探すと、改行のない長い 1 行では
+/// 一致の数 × 行の長さになり、10 MB の 1 行で 1 字打つたびに数十秒かかった）
 fn vim_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
     let mut matches = Vec::new();
     let mut at = 0;
+    // 最後に探した行の終わり（改行の位置。最後の行ならテキストの長さ）
+    let mut line_end: Option<usize> = None;
     while let Some(found) = regex.find_at(text, at) {
         let range = found.range();
         if range.is_empty() {
@@ -63,14 +68,15 @@ fn vim_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
             at = range.start + ch.len_utf8();
             continue;
         }
-        let line_end = text[range.start..]
-            .find('\n')
-            .map_or(text.len(), |end| range.start + end);
-        at = if range.end > line_end {
-            line_end + 1
-        } else {
-            range.end
+        // 前の一致と同じ行なら、覚えている行の終わりのまま（一致は前へしか進まない）
+        let end = match line_end {
+            Some(end) if range.start <= end => end,
+            _ => text[range.start..]
+                .find('\n')
+                .map_or(text.len(), |end| range.start + end),
         };
+        line_end = Some(end);
+        at = if range.end > end { end + 1 } else { range.end };
         matches.push(range);
     }
     matches
@@ -803,6 +809,45 @@ mod tests {
         assert_eq!(word_pattern("foo_1"), r"(?-u:\b)foo_1(?-u:\b)");
         assert_eq!(word_pattern("日本"), "日本");
         assert_eq!(word_pattern("a.b"), r"a\.b");
+    }
+
+    /// [`vim_matches`] の決まりをそのまま書いた模型: 行ごとに行頭から重ならないように探し、行をまたぐ一致のあとは
+    /// 次の行の行頭から探し直す。空の一致は除く
+    fn model_matches(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
+        let mut matches = Vec::new();
+        let mut at = 0;
+        while let Some(found) = regex.find_at(text, at) {
+            let range = found.range();
+            let line_end = text[range.start..]
+                .find('\n')
+                .map_or(text.len(), |end| range.start + end);
+            if range.is_empty() {
+                at = range.start + text[range.start..].chars().next().map_or(1, char::len_utf8);
+                if at > text.len() {
+                    break;
+                }
+                continue;
+            }
+            at = if range.end > line_end {
+                line_end + 1
+            } else {
+                range.end
+            };
+            matches.push(range);
+        }
+        matches
+    }
+
+    proptest::proptest! {
+        /// 一致は、決まりをそのまま書いた模型と同じ（行の終わりを一致ごとに探し直さなくても）
+        #[test]
+        fn vim_matches_follow_the_rules(
+            text in "[ab\n]{0,40}",
+            pattern in proptest::sample::select(vec!["a", "b", "ab", "a\nb", "b\na", "\n", "a*", "b+\n?a", "[ab]\n[ab]"]),
+        ) {
+            let regex = regex::Regex::new(pattern).expect("正しいパターン");
+            proptest::prop_assert_eq!(vim_matches(&regex, &text), model_matches(&regex, &text));
+        }
     }
 
     #[test]
