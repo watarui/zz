@@ -17,7 +17,7 @@
 //! セッションを戻す）。互いの本文を消さないよう、プロセスごとに持ち分のフォルダを作り、その `lock` を動いている間
 //! つかんでおく。
 //! - 書くのは自分の持ち分にだけ。`lock` を使えないファイルシステムでは、`lock` を置かない持ち分にする（ほかの zz
-//!   は触らない）
+//!   は触らない。起動のときの片付けが古いものとして消さないよう、書き出すたびにフォルダの更新時刻を今にする）
 //! - 戻すときは、指された本文を自分の持ち分へハードリンクしてから使う（ほかの zz が元の名前を消しても中身は残る。
 //!   リンクできなければ写す）。
 //!   リンクする前に消されていたら（ほかの zz が新しいセッションを書いた）、`session.json` を読み直す
@@ -118,7 +118,7 @@ struct Owner {
     name: String,
     dir: PathBuf,
     /// つかんでいる `lock`（プロセスが終わると放す）。`lock` を使えないファイルシステムでは `None`
-    _lock: Option<File>,
+    lock: Option<File>,
     /// 最後に使った本文のファイルの通し番号
     serial: u64,
 }
@@ -243,7 +243,13 @@ impl Store {
 
     /// セッションを書き出す: 本文 → `session.json` → 要らなくなった本文を消す（[`super::persist`]）
     pub(super) fn persist(&mut self, session: &Session) -> std::io::Result<()> {
+        self.persist_at(session, SystemTime::now())
+    }
+
+    /// [`Self::persist`]。`now` は今の時刻（`lock` のない持ち分に付ける。[`Self::mark_in_use`]）
+    fn persist_at(&mut self, session: &Session, now: SystemTime) -> std::io::Result<()> {
         let (written, created) = self.write_texts(session)?;
+        self.mark_in_use(now);
         if let Err(error) = self.write_index(session, &written) {
             remove_files(&created);
             return Err(error);
@@ -282,6 +288,22 @@ impl Store {
             self.ledger = Ledger::default();
         }
         lost
+    }
+
+    /// `lock` のない自分の持ち分なら、フォルダの更新時刻を `now` にする。起動のときの片付けは、`lock` のない持ち分を
+    /// どの `session.json` も指さないまま 30 日変わらなかったら消す（[`cleanup`]）。本文を書かない書き出しが続いても、
+    /// 使っている持ち分を古いものとして消させない（消されると、戻したがまだ選んでいないタブの本文はどこにも残らない）。
+    /// できなくても続ける
+    fn mark_in_use(&self, now: SystemTime) {
+        let Some(owner) = self.owner.as_ref().filter(|owner| owner.lock.is_none()) else {
+            return;
+        };
+        if let Err(error) = File::open(&owner.dir).and_then(|dir| dir.set_modified(now)) {
+            log::debug!(
+                "session.texts_folder_mark_failed error={}",
+                crate::logger::value(&error)
+            );
+        }
     }
 
     /// [`Self::write_texts`] の 1 回分
@@ -535,7 +557,7 @@ impl Owner {
                     return Ok(Self {
                         name,
                         dir,
-                        _lock: lock,
+                        lock,
                         serial: 0,
                     });
                 }

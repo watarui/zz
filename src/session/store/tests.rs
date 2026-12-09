@@ -1070,6 +1070,49 @@ fn a_lost_owner_folder_is_made_again() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `lock` を使えないファイルシステム（つかもうとすると失敗する）
+fn no_locking(_: &File) -> Result<(), std::fs::TryLockError> {
+    Err(std::fs::TryLockError::Error(std::io::Error::from(
+        std::io::ErrorKind::Unsupported,
+    )))
+}
+
+/// `lock` のない持ち分の持ち主は、書き出すたびにフォルダの更新時刻を今にする。本文を書かない書き出し（戻したが
+/// まだ選んでいないタブの本文はファイルを指すだけ）が続いても、ほかの zz が `session.json` を書いたあとの起動の
+/// ときの片付けで、使っている持ち分を消させない（消されると、まだ選んでいないタブの本文はどこにも残らない）。
+/// 書き出さないまま 30 日を超えたら、今までどおり片付ける
+#[test]
+fn a_lockless_owner_in_use_is_not_cleaned_up() {
+    let dir = temp_dir("lockless-in-use");
+    let day = std::time::Duration::from_hours(24);
+    let start = SystemTime::now();
+    let mut writer = Store::new(&dir);
+    writer
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    drop(writer);
+    let mut lockless = Store::new(&dir);
+    lockless.fs.try_lock = no_locking;
+    let back = lockless.load(&languages()).unwrap().expect("a session");
+    assert!(matches!(back.tabs[0].text, Some(SessionText::File(_))));
+    lockless.persist_at(&back, start).unwrap();
+    let owner_dir = lockless.owner.as_ref().unwrap().dir.clone();
+    assert!(!owner_dir.join(LOCK).exists());
+    // 20 日後にも書き出す（本文は変わっていない）。そのあとで、ほかの zz が自分の本文だけを指す session.json を書く
+    lockless.persist_at(&back, start + day * 20).unwrap();
+    let mut other = Store::new(&dir);
+    other
+        .persist(&session(vec![untitled(2, live("other", 2, 0))]))
+        .unwrap();
+    assert_eq!(cleanup::clean_up(&dir, start + day * 31), 0);
+    assert_eq!(texts(&back), [Ok("precious".to_string())]);
+    // 書き出さないまま、最後の書き出しから 30 日を超えた
+    assert_eq!(cleanup::clean_up(&dir, start + day * 51), 1);
+    assert!(!owner_dir.exists());
+    drop(other);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `session.json` を読めなかった（ないのではない。権限・入出力のエラー）ときも、壊れていたときと同じく、持ち主の
 /// 終わった持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移して残す（次の書き出しで
 /// 前の本文を消さず、`session.json` も上書きしない）
