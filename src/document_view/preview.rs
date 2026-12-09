@@ -26,15 +26,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use data_url::DataUrl;
-use gpui_kit::base::TextView;
+use gpui_kit::base::{TextView, TextViewStyle};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, Image,
-    ImageFormat, ImageSource, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent,
-    ListOffset, ParentElement, Pixels, Render, Resource, ScrollEvent, SharedUri, Styled, Window,
-    canvas, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
+    HighlightStyle, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
+    Keystroke, KeystrokeEvent, ListOffset, ParentElement, Pixels, Render, Resource, ScrollEvent,
+    SharedUri, StyleRefinement, Styled, Window, canvas, div, px,
 };
 use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
@@ -411,6 +411,63 @@ fn opens_outside(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
 }
 
+/// プレビューの装い。gpui-component が全部の `TextView` に配る既定（テーマの色・表と枠の角の丸み）と同じものに、
+/// 見出しの装いを足す: どの段の見出しも、エディタで Markdown の見出しを塗る色付けのキー `title`（色と太さ。テーマに
+/// なければ本文の色）で描き、太さは [`heading_weight`]。
+/// 大きさと上下の間は上流のまま。
+///
+/// 上流の既定は外から読めない（`TextViewDefaults` の装いは crate の中だけ）ので、gpui-component の
+/// `base_text_view_style` と同じ形でここで作る。`.style` を渡すと、入れ物の文字の色に合わせる働きは効かなくなるが、
+/// プレビューは自分の地（エディタの地）で描くので要らない
+/// プレビューの見出しの太さ: テーマの `title` の太さと太字の太い方（上流の既定のセミボールドや、`title` が
+/// セミボールドのテーマでも、本文と見分けやすいよう少なくとも太字にする）
+pub(super) fn heading_weight(title: Option<FontWeight>) -> FontWeight {
+    title.map_or(FontWeight::BOLD, |title| {
+        if title.0 > FontWeight::BOLD.0 {
+            title
+        } else {
+            FontWeight::BOLD
+        }
+    })
+}
+
+pub(super) fn preview_style(cx: &App) -> TextViewStyle {
+    let theme = cx.theme();
+    let radius = theme.semantic_tokens().radius.md;
+    let table = StyleRefinement::default().rounded(radius);
+    let code_block = StyleRefinement::default().rounded(radius);
+    let table_head = StyleRefinement::default()
+        .bg(theme.table_head)
+        .text_color(theme.table_head_foreground);
+    let title = theme.highlight_theme.style.syntax.style("title");
+    let color = title
+        .and_then(|title| title.color)
+        .unwrap_or(theme.foreground);
+    let weight = heading_weight(title.and_then(|title| title.font_weight));
+    TextViewStyle::default()
+        .with_foreground(theme.foreground)
+        .with_muted_foreground(theme.muted_foreground)
+        .with_link(theme.link)
+        .with_link_hover(theme.link_hover)
+        .with_selection(theme.selection)
+        .with_code_background(theme.muted)
+        .with_border(theme.border)
+        .with_code_block(code_block)
+        .with_table(table)
+        .with_table_head(table_head)
+        .with_table_row_hover(theme.table_hover)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(theme.accent),
+            ..HighlightStyle::default()
+        })
+        .with_dark(theme.is_dark())
+        .with_heading(move |_| {
+            StyleRefinement::default()
+                .text_color(color)
+                .font_weight(weight)
+        })
+}
+
 impl Render for PreviewPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
@@ -450,6 +507,7 @@ impl Render for PreviewPane {
             }))
             .child(
                 TextView::new(&self.state)
+                    .style(preview_style(cx))
                     .scrollable(true)
                     .selectable(true)
                     .shared_code_block_highlighter(highlighter)
@@ -818,6 +876,13 @@ mod tests {
         );
         let remembered = embedded.0.lock().unwrap().len();
         assert_eq!(remembered, 2);
+    }
+
+    #[test]
+    fn headings_are_at_least_bold() {
+        assert_eq!(heading_weight(None), FontWeight::BOLD);
+        assert_eq!(heading_weight(Some(FontWeight::SEMIBOLD)), FontWeight::BOLD);
+        assert_eq!(heading_weight(Some(FontWeight::BLACK)), FontWeight::BLACK);
     }
 
     #[test]

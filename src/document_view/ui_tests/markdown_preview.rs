@@ -82,6 +82,30 @@ fn the_toggle_key_switches_a_markdown_tab_to_the_preview_and_back(cx: &mut TestA
     assert!(previews(&view, cx));
 }
 
+/// プレビューの見出しは、どの段もエディタの見出しと同じ色付けのキー（`title`）の色で、少なくとも太字で描く（本文の色・
+/// 上流の既定のセミボールドのままにしない）。`title` がなければ本文の色
+#[gpui_kit::test]
+fn headings_take_the_title_color_and_bold(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let (_view, cx) = open(cx, "a.md", NOTES, |_| {});
+    cx.update(|_, cx| {
+        let style = super::super::preview::preview_style(cx);
+        let theme = cx.theme();
+        let title = theme.highlight_theme.style.syntax.style("title");
+        let color = title
+            .and_then(|title| title.color)
+            .unwrap_or(theme.foreground);
+        let weight =
+            super::super::preview::heading_weight(title.and_then(|title| title.font_weight));
+        for level in 1..=6 {
+            let heading = style.heading(level);
+            assert_eq!(heading.text.color, Some(color), "H{level}");
+            assert_eq!(heading.text.font_weight, Some(weight), "H{level}");
+        }
+        assert_eq!(style.foreground(), theme.foreground);
+    });
+}
+
 /// Markdown でないタブでは、切り替えずに知らせる（メニューとパレットには出しているので）
 #[gpui_kit::test]
 fn a_tab_that_is_not_markdown_only_tells(cx: &mut TestAppContext) {
