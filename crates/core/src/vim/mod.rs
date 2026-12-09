@@ -24,6 +24,7 @@ mod number;
 mod state;
 mod text;
 mod undo_groups;
+mod usage;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod harness;
@@ -50,6 +51,7 @@ pub use keymap::Place;
 pub use label_jump::{JumpTarget, Label};
 pub use state::Settings;
 pub use undo_groups::{StepCut, UndoGroups};
+pub use usage::{UsePlace, VimUse};
 
 /// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）
 #[cfg(test)]
@@ -125,6 +127,8 @@ pub struct Vim {
     failed: bool,
     /// 直前の [`Vim::handle`] で決めた、打つモードの元に戻す段を切る所（[`Vim::step_cut`]）
     step_cut: Option<StepCut>,
+    /// 直前の [`Vim::handle`] で走った、割り当ての表の行か Ex コマンドの一覧の行（[`Vim::used`]）
+    used: Option<VimUse>,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
     /// 打ったキーでなく、Neovim が打ち直すキー（`.` と、回数付きの置換モードの打ち直し）を処理している。
@@ -171,6 +175,7 @@ impl Vim {
             memory: Memory::default(),
             failed: false,
             step_cut: None,
+            used: None,
             macro_depth: 0,
             retyping: false,
             one_command: None,
@@ -328,6 +333,23 @@ impl Vim {
     #[must_use]
     pub fn failed(&self) -> bool {
         self.failed
+    }
+
+    /// 直前の [`Vim::handle`] で走った、キーの割り当ての表の行か Ex コマンドの一覧の行（なければ `None`。
+    /// 1 回の `handle` で高々 1 つ）。Shell は `handle` のたびに読んで数える。
+    ///
+    /// キーは、表を引いて行を実行したとき（オペレータを重ねた `guu` の 2 つ目の `u` は、そのオペレータの行を
+    /// オペレータのあとの場所で）。Ex コマンドは、確定した文字列を読めたとき。再生の中（`.`・マクロ・`:g` の中・
+    /// 回数付きの打ち直し）で走ったものは入らない（`@a` の `@` や `:g` そのものは入る）。表の外のキーと
+    /// `<Leader>` も入らない（[`VimUse`] のモジュールの説明）
+    #[must_use]
+    pub fn used(&self) -> Option<VimUse> {
+        self.used
+    }
+
+    /// 打ったキーでなく、再生するキーを処理しているか（`.`・マクロ・`:g` の中・回数付きの打ち直し）
+    fn replaying(&self) -> bool {
+        self.macro_depth > 0 || self.retyping
     }
 
     /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。

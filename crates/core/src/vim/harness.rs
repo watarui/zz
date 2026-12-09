@@ -18,7 +18,7 @@ use super::state::{Insert, Mode};
 use super::text::{VimText, grapheme_width};
 use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
-    VimEffect, Wrap,
+    VimEffect, VimUse, Wrap,
 };
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
@@ -79,6 +79,9 @@ pub struct Harness {
     pub block_selections: Vec<Range<usize>>,
     /// 直前のキーを Vim が受け取ったか
     pub last_handled: bool,
+    /// Vim が使った割り当て（[`Vim::used`]）。Shell と同じく [`Self::handle`] のたびに、依頼を当てる前に読んで、
+    /// あれば足す
+    pub uses: Vec<VimUse>,
     /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
     typed_command: String,
 }
@@ -115,6 +118,7 @@ impl Harness {
             others: Vec::new(),
             block_selections: Vec::new(),
             last_handled: true,
+            uses: Vec::new(),
             typed_command: String::new(),
         }
     }
@@ -288,6 +292,7 @@ impl Harness {
             history: Some(&self.history),
         };
         let reaction = self.vim.handle(event, &view);
+        self.uses.extend(self.vim.used());
         if let Reaction::Handled(effects) = &reaction {
             let edits = effects.iter().any(VimEffect::edits_text);
             let mode = Some(self.mode());
