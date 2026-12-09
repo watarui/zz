@@ -20,7 +20,7 @@
 //!   テキストに触れない。答えるまでにテキストが変わっていたら、置き直したものは古いので当てない
 //! - 重くなる（長い行ができる・大きくなる）なら、置き換えの前に重さを決め直し、このタブが折り返さなくなるなら先に
 //!   折り返しを切る（エディタコンポーネントは、折り返したまま置き換えると、新しい全文をその場で折り返す）。置き換えた
-//!   あとで、開いたときと同じ知らせとログ（`heavy text …`）を出す。元に戻しても重さは決め直さない（編集と同じ。
+//!   あとで、開いたときと同じ知らせとログ（`document.heavy_text`）を出す。元に戻しても重さは決め直さない（編集と同じ。
 //!   切ったものは切ったまま）
 
 use std::sync::Arc;
@@ -103,7 +103,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        log::info!(
+        log::debug!(
             "document.reformat_asked longest_line_bytes={}",
             huge.bytes()
         );
@@ -120,13 +120,13 @@ impl DocumentView {
             let go_on = answer.await == Ok(0);
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
-                log::info!("document.reformat_answered continue={go_on}");
+                log::debug!("document.reformat_answered continue={go_on}");
                 if !go_on {
                     return;
                 }
                 // 尋ねている間に打った・読み直したなら、置き直したものは古い（当てると、その変更が消える）
                 if this.document.generation() != generation {
-                    log::info!("document.reformat_dropped reason=text_changed");
+                    log::debug!("document.reformat_dropped reason=text_changed");
                     return;
                 }
                 // 尋ねている間に読み取り専用にした・プレビューにしたなら、ほかの編集と同じく止めて知らせる

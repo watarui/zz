@@ -95,7 +95,7 @@ impl DocumentView {
         let Some(expected) = self.selection.changed_from(selection.clone()) else {
             return;
         };
-        log::debug!("selection changed outside Vim: {expected:?} -> {selection:?}");
+        log::debug!("selection.changed_outside_vim from={expected:?} to={selection:?}");
         self.send_find(FindEvent::SelectionChanged, window, cx);
         // 表表示では、エディタの選択は表のカーソルを写したものなので Vim には渡さない。置換モードは、次のキーで
         // カーソルが動いたのに気づく

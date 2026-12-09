@@ -31,7 +31,7 @@ keys.linux = "<C-s>"
 keys.mac = "<D-s>"
 
 [[step]]
-wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
+wait_log = "external_change.save_refused name=sample.txt"
 
 [[step]]
 shot = "blocked"
@@ -45,7 +45,7 @@ keys = "save overwriting<CR>"
 after = 500
 
 [[step]]
-wait_log = "external change: saved over the changes made elsewhere"
+wait_log = "external_change.overwritten"
 
 [[step]]
 shot = "overwritten"
@@ -61,7 +61,7 @@ keys = "reload file<CR>"
 after = 500
 
 [[step]]
-wait_log = "external change: reloaded as UTF-8 (changed elsewhere since it was read = false)"
+wait_log = "external_change.reloaded_as encoding=UTF-8 changed_elsewhere=false"
 
 [[step]]
 shot = "reloaded"
@@ -69,7 +69,7 @@ shot = "reloaded"
 # ふだんも残る info の保存のログには、ファイルの名前だけを書き、フォルダの名前は書かない（書いたのは `/` で始まる
 # 絶対パス。開くのログは、場面が相対パスで開くので見ても確かめにならない）
 [[step]]
-log = "save sample.txt ("
+log = "file.saved name=sample.txt "
 
 [[step]]
-no_log = "save /"
+no_log = "file.saved name=/"

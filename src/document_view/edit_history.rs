@@ -238,7 +238,7 @@ impl EditRecorder {
     /// 1 つのパッチとして記録し、履歴をテキストと合わせ続ける
     fn resync(&mut self, before: &Rope, after: &Rope) -> Option<TextPatch> {
         self.resynced += 1;
-        log::warn!("the edit history missed a change; recording the difference instead");
+        log::warn!("history.missed_change");
         diff_patch(before, after)
     }
 
@@ -287,9 +287,7 @@ impl EditRecorder {
             diff_patch(&expected, now).is_none()
         });
         let Some(patch) = patch else {
-            log::debug!(
-                "the replacement did not give the requested text; recording the difference"
-            );
+            log::debug!("history.replacement_differed");
             return self.catch_up_from(now, Some(cursor));
         };
         let cursor = CursorBefore::at(&RopeText(&self.last), cursor);
@@ -338,7 +336,7 @@ impl EditRecorder {
         let differs = diff_patch(expected, &actual).is_some();
         if differs {
             self.resynced += 1;
-            log::warn!("undoing gave a different text than the history expected");
+            log::warn!("history.undo_mismatch");
             // 版のテキストと今のテキストが違う。同じ版でも配る
             self.forget_distributed();
         }
@@ -487,7 +485,7 @@ impl DocumentView {
         if !recorder.groups.cut(&mut recorder.history) {
             return;
         }
-        log::debug!("moved in insert mode from {from}: cut the undo step");
+        log::debug!("history.step_cut reason=moved_in_insert from={from}");
         self.tell_vim_insert_moved(from, cx);
     }
 
@@ -548,7 +546,10 @@ impl DocumentView {
             Ok(Some(found)) => found,
             Ok(None) => return true,
             Err(error) => {
-                log::warn!("cannot {direction:?}: {error}; the history was cleared");
+                log::warn!(
+                    "history.cleared reason=apply_failed direction={direction:?} error={}",
+                    crate::logger::value(error)
+                );
                 self.show_notice_text(t(HISTORY_CLEARED), Severity::Error);
                 cx.notify();
                 return false;

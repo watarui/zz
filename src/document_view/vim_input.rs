@@ -322,8 +322,8 @@ impl DocumentView {
         let on_editor = state.focus_handle(cx).is_focused(window);
         let on_holder = self.focus.holder.is_focused(window);
         log::trace!(
-            "key {:?} editor={on_editor} view={on_holder} composing={} keymap={:?}",
-            event.keystroke,
+            "input.key keystroke={} editor={on_editor} view={on_holder} composing={} keymap={:?}",
+            crate::logger::value(format_args!("{:?}", event.keystroke)),
             state.is_composing(),
             self.config.keymap
         );

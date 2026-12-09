@@ -27,7 +27,7 @@ after = 500
 keys = ":w<CR>"
 
 [[step]]
-wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
+wait_log = "external_change.save_refused name=sample.txt"
 
 [[step]]
 shot = "blocked"
@@ -38,7 +38,7 @@ keys = ":e!<CR>"
 after = 500
 
 [[step]]
-wait_log = "external change: reloaded as UTF-8 (changed elsewhere since it was read = true)"
+wait_log = "external_change.reloaded_as encoding=UTF-8 changed_elsewhere=true"
 
 [[step]]
 shot = "reloaded"
@@ -56,7 +56,7 @@ keys = ":w<CR>"
 after = 500
 
 [[step]]
-wait_log = "external change: not saved, sample.txt was changed elsewhere since it was read"
+wait_log = "external_change.save_refused name=sample.txt"
 count = 2
 
 [[step]]
@@ -67,7 +67,7 @@ keys = ":w!<CR>"
 after = 500
 
 [[step]]
-wait_log = "external change: saved over the changes made elsewhere"
+wait_log = "external_change.overwritten"
 
 [[step]]
 shot = "overwritten"
@@ -86,7 +86,7 @@ after = 500
 keys = "gT"
 
 [[step]]
-wait_log = "external change: reloaded a tab without unsaved changes"
+wait_log = "external_change.reloaded"
 
 [[step]]
 shot = "reloaded-on-return"
@@ -104,7 +104,7 @@ after = 500
 keys = "gT"
 
 [[step]]
-wait_log = "document notice: This file was changed"
+wait_log = "notice.shown source=document text=\"This file was changed"
 
 [[step]]
 shot = "told-on-return"

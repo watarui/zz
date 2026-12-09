@@ -55,7 +55,7 @@ impl std::fmt::Display for SaveError {
 /// ファイルを読み、文字コード・改行コードを判別して LF にそろえる
 pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     let _span = crate::instrument::span("file.load");
-    log::info!("open {}", crate::logger::name_of(path));
+    log::info!("file.opened name={}", crate::logger::file_value(path));
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     // 読んだバイト列ごと渡す（UTF-8 ならそのまま文字列にして、全文を写さない）
     let document = zz_core::encoding::decode(bytes).map_err(|_| LoadError::UnknownEncoding)?;
@@ -106,8 +106,8 @@ pub fn save(
 ) -> Result<(), SaveError> {
     let _span = crate::instrument::span("file.save");
     log::info!(
-        "save {} ({} bytes of text)",
-        crate::logger::name_of(path),
+        "file.saved name={} bytes={}",
+        crate::logger::file_value(path),
         text.len()
     );
     let bytes =

@@ -179,7 +179,7 @@ impl DocumentView {
             return;
         }
         if !handle.is_focused(window) {
-            log::debug!("focus -> {:?} (mode {:?})", handle, self.vim.mode());
+            log::debug!("focus.moved to={:?} mode={:?}", handle, self.vim.mode());
             window.focus(&handle, cx);
         }
         self.keep_selection_painted(window, cx);
@@ -195,7 +195,7 @@ impl DocumentView {
         if !holder.is_focused(window) || self.editor.read(cx).has_selection_focus(window, cx) {
             return;
         }
-        log::debug!("selection focus -> holder");
+        log::debug!("focus.selection_focus_moved to=holder");
         let holder = holder.clone();
         self.editor
             .update(cx, |state, cx| state.set_selection_focus(Some(holder), cx));
@@ -226,7 +226,7 @@ impl DocumentView {
             return;
         }
         self.table_released(window, cx);
-        log::debug!("mouse released");
+        log::debug!("focus.mouse_released");
         self.check_selection(window, cx);
         // バーのコピーのボタンなどを押したかもしれない（書いた直後には読まない: [`Self::read_clipboard_before_next_key`]）
         self.vim.clipboard_unread = true;
@@ -284,7 +284,7 @@ impl DocumentView {
             return;
         }
         log::debug!(
-            "{} -> editor (mode {:?}, selection {:?})",
+            "focus.action_passed action={} to=editor mode={:?} selection={:?}",
             action.name(),
             self.vim.mode(),
             self.editor.read(cx).selected_range()

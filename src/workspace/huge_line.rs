@@ -75,8 +75,8 @@ impl Workspace {
             return Opening::Opened;
         };
         log::info!(
-            "asking before opening {} (longest line {} bytes)",
-            crate::logger::name_of(&path),
+            "file.open_asked name={} reason=huge_line longest_line_bytes={}",
+            crate::logger::file_value(&path),
             huge.bytes()
         );
         self.huge_lines.push(Waiting {
@@ -131,14 +131,17 @@ impl Workspace {
             Some(waiting) => {
                 let path = file_path(&waiting.item.open).map(Path::to_path_buf);
                 if let Some(path) = &path {
-                    log::info!("opening {} after asking", crate::logger::name_of(path));
+                    log::info!(
+                        "file.open_confirmed name={}",
+                        crate::logger::file_value(path)
+                    );
                 }
                 self.open(waiting.item.open, window, cx);
                 if let (Some(path), Some(position)) = (path, waiting.position) {
                     self.go_to_position(&path, position, window, cx);
                 }
             }
-            None => log::info!("not opening a file with a huge line"),
+            None => log::info!("file.open_declined reason=huge_line"),
         }
         if let Some((startup, opened)) = answered.settle {
             self.settle_startup(startup, opened, window, cx);

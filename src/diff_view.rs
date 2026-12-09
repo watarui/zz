@@ -576,7 +576,7 @@ fn build(
             // 大きいので折り返さずに作るなら、ログに書く（利用者には知らせない。ボタンで折り返せる）
             if diff.soft_wrap_off_for_size(choice, config, size) {
                 let bytes = listing.text().len();
-                log::debug!("large text: diff listing without soft wrap ({bytes} bytes)");
+                log::debug!("diff.unwrapped reason=large_text bytes={bytes}");
             }
             let view = listing_view(listing, wrap, cx);
             let subscriptions = vec![relay(&view, cx)];

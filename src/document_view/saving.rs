@@ -95,7 +95,7 @@ impl DocumentView {
             SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
                 if self.write_to(path, force.overwrite(), window, cx) {
                     if verdict == SaveVerdict::WriteOverOtherChanges {
-                        log::debug!("external change: saved over the changes made elsewhere");
+                        log::debug!("external_change.overwritten");
                     }
                     Self::after_save(after, cx);
                 }
@@ -124,10 +124,10 @@ impl DocumentView {
     /// ログはふだんも残る info の行なので、ファイルの名前だけにしてフォルダの名前は書かない）
     fn show_changed_on_disk(&mut self, path: &Path, now: Option<DiskStamp>) {
         log::info!(
-            "external change: not saved, {} was changed elsewhere since it was read (read {:?}, now {:?})",
-            crate::logger::name_of(path),
-            self.document.disk(),
-            now
+            "external_change.save_refused name={} read={} now={}",
+            crate::logger::file_value(path),
+            crate::logger::value(format_args!("{:?}", self.document.disk())),
+            crate::logger::value(format_args!("{now:?}"))
         );
         self.show_notice(&DocumentNotice::ChangedOnDisk(self.config.keymap));
     }
@@ -276,7 +276,7 @@ impl DocumentView {
                 state.add_selection(range, cx);
             }
         });
-        log::debug!("save: added a newline at the end of the text");
+        log::debug!("file.final_newline_added");
     }
 
     /// 今の選択 `active` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで

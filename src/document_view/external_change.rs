@@ -43,7 +43,7 @@ impl DocumentView {
             let disk = stamp.await;
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.is_stale(ticket, "disk stamp") {
+                if !this.is_stale(ticket, "disk_stamp") {
                     let can_redo = this.history.history().can_redo();
                     this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
                 }
@@ -93,18 +93,18 @@ impl DocumentView {
         match loaded {
             // 全文を写さずに、Rope の塊と読んだ中身を前から比べる（違った所で止める）
             Ok(document) if same_text(self.editor.read(cx).text(), &document.text) => {
-                log::debug!("external change: only the disk stamp changed, the text is the same");
+                log::debug!("external_change.stamp_only");
                 self.apply_reading(path, document, Some(disk), Reading::Unchanged, window, cx);
             }
             Ok(document) => {
-                log::debug!("external change: reloaded a tab without unsaved changes");
+                log::debug!("external_change.reloaded");
                 let reading = Reading::ChangedElsewhere {
                     cursor: self.kept_cursor(cx),
                 };
                 self.apply_reading(path, document, Some(disk), reading, window, cx);
             }
             Err(error) => {
-                log::debug!("external change: cannot reload a tab without unsaved changes");
+                log::debug!("external_change.reload_failed");
                 self.show_notice_text(
                     tf!("Cannot reload the file changed elsewhere: {}", error),
                     Severity::Error,
@@ -127,9 +127,8 @@ impl DocumentView {
     fn is_stale(&self, ticket: DiskTicket, what: &str) -> bool {
         let stale = !self.document.is_current(ticket);
         if stale {
-            log::debug!(
-                "external change: dropped the {what}, a save, a reload, an edit or a newer reload request came after it was asked"
-            );
+            // 尋ね始めたあとに、保存・読み直し・編集・新しい読み直しの依頼があった
+            log::debug!("external_change.dropped what={what} reason=superseded");
         }
         stale
     }

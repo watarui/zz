@@ -172,7 +172,10 @@ impl DocumentView {
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => {
-                    log::debug!("document notice: {notice}");
+                    log::debug!(
+                        "notice.shown source=document text={}",
+                        crate::logger::value(notice)
+                    );
                     self.show_notice(&notice);
                 }
             }
@@ -313,7 +316,7 @@ impl DocumentView {
         let bytes = self.editor.read(cx).text().len();
         let on = |shown: bool| if shown { "on" } else { "off" };
         log::info!(
-            "heavy text ({bytes} bytes, {:?} size, {:?} lines): soft wrap {}, invisibles {}, highlighting {}",
+            "document.heavy_text bytes={bytes} size={:?} lines={:?} soft_wrap={} invisibles={} highlighting={}",
             weight.size(),
             weight.lines(),
             on(self.document.soft_wraps(&self.config)),

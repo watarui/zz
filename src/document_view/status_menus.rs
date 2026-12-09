@@ -127,7 +127,8 @@ impl DocumentView {
                 // 知らせとログは読んだ結果の文字コードで（UTF-8 の BOM のあり・なしは、指定よりファイルに従う）
                 let read_as = document.encoding.display_name();
                 log::debug!(
-                    "external change: reloaded as {read_as} (changed elsewhere since it was read = {changed})"
+                    "external_change.reloaded_as encoding={} changed_elsewhere={changed}",
+                    crate::logger::value(read_as)
                 );
                 let reading = Reading::Asked {
                     cursor: self.kept_cursor(cx),
