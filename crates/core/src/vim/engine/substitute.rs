@@ -296,4 +296,125 @@ mod tests {
             );
         }
     }
+
+    /// `f` を `times` 回ずつ 5 組動かし、いちばん速かった組の 1 回の時間（ほかの仕事で遅れた組を除く）
+    fn per_call(times: u32, mut f: impl FnMut()) -> std::time::Duration {
+        (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                for _ in 0..times {
+                    f();
+                }
+                start.elapsed() / times
+            })
+            .min()
+            .unwrap_or_default()
+    }
+
+    /// `:s` 1 回の重さを段ごとに分ける。release で流す:
+    /// `cargo test --release -p zz-core substitute_cost_by_stage -- --ignored --nocapture`
+    #[test]
+    #[ignore = "計測"]
+    fn substitute_cost_by_stage() {
+        use crate::vim::ex::{ExCommand, Lines};
+        use crate::vim::harness::Harness;
+        use crate::vim::input::Event;
+        use crate::vim::state::CaseOptions;
+        const TIMES: u32 = 2_000;
+        let report = |name: &str, time: std::time::Duration| eprintln!("{name:<44} {time:>10.2?}");
+        // 当たり続けるよう、2 つのコマンドを交互に打つ（quick と slow はどちらも小文字なので、既定では大文字小文字を
+        // 区別しない）
+        let mut harness = Harness::new("|the quick brown fox\nthe end\n");
+        for (name, commands) in [
+            (":s（区別しない）", ["s/quick/slow/", "s/slow/quick/"]),
+            (":s（I で区別する）", ["s/quick/slow/I", "s/slow/quick/I"]),
+            (":> と :<（比べる）", [">", "<"]),
+        ] {
+            let mut turn = 0;
+            report(
+                name,
+                per_call(TIMES, || {
+                    turn ^= 1;
+                    harness.keys(":");
+                    harness.handle(Event::CommandLineSubmitted(commands[turn]));
+                }),
+            );
+        }
+        let lines = Lines {
+            current: 0,
+            last: 1,
+            visual: None,
+            marks: Vec::new(),
+        };
+        report(
+            "Ex の行の解釈（ExCommand::parse）",
+            per_call(TIMES, || {
+                std::hint::black_box(ExCommand::parse("s/quick/slow/", &lines).ok());
+            }),
+        );
+        let options = CaseOptions::default();
+        report(
+            "大文字小文字の判定（sensitivity）",
+            per_call(TIMES, || {
+                std::hint::black_box(options.sensitivity(std::hint::black_box("quick")));
+            }),
+        );
+        for (name, case) in [
+            (
+                "パターンの組み立て（区別しない）",
+                CaseSensitivity::Insensitive,
+            ),
+            ("パターンの組み立て（区別する）", CaseSensitivity::Sensitive),
+        ] {
+            report(
+                name,
+                per_call(TIMES, || {
+                    std::hint::black_box(Pattern::new("quick", PatternKind::Regex, case).ok());
+                }),
+            );
+        }
+        for source in ["quick", "(?i)quick"] {
+            report(
+                &format!("regex::Regex::new({source:?})"),
+                per_call(TIMES, || {
+                    std::hint::black_box(regex::Regex::new(source).ok());
+                }),
+            );
+        }
+        report(
+            "置換文字列の変換（~ と replacement_from_vim）",
+            per_call(TIMES, || {
+                let source = expand_previous_replacement("slow", "fast");
+                std::hint::black_box(replacement_from_vim(&source));
+            }),
+        );
+        let text = StringText::new("the quick brown fox\nthe end\n".to_string());
+        let query =
+            Pattern::new("quick", PatternKind::Regex, CaseSensitivity::Insensitive).unwrap();
+        let replacement = replacement_from_vim("slow");
+        report(
+            "一致の探しと置き換えの組み立て（substitute_lines）",
+            per_call(TIMES, || {
+                std::hint::black_box(substitute_lines(
+                    &text,
+                    0..1,
+                    &query,
+                    &replacement,
+                    Occurrences::First,
+                ));
+            }),
+        );
+        report(
+            "パッチ（TextPatch::replacing）",
+            per_call(TIMES, || {
+                std::hint::black_box(TextPatch::replacing(
+                    &text,
+                    0..19,
+                    "the slow brown fox",
+                    SavedLines::Changed,
+                ))
+                .ok();
+            }),
+        );
+    }
 }
