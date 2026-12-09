@@ -10,12 +10,12 @@
 use std::ops::Range;
 
 use gpui_kit::{Context, Window};
+use zz_core::i18n::Message;
 use zz_core::pattern::occurrence;
 
 use super::DocumentView;
-use super::notices::Severity;
+use super::notices::Shown;
 use crate::actions::SelectNextOccurrence;
-use crate::i18n::t;
 
 impl DocumentView {
     /// 足してきた選択を、今の選択 `selection` がその 1 つのときだけ残す。そうでなければ（ほかの所を選んだ・打って
@@ -37,10 +37,9 @@ impl DocumentView {
             return;
         }
         if !self.typing_directly() {
-            self.show_notice_text(
-                t("Select Next Occurrence works only in Insert mode or with Vim off"),
-                Severity::Error,
-            );
+            self.show_notice(Shown::error(&Message::new(
+                "Select Next Occurrence works only in Insert mode or with Vim off",
+            )));
             cx.notify();
             return;
         }
@@ -72,7 +71,7 @@ impl DocumentView {
                     self.reveal(next.end, cx);
                     self.occurrences.push(next);
                 }
-                None => self.show_notice_text(t("No other occurrences"), Severity::Info),
+                None => self.show_notice(Shown::info(&Message::new("No other occurrences"))),
             }
         }
         self.expect_current_selection(cx);

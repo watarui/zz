@@ -17,6 +17,7 @@ use gpui_kit::{
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
 use zz_core::app::table::{FindRequest, Settings, SheetEx, TableAction, TableEvent};
+use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::pattern::Direction;
 use zz_core::sheet::Delimiter;
@@ -39,9 +40,8 @@ use crate::actions::{
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
 use crate::document_view::key_input::key_input;
-use crate::document_view::notices::Severity;
+use crate::document_view::notices::Shown;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
-use crate::i18n::t;
 use crate::registry::OnCommand as _;
 
 impl DocumentView {
@@ -443,7 +443,9 @@ impl DocumentView {
     /// 表で見せるか、テキストで見せるかを切り替える
     fn toggle_table(&mut self, _: &ToggleTable, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.language().delimiter().is_none() {
-            self.show_notice_text(t("Only CSV / TSV can be shown as a table"), Severity::Error);
+            self.show_notice(Shown::error(&Message::new(
+                "Only CSV / TSV can be shown as a table",
+            )));
             cx.notify();
             return;
         }
@@ -456,7 +458,9 @@ impl DocumentView {
 
     /// 表表示でしか使えない操作を、テキスト表示で呼んだ
     fn notify_table_only(&mut self, cx: &mut Context<Self>) {
-        self.show_notice_text(t("Only available in the table view"), Severity::Error);
+        self.show_notice(Shown::error(&Message::new(
+            "Only available in the table view",
+        )));
         cx.notify();
     }
 

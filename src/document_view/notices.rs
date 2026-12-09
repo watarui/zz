@@ -131,6 +131,25 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
+    /// 文から（重さは呼ぶ側が決める）
+    fn new(message: &Message, severity: Severity) -> Self {
+        Self {
+            text: crate::i18n::render(message),
+            severity,
+            logged: Logged::of(message),
+        }
+    }
+
+    /// したことの知らせ
+    pub(crate) fn info(message: &Message) -> Self {
+        Self::new(message, Severity::Info)
+    }
+
+    /// うまくいかなかったことの知らせ
+    pub(crate) fn error(message: &Message) -> Self {
+        Self::new(message, Severity::Error)
+    }
+
     /// 状態機械が返した知らせから
     pub(crate) fn of(notice: &impl Notice) -> Self {
         Self {
@@ -264,25 +283,20 @@ impl Notices {
 }
 
 impl DocumentView {
-    /// ステータスバーに知らせを出す（設定ファイルの問題など）
+    /// ステータスバーに知らせを出す（設定ファイルの問題など）。出来上がった文で届くので、ひな形が分からず、
+    /// ログには `site=unconverted` とだけ書く（ウインドウの側を `Message` で渡す形に直すまでの仮の口）
     pub fn post_notice_text(
         &mut self,
         text: impl Into<String>,
         error: bool,
         cx: &mut Context<Self>,
     ) {
-        self.show_notice_text(text, Severity::of_error(error));
-        cx.notify();
-    }
-
-    /// 出来上がった文の知らせを出す（描き直しは呼んだ側が頼む）。ひな形が分からないので、ログには
-    /// `site=unconverted` とだけ書く（呼ぶ所を `Message` で渡す形に直すまでの仮の口）
-    pub(super) fn show_notice_text(&mut self, text: impl Into<String>, severity: Severity) {
         self.show_notice(Shown {
             text: text.into(),
-            severity,
+            severity: Severity::of_error(error),
             logged: Logged::Opaque("unconverted"),
         });
+        cx.notify();
     }
 
     /// 知らせを出す口（描き直しは呼んだ側が頼む）。状態機械が返した知らせ（`&notice`）もそのまま渡せる。
@@ -377,12 +391,12 @@ mod tests {
         assert_eq!(all.logged().to_string(), r#" template="Sorted by {}""#);
     }
 
-    /// ログに書く形: 知らせの文はひな形だけ、Vim の文は知らせの Debug の形。差し込んだ値はひな形に入らない
+    /// ログに書く形: 文はひな形だけ、Vim の文は知らせの Debug の形。差し込んだ値はひな形に入らない
     #[test]
     fn logged_forms_carry_templates_or_shapes_but_no_values() {
-        let replaced = Shown::of(&FindNotice::Replaced(2));
-        assert_eq!(replaced.logged().to_string(), r#" template="{} replaced""#);
-        assert_eq!(replaced.kind(), "info");
+        let saved = Shown::info(&zz_core::message!("Saved {}", "/home/someone/a.txt"));
+        assert_eq!(saved.logged().to_string(), r#" template="Saved {}""#);
+        assert_eq!(saved.kind(), "info");
 
         // テストのビルドは利用者の文字を見せるので、Debug の形に検索語が出る（伏せた形は場面の never_log で見る）
         let not_found = Shown::of(&zz_core::vim::Notice::PatternNotFound("foo".into()));
@@ -390,7 +404,7 @@ mod tests {
             not_found.logged(),
             &Logged::Shape(r#"PatternNotFound("foo")"#.to_string())
         );
-        assert_eq!(not_found.kind(), "error");
+        assert_eq!(not_found.severity(), Severity::Error);
         let no_comment = Shown::of(&zz_core::vim::Notice::NoLineComment);
         assert_eq!(
             no_comment.logged().to_string(),

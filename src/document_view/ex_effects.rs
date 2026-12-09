@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
+use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
+use zz_core::message;
 use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
@@ -18,8 +20,7 @@ use zz_core::vim::{Event, InsertSource, KeptJumps, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;
-use super::notices::Severity;
-use crate::i18n::{t, tf};
+use super::notices::Shown;
 use crate::rope_text::RopeText;
 
 /// 外部コマンドを待っている間にテキストが変わって、結果を当てなかったときの知らせ（英語。対訳表のキー）
@@ -56,7 +57,7 @@ impl DocumentView {
     /// `:e!`
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.path().is_none() {
-            self.show_notice_text(t("The file has not been saved"), Severity::Error);
+            self.show_notice(Shown::error(&Message::new("The file has not been saved")));
             return;
         }
         self.reopen(self.document.encoding(), window, cx);
@@ -66,7 +67,7 @@ impl DocumentView {
     pub(super) fn show_directory(&mut self) {
         let directory =
             crate::paths::abbreviate(&self.base_directory(), self.host.home_dir().as_deref());
-        self.show_notice_text(directory, Severity::Info);
+        self.show_notice(Shown::info(&message!("{}", directory)));
     }
 
     /// `:r ファイル` `:r !コマンド`
@@ -88,10 +89,11 @@ impl DocumentView {
                         self.insert_lines_at(&document.text, at, newline_before, window, cx);
                     }
                     Err(error) => {
-                        self.show_notice_text(
-                            tf!("Cannot read {}: {}", name, error),
-                            Severity::Error,
-                        );
+                        self.show_notice(Shown::error(&message!(
+                            "Cannot read {}: {}",
+                            name,
+                            error
+                        )));
                     }
                 }
             }
@@ -104,7 +106,9 @@ impl DocumentView {
                     move |this, output, window, cx| {
                         let now = RopeText(this.editor.read(cx).text());
                         if !still_insertable(&RopeText(&before), &now, at, newline_before) {
-                            this.show_notice_text(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
+                            this.show_notice(Shown::error(&Message::new(
+                                TEXT_CHANGED_WHILE_WAITING,
+                            )));
                             cx.notify();
                             return;
                         }
@@ -161,9 +165,11 @@ impl DocumentView {
             command,
             String::new(),
             |this, output, _, cx| {
-                let preview =
-                    output_preview(&output).unwrap_or_else(|| t("(no output)").to_string());
-                this.show_notice_text(preview, Severity::Info);
+                let preview = output_preview(&output).map_or_else(
+                    || Message::new("(no output)"),
+                    |preview| message!("{}", preview),
+                );
+                this.show_notice(Shown::info(&preview));
                 cx.notify();
             },
             window,
@@ -187,7 +193,7 @@ impl DocumentView {
             move |this, output, window, cx| {
                 // 待っている間に変わっていたら当てない
                 if this.text_in(&range, cx) != input {
-                    this.show_notice_text(t(TEXT_CHANGED_WHILE_WAITING), Severity::Error);
+                    this.show_notice(Shown::error(&Message::new(TEXT_CHANGED_WHILE_WAITING)));
                     cx.notify();
                     return;
                 }
@@ -225,7 +231,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let directory = self.base_directory();
-        self.show_notice_text(tf!("Running: {}", command), Severity::Info);
+        self.show_notice(Shown::info(&message!("Running: {}", command)));
         cx.notify();
         let job = self.host.run_external_command(&command, input, &directory);
         // 持っておく（`detach` しない）。タブを閉じる・次のコマンドを動かすと捨てられ、プロセスも止まる。
@@ -238,10 +244,11 @@ impl DocumentView {
                 match result {
                     Ok(output) => done(this, output, window, cx),
                     Err(error) => {
-                        this.show_notice_text(
-                            format!("{}: {error}", command.as_str()),
-                            Severity::Error,
-                        );
+                        this.show_notice(Shown::error(&message!(
+                            "{}: {}",
+                            command.as_str(),
+                            error
+                        )));
                         cx.notify();
                     }
                 }

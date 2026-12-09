@@ -22,13 +22,13 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{DiskStamp, DiskTicket, DocumentEvent, KeptCursor, Reading};
 use zz_core::encoding::DecodedFile;
+use zz_core::message;
 use zz_core::text::{TextSource as _, line_end};
 use zz_core::vim::ModeKind;
 
 use super::DocumentView;
-use super::notices::Severity;
+use super::notices::Shown;
 use crate::file::LoadError;
-use crate::i18n::tf;
 use crate::rope_text::{RopeText, same_text};
 
 impl DocumentView {
@@ -105,10 +105,10 @@ impl DocumentView {
             }
             Err(error) => {
                 log::debug!("external_change.reload_failed");
-                self.show_notice_text(
-                    tf!("Cannot reload the file changed elsewhere: {}", error),
-                    Severity::Error,
-                );
+                self.show_notice(Shown::error(&message!(
+                    "Cannot reload the file changed elsewhere: {}",
+                    error
+                )));
                 cx.notify();
             }
         }

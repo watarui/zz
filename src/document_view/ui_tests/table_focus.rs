@@ -350,7 +350,9 @@ fn pressing_the_table_clears_the_message(cx: &mut TestAppContext) {
     let shown = (String::from("note"), true);
     let notify = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
         view.update(cx, |view, _| {
-            view.show_notice_text("note", super::super::notices::Severity::Error);
+            view.show_notice(super::super::notices::Shown::error(
+                &zz_core::i18n::Message::from("note"),
+            ));
         });
     };
     for target in [cell(2, 1), row_number_id(1), column_label_id(2)] {

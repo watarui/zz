@@ -2791,6 +2791,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz tells Tab and `Ctrl-I` apart, as other apps do. Tab in Normal mode stays free, so pressing it by habit does not move the cursor",
         "zz はほかのアプリと同じく Tab と `Ctrl-I` を見分ける。Normal モードの Tab は空けておき、癖で押してもカーソルは動かない",
     ),
+    ("{}", "{}"),
     ("{} (HEAD)", "{}（HEAD）"),
     ("{} (mixed)", "{}（混在）"),
     ("{} (saved)", "{}（保存済み）"),
@@ -2825,6 +2826,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("{} · {}", "{}・{}"),
     ("{}+ matches", "{} 件以上"),
+    ("{}: {}", "{}: {}"),
     ("{}: {} listed, {} not used", "{}: 一覧 {}、うち 0 回 {}"),
     (
         "{}: {} listed, {} not used, {} not counted",

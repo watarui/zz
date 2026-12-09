@@ -17,10 +17,12 @@ use zz_core::app::document::{
     Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
 };
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
+use zz_core::i18n::Message;
+use zz_core::message;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
-use super::notices::Severity;
+use super::notices::Shown;
 use crate::i18n::{t, tf};
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
@@ -50,7 +52,7 @@ impl DocumentView {
 
     pub fn file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
-            self.show_notice_text(t("The file has not been saved"), Severity::Error);
+            self.show_notice(Shown::error(&Message::new("The file has not been saved")));
             cx.notify();
             return;
         };
@@ -71,13 +73,17 @@ impl DocumentView {
         match self.host.set_file_mode(path, mode) {
             Ok(()) => {
                 self.refresh_file_mode();
-                self.show_notice_text(
-                    tf!("Permissions set to {} ({})", mode.octal(), mode.symbolic()),
-                    Severity::Info,
-                );
+                self.show_notice(Shown::info(&message!(
+                    "Permissions set to {} ({})",
+                    mode.octal(),
+                    mode.symbolic()
+                )));
             }
             Err(error) => {
-                self.show_notice_text(tf!("Cannot change permissions: {}", error), Severity::Error);
+                self.show_notice(Shown::error(&message!(
+                    "Cannot change permissions: {}",
+                    error
+                )));
             }
         }
     }
@@ -134,9 +140,9 @@ impl DocumentView {
                     cursor: self.kept_cursor(cx),
                 };
                 self.apply_reading(path, document, disk, reading, window, cx);
-                self.show_notice_text(tf!("Reopened with {}", read_as), Severity::Info);
+                self.show_notice(Shown::info(&message!("Reopened with {}", read_as)));
             }
-            Err(error) => self.show_notice_text(tf!("Cannot reopen: {}", error), Severity::Error),
+            Err(error) => self.show_notice(Shown::error(&message!("Cannot reopen: {}", error))),
         }
         cx.notify();
     }

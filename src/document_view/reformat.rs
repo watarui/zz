@@ -27,12 +27,13 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, PromptLevel, Window};
 use zz_core::app::document::{HugeLine, Verdict};
+use zz_core::i18n::Message;
 use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::Event;
 
 use super::DocumentView;
 use super::editor::TextChange;
-use super::notices::Severity;
+use super::notices::Shown;
 use crate::actions::{CompactJson, FormatJson};
 use crate::i18n::t;
 use crate::rope_text::RopeText;
@@ -83,7 +84,7 @@ impl DocumentView {
                 JsonLayout::Pretty(_) => ALREADY_FORMATTED,
                 JsonLayout::Compact => ALREADY_COMPACT,
             };
-            self.show_notice_text(t(unchanged), Severity::Info);
+            self.show_notice(Shown::info(&Message::new(unchanged)));
             cx.notify();
             return;
         }

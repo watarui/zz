@@ -19,14 +19,14 @@ use gpui_kit::{Context, Window};
 use zz_core::app::document::{
     Changes, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
+use zz_core::message;
 use zz_core::sheet::line_endings;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::vim::{ModeKind, Overwrite};
 
 use super::editor::TextChange;
-use super::notices::Severity;
+use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
-use crate::i18n::tf;
 use crate::rope_text::RopeText;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
@@ -219,7 +219,7 @@ impl DocumentView {
                     revision
                 };
                 let original_line_endings = self.document.after_save(&written, &line_endings);
-                self.show_notice_text(tf!("Saved {}", path.display()), Severity::Info);
+                self.show_notice(Shown::info(&message!("Saved {}", path.display())));
                 let detected = crate::languages::detect_path(&path);
                 // 次の保存は、いま書いたものと比べる
                 let disk = self.host.disk_stamp(&path);
@@ -240,7 +240,7 @@ impl DocumentView {
                 true
             }
             Err(error) => {
-                self.show_notice_text(tf!("Cannot save: {}", error), Severity::Error);
+                self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                 false
             }
         }

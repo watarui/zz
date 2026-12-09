@@ -49,6 +49,7 @@ use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::component::input::InputEdit;
 use gpui_kit::{Context, Window};
 use zz_core::app::document::Verdict;
+use zz_core::i18n::Message;
 use zz_core::text::TextSource as _;
 use zz_core::text::history::{
     CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision,
@@ -58,8 +59,7 @@ use zz_core::vim::{StepCut, UndoGroups};
 
 use super::DocumentView;
 use super::editor::replace_in;
-use super::notices::Severity;
-use crate::i18n::t;
+use super::notices::Shown;
 use crate::rope_text::{RopeText, diff_patch};
 
 /// 知らせの範囲（置き換える前と後の長さの和）がこれより大きければ、前後のテキストを比べて縮めてから記録する。
@@ -550,7 +550,7 @@ impl DocumentView {
                     "history.cleared reason=apply_failed direction={direction:?} error={}",
                     crate::logger::value(error)
                 );
-                self.show_notice_text(t(HISTORY_CLEARED), Severity::Error);
+                self.show_notice(Shown::error(&Message::new(HISTORY_CLEARED)));
                 cx.notify();
                 return false;
             }

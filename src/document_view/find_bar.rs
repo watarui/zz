@@ -44,6 +44,7 @@ use zz_core::app::document::{LARGE_TEXT_BYTES, Verdict};
 use zz_core::app::find::{
     BarState, COUNT_LIMIT, Field, FindBar, FindEffect, FindEvent, FindNotice, count,
 };
+use zz_core::i18n::Message;
 use zz_core::pattern::match_marks::MatchMark;
 use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
 use zz_core::text::TextSource;
@@ -51,7 +52,7 @@ use zz_core::user_text::UserText;
 use zz_core::vim::ModeKind;
 
 use super::editor::TextChange;
-use super::notices::Severity;
+use super::notices::Shown;
 use super::shared_text::{SharedSource, TextCopy};
 use super::{DocumentView, Translate};
 use crate::actions::{
@@ -691,11 +692,11 @@ impl DocumentView {
             return false;
         }
         let notice = if self.is_disposable() {
-            t("Find works in the text: use Toggle Markdown Preview to leave the preview")
+            Message::new("Find works in the text: use Toggle Markdown Preview to leave the preview")
         } else {
-            t("Find works in the text: press q to leave the preview")
+            Message::new("Find works in the text: press q to leave the preview")
         };
-        self.show_notice_text(notice, Severity::Error);
+        self.show_notice(Shown::error(&notice));
         cx.notify();
         true
     }

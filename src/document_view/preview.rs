@@ -43,6 +43,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES, Spot};
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
+use zz_core::i18n::Message;
 use zz_core::key::Reaction;
 use zz_core::syntax::Languages;
 use zz_core::text::TextSource as _;
@@ -50,11 +51,10 @@ use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
 use super::editor::editor_background;
 use super::key_input::key_input;
-use super::notices::Severity;
+use super::notices::Shown;
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenFind, TogglePreview};
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
-use crate::i18n::t;
 use crate::rope_text::RopeText;
 use find_bar::PreviewMatches;
 
@@ -725,7 +725,9 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         if !self.document.language().is_markdown() {
-            self.show_notice_text(t("Only Markdown files can be previewed"), Severity::Error);
+            self.show_notice(Shown::error(&Message::new(
+                "Only Markdown files can be previewed",
+            )));
             cx.notify();
             return;
         }
