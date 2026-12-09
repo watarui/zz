@@ -1,6 +1,6 @@
 //! タブの 4 隅の印。タブの様子を、隅に描く小さな直角三角形で示す（右上 = 保存していない変更、
-//! 左上 = 読み取り専用。下の 2 隅は今は使わない）。名前の横に印を置かないので、タブの幅は変わらない。
-//! 色が見分けにくくても、どの隅にあるかで区別できる。
+//! 左上 = ピン留め（押すとピンを外す）、左下 = 読み取り専用。右下は今は使わない）。名前の横に印を置かないので、
+//! タブの幅は変わらない。色が見分けにくくても、どの隅にあるかで区別できる。
 //!
 //! gpui-component のタブは、渡した子を内側の箱（余白があり、はみ出しを切る箱）に入れるので、そこからは
 //! タブの隅に届かない。そこで、タブの左右の端に置く要素（`Tab::prefix` / `Tab::suffix`）に、タブの高さ
@@ -12,9 +12,13 @@ use gpui_kit::{
     Bounds, Div, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Styled as _,
     canvas, div, point, px,
 };
+use zz_core::app::tabs::Pin;
 
 /// 隅の三角の、直角をはさむ辺の長さ
 const SIZE: Pixels = px(9.);
+
+/// 押せる隅の印（ピン留め）の、押せる所の大きさ（隅から。三角より少し大きくして押しやすく）
+pub(super) const HIT_SIZE: Pixels = px(12.);
 
 /// タブの高さ（gpui-component の中くらいのタブ。上下の枠線はない）
 const TAB_HEIGHT: Pixels = px(32.);
@@ -33,6 +37,8 @@ pub(super) struct CornerMarks {
 pub(super) struct MarkColors {
     /// 保存していない変更（目に入るように、テーマの warning）
     pub(super) unsaved: Hsla,
+    /// ピン留め（テーマの赤）
+    pub(super) pinned: Hsla,
     /// 読み取り専用（自分で選んだ状態なので控えめに）
     pub(super) read_only: Hsla,
 }
@@ -41,6 +47,7 @@ impl MarkColors {
     pub(super) fn of(theme: &Theme) -> Self {
         Self {
             unsaved: theme.warning,
+            pinned: theme.red,
             read_only: theme.muted_foreground,
         }
     }
@@ -48,11 +55,12 @@ impl MarkColors {
 
 impl CornerMarks {
     /// タブの様子から、どの隅にどの色の印を出すかを決める
-    pub(super) fn of(unsaved: bool, read_only: bool, colors: MarkColors) -> Self {
+    pub(super) fn of(unsaved: bool, pin: Pin, read_only: bool, colors: MarkColors) -> Self {
         Self {
-            top_left: read_only.then_some(colors.read_only),
+            top_left: (pin == Pin::Pinned).then_some(colors.pinned),
             top_right: unsaved.then_some(colors.unsaved),
-            ..Self::default()
+            bottom_left: read_only.then_some(colors.read_only),
+            bottom_right: None,
         }
     }
 
@@ -152,31 +160,51 @@ mod tests {
     fn colors() -> MarkColors {
         MarkColors {
             unsaved: Hsla::red(),
+            pinned: Hsla::green(),
             read_only: Hsla::blue(),
         }
     }
 
-    /// 保存していない変更は右上、読み取り専用は左上。下の 2 隅は使わない
+    /// 保存していない変更は右上、ピン留めは左上、読み取り専用は左下。右下は使わない
     #[test]
     fn each_state_has_its_own_corner() {
         let colors = colors();
         assert_eq!(
-            CornerMarks::of(false, false, colors),
+            CornerMarks::of(false, Pin::Unpinned, false, colors),
             CornerMarks::default()
         );
-        let both = CornerMarks::of(true, true, colors);
-        assert_eq!(both.top_right, Some(colors.unsaved));
-        assert_eq!(both.top_left, Some(colors.read_only));
-        assert_eq!((both.bottom_left, both.bottom_right), (None, None));
-        let unsaved = CornerMarks::of(true, false, colors);
         assert_eq!(
-            (unsaved.top_left, unsaved.top_right),
-            (None, Some(colors.unsaved))
+            CornerMarks::of(true, Pin::Pinned, true, colors),
+            CornerMarks {
+                top_left: Some(colors.pinned),
+                top_right: Some(colors.unsaved),
+                bottom_left: Some(colors.read_only),
+                bottom_right: None,
+            }
         );
-        let read_only = CornerMarks::of(false, true, colors);
+        let unsaved = CornerMarks::of(true, Pin::Unpinned, false, colors);
         assert_eq!(
-            (read_only.top_left, read_only.top_right),
-            (Some(colors.read_only), None)
+            unsaved,
+            CornerMarks {
+                top_right: Some(colors.unsaved),
+                ..CornerMarks::default()
+            }
+        );
+        let pinned = CornerMarks::of(false, Pin::Pinned, false, colors);
+        assert_eq!(
+            pinned,
+            CornerMarks {
+                top_left: Some(colors.pinned),
+                ..CornerMarks::default()
+            }
+        );
+        let read_only = CornerMarks::of(false, Pin::Unpinned, true, colors);
+        assert_eq!(
+            read_only,
+            CornerMarks {
+                bottom_left: Some(colors.read_only),
+                ..CornerMarks::default()
+            }
         );
     }
 

@@ -1,6 +1,6 @@
 //! 画面で使うアイコン。
 //!
-//! gpui-component の既定の同梱は約 100 個だけで、×（閉じる）やピンが入っていない（指定しても何も描かれない）。
+//! gpui-component の既定の同梱は約 100 個だけで、×（閉じる）などが入っていない（指定しても何も描かれない）。
 //! 使うものだけを選んで同梱し、ほかは gpui-component の既定に任せる。
 
 use std::borrow::Cow;
@@ -12,8 +12,6 @@ icon_assets!(
     ExtraIcons,
     [
         X,
-        Pin,
-        PinOff,
         Sparkles,
         Lock,
         LockOpen,
@@ -62,8 +60,6 @@ mod tests {
     fn all_icons_used_in_ui_load() {
         for icon in [
             IconName::X,
-            IconName::Pin,
-            IconName::PinOff,
             IconName::Sparkles,
             IconName::Lock,
             IconName::LockOpen,

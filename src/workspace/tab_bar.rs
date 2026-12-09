@@ -15,12 +15,12 @@
 //! 添えた親フォルダは切り詰めず、スタイルの幅にも数えない（見分けるためのものなので、短くすると意味がなくなる）。
 //! マウスを載せてもタブの幅は変えない（並びが動くと、押そうとしたタブがずれる）。全部の名前はツールチップで読む。
 //!
-//! 保存していない変更と読み取り専用は、タブの隅の小さな三角で示す（[`corner_marks`]。名前の横に印を置かないので、
-//! 幅が変わらない）。
+//! 保存していない変更・ピン留め・読み取り専用は、タブの隅の小さな三角で示す（[`corner_marks`]。名前の横に印を
+//! 置かないので、幅が変わらない）。ピン留めの三角は押せて、押すとピンを外す。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     native_menu::NativeMenu,
@@ -29,9 +29,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    Action, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
 };
 use zz_core::app::tabs::{Pin, TabId, TabsEvent};
 use zz_core::app::{tab_names, tab_queries};
@@ -285,7 +285,6 @@ impl Workspace {
 
     fn render_tabs(&self, selected_index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let pin_color = theme.blue;
         let muted = theme.muted_foreground;
         let mark_colors = MarkColors::of(theme);
         let drop_target = theme.drop_target;
@@ -309,6 +308,7 @@ impl Workspace {
                 let shortened = label != title;
                 let marks = CornerMarks::of(
                     slot.has_unsaved_changes(cx),
+                    tab.pin,
                     slot.is_read_only(cx),
                     mark_colors,
                 );
@@ -318,14 +318,14 @@ impl Workspace {
                     label: title.clone(),
                 };
                 // タブの文字は本文より小さくして、上下に余裕を持たせる。
-                // 名前の外の余白（4px）は、ピンか閉じるボタンのある側だけに付ける。反対の側は、隅の印の箱
-                // との間にタブが空ける 4px が代わりになる（[`Self::with_pin_or_close`]）
+                // 名前の外の余白（4px）は、閉じるボタンのある側だけに付ける。ほかの端は、隅の印の箱との間に
+                // タブが空ける 4px が代わりになる（[`Self::with_unpin_or_close`]）
                 let item = Tab::new()
                     .child(
                         h_flex()
                             .gap(px(6.))
                             .map(|this| match tab.pin {
-                                Pin::Pinned => this.pl_1(),
+                                Pin::Pinned => this,
                                 Pin::Unpinned => this.pr_1(),
                             })
                             .text_size(px(12.5))
@@ -373,9 +373,7 @@ impl Workspace {
                     .map(|path| crate::paths::abbreviate_home(&path))
                     .or_else(|| shortened.then_some(title));
                 let item = with_tooltip(item, full_name);
-                Some(Self::with_pin_or_close(
-                    item, id, tab.pin, pin_color, marks, cx,
-                ))
+                Some(Self::with_unpin_or_close(item, id, tab.pin, marks, cx))
             });
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
         // 上に隙間を残さない（ウインドウを掴むのは右端の空き）
@@ -396,15 +394,14 @@ impl Workspace {
             }))
     }
 
-    /// ピン留めしたタブには、閉じるボタンの代わりにピンを出す（はっきり見えるよう強調色で）。
-    /// ピンを押すと、そのタブのピンを外す（選んでいるタブは変えない）。
+    /// ピン留めしたタブには閉じるボタンを出さず、左上の隅の三角（[`CornerMarks`]）を押せるようにする。押すと、
+    /// そのタブのピンを外す（選んでいるタブは変えない）。
     ///
     /// どのタブも、左右の端に隅の印の箱（幅 0）を置く。印がなくても置くので、タブの幅は印で変わらない
-    fn with_pin_or_close(
+    fn with_unpin_or_close(
         item: Tab,
         id: TabId,
         pin: Pin,
-        pin_color: Hsla,
         marks: CornerMarks,
         cx: &mut Context<Self>,
     ) -> Tab {
@@ -412,17 +409,19 @@ impl Workspace {
         match pin {
             Pin::Pinned => item
                 .prefix(
-                    h_flex().child(marks.start_edge()).child(
-                        div().pl_2().child(
-                            Button::new(("unpin", number))
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::new(IconName::Pin).text_color(pin_color))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.send(TabsEvent::TogglePin(id), window, cx);
-                                })),
-                        ),
+                    marks.start_edge().child(
+                        div()
+                            .id(("unpin", number))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size(corner_marks::HIT_SIZE)
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.send(TabsEvent::TogglePin(id), window, cx);
+                            }))
+                            .test_support(),
                     ),
                 )
                 .suffix(marks.end_edge()),

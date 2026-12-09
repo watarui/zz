@@ -127,9 +127,31 @@ fn a_pinned_tab_has_no_close_button(cx: &mut TestAppContext) {
     assert_eq!(found, [false, true]);
 }
 
-/// ピン留めしたタブのピンを押すと、そのタブのピンを外す（選んでいるタブは変えない）。外したタブは閉じるボタンに戻る
+/// ピン留めしたタブはピンのアイコンを出さず、左上の隅の三角で示す。押せる所は、その隅の小さな三角のあたり
 #[gpui_kit::test]
-fn the_pin_icon_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) {
+fn a_pinned_tab_is_marked_in_its_top_left_corner(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![pinned(untitled(1, "")), untitled(2, "")], 2);
+    let (_workspace, cx) = open(cx, &host, Some(session));
+    render(cx);
+    let tab = tab(cx, 0).bounds();
+    let mark = cx.update(|window, _| window.find(ElementId::from(("unpin", 1u64))).bounds());
+    // タブの枠線（1 px）の内側の隅
+    let gap = mark.origin - tab.origin;
+    assert!(
+        gap.x <= px(1.) && gap.y <= px(1.) && gap.x >= px(0.) && gap.y >= px(0.),
+        "{mark:?} {tab:?}"
+    );
+    assert!(
+        mark.size.width <= px(16.) && mark.size.height <= px(16.),
+        "{mark:?}"
+    );
+}
+
+/// ピン留めしたタブの左上の三角を押すと、そのタブのピンを外す（選んでいるタブは変えない）。外したタブは閉じるボタン
+/// に戻る
+#[gpui_kit::test]
+fn the_pin_mark_unpins_its_tab_and_keeps_the_selection(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let session = session(
         vec![
