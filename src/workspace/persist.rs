@@ -286,7 +286,8 @@ fn mixed_record<E: Display>(
                 crate::logger::file_value(path),
                 crate::logger::value(&error)
             );
-            log::debug!(
+            // フォルダの名前（利用者の名前を含む）は trace だけ
+            log::trace!(
                 "session.line_endings_reread_failed path={}",
                 crate::logger::value(path.display())
             );
@@ -458,6 +459,36 @@ mod tests {
     fn an_unreadable_file_is_told_with_its_path() {
         let opened = open_from_session(file(1, "/gone/a.txt"), read);
         assert!(matches!(&opened, Err(message) if message.contains("/gone/a.txt")));
+    }
+
+    /// 保存していない変更のあるタブの元のファイルを、混在の記録のために読み直せなかったとき、フォルダの名前は
+    /// trace の行にだけ書く（debug 以上の行はファイルの名前まで）。セッションを戻す道は場面で作れないので、ここで見る
+    #[test]
+    fn a_failed_reread_writes_the_folder_only_at_trace() {
+        let mut session_tab = file(1, "/gone/folder-name/a.txt");
+        session_tab.snapshot.mixed_line_endings = true;
+        session_tab.text = Some("unsaved".into());
+        let mut opened = None;
+        let lines = crate::test_support::capture_log(|| {
+            opened = Some(open_from_session(session_tab, read));
+        });
+        assert!(matches!(opened, Some(Ok(Open::Restored { .. }))));
+        let shown: Vec<_> = lines
+            .iter()
+            .filter(|line| line.level <= log::Level::Debug)
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            ["session.line_endings_reread_failed name=a.txt error=\"no such file\""]
+        );
+        assert!(lines.iter().any(|line| {
+            line.level == log::Level::Trace
+                && line
+                    .text
+                    .starts_with("session.line_endings_reread_failed path=")
+                && line.text.contains("/gone/folder-name/a.txt")
+        }));
     }
 
     #[test]

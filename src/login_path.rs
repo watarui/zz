@@ -115,9 +115,9 @@ fn resolve() -> OsString {
     let path = zz_core::env_path::with_fallback(&current, home.as_deref(), |path| {
         std::path::Path::new(path).is_dir()
     });
-    // PATH はフォルダの名前（利用者の名前を含む）の並びなので、ふだんも残る行には書かない
+    // PATH はフォルダの名前（利用者の名前を含む）の並びなので、trace の行にだけ書く
     log::warn!("login_path.read_failed fallback=current_path");
-    log::debug!("login_path.resolved path={path:?}");
+    log::trace!("login_path.resolved path={path:?}");
     OsString::from(path)
 }
 

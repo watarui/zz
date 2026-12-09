@@ -1033,6 +1033,33 @@ fn escape_only_closes_the_overview_and_other_keys_still_work(cx: &mut TestAppCon
     );
 }
 
+/// 一覧を閉じたキーは打ったキー（入力）なので、debug の行には書かず、trace の行にだけ書く
+#[gpui_kit::test]
+fn the_key_that_closed_the_overview_is_logged_only_at_trace(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "<f1>");
+    assert!(overview(&view, cx).is_some());
+    let lines = crate::test_support::capture_log(|| keys(cx, "j"));
+    let closed: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("key_guide.overview_closed by=key "))
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        closed,
+        [
+            (
+                log::Level::Debug,
+                "key_guide.overview_closed by=key used_up=false"
+            ),
+            (
+                log::Level::Trace,
+                "key_guide.overview_closed by=key key=\"j\" used_up=false"
+            ),
+        ]
+    );
+}
+
 /// 表表示では、表で効くキーの一覧を出す。ほかのキーは閉じてから表で効く
 #[gpui_kit::test]
 fn the_overview_in_the_table_view_lists_the_table_keys(cx: &mut TestAppContext) {

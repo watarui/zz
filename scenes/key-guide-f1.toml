@@ -51,7 +51,7 @@ shot = "f1-bottom"
 keys = "<Esc>"
 
 [[step]]
-wait_log = "key_guide.overview_closed by=key key=\"escape\" used_up=true"
+wait_log = "key_guide.overview_closed by=key used_up=true"
 
 [[step]]
 shot = "closed"
