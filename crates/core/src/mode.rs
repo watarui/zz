@@ -44,10 +44,51 @@ impl ModeKind {
     pub const fn types_text(self) -> bool {
         matches!(self, Self::Insert | Self::Replace)
     }
+
+    /// 今の行に印（行の背景と行番号の色）を付けるか。Visual の 3 つのモードでは付けない。
+    ///
+    /// エディタコンポーネントは選択の終わりの行を今の行として塗る。Visual の選択の終わりはカーソルの行とは
+    /// 限らない（行単位の選択の終わりは次の行の頭、上へ伸ばした選択の終わりは起点の側）ので、塗るとカーソルと
+    /// 違う行に印が付く。選択の色で範囲は見えているので、Visual の間は印を出さない
+    #[must_use]
+    pub const fn marks_current_line(self) -> bool {
+        !self.is_visual()
+    }
 }
 
 impl fmt::Display for ModeKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.display_name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 今の行の印を出さないのは Visual の 3 つのモードだけ
+    #[test]
+    fn only_visual_modes_leave_the_current_line_unmarked() {
+        let modes = [
+            ModeKind::Normal,
+            ModeKind::Insert,
+            ModeKind::Visual,
+            ModeKind::VisualLine,
+            ModeKind::VisualBlock,
+            ModeKind::CommandLine,
+            ModeKind::Replace,
+        ];
+        let unmarked: Vec<ModeKind> = modes
+            .into_iter()
+            .filter(|mode| !mode.marks_current_line())
+            .collect();
+        assert_eq!(
+            unmarked,
+            [
+                ModeKind::Visual,
+                ModeKind::VisualLine,
+                ModeKind::VisualBlock
+            ]
+        );
     }
 }

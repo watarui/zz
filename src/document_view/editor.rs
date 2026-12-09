@@ -39,7 +39,7 @@ use gpui_kit::{
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
-use zz_core::vim::ScreenPosition;
+use zz_core::vim::{ModeKind, ScreenPosition};
 
 use super::DocumentView;
 use crate::highlight::{self, ColumnColors};
@@ -388,6 +388,13 @@ pub(super) fn editor_background(cx: &App) -> Hsla {
         .unwrap_or(theme.background)
 }
 
+/// 今の行の印の色: エディタコンポーネントが今の行に塗る背景（塗らなければ `None`）と、今の行の行番号の色
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CurrentLineMark {
+    pub(super) background: Option<Hsla>,
+    pub(super) number: Hsla,
+}
+
 /// Shell がテキストを変える頼み（[`DocumentView::change_text`] に渡す）
 pub(super) enum TextChange<'a> {
     /// 利用者の編集: 範囲を置き換える（範囲はテキストの長さで切る）
@@ -416,14 +423,13 @@ impl DocumentView {
         // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
         #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
         let line_height = self.config.editor.line_height as f32;
-        // 行番号はテーマの行番号の色にして本文より沈ませ、本文との間に余白を取る
+        // 行番号はテーマの行番号の色にして本文より沈ませ、本文との間に余白を取る。今の行の行番号は印の色
         let style = &cx.theme().highlight_theme.style;
-        let mut gutter = GutterStyle::default().with_gap(px(20.));
+        let mut gutter = GutterStyle::default()
+            .with_gap(px(20.))
+            .with_active_line_number_color(self.current_line_mark(cx).number);
         if let Some(color) = style.editor_line_number {
             gutter = gutter.with_line_number_color(color);
-        }
-        if let Some(color) = style.editor_active_line_number {
-            gutter = gutter.with_active_line_number_color(color);
         }
         Editor::new(&self.editor)
             .bordered(false)
@@ -809,6 +815,31 @@ impl DocumentView {
         .absolute()
         .size_0()
         .into_any_element()
+    }
+
+    /// 今の行に印（背景と行番号の色）を付けるか。Vim のモードで決まり（[`ModeKind::marks_current_line`]。Visual の
+    /// 間は付けない）、Vim を使わないときはいつも付ける
+    pub(super) fn marks_current_line(&self) -> bool {
+        self.active_vim_mode()
+            .is_none_or(ModeKind::marks_current_line)
+    }
+
+    /// 今の行の印の色。付けないときは、背景を塗らず、行番号はほかの行と同じ色（どちらも上流のエディタコンポーネントの
+    /// 既定と同じく、テーマになければ文字の色・控えめな文字の色）
+    pub(super) fn current_line_mark(&self, cx: &App) -> CurrentLineMark {
+        let theme = cx.theme();
+        let style = &theme.highlight_theme.style;
+        if self.marks_current_line() {
+            CurrentLineMark {
+                background: style.editor_active_line,
+                number: style.editor_active_line_number.unwrap_or(theme.foreground),
+            }
+        } else {
+            CurrentLineMark {
+                background: None,
+                number: style.editor_line_number.unwrap_or(theme.muted_foreground),
+            }
+        }
     }
 
     pub(super) fn select(&self, range: Range<usize>, cx: &mut Context<Self>) {

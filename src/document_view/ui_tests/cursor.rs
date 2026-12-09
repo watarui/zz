@@ -144,6 +144,58 @@ fn insert_mode_leaves_blink_to_editor_but_draws_expand(cx: &mut TestAppContext) 
     );
 }
 
+// MARK: 今の行の印
+
+/// 今の行の印の色（背景と行番号の色）と、エディタコンポーネントの見た目をテーマから変えて当てるか
+fn current_line(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> (super::super::editor::CurrentLineMark, bool) {
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        (
+            view.current_line_mark(cx),
+            view.restyle_editor(window, cx).is_some(),
+        )
+    })
+}
+
+/// Visual の 3 つのモードの間は、今の行の印（背景と行番号の色）を出さない（エディタコンポーネントは選択の終わりの
+/// 行を今の行として塗り、行で選ぶと次の行に付く）。選択の角を削る地の色も今の行の色にしない。Esc で Normal に
+/// 戻ると、また出す
+#[gpui_kit::test]
+fn visual_modes_leave_the_current_line_unmarked(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", |_| {});
+    let (marked, restyled) = current_line(&view, cx);
+    assert!(marked.background.is_some(), "{marked:?}");
+    assert!(!restyled);
+    for typed in ["vj", "Vj", "kVk", "<c-v>jl"] {
+        keys(cx, typed);
+        let (unmarked, restyled) = current_line(&view, cx);
+        assert_eq!(unmarked.background, None, "{typed}");
+        assert_ne!(unmarked.number, marked.number, "{typed}");
+        assert!(restyled, "{typed}");
+        let ground = view.read_with(cx, DocumentView::corner_ground);
+        assert_eq!(ground.active, ground.plain, "{typed}");
+        keys(cx, "<esc>");
+        assert_eq!(current_line(&view, cx), (marked, false), "{typed}");
+    }
+}
+
+/// Vim を使わないときは、選んでいても今の行の印を出す
+#[gpui_kit::test]
+fn selecting_without_vim_keeps_the_current_line_marked(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\ncd\nef\n", without_vim);
+    let (marked, _) = current_line(&view, cx);
+    assert!(marked.background.is_some(), "{marked:?}");
+    press(cx, "shift-down");
+    press(cx, "shift-down");
+    assert!(!view.read_with(cx, |view, cx| {
+        view.editor.read(cx).selected_range().is_empty()
+    }));
+    assert_eq!(current_line(&view, cx).0, marked);
+}
+
 // MARK: マウスで本文を押す
 
 #[gpui_kit::test]

@@ -778,6 +778,7 @@ impl DocumentView {
             Body::Text | Body::DiffListing(_) => {
                 let overlays = [
                     Some(Self::watch_layout(cx)),
+                    self.restyle_editor(window, cx),
                     self.render_match_marks(window, cx),
                     self.render_diff_marks(window, cx),
                     self.invisibles.render_newline_marks(

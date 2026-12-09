@@ -128,14 +128,13 @@ impl DocumentView {
 }
 
 impl DocumentView {
-    /// 凸の角を削る地の色。エディタコンポーネントは行番号を出しているときだけ今の行に背景を塗る
+    /// 凸の角を削る地の色。エディタコンポーネントは行番号を出しているときだけ今の行に背景を塗る（Visual の間は
+    /// 塗らない。[`DocumentView::current_line_mark`]）
     pub(super) fn corner_ground(&self, cx: &gpui_kit::App) -> Ground {
         let background = editor_background(cx);
-        let active_line = cx
-            .theme()
-            .highlight_theme
-            .style
-            .editor_active_line
+        let active_line = self
+            .current_line_mark(cx)
+            .background
             .filter(|_| !self.is_diff_listing() && self.document.shows_line_numbers(&self.config));
         Ground {
             plain: background,

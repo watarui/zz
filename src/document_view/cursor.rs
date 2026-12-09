@@ -13,7 +13,7 @@
 //! - 置換モードの下線（Neovim の既定の 'guicursor'）は、エディタコンポーネントが描けないので、いつもここで描く。
 //! - Insert モード（Vim OFF も）の縦線は、`blink` と `solid` ならエディタコンポーネントに任せる。`smooth` / `phase` / `expand` は
 //!   エディタコンポーネントが描けないので、エディタコンポーネントのカーソルを透明にしてここで描く。エディタコンポーネントは描くたびにテーマから色を設定し直すので、
-//!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
+//!   エディタコンポーネントの配置のあと（`canvas` の prepaint）で毎回透明にする（[`DocumentView::restyle_editor`]）。複数カーソルのときは位置を読めないのでエディタコンポーネントに任せる。
 
 use std::time::{Duration, Instant};
 
@@ -184,6 +184,35 @@ impl DocumentView {
             .then(|| (Look::Line, window.is_window_active()))
     }
 
+    /// エディタコンポーネントの見た目のうち、テーマのままにしないもの（縦線のカーソルを透明にする・今の行の背景を
+    /// 塗らない）を当てる大きさ 0 の `canvas`。上流の `Input` は描くたびにテーマから見た目を入れ直すので、そのあと
+    /// （配置のあとの prepaint。塗るのはそのあと）に毎回当てる。フォーカスがなくても当てる。テーマのままでよければ `None`
+    pub(super) fn restyle_editor(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        // 縦線のカーソルを自分で描くなら、エディタコンポーネントのカーソルは透明にする
+        let own_caret = self
+            .cursor_look(window, cx)
+            .is_some_and(|(look, _)| look != Look::Block);
+        if !own_caret && self.marks_current_line() {
+            return None;
+        }
+        let caret = if own_caret {
+            Hsla::transparent_black()
+        } else {
+            cx.theme().caret
+        };
+        let style = editor_style(cx, caret, self.current_line_mark(cx).background);
+        let state = self.editor.clone();
+        Some(
+            canvas(
+                move |_, _, cx| state.update(cx, |state, _| state.set_editor_style(style)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
     /// カーソルを本文に重ねて描く
     pub(super) fn render_cursor(
         &mut self,
@@ -218,13 +247,9 @@ impl DocumentView {
         });
         let space = shape(window, " ", color, cx).width;
         let state = self.editor.clone();
-        let hidden_caret = (look != Look::Block).then(|| hidden_caret_style(cx));
         Some(
             canvas(
                 move |_, _, cx| {
-                    if let Some(style) = hidden_caret {
-                        state.update(cx, |state, _| state.set_editor_style(style));
-                    }
                     let state = state.read(cx);
                     let caret = state.range_to_bounds(&(offset..offset))?;
                     // 文字の幅（全角・タブ）。折り返しの境目などで同じ行にないときは半角の幅
@@ -334,8 +359,9 @@ pub(super) fn shape(window: &Window, text: &str, color: Hsla, cx: &App) -> Shape
     )
 }
 
-/// エディタコンポーネントが描く縦線のカーソルを透明にした見た目（ほかはエディタコンポーネントがテーマから作るものと同じ）
-fn hidden_caret_style(cx: &App) -> InputEditorStyle {
+/// 本文のエディタコンポーネントの見た目。上流の `Input` が描くたびにテーマから作るものと同じで、縦線のカーソルの
+/// 色（`caret`）と今の行の背景（`current_line`）だけを渡したものにする
+fn editor_style(cx: &App, caret: Hsla, current_line: Option<Hsla>) -> InputEditorStyle {
     let theme = cx.theme();
     let style = &theme.highlight_theme.style;
     InputEditorStyle {
@@ -344,7 +370,7 @@ fn hidden_caret_style(cx: &App) -> InputEditorStyle {
         background: editor_background(cx),
         border: theme.border,
         selection: theme.selection,
-        caret: Hsla::transparent_black(),
+        caret,
         diagnostics: DiagnosticColors {
             error: style.status.error(cx),
             warning: style.status.warning(cx),
@@ -353,7 +379,7 @@ fn hidden_caret_style(cx: &App) -> InputEditorStyle {
         },
         highlight_styles: theme.highlight_theme.clone(),
         editor_invisible: style.editor_invisible,
-        editor_active_line: style.editor_active_line,
+        editor_active_line: current_line,
         editor_gutter_background: style.editor_gutter_background,
         // 折りたたみは使わない
         fold_icon_renderer: None,
