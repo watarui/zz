@@ -277,7 +277,8 @@ impl DocumentView {
     ///
     /// キーでコマンドライン（`:` `/` `?`）を開いたら、その行の残りのキーはその入力で、本文には入れない。行のキーが
     /// 終わっても開いていれば取りやめる（Neovim と同じ。キーは 1 行の入力欄で打ったものなので、確定する Enter は
-    /// 入らない）。開いたコマンドラインは画面に出さない（[`super::vim_effects::VimSide::pressing_normal`]）。
+    /// 入らない）。開いたコマンドラインは、入力欄にもパレットにも出さず、フォーカスも移さない（押している間かは
+    /// [`zz_core::vim::Vim::pressing_normal`]）。
     ///
     /// `:g` から頼まれたら（`global_jumps`）、押したキーの飛ぶ移動は覚えず、押し終えたら `global_jumps` の `''` と
     /// ジャンプリストに戻す。その `''` は、最初の行の最初のコマンドを打ち終えたときに決める（Neovim と同じ）
@@ -294,7 +295,6 @@ impl DocumentView {
         self.begin_history_step(cx);
         // 打つキーは使用回数に数えない（`:norm` そのものは数えた）
         self.vim.uncounted += 1;
-        self.vim.pressing_normal += 1;
         self.vim.machine.normal_keys_started();
         let lines = match lines {
             NormalLines::Cursor => vec![None],
@@ -356,7 +356,6 @@ impl DocumentView {
             self.vim.machine.restore_jumps(kept);
         }
         self.vim.machine.normal_keys_finished();
-        self.vim.pressing_normal -= 1;
         self.vim.uncounted -= 1;
         self.commit_history_step(cx);
     }

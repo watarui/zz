@@ -367,6 +367,12 @@ impl Vim {
         self.pressing_normal = self.pressing_normal.saturating_sub(1);
     }
 
+    /// Shell の `:norm` がキーを押している間か（[`Vim::normal_keys_started`]）
+    #[must_use]
+    pub fn pressing_normal(&self) -> bool {
+        self.pressing_normal > 0
+    }
+
     /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。
     /// Shell が `:norm` で各行の行頭へキー（`{行}G0`）で動くのを、飛ぶ移動として覚えないのに使う（Neovim は `:norm` の
     /// 行へカーソルを置くだけ）。`:g` から押したキーの間に取っておくものは、頼み（[`VimEffect::RunNormal`]）に付ける

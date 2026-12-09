@@ -60,10 +60,6 @@ pub(super) struct VimSide {
     /// 使用回数に数えないキーを Vim に渡している入れ子の深さ（0 なら数える）。`:norm` が打つキー（数えると、1000 行に
     /// 当てた `:norm dd` で `d` が 1000 増える）と、表表示がコマンドラインを開くために渡す `:`（表が数えた）
     pub(super) uncounted: usize,
-    /// `:norm` がキーを押している入れ子の深さ（0 なら押していない。マクロの中の `:norm` で入れ子になる）。押したキーで
-    /// 開いたコマンドライン（`:` `/` `?`）は、入力欄にもパレットにも出さず、フォーカスも移さない（その行のキーが
-    /// 終われば取りやめる。[`DocumentView::run_normal`]）
-    pub(super) pressing_normal: usize,
 }
 
 impl VimSide {
@@ -83,7 +79,6 @@ impl VimSide {
             failed: false,
             clipboard_unread: false,
             uncounted: 0,
-            pressing_normal: 0,
         }
     }
 
@@ -496,7 +491,7 @@ impl DocumentView {
             VimEffect::Undo => return self.undo_or_redo(UndoDirection::Undo, window, cx),
             VimEffect::Redo => return self.undo_or_redo(UndoDirection::Redo, window, cx),
             // `:norm` が押したキーで開いたものは見せない（その行のキーが終われば取りやめる）
-            VimEffect::OpenCommandLine(_) if self.vim.pressing_normal > 0 => {}
+            VimEffect::OpenCommandLine(_) if self.vim.machine.pressing_normal() => {}
             VimEffect::OpenCommandLine(prompt) => {
                 self.fill_command_line(window, cx);
                 if prompt == zz_core::vim::CommandLineKind::Ex && self.vim.ex_ui != ExUi::Bar {

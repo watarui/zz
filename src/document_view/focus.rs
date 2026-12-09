@@ -170,7 +170,7 @@ impl DocumentView {
             (FocusTarget::Leave, _) => return,
             // `:norm` が押したキーで開いたコマンドラインは、見せずに取りやめるので移さない（描いていない入力欄に移すと、
             // このタブにフォーカスがないと見えて、取りやめたあとに置き直せない）
-            (FocusTarget::CommandLine, _) if self.vim.pressing_normal > 0 => return,
+            (FocusTarget::CommandLine, _) if self.vim.machine.pressing_normal() => return,
             (FocusTarget::Editor, _) => self.editor.read(cx).focus_handle(cx),
             (FocusTarget::CommandLine, _) => self.vim.command_line.read(cx).focus_handle(cx),
             (FocusTarget::CellEditor, Some(pane)) => pane.read(cx).cell_editor_focus(cx),

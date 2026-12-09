@@ -342,8 +342,10 @@ fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
     // Shell の `:norm` の代わりに、行のキーを押す
     let press = |vim: &mut Harness, keys: &str| {
         vim.vim.normal_keys_started();
+        assert!(vim.vim.pressing_normal());
         vim.keys(keys);
         vim.vim.normal_keys_finished();
+        assert!(!vim.vim.pressing_normal());
     };
     let mut vim = Harness::new("|a\nb\nc");
     vim.keys("qq:norm Ax<CR>");
