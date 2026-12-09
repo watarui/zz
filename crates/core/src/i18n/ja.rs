@@ -923,6 +923,15 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "It needs indent rules for each language, which zz does not have. Without them, `=` could only copy the indent of the line above, which is of no use. `>` and `<` shift lines by hand",
         "言語ごとの字下げの決まりが要るが、zz にはない。決まりがなければ `=` は前の行の字下げを写すことしかできず、役に立たない。字下げは `>` `<` で手で変える",
     ),
+    // いちばん長い行がとても長いファイルを開く前に尋ねる文（直すなら `HugeLine::detail` と一緒に）
+    (
+        "Its longest line is {} MB. Opening it, moving in it and typing will be slow.",
+        "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。",
+    ),
+    (
+        "Its longest line is {} MB. Opening it, moving in it and typing will be slow. After opening, \"Format JSON\" in the command palette shortens the lines.",
+        "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。開いたあと、コマンドパレットの「JSON を整形」で行を短くできます。",
+    ),
     (
         "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim",
         "日本語は語の切れ目がはっきりしないので、長い語の中まで探すほうが探しものに届く。ASCII の語は Neovim と同じく語の境目で探す",
@@ -1322,6 +1331,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Only when the language is Markdown. Neovim does not continue lists (its formatoptions have no r or o)",
         "言語が Markdown のときだけ。Neovim はリストを続けない（formatoptions に r も o もない）",
     ),
+    ("Open", "開く"),
+    ("Open \"{}\"?", "「{}」を開きますか？"),
     ("Open File", "ファイルを開く"),
     ("Open Keys", "キーの一覧を開く"),
     ("Open Log", "ログを開く"),
