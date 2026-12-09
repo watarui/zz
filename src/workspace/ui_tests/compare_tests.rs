@@ -19,10 +19,11 @@ use super::{
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved, SelectTab1,
-    ToggleCommandPalette,
+    SelectTab2, ToggleCommandPalette,
 };
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
+use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 
 fn side(title: &str, text: &str) -> DiffInput {
@@ -658,4 +659,101 @@ fn comparing_a_csv_tab_with_the_clipboard_highlights_characters(cx: &mut TestApp
     act(cx, CompareWithClipboard);
     cx.run_until_parked();
     assert_eq!(diff_highlights(&workspace, cx), ["c", "k"]);
+}
+
+// ---- ログ ----
+
+/// 捕まえた行のうち、debug の `diff.` の行
+fn diff_lines(lines: &[LogLine]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.level == log::Level::Debug && line.text.starts_with("diff."))
+        .map(|line| line.text.clone())
+        .collect()
+}
+
+/// 差分を開いたこと（変更前の種類と、行の中を比べる細かさ）と、計算し終えたこと（増えた行・減った行・変更の
+/// まとまりの数・打ち切ったか）を debug の行に書く。名前と中身は書かない
+#[gpui_kit::test]
+fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.csv", "id,name\n1,alice\n")
+            .with_file("/w/b.txt", "beta\n")
+            .with_git_head("/w/a.csv", b"id,name\n1,alike\n2,bob\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.csv");
+    let saved = capture_log(|| {
+        act(cx, CompareWithSaved);
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        diff_lines(&saved),
+        [
+            "diff.opened old=saved granularity=cells",
+            "diff.computed added=0 removed=0 hunks=0 timed_out=false",
+        ]
+    );
+    act(cx, SelectTab2);
+    let head = capture_log(|| {
+        act(cx, CompareWithHead);
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        diff_lines(&head),
+        [
+            "diff.opened old=head granularity=cells",
+            "diff.computed added=1 removed=2 hunks=1 timed_out=false",
+        ]
+    );
+    act(cx, SelectTab2);
+    set_clipboard(cx, "x");
+    let clipboard = capture_log(|| {
+        act(cx, CompareWithClipboard);
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        diff_lines(&clipboard).first().map(String::as_str),
+        Some("diff.opened old=clipboard granularity=characters")
+    );
+    act(cx, SelectTab2);
+    let file = capture_log(|| {
+        act(cx, CompareWithFile);
+        cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/w/b.txt")]));
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        diff_lines(&file).first().map(String::as_str),
+        Some("diff.opened old=file granularity=characters")
+    );
+    act(cx, SelectTab2);
+    let tab = capture_log(|| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.compare(Compare::Tab(TabId::new(1)), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    });
+    assert_eq!(
+        diff_lines(&tab).first().map(String::as_str),
+        Some("diff.opened old=tab granularity=characters")
+    );
+    for line in saved
+        .iter()
+        .chain(&head)
+        .chain(&clipboard)
+        .chain(&file)
+        .chain(&tab)
+    {
+        if line.text.starts_with("diff.") {
+            assert!(
+                !["alice", "beta", "a.csv", "b.txt"]
+                    .iter()
+                    .any(|text| line.text.contains(text)),
+                "{line:?}"
+            );
+        }
+    }
 }

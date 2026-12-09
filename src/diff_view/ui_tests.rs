@@ -22,7 +22,7 @@ use super::{
 use crate::diff_toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
-    act, click, clipboard, clipboard_key, keys, press, render, room_at, settle_frames,
+    act, capture_log, click, clipboard, clipboard_key, keys, press, render, room_at, settle_frames,
 };
 
 // ---- 補助 ----
@@ -926,6 +926,29 @@ fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
     assert!(shows(cx, "diff-simplified"));
     // 共通の先頭と末尾のほかは、まとめて置き換える（入れ替えた b と c）
     assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nb\nd"]);
+}
+
+/// 計算し終えたことを、打ち切ったかと一緒に debug の行に書く（向きの切り替えでは比べ直さないので、打ち切ったかも
+/// 数も前と同じ）
+#[gpui_kit::test]
+fn a_finished_diff_is_logged_with_whether_it_timed_out(cx: &mut TestAppContext) {
+    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nb\nd\n", Duration::ZERO);
+    let reversed = capture_log(|| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.reverse(window, cx)));
+        cx.run_until_parked();
+    });
+    let computed: Vec<(log::Level, &str)> = reversed
+        .iter()
+        .filter(|line| line.text.starts_with("diff.computed "))
+        .map(|line| (line.level, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        computed,
+        [(
+            log::Level::Debug,
+            "diff.computed added=2 removed=2 hunks=1 timed_out=true"
+        )]
+    );
 }
 
 // ---- 変更へ飛ぶ・切り替えても行を保つ・コピー ----

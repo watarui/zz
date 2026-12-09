@@ -98,7 +98,7 @@ impl Workspace {
                 return;
             }
         };
-        self.open_diff_or_tell(old, new, window, cx);
+        self.open_diff_or_tell(old, new, with, window, cx);
     }
 
     /// 最後のコミットに入っている中身を git から（[`Host`] 越しに）読み、裏で文字コードを
@@ -135,7 +135,7 @@ impl Workspace {
                 })
                 .map_err(|error| tf!("Cannot compare with HEAD: {}", error));
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_diff_or_tell(old, new, window, cx);
+                this.open_diff_or_tell(old, new, Compare::Head, window, cx);
             });
         })
         .detach();
@@ -166,13 +166,18 @@ impl Workspace {
         let read = cx
             .background_executor()
             .spawn(async move { read_side(host.as_ref(), &path, title) });
+        // タブと同じファイルの別の版なら保存されているもの、ほかは選んだファイル
+        let with = match reading {
+            Reading::LikeTheTab => Compare::Saved,
+            Reading::ByItself => Compare::File,
+        };
         cx.spawn_in(window, async move |this, cx| {
             let old = read.await.map(|old| match reading {
                 Reading::LikeTheTab => old.read_like(&new),
                 Reading::ByItself => old,
             });
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_diff_or_tell(old, new, window, cx);
+                this.open_diff_or_tell(old, new, with, window, cx);
             });
         })
         .detach();
@@ -197,35 +202,43 @@ impl Workspace {
         };
         let old = read_side(self.host.as_ref(), old, old_title)?;
         let new = read_side(self.host.as_ref(), new, new_title)?;
-        self.open_diff(old, new, window, cx);
+        self.open_diff(old, new, Compare::File, window, cx);
         Ok(())
     }
 
-    /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる
+    /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる（`with` は変更前の種類）
     fn open_diff_or_tell(
         &mut self,
         old: Result<Compared, String>,
         new: Compared,
+        with: Compare,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match old {
-            Ok(old) => self.open_diff(old, new, window, cx),
+            Ok(old) => self.open_diff(old, new, with, window, cx),
             Err(message) => self.post_notice(Shown::opaque("compare_old", message), cx),
         }
     }
 
-    /// 差分ビューアを新しいタブで開く（タブは先に開き、差分はビューアが裏で計算する）
+    /// 差分ビューアを新しいタブで開く（タブは先に開き、差分はビューアが裏で計算する）。`with` は変更前の種類
+    /// （ログに書く。起動の引数で渡された 2 つのファイルは、選んだファイルと同じ `Compare::File`）
     fn open_diff(
         &mut self,
         old: Compared,
         new: Compared,
+        with: Compare,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
         let granularity = Granularity::between(old.delimiter, new.delimiter);
+        log::debug!(
+            "diff.opened old={} granularity={}",
+            old_name(with),
+            granularity_name(granularity)
+        );
         let view = cx.new(|cx| {
             DiffView::with_granularity(old.side, new.side, granularity, config, host, window, cx)
         });
@@ -309,6 +322,25 @@ fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
             text: view.text(cx),
         },
         delimiter: view.session_parts(cx).0.language.delimiter(),
+    }
+}
+
+/// 変更前の種類の名前（ログの `diff.opened old=`）
+const fn old_name(with: Compare) -> &'static str {
+    match with {
+        Compare::Saved => "saved",
+        Compare::Head => "head",
+        Compare::Clipboard => "clipboard",
+        Compare::File => "file",
+        Compare::Tab(_) => "tab",
+    }
+}
+
+/// 行の中を比べる細かさの名前（ログの `diff.opened granularity=`）
+const fn granularity_name(granularity: Granularity) -> &'static str {
+    match granularity {
+        Granularity::Characters => "characters",
+        Granularity::Cells(_) => "cells",
     }
 }
 

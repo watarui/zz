@@ -27,10 +27,13 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, Styled, Subscription,
     Task, TestSupportExt as _, Window, div,
 };
-use zz_core::app::diff::{self, Anchor, Diff, DiffLayout, Granularity, Job, LineInfo, Listings};
+use zz_core::app::diff::{
+    self, Anchor, Diff, DiffLayout, DiffProgress, Granularity, Job, LineInfo, Listings,
+};
 use zz_core::app::document::{Override, TextSize};
 use zz_core::config::{AppConfig, TabTitle};
 use zz_core::pattern::Direction;
+use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
@@ -302,6 +305,15 @@ impl DiffView {
         if !self.diff.finish(computed) {
             return;
         }
+        // 範囲と向きの切り替えでも書く（比べ直さないので、数と粗いかは前と同じ）
+        let counts = self.diff.counts();
+        log::debug!(
+            "diff.computed added={} removed={} hunks={} timed_out={}",
+            counts.added,
+            counts.removed,
+            self.diff.hunks(),
+            self.diff.status() == DiffProgress::Ready(Precision::Coarse)
+        );
         self.rebuild(window, cx);
     }
 

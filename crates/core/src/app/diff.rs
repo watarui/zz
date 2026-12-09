@@ -150,6 +150,7 @@ impl Job {
                 );
                 Compared {
                     counts: line_diff::counts(&rows),
+                    hunks: line_diff::hunks(&rows),
                     identical: self.old == self.new,
                     rows: rows.into(),
                     precision,
@@ -278,6 +279,8 @@ struct Compared {
     /// 左右に並べた、変更箇所だけの行
     rows: Arc<[Row]>,
     counts: Counts,
+    /// 変更のまとまりの数（比べたときに 1 回だけ数える）
+    hunks: usize,
     /// 同じ中身か（比べたときに 1 回だけ見る。ツールバーを描くたびに全文を比べない）
     identical: bool,
     precision: Precision,
@@ -292,6 +295,7 @@ impl Compared {
                 added: self.counts.removed,
                 removed: self.counts.added,
             },
+            hunks: self.hunks,
             identical: self.identical,
             precision: self.precision,
         }
@@ -872,6 +876,15 @@ impl Diff {
         match self.granularity {
             Granularity::Cells(_) => config.csv.soft_wrap,
             Granularity::Characters => config.editor.soft_wrap,
+        }
+    }
+
+    /// 変更のまとまり（続けて変わった行の集まり）の数（計算中なら 0。比べたときに数えたもの）
+    #[must_use]
+    pub fn hunks(&self) -> usize {
+        match &self.state {
+            State::Ready(ready) => ready.compared.hunks,
+            State::Computing(_) => 0,
         }
     }
 

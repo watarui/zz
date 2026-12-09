@@ -699,6 +699,20 @@ pub(crate) fn counts(rows: &[Row]) -> Counts {
         })
 }
 
+/// 変更のまとまり（続けて変わった行の集まり）の数。変わっていない行と省いた行で切れ、最後の改行がない印では
+/// 切れない（[`unified`] がまとまりを並べ直すときと同じ切り方）
+#[must_use]
+pub(crate) fn hunks(rows: &[Row]) -> usize {
+    let (count, _) = rows
+        .iter()
+        .fold((0, false), |(count, inside), row| match row {
+            Row::Changed(_) => (count + usize::from(!inside), true),
+            Row::NoNewline(_) => (count, inside),
+            Row::Same { .. } | Row::Skipped(_) => (count, false),
+        });
+    count
+}
+
 /// 対になる 2 行で変わった文字の範囲（バイトオフセット）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharacterChanges {

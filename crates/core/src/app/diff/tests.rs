@@ -57,6 +57,35 @@ fn starts_unified_with_changes_only() {
     assert!(matches!(diff.lines(), Lines::Unified(_)));
 }
 
+/// 変更のまとまりの数は、比べたときに数え、範囲（全行）と向きを切り替えても変わらない
+#[test]
+fn hunks_are_counted_once_and_kept_across_scope_and_direction() {
+    let old: String = (1..=20).map(|n| n.to_string() + "\n").collect();
+    // 2 と 3 の行（続けて変わった行で 1 つ）・10 の行・消した 18 の行の 3 つ
+    let new: String = (1..=20)
+        .map(|n| match n {
+            2 => "two\n".to_string(),
+            3 => "three\n".to_string(),
+            10 => "ten\n".to_string(),
+            18 => String::new(),
+            _ => n.to_string() + "\n",
+        })
+        .collect();
+    let mut diff = diff(&old, &new);
+    assert_eq!(diff.hunks(), 3);
+    let job = diff.toggle_scope();
+    finish(&mut diff, job);
+    assert_eq!(diff.scope(), DiffScope::All);
+    assert_eq!(diff.hunks(), 3);
+    let job = diff.reverse();
+    finish(&mut diff, job);
+    assert_eq!(diff.hunks(), 3);
+    // 最後の改行がない印では切れない。同じ中身ならない
+    assert_eq!(self::diff("a\nb\n", "a\nc").hunks(), 1);
+    assert_eq!(self::diff("a\nb", "a\nc\nd\n").hunks(), 1);
+    assert_eq!(self::diff("a\n", "a\n").hunks(), 0);
+}
+
 /// 作った直後は計算中で、行も一覧もない。結果を受け取ると出る
 #[test]
 fn computing_until_the_job_is_finished() {
@@ -65,6 +94,7 @@ fn computing_until_the_job_is_finished() {
     assert!(diff.lines().is_empty());
     assert_eq!(diff.listings(UiLanguage::En), None);
     assert_eq!(diff.counts(), Counts::default());
+    assert_eq!(diff.hunks(), 0);
     assert!(!diff.is_identical());
     assert_eq!(diff.title(), "前 ↔ 後");
     // 計算中に並べ方を変えたら、結果をその並べ方で受け取る
