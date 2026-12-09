@@ -13,6 +13,7 @@ use crate::vim::ex::Joining;
 use crate::vim::ex::{CaseOption, ExCommand, Lines, ParseError, ShiftDirection, Substitute};
 use crate::vim::state::{Highlight, LastSearch, Mode, Operator, SearchSource, SmartCase};
 use crate::vim::text::{Column, VimText};
+use crate::vim::{VimUse, ex_catalog};
 
 use super::Step;
 use super::operator::{Landing, shift_line};
@@ -35,6 +36,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 return;
             }
         };
+        self.note_ex(input, &command);
         match command {
             ExCommand::Nothing => {}
             ExCommand::NoHighlight => {
@@ -120,6 +122,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     command,
                 });
             }
+        }
+    }
+
+    /// 読めた Ex コマンドを、一覧の行の名前で使った（[`crate::vim::Vim::used`]）。再生の中（`:g` の中のコマンド・
+    /// `@:`）なら名前も引かない
+    fn note_ex(&mut self, input: &str, command: &ExCommand) {
+        if self.vim.replaying() {
+            return;
+        }
+        if let Some(name) = ex_catalog::usage_name(input, command) {
+            self.note_use(VimUse::Ex(name));
         }
     }
 

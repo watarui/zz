@@ -75,10 +75,48 @@ fn replays_name_only_the_key_that_started_them() {
     assert_eq!(after("qaddq", "Q"), ["N Q"]);
     assert_eq!(after("qaddq", "Vj@a"), ["N V", "V j", "V @"]);
     assert_eq!(after(":s/a/b/<CR>", "@:"), ["N @"]);
+    assert_eq!(after(":s/a/b/<CR>", "&"), ["N &"]);
     // 回数付きの置換モードの打ち直し（`3R` の Esc で打ち直す）
     assert_eq!(used("3Rxy<Esc>"), ["N R"]);
     // `".p` は最後に入力したものを打ち直す
     assert_eq!(after("ixy<Esc>", "\".p"), ["N \"", "N p"]);
+}
+
+/// `marked` で `:` を開き、`input` を確定したときに入ったもの（`:` のキーの分は除く）
+fn ex(marked: &str, input: &str) -> Vec<VimUse> {
+    let mut vim = Harness::new(marked);
+    vim.keys(":");
+    vim.uses.clear();
+    vim.command_line(input);
+    vim.uses
+}
+
+/// `:g` は `g` だけ（中で行ごとに動かすコマンドは入らない）。`:g!` は `:v` と同じ
+#[test]
+fn global_names_only_itself() {
+    let global = |input: &str| ex("a\nb\na\n", input);
+    assert_eq!(global("g/a/d"), [VimUse::Ex("g")]);
+    assert_eq!(global("g/a/s/a/x/"), [VimUse::Ex("g")]);
+    assert_eq!(global("g/a/m0"), [VimUse::Ex("g")]);
+    assert_eq!(global("g/a/norm x"), [VimUse::Ex("g")]);
+    assert_eq!(global("v/a/d"), [VimUse::Ex("v")]);
+    assert_eq!(global("g!/a/d"), [VimUse::Ex("v")]);
+}
+
+/// Ex コマンドは確定して読めたときに、一覧の行の見せる名前で入る。読めない入力と空の `:` は入らない
+#[test]
+fn ex_commands_name_their_row_once_read() {
+    assert_eq!(ex(TEXT, "w"), [VimUse::Ex("w")]);
+    assert_eq!(ex(TEXT, "3,4d"), [VimUse::Ex("d")]);
+    assert_eq!(ex(TEXT, "%s/a/b/"), [VimUse::Ex("s")]);
+    assert_eq!(ex(TEXT, "set nowrap"), [VimUse::Ex("set wrap")]);
+    assert_eq!(ex(TEXT, "bd"), [VimUse::Ex("bd")]);
+    assert_eq!(ex(TEXT, "nosuchcommand"), []);
+    assert_eq!(ex(TEXT, "99,100d"), []);
+    assert_eq!(ex(TEXT, ""), []);
+    // `:` を開いて Enter（コマンドラインを開いた `:` のキーと、確定した Ex コマンド）。Visual から開いても同じ
+    assert_eq!(used(":w<CR>"), ["N :", "w"]);
+    assert_eq!(used("vj:d<CR>"), ["N v", "V j", "V :", "d"]);
 }
 
 /// 同じオペレータを重ねた 2 つ目のキー（`guu` の `u`）は、そのオペレータの行をオペレータのあとの場所で数える
