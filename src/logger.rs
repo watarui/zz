@@ -232,6 +232,8 @@ impl std::fmt::Write for Bounded {
 pub const FEATURES: &[&str] = &[
     // 起動・終了・panic・ウインドウ・起動のときに渡されたファイル
     "app",
+    // 設定ファイル（読む・読み直す）
+    "config",
     // 差分のタブ・比べる
     "diff",
     // 文書（タブの中身）の重さ・状態

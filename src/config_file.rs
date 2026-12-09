@@ -1,7 +1,13 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
+//!
+//! 起動のときに読んだことは `config.loaded`（[`log_loaded`]）、読み直したことは `config.reloaded` /
+//! `config.reload_failed`（`workspace::config_watch`）の行に書く。どれも問題の数と使えないわけ（構文の誤りの
+//! 行と列）だけで、設定の中身（キーの名前・値・TOML の誤りの文）は書かない（知らせの文にだけ入る）
+
+use std::fmt;
 
 use crate::i18n::tf;
-use zz_core::config::{AppConfig, parse};
+use zz_core::config::{AppConfig, ConfigError, parse};
 use zz_core::i18n::Message;
 use zz_core::message;
 
@@ -17,8 +23,32 @@ pub enum Loaded {
         config: Box<AppConfig>,
         problems: Vec<Message>,
     },
-    /// 読めない・構文に誤りがある。中身は 1 つも使わない
-    Unusable { problem: Message },
+    /// 読めない・構文に誤りがある。中身は 1 つも使わない（`problem` は知らせる文、`reason` はログに書くわけ）
+    Unusable {
+        problem: Message,
+        reason: UnusableReason,
+    },
+}
+
+/// 設定ファイルを使えないわけ（ログの `reason=` の値。設定の中身は引かない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusableReason {
+    /// 読めない（OS のエラーの文）
+    Unreadable(String),
+    /// TOML の構文の誤り（1 始まりの行と列）
+    Syntax { line: usize, column: usize },
+}
+
+/// ログの `reason=` の値と、続けて書く値: `syntax line=3 column=7`・`unreadable error="…"`
+impl fmt::Display for UnusableReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(error) => {
+                write!(f, "unreadable error={}", crate::logger::value(error))
+            }
+            Self::Syntax { line, column } => write!(f, "syntax line={line} column={column}"),
+        }
+    }
 }
 
 impl Loaded {
@@ -26,7 +56,27 @@ impl Loaded {
     pub fn or_defaults(self) -> (AppConfig, Vec<Message>) {
         match self {
             Self::Usable { config, problems } => (*config, problems),
-            Self::Unusable { problem } => (AppConfig::default(), vec![problem]),
+            Self::Unusable { problem, .. } => (AppConfig::default(), vec![problem]),
+        }
+    }
+
+    /// 使えないわけ（使える設定なら `None`）
+    pub fn unusable_reason(&self) -> Option<UnusableReason> {
+        match self {
+            Self::Usable { .. } => None,
+            Self::Unusable { reason, .. } => Some(reason.clone()),
+        }
+    }
+}
+
+/// 起動のときに設定ファイルを読んだことをログに書く。`problems` は設定ファイルの問題の数（テーマ・言語の定義の
+/// 問題は、それぞれ `theme.load_failed`・`syntax.load_failed` の行）。使えなければ（`unusable`）デフォルト値で
+/// 始めたので `warn`: `config.loaded problems=2`・`config.loaded problems=1 usable=false reason=syntax line=3 column=7`
+pub fn log_loaded(problems: usize, unusable: Option<&UnusableReason>) {
+    match unusable {
+        None => log::info!("config.loaded problems={problems}"),
+        Some(reason) => {
+            log::warn!("config.loaded problems={problems} usable=false reason={reason}");
         }
     }
 }
@@ -42,6 +92,7 @@ pub fn load() -> Loaded {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => defaults(),
         Err(error) => Loaded::Unusable {
             problem: message!("Cannot read {}: {}", path.display(), error),
+            reason: UnusableReason::Unreadable(error.to_string()),
         },
     }
 }
@@ -63,9 +114,13 @@ pub fn from_text(text: &str) -> Loaded {
                 })
                 .collect(),
         },
-        Err(error) => Loaded::Unusable {
-            problem: error.message(),
-        },
+        Err(error) => {
+            let ConfigError::Syntax { line, column, .. } = error;
+            Loaded::Unusable {
+                problem: error.message(),
+                reason: UnusableReason::Syntax { line, column },
+            }
+        }
     }
 }
 
@@ -109,5 +164,49 @@ pub fn defaults() -> Loaded {
     Loaded::Usable {
         config: Box::default(),
         problems: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::capture_log;
+
+    /// 起動のときの行: 使える設定は問題の数だけ、使えない設定は `warn` でわけ（構文の誤りの行と列）を足す。
+    /// TOML の誤りの文が引く値は、わけに入らない
+    #[test]
+    fn the_loaded_line_counts_problems_and_names_the_reason_without_values() {
+        let usable = from_text("[editor]\nfont_size = \"secret-value\"\n");
+        assert_eq!(usable.unusable_reason(), None);
+        let reason = from_text("[editor]\nsecret-key = = 1\n").unusable_reason();
+        assert_eq!(
+            reason,
+            Some(UnusableReason::Syntax {
+                line: 2,
+                column: 14
+            })
+        );
+        let lines = capture_log(|| {
+            log_loaded(1, None);
+            log_loaded(1, reason.as_ref());
+        });
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| (line.level, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (log::Level::Info, "config.loaded problems=1"),
+                (
+                    log::Level::Warn,
+                    "config.loaded problems=1 usable=false reason=syntax line=2 column=14"
+                ),
+            ]
+        );
+        assert_eq!(
+            UnusableReason::Unreadable("Permission denied (os error 13)".into()).to_string(),
+            r#"unreadable error="Permission denied (os error 13)""#
+        );
     }
 }

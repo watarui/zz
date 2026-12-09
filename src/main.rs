@@ -221,8 +221,12 @@ impl Startup {
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = host.ensure_config();
         // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
-        let (config, mut problems) = host.load_config().or_defaults();
+        let loaded = host.load_config();
+        let unusable = loaded.unusable_reason();
+        let (config, mut problems) = loaded.or_defaults();
         logger::set_level(config.log.level);
+        // 細かさを設定に合わせてから書く
+        config_file::log_loaded(problems.len(), unusable.as_ref());
         i18n::set_language(config.ui.language);
         shortcuts::apply_shortcuts(&config.keys.shortcuts, cx);
         if let Err(message) = created {

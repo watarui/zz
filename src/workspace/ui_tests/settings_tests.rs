@@ -15,6 +15,7 @@ use super::{
 use crate::actions::{OpenSettings, Save, SelectTheme, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
+use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 
 #[gpui_kit::test]
@@ -425,4 +426,102 @@ fn settings_open_in_two_tabs_are_left_alone(cx: &mut TestAppContext) {
             "Cannot write the theme to the settings file: The settings file is open in more than one tab"
         )
     );
+}
+
+// ---- ログ ----
+
+/// `config.` と `notice.` の行のうち、`trace` でないもの
+fn config_lines(lines: &[LogLine]) -> Vec<(log::Level, &str)> {
+    lines
+        .iter()
+        .filter(|line| line.text.starts_with("config.") || line.text.starts_with("notice."))
+        .filter(|line| line.level != log::Level::Trace)
+        .map(|line| (line.level, line.text.as_str()))
+        .collect()
+}
+
+/// `trace` でない行に、`text` が 1 つも出ていない
+fn assert_not_logged_above_trace(lines: &[LogLine], text: &str) {
+    let leaks: Vec<_> = lines
+        .iter()
+        .filter(|line| line.level != log::Level::Trace && line.text.contains(text))
+        .collect();
+    assert!(leaks.is_empty(), "{text:?} が出た: {leaks:#?}");
+}
+
+/// 読み直した設定は `config.reloaded` の行に、設定ファイルの問題の数と変わったものと細かさを書く。
+/// 問題の知らせの行はひな形だけで、キーの名前と値は `trace` の行にだけ出る
+#[gpui_kit::test]
+fn reloaded_settings_log_what_changed_without_the_values(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let (_workspace, cx) = open(cx, &host, None);
+    host.write_config(
+        "keymap = \"plain\"\n[theme]\npreset = \"ayu\"\n[editor]\nfont_size = \"secret-value\"\n",
+    );
+    let lines = capture_log(|| reload_settings(cx));
+    assert_eq!(
+        config_lines(&lines),
+        [
+            (
+                log::Level::Info,
+                "config.reloaded problems=1 theme_changed=true language_changed=false keymap_changed=true log_level=info"
+            ),
+            (
+                log::Level::Warn,
+                r#"notice.shown kind=error template="config.toml: {}: {}""#
+            ),
+        ]
+    );
+    assert!(
+        lines.iter().any(|line| line.level == log::Level::Trace
+            && line.text.starts_with("notice.shown kind=error text=")
+            && line.text.contains("editor.font_size")),
+        "{lines:#?}"
+    );
+    assert_not_logged_above_trace(&lines, "secret-value");
+    assert_not_logged_above_trace(&lines, "font_size");
+}
+
+/// 何も変わらなければ、変わったものはどれも `false`
+#[gpui_kit::test]
+fn reloaded_settings_without_changes_log_false(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let (_workspace, cx) = open(cx, &host, None);
+    host.write_config("[editor]\n");
+    let lines = capture_log(|| reload_settings(cx));
+    assert_eq!(
+        config_lines(&lines).first(),
+        Some(&(
+            log::Level::Info,
+            "config.reloaded problems=0 theme_changed=false language_changed=false keymap_changed=false log_level=info"
+        ))
+    );
+}
+
+/// 使えない設定（構文の誤り）を読み直したときは、`config.reload_failed` に誤りの行と列だけを書く
+/// （TOML の誤りの文は、誤った所の値を引くことがあるので、知らせの文にだけ入る）
+#[gpui_kit::test]
+fn an_unusable_reload_logs_the_line_and_column_only(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_config(""));
+    let (workspace, cx) = open(cx, &host, None);
+    host.write_config("[editor]\nsecret-key = = 1\n");
+    let lines = capture_log(|| reload_settings(cx));
+    assert_eq!(
+        config_lines(&lines),
+        [
+            (
+                log::Level::Warn,
+                "config.reload_failed reason=syntax line=2 column=14"
+            ),
+            (
+                log::Level::Warn,
+                r#"notice.shown kind=error template="Settings not reloaded (keeping the current ones): {}""#
+            ),
+        ]
+    );
+    assert!(
+        last_notice(&workspace, cx)
+            .is_some_and(|notice| notice.starts_with("Settings not reloaded")),
+    );
+    assert_not_logged_above_trace(&lines, "secret");
 }
