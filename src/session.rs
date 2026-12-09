@@ -5,9 +5,10 @@
 //! `session.json` には付帯情報と本文のファイルの名前だけを書き、本文はタブごとのファイルに UTF-8 のまま置く。
 //! 書き直すのは本文が変わったタブだけ（置き場所と書く順は [`store`]）。
 //!
-//! 項目を足しやすいよう、知らない項目は読み飛ばし、ない項目は既定値で読む（タブの ID が読めなければそのタブを
-//! 落とす）。版が違うものは読まない（読めないものとして退避する）。ただし版 5（本文を `session.json` の中に
-//! 持っていた形）は読み替える（[`INLINE_TEXT_VERSION`]）。
+//! 項目を足しやすいよう、知らない項目は読み飛ばし、ない項目は既定値で読む（本文のないタブの ID が読めなければ
+//! そのタブを落とす）。版が違うもの・タブの並びがないもの・本文を持つタブの ID か本文のファイルの名前が読めない
+//! ものは読まない（読めないものとして退避する。黙って落とすと、次の書き出しで本文を消してしまう）。ただし版 5
+//! （本文を `session.json` の中に持っていた形）は読み替える（[`INLINE_TEXT_VERSION`]）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! 画面を作ってあるタブの本文は、エディタコンポーネントの Rope のまま受け取り（[`SessionText::Live`]）、
@@ -56,13 +57,13 @@ pub const HEAD_BYTES: usize = 64 * 1024;
 
 /// `session.json` の形。書き出すときはパスを借りたまま直列化する（写さない）。
 /// `T` は本文の項目の型で、今の版は [`TextRef`]（本文のファイルの名前と長さ）、版 5 は `String`（本文そのもの）。
-/// ない項目は既定値で読む（項目を足しても、足す前に書いたものを読める）
+/// タブの並びがなければ読めない（空として読むと、次の書き出しで本文を消してしまう）
 #[derive(Debug, Serialize, Deserialize)]
 struct SessionFile<'a, T> {
     version: u32,
     #[serde(default)]
     selected: Option<String>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     tabs: Vec<TabEntry<'a, T>>,
 }
 
@@ -72,7 +73,8 @@ struct VersionOnly {
     version: u32,
 }
 
-/// タブ 1 つの項目。ない項目は既定値で読む（[`Default`]。項目を足すときは、足す前に書いたものを読める既定値にする）
+/// タブ 1 つの項目。ない項目は既定値で読む（[`Default`]。項目を足すときは、足す前に書いたものを読める既定値にする）。
+/// 本文を持つのに ID が読めないタブがあれば、`session.json` ごと読めない（[`read_json`]）
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(
@@ -116,7 +118,8 @@ struct TabEntry<'a, T> {
     disk: Option<StampEntry>,
 }
 
-/// ない項目の既定値（ID が空ならタブを落とす。ほかは名前の分からない列挙型と同じく、それぞれのデフォルト値）
+/// ない項目の既定値（ID が空なら、本文のないタブは落とす。ほかは名前の分からない列挙型と同じく、それぞれの
+/// デフォルト値）
 impl<T> Default for TabEntry<'_, T> {
     fn default() -> Self {
         Self {
@@ -156,7 +159,8 @@ struct StampEntry {
     inode: Option<u64>,
 }
 
-/// 本文のファイルの参照（`session.json` に書く）。ない項目は既定値で読み、そのときは読めない本文になる
+/// 本文のファイルの参照（`session.json` に書く）。ない項目は既定値で読む（名前が `<持ち分>/<ファイル>` の形で
+/// なければ、`session.json` ごと読めない。[`read_json`]）
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextRef {
@@ -457,6 +461,8 @@ enum ReadError {
     Json(serde_json::Error),
     /// 版が読めるもの（[`VERSION`]・[`INLINE_TEXT_VERSION`]）と違う（書いてあった版）
     Version(u32),
+    /// 本文を持つタブの ID か、本文のファイルの名前が読めない（書いてあった ID と名前）
+    Text { id: String, file: String },
 }
 
 impl std::fmt::Display for ReadError {
@@ -464,22 +470,39 @@ impl std::fmt::Display for ReadError {
         match self {
             Self::Json(error) => error.fmt(f),
             Self::Version(found) => write!(f, "version {found} (this zz reads {VERSION})"),
+            Self::Text { id, file } => {
+                write!(
+                    f,
+                    "a tab with a saved text has a bad id or file name ({id:?}, {file:?})"
+                )
+            }
         }
     }
 }
 
 /// `session.json` の中身を読む（言語は `languages` から名前で探す。本文のファイルは `folder` の下）。
 /// 今の版の本文はファイルを指すだけ（先頭はまだ空。[`store`] が読む）。版 5 の本文は読んだ文字列のまま。
-/// ほかの版は読まない
+/// ほかの版は読まない。本文を持つタブの ID か本文のファイルの名前が読めなければ、読まない（そのタブを落とすと、
+/// 次の書き出しでその本文を消してしまう）
 fn read_json(bytes: &[u8], folder: &Path, languages: &Languages) -> Result<Session, ReadError> {
     let VersionOnly { version } = serde_json::from_slice(bytes).map_err(ReadError::Json)?;
     match version {
         VERSION => {
             let file: SessionFile<TextRef> =
                 serde_json::from_slice(bytes).map_err(ReadError::Json)?;
+            for entry in &file.tabs {
+                if let Some(text) = &entry.text
+                    && (parse_id(&entry.id).is_none() || !is_text_name(&text.file))
+                {
+                    return Err(ReadError::Text {
+                        id: entry.id.clone(),
+                        file: text.file.clone(),
+                    });
+                }
+            }
             Ok(session_of(file, languages, |reference| {
                 SessionText::File(TextFile {
-                    path: text_path(folder, &reference.file),
+                    path: folder.join(&reference.file),
                     reference,
                     head: Arc::from(""),
                 })
@@ -512,14 +535,13 @@ fn session_of<T>(
     }
 }
 
-/// 本文のファイルの名前から場所を決める。`<持ち分>/<ファイル>` の形でなければ（手で書き換えたなど）、
-/// どこも指さない（読めない本文になる）
-fn text_path(folder: &Path, name: &str) -> PathBuf {
+/// 本文のファイルの名前が `<持ち分>/<ファイル>` の形か（`session/` の外を指さない）
+fn is_text_name(name: &str) -> bool {
     let components: Vec<Component<'_>> = Path::new(name).components().collect();
-    match components.as_slice() {
-        [Component::Normal(_), Component::Normal(_)] => folder.join(name),
-        _ => PathBuf::new(),
-    }
+    matches!(
+        components.as_slice(),
+        [Component::Normal(_), Component::Normal(_)]
+    )
 }
 
 /// `session.json` の中身を書く。本文は書き終えたファイルの参照（`texts` はタブと同じ並び）。

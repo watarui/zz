@@ -508,21 +508,27 @@ fn only_the_head_of_a_restored_text_is_read() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 名前を手で書き換えてフォルダの外を指していたら、どこも指さない（読めない本文になる）
+/// 今の版で `tabs` がない・本文のファイルの名前が空か `<持ち分>/<ファイル>` の形でない（手で書き換えてフォルダの
+/// 外を指すなど）・本文を持つタブの ID が読めない `session.json` は、読めないものとして退避する（タブや本文を
+/// 黙って落とすと、次の書き出しでその本文を消してしまう）
 #[test]
-fn a_name_outside_the_folder_names_nothing() {
-    let dir = temp_dir("outside");
-    std::fs::write(dir.join("secret.txt"), "secret").unwrap();
-    let json = r#"{"version":6,"tabs":[{"id":"1","text":{"file":"../secret.txt","len":6}},
-        {"id":"2","text":{"file":"/etc/hostname","len":1}},{"id":"3","text":{}}]}"#;
-    std::fs::write(dir.join(FILE_NAME), json).unwrap();
-    let (_other, back) = restore(&dir);
-    assert!(
-        texts(&back).iter().all(Result::is_err),
-        "{:?}",
-        texts(&back)
-    );
-    std::fs::remove_dir_all(dir).unwrap();
+fn a_session_without_tabs_or_with_a_bad_text_name_is_unreadable() {
+    let cases = [
+        r#"{"version":6}"#,
+        r#"{"version":6,"tabs":[{"id":"1","text":{}}]}"#,
+        r#"{"version":6,"tabs":[{"id":"1","text":{"file":"","len":1}}]}"#,
+        r#"{"version":6,"tabs":[{"id":"1","text":{"file":"../secret.txt","len":6}}]}"#,
+        r#"{"version":6,"tabs":[{"id":"1","text":{"file":"/etc/hostname","len":1}}]}"#,
+        r#"{"version":6,"tabs":[{"text":{"file":"a/1-1.txt","len":1}}]}"#,
+    ];
+    for (index, json) in cases.iter().enumerate() {
+        let dir = temp_dir(&format!("bad-shape-{index}"));
+        std::fs::write(dir.join(FILE_NAME), json).unwrap();
+        let mut store = Store::new(&dir);
+        assert!(store.load(&languages()).is_err(), "{json}");
+        assert!(dir.join("session.json.broken").exists(), "{json}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 // ---- いくつも動いている zz ----
