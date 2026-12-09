@@ -126,7 +126,7 @@ fn open_launched<'a>(
     (workspace, cx)
 }
 
-/// 本物のアプリ（`gpui_kit::open_window`）と同じく、ワークスペースを `Root` で包んで見えない画面に出す
+/// 本物のアプリ（`gpui_kit::open_window`）と同じく、`Workspace` を `Root` で包んで見えない画面に出す
 /// （`Root` も自分の文脈で Cmd-C を受ける。Linux の右クリックのメニューも `Root` の上に出る）
 fn open_in_root<'a>(
     cx: &'a mut TestAppContext,
@@ -136,8 +136,8 @@ fn open_in_root<'a>(
     open_wrapped(cx, host, None, config, gpui_kit::base::Root::new)
 }
 
-/// ワークスペースを、`wrap` で作る根の画面の中に置いて見えない画面に出す。根の画面がワークスペースでないので、
-/// フォーカスが画面に見つからない Action は（本物のアプリと同じく）ワークスペースに届かない
+/// `Workspace` を、`wrap` で作る根の画面の中に置いて見えない画面に出す。根の画面が `Workspace` でないので、
+/// フォーカスが画面に見つからない Action は（本物のアプリと同じく）`Workspace` に届かない
 fn open_wrapped<'a, V: Render>(
     cx: &'a mut TestAppContext,
     host: &Arc<MemoryHost>,

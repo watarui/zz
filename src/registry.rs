@@ -845,7 +845,7 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::ToggleKeyGuide, ToggleKeyGuide)
             .key(Exact("f1"))
             .menu(MenuGroup::Help, zz_core::text!("Key Guide")),
-        // 受けるのはワークスペース（Linux だけ。macOS は OS のメニューバーがあり、ボタンもない）。
+        // 受けるのはウインドウ（Linux だけ。macOS は OS のメニューバーがあり、ボタンもない）。
         // F10 は Linux のアプリでメニューを開くキー
         command(CommandId::OpenAppMenu, OpenAppMenu)
             .key(Linux("f10"))

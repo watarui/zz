@@ -236,6 +236,8 @@ const RETIRED_WORDS: &[(&str, &str)] = &[
     ("column header", "column label"),
     // 文書のことは「文書」、`Document` の値は「付帯情報」、rustdoc のものは「doc コメント」
     ("ドキュメント", "文書"),
+    // 1 つのウインドウ（`Workspace`）
+    ("ワークスペース", "ウインドウ"),
 ];
 
 /// フォルダの下の `.rs` すべて

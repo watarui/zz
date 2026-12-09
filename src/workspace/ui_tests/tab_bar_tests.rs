@@ -227,7 +227,7 @@ fn right_clicking_a_tab_selects_it(cx: &mut TestAppContext) {
 }
 
 /// macOS と Windows のアプリの代わりの根の画面。右クリックのメニューは OS が出すので画面には描かない
-/// （`Root` で包まないので、Linux のメニューも出ない）。ワークスペースは、本物と同じく根の画面の中に置く
+/// （`Root` で包まないので、Linux のメニューも出ない）。`Workspace` は、本物と同じく根の画面の中に置く
 struct OsMenuWindow(Entity<Workspace>);
 
 impl Render for OsMenuWindow {
@@ -314,7 +314,7 @@ fn the_os_menu_of_a_tab_chooses_the_tab_bar_style(cx: &mut TestAppContext) {
 }
 
 /// 選んでいないタブを右クリックして OS のメニューで「Copy Path」を選ぶと、そのタブのパスをコピーする
-/// （メニューを出す前に、右クリックで選んだタブを描いておく。描く前に出すと、Action がワークスペースに届かない）。
+/// （メニューを出す前に、右クリックで選んだタブを描いておく。描く前に出すと、Action が `Workspace` に届かない）。
 /// 選んでいるタブのメニューでも同じ
 #[gpui_kit::test]
 fn the_os_menu_of_another_tab_copies_its_path(cx: &mut TestAppContext) {

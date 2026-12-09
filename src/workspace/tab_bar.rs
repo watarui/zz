@@ -417,7 +417,7 @@ impl Workspace {
                     // 右クリックでそのタブを選び、選んだタブを描いてから、タブの操作のメニューを出す。
                     // macOS と Windows のメニュー（OS のメニュー）は、出ている間は画面を描かず、選んだ
                     // 項目の Action を、最後に描いた画面の中のフォーカスへ送る。選び直したタブを描く前に
-                    // 出すと、フォーカスが画面に見つからず、Action がワークスペースに届かない
+                    // 出すと、フォーカスが画面に見つからず、Action が `Workspace` に届かない
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
