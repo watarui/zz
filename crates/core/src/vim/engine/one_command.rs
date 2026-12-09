@@ -100,7 +100,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if let Some(recording) = &mut self.vim.memory.recording {
             recording.insert_start.get_or_insert(start);
         }
-        if self.vim.macro_depth == 0
+        if self.recording_macro()
             && let Some(recording) = &mut self.vim.memory.macro_recording
         {
             recording.insert_start.get_or_insert(start);

@@ -870,6 +870,44 @@ fn norm_does_not_ask_for_the_palette_for_a_command_line_in_its_keys(cx: &mut Tes
     assert_eq!(text(&view, cx), "x a\nb a\n b\n");
 }
 
+/// マクロを記録している間に走った `:norm`・`:g/…/norm` は、打った `:norm …` の確定だけを記録に残し、`:norm` が
+/// 押したキーは残さない。`:norm` の中で始めた記録も、`:norm` が押したキーは残さず、そのあとに打ったキーから残す。
+/// `:norm` の中の `q` で止めた記録には、打った `:norm …` の確定までが残る。`:norm` のあとの `.` は、`:norm` が
+/// 押した変更を繰り返す（今までどおり）。期待値は Neovim で確かめた（レジスタは、`q` が `:norm Ax^M` か
+/// `:g/b/norm Ax^M`、`w` が `@q`・`jAz^[`・空・`x:norm q^M`・`x:norm jq^M`）
+#[gpui_kit::test]
+fn macros_keep_the_typed_norm_but_not_the_keys_it_presses(cx: &mut TestAppContext) {
+    let cases = [
+        ("qq:norm Ax<enter>qj@q", "ax\nbx\nc\n", "2:2"),
+        (
+            "qq:norm Ax<enter>q:2,3norm @q<enter>",
+            "ax\nbx\ncx\n",
+            "3:2",
+        ),
+        ("qq:g/b/norm Ax<enter>qG@q", "a\nbxx\nc\n", "2:3"),
+        ("qq:norm Ax<enter>qjqw@qqj@w", "ax\nbx\ncx\n", "3:2"),
+        ("qq:norm Ax<enter>qj.", "ax\nbx\nc\n", "2:2"),
+        ("qq:norm Ax<enter>qj@q.", "ax\nbxx\nc\n", "2:3"),
+        (":norm qwAy<enter>jAz<esc>qgg@w", "ay\nbzz\nc\n", "2:3"),
+        (":norm qwxq<enter>j@w", "\nb\nc\n", "2:1"),
+        ("qwx:norm q<enter>j@w", "\n\nc\n", "2:1"),
+        ("qwx:norm jq<enter>j@w", "\nb\n\n", "3:1"),
+    ];
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, ..)| {
+            let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);
+            keys(cx, keys_to_send);
+            (keys_to_send, text(&view, cx), place(&view, cx))
+        })
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, text, place)| (keys_to_send, text.to_string(), place.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);

@@ -295,6 +295,7 @@ impl DocumentView {
         // 打つキーは使用回数に数えない（`:norm` そのものは数えた）
         self.vim.uncounted += 1;
         self.vim.pressing_normal += 1;
+        self.vim.machine.normal_keys_started();
         for line in lines {
             let Some(target) = line.checked_add_signed(shift) else {
                 break;
@@ -348,6 +349,7 @@ impl DocumentView {
         if let Some(kept) = global_jumps {
             self.vim.machine.restore_jumps(kept);
         }
+        self.vim.machine.normal_keys_finished();
         self.vim.pressing_normal -= 1;
         self.vim.uncounted -= 1;
         self.commit_history_step(cx);

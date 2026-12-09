@@ -310,6 +310,52 @@ fn normal_runs_keys_on_each_line() {
     );
 }
 
+/// マクロを記録している間に Shell の `:norm` が押すキーは、記録に入れない（入力の始まりも覚えない）。記録に残るのは
+/// 打った `:` と確定した `norm Ax` だけで、再生すると `:norm` をもう一度頼む（Neovim のレジスタは `:norm Ax^M`）。
+/// `:norm` の中の `q` で始めた記録には、そのあとに打ったキーから残す（Neovim のレジスタは `jAz^[`）
+#[test]
+fn keys_pressed_by_normal_stay_out_of_the_macro_being_recorded() {
+    use crate::vim::state::ReplayStep;
+
+    // Shell の `:norm` の代わりに、行のキーを押す
+    let press = |vim: &mut Harness, keys: &str| {
+        vim.vim.normal_keys_started();
+        vim.keys(keys);
+        vim.vim.normal_keys_finished();
+    };
+    let mut vim = Harness::new("|a\nb\nc");
+    vim.keys("qq:norm Ax<CR>");
+    press(&mut vim, "1G0Ax<Esc>");
+    let recording = vim.vim.memory.macro_recording.clone().unwrap();
+    assert_eq!(recording.insert_start, None);
+    assert!(
+        matches!(
+            recording.steps.as_slice(),
+            [ReplayStep::Key(_), ReplayStep::Submitted(command)] if command == "norm Ax"
+        ),
+        "{:?}",
+        recording.steps
+    );
+    vim.keys("qj");
+    vim.others.clear();
+    vim.keys("@q");
+    assert_eq!(vim.marked(), "ax\n|b\nc");
+    assert_eq!(
+        vim.others,
+        [VimEffect::RunNormal {
+            lines: vec![1],
+            keys: "Ax".into(),
+            global_jumps: None,
+        }]
+    );
+
+    let mut vim = Harness::new("|a\nb\nc");
+    vim.keys(":norm qwAy<CR>");
+    press(&mut vim, "1G0qwAy<Esc>");
+    vim.keys("jAz<Esc>qgg@w");
+    assert_eq!(vim.marked(), "ay\nbz|z\nc");
+}
+
 /// 最後の行を消しても、カーソルは改行で終わるテキストの後ろの空の行に乗らない（その行は行として数えない）
 #[test]
 fn deleting_the_last_line_keeps_the_cursor_off_the_trailing_empty_line() {

@@ -131,6 +131,8 @@ pub struct Vim {
     used: Option<VimUse>,
     /// 再生中のマクロの深さ（0 なら再生していない）
     macro_depth: usize,
+    /// Shell の `:norm` が押しているキーの入れ子の深さ（0 なら押していない。[`Vim::normal_keys_started`]）
+    pressing_normal: usize,
     /// 打ったキーでなく、Neovim が打ち直すキー（`.` と、回数付きの置換モードの打ち直し）を処理している。
     /// 打ち直すキーは、Neovim の既定のキーの割り当て（`<C-W>` を `<C-G>u<C-W>` にするなど）を通らない
     retyping: bool,
@@ -177,6 +179,7 @@ impl Vim {
             step_cut: None,
             used: None,
             macro_depth: 0,
+            pressing_normal: 0,
             retyping: false,
             one_command: None,
             trailing_line: TrailingLine::Forgotten,
@@ -350,6 +353,18 @@ impl Vim {
     /// 打ったキーでなく、再生するキーを処理しているか（`.`・マクロ・`:g` の中・回数付きの打ち直し）
     fn replaying(&self) -> bool {
         self.macro_depth > 0 || self.retyping
+    }
+
+    /// Shell の `:norm` がキーを押し始めた（押し終えたら [`Vim::normal_keys_finished`]。マクロの中の `:norm` で
+    /// 入れ子になる）。押している間のキーは、記録中のマクロに入れない（Neovim と同じ。記録に残るのは、打った
+    /// `:norm …` の確定だけ）。`:norm` の中の `q` で記録を始める・止めるのは、打ったときと同じ
+    pub fn normal_keys_started(&mut self) {
+        self.pressing_normal += 1;
+    }
+
+    /// Shell の `:norm` がキーを押し終えた（[`Vim::normal_keys_started`]）
+    pub fn normal_keys_finished(&mut self) {
+        self.pressing_normal = self.pressing_normal.saturating_sub(1);
     }
 
     /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。

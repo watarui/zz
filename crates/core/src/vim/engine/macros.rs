@@ -26,9 +26,11 @@ const MAX_DEPTH: usize = 32;
 const MAX_STEPS: usize = 1_000_000;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
-    /// 記録しているか（再生中に当て直すキーは記録しない）
-    fn recording_macro(&self) -> bool {
-        self.vim.memory.macro_recording.is_some() && self.vim.macro_depth == 0
+    /// 記録しているか（再生中に当て直すキーと、`:norm` が押すキーは記録しない）
+    pub(super) fn recording_macro(&self) -> bool {
+        self.vim.memory.macro_recording.is_some()
+            && self.vim.macro_depth == 0
+            && self.vim.pressing_normal == 0
     }
 
     /// 記録中なら 1 歩を足す
