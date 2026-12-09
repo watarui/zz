@@ -5,8 +5,8 @@
 //! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Compiled` にまとめる。
 //!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
 //!   （Make Illegal States Unrepresentable）。
-//! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。検索で開くか置換で開くかの違いは、
-//!   どちらの欄にフォーカスするか（[`Field`]）だけ。
+//! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。置換は検索の別名で、どちらで開いても
+//!   検索欄にフォーカスする。
 //! - 開いているかは `bool` でなく [`BarState`]。
 
 use std::ops::Range;
@@ -38,8 +38,8 @@ pub enum Field {
 /// バーへの入力
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindEvent<'a> {
-    /// バーを開いて、その欄にフォーカスする。1 行の選択があれば、それを検索語にする
-    Show(Field),
+    /// バーを開いて、検索欄にフォーカスする。1 行の選択があれば、それを検索語にする
+    Show,
     Hide,
     PatternChanged(&'a str),
     ReplacementChanged(&'a str),
@@ -276,14 +276,14 @@ impl FindBar {
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
         match event {
-            FindEvent::Show(field) => {
+            FindEvent::Show => {
                 self.state = BarState::Open;
                 if let Some(selected) = single_line(text, &selection) {
                     self.pattern = self.escape(&selected);
                 }
                 self.rebuild();
                 self.refresh(text, &selection);
-                vec![FindEffect::FocusField(field)]
+                vec![FindEffect::FocusField(Field::Pattern)]
             }
             FindEvent::Hide => {
                 self.state = BarState::Hidden;
@@ -539,7 +539,7 @@ mod tests {
     fn selects_first_match_while_typing() {
         let mut h = Harness::new("a1 a2 a3");
         assert_eq!(
-            h.send(FindEvent::Show(Field::Pattern)),
+            h.send(FindEvent::Show),
             [FindEffect::FocusField(Field::Pattern)]
         );
         assert_eq!(
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn next_and_previous() {
         let mut h = Harness::new("a1 a2 a3");
-        h.send(FindEvent::Show(Field::Pattern));
+        h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("a"));
         h.select(0..1);
         assert_eq!(
@@ -594,15 +594,15 @@ mod tests {
         );
     }
 
-    /// 置換で開いても、1 行の選択を検索語にする。フォーカスは置換欄に頼む
+    /// 開くと 1 行の選択を検索語にする。フォーカスは検索欄に頼む
     #[test]
     fn opens_with_selected_text() {
         let mut h = Harness::new("x.y x.y");
         h.selection = 0..3;
         h.send(FindEvent::ToggleRegex);
         assert_eq!(
-            h.send(FindEvent::Show(Field::Replacement)),
-            [FindEffect::FocusField(Field::Replacement)]
+            h.send(FindEvent::Show),
+            [FindEffect::FocusField(Field::Pattern)]
         );
         // 正規表現なら記号を逃がす
         assert_eq!(h.bar.pattern(), r"x\.y");
@@ -615,7 +615,7 @@ mod tests {
     fn multiline_selection_is_not_used_as_pattern() {
         let mut h = Harness::new("ab\ncd");
         h.selection = 1..4;
-        h.send(FindEvent::Show(Field::Pattern));
+        h.send(FindEvent::Show);
         assert_eq!(h.bar.pattern(), "");
         assert_eq!(h.send(FindEvent::UseSelection), [FindEffect::Beep]);
         h.selection = 3..5;
@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn replace_then_select_next() {
         let mut h = Harness::new("cat cat");
-        h.send(FindEvent::Show(Field::Replacement));
+        h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("cat"));
         h.send(FindEvent::ReplacementChanged("dog"));
         h.select(0..3);
@@ -793,7 +793,7 @@ mod tests {
     #[test]
     fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
-        h.send(FindEvent::Show(Field::Pattern));
+        h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("a"));
         h.text = StringText::new("aaa");
         h.send(FindEvent::TextChanged);
@@ -817,12 +817,12 @@ mod tests {
             |bar: &FindBar| [Field::Pattern, Field::Replacement].map(|from| bar.next_field(from));
         let cycle = [Some(Field::Replacement), Some(Field::Pattern)];
         assert_eq!(moves(&h.bar), [None; 2], "閉じている");
-        h.send(FindEvent::Show(Field::Pattern));
-        assert_eq!(moves(&h.bar), cycle, "検索で開いた");
+        h.send(FindEvent::Show);
+        assert_eq!(moves(&h.bar), cycle, "開いた");
         h.send(FindEvent::Hide);
         assert_eq!(moves(&h.bar), [None; 2], "閉じた");
-        h.send(FindEvent::Show(Field::Replacement));
-        assert_eq!(moves(&h.bar), cycle, "置換で開いた");
+        h.send(FindEvent::Show);
+        assert_eq!(moves(&h.bar), cycle, "開き直した");
     }
 
     /// 塗る一致を（範囲, 種類）で
@@ -841,7 +841,7 @@ mod tests {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("a1 a2\na3\na4\n");
         assert_eq!(marked(&h, 0..9), [], "開いていない");
-        h.send(FindEvent::Show(Field::Pattern));
+        h.send(FindEvent::Show);
         assert_eq!(marked(&h, 0..9), [], "語がない");
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(
@@ -880,7 +880,7 @@ mod tests {
     fn marks_follow_the_case_and_regex_toggles() {
         use MatchMarkKind::{Current, Match};
         let mut h = Harness::new("A a.b ab");
-        h.send(FindEvent::Show(Field::Pattern));
+        h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(
             marked(&h, 0..1),
@@ -908,7 +908,7 @@ mod tests {
             pick in 0usize..10,
         ) {
             let mut h = Harness::new(&text);
-            h.send(FindEvent::Show(Field::Pattern));
+            h.send(FindEvent::Show);
             h.send(FindEvent::PatternChanged(&pattern));
             let all = h.bar.matches().to_vec();
             if let Some(chosen) = all.get(pick) {

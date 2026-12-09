@@ -5,8 +5,8 @@
 //! 済むものは [`FindBarView::handle`] が当て、エディタや知らせに触れるものは [`FindBarEffect`] として
 //! [`DocumentView`] に返す。
 //!
-//! バーは 1 本で、開いていればいつも 2 行（1 行目が検索欄、2 行目が置換欄）。検索で開くか置換で開くかは、
-//! どちらの欄にフォーカスするかだけが違う（表表示の `/` も同じバー）。ウインドウが狭いときは入力欄が縮む
+//! バーは 1 本で、開いていればいつも 2 行（1 行目が検索欄、2 行目が置換欄）。置換は検索の別名で、どちらで開いても
+//! 検索欄にフォーカスする（置換欄へは Tab で移る。表表示の `/` も同じバー）。ウインドウが狭いときは入力欄が縮む
 //! （ボタンは縮めない）。
 //!
 //! 置換の行は、置換欄と `Replace`（今の一致を置き換えて次の一致を選ぶ。置換欄の Enter も同じ）・`Replace All` の
@@ -484,27 +484,27 @@ impl DocumentView {
 
     /// バーを開いて、検索欄にフォーカスする
     pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_bar_at(Field::Pattern, window, cx);
+        self.open_bar(window, cx);
     }
 
-    /// 同じバーを開いて、置換欄にフォーカスする
+    /// 置換は検索の別名: 同じバーを開いて、検索欄にフォーカスする（置換欄はいつも見えていて、Tab で移る）
     pub(super) fn open_replace(
         &mut self,
         _: &OpenReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_bar_at(Field::Replacement, window, cx);
+        self.open_bar(window, cx);
     }
 
-    /// バーを開いて `field` にフォーカスする。プレビューでは開かず知らせる。2 文字で跳ぶ途中ならやめる
+    /// バーを開いて検索欄にフォーカスする。プレビューでは開かず知らせる。2 文字で跳ぶ途中ならやめる
     /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻ると札が残ったまま、次の 1 打で跳んでしまう）
-    fn open_bar_at(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuses_find_in_preview(cx) {
             return;
         }
         self.vim.machine.stop_label_jump();
-        self.send_find(FindEvent::Show(field), window, cx);
+        self.send_find(FindEvent::Show, window, cx);
     }
 
     /// プレビューで見せているなら、検索をせずにテキストに戻る道を知らせる（一致を見せる所がなく、下に隠したエディタの
@@ -726,8 +726,8 @@ impl FindBarView {
 /// ログに書くための、検索バーに起きたことの見分け（検索語・置換文字列は持たない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoggedEvent {
-    /// バーを開いて、その欄にフォーカスする
-    Show(Field),
+    /// バーを開いて、検索欄にフォーカスする
+    Show,
     ReplaceAll,
     /// 打つたび・テキストや選択が変わるたびに来るもの（一致を選び直してもログに書かない）
     Quiet,
@@ -737,7 +737,7 @@ enum LoggedEvent {
 impl LoggedEvent {
     fn of(event: &FindEvent<'_>) -> Self {
         match event {
-            FindEvent::Show(field) => Self::Show(*field),
+            FindEvent::Show => Self::Show,
             FindEvent::ReplaceAll => Self::ReplaceAll,
             FindEvent::PatternChanged(_)
             | FindEvent::ReplacementChanged(_)
@@ -754,7 +754,7 @@ impl LoggedEvent {
 
     /// 選んだ一致をログに書くか（すべて置換のあとのカーソルは一致ではないので、置き換えた数の行に書く）
     fn logs_selection(self) -> bool {
-        matches!(self, Self::Show(_) | Self::Other)
+        matches!(self, Self::Show | Self::Other)
     }
 
     /// バーを開いた・閉じたをログに書く
@@ -763,11 +763,8 @@ impl LoggedEvent {
             (BarState::Hidden, BarState::Open) => {
                 // 開くのは `Show` だけ（ほかで開いたら、欄を書かない）
                 match self {
-                    Self::Show(Field::Pattern) => {
+                    Self::Show => {
                         log::debug!("find bar: opened, focus on the search field");
-                    }
-                    Self::Show(Field::Replacement) => {
-                        log::debug!("find bar: opened, focus on the replace field");
                     }
                     Self::ReplaceAll | Self::Quiet | Self::Other => {
                         log::debug!("find bar: opened");

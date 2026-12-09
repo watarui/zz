@@ -491,25 +491,26 @@ fn pressing_the_fields_focuses_them_with_text_on_the_clipboard(cx: &mut TestAppC
 
 // MARK: 置換
 
-/// 置換で開くと（Cmd-Option-F / Linux は Ctrl-H）、置換欄にフォーカスが行き、中身を全部選ぶ（打てば置き換わる）。
-/// 検索欄には検索で開いたときと同じく、選んでいた語が入る
+/// 置換で開いても（Cmd-Option-F / Linux は Ctrl-H）、検索で開いたときと同じく検索欄にフォーカスが行き、選んでいた
+/// 語が入る（置換は検索の別名。置換欄はいつも見えていて、Tab で移る）
 #[gpui_kit::test]
-fn opening_for_replace_focuses_the_replacement_field(cx: &mut TestAppContext) {
+fn opening_for_replace_focuses_the_search_field(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "one two one\n", |_| {});
     keys(cx, "viw");
     press(cx, replace_key());
     assert_eq!(
         fields(&view, cx),
-        (Some("replacement"), "one".into(), String::new())
+        (Some("pattern"), "one".into(), String::new())
     );
+    press(cx, "tab");
     keys(cx, "1");
     keys(cx, "<esc>");
     press(cx, replace_key());
-    keys(cx, "2");
+    keys(cx, "two");
     assert_eq!(
         fields(&view, cx),
-        (Some("replacement"), "one".into(), "2".into()),
-        "開き直すと、前の置換文字列を全部選んでいる"
+        (Some("pattern"), "two".into(), "1".into()),
+        "開き直しても検索欄で、前の検索語を全部選んでいる"
     );
     assert_eq!(text(&view, cx), "one two one\n");
 }
@@ -610,14 +611,15 @@ fn replacing_the_last_match_keeps_the_focus_in_the_replacement_field(cx: &mut Te
     }
 }
 
-/// Visual モードのまま置換で開いて（選んだ語が検索語）、ただ 1 つの一致を置き換えても、フォーカスは置換欄のまま。
-/// Visual モードは抜けて Normal モードに（一致を選んだときと同じ）、カーソルは置ける所（行の最後の文字）へ。
+/// Visual モードのまま置換で開いて（選んだ語が検索語）、置換欄でただ 1 つの一致を置き換えても、フォーカスは置換欄
+/// のまま。Visual モードは抜けて Normal モードに（一致を選んだときと同じ）、カーソルは置ける所（行の最後の文字）へ。
 /// バーを閉じて打つキーはそこから
 #[gpui_kit::test]
 fn replacing_the_last_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "x cat\n", |_| {});
     keys(cx, "wviw");
     press(cx, replace_key());
+    press(cx, "tab");
     keys(cx, "dog<enter>");
     assert_eq!(text(&view, cx), "x dog\n");
     assert_eq!(

@@ -50,24 +50,24 @@ fn tab_cycles_through_the_find_and_replace_fields(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "one two\n", "本文へは出ない");
 }
 
-/// 置換で開くと置換の欄から始まり、Tab でも Shift-Tab でも検索の欄へ移る（Vim を使うときも使わないときも。
+/// 置換で開いても検索の欄から始まり、Tab でも Shift-Tab でも置換の欄へ移る（Vim を使うときも使わないときも。
 /// タブの文字は入れない）
 #[gpui_kit::test]
-fn tab_moves_out_of_the_replace_field_when_opened_for_replace(cx: &mut TestAppContext) {
+fn opening_for_replace_starts_in_the_search_field(cx: &mut TestAppContext) {
     for configure in [|_: &mut _| {}, without_vim as fn(&mut _)] {
         let (view, cx) = open(cx, "a.txt", "one two\n", configure);
         act(cx, OpenReplace);
-        keys(cx, "2");
-        press(cx, "tab");
         keys(cx, "two");
+        press(cx, "tab");
+        keys(cx, "2");
         assert_eq!(
             fields(&view, cx),
-            (Some("pattern"), "two".into(), "2".into())
+            (Some("replacement"), "two".into(), "2".into())
         );
         press(cx, "shift-tab");
         assert_eq!(
             fields(&view, cx),
-            (Some("replacement"), "two".into(), "2".into())
+            (Some("pattern"), "two".into(), "2".into())
         );
         assert_eq!(text(&view, cx), "one two\n");
     }

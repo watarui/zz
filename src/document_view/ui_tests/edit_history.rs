@@ -517,7 +517,7 @@ fn replace_all_in_the_find_bar(cx: &mut TestAppContext) {
     } else {
         "ctrl-h"
     };
-    // 置換で開くとフォーカスは置換欄に行くので、検索欄を押してから検索語を打つ
+    // 欄を押してから打つ（どちらの欄にフォーカスがあるかに頼らない）
     press(cx, replace);
     click(cx, PATTERN_ID);
     keys(cx, "cat");

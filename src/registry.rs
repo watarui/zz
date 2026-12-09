@@ -1002,7 +1002,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Find"),
                 BodyMenuState::Plain,
             ),
-        // 検索と同じバーを開いて、置換の欄にフォーカスする（macOS は Cmd-Option-F、Linux は Ctrl-H）
+        // 置換は検索の別名: 検索と同じバーを開いて、検索の欄にフォーカスする（macOS は Cmd-Option-F、Linux は Ctrl-H）
         command(CommandId::OpenReplace, OpenReplace)
             .key_in(
                 GLOBAL_AND_INPUT,
