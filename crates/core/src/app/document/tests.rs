@@ -2244,6 +2244,30 @@ fn a_text_emptied_and_filled_again_gets_back_its_final_newline() {
     assert!(!document.adds_final_newline("x", false, &keep));
 }
 
+/// 空にしたテキストに改行を戻すのは、Vim を使うときだけ（Neovim に合わせたもの。Vim を使わないときは、全部選んで
+/// 貼ったときと同じくテキストのまま書く）。元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる
+#[test]
+fn only_vim_gets_back_the_final_newline_until_the_saved_text_comes_back() {
+    let keep = config();
+    let mut plain = config();
+    plain.keymap = KeyStyle::Plain;
+    let text = |text: &str| StringText::new(text.to_string());
+    let mut document = opened();
+    document.note_text(&text("a\n"));
+    document.note_text(&text(""));
+    document.handle(edited(1), &keep);
+    document.note_text(&text("b"));
+    document.handle(edited(2), &keep);
+    assert!(document.adds_final_newline("b", false, &keep));
+    assert!(!document.adds_final_newline("b", false, &plain));
+    // 元に戻して読んだときの中身に戻り、そこから改行で終わらないテキストにした
+    document.note_text(&text("a\n"));
+    document.handle(edited(0), &keep);
+    document.note_text(&text("a"));
+    document.handle(edited(3), &keep);
+    assert!(!document.adds_final_newline("a", false, &keep));
+}
+
 /// 読み取り専用のタブ（`:w!` で書く）とプレビューの間は足さない（本文を変えずに、テキストのまま書く）
 #[test]
 fn no_final_newline_is_added_while_edits_are_guarded() {

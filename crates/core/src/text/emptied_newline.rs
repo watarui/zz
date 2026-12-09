@@ -8,7 +8,8 @@ use super::TextSource;
 /// Neovim は空でないバッファを書くとき、最後の行に改行を付ける（既定の 'fixendofline'。すべて消して空にした
 /// バッファに入れ直したものでも）。zz は改行で終わらないファイルを改行なしのまま書く（設定の
 /// `files.final_newline = "keep"`）が、改行で終わっていたテキストを空にしてから入れ直したものには、空にした
-/// ことで落ちた改行を戻して書く（Neovim と同じ）。空のままなら何も足さない。読んだ・保存したら忘れる
+/// ことで落ちた改行を戻して書く（Neovim と同じ。Vim を使うときだけ）。空のままなら何も足さない。読んだ・保存した・
+/// 元に戻して読んだ・保存した版に戻ったら忘れる
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EmptiedNewline {
     /// 最後に知ったテキストが改行で終わっていたか
@@ -35,7 +36,8 @@ impl EmptiedNewline {
         self.ended_with_newline = ends_with_newline(text);
     }
 
-    /// 読んだ・保存した: 空にしたことを忘れる（テキストの終わりは [`Self::note`] で知ったまま）
+    /// 読んだ・保存した・読んだ・保存した版に戻った: 空にしたことを忘れる（テキストの終わりは [`Self::note`] で
+    /// 知ったまま）
     pub fn forget(&mut self) {
         self.emptied = false;
     }

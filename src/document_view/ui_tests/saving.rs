@@ -300,6 +300,20 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
     }
 }
 
+/// Vim を使わないときは、全部選んで消してから打ち直しても、改行を戻さずにテキストのまま書く（全部選んだまま打った
+/// ときと同じ）
+#[gpui_kit::test]
+fn without_vim_an_emptied_file_is_written_as_it_is(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "a\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", without_vim);
+    press(cx, &primary("a"));
+    press(cx, "backspace");
+    assert_eq!(text(&view, cx), "");
+    keys(cx, "b");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"b".to_vec()));
+}
+
 /// 足した改行は、前の編集と別の 1 段。元に戻しても、やり直しても、カーソルは動かない（Vim を使わないときも）
 #[gpui_kit::test]
 fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppContext) {

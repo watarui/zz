@@ -870,9 +870,10 @@ impl Document {
     /// 利用者の編集でないものを通さない間（読み取り専用のタブを `:w!` で書く・プレビュー）は、足さずにテキストの
     /// まま書く。
     ///
-    /// 改行で終わっていたテキストを空にしてから入れ直したものは、設定によらず、空にしたことで落ちた改行を戻す
-    /// （[`EmptiedNewline`]。Neovim と同じ）。Vim が終わりの空の行を行として数えている（`counts_trailing_line`）なら、
-    /// その行にも改行を付ける（`ggdG` のあとの `ix<CR><Esc>` は `x` と空の行を書く）
+    /// Vim を使うときは、改行で終わっていたテキストを空にしてから入れ直したものに、設定によらず、空にしたことで
+    /// 落ちた改行を戻す（[`EmptiedNewline`]。Neovim と同じ。Vim を使わないときは、全部選んで貼ったときと同じく
+    /// テキストのまま）。Vim が終わりの空の行を行として数えている（`counts_trailing_line`）なら、その行にも改行を
+    /// 付ける（`ggdG` のあとの `ix<CR><Esc>` は `x` と空の行を書く）
     #[must_use]
     pub fn adds_final_newline(
         &self,
@@ -884,9 +885,10 @@ impl Document {
             return false;
         }
         let unterminated = !text.ends_with('\n');
-        let restores = self
-            .emptied_newline
-            .restores(unterminated || counts_trailing_line);
+        let restores = config.keymap == KeyStyle::Vim
+            && self
+                .emptied_newline
+                .restores(unterminated || counts_trailing_line);
         match config.files.final_newline {
             FinalNewline::Keep => restores,
             FinalNewline::Add => restores || unterminated,
@@ -1117,7 +1119,13 @@ impl Document {
                 self.generation += 1;
                 self.revision = revision;
                 match std::mem::replace(&mut self.next_change, ChangeSource::Edit) {
-                    ChangeSource::Edit => vec![Highlight, Persist],
+                    ChangeSource::Edit => {
+                        // 元に戻して読んだ・保存した版に戻ったら、空にしたことを忘れる（ファイルと同じ中身）
+                        if self.saved == Some(revision) {
+                            self.emptied_newline.forget();
+                        }
+                        vec![Highlight, Persist]
+                    }
                     // 読み直した中身はファイルと同じ。読み込んだときに、ハイライトと書き出しは頼んである
                     ChangeSource::Reload => {
                         self.saved = Some(revision);
