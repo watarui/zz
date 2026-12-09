@@ -14,9 +14,8 @@ use zz_core::cli::{
     self, AfterArguments, Place, Position, Request, StartupUntitled, UntitledState,
 };
 
-use super::Workspace;
+use super::{Opening, Workspace};
 use crate::open_urls;
-use crate::tab_content::TabContent;
 
 impl Workspace {
     /// 起動のときに開くもの: 引数と、Finder などから「このアプリで開く」で渡されたファイル（`on_open_urls` が
@@ -87,14 +86,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<String> {
         let mut failures = Vec::new();
+        let mut asked = 0;
         for request in requests {
             let opened = match request {
                 Request::Open { path, place } => {
                     let (path, position) = self.resolve(path, *place, cx);
-                    self.open_argument(&path, position, window, cx)
+                    self.open_or_select(&path, position, window, cx)
                 }
-                Request::Diff { old, new } => self.compare_files(old, new, window, cx),
+                Request::Diff { old, new } => self
+                    .compare_files(old, new, window, cx)
+                    .map(|()| Opening::Opened),
             };
+            if opened == Ok(Opening::Asked) {
+                asked += 1;
+            }
             if let Err(message) = opened {
                 // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く
                 match request {
@@ -113,7 +118,9 @@ impl Workspace {
         }
         let mut notices = std::mem::take(&mut self.startup_problems);
         notices.extend(failures.iter().cloned());
-        let opened = failures.len() < requests.len();
+        // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。やめたときにタブがなくならないよう、
+        // 尋ねているものしかなければ、無題のタブを閉じない
+        let opened = failures.len() + asked < requests.len();
         for untitled in std::mem::take(&mut self.startup_untitled_tabs) {
             self.settle_startup_untitled(untitled, opened, !notices.is_empty(), window, cx);
         }
@@ -176,25 +183,5 @@ impl Workspace {
                 })
                 .unwrap_or_else(|| (path.to_path_buf(), None)),
         }
-    }
-
-    /// ファイルをタブで開き（開いていればそのタブを選び）、位置があればカーソルを置く。読めなければ理由
-    fn open_argument(
-        &mut self,
-        path: &Path,
-        position: Option<Position>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.open_or_select(path, window, cx)?;
-        let view = self
-            .find_file(path, cx)
-            .and_then(|(id, _)| self.content(id))
-            .and_then(TabContent::document)
-            .cloned();
-        if let (Some(view), Some(position)) = (view, position) {
-            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
-        }
-        Ok(())
     }
 }

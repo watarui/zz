@@ -14,6 +14,7 @@
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
+//! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
@@ -39,7 +40,7 @@ use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::tab_queries::Others;
 use zz_core::app::tabs::{CloseMode, Tab, TabId, Tabs, TabsEffect, TabsEvent};
-use zz_core::cli::Launch;
+use zz_core::cli::{self, Launch};
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::vim::{Overwrite, TabRequest, Toggle, VimOption};
@@ -64,6 +65,7 @@ mod close;
 mod compare;
 mod config_watch;
 mod double_shift;
+mod huge_line;
 mod palette_control;
 mod palette_sources;
 mod persist;
@@ -74,6 +76,7 @@ mod tab_slot;
 mod ui_tests;
 
 use double_shift::DoubleShiftWatch;
+use huge_line::{HugeLineQueue, Opening};
 use palette_control::OpenPalette;
 use recent_files::RecentFilesTracker;
 use tab_bar::TabBarState;
@@ -118,6 +121,8 @@ pub struct Workspace {
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
     startup_untitled_tabs: Vec<TabId>,
+    /// 開く前に尋ねるファイル（いちばん長い行がとても長いもの）の列
+    huge_lines: HugeLineQueue,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -186,6 +191,7 @@ impl Workspace {
             launch,
             startup_problems: problems.to_vec(),
             startup_untitled_tabs: Vec::new(),
+            huge_lines: HugeLineQueue::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             config,
@@ -276,26 +282,49 @@ impl Workspace {
 
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(message) = self.open_or_select(path, window, cx) {
+        if let Err(message) = self.open_or_select(path, None, window, cx) {
             self.show_error(message, cx);
         }
     }
 
-    /// ファイルを読んでタブで開く。読めなければ理由を返す。
-    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）
+    /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。
+    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）。
+    /// いちばん長い行がとても長いファイルは、開く前に尋ねる（[`Self::open_read`]）
     fn open_or_select(
         &mut self,
         path: &Path,
+        position: Option<cli::Position>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if !self.select_open_file(path, window, cx) {
-            let open = self
-                .read_file(path)
-                .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
-            self.open(open, window, cx);
+    ) -> Result<Opening, String> {
+        if self.select_open_file(path, window, cx) {
+            if let Some(position) = position {
+                self.go_to_position(path, position, window, cx);
+            }
+            return Ok(Opening::Opened);
         }
-        Ok(())
+        let open = self
+            .read_file(path)
+            .map_err(|error| tf!("Cannot open {}: {}", path.display(), error))?;
+        Ok(self.open_read(open, position, window, cx))
+    }
+
+    /// 開いているファイル `path` のタブで、カーソルを `position` に置く（開いていなければ何もしない）
+    fn go_to_position(
+        &mut self,
+        path: &Path,
+        position: cli::Position,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self
+            .find_file(path, cx)
+            .and_then(|(id, _)| self.content(id))
+            .and_then(TabContent::document)
+            .cloned();
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+        }
     }
 
     fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
