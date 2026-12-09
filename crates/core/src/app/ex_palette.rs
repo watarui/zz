@@ -10,6 +10,7 @@
 //! 受け取り、候補は渡された並びの番号（[`ExItem::AppCommand`]）で指す。番号で指すので、Shell は項目を
 //! そのまま引ける（参照の同一性で探し直さなくてよい）。
 
+use crate::user_text::UserText;
 use crate::vim::ex_catalog::{self, ExEntry};
 
 /// ふつうのコマンドを探すための語（主の名前・添え書き・探すための語）。
@@ -38,7 +39,7 @@ impl SearchTerms {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExItem {
     /// 打ったもの（前後の空白を除く）をそのまま実行
-    Run(String),
+    Run(UserText),
     /// Vim の `:` コマンドの一覧の行
     Catalog(&'static ExEntry),
     /// ふつうのコマンド（[`ExPalette::new`] に渡した並びの何番目か）
@@ -49,7 +50,7 @@ pub enum ExItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExChoice {
     /// Vim に渡して実行する
-    Submit(String),
+    Submit(UserText),
     /// 入力欄をこの文字にして、続けて引数を打ってもらう（パレットは開いたまま）
     Fill(&'static str),
     /// ふつうのコマンドを実行する（何番目の項目か）
@@ -64,7 +65,7 @@ impl ExItem {
             Self::Run(text) => ExChoice::Submit(text.clone()),
             Self::Catalog(entry) => match entry.argument {
                 Some(argument) => ExChoice::Fill(argument),
-                None => ExChoice::Submit(entry.name.to_string()),
+                None => ExChoice::Submit(entry.name.into()),
             },
             Self::AppCommand(index) => ExChoice::AppCommand(*index),
         }
@@ -99,7 +100,7 @@ impl ExPalette {
         let mut items = Vec::new();
         match listed {
             Some(row) => items.push(ExItem::Catalog(catalog.remove(row))),
-            None if !trimmed.is_empty() => items.push(ExItem::Run(trimmed.to_string())),
+            None if !trimmed.is_empty() => items.push(ExItem::Run(trimmed.into())),
             None => {}
         }
         items.extend(catalog.into_iter().map(ExItem::Catalog));
@@ -169,10 +170,10 @@ mod tests {
         // 範囲や引数つきは、打ったものをそのまま実行する行を先頭に出す
         assert_eq!(
             palette().items(" %s/a/b/g ")[0],
-            ExItem::Run("%s/a/b/g".to_string())
+            ExItem::Run("%s/a/b/g".into())
         );
         // 引数を打つもの（`e`）は、名前だけ打っても実行する行を出す
-        assert_eq!(palette().items("e")[0], ExItem::Run("e".to_string()));
+        assert_eq!(palette().items("e")[0], ExItem::Run("e".into()));
     }
 
     fn catalog_names(items: &[ExItem]) -> Vec<&'static str> {
@@ -200,7 +201,7 @@ mod tests {
             .collect();
         assert_eq!(catalog_names(&syntax[1..]), rest);
         let nowrap = palette.items("set nowrap");
-        assert_eq!(nowrap[0], ExItem::Run("set nowrap".to_string()));
+        assert_eq!(nowrap[0], ExItem::Run("set nowrap".into()));
         assert_eq!(catalog_names(&nowrap), set);
         // 大文字小文字も見る: `bN` は前のタブ（`bp` の別名）で、`bn` ではない
         assert!(matches!(palette.items("bN")[0], ExItem::Catalog(entry) if entry.name == "bp"));
@@ -228,13 +229,10 @@ mod tests {
     #[test]
     fn choosing_decides_submit_fill_or_command() {
         let palette = palette();
-        assert_eq!(
-            palette.choose("w", 0),
-            Some(ExChoice::Submit("w".to_string()))
-        );
+        assert_eq!(palette.choose("w", 0), Some(ExChoice::Submit("w".into())));
         assert_eq!(
             palette.choose("3,5d", 0),
-            Some(ExChoice::Submit("3,5d".to_string()))
+            Some(ExChoice::Submit("3,5d".into()))
         );
         let edit = palette
             .items("edit")

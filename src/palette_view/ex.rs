@@ -53,7 +53,7 @@ impl Ex {
             .into_iter()
             .filter_map(|item| match item {
                 ExItem::Run(text) => Some(row(
-                    Marked::plain(format!(":{text}")),
+                    Marked::plain(format!(":{}", text.as_str())),
                     Marked::plain(""),
                     None,
                     None,

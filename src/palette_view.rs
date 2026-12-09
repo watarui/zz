@@ -247,7 +247,7 @@ impl PaletteView {
                             .update(cx, |state, cx| state.set_query(text, window, cx));
                         return;
                     }
-                    Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text)),
+                    Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text.into_inner())),
                     Some(ExChoice::AppCommand(index)) => ex.run(index),
                     None => return,
                 }

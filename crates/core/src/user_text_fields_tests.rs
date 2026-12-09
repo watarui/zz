@@ -65,12 +65,6 @@ const FIXED_NAMES: &[(&str, &str, &str)] = &[(
     "列の英字（`B`）。並べ替えた鍵の列を Core が名前にしたもの",
 )];
 
-/// まだ包んでいない欄（型・欄）。包むたびに行を消し、なくなったら表ごと消す
-const PENDING: &[(&str, &str)] = &[
-    ("app::ex_palette::ExChoice", "Submit.0"),
-    ("app::ex_palette::ExItem", "Run.0"),
-];
-
 /// 読んだソースの 1 ファイル
 struct Source {
     /// crate の根からのモジュールのパス（`vim::effect`。根は空）
@@ -630,11 +624,6 @@ fn event_and_effect_fields_wrap_user_text() {
     let allowed: BTreeSet<(String, String)> = FIXED_NAMES
         .iter()
         .map(|(ty, field, _)| (ty.to_string(), field.to_string()))
-        .chain(
-            PENDING
-                .iter()
-                .map(|(ty, field)| (ty.to_string(), field.to_string())),
-        )
         .collect();
     let unwrapped: Vec<String> = findings
         .bare
