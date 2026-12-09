@@ -351,6 +351,38 @@ mod tests {
         }
     }
 
+    /// 差分・比べるコマンドは、「diff」でも「compare」でも見つかる
+    #[test]
+    fn diff_commands_are_found_by_diff_and_by_compare() {
+        use zz_core::app::fuzzy::{FuzzyQuery, rank};
+        let others = [(TabId::new(1), "memo".to_string())];
+        for scope in [
+            PaletteGroupScope::Document { others: &others },
+            PaletteGroupScope::Diff,
+        ] {
+            let entries = entries(scope);
+            let texts: Vec<Vec<&str>> = entries.iter().map(Entry::texts).collect();
+            let found = |query: &str| -> std::collections::BTreeSet<&str> {
+                rank(&FuzzyQuery::new(query), &texts, &[])
+                    .iter()
+                    .map(|hit| entries[hit.index].name.as_str())
+                    .collect()
+            };
+            let diff: Vec<&str> = entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .filter(|name| name.starts_with("diff:"))
+                .collect();
+            assert!(!diff.is_empty(), "{scope:?}");
+            for query in ["diff", "compare"] {
+                let found = found(query);
+                let missing: Vec<&&str> =
+                    diff.iter().filter(|name| !found.contains(**name)).collect();
+                assert_eq!(missing, Vec::<&&str>::new(), "{query} {scope:?}");
+            }
+        }
+    }
+
     /// コマンドの表でパレットに並べるとしたものは、どれもどこかのタブの一覧に出る
     /// （一覧を足したのに [`entries`] に並べ忘れると見つかる）
     #[test]

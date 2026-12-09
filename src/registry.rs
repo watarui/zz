@@ -1488,7 +1488,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Diff,
                 "diff: toggle split / unified",
                 zz_core::text!("Diff: Toggle Unified / Split"),
-                &[],
+                &["compare"],
             )
             .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Unified / Split")),
         command(CommandId::ToggleDiffScope, ToggleDiffScope)
@@ -1496,7 +1496,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Diff,
                 "diff: toggle changes only / all lines",
                 zz_core::text!("Diff: Toggle Changes Only / All Lines"),
-                &[],
+                &["compare"],
             )
             .menu(
                 MenuGroup::ViewDiff,
@@ -1507,7 +1507,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Diff,
                 "diff: next change",
                 zz_core::text!("Diff: Next Change"),
-                &["]c"],
+                &["compare ]c"],
             )
             .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Next Change")),
         command(CommandId::PreviousDiffChange, PreviousDiffChange)
@@ -1515,7 +1515,7 @@ pub fn commands() -> Vec<CommandRow> {
                 PaletteGroup::Diff,
                 "diff: previous change",
                 zz_core::text!("Diff: Previous Change"),
-                &["[c"],
+                &["compare [c"],
             )
             .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Previous Change")),
         // MARK: Vim のコマンドライン
