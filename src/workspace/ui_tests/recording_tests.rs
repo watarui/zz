@@ -18,11 +18,11 @@ use zz_scene::record::Input;
 use zz_scene::scene::{self, FileContent, Scene};
 
 use super::{act, last_notice, open_path, open_with, press, selected_document_text, with_vim};
-use crate::actions::{ShowKeys, ToggleVim};
+use crate::actions::{CompareWithClipboard, ShowKeys, TogglePreview, ToggleTable, ToggleVim};
 use crate::document_view::DocumentView;
 use crate::host::memory::{MemoryHost, RECORDINGS_DIR, SavedRecording};
 use crate::recording::{INTERCEPTED, Recorder};
-use crate::test_support::{capture_log, click, input, primary};
+use crate::test_support::{capture_log, click, input, primary, set_clipboard};
 use crate::workspace::Workspace;
 
 /// 記録を始めた時の知らせ（テストは英語で動く）
@@ -208,6 +208,48 @@ fn refusals_are_told_and_write_nothing(cx: &mut TestAppContext) {
         last_notice(&workspace, cx).as_deref(),
         Some("Not recording a scene")
     );
+}
+
+/// 流し直しても同じにならないタブ（プレビュー・差分のタブ・手で切り替えた表示）は断る。設定どおりの表表示は
+/// 始められ、本文のバイト列を写す
+#[gpui_kit::test]
+fn tabs_that_replay_differently_are_refused(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.md", "# a\n")
+            .with_file("/w/t.csv", "a,b\n1,2\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.md");
+    act(cx, TogglePreview);
+    run(cx, "zz: record a scene");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot record a scene in the preview")
+    );
+    act(cx, TogglePreview);
+    set_clipboard(cx, "# b\n");
+    act(cx, CompareWithClipboard);
+    run(cx, "zz: record a scene");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot record a scene in a diff tab")
+    );
+    open_path(&workspace, cx, "/w/t.csv");
+    run(cx, "zz: record a scene");
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(STARTED));
+    click(cx, "recording-mark");
+    assert_eq!(
+        only_recording(&host).body,
+        Some(("t.csv".to_string(), b"a,b\n1,2\n".to_vec()))
+    );
+    act(cx, ToggleTable);
+    run(cx, "zz: record a scene");
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot record a scene in a table view switched by hand")
+    );
+    assert_eq!(host.recordings().len(), 1);
 }
 
 /// 場面の `config` は設定ファイルの既定と違う所だけ。実行中に切り替えたキーの流儀も写す。中身のない無題のタブは
