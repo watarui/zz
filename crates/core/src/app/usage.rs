@@ -6,8 +6,8 @@
 //!
 //! 名前は文字列のまま持つ（節は [`UsageSection`]）: アプリは [`CommandId::as_str`]、Ex は一覧の名前
 //! （[`ExEntry::name`]）、表表示の Ex は [`SheetExEntry::name`]、Vim は「打った場所の字 + 空白 + キーの書き方」
-//! （`"N d"`・`"O w"`・`"N g Ctrl-A"`）。**一覧にない名前も捨てない**（開発のビルドと入れてあるビルドが同じファイルを
-//! 読み書きするので、落とすと古いほうが新しいほうの数を消す）。見せる表では、Vim の名前を割り当ての表の行へ寄せ、
+//! （`"N d"`・`"O w"`・`"N g Ctrl-A"`）。**一覧にない名前も、知らない節も捨てない**（開発のビルドと入れてあるビルドが
+//! 同じファイルを読み書きするので、落とすと古いほうが新しいほうの数を消す）。見せる表では、Vim の名前を割り当ての表の行へ寄せ、
 //! 場所ごとの回数を内訳にする（行の場所を変えても・行を 2 つに分けても、累計は壊れない）。
 //!
 //! 数えるのと、ファイルを読み書きするのと、時計から今日の日付を取るのは Shell。ここは純粋な関数だけ
@@ -31,6 +31,9 @@ use crate::vim::ledger::UNBOUND_KEYS;
 /// ファイルの頭に書く 1 行のコメント
 const HEADER: &str =
     "# zz usage counts. Kept on this computer only. Delete this file to start over.\n";
+
+/// 数え始めた日の鍵
+const SINCE: &str = "since";
 
 /// 1 つの名前の回数の上限（TOML の整数は 64 ビットの符号つきなので、それを超えると書いたものが読めなくなる）
 pub const MAX_COUNT: u64 = i64::MAX.unsigned_abs();
@@ -114,18 +117,21 @@ fn plus(total: u64, count: u64) -> u64 {
 
 /// 使用回数の累計（ファイルの中身）。呼び名は「累計」。
 ///
-/// 名前は文字列のまま持ち、一覧にない名前も捨てない。読む・足す・書くは [`Self::parse`]・[`Self::merge`]・
-/// [`Self::to_toml`]（`parse(to_toml(x)) == x`）
+/// 名前は文字列のまま持ち、一覧にない名前も、知らない節も捨てない。読む・足す・書くは [`Self::parse`]・
+/// [`Self::merge`]・[`Self::to_toml`]（`parse(to_toml(x)) == x`）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageTotals {
     /// 数え始めた日（`YYYY-MM-DD`）。まだ 1 度も足していなければ `None`
     since: Option<String>,
     counts: Counts,
+    /// 知らない節（新しい版の zz が足した節）: 節の名前 → 名前 → 回数。書き戻しで消さないために持つだけで、
+    /// 足さず、回数にも見せる表にも出さない
+    unknown: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
 impl UsageTotals {
-    /// ファイルの中身を読む。値が 0 以上の整数でない名前と、知らない節は読み飛ばす（知っている節の中の、
-    /// 一覧にない名前は残す）。
+    /// ファイルの中身を読む。値が 0 以上の整数でない名前は読み飛ばす（一覧にない名前は残す）。知らない節も、
+    /// 表なら同じ読み方で持っておく（表でない値は読み飛ばす）。
     ///
     /// # Errors
     ///
@@ -138,25 +144,35 @@ impl UsageTotals {
                 line,
             }
         })?;
-        let since = match root.get("since") {
+        let since = match root.get(SINCE) {
             Some(Value::String(since)) => Some(since.clone()),
             // 手で `since = 2026-12-10` と書き直しても読む
             Some(Value::Datetime(since)) => Some(since.to_string()),
             _ => None,
         };
         let mut counts = Counts::default();
-        for section in UsageSection::ALL {
-            let Some(Value::Table(table)) = root.get(section.key()) else {
+        let mut unknown = BTreeMap::new();
+        for (key, value) in &root {
+            let Value::Table(table) = value else {
                 continue;
             };
-            let names = counts.of_mut(section);
-            for (name, value) in table {
-                if let Some(count) = value.as_integer().and_then(|n| u64::try_from(n).ok()) {
-                    names.insert(name.clone(), count);
+            match UsageSection::ALL
+                .into_iter()
+                .find(|section| section.key() == key)
+            {
+                Some(section) => *counts.of_mut(section) = counts_in(table),
+                // `since` の名前の表は節にしない（書き戻すと `since` が 2 つになり、読めなくなる）
+                None if key == SINCE => {}
+                None => {
+                    unknown.insert(key.clone(), counts_in(table));
                 }
             }
         }
-        Ok(Self { since, counts })
+        Ok(Self {
+            since,
+            counts,
+            unknown,
+        })
     }
 
     /// 増分を足す（名前ごとに飽和の足し算）。数え始めた日がなければ `today`（`YYYY-MM-DD`。[`utc_date`]）にする
@@ -169,13 +185,15 @@ impl UsageTotals {
         }
     }
 
-    /// ファイルに書く中身: 頭に 1 行のコメント、`since`、節ごとの表（節は [`UsageSection::ALL`] の順、名前は
-    /// 名前の順。名前はいつも引用符で囲む）。同じ累計なら同じ文字列
+    /// ファイルに書く中身: 頭に 1 行のコメント、`since`、節ごとの表（節は [`UsageSection::ALL`] の順で、そのあとに
+    /// 知らない節を節の名前の順で。名前は名前の順。知らない節の名前と、名前はいつも引用符で囲む）。
+    /// 同じ累計なら同じ文字列
     #[must_use]
     pub fn to_toml(&self) -> String {
         let mut out = String::from(HEADER);
         if let Some(since) = &self.since {
-            out.push_str("since = ");
+            out.push_str(SINCE);
+            out.push_str(" = ");
             out.push_str(&quoted(since));
             out.push('\n');
         }
@@ -183,12 +201,13 @@ impl UsageTotals {
             out.push_str("\n[");
             out.push_str(section.key());
             out.push_str("]\n");
-            for (name, count) in self.counts.of(section) {
-                out.push_str(&quoted(name));
-                out.push_str(" = ");
-                out.push_str(&count.to_string());
-                out.push('\n');
-            }
+            write_counts(&mut out, self.counts.of(section));
+        }
+        for (section, names) in &self.unknown {
+            out.push_str("\n[");
+            out.push_str(&quoted(section));
+            out.push_str("]\n");
+            write_counts(&mut out, names);
         }
         out
     }
@@ -245,6 +264,27 @@ impl std::fmt::Display for UsageProblem {
 }
 
 impl std::error::Error for UsageProblem {}
+
+/// 表の中の、値が 0 以上の整数の名前（ほかは読み飛ばす）
+fn counts_in(table: &Table) -> BTreeMap<String, u64> {
+    table
+        .iter()
+        .filter_map(|(name, value)| {
+            let count = value.as_integer().and_then(|n| u64::try_from(n).ok())?;
+            Some((name.clone(), count))
+        })
+        .collect()
+}
+
+/// 名前ごとの回数を 1 行ずつ書く（`"名前" = 回数`。名前の順）
+fn write_counts(out: &mut String, names: &BTreeMap<String, u64>) {
+    for (name, count) in names {
+        out.push_str(&quoted(name));
+        out.push_str(" = ");
+        out.push_str(&count.to_string());
+        out.push('\n');
+    }
+}
 
 /// 文字の位置（バイト）が何行目か（1 始まり）
 fn line_of(text: &str, offset: usize) -> usize {
@@ -800,7 +840,7 @@ mod tests {
         assert_eq!(UsageTotals::parse("").unwrap(), UsageTotals::default());
     }
 
-    /// 値が 0 以上の整数でない名前は読み飛ばし、ほかの名前は読む。知らない節と、表でない節も読み飛ばす
+    /// 値が 0 以上の整数でない名前は読み飛ばし、ほかの名前は読む。表でない節（知っている名前でも）も読み飛ばす
     #[test]
     fn values_that_are_not_counts_are_skipped() {
         let text = "since = 3\n\
@@ -812,10 +852,9 @@ mod tests {
                     \"tab.close\" = 1.5\n\
                     \"tab.next\" = \"3\"\n\
                     \"tab.previous\" = [1]\n\
-                    \"tab.pin\" = 0\n\
-                    [future]\n\
-                    \"x\" = 1\n";
+                    \"tab.pin\" = 0\n";
         let totals = UsageTotals::parse(text).unwrap();
+        assert!(totals.unknown.is_empty(), "表でない値は節にしない");
         assert_eq!(totals.since(), None, "日付でない since は読まない");
         let app: Vec<(&str, u64)> = totals
             .counts
@@ -830,6 +869,53 @@ mod tests {
         // 手で引用符を外した日付も読む
         let totals = UsageTotals::parse("since = 2026-12-10\n").unwrap();
         assert_eq!(totals.since(), Some("2026-12-10"));
+    }
+
+    /// 知らない節（新しい版の zz が足した節）は、読んで足して書き戻しても残る。知っている節のあとに、節の名前の順で
+    /// 書く。中身は 0 以上の整数の名前だけで、表でない値・`since` の名前の表は節にしない。回数には入らない
+    #[test]
+    fn unknown_sections_survive_writing_back() {
+        let text = "since = \"2026-12-01\"\n\
+                    unknown = 1\n\
+                    [vim]\n\
+                    \"N d\" = 1\n\
+                    [zeta]\n\
+                    \"z\" = 3\n\
+                    [future]\n\
+                    \"x\" = 1\n\
+                    \"bad\" = \"2\"\n\
+                    \"nested\" = { a = 1 }\n\
+                    [\"odd name\"]\n\
+                    \"a \\\"b\\\"\" = 2\n\
+                    [empty]\n";
+        let mut totals = UsageTotals::parse(text).unwrap();
+        totals.merge(&delta(&[(Vim, "N d", 1), (App, "x", 4)]), "2026-12-10");
+        assert_eq!(
+            totals.count(App, "x"),
+            4,
+            "知らない節の名前は回数に入らない"
+        );
+        let written = totals.to_toml();
+        let (_, after_vim) = written.split_once("\n[vim]\n").unwrap();
+        assert_eq!(
+            after_vim,
+            "\"N d\" = 2\n\
+             \n\
+             [\"empty\"]\n\
+             \n\
+             [\"future\"]\n\
+             \"x\" = 1\n\
+             \n\
+             [\"odd name\"]\n\
+             \"a \\\"b\\\"\" = 2\n\
+             \n\
+             [\"zeta\"]\n\
+             \"z\" = 3\n"
+        );
+        assert_eq!(UsageTotals::parse(&written).unwrap(), totals);
+        // `since` を表に書き換えたものは節にしない（書き戻すと `since` が 2 つになって読めなくなる）
+        let since = UsageTotals::parse("[since]\n\"x\" = 1\n").unwrap();
+        assert_eq!(since, UsageTotals::default());
     }
 
     /// 一覧にない名前（ほかの版の zz が数えたもの・名前が変わったもの）は、読んで足して書き戻しても残る
@@ -1406,6 +1492,17 @@ mod tests {
         proptest::collection::btree_map(any::<String>(), 0..=MAX_COUNT, 0..6)
     }
 
+    /// 知らない節（節の名前は、知っている節と `since` 以外の、どんな文字列でも）
+    fn unknown() -> impl Strategy<Value = BTreeMap<String, BTreeMap<String, u64>>> {
+        let name = any::<String>().prop_filter("知っている名前でない", |name| {
+            name != SINCE
+                && UsageSection::ALL
+                    .iter()
+                    .all(|section| section.key() != name)
+        });
+        proptest::collection::btree_map(name, counts(), 0..3)
+    }
+
     fn totals() -> impl Strategy<Value = UsageTotals> {
         (
             proptest::option::of(any::<String>()),
@@ -1413,8 +1510,9 @@ mod tests {
             counts(),
             counts(),
             counts(),
+            unknown(),
         )
-            .prop_map(|(since, app, ex, sheet_ex, vim)| UsageTotals {
+            .prop_map(|(since, app, ex, sheet_ex, vim, unknown)| UsageTotals {
                 since,
                 counts: Counts {
                     app,
@@ -1422,6 +1520,7 @@ mod tests {
                     sheet_ex,
                     vim,
                 },
+                unknown,
             })
     }
 
