@@ -240,7 +240,8 @@ pub enum DocumentEvent {
     Loaded {
         path: PathBuf,
         document: DecodedFile,
-        /// パスと中身から Shell が判定した言語（言語の一覧は Shell が持つ）
+        /// 言語（言語の一覧は Shell が持つ）。読み直したときは今の言語（言語のメニューで選んだものも保つ。ファイルの
+        /// 名前と中身から決め直さない）
         language: Language,
         /// 読む前に取ったディスクの印（取れなければ `None`）
         disk: Option<DiskStamp>,
