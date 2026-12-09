@@ -422,7 +422,7 @@ impl DocumentView {
             .note_text(&RopeText(self.editor.read(cx).text()));
         self.send_document(DocumentEvent::CursorMoved(0), window, cx);
         self.sync_view_options(window, cx);
-        self.log_soft_wrap_off_for_size(cx);
+        self.tell_weight(cx);
         self.refresh_file_mode();
         self.refresh_git(window, cx);
     }
@@ -851,6 +851,7 @@ impl DocumentView {
             .on_action(cx.listener(Self::toggle_soft_wrap))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::toggle_invisibles))
+            .on_action(cx.listener(Self::toggle_highlight))
             .on_action(cx.listener(Self::toggle_read_only))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_key_guide))

@@ -6,11 +6,13 @@
 //! （[`DocumentView::wrap_after_notice`]）。
 
 use gpui_kit::{Context, Window};
-use zz_core::app::document::{Access, Document, DocumentEffect, DocumentEvent, DocumentNotice};
+use zz_core::app::document::{
+    Access, Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight,
+};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 
-use super::editor::{TextChange, indent_guides, tab_size};
+use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors};
@@ -25,8 +27,10 @@ pub(super) struct Applied {
     indent_guides: bool,
     /// タブの幅（エディタコンポーネントは、同じ幅を入れても描き直す）
     tab_width: TabWidth,
-    /// ハイライトに設定している言語
+    /// ハイライトに設定している言語（付帯情報の言語。定義を読み直したかを見る）
     language: Language,
+    /// エディタコンポーネントに実際に渡した言語の名前（色を付けないタブはプレーンテキストの名前: `editor_language`）
+    highlighter: String,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
     /// 読み直した中身で全文を置き換えた直後に、エディタコンポーネントが新しい全文を折り返していたか（古い順。
@@ -48,6 +52,7 @@ impl Applied {
             indent_guides: indent_guides(document.language()),
             tab_width: document.tab_width(config),
             language: document.language().clone(),
+            highlighter: editor_language(document),
             column_colors,
             #[cfg(test)]
             reloads: Vec::new(),
@@ -64,6 +69,12 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn language(&self) -> &Language {
         &self.language
+    }
+
+    /// エディタコンポーネントに渡した言語の名前（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn highlighter(&self) -> &str {
+        &self.highlighter
     }
 
     /// 差し込んだ列の色（テストで確かめる）
@@ -183,20 +194,24 @@ impl DocumentView {
     /// 空になり、利用者が畳んだ所が消える（候補が戻っても畳んだ状態は戻らない）。全部のタブを解析し直す仕事も増える。
     ///
     /// CSV / TSV やルールの言語にしたときはハイライトを差し込む。エディタコンポーネントの Tree-sitter のハイライトは
-    /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）
+    /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）。
+    ///
+    /// 色を付けないタブ（`:set nosyntax`・開いたときのテキストが大きい）は、言語にかかわらずプレーンテキストの名前を
+    /// 渡す（`editor_language`）。色付けを選び直したら、名前が変わるので入れ直す
     pub(super) fn sync_language(&mut self, cx: &mut Context<Self>) {
         let language = self.document.language();
-        let plugs_in = highlight::plugs_in(language);
+        let plugs_in = plugs_in(&self.document);
+        let name = editor_language(&self.document);
         let colors = ColumnColors::current(&self.config, cx);
         // 差し込まない言語では列の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の色が消える）
         let same_colors = !plugs_in || colors == self.applied.column_colors;
-        if language.same_definition(&self.applied.language) && same_colors {
+        // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
+        let renamed = name != self.applied.highlighter;
+        if language.same_definition(&self.applied.language) && !renamed && same_colors {
             return;
         }
-        let name = highlight::editor_language(language);
-        // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
-        let renamed = name != highlight::editor_language(&self.applied.language);
         self.applied.language = language.clone();
+        self.applied.highlighter.clone_from(&name);
         // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
         self.vim
             .machine
@@ -278,12 +293,31 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 開いたとき・読み直したときのテキストが大きいので折り返さずにいるなら、ログに書く（利用者には知らせない）
-    pub(super) fn log_soft_wrap_off_for_size(&self, cx: &Context<Self>) {
-        if self.document.soft_wrap_off_for_size(&self.config) {
-            let bytes = self.editor.read(cx).text().len();
-            log::debug!("large text: opened without soft wrap ({bytes} bytes)");
+    /// タブの画面を作ったとき: テキストが重ければ、切ったものを知らせ（[`Document::opening_notice`]）、ログに書く
+    pub(super) fn tell_weight(&mut self, cx: &Context<Self>) {
+        self.log_weight(cx);
+        if let Some(notice) = self.document.opening_notice(&self.config) {
+            self.show_notice(&notice);
         }
+    }
+
+    /// 開いたとき・読み直したときのテキストが重ければ、重さと、折り返し・不可視文字・色付けをどうしたかをログに書く
+    /// （読み直して重くなったときの知らせは、付帯情報が返して出してある）
+    pub(super) fn log_weight(&self, cx: &Context<Self>) {
+        let weight = self.document.weight();
+        if weight == TextWeight::default() {
+            return;
+        }
+        let bytes = self.editor.read(cx).text().len();
+        let on = |shown: bool| if shown { "on" } else { "off" };
+        log::info!(
+            "heavy text ({bytes} bytes, {:?} size, {:?} lines): soft wrap {}, invisibles {}, highlighting {}",
+            weight.size(),
+            weight.lines(),
+            on(self.document.soft_wraps(&self.config)),
+            on(self.document.shows_invisibles()),
+            on(self.document.highlights()),
+        );
     }
 
     /// 折り返し・行番号・インデントの線・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる

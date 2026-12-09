@@ -132,6 +132,8 @@ gpui_kit::actions!(
         ToggleSoftWrap,
         ToggleLineNumbers,
         ToggleInvisibles,
+        /// 言語の色を付けるか（大きいテキストは付けずに開く）を、このタブだけ切り替える
+        ToggleHighlight,
         ToggleReadOnly,
         // Markdown のプレビュー（`document_view::preview`）
         /// Markdown をプレビューで見せるか、テキストで見せるかを切り替える

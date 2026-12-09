@@ -7,7 +7,9 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
-use crate::actions::{ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap};
+use crate::actions::{
+    ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap,
+};
 
 impl DocumentView {
     pub(super) fn toggle_soft_wrap(
@@ -44,6 +46,19 @@ impl DocumentView {
     ) {
         self.send_document(
             DocumentEvent::SetOption(VimOption::Invisibles, Toggle::Flip),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_highlight(
+        &mut self,
+        _: &ToggleHighlight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_document(
+            DocumentEvent::SetOption(VimOption::Highlight, Toggle::Flip),
             window,
             cx,
         );

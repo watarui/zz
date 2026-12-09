@@ -919,6 +919,12 @@ impl Document {
         self.options
     }
 
+    /// 開いたときのテキストの重さ（Shell がログに書く）
+    #[must_use]
+    pub fn weight(&self) -> TextWeight {
+        self.weight
+    }
+
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation

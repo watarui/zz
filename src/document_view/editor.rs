@@ -387,6 +387,21 @@ pub(super) fn indent_guides(language: &Language) -> bool {
     !language.is_plain()
 }
 
+/// エディタコンポーネントに渡す言語の名前。色を付けないタブ（[`Document::highlights`]。開いたときのテキストが
+/// 大きい・`:set nosyntax`）はプレーンテキストの名前にする（文法がないのでハイライタを作らず、折りたたみの候補もない）
+pub(super) fn editor_language(document: &Document) -> String {
+    if document.highlights() {
+        highlight::editor_language(document.language())
+    } else {
+        highlight::editor_language(&Language::default())
+    }
+}
+
+/// ハイライトを差し込むか: 列の色・ルールの言語で、色を付けるタブ（[`editor_language`]）
+pub(super) fn plugs_in(document: &Document) -> bool {
+    document.highlights() && highlight::plugs_in(document.language())
+}
+
 /// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅・インデントの線は付帯情報と設定から。
 /// 列の色は `column_colors`）
 pub(super) fn new_state(
@@ -398,13 +413,12 @@ pub(super) fn new_state(
     cx: &mut Context<DocumentView>,
 ) -> Entity<EditorState> {
     let _span = crate::instrument::span("editor.new_state");
-    let language = document.language();
-    let editor_language = highlight::editor_language(language);
-    let plugs_in = highlight::plugs_in(language);
+    let editor_language = editor_language(document);
+    let plugs_in = plugs_in(document);
     let wrap = document.soft_wraps(config);
     let line_numbers = document.shows_line_numbers(config);
     let tab = tab_size(document.tab_width(config));
-    let guides = indent_guides(language);
+    let guides = indent_guides(document.language());
     cx.new(|cx| {
         let mut state = EditorState::new(window, cx)
             .language(editor_language)

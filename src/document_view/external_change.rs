@@ -164,7 +164,7 @@ impl DocumentView {
             window,
             cx,
         );
-        self.log_soft_wrap_off_for_size(cx);
+        self.log_weight(cx);
         self.refresh_file_mode();
     }
 }

@@ -107,6 +107,7 @@ command_ids! {
     ToggleSoftWrap => "edit.toggle_soft_wrap",
     ToggleLineNumbers => "edit.toggle_line_numbers",
     ToggleInvisibles => "edit.toggle_invisibles",
+    ToggleHighlight => "edit.toggle_highlight",
     ToggleReadOnly => "edit.toggle_read_only",
     // Markdown のプレビュー
     TogglePreview => "markdown.toggle_preview",

@@ -1,8 +1,9 @@
-//! 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、折り返さずに開く。
+//! 開いたときのテキストが大きい（[`LARGE_TEXT_BYTES`] を超える）タブは、折り返さず、色を付けずに開き、そう知らせる。
 //!
 //! 決めるのは Core（`Document`。上限ちょうどの境目と、設定・このタブの切り替えとの優先は Core のテスト）。
 //! ここでは、開く・読み直す・セッションから戻すの道がそれを通り、エディタコンポーネントの折り返しが本当に切れている
-//! （長い 1 行目が 1 段のまま）ことと、`:set wrap` で入ることを確かめる。
+//! （長い 1 行目が 1 段のまま）ことと、`:set wrap` で入ること、エディタコンポーネントに渡る言語がプレーンテキストに
+//! なり（折りたたみの候補もない）、`:set syntax` で元の言語に戻ることを確かめる。
 //!
 //! あとから折り返しを入れるときは、先に知らせを出し、折り返しは知らせを描いたあと（次の次のフレームの頭）で入れる。
 //! テストのウインドウは自分ではフレームを進めないので、[`next_frame`] で 1 フレームずつ（`settle_frames` で
@@ -13,15 +14,19 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{Document, LARGE_TEXT_BYTES};
+use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::{keys, message, open, open_in, open_restored, text};
-use crate::actions::ToggleSoftWrap;
+use super::{keys, message, open, open_in, open_restored, text, without_vim};
+use crate::actions::{ToggleHighlight, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, settle_frames};
 
 /// 大きいテキストに折り返しを入れる前の知らせ（英語の文）
 const SLOW_SOFT_WRAP: &str = "Large text: wrapping lines may take a while";
+
+/// 大きいテキストを開いたときの知らせ（英語の文。Vim を使うとき）
+const LARGE_TEXT: &str = "Large text: soft wrap, invisibles and syntax highlighting are off. To turn on: :set wrap, :set list, :set syntax";
 
 /// 長い 1 行目（折り返せば何段にもなる）と短い 2 行目
 fn long_first_line() -> String {
@@ -79,7 +84,11 @@ fn a_large_file_opens_without_wrapping_until_set_wrap(cx: &mut TestAppContext) {
     });
     assert!(!soft_wraps(&view, cx));
     assert_eq!(first_line_rows(&view, cx), 1);
-    assert_eq!(message(&view, cx).0, "", "開いたときは知らせない");
+    assert_eq!(
+        message(&view, cx),
+        (LARGE_TEXT.to_string(), false),
+        "切ったものと戻し方を知らせる"
+    );
     keys(cx, ":set wrap<enter>");
     assert!(soft_wraps(&view, cx));
     settle_frames(cx);
@@ -251,4 +260,168 @@ fn a_large_tab_restored_from_the_session_opens_without_wrapping(cx: &mut TestApp
     let (view, cx) = open_restored(cx, snapshot, &large_text(), 0);
     assert!(!soft_wraps(&view, cx));
     assert_eq!(first_line_rows(&view, cx), 1);
+}
+
+// MARK: 色付け
+
+/// 1 行目から 3 行目が折りたためる Rust の関数で、全体で [`LARGE_TEXT_BYTES`] を超えるテキスト
+fn large_rust() -> String {
+    let mut text = "fn f() {\n    g();\n}\n".to_string();
+    while text.len() <= LARGE_TEXT_BYTES {
+        text.push_str("// a line of a comment\n");
+    }
+    text
+}
+
+/// [`large_rust`] の頭だけ（普通の大きさ）
+const SMALL_RUST: &str = "fn f() {\n    g();\n}\n";
+
+/// エディタコンポーネントに渡した言語の名前（色を付けないならプレーンテキストの `text`）
+fn editor_language(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.applied.highlighter(),
+            view.editor.read(cx).language_name().as_ref(),
+            "渡した名前を覚えている"
+        );
+        view.editor.read(cx).language_name().to_string()
+    })
+}
+
+/// 折りたたみの候補の数。エディタコンポーネントが裏で木を作るのを待ってから数える（256 KiB を超えると、150 ms
+/// 待ってから裏で作る）
+fn folds(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(TestWindowExt::render_frame);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| view.editor.read(cx).fold_candidates().len())
+}
+
+/// 大きいファイルは、言語の色を付けずに開く（エディタコンポーネントに渡すのはプレーンテキストの名前で、文法が
+/// ないので折りたたみの候補もない）。`:set syntax` で元の言語に戻り、`:set nosyntax` でまた切れる。普通の大きさの
+/// ファイルは今までどおり色を付け、知らせない
+#[gpui_kit::test]
+fn a_large_file_opens_without_highlighting_until_set_syntax(cx: &mut TestAppContext) {
+    {
+        let (small, cx) = open(cx, "small.rs", SMALL_RUST, |_| {});
+        assert_eq!(editor_language(&small, cx), "rust");
+        assert!(folds(&small, cx) > 0);
+        assert_eq!(message(&small, cx).0, "");
+    }
+    let (view, cx) = open(cx, "large.rs", &large_rust(), |_| {});
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(folds(&view, cx), 0);
+    assert_eq!(message(&view, cx).0, LARGE_TEXT);
+    keys(cx, ":set syntax<enter>");
+    assert_eq!(editor_language(&view, cx), "rust");
+    assert!(
+        folds(&view, cx) > 0,
+        "Rust の木ができて、関数を折りたためる"
+    );
+    keys(cx, ":set nosyntax<enter>");
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(folds(&view, cx), 0, "前の言語の候補を残さない");
+}
+
+/// メニュー・パレットの切り替え（`ToggleHighlight`）も `:set syntax!` と同じ。Vim を使わないときの知らせは、戻し方を
+/// コマンドパレットの項目で書く
+#[gpui_kit::test]
+fn the_highlight_toggle_turns_highlighting_back_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "large.rs", &large_rust(), without_vim);
+    assert!(
+        message(&view, cx)
+            .0
+            .contains("\"Toggle Syntax Highlighting\"")
+    );
+    act(cx, ToggleHighlight);
+    assert_eq!(editor_language(&view, cx), "rust");
+    act(cx, ToggleHighlight);
+    assert_eq!(editor_language(&view, cx), "text");
+}
+
+/// 正規表現のルールで色を付ける言語も、大きければ差し込まずに開き、`:set syntax` で差し込む
+#[gpui_kit::test]
+fn a_large_file_of_a_rule_language_opens_without_rules(cx: &mut TestAppContext) {
+    let mut text = String::new();
+    while text.len() <= LARGE_TEXT_BYTES {
+        text.push_str("# comment\nport = 1\n");
+    }
+    let (view, cx) = open(cx, "large.conf", &text, |_| {});
+    assert_eq!(editor_language(&view, cx), "text");
+    keys(cx, ":set syntax<enter>");
+    assert_eq!(editor_language(&view, cx), "zz-rules:Config");
+}
+
+/// CSV / TSV の列の色は、見えている行にだけ付けるので、大きくても付けたまま開く（折り返しと不可視文字は切る）
+#[gpui_kit::test]
+fn a_large_csv_keeps_its_column_colors(cx: &mut TestAppContext) {
+    let mut text = String::new();
+    while text.len() <= LARGE_TEXT_BYTES {
+        text.push_str("a,b,c\n");
+    }
+    let (view, cx) = open(cx, "large.csv", &text, |config| config.csv.table = false);
+    assert_eq!(editor_language(&view, cx), "csv");
+    assert_eq!(message(&view, cx).0, LARGE_TEXT);
+}
+
+/// 読み直す（`:e!`・タブに戻ったらほかで書き換えられていた）たびに、読んだテキストの大きさで色付けを決め直す。
+/// タブに戻って読み直し、大きくなったら知らせる（`:e!` は、頼まれたとおり開き直したという知らせを残す）
+#[gpui_kit::test]
+fn reading_the_file_again_decides_the_highlighting_again(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.rs", SMALL_RUST));
+    let (view, cx) = open_in(cx, &host, "/w/a.rs", |_| {});
+    assert_eq!(editor_language(&view, cx), "rust");
+
+    host.write_file("/w/a.rs", &large_rust());
+    keys(cx, ":e!<enter>");
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(folds(&view, cx), 0);
+    assert_eq!(message(&view, cx).0, "Reopened with UTF-8");
+
+    host.write_file("/w/a.rs", SMALL_RUST);
+    keys(cx, ":e!<enter>");
+    assert_eq!(editor_language(&view, cx), "rust");
+    assert!(folds(&view, cx) > 0);
+
+    host.write_file("/w/a.rs", &large_rust());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(message(&view, cx).0, LARGE_TEXT, "重くなったので知らせる");
+}
+
+/// 設定を読み直しても（config.toml を保存した・テーマを選んだ。言語の定義も読み直す）、大きさで切った色付けは
+/// 戻らない。`:set syntax` で選んだものも保つ
+#[gpui_kit::test]
+fn reloading_the_settings_keeps_the_highlighting(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "large.rs", &large_rust(), |_| {});
+    let reload_settings = |cx: &mut VisualTestContext| {
+        crate::languages::install(zz_core::syntax::Languages::builtin());
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_config(AppConfig::default(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    reload_settings(cx);
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(folds(&view, cx), 0);
+    keys(cx, ":set syntax<enter>");
+    reload_settings(cx);
+    assert_eq!(editor_language(&view, cx), "rust");
+}
+
+/// セッションから戻した大きいタブも、色を付けずに開いて知らせる
+#[gpui_kit::test]
+fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut TestAppContext) {
+    let rust = crate::languages::current().by_name("Rust").unwrap();
+    let snapshot = zz_core::app::document::Snapshot {
+        language: rust,
+        ..Document::untitled().snapshot()
+    };
+    let (view, cx) = open_restored(cx, snapshot, &large_rust(), 0);
+    assert_eq!(editor_language(&view, cx), "text");
+    assert_eq!(message(&view, cx).0, LARGE_TEXT);
 }
