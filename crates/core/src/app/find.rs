@@ -3,19 +3,31 @@
 //! 設計:
 //! - sans-IO: [`FindBar::handle`] はテキストを [`TextSource`] で読み、選択や置換を [`FindEffect`] で返す。
 //! - 入力中のパターンは不正なこともあるので、文字列はそのまま持ち、組み立てた結果を `Compiled` にまとめる。
-//!   一致の一覧は組み立てられたときにしかないので、`Result` と一覧を並べずに 1 つの enum にした
-//!   （Make Illegal States Unrepresentable）。
 //! - バーは 1 本で、開いていれば検索欄と置換欄の 2 つをいつも出す。置換は検索の別名で、どちらで開いても
 //!   検索欄にフォーカスする。
 //! - 開いているかは `bool` でなく [`BarState`]。
+//!
+//! 大きいテキストでも打つたびに止まらないよう、その場でやるのは「次の一致 1 つ」だけにする:
+//! - 打つ・切り替える・Enter は、選択の位置から次の一致を 1 つ探して選ぶ（[`Pattern::find_next`]。全体を集めない）。
+//! - 一致の数（「2/5」）は Shell に裏で数えてもらう。数え直しが要るたび（打つ・切り替える・開く・テキストが変わる）に
+//!   世代を 1 つ上げて [`FindEffect::Count`] を返し、Shell が [`count`] を裏で呼んで [`FindEvent::Counted`] で返す。
+//!   世代が今と違う結果は捨てる（Core は時計も IO も持たないまま、古い数えを当てない）。数えるのは
+//!   [`COUNT_LIMIT`] 個までで、それより多ければ「もっとある」（[`FindBar::more`]）。届くまでは前の一覧のまま。
+//! - 一致の塗りは一覧を使わず、見えている所を直に探す（[`FindBar::marks_within`]。数え終わりを待たず、上限でも切れない）。
+//! - 1 つ置換は、選んでいる一致に入れる文字列だけを返し（[`FindEffect::Replace`]）、Shell が当てたあとに
+//!   [`FindEvent::Replaced`] で知らせてもらってから、新しいテキストで次の一致を選ぶ（テキスト全体を作り直さない）。
+//! - すべて置換は 1 回の編集のまま、最初の一致の頭から最後の一致の終わりまでを置き換える。
 
 use std::ops::Range;
 
 use crate::i18n::Message;
 
 use crate::pattern::match_marks::{self, MatchMark};
-use crate::pattern::{CaseSensitivity, Direction, Pattern, PatternError, PatternKind};
-use crate::text::{StringText, TextSource};
+use crate::pattern::{CaseSensitivity, Direction, OVERHANG, Pattern, PatternError, PatternKind};
+use crate::text::{Patched, TextSource, floor_char_boundary, previous_char};
+
+/// 一致を数える上限（これより多ければ「20000+」と見せる）
+pub const COUNT_LIMIT: usize = 20_000;
 
 /// バーを開いているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +48,7 @@ pub enum Field {
 }
 
 /// バーへの入力
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindEvent<'a> {
     /// バーを開いて、検索欄にフォーカスする。1 行の選択があれば、それを検索語にする
     Show,
@@ -47,8 +59,13 @@ pub enum FindEvent<'a> {
     ToggleRegex,
     /// 次（前）の一致を選ぶ
     Next(Direction),
-    /// 選んでいる一致を置き換えて、次の一致を選ぶ
+    /// 選んでいる一致を置き換える（Shell が当てたら [`FindEvent::Replaced`] が続き、次の一致を選ぶ）
     ReplaceCurrent,
+    /// 1 つ置換（[`FindEvent::ReplaceCurrent`]）の [`FindEffect::Replace`] を当てた。`end` は入れた文字の後ろ。
+    /// 新しいテキストで、そこから次の一致を選ぶ
+    Replaced {
+        end: usize,
+    },
     /// すべて置換し、最後に置き換えた所の行へカーソルを置く（置き換えるものがなければ知らせるだけ）
     ReplaceAll,
     /// 選択中の文字列を検索語にする
@@ -57,6 +74,11 @@ pub enum FindEvent<'a> {
     TextChanged,
     /// 選択が変わった（何番目の一致かを合わせる）
     SelectionChanged,
+    /// 頼んだ数え（[`FindEffect::Count`]）が済んだ。世代が今のものでなければ捨てる
+    Counted {
+        generation: u64,
+        matches: Counted,
+    },
 }
 
 /// バーが Shell にしてほしいこと
@@ -64,7 +86,8 @@ pub enum FindEvent<'a> {
 pub enum FindEffect {
     /// 範囲を選んで、見える位置までスクロールする
     Select(Range<usize>),
-    /// テキストを置き換える（元に戻す履歴に積む）
+    /// テキストを置き換える（元に戻す履歴に積む）。1 つ置換（[`FindEvent::ReplaceCurrent`]）のときは、当てたあとに
+    /// [`FindEvent::Replaced`] を渡す
     Replace {
         range: Range<usize>,
         text: String,
@@ -75,6 +98,12 @@ pub enum FindEffect {
     Notify(FindNotice),
     /// できない操作だったことを知らせる
     Beep,
+    /// 今のテキストで `query` の一致を数えてほしい（テキスト全体をなめるので、画面のスレッドの外で）。
+    /// 済んだら [`count`] の結果を、`generation` を添えて [`FindEvent::Counted`] で返す（前の頼みは捨ててよい）
+    Count {
+        generation: u64,
+        query: Pattern,
+    },
 }
 
 /// ステータスバーに出す知らせ
@@ -111,16 +140,51 @@ impl std::fmt::Display for FindNotice {
     }
 }
 
-/// 組み立てたクエリと一致の一覧
+/// 数えた一致: 前から上限までの一致（昇順で重ならず、空でない）と、上限より後ろにもまだあるか
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counted {
+    ranges: Vec<Range<usize>>,
+    more: bool,
+}
+
+impl Counted {
+    /// 数えた一致
+    #[must_use]
+    pub fn ranges(&self) -> &[Range<usize>] {
+        &self.ranges
+    }
+
+    /// 上限で数えるのをやめたか（後ろにもまだ一致がある）
+    #[must_use]
+    pub fn more(&self) -> bool {
+        self.more
+    }
+}
+
+/// `text` で `query` に一致する範囲を、前から `limit` 個まで数える（純粋。テキスト全体をなめるので、Shell は
+/// 画面のスレッドの外で呼ぶ）。範囲は [`Pattern::find_all`] の前から `limit` 個と同じ
+#[must_use]
+pub fn count(query: &Pattern, text: &str, limit: usize) -> Counted {
+    let mut matches = query.matches(text);
+    let ranges: Vec<_> = matches.by_ref().take(limit).collect();
+    let more = ranges.len() == limit && matches.next().is_some();
+    Counted { ranges, more }
+}
+
+/// 組み立てたクエリ（読めないパターンなら、そのエラー）
 #[derive(Debug, Clone)]
 enum Compiled {
-    Ready {
-        query: Pattern,
-        matches: Vec<Range<usize>>,
-        /// 選んでいる一致の番号
-        current: Option<usize>,
-    },
+    Ready(Pattern),
     Invalid(PatternError),
+}
+
+/// 一致の一覧が、今の検索語とテキストで数えたものか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Freshness {
+    /// 数え直しを頼んで、まだ届いていない（一覧は前の検索語・テキストのもの）
+    Waiting,
+    /// 今の検索語とテキストで数えた
+    Fresh,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +195,13 @@ pub struct FindBar {
     pattern_kind: PatternKind,
     case: CaseSensitivity,
     query: Compiled,
+    /// 数え直しの世代（頼むたびに 1 つ上げる。違う世代の結果は捨てる）
+    generation: u64,
+    /// 最後に受け取った数え（数え直しが届くまでは前のもの）
+    counted: Counted,
+    freshness: Freshness,
+    /// 選択: 最後に受け取ったもの。バーが一致を選んだら、その一致（今いる一致は、これと同じ一致）
+    selection: Range<usize>,
 }
 
 impl Default for FindBar {
@@ -151,6 +222,10 @@ impl FindBar {
             pattern_kind: kind,
             case,
             query: build("", kind, case),
+            generation: 0,
+            counted: Counted::default(),
+            freshness: Freshness::Fresh,
+            selection: 0..0,
         }
     }
 
@@ -180,22 +255,34 @@ impl FindBar {
         self.case
     }
 
-    /// 今のテキストでの一致
+    /// 数えた一致（前から多くても [`COUNT_LIMIT`] 個。数え直しが届くまでは前の検索語・テキストのもの）
     #[must_use]
     pub fn matches(&self) -> &[Range<usize>] {
-        match &self.query {
-            Compiled::Ready { matches, .. } => matches,
-            Compiled::Invalid(_) => &[],
-        }
+        self.counted.ranges()
     }
 
-    /// 選んでいる一致の番号（0 始まり）
+    /// 数えた一致より後ろにも、まだ一致があるか（上限で数えるのをやめた）
+    #[must_use]
+    pub fn more(&self) -> bool {
+        self.counted.more()
+    }
+
+    /// 一致がないと分かっているか（読めない正規表現・空の検索語・数え終えて 0 件）。数え直しを待っている間は
+    /// 分からないので false
+    #[must_use]
+    pub fn has_no_matches(&self) -> bool {
+        self.freshness == Freshness::Fresh && self.counted.ranges.is_empty()
+    }
+
+    /// 選んでいる一致の番号（0 始まり）。選択が数えた一致のどれかと同じときだけ（数えた一覧を二分探索する）
     #[must_use]
     pub fn current(&self) -> Option<usize> {
-        match &self.query {
-            Compiled::Ready { current, .. } => *current,
-            Compiled::Invalid(_) => None,
-        }
+        let ranges = self.matches();
+        let index = ranges.partition_point(|range| range.start < self.selection.start);
+        ranges
+            .get(index)
+            .filter(|range| **range == self.selection)
+            .map(|_| index)
     }
 
     /// Tab・Shift-Tab で `from` の欄から移る先。開いていれば、いつももう一方の欄（欄は 2 つなので、どちらのキーでも
@@ -214,8 +301,8 @@ impl FindBar {
     /// 開いていれば、見えている行（`lines`。0 始まりで終わりを含まない）にかかる一致を前から多くても `limit` 個、
     /// 選んでいる一致を今いる一致にして返す（画面が塗る。閉じていれば空）。
     ///
-    /// 一致はテキスト全体で数えたもの（バーの「1/3」と同じ）から二分探索で取り出すので、手間は見えている一致の
-    /// 数で決まる。範囲は重ならず昇順
+    /// 一致は数えた一覧を使わず、見えている行を直に探す（数え終わりを待たず、上限より後ろでも塗る）ので、手間は
+    /// 見えている行の長さで決まる。範囲は重ならず昇順
     #[must_use]
     pub fn marks<T: TextSource + ?Sized>(
         &self,
@@ -227,7 +314,11 @@ impl FindBar {
     }
 
     /// [`Self::marks`] のうち、`bytes`（テキスト全体のバイトオフセット）にかかる一致だけ（前から `limit` 個）。
-    /// 1 行がとても長いテキストで、画面が見えている所の近くだけを頼む
+    /// 1 行がとても長いテキストで、画面が見えている所の近くだけを頼む。
+    ///
+    /// 探すのは行の頭から（`bytes` が行の頭から [`OVERHANG`] より遠ければ、`bytes` のそれだけ前から）、`bytes` の
+    /// 終わりの [`OVERHANG`] 先まで。行の途中から探すときは前の 1 文字も読んで、`^` や `\b` を判じる（テキストの頭や
+    /// 行の頭とはみなさない）。今いる一致は、選択がそこから探した一致そのもの（選択が一致）のとき
     #[must_use]
     pub fn marks_within<T: TextSource + ?Sized>(
         &self,
@@ -239,32 +330,58 @@ impl FindBar {
         if self.state == BarState::Hidden {
             return Vec::new();
         }
-        let Compiled::Ready {
-            matches, current, ..
-        } = &self.query
-        else {
+        let Compiled::Ready(query) = &self.query else {
             return Vec::new();
         };
+        if query.regex().is_none() {
+            return Vec::new();
+        }
         let Some(span) = match_marks::line_span(text, lines) else {
             return Vec::new();
         };
-        let span = span.start.max(bytes.start)..span.end.min(bytes.end);
-        let first = matches.partition_point(|range| range.end <= span.start);
-        let end = matches
-            .partition_point(|range| range.start < span.end)
-            .max(first)
-            .min(first.saturating_add(limit));
-        let current = current
-            .filter(|index| (first..end).contains(index))
-            .and_then(|index| matches.get(index).cloned());
-        match_marks::marks(&matches[first..end], current)
+        let wanted = span.start.max(bytes.start)..span.end.min(bytes.end);
+        if wanted.start >= wanted.end {
+            return Vec::new();
+        }
+        let start = if wanted.start - span.start <= OVERHANG {
+            span.start
+        } else {
+            floor_char_boundary(text, wanted.start - OVERHANG)
+        };
+        let read_from = if start == span.start {
+            start
+        } else {
+            previous_char(text, start)
+        };
+        let end = floor_char_boundary(text, span.end.min(wanted.end.saturating_add(OVERHANG)));
+        let window = text.slice(read_from..end);
+        let absolute = |range: Range<usize>| range.start + read_from..range.end + read_from;
+        let ranges: Vec<Range<usize>> = query
+            .matches_from(&window, start - read_from)
+            .map(absolute)
+            .skip_while(|range| range.end <= wanted.start)
+            .take_while(|range| range.start < wanted.end)
+            .take(limit)
+            .collect();
+        let selection = &self.selection;
+        let touches = selection.start < wanted.end && wanted.start < selection.end;
+        let current = (touches && read_from <= selection.start && selection.end <= end)
+            .then(|| {
+                query
+                    .matches_from(&window, selection.start - read_from)
+                    .next()
+                    .map(absolute)
+            })
+            .flatten()
+            .filter(|found| found == selection);
+        match_marks::marks(&ranges, current)
     }
 
     /// パターンが正規表現として読めないときのエラー
     #[must_use]
     pub fn error(&self) -> Option<&PatternError> {
         match &self.query {
-            Compiled::Ready { .. } => None,
+            Compiled::Ready(_) => None,
             Compiled::Invalid(error) => Some(error),
         }
     }
@@ -275,6 +392,7 @@ impl FindBar {
         text: &T,
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
+        self.selection = selection.clone();
         match event {
             FindEvent::Show => {
                 self.state = BarState::Open;
@@ -282,12 +400,14 @@ impl FindBar {
                     self.pattern = self.escape(&selected);
                 }
                 self.rebuild();
-                self.refresh(text, &selection);
-                vec![FindEffect::FocusField(Field::Pattern)]
+                std::iter::once(FindEffect::FocusField(Field::Pattern))
+                    .chain(self.recount())
+                    .collect()
             }
             FindEvent::Hide => {
                 self.state = BarState::Hidden;
-                self.rebuild();
+                // 数えている途中のものは捨てる（一覧は残す。開き直したら数え直す）
+                self.generation += 1;
                 vec![FindEffect::FocusEditor]
             }
             FindEvent::PatternChanged(pattern) => {
@@ -314,6 +434,7 @@ impl FindBar {
             }
             FindEvent::Next(direction) => self.next(text, &selection, direction),
             FindEvent::ReplaceCurrent => self.replace_current(text, selection),
+            FindEvent::Replaced { end } => self.select_after_replacing(text, end),
             FindEvent::ReplaceAll => self.replace_all(text),
             FindEvent::UseSelection => {
                 let Some(selected) = single_line(text, &selection) else {
@@ -321,21 +442,22 @@ impl FindBar {
                 };
                 self.pattern = self.escape(&selected);
                 self.rebuild();
-                self.refresh(text, &selection);
-                Vec::new()
+                self.recount().into_iter().collect()
             }
             FindEvent::TextChanged => {
-                if self.state != BarState::Hidden {
-                    self.refresh(text, &selection);
+                if self.state == BarState::Hidden {
+                    return Vec::new();
                 }
-                Vec::new()
+                self.recount().into_iter().collect()
             }
-            FindEvent::SelectionChanged => {
-                if let Compiled::Ready {
-                    matches, current, ..
-                } = &mut self.query
-                {
-                    *current = matches.iter().position(|range| *range == selection);
+            FindEvent::SelectionChanged => Vec::new(),
+            FindEvent::Counted {
+                generation,
+                matches,
+            } => {
+                if generation == self.generation {
+                    self.counted = matches;
+                    self.freshness = Freshness::Fresh;
                 }
                 Vec::new()
             }
@@ -350,50 +472,61 @@ impl FindBar {
         }
     }
 
-    /// パターンと設定からクエリを組み立て直す（一致は空にする）
+    /// パターンと設定からクエリを組み立て直す（一致の一覧は数え直しが届くまで前のまま）
     fn rebuild(&mut self) {
         self.query = build(&self.pattern, self.pattern_kind, self.case);
     }
 
-    /// 一致を数え直し、選択と同じ一致を選んでいることにする
-    fn refresh<T: TextSource + ?Sized>(&mut self, text: &T, selection: &Range<usize>) {
-        if let Compiled::Ready {
-            query,
-            matches,
-            current,
-        } = &mut self.query
-        {
-            *matches = query.find_all(&text.whole());
-            *current = matches.iter().position(|range| range == selection);
+    /// 一致を数え直す: 世代を上げ、開いていて探すものがあれば裏で数えるよう頼む。読めない正規表現・空の検索語なら、
+    /// 一致はないとその場で決める
+    fn recount(&mut self) -> Option<FindEffect> {
+        self.generation += 1;
+        match &self.query {
+            Compiled::Ready(query) if query.regex().is_some() => {
+                self.freshness = Freshness::Waiting;
+                (self.state == BarState::Open).then(|| FindEffect::Count {
+                    generation: self.generation,
+                    query: query.clone(),
+                })
+            }
+            Compiled::Ready(_) | Compiled::Invalid(_) => {
+                self.counted = Counted::default();
+                self.freshness = Freshness::Fresh;
+                None
+            }
         }
     }
 
-    /// 入力に合わせて、選択の位置から後ろの最初の一致を選ぶ（なければ先頭の一致）
+    /// 入力に合わせて、選択の位置から後ろの最初の一致を選び（なければ先頭の一致）、一致を数え直す
     fn incremental<T: TextSource + ?Sized>(
         &mut self,
         text: &T,
         selection: &Range<usize>,
     ) -> Vec<FindEffect> {
         self.rebuild();
-        self.refresh(text, selection);
-        self.select_from(selection).into_iter().collect()
+        let selected = self.select_from(text, selection.start);
+        selected.into_iter().chain(self.recount()).collect()
     }
 
-    /// 選択の位置から後ろの最初の一致（なければ先頭の一致）を選ぶ（一致がなければ `None`）
-    fn select_from(&mut self, selection: &Range<usize>) -> Option<FindEffect> {
-        let Compiled::Ready {
-            matches, current, ..
-        } = &mut self.query
-        else {
-            return None;
-        };
-        let index = matches
-            .iter()
-            .position(|range| range.start >= selection.start)
-            .unwrap_or(0);
-        let found = matches.get(index)?;
-        *current = Some(index);
-        Some(FindEffect::Select(found.clone()))
+    /// `from` から後ろの最初の一致（なければ先頭の一致）を選ぶ（一致がなければ `None`）
+    fn select_from<T: TextSource + ?Sized>(&mut self, text: &T, from: usize) -> Option<FindEffect> {
+        let query = self.searchable()?;
+        let found = query.find_next(&text.whole(), from, Direction::Forward)?;
+        Some(self.select(found))
+    }
+
+    /// 探せるクエリ（組み立てられて、空でない）
+    fn searchable(&self) -> Option<&Pattern> {
+        match &self.query {
+            Compiled::Ready(query) => query.regex().map(|_| query),
+            Compiled::Invalid(_) => None,
+        }
+    }
+
+    /// 一致を選ぶ（今いる一致にする）
+    fn select(&mut self, found: Range<usize>) -> FindEffect {
+        self.selection = found.clone();
+        FindEffect::Select(found)
     }
 
     fn next<T: TextSource + ?Sized>(
@@ -402,90 +535,92 @@ impl FindBar {
         selection: &Range<usize>,
         direction: Direction,
     ) -> Vec<FindEffect> {
-        let Compiled::Ready { query, .. } = &self.query else {
+        if let Compiled::Invalid(_) = self.query {
             return vec![FindEffect::Beep];
-        };
+        }
         let origin = match direction {
             Direction::Forward => selection.start + selection.len().max(1),
             Direction::Backward => selection.start,
         };
-        let all = text.whole();
-        let Some(found) = query.find_next(&all, origin.min(all.len()), direction) else {
-            return vec![FindEffect::Notify(FindNotice::NotFound)];
-        };
-        self.refresh(text, &found);
-        vec![FindEffect::Select(found)]
+        let found = self.searchable().and_then(|query| {
+            let all = text.whole();
+            query.find_next(&all, origin.min(all.len()), direction)
+        });
+        match found {
+            Some(found) => vec![self.select(found)],
+            None => vec![FindEffect::Notify(FindNotice::NotFound)],
+        }
     }
 
+    /// 選んでいる一致に入れる文字列で置き換えるよう頼む（テキスト全体は作らない。次の一致は、当てたあとの
+    /// [`FindEvent::Replaced`] で選ぶ）。一致を選んでいなければ、まず次の一致を選ぶ
     fn replace_current<T: TextSource + ?Sized>(
         &mut self,
         text: &T,
         selection: Range<usize>,
     ) -> Vec<FindEffect> {
-        let Compiled::Ready { query, .. } = &self.query else {
-            return vec![FindEffect::Beep];
-        };
-        let all = text.whole();
-        let replacement = query.replacement(&self.replacement);
-        let Some(replaced) = query.replace_at(&all, selection.clone(), &replacement) else {
-            // 一致を選んでいなければ、まず次の一致を選ぶ
-            return self.next(text, &selection, Direction::Forward);
-        };
-        let inserted = replaced
-            .text
-            .get(replaced.replaced_range.clone())
-            .unwrap_or_default()
-            .to_string();
-        // 置き換えたあとのテキストで、置き換えた箇所の後ろから次を探す
-        let next = query
-            .find_next(
-                &replaced.text,
-                replaced.replaced_range.end,
-                Direction::Forward,
-            )
-            .map(FindEffect::Select);
-        std::iter::once(FindEffect::Replace {
-            range: selection,
-            text: inserted,
-        })
-        .chain(next)
-        .collect()
+        let inserted = self.searchable().and_then(|query| {
+            let replacement = query.replacement(&self.replacement);
+            query.expand_at(&text.whole(), selection.clone(), &replacement)
+        });
+        match inserted {
+            Some(inserted) => vec![FindEffect::Replace {
+                range: selection,
+                text: inserted,
+            }],
+            None => self.next(text, &selection, Direction::Forward),
+        }
     }
 
-    /// すべて置換する（全文を 1 回で置き換えるので、元に戻すのも 1 回）。
+    /// 1 つ置換を当てたあとのテキストで、入れた文字の後ろ（`end`）から次の一致を選ぶ（なければ選ばない）
+    fn select_after_replacing<T: TextSource + ?Sized>(
+        &mut self,
+        text: &T,
+        end: usize,
+    ) -> Vec<FindEffect> {
+        self.selection = end..end;
+        let found = self.searchable().and_then(|query| {
+            let all = text.whole();
+            query.find_next(&all, end.min(all.len()), Direction::Forward)
+        });
+        found.map(|found| self.select(found)).into_iter().collect()
+    }
+
+    /// すべて置換する（1 回の編集なので、元に戻すのも 1 回）。置き換えるのは最初の一致の頭から最後の一致の
+    /// 終わりまで（[`Pattern::replace_span`]）。
     /// カーソルは、最後に置き換えた所の行の最初の空白でない文字へ（Neovim の `:%s` と同じ。置換文字列に改行が
-    /// あれば、その後ろの行。[`crate::vim::first_non_blank_at`]）。
+    /// あれば、その後ろの行。[`crate::vim::first_non_blank_at`]。置き換えたあとのテキストは写さずに [`Patched`] で読む）。
     /// 置き換えるものがなければ知らせるだけ（読めない正規表現なら [`FindEffect::Beep`]、一致がなければ
     /// 「見つからない」）
-    fn replace_all<T: TextSource + ?Sized>(&self, text: &T) -> Vec<FindEffect> {
-        let Compiled::Ready { query, .. } = &self.query else {
+    fn replace_all<T: TextSource + ?Sized>(&mut self, text: &T) -> Vec<FindEffect> {
+        if let Compiled::Invalid(_) = self.query {
             return vec![FindEffect::Beep];
-        };
-        let result = query.replace_all(&text.whole(), &query.replacement(&self.replacement));
-        if result.count == 0 {
-            return vec![FindEffect::Notify(FindNotice::NotFound)];
         }
-        let replaced = StringText::new(result.text);
-        let last_end = result.last_replaced.map_or(0, |last| last.end);
-        let cursor = crate::vim::first_non_blank_at(&replaced, last_end);
+        let span = self.searchable().and_then(|query| {
+            query.replace_span(&text.whole(), &query.replacement(&self.replacement))
+        });
+        let Some(span) = span else {
+            return vec![FindEffect::Notify(FindNotice::NotFound)];
+        };
+        let cursor = {
+            let replaced = Patched::new(text, span.range.clone(), &span.text);
+            crate::vim::first_non_blank_at(&replaced, span.last_replaced.end)
+        };
+        self.selection = cursor..cursor;
         vec![
             FindEffect::Replace {
-                range: 0..text.len(),
-                text: replaced.into_string(),
+                range: span.range,
+                text: span.text,
             },
             FindEffect::Select(cursor..cursor),
-            FindEffect::Notify(FindNotice::Replaced(result.count)),
+            FindEffect::Notify(FindNotice::Replaced(span.count)),
         ]
     }
 }
 
 fn build(pattern: &str, kind: PatternKind, case: CaseSensitivity) -> Compiled {
     match Pattern::new(pattern, kind, case) {
-        Ok(query) => Compiled::Ready {
-            query,
-            matches: Vec::new(),
-            current: None,
-        },
+        Ok(query) => Compiled::Ready(query),
         Err(error) => Compiled::Invalid(error),
     }
 }
@@ -507,8 +642,10 @@ fn single_line<T: TextSource + ?Sized>(text: &T, selection: &Range<usize>) -> Op
 mod tests {
     use super::*;
     use crate::pattern::match_marks::MatchMarkKind;
+    use crate::text::StringText;
 
-    /// テキストと選択を持ち、バーの `FindEffect` を当てていく
+    /// テキストと選択を持ち、バーの `FindEffect` を当てていく。数え直しの頼み（`Count`）は、Shell が裏でするのと
+    /// 同じく数えて、その場で `Counted` を返す（[`Harness::send`]）。選ぶ依頼は選択に当てる
     struct Harness {
         bar: FindBar,
         text: StringText,
@@ -524,14 +661,65 @@ mod tests {
             }
         }
 
+        /// 起きたことを渡す。数え直しの頼みはその場で数えて返し（返す依頼からは除く）、選ぶ依頼は選択に当てる
         fn send(&mut self, event: FindEvent<'_>) -> Vec<FindEffect> {
-            self.bar.handle(event, &self.text, self.selection.clone())
+            let effects = self.send_raw(event);
+            let mut rest = Vec::new();
+            for effect in effects {
+                match effect {
+                    FindEffect::Count { generation, query } => {
+                        let matches = count(&query, self.text.as_str(), COUNT_LIMIT);
+                        self.send_raw(FindEvent::Counted {
+                            generation,
+                            matches,
+                        });
+                    }
+                    other => rest.push(other),
+                }
+            }
+            rest
+        }
+
+        /// 起きたことを渡し、返った依頼をそのまま返す（数えない。選ぶ依頼は選択に当てる）
+        fn send_raw(&mut self, event: FindEvent<'_>) -> Vec<FindEffect> {
+            let effects = self.bar.handle(event, &self.text, self.selection.clone());
+            for effect in &effects {
+                if let FindEffect::Select(range) = effect {
+                    self.selection = range.clone();
+                }
+            }
+            effects
         }
 
         /// 選択を変えて、バーに知らせる
         fn select(&mut self, range: Range<usize>) {
             self.selection = range;
             self.send(FindEvent::SelectionChanged);
+        }
+
+        /// テキストを置き換えて（Shell がエディタに当てるのと同じ）、選択を入れた文字の後ろにする
+        fn apply(&mut self, range: Range<usize>, text: &str) {
+            self.text.replace(range.clone(), text);
+            let end = range.start + text.len();
+            self.selection = end..end;
+        }
+
+        /// 1 つ置換: 頼まれた置き換えを当ててから、当てたことを知らせ（Shell と同じ道）、テキストが変わったことも
+        /// 知らせる。返った依頼を順に並べて返す
+        fn replace_current(&mut self) -> Vec<FindEffect> {
+            let mut effects = self.send(FindEvent::ReplaceCurrent);
+            let replaced = effects.iter().find_map(|effect| match effect {
+                FindEffect::Replace { range, text } => Some((range.clone(), text.clone())),
+                _ => None,
+            });
+            if let Some((range, text)) = replaced {
+                self.apply(range.clone(), &text);
+                effects.extend(self.send(FindEvent::Replaced {
+                    end: range.start + text.len(),
+                }));
+                effects.extend(self.send(FindEvent::TextChanged));
+            }
+            effects
         }
     }
 
@@ -548,6 +736,137 @@ mod tests {
         );
         assert_eq!(h.bar.matches().len(), 3);
         assert_eq!(h.bar.current(), Some(0));
+    }
+
+    /// 打っても、その場では一致を集めない: 選ぶのは次の一致 1 つで、数えるのは頼むだけ。一覧は、数えた結果が
+    /// 届くまで前のまま（届いたら入れ替わる）
+    #[test]
+    fn typing_selects_one_match_and_asks_to_count_the_rest() {
+        let mut h = Harness::new("a1 a2 a3 a2");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(h.bar.matches(), [0..1, 3..4, 6..7, 9..10]);
+        let effects = h.send_raw(FindEvent::PatternChanged("a2"));
+        let (generation, query) = count_request(&effects);
+        assert_eq!(
+            effects,
+            [
+                FindEffect::Select(3..5),
+                FindEffect::Count {
+                    generation,
+                    query: query.clone()
+                }
+            ]
+        );
+        assert_eq!(query.text(), "a2");
+        assert_eq!(h.bar.matches(), [0..1, 3..4, 6..7, 9..10], "前の一覧のまま");
+        assert!(!h.bar.has_no_matches());
+        let matches = count(&query, h.text.as_str(), COUNT_LIMIT);
+        h.send_raw(FindEvent::Counted {
+            generation,
+            matches,
+        });
+        assert_eq!(h.bar.matches(), [3..5, 9..11]);
+        assert_eq!(h.bar.current(), Some(0));
+    }
+
+    /// 返った依頼のうち、数え直しの頼みの世代とクエリ
+    fn count_request(effects: &[FindEffect]) -> (u64, Pattern) {
+        effects
+            .iter()
+            .find_map(|effect| match effect {
+                FindEffect::Count { generation, query } => Some((*generation, query.clone())),
+                _ => None,
+            })
+            .expect("数えるよう頼んでいない")
+    }
+
+    /// 何を読んだかを数える `TextSource`（テキスト全体を写したかを確かめる）
+    struct Recording {
+        text: StringText,
+        whole: std::cell::Cell<usize>,
+    }
+
+    impl TextSource for Recording {
+        fn len(&self) -> usize {
+            self.text.len()
+        }
+
+        fn line_count(&self) -> usize {
+            self.text.line_count()
+        }
+
+        fn line_start(&self, line: usize) -> usize {
+            self.text.line_start(line)
+        }
+
+        fn line_of(&self, offset: usize) -> usize {
+            self.text.line_of(offset)
+        }
+
+        fn line(&self, line: usize) -> std::borrow::Cow<'_, str> {
+            self.text.line(line)
+        }
+
+        fn whole(&self) -> std::borrow::Cow<'_, str> {
+            self.whole.set(self.whole.get() + 1);
+            self.text.whole()
+        }
+    }
+
+    /// バーを開いたまま本文が変わっても、その場ではテキスト全体を読まない（数えるのを頼むだけ）。選択が変わった
+    /// ときも読まない
+    #[test]
+    fn text_changes_while_open_only_ask_to_count() {
+        let mut bar = FindBar::new();
+        let text = Recording {
+            text: StringText::new("ab ab"),
+            whole: std::cell::Cell::new(0),
+        };
+        bar.handle(FindEvent::Show, &text, 0..0);
+        bar.handle(FindEvent::PatternChanged("ab"), &text, 0..0);
+        let read = text.whole.get();
+        let effects = bar.handle(FindEvent::TextChanged, &text, 0..0);
+        assert!(
+            matches!(effects.as_slice(), [FindEffect::Count { .. }]),
+            "{effects:?}"
+        );
+        assert_eq!(bar.handle(FindEvent::SelectionChanged, &text, 3..5), []);
+        assert_eq!(text.whole.get(), read, "テキスト全体を読んだ");
+    }
+
+    /// 空の検索語・読めない正規表現なら、数えるまでもなく一致はない（頼まない）
+    #[test]
+    fn nothing_to_count_for_an_empty_or_invalid_pattern() {
+        let mut h = Harness::new("a(");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(h.send_raw(FindEvent::PatternChanged("")), []);
+        assert!(h.bar.has_no_matches());
+        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
+        h.send(FindEvent::ToggleRegex);
+        assert_eq!(h.send_raw(FindEvent::PatternChanged("(")), []);
+        assert!(h.bar.has_no_matches());
+    }
+
+    /// 上限まで数えたら、それより後ろにもあることを覚える
+    #[test]
+    fn counting_stops_at_the_limit() {
+        let query = Pattern::new("a", PatternKind::Literal, CaseSensitivity::Sensitive).unwrap();
+        let at_limit = count(&query, "aaa", 3);
+        assert_eq!(
+            (at_limit.ranges(), at_limit.more()),
+            (&[0..1, 1..2, 2..3][..], false)
+        );
+        let over = count(&query, "aaaa", 3);
+        assert_eq!(
+            (over.ranges(), over.more()),
+            (&[0..1, 1..2, 2..3][..], true)
+        );
+        let mut h = Harness::new(&"a".repeat(COUNT_LIMIT + 1));
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!((h.bar.matches().len(), h.bar.more()), (COUNT_LIMIT, true));
     }
 
     #[test]
@@ -582,6 +901,19 @@ mod tests {
             h.send(FindEvent::Next(Direction::Backward)),
             [FindEffect::Select(0..1)]
         );
+    }
+
+    /// 次へ・前へは数え直さない（テキストも検索語も変わらない）。今いる一致の番号は、数えた一覧から決める
+    #[test]
+    fn next_does_not_recount() {
+        let mut h = Harness::new("a1 a2 a3");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("a"));
+        assert_eq!(
+            h.send_raw(FindEvent::Next(Direction::Forward)),
+            [FindEffect::Select(3..4)]
+        );
+        assert_eq!(h.bar.current(), Some(1));
     }
 
     #[test]
@@ -623,6 +955,7 @@ mod tests {
         assert_eq!(h.bar.pattern(), "cd");
     }
 
+    /// 1 つ置換は、選んでいる一致に入れる文字列だけを頼み、当てたと知らされてから、新しいテキストで次の一致を選ぶ
     #[test]
     fn replace_then_select_next() {
         let mut h = Harness::new("cat cat");
@@ -632,14 +965,48 @@ mod tests {
         h.select(0..3);
         assert_eq!(
             h.send(FindEvent::ReplaceCurrent),
+            [FindEffect::Replace {
+                range: 0..3,
+                text: "dog".to_string()
+            }]
+        );
+        h.apply(0..3, "dog");
+        assert_eq!(
+            h.send(FindEvent::Replaced { end: 3 }),
+            [FindEffect::Select(4..7)]
+        );
+        h.send(FindEvent::TextChanged);
+        assert_eq!((h.bar.matches(), h.bar.current()), (&[4..7][..], Some(0)));
+    }
+
+    /// 置き換えたあとのテキストで次を探す（長さが変わった分ずれた所）。次がなければ選ばない
+    #[test]
+    fn the_next_match_is_found_in_the_replaced_text() {
+        let mut h = Harness::new("ab ab");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("ab"));
+        h.send(FindEvent::ReplacementChanged("xyz"));
+        assert_eq!(
+            h.replace_current(),
             [
                 FindEffect::Replace {
-                    range: 0..3,
-                    text: "dog".to_string()
+                    range: 0..2,
+                    text: "xyz".to_string()
                 },
-                FindEffect::Select(4..7),
+                FindEffect::Select(4..6)
             ]
         );
+        assert_eq!(h.text.as_str(), "xyz ab");
+        h.send(FindEvent::ReplacementChanged("c"));
+        assert_eq!(
+            h.replace_current(),
+            [FindEffect::Replace {
+                range: 4..6,
+                text: "c".to_string()
+            }]
+        );
+        assert_eq!(h.text.as_str(), "xyz c");
+        assert_eq!(h.selection, 5..5, "次の一致がなければ、入れた文字の後ろ");
     }
 
     #[test]
@@ -696,6 +1063,21 @@ mod tests {
         assert!(FindNotice::NotFound.is_error());
     }
 
+    /// すべて置換は、最初の一致の頭から最後の一致の終わりまでを 1 回で置き換える（前後の文字は置き換えない）
+    #[test]
+    fn replace_all_replaces_from_the_first_to_the_last_match() {
+        let mut h = Harness::new("x cat y cat z\nend\n");
+        h.send(FindEvent::PatternChanged("cat"));
+        h.send(FindEvent::ReplacementChanged("dog"));
+        assert_eq!(
+            h.send(FindEvent::ReplaceAll)[0],
+            FindEffect::Replace {
+                range: 2..11,
+                text: "dog y dog".to_string()
+            }
+        );
+    }
+
     /// すべて置換したあとのカーソルは、最後に置き換えた所の行の最初の空白でない文字（Neovim の `:%s` と同じ。
     /// 期待値は `nvim --clean --headless` で確かめた）: 空白だけの行なら最後の空白、置換文字列や一致に改行があれば
     /// 置き換えた所の終わりの行、改行で終わるテキストの後ろの空の行になるなら 1 つ上の行
@@ -708,14 +1090,18 @@ mod tests {
             h.send(FindEvent::ReplacementChanged(replacement));
             let effects = h.send(FindEvent::ReplaceAll);
             let replaced = effects.iter().find_map(|effect| match effect {
-                FindEffect::Replace { text, .. } => Some(text.clone()),
+                FindEffect::Replace { range, text } => Some((range.clone(), text.clone())),
                 _ => None,
             });
             let selected = effects.iter().find_map(|effect| match effect {
                 FindEffect::Select(range) => Some(range.clone()),
                 _ => None,
             });
-            (replaced.unwrap_or_default(), selected)
+            let mut after = StringText::new(text);
+            if let Some((range, text)) = replaced {
+                after.replace(range, &text);
+            }
+            (after.into_string(), selected)
         };
         // 最後に置き換えた行の字下げの後ろ（前の行・カーソルの前後によらない）
         assert_eq!(
@@ -746,6 +1132,8 @@ mod tests {
             cursor("  a\nmark\n", "mark\n", ""),
             ("  a\n".into(), Some(2..2))
         );
+        // 前の置き換えで、最後に置き換えた行の字下げが変わる
+        assert_eq!(cursor("x y x\n", "x", " "), ("  y  \n".into(), Some(2..2)));
     }
 
     #[test]
@@ -770,6 +1158,7 @@ mod tests {
     #[test]
     fn toggle_case_sensitivity() {
         let mut h = Harness::new("A a");
+        h.send(FindEvent::Show);
         h.send(FindEvent::PatternChanged("a"));
         assert_eq!(h.bar.matches().len(), 2);
         h.send(FindEvent::ToggleCaseSensitivity);
@@ -790,6 +1179,8 @@ mod tests {
         assert_eq!(h.bar.replacement(), "b");
     }
 
+    /// 開いている間はテキストが変われば数え直す。閉じている間は数えず（頼まない）、閉じる前に頼んだ数えが
+    /// 届いても捨てる。開き直せば数え直す
     #[test]
     fn recounts_on_text_change_while_open() {
         let mut h = Harness::new("a");
@@ -798,14 +1189,26 @@ mod tests {
         h.text = StringText::new("aaa");
         h.send(FindEvent::TextChanged);
         assert_eq!(h.bar.matches().len(), 3);
+        h.text = StringText::new("aa");
+        let asked = h.send_raw(FindEvent::TextChanged);
         assert_eq!(h.send(FindEvent::Hide), [FindEffect::FocusEditor]);
         assert_eq!(h.bar.state(), BarState::Hidden);
-        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
-        // 閉じている間は数えない
+        let (generation, query) = count_request(&asked);
+        let matches = count(&query, h.text.as_str(), COUNT_LIMIT);
+        h.send_raw(FindEvent::Counted {
+            generation,
+            matches,
+        });
+        assert_eq!(h.bar.matches().len(), 3, "閉じる前の頼みの結果は捨てる");
         h.text = StringText::new("aaaa");
-        h.send(FindEvent::TextChanged);
-        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0]);
+        assert_eq!(
+            h.send_raw(FindEvent::TextChanged),
+            [],
+            "閉じている間は数えない"
+        );
         assert_eq!(h.bar.pattern(), "a");
+        h.send(FindEvent::Show);
+        assert_eq!(h.bar.matches().len(), 4);
     }
 
     /// 開いていれば（検索で開いても置換で開いても）、Tab・Shift-Tab でいつも 2 つの欄の間をめぐる
@@ -875,6 +1278,64 @@ mod tests {
         assert_eq!(marked(&h, 0..9), [], "閉じた");
     }
 
+    /// 塗りは数え終わりを待たない（数えた一覧ではなく、見えている所を直に探す）。上限より後ろの一致も塗る
+    #[test]
+    fn marks_do_not_wait_for_the_count() {
+        use MatchMarkKind::{Current, Match};
+        let mut h = Harness::new("ab ab\nab\n");
+        h.send(FindEvent::Show);
+        h.send_raw(FindEvent::PatternChanged("ab"));
+        assert_eq!(h.bar.matches(), [] as [Range<usize>; 0], "まだ数えていない");
+        assert_eq!(
+            marked(&h, 0..2),
+            [(0..2, Current), (3..5, Match), (6..8, Match)]
+        );
+        let mut many = Harness::new(&format!("{}\nab\n", "a".repeat(COUNT_LIMIT + 10)));
+        many.send(FindEvent::Show);
+        many.send(FindEvent::PatternChanged("a"));
+        assert!(many.bar.more());
+        let last = COUNT_LIMIT + 11;
+        assert_eq!(
+            many.bar
+                .marks(&many.text, 1..2, 100)
+                .into_iter()
+                .map(|mark| mark.range)
+                .collect::<Vec<_>>(),
+            [last..last + 1]
+        );
+    }
+
+    /// とても長い行の奥を頼まれたら、行の頭からでなく頼まれた所の少し前から探す。そのとき前の 1 文字も読み、
+    /// `^` や `\b` を行の頭とみなさない。自分に重なる一致を選んでいれば（`aaa` の `1..3`）、それを今いる一致にする
+    #[test]
+    fn marks_far_into_a_long_line() {
+        use MatchMarkKind::{Current, Match};
+        // 探し始める所（頼まれた所の OVERHANG 前）に、語の途中の `a` を置く
+        let line = format!(
+            "{}a{}xa ax",
+            "x".repeat(2 * OVERHANG),
+            "x".repeat(OVERHANG - 1)
+        );
+        let mut h = Harness::new(&line);
+        h.send(FindEvent::Show);
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged(r"\ba\w*"));
+        let at = 3 * OVERHANG;
+        assert_eq!(&line[at..], "xa ax");
+        let found: Vec<_> = h
+            .bar
+            .marks_within(&h.text, 0..1, &(at..at + 5), 100)
+            .into_iter()
+            .map(|mark| mark.range)
+            .collect();
+        assert_eq!(found, [at + 3..at + 5], "語の途中の a から始まる一致はない");
+        let mut h = Harness::new("aaa");
+        h.send(FindEvent::Show);
+        h.send(FindEvent::PatternChanged("aa"));
+        h.select(1..3);
+        assert_eq!(marked(&h, 0..1), [(0..1, Match), (1..3, Current)]);
+    }
+
     /// 大文字小文字と正規表現の切り替えに従う。読めない正規表現なら塗らない
     #[test]
     fn marks_follow_the_case_and_regex_toggles() {
@@ -897,7 +1358,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// 塗るのは、見えている行にかかる一致（バーが数えた一致のうち）そのままで、今いる一致は、選択が見えている
+        /// 塗るのは、見えている行にかかる一致（テキスト全体の一致のうち）そのままで、今いる一致は、選択が見えている
         /// 一致のどれかと同じときだけ、その一致 1 つ
         #[test]
         fn marks_are_the_visible_matches_with_the_selected_one_current(
@@ -935,6 +1396,66 @@ mod tests {
             let selected: Vec<Range<usize>> =
                 expected.iter().filter(|range| **range == h.selection).cloned().collect();
             proptest::prop_assert_eq!(current, selected);
+        }
+
+        /// 数えた結果を当てたあとの一覧は、テキスト全体の一致を前から上限まで集めたものと同じで、上限より後ろにも
+        /// あるときだけ「もっとある」
+        #[test]
+        fn counted_matches_are_all_matches_up_to_the_limit(
+            text in "[abAB\\n あ]{0,40}",
+            pattern in "[abAB.*あ]{1,3}",
+            regex in proptest::bool::ANY,
+            limit in 0usize..12,
+        ) {
+            let kind = if regex { PatternKind::Regex } else { PatternKind::Literal };
+            let Ok(query) = Pattern::new(&pattern, kind, CaseSensitivity::Insensitive) else {
+                return Ok(());
+            };
+            let all = query.find_all(&text);
+            let counted = count(&query, &text, limit);
+            proptest::prop_assert_eq!(counted.ranges(), &all[..all.len().min(limit)]);
+            proptest::prop_assert_eq!(counted.more(), all.len() > limit);
+            let mut h = Harness::new(&text);
+            if regex {
+                h.send(FindEvent::ToggleRegex);
+            }
+            h.send(FindEvent::Show);
+            h.send(FindEvent::PatternChanged(&pattern));
+            proptest::prop_assert_eq!(h.bar.matches(), &all[..]);
+        }
+
+        /// 今の世代でない数えの結果は、状態を変えない（一覧・もっとあるか・今いる一致・一致がないと分かっているか）
+        #[test]
+        fn stale_counts_change_nothing(
+            text in "[ab\\n]{0,30}",
+            pattern in "[ab]{1,2}",
+            later in "[ab]{1,2}",
+            stale in proptest::collection::vec((0usize..30, 1usize..3), 0..5),
+            more in proptest::bool::ANY,
+        ) {
+            let mut h = Harness::new(&text);
+            h.send(FindEvent::Show);
+            let (generation, _) = count_request(&h.send_raw(FindEvent::PatternChanged(&pattern)));
+            // 次に打ったので、前の頼みは古い
+            h.send(FindEvent::PatternChanged(&later));
+            let before = (
+                h.bar.matches().to_vec(),
+                h.bar.more(),
+                h.bar.current(),
+                h.bar.has_no_matches(),
+            );
+            let ranges = stale.iter().map(|&(start, len)| start..start + len).collect();
+            h.send_raw(FindEvent::Counted {
+                generation,
+                matches: Counted { ranges, more },
+            });
+            let after = (
+                h.bar.matches().to_vec(),
+                h.bar.more(),
+                h.bar.current(),
+                h.bar.has_no_matches(),
+            );
+            proptest::prop_assert_eq!(after, before);
         }
     }
 

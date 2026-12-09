@@ -8,11 +8,12 @@ use std::rc::Rc;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
-use zz_core::app::find::BarState;
+use zz_core::app::document::LARGE_TEXT_BYTES;
+use zz_core::app::find::{BarState, COUNT_LIMIT};
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
-use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
+use super::super::find_bar::{COUNT_DELAY, PATTERN_ID, REPLACEMENT_ID};
 use super::{
     TABLE, act, keys, message, mode, open, press, primary, selected, summary, table, text,
     text_cursor, without_vim,
@@ -59,6 +60,11 @@ fn count(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (usize, Opt
         let machine = view.find.machine();
         (machine.matches().len(), machine.current())
     })
+}
+
+/// 検索語の入力欄の右端に出している一致の数（`1/3`・`3 matches`）
+fn shown_count(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| view.find.shown_count())
 }
 
 /// 検索語の入力欄の中身と、そこにフォーカスがあるか
@@ -253,6 +259,51 @@ fn next_and_previous_buttons_move_between_matches(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), 3..5);
     click(cx, "previous");
     assert_eq!(selected(&view, cx), 0..2);
+}
+
+/// 一致の数は「何番目/いくつ」。選択が一致から離れたら「いくつ」だけ
+#[gpui_kit::test]
+fn the_count_shows_the_selected_match_among_all(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab ab ab\n", without_vim);
+    find(cx, "ab");
+    click(cx, "next");
+    assert_eq!(shown_count(&view, cx), "2/3");
+    keys(cx, "x");
+    assert_eq!(shown_count(&view, cx), "0 matches");
+}
+
+/// 大きいテキストでは、打っている間は一致を数えない（打ち終わって少し待ってから、裏で数える）。数え終わるまでは
+/// 前に数えた一覧のままで、次・前のボタンは押せる。上限より多ければ、上限まで数えて `+` を付ける。
+/// 一致を選ぶのは数えるのを待たない（上限より後ろの一致も選べる）
+#[gpui_kit::test]
+fn a_large_text_is_counted_after_a_pause_up_to_the_limit(cx: &mut TestAppContext) {
+    let line = "ab\n";
+    let large = line.repeat(LARGE_TEXT_BYTES / line.len() + 1);
+    let (view, cx) = open(cx, "a.txt", &large, without_vim);
+    find(cx, "ab");
+    assert_eq!(selected(&view, cx), 0..2);
+    assert_eq!(count(&view, cx), (0, None), "まだ数えていない");
+    click(cx, "next");
+    assert_eq!(selected(&view, cx), 3..5);
+    cx.executor().advance_clock(COUNT_DELAY);
+    cx.run_until_parked();
+    assert_eq!(count(&view, cx), (COUNT_LIMIT, Some(1)));
+    assert_eq!(shown_count(&view, cx), "2/20000+");
+    // 先頭から前へは、数えた所より後ろの最後の一致へ
+    click(cx, "previous");
+    click(cx, "previous");
+    assert_eq!(selected(&view, cx), large.len() - 3..large.len() - 1);
+    assert_eq!(shown_count(&view, cx), "20000+ matches");
+    // 続けて打っている間は、頼み直すたびに前の数えを捨てる（打ち終わってから 1 回だけ数える）
+    keys(cx, "x");
+    cx.executor().advance_clock(COUNT_DELAY / 2);
+    keys(cx, "y");
+    cx.executor().advance_clock(COUNT_DELAY / 2);
+    cx.run_until_parked();
+    assert_eq!(count(&view, cx).0, COUNT_LIMIT, "まだ前の一覧");
+    cx.executor().advance_clock(COUNT_DELAY);
+    cx.run_until_parked();
+    assert_eq!(shown_count(&view, cx), "0 matches");
 }
 
 /// 閉じたあとも、本文から Cmd-G / Cmd-Shift-G（Linux は Ctrl）で次・前を探せる

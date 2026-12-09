@@ -13,11 +13,17 @@
 //! ボタン。置換欄の Cmd-Enter（Linux は Ctrl-Enter）は何もしない。Esc でバーを閉じる。置き換えても（最後の一致を
 //! 置き換えて、次に選ぶ一致がなくても）フォーカスは置換欄のままで、続けて打てる。
 //!
+//! 一致の数（「2/5」）は、状態機械が頼んだら（[`FindEffect::Count`]）裏で数えて返す（[`FindBarView::count`]）。
+//! 頼み直したら前の数えは捨てる。大きいテキストでは少し待ってから数え始める（打っている間は数えない）。
+//! 数えるのは上限（[`COUNT_LIMIT`]）までで、それより多ければ `20000+` と出す。
+//!
 //! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（効いたか断ったか）は、`find bar:` で始まる debug の
 //! ログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。書くのは件数・行と列・欄やボタンの名前だけで、
 //! 検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が変わって一致を選び直すときは書かない
 
+use std::collections::VecDeque;
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::RopeExt as _;
@@ -30,12 +36,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement, Pixels, Styled, Subscription, TestSupportExt as _, Window, div, px,
+    ParentElement, Pixels, Styled, Subscription, Task, TestSupportExt as _, Window, div, px,
 };
-use zz_core::app::document::Verdict;
-use zz_core::app::find::{BarState, Field, FindBar, FindEffect, FindEvent, FindNotice};
+use zz_core::app::document::{LARGE_TEXT_BYTES, Verdict};
+use zz_core::app::find::{
+    BarState, COUNT_LIMIT, Field, FindBar, FindEffect, FindEvent, FindNotice, count,
+};
 use zz_core::pattern::match_marks::MatchMark;
-use zz_core::pattern::{CaseSensitivity, Direction, PatternKind};
+use zz_core::pattern::{CaseSensitivity, Direction, Pattern, PatternKind};
 use zz_core::text::TextSource;
 use zz_core::vim::ModeKind;
 
@@ -56,6 +64,10 @@ pub(super) const REPLACEMENT_ID: &str = "find-replacement";
 
 /// 入力欄の幅（ウインドウが狭いときは、これより縮む）
 const FIELD_WIDTH: Pixels = px(320.);
+
+/// 大きい（[`LARGE_TEXT_BYTES`] を超える）テキストで、一致を数え始めるまで待つ時間。続けて打っている間は、
+/// 頼み直すたびに前の数えを捨てるので、打ち終わってから 1 回だけ数える
+pub(super) const COUNT_DELAY: Duration = Duration::from_millis(150);
 
 /// 検索バーが [`DocumentView`] に頼むこと（effects as data）。
 ///
@@ -80,6 +92,8 @@ pub(super) struct FindBarView {
     machine: FindBar,
     pattern: Entity<InputState>,
     replacement: Entity<InputState>,
+    /// 裏で一致を数えている仕事（持ち替える・捨てると、前の仕事はやめる）
+    counting: Option<Task<()>>,
 }
 
 impl FindBarView {
@@ -137,6 +151,7 @@ impl FindBarView {
             machine: FindBar::new(),
             pattern,
             replacement,
+            counting: None,
         };
         bar.label_inputs(t, window, cx);
         (bar, subscriptions)
@@ -289,12 +304,20 @@ impl FindBarView {
                 }
                 FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
                 FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
+                FindEffect::Count { generation, query } => {
+                    self.count(generation, query, editor, window, cx);
+                }
             }
+        }
+        // 閉じたら、数えている途中のものはやめる（届いても状態機械が捨てる）
+        if !self.is_open() {
+            self.counting = None;
         }
         bar_effects
     }
 
-    /// [`Self::handle`] の、探す相手（`text`）と選択（`selection`）を渡す版（プレビューは描いた文字で探す）
+    /// [`Self::handle`] の、探す相手（`text`）と選択（`selection`）を渡す版（プレビューは描いた文字で探す）。
+    /// 一致は裏で数えず、その場で `text` を数える（相手は描いた文字で、エディタのテキストではない）
     pub(super) fn handle_in<T: TextSource + ?Sized>(
         &mut self,
         event: FindEvent<'_>,
@@ -304,16 +327,32 @@ impl FindBarView {
         cx: &mut Context<DocumentView>,
     ) -> Vec<FindBarEffect> {
         let mut bar_effects = Vec::new();
+        // 選んだ所（数えた結果を渡すときの選択。一致を選んだら、その一致）
+        let mut selected = selection.clone();
         for effect in self.machine.handle(event, text, selection) {
             match effect {
                 FindEffect::FocusField(field) => self.focus_field(field, window, cx),
                 FindEffect::Beep => {}
-                FindEffect::Select(range) => bar_effects.push(FindBarEffect::Select(range)),
+                FindEffect::Select(range) => {
+                    selected = range.clone();
+                    bar_effects.push(FindBarEffect::Select(range));
+                }
                 FindEffect::Replace { range, text } => {
                     bar_effects.push(FindBarEffect::Replace { range, text });
                 }
                 FindEffect::FocusEditor => bar_effects.push(FindBarEffect::FocusEditor),
                 FindEffect::Notify(notice) => bar_effects.push(FindBarEffect::Notify(notice)),
+                // 探す相手（プレビューの描いた文字）は手元にあるので、その場で数える（裏で数えるのはエディタの
+                // テキストだけ）。数えていたエディタのテキストの一致は、もう要らない
+                FindEffect::Count { generation, query } => {
+                    self.counting = None;
+                    let matches = count(&query, &text.whole(), COUNT_LIMIT);
+                    let counted = FindEvent::Counted {
+                        generation,
+                        matches,
+                    };
+                    let _none = self.machine.handle(counted, text, selected.clone());
+                }
             }
         }
         bar_effects
@@ -322,6 +361,44 @@ impl FindBarView {
     /// 検索語（プレビューの `n` が、まだ何も探していないときにバーを開くのに読む）
     pub(super) fn pattern(&self) -> &str {
         self.machine.pattern()
+    }
+
+    /// 今のテキストで `query` の一致を裏で数え、済んだら `generation` を添えて状態機械に返す
+    /// （[`FindEvent::Counted`]）。前の数えはやめる。大きいテキストでは [`COUNT_DELAY`] 待ってから始める。
+    /// テキストは Rope を持って行き（写さない）、裏で 1 つの文字列にしてから数える
+    fn count(
+        &mut self,
+        generation: u64,
+        query: Pattern,
+        editor: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<DocumentView>,
+    ) {
+        let rope = editor.read(cx).text().clone();
+        let delay = (rope.len() > LARGE_TEXT_BYTES).then_some(COUNT_DELAY);
+        self.counting = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(delay) = delay {
+                cx.background_executor().timer(delay).await;
+            }
+            let matches = cx
+                .background_executor()
+                .spawn(async move {
+                    let _span = crate::instrument::span("find.count");
+                    let mut text = String::with_capacity(rope.len());
+                    for chunk in rope.chunks() {
+                        text.push_str(chunk);
+                    }
+                    count(&query, &text, COUNT_LIMIT)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let counted = FindEvent::Counted {
+                    generation,
+                    matches,
+                };
+                this.send_find(counted, window, cx);
+            });
+        }));
     }
 
     /// 検索語の入力欄に今の検索語を入れ（開くときに選択から検索語を決めたことがある）、`field` の欄に
@@ -382,13 +459,16 @@ impl DocumentView {
         let text = (&self.text_copy, self.document.generation());
         let state_before = self.find.state();
         let logged = LoggedEvent::of(&event);
+        // 1 つ置換なら、置き換えを当てたあとに状態機械へ知らせ、新しいテキストで次の一致を選んでもらう
+        let replacing_one = event == FindEvent::ReplaceCurrent;
         let mut moved = false;
         let mut verdict = Verdict::Allow;
         // 選んだ所（すべて置換したあとのカーソル。ログに書く）
         let mut cursor = None;
         // 置き換えたか（置き換えたあとの一致の数は、テキストが変わった知らせが届いてから数え直すので、まだ古い）
         let mut replaced = false;
-        for effect in self.find.handle(event, &self.editor, text, window, cx) {
+        let mut effects = VecDeque::from(self.find.handle(event, &self.editor, text, window, cx));
+        while let Some(effect) = effects.pop_front() {
             match effect {
                 FindBarEffect::Select(range) => {
                     // Vim の Visual モードから使ったなら、Visual モードの選択は捨てて Normal モードへ（一致を選ぶ。
@@ -409,8 +489,9 @@ impl DocumentView {
                     moved = true;
                 }
                 FindBarEffect::Replace { range, text } => {
-                    // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（置き換えたあとのテキストで探した
-                    // 次の一致を選ぶ・置き換えた数を知らせる）は、置き換えなかったテキストには合わないので当てない
+                    // 読み取り専用なら置き換えない。置き換えのあとに続く依頼（すべて置換のあとのカーソル・置き換えた
+                    // 数の知らせ）は、置き換えなかったテキストには合わないので当てない（1 つ置換なら次の一致も探さない）
+                    let end = range.start + text.len();
                     let change = TextChange::Replace { range, text: &text };
                     if self.change_text(change, window, cx) == Verdict::Block {
                         log::debug!("find bar: replacing refused, the tab is read only");
@@ -420,6 +501,11 @@ impl DocumentView {
                     self.expect_replaced_selection(cx);
                     replaced = true;
                     moved = true;
+                    if replacing_one {
+                        let text = (&self.text_copy, self.document.generation());
+                        let event = FindEvent::Replaced { end };
+                        effects.extend(self.find.handle(event, &self.editor, text, window, cx));
+                    }
                 }
                 FindBarEffect::FocusEditor => self.sync_focus(window, cx),
                 FindBarEffect::Notify(notice) => {
@@ -489,9 +575,10 @@ impl DocumentView {
         }
         let bar = &self.find.machine;
         log::debug!(
-            "find bar: match {} of {} selected at {at}",
+            "find bar: match {} of {}{} selected at {at}",
             bar.current().map_or(0, |current| current + 1),
-            bar.matches().len()
+            bar.matches().len(),
+            if bar.more() { "+" } else { "" }
         );
     }
 
@@ -598,7 +685,8 @@ impl FindBarView {
             return None;
         }
         let bar = &self.machine;
-        let no_matches = bar.matches().is_empty();
+        // 数え直しを待っている間は押せる（押して見つからなければ、そう知らせる）
+        let no_matches = bar.has_no_matches();
         let toggle = |id: &'static str, label: &'static str, tooltip: &'static str, on: bool| {
             Button::new(id)
                 .ghost()
@@ -692,15 +780,32 @@ impl FindBarView {
         )
     }
 
+    /// 検索語の入力欄の右端に出す、一致の数（`2/5`・`5 matches`）。上限まで数えてまだあれば `+` を付ける
+    /// （`2/20000+`・`20000+ matches`）。正規表現が正しくなければ、そのこと。
+    /// 数え直しが届くまでは、前に数えた一覧で数える
+    fn count_label(&self) -> String {
+        let bar = &self.machine;
+        let total = bar.matches().len();
+        match (bar.error(), bar.current(), bar.more()) {
+            (Some(_), _, _) => t("Invalid regular expression").to_string(),
+            (None, Some(current), false) => format!("{}/{total}", current + 1),
+            (None, Some(current), true) => format!("{}/{total}+", current + 1),
+            (None, None, false) => tf!("{} matches", total),
+            (None, None, true) => tf!("{}+ matches", total),
+        }
+    }
+
+    /// 一致の数の表示（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn shown_count(&self) -> String {
+        self.count_label()
+    }
+
     /// 検索語の入力欄。右端に一致の数（正規表現が正しくなければ、そのことを赤で）を出す
     fn render_pattern(&self, cx: &App) -> impl gpui_kit::IntoElement {
         let bar = &self.machine;
         let theme = cx.theme();
-        let count = match (bar.error(), bar.current()) {
-            (Some(_), _) => t("Invalid regular expression").to_string(),
-            (None, Some(current)) => format!("{}/{}", current + 1, bar.matches().len()),
-            (None, None) => tf!("{} matches", bar.matches().len()),
-        };
+        let count = self.count_label();
         let count_color = if bar.error().is_some() {
             theme.danger
         } else {
@@ -752,7 +857,7 @@ enum LoggedEvent {
     /// バーを開いて、検索欄にフォーカスする
     Show,
     ReplaceAll,
-    /// 打つたび・テキストや選択が変わるたびに来るもの（一致を選び直してもログに書かない）
+    /// 打つたび・テキストや選択が変わるたび・数え終わったときに来るもの（一致を選び直してもログに書かない）
     Quiet,
     Other,
 }
@@ -765,7 +870,9 @@ impl LoggedEvent {
             FindEvent::PatternChanged(_)
             | FindEvent::ReplacementChanged(_)
             | FindEvent::TextChanged
-            | FindEvent::SelectionChanged => Self::Quiet,
+            | FindEvent::SelectionChanged
+            | FindEvent::Counted { .. }
+            | FindEvent::Replaced { .. } => Self::Quiet,
             FindEvent::Hide
             | FindEvent::ToggleCaseSensitivity
             | FindEvent::ToggleRegex
