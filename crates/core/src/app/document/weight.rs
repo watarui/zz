@@ -19,6 +19,9 @@
 //! | 色付け（Tree-sitter・正規表現のルール。CSV / TSV の列の色は切らない） | 大きい |
 //!
 //! 行数や平均の行の長さは持たない（それで決まる機能がない）。
+//!
+//! いちばん長い行が [`crate::layout::HUGE_LINE_BYTES`] 以上のファイルは、切っても重いので、開く前に尋ねる
+//! （[`HugeLine`]。尋ねるのは Shell）。
 
 use crate::config::InvisiblesConfig;
 use crate::i18n::Message;
