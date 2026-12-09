@@ -13,7 +13,7 @@
 //! - アプリのショートカットのように OS で違うキーは、手順に `keys.linux = "<C-h>"` と
 //!   `keys.mac = "<D-A-f>"` を書き分ける（[`crate::scene::Keys`]）。読み替えはしない
 //!
-//! 再生器は [`Stroke::press`] で GPUI のキーの形にして、zz のプロセスの中で渡す。逆向き（GPUI のキーの形 →
+//! 再生器は [`SceneKey::press`] で GPUI のキーの形にして、zz のプロセスの中で渡す。逆向き（GPUI のキーの形 →
 //! 書き方）は [`notation`]（入力の記録が、打ったキーを場面に書くときに使う）。
 
 /// 修飾キー（押す順に並べる）
@@ -38,14 +38,14 @@ pub enum Key {
 
 /// 1 打鍵（修飾キーを押したまま、キーを 1 つ押して離す）
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stroke {
+pub struct SceneKey {
     /// 押したままにする修飾キー（[`Modifier`] の順。重なりなし）
     pub modifiers: Vec<Modifier>,
     /// 押すキー
     pub key: Key,
 }
 
-impl Stroke {
+impl SceneKey {
     fn plain(key: Key) -> Self {
         Self {
             modifiers: Vec::new(),
@@ -104,7 +104,7 @@ const MODIFIER_TAPS: &[(&str, Modifier)] = &[
 /// # Errors
 ///
 /// 閉じていない `<`・知らない名前・US 配列で打てない文字があれば、どこがおかしいかを書いた文
-pub fn parse(source: &str) -> Result<Vec<Stroke>, String> {
+pub fn parse(source: &str) -> Result<Vec<SceneKey>, String> {
     let mut strokes = Vec::new();
     let mut rest = source;
     while let Some(c) = rest.chars().next() {
@@ -117,7 +117,7 @@ pub fn parse(source: &str) -> Result<Vec<Stroke>, String> {
                 .push(bracketed(&rest[1..end]).map_err(|error| format!("{error} in {source:?}"))?);
             rest = &rest[end + 1..];
         } else {
-            strokes.push(Stroke::plain(plain_char(c)?));
+            strokes.push(SceneKey::plain(plain_char(c)?));
             rest = &rest[c.len_utf8()..];
         }
     }
@@ -138,7 +138,7 @@ fn plain_char(c: char) -> Result<Key, String> {
 }
 
 /// `<…>` の中
-fn bracketed(inside: &str) -> Result<Stroke, String> {
+fn bracketed(inside: &str) -> Result<SceneKey, String> {
     let mut modifiers = Vec::new();
     let mut name = inside;
     // `X-` の形の前置きを修飾キーとして読む（残りが空になる `-` は、キーの名前として残す）
@@ -160,7 +160,7 @@ fn bracketed(inside: &str) -> Result<Stroke, String> {
         return Err(format!("<{inside}>: a modifier tap cannot take modifiers"));
     }
     modifiers.sort_unstable();
-    Ok(Stroke { modifiers, key })
+    Ok(SceneKey { modifiers, key })
 }
 
 /// `<…>` の中の、前置きを除いた名前
@@ -233,7 +233,7 @@ pub struct KeyPress {
     pub key_char: Option<String>,
 }
 
-impl Stroke {
+impl SceneKey {
     /// US 配列のキーボードで打ったときの形にする（`<` は Shift と `,`、`G` は Shift と `g`）
     #[must_use]
     pub fn press(&self) -> Press {
@@ -296,7 +296,7 @@ const NAMED_NOTATION: &[(&str, &str)] = &[
     ("f12", "F12"),
 ];
 
-/// 打鍵（GPUI のキーの形）を、場面の `keys = "…"` の書き方にする（[`parse`] と [`Stroke::press`] の逆向き）。
+/// 打鍵（GPUI のキーの形）を、場面の `keys = "…"` の書き方にする（[`parse`] と [`SceneKey::press`] の逆向き）。
 ///
 /// 書けるのは、書き方を読んで GPUI の形にしたときに同じ打鍵になるものだけ（US 配列の ASCII の文字・名前のあるキー・
 /// 修飾キーの組・修飾キーだけの 1 打鍵）。書けないもの（ASCII でない文字・F13 以上・知らないキー・修飾キーと
@@ -403,7 +403,7 @@ mod tests {
     use super::*;
 
     fn press(source: &str) -> Vec<Press> {
-        parse(source).unwrap().iter().map(Stroke::press).collect()
+        parse(source).unwrap().iter().map(SceneKey::press).collect()
     }
 
     fn key(modifiers: &[Modifier], key: &str, key_char: Option<&str>) -> Press {
@@ -473,8 +473,8 @@ mod tests {
         assert_eq!(press("<Shift>"), [Press::ModifierTap(Modifier::Shift)]);
     }
 
-    fn with(modifiers: &[Modifier], key: Key) -> Stroke {
-        Stroke {
+    fn with(modifiers: &[Modifier], key: Key) -> SceneKey {
+        SceneKey {
             modifiers: modifiers.to_vec(),
             key,
         }
@@ -485,12 +485,12 @@ mod tests {
         assert_eq!(
             parse("Gg?").unwrap(),
             [
-                Stroke::plain(Key::Char('G')),
-                Stroke::plain(Key::Char('g')),
-                Stroke::plain(Key::Char('?'))
+                SceneKey::plain(Key::Char('G')),
+                SceneKey::plain(Key::Char('g')),
+                SceneKey::plain(Key::Char('?'))
             ]
         );
-        assert_eq!(parse(" ").unwrap(), [Stroke::plain(Key::Named("space"))]);
+        assert_eq!(parse(" ").unwrap(), [SceneKey::plain(Key::Named("space"))]);
         assert_eq!(parse("").unwrap(), []);
     }
 
@@ -499,23 +499,29 @@ mod tests {
         assert_eq!(
             parse("<Space>?").unwrap(),
             [
-                Stroke::plain(Key::Named("space")),
-                Stroke::plain(Key::Char('?'))
+                SceneKey::plain(Key::Named("space")),
+                SceneKey::plain(Key::Char('?'))
             ]
         );
         for enter in ["<CR>", "<cr>", "<Enter>", "<RETURN>"] {
-            assert_eq!(parse(enter).unwrap(), [Stroke::plain(Key::Named("enter"))]);
+            assert_eq!(
+                parse(enter).unwrap(),
+                [SceneKey::plain(Key::Named("enter"))]
+            );
         }
         assert_eq!(
             parse("<Esc>").unwrap(),
-            [Stroke::plain(Key::Named("escape"))]
+            [SceneKey::plain(Key::Named("escape"))]
         );
         assert_eq!(
             parse("<PageDown>").unwrap(),
-            [Stroke::plain(Key::Named("pagedown"))]
+            [SceneKey::plain(Key::Named("pagedown"))]
         );
-        assert_eq!(parse("<F12>").unwrap(), [Stroke::plain(Key::Named("f12"))]);
-        assert_eq!(parse("<lt>").unwrap(), [Stroke::plain(Key::Char('<'))]);
+        assert_eq!(
+            parse("<F12>").unwrap(),
+            [SceneKey::plain(Key::Named("f12"))]
+        );
+        assert_eq!(parse("<lt>").unwrap(), [SceneKey::plain(Key::Char('<'))]);
     }
 
     #[test]
@@ -557,13 +563,13 @@ mod tests {
         assert_eq!(
             parse("<Shift><shift>").unwrap(),
             [
-                Stroke::plain(Key::Modifier(Modifier::Shift)),
-                Stroke::plain(Key::Modifier(Modifier::Shift))
+                SceneKey::plain(Key::Modifier(Modifier::Shift)),
+                SceneKey::plain(Key::Modifier(Modifier::Shift))
             ]
         );
         assert_eq!(
             parse("<Ctrl>").unwrap(),
-            [Stroke::plain(Key::Modifier(Modifier::Control))]
+            [SceneKey::plain(Key::Modifier(Modifier::Control))]
         );
         assert!(parse("<C-Shift>").is_err());
     }
@@ -611,8 +617,11 @@ mod tests {
             let written = notation(&press);
             assert!(written.is_some(), "{source:?} ({press:?}) has no notation");
             let written = written.unwrap();
-            let read_back: Vec<Press> =
-                parse(&written).unwrap().iter().map(Stroke::press).collect();
+            let read_back: Vec<Press> = parse(&written)
+                .unwrap()
+                .iter()
+                .map(SceneKey::press)
+                .collect();
             assert_eq!(read_back, vec![press.clone()], "{source:?} -> {written:?}");
             if !presses.contains(&press) {
                 presses.push(press);

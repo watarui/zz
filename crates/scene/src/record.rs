@@ -1150,7 +1150,7 @@ mod tests {
                         return (played, now, true);
                     };
                     for _ in 0..*repeat {
-                        for stroke in &text.strokes {
+                        for stroke in &text.keys {
                             played.push((now, Played::Key(stroke.press())));
                             now += STROKE_GAP_MS;
                         }

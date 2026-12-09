@@ -204,6 +204,9 @@ const RETIRED: &[(&str, &str)] = &[
     // `VimOption::Wrap`）が使うので表に入れない
     // 改名の残り
     ("TableBinding", "TableMeaning"),
+    // 型の名前 `Stroke` はどの意味でも使わない。この行は行のつなぎ方の意味のもの。キーの意味の `Stroke` の
+    // 行き先は、Vim の割り当てを引くキーが `VimKey`、アプリのショートカットが `ShortcutKey`、場面で送るキーが
+    // `SceneKey`（その欄 `KeyText::strokes` は `keys`）。1 打鍵の意味の小文字の `stroke` と `STROKE_GAP_MS` は残す
     ("Stroke", "JoinKind"),
     ("continued_stroke", "continued_join"),
     ("hinted_keys", "guide_keys"),

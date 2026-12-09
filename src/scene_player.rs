@@ -418,7 +418,7 @@ impl Player {
                 // この OS のキーがなければ場面を止める（飛ばすと、思った画面にならないまま先へ進む）
                 let text = keys.for_os(OS)?;
                 for _ in 0..*repeat {
-                    for stroke in &text.strokes {
+                    for stroke in &text.keys {
                         self.press(&stroke.press())?;
                         self.pass(STROKE_GAP)?;
                     }

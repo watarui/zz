@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 
 use serde::Deserialize;
 
-use crate::keys::{self, Stroke};
+use crate::keys::{self, SceneKey};
 
 /// 既定の画面の大きさ（論理ピクセル）
 pub(crate) const DEFAULT_SIZE: [u32; 2] = [1280, 800];
@@ -246,7 +246,7 @@ pub struct KeyText {
     /// 書いたままの文字列（`result.txt` に出す）
     pub source: String,
     /// 送るキー
-    pub strokes: Vec<Stroke>,
+    pub keys: Vec<SceneKey>,
 }
 
 impl KeyText {
@@ -256,8 +256,10 @@ impl KeyText {
     ///
     /// 書き方が読めないときは、どこがおかしいかを書いた文
     pub fn parse(source: String) -> Result<Self, String> {
-        let strokes = keys::parse(&source)?;
-        Ok(Self { source, strokes })
+        Ok(Self {
+            keys: keys::parse(&source)?,
+            source,
+        })
     }
 }
 
@@ -1259,7 +1261,7 @@ resize = [400, 600]
         assert_eq!(keys(1).for_os(Os::Linux).unwrap().source, "<C-h>");
         let mac = keys(1).for_os(Os::Mac).unwrap().clone();
         assert_eq!(mac.source, "<D-A-f>");
-        assert_eq!(mac.strokes, crate::keys::parse("<D-A-f>").unwrap());
+        assert_eq!(mac.keys, crate::keys::parse("<D-A-f>").unwrap());
         assert_eq!(
             scene.steps[1].describe(),
             "keys linux=\"<C-h>\" mac=\"<D-A-f>\""
