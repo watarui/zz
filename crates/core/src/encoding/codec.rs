@@ -570,8 +570,12 @@ mod tests {
         );
     }
 
-    /// 前の読み書き（読んだバイト列を写して文字列にし、改行を 1 バイトずつ見て調べる。書くときは改行を当てた写しを
-    /// 作り、BOM のあとに写す）。いまの読み書きが、同じ中身・同じバイト列になるかを比べる
+    /// 読み書きの手本。いまの読み書きが、同じ中身・同じバイト列になるかを比べる。
+    ///
+    /// 文字コードの見分け方・BOM の扱い・本文の読み方・文字コードへの直し方（`decode`・`decode_as`・`body`・
+    /// `encode` の後半）は、前の実装（読んだバイト列を写して文字列にし、書くときは BOM のあとに写す）の写し。
+    /// 改行の調べ方（`line_endings`）と書くときの改行ごとの当て方（`encode` の前半）は、前の実装の写しではなく、
+    /// 別の書き方で書き直したもの（同じ書き方の見落としを写さないため）
     mod before {
         use super::super::*;
 
@@ -642,7 +646,7 @@ mod tests {
             }
         }
 
-        /// 改行を頭から 1 つずつ拾う
+        /// 改行を頭から 1 つずつ拾い、拾い終えてから 1 種類か混在かを決める（前の実装の写しではない）
         fn line_endings(raw: &str) -> DetectedLineEndings {
             let mut all = Vec::new();
             let mut rest = raw;
@@ -671,6 +675,8 @@ mod tests {
             encoding: TextEncoding,
             line_endings: &SaveLineEndings,
         ) -> Result<Vec<u8>, EncodeError> {
+            // 改行の当て方: 1 種類のときは前と同じく置き換えるだけ。改行ごとのときは前の実装の写しではなく、`\n` で
+            // 切った 2 つめから、それぞれの前に改行を置く書き方にした
             let converted = match line_endings {
                 SaveLineEndings::Uniform(ending) => text.replace('\n', ending.as_str()),
                 SaveLineEndings::PerLine(endings) => {
@@ -742,28 +748,64 @@ mod tests {
                 .prop_map(|(bom, pieces)| [bom, pieces.concat()].concat())
         }
 
+        /// 読んで書くと、前の読み書き（[`before`]）と同じ中身・1 バイトも違わないバイト列になる。持っている
+        /// バイト列を渡しても、借りたバイト列を渡しても同じに読む
+        fn same_as_before(bytes: &[u8]) -> Result<(), TestCaseError> {
+            let decoded = decode(bytes.to_vec());
+            prop_assert_eq!(&decoded, &decode(bytes));
+            prop_assert_eq!(&decoded, &before::decode(bytes));
+            for encoding in TextEncoding::ALL {
+                let reopened = decode_as(bytes.to_vec(), encoding);
+                prop_assert_eq!(&reopened, &decode_as(bytes, encoding));
+                prop_assert_eq!(&reopened, &before::decode_as(bytes, encoding));
+            }
+            if let Ok(file) = decoded {
+                let line_endings = as_read(&file.line_endings);
+                for encoding in TextEncoding::ALL {
+                    prop_assert_eq!(
+                        encode(&file.text, encoding, &line_endings).map(Cow::into_owned),
+                        before::encode(&file.text, encoding, &line_endings)
+                    );
+                }
+            }
+            Ok(())
+        }
+
+        /// 短いファイルの総当たり: BOM（なし・UTF-8・UTF-16 LE / BE）のあとに、BOM のバイト・改行・NUL・
+        /// 正しくない UTF-8 の頭、それに Shift_JIS / EUC-JP の頭などを 0〜3 バイト並べたもの（約 1 万 7 千通り）。
+        /// 乱数では毎回踏むとは限らない「BOM だけ」「BOM のあとに 1〜2 バイト」「UTF-16 の奇数バイト」
+        /// 「BOM の途中まで」を、毎回すべて比べる
+        #[test]
+        fn short_files_give_the_same_bytes_as_before() {
+            const BYTES: [u8; 16] = [
+                0xEF, 0xBB, 0xBF, 0xFF, 0xFE, b'\r', b'\n', 0x00, b'a', 0x80, 0xC3, 0xE3, 0xF0,
+                0x81, 0xA4, 0x82,
+            ];
+            let boms: [&[u8]; 4] = [&[], &[0xEF, 0xBB, 0xBF], &[0xFF, 0xFE], &[0xFE, 0xFF]];
+            // 長さ 0 から 3 まで。1 つ長いものは、いちばん長いものの後ろに 1 バイト足して作る
+            let mut bodies = vec![Vec::new()];
+            let mut longest: Vec<Vec<u8>> = vec![Vec::new()];
+            for _ in 0..3 {
+                longest = longest
+                    .iter()
+                    .flat_map(|body| BYTES.map(|byte| [body.as_slice(), &[byte]].concat()))
+                    .collect();
+                bodies.extend_from_slice(&longest);
+            }
+            assert_eq!(bodies.len(), 1 + 16 + 16 * 16 + 16 * 16 * 16);
+            for bom in boms {
+                for body in &bodies {
+                    let bytes = [bom, body.as_slice()].concat();
+                    let result = same_as_before(&bytes);
+                    assert!(result.is_ok(), "{bytes:02X?}: {result:?}");
+                }
+            }
+        }
+
         proptest! {
-            /// 読んで書くと、前の読み書き（[`before`]）と同じ中身・1 バイトも違わないバイト列になる。持っている
-            /// バイト列を渡しても、借りたバイト列を渡しても同じに読む
             #[test]
             fn reading_and_writing_give_the_same_bytes_as_before(bytes in file_bytes()) {
-                let decoded = decode(bytes.clone());
-                prop_assert_eq!(&decoded, &decode(bytes.as_slice()));
-                prop_assert_eq!(&decoded, &before::decode(&bytes));
-                for encoding in TextEncoding::ALL {
-                    let reopened = decode_as(bytes.clone(), encoding);
-                    prop_assert_eq!(&reopened, &decode_as(bytes.as_slice(), encoding));
-                    prop_assert_eq!(&reopened, &before::decode_as(&bytes, encoding));
-                }
-                if let Ok(file) = decoded {
-                    let line_endings = as_read(&file.line_endings);
-                    for encoding in TextEncoding::ALL {
-                        prop_assert_eq!(
-                            encode(&file.text, encoding, &line_endings).map(Cow::into_owned),
-                            before::encode(&file.text, encoding, &line_endings)
-                        );
-                    }
-                }
+                same_as_before(&bytes)?;
             }
 
             /// 書くとき、改行コード（1 種類・改行ごと）と文字コードのどの組でも、前の書き方と 1 バイトも違わない
