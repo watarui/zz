@@ -740,6 +740,11 @@ impl Host for MemoryHost {
         Ok(kept)
     }
 
+    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
+        crate::session::kept_text_path(file.path())
+            .filter(|kept| lock(&self.kept_session_texts).contains_key(kept))
+    }
+
     fn load_recent(&self, limit: usize) -> RecentFiles {
         RecentFiles::from_saved(lock(&self.recent).clone(), limit)
     }

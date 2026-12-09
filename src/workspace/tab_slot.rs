@@ -97,10 +97,17 @@ impl Deferred {
                         error
                     ));
                 }
-                Err(TextProblem::Unreadable(error)) => {
-                    log::warn!("the saved text of a tab is missing: {error}");
-                    problem = Some(Self::missing(&mut session_tab));
-                }
+                // 前に壊れていて移した（移したあとで開けなかった・落ちた）なら、移した先を知らせる
+                Err(TextProblem::Unreadable(error)) => match host.kept_session_text_path(file) {
+                    Some(kept) => {
+                        log::warn!("the saved text of a tab was kept aside before: {error}");
+                        problem = Some(Self::damaged(&mut session_tab, None, &kept));
+                    }
+                    None => {
+                        log::warn!("the saved text of a tab is missing: {error}");
+                        problem = Some(Self::missing(&mut session_tab));
+                    }
+                },
                 Err(TextProblem::Damaged(text)) => {
                     log::warn!(
                         "the saved text of a tab is damaged ({} bytes could be read)",
@@ -114,7 +121,7 @@ impl Deferred {
                             error
                         )
                     })?;
-                    problem = Some(Self::damaged(&mut session_tab, &text, &kept));
+                    problem = Some(Self::damaged(&mut session_tab, Some(&text), &kept));
                 }
             }
         }
@@ -149,8 +156,9 @@ impl Deferred {
     }
 
     /// 本文のファイルが壊れていた（`kept` へ移した）タブを、ファイルのタブはディスクのファイルで、無題のタブは
-    /// 読めた所 `text` までで開くようにする。返すのは知らせる文
-    fn damaged(session_tab: &mut SessionTab, text: &str, kept: &Path) -> String {
+    /// 読めた所 `text` までで開くようにする（前に移してあって今は読んでいなければ `None` で、空で開く）。
+    /// 返すのは知らせる文
+    fn damaged(session_tab: &mut SessionTab, text: Option<&str>, kept: &Path) -> String {
         let kept = crate::paths::abbreviate_home(kept);
         match &session_tab.snapshot.location {
             Location::File(path) => {
@@ -163,11 +171,17 @@ impl Deferred {
                 message
             }
             Location::Untitled => {
-                session_tab.text = Some(SessionText::from(text));
-                tf!(
-                    "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in {})",
-                    kept
-                )
+                session_tab.text = Some(SessionText::from(text.unwrap_or_default()));
+                match text {
+                    Some(_) => tf!(
+                        "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in {})",
+                        kept
+                    ),
+                    None => tf!(
+                        "Cannot restore the text of this untitled tab (the saved text was damaged and is kept in {}), so it is empty",
+                        kept
+                    ),
+                }
             }
         }
     }
@@ -567,6 +581,37 @@ mod tests {
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         let kept = "/data/session.broken/o/1-1.txt";
         assert_eq!(host.kept_session_text(kept).as_deref(), Some(&b"edi"[..]));
+        assert_eq!(
+            opening.problem.as_deref(),
+            Some(
+                "Cannot restore the unsaved changes of /w/a.txt (the saved text is damaged and is kept in /data/session.broken/o/1-1.txt), so the file on disk is opened"
+            )
+        );
+    }
+
+    /// 壊れた本文を `session.broken/` へ移したあとで開けなかった・落ちたタブは、次に開くとき本文のファイルが
+    /// ない。移した先にあれば、「ない」でなく移した先を知らせる
+    #[test]
+    fn a_text_kept_aside_before_is_named_instead_of_missing() {
+        let saved = "/data/session/o/1-1.txt";
+        let host = MemoryHost::default()
+            .with_file("/w/a.txt", "on disk\n")
+            .with_session_text(saved, b"me\xffmo");
+        let untitled = filed(Location::Untitled, saved, 9, "me");
+        untitled.opening(&host).unwrap();
+        let opening = untitled.opening(&host).unwrap();
+        assert_eq!(opening.session_tab.text, Some(SessionText::from("")));
+        assert_eq!(
+            opening.problem.as_deref(),
+            Some(
+                "Cannot restore the text of this untitled tab (the saved text was damaged and is kept in /data/session.broken/o/1-1.txt), so it is empty"
+            )
+        );
+        let mut file = filed(Location::File(PathBuf::from("/w/a.txt")), saved, 9, "me");
+        file.session_tab.snapshot.changes = Changes::Unsaved;
+        let opening = file.opening(&host).unwrap();
+        assert_eq!(opening.session_tab.text, None);
+        assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         assert_eq!(
             opening.problem.as_deref(),
             Some(

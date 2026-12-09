@@ -484,6 +484,11 @@ pub fn keep_text_aside(file: &TextFile) -> std::io::Result<PathBuf> {
     store::keep_text_aside(&file.path)
 }
 
+/// 本文のファイルを `session.broken/` へ移してあれば、その場所（[`keep_text_aside`]）
+pub fn kept_text(file: &TextFile) -> Option<PathBuf> {
+    kept_text_path(&file.path).filter(|kept| kept.is_file())
+}
+
 /// 本文のファイル（`<データフォルダ>/session/<持ち分>/<ファイル>`）を移す先
 /// （`<データフォルダ>/session.broken/<持ち分>/<ファイル>`）
 pub fn kept_text_path(path: &Path) -> Option<PathBuf> {

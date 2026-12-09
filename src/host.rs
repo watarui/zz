@@ -128,6 +128,10 @@ pub trait Host: Send + Sync {
     /// 消さない）。返すのは移した先
     fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf>;
 
+    /// セッションに残した本文が `session.broken/` へ移してあれば、その場所（前に壊れていて移した。移していなければ
+    /// `None`）
+    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf>;
+
     /// 最近使ったファイルを読む（ない・読めないときは空）
     fn load_recent(&self, limit: usize) -> RecentFiles;
 
@@ -322,6 +326,10 @@ impl Host for Disk {
 
     fn keep_session_text_aside(&self, file: &TextFile) -> std::io::Result<PathBuf> {
         crate::session::keep_text_aside(file)
+    }
+
+    fn kept_session_text_path(&self, file: &TextFile) -> Option<PathBuf> {
+        crate::session::kept_text(file)
     }
 
     fn load_recent(&self, limit: usize) -> RecentFiles {
