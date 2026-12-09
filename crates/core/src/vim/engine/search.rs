@@ -125,9 +125,11 @@ impl<'t> VimHaystack<'t> {
         let text = if text.ends_with('\n') {
             text
         } else {
-            let mut text = text.into_owned();
-            text.push('\n');
-            Cow::Owned(text)
+            // 番兵の改行の分も先に取る（写してから足すと、足すときにもう 1 回写し直す）
+            let mut owned = String::with_capacity(len + 1);
+            owned.push_str(&text);
+            owned.push('\n');
+            Cow::Owned(owned)
         };
         Self {
             text,
