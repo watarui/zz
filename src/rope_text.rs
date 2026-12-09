@@ -119,22 +119,13 @@ impl Chunked for str {
     }
 }
 
-/// 2 つの Rope が最初に違う位置（`new` のバイトオフセット。文字の途中なら手前の境界）。同じなら `None`。
+/// 2 つのテキスト（Rope か文字列）が最初に違う位置（`new` のバイトオフセット。文字の途中なら手前の境界）。
+/// 同じなら `None`。
 ///
 /// 結果は行ごとに比べる `zz_core::text::first_difference` と同じ。こちらは塊をそのまま比べるので、
 /// 末尾の近くで違う大きなテキストでも、行の数だけ Rope を引かない（元に戻すたびに呼ぶ）。
 /// 両方が共有している塊（片方を写してから編集した、編集の外の塊）は、中身を比べずに同じとみなす
-pub fn first_difference(old: &Rope, new: &Rope) -> Option<usize> {
-    difference(old, new)
-}
-
-/// Rope と文字列が同じテキストか。文字列を Rope にせず、塊を前から順に比べて、違った所で止める
-pub fn same_text(rope: &Rope, text: &str) -> bool {
-    rope.len() == text.len() && difference(rope, text).is_none()
-}
-
-/// [`first_difference`] の中身（`new` は Rope でも文字列でもよい）
-fn difference(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized)) -> Option<usize> {
+fn first_difference(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized)) -> Option<usize> {
     let mut old_chunks = old.front_chunks();
     let mut new_chunks = new.front_chunks();
     let (mut before, mut after): (&[u8], &[u8]) = (&[], &[]);
@@ -172,6 +163,11 @@ fn difference(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized)) -> O
         (before, after) = (before_rest, after_rest);
         offset += shared;
     }
+}
+
+/// Rope と文字列が同じテキストか。文字列を Rope にせず、塊を前から順に比べて、違った所で止める
+pub fn same_text(rope: &Rope, text: &str) -> bool {
+    rope.len() == text.len() && first_difference(rope, text).is_none()
 }
 
 /// 同じ長さのバイト列が同じか。同じ所を指していれば（共有している塊）、中身を比べない
@@ -239,7 +235,7 @@ pub fn diff_patch_str(old: &Rope, new: &str) -> Option<TextPatch> {
 
 /// [`diff_patch`] の中身（`new` は Rope でも文字列でもよい）
 fn patch_between(old: &Rope, new: &(impl Chunked + ?Sized)) -> Option<TextPatch> {
-    let start = difference(old, new)?;
+    let start = first_difference(old, new)?;
     let tail = same_tail(old, new, old.len().min(new.bytes_len()) - start);
     let replacement = new.copy(start..new.bytes_len() - tail);
     TextPatch::new(&RopeText(old), start..old.len() - tail, replacement).ok()

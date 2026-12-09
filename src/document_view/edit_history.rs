@@ -366,6 +366,12 @@ impl EditRecorder {
 
 /// 記録と段の区切り
 impl DocumentView {
+    /// エディタコンポーネントに当てる前に、前と後で同じ頭と末尾を削るほど大きな置き換えか（`bytes` は置き換える
+    /// 範囲と文字列のバイト数の和。[`SHRINK_ABOVE`] より大きい。記録するときに縮めるのと同じ大きさ）
+    pub(super) const fn shrinks_before_applying(bytes: usize) -> bool {
+        bytes > SHRINK_ABOVE
+    }
+
     /// 履歴を今のテキストに追いつかせる（zz が当てた編集を、当てた直後に記録する。エディタコンポーネントが直に書いて
     /// まだ知らせが届いていない編集も、ここで記録する）。記録したなら、それまでに出た変化の知らせは、届いても
     /// 読み飛ばす（差分がなければ、まだ届いていない知らせがあっても、合わせて何も変えない編集なので、届いたら
@@ -551,7 +557,7 @@ impl DocumentView {
         self.editor.update(cx, |state, cx| {
             for patch in replay.patches() {
                 // 大きいパッチは、前と後で同じ頭と末尾を削って当てる（変わらない所まで入れ直させない）
-                let (range, text) = if patch.bytes() > SHRINK_ABOVE {
+                let (range, text) = if Self::shrinks_before_applying(patch.bytes()) {
                     match patch.changed() {
                         Some(changed) => changed,
                         None => continue,

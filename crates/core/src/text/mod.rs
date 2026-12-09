@@ -331,7 +331,7 @@ const COMPARE_BLOCK: usize = 4 * 1024;
 /// 2 つのテキストの、先頭から同じ部分のバイト数（文字の途中では切らない）。
 ///
 /// テキストが外から変わったときに、どこから変わったかを知るのに使う（その場所へカーソルを付いていかせる）。
-/// 大きなテキストの全体どうしも比べるので、[`COMPARE_BLOCK`] ずつ比べる
+/// 大きなテキストの全体どうしも比べるので、4 KiB の塊ずつ比べる
 #[must_use]
 pub fn common_prefix(a: &str, b: &str) -> usize {
     let mut len = same_head(a.as_bytes(), b.as_bytes());
@@ -343,7 +343,7 @@ pub fn common_prefix(a: &str, b: &str) -> usize {
     len
 }
 
-/// 2 つのテキストの、末尾から同じ部分のバイト数（文字の途中では切らない）。[`COMPARE_BLOCK`] ずつ比べる
+/// 2 つのテキストの、末尾から同じ部分のバイト数（文字の途中では切らない）。4 KiB の塊ずつ比べる
 #[must_use]
 pub fn common_suffix(a: &str, b: &str) -> usize {
     let mut len = same_tail(a.as_bytes(), b.as_bytes());

@@ -691,7 +691,7 @@ fn a_whole_text_replacement_applies_only_the_change(cx: &mut TestAppContext) {
     let edits = watch_edits(&view, cx);
     let mut replaced = initial.clone();
     let at = initial.len() / 2;
-    replaced.replace_range(at..at + 1, "X");
+    replaced.replace_range(at..=at, "X");
     replace(&view, cx, 0..initial.len(), &replaced);
     assert_eq!(text(&view, cx), replaced);
     assert_eq!(selected(&view, cx), replaced.len()..replaced.len());

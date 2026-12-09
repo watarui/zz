@@ -20,7 +20,6 @@
 use zz_core::text::TextSource as _;
 use zz_core::text::history::SavedLines;
 
-use super::edit_history::SHRINK_ABOVE;
 use crate::rope_text::{RopeText, diff_patch, diff_patch_str};
 use std::ops::Range;
 
@@ -492,7 +491,7 @@ impl DocumentView {
                     // 変化を読み直しのものとして待っているので（そのテキストを保存したものにする）、変化を 1 回配る
                     // （版は変わらないので、配った版を忘れてから）
                     self.history.forget_distributed();
-                    cx.defer_in(window, |this, window, cx| this.text_changed(window, cx));
+                    cx.defer_in(window, Self::text_changed);
                 }
             }
             TextChange::Action(action) => {
@@ -510,8 +509,8 @@ impl DocumentView {
     /// 保存する行）。カーソルは置き換えた文字列の後ろ。
     ///
     /// 何も変わらないなら、エディタコンポーネントには当てない（カーソルだけ置く）。頼んだ範囲と文字列が大きければ
-    /// （[`SHRINK_ABOVE`] より）、前と後で同じ頭と末尾を削った所だけを当てる（全体を置き換える頼みで数文字しか
-    /// 変わらなくても、全文を入れ直させない）。記録するのは頼んだ置き換え
+    /// （[`Self::shrinks_before_applying`]）、前と後で同じ頭と末尾を削った所だけを当てる（全体を置き換える頼みで
+    /// 数文字しか変わらなくても、全文を入れ直させない）。記録するのは頼んだ置き換え
     fn replace_text(
         &mut self,
         range: Range<usize>,
@@ -532,7 +531,7 @@ impl DocumentView {
             let _span = crate::instrument::span("editor.replace");
             match &patch {
                 Some(patch) if patch.is_noop() => {}
-                Some(patch) if range.len() + text.len() > SHRINK_ABOVE => {
+                Some(patch) if Self::shrinks_before_applying(range.len() + text.len()) => {
                     if let Some((changed, replacement)) = patch.changed() {
                         state.set_selected_range(changed, cx);
                         state.replace(replacement.to_string(), window, cx);
