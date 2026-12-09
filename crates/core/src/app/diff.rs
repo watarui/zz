@@ -271,6 +271,12 @@ impl Listing {
         &self.lines
     }
 
+    /// テキストと行ごとの情報に分ける（画面に渡すときに写さない。行の数は全行で 100 万を超える）
+    #[must_use]
+    pub fn into_parts(self) -> (String, Vec<LineInfo>) {
+        (self.text, self.lines)
+    }
+
     fn push(&mut self, kind: LineKind, old: Option<usize>, new: Option<usize>, text: &str) {
         self.push_with(kind, old, new, text, &[]);
     }

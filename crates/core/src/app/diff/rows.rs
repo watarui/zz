@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use super::{LineInfo, LineKind};
+use crate::text::TextSource;
 use crate::transform::line_diff::DiffSide;
 
 /// 比べたテキストの中の行（1 始まり）。一覧を作り直しても（並べ方・範囲を切り替えても）同じ行を指す
@@ -146,48 +147,52 @@ fn is_marker(line: &LineInfo) -> bool {
 ///
 /// `pieces` は一覧のテキスト（`text`）の範囲。1 つなら、その範囲の行のうち写さない行を除いて改行でつなぎ直す
 /// （範囲の終わりが省略の行の頭なら、その手前の改行は残す）。2 つ以上なら矩形の選択の行ごとの範囲で、
-/// 写さない行のものを除いて改行でつなぐ
+/// 写さない行のものを除いて改行でつなぐ。
+///
+/// 読むのは範囲にかかる行だけ（一覧は全行で数十 MB になるので、写すたびに全体を読まない）
 #[must_use]
-pub fn copy_text(text: &str, lines: &[LineInfo], pieces: &[Range<usize>]) -> String {
-    let starts: Vec<usize> = std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-        .collect();
-    let line_of = |offset: usize| {
-        starts
-            .partition_point(|&start| start <= offset)
-            .saturating_sub(1)
-    };
+pub fn copy_text(text: &impl TextSource, lines: &[LineInfo], pieces: &[Range<usize>]) -> String {
     let marker = |line: usize| lines.get(line).is_some_and(is_marker);
     let [range] = pieces else {
         return pieces
             .iter()
-            .filter(|piece| !marker(line_of(piece.start)))
-            .map(|piece| text.get(piece.clone()).unwrap_or_default())
+            .filter(|piece| !marker(text.line_of(piece.start)))
+            .map(|piece| text.slice(piece.clone()))
             .collect::<Vec<_>>()
             .join("\n");
     };
-    let mut kept = Vec::new();
-    for (line, &start) in starts.iter().enumerate().skip(line_of(range.start)) {
-        if start > range.end {
-            break;
-        }
-        let content_end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
-        let segment = text
-            .get(start.max(range.start)..content_end.min(range.end))
+    let end = range.end.min(text.len());
+    let mut copied = String::new();
+    let mut first = true;
+    for line in text.line_of(range.start.min(end))..=text.line_of(end) {
+        let start = text.line_start(line);
+        let content = text.line(line);
+        let content_end = start + content.len();
+        let segment = content
+            .get(range.start.saturating_sub(start)..content_end.min(end).saturating_sub(start))
             .unwrap_or_default();
         // 写さない行でも、範囲が行の頭（または行末）にかかるだけなら、行の区切りとして残す
         let touches_only = segment.is_empty() && content_end > start;
         if !marker(line) || touches_only {
-            kept.push(segment);
+            if !first {
+                copied.push('\n');
+            }
+            copied.push_str(segment);
+            first = false;
         }
     }
-    kept.join("\n")
+    copied
 }
 
 /// Vim でヤンクした文字列（`text` は一覧のテキスト、`from` はヤンクした範囲）から、写さない行（[`copy_text`]）を除く。
 /// 行単位のヤンク（範囲の文字列の末尾に改行を足したもの）なら、除いたあとも末尾を改行にそろえる
 #[must_use]
-pub fn copy_yanked(text: &str, lines: &[LineInfo], yanked: &str, from: &[Range<usize>]) -> String {
+pub fn copy_yanked(
+    text: &impl TextSource,
+    lines: &[LineInfo],
+    yanked: &str,
+    from: &[Range<usize>],
+) -> String {
     let mut copied = copy_text(text, lines, from);
     let linewise = matches!(from, [range] if yanked.len() > range.len());
     if linewise && !copied.is_empty() && !copied.ends_with('\n') {
@@ -203,12 +208,18 @@ mod tests {
     use super::*;
     use crate::app::diff::{Diff, DiffInput, DiffLayout, DiffScope, Listing, Listings};
     use crate::i18n::UiLanguage;
+    use crate::text::StringText;
 
     fn side(text: &str) -> DiffInput {
         DiffInput {
             title: String::new(),
             text: Arc::from(text),
         }
+    }
+
+    /// 一覧のテキストを、写すときに読むテキスト（エディタコンポーネントの Rope の代わり）にする
+    fn source(text: &str) -> StringText {
+        StringText::new(text)
     }
 
     /// その並べ方・範囲・向きの一覧（上下なら 1 つ、左右なら左と右）
@@ -320,13 +331,17 @@ mod tests {
         let unified = listings(&old, &new, DiffLayout::Unified, DiffScope::Changes, false);
         let listing = &unified[0];
         let all = 0..listing.text().len();
-        let copied = copy_text(listing.text(), listing.lines(), &[all]);
+        let copied = copy_text(&source(listing.text()), listing.lines(), &[all]);
         assert!(!copied.contains('⋯'), "{copied}");
         assert_eq!(copied.lines().count(), listing.lines().len() - 3);
         // 左右の左（変更前）を全部写すと、変更前のテキストそのもの
         let split = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
         let left = &split[0];
-        let copied = copy_text(left.text(), left.lines(), &piece(0..left.text().len()));
+        let copied = copy_text(
+            &source(left.text()),
+            left.lines(),
+            &piece(0..left.text().len()),
+        );
         assert_eq!(format!("{copied}\n"), old);
     }
 
@@ -344,13 +359,13 @@ mod tests {
         let text = listing.text();
         let end = text.find('⋯').expect("省略の行がある");
         assert_eq!(
-            copy_text(text, listing.lines(), &piece(0..end)),
+            copy_text(&source(text), listing.lines(), &piece(0..end)),
             "a\nx\nb\nc\nd\n"
         );
         // 行単位のヤンクは末尾を改行にそろえる
         assert_eq!(
             copy_yanked(
-                text,
+                &source(text),
                 listing.lines(),
                 "a\nx\nb\nc\nd\n⋯ 2 lines\n",
                 &piece(0..text.len())
@@ -358,7 +373,7 @@ mod tests {
             "a\nx\nb\nc\nd\n"
         );
         assert_eq!(
-            copy_yanked(text, listing.lines(), "a\n", &piece(0..2)),
+            copy_yanked(&source(text), listing.lines(), "a\n", &piece(0..2)),
             "a\n"
         );
     }
@@ -376,7 +391,10 @@ mod tests {
         // 左: `a` `b` `(空き)`
         assert_eq!(left.text(), "a\nb\n");
         let pieces = [0..1, 2..3, 4..4];
-        assert_eq!(copy_text(left.text(), left.lines(), &pieces), "a\nb");
+        assert_eq!(
+            copy_text(&source(left.text()), left.lines(), &pieces),
+            "a\nb"
+        );
     }
 
     /// 最後の改行の有無だけが違っても、全行の左右の片側を写すと、比べたテキストそのもの
@@ -386,13 +404,13 @@ mod tests {
         for (old, new) in [("a\n", "a"), ("\nb\n", "\nb"), ("a", "a\n")] {
             let split = listings(old, new, DiffLayout::Split, DiffScope::All, false);
             assert_eq!(split.len(), 2, "{old:?} {new:?}");
-            for (listing, source) in split.iter().zip([old, new]) {
+            for (listing, compared) in split.iter().zip([old, new]) {
                 let copied = copy_text(
-                    listing.text(),
+                    &source(listing.text()),
                     listing.lines(),
                     &piece(0..listing.text().len()),
                 );
-                let expected = source.strip_suffix('\n').unwrap_or(source);
+                let expected = compared.strip_suffix('\n').unwrap_or(compared);
                 assert_eq!(copied, expected, "{old:?} {new:?} {:?}", listing.text());
             }
         }
@@ -410,12 +428,12 @@ mod tests {
         assert_eq!(change_starts(listing.lines()), [2]);
         let all = piece(0..listing.text().len());
         assert_eq!(
-            copy_text(listing.text(), listing.lines(), &all),
+            copy_text(&source(listing.text()), listing.lines(), &all),
             "x\na\nb\nb"
         );
         let yanked = format!("{}\n", listing.text());
         assert_eq!(
-            copy_yanked(listing.text(), listing.lines(), &yanked, &all),
+            copy_yanked(&source(listing.text()), listing.lines(), &yanked, &all),
             "x\na\nb\nb\n"
         );
         // 印だけを写しても空
@@ -424,7 +442,10 @@ mod tests {
             .find("No newline")
             .map_or(0..0, |at| at..listing.text().len());
         assert!(!marker.is_empty());
-        assert_eq!(copy_text(listing.text(), listing.lines(), &[marker]), "");
+        assert_eq!(
+            copy_text(&source(listing.text()), listing.lines(), &[marker]),
+            ""
+        );
 
         // 印の行の場所は、並べ方・範囲を切り替えても、向きを逆にしても印の行
         let anchor = anchor_at(&sides(&unified), 4);
@@ -511,21 +532,91 @@ mod tests {
             // 変更がなければ一覧は空
             proptest::prop_assume!(old != new);
             let split = listings(&old, &new, DiffLayout::Split, DiffScope::All, false);
-            for (listing, source) in split.iter().zip([&old, &new]) {
-                let copied = copy_text(listing.text(), listing.lines(), &piece(0..listing.text().len()));
-                let expected = source.strip_suffix('\n').unwrap_or(source);
+            for (listing, compared) in split.iter().zip([&old, &new]) {
+                let copied = copy_text(&source(listing.text()), listing.lines(), &piece(0..listing.text().len()));
+                let expected = compared.strip_suffix('\n').unwrap_or(compared);
                 proptest::prop_assert_eq!(copied.as_str(), expected);
             }
         }
+
+        /// 範囲にかかる行だけを読んで写しても、一覧の全体の行頭を数えてから写したときと同じ
+        /// （1 つの範囲でも、矩形の選択の行ごとの範囲でも。どの並べ方・範囲・向きでも）
+        #[test]
+        fn copying_reads_only_the_lines_of_the_range(
+            old in "[ab\n]{0,24}",
+            new in "[ab\n]{0,24}",
+            split: bool,
+            all: bool,
+            reversed: bool,
+            ends in proptest::collection::vec(proptest::num::usize::ANY, 2..6),
+        ) {
+            let layout = if split { DiffLayout::Split } else { DiffLayout::Unified };
+            let scope = if all { DiffScope::All } else { DiffScope::Changes };
+            for listing in listings(&old, &new, layout, scope, reversed) {
+                let text = listing.text();
+                // 一覧の中の範囲（文字はどれも 1 バイト）。始まりと終わりの組を順に
+                let mut ends: Vec<usize> = ends.iter().map(|end| end % (text.len() + 1)).collect();
+                ends.sort_unstable();
+                let pieces: Vec<Range<usize>> = ends.as_chunks::<2>().0.iter().map(|&[start, end]| start..end).collect();
+                for pieces in [&pieces[..1], &pieces[..]] {
+                    proptest::prop_assert_eq!(
+                        copy_text(&source(text), listing.lines(), pieces),
+                        copy_text_counting_all(text, listing.lines(), pieces)
+                    );
+                }
+            }
+        }
+    }
+
+    /// 一覧の全体の行頭を数えてから写す（範囲にかかる行だけを読む前の作り。答え合わせ用）
+    fn copy_text_counting_all(text: &str, lines: &[LineInfo], pieces: &[Range<usize>]) -> String {
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let line_of = |offset: usize| {
+            starts
+                .partition_point(|&start| start <= offset)
+                .saturating_sub(1)
+        };
+        let marker = |line: usize| lines.get(line).is_some_and(is_marker);
+        let [range] = pieces else {
+            return pieces
+                .iter()
+                .filter(|piece| !marker(line_of(piece.start)))
+                .map(|piece| text.get(piece.clone()).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n");
+        };
+        let mut kept = Vec::new();
+        for (line, &start) in starts.iter().enumerate().skip(line_of(range.start)) {
+            if start > range.end {
+                break;
+            }
+            let content_end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
+            let segment = text
+                .get(start.max(range.start)..content_end.min(range.end))
+                .unwrap_or_default();
+            let touches_only = segment.is_empty() && content_end > start;
+            if !marker(line) || touches_only {
+                kept.push(segment);
+            }
+        }
+        kept.join("\n")
     }
 
     /// 文字単位のヤンクは写した文字列のまま、行単位のヤンク（末尾に改行を足したもの）は末尾を改行にそろえる
     #[test]
     fn copy_yanked_ends_with_a_newline_only_for_a_linewise_yank() {
         let text = "ab\ncd";
-        assert_eq!(copy_yanked(text, &[], "ab", &piece(0..2)), "ab");
-        assert_eq!(copy_yanked(text, &[], "b\nc", &piece(1..4)), "b\nc");
-        assert_eq!(copy_yanked(text, &[], "ab\n", &piece(0..2)), "ab\n");
+        assert_eq!(copy_yanked(&source(text), &[], "ab", &piece(0..2)), "ab");
+        assert_eq!(
+            copy_yanked(&source(text), &[], "b\nc", &piece(1..4)),
+            "b\nc"
+        );
+        assert_eq!(
+            copy_yanked(&source(text), &[], "ab\n", &piece(0..2)),
+            "ab\n"
+        );
     }
 
     /// 一覧にない行（省略の中でもない）は、次の行。前に省略の行があっても、間に番号の付いた行があればそこへは戻らない

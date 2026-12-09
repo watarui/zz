@@ -518,7 +518,7 @@ fn build(
     cx: &mut Context<DiffView>,
 ) -> Option<(DiffBody, Vec<Subscription>)> {
     let mut listing_view =
-        |listing: &zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
+        |listing: zz_core::app::diff::Listing, wrap: bool, cx: &mut Context<DiffView>| {
             let (config, host) = (config.clone(), host.clone());
             cx.new(|cx| DocumentView::diff_listing(config, host, listing, wrap, window, cx))
         };
@@ -546,13 +546,13 @@ fn build(
                 let bytes = listing.text().len();
                 log::debug!("large text: diff listing without soft wrap ({bytes} bytes)");
             }
-            let view = listing_view(&listing, wrap, cx);
+            let view = listing_view(listing, wrap, cx);
             let subscriptions = vec![relay(&view, cx)];
             (DiffBody::Unified { view, size }, subscriptions)
         }
         Listings::Split { left, right } => {
-            let left = listing_view(&left, false, cx);
-            let right = listing_view(&right, false, cx);
+            let left = listing_view(left, false, cx);
+            let right = listing_view(right, false, cx);
             // ステータスバーは左右で 1 本にして、フォーカスのある側のものを下に出す
             for view in [&left, &right] {
                 view.update(cx, DocumentView::delegate_status_bar);

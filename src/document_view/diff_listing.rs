@@ -140,31 +140,27 @@ impl DocumentView {
     /// 差分の一覧を見せる画面（読み取り専用。保存も復元もしない）。
     ///
     /// 折り返すか（`wrap`）は作るときに決めて、エディタコンポーネントにも作るときに渡す。作ったあと最初に配置する
-    /// 前に [`Self::set_soft_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）
+    /// 前に [`Self::set_soft_wrap`] で折り返すと、エディタコンポーネントは幅 0 で全文を折り返す（大きい差分で画面が止まる）。
+    ///
+    /// 一覧は受け取って、行ごとの情報をそのまま持つ（写さない。全行の一覧は 100 万行を超える）
     pub fn diff_listing(
         config: AppConfig,
         host: std::sync::Arc<dyn crate::host::Host>,
-        listing: &Listing,
+        listing: Listing,
         wrap: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(
-            config,
-            host,
-            Document::diff_listing(wrap, listing.text()),
-            listing.text().into(),
-            window,
-            cx,
-        );
+        let (text, lines) = listing.into_parts();
+        let document = Document::diff_listing(wrap, &text);
+        let mut this = Self::new(config, host, document, text.into(), window, cx);
         // 変わった所の色づけと、行ごとの情報（行の数と変わった所の数に比例する）
         let _span = crate::instrument::span("diff.marks");
         let (added, removed) = {
             let theme = cx.theme();
             (theme.success.opacity(0.4), theme.danger.opacity(0.4))
         };
-        let marks: Vec<_> = listing
-            .lines()
+        let marks: Vec<_> = lines
             .iter()
             .flat_map(|line| {
                 let color = if line.kind == LineKind::Added {
@@ -183,10 +179,10 @@ impl DocumentView {
             state.create_range_decorations_collection(marks, cx)
         });
         this.body = Body::DiffListing(DiffMarks {
-            lines: listing.lines().into(),
-            changes: change_starts(listing.lines()),
-            old_digits: digits(listing.lines().iter().map(|line| line.old)),
-            new_digits: digits(listing.lines().iter().map(|line| line.new)),
+            changes: change_starts(&lines),
+            old_digits: digits(lines.iter().map(|line| line.old)),
+            new_digits: digits(lines.iter().map(|line| line.new)),
+            lines: lines.into(),
             _marks: marks,
         });
         // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号を消す
@@ -321,12 +317,14 @@ impl DocumentView {
         self.body.diff_marks().map_or(&[], DiffMarks::changes)
     }
 
-    /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）
+    /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）。
+    /// 一覧はエディタコンポーネントのテキストから、範囲にかかる行だけを読む
     pub(super) fn listing_copy(&self, text: String, from: &[Range<usize>], cx: &App) -> String {
         let Some(diff_marks) = self.body.diff_marks() else {
             return text;
         };
-        copy_yanked(&self.text(cx), &diff_marks.lines, &text, from)
+        let listing = RopeText(self.editor.read(cx).text());
+        copy_yanked(&listing, &diff_marks.lines, &text, from)
     }
 
     /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
@@ -344,7 +342,11 @@ impl DocumentView {
         if pieces.iter().all(Range::is_empty) {
             return false;
         }
-        let copied = copy_text(&self.text(cx), &diff_marks.lines, &pieces);
+        let copied = copy_text(
+            &RopeText(self.editor.read(cx).text()),
+            &diff_marks.lines,
+            &pieces,
+        );
         cx.write_to_clipboard(ClipboardItem::new_string(copied));
         true
     }
