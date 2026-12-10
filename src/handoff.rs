@@ -8,6 +8,8 @@
 //!   1 行を期限なしに待つ
 //! - 渡し役は、ログ・計装・設定・セッション（`lock` も）・使用回数に触れる前に終わる。ログを始めると、動いている
 //!   zz のログを送ってしまうため。端末に出す文は英語だけ（設定を読まないので、言語が分からない）
+//! - 動いている zz がいなくて、Linux の端末から起動したときは、端末から離れた zz を起こし直して（[`detach`]）
+//!   プロンプトを返す。`wait` の頼みは、起こした zz に渡し直して待つ（[`follow`]）
 //!
 //! このファイルが使うのは std と `zz_core::cli` と `crate::paths` だけ（GPUI・smol・ログを使わない。テストが
 //! ソースを読んで見張る）。あとで軽い実行ファイルに分けるときは、このファイルと `paths` を移す。
@@ -16,14 +18,16 @@ pub mod listen;
 #[cfg(test)]
 mod tests;
 
-use std::io::{BufRead, BufReader, Read as _, Write as _};
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, IsTerminal as _, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use zz_core::cli::Wait;
 use zz_core::cli::handoff::{self, Handoff, Reply, WaitOutcome};
+use zz_core::cli::{Terminal, Wait};
 
 /// 受け口のソケットの名前（[`crate::paths::runtime_dir`] の中）。開発のビルドは別の名前にして、`cargo run` の zz と
 /// 入れてある zz が頼みを取り合わないようにする
@@ -39,6 +43,9 @@ pub const ACCEPT_LIMIT: Duration = Duration::from_secs(5);
 /// 受け口の持ち主になれなかった（同時に起動したほかの zz が `lock` をつかんだ）とき、その zz が受け口を開くのを
 /// 待って渡し直す時間
 pub const RACE_LIMIT: Duration = Duration::from_secs(3);
+
+/// 端末から離して起こした zz が受け口を開くのを待って、`wait` の頼みを渡し直す時間
+pub const DETACHED_LIMIT: Duration = Duration::from_secs(10);
 
 /// つなぎ直す間
 const RETRY_GAP: Duration = Duration::from_millis(20);
@@ -70,6 +77,8 @@ pub enum Failure {
     Unopened,
     /// タブを閉じる前に切れた（zz が落ちた・終了の途中だった。`wait`）
     Cut,
+    /// 端末から離して起こした zz が、受け口を開かなかった（起動に失敗した。`wait`）
+    NotStarted,
 }
 
 impl Failure {
@@ -81,6 +90,9 @@ impl Failure {
             Self::NoAnswer => "the running zz did not answer",
             Self::Unopened => "the running zz could not open the files",
             Self::Cut => "the running zz quit before the tabs were closed",
+            Self::NotStarted => {
+                "the zz started in the background did not answer (run with --foreground to see why)"
+            }
         }
     }
 }
@@ -105,6 +117,45 @@ pub fn deliver_within(dir: &Path, handoff: &Handoff, limit: Duration) -> Result<
             Err(NoListener) if Instant::now() < deadline => std::thread::sleep(RETRY_GAP),
             given => return given,
         }
+    }
+}
+
+/// 端末から離すか: Linux の入れてある zz を、`--foreground` なしで端末から起動したとき（標準入力が端末）。
+/// デスクトップからの起動・開発のビルド・macOS は今までどおり離さない
+#[must_use]
+pub fn detaches(terminal: Terminal) -> bool {
+    cfg!(target_os = "linux")
+        && !cfg!(debug_assertions)
+        && terminal == Terminal::Detach
+        && io::stdin().is_terminal()
+}
+
+/// 端末から離れた zz を起こす（自分の実行ファイルを、`--foreground` と元の引数 `arguments` で）。標準入出力は
+/// 端末につながず、新しいプロセスグループに入れる（端末の Ctrl-C が届かない）。起こした zz は待たない
+///
+/// # Errors
+/// 自分の実行ファイルが分からない・起こせないとき
+pub fn detach(arguments: &[OsString]) -> io::Result<()> {
+    Command::new(std::env::current_exe()?)
+        .arg("--foreground")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
+/// 端末から離れた zz を起こしたあと: 待たない頼みは、それで終わり（ファイルは引数で渡してある。起こした zz が
+/// 起動に失敗しても気づかない）。`wait` の頼みは、その zz が受け口を開くのを [`DETACHED_LIMIT`] まで待って同じ
+/// 頼みを渡し、タブを閉じるまで待つ（その zz は引数でもう開いているので、タブを選んで待つ）
+#[must_use]
+pub fn follow(dir: &Path, handoff: &Handoff) -> Given {
+    match handoff.wait {
+        Wait::No => Given::Done,
+        Wait::UntilClosed => deliver_within(dir, handoff, DETACHED_LIMIT)
+            .unwrap_or(Given::Failed(Failure::NotStarted)),
     }
 }
 

@@ -251,6 +251,29 @@ fn deliver_within_waits_for_the_listener_to_open() {
     assert!(arrivals.recv_timeout(ARRIVAL).is_ok());
 }
 
+/// 端末から離した zz を起こしたあと: 待たない頼みはつながずに終わる。`wait` の頼みは、その zz が受け口を開くのを
+/// 待って渡し直し、閉じた返事で終わる
+#[test]
+fn after_detaching_only_a_wait_is_handed_again() {
+    let folder = Folder::new("follow");
+    assert_eq!(
+        follow(&folder.0, &handoff(Wait::No, &["/w/a"])),
+        Given::Done
+    );
+    let dir = folder.0.clone();
+    let opener = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let (claim, arrivals) = listen(&dir);
+        let arrival = arrivals.recv_timeout(ARRIVAL).expect("the wait arrives");
+        arrival.answer.send(WaitOutcome::Closed);
+        (claim, arrival.handoff)
+    });
+    let sent = handoff(Wait::UntilClosed, &["/w/a"]);
+    assert_eq!(follow(&folder.0, &sent), Given::Done);
+    let (_claim, received) = opener.join().expect("the listener opens");
+    assert_eq!(received, sent);
+}
+
 /// 受け口のフォルダは本人だけが入れ、ソケットは本人だけがつなげる
 #[test]
 fn the_socket_is_only_for_its_owner() {
