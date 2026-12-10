@@ -1,7 +1,9 @@
-//! 1 行を、レコードとして読む: 桁の対応表（[`LineColumns`]）と、行の種類・カーソルの項目・項目の置き換え。
+//! 1 行を、レコードとして読む: 桁の対応表（[`LineColumns`]）と、行の種類・カーソルの項目・項目の並びと値・
+//! 項目の置き換え。
 //!
 //! 行（`\n` を含まない、LF にそろえた UTF-8 の文字列）の文字ごとに「UTF-8 のオフセット・始まりの桁」を 1 度だけ
-//! 求め、行の種類（[`LineColumns::classify`]）・位置の項目（[`LineColumns::field_at`]）・項目の置き換え
+//! 求め、行の種類（[`LineColumns::classify`]）・位置の項目（[`LineColumns::field_at`]）・項目の並び
+//! （[`LineColumns::fields`]）と値（[`LineColumns::value`]）・字の桁（[`LineColumns::column_of`]）・項目の置き換え
 //! （[`LineColumns::fill`]）はどれもこの表から引く（同じ行を何度も符号化しない）。
 //!
 //! 文字の幅は、ファイルの文字コードで実際に符号化して数える（「全角は 2」のような決まりは書かない。半角カナは
@@ -60,6 +62,31 @@ pub struct FieldAt<'a> {
 pub enum RecordArea<'a> {
     Field(&'a RecordField),
     Unnamed,
+}
+
+/// 項目の値（[`LineColumns::value`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldValue<'a> {
+    /// 行が短くて項目の終わりに届かない・字が項目の端をまたぐ（値として読めない）
+    Incomplete,
+    /// `values` を書いていない項目の中身
+    Plain(&'a str),
+    /// `values` にある値と、その意味
+    Known { text: &'a str, meaning: &'a str },
+    /// `values` にない値
+    Unknown(&'a str),
+}
+
+/// 行の中の項目 1 つ（[`LineColumns::fields`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldOnLine<'a> {
+    /// 種類の中での番号（桁の順。0 から）。色の偶数・奇数はこれで決める
+    pub index: usize,
+    pub field: &'a RecordField,
+    /// 行の中の UTF-8 の範囲（[`FieldAt::offsets`] と同じ決め方: 始まりの桁が項目の中にある文字。行が短ければ
+    /// 行末までで、空のこともある）
+    pub offsets: Range<usize>,
+    pub value: FieldValue<'a>,
 }
 
 /// 項目の置き換え（[`LineColumns::fill`]）: 行の中の UTF-8 の範囲を `text` にする
@@ -187,6 +214,59 @@ impl<'a> LineColumns<'a> {
             columns,
             offsets: self.offset_from(columns.start())..self.offset_from(columns.end()),
         })
+    }
+
+    /// 行の項目（桁の順。名前のない所は入れない）。行が短くて届かない項目も、空の範囲で入れる。行の種類が
+    /// 分からなければ空
+    #[must_use]
+    pub fn fields(&self) -> Vec<FieldOnLine<'a>> {
+        let Some(kind) = self.classify() else {
+            return Vec::new();
+        };
+        kind.fields()
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let span = field.span();
+                FieldOnLine {
+                    index,
+                    field,
+                    offsets: self.offset_from(span.start())..self.offset_from(span.end()),
+                    value: self.value(field),
+                }
+            })
+            .collect()
+    }
+
+    /// 項目の値。`values` を引くときの比べ方は、行の種類の条件と同じ（バイトで数えるなら符号化したバイト列で
+    /// 比べるので、文字コードが Shift_JIS なら `¥` も `\` も同じ値。文字で数えるなら書いた字のまま）
+    #[must_use]
+    pub fn value(&self, field: &'a RecordField) -> FieldValue<'a> {
+        let span = field.span();
+        let text = match (self.offset_at(span.start()), self.offset_at(span.end())) {
+            (Some(start), Some(end)) => self.line.get(start..end),
+            _ => None,
+        };
+        let Some(text) = text else {
+            return FieldValue::Incomplete;
+        };
+        if field.values().is_empty() {
+            return FieldValue::Plain(text);
+        }
+        match self
+            .units(span.start(), span.end())
+            .and_then(|units| field.meaning_of(units))
+        {
+            Some(meaning) => FieldValue::Known { text, meaning },
+            None => FieldValue::Unknown(text),
+        }
+    }
+
+    /// `offset`（行の中の UTF-8 のオフセット。文字の途中ならその文字）の字の桁（1 から数える）。行末とその先は、
+    /// 行の長さ + 1（行の終わりの次の桁）
+    #[must_use]
+    pub fn column_of(&self, offset: usize) -> usize {
+        self.column_at(offset) + 1
     }
 
     /// `field` の中身を `value` にする置き換え。値を `align` の側に寄せ、残りの桁を `pad` で埋める

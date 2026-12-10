@@ -272,6 +272,9 @@ pub struct RecordField {
     align: FieldAlign,
     pad: char,
     values: BTreeMap<String, String>,
+    /// `values` のキーを、行の種類の条件と同じく比べる形にしたもの（バイトで数えるなら符号化したバイト列、
+    /// 文字で数えるなら UTF-8）と、その意味。キーの昇順
+    compared: Vec<(Vec<u8>, String)>,
     format: Option<FieldFormat>,
 }
 
@@ -447,6 +450,15 @@ impl RecordField {
     pub const fn format(&self) -> Option<FieldFormat> {
         self.format
     }
+
+    /// 項目の中身を比べる形にしたもの（`units`）の意味。`values` になければ `None`。同じ形になるキーが 2 つあれば
+    /// （文字コードが Shift_JIS のときの `¥1` と `\1` など）、キーの昇順で先のもの
+    pub(super) fn meaning_of(&self, units: &[u8]) -> Option<&str> {
+        self.compared
+            .iter()
+            .find(|(value, _)| value == units)
+            .map(|(_, meaning)| meaning.as_str())
+    }
 }
 
 /// 1 つの種類を確かめる（`index` は書いた順の番号）
@@ -481,15 +493,34 @@ fn record_kind(
     }
     let fields = fields
         .into_iter()
-        .map(|(_, spec)| RecordField {
-            name: spec.name,
-            span: spec.span,
-            align: spec.align,
-            pad: spec.pad,
-            values: spec.values,
-            format: spec.format,
+        .map(|(field, spec)| {
+            let compared = spec
+                .values
+                .iter()
+                .map(|(value, meaning)| {
+                    // 書けない字は `check_field` が先に断っている（ここで誤りになるなら、同じ誤りを返す）
+                    let (bytes, _) = unit.comparable(value).map_err(|error| {
+                        RecordLayoutError::FieldValueUnencodable {
+                            kind: index,
+                            field,
+                            value: value.clone(),
+                            error,
+                        }
+                    })?;
+                    Ok((bytes, meaning.clone()))
+                })
+                .collect::<Result<_, _>>()?;
+            Ok(RecordField {
+                name: spec.name,
+                span: spec.span,
+                align: spec.align,
+                pad: spec.pad,
+                values: spec.values,
+                compared,
+                format: spec.format,
+            })
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(RecordKind { name, when, fields })
 }
 

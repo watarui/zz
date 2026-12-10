@@ -389,6 +389,254 @@ fn columns_without_a_field_are_unnamed_up_to_the_next_field() {
     assert_eq!((found.columns.at(), found.columns.last()), (3, 12));
 }
 
+/// 項目の値: `values` がなければ中身、あれば意味つきか知らない値。行が短くて届かない・字が端をまたぐなら読めない
+#[test]
+fn value_reads_the_text_and_its_meaning() {
+    let layout = sample();
+    let (header, detail) = (&layout.kinds()[0], &layout.kinds()[1]);
+    let line = "011207見本の題                          ";
+    let columns = layout.columns(line).unwrap();
+    assert_eq!(
+        columns.value(field_named(header, "Kind")),
+        FieldValue::Known {
+            text: "01",
+            meaning: "Header"
+        }
+    );
+    assert_eq!(
+        columns.value(field_named(header, "Date")),
+        FieldValue::Plain("1207")
+    );
+    assert_eq!(
+        columns.value(field_named(header, "Title")),
+        FieldValue::Plain("見本の題                          ")
+    );
+    let columns = layout.columns(DETAIL).unwrap();
+    assert_eq!(
+        columns.value(field_named(detail, "Name")),
+        FieldValue::Plain("見本ｱｲ    ")
+    );
+    // 値は、行の種類によらず項目の桁から読む（明細の行の頭の 2 桁は、見出しの種類の項目では「Detail」）
+    assert_eq!(
+        columns.value(field_named(header, "Kind")),
+        FieldValue::Known {
+            text: "02",
+            meaning: "Detail"
+        }
+    );
+    let coded = self::layout(
+        4,
+        SJIS,
+        vec![kind(
+            "Any",
+            vec![],
+            vec![FieldSpec {
+                values: BTreeMap::from([("01".to_string(), "One".to_string())]),
+                ..field("Code", 1, 2)
+            }],
+        )],
+    )
+    .unwrap();
+    let code = &coded.kinds()[0].fields()[0];
+    assert_eq!(
+        coded.columns("03ab").unwrap().value(code),
+        FieldValue::Unknown("03")
+    );
+    // 空白だけの値も、`values` になければ知らない値
+    assert_eq!(
+        coded.columns("  ab").unwrap().value(code),
+        FieldValue::Unknown("  ")
+    );
+    // 行が項目の終わりに届かない（ちょうど届けば読める）
+    let short = layout.columns("02ABC").unwrap();
+    assert_eq!(
+        short.value(field_named(detail, "Code")),
+        FieldValue::Incomplete
+    );
+    assert_eq!(
+        short.value(field_named(detail, "Name")),
+        FieldValue::Incomplete
+    );
+    assert_eq!(
+        layout
+            .columns("011207")
+            .unwrap()
+            .value(field_named(header, "Date")),
+        FieldValue::Plain("1207")
+    );
+    assert_eq!(
+        coded.columns("0").unwrap().value(code),
+        FieldValue::Incomplete
+    );
+    // 「見」が 30〜31 桁目: 金額（19〜30 桁目）の終わりと、名前（31 桁目から）の始まりをまたぐ
+    let across = layout
+        .columns("02ABCD12345678901200000001234見ｱｲｳｴｵｶｷｸｹ")
+        .unwrap();
+    for name in ["Amount", "Name"] {
+        assert_eq!(
+            across.value(field_named(detail, name)),
+            FieldValue::Incomplete,
+            "{name}"
+        );
+    }
+}
+
+/// `values` は、行の種類の条件と同じ比べ方で引く: バイトで数えるなら符号化したバイト列（文字コードが Shift_JIS なら「¥」も
+/// 「\」も 5C なので同じ値）、文字で数えるなら書いた字のまま。同じバイト列になるキーが 2 つあれば、キーの昇順で先のもの
+#[test]
+fn values_are_looked_up_like_the_conditions() {
+    let marked = |unit, values: &[(&str, &str)]| {
+        self::layout(
+            2,
+            unit,
+            vec![kind(
+                "Any",
+                vec![],
+                vec![FieldSpec {
+                    values: values
+                        .iter()
+                        .map(|(value, meaning)| (value.to_string(), meaning.to_string()))
+                        .collect(),
+                    ..field("Mark", 1, 1)
+                }],
+            )],
+        )
+        .unwrap()
+    };
+    // 意味（知らない値なら `?`）
+    let value = |layout: &RecordLayout, line: &str| {
+        let columns = layout.columns(line).unwrap();
+        match columns.value(&layout.kinds()[0].fields()[0]) {
+            FieldValue::Known { meaning, .. } => meaning.to_string(),
+            FieldValue::Unknown(_) => "?".to_string(),
+            other => format!("{other:?}"),
+        }
+    };
+    let yen = [("¥", "Yen")];
+    let bytes = marked(SJIS, &yen);
+    assert_eq!(value(&bytes, "¥a"), "Yen");
+    assert_eq!(value(&bytes, "\\a"), "Yen");
+    let chars = marked(ColumnUnit::Char(Some(TextEncoding::ShiftJis)), &yen);
+    assert_eq!(value(&chars, "¥a"), "Yen");
+    assert_eq!(value(&chars, "\\a"), "?");
+    // 「\」は「¥」より先（キーの昇順）
+    let both = [("¥", "Yen"), ("\\", "Backslash")];
+    let bytes = marked(SJIS, &both);
+    assert_eq!(value(&bytes, "¥a"), "Backslash");
+    assert_eq!(value(&bytes, "\\a"), "Backslash");
+    let chars = marked(ColumnUnit::Char(None), &both);
+    assert_eq!(value(&chars, "¥a"), "Yen");
+    assert_eq!(value(&chars, "\\a"), "Backslash");
+    // 2 バイトの字の値も、符号化したバイト列で引く
+    let wide = self::layout(
+        2,
+        SJIS,
+        vec![kind(
+            "Any",
+            vec![],
+            vec![FieldSpec {
+                values: BTreeMap::from([("見".to_string(), "See".to_string())]),
+                ..field("Wide", 1, 2)
+            }],
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        wide.columns("見")
+            .unwrap()
+            .value(&wide.kinds()[0].fields()[0]),
+        FieldValue::Known {
+            text: "見",
+            meaning: "See"
+        }
+    );
+}
+
+/// 行の項目は、種類の項目を桁の順に、番号・範囲・値つきで並べる（名前のない所は入れない）。行が短くて届かない
+/// 項目も、空の範囲で入れる
+#[test]
+fn fields_lists_the_fields_of_the_kind_in_column_order() {
+    let layout = sample();
+    let listed = |line: &'static str| {
+        layout
+            .columns(line)
+            .unwrap()
+            .fields()
+            .into_iter()
+            .map(|on_line| {
+                (
+                    on_line.index,
+                    on_line.field.name(),
+                    on_line.offsets,
+                    on_line.value,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed(DETAIL),
+        [
+            (0, "Kind", 0..2, FieldValue::Plain("02")),
+            (1, "Code", 2..18, FieldValue::Plain("ABCD123456789012")),
+            (2, "Amount", 18..30, FieldValue::Plain("000000012345")),
+            (3, "Name", 30..46, FieldValue::Plain("見本ｱｲ    ")),
+        ]
+    );
+    assert_eq!(
+        listed("02ABC"),
+        [
+            (0, "Kind", 0..2, FieldValue::Plain("02")),
+            (1, "Code", 2..5, FieldValue::Incomplete),
+            (2, "Amount", 5..5, FieldValue::Incomplete),
+            (3, "Name", 5..5, FieldValue::Incomplete),
+        ]
+    );
+    // 端をまたぐ字（「見」が 30〜31 桁目）は、始まりの桁のある項目（金額）の範囲に入る
+    assert_eq!(
+        listed("02ABCD12345678901200000001234見ｱｲｳｴｵｶｷｸｹ")[2..],
+        [
+            (2, "Amount", 18..32, FieldValue::Incomplete),
+            (3, "Name", 32..59, FieldValue::Incomplete),
+        ]
+    );
+    // 種類の分からない行には項目がない
+    assert_eq!(listed("03"), []);
+    assert_eq!(listed(""), []);
+    // 名前のない所を挟んでも、番号は種類の中の項目の順
+    let gaps = self::layout(
+        10,
+        SJIS,
+        vec![kind(
+            "Any",
+            vec![],
+            vec![field("B", 8, 2), field("A", 3, 2)],
+        )],
+    )
+    .unwrap();
+    let names: Vec<(usize, &str, std::ops::Range<usize>)> = gaps
+        .columns("0123456789")
+        .unwrap()
+        .fields()
+        .into_iter()
+        .map(|on_line| (on_line.index, on_line.field.name(), on_line.offsets))
+        .collect();
+    assert_eq!(names, [(0, "A", 2..4), (1, "B", 7..9)]);
+}
+
+/// 字の桁は 1 から数える。字の途中のオフセットはその字の桁、行末とその先は行の終わりの次の桁
+#[test]
+fn column_of_counts_from_one() {
+    let layout = sample();
+    let columns = layout.columns(DETAIL).unwrap();
+    // 「見本ｱｲ」は UTF-8 で 3 バイトずつ、Shift_JIS で 2・2・1・1 バイト
+    let at: Vec<usize> = [0, 2, 30, 33, 34, 36, 39, 42, 45, 46, 99]
+        .into_iter()
+        .map(|offset| columns.column_of(offset))
+        .collect();
+    assert_eq!(at, [1, 3, 31, 33, 33, 35, 36, 37, 40, 41, 41]);
+    assert_eq!(layout.columns("").unwrap().column_of(0), 1);
+}
+
 /// 当てたあとの行
 fn applied(line: &str, replacement: &FieldReplacement) -> String {
     let mut line = line.to_string();
@@ -931,6 +1179,42 @@ proptest! {
         }
     }
 
+    /// 行の項目は、種類の項目を桁の順に全部並べたもの。範囲は昇順で重ならず、文字の境目にあり、空でなければその頭の
+    /// 位置の項目（`field_at`）と同じ項目・同じ範囲。値は、項目の両端が字の境目で行の中ならその範囲の中身
+    /// （バイト列で数えた手本と同じ）、そうでなければ読めない
+    #[test]
+    fn fields_agree_with_field_at_and_the_bytes(
+        (fields, width) in fields_and_width(),
+        line in line(16),
+    ) {
+        let layout = layout(width, SJIS, vec![kind("Any", vec![], fields)]).unwrap();
+        let kind_fields = layout.kinds()[0].fields();
+        let columns = layout.columns(&line).unwrap();
+        let listed = columns.fields();
+        let mut bounds: BTreeSet<usize> = char_starts(&line).into_iter().map(|(_, at)| at).collect();
+        bounds.insert(sjis(&line).len());
+        prop_assert_eq!(listed.len(), kind_fields.len());
+        let mut end = 0;
+        for (index, on_line) in listed.iter().enumerate() {
+            prop_assert_eq!(on_line.index, index);
+            prop_assert!(std::ptr::eq(on_line.field, &raw const kind_fields[index]));
+            let offsets = on_line.offsets.clone();
+            prop_assert!(end <= offsets.start && offsets.start <= offsets.end && offsets.end <= line.len(), "{:?}", offsets);
+            prop_assert!(line.is_char_boundary(offsets.start) && line.is_char_boundary(offsets.end));
+            end = offsets.end;
+            if !offsets.is_empty() {
+                let found = columns.field_at(offsets.start).unwrap();
+                prop_assert_eq!(found.area, RecordArea::Field(on_line.field));
+                prop_assert_eq!(found.offsets, offsets.clone());
+            }
+            let span = on_line.field.span();
+            let readable = bounds.contains(&(span.at() - 1)) && bounds.contains(&span.last());
+            let expected = if readable { FieldValue::Plain(&line[offsets]) } else { FieldValue::Incomplete };
+            prop_assert_eq!(on_line.value, expected);
+            prop_assert_eq!(columns.value(on_line.field), expected);
+        }
+    }
+
     /// 形の合わない行は、長さが `width` と違う行と、書けない字のある行のちょうど全部（最後の改行のあとの空の行は除く）
     #[test]
     fn check_lists_exactly_the_lines_that_do_not_fit(
@@ -979,12 +1263,15 @@ proptest! {
             let _ = layout.check(&StringText::new(text.clone()));
             if let Ok(columns) = layout.columns(&line) {
                 let _ = columns.classify();
+                let _ = columns.fields();
                 for offset in offsets.iter().map(|offset| offset % (line.len() + 3)).chain(offsets.iter().copied()) {
                     let _ = columns.field_at(offset);
+                    let _ = columns.column_of(offset);
                 }
                 for kind in layout.kinds() {
                     for field in kind.fields() {
                         let _ = columns.fill(field, &value);
+                        let _ = columns.value(field);
                     }
                 }
             }
