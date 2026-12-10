@@ -1076,3 +1076,37 @@ fn a_change_mark_on_a_sensitive_tab_opens_a_sensitive_diff(cx: &mut TestAppConte
     );
     assert_not_logged_above_trace(&lines, "ZZSECRET");
 }
+
+/// 保存されているファイルを読み終える前に元のタブが機微になった（機微な言語を選んだ）ら、開いた差分のタブも
+/// 機微として数える（ウインドウの題は `zz` だけ・隅の印。元のタブを機微でなくしても、ログの切り替えは続く）
+#[gpui_kit::test]
+fn a_tab_that_becomes_sensitive_while_its_diff_is_read_makes_the_diff_sensitive(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.compare(crate::registry::Compare::Saved, window, cx);
+        });
+    });
+    choose(&workspace, cx, &sample_secret());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert!(selected_diff(&workspace, cx).is_some());
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("zz"));
+    act(cx, SelectTab2);
+    choose(
+        &workspace,
+        cx,
+        &language(definition("Sample Open", "zzopen", false)),
+    );
+    assert!(guard(&workspace, cx));
+    let danger = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).danger);
+    let bottom_right: Vec<_> = corner_marks(&workspace, cx)
+        .iter()
+        .map(|marks| marks[3])
+        .collect();
+    assert_eq!(bottom_right, [None, None, Some(danger)]);
+}

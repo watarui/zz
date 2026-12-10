@@ -10,13 +10,14 @@
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
 //!
 //! 比べる 2 つのどちらかが機微なら（言語の定義に `sensitive = true`）、差分のタブも機微として数える
-//! （`Workspace::sensitive_diffs`。ログの切り替えとウインドウの題）。機微かは区切り文字と同じ言語から決める
-//! （同じファイルの別の版はタブに合わせ、クリップボードは機微でない）。
+//! （`Workspace::sensitive_diffs`。ログの切り替え・ウインドウの題・タブの隅の印）。機微かは区切り文字と同じ言語
+//! から決める（同じファイルの別の版はタブに合わせ、クリップボードは機微でない）。ファイルや git を読み終えて開く
+//! ときに、元のタブの今の値も見る（読んでいる間に機微になったタブ）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Div, Entity, Window};
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, WeakEntity, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::encoding::LineEnding;
@@ -94,6 +95,7 @@ impl Workspace {
                     },
                     delimiter: None,
                     sensitive: false,
+                    tab: None,
                 })
                 .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
@@ -175,6 +177,7 @@ impl Workspace {
                     // 同じファイルの別の版なので、タブの区切り文字で読み、タブが機微なら機微
                     delimiter: new.delimiter,
                     sensitive: new.sensitive,
+                    tab: None,
                     side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text,
@@ -291,7 +294,8 @@ impl Workspace {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
         let granularity = Granularity::between(old.delimiter, new.delimiter);
-        let sensitive = old.sensitive || new.sensitive;
+        // 読み終える前に元のタブが機微になっていれば、それも数える
+        let sensitive = old.is_sensitive(cx) || new.is_sensitive(cx);
         if sensitive {
             // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
             crate::logger::set_sensitive_open(true);
@@ -346,8 +350,11 @@ impl Workspace {
 struct Compared {
     side: diff::DiffInput,
     delimiter: Option<Delimiter>,
-    /// 機微な言語のもの（タブならその言語、ファイルならパスと中身から決めた言語。クリップボードは `false`）
+    /// 機微な言語のもの（タブならその言語、ファイルならパスと中身から決めた言語。クリップボードは `false`）。
+    /// 頼んだときの値
     sensitive: bool,
+    /// タブの今の中身なら、そのタブ（差分を開くときに、今も機微かを見直す: [`Self::is_sensitive`]）
+    tab: Option<WeakEntity<DocumentView>>,
 }
 
 /// 読んだファイルの区切り文字の決め方
@@ -368,6 +375,7 @@ fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, Me
             Compared {
                 delimiter: language.delimiter(),
                 sensitive: language.is_sensitive(),
+                tab: None,
                 side: diff::DiffInput {
                     title,
                     text: loaded.text.into_inner().into(),
@@ -384,15 +392,26 @@ impl Compared {
     fn read_like(self, tab: &Self) -> Self {
         Self {
             delimiter: tab.delimiter,
-            sensitive: tab.sensitive,
+            sensitive: self.sensitive || tab.sensitive,
             ..self
         }
+    }
+
+    /// 機微か: 頼んだときに機微だったか、タブの側なら今のタブが機微か（ファイルや git を読み終える前に、元の
+    /// タブが機微になった（機微な名前で保存した・機微な言語を選んだ）ときも、差分のタブを機微として数える）
+    fn is_sensitive(&self, cx: &App) -> bool {
+        self.sensitive
+            || self
+                .tab
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|view| view.read(cx).is_sensitive())
     }
 }
 
 /// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの
-fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
-    let view = view.read(cx);
+fn side_of(entity: &Entity<DocumentView>, cx: &App) -> Compared {
+    let view = entity.read(cx);
     Compared {
         side: diff::DiffInput {
             title: view.title(cx),
@@ -400,6 +419,7 @@ fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
         },
         delimiter: view.session_parts(cx).0.language.delimiter(),
         sensitive: view.is_sensitive(),
+        tab: Some(entity.downgrade()),
     }
 }
 
