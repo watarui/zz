@@ -44,6 +44,7 @@ pub enum DisplayColumn {
 /// 書記素 1 つの見た目の幅。`column` 列目から始まるタブは次の `tab_width` の倍数の列まで、ほかは
 /// `unicode-width`（全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 列にする
 /// （列に当たらない文字を作らない）
+#[must_use]
 pub fn grapheme_width(grapheme: &str, column: usize, tab_width: usize) -> usize {
     if grapheme == "\t" {
         tab_width - column % tab_width

@@ -52,6 +52,7 @@ pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use label_jump::{JumpTarget, Label};
 pub use state::Settings;
+pub use text::grapheme_width;
 pub use undo_groups::{StepCut, UndoGroups};
 pub use usage::{UsePlace, VimUse};
 

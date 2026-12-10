@@ -3,8 +3,10 @@
 use proptest::prelude::*;
 
 use super::{GraphemeWrap, HeadlessEditor, Taken};
+use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::StringText;
+use crate::text::history::SavedLines;
 use crate::vim::harness::FixedWidth;
 use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
 
@@ -112,6 +114,71 @@ fn taken_says_who_took_the_key() {
     });
     assert_eq!(typed.taken, Taken::CommandLine);
     assert_eq!(command_line.text.as_str(), "abc\n");
+}
+
+/// 範囲がテキストの外・文字の途中の置き換えは当てない（テキストも元に戻す履歴も版も変わらない）
+#[test]
+fn a_replacement_that_cannot_be_recorded_is_not_applied() {
+    let mut editor = editor("abあ\n");
+    let before = editor.revision();
+    for range in [2..10, 10..12, 3..4] {
+        let replace = VimEffect::Replace {
+            range: range.clone(),
+            text: "x".into(),
+            saved: SavedLines::Changed,
+        };
+        editor.apply(&[replace], &mut Vec::new(), &mut Vec::new());
+        assert_eq!(editor.text.as_str(), "abあ\n", "{range:?}");
+    }
+    assert_eq!((editor.undo_steps(), editor.revision()), (0, before));
+}
+
+/// 改行のあとに消す字下げの範囲が、カーソルより長くテキストの外でも落ちない（消せない分は消さない）
+#[test]
+fn breaking_a_line_with_a_strip_out_of_the_text_does_not_panic() {
+    let mut editor = editor("ab");
+    editor.selection = 1..1;
+    let effect = VimEffect::BreakLine { strip: 0..100 };
+    editor.apply(&[effect], &mut Vec::new(), &mut Vec::new());
+    assert_eq!(editor.text.as_str(), "a\nb");
+    assert!(editor.selection.end <= editor.text.as_str().len());
+}
+
+/// 描くカーソルは、Visual モードなら選択の動く側の端の文字、ほかは選択の頭
+#[test]
+fn shown_cursor_is_the_moving_end_in_visual_mode() {
+    let mut editor = editor("abc\n");
+    requests_of(&mut editor, "l");
+    assert_eq!(editor.shown_cursor(), 1);
+    requests_of(&mut editor, "vl");
+    assert_eq!(editor.selection, 1..3);
+    assert_eq!(editor.shown_cursor(), 2);
+    let mut wide = self::editor("あいう\n");
+    requests_of(&mut wide, "vl");
+    assert_eq!((wide.selection.clone(), wide.shown_cursor()), (0..6, 3));
+}
+
+/// テキストの版は、編集で変わり、元に戻すと前の版に戻る（保存したときの版と比べて変更ありを決められる）
+#[test]
+fn revision_follows_edits_and_undo() {
+    let mut editor = editor("abc\n");
+    let saved = editor.revision();
+    requests_of(&mut editor, "x");
+    assert_ne!(editor.revision(), saved);
+    requests_of(&mut editor, "u");
+    assert_eq!(editor.revision(), saved);
+}
+
+/// 替えた設定は次のキーから効く（字下げの幅）
+#[test]
+fn changed_settings_take_effect_from_the_next_key() {
+    let mut editor = editor("a");
+    editor.set_settings(Settings {
+        shift_width: TabWidth::new(2).unwrap(),
+        ..Settings::default()
+    });
+    requests_of(&mut editor, ">>");
+    assert_eq!(editor.text.as_str(), "  a");
 }
 
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）

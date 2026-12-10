@@ -20,8 +20,8 @@ use super::{
     VimEffect, VimUse, Wrap,
 };
 use crate::key::{Key, KeyInput, Modifier};
-use crate::text::EditableText;
-use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
+use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
+use crate::text::{EditableText, floor_char_boundary};
 
 mod screen;
 #[cfg(test)]
@@ -190,6 +190,27 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.text.slice(self.selection.clone())
     }
 
+    /// 描くカーソル: Visual モードなら選択の動く側の端の文字（文字の境界に丸める）、ほかは選択の頭。GUI が描く所と
+    /// 同じ決め（マウスで選んでいる途中の分はない）。ステータスバーの行と列、上下に余白を空けて見せる所もここを読む
+    #[must_use]
+    pub fn shown_cursor(&self) -> usize {
+        match self.vim.visual_head() {
+            Some(head) => floor_char_boundary(&self.text, head),
+            None => self.selection.start,
+        }
+    }
+
+    /// テキストの版（保存したときの版と比べて、保存していない変更があるかを決める）
+    #[must_use]
+    pub fn revision(&self) -> Revision {
+        self.history.revision()
+    }
+
+    /// 設定を替える（設定ファイルを読み直したとき・`:set` のあと）
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.vim.set_settings(settings);
+    }
+
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・左右の矢印・Enter・
     /// Backspace は、エディタの打鍵として当てる
     pub fn press(&mut self, input: KeyInput) -> Pressed {
@@ -343,13 +364,15 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.replace_saving(range, text, SavedLines::Changed);
     }
 
-    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Vim の置き換えの依頼のとおり）
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Vim の置き換えの依頼のとおり）。
+    /// 範囲がテキストの外・文字の途中で記録できない置き換えは当てない（履歴に残らない編集を作らない）
     fn replace_saving(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
         let cursor = self.change_from.take().unwrap_or(self.selection.start);
-        if let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) {
-            self.history
-                .record(patch, CursorBefore::at(&self.text, cursor));
-        }
+        let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) else {
+            return;
+        };
+        self.history
+            .record(patch, CursorBefore::at(&self.text, cursor));
         self.text.replace(range.clone(), text);
         let end = range.start + text.len();
         self.selection = end..end;
@@ -432,7 +455,7 @@ impl<T: EditableText> HeadlessEditor<T> {
                     self.enter();
                     let cursor = self.selection.start;
                     self.replace(strip.clone(), "");
-                    let cursor = cursor - strip.len();
+                    let cursor = cursor.saturating_sub(strip.len());
                     self.selection = cursor..cursor;
                 }
                 VimEffect::CursorBeforeChange(at) => self.change_from = Some(*at),
