@@ -114,6 +114,27 @@ impl Workspace {
         }
     }
 
+    /// zz が終わる・ウインドウが閉じるときに、聞いている途中なら、決めた分を設定ファイルへ 1 回で書く。
+    ///
+    /// 知らせる先（画面）はもう閉じるので、知らせは出さずログだけ残す。設定ファイルをタブで開いていても、その
+    /// タブも閉じる（書き換えても保存されない）ので、ディスクに書く。決めた値が 1 つもなければ、何も書かない
+    pub(super) fn write_setup_on_exit(&mut self) {
+        for effect in self.setup.handle(SetupEvent::Exited) {
+            let SetupEffect::Write(choices) = effect else {
+                continue;
+            };
+            let written = self.write_settings_to_disk(&choices);
+            if let Err(failure) = &written {
+                log::warn!("setup.write_failed reason={}", failure.reason);
+            }
+            log::debug!(
+                "setup.finished by=exited chosen={} written={}",
+                choices.len(),
+                if written.is_ok() { choices.len() } else { 0 }
+            );
+        }
+    }
+
     /// 段のパレットを開き、見出しを付ける。`selected` の行を選んでおく
     fn ask_setup(
         &mut self,

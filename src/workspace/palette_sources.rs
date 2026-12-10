@@ -244,7 +244,7 @@ impl Workspace {
     }
 
     /// 値をディスクの設定ファイルへ書く（いくつでも、読み直してから当てて 1 回で書く）
-    fn write_settings_to_disk(&self, choices: &[SetupChoice]) -> Result<(), WriteFailure> {
+    pub(super) fn write_settings_to_disk(&self, choices: &[SetupChoice]) -> Result<(), WriteFailure> {
         self.host
             .write_config_choices(choices)
             .map_err(|problem| WriteFailure {

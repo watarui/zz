@@ -328,12 +328,14 @@ impl Workspace {
                 }
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、`--wait` の待ちに返事をし、
-            // セッションと使用回数を書き出し、機微なタブから写したクリップボードを消す
+            // セッションと使用回数を書き出し、聞いている途中の初期設定で決めた分を書き、機微なタブから写した
+            // クリップボードを消す
             cx.on_release(|this, cx| {
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("close", cx);
+                this.write_setup_on_exit();
                 this.clipboard_quitting(cx);
             }),
             cx.on_app_quit(|this, cx| {
@@ -341,6 +343,7 @@ impl Workspace {
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("quit", cx);
+                this.write_setup_on_exit();
                 this.clipboard_quitting(cx);
                 async {}
             }),

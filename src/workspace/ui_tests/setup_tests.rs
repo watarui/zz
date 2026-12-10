@@ -536,7 +536,8 @@ fn a_settings_file_zz_cannot_edit_is_left_alone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn choosing_the_theme_of_the_current_row_logs_it_as_not_builtin(cx: &mut TestAppContext) {
     let host = host();
-    let (workspace, cx) = open(cx, &host, None);
+    // 画面は持ったままにする（消えると、聞いている途中の初期設定が終わってしまう）
+    let (_workspace, cx) = open(cx, &host, None);
     let themes = |lines: &[crate::test_support::LogLine]| -> Vec<String> {
         lines
             .iter()
@@ -570,4 +571,59 @@ fn choosing_the_theme_of_the_current_row_logs_it_as_not_builtin(cx: &mut TestApp
         chosen[0].starts_with("setup.chose step=theme builtin=true name="),
         "{chosen:?}"
     );
+}
+
+/// 聞いている途中で zz が終わるときも、決めた分だけを 1 回で書く（知らせは出さない）
+#[gpui_kit::test]
+fn quitting_while_asking_writes_what_was_chosen(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    start_first_run(&workspace, cx);
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(writes(&host), [] as [&str; 0]);
+    let lines = capture_log(|| {
+        // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
+        cx.cx.clone().quit();
+    });
+    assert_eq!(writes(&host), ["ui.language=en", ".keymap=plain"]);
+    assert_eq!(host.config_write_count(), 1);
+    assert_eq!(
+        setup_log(&lines),
+        ["setup.finished by=exited chosen=2 written=2"]
+    );
+    let text = host.config_text().unwrap_or_default();
+    let (config, problems) = crate::config_file::from_text(&text).or_defaults();
+    assert_eq!(problems, []);
+    assert_eq!(config.keymap, KeyStyle::Plain);
+    drop(workspace);
+}
+
+/// 聞いている途中で、まだ 1 つも決めていないうちに終わるときは、設定ファイルに触らない
+#[gpui_kit::test]
+fn quitting_before_choosing_anything_writes_nothing(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    start_first_run(&workspace, cx);
+    let lines = capture_log(|| {
+        cx.cx.clone().quit();
+    });
+    assert_eq!(writes(&host), [] as [&str; 0]);
+    assert_eq!(host.config_write_count(), 0);
+    assert_eq!(setup_log(&lines), [] as [&str; 0]);
+    drop(workspace);
+}
+
+/// ウインドウを閉じたとき（`Workspace` が消えるとき）も、決めた分を書く
+#[gpui_kit::test]
+fn closing_the_window_while_asking_writes_what_was_chosen(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    start_first_run(&workspace, cx);
+    press(cx, "enter");
+    drop(workspace);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(writes(&host), ["ui.language=en"]);
+    assert_eq!(host.config_write_count(), 1);
 }
