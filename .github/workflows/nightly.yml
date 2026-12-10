@@ -1,7 +1,7 @@
 name: Nightly
 
 # 夜に 1 回と、手で動かしたとき（`gh workflow run Nightly`）。
-# ここは「押すのを待たせたくないが、毎晩は見ておきたい」確認を置く。
+# ここは「押すのを待たせたくないが、毎晩は見ておきたい」確認を置く（macOS の確認と、カバレッジ）。
 #
 # macOS を押すたびの番人にしない（2026-12-11 の決め）: CI の macOS は runner が割り当てられないまま
 # 15 分 02 秒で打ち切られることがあり、夜の 13 回のうち 5 回（38 %）がこれだった。落ちた段は 1 つもないのに
@@ -35,3 +35,38 @@ jobs:
       # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
       - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       - run: cargo test --locked
+
+  # テストがどの行を通っているかを測る（`cargo-llvm-cov`。道具は flake の devShell に入れてあり、手元と同じもの。
+  # `rust-toolchain.toml` は触らない = macOS の rustup に余分な部品を取らせない）。
+  #
+  # **数字は絶対の値として読めない**: 同じファイルの中に `mod tests { … }` を置いている所が 200 ファイル以上あり、
+  # テストのコードはほぼ 100 % 通るので、その分だけ高く出る（ファイル同士を比べるのには使える）。
+  # **低い数字をそのまま「テストの欠け」と読まない**: `const fn` は動いた印が付かず、`#[ignore]` を付けた計測の
+  # テストがある所もまるごと欠けに出る。**見るのは成果物の「欠けている行」**で、開いて確かめてから直す。
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: Swatinem/rust-cache@v2
+      # against_core（Shell と Core の差分テスト）は件数で時間が伸びるので、ここでは流さない
+      - name: Coverage of the workspace
+        run: |
+          nix develop --command cargo llvm-cov --locked --workspace --no-fail-fast --html -- --skip against_core
+          nix develop --command cargo llvm-cov report --locked --workspace --show-missing-lines > coverage-missing.txt
+          {
+            echo '## Coverage'
+            echo
+            echo 'テストのコードも混ざるので、絶対の値としては読めない。見るのは成果物の欠けている行。'
+            echo '```'
+            nix develop --command cargo llvm-cov report --locked --workspace --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: |
+            target/llvm-cov/html
+            coverage-missing.txt
+          retention-days: 14

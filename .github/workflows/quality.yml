@@ -3,6 +3,7 @@ name: Quality
 # 毎回の push では重い確認。手で動かしたとき（`gh workflow run Quality`）だけ動かす。
 # どれも「落ちたら直す」ものではなく、「テストが足りているか」「依存に問題がないか」を知るためのもの。
 # 結果は実行のサマリーと成果物で見る。
+# カバレッジは毎晩見たいので `nightly.yml` に移した（2026-12-11）。
 on:
   workflow_dispatch:
     inputs:
@@ -28,32 +29,6 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
-
-  # ロジック（zz-core）のテストが、どの行を通っているか。数字はサマリーに、行ごとの結果は成果物に出す
-  coverage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - run: rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov
-      - name: Coverage of zz-core
-        run: |
-          cargo llvm-cov --locked -p zz-core --html
-          {
-            echo '## zz-core coverage'
-            echo '```'
-            cargo llvm-cov report -p zz-core --summary-only
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: coverage-html
-          path: target/llvm-cov/html
-          retention-days: 14
 
   # ミューテーションテスト: ロジックをわざと壊して（`<` を `<=` にする、戻り値を固定するなど）、テストが気づくかを見る。
   # 気づかれなかった変更（missed）が、テストの足りない所。全体（5000 個ほど）は 1 台では 1 日近くかかるので、
