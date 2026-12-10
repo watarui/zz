@@ -308,11 +308,12 @@ impl TabSlot {
         }
     }
 
-    /// 機微な文書のタブか（まだ作っていないタブは、保存しておいた付帯情報の言語で答える）
+    /// 機微な文書のタブか（まだ作っていないタブは、保存しておいた付帯情報で答える。タブが替わるたび・打つたびに
+    /// 尋ねられるので、文書は作らない）
     pub(super) fn is_sensitive(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content.is_sensitive(cx),
-            Self::Deferred(deferred) => document(&deferred.session_tab).is_sensitive(),
+            Self::Deferred(deferred) => deferred.session_tab.snapshot.is_sensitive(),
         }
     }
 

@@ -637,6 +637,15 @@ pub struct Snapshot {
     pub frozen_columns: usize,
 }
 
+impl Snapshot {
+    /// 戻すと機微なタブになるか（[`Document::is_sensitive`] と同じ答え）。まだ画面を作っていないタブに、文書を
+    /// 作らずに答える（タブが替わるたび・打つたびに尋ねられるので、付帯情報を写さない）
+    #[must_use]
+    pub fn is_sensitive(&self) -> bool {
+        self.language.is_sensitive()
+    }
+}
+
 /// ステータスバーに出す改行コードの状態
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEndingStatus {

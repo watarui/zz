@@ -2030,6 +2030,35 @@ fn sensitive_file() -> Document {
     )
 }
 
+/// 付帯情報から答える「機微か」は、戻した文書の答えといつも同じ（まだ画面を作っていないタブは付帯情報で答える）
+#[test]
+fn a_snapshot_answers_sensitivity_like_the_document_it_restores() {
+    let mut untitled = Document::untitled();
+    untitled.handle(
+        DocumentEvent::Choose(LanguageChoice::of(&sample_secret(true), false)),
+        &config(),
+    );
+    let documents = [
+        sensitive_file(),
+        untitled,
+        Document::untitled(),
+        Document::disposable(sample_secret(true)),
+        from_file(
+            "/tmp/a.txt",
+            &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        ),
+    ];
+    for document in documents {
+        let snapshot = document.snapshot();
+        assert_eq!(snapshot.is_sensitive(), document.is_sensitive());
+        assert_eq!(
+            snapshot.is_sensitive(),
+            Document::restore(snapshot.clone(), "").is_sensitive()
+        );
+    }
+    assert!(sensitive_file().snapshot().is_sensitive());
+}
+
 /// 機微なタブはセッションにも最近開いたファイルにも残さない。機微でない言語のタブは今までどおり残す
 #[test]
 fn a_sensitive_tab_is_not_kept_in_the_session() {
