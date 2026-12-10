@@ -85,6 +85,13 @@ impl OpenField {
         self.columns
     }
 
+    /// 定義 `layout` の中のこの項目が、伏せる項目か。開いたときと定義が違って項目が見つからなければ真（分からなければ
+    /// 伏せる）
+    #[must_use]
+    pub fn is_masked(&self, layout: &RecordLayout) -> bool {
+        self.field_in(layout).is_none_or(RecordField::is_masked)
+    }
+
     /// 定義の中の、この項目（種類と項目の番号・名前・桁が、どれも開いたときと同じもの）。行は読まない
     fn field_in<'a>(&self, layout: &'a RecordLayout) -> Option<&'a RecordField> {
         let kind = layout

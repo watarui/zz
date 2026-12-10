@@ -516,6 +516,9 @@ impl DocumentView {
         self.records
             .place(self.document.language(), &self.body, change_strip, cx);
         self.close_stale_field_edit(window, cx);
+        // 開いたまま伏せ字を切り替えたら、入力欄も合わせる
+        self.field_edit
+            .sync_masking(self.records.masking_layout(&self.document), window, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

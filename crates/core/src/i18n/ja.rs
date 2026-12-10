@@ -104,6 +104,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)",
         "何も変えない変更（字下げのない行の `<`、小文字だけの `gu`、置換モードで何も上書きしないうちの Backspace）も元に戻す段になり、`u` はそれを戻す: テキストはそのままで、カーソルだけが動く。置換モードの段は、そういうキーを打った所から始まる（`abc def` の f で `R<C-w>x<Esc>u` は f へ戻る）",
     ),
+    ("A character is not in {}", "{} にない字がある"),
     (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",

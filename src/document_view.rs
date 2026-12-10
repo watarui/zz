@@ -1051,6 +1051,9 @@ impl DocumentView {
             layout,
             &RopeText(self.editor.read(cx).text()),
         );
+        // 開いた項目が伏せる項目なら、値を入れる前に伏せ字にする（閉じたら戻す）
+        self.field_edit
+            .sync_masking(self.records.masking_layout(&self.document), window, cx);
         let reason = field_edit::close_reason(event, &effects);
         for effect in effects {
             match effect {
@@ -1144,6 +1147,7 @@ impl DocumentView {
     fn render_field_edit_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let layout = self.document.language().records();
         let content = self.field_edit.render_bar(layout, cx)?;
-        self.records.render_bar_with(content, cx)
+        self.records
+            .render_bar_with(content, self.document.field_masking(), cx)
     }
 }

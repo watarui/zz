@@ -13,6 +13,8 @@
 //!   本文は変わらず、開いたまま）。入るかどうかは、打つたびにバーの右に出す（[`room_text`]）
 //! - 入力欄の値と、項目・種類の名前は利用者のものなので、ログ・題・セッションに出さない（ログは決まった語だけ）。
 //!   閉じたら入力欄を空にし（元に戻す履歴も消える）、値をどこにも残さない
+//! - 項目を伏せているタブの伏せる項目では、入力欄を伏せ字にし（上流の `set_masked`。コピー・切り取りも上流が断る）、
+//!   右の文に書けない字を出さない。伏せたまま打って確定できる。左の種類・項目・桁と、右の残りの桁は出す
 
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, h_flex,
@@ -49,6 +51,8 @@ pub(super) struct FieldEditView {
     input: Entity<InputState>,
     /// 開いたときの言語（定義を読み直した・言語を替えたかを見る。閉じていれば `None`）
     language: Option<Language>,
+    /// 入力欄を伏せ字にしているか（[`Self::sync_masking`] で入力欄に設定した値）
+    masked: bool,
     /// 入力欄の知らせ（Enter・フォーカスが外れた・中身が変わった）の購読
     _subscription: Subscription,
 }
@@ -83,6 +87,7 @@ impl FieldEditView {
             machine: FieldEdit::default(),
             input,
             language: None,
+            masked: false,
             _subscription: subscription,
         }
     }
@@ -125,6 +130,27 @@ impl FieldEditView {
             input.focus(window, cx);
         });
         self.input.read(cx).value() == value
+    }
+
+    /// 入力欄を伏せ字にするかを、開いている項目と今の伏せ方に合わせる。`masks` は項目を伏せているタブのレコードの形
+    /// （見せている間・伏せる項目のない定義なら `None`）。閉じていれば伏せ字にしない
+    pub(super) fn sync_masking(
+        &mut self,
+        masks: Option<&RecordLayout>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let masked = self
+            .machine
+            .open()
+            .zip(masks)
+            .is_some_and(|(open, layout)| open.is_masked(layout));
+        if masked != self.masked {
+            self.masked = masked;
+            self.input
+                .update(cx, |input, cx| input.set_masked(masked, window, cx));
+            log::debug!("records.field_edit_masked on={masked}");
+        }
     }
 
     /// 入力欄にフォーカスを置き直す（開いたまま、ほかのコマンドから戻ってきたとき）
@@ -192,7 +218,9 @@ impl FieldEditView {
         let name = field_message(open.kind(), open.name(), open.columns()).render(language);
         let (room, warns) = layout
             .and_then(|layout| self.machine.room(layout, &self.input.read(cx).value()))
-            .map_or_else(Default::default, |room| room_text(room, language));
+            .map_or_else(Default::default, |room| {
+                room_text(room, self.masked, language)
+            });
         Some(BarText { name, room, warns })
     }
 
@@ -206,6 +234,12 @@ impl FieldEditView {
     #[cfg(test)]
     pub(super) fn value(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
+    }
+
+    /// 入力欄を伏せ字にしているか（テストが読む。上流の入力欄の値）
+    #[cfg(test)]
+    pub(super) fn is_masked(&self, cx: &App) -> bool {
+        self.input.read(cx).presentation().is_masked()
     }
 
     /// 入力欄（テストが日本語入力の確定前の文字を入れる）
@@ -226,8 +260,9 @@ pub(super) struct BarText {
     pub(super) warns: bool,
 }
 
-/// バーの右に出す、入力欄の値が項目に入るかの文と、注意の色にするか（入って確定できるときだけ、ふつうの色）
-fn room_text(room: FieldRoom, language: UiLanguage) -> (String, bool) {
+/// バーの右に出す、入力欄の値が項目に入るかの文と、注意の色にするか（入って確定できるときだけ、ふつうの色）。
+/// `masked`（入力欄を伏せ字にしている）なら、書けない字を出さない
+fn room_text(room: FieldRoom, masked: bool, language: UiLanguage) -> (String, bool) {
     let render = |message: Message| message.render(language);
     match room {
         FieldRoom::Fits { rest } => (render(zz_core::message!("{} left", rest)), false),
@@ -240,6 +275,13 @@ fn room_text(room: FieldRoom, language: UiLanguage) -> (String, bool) {
             true,
         ),
         FieldRoom::TooLong { over } => (render(zz_core::message!("{} over", over)), true),
+        FieldRoom::Unencodable { encoding, .. } if masked => (
+            render(zz_core::message!(
+                "A character is not in {}",
+                encoding.display_name()
+            )),
+            true,
+        ),
         FieldRoom::Unencodable {
             character,
             encoding,
@@ -326,8 +368,8 @@ mod tests {
 
     fn texts(room: FieldRoom) -> [(String, bool); 2] {
         [
-            room_text(room, UiLanguage::En),
-            room_text(room, UiLanguage::Ja),
+            room_text(room, false, UiLanguage::En),
+            room_text(room, false, UiLanguage::Ja),
         ]
     }
 
@@ -373,6 +415,29 @@ mod tests {
                 texts(room),
                 [(english.to_string(), warns), (japanese.to_string(), warns)],
                 "{room:?}"
+            );
+        }
+    }
+
+    /// 伏せ字の入力欄では、書けない字を出さない。ほかの文（残りの桁など）は同じ
+    #[test]
+    fn a_masked_input_hides_the_unencodable_character() {
+        let unencodable = FieldRoom::Unencodable {
+            character: '€',
+            encoding: TextEncoding::ShiftJis,
+        };
+        assert_eq!(
+            room_text(unencodable, true, UiLanguage::En),
+            ("A character is not in Shift_JIS".to_string(), true)
+        );
+        assert_eq!(
+            room_text(unencodable, true, UiLanguage::Ja),
+            ("Shift_JIS にない字がある".to_string(), true)
+        );
+        for room in [FieldRoom::Fits { rest: 3 }, FieldRoom::TooLong { over: 2 }] {
+            assert_eq!(
+                room_text(room, true, UiLanguage::En),
+                room_text(room, false, UiLanguage::En)
             );
         }
     }

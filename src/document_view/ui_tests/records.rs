@@ -34,6 +34,7 @@ use zz_core::records::ColumnSpan;
 use zz_core::syntax::record_fields::{FieldTint, MASKABLE_LINE_BYTES};
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 use zz_core::text::TextSource as _;
+use zz_core::vim::{Toggle, VimOption};
 
 use super::super::cursor::shape;
 use super::super::layout_memo::text_left;
@@ -719,6 +720,44 @@ fn marks_hide_masked_fields(cx: &mut TestAppContext) {
     let listed = notice(&view, cx).unwrap();
     assert!(listed.contains(&format!("a 1:0 {}", member())), "{listed}");
     assert!(listed.contains(&format!("b 2:0 99{CANARY}")), "{listed}");
+}
+
+/// 項目の入力欄で開いた入力欄が伏せ字か
+fn input_masked(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    view.read_with(cx, |view, cx| view.field_edit.is_masked(cx))
+}
+
+/// 伏せる項目を `<Leader>e` で開くと、入力欄は伏せ字になる（値は本当の値。伏せたまま打って確定でき、閉じれば
+/// 伏せ字を解く）。伏せない項目と、見せている間は伏せ字にしない。開いたまま伏せ字を切り替えると、入力欄も合わせ、
+/// 見せている間は入力欄のバーにも印を出す
+#[gpui_kit::test]
+fn a_masked_field_opens_a_masked_input(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let value =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.field_edit.value(cx));
+    keys(cx, "5|<space>e");
+    assert!(view.read_with(cx, |view, _| view.field_edit.is_open()));
+    assert!(input_masked(&view, cx));
+    assert_eq!(value(cx), CANARY);
+    assert!(!shows_unmasked_mark(cx));
+    keys(cx, "<backspace>8<enter>");
+    assert_eq!(text(&view, cx), "05ABZZMASKED8xyz\n");
+    assert!(!input_masked(&view, cx));
+    keys(cx, "3|<space>e");
+    assert!(!input_masked(&view, cx));
+    keys(cx, "<esc>:set nomask<enter>5|<space>e");
+    assert!(!input_masked(&view, cx));
+    assert!(shows_unmasked_mark(cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mask = DocumentEvent::SetOption(VimOption::Mask, Toggle::On);
+            view.send_document(mask, window, cx);
+        });
+    });
+    assert!(view.read_with(cx, |view, _| view.field_edit.is_open()));
+    assert!(input_masked(&view, cx));
+    assert!(!shows_unmasked_mark(cx));
 }
 
 /// レコードの言語にすると、エディタコンポーネントに `zz-records` の名前で項目の色のハイライトを差し込み、描くときに

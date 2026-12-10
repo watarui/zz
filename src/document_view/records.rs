@@ -490,10 +490,7 @@ impl RecordsView {
         cx: &App,
     ) -> Option<AnyElement> {
         let readout = self.readout(cursor, masking, cx)?;
-        // 伏せる項目のある定義で、見せているか
-        let unmasked = masking == FieldMasking::Unmasked
-            && matches!(&self.state, Watching::On { language, .. }
-                if language.records().is_some_and(RecordLayout::has_masked_field));
+        let unmasked = self.shows_masked_fields(masking);
         #[cfg(test)]
         self.drawn_cursor.set(Some(cursor));
         let text = BarText::of(&readout, crate::i18n::language());
@@ -704,11 +701,13 @@ impl RecordsView {
     pub(super) fn render_bar_with(
         &self,
         content: impl IntoElement,
+        masking: FieldMasking,
         cx: &App,
     ) -> Option<AnyElement> {
         let Watching::On { .. } = &self.state else {
             return None;
         };
+        let unmasked = self.shows_masked_fields(masking);
         let theme = cx.theme();
         let bar = h_flex()
             .id(BAR_ID)
@@ -722,8 +721,25 @@ impl RecordsView {
             .bg(theme.status_bar)
             .text_color(theme.muted_foreground)
             .child(content)
+            .when(unmasked, |this| {
+                this.child(
+                    div()
+                        .id(MASKING_OFF_ID)
+                        .flex_none()
+                        .text_color(theme.warning)
+                        .child(crate::i18n::t("Masked fields shown"))
+                        .test_support(),
+                )
+            })
             .test_support();
         Some(bar.into_any_element())
+    }
+
+    /// 伏せる項目のある定義で、見せているか（バーの右に印を出す）
+    fn shows_masked_fields(&self, masking: FieldMasking) -> bool {
+        masking == FieldMasking::Unmasked
+            && matches!(&self.state, Watching::On { language, .. }
+                if language.records().is_some_and(RecordLayout::has_masked_field))
     }
 }
 
