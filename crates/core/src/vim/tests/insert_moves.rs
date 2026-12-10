@@ -59,3 +59,23 @@ fn the_notice_outside_insert_mode_changes_nothing() {
     vim.keys("$.");
     assert_eq!(vim.marked(), "xab|xc");
 }
+
+/// Insert モードの中で動いてから打ったものを `u` で戻すと、カーソルは **`i` を打った所**へ戻る
+/// （変更のコマンドを打ち始めた所。動いた先ではない）。
+/// 期待値は Neovim 0.13 で確かめた（`feedkeys(…, "tx")`。`:normal!` で丸ごと流すと段が 1 つになって違う答えが出る）
+#[test]
+fn undo_after_moving_in_insert_mode_goes_back_to_where_the_insert_started() {
+    // （前のテキスト, キー, あとのテキスト）。`<Esc>` までの行は、打ったものがどこに入ったかを押さえるため
+    let cases: &[(&str, &str, &str)] = &[
+        ("a|bc\ndef\nghi", "i<Down>b<Esc>", "abc\nd|bef\nghi"),
+        ("a|bc\ndef\nghi", "i<Down>b<Esc>u", "a|bc\ndef\nghi"),
+        ("a|bc\ndef\nghi", "i<C-o>lb<Esc>", "ab|bc\ndef\nghi"),
+        ("a|bc\ndef\nghi", "i<C-o>lb<Esc>u", "a|bc\ndef\nghi"),
+        ("a|bc\ndef\nghi", "i<Left>b<Esc>u", "a|bc\ndef\nghi"),
+    ];
+    for (before, keys, after) in cases {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+    }
+}
