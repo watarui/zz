@@ -286,6 +286,8 @@ impl DocumentView {
         // 変わっていない行は、読み込んだときの改行コードのまま書く（比べるのは上限の時刻まで）
         let deadline = Instant::now() + line_endings::TIME_LIMIT;
         let line_endings = self.document.save_line_endings(&written, Some(deadline));
+        // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（Shift_JIS・EUC-JP のときだけ計画がある）
+        let bytes = self.document.save_bytes(&written);
         // 機微な定義に当たる名前へ保存するなら、書く前にログを切り替える（保存の知らせの全文・保存したことを
         // 伝える Event の行に、パスを出さない）。機微なファイルを指すシンボリックリンクへの保存も同じ。タブが
         // 機微になったかは、あとの見直しが正しい値にする
@@ -295,7 +297,7 @@ impl DocumentView {
         }
         match self
             .host
-            .save_file(&path, &written, encoding, &line_endings)
+            .save_file(&path, &written, encoding, &line_endings, &bytes)
         {
             Ok(()) => {
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版
@@ -308,6 +310,7 @@ impl DocumentView {
                     revision
                 };
                 let original_line_endings = self.document.after_save(&written, &line_endings);
+                let original_bytes = self.document.after_save_bytes(&written, &bytes);
                 self.show_notice(Shown::info(&message!("Saved {}", path.display())));
                 // 次の保存は、いま書いたものと比べる
                 let disk = self.host.disk_stamp(&path);
@@ -317,8 +320,7 @@ impl DocumentView {
                         revision,
                         encoding,
                         original_line_endings,
-                        // 標準の書き方で書いたので、符号の記録はない
-                        original_bytes: None,
+                        original_bytes,
                         detected,
                         disk,
                     },

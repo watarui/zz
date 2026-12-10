@@ -627,3 +627,74 @@ fn a_csv_shown_as_a_table_gets_a_final_newline(cx: &mut TestAppContext) {
     assert!(shows(cx, 1, 0));
     assert!(!shows(cx, 2, 0));
 }
+
+// MARK: 変えていない行は、読んだときのバイト列のまま書く（E1）
+
+/// Shift_JIS で「同じ字を 2 通りで書ける」符号がある行は、**別の行を直して保存しても**読んだときの
+/// バイト列のまま書く。元に戻して保存すれば、ファイルは読んだときとそのまま同じになる
+#[gpui_kit::test]
+fn saving_keeps_the_original_bytes_of_the_lines_that_did_not_change(cx: &mut TestAppContext) {
+    // 1 行目は 13 区の「≒」（8790）。Core が書くのは標準の 81E0 なので、記録がなければ書き換わる
+    let original = vec![0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n'];
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &original));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(
+        view.read_with(cx, |view, _| view.document.encoding()),
+        TextEncoding::ShiftJis
+    );
+    assert_eq!(text(&view, cx), "≒\nabc\n");
+    // 2 行目の頭の 1 字を消す（1 行目は触らない）
+    keys(cx, "jx");
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/a.txt"),
+        Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n']),
+        "直していない 1 行目は 8790 のまま"
+    );
+    // 元に戻して保存すると、読んだときのファイルとそのまま同じ
+    keys(cx, "u");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(original));
+}
+
+/// 直した行は、標準の符号で書く（記録を当てるのは字の並びが同じ行だけ）
+#[gpui_kit::test]
+fn saving_writes_the_standard_bytes_for_the_line_that_changed(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &[0x87, 0x90, b'\n']));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(text(&view, cx), "≒\n");
+    // 1 行目に字を足す（字の並びが変わるので、記録は当たらない）
+    keys(cx, "Aa");
+    press(cx, "escape");
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/a.txt"),
+        Some(vec![0x81, 0xE0, b'a', b'\n']),
+        "直した行は標準の 81E0"
+    );
+}
+
+/// 改行コードの混在と、変わる符号の両方があるファイル: どちらの記録も当たるので、直した行だけが変わる
+#[gpui_kit::test]
+fn saving_keeps_both_the_line_endings_and_the_bytes_that_did_not_change(cx: &mut TestAppContext) {
+    // 1 行目は 8790 + CRLF、2 行目は LF、3 行目は CRLF
+    let original = vec![
+        0x87, 0x90, b'\r', b'\n', b'a', b'b', b'c', b'\n', b'd', b'e', b'f', b'\r', b'\n',
+    ];
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &original));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(text(&view, cx), "≒\nabc\ndef\n");
+    // 3 行目を直して保存 → 1・2 行目はバイト列も改行コードもそのまま
+    keys(cx, "jjx");
+    save(&view, cx);
+    assert_eq!(
+        host.bytes("/w/a.txt"),
+        Some(vec![
+            0x87, 0x90, b'\r', b'\n', b'a', b'b', b'c', b'\n', b'e', b'f', b'\r', b'\n',
+        ])
+    );
+    // 元に戻して保存すると、読んだときのファイルとそのまま同じ
+    keys(cx, "u");
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/a.txt"), Some(original));
+}

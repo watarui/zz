@@ -19,7 +19,9 @@ use zz_core::app::document::{
 };
 use zz_core::app::status_notice::{Severity, StatusNotices, TimerPlan};
 use zz_core::config::{AppConfig, TabWidth};
-use zz_core::encoding::{DecodedFile, EncodeError, SaveLineEndings, TextEncoding, encode};
+use zz_core::encoding::{
+    DecodedFile, EncodeError, SaveBytes, SaveLineEndings, TextEncoding, encode_with,
+};
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
 use zz_core::syntax::Languages;
@@ -122,6 +124,8 @@ struct Saving {
     written: String,
     line_endings: SaveLineEndings,
     encoding: TextEncoding,
+    /// 書くときに渡したバイト列の計画（書けたあとの記録を作るのに使う）
+    bytes: SaveBytes,
 }
 
 /// ターミナル版の状態
@@ -350,7 +354,9 @@ impl App {
         }
         let encoding = self.document.encoding();
         let line_endings = self.document.save_line_endings(&written, None);
-        match encode(&written, encoding, &line_endings) {
+        // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（GUI と同じ Core の関数を通る）
+        let plan = self.document.save_bytes(&written);
+        match encode_with(&written, encoding, &line_endings, &plan) {
             Ok(bytes) => {
                 let bytes = bytes.into_owned();
                 self.saving = Some(Saving {
@@ -360,6 +366,7 @@ impl App {
                     written,
                     line_endings,
                     encoding,
+                    bytes: plan,
                 });
                 SaveStep::Write { path, bytes }
             }
@@ -643,6 +650,9 @@ impl App {
         let original_line_endings = self
             .document
             .after_save(&saving.written, &saving.line_endings);
+        let original_bytes = self
+            .document
+            .after_save_bytes(&saving.written, &saving.bytes);
         let detected = self.languages.detect_path(&saving.path.to_string_lossy());
         let document_effects = self.document.handle(
             DocumentEvent::Saved {
@@ -650,8 +660,7 @@ impl App {
                 revision,
                 encoding: saving.encoding,
                 original_line_endings,
-                // 標準の書き方で書いたので、符号の記録はない
-                original_bytes: None,
+                original_bytes,
                 detected,
                 disk,
             },
@@ -830,6 +839,17 @@ mod tests {
         App::open(opened, 40, 5)
     }
 
+    /// `/a.txt` に `bytes` を（文字コードを判別して）読んで開いた、40 × 5 の端末の状態機械
+    fn opened_bytes(bytes: &[u8]) -> App {
+        let opened = Opened {
+            path: PathBuf::from("/a.txt"),
+            decoded: decode(bytes).expect("読める"),
+            disk: Some(stamp(1)),
+            new_file: false,
+        };
+        App::open(opened, 40, 5)
+    }
+
     /// キーを 1 つずつ渡し、返った「してほしいこと」を並べる（`\n` は Enter、`\x1b` は Esc）
     fn typed(app: &mut App, keys: &str) -> Vec<Effect> {
         let mut effects = Vec::new();
@@ -989,6 +1009,21 @@ mod tests {
             []
         );
         assert!(app.has_unsaved_changes());
+    }
+
+    /// 変えていない行は、読んだときのバイト列のまま書く（GUI と同じ Core の関数を通る）
+    #[test]
+    fn saving_keeps_the_original_bytes_of_the_lines_that_did_not_change() {
+        // 1 行目は 13 区の「≒」（8790）。標準の書き方は 81E0
+        let mut app = opened_bytes(&[0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n']);
+        assert_eq!(app.document.encoding(), TextEncoding::ShiftJis);
+        // 2 行目の頭の 1 字を消す（1 行目は触らない）
+        typed(&mut app, "jx");
+        let written = match app.save_plan(SaveForce::Guarded, AfterSave::Stay, Some(stamp(1))) {
+            SaveStep::Write { bytes, .. } => Some(bytes),
+            SaveStep::Skip(_) => None,
+        };
+        assert_eq!(written, Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n']));
     }
 
     /// 知らせは、出した時刻から決まった時間で消える（誤りは長め）

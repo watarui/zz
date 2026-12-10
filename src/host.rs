@@ -24,7 +24,7 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::setup::SetupChoice;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
-use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, SaveBytes, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
 use crate::config_file::{ConfigFile, Loaded, WriteProblem};
@@ -54,6 +54,7 @@ pub trait Host: Send + Sync {
         text: &str,
         encoding: TextEncoding,
         line_endings: &SaveLineEndings,
+        bytes: &SaveBytes,
     ) -> Result<(), SaveError>;
 
     /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
@@ -260,8 +261,9 @@ impl Host for Disk {
         text: &str,
         encoding: TextEncoding,
         line_endings: &SaveLineEndings,
+        bytes: &SaveBytes,
     ) -> Result<(), SaveError> {
-        crate::file::save(path, text, encoding, line_endings)
+        crate::file::save(path, text, encoding, line_endings, bytes)
     }
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {

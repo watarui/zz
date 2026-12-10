@@ -32,7 +32,7 @@ const HANDLED: &str = "handled";
 /// 使われなくなった行が残っていれば落ちる（残り物を作らない）
 const FULL_PATH_LINES: &[(&str, &str)] = &[
     // セッションを読み直せなかったとき。すぐ上の `warn` の行はファイル名だけ
-    ("workspace/persist.rs", "session.line_endings_reread_failed"),
+    ("workspace/persist.rs", "session.reread_failed"),
 ];
 
 /// パスをそのまま文字にする書き方（ログの行に入れると、利用者のフォルダの名前が残る）

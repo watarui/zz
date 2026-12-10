@@ -285,7 +285,7 @@ name  ERROR  1
     fn never_log_finds_every_line_with_the_mark() {
         let log = "\
      0.010 INFO  zz::file: file.opened name=note.md
-     0.020 DEBUG zz::workspace::persist: session.line_endings_reread_failed path=\"/tmp/ZZCANARY-dir/note.md\"
+     0.020 DEBUG zz::workspace::persist: session.reread_failed path=\"/tmp/ZZCANARY-dir/note.md\"
      0.030 TRACE zz::document_view::vim_effects: vim.handled Key(KeyInput { key: Char('Z') }) Insert -> [Insert(\"ZZCANARY typed\")]
      0.040 WARN  gpui::window: ZZCANARY at the head
 name  ZZCANARY  1
@@ -296,7 +296,7 @@ name  ZZCANARY  1
             [
                 Leak {
                     line: 2,
-                    head: "0.020 DEBUG zz::workspace::persist: session.line_endings_reread_failed"
+                    head: "0.020 DEBUG zz::workspace::persist: session.reread_failed"
                 },
                 Leak {
                     line: 3,
