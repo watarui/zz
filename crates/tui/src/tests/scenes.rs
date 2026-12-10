@@ -312,6 +312,32 @@ fn saving_as_the_own_name_checks_the_disk_like_write() {
     assert_eq!(stage.file(), Some(&b"hi"[..]));
 }
 
+/// 読んだファイルがほかで消えていたら、変更のない `ZZ` `:x` はファイルを作り直さずに終わり、終わったあとに
+/// 知らせる（Neovim の E211 と同じ考え）。新しいファイルとして開いて書いていない名前は、消えたとしない
+#[test]
+fn exit_on_a_file_deleted_elsewhere_quits_without_creating_it() {
+    for keys in ["ZZ", ":x<CR>"] {
+        let mut stage = Stage::open("a.txt", "one\n", 70, 4);
+        stage.host_mut().remove("a.txt");
+        stage.keys(keys);
+        assert!(stage.quit(), "{keys}");
+        assert_eq!(stage.file(), None, "{keys}: 作り直さない");
+        assert_eq!(
+            stage.farewell(),
+            Some("Closed without writing: the file was deleted elsewhere"),
+            "{keys}"
+        );
+    }
+    let mut stage = Stage::open("a.txt", "one\n", 70, 4);
+    stage.keys("ZZ");
+    assert!(stage.quit());
+    assert_eq!(stage.farewell(), None);
+    let mut stage = Stage::open_in(MemoryHost::default(), "new.txt", 70, 4);
+    stage.keys("ZZ");
+    assert!(stage.quit());
+    assert_eq!(stage.farewell(), None);
+}
+
 /// `:w!` でも書けないファイルも、別の名前に書いて逃がせる。もうある名前には `!` なしで書かない（Neovim と同じ E13）
 #[test]
 fn an_unwritable_file_can_be_saved_under_another_name() {

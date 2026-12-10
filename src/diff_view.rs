@@ -624,7 +624,9 @@ fn build(
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &DocumentViewEvent, cx| match event {
             // 差分の一覧には捨てる変更がない
-            DocumentViewEvent::CloseRequested | DocumentViewEvent::DiscardRequested => {
+            DocumentViewEvent::CloseRequested
+            | DocumentViewEvent::DiscardRequested
+            | DocumentViewEvent::CloseWithNotice(_) => {
                 cx.emit(DiffEvent::CloseRequested);
             }
             DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),

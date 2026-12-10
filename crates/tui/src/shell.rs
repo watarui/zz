@@ -131,6 +131,12 @@ impl<H: Host> Shell<H> {
             .flatten()
     }
 
+    /// 終わったあと（端末を戻したあと）に標準エラーに出す 1 行
+    #[must_use]
+    pub fn farewell(&self) -> Option<&str> {
+        self.app.farewell()
+    }
+
     /// 次に [`Self::wake`] を呼んでほしい時刻
     #[must_use]
     pub fn next_deadline(&self) -> Option<Millis> {
@@ -165,6 +171,10 @@ impl<H: Host> Shell<H> {
         while let Some(effect) = effects.pop_front() {
             match effect {
                 Effect::Quit => return Flow::Quit,
+                Effect::Exit => {
+                    let disk = self.app.path().and_then(|path| self.host.disk_stamp(path));
+                    effects.extend(self.app.exit_plan(disk));
+                }
                 Effect::Save { force, then } => {
                     let disk = self.app.path().and_then(|path| self.host.disk_stamp(path));
                     let step = self.app.save_plan(force, then, disk);

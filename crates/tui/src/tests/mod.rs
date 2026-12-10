@@ -130,6 +130,11 @@ impl Stage {
         self.shell.host().file(&self.path)
     }
 
+    /// 終わったあとに標準エラーに出す 1 行
+    pub fn farewell(&self) -> Option<&str> {
+        self.shell.farewell()
+    }
+
     /// 保存していない変更があれば、そのファイルのパス
     pub fn unsaved_file(&self) -> Option<&Path> {
         self.shell.unsaved_file()

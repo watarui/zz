@@ -598,6 +598,50 @@ fn vim_quit_all_with_a_bang_closes_every_unpinned_tab_without_asking(cx: &mut Te
     assert_eq!(tab_ids(&workspace, cx), [1]);
 }
 
+/// 読んだファイルがほかで消えていたら、変更のない `ZZ` `:x` は、ファイルを作り直さずにタブを閉じ、閉じたあとに
+/// 選ばれたタブに知らせる（Neovim の E211 と同じ考え。名前は出さない）。ピン留めしたタブは閉じず、知らせもしない
+#[gpui_kit::test]
+fn exit_on_a_file_deleted_elsewhere_closes_without_creating_it(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n")
+            .with_file("/w/c.txt", "ghi\n"),
+    );
+    let session = session(
+        vec![
+            file(1, "/w/a.txt"),
+            pinned(file(2, "/w/b.txt")),
+            file(3, "/w/c.txt"),
+        ],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let gone = "Closed without writing: the file was deleted elsewhere";
+    // ピン留めしたタブが先
+    assert_eq!(tab_ids(&workspace, cx), [2, 1, 3]);
+    host.remove_file("/w/a.txt");
+    keys(cx, "ZZ");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(host.bytes("/w/a.txt"), None, "作り直さない");
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(gone));
+    // ピン留めしたタブは閉じないので、閉じたとも知らせない
+    act(cx, SelectTab1);
+    let shown_before = notices_shown(&workspace, cx).len();
+    host.remove_file("/w/b.txt");
+    keys(cx, "ZZ");
+    assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+    assert_eq!(notices_shown(&workspace, cx).len(), shown_before);
+    act(cx, SelectTab2);
+    host.remove_file("/w/c.txt");
+    keys(cx, ":x<enter>");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    assert_eq!(host.bytes("/w/c.txt"), None, "作り直さない");
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(gone));
+}
+
 /// 最後のタブの `:q!` は、尋ねずに閉じて、`:q` で「閉じる」と答えたときと同じく空のセッションを書いてウインドウを
 /// 閉じる
 #[gpui_kit::test]

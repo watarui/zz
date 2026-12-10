@@ -81,10 +81,28 @@ impl DocumentView {
     /// 決めるのは、今の処理が終わって変化の知らせが届いてから（`:norm xZZ`・マクロの `xZZ` は、編集と同じ処理の
     /// 中で来る。その場で決めると、付帯情報の版がまだ古く、変更がないとして書かずに閉じる）
     pub(super) fn exit(overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
-        cx.defer_in(window, move |this, window, cx| match this.close_check(cx) {
-            CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
-            CloseCheck::Confirm(_) => this.save_then(AfterSave::Close, overwrite, window, cx),
+        cx.defer_in(window, move |this, window, cx| {
+            match this.close_check(cx) {
+                // 読んだ・保存したことのあるファイルがほかで消えていたら、作り直さずに、知らせて閉じる
+                CloseCheck::Close if this.file_gone() => {
+                    log::debug!("file.exit_unwritten reason=gone");
+                    cx.emit(DocumentViewEvent::CloseWithNotice(
+                        DocumentNotice::ClosedFileGone,
+                    ));
+                }
+                CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
+                CloseCheck::Confirm(_) => this.save_then(AfterSave::Close, overwrite, window, cx),
+            }
         });
+    }
+
+    /// 読んだ・保存したことのあるファイルが、今はディスクにない（[`Document::file_gone`](zz_core::app::document::Document::file_gone)）
+    fn file_gone(&self) -> bool {
+        let now = self
+            .document
+            .path()
+            .and_then(|path| self.host.disk_stamp(path));
+        self.document.file_gone(now)
     }
 
     /// `:wq`: 書けてから閉じる。変更がなく書けないなら書かずに閉じる（[`Self::save_checked`]）が、変更があるかを

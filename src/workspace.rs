@@ -754,6 +754,14 @@ impl Workspace {
                 move |this, emitter, event: &DocumentViewEvent, window, cx| match event {
                     DocumentViewEvent::CloseRequested => this.request_close(id, window, cx),
                     DocumentViewEvent::DiscardRequested => this.discard(id, window, cx),
+                    // 閉じたときだけ、閉じたあとに選ばれたタブに知らせる（ピン留めしたタブは閉じない）
+                    DocumentViewEvent::CloseWithNotice(notice) => {
+                        let shown = Shown::from(notice);
+                        this.request_close(id, window, cx);
+                        if !this.slots.contains_key(&id) {
+                            this.post_notice(shown, cx);
+                        }
+                    }
                     // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
                     DocumentViewEvent::Tabs(request) => {
                         let request = request.clone();

@@ -462,6 +462,9 @@ pub enum DocumentNotice {
     SaveBlocked,
     /// `:sav 名前` の名前に、もう何かある（今のファイルでない）ので、`!` なしでは書かなかった（Neovim の E13）
     FileExists,
+    /// `:x` `ZZ`（保存していない変更なし）で、読んだ・保存したことのあるファイルがほかで消えていたので、作り直さずに
+    /// 閉じた（Neovim の E211 と同じ考え）。ファイルの名前は出さない（閉じたあとの、ほかのタブに出る）
+    ClosedFileGone,
     /// ファイルが機微な定義に当たるタブで、ほかの言語を選んだ（替えなかった。[`DocumentEvent::Choose`]）
     SensitiveLanguageKept,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
@@ -502,6 +505,7 @@ impl DocumentNotice {
             | Self::TrackedReadOnly
             | Self::SlowSoftWrap
             | Self::Reloaded
+            | Self::ClosedFileGone
             | Self::LargeText(..)
             | Self::LongLine(..)
             | Self::NoMaskedFields => false,
@@ -518,6 +522,9 @@ impl DocumentNotice {
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::FileExists => Message::new("E13: File exists (add ! to override)"),
+            Self::ClosedFileGone => {
+                Message::new("Closed without writing: the file was deleted elsewhere")
+            }
             Self::SensitiveLanguageKept => {
                 Message::new("Cannot change the language: the file matches a sensitive definition")
             }
@@ -1038,6 +1045,13 @@ impl Document {
     #[must_use]
     pub fn disk(&self) -> Option<DiskStamp> {
         self.disk
+    }
+
+    /// 読んだ・保存したことのあるファイル（ディスクの印を持つ）が、今はない（ほかで消された）か。`now` はディスクの
+    /// 今の印（なければ `None`）。新しいファイルとして開いて、まだ書いていないタブは数えない
+    #[must_use]
+    pub fn file_gone(&self, now: Option<DiskStamp>) -> bool {
+        self.disk.is_some() && now.is_none()
     }
 
     #[must_use]

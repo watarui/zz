@@ -78,7 +78,12 @@ pub fn run(path: &Path) -> ExitCode {
         ending
     });
     match ending {
-        Ok(Ending::Quit) => ExitCode::SUCCESS,
+        Ok(Ending::Quit { farewell }) => {
+            if let Some(line) = farewell {
+                eprintln!("{}: {line}", env!("CARGO_BIN_NAME"));
+            }
+            ExitCode::SUCCESS
+        }
         Ok(Ending::Signal { signal, discarded }) => {
             if let Some(file) = discarded {
                 eprintln!("{}", discarded_line(&file));
@@ -94,13 +99,20 @@ pub fn run(path: &Path) -> ExitCode {
 
 /// どう終わったか
 enum Ending {
-    /// 利用者が終えた
-    Quit,
+    /// 利用者が終えた（終わったあとに標準エラーに出す 1 行）
+    Quit { farewell: Option<String> },
     /// シグナルを受けた（番号と、保存していない変更を捨てたファイル）
     Signal {
         signal: u8,
         discarded: Option<PathBuf>,
     },
+}
+
+/// 利用者が終えた
+fn quit(shell: &Shell<OsHost>) -> Ending {
+    Ending::Quit {
+        farewell: shell.farewell().map(str::to_owned),
+    }
 }
 
 /// シグナルで終わって、保存していない変更を捨てたことを伝える 1 行（端末を戻したあと標準エラーに出す。退避の
@@ -165,7 +177,7 @@ fn edit(mut shell: Shell<OsHost>, guard: &Guard, caught: &AtomicUsize) -> io::Re
             Some(deadline) if deadline <= now => {
                 changed = true;
                 if shell.wake(now) == Flow::Quit {
-                    return Ok(Ending::Quit);
+                    return Ok(quit(&shell));
                 }
                 continue;
             }
@@ -176,7 +188,7 @@ fn edit(mut shell: Shell<OsHost>, guard: &Guard, caught: &AtomicUsize) -> io::Re
             let event = crossterm::event::read()?;
             changed = true;
             if shell.event(event, clock()) == Flow::Quit {
-                return Ok(Ending::Quit);
+                return Ok(quit(&shell));
             }
         }
     }

@@ -146,6 +146,8 @@ pub enum DocumentViewEvent {
     CloseRequested,
     /// `:q!` `ZQ` でタブを、保存していない変更を捨てて、尋ねずに閉じたい
     DiscardRequested,
+    /// タブを閉じて、閉じたあとに選ばれたタブにこの知らせを出してほしい（閉じたタブの上では見えない）
+    CloseWithNotice(zz_core::app::document::DocumentNotice),
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(zz_core::vim::TabRequest),
     /// `:` を押した。パレットに `:` 付きで候補を出してほしい（Vim が入れた最初の文字）

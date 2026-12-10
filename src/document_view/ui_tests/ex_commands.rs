@@ -264,7 +264,7 @@ fn write_quit_on_an_unchanged_read_only_tab_closes_without_writing(cx: &mut Test
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     act(cx, ToggleReadOnly);
     let closes = count_close_requests(&view, cx);
-    // ほかのアプリが消した。書いたらファイルができる
+    // ほかのアプリが消した。書いたらファイルができる（作り直さずに閉じ、閉じたことを知らせる）
     host.remove_file("/w/a.txt");
     keys(cx, "ZZ");
     assert_eq!(closes.get(), 1);

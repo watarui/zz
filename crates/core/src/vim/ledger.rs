@@ -1392,7 +1392,9 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "When the file was deleted outside, says E211 (the file is no longer available) and keeps the buffer"
         ),
-        crate::text!("Says nothing and keeps the tab as it is (saving creates the file again)"),
+        crate::text!(
+            "Says nothing and keeps the tab as it is (saving creates the file again. `:x` and `ZZ` with no changes close the tab without creating it, and say so)"
+        ),
         OUT_OF_SCOPE,
         crate::text!(
             "Files often disappear for a moment, as when you switch branches, and the tab still has everything"

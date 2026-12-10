@@ -115,6 +115,11 @@ impl MemoryHost {
         self.files.insert(path.to_path_buf(), (bytes, self.writes));
     }
 
+    /// ファイルを消す（ほかのプログラムが消した）
+    pub fn remove(&mut self, path: impl AsRef<Path>) {
+        self.files.remove(path.as_ref());
+    }
+
     /// 置いてあるファイルの中身
     pub fn file(&self, path: impl AsRef<Path>) -> Option<&[u8]> {
         self.files

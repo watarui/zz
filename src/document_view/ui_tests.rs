@@ -228,7 +228,7 @@ fn save(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 画面が閉じたいと知らせた回数を数える
+/// 画面が閉じたいと知らせた回数を数える（閉じたあとの知らせを添えたものも）
 fn count_close_requests(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
@@ -237,7 +237,11 @@ fn count_close_requests(
     let counter = count.clone();
     cx.update(|_, cx| {
         cx.subscribe(view, move |_, event: &super::DocumentViewEvent, _| {
-            if matches!(event, super::DocumentViewEvent::CloseRequested) {
+            if matches!(
+                event,
+                super::DocumentViewEvent::CloseRequested
+                    | super::DocumentViewEvent::CloseWithNotice(_)
+            ) {
                 counter.set(counter.get() + 1);
             }
         })

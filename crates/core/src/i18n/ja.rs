@@ -542,6 +542,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "タブを閉じる（閉じ方は次のキー）",
     ),
     (
+        "Closed without writing: the file was deleted elsewhere",
+        "書かずに閉じた: ファイルはほかで消されていた",
+    ),
+    (
         "Closes the tab without asking and without writing, but does not close a pinned tab (`:qa!` closes every tab that is not pinned)",
         "尋ねずに、書かずにタブを閉じる。ただしピン留めしたタブは閉じない（`:qa!` はピン留めしていないタブをすべて閉じる）",
     ),
@@ -1962,8 +1966,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Saved {}", "{} を保存しました"),
     (
-        "Says nothing and keeps the tab as it is (saving creates the file again)",
-        "何も言わず、タブはそのまま（保存すればファイルを作り直す）",
+        "Says nothing and keeps the tab as it is (saving creates the file again. `:x` and `ZZ` with no changes close the tab without creating it, and say so)",
+        "何も言わず、タブはそのまま（保存すればファイルを作り直す。変更のない `:x` `ZZ` は、作り直さずにタブを閉じ、そのことを知らせる）",
     ),
     ("Scroll Tabs Left", "左のタブを見る"),
     ("Scroll Tabs Right", "右のタブを見る"),

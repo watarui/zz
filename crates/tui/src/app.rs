@@ -75,6 +75,9 @@ pub enum Effect {
         name: UserText,
         overwrite: Overwrite,
     },
+    /// 書かずに終わってよい（`:x` `ZZ` で、保存していない変更がない）。ディスクの今の印を取って
+    /// [`App::exit_plan`] に尋ねる
+    Exit,
     /// 終わる
     Quit,
 }
@@ -147,6 +150,9 @@ pub struct App {
     /// 印がこれと同じなら、覚えている印と違っても自分の書きかけなので、ほかで書き換えられたとしない（Core の
     /// 覚えている印は、書けたときだけ変わる）
     leftover: Option<DiskStamp>,
+    /// 終わったあと（端末を戻したあと）に標準エラーに出す 1 行。終わると画面のステータスバーは見えないので、
+    /// 終わるときの知らせはここに置く
+    farewell: Option<String>,
 }
 
 impl App {
@@ -185,6 +191,7 @@ impl App {
             noted,
             new_file,
             leftover: None,
+            farewell: None,
         };
         app.document_effects(effects);
         let handled = app.editor.handle_on(&mut app.screen, Event::Activated);
@@ -576,12 +583,29 @@ impl App {
     fn exit(&mut self, overwrite: Overwrite, effects: &mut Vec<Effect>) {
         self.note_text();
         match self.document.close_check(self.editor.text()) {
-            CloseCheck::Close => effects.push(Effect::Quit),
+            CloseCheck::Close => effects.push(Effect::Exit),
             CloseCheck::Confirm(_) => effects.push(Effect::Save {
                 force: SaveForce::from(overwrite),
                 then: AfterSave::Quit,
             }),
         }
+    }
+
+    /// `:x` `ZZ` で保存していない変更がないときの終わり方。`now` はディスクの今の印。読んだ・保存したことのある
+    /// ファイルがほかで消えていたら、作り直さずに終わり、そのことを終わったあとに知らせる（[`Self::farewell`]。
+    /// Neovim の E211 と同じ考え）
+    pub fn exit_plan(&mut self, now: Option<DiskStamp>) -> Vec<Effect> {
+        if self.document.file_gone(now) {
+            let message = DocumentNotice::ClosedFileGone.message();
+            self.farewell = Some(message.render(self.language()));
+        }
+        vec![Effect::Quit]
+    }
+
+    /// 終わったあとに標準エラーに出す 1 行（[`Self::exit_plan`]）
+    #[must_use]
+    pub fn farewell(&self) -> Option<&str> {
+        self.farewell.as_deref()
     }
 
     /// 閉じる（`:q` など）。同じキーで保存を頼んでいたら、保存できてから終わる。保存していない変更があれば尋ねる
@@ -829,11 +853,12 @@ mod tests {
             (":wa\n", &[save(Guarded, Stay)], false),
             (":wq\n", &[save(Guarded, Quit)], false),
             (":wq!\n", &[save(Forced, Quit)], false),
-            // `ZZ` `:x` は、変更がなければ書かずに終わる（変更して戻したときも。`:wq` は書く。GUI と同じ）
-            ("ZZ", &[Effect::Quit], false),
-            (":x\n", &[Effect::Quit], false),
-            (":x!\n", &[Effect::Quit], false),
-            ("xu:x\n", &[Effect::Quit], false),
+            // `ZZ` `:x` は、変更がなければ書かずに終わる（変更して戻したときも。`:wq` は書く。GUI と同じ）。
+            // ファイルがほかで消えていないかを見てから（`exit_plan`）
+            ("ZZ", &[Effect::Exit], false),
+            (":x\n", &[Effect::Exit], false),
+            (":x!\n", &[Effect::Exit], false),
+            ("xu:x\n", &[Effect::Exit], false),
             ("x:x!\n", &[save(Forced, Quit)], false),
             (":q\n", &[Effect::Quit], false),
             (":qa\n", &[Effect::Quit], false),
