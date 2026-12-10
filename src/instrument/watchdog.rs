@@ -52,7 +52,10 @@ fn log_finding(finding: Finding) {
 /// 見張ると、どれだけ本物の時間がかかっても止まりに見えないので、本物の時計と本物のスレッドで見る。
 /// 画面のスレッドが動いていることは、場面を流す側が、仕事の切れ目ごとに返り値の [`Heartbeat`] に残す
 /// （試験用の時計が [`BEAT`] 進むごとにも残す。長く時計を進める手順の途中の切れ目）。
-/// 書く行はふつうの起動と同じ（`perf.stall`）。裏の仕事も同じスレッドなので、実物より多めに出る
+/// 書く行はふつうの起動と同じ（`perf.stall`）。
+///
+/// 製品が裏のスレッドで流す仕事（[`OFF_UI_SPANS`]）が走っている間は、止まりに数えない。場面の再生では画面の
+/// スレッドで走るが、実物の画面は止まらないので、数えると場面のたびに実物にない止まりが出て、数が当てにならなくなる
 #[cfg(feature = "scene-player")]
 pub fn start_for_scene(cx: &mut App) -> Heartbeat {
     super::mark_ui_thread();
@@ -71,16 +74,43 @@ pub fn start_for_scene(cx: &mut App) -> Heartbeat {
     // 起こせなければ見張らないだけ（場面は流す）
     let _ = std::thread::Builder::new()
         .name("zz-scene-watchdog".to_string())
-        .spawn(move || watch_wall_clock(&watched, BEAT, log_finding));
+        .spawn(move || {
+            watch_wall_clock(
+                &watched,
+                BEAT,
+                || runs_off_ui_work(&super::running()),
+                log_finding,
+            );
+        });
     heartbeat
 }
 
-/// 本物の時計で、`interval` ごとに [`Heartbeat`] を見る（見張りのスレッドの中身）。ほかに持ち主がいなくなったら終わる
+/// 製品では裏のスレッドで流すスパン（セッションの書き出し）。場面の再生では、これが走っている間を止まりに数えない。
+/// 製品で画面のスレッドに移したら、ここから外す
 #[cfg(any(test, feature = "scene-player"))]
-fn watch_wall_clock(heartbeat: &Heartbeat, interval: Duration, report: impl Fn(Finding)) {
+const OFF_UI_SPANS: [&str; 1] = ["session.persist"];
+
+/// 走っている途中のスパンに、製品では裏のスレッドで流すものがあるか
+#[cfg(any(test, feature = "scene-player"))]
+fn runs_off_ui_work(running: &[&str]) -> bool {
+    running.iter().any(|name| OFF_UI_SPANS.contains(name))
+}
+
+/// 本物の時計で、`interval` ごとに [`Heartbeat`] を見る（見張りのスレッドの中身）。ほかに持ち主がいなくなったら終わる。
+/// `excused` が真の間（数えない仕事が走っている）は、今動いたものとして印を進める（終わったあとは、そこから数え直す）
+#[cfg(any(test, feature = "scene-player"))]
+fn watch_wall_clock(
+    heartbeat: &Heartbeat,
+    interval: Duration,
+    excused: impl Fn() -> bool,
+    report: impl Fn(Finding),
+) {
     let mut watch = Watch::new(Instant::now());
     while Arc::strong_count(&heartbeat.0) > 1 {
         std::thread::sleep(interval);
+        if excused() {
+            heartbeat.touch();
+        }
         let now = Instant::now();
         if let Some(finding) = watch.check(now, heartbeat.last(now)) {
             report(finding);
@@ -388,9 +418,14 @@ mod tests {
         let silent = heartbeat.clone();
         let (sender, found) = std::sync::mpsc::channel();
         let watcher = std::thread::spawn(move || {
-            watch_wall_clock(&silent, ms(50), |finding| {
-                let _ = sender.send(finding);
-            });
+            watch_wall_clock(
+                &silent,
+                ms(50),
+                || false,
+                |finding| {
+                    let _ = sender.send(finding);
+                },
+            );
         });
         let silent_since = Instant::now();
         // 混んだ機械でも待てるように、上限は長めに取る（ふつうは THRESHOLD のすぐあとに届く）
@@ -409,6 +444,47 @@ mod tests {
         );
         drop(heartbeat);
         watcher.join().unwrap();
+    }
+
+    /// 数えない仕事が走っている間は、時刻が残らなくても止まりと言わない。終わると、そこから数え直す
+    #[test]
+    fn the_wall_clock_watcher_does_not_blame_excused_work() {
+        let heartbeat = Heartbeat::new();
+        let silent = heartbeat.clone();
+        let excused = Arc::new(Mutex::new(true));
+        let asked = Arc::clone(&excused);
+        let (sender, found) = std::sync::mpsc::channel();
+        let watcher = std::thread::spawn(move || {
+            watch_wall_clock(
+                &silent,
+                ms(50),
+                move || *lock(&asked),
+                |finding| {
+                    let _ = sender.send((Instant::now(), finding));
+                },
+            );
+        });
+        // 止まりと言う長さより長く、何も届かない
+        assert!(found.recv_timeout(THRESHOLD + ms(500)).is_err());
+        let ended = Instant::now();
+        *lock(&excused) = false;
+        // 数えない仕事が終わってから数え直すので、届くのは終わってから THRESHOLD たったあと
+        let stalled = found.recv_timeout(THRESHOLD * 10);
+        assert!(
+            matches!(stalled, Ok((at, Finding::Stalled(_))) if at.duration_since(ended) + ms(100) >= THRESHOLD),
+            "{stalled:?}"
+        );
+        drop(heartbeat);
+        watcher.join().unwrap();
+    }
+
+    /// 数えないのは、製品が裏のスレッドで流すスパンが走っている間だけ
+    #[test]
+    fn only_off_ui_spans_excuse_a_stall() {
+        assert!(runs_off_ui_work(&["session.persist"]));
+        assert!(runs_off_ui_work(&["frame", "session.persist"]));
+        assert!(!runs_off_ui_work(&["vim.key", "session.restore"]));
+        assert!(!runs_off_ui_work(&[]));
     }
 
     /// 休んでいる間は「今動いた」と見せ、試験用の時計からの印（`touch`）では休みが明けない
