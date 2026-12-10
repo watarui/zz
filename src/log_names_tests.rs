@@ -249,8 +249,8 @@ fn log_call_bodies(source: &str) -> Vec<(usize, String, String, String)> {
         }
         let mut depth = 0_usize;
         let mut close = code.len();
-        for at in open..code.len() {
-            match code[at] {
+        for (at, c) in code.iter().enumerate().skip(open) {
+            match c {
                 '(' => depth += 1,
                 ')' => {
                     depth -= 1;
@@ -263,8 +263,9 @@ fn log_call_bodies(source: &str) -> Vec<(usize, String, String, String)> {
             }
         }
         let body: String = code[open + 1..close.min(code.len())].iter().collect();
-        let name = first_literal(&code, &chars, end + 1)
-            .map(|format| {
+        let name = first_literal(&code, &chars, end + 1).map_or_else(
+            |_| String::new(),
+            |format| {
                 format
                     .split('\n')
                     .next()
@@ -273,8 +274,8 @@ fn log_call_bodies(source: &str) -> Vec<(usize, String, String, String)> {
                     .next()
                     .unwrap_or_default()
                     .to_string()
-            })
-            .unwrap_or_default();
+            },
+        );
         calls.push((line_of(index), level, name, body));
         index = close.max(index + 1);
     }
