@@ -6,6 +6,10 @@
 //! - [`Launch::startup_untitled`] — 引数を開き終えたあとに、起動のときにあった空の無題のタブを閉じるか
 //!
 //! ファイルがあるかどうかはここでは見ない。どんな引数を渡しても落ちない（total function）。
+//!
+//! 動いている zz に開くファイルを渡す頼みの形は [`handoff`]。
+
+pub mod handoff;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -134,6 +138,15 @@ pub enum StartupUntitled {
     Select,
     /// そのまま残す
     Keep,
+}
+
+/// 渡したファイルのタブを閉じるまで、端末の `zz` が待つか（`-w` `--wait`。`git` のエディタとして使う）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 待たない（渡したら終わる）
+    No,
+    /// 渡したファイルのタブを全部閉じるまで待つ（ウインドウを閉じた・zz を終了したときも閉じたとみなす）
+    UntilClosed,
 }
 
 /// 開いたファイルのどこにカーソルを置くか

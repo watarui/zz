@@ -40,6 +40,10 @@ const MORE_ROOTS: &[(&str, &str)] = &[
         "app::ex_palette::ExItem",
         "パレットに並べる候補。打った Ex をそのまま持つ",
     ),
+    (
+        "cli::handoff::Handoff",
+        "動いている zz に渡す頼み。開くファイルのパスを持つ",
+    ),
 ];
 
 /// 手書きの `Debug` を持つ型（中は見ない）と、どう伏せるか
