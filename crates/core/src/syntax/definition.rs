@@ -13,6 +13,7 @@
 //! first_line = '^#!.*\bbash\b'     # 1 行目に合う正規表現
 //!
 //! line_comment = "#"               # 行のコメントの記号（Vim の `gc` が付け外す。省略できる）
+//! sensitive = true                 # 機微なファイル（セッション・最近開いたファイル・ログに残さない）
 //!
 //! # --- エンジン（どれか 1 つ。どれもなければ色を付けない） ---
 //! grammar = "bash"                 # 組み込みの文法（Tree-sitter）の名前
@@ -63,7 +64,7 @@ use crate::sheet::Delimiter;
 mod records;
 
 /// 定義ファイルに書けるキー（これ以外は書き間違いとして知らせる）
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "name",
     "paths",
     "file_names",
@@ -75,6 +76,7 @@ const KEYS: [&str; 11] = [
     "table",
     "rules",
     "records",
+    "sensitive",
 ];
 
 /// エンジンのキー（どれか 1 つだけ書ける）
@@ -201,6 +203,17 @@ pub(super) struct Detection {
     pub(super) first_line: Option<Regex>,
 }
 
+/// 機微か（言語の定義の `sensitive = true`）。機微な言語のタブは、中身もパスも手元に残さない
+/// （何を残さないかは `app::document::Document` が答える）。
+///
+/// 大文字小文字の区別（`pattern::Case::Sensitive`）とは別の言葉で、言語の定義の印の意味だけに使う
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sensitivity {
+    #[default]
+    Ordinary,
+    Sensitive,
+}
+
 /// 1 つの言語（検証済み）
 #[derive(Debug, Clone)]
 pub struct LanguageDefinition {
@@ -209,6 +222,8 @@ pub struct LanguageDefinition {
     engine: Engine,
     /// 行のコメントの記号（`//` `#` `--`）。囲むコメントしかない言語・コメントのない言語は `None`
     line_comment: Option<String>,
+    /// 機微か（`sensitive`。書いていなければ機微でない）
+    sensitivity: Sensitivity,
 }
 
 impl LanguageDefinition {
@@ -220,6 +235,7 @@ impl LanguageDefinition {
             detection: Detection::default(),
             engine: Engine::Plain,
             line_comment: None,
+            sensitivity: Sensitivity::Ordinary,
         }
     }
 
@@ -269,11 +285,17 @@ impl LanguageDefinition {
                 _ => return Err(invalid("line_comment")),
             },
         };
+        let sensitivity = match table.get("sensitive").map(Value::as_bool) {
+            None | Some(Some(false)) => Sensitivity::Ordinary,
+            Some(Some(true)) => Sensitivity::Sensitive,
+            Some(None) => return Err(invalid("sensitive")),
+        };
         Ok(Self {
             name,
             detection,
             engine: engine(&table)?,
             line_comment,
+            sensitivity,
         })
     }
 
@@ -292,6 +314,12 @@ impl LanguageDefinition {
     #[must_use]
     pub fn line_comment(&self) -> Option<&str> {
         self.line_comment.as_deref()
+    }
+
+    /// 機微か（`sensitive = true`）
+    #[must_use]
+    pub const fn sensitivity(&self) -> Sensitivity {
+        self.sensitivity
     }
 
     /// 正規表現のルール（ルールで色を付ける言語だけ）
@@ -665,6 +693,47 @@ grammar = "bash"
         assert_eq!(
             LanguageDefinitionError::UnknownKey("extention".to_string()).to_string(),
             "Unknown key \"extention\""
+        );
+    }
+
+    /// `sensitive` は真偽値だけを読む（無ければ機微でない）。どのエンジンとも一緒に書ける
+    #[test]
+    fn sensitive_is_read_from_the_top_of_a_definition() {
+        let head = "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\n";
+        let sensitivity = |rest: &str| {
+            LanguageDefinition::parse(&format!("{head}{rest}")).map(|d| d.sensitivity())
+        };
+        assert_eq!(
+            sensitivity("sensitive = true\n"),
+            Ok(Sensitivity::Sensitive)
+        );
+        assert_eq!(
+            sensitivity("sensitive = false\n"),
+            Ok(Sensitivity::Ordinary)
+        );
+        assert_eq!(sensitivity(""), Ok(Sensitivity::Ordinary));
+        for wrong in ["\"yes\"", "1"] {
+            assert_eq!(
+                sensitivity(&format!("sensitive = {wrong}\n")),
+                Err(LanguageDefinitionError::Invalid("sensitive".to_string())),
+                "{wrong}"
+            );
+        }
+        for engine in [
+            "grammar = \"json\"\n",
+            "table = \",\"\n",
+            "[[rules]]\nmatch = 'a'\nscope = \"x\"\n",
+            "[records]\nwidth = 10\nunit = \"char\"\n",
+        ] {
+            assert_eq!(
+                sensitivity(&format!("sensitive = true\n{engine}")),
+                Ok(Sensitivity::Sensitive),
+                "{engine}"
+            );
+        }
+        assert_eq!(
+            LanguageDefinition::plain("Notes").sensitivity(),
+            Sensitivity::Ordinary
         );
     }
 

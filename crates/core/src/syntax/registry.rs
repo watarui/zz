@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use super::definition::{Engine, LanguageDefinition};
+use super::definition::{Engine, LanguageDefinition, Sensitivity};
 use super::rules::RuleSet;
 use crate::sheet::Delimiter;
 use crate::transform::lists::Lists;
@@ -100,6 +100,15 @@ impl Language {
     #[must_use]
     pub fn line_comment(&self) -> Option<&str> {
         self.0.line_comment()
+    }
+
+    /// 機微な言語か（定義の `sensitive = true`）。
+    ///
+    /// 等しさ（`==`）は名前だけで決めるので、定義を読み直して `sensitive` が変わっても `==` は真のまま。
+    /// 機微かどうかは `==` でなく、これで比べる
+    #[must_use]
+    pub fn is_sensitive(&self) -> bool {
+        self.0.sensitivity() == Sensitivity::Sensitive
     }
 
     /// 同じ読み込みで作った定義か。
@@ -671,6 +680,31 @@ mod tests {
         assert_eq!(before, after);
         assert!(!before.same_definition(&after));
         assert!(before.same_definition(&before.clone()));
+    }
+
+    /// 機微かは定義から引く。読み直して `sensitive` が変わっても `==` は真のままなので、`==` では見分けない
+    #[test]
+    fn sensitivity_follows_the_definition_not_the_name() {
+        let definition = |sensitive: bool| {
+            LanguageDefinition::parse(&format!(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
+            ))
+            .unwrap()
+        };
+        let mut languages = Languages::builtin();
+        languages.add(definition(true));
+        let sensitive = languages.detect_path("a.zzsecret");
+        assert!(sensitive.is_sensitive());
+        languages.add(definition(false));
+        let ordinary = languages.by_name("Sample Secret").unwrap();
+        assert!(!ordinary.is_sensitive());
+        assert_eq!(sensitive, ordinary);
+        assert!(
+            Languages::builtin()
+                .all()
+                .iter()
+                .all(|language| !language.is_sensitive())
+        );
     }
 
     #[test]

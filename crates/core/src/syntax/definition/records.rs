@@ -4,7 +4,7 @@
 //! キーの場所（`records.kind[1].fields[3].pad` の形。番号は 0 から数える）つきの [`LanguageDefinitionError`] で返す。
 //!
 //! 今は読まないキー（項目の `sensitive`・`parts`）は、ほかの知らないキーと同じく断る（効かないのに受け付けると、
-//! 守られていると思わせるため）。
+//! 守られていると思わせるため）。定義のいちばん上の `sensitive`（機微なファイル）は、定義の側で読む。
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -449,13 +449,16 @@ fields = [
         );
     }
 
-    /// 知らないキーは場所つきで断る。今は読まないキー（いちばん上の `sensitive`・項目の `sensitive` と `parts`）も同じ
+    /// 知らないキーは場所つきで断る。今は読まないキー（項目の `sensitive` と `parts`）も同じ。
+    /// いちばん上の `sensitive` は読める
     #[test]
     fn unknown_keys_are_reported_with_their_location() {
         let unknown = |key: &str| LanguageDefinitionError::UnknownKey(key.to_string());
-        assert_eq!(
-            error(&format!("sensitive = true\n{SAMPLE}")),
-            unknown("sensitive")
+        assert!(
+            LanguageDefinition::parse(&format!("sensitive = true\n{SAMPLE}"))
+                .unwrap()
+                .records()
+                .is_some()
         );
         assert_eq!(records_error("pad = \" \"\n"), unknown("records.pad"));
         assert_eq!(
