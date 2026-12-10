@@ -23,8 +23,8 @@ unicode-width = "0.2.3"
 markdown = "1.0.0"
 
 [features]
-# Shell のテストが、エディタの代わりの道具（`vim::harness::Harness`）と、層のテストのソースの読み方
-# （`layering`）を使うため。製品には入れない
+# Shell のテストが、画面のないエディタをテストの書き方で包んだもの（`vim::harness::Harness`）と、層のテストの
+# ソースの読み方（`layering`）を使うため。製品には入れない
 test-support = []
 
 [dev-dependencies]

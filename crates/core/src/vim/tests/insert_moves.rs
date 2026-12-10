@@ -2,8 +2,8 @@
 //! `.` と `".` は動く前の入力で区切られ、動いたあとに打ち始めたものは `i` の入力として記録し直す。回数付きの
 //! 入力の残りは足さない。期待値は Neovim（`nvim --clean --headless`）で確かめた。
 //!
-//! [`Harness`] はエディタの代わりに矢印で動き、動いたら Shell と同じく [`crate::vim::Event::InsertCursorMoved`] を
-//! 渡す。元に戻す段を切るのは Shell（`src/document_view/ui_tests/edit_history.rs`）
+//! [`Harness`]（画面のないエディタを、テストの書き方で包んだもの）は矢印で動き、動いたら Shell と同じく
+//! [`crate::vim::Event::InsertCursorMoved`] を渡す。元に戻す段を切るのは Shell（`src/document_view/ui_tests/edit_history.rs`）
 
 use super::Harness;
 use crate::vim::ModeKind;
