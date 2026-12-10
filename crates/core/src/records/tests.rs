@@ -750,6 +750,59 @@ fn fill_reports_why_it_cannot_fill() {
     assert_eq!(columns.fill(field, "a").unwrap().text, "a　　");
 }
 
+/// 埋める字を除くのは、左寄せなら後ろだけ、右寄せなら前だけ。全部が埋める字なら空
+#[test]
+fn unpadded_trims_only_the_padded_side() {
+    let layout = sample();
+    let detail = &layout.kinds()[1];
+    let name = field_named(detail, "Name");
+    assert_eq!(name.unpadded("見本ｱｲ    "), "見本ｱｲ");
+    assert_eq!(name.unpadded("  見 本  "), "  見 本", "前と間の空白は残す");
+    assert_eq!(name.unpadded("          "), "");
+    assert_eq!(
+        name.unpadded("見本0"),
+        "見本0",
+        "ほかの項目の埋める字は除かない"
+    );
+    let amount = field_named(detail, "Amount");
+    assert_eq!(amount.unpadded("000000012345"), "12345");
+    assert_eq!(
+        amount.unpadded("000000120300"),
+        "120300",
+        "後ろと間の 0 は残す"
+    );
+    assert_eq!(amount.unpadded("000000000000"), "");
+    assert_eq!(amount.unpadded("1 "), "1 ");
+    assert_eq!(amount.unpadded(""), "");
+    // 全角空白（Shift_JIS で 2 バイト）で埋める項目。半角空白は埋める字でない
+    let wide = self::layout(
+        10,
+        SJIS,
+        vec![kind(
+            "Any",
+            vec![],
+            vec![
+                FieldSpec {
+                    pad: '　',
+                    ..field("Left", 1, 5)
+                },
+                FieldSpec {
+                    pad: '　',
+                    align: FieldAlign::Right,
+                    ..field("Right", 6, 5)
+                },
+            ],
+        )],
+    )
+    .unwrap();
+    let fields = wide.kinds()[0].fields();
+    let (left, right) = (&fields[0], &fields[1]);
+    assert_eq!(left.unpadded("a　　"), "a");
+    assert_eq!(left.unpadded("　a 　"), "　a ");
+    assert_eq!(right.unpadded("　　a"), "a");
+    assert_eq!(right.unpadded("　 a　"), " a　");
+}
+
 #[test]
 fn check_lists_lines_of_the_wrong_length_or_with_unencodable_chars() {
     let layout = sample();
@@ -1096,6 +1149,39 @@ proptest! {
                 FieldAlign::Right => format!("{pads}{value}"),
             };
             prop_assert_eq!(&after[start..end], &sjis(&inside)[..]);
+        }
+    }
+
+    /// `unpadded` は `fill` の逆: 行から読めた値から埋める字を除いて `fill` に渡すと、同じ範囲が元の値に戻る
+    /// （何も直さずに確定しても、本文は変わらない）。逆向きは、どんな値も `fill` で埋めてから除くと、値から除いた
+    /// ものと同じ（値の側の端にある埋める字は、`fill` の埋めと見分けられないので残らない）。除くのは 1 度で足りる
+    #[test]
+    fn unpadded_undoes_fill(
+        (width, at, len) in (1usize..30)
+            .prop_flat_map(|width| (Just(width), 1..=width))
+            .prop_flat_map(|(width, at)| (Just(width), Just(at), 1..=width - at + 1)),
+        align in prop_oneof![Just(FieldAlign::Left), Just(FieldAlign::Right)],
+        pad in prop::sample::select(vec![' ', '0', '　', 'ｰ']),
+        line in line(30),
+        value in line(4),
+    ) {
+        let layout = layout(width, SJIS, vec![kind("Any", vec![], vec![FieldSpec { align, pad, ..field("F", at, len) }])]).unwrap();
+        let field = &layout.kinds()[0].fields()[0];
+        let columns = layout.columns(&line).unwrap();
+        let unpadded = field.unpadded(&value);
+        prop_assert_eq!(field.unpadded(unpadded), unpadded);
+        match align {
+            FieldAlign::Left => prop_assert!(value.starts_with(unpadded)),
+            FieldAlign::Right => prop_assert!(value.ends_with(unpadded)),
+        }
+        if let FieldValue::Plain(text) = columns.value(field) {
+            let replacement = columns.fill(field, field.unpadded(text));
+            prop_assert_eq!(replacement.map(|replacement| applied(&line, &replacement)), Ok(line.clone()));
+        } else {
+            prop_assert_eq!(columns.value(field), FieldValue::Incomplete);
+        }
+        if let Ok(replacement) = columns.fill(field, &value) {
+            prop_assert_eq!(field.unpadded(&replacement.text), unpadded);
         }
     }
 

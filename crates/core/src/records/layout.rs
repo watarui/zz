@@ -451,6 +451,17 @@ impl RecordField {
         self.format
     }
 
+    /// 項目の値から、埋める字を除く（左寄せなら後ろの、右寄せなら前の `pad` を全部。反対の側と、間の `pad` は
+    /// 残す）。[`LineColumns::fill`](super::LineColumns::fill) の逆: 行から読んだ値（[`FieldValue`](super::FieldValue)
+    /// が読めるもの）なら、これを `fill` に渡すと元の値に戻る（除いた `pad` の数だけ `fill` が埋め直す）
+    #[must_use]
+    pub fn unpadded<'a>(&self, value: &'a str) -> &'a str {
+        match self.align {
+            FieldAlign::Left => value.trim_end_matches(self.pad),
+            FieldAlign::Right => value.trim_start_matches(self.pad),
+        }
+    }
+
     /// 項目の中身を比べる形にしたもの（`units`）の意味。`values` になければ `None`。同じ形になるキーが 2 つあれば
     /// （文字コードが Shift_JIS のときの `¥1` と `\1` など）、キーの昇順で先のもの
     pub(super) fn meaning_of(&self, units: &[u8]) -> Option<&str> {
