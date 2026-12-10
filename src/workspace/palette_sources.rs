@@ -19,7 +19,7 @@ use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::search_everywhere;
-use zz_core::app::setup::{SettingKey, SetupChoice};
+use zz_core::app::setup::{self, SetupChoice};
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 use zz_core::message;
@@ -223,12 +223,17 @@ impl Workspace {
         let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
             return self.write_settings_to_disk(choices);
         };
-        let rewrite = |text: &str| {
-            choices
-                .iter()
-                .fold(text.to_string(), |text, choice| choice.written_into(&text))
+        // 当てた文を先に作る（行の置き換えでは書けない書き方なら、タブも書き換えない）
+        let text = view.read(cx).text(cx);
+        let Some(edited) = setup::written_into(&text, choices).text() else {
+            return Err(WriteFailure {
+                reason: "unwritable",
+                text: t("The settings file is written in a form zz cannot edit").to_string(),
+            });
         };
-        match view.update(cx, |view, cx| view.rewrite_text(rewrite, window, cx)) {
+        match view.update(cx, |view, cx| {
+            view.rewrite_text(|_| edited, window, cx)
+        }) {
             Verdict::Allow => Ok(()),
             Verdict::Block => Err(WriteFailure {
                 reason: "read_only_tab",
@@ -237,17 +242,11 @@ impl Workspace {
         }
     }
 
-    /// 値を順にディスクの設定ファイルへ書く（書けなかった所で止める）
+    /// 値をディスクの設定ファイルへ書く（いくつでも、読み直してから当てて 1 回で書く）
     fn write_settings_to_disk(&self, choices: &[SetupChoice]) -> Result<(), WriteFailure> {
-        for choice in choices {
-            let SettingKey { section, key } = choice.key();
-            let written = match section {
-                Some(section) => self.host.set_config_string(section, key, choice.value()),
-                None => self.host.set_config_root_string(key, choice.value()),
-            };
-            written.map_err(|text| WriteFailure { reason: "io", text })?;
-        }
-        Ok(())
+        self.host
+            .write_config_choices(choices)
+            .map_err(|text| WriteFailure { reason: "io", text })
     }
 }
 

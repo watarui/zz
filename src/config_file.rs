@@ -5,8 +5,12 @@
 //! 行と列）だけで、設定の中身（キーの名前・値・TOML の誤りの文）は書かない（知らせの文にだけ入る）
 
 use std::fmt;
+use std::io::Write as _;
+use std::path::Path;
 
 use crate::i18n::tf;
+use zz_core::app::setup::{self, SetupChoice};
+use zz_core::config::edit::Edited;
 use zz_core::config::{AppConfig, ConfigError, parse};
 use zz_core::i18n::Message;
 use zz_core::message;
@@ -153,13 +157,51 @@ pub fn set_root_string(key: &str, value: &str) -> Result<(), String> {
     rewrite(|text| zz_core::config::edit::set_root_string(text, key, value))
 }
 
-/// 設定ファイルを読み、`edit` で書き換えた文を書く（なければひな形を作ってから）
-fn rewrite(edit: impl FnOnce(&str) -> String) -> Result<(), String> {
+/// 選んだ値を、設定ファイルに 1 回で書く（初期設定の 3 つ・テーマの選択の 1 つ）
+pub fn write_choices(choices: &[SetupChoice]) -> Result<(), String> {
+    rewrite(|text| setup::written_into(text, choices))
+}
+
+/// 設定ファイルを読み、`edit` で書き換えた文を書く（なければひな形を作ってから）。
+///
+/// 書くのは、読んだ文に当てたものを 1 回だけ（覚えている文には当てない。選んでから書くまでの間に、ほかから
+/// 書き換えられた分を落とさないため）。書き込みはアトミック（[`write_atomically`]）
+fn rewrite(edit: impl FnOnce(&str) -> Edited) -> Result<(), String> {
     let path = ensure().map_err(|problem| crate::i18n::render(&problem))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))?;
-    std::fs::write(&path, edit(&text))
-        .map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
+    let Some(text) = edit(&text).text() else {
+        return Err(unwritable());
+    };
+    write_atomically(&path, &text).map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
+}
+
+/// 設定ファイルを置き換える。
+///
+/// 同じフォルダに一時ファイルを作って書き切ってから `rename` で置き換えるので、途中で落ちても、切り詰めた
+/// 設定ファイルは残らない（次の起動で読めない設定にならない）。一時ファイルの名前はこの起動のものにするので、
+/// ほかの zz が同時に書いても混ざらない
+fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default();
+    let mut temp = name.to_os_string();
+    temp.push(format!(".{}.new", std::process::id()));
+    let temp = path.with_file_name(temp);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })();
+    if let Err(error) = written.and_then(|()| std::fs::rename(&temp, path)) {
+        // 置き換えられなかった一時ファイルは残さない（設定フォルダにごみを置かない）
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// 行の置き換えでは書けない書き方の設定ファイルだった、と知らせる文
+pub fn unwritable() -> String {
+    crate::i18n::t("The settings file is written in a form zz cannot edit").to_string()
 }
 
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）

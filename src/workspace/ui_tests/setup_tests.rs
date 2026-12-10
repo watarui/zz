@@ -119,6 +119,8 @@ fn the_first_run_asks_three_things_and_writes_them_at_the_end(cx: &mut TestAppCo
             format!("theme.preset={chosen}")
         ]
     );
+    // 3 つを当てた 1 つの文を、1 回で書く（値ごとに切り詰めて書かない）
+    assert_eq!(host.config_write_count(), 1);
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(FINISHED));
     // 書いた設定ファイルを読むと、選んだとおり
     let loaded = crate::config_file::from_text(&host.config_text().unwrap());
@@ -173,6 +175,7 @@ fn escape_after_one_choice_writes_only_that_choice(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
     assert_eq!(writes(&host), ["ui.language=en"]);
+    assert_eq!(host.config_write_count(), 1);
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(CLOSED));
     // キーは選んでいないので、そのまま
     assert_eq!(keymap(&workspace, cx), KeyStyle::Vim);
@@ -188,6 +191,8 @@ fn escape_at_once_writes_nothing(cx: &mut TestAppContext) {
         press(cx, "escape");
     });
     assert_eq!(writes(&host), [] as [&str; 0]);
+    // 書く値が 1 つもなければ、設定ファイルに触らない
+    assert_eq!(host.config_write_count(), 0);
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(CLOSED));
     let setup: Vec<&str> = lines
         .iter()
@@ -213,6 +218,7 @@ fn writing_does_not_reload_the_settings(cx: &mut TestAppContext) {
     press(cx, "enter");
     press(cx, "enter");
     assert_eq!(writes(&host).len(), 3);
+    assert_eq!(host.config_write_count(), 1);
     let lines = capture_log(|| {
         reload_settings(cx);
         reload_settings(cx);

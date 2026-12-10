@@ -289,7 +289,9 @@ fn a_settings_tab_without_the_theme_section_gets_one(cx: &mut TestAppContext) {
     let (host, workspace, cx, _, chosen) = open_with_settings(cx, None, |_| without.to_string());
     act(cx, OpenSettings);
     choose_previous_theme(cx);
-    let expected = zz_core::config::edit::set_string(without, "theme", "preset", &chosen);
+    let expected = zz_core::config::edit::set_string(without, "theme", "preset", &chosen)
+        .text()
+        .unwrap();
     assert_eq!(
         expected,
         format!("[editor]\nfont_size = 14.0\n\n[theme]\npreset = \"{chosen}\"\n")

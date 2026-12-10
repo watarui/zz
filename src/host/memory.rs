@@ -8,9 +8,11 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::setup::{self, SettingKey, SetupChoice};
 use zz_core::app::tabs::TabId;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::command::CommandId;
+use zz_core::config::edit::Edited;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
@@ -103,6 +105,10 @@ pub struct MemoryHost {
     config: Mutex<ConfigFile>,
     /// 設定ファイルへの書き込み（節・キー・値。いちばん上のキーは、節が空）
     config_writes: Mutex<Vec<(String, String, String)>>,
+    /// 設定ファイルへ書いた回数（いくつの値をまとめても 1 回）
+    config_write_calls: AtomicUsize,
+    /// 設定ファイルに書けない（設定フォルダに書けない）
+    config_unwritable: Mutex<bool>,
     /// 動かすよう頼まれた外部コマンド（古い順）
     commands: Mutex<Vec<PendingCommand>>,
     /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
@@ -327,6 +333,37 @@ impl MemoryHost {
     /// 設定ファイルの今の中身（ないときは `None`）
     pub fn config_text(&self) -> Option<String> {
         lock(&self.config).text.clone()
+    }
+
+    /// 設定ファイルへ書いた回数（いくつの値をまとめても 1 回。利用者がほかのエディタで書き換えた分は数えない）
+    pub fn config_write_count(&self) -> usize {
+        self.config_write_calls.load(Ordering::Relaxed)
+    }
+
+    /// 設定ファイルに書けない（設定フォルダに書けない）
+    pub fn set_config_writable(&self, writable: bool) {
+        *lock(&self.config_unwritable) = !writable;
+    }
+
+    /// 本物（[`crate::config_file`]）と同じく、書く直前の中身を読んで `edit` を当て、1 回で書く
+    fn rewrite_config(&self, edit: impl FnOnce(&str) -> Edited) -> Result<(), String> {
+        self.config_write_calls.fetch_add(1, Ordering::Relaxed);
+        if *lock(&self.config_unwritable) {
+            return Err(crate::i18n::tf!(
+                "Cannot write {}: {}",
+                "config.toml",
+                std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+            ));
+        }
+        let edited = {
+            let config = lock(&self.config);
+            edit(config.text.as_deref().unwrap_or_default())
+        };
+        let Some(edited) = edited.text() else {
+            return Err(crate::config_file::unwritable());
+        };
+        self.write_config(&edited);
+        Ok(())
     }
 
     /// ファイルを消す（ほかのアプリが消した）
@@ -802,28 +839,32 @@ impl Host for MemoryHost {
         lock(&self.config).path.clone()
     }
 
-    /// 本物と同じく、中身を書き換えて更新日時も変える
+    /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
         lock(&self.config_writes).push((section.to_string(), key.to_string(), value.to_string()));
-        let edited = {
-            let config = lock(&self.config);
-            let text = config.text.as_deref().unwrap_or_default();
-            zz_core::config::edit::set_string(text, section, key, value)
-        };
-        self.write_config(&edited);
-        Ok(())
+        self.rewrite_config(|text| zz_core::config::edit::set_string(text, section, key, value))
     }
 
-    /// 本物と同じく、中身を書き換えて更新日時も変える。書き込みの覚えには、節の名前を空にして足す
+    /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える。書き込みの覚えには、節の名前を空にして足す
     fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
         lock(&self.config_writes).push((String::new(), key.to_string(), value.to_string()));
-        let edited = {
-            let config = lock(&self.config);
-            let text = config.text.as_deref().unwrap_or_default();
-            zz_core::config::edit::set_root_string(text, key, value)
-        };
-        self.write_config(&edited);
-        Ok(())
+        self.rewrite_config(|text| zz_core::config::edit::set_root_string(text, key, value))
+    }
+
+    /// 本物と同じく、いくつの値でも書き込みは 1 回（[`MemoryHost::config_write_count`]）
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String> {
+        {
+            let mut writes = lock(&self.config_writes);
+            for choice in choices {
+                let SettingKey { section, key } = choice.key();
+                writes.push((
+                    section.unwrap_or_default().to_string(),
+                    key.to_string(),
+                    choice.value().to_string(),
+                ));
+            }
+        }
+        self.rewrite_config(|text| setup::written_into(text, choices))
     }
 
     /// 分からない（初めての起動の値は、Core のテストと場面で見る）

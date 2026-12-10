@@ -70,6 +70,7 @@ impl Workspace {
         let by = match event {
             SetupEvent::Dismissed => "dismissed",
             SetupEvent::Interrupted => "interrupted",
+            SetupEvent::Exited => "exited",
             SetupEvent::Started { .. } | SetupEvent::Chose(_) => "done",
         };
         let shape = crate::logger::shape_at(log::Level::Debug, &event);

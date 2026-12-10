@@ -9,6 +9,7 @@
 //! 設定ファイルがあったか・起動の種類・OS の言語も読まない（Shell が値で渡す: [`offers`]・[`seed`]）。
 
 use crate::cli::Launch;
+use crate::config::edit::Edited;
 use crate::config::{ConfigEnum, KeyStyle, edit};
 use crate::i18n::{Message, UiLanguage};
 use crate::user_text::UserText;
@@ -108,13 +109,30 @@ impl SetupChoice {
 
     /// 設定ファイルの文 `text` に、この値を書いたテキストを返す（コメント・並び・ほかの値は残す）
     #[must_use]
-    pub fn written_into(&self, text: &str) -> String {
+    pub fn written_into(&self, text: &str) -> Edited {
         let SettingKey { section, key } = self.key();
         match section {
             Some(section) => edit::set_string(text, section, key, self.value()),
             None => edit::set_root_string(text, key, self.value()),
         }
     }
+}
+
+/// 設定ファイルの文 `text` に、選んだ値を順に当てたテキストを返す（1 つでも書けなければ
+/// [`Edited::Unwritable`]）。
+///
+/// 選んだ分は、終わりに 1 回で書く（途中の値だけが書かれた設定ファイルを作らない）ので、書く側は、書く直前に
+/// 読んだ文にこれを当てて、その 1 つのテキストを書く
+#[must_use]
+pub fn written_into(text: &str, choices: &[SetupChoice]) -> Edited {
+    let mut out = text.to_string();
+    for choice in choices {
+        match choice.written_into(&out) {
+            Edited::Text(text) => out = text,
+            Edited::Unwritable => return Edited::Unwritable,
+        }
+    }
+    Edited::Text(out)
 }
 
 /// 設定ファイルに書く名前（表にない値はない。あっても空の名前を返すだけにする）
@@ -158,6 +176,9 @@ pub enum SetupEvent {
     /// ほかの事情でパレットが閉じられた（タブが移った・ほかのパレットを開いた）。することは [`Self::Dismissed`] と
     /// 同じ（選び終えた分だけ書く）
     Interrupted,
+    /// 聞いている途中で zz が終わる・ウインドウが閉じる。選び終えた分は書くが、知らせる先はもうないので
+    /// 知らせは出さない
+    Exited,
 }
 
 /// Shell にしてほしいこと
@@ -310,6 +331,14 @@ impl Setup {
                 ),
                 None => Vec::new(),
             },
+            // 終わるときは、決めた分を書くだけ（知らせる先がもうない）
+            SetupEvent::Exited => match self.run.take() {
+                Some(run) => match run.chosen.into_choices() {
+                    choices if choices.is_empty() => Vec::new(),
+                    choices => vec![SetupEffect::Write(choices)],
+                },
+                None => Vec::new(),
+            },
         }
     }
 
@@ -407,10 +436,8 @@ impl Seed {
 
     /// 設定ファイルの文 `text`（書いたばかりのひな形）に、先に書く値を当てたテキストを返す
     #[must_use]
-    pub fn written_into(self, text: &str) -> String {
-        self.choices()
-            .iter()
-            .fold(text.to_string(), |text, choice| choice.written_into(&text))
+    pub fn written_into(self, text: &str) -> Edited {
+        written_into(text, &self.choices())
     }
 }
 
@@ -481,6 +508,14 @@ mod tests {
 
     fn notify(text: &'static str) -> SetupEffect {
         SetupEffect::Notify(Message::new(text))
+    }
+
+    /// 書き換えたテキスト（この書き方では書けない、となったら落ちる）
+    fn writable(edited: Edited) -> String {
+        match edited {
+            Edited::Text(text) => text,
+            Edited::Unwritable => panic!("設定ファイルに書けなかった"),
+        }
     }
 
     /// Event を順に入れて、最後の Event に返ったもの
@@ -568,6 +603,38 @@ mod tests {
         }
     }
 
+    /// 聞いている途中で zz が終わるときも、決めた分だけを 1 回で書く（知らせは出さない）
+    #[test]
+    fn exiting_midway_writes_what_was_chosen_without_notifying() {
+        let mut setup = Setup::default();
+        let effects = last_effects(
+            &mut setup,
+            vec![
+                started(SetupOrigin::FirstRun),
+                SetupEvent::Chose(SetupChoice::Language(UiLanguage::Ja)),
+                SetupEvent::Chose(SetupChoice::Keys(KeyStyle::Plain)),
+                SetupEvent::Exited,
+            ],
+        );
+        assert_eq!(
+            effects,
+            [SetupEffect::Write(vec![
+                SetupChoice::Language(UiLanguage::Ja),
+                SetupChoice::Keys(KeyStyle::Plain),
+            ])]
+        );
+        assert!(!setup.is_running());
+        // 1 つも決めていなければ、何も書かない
+        let mut setup = Setup::default();
+        let effects = last_effects(
+            &mut setup,
+            vec![started(SetupOrigin::Command), SetupEvent::Exited],
+        );
+        assert_eq!(effects, []);
+        // 終わったあとの「終わる」でも、もう 1 度書かない
+        assert_eq!(setup.handle(SetupEvent::Exited), []);
+    }
+
     /// 途中で閉じたら、選び終えた分だけを書く
     #[test]
     fn dismissing_midway_writes_what_was_chosen() {
@@ -620,6 +687,7 @@ mod tests {
             SetupEvent::Chose(theme("zz")),
             SetupEvent::Dismissed,
             SetupEvent::Interrupted,
+            SetupEvent::Exited,
         ] {
             assert_eq!(setup.handle(event), []);
             assert!(!setup.is_running());
@@ -879,7 +947,7 @@ mod tests {
             language: UiLanguage::Ja,
             keymap: KeyStyle::Plain,
         };
-        let text = seed.written_into(TEMPLATE);
+        let text = writable(seed.written_into(TEMPLATE));
         assert_eq!(text.lines().count(), TEMPLATE.lines().count());
         let changed: Vec<(&str, &str)> = TEMPLATE
             .lines()
@@ -914,7 +982,7 @@ mod tests {
     /// OS が日本語でないときの先に書く値は、ひな形のキーの行だけを変える
     #[test]
     fn seed_for_english_changes_only_the_keymap() {
-        let text = seed(Some("en-US")).written_into(TEMPLATE);
+        let text = writable(seed(Some("en-US")).written_into(TEMPLATE));
         let outcome = parse(&text).unwrap();
         assert_eq!(outcome.warnings, []);
         let expected = AppConfig {
@@ -938,9 +1006,7 @@ mod tests {
             "# only a comment\n",
             "[theme]\npreset = \"zz\"\n",
         ] {
-            let text = choices
-                .iter()
-                .fold(start.to_string(), |text, choice| choice.written_into(&text));
+            let text = writable(written_into(start, &choices));
             let outcome = parse(&text).unwrap();
             assert_eq!(outcome.warnings, [], "{start:?}");
             assert_eq!(outcome.config.ui.language, UiLanguage::Ja, "{start:?}");
@@ -982,6 +1048,7 @@ mod tests {
                 .prop_map(|name| SetupEvent::Chose(SetupChoice::Theme(UserText::new(name)))),
             Just(SetupEvent::Dismissed),
             Just(SetupEvent::Interrupted),
+            Just(SetupEvent::Exited),
         ]
     }
 

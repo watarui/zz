@@ -2471,6 +2471,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "設定ファイルを 2 つ以上のタブで開いています",
     ),
     (
+        "The settings file is written in a form zz cannot edit",
+        "設定ファイルは、zz が書き換えられない書き方です",
+    ),
+    (
         "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type",
         "zz のタブバー。めったに変えないので、キーでなく Ex コマンドにした（: で打ち始めると候補に出る）",
     ),

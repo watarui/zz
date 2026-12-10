@@ -22,6 +22,7 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::setup::SetupChoice;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
@@ -137,6 +138,9 @@ pub trait Host: Send + Sync {
 
     /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える
     fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String>;
+
+    /// 選んだ値を、設定ファイルに 1 回で書く（アトミックに置き換える。途中で落ちても壊れた設定を残さない）
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String>;
 
     /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
     fn os_locale(&self) -> Option<String>;
@@ -396,6 +400,10 @@ impl Host for Disk {
 
     fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
         crate::config_file::set_root_string(key, value)
+    }
+
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String> {
+        crate::config_file::write_choices(choices)
     }
 
     fn os_locale(&self) -> Option<String> {
