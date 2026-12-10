@@ -394,6 +394,57 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
 }
 
+/// 定義を読み直したとき、開いているタブと最近使ったファイルも、開くときと同じようにシンボリックリンクを解いて
+/// 当てる（足した定義にリンクの先だけが当たるタブを機微にし、最近使ったファイルからもセッションからも消す）。
+///
+/// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、ファイルの中身は
+/// `MemoryHost` が持つ。リンクの下のファイルは本物のディスクには無いので、まだ無いファイルの解き方も通る
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAppContext) {
+    // ほかのテストに当たらないよう、このテストだけの名前にする
+    let folder = format!("zzlinked-{}", std::process::id());
+    let dir = std::env::temp_dir().join(format!("zz-sensitive-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(&folder)).expect("the temporary folder is made");
+    std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).expect("the link is made");
+    let path = dir.join("link").join("data.txt");
+    let name = path
+        .to_str()
+        .expect("the temporary path is UTF-8")
+        .to_string();
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file(&name, "secret\n"),
+    );
+    // 開いていない（閉じた）ファイルも、最近使ったファイルに残っている
+    let closed = dir.join("link").join("closed.txt");
+    let kept = PathBuf::from("/w/a.txt");
+    host.save_recent(&RecentFiles::from_saved([closed.clone(), kept.clone()], 10))
+        .expect("the memory host saves");
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, &name);
+    assert_eq!(host.recent(), [path.clone(), closed, kept.clone()]);
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).1, std::slice::from_ref(&path));
+    assert!(!guard(&workspace, cx));
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(&format!(
+            "name = \"Sample Linked Vault\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
+        ))
+        .expect("the definition is valid"),
+    );
+    host.write_config("");
+    super::reload_settings(cx);
+    // 開いているタブは機微になり（ログの切り替えが入る）、開いているパスも閉じたパスも一覧から消える
+    assert!(guard(&workspace, cx));
+    assert_eq!(host.recent(), [kept]);
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).1, Vec::<PathBuf>::new());
+    std::fs::remove_dir_all(&dir).expect("the temporary folder is removed");
+}
+
 /// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
 const QUIT_DETAIL: &str =
     "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";

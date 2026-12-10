@@ -144,17 +144,16 @@ impl Workspace {
         // （開いているタブは、下の push_config で新しい定義に差し替わる）
         problems.extend(self.host.reload_definitions(cx));
         // 定義に `sensitive` を足した・外したかもしれない。まだ画面を作っていないタブには設定が届かないので、
-        // 言語をここで今の定義に差し替える。最近使ったファイルからは、パスで機微な言語に当たるものを消す
+        // 言語をここで今の定義に差し替える。最近使ったファイルからは、パスが機微な定義に当たるものを消す
+        // （どちらも、開くときと同じく、字面で当たらなければシンボリックリンクも解いて当てる）
         let languages = crate::languages::current();
         for slot in self.slots.values_mut() {
             if let TabSlot::Deferred(deferred) = slot {
                 deferred.refresh_language(&languages);
             }
         }
-        self.recent.forget(
-            |path| crate::languages::detect_path(path).is_sensitive(),
-            cx,
-        );
+        self.recent
+            .forget(|path| crate::paths::matches_sensitive(&languages, path), cx);
         self.recent.set_limit(&self.config, cx);
         self.push_config(window, cx);
         self.review_sensitive(window, cx);

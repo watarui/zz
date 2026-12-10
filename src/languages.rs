@@ -101,14 +101,15 @@ fn add_kept_for_tests(
 
 /// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）。相対パスは絶対パスにしてから当てる
 /// （[`crate::paths::for_detection`]）。機微でない言語になれば、シンボリックリンクを解いたパスでも当て、機微な
-/// 言語に当たればそちらにする（[`crate::paths::resolved`]。ファイルを開く・読み直すときに呼ぶ。機微な定義が
-/// なければ解かない）
+/// 言語に当たればそちらにする（[`crate::paths::resolved`]。ファイルを開く・読み直すとき、設定を読み直して
+/// 開いているタブを引き直すときに呼ぶ。機微な定義がなければ解かない）
 pub fn detect(path: &Path, text: &str) -> Language {
     with_link_resolved(path, |languages, path| languages.detect(path, text))
 }
 
 /// パスだけから言語を決め、機微でない言語になれば、シンボリックリンクを解いたパスでも当てる（[`detect`] と同じ
-/// 解き方。保存するときに呼ぶ: 機微なファイルを指すリンクへ保存したタブも機微にし、書く前にログを切り替える）
+/// 解き方）。中身を読んでいないときに呼ぶ: 保存するとき（機微なファイルを指すリンクへ保存したタブも機微にし、
+/// 書く前にログを切り替える）と、セッションから戻したタブ・定義を読み直したタブの引き直し
 pub fn detect_path_resolving(path: &Path) -> Language {
     with_link_resolved(path, Languages::detect_path)
 }
@@ -127,13 +128,8 @@ fn with_link_resolved(path: &Path, detect: impl Fn(&Languages, &str) -> Language
         .unwrap_or(found)
 }
 
-/// パス（字面だけ）と中身から言語を決める（[`detect`] と違い、シンボリックリンクを解かない = ファイルシステムに
-/// 問わない）。設定を読み直す・タブを戻すたびに、開いているタブを引き直すときに使う
-pub fn detect_as_written(path: &Path, text: &str) -> Language {
-    current().detect(&detection_text(path), text)
-}
-
-/// パスだけから言語を決める（中身を読んでいないとき）。相対パスは絶対パスにしてから当てる
+/// パスだけから言語を決める（字面だけ。シンボリックリンクを解かない = ファイルシステムに問わない）。
+/// 相対パスは絶対パスにしてから当てる。パレットの候補のように、たくさんのパスを一度に引く所で使う
 pub fn detect_path(path: &Path) -> Language {
     current().detect_path(&detection_text(path))
 }
@@ -221,8 +217,7 @@ mod tests {
     }
 
     /// 開くときの言語（[`detect`]）は、シンボリックリンクを解いたパスが機微な定義に当たれば機微な言語にする。
-    /// 字面だけの引き直し（[`detect_as_written`]）は解かない。無いファイルは字面だけで決める（止まらない）。
-    /// 定義の拡張子は、ほかのテストに当たらないもの
+    /// 字面だけの引き直し（[`detect_path`]）は解かない。定義の拡張子は、ほかのテストに当たらないもの
     #[cfg(unix)]
     #[test]
     fn opening_a_link_to_a_sensitive_file_detects_the_sensitive_language() {
@@ -236,7 +231,7 @@ mod tests {
         std::fs::write(dir.join("real.zzlinked"), "x").unwrap();
         std::os::unix::fs::symlink(dir.join("real.zzlinked"), dir.join("link.txt")).unwrap();
         assert_eq!(detect(&dir.join("link.txt"), "x").name(), "Sample Linked");
-        assert!(!detect_as_written(&dir.join("link.txt"), "x").is_sensitive());
+        assert!(!detect_path(&dir.join("link.txt")).is_sensitive());
         assert!(!detect(&dir.join("gone.txt"), "x").is_sensitive());
         std::fs::remove_dir_all(&dir).unwrap();
     }

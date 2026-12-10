@@ -83,7 +83,7 @@ impl Deferred {
     /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）。パスが機微な定義に当たれば、残しておいた言語によらず
     /// その言語にする（[`prefer_sensitive`]。前の起動では定義を読めなかったタブも、見直しで開いてセッションから外す）
     pub(super) fn new(mut session_tab: SessionTab) -> Self {
-        prefer_sensitive(&mut session_tab, &crate::languages::current());
+        prefer_sensitive(&mut session_tab);
         let head = session_tab.text.as_ref().map(SessionText::head);
         let head = head.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
@@ -261,19 +261,22 @@ impl Deferred {
         if let Some(current) = languages.by_name(language.name()) {
             *language = current;
         }
-        prefer_sensitive(&mut self.session_tab, languages);
+        prefer_sensitive(&mut self.session_tab);
         self.sensitive_opening = SensitiveOpening::Untried;
     }
 }
 
 /// ファイルのタブのパスが機微な定義に当たれば、今の言語によらずその言語にする（機微が勝つ。決まりは
-/// [`zz_core::syntax::Language::overridden_by_sensitive`]）
-fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
+/// [`zz_core::syntax::Language::overridden_by_sensitive`]）。
+///
+/// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::languages::detect_path_resolving`]。前のセッション
+/// のあとで足した定義に、リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）
+fn prefer_sensitive(session_tab: &mut SessionTab) {
     let snapshot = &mut session_tab.snapshot;
     let Some(path) = snapshot.location.path() else {
         return;
     };
-    let detected = languages.detect_path(&path.to_string_lossy());
+    let detected = crate::languages::detect_path_resolving(path);
     if let Some(language) = snapshot.language.overridden_by_sensitive(&detected) {
         snapshot.language = language;
     }
@@ -558,6 +561,35 @@ mod tests {
             untitled.opening(&host).unwrap().session_tab.snapshot.disk,
             None
         );
+    }
+
+    /// セッションから戻したタブと、定義を読み直したタブの引き直しは、開くときと同じようにシンボリックリンクを
+    /// 解いて当てる（前のセッションのあとで足した定義に、リンクの先だけが当たるタブも機微にする）。
+    /// 定義のフォルダの名前は、ほかのテストに当たらないもの
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_tab_under_a_linked_folder_prefers_the_sensitive_language() {
+        let folder = format!("zzslot-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("zz-tab-slot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(&folder)).unwrap();
+        std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).unwrap();
+        let location = || Location::File(dir.join("link").join("data.zzslot"));
+        // 定義を足す前は、ふつうのタブ
+        let mut deferred = Deferred::new(session_tab(location(), None));
+        assert!(!deferred.is_sensitive());
+        crate::languages::keep_for_tests(
+            zz_core::syntax::LanguageDefinition::parse(&format!(
+                "name = \"Sample Slot\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
+            ))
+            .unwrap(),
+        );
+        // セッションから戻すとき
+        assert!(Deferred::new(session_tab(location(), None)).is_sensitive());
+        // 定義を読み直したとき（まだ画面を作っていないタブ）
+        deferred.refresh_language(&crate::languages::current());
+        assert!(deferred.is_sensitive());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブ

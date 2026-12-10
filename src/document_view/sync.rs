@@ -146,12 +146,12 @@ impl Applied {
 impl DocumentView {
     /// ファイルの言語を、今の言語の一覧で、パスと今のテキストの 1 行目から引き直す（無題のタブは `None`）。
     /// パスだけで引き直すと、中身（1 行目）で機微な定義に当たるファイルが当たらないため（[`DocumentEvent::Redetected`]）。
-    /// シンボリックリンクは解かない（設定を読み直すたびに、開いているタブのファイルへ問わない。開いたときに解いて
-    /// 付いた守りは下がらない）
+    /// 当て方は開くときと同じで、シンボリックリンクも解く（読み直した定義に、リンクの先だけが当たることが
+    /// あるため。機微な定義があって、字面で当たらないときだけ問う。開いたときに解いて付いた守りは下がらない）
     pub(super) fn detected_now(&self, cx: &App) -> Option<Language> {
         let path = self.document.path()?;
         let text = RopeText(self.editor.read(cx).text());
-        Some(crate::languages::detect_as_written(
+        Some(crate::languages::detect(
             path,
             &text.slice(0..line_end(&text, 0)),
         ))

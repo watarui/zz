@@ -20,16 +20,20 @@ pub(super) struct RecentFilesTracker {
 }
 
 impl RecentFilesTracker {
-    /// 保存しておいた一覧を読む（なければ空）。パスから引いた言語が機微なものは落とす（定義にあとから
-    /// `sensitive` を足したときの、前の一覧のため）。落としたら書き出す
+    /// 保存しておいた一覧を読む（なければ空）。パスが機微な定義に当たるものは落とす（定義にあとから
+    /// `sensitive` を足したときの、前の一覧のため）。落としたら書き出す。
+    ///
+    /// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::paths::matches_sensitive`]。足した定義に、
+    /// リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）
     pub(super) fn load(config: &AppConfig, host: Arc<dyn Host>) -> Self {
         let mut tracker = Self {
             list: host.load_recent(limit(config)),
             host,
         };
+        let languages = crate::languages::current();
         if tracker
             .list
-            .retain(|path| !crate::languages::detect_path(path).is_sensitive())
+            .retain(|path| !crate::paths::matches_sensitive(&languages, path))
         {
             tracker.save();
         }
@@ -98,4 +102,43 @@ impl RecentFilesTracker {
 /// 最近使ったファイルを覚えておく数（設定の `files.recent_limit`）
 fn limit(config: &AppConfig) -> usize {
     usize::try_from(config.files.recent_limit).unwrap_or(RecentFiles::DEFAULT_LIMIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::memory::MemoryHost;
+
+    /// 起動のときの見直しは、開くときと同じようにシンボリックリンクを解いて当てる（足した定義に、リンクの
+    /// 先だけが当たるパスも落として書き出す）。字面で当たるパスは今までどおり落とす。
+    ///
+    /// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、一覧はメモリーの
+    /// 外界が持つ。定義のフォルダの名前は、ほかのテストに当たらないもの
+    #[cfg(unix)]
+    #[test]
+    fn loading_drops_a_path_that_is_sensitive_only_through_a_link() {
+        let folder = format!("zzrecent-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("zz-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(&folder)).unwrap();
+        std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).unwrap();
+        crate::languages::keep_for_tests(
+            zz_core::syntax::LanguageDefinition::parse(&format!(
+                "name = \"Sample Recent\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
+            ))
+            .unwrap(),
+        );
+        let through_link = dir.join("link").join("data.zzrecent");
+        let as_written = dir.join(&folder).join("plain.zzrecent");
+        let kept = PathBuf::from("/w/a.txt");
+        let host = Arc::new(MemoryHost::default());
+        let saved = [through_link, as_written, kept.clone()];
+        host.save_recent(&RecentFiles::from_saved(saved, 10))
+            .expect("the memory host saves");
+        let tracker = RecentFilesTracker::load(&AppConfig::default(), host.clone());
+        assert_eq!(tracker.paths(), std::slice::from_ref(&kept));
+        // 落としたら書き出す（次の起動にも残らない）
+        assert_eq!(host.recent(), [kept]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
