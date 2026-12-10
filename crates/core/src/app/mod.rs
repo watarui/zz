@@ -23,3 +23,4 @@ pub mod tab_queries;
 pub mod table;
 pub mod tabs;
 pub mod usage;
+pub mod waits;
