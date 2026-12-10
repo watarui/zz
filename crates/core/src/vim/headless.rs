@@ -1,0 +1,440 @@
+//! 画面のないエディタ: Vim の依頼（[`VimEffect`]）を、自分の持つテキスト・選択・元に戻す履歴に当てる。
+//!
+//! GUI ではエディタコンポーネントと Shell の解釈器がする仕事を、GPUI を使わずにする。テキストは
+//! [`EditableText`] 越しに書き換えるので、テストは [`StringText`](crate::text::StringText)、ターミナル版は
+//! Rope で持てる。テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
+//!
+//! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
+//! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
+//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection`] の頭。Vim が [`VimEffect::CursorBeforeChange`] で
+//! 伝えたならそれ）と一緒に記録する
+
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation as _;
+
+use super::UndoGroups;
+use super::text::{VimText, grapheme_width};
+use super::{
+    Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
+    VimEffect, VimUse, Wrap,
+};
+use crate::key::{Key, KeyInput, Modifier};
+use crate::text::EditableText;
+use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
+
+#[cfg(test)]
+mod tests;
+
+/// 画面のないエディタ: Vim の依頼を、自分の持つテキスト・選択・元に戻す履歴に当てる。
+/// GUI ではエディタコンポーネントと Shell の解釈器がする仕事
+pub struct HeadlessEditor<T> {
+    pub vim: Vim,
+    pub text: T,
+    pub selection: Range<usize>,
+    /// 次の [`Self::handle`] で渡す、選択のどちらの端にカーソルがあるか（Vim の外で選んだように置くときだけ。
+    /// 渡したら終わりの側に戻る。Shell が Vim のキーで置く選択も終わりの側）
+    pub head: SelectionHead,
+    pub viewport: Viewport,
+    /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
+    pub changes: Vec<usize>,
+    /// 長い行の段（`gj` `gk`）。`None` なら折り返さない（`nowrap`）
+    pub wrap: Option<Box<dyn ScreenRows>>,
+    /// 矩形選択で選んだ範囲
+    pub block_selections: Vec<Range<usize>>,
+    /// 元に戻す履歴（Shell と同じもの）
+    history: EditHistory,
+    /// 元に戻す段のまとまり（Shell と同じもの）
+    groups: UndoGroups,
+    /// 預かった、次の置き換えの変える前のカーソル（[`VimEffect::CursorBeforeChange`]。キーの依頼を当て終えたら捨てる）
+    change_from: Option<usize>,
+    /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
+    typed_command: String,
+}
+
+/// [`HeadlessEditor::handle`] の結果
+pub struct Handled {
+    /// Vim の反応そのまま（当てた依頼も入っている）
+    pub reaction: Reaction,
+    /// 当てなかった依頼（並んだ順。当てる途中で Vim に渡した知らせの分も、その場所に入る）
+    pub requests: Vec<VimEffect>,
+    /// Vim が使った割り当て（[`Vim::used`]。依頼を当てる前に読んだもの。途中で渡した知らせの分も順に）
+    pub uses: Vec<VimUse>,
+}
+
+/// [`HeadlessEditor::press`] の結果
+pub struct Pressed {
+    pub taken: Taken,
+    /// 当てなかった依頼（[`Handled::requests`] と同じ）
+    pub requests: Vec<VimEffect>,
+    /// Vim が使った割り当て（[`Handled::uses`] と同じ）
+    pub uses: Vec<VimUse>,
+}
+
+/// 押したキーをだれが受けたか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// Vim が受けた
+    Vim,
+    /// Vim は受けず、エディタの打鍵として当てた（文字・左右の矢印・Enter・Backspace）
+    Editor,
+    /// コマンドラインの入力欄が受けた
+    CommandLine,
+    /// だれも受けなかった（何も変えていない）
+    Nobody,
+}
+
+/// 決まった見た目の列数で、書記素ごとに段を切る折り返し（Neovim の既定の `wrap` と同じ形。字下げはしない）。
+/// タブは `tab_width` の倍数の列まで。入らない全角の字は次の段へ送る
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphemeWrap {
+    /// 1 段の見た目の列数
+    pub columns: usize,
+    /// タブの幅（0 なら 1 として数える）
+    pub tab_width: usize,
+}
+
+impl ScreenRows for GraphemeWrap {
+    fn rows(&self, _line: usize, text: &str) -> Option<Vec<ScreenRow>> {
+        let tab_width = self.tab_width.max(1);
+        let mut rows = vec![ScreenRow {
+            start: 0,
+            indent: 0,
+        }];
+        let (mut column, mut row_column) = (0, 0);
+        for (at, grapheme) in text.grapheme_indices(true) {
+            let width = grapheme_width(grapheme, column, tab_width);
+            if row_column > 0 && row_column + width > self.columns {
+                rows.push(ScreenRow {
+                    start: at,
+                    indent: 0,
+                });
+                row_column = 0;
+            }
+            column += width;
+            row_column += width;
+        }
+        Some(rows)
+    }
+}
+
+impl<T: EditableText> HeadlessEditor<T> {
+    /// Normal モードで、カーソルを `cursor` に置いて始める
+    #[must_use]
+    pub fn new(text: T, cursor: usize, settings: Settings) -> Self {
+        Self {
+            vim: Vim::new(settings),
+            text,
+            selection: cursor..cursor,
+            head: SelectionHead::End,
+            viewport: Viewport::default(),
+            changes: Vec::new(),
+            wrap: None,
+            block_selections: Vec::new(),
+            history: EditHistory::new(),
+            groups: UndoGroups::default(),
+            change_from: None,
+            typed_command: String::new(),
+        }
+    }
+
+    /// 元に戻せる段の数
+    #[must_use]
+    pub fn undo_steps(&self) -> usize {
+        self.history.undo_steps()
+    }
+
+    /// やり直せる段の数
+    #[must_use]
+    pub fn redo_steps(&self) -> usize {
+        self.history.redo_steps()
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> ModeKind {
+        self.vim.mode()
+    }
+
+    #[must_use]
+    pub fn selected_text(&self) -> String {
+        self.text.slice(self.selection.clone())
+    }
+
+    /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・左右の矢印・Enter・
+    /// Backspace は、エディタの打鍵として当てる
+    pub fn press(&mut self, input: KeyInput) -> Pressed {
+        let KeyInput { key, modifier, .. } = input;
+        if self.mode() == ModeKind::CommandLine {
+            let (mut requests, mut uses) = (Vec::new(), Vec::new());
+            self.type_in_command_line(key, &mut requests, &mut uses);
+            return Pressed {
+                taken: Taken::CommandLine,
+                requests,
+                uses,
+            };
+        }
+        let Handled {
+            reaction,
+            mut requests,
+            mut uses,
+        } = self.handle(Event::Key(input));
+        let taken = match (reaction, modifier, key) {
+            (Reaction::Handled(_), ..) => Taken::Vim,
+            // エディタが文字を入力したことにする
+            (Reaction::PassThrough, Modifier::None, Key::Char(ch)) => {
+                let at = self.selection.clone();
+                self.replace(at, &ch.to_string());
+                Taken::Editor
+            }
+            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）。動いたら、Shell と同じく
+            // 打つモードの元に戻す段を切り、Insert モードの Vim に知らせる
+            (Reaction::PassThrough, Modifier::None, Key::Left | Key::Right) => {
+                let text = VimText::new(&self.text);
+                let at = self.selection.start;
+                let to = if key == Key::Left {
+                    text.previous(at)
+                } else {
+                    text.next(at).min(self.text.len())
+                };
+                self.selection = to..to;
+                if to != at && self.groups.cut(&mut self.history) && self.mode() == ModeKind::Insert
+                {
+                    let moved = self.handle(Event::InsertCursorMoved { from: at });
+                    requests.extend(moved.requests);
+                    uses.extend(moved.uses);
+                }
+                Taken::Editor
+            }
+            (Reaction::PassThrough, Modifier::None, Key::Enter) => {
+                self.enter();
+                Taken::Editor
+            }
+            // エディタの Backspace: 選択があれば消し、なければカーソルの前の 1 文字を消す
+            (Reaction::PassThrough, Modifier::None, Key::Backspace) => {
+                let at = self.selection.clone();
+                let start = if at.is_empty() {
+                    VimText::new(&self.text).previous(at.start)
+                } else {
+                    at.start
+                };
+                if start < at.end {
+                    self.replace(start..at.end, "");
+                }
+                Taken::Editor
+            }
+            _ => Taken::Nobody,
+        };
+        Pressed {
+            taken,
+            requests,
+            uses,
+        }
+    }
+
+    /// エディタの Enter の代わり: 改行して、カーソルの行の字下げを次の行にも入れる
+    fn enter(&mut self) {
+        let text = VimText::new(&self.text);
+        let indent = text.indentation(text.line(self.selection.start));
+        let at = self.selection.clone();
+        self.replace(at, &format!("\n{indent}"));
+    }
+
+    /// コマンドラインのモードで押したキー: 画面の側の入力欄と同じく、文字はためて打つたびに知らせ、
+    /// Enter で送り、Esc（と空での Backspace）で閉じる。当てなかった依頼と使った割り当ては `requests` と
+    /// `uses` に足す
+    fn type_in_command_line(
+        &mut self,
+        key: Key,
+        requests: &mut Vec<VimEffect>,
+        uses: &mut Vec<VimUse>,
+    ) {
+        let handled = match key {
+            Key::Char(ch) => {
+                self.typed_command.push(ch);
+                let typed = self.typed_command.clone();
+                self.handle(Event::CommandLineChanged(typed.as_str().into()))
+            }
+            Key::Backspace if !self.typed_command.is_empty() => {
+                self.typed_command.pop();
+                let typed = self.typed_command.clone();
+                self.handle(Event::CommandLineChanged(typed.as_str().into()))
+            }
+            Key::Enter => {
+                let typed = std::mem::take(&mut self.typed_command);
+                self.handle(Event::CommandLineSubmitted(typed.as_str().into()))
+            }
+            Key::Escape | Key::Backspace => {
+                self.typed_command.clear();
+                self.handle(Event::CommandLineCancelled)
+            }
+            _ => return,
+        };
+        requests.extend(handled.requests);
+        uses.extend(handled.uses);
+    }
+
+    /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
+    /// 元に戻す 1 段にまとめる）
+    pub fn handle(&mut self, event: Event<'_>) -> Handled {
+        let view = View {
+            text: &self.text,
+            selection: self.selection.clone(),
+            head: std::mem::take(&mut self.head),
+            viewport: self.viewport.clone(),
+            changes: &self.changes,
+            wrap: self.wrap.as_deref().map_or(Wrap::Off, Wrap::On),
+            history: Some(&self.history),
+        };
+        let reaction = self.vim.handle(event, &view);
+        let mut requests = Vec::new();
+        let mut uses: Vec<VimUse> = self.vim.used().into_iter().collect();
+        if let Reaction::Handled(effects) = &reaction {
+            let edits = effects.iter().any(VimEffect::edits_text);
+            let mode = Some(self.mode());
+            let cut = self.vim.step_cut();
+            self.groups
+                .before_effects(&mut self.history, mode, edits, cut);
+            self.apply(effects, &mut requests, &mut uses);
+            let mode = Some(self.mode());
+            self.groups
+                .after_effects(&mut self.history, mode, edits, cut);
+            self.change_from = None;
+        }
+        Handled {
+            reaction,
+            requests,
+            uses,
+        }
+    }
+
+    /// `range` を `text` に置き換え、カーソルを置き換えた後ろへ。置き換える前のカーソルと一緒に履歴に記録する
+    /// （Shell と同じく、頼んだ置き換えのパッチ: [`TextPatch::replacing`]。段は変わった行だけを保存する）
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.replace_saving(range, text, SavedLines::Changed);
+    }
+
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Vim の置き換えの依頼のとおり）
+    fn replace_saving(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
+        let cursor = self.change_from.take().unwrap_or(self.selection.start);
+        if let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) {
+            self.history
+                .record(patch, CursorBefore::at(&self.text, cursor));
+        }
+        self.text.replace(range.clone(), text);
+        let end = range.start + text.len();
+        self.selection = end..end;
+    }
+
+    /// 元に戻す（`undo` が false ならやり直す）。Shell と同じく、パッチを当てながら置く所を追い、Vim が決めた所へ
+    /// カーソルを置いて、打つモードでなければ Vim に知らせる（Normal モードの位置に直す。知らせて当てなかった依頼と
+    /// 使った割り当ては `requests` と `uses` に足す）
+    fn rewind(&mut self, undo: bool, requests: &mut Vec<VimEffect>, uses: &mut Vec<VimUse>) {
+        let replay = if undo {
+            self.history.undo()
+        } else {
+            self.history.redo()
+        };
+        let Some(replay) = replay else {
+            return;
+        };
+        let mut tracker =
+            replay.cursor_tracker(&self.text, self.selection.start, self.vim.empty_last_line());
+        for patch in replay.patches() {
+            if patch.check(&self.text).is_err() {
+                self.history.clear();
+                return;
+            }
+            tracker.before_patch(patch, &self.text);
+            self.text.replace(patch.old_range(), patch.new_text());
+        }
+        let at = self
+            .vim
+            .cursor_after_rewind(&self.text, tracker.finish(&self.text));
+        self.selection = at..at;
+        if !self.mode().types_text() {
+            let handled = self.handle(Event::SelectionChanged);
+            requests.extend(handled.requests);
+            uses.extend(handled.uses);
+        }
+    }
+
+    /// 依頼を並んだ順に当てる。当てない依頼は `requests` に足す（依頼を足したら、ここで当てるか返すかを決めるまで
+    /// コンパイルが通らないよう、すべての依頼を並べる）
+    fn apply(
+        &mut self,
+        effects: &[VimEffect],
+        requests: &mut Vec<VimEffect>,
+        uses: &mut Vec<VimUse>,
+    ) {
+        for effect in effects {
+            match effect {
+                VimEffect::MoveCursor(offset) => self.selection = *offset..*offset,
+                VimEffect::Select(range) => self.selection = range.clone(),
+                VimEffect::SelectBlock(ranges) => {
+                    // エディタと同じく、先頭の範囲が選択範囲として返ってくる
+                    if let Some(first) = ranges.first() {
+                        self.selection = first.clone();
+                    }
+                    self.block_selections.clone_from(ranges);
+                }
+                VimEffect::Replace { range, text, saved } => {
+                    self.replace_saving(range.clone(), text, *saved);
+                }
+                // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（画面のないエディタのカーソルは 1 つ）
+                VimEffect::EraseTypedEscape => {
+                    let cursor = self.selection.start;
+                    let previous = VimText::new(&self.text).previous(cursor);
+                    self.replace(previous..cursor, "");
+                    let target = super::cursor_leaving_insert(&self.text, previous);
+                    self.selection = target..target;
+                }
+                // カーソルは 1 つなので、エディタの Tab / Backspace のあと直す分まで当てたものになる
+                VimEffect::InsertTab { spaces } => {
+                    let at = self.selection.clone();
+                    self.replace(at, &" ".repeat(*spaces));
+                }
+                VimEffect::IndentBackspace { start, fill } => {
+                    let cursor = self.selection.start;
+                    self.replace(*start..cursor, &" ".repeat(*fill));
+                }
+                // エディタの Enter のあと、改行した行の字下げを消す（カーソルは新しい行のまま）
+                VimEffect::BreakLine { strip } => {
+                    self.enter();
+                    let cursor = self.selection.start;
+                    self.replace(strip.clone(), "");
+                    let cursor = cursor - strip.len();
+                    self.selection = cursor..cursor;
+                }
+                VimEffect::CursorBeforeChange(at) => self.change_from = Some(*at),
+                VimEffect::Undo => self.rewind(true, requests, uses),
+                VimEffect::Redo => self.rewind(false, requests, uses),
+                VimEffect::DropRedo => self.history.drop_redo(),
+                // 画面の側の入力欄と同じく、Vim が入れておく入力（`3:` の `.,.+2`）から打ち始める
+                VimEffect::OpenCommandLine(_) => {
+                    self.typed_command = self
+                        .vim
+                        .command_line()
+                        .map_or_else(String::new, |(_, text)| text.to_string());
+                    requests.push(effect.clone());
+                }
+                VimEffect::Notify(_)
+                | VimEffect::CopyToClipboard { .. }
+                | VimEffect::Write(_)
+                | VimEffect::Close
+                | VimEffect::Tabs(_)
+                | VimEffect::ScrollLines(_)
+                | VimEffect::ScrollCursorTo(_)
+                | VimEffect::SetOption(..)
+                | VimEffect::SetTabWidth(_)
+                | VimEffect::SaveAs { .. }
+                | VimEffect::Revert
+                | VimEffect::ShowDirectory
+                | VimEffect::InsertLines { .. }
+                | VimEffect::RunExternal(_)
+                | VimEffect::FilterThroughExternal { .. }
+                | VimEffect::RunNormal { .. }
+                | VimEffect::RunApp(_) => requests.push(effect.clone()),
+            }
+        }
+    }
+}

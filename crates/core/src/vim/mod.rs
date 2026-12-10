@@ -14,6 +14,7 @@ mod ex;
 pub mod ex_catalog;
 mod format;
 mod guide;
+mod headless;
 mod highlight;
 mod input;
 mod jumplist;
@@ -43,6 +44,7 @@ pub use guide::{
     CONTENT_ROWS, GuideContent, GuideEntry, GuideSection, KEY_GUIDE_DELAY, KeyGuide,
     LEADER_GUIDE_DELAY, PREVIEW_WIDTH, Waiting,
 };
+pub use headless::{GraphemeWrap, Handled, HeadlessEditor, Pressed, Taken};
 pub use highlight::SearchHighlight;
 pub use input::{Event, SelectionHead, View, Viewport};
 pub use input::{ScreenRow, ScreenRows, Wrap};
