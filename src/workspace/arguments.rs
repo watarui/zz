@@ -73,7 +73,8 @@ impl Workspace {
     }
 
     /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ）。戻したタブで開いているファイルは、
-    /// 読み直さずにそのタブを選ぶ。開けなかったものは文面を返す（端末にも出すため）。
+    /// 読み直さずにそのタブを選ぶ。開けなかったものは文面を返す（端末にも出すため。機微な定義に当たるパスは、
+    /// パスを書かない文 [`SENSITIVE_FAILURE`] にする。端末の出力は、端末のログやスクロールの記録に残るため）。
     ///
     /// 開けなかったものと起動のときの問題は、開き終えてから、選んでいるタブでまとめて知らせる
     /// （開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに残る）。
@@ -90,16 +91,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<Message> {
         let mut failures = Vec::new();
+        let mut shown = Vec::new();
+        let mut sensitive_failed = false;
         let mut asked = 0;
         for request in requests {
-            let opened = match request {
+            let (opened, sensitive) = match request {
                 Request::Open { path, place } => {
                     let (path, position) = self.resolve(path, *place, cx);
-                    self.open_or_select(&path, position, window, cx)
+                    let sensitive = is_sensitive_path(&path);
+                    (self.open_or_select(&path, position, window, cx), sensitive)
                 }
-                Request::Diff { old, new } => self
-                    .compare_files(old, new, window, cx)
-                    .map(|()| Opening::Opened),
+                Request::Diff { old, new } => (
+                    self.compare_files(old, new, window, cx)
+                        .map(|()| Opening::Opened),
+                    is_sensitive_path(old) || is_sensitive_path(new),
+                ),
             };
             if opened == Ok(Opening::Asked) {
                 asked += 1;
@@ -117,11 +123,19 @@ impl Workspace {
                         crate::logger::file_value(new)
                     ),
                 }
-                failures.push(message);
+                // 機微な定義に当たるパスは、端末に出す文にパスを書かない（ウインドウの知らせには、わけとパスを
+                // 出す）
+                sensitive_failed |= sensitive;
+                failures.push(if sensitive {
+                    Message::new(SENSITIVE_FAILURE)
+                } else {
+                    message.clone()
+                });
+                shown.push(message);
             }
         }
         let mut notices = std::mem::take(&mut self.startup_problems);
-        notices.extend(failures.iter().cloned());
+        notices.extend(shown);
         // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。尋ねているものしかなければ、
         // 無題のタブは答えのあとで片付ける（先に閉じると、やめたときにタブがなくなる）
         let opened = failures.len() + asked < requests.len();
@@ -135,6 +149,12 @@ impl Workspace {
             self.settle_startup(startup, opened, window, cx);
         }
         if !notices.is_empty() {
+            // 機微なファイルを開けなかった知らせの全文（パス）を、trace の行に書かない。読む前の切り替えは、
+            // そのあとに開いた・閉じたタブの見直しで戻っているかもしれないので、知らせる直前にもう 1 度切り替える
+            // （次の見直しが正しい値に戻す）
+            if sensitive_failed {
+                crate::logger::set_sensitive_open(true);
+            }
             self.post_notice(Shown::joined(&notices, Severity::Error), cx);
         }
         failures
@@ -208,4 +228,14 @@ impl Workspace {
                 .unwrap_or_else(|| (path.to_path_buf(), None)),
         }
     }
+}
+
+/// 機微な定義に当たるパスを開けなかったときに、端末に出す文（英語。対訳表のキー。パスもわけも書かない。わけは
+/// ウインドウの知らせに出す）
+const SENSITIVE_FAILURE: &str =
+    zz_core::text!("Cannot open a sensitive file (the reason is shown in the window)");
+
+/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスから引く）
+fn is_sensitive_path(path: &Path) -> bool {
+    crate::languages::detect_path(path).is_sensitive()
 }

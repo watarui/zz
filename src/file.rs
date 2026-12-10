@@ -52,8 +52,10 @@ impl std::fmt::Display for SaveError {
     }
 }
 
-/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる
+/// ファイルを読み、文字コード・改行コードを判別して LF にそろえる。パスが機微な定義に当たれば、読む前にログを
+/// 切り替える（[`crate::logger::switch_ahead`]。読む・判別する間と、開けなかった知らせの行に、中身もパスも出さない）
 pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
+    crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load");
     log::info!("file.opened name={}", crate::logger::file_value(path));
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
@@ -64,8 +66,9 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     Ok((path, document))
 }
 
-/// 文字コードを指定して読み直す（判別を間違えたとき用）
+/// 文字コードを指定して読み直す（判別を間違えたとき用。機微な定義に当たるパスは [`load`] と同じく先に切り替える）
 pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError> {
+    crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     zz_core::encoding::decode_as(bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))

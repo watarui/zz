@@ -933,3 +933,49 @@ fn a_restored_tab_whose_path_is_sensitive_is_opened_and_dropped(cx: &mut TestApp
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1]);
 }
+
+/// 戻した機微なタブが読めず、本文も持たない（保存済みのファイルを指すだけ）なら、残さずに閉じる（失うものが
+/// なく、残すとセッションにパスを書き続ける）。本文を持つタブは残す（別のテスト）
+#[gpui_kit::test]
+fn a_restored_sensitive_tab_without_text_that_cannot_be_read_is_closed(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default());
+    let mut gone = super::file(2, "/w/gone.zzsecret");
+    gone.snapshot.language = sample_secret();
+    let restored = session(vec![untitled(1, "memo"), gone], 1);
+    let mut opened = None;
+    let lines = capture_log(|| opened = Some(open(cx, &host, Some(restored))));
+    let (workspace, cx) = opened.expect("the window is open");
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "session.sensitive_tab_closed reason=unreadable"),
+        "{lines:#?}"
+    );
+    assert_eq!(kept_lines(&lines), 0);
+    assert!(!guard(&workspace, cx));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
+}
+
+/// 起動の引数で開けなかったファイルのパスが機微な定義に当たれば、端末に出す文にパスを書かない（ウインドウの
+/// 知らせには、パスとわけを出す）。ふつうのファイルは今までどおり
+#[gpui_kit::test]
+fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
+    let failures = open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
+    assert_eq!(failures, hidden);
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.contains("/w/ZZSECRETgone.zzsecret"), "{notice}");
+    let failures = open_arguments(&workspace, cx, &["/w/gone.txt"]);
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
+    let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.zzsecret"]);
+    assert_eq!(failures, hidden);
+}

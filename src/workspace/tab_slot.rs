@@ -94,6 +94,16 @@ impl Deferred {
         }
     }
 
+    /// 機微なタブか（戻したときの言語で答える。パスが機微な定義に当たるタブは、戻したときにその言語にしてある）
+    pub(super) fn is_sensitive(&self) -> bool {
+        self.session_tab.snapshot.is_sensitive()
+    }
+
+    /// 本文を持つか（保存していない変更のあるタブ・無題のタブ）。持たないタブは、保存済みのファイルを読み直す
+    pub(super) fn has_text(&self) -> bool {
+        self.session_tab.text.is_some()
+    }
+
     /// 機微なタブで、見直しでまだ開こうとしていないか（開こうとして読めなかったタブは `false`）
     pub(super) fn awaits_sensitive_opening(&self) -> bool {
         self.session_tab.snapshot.is_sensitive()

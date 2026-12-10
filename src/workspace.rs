@@ -597,6 +597,11 @@ impl Workspace {
             None => return Ok(()),
         };
         let host = self.host.clone();
+        // 機微なタブは、読む前にログを切り替える（読む・判別する間と、開けなかった知らせの行に、中身もパスも
+        // 出さない。正しい値には、あとの見直しが戻す）
+        if deferred.is_sensitive() {
+            crate::logger::set_sensitive_open(true);
+        }
         // ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに残した印のまま）
         let opening = match deferred.opening(host.as_ref()) {
             Ok(opening) => opening,
@@ -633,6 +638,8 @@ impl Workspace {
     fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut failures = Vec::new();
         let mut postponed = Vec::new();
+        // 開けなかったタブに機微なタブがあったか（知らせの全文を trace の行に書かない）
+        let mut sensitive_failed = false;
         loop {
             let id = self.tabs.selected();
             // 開けなかったタブを閉じて、今は読めなかったタブが選ばれた: 戻らない（同じ知らせを並べず、同じ本文を
@@ -644,6 +651,10 @@ impl Workspace {
             let message = match self.load_deferred(id, window, cx) {
                 Ok(()) => break,
                 Err(Unopened::Postponed(message)) => {
+                    sensitive_failed |= self
+                        .slots
+                        .get(&id)
+                        .is_some_and(|slot| slot.is_sensitive(cx));
                     failures.push(message);
                     postponed.push(id);
                     self.select_other_than(&postponed, window, cx);
@@ -651,6 +662,10 @@ impl Workspace {
                 }
                 Err(Unopened::Failed(message)) => message,
             };
+            sensitive_failed |= self
+                .slots
+                .get(&id)
+                .is_some_and(|slot| slot.is_sensitive(cx));
             failures.push(message);
             if self.tabs.tabs().len() == 1 {
                 let untitled = self.next_id();
@@ -663,6 +678,11 @@ impl Workspace {
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
+            // 読む前の切り替えは、タブを閉じた・選んだあとの見直しで戻っているかもしれないので、知らせる直前にも
+            // 切り替える（次の見直しが正しい値に戻す）
+            if sensitive_failed {
+                crate::logger::set_sensitive_open(true);
+            }
             self.post_notice(Shown::joined(&failures, Severity::Error), cx);
         }
     }

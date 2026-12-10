@@ -1,0 +1,52 @@
+# 機微なファイルの見張りの、開けなかったときの対（cargo xtask shot sensitive-canary-missing）。細かさを trace にして、
+# 作り話の機微な定義に当たる、ない名前（偽の秘密の字 ZZSECRET を入れた）を起動の引数で渡す。開けなかった知らせは
+# ウインドウには全文（パスとわけ）を出すが、ログには debug までの形（ひな形）だけを書き、trace の全文の行は書かない
+# （読む前と知らせる前に切り替える。機微なタブは 1 つもない）。ほかの道でタブを開け閉めしたら切り替えが戻り、打った
+# キーの trace の行が出る（空振りでない）。端末に出す文にパスを書かないことは ui_tests で見る（場面の見張りは
+# 標準エラーを見ない）
+about = "細かさを trace にして、機微な定義に当たる、ない ZZSECRETgone.zzsecret を起動の引数で渡すと、開けなかった知らせのひな形の行は出るが、全文（パス）の trace の行は出ず、ログにもデータフォルダに残ったファイルにも ZZSECRET が出ない。タブを開け閉めしたあとは、打ったキーの input.key の行が出る"
+size = [1280, 360]
+open = ["ZZSECRETgone.zzsecret", "plain.txt"]
+log_level = "trace"
+never_log = ["ZZSECRET"]
+never_kept = ["ZZSECRET"]
+timeout = 60
+
+[[syntax]]
+name = "sample-secret.toml"
+text = '''
+name = "Sample Secret"
+extensions = ["zzsecret"]
+sensitive = true
+'''
+
+[[file]]
+name = "plain.txt"
+lines = 3
+
+[[step]]
+log = "file.open_failed name=<sensitive>"
+
+[[step]]
+log = "notice.shown kind=error template="
+
+[[step]]
+no_log = "notice.shown kind=error text="
+
+[[step]]
+shot = "notice"
+
+# タブを開け閉めすると、見直しで切り替えが戻る
+[[step]]
+keys = ":tabnew<CR>"
+after = 500
+
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+keys = "jj"
+
+[[step]]
+wait_log = "input.key"

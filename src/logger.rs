@@ -302,6 +302,27 @@ fn file_value_in(languages: Option<&Languages>, sensitive_open: bool, path: &Pat
     }
 }
 
+/// パスが機微な言語の定義に当たるなら、先回りで切り替える（[`set_sensitive_open`] に `true`）。当たれば `true`。
+///
+/// タブがまだない所で使う: ファイルを読む・文字コードを判別する間、開けなかったと知らせる前。切り替えを正しい
+/// 値（機微なタブのあるなし）に戻すのは、そのあとのタブの見直し（`Workspace::review_sensitive`）。言語の一覧の錠は、
+/// 切り替える前に放す
+pub fn switch_ahead(path: &Path) -> bool {
+    let languages = LANGUAGES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let sensitive = languages.is_some_and(|languages| {
+        languages
+            .detect_path(&path.to_string_lossy())
+            .is_sensitive()
+    });
+    if sensitive {
+        set_sensitive_open(true);
+    }
+    sensitive
+}
+
 /// 今の言語の一覧を受け取る（`languages` が一覧を入れ替えるたびに呼ぶ）。ログは言語の一覧より下の層なので、
 /// 一覧を自分で引かず、渡されたものでパスを機微な定義に当てる（[`file_value`]）
 pub fn use_languages(languages: Arc<Languages>) {
