@@ -265,11 +265,26 @@ impl Languages {
         self.find_by_path(path).unwrap_or_else(|| self.plain())
     }
 
-    /// パスから決め、決まらなければ中身の 1 行目から決める
+    /// パスから決め、決まらなければ中身の 1 行目から決める。パスで機微でない言語に当たっても、1 行目が機微な定義に
+    /// 当たれば、そちらにする（機微が勝つ）
     #[must_use]
     pub fn detect(&self, path: &str, text: &str) -> Language {
-        self.find_by_path(path)
-            .or_else(|| self.detect_content(text))
+        let found = self.find_by_path(path);
+        if found.as_ref().is_some_and(Language::is_sensitive) {
+            return found.unwrap_or_else(|| self.plain());
+        }
+        let first_line = text.split('\n').next().unwrap_or("");
+        let by_content = |sensitive_only: bool| {
+            self.newest_first()
+                .find(|language| {
+                    (!sensitive_only || language.is_sensitive())
+                        && first_line_matches(language, first_line)
+                })
+                .cloned()
+        };
+        by_content(true)
+            .or(found)
+            .or_else(|| by_content(false))
             .unwrap_or_else(|| self.plain())
     }
 
@@ -278,14 +293,7 @@ impl Languages {
     pub fn detect_content(&self, text: &str) -> Option<Language> {
         let first_line = text.split('\n').next().unwrap_or("");
         self.newest_first()
-            .find(|language| {
-                language
-                    .0
-                    .detection
-                    .first_line
-                    .as_ref()
-                    .is_some_and(|regex| regex.is_match(first_line))
-            })
+            .find(|language| first_line_matches(language, first_line))
             .cloned()
     }
 
@@ -311,7 +319,9 @@ impl Languages {
             .or(found)
     }
 
-    /// `/` で分けた成分（空と `.` を除いたもの）から決める
+    /// `/` で分けた成分（空と `.` を除いたもの）から決める。強い判定の段から順に、同じ段は後から足した定義から
+    /// 当てる。ただし機微な定義は、どの段で当たっても、機微でない定義より先にする（機微が勝つ。強い段の機微でない
+    /// 定義・同じ段のあとから足した機微でない定義にも勝つ）。機微でない定義どうしの当たり方は変えない
     fn find_by_components(&self, components: &[&str]) -> Option<Language> {
         let name = *components.last()?;
         let extension = extension_of(name);
@@ -347,10 +357,14 @@ impl Languages {
                     .any(|pattern| glob_matches(pattern, name))
             },
         ];
-        tiers
-            .iter()
-            .find_map(|matches| self.newest_first().find(|language| matches(language)))
-            .cloned()
+        let in_tiers = |sensitive_only: bool| {
+            tiers.iter().find_map(|matches| {
+                self.newest_first().find(|language| {
+                    (!sensitive_only || language.is_sensitive()) && matches(language)
+                })
+            })
+        };
+        in_tiers(true).or_else(|| in_tiers(false)).cloned()
     }
 
     /// Markdown のコードブロックに書いた言語（[`code_block_word`]）に当てる言語。言語の名前・文法の名前（どちらも
@@ -387,6 +401,16 @@ impl Languages {
 pub fn code_block_word(info: &str) -> Option<&str> {
     info.split(|c: char| c.is_whitespace() || c == ',')
         .find(|word| !word.is_empty())
+}
+
+/// 言語の 1 行目の判定（`first_line`）が `first_line` に合うか
+fn first_line_matches(language: &Language, first_line: &str) -> bool {
+    language
+        .0
+        .detection
+        .first_line
+        .as_ref()
+        .is_some_and(|regex| regex.is_match(first_line))
 }
 
 /// ファイル名の拡張子（小文字）。`.gitignore` のように先頭の `.` だけのものは拡張子なし
@@ -947,6 +971,39 @@ mod tests {
         }
         assert!(languages.detect_path("/x/a.zzconf:12").is_plain());
         assert_eq!(languages.detect_path("/x/a.one:12").name(), "Sample One");
+    }
+
+    /// 機微な定義は、どの段で当たっても勝つ（強い段の機微でない定義・同じ段のあとから足した機微でない定義・パスで
+    /// 当たる機微でない定義と 1 行目で当たる機微な定義）。機微でない定義どうしは、今までどおり強い段が勝つ
+    #[test]
+    fn a_sensitive_definition_wins_in_any_tier() {
+        let mut languages = Languages::builtin();
+        for definition in [
+            "name = \"Sample Weak Secret\"\nfile_patterns = [\"*.zzw\"]\nextensions = [\"zzs\"]\nsensitive = true\n",
+            "name = \"Sample Strong\"\npaths = [\"conf/*.zzs\"]\nfile_names = [\"a.zzw\"]\nextensions = [\"zzt\"]\n",
+            "name = \"Sample Head Secret\"\nfirst_line = '^ZZHEAD'\nsensitive = true\n",
+            "name = \"Sample Ext\"\nextensions = [\"zzu\"]\n",
+            "name = \"Sample Path\"\npaths = [\"conf/*.zzu\"]\n",
+            "name = \"Sample Later\"\nextensions = [\"zzs\"]\n",
+        ] {
+            languages.add(LanguageDefinition::parse(definition).unwrap());
+        }
+        let name = |path: &str| languages.detect_path(path).name().to_string();
+        // 段: paths（機微でない）と extensions（機微）・file_names（機微でない）と file_patterns（機微）
+        assert_eq!(name("/x/conf/a.zzs"), "Sample Weak Secret");
+        assert_eq!(name("/x/a.zzw"), "Sample Weak Secret");
+        // 同じ段で、あとから足した機微でない定義（Sample Later）
+        assert_eq!(name("/x/b.zzs"), "Sample Weak Secret");
+        // 1 行目で当たる機微な定義は、パスで当たる機微でない定義に勝つ（中身を見るときだけ）
+        assert_eq!(
+            languages.detect("/x/a.zzu", "ZZHEAD x").name(),
+            "Sample Head Secret"
+        );
+        assert_eq!(languages.detect("/x/a.zzu", "x").name(), "Sample Ext");
+        assert_eq!(name("/x/a.zzu"), "Sample Ext");
+        // 機微でない定義どうしは、強い段が勝つ
+        assert_eq!(name("/x/conf/a.zzu"), "Sample Path");
+        assert_eq!(name("/x/a.zzt"), "Sample Strong");
     }
 
     #[test]
