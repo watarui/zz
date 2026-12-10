@@ -10,9 +10,11 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use smol::channel::{Receiver, Sender};
 use zz_core::app::diff::DiffInput;
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
+use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::{
     act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned,
@@ -1002,4 +1004,114 @@ fn a_normal_window_with_unsaved_changes_closes_without_asking(cx: &mut TestAppCo
     assert!(!cx.has_pending_prompt());
     act(cx, Quit);
     assert!(!cx.has_pending_prompt());
+}
+
+// ---- ほかの zz がセッションを使っているときのウインドウ ----
+
+/// ほかの zz がセッションを使っているときのウインドウは、渡されたセッションを戻さず（空の無題のタブで始める）、
+/// 打って書き出しを待っても・終了しても書き出さない（持ち主の zz のタブの並びと本文を上書きしない）
+#[gpui_kit::test]
+fn a_window_without_the_session_does_not_restore_or_write_it(cx: &mut TestAppContext) {
+    let host = two_files();
+    let saved = session(vec![untitled(1, "memo"), file(2, "/w/c.txt")], 1);
+    let (workspace, cx) = open_launched(cx, &host, Some(saved), without_vim(), Launch::SessionHeld);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert_eq!(host.loads(std::path::Path::new("/w/c.txt")), 0);
+    input(cx, "x");
+    wait_for_persist(cx);
+    assert_eq!(host.sessions().len(), 0);
+    quit(&workspace, cx);
+    assert_eq!(host.sessions().len(), 0);
+}
+
+/// 機微な言語（作り話の定義。プロセスの言語の一覧には足さない）を、選んでいるタブに当てる（言語のメニューで
+/// 選ぶのと同じ道）
+fn make_sensitive(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let mut languages = Languages::builtin();
+    languages.add(
+        LanguageDefinition::parse(
+            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    let language = languages
+        .by_name("Sample Secret")
+        .expect("the language was added");
+    let choice = LanguageChoice::of(&language, false);
+    cx.update(|window, cx| {
+        let view = workspace
+            .read(cx)
+            .selected_document()
+            .cloned()
+            .expect("a document tab");
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// ほかの zz がセッションを使っているときのウインドウはタブを残さないので、失うもののあるタブ（中身のある無題の
+/// タブ・保存していないファイル・機微なタブ）があれば、ウインドウを閉じる・終了する前に、タブをまとめて閉じるときと
+/// 同じ文で確かめる（機微なタブも、終了の「次の起動に残らない」の文でなく同じ文）。失うものがなければ尋ねない。
+/// 取り消せば残り、閉じると答えれば閉じる
+#[gpui_kit::test]
+fn closing_a_window_without_the_session_asks_first(cx: &mut TestAppContext) {
+    const SEVERAL: &str = "Unsaved changes and the contents of untitled tabs will be lost.";
+    let host = two_files();
+    let (workspace, cx) = open_launched(cx, &host, None, without_vim(), Launch::SessionHeld);
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+    // 中身のある無題のタブ
+    input(cx, "memo");
+    assert!(!cx.simulate_close(), "the window must not close yet");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "Close \"memo\"?".to_string(),
+            "The contents of this untitled tab will be lost.".to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("memo")
+    );
+    // 保存していないファイル
+    open_arguments(&workspace, cx, &["/w/c.txt"]);
+    input(cx, "x");
+    act(cx, Quit);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "2 tabs have unsaved changes. Close them?".to_string(),
+            SEVERAL.to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 機微なタブ
+    open_arguments(&workspace, cx, &["/w/old.txt"]);
+    make_sensitive(&workspace, cx);
+    input(cx, "y");
+    assert!(!cx.simulate_close());
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "3 tabs have unsaved changes. Close them?".to_string(),
+            SEVERAL.to_string()
+        ))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    act(cx, Quit);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    assert_eq!(host.sessions().len(), 0);
 }

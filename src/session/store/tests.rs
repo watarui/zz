@@ -573,6 +573,110 @@ fn an_unreadable_session_logs_the_reason_without_the_values() {
     }
 }
 
+// ---- セッションの持ち主 ----
+
+/// `session.lock` をつかめるのは 1 つの置き場（zz）だけ。2 つ目はほかの zz を持ち主と答え、1 つ目が終わっても
+/// 答えを変えない（途中で持ち主に上がらない）。1 つ目が終わったあとの次の zz は持ち主になる
+#[test]
+fn only_one_store_claims_the_session() {
+    let dir = temp_dir("holder");
+    let mut first = Store::new(&dir);
+    assert_eq!(first.claim(), Holder::This);
+    assert_eq!(first.claim(), Holder::This);
+    let mut second = Store::new(&dir);
+    assert_eq!(second.claim(), Holder::Another);
+    drop(first);
+    assert_eq!(second.claim(), Holder::Another);
+    let mut third = Store::new(&dir);
+    assert_eq!(third.claim(), Holder::This);
+    // 錠のファイルは空のまま残す（消すと、つかんでいる zz と次の zz が別のファイルをつかむ）
+    assert_eq!(std::fs::read(dir.join(HOLDER_LOCK)).unwrap(), b"");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 錠を使えないファイルシステムでは、守りなしで持ち主になる（warn の行を 1 つ書く。2 つ目の zz も持ち主になる）。
+/// 錠のファイルを置けないときも同じ
+#[test]
+fn a_store_claims_the_session_where_locks_cannot_be_used() {
+    let dir = temp_dir("holder-without-locks");
+    let unusable: fn(&File) -> Result<(), std::fs::TryLockError> = |_| {
+        Err(std::fs::TryLockError::Error(std::io::Error::from(
+            std::io::ErrorKind::Unsupported,
+        )))
+    };
+    let mut first = Store::new(&dir);
+    first.fs.try_lock = unusable;
+    let lines = crate::test_support::capture_log(|| assert_eq!(first.claim(), Holder::This));
+    let failed: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("session.lock_failed"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{lines:#?}");
+    assert_eq!(failed[0].level, log::Level::Warn);
+    let mut second = Store::new(&dir);
+    second.fs.try_lock = unusable;
+    assert_eq!(second.claim(), Holder::This);
+    first
+        .persist(&session(vec![untitled(1, live("first", 1, 0))]))
+        .unwrap();
+    let (_third, back) = restore(&dir);
+    assert_eq!(texts(&back), [Ok("first".to_string())]);
+    // データフォルダがファイルで、錠のファイルを置けない
+    let file = dir.join("not-a-folder");
+    std::fs::write(&file, "").unwrap();
+    let lines = crate::test_support::capture_log(|| {
+        assert_eq!(Store::new(&file).claim(), Holder::This);
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text.starts_with("session.lock_failed")),
+        "{lines:#?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 持ち主でない置き場は、`session.json` と本文のフォルダに書かず、消さず、移さない: 書き出しは失敗し、壊れた本文を
+/// 移すのも断り、読むときも何も読まない（読めない `session.json` を移しもしない）
+#[test]
+fn a_store_that_is_not_the_holder_does_not_write() {
+    let dir = temp_dir("not-holder");
+    let mut holder = Store::new(&dir);
+    assert_eq!(holder.claim(), Holder::This);
+    let mut other = Store::new(&dir);
+    assert_eq!(other.claim(), Holder::Another);
+    assert!(
+        other
+            .persist(&session(vec![untitled(1, live("other", 1, 0))]))
+            .is_err()
+    );
+    assert!(!dir.join(FILE_NAME).exists());
+    assert!(!dir.join(TEXT_FOLDER).exists());
+    // 持ち主の本文
+    holder
+        .persist(&session(vec![untitled(2, live("mine", 2, 0))]))
+        .unwrap();
+    let written = named_texts(&dir);
+    let text = dir.join(TEXT_FOLDER).join(&written[0]);
+    assert!(other.keep_text_aside(&text).is_err());
+    assert!(text.exists());
+    assert!(!dir.join(BROKEN_FOLDER).exists());
+    assert!(
+        other
+            .persist(&session(vec![untitled(1, live("other", 1, 1))]))
+            .is_err()
+    );
+    assert_eq!(text_files(&dir), written);
+    // 読めない session.json も、持ち主でなければ読まず、移さない
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    assert!(matches!(other.load(&languages()), Ok(None)));
+    assert_eq!(std::fs::read(dir.join(FILE_NAME)).unwrap(), b"{");
+    assert!(!broken_path(&dir.join(FILE_NAME)).exists());
+    assert_eq!(text_files(&dir), written);
+    drop(holder);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // ---- いくつも動いている zz ----
 
 /// 動いているほかの zz の本文は消さない。互いに書き合っても、どちらの書いたセッションも読める

@@ -220,6 +220,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Angle brackets", "山括弧"),
     (
+        "Another zz is using the session, so the tabs in this window will not be kept.",
+        "ほかの zz がセッションを使っているので、このウインドウのタブは残しません",
+    ),
+    (
         "Any other motion or text object works too",
         "ほかのモーション・テキストオブジェクトも使えます",
     ),

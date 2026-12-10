@@ -19,6 +19,10 @@
 //!
 //! 開発のビルド（debug）は別の名前（`session.dev.json`・`session.dev/`・`session.dev.broken/`）に書く。開発中の
 //! 起動が、入れてある zz のセッション（保存していない本文）を読み書きしないため。
+//!
+//! セッションを読み書きするのは、データフォルダの `session.lock`（開発のビルドは `session.dev.lock`）をつかんだ
+//! 持ち主の zz だけ（[`claim`]）。ほかの zz が持ち主なら、そのウインドウはセッションを戻さず、書き出しもしない
+//! （`Launch::SessionHeld`）。錠を使えないファイルシステムでは、守りなしで持ち主として動く。
 
 mod ledger;
 mod store;
@@ -62,6 +66,14 @@ const BROKEN_FOLDER: &str = if cfg!(debug_assertions) {
     "session.dev.broken"
 } else {
     "session.broken"
+};
+
+/// セッションの持ち主がつかむファイル（`session.json` の隣。中身は空。作ったら消さない: 消すと、つかんでいる zz
+/// と次の zz が別のファイルをつかむ）
+const HOLDER_LOCK: &str = if cfg!(debug_assertions) {
+    "session.dev.lock"
+} else {
+    "session.lock"
 };
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版と [`INLINE_TEXT_VERSION`]）
@@ -431,7 +443,26 @@ impl std::fmt::Display for Broken {
     }
 }
 
-/// 保存しておいたセッションを読む。ないときは `Ok(None)`。
+/// セッションの持ち主（[`claim`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// このプロセス: セッションを読み書きする（錠を使えないファイルシステムでも、守りなしでこちら）
+    This,
+    /// ほかの zz: セッションを読まず、書き出さない（置き場も、書く・消す・移すを断る）
+    Another,
+}
+
+/// セッションの持ち主になる: データフォルダの `session.lock` をつかむ（待たない）。起動のとき、[`load`] の前に
+/// 呼ぶ（2 度目からは同じ答え。持ち主が終わっても、途中で持ち主に上がらない）。つかんだ錠は、プロセスが終わるまで
+/// 放さない。データフォルダが決まらなければ [`Holder::This`]（今までどおり、読まず書かない）
+pub fn claim() -> Holder {
+    match data_store() {
+        Some(mut store) => store.claim(),
+        None => Holder::This,
+    }
+}
+
+/// 保存しておいたセッションを読む（持ち主のときだけ呼ぶ。[`claim`]）。ないときは `Ok(None)`。
 /// 読めなければ、次の書き出しで消えないように `session.json.broken` へ移して `Err` で知らせる。
 /// 本文は先頭だけを読む（全文は、タブが選ばれたときに [`read_text`] で）
 pub fn load() -> Result<Option<Session>, Broken> {

@@ -16,7 +16,6 @@ use std::time::Duration;
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, Location, Snapshot};
 use zz_core::app::tabs::{TabId, Tabs};
-use zz_core::cli::Launch;
 use zz_core::encoding::{DecodedFile, OriginalLineEndings, TextEncoding};
 use zz_core::sheet::line_endings::judge;
 
@@ -35,8 +34,9 @@ const PERSIST_DELAY: Duration = Duration::from_millis(500);
 impl Workspace {
     /// 少し待ってから書き出す（待っている間に変わっても、まとめて 1 回）
     pub(super) fn schedule_persist(&mut self, cx: &mut Context<Self>) {
-        // 差分ビューアとして呼ばれたウインドウは、ふつうに起動している zz のセッションを上書きしない
-        if self.persisting.is_some() || self.launch == Launch::DiffOnly {
+        // セッションを持たないウインドウ（差分ビューア・ほかの zz がセッションを使っている）は、持ち主の zz の
+        // セッションを上書きしない
+        if self.persisting.is_some() || !self.launch.keeps_session() {
             return;
         }
         self.persisting = Some(cx.spawn(async move |this, cx| {
@@ -70,7 +70,7 @@ impl Workspace {
     /// 書けなくても知らせる先がない（ウインドウを閉じている）ので、ログに残すだけ
     pub(super) fn persist_now(&mut self, cx: &App) {
         self.persisting = None;
-        if self.launch == Launch::DiffOnly {
+        if !self.launch.keeps_session() {
             return;
         }
         let ticket = self.session_persister.ticket();

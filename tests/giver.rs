@@ -99,8 +99,8 @@ impl Home {
         }
     }
 
-    /// `zz` がログ・セッション・使用回数のどれにも触れていない（セッションは、開発のビルドの名前も拾うよう、名前の
-    /// 頭で見る）
+    /// `zz` がログ・セッション・使用回数のどれにも触れていない（セッションは、開発のビルドの名前・持ち主の錠
+    /// `session.lock` も拾うよう、名前の頭で見る）
     fn assert_untouched(&self) {
         let mut found = Vec::new();
         let mut pending = vec![self.root.clone()];

@@ -467,12 +467,13 @@ fn measure_session_save_after_typing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 開発のビルドは、セッションの名前がどれも `.dev` 入りで、入れてある zz（リリースのビルド）の名前と重ならない。
-/// `.dev` を除くとリリースのビルドの名前になる（入れてある zz は、今までのセッションをそのまま読む）。名前はどれも別
+/// 開発のビルドは、セッションの名前（持ち主の錠も）がどれも `.dev` 入りで、入れてある zz（リリースのビルド）の
+/// 名前と重ならない。`.dev` を除くとリリースのビルドの名前になる（入れてある zz は、今までのセッションをそのまま
+/// 読む）。名前はどれも別
 #[test]
 fn the_session_of_a_development_build_has_its_own_names() {
-    let names = [FILE_NAME, TEXT_FOLDER, BROKEN_FOLDER];
-    let released = ["session.json", "session", "session.broken"];
+    let names = [FILE_NAME, TEXT_FOLDER, BROKEN_FOLDER, HOLDER_LOCK];
+    let released = ["session.json", "session", "session.broken", "session.lock"];
     for (name, released) in names.into_iter().zip(released) {
         assert_eq!(name.contains(".dev"), cfg!(debug_assertions), "{name}");
         assert_eq!(name.replacen(".dev", "", 1), released);

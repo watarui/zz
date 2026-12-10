@@ -2,10 +2,14 @@
 //! 置く `session/` フォルダ。
 //!
 //! ```text
+//! <データフォルダ>/session.lock
 //! <データフォルダ>/session.json
 //! <データフォルダ>/session/<持ち分>/lock
 //! <データフォルダ>/session/<持ち分>/<タブの ID>-<通し番号>.txt
 //! ```
+//!
+//! 読み書きするのは、`session.lock` をつかんだ持ち主だけ（[`Store::claim`]）。ほかの zz が持ち主の置き場は、
+//! 読まず、書く・消す・移すを断る。
 //!
 //! 本文はタブごとのファイルに UTF-8 のまま書く（エディタの本文そのまま。BOM も改行の変換もない）。名前は書くたびに
 //! 変え、書いたファイルは書き換えない。書く順は 本文（ディスクまで書き切る）→ `session.json`（別名で書いて
@@ -40,7 +44,7 @@
 //!   `session.json.broken` があるのに読めなければ、その回は何も片付けない
 
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{BufWriter, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,9 +56,9 @@ use zz_core::app::tabs::TabId;
 use zz_core::syntax::Languages;
 
 use super::{
-    BROKEN_FOLDER, Broken, FILE_NAME, HEAD_BYTES, Ledger, Session, SessionText, TEXT_FOLDER,
-    TextFile, TextRef, Written, broken_path, format_id, keep_broken, kept_text_path, read_json,
-    text_names, write_json,
+    BROKEN_FOLDER, Broken, FILE_NAME, HEAD_BYTES, HOLDER_LOCK, Holder, Ledger, Session,
+    SessionText, TEXT_FOLDER, TextFile, TextRef, Written, broken_path, format_id, keep_broken,
+    kept_text_path, read_json, text_names, write_json,
 };
 
 /// 持ち分のフォルダの中の、持ち主が動いている間つかんでおくファイル
@@ -72,6 +76,10 @@ pub(super) struct Store {
     index: PathBuf,
     /// `session/`
     folder: PathBuf,
+    /// セッションの持ち主がつかむ `session.lock`
+    holder_lock: PathBuf,
+    /// `session.lock` をどうつかんだか（[`Self::claim`]）
+    hold: Hold,
     /// このプロセスの持ち分（初めて要るときに作る）
     owner: Option<Owner>,
     /// 書いた本文の控え
@@ -90,8 +98,8 @@ struct Fs {
     link: fn(&Path, &Path) -> std::io::Result<()>,
     /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
     sync: fn(&Path, &File) -> std::io::Result<()>,
-    /// `lock` をつかむ（待たない）
-    try_lock: fn(&File) -> Result<(), std::fs::TryLockError>,
+    /// 持ち分の `lock`・持ち主の `session.lock` をつかむ（待たない）
+    try_lock: fn(&File) -> Result<(), TryLockError>,
     /// 移して残した `session.json.broken` を読む
     read_kept_index: fn(&Path) -> std::io::Result<Vec<u8>>,
 }
@@ -123,12 +131,27 @@ struct Owner {
     serial: u64,
 }
 
+/// セッションの錠（`session.lock`）をどうつかんだか
+enum Hold {
+    /// まだつかもうとしていない（置き場のテスト）。持ち主として読み書きする
+    Untried,
+    /// このプロセスが持ち主
+    Mine {
+        /// つかんでいる錠（プロセスが終わると OS が放す）。錠を使えなければ `None`（守りなし）
+        _lock: Option<File>,
+    },
+    /// ほかの zz が持ち主（読まない・書かない・消さない・移さない）
+    Others,
+}
+
 impl Store {
     /// データフォルダ `data_dir` の置き場所（まだ何も作らない）
     pub(super) fn new(data_dir: &Path) -> Self {
         Self {
             index: data_dir.join(FILE_NAME),
             folder: data_dir.join(TEXT_FOLDER),
+            holder_lock: data_dir.join(HOLDER_LOCK),
+            hold: Hold::Untried,
             owner: None,
             ledger: Ledger::default(),
             kept_index: None,
@@ -136,8 +159,46 @@ impl Store {
         }
     }
 
-    /// 保存しておいたセッションを読む。本文は自分の持ち分へリンクして先頭だけを読む（[`super::load`]）
+    /// セッションの持ち主になる: データフォルダを作り、`session.lock` を開いて（なければ作る）つかむ（待たない）。
+    /// つかんだ錠は置き場が持ち続ける。ほかの zz がつかんでいれば [`Holder::Another`]。錠を使えない・錠のファイルを
+    /// 置けなければ、守りなしで持ち主になる（[`super::claim`]）。2 度目からは、つかみ直さずに同じ答えを返す
+    pub(super) fn claim(&mut self) -> Holder {
+        if matches!(self.hold, Hold::Untried) {
+            self.hold = match lock_holder(self.fs, &self.holder_lock) {
+                Ok(lock) => {
+                    log::debug!("session.claimed");
+                    Hold::Mine { _lock: Some(lock) }
+                }
+                Err(TryLockError::WouldBlock) => {
+                    log::info!("session.held");
+                    Hold::Others
+                }
+                Err(TryLockError::Error(error)) => {
+                    log::warn!("session.lock_failed error={}", crate::logger::value(&error));
+                    Hold::Mine { _lock: None }
+                }
+            };
+        }
+        match self.hold {
+            Hold::Others => Holder::Another,
+            Hold::Untried | Hold::Mine { .. } => Holder::This,
+        }
+    }
+
+    /// 書いてよいか: ほかの zz が持ち主なら `Err`（書かない・消さない・移さない。Shell はそもそも頼まない）
+    fn writable(&self) -> std::io::Result<()> {
+        match self.hold {
+            Hold::Others => Err(std::io::Error::other("another zz is using the session")),
+            Hold::Untried | Hold::Mine { .. } => Ok(()),
+        }
+    }
+
+    /// 保存しておいたセッションを読む。本文は自分の持ち分へリンクして先頭だけを読む（[`super::load`]）。
+    /// ほかの zz が持ち主なら何も読まない（読めないときの退避で、持ち主の `session.json` と本文を動かさない）
     pub(super) fn load(&mut self, languages: &Languages) -> Result<Option<Session>, Broken> {
+        if self.writable().is_err() {
+            return Ok(None);
+        }
         let index = self.index.clone();
         self.load_with(languages, || std::fs::read(&index))
     }
@@ -241,8 +302,10 @@ impl Store {
         }
     }
 
-    /// セッションを書き出す: 本文 → `session.json` → 要らなくなった本文を消す（[`super::persist`]）
+    /// セッションを書き出す: 本文 → `session.json` → 要らなくなった本文を消す（[`super::persist`]）。
+    /// ほかの zz が持ち主なら、何も書かずに `Err`
     pub(super) fn persist(&mut self, session: &Session) -> std::io::Result<()> {
+        self.writable()?;
         self.persist_at(session, SystemTime::now())
     }
 
@@ -446,8 +509,9 @@ impl Store {
 
     /// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
     /// 自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、移さずに写す（ほかの
-    /// zz がまだ使っているかもしれない）。返すのは移した先
+    /// zz がまだ使っているかもしれない）。返すのは移した先。ほかの zz が持ち主なら、何もせずに `Err`
     pub(super) fn keep_text_aside(&self, path: &Path) -> std::io::Result<PathBuf> {
+        self.writable()?;
         let kept = kept_text_path(path)
             .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
         let dir = kept.parent().unwrap_or_else(|| Path::new("."));
@@ -603,6 +667,23 @@ fn temporary_name(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.{serial}.tmp", std::process::id()));
     path.with_file_name(name)
+}
+
+/// 持ち主の錠 `path`（`session.lock`）のフォルダを作り、錠を開いて（なければ空で作る。中身は変えない）つかむ。
+/// 受け口の `lock` と同じ口。フォルダを作れない・開けないときも、錠を使えないときと同じ `Error`
+fn lock_holder(fs: Fs, path: &Path) -> Result<File, TryLockError> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(TryLockError::Error)?;
+    }
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(TryLockError::Error)?;
+    (fs.try_lock)(&lock)?;
+    Ok(lock)
 }
 
 /// 持ち分のフォルダ `dir` を作り、`lock` をつかむ。できなければ作ったものを消す

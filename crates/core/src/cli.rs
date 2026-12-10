@@ -96,9 +96,13 @@ pub enum Launch {
     /// 差分ビューアとして呼ばれた（`--diff` が 1 つでもある）: セッションを戻さず、書き出しもしない。
     /// ふつうに起動している zz と同時に動くので、そのセッションと無題のタブを上書きしないため
     DiffOnly,
+    /// ふつうに起動したが、ほかの zz がセッションを使っている（持ち主でない）: セッションを戻さず、書き出しも
+    /// しない（このウインドウのタブは残らない）。[`Launch::of`] は返さない（決めるのは Shell の起動の準備）
+    SessionHeld,
 }
 
 impl Launch {
+    /// 引数から決める起動の種類（[`Launch::Normal`] か [`Launch::DiffOnly`]）
     #[must_use]
     pub fn of(requests: &[Request]) -> Self {
         if requests
@@ -111,6 +115,12 @@ impl Launch {
         }
     }
 
+    /// セッションを持つか（前回のタブを戻し、変わったら書き出す）。ふつうの起動だけ
+    #[must_use]
+    pub const fn keeps_session(self) -> bool {
+        matches!(self, Self::Normal)
+    }
+
     /// 引数を開き終えたあとに、起動のときにあった無題のタブ（戻すタブがなくて作ったもの・セッションから
     /// 戻したもの。どちらも同じに扱う）をどうするか。
     ///
@@ -119,7 +129,8 @@ impl Launch {
     /// ピン留めしたタブは、`Cmd-W` やまとめて閉じるときと同じく閉じない。
     /// 差分ビューアとして呼ばれて知らせることがあれば、閉じずに選んで、そこで知らせる（差分のタブには
     /// 知らせを出す場所がない。ふつうの起動では、開いた文書のタブで知らせる。差分ビューアはセッションを
-    /// 戻さないので、ここに来るのは作った無題のタブだけ）
+    /// 戻さないので、ここに来るのは作った無題のタブだけ）。ほかの zz がセッションを使っている起動は、ふつうの
+    /// 起動と同じ
     #[must_use]
     pub fn startup_untitled(self, after: AfterArguments) -> StartupUntitled {
         match self {
@@ -751,6 +762,19 @@ mod tests {
         assert_eq!(launch(&["c", "--diff", "a", "b"]), Some(Launch::DiffOnly));
     }
 
+    /// 前回のタブを戻して書き出すのは、ふつうの起動だけ（差分ビューアと、ほかの zz がセッションを使っている起動は
+    /// セッションを持たない）
+    #[test]
+    fn only_a_normal_launch_keeps_the_session() {
+        for (launch, keeps) in [
+            (Launch::Normal, true),
+            (Launch::DiffOnly, false),
+            (Launch::SessionHeld, false),
+        ] {
+            assert_eq!(launch.keeps_session(), keeps, "{launch:?}");
+        }
+    }
+
     /// 閉じてよい様子: 引数で開けたものがあり、知らせることはなく、中身が空で、ピン留めしていない
     const CLOSABLE: AfterArguments = AfterArguments {
         opened: true,
@@ -802,7 +826,8 @@ mod tests {
     }
 
     /// どの組み合わせでも、何も開けなかったとき（全部閉じるとタブが 0 になりうる）・中身があるとき・ピン留めして
-    /// いるときは閉じない。ふつうの起動では、それ以外なら必ず閉じ、選ぶことはない
+    /// いるときは閉じない。ふつうの起動（ほかの zz がセッションを使っている起動も同じ）では、それ以外なら必ず閉じ、
+    /// 選ぶことはない
     #[test]
     fn a_startup_untitled_tab_is_never_closed_without_an_opened_argument_or_with_text_or_a_pin() {
         let states = [
@@ -810,7 +835,7 @@ mod tests {
             UntitledState::Written,
             UntitledState::Pinned,
         ];
-        for (launch, untitled) in [Launch::Normal, Launch::DiffOnly]
+        for (launch, untitled) in [Launch::Normal, Launch::DiffOnly, Launch::SessionHeld]
             .into_iter()
             .flat_map(|launch| states.map(|untitled| (launch, untitled)))
         {
@@ -826,7 +851,7 @@ mod tests {
                 if !closable {
                     assert_ne!(decided, StartupUntitled::Close, "{launch:?} {after:?}");
                 }
-                if launch == Launch::Normal {
+                if launch != Launch::DiffOnly {
                     assert_eq!(
                         decided == StartupUntitled::Close,
                         closable,

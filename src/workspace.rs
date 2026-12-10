@@ -140,7 +140,8 @@ pub struct Workspace {
     persisting: Option<Task<()>>,
     /// セッションの書き出しを順に通す（裏のスレッドと終了するときの書き出しが重なっても壊さない）
     session_persister: Arc<persist::SessionPersister>,
-    /// 起動の種類。差分ビューアとして呼ばれたなら、セッションを戻さず、書き出しもしない
+    /// 起動の種類。セッションを持たない起動（差分ビューア・ほかの zz がセッションを使っている）なら、セッションを
+    /// 戻さず、書き出しもしない（[`Launch::keeps_session`]）
     launch: Launch,
     /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
     /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
@@ -205,7 +206,7 @@ impl Workspace {
     ) -> Self {
         // 並びを戻して、選んでいるタブの画面を作り終えるまで
         let restoring = crate::instrument::span("session.restore");
-        let session = session.filter(|_| launch == Launch::Normal);
+        let session = session.filter(|_| launch.keeps_session());
         let from_session = session.is_some();
         let (tabs, restored) = persist::restore(session);
         let restored_tabs = restored.len();
