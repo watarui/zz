@@ -72,11 +72,7 @@ impl TextCopy {
 /// Rope の全文を 1 つの文字列に写す
 fn copy(rope: &Rope) -> Arc<str> {
     let _span = crate::instrument::span("text.copy");
-    let mut text = String::with_capacity(rope.len());
-    for chunk in rope.chunks() {
-        text.push_str(chunk);
-    }
-    Arc::from(text)
+    Arc::from(crate::rope_text::whole(rope))
 }
 
 /// 行は Rope から読み、全体が要るときだけ版の写しを借りる [`TextSource`]（検索バーと Vim に渡す）。

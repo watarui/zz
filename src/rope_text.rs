@@ -165,6 +165,16 @@ fn first_difference(old: &(impl Chunked + ?Sized), new: &(impl Chunked + ?Sized)
     }
 }
 
+/// Rope の全文を 1 つの文字列に写す（長さの分を先に取っておき、塊を前から順に足す）。
+/// 全文の写しを作るのはここだけにする（版の写し・検索バーの数え・セッション・変更箇所の印の計算）
+pub fn whole(rope: &Rope) -> String {
+    let mut text = String::with_capacity(rope.len());
+    for chunk in rope.chunks() {
+        text.push_str(chunk);
+    }
+    text
+}
+
 /// Rope と文字列が同じテキストか。文字列を Rope にせず、塊を前から順に比べて、違った所で止める
 pub fn same_text(rope: &Rope, text: &str) -> bool {
     rope.len() == text.len() && first_difference(rope, text).is_none()
@@ -478,6 +488,19 @@ mod tests {
         let patch = diff_patch_str(&old, &edited.to_string()).unwrap();
         assert_eq!(patch.offset(), at);
         assert_eq!(patch.bytes(), 1 + "xい".len());
+    }
+
+    /// 全文の写しは、塊をまたぐ大きさでも、写してから編集した Rope でも元の文字列と同じ（空も）
+    #[test]
+    fn whole_copies_every_chunk_in_order() {
+        assert_eq!(whole(&Rope::from("")), "");
+        let text = "line あ😀\n".repeat(20_000);
+        let mut rope = Rope::from(text.as_str());
+        assert_eq!(whole(&rope), text);
+        rope.replace(5..8, "い");
+        let mut edited = text.clone();
+        edited.replace_range(5..8, "い");
+        assert_eq!(whole(&rope), edited);
     }
 
     /// 文字の境界も、`String` に写して調べたときと同じ（末尾とその外も）

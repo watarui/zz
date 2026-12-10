@@ -338,13 +338,7 @@ impl SessionText {
     /// そのまま戻すテストだけ）。ファイルの本文はまだ読んでいないので `None`（読むのは [`read_text`]）
     pub fn loaded(&self) -> Option<Arc<str>> {
         match self {
-            Self::Live(live) => {
-                let mut text = String::with_capacity(live.rope.len());
-                for chunk in live.rope.chunks() {
-                    text.push_str(chunk);
-                }
-                Some(Arc::from(text))
-            }
+            Self::Live(live) => Some(Arc::from(crate::rope_text::whole(&live.rope))),
             Self::Stored(text) => Some(text.clone()),
             Self::File(_) => None,
         }

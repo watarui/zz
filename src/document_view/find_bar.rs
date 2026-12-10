@@ -434,10 +434,7 @@ impl FindBarView {
                 .background_executor()
                 .spawn(async move {
                     let _span = crate::instrument::span("find.count");
-                    let mut text = String::with_capacity(rope.len());
-                    for chunk in rope.chunks() {
-                        text.push_str(chunk);
-                    }
+                    let text = crate::rope_text::whole(&rope);
                     count(&query, &text, COUNT_LIMIT)
                 })
                 .await;
