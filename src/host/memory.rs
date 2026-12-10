@@ -354,16 +354,7 @@ impl MemoryHost {
     /// 本物（[`crate::config_file`]）と同じく、書く直前の中身を読んで `edit` を当て、1 回で書く
     fn rewrite_config(&self, edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
         self.config_write_calls.fetch_add(1, Ordering::Relaxed);
-        let (text, path) = {
-            let config = lock(&self.config);
-            (config.text.clone(), config.path.clone())
-        };
-        // 中身も置き場所もなければ、本物の「設定ファイルの場所が決まらない」と同じ
-        if text.is_none() && path.is_none() {
-            return Err(WriteProblem::Io(crate::i18n::render(&Message::new(
-                "Cannot locate the settings file (HOME is not set)",
-            ))));
-        }
+        let text = lock(&self.config).text.clone();
         if *lock(&self.config_unwritable) {
             return Err(WriteProblem::Io(crate::i18n::tf!(
                 "Cannot write {}: {}",

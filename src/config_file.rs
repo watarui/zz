@@ -227,11 +227,7 @@ fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     let mut temp = name.to_os_string();
     temp.push(format!(".{}.new", std::process::id()));
     let temp = path.with_file_name(temp);
-    let written = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()
-    })();
+    let written = std::fs::write(&temp, text);
     if let Err(error) = written.and_then(|()| std::fs::rename(&temp, path)) {
         // 置き換えられなかった一時ファイルは残さない（設定フォルダにごみを置かない）
         let _ = std::fs::remove_file(&temp);

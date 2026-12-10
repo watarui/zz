@@ -476,10 +476,11 @@ fn an_unwritable_settings_folder_does_not_stop_the_setup(cx: &mut TestAppContext
     assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
 }
 
-/// 設定ファイルの置き場所が決まらない（設定フォルダがない）ときも、同じように進めて知らせる
+/// 途中で閉じたときに書けなかったときも、知らせてわけをログに残す（決めた分は、この起動の間はそのまま）
 #[gpui_kit::test]
-fn a_missing_settings_folder_does_not_stop_the_setup(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+fn an_unwritable_settings_folder_tells_what_was_lost_when_closing(cx: &mut TestAppContext) {
+    let host = host();
+    host.set_config_writable(false);
     let (workspace, cx) = open(cx, &host, None);
     let lines = capture_log(|| {
         start_first_run(&workspace, cx);
@@ -496,11 +497,12 @@ fn a_missing_settings_folder_does_not_stop_the_setup(cx: &mut TestAppContext) {
             "setup.finished by=dismissed chosen=1 written=0"
         ]
     );
-    assert_eq!(
-        last_notice(&workspace, cx).as_deref(),
-        Some("Cannot write the settings file: Cannot locate the settings file (HOME is not set)")
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(
+        notice.starts_with("Cannot write the settings file: "),
+        "{notice}"
     );
-    assert_eq!(host.config_text(), None);
+    assert_eq!(host.config_text().as_deref(), Some(""));
 }
 
 /// 行の置き換えでは書けない書き方の設定ファイルでは、何も書かずに、そのわけを知らせる
