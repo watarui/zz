@@ -773,7 +773,7 @@ impl Doc {
             self.bullet(&text);
         }
         let values = self.t(crate::text!(
-            "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar"
+            "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, the command bar, the ≡ button, the × and + buttons of the tab bar, and the corner mark of a pinned tab"
         ));
         self.bullet(values);
         if apart.is_empty() {

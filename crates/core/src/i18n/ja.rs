@@ -1538,8 +1538,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ほかの行を、空白の行も含めた矩形のいちばん広い行まで埋める（3 行目は `efgh h`。`0P` は `c  abc` `   d` `gh efgh`）。カーソルの行き先も Neovim と違うことがある",
     ),
     (
-        "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, and the × and + buttons of the tab bar",
-        "値から作るパレットの項目（言語・文字コード・改行コードなど）、ステータスバーのメニュー、タブバーの × と + のボタン",
+        "Palette items made from values (languages, encodings, line endings and so on), the menus of the status bar, the command bar, the ≡ button, the × and + buttons of the tab bar, and the corner mark of a pinned tab",
+        "値から作るパレットの項目（言語・文字コード・改行コードなど）、ステータスバーのメニュー、コマンドバー、≡ ボタン、タブバーの × と + のボタン、ピン留めしたタブの隅の印",
     ),
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
