@@ -512,10 +512,7 @@ mod tests {
 
     /// 書き換えたテキスト（この書き方では書けない、となったら落ちる）
     fn writable(edited: Edited) -> String {
-        match edited {
-            Edited::Text(text) => text,
-            Edited::Unwritable => panic!("設定ファイルに書けなかった"),
-        }
+        edited.text().expect("設定ファイルに書ける")
     }
 
     /// Event を順に入れて、最後の Event に返ったもの

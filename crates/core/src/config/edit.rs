@@ -3,10 +3,10 @@
 //! 利用者が書いたコメント・並び・ほかの値を残したいので、TOML を読み直して書き出すのではなく、行を置き換える。
 //! 値は TOML の文字列として書く。
 //!
-//! 行を置き換えるので、どの行が何なのかを TOML として読み分ける（[`roles`]。何行にもわたる値の続きの行は
+//! 行を置き換えるので、どの行が何なのかを TOML として読み分ける（`roles`。何行にもわたる値の続きの行は
 //! キーの行ではない。引用符つきのキー・ドット付きのキーも、同じキーとして見る）。それでも行の置き換えでは
 //! 書けない書き方（いちばん上に `ui = { … }` と表を直に書いてある、など）があるので、書き換えたテキストを
-//! 読み直して確かめ（[`verified`]）、狙ったとおりになっていなければ [`Edited::Unwritable`] を返す
+//! 読み直して確かめ（`verified`）、狙ったとおりになっていなければ [`Edited::Unwritable`] を返す
 //! （書くと読めなくなる設定ファイルを作らない）。
 
 use std::fmt::Write as _;
@@ -526,18 +526,16 @@ mod tests {
 
     /// 書き換えたテキスト（この書き方では書けない、となったら落ちる）
     fn at_root(text: &str, key: &str, value: &str) -> String {
-        match set_root_string(text, key, value) {
-            Edited::Text(text) => text,
-            Edited::Unwritable => panic!("いちばん上のキーを書けなかった: {text:?}"),
-        }
+        set_root_string(text, key, value)
+            .text()
+            .expect("いちばん上のキーを書ける")
     }
 
     /// 節の中のキーを書き換えたテキスト（この書き方では書けない、となったら落ちる）
     fn in_section(text: &str, section: &str, key: &str, value: &str) -> String {
-        match set_string(text, section, key, value) {
-            Edited::Text(text) => text,
-            Edited::Unwritable => panic!("節のキーを書けなかった: {text:?}"),
-        }
+        set_string(text, section, key, value)
+            .text()
+            .expect("節のキーを書ける")
     }
 
     #[test]
