@@ -1,0 +1,63 @@
+# 改行のない 10 MiB の 1 行。重さの多くは上流の組版だが、zz の側（カーソル・一致の印）が乗らないことを見る。
+# 区切り（絵の名前）: reload = 写して読み直して描くまで・idle = 何もしない 1 フレーム・l・end = $・char = 1 字・undo
+about = "改行のない 10 MiB の 1 行で、読み直し・何もしない 1 フレーム・カーソルの移動・1 字の入力・取り消しを測る"
+open = ["sample.json"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "sample.json"
+text = "x\n"
+
+[[file]]
+name = "huge.json"
+source = "gen/line-ascii-10m.json"
+
+# いちばん長い行が 4 MiB 以上のファイルは、開く前に尋ねる（場面はダイアログに答えられない）。小さい仮のファイルを
+# 開いておき、本物を上に写して読み直す（読み直しは尋ねない）
+[[step]]
+copy = ["work/huge.json", "work/sample.json"]
+
+[[step]]
+keys = ":e!<CR>"
+
+[[step]]
+shot = "reload"
+
+[[step]]
+wait = 100
+
+[[step]]
+shot = "idle"
+
+[[step]]
+keys = "l"
+repeat = 10
+
+[[step]]
+shot = "l"
+
+[[step]]
+keys = "$"
+
+[[step]]
+shot = "end"
+
+[[step]]
+keys = "ix<Esc>"
+
+[[step]]
+shot = "char"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"

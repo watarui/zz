@@ -1,0 +1,41 @@
+# 改行のない 256 KiB の 1 行（既定の設定）。64 KiB を超える行は折り返さない既定を見る。
+# 区切り: idle = 何もしない 1 フレーム・end = $・char = 1 字・undo。開くまでは open に入る
+about = "改行のない 256 KiB の 1 行で、何もしない 1 フレーム・行の終わりへの移動・1 字の入力・取り消しを測る"
+open = ["line.json"]
+log_level = "info"
+timeout = 120
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "line.json"
+source = "gen/line-ascii-256k.json"
+
+[[step]]
+wait = 100
+
+[[step]]
+shot = "idle"
+
+[[step]]
+keys = "$"
+
+[[step]]
+shot = "end"
+
+[[step]]
+keys = "ix<Esc>"
+
+[[step]]
+shot = "char"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"

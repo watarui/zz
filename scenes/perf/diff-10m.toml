@@ -1,0 +1,42 @@
+# 10 MiB のテキストの対（40 行ごとに 1 行違う）を差分のタブで開く。場面の再生は裏の仕事も同じスレッドで流すので、
+# 差分の計算は open に入る。
+# 区切り: next-change = 次の変更へ 3 回・split = 左右に並べる
+about = "10 MiB のテキストの対を差分のタブで開き、次の変更への移動・並べ方の切り替えを測る"
+open = ["--diff", "old.txt", "new.txt"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "old.txt"
+source = "gen/diff-10m-old.txt"
+
+[[file]]
+name = "new.txt"
+source = "gen/diff-10m-new.txt"
+
+[[step]]
+keys = "]c"
+repeat = 3
+
+[[step]]
+shot = "next-change"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "diff: toggle unified"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+shot = "split"

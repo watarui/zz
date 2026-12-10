@@ -1,0 +1,35 @@
+# 20 MiB の Markdown（既定の設定 = 1 MiB を超える本文は色を切って開く）。色を切れなくなると、1 字が秒になる。
+# 区切り: char = 1 字・undo・G。開くまでは open に入る
+about = "20 MiB の Markdown で、1 字の入力・取り消し・終わりへの移動を測る"
+open = ["doc.md"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "doc.md"
+source = "gen/md-20m.md"
+
+[[step]]
+keys = "ix<Esc>"
+
+[[step]]
+shot = "char"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "G"

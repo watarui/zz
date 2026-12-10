@@ -140,7 +140,9 @@ mod tests {
     fn every_logged_text_in_the_scenes_names_an_event_in_src() {
         let names = event_names(&crate::root().join("src"));
         assert!(names.len() > 50, "ログの出来事の名前を読めていない");
-        let scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
+        // 時間を測る場面（`scenes/perf/`。フォルダの直下だけを読むので、分けて読む）も見る
+        let mut scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
+        scenes.extend(zz_scene::load_dir(&crate::root().join("scenes/perf"), &[]).unwrap());
         let mut checked = 0;
         let mut hidden = 0;
         let mut problems = Vec::new();

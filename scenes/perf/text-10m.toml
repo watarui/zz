@@ -1,0 +1,76 @@
+# 行の多い 10 MiB のテキストで、全体を書き換える操作と検索と保存。どの行にも order か DEBUG などの語がある。
+# 区切り: substitute = :%s・undo・global = :g・undo-global・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・
+# n = Vim の側の直前の検索（:g の DEBUG）の次の一致へ 3 回・save = 1 字消して :w
+about = "行の多い 10 MiB のテキストで、:%s・:g・検索バー・n・保存を測る"
+open = ["big.txt"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-10m.txt"
+
+[[step]]
+keys = ":%s/order/item/g<CR>"
+
+[[step]]
+shot = "substitute"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"
+
+[[step]]
+keys = ":g/DEBUG/d<CR>"
+
+[[step]]
+shot = "global"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo-global"
+
+[[step]]
+keys = "gg<Space>/"
+
+[[step]]
+keys = "w"
+
+[[step]]
+shot = "find-first"
+
+[[step]]
+keys = "orker<CR>"
+
+[[step]]
+shot = "find-enter"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = "n"
+repeat = 3
+
+[[step]]
+shot = "n"
+
+[[step]]
+keys = "ggx"
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+shot = "save"

@@ -929,6 +929,42 @@ mod tests {
         assert_eq!(regressed_cases(&findings), BTreeSet::from(["b"]));
     }
 
+    /// リポジトリの時間を測る場面は、全部読めて、測る場面として使える（区切りがある・作る入力の名前が読める）。
+    /// 名前を渡さなければ、道具の確かめの場面は入らない
+    #[test]
+    fn every_case_in_the_repository_can_be_measured() {
+        let dir = cases_dir(&crate::root());
+        let cases = load_cases(&dir, &[]).unwrap();
+        let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "blink-100m",
+                "csv-10m",
+                "diff-10m",
+                "format-json-10m",
+                "line-10m",
+                "line-256k",
+                "line-ja-1m",
+                "md-20m",
+                "md-500k",
+                "rust-500k",
+                "text-100m",
+                "text-10m",
+            ]
+        );
+        for case in &cases {
+            // ログを読む時間を測らないよう、細かさは info にしてある
+            assert_eq!(case.scene.log_level, "info", "{}", case.name);
+            // 入力はどれも作るもの（リポジトリに大きいファイルを置かない）で、縮めた大きさでも読める名前
+            let inputs = collect::generated(&case.scene).unwrap();
+            assert!(!inputs.is_empty(), "{}", case.name);
+            for spec in inputs {
+                assert!(spec.capped(SMOKE_BYTES).is_ok(), "{}", case.name);
+            }
+        }
+    }
+
     /// 道具の確かめの場面は、入力が 1 つで、遅いほうの入力はその 4 倍の同じ種類
     #[test]
     fn the_selftest_scene_has_one_input_a_quarter_of_the_slow_one() {

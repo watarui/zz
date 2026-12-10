@@ -1,0 +1,42 @@
+# 500,000 バイトの Rust のコード（色あり）。上流は 256 KiB を超える本文を、少し待ってから解析する（場面では時計を進めたときに
+# 同じスレッドで走る）ので、キーのあとに時計を 200 ms 進めて、解析し直しまでを区切りに入れる。
+# 区切り: parse = 開いたあと色が付くまで・char = 1 字と解析し直し・undo = 取り消しと解析し直し
+about = "500,000 バイトの Rust のコードで、色が付くまで・1 字の入力・取り消しを測る"
+open = ["code.rs"]
+log_level = "info"
+timeout = 120
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "code.rs"
+source = "gen/rust-500k.rs"
+
+[[step]]
+wait = 200
+
+[[step]]
+shot = "parse"
+
+[[step]]
+keys = "ix<Esc>"
+
+[[step]]
+wait = 200
+
+[[step]]
+shot = "char"
+
+[[step]]
+keys = "u"
+
+[[step]]
+wait = 200
+
+[[step]]
+shot = "undo"

@@ -1,0 +1,63 @@
+# 10 MiB の CSV（12 列。J 列が金額、K 列が支払い）を表で開く。
+# 区切り: sort = J 列で並べ替え・filter = K 列が CARD の行に絞り込み・to-text = 絞り込みを解いてテキストへ切り替え
+about = "10 MiB の CSV を表で開き、並べ替え・絞り込み・テキストへの切り替えを測る"
+open = ["orders.csv"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "orders.csv"
+source = "gen/csv-10m.csv"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "table: sort"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+keys = "J"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+shot = "sort"
+
+[[step]]
+keys.linux = "<C-S-f>"
+keys.mac = "<D-S-f>"
+
+[[step]]
+keys = "K=CARD"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+shot = "filter"
+
+[[step]]
+keys.linux = "<C-S-f>"
+keys.mac = "<D-S-f>"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys.linux = "<C-A-t>"
+keys.mac = "<C-D-t>"
+
+[[step]]
+shot = "to-text"

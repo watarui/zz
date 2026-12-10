@@ -1,0 +1,63 @@
+# 行の多い 100 MiB のテキストで、カーソルの点滅（expand）。1 フレームは短いので、時計を 600 ms ずつ 10 回進めた合計を
+# 1 つの区切りにする。
+# 区切り: j・blink = 600 ms × 10・G
+about = "行の多い 100 MiB のテキストで、カーソルの点滅の間の描き直しを測る"
+open = ["big.txt"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "expand"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-100m.txt"
+
+[[step]]
+keys = "j"
+
+[[step]]
+shot = "j"
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+wait = 600
+
+[[step]]
+shot = "blink"
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "G"

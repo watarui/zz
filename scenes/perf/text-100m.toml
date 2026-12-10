@@ -1,0 +1,53 @@
+# 行の多い 100 MiB のテキスト（基準の側。大きくても操作が止まらないこと）。
+# 区切り: G・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・substitute = :%s・save = :w
+about = "行の多い 100 MiB のテキストで、終わりへの移動・検索バー・:%s・保存を測る"
+open = ["big.txt"]
+log_level = "info"
+timeout = 600
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-100m.txt"
+
+[[step]]
+keys = "G"
+
+[[step]]
+shot = "G"
+
+[[step]]
+keys = "gg<Space>/"
+
+[[step]]
+keys = "w"
+
+[[step]]
+shot = "find-first"
+
+[[step]]
+keys = "orker<CR>"
+
+[[step]]
+shot = "find-enter"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+keys = ":%s/order/item/g<CR>"
+
+[[step]]
+shot = "substitute"
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+shot = "save"

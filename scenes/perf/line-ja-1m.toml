@@ -1,0 +1,29 @@
+# 日本語まじりの 1,000,000 バイトの 1 行（既定の設定。1 MiB の境目の手前）。
+# 区切り: char = 1 字・undo。開くまでは open に入る
+about = "日本語まじりの 1,000,000 バイトの 1 行で、1 字の入力・取り消しを測る"
+open = ["line.json"]
+log_level = "info"
+timeout = 120
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "line.json"
+source = "gen/line-ja-1m.json"
+
+[[step]]
+keys = "ix<Esc>"
+
+[[step]]
+shot = "char"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"
