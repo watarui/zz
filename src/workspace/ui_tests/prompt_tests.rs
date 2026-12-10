@@ -12,7 +12,10 @@ use gpui_kit::{
 use zz_core::app::tabs::TabId;
 use zz_core::vim::ModeKind;
 
-use super::{act, open_with, palette_open, press, tab_ids, untitled, with_vim};
+use super::sensitive_tests::{choose, sample_secret};
+use super::{
+    act, input, open_path, open_with, palette_open, press, tab_ids, untitled, with_vim, without_vim,
+};
 use crate::actions::{CloseTab, NewTab, ToggleCommandPalette};
 use crate::document_view::DocumentView;
 use crate::host::memory::MemoryHost;
@@ -165,4 +168,30 @@ fn escape_answers_a_prompt_over_the_palette(cx: &mut TestAppContext) {
     );
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
+}
+
+/// 問いが出ている間の終了は、Workspace を通らずにアプリ全体の受け口に来る（問いの窓は別の根）。そこでも、失うものが
+/// あれば終えない（重ねて問いは出さず、出ている問いはそのまま）。答えて問いが消えたあとの終了は、ふつうに尋ねる
+#[gpui_kit::test]
+fn quitting_while_a_prompt_is_shown_does_not_lose_unsaved_sensitive_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/data.txt", "one\n"));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "y");
+    ask_to_close(cx);
+    assert!(
+        !cx.cx.update(Workspace::may_quit),
+        "an unsaved sensitive tab is lost on quitting"
+    );
+    render(cx);
+    assert!(prompt_shown(cx), "the prompt that was shown stays");
+    assert_eq!(cx.windows().len(), 1);
+    press(cx, "escape");
+    assert!(!prompt_shown(cx));
+    assert!(!cx.cx.update(Workspace::may_quit));
+    render(cx);
+    assert!(prompt_shown(cx), "now it asks about quitting");
+    assert_eq!(cx.windows().len(), 1);
 }

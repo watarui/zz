@@ -41,7 +41,7 @@ fn definition(name: &str, extension: &str, sensitive: bool) -> LanguageDefinitio
 }
 
 /// テストの中だけの機微な言語（プロセスの一覧には足さない）
-fn sample_secret() -> Language {
+pub(super) fn sample_secret() -> Language {
     language(definition("Sample Secret", "zzsecret", true))
 }
 
@@ -53,7 +53,11 @@ fn language(definition: LanguageDefinition) -> Language {
 }
 
 /// 選んでいるタブの言語を選び直す（言語のメニューで選ぶのと同じ）
-fn choose(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, language: &Language) {
+pub(super) fn choose(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    language: &Language,
+) {
     let choice = LanguageChoice::of(language, false);
     cx.update(|window, cx| {
         let view = workspace
