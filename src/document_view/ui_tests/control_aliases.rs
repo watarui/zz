@@ -11,7 +11,7 @@ use zz_core::vim::ModeKind;
 
 use super::find_bar::state;
 use super::{mode, open, press, selected, text};
-use crate::test_support::{keys, set_clipboard};
+use crate::test_support::keys;
 
 const LINES: &str = "abcd\n  efgh\nij\nklmn\n";
 
@@ -120,7 +120,7 @@ fn ctrl_h_in_insert_mode_is_left_to_the_app(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn ctrl_v_in_insert_mode_still_pastes_on_linux(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", LINES, |_| {});
-    set_clipboard(cx, "XY");
+    crate::test_support::set_clipboard(cx, "XY");
     keys(cx, "i");
     press(cx, "ctrl-v");
     assert_eq!(text(&view, cx), "XYabcd\n  efgh\nij\nklmn\n");
