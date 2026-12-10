@@ -265,8 +265,8 @@ fn core(
         );
     }
     Outcome {
-        text: harness.text.as_str().to_string(),
-        cursor: harness.selection.start,
+        text: harness.text().as_str().to_string(),
+        cursor: harness.selection().start,
         mode: harness.mode(),
     }
 }

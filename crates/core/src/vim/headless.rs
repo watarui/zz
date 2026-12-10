@@ -6,7 +6,7 @@
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
 //! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
-//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection`] の頭。Vim が [`VimEffect::CursorBeforeChange`] で
+//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭。Vim が [`VimEffect::CursorBeforeChange`] で
 //! 伝えたならそれ）と一緒に記録する
 
 use std::ops::Range;
@@ -27,21 +27,24 @@ use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
 mod tests;
 
 /// 画面のないエディタ: Vim の依頼を、自分の持つテキスト・選択・元に戻す履歴に当てる。
-/// GUI ではエディタコンポーネントと Shell の解釈器がする仕事
+/// GUI ではエディタコンポーネントと Shell の解釈器がする仕事。
+///
+/// 欄は crate の中（Core のテスト）からだけ読み書きする。crate の外は読む口（[`Self::text()`] など）だけを使う
+/// （テキストと元に戻す履歴を別々に入れ替えられないようにする）
 pub struct HeadlessEditor<T> {
-    pub vim: Vim,
-    pub text: T,
-    pub selection: Range<usize>,
+    pub(crate) vim: Vim,
+    pub(crate) text: T,
+    pub(crate) selection: Range<usize>,
     /// 次の [`Self::handle`] で渡す、選択のどちらの端にカーソルがあるか（Vim の外で選んだように置くときだけ。
     /// 渡したら終わりの側に戻る。Shell が Vim のキーで置く選択も終わりの側）
-    pub head: SelectionHead,
-    pub viewport: Viewport,
+    pub(crate) head: SelectionHead,
+    pub(crate) viewport: Viewport,
     /// 変更の始まりの行（`]c` `[c` の行き先。差分の一覧の代わり）
-    pub changes: Vec<usize>,
+    pub(crate) changes: Vec<usize>,
     /// 長い行の段（`gj` `gk`）。`None` なら折り返さない（`nowrap`）
-    pub wrap: Option<Box<dyn ScreenRows>>,
+    pub(crate) wrap: Option<Box<dyn ScreenRows>>,
     /// 矩形選択で選んだ範囲
-    pub block_selections: Vec<Range<usize>>,
+    pub(crate) block_selections: Vec<Range<usize>>,
     /// 元に戻す履歴（Shell と同じもの）
     history: EditHistory,
     /// 元に戻す段のまとまり（Shell と同じもの）
@@ -136,6 +139,30 @@ impl<T: EditableText> HeadlessEditor<T> {
             change_from: None,
             typed_command: String::new(),
         }
+    }
+
+    /// テキスト
+    #[must_use]
+    pub fn text(&self) -> &T {
+        &self.text
+    }
+
+    /// 選択（空ならカーソルの位置）
+    #[must_use]
+    pub fn selection(&self) -> Range<usize> {
+        self.selection.clone()
+    }
+
+    /// Vim の状態機械（モード・打ちかけのキー・キーガイド・検索の強調などは、Vim の口で読む）
+    #[must_use]
+    pub fn vim(&self) -> &Vim {
+        &self.vim
+    }
+
+    /// 矩形選択で選んだ範囲（行ごと。上の行から）
+    #[must_use]
+    pub fn block_selections(&self) -> &[Range<usize>] {
+        &self.block_selections
     }
 
     /// 元に戻せる段の数

@@ -629,7 +629,7 @@ mod tests {
             harness.keys(&format!("\"{name}yl"));
         }
         harness.keys("\"");
-        let hints = harness.vim.key_guide(&harness.text).expect("waiting");
+        let hints = harness.vim().key_guide(harness.text()).expect("waiting");
         let row = |keys: &str, description: &str| (keys.to_string(), description.to_string());
         let (english, _) = lines(&hints, UiLanguage::En);
         let (japanese, _) = lines(&hints, UiLanguage::Ja);
@@ -681,7 +681,7 @@ mod tests {
         let after = |key: &'static str| {
             let mut harness = zz_core::vim::harness::Harness::new("a|b\n");
             harness.keys(key);
-            harness.vim.waiting().expect("waiting")
+            harness.vim().waiting().expect("waiting")
         };
         let waits = [
             after("g"),
