@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use zz_core::syntax::{Language, Languages};
+
 /// ホームフォルダ（`$HOME`）。画面の基準のフォルダと `:e ~/…` などの `~` は、これを [`crate::host::Host::home_dir`] 越しに読む
 pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
@@ -58,12 +60,22 @@ pub fn runtime_dir() -> Option<PathBuf> {
 
 /// 言語の定義に当てるパス（`/` 区切りの字）。相対パスは今のフォルダから絶対パスにする（`.` は落ち、`..` は残る。
 /// `..` は言語の一覧が字の上で畳んでも当てる）。2 成分以上の `paths`（`dir/*.dat`）は、相対パスのままでは成分が
-/// 足りずに当たらないため。今のフォルダが分からなければ、渡されたまま
-pub fn for_detection(path: &Path) -> String {
+/// 足りずに当たらないため。絶対パスにできなければ（今のフォルダが消えている中の相対パス・空のパス）`None`:
+/// 当たるかは分からない（機微かの判定は [`matches_sensitive`]）
+pub fn for_detection(path: &Path) -> Option<String> {
     std::path::absolute(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// パスが `languages` の機微な定義に当たるか。相対パスは絶対パスにしてから当てる（[`for_detection`]）。
+/// 絶対パスにできなければ、当たるかが分からないので、機微な定義が 1 つでもあれば当たるとみなす（名前を伏せる
+/// 側に倒す。そのパスのファイルは、どのみち読めない）
+pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
+    match for_detection(path) {
+        Some(path) => languages.detect_path(&path).is_sensitive(),
+        None => languages.all().iter().any(Language::is_sensitive),
+    }
 }
 
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
@@ -97,6 +109,25 @@ pub fn resolve(name: &str, base: &Path, home: Option<&Path>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 絶対パスにできないパスは、機微な定義が 1 つでもあれば機微とみなす（空のパスで確かめる。今のフォルダが
+    /// 消えている中の相対パスも、同じく `std::path::absolute` が誤りを返す）。絶対パスにできれば、当たるときだけ
+    #[test]
+    fn a_path_that_cannot_be_made_absolute_counts_as_sensitive() {
+        let mut languages = Languages::builtin();
+        assert_eq!(for_detection(Path::new("")), None);
+        assert!(!matches_sensitive(&languages, Path::new("")));
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+            )
+            .unwrap(),
+        );
+        assert!(matches_sensitive(&languages, Path::new("")));
+        assert!(matches_sensitive(&languages, Path::new("/w/a.zzsecret")));
+        assert!(!matches_sensitive(&languages, Path::new("/w/a.txt")));
+        assert!(!matches_sensitive(&languages, Path::new("a.txt")));
+    }
 
     #[test]
     fn paths_under_the_home_folder_are_abbreviated() {

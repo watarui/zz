@@ -235,7 +235,8 @@ impl Workspace {
 const SENSITIVE_FAILURE: &str =
     zz_core::text!("Cannot open a sensitive file (the reason is shown in the window)");
 
-/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスから引く）
+/// パスが機微な言語の定義に当たるか（今の言語の一覧で、パスから引く。絶対パスにできなければ機微に倒す:
+/// [`crate::paths::matches_sensitive`]）
 fn is_sensitive_path(path: &Path) -> bool {
-    crate::languages::detect_path(path).is_sensitive()
+    crate::paths::matches_sensitive(&crate::languages::current(), path)
 }

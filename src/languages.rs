@@ -102,12 +102,18 @@ fn add_kept_for_tests(
 /// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）。相対パスは絶対パスにしてから当てる
 /// （[`crate::paths::for_detection`]）
 pub fn detect(path: &Path, text: &str) -> Language {
-    current().detect(&crate::paths::for_detection(path), text)
+    current().detect(&detection_text(path), text)
 }
 
 /// パスだけから言語を決める（中身を読んでいないとき）。相対パスは絶対パスにしてから当てる
 pub fn detect_path(path: &Path) -> Language {
-    current().detect_path(&crate::paths::for_detection(path))
+    current().detect_path(&detection_text(path))
+}
+
+/// 言語を決めるのに当てるパスの字。絶対パスにできなければ、渡されたまま（言語を決めるだけ。機微かの判定は、
+/// 分からなければ機微に倒す [`crate::paths::matches_sensitive`] で）
+fn detection_text(path: &Path) -> String {
+    crate::paths::for_detection(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 /// メニューとステータスバーに出す名前（プレーンテキストだけ、今の言語に訳す。ほかは固有の名前）

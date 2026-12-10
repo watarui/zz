@@ -295,14 +295,10 @@ fn file_value_in(languages: Option<&Languages>, sensitive_open: bool, path: &Pat
     }
 }
 
-/// パスが機微な言語の定義に当たるか。相対パスは絶対パスにしてから当てる（[`crate::paths::for_detection`]。
-/// 2 成分以上の `paths` に、相対パスで開いても当たるように）
+/// パスが機微な言語の定義に当たるか。相対パスは絶対パスにしてから当てる（2 成分以上の `paths` に、相対パスで
+/// 開いても当たるように）。絶対パスにできなければ、機微な定義があれば当たるとみなす（[`crate::paths::matches_sensitive`]）
 fn matches_sensitive(languages: Option<&Languages>, path: &Path) -> bool {
-    languages.is_some_and(|languages| {
-        languages
-            .detect_path(&crate::paths::for_detection(path))
-            .is_sensitive()
-    })
+    languages.is_some_and(|languages| crate::paths::matches_sensitive(languages, path))
 }
 
 /// パスが機微な言語の定義に当たるなら、先回りで切り替える（[`set_sensitive_open`] に `true`）。当たれば `true`。
