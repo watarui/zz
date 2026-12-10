@@ -353,7 +353,8 @@ fn settling_before_the_next_line_keeps_the_settled_context_mark() {
         vim.keys("3Gggc)x<Esc>");
         if settles {
             let cursor = vim.selection.start;
-            vim.vim.settle_jump(&vim.text, cursor);
+            let editor = &mut *vim;
+            editor.vim.settle_jump(&editor.text, cursor);
         }
         let kept = vim.vim.kept_jumps();
         vim.keys("2G0");

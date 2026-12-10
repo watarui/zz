@@ -542,17 +542,22 @@ fn replays_ask_for_a_single_edit() {
     let press = |vim: &mut Harness, keys: &str| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
+            let editor = &mut **vim;
             let view = View {
-                text: &vim.text,
-                selection: vim.selection.clone(),
+                text: &editor.text,
+                selection: editor.selection.clone(),
                 head: SelectionHead::End,
-                viewport: vim.viewport.clone(),
+                viewport: editor.viewport.clone(),
                 changes: &[],
                 wrap: Wrap::Off,
                 history: None,
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
-            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
+            last = editor
+                .vim
+                .handle(Event::Key(input), &view)
+                .effects()
+                .to_vec();
         }
         last
     };
@@ -573,16 +578,17 @@ fn replays_ask_for_a_single_edit() {
     );
     let mut vim = Harness::new("|xa\nb\nxc\nxd\n");
     vim.keys(":");
+    let editor = &mut *vim;
     let view = View {
-        text: &vim.text,
-        selection: vim.selection.clone(),
+        text: &editor.text,
+        selection: editor.selection.clone(),
         head: SelectionHead::End,
-        viewport: vim.viewport.clone(),
+        viewport: editor.viewport.clone(),
         changes: &[],
         wrap: Wrap::Off,
         history: None,
     };
-    let reaction = vim
+    let reaction = editor
         .vim
         .handle(Event::CommandLineSubmitted("g/x/s/x/Y/".into()), &view);
     let effects = reaction.effects();
@@ -627,17 +633,22 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<VimEffect> {
         let mut last = Vec::new();
         for ch in keys.chars() {
+            let editor = &mut **vim;
             let view = View {
-                text: &vim.text,
-                selection: vim.selection.clone(),
+                text: &editor.text,
+                selection: editor.selection.clone(),
                 head: SelectionHead::End,
-                viewport: vim.viewport.clone(),
+                viewport: editor.viewport.clone(),
                 changes: &[],
                 wrap: Wrap::Off,
                 history: Some(history),
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
-            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
+            last = editor
+                .vim
+                .handle(Event::Key(input), &view)
+                .effects()
+                .to_vec();
         }
         last
     };
@@ -687,17 +698,22 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
         let history = EditHistory::new();
         let mut last = Vec::new();
         for ch in keys.chars() {
+            let editor = &mut **vim;
             let view = View {
-                text: &vim.text,
-                selection: vim.selection.clone(),
+                text: &editor.text,
+                selection: editor.selection.clone(),
                 head: SelectionHead::End,
-                viewport: vim.viewport.clone(),
+                viewport: editor.viewport.clone(),
                 changes: &[],
                 wrap: Wrap::Off,
                 history: Some(&history),
             };
             let input = KeyInput::plain(Key::Char(ch), Millis(0));
-            last = vim.vim.handle(Event::Key(input), &view).effects().to_vec();
+            last = editor
+                .vim
+                .handle(Event::Key(input), &view)
+                .effects()
+                .to_vec();
         }
         last
     };
@@ -762,16 +778,21 @@ fn undo_with_nothing_to_undo_fails_and_stops_a_macro() {
     );
     one.seal();
     let press = |vim: &mut Harness, input: KeyInput, history: &EditHistory| -> Vec<VimEffect> {
+        let editor = &mut **vim;
         let view = View {
-            text: &vim.text,
-            selection: vim.selection.clone(),
+            text: &editor.text,
+            selection: editor.selection.clone(),
             head: SelectionHead::End,
-            viewport: vim.viewport.clone(),
+            viewport: editor.viewport.clone(),
             changes: &[],
             wrap: Wrap::Off,
             history: Some(history),
         };
-        vim.vim.handle(Event::Key(input), &view).effects().to_vec()
+        editor
+            .vim
+            .handle(Event::Key(input), &view)
+            .effects()
+            .to_vec()
     };
     let play = |vim: &mut Harness, keys: &str, history: &EditHistory| -> Vec<VimEffect> {
         let mut last = Vec::new();

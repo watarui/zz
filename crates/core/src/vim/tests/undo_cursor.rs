@@ -625,14 +625,20 @@ fn comment_blocks_after_operators_land_like_visual_lines() {
 fn rewinding_while_typing_can_land_after_the_line_end() {
     let mut vim = Harness::new("ab|c\nxy");
     vim.keys("A");
-    vim.vim.prepare_rewind(&vim.text, vim.selection.start);
+    let editor = &mut *vim;
+    editor
+        .vim
+        .prepare_rewind(&editor.text, editor.selection.start);
     assert_eq!(
         vim.vim
             .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
         6
     );
     vim.keys("<Esc>$");
-    vim.vim.prepare_rewind(&vim.text, vim.selection.start);
+    let editor = &mut *vim;
+    editor
+        .vim
+        .prepare_rewind(&editor.text, editor.selection.start);
     assert_eq!(
         vim.vim
             .cursor_after_rewind(&vim.text, CursorAfter::OnLine(1)),
