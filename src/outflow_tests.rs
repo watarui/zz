@@ -35,19 +35,33 @@ const WORDS: &[&str] = &[
     "hard_link",
     "fs::copy",
     "fs::rename",
+    "symlink",
+    "create_dir",
+    "create_dir_all",
     // ほかのプロセス
     "Command::new",
     "UnixStream",
+    "UnixListener",
+    "TcpStream",
+    "set_var",
     // 端末
     "eprintln",
     "println",
+    "eprint!",
+    "print!",
+    "dbg!",
     "io::stdout",
     "io::stderr",
+    "panic::set_hook",
     // OS
     "prompt_for_new_path",
     "prompt_for_paths",
     "window.prompt",
+    "cx.prompt",
     "set_menus",
+    "show_system_notification",
+    "start_drag",
+    "add_recent_document",
     "set_window_title",
     "open_url",
     "reveal_path",
@@ -378,6 +392,107 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         1,
         "場面のログを結果のフォルダへ写す（場面を流す道具だけ）",
     ),
+    // フォルダを作る（どれも名前は決まった字か、時刻・プロセスの番号。ファイルの名前と本文は入らない）
+    (
+        "config_file.rs",
+        "create_dir_all",
+        1,
+        "設定ファイルのひな形を書く前に、設定フォルダを作る",
+    ),
+    (
+        "host.rs",
+        "create_dir",
+        2,
+        "フォルダを作る口（Host::create_dir の宣言と本物）。呼ぶのは設定フォルダの中のフォルダ（テーマ・言語の定義）を開くときだけ",
+    ),
+    ("host.rs", "create_dir_all", 1, "Host::create_dir の本物"),
+    (
+        "workspace.rs",
+        "create_dir",
+        1,
+        "設定フォルダの中のフォルダ（テーマ・言語の定義）を、開く前に作る",
+    ),
+    ("logger.rs", "create_dir_all", 1, "ログのフォルダを作る"),
+    (
+        "recent_store.rs",
+        "create_dir_all",
+        1,
+        "最近開いたファイルを書くフォルダを作る",
+    ),
+    (
+        "recording_store.rs",
+        "create_dir_all",
+        1,
+        "入力の記録を置くフォルダを作る",
+    ),
+    (
+        "recording_store.rs",
+        "create_dir",
+        1,
+        "入力の記録 1 つのフォルダ（名前は記録を始めた日時）。機微なタブを開くと、記録を捨ててフォルダごと消す",
+    ),
+    (
+        "session/store.rs",
+        "create_dir_all",
+        5,
+        "データフォルダ・session/・session.broken/ を作る（書き出し・退避・持ち主の錠の前）",
+    ),
+    (
+        "session/store.rs",
+        "create_dir",
+        1,
+        "この起動の持ち分のフォルダ（名前はプロセスの番号と時刻と通し番号）。持ち主のときだけ",
+    ),
+    (
+        "theme.rs",
+        "create_dir_all",
+        1,
+        "同梱のテーマを書き出す前に、設定フォルダの中のテーマのフォルダを作る",
+    ),
+    (
+        "usage_store.rs",
+        "create_dir_all",
+        1,
+        "使用回数を書くフォルダを作る",
+    ),
+    (
+        "scene_player.rs",
+        "create_dir_all",
+        1,
+        "場面の結果のフォルダを作る（場面を流す道具だけ）",
+    ),
+    // 端末の zz コマンドのリンク
+    (
+        "zz_command.rs",
+        "create_dir_all",
+        1,
+        "端末の zz コマンドのリンクを置くフォルダを作る（利用者が頼んだときだけ）",
+    ),
+    (
+        "zz_command.rs",
+        "symlink",
+        1,
+        "端末の zz コマンドのリンク（先は zz の実行ファイル。利用者が頼んだときだけ）",
+    ),
+    // ほかのプロセス・OS
+    (
+        "handoff/listen.rs",
+        "UnixListener",
+        4,
+        "動いている zz の受け口（データフォルダの決まった名前のソケット）。受けた頼みには決まった返事だけを返す",
+    ),
+    (
+        "host.rs",
+        "show_system_notification",
+        1,
+        "OS の通知（Host::notify_os）。今は呼ぶ側がない（テストだけ）。呼ぶ側を作るときに、機微なタブの名前と本文を渡さないかを決める（OS の通知の一覧に残るため）",
+    ),
+    (
+        "logger.rs",
+        "panic::set_hook",
+        1,
+        "落ちたときの場所をログと標準エラーに書く。機微なタブが開いている間は文を書かず、場所だけ（log_panics）",
+    ),
 ];
 
 /// 子のモジュールのファイルを置くフォルダ（`a.rs` なら `a/`、`a/mod.rs`・`main.rs`・`lib.rs` なら同じフォルダ）
@@ -514,6 +629,8 @@ fn words_are_counted_in_production_code_only() {
         let answer = window.prompt(level, title, None, &buttons, cx);
         let prompt = self.loss_prompt(&losing);
         eprintln!("{message}");
+        eprint!("{message}");
+        std::fs::create_dir_all(dir)?;
         #[cfg(test)]
         fn helper() { std::fs::write(path, bytes).unwrap(); }
         #[cfg(test)]
@@ -525,5 +642,10 @@ fn words_are_counted_in_production_code_only() {
     assert_eq!(count_word(&code, "window.prompt"), 1);
     assert_eq!(count_word(&code, "eprintln"), 1);
     assert_eq!(count_word(&code, "println"), 0);
+    // `print!` は `eprint!` `println!` の中では数えない。`create_dir` は `create_dir_all` の中では数えない
+    assert_eq!(count_word(&code, "eprint!"), 1);
+    assert_eq!(count_word(&code, "print!"), 0);
+    assert_eq!(count_word(&code, "create_dir_all"), 1);
+    assert_eq!(count_word(&code, "create_dir"), 0);
     assert_eq!(declared_modules(&code), Vec::<String>::new());
 }
