@@ -1,0 +1,37 @@
+# cargo xtask perf --selftest が流す場面（ふだんの流しには入らない）。同じ場面を、入力だけ 4 倍の大きさにして
+# 流し、時間を測る道具が「遅くなった」と言うことを確かめる。入力は行の多いログで、order の語がたくさんある。
+# 大きさは、どちらの入力も 1 MiB の境目（超えると色付けなどを切る）より上にしてある（境目をまたぐと、大きいほうが
+# 速いことがある）
+about = "時間を測る道具の確かめ: 行の多いテキストで、全体の置き換えと :g を行う"
+open = ["big.txt"]
+log_level = "info"
+timeout = 300
+config = '''
+[ui]
+language = "en"
+
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "big.txt"
+source = "gen/log-2m.txt"
+
+[[step]]
+keys = ":%s/order/item/g<CR>"
+
+[[step]]
+shot = "substitute"
+
+[[step]]
+keys = "u"
+
+[[step]]
+shot = "undo"
+
+[[step]]
+keys = ":g/DEBUG/d<CR>"
+
+[[step]]
+shot = "global"

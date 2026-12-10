@@ -7,6 +7,11 @@
 //! cargo xtask perf --runs 3 text-10m            # 回数と、場面を選ぶ
 //! cargo xtask perf --debug …                    # 最適化なしのビルドで流す（release の基準とは比べられない）
 //! cargo xtask perf --dir <フォルダ> …             # scenes/perf/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
+//! cargo xtask perf --no-wait …                  # 機械が空くのを待たない
+//! cargo xtask perf --smoke                      # 入力を 256 KiB までに縮め、最適化なしのビルドで 1 回ずつ。比べない
+//!                                               # （場面が腐っていないか）
+//! cargo xtask perf --selftest                   # この道具そのものの確かめ（下）
+//! cargo xtask perf --compare <今.tsv> <基準.tsv>  # 流さずに、2 つの表を比べるだけ（判定のやり直し）
 //! ```
 //!
 //! - 場面は入力を名前で指す（`source = "gen/log-10m.txt"`）。入力は決まった種から作って `target` の下に置く（[`input`]）
@@ -16,6 +21,10 @@
 //!   各回の前に、1 分の load が論理コアの半分を下回るまで待つ（最長 5 分。下がらなければ流して、その場面に印を付ける）
 //! - 基準より遅くなった値（戻り）の候補が出た場面は、その場面だけもう 1 度同じ回数を流し、合わせた値で判定し直す
 //! - 終了コード: 0 = 戻りなし／1 = 戻りあり／2 = 測れなかった（ビルドの失敗・場面が落ちた・基準がない・基準と比べられない）
+//!
+//! `--selftest` は、場面 `selftest` を 3 回流して基準にし、同じ場面を、入力だけ 4 倍の大きさにして 3 回流して比べ
+//! （戻りが 1 つ以上出るはず）、続けて元の入力でもう 3 回流して比べる（戻りは 0 のはず）。どちらかが外れたら失敗。
+//! 製品を遅くする口は作らず、入力を大きくして確実に遅くする。
 //!
 //! 言うのは「同じ測り方での基準との比」だけ（場面の再生は裏の仕事も同じスレッドで流すなど、実物の速さとは違う）。
 //! 表の形と判定は [`table`]。
@@ -40,7 +49,10 @@ use table::{Finding, Header, NotMeasured, Report, Round, Summary, Table, Thresho
 
 /// 使い方
 pub const USAGE: &str = "usage: cargo xtask perf [--runs <n>] [--table <folder> [--accept [--reason <text>]]] \
-                         [--debug] [--dir <folder>] [scene…]";
+                         [--debug] [--no-wait] [--dir <folder>] [scene…]\n       \
+                         cargo xtask perf --smoke [scene…]\n       \
+                         cargo xtask perf --selftest [--runs <n>] [--debug] [--no-wait]\n       \
+                         cargo xtask perf --compare <now.tsv> <baseline.tsv>";
 
 /// 測れなかったときの終了コード
 const NOT_MEASURED: u8 = 2;
@@ -48,14 +60,40 @@ const NOT_MEASURED: u8 = 2;
 /// 既定の回数
 const DEFAULT_RUNS: u32 = 5;
 
+/// `--selftest` の既定の回数
+const SELFTEST_RUNS: u32 = 3;
+
+/// `--selftest` が流す場面の名前（ふだんの流しには入れない）
+const SELFTEST: &str = "selftest";
+
+/// `--selftest` が、場面の入力の代わりに置く大きい入力（場面の入力の 4 倍）
+const SELFTEST_SLOW_INPUT: &str = "log-8m.txt";
+
+/// `--smoke` で入力を縮める大きさ
+const SMOKE_BYTES: &str = "256k";
+
 /// load が下がるのを待つ上限と、見直す間
 const CALM_LIMIT: Duration = Duration::from_secs(300);
 const CALM_POLL: Duration = Duration::from_secs(5);
 
+/// 何をするか
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    /// 測る（`--table` があれば比べる）
+    Measure,
+    /// 入力を縮めて、場面が通ることだけを見る
+    Smoke,
+    /// この道具そのものの確かめ
+    Selftest,
+    /// 流さずに 2 つの表（今・基準）を比べる
+    Compare(PathBuf, PathBuf),
+}
+
 /// コマンドの引数
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
-    runs: u32,
+    /// 回数（書かなければ、ふつうは [`DEFAULT_RUNS`]、`--selftest` は [`SELFTEST_RUNS`]）
+    runs: Option<u32>,
     /// 基準と履歴の置き場（`None` なら比べない）
     table: Option<PathBuf>,
     /// 今の値を新しい基準にする
@@ -66,6 +104,10 @@ struct Options {
     debug: bool,
     /// 測る場面のフォルダ（`None` なら `scenes/perf/`）
     dir: Option<PathBuf>,
+    /// 機械が空くのを待たない
+    no_wait: bool,
+    /// 何をするか
+    mode: Mode,
     /// 流す場面（空なら全部）
     names: Vec<String>,
 }
@@ -73,14 +115,17 @@ struct Options {
 impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = Self {
-            runs: DEFAULT_RUNS,
+            runs: None,
             table: None,
             accept: false,
             reason: "-".to_string(),
             debug: false,
             dir: None,
+            no_wait: false,
+            mode: Mode::Measure,
             names: Vec::new(),
         };
+        let mut modes = 0;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             let mut value = |what: &str| {
@@ -90,17 +135,30 @@ impl Options {
             match arg.as_str() {
                 "--runs" => {
                     let runs = value("a number")?;
-                    options.runs = runs
+                    let runs = runs
                         .parse()
                         .ok()
                         .filter(|runs| *runs > 0)
                         .ok_or_else(|| format!("--runs {runs}: not a positive number"))?;
+                    options.runs = Some(runs);
                 }
                 "--table" => options.table = Some(PathBuf::from(value("a folder")?)),
                 "--accept" => options.accept = true,
                 "--reason" => options.reason.clone_from(value("a text")?),
                 "--debug" => options.debug = true,
                 "--dir" => options.dir = Some(PathBuf::from(value("a folder")?)),
+                "--no-wait" => options.no_wait = true,
+                "--smoke" | "--selftest" | "--compare" => {
+                    modes += 1;
+                    options.mode = match arg.as_str() {
+                        "--smoke" => Mode::Smoke,
+                        "--selftest" => Mode::Selftest,
+                        _ => {
+                            let now = PathBuf::from(value("two tables")?);
+                            Mode::Compare(now, PathBuf::from(value("two tables")?))
+                        }
+                    };
+                }
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option {flag}\n{USAGE}"));
                 }
@@ -111,6 +169,12 @@ impl Options {
         }
         if options.accept && options.table.is_none() {
             return Err(format!("--accept needs --table\n{USAGE}"));
+        }
+        // 流さない・比べない道には、基準の置き場を渡せない（渡しても使わないので、誤りにする）
+        if modes > 1 || (modes == 1 && options.table.is_some()) {
+            return Err(format!(
+                "--smoke, --selftest, --compare and --table do not go together\n{USAGE}"
+            ));
         }
         Ok(options)
     }
@@ -136,9 +200,13 @@ struct Case {
     file: PathBuf,
 }
 
-/// 測る場面を読む（`names` が空なら全部）。読めない・測る場面として使えないものが 1 つでもあれば、1 つも流さない
+/// 測る場面を読む（`names` が空なら、[`SELFTEST`] のほか全部）。読めない・測る場面として使えないものが 1 つでも
+/// あれば、1 つも流さない
 fn load_cases(dir: &Path, names: &[String]) -> Result<Vec<Case>, String> {
-    let scenes = zz_scene::load_dir(dir, names)?;
+    let mut scenes = zz_scene::load_dir(dir, names)?;
+    if names.is_empty() {
+        scenes.retain(|(name, _)| name != SELFTEST);
+    }
     if scenes.is_empty() {
         return Err(format!("no scene in {}", dir.display()));
     }
@@ -152,15 +220,19 @@ fn load_cases(dir: &Path, names: &[String]) -> Result<Vec<Case>, String> {
         .collect()
 }
 
-/// 場面が指す入力を、`generated` の下に作る（もうあれば使い回す）
-fn make_inputs(cases: &[Case], generated: &Path) -> Result<(), String> {
+/// 場面が指す入力を、`generated` の下に作る（もうあれば使い回す）。`cap` があれば、名前はそのままで、中身を
+/// その大きさまでに縮める
+fn make_inputs(cases: &[Case], generated: &Path, cap: Option<&str>) -> Result<(), String> {
     let mut made = BTreeSet::new();
     for case in cases {
         for spec in collect::generated(&case.scene)? {
             if !made.insert(spec.name()) {
                 continue;
             }
-            let input = input::ensure(generated, &spec)?;
+            let input = match cap {
+                Some(cap) => input::ensure_as(generated, &spec.name(), &spec.capped(cap)?)?,
+                None => input::ensure(generated, &spec)?,
+            };
             if !input.reused {
                 println!("made {}", input.path.display());
             }
@@ -465,27 +537,152 @@ fn append_history(path: &Path, text: &str) -> Result<(), String> {
     file.write_all(text.as_bytes()).map_err(failed)
 }
 
-/// 測って、表と 1 枚を書き、（`--table` があれば）基準と比べる。終了コードを返す
+/// コマンドの入口。終了コードを返す
 pub fn run(args: &[String]) -> Result<u8, String> {
     let options = Options::parse(args)?;
+    match &options.mode {
+        Mode::Compare(now, baseline) => compare_files(now, baseline),
+        Mode::Smoke => smoke(&options),
+        Mode::Selftest => selftest(&options),
+        Mode::Measure => measure_and_judge(&options),
+    }
+}
+
+/// 流さずに、2 つの表を比べて 1 枚を標準出力に書く
+fn compare_files(now: &Path, baseline: &Path) -> Result<u8, String> {
+    let now = table::read_file(now).map_err(|error| error.to_string())?;
+    let baseline = table::read_file(baseline).map_err(|error| error.to_string())?;
+    let findings = match table::compare(&baseline, &now, &Thresholds::default()) {
+        Ok(findings) => findings,
+        Err(incomparable) => {
+            println!("perf: {incomparable}");
+            return Ok(NOT_MEASURED);
+        }
+    };
+    let report = Report {
+        table_name: "-",
+        now: &now,
+        baseline: Some(&baseline),
+        findings: &findings,
+        not_measured: &[],
+        rounds: &[],
+        slow: &[],
+        elapsed_secs: 0,
+    };
+    print!("{}", report.render());
+    Ok(Summary::of(&findings).exit_code())
+}
+
+/// 入力を縮めて、最適化なしのビルドで 1 回ずつ流す（時間は比べない。場面が通ることだけを見る）
+fn smoke(options: &Options) -> Result<u8, String> {
+    let root = crate::root();
+    let dir = options.dir.clone().unwrap_or_else(|| cases_dir(&root));
+    let cases = load_cases(&dir, &options.names)?;
+    let target = shot::target_dir(&root);
+    let generated = input::root_dir(&target).join("smoke");
+    make_inputs(&cases, &generated, Some(SMOKE_BYTES))?;
+    let runner = Runner {
+        binary: shot::build_zz(&root, Profile::Debug)?,
+        generated,
+        shots: target.join("perf").join("smoke-shots"),
+        waits: false,
+    };
+    let mut measured = Measured::default();
+    runner.measure(&cases.iter().collect::<Vec<_>>(), 1, &mut measured);
+    let failed = measured.failed.len();
+    println!("perf smoke: {} ok, {failed} failed", cases.len() - failed);
+    Ok(if failed == 0 { 0 } else { NOT_MEASURED })
+}
+
+/// この道具そのものの確かめ: 入力を大きくした場面を「戻り」と言い、同じ入力の流し直しを「戻り」と言わないこと
+fn selftest(options: &Options) -> Result<u8, String> {
+    let root = crate::root();
+    let cases = load_cases(&cases_dir(&root), &[SELFTEST.to_string()])?;
+    let target = shot::target_dir(&root);
+    let generated = input::root_dir(&target);
+    make_inputs(&cases, &generated, None)?;
+    // 遅いほう: 場面の指す名前のまま、中身だけ大きい入力を、別の置き場に作る
+    let slow_inputs = generated.join("selftest");
+    let slow = input::GenSpec::parse(SELFTEST_SLOW_INPUT)?;
+    for case in &cases {
+        for spec in collect::generated(&case.scene)? {
+            input::ensure_as(&slow_inputs, &spec.name(), &slow)?;
+        }
+    }
+    let profile = options.profile();
+    let binary = shot::build_zz(&root, profile)?;
+    let runs = options.runs.unwrap_or(SELFTEST_RUNS);
+    let header = header(&root, runs, profile);
+    let all: Vec<&Case> = cases.iter().collect();
+    let measure = |inputs: &Path| -> Result<Table, String> {
+        let runner = Runner {
+            binary: binary.clone(),
+            generated: inputs.to_path_buf(),
+            shots: target.join("perf").join("selftest-shots"),
+            waits: !options.no_wait,
+        };
+        let mut measured = Measured::default();
+        runner.measure(&all, runs, &mut measured);
+        match measured.failed.first() {
+            Some(failed) => Err(format!("{}: {}", failed.case, failed.detail)),
+            None => Ok(Table {
+                header: header.clone(),
+                rows: measured.rows(&cases),
+            }),
+        }
+    };
+    let thresholds = Thresholds::default();
+    let judge = |baseline: &Table, now: &Table| {
+        table::compare(baseline, now, &thresholds)
+            .map(|findings| Summary::of(&findings))
+            .map_err(|incomparable| incomparable.to_string())
+    };
+    println!("selftest 1/3: the baseline");
+    let baseline = measure(&generated)?;
+    println!("selftest 2/3: the same scene with an input 4 times as large");
+    let slowed = judge(&baseline, &measure(&slow_inputs)?)?;
+    println!("selftest 3/3: the first input again");
+    let same = judge(&baseline, &measure(&generated)?)?;
+    let caught = slowed.regressions > 0;
+    let quiet = same.regressions == 0;
+    println!(
+        "perf selftest: larger input -> {} regression(s), {} suspect(s) ({}); same input -> {} regression(s), \
+         {} suspect(s) ({})",
+        slowed.regressions,
+        slowed.suspects,
+        if caught {
+            "ok"
+        } else {
+            "FAIL: expected at least 1"
+        },
+        same.regressions,
+        same.suspects,
+        if quiet { "ok" } else { "FAIL: expected 0" },
+    );
+    Ok(u8::from(!(caught && quiet)))
+}
+
+/// 測って、表と 1 枚を書き、（`--table` があれば）基準と比べる。終了コードを返す
+fn measure_and_judge(options: &Options) -> Result<u8, String> {
     let root = crate::root();
     let dir = options.dir.clone().unwrap_or_else(|| cases_dir(&root));
     let cases = load_cases(&dir, &options.names)?;
     let target = shot::target_dir(&root);
     let generated = input::root_dir(&target);
-    make_inputs(&cases, &generated)?;
+    make_inputs(&cases, &generated, None)?;
     let profile = options.profile();
+    let runs = options.runs.unwrap_or(DEFAULT_RUNS);
     let runner = Runner {
         binary: shot::build_zz(&root, profile)?,
         generated,
         shots: target.join("perf").join("shots"),
-        waits: true,
+        waits: !options.no_wait,
     };
     let started = Instant::now();
     let mut measured = Measured::default();
     let all: Vec<&Case> = cases.iter().collect();
-    runner.measure(&all, options.runs, &mut measured);
-    let header = header(&root, options.runs, profile);
+    runner.measure(&all, runs, &mut measured);
+    let header = header(&root, runs, profile);
     let mut now = Table {
         header,
         rows: measured.rows(&cases),
@@ -496,16 +693,9 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         Some(path) if path.exists() => Some(table::read_file(path).map_err(|e| e.to_string())?),
         _ => None,
     };
-    let compared = baseline.as_ref().map(|baseline| {
-        judge(
-            &runner,
-            &cases,
-            options.runs,
-            &mut measured,
-            &mut now,
-            baseline,
-        )
-    });
+    let compared = baseline
+        .as_ref()
+        .map(|baseline| judge(&runner, &cases, runs, &mut measured, &mut now, baseline));
     let (findings, incomparable) = match compared {
         Some(Ok(findings)) => (findings, None),
         Some(Err(incomparable)) => (Vec::new(), Some(incomparable)),
@@ -548,11 +738,11 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             has_baseline: baseline.is_some(),
             incomparable: incomparable.as_ref(),
         };
-        code = keep(dir, &options, &outcome, code)?;
+        code = keep(dir, options, &outcome, code)?;
     }
     println!(
         "{} -> {}",
-        Summary::of(&findings).line(options.runs, elapsed_secs),
+        Summary::of(&findings).line(runs, elapsed_secs),
         report_file.display()
     );
     Ok(code)
@@ -644,7 +834,7 @@ mod tests {
     #[test]
     fn options() {
         let default = parsed(&[]).unwrap();
-        assert_eq!(default.runs, 5);
+        assert_eq!(default.runs, None);
         assert_eq!(default.profile(), Profile::Release);
         assert!(default.table.is_none() && !default.accept && default.names.is_empty());
         let options = parsed(&[
@@ -662,7 +852,7 @@ mod tests {
             "md-20m.toml",
         ])
         .unwrap();
-        assert_eq!(options.runs, 3);
+        assert_eq!(options.runs, Some(3));
         assert_eq!(options.table, Some(PathBuf::from("t/x")));
         assert!(options.accept);
         assert_eq!(options.reason, "faster find");
@@ -675,6 +865,17 @@ mod tests {
         assert!(parsed(&["--runs", "many"]).is_err());
         assert!(parsed(&["--accept"]).is_err());
         assert!(parsed(&["--fast"]).is_err());
+        // 流さない・比べない道
+        assert_eq!(parsed(&["--smoke", "text-10m"]).unwrap().mode, Mode::Smoke);
+        let selftest = parsed(&["--selftest", "--debug", "--no-wait"]).unwrap();
+        assert!(selftest.mode == Mode::Selftest && selftest.debug && selftest.no_wait);
+        assert_eq!(
+            parsed(&["--compare", "now.tsv", "base.tsv"]).unwrap().mode,
+            Mode::Compare(PathBuf::from("now.tsv"), PathBuf::from("base.tsv"))
+        );
+        assert!(parsed(&["--compare", "now.tsv"]).is_err());
+        assert!(parsed(&["--smoke", "--selftest"]).is_err());
+        assert!(parsed(&["--smoke", "--table", "t"]).is_err());
     }
 
     #[test]
@@ -726,6 +927,20 @@ mod tests {
             finding("b", Verdict::Faster),
         ];
         assert_eq!(regressed_cases(&findings), BTreeSet::from(["b"]));
+    }
+
+    /// 道具の確かめの場面は、入力が 1 つで、遅いほうの入力はその 4 倍の同じ種類
+    #[test]
+    fn the_selftest_scene_has_one_input_a_quarter_of_the_slow_one() {
+        let cases = load_cases(&cases_dir(&crate::root()), &[SELFTEST.to_string()]).unwrap();
+        let [case] = cases.as_slice() else {
+            unreachable!("one scene was asked for");
+        };
+        let inputs = collect::generated(&case.scene).unwrap();
+        let slow = input::GenSpec::parse(SELFTEST_SLOW_INPUT).unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].kind(), slow.kind());
+        assert_eq!(inputs[0].bytes() * 4, slow.bytes());
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す

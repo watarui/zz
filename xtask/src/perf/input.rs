@@ -151,10 +151,6 @@ impl GenSpec {
 
     /// 同じ種類で、大きさを `max`（`256k` のような書き方）までに縮めたもの。もう小さければそのまま。
     /// 場面が腐っていないかだけを速く見るとき用（名前が変わるので、中身は元の入力の頭とは別物）
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "入力を縮めて流す口（これから足す）が使う")
-    )]
     pub fn capped(&self, max: &str) -> Result<Self, String> {
         let max = parse_size(max)?;
         Ok(Self {
