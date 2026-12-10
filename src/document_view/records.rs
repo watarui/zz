@@ -564,7 +564,7 @@ mod tests {
             )),
             texts(
                 "Detail › Amount · cols 19–30 (12)",
-                "Detail › Amount · 19–30 桁（12）",
+                "Detail › Amount・19–30 桁（12）",
                 false
             )
         );
@@ -573,7 +573,7 @@ mod tests {
             left(&line(3, 40, field("Type", span(3, 1), ReadoutValue::None))),
             texts(
                 "Detail › Type · col 3 (1)",
-                "Detail › Type · 3 桁（1）",
+                "Detail › Type・3 桁（1）",
                 false
             )
         );
@@ -585,7 +585,7 @@ mod tests {
             left(&line(13, 40, unnamed(span(12, 7)))),
             texts(
                 "Detail › (unnamed) · cols 12–18 (7)",
-                "Detail › （名前のない所）· 12–18 桁（7）",
+                "Detail › （名前のない所）・12–18 桁（7）",
                 false
             )
         );
@@ -593,7 +593,7 @@ mod tests {
             left(&line(4, 40, unnamed(span(4, 1)))),
             texts(
                 "Detail › (unnamed) · col 4 (1)",
-                "Detail › （名前のない所）· 4 桁（1）",
+                "Detail › （名前のない所）・4 桁（1）",
                 false
             )
         );
@@ -615,7 +615,7 @@ mod tests {
             }),
             texts(
                 "Detail › Amount · cols 19–30 (12) · A = Add",
-                "Detail › Amount · 19–30 桁（12）· A = Add",
+                "Detail › Amount・19–30 桁（12）・A = Add",
                 false
             )
         );
@@ -625,7 +625,7 @@ mod tests {
             }),
             texts(
                 "Detail › Amount · cols 19–30 (12) · X = unknown value",
-                "Detail › Amount · 19–30 桁（12）· X = 知らない値",
+                "Detail › Amount・19–30 桁（12）・X = 知らない値",
                 true
             )
         );
@@ -636,7 +636,7 @@ mod tests {
             }),
             texts(
                 "Detail › Amount · cols 19–30 (12) · 000000012345 = 123.45",
-                "Detail › Amount · 19–30 桁（12）· 000000012345 = 123.45",
+                "Detail › Amount・19–30 桁（12）・000000012345 = 123.45",
                 false
             )
         );
@@ -647,7 +647,7 @@ mod tests {
             }),
             texts(
                 "Detail › Amount · cols 19–30 (12) · 1307 is not MMDD",
-                "Detail › Amount · 19–30 桁（12）· 1307 は MMDD でない",
+                "Detail › Amount・19–30 桁（12）・1307 は MMDD でない",
                 true
             )
         );
@@ -693,7 +693,7 @@ mod tests {
         let [en, ja] = shown(&line(19, 40, ReadoutPlace::UnknownKind));
         assert_eq!(
             (en.right.as_str(), ja.right.as_str()),
-            ("col 19 · length 40 / 40", "19 桁目 · 長さ 40 / 40")
+            ("col 19 · length 40 / 40", "19 桁目・長さ 40 / 40")
         );
         assert!(!en.right_warns);
         // 長さが width と違えば注意の色
