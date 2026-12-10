@@ -1,0 +1,65 @@
+# 変更箇所の印（cargo xtask shot change-marks）。場面のファイルは一時フォルダにあり、リポジトリの外なので、
+# 保存済みの中身と比べる。行を変える・足す・途中で消す・終わりで消すの 4 つを打ち、計算し終えてから撮る。
+# 明るいテーマで撮ってから、暗いテーマに替えて（印も新しい色で出し直す）撮る
+about = "行番号の左の細い帯に、変えた行（3 行目）は warning の色の線、足した行（6 行目）は success の色の線、消した所は danger の色の短い横棒が出る。途中で消した所は 12 行目の上の境目、終わりで消した所は最後の行（13 行目）の下の境目に出る。暗いテーマに替えると、印も暗いテーマの色になる"
+size = [1000, 480]
+open = ["sample.rs"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rs"
+text = """
+// A small sample to show the change marks
+fn greet(name: &str) -> String {
+    format!("Hello, {name}!")
+}
+
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn main() {
+    println!("{}", greet("world"));
+    println!("{}", add(1, 2));
+}
+// TODO: more examples
+"""
+
+# 開いたときは保存済みの中身と同じなので、印はない（帯の場所だけを取る）
+[[step]]
+wait_log = "change_marks.computed marks=0"
+
+# 3 行目の Hello を Hi に変え、5 行目の空の行のあとに 1 行足し、greet を呼ぶ行と最後の行を消す。
+# 打ち終えて止まってから計算するので、印が 4 つになるのは全部打ったあと
+[[step]]
+keys = "3GfHcwHi<Esc>5Go// Adds two numbers<Esc>12GddGdd"
+
+[[step]]
+wait_log = "change_marks.computed marks=4"
+
+[[step]]
+shot = "light"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+wait_log = "change_marks.computed marks=4"
+count = 2
+
+[[step]]
+shot = "dark"
