@@ -789,14 +789,12 @@ fn behaves_like_vim() {
     }
 }
 
+/// `ZZ` は `:x` と同じ頼み（書くのは保存していない変更があるときだけ。決めるのは Shell）
 #[test]
-fn zz_writes_and_closes_and_zq_closes_without_writing() {
+fn zz_closes_writing_only_changes_and_zq_closes_without_writing() {
     let mut vim = Harness::new("|a");
     vim.keys("ZZ");
-    assert_eq!(
-        vim.others,
-        vec![VimEffect::Write(Overwrite::Guarded), VimEffect::Close]
-    );
+    assert_eq!(vim.others, vec![VimEffect::Exit(Overwrite::Guarded)]);
     let mut vim = Harness::new("|a");
     vim.keys("ZQ");
     assert_eq!(vim.others, vec![VimEffect::Close]);

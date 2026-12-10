@@ -387,7 +387,7 @@ pub enum KeyCommand {
     Jump(Direction),
     /// タブを選ぶ（`gt` `gT` `]b` `[b` `]B` `[B` `Ctrl-^`。回数の読み方は [`tab_requests`]）
     Tab(TabMove),
-    /// 書いて閉じる（`ZZ`。`:x`）
+    /// 保存していない変更があれば書いて、閉じる（`ZZ`。`:x`）
     SaveAndClose,
     /// 書かずに閉じる（`ZQ`。`:q!`）
     CloseWithoutSaving,

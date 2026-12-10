@@ -520,6 +520,11 @@ mod ex_command {
         assert!(
             run("|a", "x!")
                 .others
+                .ends_with(&[VimEffect::Exit(Overwrite::Forced)])
+        );
+        assert!(
+            run("|a", "wq!")
+                .others
                 .ends_with(&[VimEffect::Write(Overwrite::Forced), VimEffect::Close])
         );
         assert_eq!(

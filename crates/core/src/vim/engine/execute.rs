@@ -39,13 +39,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.note_ex(input, &command);
         match command {
             ExCommand::Nothing => {}
-            ExCommand::NoHighlight => {
-                if let Some(search) = &mut self.vim.memory.last_search {
-                    search.highlight = Highlight::Hidden;
-                }
-            }
+            ExCommand::NoHighlight => self.hide_search_highlight(),
             ExCommand::Write(overwrite) => self.out.push(VimEffect::Write(overwrite)),
             ExCommand::Quit => self.out.push(VimEffect::Close),
+            ExCommand::Exit(overwrite) => self.out.push(VimEffect::Exit(overwrite)),
             ExCommand::Tabs(request) => self.out.push(VimEffect::Tabs(request)),
             ExCommand::WriteQuit(overwrite) => {
                 self.out
@@ -122,6 +119,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     command,
                 });
             }
+        }
+    }
+
+    /// `:nohlsearch`: 検索の強調表示を消す（次に探すまで）
+    fn hide_search_highlight(&mut self) {
+        if let Some(search) = &mut self.vim.memory.last_search {
+            search.highlight = Highlight::Hidden;
         }
     }
 

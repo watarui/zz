@@ -61,8 +61,10 @@ pub enum ExCommand {
     /// `:w` `:w!`
     Write(Overwrite),
     Quit,
-    /// `:wq` `:x` `:wq!` `:x!`
+    /// `:wq` `:wq!`（いつも書いてから閉じる）
     WriteQuit(Overwrite),
+    /// `:x` `:x!`（保存していない変更があるときだけ書いてから閉じる）
+    Exit(Overwrite),
     Undo,
     Redo,
     /// `:nohlsearch`: 検索の強調表示を消す（次に探すまで）
@@ -353,7 +355,8 @@ impl ExCommand {
             }
             "w" | "write" => overwrite().map(Self::Write),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
-            "wq" | "x" | "xit" => overwrite().map(Self::WriteQuit),
+            "wq" => overwrite().map(Self::WriteQuit),
+            "x" | "xit" => overwrite().map(Self::Exit),
             "u" | "undo" => argument.is_empty().then_some(Self::Undo),
             "red" | "redo" => argument.is_empty().then_some(Self::Redo),
             name if abbreviates(name, "noh", "nohlsearch") => {

@@ -12,7 +12,7 @@ use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
-use zz_core::app::document::{Document, DocumentEvent, Verdict};
+use zz_core::app::document::{CloseCheck, Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::i18n::Message;
@@ -454,7 +454,7 @@ impl DocumentView {
     fn apply_all(&mut self, effects: Vec<VimEffect>, window: &mut Window, cx: &mut Context<Self>) {
         let mut effects = effects.into_iter().peekable();
         while let Some(effect) = effects.next() {
-            // `:wq` `:x`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
+            // `:wq`（保存して閉じる）: 閉じるのは保存できてから。保存先を尋ねるなら選んで書き終えてから閉じ、
             // やめたとき・書けなかったときは閉じない（続けて当てると、保存のダイアログと閉じる確認が同時に出て、
             // 確認で閉じると中身を失う）
             if let VimEffect::Write(overwrite) = effect
@@ -533,6 +533,12 @@ impl DocumentView {
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
+            // `:x` `ZZ`: 閉じても失うものがなければ（ファイルは保存していない変更がない・無題のタブは空）書かずに
+            // 閉じる。あれば `:wq` と同じく、書けてから閉じる（無題のタブは保存先を尋ねる）
+            VimEffect::Exit(overwrite) => match self.close_check(cx) {
+                CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
+                CloseCheck::Confirm(_) => self.save_then(AfterSave::Close, overwrite, window, cx),
+            },
             VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),

@@ -539,6 +539,7 @@ impl App {
                     effects.push(Effect::SaveAs { name, overwrite });
                 }
                 VimEffect::Close | VimEffect::Tabs(TabRequest::CloseAll) => self.close(effects),
+                VimEffect::Exit(overwrite) => self.exit(overwrite, effects),
                 VimEffect::SetTabWidth(width) => self.set_tab_width(width),
                 VimEffect::ShowDirectory => {
                     let directory = self
@@ -557,6 +558,18 @@ impl App {
                 | VimEffect::RunNormal { .. }
                 | VimEffect::RunApp(_) => self.not_available(),
             }
+        }
+    }
+
+    /// `:x` `ZZ`: 終わっても失うものがなければ書かずに終わり、あれば書けてから終わる（`:wq` はいつも書く。GUI と同じ）
+    fn exit(&mut self, overwrite: Overwrite, effects: &mut Vec<Effect>) {
+        self.note_text();
+        match self.document.close_check(self.editor.text()) {
+            CloseCheck::Close => effects.push(Effect::Quit),
+            CloseCheck::Confirm(_) => effects.push(Effect::Save {
+                force: SaveForce::from(overwrite),
+                then: AfterSave::Quit,
+            }),
         }
     }
 
@@ -805,8 +818,12 @@ mod tests {
             (":wa\n", &[save(Guarded, Stay)], false),
             (":wq\n", &[save(Guarded, Quit)], false),
             (":wq!\n", &[save(Forced, Quit)], false),
-            // 変更がなくても書いてから終わる（Core が `Write` と `Close` を返す。GUI と同じ）
-            ("ZZ", &[save(Guarded, Quit)], false),
+            // `ZZ` `:x` は、変更がなければ書かずに終わる（変更して戻したときも。`:wq` は書く。GUI と同じ）
+            ("ZZ", &[Effect::Quit], false),
+            (":x\n", &[Effect::Quit], false),
+            (":x!\n", &[Effect::Quit], false),
+            ("xu:x\n", &[Effect::Quit], false),
+            ("x:x!\n", &[save(Forced, Quit)], false),
             (":q\n", &[Effect::Quit], false),
             (":qa\n", &[Effect::Quit], false),
             (":q!\n", &[Effect::Quit], false),

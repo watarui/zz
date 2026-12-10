@@ -1938,6 +1938,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Save as (:sav ~/memo.txt)",
         "名前を付けて保存（:sav ~/memo.txt）",
     ),
+    (
+        "Save if changed and close tab",
+        "変更があれば保存してタブを閉じる",
+    ),
     ("Save with Encoding: {}", "保存する文字コード: {}"),
     ("Save with Line Ending: {}", "保存する改行コード: {}"),
     (

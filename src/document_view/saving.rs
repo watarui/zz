@@ -89,8 +89,8 @@ impl DocumentView {
             return;
         };
         let (verdict, now) = self.judge_save_now(force);
-        // `:wq` `:x` `ZZ` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）も
-        // ないなら、書かずに閉じる（Vim の `:x` `ZZ` は変更がなければ書かない。ディスクのほかの変更はそのまま残る）
+        // `:wq` で、読み取り専用・ほかで書き換えられていて書けないが、書くもの（保存していない変更）もないなら、
+        // 書かずに閉じる（`:x` `ZZ` は変更がなければここへ来ずに閉じる。ディスクのほかの変更はそのまま残る）
         if after == AfterSave::Close
             && self.document.changes() == Changes::Saved
             && !verdict.writes()

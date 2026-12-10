@@ -83,6 +83,8 @@ pub enum VimEffect {
     Write(Overwrite),
     /// `:q`
     Close,
+    /// `:x` `ZZ`: 保存していない変更があれば書いてから閉じ、なければ書かずに閉じる（`:wq` は `Write` と `Close`）
+    Exit(Overwrite),
     /// `:ls` `:bn` `:e ファイル` など、タブの並びへの頼み（Shell がタブの並びに渡す）
     Tabs(TabRequest),
     /// 表示を行単位でスクロールする（正なら下へ）
@@ -161,6 +163,7 @@ impl VimEffect {
             | Self::CopyToClipboard { .. }
             | Self::Write(_)
             | Self::Close
+            | Self::Exit(_)
             | Self::Tabs(_)
             | Self::ScrollLines(_)
             | Self::ScrollCursorTo(_)

@@ -101,7 +101,7 @@ const TAB_STYLE: &str = crate::text!(
 pub const EX_COMMANDS: &[ExEntry] = &[
     entry("w", &["write"], crate::text!("Save")),
     entry("q", &["quit", "close"], crate::text!("Close tab")),
-    entry("wq", &["x", "xit"], crate::text!("Save and close tab")),
+    entry("wq", &[], crate::text!("Save and close tab")),
     entry(
         "ls",
         &["buffers", "files"],
@@ -278,6 +278,11 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Save and close all tabs"),
     )
     .differs(CLOSES_TABS),
+    entry(
+        "x",
+        &["xit"],
+        crate::text!("Save if changed and close tab"),
+    ),
     with_argument(
         "sav",
         &["saveas"],
@@ -534,6 +539,7 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
         ExCommand::Write(_) => "w",
         ExCommand::Quit => named(["q", "bd"], typed),
         ExCommand::WriteQuit(_) => "wq",
+        ExCommand::Exit(_) => "x",
         ExCommand::Undo => "u",
         ExCommand::Redo => "red",
         ExCommand::NoHighlight => "noh",
@@ -852,7 +858,8 @@ mod tests {
             ("&", "&"),
             ("'<,'>&&", "&"),
             ("w!", "w"),
-            ("x!", "wq"),
+            ("wq!", "wq"),
+            ("x!", "x"),
             ("wqa!", "wqa"),
             ("sort! u", "sort"),
             ("j!", "j"),

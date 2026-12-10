@@ -244,6 +244,42 @@ fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppCo
     assert_eq!(closes.get(), 1);
 }
 
+/// `:x` `ZZ` は、保存していない変更があるときだけ書いてから閉じ、なければ書かずに閉じる（Neovim と同じ）。
+/// 変更して元に戻した（保存した版と同じ）なら変更はない。`:wq` は変更がなくても書く
+#[gpui_kit::test]
+fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    for (count, command) in [":x<enter>", "ZZ", ":x!<enter>", "xu:x<enter>"]
+        .into_iter()
+        .enumerate()
+    {
+        keys(cx, command);
+        assert_eq!(closes.get(), count + 1, "{command}");
+        let (shown, _) = message(&view, cx);
+        assert!(!shown.starts_with("Saved"), "{command}: {shown}");
+    }
+    keys(cx, ":wq<enter>");
+    let (shown, _) = message(&view, cx);
+    assert!(shown.starts_with("Saved"), "{shown}");
+    assert_eq!(closes.get(), 5);
+    keys(cx, "xZZ");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(closes.get(), 6);
+}
+
+/// 空の無題のタブの `:x` は、閉じても失うものがないので、保存先を尋ねずに閉じる（中身があれば尋ねる。上の `:wq`）
+#[gpui_kit::test]
+fn exit_on_an_empty_untitled_tab_closes_without_the_save_dialog(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "");
+    let closes = count_close_requests(&view, cx);
+    keys(cx, ":x<enter>");
+    assert!(!cx.did_prompt_for_new_path());
+    assert_eq!(closes.get(), 1);
+}
+
 // MARK: 末尾の改行を足す設定（`files.final_newline`）
 
 /// 保存のとき、末尾に改行がなければ足す設定
