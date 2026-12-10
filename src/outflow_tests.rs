@@ -11,7 +11,8 @@
 //!
 //! - 見るのはコードだけ（コメントと文字列は除く）。`#[cfg(test)]` の項目と、`#[cfg(test)]` で宣言したモジュールの
 //!   ファイルは見ない（`main.rs` と `lib.rs` から `mod` の宣言をたどる）
-//! - 語は識別子の切れ目で数える（`std::fs::write(` も `fs::write` の 1 つ。`fn write_replacing` の定義も 1 つ）
+//! - 語は識別子の切れ目で数える（`std::fs::write(` も `fs::write` の 1 つ。`fn write_replacing` の定義も 1 つ）。
+//!   OS のダイアログは `window.prompt` で数える（`prompt` だけでは、`loss_prompt` や同じ名前の変数と見分けられない）
 //! - `crates/core/src/` には 1 つもないこと（Core はファイルにもプロセスにも触らない）も確かめる
 
 use std::collections::BTreeMap;
@@ -20,7 +21,10 @@ use std::path::{Path, PathBuf};
 
 use zz_core::layering::{code_only, declared_modules, without_test_items};
 
-/// 拾う語: ディスクへ書く・ほかのプロセスを動かす・OS へ渡す
+/// 確かめのダイアログの口のわけ（タブ・ファイルの名前を見出しに出す）
+const PROMPT: &str = "確かめのダイアログに、タブ・ファイルの名前を出す。macOS は zz のウインドウのシート、Linux は GPUI がウインドウに描く（ほかのプロセスへ渡さず、残らない。タブの見出しと同じく、画面に出すだけ）";
+
+/// 拾う語: ディスクへ書く・ほかのプロセスを動かす・ほかの zz へ渡す・端末へ出す・OS へ渡す
 const WORDS: &[&str] = &[
     // ディスク
     "fs::write",
@@ -33,7 +37,17 @@ const WORDS: &[&str] = &[
     "fs::rename",
     // ほかのプロセス
     "Command::new",
+    "UnixStream",
+    // 端末
+    "eprintln",
+    "println",
+    "io::stdout",
+    "io::stderr",
     // OS
+    "prompt_for_new_path",
+    "prompt_for_paths",
+    "window.prompt",
+    "set_menus",
     "set_window_title",
     "open_url",
     "reveal_path",
@@ -262,7 +276,96 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         1,
         CLIPBOARD,
     ),
+    // ほかの zz とのソケット
+    (
+        "handoff.rs",
+        "UnixStream",
+        3,
+        "動いている zz へ、端末の zz が開くものを渡す（同じ利用者のフォルダのソケット。開くパスが通るが、どちらの zz もどこにも書かない）",
+    ),
+    (
+        "handoff/listen.rs",
+        "UnixStream",
+        5,
+        "端末の zz から頼みを受け、決まった返事（受けた・断った・閉じた）を返す。パスも本文も返さない",
+    ),
+    // 端末
+    (
+        "handoff.rs",
+        "io::stderr",
+        1,
+        "動いている zz へ渡せなかったわけ（決まった文だけ。handoff::Failure::text）",
+    ),
+    (
+        "main.rs",
+        "eprintln",
+        2,
+        "起動の引数で開けなかったわけ（機微なファイルは、パスのない決まった文。workspace/arguments.rs）と、ウインドウを作れなかった誤り",
+    ),
+    (
+        "main.rs",
+        "io::stdout",
+        3,
+        "--help・--version・--keys の文（決まった文だけ）",
+    ),
+    (
+        "main.rs",
+        "io::stderr",
+        1,
+        "使い方の誤り（知らない引数・行番号の字。開くファイルを読む前なので、本文は入らない）",
+    ),
+    (
+        "login_path.rs",
+        "io::stdout",
+        1,
+        "端末から動いているかを調べるだけ（書かない）",
+    ),
+    (
+        "logger.rs",
+        "eprintln",
+        1,
+        "panic の場所（ソースのファイルと行）だけ。機微なタブが開いている間は、panic の文を出さない",
+    ),
+    // OS のダイアログとメニュー
+    (
+        "document_view/saving.rs",
+        "prompt_for_new_path",
+        1,
+        "保存先のダイアログ（Linux はポータルという別のプロセス）に、始めのフォルダと名前の候補を渡す。機微なタブの候補は決まった名前（Document::suggested_name）",
+    ),
+    (
+        "workspace.rs",
+        "prompt_for_paths",
+        1,
+        "開くファイルを選ぶダイアログ。渡すのは、ファイルを選ぶか・いくつも選ぶかだけ（パスは渡さない）",
+    ),
+    ("workspace/close.rs", "window.prompt", 1, PROMPT),
+    ("workspace/huge_line.rs", "window.prompt", 1, PROMPT),
+    (
+        "document_view/reformat.rs",
+        "window.prompt",
+        1,
+        "長い行を作るかの確かめ（決まった文と行の長さだけ）",
+    ),
+    (
+        "document_view/status_menus.rs",
+        "window.prompt",
+        1,
+        "文字コードを替えて開き直すかの確かめ（決まった文と文字コードの名前だけ）",
+    ),
+    (
+        "menu_bar.rs",
+        "set_menus",
+        1,
+        "メニューバー（最近使ったファイルの名前を並べる）。機微なファイルは最近使ったファイルに入れない",
+    ),
     // 場面を流す道具（scene-player の feature のときだけ。製品には入らない）
+    (
+        "scene_player.rs",
+        "eprintln",
+        4,
+        "場面を流せなかったわけを出す（場面を流す道具だけ）",
+    ),
     (
         "scene_player.rs",
         "fs::write",
@@ -408,6 +511,9 @@ fn words_are_counted_in_production_code_only() {
         fs::write_all(x);
         my_fs::write(x);
         crate::file::write_replacing(&path, bytes)?;
+        let answer = window.prompt(level, title, None, &buttons, cx);
+        let prompt = self.loss_prompt(&losing);
+        eprintln!("{message}");
         #[cfg(test)]
         fn helper() { std::fs::write(path, bytes).unwrap(); }
         #[cfg(test)]
@@ -416,5 +522,8 @@ fn words_are_counted_in_production_code_only() {
     let code = without_test_items(&code_only(source));
     assert_eq!(count_word(&code, "fs::write"), 1);
     assert_eq!(count_word(&code, "write_replacing"), 1);
+    assert_eq!(count_word(&code, "window.prompt"), 1);
+    assert_eq!(count_word(&code, "eprintln"), 1);
+    assert_eq!(count_word(&code, "println"), 0);
     assert_eq!(declared_modules(&code), Vec::<String>::new());
 }
