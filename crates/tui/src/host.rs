@@ -3,33 +3,69 @@
 //! 解釈器は、外界に触ることをすべてこの trait 越しに頼む。本物は [`OsHost`]。テストは記憶だけの `MemoryHost` を
 //! 渡すので、利用者のファイルには触らない。
 //!
-//! 読んだバイト列の文字コード・改行コードの判別は Core（`encoding::decode`）に頼む。ここは読むだけ。
+//! 読んだバイト列の文字コード・改行コードの判別と、書くバイト列にするのは Core（`encoding`）に頼む。ここは
+//! バイト列を読み書きするだけ。書くのは開いたファイルへの保存だけ（設定・セッション・最近使ったファイルの
+//! フォルダには触らない）。
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use zz_core::app::document::DiskStamp;
 
 /// 解釈器が外界に頼むこと
 pub trait Host {
     /// ファイルの中身（バイト列のまま）。ないときは [`io::ErrorKind::NotFound`] の誤り（解釈器は新しいファイルとして
     /// 開く）。読めない・フォルダなら、ほかの種類の誤り
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>>;
+
+    /// ファイルに書く（なければ作る。あれば中身を置き換える）
+    fn write_file(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// ディスクの印（ほかで書き換えられたかを比べる）。ない・取れなければ `None`
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;
+
+    /// 今のフォルダから見た絶対パス（相対パスで開いても、保存先がずれないように）。シンボリックリンクはたどらない
+    fn absolute(&self, path: &Path) -> PathBuf;
 }
 
-/// 本物の外界。中身は GUI の `file` の読む所と同じ（ログと計装は持たない）
+/// 本物の外界。中身は GUI の `file` の読む・書く・印を取る所と同じ（ログと計装は持たない）
 pub struct OsHost;
 
 impl Host for OsHost {
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }
+
+    /// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない
+    fn write_file(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        std::fs::write(path, bytes)
+    }
+
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(DiskStamp {
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+            inode: Some(metadata.ino()),
+        })
+    }
+
+    fn absolute(&self, path: &Path) -> PathBuf {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    }
 }
 
-/// 記憶だけの外界（テスト用）。置いたファイルだけがある
+/// 記憶だけの外界（テスト用）。置いたファイルだけがある。ファイルの印は書くたびに変わる（時刻の代わりに通し番号）
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub struct MemoryHost {
-    /// ファイル（パス → 中身）
-    files: std::collections::HashMap<std::path::PathBuf, Vec<u8>>,
+    /// ファイル（パス → 中身と、書いた通し番号）
+    files: std::collections::HashMap<PathBuf, (Vec<u8>, u64)>,
+    /// 最後に書いた通し番号
+    writes: u64,
+    /// 書けないパス（書くと誤り）
+    refused: std::collections::HashSet<PathBuf>,
 }
 
 #[cfg(test)]
@@ -37,18 +73,57 @@ impl MemoryHost {
     /// ファイルを置く
     #[must_use]
     pub fn with_file(mut self, path: impl AsRef<Path>, bytes: impl Into<Vec<u8>>) -> Self {
-        self.files.insert(path.as_ref().to_path_buf(), bytes.into());
+        self.put(path.as_ref(), bytes.into());
         self
+    }
+
+    /// ファイルを置く（ほかのプログラムが書いたのと同じく、印が変わる）
+    pub fn put(&mut self, path: &Path, bytes: Vec<u8>) {
+        self.writes += 1;
+        self.files.insert(path.to_path_buf(), (bytes, self.writes));
+    }
+
+    /// 置いてあるファイルの中身
+    pub fn file(&self, path: impl AsRef<Path>) -> Option<&[u8]> {
+        self.files
+            .get(path.as_ref())
+            .map(|(bytes, _)| bytes.as_slice())
+    }
+
+    /// `path` に書くと誤りにする（書けないファイル）
+    pub fn refuse_writes(&mut self, path: impl AsRef<Path>) {
+        self.refused.insert(path.as_ref().to_path_buf());
     }
 }
 
 #[cfg(test)]
 impl Host for MemoryHost {
     fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.files
-            .get(path)
-            .cloned()
+        self.file(path)
+            .map(<[u8]>::to_vec)
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    fn write_file(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        if self.refused.contains(path) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        self.put(path, bytes.to_vec());
+        Ok(())
+    }
+
+    fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        let &(ref bytes, serial) = self.files.get(path)?;
+        Some(DiskStamp {
+            modified: std::time::UNIX_EPOCH + std::time::Duration::from_secs(serial),
+            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            inode: None,
+        })
+    }
+
+    /// 記憶の中のパスは、そのまま
+    fn absolute(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
     }
 }
 
@@ -67,14 +142,25 @@ mod tests {
         assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
         let folder = OsHost.read_file(&crate_dir.join("src"));
         assert_ne!(folder.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(OsHost.disk_stamp(&crate_dir.join("no-such-file.txt")), None);
+        let stamp = OsHost.disk_stamp(&crate_dir.join("Cargo.toml")).unwrap();
+        assert_eq!(stamp.len, u64::try_from(manifest.len()).unwrap());
+        assert!(OsHost.absolute(Path::new("a.txt")).is_absolute());
     }
 
-    /// 記憶だけの外界も、本物と同じく、ないファイルを `NotFound` で答える
+    /// 記憶だけの外界も、本物と同じく、ないファイルを `NotFound` で答える。書くと中身と印が変わる
     #[test]
     fn the_memory_host_answers_like_the_os_host() {
-        let host = MemoryHost::default().with_file("a.txt", "one\n");
+        let mut host = MemoryHost::default().with_file("a.txt", "one\n");
         assert_eq!(host.read_file(Path::new("a.txt")).unwrap(), b"one\n");
         let missing = host.read_file(Path::new("b.txt"));
         assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+        let before = host.disk_stamp(Path::new("a.txt"));
+        host.write_file(Path::new("a.txt"), b"one\n").unwrap();
+        assert_ne!(host.disk_stamp(Path::new("a.txt")), before);
+        assert_eq!(host.disk_stamp(Path::new("b.txt")), None);
+        host.refuse_writes("b.txt");
+        assert!(host.write_file(Path::new("b.txt"), b"x").is_err());
+        assert_eq!(host.file("b.txt"), None);
     }
 }

@@ -3,9 +3,9 @@
 //!
 //! 純粋なモジュール（[`PURE`]）は IO も時計も持たない: 外界（ファイル・プロセス・環境変数・時計）と端末の入出力・
 //! 描画のライブラリを名指しせず（[`FORBIDDEN`]）、`crate::…` では純粋なモジュールだけを使う。描くモジュール
-//! （[`DRAW`]）も同じだが、描画のライブラリのうちセルに書く所（[`DRAWING`]）だけは名指ししてよい（端末の出力・
-//! アプリの状態には触らず、絵を書き写すだけ）。外界に触るのは Shell のモジュール（[`SHELL`]）と、crate の根の
-//! `main.rs`（ここでは見ない）。
+//! （[`DRAW`]）も同じだが、描画のライブラリのうちセルに書く所（[`DRAWING`]）だけは名指ししてよく、`crate::…` では
+//! 絵（[`PICTURES`]）だけを使う（端末の出力・アプリの状態には触らず、絵を書き写すだけ）。外界に触るのは Shell の
+//! モジュール（[`SHELL`]）と、crate の根の `main.rs`（ここでは見ない）。
 //!
 //! 見るのは製品のコードだけ（`#[cfg(test)]` を付けたテストのコードは除く）。モジュールのファイルは `mod name;` の
 //! 宣言をたどって集める。
@@ -16,13 +16,16 @@ use std::path::{Path, PathBuf};
 use zz_core::layering::{code_only, crate_references, declared_modules, paths, without_test_items};
 
 /// 純粋なモジュール（IO も時計も持たない）
-const PURE: &[&str] = &["keys", "picture", "rope"];
+const PURE: &[&str] = &["app", "keys", "picture", "rope"];
 
 /// 描くモジュール（純粋なモジュールの作った絵を、描画のライブラリのセルに書き写す）
 const DRAW: &[&str] = &["widgets"];
 
+/// 描くモジュールが使ってよい、この crate のモジュール（状態機械は読まない）
+const PICTURES: &[&str] = &["picture"];
+
 /// 外界に触るモジュール（Shell）
-const SHELL: &[&str] = &["host", "terminal"];
+const SHELL: &[&str] = &["host", "shell", "terminal"];
 
 /// 描くモジュールだけが名指ししてよい、描画のライブラリの所（パスの頭）: セル・領域・見た目・描く部品の型
 const DRAWING: &[&[&str]] = &[
@@ -94,9 +97,9 @@ fn forbidden_paths(code: &str, allowed: &[&[&str]]) -> Vec<String> {
         .collect()
 }
 
-/// モジュールたちが、`allowed` のほかの名指ししないものを名指しせず、`crate::…` では純粋なモジュールだけを
+/// モジュールたちが、`allowed` のほかの名指ししないものを名指しせず、`crate::…` では `uses` のモジュールだけを
 /// 使うか。破った所と、見たパスの数
-fn violations(modules: &[&str], allowed: &[&[&str]]) -> (Vec<String>, usize) {
+fn violations(modules: &[&str], allowed: &[&[&str]], uses: &[&str]) -> (Vec<String>, usize) {
     let mut violations = Vec::new();
     let mut checked = 0;
     for &module in modules {
@@ -116,7 +119,7 @@ fn violations(modules: &[&str], allowed: &[&[&str]]) -> (Vec<String>, usize) {
             violations.extend(
                 crate_references(&code)
                     .into_iter()
-                    .filter(|(_, used)| !PURE.contains(&used.as_str()))
+                    .filter(|(_, used)| !uses.contains(&used.as_str()))
                     .map(|(line, used)| format!("{name}:{line}: {module} → {used}")),
             );
         }
@@ -143,7 +146,7 @@ fn every_module_is_in_one_layer() {
 
 #[test]
 fn pure_modules_do_not_reach_the_outside() {
-    let (violations, checked) = violations(PURE, &[]);
+    let (violations, checked) = violations(PURE, &[], PURE);
     assert!(checked > 10, "パスを拾えていない（{checked} 件）");
     assert!(
         violations.is_empty(),
@@ -154,11 +157,11 @@ fn pure_modules_do_not_reach_the_outside() {
 
 #[test]
 fn drawing_modules_only_copy_pictures_into_cells() {
-    let (violations, checked) = violations(DRAW, DRAWING);
+    let (violations, checked) = violations(DRAW, DRAWING, PICTURES);
     assert!(checked > 3, "パスを拾えていない（{checked} 件）");
     assert!(
         violations.is_empty(),
-        "描くモジュールは描画のライブラリのセルに書く所だけを名指しし、純粋なモジュールだけを使う:\n{}",
+        "描くモジュールは描画のライブラリのセルに書く所だけを名指しし、絵だけを使う:\n{}",
         violations.join("\n")
     );
 }

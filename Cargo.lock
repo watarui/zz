@@ -9940,6 +9940,7 @@ dependencies = [
  "proptest",
  "ratatui",
  "ropey",
+ "signal-hook",
  "unicode-segmentation",
  "zz-core",
 ]

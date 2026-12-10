@@ -1,20 +1,24 @@
 //! 画面の絵（[`Picture`]）: 端末のセルに描く前の、純粋な形。
 //!
-//! 今は本文だけ（色・行番号の帯・ステータスバーはまだない）。本文は Core の [`Screen`] が決めた段
-//! （[`ShownRow`](zz_core::vim::ShownRow)）を、書記素ごとに「描く字と幅」の並びにする。幅を決めるのは Core の
-//! 数え方（[`grapheme_width`]）だけ（ratatui の数え方に任せない。折り返し・カーソルの位置と画面を合わせる）。
+//! 上から本文と、一番下の段のステータスバー（色・行番号の帯はまだない）。状態機械（[`App`]）を読んで作る。
+//! 本文は Core の [`Screen`] が決めた段（[`ShownRow`](zz_core::vim::ShownRow)）を、書記素ごとに「描く字と幅」の
+//! 並びにする。幅を決めるのは Core の数え方（[`grapheme_width`]）だけ（ratatui の数え方に任せない。折り返し・
+//! カーソルの位置と画面を合わせる）。
 //!
 //! 見え方は Neovim に合わせる: 段の終わりに収まらない幅の広い字は次の段へ送り、空いた最後の列に `>` を描く。
 //! テキストの終わりより下の段の頭には `~` を描く（空の行と見分ける）。
 //!
 //! ファイルの中の制御文字は端末に流さない（エスケープシーケンスで、端末の題・クリップボード・色を書き換え
-//! られる）。制御文字と、幅のない字だけの書記素は、置き換えの 1 字にする。
+//! られる）。制御文字と、幅のない字だけの書記素は、置き換えの 1 字にする。ステータスバーに出す名前・知らせ・
+//! コマンドラインの文字も、本文と同じ所（`row`）を通す。
 
 use unicode_segmentation::UnicodeSegmentation as _;
 use zz_core::layout::invisibles::Invisible;
 use zz_core::text::TextSource;
 use zz_core::text::shorten::display_width;
 use zz_core::vim::{GraphemeWrap, Screen, grapheme_width};
+
+use crate::app::App;
 
 /// 絵の字がない制御文字と、幅のない字だけの書記素の代わりに描く字（幅 1）
 const REPLACEMENT: char = '\u{FFFD}';
@@ -28,7 +32,7 @@ const PAST_THE_END: &str = "~";
 /// 画面の絵
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
-    /// 上から順の段（数は画面の高さ）。どの段も、字の幅を足すと画面の幅になる
+    /// 上から順の段（数は画面の高さ。幅か高さが 0 なら空）。どの段も、字の幅を足すと画面の幅になる
     pub rows: Vec<Vec<Glyph>>,
     /// 端末の本物のカーソル。見えていなければ `None`
     pub cursor: Option<Cursor>,
@@ -68,23 +72,91 @@ impl Glyph {
     }
 }
 
-/// 本文の絵。`screen` の段を上から `height` 段描き（テキストの終わりより下の段は `~`）、テキストの中の
-/// `cursor`（バイト）に本物のカーソルを置く。幅は `screen` の折り返しの列数。
+/// 画面全体の絵: 本文と、高さ 2 以上ならその下のステータスバー。コマンドラインと問いの間は、カーソルを
+/// ステータスバーの打った文字の後ろに置く。幅か高さが 0 の端末には何も描かない
+#[must_use]
+pub fn of(app: &App) -> Picture {
+    let (columns, rows) = app.size();
+    if columns == 0 || rows == 0 {
+        return Picture {
+            rows: Vec::new(),
+            cursor: None,
+        };
+    }
+    let mut picture = body(app.text(), app.screen(), app.cursor());
+    if app.shows_status_bar() {
+        let (bar, cursor) = status_bar(app, columns, app.screen().wrap().tab_width);
+        picture.rows.push(bar);
+        if let Some(column) = cursor {
+            let row = picture.rows.len() - 1;
+            picture.cursor = Some(Cursor::At { row, column });
+        }
+    }
+    picture
+}
+
+/// ステータスバーの段と、そこに置くカーソルの列（コマンドラインと問いの間だけ）。
+///
+/// 問い・コマンドライン（`:` と打った文字列）は、それだけを出す。ふだんは左にモード・ファイルの名前（保存して
+/// いない変更があれば後ろに `[+]`）・マクロの記録・打ちかけのキーと知らせ、右に `行:列`。入らなければ右を落とし、
+/// 左は右を切る
+fn status_bar(app: &App, columns: usize, tab_width: usize) -> (Vec<Glyph>, Option<usize>) {
+    let typed = app.question().or_else(|| {
+        app.command_line()
+            .map(|(kind, typed)| format!("{}{typed}", kind.symbol()))
+    });
+    if let Some(typed) = typed {
+        let width: usize = measured(&typed, 0, tab_width).map(|(_, width)| width).sum();
+        let cursor = width.min(columns - 1);
+        return (row(&typed, 0, columns, tab_width, false), Some(cursor));
+    }
+    let mut name = app.file_name();
+    if app.has_unsaved_changes() {
+        name.push_str(" [+]");
+    }
+    let recording = app
+        .recording_macro()
+        .map(|register| format!("Recording @{register}"));
+    let pending = app.pending_keys();
+    let notice = app.notice().map(|(text, _)| text.to_owned());
+    let left = [
+        Some(app.mode().display_name().to_owned()),
+        Some(name),
+        recording,
+        Some(pending),
+        notice,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("  ");
+    let (line, column) = app.position();
+    let right = format!("{line}:{column}");
+    let width =
+        |text: &str| -> usize { measured(text, 0, tab_width).map(|(_, width)| width).sum() };
+    let (left_width, right_width) = (width(&left), width(&right));
+    let bar = if left_width + 2 + right_width <= columns {
+        let gap = " ".repeat(columns - left_width - right_width);
+        format!("{left}{gap}{right}")
+    } else {
+        left
+    };
+    (row(&bar, 0, columns, tab_width, false), None)
+}
+
+/// 本文の絵。`screen` の段を上から全部描き（テキストの終わりより下の段は `~`）、テキストの中の `cursor`
+/// （バイト）に本物のカーソルを置く。幅は `screen` の折り返しの列数。
 ///
 /// 段をちょうど埋めた行の終わりにカーソルがあるとき（[`Screen::cell_of`] の列が幅に届く）は、Neovim と同じく
 /// 次の段の頭に置く（Insert モードで次に打つ字が出る所）。次の段が画面にない（一番下の段）ときは
 /// [`Cursor::BelowTheBottom`]
-pub fn body<T: TextSource + ?Sized>(
-    text: &T,
-    screen: &Screen,
-    cursor: usize,
-    height: usize,
-) -> Picture {
+pub fn body<T: TextSource + ?Sized>(text: &T, screen: &Screen, cursor: usize) -> Picture {
     let GraphemeWrap { columns, tab_width } = screen.wrap();
+    let height = screen.rows();
     let mut rows: Vec<Vec<Glyph>> = screen
         .shown_rows(text)
         .iter()
-        .take(height)
         .map(|shown| {
             let content = text.slice(shown.bytes.clone());
             let wrapped = wrapped_before_a_glyph(text, shown.bytes.end);
@@ -232,12 +304,7 @@ mod tests {
 
     fn picture(text: &str, columns: usize, height: usize, cursor: usize) -> Picture {
         let text = StringText::new(text);
-        body(
-            &text,
-            &Screen::new(height, wrap(columns, 4)),
-            cursor,
-            height,
-        )
+        body(&text, &Screen::new(height, wrap(columns, 4)), cursor)
     }
 
     /// 幅は Core の数え方: タブは行頭からの通しの列で決まり、全角・つながった絵文字は 2、結合文字は前の字と
@@ -323,7 +390,7 @@ mod tests {
         let text = StringText::new("a\nb");
         let mut screen = Screen::new(3, wrap(3, 4));
         screen.scroll_by(&text, 1);
-        assert_eq!(texts(&body(&text, &screen, 0, 3)), ["b  ", "~  ", "~  "]);
+        assert_eq!(texts(&body(&text, &screen, 0)), ["b  ", "~  ", "~  "]);
     }
 
     /// カーソル: ふつうは `cell_of` の位置。段をちょうど埋めた行の終わりは、Neovim と同じく次の段の頭。
@@ -381,22 +448,23 @@ mod tests {
     }
 
     proptest! {
-        /// どの画面でも: 段の数は高さ、どの段も幅の和は列数、字は幅 1 以上で制御文字を含まない、カーソルは画面の中。
+        /// どの画面でも: 段の数は高さ（0 なら 1）、どの段も幅の和は列数、字は幅 1 以上で制御文字を含まない、カーソルは画面の中。
         /// テキストの終わりより下の段は `~` で始まる。見えている書記素の `cell_of` の位置には字の頭があり、ふつうの
         /// 字ならその書記素そのもの（段に収まらない広い字だけは空白か `>`）
         #[test]
         fn pictures_agree_with_the_screen(
             text in any_text(),
             columns in 0_usize..10,
-            height in 0_usize..6,
+            rows in 0_usize..6,
             tab_width in 0_usize..6,
             scroll in 0_isize..4,
             cursor in 0_usize..80,
         ) {
             let source = StringText::new(text.clone());
-            let mut screen = Screen::new(height, wrap(columns, tab_width));
+            let mut screen = Screen::new(rows, wrap(columns, tab_width));
             screen.scroll_by(&source, scroll);
-            let drawn = body(&source, &screen, cursor, height);
+            let drawn = body(&source, &screen, cursor);
+            let height = rows.max(1);
             prop_assert_eq!(drawn.rows.len(), height);
             for row in &drawn.rows {
                 prop_assert_eq!(row.iter().map(|glyph| glyph.width).sum::<usize>(), columns);

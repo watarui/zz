@@ -1,0 +1,376 @@
+//! 場面: 開く・打つ・保存する・終わる・貼る・大きさを変える
+
+use proptest::prelude::*;
+
+use super::Stage;
+use crate::host::MemoryHost;
+
+/// 幅 `columns` のステータスバー（左と右の間を空白で埋める。右の空白は落とす）
+fn bar(left: &str, right: &str, columns: usize) -> String {
+    let gap = columns - left.chars().count() - right.chars().count();
+    format!("{left}{}{right}", " ".repeat(gap))
+}
+
+/// 開くと本文とステータスバーが出て、`:q` で終わる。打っている間のコマンドラインはステータスバーの段に出て、
+/// カーソルは打った文字の後ろ
+#[test]
+fn opening_shows_the_text_and_q_quits() {
+    let mut stage = Stage::open("a.txt", "one\ntwo\n", 20, 5);
+    assert_eq!(
+        stage.screen(),
+        ["one", "two", "", "~", "NORMAL  a.txt    1:1"]
+    );
+    assert_eq!(stage.cursor(), Some((0, 0)));
+    stage.keys(":q");
+    assert_eq!(stage.screen()[4], ":q");
+    assert_eq!(stage.cursor(), Some((2, 4)));
+    stage.keys("<CR>");
+    assert!(stage.quit());
+}
+
+/// 打つと本文・モード・位置・変更ありの印が変わり、カーソルは打つ所。Esc で Normal に戻ると、カーソルは
+/// 最後の字の上
+#[test]
+fn typing_changes_the_text_and_the_status_bar() {
+    let mut stage = Stage::open("a.txt", "one\n", 30, 4);
+    stage.keys("Ahi");
+    assert_eq!(
+        stage.screen(),
+        ["onehi", "", "~", &bar("INSERT  a.txt [+]", "1:6", 30)]
+    );
+    assert_eq!(stage.cursor(), Some((5, 0)));
+    stage.keys("<Esc>");
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt [+]", "1:5", 30));
+    assert_eq!(stage.cursor(), Some((4, 0)));
+    // 打ちかけのキーも出す
+    stage.keys("d");
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt [+]  d", "1:5", 30));
+}
+
+/// `:w` でファイルに書き、変更ありの印が消えて知らせが出る。書いたあとも続けて編集できる
+#[test]
+fn w_writes_the_file() {
+    let mut stage = Stage::open("a.txt", "one\ntwo\n", 40, 4);
+    stage.keys("ihello <Esc>:w<CR>");
+    assert_eq!(stage.file(), Some(&b"hello one\ntwo\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a.txt  Saved a.txt", "1:6", 40)
+    );
+    // 右の位置が入らなければ落とす
+    stage.resize(30, 4);
+    assert_eq!(stage.screen()[3], "NORMAL  a.txt  Saved a.txt");
+    assert!(!stage.quit());
+    stage.keys("jx:w<CR>");
+    assert_eq!(stage.file(), Some(&b"hello one\ntw\n"[..]));
+}
+
+/// 保存したあとに元に戻すと変更ありになり、やり直して保存した中身に戻ると印が消える
+#[test]
+fn undoing_back_to_the_saved_text_clears_the_mark() {
+    let mut stage = Stage::open("a.txt", "one\n", 30, 4);
+    stage.keys("x:w<CR>u");
+    assert_eq!(stage.screen()[..2], ["one", ""]);
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt [+]", "1:1", 30));
+    stage.keys("<C-r>");
+    assert_eq!(stage.screen()[..2], ["ne", ""]);
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt", "1:1", 30));
+}
+
+/// 改行コード（CR LF）と文字コード（BOM つきの UTF-8）は、読んだときのまま書く
+#[test]
+fn writing_keeps_line_endings_and_the_encoding() {
+    let mut stage = Stage::open("a.txt", "\u{feff}one\r\ntwo\r\n", 30, 4);
+    assert_eq!(stage.screen()[0], "one");
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some("\u{feff}ne\r\ntwo\r\n".as_bytes()));
+}
+
+/// 改行で終わっていたテキストを空にして打ち直したら、書くときに改行を戻し、本文にも足す（Neovim と同じ）。
+/// 足した改行も保存した版に入る（変更ありにならない）
+#[test]
+fn the_final_newline_comes_back_after_emptying_the_text() {
+    let mut stage = Stage::open("a.txt", "one\n", 30, 4);
+    stage.keys("ggdGix<Esc>:w<CR>");
+    assert_eq!(stage.file(), Some(&b"x\n"[..]));
+    assert_eq!(stage.screen()[..2], ["x", ""]);
+    assert!(!stage.screen()[3].contains("[+]"));
+    // 足した改行も元に戻せる（保存の前の打鍵とは別の段）
+    stage.keys("u");
+    assert_eq!(stage.screen()[..2], ["x", "~"]);
+}
+
+/// 保存していない変更があるときの `:q` は尋ねる: `y` 以外はやめて（キーは捨てる）、`y` で捨てて終わる
+#[test]
+fn quitting_with_unsaved_changes_asks_first() {
+    let mut stage = Stage::open("a.txt", "one\n", 40, 4);
+    stage.keys("x:q<CR>");
+    assert!(!stage.quit());
+    assert_eq!(stage.screen()[3], "Discard unsaved changes? (y/n)");
+    assert_eq!(stage.cursor(), Some((30, 3)));
+    stage.keys("n");
+    assert!(!stage.quit());
+    assert_eq!(stage.screen()[..2], ["ne", ""]);
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt [+]", "1:1", 40));
+    stage.keys(":q<CR>y");
+    assert!(stage.quit());
+    assert_eq!(stage.file(), Some(&b"one\n"[..]));
+}
+
+/// `:wq` `ZZ` は書いてから終わる。変更がなければ `:q` はすぐ終わる
+#[test]
+fn wq_and_zz_write_then_quit() {
+    for keys in ["x:wq<CR>", "xZZ", "x:x<CR>"] {
+        let mut stage = Stage::open("a.txt", "one\n", 30, 4);
+        stage.keys(keys);
+        assert!(stage.quit(), "{keys}");
+        assert_eq!(stage.file(), Some(&b"ne\n"[..]), "{keys}");
+    }
+    let mut stage = Stage::open("a.txt", "one\n", 30, 4);
+    stage.keys(":q<CR>");
+    assert!(stage.quit());
+}
+
+/// 書けなければ知らせて終わらない（中身を失わない）
+#[test]
+fn a_failed_write_does_not_quit() {
+    let mut stage = Stage::open("a.txt", "one\n", 60, 4);
+    stage.host_mut().refuse_writes("a.txt");
+    stage.keys("x:wq<CR>");
+    assert!(!stage.quit());
+    assert_eq!(
+        stage.screen()[3],
+        bar(
+            "NORMAL  a.txt [+]  Cannot save: permission denied",
+            "1:1",
+            60
+        )
+    );
+    assert_eq!(stage.file(), Some(&b"one\n"[..]));
+}
+
+/// 開いたあとにほかで書き換えられたファイルには書かずに止め、`:w!` で押し切る
+#[test]
+fn a_file_changed_elsewhere_is_written_only_with_a_bang() {
+    let mut stage = Stage::open("a.txt", "one\n", 120, 4);
+    stage
+        .host_mut()
+        .put(std::path::Path::new("a.txt"), b"other\n".to_vec());
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    assert!(
+        stage.screen()[3].contains("changed elsewhere"),
+        "{:?}",
+        stage.screen()[3]
+    );
+    stage.keys(":w!<CR>");
+    assert_eq!(stage.file(), Some(&b"ne\n"[..]));
+}
+
+/// ない名前は空の新しいファイルとして開き（知らせる）、`:w` で作る
+#[test]
+fn a_missing_file_is_created_by_writing() {
+    let mut stage = Stage::open_in(MemoryHost::default(), "new.txt", 30, 4);
+    assert_eq!(
+        stage.screen(),
+        ["", "~", "~", "NORMAL  new.txt  New file  1:1"]
+    );
+    assert_eq!(stage.file(), None);
+    stage.keys("ihi<Esc>:w<CR>");
+    assert_eq!(stage.file(), Some(&b"hi"[..]));
+}
+
+/// できない依頼は、黙って別のことをせず「まだ使えません」と知らせる
+#[test]
+fn requests_the_terminal_version_cannot_do_yet_are_refused() {
+    for keys in [
+        ":e b.txt<CR>",
+        ":set nowrap<CR>",
+        ":!ls<CR>",
+        ":sav b.txt<CR>",
+        "<F1>",
+    ] {
+        let mut stage = Stage::open("a.txt", "one\n", 70, 4);
+        stage.keys(keys);
+        assert_eq!(
+            stage.screen()[3],
+            bar(
+                "NORMAL  a.txt  Not available in the terminal version yet",
+                "1:1",
+                70
+            ),
+            "{keys}"
+        );
+    }
+}
+
+/// Vim の知らせ（検索で見つからない・`:pwd` のフォルダ）はステータスバーに出る
+#[test]
+fn vim_notices_show_in_the_status_bar() {
+    let mut stage = Stage::open("dir/a.txt", "one\n", 60, 4);
+    stage.keys("/zz<CR>");
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a.txt  E486: Pattern not found: zz", "1:1", 60)
+    );
+    stage.keys(":pwd<CR>");
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt  dir", "1:1", 60));
+}
+
+/// 知らせは時間で消える（誤りは長め）。次のキーでも消える
+#[test]
+fn notices_go_away_in_time() {
+    let mut stage = Stage::open("a.txt", "one\n", 40, 4);
+    stage.keys(":w<CR>");
+    assert!(stage.screen()[3].contains("Saved"));
+    stage.advance(3_999);
+    assert!(stage.screen()[3].contains("Saved"));
+    stage.advance(1);
+    assert_eq!(stage.screen()[3], bar("NORMAL  a.txt", "1:1", 40));
+    // 誤りは 8 秒
+    stage.keys("<F1>");
+    stage.advance(7_999);
+    assert!(stage.screen()[3].contains("Not available"));
+    stage.advance(1);
+    assert!(!stage.screen()[3].contains("Not available"));
+    // 前の知らせの時刻で、あとの知らせを消さない
+    stage.keys("<F1>");
+    stage.advance(5_000);
+    stage.keys(":w<CR>");
+    stage.advance(3_000);
+    assert!(stage.screen()[3].contains("Saved"));
+    stage.keys("l");
+    assert!(!stage.screen()[3].contains("Saved"));
+}
+
+/// 貼り付けは 1 つの編集で入る（改行は LF にそろえる）。Visual モードでは貼らない
+#[test]
+fn pasting_inserts_the_text_at_once() {
+    let mut stage = Stage::open("a.txt", "  one\n", 30, 5);
+    stage.keys("A").paste("x\r\ny\rz");
+    assert_eq!(stage.screen()[..4], ["  onex", "y", "z", ""]);
+    stage.keys("<Esc>u");
+    assert_eq!(stage.screen()[..2], ["  one", ""]);
+    stage.keys("v").paste("q");
+    assert_eq!(stage.screen()[..2], ["  one", ""]);
+}
+
+/// 幅を変えると折り返しが追い、カーソルは見える所に残る
+#[test]
+fn resizing_rewraps_the_text_and_keeps_the_cursor_shown() {
+    let mut stage = Stage::open("a.txt", "abcdefgh\n1\n2\n3\n4\n5\n", 10, 4);
+    stage.keys("G");
+    assert_eq!(stage.screen()[..3], ["4", "5", ""]);
+    assert_eq!(stage.cursor(), Some((0, 1)));
+    stage.resize(4, 4);
+    assert_eq!(stage.screen()[3], "NORM");
+    assert_eq!(stage.cursor(), Some((0, 1)));
+    stage.keys("gg");
+    assert_eq!(stage.screen()[..3], ["abcd", "efgh", "1"]);
+    assert_eq!(stage.cursor(), Some((0, 0)));
+    // 狭めて上の行の段が増え、カーソルの行が下へ押し出されたら、見える所までスクロールする
+    let mut stage = Stage::open("a.txt", &format!("a\n{}\ncc\n", "b".repeat(16)), 10, 4);
+    stage.keys("G");
+    assert_eq!(stage.screen()[..3], ["bbbbbb", "cc", ""]);
+    stage.resize(4, 4);
+    assert_eq!(stage.screen()[..3], ["bbbb", "cc", ""]);
+    assert_eq!(stage.cursor(), Some((0, 1)));
+}
+
+/// 大きさが変わった知らせが届く前に端末が小さくなっていても、落ちずに入る所だけ描き、カーソルを端末の外に
+/// 置かない
+#[test]
+fn a_terminal_that_shrank_before_the_notice_is_drawn_safely() {
+    let mut stage = Stage::open("a.txt", "abcdefgh\n", 20, 4);
+    stage.keys("$");
+    assert_eq!(stage.cursor(), Some((7, 0)));
+    stage.shrink_unnoticed(5, 2);
+    assert_eq!(stage.screen(), ["abcde", ""]);
+    assert_eq!(stage.cursor(), None);
+}
+
+/// 一番下の段をちょうど埋めた行の終わりにカーソルが来たら、1 段スクロールして次の段の頭に置く（Neovim と同じ）。
+/// 本文が 1 段の画面ではスクロールせず、段の最後の列に置く
+#[test]
+fn the_cursor_after_a_full_bottom_row_scrolls_one_row() {
+    let mut stage = Stage::open("a.txt", "ab\n", 4, 3);
+    stage.keys("Acd");
+    assert_eq!(stage.screen()[..2], ["abcd", ""]);
+    assert_eq!(stage.cursor(), Some((0, 1)));
+    // 本文 2 段の一番下
+    let mut stage = Stage::open("a.txt", "x\nab\n", 4, 3);
+    stage.keys("jAcd");
+    assert_eq!(stage.screen()[..2], ["abcd", ""]);
+    assert_eq!(stage.cursor(), Some((0, 1)));
+    // 本文 1 段
+    let mut stage = Stage::open("a.txt", "ab\n", 4, 2);
+    stage.keys("Acd");
+    assert_eq!(stage.screen()[0], "abcd");
+    assert_eq!(stage.cursor(), Some((3, 0)));
+}
+
+/// 小さすぎる端末でも落ちず、描ける分だけ描く（幅か高さが 0 なら何も描かない）
+#[test]
+fn tiny_terminals_do_not_break() {
+    for (columns, rows) in [(0, 0), (0, 3), (3, 0), (1, 1), (1, 2), (2, 1)] {
+        let mut stage = Stage::open("a.txt", "あいう\tx\n", columns, rows);
+        stage.keys("Ai<Esc>:w<CR>");
+        let screen = stage.screen();
+        assert_eq!(screen.len(), usize::from(rows), "{columns}x{rows}");
+        if let Some((x, y)) = stage.cursor() {
+            assert!(x < columns && y < rows, "{columns}x{rows}");
+        }
+    }
+    let mut stage = Stage::open("a.txt", "one\n", 1, 1);
+    assert_eq!(stage.screen(), ["o"]);
+    let mut stage = Stage::open("a.txt", "one\n", 3, 2);
+    assert_eq!(stage.screen(), ["one", "NOR"]);
+}
+
+/// 打つキー（Vim の書き方）を選ぶ
+fn any_keys() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop::sample::select(vec![
+            "i", "a", "o", "x", "d", "w", "j", "k", "l", "h", "u", "v", "V", "G", "g", "$", "p",
+            "y", ":", "/", "q", "Z", "<Esc>", "<CR>", "<BS>", "<Tab>", "<C-r>", "<C-v>", "<C-e>",
+            "<C-d>", "<F1>", "あ", "\t", " ", "e\u{301}",
+        ]),
+        0..30,
+    )
+    .prop_map(|keys| keys.concat())
+}
+
+fn any_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop::sample::select(vec![
+            "a", "b", " ", "あ", "\t", "\n", "e\u{301}", "\u{1b}", "\u{9b}", "\u{7f}", "\r", "👍🏽",
+        ]),
+        0..40,
+    )
+    .prop_map(|parts| parts.concat())
+}
+
+proptest! {
+    /// どのテキスト・キー・大きさでも: 落ちない、画面に制御文字を流さない、カーソルは画面の中
+    #[test]
+    fn any_keys_on_any_terminal_keep_the_screen_sane(
+        text in any_text(),
+        keys in any_keys(),
+        paste in any_text(),
+        columns in 0_u16..12,
+        rows in 0_u16..6,
+        resized in (0_u16..12, 0_u16..6),
+    ) {
+        let mut stage = Stage::open("a.txt", &text, columns, rows);
+        stage.keys(&keys).paste(&paste);
+        stage.resize(resized.0, resized.1);
+        let screen = stage.screen();
+        prop_assert_eq!(screen.len(), usize::from(resized.1));
+        for line in &screen {
+            prop_assert!(!line.contains(char::is_control), "{:?}", line);
+        }
+        if let Some((x, y)) = stage.cursor() {
+            prop_assert!(x < resized.0 && y < resized.1);
+        }
+    }
+}

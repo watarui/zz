@@ -1,18 +1,23 @@
 //! zz のターミナル版: 端末の中で 1 つのファイルを Vim のキーで編集する。
 //!
-//! 作りは Functional Core / Imperative Shell。純粋な所（IO も時計も持たない）は、テキストを持つ [`rope`]・
-//! 端末のキーを写す [`keys`]・画面の絵を作る [`picture`]。絵を端末のセルに書くのは [`widgets`]。外界は [`host`]
-//! 越しに触り、端末の入り切りは [`terminal`]。層は `layering_tests` が見張る。
+//! 作りは Functional Core / Imperative Shell。純粋な所（IO も時計も持たない）は、状態機械の [`app`]・テキストを
+//! 持つ [`rope`]・端末のキーを写す [`keys`]・画面の絵を作る [`picture`]。絵を端末のセルに書くのは [`widgets`]。
+//! 状態機械の「してほしいこと」を外界（[`host`]）に当てて描くのは [`shell`]、端末の入り切りとイベントを待つ
+//! ループは [`terminal`]。層は `layering_tests` が見張る。
 
+mod app;
 mod host;
 mod keys;
 mod picture;
 mod rope;
+mod shell;
 mod terminal;
 mod widgets;
 
 #[cfg(test)]
 mod layering_tests;
+#[cfg(test)]
+mod tests;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -47,16 +52,15 @@ fn file_argument(arguments: impl IntoIterator<Item = OsString>) -> Result<PathBu
 }
 
 fn main() -> ExitCode {
-    if file_argument(std::env::args_os().skip(1)).is_err() {
+    let Ok(path) = file_argument(std::env::args_os().skip(1)) else {
         eprintln!("Usage: {} FILE", env!("CARGO_BIN_NAME"));
         return ExitCode::from(2);
-    }
-    // 端末の画面は、まだつないでいない
-    ExitCode::SUCCESS
+    };
+    terminal::run(&path)
 }
 
 #[cfg(test)]
-mod tests {
+mod argument_tests {
     use super::*;
 
     fn arguments(list: &[&str]) -> Result<PathBuf, Usage> {

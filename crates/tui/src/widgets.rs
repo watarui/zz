@@ -62,7 +62,7 @@ mod tests {
             tab_width: 4,
         };
         let screen = Screen::new(usize::from(rows), wrap);
-        let picture = picture::body(&text, &screen, 0, usize::from(rows));
+        let picture = picture::body(&text, &screen, 0);
         let mut terminal = Terminal::new(TestBackend::new(columns, rows)).unwrap();
         terminal
             .draw(|frame| frame.render_widget(&picture, frame.area()))
@@ -138,7 +138,7 @@ mod tests {
             columns: 4,
             tab_width: 4,
         };
-        let picture = picture::body(&text, &Screen::new(1, wrap), 0, 1);
+        let picture = picture::body(&text, &Screen::new(1, wrap), 0);
         let mut buffer = Buffer::with_lines(["xxxx"]);
         (&picture).render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines(["あb "]));
@@ -152,7 +152,7 @@ mod tests {
             columns: 8,
             tab_width: 4,
         };
-        let picture = picture::body(&text, &Screen::new(2, wrap), 0, 2);
+        let picture = picture::body(&text, &Screen::new(2, wrap), 0);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 1));
         (&picture).render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines(["a "]));

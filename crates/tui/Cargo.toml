@@ -12,6 +12,8 @@ crossterm = "0.29.0"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
 # テキストを持つ Rope（GUI の上流と同じ版。行は LF で数える）
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
+# 終わるシグナル（SIGINT・SIGTERM）を受けて、端末を戻してから終わる（crossterm と同じ版。印を立てる所だけ使う）
+signal-hook = { version = "0.3.18", default-features = false }
 # 段を書記素に分ける（Core と同じ版）
 unicode-segmentation = "1.13.3"
 zz-core = { path = "../core" }
