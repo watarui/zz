@@ -1,0 +1,146 @@
+# 固定長のレコードの項目の入力欄（cargo xtask shot records-field-edit）。作り話の定義を設定フォルダの syntax/ に置き、
+# Shift_JIS・CRLF の見本（files/sample-records.txt。どの行も 40 バイト）を開く。3 行目の金額の項目で <Space>e を押して
+# 入力欄を開き、入る値・長すぎる値（Enter を押しても確定しない）を打ってから、入る値にして確定する。もう一度開いて
+# 打ってから Esc で取りやめる。最後に 5 行目を短くしてから開き直し、長さの印と入力欄のバーを 1 枚に撮る。明るい
+# テーマで撮る。頭の never_log で、項目と種類の名前・前の値・打った値が debug のログに出ないことを見張る
+about = "金額の項目（Detail の Amount。19–30 桁、右寄せで 0 で埋める）で <Space>e を押すと、本文の下のレコードのバーがそのまま入力欄になる: 左に「Detail › Amount · cols 19–30 (12)」、まん中に埋める字を除いた今の値 98000 の入った入力欄、右に「7 left」。値を 123456 にすると「6 left」、1234567890123 にすると右が注意の色の「1 over」になり、Enter を押しても本文は変わらず開いたまま。1 字消して Enter で確定すると、バーは案内に戻り「Detail › Amount · cols 19–30 (12) · 123456789012 = 1234567890.12」、右は「col 19 · length 40 / 40」（行の長さは変わらない）。もう一度開いて打ってから Esc で閉じると、本文は確定した値のまま。最後の 1 枚は、行番号の左の帯の 5 行目に赤紫の長さの印が出たまま、バーが入力欄になっている（どちらも崩れない）"
+size = [760, 300]
+open = ["sample.rec"]
+never_log = ["Amount", "Detail", "Item B", "98000", "1234567"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rec"
+source = "files/sample-records.txt"
+
+[[syntax]]
+name = "sample-records.toml"
+text = '''
+name = "Sample Records"
+extensions = ["rec"]
+
+[records]
+width = 40
+encoding = "Shift_JIS"
+line_ending = "CRLF"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Amount", at = 19, len = 12, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 31, len = 10 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+]
+'''
+
+# 開くとすぐテキスト全体を確かめる（どの行も 40 バイト）
+[[step]]
+wait_log = "records.checked problems=0 wrong_length=0 unencodable=0"
+
+# 3 行目の金額の項目で開く（入力欄には 000000098000 から埋める字を除いた 98000）
+[[step]]
+keys = "3G25|"
+
+[[step]]
+keys = "<Space>e"
+
+[[step]]
+wait_log = "records.field_edit_opened"
+
+[[step]]
+shot = "light-open"
+
+# 入る値（残り 6 桁）
+[[step]]
+keys = "<BS><BS><BS><BS><BS>123456"
+
+[[step]]
+shot = "light-fits"
+
+# 長すぎる値（1 桁はみ出す）。Enter を押しても確定せず、開いたまま
+[[step]]
+keys = "7890123<CR>"
+
+[[step]]
+shot = "light-too-long"
+
+# 1 字消すと入るので、Enter で確定する（行の長さは 40 のまま）
+[[step]]
+keys = "<BS><CR>"
+
+[[step]]
+wait_log = "records.field_edit_closed reason=submitted"
+
+[[step]]
+log = "records.field_edit_committed"
+
+[[step]]
+shot = "light-committed"
+
+# もう一度開いて打ってから、Esc で取りやめる（本文は確定した値のまま）
+[[step]]
+keys = "<Space>e"
+
+[[step]]
+wait_log = "records.field_edit_opened"
+
+[[step]]
+keys = "<BS><BS>99"
+
+[[step]]
+shot = "light-before-cancel"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "records.field_edit_closed reason=cancelled"
+
+[[step]]
+shot = "light-cancelled"
+
+# 5 行目の最後の字を消して短くし（行番号の左の帯に長さの印が出る）、3 行目の金額の項目でもう一度開く。長さの印と、
+# 入力欄になったバーが同じ画面で崩れないこと
+[[step]]
+keys = "5G$x"
+
+[[step]]
+wait_log = "records.checked problems=1"
+
+[[step]]
+keys = "3G25|<Space>e"
+
+[[step]]
+wait_log = "records.field_edit_opened"
+
+[[step]]
+shot = "light-open-with-length-mark"
+
+[[step]]
+keys = "<Esc>"
