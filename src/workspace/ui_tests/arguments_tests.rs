@@ -11,15 +11,16 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use smol::channel::{Receiver, Sender};
 use zz_core::app::diff::DiffInput;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::app::tabs::TabsEvent;
 
 use zz_core::cli::{Invocation, Launch};
 use zz_core::config::AppConfig;
 use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::{
-    act, file, input, last_notice, open, open_arguments, open_launched, open_with, pinned,
-    selected, selected_diff, selected_document_text, selected_path, session, tab_ids, untitled,
-    wait_for_persist, without_vim,
+    act, file, input, last_notice, notices_shown, open, open_arguments, open_launched, open_with,
+    pinned, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
+    untitled, wait_for_persist, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, Quit};
 use crate::host::memory::MemoryHost;
@@ -850,6 +851,205 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     // あとから開いたもの（起動の引数ではない）には、起動のときの問題を繰り返さない
     let later = open_arguments(&workspace, cx, &["/w/missing.txt"]);
     assert_eq!(notice_text(&workspace, cx), later.first().cloned());
+}
+
+/// 起動のときの問題つきで、本物の起動と同じ順で始める: ウインドウを作り、起動の引数を開いてから、動いている zz への
+/// 頼みを受け始める。頼みを送る口も返す
+fn launch_with_problems<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    session: Option<Session>,
+    problems: &[&'static str],
+    arguments: &[&str],
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    Sender<crate::handoff::listen::Arrival>,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::shortcuts::bind(cx);
+        crate::theme::load(cx);
+    });
+    let shared: Arc<dyn crate::host::Host> = host.clone();
+    let problems: Vec<_> = problems
+        .iter()
+        .map(|problem| zz_core::i18n::Message::from(*problem))
+        .collect();
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let config = AppConfig::default();
+        Workspace::new(
+            config,
+            session,
+            Launch::Normal,
+            &problems,
+            shared,
+            window,
+            cx,
+        )
+    });
+    open_arguments(&workspace, cx, arguments);
+    let (sender, arrivals) = smol::channel::unbounded();
+    cx.update(|window, cx| {
+        workspace.update(cx, |_, cx| {
+            Workspace::receive_handoffs(arrivals, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    (workspace, cx, sender)
+}
+
+/// ログの、エラーの知らせの行（`warn` の行。ひな形だけを書くほう）の数
+fn error_notice_lines(lines: &[crate::test_support::LogLine]) -> usize {
+    lines
+        .iter()
+        .filter(|line| line.level == log::Level::Warn)
+        .filter(|line| line.text.starts_with("notice.shown kind=error"))
+        .count()
+}
+
+/// 引数のない起動で、起動のときの問題は、画面に 1 度・ログにも 1 度だけ出る
+/// （ウインドウを作ったときと引数を開き終えたときの 2 度、同じ行を書いていた）
+#[gpui_kit::test]
+fn startup_problems_are_shown_and_logged_once_without_arguments(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut launched = None;
+    let lines = crate::test_support::capture_log(|| {
+        let cx = cx;
+        let problems = ["config.toml: bad value"];
+        launched = Some(launch_with_problems(cx, &host, None, &problems, &[]));
+    });
+    let (workspace, cx, _sender) = launched.unwrap();
+    assert_eq!(error_notice_lines(&lines), 1, "{lines:?}");
+    assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
+}
+
+/// 引数つきの起動でも 1 度だけ: 開いたタブ（選んでいるタブ）で知らせ、ログにも 1 行
+#[gpui_kit::test]
+fn startup_problems_are_shown_and_logged_once_with_an_argument(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let mut launched = None;
+    let lines = crate::test_support::capture_log(|| {
+        let cx = cx;
+        let problems = ["config.toml: bad value"];
+        launched = Some(launch_with_problems(
+            cx,
+            &host,
+            None,
+            &problems,
+            &["/w/a.txt"],
+        ));
+    });
+    let (workspace, cx, _sender) = launched.unwrap();
+    assert_eq!(error_notice_lines(&lines), 1, "{lines:?}");
+    assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
+}
+
+/// セッションを戻した起動でも 1 度だけ: 戻して選んでいるタブで知らせる。引数で別のファイルを開いたら、開いたタブで
+/// 1 度だけ知らせる
+#[gpui_kit::test]
+fn startup_problems_are_shown_and_logged_once_after_a_session_is_restored(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/b.txt", TEXT),
+    );
+    let restored = || Some(session(vec![file(1, "/w/a.txt")], 1));
+    let mut launched = None;
+    let lines = crate::test_support::capture_log(|| {
+        let cx = cx;
+        let problems = ["config.toml: bad value"];
+        launched = Some(launch_with_problems(cx, &host, restored(), &problems, &[]));
+    });
+    let (workspace, cx, _sender) = launched.unwrap();
+    assert_eq!(error_notice_lines(&lines), 1, "{lines:?}");
+    assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
+}
+
+/// 戻したタブがあり、引数で別のファイルを開いた起動でも、知らせるのは開いたタブで 1 度だけ
+#[gpui_kit::test]
+fn startup_problems_are_shown_once_on_the_tab_an_argument_opened_beside_restored_tabs(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/b.txt", TEXT),
+    );
+    let restored = Some(session(vec![file(1, "/w/a.txt")], 1));
+    let problems = ["config.toml: bad value"];
+    let (workspace, cx, _sender) =
+        launch_with_problems(cx, &host, restored, &problems, &["/w/b.txt"]);
+    assert_eq!(titles(&workspace, cx), ["a.txt", "b.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
+    assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
+}
+
+/// 動いている zz に渡されたファイル（端末の `zz ファイル`）を開いても、起動のときの問題は繰り返さず、
+/// 始めに知らせたタブに残っている
+#[gpui_kit::test]
+fn a_handoff_neither_repeats_nor_clears_the_startup_problems(cx: &mut TestAppContext) {
+    use zz_core::cli::handoff::{HandedFile, Handoff};
+    use zz_core::cli::{Place, Wait};
+
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let problems = ["config.toml: bad value"];
+    let (workspace, cx, sender) = launch_with_problems(cx, &host, None, &problems, &[]);
+    let mut handed = None;
+    let lines = crate::test_support::capture_log(|| {
+        let handoff = Handoff {
+            wait: Wait::No,
+            files: vec![HandedFile {
+                path: PathBuf::from("/w/a.txt").into(),
+                place: Place::AsIs,
+            }],
+        };
+        let answer = crate::handoff::listen::Answer::new(|_| {});
+        handed = Some(sender.try_send(crate::handoff::listen::Arrival { handoff, answer }));
+        cx.run_until_parked();
+    });
+    assert!(handed.is_some_and(|sent| sent.is_ok()));
+    // 渡されたファイルのタブを選んでいて、知らせは増えていない
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(error_notice_lines(&lines), 0, "{lines:?}");
+    assert_eq!(notices_shown(&workspace, cx), ["config.toml: bad value"]);
+    assert_eq!(notice_text(&workspace, cx), None);
+    // 始めのタブに戻ると、知らせは残っている
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.send(TabsEvent::SelectIndex(0), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value")
+    );
 }
 
 // ---- 見える所 ----

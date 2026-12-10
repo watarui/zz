@@ -145,8 +145,9 @@ pub struct Workspace {
     /// 起動の種類。セッションを持たない起動（差分ビューア・ほかの zz がセッションを使っている）なら、セッションを
     /// 戻さず、書き出しもしない（[`Launch::keeps_session`]）
     launch: Launch,
-    /// 起動のときの問題（始めに選んでいるタブで知らせたもの）。引数を開き終えたあとに、そのとき選んでいる
-    /// タブでもう一度知らせる（[`Self::open_arguments`]。開いたタブを選ぶと、始めの知らせが見えなくなるため）
+    /// 起動のときの問題（まだ知らせていないもの）。引数を開き終えたあとに、そのとき選んでいるタブで 1 度だけ
+    /// 知らせて忘れる（[`Self::open_arguments`]。先に知らせると、開いたタブを選んだときに見えなくなり、
+    /// 知らせ直すとログに 2 行出るため）
     startup_problems: Vec<Message>,
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
@@ -198,7 +199,8 @@ impl Workspace {
     /// 保存しておいたセッションがあれば戻し、なければ空の無題のタブで始める（中身が空の無題のタブは、
     /// 戻したものも作ったものも、引数で開けたものがあれば閉じる: [`Self::open_arguments`]）。
     /// 戻すときは、選んでいるタブだけファイルを読んで画面を作る（ほかは選ばれたときに）。
-    /// `problems` は選んでいるタブのステータスバーに出す
+    /// `problems` は覚えておき、起動の引数を開き終えたとき（[`Self::open_arguments`]。引数がなくても、ウインドウを
+    /// 作った続きで 1 度呼ぶ）に、そのとき選んでいるタブのステータスバーに出す
     pub fn new(
         config: AppConfig,
         session: Option<Session>,
@@ -283,9 +285,8 @@ impl Workspace {
         drop(restoring);
         this.remember_open_files(cx);
         this.recent.refresh_menus(cx);
-        if !problems.is_empty() {
-            this.post_notice(Shown::joined(problems, Severity::Error), cx);
-        }
+        // `problems` はここでは知らせない。引数を開き終えたとき（[`Self::open_arguments`]）に、そのとき選んでいる
+        // タブで 1 度だけ知らせる（ここでも知らせると、同じ知らせがログに 2 行出る）
         this.focus_selected(window, cx);
         this
     }
