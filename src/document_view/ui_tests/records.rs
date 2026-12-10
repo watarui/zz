@@ -45,11 +45,13 @@ use super::super::records::{
 };
 use super::super::status_bar::MODE_BADGE_ID;
 use super::super::{Body, DocumentView, DocumentViewEvent};
+use super::find_bar::fields;
 use super::{open, text, text_cursor, without_vim};
+use crate::actions::{OpenFind, UseSelectionForFind};
 use crate::highlight::{FieldTints, misfit_color};
 use crate::registry::Compare;
 use crate::rope_text::RopeText;
-use crate::test_support::{capture_log, keys};
+use crate::test_support::{act, capture_log, keys};
 
 /// 作り話の固定長のレコードの定義（幅 12。種類は 1 つ）
 const DEFINITION: &str = r#"
@@ -705,6 +707,29 @@ fn ga_and_g8_do_not_show_a_masked_character(cx: &mut TestAppContext) {
     );
     keys(cx, "g8");
     assert_eq!(notice(&view, cx).as_deref(), Some("5a"));
+}
+
+/// 伏せている項目に（一部でも）重なる選択で検索バーを開いても、「選択を検索語に」でも、値を検索欄に入れない。
+/// 伏せていない所の選択は、今までどおり入れる
+#[gpui_kit::test]
+fn the_find_bar_does_not_take_a_masked_selection(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let pattern = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| fields(view, cx).1;
+    // 伏せる項目は行の 4..13（5〜13 桁）
+    keys(cx, "5|vll");
+    act(cx, OpenFind);
+    assert_eq!(pattern(&view, cx), "", "選択が伏せる項目の中");
+    keys(cx, "<esc>3|vll");
+    act(cx, UseSelectionForFind);
+    assert_eq!(pattern(&view, cx), "", "選択の一部が伏せる項目");
+    act(cx, OpenFind);
+    assert_eq!(pattern(&view, cx), "");
+    keys(cx, "<esc>2|vl");
+    act(cx, OpenFind);
+    assert_eq!(pattern(&view, cx), "5A", "伏せていない所");
+    keys(cx, "<esc>:set nomask<enter>5|vll");
+    act(cx, OpenFind);
+    assert_eq!(pattern(&view, cx), &CANARY[..3], "見せている間は入れる");
 }
 
 /// 定義の幅より長い行（レコードが改行なしでつながった行）は、幅から先を全部伏せる（2 件目の伏せる項目の値も）。

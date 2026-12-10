@@ -637,6 +637,28 @@ impl RecordsView {
         covers(&masked_rows(layout, text, row..row + 1), offset)
     }
 
+    /// 1 行の中の範囲 `range` が、伏せている所に重なるか（検索欄に選択を入れるかを決める）。読むのは `range` の
+    /// 1 行だけ。空の範囲・行をまたぐ範囲は `false`（どちらも検索欄に入らない）
+    pub(super) fn masks_part_of(
+        &self,
+        range: &Range<usize>,
+        document: &Document,
+        cx: &App,
+    ) -> bool {
+        let Some(layout) = masking_layout(document) else {
+            return false;
+        };
+        let text = self.editor.read(cx).text();
+        let lines = RopeText(text);
+        let row = lines.line_of(range.start.min(text.len()));
+        if range.is_empty() || lines.line_of(range.end.min(text.len())) != row {
+            return false;
+        }
+        masked_rows(layout, text, row..row + 1)
+            .iter()
+            .any(|masked| masked.start < range.end && range.start < masked.end)
+    }
+
     /// 伏せているタブで、伏せている所に重ねて描くもの（伏せていなければ `None`）。セルには `●` を並べ（字は
     /// ハイライタが消している）、帯は本文の背景の色で塗ってから `●` を並べる。`fade_is_plugged` は、字を消す
     /// ハイライタを差し込むよう頼んであるか（偽なら本文の全部を帯にする）
