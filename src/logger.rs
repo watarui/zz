@@ -268,6 +268,8 @@ pub const FEATURES: &[&str] = &[
     "focus",
     // フォントの決め方（fontconfig・字を借りる順）
     "font",
+    // 端末の `zz` から渡された頼み（受け口・`--wait` の待ち）
+    "handoff",
     // 編集の履歴（元に戻す・やり直す）
     "history",
     // 入力（キー）。trace だけ

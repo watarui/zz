@@ -190,7 +190,7 @@ impl Workspace {
 
     /// 引数の名前を、開くファイルとカーソルの位置にする。その名前のファイルがあれば名前のまま。
     /// なくて、末尾の `:行` `:行:列` を取った名前のファイルがあれば、位置付き（[`Place::FromName`] のとき）
-    fn resolve(
+    pub(super) fn resolve(
         &self,
         path: &Path,
         place: Place,

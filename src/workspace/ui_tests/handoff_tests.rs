@@ -1,0 +1,352 @@
+//! 端末の `zz` が動いている zz に渡した頼み: 開く・位置・開いていれば選ぶだけ・起動のときの無題のタブは閉じない・
+//! 開けない知らせ・`--wait` の返事（タブを閉じる・2 つ閉じて 1 回・ウインドウを閉じる・開けない）。
+//!
+//! 本物の受け口（ソケット）は開かず、受け口のスレッドが送るのと同じチャネルに頼みを直に送る。頼みの形と本物の
+//! ソケットは `handoff` のテスト、端末の `zz` のプロセスは `tests/giver.rs` が確かめる。
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use smol::channel::Sender;
+use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
+use zz_core::cli::handoff::{HandedFile, Handoff, WaitOutcome};
+use zz_core::cli::{Launch, Place, Wait};
+use zz_core::config::AppConfig;
+
+use super::{
+    last_notice, open_launched, open_path, selected, selected_document_text, selected_path,
+    tab_ids, untitled,
+};
+use crate::actions::CloseTab;
+use crate::handoff::listen::{Answer, Arrival};
+use crate::host::memory::MemoryHost;
+use crate::session::Session;
+use crate::test_support::act;
+use crate::workspace::Workspace;
+
+const TEXT: &str = "one\ntwo words\nthree\n";
+
+/// 返事を覚える口（返事は届いた順）
+type Answers = Arc<Mutex<Vec<WaitOutcome>>>;
+
+/// 本物の起動と同じ順で始める: ウインドウを作り、起動の引数（なし）を開いてから、頼みを受け始める。頼みを送る口を返す
+fn launch<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    session: Option<Session>,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    Sender<Arrival>,
+) {
+    let (workspace, cx) = open_launched(cx, host, session, AppConfig::default(), Launch::Normal);
+    let (sender, arrivals) = smol::channel::unbounded();
+    let (_finder, handed) = smol::channel::unbounded::<Vec<String>>();
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_on_launch(&[], handed, window, cx);
+            Workspace::receive_handoffs(arrivals, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    (workspace, cx, sender)
+}
+
+fn handoff(wait: Wait, files: &[(&str, Place)]) -> Handoff {
+    Handoff {
+        wait,
+        files: files
+            .iter()
+            .map(|(path, place)| HandedFile {
+                path: PathBuf::from(path).into(),
+                place: *place,
+            })
+            .collect(),
+    }
+}
+
+/// 頼みを送って、受け終えるまで進める。返事を覚える口を返す
+fn hand(sender: &Sender<Arrival>, cx: &mut VisualTestContext, handoff: Handoff) -> Answers {
+    let answers = Answers::default();
+    let kept = answers.clone();
+    let answer = Answer::new(move |outcome| {
+        kept.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(outcome);
+    });
+    sender
+        .try_send(Arrival { handoff, answer })
+        .expect("the window receives handoffs");
+    cx.run_until_parked();
+    answers
+}
+
+fn answered(answers: &Answers) -> Vec<WaitOutcome> {
+    answers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// タブの名前（並びの順）
+fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .slots_in_order()
+            .map(|(_, slot)| slot.title(cx))
+            .collect()
+    })
+}
+
+/// 選んでいるタブのカーソル（バイトのオフセット）
+fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .map(|view| view.read(cx).editor().read(cx).cursor())
+    })
+}
+
+fn host() -> Arc<MemoryHost> {
+    Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/b.txt", TEXT),
+    )
+}
+
+/// 渡されたファイルは新しいタブで開いて選ぶ。起動のときにあった空の無題のタブは閉じない（閉じるかは起動の
+/// ときに決め終えている）
+#[gpui_kit::test]
+fn a_handed_file_opens_in_a_tab_and_the_startup_untitled_tab_stays(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/a.txt", Place::FromName)]),
+    );
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(TEXT)
+    );
+    // 待たない頼みには返事をしない
+    assert_eq!(answered(&answers), []);
+}
+
+/// ウインドウを作る前に届いていた頼みも、受け始めたら開く
+#[gpui_kit::test]
+fn a_handoff_sent_before_the_window_is_ready_is_opened(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_launched(cx, &host, None, AppConfig::default(), Launch::Normal);
+    let (sender, arrivals) = smol::channel::unbounded();
+    let early = handoff(Wait::No, &[("/w/a.txt", Place::FromName)]);
+    sender
+        .try_send(Arrival {
+            handoff: early,
+            answer: Answer::new(|_| {}),
+        })
+        .expect("the channel is open");
+    cx.update(|window, cx| {
+        workspace.update(cx, |_, cx| {
+            Workspace::receive_handoffs(arrivals, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+}
+
+/// 位置は引数と同じに読む: 名前の末尾の `:行`（その名前のファイルがなければ）と、`+行`
+#[gpui_kit::test]
+fn a_handed_position_puts_the_cursor_there(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/a.txt:2:5", Place::FromName)]),
+    );
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(cursor(&workspace, cx), Some("one\ntwo ".len()));
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/b.txt", Place::Line(3))]),
+    );
+    assert_eq!(cursor(&workspace, cx), Some("one\ntwo words\n".len()));
+}
+
+/// 開いているファイルなら、読み直さずにそのタブを選ぶだけ（位置があれば動かす）
+#[gpui_kit::test]
+fn an_open_file_is_selected_without_reading_it_again(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    let ids = tab_ids(&workspace, cx);
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/a.txt", Place::Line(2))]),
+    );
+    assert_eq!(tab_ids(&workspace, cx), ids);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(cursor(&workspace, cx), Some("one\n".len()));
+    assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), 1);
+}
+
+/// 開けないファイルは、ウインドウで知らせる（引数と同じ文）
+#[gpui_kit::test]
+fn a_file_that_cannot_be_opened_is_told_in_the_window(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    hand(
+        &sender,
+        cx,
+        handoff(Wait::No, &[("/w/gone.txt", Place::FromName)]),
+    );
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    assert!(
+        last_notice(&workspace, cx)
+            .is_some_and(|text| text.starts_with("Cannot open /w/gone.txt: ")),
+        "{:?}",
+        last_notice(&workspace, cx)
+    );
+}
+
+/// `wait` の頼みは、渡したファイルのタブを閉じたら `closed` を返す（閉じるまでは返さない）
+#[gpui_kit::test]
+fn closing_the_handed_tab_answers_the_wait(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/a.txt", Place::FromName)]),
+    );
+    assert_eq!(answered(&answers), []);
+    // ほかのタブを閉じても返さない
+    let untitled = TabId::new(tab_ids(&workspace, cx)[0]);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.send(TabsEvent::Close(untitled, CloseMode::Normal), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(answered(&answers), []);
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), [WaitOutcome::Closed]);
+}
+
+/// 2 つのファイルの待ちは、両方を閉じたときに 1 回だけ返す。開けなかったファイルは待たない
+#[gpui_kit::test]
+fn a_wait_for_two_files_is_answered_once_after_both_are_closed(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(
+            Wait::UntilClosed,
+            &[
+                ("/w/a.txt", Place::FromName),
+                ("/w/gone.txt", Place::FromName),
+                ("/w/b.txt", Place::FromName),
+            ],
+        ),
+    );
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt", "b.txt"]);
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), []);
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), [WaitOutcome::Closed]);
+    // 残ったタブを開き直して閉じても、もう返さない
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), [WaitOutcome::Closed]);
+}
+
+/// 開いていたファイルを待つ頼みは、そのタブを選んで待つ（同じタブを 2 つの頼みが待ってよい）
+#[gpui_kit::test]
+fn two_waits_for_an_open_file_are_answered_when_its_tab_is_closed(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    let first = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/a.txt", Place::FromName)]),
+    );
+    let second = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/a.txt", Place::AsIs)]),
+    );
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt", "b.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    act(cx, CloseTab);
+    assert_eq!(answered(&first), [WaitOutcome::Closed]);
+    assert_eq!(answered(&second), [WaitOutcome::Closed]);
+}
+
+/// 1 つも開けなければ、すぐ `unopened` を返す（理由はウインドウで知らせる）
+#[gpui_kit::test]
+fn a_wait_for_files_that_cannot_be_opened_is_answered_at_once(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/gone.txt", Place::FromName)]),
+    );
+    assert_eq!(answered(&answers), [WaitOutcome::Unopened]);
+    assert!(last_notice(&workspace, cx).is_some_and(|text| text.contains("/w/gone.txt")));
+}
+
+/// ウインドウを閉じたら（`Workspace` が消える）、待っている頼みのどれにも `closed` を返す
+#[gpui_kit::test]
+fn closing_the_window_answers_every_wait(cx: &mut TestAppContext) {
+    let host = host();
+    let session = Session {
+        tabs: vec![untitled(1, "memo")],
+        selected: Some(TabId::new(1)),
+    };
+    let (workspace, cx, sender) = launch(cx, &host, Some(session));
+    let first = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/a.txt", Place::FromName)]),
+    );
+    let second = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/b.txt", Place::FromName)]),
+    );
+    assert_eq!(selected(&workspace, cx), tab_ids(&workspace, cx)[2]);
+    // ウインドウを閉じる（`Workspace` が消える）
+    drop(workspace);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(answered(&first), [WaitOutcome::Closed]);
+    assert_eq!(answered(&second), [WaitOutcome::Closed]);
+}

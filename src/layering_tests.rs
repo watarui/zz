@@ -40,13 +40,15 @@ const LAYERS: &[&[&str]] = &[
     &["logger"],
     // コマンドの表（Action と、タブの画面のキーの文脈の名前だけを使う。タブの画面からも読めるよう、その下に置く）
     &["registry"],
-    // 外界の層（ファイル・git・外部コマンド・設定ファイル）・定義の読み込み（言語・テーマ）・差分の上のバー
+    // 外界の層（ファイル・git・外部コマンド・設定ファイル・端末の `zz` との受け渡し）・定義の読み込み（言語・テーマ）・
+    // 差分の上のバー
     &[
         "config_file",
         "diff_toolbar",
         "external_command",
         "file",
         "git",
+        "handoff",
         "languages",
         "theme",
         "zz_command",

@@ -13,6 +13,7 @@
 //!
 //! `cargo run -- <ファイル>...` で、前回のタブを戻したうえでファイルをタブで開く。
 //! 引数の読み方（`--diff` `--help` `パス:行:列` など）は `zz_core::cli`。
+//! zz が動いていれば、ウインドウを作らずにファイルをその zz に渡して終わる（[`handoff`]）。
 
 mod actions;
 mod assets;
@@ -23,6 +24,7 @@ mod document_view;
 mod external_command;
 mod file;
 mod git;
+mod handoff;
 mod highlight;
 mod host;
 mod i18n;
@@ -68,11 +70,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
+use smol::channel::Receiver;
 
-use zz_core::cli::{self, Invocation, Launch, Request};
+use zz_core::cli::handoff::Handoff;
+use zz_core::cli::{self, Invocation, Launch, Request, Wait};
 use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
+use handoff::listen::{Arrival, Claim, Listening};
 use workspace::Workspace;
 
 /// 使い方の誤りの終了コード（`diff` `grep` などと同じく 2）
@@ -95,7 +100,7 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
         }
         Ok(Invocation::Keys(language)) => print_keys(language),
-        Ok(Invocation::Run(requests)) => run(requests),
+        Ok(Invocation::Run(requests)) => return start(requests),
         Err(error) => {
             let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
             return ExitCode::from(USAGE_ERROR);
@@ -118,7 +123,41 @@ fn print_keys(language: Option<UiLanguage>) {
     let _ = write!(std::io::stdout(), "{markdown}");
 }
 
-/// ウインドウを出す。`requests` は、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）
+/// zz が動いていれば、開くものを渡して終わる（渡し役。ウインドウを作らない）。動いていなければ、受け口を開いて
+/// 自分がウインドウを出す（[`run`]）。
+///
+/// 渡し役は、ログ・計装・設定・セッション・使用回数に触れる前に終わる（ログを始めると、動いている zz のログを
+/// 送ってしまう）。受け口を開くのは、ここ（ふつうの起動）だけ。差分ビューアとして呼ばれたとき（`--diff`）は、
+/// 今までどおり別のプロセスで比べる（渡さず、受け口も開かない）
+fn start(requests: Vec<Request>) -> ExitCode {
+    let (sender, arrivals) = smol::channel::unbounded::<Arrival>();
+    let handed = (Launch::of(&requests) == Launch::Normal)
+        .then(paths::runtime_dir)
+        .flatten()
+        .zip(std::env::current_dir().ok())
+        .and_then(|(dir, cwd)| Some((Handoff::of(&requests, Wait::No, &cwd)?, dir)));
+    let Some((handoff, dir)) = handed else {
+        drop(sender);
+        run(requests, Listening::Skipped, arrivals);
+        return ExitCode::SUCCESS;
+    };
+    if let Ok(given) = handoff::deliver(&dir, &handoff) {
+        return handoff::finish(given);
+    }
+    let listening = Claim::take(&dir, move |arrival| {
+        // 受けるウインドウがもうなければ捨てる（`wait` の渡し役には切れたと見える）
+        let _ = sender.try_send(arrival);
+    });
+    // 同時に起動したほかの zz が持ち主になった: その zz が受け口を開くのを待って渡す
+    if matches!(listening, Listening::Held)
+        && let Ok(given) = handoff::deliver_within(&dir, &handoff, handoff::RACE_LIMIT)
+    {
+        return handoff::finish(given);
+    }
+    run(requests, listening, arrivals);
+    ExitCode::SUCCESS
+}
+
 /// macOS で、入力欄で文字のキーを押し続けたら、アクセント付きの文字の候補を出さずに文字を繰り返す。
 ///
 /// macOS の既定は候補を出して繰り返さない。Normal モード（入力欄にフォーカスがない）では繰り返すので、そのままでは
@@ -130,9 +169,13 @@ fn repeat_held_keys() {
         .setBool_forKey(false, &NSString::from_str("ApplePressAndHoldEnabled"));
 }
 
-fn run(requests: Vec<Request>) {
+/// ウインドウを出す。`requests` は、セッションを戻したあとに開く（戻したタブで開いていれば読み直さない）。
+/// 受け口（`listening`）に届いた頼みは `arrivals` から受けて、ウインドウで開く
+fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>) {
     instrument::started();
     logger::init();
+    // 受け口を開いた結果は、ログを始めてから書く（終了するときにソケットを消す）
+    let mut claim = listening.logged();
     // 設定にフォント名がないときの等幅フォントを、OS に尋ね始めておく（ウインドウを作るまでの間に裏で）
     theme::prefetch_system_font();
     #[cfg(target_os = "macos")]
@@ -153,10 +196,13 @@ fn run(requests: Vec<Request>) {
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
         // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
         cx.on_action(|_: &Quit, cx| cx.quit());
-        // 終わるときに、処理時間の集計をログに残す
-        cx.on_app_quit(|_| {
+        // 終わるときに、処理時間の集計をログに残し、受け口のソケットを消す
+        cx.on_app_quit(move |_| {
             instrument::log_report();
             instrument::write_report_json();
+            if let Some(claim) = claim.take() {
+                claim.release();
+            }
             log::logger().flush();
             async {}
         })
@@ -193,6 +239,7 @@ fn run(requests: Vec<Request>) {
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                     eprintln!("zz: {}", i18n::render(&failure));
                 }
+                Workspace::receive_handoffs(arrivals, window, cx);
                 workspace
             })
         });

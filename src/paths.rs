@@ -46,6 +46,16 @@ pub fn log_dir() -> Option<PathBuf> {
     Some(data_dir()?.join("logs"))
 }
 
+/// 動いている zz と端末の `zz`（渡し役）が落ち合うフォルダ（受け口のソケットを置く。`crate::handoff`）。
+/// Linux は `$XDG_RUNTIME_DIR/zz`（ログインしている間だけあり、本人だけが読める）、変数がなければデータフォルダ。
+/// macOS はデータフォルダ（`~/Library/Application Support/zz`）
+pub fn runtime_dir() -> Option<PathBuf> {
+    match env_path("XDG_RUNTIME_DIR").filter(|_| !cfg!(target_os = "macos")) {
+        Some(runtime) => Some(runtime.join("zz")),
+        None => data_dir(),
+    }
+}
+
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
 pub fn abbreviate_home(path: &Path) -> String {
     abbreviate(path, home().as_deref())

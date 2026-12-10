@@ -14,6 +14,7 @@
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
+//! | [`handoff`] | 端末の `zz` が動いている zz に渡したファイルを開き、前に出す・`--wait` の待ち | `waiting` |
 //! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
 //! | [`config_watch`] | 設定の監視と反映 | `config`・`recent` |
@@ -68,6 +69,7 @@ mod close;
 mod compare;
 mod config_watch;
 mod double_shift;
+mod handoff;
 mod huge_line;
 mod palette_control;
 mod palette_sources;
@@ -148,6 +150,8 @@ pub struct Workspace {
     huge_lines: HugeLineQueue,
     /// 入力の記録（記録している間だけ）
     recording: Option<recording::Recording>,
+    /// 端末の `zz --wait` の待ち（[`handoff`]）
+    waiting: handoff::Waiting,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -224,6 +228,7 @@ impl Workspace {
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
             recording: None,
+            waiting: handoff::Waiting::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
@@ -290,13 +295,16 @@ impl Workspace {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
             }),
-            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、セッションと使用回数を書き出す
+            // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、`--wait` の待ちに返事をし、
+            // セッションと使用回数を書き出す
             cx.on_release(|this, cx| {
+                this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("close", cx);
             }),
             cx.on_app_quit(|this, cx| {
+                this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("quit", cx);
@@ -717,7 +725,8 @@ impl Workspace {
 
     /// タブの状態機械に入力を渡し、Event → Effect の行（`tabs.handled`）を書く。返った依頼を当てるのは呼ぶ側
     /// （[`Self::send`]。セッションを戻す途中で画面を作っているループは、当てずに捨てる）。
-    /// 選んでいるタブが替わったら、離れたタブの画面に知らせる（[`Self::leave_tab`]）
+    /// 選んでいるタブが替わったら、離れたタブの画面に知らせる（[`Self::leave_tab`]）。閉じたタブは、当てずに捨てる
+    /// 道でも `--wait` の待ちに知らせる
     fn handle_tabs(
         &mut self,
         event: TabsEvent,
@@ -732,6 +741,7 @@ impl Workspace {
             crate::logger::shape(&effects)
         );
         self.leave_tab(before, window, cx);
+        self.notify_waits_of_closed_tabs(&effects);
         effects
     }
 

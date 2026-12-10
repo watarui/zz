@@ -16,6 +16,7 @@
 //! | [`everywhere_tests`] | すべてを検索の開閉（同じ操作で閉じる・Normal の Space 2 回）と選んだ行の実行、コマンドパレットの `recently used`、パレットの Undo / Redo |
 //! | [`double_shift_tests`] | Shift 2 回ですべてを検索を開く・閉じる（時刻・挟んだキー・マウス・スクロール・設定・変換中・前面でないとき・タブがいくつでも 1 回） |
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ・始めの無題のタブを閉じるか） |
+//! | [`handoff_tests`] | 端末の `zz` が動いている zz に渡した頼み（開く・位置・開いていれば選ぶ・始めの無題のタブを閉じない・`--wait` の返事） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
@@ -66,6 +67,7 @@ mod double_shift_tests;
 mod everywhere_tests;
 mod external_change_tests;
 mod git_tests;
+mod handoff_tests;
 mod huge_line_tests;
 mod keys_tests;
 mod measure_tests;
