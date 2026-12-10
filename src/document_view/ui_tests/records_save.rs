@@ -14,7 +14,7 @@ use zz_core::syntax::{Language, LanguageDefinition, Languages};
 use super::super::DocumentView;
 use super::{count_close_requests, message, open_in, open_untitled, text};
 use crate::host::memory::MemoryHost;
-use crate::test_support::{capture_log, keys};
+use crate::test_support::{LogLine, capture_log, keys};
 
 /// 作り話の固定長のレコードの定義（幅 6。種類は 1 つ）
 const DEFINITION: &str = r#"
@@ -118,16 +118,33 @@ fn a_line_of_the_wrong_length_is_asked_about_before_saving(cx: &mut TestAppConte
     assert!(message(&view, cx).0.starts_with("Saved"));
 }
 
-/// 形に合っていれば尋ねない（長さを変えない `r` のあと）
+/// ログの `records.save` で始まる行
+fn records_lines(lines: &[LogLine]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| text.starts_with("records.save"))
+        .collect()
+}
+
+/// 形に合っていれば尋ねない（長さを変えない `r` のあと）。合っていても、測るのにかかった時間はログに残す
 #[gpui_kit::test]
 fn records_that_match_are_saved_without_asking(cx: &mut TestAppContext) {
     let (host, _view, cx) = open_records(cx, DEFINITION);
-    keys(cx, "rX:w<enter>");
+    keys(cx, "rX");
+    let lines = capture_log(|| keys(cx, ":w<enter>"));
     assert!(!cx.has_pending_prompt());
     assert_eq!(on_disk(&host, PATH).as_deref(), Some("X2AB12\n02CD34\n"));
+    let records = records_lines(&lines);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(
+        records[0].starts_with("records.save_checked ms="),
+        "{}",
+        records[0]
+    );
 }
 
-/// `:w!` は尋ねずに書く（決まった語と数だけをログに書く）
+/// `:w!` は尋ねずに書く（押し切るので、全行を測らない）
 #[gpui_kit::test]
 fn a_forced_write_does_not_ask(cx: &mut TestAppContext) {
     let (host, _view, cx) = open_records(cx, DEFINITION);
@@ -135,15 +152,7 @@ fn a_forced_write_does_not_ask(cx: &mut TestAppContext) {
     let lines = capture_log(|| keys(cx, ":w!<enter>"));
     assert!(!cx.has_pending_prompt());
     assert_eq!(on_disk(&host, PATH).as_deref(), Some("2AB12\n02CD34\n"));
-    let records: Vec<&str> = lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .filter(|text| text.starts_with("records.save"))
-        .collect();
-    assert_eq!(
-        records,
-        ["records.save_forced wrong_length=1 unencodable=0 encoding=false line_ending=false"]
-    );
+    assert_eq!(records_lines(&lines), Vec::<&str>::new());
 }
 
 /// `:wq` で「キャンセル」ならタブは残り、「保存する」なら書いて閉じる

@@ -389,20 +389,17 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // `!` は尋ねずに押し切るので、全行を測らない
+        if overwrite == Overwrite::Forced {
+            write(self, window, cx);
+            return;
+        }
         let started = Instant::now();
-        let Some(concerns) = self.records_save_concerns(cx) else {
+        let Some(concerns) = self.records_save_concerns(started, cx) else {
             write(self, window, cx);
             return;
         };
         let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
-        if overwrite == Overwrite::Forced {
-            log::debug!(
-                "records.save_forced wrong_length={wrong_length} unencodable={unencodable} \
-                 encoding={encoding} line_ending={line_ending}"
-            );
-            write(self, window, cx);
-            return;
-        }
         log::debug!(
             "records.save_asked wrong_length={wrong_length} unencodable={unencodable} \
              encoding={encoding} line_ending={line_ending} ms={}",
@@ -443,31 +440,50 @@ impl DocumentView {
     }
 
     /// `:wa` から: 固定長のレコードの形に合わない所があれば書かずに偽を返す（尋ねない。飛ばしたことは `:wa` が
-    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら [`Self::write`] をして真
+    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら書いて真（確かめ済み・`!` は確かめないので、書く前に
+    /// もう 1 度は全行を測らない。読み取り専用・ほかで書き換えられた、は書く直前に決め直す）
     pub fn write_in_batch(
         &mut self,
         overwrite: Overwrite,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let started = Instant::now();
         if overwrite == Overwrite::Guarded
-            && let Some(concerns) = self.records_save_concerns(cx)
+            && let Some(concerns) = self.records_save_concerns(started, cx)
         {
             let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
             log::debug!(
                 "records.save_skipped wrong_length={wrong_length} unencodable={unencodable} \
-                 encoding={encoding} line_ending={line_ending}"
+                 encoding={encoding} line_ending={line_ending} ms={}",
+                started.elapsed().as_millis()
             );
             return false;
         }
-        self.write(overwrite, window, cx);
+        match self.document.path().map(Path::to_path_buf) {
+            Some(path) => self.judge_then_write(
+                path,
+                AfterSave::Stay,
+                SaveForce::from(overwrite),
+                window,
+                cx,
+            ),
+            // `:wa` は無題のタブを渡さない
+            None => self.write(overwrite, window, cx),
+        }
         true
     }
 
-    /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）
-    fn records_save_concerns(&self, cx: &App) -> Option<SaveConcerns> {
-        self.document
-            .records_save_concerns(&RopeText(self.editor.read(cx).text()))
+    /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）。レコードの
+    /// 言語で合っていれば、`started` から測り終えるまでの時間をログに残す（合わなければ、尋ねる・飛ばす行に残す）
+    fn records_save_concerns(&self, started: Instant, cx: &App) -> Option<SaveConcerns> {
+        let concerns = self
+            .document
+            .records_save_concerns(&RopeText(self.editor.read(cx).text()));
+        if concerns.is_none() && self.document.language().records().is_some() {
+            log::debug!("records.save_checked ms={}", started.elapsed().as_millis());
+        }
+        concerns
     }
 }
 

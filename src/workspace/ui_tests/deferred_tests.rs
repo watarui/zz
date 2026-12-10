@@ -631,6 +631,20 @@ fn write_all_skips_records_that_do_not_match_unless_forced(cx: &mut TestAppConte
     write_all(cx, "wa!");
     assert!(!cx.has_pending_prompt());
     assert_eq!(host.bytes("/w/a.smp").as_deref(), Some(&b"02AB1\n"[..]));
+    // 形に合うタブを書くとき、全行を測るのは 1 度だけ（飛ばすかを決めるときに測った分で書く）
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.rewrite_text(|_| "02AB12\n".to_string(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let lines = capture_log(|| write_all(cx, "wa"));
+    let checks = lines
+        .iter()
+        .filter(|line| line.text.starts_with("records.save_checked"))
+        .count();
+    assert_eq!(checks, 1);
+    assert_eq!(host.bytes("/w/a.smp").as_deref(), Some(&b"02AB12\n"[..]));
 }
 
 /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブにする
