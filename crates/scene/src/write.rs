@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 
 use crate::scene::{
     Button, DEFAULT_AFTER_MS, DEFAULT_LOG_LEVEL, DEFAULT_SIZE, DEFAULT_STARTUP_WAIT_MS,
-    DEFAULT_TIMEOUT_SECS, DEFAULT_WAIT_LOG_MS, File, FileContent, KeyText, Keys, Scene, Step,
+    DEFAULT_TIMEOUT_SECS, DEFAULT_WAIT_LOG_MS, File, FileContent, Kept, KeyText, Keys, Scene, Step,
     SyntaxFile, Target,
 };
 
@@ -146,6 +146,10 @@ fn head(out: &mut String, scene: &Scene) {
     }
     if !scene.never_kept.is_empty() {
         line(out, "never_kept", &strings(&scene.never_kept));
+    }
+    if !scene.kept.is_empty() {
+        let items: Vec<String> = scene.kept.iter().map(kept).collect();
+        line(out, "kept", &format!("[{}]", items.join(", ")));
     }
     if !scene.open.is_empty() {
         line(out, "open", &strings(&scene.open));
@@ -375,6 +379,15 @@ fn multiline(text: &str) -> String {
 fn strings(items: &[String]) -> String {
     let items: Vec<String> = items.iter().map(|item| basic(item)).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// 残っているはずの目印 1 つ（インラインの表）
+fn kept(kept: &Kept) -> String {
+    format!(
+        "{{ mark = {}, files = {} }}",
+        basic(&kept.mark),
+        strings(&kept.files)
+    )
 }
 
 /// 幅・高さの組
@@ -630,6 +643,10 @@ mod tests {
             scene.config = Some(text.to_string());
             scene.never_log = vec![format!("{text}!")];
             scene.never_kept = vec![format!("{text}?")];
+            scene.kept = vec![Kept {
+                mark: format!("{text}."),
+                files: vec![format!("{text},"), "session".to_string()],
+            }];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {
                 name: "a.txt".to_string(),

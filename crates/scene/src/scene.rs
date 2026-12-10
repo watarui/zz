@@ -59,6 +59,9 @@ pub struct Scene {
     /// 置き場）のどのファイルの相対パスにも中身にも出てはならない目印（[`crate::log_check::kept`]）。
     /// `never_log` がログだけを見るのに対し、ディスクに残ったもの全部を見る（機微なファイルの名前と本文の見張り）
     pub never_kept: Vec<String>,
+    /// 場面の終わりに、データフォルダに残っているはずの目印（[`crate::log_check::missing`]）。`never_kept` が
+    /// 素通りしない（セッションや最近開いたファイルが書かれ、見張りがそれを読んでいる）ことを確かめる
+    pub kept: Vec<Kept>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
     /// 場面全体の上限（秒）
@@ -84,6 +87,7 @@ impl Scene {
             log_level: DEFAULT_LOG_LEVEL.to_string(),
             never_log: Vec::new(),
             never_kept: Vec::new(),
+            kept: Vec::new(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
@@ -92,6 +96,17 @@ impl Scene {
             steps: Vec::new(),
         }
     }
+}
+
+/// データフォルダに残っているはずの目印（場面の頭の `kept = [{ mark = "draft.txt", files = ["session", "recent.json"] }]`）
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kept {
+    /// 目印（空でない）
+    pub mark: String,
+    /// データフォルダからの相対パスの頭（`session` なら `session.json` も `session.dev.json` も）。頭ごとに、
+    /// そこで始まるファイルのどれかの相対パスか中身に `mark` があるはず（1 つ以上・空でない）
+    pub files: Vec<String>,
 }
 
 /// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（`[[syntax]]`）。場面の中だけの言語を作る
@@ -430,6 +445,8 @@ struct RawScene {
     #[serde(default)]
     never_kept: Vec<String>,
     #[serde(default)]
+    kept: Vec<Kept>,
+    #[serde(default)]
     open: Vec<String>,
     timeout: Option<u64>,
     startup_wait: Option<u64>,
@@ -676,6 +693,13 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             "`never_kept` must not have an empty text (every file contains it)".to_string(),
         );
     }
+    if raw.kept.iter().any(|kept| {
+        kept.mark.is_empty() || kept.files.is_empty() || kept.files.iter().any(String::is_empty)
+    }) {
+        return Err(
+            "`kept` needs a mark and the heads of the files that keep it (none empty)".to_string(),
+        );
+    }
     let files = raw
         .file
         .into_iter()
@@ -697,6 +721,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
         never_log: raw.never_log,
         never_kept: raw.never_kept,
+        kept: raw.kept,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
@@ -1273,6 +1298,34 @@ resize = [400, 600]
             "{empty}"
         );
         assert!(parse("about = \"x\"\n[[step]]\nnever_kept = [\"a\"]").is_err());
+    }
+
+    #[test]
+    fn reads_kept() {
+        let scene = parse(
+            "about = \"x\"\nkept = [{ mark = \"draft.txt\", files = [\"session\", \"recent.json\"] }]",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.kept,
+            [Kept {
+                mark: "draft.txt".to_string(),
+                files: vec!["session".to_string(), "recent.json".to_string()],
+            }]
+        );
+        assert_eq!(scene.never_kept, Vec::<String>::new());
+        for wrong in [
+            "kept = [{ mark = \"\", files = [\"session\"] }]",
+            "kept = [{ mark = \"a\", files = [] }]",
+            "kept = [{ mark = \"a\", files = [\"\"] }]",
+        ] {
+            let error = parse(&format!("about = \"x\"\n{wrong}")).unwrap_err();
+            assert!(error.contains("`kept` needs a mark"), "{wrong}: {error}");
+        }
+        assert!(parse("about = \"x\"\nkept = [{ mark = \"a\" }]").is_err());
+        assert!(
+            parse("about = \"x\"\nkept = [{ mark = \"a\", files = [\"b\"], other = 1 }]").is_err()
+        );
     }
 
     #[test]

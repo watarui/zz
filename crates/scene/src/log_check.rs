@@ -11,6 +11,10 @@
 //! - 場面の頭の `never_kept` の目印は、場面の終わりにデータフォルダに残っていたファイルの相対パスと中身を見る
 //!   （[`kept`]。機微なファイルの名前と本文が、セッション・最近開いたファイル・入力の記録・ログのどこにも
 //!   残っていないことの見張り）
+//! - 場面の頭の `kept` の目印は、同じファイルの並びで、残っているはずの所に残っているかを見る（[`missing`]。
+//!   セッションが書かれていない・見張りが別のフォルダを読んでいると、`never_kept` は素通りするため）
+
+use crate::scene::Kept;
 
 /// ERROR の行の、細かさの欄（zz のログの行の形は `起動からの秒 細かさ 出どころ: 本文`）
 const ERROR_LEVEL: &str = "ERROR";
@@ -113,19 +117,40 @@ pub struct KeptFile {
 /// `never_kept`）
 #[must_use]
 pub fn kept<'a>(files: &'a [KeptFile], mark: &str) -> Vec<&'a str> {
-    let mark_bytes = mark.as_bytes();
     files
         .iter()
         .filter(|file| {
-            file.path.contains(mark)
-                || file.bytes.as_deref().is_none_or(|bytes| {
-                    bytes
-                        .windows(mark_bytes.len())
-                        .any(|window| window == mark_bytes)
-                })
+            file.path.contains(mark) || file.bytes.as_deref().is_none_or(|bytes| has(bytes, mark))
         })
         .map(|file| file.path.as_str())
         .collect()
+}
+
+/// 残っているはずの目印（場面の頭の `kept`）がない、相対パスの頭（そこで始まるファイルのどれの相対パスにも、
+/// 読めた中身にも `mark` がない）。読めなかったファイルは、あるとは言えないので数えない
+#[must_use]
+pub fn missing<'a>(files: &[KeptFile], kept: &'a Kept) -> Vec<&'a str> {
+    kept.files
+        .iter()
+        .filter(|head| {
+            !files.iter().any(|file| {
+                file.path.starts_with(head.as_str())
+                    && (file.path.contains(&kept.mark)
+                        || file
+                            .bytes
+                            .as_deref()
+                            .is_some_and(|bytes| has(bytes, &kept.mark)))
+            })
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// `bytes` に `mark` があるか
+fn has(bytes: &[u8], mark: &str) -> bool {
+    bytes
+        .windows(mark.len())
+        .any(|window| window == mark.as_bytes())
 }
 
 /// ログの行の頭の語が、起動からの秒か（複数行の本文の続きの行は、頭が秒でない）
@@ -217,6 +242,30 @@ mod tests {
         );
         assert_eq!(kept(&files[..1], "ZZSECRET"), Vec::<&str>::new());
         assert_eq!(kept(&[], "ZZSECRET"), Vec::<&str>::new());
+    }
+
+    /// 残っているはずの目印は、頭ごとに、そこで始まるファイルのどれかの相対パスか読めた中身にあればよい。読めな
+    /// かったファイルは、あるとは数えない。ファイルが 1 つもなければ、どの頭も足りない
+    #[test]
+    fn kept_finds_heads_without_the_mark() {
+        let file = |path: &str, bytes: Option<&[u8]>| KeptFile {
+            path: path.to_string(),
+            bytes: bytes.map(<[u8]>::to_vec),
+        };
+        let files = [
+            file("session.lock", Some(b"")),
+            file("session.dev.json", Some(b"{\"path\": \"/w/draft.txt\"}")),
+            file("recent.json", None),
+            file("recordings/draft.txt/scene.toml", Some(b"")),
+        ];
+        let expect = |heads: &[&str]| Kept {
+            mark: "draft.txt".to_string(),
+            files: heads.iter().map(ToString::to_string).collect(),
+        };
+        let all = expect(&["session", "recent.json", "recordings/", "usage"]);
+        assert_eq!(missing(&files, &all), ["recent.json", "usage"]);
+        assert_eq!(missing(&files, &expect(&["session"])), Vec::<&str>::new());
+        assert_eq!(missing(&[], &expect(&["session"])), ["session"]);
     }
 
     #[test]

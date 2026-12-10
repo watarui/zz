@@ -6,12 +6,14 @@
 # trace に戻り、ほかのタブで打ったキーの行が出る（目印は打たない）。
 # そのあと、機微なタブがない間に、無題のタブと言語のあるタブ（Markdown）を機微な名前で保存する: 保存の知らせの全文
 # （trace の行）を書かず、機微なタブになって、打った目印の行も出ない。
-# 名前に目印を入れないのは、trace では機微なタブが開く前の行（打った :e のパスなど）を守れないため
+# 名前に目印を入れないのは、trace では機微なタブが開く前の行（打った :e のパスなど）を守れないため。
+# 機微でない plain.txt がセッションと最近開いたファイルに残っていること（kept）も見る（見張りの素通りを防ぐ）
 about = "細かさを trace にして、本文に ZZSECRET のある機微な data.zzsecret を起動の引数で開き、目印を本文・Vim の検索・検索バーの検索語と置換語・Ex の引数・Visual・:e!・パスを写す知らせに通しても、ログにも、データフォルダに残ったファイルにも ZZSECRET が出ない。開いている間はキーの trace の行（input.key）が出ず、ex.ran・find_bar.replaced_all の debug の行は出る。機微なタブを閉じると切り替えが戻り、ほかのタブで打ったキーの input.key の行が出る。そのあと無題のタブと Markdown のタブを機微な名前で保存すると、保存の知らせの全文の行が出ず、機微なタブになって目印を打った行も出ない"
 open = ["data.zzsecret", "plain.txt"]
 log_level = "trace"
 never_log = ["ZZSECRET"]
 never_kept = ["ZZSECRET"]
+kept = [{ mark = "plain.txt", files = ["session", "recent.json"] }]
 timeout = 120
 
 [[syntax]]

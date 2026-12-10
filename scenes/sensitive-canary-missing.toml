@@ -6,13 +6,14 @@
 # いると、当て損ねても伏せてしまう）。引数は相対のまま届くので、絶対パスにしてから当てないと、機微と分からずに
 # 名前がログに出る。あるものはタブになる。そのタブを閉じ、ほかの道でタブを開け閉めしたら切り替えが戻り、打った
 # キーの trace の行が出る（空振りでない）。端末に出す文にパスを書かないことは ui_tests で見る（場面の見張りは
-# 標準エラーを見ない）
+# 標準エラーを見ない）。機微でない plain.txt がセッションと最近開いたファイルに残っていること（kept）も見る
 about = "細かさを trace にして、機微な定義に当たる、ない ZZSECRETgone.zzsecret と ZZSECRETgone.zzpath（作業フォルダの *.zzpath に当たる、相対パス）を起動の引数で渡すと、開けなかった知らせのひな形の行は出るが、全文（パス）の trace の行は出ない。相対パスで渡した、ある ZZSECRETthere.zzpath は機微なタブになり、名前は <sensitive> と書く。ログにもデータフォルダに残ったファイルにも ZZSECRET が出ない。タブを閉じ、開け閉めしたあとは、打ったキーの input.key の行が出る"
 size = [1280, 360]
 open = ["ZZSECRETgone.zzpath", "ZZSECRETthere.zzpath", "ZZSECRETgone.zzsecret", "plain.txt"]
 log_level = "trace"
 never_log = ["ZZSECRET"]
 never_kept = ["ZZSECRET"]
+kept = [{ mark = "plain.txt", files = ["session", "recent.json"] }]
 timeout = 60
 
 [[syntax]]

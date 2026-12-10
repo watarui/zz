@@ -6,7 +6,9 @@
 # 通し、また全部閉じて入力の記録を始め、記録の途中で機微なファイルを開いて記録を捨てさせる。終わりに機微なタブへ
 # 目印を打って保存しないまま残す。
 # 場面の終わりに、ログ（never_log）と、データフォルダに残ったファイル全部（never_kept: セッション・最近開いた
-# ファイル・入力の記録・使用回数・ログ）の名前と中身に、目印が 1 度も出ないことを確かめる。作業フォルダ（work/）の
+# ファイル・入力の記録・使用回数・ログ）の名前と中身に、目印が 1 度も出ないことを確かめる。機微でない draft.txt が
+# セッションと最近開いたファイルに残っていること（kept）も見る（書かれていない・別のフォルダを読んでいると、見張りが
+# 素通りするため）。作業フォルダ（work/）の
 # ファイルは利用者のものなので見ない。ウインドウの題は、この窓では読めないので ui_tests の
 # the_window_title_hides_a_sensitive_tab で見る。
 # タブの隅の印も撮る: 1 番目は保存していない変更だけ（右上の warning）、2 番目は保存していない変更と機微の両方
@@ -16,6 +18,7 @@ size = [1280, 360]
 open = ["draft.txt", "ZZSECRETname.zzsecret", "ZZSECRETnotes.zzsecret", "plain.txt"]
 never_log = ["ZZSECRET"]
 never_kept = ["ZZSECRET"]
+kept = [{ mark = "draft.txt", files = ["session", "recent.json"] }]
 timeout = 150
 config = '''
 [theme]
