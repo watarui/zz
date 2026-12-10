@@ -3,12 +3,18 @@
 //!
 //! 記号は Neovim の filetype がないときの既定の `comments`（`s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•`）。
 //! zz は言語で Vim の動きを変えないので、どの言語でもこれを使う。
+//!
+//! 最初の行だけの記号（`f` の `-` `•`）は、`J` ではコメントの記号として扱わない。Neovim は 0.13 で
+//! そう変わった（0.12 は `- a` と `- b` をつなぐと 2 行目の `-` を消していた）。期待値は 0.13.0 で確かめ、
+//! 0.12.7 と並べて違いを押さえた。
 
 /// 3 部分のコメント（`/*` `*` `*/`）のどこか。ほかは 1 行のコメント
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Line,
-    /// 最初の行だけの記号（`f`。`-` `•`。`gq` で折り返した行には付けず、同じ幅の空白にする）
+    /// 最初の行だけの記号（`f`。`-` `•`）。`gq` で折り返した行には付けず、同じ幅の空白にする。
+    /// `J` では、この記号はコメントの記号として扱わない（次の行に付いていれば別の項目の始まりなので、
+    /// つなぐときに消さない。[`ends_in_comment`] と [`leader_to_remove`]）
     FirstOnly,
     Start,
     Middle,
@@ -133,16 +139,17 @@ pub(super) fn format_leader(line: &str) -> Option<CommentLeader> {
 }
 
 /// `J` でつなぐ行から消す、行頭のコメントの記号の長さ（バイト。行頭の空白を含め、`with_space` なら後ろの空白も）。
-/// 記号がない、または 3 部分のコメントの終わり（`*/`）なら 0
+/// 記号がない、3 部分のコメントの終わり（`*/`）、最初の行だけの記号（`-` `•`）なら 0
 pub(super) fn leader_to_remove(line: &str, with_space: bool) -> usize {
     match leader(line, with_space) {
-        Some((length, part)) if part.kind != Kind::End => length,
+        Some((length, part)) if !matches!(part.kind, Kind::End | Kind::FirstOnly) => length,
         _ => 0,
     }
 }
 
-/// 行がコメントの中で終わる（行の中の最後のコメントの記号が、3 部分のコメントの終わり `*/` でない）。
-/// Neovim の `get_last_leader_offset`。この行に `J` でつなぐ次の行だけ、記号を消す
+/// 行がコメントの中で終わる（行の中の最後のコメントの記号が、3 部分のコメントの終わり `*/` でも、
+/// 最初の行だけの記号 `-` `•` でもない）。Neovim の `get_last_leader_offset`。
+/// この行に `J` でつなぐ次の行だけ、記号を消す
 pub(super) fn ends_in_comment(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut last: Option<&'static Part> = None;
@@ -176,7 +183,7 @@ pub(super) fn ends_in_comment(line: &str) -> bool {
             }
         }
     }
-    last.is_some_and(|part| part.kind != Kind::End)
+    last.is_some_and(|part| !matches!(part.kind, Kind::End | Kind::FirstOnly))
 }
 
 #[cfg(test)]
@@ -193,9 +200,8 @@ mod tests {
             "# a",
             "x # a",
             "> a",
-            "- a",
-            "a - b",
             "/* a",
+            "- a // b",
         ] {
             assert!(ends_in_comment(line), "{line:?}");
         }
@@ -206,6 +212,9 @@ mod tests {
             "#!x",
             "a#b",
             "-a",
+            "- a",
+            "a - b",
+            "• a",
             "/* a */",
             "/* a */ x",
             "// a */",
@@ -216,6 +225,10 @@ mod tests {
         assert!(
             ends_in_comment(" * a"),
             "行頭の `*` は 3 部分のコメントの途中"
+        );
+        assert!(
+            !ends_in_comment("a -"),
+            "最初の行だけの記号は、`J` のコメントの記号として扱わない（Neovim 0.13）"
         );
     }
 
@@ -247,7 +260,6 @@ mod tests {
         assert_eq!(leader_to_remove(">> b", true), 3);
         assert_eq!(leader_to_remove(" * b", true), 3);
         assert_eq!(leader_to_remove("XCOMM b", true), 6);
-        assert_eq!(leader_to_remove("• b", true), "• ".len());
     }
 
     #[test]
@@ -260,5 +272,11 @@ mod tests {
             0,
             "3 部分のコメントの終わりは残す"
         );
+        assert_eq!(
+            leader_to_remove("- b", true),
+            0,
+            "最初の行だけの記号は、次の行の別の項目の始まりなので残す（Neovim 0.13）"
+        );
+        assert_eq!(leader_to_remove("  • b", true), 0);
     }
 }
