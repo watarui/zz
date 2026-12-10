@@ -170,11 +170,14 @@ fn host_with(path: &str, text: &str, head: Option<&str>) -> Arc<MemoryHost> {
     })
 }
 
-/// 帯の印の今の範囲。比べる相手の写しを持つのは、状態機械が「読めた」と言う間だけ、も確かめる
+/// 帯の印の今の範囲。比べる相手の写しを持つのは、状態機械が「読めた」と言う間だけ、と、右の帯（スクロールバーの
+/// 溝）の印がいつも左の帯と同じ（出す・編集に追従する・消す・帯を放す）、も確かめる
 fn ranges(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
     view.read_with(cx, |view, cx| {
         assert!(view.change_marks.holds_base_as_told());
-        view.change_marks.ranges(cx)
+        let ranges = view.change_marks.ranges(cx);
+        assert_eq!(view.change_marks.ruler_ranges(cx), ranges, "右の帯");
+        ranges
     })
 }
 
@@ -330,6 +333,28 @@ fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
     assert_eq!(ranges(&view, cx), NOW_MARKS);
 }
 
+/// スクロールバーの溝にも同じ印を出すが、場所は取らない（印を出しても、テキストが寄るのは左の帯の 7 px だけ）。
+/// 設定を切ると、溝の印もエディタコンポーネントから消える
+#[gpui_kit::test]
+fn the_scrollbar_shows_the_same_marks_without_taking_room(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    let on_ruler = view.read_with(cx, |view, cx| view.change_marks.ruler_ranges(cx));
+    assert_eq!(on_ruler, NOW_MARKS);
+    let with_marks = text_origin(&view, cx);
+    let ruler = view
+        .read_with(cx, |view, _| view.change_marks.ruler())
+        .expect("the strip is reserved");
+    set_change_marks(&view, false, cx);
+    assert_eq!(
+        view.read_with(cx, |_, cx| ruler.get_ranges(cx)),
+        NO_MARKS,
+        "放した collection に印が残らない"
+    );
+    assert_eq!(with_marks - text_origin(&view, cx), STRIP_WIDTH);
+}
+
 /// 比べる相手（HEAD の中身）が大きいテキストの上限を超えたら、印を出さない
 #[gpui_kit::test]
 fn a_base_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
@@ -356,6 +381,30 @@ fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
         display(&view, cx),
         ChangeMarksDisplay::Withheld(Withheld::LargeText)
     );
+}
+
+/// 打って今のテキストが上限を超えたら、左右の帯の印を消す（計算し直さずに消すだけ）。上限の内に戻れば、読み直して
+/// また出す
+#[gpui_kit::test]
+fn a_text_grown_over_the_limit_clears_the_marks_on_both_sides(cx: &mut TestAppContext) {
+    // 上限まであと 2 バイト。1 行目だけが違う
+    let rest = "x\n".repeat(LARGE_TEXT_BYTES / 2 - 2);
+    let now = ["b\n", &rest].concat();
+    let head = ["a\n", &rest].concat();
+    let host = host_with("/w/a.txt", &now, Some(&head));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), [0..2]);
+    keys(cx, "A123<esc>");
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+    );
+    keys(cx, "u");
+    cx.run_until_parked();
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [0..2]);
 }
 
 /// HEAD の中身を読めなかったら、印を出さない（知らせも出さない）

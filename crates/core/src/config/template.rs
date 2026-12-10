@@ -42,7 +42,7 @@ highlight_current_line = true    # Highlight the background of the cursor line
 tab_width = 4                    # Tab width (1-16)
 soft_wrap = true                 # Wrap lines (CSV / TSV: csv.soft_wrap; per tab: :set wrap / nowrap). A text over 1 MiB (counted as UTF-8 with LF line breaks, not the size on disk) opens unwrapped unless set per tab
 line_numbers = true              # Line numbers (:set number / nonumber)
-change_marks = true              # Marks left of the line numbers for lines added, modified or removed since HEAD (since the last save for a file not in HEAD). None for a text over 1 MiB
+change_marks = true              # Marks left of the line numbers and on the scrollbar for lines added, modified or removed since HEAD (since the last save for a file not in HEAD). None for a text over 1 MiB
 
 [vim]
 mode_colors = true              # Color the mode indicator per mode

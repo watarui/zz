@@ -1,0 +1,58 @@
+# 変更箇所の印の右の帯（cargo xtask shot change-marks-ruler）。200 行のファイルの 20 行目を変え、170 行目を消して、
+# スクロールバーの溝の印を見る。場面のファイルはリポジトリの外なので、保存済みの中身と比べる。幅を狭くして、どの行も
+# 右端まで文字があるようにする（溝の印が文字に重ならないかを見る）。明るいテーマで撮ってから、暗いテーマに替えて
+# 撮り、最後に折り返しを切って撮る
+about = "スクロールバーの溝の左の 3 分の 1 に、変えた 20 行目の warning の色の印が上から 1 割ほどの所に、170 行目を消した所の danger の色の短い印が上から 8 割ほどの所に出る（170 行目は見えている所の外）。行番号の左の帯にも、見えている 20 行目に warning の色の線が出る。折り返した行の右端の文字は溝の手前で折り返し、溝の印に重ならない。暗いテーマに替えると、溝の印も暗いテーマの色になる。折り返しを切ると、長い行の右端の文字は溝の下まで続き、溝の印とスクロールバーのつまみはその上に描かれる"
+size = [480, 480]
+open = ["long.txt"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "long.txt"
+lines = 200
+
+# 開いたときは保存済みの中身と同じなので、印はない
+[[step]]
+wait_log = "change_marks.computed marks=0"
+
+# 20 行目を変え、170 行目を消して、20 行目が見える所へ戻る
+[[step]]
+keys = "20GcwChanged<Esc>170Gdd20Gzt5k"
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+
+[[step]]
+shot = "light"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 2
+
+[[step]]
+shot = "dark"
+
+# 折り返さないと、長い行はスクロールバーの溝の下まで続く（溝の印は文字の上に描く）。20 行目が見える所へ戻る
+[[step]]
+keys = ":set nowrap<CR>20G"
+after = 300
+
+[[step]]
+shot = "dark-nowrap"

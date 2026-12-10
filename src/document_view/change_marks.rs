@@ -1,8 +1,12 @@
-//! 変更箇所の印を、行番号の左の帯に出す（Core の [`ChangeMarks`] が頼むことを当てる解釈器）。
+//! 変更箇所の印を、行番号の左の帯とスクロールバーの溝に出す（Core の [`ChangeMarks`] が頼むことを当てる解釈器）。
 //!
-//! 帯はエディタコンポーネントの印の帯（gutter decorations）。印の collection を 1 つでも持つ間は、印がなくても
+//! 左の帯はエディタコンポーネントの印の帯（gutter decorations）。印の collection を 1 つでも持つ間は、印がなくても
 //! 帯の場所（幅 3 px と、行番号との間の 4 px）を取る。設定が ON なら差分の一覧のほかのタブで帯の場所を取り続け、
 //! 印が出たり消えたりしても本文が横に動かないようにする。
+//!
+//! 右の帯はスクロールバーの溝の上の印（overview ruler）。左の帯と同じ印を同じ色で、ファイルの中の行の割合の位置に、
+//! 溝の左の 3 分の 1（レーン `Left`）に出す。場所は取らない（本文は寄らない）。作る・放す・消す・出すは左の帯と
+//! いつも一緒にする。
 //!
 //! 比べる相手（HEAD の中身か保存済みの中身。LF にそろえた UTF-8）を裏で読んで写しを持ち、打つのが止まったら
 //! 裏で今のテキストと比べて印にする。写しを持つのは、状態機械が「読めた」と言う間だけ（[`ChangeMarks::holds_base`]）。
@@ -15,7 +19,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope};
+use gpui_kit::base::input::{
+    GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
+    OverviewRulerDecorationCollection, OverviewRulerLane, Rope,
+};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{App, Context, Entity, Hsla, Task};
 use zz_core::app::change_marks::{
@@ -62,8 +69,12 @@ impl Palette {
 enum Strip {
     /// 帯がない（設定が OFF・差分の一覧）
     Released,
-    /// 帯の場所を取っている（印は collection の中。空でも場所を取る）
-    Reserved(GutterDecorationCollection),
+    /// 帯の場所を取っている（印は collection の中。`gutter` は空でも場所を取る）。`gutter` は行番号の左の帯、
+    /// `ruler` はスクロールバーの溝の上の帯（場所は取らない）。どちらにも同じ印を同じ順で入れる
+    Reserved {
+        gutter: GutterDecorationCollection,
+        ruler: OverviewRulerDecorationCollection,
+    },
 }
 
 /// 比べる相手をどう読むか（画面のスレッドで決め、読むのは裏で）
@@ -165,9 +176,9 @@ impl ChangeMarksView {
             return;
         }
         let starts = match &self.strip {
-            Strip::Reserved(strip) => change_starts(
+            Strip::Reserved { gutter, .. } => change_starts(
                 &RopeText(self.editor.read(cx).text()),
-                &strip.get_ranges(cx),
+                &gutter.get_ranges(cx),
             ),
             Strip::Released => Vec::new(),
         };
@@ -262,23 +273,25 @@ impl ChangeMarksView {
         for effect in effects {
             match effect {
                 ChangeMarksEffect::ReserveStrip => {
-                    let strip = self.editor.update(cx, |state, cx| {
-                        state.create_gutter_decorations_collection(Vec::new(), cx)
+                    self.strip = self.editor.update(cx, |state, cx| Strip::Reserved {
+                        gutter: state.create_gutter_decorations_collection(Vec::new(), cx),
+                        ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                     });
-                    self.strip = Strip::Reserved(strip);
                 }
                 ChangeMarksEffect::ReleaseStrip => {
-                    if let Strip::Reserved(strip) =
+                    if let Strip::Reserved { gutter, ruler } =
                         std::mem::replace(&mut self.strip, Strip::Released)
                     {
-                        // 放さないと、collection を捨てても帯が残る
-                        strip.dispose(cx);
+                        // 放さないと、collection を捨てても帯と印が残る
+                        gutter.dispose(cx);
+                        ruler.dispose(cx);
                     }
                     self.forget();
                 }
                 ChangeMarksEffect::Clear => {
-                    if let Strip::Reserved(strip) = &self.strip {
-                        strip.clear(cx);
+                    if let Strip::Reserved { gutter, ruler } = &self.strip {
+                        gutter.clear(cx);
+                        ruler.clear(cx);
                     }
                     self.forget();
                 }
@@ -443,36 +456,61 @@ impl ChangeMarksView {
         }));
     }
 
-    /// 帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから）
+    /// 左右の帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから。右の帯はレーン `Left`）
     fn show(&mut self, marks: &[ChangeMark], cx: &mut Context<DocumentView>) {
-        let Strip::Reserved(strip) = &self.strip else {
+        let Strip::Reserved { gutter, ruler } = &self.strip else {
             return;
         };
         // 帯を放していた間・何も出していない間に配色が変わっていても、今の配色で出す
         let palette = Palette::current(cx);
         self.palette = palette;
-        let decorations = {
+        let (in_gutter, on_ruler): (Vec<_>, Vec<_>) = {
             let text = RopeText(self.editor.read(cx).text());
             marks
                 .iter()
-                .map(|mark| GutterDecoration::new(mark.bytes(&text)).with_color(palette.of(mark)))
-                .collect()
+                .map(|mark| {
+                    let (range, color) = (mark.bytes(&text), palette.of(mark));
+                    (
+                        GutterDecoration::new(range.clone()).with_color(color),
+                        // 色を渡さないと本文の文字の色になる
+                        OverviewRulerDecoration::new(range)
+                            .with_lane(OverviewRulerLane::Left)
+                            .with_color(color),
+                    )
+                })
+                .unzip()
         };
-        strip.set(decorations, cx);
+        gutter.set(in_gutter, cx);
+        ruler.set(on_ruler, cx);
     }
 
     /// 帯の場所を取っているか（テストで確かめる）
     #[cfg(test)]
     pub(super) fn has_strip(&self) -> bool {
-        matches!(self.strip, Strip::Reserved(_))
+        matches!(self.strip, Strip::Reserved { .. })
     }
 
-    /// 帯の印の範囲（エディタコンポーネントが編集に追従させた今の範囲。帯がなければ空。テストで確かめる）
+    /// 左の帯の印の範囲（エディタコンポーネントが編集に追従させた今の範囲。帯がなければ空。テストで確かめる）
     #[cfg(test)]
     pub(super) fn ranges(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         match &self.strip {
-            Strip::Reserved(strip) => strip.get_ranges(cx),
+            Strip::Reserved { gutter, .. } => gutter.get_ranges(cx),
             Strip::Released => Vec::new(),
+        }
+    }
+
+    /// 右の帯（スクロールバーの溝）の印の範囲（左の帯と同じく、編集に追従させた今の範囲。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn ruler_ranges(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.ruler().map_or_default(|ruler| ruler.get_ranges(cx))
+    }
+
+    /// 右の帯の collection の写し（帯を放したあとも、上流に印が残っていないかを読むため。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn ruler(&self) -> Option<OverviewRulerDecorationCollection> {
+        match &self.strip {
+            Strip::Reserved { ruler, .. } => Some(ruler.clone()),
+            Strip::Released => None,
         }
     }
 
