@@ -265,8 +265,19 @@ mod tests {
         found
     }
 
+    /// ほかのクリップボードへ書く語（Linux の primary selection・macOS の検索用のペーストボード）。期限で消す
+    /// 道がないので、0 のままであること
+    const OTHER_BOARDS: [&str; 2] = ["write_to_primary", "write_to_find_pasteboard"];
+
     /// zz がクリップボードへ書く所は、どれも書いた直後に書いたことを知らせる（機微なタブから写したものの期限に
-    /// 漏れを作らない）。新しく書く所を足したら、知らせも足す
+    /// 漏れを作らない）。新しく書く所を足したら、知らせも足す。
+    ///
+    /// 見ていないこと:
+    /// - 知らせは「書いた行のあと {WITHIN} 行の内にある」ことだけを見る。同じ枝の中か、書いたときに必ず通るかは
+    ///   見ない（書く前の `return` や、別の枝の知らせでも通る）
+    /// - `src/host*` は除く（外界の口。空にするだけ）。そこに写す口を足しても落ちない
+    /// - 上流のクレート（エディタコンポーネント・入力欄）の中で書く所は読まない。根で Copy・Cut のアクションを見る
+    ///   ことに頼るので、上流が別のアクションや別の道（右クリックのメニュー・ドラッグ）で書くようになっても落ちない
     #[test]
     fn every_clipboard_write_is_reported() {
         let writes = writes();
@@ -277,5 +288,16 @@ mod tests {
         );
         // 拾えていること（Vim のヤンク・表のコピー・プレビューのコピー・差分の一覧のコピー・パスを写す）
         assert_eq!(writes.len(), 5, "{writes:?}");
+        let mut files = Vec::new();
+        rust_files(Path::new("src"), &mut files);
+        // こちらは `src/host*` も見る
+        let others: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                let code = code_only(&fs::read_to_string(path).unwrap());
+                OTHER_BOARDS.iter().any(|word| code.contains(word))
+            })
+            .collect();
+        assert!(others.is_empty(), "{OTHER_BOARDS:?}: {others:?}");
     }
 }
