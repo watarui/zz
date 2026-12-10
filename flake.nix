@@ -31,6 +31,11 @@
 
       toolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
+      # devShell の Rust: `rust-toolchain.toml` の版に、カバレッジを測るのに要る `llvm-tools` を足したもの。
+      # **`rust-toolchain.toml` は触らない**（あのファイルは macOS の rustup も読むので、足すと手元の
+      # toolchain に余分な部品を取らせることになる。カバレッジを測るのは devShell と CI の夜の仕事だけ）
+      devToolchain = pkgs: (toolchain pkgs).override { extensions = [ "llvm-tools" ]; };
+
       # ビルド時にリンクするもの（フォント・キー配列・Wayland / X11）
       buildLibs =
         pkgs: with pkgs; [
@@ -130,13 +135,44 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            (toolchain pkgs)
+            (devToolchain pkgs)
             pkgs.pkg-config
+            # テストがどの行を通っているかを測る（`cargo llvm-cov`。CI の夜の仕事と同じ道具）
+            pkgs.cargo-llvm-cov
+            # zz が外界に出す口（`git`・`ps`）と、Linux の配布物（`cargo xtask dist` の `nix build`）。
+            # 手元に何が入っているかに関わらず、devShell の中では同じものを使う
+            pkgs.git
+            pkgs.procps
+            pkgs.nix
+            # 差分テストの基準と、手で確かめるときの `nvim` を同じ 1 つにする（下の PATH の決まりと合わせて、
+            # `$ZZ_NVIM_BIN` と `nvim` の版が食い違う余地をなくす）
+            (nvim pkgs)
           ];
           buildInputs = buildLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
           # Neovim と比べる差分テスト（zz-core の against_nvim）が使う。zz の Vim は Neovim 0.13 を基準にする
           ZZ_NVIM_BIN = "${nvim pkgs}/bin/nvim";
+          # **devShell は外の道具を一切拾わない**: PATH を devShell が足した分（`/nix/store` の下）だけにする。
+          # 手元の `nvim`（0.12.7）を拾って、差分テストの基準（0.13.0）と版が食い違い、手で確かめた結果を
+          # 読み違えたことがあった（2026-12-11）。要る道具は上の `packages` に足す（入れ忘れは、その道具を
+          # 使う段がすぐ落ちるので分かる）
+          #
+          # 縮めるのは `nix develop` で動かすとき（検証・ビルド・テスト・CI）だけ。**direnv では縮めない**
+          # （`use flake` は利用者の対話シェルに devShell を被せる使い方なので、縮めるとプロジェクトの
+          # フォルダに入った途端、手元の道具が全部消えてしまう。direnv は `.envrc` を読む間だけ
+          # `DIRENV_IN_ENVRC` を立てる）
+          shellHook = ''
+            if [ -z "''${DIRENV_IN_ENVRC:-}" ]; then
+              in_store=""
+              IFS=':' read -ra dirs <<< "$PATH"
+              for dir in "''${dirs[@]}"; do
+                case "$dir" in
+                  /nix/store/*) in_store="''${in_store:+$in_store:}$dir" ;;
+                esac
+              done
+              export PATH="$in_store"
+            fi
+          '';
         };
       });
 
