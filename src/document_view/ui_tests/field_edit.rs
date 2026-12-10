@@ -316,6 +316,25 @@ fn clicking_the_body_closes_the_input(cx: &mut TestAppContext) {
     assert_eq!(value(&view, cx), "");
 }
 
+/// ウインドウがほかのアプリの後ろへ回っても閉じない。戻ると、打ちかけの値のままフォーカスが入力欄にあり、続けて
+/// 打って確定できる
+#[gpui_kit::test]
+fn leaving_the_window_keeps_the_input_and_its_value(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    keys(cx, AMOUNT);
+    keys(cx, "<space>e<bs>");
+    cx.deactivate_window();
+    assert!(is_open(&view, cx));
+    assert_eq!(value(&view, cx), "1");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(is_open(&view, cx));
+    assert!(input_focused(&view, cx));
+    keys(cx, "5<enter>");
+    assert!(!is_open(&view, cx));
+    assert_eq!(text(&view, cx), TEXT.replacen("0012", "0015", 1));
+}
+
 /// Insert モードで打っている途中に開いて確定すると、確定は打った分とも、あとで打つ分とも別の元に戻す段になる
 /// （確定のあとは Insert モードのまま、カーソルは項目の頭）
 #[gpui_kit::test]

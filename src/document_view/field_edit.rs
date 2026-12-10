@@ -70,6 +70,9 @@ impl FieldEditView {
                     );
                 }
                 // 閉じていれば何も起きない（確定して本文へフォーカスを戻したときも、ここへ来る）
+                // ウインドウがほかのアプリの後ろへ回ったときも、フォーカスが外れたと届く。そのときは閉じない
+                // （戻ればフォーカスは入力欄に戻り、打ちかけの値のまま続けられる）
+                InputEvent::Blur if !window.is_window_active() => {}
                 InputEvent::Blur => this.send_field_edit(FieldEditEvent::Cancelled, window, cx),
                 // 右の残りの桁を描き直す
                 InputEvent::Change => cx.notify(),
