@@ -131,6 +131,24 @@ fn a_waiting_giver_returns_with_the_answer() {
     }
 }
 
+/// 受け口が `ok` のすぐあとに返事を書いて切っても（開けないファイルの `unopened` など）、渡し役は返事を読む。
+/// macOS は、相手が切ったソケットの期限を変えようとすると `EINVAL` を返す（読むのはできる）
+#[test]
+fn an_answer_right_after_ok_is_read_even_if_the_listener_hangs_up() {
+    let folder = Folder::new("quick");
+    let Listening::Open(_claim) = Claim::take(&folder.0, |arrival| {
+        arrival.answer.send(WaitOutcome::Unopened);
+    }) else {
+        unreachable!("the folder is free to listen in");
+    };
+    for _ in 0..50 {
+        assert_eq!(
+            deliver(&folder.0, &handoff(Wait::UntilClosed, &["/w/a"])),
+            Ok(Given::Failed(Failure::Unopened))
+        );
+    }
+}
+
 /// 版の違う頼み・壊れた行は `refused` を返して切り、受け口は次の頼みを待ち続ける
 #[test]
 fn another_version_and_broken_lines_are_refused_and_the_listener_goes_on() {

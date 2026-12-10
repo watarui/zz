@@ -189,10 +189,9 @@ fn hand_over(stream: &UnixStream, handoff: &Handoff) -> Given {
     match handoff.wait {
         Wait::No => Given::Done,
         Wait::UntilClosed => {
-            // タブを閉じるまで（期限なし）
-            if stream.set_read_timeout(None).is_err() {
-                return Given::Failed(Failure::Cut);
-            }
+            // タブを閉じるまで（期限なし）。期限を外せなくても読む: macOS は、受け口が返事を書いて切ったあとの
+            // ソケットには `EINVAL` を返すが、書かれた返事は読める（ほかのわけで外せなければ、今の期限で切れる）
+            let _ = stream.set_read_timeout(None);
             match read_reply(&mut reader) {
                 Some(Reply::Done(WaitOutcome::Closed)) => Given::Done,
                 Some(Reply::Done(WaitOutcome::Unopened)) => Given::Failed(Failure::Unopened),
