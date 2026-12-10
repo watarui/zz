@@ -583,6 +583,21 @@ fn panic_place(location: Option<&std::panic::Location<'_>>) -> String {
     )
 }
 
+/// ログの 1 行。機微なタブが開いている間（`sensitive_open`）は、出どころが zz でない行（依存の crate の警告・誤り）の
+/// 文を書かず、重さと出どころだけにする（依存の文は、描こうとした本文やドロップしたパスをそのまま引くことがあり、
+/// 利用者の文字の伏せ（`zz_core::user_text`）も [`file_value`] の伏せも通らない）。開いていない間は、診断に要るのでそのまま書く
+fn line_of(elapsed: f64, record: &Record<'_>, sensitive_open: bool) -> String {
+    let target = record.target();
+    if sensitive_open && !target.starts_with(OWN_TARGET) {
+        return format!("{elapsed:>10.3} {:<5} {target}: <hidden>\n", record.level());
+    }
+    format!(
+        "{elapsed:>10.3} {:<5} {target}: {}\n",
+        record.level(),
+        record.args()
+    )
+}
+
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         metadata.level() <= log::max_level()
@@ -593,12 +608,10 @@ impl Log for FileLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let line = format!(
-            "{:>10.3} {:<5} {}: {}\n",
+        let line = line_of(
             self.started.elapsed().as_secs_f64(),
-            record.level(),
-            record.target(),
-            record.args()
+            record,
+            sensitive_open(),
         );
         // ほかのスレッドがログを書いている途中で落ちても、書けるなら書く
         let mut sink = match self.sink.lock() {
@@ -694,6 +707,57 @@ mod tests {
         // それより古いものは残らない
         assert_eq!(read(KEEP + 1), None);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP as usize + 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 機微なタブが開いている間は、依存の crate の行（`tracing` が `log` へ流す警告など）の文を書かず、重さと出どころ
+    /// だけにする。zz の行と、開いていない間の依存の行は、今までどおり文も書く。本物の [`FileLogger`] に書かせて読む
+    #[test]
+    fn a_dependency_line_is_hidden_while_a_sensitive_tab_is_open() {
+        // 細かさの上限をテストの決まり（`trace` のまま）にしておく（受け口の `enabled` が上限を見る）
+        crate::test_support::capture_log(|| ());
+        let dir = temp_dir("dependency");
+        let logger = FileLogger {
+            started: Instant::now(),
+            sink: Mutex::new(Sink {
+                file: rotate_and_open(&dir).unwrap(),
+                dir: dir.clone(),
+                written: 0,
+            }),
+        };
+        let write = |target: &str, text: &str| {
+            logger.log(
+                &Record::builder()
+                    .level(Level::Warn)
+                    .target(target)
+                    .args(format_args!("{text}"))
+                    .build(),
+            );
+        };
+        let dependency = "gpui_base::text::format::markdown";
+        set_sensitive_open(true);
+        write(dependency, "unsupported inline html tag: ZZSECRET");
+        write("zz::document_view", "app.kept reason=fixed");
+        write("zz_core::app", "core.kept reason=fixed");
+        set_sensitive_open(false);
+        write(dependency, "unsupported inline html tag: shown");
+        let written = std::fs::read_to_string(dir.join(CURRENT)).unwrap();
+        let lines: Vec<&str> = written
+            .lines()
+            .map(|line| {
+                let line = line.trim_start();
+                line.split_once(' ').map_or(line, |(_, rest)| rest)
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "WARN  gpui_base::text::format::markdown: <hidden>",
+                "WARN  zz::document_view: app.kept reason=fixed",
+                "WARN  zz_core::app: core.kept reason=fixed",
+                "WARN  gpui_base::text::format::markdown: unsupported inline html tag: shown",
+            ]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
