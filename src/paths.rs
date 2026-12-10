@@ -83,16 +83,16 @@ pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
         || resolved(path).is_some_and(|real| languages.detect_path(&real).is_sensitive())
 }
 
-/// シンボリックリンクを解いたパス（`/` 区切りの字。`std::fs::canonicalize`）。解けなければ（無いファイル・読む
-/// 許しのないフォルダ）`None` で、字面だけで当てる。
+/// シンボリックリンクを解いたパス（`/` 区切りの字。`std::fs::canonicalize`）。まだ無いファイルは、あるところ
+/// までの祖先を解いて残りの成分を継ぎ足す（[`zz_core::real_path::resolved`]。リンクのフォルダの下の、まだ無い
+/// ファイルも本当の置き場で当てるため）。どの祖先も解けなければ（読む許しのないフォルダなど）`None` で、
+/// 字面だけで当てる。
 ///
-/// ファイルシステムに問うので、ファイルを開く・読む・保存する所（どのみちそのファイルに触る）と、その行のログと、
-/// 引数の判定だけで使う（機微な定義があって、字面で当たらないときだけ）。設定を読み直す・タブを戻すたびの引き
-/// 直しでは使わない（開いているタブの数だけ問い、遅いネットワークのフォルダで止まらないよう）。開いたときに付いた
-/// 守りは下がらない（`zz_core::app::document` の `detected_sensitive`）
+/// ファイルシステムに問うので、機微な定義があって、字面で当たらないときだけ使う（その判断は [`matches_sensitive`]
+/// と `crate::languages` の当て方）。開いたときに付いた守りは下がらない
+/// （`zz_core::app::document` の `detected_sensitive`）
 pub fn resolved(path: &Path) -> Option<String> {
-    std::fs::canonicalize(path)
-        .ok()
+    zz_core::real_path::resolved(path, |path| std::fs::canonicalize(path).ok())
         .map(|path| path.to_string_lossy().into_owned())
 }
 
@@ -128,6 +128,27 @@ pub fn resolve(name: &str, base: &Path, home: Option<&Path>) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// 空の一時フォルダ（テストごとに別の名前）
+    fn temporary_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-paths-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `name` のフォルダの下の何にでも当たる、作り話の機微な定義（ほかのテストに当たらないよう、フォルダの
+    /// 名前にプロセスの番号を入れる）
+    fn under_folder(name: &str) -> Languages {
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(&format!(
+                "name = \"Sample Vault\"\npaths = [\"{name}/*\"]\nsensitive = true\n"
+            ))
+            .unwrap(),
+        );
+        languages
+    }
+
     /// 絶対パスにできないパスは、機微な定義が 1 つでもあれば機微とみなす（空のパスで確かめる。今のフォルダが
     /// 消えている中の相対パスも、同じく `std::path::absolute` が誤りを返す）。絶対パスにできれば、当たるときだけ
     #[test]
@@ -147,14 +168,41 @@ mod tests {
         assert!(!matches_sensitive(&languages, Path::new("a.txt")));
     }
 
-    /// 字面で当たらなくても、シンボリックリンクを解いたパスが機微な定義に当たれば機微。無いファイル（解けない）は
-    /// 字面だけで当て、止まらない
+    /// リンクのフォルダの下の、まだ無いファイルも、本当の置き場（リンクの先）で `paths` の定義に当てる。
+    /// まるごとは解けないので、あるところまでの祖先を解いて残りの成分を継ぎ足す（[`resolved`]）
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_under_a_linked_folder_counts_as_sensitive() {
+        let dir = temporary_dir("missing-under-link");
+        let folder = format!("zzvault-{}", std::process::id());
+        let secrets = dir.join(&folder);
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::os::unix::fs::symlink(&secrets, dir.join("link")).unwrap();
+        let languages = under_folder(&folder);
+        // 字面では当たらない（成分に機微なフォルダの名前がない）
+        let missing = dir.join("link").join("new.csv");
+        assert!(
+            !languages
+                .detect_path(&missing.to_string_lossy())
+                .is_sensitive()
+        );
+        assert!(matches_sensitive(&languages, &missing));
+        // もうあるファイルも、リンクでないフォルダの下の、まだ無いファイルは当たらない
+        std::fs::write(secrets.join("real.csv"), "x").unwrap();
+        assert!(matches_sensitive(
+            &languages,
+            &dir.join("link").join("real.csv")
+        ));
+        assert!(!matches_sensitive(&languages, &dir.join("plain.csv")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 字面で当たらなくても、シンボリックリンクを解いたパスが機微な定義に当たれば機微。まだ無いファイルは、
+    /// あるフォルダの下にあれば解け（[`resolved`]）、当たらなければ機微でない
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_sensitive_file_counts_as_sensitive() {
-        let dir = std::env::temp_dir().join(format!("zz-paths-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temporary_dir("link");
         std::fs::write(dir.join("real.zzsecret"), "x").unwrap();
         std::os::unix::fs::symlink(dir.join("real.zzsecret"), dir.join("link.txt")).unwrap();
         std::fs::write(dir.join("plain.txt"), "x").unwrap();
@@ -168,7 +216,14 @@ mod tests {
         assert!(matches_sensitive(&languages, &dir.join("link.txt")));
         assert!(!matches_sensitive(&languages, &dir.join("plain.txt")));
         assert!(!matches_sensitive(&languages, &dir.join("gone.txt")));
-        assert_eq!(resolved(&dir.join("gone.txt")), None);
+        // まだ無いファイルは、あるフォルダ（ここでは一時フォルダ）まで解いて名前を継ぎ足す。リンクのない所の
+        // 絶対パスは、根まで解いても字面のまま（当たり方は変わらない）
+        let real = resolved(&dir.join("gone.txt")).unwrap();
+        assert!(real.ends_with("/gone.txt"), "{real}");
+        assert_eq!(
+            resolved(Path::new("/gone/gone.txt")).as_deref(),
+            Some("/gone/gone.txt")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

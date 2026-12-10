@@ -16,9 +16,17 @@ const LAYERS: &[&[&str]] = &[
     // 利用者の文字を包む型（ほかのモジュールを使わない。Event と Effect の欄に使うので、どの層からも使えるよう一番下に置く）
     &["user_text"],
     // 土台（利用者の文字の型だけを使う）。`mode` はステータスバーに出すモード（外からは `vim::ModeKind`）、
-    // `key` は Vim と表が共に使うキーの語彙
+    // `key` は Vim と表が共に使うキーの語彙、`real_path` はリンクを解いたパスの組み立て
     &[
-        "text", "encoding", "i18n", "mode", "jsonc", "metrics", "env_path", "key",
+        "text",
+        "encoding",
+        "i18n",
+        "mode",
+        "jsonc",
+        "metrics",
+        "env_path",
+        "key",
+        "real_path",
     ],
     // アプリの操作の識別子（`key` と `i18n` だけを使う）
     &["command"],

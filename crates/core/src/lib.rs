@@ -16,6 +16,7 @@ pub mod layout;
 pub mod metrics;
 mod mode;
 pub mod pattern;
+pub mod real_path;
 pub mod records;
 pub mod sheet;
 pub mod syntax;

@@ -241,6 +241,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// リンクのフォルダの下の、まだ無いファイル（`~/link/new.dat`）も、本当の置き場で機微な定義に当てる
+    /// （[`detect`] = 開く・読み直す、[`detect_path_resolving`] = 保存する・タブを引き直す。どちらも同じ解き方）。
+    /// 定義のフォルダの名前は、ほかのテストに当たらないもの
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_under_a_linked_folder_detects_the_sensitive_language() {
+        let folder = format!("zzvault-{}", std::process::id());
+        keep_for_tests(
+            LanguageDefinition::parse(&format!(
+                "name = \"Sample Vault\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
+            ))
+            .unwrap(),
+        );
+        let dir = temporary_dir("missing-under-link");
+        std::fs::create_dir_all(dir.join(&folder)).unwrap();
+        std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).unwrap();
+        let missing = dir.join("link").join("new.dat");
+        assert_eq!(detect(&missing, "").name(), "Sample Vault");
+        assert_eq!(detect_path_resolving(&missing).name(), "Sample Vault");
+        assert!(!detect_path(&missing).is_sensitive());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     const LOG: &str = r#"
 name = "Log"
 extensions = ["log"]
