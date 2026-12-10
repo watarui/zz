@@ -1,0 +1,158 @@
+//! ターミナル版のモジュールの層（依存の向き）を、ソースを読んで確かめる（Core と GUI の層のテストと同じ読み方:
+//! `zz_core::layering`）。
+//!
+//! 純粋なモジュール（[`PURE`]）は IO も時計も持たない: 外界（ファイル・プロセス・環境変数・時計）と端末の入出力・
+//! 描画のライブラリを名指しせず（[`FORBIDDEN`]）、`crate::…` では純粋なモジュールだけを使う。外界に触るのは
+//! Shell のモジュール（[`SHELL`]）と、crate の根の `main.rs`（ここでは見ない）。
+//!
+//! 見るのは製品のコードだけ（`#[cfg(test)]` を付けたテストのコードは除く）。モジュールのファイルは `mod name;` の
+//! 宣言をたどって集める。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zz_core::layering::{code_only, crate_references, declared_modules, paths, without_test_items};
+
+/// 純粋なモジュール（IO も時計も持たない）
+const PURE: &[&str] = &["keys", "rope"];
+
+/// 外界に触るモジュール（Shell）
+const SHELL: &[&str] = &["host"];
+
+/// 純粋なモジュールが名指ししないもの（パスの頭）: ファイル・プロセス・環境変数・時計、端末の入出力、描画
+const FORBIDDEN: &[&[&str]] = &[
+    &["std", "fs"],
+    &["std", "process"],
+    &["std", "env"],
+    &["std", "time", "Instant"],
+    &["std", "time", "SystemTime"],
+    &["crossterm", "terminal"],
+    &["crossterm", "execute"],
+    &["crossterm", "queue"],
+    &["crossterm", "cursor"],
+    &["crossterm", "event", "poll"],
+    &["crossterm", "event", "read"],
+    &["ratatui"],
+];
+
+fn src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+/// テストのコードを除いたコード
+fn production_code(file: &Path) -> String {
+    without_test_items(&code_only(&fs::read_to_string(file).unwrap()))
+}
+
+/// モジュールの製品のファイル（`name.rs` と、そこから `mod` の宣言でたどれるもの。テストのモジュールは除く）
+fn files_of(module: &str) -> Vec<PathBuf> {
+    let src = src();
+    let mut files = Vec::new();
+    let mut pending = vec![src.join(format!("{module}.rs"))];
+    while let Some(file) = pending.pop() {
+        let dir = file.with_extension("");
+        for child in declared_modules(&production_code(&file)) {
+            let flat = dir.join(format!("{child}.rs"));
+            pending.push(if flat.is_file() {
+                flat
+            } else {
+                dir.join(&child).join("mod.rs")
+            });
+        }
+        files.push(file);
+    }
+    files
+}
+
+/// コードのうち、名指ししないものを名指しした所（`行: パス`）
+fn forbidden_paths(code: &str) -> Vec<String> {
+    paths(code)
+        .into_iter()
+        .filter(|path| {
+            FORBIDDEN.iter().any(|head| {
+                head.len() <= path.segments.len()
+                    && head.iter().zip(&path.segments).all(|(a, b)| a == b)
+            })
+        })
+        .map(|path| format!("{}: {}", path.line, path.segments.join("::")))
+        .collect()
+}
+
+#[test]
+fn every_module_is_either_pure_or_shell() {
+    let mut declared = declared_modules(&production_code(&src().join("main.rs")));
+    declared.sort();
+    let mut layered: Vec<String> = PURE
+        .iter()
+        .chain(SHELL)
+        .map(|&module| module.to_string())
+        .collect();
+    layered.sort();
+    assert_eq!(
+        declared, layered,
+        "main.rs のモジュールを PURE か SHELL のどちらか 1 か所に置く（テストのモジュールは置かない）"
+    );
+}
+
+#[test]
+fn pure_modules_do_not_reach_the_outside() {
+    let mut violations = Vec::new();
+    let mut checked = 0;
+    for &module in PURE {
+        for file in files_of(module) {
+            let code = production_code(&file);
+            let name = file
+                .strip_prefix(src())
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            checked += paths(&code).len();
+            violations.extend(
+                forbidden_paths(&code)
+                    .into_iter()
+                    .map(|found| format!("{name}:{found}")),
+            );
+            violations.extend(
+                crate_references(&code)
+                    .into_iter()
+                    .filter(|(_, used)| !PURE.contains(&used.as_str()))
+                    .map(|(line, used)| format!("{name}:{line}: {module} → {used}")),
+            );
+        }
+    }
+    assert!(checked > 10, "パスを拾えていない（{checked} 件）");
+    assert!(
+        violations.is_empty(),
+        "純粋なモジュールは外界・端末・描画を名指しせず、純粋なモジュールだけを使う:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// 名指しの見張りは、まとめて書いたもの・式の中のものも拾い、コメント・文字列・テストのコードは拾わない
+#[test]
+fn the_watch_finds_outside_names_only_in_production_code() {
+    let source = r#"
+use std::{fs, path::Path};
+use crossterm::event::{KeyEvent, poll};
+// std::process::exit(1)
+fn size() -> u16 {
+    let _ = "ratatui::Frame";
+    std::env::var("A").ok();
+    ratatui::layout::Rect::default().width
+}
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+}
+"#;
+    let found = forbidden_paths(&without_test_items(&code_only(source)));
+    assert_eq!(
+        found,
+        [
+            "2: std::fs",
+            "3: crossterm::event::poll",
+            "7: std::env::var",
+            "8: ratatui::layout::Rect::default",
+        ]
+    );
+}

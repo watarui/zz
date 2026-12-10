@@ -1,0 +1,22 @@
+[package]
+name = "zz-tui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "zz のターミナル版（端末の中で 1 つのファイルを編集する。GPUI に依存しない）"
+
+[dependencies]
+# 端末の入出力（キーのイベント）
+crossterm = "0.29.0"
+# テキストを持つ Rope（GUI の上流と同じ版。行は LF で数える）
+ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
+zz-core = { path = "../core" }
+
+[dev-dependencies]
+# 層のテストが、Core のソースの読み方（`layering`）を使う
+zz-core = { path = "../core", features = ["test-support"] }
+# プロパティテスト（法則・不変条件をランダムな入力で確かめる。Core と同じ版）
+proptest = "1.12.0"
+
+[lints]
+workspace = true
