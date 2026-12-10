@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::{GraphemeWrap, HeadlessEditor, Screen, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::history::SavedLines;
+use crate::text::history::{Revision, SavedLines};
 use crate::text::{StringText, TextSource as _};
 use crate::vim::harness::FixedWidth;
 use crate::vim::{
@@ -565,6 +565,85 @@ fn pasting_on_a_screen_reveals_the_cursor() {
     assert_eq!(pasted.taken, Taken::Editor);
     assert_eq!(cursor_line(&editor), 30);
     assert!(cursor_shown(&editor, &screen));
+}
+
+// MARK: 保存の前後
+
+/// GUI の保存と同じ順で、終わりに改行を足して保存したことにする（段を切る → 書く → 足す → 段を切る）。保存した版を返す
+fn save_adding_final_newline(editor: &mut HeadlessEditor<StringText>) -> Revision {
+    editor.seal();
+    editor.append_final_newline();
+    editor.seal()
+}
+
+/// 保存で足した終わりの改行は、前の編集と別の 1 段。足しても、元に戻しても、やり直しても、カーソルは動かない。
+/// 保存した版は足した改行まで入れた版で、戻すと保存していない変更になる
+#[test]
+fn the_added_final_newline_is_one_step_that_keeps_the_cursor() {
+    let mut editor = editor("ab\ncd");
+    keys(&mut editor, "jxggl");
+    let saved = save_adding_final_newline(&mut editor);
+    let state = |editor: &HeadlessEditor<StringText>| {
+        (editor.text.as_str().to_owned(), editor.selection.clone())
+    };
+    assert_eq!(state(&editor), ("ab\nd\n".into(), 1..1));
+    assert_eq!(editor.revision(), saved);
+    keys(&mut editor, "u");
+    assert_eq!(state(&editor), ("ab\nd".into(), 1..1));
+    assert_ne!(editor.revision(), saved);
+    keys(&mut editor, "<C-r>");
+    assert_eq!(state(&editor), ("ab\nd\n".into(), 1..1));
+    assert_eq!(editor.revision(), saved);
+    keys(&mut editor, "uu");
+    assert_eq!(state(&editor), ("ab\ncd".into(), 3..3));
+}
+
+/// 段を切ると、Vim の段のまとまりの外で続けて打った字（いまの打鍵にはない。Vim でないキーの割り当てを足したときの
+/// 分）も、切る前と後で別の段になる。返す版は今の版
+#[test]
+fn sealing_cuts_the_step_of_typing_outside_vim() {
+    let mut editor = editor("a");
+    editor.replace(1..1, "b");
+    let sealed = editor.seal();
+    assert_eq!(sealed, editor.revision());
+    editor.replace(2..2, "c");
+    keys(&mut editor, "u");
+    assert_eq!(editor.text.as_str(), "ab");
+    assert_eq!(editor.revision(), sealed);
+}
+
+/// Insert モードの途中で保存して足しても、打っている段と `.` で繰り返す入力は切らない（回数つきの `A` の回数も
+/// 保存の前後をつないだもの。足した改行は打っている段に入り、抜けてから `u` 1 回で入力ごと戻る）。行末で打って
+/// いたら、カーソルは足した改行の前に残る
+#[test]
+fn saving_while_typing_keeps_the_step_and_the_repeat() {
+    let mut editor = editor("x");
+    keys(&mut editor, "3Aab");
+    save_adding_final_newline(&mut editor);
+    assert_eq!(
+        (editor.text.as_str(), editor.selection.clone()),
+        ("xab\n", 3..3)
+    );
+    keys(&mut editor, "c<Esc>");
+    assert_eq!(editor.text.as_str(), "xabcabcabc\n");
+    keys(&mut editor, ".");
+    assert_eq!(editor.text.as_str(), "xabcabcabcabcabcabc\n");
+    keys(&mut editor, "uu");
+    assert_eq!(editor.text.as_str(), "x");
+}
+
+/// 空にしてから入れ直したテキストに足した改行は、最後の行の終わりの印になる（`G` は足した改行の前の行へ。
+/// Vim が行として数えていた終わりの空の行に付けたなら、その行へ）
+#[test]
+fn the_added_final_newline_ends_the_last_line() {
+    for (typed, expected, last) in [("ggdGix<Esc>", "x\n", 0), ("ggdGix<CR><Esc>", "x\n\n", 2)] {
+        let mut editor = editor("ab\n");
+        keys(&mut editor, typed);
+        save_adding_final_newline(&mut editor);
+        assert_eq!(editor.text.as_str(), expected, "{typed}");
+        keys(&mut editor, "G");
+        assert_eq!(editor.selection, last..last, "{typed}");
+    }
 }
 
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）

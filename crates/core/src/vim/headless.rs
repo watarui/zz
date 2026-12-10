@@ -241,6 +241,24 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.vim.set_settings(settings);
     }
 
+    /// 次の編集を、元に戻す新しい段にして（保存の前と後の打鍵を 1 段にまとめない）、今の版を返す。保存するときに
+    /// 書く前と、終わりの改行を足したあとに呼び、返った版を保存した版として覚える。打つモードの途中なら、入ってから
+    /// 抜けるまでの段はつないだまま（GUI の保存と同じ）
+    pub fn seal(&mut self) -> Revision {
+        self.history.seal();
+        self.history.revision()
+    }
+
+    /// 保存で書いたテキストにそろえて、終わりに改行を足す（足すかは呼ぶ側が決める）。編集として履歴に記録し、
+    /// 選択は動かさない（打っている途中なら、打っている段に入る）。終わりの空の行を行として覚えていたら、Vim は
+    /// 忘れる（足した改行が、その行の終わりの印になる）
+    pub fn append_final_newline(&mut self) {
+        let (selection, end) = (self.selection.clone(), self.text.len());
+        self.replace(end..end, "\n");
+        self.selection = selection;
+        self.vim.final_newline_added();
+    }
+
     /// 画面つきでキーを押す（製品の入口）。押す前に、画面から見えている範囲と折り返しを入れる。押したあと、
     /// スクロールの依頼（`Ctrl-E` `zt` など）を画面に当てて `requests` から除き、スクロールの依頼がなくて描く
     /// カーソルが動いたなら、上下に余白を空けて見せる
