@@ -241,6 +241,11 @@ impl ExCommand {
         let (name, after_name) = body.split_at(name_len);
         let argument = after_name.trim_matches(is_space);
         let bare = |command: Self| (argument.is_empty() || argument == "!").then_some(command);
+        // `:q!` `:qa!` を尋ねずに捨てる頼みにするのは、名前のすぐあとが `!` で、範囲がないときだけ（`:q !` は
+        // Neovim の E488、`:2,3q!` `:'<,'>q!` は E16 で何もしない。zz は `:q` `:qa` と同じく、失うものがあれば尋ねる）
+        let discards = after_name.trim_end_matches(is_space) == "!"
+            && explicit.is_none()
+            && lines.visual.is_none();
         // 書くコマンドの `!` は、読み取り専用のタブのファイルにも書く（`:w!` `:wq!` `:wa!`）
         let overwrite = || match argument {
             "" => Some(Overwrite::Guarded),
@@ -281,7 +286,7 @@ impl ExCommand {
             "wa" | "wall" => {
                 overwrite().map(|overwrite| Self::Tabs(TabRequest::WriteAll(overwrite)))
             }
-            "qa" | "qall" | "quita" | "quitall" if argument == "!" => {
+            "qa" | "qall" | "quita" | "quitall" if discards => {
                 Some(Self::Tabs(TabRequest::DiscardAll))
             }
             "qa" | "qall" | "quita" | "quitall" => bare(Self::Tabs(TabRequest::CloseAll)),
@@ -359,7 +364,7 @@ impl ExCommand {
                 Some(Self::Read { to, source })
             }
             "w" | "write" => overwrite().map(Self::Write),
-            "q" | "quit" if argument == "!" => Some(Self::Discard),
+            "q" | "quit" if discards => Some(Self::Discard),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
             "wq" => overwrite().map(Self::WriteQuit),
             "x" | "xit" => overwrite().map(Self::Exit),

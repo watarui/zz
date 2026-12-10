@@ -530,6 +530,30 @@ mod ex_command {
         // `:q!` `:qa!` は尋ねずに捨てて閉じる（`:q` `:qa` は、失うものがあれば Shell が尋ねる）
         assert!(run("|a", "q").others.ends_with(&[VimEffect::Close]));
         assert!(run("|a", "q!").others.ends_with(&[VimEffect::Discard]));
+        assert!(run("|a", "quit!").others.ends_with(&[VimEffect::Discard]));
+        assert!(
+            run("|a", "qall!")
+                .others
+                .ends_with(&[VimEffect::Tabs(TabRequest::DiscardAll)])
+        );
+        // 名前と `!` の間に空白・範囲つき（Neovim は E488・E16）と、`:close!` `:bd!` `:tabc!` は捨てない
+        // （`:q` と同じく、失うものがあれば Shell が尋ねる）
+        for command in ["q !", "1,2q!", "2q!", "close!", "bd!", "tabc!"] {
+            assert_eq!(
+                run("|a\nb\nc", command).others.last(),
+                Some(&VimEffect::Close),
+                ":{command}"
+            );
+        }
+        assert_eq!(
+            run("|a", "qa !").others.last(),
+            Some(&VimEffect::Tabs(TabRequest::CloseAll))
+        );
+        // Visual から開いた `:`（`:'<,'>q!`）も範囲つき
+        let mut vim = Harness::new("|a\nb");
+        vim.keys("V:");
+        vim.command_line("q!");
+        assert_eq!(vim.others.last(), Some(&VimEffect::Close));
         assert!(
             run("|a", "qa!")
                 .others
