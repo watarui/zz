@@ -17,7 +17,7 @@ use super::{
     act, input, open, open_path, open_with, session, tab_ids, untitled, wait_for_persist,
     without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, NewTab, SelectTab2};
+use crate::actions::{CloseTab, GoToFile, NewTab, SelectTab1, SelectTab2};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::{SessionTab, SessionText, TextFile, TextRef};
@@ -185,12 +185,8 @@ fn a_restored_sensitive_tab_is_opened_at_once_and_dropped(cx: &mut TestAppContex
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
 }
 
-/// 戻した機微なタブの本文を今は読めなければ、画面を作らずにセッションに書き続ける（外すと本文のファイルが消え、
-/// 中身を失う）
-#[gpui_kit::test]
-fn a_restored_sensitive_tab_that_cannot_be_read_stays_in_the_session(cx: &mut TestAppContext) {
-    let saved = "/data/session/o/2-1.txt";
-    let host = Arc::new(MemoryHost::default().with_session_text(saved, b"secret"));
+/// 本文のファイルを今は読めない、戻した機微なタブ（本文は `secret`。選んでいるのは無題のタブ 1）
+fn unreadable_sensitive_session(host: &MemoryHost, saved: &str) -> crate::session::Session {
     host.set_session_text_error(saved, Some(std::io::ErrorKind::PermissionDenied));
     let mut snapshot = untitled(2, "").snapshot;
     snapshot.language = sample_secret();
@@ -204,18 +200,67 @@ fn a_restored_sensitive_tab_that_cannot_be_read_stays_in_the_session(cx: &mut Te
         ))),
         ..untitled(2, "")
     };
-    let restored = session(vec![untitled(1, "memo"), secret], 1);
-    let (workspace, cx) = open(cx, &host, Some(restored));
-    assert!(is_deferred(&workspace, cx, 2));
-    let lines = capture_log(|| act(cx, NewTab));
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.text == "session.sensitive_tab_kept reason=unreadable"),
-        "{lines:?}"
+    session(vec![untitled(1, "memo"), secret], 1)
+}
+
+/// `sensitive_tab_kept` の行の数
+fn kept_lines(lines: &[crate::test_support::LogLine]) -> usize {
+    lines
+        .iter()
+        .filter(|line| line.text == "session.sensitive_tab_kept reason=unreadable")
+        .count()
+}
+
+/// 戻した機微なタブの本文を今は読めなければ、画面を作らずにセッションに書き続ける（外すと本文のファイルが消え、
+/// 中身を失う）。見直しはタブが替わるたび・打つたびに通るが、読めなかったタブを試すのは 1 回だけ（warn の行も
+/// 1 回）。定義を読み直したらもう 1 回試す。利用者が選べば、ふつうの道で読み、読めたらセッションから外れる
+#[gpui_kit::test]
+fn a_restored_sensitive_tab_that_cannot_be_read_stays_in_the_session(cx: &mut TestAppContext) {
+    let saved = "/data/session/o/2-1.txt";
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_session_text(saved, b"secret"),
     );
-    wait_for_persist(cx);
+    let restored = unreadable_sensitive_session(&host, saved);
+    let mut opened = None;
+    let mut lines =
+        capture_log(|| opened = Some(open_with(cx, &host, Some(restored), without_vim())));
+    let (workspace, cx) = opened.expect("the window is open");
+    assert!(is_deferred(&workspace, cx, 2));
+    assert_eq!(host.session_text_reads(saved), 1);
+    // タブを増やす・選ぶ・打つ・書き出す: どれも見直しを通るが、もう読まない
+    lines.extend(capture_log(|| {
+        act(cx, NewTab);
+        act(cx, SelectTab1);
+        input(cx, "x");
+        wait_for_persist(cx);
+    }));
+    assert_eq!(host.session_text_reads(saved), 1);
+    assert_eq!(kept_lines(&lines), 1, "{lines:?}");
     assert_eq!(session_tabs(&host).0, [1, 3, 2]);
+    // 定義を読み直したら、もう 1 回だけ試す
+    let reload = capture_log(|| {
+        host.write_config("");
+        super::reload_settings(cx);
+        input(cx, "y");
+        act(cx, NewTab);
+    });
+    assert_eq!(host.session_text_reads(saved), 2);
+    assert_eq!(kept_lines(&reload), 1, "{reload:?}");
+    assert!(is_deferred(&workspace, cx, 2));
+    // 利用者が選んだら、ふつうの道で読む（読めなければほかのタブを選んで知らせる）
+    act(cx, crate::actions::SelectLastTab);
+    assert_eq!(host.session_text_reads(saved), 3);
+    assert!(is_deferred(&workspace, cx, 2));
+    // 読めるようになってから選べば開き、次の書き出しでセッションから外れる
+    host.set_session_text_error(saved, None);
+    act(cx, crate::actions::SelectLastTab);
+    assert_eq!(host.session_text_reads(saved), 4);
+    assert!(!is_deferred(&workspace, cx, 2));
+    assert_eq!(shown_text(&workspace, cx, 2).as_deref(), Some("secret"));
+    wait_for_persist(cx);
+    assert!(!session_tabs(&host).0.contains(&2));
 }
 
 /// 機微なファイルは最近使ったファイルに足さない（開いたとき・開いているタブを選び直したとき・開いたまま書き出した

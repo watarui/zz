@@ -63,6 +63,20 @@ pub(super) struct Deferred {
     session_tab: SessionTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
     title: TabName,
+    /// 機微なタブとして、見直しで開こうとしたか
+    sensitive_opening: SensitiveOpening,
+}
+
+/// まだ画面を作っていない機微なタブを、見直し（`Workspace::review_sensitive`）で開こうとしたか。
+///
+/// 見直しはタブが替わるたび・打つたびに通るので、読めなかったタブを毎回読み直さない（読み込みも warn の行も
+/// 1 回だけ）。利用者が選べば、見直しとは別のふつうの道で読む。定義を読み直したら、もう 1 回試す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SensitiveOpening {
+    /// まだ試していない
+    Untried,
+    /// 試して読めなかった
+    Unreadable,
 }
 
 impl Deferred {
@@ -71,7 +85,22 @@ impl Deferred {
         let head = session_tab.text.as_ref().map(SessionText::head);
         let head = head.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
-        Self { session_tab, title }
+        Self {
+            session_tab,
+            title,
+            sensitive_opening: SensitiveOpening::Untried,
+        }
+    }
+
+    /// 機微なタブで、見直しでまだ開こうとしていないか（開こうとして読めなかったタブは `false`）
+    pub(super) fn awaits_sensitive_opening(&self) -> bool {
+        self.session_tab.snapshot.is_sensitive()
+            && self.sensitive_opening == SensitiveOpening::Untried
+    }
+
+    /// 見直しで開こうとして読めなかった（見直しからはもう試さない）
+    pub(super) fn sensitive_opening_failed(&mut self) {
+        self.sensitive_opening = SensitiveOpening::Unreadable;
     }
 
     /// 画面を作るための中身。ファイルにある本文はここで読む。ファイルを読み直すタブは、ディスクの印を今
@@ -212,12 +241,14 @@ impl Deferred {
     }
 
     /// 言語を、同じ名前の今の定義に差し替える（言語の定義を読み直したとき。画面を作っていないタブには
-    /// 設定が届かないので、ここで差し替えないと、機微かどうかが古い定義のままになる）。一覧になければそのまま
+    /// 設定が届かないので、ここで差し替えないと、機微かどうかが古い定義のままになる）。一覧になければそのまま。
+    /// 機微なタブとして開こうとして読めなかったタブも、もう 1 回試すことにする
     pub(super) fn refresh_language(&mut self, languages: &Languages) {
         let language = &mut self.session_tab.snapshot.language;
         if let Some(current) = languages.by_name(language.name()) {
             *language = current;
         }
+        self.sensitive_opening = SensitiveOpening::Untried;
     }
 }
 
