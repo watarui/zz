@@ -22,7 +22,7 @@ const PURE: &[&str] = &["keys", "picture", "rope"];
 const DRAW: &[&str] = &["widgets"];
 
 /// 外界に触るモジュール（Shell）
-const SHELL: &[&str] = &["host"];
+const SHELL: &[&str] = &["host", "terminal"];
 
 /// 描くモジュールだけが名指ししてよい、描画のライブラリの所（パスの頭）: セル・領域・見た目・描く部品の型
 const DRAWING: &[&[&str]] = &[

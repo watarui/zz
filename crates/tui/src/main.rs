@@ -2,12 +2,13 @@
 //!
 //! 作りは Functional Core / Imperative Shell。純粋な所（IO も時計も持たない）は、テキストを持つ [`rope`]・
 //! 端末のキーを写す [`keys`]・画面の絵を作る [`picture`]。絵を端末のセルに書くのは [`widgets`]。外界は [`host`]
-//! 越しに触る。層は `layering_tests` が見張る。
+//! 越しに触り、端末の入り切りは [`terminal`]。層は `layering_tests` が見張る。
 
 mod host;
 mod keys;
 mod picture;
 mod rope;
+mod terminal;
 mod widgets;
 
 #[cfg(test)]
