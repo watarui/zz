@@ -348,8 +348,9 @@ pub fn candidates(path: &Path) -> Vec<(PathBuf, Option<Position>)> {
     found
 }
 
-/// 末尾の `:数字` を切り離す（前が空なら `None`）
-fn split_number(text: &str) -> Option<(&str, usize)> {
+/// 末尾の `:数字` を切り離す（前が空なら `None`）。言語の定義に当てるときも同じ読み方をする
+/// （[`crate::syntax`] の機微な定義。無いファイルを `名前:行` で渡すと、名前そのままで開こうとするため）
+pub(crate) fn split_number(text: &str) -> Option<(&str, usize)> {
     let (before, digits) = text.rsplit_once(':')?;
     let number = number(digits)?;
     (!before.is_empty()).then_some((before, number))

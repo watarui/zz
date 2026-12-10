@@ -1015,6 +1015,31 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
     assert_not_logged_above_trace(&lines, "ZZSECRET");
 }
 
+/// 無いファイルを `名前:行` `名前:行:列` で渡すと、位置を取った名前のファイルもないので、名前そのままで開こうと
+/// する。位置を取った名前が機微な定義に当たれば、端末に出す文にもログにもパスを書かない（起動の引数・
+/// `--wait`・動いている zz への渡しは、どれもここを通る）
+#[gpui_kit::test]
+fn a_missing_argument_with_a_place_is_judged_without_the_place(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
+    let lines = capture_log(|| {
+        for path in [
+            "/w/ZZSECRETgone.zzsecret:120",
+            "/w/ZZSECRETgone.zzsecret:3:4",
+            "ZZSECRETgone.zzsecret:7",
+        ] {
+            assert_eq!(open_arguments(&workspace, cx, &[path]), hidden, "{path}");
+        }
+    });
+    assert_eq!(
+        open_failed(&lines),
+        ["file.open_failed name=<sensitive>"; 3]
+    );
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
+}
+
 /// 機微なタブで変更箇所の印を押すと、開いた差分のタブも機微として数える（ウインドウの題は `zz` だけ・ログの
 /// 切り替えは、元のタブを閉じても差分のタブがある間は続く）。押した・開いた・戻したの行には名前を書かない。
 /// パレットの「この変更を戻す」で戻せる

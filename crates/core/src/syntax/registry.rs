@@ -289,23 +289,26 @@ impl Languages {
             .cloned()
     }
 
-    /// パスから決める。`.` の成分は見ない。`..` を含むパスは、そのままの成分と、`..` を字の上で畳んだ成分の両方で
-    /// 当て、どちらかが機微な言語に当たればそれにする（シンボリックリンクはたどれないので、どちらが本当の置き場か
-    /// 決めない。機微が勝つ）。ほかは、そのままの成分で当てた言語
+    /// パスから決める。`.` の成分は見ない。そのままの成分で当てた言語にするが、ほかの読み方（[`readings`]:
+    /// `..` を字の上で畳んだ成分・名前の末尾の `:行` `:行:列` を取った名前）のどれかが機微な言語に当たれば、それに
+    /// する（シンボリックリンクはたどれないので、どちらが本当の置き場か決めない。無いファイルを `名前:行` で
+    /// 渡すと、Shell は名前そのままで開こうとする。どちらも機微が勝つ）
     fn find_by_path(&self, path: &str) -> Option<Language> {
         let components: Vec<&str> = path
             .split('/')
             .filter(|part| !part.is_empty() && *part != ".")
             .collect();
         let found = self.find_by_components(&components);
-        let folded = fold_parents(&components);
-        if folded == components || found.as_ref().is_some_and(Language::is_sensitive) {
+        if found.as_ref().is_some_and(Language::is_sensitive) {
             return found;
         }
-        match self.find_by_components(&folded) {
-            Some(language) if language.is_sensitive() => Some(language),
-            _ => found,
-        }
+        readings(&components)
+            .iter()
+            .find_map(|reading| {
+                self.find_by_components(reading)
+                    .filter(Language::is_sensitive)
+            })
+            .or(found)
     }
 
     /// `/` で分けた成分（空と `.` を除いたもの）から決める
@@ -391,6 +394,37 @@ fn extension_of(name: &str) -> Option<String> {
     let dot = name.rfind('.').filter(|&dot| dot > 0)?;
     let extension = &name[dot + 1..];
     (!extension.is_empty()).then(|| extension.to_lowercase())
+}
+
+/// パスの成分の、そのままでない読み方: `..` を字の上で畳んだ成分（[`fold_parents`]）と、そのままの成分・畳んだ
+/// 成分それぞれの名前から末尾の `:行` `:行:列` を取ったもの（[`crate::cli::candidates`] と同じ読み方）
+fn readings<'a>(components: &[&'a str]) -> Vec<Vec<&'a str>> {
+    let folded = fold_parents(components);
+    let mut bases = vec![components.to_vec()];
+    if folded != components {
+        bases.push(folded);
+    }
+    let mut readings = Vec::new();
+    for base in bases {
+        let Some((&name, folders)) = base.split_last() else {
+            continue;
+        };
+        let mut rest = name;
+        // `:行:列` まで（2 つまで）
+        for _ in 0..2 {
+            let Some((before, _)) = crate::cli::split_number(rest) else {
+                break;
+            };
+            let mut reading = folders.to_vec();
+            reading.push(before);
+            readings.push(reading);
+            rest = before;
+        }
+        if base != components {
+            readings.push(base);
+        }
+    }
+    readings
 }
 
 /// `..` の成分を、1 つ前の成分と字の上で打ち消す（頭の `..` は打ち消す相手がないので残す）
@@ -877,6 +911,42 @@ mod tests {
             languages.detect_path("/x/conf/./a.zzconf").name(),
             "Sample Conf"
         );
+    }
+
+    /// 無いファイルを `名前:行` `名前:行:列` で渡すと、Shell は名前そのままで開こうとする。末尾の位置を取った名前が
+    /// 機微な定義に当たれば機微にする（機微でない定義は、名前そのままで決める）
+    #[test]
+    fn sensitive_names_match_without_a_place() {
+        let mut languages = Languages::builtin();
+        for definition in [
+            "name = \"Sample One\"\nextensions = [\"one\"]\nsensitive = true\n",
+            "name = \"Sample Two\"\npaths = [\"dir/*.two\"]\nsensitive = true\n",
+            "name = \"Sample Conf\"\nextensions = [\"zzconf\"]\n",
+        ] {
+            languages.add(LanguageDefinition::parse(definition).unwrap());
+        }
+        let table = [
+            ("/x/a.one", true),
+            ("/x/a.one:120", true),
+            ("a.one:1:2", true),
+            ("/x/dir/a.two:3", true),
+            ("dir/sub/../a.two:3:4", true),
+            ("/x/other/a.two:3", false),
+            // 数字でない・空の位置と、3 つ目の位置は取らない（`cli::candidates` と同じ）
+            ("/x/a.one:x", false),
+            ("/x/a.one:", false),
+            ("/x/a.one:1:2:3", false),
+            ("/x/:12", false),
+        ];
+        for (path, sensitive) in table {
+            assert_eq!(
+                languages.detect_path(path).is_sensitive(),
+                sensitive,
+                "{path}"
+            );
+        }
+        assert!(languages.detect_path("/x/a.zzconf:12").is_plain());
+        assert_eq!(languages.detect_path("/x/a.one:12").name(), "Sample One");
     }
 
     #[test]
