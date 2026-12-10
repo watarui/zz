@@ -1935,6 +1935,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Selects only the empty line, as on any other empty line",
         "ほかの空の行と同じく、その空の行だけを選ぶ",
     ),
+    (
+        "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.",
+        "機微なタブは次の起動に残しません。保存していない変更は失われます。",
+    ),
     ("Sentence", "文"),
     ("Set a mark (after m)", "印を付ける（m のあと）"),
     ("Set a mark here", "ここに印を付ける"),

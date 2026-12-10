@@ -766,6 +766,12 @@ impl DocumentView {
             .close_check(&RopeText(self.editor.read(cx).text()))
     }
 
+    /// ウインドウを閉じる・終了する前に確かめるか（[`Document::quit_check`]。セッションに残るタブは確かめない）
+    pub fn quit_check(&self, cx: &App) -> CloseCheck {
+        self.document
+            .quit_check(&RopeText(self.editor.read(cx).text()))
+    }
+
     /// 次に起動したときのために保存しておく中身（付帯情報・テキスト・カーソルの位置）。
     /// テキストは無題のタブと保存していないファイルだけ。エディタコンポーネントの Rope の clone（O(1)）を渡し、
     /// 画面のスレッドでは全文を写さない（書くのは裏のスレッドで、塊ごとに流す）。

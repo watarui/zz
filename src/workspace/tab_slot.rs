@@ -103,6 +103,32 @@ impl Deferred {
         self.sensitive_opening = SensitiveOpening::Unreadable;
     }
 
+    /// タブを閉じる（`quitting` が偽）・ウインドウを閉じるか終了する（真）前に確かめるか。持っている本文の
+    /// 先頭で答える。先頭が空白だけでも、先頭が全部でない無題のタブは、残りに字があるかもしれないので確かめる
+    /// （終了のときは、セッションに残らない機微なタブだけ）
+    fn check(&self, quitting: bool) -> CloseCheck {
+        let document = document(&self.session_tab);
+        let text = self.session_tab.text.as_ref();
+        let head = text.map(SessionText::head);
+        let head = StringText::new(head.as_deref().unwrap_or(""));
+        let check = if quitting {
+            document.quit_check(&head)
+        } else {
+            document.close_check(&head)
+        };
+        let unknown = text.is_some_and(|text| !text.head_is_whole());
+        let lost = !document.is_disposable() && (!quitting || document.is_sensitive());
+        if check == CloseCheck::Close
+            && unknown
+            && *document.location() == Location::Untitled
+            && lost
+        {
+            CloseCheck::Confirm(Loss::UntitledContent)
+        } else {
+            check
+        }
+    }
+
     /// 画面を作るための中身。ファイルにある本文はここで読む。ファイルを読み直すタブは、ディスクの印を今
     /// （読む前に）取ったものにする。本文を持つタブは、セッションに残した印のまま。
     ///
@@ -385,22 +411,16 @@ impl TabSlot {
     pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Shown { content, .. } => content.close_check(cx),
-            Self::Deferred(deferred) => {
-                let document = document(&deferred.session_tab);
-                let text = deferred.session_tab.text.as_ref();
-                let head = text.map(SessionText::head);
-                let check = document.close_check(&StringText::new(head.as_deref().unwrap_or("")));
-                let unknown = text.is_some_and(|text| !text.head_is_whole());
-                if check == CloseCheck::Close
-                    && unknown
-                    && *document.location() == Location::Untitled
-                    && !document.is_disposable()
-                {
-                    CloseCheck::Confirm(Loss::UntitledContent)
-                } else {
-                    check
-                }
-            }
+            Self::Deferred(deferred) => deferred.check(false),
+        }
+    }
+
+    /// ウインドウを閉じる・終了する前に確かめるか（[`Document::quit_check`]。セッションに残るタブは確かめない）。
+    /// まだ作っていないタブは、閉じるときと同じく、持っている本文の先頭で答える
+    pub(super) fn quit_check(&self, cx: &App) -> CloseCheck {
+        match self {
+            Self::Shown { content, .. } => content.quit_check(cx),
+            Self::Deferred(deferred) => deferred.check(true),
         }
     }
 
@@ -545,6 +565,40 @@ mod tests {
             assert_eq!(blank_head.close_check(cx), confirm);
             assert_eq!(blank.close_check(cx), CloseCheck::Close);
             assert!(matches!(memo.tab_text(), Some(TabText::FromSession(text)) if &*text == "\n  memo  \nrest"));
+        });
+    }
+
+    /// 終了の前に確かめるのは、セッションに残らない機微なタブだけ。先頭で分からない無題のタブ（先頭は空白だけで
+    /// 残りがある）も、機微なときだけ確かめる
+    #[gpui_kit::test]
+    fn quitting_asks_only_about_sensitive_tabs_not_read_yet(cx: &mut gpui_kit::TestAppContext) {
+        let definition = zz_core::syntax::LanguageDefinition::parse(
+            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+        )
+        .expect("the definition is valid");
+        let mut languages = Languages::builtin();
+        languages.add(definition);
+        let secret = languages.by_name("Sample Secret").expect("added");
+        let tab = |path, len, head, sensitive: bool| {
+            let mut deferred = filed(Location::Untitled, path, len, head);
+            if sensitive {
+                deferred.session_tab.snapshot.language = secret.clone();
+            }
+            TabSlot::Deferred(deferred)
+        };
+        let confirm = CloseCheck::Confirm(Loss::UntitledContent);
+        cx.update(|cx| {
+            let memo = tab("/s/1.txt", 100_000, "memo", false);
+            let blank_head = tab("/s/3.txt", 100_000, "   \n", false);
+            assert_eq!(memo.close_check(cx), confirm);
+            assert_eq!(memo.quit_check(cx), CloseCheck::Close);
+            assert_eq!(blank_head.quit_check(cx), CloseCheck::Close);
+            let memo = tab("/s/1.txt", 100_000, "memo", true);
+            let blank_head = tab("/s/3.txt", 100_000, "   \n", true);
+            let blank = tab("/s/4.txt", 4, "   \n", true);
+            assert_eq!(memo.quit_check(cx), confirm);
+            assert_eq!(blank_head.quit_check(cx), confirm);
+            assert_eq!(blank.quit_check(cx), CloseCheck::Close);
         });
     }
 

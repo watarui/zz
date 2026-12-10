@@ -280,7 +280,7 @@ impl Workspace {
     /// ウインドウと一緒に生きる購読
     fn lifecycle(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 4] {
         // ウインドウを閉じようとしたとき（OS の閉じるボタンなど）。失うものがあれば確かめてから
-        // （[`Self::may_close_window`]。ふつうの起動ではいつでも閉じてよい）
+        // （[`Self::may_close_window`]。ふつうの起動では、セッションに残らない機微なタブに失うものがあるときだけ）
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |this, cx| this.may_close_window(window, cx))

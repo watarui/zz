@@ -6,8 +6,9 @@
 //! まとめて閉じるときは、確かめなくてよいタブを先に閉じ、確かめるタブは答えを待ってから閉じる。
 //! 閉じる時が前後しても、開き直す順（閉じたタブの一覧）はタブの並びの右からにそろえる。
 //!
-//! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。差分ビューアとして
-//! 呼ばれたウインドウ（セッションに書かない）だけ、同じ確認を出す（[`Workspace::may_close_window`]）。
+//! ウインドウを閉じる・終了するときは、ふつうはセッションに残るので確かめない。セッションに残らない機微なタブ
+//! （言語の定義に `sensitive = true`）に失うものがあれば確かめる。差分ビューアとして呼ばれたウインドウ（セッションに
+//! 書かない）は、タブを閉じるときと同じ確認を出す（[`Workspace::may_close_window`]）。
 //!
 //! 尋ねたことと答えはログに書く（`debug`）: `tabs.close_asked count=1 loss=unsaved`・`tabs.close_answered close=true`。
 //! タブの名前は書かない。
@@ -21,7 +22,27 @@ use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::Launch;
 
 use super::Workspace;
+use super::tab_slot::TabSlot;
 use crate::i18n::{t, tf};
+
+/// 何のために尋ねるか（何を失うタブとして数えるかと、説明の文が変わる）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// タブを閉じる（差分ビューアのウインドウを閉じる・終了するときも同じ。セッションに書かないので）
+    Close,
+    /// ふつうの起動で、ウインドウを閉じる・終了する。セッションに残らない機微なタブだけを数える
+    Quit,
+}
+
+impl Asking {
+    /// この場面で確かめるか（閉じるならタブを閉じるときの答え、終了ならセッションに残るかも見た答え）
+    fn check(self, slot: &TabSlot, cx: &App) -> CloseCheck {
+        match self {
+            Self::Close => slot.close_check(cx),
+            Self::Quit => slot.quit_check(cx),
+        }
+    }
+}
 
 /// 閉じる前に尋ねること（[`Workspace::loss_prompt`]）
 struct LossPrompt {
@@ -57,7 +78,7 @@ impl Workspace {
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
             return;
         }
-        match self.loss_prompt(&[id], cx) {
+        match self.loss_prompt(&[id], Asking::Close, cx) {
             None => self.close_all(vec![id], &order, window, cx),
             Some(prompt) => {
                 Self::confirm_then(&prompt, window, cx, move |this, window, cx| {
@@ -91,15 +112,16 @@ impl Workspace {
             .iter()
             .filter_map(|id| self.slots.get(id)?.path(cx))
             .collect();
-        let (confirm, close): (Vec<_>, Vec<_>) =
-            ids.into_iter().partition(|id| self.loses_on_close(*id, cx));
+        let (confirm, close): (Vec<_>, Vec<_>) = ids
+            .into_iter()
+            .partition(|id| self.loses(*id, Asking::Close, cx));
         self.close_all(close, &[], window, cx);
         match confirm.as_slice() {
             [] => {}
             // 1 つだけなら、そのタブを閉じるときと同じ（ピン留めは、ここに来る前に除いてある）
             [id] => self.request_close_among(*id, order, window, cx),
             _ => {
-                if let Some(prompt) = self.loss_prompt(&confirm, cx) {
+                if let Some(prompt) = self.loss_prompt(&confirm, Asking::Close, cx) {
                     Self::confirm_then(&prompt, window, cx, move |this, window, cx| {
                         this.close_all(confirm, &order, window, cx);
                     });
@@ -110,22 +132,24 @@ impl Workspace {
 
     /// ウインドウを今すぐ閉じてよいか（ウインドウの閉じるボタン・終了）。
     ///
-    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、いつでも閉じてよい。
-    /// 差分ビューアとして呼ばれたウインドウはセッションに書かないので、失うもののあるタブ
-    /// （ピン留めしたタブも）があれば `false` を返して、タブをまとめて閉じるときと同じ確認を出す。
-    /// 「閉じる」が選ばれたらウインドウを閉じる（取り消されたら何もしない）
+    /// ふつうの起動では、未保存の変更も無題のタブもセッションに残るので、閉じてよい。セッションに残らない
+    /// 機微なタブに失うものがあるときだけ確かめる（[`Asking::Quit`]）。差分ビューアとして呼ばれたウインドウは
+    /// セッションに書かないので、失うもののあるタブを全部数えて、タブをまとめて閉じるときと同じ確認を出す。
+    /// どちらも、ピン留めしたタブも数える。尋ねるときは `false` を返し、「閉じる」が選ばれたらウインドウを閉じる
+    /// （取り消されたら何もしない）
     pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.launch == Launch::Normal {
-            return true;
-        }
+        let asking = match self.launch {
+            Launch::Normal => Asking::Quit,
+            Launch::DiffOnly => Asking::Close,
+        };
         let losing: Vec<TabId> = self
             .tabs
             .tabs()
             .iter()
             .map(|tab| tab.id)
-            .filter(|id| self.loses_on_close(*id, cx))
+            .filter(|id| self.loses(*id, asking, cx))
             .collect();
-        let Some(prompt) = self.loss_prompt(&losing, cx) else {
+        let Some(prompt) = self.loss_prompt(&losing, asking, cx) else {
             return true;
         };
         Self::confirm_then(&prompt, window, cx, |_, window, _| {
@@ -141,21 +165,29 @@ impl Workspace {
         }
     }
 
-    /// 閉じると失うもののあるタブか
-    fn loses_on_close(&self, id: TabId, cx: &App) -> bool {
+    /// 閉じると失うもののあるタブか（`asking` の場面で）
+    fn loses(&self, id: TabId, asking: Asking, cx: &App) -> bool {
         self.slots
             .get(&id)
-            .is_some_and(|slot| matches!(slot.close_check(cx), CloseCheck::Confirm(_)))
+            .is_some_and(|slot| matches!(asking.check(slot, cx), CloseCheck::Confirm(_)))
     }
 
     /// 失うもののあるタブ `ids` を閉じる前に尋ねること。尋ねるものがなければ `None`。
-    /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）
-    fn loss_prompt(&self, ids: &[TabId], cx: &App) -> Option<LossPrompt> {
+    /// 1 つだけなら、そのタブの名前と失うものを出す（「1 tabs」と出さない）。終了のときの説明は、機微なタブが
+    /// 次の起動に残らないこと（終了で尋ねるのは、機微なタブだけ）
+    fn loss_prompt(&self, ids: &[TabId], asking: Asking, cx: &App) -> Option<LossPrompt> {
+        // 閉じるときの説明 `closing` を、終了のときは替える
+        let explain = |closing: &'static str| match asking {
+            Asking::Close => closing,
+            Asking::Quit => {
+                t("Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.")
+            }
+        };
         match ids {
             [] => None,
             [id] => {
                 let slot = self.slots.get(id)?;
-                let (detail, loss) = match slot.close_check(cx) {
+                let (detail, loss) = match asking.check(slot, cx) {
                     CloseCheck::Close => return None,
                     CloseCheck::Confirm(Loss::UnsavedChanges) => {
                         (t("Unsaved changes will be lost."), "unsaved")
@@ -167,14 +199,16 @@ impl Workspace {
                 };
                 Some(LossPrompt {
                     title: tf!("Close \"{}\"?", slot.title(cx)),
-                    detail,
+                    detail: explain(detail),
                     count: 1,
                     loss,
                 })
             }
             _ => Some(LossPrompt {
                 title: tf!("{} tabs have unsaved changes. Close them?", ids.len()),
-                detail: t("Unsaved changes and the contents of untitled tabs will be lost."),
+                detail: explain(t(
+                    "Unsaved changes and the contents of untitled tabs will be lost.",
+                )),
                 count: ids.len(),
                 loss: "several",
             }),

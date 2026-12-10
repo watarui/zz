@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
@@ -17,7 +17,7 @@ use super::{
     act, input, open, open_path, open_with, session, tab_ids, untitled, wait_for_persist,
     without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, NewTab, SelectTab1, SelectTab2};
+use crate::actions::{CloseTab, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, TogglePin};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::{SessionTab, SessionText, TextFile, TextRef};
@@ -383,4 +383,86 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1, 3]);
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}
+
+/// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
+const QUIT_DETAIL: &str =
+    "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";
+
+/// ふつうの起動でも、セッションに残らない機微なタブに保存していない変更（か中身のある無題）があれば、ウインドウを
+/// 閉じる・終了する前に確かめる（ピン留めしたタブも）。ふつうのタブの変更はセッションに残るので数えない。取り消せば
+/// 残り、閉じると答えれば閉じる
+#[gpui_kit::test]
+fn quitting_asks_about_unsaved_sensitive_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/data.txt", "one\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "y");
+    assert!(!cx.simulate_close(), "the window must not close yet");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some(("Close \"data.txt\"?".to_string(), QUIT_DETAIL.to_string()))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    let tabs = tab_ids(&workspace, cx);
+    // ピン留めしても数える。機微な無題のタブも、中身があれば数える
+    act(cx, TogglePin);
+    act(cx, NewTab);
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "memo");
+    let lines = capture_log(|| act(cx, Quit));
+    assert_eq!(
+        cx.pending_prompt(),
+        Some((
+            "2 tabs have unsaved changes. Close them?".to_string(),
+            QUIT_DETAIL.to_string()
+        ))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "tabs.close_asked count=2 loss=several"),
+        "{lines:?}"
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx).len(), tabs.len() + 1);
+    act(cx, Quit);
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// 機微なタブでも、保存してあれば（無題なら空なら）確かめずに閉じる。ふつうのタブの保存していない変更も、
+/// セッションに残るので確かめない
+#[gpui_kit::test]
+fn quitting_does_not_ask_when_sensitive_tabs_are_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/data.txt", "one\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    act(cx, TogglePin);
+    act(cx, NewTab);
+    choose(&workspace, cx, &sample_secret());
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
 }
