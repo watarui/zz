@@ -366,6 +366,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "このタブでは記録できません",
     ),
     (
+        "Cannot record a scene while a sensitive tab is open",
+        "機微なタブが開いている間は、場面を記録できません",
+    ),
+    (
         "Cannot record a scene: the text cannot be written in its encoding",
         "記録できません: 本文をその文字コードで書けません",
     ),
@@ -1680,6 +1684,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
         "上限（{} 分か入力 {} 個）に達したので記録を止めました。{} 個の手順を記録しました: {}",
+    ),
+    (
+        "Recording stopped because a sensitive tab was opened. Recorded {} steps: {}",
+        "機微なタブが開いたので、記録を止めました。{} 個の手順を記録しました: {}",
     ),
     ("Redo", "やり直す"),
     ("Registers (after \")", "レジスタ（\" のあと）"),

@@ -15,12 +15,15 @@ use zz_core::cli::Launch;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
-    act, input, open, open_arguments, open_launched, open_path, open_with, render, session,
-    set_clipboard, tab_ids, untitled, wait_for_persist, without_vim,
+    act, input, last_notice, open, open_arguments, open_launched, open_path, open_with, press,
+    primary, render, session, set_clipboard, tab_ids, untitled, wait_for_persist, with_vim,
+    without_vim,
 };
 use crate::actions::{
-    CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, TogglePin,
+    CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, SelectTab3,
+    TogglePin,
 };
+use crate::document_view::Refusal;
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::{SessionTab, SessionText, TextFile, TextRef};
@@ -662,4 +665,77 @@ fn a_diff_of_a_sensitive_file_counts_as_sensitive(cx: &mut TestAppContext) {
         "{lines:#?}"
     );
     assert_not_logged_above_trace(&lines, "ZZSECRET");
+}
+
+/// パレットでコマンドを走らせる
+fn run(cx: &mut VisualTestContext, title: &str) {
+    press(cx, &primary("shift-p"));
+    input(cx, title);
+    press(cx, "enter");
+}
+
+fn recording(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.recording.is_some())
+}
+
+/// 機微なタブが開いている間は、入力の記録を始めない（選んでいるタブが機微でなくても。記録は全部のタブのキーを
+/// 拾うので）。記録の途中で機微なタブが開いたら、そこで止めて知らせ、それまでの場面を書く
+#[gpui_kit::test]
+fn recording_is_refused_and_stopped_by_a_sensitive_tab(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\nxyz\n")
+            .with_file("/w/data.zzsecret", "ZZSECRET\n"),
+    );
+    let restored = session(vec![untitled(1, "memo")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/data.zzsecret");
+    // 機微なタブそのものも、記録を始める状態を写さない
+    let refusal = cx.update(|_, cx| {
+        let view = workspace.read(cx).selected_document().cloned();
+        view.map(|view| view.read(cx).starting_tab(cx).map(|_| ()))
+    });
+    assert_eq!(refusal, Some(Err(Refusal::Sensitive)));
+    act(cx, SelectTab2);
+    let lines = capture_log(|| run(cx, "zz: record a scene"));
+    assert!(!recording(&workspace, cx));
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot record a scene while a sensitive tab is open")
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "recording.refused reason=sensitive"),
+        "{lines:#?}"
+    );
+    assert_eq!(host.recordings(), []);
+    // 機微なタブを閉じれば始められる。途中で機微なタブが開いたら止まる
+    act(cx, SelectTab3);
+    act(cx, CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    act(cx, SelectTab2);
+    run(cx, "zz: record a scene");
+    assert!(recording(&workspace, cx));
+    press(cx, "j");
+    open_path(&workspace, cx, "/w/data.zzsecret");
+    assert!(!recording(&workspace, cx));
+    let recordings = host.recordings();
+    assert_eq!(recordings.len(), 1, "{recordings:?}");
+    let saved = &recordings[0];
+    assert!(
+        last_notice(&workspace, cx).is_some_and(|notice| notice.starts_with(
+            "Recording stopped because a sensitive tab was opened. Recorded 1 steps: "
+        )),
+        "{:?}",
+        last_notice(&workspace, cx)
+    );
+    assert!(saved.scene.contains("keys = \"j\""), "{}", saved.scene);
+    assert!(!saved.scene.contains("ZZSECRET"), "{}", saved.scene);
+    // 開いている間は、もう始めない
+    run(cx, "zz: record a scene");
+    assert!(!recording(&workspace, cx));
+    assert_eq!(host.recordings().len(), 1);
 }

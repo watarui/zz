@@ -58,6 +58,8 @@ pub enum Refusal {
     TooLarge,
     /// 本文が文字コードで表せない（保存もできない）
     Unencodable,
+    /// 機微なタブ（言語の定義に `sensitive = true`）。本文も打ったキーも記録のファイルに残すので
+    Sensitive,
 }
 
 impl Refusal {
@@ -70,6 +72,7 @@ impl Refusal {
             Self::TableByHand => "table_by_hand",
             Self::TooLarge => "too_large",
             Self::Unencodable => "unencodable",
+            Self::Sensitive => "sensitive",
         }
     }
 }
@@ -79,8 +82,11 @@ impl DocumentView {
     ///
     /// # Errors
     ///
-    /// 使い捨てのタブ・プレビュー・手で切り替えた表表示・大きすぎる本文・文字コードで表せない本文
+    /// 使い捨てのタブ・プレビュー・手で切り替えた表表示・大きすぎる本文・文字コードで表せない本文・機微なタブ
     pub fn starting_tab(&self, cx: &App) -> Result<StartingTab, Refusal> {
+        if self.is_sensitive() {
+            return Err(Refusal::Sensitive);
+        }
         if self.is_disposable() || self.listing_lines().is_some() {
             return Err(Refusal::Disposable);
         }

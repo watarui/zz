@@ -13,6 +13,10 @@
 //! （[`Workspace::stop_recording_on_exit`]）。
 //!
 //! ログには数と記録のフォルダの名前（日時）だけを書く。打った文字・本文・パスは、どの細かさにも書かない。
+//!
+//! 機微なタブ（言語の定義に `sensitive = true`）が 1 つでも開いている間は始めない（選んでいるタブが機微でなくても。
+//! 記録は全部のタブのキーを拾うので）。記録の途中で機微なタブが開いたら、そこで止めて知らせる
+//! （`Workspace::review_sensitive`）。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -89,6 +93,8 @@ pub(super) enum StopBy {
     Mark,
     /// 上限（[`LONGEST_RECORDING`] か [`MOST_INPUTS`]）に達した
     Limit,
+    /// 機微なタブが開いた（それより後のキーは記録しない）
+    SensitiveTab,
 }
 
 /// 横だけのスクロールの覚え書き
@@ -133,9 +139,15 @@ impl From<Refusal> for Refused {
             Refusal::Unencodable => {
                 Message::new("Cannot record a scene: the text cannot be written in its encoding")
             }
+            Refusal::Sensitive => sensitive_refusal(),
         };
         Self::new(refusal.reason(), message)
     }
+}
+
+/// 機微なタブが開いている間は記録しない、と知らせる文
+fn sensitive_refusal() -> Message {
+    Message::new("Cannot record a scene while a sensitive tab is open")
 }
 
 impl Workspace {
@@ -157,6 +169,13 @@ impl Workspace {
             return Err(Refused::new(
                 "recording",
                 Message::new("Already recording a scene"),
+            ));
+        }
+        // 選んでいるタブが機微でなくても断る（記録は全部のタブのキーを拾う）
+        if self.has_sensitive_tab(cx) {
+            return Err(Refused::new(
+                Refusal::Sensitive.reason(),
+                sensitive_refusal(),
             ));
         }
         let Some(view) = self.selected_document().cloned() else {
@@ -279,16 +298,22 @@ impl Workspace {
             None => self.show_info(&Message::new("Not recording a scene"), cx),
             Some(Ok((steps, folder))) => {
                 let shown = self.shown_path(&folder);
-                let message = if by == StopBy::Limit {
-                    message!(
+                let message = match by {
+                    StopBy::Limit => message!(
                         "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
                         LONGEST_RECORDING.as_secs() / 60,
                         MOST_INPUTS,
                         steps,
                         shown
-                    )
-                } else {
-                    message!("Recorded {} steps: {}", steps, shown)
+                    ),
+                    StopBy::SensitiveTab => message!(
+                        "Recording stopped because a sensitive tab was opened. Recorded {} steps: {}",
+                        steps,
+                        shown
+                    ),
+                    StopBy::Palette | StopBy::Mark => {
+                        message!("Recorded {} steps: {}", steps, shown)
+                    }
                 };
                 self.show_info(&message, cx);
             }
