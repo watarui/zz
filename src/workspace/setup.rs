@@ -13,7 +13,7 @@
 //! （[`super::palette_control`]）が伝える。初期設定は、タブの中身も名前も読まず、どこにも書かない（書くのは、
 //! 設定ファイルの 3 つの値だけ）。
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use zz_core::app::setup::{
     KEYS_ROWS, LANGUAGE_HEADING, LANGUAGE_ROWS, SetupChoice, SetupEffect, SetupEvent, SetupOrigin,
     SetupStep, SetupValues,
@@ -186,8 +186,16 @@ impl Workspace {
     }
 
     /// テーマの段で、テーマ `name` を決めた、という出来事
-    pub(super) fn setup_theme_chosen(name: &NonBlank) -> SetupEvent {
-        SetupEvent::Chose(SetupChoice::Theme(name.as_str().into()))
+    pub(super) fn setup_theme_chosen(&self, name: &NonBlank, cx: &App) -> SetupEvent {
+        // 今の行のまま決めたら、設定に書いてある名前のままにする。パレットを閉じたあとなので、
+        // 今のテーマは設定のテーマ。明暗を OS に合わせる名前を、いま当たっている片方の名前で
+        // 書き換えると、OS の明暗が変わっても付いていかなくなる
+        let name = if crate::theme::current(cx).as_ref() == name.as_str() {
+            self.config.theme.preset.as_str()
+        } else {
+            name.as_str()
+        };
+        SetupEvent::Chose(SetupChoice::Theme(name.into()))
     }
 
     /// 決めた値を、その場で画面に当てる（設定ファイルには、終わりにまとめて書く）

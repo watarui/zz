@@ -275,7 +275,8 @@ impl Workspace {
             // 初期設定の 3 つ目: 設定ファイルへ書くのは、初期設定の終わりにまとめて（ここでは書かない）
             PaletteEvent::ChooseTheme(name) if self.asks_setup() => {
                 self.close_palette(PaletteClosedBy::Chosen, window, cx);
-                self.setup_event(Self::setup_theme_chosen(name), window, cx);
+                let chosen = self.setup_theme_chosen(name, cx);
+                self.setup_event(chosen, window, cx);
             }
             // 名前を書くのは同梱のテーマだけ（利用者が置いたテーマの名前は書かない）
             PaletteEvent::ChooseTheme(name) => {

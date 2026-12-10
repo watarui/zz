@@ -156,9 +156,11 @@ fn the_command_starts_each_step_at_the_current_value(cx: &mut TestAppContext) {
         [
             "ui.language=en".to_string(),
             ".keymap=vim".to_string(),
-            format!("theme.preset={configured}")
+            "theme.preset=zz".to_string()
         ]
     );
+    // 明暗を OS に合わせる名前のまま（いま当たっている片方の名前では書かない）
+    assert_ne!(configured, "zz");
 }
 
 /// 1 つ目を決めてから Esc で閉じると、選び終えた分だけを書き、閉じたことと開き直し方を知らせる
@@ -331,8 +333,9 @@ fn an_open_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
     act(cx, RunSetup);
     press(cx, "enter");
     press(cx, "enter");
-    let chosen = theme(cx);
+    let shown = theme(cx);
     press(cx, "enter");
+    assert_eq!(theme(cx), shown);
     assert_eq!(last_notice(&workspace, cx).as_deref(), Some(FINISHED));
     assert_eq!(host.config_text().as_deref(), Some(TEXT));
     assert_eq!(writes(&host), [] as [&str; 0]);
@@ -340,7 +343,8 @@ fn an_open_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
     let (config, problems) = crate::config_file::from_text(&text).or_defaults();
     assert_eq!(problems, []);
     assert_eq!(config.keymap, KeyStyle::Vim);
-    assert_eq!(config.theme.preset.as_str(), chosen);
+    // 今の行のまま決めたテーマは、設定の名前のまま（明暗を OS に合わせる名前）
+    assert_eq!(config.theme.preset.as_str(), "zz");
     assert!(text.starts_with("# mine\n"), "{text}");
     assert!(text.contains("keymap = \"vim\""), "{text}");
     press(cx, "u");
