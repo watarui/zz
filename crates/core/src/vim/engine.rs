@@ -78,7 +78,10 @@ use crate::text::{Patched, TextSource};
 use super::effect::{Notice, Reaction, VimEffect};
 use super::input::{Event, View};
 use super::keymap;
-use super::state::{Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual, VisualKind};
+use super::state::{
+    CharCommand, Continuation, Mode, Pending, RegisterName, ReplayStep, TrailingLine, Visual,
+    VisualKind,
+};
 use super::text::{DisplayColumn, VimText};
 use super::{Vim, VimUse};
 
@@ -255,6 +258,24 @@ fn paged(input: KeyInput) -> KeyInput {
     }
 }
 
+/// キーの入口の読み替え: ほかのキーの別名の Ctrl と文字（[`keymap::control_alias`]。`Ctrl-H` は Backspace、
+/// Normal・Visual の `Ctrl-N` は下の矢印など）は、修飾キーなしのそのキーにする。入口で読み替えるので、`.` と
+/// マクロにも読み替えた先のキーとして残り、どこでもそのキーを打ったのと同じに動く。`typing` は、文字を打つ
+/// モード（Insert・置換）か
+fn unaliased(input: KeyInput, typing: bool) -> KeyInput {
+    let (Key::Char(ch), Modifier::Control) = (input.key, input.modifier) else {
+        return input;
+    };
+    match keymap::control_alias(ch, typing) {
+        Some(key) => KeyInput {
+            key,
+            modifier: Modifier::None,
+            ..input
+        },
+        None => input,
+    }
+}
+
 /// 打ったキーそのものが表のキー（文字か、Ctrl と文字）なら、そのキー。矢印・Enter・Backspace（引く前に `h` `j`
 /// `k` `l` `+` に読み替える）や Shift と矢印など、表の外のキーと、キーでない入力は `None`（使った割り当てとして
 /// 数えない）。`PageDown` / `PageUp` は、入口で読み替えた `Ctrl-F` / `Ctrl-B` にする（読み替えたあとの状態は、
@@ -308,6 +329,19 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     fn key(&mut self, input: KeyInput) -> bool {
         let input = paged(input);
+        // コマンドラインのキーは、入力欄を持つホストが受ける（ここでは読み替えない）
+        let input = match self.vim.mode {
+            Mode::CommandLine(_) => input,
+            Mode::Insert(_) | Mode::Replace(_) => unaliased(input, true),
+            // `r` のあとの 1 文字は、打つモードと同じ読み替え（`r Ctrl-J` は `r Enter` と同じく改行に置き換える）
+            Mode::Normal | Mode::Visual(_) => unaliased(
+                input,
+                matches!(
+                    self.vim.pending.continuation,
+                    Some(Continuation::Char(CharCommand::Replace))
+                ),
+            ),
+        };
         // 2 文字で跳ぶ途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
         if self.vim.label_jump.is_some() {
             return self.label_jump_key(input);

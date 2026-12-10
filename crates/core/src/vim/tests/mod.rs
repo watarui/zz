@@ -7,6 +7,7 @@ mod against_nvim;
 mod auto_indent;
 mod block;
 mod context_mark;
+mod control_aliases;
 mod edges;
 mod engine;
 mod ex_more;

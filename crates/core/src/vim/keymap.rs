@@ -23,6 +23,7 @@ use std::sync::LazyLock;
 use crate::command::CommandId;
 use crate::pattern::Direction;
 
+use crate::key::Key;
 /// 表で引くキー。矢印・Backspace・Enter は、引く前に `h` `l` `k` `j` `+` に読み替える（エンジンの入口）ので、
 /// 文字だけで足りる
 pub use crate::key::VimKey;
@@ -969,6 +970,28 @@ pub fn binds_ctrl(bindings: &[Binding], ch: char) -> bool {
     bindings
         .iter()
         .any(|binding| binding.chord == VimKey::Control(ch))
+}
+
+/// Ctrl と `ch` が、ほかのキーの別名なら、そのキー（Neovim と同じ。表にはなく、エンジンの入口で引く前に読み替える
+/// ので、回数・オペレータのあと・`.`・マクロでも、読み替えた先のキーと同じに動く）。`typing` は、文字を打つモード
+/// （Insert・置換）か。
+///
+/// - 打つモード: `Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-M` は Enter、`Ctrl-I` は Tab
+/// - Normal・Visual（オペレータのあとも）: `Ctrl-H` は Backspace（`h`）、`Ctrl-J` `Ctrl-N` は下の矢印（`j`）、
+///   `Ctrl-P` は上の矢印（`k`）、`Ctrl-M` は Enter（`+`）。`Ctrl-I` は別名でなく、表の行（ジャンプリスト）
+///
+/// Vim が受け取らなかった別名のキー（打つモードの Backspace・Enter など）は、ホストが読み替えた先のキーとして
+/// エディタに当てる。アプリのショートカットと重なるキーをどちらが先に受けるかは、ホストが決める
+#[must_use]
+pub const fn control_alias(ch: char, typing: bool) -> Option<Key> {
+    match (ch, typing) {
+        ('h', _) => Some(Key::Backspace),
+        ('m', _) | ('j', true) => Some(Key::Enter),
+        ('i', true) => Some(Key::Tab),
+        ('j' | 'n', false) => Some(Key::Down),
+        ('p', false) => Some(Key::Up),
+        _ => None,
+    }
 }
 
 /// タブを選ぶキーの頼み: `{N}gt` `{N}]B` `{N}[B` `{N}Ctrl-^` は N 番目のタブ、回数なしの `gt` は次のタブ、

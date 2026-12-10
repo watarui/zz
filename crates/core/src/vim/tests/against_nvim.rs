@@ -348,7 +348,7 @@ const TYPED: &[&str] = &[
 /// `<…>` で書くキー（[`Harness::keys`] と同じ書き方）
 const SPECIAL_KEYS: &[&str] = &[
     "Esc", "CR", "BS", "Tab", "C-v", "C-r", "C-a", "C-x", "C-w", "C-u", "C-t", "C-d", "C-o", "C-y",
-    "C-i",
+    "C-i", "C-h", "C-j", "C-n", "C-p", "C-m",
 ];
 /// 置換モード（`R`）で打つもの（`j` `k` は入れない。`jk` で抜けるのは zz の設定）
 const REPLACED: &[&str] = &[
@@ -3306,6 +3306,93 @@ fn jumps_are_compared_with_neovim() {
             // 100 か所を超えたら一番古いものを捨てる
             (&many, &climb),
             (&many, &format!("{climb}<C-o>")),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// ほかのキーの別名の Ctrl と文字（`keymap::control_alias`）。Normal・Visual・オペレータのあとの `Ctrl-H`（Backspace）・
+/// `Ctrl-J` `Ctrl-N`（`j`）・`Ctrl-P`（`k`）・`Ctrl-M`（`+`）と、Insert・置換モードの `Ctrl-H`（Backspace）・
+/// `Ctrl-J` `Ctrl-M`（Enter）・`Ctrl-I`（Tab）。回数・`.`・マクロでも。Neovim があるときだけ
+#[test]
+fn control_aliases_are_compared_with_neovim() {
+    let Some(dir) = nvim_temp_dir("aliases") else {
+        return;
+    };
+    let lines = "ab|cd\n  efgh\nij\nklmn\nop\nqr";
+    let last = "abcd\nef\n  gh\nij|kl";
+    let found = differences(
+        &[
+            // `Ctrl-H` は Backspace（行頭の Backspace は比べない: zz は `h` と同じく行頭で止まり、Neovim は既定の
+            // 'whichwrap' で前の行の終わりへ移る。決めた違い）
+            (lines, "<C-h>"),
+            (lines, "3<C-h>"),
+            (lines, "d<C-h>"),
+            (lines, "d2<C-h>"),
+            (lines, "v<C-h>d"),
+            (lines, "$d<C-h>."),
+            (lines, "$qqd<C-h>q@q"),
+            // `Ctrl-J` `Ctrl-N` は `j`（オペレータのあとは行単位）
+            (lines, "<C-j>"),
+            (lines, "<C-n>"),
+            (lines, "2<C-j>"),
+            (lines, "3<C-n>"),
+            (lines, "9<C-n>"),
+            (lines, "d<C-j>"),
+            (lines, "d<C-n>"),
+            (lines, "d2<C-n>"),
+            (lines, "y<C-n>P"),
+            (lines, "><C-j>"),
+            (lines, "v<C-n>d"),
+            (lines, "V<C-j>d"),
+            (lines, "<C-v><C-n>d"),
+            (lines, "d<C-n>."),
+            (lines, "qq<C-n>xq2@q"),
+            (lines, "$<C-n><C-n>"),
+            // `Ctrl-P` は `k`
+            (last, "<C-p>"),
+            (last, "2<C-p>"),
+            (last, "9<C-p>"),
+            (last, "d<C-p>"),
+            (last, "d2<C-p>"),
+            (last, "v<C-p>d"),
+            (last, "V<C-p>y<C-p>p"),
+            (last, "d<C-p>."),
+            (last, "qq<C-p>xq@q"),
+            (last, "$<C-p><C-p>"),
+            // `Ctrl-M` は Enter（`+`: 次の行の最初の空白でない文字）
+            (lines, "<C-m>"),
+            (lines, "2<C-m>"),
+            (lines, "9<C-m>"),
+            (lines, "d<C-m>"),
+            (lines, "v<C-m>d"),
+            (lines, "d<C-m>."),
+            (lines, "qq<C-m>xq@q"),
+            // `r` のあとの `Ctrl-M` `Ctrl-J` は改行に置き換える
+            (lines, "r<C-m>"),
+            (lines, "r<C-j>"),
+            // Insert モード
+            (lines, "iXY<C-h>Z<Esc>"),
+            (lines, "a<C-h><C-h>Z<Esc>"),
+            (lines, "j0i<C-h>Z<Esc>"),
+            (lines, "jA<C-h><C-h>Z<Esc>"),
+            (lines, "i<C-j>Z<Esc>"),
+            (lines, "i<C-m>Z<Esc>"),
+            (lines, "jA<C-j>Z<Esc>"),
+            (lines, "i<C-i>Z<Esc>"),
+            (lines, "jI<C-i><C-h>Z<Esc>"),
+            (lines, "iXY<C-h>Z<Esc>j."),
+            (lines, "qqiXY<C-h>Z<Esc>jq@q"),
+            // Enter のあとに空白が残る行は比べない（Insert モードの Enter の、決めた違い）
+            (lines, "qqi<C-j>Z<Esc>jjq@q"),
+            // 置換モード
+            (lines, "RXY<C-h>Z<Esc>"),
+            (lines, "RXY<C-h><C-h><C-h>Z<Esc>"),
+            (lines, "RX<C-j>Y<Esc>"),
+            (lines, "RX<C-m>Y<Esc>"),
+            (lines, "R<C-i>Z<Esc>"),
         ],
         &dir,
     );

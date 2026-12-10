@@ -14,6 +14,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::UndoGroups;
+use super::keymap;
 use super::text::{DisplayColumn, VimText, grapheme_width};
 use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
@@ -425,6 +426,14 @@ impl<T: EditableText> HeadlessEditor<T> {
                 uses,
             };
         }
+        // 打つモードの、ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace など）は、Vim が受けなければ、
+        // 読み替えた先のキーとしてエディタに当てる
+        let typed = match (key, modifier) {
+            (Key::Char(ch), Modifier::Control) if self.mode().types_text() => {
+                keymap::control_alias(ch, true).map_or((key, modifier), |key| (key, Modifier::None))
+            }
+            _ => (key, modifier),
+        };
         let Handled {
             reaction,
             mut requests,
@@ -432,7 +441,9 @@ impl<T: EditableText> HeadlessEditor<T> {
         } = self.handle(Event::Key(input));
         let taken = match reaction {
             Reaction::Handled(_) => Taken::Vim,
-            Reaction::PassThrough => self.type_in_editor(key, modifier, &mut requests, &mut uses),
+            Reaction::PassThrough => {
+                self.type_in_editor(typed.0, typed.1, &mut requests, &mut uses)
+            }
         };
         Pressed {
             taken,

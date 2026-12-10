@@ -947,6 +947,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim では数の秒だけ待つ（sleep）が、編集では使い道がない。zz では画面の中の所へ跳ぶのに使う",
     ),
     (
+        "In Normal and Visual, Ctrl-H is Backspace (h), Ctrl-J and Ctrl-N are j, Ctrl-P is k and Ctrl-M is Enter (+); in Insert and Replace, Ctrl-H is Backspace, Ctrl-J and Ctrl-M are Enter and Ctrl-I is Tab (as in Neovim). In the text, these keys give way to a shortcut on the same key: on Linux, Ctrl-H (replace) and Ctrl-P (go to file) stay shortcuts; on macOS, Ctrl-H in Insert stays the text-field key.",
+        "Normal と Visual では、Ctrl-H は Backspace（h）、Ctrl-J と Ctrl-N は j、Ctrl-P は k、Ctrl-M は Enter（+）。Insert と Replace では、Ctrl-H は Backspace、Ctrl-J と Ctrl-M は Enter、Ctrl-I は Tab（Neovim と同じ）。文書の中でも、同じキーにショートカットがあればそちらが先に取る: Linux の Ctrl-H（置換）と Ctrl-P（ファイルの検索）はショートカットのまま、macOS の Insert の Ctrl-H は入力欄のキーのまま。",
+    ),
+    (
         "In Normal mode, `Ctrl-W` and a key split the window, and move between and resize the split windows (`Ctrl-W s`, `Ctrl-W v`, `Ctrl-W w`)",
         "Normal で `Ctrl-W` に続けてキーを打つと、ウィンドウを分け、分けたウィンドウの間を移り、大きさを変える（`Ctrl-W s` `Ctrl-W v` `Ctrl-W w`）",
     ),

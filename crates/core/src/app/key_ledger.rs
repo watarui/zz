@@ -521,6 +521,9 @@ impl Doc {
         self.paragraph(crate::text!(
             "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all."
         ));
+        self.paragraph(crate::text!(
+            "In Normal and Visual, Ctrl-H is Backspace (h), Ctrl-J and Ctrl-N are j, Ctrl-P is k and Ctrl-M is Enter (+); in Insert and Replace, Ctrl-H is Backspace, Ctrl-J and Ctrl-M are Enter and Ctrl-I is Tab (as in Neovim). In the text, these keys give way to a shortcut on the same key: on Linux, Ctrl-H (replace) and Ctrl-P (go to file) stay shortcuts; on macOS, Ctrl-H in Insert stays the text-field key."
+        ));
         let mut rows = Vec::new();
         for shortcut in shortcuts {
             let command = self.mark(
@@ -1420,8 +1423,9 @@ mod tests {
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes_in_insert() {
         use std::collections::BTreeSet;
 
+        // ほかのキーの別名（次の段落に書く）は除く
         let taken: BTreeSet<String> = ('a'..='z')
-            .filter(|&ch| ch != 'c')
+            .filter(|&ch| ch != 'c' && keymap::control_alias(ch, true).is_none())
             .filter(|&ch| {
                 let mut vim = crate::vim::harness::Harness::insert("ab|cd");
                 vim.control(ch);
@@ -1439,6 +1443,25 @@ mod tests {
             .map(String::from)
             .collect();
         assert_eq!(listed, taken);
+    }
+
+    /// 5 章の別名の段落に並べた Ctrl のキーは、読み替える Ctrl の文字のキーすべて（`keymap::control_alias`）
+    #[test]
+    fn the_alias_paragraph_lists_every_alias_key() {
+        let text = ledger(UiLanguage::En);
+        let paragraph = text
+            .lines()
+            .find(|line| line.starts_with("In Normal and Visual, Ctrl-H is Backspace"))
+            .unwrap();
+        let (normal, rest) = paragraph.split_once("; in Insert and Replace, ").unwrap();
+        let (typing, _) = rest.split_once(" (as in Neovim)").unwrap();
+        for (part, in_typing) in [(normal, false), (typing, true)] {
+            for ch in 'a'..='z' {
+                let listed = part.contains(&format!("Ctrl-{}", ch.to_ascii_uppercase()));
+                let aliased = keymap::control_alias(ch, in_typing).is_some();
+                assert_eq!(listed, aliased, "Ctrl-{ch} typing={in_typing}");
+            }
+        }
     }
 
     /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）

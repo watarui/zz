@@ -426,6 +426,54 @@ fn vim_notices_show_in_the_status_bar() {
     assert_eq!(stage.screen()[3], bar("NORMAL  a.txt  dir", "1:1", 60));
 }
 
+/// Normal の `Ctrl-J` `Ctrl-N` は `j`、`Ctrl-P` は `k`（回数とオペレータのあとでも）
+#[test]
+fn ctrl_j_n_p_move_like_j_and_k() {
+    let mut stage = Stage::open("a.txt", "one\ntwo\nthree\nfour\n", 30, 6);
+    stage.keys("l<C-j>");
+    assert_eq!(stage.cursor(), Some((1, 1)));
+    assert_eq!(stage.screen()[5], bar("NORMAL  a.txt", "2:2", 30));
+    stage.keys("2<C-n>");
+    assert_eq!(stage.screen()[5], bar("NORMAL  a.txt", "4:2", 30));
+    stage.keys("<C-p>");
+    assert_eq!(stage.screen()[5], bar("NORMAL  a.txt", "3:2", 30));
+    stage.keys("d<C-p>");
+    assert_eq!(
+        stage.screen(),
+        [
+            "one",
+            "four",
+            "",
+            "~",
+            "~",
+            &bar("NORMAL  a.txt [+]", "2:2", 30)
+        ]
+    );
+    stage.keys("v<C-p>d");
+    assert_eq!(stage.screen()[0], "our");
+}
+
+/// Insert の `Ctrl-J` は改行（字下げを引き継ぐ）、`Ctrl-H` は前の 1 字を消す
+#[test]
+fn ctrl_j_breaks_the_line_and_ctrl_h_erases_in_insert_mode() {
+    let mut stage = Stage::open("a.txt", "  one\n", 30, 5);
+    stage.keys("Aab<C-h><C-j>c");
+    assert_eq!(
+        stage.screen(),
+        [
+            "  onea",
+            "  c",
+            "",
+            "~",
+            &bar("INSERT  a.txt [+]", "2:4", 30)
+        ]
+    );
+    assert_eq!(stage.cursor(), Some((3, 1)));
+    // `.` は、Enter と Backspace を打ったときと同じに繰り返す
+    stage.keys("<Esc>gg.");
+    assert_eq!(stage.screen()[..3], ["  oneaa", "  c", "  c"]);
+}
+
 /// 知らせは時間で消える（誤りは長め）。次のキーでも消える
 #[test]
 fn notices_go_away_in_time() {
@@ -573,7 +621,7 @@ fn any_keys() -> impl Strategy<Value = String> {
         prop::sample::select(vec![
             "i", "a", "o", "x", "d", "w", "j", "k", "l", "h", "u", "v", "V", "G", "g", "$", "p",
             "y", ":", "/", "q", "Z", "<Esc>", "<CR>", "<BS>", "<Tab>", "<C-r>", "<C-v>", "<C-e>",
-            "<C-d>", "<F1>", "あ", "\t", " ", "e\u{301}",
+            "<C-d>", "<C-h>", "<C-j>", "<C-n>", "<C-p>", "<F1>", "あ", "\t", " ", "e\u{301}",
         ]),
         0..30,
     )
