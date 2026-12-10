@@ -3437,3 +3437,113 @@ fn records_save_concerns_compare_the_document_with_the_layout() {
     );
     assert_eq!(plain.records_save_concerns(&short), None);
 }
+
+/// 作り話の言語（名前・`sensitive`・ほかの行を選べる）
+fn sample_language(name: &str, sensitive: bool, more: &str) -> Language {
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(&format!(
+            "name = \"{name}\"\nsensitive = {sensitive}\n{more}"
+        ))
+        .unwrap(),
+    );
+    languages.by_name(name).unwrap()
+}
+
+/// 言語を替えなかったときの知らせがあるか
+fn kept_notice(effects: &[DocumentEffect]) -> bool {
+    effects.contains(&DocumentEffect::Notify(
+        DocumentNotice::SensitiveLanguageKept,
+    ))
+}
+
+/// ファイルが機微な定義に当たるタブは、ほかの言語（機微な言語も）を選んでも替えず、替えられないと知らせる。
+/// 同じ言語のまま見せ方（表・テキスト）を替えるのは効く。当たらないタブ（手で機微な言語を選んだファイル・無題の
+/// タブ）は、選び直せば替わる
+#[test]
+fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language() {
+    let secret_table = sample_language("Sample Secret Table", true, "table = \",\"\n");
+    let other_secret = sample_language("Sample Other Secret", true, "");
+    let markdown = Languages::builtin().by_name("Markdown").unwrap();
+    let file = |language: &Language| {
+        Document::from_file(
+            PathBuf::from("/tmp/data.zzsecret"),
+            &loaded("a,b", TextEncoding::Utf8, LineEnding::Lf),
+            language.clone(),
+            None,
+        )
+    };
+    let choose = |document: &mut Document, language: &Language, table: bool| {
+        document.handle(
+            DocumentEvent::Choose(LanguageChoice::of(language, table)),
+            &config(),
+        )
+    };
+    // (開いたときの言語, 選ぶ言語, 表で, 替わるか)。開いたときの見せ方は既定のままなので、同じ言語を表でも
+    // テキストでも選べば見せ方が替わる
+    let table: [(&Language, &Language, bool, bool); 6] = [
+        (&secret_table, &markdown, false, false),
+        (&secret_table, &other_secret, false, false),
+        (&secret_table, &secret_table, false, true),
+        (&secret_table, &secret_table, true, true),
+        (&markdown, &other_secret, false, true),
+        (&markdown, &markdown, false, false),
+    ];
+    for (opened, chosen, as_table, changes) in table {
+        let mut document = file(opened);
+        let before = (document.language().clone(), document.options().table);
+        let effects = choose(&mut document, chosen, as_table);
+        let after = (document.language().clone(), document.options().table);
+        let case = format!("{} -> {} table={as_table}", opened.name(), chosen.name());
+        assert_eq!(before != after, changes, "{case}");
+        let refused = opened.is_sensitive() && chosen != opened;
+        assert_eq!(kept_notice(&effects), refused, "{case}");
+        assert_eq!(
+            document.is_sensitive(),
+            opened.is_sensitive() || chosen.is_sensitive(),
+            "{case}"
+        );
+    }
+    // 手で機微な言語を選んだだけのタブ（ファイル・無題）は、選び直せば守りが外れる
+    for mut document in [file(&markdown), Document::untitled()] {
+        choose(&mut document, &other_secret, false);
+        assert!(document.is_sensitive());
+        let effects = choose(&mut document, &markdown, false);
+        assert!(!kept_notice(&effects));
+        assert!(!document.is_sensitive());
+    }
+}
+
+/// ファイルが機微な定義に当たるかは、保存したとき・定義を読み直したとき（Shell がパスから引き直した言語）に
+/// 決め直す。言語を替える別の入口（`SetLanguage`）も同じく止める。戻したばかりのタブは、Shell が引き直すまで
+/// 止めない
+#[test]
+fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
+    let secret = sample_secret(true);
+    let markdown = Languages::builtin().by_name("Markdown").unwrap();
+    let plain = Languages::builtin().plain();
+    let choose_markdown = |document: &mut Document| {
+        let choice = LanguageChoice::of(&markdown, false);
+        kept_notice(&document.handle(DocumentEvent::Choose(choice), &config()))
+    };
+    // 保存: 機微な名前で保存すると止め、機微でない名前で保存し直すと止めない
+    let mut document = Document::untitled();
+    document.handle(saved_as("/tmp/a.zzsecret", secret.clone()), &config());
+    assert!(choose_markdown(&mut document));
+    document.handle(saved_as("/tmp/a.txt", plain.clone()), &config());
+    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
+    assert!(!kept_notice(&effects));
+    // 定義を読み直した: 機微でなくなったら止めない・機微になったら止める
+    let mut document = sensitive_file();
+    document.handle(DocumentEvent::Redetected(plain.clone()), &config());
+    assert!(!choose_markdown(&mut document));
+    document.handle(DocumentEvent::Redetected(secret.clone()), &config());
+    assert!(document.is_sensitive());
+    assert!(choose_markdown(&mut document));
+    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
+    assert!(kept_notice(&effects));
+    assert!(document.is_sensitive());
+    // 戻したばかりのタブ
+    let mut restored = Document::restore(sensitive_file().snapshot(), "x");
+    assert!(!choose_markdown(&mut restored));
+}

@@ -348,6 +348,11 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(config, host, document, text.into(), window, cx);
+        // ファイルが機微な定義に当たるかを、今の言語の一覧で引き直して渡す（言語を選び直せるかに使う）
+        let detected = this.document.path().map(crate::languages::detect_path);
+        if let Some(detected) = detected {
+            this.send_document(DocumentEvent::Redetected(detected), window, cx);
+        }
         let cursor =
             zz_core::text::floor_char_boundary(&RopeText(this.editor.read(cx).text()), cursor);
         this.restore_cursor(cursor, cx);

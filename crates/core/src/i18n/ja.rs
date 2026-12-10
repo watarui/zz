@@ -303,6 +303,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Cannot change permissions: {}",
         "アクセス権を変えられません: {}",
     ),
+    (
+        "Cannot change the language: the file matches a sensitive definition",
+        "このファイルは機微な定義に当たるので、言語は替えられません",
+    ),
     ("Cannot compare with HEAD: {}", "HEAD と比べられません: {}"),
     (
         "Cannot compare: the tab has not been saved",

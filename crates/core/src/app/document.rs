@@ -460,6 +460,8 @@ pub enum DocumentNotice {
     PreviewBlocksEdit,
     /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
     SaveBlocked,
+    /// ファイルが機微な定義に当たるタブで、ほかの言語を選んだ（替えなかった。[`DocumentEvent::Choose`]）
+    SensitiveLanguageKept,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
     TrackedReadOnly,
     /// 大きいテキストに折り返しを入れるので、しばらく画面が止まる（[`Document::soft_wrap_notice`]）
@@ -488,6 +490,7 @@ impl DocumentNotice {
             Self::EditBlocked
             | Self::PreviewBlocksEdit
             | Self::SaveBlocked
+            | Self::SensitiveLanguageKept
             | Self::ChangedOnDisk(_) => true,
             Self::ReadOnly
             | Self::Editable
@@ -508,6 +511,9 @@ impl DocumentNotice {
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
+            Self::SensitiveLanguageKept => {
+                Message::new("Cannot change the language: the file matches a sensitive definition")
+            }
             Self::TrackedReadOnly => Message::new("Opened read-only: the file is tracked by git"),
             Self::SlowSoftWrap => Message::new("Large text: wrapping lines may take a while"),
             // パレットの項目の名前は、コマンドの表（Shell の `registry`）と合わせる
@@ -674,6 +680,10 @@ pub struct Document {
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
     original_line_endings: Option<OriginalLineEndings>,
     language: Language,
+    /// ファイルが機微な定義に当たるか（開いた・読み直したときに決めた言語、保存したときと定義を読み直したときに
+    /// Shell がパスから決めた言語が機微か: [`DocumentEvent::Redetected`]）。当たるタブは、言語を選び直しても
+    /// 替えない（[`Self::choose`]）。無題のタブと、戻したばかりのタブ（Shell が引き直すまで）は `false`
+    detected_sensitive: bool,
     /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
     revision: Revision,
     /// ファイル（無題のタブなら作ったとき）と同じテキストの版。分からなければ（保存していない変更を残して
@@ -776,6 +786,7 @@ impl Document {
             cell_delimiter: None,
             original_line_endings: None,
             language: Language::default(),
+            detected_sensitive: false,
             revision: Revision::default(),
             saved: Some(Revision::default()),
             format_changed: false,
@@ -841,6 +852,7 @@ impl Document {
             line_endings: snapshot.line_endings,
             cell_delimiter: snapshot.cell_delimiter,
             language: snapshot.language,
+            detected_sensitive: false,
             // 戻したタブのテキストは、新しい履歴の最初の版
             saved: match snapshot.changes {
                 Changes::Saved => Some(Revision::default()),
@@ -886,6 +898,7 @@ impl Document {
     ) -> Self {
         let mut opened = Self {
             tracked_check: TrackedCheck::Waiting,
+            detected_sensitive: language.is_sensitive(),
             ..Self::untitled()
         };
         opened.set_file(path, document, language, disk);
@@ -1305,6 +1318,7 @@ impl Document {
                 disk,
                 reading,
             } => {
+                self.detected_sensitive = language.is_sensitive();
                 let language = self.language_after_reading(language, &detected_before);
                 self.loaded(path.into_inner(), document, language, disk, reading, config)
             }
@@ -1324,23 +1338,9 @@ impl Document {
                 detected,
                 disk,
             ),
-            DocumentEvent::SetLanguage(language) => {
-                if language == self.language {
-                    return Vec::new();
-                }
-                self.language = language;
-                vec![Highlight, Persist]
-            }
+            DocumentEvent::SetLanguage(language) => self.set_language(language),
             DocumentEvent::DefinitionReloaded(language) => self.definition_reloaded(language),
-            DocumentEvent::Redetected(detected) => {
-                match self.language.overridden_by_sensitive(&detected) {
-                    Some(language) => {
-                        self.language = language;
-                        vec![Highlight, Persist]
-                    }
-                    None => Vec::new(),
-                }
-            }
+            DocumentEvent::Redetected(detected) => self.redetected(&detected),
             DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => {
                 if encoding == self.encoding {
@@ -1425,6 +1425,7 @@ impl Document {
         self.disk = disk;
         self.noticed = None;
         self.emptied_newline.forget();
+        self.detected_sensitive = detected.is_sensitive();
         let language = if was_untitled && self.language.is_plain() {
             Some(detected)
         } else {
@@ -1595,7 +1596,48 @@ impl Document {
         }
     }
 
+    /// 言語を替える（[`DocumentEvent::SetLanguage`]。ファイルが機微な定義に当たるタブは替えない）
+    fn set_language(&mut self, language: Language) -> Vec<DocumentEffect> {
+        if language == self.language {
+            return Vec::new();
+        }
+        if self.language_is_kept(&language) {
+            return vec![DocumentEffect::Notify(
+                DocumentNotice::SensitiveLanguageKept,
+            )];
+        }
+        self.language = language;
+        vec![DocumentEffect::Highlight, DocumentEffect::Persist]
+    }
+
+    /// Shell がパスから引き直した言語（[`DocumentEvent::Redetected`]）: ファイルが機微な定義に当たるかを決め直し、
+    /// 機微な言語なら今の言語によらず替える（[`Language::overridden_by_sensitive`]）
+    fn redetected(&mut self, detected: &Language) -> Vec<DocumentEffect> {
+        self.detected_sensitive = detected.is_sensitive();
+        match self.language.overridden_by_sensitive(detected) {
+            Some(language) => {
+                self.language = language;
+                vec![DocumentEffect::Highlight, DocumentEffect::Persist]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// `language` へ替えるのを止めるか: ファイルが機微な定義に当たるタブで、今と違う言語へ替えるとき
+    /// （言語を選び直す入口はどれもここを通る: [`Self::choose`]・[`DocumentEvent::SetLanguage`]）
+    fn language_is_kept(&self, language: &Language) -> bool {
+        self.detected_sensitive && *language != self.language
+    }
+
+    /// 言語のメニュー・パレットで言語（と CSV / TSV の見せ方）を選んだ。ファイルが機微な定義に当たるタブ
+    /// （[`Self::detected_sensitive`]）は、ほかの言語へは替えず、替えられないと知らせる（機微が勝つ。同じ言語の
+    /// まま見せ方を替えるのは効く）。手で機微な言語を選んだだけのタブは、選び直せば替わる
     fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentEffect> {
+        if self.language_is_kept(&choice.language) {
+            return vec![DocumentEffect::Notify(
+                DocumentNotice::SensitiveLanguageKept,
+            )];
+        }
         let table = match choice.layout {
             BodyLayout::Plain => self.options.table,
             BodyLayout::Table => Override::On,

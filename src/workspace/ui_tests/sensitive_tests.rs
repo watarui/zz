@@ -16,9 +16,9 @@ use zz_core::cli::Launch;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
-    act, input, last_notice, open, open_arguments, open_launched, open_path, open_with, press,
-    primary, render, selected_diff, session, set_clipboard, tab_ids, untitled, wait_for_persist,
-    with_vim, without_vim,
+    act, file, input, last_notice, open, open_arguments, open_launched, open_path, open_with,
+    press, primary, render, selected_diff, session, set_clipboard, tab_ids, untitled,
+    wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{
     CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, RevertChange, SelectTab1, SelectTab2,
@@ -1109,4 +1109,53 @@ fn a_tab_that_becomes_sensitive_while_its_diff_is_read_makes_the_diff_sensitive(
         .map(|marks| marks[3])
         .collect();
     assert_eq!(bottom_right, [None, None, Some(danger)]);
+}
+
+/// 選んでいる文書のタブが出している知らせ
+fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
+    })
+}
+
+/// ファイルが機微な定義に当たるタブは、言語のメニューで機微でない言語を選んでも替えず、替えられないと知らせる
+/// （セッションにも最近使ったファイルにも出ないまま）。戻したタブ（前のセッションのあとで定義に `sensitive` を
+/// 足した）も、開いたタブも同じ。手で機微な言語を選んだだけのタブは、選び直せば守りが外れる
+#[gpui_kit::test]
+fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/s/ZZSECRETopened.zzsecret", "ZZSECRET opened\n")
+            .with_file("/s/ZZSECRETrestored.zzsecret", "ZZSECRET restored\n"),
+    );
+    let restored = session(
+        vec![untitled(1, "memo"), file(2, "/s/ZZSECRETrestored.zzsecret")],
+        1,
+    );
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    let ordinary = language(definition("Sample Open", "zzopen", false));
+    let kept = "Cannot change the language: the file matches a sensitive definition";
+    act(cx, SelectTab2);
+    assert!(selected_is_sensitive(&workspace, cx));
+    choose(&workspace, cx, &ordinary);
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert_eq!(document_notice(&workspace, cx).as_deref(), Some(kept));
+    open_path(&workspace, cx, "/s/ZZSECRETopened.zzsecret");
+    choose(&workspace, cx, &ordinary);
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert_eq!(document_notice(&workspace, cx).as_deref(), Some(kept));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
+    assert!(host.recent().is_empty(), "{:?}", host.recent());
+    // 手で機微な言語を選んだだけのタブ
+    open_path(&workspace, cx, "/w/a.txt");
+    choose(&workspace, cx, &sample_secret());
+    assert!(selected_is_sensitive(&workspace, cx));
+    choose(&workspace, cx, &ordinary);
+    assert!(!selected_is_sensitive(&workspace, cx));
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3, 4]);
 }

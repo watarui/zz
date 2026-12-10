@@ -129,13 +129,13 @@ impl DocumentView {
         if let Some(language) = languages.by_name(self.document.language().name()) {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
-        // パスが機微な定義に当たるようになったなら、今の言語によらずその言語にする（定義を読めない間に開いた
-        // タブも機微にする）。機微でない言語に当たるときは、手で選んだ言語を残すので送らない
+        // パスから言語を引き直して渡す: 機微な定義に当たるようになったなら、今の言語によらずその言語にする（定義を
+        // 読めない間に開いたタブも機微にする）。当たるかは、言語を選び直せるかにも使う。機微でない言語に当たる
+        // ときは、手で選んだ言語を残す（Core が決める）
         let detected = self
             .document
             .path()
-            .map(|path| languages.detect_path(&path.to_string_lossy()))
-            .filter(zz_core::syntax::Language::is_sensitive);
+            .map(|path| languages.detect_path(&crate::paths::for_detection(path)));
         if let Some(detected) = detected {
             self.send_document(DocumentEvent::Redetected(detected), window, cx);
         }
