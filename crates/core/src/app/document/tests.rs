@@ -3514,9 +3514,10 @@ fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language() {
     }
 }
 
-/// ファイルが機微な定義に当たるかは、保存したとき・定義を読み直したとき（Shell がパスから引き直した言語）に
-/// 決め直す。言語を替える別の入口（`SetLanguage`）も同じく止める。戻したばかりのタブは、Shell が引き直すまで
-/// 止めない
+/// ファイルが機微な定義に当たるタブの守りは、保存・読み直し・Shell の引き直しで当たれば付き、そのあと機微でない
+/// 名前で保存し直しても・読み直しで機微でない言語になっても・引き直した言語が機微でなくても外れない（タブは機微の
+/// ままなので）。外れるのは、定義から `sensitive` を外して今の言語が機微でなくなったときだけ。言語を替える別の
+/// 入口（`SetLanguage`）も同じく止める。戻したばかりのタブは、Shell が引き直すまで止めない
 #[test]
 fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
     let secret = sample_secret(true);
@@ -3526,22 +3527,48 @@ fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
         let choice = LanguageChoice::of(&markdown, false);
         kept_notice(&document.handle(DocumentEvent::Choose(choice), &config()))
     };
-    // 保存: 機微な名前で保存すると止め、機微でない名前で保存し直すと止めない
+    let set_markdown = |document: &mut Document| {
+        kept_notice(&document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config()))
+    };
+    let reloaded_as = |language: &Language| DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt").into(),
+        document: loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
+        language: language.clone(),
+        detected_before: language.clone(),
+        disk: None,
+        reading: ASKED,
+    };
+    // 保存: 機微な名前で保存すると止め、機微でない名前で保存し直しても、読み直しても止める
     let mut document = Document::untitled();
     document.handle(saved_as("/tmp/a.zzsecret", secret.clone()), &config());
     assert!(choose_markdown(&mut document));
     document.handle(saved_as("/tmp/a.txt", plain.clone()), &config());
-    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
-    assert!(!kept_notice(&effects));
-    // 定義を読み直した: 機微でなくなったら止めない・機微になったら止める
+    assert!(set_markdown(&mut document));
+    document.handle(reloaded_as(&plain), &config());
+    assert!(choose_markdown(&mut document));
+    assert!(document.is_sensitive());
+    // 引き直した言語が機微でなくても止める。定義から `sensitive` を外すと止めない
     let mut document = sensitive_file();
     document.handle(DocumentEvent::Redetected(plain.clone()), &config());
+    assert!(choose_markdown(&mut document));
+    document.handle(
+        DocumentEvent::DefinitionReloaded(sample_secret(false)),
+        &config(),
+    );
+    assert!(!document.is_sensitive());
     assert!(!choose_markdown(&mut document));
+    // 機微でない言語のファイルも、引き直して機微な定義に当たれば止める
+    let mut document = Document::from_file(
+        PathBuf::from("/tmp/data.zzsecret"),
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        plain.clone(),
+        None,
+    );
+    assert!(!set_markdown(&mut document));
     document.handle(DocumentEvent::Redetected(secret.clone()), &config());
     assert!(document.is_sensitive());
     assert!(choose_markdown(&mut document));
-    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
-    assert!(kept_notice(&effects));
+    assert!(set_markdown(&mut document));
     assert!(document.is_sensitive());
     // 戻したばかりのタブ
     let mut restored = Document::restore(sensitive_file().snapshot(), "x");

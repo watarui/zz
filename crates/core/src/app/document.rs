@@ -680,9 +680,11 @@ pub struct Document {
     /// 混在したファイルを読んだときの改行の記録（既定だけで元どおりに書けるファイルにはない）
     original_line_endings: Option<OriginalLineEndings>,
     language: Language,
-    /// ファイルが機微な定義に当たるか（開いた・読み直したときに決めた言語、保存したときと定義を読み直したときに
-    /// Shell がパスから決めた言語が機微か: [`DocumentEvent::Redetected`]）。当たるタブは、言語を選び直しても
-    /// 替えない（[`Self::choose`]）。無題のタブと、戻したばかりのタブ（Shell が引き直すまで）は `false`
+    /// ファイルが機微な定義に当たったか（開いた・読み直したときに決めた言語、保存したときと定義を読み直したときに
+    /// Shell が決めた言語が機微か: [`DocumentEvent::Redetected`]）。1 度当たれば下げない（機微でない名前で保存し
+    /// 直しても、タブは機微のままなので、守りも残す）。当たったタブは、今の言語が機微な間、言語を選び直しても
+    /// 替えない（[`Self::language_is_kept`]。定義から `sensitive` を外すと外れる）。無題のタブと、戻したばかりの
+    /// タブ（Shell が引き直すまで）は `false`
     detected_sensitive: bool,
     /// 今のテキストの版（[`DocumentEvent::TextChanged`] で受け取る）
     revision: Revision,
@@ -1318,7 +1320,7 @@ impl Document {
                 disk,
                 reading,
             } => {
-                self.detected_sensitive = language.is_sensitive();
+                self.detected_sensitive |= language.is_sensitive();
                 let language = self.language_after_reading(language, &detected_before);
                 self.loaded(path.into_inner(), document, language, disk, reading, config)
             }
@@ -1425,7 +1427,7 @@ impl Document {
         self.disk = disk;
         self.noticed = None;
         self.emptied_newline.forget();
-        self.detected_sensitive = detected.is_sensitive();
+        self.detected_sensitive |= detected.is_sensitive();
         let language = if was_untitled && self.language.is_plain() {
             Some(detected)
         } else {
@@ -1610,10 +1612,10 @@ impl Document {
         vec![DocumentEffect::Highlight, DocumentEffect::Persist]
     }
 
-    /// Shell がパスから引き直した言語（[`DocumentEvent::Redetected`]）: ファイルが機微な定義に当たるかを決め直し、
-    /// 機微な言語なら今の言語によらず替える（[`Language::overridden_by_sensitive`]）
+    /// Shell が引き直した言語（[`DocumentEvent::Redetected`]）: 機微な定義に当たれば覚え（下げない）、機微な言語なら
+    /// 今の言語によらず替える（[`Language::overridden_by_sensitive`]）
     fn redetected(&mut self, detected: &Language) -> Vec<DocumentEffect> {
-        self.detected_sensitive = detected.is_sensitive();
+        self.detected_sensitive |= detected.is_sensitive();
         match self.language.overridden_by_sensitive(detected) {
             Some(language) => {
                 self.language = language;
@@ -1623,10 +1625,11 @@ impl Document {
         }
     }
 
-    /// `language` へ替えるのを止めるか: ファイルが機微な定義に当たるタブで、今と違う言語へ替えるとき
-    /// （言語を選び直す入口はどれもここを通る: [`Self::choose`]・[`DocumentEvent::SetLanguage`]）
+    /// `language` へ替えるのを止めるか: ファイルが機微な定義に当たったタブで、今の言語が機微な間に、今と違う言語へ
+    /// 替えるとき（言語を選び直す入口はどれもここを通る: [`Self::choose`]・[`DocumentEvent::SetLanguage`]）。
+    /// 定義から `sensitive` を外して今の言語が機微でなくなれば止めない（いつも今の定義に従う）
     fn language_is_kept(&self, language: &Language) -> bool {
-        self.detected_sensitive && *language != self.language
+        self.detected_sensitive && self.language.is_sensitive() && *language != self.language
     }
 
     /// 言語のメニュー・パレットで言語（と CSV / TSV の見せ方）を選んだ。ファイルが機微な定義に当たるタブ
