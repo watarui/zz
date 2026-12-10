@@ -457,6 +457,37 @@ fn pasting_inserts_the_text_at_once() {
     assert_eq!(stage.screen()[..2], ["  one", ""]);
 }
 
+/// ファイルの名前と知らせの中の制御文字（ESC・BEL・改行・C1）は端末に流さず、絵の字（`␛` `␇`）か置き換えの字
+/// （`�`）で描く。文字コードで表せない字（C1 の制御文字）の知らせも同じ
+#[test]
+fn control_characters_in_names_and_notices_do_not_reach_the_terminal() {
+    let mut stage = Stage::open("a\u{1b}[2J\u{7}\nb.txt", "one\n", 70, 4);
+    assert_eq!(stage.screen()[3], bar("NORMAL  a␛[2J␇�b.txt", "1:1", 70));
+    stage.keys("x:w<CR>");
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a␛[2J␇�b.txt  Saved a␛[2J␇�b.txt", "1:1", 70)
+    );
+
+    // Shift_JIS の「日本語のテキストです。」
+    let sjis = b"\x93\xfa\x96\x7b\x8c\xea\x82\xcc\x83\x65\x83\x4c\x83\x58\x83\x67\x82\xc5\x82\xb7\x81\x42\x0a";
+    let host = MemoryHost::default().with_file("sjis.txt", &sjis[..]);
+    let mut stage = Stage::open_in(host, "sjis.txt", 70, 4);
+    stage.keys("i").paste("\u{85}\u{1b}");
+    stage.keys("<Esc>:w<CR>");
+    assert_eq!(stage.file(), Some(&sjis[..]));
+    let screen = stage.screen();
+    assert!(
+        screen[3].starts_with("NORMAL  sjis.txt [+]  \"�\" cannot be represented in "),
+        "{:?}",
+        screen[3]
+    );
+    assert_eq!(screen[0], "�␛日本語のテキストです。");
+    for line in &screen {
+        assert!(!line.contains(char::is_control), "{line:?}");
+    }
+}
+
 /// 幅を変えると折り返しが追い、カーソルは見える所に残る
 #[test]
 fn resizing_rewraps_the_text_and_keeps_the_cursor_shown() {
