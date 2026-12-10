@@ -126,8 +126,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
     ),
     (
-        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim",
-        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻すの段と `.` は、Neovim と同じく動いた所で切る",
+        "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps, `.` and `\".` are cut at the move, as in Vim (`.` of Neovim types the moves again)",
+        "マクロは Insert モードで打ったものを文字として残し、矢印キーは残さない（同じ `@a` は `xzabc`）。元に戻す段と `.` `\".` は、Vim と同じく動いた所で切る（Neovim の `.` は動きも打ち直す）",
     ),
     (
         "A macro recorded with `qa` is the content of register a (the keys as text). `\"ap` puts it to edit, and `\"ay$` takes it back to use again",
@@ -210,6 +210,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("After an operator", "オペレータのあと"),
     ("After g", "g のあと"),
+    (
+        "After moving with the arrow keys, Home, End or the word moves in Insert mode, `.` types the whole insert again, the moves included (on `abc`, `ixy<Left>z<Esc>$.` gives `xzyabxzyc`)",
+        "Insert モードで矢印キー・Home・End・語の移動で動いたあと、`.` は動きも含めて入力の全部を打ち直す（`abc` で `ixy<Left>z<Esc>$.` は `xzyabxzyc`）",
+    ),
     (
         "After replacing a character with `r`, going back with Backspace in Replace mode (`R`) past where typing started also restores what `r` replaced (on a of `abc`: `rQlR<BS>` gives `abc`)",
         "`r` で 1 文字を置き換えたあと、Replace モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
@@ -1908,6 +1912,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Repeats the text typed before `Ctrl-O` (zz records the typed text when `Ctrl-O` ends it, as with Esc)",
         "`Ctrl-O` の前に打った文字を繰り返す（zz は Esc のときと同じく、`Ctrl-O` で打った文字を記録する）",
     ),
+    (
+        "Repeats with `i` only what was typed after the last move, as Vim does (the same keys give `xzyabzc`). Undo steps and `\".` are cut at the move as in Neovim",
+        "Vim と同じく、最後に動いたあとに打った分だけを `i` で繰り返す（同じキーは `xzyabzc`）。元に戻す段と `\".` は、Neovim と同じく動いた所で切る",
+    ),
     ("Replace", "置換"),
     (
         "Replace (:s/old/new/g, :%s for the whole file)",
@@ -2415,6 +2423,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The editor component (an upstream library) draws that row, and zz does not change upstream libraries",
         "その行を描くのはエディタコンポーネント（上流のライブラリ）で、zz は上流のライブラリを変えない",
+    ),
+    (
+        "The editor component (an upstream library) moves the cursor in Insert mode, and the `.` of zz remembers the text that went in, not the keys",
+        "Insert モードでカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、zz の `.` はキーでなく、入った文字を覚える",
     ),
     (
         "The editor component (an upstream library) types the text and moves the cursor, and a macro plays the typed text back in one piece. Keeping the moves would mean playing the arrow keys on zz's copy of the text",

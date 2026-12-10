@@ -924,7 +924,7 @@ pub const NOTES: &[Note] = &[
             "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)"
         ),
         crate::text!(
-            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps and `.` are cut at the move as in Neovim"
+            "A macro keeps what was typed in Insert mode as text, without the arrow keys (the same `@a` gives `xzabc`). Undo steps, `.` and `\".` are cut at the move, as in Vim (`.` of Neovim types the moves again)"
         ),
         NOT_GENERATED,
         crate::text!(
@@ -986,6 +986,20 @@ pub const NOTES: &[Note] = &[
         NOT_GENERATED,
         crate::text!(
             "The `.` of zz remembers the text that went in, not the keys, so a repeat always inserts the same thing (not lined up to indent stops)"
+        ),
+    )
+    .on(&[Row::unbound(".", NORMAL)]),
+    differs(
+        &["ixy<Left>z<Esc>."],
+        crate::text!(
+            "After moving with the arrow keys, Home, End or the word moves in Insert mode, `.` types the whole insert again, the moves included (on `abc`, `ixy<Left>z<Esc>$.` gives `xzyabxzyc`)"
+        ),
+        crate::text!(
+            "Repeats with `i` only what was typed after the last move, as Vim does (the same keys give `xzyabzc`). Undo steps and `\".` are cut at the move as in Neovim"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "The editor component (an upstream library) moves the cursor in Insert mode, and the `.` of zz remembers the text that went in, not the keys"
         ),
     )
     .on(&[Row::unbound(".", NORMAL)]),
