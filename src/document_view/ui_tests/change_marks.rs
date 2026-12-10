@@ -23,7 +23,7 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
-use super::{keys, open, open_in, open_untitled, save, table};
+use super::{keys, open, open_in, open_untitled, save, table, text};
 use crate::actions::ToggleTable;
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
@@ -238,6 +238,39 @@ fn a_file_outside_git_is_compared_with_the_saved_text(cx: &mut TestAppContext) {
     assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
     // 開いたときも保存したあとも、保存していない変更がないので、比べる相手はディスクから読まずに今のテキストを写す
     assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// ほかのアプリが書き換えて読み直したら、保存済みの中身として読み直したものと比べる（読み直した直後は印がなく、
+/// そのあと打てば読み直した中身との違いが出る）
+#[gpui_kit::test]
+fn reading_a_file_changed_elsewhere_compares_with_what_was_read(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "a\nb\nc\n", None);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    host.write_file("/w/a.txt", "a\nX\nc\nd\n");
+    cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
+    cx.run_until_parked();
+    wait_for_marks(cx);
+    assert_eq!(text(&view, cx), "a\nX\nc\nd\n");
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    keys(cx, "jdd");
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [2..2], "読み直した中身の X を消した境目");
+}
+
+/// 保存していない変更のあるタブで比べる相手を読むときは、ディスクの保存済みの中身を読み、それと比べる（設定を
+/// 入れ直して読み直す）
+#[gpui_kit::test]
+fn unsaved_changes_are_compared_with_the_text_on_disk(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "a\nb\nc\n", None);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    keys(cx, "jdd");
+    set_change_marks(&view, false, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+    set_change_marks(&view, true, cx);
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 2);
+    assert_eq!(ranges(&view, cx), [2..2], "ディスクの b を消した境目");
 }
 
 /// HEAD と比べているなら、保存しても印は残る（HEAD の中身は変わらない）
