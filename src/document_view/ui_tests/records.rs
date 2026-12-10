@@ -1,16 +1,28 @@
 //! 固定長のレコードの言語のタブ: 項目の色を、エディタコンポーネントのハイライトの差し込み口につなぐ。本文の下に
 //! レコードのバー（カーソルの項目の案内）を、ステータスバーにレコードの長さの項目（裏で確かめた、形の合わない行の
-//! 数）を出す。
+//! 数）を、行番号の左の帯に長さの違う行の印を出す。
 //!
 //! 項目の分け方と色の種類は `zz-core`（`syntax::record_fields`）、色を背景に塗ることと色の決め方は
 //! `crate::highlight` のテストで確かめている。案内の中身は `zz-core`（`app::records`）、案内の文は
 //! `document_view::records` のテストで確かめている。ここでは画面とのつなぎ込み（差し込む・色を付けないタブでは外す・
 //! 配色が変わったら差し込み直す・括弧を補わない・バーを出す所と、描いているカーソルを読むこと・打ち終えてから
-//! 確かめること）を確かめる。言語の
+//! 確かめること・長さの印の帯と、変更箇所の印との重なり）を確かめる。言語の
 //! 一覧（プロセスで 1 つ）は替えず、作り話の定義から作った言語を、そのタブにだけ渡す。
+#![expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの期待値をそのまま書く"
+)]
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, px,
+    size,
+};
+use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::records::{CHECK_DELAY, LineReadout, ReadoutPlace, ReadoutValue, RecordReadout};
 use zz_core::config::{AppConfig, Appearance};
@@ -19,11 +31,12 @@ use zz_core::records::ColumnSpan;
 use zz_core::syntax::record_fields::FieldTint;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
-use super::super::DocumentView;
 use super::super::records::{BAR_ID, LENGTH_ID, READOUT_ID, STATUS_ID};
 use super::super::status_bar::MODE_BADGE_ID;
-use super::{open, text, without_vim};
-use crate::highlight::FieldTints;
+use super::super::{DocumentView, DocumentViewEvent};
+use super::{open, text, text_cursor, without_vim};
+use crate::highlight::{FieldTints, misfit_color};
+use crate::registry::Compare;
 use crate::test_support::{capture_log, keys};
 
 /// 作り話の固定長のレコードの定義（幅 12。種類は 1 つ）
@@ -536,4 +549,217 @@ fn the_status_bar_shows_the_record_length_and_problems(cx: &mut TestAppContext) 
     set_language(&view, Languages::builtin().plain(), cx);
     assert_eq!(problems(&view, cx), None);
     assert_eq!(status(&view, cx), None);
+}
+
+// MARK: 長さの印
+
+/// 印がない
+const NO_MARKS: [Range<usize>; 0] = [];
+
+/// 長さの印の範囲（エディタコンポーネントが編集に追従させた今の範囲）
+fn length_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
+    view.read_with(cx, |view, cx| view.records.ranges(cx))
+}
+
+/// 長さの印を上に出し直した回数
+fn raised(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, _| view.records.raised())
+}
+
+/// 変更箇所の印を切る設定
+fn change_marks_off(config: &mut AppConfig) {
+    config.editor.change_marks = false;
+}
+
+/// 変更箇所の印の設定を替える
+fn set_change_marks(view: &Entity<DocumentView>, on: bool, cx: &mut VisualTestContext) {
+    let mut config = view.read_with(cx, |view, _| view.config.clone());
+    config.editor.change_marks = on;
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_config(config, window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// 配色を明るい・暗いにする
+fn apply_appearance(appearance: Appearance, cx: &mut VisualTestContext) {
+    let mut config = AppConfig::default();
+    config.theme.appearance = appearance;
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+}
+
+/// 描き直したあとの、本文の左端からテキストの左端までの幅（行番号の欄と帯を含む）
+fn text_origin(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Pixels {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        view.editor.read(cx).text_origin_offset().unwrap()
+    })
+}
+
+/// 長さの違う行に印を出す。続いた行は 1 つの印で、行の頭から次の行の頭まで。打ったら打ち終えて待ってから出し直し、
+/// 直せば消える
+#[gpui_kit::test]
+fn length_marks_show_the_lines_that_do_not_fit(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    assert_eq!(length_marks(&view, cx), NO_MARKS);
+    keys(cx, "x");
+    wait_for_check(cx);
+    assert_eq!(problems(&view, cx), Some(1));
+    assert_eq!(length_marks(&view, cx), [0..12]);
+    keys(cx, "jx");
+    wait_for_check(cx);
+    assert_eq!(length_marks(&view, cx), [0..24]);
+    keys(cx, "uu");
+    wait_for_check(cx);
+    assert_eq!(problems(&view, cx), Some(0));
+    assert_eq!(length_marks(&view, cx), NO_MARKS);
+}
+
+/// 変更箇所の印を切っていても、レコードの言語のタブは帯の場所（幅 3 px と、行番号との間の 4 px）を取る。
+/// プレーンテキストに替えると放して戻る
+#[gpui_kit::test]
+fn a_records_tab_takes_the_strip_without_change_marks(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, change_marks_off);
+    let plain = text_origin(&view, cx);
+    set_language(&view, records(), cx);
+    assert_eq!(text_origin(&view, cx), plain + px(7.));
+    set_language(&view, Languages::builtin().plain(), cx);
+    assert_eq!(text_origin(&view, cx), plain);
+    assert_eq!(length_marks(&view, cx), NO_MARKS);
+}
+
+/// 変更箇所の印を切って入れると、その帯が長さの印より後にできて上に描かれるので、長さの印を今の範囲のまま作り直して
+/// 上に出す。入れたまま・定義を読み直したときは出し直さない。開いたタブをレコードの言語にしたときは、長さの印が
+/// 後にできるので出し直さない
+#[gpui_kit::test]
+fn turning_change_marks_on_raises_the_length_marks(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    keys(cx, "x");
+    wait_for_check(cx);
+    assert_eq!(raised(&view, cx), 0);
+    set_change_marks(&view, false, cx);
+    assert_eq!(raised(&view, cx), 0);
+    set_change_marks(&view, true, cx);
+    assert_eq!(raised(&view, cx), 1);
+    assert_eq!(length_marks(&view, cx), [0..12], "範囲はそのまま");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::DefinitionReloaded(records()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(raised(&view, cx), 1);
+    set_change_marks(&view, false, cx);
+    set_change_marks(&view, true, cx);
+    assert_eq!(raised(&view, cx), 2);
+}
+
+/// 長さの印は赤紫で、配色の明るい・暗いに付いてくる（範囲はそのまま）
+#[gpui_kit::test]
+fn length_marks_follow_the_appearance(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    keys(cx, "x");
+    wait_for_check(cx);
+    let color = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.records.color());
+    apply_appearance(Appearance::Light, cx);
+    assert_eq!(color(cx), misfit_color(false));
+    apply_appearance(Appearance::Dark, cx);
+    assert_eq!(color(cx), misfit_color(true));
+    assert_eq!(length_marks(&view, cx), [0..12]);
+}
+
+/// 保存したときから 2 行目が短い（長さの印だけ）見本
+const SHORT_SECOND: &str = "02AA 0012abc\n02ZZ 0034de\n02BB 0056ghi\n";
+
+/// [`SHORT_SECOND`] の 1 行目の頭の字を消し（変更箇所の印と長さの印が重なる）、3 行目の頭の字を書き換えた
+/// （変更箇所の印だけ）画面。どちらの印も出し終えて、カーソルは 3 行目
+fn overlapping_marks(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let (view, cx) = open(cx, "a.txt", SHORT_SECOND, |_| {});
+    set_language(&view, records(), cx);
+    keys(cx, "x2jrX");
+    cx.executor().advance_clock(COMPUTE_DELAY.max(CHECK_DELAY));
+    cx.run_until_parked();
+    assert_eq!(length_marks(&view, cx), [0..24]);
+    let changed = view.read_with(cx, |view, cx| view.change_marks.ranges(cx));
+    assert_eq!(changed, [0..12, 24..37]);
+    (view, cx)
+}
+
+/// 帯の `row` 行目（0 始まり）の上半分の点
+fn strip_point(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    row: usize,
+) -> Point<Pixels> {
+    render(cx);
+    view.read_with(cx, |view, cx| view.change_mark_point(row, cx))
+        .unwrap()
+}
+
+/// このタブが頼んだ「差分のタブを開く」（比べる相手と行）を貯める
+fn record_compare_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<(Compare, usize)>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let sink = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &DocumentViewEvent, _| {
+            if let DocumentViewEvent::CompareAt { with, line } = event {
+                sink.borrow_mut().push((*with, *line));
+            }
+        })
+        .detach();
+    });
+    asked
+}
+
+/// 長さの印は押しても何もしない。長さの印の下に隠れた変更箇所の印は、隠れていない印と同じく、押すと差分のタブを
+/// 開くよう頼む（カーソルは動かない）。長さの印だけの行を押すのは、帯の印のない行を押したのと同じ（エディタ
+/// コンポーネントがその行にカーソルを置く）
+#[gpui_kit::test]
+fn clicking_a_length_mark_reaches_only_the_change_mark_below(cx: &mut TestAppContext) {
+    let (view, cx) = overlapping_marks(cx);
+    let asked = record_compare_at(&view, cx);
+    let before = text_cursor(&view, cx);
+    let on_both = strip_point(&view, cx, 0);
+    cx.simulate_click(on_both, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), [(Compare::Saved, 1)]);
+    assert_eq!(text_cursor(&view, cx), before);
+    let length_only = strip_point(&view, cx, 1);
+    cx.simulate_click(length_only, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 1);
+    assert_eq!(text_cursor(&view, cx), 12, "2 行目の頭");
+}
+
+/// `at` を右クリックして、変更箇所の印のメニューを出したと書いたログの行
+fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) -> Vec<String> {
+    capture_log(|| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    })
+    .into_iter()
+    .filter(|line| line.text.starts_with("change_marks.menu "))
+    .map(|line| line.text)
+    .collect()
+}
+
+/// 右クリックも同じ: 長さの印の下に隠れた変更箇所の印では、変更箇所の印のメニュー（差分を開く・戻す）を出し、
+/// カーソルは動かない。長さの印だけの行では、帯の印のない行と同じくエディタコンポーネントが受ける（その行に
+/// カーソルを置いて本文のメニュー）
+#[gpui_kit::test]
+fn right_clicking_a_length_mark_reaches_only_the_change_mark_below(cx: &mut TestAppContext) {
+    let (view, cx) = overlapping_marks(cx);
+    let before = text_cursor(&view, cx);
+    let on_both = strip_point(&view, cx, 0);
+    assert_eq!(right_click(cx, on_both), ["change_marks.menu line=1"]);
+    assert_eq!(text_cursor(&view, cx), before);
+    let length_only = strip_point(&view, cx, 1);
+    assert_eq!(right_click(cx, length_only), Vec::<String>::new());
+    assert_eq!(text_cursor(&view, cx), 12, "2 行目の頭");
 }

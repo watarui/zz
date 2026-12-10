@@ -383,6 +383,7 @@ impl DocumentView {
             this.sync_language(cx);
             this.sync_preview(window, cx);
             this.change_marks.sync_colors(&this.document, cx);
+            this.records.sync_colors(cx);
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
@@ -412,7 +413,7 @@ impl DocumentView {
                 state.read(cx).text().len(),
                 cx,
             ),
-            records: records::RecordsView::new(state.clone()),
+            records: records::RecordsView::new(state.clone(), cx),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
             notices: Notices::default(),

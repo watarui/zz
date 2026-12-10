@@ -9,13 +9,22 @@
 //! 替わったときはすぐ、打ったときは打ち終えて [`CHECK_DELAY`] 待ってから。待つ間に打てば前の確かめを捨てて待ち直す
 //! ので、裏で確かめている間にテキストが変わっても、古い結果は届かない。全文の写しは作らない（Rope を裏へ渡す）。
 //!
+//! 確かめた結果は、長さの違う行の印にもする。行番号の左の帯（エディタコンポーネントの印の帯）に、赤紫
+//! （[`misfit_color`]）で出す。変更箇所の印と同じ帯の 2 層目で、同じ行に重なったら長さの印を上に出す（その行の
+//! 変更箇所の印は隠れ、長さを直すとまた見える）。帯はあとに作った collection が上に描かれるので、変更箇所の印が
+//! 帯を取り直したら（設定を切って入れた）、長さの印を作り直して上に出し直す（[`RecordsView::place`]）。長さの印には
+//! 押す受け口がない: 押した行に変更箇所の印があれば、長さの印に隠れていても変更箇所の印として受け（差分を開く・
+//! 印のメニュー）、なければ帯の印のない行と同じく、エディタコンポーネントが受ける（その行にカーソルを置く）。
+//!
 //! 出すのは、言語にレコードの形（`records()`）があり、本文がテキストのタブだけ（[`RecordsView::place`]）。
 //! レコードでない行（最後の改行のあとの空の行）でも、本文の高さが動かないよう、バーは出したまま左右を空にする。
 //!
 //! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかと、数だけを書く）。
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection};
 use gpui_kit::component::{ActiveTheme as _, h_flex, input::EditorState, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -24,7 +33,7 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
-    CHECK_DELAY, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check, readout,
+    CHECK_DELAY, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check, line_bytes, readout,
 };
 use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
@@ -32,6 +41,7 @@ use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
 
 use super::{Body, DocumentView};
+use crate::highlight::misfit_color;
 use crate::rope_text::RopeText;
 
 /// レコードのバー（テストと場面が探す名前）
@@ -45,9 +55,16 @@ pub(super) const STATUS_ID: &str = "records";
 
 /// レコードのバーとステータスバーの項目の状態
 pub(super) struct RecordsView {
-    /// エディタコンポーネント（テキストを読むだけ）
+    /// エディタコンポーネント（テキストを読み、長さの印の帯を置く）
     editor: Entity<EditorState>,
     state: Watching,
+    /// 変更箇所の印が帯を取っていたか（偽 → 真になったら、長さの印を作り直して上に出す）
+    change_strip: bool,
+    /// 最後に見た長さの印の色
+    mark_color: Hsla,
+    /// 長さの印を上に出し直した回数（テストで見る）
+    #[cfg(test)]
+    raised: usize,
     /// 最後にバーを描いたときのカーソル（描いているカーソルを渡されたかを、テストで見る）
     #[cfg(test)]
     drawn_cursor: std::cell::Cell<Option<usize>>,
@@ -60,6 +77,8 @@ enum Watching {
     On {
         /// `records()` が `Some` の言語
         language: Language,
+        /// 長さの印の collection（見張る間は、印がなくても帯の場所を取る）
+        strip: GutterDecorationCollection,
         /// 待ってから確かめる途中（捨てると止まる）
         checking: Option<Task<()>>,
         /// 最後の確かめ（まだなら `None`）
@@ -68,29 +87,45 @@ enum Watching {
 }
 
 impl RecordsView {
-    pub(super) const fn new(editor: Entity<EditorState>) -> Self {
+    pub(super) fn new(editor: Entity<EditorState>, cx: &App) -> Self {
         Self {
             editor,
             state: Watching::Off,
+            change_strip: false,
+            mark_color: mark_color(cx),
+            #[cfg(test)]
+            raised: 0,
             #[cfg(test)]
             drawn_cursor: std::cell::Cell::new(None),
         }
     }
 
     /// 言語と本文の種類に合わせて、見張るかを決める（付帯情報に起きたことのたびに呼ばれる。前と同じなら何もしない）。
-    /// 見張り始めたとき・定義が替わったときは、待たずに確かめる
+    /// 見張り始めたとき・定義が替わったときは、待たずに確かめる。
+    ///
+    /// `change_strip` は、変更箇所の印が今、帯を取っているか（変更箇所の印の `place` のあとで呼ぶ）。見張っている間に
+    /// 偽から真に変わったら、変更箇所の印の collection が長さの印より後にできて上に描かれるので、長さの印を作り直して
+    /// 上に出す。帯を取る・放すのは変更箇所の印の `place` の中だけなので、変わり目はここで見える
     pub(super) fn place(
         &mut self,
         language: &Language,
         body: &Body,
+        change_strip: bool,
         cx: &mut Context<DocumentView>,
     ) {
         let records = language.records().is_some() && matches!(body, Body::Text);
+        let raise = !self.change_strip && change_strip;
+        self.change_strip = change_strip;
         match (&mut self.state, records) {
             (Watching::Off, false) => {}
             (Watching::Off, true) => {
+                // 作ったばかりの collection は一番上に描かれるので、出し直さない
+                let strip = self.editor.update(cx, |state, cx| {
+                    state.create_gutter_decorations_collection(Vec::new(), cx)
+                });
                 self.state = Watching::On {
                     language: language.clone(),
+                    strip,
                     checking: None,
                     check: None,
                 };
@@ -98,8 +133,9 @@ impl RecordsView {
                 self.check_after(Duration::ZERO, cx);
                 cx.notify();
             }
-            (Watching::On { .. }, false) => {
-                // 確かめの途中なら捨てる
+            (Watching::On { strip, .. }, false) => {
+                // 放さないと、collection を捨てても帯と印が残る（確かめの途中なら捨てる）
+                strip.dispose(cx);
                 self.state = Watching::Off;
                 log::debug!("records.watching on=false");
                 cx.notify();
@@ -116,7 +152,42 @@ impl RecordsView {
                     self.check_after(Duration::ZERO, cx);
                     cx.notify();
                 }
+                if raise {
+                    self.raise(cx);
+                }
             }
+        }
+    }
+
+    /// 長さの印を、今の範囲（エディタコンポーネントが編集に追従させたもの）のまま作り直して、帯の一番上に出す。
+    /// 同じ更新の中で変更箇所の印の collection がもうあるので、帯の場所は動かない
+    fn raise(&mut self, cx: &mut Context<DocumentView>) {
+        let color = mark_color(cx);
+        self.mark_color = color;
+        let Watching::On { strip, .. } = &mut self.state else {
+            return;
+        };
+        let marks = length_marks(strip.get_ranges(cx), color);
+        log::debug!("records.raised marks={}", marks.len());
+        strip.dispose(cx);
+        *strip = self.editor.update(cx, |state, cx| {
+            state.create_gutter_decorations_collection(marks, cx)
+        });
+        #[cfg(test)]
+        {
+            self.raised += 1;
+        }
+    }
+
+    /// 配色のグローバルが触られた。長さの印の色が前に見たものと変わったときだけ、出している印を今の範囲のまま
+    /// 新しい色で出し直す（確かめ直さない）
+    pub(super) fn sync_colors(&mut self, cx: &mut Context<DocumentView>) {
+        let color = mark_color(cx);
+        if color == std::mem::replace(&mut self.mark_color, color) {
+            return;
+        }
+        if let Watching::On { strip, .. } = &self.state {
+            strip.set(length_marks(strip.get_ranges(cx), color), cx);
         }
     }
 
@@ -162,11 +233,24 @@ impl RecordsView {
         }));
     }
 
-    /// 確かめ終えた（この間にテキストが変わっていれば、この仕事は捨てられていて、ここへは来ない）
+    /// 確かめ終えた（この間にテキストが変わっていれば、この仕事は捨てられていて、ここへは来ない）。長さの違う行を
+    /// 今のテキストのバイトの範囲にして、長さの印にする
     fn checked(&mut self, result: LengthCheck, elapsed: Duration, cx: &mut Context<DocumentView>) {
-        let Watching::On { check, .. } = &mut self.state else {
+        // 何も出していない間に配色が変わっていても、今の配色で出す
+        let color = mark_color(cx);
+        self.mark_color = color;
+        let Watching::On { strip, check, .. } = &mut self.state else {
             return;
         };
+        let ranges = {
+            let text = RopeText(self.editor.read(cx).text());
+            result
+                .marks
+                .iter()
+                .map(|lines| line_bytes(lines, &text))
+                .collect()
+        };
+        strip.set(length_marks(ranges, color), cx);
         // 数だけ（どの行か・行の中身は書かない）
         log::debug!(
             "records.checked problems={} wrong_length={} unencodable={} ms={}",
@@ -189,6 +273,27 @@ impl RecordsView {
             } => Some(check.problems()),
             _ => None,
         }
+    }
+
+    /// 長さの印の範囲（エディタコンポーネントが編集に追従させた今の範囲。見張っていなければ空。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn ranges(&self, cx: &App) -> Vec<Range<usize>> {
+        match &self.state {
+            Watching::On { strip, .. } => strip.get_ranges(cx),
+            Watching::Off => Vec::new(),
+        }
+    }
+
+    /// 長さの印を上に出し直した回数（テストで確かめる）
+    #[cfg(test)]
+    pub(super) const fn raised(&self) -> usize {
+        self.raised
+    }
+
+    /// 最後に見た長さの印の色（テストで確かめる）
+    #[cfg(test)]
+    pub(super) const fn color(&self) -> Hsla {
+        self.mark_color
     }
 
     /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ
@@ -292,6 +397,19 @@ impl RecordsView {
             .test_support();
         Some(item.into_any_element())
     }
+}
+
+/// 今の配色の長さの印の色（赤紫。配色の明るい / 暗いで選ぶ）
+fn mark_color(cx: &App) -> Hsla {
+    misfit_color(cx.theme().mode.is_dark())
+}
+
+/// 行のバイトの範囲を、`color` の長さの印にする
+fn length_marks(ranges: Vec<Range<usize>>, color: Hsla) -> Vec<GutterDecoration> {
+    ranges
+        .into_iter()
+        .map(|range| GutterDecoration::new(range).with_color(color))
+        .collect()
 }
 
 /// ステータスバーの項目の文と、注意の色にするか。いつもレコードの長さ（`width`）を出し、形の合わない行があれば

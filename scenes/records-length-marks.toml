@@ -1,0 +1,221 @@
+# 長さの印と変更箇所の印（cargo xtask shot records-length-marks）。作り話の定義を設定フォルダの syntax/ に置き、
+# 7 行の見本を開く（4 行目だけ 39 桁で、ほかは 40 桁）。場面のファイルはリポジトリの外なので、変更箇所の印は保存済みの
+# 中身と比べる。3 行目の最後の字を消し（短くなる）、5 行目の 1 字を書き換え（長さは同じ）、どちらの印も出し終えて
+# から撮る。3 行目の後ろに字を足して長さを直してから、もう 1 枚。明るいテーマで撮ってから、暗いテーマに替えて元に
+# 戻す・やり直すで同じ 2 枚を撮る。最後に 3 行目をまた短くし、設定で変更箇所の印を切って入れ（変更箇所の印の帯が
+# 作り直されて上に来るので、長さの印が上に出し直す）、重なった行でまた長さの印が上にあることを撮る。確かめ終えた・
+# 計算し終えたことはログの数で待つ
+about = "行番号の左の細い帯に、長さが 40 桁でない行の印が赤紫の線で出る。開いたときから短い 4 行目は長さの印だけ、書き換えた 5 行目は変更箇所の印（warning の色の線）だけ。最後の字を消した 3 行目は両方の印が重なり、長さの印が上に出て変更箇所の印は隠れる（3・4 行目の長さの印は続いた 1 本）。右端のスクロールバーの溝には、変更箇所の印だけが 3 行目と 5 行目に出る。3 行目の後ろに字を足して 40 桁に戻すと、3 行目の長さの印が消え、隠れていた変更箇所の印が見える（4 行目の長さの印は残る）。暗いテーマでは、長さの印も明るい赤紫になる。設定で変更箇所の印を切って入れ直しても、重なった 3 行目は長さの印が上のまま"
+size = [760, 300]
+open = ["sample.rec"]
+never_log = ["Item Bravo", "ITEM0002", "Amount"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rec"
+text = """
+011207Sample batch to show length marks.
+02AITEM0001       000000012345Item Alpha
+02CITEM0002       000000067890Item Bravo
+02AITEM0003       000000000500Item Cord
+02DITEM0004       000000001000Item Delta
+02AITEM0005       000000000300Item Eagle
+0900000500000000082035End of the sample.
+"""
+
+# 最後に写して、変更箇所の印を切る・入れる設定（テーマは暗いまま）
+[[file]]
+name = "config-off.toml"
+text = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Dark"
+
+[editor]
+change_marks = false
+'''
+
+[[file]]
+name = "config-on.toml"
+text = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Dark"
+
+[editor]
+change_marks = true
+'''
+
+[[syntax]]
+name = "sample-records.toml"
+text = '''
+name = "Sample Records"
+extensions = ["rec"]
+
+[records]
+width = 40
+encoding = "UTF-8"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Amount", at = 19, len = 12, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 31, len = 10 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+  { name = "Total", at = 9, len = 14, align = "right", pad = "0", format = "decimal2" },
+  { name = "Note", at = 23, len = 18 },
+]
+'''
+
+# 開くとすぐ確かめる（39 桁の 4 行目）。保存済みの中身と同じなので、変更箇所の印はない
+[[step]]
+wait_log = "records.checked problems=1"
+
+[[step]]
+wait_log = "change_marks.computed marks=0"
+
+# 3 行目の最後の字を消し、5 行目の種類を書き換える
+[[step]]
+keys = "3G$x5G3|rC"
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+
+[[step]]
+wait_log = "records.checked problems=2"
+
+[[step]]
+keys = "3G$"
+
+[[step]]
+shot = "light-overlap"
+
+# 3 行目の後ろに字を足して 40 桁に戻す（中身は保存済みと違うまま）
+[[step]]
+keys = "3GAe<Esc>"
+
+[[step]]
+wait_log = "records.checked problems=1"
+count = 2
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 2
+
+[[step]]
+shot = "light-fixed"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+# テーマを選ぶと設定を書き、読み直した定義で 1 度確かめ、変更箇所の印も計算し直す
+[[step]]
+wait_log = "records.checked problems=1"
+count = 3
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 3
+
+# 足した字を戻す
+[[step]]
+keys = "u"
+
+[[step]]
+wait_log = "records.checked problems=2"
+count = 2
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 4
+
+[[step]]
+keys = "3G$"
+
+[[step]]
+shot = "dark-overlap"
+
+[[step]]
+keys = "<C-r>"
+
+[[step]]
+wait_log = "records.checked problems=1"
+count = 4
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 5
+
+[[step]]
+shot = "dark-fixed"
+
+# 3 行目をまた短くしてから、変更箇所の印を切って入れる
+[[step]]
+keys = "u"
+
+[[step]]
+wait_log = "records.checked problems=2"
+count = 3
+
+[[step]]
+copy = ["work/config-off.toml", ".config/zz/config.toml"]
+after = 500
+
+[[step]]
+wait_log = "config.reloaded"
+count = 2
+
+[[step]]
+copy = ["work/config-on.toml", ".config/zz/config.toml"]
+after = 500
+
+[[step]]
+wait_log = "records.raised marks=1"
+
+[[step]]
+wait_log = "change_marks.computed marks=2"
+count = 7
+
+[[step]]
+keys = "3G$"
+
+[[step]]
+shot = "dark-raised"

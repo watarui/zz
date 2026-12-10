@@ -439,8 +439,11 @@ impl DocumentView {
             &self.document,
             cx,
         );
-        // レコードのバーも、言語と本文の種類が決まってから
-        self.records.place(self.document.language(), &self.body, cx);
+        // レコードのバーと長さの印も、言語と本文の種類が決まってから。変更箇所の印が帯を取り直したら、長さの印を
+        // 上に出し直す
+        let change_strip = self.change_marks.has_strip();
+        self.records
+            .place(self.document.language(), &self.body, change_strip, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();
