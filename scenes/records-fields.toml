@@ -57,6 +57,10 @@ fields = [
 ]
 '''
 
+# 開くとすぐテキスト全体を確かめる（どの行も 40 バイト。Shift_JIS と読めていなければ数が合わない）
+[[step]]
+wait_log = "records.checked problems=0 wrong_length=0 unencodable=0"
+
 [[step]]
 shot = "light"
 

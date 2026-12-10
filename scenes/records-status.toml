@@ -1,0 +1,164 @@
+# 固定長のレコードの確かめとステータスバー（cargo xtask shot records-status）。作り話の定義を設定フォルダの syntax/ に
+# 置き、Shift_JIS・CRLF の見本（files/sample-status.txt。3 行目は 41 バイト、4 行目は 39 バイト、ほかは 40 バイト）を
+# 開く。見本は printf で作って iconv で Shift_JIS にした。確かめ終えたことはログの数で待つ。明るいテーマで 2 行を
+# 直し、暗いテーマで元に戻す・やり直す。最後に設定を日本語に替えて 1 枚撮る
+about = "開くとすぐテキスト全体を確かめ、ステータスバーの右端に「40 · lines off: 2」（レコードの長さと形の合わない行の数）を注意の色で出す。文字コード（Shift_JIS）と改行コード（CRLF）は定義と合っているので添えない。3 行目のはみ出した字を消し、4 行目の後ろに空白を足すと、打ち終えて少し待ってから数え直し、そろうと「40」だけになって色も戻る。暗いテーマでも同じ。日本語では「40・合わない行: 1」と、バーの「Detail › Amount · 19–30 桁（12）· 000000012345 = 123.45」「25 桁目 · 長さ 40 / 40」になる"
+size = [760, 300]
+open = ["sample.rec"]
+never_log = ["Amount", "Item B", "000000012345"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rec"
+source = "files/sample-status.txt"
+
+# 最後に写して、画面の言語を日本語にする設定
+[[file]]
+name = "config-ja.toml"
+text = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+
+[ui]
+language = "ja"
+'''
+
+[[syntax]]
+name = "sample-records.toml"
+text = '''
+name = "Sample Records"
+extensions = ["rec"]
+
+[records]
+width = 40
+encoding = "Shift_JIS"
+line_ending = "CRLF"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Amount", at = 19, len = 12, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 31, len = 10 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+]
+'''
+
+# 開くとすぐ確かめる（41 バイトと 39 バイトの 2 行）
+[[step]]
+wait_log = "records.checked problems=2 wrong_length=2 unencodable=0"
+
+# はみ出した字にカーソルを置く
+[[step]]
+keys = "3G$"
+
+[[step]]
+shot = "light-lines-off"
+
+# はみ出した字を消す
+[[step]]
+keys = "x"
+
+[[step]]
+wait_log = "records.checked problems=1"
+
+# 短い行の後ろに空白を足す
+[[step]]
+keys = "4GA <Esc>"
+
+[[step]]
+wait_log = "records.checked problems=0"
+
+[[step]]
+keys = "2G25|"
+
+[[step]]
+shot = "light-fits"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+# 足した空白を戻す
+[[step]]
+keys = "u"
+
+[[step]]
+wait_log = "records.checked problems=1"
+count = 2
+
+[[step]]
+keys = "4G$"
+
+[[step]]
+shot = "dark-lines-off"
+
+# テーマを選ぶと設定を書き、読み直した定義でも 1 度確かめる（problems=0 の 2 行目）。やり直したあとは 3 行目
+[[step]]
+keys = "<C-r>"
+
+[[step]]
+wait_log = "records.checked problems=0"
+count = 3
+
+[[step]]
+keys = "2G25|"
+
+[[step]]
+shot = "dark-fits"
+
+# 画面の言語を日本語にして（設定の読み直し）、明るいテーマに戻す。足した空白をまた戻して、金額の項目で撮る
+[[step]]
+copy = ["work/config-ja.toml", ".config/zz/config.toml"]
+after = 500
+
+[[step]]
+wait_log = "config.reloaded"
+
+[[step]]
+keys = "u"
+
+[[step]]
+wait_log = "records.checked problems=1"
+count = 3
+
+[[step]]
+keys = "2G25|"
+
+[[step]]
+shot = "ja"

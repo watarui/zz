@@ -527,6 +527,7 @@ impl DocumentView {
         let len = self.editor.read(cx).text().len();
         self.change_marks
             .send(ChangeMarksEvent::TextChanged { len }, &self.document, cx);
+        self.records.text_changed(cx);
     }
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）

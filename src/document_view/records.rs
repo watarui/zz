@@ -1,22 +1,34 @@
-//! 固定長のレコードの言語のタブで、本文の下（ステータスバーの上）に出すレコードのバー: カーソルの位置の項目の案内
-//! （左: 種類・項目・桁・値）と、カーソルの桁と行の長さ（右）。
+//! 固定長のレコードの言語のタブで出すもの: 本文の下（ステータスバーの上）のレコードのバー（カーソルの位置の項目の
+//! 案内と、カーソルの桁と行の長さ）と、ステータスバーのレコードの長さの項目（形の合わない行の数と、定義と違う
+//! 文字コード・改行コード）。
 //!
 //! 案内を作るのは Core（[`zz_core::app::records::readout`]）で、ここは今の言語の文にして描くだけ。読むのは描くたびに
 //! カーソルの行 1 行だけ（その行の桁の対応表を作る。覚えない）で、テキスト全体は読まない。
 //!
-//! バーを出すのは、言語にレコードの形（`records()`）があり、本文がテキストのタブだけ（[`RecordsView::place`]）。
+//! 形の合わない行は、テキスト全体を裏で確かめて数える（[`zz_core::app::records::check`]）。見張り始めたとき・定義が
+//! 替わったときはすぐ、打ったときは打ち終えて [`CHECK_DELAY`] 待ってから。待つ間に打てば前の確かめを捨てて待ち直す
+//! ので、裏で確かめている間にテキストが変わっても、古い結果は届かない。全文の写しは作らない（Rope を裏へ渡す）。
+//!
+//! 出すのは、言語にレコードの形（`records()`）があり、本文がテキストのタブだけ（[`RecordsView::place`]）。
 //! レコードでない行（最後の改行のあとの空の行）でも、本文の高さが動かないよう、バーは出したまま左右を空にする。
 //!
-//! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかだけを書く）。
+//! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかと、数だけを書く）。
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, input::EditorState};
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::{ActiveTheme as _, h_flex, input::EditorState, tooltip::Tooltip};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    Styled, TestSupportExt as _, div, px,
+    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, div, px,
 };
-use zz_core::app::records::{ReadoutPlace, ReadoutValue, RecordReadout, readout};
+use zz_core::app::document::{Document, LineEndingStatus};
+use zz_core::app::records::{
+    CHECK_DELAY, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check, readout,
+};
+use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
-use zz_core::records::{ColumnSpan, FieldReading};
+use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
 
 use super::{Body, DocumentView};
@@ -28,8 +40,10 @@ pub(super) const BAR_ID: &str = "records-bar";
 pub(super) const READOUT_ID: &str = "field-readout";
 /// バーの右（桁と行の長さ）
 pub(super) const LENGTH_ID: &str = "line-length";
+/// ステータスバーのレコードの長さの項目
+pub(super) const STATUS_ID: &str = "records";
 
-/// レコードのバーの状態
+/// レコードのバーとステータスバーの項目の状態
 pub(super) struct RecordsView {
     /// エディタコンポーネント（テキストを読むだけ）
     editor: Entity<EditorState>,
@@ -46,6 +60,10 @@ enum Watching {
     On {
         /// `records()` が `Some` の言語
         language: Language,
+        /// 待ってから確かめる途中（捨てると止まる）
+        checking: Option<Task<()>>,
+        /// 最後の確かめ（まだなら `None`）
+        check: Option<LengthCheck>,
     },
 }
 
@@ -59,7 +77,8 @@ impl RecordsView {
         }
     }
 
-    /// 言語と本文の種類に合わせて、見張るかを決める（付帯情報に起きたことのたびに呼ばれる。前と同じなら何もしない）
+    /// 言語と本文の種類に合わせて、見張るかを決める（付帯情報に起きたことのたびに呼ばれる。前と同じなら何もしない）。
+    /// 見張り始めたとき・定義が替わったときは、待たずに確かめる
     pub(super) fn place(
         &mut self,
         language: &Language,
@@ -72,28 +91,109 @@ impl RecordsView {
             (Watching::Off, true) => {
                 self.state = Watching::On {
                     language: language.clone(),
+                    checking: None,
+                    check: None,
                 };
                 log::debug!("records.watching on=true");
+                self.check_after(Duration::ZERO, cx);
                 cx.notify();
             }
             (Watching::On { .. }, false) => {
+                // 確かめの途中なら捨てる
                 self.state = Watching::Off;
                 log::debug!("records.watching on=false");
                 cx.notify();
             }
-            (Watching::On { language: watched }, true) => {
-                // 定義を読み直した・別のレコードの言語にした
+            (
+                Watching::On {
+                    language: watched, ..
+                },
+                true,
+            ) => {
+                // 定義を読み直した・別のレコードの言語にした（前の確かめは、新しい結果が届くまで出しておく）
                 if !language.same_definition(watched) {
                     *watched = language.clone();
+                    self.check_after(Duration::ZERO, cx);
                     cx.notify();
                 }
             }
         }
     }
 
+    /// テキストが変わった: 打ち終えて [`CHECK_DELAY`] 待ってから確かめ直す（前の確かめは捨てる）
+    pub(super) fn text_changed(&mut self, cx: &mut Context<DocumentView>) {
+        self.check_after(CHECK_DELAY, cx);
+    }
+
+    /// `wait` だけ待ってから、テキスト全体を裏で確かめる（前の確かめは捨てる。見張っていなければ何もしない）。
+    /// 待ち終えたときのテキスト（Rope。写さない）と言語で確かめる
+    fn check_after(&mut self, wait: Duration, cx: &mut Context<DocumentView>) {
+        let Watching::On { checking, .. } = &mut self.state else {
+            return;
+        };
+        *checking = Some(cx.spawn(async move |view, cx| {
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+            }
+            let Ok(Some((rope, language))) = view.update(cx, |this, cx| {
+                let records = &this.records;
+                let Watching::On { language, .. } = &records.state else {
+                    return None;
+                };
+                Some((records.editor.read(cx).text().clone(), language.clone()))
+            }) else {
+                return;
+            };
+            let (checked, elapsed) = cx
+                .background_executor()
+                .spawn(async move {
+                    let _span = crate::instrument::span("records.check");
+                    let started = Instant::now();
+                    let checked = language
+                        .records()
+                        .map(|layout| check(layout, &RopeText(&rope)));
+                    (checked, started.elapsed())
+                })
+                .await;
+            let Some(checked) = checked else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| this.records.checked(checked, elapsed, cx));
+        }));
+    }
+
+    /// 確かめ終えた（この間にテキストが変わっていれば、この仕事は捨てられていて、ここへは来ない）
+    fn checked(&mut self, result: LengthCheck, elapsed: Duration, cx: &mut Context<DocumentView>) {
+        let Watching::On { check, .. } = &mut self.state else {
+            return;
+        };
+        // 数だけ（どの行か・行の中身は書かない）
+        log::debug!(
+            "records.checked problems={} wrong_length={} unencodable={} ms={}",
+            result.problems(),
+            result.wrong_length,
+            result.unencodable,
+            elapsed.as_millis()
+        );
+        *check = Some(result);
+        // ステータスバーを描き直す
+        cx.notify();
+    }
+
+    /// 形の合わない行の数（見張っていない・まだ確かめていなければ `None`）
+    #[cfg(test)]
+    pub(super) fn problems(&self) -> Option<usize> {
+        match &self.state {
+            Watching::On {
+                check: Some(check), ..
+            } => Some(check.problems()),
+            _ => None,
+        }
+    }
+
     /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ
     pub(super) fn readout(&self, cursor: usize, cx: &App) -> Option<RecordReadout> {
-        let Watching::On { language } = &self.state else {
+        let Watching::On { language, .. } = &self.state else {
             return None;
         };
         let layout = language.records()?;
@@ -156,6 +256,91 @@ impl RecordsView {
     #[cfg(test)]
     pub(super) fn drawn_cursor(&self) -> Option<usize> {
         self.drawn_cursor.get()
+    }
+
+    /// ステータスバーの項目の文と、注意の色にするか（見張っていなければ `None`）
+    pub(super) fn status(&self, document: &Document) -> Option<(String, bool)> {
+        let Watching::On {
+            language, check, ..
+        } = &self.state
+        else {
+            return None;
+        };
+        Some(status_text(
+            language.records()?,
+            check.as_ref(),
+            document.encoding(),
+            document.line_ending_status(),
+            crate::i18n::language(),
+        ))
+    }
+
+    /// ステータスバーのレコードの長さの項目（見張っていなければ `None`）。押しても何も起きない（ボタンにしない）
+    pub(super) fn render_status(&self, document: &Document, cx: &App) -> Option<AnyElement> {
+        let (text, warns) = self.status(document)?;
+        let Watching::On { language, .. } = &self.state else {
+            return None;
+        };
+        let tooltip = length_tooltip(language.records()?.unit(), crate::i18n::language());
+        let warning = cx.theme().warning;
+        let item = div()
+            .id(STATUS_ID)
+            .flex_none()
+            .when(warns, |this| this.text_color(warning))
+            .child(text)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .test_support();
+        Some(item.into_any_element())
+    }
+}
+
+/// ステータスバーの項目の文と、注意の色にするか。いつもレコードの長さ（`width`）を出し、形の合わない行があれば
+/// その数を、定義の文字コード・改行コードと文書のものが違えば、定義のほうを添える（どれかを添えたら注意の色）。
+/// `UTF-8` と `UTF-8 (BOM)` は違う文字コードとして比べる（受け取る側は BOM で失敗しうる）
+fn status_text(
+    layout: &RecordLayout,
+    check: Option<&LengthCheck>,
+    encoding: TextEncoding,
+    line_ending: LineEndingStatus,
+    language: UiLanguage,
+) -> (String, bool) {
+    let render = |message: Message| message.render(language);
+    let mut notes = Vec::new();
+    if let Some(check) = check.filter(|check| check.problems() > 0) {
+        notes.push(render(zz_core::message!("lines off: {}", check.problems())));
+    }
+    if let Some(expected) = layout.encoding().filter(|expected| *expected != encoding) {
+        notes.push(render(zz_core::message!(
+            "expects {}",
+            expected.display_name()
+        )));
+    }
+    if let Some(expected) = layout
+        .line_ending()
+        .filter(|expected| line_ending != LineEndingStatus::Uniform(*expected))
+    {
+        notes.push(render(zz_core::message!(
+            "expects {}",
+            expected.display_name()
+        )));
+    }
+    let warns = !notes.is_empty();
+    let text = notes
+        .into_iter()
+        .fold(layout.width().to_string(), |text, note| {
+            render(zz_core::message!("{} · {}", text, note))
+        });
+    (text, warns)
+}
+
+/// ステータスバーの項目のツールチップ（`width` を何で数えるか）
+fn length_tooltip(unit: ColumnUnit, language: UiLanguage) -> String {
+    match unit {
+        ColumnUnit::Byte(encoding) => {
+            zz_core::message!("Record length in bytes ({})", encoding.display_name())
+                .render(language)
+        }
+        ColumnUnit::Char(_) => Message::new("Record length in characters").render(language),
     }
 }
 
@@ -316,8 +501,9 @@ fn reading_text(reading: &FieldReading, language: UiLanguage) -> String {
 #[cfg(test)]
 mod tests {
     use zz_core::app::records::LineReadout;
-    use zz_core::encoding::TextEncoding;
+    use zz_core::encoding::{DefaultLineEndings, LineEnding};
     use zz_core::records::FieldFormat;
+    use zz_core::syntax::LanguageDefinition;
 
     use super::*;
 
@@ -552,6 +738,149 @@ mod tests {
         assert_eq!(
             shown(&RecordReadout::Outside),
             [BarText::default(), BarText::default()]
+        );
+    }
+
+    /// 作り話の定義（幅 40。`rest` に文字コード・改行コード・数え方を書く）のレイアウト
+    fn layout(rest: &str) -> RecordLayout {
+        let definition = format!("name = \"Sample\"\n[records]\nwidth = 40\n{rest}");
+        LanguageDefinition::parse(&definition)
+            .unwrap()
+            .records()
+            .unwrap()
+            .clone()
+    }
+
+    /// 文字コードが `Shift_JIS` で、改行コードが CRLF の定義
+    fn shift_jis_crlf() -> RecordLayout {
+        layout("encoding = \"Shift_JIS\"\nline_ending = \"CRLF\"\n")
+    }
+
+    fn problems(wrong_length: usize, unencodable: usize) -> LengthCheck {
+        LengthCheck {
+            marks: Vec::new(),
+            wrong_length,
+            unencodable,
+        }
+    }
+
+    /// 英語と日本語のステータスバーの文と、注意の色か（言語で変わらないことも確かめる）
+    fn status(
+        layout: &RecordLayout,
+        check: Option<&LengthCheck>,
+        encoding: TextEncoding,
+        line_ending: LineEndingStatus,
+    ) -> (String, String, bool) {
+        let (en, warns) = status_text(layout, check, encoding, line_ending, UiLanguage::En);
+        let (ja, ja_warns) = status_text(layout, check, encoding, line_ending, UiLanguage::Ja);
+        assert_eq!(warns, ja_warns);
+        (en, ja, warns)
+    }
+
+    const CRLF: LineEndingStatus = LineEndingStatus::Uniform(LineEnding::Crlf);
+
+    /// そろっていれば長さだけ。まだ確かめていなくても長さは出す
+    #[test]
+    fn the_status_shows_the_record_length() {
+        let layout = shift_jis_crlf();
+        let fits = problems(0, 0);
+        for check in [Some(&fits), None] {
+            assert_eq!(
+                status(&layout, check, TextEncoding::ShiftJis, CRLF),
+                texts("40", "40", false)
+            );
+        }
+    }
+
+    #[test]
+    fn the_status_counts_lines_that_do_not_fit() {
+        assert_eq!(
+            status(
+                &shift_jis_crlf(),
+                Some(&problems(2, 1)),
+                TextEncoding::ShiftJis,
+                CRLF
+            ),
+            texts("40 · lines off: 3", "40・合わない行: 3", true)
+        );
+    }
+
+    /// 定義と違う文字コード・改行コードは、定義のほうを添える。混在と、CSV のようにセルの中だけ違うのも、そろって
+    /// いないとみなす
+    #[test]
+    fn the_status_names_what_the_definition_expects() {
+        let layout = shift_jis_crlf();
+        assert_eq!(
+            status(&layout, None, TextEncoding::Utf8, CRLF),
+            texts("40 · expects Shift_JIS", "40・Shift_JIS のはず", true)
+        );
+        let crlf = |line| DefaultLineEndings {
+            line,
+            in_cell: LineEnding::Crlf,
+        };
+        for line_ending in [
+            LineEndingStatus::Uniform(LineEnding::Lf),
+            LineEndingStatus::Mixed(LineEnding::Crlf),
+            LineEndingStatus::Split(crlf(LineEnding::Lf)),
+        ] {
+            assert_eq!(
+                status(&layout, None, TextEncoding::ShiftJis, line_ending),
+                texts("40 · expects CRLF", "40・CRLF のはず", true),
+                "{line_ending:?}"
+            );
+        }
+        assert_eq!(
+            status(
+                &layout,
+                Some(&problems(1, 0)),
+                TextEncoding::EucJp,
+                LineEndingStatus::Uniform(LineEnding::Lf)
+            ),
+            texts(
+                "40 · lines off: 1 · expects Shift_JIS · expects CRLF",
+                "40・合わない行: 1・Shift_JIS のはず・CRLF のはず",
+                true
+            )
+        );
+    }
+
+    /// UTF-8 と UTF-8 (BOM) は違う文字コード。定義に書いていなければ比べない
+    #[test]
+    fn the_status_tells_the_byte_order_mark_apart() {
+        let utf8 = layout("encoding = \"UTF-8\"\n");
+        let lf = LineEndingStatus::Uniform(LineEnding::Lf);
+        assert_eq!(
+            status(&utf8, None, TextEncoding::Utf8Bom, lf),
+            texts("40 · expects UTF-8", "40・UTF-8 のはず", true)
+        );
+        let chars = layout("unit = \"char\"\n");
+        assert_eq!(
+            status(&chars, None, TextEncoding::Utf16Le, CRLF),
+            texts("40", "40", false)
+        );
+    }
+
+    #[test]
+    fn the_tooltip_says_what_the_length_counts() {
+        let tooltip = |unit| {
+            (
+                length_tooltip(unit, UiLanguage::En),
+                length_tooltip(unit, UiLanguage::Ja),
+            )
+        };
+        assert_eq!(
+            tooltip(ColumnUnit::Byte(TextEncoding::ShiftJis)),
+            (
+                "Record length in bytes (Shift_JIS)".to_string(),
+                "レコードの長さ（Shift_JIS でのバイト数）".to_string()
+            )
+        );
+        assert_eq!(
+            tooltip(ColumnUnit::Char(None)),
+            (
+                "Record length in characters".to_string(),
+                "レコードの長さ（文字数）".to_string()
+            )
         );
     }
 }

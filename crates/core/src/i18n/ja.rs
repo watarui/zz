@@ -1692,6 +1692,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Record a macro (again to stop recording)",
         "マクロを記録する（もう一度で記録をやめる）",
     ),
+    (
+        "Record length in bytes ({})",
+        "レコードの長さ（{} でのバイト数）",
+    ),
+    ("Record length in characters", "レコードの長さ（文字数）"),
     ("Recorded {} steps: {}", "{} 個の手順を記録しました: {}"),
     ("Recording @{}", "記録中 @{}"),
     (
@@ -2825,11 +2830,13 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("config.toml: {}: {}", "config.toml の {}: {}"),
     ("differs", "違う"),
+    ("expects {}", "{} のはず"),
     (
         "gc is the commented lines around the cursor (gcgc uncomments them; nothing if the line is not a comment)",
         "gc はカーソルのまわりのコメントの行（gcgc はそのコメントを外す。コメントの行でなければ空）",
     ),
     ("keep", "今のまま"),
+    ("lines off: {}", "合わない行: {}"),
     ("macOS", "macOS"),
     ("on request", "要望が出たら"),
     ("open", "開いている"),

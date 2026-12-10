@@ -214,6 +214,8 @@ impl DocumentView {
             document.path().is_some(),
             this,
         ));
+        // 固定長のレコードのタブだけ: レコードの長さと、形の合わない行の数・定義と違う文字コードと改行コード
+        items.extend(self.records.render_status(document, cx));
         items
     }
 }

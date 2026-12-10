@@ -1,23 +1,26 @@
 //! 固定長のレコードの言語のタブ: 項目の色を、エディタコンポーネントのハイライトの差し込み口につなぐ。本文の下に
-//! レコードのバー（カーソルの項目の案内）を出す。
+//! レコードのバー（カーソルの項目の案内）を、ステータスバーにレコードの長さの項目（裏で確かめた、形の合わない行の
+//! 数）を出す。
 //!
 //! 項目の分け方と色の種類は `zz-core`（`syntax::record_fields`）、色を背景に塗ることと色の決め方は
 //! `crate::highlight` のテストで確かめている。案内の中身は `zz-core`（`app::records`）、案内の文は
 //! `document_view::records` のテストで確かめている。ここでは画面とのつなぎ込み（差し込む・色を付けないタブでは外す・
-//! 配色が変わったら差し込み直す・括弧を補わない・バーを出す所と、描いているカーソルを読むこと）を確かめる。言語の
+//! 配色が変わったら差し込み直す・括弧を補わない・バーを出す所と、描いているカーソルを読むこと・打ち終えてから
+//! 確かめること）を確かめる。言語の
 //! 一覧（プロセスで 1 つ）は替えず、作り話の定義から作った言語を、そのタブにだけ渡す。
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use zz_core::app::document::DocumentEvent;
-use zz_core::app::records::{LineReadout, ReadoutPlace, ReadoutValue, RecordReadout};
+use zz_core::app::records::{CHECK_DELAY, LineReadout, ReadoutPlace, ReadoutValue, RecordReadout};
 use zz_core::config::{AppConfig, Appearance};
+use zz_core::encoding::TextEncoding;
 use zz_core::records::ColumnSpan;
 use zz_core::syntax::record_fields::FieldTint;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::super::DocumentView;
-use super::super::records::{BAR_ID, LENGTH_ID, READOUT_ID};
+use super::super::records::{BAR_ID, LENGTH_ID, READOUT_ID, STATUS_ID};
 use super::super::status_bar::MODE_BADGE_ID;
 use super::{open, text, without_vim};
 use crate::highlight::FieldTints;
@@ -226,11 +229,11 @@ fn bar(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.update(|window, _| window.try_find(BAR_ID).map(|bar| bar.bounds()))
 }
 
-/// ログのうち、レコードのバーの行
-fn records_log(run: impl FnOnce()) -> Vec<(log::Level, String)> {
+/// ログのうち、`event`（`records.watching` など）の行
+fn records_log(event: &str, run: impl FnOnce()) -> Vec<(log::Level, String)> {
     capture_log(run)
         .into_iter()
-        .filter(|line| line.text.starts_with("records."))
+        .filter(|line| line.text.starts_with(&format!("{event} ")))
         .map(|line| (line.level, line.text))
         .collect()
 }
@@ -328,7 +331,7 @@ fn the_bar_follows_the_language(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
     assert_eq!(readout(&view, cx), None);
     assert_eq!(bar(cx), None);
-    let logged = records_log(|| set_language(&view, records(), cx));
+    let logged = records_log("records.watching", || set_language(&view, records(), cx));
     assert_eq!(
         logged,
         [(log::Level::Debug, "records.watching on=true".to_string())]
@@ -337,7 +340,7 @@ fn the_bar_follows_the_language(cx: &mut TestAppContext) {
     keys(cx, "3l");
     // 定義を読み直して名前が替わると、見張ったまま新しい定義で読む
     let renamed = language_of(&DEFINITION.replace("\"Code\"", "\"Item\""));
-    let logged = records_log(|| {
+    let logged = records_log("records.watching", || {
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.send_document(DocumentEvent::DefinitionReloaded(renamed), window, cx);
@@ -350,7 +353,9 @@ fn the_bar_follows_the_language(cx: &mut TestAppContext) {
         line_readout(&view, cx).place,
         ReadoutPlace::Field { name, .. } if name == "Item"
     ));
-    let logged = records_log(|| set_language(&view, Languages::builtin().plain(), cx));
+    let logged = records_log("records.watching", || {
+        set_language(&view, Languages::builtin().plain(), cx);
+    });
     assert_eq!(
         logged,
         [(log::Level::Debug, "records.watching on=false".to_string())]
@@ -425,4 +430,110 @@ fn a_narrow_window_truncates_only_the_readout(cx: &mut TestAppContext) {
     assert!(readout.size.width < wide_readout.size.width, "{readout:?}");
     assert!(readout.size.width > px(0.), "{readout:?}");
     assert!(readout.right() <= length.left(), "{readout:?} {length:?}");
+}
+
+// MARK: 裏の確かめとステータスバー
+
+/// 形の合わない行の数（見張っていない・まだ確かめていなければ `None`）
+fn problems(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<usize> {
+    view.read_with(cx, |view, _| view.records.problems())
+}
+
+/// ステータスバーの項目の文と、注意の色か（出していなければ `None`）。描いたかも確かめる
+fn status(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<(String, bool)> {
+    let status = view.read_with(cx, |view, _| view.records.status(&view.document));
+    render(cx);
+    let drawn = cx.update(|window, _| window.try_find(STATUS_ID).is_some());
+    assert_eq!(drawn, status.is_some(), "{status:?}");
+    status
+}
+
+/// 打ち終えてから確かめるまでの間、時計を進める
+fn wait_for_check(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(CHECK_DELAY);
+    cx.run_until_parked();
+}
+
+/// 見張り始めたらすぐ確かめる。打ったら、打ち終えて待ってから確かめ直す（待つ前は前の数のまま）。直せば 0 に戻る
+#[gpui_kit::test]
+fn lines_that_do_not_fit_are_counted_after_typing(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    assert_eq!(problems(&view, cx), Some(0));
+    keys(cx, "x");
+    assert_eq!(problems(&view, cx), Some(0), "待つ前は前の数");
+    wait_for_check(cx);
+    assert_eq!(problems(&view, cx), Some(1));
+    keys(cx, "jx");
+    wait_for_check(cx);
+    assert_eq!(problems(&view, cx), Some(2));
+    keys(cx, "uu");
+    wait_for_check(cx);
+    assert_eq!(problems(&view, cx), Some(0));
+}
+
+/// 続けて打てば、確かめるのは打ち終えたあとの 1 回だけ（打つたびに全体を確かめない）。ログは数だけ
+#[gpui_kit::test]
+fn typing_in_a_row_checks_once(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    let logged = records_log("records.checked", || {
+        for _ in 0..3 {
+            keys(cx, "x");
+            cx.executor().advance_clock(CHECK_DELAY / 2);
+            cx.run_until_parked();
+        }
+        wait_for_check(cx);
+    });
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    let (level, line) = &logged[0];
+    assert_eq!(*level, log::Level::Debug);
+    assert!(
+        line.starts_with("records.checked problems=1 wrong_length=1 unencodable=0 ms="),
+        "{line}"
+    );
+    assert_eq!(problems(&view, cx), Some(1));
+}
+
+/// 定義を読み直したら、待たずに新しい定義で確かめ直す
+#[gpui_kit::test]
+fn a_reloaded_definition_is_checked_at_once(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    assert_eq!(problems(&view, cx), Some(0));
+    let wider = language_of(&DEFINITION.replace("width = 12", "width = 13"));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::DefinitionReloaded(wider), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(problems(&view, cx), Some(3));
+}
+
+/// ステータスバーの項目は、レコードの長さと形の合わない行の数、定義と違う文字コード。プレーンテキストに替えると消える
+#[gpui_kit::test]
+fn the_status_bar_shows_the_record_length_and_problems(cx: &mut TestAppContext) {
+    let (view, cx) = open_records(cx, |_| {});
+    let set_encoding = |encoding, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.send_document(DocumentEvent::SetEncoding(encoding), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    set_encoding(TextEncoding::ShiftJis, cx);
+    assert_eq!(status(&view, cx), Some(("12".to_string(), false)));
+    keys(cx, "x");
+    wait_for_check(cx);
+    assert_eq!(
+        status(&view, cx),
+        Some(("12 · lines off: 1".to_string(), true))
+    );
+    set_encoding(TextEncoding::Utf8, cx);
+    assert_eq!(
+        status(&view, cx),
+        Some(("12 · lines off: 1 · expects Shift_JIS".to_string(), true))
+    );
+    set_language(&view, Languages::builtin().plain(), cx);
+    assert_eq!(problems(&view, cx), None);
+    assert_eq!(status(&view, cx), None);
 }
