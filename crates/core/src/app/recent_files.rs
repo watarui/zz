@@ -72,6 +72,13 @@ impl RecentFiles {
         true
     }
 
+    /// `keep` が偽のパスを一覧から消す（順は保つ。機微なファイルを残さないため）。消したら true
+    pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) -> bool {
+        let before = self.paths.len();
+        self.paths.retain(|path| keep(path));
+        self.paths.len() != before
+    }
+
     /// 新しい順
     #[must_use]
     pub fn paths(&self) -> &[PathBuf] {
@@ -126,7 +133,32 @@ mod tests {
         assert!(!recent.set_limit(5));
     }
 
+    #[test]
+    fn retain_drops_paths_and_keeps_the_order() {
+        let mut recent = RecentFiles::from_saved([path("/a"), path("/b.zzsecret"), path("/c")], 10);
+        assert!(recent.retain(|known| known.extension().is_none_or(|ext| ext != "zzsecret")));
+        assert_eq!(recent.paths(), [path("/a"), path("/c")]);
+        // 消すものがなければ並びは変わらない
+        assert!(!recent.retain(|_| true));
+        assert_eq!(recent.paths(), [path("/a"), path("/c")]);
+    }
+
     proptest! {
+        /// 残ったものは元の並びの部分列で、`keep` が真のものだけ（偽のものは 1 つも残らない）
+        #[test]
+        fn retain_keeps_a_subsequence_of_kept_paths(names in prop::collection::vec(0u8..40, 0..60), dropped in 0u8..8) {
+            let mut recent = RecentFiles::new(100);
+            for name in &names {
+                recent.touch(&path(&format!("/{name}")));
+            }
+            let before = recent.paths().to_vec();
+            let keep = |known: &Path| !known.to_string_lossy().ends_with(&dropped.to_string());
+            let changed = recent.retain(keep);
+            let expected: Vec<PathBuf> = before.iter().filter(|known| keep(known)).cloned().collect();
+            prop_assert_eq!(recent.paths(), expected.as_slice());
+            prop_assert_eq!(changed, expected.len() != before.len());
+        }
+
         /// どんな順で使っても、重複がなく、数は上限まで、最後に使ったものが先頭
         #[test]
         fn unique_within_limit_and_most_recent_first(names in prop::collection::vec(0u8..40, 1..100), limit in 1usize..30) {

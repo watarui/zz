@@ -1981,6 +1981,228 @@ fn a_tab_zz_made_is_disposable_until_written_in() {
     assert!(untitled.is_disposable());
 }
 
+/// 作り話の言語（`sensitive` だけを変えられる。同じ名前なので、読み直した定義として渡せる）
+fn sample_secret(sensitive: bool) -> Language {
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(&format!(
+            "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
+        ))
+        .unwrap(),
+    );
+    languages.by_name("Sample Secret").unwrap()
+}
+
+/// 機微な言語のファイルとして開いた文書
+fn sensitive_file() -> Document {
+    Document::from_file(
+        PathBuf::from("/tmp/data.zzsecret"),
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        sample_secret(true),
+        None,
+    )
+}
+
+/// 機微なタブはセッションにも最近開いたファイルにも残さない。機微でない言語のタブは今までどおり残す
+#[test]
+fn a_sensitive_tab_is_not_kept_in_the_session() {
+    let sensitive = sensitive_file();
+    assert!(sensitive.is_sensitive());
+    assert!(!sensitive.keeps_in_session());
+    assert!(!sensitive.remembers_as_recent());
+    let ordinary = Document::from_file(
+        PathBuf::from("/tmp/data.zzsecret"),
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+        sample_secret(false),
+        None,
+    );
+    assert!(!ordinary.is_sensitive());
+    assert!(ordinary.keeps_in_session());
+    assert!(ordinary.remembers_as_recent());
+    // 使い捨てのタブも残さない（作り直せるので）。最近開いたファイルとは関係ない
+    let disposable = Document::disposable(Language::default());
+    assert!(!disposable.is_sensitive());
+    assert!(!disposable.keeps_in_session());
+    let untitled = Document::untitled();
+    assert!(untitled.keeps_in_session());
+}
+
+/// ウインドウを閉じる・終了する前に確かめるのは、セッションに残らないタブで、閉じると失うものがあるときだけ
+#[test]
+fn quit_asks_only_about_tabs_that_are_not_kept() {
+    let content = StringText::new("memo\n");
+    let blank = StringText::new(" \n");
+    let sensitive_untitled = || {
+        let mut document = Document::untitled();
+        document.handle(
+            DocumentEvent::Choose(LanguageChoice::of(&sample_secret(true), false)),
+            &config(),
+        );
+        document
+    };
+    let mut edited_file = sensitive_file();
+    edited_file.handle(edited(1), &config());
+    let mut ordinary_file = from_file(
+        "/tmp/a.txt",
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    ordinary_file.handle(edited(1), &config());
+    let mut ordinary_untitled = Document::untitled();
+    ordinary_untitled.handle(edited(1), &config());
+    let cases = [
+        // 機微 × ファイル × 変更なし / あり
+        (
+            "sensitive saved file",
+            sensitive_file(),
+            &content,
+            CloseCheck::Close,
+        ),
+        (
+            "sensitive edited file",
+            edited_file,
+            &content,
+            CloseCheck::Confirm(Loss::UnsavedChanges),
+        ),
+        // 機微 × 無題 × 空白だけ / 中身あり
+        (
+            "sensitive blank untitled",
+            sensitive_untitled(),
+            &blank,
+            CloseCheck::Close,
+        ),
+        (
+            "sensitive untitled",
+            sensitive_untitled(),
+            &content,
+            CloseCheck::Confirm(Loss::UntitledContent),
+        ),
+        // 機微でないタブは、閉じると失うものがあってもセッションに残るので確かめない
+        (
+            "ordinary edited file",
+            ordinary_file,
+            &content,
+            CloseCheck::Close,
+        ),
+        (
+            "ordinary untitled",
+            ordinary_untitled,
+            &content,
+            CloseCheck::Close,
+        ),
+        // 使い捨てのタブは、機微な言語でも失うものがない
+        (
+            "sensitive disposable",
+            Document::disposable(sample_secret(true)),
+            &content,
+            CloseCheck::Close,
+        ),
+        (
+            "disposable",
+            Document::disposable(Language::default()),
+            &content,
+            CloseCheck::Close,
+        ),
+    ];
+    for (name, document, text, expected) in cases {
+        assert_eq!(document.quit_check(text), expected, "{name}");
+        // 残らないタブは、タブを閉じるときと同じ答え
+        if !document.keeps_in_session() {
+            assert_eq!(
+                document.quit_check(text),
+                document.close_check(text),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// 定義を読み直して機微かが変わったときだけ、書き出しを頼む（セッションに残すかが変わるので）
+#[test]
+fn reloading_a_definition_asks_to_persist_only_when_sensitivity_flips() {
+    let config = config();
+    let mut document = Document::untitled();
+    document.handle(DocumentEvent::SetLanguage(sample_secret(false)), &config);
+    assert!(!document.is_sensitive());
+    // 機微になる
+    assert_eq!(
+        document.handle(
+            DocumentEvent::DefinitionReloaded(sample_secret(true)),
+            &config
+        ),
+        [DocumentEffect::Highlight, DocumentEffect::Persist]
+    );
+    assert!(document.is_sensitive());
+    // 機微のまま（定義だけ差し替える）
+    assert_eq!(
+        document.handle(
+            DocumentEvent::DefinitionReloaded(sample_secret(true)),
+            &config
+        ),
+        [DocumentEffect::Highlight]
+    );
+    // 機微でなくなる
+    assert_eq!(
+        document.handle(
+            DocumentEvent::DefinitionReloaded(sample_secret(false)),
+            &config
+        ),
+        [DocumentEffect::Highlight, DocumentEffect::Persist]
+    );
+    assert!(!document.is_sensitive());
+}
+
+/// 機微かは、いつも今の言語に従う: 選び直す・無題を保存して言語が決まる・名前を付けて保存しても言語は変わらない
+#[test]
+fn choosing_a_language_follows_its_sensitivity() {
+    let config = config();
+    let choose = |document: &mut Document, language: &Language| {
+        document.handle(
+            DocumentEvent::Choose(LanguageChoice::of(language, false)),
+            &config,
+        )
+    };
+    // 選び直す: 機微な言語へ → 機微。機微でない言語へ → 外れる。どちらも書き出しを頼む
+    let mut document = Document::untitled();
+    let effects = choose(&mut document, &sample_secret(true));
+    assert!(document.is_sensitive());
+    assert!(effects.contains(&DocumentEffect::Persist));
+    let effects = choose(&mut document, &Language::default());
+    assert!(!document.is_sensitive());
+    assert!(document.keeps_in_session());
+    assert!(effects.contains(&DocumentEffect::Persist));
+    // 無題でプレーンテキストのタブを、機微な定義に当たる名前で保存 → 機微
+    let mut untitled = Document::untitled();
+    untitled.handle(edited(1), &config);
+    let effects = untitled.handle(
+        DocumentEvent::Saved {
+            path: PathBuf::from("/tmp/data.zzsecret").into(),
+            revision: revision(1),
+            encoding: TextEncoding::Utf8,
+            original_line_endings: None,
+            detected: sample_secret(true),
+            disk: None,
+        },
+        &config,
+    );
+    assert!(untitled.is_sensitive());
+    assert!(effects.contains(&DocumentEffect::Persist));
+    // 機微なファイルを、定義に当たらない名前で保存しても、言語は変わらず機微のまま
+    let mut file = sensitive_file();
+    file.handle(edited(1), &config);
+    file.handle(
+        DocumentEvent::Saved {
+            path: PathBuf::from("/tmp/data.txt").into(),
+            revision: revision(1),
+            encoding: TextEncoding::Utf8,
+            original_line_endings: None,
+            detected: Language::default(),
+            disk: None,
+        },
+        &config,
+    );
+    assert!(file.is_sensitive());
+}
+
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
 #[test]
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {

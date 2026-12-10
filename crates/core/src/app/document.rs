@@ -329,7 +329,8 @@ pub enum DocumentEvent {
         disk: Option<DiskStamp>,
     },
     SetLanguage(Language),
-    /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）
+    /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）。
+    /// 機微か（[`Document::is_sensitive`]）が変わったときは、書き出しも頼む
     DefinitionReloaded(Language),
     /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
     Choose(LanguageChoice),
@@ -1307,14 +1308,7 @@ impl Document {
                 self.language = language;
                 vec![Highlight, Persist]
             }
-            DocumentEvent::DefinitionReloaded(language) => {
-                // 別の言語の定義や、同じ定義なら何もしない（言語は変えず、定義だけを差し替える）
-                if language != self.language || language.same_definition(&self.language) {
-                    return Vec::new();
-                }
-                self.language = language;
-                vec![Highlight]
-            }
+            DocumentEvent::DefinitionReloaded(language) => self.definition_reloaded(language),
             DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => {
                 if encoding == self.encoding {
@@ -1542,6 +1536,23 @@ impl Document {
     }
 
     /// 言語のメニューから選んだ: 言語と、CSV / TSV なら表で見せるかを変える
+    /// 言語の定義を読み直した: 今の言語と同じ名前の新しい定義なら差し替えて、色を付け直してもらう。機微か
+    /// （[`Self::is_sensitive`]）が変わったら、セッションに残すかも変わるので書き出しも頼む（`==` は名前だけで
+    /// 比べるので、機微かは別に比べる）
+    fn definition_reloaded(&mut self, language: Language) -> Vec<DocumentEffect> {
+        // 別の言語の定義や、同じ定義なら何もしない（言語は変えず、定義だけを差し替える）
+        if language != self.language || language.same_definition(&self.language) {
+            return Vec::new();
+        }
+        let flipped = language.is_sensitive() != self.language.is_sensitive();
+        self.language = language;
+        if flipped {
+            vec![DocumentEffect::Highlight, DocumentEffect::Persist]
+        } else {
+            vec![DocumentEffect::Highlight]
+        }
+    }
+
     fn choose(&mut self, choice: LanguageChoice) -> Vec<DocumentEffect> {
         let table = match choice.layout {
             BodyLayout::Plain => self.options.table,
@@ -1706,6 +1717,37 @@ impl Document {
         self.location == Location::Untitled
             && self.access == Access::ReadOnly
             && self.changes() == Changes::Saved
+    }
+
+    /// 機微なタブか（今の言語が機微。定義の `sensitive = true`）。中身もパスも手元に残さない。
+    ///
+    /// 状態は持たず、いつも今の言語に従う（機微でない言語へ選び直せば、その時から守らない）
+    #[must_use]
+    pub fn is_sensitive(&self) -> bool {
+        self.language.is_sensitive()
+    }
+
+    /// セッションに残すか。使い捨てのタブ（作り直せる）と機微なタブ（残してはいけない）は残さない
+    #[must_use]
+    pub fn keeps_in_session(&self) -> bool {
+        !self.is_disposable() && !self.is_sensitive()
+    }
+
+    /// 最近開いたファイルに足すか（機微なタブは足さない）
+    #[must_use]
+    pub fn remembers_as_recent(&self) -> bool {
+        !self.is_sensitive()
+    }
+
+    /// ウインドウを閉じる・終了する前に確かめるか（セッションを書く、ふつうの起動で）。
+    /// セッションに残るタブは確かめない。残らないタブは、タブを閉じるときと同じ（[`Self::close_check`]）
+    #[must_use]
+    pub fn quit_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
+        if self.keeps_in_session() {
+            CloseCheck::Close
+        } else {
+            self.close_check(text)
+        }
     }
 
     /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）無題のタブは
