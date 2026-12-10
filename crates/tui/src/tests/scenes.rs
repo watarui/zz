@@ -65,6 +65,34 @@ fn w_writes_the_file() {
     assert_eq!(stage.file(), Some(&b"hello one\ntw\n"[..]));
 }
 
+/// 保存の知らせはファイルの名前だけ（フォルダは出さない）。ステータスバーに入りきらなければ、右を切って最後の
+/// 列に `…`。幅の広い字が最後の列にかかれば、その字ごと落とす
+#[test]
+fn the_saved_notice_shows_the_name_and_a_long_bar_is_cut_off() {
+    let mut stage = Stage::open("notes/a.txt", "one\n", 40, 4);
+    stage.keys("x:w<CR>");
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a.txt  Saved a.txt", "1:1", 40)
+    );
+    stage.resize(20, 4);
+    assert_eq!(stage.screen()[3], "NORMAL  a.txt  Save…");
+    // 名前と同じ幅なら切らない
+    stage.resize(26, 4);
+    assert_eq!(stage.screen()[3], "NORMAL  a.txt  Saved a.txt");
+
+    let mut stage = Stage::open("notes/日記.txt", "one\n", 40, 4);
+    stage.keys("x:w<CR>");
+    assert_eq!(
+        stage.screen()[3],
+        "NORMAL  日記.txt  Saved 日記.txt     1:1"
+    );
+    stage.resize(26, 4);
+    assert_eq!(stage.screen()[3], "NORMAL  日記.txt  Saved  …");
+    stage.resize(1, 4);
+    assert_eq!(stage.screen()[3], "…");
+}
+
 /// 保存したあとに元に戻すと変更ありになり、やり直して保存した中身に戻ると印が消える
 #[test]
 fn undoing_back_to_the_saved_text_clears_the_mark() {
@@ -263,7 +291,7 @@ fn resizing_rewraps_the_text_and_keeps_the_cursor_shown() {
     assert_eq!(stage.screen()[..3], ["4", "5", ""]);
     assert_eq!(stage.cursor(), Some((0, 1)));
     stage.resize(4, 4);
-    assert_eq!(stage.screen()[3], "NORM");
+    assert_eq!(stage.screen()[3], "NOR…");
     assert_eq!(stage.cursor(), Some((0, 1)));
     stage.keys("gg");
     assert_eq!(stage.screen()[..3], ["abcd", "efgh", "1"]);
@@ -324,7 +352,7 @@ fn tiny_terminals_do_not_break() {
     let mut stage = Stage::open("a.txt", "one\n", 1, 1);
     assert_eq!(stage.screen(), ["o"]);
     let mut stage = Stage::open("a.txt", "one\n", 3, 2);
-    assert_eq!(stage.screen(), ["one", "NOR"]);
+    assert_eq!(stage.screen(), ["one", "NO…"]);
 }
 
 /// 打つキー（Vim の書き方）を選ぶ

@@ -29,6 +29,9 @@ const DOES_NOT_FIT: &str = ">";
 /// テキストの終わりより下の段の頭に描く印（Neovim と同じ）
 const PAST_THE_END: &str = "~";
 
+/// ステータスバーに入りきらないとき、右を切った所（最後の列）に描く印（幅 1）
+const CUT_OFF: &str = "…";
+
 /// 画面の絵
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
@@ -99,7 +102,7 @@ pub fn of(app: &App) -> Picture {
 ///
 /// 問い・コマンドライン（`:` と打った文字列）は、それだけを出す。ふだんは左にモード・ファイルの名前（保存して
 /// いない変更があれば後ろに `[+]`）・マクロの記録・打ちかけのキーと知らせ、右に `行:列`。入らなければ右を落とし、
-/// 左は右を切る
+/// 左も入りきらなければ右を切って最後の列に `…` を描く
 fn status_bar(app: &App, columns: usize, tab_width: usize) -> (Vec<Glyph>, Option<usize>) {
     let typed = app.question().or_else(|| {
         app.command_line()
@@ -142,7 +145,24 @@ fn status_bar(app: &App, columns: usize, tab_width: usize) -> (Vec<Glyph>, Optio
     } else {
         left
     };
-    (row(&bar, 0, columns, tab_width, false), None)
+    let mut glyphs = row(&bar, 0, columns, tab_width, false);
+    if left_width > columns {
+        cut_off(&mut glyphs, columns);
+    }
+    (glyphs, None)
+}
+
+/// 入りきらなかった段の右を切り、最後の列に `…` を描く（幅の和は `columns` のまま。幅の広い字が最後の列に
+/// かかれば、その字ごと落として空白で埋める）。`columns` は 1 以上
+fn cut_off(glyphs: &mut Vec<Glyph>, columns: usize) {
+    let mut used: usize = glyphs.iter().map(|glyph| glyph.width).sum();
+    while used >= columns
+        && let Some(last) = glyphs.pop()
+    {
+        used -= last.width;
+    }
+    glyphs.extend(std::iter::repeat_n(Glyph::blank(), columns - 1 - used));
+    glyphs.push(Glyph::narrow(CUT_OFF));
 }
 
 /// 本文の絵。`screen` の段を上から全部描き（テキストの終わりより下の段は `~`）、テキストの中の `cursor`

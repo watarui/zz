@@ -487,7 +487,7 @@ impl App {
         }
     }
 
-    /// 書けた: 末尾の改行を本文にも足し、保存した版を付帯情報に渡す
+    /// 書けた: 末尾の改行を本文にも足し、保存した版を付帯情報に渡して、書いたファイルの名前を知らせる
     fn saved(&mut self, disk: Option<DiskStamp>, effects: &mut Vec<Effect>) {
         let Some(saving) = self.saving.take() else {
             return;
@@ -501,7 +501,6 @@ impl App {
             .document
             .after_save(&saving.written, &saving.line_endings);
         let detected = self.languages.detect_path(&saving.path.to_string_lossy());
-        let shown = saving.path.display().to_string();
         let document_effects = self.document.handle(
             DocumentEvent::Saved {
                 path: saving.path.into(),
@@ -514,7 +513,8 @@ impl App {
             &self.config,
         );
         self.document_effects(document_effects);
-        self.say(&message!("Saved {}", shown), Severity::Info);
+        // 文は GUI と同じ。狭い端末で切れないよう、フォルダは出さず名前だけにする
+        self.say(&message!("Saved {}", self.file_name()), Severity::Info);
         if saving.then == AfterSave::Quit {
             effects.push(Effect::Quit);
         }
@@ -807,7 +807,8 @@ mod tests {
             [Effect::Quit]
         );
         assert!(!app.has_unsaved_changes());
-        assert_eq!(app.notice(), Some(("Saved /a.txt", false)));
+        // フォルダは出さず、名前だけ
+        assert_eq!(app.notice(), Some(("Saved a.txt", false)));
         // 書いたあとの印と比べる（自分の書き込みを、ほかの書き換えと見誤らない）
         typed(&mut app, "x");
         assert!(matches!(
