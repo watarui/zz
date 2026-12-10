@@ -374,6 +374,7 @@ const NOT_SAVED_TEXT_CHANGED: &str = zz_core::text!("Not saved: the text changed
 
 /// 固定長のレコードの保存の前の確かめ: 形に合わない所（長さの違う行・定義の文字コードで書けない字のある行・文字コード
 /// や改行が定義と違う）があれば、書く前に尋ねる。`!` は尋ねずに押し切り、`:wa` は尋ねずにそのタブを飛ばす。
+/// 保存していない変更がなければ確かめない（形の合わないファイルを、直さずに書き戻すだけなら尋ねない）。
 /// 何が合わないかは Core が決める
 /// （[`Document::records_save_concerns`](zz_core::app::document::Document::records_save_concerns)）。
 /// 尋ねる文とログには数・真偽・行の番号・文字コードと改行の名前だけを出し、項目の名前・値・ファイルの名前は出さない
@@ -477,6 +478,14 @@ impl DocumentView {
     /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）。レコードの
     /// 言語で合っていれば、`started` から測り終えるまでの時間をログに残す（合わなければ、尋ねる・飛ばす行に残す）
     fn records_save_concerns(&self, started: Instant, cx: &App) -> Option<SaveConcerns> {
+        // 保存していない変更がなければ確かめない（開いたときから形の合わないファイルを、直さずに書き戻すだけなら
+        // 今までどおり書く。直して元に戻し、保存した版に戻ったときも同じ）
+        if self.document.changes() == Changes::Saved {
+            if self.document.language().records().is_some() {
+                log::debug!("records.save_unchecked reason=no_changes");
+            }
+            return None;
+        }
         let concerns = self
             .document
             .records_save_concerns(&RopeText(self.editor.read(cx).text()));

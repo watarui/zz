@@ -144,6 +144,36 @@ fn records_that_match_are_saved_without_asking(cx: &mut TestAppContext) {
     );
 }
 
+/// 保存していない変更がなければ、形に合わない行があっても尋ねずに書く（開いたときから合わないファイルを、直さずに
+/// 書き戻すだけ。`ZZ` も尋ねずに閉じる）。直して元に戻し、保存した版に戻ったときも、変更はないので尋ねない。
+/// 1 字でも直したままなら尋ねる
+#[gpui_kit::test]
+fn unchanged_tabs_are_saved_without_asking_even_after_undoing_back_to_the_saved_version(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file(PATH, "02AB1\n02CD34\n"));
+    let (view, cx) = open_in(cx, &host, PATH, |_| {});
+    set_language(&view, records(DEFINITION), cx);
+    let closes = count_close_requests(&view, cx);
+    let lines = capture_log(|| keys(cx, ":w<enter>"));
+    assert!(!cx.has_pending_prompt());
+    assert!(message(&view, cx).0.starts_with("Saved"));
+    assert_eq!(
+        records_lines(&lines),
+        ["records.save_unchecked reason=no_changes"]
+    );
+    keys(cx, "jxu:w<enter>");
+    assert!(!cx.has_pending_prompt(), "保存した版に戻った");
+    keys(cx, "x:w<enter>");
+    asked(cx);
+    answer(cx, "Cancel");
+    assert!(unsaved(&view, cx));
+    keys(cx, "uZZ");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(closes.get(), 1);
+    assert_eq!(on_disk(&host, PATH).as_deref(), Some("02AB1\n02CD34\n"));
+}
+
 /// `:w!` は尋ねずに書く（押し切るので、全行を測らない）
 #[gpui_kit::test]
 fn a_forced_write_does_not_ask(cx: &mut TestAppContext) {
@@ -170,7 +200,8 @@ fn write_quit_closes_only_after_saving_anyway(cx: &mut TestAppContext) {
     assert_eq!(on_disk(&host, PATH).as_deref(), Some("2AB12\n02CD34\n"));
 }
 
-/// 文書の文字コードと改行が定義と違えば、行の長さが合っていても尋ねる（定義の名前を添える）
+/// 文書の文字コードと改行が定義と違えば、行の長さが合っていても尋ねる（定義の名前を添える。長さを変えない `r` で
+/// 直したあと）
 #[gpui_kit::test]
 fn an_encoding_and_line_endings_unlike_the_layout_are_asked_about(cx: &mut TestAppContext) {
     let definition = DEFINITION.replace(
@@ -178,13 +209,13 @@ fn an_encoding_and_line_endings_unlike_the_layout_are_asked_about(cx: &mut TestA
         "encoding = \"Shift_JIS\"\nline_ending = \"CRLF\"",
     );
     let (host, _view, cx) = open_records(cx, &definition);
-    keys(cx, ":w<enter>");
+    keys(cx, "rX:w<enter>");
     assert_eq!(
         asked(cx),
         "The encoding is UTF-8, but the layout expects Shift_JIS\nThe line endings are not all CRLF"
     );
     answer(cx, "Save Anyway");
-    assert_eq!(on_disk(&host, PATH).as_deref(), Some(TEXT));
+    assert_eq!(on_disk(&host, PATH).as_deref(), Some("X2AB12\n02CD34\n"));
 }
 
 /// 尋ねている間に本文が変わったら、「保存する」と答えても書かずに知らせる（確かめた中身が古い）
@@ -231,13 +262,14 @@ fn a_file_changed_elsewhere_while_asking_is_not_overwritten(cx: &mut TestAppCont
     );
 }
 
-/// 保存先を選ぶ保存（無題のタブ）と `:sav` も、書く前に尋ねる
+/// 保存先を選ぶ保存（無題のタブ）と `:sav` も、書く前に尋ねる（直したあと。中身を渡して作った無題のタブは、
+/// 渡した中身を保存した版とみなすので、直さなければ尋ねない）
 #[gpui_kit::test]
 fn saving_to_a_new_path_asks_too(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (view, cx) = open_untitled(cx, &host, "02AB1\n");
     set_language(&view, records(DEFINITION), cx);
-    keys(cx, ":w<enter>");
+    keys(cx, "rX:w<enter>");
     cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/new.smp")));
     cx.run_until_parked();
     asked(cx);
@@ -246,7 +278,7 @@ fn saving_to_a_new_path_asks_too(cx: &mut TestAppContext) {
     keys(cx, ":sav /w/other.smp<enter>");
     asked(cx);
     answer(cx, "Save Anyway");
-    assert_eq!(on_disk(&host, "/w/other.smp").as_deref(), Some("02AB1\n"));
+    assert_eq!(on_disk(&host, "/w/other.smp").as_deref(), Some("X2AB1\n"));
 }
 
 /// 機微なタブでも、尋ねる文は数と行の番号だけ（項目・種類の名前、値、ファイルの名前を出さない）。ログも決まった語と
