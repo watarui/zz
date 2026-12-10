@@ -310,13 +310,51 @@ impl Languages {
         if found.as_ref().is_some_and(Language::is_sensitive) {
             return found;
         }
-        readings(&components)
+        let readings = readings(&components);
+        readings
             .iter()
             .find_map(|reading| {
                 self.find_by_components(reading)
                     .filter(Language::is_sensitive)
             })
+            .or_else(|| {
+                std::iter::once(&components)
+                    .chain(&readings)
+                    .find_map(|reading| self.sensitive_ignoring_case(reading))
+            })
             .or(found)
+    }
+
+    /// 機微な定義にだけ、大文字小文字を区別せずに当てる（`paths`・`file_names`・`file_patterns`。`extensions` は
+    /// もとから区別しない）。大文字小文字を区別しないボリューム（mac の既定）では、実体が `Work` のフォルダを
+    /// `~/work` で開けて、`A.DAT` も `a.dat` と同じファイルなので、区別すると機微な定義に当たらないことがある。
+    /// 機微でない定義の当たり方は変えない（区別して当てる）
+    fn sensitive_ignoring_case(&self, components: &[&str]) -> Option<Language> {
+        let lower: Vec<String> = components.iter().map(|part| part.to_lowercase()).collect();
+        let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+        let name = *lower.last()?;
+        let extension = extension_of(name);
+        self.newest_first()
+            .find(|language| {
+                let detection = &language.0.detection;
+                language.is_sensitive()
+                    && (detection.paths.iter().any(|pattern| {
+                        let pattern: Vec<String> =
+                            pattern.iter().map(|part| part.to_lowercase()).collect();
+                        path_matches(&pattern, &lower)
+                    }) || detection
+                        .file_names
+                        .iter()
+                        .any(|known| known.to_lowercase() == name)
+                        || extension
+                            .as_ref()
+                            .is_some_and(|extension| detection.extensions.contains(extension))
+                        || detection
+                            .file_patterns
+                            .iter()
+                            .any(|pattern| glob_matches(&pattern.to_lowercase(), name)))
+            })
+            .cloned()
     }
 
     /// `/` で分けた成分（空と `.` を除いたもの）から決める。強い判定の段から順に、同じ段は後から足した定義から
@@ -1004,6 +1042,45 @@ mod tests {
         // 機微でない定義どうしは、強い段が勝つ
         assert_eq!(name("/x/conf/a.zzu"), "Sample Path");
         assert_eq!(name("/x/a.zzt"), "Sample Strong");
+    }
+
+    /// 機微な定義は、大文字小文字を区別しない当て方でも当たれば機微にする（`paths`・`file_names`・`file_patterns`。
+    /// 位置を取った名前・`..` を畳んだ成分でも）。機微でない定義は、今までどおり区別する
+    #[test]
+    fn sensitive_definitions_match_ignoring_case() {
+        let mut languages = Languages::builtin();
+        for definition in [
+            "name = \"Sample Case Path\"\npaths = [\"work/*.dat\"]\nsensitive = true\n",
+            "name = \"Sample Case Name\"\nfile_names = [\"Vault.txt\"]\nsensitive = true\n",
+            "name = \"Sample Case Pattern\"\nfile_patterns = [\"secret-*.log\"]\nsensitive = true\n",
+            "name = \"Sample Case Plain\"\npaths = [\"conf/*.zzc\"]\nfile_names = [\"Plain.zzn\"]\n",
+        ] {
+            languages.add(LanguageDefinition::parse(definition).unwrap());
+        }
+        let table = [
+            ("/x/work/a.dat", true),
+            ("/x/Work/A.DAT", true),
+            ("/x/WORK/a.Dat:12", true),
+            ("/x/Work/sub/../a.DAT", true),
+            ("/x/other/A.DAT", false),
+            ("/x/vault.TXT", true),
+            ("/x/SECRET-1.LOG", true),
+            ("/x/secret.log", false),
+        ];
+        for (path, sensitive) in table {
+            assert_eq!(
+                languages.detect_path(path).is_sensitive(),
+                sensitive,
+                "{path}"
+            );
+        }
+        // 機微でない定義は区別して当てる
+        assert_eq!(
+            languages.detect_path("/x/conf/a.zzc").name(),
+            "Sample Case Plain"
+        );
+        assert!(languages.detect_path("/x/Conf/a.zzc").is_plain());
+        assert!(languages.detect_path("/x/plain.zzn").is_plain());
     }
 
     #[test]
