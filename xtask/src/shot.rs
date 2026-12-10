@@ -345,9 +345,9 @@ fn wait_with_limit(mut child: Child, limit: Duration) -> Result<std::process::Ex
     }
 }
 
-/// 一時フォルダ（zz の `HOME`）を作り、作業フォルダ（`~/work`）に場面のファイルを、`~/.config/zz/` に設定を書く。
-/// `source` のファイルは、場面のファイルのあるフォルダ `scene_dir` から、バイト列をそのまま写す。
-/// 作業フォルダを返す
+/// 一時フォルダ（zz の `HOME`）を作り、作業フォルダ（`~/work`）に場面のファイルを、`~/.config/zz/` に設定を、
+/// `~/.config/zz/syntax/` に言語の定義ファイルを書く。`source` のファイルは、場面のファイルのあるフォルダ
+/// `scene_dir` から、バイト列をそのまま写す。作業フォルダを返す
 fn prepare(scene: &Scene, scene_dir: &Path, temp: &Path) -> Result<PathBuf, String> {
     remove_dir(temp)?;
     let work = temp.join("work");
@@ -370,11 +370,21 @@ fn prepare(scene: &Scene, scene_dir: &Path, temp: &Path) -> Result<PathBuf, Stri
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
     }
+    let config_dir = temp.join(".config").join("zz");
     if let Some(config) = &scene.config {
-        let dir = temp.join(".config").join("zz");
-        fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-        let path = dir.join("config.toml");
+        fs::create_dir_all(&config_dir)
+            .map_err(|error| format!("{}: {error}", config_dir.display()))?;
+        let path = config_dir.join("config.toml");
         fs::write(&path, config).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    if !scene.syntaxes.is_empty() {
+        let dir = config_dir.join("syntax");
+        fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+        for syntax in &scene.syntaxes {
+            let path = dir.join(&syntax.name);
+            fs::write(&path, &syntax.text)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
     }
     Ok(work)
 }
@@ -446,6 +456,39 @@ mod tests {
         .unwrap();
         let error = prepare(&missing, &scene_dir, &base.join("home")).unwrap_err();
         assert!(error.contains("none.txt"), "{error}");
+        remove_dir(&base).unwrap();
+    }
+
+    /// 言語の定義ファイル（`[[syntax]]`）は、設定フォルダの `syntax/` に書く（設定ファイルがなくても）
+    #[test]
+    fn prepare_writes_syntax_files_into_the_config_folder() {
+        let base = std::env::temp_dir().join(format!("zz-xtask-syntax-{}", std::process::id()));
+        let scene = zz_scene::scene::parse(
+            "about = \"x\"\n\
+             [[syntax]]\nname = \"sample.toml\"\ntext = \"name = 'Sample'\\n\"\n\
+             [[syntax]]\nname = \"other.toml\"\ntext = \"name = 'Other'\\n\"",
+        )
+        .unwrap();
+        let home = base.join("home");
+        prepare(&scene, &base, &home).unwrap();
+        let dir = home.join(".config/zz/syntax");
+        assert_eq!(
+            fs::read_to_string(dir.join("sample.toml")).unwrap(),
+            "name = 'Sample'\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("other.toml")).unwrap(),
+            "name = 'Other'\n"
+        );
+        assert!(!home.join(".config/zz/config.toml").exists());
+        // 書かなければ、フォルダも作らない
+        prepare(
+            &zz_scene::scene::parse("about = \"x\"").unwrap(),
+            &base,
+            &home,
+        )
+        .unwrap();
+        assert!(!home.join(".config").exists());
         remove_dir(&base).unwrap();
     }
 }

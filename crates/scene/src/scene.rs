@@ -63,6 +63,8 @@ pub struct Scene {
     pub startup_wait_ms: u64,
     /// 起動の前に作業フォルダへ作るファイル
     pub files: Vec<File>,
+    /// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（書いた順。名前はどれも違う）
+    pub syntaxes: Vec<SyntaxFile>,
     /// 起動したあとに順に行う手順
     pub steps: Vec<Step>,
 }
@@ -81,9 +83,20 @@ impl Scene {
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
             files: Vec::new(),
+            syntaxes: Vec::new(),
             steps: Vec::new(),
         }
     }
+}
+
+/// 起動の前に設定フォルダの `syntax/` へ置く言語の定義ファイル（`[[syntax]]`）。場面の中だけの言語を作る
+/// （利用者の定義ファイルで決まる見え方を、組み込みの言語の一覧を変えずに確かめる）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxFile {
+    /// ファイル名（`.toml` で終わり、`/` を含まない）
+    pub name: String,
+    /// 中身（UTF-8 のまま書く）
+    pub text: String,
 }
 
 /// 起動の前に作るファイル
@@ -416,7 +429,16 @@ struct RawScene {
     #[serde(default)]
     file: Vec<RawFile>,
     #[serde(default)]
+    syntax: Vec<RawSyntax>,
+    #[serde(default)]
     step: Vec<RawStep>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSyntax {
+    name: String,
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -647,6 +669,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         .into_iter()
         .map(file)
         .collect::<Result<Vec<_>, _>>()?;
+    let syntaxes = syntax_files(raw.syntax)?;
     let steps = raw
         .step
         .into_iter()
@@ -665,8 +688,28 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
         files,
+        syntaxes,
         steps,
     })
+}
+
+/// 言語の定義ファイル（`[[syntax]]`）。名前は、設定フォルダの `syntax/` にじかに置く `.toml` のファイル名
+/// （`.toml` の前に 1 字以上。`/` は書けない）。同じ名前を 2 度書くと、どちらを置くか分からないので失敗にする
+fn syntax_files(raw: Vec<RawSyntax>) -> Result<Vec<SyntaxFile>, String> {
+    let mut syntaxes: Vec<SyntaxFile> = Vec::with_capacity(raw.len());
+    for RawSyntax { name, text } in raw {
+        let stem = name.strip_suffix(".toml").unwrap_or_default();
+        if stem.is_empty() || name.contains('/') {
+            return Err(format!(
+                "syntax name must be a file name ending in `.toml` without `/`: {name:?}"
+            ));
+        }
+        if syntaxes.iter().any(|syntax| syntax.name == name) {
+            return Err(format!("syntax {name:?}: written twice; write it once"));
+        }
+        syntaxes.push(SyntaxFile { name, text });
+    }
+    Ok(syntaxes)
 }
 
 fn file(raw: RawFile) -> Result<File, String> {
@@ -1006,6 +1049,7 @@ resize = [400, 600]
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
         assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
+        assert_eq!(scene.syntaxes, []);
     }
 
     #[test]
@@ -1493,6 +1537,60 @@ resize = [400, 600]
         assert!(file("source = \"a\"\nlines = 3").is_err());
         let line = file("source = \"a\"\nline.1 = \"x\"").unwrap_err();
         assert!(line.contains("`line` goes with `lines`"), "{line}");
+    }
+
+    /// 言語の定義ファイルは、名前と中身を書いた順に持つ
+    #[test]
+    fn reads_syntax_files() {
+        let scene = parse(
+            "about = \"x\"\n\
+             [[syntax]]\nname = \"sample.toml\"\ntext = '''\nname = \"Sample\"\nextensions = [\"smp\"]\n'''\n\
+             [[syntax]]\nname = \"a.b.toml\"\ntext = \"\"",
+        )
+        .unwrap();
+        assert_eq!(
+            scene.syntaxes,
+            [
+                SyntaxFile {
+                    name: "sample.toml".to_string(),
+                    text: "name = \"Sample\"\nextensions = [\"smp\"]\n".to_string(),
+                },
+                SyntaxFile {
+                    name: "a.b.toml".to_string(),
+                    text: String::new(),
+                },
+            ]
+        );
+        assert_eq!(scene.files, []);
+    }
+
+    /// 名前は `syntax/` にじかに置く `.toml` のファイル名だけ。同じ名前を 2 度は書けない。中身はなくてはならない
+    #[test]
+    fn rejects_bad_syntax_files() {
+        let syntax = |body: &str| parse(&format!("about = \"x\"\n[[syntax]]\n{body}"));
+        for name in [
+            "sample.txt",
+            "sample",
+            ".toml",
+            "",
+            "dir/sample.toml",
+            "../sample.toml",
+            "/sample.toml",
+            "sample.toml/",
+        ] {
+            let error = syntax(&format!("name = {name:?}\ntext = \"\"")).unwrap_err();
+            assert!(error.contains("ending in `.toml`"), "{name}: {error}");
+        }
+        assert!(syntax("name = \"a.toml\"").is_err());
+        assert!(syntax("text = \"\"").is_err());
+        assert!(syntax("name = \"a.toml\"\ntext = \"\"\nsource = \"a.toml\"").is_err());
+        let twice = parse(
+            "about = \"x\"\n\
+             [[syntax]]\nname = \"a.toml\"\ntext = \"\"\n\
+             [[syntax]]\nname = \"a.toml\"\ntext = \"name = 'A'\"",
+        )
+        .unwrap_err();
+        assert!(twice.contains("written twice"), "{twice}");
     }
 
     #[test]

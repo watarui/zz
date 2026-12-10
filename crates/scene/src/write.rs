@@ -4,11 +4,11 @@
 //! 全部で確かめる）。手順の間に覚え書き（TOML のコメント）を挟める。
 //!
 //! `serde` の書き出しに頼らず手で書くのは、コメントを挟むためと、手で書いた場面と同じ並び（頭の欄 →
-//! `[[file]]` → `[[step]]`。既定の値の欄は書かない）にして読みやすくするため。
+//! `[[file]]` → `[[syntax]]` → `[[step]]`。既定の値の欄は書かない）にして読みやすくするため。
 //!
 //! 文字列の書き方:
 //! - 1 行の文字列は基本文字列（`"…"`）。`"`・`\`・制御文字（タブ・改行も）は逃がす（`\"`・`\\`・`\n`・`\u0001`）
-//! - 改行を含む `config` とファイルの中身は、書けるならそのまま読めるリテラルの複数行文字列（`'''`）。
+//! - 改行を含む `config` とファイル・言語の定義ファイルの中身は、書けるならそのまま読めるリテラルの複数行文字列（`'''`）。
 //!   `'''` を含む・`'` で終わる・タブと改行のほかの制御文字（CR も）を含むなら、基本文字列で 1 行に書く
 
 use std::fmt::Write as _;
@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use crate::scene::{
     Button, DEFAULT_AFTER_MS, DEFAULT_LOG_LEVEL, DEFAULT_SIZE, DEFAULT_STARTUP_WAIT_MS,
     DEFAULT_TIMEOUT_SECS, DEFAULT_WAIT_LOG_MS, File, FileContent, KeyText, Keys, Scene, Step,
-    Target,
+    SyntaxFile, Target,
 };
 
 /// 書き出す場面の手順の並びの 1 つ: 手順か、覚え書き（読むと捨てる TOML のコメント）
@@ -101,6 +101,10 @@ pub fn write(draft: &SceneDraft) -> String {
         out.push('\n');
         file_table(&mut out, file);
     }
+    for syntax in &draft.scene.syntaxes {
+        out.push('\n');
+        syntax_table(&mut out, syntax);
+    }
     // 覚え書きは、すぐあとの手順に付ける（空の行を挟まない）
     let mut after_note = false;
     let steps = draft.scene.steps.iter().map(Item::Step);
@@ -165,6 +169,13 @@ fn file_table(out: &mut String, file: &File) {
     if file.read_only {
         line(out, "read_only", "true");
     }
+}
+
+/// `[[syntax]]` の表
+fn syntax_table(out: &mut String, syntax: &SyntaxFile) {
+    out.push_str("[[syntax]]\n");
+    line(out, "name", &basic(&syntax.name));
+    line(out, "text", &multiline(&syntax.text));
 }
 
 /// `[[step]]` の表（既定の値の欄は書かない）
@@ -482,6 +493,52 @@ mod tests {
         );
     }
 
+    /// 言語の定義ファイル（`[[syntax]]`）は、ファイルのあと・手順の前に、書いた順で書く
+    #[test]
+    fn syntax_files_round_trip() {
+        let mut scene = Scene::new("x".to_string());
+        scene.files = vec![File {
+            name: "a.smp".to_string(),
+            content: FileContent::Text("01\n".to_string()),
+            read_only: false,
+        }];
+        scene.syntaxes = vec![
+            SyntaxFile {
+                name: "sample.toml".to_string(),
+                text: "name = \"Sample\"\nextensions = [\"smp\"]\n".to_string(),
+            },
+            SyntaxFile {
+                name: "one-line.toml".to_string(),
+                text: "name = 'One'".to_string(),
+            },
+        ];
+        scene.steps = vec![Step::Shot("a".to_string())];
+        assert_eq!(
+            round_trip(&scene),
+            "about = \"x\"\n\
+             \n\
+             [[file]]\n\
+             name = \"a.smp\"\n\
+             text = '''\n\
+             01\n\
+             '''\n\
+             \n\
+             [[syntax]]\n\
+             name = \"sample.toml\"\n\
+             text = '''\n\
+             name = \"Sample\"\n\
+             extensions = [\"smp\"]\n\
+             '''\n\
+             \n\
+             [[syntax]]\n\
+             name = \"one-line.toml\"\n\
+             text = \"name = 'One'\"\n\
+             \n\
+             [[step]]\n\
+             shot = \"a\"\n"
+        );
+    }
+
     /// 頭と手順の間の覚え書きは、読むと捨てるコメントになる
     #[test]
     fn notes_become_comments() {
@@ -574,6 +631,10 @@ mod tests {
                 name: "a.txt".to_string(),
                 content: FileContent::Text(text.to_string()),
                 read_only: false,
+            }];
+            scene.syntaxes = vec![SyntaxFile {
+                name: "a.toml".to_string(),
+                text: text.to_string(),
             }];
             scene.steps = vec![Step::Log(text.to_string()), Step::Shot("a".to_string())];
             if let Some(typed) = TypedText::new(text.to_string()) {
