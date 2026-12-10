@@ -1,10 +1,12 @@
 name: CI
 
 # main への push・プルリクエスト・タグで動かす。手でも動かせる（`gh workflow run CI`）。
-# ここは「壊していないか」を数分で知るためのもの。時間のかかる確認は別のワークフローに分けている:
+# ここは「壊していないか」を数分で知るためのもの。**OS に依らない確認（書式・リント・doc・テスト）は Linux で見る**。
+# 時間のかかる確認と、取るのを待たされる macOS は別のワークフローに分けている:
+# - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）
 # - nix-build.yml: Linux のパッケージ（`nix build`）。作り方に関わるファイルを変えたときとタグ
 # - release.yml:   macOS の配布物（`cargo xtask dist`）。作り方に関わるファイルを変えたときとタグ
-# - quality.yml:   カバレッジ・ミューテーションテスト・依存の脆弱性（週に 1 度と手動）
+# - quality.yml:   ミューテーションテスト・依存の脆弱性（手動）
 # - scenes.yml:    場面（絵とログを基準と比べる）を Linux の CPU 描画（lavapipe）で（main への push と手動）
 on:
   workflow_dispatch:
@@ -42,23 +44,12 @@ jobs:
       - run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
       # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
       - run: nix develop --command cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
+      # doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないか。
+      # これも OS に依らないので、押すたびに Linux で見る（macOS の job は夜に 1 回なので間に合わない）
+      - run: nix develop --command cargo doc --locked --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: nix develop --command cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: nix develop --command cargo test --locked
-
-  # 画面を出さないウインドウのテスト（キー・マウス・配置）は、どちらの OS でも動く
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      # 場面を流す仕組み（`scene-player` の feature。Linux でも上で見る）は、ふつうのビルドには入らないので別に見る
-      - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
-      # doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないか
-      - run: cargo doc --locked --no-deps --document-private-items
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: cargo test --locked

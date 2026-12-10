@@ -1,0 +1,37 @@
+name: Nightly
+
+# 夜に 1 回と、手で動かしたとき（`gh workflow run Nightly`）。
+# ここは「押すのを待たせたくないが、毎晩は見ておきたい」確認を置く。
+#
+# macOS を押すたびの番人にしない（2026-12-11 の決め）: CI の macOS は runner が割り当てられないまま
+# 15 分 02 秒で打ち切られることがあり、夜の 13 回のうち 5 回（38 %）がこれだった。落ちた段は 1 つもないのに
+# run 全体が failure になるので、本当の落ちと見分けが付かない。**本番の番人は手元の Mac の検証一式**で、
+# CI の macOS は「macOS でだけ壊れていないか」を夜に 1 回見る見張りにする。
+# OS に依らない確認（書式・リント・doc・テスト）は、押すたびに ci.yml が Linux で見る。
+on:
+  schedule:
+    # 20:00 UTC = 05:00 JST。夜のうちに入った commit まで見て、朝に結果を読む
+    # （取り消しが続くようなら、runner の混み具合が違う時刻に替える）
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 画面を出さないウインドウのテスト（キー・マウス・配置）は、どちらの OS でも動く。
+  # 「取り消し」は落ちと別物（`runner: null`・段が空）。段に入ってから落ちたときだけ、macOS の壊れ
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      # --locked: Cargo.lock と食い違っていたら失敗させる（手元と同じ依存で確かめる）
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
+      - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
+      - run: cargo test --locked
