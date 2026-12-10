@@ -104,13 +104,25 @@ fn add_kept_for_tests(
 /// 言語に当たればそちらにする（[`crate::paths::resolved`]。ファイルを開く・読み直すときに呼ぶ。機微な定義が
 /// なければ解かない）
 pub fn detect(path: &Path, text: &str) -> Language {
+    with_link_resolved(path, |languages, path| languages.detect(path, text))
+}
+
+/// パスだけから言語を決め、機微でない言語になれば、シンボリックリンクを解いたパスでも当てる（[`detect`] と同じ
+/// 解き方。保存するときに呼ぶ: 機微なファイルを指すリンクへ保存したタブも機微にし、書く前にログを切り替える）
+pub fn detect_path_resolving(path: &Path) -> Language {
+    with_link_resolved(path, Languages::detect_path)
+}
+
+/// `detect` で言語を決め、機微でなければ、シンボリックリンクを解いたパスでも決めて、機微ならそちらにする
+/// （機微な定義がなければ解かない。解けなければ字面のまま。[`crate::paths::resolved`]）
+fn with_link_resolved(path: &Path, detect: impl Fn(&Languages, &str) -> Language) -> Language {
     let languages = current();
-    let found = languages.detect(&detection_text(path), text);
+    let found = detect(&languages, &detection_text(path));
     if found.is_sensitive() || !languages.all().iter().any(Language::is_sensitive) {
         return found;
     }
     crate::paths::resolved(path)
-        .map(|real| languages.detect(&real, text))
+        .map(|real| detect(&languages, &real))
         .filter(Language::is_sensitive)
         .unwrap_or(found)
 }

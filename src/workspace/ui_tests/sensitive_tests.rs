@@ -851,6 +851,39 @@ fn selected_is_sensitive(workspace: &Entity<Workspace>, cx: &mut VisualTestConte
     })
 }
 
+/// 機微なファイルを指すシンボリックリンク（字面は機微でない名前）へ保存すると、書く前にログを切り替え、タブを機微に
+/// する（保存の行にも名前を出さず、セッションにも最近使ったファイルにも残さない）。リンクは一時フォルダに本物を
+/// 作る（保存の中身はメモリーの host に書く）。定義の拡張子は、ほかのテストに当たらないもの
+#[cfg(unix)]
+#[gpui_kit::test]
+fn saving_to_a_link_to_a_sensitive_file_makes_the_tab_sensitive(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Link Save", "zzlinksave", true));
+    let dir = std::env::temp_dir().join(format!("zz-link-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the folder is made");
+    let real = dir.join("ZZSECRETreal.zzlinksave");
+    std::fs::write(&real, "x").expect("the file is written");
+    let link = dir.join("ZZSECRETlink.txt");
+    std::os::unix::fs::symlink(&real, &link).expect("the link is made");
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# a\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.md");
+    let lines = capture_log(|| {
+        keys(cx, &format!(":sav {}<enter>", link.display()));
+    });
+    assert_eq!(super::selected_path(&workspace, cx), Some(link.clone()));
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert!(guard(&workspace, cx));
+    keys(cx, "x");
+    wait_for_persist(cx);
+    let (ids, paths) = session_tabs(&host);
+    assert_eq!(ids, [1]);
+    assert!(paths.is_empty(), "{paths:?}");
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.md")]);
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
+    std::fs::remove_dir_all(&dir).expect("the folder is removed");
+}
+
 /// 言語のあるタブ（Markdown）を機微な定義に当たる名前で保存すると、今の言語によらず機微になる（機微が勝つ）:
 /// 保存していない変更があってもセッションに書かず、最近使ったファイルにも足さず、ウインドウの題も `zz` だけ
 #[gpui_kit::test]

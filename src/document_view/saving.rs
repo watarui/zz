@@ -246,8 +246,9 @@ impl DocumentView {
         let deadline = Instant::now() + line_endings::TIME_LIMIT;
         let line_endings = self.document.save_line_endings(&written, Some(deadline));
         // 機微な定義に当たる名前へ保存するなら、書く前にログを切り替える（保存の知らせの全文・保存したことを
-        // 伝える Event の行に、パスを出さない）。タブが機微になったかは、あとの見直しが正しい値にする
-        let detected = crate::languages::detect_path(&path);
+        // 伝える Event の行に、パスを出さない）。機微なファイルを指すシンボリックリンクへの保存も同じ。タブが
+        // 機微になったかは、あとの見直しが正しい値にする
+        let detected = crate::languages::detect_path_resolving(&path);
         if detected.is_sensitive() {
             crate::logger::set_sensitive_open(true);
         }
