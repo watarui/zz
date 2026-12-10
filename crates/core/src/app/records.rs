@@ -234,6 +234,11 @@ pub fn line_bytes(lines: &Range<usize>, text: &impl TextSource) -> Range<usize> 
     at(lines.start)..at(lines.end)
 }
 
+/// 保存の前の確かめ（形に合わないまま書こうとしていないか）
+mod save;
+
+pub use save::{SaveConcerns, save_concerns};
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

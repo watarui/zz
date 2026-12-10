@@ -9,9 +9,9 @@
 use proptest::prelude::*;
 
 use crate::app::field_edit::{FieldEdit, FieldEditEvent};
-use crate::app::records::{check, line_bytes, readout};
+use crate::app::records::{check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
-use crate::encoding::{TextEncoding, decode, decode_as};
+use crate::encoding::{LineEnding, TextEncoding, decode, decode_as};
 use crate::jsonc;
 use crate::records::{FieldFormat, RecordKind};
 use crate::sheet::{CellPos, Delimiter, Sheet};
@@ -193,6 +193,13 @@ proptest! {
         }
         let _ = readout(layout, &whole, offset);
         let _ = readout(layout, &whole, offset % (text.len() + 2));
+        for encoding in TextEncoding::ALL {
+            for line_ending in [None, Some(LineEnding::Lf), Some(LineEnding::Crlf)] {
+                if let Some(concerns) = save_concerns(layout, &whole, encoding, line_ending) {
+                    let _ = concerns.first_line();
+                }
+            }
+        }
         for line in text.split('\n') {
             let _ = layout.scan(line, ());
             if let Ok(columns) = layout.columns(line) {

@@ -123,6 +123,7 @@ impl LongLineRemedy {
     }
 }
 
+use crate::app::records::{SaveConcerns, save_concerns};
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
@@ -1718,6 +1719,19 @@ impl Document {
                 SaveVerdict::WriteOverOtherChanges
             }
         }
+    }
+
+    /// 固定長のレコードの言語なら、保存の前に気になる所（[`save_concerns`]。文書の文字コードと、そろっていれば
+    /// その改行で比べる）。気になる所がない・レコードの言語でなければ `None`。`text` は今の本文で、レコードの言語なら
+    /// 全部読む（[`Self::judge_save`] と違い、書くか止めるかは決めない。尋ねるかは Shell が決める）
+    #[must_use]
+    pub fn records_save_concerns<T: TextSource>(&self, text: &T) -> Option<SaveConcerns> {
+        let layout = self.language.records()?;
+        let line_ending = match self.line_ending_status() {
+            LineEndingStatus::Uniform(line_ending) => Some(line_ending),
+            LineEndingStatus::Split(_) | LineEndingStatus::Mixed(_) => None,
+        };
+        save_concerns(layout, text, self.encoding, line_ending)
     }
 
     /// 使い捨てのタブか: 読むだけで、作ったときのまま（利用者の編集がない）の無題のタブ。中身は zz が

@@ -3256,3 +3256,72 @@ fn no_final_newline_is_added_while_edits_are_guarded() {
     document.handle(DocumentEvent::ToggleReadOnly, &add);
     assert!(document.adds_final_newline("a", false, &add));
 }
+
+/// 固定長のレコードの言語のタブだけ、保存の前に気になる所を答える。比べるのは文書の文字コードと、そろった改行
+/// （混在は、そろっていない）
+#[test]
+fn records_save_concerns_compare_the_document_with_the_layout() {
+    let config = config();
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(
+            "name = \"Sample Records\"\nextensions = [\"rec\"]\n[records]\nwidth = 4\nencoding = \"Shift_JIS\"\nline_ending = \"CRLF\"\n",
+        )
+        .unwrap(),
+    );
+    let open = |file: &DecodedFile| {
+        Document::from_file(
+            PathBuf::from("/tmp/a.rec"),
+            file,
+            languages.detect("/tmp/a.rec", &file.text),
+            None,
+        )
+    };
+    let fits = StringText::new("01見\n02ｱｲ\n");
+    let mut records = open(&loaded(
+        fits.as_str(),
+        TextEncoding::ShiftJis,
+        LineEnding::Crlf,
+    ));
+    assert_eq!(records.records_save_concerns(&fits), None);
+    let short = StringText::new("01見\n02\n");
+    assert_eq!(
+        records
+            .records_save_concerns(&short)
+            .and_then(|concerns| concerns.first_line()),
+        Some(2)
+    );
+    // 文字コード・改行を定義と違うものにする
+    records.handle(DocumentEvent::SetEncoding(TextEncoding::Utf8), &config);
+    let concerns = records.records_save_concerns(&fits).unwrap();
+    assert_eq!(concerns.expected_encoding(), Some(TextEncoding::ShiftJis));
+    assert_eq!(concerns.expected_line_ending(), None);
+    records.handle(DocumentEvent::SetEncoding(TextEncoding::ShiftJis), &config);
+    records.handle(DocumentEvent::SetLineEnding(LineEnding::Lf), &config);
+    let concerns = records.records_save_concerns(&fits).unwrap();
+    assert_eq!(
+        (
+            concerns.expected_encoding(),
+            concerns.expected_line_ending()
+        ),
+        (None, Some(LineEnding::Crlf))
+    );
+    // 改行の混在したファイル
+    let mixed = open(&decoded("01見\r\n02ｱｲ\n"));
+    assert!(matches!(
+        mixed.line_ending_status(),
+        LineEndingStatus::Mixed(_)
+    ));
+    assert_eq!(
+        mixed
+            .records_save_concerns(&fits)
+            .and_then(|concerns| concerns.expected_line_ending()),
+        Some(LineEnding::Crlf)
+    );
+    // レコードの言語でなければ尋ねない
+    let plain = from_file(
+        "/tmp/a.txt",
+        &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    assert_eq!(plain.records_save_concerns(&short), None);
+}
