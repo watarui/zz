@@ -4,7 +4,8 @@
 # 全部閉じてから、無題のタブと言語のあるタブ（Markdown）を機微な名前で保存して機微なタブにし、また全部閉じる。
 # 固定長のレコードの機微なファイルを開いて、機微でない言語を選んでも替わらないこと・変更箇所の印・保存されている
 # ファイルとの差分のタブ・「この変更を戻す」を通し、また全部閉じて入力の記録を始め、記録の途中で機微なファイルを
-# 開いて記録を捨てさせる。終わりに機微なタブへ
+# 開いて記録を捨てさせる（その前に、文法が Markdown の機微なファイルをプレビューにして、依存の crate の警告の行に
+# 本文が出ないことも見る）。終わりに機微なタブへ
 # 目印を打って保存しないまま残す。
 # 場面の終わりに、ログ（never_log）と、データフォルダに残ったファイル全部（never_kept: セッション・最近開いた
 # ファイル・入力の記録・使用回数・ログ）の名前と中身に、目印が 1 度も出ないことを確かめる。機微でない draft.txt が
@@ -14,7 +15,7 @@
 # the_window_title_hides_a_sensitive_tab で見る。
 # タブの隅の印も撮る: 1 番目は保存していない変更だけ（右上の warning）、2 番目は保存していない変更と機微の両方
 # （右上と右下）、3 番目は機微だけ（右下の danger）、4 番目は印なし。明るいテーマと暗いテーマで
-about = "ZZSECRET を名前と本文に入れた機微なファイルを起動の引数で開き、打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、機微なタブがない間に無題のタブと Markdown のタブを ZZSECRET を入れた機微な名前で保存すると機微なタブになり、固定長のレコードの機微なファイルでは長さの合わない行の印とバーが出て、保存されているファイルとの差分のタブを開け、「この変更を戻す」で戻せ、入力の記録の途中で機微なファイルを開くと記録が捨てられる。ログにも、データフォルダに残ったファイル（セッション・最近開いたファイル・入力の記録・使用回数・ログ）の名前と中身にも、ZZSECRET が 1 度も出ない。ファイルの名前は <sensitive> と書き、切り替えの行は出ている（空振りでない）。タブの隅の印は、保存していない変更が右上の warning の色、機微が右下の danger の色で、両方のタブには両方が出る（明るい・暗い）"
+about = "ZZSECRET を名前と本文に入れた機微なファイルを起動の引数で開き、打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、機微なタブがない間に無題のタブと Markdown のタブを ZZSECRET を入れた機微な名前で保存すると機微なタブになり、固定長のレコードの機微なファイルでは長さの合わない行の印とバーが出て、保存されているファイルとの差分のタブを開け、「この変更を戻す」で戻せ、文法が Markdown の機微なファイルのプレビューで依存の crate が出す警告の行は出どころだけになり、入力の記録の途中で機微なファイルを開くと記録が捨てられる。ログにも、データフォルダに残ったファイル（セッション・最近開いたファイル・入力の記録・使用回数・ログ）の名前と中身にも、ZZSECRET が 1 度も出ない。ファイルの名前は <sensitive> と書き、切り替えの行は出ている（空振りでない）。タブの隅の印は、保存していない変更が右上の warning の色、機微が右下の danger の色で、両方のタブには両方が出る（明るい・暗い）"
 size = [1280, 360]
 open = ["draft.txt", "ZZSECRETname.zzsecret", "ZZSECRETnotes.zzsecret", "plain.txt"]
 never_log = ["ZZSECRET"]
@@ -31,6 +32,15 @@ name = "sample-secret.toml"
 text = '''
 name = "Sample Secret"
 extensions = ["zzsecret"]
+sensitive = true
+'''
+
+[[syntax]]
+name = "sample-secret-notes.toml"
+text = '''
+name = "Sample Secret Notes"
+extensions = ["zzsecretmd"]
+grammar = "markdown"
 sensitive = true
 '''
 
@@ -74,6 +84,15 @@ ZZSECRET notes
 [[file]]
 name = "plain.txt"
 lines = 3
+
+# 文法が Markdown の機微なファイル（未対応のインライン HTML の属性に目印）
+[[file]]
+name = "ZZSECRETpage.zzsecretmd"
+text = """
+# Page
+
+one <ul data-x="ZZSECRET inline"><li>item</li></ul> two
+"""
 
 # 固定長のレコードの機微なファイル（20 桁。2 行目だけ 16 桁）
 [[file]]
@@ -372,6 +391,34 @@ after = 500
 [[step]]
 wait_log = "document.sensitive_guard on=false"
 count = 3
+
+# 文法が Markdown の機微なファイルを開いてプレビューにする。本文の未対応のインライン HTML は、描く依存の crate が
+# 警告の行に引く（本文の一部）。機微なタブが開いている間は、依存の行は出どころだけになる（出たことも見る）
+[[step]]
+keys = ":e ~/work/ZZSECRETpage.zzsecretmd<CR>"
+after = 500
+
+[[step]]
+keys = "<Space>m"
+after = 500
+
+[[step]]
+wait_log = "preview.blocks_counted blocks="
+
+[[step]]
+wait_log = "gpui_base::text::format::markdown: <hidden>"
+
+[[step]]
+keys = "q"
+after = 300
+
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+wait_log = "document.sensitive_guard on=false"
+count = 4
 
 # 入力の記録:機微でないタブで始めて目印を探す（打ったキーが記録に入る）。入力が途切れて途中の場面を書き直した
 # あとで、機微なファイルを開くと、記録を捨ててフォルダごと消す
