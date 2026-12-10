@@ -3,6 +3,7 @@
 //! どの状態機械も `handle(&mut self, 入力, …) -> Vec<XxxEffect>` の形で、IO をせずに状態を変え、
 //! してほしいことを `XxxEffect` のデータで返す（effects as data）。Shell が `XxxEffect` を解釈して実行する。
 
+pub mod change_marks;
 pub mod closed;
 pub mod diff;
 pub mod document;
