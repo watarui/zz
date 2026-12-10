@@ -739,3 +739,32 @@ fn recording_is_refused_and_stopped_by_a_sensitive_tab(cx: &mut TestAppContext) 
     assert!(!recording(&workspace, cx));
     assert_eq!(host.recordings().len(), 1);
 }
+
+/// 読めずにまだ作っていないまま残った機微なタブは、セッションに書き続ける（失うものがない）ので、終了で尋ねない。
+/// 読めて開いた機微なタブに保存していない変更があれば、そのタブだけを尋ねる
+#[gpui_kit::test]
+fn quitting_does_not_ask_about_a_sensitive_tab_kept_unread(cx: &mut TestAppContext) {
+    let saved = "/data/session/o/2-1.txt";
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_session_text(saved, b"secret")
+            .with_file("/w/data.txt", "one\n"),
+    );
+    let restored = unreadable_sensitive_session(&host, saved);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
+    assert!(is_deferred(&workspace, cx, 2));
+    act(cx, Quit);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.windows().len(), 1);
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "y");
+    act(cx, Quit);
+    assert_eq!(
+        cx.pending_prompt(),
+        Some(("Close \"data.txt\"?".to_string(), QUIT_DETAIL.to_string()))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(is_deferred(&workspace, cx, 2));
+}
