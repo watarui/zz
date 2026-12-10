@@ -896,6 +896,33 @@ fn columns_are_colored_even_in_a_large_csv() {
     assert!(!csv.highlights());
 }
 
+/// 固定長のレコードの項目の色も、見えている行だけに付けるので、大きくても切らない。`:set nosyntax` で選べば切る
+#[test]
+fn record_fields_are_colored_even_in_a_large_text() {
+    let config = config();
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(
+            "name = \"Sample Records\"\nextensions = [\"rec\"]\n[records]\nwidth = 40\nencoding = \"Shift_JIS\"\n",
+        )
+        .unwrap(),
+    );
+    let large = decoded(&text_of(LARGE_TEXT_BYTES + 1));
+    let mut records = Document::from_file(
+        PathBuf::from("/tmp/a.rec"),
+        &large,
+        languages.detect("/tmp/a.rec", &large.text),
+        None,
+    );
+    assert_eq!(records.language().name(), "Sample Records");
+    assert!(records.highlights());
+    records.handle(
+        DocumentEvent::SetOption(VimOption::Highlight, Toggle::Off),
+        &config,
+    );
+    assert!(!records.highlights());
+}
+
 /// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、
 /// 読み直しても保ち、セッションにも残す（戻したタブにも当たる）
 #[test]

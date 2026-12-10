@@ -1130,9 +1130,11 @@ impl Document {
     }
 
     /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
-    /// CSV / TSV の列の色は、見えている行にだけ付けるので、重くても付ける
+    /// CSV / TSV の列の色と固定長のレコードの項目の色は、見えている行にだけ付けるので、重くても付ける
     fn default_highlight(&self) -> bool {
-        self.language.delimiter().is_some() || self.weight.highlights()
+        self.language.delimiter().is_some()
+            || matches!(self.language.engine(), crate::syntax::Engine::Records(_))
+            || self.weight.highlights()
     }
 
     /// 開いたとき・読み直して重くなったときに出す知らせ: テキストが重いので、このタブで選んでいない機能を切った。

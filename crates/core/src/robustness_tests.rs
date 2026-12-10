@@ -14,6 +14,7 @@ use crate::jsonc;
 use crate::records::RecordKind;
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::LanguageDefinition;
+use crate::syntax::lines::LineScanner;
 use crate::syntax::registry::BUILTIN;
 use crate::text::StringText;
 
@@ -185,7 +186,9 @@ proptest! {
         };
         let _ = layout.check(&StringText::new(text.as_str()));
         for line in text.split('\n') {
+            let _ = layout.scan(line, ());
             if let Ok(columns) = layout.columns(line) {
+                let _ = columns.fields();
                 let _ = columns.field_at(offset % (line.len() + 2));
                 for field in layout.kinds().iter().flat_map(RecordKind::fields) {
                     let _ = columns.fill(field, &text);
