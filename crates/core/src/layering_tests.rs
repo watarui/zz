@@ -22,8 +22,9 @@ const LAYERS: &[&[&str]] = &[
     ],
     // アプリの操作の識別子（`key` と `i18n` だけを使う）
     &["command"],
-    // 設定の解析・パターン（`pattern`）・git の読み方・コマンドラインの引数の読み方
-    &["config", "pattern", "git", "cli"],
+    // 設定の解析・パターン（`pattern`）・git の読み方・コマンドラインの引数の読み方・固定長のレコード（`records`。
+    // テキストと文字コードだけを使う。言語の定義（`syntax`）が `[records]` を読んでこの形にする）
+    &["config", "pattern", "git", "cli", "records"],
     // テキストの変換（置き換え・差分・外部コマンドの出力の当て方）・表示の計算（設定を読む）
     &["transform", "layout"],
     // CSV / TSV の索引（`pattern` と変換を使う）
