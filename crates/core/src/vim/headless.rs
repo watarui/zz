@@ -229,17 +229,38 @@ impl<T: EditableText> HeadlessEditor<T> {
             mut requests,
             mut uses,
         } = self.handle(Event::Key(input));
-        let taken = match (reaction, modifier, key) {
-            (Reaction::Handled(_), ..) => Taken::Vim,
+        let taken = match reaction {
+            Reaction::Handled(_) => Taken::Vim,
+            Reaction::PassThrough => self.type_in_editor(key, modifier, &mut requests, &mut uses),
+        };
+        Pressed {
+            taken,
+            requests,
+            uses,
+        }
+    }
+
+    /// Vim が受けなかったキーを、エディタの打鍵として当てる。Vim の状態機械を通さない打鍵は、ここにまとめる。
+    /// 当てたら [`Taken::Editor`]、当てるものがなければ [`Taken::Nobody`]。当てる途中で Vim に知らせた分の依頼と
+    /// 割り当ては `requests` と `uses` に足す
+    fn type_in_editor(
+        &mut self,
+        key: Key,
+        modifier: Modifier,
+        requests: &mut Vec<VimEffect>,
+        uses: &mut Vec<VimUse>,
+    ) -> Taken {
+        if modifier != Modifier::None {
+            return Taken::Nobody;
+        }
+        match key {
             // エディタが文字を入力したことにする
-            (Reaction::PassThrough, Modifier::None, Key::Char(ch)) => {
+            Key::Char(ch) => {
                 let at = self.selection.clone();
                 self.replace(at, &ch.to_string());
-                Taken::Editor
             }
-            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）。動いたら、Shell と同じく
-            // 打つモードの元に戻す段を切り、Insert モードの Vim に知らせる
-            (Reaction::PassThrough, Modifier::None, Key::Left | Key::Right) => {
+            // エディタの左右の矢印（Insert モード）: 1 文字ずつ動く（行もまたぐ）
+            Key::Left | Key::Right => {
                 let text = VimText::new(&self.text);
                 let at = self.selection.start;
                 let to = if key == Key::Left {
@@ -247,21 +268,11 @@ impl<T: EditableText> HeadlessEditor<T> {
                 } else {
                     text.next(at).min(self.text.len())
                 };
-                self.selection = to..to;
-                if to != at && self.groups.cut(&mut self.history) && self.mode() == ModeKind::Insert
-                {
-                    let moved = self.handle(Event::InsertCursorMoved { from: at });
-                    requests.extend(moved.requests);
-                    uses.extend(moved.uses);
-                }
-                Taken::Editor
+                self.move_while_typing(at, to, requests, uses);
             }
-            (Reaction::PassThrough, Modifier::None, Key::Enter) => {
-                self.enter();
-                Taken::Editor
-            }
+            Key::Enter => self.enter(),
             // エディタの Backspace: 選択があれば消し、なければカーソルの前の 1 文字を消す
-            (Reaction::PassThrough, Modifier::None, Key::Backspace) => {
+            Key::Backspace => {
                 let at = self.selection.clone();
                 let start = if at.is_empty() {
                     VimText::new(&self.text).previous(at.start)
@@ -271,14 +282,26 @@ impl<T: EditableText> HeadlessEditor<T> {
                 if start < at.end {
                     self.replace(start..at.end, "");
                 }
-                Taken::Editor
             }
-            _ => Taken::Nobody,
-        };
-        Pressed {
-            taken,
-            requests,
-            uses,
+            _ => return Taken::Nobody,
+        }
+        Taken::Editor
+    }
+
+    /// エディタの打鍵でカーソルを `from` から `to` へ動かす。動いたら、Shell と同じく打つモードの元に戻す段を切り、
+    /// Insert モードなら Vim に知らせる（`.` の記録を区切る）
+    fn move_while_typing(
+        &mut self,
+        from: usize,
+        to: usize,
+        requests: &mut Vec<VimEffect>,
+        uses: &mut Vec<VimUse>,
+    ) {
+        self.selection = to..to;
+        if to != from && self.groups.cut(&mut self.history) && self.mode() == ModeKind::Insert {
+            let moved = self.handle(Event::InsertCursorMoved { from });
+            requests.extend(moved.requests);
+            uses.extend(moved.uses);
         }
     }
 
