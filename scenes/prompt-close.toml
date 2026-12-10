@@ -1,6 +1,6 @@
 # 保存していないタブを閉じる前の確かめの問い（cargo xtask shot prompt-close）。問いは zz のコンポーネントの窓で、
 # どちらの OS でも同じキーで答える（閉じるキーだけが OS で違う）。名前の長いタブで、題の折り返しも見る
-about = "保存していない変更のあるタブを閉じようとすると、ウインドウの真ん中に問いが出る（後ろは薄い覆い。題にタブの名前を省かずに出し、窓の幅を超えると折り返す。その下に説明、下に右寄せの［Close］［Cancel］。Close の字は危険の色で、輪は Cancel にある）。Escape でやめるとタブは残る。もう一度閉じようとして h で輪を Close に移し、Enter で答えるとタブが閉じる"
+about = "保存していない変更のあるタブを閉じようとすると、ウインドウの真ん中に問いが出る（後ろは薄い覆い。題にタブの名前を省かずに出し、窓の幅を超えると折り返す。その下に説明、下に右寄せの［Close］［Cancel］。Close の字は危険の色で、輪は Cancel にある）。Escape でやめるとタブは残る。もう一度閉じようとして Tab で輪を Close に移し、Enter で答えるとタブが閉じる"
 size = [900, 480]
 open = ["todo.txt", "quarterly-sales-report-2026-q4-draft-for-the-board-review-final-revised-v3.md"]
 config = '''
@@ -46,9 +46,9 @@ keys.mac = "<D-w>"
 [[step]]
 wait_log = "tabs.close_asked count=1 loss=unsaved"
 
-# h で輪を Close に移す
+# Tab で輪を Close に移す（上流の Root は Tab をフォーカスを送るキーにしているが、問いの窓が先に受ける）
 [[step]]
-keys = "h"
+keys = "<Tab>"
 
 [[step]]
 shot = "close-focused"

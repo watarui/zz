@@ -1,20 +1,26 @@
 //! ウインドウ（タブの並び）の上に出す確かめの問い（zz のコンポーネントの窓）。問いの間は、後ろの本文（Vim）・タブ・パレット・
-//! Shift 2 回にキーもクリックも届かず、答えたら本文にフォーカスが戻ることを確かめる。
+//! Shift 2 回にキーもクリックも届かず、答えたら本文にフォーカスが戻ることを確かめる。本物のアプリと同じく上流の
+//! `Root` で包んだウインドウでも、Tab・Shift-Tab と取り消しのキーが窓に届くことを確かめる（`Root` の割り当ては、
+//! 包まないウインドウでは効かないので、包まないテストだけではすり抜ける）。
 //!
 //! このファイルのテストだけが窓を入れる（ほかのテストは、テストの土台の答え方 `simulate_prompt_answer` で答える）。
 //! 窓そのもののキーの表・クリック・重なりは `prompt::tests` にある。
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
     Entity, KeyBinding, Modifiers, TestAppContext, VisualTestContext, test::TestWindowExt as _,
 };
 use zz_core::app::tabs::TabId;
+use zz_core::prompt::{Choices, Role};
 use zz_core::vim::ModeKind;
 
 use super::sensitive_tests::{choose, sample_secret};
 use super::{
-    act, input, open_path, open_with, palette_open, press, tab_ids, untitled, with_vim, without_vim,
+    act, input, open_path, open_with, open_wrapped, palette_open, press, tab_ids, untitled,
+    with_vim, without_vim,
 };
 use crate::actions::{CloseTab, NewTab, ToggleCommandPalette};
 use crate::document_view::DocumentView;
@@ -194,4 +200,72 @@ fn quitting_while_a_prompt_is_shown_does_not_lose_unsaved_sensitive_tabs(cx: &mu
     render(cx);
     assert!(prompt_shown(cx), "now it asks about quitting");
     assert_eq!(cx.windows().len(), 1);
+}
+
+/// 本物のアプリと同じく `Root` で包み、窓を入れたウインドウ。空の無題のタブ（1）と中身が `memo` の無題のタブ
+/// （2。選んでいる）で始める
+fn open_prompting_in_root(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = Session {
+        tabs: vec![untitled(1, ""), untitled(2, "memo")],
+        selected: Some(TabId::new(2)),
+    };
+    let (workspace, cx) = open_wrapped(
+        cx,
+        &host,
+        Some(session),
+        with_vim(),
+        gpui_kit::base::Root::new,
+    );
+    cx.update(|_, cx| crate::prompt::install(cx));
+    (workspace, cx)
+}
+
+/// 「閉じる・キャンセル」の問いを直に出し、答えを入れ物に受ける
+fn ask_directly(cx: &mut VisualTestContext) -> Rc<RefCell<Option<Role>>> {
+    let answer = Rc::new(RefCell::new(None));
+    let filled = answer.clone();
+    cx.update(|window, cx| {
+        let choices = Choices::lose_or_cancel("Close");
+        let asked = crate::prompt::ask("Close?", None, &choices, window, cx);
+        cx.spawn(async move |_| *filled.borrow_mut() = Some(asked.await))
+            .detach();
+    });
+    render(cx);
+    assert!(prompt_shown(cx));
+    answer
+}
+
+/// `Root` で包んだウインドウでも、Tab・Shift-Tab で問いのボタンのフォーカスが移る。`Root` は Tab・Shift-Tab を、
+/// 自分の文脈でフォーカスを送る Action に割り当てていて、問いの道にもその文脈と受け口が入る（窓が先に受ける）
+#[gpui_kit::test]
+fn tab_moves_the_focus_between_the_buttons_in_a_root_window(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_prompting_in_root(cx);
+    for keys in [&["tab"][..], &["shift-tab"], &["tab", "tab", "tab"], &["h"]] {
+        let answer = ask_directly(cx);
+        for key in keys {
+            press(cx, key);
+        }
+        assert!(prompt_shown(cx), "{keys:?}");
+        press(cx, "enter");
+        assert_eq!(*answer.borrow(), Some(Role::Lose), "{keys:?}");
+    }
+    // 閉じる問いでも同じ（Tab で閉じるのボタンへ移って Enter）
+    ask_to_close(cx);
+    press(cx, "tab");
+    press(cx, "enter");
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// `Root` で包んだウインドウでも、取り消しのキーは取り消しで答える（Linux の Ctrl-c は `Root` の写すの割り当てに
+/// 当たるが、選んだ字がなければ窓へ来る）
+#[gpui_kit::test]
+fn cancel_keys_answer_cancel_in_a_root_window(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_prompting_in_root(cx);
+    for key in ["escape", "ctrl-[", "ctrl-c", "ctrl-g", "n", "enter"] {
+        let answer = ask_directly(cx);
+        press(cx, key);
+        assert_eq!(*answer.borrow(), Some(Role::Cancel), "{key}");
+    }
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
 }
