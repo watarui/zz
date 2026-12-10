@@ -202,6 +202,29 @@ fn a_change_while_asking_drops_the_save(cx: &mut TestAppContext) {
     );
 }
 
+/// 尋ねている間にほかのアプリがファイルを書き換えたら、「保存する」と答えても上書きせず、ほかで書き換えられたと
+/// 知らせる（書く直前の印でもう 1 度決める）。`:wq` も閉じず、保存していない変更のまま
+#[gpui_kit::test]
+fn a_file_changed_elsewhere_while_asking_is_not_overwritten(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_records(cx, DEFINITION);
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "x:wq<enter>");
+    asked(cx);
+    host.write_file(PATH, "from vim\n");
+    answer(cx, "Save Anyway");
+    assert_eq!(on_disk(&host, PATH).as_deref(), Some("from vim\n"));
+    assert_eq!(closes.get(), 0);
+    assert!(unsaved(&view, cx));
+    assert_eq!(
+        message(&view, cx),
+        (
+            "This file was changed elsewhere after it was opened. To overwrite: :w!, to reload: :e!"
+                .to_string(),
+            true
+        )
+    );
+}
+
 /// 保存先を選ぶ保存（無題のタブ）と `:sav` も、書く前に尋ねる
 #[gpui_kit::test]
 fn saving_to_a_new_path_asks_too(cx: &mut TestAppContext) {

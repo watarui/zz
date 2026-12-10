@@ -98,22 +98,46 @@ impl DocumentView {
             Self::after_save(after, cx);
             return;
         }
+        if self.refuse_save(verdict, &path, now) {
+            return;
+        }
+        // 固定長のレコードの形を確かめて尋ねたなら、答えるまでの間にほかで書き換えられたかもしれないので、
+        // 書く直前の印でもう 1 度決める
+        let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.judge_then_write(path, after, force, window, cx);
+        };
+        self.confirm_records_then(force.overwrite(), write, window, cx);
+    }
+
+    /// ディスクの今の印で決め直して、書けるなら `path` に書き、書けたら `after` をする（書けないなら知らせる）
+    fn judge_then_write(
+        &mut self,
+        path: PathBuf,
+        after: AfterSave,
+        force: SaveForce,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (verdict, now) = self.judge_save_now(force);
+        if self.refuse_save(verdict, &path, now) {
+            return;
+        }
+        if self.write_to(path, force.overwrite(), window, cx) {
+            if verdict == SaveVerdict::WriteOverOtherChanges {
+                log::debug!("external_change.overwritten");
+            }
+            Self::after_save(after, cx);
+        }
+    }
+
+    /// 読み取り専用・ほかで書き換えられていて書かないなら、知らせて真（`now` は判定に使ったディスクの今の印）
+    fn refuse_save(&mut self, verdict: SaveVerdict, path: &Path, now: Option<DiskStamp>) -> bool {
         match verdict {
             SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
-            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(&path, now),
-            SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
-                let overwrite = force.overwrite();
-                let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    if this.write_to(path, overwrite, window, cx) {
-                        if verdict == SaveVerdict::WriteOverOtherChanges {
-                            log::debug!("external_change.overwritten");
-                        }
-                        Self::after_save(after, cx);
-                    }
-                };
-                self.confirm_records_then(overwrite, write, window, cx);
-            }
+            SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(path, now),
+            SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => return false,
         }
+        true
     }
 
     /// このタブのファイルに保存するか（ディスクの今の印を 1 度だけ取って、付帯情報が決める。`:wa` も使う）
@@ -124,7 +148,8 @@ impl DocumentView {
     /// [`Self::judge_save`] と、比べたディスクの今の印（止めたときにログに書く）。
     ///
     /// 印は画面のスレッドで取る（タブに戻ったときの確かめと違い、裏に回さない）: 書く直前の印と比べないと、その間の
-    /// ほかの書き換えを黙って上書きする。タブに戻ったときに裏で取り始めた印は待たず、ここで取り直す
+    /// ほかの書き換えを黙って上書きする。タブに戻ったときに裏で取り始めた印は待たず、ここで取り直す。固定長のレコードの
+    /// 形を尋ねたときは、答えを待つ間があくので、書く前にもう 1 度取る（[`Self::judge_then_write`]）
     fn judge_save_now(&self, force: SaveForce) -> (SaveVerdict, Option<DiskStamp>) {
         let now = self
             .document
