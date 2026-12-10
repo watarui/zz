@@ -325,6 +325,29 @@ fn a_missing_file_is_created_by_writing() {
     assert_eq!(stage.file(), Some(&b"hi"[..]));
 }
 
+/// ふつうのファイルでないもの（FIFO・デバイス・フォルダ）は開かずに断る（FIFO は読むと止まり、`/dev/zero` は
+/// 読み終わらない）。本物の外界でも、端末に入る前に断る
+#[test]
+fn things_that_are_not_regular_files_are_not_opened() {
+    let mut host = MemoryHost::default();
+    host.put_special("fifo");
+    let opened = crate::shell::Shell::open(host, std::path::Path::new("fifo"), 30, 4);
+    assert_eq!(
+        opened.err().map(|error| error.to_string()),
+        Some("Not a regular file".to_owned())
+    );
+    let opened = crate::shell::Shell::open(
+        crate::host::OsHost,
+        std::path::Path::new("/dev/zero"),
+        30,
+        4,
+    );
+    assert_eq!(
+        opened.err().map(|error| error.to_string()),
+        Some("Not a regular file".to_owned())
+    );
+}
+
 /// 新しいファイルとして開いた名前に、ほかでファイルができていたら、ほかで書き換えられたのと同じく `!` なしでは
 /// 上書きしない（`:wq` も終わらない）。`:w!` で書いたあとは、自分の書き込みと比べる
 #[test]

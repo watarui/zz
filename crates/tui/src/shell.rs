@@ -28,6 +28,8 @@ pub enum OpenError {
     Read(io::Error),
     /// 対応しているどの文字コードとしても読めない
     UnknownEncoding,
+    /// ふつうのファイルでない（フォルダ・FIFO・デバイスなど。読むと止まる・読み終わらないものがある）
+    NotRegularFile,
 }
 
 impl fmt::Display for OpenError {
@@ -35,6 +37,7 @@ impl fmt::Display for OpenError {
         match self {
             Self::Read(error) => write!(f, "{error}"),
             Self::UnknownEncoding => f.write_str("Unknown encoding"),
+            Self::NotRegularFile => f.write_str("Not a regular file"),
         }
     }
 }
@@ -56,9 +59,12 @@ pub struct Shell<H: Host> {
 
 impl<H: Host> Shell<H> {
     /// `path` のファイルを読んで、`columns` × `rows` の端末で開く。ないファイルは、空の新しいファイルとして開く
-    /// （保存で作る）。読めない・フォルダ・文字コードが分からないなら誤り
+    /// （保存で作る）。読めない・ふつうのファイルでない（読む前に断る）・文字コードが分からないなら誤り
     pub fn open(host: H, path: &Path, columns: u16, rows: u16) -> Result<Self, OpenError> {
         let path = host.absolute(path);
+        if host.is_special(&path) {
+            return Err(OpenError::NotRegularFile);
+        }
         // 印は読む前に取る（読んでいる間の書き換えを、あとで見落とさない）
         let disk = host.disk_stamp(&path);
         let (bytes, new_file) = match host.read_file(&path) {

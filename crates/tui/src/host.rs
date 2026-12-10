@@ -32,6 +32,10 @@ pub trait Host {
 
     /// ホームフォルダ（`:sav ~/…`）。分からなければ `None`
     fn home_dir(&self) -> Option<PathBuf>;
+
+    /// ふつうのファイルでないもの（フォルダ・FIFO・デバイスなど。シンボリックリンクはたどる）があるか。ない・
+    /// 切れたシンボリックリンク・調べられないなら `false`（開かずに断るのは、あると分かったものだけ）
+    fn is_special(&self, path: &Path) -> bool;
 }
 
 /// 本物の外界。中身は GUI の `file` の読む・書く・印を取る所と同じ（ログと計装は持たない）
@@ -71,6 +75,10 @@ impl Host for OsHost {
             .filter(|home| !home.is_empty())
             .map(PathBuf::from)
     }
+
+    fn is_special(&self, path: &Path) -> bool {
+        std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file())
+    }
 }
 
 /// 記憶だけの外界（テスト用）。置いたファイルだけがある。ファイルの印は書くたびに変わる（時刻の代わりに通し番号）
@@ -85,6 +93,8 @@ pub struct MemoryHost {
     refused: std::collections::HashSet<PathBuf>,
     /// 書く途中で失敗するパス（ディスクがいっぱい: 中身を空にしてから誤り）
     midway: std::collections::HashSet<PathBuf>,
+    /// ふつうのファイルでないもの（FIFO など）のパス
+    specials: std::collections::HashSet<PathBuf>,
     /// 印を取られても、まだファイルがないかのように `None` で答える残りの回数（開くときの、印を取ってから読むまでの
     /// 間にファイルができた並び）
     hidden_stamps: std::cell::Cell<usize>,
@@ -126,6 +136,11 @@ impl MemoryHost {
     pub fn allow_writes(&mut self, path: impl AsRef<Path>) {
         self.refused.remove(path.as_ref());
         self.midway.remove(path.as_ref());
+    }
+
+    /// ふつうのファイルでないもの（FIFO など）を置く
+    pub fn put_special(&mut self, path: impl AsRef<Path>) {
+        self.specials.insert(path.as_ref().to_path_buf());
     }
 
     /// 次の `count` 回の印を `None` で答える（まだファイルがなかったかのように）
@@ -180,6 +195,10 @@ impl Host for MemoryHost {
     fn home_dir(&self) -> Option<PathBuf> {
         Some(PathBuf::from("/someone"))
     }
+
+    fn is_special(&self, path: &Path) -> bool {
+        self.specials.contains(path)
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +220,11 @@ mod tests {
         let stamp = OsHost.disk_stamp(&crate_dir.join("Cargo.toml")).unwrap();
         assert_eq!(stamp.len, u64::try_from(manifest.len()).unwrap());
         assert!(OsHost.absolute(Path::new("a.txt")).is_absolute());
+        // ふつうのファイルでないもの（デバイス・フォルダ）は分かり、ふつうのファイルとないものは違う
+        assert!(OsHost.is_special(Path::new("/dev/null")));
+        assert!(OsHost.is_special(&crate_dir.join("src")));
+        assert!(!OsHost.is_special(&crate_dir.join("Cargo.toml")));
+        assert!(!OsHost.is_special(&crate_dir.join("no-such-file.txt")));
     }
 
     /// 記憶だけの外界も、本物と同じく、ないファイルを `NotFound` で答える。書くと中身と印が変わる
