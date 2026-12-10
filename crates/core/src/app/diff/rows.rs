@@ -112,6 +112,24 @@ pub fn row_of(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
         .unwrap_or(row)
 }
 
+/// `anchor` の行を含む変更（か、その行のすぐ上で終わる変更）の、最初の行。変更に触れていなければ [`row_of`] と同じ。
+///
+/// 帯の印を押して開いた差分のタブで、カーソルを置く行。上下の一覧では変更の消した行が足した行の上に並ぶので、
+/// 足した・変えた行の番号からでも、消した行の頭まで戻る。消した所（境目のすぐ下の変わっていない行）からは、
+/// すぐ上の消した行の頭まで戻る
+#[must_use]
+pub fn change_row(sides: &[&[LineInfo]], anchor: Anchor) -> usize {
+    let mut row = row_of(sides, anchor);
+    while row > 0
+        && sides
+            .iter()
+            .any(|side| side.get(row - 1).is_some_and(is_changed))
+    {
+        row -= 1;
+    }
+    row
+}
+
 /// 変わった行（削除・追加・左右の空き行・最後の改行がない印。印は変わった行のすぐ後ろにあり、同じ変更に入る）
 fn is_changed(line: &LineInfo) -> bool {
     matches!(
@@ -323,6 +341,66 @@ mod tests {
         assert_eq!(anchor, Some(Anchor::Old(25)));
         let reversed = row_of(&sides(&after), Anchor::Old(25));
         assert_eq!(after[0].text().lines().nth(reversed), Some("new"));
+    }
+
+    /// 帯の印から開いた一覧で、カーソルを置く行（上下と左右）
+    fn change_rows(old: &str, new: &str, line: usize) -> (usize, usize) {
+        let row = |layout| {
+            let listings = listings(old, new, layout, DiffScope::All, false);
+            change_row(&sides(&listings), Anchor::New(line))
+        };
+        (row(DiffLayout::Unified), row(DiffLayout::Split))
+    }
+
+    #[test]
+    fn change_row_is_the_first_row_of_the_change_the_anchor_touches() {
+        // 変えた（上下は `a` `−b` `+X` `c`。足した行から、消した行の頭へ戻る。左右は `b` と `X` が同じ行）
+        assert_eq!(change_rows("a\nb\nc\n", "a\nX\nc\n", 2), (1, 1));
+        // 2 行を 1 行に変えた（`a` `−b` `−c` `+X` `d`）
+        assert_eq!(change_rows("a\nb\nc\nd\n", "a\nX\nd\n", 2), (1, 1));
+        // 足した（`a` `+b` `c`。左右の左は空き行）
+        assert_eq!(change_rows("a\nc\n", "a\nb\nc\n", 2), (1, 1));
+        // 途中で消した: 境目のすぐ下の `c` から、上の消した行の頭へ（`a` `−b` `c`）
+        assert_eq!(change_rows("a\nb\nc\n", "a\nc\n", 2), (1, 1));
+        // 終わりで消した: 最後の行の次の番号は一覧の最後の行に着き、消した行の頭へ（`a` `−b` `−c`）
+        assert_eq!(change_rows("a\nb\nc\n", "a\n", 2), (1, 1));
+        // 頭で消した（`−a` `b`）
+        assert_eq!(change_rows("a\nb\n", "b\n", 1), (0, 0));
+        // 最後の改行だけを変えた（`x` `−b` `+b` `印`）
+        assert_eq!(change_rows("x\nb\n", "x\nb", 2), (1, 1));
+        // 変更に触れない行は、その行（上下は `−a` `+X` `b` `c` `d`）
+        assert_eq!(change_rows("a\nb\nc\nd\n", "X\nb\nc\nd\n", 4), (4, 3));
+    }
+
+    #[test]
+    fn change_row_reaches_the_head_of_a_change_in_a_listing_of_changes() {
+        let (old, new) = texts();
+        for layout in [DiffLayout::Unified, DiffLayout::Split] {
+            let listings = listings(&old, &new, layout, DiffScope::Changes, false);
+            let sides = sides(&listings);
+            let left = listings[0].lines();
+            // 2・3 行目を変えた印（変更後の 2 行目）は、消した `2` の行へ
+            let row = change_row(&sides, Anchor::New(2));
+            assert_eq!(
+                (left[row].kind, left[row].old),
+                (LineKind::Removed, Some(2))
+            );
+            // 15 行目を消した印（境目のすぐ下の、変更後の 15 行目 = 変更前の 16 行目）は、消した `15` の行へ
+            let row = change_row(&sides, Anchor::New(15));
+            assert_eq!(
+                (left[row].kind, left[row].old),
+                (LineKind::Removed, Some(15))
+            );
+            // 足した `new`（変更後の 25 行目）は、その行
+            assert_eq!(
+                change_row(&sides, Anchor::New(25)),
+                row_of(&sides, Anchor::New(25))
+            );
+            // 省いた行は、省略の行のまま
+            let skipped = row_of(&sides, Anchor::Old(8));
+            assert_eq!(left[skipped].kind, LineKind::Skipped);
+            assert_eq!(change_row(&sides, Anchor::Old(8)), skipped);
+        }
     }
 
     #[test]

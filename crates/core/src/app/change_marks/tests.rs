@@ -368,6 +368,124 @@ proptest! {
     }
 }
 
+// 帯の印を押した所から、当たる印と差分のタブの行へ
+
+fn hit(text: &str, ranges: &[Range<usize>], line: usize, half: RowHalf) -> Option<usize> {
+    mark_at_row(&StringText::new(text), ranges, line, half)
+}
+
+/// 上半分でも下半分でも同じ印に当たる
+fn hit_either(text: &str, ranges: &[Range<usize>], line: usize) -> Option<usize> {
+    let upper = hit(text, ranges, line, RowHalf::Upper);
+    assert_eq!(
+        upper,
+        hit(text, ranges, line, RowHalf::Lower),
+        "{line} 行目"
+    );
+    upper
+}
+
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの帯の範囲をそのまま書く"
+)]
+fn a_line_mark_is_hit_on_any_of_its_lines() {
+    // `a` `X` `Y` `d` の 2・3 行目（1..3）を変えた
+    let text = "a\nX\nY\nd\n";
+    let ranges = [2..6];
+    assert_eq!(hit_either(text, &ranges, 0), None);
+    assert_eq!(hit_either(text, &ranges, 1), Some(0));
+    assert_eq!(hit_either(text, &ranges, 2), Some(0));
+    // 終わりが行の頭なら、その行には描かない
+    assert_eq!(hit_either(text, &ranges, 3), None);
+    // 改行で終わらない最後の行の印は、その行に
+    assert_eq!(hit_either("a\nb", &[2..3], 1), Some(0));
+    // テキストの外にかかる範囲は当たらない
+    assert_eq!(hit_either("a\n", &[0..9], 0), None);
+}
+
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの帯の範囲をそのまま書く"
+)]
+fn a_boundary_mark_is_hit_on_the_half_beside_it() {
+    // 途中で消した（`c` の行の上の境目）: `c` の上半分と、`a` の下半分
+    let (text, ranges) = ("a\nc\n", [2..2]);
+    assert_eq!(hit(text, &ranges, 1, RowHalf::Upper), Some(0));
+    assert_eq!(hit(text, &ranges, 1, RowHalf::Lower), None);
+    assert_eq!(hit(text, &ranges, 0, RowHalf::Lower), Some(0));
+    assert_eq!(hit(text, &ranges, 0, RowHalf::Upper), None);
+    // 終わりで消した（改行で終わる）: 最後の行の下半分と、後ろの空の行の上半分
+    let (text, ranges) = ("a\nb\n", [4..4]);
+    assert_eq!(hit(text, &ranges, 1, RowHalf::Lower), Some(0));
+    assert_eq!(hit(text, &ranges, 2, RowHalf::Upper), Some(0));
+    assert_eq!(hit(text, &ranges, 1, RowHalf::Upper), None);
+    // 終わりで消した（改行で終わらない。最後の行の下の境目）
+    assert_eq!(hit("a\nb", &[3..3], 1, RowHalf::Lower), Some(0));
+    assert_eq!(hit("a\nb", &[3..3], 1, RowHalf::Upper), None);
+    // 頭で消した: 最初の行の上半分
+    assert_eq!(hit("b\n", &[0..0], 0, RowHalf::Upper), Some(0));
+}
+
+#[test]
+fn two_boundaries_around_a_line_are_told_apart_by_the_half() {
+    // `a` `b` `c` `d` `e` の `d` の上と下で消した（`Removed{3}` と `Removed{4}`。間の行は `d`）
+    let text = "a\nb\nc\nd\ne\n";
+    let ranges = [
+        ChangeMark::Removed { before: 3 },
+        ChangeMark::Removed { before: 4 },
+    ]
+    .map(|mark| mark.bytes(&StringText::new(text)));
+    assert_eq!(hit(text, &ranges, 3, RowHalf::Upper), Some(0));
+    assert_eq!(hit(text, &ranges, 3, RowHalf::Lower), Some(1));
+    assert_eq!(hit(text, &ranges, 2, RowHalf::Lower), Some(0));
+    assert_eq!(hit(text, &ranges, 4, RowHalf::Upper), Some(1));
+}
+
+#[test]
+fn a_line_mark_wins_over_a_boundary_on_the_same_line() {
+    // 編集に追従して隣り合った印（`a` の行の印と、そのすぐ下の境目）
+    let text = "a\nb\nc\n";
+    let ranges = [2..2, 0..2];
+    assert_eq!(hit(text, &ranges, 0, RowHalf::Lower), Some(1));
+    assert_eq!(hit(text, &ranges, 1, RowHalf::Upper), Some(0));
+}
+
+#[test]
+fn the_anchor_line_is_the_first_line_or_the_line_below_the_boundary() {
+    let anchor = |text: &str, range: Range<usize>| anchor_line(&StringText::new(text), &range);
+    // 変えた 2 行目
+    assert_eq!(anchor("a\nX\nc\n", 2..4), 2);
+    // 途中で消した: 境目のすぐ下の `c`（2 行目）
+    assert_eq!(anchor("a\nc\n", 2..2), 2);
+    // 終わりで消した: 最後の行の次（改行で終わっても、終わらなくても）
+    assert_eq!(anchor("a\nb\n", 4..4), 3);
+    assert_eq!(anchor("a\nb", 3..3), 3);
+    // 頭で消した
+    assert_eq!(anchor("b\n", 0..0), 1);
+}
+
+proptest! {
+    /// 計算した印の範囲のどれも、その印の行き先の行で押すと（消した所は境目のすぐ下の行の上半分）、その印に当たる。
+    /// 差分のタブの行は、行き先の行の次の番号（1 始まり）
+    #[test]
+    fn every_mark_is_hit_at_its_start(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}") {
+        let text = StringText::new(new.as_str());
+        let marks = exact(&old, &new);
+        let ranges: Vec<Range<usize>> = marks.iter().map(|mark| mark.bytes(&text)).collect();
+        for (i, mark) in marks.iter().enumerate() {
+            let (line, half) = match mark {
+                ChangeMark::Added(lines) | ChangeMark::Modified(lines) => (lines.start, RowHalf::Lower),
+                ChangeMark::Removed { before } => (*before, RowHalf::Upper),
+            };
+            prop_assert_eq!(mark_at_row(&text, &ranges, line, half), Some(i), "{:?}", mark);
+            prop_assert_eq!(anchor_line(&text, &ranges[i]), line + 1, "{:?}", mark);
+        }
+    }
+}
+
 // 状態機械
 
 const ON_TEXT: ChangeMarksEvent = ChangeMarksEvent::Placed {
@@ -506,6 +624,21 @@ fn a_file_in_head_reads_head() {
             ..
         }]
     ));
+}
+
+/// 比べる相手は git の情報が届いてから決まり、新しい場所では git の情報を待ち直す。無題のタブにはない
+#[test]
+fn the_base_source_is_known_once_git_is_read() {
+    let mut machine = ChangeMarks::new(FileKind::File, 10);
+    machine.handle(ON_TEXT);
+    assert_eq!(machine.base_source(), None);
+    machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead));
+    assert_eq!(machine.base_source(), Some(BaseSource::Saved));
+    machine.handle(ChangeMarksEvent::GitRead(head(1)));
+    assert_eq!(machine.base_source(), Some(BaseSource::Head));
+    machine.handle(ChangeMarksEvent::Located(FileKind::File));
+    assert_eq!(machine.base_source(), None);
+    assert_eq!(ChangeMarks::new(FileKind::Untitled, 0).base_source(), None);
 }
 
 /// 無題のタブは帯の場所だけを取り、読まない

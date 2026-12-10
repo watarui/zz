@@ -134,6 +134,65 @@ pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usi
     starts
 }
 
+/// 帯の印を押した所が、行の上半分か下半分か（行の印には関わらない。境目の印は、行の上と下のどちらの境目かで決める）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowHalf {
+    Upper,
+    Lower,
+}
+
+/// `line` の行（0 始まり）の帯を押したときに当たる印（`ranges` の番号）。`ranges` は [`change_starts`] と同じ帯の印。
+///
+/// 行の印（足した・変えた）でその行を含むものが先。なければ、押した半分の側の境目にある消した所の印（上半分なら
+/// その行の上の境目、下半分ならその行の下の境目）。テキストの外にかかる範囲は当たらない
+#[must_use]
+pub fn mark_at_row(
+    text: &impl TextSource,
+    ranges: &[Range<usize>],
+    line: usize,
+    half: RowHalf,
+) -> Option<usize> {
+    let inside = |range: &Range<usize>| range.start.max(range.end) <= text.len();
+    let lines = ranges.iter().position(|range| {
+        inside(range) && !range.is_empty() && marked_lines(text, range).contains(&line)
+    });
+    lines.or_else(|| {
+        let edge = match half {
+            RowHalf::Upper => line,
+            RowHalf::Lower => line + 1,
+        };
+        ranges.iter().position(|range| {
+            inside(range) && range.is_empty() && boundary(text, range.start) == edge
+        })
+    })
+}
+
+/// 帯の印（今のテキストでの範囲）を押したときに、差分のタブで置く今のテキストの行（1 始まり。差分の一覧の
+/// [`crate::app::diff::Anchor::New`] の番号）。足した・変えた印は最初の行、消した所の印は境目のすぐ下の行（ファイルの
+/// 終わりの境目は最後の行の次の番号で、一覧は最後の行に置く）
+#[must_use]
+pub fn anchor_line(text: &impl TextSource, range: &Range<usize>) -> usize {
+    let line = if range.is_empty() {
+        boundary(text, range.start)
+    } else {
+        text.line_of(range.start)
+    };
+    line + 1
+}
+
+/// 行の印（空でない範囲）が描かれる行（0 始まり）。最後は終わりの行で、終わりが行の頭なら 1 つ前（終わりの改行の
+/// 後ろの行には描かない。エディタコンポーネントの描き方と同じ）
+fn marked_lines(text: &impl TextSource, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
+    let first = text.line_of(range.start);
+    let end = text.line_of(range.end);
+    let last = if end > first && text.line_start(end) == range.end {
+        end - 1
+    } else {
+        end
+    };
+    first..=last
+}
+
 /// 空の範囲（位置 `at`）の印が描かれる境目の番号: 行の頭ならその行の上（= その行の番号）、ほか（改行で終わらない
 /// テキストの終わり）はその行の下（= 次の行の番号）。エディタコンポーネントの描き方と同じ（[`ChangeMark::bytes`]）
 fn boundary(text: &impl TextSource, at: usize) -> usize {
@@ -523,6 +582,15 @@ impl ChangeMarks {
                 ..
             }
         )
+    }
+
+    /// 比べる相手（相手が決まる前・無題のタブは `None`）。帯の印を押して開く差分のタブは、この相手と比べる
+    #[must_use]
+    pub fn base_source(&self) -> Option<BaseSource> {
+        match self.base {
+            Base::Known { tracking, .. } => Some(tracking.source()),
+            Base::Untitled | Base::AwaitingGit => None,
+        }
     }
 
     /// 帯の場所を空けるか: 設定が ON で、差分の一覧でない
