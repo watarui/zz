@@ -584,6 +584,55 @@ fn go_to_file_shows_no_preview_of_a_sensitive_tab(cx: &mut TestAppContext) {
     assert_eq!(preview(cx).as_deref(), Some(""));
 }
 
+/// リンクの先だけが機微な定義に当たるファイルは、ファイルの検索のプレビューにも中身を出さない。候補の一覧は
+/// 字面だけで当てるが（打つたびに何十件も引く）、プレビューは選んだ 1 件なのでリンクを解いて当てる。
+///
+/// リンクのフォルダは本物の一時フォルダに作り（判定はファイルシステムに問うので）、ファイルの中身は
+/// `MemoryHost` が持つ。定義を足すのは一覧を読み終えたあと（起動のときに足すと、最近使ったファイルの
+/// 見直しがこのパスを落とすので、候補そのものがなくなる）
+#[cfg(unix)]
+#[gpui_kit::test]
+fn go_to_file_shows_no_preview_of_a_file_sensitive_only_through_a_link(cx: &mut TestAppContext) {
+    // ほかのテストに当たらないよう、このテストだけの名前にする
+    let folder = format!("zzpalette-{}", std::process::id());
+    let dir = std::env::temp_dir().join(format!("zz-palette-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(&folder)).expect("the temporary folder is made");
+    std::os::unix::fs::symlink(dir.join(&folder), dir.join("link")).expect("the link is made");
+    let path = dir.join("link").join("secret.txt");
+    let name = path
+        .to_str()
+        .expect("the temporary path is UTF-8")
+        .to_string();
+    let host = Arc::new(MemoryHost::default().with_file(&name, "secret text\n"));
+    host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
+        [path.clone()],
+        10,
+    ))
+    .expect("the memory host saves");
+    let (workspace, cx) = open(cx, &host, None);
+    let preview = |cx: &mut VisualTestContext| {
+        act(cx, GoToFile);
+        input(cx, "secret");
+        let preview = workspace.read_with(cx, |workspace, cx| {
+            let open = workspace.palette.as_ref()?;
+            open.view.read(cx).preview_text(cx)
+        });
+        press(cx, "escape");
+        preview
+    };
+    // 定義を足す前は、ふつうのファイルとして中身が出る
+    assert_eq!(preview(cx).as_deref(), Some("secret text"));
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(&format!(
+            "name = \"Sample Palette Vault\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
+        ))
+        .expect("the definition is valid"),
+    );
+    assert_eq!(preview(cx).as_deref(), Some(""));
+    std::fs::remove_dir_all(&dir).expect("the temporary folder is removed");
+}
+
 #[gpui_kit::test]
 fn go_to_file_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     let host = Arc::new(

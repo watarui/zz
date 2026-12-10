@@ -38,7 +38,12 @@ const PREVIEW_BYTES: u64 = 64 * 1024;
 const DIRECTORY_LIMIT: usize = 2000;
 
 /// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭。機微なタブと、機微な
-/// 定義に当たるパスは、中身を出さない（素の本文には、伏せる項目の値も出る）
+/// 定義に当たるパスは、中身を出さない（素の本文には、伏せる項目の値も出る）。
+///
+/// プレビューを出すのは選んだ 1 件だけなので、ここはシンボリックリンクを解いて当てる
+/// （[`crate::languages::detect_path_resolving`]。リンクの先だけが機微な定義に当たるファイルの中身を出さない。
+/// 解くのは機微な定義があって字面で当たらないときだけなので、問うのは 1 回）。候補の一覧そのものは字面だけで
+/// 当てる（打つたびに何十件も引くので解かない）
 struct FilePreviews {
     host: Arc<dyn Host>,
     tabs: HashMap<TabId, TabText>,
@@ -49,7 +54,7 @@ impl PreviewSource for FilePreviews {
         if candidate
             .path
             .as_deref()
-            .is_some_and(|path| crate::languages::detect_path(path).is_sensitive())
+            .is_some_and(|path| crate::languages::detect_path_resolving(path).is_sensitive())
         {
             return None;
         }
