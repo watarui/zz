@@ -70,8 +70,25 @@ impl Leftover {
     }
 }
 
-/// データフォルダ `data_dir` の古い残りものを消す（`now` は今の時刻）。消した数を返す
-pub(in crate::session) fn clean_up(data_dir: &Path, now: SystemTime) -> usize {
+/// 片付けてよいという証。セッションの持ち主の置き場だけが渡す（[`super::Store::cleanup_permit`]）。持ち主でない
+/// zz は、呼ぶ側を間違えても片付けを始められない
+pub(in crate::session) struct Permit {
+    /// 片付けるデータフォルダ
+    data_dir: PathBuf,
+}
+
+impl Permit {
+    /// データフォルダ `data_dir` を片付ける証（置き場が、持ち主と確かめてから作る）
+    pub(super) fn new(data_dir: &Path) -> Self {
+        Self {
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+}
+
+/// 証のデータフォルダの古い残りものを消す（`now` は今の時刻）。消した数を返す
+pub(in crate::session) fn clean_up(permit: &Permit, now: SystemTime) -> usize {
+    let data_dir = permit.data_dir.as_path();
     let index = data_dir.join(FILE_NAME);
     // 指しているかは、消す前に読む（消した `session.json.broken` が指していた本文は、この回は残す）
     // あるのに読めなければ、どの本文を指すか分からないので、この回は何も片付けない

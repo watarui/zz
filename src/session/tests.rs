@@ -1,6 +1,17 @@
 use super::store::Store;
 use super::*;
 
+/// 持ち主と決まった置き場（読み書きするのは持ち主だけ。そのフォルダの持ち主の置き場が、ほかに残っていないこと）
+fn claimed(dir: &Path) -> Store {
+    let mut store = Store::new(dir);
+    assert_eq!(
+        store.claim(),
+        Holder::This,
+        "前の持ち主の置き場が残っている"
+    );
+    store
+}
+
 fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
     SessionTab {
         tab: Tab {
@@ -245,8 +256,8 @@ mod round_trip {
                 selected: selected.map(TabId::new),
             };
             let dir = case_dir();
-            Store::new(&dir).persist(&session).unwrap();
-            let back = Store::new(&dir).load(&LANGUAGES).unwrap().unwrap();
+            claimed(&dir).persist(&session).unwrap();
+            let back = claimed(&dir).load(&LANGUAGES).unwrap().unwrap();
             prop_assert_eq!(read_texts(back), session);
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -256,7 +267,7 @@ mod round_trip {
         fn a_rope_is_written_as_its_text(text in session_text()) {
             let whole = text.loaded().unwrap();
             let dir = case_dir();
-            let mut store = Store::new(&dir);
+            let mut store = claimed(&dir);
             let session = Session {
                 tabs: vec![
                     SessionTab { text: Some(text), ..session_tab(Location::Untitled, None) },
@@ -269,7 +280,8 @@ mod round_trip {
                 selected: None,
             };
             store.persist(&session).unwrap();
-            let back = Store::new(&dir).load(&LANGUAGES).unwrap().unwrap();
+            drop(store);
+            let back = claimed(&dir).load(&LANGUAGES).unwrap().unwrap();
             for tab in &back.tabs {
                 let bytes = match &tab.text {
                     Some(SessionText::File(file)) => std::fs::read(file.path()).ok(),
@@ -314,13 +326,8 @@ fn a_rope_spanning_many_chunks_reads_back_the_same() {
         selected: None,
     };
     let dir = temp_dir("chunks");
-    Store::new(&dir).persist(&session).unwrap();
-    let back = read_texts(
-        Store::new(&dir)
-            .load(&Languages::builtin())
-            .unwrap()
-            .unwrap(),
-    );
+    claimed(&dir).persist(&session).unwrap();
+    let back = read_texts(claimed(&dir).load(&Languages::builtin()).unwrap().unwrap());
     assert_eq!(back.tabs[0].text, Some(SessionText::from(text.as_str())));
     assert_eq!(back, session);
     std::fs::remove_dir_all(dir).unwrap();
@@ -344,23 +351,15 @@ fn temp_dir(name: &str) -> PathBuf {
 fn written_session_is_read_back() {
     let dir = temp_dir("round-trip");
     assert!(
-        Store::new(&dir)
-            .load(&Languages::builtin())
-            .unwrap()
-            .is_none(),
+        claimed(&dir).load(&Languages::builtin()).unwrap().is_none(),
         "ないときは何も戻さない"
     );
     let session = Session {
         tabs: vec![session_tab(Location::Untitled, Some("memo"))],
         selected: Some(TabId::new(0xabc)),
     };
-    Store::new(&dir).persist(&session).unwrap();
-    let back = read_texts(
-        Store::new(&dir)
-            .load(&Languages::builtin())
-            .unwrap()
-            .unwrap(),
-    );
+    claimed(&dir).persist(&session).unwrap();
+    let back = read_texts(claimed(&dir).load(&Languages::builtin()).unwrap().unwrap());
     assert_eq!(back.selected, session.selected);
     assert_eq!(back.tabs.len(), 1);
     assert_eq!(back.tabs[0].text, Some(SessionText::from("memo")));
@@ -403,7 +402,7 @@ fn measure_session_save() {
             for _ in 0..3 {
                 // 別の zz として書く（控えがないので、本文をすべて書く）
                 let started = std::time::Instant::now();
-                Store::new(&dir).persist(&session).unwrap();
+                claimed(&dir).persist(&session).unwrap();
                 eprintln!("save {label}: {:?}", started.elapsed());
             }
         }
@@ -444,7 +443,7 @@ fn measure_session_save_after_typing() {
         ..session_tab(Location::Untitled, None)
     };
     let mut small = Rope::from("memo\n");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&Session {
             tabs: vec![tab(1, large.clone(), 0), tab(2, small.clone(), 0)],
@@ -487,7 +486,7 @@ fn unreadable_session_is_kept_aside_and_reported() {
     let dir = temp_dir("broken");
     let path = dir.join(FILE_NAME);
     std::fs::write(&path, "{\"version\":2,\"tabs\":[{\"id\":").unwrap();
-    let broken = Store::new(&dir).load(&Languages::builtin()).err().unwrap();
+    let broken = claimed(&dir).load(&Languages::builtin()).err().unwrap();
     let kept = broken_path(&path);
     assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
     let kept_name = kept.file_name().unwrap().to_str().unwrap();
@@ -602,7 +601,7 @@ fn a_session_of_another_version_is_kept_aside_and_reported() {
     let path = dir.join(FILE_NAME);
     let json = r#"{"version":1,"selected":null,"tabs":[]}"#;
     std::fs::write(&path, json).unwrap();
-    let broken = Store::new(&dir).load(&Languages::builtin()).err().unwrap();
+    let broken = claimed(&dir).load(&Languages::builtin()).err().unwrap();
     let kept = broken_path(&path);
     assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
     assert!(!path.exists());

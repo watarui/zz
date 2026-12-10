@@ -2,8 +2,10 @@
 //! 今度のセッションがそろって残ること・版 5 を読むこと・本文のファイルがない／壊れているときの読み方・いくつも
 //! 動いている zz が互いの本文を消さないこと。
 //!
-//! 別の zz（プロセス）は、別の [`Store`] で表す（持ち分の `lock` は開いたファイルごとにつかむので、同じプロセスの
-//! 中でも別の持ち主になる）。zz が終わったことは、その [`Store`] を捨てて表す（`lock` を放す）。
+//! 別の zz（プロセス）は、別の [`Store`] で表す（錠は開いたファイルごとにつかむので、同じプロセスの中でも別の
+//! 持ち主になる）。読み書きするのは持ち主と決まった置き場だけなので、次の zz は前の置き場を捨ててから
+//! [`claimed`] で作る（zz が終わったことは、その [`Store`] を捨てて表す。錠を放す）。持ち主を動かしたまま書いた
+//! ものを確かめるときは、置き場を通さずに [`read_back`] で読む。
 
 use std::sync::Arc;
 
@@ -51,11 +53,36 @@ fn session(tabs: Vec<SessionTab>) -> Session {
     }
 }
 
-/// 別の zz として読む（読んだ zz はそのまま動いている）
-fn restore(dir: &Path) -> (Store, Session) {
+/// 持ち主と決まった置き場（そのデータフォルダの持ち主の置き場が、ほかに残っていないこと）
+fn claimed(dir: &Path) -> Store {
     let mut store = Store::new(dir);
+    assert_eq!(
+        store.claim(),
+        Holder::This,
+        "前の持ち主の置き場が残っている"
+    );
+    store
+}
+
+/// 次の zz として読む（前の持ち主の置き場は捨ててあること。読んだ zz はそのまま動いている）
+fn restore(dir: &Path) -> (Store, Session) {
+    let mut store = claimed(dir);
     let session = store.load(&languages()).unwrap().expect("a session");
     (store, session)
+}
+
+/// 書いた `session.json` を、次の起動が読むのと同じ道（[`read_json`]・[`read_heads`]）で読む。持ち主の置き場を
+/// 動かしたまま、書いたものを確かめる（置き場を通さないので、錠にも触らない。読めるセッションだけ）
+fn read_back(dir: &Path) -> Session {
+    let bytes = std::fs::read(dir.join(FILE_NAME)).unwrap();
+    let mut session = read_json(&bytes, &dir.join(TEXT_FOLDER), &languages()).unwrap();
+    read_heads(&mut session);
+    session
+}
+
+/// `now` に、データフォルダ `dir` の古い残りものを片付ける（持ち主の置き場が渡す証で）
+fn clean_up(dir: &Path, now: SystemTime) -> usize {
+    cleanup::clean_up(&cleanup::Permit::new(dir), now)
 }
 
 /// 本文（ファイルにあるものは読む。読めなければ `Err` の中身を文字にしたもの）
@@ -109,7 +136,7 @@ fn named_texts(dir: &Path) -> Vec<String> {
 fn the_text_is_kept_in_its_own_file_and_the_index_names_it() {
     let dir = temp_dir("form");
     let text = "memo \"quoted\"\r\nあ😀\n";
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(0xab, live(text, 1, 0))]))
         .unwrap();
@@ -132,7 +159,7 @@ fn the_text_is_kept_in_its_own_file_and_the_index_names_it() {
         text.as_bytes()
     );
     assert_eq!(text_files(&dir), [file]);
-    let (_other, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok(text.to_string())]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -171,7 +198,7 @@ fn a_session_of_version_5_is_read_and_written_in_the_current_form() {
     let written: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
     assert_eq!(written["version"], 6);
-    let (_other, again) = restore(&dir);
+    let again = read_back(&dir);
     assert_eq!(texts(&again)[0], Ok("first \"memo\"\n".to_string()));
     assert_eq!(again.tabs[1].text, None);
     std::fs::remove_dir_all(dir).unwrap();
@@ -215,12 +242,12 @@ fn unchanged_texts_are_not_written_again() {
     // 前のファイルは消え、指しているものだけが残る
     assert_eq!(text_files(&dir), second);
     // 戻したタブ（ファイルを指す）は書かずにそのファイルを指す
+    drop(store);
     let (mut other, back) = restore(&dir);
     let before = named_texts(&dir);
     other.persist(&back).unwrap();
     assert_eq!(named_texts(&dir).len(), before.len());
     assert!(texts(&back).iter().all(Result::is_ok), "{:?}", texts(&back));
-    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -228,7 +255,7 @@ fn unchanged_texts_are_not_written_again() {
 #[test]
 fn a_text_with_another_length_or_view_is_written_again() {
     let dir = temp_dir("length");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("a", 1, 3))]))
         .unwrap();
@@ -242,7 +269,7 @@ fn a_text_with_another_length_or_view_is_written_again() {
         .persist(&session(vec![untitled(1, live("ab", 9, 3))]))
         .unwrap();
     assert_ne!(named_texts(&dir), second);
-    let (_other, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("ab".to_string())]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -253,7 +280,7 @@ fn a_text_with_another_length_or_view_is_written_again() {
 #[test]
 fn a_stop_after_writing_texts_leaves_the_previous_session() {
     let dir = temp_dir("stop-texts");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![
             untitled(1, live("old one", 1, 0)),
@@ -278,7 +305,7 @@ fn a_stop_after_writing_texts_leaves_the_previous_session() {
 #[test]
 fn a_stop_before_removing_old_texts_leaves_the_new_session() {
     let dir = temp_dir("stop-index");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("old", 1, 0))]))
         .unwrap();
@@ -302,7 +329,7 @@ fn a_stop_before_removing_old_texts_leaves_the_new_session() {
 #[test]
 fn a_failed_text_write_leaves_the_previous_session() {
     let dir = temp_dir("fail-text");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("old", 1, 0))]))
         .unwrap();
@@ -317,11 +344,11 @@ fn a_failed_text_write_leaves_the_previous_session() {
     assert!(store.persist(&next).is_err());
     std::fs::remove_dir(store.owner.as_ref().unwrap().dir.join("2-3.txt")).unwrap();
     assert_eq!(text_files(&dir), before, "書きかけの本文を残した");
-    let (_other, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("old".to_string())]);
     // 次はまた書く（控えは失敗した書き出しで変わらない）
     store.persist(&next).unwrap();
-    let (_another, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("new".to_string()), Ok("two".to_string())]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -330,7 +357,7 @@ fn a_failed_text_write_leaves_the_previous_session() {
 #[test]
 fn a_failed_index_write_removes_the_new_texts() {
     let dir = temp_dir("fail-index");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("old", 1, 0))]))
         .unwrap();
@@ -344,7 +371,7 @@ fn a_failed_index_write_removes_the_new_texts() {
     std::fs::remove_dir(dir.join(FILE_NAME)).unwrap();
     std::fs::rename(dir.join("kept.json"), dir.join(FILE_NAME)).unwrap();
     store.persist(&next).unwrap();
-    let (_other, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("new".to_string())]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -374,7 +401,7 @@ fn is_temporary_index(path: &Path) -> bool {
 #[test]
 fn the_index_reaches_the_disk_before_old_texts_are_removed() {
     let dir = temp_dir("index-synced");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store.fs.sync = record_sync;
     store
         .persist(&session(vec![untitled(1, live("old", 1, 0))]))
@@ -393,7 +420,7 @@ fn the_index_reaches_the_disk_before_old_texts_are_removed() {
 #[test]
 fn an_index_that_cannot_reach_the_disk_leaves_the_previous_session() {
     let dir = temp_dir("index-not-synced");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("old", 1, 0))]))
         .unwrap();
@@ -415,9 +442,10 @@ fn an_index_that_cannot_reach_the_disk_leaves_the_previous_session() {
         .unwrap()
         .flatten()
         .map(|entry| entry.file_name())
+        .filter(|name| name != HOLDER_LOCK)
         .collect();
     assert_eq!(left.len(), 2, "一時ファイルが残った: {left:?}");
-    let (_other, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("old".to_string())]);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -428,7 +456,7 @@ fn an_index_that_cannot_reach_the_disk_leaves_the_previous_session() {
 #[test]
 fn a_missing_text_is_reported_only_for_its_tab() {
     let dir = temp_dir("missing");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![
             untitled(1, live("gone", 1, 0)),
@@ -440,7 +468,8 @@ fn a_missing_text_is_reported_only_for_its_tab() {
         .find(|name| name.contains("/1-"))
         .unwrap();
     std::fs::remove_file(dir.join(TEXT_FOLDER).join(gone)).unwrap();
-    let (_other, back) = restore(&dir);
+    drop(store);
+    let (_next, back) = restore(&dir);
     let texts = texts(&back);
     assert!(
         texts[0]
@@ -453,7 +482,6 @@ fn a_missing_text_is_reported_only_for_its_tab() {
         !back.tabs[0].text.as_ref().unwrap().is_empty(),
         "長さは残した値"
     );
-    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -461,7 +489,7 @@ fn a_missing_text_is_reported_only_for_its_tab() {
 #[test]
 fn a_damaged_text_is_read_as_far_as_possible() {
     let dir = temp_dir("damaged");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![
             untitled(1, live("truncated text", 1, 0)),
@@ -475,7 +503,8 @@ fn a_damaged_text_is_read_as_far_as_possible() {
     };
     std::fs::write(path("/1-"), "truncated").unwrap();
     std::fs::write(path("/2-"), b"bad \xff\xfe bytes").unwrap();
-    let (_other, back) = restore(&dir);
+    drop(store);
+    let (_next, back) = restore(&dir);
     let read = |index: usize| match &back.tabs[index].text {
         Some(SessionText::File(file)) => Some(read_text(file)),
         _ => None,
@@ -484,7 +513,6 @@ fn a_damaged_text_is_read_as_far_as_possible() {
     assert!(
         matches!(read(1), Some(Err(TextProblem::Damaged(text))) if text == "bad \u{fffd}\u{fffd} bytes")
     );
-    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -493,14 +521,15 @@ fn a_damaged_text_is_read_as_far_as_possible() {
 fn only_the_head_of_a_restored_text_is_read() {
     let dir = temp_dir("head");
     let text = format!("a{}", "あ".repeat(HEAD_BYTES));
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(
             1,
             SessionText::from(text.as_str()),
         )]))
         .unwrap();
-    let (_other, back) = restore(&dir);
+    drop(store);
+    let (_next, back) = restore(&dir);
     let restored = back.tabs[0].text.as_ref().unwrap();
     let head = restored.head();
     assert!(head.len() <= HEAD_BYTES && head.len() > HEAD_BYTES - 3);
@@ -515,7 +544,7 @@ fn only_the_head_of_a_restored_text_is_read() {
 #[test]
 fn a_restored_text_is_read_where_it_is() {
     let dir = temp_dir("read-in-place");
-    let mut writer = Store::new(&dir);
+    let mut writer = claimed(&dir);
     writer
         .persist(&session(vec![untitled(1, live("here", 1, 0))]))
         .unwrap();
@@ -553,7 +582,7 @@ fn a_session_without_tabs_or_with_a_bad_text_name_is_unreadable() {
     for (index, json) in cases.iter().enumerate() {
         let dir = temp_dir(&format!("bad-shape-{index}"));
         std::fs::write(dir.join(FILE_NAME), json).unwrap();
-        let mut store = Store::new(&dir);
+        let mut store = claimed(&dir);
         assert!(store.load(&languages()).is_err(), "{json}");
         assert!(broken_path(&dir.join(FILE_NAME)).exists(), "{json}");
         std::fs::remove_dir_all(dir).unwrap();
@@ -579,7 +608,7 @@ fn an_unreadable_session_logs_the_reason_without_the_values() {
         let expected = format!("session.read_failed name={FILE_NAME} {reason}");
         let dir = temp_dir(&format!("log-reason-{index}"));
         std::fs::write(dir.join(FILE_NAME), json).unwrap();
-        let mut store = Store::new(&dir);
+        let mut store = claimed(&dir);
         let lines = crate::test_support::capture_log(|| {
             assert!(store.load(&languages()).is_err(), "{json}");
         });
@@ -700,41 +729,88 @@ fn a_store_that_is_not_the_holder_does_not_write() {
     assert_eq!(std::fs::read(dir.join(FILE_NAME)).unwrap(), b"{");
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());
     assert_eq!(text_files(&dir), written);
+    // 古い残りものの片付けも、持ち主だけが始められる
+    assert!(other.cleanup_permit().is_none());
+    assert!(holder.cleanup_permit().is_some());
     drop(holder);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 持ち主と決まる前の置き場（`claim` を呼んでいない。差分ビューアとして呼ばれた zz の置き場はこのまま）も、
+/// 読まず、書く・消す・移すを断る（持ち主がいなくても。決まる前に触ると、持ち主の本文を消しうる）
+#[test]
+fn a_store_that_has_not_claimed_the_session_does_not_touch_it() {
+    let dir = temp_dir("untried");
+    let mut holder = claimed(&dir);
+    holder
+        .persist(&session(vec![untitled(1, live("kept", 1, 0))]))
+        .unwrap();
+    let written = named_texts(&dir);
+    let text = dir.join(TEXT_FOLDER).join(&written[0]);
+    let index = std::fs::read(dir.join(FILE_NAME)).unwrap();
+    drop(holder);
+    let mut untried = Store::new(&dir);
+    assert!(
+        untried
+            .persist(&session(vec![untitled(2, live("diff", 2, 0))]))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(dir.join(FILE_NAME)).unwrap(), index);
+    assert_eq!(text_files(&dir), written);
+    assert!(untried.keep_text_aside(&text).is_err());
+    assert!(text.exists());
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    assert!(matches!(untried.load(&languages()), Ok(None)));
+    assert_eq!(std::fs::read(dir.join(FILE_NAME)).unwrap(), b"{");
+    assert!(!broken_path(&dir.join(FILE_NAME)).exists());
+    assert!(!dir.join(BROKEN_FOLDER).exists());
+    assert_eq!(text_files(&dir), written);
+    // 古い残りものの片付けも始められない。持ち主と決まれば始められる
+    assert!(untried.cleanup_permit().is_none());
+    assert_eq!(untried.claim(), Holder::This);
+    assert!(untried.cleanup_permit().is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 // ---- いくつも動いている zz ----
 
-/// 動いているほかの zz の本文は消さない。互いに書き合っても、どちらの書いたセッションも読める
+/// 前の版の zz（`session.lock` を見ず、持ち分の `lock` を動いている間つかむ版）が同じデータフォルダで動いて
+/// いたら、その持ち分（`lock` をつかめないフォルダ）の本文は、書き出しの片付けでも、`session.json` が読めない
+/// ときの退避でも、消さない・移さない。その zz が終われば（`lock` を放せば）、前の起動の残りと同じに片付ける
 #[test]
-fn texts_of_another_running_zz_are_kept() {
-    let dir = temp_dir("running");
-    let mut first = Store::new(&dir);
-    first
-        .persist(&session(vec![untitled(1, live("first", 1, 0))]))
+fn texts_of_an_older_running_zz_are_kept() {
+    let dir = temp_dir("older-running");
+    let older = dir.join(TEXT_FOLDER).join("older");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("1-1.txt"), "older").unwrap();
+    let lock = File::create(older.join(LOCK)).unwrap();
+    lock.try_lock().unwrap();
+    let mut store = claimed(&dir);
+    store
+        .persist(&session(vec![untitled(2, live("new", 2, 0))]))
         .unwrap();
-    let first_files = text_files(&dir);
-    let mut second = Store::new(&dir);
-    second
-        .persist(&session(vec![untitled(2, live("second", 5, 0))]))
+    store
+        .persist(&session(vec![untitled(2, live("newer", 2, 1))]))
         .unwrap();
-    assert!(
-        first_files
-            .iter()
-            .all(|name| text_files(&dir).contains(name))
+    assert!(older.join("1-1.txt").exists());
+    drop(store);
+    // session.json が読めない: 退避でも移さない
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    let mut next = claimed(&dir);
+    assert!(next.load(&languages()).is_err());
+    next.persist(&session(vec![untitled(3, live("third", 3, 0))]))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
+        "older"
     );
-    let second_files = named_texts(&dir);
-    first
-        .persist(&session(vec![untitled(1, live("first", 1, 0))]))
+    assert!(!dir.join(BROKEN_FOLDER).join("older").exists());
+    // 前の版の zz が終わった
+    drop(lock);
+    next.persist(&session(vec![untitled(3, live("third!", 3, 1))]))
         .unwrap();
-    assert!(
-        second_files
-            .iter()
-            .all(|name| text_files(&dir).contains(name))
-    );
-    let (_third, back) = restore(&dir);
-    assert_eq!(texts(&back), [Ok("first".to_string())]);
+    assert!(!older.exists(), "{:?}", text_files(&dir));
+    drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -749,7 +825,7 @@ fn set_mode(path: &Path, mode: u32) {
 #[test]
 fn a_text_whose_head_cannot_be_read_stays_named() {
     let dir = temp_dir("head-unreadable");
-    let mut writer = Store::new(&dir);
+    let mut writer = claimed(&dir);
     writer
         .persist(&session(vec![untitled(1, live("kept", 1, 0))]))
         .unwrap();
@@ -764,9 +840,9 @@ fn a_text_whose_head_cannot_be_read_stays_named() {
         assert!(path.exists(), "指す本文がない: {name}");
         set_mode(&path, 0o644);
     }
+    drop(reader);
     let (_third, again) = restore(&dir);
     assert_eq!(texts(&again), [Ok("kept".to_string())]);
-    drop(reader);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -775,7 +851,7 @@ fn a_text_whose_head_cannot_be_read_stays_named() {
 #[test]
 fn texts_of_a_finished_zz_are_kept_while_named_and_then_removed() {
     let dir = temp_dir("finished");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![untitled(1, live("done", 1, 0))]))
         .unwrap();
@@ -806,7 +882,7 @@ fn texts_of_a_finished_zz_are_kept_while_named_and_then_removed() {
 #[test]
 fn texts_are_written_where_locks_cannot_be_used() {
     let dir = temp_dir("no-locking");
-    let mut lockless = Store::new(&dir);
+    let mut lockless = claimed(&dir);
     lockless.fs.try_lock = |_| {
         Err(std::fs::TryLockError::Error(std::io::Error::from(
             std::io::ErrorKind::Unsupported,
@@ -818,10 +894,10 @@ fn texts_are_written_where_locks_cannot_be_used() {
     let owner_dir = lockless.owner.as_ref().unwrap().dir.clone();
     assert!(!owner_dir.join(LOCK).exists());
     let written = text_files(&dir);
-    let (_reader, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(texts(&back), [Ok("lockless".to_string())]);
     drop(lockless);
-    let mut other = Store::new(&dir);
+    let mut other = claimed(&dir);
     other
         .persist(&session(vec![untitled(2, live("other", 2, 0))]))
         .unwrap();
@@ -837,7 +913,7 @@ fn a_folder_without_a_lock_is_left_alone() {
     let starting = dir.join(TEXT_FOLDER).join("starting");
     std::fs::create_dir_all(&starting).unwrap();
     std::fs::write(starting.join("1-1.txt"), "x").unwrap();
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store
         .persist(&session(vec![untitled(1, live("a", 1, 0))]))
         .unwrap();
@@ -849,14 +925,14 @@ fn a_folder_without_a_lock_is_left_alone() {
 #[test]
 fn texts_of_an_unreadable_session_are_kept_aside() {
     let dir = temp_dir("broken-texts");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
     let name = named_texts(&dir).remove(0);
     drop(finished);
     std::fs::write(dir.join(FILE_NAME), "{\"version\":6,\"tabs\":[").unwrap();
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     assert!(store.load(&languages()).is_err());
     store
         .persist(&session(vec![untitled(1, live("new", 1, 0))]))
@@ -873,7 +949,7 @@ fn texts_of_an_unreadable_session_are_kept_aside() {
 #[test]
 fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
     let dir = temp_dir("kept-alone");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![
             untitled(1, live("one", 1, 0)),
@@ -888,7 +964,7 @@ fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
     assert_eq!(kept, dir.join(BROKEN_FOLDER).join(&names[0]));
     assert!(!dir.join(TEXT_FOLDER).join(&names[0]).exists());
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
-    assert!(Store::new(&dir).load(&languages()).is_err());
+    assert!(claimed(&dir).load(&languages()).is_err());
     for (name, text) in names.iter().zip(["one", "two"]) {
         let kept = dir.join(BROKEN_FOLDER).join(name);
         assert_eq!(std::fs::read_to_string(kept).unwrap(), text);
@@ -902,7 +978,7 @@ fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
 #[test]
 fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
     let dir = temp_dir("kept-by-older");
-    let mut first = Store::new(&dir);
+    let mut first = claimed(&dir);
     first
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
@@ -916,7 +992,7 @@ fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
     assert_eq!(texts(&back), [Ok("older".to_string())]);
     next.persist(&back).unwrap();
     std::fs::rename(&kept, dir.join(FILE_NAME)).unwrap();
-    let (_third, again) = restore(&dir);
+    let again = read_back(&dir);
     assert_eq!(texts(&again), [Ok("precious".to_string())]);
     drop(next);
     std::fs::remove_dir_all(dir).unwrap();
@@ -926,7 +1002,7 @@ fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
 #[test]
 fn the_index_names_only_existing_texts_after_each_write() {
     let dir = temp_dir("existing");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     let big = SessionText::Stored(Arc::from("big".repeat(1000)));
     for generation in 0..5 {
         store
@@ -954,8 +1030,13 @@ fn the_index_names_only_existing_texts_after_each_write() {
 #[test]
 fn what_is_kept_aside_is_not_cleaned_up_right_away() {
     let dir = temp_dir("kept-fresh");
-    // 1 つずつ移した本文のある持ち分（あとで中身を合わせて移す）と、フォルダごと移す持ち分
-    let mut finished = Store::new(&dir);
+    let year_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(365 * 24);
+    let age = |path: &Path| {
+        let times = std::fs::FileTimes::new().set_modified(year_ago);
+        File::open(path).unwrap().set_times(times).unwrap();
+    };
+    // 1 つずつ移した本文のある持ち分（あとで中身を合わせて移す）
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![
             untitled(1, live("one", 1, 0)),
@@ -963,27 +1044,29 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
         ]))
         .unwrap();
     let mut names = named_texts(&dir);
-    let mut other = Store::new(&dir);
-    other
-        .persist(&session(vec![untitled(3, live("three", 3, 0))]))
-        .unwrap();
-    names.extend(named_texts(&dir));
-    let year_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(365 * 24);
-    let age = |path: &Path| {
-        let times = std::fs::FileTimes::new().set_modified(year_ago);
-        File::open(path).unwrap().set_times(times).unwrap();
-    };
     for name in &names {
         age(&dir.join(TEXT_FOLDER).join(name));
     }
     finished
         .keep_text_aside(&dir.join(TEXT_FOLDER).join(&names[0]))
         .unwrap();
-    drop((finished, other));
+    drop(finished);
+    // フォルダごと移す持ち分: 次の zz が、前のタブを戻したままタブを足して書く（前の持ち分も指し続ける）
+    let (mut other, back) = restore(&dir);
+    let mut tabs = back.tabs;
+    tabs.push(untitled(3, live("three", 3, 0)));
+    other.persist(&session(tabs)).unwrap();
+    let three = named_texts(&dir)
+        .into_iter()
+        .find(|name| name.ends_with("/3-1.txt"))
+        .unwrap();
+    age(&dir.join(TEXT_FOLDER).join(&three));
+    names.push(three);
+    drop(other);
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
     age(&dir.join(FILE_NAME));
-    assert!(Store::new(&dir).load(&languages()).is_err());
-    assert_eq!(cleanup::clean_up(&dir, std::time::SystemTime::now()), 0);
+    assert!(claimed(&dir).load(&languages()).is_err());
+    assert_eq!(clean_up(&dir, std::time::SystemTime::now()), 0);
     for name in &names {
         assert!(dir.join(BROKEN_FOLDER).join(name).exists(), "{name}");
     }
@@ -991,7 +1074,7 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
     // 30 日を超えたあとの片付けでは消える
     let later =
         std::time::SystemTime::now() + cleanup::KEEP_FOR + std::time::Duration::from_mins(1);
-    assert!(cleanup::clean_up(&dir, later) > 0);
+    assert!(clean_up(&dir, later) > 0);
     assert!(!dir.join(BROKEN_FOLDER).exists());
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());
     std::fs::remove_dir_all(dir).unwrap();
@@ -1013,7 +1096,7 @@ fn record_kept_index_read(path: &Path) -> std::io::Result<Vec<u8>> {
 #[test]
 fn a_kept_index_is_read_again_only_when_it_changes() {
     let dir = temp_dir("kept-index-reads");
-    let mut first = Store::new(&dir);
+    let mut first = claimed(&dir);
     first
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
@@ -1021,7 +1104,7 @@ fn a_kept_index_is_read_again_only_when_it_changes() {
     drop(first);
     let kept = broken_path(&dir.join(FILE_NAME));
     std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     store.fs.read_kept_index = record_kept_index_read;
     KEPT_INDEX_READS.set(0);
     let mut generation = 0;
@@ -1052,20 +1135,25 @@ fn a_kept_index_is_read_again_only_when_it_changes() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 戻せなかった本文が自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、
-/// 移さずに写す（ほかの zz がまだ使っているかもしれない）。自分の持ち分のものは移す
+/// 戻せなかった本文が自分の持ち分のものでなければ（戻したタブは、前の起動の持ち分の本文を指す）、移さずに写す。
+/// 自分の持ち分のものは移す
 #[test]
 fn a_damaged_text_of_another_owner_is_copied_aside() {
     let dir = temp_dir("kept-copy");
-    let mut running = Store::new(&dir);
-    running
+    let mut earlier = claimed(&dir);
+    earlier
         .persist(&session(vec![untitled(1, live("one", 1, 0))]))
         .unwrap();
     let theirs = named_texts(&dir).remove(0);
-    let mut ours = Store::new(&dir);
-    ours.persist(&session(vec![untitled(2, live("two", 2, 0))]))
+    drop(earlier);
+    let (mut ours, back) = restore(&dir);
+    let mut tabs = back.tabs;
+    tabs.push(untitled(2, live("two", 2, 0)));
+    ours.persist(&session(tabs)).unwrap();
+    let own = named_texts(&dir)
+        .into_iter()
+        .find(|name| *name != theirs)
         .unwrap();
-    let own = named_texts(&dir).remove(0);
     let kept = ours
         .keep_text_aside(&dir.join(TEXT_FOLDER).join(&theirs))
         .unwrap();
@@ -1087,7 +1175,7 @@ fn a_damaged_text_of_another_owner_is_copied_aside() {
         .unwrap();
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "two");
     assert!(!dir.join(TEXT_FOLDER).join(&own).exists());
-    drop((running, ours));
+    drop(ours);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1096,7 +1184,7 @@ fn a_damaged_text_of_another_owner_is_copied_aside() {
 #[test]
 fn a_lost_owner_folder_is_made_again() {
     let dir = temp_dir("lost-owner");
-    let mut store = Store::new(&dir);
+    let mut store = claimed(&dir);
     let owner_dir = |dir: &Path| {
         let name = named_texts(dir).remove(0);
         dir.join(TEXT_FOLDER).join(name.split('/').next().unwrap())
@@ -1114,21 +1202,20 @@ fn a_lost_owner_folder_is_made_again() {
         untitled(2, live("two!", 2, 1)),
     ]);
     store.persist(&changed).unwrap();
-    let (next, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(
         texts(&back),
         [Ok("one".to_string()), Ok("two!".to_string())]
     );
-    drop(next);
     // どの本文も変わっていないとき
     std::fs::remove_dir_all(owner_dir(&dir)).unwrap();
     store.persist(&changed).unwrap();
-    let (next, back) = restore(&dir);
+    let back = read_back(&dir);
     assert_eq!(
         texts(&back),
         [Ok("one".to_string()), Ok("two!".to_string())]
     );
-    drop((next, store));
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1138,14 +1225,14 @@ fn a_lost_owner_folder_is_made_again() {
 #[test]
 fn texts_are_kept_aside_when_the_index_cannot_be_read() {
     let dir = temp_dir("unreadable-index");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
     let name = named_texts(&dir).remove(0);
     let index = std::fs::read(dir.join(FILE_NAME)).unwrap();
     drop(finished);
-    let mut next = Store::new(&dir);
+    let mut next = claimed(&dir);
     let broken = next
         .load_with(&languages(), || {
             Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
@@ -1171,7 +1258,7 @@ fn texts_are_kept_aside_when_the_index_cannot_be_read() {
 #[test]
 fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
     let dir = temp_dir("unreadable-kept-index");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
@@ -1181,7 +1268,7 @@ fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
     std::fs::write(&stray, "stray").unwrap();
     drop(finished);
     std::fs::rename(dir.join(FILE_NAME), broken_path(&dir.join(FILE_NAME))).unwrap();
-    let mut next = Store::new(&dir);
+    let mut next = claimed(&dir);
     next.fs.read_kept_index = |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
     next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
         .unwrap();
@@ -1205,7 +1292,7 @@ fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
 #[test]
 fn texts_that_cannot_be_kept_aside_are_not_removed() {
     let dir = temp_dir("unmovable-owner");
-    let mut finished = Store::new(&dir);
+    let mut finished = claimed(&dir);
     finished
         .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
         .unwrap();
@@ -1214,14 +1301,14 @@ fn texts_that_cannot_be_kept_aside_are_not_removed() {
     // session.broken がフォルダでないので、移せない
     std::fs::write(dir.join(BROKEN_FOLDER), "not a folder").unwrap();
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
-    let mut next = Store::new(&dir);
+    let mut next = claimed(&dir);
     assert!(next.load(&languages()).is_err());
     assert!(!precious.with_file_name(LOCK).exists());
     next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
         .unwrap();
     drop(next);
     // 次の起動でも消さない
-    let mut last = Store::new(&dir);
+    let mut last = claimed(&dir);
     assert!(last.load(&languages()).unwrap().is_some());
     last.persist(&session(vec![untitled(3, live("newer", 3, 0))]))
         .unwrap();

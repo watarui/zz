@@ -114,6 +114,11 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// `now` に、データフォルダ `dir` の古い残りものを片付ける（持ち主の置き場が渡すのと同じ証で）
+fn clean_up_at(dir: &Path, now: SystemTime) -> usize {
+    clean_up(&Permit::new(dir), now)
+}
+
 /// ファイルかフォルダ `path` の更新時刻を `at` にする（ctime は今になる）
 fn set_modified(path: &Path, at: SystemTime) {
     let file = File::open(path).unwrap();
@@ -189,8 +194,8 @@ fn only_old_and_unreferenced_leftovers_are_removed() {
     write_aged(&texts.join("locked/1-1.txt"), "x", year);
     write_aged(&texts.join("locked/lock"), "", year);
 
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 29), 0);
-    assert_eq!(clean_up(&dir, later), 4);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 29), 0);
+    assert_eq!(clean_up_at(&dir, later), 4);
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());
     assert!(!kept.join("x").exists(), "空になった持ち分も消す");
     assert!(
@@ -209,7 +214,7 @@ fn only_old_and_unreferenced_leftovers_are_removed() {
     assert!(texts.join("locked/1-1.txt").exists());
 
     // 次の片付けでは、指すものがなくなった本文も消す
-    assert_eq!(clean_up(&dir, later), 1);
+    assert_eq!(clean_up_at(&dir, later), 1);
     assert!(!kept.join("b").exists());
     assert!(kept.join("k/3-1.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -234,12 +239,12 @@ fn what_was_just_moved_with_an_old_time_is_not_removed() {
     set_age(&dir.join("owner"), year);
     std::fs::rename(dir.join("owner"), kept.join("p")).unwrap();
 
-    assert_eq!(clean_up(&dir, SystemTime::now()), 0);
+    assert_eq!(clean_up_at(&dir, SystemTime::now()), 0);
     assert!(broken_path(&dir.join(FILE_NAME)).exists());
     assert!(kept.join("o/1-1.txt").exists());
     assert!(kept.join("p/2-1.txt").exists());
     // 30 日を超えたあとの片付けでは消える
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 31), 3);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 31), 3);
     assert!(!kept.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -273,7 +278,7 @@ fn symbolic_links_are_not_followed() {
     link("kept", &dir.join(BROKEN_FOLDER));
     link("texts", &dir.join(TEXT_FOLDER));
     link("index", &broken_path(&dir.join(FILE_NAME)));
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 365), 0);
     assert!(elsewhere.join("kept/o/1-1.txt").exists());
     assert!(elsewhere.join("texts/o/1-1.txt").exists());
     assert!(elsewhere.join("index").exists());
@@ -290,13 +295,13 @@ fn nothing_is_removed_while_an_index_cannot_be_read() {
     write_aged(&dir.join(BROKEN_FOLDER).join("o/1-1.txt"), "x", DAY);
     // 読もうとすると失敗する（フォルダ）
     std::fs::create_dir_all(dir.join(FILE_NAME)).unwrap();
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 365), 0);
     assert!(dir.join(BROKEN_FOLDER).join("o/1-1.txt").exists());
     std::fs::remove_dir(dir.join(FILE_NAME)).unwrap();
     std::fs::create_dir_all(broken_path(&dir.join(FILE_NAME))).unwrap();
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 0);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 365), 0);
     std::fs::remove_dir(broken_path(&dir.join(FILE_NAME))).unwrap();
-    assert_eq!(clean_up(&dir, SystemTime::now() + DAY * 365), 1);
+    assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 365), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -304,8 +309,8 @@ fn nothing_is_removed_while_an_index_cannot_be_read() {
 #[test]
 fn an_empty_data_folder_has_nothing_to_clean_up() {
     let dir = temp_dir("empty");
-    assert_eq!(clean_up(&dir, SystemTime::now()), 0);
-    assert_eq!(clean_up(&dir.join("missing"), SystemTime::now()), 0);
+    assert_eq!(clean_up_at(&dir, SystemTime::now()), 0);
+    assert_eq!(clean_up_at(&dir.join("missing"), SystemTime::now()), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

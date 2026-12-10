@@ -467,25 +467,27 @@ pub fn claim() -> Holder {
 /// 本文は先頭だけを読む（全文は、タブが選ばれたときに [`read_text`] で）
 pub fn load() -> Result<Option<Session>, Broken> {
     let _span = crate::instrument::span("session.load");
-    let loaded = match data_store() {
-        Some(mut store) => store.load(&crate::languages::current()),
-        None => Ok(None),
+    let Some(mut store) = data_store() else {
+        return Ok(None);
     };
-    clean_up_in_background();
+    let loaded = store.load(&crate::languages::current());
+    // 片付けは、置き場が持ち主と確かめて証を渡したときだけ（持ち主でなければ、読みも片付けもしない）
+    let permit = store.cleanup_permit();
+    drop(store);
+    if let Some(permit) = permit {
+        clean_up_in_background(permit);
+    }
     loaded
 }
 
 /// 古い残りもの（壊れていて移して残したもの・`lock` のない持ち分）を、裏のスレッドで 1 回片付ける（起動のとき。
-/// [`store::cleanup`]）
-fn clean_up_in_background() {
-    let Some(dir) = crate::paths::data_dir() else {
-        return;
-    };
+/// [`store::cleanup`]。証は持ち主の置き場だけが渡す）
+fn clean_up_in_background(permit: store::cleanup::Permit) {
     let spawned = std::thread::Builder::new()
         .name("session cleanup".to_string())
         .spawn(move || {
             let _span = crate::instrument::span("session.clean_up");
-            store::cleanup::clean_up(&dir, std::time::SystemTime::now());
+            store::cleanup::clean_up(&permit, std::time::SystemTime::now());
         });
     if let Err(error) = spawned {
         log::warn!(

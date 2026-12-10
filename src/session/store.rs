@@ -8,8 +8,9 @@
 //! <データフォルダ>/session/<持ち分>/<タブの ID>-<通し番号>.txt
 //! ```
 //!
-//! 読み書きするのは、`session.lock` をつかんだ持ち主だけ（[`Store::claim`]）。ほかの zz が持ち主の置き場は、
-//! 読まず、書く・消す・移すを断る。
+//! 読み書きするのは、`session.lock` をつかんだ持ち主だけ（[`Store::claim`]）。持ち主と決まる前の置き場と、ほかの
+//! zz が持ち主の置き場は、読まず、書く・消す・移す・片付けるを断る（片付けは、持ち主の置き場が渡す証がないと
+//! 始められない。[`Store::cleanup_permit`]）。
 //!
 //! 本文はタブごとのファイルに UTF-8 のまま書く（エディタの本文そのまま。BOM も改行の変換もない）。名前は書くたびに
 //! 変え、書いたファイルは書き換えない。書く順は 本文（ディスクまで書き切る）→ `session.json`（別名で書いて
@@ -129,7 +130,8 @@ struct Owner {
 
 /// セッションの錠（`session.lock`）をどうつかんだか
 enum Hold {
-    /// まだつかもうとしていない（置き場のテスト）。持ち主として読み書きする
+    /// まだつかもうとしていない（[`Store::claim`] の前。差分ビューアとして呼ばれた zz の置き場はこのまま）。
+    /// 持ち主と決まっていないので、読まない・書かない・消さない・移さない・片付けない
     Untried,
     /// このプロセスが持ち主
     Mine {
@@ -181,16 +183,27 @@ impl Store {
         }
     }
 
-    /// 書いてよいか: ほかの zz が持ち主なら `Err`（書かない・消さない・移さない。Shell はそもそも頼まない）
+    /// 読み書きしてよいか: このプロセスが持ち主のときだけ。持ち主と決まっていない・ほかの zz が持ち主なら `Err`
+    /// （読まない・書かない・消さない・移さない・片付けない。Shell はそもそも頼まない）
     fn writable(&self) -> std::io::Result<()> {
         match self.hold {
+            Hold::Mine { .. } => Ok(()),
+            Hold::Untried => Err(std::io::Error::other(
+                "the holder of the session is not decided yet",
+            )),
             Hold::Others => Err(std::io::Error::other("another zz is using the session")),
-            Hold::Untried | Hold::Mine { .. } => Ok(()),
         }
     }
 
+    /// 古い残りものを片付けてよいか: 持ち主なら、片付けの証を渡す（[`cleanup::clean_up`] は証がないと始められない。
+    /// 呼ぶ側の順を間違えても、持ち主でない zz は片付けない）。持ち主と決まっていない・ほかの zz が持ち主なら `None`
+    pub(super) fn cleanup_permit(&self) -> Option<cleanup::Permit> {
+        self.writable().ok()?;
+        Some(cleanup::Permit::new(self.index.parent()?))
+    }
+
     /// 保存しておいたセッションを読む。本文は、指されたファイルの先頭だけをその場で読む（[`super::load`]）。
-    /// ほかの zz が持ち主なら何も読まない（読めないときの退避で、持ち主の `session.json` と本文を動かさない）
+    /// 持ち主でなければ何も読まない（読めないときの退避で、持ち主の `session.json` と本文を動かさない）
     pub(super) fn load(&mut self, languages: &Languages) -> Result<Option<Session>, Broken> {
         if self.writable().is_err() {
             return Ok(None);
@@ -247,7 +260,7 @@ impl Store {
     }
 
     /// セッションを書き出す: 本文 → `session.json` → 要らなくなった本文を消す（[`super::persist`]）。
-    /// ほかの zz が持ち主なら、何も書かずに `Err`
+    /// 持ち主でなければ、何も書かずに `Err`
     pub(super) fn persist(&mut self, session: &Session) -> std::io::Result<()> {
         self.writable()?;
         self.persist_at(session, SystemTime::now())
@@ -453,7 +466,7 @@ impl Store {
 
     /// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
     /// 自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、移さずに写す（ほかの
-    /// zz がまだ使っているかもしれない）。返すのは移した先。ほかの zz が持ち主なら、何もせずに `Err`
+    /// zz がまだ使っているかもしれない）。返すのは移した先。持ち主でなければ、何もせずに `Err`
     pub(super) fn keep_text_aside(&self, path: &Path) -> std::io::Result<PathBuf> {
         self.writable()?;
         let kept = kept_text_path(path)
