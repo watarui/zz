@@ -466,12 +466,14 @@ mod tests {
         });
         // 止まりと言う長さより長く、何も届かない
         assert!(found.recv_timeout(THRESHOLD + ms(500)).is_err());
-        let ended = Instant::now();
         *lock(&excused) = false;
-        // 数えない仕事が終わってから数え直すので、届くのは終わってから THRESHOLD たったあと
+        // 数えない仕事の間に見張りが最後に残した時刻。見張りは `interval` おきにしか残さず、負荷で休みが延びると
+        // 仕事が終わった時刻よりずっと前になるので、テストの側の時計でなくこれから測る（このあとに残ると、遅くなるだけ）
+        let last_touch = heartbeat.last(Instant::now());
+        // 数えない仕事の間は数え直し続けるので、届くのは最後に残した時刻から THRESHOLD たったあと
         let stalled = found.recv_timeout(THRESHOLD * 10);
         assert!(
-            matches!(stalled, Ok((at, Finding::Stalled(_))) if at.duration_since(ended) + ms(100) >= THRESHOLD),
+            matches!(stalled, Ok((at, Finding::Stalled(_))) if at.duration_since(last_touch) >= THRESHOLD),
             "{stalled:?}"
         );
         drop(heartbeat);
