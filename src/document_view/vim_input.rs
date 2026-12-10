@@ -85,9 +85,9 @@ fn alias_of(input: KeyInput, typing: bool) -> Option<Key> {
 }
 
 /// 別名のキーを Vim に渡すか。今の文脈でアプリかエディタコンポーネントが割り当てているキー（`app_binds`）は
-/// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換・Ctrl-P のファイルの検索、macOS の Insert の
-/// Ctrl-H。macOS の入力欄の Emacs 風のキーは、フォーカスがエディタコンポーネントにない Normal・Visual では
-/// 今の文脈にないので、Vim に渡す）。別名でないキーは、割り当てがあっても Vim が先（[`route`]）
+/// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換（どのモードでも）・Ctrl-P のファイルの検索、
+/// macOS の Insert・置換モードの Ctrl-H。macOS の入力欄の Emacs 風のキーは、フォーカスがエディタコンポーネントに
+/// ない Normal・Visual では今の文脈にないので、Vim に渡す）。別名でないキーは、割り当てがあっても Vim が先（[`route`]）
 fn vim_takes_alias(alias: Option<Key>, app_binds: bool) -> bool {
     alias.is_none() || !app_binds
 }

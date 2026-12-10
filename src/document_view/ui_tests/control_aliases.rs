@@ -2,8 +2,9 @@
 //! Insert の `Ctrl-I` は Tab）を、本物のエディタコンポーネントとアプリの割り当てで動かす。
 //!
 //! 今の文脈でアプリかエディタコンポーネントが割り当てているキーは、Vim に渡さず今までどおりそちらが受ける:
-//! Linux の Ctrl-H（置換）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）と、macOS の Insert の Ctrl-H
-//! （入力欄の Emacs 風のキー）。macOS の Normal・Visual では、どれも Vim が受ける。
+//! Linux の Ctrl-H（置換。Insert・置換モードでも）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）と、
+//! macOS の Insert・置換モードの Ctrl-H（入力欄の Emacs 風のキー）。macOS の Normal・Visual では、どれも Vim が
+//! 受ける。
 
 use gpui_kit::TestAppContext;
 use zz_core::app::find::BarState;

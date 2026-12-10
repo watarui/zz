@@ -60,7 +60,7 @@ const NORMAL: &[(&str, &str, &str)] = &[
     (LINES, "v<C-m>d", "ab|fgh\nij\nklmn\nop\nqr"),
     (LINES, "d<C-m>.", "o|p\nqr"),
     (LINES, "qq<C-m>xq@q", "abcd\n  fgh\n|j\nklmn\nop\nqr"),
-    // `r` のあとの `Ctrl-M` `Ctrl-J` は改行に置き換える（`r` のあとは、打つモードと同じ読み替え）
+    // `r` のあとの `Ctrl-M` `Ctrl-J` は改行に置き換える（`r` のあとで読み替えるのは、この 2 つだけ）
     (LINES, "r<C-m>", "ab\n|d\n  efgh\nij\nklmn\nop\nqr"),
     (LINES, "r<C-j>", "ab\n|d\n  efgh\nij\nklmn\nop\nqr"),
     // 1 文字を待つキーのあとの `Ctrl-N` は、待ちをやめるだけ
@@ -144,7 +144,7 @@ fn control_aliases_match_the_keys_they_stand_for() {
         })
     };
     for &(before, keys, _) in NORMAL {
-        // `r` のあとは打つモードと同じ読み替え
+        // `r` のあとの `Ctrl-J` は Enter
         let down = if keys.starts_with('r') { "<CR>" } else { "j" };
         let same = plain(
             keys,
