@@ -1420,6 +1420,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Not counted", "数えていないもの"),
     ("Not found", "見つかりません"),
     ("Not in zz", "zz にないもの"),
+    (
+        "Not kept in the session, recent files, or logs",
+        "セッション・最近開いたファイル・ログに残しません",
+    ),
     ("Not recording a scene", "記録していません"),
     (
         "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one",

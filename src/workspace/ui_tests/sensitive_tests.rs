@@ -752,6 +752,66 @@ fn recording_is_refused_and_discarded_by_a_sensitive_tab(cx: &mut TestAppContext
     assert_eq!(host.recordings(), []);
 }
 
+/// タブバーの隅の印（タブごとに、左上・右上・左下・右下の色）
+fn corner_marks(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<[Option<gpui_kit::Hsla>; 4]> {
+    cx.update(|_, cx| workspace.read(cx).tab_corner_marks(cx))
+}
+
+/// 機微なタブは、タブの右下の隅に danger の色の印を出す（選んでいないタブにも、読めずにまだ画面を作っていない
+/// タブにも）。言語を選び直せば、その時から印が付く・消える。ほかの 3 隅の印は変えない。保存していない変更の
+/// 右上の印（warning）とは、色でも見分けられる
+#[gpui_kit::test]
+fn a_sensitive_tab_is_marked_in_its_bottom_right_corner(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let saved = "/data/session/o/2-1.txt";
+    let host = Arc::new(MemoryHost::default().with_session_text(saved, b"secret"));
+    let restored = unreadable_sensitive_session(&host, saved);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
+    // 新しいタブは、選んでいるタブ（1）のすぐ右に入る
+    act(cx, NewTab);
+    assert!(is_deferred(&workspace, cx, 2));
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
+    let (warning, danger) = cx.update(|_, cx| (cx.theme().warning, cx.theme().danger));
+    assert_ne!(warning, danger);
+    let before = corner_marks(&workspace, cx);
+    let bottom_right: Vec<_> = before.iter().map(|marks| marks[3]).collect();
+    assert_eq!(bottom_right, [None, None, Some(danger)]);
+    // 選んでいる無題のタブ（中身がない）を機微な言語にすると、そのタブだけに付く
+    choose(&workspace, cx, &sample_secret());
+    let [top_left, top_right, bottom_left, _] = before[1];
+    assert_eq!(
+        corner_marks(&workspace, cx),
+        [
+            before[0],
+            [top_left, top_right, bottom_left, Some(danger)],
+            before[2]
+        ]
+    );
+    // 機微でない言語に戻せば消える
+    choose(&workspace, cx, &Language::default());
+    assert_eq!(corner_marks(&workspace, cx), before);
+    // 保存していない変更のあるタブ（右上に warning の印）でも、右上はそのまま、右下に付く
+    act(cx, SelectTab1);
+    input(cx, "x");
+    let unsaved = corner_marks(&workspace, cx);
+    assert_eq!(unsaved[0], [None, Some(warning), None, None]);
+    choose(&workspace, cx, &sample_secret());
+    assert_eq!(
+        corner_marks(&workspace, cx),
+        [
+            [None, Some(warning), None, Some(danger)],
+            unsaved[1],
+            unsaved[2]
+        ]
+    );
+    choose(&workspace, cx, &Language::default());
+    assert_eq!(corner_marks(&workspace, cx), unsaved);
+}
+
 /// 読めずにまだ作っていないまま残った機微なタブは、セッションに書き続ける（失うものがない）ので、終了で尋ねない。
 /// 読めて開いた機微なタブに保存していない変更があれば、そのタブだけを尋ねる
 #[gpui_kit::test]

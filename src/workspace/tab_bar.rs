@@ -16,8 +16,9 @@
 //! 添えた親フォルダは切り詰めず、スタイルの幅にも数えない（見分けるためのものなので、短くすると意味がなくなる）。
 //! マウスを載せてもタブの幅は変えない（並びが動くと、押そうとしたタブがずれる）。全部の名前はツールチップで読む。
 //!
-//! 保存していない変更・ピン留め・読み取り専用は、タブの隅の小さな三角で示す（[`corner_marks`]。名前の横に印を
-//! 置かないので、幅が変わらない）。ピン留めの三角は押せて、押すとピンを外す。
+//! 保存していない変更・ピン留め・読み取り専用・機微なタブは、タブの隅の小さな三角で示す（[`corner_marks`]。
+//! 名前の横に印を置かないので、幅が変わらない）。ピン留めの三角は押せて、押すとピンを外す。機微なタブは、
+//! ツールチップにも、セッション・最近開いたファイル・ログに残さないことを 1 行添える。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -196,6 +197,23 @@ impl Workspace {
         let paths: Vec<_> = tabs.map(|tab| self.slots.get(&tab.id)?.path(cx)).collect();
         let paths: Vec<_> = paths.iter().map(Option::as_deref).collect();
         tab_names::distinguishing_parents(&paths)
+    }
+
+    /// タブバーの隅の印の並び（タブごとに、左上・右上・左下・右下の色。描くときと同じ所から引く）
+    #[cfg(test)]
+    pub(super) fn tab_corner_marks(&self, cx: &gpui_kit::App) -> Vec<[Option<gpui_kit::Hsla>; 4]> {
+        let colors = MarkColors::of(cx.theme());
+        let tabs = self.tabs.tabs().iter();
+        tabs.filter_map(|tab| {
+            let marks = marks_of(tab, self.slots.get(&tab.id)?, colors, cx);
+            Some([
+                marks.top_left,
+                marks.top_right,
+                marks.bottom_left,
+                marks.bottom_right,
+            ])
+        })
+        .collect()
     }
 
     /// タブバーに出ている名前の並び
@@ -388,12 +406,7 @@ impl Workspace {
                 let title = slot.title(cx);
                 let label = self.tab_label(id, slot, cx);
                 let shortened = label != title;
-                let marks = CornerMarks::of(
-                    slot.has_unsaved_changes(cx),
-                    tab.pin,
-                    slot.is_read_only(cx),
-                    mark_colors,
-                );
+                let marks = marks_of(tab, slot, mark_colors, cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
                 let dragged = DraggedTab {
                     id,
@@ -454,7 +467,7 @@ impl Workspace {
                     .path(cx)
                     .map(|path| crate::paths::abbreviate_home(&path))
                     .or_else(|| shortened.then_some(title));
-                let item = with_tooltip(item, full_name);
+                let item = with_tooltip(item, tooltip_text(full_name, slot.is_sensitive(cx)));
                 Some(Self::with_unpin_or_close(item, id, tab.pin, marks, cx))
             });
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
@@ -645,14 +658,40 @@ fn style_menu(current: TabStyle) -> Vec<MenuEntry> {
     .collect()
 }
 
-/// マウスを載せると、全部の名前を出す（ファイルならフルパス。ホームフォルダの下は `~/…`）。
-/// 名前がそのまま出ているファイルでないタブには出さない
-fn with_tooltip(tab: Tab, full_name: Option<String>) -> Tab {
-    let Some(full_name) = full_name else {
+/// タブの隅の印（保存していない変更・ピン留め・読み取り専用・機微なタブ）
+fn marks_of(
+    tab: &zz_core::app::tabs::Tab,
+    slot: &TabSlot,
+    colors: MarkColors,
+    cx: &gpui_kit::App,
+) -> CornerMarks {
+    CornerMarks::of(
+        slot.has_unsaved_changes(cx),
+        tab.pin,
+        slot.is_read_only(cx),
+        slot.is_sensitive(cx),
+        colors,
+    )
+}
+
+/// タブのツールチップの文: 全部の名前（ファイルならフルパス。ホームフォルダの下は `~/…`。名前がそのまま出ている
+/// ファイルでないタブは `None`）と、機微なタブなら、その下に残さないことの 1 行
+fn tooltip_text(full_name: Option<String>, sensitive: bool) -> Option<String> {
+    let note = sensitive.then(|| t("Not kept in the session, recent files, or logs"));
+    match (full_name, note) {
+        (Some(full_name), Some(note)) => Some(format!("{full_name}\n{note}")),
+        (Some(full_name), None) => Some(full_name),
+        (None, note) => note.map(str::to_string),
+    }
+}
+
+/// マウスを載せると、[`tooltip_text`] の文を出す（文がなければ出さない）
+fn with_tooltip(tab: Tab, text: Option<String>) -> Tab {
+    let Some(text) = text else {
         return tab;
     };
-    let full_name = SharedString::from(full_name);
-    tab.tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
+    let text = SharedString::from(text);
+    tab.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
 
 /// ドラッグしているタブ（ドラッグ中はこれを描いて見せる）
@@ -902,5 +941,20 @@ mod tests {
                 right: false
             }
         );
+    }
+
+    /// 機微なタブのツールチップは、全部の名前の下に、残さないことの 1 行を添える（名前を出さないタブは、その
+    /// 1 行だけ）。機微でないタブは今までどおり
+    #[test]
+    fn a_sensitive_tab_adds_a_line_to_its_tooltip() {
+        let note = "Not kept in the session, recent files, or logs";
+        let path = || Some("~/w/sample.zzsecret".to_string());
+        assert_eq!(tooltip_text(path(), false), path());
+        assert_eq!(
+            tooltip_text(path(), true),
+            Some(format!("~/w/sample.zzsecret\n{note}"))
+        );
+        assert_eq!(tooltip_text(None, false), None);
+        assert_eq!(tooltip_text(None, true).as_deref(), Some(note));
     }
 }
