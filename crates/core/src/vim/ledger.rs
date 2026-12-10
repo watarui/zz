@@ -1346,7 +1346,32 @@ pub const NOTES: &[Note] = &[
             "A question in the middle of typing keys stops them. Nothing is lost by stopping: the other change stays on disk and yours in the tab until you choose with `:w!` or `:e!`"
         ),
     )
-    .on(&[Row::Ex("w"), Row::Ex("wa"), Row::Ex("wq")]),
+    .on(&[Row::Ex("w"), Row::Ex("wa"), Row::Ex("wq"), Row::Ex("x")]),
+    // 閉じるのは Shell なので、差分テストの外
+    differs(
+        &[":q!", "ZQ", ":qa!"],
+        crate::text!(
+            "Closes without asking and without writing, discarding the changes (`:qa!`: of every buffer)"
+        ),
+        crate::text!(
+            "Closes the tab without asking and without writing, but does not close a pinned tab (`:qa!` closes every tab that is not pinned)"
+        ),
+        OUT_OF_SCOPE,
+        crate::text!("A pinned tab stays until you unpin it, as with `:q` and `:qa`"),
+    )
+    .on(&[Row::Ex("q"), Row::Ex("qa"), Row::after(Lead::Z, 'Q')]),
+    differs(
+        &[":close!", ":bd!", ":tabc!"],
+        crate::text!(
+            "`:bd!` deletes the buffer and discards its changes. `:close!` and `:tabc!` close the window or tab page and keep the changed buffer hidden"
+        ),
+        crate::text!("The same as `:q`: asks before closing a tab that has unsaved changes"),
+        OUT_OF_SCOPE,
+        crate::text!(
+            "zz has no hidden buffers, so closing the tab loses the changes. Only `:q!` and `:qa!` discard without asking"
+        ),
+    )
+    .on(&[Row::Ex("q")]),
     // ほかで書き換えられたファイルに気づく時と、気づいたあと（付帯情報の `DocumentEvent::Returned`）
     differs(
         &[":e!"],
@@ -1636,6 +1661,18 @@ pub const NOTES: &[Note] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 保存して閉じる・閉じる Ex コマンドは、どれも Neovim と違う所を書いた項目に指されている（台帳で「一部違う」と
+    /// 出る。`:x` が `:wq` の別名から自分の行になったとき、指す項目から外れたことがある）
+    #[test]
+    fn saving_and_closing_commands_are_pointed_at_by_their_notes() {
+        for name in ["w", "wa", "wq", "x", "q", "qa"] {
+            assert!(
+                NOTES.iter().any(|note| note.rows.contains(&Row::Ex(name))),
+                ":{name}"
+            );
+        }
+    }
 
     /// `Skip` のどの変種にも、比べない理由を書いた台帳の項目がちょうど 1 つある
     #[test]

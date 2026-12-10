@@ -146,6 +146,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "モードが 1 つ増えるので、モードの持ち方・最初に打った文字の入れ方・日本語入力・`.`・表表示に手が入る（600〜1000 行ほど）。めったに使わない",
     ),
     (
+        "A pinned tab stays until you unpin it, as with `:q` and `:qa`",
+        "ピン留めしたタブは、外すまで残る（`:q` `:qa` と同じ）",
+    ),
+    (
         "A popular mapping, built in as a setting ([vim] escape_sequences; empty to turn off)",
         "よく使われる割り当てを設定に入れた（[vim] escape_sequences。空にすると使わない）",
     ),
@@ -538,8 +542,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "タブを閉じる（閉じ方は次のキー）",
     ),
     (
+        "Closes the tab without asking and without writing, but does not close a pinned tab (`:qa!` closes every tab that is not pinned)",
+        "尋ねずに、書かずにタブを閉じる。ただしピン留めしたタブは閉じない（`:qa!` はピン留めしていないタブをすべて閉じる）",
+    ),
+    (
         "Closes the tabs that are not pinned. The app keeps running",
         "ピン留めしていないタブを閉じる。アプリは終わらない",
+    ),
+    (
+        "Closes without asking and without writing, discarding the changes (`:qa!`: of every buffer)",
+        "尋ねずに、書かずに閉じ、変更を捨てる（`:qa!` はすべてのバッファの変更）",
     ),
     ("Column given twice: {}", "同じ列を 2 度書いています: {}"),
     ("Command", "コマンド"),
@@ -2431,6 +2443,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "右が変更前。押すと向きを逆にする",
     ),
     (
+        "The same as `:q`: asks before closing a tab that has unsaved changes",
+        "`:q` と同じ: 保存していない変更のあるタブは、閉じる前に尋ねる",
+    ),
+    (
         "The same syntax as the find bar, so there is one syntax to learn",
         "検索バーと同じ書き方なので、覚える書き方が 1 つで済む",
     ),
@@ -2844,6 +2860,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`:>` `:<` はカーソルを字下げした行の最初の空白でない文字へ動かすが、次の `j` `k` は打つ前の列へ行く（下に長い行がある `abcdef` の d の上で `:>` のあと `j` を打つと、下の行の 4 文字目、d のあった列へ）",
     ),
     (
+        "`:bd!` deletes the buffer and discards its changes. `:close!` and `:tabc!` close the window or tab page and keep the changed buffer hidden",
+        "`:bd!` はバッファを消して変更を捨てる。`:close!` `:tabc!` はウインドウ・タブページを閉じ、変更のあるバッファは隠して残す",
+    ),
+    (
         "`:g/pattern/norm` settles the mark `''` right after the first command on the first line: if the cursor is still where `:g` put it, `''` goes back to the one before. When that command is `@q` or `.`, it ends before the keys are played back, so the cursor has not moved yet (on the lines `a`, `b`, `c` with `k` in register q, `3G:g/c/norm @q` and then `''` goes to line 1)",
         "`:g/pattern/norm` は、最初の行の最初のコマンドを打ち終えたところで印 `''` を決める: カーソルがまだ `:g` の置いた所なら、`''` は 1 つ前のものに戻る。そのコマンドが `@q` か `.` なら、キーを再生する前に終わるので、カーソルはまだ動いていない（`a` `b` `c` の 3 行で、レジスタ q が `k` なら、`3G:g/c/norm @q` のあとの `''` は 1 行目へ）",
     ),
@@ -3013,6 +3033,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "zz has no digraphs, so it never adds one (for a character with a digraph, Neovim writes Oct and adds Digr)",
         "zz はダイグラフを持たないので出さない（ダイグラフのある文字では、Neovim は Oct と書いて Digr を足す）",
+    ),
+    (
+        "zz has no hidden buffers, so closing the tab loses the changes. Only `:q!` and `:qa!` discard without asking",
+        "zz には隠したバッファがないので、タブを閉じると変更を失う。尋ねずに捨てるのは `:q!` と `:qa!` だけ",
     ),
     (
         "zz has no list of places such as search results across files or build errors, so these keys would have nothing to go through",
