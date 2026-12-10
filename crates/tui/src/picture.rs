@@ -39,6 +39,8 @@ pub struct Picture {
     pub rows: Vec<Vec<Glyph>>,
     /// 端末の本物のカーソル。見えていなければ `None`
     pub cursor: Option<Cursor>,
+    /// Vim の `Q` で置いたカーソルのうち、見えているもののセル（上からの段・左からの列）。字を反転して描く
+    pub placed: Vec<(usize, usize)>,
 }
 
 /// 描く字 1 つ
@@ -84,9 +86,11 @@ pub fn of(app: &App) -> Picture {
         return Picture {
             rows: Vec::new(),
             cursor: None,
+            placed: Vec::new(),
         };
     }
     let mut picture = body(app.text(), app.screen(), app.cursor());
+    picture.placed = placed_cells(app.text(), app.screen(), app.placed_cursors());
     if app.shows_status_bar() {
         let (bar, cursor) = status_bar(app, columns, app.screen().wrap().tab_width);
         picture.rows.push(bar);
@@ -187,7 +191,31 @@ pub fn body<T: TextSource + ?Sized>(text: &T, screen: &Screen, cursor: usize) ->
     let cursor = screen
         .cell_of(text, cursor)
         .and_then(|cell| cursor_cell(cell, columns, height));
-    Picture { rows, cursor }
+    Picture {
+        rows,
+        cursor,
+        placed: Vec::new(),
+    }
+}
+
+/// 置いたカーソル `placed`（昇順のバイト）のうち、`screen` に見えているもののセル。段の幅に届く列（行の終わりを
+/// ちょうど埋めた段の後ろ）は描かない
+fn placed_cells<T: TextSource + ?Sized>(
+    text: &T,
+    screen: &Screen,
+    placed: &[usize],
+) -> Vec<(usize, usize)> {
+    let shown = screen.shown_rows(text);
+    let (Some(first), Some(last)) = (shown.first(), shown.last()) else {
+        return Vec::new();
+    };
+    let (start, end) = (first.bytes.start, last.bytes.end);
+    let columns = screen.wrap().columns;
+    placed[placed.partition_point(|&at| at < start)..placed.partition_point(|&at| at <= end)]
+        .iter()
+        .filter_map(|&at| screen.cell_of(text, at))
+        .filter(|&(_, column)| column < columns)
+        .collect()
 }
 
 /// [`Screen::cell_of`] の位置を、幅 `columns`・高さ `height` の画面のセルにする（決め方は [`body`]）
@@ -411,6 +439,21 @@ mod tests {
         let mut screen = Screen::new(3, wrap(3, 4));
         screen.scroll_by(&text, 1);
         assert_eq!(texts(&body(&text, &screen, 0)), ["b  ", "~  ", "~  "]);
+    }
+
+    /// 置いたカーソル: 見えている段にあるものだけ、`cell_of` のセル（折り返した段・全角のあとも）
+    #[test]
+    fn placed_cursors_are_the_cells_of_the_shown_rows() {
+        let text = StringText::new("abc\nあいうえ\nghi");
+        let mut screen = Screen::new(3, wrap(4, 4));
+        let placed = [1, 4, 10, 17];
+        assert_eq!(
+            placed_cells(&text, &screen, &placed),
+            [(0, 1), (1, 0), (2, 0)]
+        );
+        screen.scroll_by(&text, 2);
+        assert_eq!(placed_cells(&text, &screen, &placed), [(0, 0), (1, 0)]);
+        assert_eq!(placed_cells(&text, &screen, &[]), []);
     }
 
     /// カーソル: ふつうは `cell_of` の位置。段をちょうど埋めた行の終わりは、Neovim と同じく次の段の頭。

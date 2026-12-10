@@ -3141,6 +3141,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} / {} rows", "{} / {} 行"),
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
+    ("{} cursors", "カーソル {}"),
     ("{} fewer rows", "{} fewer rows"),
     ("{} is not in {}", "{} は {} にない"),
     ("{} left", "残り {}"),

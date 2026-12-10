@@ -1,0 +1,162 @@
+//! 置いたカーソル（Vim の `Q`）を本物のエディタコンポーネントで動かす: エディタが書いた編集（打鍵・日本語入力の
+//! 確定・Enter・Tab・Backspace・貼り付け・元に戻す・やり直す）に追従して同じ字の上に残る・主のカーソルの変更を
+//! それぞれで繰り返す・読み直しで消える・ステータスバーの数・描く。
+//!
+//! 置いたカーソルの位置は Core が持つ（`Vim::placed_cursors`）。ここでは、Shell が編集を漏れなく知らせていることを
+//! 確かめる（知らせが漏れると、置いたカーソルがずれたまま変更を繰り返し、違う所を書き換える）。
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::vim::ModeKind;
+
+use super::{DocumentView, mode, open, open_in, text};
+use crate::host::memory::MemoryHost;
+use crate::test_support::{clipboard_key, input, keys, press, render, set_clipboard};
+
+/// 置いたカーソル（バイトオフセット）
+fn placed(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
+    view.read_with(cx, |view, _| view.vim.machine.placed_cursors().to_vec())
+}
+
+/// 置いたカーソルの下の字（同じ字の上に残っているかを見る）
+fn under(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<char> {
+    let text = text(view, cx);
+    placed(view, cx)
+        .into_iter()
+        .map(|at| text[at..].chars().next().unwrap_or('$'))
+        .collect()
+}
+
+/// ステータスバーのモードの右の文字
+fn status(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, DocumentView::status)
+}
+
+/// 1 行目で打つと、2 行目と 3 行目に置いたカーソルは同じ字の上に残る（エディタが書いた編集を、Shell が Vim に
+/// 知らせる）
+#[gpui_kit::test]
+fn cursors_stay_on_their_characters_while_typing_before_them(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    keys(cx, "jQjQgg");
+    assert_eq!(placed(&view, cx), [4, 8]);
+    assert_eq!(under(&view, cx), ['d', 'g']);
+    // 打鍵・Enter（字下げは付かない）・Backspace・Tab
+    keys(cx, "ixy<enter>z<bs><tab>");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(text(&view, cx), "xy\n    abc\ndef\nghi\n");
+    assert_eq!(under(&view, cx), ['d', 'g']);
+    // 貼り付け
+    set_clipboard(cx, "pq\nr");
+    press(cx, &clipboard_key("v"));
+    assert_eq!(text(&view, cx), "xy\n    pq\nrabc\ndef\nghi\n");
+    assert_eq!(under(&view, cx), ['d', 'g']);
+}
+
+/// 主のカーソルで Insert モードで打った変更は、抜けたときに置いたカーソルのそれぞれでも繰り返す（元に戻すは 1 回）
+#[gpui_kit::test]
+fn an_insert_is_repeated_at_each_cursor_and_undone_at_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    keys(cx, "VjjQ");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(placed(&view, cx), [0, 4, 8]);
+    keys(cx, "I# <esc>");
+    assert_eq!(text(&view, cx), "# abc\n# def\n# ghi\n");
+    keys(cx, "A;<esc>");
+    assert_eq!(text(&view, cx), "# abc;\n# def;\n# ghi;\n");
+    assert_eq!(under(&view, cx), [';', ';', ';']);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "# abc\n# def\n# ghi\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "abc\ndef\nghi\n");
+    assert_eq!(placed(&view, cx).len(), 3);
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "# abc\n# def\n# ghi\n");
+}
+
+/// 日本語入力で確定した文字にも追従し、抜けたときに置いたカーソルのそれぞれでも入れる
+#[gpui_kit::test]
+fn a_committed_composition_is_followed_and_repeated(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    keys(cx, "jQki");
+    input(cx, "日本");
+    assert_eq!(text(&view, cx), "日本abc\ndef\n");
+    assert_eq!(under(&view, cx), ['d']);
+    keys(cx, "<esc>");
+    assert_eq!(text(&view, cx), "日本abc\n日本def\n");
+    assert_eq!(under(&view, cx), ['本']);
+}
+
+/// Normal モードの変更も、置いたカーソルのそれぞれで繰り返す。元に戻す・やり直すのあとも同じ字の上
+#[gpui_kit::test]
+fn a_normal_change_is_repeated_and_undo_keeps_the_cursors(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar baz\n", |_| {});
+    keys(cx, "QwQw");
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "oo ar az\n");
+    assert_eq!(placed(&view, cx), [0, 3]);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "foo bar baz\n");
+    assert_eq!(under(&view, cx), ['f', 'b']);
+    keys(cx, "<c-r>");
+    assert_eq!(text(&view, cx), "oo ar az\n");
+    assert_eq!(under(&view, cx), ['o', 'a']);
+}
+
+/// `Ctrl-L` で消し、`gQ` で戻す。`:e!` で読み直したら、置いたカーソルも前の組も消える
+#[gpui_kit::test]
+fn ctrl_l_and_gq_and_reloading(cx: &mut TestAppContext) {
+    let host = std::sync::Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\ndef\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "QjQ<c-l>");
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+    keys(cx, "gQ");
+    assert_eq!(placed(&view, cx), [0, 4]);
+    keys(cx, ":e!<enter>");
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+    keys(cx, "gQ");
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+}
+
+/// ステータスバーに置いたカーソルの数を出す
+#[gpui_kit::test]
+fn the_status_bar_shows_the_count(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\nghi\n", |_| {});
+    assert_eq!(status(&view, cx), "");
+    keys(cx, "VjjQ");
+    assert_eq!(status(&view, cx), "3 cursors");
+    keys(cx, "<c-l>");
+    assert_eq!(status(&view, cx), "");
+}
+
+/// 「次の同じ語を選ぶ」を始めたら、置いたカーソルは消す（`gQ` で戻せる）
+#[gpui_kit::test]
+fn select_next_occurrence_removes_the_placed_cursors(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo foo\n", |_| {});
+    keys(cx, "Qwi");
+    if cfg!(target_os = "macos") {
+        press(cx, "cmd-d");
+    } else {
+        press(cx, "super-d");
+    }
+    assert_eq!(placed(&view, cx), Vec::<usize>::new());
+    keys(cx, "<esc>gQ");
+    assert_eq!(placed(&view, cx), [0]);
+}
+
+/// 置いたカーソルを描いても落ちない（見えている行のものだけ。描く前に読み直したテキストでも）
+#[gpui_kit::test]
+fn drawing_the_cursors_does_not_break(cx: &mut TestAppContext) {
+    let lines = (0..200)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let (view, cx) = open(cx, "a.txt", &lines, |_| {});
+    keys(cx, "VGQ");
+    render(cx);
+    keys(cx, "gg");
+    render(cx);
+    keys(cx, "x");
+    render(cx);
+    assert_eq!(placed(&view, cx).len(), 200);
+    assert!(text(&view, cx).starts_with("ine 0\nine 1\n"));
+}

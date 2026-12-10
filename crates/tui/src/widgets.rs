@@ -8,12 +8,14 @@ use std::num::NonZeroU16;
 
 use ratatui::buffer::{Buffer, CellDiffOption, CellWidth as _};
 use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
 
 use crate::picture::Picture;
 
 impl Widget for &Picture {
-    /// 絵の左上を `area` の左上に合わせて書く。`area` からはみ出る段・字は書かない
+    /// 絵の左上を `area` の左上に合わせて書く。`area` からはみ出る段・字は書かない。置いたカーソルのセルは字を
+    /// 反転する
     fn render(self, area: Rect, buf: &mut Buffer) {
         for (y, row) in (area.top()..area.bottom()).zip(&self.rows) {
             let mut x = area.left();
@@ -39,6 +41,21 @@ impl Widget for &Picture {
                     }
                 }
                 x = x.saturating_add(width);
+            }
+        }
+        for &(row, column) in &self.placed {
+            let (Ok(row), Ok(column)) = (u16::try_from(row), u16::try_from(column)) else {
+                continue;
+            };
+            let (x, y) = (
+                area.left().saturating_add(column),
+                area.top().saturating_add(row),
+            );
+            if x < area.right()
+                && y < area.bottom()
+                && let Some(cell) = buf.cell_mut((x, y))
+            {
+                cell.set_style(Style::new().add_modifier(Modifier::REVERSED));
             }
         }
     }
@@ -142,6 +159,23 @@ mod tests {
         let mut buffer = Buffer::with_lines(["xxxx"]);
         (&picture).render(buffer.area, &mut buffer);
         assert_eq!(buffer, Buffer::with_lines(["あb "]));
+    }
+
+    /// 置いたカーソルのセルは字を反転する（字はそのまま）。絵の外のセルには書かない
+    #[test]
+    fn placed_cursors_are_drawn_reversed() {
+        let text = StringText::new("abc");
+        let wrap = GraphemeWrap {
+            columns: 4,
+            tab_width: 4,
+        };
+        let mut picture = picture::body(&text, &Screen::new(1, wrap), 0);
+        picture.placed = vec![(0, 1), (0, 9)];
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 1));
+        (&picture).render(buffer.area, &mut buffer);
+        assert_eq!(buffer[(1, 0)].symbol(), "b");
+        assert!(buffer[(1, 0)].modifier.contains(Modifier::REVERSED));
+        assert!(!buffer[(0, 0)].modifier.contains(Modifier::REVERSED));
     }
 
     /// 絵より狭い所には、収まる分だけ書く（はみ出る幅の広い字は書かない）

@@ -62,6 +62,9 @@ pub(super) struct VimSide {
     /// このタブでコピーしたかもしれず、クリップボードをまだ読んでいない（次のキーを Vim に渡す前に読む。
     /// [`DocumentView::read_clipboard_before_next_key`]）
     pub(super) clipboard_unread: bool,
+    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）を当てている間。記録したその置き換えは、置いたカーソルに
+    /// 知らせない（Vim が自分で数える。知らせると 2 度ずれる）
+    pub(super) replacing: bool,
     /// 使用回数に数えないキーを Vim に渡している入れ子の深さ（0 なら数える）。`:norm` が打つキー（数えると、1000 行に
     /// 当てた `:norm dd` で `d` が 1000 増える）と、表表示がコマンドラインを開くために渡す `:`（表が数えた）
     pub(super) uncounted: usize,
@@ -83,6 +86,7 @@ impl VimSide {
             running_command: None,
             failed: false,
             clipboard_unread: false,
+            replacing: false,
             uncounted: 0,
         }
     }
@@ -380,6 +384,9 @@ impl DocumentView {
         // 依頼を当てる前に読む（当てる間に Vim に渡す知らせ（元に戻したあとの選択の変化など）で消える）。
         // 読むのは 1 回で、数えるのにもログに書くのにも使う
         let used = self.vim.machine.used();
+        if let Some(event) = self.vim.machine.cursors_event() {
+            super::placed_cursors::log_event(event);
+        }
         if self.vim.uncounted == 0
             && let Some(used) = used
         {
@@ -484,7 +491,10 @@ impl DocumentView {
                     text: &text,
                     saved,
                 };
+                // 印は `change_text` の 1 回だけを挟む（途中で戻る道を作らない）
+                self.vim.replacing = true;
                 self.change_text(change, window, cx);
+                self.vim.replacing = false;
             }
             // 打った 1 文字目は、エディタの Backspace で消す（複数のカーソルで打っていれば、どの前からも消える）。
             // そのあと、消したあとの主のカーソルから Normal モードの位置を決め、カーソルを 1 つにする

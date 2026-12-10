@@ -438,6 +438,12 @@ impl App {
         self.editor.vim().recording_macro()
     }
 
+    /// Vim の `Q` で置いたカーソル（昇順のバイト）
+    #[must_use]
+    pub fn placed_cursors(&self) -> &[usize] {
+        self.editor.vim().placed_cursors()
+    }
+
     /// 出ている知らせの文と、誤りか
     #[must_use]
     pub fn notice(&self) -> Option<(&str, bool)> {

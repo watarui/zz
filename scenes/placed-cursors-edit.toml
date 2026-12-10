@@ -1,0 +1,35 @@
+# Vim の Q で置いたカーソルで、主のカーソルの変更を繰り返す（cargo xtask shot placed-cursors-edit）。点滅を止める
+about = "VjjQ で 1〜3 行目に置いてから I# <Esc> を打つと、主のカーソルの 3 行目だけでなく 1〜3 行目の頭に「# 」が入り、薄いブロックは 1・2 行目の # のあとの空白の上（3 行目は主のカーソルの下）。続けて A;<Esc> で 1〜3 行目の終わりに ; が入り、薄いブロックは各行の ; の上。4 行目は変わらない。u を 2 回で 3 行とも元の中身に戻る。主のカーソルは 1 行目に移り、薄いブロックは 3 行に残る（消えた ; のあった所、つまり各行の改行の印の上）"
+size = [720, 360]
+open = ["fruits.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "fruits.txt"
+text = """
+apple
+banana
+cherry
+date
+"""
+
+[[step]]
+keys = "VjjQI# <Esc>"
+
+[[step]]
+shot = "inserted"
+
+[[step]]
+keys = "A;<Esc>"
+
+[[step]]
+shot = "appended"
+
+[[step]]
+keys = "uu"
+
+[[step]]
+shot = "undone"

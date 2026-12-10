@@ -60,6 +60,7 @@ mod match_marks;
 mod menu_parts;
 mod multi_cursor;
 mod notices;
+mod placed_cursors;
 mod preview;
 mod recording_parts;
 mod records;
@@ -473,7 +474,7 @@ impl DocumentView {
             // 範囲つきの変化の知らせ（`InputEvent::Change` の直前に届く）を、元に戻す履歴に記録する
             cx.subscribe(state, |this, state, event: &InputEditsEvent, cx| {
                 this.record_direct_edit(event.edits(), cx);
-                this.history.record(event.edits());
+                this.record_notice(event.edits());
                 this.history.edited_at(state.read(cx).cursor());
             }),
             // エディタコンポーネントの状態が変わったら、Vim の外で選択が変わっていないかを見て、ブロックカーソルを描き直す
@@ -958,6 +959,7 @@ impl DocumentView {
                         cx,
                     ),
                     self.render_selection_corners(window, cx),
+                    placed_cursors::render(self.active_vim(), &self.editor, window, cx),
                     self.render_cursor(window, cx),
                     self.render_label_jump(window, cx),
                 ];

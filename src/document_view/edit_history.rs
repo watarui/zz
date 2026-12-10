@@ -35,6 +35,9 @@
 //!   保存したときも切る
 //! - **当てる前に確かめる**: 元に戻すパッチの、置き換える所の文字列が今のテキストと違えば（記録し損ねた編集がある）、
 //!   当てずに履歴を捨てて知らせる。黙って違うテキストにしない
+//! - **置いたカーソルを追従させる**: 記録した編集と、当てた元に戻す・やり直すのパッチを、記録した順に Vim に知らせる
+//!   （[`follow_edit`]。Vim の `Q` で置いたカーソルが同じ字の上に残る）。Vim が頼んだ置き換え（`VimEffect::Replace`）を
+//!   当てている間（[`super::vim_effects::VimSide::replacing`]）の置き換えだけは知らせない（Vim が自分で数える）
 //! - **Vim にも渡す**: Vim にキーを渡すとき、今のテキストに追いついた履歴を渡す（`send_to_vim`）。マクロ・`:g` の再生の
 //!   中の `u` `Ctrl-R` は、Vim が履歴の写しで同じように戻し、続きのキーを戻した後のテキストで動かす
 //!   （`zz_core::vim::View::history`）。ここが当てる元に戻すと、写しで当てた元に戻すは同じテキストになる
@@ -55,7 +58,7 @@ use zz_core::text::history::{
     CursorAfter, CursorBefore, EditHistory, EmptyLastLine, PatchError, Replay, Revision,
     SavedLines, TextPatch,
 };
-use zz_core::vim::{StepCut, UndoGroups};
+use zz_core::vim::{StepCut, UndoGroups, Vim};
 
 use super::DocumentView;
 use super::editor::replace_in;
@@ -73,6 +76,14 @@ pub(super) const SHRINK_ABOVE: usize = 4 * 1024;
 const HISTORY_CLEARED: &str = zz_core::text!(
     "The undo history did not match the text, so it was cleared (nothing was undone)"
 );
+
+/// 記録した編集（当てた元に戻す・やり直すのパッチも）を Vim に知らせ、置いたカーソルと前の組を追従させる
+/// （どちらもなければ知らせない）
+fn follow_edit(vim: &mut Vim, patch: &TextPatch) {
+    if vim.follows_edits() {
+        vim.text_edited(&patch.old_range(), patch.old_text(), patch.new_text());
+    }
+}
 
 /// 元に戻すか、やり直すか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,7 +187,9 @@ impl EditRecorder {
         (self.stale == 0).then_some(&self.last)
     }
 
-    pub(super) fn record(&mut self, edits: &[(InputEdit, Rope)]) {
+    /// 変化の知らせを記録する（決まりは [`Self::direct_before`] の上の説明）。記録するパッチは、当てた順に
+    /// `recorded` にも渡す（置いたカーソルを追従させる）
+    pub(super) fn record(&mut self, edits: &[(InputEdit, Rope)], recorded: impl FnMut(&TextPatch)) {
         if self.stale > 0 {
             return;
         }
@@ -187,6 +200,7 @@ impl EditRecorder {
             patches.extend(self.patch(&before, edit, after));
             before = after.clone();
         }
+        patches.iter().for_each(recorded);
         let cursor = patches
             .first()
             .map_or_else(CursorBefore::default, |first| self.cursor_before(first));
@@ -248,14 +262,20 @@ impl EditRecorder {
         diff_patch(before, after)
     }
 
-    /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false
-    fn catch_up(&mut self, text: &Rope) -> bool {
-        self.catch_up_from(text, None)
+    /// 写しと `text` の差分を 1 回の編集として記録し、`text` を写しにする。差分がなければ記録せずに false。
+    /// 記録したパッチは `recorded` にも渡す
+    fn catch_up(&mut self, text: &Rope, recorded: impl FnOnce(&TextPatch)) -> bool {
+        self.catch_up_from(text, None, recorded)
     }
 
     /// [`Self::catch_up`] と同じ。変える前のカーソルは `cursor`（写しのテキストで。`None` なら
     /// [`Self::cursor_before`]）
-    fn catch_up_from(&mut self, text: &Rope, cursor: Option<usize>) -> bool {
+    fn catch_up_from(
+        &mut self,
+        text: &Rope,
+        cursor: Option<usize>,
+        recorded: impl FnOnce(&TextPatch),
+    ) -> bool {
         let _span = crate::instrument::span("history.catch_up");
         let Some(patch) = diff_patch(&self.last, text) else {
             self.last = text.clone();
@@ -266,6 +286,7 @@ impl EditRecorder {
             |at| CursorBefore::at(&RopeText(&self.last), at),
         );
         self.last = text.clone();
+        recorded(&patch);
         self.history.record(patch, cursor);
         true
     }
@@ -283,8 +304,15 @@ impl EditRecorder {
 
     /// 写しに `patch`（[`Self::replacing`] で作ったもの）を当てて `now` になったなら、それを 1 回の編集として記録し
     /// （`cursor` は置き換える前のカーソル）、`now` を写しにする。パッチがない（頼んだ範囲が文字の途中だった）か、
-    /// 頼んだとおりの変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true
-    fn catch_up_replaced(&mut self, now: &Rope, patch: Option<TextPatch>, cursor: usize) -> bool {
+    /// 頼んだとおりの変化でなければ差分で記録する（[`Self::catch_up`]）。記録したなら true。記録したパッチは
+    /// `recorded` にも渡す
+    fn catch_up_replaced(
+        &mut self,
+        now: &Rope,
+        patch: Option<TextPatch>,
+        cursor: usize,
+        recorded: impl FnOnce(&TextPatch),
+    ) -> bool {
         let _span = crate::instrument::span("history.catch_up");
         let patch = patch.filter(|patch| {
             // 写しを頼んだとおりに置き換えたものと比べる（写しから作った Rope どうしは塊を共有していて、安い）
@@ -294,11 +322,14 @@ impl EditRecorder {
         });
         let Some(patch) = patch else {
             log::debug!("history.replacement_differed");
-            return self.catch_up_from(now, Some(cursor));
+            return self.catch_up_from(now, Some(cursor), recorded);
         };
         let cursor = CursorBefore::at(&RopeText(&self.last), cursor);
         self.last = now.clone();
         let changed = !patch.is_noop();
+        if changed {
+            recorded(&patch);
+        }
         // 何も変えない置き換えも渡す（履歴は記録しないが、段を始める前なら、そのカーソルで段を始める。
         // [`EditHistory::record_edit`]）
         self.history.record(patch, cursor);
@@ -383,9 +414,19 @@ impl DocumentView {
     /// そのまま記録してよい）
     pub(super) fn catch_up_history(&mut self, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).text().clone();
-        if self.history.catch_up(&text) {
+        let vim = &mut self.vim.machine;
+        if self
+            .history
+            .catch_up(&text, |patch| follow_edit(vim, patch))
+        {
             self.skip_queued_notices(cx);
         }
+    }
+
+    /// エディタコンポーネントの範囲つきの変化の知らせ（[`EditRecorder::record`]）を記録し、置いたカーソルを追従させる
+    pub(super) fn record_notice(&mut self, edits: &[(InputEdit, Rope)]) {
+        let vim = &mut self.vim.machine;
+        self.history.record(edits, |patch| follow_edit(vim, patch));
     }
 
     /// 頼んだ置き換え `patch`（[`EditRecorder::replacing`]）を当てた（[`Self::change_text`]。`cursor` は置き換える前の
@@ -400,7 +441,17 @@ impl DocumentView {
     ) {
         let now = self.editor.read(cx).text().clone();
         let cursor = self.history.change_from.take().unwrap_or(cursor);
-        if self.history.catch_up_replaced(&now, patch, cursor) {
+        // Vim が頼んだ置き換えなら、置いたカーソルは Vim が自分で追う
+        let (vim, follows) = (&mut self.vim.machine, !self.vim.replacing);
+        let recorded = |patch: &TextPatch| {
+            if follows {
+                follow_edit(vim, patch);
+            }
+        };
+        if self
+            .history
+            .catch_up_replaced(&now, patch, cursor, recorded)
+        {
             self.skip_queued_notices(cx);
         }
     }
@@ -577,6 +628,9 @@ impl DocumentView {
                 replace_in(state, range, text, window, cx);
             }
         });
+        for patch in replay.patches() {
+            follow_edit(&mut self.vim.machine, patch);
+        }
         let actual = self.editor.read(cx).text().clone();
         let as_expected = self.history.applied(&expected, actual);
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
@@ -653,7 +707,7 @@ mod tests {
         let mut recorder = EditRecorder::new(text.clone());
         let first = edited(&text, 5..5, "!");
         let second = edited(&first.1, 2..2, "!");
-        recorder.record(&[first, second.clone()]);
+        recorder.record(&[first, second.clone()], |_| {});
         assert_eq!(recorder.last.to_string(), "ab!\ncd!\n");
         assert_eq!(undone(&recorder), "ab\ncd\n");
         let replay = recorder.history().clone().undo().unwrap();
@@ -679,7 +733,7 @@ mod tests {
             new_end_position: after.offset_to_point(after.len()),
         };
         let started = std::time::Instant::now();
-        recorder.record(&[(whole, after)]);
+        recorder.record(&[(whole, after)], |_| {});
         let elapsed = started.elapsed();
         assert_eq!(recorder.history().bytes(), "猫".len());
         assert_eq!(recorder.resynced(), 0);
@@ -695,7 +749,7 @@ mod tests {
         // 知らせのない変更（`set_value` など）
         let (_, silent) = edited(&text, 0..1, "XY");
         let edit = edited(&silent, 4..4, "d");
-        recorder.record(&[edit]);
+        recorder.record(&[edit], |_| {});
         assert_eq!(recorder.resynced(), 1);
         assert_eq!(undone(&recorder), "abc\n");
     }
@@ -706,16 +760,16 @@ mod tests {
         let text = Rope::from("abc\n");
         let mut recorder = EditRecorder::new(text.clone());
         let (edit, after) = edited(&text, 0..1, "");
-        recorder.catch_up(&after);
+        recorder.catch_up(&after, |_| {});
         recorder.stale += 1;
-        recorder.record(&[(edit, after.clone())]);
+        recorder.record(&[(edit, after.clone())], |_| {});
         recorder.stale -= 1;
         assert_eq!(
             recorder.history().clone().undo().unwrap().patches().len(),
             1
         );
         let later = edited(&after, 0..0, "x");
-        recorder.record(&[later]);
+        recorder.record(&[later], |_| {});
         assert_eq!(recorder.last.to_string(), "xbc\n");
         assert_eq!(undone(&recorder), "abc\n");
         assert_eq!(recorder.resynced(), 0);
@@ -727,7 +781,7 @@ mod tests {
         let text = Rope::from("abc\n");
         let mut recorder = EditRecorder::new(text.clone());
         let (_, after) = edited(&text, 0..1, "X");
-        recorder.catch_up(&after);
+        recorder.catch_up(&after, |_| {});
         // 記録し損ねた編集（履歴は `Xbc` だと思っているが、本当は `Ybc`）
         let (_, missed) = edited(&after, 0..1, "Y");
         let result = recorder.step(UndoDirection::Undo, &missed, (0, EmptyLastLine::Uncounted));

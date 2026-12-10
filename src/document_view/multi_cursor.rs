@@ -44,6 +44,12 @@ impl DocumentView {
             return;
         }
         let (text, selection) = (self.text(cx), self.editor.read(cx).selected_range());
+        // Vim の `Q` で置いたカーソルは消す（2 つの仕組みを同時に持たない。`gQ` で戻せる）
+        let placed = self.vim.machine.placed_cursors().len();
+        if placed > 0 {
+            self.vim.machine.clear_placed_cursors(selection.start);
+            log::debug!("cursors.cleared count={placed}");
+        }
         // 足してきた範囲のどれかが今の選択なら続き。そうでなければ今の選択から始め直す
         self.keep_occurrences_with(&selection);
         if selection.is_empty() {

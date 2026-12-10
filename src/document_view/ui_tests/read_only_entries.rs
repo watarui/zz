@@ -138,6 +138,16 @@ const ENTRIES: &[Entry] = &[
         after: |_, cx| keys(cx, ":%norm Ax<enter>"),
         notifies: true,
     },
+    // 主のカーソルの変更を、置いたカーソルのそれぞれでも繰り返す
+    Entry {
+        name: "vim placed cursors",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "Qw"),
+        after: |_, cx| keys(cx, "x"),
+        notifies: true,
+    },
     // 検索バーの置換
     Entry {
         name: "find bar replace",

@@ -1,0 +1,35 @@
+# Vim の Q で置いたカーソル（cargo xtask shot placed-cursors）。カーソルが見えるよう、点滅を止める
+about = "1 行目の 2 文字目で VjjQ を押すと、1〜3 行目の 2 文字目（p a h）に主のカーソルより薄いブロックが出て、主のカーソルは 3 行目の h（そこの薄いブロックは主のカーソルの下に隠れる）。モードは NORMAL に戻り、ステータスバーに 3 cursors と出る。Ctrl-L で薄いブロックと数が消え、gQ で同じ 3 か所に戻る。4 行目には出ない"
+size = [720, 360]
+open = ["fruits.txt"]
+config = '''
+[cursor]
+blinking = "solid"
+'''
+
+[[file]]
+name = "fruits.txt"
+text = """
+apple
+banana
+cherry
+date
+"""
+
+[[step]]
+keys = "lVjjQ"
+
+[[step]]
+shot = "placed"
+
+[[step]]
+keys = "<C-l>"
+
+[[step]]
+shot = "cleared"
+
+[[step]]
+keys = "gQ"
+
+[[step]]
+shot = "restored"

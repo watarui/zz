@@ -370,7 +370,11 @@ impl DocumentView {
 /// 位置を尋ねる手間は行頭からの長さに比例するので、文字の範囲を 1 度に尋ね、同じ段に収まって幅があれば、その左上と
 /// 幅を使う。改行の上・テキストの終わり・折り返しの境目など、同じ段にないか幅がないときは、カーソルの位置を
 /// 尋ね直して、幅は `space`（半角の幅）にする
-fn cursor_box(state: &EditorState, under: Range<usize>, space: Pixels) -> Option<CursorBox> {
+pub(super) fn cursor_box(
+    state: &EditorState,
+    under: Range<usize>,
+    space: Pixels,
+) -> Option<CursorBox> {
     let whole = state.range_to_bounds(&under);
     if let (Some(whole), Some(line_height)) = (whole, state.line_height())
         && whole.size.height < line_height * 1.5

@@ -266,7 +266,7 @@ impl Vim {
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
         self.stop_label_jump();
-        // 置いたカーソルと前の組も消す（Neovim も `:edit!` で消す）
+        // 置いたカーソルと前の組も消す（読み直した中身では、置いた所が同じ字を指すとは限らない）
         self.memory.placed = PlacedCursors::default();
         self.memory.last_placed = None;
         self.memory.change_origin = None;

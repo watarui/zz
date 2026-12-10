@@ -1,8 +1,8 @@
 //! Shell と Core の差分テスト。
 //!
 //! 同じテキストに同じキーの並びを、本物のエディタコンポーネント（見えないウインドウの [`DocumentView`]）と、
-//! Core の [`Harness`]（画面のないエディタを、テストの書き方で包んだもの）の両方に入れ、テキスト・カーソル・モードが
-//! 同じかを確かめる。Vim の状態機械は共通なので、食い違えば Shell の解釈器（`vim_effects` など）が依頼を
+//! Core の [`Harness`]（画面のないエディタを、テストの書き方で包んだもの）の両方に入れ、テキスト・カーソル・モード・
+//! 置いたカーソル（`Q`）が同じかを確かめる。Vim の状態機械は共通なので、食い違えば Shell の解釈器（`vim_effects` など）が依頼を
 //! そのとおりに当てていない（取りこぼし・当て方の違い）。
 //!
 //! 作るキーは、画面の大きさに関わらず、両方で同じになるはずのものだけ（`H` `M` `L`・画面送りは、画面の側が決めるので
@@ -198,6 +198,13 @@ const COMMANDS: &[&str] = &[
     ":t.<enter>",
     ":g/a/d<enter>",
     ":%sort<enter>",
+    // 置いたカーソル（このあとの変更は、置いたカーソルのそれぞれでも繰り返す。Shell が知らせた編集に追従する）
+    "Q",
+    "jQ",
+    "VjQ",
+    "<c-l>",
+    "gQ",
+    "]C",
 ];
 
 /// 1 つの例の始まり
@@ -233,12 +240,13 @@ fn start(rng: &mut Rng) -> Start {
     }
 }
 
-/// 比べる様子（テキスト・カーソル・モード）
+/// 比べる様子（テキスト・カーソル・モード・置いたカーソル）
 #[derive(Debug, PartialEq, Eq)]
 struct Outcome {
     text: String,
     cursor: usize,
     mode: ModeKind,
+    placed: Vec<usize>,
 }
 
 /// Core の側: Harness に打つ。Harness の書き方（`<Esc>` `<CR>` `<C-x>`）に直して送る
@@ -268,6 +276,7 @@ fn core(
         text: harness.text().as_str().to_string(),
         cursor: harness.selection().start,
         mode: harness.mode(),
+        placed: harness.vim().placed_cursors().to_vec(),
     }
 }
 
@@ -291,6 +300,7 @@ fn compare(
         text: view.read_with(cx, DocumentView::text).to_string(),
         cursor: text_cursor(&view, cx),
         mode: mode(&view, cx),
+        placed: view.read_with(cx, |view, _| view.vim.machine.placed_cursors().to_vec()),
     };
     let summary = summary(&view, cx);
     // この件のウインドウを閉じる。閉じずにためると、次の件で配色を当てるたびに、たまったウインドウのどれにも
