@@ -981,6 +981,40 @@ fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &m
     assert_eq!(failures, hidden);
 }
 
+/// 2 成分の `paths`（今のフォルダの名前 `/*.zzrel`）の機微な定義に当たるファイルを、相対パスの引数で渡して開け
+/// なくても、端末に出す文にもログにもパスを書かない（引数は相対のまま届く）
+#[gpui_kit::test]
+fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
+    let here = std::env::current_dir().expect("the tests run in a folder");
+    let folder = here
+        .file_name()
+        .expect("the folder has a name")
+        .to_string_lossy();
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(&format!(
+            "name = \"Sample Relative\"\npaths = [\"{folder}/*.zzrel\"]\nsensitive = true\n"
+        ))
+        .expect("the definition is valid"),
+    );
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
+    let lines = capture_log(|| {
+        for path in [
+            "ZZSECRETgone.zzrel",
+            "./ZZSECRETgone.zzrel",
+            "sub/../ZZSECRETgone.zzrel",
+        ] {
+            assert_eq!(open_arguments(&workspace, cx, &[path]), hidden, "{path}");
+        }
+    });
+    assert_eq!(
+        open_failed(&lines),
+        ["file.open_failed name=<sensitive>"; 3]
+    );
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
+}
+
 /// 機微なタブで変更箇所の印を押すと、開いた差分のタブも機微として数える（ウインドウの題は `zz` だけ・ログの
 /// 切り替えは、元のタブを閉じても差分のタブがある間は続く）。押した・開いた・戻したの行には名前を書かない。
 /// パレットの「この変更を戻す」で戻せる

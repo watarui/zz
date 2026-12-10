@@ -288,18 +288,21 @@ pub fn file_value(path: &Path) -> String {
 /// [`file_value`] の決まり（言語の一覧と、機微なタブが開いているかを引数で受ける）。一覧がまだなければ
 /// （組み込みの言語だけ。機微な言語はない）、パスでは伏せない
 fn file_value_in(languages: Option<&Languages>, sensitive_open: bool, path: &Path) -> String {
-    let matches_sensitive = || {
-        languages.is_some_and(|languages| {
-            languages
-                .detect_path(&path.to_string_lossy())
-                .is_sensitive()
-        })
-    };
-    if sensitive_open || matches_sensitive() {
+    if sensitive_open || matches_sensitive(languages, path) {
         SENSITIVE_NAME.to_string()
     } else {
         value(name_of(path))
     }
+}
+
+/// パスが機微な言語の定義に当たるか。相対パスは絶対パスにしてから当てる（[`crate::paths::for_detection`]。
+/// 2 成分以上の `paths` に、相対パスで開いても当たるように）
+fn matches_sensitive(languages: Option<&Languages>, path: &Path) -> bool {
+    languages.is_some_and(|languages| {
+        languages
+            .detect_path(&crate::paths::for_detection(path))
+            .is_sensitive()
+    })
 }
 
 /// パスが機微な言語の定義に当たるなら、先回りで切り替える（[`set_sensitive_open`] に `true`）。当たれば `true`。
@@ -312,11 +315,7 @@ pub fn switch_ahead(path: &Path) -> bool {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let sensitive = languages.is_some_and(|languages| {
-        languages
-            .detect_path(&path.to_string_lossy())
-            .is_sensitive()
-    });
+    let sensitive = matches_sensitive(languages.as_deref(), path);
     if sensitive {
         set_sensitive_open(true);
     }
@@ -821,6 +820,43 @@ mod tests {
             );
         }
         assert_eq!(file_value_in(None, true, plain), "<sensitive>");
+    }
+
+    /// 2 成分の `paths`（今のフォルダの名前 `/*.zzrel`）の機微な定義に、今のフォルダからの相対パス（`./`・`..` 入り
+    /// も）で当たる。絶対パスにしないと、成分が足りずに当たらない
+    #[test]
+    fn file_value_hides_a_relative_name_that_matches_a_sensitive_definition() {
+        let here = std::env::current_dir().expect("the tests run in a folder");
+        let folder = here
+            .file_name()
+            .expect("the folder has a name")
+            .to_string_lossy();
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(&format!(
+                "name = \"Sample Relative\"\npaths = [\"{folder}/*.zzrel\"]\nsensitive = true\n"
+            ))
+            .expect("the definition is valid"),
+        );
+        let languages = Some(&languages);
+        for path in [
+            "ZZSECRETa.zzrel".to_string(),
+            "./ZZSECRETa.zzrel".to_string(),
+            "sub/../ZZSECRETa.zzrel".to_string(),
+            format!("../{folder}/ZZSECRETa.zzrel"),
+            here.join("ZZSECRETa.zzrel").to_string_lossy().into_owned(),
+        ] {
+            assert_eq!(
+                file_value_in(languages, false, Path::new(&path)),
+                "<sensitive>",
+                "{path}"
+            );
+        }
+        let elsewhere = Path::new("/elsewhere/ZZSECRETa.zzrel");
+        assert_eq!(
+            file_value_in(languages, false, elsewhere),
+            "ZZSECRETa.zzrel"
+        );
     }
 
     /// 機微なタブが開いている間に落ちたら、場所だけを書き、文は `trace` の行にも書かない

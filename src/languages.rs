@@ -99,14 +99,15 @@ fn add_kept_for_tests(
     kept
 }
 
-/// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）
+/// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）。相対パスは絶対パスにしてから当てる
+/// （[`crate::paths::for_detection`]）
 pub fn detect(path: &Path, text: &str) -> Language {
-    current().detect(&path.to_string_lossy(), text)
+    current().detect(&crate::paths::for_detection(path), text)
 }
 
-/// パスだけから言語を決める（中身を読んでいないとき）
+/// パスだけから言語を決める（中身を読んでいないとき）。相対パスは絶対パスにしてから当てる
 pub fn detect_path(path: &Path) -> Language {
-    current().detect_path(&path.to_string_lossy())
+    current().detect_path(&crate::paths::for_detection(path))
 }
 
 /// メニューとステータスバーに出す名前（プレーンテキストだけ、今の言語に訳す。ほかは固有の名前）

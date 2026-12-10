@@ -56,6 +56,16 @@ pub fn runtime_dir() -> Option<PathBuf> {
     }
 }
 
+/// 言語の定義に当てるパス（`/` 区切りの字）。相対パスは今のフォルダから絶対パスにする（`.` は落ち、`..` は残る。
+/// `..` は言語の一覧が字の上で畳んでも当てる）。2 成分以上の `paths`（`dir/*.dat`）は、相対パスのままでは成分が
+/// 足りずに当たらないため。今のフォルダが分からなければ、渡されたまま
+pub fn for_detection(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
 pub fn abbreviate_home(path: &Path) -> String {
     abbreviate(path, home().as_deref())

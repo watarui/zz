@@ -289,8 +289,27 @@ impl Languages {
             .cloned()
     }
 
+    /// パスから決める。`.` の成分は見ない。`..` を含むパスは、そのままの成分と、`..` を字の上で畳んだ成分の両方で
+    /// 当て、どちらかが機微な言語に当たればそれにする（シンボリックリンクはたどれないので、どちらが本当の置き場か
+    /// 決めない。機微が勝つ）。ほかは、そのままの成分で当てた言語
     fn find_by_path(&self, path: &str) -> Option<Language> {
-        let components: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let components: Vec<&str> = path
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        let found = self.find_by_components(&components);
+        let folded = fold_parents(&components);
+        if folded == components || found.as_ref().is_some_and(Language::is_sensitive) {
+            return found;
+        }
+        match self.find_by_components(&folded) {
+            Some(language) if language.is_sensitive() => Some(language),
+            _ => found,
+        }
+    }
+
+    /// `/` で分けた成分（空と `.` を除いたもの）から決める
+    fn find_by_components(&self, components: &[&str]) -> Option<Language> {
         let name = *components.last()?;
         let extension = extension_of(name);
         // 強い判定から順に、当たる言語を探す
@@ -301,7 +320,7 @@ impl Languages {
                     .detection
                     .paths
                     .iter()
-                    .any(|pattern| path_matches(pattern, &components))
+                    .any(|pattern| path_matches(pattern, components))
             },
             &|language| {
                 language
@@ -372,6 +391,19 @@ fn extension_of(name: &str) -> Option<String> {
     let dot = name.rfind('.').filter(|&dot| dot > 0)?;
     let extension = &name[dot + 1..];
     (!extension.is_empty()).then(|| extension.to_lowercase())
+}
+
+/// `..` の成分を、1 つ前の成分と字の上で打ち消す（頭の `..` は打ち消す相手がないので残す）
+fn fold_parents<'a>(components: &[&'a str]) -> Vec<&'a str> {
+    let mut folded: Vec<&str> = Vec::with_capacity(components.len());
+    for &component in components {
+        if component == ".." && folded.last().is_some_and(|last| *last != "..") {
+            folded.pop();
+        } else {
+            folded.push(component);
+        }
+    }
+    folded
 }
 
 /// パスの末尾が、パターン（`/` で分けたもの）に合うか
@@ -796,6 +828,55 @@ mod tests {
         let ordinary = before.detect_path("a.zzsecret");
         assert!(ordinary.overridden_by_sensitive(&secret).is_some());
         assert_eq!(secret.overridden_by_sensitive(&ordinary), None);
+    }
+
+    /// `.` と `..` を含むパスでも、機微な定義の `paths`（1 成分・2 成分）に当たる。`..` はそのままの成分でも、
+    /// 畳んだ成分でも当て、どちらかが機微なら機微。相対パスの 1 成分（`a.dat`）は、2 成分のパターンに当たらない
+    /// （Shell が判定の前に絶対パスにする）
+    #[test]
+    fn sensitive_paths_match_through_dots() {
+        let mut languages = Languages::builtin();
+        for (name, pattern) in [("Sample One", "*.one"), ("Sample Two", "dir/*.two")] {
+            languages.add(
+                LanguageDefinition::parse(&format!(
+                    "name = \"{name}\"\npaths = [\"{pattern}\"]\nsensitive = true\n"
+                ))
+                .unwrap(),
+            );
+        }
+        let table = [
+            // (パス, 1 成分のパターンに当たるか, 2 成分のパターンに当たるか)
+            ("/x/dir/a", true, true),
+            ("dir/a", true, true),
+            ("/x/dir/./a", true, true),
+            ("./dir/a", true, true),
+            ("/x/dir/sub/../a", true, true),
+            ("dir/sub/../a", true, true),
+            ("/x/other/../dir/a", true, true),
+            ("../dir/a", true, true),
+            ("/x/dir/../other/a", true, false),
+            ("a", true, false),
+            ("./a", true, false),
+            ("../a", true, false),
+        ];
+        for (path, one, two) in table {
+            let sensitive = |extension: &str| {
+                languages
+                    .detect_path(&format!("{path}.{extension}"))
+                    .is_sensitive()
+            };
+            assert_eq!((sensitive("one"), sensitive("two")), (one, two), "{path}");
+        }
+        // 機微でない言語は、畳んだ成分では当てない（そのままの成分で決める）
+        languages.add(
+            LanguageDefinition::parse("name = \"Sample Conf\"\npaths = [\"conf/*.zzconf\"]\n")
+                .unwrap(),
+        );
+        assert!(languages.detect_path("/x/conf/sub/../a.zzconf").is_plain());
+        assert_eq!(
+            languages.detect_path("/x/conf/./a.zzconf").name(),
+            "Sample Conf"
+        );
     }
 
     #[test]
