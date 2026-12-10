@@ -5,16 +5,21 @@
 //! - zz が自分で書く所は、書いたことを知らせる（タブの画面は [`DocumentViewEvent::ClipboardWritten`]、差分のタブは
 //!   それを中継し、パスを写すは `Workspace` の中で直に）。知らせの漏れは、このファイルのテストがソースを読んで見張る
 //! - エディタコンポーネントや入力欄（検索バー・パレット・セルの入力欄）が書く所は、ウインドウの根で Copy と Cut の
-//!   アクションを捕捉の段で見る（止めない。書くのはフォーカスのある所）。何を書くかは分からない
+//!   アクションを捕捉の段で見る（止めない。書くのはフォーカスのある所）。書くかどうかも分からない（選んでいなければ
+//!   書かずに通す。読むだけのタブの Cut・プレビューの Cut も書かない）ので、書く前に読んだ印を一緒に渡し
+//!   （[`Writing::Maybe`]）、少しあとに読んだ印が同じなら書かなかったとみなす
 //!
-//! どちらも、写した元のタブ（分からなければ選んでいるタブ）が機微なときだけ状態機械に渡す。中身は覚えない:
-//! 状態機械が頼んだ時に読み、その起動だけの鍵で求めたハッシュ（印）にして渡す。読んで比べてから消すまでは、
-//! 1 つの関数（[`ClipboardWatch::step`]）の中で間を空けずに行う。
+//! どちらも、写した元のタブ（分からなければ選んでいるタブ）が機微なときだけ状態機械に渡す（読むのもそのときだけ）。
+//! 中身は覚えない: 状態機械が頼んだ時に読み、その起動だけの鍵で求めたハッシュ（印）にして渡す。読んで比べてから
+//! 消すまでは、1 つの関数（[`ClipboardWatch::step`]）の中で間を空けずに行う。
 //!
 //! ログに書く行（debug。わけは状態機械が返したもの。中身・長さ・印は書かない）:
-//! `clipboard.expiry_set after_ms=60000`・`clipboard.expiry_cleared reason=expired|quitting elapsed_s=…`・
-//! `clipboard.expiry_dropped reason=replaced|no_text elapsed_s=…`・`clipboard.expiry_waiting reason=out_of_reach elapsed_s=…`。
-//! `elapsed_s` は、最後に機微なタブから写してからの秒。
+//! `clipboard.expiry_set after_ms=60000`・
+//! `clipboard.expiry_cleared reason=expired|quitting|quitting_out_of_reach elapsed_s=…`・
+//! `clipboard.expiry_dropped reason=replaced|no_text|not_written elapsed_s=…`・
+//! `clipboard.expiry_waiting reason=out_of_reach elapsed_s=…`・`clipboard.expiry_clear_failed elapsed_s=…`。
+//! `elapsed_s` は、最後に機微なタブで写してからの秒（書かなかった Copy・Cut も数える。書かなかったと分かって前の
+//! 期限へ戻っても、数え直さない）。
 //!
 //! [`DocumentViewEvent::ClipboardWritten`]: crate::document_view::DocumentViewEvent::ClipboardWritten
 
@@ -27,7 +32,7 @@ use gpui_kit::base::input::{Copy, Cut};
 use gpui_kit::{App, Context, Div, InteractiveElement as _, Task};
 use zz_core::app::clipboard_expiry::{
     ClearCause, ClipboardExpiry, ClipboardExpiryEffect, ClipboardExpiryEvent, ClipboardExpiryLog,
-    ClipboardMark, ClipboardSeen, DropCause, EXPIRY,
+    ClipboardMark, ClipboardSeen, DropCause, EXPIRY, Writing,
 };
 use zz_core::app::tabs::TabId;
 use zz_core::message;
@@ -41,14 +46,19 @@ pub(super) struct ClipboardWatch {
     expiry: ClipboardExpiry,
     /// 頼まれたタイマー（頼み直すと、前のものは捨てる）
     timer: Option<Task<()>>,
-    /// 最後に機微なタブから写した時刻（GPUI の時計。ログの経過の秒）
+    /// 最後に機微なタブで写した時刻（GPUI の時計。ログの経過の秒）
     written_at: Option<Instant>,
+    /// 状態機械に渡す時刻の起点（GPUI の時計。初めて鳴った時）
+    origin: Option<Instant>,
 }
 
 /// 状態機械に渡すこと。クリップボードを読んで渡すもの（鳴った・終了する）は、[`ClipboardWatch::step`] の中で読む
 #[derive(Debug, Clone, Copy)]
 enum Input {
+    /// zz が書いた
     Written,
+    /// エディタコンポーネントや入力欄が、書くかもしれない（書く前の中身を、ここで読む）
+    MayWrite,
     Fired(u64),
     Activated,
     Quitting,
@@ -60,11 +70,18 @@ impl ClipboardWatch {
     /// 要るので、当てずに返す
     fn step(&mut self, input: Input, host: &dyn Host, cx: &mut App) -> Vec<ClipboardExpiryEffect> {
         let event = match input {
-            Input::Written => ClipboardExpiryEvent::Written,
-            Input::Fired(serial) => ClipboardExpiryEvent::TimerFired {
-                serial,
-                seen: seen(host, cx),
-            },
+            Input::Written => ClipboardExpiryEvent::Written(Writing::Sure),
+            Input::MayWrite => ClipboardExpiryEvent::Written(Writing::Maybe {
+                before: seen(host, cx).mark,
+            }),
+            Input::Fired(serial) => {
+                let now = cx.background_executor().now();
+                ClipboardExpiryEvent::TimerFired {
+                    serial,
+                    seen: seen(host, cx),
+                    now: now.saturating_duration_since(*self.origin.get_or_insert(now)),
+                }
+            }
             Input::Activated => ClipboardExpiryEvent::Activated,
             Input::Quitting => ClipboardExpiryEvent::Quitting {
                 seen: seen(host, cx),
@@ -91,18 +108,18 @@ impl ClipboardWatch {
 }
 
 impl Workspace {
-    /// タブ `from`（`None` なら選んでいるタブ）から、クリップボードへ書いた・これから書く。機微なタブ・機微な
-    /// 差分のタブなら、期限を付ける（付け直す）
+    /// zz がタブ `from`（`None` なら選んでいるタブ）から、クリップボードへ書いた。機微なタブ・機微な差分のタブ
+    /// なら、期限を付ける（付け直す）
     pub(super) fn clipboard_written(&mut self, from: Option<TabId>, cx: &mut Context<Self>) {
+        self.clipboard_copied(from, Input::Written, cx);
+    }
+
+    /// 写した元が機微なときだけ、状態機械に渡す（クリップボードを読むのも、そのときだけ）
+    fn clipboard_copied(&mut self, from: Option<TabId>, input: Input, cx: &mut Context<Self>) {
         let tab = from.unwrap_or_else(|| self.tabs.selected());
-        let sensitive = self.sensitive_diffs.contains(&tab)
-            || self
-                .slots
-                .get(&tab)
-                .is_some_and(|slot| slot.is_sensitive(cx));
-        if sensitive {
+        if self.is_sensitive_tab(tab, cx) {
             self.clipboard.written_at = Some(cx.background_executor().now());
-            self.send_clipboard_expiry(Input::Written, cx);
+            self.send_clipboard_expiry(input, cx);
         }
     }
 
@@ -122,10 +139,15 @@ impl Workspace {
         self.clipboard.step(Input::Quitting, &*self.host, cx);
     }
 
-    /// エディタコンポーネントや入力欄がクリップボードへ書く Copy・Cut を、根で捕捉の段で見る（止めない）
+    /// エディタコンポーネントや入力欄がクリップボードへ書くかもしれない Copy・Cut を、根で捕捉の段で見る（止めない。
+    /// 捕捉の段は書く所より先に来るので、書く前の中身を読める）
     pub(super) fn clipboard_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.capture_action(cx.listener(|this, _: &Copy, _, cx| this.clipboard_written(None, cx)))
-            .capture_action(cx.listener(|this, _: &Cut, _, cx| this.clipboard_written(None, cx)))
+        root.capture_action(cx.listener(|this, _: &Copy, _, cx| {
+            this.clipboard_copied(None, Input::MayWrite, cx);
+        }))
+        .capture_action(cx.listener(|this, _: &Cut, _, cx| {
+            this.clipboard_copied(None, Input::MayWrite, cx);
+        }))
     }
 
     /// 状態機械に渡し、返ったタイマーと知らせを当てる（消す・ログは [`ClipboardWatch::step`] が当てる）
@@ -174,6 +196,7 @@ fn log_expiry(what: ClipboardExpiryLog, elapsed: Duration) {
             let reason = match cause {
                 ClearCause::Expired => "expired",
                 ClearCause::Quitting => "quitting",
+                ClearCause::QuittingOutOfReach => "quitting_out_of_reach",
             };
             log::debug!("clipboard.expiry_cleared reason={reason} elapsed_s={elapsed_s}");
         }
@@ -181,11 +204,15 @@ fn log_expiry(what: ClipboardExpiryLog, elapsed: Duration) {
             let reason = match cause {
                 DropCause::Replaced => "replaced",
                 DropCause::NoText => "no_text",
+                DropCause::NotWritten => "not_written",
             };
             log::debug!("clipboard.expiry_dropped reason={reason} elapsed_s={elapsed_s}");
         }
         ClipboardExpiryLog::Waiting => {
             log::debug!("clipboard.expiry_waiting reason=out_of_reach elapsed_s={elapsed_s}");
+        }
+        ClipboardExpiryLog::ClearFailed => {
+            log::debug!("clipboard.expiry_clear_failed elapsed_s={elapsed_s}");
         }
     }
 }
