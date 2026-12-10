@@ -99,7 +99,8 @@ impl Home {
         }
     }
 
-    /// `zz` がログ・セッション・使用回数のどれにも触れていない
+    /// `zz` がログ・セッション・使用回数のどれにも触れていない（セッションは、開発のビルドの名前も拾うよう、名前の
+    /// 頭で見る）
     fn assert_untouched(&self) {
         let mut found = Vec::new();
         let mut pending = vec![self.root.clone()];
@@ -111,7 +112,8 @@ impl Home {
                     .and_then(|name| name.to_str())
                     .unwrap_or_default()
                     .to_string();
-                if ["logs", "session", "session.json", "config.toml"].contains(&name.as_str())
+                if ["logs", "config.toml"].contains(&name.as_str())
+                    || name.starts_with("session")
                     || name.starts_with("usage")
                 {
                     found.push(path.clone());

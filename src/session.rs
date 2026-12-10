@@ -16,6 +16,9 @@
 //! 戻したタブの本文は、選ばれたときに読む（[`SessionText::File`]。それまでは先頭だけを持つ）。
 //! ファイルのタブは、読んだとき・保存したときのディスクの印も残す（保存していない変更を残したタブが、閉じている
 //! 間にほかで書き換えられたことに次の起動で気づくため）。
+//!
+//! 開発のビルド（debug）は別の名前（`session.dev.json`・`session.dev/`・`session.dev.broken/`）に書く。開発中の
+//! 起動が、入れてある zz のセッション（保存していない本文）を読み書きしないため。
 
 mod ledger;
 mod store;
@@ -40,13 +43,26 @@ use zz_core::syntax::{Language, Languages};
 pub use ledger::{Ledger, Written};
 use store::Store;
 
-const FILE_NAME: &str = "session.json";
+/// タブの並びと本文の参照を書くファイル（データフォルダの中）
+const FILE_NAME: &str = if cfg!(debug_assertions) {
+    "session.dev.json"
+} else {
+    "session.json"
+};
 
 /// 本文のファイルを置くフォルダ（`session.json` の隣）
-const TEXT_FOLDER: &str = "session";
+const TEXT_FOLDER: &str = if cfg!(debug_assertions) {
+    "session.dev"
+} else {
+    "session"
+};
 
 /// 戻せなかった本文を移すフォルダ（`session/` の隣。中の形は `session/` と同じ `<持ち分>/<ファイル>`）
-const BROKEN_FOLDER: &str = "session.broken";
+const BROKEN_FOLDER: &str = if cfg!(debug_assertions) {
+    "session.dev.broken"
+} else {
+    "session.broken"
+};
 
 /// 書き出す形式の版（形を変えたら上げる。読むのはこの版と [`INLINE_TEXT_VERSION`]）
 const VERSION: u32 = 6;

@@ -484,6 +484,14 @@ mod tests {
         opening.problem.as_ref().map(ToString::to_string)
     }
 
+    /// 本文のファイル `saved` を移す先（置き場と同じ決め方。開発のビルドでは `session.broken` の名前が違う）
+    fn kept_path(saved: &str) -> String {
+        crate::session::kept_text_path(Path::new(saved))
+            .expect("a saved text in the data folder")
+            .display()
+            .to_string()
+    }
+
     #[test]
     fn the_title_of_a_deferred_tab_is_decided_like_a_shown_one() {
         let deferred = |location, text| Deferred::new(session_tab(location, text));
@@ -633,16 +641,16 @@ mod tests {
             opening.session_tab.text,
             Some(SessionText::from("me\u{fffd}mo"))
         );
-        let kept = "/data/session.broken/o/1-1.txt";
+        let kept = kept_path(saved);
         assert_eq!(
-            host.kept_session_text(kept).as_deref(),
+            host.kept_session_text(&kept).as_deref(),
             Some(&b"me\xffmo"[..])
         );
         assert_eq!(
-            problem(&opening).as_deref(),
-            Some(
-                "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in /data/session.broken/o/1-1.txt)"
-            )
+            problem(&opening),
+            Some(format!(
+                "The saved text of this untitled tab is damaged, so only what could be read is restored (the saved text is kept in {kept})"
+            ))
         );
     }
 
@@ -686,13 +694,13 @@ mod tests {
         let opening = deferred.opening(&host).unwrap();
         assert_eq!(opening.session_tab.text, None);
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
-        let kept = "/data/session.broken/o/1-1.txt";
-        assert_eq!(host.kept_session_text(kept).as_deref(), Some(&b"edi"[..]));
+        let kept = kept_path(saved);
+        assert_eq!(host.kept_session_text(&kept).as_deref(), Some(&b"edi"[..]));
         assert_eq!(
-            problem(&opening).as_deref(),
-            Some(
-                "Cannot restore the unsaved changes of /w/a.txt (the saved text is damaged and is kept in /data/session.broken/o/1-1.txt), so the file on disk is opened"
-            )
+            problem(&opening),
+            Some(format!(
+                "Cannot restore the unsaved changes of /w/a.txt (the saved text is damaged and is kept in {kept}), so the file on disk is opened"
+            ))
         );
     }
 
@@ -704,15 +712,16 @@ mod tests {
         let host = MemoryHost::default()
             .with_file("/w/a.txt", "on disk\n")
             .with_session_text(saved, b"me\xffmo");
+        let kept = kept_path(saved);
         let untitled = filed(Location::Untitled, saved, 9, "me");
         untitled.opening(&host).unwrap();
         let opening = untitled.opening(&host).unwrap();
         assert_eq!(opening.session_tab.text, Some(SessionText::from("")));
         assert_eq!(
-            problem(&opening).as_deref(),
-            Some(
-                "Cannot restore the text of this untitled tab (the saved text was damaged and is kept in /data/session.broken/o/1-1.txt), so it is empty"
-            )
+            problem(&opening),
+            Some(format!(
+                "Cannot restore the text of this untitled tab (the saved text was damaged and is kept in {kept}), so it is empty"
+            ))
         );
         let mut file = filed(Location::File(PathBuf::from("/w/a.txt")), saved, 9, "me");
         file.session_tab.snapshot.changes = Changes::Unsaved;
@@ -720,10 +729,10 @@ mod tests {
         assert_eq!(opening.session_tab.text, None);
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         assert_eq!(
-            problem(&opening).as_deref(),
-            Some(
-                "Cannot restore the unsaved changes of /w/a.txt (the saved text is damaged and is kept in /data/session.broken/o/1-1.txt), so the file on disk is opened"
-            )
+            problem(&opening),
+            Some(format!(
+                "Cannot restore the unsaved changes of /w/a.txt (the saved text is damaged and is kept in {kept}), so the file on disk is opened"
+            ))
         );
     }
 
@@ -764,9 +773,6 @@ mod tests {
             ),
             "{message}"
         );
-        assert_eq!(
-            host.kept_session_text("/data/session.broken/o/1-1.txt"),
-            None
-        );
+        assert_eq!(host.kept_session_text(&kept_path(saved)), None);
     }
 }

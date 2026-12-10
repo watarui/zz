@@ -790,16 +790,17 @@ fn a_damaged_restored_text_is_kept_aside_when_its_tab_opens(cx: &mut TestAppCont
         selected_document_text(&workspace, cx).as_deref(),
         Some("on")
     );
-    assert_eq!(
-        host.kept_session_text("/data/session.broken/o/1-1.txt")
-            .as_deref(),
-        Some(&b"on"[..])
-    );
+    // 移す先は置き場と同じ決め方で作る（開発のビルドでは `session.broken` の名前が違う）
+    let kept = crate::session::kept_text_path(std::path::Path::new(saved))
+        .expect("a saved text in the data folder")
+        .display()
+        .to_string();
+    assert_eq!(host.kept_session_text(&kept).as_deref(), Some(&b"on"[..]));
     let messages = notices_shown(&workspace, cx);
     assert!(
         messages
             .iter()
-            .any(|text| text.contains("kept in /data/session.broken/o/1-1.txt")),
+            .any(|text| text.contains(&format!("kept in {kept}"))),
         "{messages:?}"
     );
 }

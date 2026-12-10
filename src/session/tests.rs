@@ -467,18 +467,30 @@ fn measure_session_save_after_typing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 開発のビルドは、セッションの名前がどれも `.dev` 入りで、入れてある zz（リリースのビルド）の名前と重ならない。
+/// `.dev` を除くとリリースのビルドの名前になる（入れてある zz は、今までのセッションをそのまま読む）。名前はどれも別
+#[test]
+fn the_session_of_a_development_build_has_its_own_names() {
+    let names = [FILE_NAME, TEXT_FOLDER, BROKEN_FOLDER];
+    let released = ["session.json", "session", "session.broken"];
+    for (name, released) in names.into_iter().zip(released) {
+        assert_eq!(name.contains(".dev"), cfg!(debug_assertions), "{name}");
+        assert_eq!(name.replacen(".dev", "", 1), released);
+    }
+    let distinct: std::collections::HashSet<&str> = names.into_iter().collect();
+    assert_eq!(distinct.len(), names.len(), "{names:?}");
+}
+
 #[test]
 fn unreadable_session_is_kept_aside_and_reported() {
     let dir = temp_dir("broken");
     let path = dir.join(FILE_NAME);
     std::fs::write(&path, "{\"version\":2,\"tabs\":[{\"id\":").unwrap();
     let broken = Store::new(&dir).load(&Languages::builtin()).err().unwrap();
-    let kept = dir.join("session.json.broken");
+    let kept = broken_path(&path);
     assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
-    assert!(
-        broken.to_string().contains("session.json.broken"),
-        "{broken}"
-    );
+    let kept_name = kept.file_name().unwrap().to_str().unwrap();
+    assert!(broken.to_string().contains(kept_name), "{broken}");
     // 中身はそのまま残り、次の書き出しで上書きされない
     assert_eq!(
         std::fs::read_to_string(&kept).unwrap(),
@@ -586,11 +598,11 @@ fn a_session_of_another_version_is_unreadable() {
 #[test]
 fn a_session_of_another_version_is_kept_aside_and_reported() {
     let dir = temp_dir("version");
-    let path = dir.join("session.json");
+    let path = dir.join(FILE_NAME);
     let json = r#"{"version":1,"selected":null,"tabs":[]}"#;
     std::fs::write(&path, json).unwrap();
     let broken = Store::new(&dir).load(&Languages::builtin()).err().unwrap();
-    let kept = dir.join("session.json.broken");
+    let kept = broken_path(&path);
     assert_eq!(broken.kept.as_deref(), Some(kept.as_path()));
     assert!(!path.exists());
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), json);

@@ -365,7 +365,7 @@ fn is_temporary_index(path: &Path) -> bool {
     let named = path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("session.json."));
+        .is_some_and(|name| name.starts_with(&format!("{FILE_NAME}.")));
     named && path.extension().is_some_and(|extension| extension == "tmp")
 }
 
@@ -528,7 +528,7 @@ fn a_session_without_tabs_or_with_a_bad_text_name_is_unreadable() {
         std::fs::write(dir.join(FILE_NAME), json).unwrap();
         let mut store = Store::new(&dir);
         assert!(store.load(&languages()).is_err(), "{json}");
-        assert!(dir.join("session.json.broken").exists(), "{json}");
+        assert!(broken_path(&dir.join(FILE_NAME)).exists(), "{json}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -540,18 +540,16 @@ fn an_unreadable_session_logs_the_reason_without_the_values() {
     let cases = [
         (
             r#"{"version":6,"tabs":[{"id":"secret-id","path":7}]}"#,
-            "session.read_failed name=session.json reason=data line=1 column=47",
+            "reason=data line=1 column=47",
         ),
         (
             r#"{"version":6,"tabs":[{"id":"1","text":{"file":"../secret.txt","len":6}}]}"#,
-            "session.read_failed name=session.json reason=bad_text_entry",
+            "reason=bad_text_entry",
         ),
-        (
-            r#"{"version":99,"secret":1}"#,
-            "session.read_failed name=session.json reason=version found=99",
-        ),
+        (r#"{"version":99,"secret":1}"#, "reason=version found=99"),
     ];
-    for (index, (json, expected)) in cases.into_iter().enumerate() {
+    for (index, (json, reason)) in cases.into_iter().enumerate() {
+        let expected = format!("session.read_failed name={FILE_NAME} {reason}");
         let dir = temp_dir(&format!("log-reason-{index}"));
         std::fs::write(dir.join(FILE_NAME), json).unwrap();
         let mut store = Store::new(&dir);
@@ -846,7 +844,7 @@ fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
         .unwrap();
     drop(first);
     // 前の版の zz: 読めない session.json を移し、版 5 で書く
-    let kept = dir.join("session.json.broken");
+    let kept = broken_path(&dir.join(FILE_NAME));
     std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
     let older = r#"{"version":5,"tabs":[{"id":"2","text":"older"}]}"#;
     std::fs::write(dir.join(FILE_NAME), older).unwrap();
