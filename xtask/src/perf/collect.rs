@@ -49,7 +49,10 @@ pub fn generated(scene: &Scene) -> Result<Vec<GenSpec>, String> {
         .collect()
 }
 
-/// 測る場面として使えるか: 区切り（絵）が 1 つ以上あり、区切りの名前がどれも違い、`open` でなく、作る入力の名前が読める
+/// 測る場面として使えるか: 区切り（絵）が 1 つ以上あり、区切りの名前がどれも違い、`open` でなく、作る入力の名前が
+/// 読める。さらに、測った操作が走ったことをログで確かめる手順（`log`・`wait_log`）が終わりの絵のあとにあり、ログを
+/// 確かめる手順（`no_log` も）は終わりの絵の前にない（区切りの時間に入れない）。確かめがないと、操作が走らずに
+/// 終わった（コマンドの名前が変わった・キーが効かなくなった）回が「速くなった」と読める
 pub fn check_case(scene: &Scene) -> Result<(), String> {
     let marks = marks(scene);
     if marks.is_empty() {
@@ -63,6 +66,30 @@ pub fn check_case(scene: &Scene) -> Result<(), String> {
         if !seen.insert(mark) {
             return Err(format!("two shots are named {mark:?}"));
         }
+    }
+    let last_shot = scene
+        .steps
+        .iter()
+        .rposition(|step| matches!(step, Step::Shot(_)))
+        .map_or(0, |index| index + 1);
+    let (measured, after) = scene.steps.split_at(last_shot);
+    if measured
+        .iter()
+        .any(|step| matches!(step, Step::Log(_) | Step::NoLog(_) | Step::WaitLog { .. }))
+    {
+        return Err(
+            "a log check before the last shot (it would be timed into a segment; check after the last shot)"
+                .to_string(),
+        );
+    }
+    if !after
+        .iter()
+        .any(|step| matches!(step, Step::Log(_) | Step::WaitLog { .. }))
+    {
+        return Err(
+            "no `log` or `wait_log` step after the last shot (check in the log that the measured work ran)"
+                .to_string(),
+        );
     }
     generated(scene).map(drop)
 }
@@ -208,16 +235,23 @@ mod tests {
         assert!(values(&scene, &unopened, None).is_err());
     }
 
+    /// 終わりの絵のあとの、ログの確かめ
+    const CHECK: &str = "[[step]]\nlog = \"file.opened\"\n";
+
     #[test]
     fn a_case_needs_shots_with_distinct_names_and_readable_inputs() {
-        assert!(check_case(&scene(STEPS)).is_ok());
+        assert!(check_case(&scene(&format!("{STEPS}{CHECK}"))).is_ok());
         assert!(check_case(&scene("[[step]]\nkeys = \"G\"\n")).is_err());
-        let twice = "[[step]]\nshot = \"a\"\n[[step]]\nshot = \"a\"\n";
-        assert!(check_case(&scene(twice)).unwrap_err().contains("two shots"));
-        assert!(check_case(&scene("[[step]]\nshot = \"open\"\n")).is_err());
+        let twice = format!("[[step]]\nshot = \"a\"\n[[step]]\nshot = \"a\"\n{CHECK}");
+        assert!(
+            check_case(&scene(&twice))
+                .unwrap_err()
+                .contains("two shots")
+        );
+        assert!(check_case(&scene(&format!("[[step]]\nshot = \"open\"\n{CHECK}"))).is_err());
         let input = |source: &str| {
             scene(&format!(
-                "[[file]]\nname = \"big.txt\"\nsource = \"{source}\"\n[[step]]\nshot = \"a\"\n"
+                "[[file]]\nname = \"big.txt\"\nsource = \"{source}\"\n[[step]]\nshot = \"a\"\n{CHECK}"
             ))
         };
         assert!(check_case(&input("gen/log-10m.txt")).is_ok());
@@ -226,6 +260,32 @@ mod tests {
         assert_eq!(
             generated(&input("gen/log-10m.txt")).unwrap(),
             [GenSpec::parse("log-10m.txt").unwrap()]
+        );
+    }
+
+    /// 測った操作が走ったことを、終わりの絵のあとでログで確かめる（ない・`no_log` だけ・終わりの絵の前にあるのは誤り）
+    #[test]
+    fn a_case_checks_the_log_after_its_last_shot() {
+        let case = |steps: &str| check_case(&scene(&format!("[[step]]\nshot = \"a\"\n{steps}")));
+        assert!(case(CHECK).is_ok());
+        assert!(case("[[step]]\nwait_log = \"file.saved\"\n").is_ok());
+        assert!(
+            case("[[step]]\nshot = \"b\"\n[[step]]\nallow_log = \"x\"\n[[step]]\nlog = \"a\"\n")
+                .is_ok()
+        );
+        assert!(case("").unwrap_err().contains("no `log`"));
+        assert!(
+            case("[[step]]\nno_log = \"notice.shown\"\n")
+                .unwrap_err()
+                .contains("no `log`")
+        );
+        let before = format!("{CHECK}[[step]]\nshot = \"b\"\n{CHECK}");
+        assert!(case(&before).unwrap_err().contains("before the last shot"));
+        let no_log_before = format!("[[step]]\nno_log = \"x\"\n[[step]]\nshot = \"b\"\n{CHECK}");
+        assert!(
+            case(&no_log_before)
+                .unwrap_err()
+                .contains("before the last shot")
         );
     }
 

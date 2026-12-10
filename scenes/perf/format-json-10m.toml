@@ -3,7 +3,7 @@
 # char = 1 字・save = :w
 about = "改行のない 10 MiB の 1 行の JSON を整形し、そのあとの移動・1 字の入力・保存を測る"
 open = ["sample.json"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -69,3 +69,36 @@ keys = ":w<CR>"
 
 [[step]]
 shot = "save"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# j はログに出ない。1 字は、打つモードの入力でエディタコンポーネントの選択が動いた行で見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "ex.ran name=e!"
+
+[[step]]
+log = "external_change.reloaded_as"
+
+[[step]]
+no_log = "file.open_asked"
+
+[[step]]
+log = "palette.chose kind=command id=edit.format_json"
+
+[[step]]
+no_log = "document.reformat_asked"
+
+[[step]]
+log = "selection.changed_outside_vim"
+
+[[step]]
+log = "ex.ran name=w"
+
+[[step]]
+log = "file.saved name=sample.json"
+
+[[step]]
+no_log = "notice.shown kind=error"

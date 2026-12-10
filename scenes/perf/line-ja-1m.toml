@@ -2,7 +2,7 @@
 # 区切り: char = 1 字・undo。開くまでは open に入る
 about = "日本語まじりの 1,000,000 バイトの 1 行で、1 字の入力・取り消しを測る"
 open = ["line.json"]
-log_level = "info"
+log_level = "debug"
 timeout = 120
 config = '''
 [ui]
@@ -27,3 +27,18 @@ keys = "u"
 
 [[step]]
 shot = "undo"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# u はログに出ない。1 字は、打つモードの入力でエディタコンポーネントの選択が動いた行で見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=line.json"
+
+[[step]]
+log = "selection.changed_outside_vim"
+
+[[step]]
+no_log = "notice.shown kind=error"

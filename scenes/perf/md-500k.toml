@@ -3,7 +3,7 @@
 # 区切り: parse = 開いたあと色が付くまで・char = 1 字と解析し直し・undo = 取り消しと解析し直し
 about = "500,000 バイトの Markdownで、色が付くまで・1 字の入力・取り消しを測る"
 open = ["code.md"]
-log_level = "info"
+log_level = "debug"
 timeout = 120
 config = '''
 [ui]
@@ -40,3 +40,18 @@ wait = 200
 
 [[step]]
 shot = "undo"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# 色付けと u はログに出ない。1 字は、打つモードの入力でエディタコンポーネントの選択が動いた行で見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=code.md"
+
+[[step]]
+log = "selection.changed_outside_vim"
+
+[[step]]
+no_log = "notice.shown kind=error"

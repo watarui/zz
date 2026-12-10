@@ -2,7 +2,7 @@
 # 区切り: sort = J 列で並べ替え・filter = K 列が CARD の行に絞り込み・to-text = 絞り込みを解いてテキストへ切り替え
 about = "10 MiB の CSV を表で開き、並べ替え・絞り込み・テキストへの切り替えを測る"
 open = ["orders.csv"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -61,3 +61,24 @@ keys.mac = "<C-D-t>"
 
 [[step]]
 shot = "to-text"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# 絞り込みはログに出ないので、絵で見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=orders.csv"
+
+[[step]]
+log = "palette.chose kind=command id=table.open_sort"
+
+[[step]]
+log = 'notice.shown kind=info template="Sorted by {}"'
+
+[[step]]
+log = "document.handled SetOption(Table, Flip)"
+
+[[step]]
+no_log = "notice.shown kind=error"

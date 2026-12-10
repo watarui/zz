@@ -3,7 +3,7 @@
 # 区切り: next-change = 次の変更へ 3 回・split = 左右に並べる
 about = "10 MiB のテキストの対を差分のタブで開き、次の変更への移動・並べ方の切り替えを測る"
 open = ["--diff", "old.txt", "new.txt"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -40,3 +40,21 @@ keys = "<CR>"
 
 [[step]]
 shot = "split"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# ]c はログに出ない
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "diff.opened old=file"
+
+[[step]]
+log = "diff.computed"
+
+[[step]]
+log = "palette.chose kind=command id=diff.toggle_layout"
+
+[[step]]
+no_log = "notice.shown kind=error"

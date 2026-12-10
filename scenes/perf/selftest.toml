@@ -4,7 +4,7 @@
 # 速いことがある）
 about = "時間を測る道具の確かめ: 行の多いテキストで、全体の置き換えと :g を行う"
 open = ["big.txt"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -35,3 +35,24 @@ keys = ":g/DEBUG/d<CR>"
 
 [[step]]
 shot = "global"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# u はログに出ない
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "ex.ran name=s"
+
+[[step]]
+log = 'notice.shown kind=info shape="Substitutions'
+
+[[step]]
+log = "ex.ran name=g"
+
+[[step]]
+log = "notice.shown kind=info shape=FewerLines"
+
+[[step]]
+no_log = "notice.shown kind=error"

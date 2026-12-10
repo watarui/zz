@@ -3,7 +3,7 @@
 # 区切り: j・blink = 600 ms × 10・G
 about = "行の多い 100 MiB のテキストで、カーソルの点滅の間の描き直しを測る"
 open = ["big.txt"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -61,3 +61,15 @@ keys = "G"
 
 [[step]]
 shot = "G"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# j・G と点滅はログに出ないので、設定（点滅の形）が読めたことと、開いたことだけを見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=big.txt"
+
+[[step]]
+no_log = "notice.shown kind=error"

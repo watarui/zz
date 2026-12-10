@@ -2,7 +2,7 @@
 # 区切り: char = 1 字・undo・G。開くまでは open に入る
 about = "20 MiB の Markdown で、1 字の入力・取り消し・終わりへの移動を測る"
 open = ["doc.md"]
-log_level = "info"
+log_level = "debug"
 timeout = 300
 config = '''
 [ui]
@@ -33,3 +33,18 @@ keys = "G"
 
 [[step]]
 shot = "G"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# u・G はログに出ない。1 字は、打つモードの入力でエディタコンポーネントの選択が動いた行で見る
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=doc.md"
+
+[[step]]
+log = "selection.changed_outside_vim"
+
+[[step]]
+no_log = "notice.shown kind=error"

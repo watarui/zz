@@ -2,7 +2,7 @@
 # 区切り: G・find-first = 検索バーの 1 字目・find-enter = 残りの字と Enter・substitute = :%s・save = :w
 about = "行の多い 100 MiB のテキストで、終わりへの移動・検索バー・:%s・保存を測る"
 open = ["big.txt"]
-log_level = "info"
+log_level = "debug"
 timeout = 600
 config = '''
 [ui]
@@ -51,3 +51,33 @@ keys = ":w<CR>"
 
 [[step]]
 shot = "save"
+
+# 測った操作が走ったことを、ログで確かめる（区切りの時間に入れないよう、終わりの絵のあとで見る）。
+# G はログに出ない
+
+[[step]]
+log = "config.loaded problems=0"
+
+[[step]]
+log = "file.opened name=big.txt"
+
+[[step]]
+log = "find_bar.opened focus=search"
+
+[[step]]
+log = "find_bar.match_selected"
+
+[[step]]
+log = "ex.ran name=s"
+
+[[step]]
+log = 'notice.shown kind=info shape="Substitutions'
+
+[[step]]
+log = "ex.ran name=w"
+
+[[step]]
+log = "file.saved name=big.txt"
+
+[[step]]
+no_log = "notice.shown kind=error"
