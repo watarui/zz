@@ -1236,13 +1236,20 @@ impl Document {
     /// （Markdown なら `.md`。拡張子のない言語とプレーンテキストは `.txt`）を付ける。
     /// タイトルの中のパスの区切り（`/` など）は `-` にする: 区切りが残ると、Linux の保存のダイアログは
     /// 名前をフォルダの下のパスとして返し、無いフォルダに書こうとして保存できない（macOS のダイアログは
-    /// 名前の中の `/` を `:` にして書くので起きない）
+    /// 名前の中の `/` を `:` にして書くので起きない）。
+    ///
+    /// 機微なタブは、ファイルの名前もタイトル（本文の 1 行目）も渡さず、決まった名前（`Untitled` に言語の拡張子）に
+    /// する。候補はダイアログ（Linux はポータルという別のプロセス）へ渡るため
     #[must_use]
     pub fn suggested_name<T: TextSource + ?Sized>(
         &self,
         text: &T,
         language: crate::i18n::UiLanguage,
     ) -> String {
+        let extension = self.language.usual_extension().unwrap_or("txt");
+        if self.is_sensitive() {
+            return format!("{}.{extension}", TabName::Untitled.render(language));
+        }
         if let Some(name) = self.path().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
@@ -1252,7 +1259,6 @@ impl Document {
             .chars()
             .map(|c| if std::path::is_separator(c) { '-' } else { c })
             .collect();
-        let extension = self.language.usual_extension().unwrap_or("txt");
         format!("{title}.{extension}")
     }
 

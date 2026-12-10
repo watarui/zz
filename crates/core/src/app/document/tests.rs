@@ -1363,6 +1363,27 @@ fn suggested_name_takes_the_extension_of_the_language() {
     assert_eq!(suggest("Plain Text"), "notes.txt");
 }
 
+/// 機微なタブの保存先の名前の候補は、本文の 1 行目もファイルの名前も使わず、決まった名前に言語の拡張子（訳す）
+#[test]
+fn a_sensitive_tab_suggests_a_fixed_name() {
+    use crate::i18n::UiLanguage as Ui;
+    let mut untitled = Document::untitled();
+    untitled.language = sample_secret(true);
+    let text = StringText::new("ZZSECRET first line");
+    assert_eq!(untitled.suggested_name(&text, Ui::En), "Untitled.zzsecret");
+    assert_eq!(
+        untitled.suggested_name(&text, Ui::Ja),
+        format!("{}.zzsecret", crate::i18n::translate(Ui::Ja, "Untitled"))
+    );
+    let file = sensitive_file();
+    assert_eq!(file.suggested_name(&text, Ui::En), "Untitled.zzsecret");
+    untitled.language = sample_secret(false);
+    assert_eq!(
+        untitled.suggested_name(&text, Ui::En),
+        "ZZSECRET first line.zzsecret"
+    );
+}
+
 /// 空の無題のタブのタイトルだけを訳す。本文の行は同じ文字列でも訳さない
 #[test]
 fn only_the_untitled_title_is_translated() {
