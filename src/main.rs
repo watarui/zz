@@ -74,6 +74,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOptions, px, size};
 use smol::channel::Receiver;
 
+use zz_core::app::setup::{self, SetupOrigin};
 use zz_core::cli::handoff::Handoff;
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
 use zz_core::i18n::UiLanguage;
@@ -238,7 +239,8 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
             problems,
             launch,
             session,
-        } = Startup::prepare(&requests, cx);
+            offer_setup,
+        } = Startup::prepare(&requests, FirstRun::Detect, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
             // Linux のデスクトップが zz.desktop とアイコンを結びつけるための名前
@@ -255,6 +257,10 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
                 // 読めないファイルは知らせて飛ばす
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                     eprintln!("zz: {}", i18n::render(&failure));
+                }
+                // 初めての起動: 開いたファイルの上に、初期設定の 1 つ目のパレットを出す
+                if offer_setup {
+                    workspace.start_setup(SetupOrigin::FirstRun, window, cx);
                 }
                 Workspace::receive_handoffs(arrivals, window, cx);
                 workspace
@@ -278,15 +284,64 @@ struct Startup {
     problems: Vec<zz_core::i18n::Message>,
     launch: Launch,
     session: Option<session::Session>,
+    /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初めての起動のときだけ）
+    offer_setup: bool,
+}
+
+/// 初めての起動（起動の前に設定ファイルがなかった）を、どう扱うか
+enum FirstRun {
+    /// 設定ファイルがなかったら初めての起動として扱い、OS の言語を読む（ふつうの起動）
+    Detect,
+    /// 設定ファイルがなかったら初めての起動として扱い、OS の言語はこの値とする（場面が頼んだとき。流した機械の
+    /// 言語で絵が変わらないように）
+    #[cfg(feature = "scene-player")]
+    Pretend(String),
+    /// 初めての起動として扱わない（場面の既定。設定を書いていない場面に、初期設定を出さない）
+    #[cfg(feature = "scene-player")]
+    Never,
+}
+
+impl FirstRun {
+    /// 設定ファイルがなかった起動を、初めての起動として扱うか
+    const fn applies(&self) -> bool {
+        match self {
+            Self::Detect => true,
+            #[cfg(feature = "scene-player")]
+            Self::Pretend(_) => true,
+            #[cfg(feature = "scene-player")]
+            Self::Never => false,
+        }
+    }
+
+    /// OS の言語（分からなければ `None`）
+    fn os_locale(self, host: &dyn host::Host) -> Option<String> {
+        match self {
+            Self::Detect => host.os_locale(),
+            #[cfg(feature = "scene-player")]
+            Self::Pretend(locale) => Some(locale),
+            #[cfg(feature = "scene-player")]
+            Self::Never => None,
+        }
+    }
 }
 
 impl Startup {
-    /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）
-    fn prepare(requests: &[Request], cx: &mut App) -> Self {
+    /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）。
+    ///
+    /// 初めての起動（起動の前に設定ファイルがなかった）なら、ひな形を書いたあと、最初の値（OS の言語が日本語なら
+    /// 表示を日本語に・キーは「ふつうのキー」に）を書いてから読む。初期設定を選ばずに閉じても、その値で始まる
+    fn prepare(requests: &[Request], first_run: FirstRun, cx: &mut App) -> Self {
         shortcuts::bind(cx);
         let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
+        // ひな形を書く前に見る（設定フォルダが決まらないときも「ない」になるので、書けたことと合わせて見る）
+        let config_existed = host.config_modified().is_some();
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = host.ensure_config();
+        let first_run = (!config_existed && created.is_ok() && first_run.applies())
+            .then(|| first_run.os_locale(host.as_ref()));
+        if let Some(os_locale) = &first_run {
+            seed_config(host.as_ref(), os_locale.as_deref());
+        }
         // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
         let loaded = host.load_config();
         let unusable = loaded.unusable_reason();
@@ -317,6 +372,30 @@ impl Startup {
             problems,
             launch,
             session,
+            offer_setup: first_run.is_some() && setup::offers(config_existed, launch),
         }
     }
+}
+
+/// 初めての起動で、ひな形を書いたばかりの設定ファイルに、最初の値を書く（言語とキー。OS の言語そのものは
+/// ログに書かず、決めた値だけを書く）。書けなくても動く（ひな形の値で始まる）
+fn seed_config(host: &dyn host::Host, os_locale: Option<&str>) {
+    let choices = setup::seed(os_locale).choices();
+    for choice in &choices {
+        let setup::SettingKey { section, key } = choice.key();
+        let written = match section {
+            Some(section) => host.set_config_string(section, key, choice.value()),
+            None => host.set_config_root_string(key, choice.value()),
+        };
+        if written.is_err() {
+            log::warn!("setup.seed_failed key={key}");
+            return;
+        }
+    }
+    let [language, keymap] = &choices;
+    log::info!(
+        "setup.seeded language={} keymap={}",
+        language.value(),
+        keymap.value()
+    );
 }

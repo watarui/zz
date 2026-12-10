@@ -138,6 +138,9 @@ fn head(out: &mut String, scene: &Scene) {
     if scene.size != DEFAULT_SIZE {
         line(out, "size", &pair(scene.size));
     }
+    if let Some(locale) = &scene.first_run {
+        line(out, "first_run", &basic(locale));
+    }
     if scene.log_level != DEFAULT_LOG_LEVEL {
         line(out, "log_level", &basic(&scene.log_level));
     }

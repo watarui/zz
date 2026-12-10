@@ -63,6 +63,8 @@ percent-encoding = "2.3.2"
 # 動作確認の場面（scenes/*.toml）を読み書きする。`scene-player` の feature では場面を流し、ふつうのビルドでは
 # 入力の記録が、記録した入力を場面に畳んで書く
 zz-scene = { path = "crates/scene" }
+# OS の言語を読む（初めての起動で、表示の言語を日本語で始めるかを決める。GPUI の依存にある版）
+sys-locale = "0.3.2"
 
 [features]
 # 画面を出さずに場面を流して絵を撮る入口（`cargo xtask shot` が付けて作る。配布物には入れない）。

@@ -50,6 +50,10 @@ pub struct Scene {
     pub size: [u32; 2],
     /// zz の設定ファイル（`config.toml`）の中身。`None` なら作らない
     pub config: Option<String>,
+    /// 初めての起動（起動の前に設定ファイルがない）として流すなら、OS の言語のふり（`ja-JP`・`en-US` など）。
+    /// 書いた場面だけ、初めての起動の動き（設定ファイルの最初の値・初期設定）が出る。`config` とは一緒に書けない。
+    /// 流した機械の言語で絵が変わらないよう、OS の言語は読まずにこの値を使う
+    pub first_run: Option<String>,
     /// `ZZ_LOG` に入れる細かさ
     pub log_level: String,
     /// ログに 1 度も出てはならない文字列（目印。場面の終わりにログ全体を見て、含む行が 1 つでもあれば落とす:
@@ -84,6 +88,7 @@ impl Scene {
             about,
             size: DEFAULT_SIZE,
             config: None,
+            first_run: None,
             log_level: DEFAULT_LOG_LEVEL.to_string(),
             never_log: Vec::new(),
             never_kept: Vec::new(),
@@ -439,6 +444,7 @@ struct RawScene {
     about: String,
     size: Option<[u32; 2]>,
     config: Option<String>,
+    first_run: Option<String>,
     log_level: Option<String>,
     #[serde(default)]
     never_log: Vec<String>,
@@ -700,6 +706,15 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             "`kept` needs a mark and the heads of the files that keep it (none empty)".to_string(),
         );
     }
+    if raw.first_run.as_deref() == Some("") {
+        return Err("`first_run` needs the name of a locale (like \"ja-JP\")".to_string());
+    }
+    if raw.first_run.is_some() && raw.config.is_some() {
+        return Err(
+            "`first_run` and `config` cannot be used together (a first run has no settings file)"
+                .to_string(),
+        );
+    }
     let files = raw
         .file
         .into_iter()
@@ -716,6 +731,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
         about: raw.about,
         size,
         config: raw.config,
+        first_run: raw.first_run,
         log_level: raw
             .log_level
             .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
@@ -1082,6 +1098,7 @@ resize = [400, 600]
         let scene = parse("about = \"x\"").unwrap();
         assert_eq!(scene.size, DEFAULT_SIZE);
         assert_eq!(scene.config, None);
+        assert_eq!(scene.first_run, None);
         assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
         assert_eq!(scene.never_log, Vec::<String>::new());
         assert_eq!(scene.never_kept, Vec::<String>::new());
@@ -1098,6 +1115,16 @@ resize = [400, 600]
         assert!(parse("about = \"x\"\n[[step]]\nkey = \"G\"").is_err());
         // about がない
         assert!(parse("size = [1, 2]").is_err());
+        // 初めての起動は、設定ファイルと一緒に書けない・言語の名前が要る
+        assert_eq!(
+            parse("about = \"x\"\nfirst_run = \"ja-JP\"")
+                .unwrap()
+                .first_run
+                .as_deref(),
+            Some("ja-JP")
+        );
+        assert!(parse("about = \"x\"\nfirst_run = \"ja-JP\"\nconfig = \"\"").is_err());
+        assert!(parse("about = \"x\"\nfirst_run = \"\"").is_err());
         // 1 つの手順に動作が 2 つ・0 こ
         let two = parse("about = \"x\"\n[[step]]\nkeys = \"G\"\nshot = \"a\"").unwrap_err();
         assert!(two.contains("step 1"), "{two}");

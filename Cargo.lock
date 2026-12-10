@@ -9904,6 +9904,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smol",
+ "sys-locale",
  "tree-sitter-nix",
  "zz-core",
  "zz-scene",

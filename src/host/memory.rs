@@ -821,6 +821,11 @@ impl Host for MemoryHost {
         Ok(())
     }
 
+    /// 分からない（初めての起動の値は、Core のテストと場面で見る）
+    fn os_locale(&self) -> Option<String> {
+        None
+    }
+
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {
         if *lock(&self.session_unwritable) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));

@@ -134,6 +134,9 @@ pub trait Host: Send + Sync {
     /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える
     fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String>;
 
+    /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
+    fn os_locale(&self) -> Option<String>;
+
     /// タブの並びと無題のタブを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
@@ -385,6 +388,10 @@ impl Host for Disk {
 
     fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
         crate::config_file::set_root_string(key, value)
+    }
+
+    fn os_locale(&self) -> Option<String> {
+        sys_locale::get_locale()
     }
 
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {

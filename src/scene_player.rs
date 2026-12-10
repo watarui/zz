@@ -516,7 +516,12 @@ impl Player {
             crate::highlight::register_grammars();
             // ふつうの起動と同じ所で、止まりの見張りを起こす（場面の再生では本物の時間で見る）
             let heartbeat = crate::instrument::watchdog::start_for_scene(cx);
-            (heartbeat, super::Startup::prepare(requests, cx))
+            // 初めての起動として流すのは、場面が頼んだときだけ（OS の言語は、場面に書いた値）
+            let first_run = scene
+                .first_run
+                .clone()
+                .map_or(super::FirstRun::Never, super::FirstRun::Pretend);
+            (heartbeat, super::Startup::prepare(requests, first_run, cx))
         });
         let [width, height] = scene.size.map(|side| logical(f64::from(side)));
         let requests = requests.to_vec();
@@ -529,12 +534,20 @@ impl Player {
                     problems,
                     launch,
                     session,
+                    offer_setup,
                 } = startup;
                 let workspace = cx.new(|cx| {
                     let mut workspace =
                         Workspace::new(config, session, launch, &problems, host, window, cx);
                     for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                         eprintln!("zz: {failure}");
+                    }
+                    if offer_setup {
+                        workspace.start_setup(
+                            zz_core::app::setup::SetupOrigin::FirstRun,
+                            window,
+                            cx,
+                        );
                     }
                     workspace
                 });
