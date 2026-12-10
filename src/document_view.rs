@@ -28,6 +28,7 @@
 //! | `status_bar` `status_menus` `git_menu` `command_line` | ステータスバーと、そこに出すメニューとコマンドライン |
 //! | `notices` | ステータスバーに一時的に出す知らせ（重さと、消すタイマー） |
 //! | `cursor` `selection_corners` `invisibles` `diff_listing` | 本文に重ねて描くもの（カーソル・選択の角・不可視文字・差分の印。差分の一覧は `Body::DiffListing`） |
+//! | `change_marks` | 行番号の左の帯に出す変更箇所の印（足した・変えた・消した行） |
 //! | `label_jump` | 2 文字で跳ぶ（`gs`）の一致と札を本文に重ねて描く。テキストが変わった・タブがフォーカスを失ったら跳ぶ途中をやめる |
 //! | `key_guide` | キーガイド（続きのキーを待ったまま間が空いたら、ステータスバーのすぐ上に出す帯） |
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
@@ -38,6 +39,7 @@
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
 mod body_menu;
+mod change_marks;
 mod command_line;
 pub(super) mod cursor;
 mod diff_listing;
@@ -114,6 +116,7 @@ use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
+use change_marks::ChangeMarksView;
 use cursor::Blink;
 use editor::editor_background;
 use find_bar::FindBarView;
@@ -223,6 +226,8 @@ pub struct DocumentView {
     cursor: Blink,
     /// エディタコンポーネントが描かない不可視文字
     invisibles: InvisibleMarks,
+    /// 行番号の左の帯に出す変更箇所の印
+    change_marks: ChangeMarksView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
@@ -363,6 +368,11 @@ impl DocumentView {
             selection: SelectionWatch::default(),
             cursor: Blink::new(cx.background_executor().now()),
             invisibles: InvisibleMarks::new(&state, cx),
+            change_marks: ChangeMarksView::new(
+                &state,
+                document.location(),
+                state.read(cx).text().len(),
+            ),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
             notices: Notices::default(),

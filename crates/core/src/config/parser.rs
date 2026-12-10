@@ -181,6 +181,7 @@ fn read_editor(r: &mut Reader, t: &Table, editor: &mut EditorConfig) {
     r.field(t, "editor.tab_width", &mut editor.tab_width, tab_width);
     r.field(t, "editor.soft_wrap", &mut editor.soft_wrap, boolean);
     r.field(t, "editor.line_numbers", &mut editor.line_numbers, boolean);
+    r.field(t, "editor.change_marks", &mut editor.change_marks, boolean);
     r.field(
         t,
         "editor.highlight_current_line",
@@ -708,10 +709,12 @@ blinking = "smooth"
     #[test]
     fn line_number_and_invisibles_settings() {
         assert!(AppConfig::default().editor.line_numbers);
+        assert!(AppConfig::default().editor.change_marks);
         let outcome = parse(
             r##"
 [editor]
 line_numbers = false
+change_marks = false
 
 [invisibles]
 newline = false
@@ -725,6 +728,7 @@ color = "#808080"
         .unwrap();
         assert_eq!(outcome.warnings, []);
         assert!(!outcome.config.editor.line_numbers);
+        assert!(!outcome.config.editor.change_marks);
         assert_eq!(
             outcome.config.invisibles,
             InvisiblesConfig {

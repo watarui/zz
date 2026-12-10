@@ -403,6 +403,9 @@ impl DocumentView {
         self.sync_preview(window, cx);
         self.sync_table(window, cx);
         self.sync_preview(window, cx);
+        // 帯の場所は、本文の種類が決まってから合わせる（差分の一覧には帯を置かない）
+        self.change_marks
+            .place(self.config.editor.change_marks, &self.body, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

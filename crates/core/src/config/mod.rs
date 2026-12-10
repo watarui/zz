@@ -250,6 +250,10 @@ impl Default for PaletteConfig {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定ファイルの独立した ON / OFF の項目をそのまま持つ"
+)]
 pub struct EditorConfig {
     /// `None` なら OS が等幅に選ぶフォント（[`system_font`]。使えなければエディタコンポーネントの既定のフォント）
     pub font_family: Option<FontFamilies>,
@@ -263,6 +267,8 @@ pub struct EditorConfig {
     pub soft_wrap: bool,
     /// 行番号を表示するか
     pub line_numbers: bool,
+    /// 行番号の左に変更箇所の印（足した・変えた・消した行）を出すか
+    pub change_marks: bool,
     /// カーソルのある行の背景に色を付けるか
     pub highlight_current_line: bool,
 }
@@ -277,6 +283,7 @@ impl Default for EditorConfig {
             tab_width: TabWidth::DEFAULT,
             soft_wrap: true,
             line_numbers: true,
+            change_marks: true,
             highlight_current_line: true,
         }
     }

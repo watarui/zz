@@ -9,6 +9,7 @@
 mod against_core;
 mod base_folder;
 mod body_menu;
+mod change_marks;
 mod clipboard_keys;
 mod column_colors;
 mod current_match;
