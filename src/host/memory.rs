@@ -18,7 +18,7 @@ use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
 use super::{Host, HostFuture, Reveal};
-use crate::config_file::Loaded;
+use crate::config_file::{ConfigFile, Creation, Loaded};
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -32,9 +32,9 @@ pub struct PersistedSession {
     pub selected: Option<u128>,
 }
 
-/// 設定ファイル。更新日時の代わりに、書き換えた回数を持つ
+/// 試験用の土台が覚えている設定ファイル。更新日時の代わりに、書き換えた回数を持つ
 #[derive(Default)]
-struct ConfigFile {
+struct ConfigState {
     /// 中身（`None` はファイルがない）
     text: Option<String>,
     revision: u64,
@@ -102,7 +102,7 @@ pub struct MemoryHost {
     /// 入力の記録を書き出せない（データフォルダに書けない）
     recordings_unwritable: Mutex<bool>,
     /// 設定ファイル
-    config: Mutex<ConfigFile>,
+    config: Mutex<ConfigState>,
     /// 設定ファイルへの書き込み（節・キー・値。いちばん上のキーは、節が空）
     config_writes: Mutex<Vec<(String, String, String)>>,
     /// 設定ファイルへ書いた回数（いくつの値をまとめても 1 回）
@@ -822,17 +822,25 @@ impl Host for MemoryHost {
         Vec::new()
     }
 
-    /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いてその場所を返す
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
+    /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いて
+    /// その場所を返す。本物と同じく、作れたのは「まだなかった」ときだけ
+    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message> {
         let (path, exists) = {
             let config = lock(&self.config);
             (config.path.clone(), config.text.is_some())
         };
         let path = path.ok_or(zz_core::i18n::Message::from("no settings file in tests"))?;
-        if !exists {
-            self.write_config(zz_core::config::TEMPLATE);
+        if exists {
+            return Ok(ConfigFile {
+                path,
+                creation: Creation::Existed,
+            });
         }
-        Ok(path)
+        self.write_config(zz_core::config::TEMPLATE);
+        Ok(ConfigFile {
+            path,
+            creation: Creation::Created,
+        })
     }
 
     fn config_path(&self) -> Option<PathBuf> {

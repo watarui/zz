@@ -27,7 +27,7 @@ use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
-use crate::config_file::Loaded;
+use crate::config_file::{ConfigFile, Loaded};
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -127,8 +127,9 @@ pub trait Host: Send + Sync {
     /// 設定フォルダのテーマと言語の定義ファイルを読み直す（設定を読み直したとき）。返すのは知らせること
     fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message>;
 
-    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message>;
+    /// 設定ファイルがなければひな形を書く。設定ファイルの場所と、自分が作れたか（= 初めての起動か）を返す
+    /// （書けなければ知らせる文）
+    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message>;
 
     /// 設定ファイルの場所（作らない。ファイルはないこともある）。決まらなければ（HOME がない）`None`
     fn config_path(&self) -> Option<PathBuf>;
@@ -386,7 +387,7 @@ impl Host for Disk {
         problems
     }
 
-    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
+    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message> {
         crate::config_file::ensure()
     }
 
