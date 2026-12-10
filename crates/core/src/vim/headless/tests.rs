@@ -286,6 +286,58 @@ fn insert_up_and_down_cut_the_undo_step_and_the_repeat() {
     assert_eq!(stayed.text.as_str(), "abc\nxyz");
 }
 
+/// コマンドラインでは、Ctrl の付いた文字を文字として入れない。`Ctrl-C` `Ctrl-[` は閉じ、`Ctrl-H` は 1 文字
+/// （空なら閉じる）、`Ctrl-U` は全部、`Ctrl-W` は語を消す。残る入力と閉じたかは、Neovim の `:` の行で同じキーを
+/// 打ったものと同じ（`None` は閉じた）。Vim にも消したあとの入力を知らせる
+#[test]
+fn control_keys_on_the_command_line_edit_it_like_neovim() {
+    for (typed, left) in [
+        ("abc def<C-w>", Some("abc ")),
+        ("abc def  <C-w>", Some("abc ")),
+        ("abc.def<C-w>", Some("abc.")),
+        ("abc..<C-w>", Some("abc")),
+        ("x.<C-w>", Some("x")),
+        ("a_b<C-w>", Some("")),
+        ("abcあいう<C-w>", Some("abc")),
+        ("あいう漢字<C-w>", Some("あいう")),
+        ("abc\u{3000}def<C-w>", Some("abc\u{3000}")),
+        ("abc \u{3000}<C-w>", Some("abc")),
+        ("abc\u{3000} <C-w>", Some("abc")),
+        ("a b<C-w><C-w>", Some("")),
+        ("<C-w>", Some("")),
+        ("abc<C-u>", Some("")),
+        ("ab  <C-u>", Some("")),
+        ("<C-u>", Some("")),
+        ("abc<C-h>", Some("ab")),
+        ("<C-h>", None),
+        ("a<C-h><C-h>", None),
+        ("ab<C-w><C-h>", None),
+        ("ab<C-u><BS>", None),
+        ("abc<C-c>", None),
+        ("abc<C-[>", None),
+        ("abc<C-x>", Some("abc")),
+    ] {
+        let mut editor = editor("abc\n");
+        keys(&mut editor, ":");
+        keys(&mut editor, typed);
+        let open = editor.mode() == ModeKind::CommandLine;
+        assert_eq!(open.then_some(editor.typed_command.as_str()), left, "{typed}");
+        let told = editor.vim.command_line().map(|(_, text)| text);
+        assert_eq!(told, left, "{typed}");
+    }
+    // 受けない Ctrl の文字は、だれも受けない
+    let mut editor = editor("abc\n");
+    assert_eq!(
+        keys(&mut editor, ":a<C-x><C-w>"),
+        [
+            Taken::Vim,
+            Taken::CommandLine,
+            Taken::Nobody,
+            Taken::CommandLine
+        ]
+    );
+}
+
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）
 #[test]
 fn grapheme_wrap_counts_tabs_with_its_width() {

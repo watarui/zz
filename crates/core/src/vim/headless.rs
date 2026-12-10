@@ -1,8 +1,8 @@
 //! 画面のないエディタ: Vim の依頼（[`VimEffect`]）を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 //!
 //! GUI ではエディタコンポーネントと Shell の解釈器がする仕事を、GPUI を使わずにする。テキストは
-//! [`EditableText`] 越しに書き換えるので、テストは [`StringText`](crate::text::StringText)、ターミナル版は
-//! Rope で持てる。テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
+//! [`EditableText`] 越しに書き換えるので、テストは [`StringText`]、ターミナル版は Rope で持てる。テストの道具
+//! （`vim::harness`）は、これをテストの書き方で包んで使う。
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
 //! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
-use crate::text::{EditableText, floor_char_boundary};
+use crate::text::{EditableText, StringText, floor_char_boundary};
 
 mod screen;
 #[cfg(test)]
@@ -124,6 +124,24 @@ impl ScreenRows for GraphemeWrap {
     }
 }
 
+/// コマンドラインの `Ctrl-W` で残す長さ: 後ろの ASCII の空白を飛ばし、その前の同じ種類の文字の並びを消す（Neovim の
+/// `:` の行と同じ。種類は単語の移動と同じ `CharClass` で、全角の空白も空白の種類）
+fn word_erased(typed: &str) -> usize {
+    let source = StringText::new(typed);
+    let text = VimText::new(&source);
+    let mut end = typed
+        .trim_end_matches(|ch: char| ch.is_ascii_whitespace())
+        .len();
+    if end == 0 {
+        return 0;
+    }
+    let class = text.class(text.previous(end));
+    while end > 0 && text.class(text.previous(end)) == class {
+        end = text.previous(end);
+    }
+    end
+}
+
 impl<T: EditableText> HeadlessEditor<T> {
     /// Normal モードで、カーソルを `cursor` に置いて始める
     #[must_use]
@@ -217,9 +235,9 @@ impl<T: EditableText> HeadlessEditor<T> {
         let KeyInput { key, modifier, .. } = input;
         if self.mode() == ModeKind::CommandLine {
             let (mut requests, mut uses) = (Vec::new(), Vec::new());
-            self.type_in_command_line(key, &mut requests, &mut uses);
+            let taken = self.type_in_command_line(key, modifier, &mut requests, &mut uses);
             return Pressed {
-                taken: Taken::CommandLine,
+                taken,
                 requests,
                 uses,
             };
@@ -333,15 +351,37 @@ impl<T: EditableText> HeadlessEditor<T> {
     }
 
     /// コマンドラインのモードで押したキー: 画面の側の入力欄と同じく、文字はためて打つたびに知らせ、
-    /// Enter で送り、Esc（と空での Backspace）で閉じる。当てなかった依頼と使った割り当ては `requests` と
-    /// `uses` に足す
+    /// Enter で送り、Esc（と空での Backspace）で閉じる。Ctrl の付いた文字は入れず、Neovim の `:` の行と同じく
+    /// `Ctrl-C` `Ctrl-[` で閉じ、`Ctrl-H` は Backspace、`Ctrl-U` は全部、`Ctrl-W` は語を消す（ほかの Ctrl の文字は
+    /// 受けない: [`Taken::Nobody`]）。当てなかった依頼と使った割り当ては `requests` と `uses` に足す
     fn type_in_command_line(
         &mut self,
         key: Key,
+        modifier: Modifier,
         requests: &mut Vec<VimEffect>,
         uses: &mut Vec<VimUse>,
-    ) {
+    ) -> Taken {
+        let control = modifier == Modifier::Control;
+        let key = match key {
+            Key::Char('c' | '[') if control => Key::Escape,
+            Key::Char('h') if control => Key::Backspace,
+            key => key,
+        };
         let handled = match key {
+            Key::Char(ch @ ('u' | 'w')) if control => {
+                let kept = if ch == 'u' {
+                    0
+                } else {
+                    word_erased(&self.typed_command)
+                };
+                if kept == self.typed_command.len() {
+                    return Taken::CommandLine;
+                }
+                self.typed_command.truncate(kept);
+                let typed = self.typed_command.clone();
+                self.handle(Event::CommandLineChanged(typed.as_str().into()))
+            }
+            Key::Char(_) if control => return Taken::Nobody,
             Key::Char(ch) => {
                 self.typed_command.push(ch);
                 let typed = self.typed_command.clone();
@@ -360,10 +400,11 @@ impl<T: EditableText> HeadlessEditor<T> {
                 self.typed_command.clear();
                 self.handle(Event::CommandLineCancelled)
             }
-            _ => return,
+            _ => return Taken::CommandLine,
         };
         requests.extend(handled.requests);
         uses.extend(handled.uses);
+        Taken::CommandLine
     }
 
     /// Vim に `event` を渡し、返った依頼を当てる（Shell と同じく、テキストを変える依頼の全部と、打つモードの間を
