@@ -27,7 +27,7 @@ use crate::document_view::Refusal;
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::{SessionTab, SessionText, TextFile, TextRef};
-use crate::test_support::{LogLine, capture_log};
+use crate::test_support::{LogLine, capture_log, keys};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
@@ -839,4 +839,97 @@ fn quitting_does_not_ask_about_a_sensitive_tab_kept_unread(cx: &mut TestAppConte
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert!(is_deferred(&workspace, cx, 2));
+}
+
+/// 選んでいるタブが機微か
+fn selected_is_sensitive(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).is_sensitive())
+    })
+}
+
+/// 言語のあるタブ（Markdown）を機微な定義に当たる名前で保存すると、今の言語によらず機微になる（機微が勝つ）:
+/// 保存していない変更があってもセッションに書かず、最近使ったファイルにも足さず、ウインドウの題も `zz` だけ
+#[gpui_kit::test]
+fn saving_a_tab_under_a_sensitive_name_makes_it_sensitive(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.md", "# a\nZZSECRET\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.md");
+    assert!(!selected_is_sensitive(&workspace, cx));
+    keys(cx, ":sav /s/b.zzsecret<enter>");
+    assert_eq!(
+        super::selected_path(&workspace, cx),
+        Some(PathBuf::from("/s/b.zzsecret"))
+    );
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert!(guard(&workspace, cx));
+    // 保存していない変更を足しても、本文もパスも書かない
+    keys(cx, "x");
+    wait_for_persist(cx);
+    let (ids, paths) = session_tabs(&host);
+    assert_eq!(ids, [1]);
+    assert!(paths.is_empty(), "{paths:?}");
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.md")]);
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("zz"));
+}
+
+/// 定義がなくてプレーンテキストで開いたタブも、あとから機微な定義を読めば機微になる（画面を作ったタブも、まだ
+/// 作っていないタブも）。最近使ったファイルから消え、開いているタブを書き出しても足し直さない
+#[gpui_kit::test]
+fn a_tab_opened_before_its_sensitive_definition_becomes_sensitive_on_reload(
+    cx: &mut TestAppContext,
+) {
+    // ほかのテストに響かないよう、このテストだけの名前と拡張子にする
+    let (name, extension) = ("Sample Late", "zzlate");
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/shown.zzlate", "ZZSECRET\n")
+            .with_file("/w/deferred.zzlate", "ZZSECRET\n"),
+    );
+    let restored = session(
+        vec![untitled(1, "memo"), super::file(2, "/w/deferred.zzlate")],
+        1,
+    );
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/shown.zzlate");
+    assert!(!selected_is_sensitive(&workspace, cx));
+    assert!(is_deferred(&workspace, cx, 2));
+    wait_for_persist(cx);
+    let mut ids = session_tabs(&host).0;
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 3, 4]);
+    assert!(host.recent().contains(&PathBuf::from("/w/shown.zzlate")));
+    crate::languages::keep_for_tests(definition(name, extension, true));
+    host.write_config("");
+    super::reload_settings(cx);
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert!(!is_deferred(&workspace, cx, 2));
+    assert!(guard(&workspace, cx));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 3]);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}
+
+/// 前の起動で定義を読めずにプレーンテキストのまま残ったタブも、パスが機微な定義に当たれば、戻したときに機微な
+/// タブとして開き、セッションから外す
+#[gpui_kit::test]
+fn a_restored_tab_whose_path_is_sensitive_is_opened_and_dropped(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default().with_file("/w/data.zzsecret", "ZZSECRET\n"));
+    let restored = session(
+        vec![untitled(1, "memo"), super::file(2, "/w/data.zzsecret")],
+        1,
+    );
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    assert!(!is_deferred(&workspace, cx, 2));
+    assert!(guard(&workspace, cx));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
 }

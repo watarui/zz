@@ -2259,6 +2259,97 @@ fn choosing_a_language_follows_its_sensitivity() {
     assert!(file.is_sensitive());
 }
 
+/// 保存した（`detected` は保存先から引いた言語）
+fn saved_as(path: &str, detected: Language) -> DocumentEvent {
+    DocumentEvent::Saved {
+        path: PathBuf::from(path).into(),
+        revision: revision(1),
+        encoding: TextEncoding::Utf8,
+        original_line_endings: None,
+        detected,
+        disk: None,
+    }
+}
+
+/// 機微が勝つ: 機微な定義に当たる名前で保存すると、言語のあるファイルのタブも、言語を選んだ無題のタブも、
+/// プレーンテキストのファイルのタブも機微になる。機微でない言語に当たる名前では、今までどおり変えない
+#[test]
+fn saving_under_a_sensitive_name_makes_any_tab_sensitive() {
+    let config = config();
+    let markdown_file = || {
+        let mut file = from_file(
+            "/tmp/a.md",
+            &loaded("# a\n", TextEncoding::Utf8, LineEnding::Lf),
+        );
+        file.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
+        file.handle(edited(1), &config);
+        file
+    };
+    let mut chosen_untitled = Document::untitled();
+    chosen_untitled.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
+    chosen_untitled.handle(edited(1), &config);
+    let mut plain_file = from_file(
+        "/tmp/a.txt",
+        &loaded("a\n", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    plain_file.handle(edited(1), &config);
+    for (name, mut document) in [
+        ("markdown file", markdown_file()),
+        ("untitled with a chosen language", chosen_untitled),
+        ("plain text file", plain_file),
+    ] {
+        assert!(!document.is_sensitive(), "{name}");
+        let effects = document.handle(saved_as("/tmp/b.zzsecret", sample_secret(true)), &config);
+        assert!(document.is_sensitive(), "{name}");
+        assert!(!document.keeps_in_session(), "{name}");
+        assert!(!document.remembers_as_recent(), "{name}");
+        assert_eq!(
+            effects,
+            [DocumentEffect::Highlight, DocumentEffect::Persist],
+            "{name}"
+        );
+    }
+    // 機微でない言語に当たる名前では、言語のあるタブの言語を変えない
+    let mut file = markdown_file();
+    let effects = file.handle(saved_as("/tmp/b.csv", language("CSV")), &config);
+    assert_eq!(file.language(), &language("Markdown"));
+    assert_eq!(effects, [DocumentEffect::Persist]);
+    // 機微なタブを同じ定義の名前で保存し直しても、言語はそのまま（色を付け直さない）
+    let mut sensitive = sensitive_file();
+    sensitive.handle(edited(1), &config);
+    let secret = sensitive.language().clone();
+    let effects = sensitive.handle(saved_as("/tmp/data.zzsecret", secret), &config);
+    assert_eq!(effects, [DocumentEffect::Persist]);
+}
+
+/// 定義を読み直したあと、パスから引き直した言語が機微なら、今の言語によらず替えて書き出しを頼む（定義を読めない
+/// 間にプレーンテキストで開いたタブ）。機微でない言語・同じ定義なら何もしない
+#[test]
+fn a_redetected_sensitive_language_replaces_the_current_one() {
+    let config = config();
+    let mut file = from_file(
+        "/tmp/data.zzsecret",
+        &loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
+    );
+    assert!(!file.is_sensitive());
+    assert_eq!(
+        file.handle(DocumentEvent::Redetected(language("Markdown")), &config),
+        []
+    );
+    assert_eq!(
+        file.handle(DocumentEvent::Redetected(sample_secret(false)), &config),
+        []
+    );
+    assert!(!file.is_sensitive());
+    let secret = sample_secret(true);
+    assert_eq!(
+        file.handle(DocumentEvent::Redetected(secret.clone()), &config),
+        [DocumentEffect::Highlight, DocumentEffect::Persist]
+    );
+    assert!(file.is_sensitive());
+    assert_eq!(file.handle(DocumentEvent::Redetected(secret), &config), []);
+}
+
 /// セッションから戻したタブに、ファイルを読み直して作った混在の記録を渡すと、元の改行のまま保存する
 #[test]
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {

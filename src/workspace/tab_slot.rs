@@ -80,8 +80,10 @@ enum SensitiveOpening {
 }
 
 impl Deferred {
-    /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）
-    pub(super) fn new(session_tab: SessionTab) -> Self {
+    /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）。パスが機微な定義に当たれば、残しておいた言語によらず
+    /// その言語にする（[`prefer_sensitive`]。前の起動では定義を読めなかったタブも、見直しで開いてセッションから外す）
+    pub(super) fn new(mut session_tab: SessionTab) -> Self {
+        prefer_sensitive(&mut session_tab, &crate::languages::current());
         let head = session_tab.text.as_ref().map(SessionText::head);
         let head = head.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
@@ -242,13 +244,28 @@ impl Deferred {
 
     /// 言語を、同じ名前の今の定義に差し替える（言語の定義を読み直したとき。画面を作っていないタブには
     /// 設定が届かないので、ここで差し替えないと、機微かどうかが古い定義のままになる）。一覧になければそのまま。
+    /// パスが機微な定義に当たるようになったなら、その言語にする（[`prefer_sensitive`]。画面を作ったタブと同じ）。
     /// 機微なタブとして開こうとして読めなかったタブも、もう 1 回試すことにする
     pub(super) fn refresh_language(&mut self, languages: &Languages) {
         let language = &mut self.session_tab.snapshot.language;
         if let Some(current) = languages.by_name(language.name()) {
             *language = current;
         }
+        prefer_sensitive(&mut self.session_tab, languages);
         self.sensitive_opening = SensitiveOpening::Untried;
+    }
+}
+
+/// ファイルのタブのパスが機微な定義に当たれば、今の言語によらずその言語にする（機微が勝つ。決まりは
+/// [`zz_core::syntax::Language::overridden_by_sensitive`]）
+fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
+    let snapshot = &mut session_tab.snapshot;
+    let Some(path) = snapshot.location.path() else {
+        return;
+    };
+    let detected = languages.detect_path(&path.to_string_lossy());
+    if let Some(language) = snapshot.language.overridden_by_sensitive(&detected) {
+        snapshot.language = language;
     }
 }
 

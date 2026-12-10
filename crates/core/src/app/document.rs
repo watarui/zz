@@ -324,7 +324,8 @@ pub enum DocumentEvent {
         /// 保存した内容の改行の記録（[`Document::after_save`]。既定だけで同じに書けるなら `None`）
         original_line_endings: Option<OriginalLineEndings>,
         /// 保存先のパスから Shell が判定した言語。
-        /// 無題のタブを保存して、言語がプレーンテキストのときだけ使う
+        /// 無題のタブを保存して、言語がプレーンテキストのときと、機微な言語のとき（今の言語によらず替える。
+        /// [`Language::overridden_by_sensitive`]）だけ使う
         detected: Language,
         /// 書いたあとに取ったディスクの印（取れなければ `None`）
         disk: Option<DiskStamp>,
@@ -333,6 +334,10 @@ pub enum DocumentEvent {
     /// 言語の定義ファイルを読み直した: 今の言語と同じ名前の、新しい定義（Shell が一覧から引いたもの）。
     /// 機微か（[`Document::is_sensitive`]）が変わったときは、書き出しも頼む
     DefinitionReloaded(Language),
+    /// 言語の定義ファイルを読み直したあと、ファイルのパスから引き直した言語（Shell が今の一覧で判定したもの）。
+    /// 機微な言語なら、今の言語によらず替え、書き出しも頼む（[`Language::overridden_by_sensitive`]。定義を読めない
+    /// 間に開いたタブも機微にする）。機微でない言語なら何もしない
+    Redetected(Language),
     /// 言語のメニューから選んだ（言語と、CSV / TSV なら見せ方も変える）
     Choose(LanguageChoice),
     /// 保存するときの文字コードを変える（中身はそのまま）
@@ -1321,6 +1326,15 @@ impl Document {
                 vec![Highlight, Persist]
             }
             DocumentEvent::DefinitionReloaded(language) => self.definition_reloaded(language),
+            DocumentEvent::Redetected(detected) => {
+                match self.language.overridden_by_sensitive(&detected) {
+                    Some(language) => {
+                        self.language = language;
+                        vec![Highlight, Persist]
+                    }
+                    None => Vec::new(),
+                }
+            }
             DocumentEvent::Choose(choice) => self.choose(choice),
             DocumentEvent::SetEncoding(encoding) => {
                 if encoding == self.encoding {
@@ -1378,7 +1392,10 @@ impl Document {
         ]
     }
 
-    /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める
+    /// ファイルに保存した: 保存先と保存した版を覚える。無題のタブなら保存先から言語も決める。保存先が機微な
+    /// 定義に当たれば、無題でなくても・今の言語によらず、その言語にする（機微が勝つ。名前を付けて保存したタブを
+    /// セッションと最近開いたファイルに残さない）。セルの区切り文字は、無題のタブのときだけ決める（ファイルの
+    /// タブは読み込んだときの言語のもの）
     fn saved(
         &mut self,
         path: PathBuf,
@@ -1402,12 +1419,19 @@ impl Document {
         self.disk = disk;
         self.noticed = None;
         self.emptied_newline.forget();
-        if was_untitled && self.language.is_plain() {
-            self.cell_delimiter = detected.delimiter();
-            self.language = detected;
-            return vec![Highlight, Persist];
+        let language = if was_untitled && self.language.is_plain() {
+            Some(detected)
+        } else {
+            self.language.overridden_by_sensitive(&detected)
+        };
+        let Some(language) = language else {
+            return vec![Persist];
+        };
+        if was_untitled {
+            self.cell_delimiter = language.delimiter();
         }
-        vec![Persist]
+        self.language = language;
+        vec![Highlight, Persist]
     }
 
     /// ファイルを読み込んだ: 付帯情報をファイルのものにし、テキストを置き換えてもらう（[`Reading::Unchanged`] なら

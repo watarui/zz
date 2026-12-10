@@ -125,9 +125,19 @@ impl DocumentView {
         }
         self.sync_table_settings(cx);
         // 言語の定義ファイルを読み直していれば、同じ名前の新しい定義に差し替えて色を付け直す
-        if let Some(language) = crate::languages::current().by_name(self.document.language().name())
-        {
+        let languages = crate::languages::current();
+        if let Some(language) = languages.by_name(self.document.language().name()) {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
+        }
+        // パスが機微な定義に当たるようになったなら、今の言語によらずその言語にする（定義を読めない間に開いた
+        // タブも機微にする）。機微でない言語に当たるときは、手で選んだ言語を残すので送らない
+        let detected = self
+            .document
+            .path()
+            .map(|path| languages.detect_path(&path.to_string_lossy()))
+            .filter(zz_core::syntax::Language::is_sensitive);
+        if let Some(detected) = detected {
+            self.send_document(DocumentEvent::Redetected(detected), window, cx);
         }
         // 列の色（`theme.csv_palette`）が変わったかもしれない
         self.sync_language(cx);

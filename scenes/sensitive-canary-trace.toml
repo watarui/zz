@@ -4,8 +4,10 @@
 # 書かないので、目印を本文に打つ・Vim の検索・検索バーの検索語と置換語・Ex の引数・Visual で選ぶ・:e! で読み直す・
 # 知らせ（パスを写す）に通しても、ログに出ない。debug の行は出ている（空振りでない）。機微なタブを閉じると細かさが
 # trace に戻り、ほかのタブで打ったキーの行が出る（目印は打たない）。
+# そのあと、機微なタブがない間に、無題のタブと言語のあるタブ（Markdown）を機微な名前で保存する: 保存の知らせの全文
+# （trace の行）を書かず、機微なタブになって、打った目印の行も出ない。
 # 名前に目印を入れないのは、trace では機微なタブが開く前の行（打った :e のパスなど）を守れないため
-about = "細かさを trace にして、本文に ZZSECRET のある機微な data.zzsecret を起動の引数で開き、目印を本文・Vim の検索・検索バーの検索語と置換語・Ex の引数・Visual・:e!・パスを写す知らせに通しても、ログにも、データフォルダに残ったファイルにも ZZSECRET が出ない。開いている間はキーの trace の行（input.key）が出ず、ex.ran・find_bar.replaced_all の debug の行は出る。機微なタブを閉じると切り替えが戻り、ほかのタブで打ったキーの input.key の行が出る"
+about = "細かさを trace にして、本文に ZZSECRET のある機微な data.zzsecret を起動の引数で開き、目印を本文・Vim の検索・検索バーの検索語と置換語・Ex の引数・Visual・:e!・パスを写す知らせに通しても、ログにも、データフォルダに残ったファイルにも ZZSECRET が出ない。開いている間はキーの trace の行（input.key）が出ず、ex.ran・find_bar.replaced_all の debug の行は出る。機微なタブを閉じると切り替えが戻り、ほかのタブで打ったキーの input.key の行が出る。そのあと無題のタブと Markdown のタブを機微な名前で保存すると、保存の知らせの全文の行が出ず、機微なタブになって目印を打った行も出ない"
 open = ["data.zzsecret", "plain.txt"]
 log_level = "trace"
 never_log = ["ZZSECRET"]
@@ -30,6 +32,12 @@ second line
 [[file]]
 name = "plain.txt"
 lines = 3
+
+[[file]]
+name = "story.md"
+text = """
+# Story
+"""
 
 [[step]]
 log = "document.sensitive_guard on=true"
@@ -134,3 +142,68 @@ keys = "jj"
 
 [[step]]
 wait_log = "input.key"
+
+# 機微なタブがない間に、無題のタブを機微な名前で保存する（本文に目印は打たない。打ったキーは trace の行に出るため）。
+# 保存の知らせの全文の行を書かないよう、書く前に切り替える。機微なタブになったので、そのあと打った目印も出ない
+[[step]]
+keys = ":tabnew<CR>"
+after = 500
+
+[[step]]
+keys = "iuntitled body<Esc>"
+
+[[step]]
+keys = ":sav untitled.zzsecret<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 2
+
+[[step]]
+wait_log = "document.sensitive_guard on=true"
+count = 2
+
+[[step]]
+no_log = "notice.shown kind=info text="
+
+[[step]]
+keys = "GoZZSECRET untitled<Esc>"
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 3
+
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+wait_log = "document.sensitive_guard on=false"
+count = 2
+
+# 言語のあるタブ（Markdown）を機微な名前で保存しても、今の言語によらず機微なタブになる。保存していない変更を
+# 足して、セッションの書き出しを待つ
+[[step]]
+keys = ":e ~/work/story.md<CR>"
+after = 500
+
+[[step]]
+keys = ":sav story.zzsecret<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 4
+
+[[step]]
+wait_log = "document.sensitive_guard on=true"
+count = 3
+
+[[step]]
+no_log = "notice.shown kind=info text="
+
+[[step]]
+keys = "GoZZSECRET story<Esc>"
+after = 1500

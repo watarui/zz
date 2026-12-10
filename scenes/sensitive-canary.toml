@@ -1,15 +1,16 @@
 # 機微なファイルの見張り（cargo xtask shot sensitive-canary）。作り話の言語の定義（sensitive = true）を設定フォルダの
 # syntax/ に置き、偽の秘密の字 ZZSECRET をファイルの名前と本文に入れた機微なファイルを、起動の引数で開く（起動の
 # 最初の見直しを通る道）。開く・打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、機微なタブを
-# 全部閉じて入力の記録を始め、記録の途中で機微なファイルを開いて記録を捨てさせる。終わりに機微なタブへ目印を
-# 打って保存しないまま残す。
+# 全部閉じてから、無題のタブと言語のあるタブ（Markdown）を機微な名前で保存して機微なタブにし、また全部閉じて入力
+# の記録を始め、記録の途中で機微なファイルを開いて記録を捨てさせる。終わりに機微なタブへ目印を打って保存しない
+# まま残す。
 # 場面の終わりに、ログ（never_log）と、データフォルダに残ったファイル全部（never_kept: セッション・最近開いた
 # ファイル・入力の記録・使用回数・ログ）の名前と中身に、目印が 1 度も出ないことを確かめる。作業フォルダ（work/）の
 # ファイルは利用者のものなので見ない。ウインドウの題は、この窓では読めないので ui_tests の
 # the_window_title_hides_a_sensitive_tab で見る。
 # タブの隅の印も撮る: 1 番目は保存していない変更だけ（右上の warning）、2 番目は保存していない変更と機微の両方
 # （右上と右下）、3 番目は機微だけ（右下の danger）、4 番目は印なし。明るいテーマと暗いテーマで
-about = "ZZSECRET を名前と本文に入れた機微なファイルを起動の引数で開き、打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、入力の記録の途中で機微なファイルを開くと記録が捨てられる。ログにも、データフォルダに残ったファイル（セッション・最近開いたファイル・入力の記録・使用回数・ログ）の名前と中身にも、ZZSECRET が 1 度も出ない。ファイルの名前は <sensitive> と書き、切り替えの行は出ている（空振りでない）。タブの隅の印は、保存していない変更が右上の warning の色、機微が右下の danger の色で、両方のタブには両方が出る（明るい・暗い）"
+about = "ZZSECRET を名前と本文に入れた機微なファイルを起動の引数で開き、打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、機微なタブがない間に無題のタブと Markdown のタブを ZZSECRET を入れた機微な名前で保存すると機微なタブになり、入力の記録の途中で機微なファイルを開くと記録が捨てられる。ログにも、データフォルダに残ったファイル（セッション・最近開いたファイル・入力の記録・使用回数・ログ）の名前と中身にも、ZZSECRET が 1 度も出ない。ファイルの名前は <sensitive> と書き、切り替えの行は出ている（空振りでない）。タブの隅の印は、保存していない変更が右上の warning の色、機微が右下の danger の色で、両方のタブには両方が出る（明るい・暗い）"
 size = [1280, 360]
 open = ["draft.txt", "ZZSECRETname.zzsecret", "ZZSECRETnotes.zzsecret", "plain.txt"]
 never_log = ["ZZSECRET"]
@@ -48,6 +49,13 @@ ZZSECRET notes
 [[file]]
 name = "plain.txt"
 lines = 3
+
+# 機微な名前で保存し直す、言語のあるファイル
+[[file]]
+name = "story.md"
+text = """
+# Story
+"""
 
 # 外の変更で書き換える中身（作業フォルダの中。ほかのアプリが書いた、の代わり）
 [[file]]
@@ -180,7 +188,67 @@ after = 500
 [[step]]
 wait_log = "document.sensitive_guard on=false"
 
-# 入力の記録: 機微でないタブで始めて目印を探す（打ったキーが記録に入る）。入力が途切れて途中の場面を書き直した
+# 機微なタブがない間に、無題のタブに目印を打ち、機微な名前で保存すると、機微なタブになる（保存した Event の行に
+# 名前を出さないよう、書く前に切り替える）。無題のタブの保存先の基準はホームフォルダ
+[[step]]
+keys = ":tabnew<CR>"
+after = 500
+
+[[step]]
+keys = "iZZSECRET untitled<Esc>"
+
+[[step]]
+keys = ":sav ZZSECRETsaved.zzsecret<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 3
+
+# 言語のあるタブ（Markdown）を機微な名前で保存しても、今の言語によらず機微なタブになる（セッションにも、最近開いた
+# ファイルにも残さない）。保存していない変更を足して、セッションの書き出しを待ってから保存する
+[[step]]
+keys = ":e ~/work/story.md<CR>"
+after = 500
+
+[[step]]
+keys = "GoZZSECRET story<Esc>"
+
+[[step]]
+keys = ":sav ZZSECRETstory.zzsecret<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 4
+
+[[step]]
+keys = "GoZZSECRET story unsaved<Esc>"
+after = 1500
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 5
+
+# 2 つを閉じると、切り替えが戻る
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+keys = ":e ~/ZZSECRETsaved.zzsecret<CR>"
+after = 500
+
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+wait_log = "document.sensitive_guard on=false"
+count = 2
+
+# 入力の記録:機微でないタブで始めて目印を探す（打ったキーが記録に入る）。入力が途切れて途中の場面を書き直した
 # あとで、機微なファイルを開くと、記録を捨ててフォルダごと消す
 [[step]]
 keys = "2gt"

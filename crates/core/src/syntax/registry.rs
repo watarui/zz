@@ -118,6 +118,17 @@ impl Language {
         self.0.sensitivity() == Sensitivity::Sensitive
     }
 
+    /// パスから引いた言語 `detected` に替えるか（機微が勝つ）: `detected` が機微な言語で、自分と同じ読み込みの
+    /// 定義でなければ `detected`。ほかは `None`（今の言語のまま）。
+    ///
+    /// 機微な定義に当たるパスのタブは、今の言語によらず機微にする（保存した・定義を読み直した・セッションから
+    /// 戻したとき）。手で選んだ言語や、定義を読めない間に決まった言語のままだと、セッションや最近開いたファイルに
+    /// 残ってしまうため。機微でない言語に当たるときは替えない（手で選んだ言語を残す）
+    #[must_use]
+    pub fn overridden_by_sensitive(&self, detected: &Self) -> Option<Self> {
+        (detected.is_sensitive() && !detected.same_definition(self)).then(|| detected.clone())
+    }
+
     /// 同じ読み込みで作った定義か。
     ///
     /// 等しさ（`==`）は名前で決めるので、定義ファイルを読み直した言語とも等しい。
@@ -168,9 +179,15 @@ impl std::hash::Hash for Language {
     }
 }
 
+/// `Language(名前)`。機微な言語は名前を伏せて `Language(<sensitive>)`（ログの Event → Effect の行に、機微な
+/// 言語の名前を出さない。名前から、どんなファイルを開いているかが分かることがあるため）
 impl std::fmt::Debug for Language {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Language({})", self.name())
+        if self.is_sensitive() {
+            f.write_str("Language(<sensitive>)")
+        } else {
+            write!(f, "Language({})", self.name())
+        }
     }
 }
 
@@ -731,6 +748,54 @@ mod tests {
                 .iter()
                 .all(|language| !language.is_sensitive())
         );
+    }
+
+    /// 機微な言語は Debug の形で名前を伏せる（ログの Event → Effect の行に出る）。機微でない言語は名前のまま
+    #[test]
+    fn a_sensitive_language_hides_its_name_in_debug() {
+        let mut languages = Languages::builtin();
+        languages.add(
+            LanguageDefinition::parse(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+            )
+            .unwrap(),
+        );
+        let sensitive = languages.detect_path("a.zzsecret");
+        assert_eq!(format!("{sensitive:?}"), "Language(<sensitive>)");
+        assert_eq!(
+            format!("{:?}", languages.by_name("Markdown").unwrap()),
+            "Language(Markdown)"
+        );
+    }
+
+    /// 機微が勝つ: パスが機微な定義に当たれば、今の言語によらずその言語に替える。機微でない言語に当たるとき・
+    /// 同じ定義のときは替えない
+    #[test]
+    fn a_sensitive_detection_overrides_any_language() {
+        let definition = |sensitive: bool| {
+            LanguageDefinition::parse(&format!(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = {sensitive}\n"
+            ))
+            .unwrap()
+        };
+        let mut languages = Languages::builtin();
+        languages.add(definition(true));
+        let secret = languages.detect_path("a.zzsecret");
+        let markdown = languages.by_name("Markdown").unwrap();
+        let plain = languages.plain();
+        for current in [&markdown, &plain] {
+            let overridden = current.overridden_by_sensitive(&secret);
+            assert!(overridden.is_some_and(|language| language.same_definition(&secret)));
+        }
+        assert_eq!(secret.overridden_by_sensitive(&secret), None);
+        assert_eq!(markdown.overridden_by_sensitive(&plain), None);
+        assert_eq!(plain.overridden_by_sensitive(&markdown), None);
+        // 同じ名前の、機微でない前の定義からは替える（定義を読み直した）
+        let mut before = Languages::builtin();
+        before.add(definition(false));
+        let ordinary = before.detect_path("a.zzsecret");
+        assert!(ordinary.overridden_by_sensitive(&secret).is_some());
+        assert_eq!(secret.overridden_by_sensitive(&ordinary), None);
     }
 
     #[test]
