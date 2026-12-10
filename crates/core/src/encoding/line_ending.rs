@@ -264,19 +264,21 @@ pub fn break_count(text: &str) -> usize {
 /// 改行で終わるテキストなら行の数と改行の数が同じ、終わらなければ行が 1 つ多い
 #[must_use]
 pub fn line_hashes(text: &str) -> Vec<u64> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
     let body = if text.is_empty() {
         text
     } else {
         text.strip_suffix('\n').unwrap_or(text)
     };
-    body.split('\n')
-        .map(|line| {
-            let mut hasher = DefaultHasher::new();
-            line.hash(&mut hasher);
-            hasher.finish()
-        })
-        .collect()
+    body.split('\n').map(line_hash).collect()
+}
+
+/// 1 行（改行を含めない中身）のハッシュ。同じプロセスの中では、同じ中身なら同じ値
+#[must_use]
+pub(crate) fn line_hash(line: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    line.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// 保存するときの改行コード

@@ -343,6 +343,7 @@ mod tests {
                 text: format!("contents of {}", path.display()).into(),
                 encoding: encoding.unwrap_or(TextEncoding::Utf8),
                 line_endings: zz_core::encoding::DetectedLineEndings::None,
+                original_bytes: None,
             })
         }
     }

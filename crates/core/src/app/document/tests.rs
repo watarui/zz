@@ -52,6 +52,7 @@ fn loaded(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Decode
         text: text.into(),
         encoding,
         line_endings: DetectedLineEndings::Uniform(line_ending),
+        original_bytes: None,
     }
 }
 

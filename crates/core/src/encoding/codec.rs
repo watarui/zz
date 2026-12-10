@@ -6,7 +6,7 @@ use encoding_rs::{EUC_JP, EncoderResult, Encoding, SHIFT_JIS};
 
 use crate::user_text::UserText;
 
-use super::{DetectedLineEndings, LineEnding, SaveLineEndings, TextEncoding};
+use super::{DetectedLineEndings, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub struct DecodedFile {
     pub encoding: TextEncoding,
     /// 読んだままのテキストにあった改行コード（`text` の `\n` と出てきた順に 1 対 1）
     pub line_endings: DetectedLineEndings,
+    /// 読んだときの符号の記録（Shift_JIS・EUC-JP で、書き直すと変わる行があるときだけ。ふつうのファイルは `None`）
+    pub original_bytes: Option<OriginalBytes>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +71,7 @@ pub fn decode<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<DecodedFile, Decode
         if !japanese::is_valid(&bytes, encoding) {
             continue;
         }
-        let Some(text) = decode_body(Cow::Borrowed(&bytes), encoding) else {
+        let Some(text) = decode_legacy(&bytes, encoding) else {
             continue;
         };
         let score = japanese::score(&text);
@@ -79,7 +81,7 @@ pub fn decode<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<DecodedFile, Decode
         }
     }
     let (encoding, text, _) = best.ok_or(DecodeError::UnknownEncoding)?;
-    Ok(make_document(text, encoding))
+    Ok(legacy_document(text, encoding, &bytes))
 }
 
 /// 文字コードを指定して読み込む（「指定の文字コードで開き直す」・ほかで書き換えられたファイルの読み直し用）。
@@ -106,7 +108,16 @@ fn decode_with(bytes: Cow<'_, [u8]>, encoding: TextEncoding) -> Result<DecodedFi
         _ => encoding,
     };
     let body = without_bom(bytes, encoding.byte_order_mark());
-    let text = decode_body(body, encoding).ok_or(DecodeError::Invalid(encoding))?;
+    let text = match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => utf8(body).ok(),
+        TextEncoding::Utf16Le => decode_utf16(&body, u16::from_le_bytes),
+        TextEncoding::Utf16Be => decode_utf16(&body, u16::from_be_bytes),
+        TextEncoding::ShiftJis | TextEncoding::EucJp => {
+            let text = decode_legacy(&body, encoding).ok_or(DecodeError::Invalid(encoding))?;
+            return Ok(legacy_document(text, encoding, &body));
+        }
+    };
+    let text = text.ok_or(DecodeError::Invalid(encoding))?;
     Ok(make_document(text, encoding))
 }
 
@@ -227,16 +238,12 @@ fn without_bom<'a>(bytes: Cow<'a, [u8]>, bom: &[u8]) -> Cow<'a, [u8]> {
     }
 }
 
-/// BOM を除いた本文を読む。読めなければ `None`
-fn decode_body(body: Cow<'_, [u8]>, encoding: TextEncoding) -> Option<String> {
-    match encoding {
-        TextEncoding::Utf8 | TextEncoding::Utf8Bom => utf8(body).ok(),
-        TextEncoding::Utf16Le => decode_utf16(&body, u16::from_le_bytes),
-        TextEncoding::Utf16Be => decode_utf16(&body, u16::from_be_bytes),
-        TextEncoding::ShiftJis | TextEncoding::EucJp => legacy_codec(encoding)
-            .decode_without_bom_handling_and_without_replacement(&body)
-            .map(Cow::into_owned),
-    }
+/// BOM を除いた本文を Shift_JIS・EUC-JP として読む（バイト列は借りたまま。読んだときの符号の記録を作るのに、
+/// あとでもう 1 度使う）。読めなければ `None`
+fn decode_legacy(body: &[u8], encoding: TextEncoding) -> Option<String> {
+    legacy_codec(encoding)
+        .decode_without_bom_handling_and_without_replacement(body)
+        .map(Cow::into_owned)
 }
 
 /// UTF-8 として読む。持っているバイト列はそのまま文字列にし（写さない）、借りたバイト列は写す。
@@ -262,7 +269,8 @@ fn decode_utf16(body: &[u8], from_bytes: fn([u8; 2]) -> u16) -> Option<String> {
         .ok()
 }
 
-fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
+/// Shift_JIS・EUC-JP の読み書きに使う `encoding_rs` の表（ほかの文字コードには使わない）
+pub(super) fn legacy_codec(encoding: TextEncoding) -> &'static Encoding {
     if encoding == TextEncoding::EucJp {
         EUC_JP
     } else {
@@ -281,7 +289,15 @@ fn make_document(raw: String, encoding: TextEncoding) -> DecodedFile {
         text: normalized.unwrap_or(raw).into(),
         encoding,
         line_endings,
+        original_bytes: None,
     }
+}
+
+/// Shift_JIS・EUC-JP で読んだテキストを LF にそろえ、読んだときの符号の記録を付ける（`body` は読んだバイト列）
+fn legacy_document(raw: String, encoding: TextEncoding, body: &[u8]) -> DecodedFile {
+    let mut file = make_document(raw, encoding);
+    file.original_bytes = OriginalBytes::judge(body, &file.text, encoding);
+    file
 }
 
 fn first_unrepresentable(
@@ -389,6 +405,7 @@ mod tests {
             } else {
                 DetectedLineEndings::None
             },
+            original_bytes: None,
         }
     }
 
@@ -723,6 +740,8 @@ mod tests {
                 text: LineEnding::normalize(raw).into_owned().into(),
                 encoding,
                 line_endings: line_endings(raw),
+                // 前の読み方は記録を作らない（比べるときは、今の読み方の記録を除く）
+                original_bytes: None,
             }
         }
 
@@ -828,16 +847,29 @@ mod tests {
                 .prop_map(|(bom, pieces)| [bom, pieces.concat()].concat())
         }
 
+        /// 読んだときの符号の記録を除いたもの（前の読み方は記録を作らない。記録は `original_bytes` のテストが見る）
+        fn without_record(
+            file: &Result<DecodedFile, DecodeError>,
+        ) -> Result<DecodedFile, DecodeError> {
+            file.clone().map(|file| DecodedFile {
+                original_bytes: None,
+                ..file
+            })
+        }
+
         /// 読んで書くと、前の読み書き（[`before`]）と同じ中身・1 バイトも違わないバイト列になる。持っている
         /// バイト列を渡しても、借りたバイト列を渡しても同じに読む
         fn same_as_before(bytes: &[u8]) -> Result<(), TestCaseError> {
             let decoded = decode(bytes.to_vec());
             prop_assert_eq!(&decoded, &decode(bytes));
-            prop_assert_eq!(&decoded, &before::decode(bytes));
+            prop_assert_eq!(&without_record(&decoded), &before::decode(bytes));
             for encoding in TextEncoding::ALL {
                 let reopened = decode_as(bytes.to_vec(), encoding);
                 prop_assert_eq!(&reopened, &decode_as(bytes, encoding));
-                prop_assert_eq!(&reopened, &before::decode_as(bytes, encoding));
+                prop_assert_eq!(
+                    &without_record(&reopened),
+                    &before::decode_as(bytes, encoding)
+                );
             }
             if let Ok(file) = decoded {
                 let line_endings = as_read(&file.line_endings);
