@@ -8,7 +8,7 @@
 //! cargo xtask perf --runs 3 text-10m            # 回数と、場面を選ぶ
 //! cargo xtask perf --debug …                    # 最適化なしのビルドで流す（release の基準とは比べられない）
 //! cargo xtask perf --dir <フォルダ> …             # scenes/perf/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
-//! cargo xtask perf --no-wait …                  # 機械が空くのを待たない
+//! cargo xtask perf --no-wait …                  # 機械が空くのを待たない（込んでいれば、待ったときと同じく値に印を付ける）
 //! cargo xtask perf --smoke                      # 入力を 256 KiB までに縮め、最適化なしのビルドで 1 回ずつ。比べない
 //!                                               # （場面が腐っていないか）
 //! cargo xtask perf --selftest                   # この道具そのものの確かめ（下）
@@ -46,7 +46,9 @@ use zz_scene::Scene;
 
 use crate::shot::{self, Profile};
 use collect::Samples;
-use table::{Finding, Header, NotMeasured, Report, Round, Summary, Table, Thresholds, Verdict};
+use table::{
+    Finding, Header, Kind, NotMeasured, Report, Round, Summary, Table, Thresholds, Verdict,
+};
 
 /// 使い方
 pub const USAGE: &str = "usage: cargo xtask perf [--runs <n>] [--table <folder> [--accept --reason <text>]] \
@@ -278,7 +280,7 @@ struct Runner {
     generated: PathBuf,
     /// 場面の出力（絵・ログ・時間の表）の置き場。場面ごとに、最後に流した回のものが残る
     shots: PathBuf,
-    /// 各回の前に、機械が空くのを待つか
+    /// 各回の前に、機械が空くのを待つか（待たなくても、込んでいればその場面の値に印を付ける）
     waits: bool,
 }
 
@@ -322,11 +324,11 @@ impl Runner {
                 if measured.failed_cases().contains(&case.name) {
                     continue;
                 }
-                let calm = if self.waits {
-                    wait_for_calm()
+                let calm = wait_for_calm(if self.waits {
+                    CALM_LIMIT
                 } else {
-                    Calm::now()
-                };
+                    Duration::ZERO
+                });
                 record.load_hundredths = record.load_hundredths.max(calm.load_hundredths);
                 record.waited_secs += calm.waited.as_secs();
                 if calm.crowded {
@@ -403,49 +405,39 @@ impl Runner {
 }
 
 /// 流す前の機械の様子
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Calm {
     /// 流す直前の 1 分の load（100 倍。読めなければ 0）
     load_hundredths: u32,
     /// 待った時間
     waited: Duration,
-    /// 上限まで待っても込んでいた
+    /// 込んだまま流す（load が論理コアの半分を下回らなかった）
     crowded: bool,
 }
 
-impl Calm {
-    /// 待たずに、今の load だけ読む
-    fn now() -> Self {
-        Self {
-            load_hundredths: load_hundredths().unwrap_or(0),
-            waited: Duration::ZERO,
-            crowded: false,
-        }
-    }
-}
-
-/// 1 分の load が論理コアの半分を下回るまで待つ（最長 [`CALM_LIMIT`]）。load を読めない OS では待たない
-fn wait_for_calm() -> Calm {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    let limit = u32::try_from(cores * 50).unwrap_or(u32::MAX);
+/// 1 分の load が論理コアの半分を下回るまで、最長 `limit` 待つ。下回らなければそのまま流し、込んでいた印を付ける
+/// （`limit` が 0 なら待たずに、今の load だけで印を決める = `--no-wait`）。load を読めない OS では待たず、印も付けない
+fn wait_for_calm(limit: Duration) -> Calm {
+    let threshold =
+        calm_threshold(std::thread::available_parallelism().map_or(1, std::num::NonZero::get));
     let started = Instant::now();
     let mut told = false;
     loop {
         let Some(load) = load_hundredths() else {
-            return Calm::now();
-        };
-        let waited = started.elapsed();
-        if load < limit || waited >= CALM_LIMIT {
             return Calm {
-                load_hundredths: load,
-                waited,
-                crowded: load >= limit,
+                load_hundredths: 0,
+                waited: started.elapsed(),
+                crowded: false,
             };
+        };
+        if let Some(calm) = calm_after(load, threshold, started.elapsed(), limit) {
+            return calm;
         }
         if !told {
             println!(
                 "waiting for the load to fall below {}.{:02} (now {}.{:02})",
-                limit / 100,
-                limit % 100,
+                threshold / 100,
+                threshold % 100,
                 load / 100,
                 load % 100
             );
@@ -453,6 +445,21 @@ fn wait_for_calm() -> Calm {
         }
         sleep(CALM_POLL);
     }
+}
+
+/// 込んでいるとみなす 1 分の load（100 倍）: 論理コアの半分
+fn calm_threshold(cores: usize) -> u32 {
+    u32::try_from(cores * 50).unwrap_or(u32::MAX)
+}
+
+/// 読んだ load で待ちを終えるか（終えるなら流す前の様子、まだ待つなら `None`）。`threshold` を下回れば終え、
+/// `limit` まで待ったら、込んだまま（印を付けて）終える
+fn calm_after(load: u32, threshold: u32, waited: Duration, limit: Duration) -> Option<Calm> {
+    (load < threshold || waited >= limit).then_some(Calm {
+        load_hundredths: load,
+        waited,
+        crowded: load >= threshold,
+    })
 }
 
 /// 1 分の load（100 倍した整数）。Linux の `/proc/loadavg`。ほかの OS では `None`
@@ -919,6 +926,16 @@ fn settle(keep: &Keep, run: &Run<'_>) -> Settled {
             "accepted the chosen scenes into the baseline in {dir} (the other scenes keep their values)"
         ),
     });
+    let judged = run.now.rows.iter().filter(|row| row.kind != Kind::Span);
+    let (noisy, values) = judged.fold((0, 0), |(noisy, values), row| {
+        (noisy + usize::from(row.noisy), values + 1)
+    });
+    if noisy > 0 {
+        notes.push(format!(
+            "{noisy} of the {values} values put into the baseline are marked noisy (measured while the \
+             machine was busy, or spread widely; the `noisy` column)"
+        ));
+    }
     Settled {
         code: 0,
         baseline: Some(baseline),
@@ -1248,6 +1265,86 @@ mod tests {
             settled(reason, incomparable, chosen, &only_b, &[], &[]),
             (2, None)
         );
+    }
+
+    /// 印の付いた値（込んだ機械で測った・幅が広い）を基準にするときは、黙らずに数を言う（印は基準の表にも残る）
+    #[test]
+    fn noisy_values_put_into_the_baseline_are_told() {
+        let mut now = table_of(&[("a", 100_000), ("b", 200_000)]);
+        now.rows[1].noisy = true;
+        now.rows.extend(table::Row::from_samples(
+            "a",
+            "vim.key",
+            table::Kind::Span,
+            &[1, 1_000],
+            false,
+        ));
+        let keep = Keep {
+            dir: PathBuf::from("table"),
+            accept: Some("x".to_string()),
+        };
+        let run = Run {
+            now: &now,
+            against: Against::Nothing,
+            scope: Scope::All,
+            findings: &[],
+            failed: &[],
+        };
+        let settled = settle(&keep, &run);
+        assert_eq!(settled.code, 0);
+        assert!(
+            settled
+                .notes
+                .iter()
+                .any(|note| note
+                    .starts_with("1 of the 2 values put into the baseline are marked noisy")),
+            "{:?}",
+            settled.notes
+        );
+        assert_eq!(
+            settled.baseline.map(|table| table.rows),
+            Some(now.rows.clone())
+        );
+        // 印がなければ言わない
+        let quiet = table_of(&[("a", 100_000), ("b", 200_000)]);
+        let run = Run {
+            now: &quiet,
+            against: Against::Nothing,
+            scope: Scope::All,
+            findings: &[],
+            failed: &[],
+        };
+        assert!(
+            !settle(&keep, &run)
+                .notes
+                .iter()
+                .any(|note| note.contains("noisy"))
+        );
+    }
+
+    /// 待たない（上限 0）ときも、込んでいれば印を付ける。待つときは、load が下がるか上限までで終える
+    #[test]
+    fn a_busy_machine_marks_the_run_even_without_waiting() {
+        let (zero, ten) = (Duration::ZERO, Duration::from_secs(10));
+        let crowded =
+            |load, waited, limit| calm_after(load, 800, waited, limit).map(|calm| calm.crowded);
+        assert_eq!(crowded(900, zero, zero), Some(true));
+        assert_eq!(crowded(800, zero, zero), Some(true));
+        assert_eq!(crowded(799, zero, zero), Some(false));
+        assert_eq!(crowded(900, ten, CALM_LIMIT), None);
+        assert_eq!(crowded(100, ten, CALM_LIMIT), Some(false));
+        assert_eq!(crowded(900, CALM_LIMIT, CALM_LIMIT), Some(true));
+        assert_eq!(
+            calm_after(900, 800, ten, CALM_LIMIT.min(ten)),
+            Some(Calm {
+                load_hundredths: 900,
+                waited: ten,
+                crowded: true
+            })
+        );
+        // 込んでいるとみなすのは、論理コアの半分から
+        assert_eq!(calm_threshold(16), 800);
+        assert_eq!(calm_threshold(1), 50);
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す
