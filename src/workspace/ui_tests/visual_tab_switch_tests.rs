@@ -1,6 +1,7 @@
 //! Visual モードのまま、Vim の `gt` `gT` 以外の入口（Ctrl-Tab・番号のショートカット・タブバー・パレット・
 //! ファイルを開いて新しいタブができる・差分のタブを開く）でタブを移っても、離れた文書は `gt` と同じく
 //! Visual モードを抜ける（Normal モードで、カーソルは動かしていた側の端。戻って `gv` で選び直せる）。
+//! Insert モードの `Ctrl-O` から入った Visual モードなら、Insert モードへ戻る。
 //!
 //! 抜けるのは選んでいるタブが替わったときだけ: 同じタブを選び直したとき・ほかのタブを閉じたときは Visual のまま。
 //! `gt` の道（Core が抜けてからタブを移る）は `vim_keys_tests` の `visual_gt_ends_the_selection_and_gv_selects_it_again`。
@@ -133,6 +134,39 @@ fn opening_a_file_in_a_new_tab_ends_the_selection_of_the_tab_left(cx: &mut TestA
 #[gpui_kit::test]
 fn a_new_tab_ends_the_selection_of_the_tab_left(cx: &mut TestAppContext) {
     leaving_ends_the_selection(cx, |cx| act(cx, NewTab));
+}
+
+/// Insert モードの `Ctrl-O` から入った Visual モードのままタブを移ると、離れた文書は Esc で抜けたときと同じく
+/// Insert モードへ戻る（モードの表示に `(insert)` を残さない。カーソルは動かしていた側の端）。戻って打つ字は
+/// 本文に入り、抜ける Esc までが 1 段で元に戻る（Neovim の `li<C-o>vj<Esc>X Y<Esc>u` と同じ）。打つ字は、
+/// 打鍵の自動のつながりでは 2 段に切れる `X Y`（空白のあとの語の始まり）で、Insert モードの 1 段を確かめる
+#[gpui_kit::test]
+fn leaving_visual_mode_entered_with_ctrl_o_returns_to_insert_mode(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", FIRST)
+            .with_file("/w/b.txt", "b\n"),
+    );
+    let tabs = vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    keys(cx, "li<c-o>vj");
+    let view = document(&workspace, cx, 1);
+    let pending =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.vim_pending_keys());
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Visual, SELECTED));
+    assert_eq!(pending(cx), "(insert)");
+    press(cx, "ctrl-tab");
+    assert_eq!(selected(&workspace, cx), 2);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Insert, HEAD));
+    assert_eq!(pending(cx), "");
+    act(cx, SelectTab1);
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Insert, HEAD));
+    keys(cx, "X Y<esc>");
+    let text = |cx: &mut VisualTestContext| view.read_with(cx, DocumentView::text);
+    assert_eq!(&*text(cx), "abc def\ngX Yhi\n");
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, 11..11));
+    keys(cx, "u");
+    assert_eq!(&*text(cx), FIRST);
 }
 
 /// 差分のタブを開いて移っても抜ける

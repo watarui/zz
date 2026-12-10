@@ -525,7 +525,7 @@ impl DocumentView {
                     // 残すと、見えていない Visual モードの選択にキーが効く。Insert モードの `Ctrl-O` から入った
                     // Visual モードなら Insert モードへ）
                     if self.active_vim().is_some() {
-                        self.leave_visual_for_find(cx);
+                        self.leave_visual_outside_vim(cx);
                     }
                     if logged.logs_selection() {
                         self.log_selected_match(range.start, replaced, cx);
@@ -597,7 +597,7 @@ impl DocumentView {
     /// Visual モードなら、Insert モードへ戻るので直さない）
     fn expect_replaced_selection(&mut self, cx: &mut Context<Self>) {
         if !self.shows_table() && !self.typing_directly() {
-            self.leave_visual_for_find(cx);
+            self.leave_visual_outside_vim(cx);
             if self.vim.mode() == ModeKind::Normal {
                 let (start, placed) = {
                     let state = self.editor.read(cx);
@@ -612,18 +612,6 @@ impl DocumentView {
             }
         }
         self.expect_current_selection(cx);
-    }
-
-    /// 検索バーが一致を選んだ・置き換えたので、Vim の Visual モードを抜ける。Insert モードの `Ctrl-O` から入った
-    /// Visual モードなら Vim は Insert モードへ戻るので、キーで戻ったときと同じく、打つモードの元に戻す段の
-    /// まとまりを開く（バーを閉じて打つ分を 1 段にする）
-    fn leave_visual_for_find(&mut self, cx: &mut Context<Self>) {
-        let before = self.vim.mode();
-        self.vim.machine.leave_visual();
-        if before != ModeKind::Insert && self.vim.mode() == ModeKind::Insert {
-            self.begin_vim_effects(false, None, cx);
-            self.end_vim_effects(false, None, cx);
-        }
     }
 
     /// 選んだ一致が何件中何件目か、どの行と列か（1 始まり。ステータスバーの `行:列` と同じ数え方）をログに書く。

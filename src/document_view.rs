@@ -513,14 +513,16 @@ impl DocumentView {
     }
 
     /// ほかのタブを選んで、このタブを離れた: Visual モードなら抜ける（Vim の `gt` `gT` と同じく Normal モードに戻り、
-    /// カーソルは動かしていた側の端に置く。抜ける前の選択は `gv` のために Vim が覚える）。
+    /// カーソルは動かしていた側の端に置く。抜ける前の選択は `gv` のために Vim が覚える）。Insert モードの `Ctrl-O`
+    /// から入った Visual モードなら、Esc で抜けたときと同じく Insert モードへ戻る（カーソルは端のまま。戻って
+    /// 打つ分は、抜ける Esc までの 1 段）。
     /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示とプレビューでは、テキストの Vim はいつも
     /// Normal モードなので何もしない
     pub fn on_left(&mut self, cx: &mut Context<Self>) {
         let Some(head) = self.active_vim().and_then(Vim::visual_head) else {
             return;
         };
-        self.vim.machine.leave_visual();
+        self.leave_visual_outside_vim(cx);
         let cursor = {
             let text = RopeText(self.editor.read(cx).text());
             let head = zz_core::text::floor_char_boundary(&text, head);
@@ -578,6 +580,12 @@ impl DocumentView {
     #[cfg(test)]
     pub fn vim_mode(&self) -> zz_core::vim::ModeKind {
         self.vim.mode()
+    }
+
+    /// テストが読む、Vim の打ちかけのキー（モードの表示の右に出す。`Ctrl-O` のコマンドの待ちの `(insert)` など）
+    #[cfg(test)]
+    pub fn vim_pending_keys(&self) -> String {
+        self.vim.machine.pending_keys()
     }
 
     /// テストが読む、検索バーを開いているか
