@@ -21,13 +21,11 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::base::input::{
-    InputHitArea, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
-};
+use gpui_kit::base::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{
-    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder, Pixels,
-    Styled as _, WeakEntity, Window, canvas, point, px,
+    AnyElement, App, ContentMask, Context, Entity, Hsla, IntoElement as _, PathBuilder,
+    Styled as _, WeakEntity, Window, canvas,
 };
 use zz_core::layout::selection::{self, Paint, Span};
 use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
@@ -36,7 +34,7 @@ use zz_core::vim::SearchHighlight;
 use super::DocumentView;
 use super::editor::editor_background;
 use super::find_bar::FindBarView;
-use super::layout_memo::{LayoutMemo, LayoutPhase, VisibleBytes, shows_long_line};
+use super::layout_memo::{LayoutMemo, LayoutPhase, VisibleBytes, shows_long_line, visible_bytes};
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
 use crate::rope_text::RopeText;
 
@@ -104,85 +102,6 @@ struct Drawn {
     vim: Option<(SearchHighlight, u64, Vec<Range<usize>>)>,
     marks: Vec<MatchMark>,
     colors: Colors,
-}
-
-/// 本文の左端の x（行番号の欄の右）。エディタコンポーネントが最後に配置したもので、配置の前は `None`。
-///
-/// 枠の左端に、行番号の欄の幅（本文の原点までの距離）を足した所。横にスクロールしていても変わらない
-/// （行頭の位置から求めると、長い行の終わりの方では位置を読む手間が行頭からの長さに比例する）
-pub(super) fn text_left(state: &EditorState) -> Option<Pixels> {
-    Some(state.input_bounds().left() + state.text_origin_offset()?)
-}
-
-/// 本文の左端の x の、前の求め方（テストで [`text_left`] の式と比べる）。
-///
-/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外なので、
-/// 枠の左端から右へ、行番号の欄を抜ける所を 0.5 px まで二分して探す
-#[cfg(test)]
-pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pixels> {
-    use gpui_kit::base::input::RopeExt as _;
-    if state.scroll_offset().x == px(0.) {
-        let first = state.text().line_start_offset(row);
-        return Some(state.range_to_bounds(&(first..first))?.left());
-    }
-    let input = state.input_bounds();
-    let in_gutter = |x| {
-        state
-            .hit_test(point(x, input.top()))
-            .is_some_and(|hit| matches!(hit.area, InputHitArea::Gutter { .. }))
-    };
-    let (mut gutter, mut text) = (input.left(), input.right());
-    if !in_gutter(gutter) {
-        return Some(gutter);
-    }
-    while text - gutter > px(0.5) {
-        let middle = gutter + (text - gutter) * 0.5;
-        if in_gutter(middle) {
-            gutter = middle;
-        } else {
-            text = middle;
-        }
-    }
-    Some(text)
-}
-
-/// 見えている行ごとの、見えているバイトの範囲（エディタコンポーネントが最後に配置したもの）。
-///
-/// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
-/// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
-/// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）。
-///
-/// 位置を読む手間は、行ごとに行頭からの長さに比例する（折り返さない長い行の終わりの方では重い）
-pub(super) fn visible_bytes(state: &EditorState) -> Option<VisibleBytes> {
-    visible_bytes_where(state, |_| true)
-}
-
-/// [`visible_bytes`] のうち、`wanted` の行（折り返す前の行の番号）だけ。ほかの行の位置は尋ねない
-pub(super) fn visible_bytes_where(
-    state: &EditorState,
-    wanted: impl Fn(usize) -> bool,
-) -> Option<VisibleBytes> {
-    let rows = state.visible_row_range()?.filter(|row| wanted(*row));
-    let left = text_left(state)?;
-    let input = state.input_bounds();
-    let at = |x, y| match state.hit_test(point(x, y))?.area {
-        InputHitArea::Text { offset, .. } => Some(offset),
-        _ => None,
-    };
-    let right = input.right() - px(1.);
-    let bytes = rows
-        .filter_map(|row| {
-            let bounds = state.row_bounds(row)?;
-            let top = bounds.top().max(input.top());
-            let bottom = bounds.bottom().min(input.bottom()) - px(1.);
-            if bottom < top {
-                return None;
-            }
-            let (start, end) = (at(left, top)?, at(right, bottom)?);
-            (start <= end).then_some((row, start..end.saturating_add(1)))
-        })
-        .collect();
-    Some(bytes)
 }
 
 /// 1 行がとても長いテキストでの、一致を求める範囲と塗る範囲（見えている行ごと）

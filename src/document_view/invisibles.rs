@@ -25,7 +25,7 @@ use zz_core::text::TextSource as _;
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::{text_left, visible_bytes_where};
+use super::layout_memo::{text_left, visible_bytes_where};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）

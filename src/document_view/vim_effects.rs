@@ -181,7 +181,7 @@ fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usi
         let point = map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0));
         text.line_start(point.line) + point.col
     };
-    let lines = super::match_marks::visible_bytes(state)?;
+    let lines = super::layout_memo::visible_bytes(state)?;
     // 全部見えている段の頭から、そのあとの最初の文字の段の頭まで（差分の空きの段は飛ばす）
     let Some(top) = text_row(rows.clone()) else {
         return Some(Vec::new());

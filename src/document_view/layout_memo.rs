@@ -1,6 +1,10 @@
 //! 配置の覚え: エディタコンポーネントが最後に配置したものから求めた値を、配置が変わるまで覚える。見えている行に
 //! 長い行があるか（[`shows_long_line`]）もここで読む。
 //!
+//! 本文の上に重ねて描くもの（検索の一致の塗り・不可視文字・2 文字で跳ぶの札）が共通で使う道具もここに置く:
+//! 本文の左端の x（[`text_left`]）と、見えている行ごとの見えているバイトの範囲（[`visible_bytes`]・
+//! [`visible_bytes_where`]）。
+//!
 //! 本文に重ねて描くもの（検索の一致の塗り・カーソル）は、描くたびにエディタコンポーネントに位置を尋ねる。
 //! 尋ねる手間は行頭からの長さに比例する（折り返さない長い行の終わりの方では 1 回で数十ミリ秒）ので、配置が
 //! 変わらないフレームでは前に求めた値を使う。配置が変わったかは、O(1) で読める値の組（配置の印
@@ -15,14 +19,14 @@
 //!
 //! 検索の塗りが長い行にある編集のフレームだけ、見えているバイトの範囲を 2 回求める（描く前と配置のあと）。
 //!
-//! 値の求め方は使う側が渡す（見えているバイトの範囲は `match_marks` の `visible_bytes`、カーソルの枠は `cursor`）。
+//! 値の求め方は使う側が渡す（見えているバイトの範囲は [`visible_bytes`]、カーソルの枠は `cursor`）。
 
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::base::input::EditorState;
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::base::input::{EditorState, InputHitArea};
+use gpui_kit::{Bounds, Pixels, point, px};
 
 use crate::rope_text::RopeText;
 
@@ -38,6 +42,85 @@ pub(super) fn shows_long_line(state: &EditorState) -> bool {
     state
         .visible_row_range()
         .is_some_and(|rows| zz_core::layout::has_long_line(&RopeText(state.text()), rows))
+}
+
+/// 本文の左端の x（行番号の欄の右）。エディタコンポーネントが最後に配置したもので、配置の前は `None`。
+///
+/// 枠の左端に、行番号の欄の幅（本文の原点までの距離）を足した所。横にスクロールしていても変わらない
+/// （行頭の位置から求めると、長い行の終わりの方では位置を読む手間が行頭からの長さに比例する）
+pub(super) fn text_left(state: &EditorState) -> Option<Pixels> {
+    Some(state.input_bounds().left() + state.text_origin_offset()?)
+}
+
+/// 本文の左端の x の、前の求め方（テストで [`text_left`] の式と比べる）。
+///
+/// 横にスクロールしていなければ、見えている最初の行（`row`）の行頭の x。スクロールしていると行頭は枠の外なので、
+/// 枠の左端から右へ、行番号の欄を抜ける所を 0.5 px まで二分して探す
+#[cfg(test)]
+pub(super) fn text_left_by_search(state: &EditorState, row: usize) -> Option<Pixels> {
+    use gpui_kit::base::input::RopeExt as _;
+    if state.scroll_offset().x == px(0.) {
+        let first = state.text().line_start_offset(row);
+        return Some(state.range_to_bounds(&(first..first))?.left());
+    }
+    let input = state.input_bounds();
+    let in_gutter = |x| {
+        state
+            .hit_test(point(x, input.top()))
+            .is_some_and(|hit| matches!(hit.area, InputHitArea::Gutter { .. }))
+    };
+    let (mut gutter, mut text) = (input.left(), input.right());
+    if !in_gutter(gutter) {
+        return Some(gutter);
+    }
+    while text - gutter > px(0.5) {
+        let middle = gutter + (text - gutter) * 0.5;
+        if in_gutter(middle) {
+            gutter = middle;
+        } else {
+            text = middle;
+        }
+    }
+    Some(text)
+}
+
+/// 見えている行ごとの、見えているバイトの範囲（エディタコンポーネントが最後に配置したもの）。
+///
+/// 行の見えている所の左上の文字から、右下の文字の次まで。折り返していれば見えている段の先頭から末尾まで、
+/// 折り返していなければ（横にスクロールしていても）見えている桁の範囲になる。左端は本文の左端（行番号の欄の右）で
+/// 読む（[`text_left`]）。左端で半分より多く隠れた文字は入らない（その文字だけが見えている一致は塗らない）。
+///
+/// 位置を読む手間は、行ごとに行頭からの長さに比例する（折り返さない長い行の終わりの方では重い）
+pub(super) fn visible_bytes(state: &EditorState) -> Option<VisibleBytes> {
+    visible_bytes_where(state, |_| true)
+}
+
+/// [`visible_bytes`] のうち、`wanted` の行（折り返す前の行の番号）だけ。ほかの行の位置は尋ねない
+pub(super) fn visible_bytes_where(
+    state: &EditorState,
+    wanted: impl Fn(usize) -> bool,
+) -> Option<VisibleBytes> {
+    let rows = state.visible_row_range()?.filter(|row| wanted(*row));
+    let left = text_left(state)?;
+    let input = state.input_bounds();
+    let at = |x, y| match state.hit_test(point(x, y))?.area {
+        InputHitArea::Text { offset, .. } => Some(offset),
+        _ => None,
+    };
+    let right = input.right() - px(1.);
+    let bytes = rows
+        .filter_map(|row| {
+            let bounds = state.row_bounds(row)?;
+            let top = bounds.top().max(input.top());
+            let bottom = bounds.bottom().min(input.bottom()) - px(1.);
+            if bottom < top {
+                return None;
+            }
+            let (start, end) = (at(left, top)?, at(right, bottom)?);
+            (start <= end).then_some((row, start..end.saturating_add(1)))
+        })
+        .collect();
+    Some(bytes)
 }
 
 /// 配置を読む時

@@ -26,7 +26,8 @@ use zz_core::vim::{Label, ModeKind, Vim};
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::match_marks::{FOUND_ALPHA, touching, visible_bytes};
+use super::layout_memo::visible_bytes;
+use super::match_marks::{FOUND_ALPHA, touching};
 use super::selection_corners::layout_shapes;
 use crate::rope_text::RopeText;
 

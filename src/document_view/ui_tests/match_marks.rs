@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
 use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
-use super::super::match_marks::{text_left, text_left_by_search};
+use super::super::layout_memo::{text_left, text_left_by_search};
 use super::{act, keys, open, selected, text};
 use crate::actions::OpenFind;
 use crate::test_support::{render, settle_frames};
