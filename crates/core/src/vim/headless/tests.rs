@@ -470,6 +470,103 @@ fn handling_on_a_screen_reveals_only_after_keys() {
     assert!(cursor_shown(&editor, &screen));
 }
 
+// MARK: 貼り付け
+
+/// キーを押し、`<P>` の所で `pasted` を貼る。貼ったときにだれが受けたかを返す
+fn keys_pasting(editor: &mut HeadlessEditor<StringText>, typed: &str, pasted: &str) -> Vec<Taken> {
+    let mut parts = typed.split("<P>");
+    keys(editor, parts.next().unwrap_or_default());
+    parts
+        .map(|part| {
+            let taken = editor.paste(pasted).taken;
+            keys(editor, part);
+            taken
+        })
+        .collect()
+}
+
+/// Normal・Insert モードの貼り付けは、テキストとカーソルを Neovim の貼り付け（`nvim_paste`）と同じにする。
+/// Normal モードはカーソルの字の後ろに入れて最後の字へ、元に戻す 1 段（戻すと貼る前のカーソルへ）で、`.` は同じものを
+/// 後ろに入れる（回数も効く）。無名レジスタは変えない。Insert モードは打っている入力に入る（元に戻す段も `.` も
+/// 分けない）。改行の CR LF・CR は LF にする（端末から貼るときの Neovim と同じ）
+#[test]
+fn paste_matches_neovim() {
+    for (text, typed, pasted, expected, cursor) in [
+        ("abc", "l<P>", "XY", "abXYc", 3),
+        ("abc", "l<P>u", "XY", "abc", 1),
+        ("abc", "l<P>u<C-r>", "XY", "abXYc", 1),
+        ("abc", "l<P>l.", "XY", "abXYcXY", 6),
+        ("abc", "l<P>03.", "XY", "aXYXYXYbXYc", 6),
+        ("abc", "xl<P>.", "XY", "bcXYXY", 5),
+        ("abc", "yll<P>p", "XY", "abXYac", 4),
+        ("abc", "ix<Esc>l<P>u", "XY", "xabc", 1),
+        ("abc", "l<P>", "X\nY", "abX\nYc", 4),
+        ("abc\ndef", "l<P>", "X\nY\n", "abX\nY\nc\ndef", 6),
+        ("abc\ndef", "l<P>j.", "X\nY", "abX\nYc\ndX\nYef", 10),
+        ("abc", "$<P>", "XY", "abcXY", 4),
+        ("", "<P>", "XY", "XY", 1),
+        ("abc", "li<P>r<Esc>", "XY", "aXYrbc", 3),
+        ("abc", "li<P>r<Esc>u", "XY", "abc", 1),
+        ("abc", "liq<P>r<Esc>u", "XY", "abc", 1),
+        ("abc", "liq<P>r<Esc>u<C-r>", "XY", "aqXYrbc", 1),
+        ("abc", "liq<P>r<Esc>0.", "XY", "qXYraqXYrbc", 3),
+        ("abc", "li<P><Esc>0.", "X\nY", "aX\nX\nYYbc", 5),
+        ("abc", "li<P><Esc>", "X\r\nY\rZ", "aX\nY\nZbc", 5),
+    ] {
+        let mut editor = editor(text);
+        let taken = keys_pasting(&mut editor, typed, pasted);
+        assert_eq!(taken, [Taken::Editor], "{text:?} {typed}");
+        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+    }
+}
+
+/// Replace モードは、カーソルから貼る字の数だけ行の中を置き換え、カーソルは貼ったものの後ろ（打って置き換えたのと
+/// 同じ）。コマンドラインには最初の行だけを足す。Visual モードと、打ちかけのキーがあるときは貼らない。貼り付けは
+/// キーの割り当てを使ったことにしない
+#[test]
+fn paste_in_the_other_modes() {
+    for (text, typed, pasted, expected, cursor) in [
+        ("abcd", "R<P><Esc>", "XY", "XYcd", 1),
+        ("abcd", "lR<P>z<Esc>", "XY", "aXYz", 3),
+        ("ab\ncd", "R<P><Esc>", "WXYZ", "WXYZ\ncd", 3),
+        ("あいう", "R<P><Esc>", "XY", "XYう", 1),
+    ] {
+        let mut editor = editor(text);
+        assert_eq!(keys_pasting(&mut editor, typed, pasted), [Taken::Editor]);
+        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+    }
+    let mut command_line = editor("abc");
+    let taken = keys_pasting(&mut command_line, ":<P>", "s/b/\nx");
+    assert_eq!(taken, [Taken::CommandLine]);
+    assert_eq!(
+        command_line.vim.command_line().map(|(_, typed)| typed),
+        Some("s/b/")
+    );
+    for typed in ["lvl<P>", "d<P>", "2<P>"] {
+        let mut editor = editor("abc");
+        assert_eq!(
+            keys_pasting(&mut editor, typed, "XY"),
+            [Taken::Nobody],
+            "{typed}"
+        );
+        assert_eq!(editor.text.as_str(), "abc", "{typed}");
+    }
+    let mut normal = editor("abc");
+    assert_eq!(normal.paste("XY").uses, []);
+}
+
+/// 画面つきで貼ると、カーソルを見せる（画面の下まで貼ったら、最後に貼った行が見える）
+#[test]
+fn pasting_on_a_screen_reveals_the_cursor() {
+    let (mut editor, mut screen) = hundred_lines();
+    let pasted = editor.paste_on(&mut screen, &"x\n".repeat(30));
+    assert_eq!(pasted.taken, Taken::Editor);
+    assert_eq!(cursor_line(&editor), 30);
+    assert!(cursor_shown(&editor, &screen));
+}
+
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）
 #[test]
 fn grapheme_wrap_counts_tabs_with_its_width() {
