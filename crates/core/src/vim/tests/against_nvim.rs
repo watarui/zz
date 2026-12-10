@@ -3553,8 +3553,10 @@ fn redo_after_a_change_that_changes_nothing_is_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// 元に戻す・やり直すのカーソル（2 行以上を行単位で変える `c` の 2 行目の列はバイトで数える。範囲の全部を保存する
-/// コマンドは、頭の行が変わらなくても範囲の中の変える前のカーソルへ）
+/// 元に戻す・やり直すのカーソル。元に戻すと打ち始めのカーソルへ戻る（乱数の例で比べる）ので、ここはやり直すと
+/// 範囲の全部を保存するコマンドが、頭の行が変わらなくても範囲の中の変える前のカーソルへ戻るものと、Insert モードで
+/// 打ったあとの `Ctrl-O` のコマンド（打ち始めのカーソルを使えず、Neovim がそのコマンドで当てる前に動かす所。行単位の
+/// `c` で 2 行以上なら 2 行目の、バイトで数えた同じ列）
 #[test]
 fn undo_cursor_is_compared() {
     let Some(dir) = nvim_temp_dir("undo") else {
@@ -3564,30 +3566,18 @@ fn undo_cursor_is_compared() {
     let indented = "|a\nb\nc\n    d\ne";
     let found = differences(
         &[
-            ("日本語|x\nabcdefghijk", "2ccZ<Esc>u"),
-            ("日本語|x\nabcdefghijk", "cjZ<Esc>u"),
-            ("abcd|e\n日本語x", "2ccZ<Esc>u"),
-            (blank, "4>>u"),
             (indented, "4<<u<C-r>"),
-            (blank, "V3j>u"),
-            (blank, ":1,4><CR>u"),
-            (indented, ":1,4<<CR>u"),
-            (blank, "<C-v>3j>u"),
-            (indented, "<C-v>3j<u"),
+            (blank, "V3j>u<C-r>"),
+            (blank, ":1,4><CR>u<C-r>"),
+            (indented, "<C-v>3j<u<C-r>"),
             (blank, "g~3ju<C-r>"),
-            (blank, "g?3ju"),
-            (blank, "V3jUu"),
-            (blank, "V3jrxu"),
-            ("|a\nb\nc\n1\ne", "V3j<C-a>u"),
-            ("|a\nb\nc\nd\ne", "yGV3jpu"),
+            (blank, "V3jrxu<C-r>"),
             ("|a\nb\nc\nz\ny", ":1,5sort<CR>u<C-r>"),
-            ("a|bc\nb\nc\n    d\ne", "4<<u"),
-            ("|a\n\nb\nc", "gq3ju"),
-            ("|a\n\nb\nc", "V3jgwu"),
-            ("|a\nb\n    c\nd", "ggVGgqu"),
-            ("a\n\nb\n|c", "gq<C-v>3ku"),
-            ("|a\nb\nc\nd\ne", ":1,4s/d/x/<CR>u"),
-            ("|a\nb\nc\n\td\ne", ":1,4retab!<CR>u"),
+            ("a\n\nb\n|c", "V3kgqu<C-r>"),
+            ("|a\nb\nc\n\td\ne", ":1,4retab!<CR>u<C-r>"),
+            ("日本語|x\nabcdefghijk", "aZ<C-o>2ccY<Esc>u"),
+            ("abc d|ef\nghi", "aZ<C-o>d0<Esc>u"),
+            ("abc def\ngh|i", "aZ<C-o>vkd<Esc>u"),
         ],
         &dir,
     );

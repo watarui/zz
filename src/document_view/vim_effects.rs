@@ -511,7 +511,7 @@ impl DocumentView {
             VimEffect::IndentBackspace { start, fill } => {
                 self.backspace_in_indent(start, fill, window, cx);
             }
-            VimEffect::CursorBeforeChange(offset) => self.change_from(offset),
+            VimEffect::CursorBeforeChange(offset) => self.set_cursor_before(offset, cx),
             VimEffect::DropRedo => self.drop_redo(cx),
             // 履歴のとおりに当てられなかったら、続きは当てない（マクロの中の `u` のあとの依頼は、Vim が戻した後の
             // テキストで求めたもので、戻していないテキストに当てると違う所を変える）

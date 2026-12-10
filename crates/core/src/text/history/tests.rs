@@ -853,9 +853,10 @@ fn rewinding_lands_on_the_cursor_before_the_change() {
     );
 }
 
-/// 変えた行から外れていれば、変わった最初の行の保ちたい列。行を丸めて変える前のカーソルの行でなくなっても同じ
+/// 元に戻すと、変えた行から外れていても変える前のカーソル（Neovim 0.13）。やり直すと、変えた行から外れていれば、
+/// 変わった最初の行の保ちたい列。行を丸めて変える前のカーソルの行でなくなっても同じ
 #[test]
-fn rewinding_away_from_the_cursor_lands_on_the_first_changed_line() {
+fn redoing_away_from_the_cursor_lands_on_the_first_changed_line() {
     // `3dd`（1,8。残り 1 行）: やり直すと 1 行目は残らない
     let text = "foo bar\n    qux 12 quux\nbaz\nend line\n";
     assert_eq!(
@@ -868,29 +869,35 @@ fn rewinding_away_from_the_cursor_lands_on_the_first_changed_line() {
         undo_and_redo(text, (2, 5), &[(7..31, " ccc ddd eee fff ggg hhh")], (0, 0)),
         (Landed::At(2, 5), Landed::OnLine(0))
     );
-    // `:2t3`（0,3）: 足した行を消すのは、最後のかたまりで何も決めていないときだけ、その行
+    // `:2t3`（0,3）: 元に戻すと、足した行から離れた変える前のカーソルへ
     assert_eq!(
         undo_and_redo(TEXT, (0, 3), &[(28..28, "    qux 12 quux\n")], (3, 4)),
-        (Landed::OnLine(3), Landed::OnLine(3))
+        (Landed::At(0, 3), Landed::OnLine(3))
+    );
+    // `:3d`（0,3）: 行を消しただけのかたまりは、最後のかたまりで何も決めていないときだけ、その行
+    assert_eq!(
+        undo_and_redo(TEXT, (0, 3), &[(24..28, "")], (2, 0)),
+        (Landed::At(0, 3), Landed::OnLine(2))
     );
 }
 
 /// 終わりの改行を足しただけの段（保存で足した改行）は、終わりの空の行を行に数えないなら行を変えていないので、戻しても
 /// やり直してもカーソルを動かさない（変える前のカーソルの行にいなくても）。数えるなら（Vim の編集で足した行）、最後の
-/// 行を足した・消したものとして最後の行へ（Neovim は `ab` `cd` `ef` の 1 行目から `Go<Esc>ggu` で 3 行目へ）
+/// 行を足したものとして、元に戻すと変える前のカーソルへ（Neovim は `ab` `cd` `ef` の 3 行目の `Go<Esc>ggu` で、`o` を
+/// 打つ前の 3 行目へ）
 #[test]
 fn a_step_that_only_adds_the_final_newline_leaves_the_cursor() {
     let text = "ab\ncd\nef";
-    let record = || {
+    let record = |from| {
         let mut t = Typist::new(text);
-        let from = CursorBefore::at(&StringText::new(text), offset_of(text, (0, 1)));
+        let from = CursorBefore::at(&StringText::new(text), offset_of(text, from));
         let patch = t.patch(8..8, "\n");
         t.history.record(patch, from);
         t.history.seal();
         t
     };
     for (line, column) in [(0, 1), (1, 1), (2, 0)] {
-        let mut t = record();
+        let mut t = record((2, 1));
         let at = offset_of(&t.text, (line, column));
         let after = rewind(&mut t, true, at);
         assert_eq!(t.text, text);
@@ -899,10 +906,10 @@ fn a_step_that_only_adds_the_final_newline_leaves_the_cursor() {
         let after = rewind(&mut t, false, at);
         assert_eq!(Landed::of(&t.text, after), Landed::Unmoved(line, column));
     }
-    let mut t = record();
+    let mut t = record((2, 1));
     let at = offset_of(&t.text, (0, 1));
     let after = rewind_counting(&mut t, true, at, EmptyLastLine::Counted);
-    assert_eq!(Landed::of(&t.text, after), Landed::OnLine(2));
+    assert_eq!(Landed::of(&t.text, after), Landed::At(2, 1));
     // 行を足したものは、数えなくても行を変えている（`ab` `cd` `ef` と終わりの改行の 1 行目から `Go<Esc>ggu`）
     let text = "ab\ncd\nef\n";
     let mut t = Typist::new(text);
@@ -938,6 +945,29 @@ fn a_step_keeps_the_cursor_of_its_first_edit() {
     t.replace(3..4, "");
     t.history.end_group();
     assert_eq!(t.history.clone().undo().unwrap().cursor().line(), 0);
+}
+
+/// 区切りに預けた変える前のカーソルは、区切りの段がまだ始まっていなければ、次に始める段が覚える（段を切っても残る）。
+/// 段を始めたあとに預けたもの・区切りの外で預けたものは使わない
+#[test]
+fn a_cursor_set_before_the_step_starts_is_kept_by_the_step() {
+    let text = "abc\ndef\n";
+    let at = |offset| CursorBefore::at(&StringText::new(text), offset);
+    let mut t = Typist::new(text);
+    t.history.set_cursor_before(at(1));
+    t.history.begin_group();
+    t.history.set_cursor_before(at(6));
+    t.history.cut();
+    t.replace(0..1, "");
+    t.history.set_cursor_before(at(2));
+    t.history.cut();
+    t.replace(4..5, "");
+    t.history.end_group();
+    // 2 つ目の段は、その編集の前のカーソル（1 つ目の編集のあとのテキストの 4）
+    let second = CursorBefore::at(&StringText::new("bc\ndef\n"), 4);
+    assert_eq!(t.history.clone().undo().unwrap().cursor(), second);
+    t.history.undo().unwrap().apply(&mut t.text).unwrap();
+    assert_eq!(t.history.undo().unwrap().cursor(), at(6));
 }
 
 /// 行のかたまりを、行を全部読んで比べる素朴な作り

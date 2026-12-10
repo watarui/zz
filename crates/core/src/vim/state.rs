@@ -17,6 +17,7 @@ use crate::mode::ModeKind;
 use crate::pattern::{
     CaseSensitivity, Direction, Pattern, PatternError, PatternKind, lower, upper,
 };
+use crate::text::history::Revision;
 use crate::transform::lists::Lists;
 use crate::user_text::UserText;
 
@@ -166,6 +167,16 @@ pub enum TrailingLine {
     /// 受けたときにテキストが改行で終わっていれば、後ろの空の行はその編集で足した行なので覚える（Neovim のバッファ
     /// でも行が増えている）。Vim の外の編集（Insert モードでエディタが打った文字など）ではこうならない
     Edited,
+}
+
+/// 打ち始めのカーソル: Normal モードで打ちかけのないときに、コマンドの最初のキーを受けた所（Neovim 0.13 で元に戻す
+/// 段が覚えるカーソル。Visual モード・Insert モード・コマンドライン・マクロ・`.` の間も、始めたコマンドのもの）。
+/// そのあとテキストが変わった（`revision` が変わった）なら使わない（Neovim も、段の最初の変更のときのカーソルにする）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeOrigin {
+    pub at: usize,
+    /// 受けたときの元に戻す履歴の版（エディタが履歴を渡さなければ `None`）
+    pub revision: Option<Revision>,
 }
 
 /// Insert モードの状態

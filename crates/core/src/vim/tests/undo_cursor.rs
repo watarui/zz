@@ -1,5 +1,7 @@
-//! 元に戻す（`u`）・やり直す（`Ctrl-R`）のあとのカーソル。段が覚えた変える前のカーソル（Neovim の `uh_cursor`）と、
-//! 戻した変更の行から、Neovim の `u_undoredo` と同じきまりで置く。期待値はすべて Neovim 0.12.6
+//! 元に戻す（`u`）・やり直す（`Ctrl-R`）のあとのカーソル。段が覚えるのは、変更のコマンドを打ち始めたときのカーソル
+//! （Neovim の `uh_cursor`。Visual モード・Insert モード・`:`・マクロ・`.` も、それを始めたキーの前。コマンドの中で
+//! 先にテキストを変えていれば、段の最初の変更のときのカーソル）。`u` はそこへ、行も列もそのまま戻す。`Ctrl-R` は、
+//! それとやり直した変更の行から、Neovim の `u_undoredo` と同じきまりで置く。期待値はすべて Neovim 0.13.0
 //! （`nvim --clean --headless`。`autoindent` `shiftwidth=4` `expandtab`。`gc` は `commentstring=// %s`）で確かめた。
 //!
 //! `marked` の `|` はカーソル。
@@ -86,7 +88,8 @@ fn check_marked_with(cases: &[(&str, &str, &str)], settings: &Settings) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// その場の編集は、打つ前のカーソル（やり直すときは、変わった行に丸める）
+/// その場の編集は、打つ前のカーソル（やり直すときは、変わった行に丸める）。`$x` `w~` は、動いたあとに打った `x` `~`
+/// の所（動くキーは別のコマンド）
 #[test]
 fn in_place_edits_land_on_the_cursor_before_them() {
     check(&[
@@ -109,44 +112,44 @@ fn in_place_edits_land_on_the_cursor_before_them() {
     ]);
 }
 
-/// オペレータ + モーション・テキストオブジェクトは、打つ前のカーソルと行き先の前の方（行単位でも列は捨てない）
+/// オペレータ + モーション・テキストオブジェクトは、元に戻すとオペレータを打つ前のカーソル（範囲の頭ではない）。
+/// やり直すと、変わった行がそのカーソルの行（の上下 1 行）ならその列、外れていれば変わった最初の行
 #[test]
-fn operators_land_on_the_front_of_the_cursor_and_the_target() {
+fn operators_land_on_the_cursor_where_they_were_typed() {
     check(&[
         ((1, 8), "dw", (1, 8), (1, 8)),
-        ((1, 9), "db", (1, 8), (1, 8)),
-        ((1, 9), "diw", (1, 8), (1, 8)),
-        ((1, 9), "daw", (1, 8), (1, 8)),
-        ((1, 8), "d0", (1, 0), (1, 0)),
+        ((1, 9), "db", (1, 9), (1, 9)),
+        ((1, 9), "diw", (1, 9), (1, 9)),
+        ((1, 9), "daw", (1, 9), (1, 9)),
+        ((1, 8), "d0", (1, 8), (1, 6)),
         ((1, 8), "d$", (1, 8), (1, 7)),
         ((1, 8), "dfu", (1, 8), (1, 8)),
-        ((1, 8), "dFq", (1, 4), (1, 4)),
-        ((2, 9), "dk", (1, 9), (1, 1)),
-        ((4, 5), "dk", (3, 1), (2, 1)),
-        ((2, 9), "dgg", (0, 9), (0, 1)),
+        ((1, 8), "dFq", (1, 8), (1, 8)),
+        ((2, 9), "dk", (2, 9), (1, 1)),
+        ((4, 5), "dk", (4, 5), (2, 5)),
+        ((2, 9), "dgg", (2, 9), (0, 1)),
         ((1, 8), "dG", (1, 8), (0, 8)),
         ((1, 8), "dj", (1, 8), (1, 1)),
         ((1, 8), "cwabc<Esc>", (1, 8), (1, 8)),
-        ((1, 8), "c0abc<Esc>", (1, 0), (1, 0)),
+        ((1, 8), "c0abc<Esc>", (1, 8), (1, 8)),
     ]);
 }
 
-/// `X` `D` `C` `s` `S` は `dh` `d$` `c$` `cl` `cc` と同じ
+/// `X` `D` `C` `s` `S` は `dh` `d$` `c$` `cl` `cc` と同じ（元に戻すと打つ前のカーソル）
 #[test]
 fn shorthand_operators_land_like_their_long_forms() {
     check(&[
-        ((1, 8), "X", (1, 7), (1, 7)),
+        ((1, 8), "X", (1, 8), (1, 8)),
         ((1, 8), "D", (1, 8), (1, 7)),
         ((1, 8), "Cabc<Esc>", (1, 8), (1, 8)),
         ((1, 8), "sab<Esc>", (1, 8), (1, 8)),
-        ((1, 8), "Sab<Esc>", (1, 4), (1, 4)),
+        ((1, 8), "Sab<Esc>", (1, 8), (1, 5)),
     ]);
 }
 
-/// 重ねたオペレータ: `dd` `>>` `<<` はカーソルの行の保ちたい列、`cc` `g~~` `guu` `gUU` は打つ前のカーソルと
-/// 最初の空白でない字の前の方
+/// 重ねたオペレータ（`dd` `>>` `<<` `cc` `g~~` `g??` `gUU`）も、元に戻すと打つ前のカーソル（`jdd` は `dd` を打った所）
 #[test]
-fn doubled_operators_land_on_the_kept_column_or_the_first_non_blank() {
+fn doubled_operators_land_on_the_cursor_where_they_were_typed() {
     check(&[
         ((1, 8), "dd", (1, 8), (1, 8)),
         ((1, 8), "3dd", (1, 8), (1, 7)),
@@ -156,150 +159,101 @@ fn doubled_operators_land_on_the_kept_column_or_the_first_non_blank() {
         ((1, 8), ">>", (1, 8), (1, 8)),
         ((1, 8), "<<", (1, 8), (1, 8)),
         ((1, 8), "2>>", (1, 8), (1, 8)),
-        ((1, 8), "ccabc<Esc>", (1, 4), (1, 4)),
-        ((1, 8), "g~~", (1, 4), (1, 4)),
-        ((1, 8), "guu", (1, 4), (1, 4)),
-        ((1, 8), "gUU", (1, 4), (1, 4)),
+        ((1, 8), "ccabc<Esc>", (1, 8), (1, 6)),
+        ((1, 8), "g~~", (1, 8), (1, 8)),
+        ((1, 8), "g??", (1, 8), (1, 8)),
+        ((1, 8), "gUU", (1, 8), (1, 8)),
     ]);
 }
 
-/// Visual は選択の頭: 文字は両端の前の方、行は起点の行が上なら起点の行の頭（カーソルが上ならカーソル）、矩形は
-/// 左上の角（`$A` は入力を始めた所）
+/// Visual モードの変更は、元に戻すと Visual モードに入るキー（`v` `V` `Ctrl-V`）を打つ前のカーソル（選択の頭では
+/// ない。矩形の `$A` の入力も）
 #[test]
-fn visual_operators_land_on_the_front_of_the_selection() {
+fn visual_operators_land_where_the_visual_mode_started() {
     check(&[
         ((1, 8), "vld", (1, 8), (1, 8)),
-        ((1, 8), "vhd", (1, 7), (1, 7)),
-        ((2, 9), "vkd", (1, 9), (1, 9)),
+        ((1, 8), "vhd", (1, 8), (1, 8)),
+        ((2, 9), "vkd", (2, 9), (2, 1)),
         ((1, 8), "vjd", (1, 8), (1, 8)),
         ((1, 8), "vlc12<Esc>", (1, 8), (1, 8)),
         ((1, 8), "vU", (1, 8), (1, 8)),
-        ((1, 8), "Vd", (1, 0), (1, 0)),
-        ((1, 8), "Vjd", (1, 0), (1, 0)),
-        ((1, 8), "VjJ", (1, 0), (1, 0)),
-        ((1, 8), "Vj>", (1, 0), (1, 0)),
-        ((2, 9), "Vkd", (1, 9), (1, 1)),
-        ((2, 9), "<C-v>kld", (1, 9), (1, 9)),
+        ((1, 8), "Vd", (1, 8), (1, 8)),
+        ((1, 8), "Vjd", (1, 8), (1, 1)),
+        ((1, 8), "VjJ", (1, 8), (1, 8)),
+        ((1, 8), "Vj>", (1, 8), (1, 8)),
+        ((2, 9), "Vkd", (2, 9), (1, 1)),
+        ((2, 9), "<C-v>kld", (2, 9), (2, 9)),
         ((1, 8), "<C-v>jld", (1, 8), (1, 8)),
-        ((1, 8), "<C-v>j$AZZ<Esc>", (1, 14), (1, 15)),
+        ((1, 8), "<C-v>j$AZZ<Esc>", (1, 8), (1, 8)),
         ((1, 8), "<C-v>jIZ<Esc>", (1, 8), (1, 8)),
     ]);
 }
 
-/// 2 行以上を行単位で変える `c`（`2cc` `cj` `Vjc` `VjC` `2S`）は、2 行目の、範囲の頭の列（Visual は行頭）。
-/// Neovim は 2 行目から下の行を先に消すとき、カーソルを 1 行下へ動かしてから段を始める
-#[test]
-fn changing_several_lines_lands_on_the_second_line() {
-    check(&[
-        ((1, 8), "2ccZ<Esc>", (2, 8), (2, 1)),
-        ((1, 8), "3ccZ<Esc>", (2, 8), (2, 7)),
-        ((1, 8), "cjZ<Esc>", (2, 8), (2, 1)),
-        ((1, 8), "ckZ<Esc>", (1, 8), (1, 8)),
-        ((1, 8), "2SZ<Esc>", (2, 8), (2, 1)),
-        ((1, 8), "VjcZ<Esc>", (2, 0), (2, 0)),
-        ((1, 8), "Vjc<Esc>", (2, 0), (2, 0)),
-        ((1, 8), "VjCZ<Esc>", (2, 0), (2, 0)),
-        ((1, 8), "vjCZ<Esc>", (2, 0), (2, 0)),
-        ((1, 8), "VjSZ<Esc>", (2, 0), (2, 0)),
-    ]);
-}
-
-/// 2 行目の同じ列は、1 行目の行頭からのバイトで数える（Neovim の列はバイト。文字の途中なら、その文字の頭）
-#[test]
-fn changing_several_lines_keeps_the_byte_column() {
-    check_marked(&[
-        (
-            "日本語|x\nabcdefghijk",
-            "2ccZ<Esc>u",
-            "日本語x\nabcdefghi|jk",
-        ),
-        (
-            "日本語|x\nabcdefghijk",
-            "cjZ<Esc>u",
-            "日本語x\nabcdefghi|jk",
-        ),
-        ("日本語|x\nabc", "2ccZ<Esc>u", "日本語x\nab|c"),
-        ("ab|c\n日本語x", "2ccZ<Esc>u", "abc\n|日本語x"),
-        ("abcd|e\n日本語x", "2ccZ<Esc>u", "abcde\n日|本語x"),
-    ]);
-}
-
 /// Neovim が範囲の全部を保存するコマンド（`>` `<` `g~` `gu` `gU` `g?`、Visual の `r` `p` `Ctrl-A`、矩形の `>` `<`、
-/// `:>` `:<` `:sort`）は、頭の行が変わらなくても、範囲の中にあった変える前のカーソルへ戻す（やり直しも）。
-/// `gq` `gw` も（覚えるカーソルはオペレータを打った所）。変わった行ごとに保存する `:s` `:retab` `:m` は、
-/// 変わった最初の行のまま
+/// `:>` `:<` `:sort`、`gq` `gw`）は、やり直すと、頭の行が変わらなくても、範囲の中にあった変える前のカーソルへ戻す
+/// （元に戻すのと同じ所）。変わった行ごとに保存する `:s` `:retab` は、変わった最初の行
 #[test]
-fn commands_saving_the_whole_range_go_back_to_the_cursor_in_it() {
+fn commands_saving_the_whole_range_redo_back_to_the_cursor_in_it() {
     let blank = "|\n\n\nab\ncd";
     let indented = "|a\nb\nc\n    d\ne";
     check_marked(&[
-        (blank, "4>>u", blank),
-        (indented, "4<<u", indented),
-        (blank, ">3ju", blank),
-        (blank, "V3j>u", blank),
-        (indented, "V3j<u", indented),
-        (blank, ":1,4><CR>u", blank),
-        (indented, ":1,4<<CR>u", indented),
-        (blank, "<C-v>3j>u", blank),
-        (indented, "<C-v>3j<u", indented),
-        (blank, "g~3ju", blank),
-        ("|\n\n\nAB\ncd", "gu3ju", "|\n\n\nAB\ncd"),
-        (blank, "gU3ju", blank),
-        (blank, "g?3ju", blank),
-        (blank, "4g~~u", blank),
-        (blank, "V3j~u", blank),
-        (blank, "V3jUu", blank),
-        (blank, "V3jrxu", blank),
-        (blank, "v3jrxu", blank),
-        ("|a\nb\nc\n1\ne", "V3j<C-a>u", "|a\nb\nc\n1\ne"),
-        ("|a\nb\nc\n1\ne", "V3jg<C-a>u", "|a\nb\nc\n1\ne"),
-        ("|a\nb\nc\nd\ne", "yGV3jpu", "|a\nb\nc\nd\ne"),
-        ("|a\nb\nc\nz\ny", ":1,5sort<CR>u", "|a\nb\nc\nz\ny"),
-        ("\n|\n\nab\ncd\nef", "4>>u", "\n|\n\nab\ncd\nef"),
-        ("a|bc\nb\nc\n    d\ne", "4<<u", "a|bc\nb\nc\n    d\ne"),
-        // やり直しも
         (blank, "4>>u<C-r>", "|\n\n\n    ab\ncd"),
         (indented, "4<<u<C-r>", "|a\nb\nc\nd\ne"),
+        (blank, ">3ju<C-r>", "|\n\n\n    ab\ncd"),
+        (blank, "V3j>u<C-r>", "|\n\n\n    ab\ncd"),
+        (indented, "V3j<u<C-r>", "|a\nb\nc\nd\ne"),
+        (blank, ":1,4><CR>u<C-r>", "|\n\n\n    ab\ncd"),
+        (indented, ":1,4<<CR>u<C-r>", "|a\nb\nc\nd\ne"),
+        (blank, "<C-v>3j>u<C-r>", "|\n\n\n    ab\ncd"),
+        (indented, "<C-v>3j<u<C-r>", "|a\nb\nc\nd\ne"),
+        (blank, "g~3ju<C-r>", "|\n\n\nAB\ncd"),
+        ("|\n\n\nAB\ncd", "gu3ju<C-r>", "|\n\n\nab\ncd"),
+        (blank, "gU3ju<C-r>", "|\n\n\nAB\ncd"),
+        (blank, "g?3ju<C-r>", "|\n\n\nno\ncd"),
+        (blank, "4g~~u<C-r>", "|\n\n\nAB\ncd"),
+        (blank, "V3j~u<C-r>", "|\n\n\nAB\ncd"),
+        (blank, "V3jUu<C-r>", "|\n\n\nAB\ncd"),
+        (blank, "V3jrxu<C-r>", "|\n\n\nxx\ncd"),
+        (blank, "v3jrxu<C-r>", "|\n\n\nxb\ncd"),
+        ("|a\nb\nc\n1\ne", "V3j<C-a>u<C-r>", "|a\nb\nc\n2\ne"),
+        ("|a\nb\nc\n1\ne", "V3jg<C-a>u<C-r>", "|a\nb\nc\n2\ne"),
+        ("|a\nb\nc\nd\ne", "yGV3jpu<C-r>", "|a\nb\nc\nd\ne\ne"),
         ("|a\nb\nc\nz\ny", ":1,5sort<CR>u<C-r>", "|a\nb\nc\ny\nz"),
-        // `gq` `gw` も整形する行の全部を保存し、覚えるカーソルはオペレータを打った所（Visual なら動く側の端）
-        ("|a\n\nb\nc", "gq3ju", "|a\n\nb\nc"),
-        ("|a\n\nb\nc", "gw3ju", "|a\n\nb\nc"),
-        ("|a\n\nb\nc", "V3jgqu", "a\n\nb\n|c"),
-        ("|a\nb\n    c\nd", "ggVGgqu", "a\nb\n    c\n|d"),
-        ("|a\nb\n    c\nd", "ggVGgwu", "a\nb\n    c\n|d"),
-        ("a\n\nb\n|c", "V3kgqu", "|a\n\nb\nc"),
-        ("a\n\nb\n|c", "gq<C-v>3ku", "a\n\nb\n|c"),
+        (
+            "\n|\n\nab\ncd\nef",
+            "4>>u<C-r>",
+            "\n|\n\n    ab\n    cd\nef",
+        ),
+        ("a|bc\nb\nc\n    d\ne", "4<<u<C-r>", "a|bc\nb\nc\nd\ne"),
+        // `gq` `gw` も整形する行の全部を保存する（Visual でも、覚えるカーソルは `V` を打つ前）
+        ("|a\n\nb\nc", "gq3ju<C-r>", "|a\n\nb c"),
+        ("|a\n\nb\nc", "gw3ju<C-r>", "|a\n\nb c"),
+        ("|a\n\nb\nc", "V3jgqu<C-r>", "|a\n\nb c"),
+        ("|a\nb\n    c\nd", "ggVGgqu<C-r>", "|a b c d"),
+        ("|a\nb\n    c\nd", "ggVGgwu<C-r>", "|a b c d"),
+        ("a\n\nb\n|c", "V3kgqu<C-r>", "a\n\n|b c"),
+        ("a\n\nb\n|c", "gq<C-v>3ku<C-r>", "a\n\n|b c"),
         // 変わった行ごとに保存するもの
-        ("|a\nb\nc\nd\ne", ":1,4s/d/x/<CR>u", "a\nb\nc\n|d\ne"),
-        ("|a\nb\nc\n\td\ne", ":1,4retab!<CR>u", "a\nb\nc\n|\td\ne"),
-        ("|a\nb\nc\nd\ne", ":4m5<CR>u", "a\nb\nc\n|d\ne"),
+        ("|a\nb\nc\nd\ne", ":1,4s/d/x/<CR>u<C-r>", "a\nb\nc\n|x\ne"),
+        (
+            "|a\nb\nc\n\td\ne",
+            ":1,4retab!<CR>u<C-r>",
+            "a\nb\nc\n|    d\ne",
+        ),
     ]);
 }
 
-/// オペレータのあとの `Ctrl-V`（矩形にする）も、Visual の矩形と同じく左上の角（Neovim は当てる前にカーソルを
-/// そこへ動かす）
+/// Insert・置換モードは、入るキー（`i` `a` `A` `I` `R` `o`）を打つ前のカーソル（打ち始めた所ではない。打った
+/// `Ctrl-W` が最初の変更でも）
 #[test]
-fn operators_made_blockwise_land_on_the_top_left_corner() {
-    check(&[
-        ((1, 8), "g~<C-v>b", (1, 4), (1, 4)),
-        ((2, 9), "g~<C-v>b", (2, 6), (2, 6)),
-        ((2, 9), "d<C-v>-", (1, 4), (1, 4)),
-        ((2, 9), "g~<C-v>-", (1, 4), (1, 4)),
-        ((2, 9), "c<C-v>-Z<Esc>", (1, 4), (1, 4)),
-        ((2, 9), "><C-v>-", (1, 4), (1, 4)),
-    ]);
-}
-
-/// Insert・置換モードは、最初に文字を変えたときのカーソル
-#[test]
-fn typing_lands_where_it_first_changed_the_text() {
+fn typing_lands_where_the_insert_command_was_typed() {
     check(&[
         ((1, 8), "iabc<Esc>", (1, 8), (1, 8)),
-        ((1, 8), "aabc<Esc>", (1, 9), (1, 9)),
-        ((1, 8), "Aabc<Esc>", (1, 14), (1, 15)),
-        ((1, 8), "Iabc<Esc>", (1, 4), (1, 4)),
+        ((1, 8), "aabc<Esc>", (1, 8), (1, 8)),
+        ((1, 8), "Aabc<Esc>", (1, 8), (1, 8)),
+        ((1, 8), "Iabc<Esc>", (1, 8), (1, 8)),
         ((1, 8), "i<BS><Esc>", (1, 8), (1, 8)),
-        ((1, 8), "a<C-w><Esc>", (1, 9), (1, 9)),
+        ((1, 8), "a<C-w><Esc>", (1, 8), (1, 8)),
         ((1, 8), "Rabc<Esc>", (1, 8), (1, 8)),
         ((1, 8), "3ia<Esc>", (1, 8), (1, 8)),
         ((1, 8), "2oab<Esc>", (1, 8), (1, 8)),
@@ -307,28 +261,48 @@ fn typing_lands_where_it_first_changed_the_text() {
     ]);
 }
 
-/// Ex: `:d` `:>` は範囲の最初の行の保ちたい列、`:s` は最初に置き換えた行の頭、`:g/x/d` は最初に消した行の
-/// 保ちたい列、`:t` `:m` は打つ前のカーソル
+/// Ex は、元に戻すと `:` を打つ前のカーソル（範囲の最初の行・最初に置き換えた行ではない）。やり直すと、変わった
+/// 行から外れていれば変わった最初の行
 #[test]
-fn ex_commands_land_on_the_first_line_they_change() {
+fn ex_commands_land_where_the_colon_was_typed() {
     check(&[
         ((1, 8), ":d<CR>", (1, 8), (1, 8)),
-        ((0, 3), ":3d<CR>", (2, 3), (2, 1)),
-        ((3, 1), ":1,2d<CR>", (0, 1), (0, 1)),
+        ((0, 3), ":3d<CR>", (0, 3), (2, 1)),
+        ((3, 1), ":1,2d<CR>", (3, 1), (0, 1)),
         ((1, 8), ":><CR>", (1, 8), (1, 8)),
-        ((1, 8), ":s/u/U/<CR>", (1, 0), (1, 0)),
-        ((1, 8), ":%s/e/E/<CR>", (0, 0), (0, 0)),
-        ((0, 3), ":%s/u/U/g<CR>", (1, 0), (1, 0)),
-        ((0, 3), ":2t3<CR>", (3, 1), (3, 1)),
+        ((1, 8), ":s/u/U/<CR>", (1, 8), (1, 8)),
+        ((1, 8), ":%s/e/E/<CR>", (1, 8), (1, 8)),
+        ((0, 3), ":%s/u/U/g<CR>", (0, 3), (0, 3)),
+        ((0, 3), ":2t3<CR>", (0, 3), (3, 3)),
         ((0, 3), ":2m3<CR>", (0, 3), (0, 3)),
-        ((1, 8), ":g/e/d<CR>", (0, 8), (0, 8)),
+        ((1, 8), ":g/e/d<CR>", (1, 8), (1, 1)),
     ]);
 }
 
-/// `.` とマクロは 1 段で、中の最初の変更が覚えた所。`".p` は貼る前のカーソル
+/// `.` とマクロは 1 段で、`.` `@` を打つ前のカーソル（中の最初の変更の所ではない）。`".p` は貼る前のカーソル
 #[test]
-fn repeats_and_macros_land_on_their_first_change() {
+fn repeats_and_macros_land_where_they_were_typed() {
     check_marked(&[
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "Ax<Esc>0.u",
+            "abc def ghi\n|    qux 12 quuxx\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "Ax<Esc>0.u<C-r>",
+            "abc def ghi\n|    qux 12 quuxxx\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "qqA!<Esc>q0@qu",
+            "abc def ghi\n|    qux 12 quux!\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "qqA!<Esc>q0@qu<C-r>",
+            "abc def ghi\n|    qux 12 quux!!\n  end of the line\nxy\nlast one\n",
+        ),
         (
             "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
             "ixy<Esc>j\".pu",
@@ -513,6 +487,123 @@ fn steps_cut_in_insert_mode_land_on_their_own_first_change() {
     ]);
 }
 
+/// Insert モードで打ったあとの `Ctrl-O` のコマンドは、打ち始めのカーソルを使えない（もう変えた）ので、段の最初の
+/// 変更のときのカーソル: Neovim がそのコマンドで当てる前に動かす所（オペレータは範囲の頭、行単位の `c` で 2 行以上
+/// なら 2 行目の同じバイトの列、Visual は選択の頭、矩形は左上の角）
+#[test]
+fn ctrl_o_commands_after_typing_land_where_the_command_starts_changing() {
+    check_marked(&[
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>db<Esc>u",
+            "abc def ghi\n    qux |1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>d0<Esc>u",
+            "abc def ghi\n|    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>dFq<Esc>u",
+            "abc def ghi\n    |qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>dk<Esc>u",
+            "abc def gh|i\n    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>gUU<Esc>u",
+            "abc def ghi\n    |qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>2ccY<Esc>u",
+            "abc def ghi\n    qux 1Z2 quux\n  end of t|he line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>2ccY<Esc>u<C-r>",
+            "abc def ghi\n    Y\nx|y\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>cjY<Esc>u",
+            "abc def ghi\n    qux 1Z2 quux\n  end of t|he line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>VjcY<Esc>u",
+            "abc def ghi\n    qux 1Z2 quux\n|  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>vhd<Esc>u",
+            "abc def ghi\n    qux 1|Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>vkd<Esc>u",
+            "abc def gh|i\n    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>Vjd<Esc>u",
+            "abc def ghi\n|    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>g~<C-v>k<Esc>u",
+            "abc def gh|i\n    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>d<C-v>k<Esc>u",
+            "abc def gh|i\n    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "日本語|x\nabcdefghijk",
+            "aZ<C-o>2ccY<Esc>u",
+            "日本語xZ\nabcdefghij|k",
+        ),
+        (
+            "日本語|x\nabcdefghijk",
+            "aZ<C-o>cjY<Esc>u",
+            "日本語xZ\nabcdefghij|k",
+        ),
+    ]);
+}
+
+/// Insert モードで打ったあとの `Ctrl-O` の Ex コマンドも同じ（`:s` は最初に置き換えた行の行頭、`:d` `:g/x/d` は
+/// 最初に消した行）
+#[test]
+fn ctrl_o_ex_commands_after_typing_land_on_the_first_line_they_change() {
+    check_marked(&[
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>:s/u/U/<CR><Esc>u",
+            "abc def ghi\n|    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>:2,3d<CR><Esc>u",
+            "abc def ghi\n    qux 1Z|2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>:3d<CR><Esc>u",
+            "abc def ghi\n    qux 1Z2 quux\n  end of t|he line\nxy\nlast one\n",
+        ),
+        (
+            "abc def ghi\n    qux |12 quux\n  end of the line\nxy\nlast one\n",
+            "aZ<C-o>:g/e/d<CR><Esc>u",
+            "abc def gh|i\n    qux 1Z2 quux\n  end of the line\nxy\nlast one\n",
+        ),
+    ]);
+}
+
 /// Insert・置換モードで打った `Ctrl-W` `Ctrl-U` は、消す分から新しい段（Neovim の既定の割り当ての `<C-G>u<C-W>`）
 #[test]
 fn erasing_words_while_typing_starts_a_new_step() {
@@ -582,24 +673,25 @@ fn ex_undo_and_redo_land_like_the_keys() {
     ]);
 }
 
-/// オペレータのあとの `gc`（コメントの行のかたまり）は、Visual Line で選んで当てたときと同じ（最初の行の行頭）
+/// オペレータのあとの `gc`（コメントの行のかたまり）も、オペレータを打つ前のカーソル（やり直すと、範囲の全部を
+/// 保存した `g?` は範囲の中のそのカーソル）
 #[test]
-fn comment_blocks_after_operators_land_like_visual_lines() {
+fn comment_blocks_after_operators_land_where_the_operator_was_typed() {
     check_commented(&[
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
             "g?gcu",
-            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
         ),
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
             "g?gcu<C-r>",
-            "x\n|// nop qrs\n// tu vwxy\n// z\ny\n",
+            "x\n// nop qrs\n// tu vw|xy\n// z\ny\n",
         ),
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
             "dgcu",
-            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
         ),
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
@@ -609,12 +701,12 @@ fn comment_blocks_after_operators_land_like_visual_lines() {
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
             ">gcu",
-            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
         ),
         (
             "x\n// abc def\n// gh ij|kl\n// m\ny\n",
             "gUgcu",
-            "x\n|// abc def\n// gh ijkl\n// m\ny\n",
+            "x\n// abc def\n// gh ij|kl\n// m\ny\n",
         ),
     ]);
 }
@@ -692,7 +784,7 @@ fn a_change_that_changes_nothing_drops_the_steps_to_redo() {
 }
 
 /// 字下げだけの行の `cc` `S` は何も変えないが、段はそこから始まる（抜けて字下げを消しても、打っても、`cc` の
-/// カーソルへ戻る。Neovim は変える前に段を始める）
+/// 打ち始めのカーソルへ戻る。`VS` は `V` を打つ前）
 #[test]
 fn changing_a_line_of_only_indent_starts_the_step_there() {
     check_marked(&[
@@ -701,7 +793,7 @@ fn changing_a_line_of_only_indent_starts_the_step_there() {
         ("ab\n  |  \ncd", "SZ<Esc>u", "ab\n  |  \ncd"),
         ("ab\n  |  \ncd", "SZ<Esc>u<C-r>", "ab\n  |  Z\ncd"),
         ("ab\n  |  \ncd", "ccZ<Esc>u", "ab\n  |  \ncd"),
-        ("ab\n  |  \ncd", "VS<Esc>u", "ab\n|    \ncd"),
+        ("ab\n  |  \ncd", "VS<Esc>u", "ab\n  |  \ncd"),
         ("|  ", "S<Esc>u", "|  "),
     ]);
 }

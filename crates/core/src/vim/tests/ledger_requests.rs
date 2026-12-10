@@ -1494,7 +1494,7 @@ fn dot_register_puts_over_a_selection_retype_too() {
         ("ab|c d\nef", "ixy<Esc>jV\".pp", "abxyc d\nxy\n|ef"),
         ("ab|c d\nef", "ixy<Esc>jV\".Pp", "abxyc d\nx|Ry"),
         ("ab|c d\nef\ngh", "ixy<Esc>jV\".p..", "abxyc d\nxx|yyxy\ngh"),
-        ("ab|c d\nef\ngh", "ixy<Esc>jV\".pu", "abxyc d\n|ef\ngh"),
+        ("ab|c d\nef\ngh", "ixy<Esc>jV\".pu", "abxyc d\ne|f\ngh"),
         ("ab|c d", "v\".pd", "ab| d"),
         ("ab|c d\nef", "V\".pZ<Esc>", "|\nef"),
         ("-7 |bar", "vf\"\".gp<Esc>", "-7 b|ar"),

@@ -251,14 +251,15 @@ fn change_word_is_one_step(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &["xy def\n", "abc def\n"], vim_undo, vim_redo);
 }
 
-/// Insert モードの `Ctrl-O u` は、それまでに打った文字を戻し、そのあと打った文字は新しい段（Neovim と同じ）
+/// Insert モードの `Ctrl-O u` は、それまでに打った文字を戻し（カーソルは `A` を打つ前の所へ）、そのあと打った
+/// 文字は新しい段（Neovim と同じ）
 #[gpui_kit::test]
 fn undo_with_ctrl_o_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     keys(cx, "Ax<c-o>u");
     assert_eq!(text(&view, cx), "abc\n");
     keys(cx, "y<esc>");
-    undoes_in_steps(&view, cx, &["abcy\n", "abc\n"], vim_undo, vim_redo);
+    undoes_in_steps(&view, cx, &["yabc\n", "abc\n"], vim_undo, vim_redo);
 }
 
 /// Insert・置換モードで打った `Ctrl-W` `Ctrl-U` は、消す分から新しい段（Neovim の既定の割り当ての `<C-G>u<C-W>`）。
@@ -1185,16 +1186,16 @@ fn macro_edits_after_undo_where_the_undo_left_the_cursor(cx: &mut TestAppContext
     undoes_in_steps(&view, cx, &["abc ef\n", "abc def\n"], vim_undo, vim_redo);
 }
 
-/// マクロの中の `u` も、記録するときに打った `u` と同じく、変更の始まりにカーソルを置き、続きのキーはそこから
-/// （頭の文字が同じ置き換えでも、同じ文字を飛ばさない。期待値は Neovim）
+/// マクロの中の `u` も、記録するときに打った `u` と同じ所にカーソルを置き、続きのキーはそこから（マクロの最初の
+/// 変更なら `@` を打つ前のカーソル。頭の文字が同じ置き換えでも、同じ文字を飛ばさない。期待値は Neovim）
 #[gpui_kit::test]
 fn macro_edits_after_undo_where_the_change_starts(cx: &mut TestAppContext) {
     let cases = [
         (
             "cat cat cat\ncat cat cat\n",
             "wlqaciwcow<esc>uxqj0wl@a",
-            "cat at cat\ncat at cat\n",
-            "2:5",
+            "cat ct cat\ncat ct cat\n",
+            "2:6",
         ),
         (
             "cat cat cat\ncat cat cat\n",

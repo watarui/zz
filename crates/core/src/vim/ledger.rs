@@ -1067,7 +1067,7 @@ pub const NOTES: &[Note] = &[
     differs(
         &["u", "Ctrl-R"],
         crate::text!(
-            "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)"
+            "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `RZ<C-w><C-w>x<Esc>u` goes back to f)"
         ),
         crate::text!(
             "Only changes to the text make undo steps: `u` undoes the change before, and a step in Replace mode starts where the text first changes (the same keys go back to d, where x was typed). A change that changes nothing still drops the steps to redo, as in Neovim, except typing the same characters over in Replace mode and `di(` on empty brackets"

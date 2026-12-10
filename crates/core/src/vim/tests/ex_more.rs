@@ -685,10 +685,10 @@ fn undo_inside_a_macro_rewinds_a_copy_of_the_history() {
     assert_eq!(edits_after_undo(&effects), [], "{effects:?}");
 }
 
-/// マクロの中の `u` のカーソルは、エディタと同じく段が覚えた変える前のカーソル（`ciw` は語の頭）: 写しの履歴に、
-/// 再生の置き換えを 1 つずつ変える前のカーソルと一緒に記録して戻すので、前と後で頭の文字が同じ（`cat` を `cow` に）
-/// でも語の頭（Neovim と同じく、`ciwcow<Esc>ux` は語の頭の `c` を消す）。`u` のないマクロのまとめた置き換えは、
-/// 置き換え始めた所から
+/// マクロの中の `u` のカーソルは、エディタと同じく段が覚えた変える前のカーソル: 写しの履歴に、再生の置き換えを
+/// 1 つずつ変える前のカーソルと一緒に記録して戻す。マクロの最初の変更の段は、`@` を打つ前のカーソル（打ち始めの
+/// カーソル。語の頭ではない。Neovim と同じく、`cat` の a の上で `ciwcow<Esc>ux` は a を消す）。`u` のないマクロの
+/// まとめた置き換えは、置き換え始めた所から
 #[test]
 fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
     use crate::key::{Key, KeyInput, Millis};
@@ -741,7 +741,7 @@ fn undo_inside_a_macro_lands_on_the_cursor_before_the_change() {
     assert_eq!(
         after_undo,
         [VimEffect::Replace {
-            range: 4..5,
+            range: 5..6,
             text: String::new().into(),
             saved: SavedLines::Changed
         }],

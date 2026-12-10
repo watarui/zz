@@ -435,6 +435,10 @@ pub(super) struct Replay<'a> {
     /// 預かった、次の置き換えの変える前のカーソル（[`VimEffect::CursorBeforeChange`]。キー 1 つの依頼を当て終えたら
     /// 捨てる）
     change_from: Option<usize>,
+    /// 再生を始めたキーで、打ち始めのカーソルが使えた（まだテキストを変えていない）ならその所。再生の中で初めて
+    /// 元に戻すときに、それまでの置き換えの段が覚えるカーソルにする（エディタの段も、外のキーを当て終えたときに
+    /// そこを覚える。[`VimEffect::CursorBeforeChange`]）
+    origin: Option<CursorBefore>,
     /// 元に戻した・やり直したあとにカーソルを置く所（Vim が列を決める前。[`Self::run`] が置く）。あとの依頼で
     /// カーソルが動いたら捨てる
     landing: Option<CursorAfter>,
@@ -896,6 +900,10 @@ impl<'a> Replay<'a> {
             started_at: step.view.selection.start,
             first_change_from: None,
             change_from: None,
+            origin: step
+                .vim
+                .change_origin
+                .map(|origin| CursorBefore::at(step.view.text, origin.at)),
             landing: None,
             empty_last_line: step.vim.empty_last_line(),
             diverged: false,
@@ -1277,6 +1285,12 @@ impl<'a> Replay<'a> {
             let mut history = history.clone();
             // エディタは、キー 1 つで当てる依頼の全部を 1 段にする区切りを開いてから当てる
             history.begin_group();
+            // それまでに置き換えたなら、その最初の置き換えまではテキストを変えていない
+            if !self.unrecorded.is_empty()
+                && let Some(origin) = self.origin
+            {
+                history.set_cursor_before(origin);
+            }
             self.rewind = Some(Rewind { history });
         }
         let Some(rewind) = &mut self.rewind else {

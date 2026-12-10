@@ -67,8 +67,8 @@ use std::ops::Range;
 use crate::pattern::Direction;
 use crate::text::TextSource;
 use state::{
-    CommandLineEdit, Highlight, LabelJump, Memory, Mode, OneCommand, Pending, SmartCase,
-    TrailingLine,
+    ChangeOrigin, CommandLineEdit, Highlight, LabelJump, Memory, Mode, OneCommand, Pending,
+    SmartCase, TrailingLine,
 };
 
 /// `offset` のある行の最初の空白でない文字（空白だけの行なら最後の文字。`^` と同じ）。改行で終わるテキストの
@@ -167,6 +167,9 @@ pub struct Vim {
     rewind_jumps: usize,
     /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（[`Vim::cursors_event`]）
     cursors_event: Option<CursorsEvent>,
+    /// 打ち始めのカーソル（[`ChangeOrigin`]）。そのコマンドの最初の編集の前に、エディタへ伝えたら捨てる
+    /// （[`VimEffect::CursorBeforeChange`]）
+    change_origin: Option<ChangeOrigin>,
 }
 
 impl Default for Vim {
@@ -197,6 +200,7 @@ impl Vim {
             rewind_column: text::DisplayColumn::At(0),
             rewind_jumps: 0,
             cursors_event: None,
+            change_origin: None,
         }
     }
 

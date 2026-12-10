@@ -544,46 +544,47 @@ fn undo_and_redo_follow_a_character_change(cx: &mut TestAppContext) {
     assert_eq!(text_cursor(&view, cx), 5);
 }
 
-/// 元に戻す・やり直すのカーソルは、段が覚えた変える前のカーソルか、変わった行の保ちたい列（Neovim と同じきまり）。
-/// 前と後で同じ頭の文字があっても飛ばさない。期待値は `nvim --clean --headless` で確かめたもの（テキストと打つキーと、
-/// 最後のカーソルの行:列）
+/// 元に戻すと、段が覚えた、変更のコマンドを打ち始めたときのカーソル（Visual モード・Insert モード・`:`・`.`・マクロ
+/// も、それを始めたキーの前）。やり直すと、そのカーソルか変わった行の保ちたい列（Neovim と同じきまり）。前と後で同じ
+/// 頭の文字があっても飛ばさない。期待値は `nvim --clean --headless` で確かめたもの（テキストと打つキーと、最後の
+/// カーソルの行:列）
 #[gpui_kit::test]
 fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
     let cases = [
-        // 語を変える（`cat` を `cab` に。頭の `ca` は同じ）。語の途中からでも語の頭
+        // 語を変える（`cat` を `cab` に。頭の `ca` は同じ）。元に戻すと `c` を打った所、やり直すと語の頭
         ("cat cat cat\n", "wciwcab<esc>u", "1:5"),
-        ("cat cat cat\n", "wlciwcab<esc>u", "1:5"),
+        ("cat cat cat\n", "wlciwcab<esc>u", "1:6"),
         ("cat cat cat\n", "wciwcab<esc>u0<c-r>", "1:5"),
         ("cat cat cat\n", "wcwcab<esc>0u", "1:5"),
-        // Insert モードで打った
+        // Insert モードで打った（元に戻すと `i` `A` `a` を打った所）
         ("abc def\n", "wiabc<esc>0u", "1:5"),
-        ("abc def\n", "wAabc<esc>u", "1:7"),
-        ("abc def\n", "wAabc<esc>u0<c-r>", "1:8"),
-        ("abc def\n", "wadef<esc>u", "1:6"),
+        ("abc def\n", "wAabc<esc>u", "1:5"),
+        ("abc def\n", "wAabc<esc>u0<c-r>", "1:5"),
+        ("abc def\n", "wadef<esc>u", "1:5"),
         // 1 文字を消した（同じ文字が続いても、消した所）
         ("abc def\n", "wxu0<c-r>", "1:5"),
         ("aab\n", "xu", "1:1"),
         ("aab\n", "xu$<c-r>", "1:1"),
         ("aab\n", "lx0u", "1:2"),
-        // カーソルより前から変えた
-        ("abc def\n", "wldb$u", "1:5"),
-        ("abc def\n", "wld0$u", "1:1"),
-        ("abc def\n", "wlviwd$u", "1:5"),
+        // カーソルより前から変えた（元に戻すとオペレータ・`v` を打った所）
+        ("abc def\n", "wldb$u", "1:6"),
+        ("abc def\n", "wld0$u", "1:6"),
+        ("abc def\n", "wlviwd$u", "1:6"),
         ("abc def\n", "wlviwd$u0<c-r>", "1:4"),
-        ("abc def\n", "wlgUiw$u", "1:5"),
+        ("abc def\n", "wlgUiw$u", "1:6"),
         // 1 文字を置き換えた・大文字と小文字を入れ替えた・置換モードで打った
         ("cat cat cat\n", "wlrou", "1:6"),
         ("cat cat cat\n", "wl3~$u", "1:6"),
         ("cat cat cat\n", "wRdog<esc>u", "1:5"),
         ("cat cat cat\n", "wRdog<esc>u$<c-r>", "1:5"),
-        // 行ごとの置き換え（`:s` は変えた最初の行の頭、`cc` `gUU` は残した字下げの後）
-        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>u", "2:1"),
-        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>uG<c-r>", "2:1"),
+        // 行ごとの置き換え（元に戻すと `:` `cc` `gUU` を打った所）
+        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>u", "1:1"),
+        ("b b\nb a\nc a\n", ":%s/a/xy/g<enter>uG<c-r>", "1:1"),
         ("cat cat cat\n", ":s/cat/cow/g<enter>$u", "1:1"),
-        ("a\ncat x cat x cat\n", ":%s/cat/dog/g<enter>u", "2:1"),
-        ("b b\nb a\nc a\n", ":g/a/s//xy/<enter>u", "2:1"),
-        ("abc\n  def\nghi\n", "jlllccxy<esc>u", "2:3"),
-        ("abc\n  def\nghi\n", "jlllgUU0u", "2:3"),
+        ("a\ncat x cat x cat\n", ":%s/cat/dog/g<enter>u", "1:1"),
+        ("b b\nb a\nc a\n", ":g/a/s//xy/<enter>u", "1:1"),
+        ("abc\n  def\nghi\n", "jlllccxy<esc>u", "2:4"),
+        ("abc\n  def\nghi\n", "jlllgUU0u", "2:4"),
         // 繰り返し（`.`・マクロ）
         ("cat cat cat\n", "cwcow<esc>w.u", "1:5"),
         ("cat cat cat\n", "cwcow<esc>w.u0<c-r>", "1:5"),
@@ -623,14 +624,14 @@ fn undo_and_redo_land_like_neovim(cx: &mut TestAppContext) {
         ("\n\n\nab\ncd\n", "V3jrxu", "1:1"),
         ("a\nb\nc\n1\ne\n", "V3j<c-a>u", "1:1"),
         ("a\nb\nc\nz\ny\n", ":1,5sort<enter>u", "1:1"),
-        ("a\nb\n    c\nd\n", "ggVGgqu", "4:1"),
+        ("a\nb\n    c\nd\n", "ggVGgqu", "1:1"),
         (
             "abc def ghi\n    qux 12 quux\nend\n",
             "jwwa<bs><bs><esc>u",
-            "2:10",
+            "2:9",
         ),
-        ("abc def ghi\n    qux 12 quux\nend\n", "jwwVjdu", "2:1"),
-        ("abc def ghi\n    qux 12 quux\nend\n", "jjdku", "2:1"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jwwVjdu", "2:9"),
+        ("abc def ghi\n    qux 12 quux\nend\n", "jjdku", "3:1"),
         ("abc def ghi\n    qux 12 quux\nend\n", "jwwvjdu", "2:9"),
         ("abc def ghi\n    qux 12 quux\nend\n", "jwwx$uj", "3:3"),
     ];
@@ -670,9 +671,8 @@ fn undoing_replacements_from_the_find_bar_lands_on_the_replaced_word(cx: &mut Te
     assert_eq!(text(&view, cx), "cow cow cow\n");
 }
 
-/// Vim のキーを通さずに（Cmd-Z・メニューで）元に戻しても、`u` と同じ所。変わった行に置くときの列は、戻す前の
-/// 保ちたい列（`:2t3` で写した行を消し戻すと、写す前のカーソルの行から離れているので、残った最後の行の、`$` の
-/// 保ちたい列。Neovim の `u` と同じ `3:3`）
+/// Vim のキーを通さずに（Cmd-Z・メニューで）元に戻しても、`u` と同じ所（`:2t3` で写した行を、写した行の行末から
+/// 消し戻すと、`:` を打つ前のカーソル。Neovim の `u` と同じ `1:3`）
 #[gpui_kit::test]
 fn undo_from_the_shortcut_or_the_menu_lands_like_vim_undo(cx: &mut TestAppContext) {
     let undos: [fn(&mut VisualTestContext); 3] = [
@@ -682,10 +682,10 @@ fn undo_from_the_shortcut_or_the_menu_lands_like_vim_undo(cx: &mut TestAppContex
     ];
     for undo in undos {
         let (view, cx) = open(cx, "a.txt", "abc\nfoo bar\nxyz\n", |_| {});
-        keys(cx, "ll:2t3<enter>gg$");
+        keys(cx, "ll:2t3<enter>G$");
         undo(cx);
         assert_eq!(text(&view, cx), "abc\nfoo bar\nxyz\n");
-        assert_eq!(view.read_with(cx, DocumentView::position), "3:3");
+        assert_eq!(view.read_with(cx, DocumentView::position), "1:3");
         assert_eq!(mode(&view, cx), ModeKind::Normal);
     }
 }

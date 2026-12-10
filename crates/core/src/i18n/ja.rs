@@ -101,8 +101,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`$` でヤンクした矩形では、矩形の左端に届かない行が矩形の幅より 1 つ多い空白になり、貼るときはほかの行を矩形の幅までしか埋めない（`abc` `d` `efgh` の 3 行の a の上で `$<C-v>jjy` のあと `<C-v>jjp` は、3 行目を `efghh` にする。`0P` は 3 行を `c abc` `   d` `ghefgh` にする）",
     ),
     (
-        "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `R<C-w>x<Esc>u` goes back to f)",
-        "何も変えない変更（字下げのない行の `<`、小文字だけの `gu`、置換モードで何も上書きしないうちの Backspace）も元に戻す段になり、`u` はそれを戻す: テキストはそのままで、カーソルだけが動く。置換モードの段は、そういうキーを打った所から始まる（`abc def` の f で `R<C-w>x<Esc>u` は f へ戻る）",
+        "A change that changes nothing (`<` on a line without indent, `gu` on lowercase text, Backspace in Replace mode before anything is typed over) still makes an undo step, so `u` undoes it: the text stays and only the cursor moves. In Replace mode the step starts where such a key is typed (on f of `abc def`, `RZ<C-w><C-w>x<Esc>u` goes back to f)",
+        "何も変えない変更（字下げのない行の `<`、小文字だけの `gu`、置換モードで何も上書きしないうちの Backspace）も元に戻す段になり、`u` はそれを戻す: テキストはそのままで、カーソルだけが動く。置換モードの段は、そういうキーを打った所から始まる（`abc def` の f で `RZ<C-w><C-w>x<Esc>u` は f へ戻る）",
     ),
     ("A character is not in {}", "{} にない字がある"),
     (

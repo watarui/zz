@@ -12,9 +12,10 @@
 //! - **上限**（[`MAX_HISTORY_BYTES`]）: 段が持つ文字列のバイト数の合計が上限を超えたら、古い段から捨てる。
 //!   捨てた段より前の版には戻れなくなる（保存した時の版がそこにあれば、もう「変更なし」にはならない）。
 //!   いちばん新しい段は、上限より大きくても捨てない（1 回の大きな編集も 1 回は戻せる）。
-//! - **変える前のカーソル**（[`CursorBefore`]）: 段ごとに、その段を始めた編集を当てる直前のカーソルを 1 つ覚える。
-//!   元に戻した・やり直したあとにカーソルを置く所は、それと当てるパッチから [`CursorTracker`] が決める（Neovim と同じ
-//!   きまり。元に戻すもやり直すも同じカーソルを使う）
+//! - **変える前のカーソル**（[`CursorBefore`]）: 段ごとに、その段を始めた編集を当てる直前のカーソルを 1 つ覚える
+//!   （明示の区切りの中なら、区切りに預けたカーソル: [`EditHistory::set_cursor_before`]。Vim がコマンドを打ち始めた
+//!   所）。元に戻したあとは、そこへ戻す。やり直したあとにカーソルを置く所は、それと当てるパッチから
+//!   [`CursorTracker`] が決める（どちらも Neovim と同じきまり）
 //!
 //! 1 回の編集は、カーソルの数だけのパッチ（当てた順）。複数のカーソルの編集は、後ろの位置から当てる
 //! （前の位置は後ろの編集でずれない）。
@@ -43,8 +44,8 @@ pub struct TextPatch {
     saved: SavedLines,
 }
 
-/// 置き換えを元に戻す段に記録するときに、段が保存する行（Neovim の `u_save` の範囲）。元に戻した・やり直した
-/// カーソルを、保存した行に変える前のカーソルがあればそこへ戻すのに使う（[`CursorTracker`]）
+/// 置き換えを元に戻す段に記録するときに、段が保存する行（Neovim の `u_save` の範囲）。やり直したカーソルを、
+/// 保存した行に変える前のカーソルがあればそこへ戻すのに使う（[`CursorTracker`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SavedLines {
     /// 変わった行だけ（Neovim は変える行ごとに保存する: `:s` `:g` `:retab` `:m`、打った文字など）。置き換えは、前と
@@ -345,7 +346,8 @@ fn same_tail_in<T: TextSource + ?Sized>(
 pub struct Revision(u64);
 
 /// 変える前のカーソル: 段の最初の編集を記録したときのカーソル（その編集を当てる前のテキストでの行と、行頭からの
-/// バイト数）。元に戻す・やり直すのあとにカーソルを置く所を決める（[`CursorTracker`]。Neovim の `uh_cursor`）
+/// バイト数）。明示の区切りに預けたものがあれば、そちら（[`EditHistory::set_cursor_before`]）。元に戻す・やり直すの
+/// あとにカーソルを置く所を決める（[`CursorTracker`]。Neovim の `uh_cursor`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CursorBefore {
     line: usize,
@@ -395,7 +397,10 @@ pub enum EmptyLastLine {
 
 /// 元に戻す・やり直すのパッチを当てながら、カーソルを置く所を追う（Neovim の `u_undoredo` と同じきまり）。
 ///
-/// パッチごとに、変わる行のかたまり（最初の行 f と、当てたあとの行数 n。前と後で同じ頭と末尾の行は数えない）を
+/// 元に戻したなら、変える前のカーソルへ、行も列もそのまま置く（その行があれば。Neovim 0.13 から）。ただし、
+/// 下のきまりでどのかたまりも見なかった（行を変えていない）なら、元に戻す前のカーソルのまま。
+///
+/// やり直したなら、パッチごとに、変わる行のかたまり（最初の行 f と、当てたあとの行数 n。前と後で同じ頭と末尾の行は数えない）を
 /// 当てる順に見る。変える前のカーソルの行が、段が保存した行（[`SavedLines`]。変わった行だけなら変わる行のかたまり、
 /// 範囲の全部ならパッチの範囲にかかる行）か、その上下 1 行の中なら、変える前のカーソルに決める。
 /// 外れていれば変わった最初の行（行が消えただけのかたまりは、最後のかたまりで、まだ何も決めていないときだけ）。
@@ -407,6 +412,7 @@ pub enum EmptyLastLine {
 /// カーソルのまま（[`CursorAfter::Unmoved`]）
 #[derive(Debug, Clone)]
 pub struct CursorTracker {
+    direction: Direction,
     remembered: CursorBefore,
     /// 置く行（まだ何も決めていなければ、元に戻す前のカーソルの行）
     line: usize,
@@ -459,6 +465,10 @@ impl CursorTracker {
             return CursorAfter::Unmoved(self.cursor.min(text.len()));
         }
         let count = text.line_count();
+        let remembered = self.remembered;
+        if self.direction == Direction::Undo && remembered.line < count {
+            return CursorAfter::At(remembered.on(text));
+        }
         // 改行で終わるテキストの後ろの空の行は、行に数えない（Neovim の行は、どれも改行で終わる）
         let last = if count > 1 && text.line_start(count - 1) == text.len() {
             count - 2
@@ -466,20 +476,33 @@ impl CursorTracker {
             count - 1
         };
         let mut line = self.line.min(last);
-        let remembered = self.remembered;
         if line > 0 && remembered.line + 1 == line {
             line -= 1;
         }
         if line != remembered.line {
             return CursorAfter::OnLine(line);
         }
-        let start = text.line_start(line);
-        let mut at = start + remembered.column.min(line_end(text, line) - start);
+        CursorAfter::At(remembered.on(text))
+    }
+}
+
+impl CursorBefore {
+    /// `text`（行 `line` があること）での所: 列は行の長さまでに丸め、文字の途中なら頭へ
+    fn on<T: TextSource + ?Sized>(self, text: &T) -> usize {
+        let start = text.line_start(self.line);
+        let mut at = start + self.column.min(line_end(text, self.line) - start);
         while !text.is_char_boundary(at) {
             at -= 1;
         }
-        CursorAfter::At(at)
+        at
     }
+}
+
+/// 段を当てる向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Undo,
+    Redo,
 }
 
 /// `text`（当てる前）に `patch` を当てると変わる行のかたまり（`first` から）が、改行で終わるテキストの後ろの空の行
@@ -589,6 +612,7 @@ fn changed_lines<T: TextSource + ?Sized>(patch: &TextPatch, text: &T) -> (usize,
 /// 元に戻す・やり直すで当てるパッチの列（当てる順）と、その段の変える前のカーソル
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replay {
+    direction: Direction,
     patches: Vec<TextPatch>,
     cursor: CursorBefore,
 }
@@ -617,6 +641,7 @@ impl Replay {
     ) -> CursorTracker {
         let cursor = cursor.min(text.len());
         CursorTracker {
+            direction: self.direction,
             remembered: self.cursor,
             line: text.line_of(cursor),
             limit: None,
@@ -828,7 +853,8 @@ enum Tail {
     /// 最後の段は、区切りの外でつないできた打鍵
     Run(Run),
     /// 明示の区切りが `depth`（1 以上）重に開いている。`started` なら最後の段がその区切りの段。`opened_at` は、
-    /// 段を始める前に区切りの中で何も変えない編集をしたときの、最初のそのカーソル（[`EditHistory::record_edit`]）
+    /// 段を始める前に預けた変える前のカーソル（[`EditHistory::set_cursor_before`]）か、区切りの中で何も変えない
+    /// 編集をしたときの、最初のそのカーソル（[`EditHistory::record_edit`]）
     Group {
         depth: usize,
         started: bool,
@@ -1008,9 +1034,25 @@ impl EditHistory {
     }
 
     /// 次の編集を新しい段にする。明示の区切りが開いていれば、開いたまま区切りの中で新しい段にする（Vim の
-    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）
+    /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）。区切りの段がまだ始まって
+    /// いなければ、預けた変える前のカーソル（[`Self::set_cursor_before`]）は残す（まだ何も変えていない）
     pub fn cut(&mut self) {
-        self.tail = self.restarted();
+        if !matches!(self.tail, Tail::Group { started: false, .. }) {
+            self.tail = self.restarted();
+        }
+    }
+
+    /// 明示の区切りが開いていて、区切りの段がまだ始まっていなければ、次に始める段の変える前のカーソルを `cursor`
+    /// にする（Vim がコマンドを打ち始めた所。[`Self::record_edit`] の `cursor` より先に使う）。ほかのときは何もしない
+    pub fn set_cursor_before(&mut self, cursor: CursorBefore) {
+        if let Tail::Group {
+            started: false,
+            opened_at,
+            ..
+        } = &mut self.tail
+        {
+            *opened_at = Some(cursor);
+        }
     }
 
     /// 何も変えない変更をした: やり直せる段を捨て、打鍵のつながりを切る（Neovim は何も変えなくても段を作り、
@@ -1032,9 +1074,10 @@ impl EditHistory {
     /// やり直せる段は捨てる。何も変えない編集は記録せず、打鍵のつながりを切る。
     ///
     /// `cursor` は、その編集を当てる直前のカーソル（主のカーソル）。新しい段を始めた編集のものだけを段に残す
-    /// （Neovim と同じく、段の最初の変更のときのカーソル）。ただし明示の区切りの中で、段を始める前に何も変えない
-    /// 編集をしていたら、最初のそのカーソル（Neovim は変える前に段を始める: 字下げだけの行の `cc` は何も変えないが、
-    /// そのあと抜けて字下げを消しても、打っても、段は `cc` のカーソルから）
+    /// （Neovim と同じく、段の最初の変更のときのカーソル）。ただし明示の区切りの中で、段を始める前に変える前の
+    /// カーソルを預けていたら（[`Self::set_cursor_before`]）それ、何も変えない編集をしていたら、最初のそのカーソル
+    /// （Neovim は変える前に段を始める: 字下げだけの行の `cc` は何も変えないが、そのあと抜けて字下げを消しても、
+    /// 打っても、段は `cc` のカーソルから）
     pub fn record_edit(&mut self, patches: Vec<TextPatch>, cursor: CursorBefore) {
         let edit: Vec<TextPatch> = patches
             .into_iter()
@@ -1137,7 +1180,11 @@ impl EditHistory {
         let patches = step.patches.iter().rev().map(TextPatch::inverse).collect();
         let cursor = step.cursor;
         self.redo.push(step);
-        Some(Replay { patches, cursor })
+        Some(Replay {
+            direction: Direction::Undo,
+            patches,
+            cursor,
+        })
     }
 
     /// 最後に元に戻した段をやり直す。当てるパッチの列を返す（やり直す段がなければ `None`）。
@@ -1149,7 +1196,11 @@ impl EditHistory {
         let patches = step.patches.clone();
         let cursor = step.cursor;
         self.undo.push_back(step);
-        Some(Replay { patches, cursor })
+        Some(Replay {
+            direction: Direction::Redo,
+            patches,
+            cursor,
+        })
     }
 
     /// 履歴を捨てる（テキストを履歴の外で置き換えたとき）。今のテキストには新しい版を振る。

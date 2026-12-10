@@ -302,7 +302,7 @@ fn delete_home_and_end_while_typing() {
         ("abc", "ix<Del>y<Esc>u", "abc", 0),
         ("abc", "i<Del><Del><Esc>u", "abc", 0),
         ("ab\ncd", "A<Del><Esc>", "abcd", 1),
-        ("ab\ncd", "A<Del>x<Esc>u", "ab\ncd", 1),
+        ("ab\ncd", "A<Del>x<Esc>u", "ab\ncd", 0),
         ("abc", "iab<End>c<Esc>", "ababcc", 5),
         ("abc", "iab<End>c<Esc>u", "ababc", 4),
         ("abc\nxyz", "iab<End>c<Esc>j0.", "ababcc\ncxyz", 7),

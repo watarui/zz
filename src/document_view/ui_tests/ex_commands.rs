@@ -764,8 +764,13 @@ fn norm_without_a_range_presses_the_keys_at_the_cursor(cx: &mut TestAppContext) 
         ("lvj:norm x<enter>", "bc\nefgh\nij\n", "2:1"),
         ("l:g/e/norm x<enter>", "abc\nefgh\nij\n", "2:1"),
         ("$:.norm x<enter>j$@:", "bc\nefgh\nij\n", "2:1"),
-        ("$:.norm x<enter>u", text, "1:1"),
         ("jG$:.norm x<enter><c-o>", "abc\ndefgh\nj\n", "2:1"),
+        // 元に戻すと、範囲があってもなくても `:` を打つ前のカーソル（Visual モードから開いたなら `v` の前）
+        ("$:.norm x<enter>u", text, "1:3"),
+        ("$:3norm x<enter>u", text, "1:3"),
+        ("$:norm hx<enter>u", text, "1:3"),
+        ("lvj:norm x<enter>u", text, "1:2"),
+        ("l:g/e/norm x<enter>u", text, "1:2"),
     ];
     let actual: Vec<_> = cases
         .iter()

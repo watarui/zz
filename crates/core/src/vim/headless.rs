@@ -6,8 +6,9 @@
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
 //! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
-//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭。Vim が [`VimEffect::CursorBeforeChange`] で
-//! 伝えたならそれ）と一緒に記録する
+//! 編集は当てる直前のカーソル（[`HeadlessEditor::selection()`] の頭）と一緒に記録する。Vim が
+//! [`VimEffect::CursorBeforeChange`] で伝えたカーソルは、開いている段のまとまりに預ける
+//! （[`EditHistory::set_cursor_before`]。まとまりの段が覚える）
 
 use std::ops::Range;
 
@@ -53,8 +54,6 @@ pub struct HeadlessEditor<T> {
     history: EditHistory,
     /// 元に戻す段のまとまり（Shell と同じもの）
     groups: UndoGroups,
-    /// 預かった、次の置き換えの変える前のカーソル（[`VimEffect::CursorBeforeChange`]。キーの依頼を当て終えたら捨てる）
-    change_from: Option<usize>,
     /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
     typed_command: String,
 }
@@ -170,7 +169,6 @@ impl<T: EditableText> HeadlessEditor<T> {
             block_selections: Vec::new(),
             history: EditHistory::new(),
             groups: UndoGroups::default(),
-            change_from: None,
             typed_command: String::new(),
         }
     }
@@ -397,16 +395,14 @@ impl<T: EditableText> HeadlessEditor<T> {
     }
 
     /// Normal モードの貼り付け: Vim で `a` を押して入り、貼るものをエディタの打鍵で入れ、Esc で抜ける（Neovim の
-    /// 貼り付けと同じく、`.` は `a` で入れて抜けたのと同じに繰り返し、元に戻すと貼る前のカーソルへ戻る）。
-    /// 押した `a` と Esc は使った割り当てに数えない（貼り付けはキーを使っていない）
+    /// 貼り付けと同じく、`.` は `a` で入れて抜けたのと同じに繰り返し、元に戻すと貼る前のカーソルへ戻る: `a` の
+    /// 打ち始めのカーソル）。押した `a` と Esc は使った割り当てに数えない（貼り付けはキーを使っていない）
     fn paste_after_cursor(&mut self, text: &str, requests: &mut Vec<VimEffect>) {
-        let before = self.selection.start;
         let append = KeyInput::plain(Key::Char('a'), Millis(0));
         requests.extend(self.handle(Event::Key(append)).requests);
         if self.mode() != ModeKind::Insert {
             return;
         }
-        self.change_from = Some(before);
         let at = self.selection.clone();
         self.replace(at, text);
         let escape = KeyInput::plain(Key::Escape, Millis(0));
@@ -644,7 +640,6 @@ impl<T: EditableText> HeadlessEditor<T> {
             let mode = Some(self.mode());
             self.groups
                 .after_effects(&mut self.history, mode, edits, cut);
-            self.change_from = None;
         }
         Handled {
             reaction,
@@ -676,7 +671,7 @@ impl<T: EditableText> HeadlessEditor<T> {
     /// `range` を `text` に置き換えて記録する（Vim が頼んだ置き換えは、Vim が自分で追うので、これだけを当てる）。
     /// 範囲がテキストの外・文字の途中で記録できない置き換えは当てない（履歴に残らない編集を作らない）。当てたなら true
     fn write(&mut self, range: Range<usize>, text: &str, saved: SavedLines) -> bool {
-        let cursor = self.change_from.take().unwrap_or(self.selection.start);
+        let cursor = self.selection.start;
         let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) else {
             return false;
         };
@@ -776,7 +771,9 @@ impl<T: EditableText> HeadlessEditor<T> {
                     let cursor = cursor.saturating_sub(strip.len());
                     self.selection = cursor..cursor;
                 }
-                VimEffect::CursorBeforeChange(at) => self.change_from = Some(*at),
+                VimEffect::CursorBeforeChange(at) => self
+                    .history
+                    .set_cursor_before(CursorBefore::at(&self.text, *at)),
                 VimEffect::Undo => self.rewind(true, requests, uses),
                 VimEffect::Redo => self.rewind(false, requests, uses),
                 VimEffect::DropRedo => self.history.drop_redo(),

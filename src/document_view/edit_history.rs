@@ -24,9 +24,10 @@
 //!   zz が当てる大きな置き換えと元に戻すパッチも、エディタコンポーネントには同じ所を削った所だけを当てる
 //!   （[`TextPatch::changed`]。記録するパッチは削らない）
 //! - **変える前のカーソル**: 編集は、当てる直前のカーソルと一緒に記録する（段が覚え、元に戻したカーソルを置く所を
-//!   決める。Neovim と同じきまり: [`zz_core::text::history::CursorTracker`]）。zz が当てた置き換えは頼む前のカーソル
-//!   （Vim が [`zz_core::vim::VimEffect::CursorBeforeChange`] で別の所を伝えたなら、それ。キーの依頼を当て終えたら
-//!   捨てる）、エディタコンポーネントが直に書いた編集は最後に見たカーソル（版が違えばパッチの頭）
+//!   決める。Neovim と同じきまり: [`zz_core::text::history::CursorTracker`]）。zz が当てた置き換えは頼む前のカーソル、
+//!   エディタコンポーネントが直に書いた編集は最後に見たカーソル（版が違えばパッチの頭）。Vim が
+//!   [`zz_core::vim::VimEffect::CursorBeforeChange`] で別の所を伝えたなら、開いている段のまとまりに預け、まとまりの段は
+//!   それを覚える（[`EditHistory::set_cursor_before`]）
 //! - **段の区切り**: 明示の区切り（開く・閉じるも同期。どちらも先に追いつく）は、`change_text` 1 回、Vim に渡した
 //!   キー 1 つで当てる依頼の全部（`send_to_vim`）、`:norm` の全部の行、Insert・置換モードに入ってから抜けるまで（その中で
 //!   Vim の外でカーソルを動かしたら、区切りは開いたまま段を切る。Neovim と同じ。Shell が Vim の外から書き換えたときも
@@ -104,9 +105,6 @@ pub(super) struct EditRecorder {
     cursor: Option<(Revision, usize)>,
     /// Vim で動かすときの段のまとまり（キー 1 つの依頼・Insert・置換モードの間。[`DocumentView::begin_vim_effects`]）
     groups: UndoGroups,
-    /// Vim から預かった、次に zz が当てる置き換えの変える前のカーソル（[`DocumentView::change_from`]。キーの依頼を
-    /// 当て終えたら捨てる）
-    change_from: Option<usize>,
     /// 知らせの範囲が写しと合わず、写しとの差分で記録し直した回数（記録し損ねた編集がある印。テストでは 0）
     resynced: usize,
     /// テキストが変わったことを最後に配った版（[`Self::revision_to_distribute`]。同じ版を 2 度配らない）
@@ -122,7 +120,6 @@ impl EditRecorder {
             stale: 0,
             cursor: None,
             groups: UndoGroups::default(),
-            change_from: None,
             resynced: 0,
             distributed: None,
         }
@@ -430,7 +427,7 @@ impl DocumentView {
     }
 
     /// 頼んだ置き換え `patch`（[`EditRecorder::replacing`]）を当てた（[`Self::change_text`]。`cursor` は置き換える前の
-    /// カーソル。Vim から変える前のカーソルを預かっていれば、そちら）: 履歴をその置き換えとして今のテキストに
+    /// カーソル）: 履歴をその置き換えとして今のテキストに
     /// 追いつかせる（[`EditRecorder::catch_up_replaced`]。頼む前に追いついていること）。記録したなら、それまでに出た
     /// 変化の知らせは、届いても読み飛ばす
     pub(super) fn catch_up_replaced(
@@ -440,7 +437,6 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let now = self.editor.read(cx).text().clone();
-        let cursor = self.history.change_from.take().unwrap_or(cursor);
         // Vim が頼んだ置き換えなら、置いたカーソルは Vim が自分で追う
         let (vim, follows) = (&mut self.vim.machine, !self.vim.replacing);
         let recorded = |patch: &TextPatch| {
@@ -509,13 +505,16 @@ impl DocumentView {
         recorder
             .groups
             .after_effects(&mut recorder.history, mode, edits, cut);
-        recorder.change_from = None;
     }
 
-    /// Vim が伝えた、次に当てる置き換えの変える前のカーソル（[`zz_core::vim::VimEffect::CursorBeforeChange`]）を
-    /// 預かる。次の置き換えの記録に使い（[`Self::catch_up_replaced`]）、使わなければキーの依頼を当て終えたときに捨てる
-    pub(super) fn change_from(&mut self, offset: usize) {
-        self.history.change_from = Some(offset);
+    /// Vim が伝えた変える前のカーソル（[`zz_core::vim::VimEffect::CursorBeforeChange`]。打ち始めのカーソルなど）を、
+    /// 開いている段のまとまりに預ける（まだ段を始めていなければ、その段が覚える。
+    /// [`EditHistory::set_cursor_before`]）。それまでの編集は先に記録する
+    pub(super) fn set_cursor_before(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.catch_up_history(cx);
+        let recorder = &mut self.history;
+        let cursor = CursorBefore::at(&RopeText(&recorder.last), offset);
+        recorder.history.set_cursor_before(cursor);
     }
 
     /// Vim が何も変えない変更をした（[`zz_core::vim::VimEffect::DropRedo`]）: 履歴を今のテキストに追いつかせてから、
