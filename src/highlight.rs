@@ -238,6 +238,21 @@ impl From<&Palette> for ColumnColors {
     }
 }
 
+/// レコードの形に合わない所の色（赤紫。(ライト, ダーク)）: [`misfit_color`]
+#[expect(
+    clippy::unreadable_literal,
+    reason = "色コードは #rrggbb と同じ並びで書くほうが読みやすい"
+)]
+const MISFIT: (u32, u32) = (0xad1f8a, 0xe27ad0);
+
+/// レコードの形に合わない所の色（赤紫。濃さは使う所で決める）。`values` にない値の項目の色と、長さの違う行の印に
+/// 使う。検索の一致（`warning`）とも、変更箇所の印（`success`・`warning`・`danger`）とも見分けられる色にする。
+/// テーマには持たせず、配色の明るい / 暗い（`dark`）で選ぶ
+pub fn misfit_color(dark: bool) -> Hsla {
+    let (light, dark_color) = MISFIT;
+    Hsla::from(rgb(if dark { dark_color } else { light }))
+}
+
 /// 固定長のレコードの項目の色（[`FieldTint`] の 3 つ）。どれも背景に塗る（文字は本文の色のまま）。
 ///
 /// テーマの色を薄めて作るので、どのテーマでも付き、設定は増えない。色と濃さを替えるときは [`FieldTints::current`]
@@ -253,18 +268,23 @@ pub struct FieldTints {
 }
 
 impl FieldTints {
-    /// 今の配色から: 偶数番目は本文の文字の色（`foreground`）を 7%、奇数番目は `info` を 18%、`values` にない値は
-    /// `warning` を 35% に薄めた色
+    /// 今の配色から: 偶数番目は本文の文字の色（`foreground`）、奇数番目は `info` を薄めた色で、明るい配色では 7%・
+    /// 18%、暗い配色では 12%・30%（暗い地の上では、明るい配色と同じ濃さだと項目の切れ目が見えない）。`values` に
+    /// ない値は、レコードの形に合わない所の色（[`misfit_color`]）を 30% に薄めた色（検索の一致の色と見分ける）。
+    /// 明るい / 暗いの見分けは、列の色（[`ColumnColors::current`]）と同じ
     pub fn current(cx: &App) -> Self {
         let theme = cx.theme();
+        let dark = theme.mode.is_dark();
+        let (even, odd) = if dark { (0.12, 0.30) } else { (0.07, 0.18) };
         Self {
-            even: theme.foreground.opacity(0.07),
-            odd: theme.info.opacity(0.18),
-            unknown_value: theme.warning.opacity(0.35),
+            even: theme.foreground.opacity(even),
+            odd: theme.info.opacity(odd),
+            unknown_value: misfit_color(dark).opacity(0.30),
         }
     }
 
-    fn of(self, tint: FieldTint) -> Hsla {
+    /// 項目の色の種類の色
+    pub(crate) fn of(self, tint: FieldTint) -> Hsla {
         match tint {
             FieldTint::Even => self.even,
             FieldTint::Odd => self.odd,

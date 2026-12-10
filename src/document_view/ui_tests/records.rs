@@ -9,6 +9,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
 use zz_core::config::{AppConfig, Appearance};
+use zz_core::syntax::record_fields::FieldTint;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::super::DocumentView;
@@ -130,11 +131,44 @@ fn field_tints_follow_the_appearance(cx: &mut TestAppContext) {
     apply(Appearance::Dark, cx);
     let dark = tints(cx);
     assert_ne!(light, dark);
+    // 暗い地の上では、項目の色を濃くする（明るい配色と同じ濃さだと切れ目が見えない）
+    for tint in [FieldTint::Even, FieldTint::Odd] {
+        assert!(dark.of(tint).a > light.of(tint).a, "{tint:?}");
+    }
     apply(Appearance::Light, cx);
     assert_eq!(tints(cx), light);
     // 差し込み直しても、編集はそのままできる
     keys(cx, "x");
     assert_eq!(text(&view, cx), &TEXT[1..]);
+}
+
+/// `values` にない値の色は、明るい配色でも暗い配色でも、検索の一致（今いる一致も）の色と見分けられる（隣に一致が
+/// あっても 1 つの塊に見えない）。どちらも背景に塗る色
+#[gpui_kit::test]
+fn unknown_values_are_not_painted_like_search_matches(cx: &mut TestAppContext) {
+    use super::super::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
+    use gpui_kit::component::ActiveTheme as _;
+
+    let (_view, cx) = open_records(cx, |_| {});
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let mut config = AppConfig::default();
+        config.theme.appearance = appearance;
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+        cx.run_until_parked();
+        let (unknown, warning) = cx.update(|_, cx| {
+            let unknown = FieldTints::current(cx).of(FieldTint::UnknownValue);
+            (unknown, cx.theme().warning)
+        });
+        for alpha in [FOUND_ALPHA, CURRENT_FOUND_ALPHA] {
+            assert_ne!(unknown, warning.opacity(alpha), "{appearance:?}");
+        }
+        // 濃さだけ違う同じ色相では、隣り合うと見分けられない。色相の差（1 周を 1 として）を 60° 以上にする
+        let apart = (unknown.h - warning.h).abs();
+        assert!(
+            apart.min(1.0 - apart) >= 1.0 / 6.0,
+            "{appearance:?}: {unknown:?} {warning:?}"
+        );
+    }
 }
 
 /// レコードの言語では、括弧も引用符も補わない（補うと 2 字入って、行の長さが変わる）。エディタコンポーネントは、
