@@ -12,6 +12,8 @@
 //! - 判断（[`Watch`]）は時刻を受け取るだけ。時刻と待ちは GPUI の executor のものを使う（テストでは時計を進める）
 //! - 見張りそのものが [`THRESHOLD`] 以上遅れて起きたとき（プロセスごと止められていた・裏のスレッドが
 //!   詰まっていた）は、画面のスレッドのせいにしない
+//! - 場面の再生（`scene-player` の feature）は時計が試験用で、裏の仕事も同じスレッドで流すので、上の形では
+//!   止まりが見えない。本物の時計と本物のスレッドで見張る（`start_for_scene`。判断は同じ [`Watch`]）
 //!
 //! 常時の負荷は、画面のスレッドと裏のスレッドで、それぞれ [`BEAT`] ごとに時刻を読んでロックを 1 回取るだけ。
 
@@ -31,14 +33,95 @@ pub const BEAT: Duration = Duration::from_millis(500);
 /// 見張りを始める（画面のスレッドで、起動したときに 1 回）
 pub fn start(cx: &mut App) {
     super::mark_ui_thread();
-    start_with(cx, |finding| {
-        log::warn!(
-            "perf.stall state={} ms={}{}",
-            finding.state(),
-            finding.length().as_millis(),
-            spans(finding, &super::running())
-        );
-    });
+    start_with(cx, log_finding);
+}
+
+/// 見つけたことをログに書く（裏のスレッドで呼ばれる）
+fn log_finding(finding: Finding) {
+    log::warn!(
+        "perf.stall state={} ms={}{}",
+        finding.state(),
+        finding.length().as_millis(),
+        spans(finding, &super::running())
+    );
+}
+
+/// 場面の再生で見張りを始める（画面のスレッドで、ウインドウを作る前に 1 回）。
+///
+/// 場面の再生は時計が試験用（進めた分だけ進む）で、裏の仕事も画面のスレッドで流す。GPUI の時計と executor で
+/// 見張ると、どれだけ本物の時間がかかっても止まりに見えないので、本物の時計と本物のスレッドで見る。
+/// 画面のスレッドが動いていることは、場面を流す側が、仕事の切れ目ごとに返り値の [`Heartbeat`] に残す
+/// （試験用の時計が [`BEAT`] 進むごとにも残す。長く時計を進める手順の途中の切れ目）。
+/// 書く行はふつうの起動と同じ（`perf.stall`）。裏の仕事も同じスレッドなので、実物より多めに出る
+#[cfg(feature = "scene-player")]
+pub fn start_for_scene(cx: &mut App) -> Heartbeat {
+    super::mark_ui_thread();
+    let heartbeat = Heartbeat::new();
+    let beating = heartbeat.clone();
+    let clock = cx.background_executor().clone();
+    cx.foreground_executor()
+        .spawn(async move {
+            loop {
+                beating.touch();
+                clock.timer(BEAT).await;
+            }
+        })
+        .detach();
+    let watched = heartbeat.clone();
+    // 起こせなければ見張らないだけ（場面は流す）
+    let _ = std::thread::Builder::new()
+        .name("zz-scene-watchdog".to_string())
+        .spawn(move || watch_wall_clock(&watched, BEAT, log_finding));
+    heartbeat
+}
+
+/// 本物の時計で、`interval` ごとに [`Heartbeat`] を見る（見張りのスレッドの中身）。ほかに持ち主がいなくなったら終わる
+#[cfg(any(test, feature = "scene-player"))]
+fn watch_wall_clock(heartbeat: &Heartbeat, interval: Duration, report: impl Fn(Finding)) {
+    let mut watch = Watch::new(Instant::now());
+    while Arc::strong_count(&heartbeat.0) > 1 {
+        std::thread::sleep(interval);
+        let now = Instant::now();
+        if let Some(finding) = watch.check(now, heartbeat.last(now)) {
+            report(finding);
+        }
+    }
+}
+
+/// 場面の再生で、画面のスレッドが最後に動いていた本物の時刻（場面を流す側が書き、見張りのスレッドが読む）。
+/// 休んでいる間（`None`）は、見張りは「今動いた」と見る
+#[cfg(any(test, feature = "scene-player"))]
+#[derive(Clone)]
+pub struct Heartbeat(Arc<Mutex<Option<Instant>>>);
+
+#[cfg(any(test, feature = "scene-player"))]
+impl Heartbeat {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Some(Instant::now()))))
+    }
+
+    /// 今動いている（休んでいたら、見張りに戻る）
+    pub fn beat(&self) {
+        *lock(&self.0) = Some(Instant::now());
+    }
+
+    /// 見張りを休ませる（次の [`Self::beat`] まで）。場面を流す道具そのものの仕事（絵を撮って書く・後始末）を、
+    /// 画面のスレッドが止まったと数えないため
+    pub fn rest(&self) {
+        *lock(&self.0) = None;
+    }
+
+    /// 今動いている（休んでいる間は、休んだまま）
+    fn touch(&self) {
+        if let Some(last) = lock(&self.0).as_mut() {
+            *last = Instant::now();
+        }
+    }
+
+    /// 最後に動いていた時刻（休んでいる間は `now`）
+    fn last(&self, now: Instant) -> Instant {
+        lock(&self.0).unwrap_or(now)
+    }
 }
 
 /// 見張りを始める。見つけたことは `report` に渡す（裏のスレッドで呼ばれる）。画面のスレッドが時刻を残す先を返す
@@ -295,6 +378,56 @@ mod tests {
             *lock(&found),
             [Finding::Stalled(ms(2_000)), Finding::Resumed(ms(3_000))]
         );
+    }
+
+    /// 場面の再生の見張り（本物の時計と本物のスレッド）は、時刻が残らなくなって [`THRESHOLD`] たつと止まり始めを、
+    /// また残ると動き出しを知らせ、持ち主がいなくなると終わる（本物の時間を [`THRESHOLD`] より少し長く待つ）
+    #[test]
+    fn the_wall_clock_watcher_reports_a_silent_heartbeat() {
+        let heartbeat = Heartbeat::new();
+        let silent = heartbeat.clone();
+        let (sender, found) = std::sync::mpsc::channel();
+        let watcher = std::thread::spawn(move || {
+            watch_wall_clock(&silent, ms(50), |finding| {
+                let _ = sender.send(finding);
+            });
+        });
+        let silent_since = Instant::now();
+        // 混んだ機械でも待てるように、上限は長めに取る（ふつうは THRESHOLD のすぐあとに届く）
+        let limit = THRESHOLD * 10;
+        let stalled = found.recv_timeout(limit);
+        assert!(
+            matches!(stalled, Ok(Finding::Stalled(length)) if length >= THRESHOLD),
+            "{stalled:?}"
+        );
+        assert!(silent_since.elapsed() >= THRESHOLD);
+        heartbeat.beat();
+        let resumed = found.recv_timeout(limit);
+        assert!(
+            matches!(resumed, Ok(Finding::Resumed(length)) if length >= THRESHOLD),
+            "{resumed:?}"
+        );
+        drop(heartbeat);
+        watcher.join().unwrap();
+    }
+
+    /// 休んでいる間は「今動いた」と見せ、試験用の時計からの印（`touch`）では休みが明けない
+    #[test]
+    fn a_resting_heartbeat_looks_alive_until_the_next_beat() {
+        let heartbeat = Heartbeat::new();
+        let later = Instant::now() + ms(60_000);
+        assert!(heartbeat.last(later) < later);
+        heartbeat.rest();
+        assert_eq!(heartbeat.last(later), later);
+        heartbeat.touch();
+        assert_eq!(heartbeat.last(later), later);
+        heartbeat.beat();
+        assert!(heartbeat.last(later) < later);
+        // 動いている間の印は、時刻を新しくする
+        let before = heartbeat.last(later);
+        std::thread::sleep(ms(2));
+        heartbeat.touch();
+        assert!(heartbeat.last(later) > before);
     }
 
     /// 起動したときの形（画面のスレッドが時刻を残す）では、動いている間は何も書かない

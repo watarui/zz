@@ -26,6 +26,10 @@
 //!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
 //!   1 つでもあれば落とす（`result.txt` には行の頭だけを書く）。画面のスレッドが止まった回数（`perf.stall`）は、
 //!   落とさずに `result.txt` に書く
+//! - 止まりの見張り: 本物の時間で見る（[`crate::instrument::watchdog::start_for_scene`]）。仕事の切れ目
+//!   （[`Player::settle`] の 1 回りごと）に動いている印を残し、切れ目のないまま 2 秒たつと `perf.stall` の行が出る。
+//!   絵を撮って書く間と、手順を終えたあとの後始末は、道具の仕事なので数えない。裏の仕事も同じスレッドで流すので、
+//!   実物より多めに出る
 //! - 残ったファイル: 場面の頭に `never_kept` があれば、場面の終わりにデータフォルダの下のファイルを全部読み、相対パスか
 //!   中身に目印があるもの（読めなかったものも）が 1 つでもあれば落とす（`result.txt` には相対パスを書く）。`kept` が
 //!   あれば、同じファイルの並びで、目印が残っているはずの相対パスの頭ごとに、そこで始まるファイルのどれにもなければ
@@ -121,6 +125,8 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
                 let _ = writeln!(report.text, "ABORT {error}");
                 report.aborted = Some(error);
             }
+            // 手順のあとの後始末（ウインドウを捨てる・ログを確かめる）は、止まりに数えない
+            player.heartbeat.rest();
         }
         Err(error) => {
             let _ = writeln!(report.text, "ABORT {error}");
@@ -490,6 +496,8 @@ struct Player {
     workspace: Entity<Workspace>,
     /// マウスの今の場所（論理ピクセル）
     mouse: Point<Pixels>,
+    /// 止まりの見張りに、画面のスレッドが動いている印を残す先
+    heartbeat: crate::instrument::watchdog::Heartbeat,
 }
 
 impl Player {
@@ -503,10 +511,12 @@ impl Player {
         );
         // ファイルの読み書きや外のプロセスを待つ所がある（試験用の時計だけでは進まない）
         cx.allow_parking();
-        let startup = cx.update(|cx| {
+        let (heartbeat, startup) = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::highlight::register_grammars();
-            super::Startup::prepare(requests, cx)
+            // ふつうの起動と同じ所で、止まりの見張りを起こす（場面の再生では本物の時間で見る）
+            let heartbeat = crate::instrument::watchdog::start_for_scene(cx);
+            (heartbeat, super::Startup::prepare(requests, cx))
         });
         let [width, height] = scene.size.map(|side| logical(f64::from(side)));
         let requests = requests.to_vec();
@@ -543,6 +553,7 @@ impl Player {
             window,
             workspace,
             mouse: point(width / 2., height / 2.),
+            heartbeat,
         };
         player.with_window(|window, _| window.activate_window())?;
         player.settle()?;
@@ -692,6 +703,7 @@ impl Player {
     /// 仕事がなくなるまで流し、次のフレームの仕事がなくなるまで（上限まで）描く
     fn settle(&mut self) -> Result<(), String> {
         for _ in 0..MAX_FRAMES {
+            self.heartbeat.beat();
             self.cx.run_until_parked();
             let ran = self.with_window(|window, cx| {
                 window.render_frame(cx);
@@ -702,6 +714,7 @@ impl Player {
             }
         }
         self.cx.run_until_parked();
+        self.heartbeat.beat();
         Ok(())
     }
 
@@ -861,13 +874,19 @@ impl Player {
     fn shot(&mut self, path: &Path) -> Result<(), String> {
         self.settle()?;
         self.with_window(TestWindowExt::render_frame)?;
-        let image = self
+        // 絵を撮って書くのは道具の仕事なので、止まりに数えない
+        self.heartbeat.rest();
+        let saved = self
             .cx
             .capture_screenshot(self.window)
-            .map_err(|error| format!("cannot capture the window: {error}"))?;
-        image
-            .save(path)
-            .map_err(|error| format!("{}: {error}", path.display()))
+            .map_err(|error| format!("cannot capture the window: {error}"))
+            .and_then(|image| {
+                image
+                    .save(path)
+                    .map_err(|error| format!("{}: {error}", path.display()))
+            });
+        self.heartbeat.beat();
+        saved
     }
 
     /// ログにその文字列を含む行が `count` 行になるまで待つ。あきらめるのは、試験用の時計と本物の時間の

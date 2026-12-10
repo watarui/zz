@@ -317,7 +317,8 @@ fn run_scene(
         .map(|verdict| {
             verdict
                 .split_once(" (")
-                .map_or(verdict, |(_, rest)| rest.trim_end_matches(')'))
+                // 終わりの括弧を 1 つだけ外す（まとめの終わりが `stall(s)` のときに、その括弧を残す）
+                .map_or(verdict, |(_, rest)| rest.strip_suffix(')').unwrap_or(rest))
                 .to_string()
         });
     match summary {
