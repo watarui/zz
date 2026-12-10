@@ -40,7 +40,7 @@ use crate::actions::{
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
-use crate::test_support::{act, capture_log, render};
+use crate::test_support::{LogLine, act, capture_log, render};
 
 /// 帯の幅（3 px）と、行番号との間（4 px）
 const STRIP_WIDTH: Pixels = px(7.);
@@ -769,8 +769,9 @@ fn only_the_strip_finds_a_mark(cx: &mut TestAppContext) {
     assert_eq!(pressed_at(&view, cx, on_text, 1, RowHalf::Upper), None);
 }
 
-/// 帯の印を押すと、差分のタブを開くよう頼み、カーソルも選択もモードも動かさない（エディタコンポーネントに渡さない）。
-/// 帯の印のない行を押したときは、今までどおりエディタコンポーネントがカーソルを置く
+/// 帯の印を押すと、差分のタブを開くよう頼み、カーソルも選択もモードも動かさない（エディタコンポーネントに渡さない。
+/// マウスを押したとも覚えないので、離したときの後始末もしない）。帯の印のない行を押したときは、今までどおり
+/// エディタコンポーネントがカーソルを置く
 #[gpui_kit::test]
 fn clicking_a_mark_asks_for_the_diff_and_leaves_the_cursor(cx: &mut TestAppContext) {
     let (view, cx) = edited_outside_git(cx);
@@ -779,8 +780,17 @@ fn clicking_a_mark_asks_for_the_diff_and_leaves_the_cursor(cx: &mut TestAppConte
     keys(cx, "5GVj");
     let before = (text_cursor(&view, cx), selected(&view, cx), mode(&view, cx));
     let on_mark = point(strip, row_y(&view, cx, 1, RowHalf::Upper));
-    cx.simulate_click(on_mark, Modifiers::none());
-    cx.run_until_parked();
+    let logged = capture_log(|| {
+        cx.simulate_click(on_mark, Modifiers::none());
+        cx.run_until_parked();
+    });
+    let released = |lines: &[LogLine]| {
+        let released = lines
+            .iter()
+            .filter(|line| line.text == "focus.mouse_released");
+        released.count()
+    };
+    assert_eq!(released(&logged), 0);
     assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
     assert_eq!(
         (text_cursor(&view, cx), selected(&view, cx), mode(&view, cx)),
@@ -791,36 +801,44 @@ fn clicking_a_mark_asks_for_the_diff_and_leaves_the_cursor(cx: &mut TestAppConte
     assert_eq!(cursor_line(&view, cx), 1);
     // 印のない行（`3`）は、押した行にカーソルを置く
     let no_mark = point(strip, row_y(&view, cx, 2, RowHalf::Upper));
-    cx.simulate_click(no_mark, Modifiers::none());
-    cx.run_until_parked();
+    let logged = capture_log(|| {
+        cx.simulate_click(no_mark, Modifiers::none());
+        cx.run_until_parked();
+    });
+    assert_eq!(released(&logged), 1);
     assert_eq!(asked.borrow().len(), 1);
     assert_eq!(cursor_line(&view, cx), 3);
 }
 
-/// ステータスバーのメニュー（改行コード）を開いたまま帯の印を押すと、差分のタブを開くよう頼み、メニューは開いたまま
-/// 残る（捕捉の段で止めるので、メニューの「外を押したら閉じる」に届かない）
+/// ステータスバーのメニュー（改行コード）を開いたまま帯の印を押すと、印のない所を押したときと同じくメニューは閉じ、
+/// 差分のタブを開くよう頼む（カーソルは動かない）。印のない行を押したときも閉じる
 #[gpui_kit::test]
-fn clicking_a_mark_with_a_status_bar_menu_open_leaves_the_menu_open(cx: &mut TestAppContext) {
+fn clicking_a_mark_with_a_status_bar_menu_open_closes_the_menu(cx: &mut TestAppContext) {
     let (view, cx) = edited_outside_git(cx);
     let asked = record_compare_at(&view, cx);
     let strip = column_x(&view, cx, GutterColumn::Decorations);
-    let on_mark = point(strip, row_y(&view, cx, 1, RowHalf::Upper));
     let menu_open = |cx: &mut VisualTestContext| {
         render(cx);
         cx.update(|window, _| window.try_find("popup-menu").is_some())
     };
-    cx.update(|window, cx| window.click("line-ending", cx));
-    cx.run_until_parked();
-    assert!(menu_open(cx));
+    let open_menu = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.click("line-ending", cx));
+        cx.run_until_parked();
+        assert!(menu_open(cx));
+    };
+    open_menu(cx);
+    let on_mark = point(strip, row_y(&view, cx, 1, RowHalf::Upper));
     cx.simulate_click(on_mark, Modifiers::none());
     cx.run_until_parked();
+    assert!(!menu_open(cx), "閉じる");
     assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
-    assert!(menu_open(cx), "閉じない");
-    // 印のない行を押せば、今までどおり閉じる
+    assert_eq!(cursor_line(&view, cx), 1);
+    open_menu(cx);
     let no_mark = point(strip, row_y(&view, cx, 2, RowHalf::Upper));
     cx.simulate_click(no_mark, Modifiers::none());
     cx.run_until_parked();
     assert!(!menu_open(cx));
+    assert_eq!(asked.borrow().len(), 1);
 }
 
 /// 表・プレビューの間と、設定を切ったタブでは、帯の場所を押しても頼まない

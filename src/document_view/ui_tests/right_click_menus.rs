@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::test::{ClickOptions, TestWindowExt as _};
+use gpui_kit::test::{ClickOptions, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
@@ -447,5 +447,87 @@ fn the_mark_menu_acts_on_the_pressed_mark(cx: &mut TestAppContext) {
     right_click_strip(&view, cx, 1);
     press_item(cx, "Open Diff Here");
     assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
+    assert_eq!(text(&view, cx), "a\nX\nc\nY\ne\n");
+}
+
+/// 描いているメニューのうち、`label` の項目を持つものの数
+fn menus_with(cx: &mut VisualTestContext, label: &str) -> usize {
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        window.find_all_by_label(label).len()
+    })
+}
+
+/// ほかのメニュー（ステータスバーの改行コードのメニュー・本文の右クリックメニュー）を開いたまま印を右クリックすると、
+/// 開いていたメニューは閉じ、印のメニューが 1 つだけ出る（重ならない）
+#[gpui_kit::test]
+fn right_clicking_a_mark_closes_the_open_menu_first(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.txt", "a\nb\nc\n", |_| {});
+    keys(cx, "jrXgg");
+    wait_for_marks(cx);
+    cx.update(|window, cx| window.click("line-ending", cx));
+    cx.run_until_parked();
+    assert_eq!((menus_shown(cx), menus_with(cx, "CRLF")), (1, 1));
+    right_click_strip(&view, cx, 1);
+    assert_eq!(
+        (
+            menus_shown(cx),
+            menus_with(cx, "CRLF"),
+            menus_with(cx, "Open Diff Here")
+        ),
+        (1, 0, 1),
+        "ステータスバーのメニュー"
+    );
+    let _ = read_menu(cx);
+    cx.update(|window, cx| window.right_click("input-state", cx));
+    cx.run_until_parked();
+    assert_eq!((menus_shown(cx), menus_with(cx, "Select All")), (1, 1));
+    right_click_strip(&view, cx, 1);
+    assert_eq!(
+        (
+            menus_shown(cx),
+            menus_with(cx, "Select All"),
+            menus_with(cx, "Open Diff Here")
+        ),
+        (1, 0, 1),
+        "本文のメニュー"
+    );
+    right_click_strip(&view, cx, 1);
+    assert_eq!(
+        (menus_shown(cx), menus_with(cx, "Open Diff Here")),
+        (1, 1),
+        "印のメニュー"
+    );
+}
+
+/// 印のメニューが下の行の帯の印に重なっているとき、そこを押すとメニューが受ける（帯の印は受けない）
+#[gpui_kit::test]
+fn a_menu_over_a_mark_takes_the_click(cx: &mut TestAppContext) {
+    let (view, cx) = open_in_root(cx, "a.txt", "a\nb\nc\nd\ne\n", |_| {});
+    keys(cx, "jrX2jrYgg");
+    wait_for_marks(cx);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let sink = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &DocumentViewEvent, _| {
+            if let DocumentViewEvent::CompareAt { with, line } = event {
+                sink.borrow_mut().push((*with, *line));
+            }
+        })
+        .detach();
+    });
+    right_click_strip(&view, cx, 1);
+    let under = view
+        .read_with(cx, |view, cx| view.change_mark_point(3, cx))
+        .expect("the strip is laid out");
+    let menu = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("popup-menu").bounds()
+    });
+    assert!(menu.contains(&under), "{menu:?} {under:?}");
+    cx.simulate_click(under, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), []);
     assert_eq!(text(&view, cx), "a\nX\nc\nY\ne\n");
 }

@@ -5,16 +5,18 @@
 //! `j` などが変換に取られずに届くようにする。その代わり、エディタコンポーネントにフォーカスがないと効かないもの
 //! （メニューからのコピー・ペースト、ドラッグでの選択）をここで橋渡しする。元に戻す・やり直すのアクションは、
 //! フォーカスがどこでも本文なら捕捉の段で受け、Core の履歴で当てる（エディタコンポーネントには回さない）。
-//! 行番号の左の帯の変更箇所の印を押したときも、捕捉の段で止めて、差分のタブを開くよう頼む（右クリックなら、
-//! 差分を開く・変更を戻すのメニューを出す）。そのメニューとパレットの「この変更を戻す」の受け口もここに置く。
+//! 行番号の左の帯の変更箇所の印を押したときは、本文に重ねた見えない箱で、エディタコンポーネントより先に（泡の段で）
+//! 受けて止め、差分のタブを開くよう頼む（右クリックなら、差分を開く・変更を戻すのメニューを出す）。そのメニューと
+//! パレットの「この変更を戻す」の受け口もここに置く。
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{
-    Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
+    Action, AnyElement, App, Context, Div, FocusHandle, Focusable as _, HitboxBehavior,
+    InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Styled as _, Window, canvas,
 };
 use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::{Access, Verdict};
@@ -217,9 +219,6 @@ impl DocumentView {
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.press_change_mark(event, window, cx) {
-            return;
-        }
         self.focus.press_mouse();
         // 表表示とプレビューでは、本文はその下に隠れている
         let on_text = matches!(self.body, Body::Text | Body::DiffListing(_))
@@ -236,30 +235,57 @@ impl DocumentView {
         }
     }
 
-    /// 本文がテキストで、行番号の左の帯の変更箇所の印を 1 回押したなら（押したら true）: 左ボタンなら、その印と
-    /// 同じ相手の差分のタブを、その変更の行で開くよう頼む。右ボタンなら、押した印の差分を開く・変更を戻すの
-    /// メニューを、押した所に出す（読み取り専用のタブでは、戻すを選べない）。
+    /// 行番号の左の帯の印を押したのを受ける、本文の場所に重ねる見えない箱（本文がテキストのときだけ）。
     ///
-    /// 捕捉の段で止めるので、エディタコンポーネント（泡の段で受ける）にも本文の右クリックメニューにも届かない:
-    /// カーソルも選択も動かさず、ドラッグも始めない。押していないので、離したときにフォーカスも置き直さない
+    /// 泡の段では、この箱が、下に描くエディタコンポーネントと本文の右クリックメニューより先に受ける。印を押したなら
+    /// そこで止めるので、どちらにも届かない。捕捉の段では止めないので、開いているメニューなどは、ほかの所を押した
+    /// ときと同じく「外を押した」で閉じる。箱の上に重なったもの（メニューなど）を押したときは、箱に当たらないので
+    /// 受けない
+    pub(super) fn watch_change_mark_presses(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !matches!(self.body, Body::Text) {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        let watcher = canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble() && hitbox.is_hovered(window) {
+                        let _ =
+                            view.update(cx, |this, cx| this.press_change_mark(event, window, cx));
+                    }
+                });
+            },
+        );
+        Some(watcher.absolute().size_full().into_any_element())
+    }
+
+    /// 本文がテキストで、行番号の左の帯の変更箇所の印を 1 回押したなら: 左ボタンなら、その印と同じ相手の差分の
+    /// タブを、その変更の行で開くよう頼む。右ボタンなら、押した印の差分を開く・変更を戻すのメニューを、押した所に
+    /// 出す（読み取り専用のタブでは、戻すを選べない）。
+    ///
+    /// 押したらそこで止めるので（泡の段。[`Self::watch_change_mark_presses`]）、エディタコンポーネントにも本文の
+    /// 右クリックメニューにも届かない: カーソルも選択も動かさず、ドラッグも始めない。捕捉の段で押したと覚えたのは
+    /// 取り消し、離したときにフォーカスを置き直さない
     fn press_change_mark(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         let menu = match event.button {
             MouseButton::Left => false,
             MouseButton::Right => true,
-            _ => return false,
+            _ => return,
         };
         if event.click_count != 1 || !matches!(self.body, Body::Text) {
-            return false;
+            return;
         }
         let Some(press) = self.change_marks.pressed(event.position, cx) else {
-            return false;
+            return;
         };
         cx.stop_propagation();
+        self.focus.release_mouse();
         if menu {
             log::debug!("change_marks.menu line={}", press.line);
             let read_only = self.document.access() == Access::ReadOnly;
@@ -268,7 +294,6 @@ impl DocumentView {
         } else {
             Self::open_change_diff(press, cx);
         }
-        true
     }
 
     /// 帯の印の右クリックのメニューで、押した印の差分を開く（選んだときの帯の印から引き直す。印がなくなっていれば
