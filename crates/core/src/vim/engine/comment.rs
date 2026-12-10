@@ -119,9 +119,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         });
     }
 
-    /// Visual の `gc`: 選んだ行（`last` 行まで）のコメントを付け外しする（矩形でも行に当てる）。カーソルは選択の
-    /// 始まり（行単位なら起点の行の行頭とカーソルの前の方、矩形なら左上の角。Neovim の `g@`）
-    pub(super) fn comment_selection(&mut self, visual: Visual, last: usize) {
+    /// Visual の `gc`: 選んだ行のコメントを付け外しする（矩形でも行に当てる）。カーソルは選択の始まり（行単位なら
+    /// 起点の行の行頭とカーソルの前の方、矩形なら左上の角。Neovim の `g@`）
+    pub(super) fn comment_selection(&mut self, visual: Visual) {
         self.clear_pending();
         self.vim.memory.desired_column = None;
         if let Some(recording) = &mut self.vim.memory.recording {
@@ -136,6 +136,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         self.save_line_for_visual(visual);
         let first = self.text.line(visual.lower());
+        let last = self.text.line(visual.upper());
         self.toggle_comments(first, last, start);
     }
 
@@ -148,7 +149,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             anchor: from,
             head: to,
         };
-        self.comment_selection(visual, self.text.line(visual.upper()));
+        self.comment_selection(visual);
     }
 
     /// オペレータのあとの `gc`: カーソルの行を含むコメントの行のかたまりを行単位で選んで、オペレータを当てる

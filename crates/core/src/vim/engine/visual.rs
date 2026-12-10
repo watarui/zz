@@ -248,7 +248,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if operator == Operator::Comment {
-            self.comment_selection(visual, self.text.line(visual.upper()));
+            self.comment_selection(visual);
             return;
         }
         // Visual モードの回数はずらす段数（`V3>`。Vim と同じ）
