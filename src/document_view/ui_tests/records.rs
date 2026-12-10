@@ -744,6 +744,20 @@ fn masking_does_not_depend_on_the_records_watch(cx: &mut TestAppContext) {
     assert!(masked);
 }
 
+/// 伏せているタブでは、見つからなかった知らせに検索語を出さない（`*` で作った検索語は、打っていない伏せる値を
+/// 含む）。見せている間は出す
+#[gpui_kit::test]
+fn pattern_not_found_hides_the_pattern_while_masked(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\nplain\n", member()));
+    keys(cx, "*ddn");
+    let shown = notice(&view, cx).unwrap();
+    assert!(shown.starts_with("E486: Pattern not found"), "{shown}");
+    assert!(!shown.contains(CANARY), "{shown}");
+    keys(cx, ":set nomask<enter>n");
+    let shown = notice(&view, cx).unwrap();
+    assert!(shown.contains(CANARY), "{shown}");
+}
+
 /// `:marks` は、印の行の文字のうち伏せる範囲を `●` にする（読めない行は全部）。見せている間は、そのまま出す
 #[gpui_kit::test]
 fn marks_hide_masked_fields(cx: &mut TestAppContext) {

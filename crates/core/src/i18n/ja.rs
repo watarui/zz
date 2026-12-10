@@ -750,6 +750,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     (
+        "E486: Pattern not found (not shown while fields are masked)",
+        "E486: パターンは見つかりません（項目を伏せている間は、検索語を出しません）",
+    ),
+    (
         "Each tab has its own jump list: `Ctrl-O` and `Ctrl-I` go only through places in the file of this tab and never switch tabs",
         "ジャンプリストはタブごとにある。`Ctrl-O` `Ctrl-I` はこのタブのファイルの中の位置だけをたどり、タブを切り替えない",
     ),

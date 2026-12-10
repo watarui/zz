@@ -687,7 +687,8 @@ impl DocumentView {
 
     /// Vim の知らせを、出す形にする。項目を伏せているタブでは、`ga`・`g8` は伏せている所なら文字と符号の代わりに
     /// 伏せていることだけを出し、`:marks` は印の行の文字のうち伏せる範囲を `●` にする（Core は伏せる範囲を
-    /// 知らないので、出す直前にここで差し替える）。見せている間は、そのまま出す
+    /// 知らないので、出す直前にここで差し替える）。見つからなかった検索の知らせには、検索語を出さない。見せている間は、
+    /// そのまま出す
     fn vim_notice(&self, notice: Notice, cx: &App) -> Shown {
         match notice {
             Notice::CharacterCode(_) | Notice::CharacterBytes(_)
@@ -698,6 +699,12 @@ impl DocumentView {
                 Shown::info(&Message::new(MASKED_CHARACTER))
             }
             Notice::Marks(marks) => Shown::of(&Notice::Marks(self.masked_marks(marks, cx))),
+            // `*` `#` の検索語は、打っていない本文の語（伏せる値のことがある）
+            Notice::PatternNotFound(_)
+                if super::records::masking_layout(&self.document).is_some() =>
+            {
+                Shown::error(&Message::new(MASKED_PATTERN_NOT_FOUND))
+            }
             notice => Shown::of(&notice),
         }
     }
@@ -742,3 +749,7 @@ impl DocumentView {
 
 /// `ga`・`g8` を伏せている項目の上で打ったときの知らせ（文字と符号の代わり）
 const MASKED_CHARACTER: &str = zz_core::text!("Masked field: character not shown");
+
+/// 伏せているタブで、検索語が見つからなかったときの知らせ（検索語の代わり）
+const MASKED_PATTERN_NOT_FOUND: &str =
+    zz_core::text!("E486: Pattern not found (not shown while fields are masked)");
