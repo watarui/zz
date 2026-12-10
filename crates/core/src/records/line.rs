@@ -348,6 +348,13 @@ impl<'a> LineColumns<'a> {
             .map_or(self.line.len(), |char| char.offset)
     }
 
+    /// 桁の範囲 `span` にかかる文字の UTF-8 のオフセットの範囲（始まりの桁を含む字の頭から。両端をまたぐ字も入れる。
+    /// 行が短ければ、届いた所まで）
+    #[must_use]
+    pub fn touching(&self, span: ColumnSpan) -> Range<usize> {
+        self.head_of(span.start())..self.offset_from(span.end())
+    }
+
     /// レイアウトの幅より先（UTF-8 のオフセット。幅の桁を含む字の頭から行末まで。幅をまたぐ字も入れる）。行の長さが
     /// 幅以下なら `None`
     #[must_use]

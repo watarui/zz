@@ -14,6 +14,9 @@
 //! ので、丸ごと伏せる）。長すぎるの境は、伏せる項目のない定義では [`LONG_LINE_BYTES`]、ある定義では
 //! [`MASKABLE_LINE_BYTES`]。`format` に合わない値は色にしない。
 //!
+//! 伏せる項目は、桁の端をまたぐ全角の字も、その字ごと伏せる（始まりの側は前の項目の印から外す。終わりの側は、
+//! 項目の範囲がもとから字の終わりまで）。
+//!
 //! 伏せる項目のある定義では、読める行でも、定義の幅より先（レコードが改行なしでつながった行の 2 件目からなど）を
 //! [`FieldPaint::Unreadable`] にする（そこに何があるかを決められないので、伏せる側に倒す）。幅をまたぐ字は、その字ごと
 //! 伏せる側に入れ、前の項目の印から外す。
@@ -103,21 +106,29 @@ fn paints(
     }
     let mut marks: Vec<(Range<usize>, FieldPaint)> = fields
         .into_iter()
-        .filter(|on_line| !on_line.offsets.is_empty())
         .map(|on_line| {
             let tint = match on_line.value {
                 FieldValue::Unknown(_) => FieldTint::UnknownValue,
                 _ if on_line.index.is_multiple_of(2) => FieldTint::Even,
                 _ => FieldTint::Odd,
             };
-            let cover = if on_line.field.is_masked() {
-                Cover::Masked
+            // 伏せる項目は、始まりの桁をまたぐ字から
+            let (offsets, cover) = if on_line.field.is_masked() {
+                (columns.touching(on_line.field.span()), Cover::Masked)
             } else {
-                Cover::Open
+                (on_line.offsets, Cover::Open)
             };
-            (on_line.offsets, FieldPaint::Field { tint, cover })
+            (offsets, FieldPaint::Field { tint, cover })
         })
+        .filter(|(offsets, _)| !offsets.is_empty())
         .collect();
+    // 前の項目の印は、次の印（伏せる項目なら、またぐ字の頭）の手前までに縮める
+    let mut next_start = usize::MAX;
+    for (range, _) in marks.iter_mut().rev() {
+        range.end = range.end.min(next_start);
+        next_start = range.start;
+    }
+    marks.retain(|(range, _)| !range.is_empty());
     if let Some(past) = columns.past_width()
         && layout.has_masked_field()
     {
@@ -346,6 +357,52 @@ fields = [
         assert_eq!(painted(&masked_sample, "09 anything"), []);
     }
 
+    /// 伏せる項目の始まりの桁をまたぐ全角の字は、その字ごと伏せる（前の項目にかかる字は、前の項目の印から外す）
+    #[test]
+    fn a_wide_character_over_the_start_of_a_masked_field_is_masked() {
+        // 名前のない所（5 桁目）と伏せる項目にかかる字
+        assert_eq!(
+            painted(&masked_sample(), "02AA見234abc")[2],
+            ("見234".to_string(), masked(FieldTint::Even))
+        );
+        // すぐ前の項目と伏せる項目にかかる字
+        let adjacent = layout(&format!(
+            "sensitive = true\n{}",
+            SAMPLE.replace(
+                "at = 6, len = 4, align = \"right\", pad = \"0\" }",
+                "at = 5, len = 5, sensitive = true }"
+            )
+        ));
+        assert_eq!(
+            painted(&adjacent, "02A見234abc")[1..3],
+            [
+                ("A".to_string(), open(FieldTint::Odd)),
+                ("見234a".to_string(), masked(FieldTint::Even)),
+            ]
+        );
+        // 前の項目が、またぐ字だけなら、前の項目の印はなくなる
+        let narrow = layout(&format!(
+            "sensitive = true\n{}",
+            SAMPLE
+                .replace(
+                    "at = 3, len = 2, values = { \"AA\" = \"Alpha\", \"BB\" = \"Beta\" } }",
+                    "at = 3, len = 1 }"
+                )
+                .replace(
+                    "at = 6, len = 4, align = \"right\", pad = \"0\" }",
+                    "at = 4, len = 5, sensitive = true }"
+                )
+        ));
+        assert_eq!(
+            painted(&narrow, "02見234abcde"),
+            [
+                ("02".to_string(), open(FieldTint::Even)),
+                ("見234a".to_string(), masked(FieldTint::Even)),
+                ("cde".to_string(), open(FieldTint::Odd)),
+            ]
+        );
+    }
+
     /// 伏せる項目のある定義では、定義の幅より先（レコードが改行なしでつながった行の 2 件目から）を、読めない所として
     /// 伏せる。幅をまたぐ字は、その字ごと伏せる側。伏せる項目のない定義では、幅より先は塗らない
     #[test]
@@ -483,7 +540,7 @@ fields = [
             }
         }
 
-        /// 伏せる項目のある定義で、どんな行でも: (a) 種類が分かる行で、伏せる項目（明細の 6–9 桁目）の桁で始まる字と、幅
+        /// 伏せる項目のある定義で、どんな行でも: (a) 種類が分かる行で、伏せる項目（明細の 6–9 桁目）にかかる字と、幅
         /// （12 桁）より先にかかる字のバイトは、どれも伏せる印（`Cover::Masked` か `Unreadable`）の中、ほかの字は
         /// 伏せる印の外、(b) 読めない行（種類が分からない・書けない字がある・[`MASKABLE_LINE_BYTES`] より長い）は、
         /// 行の全部が 1 つの `Unreadable`、(c) 印は昇順で重ならず字の境目にある。(a) の桁は、走査の対応表を使わずに、
@@ -512,7 +569,7 @@ fields = [
                         prop_assert!(!unmappable);
                         let (start, end) = (column, column + bytes.len());
                         column = end;
-                        let hidden = (secret && (5..9).contains(&start)) || end > 12;
+                        let hidden = (secret && start < 9 && end > 5) || end > 12;
                         for byte in at..at + character.len_utf8() {
                             prop_assert_eq!(hides_at(byte), hidden, "{} {:?}", byte, marks);
                         }
