@@ -271,7 +271,8 @@ fn core(
     }
 }
 
-/// Shell の側: 見えないウインドウのタブに打つ。最後の様子と、比べに使う Core の結果を返す
+/// Shell の側: 見えないウインドウのタブに打ち、終わったらそのウインドウを閉じる。最後の様子と、比べに使う Core の
+/// 結果を返す
 fn compare(
     cx: &mut TestAppContext,
     start: &Start,
@@ -291,7 +292,14 @@ fn compare(
         cursor: text_cursor(&view, cx),
         mode: mode(&view, cx),
     };
-    (shell, expected, summary(&view, cx))
+    let summary = summary(&view, cx);
+    // この件のウインドウを閉じる。閉じずにためると、次の件で配色を当てるたびに、たまったウインドウのどれにも
+    // 知らせが届き、件数の 2 乗で遅くなる。`cx.quit()` は使わない（この `cx` 自身がその中で解放される）。
+    // ウインドウを取り除いても `cx` はテストの終わりまで残り、`run_until_parked` はウインドウに触らない
+    drop(view);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    (shell, expected, summary)
 }
 
 /// 食い違う最初の操作までに縮め、そこから前の操作を 1 つずつ外して、食い違いが残る最小の並びにする
