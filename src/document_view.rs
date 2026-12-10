@@ -289,6 +289,21 @@ impl DocumentView {
         self.document.is_disposable()
     }
 
+    /// 機微なタブか（[`Document::is_sensitive`]。今の言語が機微）
+    pub fn is_sensitive(&self) -> bool {
+        self.document.is_sensitive()
+    }
+
+    /// セッションに残すか（[`Document::keeps_in_session`]。使い捨てのタブと機微なタブは残さない）
+    pub fn keeps_in_session(&self) -> bool {
+        self.document.keeps_in_session()
+    }
+
+    /// 最近開いたファイルに足すか（[`Document::remembers_as_recent`]）
+    pub fn remembers_as_recent(&self) -> bool {
+        self.document.remembers_as_recent()
+    }
+
     /// 読み込んだファイル（`disk` は読む前に取ったディスクの印）
     pub fn file(
         config: AppConfig,

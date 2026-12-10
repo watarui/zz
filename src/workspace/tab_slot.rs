@@ -27,6 +27,7 @@ use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
 use zz_core::i18n::Message;
 use zz_core::message;
+use zz_core::syntax::Languages;
 use zz_core::text::StringText;
 
 use crate::document_view::DocumentView;
@@ -209,6 +210,15 @@ impl Deferred {
     pub(super) fn is_read_only(&self) -> bool {
         self.session_tab.snapshot.access == Access::ReadOnly
     }
+
+    /// 言語を、同じ名前の今の定義に差し替える（言語の定義を読み直したとき。画面を作っていないタブには
+    /// 設定が届かないので、ここで差し替えないと、機微かどうかが古い定義のままになる）。一覧になければそのまま
+    pub(super) fn refresh_language(&mut self, languages: &Languages) {
+        let language = &mut self.session_tab.snapshot.language;
+        if let Some(current) = languages.by_name(language.name()) {
+            *language = current;
+        }
+    }
 }
 
 /// 画面を作るための中身（[`Deferred::opening`]）
@@ -298,6 +308,14 @@ impl TabSlot {
         }
     }
 
+    /// 機微な文書のタブか（まだ作っていないタブは、保存しておいた付帯情報の言語で答える）
+    pub(super) fn is_sensitive(&self, cx: &App) -> bool {
+        match self {
+            Self::Shown { content, .. } => content.is_sensitive(cx),
+            Self::Deferred(deferred) => document(&deferred.session_tab).is_sensitive(),
+        }
+    }
+
     /// 本文が 0 文字か（空白だけでも空ではない。差分ビューアは空でない扱い）。全文は写さず長さで答える。
     /// まだ作っていないタブは、保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、
     /// 読まないと分からないので空でない扱い）
@@ -366,13 +384,17 @@ impl TabSlot {
         }
     }
 
-    /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの台帳）は残さない）。並び・ピン留めは今の
-    /// `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）
+    /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの台帳）と、機微なタブは残さない）。並び・ピン
+    /// 留めは今の `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）。
+    ///
+    /// まだ作っていない機微なタブは、ここでは外さない: 画面を作って（本文をメモリーに読んで）から外す
+    /// （`Workspace::review_sensitive`）。読めずに作れなかったタブは、外すと本文のファイルが消えて中身を失うので、
+    /// 書き続ける
     pub(super) fn session_tab(&self, tab: Tab, cx: &App) -> Option<SessionTab> {
         match self {
             Self::Shown { content, .. } => {
                 let view = content.document()?.read(cx);
-                if view.is_disposable() {
+                if !view.keeps_in_session() {
                     return None;
                 }
                 let (snapshot, text, cursor) = view.session_parts(cx);

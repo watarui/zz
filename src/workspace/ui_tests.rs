@@ -27,6 +27,7 @@
 //! | [`recording_tests`] | 入力の記録（パレットで始める・止める・`REC` の印。書き出した場面の中身・止めるための入力を落とす・断るわけ・設定の既定と違う所・ログにキーが出ない・記録していない間は横取りを登録しない） |
 //! | [`reopen_tests`] | 閉じたタブを開き直す（覚えるタブ・まとめて閉じたときの順・開けないときの知らせ・キー） |
 //! | [`session_tests`] | セッションの書き出し（まとめて書く・保存していない本文・写しの使い回し・書けないときの知らせ） |
+//! | [`sensitive_tests`] | 機微なタブ（言語の定義の `sensitive = true`）をセッションと最近使ったファイルに残さない（機微になる・外れる・戻したタブ・読めないタブ・定義の読み直し） |
 //! | [`keys_tests`] | キーの台帳のタブ（パレットの `zz: show keys` と Vim の `:help`。読むだけの Markdown のタブ・開いていれば移る・確かめずに閉じる・セッションに残さない） |
 //! | [`usage_tests`] | 使用回数の表のタブ（パレットの `zz: show usage`。貯めた回数を書き戻して開く・同じ中身なら移る・数えないコマンド・書けないときは戻して知らせる・数えないときは書かない） |
 //! | [`cursor_blink_tests`] | カーソルの点滅（ウインドウやタブに戻ってきたら始めから数え直す） |
@@ -75,6 +76,7 @@ mod notice_log_tests;
 mod palette_tests;
 mod recording_tests;
 mod reopen_tests;
+mod sensitive_tests;
 mod session_tests;
 mod settings_tests;
 mod tab_bar_tests;

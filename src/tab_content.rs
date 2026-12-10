@@ -69,6 +69,14 @@ impl TabContent {
         }
     }
 
+    /// 機微な文書のタブか（差分ビューアは `false`）
+    pub fn is_sensitive(&self, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).is_sensitive(),
+            Self::Diff(_) => false,
+        }
+    }
+
     /// 入力欄のどれかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         match self {

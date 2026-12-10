@@ -1,0 +1,341 @@
+//! 機微なタブ（言語の定義に `sensitive = true` と書いた言語のタブ）を、セッションと最近使ったファイルに残さない。
+//!
+//! 機微な言語は、テストの中で作った作り話の定義（`Sample Secret`）を、言語のメニューで選ぶのと同じ道
+//! （`DocumentEvent::Choose`）で当てる。ファイルを開くときの判定（拡張子）を通すテストと、定義を読み直すテスト
+//! だけが、プロセスに 1 つの言語の一覧に足す（`languages::keep_for_tests`。名前も拡張子もほかに当たらない）。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
+use zz_core::app::recent_files::RecentFiles;
+use zz_core::app::tabs::TabId;
+use zz_core::syntax::{Language, LanguageDefinition, Languages};
+
+use super::{
+    act, input, open, open_path, open_with, session, tab_ids, untitled, wait_for_persist,
+    without_vim,
+};
+use crate::actions::{CloseTab, GoToFile, NewTab, SelectTab2};
+use crate::host::Host as _;
+use crate::host::memory::MemoryHost;
+use crate::session::{SessionTab, SessionText, TextFile, TextRef};
+use crate::test_support::capture_log;
+use crate::workspace::Workspace;
+use crate::workspace::tab_slot::TabSlot;
+
+/// 作り話の言語の定義（機微かを選べる）
+fn definition(name: &str, extension: &str, sensitive: bool) -> LanguageDefinition {
+    LanguageDefinition::parse(&format!(
+        "name = \"{name}\"\nextensions = [\"{extension}\"]\nsensitive = {sensitive}\n"
+    ))
+    .expect("the definition is valid")
+}
+
+/// テストの中だけの機微な言語（プロセスの一覧には足さない）
+fn sample_secret() -> Language {
+    language(definition("Sample Secret", "zzsecret", true))
+}
+
+fn language(definition: LanguageDefinition) -> Language {
+    let name = definition.name().to_string();
+    let mut languages = Languages::builtin();
+    languages.add(definition);
+    languages.by_name(&name).expect("the language was added")
+}
+
+/// 選んでいるタブの言語を選び直す（言語のメニューで選ぶのと同じ）
+fn choose(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, language: &Language) {
+    let choice = LanguageChoice::of(language, false);
+    cx.update(|window, cx| {
+        let view = workspace
+            .read(cx)
+            .selected_document()
+            .cloned()
+            .expect("a document tab");
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// 最後に書き出したセッションのタブの ID と、ファイルのタブのパス
+fn session_tabs(host: &MemoryHost) -> (Vec<u128>, Vec<PathBuf>) {
+    let session = host.last_session().expect("the session is written");
+    let ids = session.tabs.iter().map(|tab| tab.tab.id.get()).collect();
+    let paths = session
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.snapshot.location.path().map(PathBuf::from))
+        .collect();
+    (ids, paths)
+}
+
+/// 画面を作ってあるタブの本文（まだ作っていなければ `None`）
+fn shown_text(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: u128,
+) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        let view = workspace.content(TabId::new(id))?.document()?;
+        Some(view.read(cx).text(cx).to_string())
+    })
+}
+
+fn is_deferred(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: u128) -> bool {
+    workspace.read_with(cx, |workspace, _| {
+        matches!(
+            workspace.slots.get(&TabId::new(id)),
+            Some(TabSlot::Deferred(_))
+        )
+    })
+}
+
+/// 開いているパレットの行の文字（並べる順）
+fn palette_rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .palette
+            .as_ref()
+            .map_or_else(Vec::new, |open| open.view.read(cx).marked_rows())
+    })
+}
+
+/// 機微なタブは、保存していない変更があっても、本文もパスもセッションに書かない。ふつうのタブは今までどおり
+#[gpui_kit::test]
+fn a_sensitive_tab_is_left_out_of_the_session(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/data.txt", "ZZSECRET\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    input(cx, "x");
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "y");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    wait_for_persist(cx);
+    let (ids, paths) = session_tabs(&host);
+    assert_eq!(ids, [1, 2]);
+    assert_eq!(paths, [PathBuf::from("/w/a.txt")]);
+    // ふつうのタブの保存していない本文は書き、機微なタブの本文は書かない
+    assert!(host.session_text_writes().contains(&2));
+    assert!(!host.session_text_writes().contains(&3));
+}
+
+/// 中身のある無題のタブが機微になったら、次の書き出しでセッションから外れる（選んでいたなら、隣を選んでおく）
+#[gpui_kit::test]
+fn a_tab_that_becomes_sensitive_leaves_the_session(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    act(cx, NewTab);
+    input(cx, "ZZSECRET memo");
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 2]);
+    assert!(host.session_text_writes().contains(&2));
+    choose(&workspace, cx, &sample_secret());
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
+    assert_eq!(
+        host.last_session().and_then(|session| session.selected),
+        Some(TabId::new(1))
+    );
+}
+
+/// 機微な言語から選び直したら、その時から守らない（次の書き出しでセッションに入る）
+#[gpui_kit::test]
+fn a_tab_that_stops_being_sensitive_returns_to_the_session(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    act(cx, NewTab);
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "memo");
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
+    assert!(!host.session_text_writes().contains(&2));
+    choose(&workspace, cx, &Language::default());
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 2]);
+    assert!(host.session_text_writes().contains(&2));
+}
+
+/// 前のセッションに機微なタブがあれば（定義にあとから `sensitive` を足した）、選んでいなくても起動のときに開いて
+/// 本文をメモリーに読み、すぐ書き出してセッションから外す
+#[gpui_kit::test]
+fn a_restored_sensitive_tab_is_opened_at_once_and_dropped(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let mut secret = untitled(2, "ZZSECRET memo\n");
+    secret.snapshot.language = sample_secret();
+    let restored = session(vec![untitled(1, "memo"), secret, untitled(3, "")], 1);
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    assert!(!is_deferred(&workspace, cx, 2));
+    assert!(is_deferred(&workspace, cx, 3));
+    assert_eq!(
+        shown_text(&workspace, cx, 2).as_deref(),
+        Some("ZZSECRET memo\n")
+    );
+    // ほかに何も変えなくても書き出す
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 3]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+}
+
+/// 戻した機微なタブの本文を今は読めなければ、画面を作らずにセッションに書き続ける（外すと本文のファイルが消え、
+/// 中身を失う）
+#[gpui_kit::test]
+fn a_restored_sensitive_tab_that_cannot_be_read_stays_in_the_session(cx: &mut TestAppContext) {
+    let saved = "/data/session/o/2-1.txt";
+    let host = Arc::new(MemoryHost::default().with_session_text(saved, b"secret"));
+    host.set_session_text_error(saved, Some(std::io::ErrorKind::PermissionDenied));
+    let mut snapshot = untitled(2, "").snapshot;
+    snapshot.language = sample_secret();
+    let reference = TextRef::new(saved.to_string(), 6);
+    let secret = SessionTab {
+        snapshot,
+        text: Some(SessionText::File(TextFile::new(
+            PathBuf::from(saved),
+            reference,
+            "secret",
+        ))),
+        ..untitled(2, "")
+    };
+    let restored = session(vec![untitled(1, "memo"), secret], 1);
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    assert!(is_deferred(&workspace, cx, 2));
+    let lines = capture_log(|| act(cx, NewTab));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "session.sensitive_tab_kept reason=unreadable"),
+        "{lines:?}"
+    );
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 3, 2]);
+}
+
+/// 機微なファイルは最近使ったファイルに足さない（開いたとき・開いているタブを選び直したとき・開いたまま書き出した
+/// とき）。ファイルの検索では、開いているタブとしては出るが、閉じたら出ない
+#[gpui_kit::test]
+fn a_sensitive_file_is_not_added_to_recent_files(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/s/data.zzsecret", "ZZSECRET\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    // 一覧のファイルには、あとで消すとしても、一度も書かない
+    let saves = |lines: &[crate::test_support::LogLine]| {
+        lines
+            .iter()
+            .filter(|line| line.text.starts_with("recent.files_saved"))
+            .count()
+    };
+    let lines = capture_log(|| open_path(&workspace, cx, "/s/data.zzsecret"));
+    assert_eq!(saves(&lines), 0, "{lines:?}");
+    let sensitive = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).is_sensitive())
+    });
+    assert!(sensitive);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+    // 開いているタブを選び直しても足さない
+    act(cx, SelectTab2);
+    let lines = capture_log(|| open_path(&workspace, cx, "/s/data.zzsecret"));
+    assert_eq!(saves(&lines), 0, "{lines:?}");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    // 開いたまま書き出しても（開いているファイルを一覧に足す）足さない
+    wait_for_persist(cx);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+    // ファイルの検索: 開いているタブとしては出る（a.txt を選んでいるので、同じフォルダのファイルとしては出ない）
+    act(cx, SelectTab2);
+    act(cx, GoToFile);
+    input(cx, "zzsecret");
+    let rows = palette_rows(&workspace, cx);
+    assert!(rows.len() == 1 && rows[0].contains("/s/"), "{rows:?}");
+    act(cx, GoToFile);
+    // 閉じたら、最近使ったファイルとしても出ない
+    act(cx, crate::actions::SelectLastTab);
+    act(cx, CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    act(cx, GoToFile);
+    input(cx, "zzsecret");
+    assert_eq!(palette_rows(&workspace, cx), Vec::<String>::new());
+}
+
+/// 前の一覧に機微なファイルがあれば（定義にあとから `sensitive` を足した）、起動のときに落として書き出す
+#[gpui_kit::test]
+fn recent_files_drop_sensitive_paths_saved_before(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default());
+    let saved = [PathBuf::from("/s/data.zzsecret"), PathBuf::from("/w/a.txt")];
+    host.save_recent(&RecentFiles::from_saved(saved, 10))
+        .expect("the memory host saves");
+    let (_workspace, _cx) = open(cx, &host, None);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}
+
+/// ふつうに開いたファイル（最近使ったファイルに入る）のタブが機微になったら、一覧から消す
+#[gpui_kit::test]
+fn recent_files_forget_a_path_whose_tab_becomes_sensitive(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/data.txt", "ZZSECRET\n"),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/data.txt");
+    assert_eq!(
+        host.recent(),
+        [PathBuf::from("/w/data.txt"), PathBuf::from("/w/a.txt")]
+    );
+    choose(&workspace, cx, &sample_secret());
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+    wait_for_persist(cx);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}
+
+/// 定義を読み直して機微になった言語の、まだ画面を作っていないタブは、言語を今の定義に差し替えて開き、セッション
+/// から外す。最近使ったファイルからも、パスでその言語に当たるものを消す
+#[gpui_kit::test]
+fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut TestAppContext) {
+    // ほかのテストに響かないよう、このテストだけの名前と拡張子にする
+    let (name, extension) = ("Sample Vault", "zzvault");
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file("/w/v.zzvault", "ZZSECRET\n"),
+    );
+    // 開いていない（閉じた）機微なファイルも、最近使ったファイルに残っている
+    let recent = [
+        PathBuf::from("/w/v.zzvault"),
+        PathBuf::from("/w/closed.zzvault"),
+        PathBuf::from("/w/a.txt"),
+    ];
+    host.save_recent(&RecentFiles::from_saved(recent.clone(), 10))
+        .expect("the memory host saves");
+    let mut vault = super::file(2, "/w/v.zzvault");
+    vault.snapshot.language = language(definition(name, extension, false));
+    let restored = session(vec![untitled(1, "memo"), vault], 1);
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    assert!(is_deferred(&workspace, cx, 2));
+    assert_eq!(session_tabs(&host).0, [1, 3, 2]);
+    assert_eq!(host.recent(), recent);
+    crate::languages::keep_for_tests(definition(name, extension, true));
+    host.write_config("");
+    super::reload_settings(cx);
+    assert!(!is_deferred(&workspace, cx, 2));
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1, 3]);
+    assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
+}

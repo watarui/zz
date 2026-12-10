@@ -39,14 +39,56 @@ pub fn load() -> Vec<Message> {
     let mut languages = Languages::builtin();
     let problems =
         crate::paths::syntax_dir().map_or_else(Vec::new, |dir| add_from_dir(&mut languages, &dir));
+    #[cfg(test)]
+    let _kept = add_kept_for_tests(&mut languages);
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
     problems
 }
 
 /// 一覧を入れ替える（画面を出さないテストで、定義ファイルを読み直したことにする）
 #[cfg(test)]
-pub fn install(languages: Languages) {
+pub fn install(mut languages: Languages) {
+    let _kept = add_kept_for_tests(&mut languages);
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+}
+
+/// テストが覚えさせた定義（[`keep_for_tests`]）
+#[cfg(test)]
+static KEPT_FOR_TESTS: std::sync::Mutex<Vec<LanguageDefinition>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// 定義を今の一覧に足し、このあと一覧を入れ替えても（[`install`]・[`load`]）足し直す。
+///
+/// 一覧はプロセスに 1 つで、並べて動くほかのテストが組み込みの一覧に戻すので、ファイルを開くときの判定に作り話の
+/// 言語を当てたいテストはこれを使う（名前と拡張子がほかに当たらない作り話の定義だけを渡す）
+#[cfg(test)]
+pub fn keep_for_tests(definition: LanguageDefinition) {
+    let mut kept = KEPT_FOR_TESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    kept.retain(|known| known.name() != definition.name());
+    kept.push(definition);
+    // 覚えた定義を足すのと一覧を入れ替えるのを、ほかのテストの入れ替えと重ねない（覚えている間に入れ替える）
+    let mut languages = (*current()).clone();
+    for definition in kept.iter() {
+        languages.add(definition.clone());
+    }
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+}
+
+/// 覚えた定義を `languages` に足す。返すものを持っている間は、ほかのテストが覚えさせられない（一覧を入れ替え
+/// 終えるまで持つ）
+#[cfg(test)]
+fn add_kept_for_tests(
+    languages: &mut Languages,
+) -> std::sync::MutexGuard<'static, Vec<LanguageDefinition>> {
+    let kept = KEPT_FOR_TESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for definition in kept.iter() {
+        languages.add(definition.clone());
+    }
+    kept
 }
 
 /// パスと中身から言語を決める（パスから決まらなければ、中身の 1 行目から）

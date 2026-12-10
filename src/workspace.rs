@@ -21,6 +21,7 @@
 //! | [`double_shift`] | Shift 2 回の見張り（すべてを検索を開く） | `double_shift`・`config`（読むだけ） |
 //! | [`persist`] | セッションの書き出しと復元 | `persisting`・`session_persister`・`recent` |
 //! | [`recent_files`] | 最近使ったファイル | （`Workspace` に触らない） |
+//! | [`sensitive`] | 機微なタブの見直し（まだ作っていないタブを開く・最近使ったファイルから消す） | `slots`・`recent` |
 //!
 //! タブと画面には、下の小さな入口（`content` `documents` `selected_document` `send` `attach_content` `show_error`）を通して触る。
 
@@ -76,6 +77,7 @@ mod palette_sources;
 mod persist;
 mod recent_files;
 mod recording;
+mod sensitive;
 mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
@@ -248,6 +250,8 @@ impl Workspace {
         }
         // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）
         this.load_selected_deferred(window, cx);
+        // 戻したタブに機微なタブがあれば、今すぐ開いてセッションから外す
+        this.review_sensitive(window, cx);
         if from_session {
             // 戻したタブの数と、そのうちまだ読み込んでいない（選ばれたときに読む）タブの数
             let deferred = this
@@ -315,16 +319,27 @@ impl Workspace {
 
     // ---- 開く ----
 
-    /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ
+    /// 新しいタブで開く。同じファイルを開いていれば、そのタブを選ぶ。開いたファイルは最近使ったファイルの先頭に
+    /// 出す（機微なタブは出さない。言語は中身からも決まるので、タブを作ってから尋ねる）
     pub fn open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        let mut opened = None;
         if let Open::File { path, .. } = &open {
             if self.select_open_file(path, window, cx) {
                 return;
             }
-            self.recent.touch(path, cx);
+            opened = Some(path.clone());
         }
         let id = self.next_id();
         self.insert_document(id, open, window, cx);
+        let remembers = self
+            .content(id)
+            .and_then(TabContent::document)
+            .is_some_and(|view| view.read(cx).remembers_as_recent());
+        if let Some(path) = opened
+            && remembers
+        {
+            self.recent.touch(&path, cx);
+        }
         self.send(TabsEvent::Open(id), window, cx);
     }
 
@@ -502,7 +517,8 @@ impl Workspace {
         .detach();
     }
 
-    /// そのファイルを開いているタブがあれば選び、最近使ったファイルの先頭に出す。選んだら `true`
+    /// そのファイルを開いているタブがあれば選び、最近使ったファイルの先頭に出す（機微なタブは出さない）。
+    /// 選んだら `true`
     fn select_open_file(
         &mut self,
         path: &Path,
@@ -512,7 +528,13 @@ impl Workspace {
         let Some((id, opened)) = self.find_file(path, cx) else {
             return false;
         };
-        self.recent.touch(&opened, cx);
+        if !self
+            .slots
+            .get(&id)
+            .is_some_and(|slot| slot.is_sensitive(cx))
+        {
+            self.recent.touch(&opened, cx);
+        }
         self.send(TabsEvent::Select(id), window, cx);
         true
     }
@@ -676,7 +698,11 @@ impl Workspace {
                             this.tab_request(request, window, cx);
                         });
                     }
-                    DocumentViewEvent::PersistRequested => this.schedule_persist(cx),
+                    DocumentViewEvent::PersistRequested => {
+                        // 言語が替わって機微になった・外れたかもしれない
+                        this.review_sensitive(window, cx);
+                        this.schedule_persist(cx);
+                    }
                     DocumentViewEvent::FilesDropped(paths) => this.open_paths(paths, window, cx),
                     DocumentViewEvent::ExPalette(text) => {
                         let (text, view) = (text.clone(), emitter.clone());
@@ -785,6 +811,8 @@ impl Workspace {
                 TabsEffect::PinnedNotClosed => {}
             }
         }
+        // 開いた・閉じたで、機微なタブのあるなしが変わったかもしれない
+        self.review_sensitive(window, cx);
         cx.notify();
     }
 
