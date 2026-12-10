@@ -471,6 +471,34 @@ fn quitting_asks_about_unsaved_sensitive_tabs(cx: &mut TestAppContext) {
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
 }
 
+/// アプリ全体の終了の受け口（最小化したウインドウだけのときなど、終了が Workspace を通らない道）でも、失うものが
+/// あれば終える前に確かめる。取り消せば残り、閉じると答えれば閉じる。失うものがなければ尋ねずに終えてよい
+#[gpui_kit::test]
+fn quitting_without_a_main_window_still_asks_about_unsaved_sensitive_tabs(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/data.txt", "one\n"));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    assert!(
+        cx.cx.update(Workspace::may_quit),
+        "nothing to lose yet: quit right away"
+    );
+    assert!(!cx.has_pending_prompt());
+    input(cx, "y");
+    assert!(!cx.cx.update(Workspace::may_quit), "it must ask first");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some(("Close \"data.txt\"?".to_string(), QUIT_DETAIL.to_string()))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!cx.cx.update(Workspace::may_quit));
+    cx.simulate_prompt_answer("Close");
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
 /// 機微なタブでも、保存してあれば（無題なら空なら）確かめずに閉じる。ふつうのタブの保存していない変更も、
 /// セッションに残るので確かめない
 #[gpui_kit::test]

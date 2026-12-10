@@ -211,9 +211,14 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
         highlight::register_grammars();
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `perf.stall` の行を書く
         instrument::watchdog::start(cx);
-        // 終了するときは Workspace が on_app_quit でセッションを書き出す。ウインドウがあれば、Quit は先に
-        // Workspace に届く（差分ビューアとして呼ばれたウインドウは、失うものがあれば確かめる）
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        // 終了するときは Workspace が on_app_quit でセッションを書き出す。メインのウインドウがあれば、Quit は先に
+        // Workspace に届く（失うものがあれば確かめる）。最小化したウインドウだけのときなどは直にここへ来るので、
+        // ここでもウインドウごとに確かめる
+        cx.on_action(|_: &Quit, cx| {
+            if Workspace::may_quit(cx) {
+                cx.quit();
+            }
+        });
         // 終わるときに、処理時間の集計をログに残し、受け口のソケットを消す
         cx.on_app_quit(move |_| {
             instrument::log_report();

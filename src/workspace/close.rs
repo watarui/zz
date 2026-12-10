@@ -16,7 +16,8 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{App, Context, PromptLevel, Window};
+use gpui_kit::base::Root;
+use gpui_kit::{AnyView, App, Context, Entity, PromptLevel, Window};
 use zz_core::app::document::{CloseCheck, Loss};
 use zz_core::app::tab_queries::{self, Others};
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
@@ -184,6 +185,40 @@ impl Workspace {
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close_window(window, cx) {
             window.remove_window();
+        }
+    }
+
+    /// アプリ全体の終了の受け口（メインのウインドウがないとき = 最小化したウインドウだけのときなどは、終了が
+    /// Workspace を通らずに直にここへ来る）から、どのウインドウにも失うものを確かめる（[`Self::may_close_window`]）。
+    /// 尋ねたウインドウは前に出す（最小化したままでは問いが見えない）。どこでも尋ねなければ `true`（すぐ終了して
+    /// よい）。尋ねたら「閉じる」でそのウインドウが閉じ、最後のウインドウが閉じるとアプリが終わる
+    pub fn may_quit(cx: &mut App) -> bool {
+        let mut asked = false;
+        for handle in cx.windows() {
+            let asked_here = handle.update(cx, |view, window, cx| {
+                let Some(workspace) = Self::held_by(view, cx) else {
+                    return false;
+                };
+                let asked =
+                    !workspace.update(cx, |workspace, cx| workspace.may_close_window(window, cx));
+                if asked {
+                    window.activate_window();
+                }
+                asked
+            });
+            asked |= asked_here.unwrap_or(false);
+        }
+        !asked
+    }
+
+    /// ウインドウの根の画面が持つ Workspace（本物のアプリは `Root` で包む。テストは包まないこともある）
+    fn held_by(view: AnyView, cx: &App) -> Option<Entity<Self>> {
+        match view.downcast::<Self>() {
+            Ok(workspace) => Some(workspace),
+            Err(view) => view
+                .downcast::<Root>()
+                .ok()
+                .and_then(|root| root.read(cx).view().clone().downcast::<Self>().ok()),
         }
     }
 
