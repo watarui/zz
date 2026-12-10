@@ -257,7 +257,7 @@ impl InvisibleMarks {
             let Some((text, layout)) = cx.update(|cx| {
                 view.upgrade().map(|view| {
                     let view = view.read(cx);
-                    let layout = view.records.masking_layout(&view.document).cloned();
+                    let layout = super::records::masking_layout(&view.document).cloned();
                     (view.text(cx), layout)
                 })
             }) else {

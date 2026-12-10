@@ -41,10 +41,10 @@ use super::super::cursor::shape;
 use super::super::layout_memo::text_left;
 use super::super::records::{
     BAR_ID, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, READOUT_ID, STATUS_ID,
-    mask_layer,
+    mask_layer, masking_layout,
 };
 use super::super::status_bar::MODE_BADGE_ID;
-use super::super::{DocumentView, DocumentViewEvent};
+use super::super::{Body, DocumentView, DocumentViewEvent};
 use super::{open, text, text_cursor, without_vim};
 use crate::highlight::{FieldTints, misfit_color};
 use crate::registry::Compare;
@@ -729,6 +729,21 @@ fn the_part_past_the_width_is_masked(cx: &mut TestAppContext) {
     );
 }
 
+/// 伏せる手当ては、バーと長さの印の見張りによらない（見張りを止めても、伏せる所はカーソルの字・`ga` で伏せたまま）。
+/// 見張りは本文がテキストの間だけで、伏せるかは文書（伏せ字の切り替えと言語の定義）だけで決まる
+#[gpui_kit::test]
+fn masking_does_not_depend_on_the_records_watch(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let masked = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.records
+                .place(&Language::default(), &Body::Text, false, cx);
+            view.records.is_masked_at(5, &view.document, cx)
+        })
+    });
+    assert!(masked);
+}
+
 /// `:marks` は、印の行の文字のうち伏せる範囲を `●` にする（読めない行は全部）。見せている間は、そのまま出す
 #[gpui_kit::test]
 fn marks_hide_masked_fields(cx: &mut TestAppContext) {
@@ -783,7 +798,7 @@ fn the_mark_hints_hide_masked_fields(cx: &mut TestAppContext) {
     );
     // 中身を返すもう 1 つの口（行の全部）も伏せる
     let line = view.read_with(cx, |view, cx| {
-        let layout = view.records.masking_layout(&view.document).unwrap();
+        let layout = masking_layout(&view.document).unwrap();
         MaskedText::new(view.editor.read(cx).text(), layout)
             .line(0)
             .into_owned()

@@ -709,7 +709,7 @@ impl DocumentView {
         marks: Vec<(char, usize, usize, UserText)>,
         cx: &App,
     ) -> Vec<(char, usize, usize, UserText)> {
-        let Some(layout) = self.records.masking_layout(&self.document) else {
+        let Some(layout) = super::records::masking_layout(&self.document) else {
             return marks;
         };
         let text = self.editor.read(cx).text();

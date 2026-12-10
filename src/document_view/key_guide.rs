@@ -467,7 +467,7 @@ impl DocumentView {
             // 伏せているタブでは、本文から引く字（印の行の頭）の伏せる範囲を `●` にする
             Body::Text | Body::DiffListing(_) => {
                 let text = self.editor.read(cx).text();
-                match self.records.masking_layout(&self.document) {
+                match super::records::masking_layout(&self.document) {
                     Some(layout) => self.vim.machine.key_guide(&MaskedText::new(text, layout)),
                     None => self.vim.machine.key_guide(&RopeText(text)),
                 }

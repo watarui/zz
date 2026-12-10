@@ -943,7 +943,7 @@ impl DocumentView {
                     self.invisibles.render_blank_marks(
                         &self.editor,
                         &self.config.invisibles,
-                        self.records.masking_layout(&self.document).cloned(),
+                        records::masking_layout(&self.document).cloned(),
                         window,
                         cx,
                     ),
@@ -1053,7 +1053,7 @@ impl DocumentView {
         );
         // 開いた項目が伏せる項目なら、値を入れる前に伏せ字にする（閉じたら戻す）
         self.field_edit
-            .sync_masking(self.records.masking_layout(&self.document), window, cx);
+            .sync_masking(records::masking_layout(&self.document), window, cx);
         let reason = field_edit::close_reason(event, &effects);
         for effect in effects {
             match effect {

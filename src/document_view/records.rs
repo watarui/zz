@@ -190,6 +190,15 @@ impl TextSource for MaskedText<'_> {
     }
 }
 
+/// 伏せているタブの、伏せる項目のあるレコードの形（伏せていなければ `None`）。バーと長さの印の見張りとは別に、
+/// 文書（伏せ字の切り替えと言語の定義）から直に求める（見張りの状態で、伏せる手当てが黙って外れないよう）
+pub(super) fn masking_layout(document: &Document) -> Option<&RecordLayout> {
+    document
+        .masks_fields()
+        .then(|| document.language().records())
+        .flatten()
+}
+
 /// 見えている所の重ね描き（エディタコンポーネントが最後に配置したもの）。**分からなければ覆う**: 字を消す
 /// ハイライタを頼んでいない・配置の前・見えている行が読めないときは、本文の全部を 1 つの帯にする。
 /// [`MASKABLE_LINE_BYTES`] を超える行と、伏せる範囲の位置が読めない・2 段にまたがる行は、その行の全部の段を帯にする。
@@ -617,21 +626,10 @@ impl RecordsView {
         Some(bar.into_any_element())
     }
 
-    /// 伏せているタブの、伏せる項目のあるレコードの形（伏せていない・見張っていなければ `None`）
-    pub(super) fn masking_layout(&self, document: &Document) -> Option<&RecordLayout> {
-        let Watching::On { language, .. } = &self.state else {
-            return None;
-        };
-        document
-            .masks_fields()
-            .then(|| language.records())
-            .flatten()
-    }
-
     /// `offset` が伏せている所か（カーソルの字を描くかを決める）。読むのは `offset` の 1 行だけ（長い行は中身を
     /// 読まずに伏せる）
     pub(super) fn is_masked_at(&self, offset: usize, document: &Document, cx: &App) -> bool {
-        let Some(layout) = self.masking_layout(document) else {
+        let Some(layout) = masking_layout(document) else {
             return false;
         };
         let text = self.editor.read(cx).text();
@@ -649,7 +647,7 @@ impl RecordsView {
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let layout = self.masking_layout(document)?.clone();
+        let layout = masking_layout(document)?.clone();
         let color = cx.theme().muted_foreground;
         let background = editor_background(cx);
         let bullet = shape(window, MASK_GLYPH, color, cx);
