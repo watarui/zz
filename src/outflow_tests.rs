@@ -12,7 +12,8 @@
 //! - 見るのはコードだけ（コメントと文字列は除く）。`#[cfg(test)]` の項目と、`#[cfg(test)]` で宣言したモジュールの
 //!   ファイルは見ない（`main.rs` と `lib.rs` から `mod` の宣言をたどる）
 //! - 語は識別子の切れ目で数える（`std::fs::write(` も `fs::write` の 1 つ。`fn write_replacing` の定義も 1 つ）。
-//!   OS のダイアログは `window.prompt` で数える（`prompt` だけでは、`loss_prompt` や同じ名前の変数と見分けられない）
+//!   OS のダイアログは `window.prompt` で数える（`prompt` だけでは、`loss_prompt` や同じ名前の変数と見分けられない）。
+//!   確かめの問いは `window.prompt` を呼ぶ口が `prompt.rs` の 1 つだけで、問いを出す所はその口（`prompt::ask`）で数える
 //! - `crates/core/src/` には 1 つもないこと（Core はファイルにもプロセスにも触らない）も確かめる
 
 use std::collections::BTreeMap;
@@ -58,6 +59,7 @@ const WORDS: &[&str] = &[
     "prompt_for_new_path",
     "prompt_for_paths",
     "window.prompt",
+    "prompt::ask",
     "cx.prompt",
     "set_menus",
     "show_system_notification",
@@ -360,23 +362,29 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         1,
         "開くファイルを選ぶダイアログ。渡すのは、ファイルを選ぶか・いくつも選ぶかだけ（パスは渡さない）",
     ),
-    ("workspace/close.rs", "window.prompt", 1, PROMPT),
-    ("workspace/huge_line.rs", "window.prompt", 1, PROMPT),
+    (
+        "prompt.rs",
+        "window.prompt",
+        1,
+        "確かめの問いを出すただ 1 つの口（prompt::ask）。渡すのは呼ぶ所の題・説明と、決まったボタンの名前だけ。ログには書かない",
+    ),
+    ("workspace/close.rs", "prompt::ask", 1, PROMPT),
+    ("workspace/huge_line.rs", "prompt::ask", 1, PROMPT),
     (
         "document_view/reformat.rs",
-        "window.prompt",
+        "prompt::ask",
         1,
         "長い行を作るかの確かめ（決まった文と行の長さだけ）",
     ),
     (
         "document_view/status_menus.rs",
-        "window.prompt",
+        "prompt::ask",
         1,
         "文字コードを替えて開き直すかの確かめ（決まった文と文字コードの名前だけ）",
     ),
     (
         "document_view/saving.rs",
-        "window.prompt",
+        "prompt::ask",
         1,
         "固定長のレコードの形に合わないまま保存するかの確かめ（決まった文と、行の数・最初の行の番号・桁数・文字コードと改行の名前だけ。タブ・ファイル・項目の名前と値は出さないので、機微なタブでも同じ）",
     ),
@@ -641,6 +649,8 @@ fn words_are_counted_in_production_code_only() {
         crate::file::write_replacing(&path, bytes)?;
         let answer = window.prompt(level, title, None, &buttons, cx);
         let prompt = self.loss_prompt(&losing);
+        let answer = crate::prompt::ask(&prompt.title, None, &choices, window, cx);
+        let other = my_prompt::ask(x);
         eprintln!("{message}");
         eprint!("{message}");
         std::fs::create_dir_all(dir)?;
@@ -653,6 +663,8 @@ fn words_are_counted_in_production_code_only() {
     assert_eq!(count_word(&code, "fs::write"), 1);
     assert_eq!(count_word(&code, "write_replacing"), 1);
     assert_eq!(count_word(&code, "window.prompt"), 1);
+    // `prompt::ask` は、ほかの名前の続き（`my_prompt::ask`）では数えない
+    assert_eq!(count_word(&code, "prompt::ask"), 1);
     assert_eq!(count_word(&code, "eprintln"), 1);
     assert_eq!(count_word(&code, "println"), 0);
     // `print!` は `eprint!` `println!` の中では数えない。`create_dir` は `create_dir_all` の中では数えない

@@ -31,13 +31,15 @@ use super::{DocumentView, DocumentViewEvent};
 use crate::rope_text::RopeText;
 
 // 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
-use gpui_kit::{App, PromptLevel};
+use gpui_kit::App;
 use zz_core::app::records::SaveConcerns;
 use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
+use zz_core::prompt::Choices;
 use zz_core::records::RecordLayout;
 
 use crate::i18n::t;
+use crate::prompt;
 
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,16 +456,16 @@ impl DocumentView {
             self.document.encoding(),
             crate::i18n::language(),
         );
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = prompt::ask(
             t(SAVE_UNMATCHED_RECORDS),
             Some(&detail),
-            &[t("Save Anyway"), t("Cancel")],
+            &Choices::affirm_or_cancel(zz_core::text!("Save Anyway")),
+            window,
             cx,
         );
         let generation = self.document.generation();
         cx.spawn_in(window, async move |this, cx| {
-            let save = answer.await == Ok(0);
+            let save = answer.await.affirms();
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
                 log::debug!("records.save_answered save={save}");

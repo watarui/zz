@@ -10,20 +10,20 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
-use gpui_kit::{
-    AnyElement, App, Context, IntoElement as _, PromptLevel, Styled as _, WeakEntity, Window, px,
-};
+use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEntity, Window, px};
 use zz_core::app::document::{
     Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
 };
 use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::message;
+use zz_core::prompt::Choices;
 use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use super::notices::Shown;
 use crate::i18n::{t, tf};
+use crate::prompt;
 
 /// ファイルに触れる操作（メニューとコマンドパレットから）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,15 +99,15 @@ impl DocumentView {
             self.reopen(encoding, window, cx);
             return;
         }
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = prompt::ask(
             &tf!("Reopen with {}?", encoding.display_name()),
             Some(t("Unsaved changes will be lost.")),
-            &[t("Reopen"), t("Cancel")],
+            &Choices::lose_or_cancel(zz_core::text!("Reopen")),
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(0) {
+            if answer.await.affirms() {
                 let _ = this.update_in(cx, |this, window, cx| this.reopen(encoding, window, cx));
             }
         })

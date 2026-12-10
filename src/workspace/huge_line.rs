@@ -10,14 +10,16 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{Context, PromptLevel, Window};
+use gpui_kit::{Context, Window};
 use zz_core::app::document::HugeLine;
 use zz_core::app::open_queue::{OpenQueue, Startup, Waiting};
 use zz_core::cli::Position;
+use zz_core::prompt::Choices;
 use zz_core::syntax::Language;
 
 use super::{Open, Workspace};
-use crate::i18n::{t, tf};
+use crate::i18n::tf;
+use crate::prompt;
 
 /// 開く前に尋ねるファイルの列（[`Workspace`] に 1 つ）
 pub(super) type HugeLineQueue = OpenQueue<Pending>;
@@ -108,15 +110,15 @@ impl Workspace {
             ),
         };
         let detail = detail.render(crate::i18n::language());
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = prompt::ask(
             &title,
             Some(&detail),
-            &[t("Open"), t("Cancel")],
+            &Choices::affirm_or_cancel(zz_core::text!("Open")),
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            let open = answer.await == Ok(0);
+            let open = answer.await.affirms();
             let _ = this.update_in(cx, |this, window, cx| {
                 this.answered_huge_line(open, window, cx);
             });

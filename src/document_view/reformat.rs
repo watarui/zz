@@ -25,9 +25,10 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Context, PromptLevel, Window};
+use gpui_kit::{Context, Window};
 use zz_core::app::document::{HugeLine, Verdict};
 use zz_core::i18n::Message;
+use zz_core::prompt::Choices;
 use zz_core::transform::json::{JsonLayout, reformat, same_char};
 use zz_core::vim::Event;
 
@@ -36,6 +37,7 @@ use super::editor::TextChange;
 use super::notices::Shown;
 use crate::actions::{CompactJson, FormatJson};
 use crate::i18n::t;
+use crate::prompt;
 use crate::rope_text::RopeText;
 
 /// 整形しても変わらなかったときの知らせ（英語。対訳表のキー）
@@ -109,16 +111,16 @@ impl DocumentView {
             huge.bytes()
         );
         let detail = huge.reformat_detail().render(crate::i18n::language());
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = prompt::ask(
             t(MAKE_A_HUGE_LINE),
             Some(&detail),
-            &[t("Continue"), t("Cancel")],
+            &Choices::affirm_or_cancel(zz_core::text!("Continue")),
+            window,
             cx,
         );
         let generation = self.document.generation();
         cx.spawn_in(window, async move |this, cx| {
-            let go_on = answer.await == Ok(0);
+            let go_on = answer.await.affirms();
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
                 log::debug!("document.reformat_answered continue={go_on}");

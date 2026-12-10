@@ -17,11 +17,12 @@
 use std::path::PathBuf;
 
 use gpui_kit::base::Root;
-use gpui_kit::{AnyView, App, Context, Entity, PromptLevel, Window};
+use gpui_kit::{AnyView, App, Context, Entity, Window};
 use zz_core::app::document::{CloseCheck, Loss};
 use zz_core::app::tab_queries::{self, Others};
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
 use zz_core::cli::Launch;
+use zz_core::prompt::Choices;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
@@ -284,15 +285,15 @@ impl Workspace {
             prompt.count,
             prompt.loss
         );
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = crate::prompt::ask(
             &prompt.title,
             Some(prompt.detail),
-            &[t("Close"), t("Cancel")],
+            &Choices::lose_or_cancel(zz_core::text!("Close")),
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            let close = answer.await == Ok(0);
+            let close = answer.await.affirms();
             log::debug!("tabs.close_answered close={close}");
             if close {
                 let _ = this.update_in(cx, then);
