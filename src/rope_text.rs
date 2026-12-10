@@ -320,6 +320,20 @@ mod tests {
         assert!(matches!(rope.line(0), Cow::Borrowed(_)));
     }
 
+    /// 改行で終わるテキストは、終わりの空の行も 1 行に数える（`String` と同じ。変更箇所の印は、ファイルの終わりで
+    /// 消した所をこの行の頭に置く）
+    #[test]
+    fn a_final_newline_starts_an_empty_last_line() {
+        for text in ["", "a", "a\n", "a\nb\n", "\n\n"] {
+            let rope = Rope::from(text);
+            let (rope, buffer) = (RopeText(&rope), StringText::new(text));
+            assert_eq!(rope.line_count(), buffer.line_count(), "{text:?}");
+            let last = buffer.line_count() - 1;
+            assert_eq!(rope.line_start(last), buffer.line_start(last), "{text:?}");
+        }
+        assert_eq!(RopeText(&Rope::from("a\n")).line_count(), 2);
+    }
+
     /// どの範囲も、`String` に写して切り出したときと同じ（塊をまたぐ範囲・文字の途中の端・テキストの外も）
     #[test]
     fn slices_match_a_buffer_with_the_same_text() {
