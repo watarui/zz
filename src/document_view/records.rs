@@ -53,7 +53,7 @@ use crate::highlight::misfit_color;
 use crate::rope_text::RopeText;
 
 /// 伏せている所に並べる字
-const MASK_GLYPH: &str = "●";
+pub(super) const MASK_GLYPH: &str = "●";
 
 /// 伏せている所に重ねて描くもの（見えている行の分）
 #[derive(Debug, Default, PartialEq)]

@@ -3,29 +3,35 @@
 //! effects as data の解釈器。エディタコンポーネントへの選択・置き換え・元に戻す、ほかの機能（コマンドライン・
 //! 付帯情報・タブの並び）への頼みに直す。Ex コマンドのうちファイルや外部コマンドを扱うものは `ex_effects`。
 //! 読み取り専用のタブでは、テキストを変える操作を通さず（[`Verdict::Block`]）、Vim を操作の前に戻す。
+//! 項目を伏せているタブでは、本文の字を引く知らせ（`ga`・`g8`・`:marks`）から、伏せている所の値を除く。
 
 use std::ops::Range;
 use std::time::Instant;
 
+use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
 use zz_core::app::document::{Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
+use zz_core::i18n::Message;
 use zz_core::key::Millis;
 use zz_core::text::TextSource as _;
 use zz_core::transform::lists::Lists;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
+use zz_core::user_text::UserText;
 use zz_core::vim::{
-    CommandLineKind, Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings,
-    View, Viewport, Vim, VimEffect, VimOption, VimUse, Wrap,
+    CommandLineKind, Event, ModeKind, Notice, Reaction, ScreenRow, ScreenRows, SelectionHead,
+    Settings, View, Viewport, Vim, VimEffect, VimOption, VimUse, Wrap,
 };
 
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::editor::{Screen, TextChange};
+use super::notices::Shown;
 use super::preview::PreviewCloser;
+use super::records::{MASK_GLYPH, covers, masked_rows};
 use super::saving::AfterSave;
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
@@ -516,7 +522,10 @@ impl DocumentView {
                     cx.emit(DocumentViewEvent::ExPalette(text));
                 }
             }
-            VimEffect::Notify(notice) => self.show_notice(&notice),
+            VimEffect::Notify(notice) => {
+                let shown = self.vim_notice(notice, cx);
+                self.show_notice(shown);
+            }
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text.into_inner(), &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -675,4 +684,61 @@ impl DocumentView {
         let text = text.replace("\r\n", "\n");
         self.send_to_vim(Event::ClipboardRead(text.as_str().into()), window, cx);
     }
+
+    /// Vim の知らせを、出す形にする。項目を伏せているタブでは、`ga`・`g8` は伏せている所なら文字と符号の代わりに
+    /// 伏せていることだけを出し、`:marks` は印の行の文字のうち伏せる範囲を `●` にする（Core は伏せる範囲を
+    /// 知らないので、出す直前にここで差し替える）。見せている間は、そのまま出す
+    fn vim_notice(&self, notice: Notice, cx: &App) -> Shown {
+        match notice {
+            Notice::CharacterCode(_) | Notice::CharacterBytes(_)
+                if self
+                    .records
+                    .is_masked_at(self.shown_cursor(cx), &self.document, cx) =>
+            {
+                Shown::info(&Message::new(MASKED_CHARACTER))
+            }
+            Notice::Marks(marks) => Shown::of(&Notice::Marks(self.masked_marks(marks, cx))),
+            notice => Shown::of(&notice),
+        }
+    }
+
+    /// `:marks` の印の行（1 始まり）の文字のうち、伏せる範囲を `●` にする（Core と同じく前後の空白を落とす）。
+    /// 伏せていないタブ・伏せる範囲のない行は、そのまま
+    fn masked_marks(
+        &self,
+        marks: Vec<(char, usize, usize, UserText)>,
+        cx: &App,
+    ) -> Vec<(char, usize, usize, UserText)> {
+        let Some(layout) = self.records.masking_layout(&self.document) else {
+            return marks;
+        };
+        let text = self.editor.read(cx).text();
+        marks
+            .into_iter()
+            .map(|(mark, line, column, shown)| {
+                let row = line.saturating_sub(1);
+                let ranges = masked_rows(layout, text, row..row + 1);
+                if ranges.is_empty() {
+                    return (mark, line, column, shown);
+                }
+                let start = text.line_start_offset(row);
+                let mut masked = String::new();
+                for (at, character) in text
+                    .slice(start..text.line_end_offset(row))
+                    .to_string()
+                    .char_indices()
+                {
+                    if covers(&ranges, start + at) {
+                        masked.push_str(MASK_GLYPH);
+                    } else {
+                        masked.push(character);
+                    }
+                }
+                (mark, line, column, masked.trim().into())
+            })
+            .collect()
+    }
 }
+
+/// `ga`・`g8` を伏せている項目の上で打ったときの知らせ（文字と符号の代わり）
+const MASKED_CHARACTER: &str = zz_core::text!("Masked field: character not shown");

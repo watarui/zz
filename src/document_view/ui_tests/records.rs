@@ -670,6 +670,57 @@ fn the_block_cursor_draws_no_glyph_on_a_masked_field(cx: &mut TestAppContext) {
     assert_eq!(glyph(cx).as_deref(), Some("Z"));
 }
 
+/// 描いてから、出ている知らせの文を読む
+fn notice(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<String> {
+    render(cx);
+    view.read_with(cx, |view, _| view.notice_text().map(str::to_string))
+}
+
+/// `ga`・`g8` は、伏せている項目と読めない行の上では、文字と符号の代わりに伏せていることだけを出す。伏せない項目と、
+/// 見せている間は、そのまま出す
+#[gpui_kit::test]
+fn ga_and_g8_do_not_show_a_masked_character(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n99{CANARY}\n", member()));
+    let masked = Some("Masked field: character not shown".to_string());
+    keys(cx, "3|ga");
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("<A>  65,  Hex 41,  Octal 101")
+    );
+    keys(cx, "5|ga");
+    assert_eq!(notice(&view, cx), masked);
+    keys(cx, "g8");
+    assert_eq!(notice(&view, cx), masked);
+    keys(cx, "j0ga");
+    assert_eq!(notice(&view, cx), masked);
+    keys(cx, ":set nomask<enter>k5|ga");
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("<Z>  90,  Hex 5a,  Octal 132")
+    );
+    keys(cx, "g8");
+    assert_eq!(notice(&view, cx).as_deref(), Some("5a"));
+}
+
+/// `:marks` は、印の行の文字のうち伏せる範囲を `●` にする（読めない行は全部）。見せている間は、そのまま出す
+#[gpui_kit::test]
+fn marks_hide_masked_fields(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n99{CANARY}\n", member()));
+    keys(cx, "majmb:marks<enter>");
+    let listed = notice(&view, cx).unwrap();
+    assert!(!listed.contains(CANARY), "{listed}");
+    let hidden = "●".repeat(CANARY.len());
+    assert!(
+        listed.contains(&format!("a 1:0 05AB{hidden}xyz")),
+        "{listed}"
+    );
+    assert!(listed.contains(&format!("b 2:0 ●●{hidden}")), "{listed}");
+    keys(cx, ":set nomask<enter>:marks<enter>");
+    let listed = notice(&view, cx).unwrap();
+    assert!(listed.contains(&format!("a 1:0 {}", member())), "{listed}");
+    assert!(listed.contains(&format!("b 2:0 99{CANARY}")), "{listed}");
+}
+
 /// レコードの言語にすると、エディタコンポーネントに `zz-records` の名前で項目の色のハイライトを差し込み、描くときに
 /// 色を聞かれる。`:set nosyntax` でプレーンテキストの名前にし、`:set syntax` で戻す
 #[gpui_kit::test]
