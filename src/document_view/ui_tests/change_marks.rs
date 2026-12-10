@@ -23,8 +23,8 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
-use super::{keys, open, open_in, open_untitled, save, table, text};
-use crate::actions::ToggleTable;
+use super::{keys, open, open_in, open_untitled, save, table, text, text_cursor};
+use crate::actions::{NextDiffChange, PreviousDiffChange, TogglePreview, ToggleTable};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, capture_log, render};
@@ -416,6 +416,152 @@ fn an_untitled_tab_shows_marks_after_it_is_saved(cx: &mut TestAppContext) {
     keys(cx, "omore<esc>");
     wait_for_marks(cx);
     assert_eq!(ranges(&view, cx), [11..16]);
+}
+
+// MARK: 次・前の変更へ
+
+/// 保存済みの中身（[`EDITED`] の比べる相手）
+const SAVED: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+/// [`SAVED`] の 2 行目を変え、5 行目と終わりの 9 行目を消したもの。印の始まりは 2・5・7 行目（終わりで消した所は
+/// 最後の行）
+const EDITED: &str = "1\nX\n3\n4\n6\n7\n8\n";
+
+/// カーソルのある行（1 始まり）
+fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| view.cursor_row(cx) + 1)
+}
+
+/// git の外の [`SAVED`] を開いて Vim で [`EDITED`] にし、印を計算し終えて 1 行目にいる画面
+fn edited_outside_git(cx: &mut TestAppContext) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let host = host_with("/w/a.txt", SAVED, None);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    keys(cx, "jrX3jddGddgg");
+    wait_for_marks(cx);
+    assert_eq!(text(&view, cx), EDITED);
+    assert_eq!(ranges(&view, cx), [2..4, 8..8, 14..14]);
+    (view, cx)
+}
+
+/// ふつうのタブの `]c` `[c` は、変更箇所の印の始まりの行へ動く（回数・オペレータも効く）。行き先は、同じ 2 つの
+/// テキストを差分モードの Neovim（`nvim --clean -d`）で比べて確かめた値
+#[gpui_kit::test]
+fn bracket_c_moves_between_the_marks_like_neovim_diff_mode(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    for (keys_from_here, line) in [
+        ("]c", 2),
+        ("]c", 5),
+        ("]c", 7),
+        // 尽きたら動かない
+        ("]c", 7),
+        ("[c", 5),
+        ("[c", 2),
+        ("[c", 2),
+        ("gg2]c", 5),
+        ("gg3]c", 7),
+        ("G2[c", 2),
+        ("3G[c", 2),
+    ] {
+        keys(cx, keys_from_here);
+        assert_eq!(cursor_line(&view, cx), line, "{keys_from_here}");
+    }
+    // Neovim の `d]c` は、次の変更の始まりの手前の行までを消す
+    keys(cx, "ggd]c");
+    assert_eq!(text(&view, cx), "X\n3\n4\n6\n7\n8\n");
+    keys(cx, "u4Gd[c");
+    assert_eq!(text(&view, cx), "1\n4\n6\n7\n8\n");
+    assert_eq!(cursor_line(&view, cx), 2);
+}
+
+/// 打った直後（計算し直す前）でも、編集に追従した印の行へ動く
+#[gpui_kit::test]
+fn bracket_c_follows_the_marks_before_they_are_recomputed(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    keys(cx, "]c");
+    assert_eq!(cursor_line(&view, cx), 2);
+    keys(cx, "ggOnew<esc>");
+    assert_eq!(
+        ranges(&view, cx),
+        [6..8, 12..12, 18..18],
+        "まだ計算し直していない"
+    );
+    keys(cx, "]c");
+    assert_eq!(cursor_line(&view, cx), 3);
+    keys(cx, "]c");
+    assert_eq!(cursor_line(&view, cx), 6);
+}
+
+/// パレット・メニューの「次の変更」「前の変更」も、ふつうのタブで印の間を動く（尽きたら動かない）。動いたら Vim も
+/// その行から続ける
+#[gpui_kit::test]
+fn the_palette_moves_between_the_marks_in_a_document_tab(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", EDITED, Some(SAVED));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), [2..4, 8..8, 14..14]);
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&view, cx), 2);
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&view, cx), 5);
+    keys(cx, "j");
+    assert_eq!(cursor_line(&view, cx), 6);
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_line(&view, cx), 5);
+    act(cx, PreviousDiffChange);
+    act(cx, PreviousDiffChange);
+    assert_eq!(cursor_line(&view, cx), 2);
+}
+
+/// 表の間は、印があっても「次の変更」で動かない（本文が隠れている）
+#[gpui_kit::test]
+fn the_palette_does_not_move_in_a_table(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.csv", "a,b\nc,X\n", Some("a,b\nc,d\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.csv", table);
+    cx.run_until_parked();
+    act(cx, ToggleTable);
+    act(cx, ToggleTable);
+    assert!(view.read_with(cx, |view, _| view.body.table().is_some()));
+    assert_eq!(ranges(&view, cx), [4..8]);
+    let before = text_cursor(&view, cx);
+    act(cx, NextDiffChange);
+    assert_eq!(text_cursor(&view, cx), before);
+}
+
+/// プレビューの間も、印があっても「次の変更」で動かない
+#[gpui_kit::test]
+fn the_palette_does_not_move_in_a_preview(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.md", "# A\n\nX\n", Some("# A\n\nb\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.md", |_| {});
+    cx.run_until_parked();
+    act(cx, TogglePreview);
+    assert!(view.read_with(cx, |view, _| view.shows_preview()));
+    assert_eq!(ranges(&view, cx), [5..7]);
+    let before = text_cursor(&view, cx);
+    act(cx, NextDiffChange);
+    assert_eq!(text_cursor(&view, cx), before);
+}
+
+/// 設定を切ったタブには印がないので、`]c` でも「次の変更」でも動かない
+#[gpui_kit::test]
+fn nothing_moves_with_the_setting_off(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", EDITED, Some(SAVED));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", off);
+    cx.run_until_parked();
+    keys(cx, "]c");
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&view, cx), 1);
+}
+
+/// 無題のタブにも印がない（比べる相手がない）ので、動かない
+#[gpui_kit::test]
+fn nothing_moves_in_an_untitled_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, SAVED);
+    keys(cx, "jrX");
+    wait_for_marks(cx);
+    keys(cx, "gg]c");
+    act(cx, NextDiffChange);
+    assert_eq!(cursor_line(&view, cx), 1);
 }
 
 /// 配色を当て直し、その間に書いたログの行のうち `name` で始まるものを数える

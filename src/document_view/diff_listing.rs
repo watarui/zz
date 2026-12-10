@@ -21,7 +21,7 @@ use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
-use super::{Body, DocumentView};
+use super::{Body, ChangeMarksView, DocumentView};
 use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
@@ -306,15 +306,28 @@ impl DocumentView {
     }
 }
 
+/// 変更の始まりの行（`]c` `[c` とパレットの「次の変更」「前の変更」の行き先）。差分の一覧は一覧の変更の始まり、
+/// テキストは変更箇所の印の始まり（[`ChangeMarksView::refresh_starts`] のあとで読む）、表・プレビューは空（本文が
+/// 隠れている）。
+///
+/// 画面のメソッドにしないのは、Vim に渡す `View` を作る間に、画面のほかの欄（Vim の状態機械）を書き換えるため
+pub(super) fn changes_in<'a>(body: &'a Body, change_marks: &'a ChangeMarksView) -> &'a [usize] {
+    match body {
+        Body::DiffListing(diff_marks) => diff_marks.changes(),
+        Body::Text => change_marks.starts(),
+        Body::Table { .. } | Body::Preview(_) => &[],
+    }
+}
+
 impl DocumentView {
     /// 差分の一覧の行の情報（ふつうの文書なら `None`）
     pub fn listing_lines(&self) -> Option<Rc<[LineInfo]>> {
         Some(self.body.diff_marks()?.lines.clone())
     }
 
-    /// 変更の始まりの行（ふつうの文書なら空）
+    /// 変更の始まりの行（[`changes_in`]）
     fn change_starts(&self) -> &[usize] {
-        self.body.diff_marks().map_or(&[], DiffMarks::changes)
+        changes_in(&self.body, &self.change_marks)
     }
 
     /// Vim でヤンクした文字列を写す前に、差分の一覧なら省略の行・空き行を除く（ふつうの文書ならそのまま）。
@@ -369,13 +382,14 @@ impl DocumentView {
         cx.notify();
     }
 
-    /// 次 / 前の変更の始まりへ（パレットから。Vim の `]c` `[c` と同じ行へ）
+    /// 次 / 前の変更の始まりへ（パレットから。Vim の `]c` `[c` と同じ行へ）。尽きたら動かない
     pub fn jump_to_change(
         &mut self,
         direction: Direction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.change_marks.refresh_starts(cx);
         let line = self.cursor_row(cx);
         if let Some(row) = zz_core::vim::change_line(self.change_starts(), line, direction, 1) {
             self.go_to_row(row, window, cx);

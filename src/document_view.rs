@@ -110,9 +110,10 @@ use zz_core::app::document::{
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
+use zz_core::pattern::Direction;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
-use crate::actions::{PREVIEW_CONTEXT, TABLE_CONTEXT};
+use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
 use crate::highlight::ColumnColors;
 use crate::host::Host;
 use crate::registry::OnCommand as _;
@@ -903,9 +904,16 @@ impl DocumentView {
         }
     }
 
-    /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイドのアクションを受ける
+    /// 検索・同じ語を選ぶ・JSON の整形・表示の切り替え・キーガイド・変更の間を動くアクションを受ける
     fn with_feature_actions(element: Div, cx: &mut Context<Self>) -> Div {
         element
+            // 差分の一覧は一覧の変更の間、テキストは変更箇所の印の間を動く（表・プレビューでは動かない）
+            .on_command(cx.listener(|this, _: &NextDiffChange, window, cx| {
+                this.jump_to_change(Direction::Forward, window, cx);
+            }))
+            .on_command(cx.listener(|this, _: &PreviousDiffChange, window, cx| {
+                this.jump_to_change(Direction::Backward, window, cx);
+            }))
             .on_command(cx.listener(Self::open_find))
             .on_command(cx.listener(Self::open_replace))
             .on_command(cx.listener(Self::close_find))

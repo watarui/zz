@@ -340,6 +340,8 @@ impl DocumentView {
     /// 1 文字ごと・`n` のたびには写さない）
     fn handle_in_vim(&mut self, event: Event<'_>, cx: &mut Context<Self>) -> Reaction {
         self.catch_up_history(cx);
+        // `]c` `[c` の行き先（変更箇所の印の始まり。打ったあとの最初のキーで作り直す）
+        self.change_marks.refresh_starts(cx);
         let state = self.editor.read(cx);
         let rows = EditorRows(state);
         let text = SharedSource::new(state.text(), &self.text_copy, self.document.generation());
@@ -352,10 +354,7 @@ impl DocumentView {
                 SelectionHead::End
             },
             viewport: viewport(state, self.vim.machine.needs_visible_text()),
-            changes: self
-                .body
-                .diff_marks()
-                .map_or(&[], diff_listing::DiffMarks::changes),
+            changes: diff_listing::changes_in(&self.body, &self.change_marks),
             wrap: if self.soft_wraps() {
                 Wrap::On(&rows)
             } else {

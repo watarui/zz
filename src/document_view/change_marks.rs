@@ -7,6 +7,9 @@
 //! 比べる相手（HEAD の中身か保存済みの中身。LF にそろえた UTF-8）を裏で読んで写しを持ち、打つのが止まったら
 //! 裏で今のテキストと比べて印にする。写しを持つのは、状態機械が「読めた」と言う間だけ（[`ChangeMarks::holds_base`]）。
 //! 出した印はエディタコンポーネントが編集に追従させるので、計算し直すまでの間も行に付いて動く。
+//!
+//! 帯の印の今の範囲の始まりの行は、Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先にもなる
+//! （[`ChangeMarksView::starts`]）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +20,8 @@ use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{App, Context, Entity, Hsla, Task};
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting, Withheld, marks,
+    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting, Withheld,
+    change_starts, marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::transform::line_diff::Precision;
@@ -121,6 +125,10 @@ pub(super) struct ChangeMarksView {
     display: ChangeMarksDisplay,
     /// 最後に見た印の色（配色のグローバルが触られても、印の色が変わっていなければ出し直さない）
     palette: Palette,
+    /// 帯の印の始まりの行の覚え（`]c` `[c` とパレットの「次の変更」の行き先。`None` = 古い）。状態機械に起きたことが
+    /// 来るたびに捨て（打った・計算が済んだ・印を消した・帯を放した）、要るときに [`Self::refresh_starts`] で作る
+    /// （打つたびに印の数だけ行を引かないため）
+    starts: Option<Vec<usize>>,
 }
 
 impl ChangeMarksView {
@@ -146,7 +154,29 @@ impl ChangeMarksView {
             reading: None,
             computing: None,
             palette: Palette::current(cx),
+            starts: None,
         }
+    }
+
+    /// 帯の印の始まりの行の覚えが古ければ、帯の印の今の範囲（エディタコンポーネントが編集に追従させたもの）から
+    /// 作り直す（帯がなければ空）
+    pub(super) fn refresh_starts(&mut self, cx: &App) {
+        if self.starts.is_some() {
+            return;
+        }
+        let starts = match &self.strip {
+            Strip::Reserved(strip) => change_starts(
+                &RopeText(self.editor.read(cx).text()),
+                &strip.get_ranges(cx),
+            ),
+            Strip::Released => Vec::new(),
+        };
+        self.starts = Some(starts);
+    }
+
+    /// 帯の印の始まりの行（0 始まり・昇順。[`Self::refresh_starts`] のあとで読む。覚えがなければ空）
+    pub(super) fn starts(&self) -> &[usize] {
+        self.starts.as_deref().unwrap_or_default()
     }
 
     /// 配色のグローバルが触られた（テーマを選んだ・OS の外観が変わった・設定を読み直した・タブを開いた）。
@@ -199,6 +229,9 @@ impl ChangeMarksView {
         document: &Document,
         cx: &mut Context<DocumentView>,
     ) {
+        // 起きたことが来たら、帯の印の範囲が変わったかもしれない（テキストが変わって追従した・印を出し直した・消した・
+        // 帯を放した）ので、始まりの行の覚えは古い
+        self.starts = None;
         // 打つたびに来るもの（テキストが変わった）と、印の一覧を載せて長くなるもの（計算が済んだ）は trace だけ
         let quiet = matches!(
             event,

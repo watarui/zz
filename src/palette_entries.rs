@@ -140,13 +140,17 @@ pub fn entries(scope: PaletteGroupScope<'_>) -> Vec<Entry> {
     match scope {
         PaletteGroupScope::Document { others } => {
             entries.extend(registered(&commands, PaletteGroup::Document));
+            entries.extend(registered(&commands, PaletteGroup::Changes));
             entries.extend(registered(&commands, PaletteGroup::Table));
             entries.extend(sort_entries());
             entries.extend(registered(&commands, PaletteGroup::Compare));
             entries.extend(compare_tab_entries(others));
             entries.extend(file_entries());
         }
-        PaletteGroupScope::Diff => entries.extend(registered(&commands, PaletteGroup::Diff)),
+        PaletteGroupScope::Diff => {
+            entries.extend(registered(&commands, PaletteGroup::Diff));
+            entries.extend(registered(&commands, PaletteGroup::Changes));
+        }
     }
     entries
 }
@@ -299,13 +303,33 @@ mod tests {
             [
                 "Workspace",
                 "Document",
+                "Changes",
                 "Table",
                 "(values)",
                 "Compare",
                 "(values)"
             ]
         );
-        assert_eq!(groups(PaletteGroupScope::Diff), ["Workspace", "Diff"]);
+        assert_eq!(
+            groups(PaletteGroupScope::Diff),
+            ["Workspace", "Diff", "Changes"]
+        );
+    }
+
+    /// 変更の間を動く項目は、文書のタブにも差分のタブにも 1 回ずつ出る
+    #[test]
+    fn moving_between_changes_is_listed_once_in_every_tab() {
+        let others = [(TabId::new(1), "memo".to_string())];
+        for scope in [
+            PaletteGroupScope::Document { others: &others },
+            PaletteGroupScope::Diff,
+        ] {
+            let entries = entries(scope);
+            for id in [CommandId::NextDiffChange, CommandId::PreviousDiffChange] {
+                let listed = entries.iter().filter(|entry| entry.id == Some(id)).count();
+                assert_eq!(listed, 1, "{id:?} {scope:?}");
+            }
+        }
     }
 
     /// どのタブでも、主に出す名前と今の言語の名前は項目ごとに違う（同じ名前の行が 2 つ並ばない）

@@ -138,6 +138,8 @@ pub enum PaletteGroup {
     Compare,
     /// 差分のタブで効く操作（見せ方の切り替え）
     Diff,
+    /// 変更の間を動く。文書のタブでも差分のタブでも効く
+    Changes,
 }
 
 /// パレットで選ばれたときにすること
@@ -205,7 +207,7 @@ pub enum MenuGroup {
     ViewPickers,
     /// View: 表示の切り替え
     ViewToggles,
-    /// View: 差分のタブ
+    /// View: 差分のタブ・変更の間を動く（変更の間を動くのは文書のタブでも効く）
     ViewDiff,
     /// Tab: タブを移る・ピン留め
     TabMove,
@@ -1643,20 +1645,20 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         command(CommandId::NextDiffChange, NextDiffChange)
             .palette(
-                PaletteGroup::Diff,
+                PaletteGroup::Changes,
                 "diff: next change",
-                zz_core::text!("Diff: Next Change"),
+                zz_core::text!("Next Change"),
                 &["compare ]c"],
             )
-            .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Next Change")),
+            .menu(MenuGroup::ViewDiff, zz_core::text!("Next Change")),
         command(CommandId::PreviousDiffChange, PreviousDiffChange)
             .palette(
-                PaletteGroup::Diff,
+                PaletteGroup::Changes,
                 "diff: previous change",
-                zz_core::text!("Diff: Previous Change"),
+                zz_core::text!("Previous Change"),
                 &["compare [c"],
             )
-            .menu(MenuGroup::ViewDiff, zz_core::text!("Diff: Previous Change")),
+            .menu(MenuGroup::ViewDiff, zz_core::text!("Previous Change")),
         // MARK: Vim のコマンドライン
         command(CommandId::CancelCommandLine, CancelCommandLine)
             .key_in(COMMAND_LINE, Exact("escape"))
