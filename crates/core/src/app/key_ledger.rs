@@ -9,8 +9,9 @@
 //! キーは渡された設定で効いているもの（アプリの中では今の設定、`zz --keys` では既定の設定）。設定で既定から
 //! 変えた行には印を付ける。
 //!
-//! どの章のどの表の行にも、先頭の列に番号（`章-連番`。`3-12`）を付ける。連番は章の中で通し（節をまたいでも続く）で、
-//! 並びから作る（行を足すとずれる）。
+//! 章の番号と、どの章のどの表の行にも付く先頭の列の番号（`章-連番`。`3-12`）は、**書き出すときに並びから振る**
+//! （章は `Chapter` の並び、行は章の中の通し番号。節をまたいでも続き、行を足すとずれる）。**文の中から章を
+//! 指すときは番号でなく名前で指す**（番号を文に書くと、章を入れ替えたときに食い違う）。
 //!
 //! 同じ入力なら同じ出力（日付・版・OS を入れない）。
 
@@ -78,22 +79,53 @@ const NONE: &str = "—";
 /// 上の行と同じなら「同上」にするセルの長さ（文字の数）。短いセル（「同じ」・キーの場所など）はそのまま出す
 const REPEATED_FROM: usize = 24;
 
-/// 1 章の小見出しに入る行か（前置きで分ける）
+/// 「Vim のキー」の章の小見出しに入る行か（前置きで分ける）
 type Belongs = fn(Option<Lead>) -> bool;
 
-/// `<Leader>` のあとのキーを並べる章
-const LEADER: usize = 6;
+/// 章。**並びがそのまま章の番号**（番号はどこにも書かず、書き出すときに振る）。文の中から章を指すときは
+/// [`Chapter::title`] の名前で指す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chapter {
+    /// 表に載る Vim のキー
+    VimKeys,
+    /// 表に載らない Vim のキーと決めごと
+    OtherVimKeys,
+    /// 表表示（CSV / TSV）のキーと、表表示でだけ読む Ex コマンド
+    TableView,
+    /// どこでも読む Ex コマンド
+    ExCommands,
+    /// アプリのショートカット
+    Shortcuts,
+    /// `<Leader>` のあとのキー
+    LeaderKeys,
+    /// Neovim と意図して違う決めごと（ほかの章の「一部違う」が、この章の行の番号を指す）
+    Differences,
+    /// zz にないもの
+    NotInZz,
+}
 
-/// Neovim と意図して違う決めごとを並べる章（1・2・4 章の「一部違う」が、この章の行の番号を指す）
-const DIFFERENCES: usize = 7;
+impl Chapter {
+    /// 章の名前（英語の `crate::text!`）。見出しにも、文の中から指すときにも、この名前を使う
+    const fn title(self) -> &'static str {
+        match self {
+            Self::VimKeys => crate::text!("Vim keys"),
+            Self::OtherVimKeys => crate::text!("Other Vim keys"),
+            Self::TableView => crate::text!("Table view (CSV / TSV)"),
+            Self::ExCommands => crate::text!("Ex commands"),
+            Self::Shortcuts => crate::text!("App shortcuts"),
+            Self::LeaderKeys => crate::text!("Keys after `<Leader>`"),
+            Self::Differences => crate::text!("Different from Neovim on purpose"),
+            Self::NotInZz => crate::text!("Not in zz"),
+        }
+    }
 
-/// zz にないものを並べる章
-const NOT_IN_ZZ: usize = 8;
+    /// 書き出すときに振る章の番号（1 から。上の並びのまま）
+    fn number(self) -> usize {
+        self as usize + 1
+    }
+}
 
-/// Ex コマンドの章
-const EX_CHAPTER: usize = 4;
-
-/// 7 章に並ぶ決めごと（Neovim と意図して違うもの）と、その「zz では」の文。並びが 7 章の行の番号になる
+/// 「わざと Neovim と違えているもの」の章に並ぶ決めごとと、その「zz では」の文。並びがその章の行の番号になる
 fn differences() -> impl Iterator<Item = (&'static Note, &'static str)> {
     ledger::NOTES.iter().filter_map(|note| match note.stance {
         Stance::Differs { zz, .. } => Some((note, zz)),
@@ -101,7 +133,7 @@ fn differences() -> impl Iterator<Item = (&'static Note, &'static str)> {
     })
 }
 
-/// 7 章の行のうち、`is_row` で見分ける台帳の行を指す決めごとの連番（1 から）
+/// 「わざと Neovim と違えているもの」の章の行のうち、`is_row` で見分ける台帳の行を指す決めごとの連番（1 から）
 fn differences_on(is_row: impl Fn(Row) -> bool) -> Vec<usize> {
     differences()
         .enumerate()
@@ -125,11 +157,12 @@ impl Doc {
         translate(self.language, english)
     }
 
-    /// 章を始める（見出しは `## 6. …`）。行の番号の連番は 1 からにする
-    fn chapter(&mut self, number: usize, english: &'static str) {
+    /// 章を始める（見出しは `## 6. …`。番号は [`Chapter`] の並びから振る）。行の番号の連番は 1 からにする
+    fn chapter(&mut self, chapter: Chapter) {
+        let number = chapter.number();
         self.chapter = number;
         self.rows = 0;
-        let title = self.t(english);
+        let title = self.t(chapter.title());
         self.out.push_str("## ");
         self.out.push_str(&number.to_string());
         self.out.push_str(". ");
@@ -226,14 +259,15 @@ impl Doc {
         }
     }
 
-    /// Neovim との関係のセル。`notes` は、この行を指す 7 章の決めごと（`ledger::NOTES`）の連番
-    /// （[`differences_on`]）。指されていれば、同じキーでも細かい所が違うので、「同じ」でなく「一部違う（7-3）」と出す
+    /// Neovim との関係のセル。`notes` は、この行を指す違いの章（[`Chapter::Differences`]）の決めごと
+    /// （`ledger::NOTES`）の連番（[`differences_on`]）。指されていれば、同じキーでも細かい所が違うので、
+    /// 「同じ」でなく「一部違う（7-3）」と出す
     fn origin(&self, origin: Origin, notes: &[usize]) -> String {
         match origin {
             Origin::Neovim if !notes.is_empty() => {
                 let numbers: Vec<String> = notes
                     .iter()
-                    .map(|note| format!("{DIFFERENCES}-{note}"))
+                    .map(|note| format!("{}-{note}", Chapter::Differences.number()))
                     .collect();
                 let numbers = numbers.join(self.t(crate::text!(", ")));
                 escape(&fill(
@@ -249,14 +283,13 @@ impl Doc {
                     self.cell(reason)
                 )
             }
-            Origin::Own(reason) => {
-                format!(
-                    "{}: {}",
-                    self.cell(crate::text!("zz only")),
-                    self.cell(reason)
-                )
-            }
+            Origin::Own(reason) => self.own(self.t(reason)),
         }
+    }
+
+    /// zz だけのキーの、Neovim との関係のセル（`reason` は訳と差し込みまで済んだ文）
+    fn own(&self, reason: &str) -> String {
+        format!("{}: {}", self.cell(crate::text!("zz only")), escape(reason))
     }
 
     fn introduction(&mut self) {
@@ -267,21 +300,22 @@ impl Doc {
         self.paragraph(crate::text!(
             "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
         ));
+        let differences = self.t(Chapter::Differences.title()).to_string();
         self.paragraph_filled(
             crate::text!(
-                "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter {}). Differs and zz only come with the reason."
+                "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in the chapter \"{}\"). Differs and zz only come with the reason."
             ),
-            &[DIFFERENCES.to_string()],
+            &[differences],
         );
         self.paragraph(crate::text!(
             "Numbers shift when rows are added. When pointing to a row, give the key as well."
         ));
     }
 
-    /// 1 章。`<Leader>` のキーがあれば「最初のキー」の頭に `<Leader>` の行を置き、そのキーの表の行からは
+    /// 「Vim のキー」の章。`<Leader>` のキーがあれば「最初のキー」の頭に `<Leader>` の行を置き、そのキーの表の行からは
     /// `<Leader>` になる場所（Normal・Visual）を外す（外して場所が残らなければ行ごと出さない）
     fn vim_keys(&mut self, leader: &Leader) {
-        self.chapter(1, crate::text!("Vim keys"));
+        self.chapter(Chapter::VimKeys);
         let groups: [(&'static str, Belongs); 5] = [
             (crate::text!("First key"), |lead| lead.is_none()),
             (crate::text!("After g"), |lead| lead == Some(Lead::G)),
@@ -303,13 +337,13 @@ impl Doc {
                     ),
                     places_letters(&[Place::Normal, Place::Visual]),
                     self.cell(keymap::describe(Bound::Lead(Lead::Leader))),
-                    self.origin(
-                        // 章の番号は直書き。`Origin::Own` は i18n のキーをそのまま持ち、埋める口がない
-                        Origin::Own(crate::text!(
-                            "The key is set with vim.leader. The keys after it are in chapter 6"
+                    // 指すのは章の名前。`Origin::Own` は i18n のキーをそのまま持つので、差し込みはここで済ませる
+                    self.own(&fill(
+                        self.t(crate::text!(
+                            "The key is set with vim.leader. The keys after it are in the chapter \"{}\""
                         )),
-                        &[],
-                    ),
+                        &[self.t(Chapter::LeaderKeys.title()).to_string()],
+                    )),
                 ]);
             }
             rows.extend(
@@ -345,7 +379,7 @@ impl Doc {
     }
 
     fn other_vim_keys(&mut self) {
-        self.chapter(2, crate::text!("Other Vim keys"));
+        self.chapter(Chapter::OtherVimKeys);
         self.heading(3, crate::text!("Keys outside the table"));
         let rows: Vec<Vec<String>> = ledger::UNBOUND_KEYS
             .iter()
@@ -395,7 +429,7 @@ impl Doc {
     }
 
     fn table_view(&mut self, leader: &Leader) {
-        self.chapter(3, crate::text!("Table view (CSV / TSV)"));
+        self.chapter(Chapter::TableView);
         self.paragraph(crate::text!(
             "With Vim on, the table view reads the same Vim keys in terms of cells and rows. A key gets one row for each set of places where it does the same. — means the key does nothing there, and keys missing here do nothing in the table."
         ));
@@ -470,11 +504,12 @@ impl Doc {
             .collect();
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
         self.heading(3, crate::text!("Ex commands in the table"));
+        let ex = self.t(Chapter::ExCommands.title()).to_string();
         self.paragraph_filled(
             crate::text!(
-                "Besides the Ex commands (chapter {}), : in the table view reads these. In the text view they are not commands."
+                "Besides the commands in the chapter \"{}\", : in the table view reads these. In the text view they are not commands."
             ),
-            &[EX_CHAPTER.to_string()],
+            &[ex],
         );
         let rows: Vec<Vec<String>> = table::TABLE_EX_COMMANDS
             .iter()
@@ -497,7 +532,7 @@ impl Doc {
     }
 
     fn ex_commands(&mut self) {
-        self.chapter(EX_CHAPTER, crate::text!("Ex commands"));
+        self.chapter(Chapter::ExCommands);
         self.paragraph(crate::text!(
             "Type : and the command. The list that opens shows these commands as you type."
         ));
@@ -531,7 +566,7 @@ impl Doc {
     }
 
     fn shortcuts(&mut self, shortcuts: &[AppCommandKeys]) {
-        self.chapter(5, crate::text!("App shortcuts"));
+        self.chapter(Chapter::Shortcuts);
         self.paragraph(crate::text!(
             "Keys are written as the app reads them (cmd = Command, alt = Option on macOS). The view toggles share one family: ctrl-cmd on macOS, ctrl-alt on Linux. Commands without keys are in the command palette."
         ));
@@ -595,7 +630,7 @@ impl Doc {
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
     }
 
-    /// 5 章のキー 1 つの、コマンドの右のセル（macOS・Linux・効く所・理由）
+    /// ショートカットのキー 1 つの、コマンドの右のセル（macOS・Linux・効く所・理由）
     fn shortcut_cells(&self, key: &LedgerKey) -> Vec<String> {
         let keys = |keys: &[String]| {
             keys.iter()
@@ -612,7 +647,7 @@ impl Doc {
         ]
     }
 
-    /// 5 章の Shift 2 回（[`double_shift::COMMAND`] の行に足す）の、コマンドの右のセル。Shift 2 回はキーの割り当てでなく
+    /// Shift 2 回（[`double_shift::COMMAND`] の行に足す）の、コマンドの右のセル。Shift 2 回はキーの割り当てでなく
     /// ウインドウの見張りが受けるので、コマンドの表（Shell が渡す [`AppCommandKeys`]）には入らない。間の長さは
     /// [`double_shift::MAX_INTERVAL`] から書く
     fn double_shift_cells(&self) -> Vec<String> {
@@ -632,9 +667,9 @@ impl Doc {
         ]
     }
 
-    /// 6 章: `<Leader>` のあとのキー（効いているものだけ。`<Leader>` を使わない設定なら表を出さない）
+    /// `<Leader>` のあとのキー（効いているものだけ。`<Leader>` を使わない設定なら表を出さない）
     fn leader_keys(&mut self, leader: &Leader) {
-        self.chapter(LEADER, crate::text!("Keys after `<Leader>`"));
+        self.chapter(Chapter::LeaderKeys);
         let Some(key) = leader.key else {
             self.paragraph(crate::text!(
                 "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader])."
@@ -647,9 +682,9 @@ impl Doc {
         );
         let text = fill(
             self.t(crate::text!(
-                "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps its meaning in chapter 1. The keys after it are set in [keys.leader]."
+                "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps the meaning it has in the chapter \"{}\". The keys after it are set in [keys.leader]."
             )),
-            &[key],
+            &[key, self.t(Chapter::VimKeys.title()).to_string()],
         );
         self.out.push_str(&text);
         self.out.push_str("\n\n");
@@ -672,10 +707,7 @@ impl Doc {
     }
 
     fn differences(&mut self) {
-        self.chapter(
-            DIFFERENCES,
-            crate::text!("Different from Neovim on purpose"),
-        );
+        self.chapter(Chapter::Differences);
         self.paragraph(crate::text!(
             "The automatic comparison with Neovim (the diff test) also treats these differences as allowed."
         ));
@@ -701,7 +733,7 @@ impl Doc {
     }
 
     fn not_in_zz(&mut self) {
-        self.chapter(NOT_IN_ZZ, crate::text!("Not in zz"));
+        self.chapter(Chapter::NotInZz);
         let order = [
             (Stance::Planned, crate::text!("planned")),
             (Stance::OnRequest, crate::text!("on request")),
@@ -845,9 +877,10 @@ mod tests {
         markdown(language, &shortcuts(), &leader())
     }
 
-    /// `## {chapter}. ` の章の、見出しのあとから次の章の前まで
-    fn chapter(text: &str, chapter: usize) -> &str {
-        let part = text.split(&format!("\n## {chapter}. ")).nth(1).unwrap();
+    /// 章の、見出し（`## 6. …`）のあとから次の章の前まで
+    fn chapter(text: &str, chapter: Chapter) -> &str {
+        let number = chapter.number();
+        let part = text.split(&format!("\n## {number}. ")).nth(1).unwrap();
         let part = part.split("\n## ").next().unwrap();
         part.split_once("\n\n").map_or(part, |(_, body)| body)
     }
@@ -877,29 +910,54 @@ mod tests {
             .map_or(line, |(index, _)| &line[index..])
     }
 
+    /// 章は 8 つで、番号は書いた並びのまま 1 から振られる（章を入れ替えても、文の中の指し方は名前なのでずれない）
     #[test]
-    fn has_the_eight_chapters() {
+    fn the_eight_chapters_are_numbered_in_the_order_they_are_written() {
         let text = ledger(UiLanguage::En);
-        for chapter in [
-            "## 1. Vim keys",
-            "## 2. Other Vim keys",
-            "## 3. Table view (CSV / TSV)",
-            "## 4. Ex commands",
-            "## 5. App shortcuts",
-            "## 6. Keys after `<Leader>`",
-            "## 7. Different from Neovim on purpose",
-            "## 8. Not in zz",
-        ] {
-            assert!(text.contains(&format!("\n{chapter}\n")), "{chapter}");
+        let headings: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("## "))
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                "## 1. Vim keys",
+                "## 2. Other Vim keys",
+                "## 3. Table view (CSV / TSV)",
+                "## 4. Ex commands",
+                "## 5. App shortcuts",
+                "## 6. Keys after `<Leader>`",
+                "## 7. Different from Neovim on purpose",
+                "## 8. Not in zz",
+            ]
+        );
+    }
+
+    /// 文の中から章を番号で指さない（指すのは章の名前）。番号が出るのは、見出し（`## 6. `）と表の先頭の列
+    /// （`6-1`）だけ
+    #[test]
+    fn no_sentence_points_to_a_chapter_by_its_number() {
+        for language in [UiLanguage::En, UiLanguage::Ja] {
+            let text = ledger(language);
+            for number in 1..=Chapter::NotInZz.number() {
+                for pointing in [
+                    format!("chapter {number}"),
+                    format!("Chapter {number}"),
+                    format!("{number} 章"),
+                    format!("{number}章"),
+                ] {
+                    assert!(!text.contains(&pointing), "{pointing}");
+                }
+            }
         }
     }
 
-    /// 表表示でだけ読む Ex コマンド（`:B11` `:goto B11`）は、3 章の終わりに並び、4 章（どこでも読む Ex コマンド）には
-    /// 出さない。日本語では説明と Neovim との関係も訳す
+    /// 表表示でだけ読む Ex コマンド（`:B11` `:goto B11`）は、表表示の章の終わりに並び、「Ex コマンド」の章
+    /// （どこでも読むもの）には出さない。日本語では説明と Neovim との関係も訳す
     #[test]
     fn table_ex_commands_close_the_table_chapter() {
         let text = ledger(UiLanguage::En);
-        let table = chapter(&text, 3);
+        let table = chapter(&text, Chapter::TableView);
         let section = table
             .split("### Ex commands in the table\n\n")
             .nth(1)
@@ -914,15 +972,15 @@ mod tests {
         assert_eq!(names, ["`:B11`", "`:goto B11`"]);
         assert!(rows[0][2].starts_with("zz only: "), "{rows:?}");
         assert!(rows[1][2].starts_with("differs: "), "{rows:?}");
-        assert!(!chapter(&text, 4).contains("B11"));
+        assert!(!chapter(&text, Chapter::ExCommands).contains("B11"));
         let japanese = ledger(UiLanguage::Ja);
-        let table = chapter(&japanese, 3);
+        let table = chapter(&japanese, Chapter::TableView);
         assert!(table.contains("### 表の Ex コマンド\n"));
         assert!(table.contains("そのセルへ移る"));
         assert!(table.contains("Neovim の :goto"));
     }
 
-    /// 割り当ての表のどの行のキーも、1 章に出る（`<Leader>` にした Space も、オペレータのあとの行が残る）
+    /// 割り当ての表のどの行のキーも、「Vim のキー」の章に出る（`<Leader>` にした Space も、オペレータのあとの行が残る）
     #[test]
     fn every_vim_key_is_in_the_first_chapter() {
         let text = ledger(UiLanguage::En);
@@ -966,14 +1024,16 @@ mod tests {
         }
     }
 
-    /// 7 章の表の列は「キー・Neovim では・zz では・理由」、8 章は「キー・Neovim では・状態・理由」で、どの決めごとも
-    /// 自分の行の番号のところに、その並びで出る（理由が上の行と同じなら「同上」）
+    /// 「わざと Neovim と違えているもの」の章の表の列は「キー・Neovim では・zz では・理由」、「zz にないもの」は
+    /// 「キー・Neovim では・状態・理由」で、どの決めごとも自分の行の番号のところに、その並びで出る
+    /// （理由が上の行と同じなら「同上」）
     #[test]
-    fn chapters_seven_and_eight_show_each_note_in_its_columns() {
+    fn the_differences_and_not_in_zz_chapters_show_each_note_in_its_columns() {
         let text = ledger(UiLanguage::En);
         // 章の表の行（見出しの行と、番号の付いた行）
-        let table = |chapter: usize| -> Vec<Vec<String>> {
-            let part = text.split(&format!("\n## {chapter}. ")).nth(1).unwrap();
+        let table = |chapter: Chapter| -> Vec<Vec<String>> {
+            let number = chapter.number();
+            let part = text.split(&format!("\n## {number}. ")).nth(1).unwrap();
             let part = part.split("\n## ").next().unwrap();
             part.lines()
                 .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
@@ -1003,17 +1063,17 @@ mod tests {
             ]
         };
 
-        let seventh = table(DIFFERENCES);
+        let seventh = table(Chapter::Differences);
         assert_eq!(seventh[0], ["No.", "Key", "In Neovim", "In zz", "Why"]);
         let notes: Vec<(&Note, &str)> = differences().collect();
         assert_eq!(seventh.len(), notes.len() + 1);
         for (index, &(note, zz)) in notes.iter().enumerate() {
             let above = index.checked_sub(1).map(|above| notes[above].0);
-            let number = format!("{DIFFERENCES}-{}", index + 1);
+            let number = format!("{}-{}", Chapter::Differences.number(), index + 1);
             assert_eq!(seventh[index + 1], expected(number, note, zz, above));
         }
 
-        let eighth = table(NOT_IN_ZZ);
+        let eighth = table(Chapter::NotInZz);
         assert_eq!(eighth[0], ["No.", "Key", "In Neovim", "Status", "Why"]);
         let mut rows = 0;
         let mut above = None;
@@ -1024,7 +1084,7 @@ mod tests {
         ] {
             for note in ledger::NOTES.iter().filter(|note| note.stance == stance) {
                 rows += 1;
-                let number = format!("{NOT_IN_ZZ}-{rows}");
+                let number = format!("{}-{rows}", Chapter::NotInZz.number());
                 assert_eq!(eighth[rows], expected(number, note, status, above));
                 above = Some(note);
             }
@@ -1032,8 +1092,8 @@ mod tests {
         assert_eq!(eighth.len(), rows + 1);
     }
 
-    /// 7 章の決めごとが指す行は、1・2・4 章の「Neovim」の欄が「同じ」でない。由来が同じ行は「一部違う」で、
-    /// 指している決めごとの 7 章の行の番号をすべて並べる（`partly differs (7-3, 7-21)`）
+    /// 違いの章の決めごとが指す行は、キーとコマンドの章の「Neovim」の欄が「同じ」でない。由来が同じ行は
+    /// 「一部違う」で、指している決めごとの違いの章の行の番号をすべて並べる（`partly differs (7-3, 7-21)`）
     #[test]
     fn rows_a_difference_points_to_are_not_shown_as_same() {
         let text = ledger(UiLanguage::En);
@@ -1063,14 +1123,14 @@ mod tests {
             assert!(!found.is_empty(), "{head}");
             found
         };
-        // 7 章の決めごとのうち、`is_row` の行を指すものの番号（決めごとの並びから数え直す）
+        // 違いの章の決めごとのうち、`is_row` の行を指すものの番号（決めごとの並びから数え直す）
         let pointing = |is_row: &dyn Fn(Row) -> bool| -> Vec<String> {
             ledger::NOTES
                 .iter()
                 .filter(|note| matches!(note.stance, Stance::Differs { .. }))
                 .enumerate()
                 .filter(|(_, note)| note.rows.iter().any(|&row| is_row(row)))
-                .map(|(index, _)| format!("{DIFFERENCES}-{}", index + 1))
+                .map(|(index, _)| format!("{}-{}", Chapter::Differences.number(), index + 1))
                 .collect()
         };
         let check = |origin: Origin, cells: Vec<String>, numbers: Vec<String>, head: &str| {
@@ -1115,23 +1175,23 @@ mod tests {
         assert!(marked > 30, "{marked}");
     }
 
-    /// 「一部違う」の番号は、7 章のその決めごとの行を指す（書いた文書だけから確かめる）: 1 章の `w` の行は、
-    /// 7 章の `w` `b` `e`（々 〆 〇 を漢字として数える）の行の番号を持つ
+    /// 「一部違う」の番号は、違いの章のその決めごとの行を指す（書いた文書だけから確かめる）: 「Vim のキー」の
+    /// `w` の行は、違いの章の `w` `b` `e`（々 〆 〇 を漢字として数える）の行の番号を持つ
     #[test]
-    fn partly_differs_points_to_the_row_of_chapter_seven() {
+    fn partly_differs_points_to_the_row_in_the_differences_chapter() {
         let text = ledger(UiLanguage::En);
-        let number = chapter(&text, DIFFERENCES)
+        let number = chapter(&text, Chapter::Differences)
             .lines()
             .find(|line| without_number(line).starts_with("| `w` `b` `e` |"))
             .map(|line| cells(line)[0].clone())
-            .expect("7 章の `w` `b` `e` の行");
+            .expect("違いの章の `w` `b` `e` の行");
         assert!(number.starts_with("7-"), "{number}");
         let first = text.split("\n## 2. ").next().unwrap();
         let neovim = first
             .lines()
             .find(|line| without_number(line).starts_with("| `w` | N V O |"))
             .map(|line| cells(line).pop().unwrap())
-            .expect("1 章の `w` の行");
+            .expect("「Vim のキー」の章の `w` の行");
         assert!(
             neovim.starts_with("partly differs (") && neovim.contains(&number),
             "{neovim} / {number}"
@@ -1172,11 +1232,11 @@ mod tests {
         }
     }
 
-    /// 印の出ない行で、7 章に項目のあるキーはない: 7 章のキーが 1・2・4 章の行の名前（`u` `Ctrl-R` `:noh`）なら、
-    /// その項目は、その名前の行を指している。同じ名前でも意味の違う行（Visual の `u`）までは指さなくてよい。
-    /// 打つ例（`gu0` `ci(`）は行の名前でないので見ない
+    /// 印の出ない行で、違いの章に項目のあるキーはない: 違いの章のキーが、キーとコマンドの章の行の名前
+    /// （`u` `Ctrl-R` `:noh`）なら、その項目は、その名前の行を指している。同じ名前でも意味の違う行
+    /// （Visual の `u`）までは指さなくてよい。打つ例（`gu0` `ci(`）は行の名前でないので見ない
     #[test]
-    fn keys_in_chapter_six_point_to_their_rows() {
+    fn keys_in_the_differences_chapter_point_to_their_rows() {
         let differences = ledger::NOTES
             .iter()
             .filter(|note| matches!(note.stance, Stance::Differs { .. }));
@@ -1224,13 +1284,13 @@ mod tests {
         assert_eq!(row("`l`")[3], "same");
     }
 
-    /// 1 章: `<Leader>` のキー（既定は Space）は「最初のキー」の頭に `<Leader>` の行があり、表の Space の行は
-    /// オペレータのあとだけになる。使わない設定なら、`<Leader>` の行はなく Space はどこでも右へ
+    /// 「Vim のキー」の章: `<Leader>` のキー（既定は Space）は「最初のキー」の頭に `<Leader>` の行があり、
+    /// 表の Space の行はオペレータのあとだけになる。使わない設定なら、`<Leader>` の行はなく Space はどこでも右へ
     #[test]
-    fn the_leader_key_is_shown_in_the_first_chapter() {
+    fn the_leader_key_is_shown_in_the_vim_keys_chapter() {
         let rows = |leader: &Leader| -> Vec<Vec<String>> {
             let text = markdown(UiLanguage::En, &shortcuts(), leader);
-            let first = chapter(&text, 1).to_string();
+            let first = chapter(&text, Chapter::VimKeys).to_string();
             first
                 .lines()
                 .filter(|line| without_number(line).starts_with("| `Space` |"))
@@ -1251,19 +1311,22 @@ mod tests {
         assert_eq!(without[0][1], "N V O");
     }
 
-    /// 6 章: `<Leader>` のキーと、そのあとのキーで呼ぶコマンド（名前と ID）。既定から変えた行と、変えた
-    /// `<Leader>` のキーに印が付く。使わない設定なら表を出さない
+    /// `<Leader>` のあとのキーの章: `<Leader>` のキーと、そのあとのキーで呼ぶコマンド（名前と ID）。既定から
+    /// 変えた行と、変えた `<Leader>` のキーに印が付く。使わない設定なら表を出さない
     #[test]
-    fn chapter_six_lists_the_keys_after_the_leader() {
+    fn the_leader_chapter_lists_the_keys_after_it() {
         let rows = |text: &str| -> Vec<Vec<String>> {
-            chapter(text, LEADER)
+            chapter(text, Chapter::LeaderKeys)
                 .lines()
                 .filter(|line| line.starts_with('|') && !line.starts_with("| ---"))
                 .map(cells)
                 .collect()
         };
         let text = ledger(UiLanguage::En);
-        assert!(chapter(&text, LEADER).starts_with("`<Leader>` is `Space`, set with vim.leader."));
+        assert!(
+            chapter(&text, Chapter::LeaderKeys)
+                .starts_with("`<Leader>` is `Space`, set with vim.leader.")
+        );
         assert_eq!(
             rows(&text),
             [
@@ -1299,7 +1362,7 @@ mod tests {
         });
         let text = markdown(UiLanguage::En, &shortcuts(), &changed);
         assert!(
-            chapter(&text, LEADER)
+            chapter(&text, Chapter::LeaderKeys)
                 .starts_with("`<Leader>` is `,` (changed in settings), set with vim.leader.")
         );
         let listed = rows(&text);
@@ -1320,10 +1383,10 @@ mod tests {
             ]
         );
         assert_eq!(listed[1][2], "Find `find.open`", "変えていない行");
-        let first = chapter(&text, 1);
+        let first = chapter(&text, Chapter::VimKeys);
         assert!(
             first.contains("| `,` (changed in settings) | N V |"),
-            "1 章の `<Leader>` の行"
+            "「Vim のキー」の章の `<Leader>` の行"
         );
 
         let off = Leader {
@@ -1331,11 +1394,11 @@ mod tests {
             ..leader()
         };
         let text = markdown(UiLanguage::En, &shortcuts(), &off);
-        assert!(chapter(&text, LEADER).starts_with("`<Leader>` is not used"));
+        assert!(chapter(&text, Chapter::LeaderKeys).starts_with("`<Leader>` is not used"));
         assert_eq!(rows(&text), Vec::<Vec<String>>::new());
     }
 
-    /// 5 章: すべてを検索の行に Shift 2 回が出る（キーがなければその行に、キーを割り当てていれば、そのキーの次の行に）。
+    /// ショートカットの章: すべてを検索の行に Shift 2 回が出る（キーがなければその行に、キーを割り当てていれば、そのキーの次の行に）。
     /// 理由には間の長さ（`MAX_INTERVAL`）と、止める設定を書く。ほかのコマンドの行には出ない
     #[test]
     fn search_everywhere_lists_double_shift() {
@@ -1349,7 +1412,7 @@ mod tests {
         let mut list = shortcuts();
         list.push(everywhere(Vec::new(), false));
         let text = markdown(UiLanguage::En, &list, &leader());
-        let rows: Vec<&str> = chapter(&text, 5)
+        let rows: Vec<&str> = chapter(&text, Chapter::Shortcuts)
             .lines()
             .filter(|line| line.contains("shift shift"))
             .map(without_number)
@@ -1370,7 +1433,10 @@ mod tests {
         let mut list = shortcuts();
         list.push(everywhere(vec![key], true));
         let text = markdown(UiLanguage::En, &list, &leader());
-        let fifth: Vec<&str> = chapter(&text, 5).lines().map(without_number).collect();
+        let fifth: Vec<&str> = chapter(&text, Chapter::Shortcuts)
+            .lines()
+            .map(without_number)
+            .collect();
         let at = fifth
             .iter()
             .position(|line| line.contains("`ctrl-alt-o`"))
@@ -1386,7 +1452,7 @@ mod tests {
         // 日本語
         let japanese = markdown(UiLanguage::Ja, &list, &leader());
         assert!(
-            chapter(&japanese, 5).contains(
+            chapter(&japanese, Chapter::Shortcuts).contains(
                 "| `shift shift` | `shift shift` | どこでも | Shift だけを 350 ms 以内に 2 回"
             ),
             "{japanese}"
@@ -1395,20 +1461,20 @@ mod tests {
         assert!(!ledger(UiLanguage::En).contains("shift shift"));
     }
 
-    /// 5 章: 設定で変えたショートカットは、コマンドの欄に印が付く
+    /// ショートカットの章: 設定で変えたショートカットは、コマンドの欄に印が付く
     #[test]
     fn shortcuts_changed_in_settings_are_marked() {
         let mut changed = shortcuts();
         changed[1].changed = true;
         let text = markdown(UiLanguage::En, &changed, &leader());
-        let fifth = chapter(&text, 5);
+        let fifth = chapter(&text, Chapter::Shortcuts);
         assert!(
             fifth.contains("| Keys `zz.show_keys` (changed in settings) |"),
             "{fifth}"
         );
         assert!(fifth.contains("| New Tab `workspace.new_tab` |"));
         let japanese = markdown(UiLanguage::Ja, &changed, &leader());
-        assert!(chapter(&japanese, 5).contains("（設定で変更）"));
+        assert!(chapter(&japanese, Chapter::Shortcuts).contains("（設定で変更）"));
     }
 
     /// 同じ入力なら同じ出力
@@ -1417,7 +1483,7 @@ mod tests {
         assert_eq!(ledger(UiLanguage::Ja), ledger(UiLanguage::Ja));
     }
 
-    /// 5 章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
+    /// ショートカットの章の Linux の段落に並べた Normal・Visual の Ctrl のキーは、Vim が受ける Ctrl のキー（表に Ctrl の行がある
     /// もの。`keymap::binds_ctrl`）すべて（表の順）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes() {
@@ -1434,7 +1500,7 @@ mod tests {
         assert!(text.contains(&listed), "{listed}");
     }
 
-    /// 5 章の Linux の段落に並べた Insert の Ctrl のキーは、Insert モードの Vim が受け取る Ctrl の文字のキーすべて
+    /// ショートカットの章の Linux の段落に並べた Insert の Ctrl のキーは、Insert モードの Vim が受け取る Ctrl の文字のキーすべて
     /// （Esc と同じ Ctrl-[ と Ctrl-C のほか。並びは問わない）
     #[test]
     fn the_linux_paragraph_lists_the_ctrl_keys_vim_takes_in_insert() {
@@ -1462,7 +1528,7 @@ mod tests {
         assert_eq!(listed, taken);
     }
 
-    /// 5 章の別名の段落に並べた Ctrl のキーは、読み替える Ctrl の文字のキーすべて（`keymap::control_alias`）
+    /// ショートカットの章の別名の段落に並べた Ctrl のキーは、読み替える Ctrl の文字のキーすべて（`keymap::control_alias`）
     #[test]
     fn the_alias_paragraph_lists_every_alias_key() {
         let text = ledger(UiLanguage::En);
@@ -1481,7 +1547,7 @@ mod tests {
         }
     }
 
-    /// 3 章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
+    /// 表表示の章のキーの表では、同じキーの続きの行にもキーを書く（「—」は何もしないことだけを表す）
     #[test]
     fn table_view_rows_always_name_the_key() {
         let text = ledger(UiLanguage::En);

@@ -477,7 +477,7 @@ mod tests {
         assert!(!find(&shortcuts, CommandId::Quit).changed, "変えていない行");
     }
 
-    /// キーのないコマンドはパレットにある（台帳の 5 章の前書きのとおり）
+    /// キーのないコマンドはパレットにある（台帳のショートカットの章の前書きのとおり）
     #[test]
     fn commands_without_keys_are_in_the_palette() {
         let missing: Vec<CommandId> = registry::commands()

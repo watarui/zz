@@ -295,8 +295,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ち始めより前では、カーソルが動くだけで文字は変わらない（同じキーで `Qbc` のまま）",
     ),
     (
-        "Besides the Ex commands (chapter {}), : in the table view reads these. In the text view they are not commands.",
-        "表表示の : は、Ex コマンド（{} 章）のほかにこれも読む。テキスト表示ではコマンドではない。",
+        "Besides the commands in the chapter \"{}\", : in the table view reads these. In the text view they are not commands.",
+        "表表示の : は、「{}」の章のコマンドのほかにこれも読む。テキスト表示ではコマンドではない。",
     ),
     (
         "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it",
@@ -1486,8 +1486,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim の :goto はバッファの何バイト目かへ移る。zz は表表示でだけ、セルとして読む",
     ),
     (
-        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter {}). Differs and zz only come with the reason.",
-        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（{} 章に書いた）。「違う」と「zz 独自」には理由を添える。",
+        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in the chapter \"{}\"). Differs and zz only come with the reason.",
+        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（「{}」の章に書いた）。「違う」と「zz 独自」には理由を添える。",
     ),
     (
         "Never silently change a distant line you may not see",
@@ -1579,8 +1579,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "折り返さない（押すとウインドウの幅で折り返す）",
     ),
     (
-        "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 7), so growing needs rules of its own",
-        "今は、もう一度の `i\"` は選択をそのままにし、もう一度の `a\"` は次の文字列へ移る。zz は引用符の組を独自に決める（7 章の `ci\"`）ので、広げ方にも独自の決まりが要る",
+        "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (see the `ci\"` row), so growing needs rules of its own",
+        "今は、もう一度の `i\"` は選択をそのままにし、もう一度の `a\"` は次の文字列へ移る。zz は引用符の組を独自に決める（`ci\"` の行）ので、広げ方にも独自の決まりが要る",
     ),
     (
         "Numbered registers keep the last deletes of lines, newest first; \"- keeps the last delete within a line",
@@ -2467,8 +2467,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "もう 1 つ待つキーのあとのキー（i・a のあとのテキストオブジェクト、レジスタ、マーク、f・r のあとの文字）と、.・マクロ・:g・:norm が打ち直すキー",
     ),
     (
-        "The key is set with vim.leader. The keys after it are in chapter 6",
-        "キーは vim.leader で決める。あとのキーは 6 章",
+        "The key is set with vim.leader. The keys after it are in the chapter \"{}\"",
+        "キーは vim.leader で決める。あとのキーは「{}」の章",
     ),
     (
         "The labels are given to the places you see, so that a key or two pick a place. To jump to the same text every time, use `/` in the macro",
@@ -2980,8 +2980,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`<Leader>` は使わない設定（vim.leader = \"none\"）。キーを決めると、そのキーと次のキーでアプリのコマンドを呼べる（[keys.leader]）。",
     ),
     (
-        "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps its meaning in chapter 1. The keys after it are set in [keys.leader].",
-        "`<Leader>` は {}（vim.leader で決める）。Normal・Visual モードでは、本文でも表でも、そのあとのキーでアプリのコマンドを呼ぶ。オペレータやほかの前置きのあとでは、1 章の意味のまま。あとのキーは [keys.leader] で決める。",
+        "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps the meaning it has in the chapter \"{}\". The keys after it are set in [keys.leader].",
+        "`<Leader>` は {}（vim.leader で決める）。Normal・Visual モードでは、本文でも表でも、そのあとのキーでアプリのコマンドを呼ぶ。オペレータやほかの前置きのあとでは、「{}」の章の意味のまま。あとのキーは [keys.leader] で決める。",
     ),
     (
         "`C` or `ciw` on an empty line (nothing to delete) empties the unnamed register, so a later `p` puts nothing. `D` and `diw` leave it alone",

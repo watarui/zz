@@ -4,7 +4,7 @@
 //! - [`NOTES`]: 表の外の決めごと（Neovim と意図して違う挙動・まだないもの・入れないもの）と、その理由
 //!
 //! Neovim と違う決めごとは、それが当たる台帳の行（割り当ての表・[`UNBOUND_KEYS`]・Ex コマンド）を [`Row`] で指す。
-//! 指された行は、行の由来が「同じ」でも台帳に「一部違う」と出る（1 章の行だけを読んでも「まったく同じ」と
+//! 指された行は、行の由来が「同じ」でも台帳に「一部違う」と出る（キーの表の行だけを読んでも「まったく同じ」と
 //! 取り違えない）。
 //!
 //! Neovim との差分テスト（`vim/tests/against_nvim.rs`）との結び目は [`Skip`] の 1 つ。差分テストが「比べない」と
@@ -503,7 +503,7 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
     ),
 ];
 
-/// zz にないもの（8 章）。文は台帳の表の列の順（Neovim では・理由）
+/// zz にないもの（台帳の「zz にないもの」の章）。文は台帳の表の列の順（Neovim では・理由）
 const fn note(
     keys: &'static [&'static str],
     neovim: &'static str,
@@ -519,8 +519,8 @@ const fn note(
     }
 }
 
-/// Neovim と意図して違うもの（7 章）。文は台帳の表の列の順（Neovim では・zz では・理由）。`compared` は
-/// 差分テストでの扱い（表には出さない）
+/// Neovim と意図して違うもの（台帳の「わざと Neovim と違えているもの」の章）。文は台帳の表の列の順
+/// （Neovim では・zz では・理由）。`compared` は差分テストでの扱い（表には出さない）
 const fn differs(
     keys: &'static [&'static str],
     neovim: &'static str,
@@ -1454,7 +1454,7 @@ pub const NOTES: &[Note] = &[
         ),
         Stance::Planned,
         crate::text!(
-            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (`ci\"` in chapter 7), so growing needs rules of its own"
+            "Now `i\"` again keeps the selection, and `a\"` again moves to the next string. zz pairs quotes in its own way (see the `ci\"` row), so growing needs rules of its own"
         ),
     ),
     note(

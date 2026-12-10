@@ -737,7 +737,7 @@ impl Doc {
     /// `dropped` は、`<Leader>` のキーの行で打てる場所の残らないものを Vim のキーの表から外したか
     fn not_counted(&mut self, apart: &[UsageCommand], leader: &Leader, dropped: bool) {
         self.heading(2, crate::text!("Not counted"));
-        // キーの台帳の 2 章の表と同じく、モードを添える（Visual 矩形の `I` は、表の Normal の `I` とは別）
+        // キーの台帳の「ほかの Vim のキー」の章の表と同じく、モードを添える（Visual 矩形の `I` は、表の Normal の `I` とは別）
         let keys: Vec<String> = UNBOUND_KEYS
             .iter()
             .filter(|key| !key.keys.is_empty())
