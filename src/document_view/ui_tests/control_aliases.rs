@@ -2,9 +2,9 @@
 //! Insert の `Ctrl-I` は Tab）を、本物のエディタコンポーネントとアプリの割り当てで動かす。
 //!
 //! 今の文脈でアプリかエディタコンポーネントが割り当てているキーは、Vim に渡さず今までどおりそちらが受ける:
-//! Linux の Ctrl-H（置換。Insert・置換モードでも）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）と、
-//! macOS の Insert・置換モードの Ctrl-H（入力欄の Emacs 風のキー）。macOS の Normal・Visual では、どれも Vim が
-//! 受ける。
+//! Linux の Ctrl-H（置換。Insert・置換モードでも）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）。
+//! macOS では、どのモードでも Vim が受ける（Insert・置換モードの Ctrl-H は、入力欄の Emacs 風のキーだが
+//! Backspace キーと同じ Action なので、Vim の Backspace に回す）。
 
 use gpui_kit::TestAppContext;
 use zz_core::app::find::BarState;
@@ -102,17 +102,42 @@ fn ctrl_j_m_i_type_enter_and_tab_in_insert_mode(cx: &mut TestAppContext) {
     );
 }
 
-/// Insert の `Ctrl-H`: macOS では今までどおり入力欄のキー（前の 1 文字を消す）。Linux では置換のショートカットのまま
+/// Insert の `Ctrl-H`: macOS では Vim の Backspace（前の 1 文字を消す）。Linux では置換のショートカットのまま
 #[gpui_kit::test]
-fn ctrl_h_in_insert_mode_is_left_to_the_app(cx: &mut TestAppContext) {
+fn ctrl_h_in_insert_mode_is_backspace_on_macos(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", LINES, |_| {});
     keys(cx, "A");
     press(cx, "ctrl-h");
     if cfg!(target_os = "macos") {
         assert_eq!(text(&view, cx), "abc\n  efgh\nij\nklmn\n");
+        assert_eq!(mode(&view, cx), ModeKind::Insert);
     } else {
         assert_eq!(text(&view, cx), LINES);
         assert_ne!(state(&view, cx), BarState::Hidden, "置換のバーが開く");
+    }
+}
+
+/// macOS の Insert・置換モードの `Ctrl-H` は、Backspace キーとまったく同じ結果になる（置換モードは元の字に戻り、
+/// 字下げの中の Insert は Backspace キーと同じに消す）
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_h_types_like_backspace_on_macos(cx: &mut TestAppContext) {
+    const INDENTED: &str = "        abcd\nefgh\n";
+    for (keys_before, before) in [
+        ("jRXY", LINES),
+        ("jRXY<esc>RZ", LINES),
+        ("Ix<left>", INDENTED),
+        ("I", INDENTED),
+    ] {
+        let mut results = Vec::new();
+        for key in ["backspace", "ctrl-h"] {
+            let (view, cx) = open(cx, "a.txt", before, |_| {});
+            keys(cx, keys_before);
+            press(cx, key);
+            press(cx, key);
+            results.push((text(&view, cx), selected(&view, cx), mode(&view, cx)));
+        }
+        assert_eq!(results[0], results[1], "{keys_before:?}");
     }
 }
 

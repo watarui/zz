@@ -85,21 +85,44 @@ fn alias_of(input: KeyInput, typing: bool) -> Option<Key> {
 }
 
 /// 別名のキーを Vim に渡すか。今の文脈でアプリかエディタコンポーネントが割り当てているキー（`app_binds`）は
-/// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換（どのモードでも）・Ctrl-P のファイルの検索、
-/// macOS の Insert・置換モードの Ctrl-H。macOS の入力欄の Emacs 風のキーは、フォーカスがエディタコンポーネントに
-/// ない Normal・Visual では今の文脈にないので、Vim に渡す）。別名でないキーは、割り当てがあっても Vim が先（[`route`]）
+/// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換（どのモードでも）・Ctrl-P のファイルの検索）。
+/// 別名でないキーは、割り当てがあっても Vim が先（[`route`]）
 fn vim_takes_alias(alias: Option<Key>, app_binds: bool) -> bool {
     alias.is_none() || !app_binds
 }
 
 /// 今の文脈（外からフォーカスのある所まで）で、`keystroke` にアプリかエディタコンポーネントの割り当てがあるか
-/// （GPUI がキーから割り当てを引くのと同じ決め方）
-fn app_binds(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+/// （GPUI がキーから割り当てを引くのと同じ決め方）。読み替えた先のキー（`alias`）と同じ Action の割り当ては
+/// 数えない: macOS の入力欄の Emacs 風の Ctrl-H は Backspace キーと同じ Action なので、Vim の Backspace に回す
+/// （置換モードで元の字に戻る・字下げの中で Backspace キーと同じに消す）
+fn app_binds(keystroke: &Keystroke, alias: Key, window: &Window, cx: &App) -> bool {
     let keymap = cx.key_bindings();
-    let (bindings, _) = keymap
-        .borrow()
-        .bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack());
-    !bindings.is_empty()
+    let keymap = keymap.borrow();
+    let stack = window.context_stack();
+    let (bindings, _) = keymap.bindings_for_input(std::slice::from_ref(keystroke), &stack);
+    let same = alias_keystroke(alias).map_or_default(|target| {
+        keymap
+            .bindings_for_input(std::slice::from_ref(&target), &stack)
+            .0
+    });
+    bindings.iter().any(|binding| {
+        !same
+            .iter()
+            .any(|target| target.action().partial_eq(binding.action()))
+    })
+}
+
+/// 読み替えた先のキーを、修飾なしで打ったときのキー
+fn alias_keystroke(alias: Key) -> Option<Keystroke> {
+    let name = match alias {
+        Key::Backspace => "backspace",
+        Key::Enter => "enter",
+        Key::Tab => "tab",
+        Key::Up => "up",
+        Key::Down => "down",
+        _ => return None,
+    };
+    Keystroke::parse(name).ok()
 }
 
 /// 本文にフォーカスがあるときのキーの回し先
@@ -379,7 +402,7 @@ impl DocumentView {
         };
         let to = if vim_takes_alias(
             alias,
-            alias.is_some() && app_binds(&event.keystroke, window, cx),
+            alias.is_some_and(|alias| app_binds(&event.keystroke, alias, window, cx)),
         ) {
             to
         } else {
