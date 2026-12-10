@@ -205,7 +205,7 @@ impl Workspace {
         let colors = MarkColors::of(cx.theme());
         let tabs = self.tabs.tabs().iter();
         tabs.filter_map(|tab| {
-            let marks = marks_of(tab, self.slots.get(&tab.id)?, colors, cx);
+            let marks = self.marks_of(tab, self.slots.get(&tab.id)?, colors, cx);
             Some([
                 marks.top_left,
                 marks.top_right,
@@ -406,7 +406,7 @@ impl Workspace {
                 let title = slot.title(cx);
                 let label = self.tab_label(id, slot, cx);
                 let shortened = label != title;
-                let marks = marks_of(tab, slot, mark_colors, cx);
+                let marks = self.marks_of(tab, slot, mark_colors, cx);
                 // ドラッグして別のタブの上に落とすと、その位置へ動かす
                 let dragged = DraggedTab {
                     id,
@@ -467,7 +467,8 @@ impl Workspace {
                     .path(cx)
                     .map(|path| crate::paths::abbreviate_home(&path))
                     .or_else(|| shortened.then_some(title));
-                let item = with_tooltip(item, tooltip_text(full_name, slot.is_sensitive(cx)));
+                let sensitive = self.is_sensitive_tab(id, cx);
+                let item = with_tooltip(item, tooltip_text(full_name, sensitive));
                 Some(Self::with_unpin_or_close(item, id, tab.pin, marks, cx))
             });
         // タブは中くらいの大きさ（高さ 32px）にして、タイトルバーの上端から下端まで埋める。
@@ -658,20 +659,24 @@ fn style_menu(current: TabStyle) -> Vec<MenuEntry> {
     .collect()
 }
 
-/// タブの隅の印（保存していない変更・ピン留め・読み取り専用・機微なタブ）
-fn marks_of(
-    tab: &zz_core::app::tabs::Tab,
-    slot: &TabSlot,
-    colors: MarkColors,
-    cx: &gpui_kit::App,
-) -> CornerMarks {
-    CornerMarks::of(
-        slot.has_unsaved_changes(cx),
-        tab.pin,
-        slot.is_read_only(cx),
-        slot.is_sensitive(cx),
-        colors,
-    )
+impl Workspace {
+    /// タブの隅の印（保存していない変更・ピン留め・読み取り専用・機微なタブ。機微は、機微な文書のタブにも
+    /// 機微な差分のタブにも: [`Workspace::is_sensitive_tab`]）
+    fn marks_of(
+        &self,
+        tab: &zz_core::app::tabs::Tab,
+        slot: &TabSlot,
+        colors: MarkColors,
+        cx: &gpui_kit::App,
+    ) -> CornerMarks {
+        CornerMarks::of(
+            slot.has_unsaved_changes(cx),
+            tab.pin,
+            slot.is_read_only(cx),
+            self.is_sensitive_tab(tab.id, cx),
+            colors,
+        )
+    }
 }
 
 /// タブのツールチップの文: 全部の名前（ファイルならフルパス。ホームフォルダの下は `~/…`。名前がそのまま出ている

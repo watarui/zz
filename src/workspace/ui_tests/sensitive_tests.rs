@@ -1045,6 +1045,13 @@ fn a_change_mark_on_a_sensitive_tab_opens_a_sensitive_diff(cx: &mut TestAppConte
         act(cx, CloseTab);
         assert_eq!(tab_ids(&workspace, cx), [1, 3]);
         assert!(guard(&workspace, cx));
+        // 差分のタブにも、機微なタブの右下の印（元のタブを閉じたあとも）
+        let danger = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).danger);
+        let bottom_right: Vec<_> = corner_marks(&workspace, cx)
+            .iter()
+            .map(|marks| marks[3])
+            .collect();
+        assert_eq!(bottom_right, [None, Some(danger)]);
     });
     let logged: Vec<&str> = lines
         .iter()

@@ -28,11 +28,15 @@ impl Workspace {
 
     /// 選んでいるタブが機微か（機微な文書か、機微な差分のタブ。ウインドウの題に名前を出さない）
     pub(super) fn selected_is_sensitive(&self, cx: &App) -> bool {
-        let selected = self.tabs.selected();
-        self.sensitive_diffs.contains(&selected)
+        self.is_sensitive_tab(self.tabs.selected(), cx)
+    }
+
+    /// `id` のタブが機微か（機微な文書か、機微な差分のタブ。タブの隅の印とツールチップ・ウインドウの題）
+    pub(super) fn is_sensitive_tab(&self, id: TabId, cx: &App) -> bool {
+        self.sensitive_diffs.contains(&id)
             || self
                 .slots
-                .get(&selected)
+                .get(&id)
                 .is_some_and(|slot| slot.is_sensitive(cx))
     }
 
