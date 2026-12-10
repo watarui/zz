@@ -90,6 +90,9 @@ const DIFFERENCES: usize = 7;
 /// zz にないものを並べる章
 const NOT_IN_ZZ: usize = 8;
 
+/// Ex コマンドの章
+const EX_CHAPTER: usize = 4;
+
 /// 7 章に並ぶ決めごと（Neovim と意図して違うもの）と、その「zz では」の文。並びが 7 章の行の番号になる
 fn differences() -> impl Iterator<Item = (&'static Note, &'static str)> {
     ledger::NOTES.iter().filter_map(|note| match note.stance {
@@ -139,6 +142,13 @@ impl Doc {
         self.out.push_str(&"#".repeat(level));
         self.out.push(' ');
         self.out.push_str(title);
+        self.out.push_str("\n\n");
+    }
+
+    /// 章の番号などを埋める段落（番号の直書きを避ける）
+    fn paragraph_filled(&mut self, english: &'static str, args: &[String]) {
+        let text = fill(self.t(english), args);
+        self.out.push_str(&text);
         self.out.push_str("\n\n");
     }
 
@@ -257,9 +267,12 @@ impl Doc {
         self.paragraph(crate::text!(
             "Where: N = Normal, V = Visual, O = after an operator (d, c, y and so on)."
         ));
-        self.paragraph(crate::text!(
-            "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 7). Differs and zz only come with the reason."
-        ));
+        self.paragraph_filled(
+            crate::text!(
+                "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter {}). Differs and zz only come with the reason."
+            ),
+            &[DIFFERENCES.to_string()],
+        );
         self.paragraph(crate::text!(
             "Numbers shift when rows are added. When pointing to a row, give the key as well."
         ));
@@ -291,6 +304,7 @@ impl Doc {
                     places_letters(&[Place::Normal, Place::Visual]),
                     self.cell(keymap::describe(Bound::Lead(Lead::Leader))),
                     self.origin(
+                        // 章の番号は直書き。`Origin::Own` は i18n のキーをそのまま持ち、埋める口がない
                         Origin::Own(crate::text!(
                             "The key is set with vim.leader. The keys after it are in chapter 6"
                         )),
@@ -456,9 +470,12 @@ impl Doc {
             .collect();
         self.table(&[crate::text!("Key"), crate::text!("Does")], &rows);
         self.heading(3, crate::text!("Ex commands in the table"));
-        self.paragraph(crate::text!(
-            "Besides the Ex commands (chapter 4), : in the table view reads these. In the text view they are not commands."
-        ));
+        self.paragraph_filled(
+            crate::text!(
+                "Besides the Ex commands (chapter {}), : in the table view reads these. In the text view they are not commands."
+            ),
+            &[EX_CHAPTER.to_string()],
+        );
         let rows: Vec<Vec<String>> = table::TABLE_EX_COMMANDS
             .iter()
             .map(|entry| {
@@ -480,7 +497,7 @@ impl Doc {
     }
 
     fn ex_commands(&mut self) {
-        self.chapter(4, crate::text!("Ex commands"));
+        self.chapter(EX_CHAPTER, crate::text!("Ex commands"));
         self.paragraph(crate::text!(
             "Type : and the command. The list that opens shows these commands as you type."
         ));

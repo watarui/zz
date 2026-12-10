@@ -295,8 +295,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ち始めより前では、カーソルが動くだけで文字は変わらない（同じキーで `Qbc` のまま）",
     ),
     (
-        "Besides the Ex commands (chapter 4), : in the table view reads these. In the text view they are not commands.",
-        "表表示の : は、Ex コマンド（4 章）のほかにこれも読む。テキスト表示ではコマンドではない。",
+        "Besides the Ex commands (chapter {}), : in the table view reads these. In the text view they are not commands.",
+        "表表示の : は、Ex コマンド（{} 章）のほかにこれも読む。テキスト表示ではコマンドではない。",
     ),
     (
         "Between two strings (on x in `\"a\" x \"b\"`), `ci\"` takes what lies between them (x and the spaces around it) as the inside of quotes and changes it",
@@ -1486,8 +1486,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim の :goto はバッファの何バイト目かへ移る。zz は表表示でだけ、セルとして読む",
     ),
     (
-        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter 7). Differs and zz only come with the reason.",
-        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（7 章に書いた）。「違う」と「zz 独自」には理由を添える。",
+        "Neovim: same = the key does the same as in Neovim. Partly differs = the same key, but zz differs in a detail (written in chapter {}). Differs and zz only come with the reason.",
+        "Neovim の欄: 「同じ」は Neovim と同じキーで同じことをする。「一部違う」はキーとすることは同じだが、細かい所が違う（{} 章に書いた）。「違う」と「zz 独自」には理由を添える。",
     ),
     (
         "Never silently change a distant line you may not see",
