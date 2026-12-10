@@ -17,7 +17,8 @@ use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 use zz_core::app::document::{
-    Changes, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict, WriteTarget,
+    Changes, CloseCheck, DiskStamp, DocumentEvent, DocumentNotice, SaveForce, SaveVerdict, Verdict,
+    WriteTarget,
 };
 use zz_core::message;
 use zz_core::sheet::line_endings;
@@ -72,6 +73,26 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         self.save_checked(after, SaveForce::from(overwrite), window, cx);
+    }
+
+    /// `:x` `ZZ`: 閉じても失うものがなければ（ファイルは保存していない変更がない・無題のタブは空）書かずに閉じる。
+    /// あれば `:wq` と同じく、書けてから閉じる（無題のタブは保存先を尋ねる）。
+    ///
+    /// 決めるのは、今の処理が終わって変化の知らせが届いてから（`:norm xZZ`・マクロの `xZZ` は、編集と同じ処理の
+    /// 中で来る。その場で決めると、付帯情報の版がまだ古く、変更がないとして書かずに閉じる）
+    pub(super) fn exit(overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, move |this, window, cx| match this.close_check(cx) {
+            CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
+            CloseCheck::Confirm(_) => this.save_then(AfterSave::Close, overwrite, window, cx),
+        });
+    }
+
+    /// `:wq`: 書けてから閉じる。変更がなく書けないなら書かずに閉じる（[`Self::save_checked`]）が、変更があるかを
+    /// 見るのは [`Self::exit`] と同じく、変化の知らせが届いてから（マクロの `x:wq`）
+    pub(super) fn write_quit(overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, move |this, window, cx| {
+            this.save_then(AfterSave::Close, overwrite, window, cx);
+        });
     }
 
     /// 保存して、保存できたら `after` をする。保存先を尋ねるときは、選んで書き終えてからする。

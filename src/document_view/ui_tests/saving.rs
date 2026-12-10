@@ -269,6 +269,43 @@ fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
     assert_eq!(closes.get(), 6);
 }
 
+/// `:norm` とマクロの中の `ZZ` も、同じキーの中で変えたなら書いてから閉じる（Neovim と同じ。編集の知らせが
+/// 届く前に決めると、変更がないとして書かずに閉じる）
+#[gpui_kit::test]
+fn exit_inside_normal_and_a_macro_writes_the_change(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abcd\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, ":norm xZZ<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bcd\n"[..]));
+    assert_eq!(closes.get(), 1);
+    // 記録している間は 1 キーずつ。`@q` で、消すのと `ZZ` が同じキーの中で当たる
+    keys(cx, "qqxZZq");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"cd\n"[..]));
+    assert_eq!(closes.get(), 2);
+    keys(cx, "@q");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"d\n"[..]));
+    assert_eq!(closes.get(), 3);
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// マクロの中の `:wq` も、同じキーの中で変えたなら保存していない変更として扱う: ほかで書き換えられていれば、
+/// 書かず閉じずに知らせる（変更がないとして書かずに閉じない）
+#[gpui_kit::test]
+fn write_quit_inside_a_macro_sees_the_change_made_just_before(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let closes = count_close_requests(&view, cx);
+    keys(cx, "qqx:wq<enter>q");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    assert_eq!(closes.get(), 1);
+    host.write_file("/w/a.txt", "from vim\n");
+    keys(cx, "@q");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"from vim\n"[..]));
+    assert_eq!(closes.get(), 1, "書かずに閉じた");
+    assert!(message(&view, cx).1);
+}
+
 /// 空の無題のタブの `:x` は、閉じても失うものがないので、保存先を尋ねずに閉じる（中身があれば尋ねる。上の `:wq`）
 #[gpui_kit::test]
 fn exit_on_an_empty_untitled_tab_closes_without_the_save_dialog(cx: &mut TestAppContext) {

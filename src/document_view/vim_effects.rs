@@ -12,7 +12,7 @@ use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
-use zz_core::app::document::{CloseCheck, Document, DocumentEvent, Verdict};
+use zz_core::app::document::{Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::i18n::Message;
@@ -32,7 +32,6 @@ use super::editor::{Screen, TextChange};
 use super::notices::Shown;
 use super::preview::PreviewCloser;
 use super::records::{MASK_GLYPH, covers, masked_rows};
-use super::saving::AfterSave;
 use super::shared_text::SharedSource;
 use super::{DocumentView, DocumentViewEvent, diff_listing};
 use crate::rope_text::RopeText;
@@ -460,7 +459,7 @@ impl DocumentView {
             if let VimEffect::Write(overwrite) = effect
                 && effects.next_if_eq(&VimEffect::Close).is_some()
             {
-                self.save_then(AfterSave::Close, overwrite, window, cx);
+                Self::write_quit(overwrite, window, cx);
                 continue;
             }
             if !self.apply(effect, window, cx) {
@@ -534,12 +533,7 @@ impl DocumentView {
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
             VimEffect::Discard => cx.emit(DocumentViewEvent::DiscardRequested),
-            // `:x` `ZZ`: 閉じても失うものがなければ（ファイルは保存していない変更がない・無題のタブは空）書かずに
-            // 閉じる。あれば `:wq` と同じく、書けてから閉じる（無題のタブは保存先を尋ねる）
-            VimEffect::Exit(overwrite) => match self.close_check(cx) {
-                CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
-                CloseCheck::Confirm(_) => self.save_then(AfterSave::Close, overwrite, window, cx),
-            },
+            VimEffect::Exit(overwrite) => Self::exit(overwrite, window, cx),
             VimEffect::Tabs(request) => cx.emit(DocumentViewEvent::Tabs(request)),
             VimEffect::ScrollLines(lines) => self.scroll_lines(lines, cx),
             VimEffect::ScrollCursorTo(position) => self.scroll_cursor_to(position, cx),
