@@ -1,0 +1,59 @@
+# 日本語の表示での確かめの問い（cargo xtask shot prompt-japanese）。英語と同じキーで答える
+about = "日本語の表示で、保存していない変更のあるタブを閉じようとすると、問いの題・説明・ボタン（［閉じる］［キャンセル］）が日本語で出る（字が欠けず、UI のフォントで描かれる。閉じるの字は危険の色で、輪はキャンセルにある）。Escape でやめるとタブは残り、もう一度閉じようとして y で答えるとタブが閉じる"
+size = [900, 480]
+open = ["todo.txt", "メモ.md"]
+config = '''
+[log]
+level = "debug"
+
+[ui]
+language = "ja"
+
+[theme]
+preset = "zz Dark"
+'''
+
+[[file]]
+name = "todo.txt"
+lines = 5
+
+[[file]]
+name = "メモ.md"
+lines = 5
+
+[[step]]
+keys = "2gtAx<Esc>"
+
+[[step]]
+keys.linux = "<C-w>"
+keys.mac = "<D-w>"
+
+[[step]]
+wait_log = "tabs.close_asked count=1 loss=unsaved"
+
+[[step]]
+shot = "asked"
+
+# Escape はやめる（タブは残る）
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "tabs.close_answered close=false"
+
+[[step]]
+keys.linux = "<C-w>"
+keys.mac = "<D-w>"
+
+[[step]]
+wait_log = "tabs.close_asked count=1 loss=unsaved"
+
+# y は閉じるのボタンで答える
+[[step]]
+keys = "y"
+
+[[step]]
+wait_log = "tabs.close_answered close=true"
+
+[[step]]
+shot = "closed"
