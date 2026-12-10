@@ -24,7 +24,7 @@
 //! | `keys.rs` | キーの振り分け。どちらの流儀でも同じキー（矢印・Tab・Enter・Delete・Esc）と、Vim を使わないときの文字 |
 //! | `vim_keys.rs` | Vim のキー。テキストの Vim と同じキーの割り当ての表を引き、表の言葉（セル・行）に読み替える。回数・オペレータ（`d` `y` `c`）・`g` を貯める。`g` のあとのキーガイド |
 //! | `motion.rs` | カーソルの動き（隠れた行を飛ばす） |
-//! | `selection.rs` | 選んでいる範囲（`v` `V`・すべて選ぶ）と、操作を当てる範囲の作り方 |
+//! | `selection.rs` | 選んでいる範囲（`v` `V`・すべて選ぶ・タブを離れたら外す）と、操作を当てる範囲の作り方 |
 //! | `filter.rs` | 絞り込みとの連携（見せる行・隠れた行を飛ばす・条件が変わったとき） |
 //! | `editing.rs` | セルの入力欄（開く・確定・取り消し・`jk` で抜ける） |
 //! | `sync.rs` | テキストとの同期（置き換えを頼む・当たったあとにすること・外で起きた変化に付いていく） |
@@ -179,6 +179,9 @@ pub enum TableEvent<'a> {
     SortByKeys(&'a SortKeys),
     /// `:` で打った表のコマンド（`:B11` `:goto B11`）
     Ex(TableEx),
+    /// ほかのタブを選んで、このタブを離れた（Ctrl-Tab・タブバー・パレットなど。`gt` `gT` で離れたときも来る）。
+    /// Vim のキーなら、`gt` と同じく選択をやめる（カーソルは動かした先のまま）
+    TabLeft,
 }
 
 /// メニューやコマンドパレットから選ぶ操作。選んでいる範囲（なければカーソルのセル）に当てる
@@ -497,6 +500,7 @@ impl Step<'_, '_> {
             TableEvent::Filtered => self.filtered(),
             TableEvent::SortByKeys(keys) => self.sort_by(keys),
             TableEvent::Ex(ex) => self.run_ex(ex),
+            TableEvent::TabLeft => self.tab_left(),
         }
         true
     }

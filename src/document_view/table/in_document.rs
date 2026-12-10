@@ -1,9 +1,9 @@
 //! タブの画面（`DocumentView`）の側の、表の受け口。`table/` で `impl DocumentView` を書くのはここだけ。
 //!
 //! - 表を出す・しまう（付帯情報と設定に合わせる）
-//! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`・`table_ex`）と、操作
-//!   （`table_op`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。頼んだ結果
-//!   （[`Outcome`]）は戻り値でその場で受ける
+//! - タブの画面から表に頼む入口: 起きたこと（`table_event`・`table_text_changed`・`table_key`・`table_ex`・
+//!   `table_left`）と、操作（`table_op`。Action の受け口 `with_table_actions`・クリップボード・バーの閉じるボタン）。
+//!   頼んだ結果（[`Outcome`]）は戻り値でその場で受ける
 //! - 表の中で始まったこと（マウス・表の入力欄）の知らせ（`Outcome`）は、`open_table` で作る購読で受ける
 //! - どちらの `Outcome` も、並んだ順に当てる解釈器（`apply_table`）に通す
 //! - 本文の場所に表（の Entity）を置く所と、絞り込み・並べ替えバーを置く所
@@ -318,6 +318,16 @@ impl DocumentView {
             crate::logger::value(format_args!("{:?}", ex.command()))
         );
         handled
+    }
+
+    /// ほかのタブを選んで、このタブを離れた: 表に知らせる（Vim のキーで選んでいたら、表の `gt` と同じく選択をやめる。
+    /// カーソルは動かした先のセルのまま）。表表示でなければ false
+    pub(in crate::document_view) fn table_left(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.table_event(TableEvent::TabLeft, window, cx)
     }
 
     /// 今の処理が終わってから（テキストが変わっていれば索引を作り直したあとで）エディタのカーソルに付いていく

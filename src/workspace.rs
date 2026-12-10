@@ -607,11 +607,11 @@ impl Workspace {
             if self.tabs.tabs().len() == 1 {
                 let untitled = self.next_id();
                 self.insert_document(untitled, Open::Untitled, window, cx);
-                self.handle_tabs(TabsEvent::Open(untitled), cx);
+                self.handle_tabs(TabsEvent::Open(untitled), window, cx);
             }
             // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
             self.slots.remove(&id);
-            self.handle_tabs(TabsEvent::Close(id, CloseMode::Force), cx);
+            self.handle_tabs(TabsEvent::Close(id, CloseMode::Force), window, cx);
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
@@ -710,7 +710,7 @@ impl Workspace {
 
     /// タブの状態機械に入力を渡し、返った依頼を当てる
     fn send(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let effects = self.handle_tabs(event, cx);
+        let effects = self.handle_tabs(event, window, cx);
         self.apply(effects, window, cx);
         self.schedule_persist(cx);
     }
@@ -718,7 +718,12 @@ impl Workspace {
     /// タブの状態機械に入力を渡し、Event → Effect の行（`tabs.handled`）を書く。返った依頼を当てるのは呼ぶ側
     /// （[`Self::send`]。セッションを戻す途中で画面を作っているループは、当てずに捨てる）。
     /// 選んでいるタブが替わったら、離れたタブの画面に知らせる（[`Self::leave_tab`]）
-    fn handle_tabs(&mut self, event: TabsEvent, cx: &mut Context<Self>) -> Vec<TabsEffect> {
+    fn handle_tabs(
+        &mut self,
+        event: TabsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<TabsEffect> {
         let before = self.tabs.selected();
         let effects = self.tabs.handle(event);
         log::debug!(
@@ -726,21 +731,21 @@ impl Workspace {
             crate::logger::shape(&event),
             crate::logger::shape(&effects)
         );
-        self.leave_tab(before, cx);
+        self.leave_tab(before, window, cx);
         effects
     }
 
-    /// 選んでいたタブ `before` からほかのタブへ移ったなら、離れたタブの画面に知らせる（Visual モードを抜ける。Vim の
-    /// `gt` `gT` と同じ）。キー・タブバー・パレット・ファイルを開く・差分のタブを開くなど、タブを移るどの入口も
+    /// 選んでいたタブ `before` からほかのタブへ移ったなら、離れたタブの画面に知らせる（Visual モードを抜ける。表表示なら
+    /// 表の選択をやめる。Vim の `gt` `gT` と同じ）。キー・タブバー・パレット・ファイルを開く・差分のタブを開くなど、タブを移るどの入口も
     /// タブの状態機械を通るので、ここ 1 か所で頼む。同じタブを選び直したとき・閉じたタブ（もうない）・まだ画面を
     /// 作っていないタブには頼まない
-    fn leave_tab(&self, before: TabId, cx: &mut Context<Self>) {
+    fn leave_tab(&self, before: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let still_open = self.tabs.tabs().iter().any(|tab| tab.id == before);
         if self.tabs.selected() == before || !still_open {
             return;
         }
         if let Some(content) = self.content(before).cloned() {
-            content.on_left(cx);
+            content.on_left(window, cx);
         }
     }
 
@@ -861,11 +866,11 @@ impl Workspace {
             .filter_map(|index| ids.get(index).copied())
             .find(|id| !skipped.contains(id));
         if let Some(id) = nearest {
-            self.handle_tabs(TabsEvent::Select(id), cx);
+            self.handle_tabs(TabsEvent::Select(id), window, cx);
         } else {
             let untitled = self.next_id();
             self.insert_document(untitled, Open::Untitled, window, cx);
-            self.handle_tabs(TabsEvent::Open(untitled), cx);
+            self.handle_tabs(TabsEvent::Open(untitled), window, cx);
         }
     }
 

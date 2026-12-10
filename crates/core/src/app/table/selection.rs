@@ -130,6 +130,16 @@ impl Step<'_, '_> {
         }
     }
 
+    /// ほかのタブを選んで、このタブを離れた（[`super::TableEvent::TabLeft`]）: Vim のキーで選んでいたら、`gt` と
+    /// 同じく打ちかけのキーを捨てて選択を外す（カーソルは動かした先のまま）。`gt` で離れたときは、もう外してある。
+    /// Normal では何もしない。Vim を使わないときは選択を残す（テキストで Vim を使わないときと同じ）
+    pub(super) fn tab_left(&mut self) {
+        if self.vim() && matches!(self.table.mode, Mode::Visual { .. }) {
+            self.table.pending = Pending::default();
+            self.collapse();
+        }
+    }
+
     /// すべて選ぶ（書いている途中なら入力欄に任せる）
     pub(super) fn select_all(&mut self) {
         if self.editing() {

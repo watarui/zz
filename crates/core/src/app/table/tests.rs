@@ -1046,6 +1046,60 @@ fn gt_and_capital_gt_ask_for_the_next_and_previous_tab() {
     assert_eq!(table.cursor(), (2, 1));
 }
 
+/// `gt` `gT` でない入口（Ctrl-Tab・タブバー・パレットなど）でほかのタブへ移ったら、`gt` と同じく選択をやめる
+/// （カーソルは動かした先のまま、打ちかけのキーも捨てる）。どの形の選択でも同じで、表もタブの並びも変えない。
+/// Normal では何もしない
+#[test]
+fn leaving_the_tab_ends_the_selection_as_gt_does() {
+    let mut table = Harness::new(TABLE);
+    let leave = |table: &mut Harness| {
+        assert!(table.send(TableEvent::TabLeft));
+        assert_eq!(table.table.mode(), ModeKind::Normal);
+        assert_eq!(table.selection(), None);
+        assert_eq!(table.table.pending_keys(), "");
+        assert_eq!(tab_requests(table), []);
+        assert_eq!(table.text, TABLE);
+    };
+    table.keys("jlvj2");
+    assert_eq!(table.table.mode(), ModeKind::Visual);
+    assert_eq!(table.table.pending_keys(), "2");
+    leave(&mut table);
+    assert_eq!(table.cursor(), (2, 1));
+    table.keys("Vk");
+    assert_eq!(table.table.mode(), ModeKind::VisualLine);
+    leave(&mut table);
+    assert_eq!(table.cursor(), (1, 1));
+    table.send(TableEvent::ColumnPressed {
+        column: 2,
+        extend: false,
+    });
+    assert_eq!(table.table.mode(), ModeKind::VisualBlock);
+    leave(&mut table);
+    assert_eq!(table.cursor(), (1, 2));
+    table.send(TableEvent::SelectAll);
+    assert_eq!(table.selection(), Some((0, 0, 3, 2)));
+    leave(&mut table);
+    assert_eq!(table.cursor(), (1, 2));
+    // Normal では何もしない（カーソルもそのまま）
+    leave(&mut table);
+    assert_eq!(table.cursor(), (1, 2));
+    // 離れたあとも、そのまま使える（`j` は選択を広げずに動くだけ）
+    table.keys("j");
+    assert_eq!(table.cursor(), (2, 2));
+    assert_eq!(table.selection(), None);
+}
+
+/// Vim を使わないときは、タブを離れても選択を残す（テキストで Vim を使わないときと同じ）
+#[test]
+fn leaving_the_tab_keeps_the_selection_without_vim() {
+    let mut table = Harness::plain(TABLE);
+    table.keys("<Down><S-Down><S-Right>");
+    assert_eq!(table.selection(), Some((1, 0, 2, 1)));
+    assert!(table.send(TableEvent::TabLeft));
+    assert_eq!(table.selection(), Some((1, 0, 2, 1)));
+    assert_eq!(table.cursor(), (2, 1));
+}
+
 /// `]b` `[b` は回数分だけ次 / 前のタブ、`]B` `[B` は最後 / 最初のタブ（回数があればその番号のタブ）を頼む。
 /// テキストの Vim と同じ。`]` `[` のあとのほかのキー（`]c` `]<Space>`）と、Visual・オペレータのあとでは、`g` のあとと
 /// 同じく次のキーごと捨てる

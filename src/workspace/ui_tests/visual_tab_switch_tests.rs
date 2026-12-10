@@ -5,6 +5,9 @@
 //!
 //! 抜けるのは選んでいるタブが替わったときだけ: 同じタブを選び直したとき・ほかのタブを閉じたときは Visual のまま。
 //! `gt` の道（Core が抜けてからタブを移る）は `vim_keys_tests` の `visual_gt_ends_the_selection_and_gv_selects_it_again`。
+//!
+//! 表表示（CSV）のタブも同じく、離れたら表の選択をやめる（表の `gt` と同じく Normal モードで、カーソルは動かした先の
+//! セル）。表の `gt` の道は `vim_keys_tests` の `table_visual_gt_selects_the_next_tab`。
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -229,4 +232,114 @@ fn closing_the_selected_tab_in_visual_mode_selects_the_next_one(cx: &mut TestApp
     assert_eq!(state(&workspace, cx, 2), (ModeKind::Normal, 0..0));
     keys(cx, "v");
     assert_eq!(state(&workspace, cx, 2), (ModeKind::Visual, 0..1));
+}
+
+// ---- 表表示（CSV）のタブ ----
+
+/// 表で開く CSV の中身（3 列 4 行）
+const TABLE: &str = "a,b,c\nd,e,f\ng,h,i\nj,k,l\n";
+
+/// `/w/a.txt` と `/w/b.txt` のタブ（`a` を選んでいる）のあとに CSV を表で開き（並びは `a` 表 `b`）、表のカーソルを
+/// 2 行目の 2 列目に動かしてから、`select` で選ぶ。選んだ表のモードが `mode` になったことを確かめて、表の画面を返す
+fn table_selected_with<'a>(
+    cx: &'a mut TestAppContext,
+    select: &str,
+    mode: &str,
+) -> (
+    Entity<Workspace>,
+    Entity<DocumentView>,
+    &'a mut VisualTestContext,
+) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "a\n")
+            .with_file("/w/b.txt", "b\n")
+            .with_file("/w/t.csv", TABLE),
+    );
+    let tabs = vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), with_vim());
+    open_path(&workspace, cx, "/w/t.csv");
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 2]);
+    assert_eq!(selected(&workspace, cx), 3);
+    let table = document(&workspace, cx, 3);
+    keys(cx, "jl");
+    assert_eq!(
+        table_state(&table, cx),
+        ("mode=Normal".into(), "table=1:1".into())
+    );
+    keys(cx, select);
+    assert_eq!(
+        table_state(&table, cx),
+        (mode.into(), "table=2:1".into()),
+        "{select}"
+    );
+    (workspace, table, cx)
+}
+
+/// 表のモードとカーソル（`summary` の `mode=` と `table=行:列`）
+fn table_state(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String, String) {
+    let summary = view.read_with(cx, DocumentView::summary);
+    let word = |prefix: &str| {
+        summary
+            .split_whitespace()
+            .find(|word| word.starts_with(prefix))
+            .unwrap_or_default()
+            .to_string()
+    };
+    (word("mode="), word("table="))
+}
+
+/// 表で `select` と選んでから `leave` で離れると、表は選択をやめている（Normal モードで、カーソルは動かした先の
+/// セル）。戻っても Normal モードのままで、`j` は選択を広げずにカーソルだけを動かす
+fn leaving_ends_the_table_selection(
+    cx: &mut TestAppContext,
+    select: &str,
+    mode: &str,
+    leave: impl FnOnce(&mut VisualTestContext),
+) {
+    let (workspace, table, cx) = table_selected_with(cx, select, mode);
+    leave(cx);
+    assert_ne!(selected(&workspace, cx), 3);
+    assert_eq!(
+        table_state(&table, cx),
+        ("mode=Normal".into(), "table=2:1".into())
+    );
+    act(cx, SelectTab2);
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(
+        table_state(&table, cx),
+        ("mode=Normal".into(), "table=2:1".into())
+    );
+    keys(cx, "j");
+    assert_eq!(
+        table_state(&table, cx),
+        ("mode=Normal".into(), "table=3:1".into())
+    );
+}
+
+/// 行ごとの選択（`V`）のまま Ctrl-Tab で移る
+#[gpui_kit::test]
+fn ctrl_tab_ends_the_row_selection_of_the_table_left(cx: &mut TestAppContext) {
+    leaving_ends_the_table_selection(cx, "Vj", "mode=VisualLine", |cx| press(cx, "ctrl-tab"));
+}
+
+/// セルの矩形の選択（`v`）のまま、タブバーでほかのタブを押して移る
+#[gpui_kit::test]
+fn clicking_another_tab_ends_the_cell_selection_of_the_table_left(cx: &mut TestAppContext) {
+    leaving_ends_the_table_selection(cx, "vj", "mode=Visual", |cx| {
+        cx.update(|window, cx| window.within("tab-strip").click(0, cx));
+        cx.run_until_parked();
+    });
+}
+
+/// 同じタブを選び直しても、タブは替わらないので表の選択はそのまま
+#[gpui_kit::test]
+fn selecting_the_same_table_tab_again_keeps_the_table_selection(cx: &mut TestAppContext) {
+    let (workspace, table, cx) = table_selected_with(cx, "Vj", "mode=VisualLine");
+    act(cx, SelectTab2);
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(
+        table_state(&table, cx),
+        ("mode=VisualLine".into(), "table=2:1".into())
+    );
 }

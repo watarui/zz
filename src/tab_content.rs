@@ -85,11 +85,11 @@ impl TabContent {
         }
     }
 
-    /// ほかのタブを選んで離れた: Visual モードを抜ける（差分ビューアなら、一覧の画面のどれも）
-    pub fn on_left(&self, cx: &mut App) {
+    /// ほかのタブを選んで離れた: Visual モードを抜ける（表表示なら表の選択をやめる。差分ビューアなら、一覧の画面のどれも）
+    pub fn on_left(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Document(view) => view.update(cx, DocumentView::on_left),
-            Self::Diff(view) => view.update(cx, DiffView::on_left),
+            Self::Document(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
+            Self::Diff(view) => view.update(cx, |view, cx| view.on_left(window, cx)),
         }
     }
 

@@ -211,9 +211,9 @@ impl DiffView {
     }
 
     /// ほかのタブを選んで離れた: 一覧の画面のどれも、Visual モードなら抜ける（[`DocumentView::on_left`]）
-    pub fn on_left(&mut self, cx: &mut Context<Self>) {
+    pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for view in self.views() {
-            view.update(cx, DocumentView::on_left);
+            view.update(cx, |view, cx| view.on_left(window, cx));
         }
     }
 

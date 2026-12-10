@@ -516,9 +516,12 @@ impl DocumentView {
     /// カーソルは動かしていた側の端に置く。抜ける前の選択は `gv` のために Vim が覚える）。Insert モードの `Ctrl-O`
     /// から入った Visual モードなら、Esc で抜けたときと同じく Insert モードへ戻る（カーソルは端のまま。戻って
     /// 打つ分は、抜ける Esc までの 1 段）。
-    /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示とプレビューでは、テキストの Vim はいつも
-    /// Normal モードなので何もしない
-    pub fn on_left(&mut self, cx: &mut Context<Self>) {
+    /// `gt` で離れたときは、Vim がもう抜けているので何もしない。表表示なら、表に知らせて表の選択をやめる（表の `gt` と
+    /// 同じ。テキストの Vim はいつも Normal モード）。プレビューでは、テキストの Vim はいつも Normal モードなので何もしない
+    pub fn on_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.table_left(window, cx) {
+            return;
+        }
         let Some(head) = self.active_vim().and_then(Vim::visual_head) else {
             return;
         };
