@@ -315,6 +315,8 @@ impl DocumentView {
                         revision,
                         encoding,
                         original_line_endings,
+                        // 標準の書き方で書いたので、符号の記録はない
+                        original_bytes: None,
                         detected,
                         disk,
                     },
