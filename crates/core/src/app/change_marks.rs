@@ -4,6 +4,7 @@
 //! 1 つに印を 1 つ付ける（[`marks`]）。足した行と消した行が同じ所にあれば、新しい側の行を全部「変えた」にする
 //! （行ごとの対は作らない）。本文も比べる相手も、改行を LF にそろえた UTF-8 で比べるので、改行コードだけ・文字コード
 //! だけの変更は印にならない。最後の改行の有無だけが違うときは、最後の行が「変えた」になる（差分のタブと同じ見え方）。
+//! まとまりは比べる相手の側の行も持ち（[`ChangeHunk`]）、その変更を相手の中身に戻す置き換えを作れる（[`restoration`]）。
 //!
 //! 計算は大きさに比例するので、Shell が裏で呼ぶ（上限の時刻を過ぎたら粗い差分で切り上げる。[`COMPUTE_BUDGET`]）。
 //! 頼むのは状態機械（[`ChangeMarks`]。sans-IO）で、打つたびに世代を上げて [`COMPUTE_DELAY`] 待ってから計算するよう
@@ -68,22 +69,31 @@ impl ChangeMark {
     }
 }
 
+/// 変更のまとまり 1 つ: 帯の印と、比べる相手の側の行
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeHunk {
+    pub mark: ChangeMark,
+    /// 比べる相手の行（0 始まり。足しただけなら空で、入る所）。行の数え方は [`ChangeMark`] と同じ
+    pub base: Range<usize>,
+}
+
 /// [`marks`] の結果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marked {
-    /// 位置の昇順。変更のまとまり 1 つに印 1 つで、印どうしの間には変わっていない行が 1 行以上ある
-    pub marks: Vec<ChangeMark>,
+    /// 位置の昇順。変更のまとまり 1 つに 1 つで、まとまりどうしの間には変わっていない行が 1 行以上ある。
+    /// 比べる相手の行も昇順で重ならない。足しただけのまとまりは相手の行が空で、消した・変えたまとまりは空でない
+    pub hunks: Vec<ChangeHunk>,
     /// 粗い差分（上限の時刻を過ぎた）なら、比べきれなかった所は大きな「変えた」になる
     pub precision: Precision,
 }
 
-/// 比べる相手 `old` から今のテキスト `new` への変更箇所の印。`deadline` を過ぎたら粗い差分で切り上げる
-/// （`None` なら最後まで比べる）。同じテキストなら印はない
+/// 比べる相手 `old` から今のテキスト `new` への変更箇所の印（と、それぞれの相手の行）。`deadline` を過ぎたら粗い
+/// 差分で切り上げる（`None` なら最後まで比べる）。同じテキストなら印はない
 #[must_use]
 pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
     if old == new {
         return Marked {
-            marks: Vec::new(),
+            hunks: Vec::new(),
             precision: Precision::Exact,
         };
     }
@@ -91,11 +101,15 @@ pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
     let mut folding = Folding::default();
     for change in &diff.changes {
         match change {
-            LineChange::Same { new, .. } => {
+            LineChange::Same { old, new, .. } => {
                 folding.close();
                 folding.next = *new;
+                folding.base_next = *old;
             }
-            LineChange::Removed { .. } => folding.open().removed += 1,
+            LineChange::Removed { old, .. } => {
+                folding.open().removed += 1;
+                folding.base_next = *old;
+            }
             LineChange::Added { new, .. } => {
                 folding.open().added += 1;
                 folding.next = *new;
@@ -104,8 +118,97 @@ pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
     }
     folding.close();
     Marked {
-        marks: folding.marks,
+        hunks: folding.hunks,
         precision: diff.precision,
+    }
+}
+
+/// 1 か所の置き換え: 今のテキストのバイトの範囲 `range` を `text` にする
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restoration {
+    pub range: Range<usize>,
+    pub text: String,
+}
+
+/// 今のテキスト `text` の `region`（帯の印の今の範囲）を、比べる相手 `base` の行 `lines`（[`ChangeHunk::base`]）に
+/// 戻す置き換え。
+///
+/// - 範囲は行に広げる（印が古い間に、行の途中へずれた範囲のため）: 空でなければ、頭をその行の頭へ、終わりが行の頭でも
+///   テキストの終わりでもなければ次の行の頭（なければ終わり）へ。空なら、行の頭でもテキストの終わりでもなければ、
+///   その行の頭へ
+/// - 入れるのは相手の行を、行の終わりの改行ごと（相手が改行で終わらなければ、最後の行は改行なし）
+/// - 端を直す（行がつながったり、改行が余ったりしないように）: 入れるものがあって、範囲の前が改行で終わらなければ、
+///   頭に改行を足す（改行で終わらないテキストの終わりへ、消した行を戻す）。入れるものが改行で終わらず、範囲の後ろが
+///   あれば、尻に改行を足す（印が古いときの守り）。入れるものがなく、範囲の後ろがなく、範囲の前が改行で終わり、相手が
+///   改行で終わらなければ、範囲の頭を 1 バイト前へ（どちらも改行で終わらないテキストの終わりに足した行を、前の行の
+///   改行ごと消す）
+///
+/// 計算したばかりの印（[`marks`] の [`ChangeMark::bytes`]）なら、まとまりを後ろから順に当てると `base` になる
+#[must_use]
+pub fn restoration(
+    base: &str,
+    lines: &Range<usize>,
+    text: &impl TextSource,
+    region: &Range<usize>,
+) -> Restoration {
+    let mut range = whole_lines(text, region);
+    let start = base_line_start(base, lines.start);
+    let end = base_line_start(base, lines.end).max(start);
+    let mut restored = base.get(start..end).unwrap_or_default().to_string();
+    let at_line_start = |at: usize| text.line_start(text.line_of(at)) == at;
+    let after_newline = range.start > 0 && at_line_start(range.start);
+    let has_tail = range.end < text.len();
+    if !restored.is_empty() {
+        if range.start > 0 && !after_newline {
+            restored.insert(0, '\n');
+        }
+        if has_tail && !restored.ends_with('\n') {
+            restored.push('\n');
+        }
+    } else if !has_tail && after_newline && !base.ends_with('\n') {
+        range.start -= 1;
+    }
+    Restoration {
+        range,
+        text: restored,
+    }
+}
+
+/// `region` を行に広げる（[`restoration`] のきまり。テキストの外は終わりまでに縮める）
+fn whole_lines(text: &impl TextSource, region: &Range<usize>) -> Range<usize> {
+    let len = text.len();
+    let start = region.start.min(len);
+    let end = region.end.clamp(start, len);
+    let line_head = |at: usize| text.line_start(text.line_of(at));
+    if start == end {
+        let at = if start == len {
+            start
+        } else {
+            line_head(start)
+        };
+        return at..at;
+    }
+    let end = if end == len || line_head(end) == end {
+        end
+    } else {
+        let next = text.line_of(end) + 1;
+        if next < text.line_count() {
+            text.line_start(next)
+        } else {
+            len
+        }
+    };
+    line_head(start)..end
+}
+
+/// `base` の `line` 行目（0 始まり）の頭のバイト。行がなければ終わり（[`ChangeMark::bytes`] と同じきまり）
+fn base_line_start(base: &str, line: usize) -> usize {
+    match line.checked_sub(1) {
+        None => 0,
+        Some(before) => base
+            .match_indices('\n')
+            .nth(before)
+            .map_or(base.len(), |(at, _)| at + 1),
     }
 }
 
@@ -167,6 +270,25 @@ pub fn mark_at_row(
     })
 }
 
+/// カーソルが `line` の行（0 始まり）にあるときの印（`ranges` の番号）。`ranges` は [`change_starts`] と同じ帯の印。
+///
+/// 行の印（足した・変えた）でその行を含むものが先。なければ、消した所の印で、行き先の行（[`change_starts`] と同じ。
+/// 境目のすぐ下の行、ファイルの終わりの境目は Vim が数える最後の行）がその行のもの。`]c` で着いた行では当たる。
+/// テキストの外にかかる範囲は当たらない
+#[must_use]
+pub fn mark_on_line(text: &impl TextSource, ranges: &[Range<usize>], line: usize) -> Option<usize> {
+    let inside = |range: &Range<usize>| range.start.max(range.end) <= text.len();
+    let lines = ranges.iter().position(|range| {
+        inside(range) && !range.is_empty() && marked_lines(text, range).contains(&line)
+    });
+    lines.or_else(|| {
+        let last = last_line(text);
+        ranges.iter().position(|range| {
+            inside(range) && range.is_empty() && boundary(text, range.start).min(last) == line
+        })
+    })
+}
+
 /// 帯の印（今のテキストでの範囲）を押したときに、差分のタブで置く今のテキストの行（1 始まり。差分の一覧の
 /// [`crate::app::diff::Anchor::New`] の番号）。足した・変えた印は最初の行、消した所の印は境目のすぐ下の行（ファイルの
 /// 終わりの境目は最後の行の次の番号で、一覧は最後の行に置く）
@@ -217,9 +339,11 @@ fn last_line(text: &impl TextSource) -> usize {
 /// 変更のまとまり（変わっていない行で切れる、続けて変わった行）を数えている途中
 #[derive(Default)]
 struct Folding {
-    marks: Vec<ChangeMark>,
+    hunks: Vec<ChangeHunk>,
     /// 新しい側の次の行（0 始まり。`line_diff` の行番号は 1 始まりなので、読んだ行の番号がそのまま次の行になる）
     next: usize,
+    /// 比べる相手の側の次の行（同じく、読んだ行の番号がそのまま次の行になる）
+    base_next: usize,
     /// 数えているまとまり
     hunk: Option<Hunk>,
 }
@@ -228,25 +352,30 @@ struct Folding {
 struct Hunk {
     /// まとまりの頭の、新しい側の行
     start: usize,
+    /// まとまりの頭の、比べる相手の側の行
+    base_start: usize,
     removed: usize,
     added: usize,
 }
 
 impl Folding {
-    /// 数えているまとまり（なければ、新しい側の次の行から始める）
+    /// 数えているまとまり（なければ、どちらの側も次の行から始める）
     fn open(&mut self) -> &mut Hunk {
-        let start = self.next;
+        let (start, base_start) = (self.next, self.base_next);
         self.hunk.get_or_insert(Hunk {
             start,
+            base_start,
             removed: 0,
             added: 0,
         })
     }
 
-    /// まとまりを閉じて印にする: 消しただけなら境目、足しただけなら足した行、両方なら新しい側の行を全部「変えた」
+    /// まとまりを閉じて印にする: 消しただけなら境目、足しただけなら足した行、両方なら新しい側の行を全部「変えた」。
+    /// 相手の側は消した行
     fn close(&mut self) {
         let Some(Hunk {
             start,
+            base_start,
             removed,
             added,
         }) = self.hunk.take()
@@ -254,10 +383,14 @@ impl Folding {
             return;
         };
         let lines = start..start + added;
-        self.marks.push(match (removed, added) {
+        let mark = match (removed, added) {
             (_, 0) => ChangeMark::Removed { before: start },
             (0, _) => ChangeMark::Added(lines),
             _ => ChangeMark::Modified(lines),
+        };
+        self.hunks.push(ChangeHunk {
+            mark,
+            base: base_start..base_start + removed,
         });
     }
 }
@@ -426,8 +559,8 @@ pub enum ChangeMarksEffect {
     /// `wait` だけ待ってから、比べる相手と今のテキストで [`marks`] を裏で計算する（前の計算は捨てる）。
     /// 済んだら [`ChangeMarksEvent::Computed`] で返す
     Compute { generation: u64, wait: Duration },
-    /// 帯の印をこれにする（今のテキストの行）
-    Show(Vec<ChangeMark>),
+    /// 帯の印をこれにする（今のテキストの行。それぞれの相手の行も持つ）
+    Show(Vec<ChangeHunk>),
     /// 印を消し、比べる相手の写しと途中の読み・計算を捨てる（帯の場所は残す）
     Clear,
 }
@@ -525,7 +658,7 @@ impl ChangeMarks {
                     return Vec::new();
                 }
                 self.painted = Painted::Marks;
-                vec![ChangeMarksEffect::Show(marked.marks)]
+                vec![ChangeMarksEffect::Show(marked.hunks)]
             }
             ChangeMarksEvent::Restyled => match self.painted {
                 Painted::Marks => self.compute(Duration::ZERO).into_iter().collect(),

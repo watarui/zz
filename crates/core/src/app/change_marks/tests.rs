@@ -8,9 +8,16 @@ use crate::git::FileStatus;
 use crate::text::StringText;
 
 fn exact(old: &str, new: &str) -> Vec<ChangeMark> {
+    exact_hunks(old, new)
+        .into_iter()
+        .map(|hunk| hunk.mark)
+        .collect()
+}
+
+fn exact_hunks(old: &str, new: &str) -> Vec<ChangeHunk> {
     let marked = marks(old, new, None);
     assert_eq!(marked.precision, Precision::Exact);
-    marked.marks
+    marked.hunks
 }
 
 // 印をたたむ規則
@@ -101,8 +108,62 @@ fn a_passed_deadline_gives_coarse_marks() {
     let new = old.replace('b', "x");
     let marked = marks(&old, &new, Some(Instant::now()));
     assert_eq!(marked.precision, Precision::Coarse);
-    assert_ne!(marked.marks, Vec::<ChangeMark>::new());
-    check_layout(&marked.marks, &new).unwrap();
+    let marks: Vec<ChangeMark> = marked.hunks.into_iter().map(|hunk| hunk.mark).collect();
+    assert_ne!(marks, Vec::<ChangeMark>::new());
+    check_layout(&marks, &new).unwrap();
+}
+
+// 相手の行
+
+fn based(old: &str, new: &str) -> Vec<(ChangeMark, Range<usize>)> {
+    exact_hunks(old, new)
+        .into_iter()
+        .map(|hunk| (hunk.mark, hunk.base))
+        .collect()
+}
+
+/// まとまりごとの相手の行: 消した・変えたまとまりは消した行、足しただけなら入る所（空）。前のまとまりで行の数が
+/// 違っても、相手の側の行で数える
+#[test]
+fn each_hunk_knows_the_lines_of_the_base() {
+    assert_eq!(
+        based("a\nb\nc\n", "a\nX\nc\n"),
+        [(ChangeMark::Modified(1..2), 1..2)]
+    );
+    assert_eq!(
+        based("a\nb\nc\n", "a\nb\nN\nc\n"),
+        [(ChangeMark::Added(2..3), 2..2)]
+    );
+    assert_eq!(
+        based("a\nb\nc\n", "N\na\nb\nc\n"),
+        [(ChangeMark::Added(0..1), 0..0)]
+    );
+    assert_eq!(
+        based("a\nb\nc\n", "a\nc\n"),
+        [(ChangeMark::Removed { before: 1 }, 1..2)]
+    );
+    assert_eq!(
+        based("a\nb\nc\n", "a\nb\n"),
+        [(ChangeMark::Removed { before: 2 }, 2..3)]
+    );
+    assert_eq!(
+        based("a\nb\nc\n", ""),
+        [(ChangeMark::Removed { before: 0 }, 0..3)]
+    );
+    assert_eq!(based("", "a\nb\n"), [(ChangeMark::Added(0..2), 0..0)]);
+    assert_eq!(
+        based("a\nb\n", "a\nb"),
+        [(ChangeMark::Modified(1..2), 1..2)]
+    );
+    assert_eq!(based("a\nb", "a\nb\nc"), [(ChangeMark::Added(2..3), 2..2)]);
+    assert_eq!(
+        based("a\nX\nY\nZ\nc\nd\ne\n", "a\nb\nc\ne\nf\n"),
+        [
+            (ChangeMark::Modified(1..2), 1..4),
+            (ChangeMark::Removed { before: 3 }, 5..6),
+            (ChangeMark::Added(4..5), 7..7),
+        ]
+    );
 }
 
 // 行からバイトの範囲へ
@@ -240,6 +301,39 @@ fn check_marks(old: &str, new: &str) -> Result<(), TestCaseError> {
             mark
         );
     }
+    check_bases(old, new)
+}
+
+/// 相手の行は相手の中・昇順・まとまりの間に変わっていない行が 1 行以上ある。足しただけなら空、ほかは空でない。
+/// 長さの和は差分の消した行の数
+fn check_bases(old: &str, new: &str) -> Result<(), TestCaseError> {
+    let hunks = exact_hunks(old, new);
+    for hunk in &hunks {
+        prop_assert!(hunk.base.end <= line_count(old), "{hunk:?}");
+        prop_assert_eq!(
+            hunk.base.is_empty(),
+            matches!(hunk.mark, ChangeMark::Added(_)),
+            "{:?}",
+            hunk
+        );
+    }
+    for pair in hunks.windows(2) {
+        prop_assert!(
+            pair[0].base.end < pair[1].base.start,
+            "{:?} と {:?} の相手の行の間に変わっていない行がない",
+            pair[0],
+            pair[1]
+        );
+    }
+    let removed = line_diff::lines(old, new, None)
+        .changes
+        .iter()
+        .filter(|change| matches!(change, LineChange::Removed { .. }))
+        .count();
+    prop_assert_eq!(
+        hunks.iter().map(|hunk| hunk.base.len()).sum::<usize>(),
+        removed
+    );
     Ok(())
 }
 
@@ -368,6 +462,58 @@ proptest! {
     }
 }
 
+// カーソルの行から、戻す印へ
+
+fn on_line(text: &str, ranges: &[Range<usize>], line: usize) -> Option<usize> {
+    mark_on_line(&StringText::new(text), ranges, line)
+}
+
+/// カーソルの行に当たる印: 行の印はその行のどれでも。消した所の印は `]c` の行き先の行（境目のすぐ下の行。終わりの
+/// 境目は最後の行）
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの帯の範囲をそのまま書く"
+)]
+fn the_cursor_line_finds_the_mark_on_it() {
+    // 変えた 2 行
+    for (line, found) in [(0, None), (1, Some(0)), (2, Some(0)), (3, None)] {
+        assert_eq!(on_line("a\nX\nY\nd\n", &[2..6], line), found, "{line}");
+    }
+    // 途中で消した（`c` の行の上の境目）
+    assert_eq!(on_line("a\nc\n", &[2..2], 0), None);
+    assert_eq!(on_line("a\nc\n", &[2..2], 1), Some(0));
+    // 終わりで消した（改行で終わる・終わらない）は、最後の行
+    assert_eq!(on_line("a\nb\n", &[4..4], 0), None);
+    assert_eq!(on_line("a\nb\n", &[4..4], 1), Some(0));
+    assert_eq!(on_line("a\nb", &[3..3], 1), Some(0));
+    // 全部消した
+    assert_eq!(on_line("", &[0..0], 0), Some(0));
+    // 編集に追従して隣り合った印（行の印と、そのすぐ下の境目）
+    assert_eq!(on_line("a\nb\nc\n", &[0..2, 2..2], 0), Some(0));
+    assert_eq!(on_line("a\nb\nc\n", &[0..2, 2..2], 1), Some(1));
+    // 同じ行に行の印と境目があれば、行の印
+    assert_eq!(on_line("a\nb\nc\n", &[2..2, 2..4], 1), Some(1));
+    // テキストの外にかかる範囲は当たらない
+    assert_eq!(on_line("a\n", &[4..4], 0), None);
+}
+
+proptest! {
+    /// `]c` の行き先のどの行でも、その行を行き先にする印に当たる（終わりの境目が最後の行へ丸められて、その上の
+    /// 境目と同じ行になるときは、どちらか）
+    #[test]
+    fn every_line_bracket_c_reaches_is_on_a_mark(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}") {
+        let text = StringText::new(new.as_str());
+        let ranges: Vec<Range<usize>> = exact(&old, &new).iter().map(|mark| mark.bytes(&text)).collect();
+        for line in change_starts(&text, &ranges) {
+            let found = mark_on_line(&text, &ranges, line);
+            prop_assert!(found.is_some(), "{} 行目", line);
+            let start = found.map(|i| change_starts(&text, &ranges[i..=i]));
+            prop_assert_eq!(start, Some(vec![line]), "{} 行目", line);
+        }
+    }
+}
+
 // 帯の印を押した所から、当たる印と差分のタブの行へ
 
 fn hit(text: &str, ranges: &[Range<usize>], line: usize, half: RowHalf) -> Option<usize> {
@@ -486,6 +632,211 @@ proptest! {
     }
 }
 
+// 変更を戻す
+
+/// `now` の `region` を `base` の `lines` に戻す置き換え（範囲・入れる文字列）と、当てたあとのテキスト
+fn restore(
+    base: &str,
+    lines: Range<usize>,
+    now: &str,
+    region: Range<usize>,
+) -> (Range<usize>, String, String) {
+    let Restoration { range, text } = restoration(base, &lines, &StringText::new(now), &region);
+    let mut restored = now.to_string();
+    restored.replace_range(range.clone(), &text);
+    (range, text, restored)
+}
+
+/// 計算したばかりの印を戻すと、相手と同じになる（改行で終わらないテキストの終わり・頭で消した所も）。表の印と
+/// 相手の行は、`marks` が返すものと同じ
+#[test]
+fn a_fresh_mark_is_restored_to_the_lines_of_the_base() {
+    for (base, lines, now, region, range, text) in [
+        ("a\nb\nc\n", 1..2, "a\nX\nc\n", 2..4, 2..4, "b\n"),
+        ("a\nb\nc\n", 2..2, "a\nb\nN\nc\n", 4..6, 4..6, ""),
+        ("a\nb\nc\n", 1..2, "a\nc\n", 2..2, 2..2, "b\n"),
+        ("a\nb\nc\n", 2..3, "a\nb\n", 4..4, 4..4, "c\n"),
+        // 最後の改行だけ消した・足した
+        ("a\nb\n", 1..2, "a\nb", 2..3, 2..3, "b\n"),
+        ("a\nb", 1..2, "a\nb\n", 2..4, 2..4, "b"),
+        // 改行で終わらないテキストの終わりで消した: 前の行に改行を足して戻す
+        ("a\nb\nc", 2..3, "a\nb", 3..3, 3..3, "\nc"),
+        // 改行で終わらないテキストの終わりに足した: 前の行の改行ごと消す
+        ("a\nb", 2..2, "a\nb\nc", 4..5, 3..5, ""),
+        // 全部消した
+        ("a\n", 0..1, "", 0..0, 0..0, "a\n"),
+        // 頭で消した
+        ("a\nb\nc\n", 0..1, "b\nc\n", 0..0, 0..0, "a\n"),
+        ("a\nb", 0..1, "b", 0..0, 0..0, "a\n"),
+    ] {
+        let hunks = exact_hunks(base, now);
+        assert_eq!(hunks.len(), 1, "{now:?}");
+        assert_eq!(hunks[0].base, lines, "{now:?}");
+        assert_eq!(
+            hunks[0].mark.bytes(&StringText::new(now)),
+            region,
+            "{now:?}"
+        );
+        let (found, inserted, restored) = restore(base, lines, now, region);
+        assert_eq!((found, inserted.as_str()), (range, text), "{now:?}");
+        assert_eq!(restored, base, "{now:?}");
+    }
+}
+
+/// 印が古い間（計算のあとに打った）: 行の途中へずれた範囲は行に広げる。相手の最後の行（改行なし）を後ろに行の
+/// ある所へ戻しても、行をつながない。テキストの外にかかる範囲は終わりまでに縮める
+#[test]
+fn a_stale_region_is_restored_as_whole_lines() {
+    let owned = |(range, text, restored): (Range<usize>, &str, &str)| {
+        (range, text.to_string(), restored.to_string())
+    };
+    // 印の頭に打った字（範囲は後ろへずれる）も、行ごと相手の行に戻る
+    assert_eq!(
+        restore("a\nb\nc\n", 1..2, "a\nxyX\nc\n", 4..6),
+        owned((2..6, "b\n", "a\nb\nc\n"))
+    );
+    // 消した所の印が行の途中にある
+    assert_eq!(
+        restore("a\nb\nc\n", 1..2, "a\nxc\n", 3..3),
+        owned((2..2, "b\n", "a\nb\nxc\n"))
+    );
+    // 変えた印の終わりが行の途中にある
+    assert_eq!(
+        restore("a\nb\nc\n", 1..2, "a\nXY\nc\n", 2..3),
+        owned((2..5, "b\n", "a\nb\nc\n"))
+    );
+    // 相手の最後の行（改行なし）を、後ろに行がある所へ戻す
+    assert_eq!(
+        restore("a\nb", 1..2, "a\nX\nc\n", 2..4),
+        owned((2..4, "b\n", "a\nb\nc\n"))
+    );
+    // テキストの外にかかる
+    assert_eq!(
+        restore("a\nb\n", 1..2, "a\nX", 2..9),
+        owned((2..3, "b\n", "a\nb\n"))
+    );
+}
+
+/// 計算した印のまとまりを、後ろから順に戻したテキスト（後ろを当てても、前のまとまりの範囲は動かない）
+fn restore_all(old: &str, new: &str, hunks: &[ChangeHunk]) -> String {
+    let regions: Vec<Range<usize>> = {
+        let text = StringText::new(new);
+        hunks.iter().map(|hunk| hunk.mark.bytes(&text)).collect()
+    };
+    let mut restored = new.to_string();
+    for (hunk, region) in hunks.iter().zip(&regions).rev() {
+        let Restoration { range, text } =
+            restoration(old, &hunk.base, &StringText::new(restored.as_str()), region);
+        restored.replace_range(range, &text);
+    }
+    restored
+}
+
+/// `line_diff` と同じ数え方の行の並びをつなぐ（`end` なら最後の行のあとに改行）
+fn joined(lines: &[String], end: bool) -> String {
+    let mut text = lines.join("\n");
+    if end && !lines.is_empty() {
+        text.push('\n');
+    }
+    text
+}
+
+/// 行の頭か（テキストの頭も）
+fn is_line_start(text: &str, at: usize) -> bool {
+    at == 0 || text.as_bytes().get(at - 1) == Some(&b'\n')
+}
+
+/// 印の範囲を行の途中へずらしたもの（頭を +1、終わりを −1。行の頭やテキストの終わりに着くなら、ずらさない）
+fn shifted_inside(text: &str, region: &Range<usize>) -> Range<usize> {
+    let start = region.start + 1;
+    if region.is_empty() {
+        return if start < text.len() && !is_line_start(text, start) {
+            start..start
+        } else {
+            region.clone()
+        };
+    }
+    let start = if start < region.end && !is_line_start(text, start) {
+        start
+    } else {
+        region.start
+    };
+    let end = region.end - 1;
+    let end = if end > start && !is_line_start(text, end) {
+        end
+    } else {
+        region.end
+    };
+    start..end
+}
+
+proptest! {
+    /// 法則: 計算した印のまとまりを後ろから順に戻すと、ちょうど比べる相手になる（改行で終わらない・CR を含む・
+    /// 複数バイトの文字を含むテキストも）
+    #[test]
+    fn restoring_every_hunk_gives_the_base(old in "[aあ\r\n]{0,12}", new in "[aあ\r\n]{0,12}") {
+        let hunks = marks(&old, &new, None).hunks;
+        prop_assert_eq!(restore_all(&old, &new, &hunks), old);
+    }
+
+    /// 少しだけ編集した 2 つのテキスト（最後の改行の有無も変える）でも、法則が成り立つ
+    #[test]
+    fn restoring_every_hunk_of_a_few_edits_gives_the_base(
+        lines in proptest::collection::vec("[abc]{0,2}", 0..12),
+        edits in proptest::collection::vec((0usize..16, 0u8..3, "[abcx]{0,2}"), 0..4),
+        old_end in proptest::bool::ANY,
+        new_end in proptest::bool::ANY,
+    ) {
+        let old = joined(&lines, old_end);
+        let new = joined(&edited(&lines, &edits), new_end);
+        let hunks = marks(&old, &new, None).hunks;
+        prop_assert_eq!(restore_all(&old, &new, &hunks), old);
+    }
+
+    /// 上限の時刻を過ぎた粗い差分の印でも、法則が成り立つ
+    #[test]
+    fn restoring_every_coarse_hunk_gives_the_base(
+        lines in proptest::collection::vec("[abc]{0,2}", 0..24),
+        edits in proptest::collection::vec((0usize..32, 0u8..3, "[abcx]{0,2}"), 0..8),
+        old_end in proptest::bool::ANY,
+        new_end in proptest::bool::ANY,
+    ) {
+        let old = joined(&lines, old_end);
+        let new = joined(&edited(&lines, &edits), new_end);
+        let hunks = marks(&old, &new, Some(Instant::now())).hunks;
+        prop_assert_eq!(restore_all(&old, &new, &hunks), old);
+    }
+
+    /// 行の途中へずらした範囲（頭を +1、終わりを −1）で戻しても、ずらす前と同じ置き換えになり、戻したあとの行の数は
+    /// 「範囲の前の行 + 相手の行 + 範囲の後ろの行」（行がつながらない）
+    #[test]
+    fn a_region_shifted_inside_its_lines_restores_whole_lines(
+        lines in proptest::collection::vec("[ab]{1,2}", 0..10),
+        edits in proptest::collection::vec((0usize..16, 0u8..3, "[abx]{1,2}"), 0..4),
+        old_end in proptest::bool::ANY,
+        new_end in proptest::bool::ANY,
+    ) {
+        let old = joined(&lines, old_end);
+        let new = joined(&edited(&lines, &edits), new_end);
+        let text = StringText::new(new.as_str());
+        for hunk in marks(&old, &new, None).hunks {
+            let region = hunk.mark.bytes(&text);
+            let shifted = shifted_inside(&new, &region);
+            let exact = restoration(&old, &hunk.base, &text, &region);
+            prop_assert_eq!(restoration(&old, &hunk.base, &text, &shifted), exact.clone(), "{:?}", shifted);
+            let mut restored = new.clone();
+            restored.replace_range(exact.range, &exact.text);
+            prop_assert_eq!(
+                line_count(&restored),
+                line_count(&new[..region.start]) + hunk.base.len() + line_count(&new[region.end..]),
+                "{:?} を戻した {:?}",
+                hunk,
+                restored
+            );
+        }
+    }
+}
+
 // 状態機械
 
 const ON_TEXT: ChangeMarksEvent = ChangeMarksEvent::Placed {
@@ -530,11 +881,11 @@ fn read(ticket: u64, len: usize) -> ChangeMarksEvent {
     }
 }
 
-fn computed(generation: u64, marks: Vec<ChangeMark>) -> ChangeMarksEvent {
+fn computed(generation: u64, hunks: Vec<ChangeHunk>) -> ChangeMarksEvent {
     ChangeMarksEvent::Computed {
         generation,
         marked: Marked {
-            marks,
+            hunks,
             precision: Precision::Exact,
         },
     }
@@ -560,10 +911,13 @@ fn computing(tracking: Tracking) -> (ChangeMarks, u64) {
 /// 印を出したところ
 fn marked(tracking: Tracking) -> ChangeMarks {
     let (mut machine, generation) = computing(tracking);
-    let marks = vec![ChangeMark::Added(0..1)];
+    let hunks = vec![ChangeHunk {
+        mark: ChangeMark::Added(0..1),
+        base: 0..0,
+    }];
     assert_eq!(
-        machine.handle(computed(generation, marks.clone())),
-        [ChangeMarksEffect::Show(marks)]
+        machine.handle(computed(generation, hunks.clone())),
+        [ChangeMarksEffect::Show(hunks)]
     );
     assert_eq!(machine.display(), ChangeMarksDisplay::Marked);
     machine
@@ -872,10 +1226,13 @@ fn typing_recomputes_after_the_delay_and_drops_older_results() {
         machine.display(),
         ChangeMarksDisplay::Withheld(Withheld::NotYet)
     );
-    let marks = vec![ChangeMark::Modified(0..1)];
+    let hunks = vec![ChangeHunk {
+        mark: ChangeMark::Modified(0..1),
+        base: 0..1,
+    }];
     assert_eq!(
-        machine.handle(computed(after, marks.clone())),
-        [ChangeMarksEffect::Show(marks)]
+        machine.handle(computed(after, hunks.clone())),
+        [ChangeMarksEffect::Show(hunks)]
     );
 }
 

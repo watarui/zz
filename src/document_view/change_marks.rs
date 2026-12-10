@@ -27,9 +27,9 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{App, Context, Entity, Hsla, Pixels, Point, Task};
 use zz_core::app::change_marks::{
-    BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, RowHalf, Setting, Withheld,
-    anchor_line, change_starts, mark_at_row, marks,
+    BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeHunk, ChangeMark, ChangeMarks,
+    ChangeMarksBodyKind, ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind,
+    RowHalf, Setting, Withheld, anchor_line, change_starts, mark_at_row, marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::transform::line_diff::Precision;
@@ -343,7 +343,7 @@ impl ChangeMarksView {
                 ChangeMarksEffect::Compute { generation, wait } => {
                     self.compute(generation, wait, cx);
                 }
-                ChangeMarksEffect::Show(marks) => self.show(&marks, cx),
+                ChangeMarksEffect::Show(hunks) => self.show(&hunks, cx),
             }
         }
         // 写しは、状態機械が「読めた」の間だけ持つ。持つのは読めた中身を受け取ったとき、放すのは `Clear` と
@@ -489,7 +489,7 @@ impl ChangeMarksView {
                 };
                 log::debug!(
                     "change_marks.computed marks={} ms={} precision={precision}",
-                    marked.marks.len(),
+                    marked.hunks.len(),
                     elapsed.as_millis()
                 );
                 let event = ChangeMarksEvent::Computed { generation, marked };
@@ -499,7 +499,7 @@ impl ChangeMarksView {
     }
 
     /// 左右の帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから。右の帯はレーン `Left`）
-    fn show(&mut self, marks: &[ChangeMark], cx: &mut Context<DocumentView>) {
+    fn show(&mut self, hunks: &[ChangeHunk], cx: &mut Context<DocumentView>) {
         let Strip::Reserved { gutter, ruler } = &self.strip else {
             return;
         };
@@ -508,9 +508,9 @@ impl ChangeMarksView {
         self.palette = palette;
         let (in_gutter, on_ruler): (Vec<_>, Vec<_>) = {
             let text = RopeText(self.editor.read(cx).text());
-            marks
+            hunks
                 .iter()
-                .map(|mark| {
+                .map(|ChangeHunk { mark, .. }| {
                     let (range, color) = (mark.bytes(&text), palette.of(mark));
                     (
                         GutterDecoration::new(range.clone()).with_color(color),
