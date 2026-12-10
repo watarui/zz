@@ -14,6 +14,9 @@
 //!
 //! 期限が来ても書けないとき（Wayland で、zz のウインドウが前にない）は、期限を過ぎたまま待ち、ウインドウが前に来たら
 //! 少し待って読み直し、まだ同じ中身なら消す。終了するときは、zz が写した中身なら（印を取る前でも）消す。
+//!
+//! ログに書くこと（期限を付けた・消した・落とした・待っている）とそのわけも、ここが返す
+//! （[`ClipboardExpiryEffect::Log`]）。Shell は、返ったものをそのまま書き、ほかの依頼から推し量らない。
 
 use std::fmt;
 use std::time::Duration;
@@ -83,6 +86,39 @@ pub enum ClipboardExpiryEffect {
     Clear,
     /// 消したと知らせる
     NotifyCleared,
+    /// ログに書く（起きたことと、そのわけだけ）
+    Log(ClipboardExpiryLog),
+}
+
+/// ログに書く、期限に起きたこと。中身・長さ・印は持たない
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardExpiryLog {
+    /// 印を取って、期限を付けた（写してから [`EXPIRY`] で消す）
+    Set,
+    /// 消した
+    Cleared(ClearCause),
+    /// 期限を付けない・付けた期限を外す（クリップボードには触らない）
+    Dropped(DropCause),
+    /// 期限が来たが、書けない（ウインドウが前にない）。前に来るのを待つ
+    Waiting,
+}
+
+/// 消したわけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearCause {
+    /// 期限が来た
+    Expired,
+    /// 終了する
+    Quitting,
+}
+
+/// 触らないわけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropCause {
+    /// 期限までに（終了するまでに）別のもの（テキストでないものも）が入った
+    Replaced,
+    /// 印を取る時に、テキストでないものが入っていた（書けなかったか、もう別のもの）
+    NoText,
 }
 
 /// クリップボードの期限（ウインドウに 1 つ。タブを閉じても続く）
@@ -127,20 +163,17 @@ impl ClipboardExpiry {
                 }
                 State::Idle | State::Settling | State::Armed(_) => Vec::new(),
             },
-            ClipboardExpiryEvent::Quitting { seen } => {
-                let clears = match self.state {
-                    // 印を取る前でも、zz が今書いたばかりなので消す
-                    State::Settling => true,
-                    State::Armed(mark) | State::Overdue(mark) => seen.mark == Some(mark),
-                    State::Idle => false,
-                };
-                self.state = State::Idle;
-                if clears {
-                    vec![ClipboardExpiryEffect::Clear]
-                } else {
-                    Vec::new()
+            ClipboardExpiryEvent::Quitting { seen } => match std::mem::take(&mut self.state) {
+                State::Idle => Vec::new(),
+                State::Armed(mark) | State::Overdue(mark) if seen.mark != Some(mark) => {
+                    vec![log(ClipboardExpiryLog::Dropped(DropCause::Replaced))]
                 }
-            }
+                // 印を取る前でも、zz が今書いたばかりなので消す
+                State::Settling | State::Armed(_) | State::Overdue(_) => vec![
+                    ClipboardExpiryEffect::Clear,
+                    log(ClipboardExpiryLog::Cleared(ClearCause::Quitting)),
+                ],
+            },
         }
     }
 
@@ -155,7 +188,7 @@ impl ClipboardExpiry {
         match (self.state, seen.mark) {
             (State::Settling, Some(mark)) => {
                 self.state = State::Armed(mark);
-                vec![self.start_timer(REMAINING)]
+                vec![self.start_timer(REMAINING), log(ClipboardExpiryLog::Set)]
             }
             (State::Armed(armed), Some(mark)) if mark == armed => match seen.reach {
                 ClipboardReach::Writable => {
@@ -163,18 +196,23 @@ impl ClipboardExpiry {
                     vec![
                         ClipboardExpiryEffect::Clear,
                         ClipboardExpiryEffect::NotifyCleared,
+                        log(ClipboardExpiryLog::Cleared(ClearCause::Expired)),
                     ]
                 }
                 ClipboardReach::OutOfReach => {
                     self.state = State::Overdue(armed);
-                    Vec::new()
+                    vec![log(ClipboardExpiryLog::Waiting)]
                 }
             },
-            // 印を取る時にテキストでないものが入っている（書けなかったか、もう別のもの）・期限までに別のものが
-            // 入った。どちらも触らない
-            (State::Settling, None) | (State::Armed(_), _) => {
+            // 印を取る時にテキストでないものが入っている（書けなかったか、もう別のもの）。触らない
+            (State::Settling, None) => {
                 self.state = State::Idle;
-                Vec::new()
+                vec![log(ClipboardExpiryLog::Dropped(DropCause::NoText))]
+            }
+            // 期限までに別のもの（テキストでないものも）が入った。触らない
+            (State::Armed(_), _) => {
+                self.state = State::Idle;
+                vec![log(ClipboardExpiryLog::Dropped(DropCause::Replaced))]
             }
             // 頼んでいるタイマーはない（頼んだあとに終了の道を通った・期限を過ぎて待っている）
             (State::Idle | State::Overdue(_), _) => Vec::new(),
@@ -191,13 +229,26 @@ impl ClipboardExpiry {
     }
 }
 
+const fn log(what: ClipboardExpiryLog) -> ClipboardExpiryEffect {
+    ClipboardExpiryEffect::Log(what)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
-    use super::ClipboardExpiryEffect::{Clear, NotifyCleared, StartTimer};
+    use super::ClipboardExpiryEffect::{Clear, Log, NotifyCleared, StartTimer};
     use super::ClipboardExpiryEvent::{Activated, Quitting, TimerFired, Written};
     use super::*;
+
+    /// ログに書くこと
+    const SET: ClipboardExpiryEffect = Log(ClipboardExpiryLog::Set);
+    const EXPIRED: ClipboardExpiryEffect = Log(ClipboardExpiryLog::Cleared(ClearCause::Expired));
+    const CLEARED_ON_QUIT: ClipboardExpiryEffect =
+        Log(ClipboardExpiryLog::Cleared(ClearCause::Quitting));
+    const REPLACED: ClipboardExpiryEffect = Log(ClipboardExpiryLog::Dropped(DropCause::Replaced));
+    const NOT_TEXT: ClipboardExpiryEffect = Log(ClipboardExpiryLog::Dropped(DropCause::NoText));
+    const WAITING: ClipboardExpiryEffect = Log(ClipboardExpiryLog::Waiting);
 
     const fn mark(hash: u64) -> ClipboardMark {
         ClipboardMark::from_hash(hash)
@@ -246,10 +297,13 @@ mod tests {
                 serial: 1,
                 seen: writable(hash)
             }),
-            [StartTimer {
-                serial: 2,
-                after: REMAINING
-            }]
+            [
+                StartTimer {
+                    serial: 2,
+                    after: REMAINING
+                },
+                SET
+            ]
         );
         expiry
     }
@@ -262,7 +316,7 @@ mod tests {
                 serial: 2,
                 seen: out_of_reach(hash)
             }),
-            []
+            [WAITING]
         );
         assert_eq!(expiry.state, State::Overdue(mark(hash)));
         expiry
@@ -280,7 +334,7 @@ mod tests {
                 serial: 2,
                 seen: writable(7)
             }),
-            [Clear, NotifyCleared]
+            [Clear, NotifyCleared, EXPIRED]
         );
         assert!(expiry.is_idle());
     }
@@ -328,7 +382,7 @@ mod tests {
                 serial: 1,
                 seen: NO_TEXT
             }),
-            []
+            [NOT_TEXT]
         );
         assert!(expiry.is_idle());
     }
@@ -340,7 +394,7 @@ mod tests {
             let mut expiry = armed(7);
             assert_eq!(
                 expiry.handle(TimerFired { serial: 2, seen }),
-                [],
+                [REPLACED],
                 "{seen:?}"
             );
             assert!(expiry.is_idle(), "{seen:?}");
@@ -364,7 +418,7 @@ mod tests {
                 serial: 3,
                 seen: writable(7)
             }),
-            [Clear, NotifyCleared]
+            [Clear, NotifyCleared, EXPIRED]
         );
         assert!(expiry.is_idle());
 
@@ -376,7 +430,7 @@ mod tests {
                 serial: 3,
                 seen: out_of_reach(7)
             }),
-            []
+            [WAITING]
         );
         assert_eq!(expiry.state, State::Overdue(mark(7)));
 
@@ -388,7 +442,7 @@ mod tests {
                 serial: 3,
                 seen: writable(8)
             }),
-            []
+            [REPLACED]
         );
         assert!(expiry.is_idle());
     }
@@ -412,16 +466,16 @@ mod tests {
             effects
         };
         for seen in [writable(7), writable(8), NO_TEXT] {
-            assert_eq!(quit(settling(), seen), [Clear], "{seen:?}");
+            assert_eq!(quit(settling(), seen), [Clear, CLEARED_ON_QUIT], "{seen:?}");
             assert_eq!(quit(ClipboardExpiry::default(), seen), [], "{seen:?}");
         }
         for seen in [writable(7), out_of_reach(7)] {
-            assert_eq!(quit(armed(7), seen), [Clear], "{seen:?}");
-            assert_eq!(quit(overdue(7), seen), [Clear], "{seen:?}");
+            assert_eq!(quit(armed(7), seen), [Clear, CLEARED_ON_QUIT], "{seen:?}");
+            assert_eq!(quit(overdue(7), seen), [Clear, CLEARED_ON_QUIT], "{seen:?}");
         }
         for seen in [writable(8), NO_TEXT] {
-            assert_eq!(quit(armed(7), seen), [], "{seen:?}");
-            assert_eq!(quit(overdue(7), seen), [], "{seen:?}");
+            assert_eq!(quit(armed(7), seen), [REPLACED], "{seen:?}");
+            assert_eq!(quit(overdue(7), seen), [REPLACED], "{seen:?}");
         }
     }
 
@@ -462,6 +516,97 @@ mod tests {
         );
         assert!(!event.contains("4242"), "{event}");
         assert!(!format!("{:?}", armed(4242)).contains("4242"));
+    }
+
+    /// 返したもののうち、ログに書くこと
+    fn logs(effects: &[ClipboardExpiryEffect]) -> Vec<ClipboardExpiryLog> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Log(what) => Some(*what),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// ログに書くわけの表: 期限を付けた・消した（なぜ）・落とした（なぜ）・待っている。何も変えないときは書かない
+    #[test]
+    fn each_outcome_carries_its_log_reason() {
+        use ClipboardExpiryLog::{Cleared, Dropped, Set, Waiting};
+        let fire = |serial, seen| TimerFired { serial, seen };
+        let cases = [
+            ("写した", ClipboardExpiry::default(), Written, None),
+            ("写し直した", armed(7), Written, None),
+            ("印を取った", settling(), fire(1, writable(7)), Some(Set)),
+            (
+                "印を取る時にテキストでない",
+                settling(),
+                fire(1, NO_TEXT),
+                Some(Dropped(DropCause::NoText)),
+            ),
+            (
+                "期限で消した",
+                armed(7),
+                fire(2, writable(7)),
+                Some(Cleared(ClearCause::Expired)),
+            ),
+            (
+                "期限に書けない",
+                armed(7),
+                fire(2, out_of_reach(7)),
+                Some(Waiting),
+            ),
+            (
+                "期限までに別のもの",
+                armed(7),
+                fire(2, out_of_reach(8)),
+                Some(Dropped(DropCause::Replaced)),
+            ),
+            (
+                "期限までにテキストでないもの",
+                armed(7),
+                fire(2, NO_TEXT),
+                Some(Dropped(DropCause::Replaced)),
+            ),
+            ("前に来た", overdue(7), Activated, None),
+            ("古いタイマー", armed(7), fire(1, writable(7)), None),
+            (
+                "待っている間のタイマー",
+                overdue(7),
+                fire(2, writable(7)),
+                None,
+            ),
+            (
+                "終了で消した",
+                overdue(7),
+                Quitting {
+                    seen: out_of_reach(7),
+                },
+                Some(Cleared(ClearCause::Quitting)),
+            ),
+            (
+                "印を取る前に終了",
+                settling(),
+                Quitting { seen: NO_TEXT },
+                Some(Cleared(ClearCause::Quitting)),
+            ),
+            (
+                "終了の時に別のもの",
+                armed(7),
+                Quitting { seen: writable(8) },
+                Some(Dropped(DropCause::Replaced)),
+            ),
+            (
+                "何もない時に終了",
+                ClipboardExpiry::default(),
+                Quitting { seen: writable(7) },
+                None,
+            ),
+        ];
+        for (name, mut expiry, event, expected) in cases {
+            let effects = expiry.handle(event);
+            assert_eq!(logs(&effects), Vec::from_iter(expected), "{name}");
+        }
     }
 
     /// 入力の並びの 1 つ。タイマーは、今頼んでいる番号か、勝手な番号で鳴らす
@@ -529,6 +674,9 @@ mod tests {
                 };
                 let effects = expiry.handle(event);
                 let clears = effects.contains(&Clear);
+                let logged = logs(&effects);
+                prop_assert!(logged.len() <= 1, "{:?}", effects);
+                let logged = logged.first().copied();
                 match event {
                     TimerFired { serial, seen } if serial == started => {
                         let expected = matches!(before, State::Armed(armed) if seen.mark == Some(armed))
@@ -548,6 +696,29 @@ mod tests {
                 prop_assert_eq!(effects.contains(&NotifyCleared), clears && !matches!(event, Quitting { .. }));
                 if clears {
                     prop_assert!(expiry.is_idle());
+                }
+                // (e) ログのわけは、したことと合う: 消したら消したわけ（終了か期限か）・期限を付けたら残りの時間の
+                // タイマーと一緒に・待つのは期限に書けなかった時・落としたら何も消さずに何もない状態へ
+                match logged {
+                    Some(ClipboardExpiryLog::Cleared(cause)) => {
+                        prop_assert!(clears);
+                        prop_assert_eq!(cause == ClearCause::Quitting, matches!(event, Quitting { .. }));
+                    }
+                    Some(ClipboardExpiryLog::Set) => prop_assert!(
+                        effects.iter().any(|effect| matches!(effect, StartTimer { after, .. } if *after == REMAINING)),
+                        "{:?}", effects
+                    ),
+                    Some(ClipboardExpiryLog::Waiting) => prop_assert!(
+                        matches!((before, expiry.state), (State::Armed(_), State::Overdue(_))),
+                        "{:?} {:?}", before, expiry.state
+                    ),
+                    Some(ClipboardExpiryLog::Dropped(_)) => {
+                        prop_assert!(!clears && expiry.is_idle() && before != State::Idle, "{:?}", before);
+                    }
+                    None => prop_assert!(
+                        (!clears && expiry.state == before) || matches!(event, Written | Activated),
+                        "{:?} {:?} {:?}", before, event, effects
+                    ),
                 }
                 for effect in &effects {
                     if let StartTimer { serial, after } = *effect {
