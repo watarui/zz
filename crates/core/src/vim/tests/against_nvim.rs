@@ -44,8 +44,8 @@
 //!   （`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
 //! - Neovim だけの既定のキーの割り当て（`gr*` `[d` など。Visual の `*` `#` は zz にもある）。zz に入れた Visual Line の
 //!   `@` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
-//! - 置いたカーソルのキー（`Q` `gQ` `Ctrl-L` `]C` `[C`）: Neovim 0.13 から。0.12 の `Q` はマクロを再生し、`gQ` は Ex
-//!   モードに入るので、比べても意味がない（確かめるのは `vim/tests/placed_cursors.rs`）
+//! - 置いたカーソルのキー（`Q` `gQ` `Ctrl-L` `]C` `[C`。Neovim 0.13 から）: まだ作らない（確かめるのは
+//!   `vim/tests/placed_cursors.rs`）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //! - `gs`: Neovim は回数の秒だけ待つキー。zz は 2 文字で跳ぶ（跳ぶ先は画面に見えている所で決まるので、比べても
@@ -583,7 +583,7 @@ fn visual_command(rng: &mut Rng) -> String {
 }
 
 /// マクロを記録して `@q` `@@` で再生する（Visual Line の `@` は Neovim の既定の割り当てで Vim にないもののうち、
-/// zz に入れたもの。選んだ行ごと）。`Q` は作らない（Neovim 0.12 はマクロを再生し、0.13 と zz はカーソルを置く）
+/// zz に入れたもの。選んだ行ごと）。`Q` は作らない（置いたカーソルのキーは、まだ作らない: モジュールの頭の注）
 fn macro_command(rng: &mut Rng) -> String {
     let record = format!("qq{}q", rng.pick(MACROS));
     let play = if rng.chance(50) {
