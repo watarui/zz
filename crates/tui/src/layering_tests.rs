@@ -1,14 +1,18 @@
 //! ターミナル版のモジュールの層（依存の向き）を、ソースを読んで確かめる（Core と GUI の層のテストと同じ読み方:
 //! `zz_core::layering`）。
 //!
-//! 純粋なモジュール（[`PURE`]）は IO も時計も持たない: 外界（ファイル・プロセス・環境変数・時計）と端末の入出力・
-//! 描画のライブラリを名指しせず（[`FORBIDDEN`]）、`crate::…` では純粋なモジュールだけを使う。描くモジュール
-//! （[`DRAW`]）も同じだが、描画のライブラリのうちセルに書く所（[`DRAWING`]）だけは名指ししてよく、`crate::…` では
-//! 絵（[`PICTURES`]）だけを使う（端末の出力・アプリの状態には触らず、絵を書き写すだけ）。外界に触るのは Shell の
-//! モジュール（[`SHELL`]）と、crate の根の `main.rs`（ここでは見ない）。
+//! 純粋なモジュール（[`PURE`]）は IO も時計も持たない: 外界（ファイル・入出力・ネットワーク・プロセス・スレッド・
+//! 環境変数・時計・OS ごとの口・シグナル）と端末・描画のライブラリを名指しせず（[`FORBIDDEN`]。端末のライブラリの
+//! うちキーのイベントの型（[`KEY_EVENTS`]）だけはよいが、イベントを待つ・読む口（[`NEVER`]）は使わない）、ファイルを
+//! 調べるパスのメソッド（[`FILE_METHODS`]）と標準出力・標準エラーに書くマクロ（[`PRINTING`]）も使わず、`crate::…`
+//! （`super::…` で crate の根から指すものも）では純粋なモジュールだけを使う。描くモジュール（[`DRAW`]）も同じだが、
+//! 描画のライブラリのうちセルに書く所（[`DRAWING`]）だけは名指ししてよく、この crate では絵（[`PICTURES`]）だけを
+//! 使う（端末の出力・アプリの状態には触らず、絵を書き写すだけ）。外界に触るのは Shell のモジュール（[`SHELL`]）と
+//! crate の根の `main.rs` で、`main.rs` が使うこの crate のモジュールは Shell のものだけ。
 //!
-//! 見るのは製品のコードだけ（`#[cfg(test)]` を付けたテストのコードは除く）。モジュールのファイルは `mod name;` の
-//! 宣言をたどって集める。
+//! `use std::path;` のようにモジュールを取り込んでから `path::absolute` と書いたものは、取り込んだパスにつないで
+//! 読む。見るのは製品のコードだけ（`#[cfg(test)]` を付けたテストのコードは除く）。モジュールのファイルは
+//! `mod name;` の宣言をたどって集める。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,21 +39,50 @@ const DRAWING: &[&[&str]] = &[
     &["ratatui", "widgets"],
 ];
 
-/// 純粋なモジュールが名指ししないもの（パスの頭）: ファイル・プロセス・環境変数・時計、端末の入出力、描画
+/// 純粋なモジュールが名指ししないもの（パスの頭）: ファイル・入出力・ネットワーク・プロセス・スレッド・環境変数・
+/// 時計・OS ごとの口・カレントフォルダから見たパス、シグナル、端末と描画のライブラリ
 const FORBIDDEN: &[&[&str]] = &[
     &["std", "fs"],
+    &["std", "io"],
+    &["std", "net"],
     &["std", "process"],
+    &["std", "thread"],
     &["std", "env"],
+    &["std", "os"],
+    &["std", "path", "absolute"],
     &["std", "time", "Instant"],
     &["std", "time", "SystemTime"],
-    &["crossterm", "terminal"],
-    &["crossterm", "execute"],
-    &["crossterm", "queue"],
-    &["crossterm", "cursor"],
-    &["crossterm", "event", "poll"],
-    &["crossterm", "event", "read"],
+    &["signal_hook"],
+    &["crossterm"],
     &["ratatui"],
 ];
+
+/// 純粋なモジュールが名指ししてよい、端末のライブラリの所: キーのイベントの型（写すだけ）
+const KEY_EVENTS: &[&[&str]] = &[&["crossterm", "event"]];
+
+/// 許した所の中でも、どのモジュールも名指ししないもの: イベントを待つ・読む口
+const NEVER: &[&[&str]] = &[
+    &["crossterm", "event", "poll"],
+    &["crossterm", "event", "read"],
+    &["crossterm", "event", "EventStream"],
+];
+
+/// ファイルを調べるパスのメソッド（`.exists()` のように呼ぶ）
+const FILE_METHODS: &[&str] = &[
+    "exists",
+    "try_exists",
+    "metadata",
+    "symlink_metadata",
+    "canonicalize",
+    "read_dir",
+    "read_link",
+    "is_file",
+    "is_dir",
+    "is_symlink",
+];
+
+/// 標準出力・標準エラーに書くマクロ
+const PRINTING: &[&str] = &["print", "println", "eprint", "eprintln", "dbg"];
 
 fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -80,20 +113,92 @@ fn files_of(module: &str) -> Vec<PathBuf> {
     files
 }
 
-/// コードのうち、名指ししないものを名指しした所（`行: パス`）。`allowed` の頭で始まるものは除く
+/// `segments` が `head` で始まるか
+fn starts_with(segments: &[String], head: &[&str]) -> bool {
+    head.len() <= segments.len() && head.iter().zip(segments).all(|(a, b)| a == b)
+}
+
+/// コードに書いたパスを、取り込んだモジュールにつないだもの（`use std::path;` のあとの `path::absolute` は
+/// `std::path::absolute`）。つなげないものはそのまま
+fn resolved_paths(code: &str) -> Vec<(usize, Vec<String>)> {
+    let found = paths(code);
+    found
+        .iter()
+        .map(|path| {
+            let imported = found.iter().find(|other| {
+                other.segments.len() >= 2
+                    && other.line != path.line
+                    && path.segments.len() >= 2
+                    && other
+                        .alias
+                        .as_ref()
+                        .or(other.segments.last())
+                        .is_some_and(|local| *local == path.segments[0])
+            });
+            let segments = match imported {
+                Some(imported) => imported
+                    .segments
+                    .iter()
+                    .chain(&path.segments[1..])
+                    .cloned()
+                    .collect(),
+                None => path.segments.clone(),
+            };
+            (path.line, segments)
+        })
+        .collect()
+}
+
+/// コードのうち、名指ししないものを名指しした所（`行: パス`）。`allowed` の頭で始まるものは除く（[`NEVER`] は除かない）
 fn forbidden_paths(code: &str, allowed: &[&[&str]]) -> Vec<String> {
-    let starts_with = |segments: &[String], head: &[&str]| {
-        head.len() <= segments.len() && head.iter().zip(segments).all(|(a, b)| a == b)
-    };
+    resolved_paths(code)
+        .into_iter()
+        .filter(|(_, segments)| {
+            let forbidden = FORBIDDEN.iter().any(|head| starts_with(segments, head))
+                && !allowed.iter().any(|head| starts_with(segments, head));
+            forbidden || NEVER.iter().any(|head| starts_with(segments, head))
+        })
+        .map(|(line, segments)| format!("{line}: {}", segments.join("::")))
+        .collect()
+}
+
+/// コードのうち、ファイルを調べるメソッド（[`FILE_METHODS`]）と書くマクロ（[`PRINTING`]）を使った所（`行: 名前`）
+fn forbidden_calls(code: &str) -> Vec<String> {
+    let line_of = |at: usize| code[..at].matches('\n').count() + 1;
+    let mut found = Vec::new();
+    for method in FILE_METHODS {
+        for (at, _) in code.match_indices(&format!(".{method}(")) {
+            found.push((line_of(at), format!(".{method}()")));
+        }
+    }
+    for name in PRINTING {
+        let call = format!("{name}!");
+        for (at, _) in code.match_indices(&call) {
+            let before = code[..at].chars().next_back();
+            if !before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                found.push((line_of(at), call.clone()));
+            }
+        }
+    }
+    found.sort();
+    found
+        .into_iter()
+        .map(|(line, name)| format!("{line}: {name}"))
+        .collect()
+}
+
+/// `super::…` で crate の根から指したモジュール（`行, 名前`）。`depth` はファイルの、crate の根からの深さ
+/// （`app.rs` は 0、`app/x.rs` は 1）。自分のモジュールの中を指すものは数えない
+fn super_references(code: &str, depth: usize) -> Vec<(usize, String)> {
     paths(code)
         .into_iter()
-        .filter(|path| {
-            FORBIDDEN
-                .iter()
-                .any(|head| starts_with(&path.segments, head))
-                && !allowed.iter().any(|head| starts_with(&path.segments, head))
+        .filter_map(|path| {
+            let ups = path.segments.iter().take_while(|s| *s == "super").count();
+            (ups > depth)
+                .then(|| path.segments.get(ups).cloned())
+                .flatten()
+                .map(|name| (path.line, name))
         })
-        .map(|path| format!("{}: {}", path.line, path.segments.join("::")))
         .collect()
 }
 
@@ -114,11 +219,16 @@ fn violations(modules: &[&str], allowed: &[&[&str]], uses: &[&str]) -> (Vec<Stri
             violations.extend(
                 forbidden_paths(&code, allowed)
                     .into_iter()
+                    .chain(forbidden_calls(&code))
                     .map(|found| format!("{name}:{found}")),
             );
+            let depth = file.strip_prefix(src()).map_or(0, |relative| {
+                relative.components().count().saturating_sub(1)
+            });
             violations.extend(
                 crate_references(&code)
                     .into_iter()
+                    .chain(super_references(&code, depth))
                     .filter(|(_, used)| !uses.contains(&used.as_str()))
                     .map(|(line, used)| format!("{name}:{line}: {module} → {used}")),
             );
@@ -146,7 +256,7 @@ fn every_module_is_in_one_layer() {
 
 #[test]
 fn pure_modules_do_not_reach_the_outside() {
-    let (violations, checked) = violations(PURE, &[], PURE);
+    let (violations, checked) = violations(PURE, KEY_EVENTS, PURE);
     assert!(checked > 10, "パスを拾えていない（{checked} 件）");
     assert!(
         violations.is_empty(),
@@ -184,8 +294,9 @@ mod tests {
 }
 "#;
     let code = without_test_items(&code_only(source));
+    // 純粋なモジュールには、キーのイベントの型だけを許す
     assert_eq!(
-        forbidden_paths(&code, &[]),
+        forbidden_paths(&code, KEY_EVENTS),
         [
             "2: std::fs",
             "3: crossterm::event::poll",
@@ -193,11 +304,12 @@ mod tests {
             "8: ratatui::layout::Rect::default",
         ]
     );
-    // 描くモジュールには、セルに書く所だけを許す
+    // 描くモジュールには、セルに書く所だけを許す（端末のライブラリは名指ししない）
     assert_eq!(
         forbidden_paths(&code, DRAWING),
         [
             "2: std::fs",
+            "3: crossterm::event::KeyEvent",
             "3: crossterm::event::poll",
             "7: std::env::var"
         ]
@@ -206,5 +318,76 @@ mod tests {
     assert_eq!(
         forbidden_paths(&code_only(terminal), DRAWING),
         ["1: ratatui::Terminal::new"]
+    );
+}
+
+/// 取り込んだモジュールから書いたもの（別名も）・許した所の中の待つ口・ファイルを調べるメソッド・書くマクロ・
+/// `super::` で crate の根から指したモジュールも拾う
+#[test]
+fn the_watch_follows_imports_methods_macros_and_super() {
+    let source = r#"
+use std::io;
+use std::path;
+use std::thread as t;
+use crossterm::event::{KeyEvent, EventStream};
+fn f(p: &std::path::Path) {
+    io::stdout();
+    path::absolute(p);
+    t::spawn(|| {});
+    std::os::unix::fs::symlink(p, p);
+    signal_hook::flag::register(1, a);
+    crossterm::style::Print("x");
+    p.exists();
+    println!("{}", 1);
+    super::host::OsHost;
+}
+"#;
+    let code = without_test_items(&code_only(source));
+    assert_eq!(
+        forbidden_paths(&code, KEY_EVENTS),
+        [
+            "2: std::io",
+            "4: std::thread",
+            "5: crossterm::event::EventStream",
+            "7: std::io::stdout",
+            "8: std::path::absolute",
+            "9: std::thread::spawn",
+            "10: std::os::unix::fs::symlink",
+            "11: signal_hook::flag::register",
+            "12: crossterm::style::Print",
+        ]
+    );
+    assert_eq!(forbidden_calls(&code), ["13: .exists()", "14: println!"]);
+    assert_eq!(super_references(&code, 0), [(15, "host".to_owned())]);
+    assert_eq!(super_references(&code, 1), []);
+}
+
+/// crate の根（`main.rs`）が使うこの crate のモジュールは、Shell のものだけ（状態機械・絵を飛ばして使わない）
+#[test]
+fn the_crate_root_only_starts_the_shell() {
+    let code = production_code(&src().join("main.rs"));
+    let declared = declared_modules(&code);
+    let used: Vec<(usize, String)> = paths(&code)
+        .into_iter()
+        .filter_map(|path| {
+            let segments = match path.segments.first() {
+                Some(head) if head == "crate" => &path.segments[1..],
+                _ => &path.segments[..],
+            };
+            (segments.len() >= 2 && declared.contains(&segments[0]))
+                .then(|| (path.line, segments[0].clone()))
+        })
+        .collect();
+    assert!(
+        !used.is_empty(),
+        "main.rs のモジュールの使い方を拾えていない"
+    );
+    let outside: Vec<_> = used
+        .iter()
+        .filter(|(_, module)| !SHELL.contains(&module.as_str()))
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "main.rs は Shell のモジュールだけを使う: {outside:?}"
     );
 }
