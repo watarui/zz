@@ -70,12 +70,30 @@ pub fn for_detection(path: &Path) -> Option<String> {
 
 /// パスが `languages` の機微な定義に当たるか。相対パスは絶対パスにしてから当てる（[`for_detection`]）。
 /// 絶対パスにできなければ、当たるかが分からないので、機微な定義が 1 つでもあれば当たるとみなす（名前を伏せる
-/// 側に倒す。そのパスのファイルは、どのみち読めない）
+/// 側に倒す。そのパスのファイルは、どのみち読めない）。字面で当たらなければ、シンボリックリンクを解いたパスでも
+/// 当てる（[`resolved`]。機微な定義がなければ解かない）
 pub fn matches_sensitive(languages: &Languages, path: &Path) -> bool {
-    match for_detection(path) {
-        Some(path) => languages.detect_path(&path).is_sensitive(),
-        None => languages.all().iter().any(Language::is_sensitive),
+    if !languages.all().iter().any(Language::is_sensitive) {
+        return false;
     }
+    let Some(written) = for_detection(path) else {
+        return true;
+    };
+    languages.detect_path(&written).is_sensitive()
+        || resolved(path).is_some_and(|real| languages.detect_path(&real).is_sensitive())
+}
+
+/// シンボリックリンクを解いたパス（`/` 区切りの字。`std::fs::canonicalize`）。解けなければ（無いファイル・読む
+/// 許しのないフォルダ）`None` で、字面だけで当てる。
+///
+/// ファイルシステムに問うので、ファイルを開く・読む・保存する所（どのみちそのファイルに触る）と、その行のログと、
+/// 引数の判定だけで使う（機微な定義があって、字面で当たらないときだけ）。設定を読み直す・タブを戻すたびの引き
+/// 直しでは使わない（開いているタブの数だけ問い、遅いネットワークのフォルダで止まらないよう）。開いたときに付いた
+/// 守りは下がらない（`zz_core::app::document` の `detected_sensitive`）
+pub fn resolved(path: &Path) -> Option<String> {
+    std::fs::canonicalize(path)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// 見せるためのパス（ホームフォルダの下なら `~/…` に縮める）
@@ -127,6 +145,31 @@ mod tests {
         assert!(matches_sensitive(&languages, Path::new("/w/a.zzsecret")));
         assert!(!matches_sensitive(&languages, Path::new("/w/a.txt")));
         assert!(!matches_sensitive(&languages, Path::new("a.txt")));
+    }
+
+    /// 字面で当たらなくても、シンボリックリンクを解いたパスが機微な定義に当たれば機微。無いファイル（解けない）は
+    /// 字面だけで当て、止まらない
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_sensitive_file_counts_as_sensitive() {
+        let dir = std::env::temp_dir().join(format!("zz-paths-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("real.zzsecret"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("real.zzsecret"), dir.join("link.txt")).unwrap();
+        std::fs::write(dir.join("plain.txt"), "x").unwrap();
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+            )
+            .unwrap(),
+        );
+        assert!(matches_sensitive(&languages, &dir.join("link.txt")));
+        assert!(!matches_sensitive(&languages, &dir.join("plain.txt")));
+        assert!(!matches_sensitive(&languages, &dir.join("gone.txt")));
+        assert_eq!(resolved(&dir.join("gone.txt")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
