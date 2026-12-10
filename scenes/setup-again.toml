@@ -1,0 +1,51 @@
+# 初期設定をパレットから開き直す（cargo xtask shot setup-again）。設定ファイルがある起動では自動では出ない。
+# 低いウインドウ・暗いテーマ・Vim のキーで、今の値の行に印が付いて始まることを見る
+about = "設定ファイルのある起動（暗いテーマ・Vim のキー・低いウインドウ）では、初期設定は自動では出ない。コマンドパレットで setup と打って選ぶと 1 つ目（言語。English の行に印）が出る。Enter で 2 つ目（キー。Vim keys の行に印が付き、その行を選んでいる）。Esc で閉じると、ステータスバーに「Setup closed. …」が出て、モードの表示は NORMAL のまま"
+size = [900, 420]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+appearance = "dark"
+'''
+
+[[step]]
+no_log = "setup.started"
+
+[[step]]
+shot = "no-setup-at-launch"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "setup"
+
+[[step]]
+shot = "command"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+wait_log = "setup.started by=command"
+
+[[step]]
+shot = "language"
+
+[[step]]
+keys = "<CR>"
+
+[[step]]
+shot = "keys"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "setup.finished by=dismissed chosen=1 written=1"
+
+[[step]]
+shot = "closed"
