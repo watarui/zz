@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 
 /// 対訳表。`{}` の数（`{0}` のような番号でもよい）は英語と合わせる
 pub(super) const TABLE: &[(&str, &str)] = &[
+    (" · {} = unknown value", "· {} = 知らない値"),
+    (" · {} = {}", "· {} = {}"),
+    (" · {} is not {}", "· {} は {} でない"),
     ("\"name\" is missing", "\"name\" がありません"),
     (
         "\"{}\" cannot be represented in {}",
@@ -300,6 +303,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Cannot compare: the tab has not been saved",
         "保存していないので比べられません",
+    ),
+    (
+        "Cannot count columns: {} is not in {}",
+        "桁を数えられない: {} は {} にない",
     ),
     ("Cannot create {}: {}", "{} を作れません: {}"),
     ("Cannot delete the recording: {}", "記録を消せません: {}"),
@@ -1187,6 +1194,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "コードは行のコメントで足りる。囲むコメントは足せる（行ごとに囲み、外す）",
     ),
     ("Line ending for saving", "保存する改行コード"),
+    (
+        "Line too long to read as a record",
+        "行が長すぎて、レコードとして読めない",
+    ),
     (
         "Line width for gq and gw (0 means 79)",
         "gq と gw で整形する幅（0 なら 79）",
@@ -2454,6 +2465,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Unknown encoding", "文字コードが分かりません"),
     ("Unknown key \"{}\"", "知らないキー \"{}\""),
+    ("Unknown record kind", "知らない種類の行"),
     ("Unmodified", "変更なし"),
     ("Unnamed register", "名前のないレジスタ"),
     (
@@ -2800,6 +2812,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`zf` で行を畳んで画面の 1 行にし、`zo` `zc` で開く・閉じる（ほかに `za` `zR` `zM` など）",
     ),
     ("aligned with Vim", "Vim に寄せた"),
+    ("col {} · length {} / {}", "{} 桁目 · 長さ {} / {}"),
     (
         "config.toml: {} (line {}, column {})",
         "config.toml: {} (line {}, column {})",
@@ -2882,8 +2895,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("{}", "{}"),
     ("{} (HEAD)", "{}（HEAD）"),
+    ("{} (leap years only)", "{}（うるう年だけ）"),
     ("{} (mixed)", "{}（混在）"),
     ("{} (saved)", "{}（保存済み）"),
+    ("{} ({} in a leap year)", "{}（うるう年は {}）"),
     ("{} ({})", "{}（{}）"),
     ("{} / {} rows", "{} / {} 行"),
     ("{} cells", "{} セル"),
@@ -2914,6 +2929,17 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "保存していない変更のあるタブが {} 個あります。閉じますか？",
     ),
     ("{} · {}", "{}・{}"),
+    (
+        "{} › (unnamed) · col {} (1)",
+        "{} › （名前のない所）· {} 桁（1）",
+    ),
+    (
+        "{} › (unnamed) · cols {}–{} ({})",
+        "{} › （名前のない所）· {}–{} 桁（{}）",
+    ),
+    ("{} › End of record", "{} › 行の終わり"),
+    ("{} › {} · col {} (1)", "{} › {} · {} 桁（1）"),
+    ("{} › {} · cols {}–{} ({})", "{} › {} · {}–{} 桁（{}）"),
     ("{}+ matches", "{} 件以上"),
     ("{}: {}", "{}: {}"),
     ("{}: {} listed, {} not used", "{}: 一覧 {}、うち 0 回 {}"),

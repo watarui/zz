@@ -454,6 +454,8 @@ pub const FEATURES: &[&str] = &[
     "recent",
     // 入力の記録（始める・止める・書き出す）
     "recording",
+    // 固定長のレコードのバー（見張るか。項目の名前・値は出さない）
+    "records",
     // 選択
     "selection",
     // セッション（読む・書く・片付け）

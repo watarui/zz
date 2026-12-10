@@ -439,6 +439,8 @@ impl DocumentView {
             &self.document,
             cx,
         );
+        // レコードのバーも、言語と本文の種類が決まってから
+        self.records.place(self.document.language(), &self.body, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

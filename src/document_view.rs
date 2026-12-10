@@ -61,6 +61,7 @@ mod multi_cursor;
 mod notices;
 mod preview;
 mod recording_parts;
+mod records;
 mod reformat;
 mod saving;
 #[cfg(feature = "scene-player")]
@@ -236,6 +237,8 @@ pub struct DocumentView {
     invisibles: InvisibleMarks,
     /// 行番号の左の帯に出す変更箇所の印
     change_marks: ChangeMarksView,
+    /// 固定長のレコードの言語のタブで、本文の下に出すレコードのバー
+    records: records::RecordsView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
@@ -409,6 +412,7 @@ impl DocumentView {
                 state.read(cx).text().len(),
                 cx,
             ),
+            records: records::RecordsView::new(state.clone()),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
             notices: Notices::default(),
@@ -847,6 +851,7 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
+        let records_bar = self.records.render_bar(self.shown_cursor(cx), cx);
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
         let body_area = v_flex()
@@ -875,6 +880,7 @@ impl Render for DocumentView {
             .children(filter_bar)
             .children(sort_bar)
             .child(body_area)
+            .children(records_bar)
             .children(status_bar)
             .children(ex_bar)
     }

@@ -1,0 +1,224 @@
+# 固定長のレコードのバー（cargo xtask shot records-readout）。作り話の定義を設定フォルダの syntax/ に置き、作り話の
+# 8 行（幅 40。5 行目は短く、6 行目ははみ出す）を開いて、カーソルを項目から項目へ動かしながら本文の下のバーを撮る。
+# 行末の空白も中身なので、本文は "\r" で終わる行で書いた（行末が空白にならず、改行は CRLF になる）。明るいテーマで
+# 撮り、狭いウインドウの絵を 1 枚撮ってから、暗いテーマに替えて同じ所を撮る
+about = "本文の下（ステータスバーの上）に、カーソルの項目の案内のバーが出る。左は「種類 › 項目 · 桁（桁数）」と値で、values の意味（4 行目の Type の A = Add）・format の読める形（1 行目の Date の 1207 = 12/07、4 行目の Amount の 000000012345 = 123.45、2 行目の Posted の 6341 = 12/07 とうるう年の 12/06、3 行目の 6366 = うるう年にしかない 12/31）を添える。名前のない所（4 行目の 12–18 桁）は (unnamed)、width より先（6 行目のはみ出した +++）は End of record、知らない種類の行（99 の行）は Unknown record kind を注意の色で出す。右は「カーソルの桁 · 長さ 行の長さ / width」で、長さが width と違う行（5 行目の短い行・6 行目）は注意の色になり、知らない種類の行にも出る。狭いウインドウでは、左だけが折り返さずに切り詰められ、右は全部見える。暗いテーマでも、バーはステータスバーと同じ地の色で、文が読める"
+size = [760, 300]
+open = ["sample.rec"]
+never_log = ["Posted", "Leap day batch", "123.45"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rec"
+text = """
+011207Sample readout                    \r
+036341First batch                       \r
+036366Leap day batch                    \r
+02AK0000001       000000012345見本　ｱｲ  \r
+02CK0000002       0000\r
+02DK0000003       000000067800Item C    +++\r
+99Not a record kind of this layout      \r
+09000005                                \r
+"""
+
+[[syntax]]
+name = "sample-records.toml"
+text = '''
+name = "Sample Records"
+extensions = ["rec"]
+
+[records]
+width = 40
+encoding = "Shift_JIS"
+line_ending = "CRLF"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Batch"
+when = [{ at = 1, len = 2, is = ["03"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Posted", at = 3, len = 4, format = "YDDD" },
+  { name = "Note", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Amount", at = 19, len = 12, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 31, len = 10 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+]
+'''
+
+# レコードの言語で開くと、バーを見張り始める（名前は書かない）
+[[step]]
+log = "records.watching on=true"
+
+# 日付（MMDD）
+[[step]]
+keys = "1G3|"
+
+[[step]]
+shot = "light-date"
+
+# YDDD（うるう年で月日が変わる日）
+[[step]]
+keys = "2G4|"
+
+[[step]]
+shot = "light-year-day"
+
+# YDDD の 366 日目（うるう年にしかない日）
+[[step]]
+keys = "3G4|"
+
+[[step]]
+shot = "light-day-366"
+
+# values の意味
+[[step]]
+keys = "4G3|"
+
+[[step]]
+shot = "light-values"
+
+# decimal2
+[[step]]
+keys = "4G25|"
+
+[[step]]
+shot = "light-decimal2"
+
+# 名前のない所
+[[step]]
+keys = "4G15|"
+
+[[step]]
+shot = "light-unnamed"
+
+# 短い行（最後の字は金額の項目の途中。値は読めないので出さない）
+[[step]]
+keys = "5G$"
+
+[[step]]
+shot = "light-short"
+
+# width より先（はみ出した行の最後の字）
+[[step]]
+keys = "6G$"
+
+[[step]]
+shot = "light-past-width"
+
+# 知らない種類の行
+[[step]]
+keys = "7G5|"
+
+[[step]]
+shot = "light-unknown-kind"
+
+# 狭いウインドウ（左の案内がいちばん長い所で）
+[[step]]
+keys = "2G4|"
+
+[[step]]
+resize = [420, 300]
+after = 300
+
+[[step]]
+shot = "light-narrow"
+
+[[step]]
+resize = [760, 300]
+after = 300
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+keys = "1G3|"
+
+[[step]]
+shot = "dark-date"
+
+[[step]]
+keys = "2G4|"
+
+[[step]]
+shot = "dark-year-day"
+
+[[step]]
+keys = "3G4|"
+
+[[step]]
+shot = "dark-day-366"
+
+[[step]]
+keys = "4G3|"
+
+[[step]]
+shot = "dark-values"
+
+[[step]]
+keys = "4G25|"
+
+[[step]]
+shot = "dark-decimal2"
+
+[[step]]
+keys = "4G15|"
+
+[[step]]
+shot = "dark-unnamed"
+
+[[step]]
+keys = "5G$"
+
+[[step]]
+shot = "dark-short"
+
+[[step]]
+keys = "6G$"
+
+[[step]]
+shot = "dark-past-width"
+
+[[step]]
+keys = "7G5|"
+
+[[step]]
+shot = "dark-unknown-kind"
