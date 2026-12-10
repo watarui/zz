@@ -22,9 +22,8 @@
 //! つかんでおく。
 //! - 書くのは自分の持ち分にだけ。`lock` を使えないファイルシステムでは、`lock` を置かない持ち分にする（ほかの zz
 //!   は触らない。起動のときの片付けが古いものとして消さないよう、書き出すたびにフォルダの更新時刻を今にする）
-//! - 戻すときは、指された本文を自分の持ち分へハードリンクしてから使う（ほかの zz が元の名前を消しても中身は残る。
-//!   リンクできなければ写す）。
-//!   リンクする前に消されていたら（ほかの zz が新しいセッションを書いた）、`session.json` を読み直す
+//! - 戻すときは、指された本文の先頭だけをその場で読む（前の起動の持ち分を指したまま。書き出す `session.json` が
+//!   指し続ける間は消さない）
 //! - 消すのは、自分の持ち分のうち今書いた `session.json` が指さないものと、`lock` をつかめた（持ち主が終わった）
 //!   持ち分のうち今書いた `session.json` が指さないものだけ。`lock` のない持ち分（作っている途中かもしれない）には
 //!   触らない
@@ -57,14 +56,14 @@ use zz_core::syntax::Languages;
 
 use super::{
     BROKEN_FOLDER, Broken, FILE_NAME, HEAD_BYTES, HOLDER_LOCK, Holder, Ledger, Session,
-    SessionText, TEXT_FOLDER, TextFile, TextRef, Written, broken_path, format_id, keep_broken,
+    SessionText, TEXT_FOLDER, TextRef, Written, broken_path, format_id, keep_broken,
     kept_text_path, read_json, text_names, write_json,
 };
 
 /// 持ち分のフォルダの中の、持ち主が動いている間つかんでおくファイル
 const LOCK: &str = "lock";
 
-/// 持ち分を作る・戻す本文をリンクするのを試す回数（ほかの zz と重なったら、やり直す）
+/// 持ち分を作るのを試す回数（ほかの zz と重なったら、やり直す）
 const ATTEMPTS: usize = 3;
 
 /// 本文を書くときのバッファ（Rope の塊は 1 KiB ほどなので、まとめて書く）
@@ -94,8 +93,6 @@ pub(super) struct Store {
 /// ファイルシステムへの頼みのうち、テストで失敗させたいもの
 #[derive(Clone, Copy)]
 struct Fs {
-    /// ハードリンクを作る（元、作る名前）
-    link: fn(&Path, &Path) -> std::io::Result<()>,
     /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
     sync: fn(&Path, &File) -> std::io::Result<()>,
     /// 持ち分の `lock`・持ち主の `session.lock` をつかむ（待たない）
@@ -107,7 +104,6 @@ struct Fs {
 impl Default for Fs {
     fn default() -> Self {
         Self {
-            link: |from, to| std::fs::hard_link(from, to),
             sync: |_, file| {
                 if file.metadata()?.is_dir() {
                     file.sync_all()
@@ -193,7 +189,7 @@ impl Store {
         }
     }
 
-    /// 保存しておいたセッションを読む。本文は自分の持ち分へリンクして先頭だけを読む（[`super::load`]）。
+    /// 保存しておいたセッションを読む。本文は、指されたファイルの先頭だけをその場で読む（[`super::load`]）。
     /// ほかの zz が持ち主なら何も読まない（読めないときの退避で、持ち主の `session.json` と本文を動かさない）
     pub(super) fn load(&mut self, languages: &Languages) -> Result<Option<Session>, Broken> {
         if self.writable().is_err() {
@@ -203,103 +199,51 @@ impl Store {
         self.load_with(languages, || std::fs::read(&index))
     }
 
-    /// [`Self::load`]。`session.json` は `read` で読む（テストは、読むたびに違う中身を渡す）
+    /// [`Self::load`]。`session.json` は `read` で読む（テストは、読めないときを渡す）
     fn load_with(
         &mut self,
         languages: &Languages,
-        mut read: impl FnMut() -> std::io::Result<Vec<u8>>,
+        read: impl FnOnce() -> std::io::Result<Vec<u8>>,
     ) -> Result<Option<Session>, Broken> {
-        let mut attempt = 1;
-        loop {
-            let bytes = match read() {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                // 読めないだけで中身は無事かもしれない: 壊れていたときと同じく、本文と `session.json` を移して
-                // 残す（次の書き出しで、前の本文を消さず、`session.json` も上書きしない）。`session.json` を
-                // 移せなければ、本文だけを移して続ける
-                Err(error) => {
-                    log::warn!(
-                        "session.read_failed name={FILE_NAME} reason=io error={}",
-                        crate::logger::value(&error)
-                    );
-                    self.keep_texts_aside();
-                    return Err(Broken {
-                        kept: keep_broken(&self.index),
-                        reason: error.to_string(),
-                    });
-                }
-            };
-            let session = match read_json(&bytes, &self.folder, languages) {
-                Ok(session) => session,
-                Err(error) => {
-                    // 誤りの文は、誤った所の値（パスや本文）を引くことがあるので trace の行にだけ
-                    log::warn!(
-                        "session.read_failed name={FILE_NAME} reason={}",
-                        error.log_reason()
-                    );
-                    log::trace!(
-                        "session.read_failed name={FILE_NAME} error={}",
-                        crate::logger::value(&error)
-                    );
-                    self.keep_texts_aside();
-                    return Err(Broken {
-                        kept: keep_broken(&self.index),
-                        reason: error.to_string(),
-                    });
-                }
-            };
-            let adoption = self.adopt(session);
-            if !adoption.missing || attempt >= ATTEMPTS {
-                return Ok(Some(adoption.session));
-            }
-            // 読んでからリンクするまでの間に、ほかの zz が新しいセッションを書いて前の本文を消した
-            log::info!("session.read_again reason=saved_text_removed");
-            remove_files(&adoption.linked);
-            attempt += 1;
-        }
-    }
-
-    /// 戻すセッションの本文のファイルを自分の持ち分へリンクし、先頭を読む。リンクできなければ（ハードリンクの
-    /// ないファイルシステム）写す。持ち分を作れない・写せないなら、元のファイルを指したまま
-    fn adopt(&mut self, mut session: Session) -> Adoption {
-        let mut owner = match owner(self.fs, &mut self.owner, &self.folder) {
-            Ok(owner) => Some(owner),
+        let bytes = match read() {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            // 読めないだけで中身は無事かもしれない: 壊れていたときと同じく、本文と `session.json` を移して
+            // 残す（次の書き出しで、前の本文を消さず、`session.json` も上書きしない）。`session.json` を
+            // 移せなければ、本文だけを移して続ける
             Err(error) => {
                 log::warn!(
-                    "session.texts_folder_failed error={}",
+                    "session.read_failed name={FILE_NAME} reason=io error={}",
                     crate::logger::value(&error)
                 );
-                None
+                self.keep_texts_aside();
+                return Err(Broken {
+                    kept: keep_broken(&self.index),
+                    reason: error.to_string(),
+                });
             }
         };
-        let mut missing = false;
-        let mut linked = Vec::new();
-        for session_tab in &mut session.tabs {
-            let Some(SessionText::File(file)) = &mut session_tab.text else {
-                continue;
-            };
-            match adopt_file(self.fs, owner.as_deref_mut(), session_tab.tab.id, file) {
-                Ok(link) => linked.extend(link),
-                Err(error) => {
-                    log::warn!(
-                        "session.text_restore_failed error={}",
-                        crate::logger::value(&error)
-                    );
-                    missing |= error.kind() == std::io::ErrorKind::NotFound;
-                }
+        let mut session = match read_json(&bytes, &self.folder, languages) {
+            Ok(session) => session,
+            Err(error) => {
+                // 誤りの文は、誤った所の値（パスや本文）を引くことがあるので trace の行にだけ
+                log::warn!(
+                    "session.read_failed name={FILE_NAME} reason={}",
+                    error.log_reason()
+                );
+                log::trace!(
+                    "session.read_failed name={FILE_NAME} error={}",
+                    crate::logger::value(&error)
+                );
+                self.keep_texts_aside();
+                return Err(Broken {
+                    kept: keep_broken(&self.index),
+                    reason: error.to_string(),
+                });
             }
-        }
-        // リンクした・写した名前も、次の session.json が指す前にディスクまで書き切る
-        if let Some(owner) = owner
-            && !linked.is_empty()
-        {
-            sync_folder(self.fs, &owner.dir);
-        }
-        Adoption {
-            session,
-            missing,
-            linked,
-        }
+        };
+        read_heads(&mut session);
+        Ok(Some(session))
     }
 
     /// セッションを書き出す: 本文 → `session.json` → 要らなくなった本文を消す（[`super::persist`]）。
@@ -596,15 +540,6 @@ fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_dir(dir)
 }
 
-/// 戻すセッションの本文をリンクした結果
-struct Adoption {
-    session: Session,
-    /// 指された本文のファイルがなかった
-    missing: bool,
-    /// リンクして作ったファイル
-    linked: Vec<PathBuf>,
-}
-
 /// このプロセスの持ち分（なければ作る）
 fn owner<'a>(
     fs: Fs,
@@ -785,58 +720,25 @@ fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> 
     emptied
 }
 
-/// 戻すタブ 1 つの本文のファイルを、持ち分 `owner` へリンクして指し直し、先頭を読む。返すのはリンクしたファイル。
-/// 元のファイルがなければ `NotFound`。先頭を読めなければ（読む許しがないなど）、先頭は空のまま指し直した
-/// ファイルを指し続ける（選ばれたときにもう 1 度読む。リンクを消すと、指す本文がなくなる）
-fn adopt_file(
-    fs: Fs,
-    owner: Option<&mut Owner>,
-    id: TabId,
-    file: &mut TextFile,
-) -> std::io::Result<Option<PathBuf>> {
-    let mut linked = None;
-    if let Some(owner) = owner {
-        let (path, name) = owner.next_file(id);
-        let adopted = match (fs.link)(&file.path, &path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                log::warn!(
-                    "session.text_link_failed fallback=copy error={}",
-                    crate::logger::value(&error)
-                );
-                copy_text(fs, &file.path, &path)
-            }
-            linked => linked,
+/// 戻すセッションの本文のファイルの先頭を、その場で読む（前の起動のフォルダを指したまま。全文は選ばれたときに
+/// 読む）。読めなければ（ない・読む許しがない）先頭は空のまま、そのファイルを指し続ける（選ばれたときに、もう
+/// 1 度読んで知らせる。指すのをやめると、次の書き出しでその本文を消してしまう）
+fn read_heads(session: &mut Session) {
+    for session_tab in &mut session.tabs {
+        let Some(SessionText::File(file)) = &mut session_tab.text else {
+            continue;
         };
-        match adopted {
-            Ok(()) => {
-                file.path.clone_from(&path);
-                file.reference.file = name;
-                linked = Some(path);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
-            // 写せもしなければ、元のファイルを指したまま（ほかの zz が消すかもしれない）
+        match read_head(&file.path) {
+            Ok(head) => file.head = head,
             Err(error) => log::warn!(
-                "session.text_copy_failed error={}",
+                "session.text_head_read_failed error={}",
                 crate::logger::value(&error)
             ),
         }
     }
-    match read_head(&file.path) {
-        Ok(head) => file.head = head,
-        // 指し直す前の名前がもうない（ほかの zz が消した）
-        Err(error) if linked.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(error);
-        }
-        Err(error) => log::warn!(
-            "session.text_head_read_failed error={}",
-            crate::logger::value(&error)
-        ),
-    }
-    Ok(linked)
 }
 
-/// 本文のファイル `from` を新しいファイル `to` に写し、ディスクまで書き切る（ハードリンクできないとき）。
-/// 写せなければ写しかけのファイルを消す
+/// 本文のファイル `from` を新しいファイル `to` に写し、ディスクまで書き切る。写せなければ写しかけのファイルを消す
 fn copy_text(fs: Fs, from: &Path, to: &Path) -> std::io::Result<()> {
     let mut source = File::open(from)?;
     let mut copy = File::options().write(true).create_new(true).open(to)?;
