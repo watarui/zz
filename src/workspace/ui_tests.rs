@@ -439,7 +439,7 @@ fn open_arguments(
 ) -> Vec<String> {
     let arguments: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
     let parsed = zz_core::cli::parse(&arguments).expect("the arguments are valid");
-    let zz_core::cli::Invocation::Run(requests) = parsed else {
+    let zz_core::cli::Invocation::Run(zz_core::cli::Run { requests, .. }) = parsed else {
         unreachable!("the arguments open a window: {arguments:?}");
     };
     let failures = cx.update(|window, cx| {

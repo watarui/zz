@@ -98,7 +98,7 @@ fn play(scene_file: &Path, out: &Path, arguments: &[OsString]) -> Result<bool, S
     check_home()?;
     let scene = zz_scene::load_file(scene_file)?;
     let requests = match cli::parse(arguments) {
-        Ok(Invocation::Run(requests)) => requests,
+        Ok(Invocation::Run(run)) => run.requests,
         Ok(_) => return Err("the scene's `open` must open files".to_string()),
         Err(error) => return Err(format!("the scene's `open`: {error}")),
     };

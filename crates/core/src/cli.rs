@@ -33,6 +33,9 @@ Options:
       --diff OLD NEW   Compare two files in a diff tab. The window shows only
                        the diff: the tabs of the last session are not restored
                        (and the session is left untouched)
+  -w, --wait           Wait until the tabs of the files are closed
+                       (git config --global core.editor 'zz --wait')
+      --foreground     Stay attached to the terminal (Linux)
       --keys [ja|en]   Print the list of the default keys as Markdown and exit.
                        In the language of the settings, or in the one given
   -h, --help           Print this help and exit
@@ -53,8 +56,27 @@ pub enum Invocation {
     Version,
     /// キーの台帳（Markdown）を出して終わる。言語を書いたらその言語（設定ファイルは読まない）、なければ設定の言語
     Keys(Option<UiLanguage>),
-    /// ウインドウを出して、順に開く（空なら何も開かない）
-    Run(Vec<Request>),
+    /// ウインドウを出して（zz が動いていれば、その zz に渡して）、順に開く（空なら何も開かない）
+    Run(Run),
+}
+
+/// ウインドウで開くものと、端末の `zz` の振る舞い
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub requests: Vec<Request>,
+    /// 開いたファイルのタブを閉じるまで待つか（`-w` `--wait`）
+    pub wait: Wait,
+    /// 端末から離れるか（`--foreground`）
+    pub terminal: Terminal,
+}
+
+/// 端末から起動した zz が、端末から離れるか（Linux で、動いている zz がいなくて自分がアプリになるとき）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    /// 離れて、すぐプロンプトを返す（既定）
+    Detach,
+    /// 離れずに、終わるまで端末を占める（`--foreground`）
+    Foreground,
 }
 
 /// ウインドウで開くもの
@@ -176,6 +198,8 @@ pub enum UsageError {
     DiffNeedsTwoFiles,
     /// `+行` のあとにファイルがない
     LineNeedsFile(String),
+    /// `--wait` で開くファイルがない
+    WaitNeedsFile,
 }
 
 impl std::fmt::Display for UsageError {
@@ -184,6 +208,7 @@ impl std::fmt::Display for UsageError {
             Self::UnknownOption(option) => write!(f, "unknown option '{option}'"),
             Self::DiffNeedsTwoFiles => write!(f, "--diff needs two files: --diff OLD NEW"),
             Self::LineNeedsFile(line) => write!(f, "'{line}' needs a file after it"),
+            Self::WaitNeedsFile => write!(f, "--wait needs a file to wait for"),
         }
     }
 }
@@ -193,14 +218,19 @@ impl std::fmt::Display for UsageError {
 /// - `--help` `-h` / `--version` `-V` / `--keys` は、どこにあっても（`--` より前なら）それだけを行う。先にあるほうが勝つ
 /// - `--keys` のすぐ後ろの `ja` `en` は言語（ほかのものは見ない）
 /// - `--diff` は続く 2 つをそのままファイルの名前として読む（`-` で始まっていても）
+/// - `-w` `--wait` は待つ、`--foreground` は端末から離れない（どこにあってもよい。`--diff` があれば、差分ビューアは
+///   今までどおり別のプロセスで終わるまで動くので、どちらも効かない）
 /// - `+数字` は次のファイルの行。数字でない `+…` はファイルの名前
 /// - `--` のあとはすべてファイルの名前。`-` 1 文字もファイルの名前として読む
 /// - `-psn_` で始まるもの（古い macOS が Finder からの起動で足す）は無視する
 ///
 /// # Errors
-/// 知らない `-` で始まる引数、`--diff` のファイルが足りない、`+行` のあとにファイルがないとき。
+/// 知らない `-` で始まる引数、`--diff` のファイルが足りない、`+行` のあとにファイルがない、`--wait` で開くものが
+/// ないとき。
 pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
     let mut requests = Vec::new();
+    let mut wait = Wait::No;
+    let mut terminal = Terminal::Detach;
     // `+行` を読んで、まだファイルに当てていないもの（行と、元の書き方）
     let mut line: Option<(usize, String)> = None;
     let mut rest = arguments.iter();
@@ -221,6 +251,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
                 "--" => options = false,
                 "-h" | "--help" => return Ok(Invocation::Help),
                 "-V" | "--version" => return Ok(Invocation::Version),
+                "-w" | "--wait" => wait = Wait::UntilClosed,
+                "--foreground" => terminal = Terminal::Foreground,
                 "--keys" => {
                     let language = rest.next().and_then(|next| match next.to_str() {
                         Some("ja") => Some(UiLanguage::Ja),
@@ -257,10 +289,17 @@ pub fn parse(arguments: &[OsString]) -> Result<Invocation, UsageError> {
             place,
         });
     }
-    match line {
-        Some((_, written)) => Err(UsageError::LineNeedsFile(written)),
-        None => Ok(Invocation::Run(requests)),
+    if let Some((_, written)) = line {
+        return Err(UsageError::LineNeedsFile(written));
     }
+    if wait == Wait::UntilClosed && requests.is_empty() {
+        return Err(UsageError::WaitNeedsFile);
+    }
+    Ok(Invocation::Run(Run {
+        requests,
+        wait,
+        terminal,
+    }))
 }
 
 /// 数字だけの並びを数にする（空や数字でないものは `None`。大きすぎる数は最大の数に丸める）
@@ -367,7 +406,11 @@ mod tests {
     }
 
     fn run(requests: Vec<Request>) -> Invocation {
-        Invocation::Run(requests)
+        Invocation::Run(Run {
+            requests,
+            wait: Wait::No,
+            terminal: Terminal::Detach,
+        })
     }
 
     // ---- parse ----
@@ -589,6 +632,72 @@ mod tests {
     }
 
     #[test]
+    fn wait_and_foreground_are_recognized_anywhere_before_a_double_dash() {
+        let waiting = |requests, terminal| {
+            Ok(Invocation::Run(Run {
+                requests,
+                wait: Wait::UntilClosed,
+                terminal,
+            }))
+        };
+        for flag in ["-w", "--wait"] {
+            assert_eq!(
+                parse(&args(&[flag, "a.txt"])),
+                waiting(vec![open("a.txt")], Terminal::Detach)
+            );
+            assert_eq!(
+                parse(&args(&["a.txt", flag, "+2", "b"])),
+                waiting(vec![open("a.txt"), open_at("b", 2)], Terminal::Detach)
+            );
+        }
+        assert_eq!(
+            parse(&args(&["--foreground", "a.txt", "--wait"])),
+            waiting(vec![open("a.txt")], Terminal::Foreground)
+        );
+        assert_eq!(
+            parse(&args(&["--foreground"])),
+            Ok(Invocation::Run(Run {
+                requests: vec![],
+                wait: Wait::No,
+                terminal: Terminal::Foreground,
+            }))
+        );
+        // `--` のあとはファイルの名前
+        assert_eq!(
+            parse(&args(&["a", "--", "--wait", "-w", "--foreground"])),
+            Ok(run(vec![
+                open("a"),
+                open("--wait"),
+                open("-w"),
+                open("--foreground")
+            ]))
+        );
+        // 差分と一緒に書いてもよい（差分ビューアは終わるまで動くので、効かない）
+        assert_eq!(
+            parse(&args(&["--wait", "--diff", "a", "b"])),
+            waiting(vec![diff("a", "b")], Terminal::Detach)
+        );
+        // `--help` は勝つ
+        assert_eq!(parse(&args(&["--wait", "--help"])), Ok(Invocation::Help));
+    }
+
+    #[test]
+    fn wait_without_a_file_is_a_usage_error() {
+        for list in [&["--wait"][..], &["-w", "--foreground"]] {
+            assert_eq!(
+                parse(&args(list)),
+                Err(UsageError::WaitNeedsFile),
+                "{list:?}"
+            );
+        }
+        // `+行` のあとにファイルがないほうを先に言う
+        assert_eq!(
+            parse(&args(&["-w", "+3"])),
+            Err(UsageError::LineNeedsFile("+3".to_string()))
+        );
+    }
+
+    #[test]
     fn usage_errors_read_as_sentences() {
         assert_eq!(
             UsageError::UnknownOption("-x".to_string()).to_string(),
@@ -601,6 +710,10 @@ mod tests {
         assert_eq!(
             UsageError::LineNeedsFile("+5".to_string()).to_string(),
             "'+5' needs a file after it"
+        );
+        assert_eq!(
+            UsageError::WaitNeedsFile.to_string(),
+            "--wait needs a file to wait for"
         );
     }
 
@@ -616,6 +729,10 @@ mod tests {
             "[ja|en]",
             "--",
             "+LINE",
+            "-w",
+            "--wait",
+            "--foreground",
+            "core.editor",
         ] {
             assert!(USAGE.contains(word), "{word}");
         }
@@ -624,7 +741,7 @@ mod tests {
     #[test]
     fn a_launch_with_any_diff_is_diff_only() {
         let launch = |list: &[&str]| match parse(&args(list)) {
-            Ok(Invocation::Run(requests)) => Some(Launch::of(&requests)),
+            Ok(Invocation::Run(run)) => Some(Launch::of(&run.requests)),
             _ => None,
         };
         assert_eq!(launch(&[]), Some(Launch::Normal));
@@ -885,8 +1002,8 @@ mod tests {
         #[test]
         fn parse_never_panics(list in proptest::collection::vec(argument(), 0..8)) {
             let arguments: Vec<OsString> = list.iter().map(OsString::from).collect();
-            if let Ok(Invocation::Run(requests)) = parse(&arguments) {
-                prop_assert!(requests.len() <= arguments.len());
+            if let Ok(Invocation::Run(run)) = parse(&arguments) {
+                prop_assert!(run.requests.len() <= arguments.len());
             }
         }
 
@@ -941,6 +1058,8 @@ mod tests {
             Just("--help".to_string()),
             Just("-V".to_string()),
             Just("--keys".to_string()),
+            Just("--wait".to_string()),
+            Just("--foreground".to_string()),
             Just("ja".to_string()),
             "[-+:a0-9./ あ]{0,8}",
             any::<String>(),

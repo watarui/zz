@@ -66,7 +66,7 @@ fn launch<'a>(
 ) -> (Entity<Workspace>, &'a mut VisualTestContext, Vec<String>) {
     let list: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
     let kind = match zz_core::cli::parse(&list) {
-        Ok(Invocation::Run(requests)) => Launch::of(&requests),
+        Ok(Invocation::Run(run)) => Launch::of(&run.requests),
         other => unreachable!("the arguments open a window: {other:?}"),
     };
     let (workspace, cx) = open_launched(cx, host, session, AppConfig::default(), kind);

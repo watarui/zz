@@ -73,7 +73,7 @@ use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOpti
 use smol::channel::Receiver;
 
 use zz_core::cli::handoff::Handoff;
-use zz_core::cli::{self, Invocation, Launch, Request, Wait};
+use zz_core::cli::{self, Invocation, Launch, Request, Run};
 use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
@@ -100,7 +100,7 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stdout(), "zz {}", env!("CARGO_PKG_VERSION"));
         }
         Ok(Invocation::Keys(language)) => print_keys(language),
-        Ok(Invocation::Run(requests)) => return start(requests),
+        Ok(Invocation::Run(run)) => return start(run),
         Err(error) => {
             let _ = write!(std::io::stderr(), "zz: {error}\n\n{}", cli::USAGE);
             return ExitCode::from(USAGE_ERROR);
@@ -123,19 +123,20 @@ fn print_keys(language: Option<UiLanguage>) {
     let _ = write!(std::io::stdout(), "{markdown}");
 }
 
-/// zz が動いていれば、開くものを渡して終わる（渡し役。ウインドウを作らない）。動いていなければ、受け口を開いて
-/// 自分がウインドウを出す（[`run`]）。
+/// zz が動いていれば、開くものを渡して終わる（渡し役。ウインドウを作らない。`--wait` なら、渡したファイルの
+/// タブを閉じるまで待つ）。動いていなければ、受け口を開いて自分がウインドウを出す（[`run`]。`--wait` は、終わるまで
+/// 端末を占めることで待つ）。
 ///
 /// 渡し役は、ログ・計装・設定・セッション・使用回数に触れる前に終わる（ログを始めると、動いている zz のログを
 /// 送ってしまう）。受け口を開くのは、ここ（ふつうの起動）だけ。差分ビューアとして呼ばれたとき（`--diff`）は、
 /// 今までどおり別のプロセスで比べる（渡さず、受け口も開かない）
-fn start(requests: Vec<Request>) -> ExitCode {
+fn start(Run { requests, wait, .. }: Run) -> ExitCode {
     let (sender, arrivals) = smol::channel::unbounded::<Arrival>();
     let handed = (Launch::of(&requests) == Launch::Normal)
         .then(paths::runtime_dir)
         .flatten()
         .zip(std::env::current_dir().ok())
-        .and_then(|(dir, cwd)| Some((Handoff::of(&requests, Wait::No, &cwd)?, dir)));
+        .and_then(|(dir, cwd)| Some((Handoff::of(&requests, wait, &cwd)?, dir)));
     let Some((handoff, dir)) = handed else {
         drop(sender);
         run(requests, Listening::Skipped, arrivals);
