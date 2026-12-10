@@ -7,7 +7,8 @@
 //! 次のキー・Esc・フォーカスの移動で待ちが変わる（なくなる）ので、帯も消える。
 //!
 //! レジスタ・印・マクロの待ちでは、中身のあるものを中身つきで先に並べる（`a  one two↵`）。中身を読むのは
-//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。
+//! 帯を出している間だけで、Core が先頭の数十文字だけを取り出す。固定長のレコードの項目を伏せているタブでは、
+//! 本文から引く字（印の行の頭）の伏せる範囲を `●` にする（[`super::records::MaskedText`]）。
 //!
 //! F1 と `<Leader>?`（[`ToggleKeyGuide`]）では、待ちがなくてもすぐに、今の画面の基本のキーの一覧を見出しつきで
 //! 同じ帯に出す（Core の [`zz_core::vim::Vim::key_guide_overview`]。表表示では表のもの）。もう一度 F1・`<Leader>?`
@@ -46,6 +47,7 @@ use zz_core::i18n::{UiLanguage, translate};
 use zz_core::records::RecordLayout;
 use zz_core::vim::{GuideEntry, KeyGuide, Waiting};
 
+use super::records::MaskedText;
 use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
 use crate::rope_text::RopeText;
@@ -462,9 +464,13 @@ impl DocumentView {
                 .read(cx)
                 .keys()
                 .key_guide(&crate::registry::leader(&self.config)),
+            // 伏せているタブでは、本文から引く字（印の行の頭）の伏せる範囲を `●` にする
             Body::Text | Body::DiffListing(_) => {
-                let state = self.editor.read(cx);
-                self.vim.machine.key_guide(&RopeText(state.text()))
+                let text = self.editor.read(cx).text();
+                match self.records.masking_layout(&self.document) {
+                    Some(layout) => self.vim.machine.key_guide(&MaskedText::new(text, layout)),
+                    None => self.vim.machine.key_guide(&RopeText(text)),
+                }
             }
         }
     }

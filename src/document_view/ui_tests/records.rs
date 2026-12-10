@@ -35,12 +35,13 @@ use zz_core::records::ColumnSpan;
 use zz_core::syntax::record_fields::{FieldTint, MASKABLE_LINE_BYTES};
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 use zz_core::text::TextSource as _;
-use zz_core::vim::{LEADER_GUIDE_DELAY, Toggle, VimOption};
+use zz_core::vim::{KEY_GUIDE_DELAY, LEADER_GUIDE_DELAY, Toggle, VimOption};
 
 use super::super::cursor::shape;
 use super::super::layout_memo::text_left;
 use super::super::records::{
-    BAR_ID, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, READOUT_ID, STATUS_ID, mask_layer,
+    BAR_ID, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, MaskedText, READOUT_ID, STATUS_ID,
+    mask_layer,
 };
 use super::super::status_bar::MODE_BADGE_ID;
 use super::super::{DocumentView, DocumentViewEvent};
@@ -721,6 +722,54 @@ fn marks_hide_masked_fields(cx: &mut TestAppContext) {
     let listed = notice(&view, cx).unwrap();
     assert!(listed.contains(&format!("a 1:0 {}", member())), "{listed}");
     assert!(listed.contains(&format!("b 2:0 99{CANARY}")), "{listed}");
+}
+
+/// 出しているキーガイドの中身つきの行（`キー 中身`）
+fn guide_contents(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, cx| {
+        view.shown_key_guide(cx).map_or_else(Vec::new, |guide| {
+            guide
+                .contents
+                .iter()
+                .map(|content| format!("{} {}", content.key, content.text))
+                .collect()
+        })
+    })
+}
+
+/// 印へ跳ぶ待ち（`'`）のキーガイドは、印の行の頭のうち伏せる範囲を `●` にする（読めない行は全部）。`m` で置いた
+/// 印も、跳ぶときに Vim が置く `'` の印も。見せている間は、そのまま出す
+#[gpui_kit::test]
+fn the_mark_hints_hide_masked_fields(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n99{CANARY}\n", member()));
+    let hinted = |cx: &mut VisualTestContext| {
+        keys(cx, "'");
+        cx.executor().advance_clock(KEY_GUIDE_DELAY * 2);
+        cx.run_until_parked();
+        let contents = guide_contents(&view, cx);
+        keys(cx, "<esc>");
+        contents
+    };
+    // 1 行目に a、2 行目から gg で跳んで、2 行目に '
+    keys(cx, "majgg");
+    let hidden = "●".repeat(CANARY.len());
+    assert_eq!(
+        hinted(cx),
+        [format!("' 2: ●●{hidden}"), format!("a 1: 05AB{hidden}xyz")]
+    );
+    // 中身を返すもう 1 つの口（行の全部）も伏せる
+    let line = view.read_with(cx, |view, cx| {
+        let layout = view.records.masking_layout(&view.document).unwrap();
+        MaskedText::new(view.editor.read(cx).text(), layout)
+            .line(0)
+            .into_owned()
+    });
+    assert_eq!(line, format!("05AB{hidden}xyz"));
+    keys(cx, ":set nomask<enter>");
+    assert_eq!(
+        hinted(cx),
+        [format!("' 2: 99{CANARY}"), format!("a 1: {}", member())]
+    );
 }
 
 /// 出しているキーガイドの行の説明（待ちの行と、一覧の段の行）

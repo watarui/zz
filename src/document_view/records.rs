@@ -21,6 +21,7 @@
 //!
 //! 項目の名前・値・意味は定義ファイルの中身か本文なので、ログには出さない（見張っているかと、数だけを書く）。
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -43,7 +44,7 @@ use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
 use zz_core::syntax::lines::LineScanner as _;
 use zz_core::syntax::record_fields::{Cover, FieldPaint, MASKABLE_LINE_BYTES};
-use zz_core::text::TextSource as _;
+use zz_core::text::{TextSource, floor_char_boundary};
 
 use super::cursor::shape;
 use super::editor::editor_background;
@@ -122,6 +123,71 @@ pub(super) fn masked_rows(
         }
     })
     .collect()
+}
+
+/// 伏せているタブで、本文の字を Core に読ませるときのテキスト（キーガイドの印の行の頭）。中身を返す
+/// [`TextSource::slice`]・[`TextSource::line`] だけ、伏せる範囲の字を `●` にする（返す文字列の長さは元と違う
+/// ことがある）。行の位置と長さは元のテキストのまま
+pub(super) struct MaskedText<'a> {
+    text: RopeText<'a>,
+    layout: &'a RecordLayout,
+}
+
+impl<'a> MaskedText<'a> {
+    pub(super) const fn new(text: &'a Rope, layout: &'a RecordLayout) -> Self {
+        Self {
+            text: RopeText(text),
+            layout,
+        }
+    }
+
+    /// `range` の字（文字の途中の端は手前の境界に寄せる）の、伏せる範囲を `●` にしたもの
+    fn masked(&self, range: Range<usize>) -> String {
+        let end = floor_char_boundary(&self.text, range.end.min(self.text.len()));
+        let start = floor_char_boundary(&self.text, range.start.min(end));
+        let rows = self.text.line_of(start)..self.text.line_of(end) + 1;
+        let ranges = masked_rows(self.layout, self.text.0, rows);
+        let mut masked = String::with_capacity(end - start);
+        for (at, character) in self.text.slice(start..end).char_indices() {
+            if covers(&ranges, start + at) {
+                masked.push_str(MASK_GLYPH);
+            } else {
+                masked.push(character);
+            }
+        }
+        masked
+    }
+}
+
+impl TextSource for MaskedText<'_> {
+    fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    fn line_count(&self) -> usize {
+        self.text.line_count()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        self.text.line_start(line)
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        self.text.line_of(offset)
+    }
+
+    fn line(&self, line: usize) -> Cow<'_, str> {
+        let start = self.text.line_start(line);
+        Cow::Owned(self.masked(start..start + self.text.line(line).len()))
+    }
+
+    fn slice(&self, range: Range<usize>) -> String {
+        self.masked(range)
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        self.text.is_char_boundary(offset)
+    }
 }
 
 /// 見えている所の重ね描き（エディタコンポーネントが最後に配置したもの）。**分からなければ覆う**: 字を消す
