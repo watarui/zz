@@ -789,7 +789,8 @@ fn behaves_like_vim() {
     }
 }
 
-/// `ZZ` は `:x` と同じ頼み（書くのは保存していない変更があるときだけ。決めるのは Shell）
+/// `ZZ` は `:x` と同じ頼み（書くのは保存していない変更があるときだけ。決めるのは Shell）、`ZQ` は `:q!` と同じ
+/// 頼み（尋ねずに捨てて閉じる）
 #[test]
 fn zz_closes_writing_only_changes_and_zq_closes_without_writing() {
     let mut vim = Harness::new("|a");
@@ -797,7 +798,7 @@ fn zz_closes_writing_only_changes_and_zq_closes_without_writing() {
     assert_eq!(vim.others, vec![VimEffect::Exit(Overwrite::Guarded)]);
     let mut vim = Harness::new("|a");
     vim.keys("ZQ");
-    assert_eq!(vim.others, vec![VimEffect::Close]);
+    assert_eq!(vim.others, vec![VimEffect::Discard]);
     // ほかのキーは `Z` ごと捨てる
     let mut vim = Harness::new("|ab");
     vim.keys("Zx");

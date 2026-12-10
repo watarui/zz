@@ -61,6 +61,8 @@ pub enum ExCommand {
     /// `:w` `:w!`
     Write(Overwrite),
     Quit,
+    /// `:q!`: 保存していない変更を捨てて、尋ねずに閉じる
+    Discard,
     /// `:wq` `:wq!`（いつも書いてから閉じる）
     WriteQuit(Overwrite),
     /// `:x` `:x!`（保存していない変更があるときだけ書いてから閉じる）
@@ -279,6 +281,9 @@ impl ExCommand {
             "wa" | "wall" => {
                 overwrite().map(|overwrite| Self::Tabs(TabRequest::WriteAll(overwrite)))
             }
+            "qa" | "qall" | "quita" | "quitall" if argument == "!" => {
+                Some(Self::Tabs(TabRequest::DiscardAll))
+            }
             "qa" | "qall" | "quita" | "quitall" => bare(Self::Tabs(TabRequest::CloseAll)),
             "wqa" | "wqall" | "xa" | "xall" => overwrite().map(Self::WriteQuitAll),
             "sav" | "saveas" => {
@@ -354,6 +359,7 @@ impl ExCommand {
                 Some(Self::Read { to, source })
             }
             "w" | "write" => overwrite().map(Self::Write),
+            "q" | "quit" if argument == "!" => Some(Self::Discard),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
             "wq" => overwrite().map(Self::WriteQuit),
             "x" | "xit" => overwrite().map(Self::Exit),

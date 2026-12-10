@@ -398,6 +398,25 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
 const QUIT_DETAIL: &str =
     "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";
 
+/// 機微なタブでも、`:q!` は保存していない変更を捨てて、尋ねずに閉じる（ディスクのファイルは変えない）
+#[gpui_kit::test]
+fn vim_quit_with_a_bang_closes_a_sensitive_tab_without_asking(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/data.txt", "one\n"),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    let before = tab_ids(&workspace, cx);
+    keys(cx, "x:q!<enter>");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx).len(), before.len() - 1);
+    assert_eq!(host.bytes("/w/data.txt").as_deref(), Some(&b"one\n"[..]));
+}
+
 /// ふつうの起動でも、セッションに残らない機微なタブに保存していない変更（か中身のある無題）があれば、ウインドウを
 /// 閉じる・終了する前に確かめる（ピン留めしたタブも）。ふつうのタブの変更はセッションに残るので数えない。取り消せば
 /// 残り、閉じると答えれば閉じる

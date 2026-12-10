@@ -144,6 +144,8 @@ use vim_effects::VimSide;
 pub enum DocumentViewEvent {
     /// `:q` などでタブを閉じたい
     CloseRequested,
+    /// `:q!` `ZQ` でタブを、保存していない変更を捨てて、尋ねずに閉じたい
+    DiscardRequested,
     /// `:ls` `:bn` `:e` など、タブの並びへの頼み
     Tabs(zz_core::vim::TabRequest),
     /// `:` を押した。パレットに `:` 付きで候補を出してほしい（Vim が入れた最初の文字）

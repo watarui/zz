@@ -42,6 +42,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             ExCommand::NoHighlight => self.hide_search_highlight(),
             ExCommand::Write(overwrite) => self.out.push(VimEffect::Write(overwrite)),
             ExCommand::Quit => self.out.push(VimEffect::Close),
+            ExCommand::Discard => self.out.push(VimEffect::Discard),
             ExCommand::Exit(overwrite) => self.out.push(VimEffect::Exit(overwrite)),
             ExCommand::Tabs(request) => self.out.push(VimEffect::Tabs(request)),
             ExCommand::WriteQuit(overwrite) => {

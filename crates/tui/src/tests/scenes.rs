@@ -145,6 +145,17 @@ fn quitting_with_unsaved_changes_asks_first() {
     assert_eq!(stage.file(), Some(&b"one\n"[..]));
 }
 
+/// `:q!` `ZQ` `:qa!` は、保存していない変更を捨てて、尋ねずに終わる（ファイルは変えない）
+#[test]
+fn quitting_with_a_bang_discards_without_asking() {
+    for keys in ["x:q!<CR>", "xZQ", "x:qa!<CR>"] {
+        let mut stage = Stage::open("a.txt", "one\n", 40, 4);
+        stage.keys(keys);
+        assert!(stage.quit(), "{keys}");
+        assert_eq!(stage.file(), Some(&b"one\n"[..]), "{keys}");
+    }
+}
+
 /// `:wq` `ZZ` は書いてから終わる。変更がなければ `:q` はすぐ終わる
 #[test]
 fn wq_and_zz_write_then_quit() {

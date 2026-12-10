@@ -623,7 +623,10 @@ fn build(
     // 帯も持たないので、残りの知らせ（書き出し・パレット・表に落としたファイル・帯の印を押した）は来ても捨てる
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &DocumentViewEvent, cx| match event {
-            DocumentViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
+            // 差分の一覧には捨てる変更がない
+            DocumentViewEvent::CloseRequested | DocumentViewEvent::DiscardRequested => {
+                cx.emit(DiffEvent::CloseRequested);
+            }
             DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
             DocumentViewEvent::ClipboardWritten => cx.emit(DiffEvent::ClipboardWritten),
             DocumentViewEvent::PersistRequested

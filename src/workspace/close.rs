@@ -89,6 +89,26 @@ impl Workspace {
         }
     }
 
+    /// タブを、保存していない変更を捨てて、尋ねずに閉じる（`:q!` `ZQ`）。尋ねて「閉じる」と答えたときと同じ道で
+    /// 閉じるので、セッションに残した保存していない本文も残らない。ピン留めしたタブは閉じない（`:q` と同じ。タブの
+    /// 並びも閉じないが、閉じないタブを捨てたとログに書かないよう、ここで除く）
+    pub(super) fn discard(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.slots.contains_key(&id) || tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned
+        {
+            return;
+        }
+        log::debug!("tabs.discarded count=1");
+        self.close_all(vec![id], &[], window, cx);
+    }
+
+    /// ピン留めしていないタブをすべて、保存していない変更を捨てて、尋ねずに閉じる（Vim の `:qa!`）
+    pub(super) fn discard_unpinned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = tab_queries::unpinned(self.tabs.tabs());
+        log::debug!("tabs.discarded count={}", ids.len());
+        // 並びの順に閉じるので、開き直す順もそのまま
+        self.close_all(ids, &[], window, cx);
+    }
+
     /// 選んでいるタブ以外（か、それより右）の、ピン留めしていないタブを閉じる
     pub(super) fn close_others(
         &mut self,

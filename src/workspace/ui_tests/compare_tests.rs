@@ -332,6 +332,21 @@ fn vim_quit_in_a_diff_tab_closes_it(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&workspace, cx), [1]);
 }
 
+/// 差分のタブの `:q!` も、そのタブを閉じる（捨てる変更はない）
+#[gpui_kit::test]
+fn vim_quit_with_a_bang_in_a_diff_tab_closes_it(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_vim(cx, &host);
+    set_clipboard(cx, "abd");
+    act(cx, CompareWithClipboard);
+    assert_eq!(selected(&workspace, cx), 2);
+    press(cx, ":");
+    input(cx, "q!");
+    press(cx, "enter");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
 /// 読み直した設定は、開いている差分のタブにも当たる
 #[gpui_kit::test]
 fn reloaded_settings_reach_an_open_diff_tab(cx: &mut TestAppContext) {

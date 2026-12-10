@@ -83,6 +83,8 @@ pub enum VimEffect {
     Write(Overwrite),
     /// `:q`
     Close,
+    /// `:q!` `ZQ`: 保存していない変更を捨てて、尋ねずに閉じる
+    Discard,
     /// `:x` `ZZ`: 保存していない変更があれば書いてから閉じ、なければ書かずに閉じる（`:wq` は `Write` と `Close`）
     Exit(Overwrite),
     /// `:ls` `:bn` `:e ファイル` など、タブの並びへの頼み（Shell がタブの並びに渡す）
@@ -163,6 +165,7 @@ impl VimEffect {
             | Self::CopyToClipboard { .. }
             | Self::Write(_)
             | Self::Close
+            | Self::Discard
             | Self::Exit(_)
             | Self::Tabs(_)
             | Self::ScrollLines(_)
@@ -244,6 +247,8 @@ pub enum TabRequest {
     WriteAll(Overwrite),
     /// `:qa`（すべてのタブを閉じる）
     CloseAll,
+    /// `:qa!`（すべてのタブを、保存していない変更を捨てて、尋ねずに閉じる）
+    DiscardAll,
     /// `:tabstyle`（タブバーのスタイル。`None` なら次のスタイルへ回す。`:tabstyle minimal` なら指定）
     Style(Option<TabStyle>),
     /// `:help` `:h`（キーの台帳のタブを開く。Vim のヘルプの代わり）

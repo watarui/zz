@@ -539,6 +539,10 @@ impl App {
                     effects.push(Effect::SaveAs { name, overwrite });
                 }
                 VimEffect::Close | VimEffect::Tabs(TabRequest::CloseAll) => self.close(effects),
+                // `:q!` `ZQ` `:qa!`: 保存していない変更を捨てて、尋ねずに終わる
+                VimEffect::Discard | VimEffect::Tabs(TabRequest::DiscardAll) => {
+                    effects.push(Effect::Quit);
+                }
                 VimEffect::Exit(overwrite) => self.exit(overwrite, effects),
                 VimEffect::SetTabWidth(width) => self.set_tab_width(width),
                 VimEffect::ShowDirectory => {
@@ -828,8 +832,10 @@ mod tests {
             (":qa\n", &[Effect::Quit], false),
             (":q!\n", &[Effect::Quit], false),
             ("x:q\n", &[], true),
-            ("x:q!\n", &[], true),
-            ("xZQ", &[], true),
+            // `:q!` `ZQ` `:qa!` は尋ねずに捨てて終わる
+            ("x:q!\n", &[Effect::Quit], false),
+            ("xZQ", &[Effect::Quit], false),
+            ("x:qa!\n", &[Effect::Quit], false),
             ("xZZ", &[save(Guarded, Quit)], false),
             ("x:x\n", &[save(Guarded, Quit)], false),
             // 問いには `y` だけが答える

@@ -13,9 +13,9 @@ use gpui_kit::{
 };
 
 use super::{
-    PaletteScope, act, empty_tabs, input, last_notice, notices_shown, open, open_path, open_with,
-    pinned, press, primary, render, selected, selected_document_text, selected_path, session,
-    set_clipboard, shown, tab_ids, untitled, with_vim,
+    PaletteScope, act, empty_tabs, file, input, last_notice, notices_shown, open, open_path,
+    open_with, pinned, press, primary, render, selected, selected_document_text, selected_path,
+    session, set_clipboard, shown, tab_ids, untitled, wait_for_persist, with_vim,
 };
 use crate::actions::{
     CloseOtherTabs, CloseTab, CloseTabsToRight, CompareWithClipboard, CopyPath, NewTab, OpenFile,
@@ -529,6 +529,88 @@ fn vim_quit_all_closes_every_unpinned_tab(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Close");
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// `:q!` `ZQ` は、保存していない変更（無題のタブの中身も）を捨てて、尋ねずにタブを閉じる。尋ねて「閉じる」と
+/// 答えたときと同じく、セッションにも残らない。ディスクのファイルは変えない
+#[gpui_kit::test]
+fn vim_quit_with_a_bang_and_zq_close_without_asking(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let session = session(
+        vec![file(1, "/w/a.txt"), untitled(2, "memo"), untitled(3, "")],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let lines = capture_log(|| {
+        keys(cx, "x:q!<enter>");
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(tab_ids(&workspace, cx), [2, 3]);
+        act(cx, SelectTab1);
+        keys(cx, "ZQ");
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(tab_ids(&workspace, cx), [3]);
+    });
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+    let closing: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("tabs."))
+        .map(|line| line.text.as_str())
+        .filter(|text| text.contains("discarded") || text.contains("close_"))
+        .collect();
+    assert_eq!(
+        closing,
+        ["tabs.discarded count=1", "tabs.discarded count=1"]
+    );
+    wait_for_persist(cx);
+    assert_eq!(
+        host.sessions().last().map(|s| s.tabs.clone()),
+        Some(vec![3])
+    );
+}
+
+/// `:qa!` は、ピン留めしていないタブをすべて、尋ねずに閉じる。ピン留めしたタブは `:q!` でも閉じない（`:q` と同じ。
+/// 閉じないので、捨てたともログに書かない）
+#[gpui_kit::test]
+fn vim_quit_all_with_a_bang_closes_every_unpinned_tab_without_asking(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(
+        vec![
+            pinned(untitled(1, "keep")),
+            untitled(2, "memo"),
+            untitled(3, ""),
+        ],
+        3,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    act(cx, SelectTab1);
+    let lines = capture_log(|| keys(cx, ":q!<enter>"));
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    // 閉じなかったタブを、捨てたとログに書かない
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.text.starts_with("tabs.discarded")),
+        "{lines:#?}"
+    );
+    keys(cx, ":qa!<enter>");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+}
+
+/// 最後のタブの `:q!` は、尋ねずに閉じて、`:q` で「閉じる」と答えたときと同じく空のセッションを書いてウインドウを
+/// 閉じる
+#[gpui_kit::test]
+fn vim_quit_with_a_bang_on_the_last_tab_closes_the_window(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let session = session(vec![file(1, "/w/a.txt")], 1);
+    let (_workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    keys(cx, "x:q!<enter>");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+    let session = host.sessions().pop().expect("the session is written");
+    assert_eq!(session.tabs, Vec::<u128>::new());
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
 }
 
 /// `:e 名前` は今のファイルのフォルダから開く（基準のフォルダは `:sav` `:r` と同じ）

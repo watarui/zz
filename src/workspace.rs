@@ -753,6 +753,7 @@ impl Workspace {
                 window,
                 move |this, emitter, event: &DocumentViewEvent, window, cx| match event {
                     DocumentViewEvent::CloseRequested => this.request_close(id, window, cx),
+                    DocumentViewEvent::DiscardRequested => this.discard(id, window, cx),
                     // Vim の処理の途中なので、終わってから動かす（タブを移るとフォーカスも移る）
                     DocumentViewEvent::Tabs(request) => {
                         let request = request.clone();
@@ -1178,6 +1179,7 @@ impl Workspace {
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),
+            TabRequest::DiscardAll => self.discard_unpinned(window, cx),
             TabRequest::Style(None) => self.cycle_tab_style(cx),
             TabRequest::Style(Some(style)) => self.choose_tab_style(style, cx),
             TabRequest::Keys => self.open_keys(window, cx),

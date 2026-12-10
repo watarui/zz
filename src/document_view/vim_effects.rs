@@ -533,6 +533,7 @@ impl DocumentView {
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),
+            VimEffect::Discard => cx.emit(DocumentViewEvent::DiscardRequested),
             // `:x` `ZZ`: 閉じても失うものがなければ（ファイルは保存していない変更がない・無題のタブは空）書かずに
             // 閉じる。あれば `:wq` と同じく、書けてから閉じる（無題のタブは保存先を尋ねる）
             VimEffect::Exit(overwrite) => match self.close_check(cx) {

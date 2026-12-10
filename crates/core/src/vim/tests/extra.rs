@@ -3,7 +3,7 @@
 use super::Harness;
 use crate::config::ClipboardSync;
 use crate::vim::state::{Register, RegisterKind};
-use crate::vim::{Event, ModeKind, Overwrite, Settings, Toggle, VimEffect, VimOption};
+use crate::vim::{Event, ModeKind, Overwrite, Settings, TabRequest, Toggle, VimEffect, VimOption};
 
 /// カーソルのある行と列（1 始まり。列はバイト単位）
 fn position(vim: &Harness) -> (usize, usize) {
@@ -526,6 +526,19 @@ mod ex_command {
             run("|a", "wq!")
                 .others
                 .ends_with(&[VimEffect::Write(Overwrite::Forced), VimEffect::Close])
+        );
+        // `:q!` `:qa!` は尋ねずに捨てて閉じる（`:q` `:qa` は、失うものがあれば Shell が尋ねる）
+        assert!(run("|a", "q").others.ends_with(&[VimEffect::Close]));
+        assert!(run("|a", "q!").others.ends_with(&[VimEffect::Discard]));
+        assert!(
+            run("|a", "qa!")
+                .others
+                .ends_with(&[VimEffect::Tabs(TabRequest::DiscardAll)])
+        );
+        assert!(
+            run("|a", "qa")
+                .others
+                .ends_with(&[VimEffect::Tabs(TabRequest::CloseAll)])
         );
         assert_eq!(
             run("|a", "foo").messages,

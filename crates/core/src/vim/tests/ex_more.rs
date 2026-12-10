@@ -223,7 +223,8 @@ fn file_and_tab_requests() {
     let cases: [(&str, &[VimEffect]); 11] = [
         ("wa", &[write_all(Overwrite::Guarded)]),
         ("wa!", &[write_all(Overwrite::Forced)]),
-        ("qa!", &[close_all()]),
+        // `:qa!` は尋ねずに捨てて閉じる（`:qa` は、失うものがあれば Shell が尋ねる）
+        ("qa!", &[VimEffect::Tabs(TabRequest::DiscardAll)]),
         ("wqa", &[write_all(Overwrite::Guarded), close_all()]),
         ("xa!", &[write_all(Overwrite::Forced), close_all()]),
         ("sav ~/a.txt", &[save_as("~/a.txt", Overwrite::Guarded)]),

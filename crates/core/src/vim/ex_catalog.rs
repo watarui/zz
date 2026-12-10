@@ -538,6 +538,7 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
         ExCommand::Substitute(_) | ExCommand::RepeatSubstitute { .. } => "s",
         ExCommand::Write(_) => "w",
         ExCommand::Quit => named(["q", "bd"], typed),
+        ExCommand::Discard => "q",
         ExCommand::WriteQuit(_) => "wq",
         ExCommand::Exit(_) => "x",
         ExCommand::Undo => "u",
@@ -552,7 +553,7 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
             TabRequest::New => named(["enew", "e"], typed),
             TabRequest::Edit(_) => named(["e", "enew"], typed),
             TabRequest::WriteAll(_) => "wa",
-            TabRequest::CloseAll => "qa",
+            TabRequest::CloseAll | TabRequest::DiscardAll => "qa",
             TabRequest::Style(_) => "tabstyle",
             TabRequest::Keys => "help",
             // Ex コマンドでは作らない（`]B` だけ）

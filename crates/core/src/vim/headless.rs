@@ -769,6 +769,7 @@ impl<T: EditableText> HeadlessEditor<T> {
                 | VimEffect::CopyToClipboard { .. }
                 | VimEffect::Write(_)
                 | VimEffect::Close
+                | VimEffect::Discard
                 | VimEffect::Exit(_)
                 | VimEffect::Tabs(_)
                 | VimEffect::ScrollLines(_)
