@@ -151,22 +151,35 @@ impl<H: Host> Shell<H> {
                 Effect::Quit => return Flow::Quit,
                 Effect::Save { force, then } => {
                     let disk = self.app.path().and_then(|path| self.host.disk_stamp(path));
-                    match self.app.save_plan(force, then, disk) {
-                        SaveStep::Write { path, bytes } => {
-                            let result = match self.host.write_file(&path, &bytes) {
-                                Ok(()) => Input::Saved {
-                                    disk: self.host.disk_stamp(&path),
-                                },
-                                Err(error) => Input::SaveFailed(error.to_string()),
-                            };
-                            effects.extend(self.app.handle(result, now));
-                        }
-                        SaveStep::Skip(instead) => effects.extend(instead),
-                    }
+                    let step = self.app.save_plan(force, then, disk);
+                    effects.extend(self.write(step, now));
+                }
+                Effect::SaveAs { name, overwrite } => {
+                    let home = self.host.home_dir();
+                    let path = self.app.save_as_path(name.as_str(), home.as_deref());
+                    let exists = self.host.exists(&path);
+                    let step = self.app.save_as_plan(path, overwrite, exists);
+                    effects.extend(self.write(step, now));
                 }
             }
         }
         Flow::Continue
+    }
+
+    /// 保存の段取りどおりに書き、結果を状態機械に渡す。返すのは、続けてしてほしいこと
+    fn write(&mut self, step: SaveStep, now: Millis) -> Vec<Effect> {
+        match step {
+            SaveStep::Write { path, bytes } => {
+                let result = match self.host.write_file(&path, &bytes) {
+                    Ok(()) => Input::Saved {
+                        disk: self.host.disk_stamp(&path),
+                    },
+                    Err(error) => Input::SaveFailed(error.to_string()),
+                };
+                self.app.handle(result, now)
+            }
+            SaveStep::Skip(instead) => instead,
+        }
     }
 }
 

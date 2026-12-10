@@ -7,14 +7,15 @@
 //! [`Effect`] にせず、絵（`picture`）がここの状態を読む。
 //!
 //! 保存は 2 段: [`Effect::Save`] を受けた解釈器が、ディスクの今の印を取って [`App::save_plan`] に尋ね、返った
-//! バイト列を書き、結果を [`Input::Saved`] か [`Input::SaveFailed`] で渡す（GUI の保存と同じ順）。
+//! バイト列を書き、結果を [`Input::Saved`] か [`Input::SaveFailed`] で渡す（GUI の保存と同じ順）。別の名前で
+//! 保存する（`:sav`。[`Effect::SaveAs`]）ときは、その名前にもう何かあるかを調べて [`App::save_as_plan`] に尋ねる。
 
 use std::path::{Path, PathBuf};
 
 use unicode_segmentation::UnicodeSegmentation as _;
 use zz_core::app::document::{
     Changes, CloseCheck, DiskStamp, Document, DocumentEffect, DocumentEvent, DocumentNotice,
-    SaveForce, SaveVerdict,
+    SaveForce, SaveVerdict, Verdict, WriteTarget,
 };
 use zz_core::app::status_notice::{Severity, StatusNotices, TimerPlan};
 use zz_core::config::{AppConfig, TabWidth};
@@ -25,10 +26,11 @@ use zz_core::syntax::Languages;
 use zz_core::text::TextSource;
 use zz_core::text::history::{EmptyLastLine, Revision};
 use zz_core::transform::lists::Lists;
+use zz_core::user_text::UserText;
 use zz_core::vim::keymap::{self, Leader};
 use zz_core::vim::{
-    CommandLineKind, Event, GraphemeWrap, HeadlessEditor, ModeKind, Notice, Screen, Settings,
-    TabRequest, VimEffect,
+    CommandLineKind, Event, GraphemeWrap, HeadlessEditor, ModeKind, Notice, Overwrite, Screen,
+    Settings, TabRequest, VimEffect,
 };
 use zz_core::{message, text};
 
@@ -59,10 +61,16 @@ pub enum Input {
 }
 
 /// 解釈器（`shell`）にしてほしいこと
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// 今のテキストを保存する（ディスクの今の印を取って [`App::save_plan`] に尋ねる）。`force` は何を押し切るか
     Save { force: SaveForce, then: AfterSave },
+    /// 今のテキストを別の名前で保存する（`:sav`。[`App::save_as_path`] でパスにし、もうあるかを調べて
+    /// [`App::save_as_plan`] に尋ねる）
+    SaveAs {
+        name: UserText,
+        overwrite: Overwrite,
+    },
     /// 終わる
     Quit,
 }
@@ -249,48 +257,97 @@ impl App {
                 self.notify_document(DocumentNotice::ChangedOnDisk(self.config.keymap));
             }
             SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
-                // 保存の前と後の打鍵を、元に戻す 1 段にまとめない
-                let _ = self.editor.seal();
-                let mut written = self.editor.text().whole().into_owned();
-                let counts_trailing_line =
-                    self.editor.vim().empty_last_line() == EmptyLastLine::Counted;
-                let final_newline =
-                    self.document
-                        .adds_final_newline(&written, counts_trailing_line, &self.config);
-                if final_newline {
-                    written.push('\n');
-                }
-                let encoding = self.document.encoding();
-                let line_endings = self.document.save_line_endings(&written, None);
-                match encode(&written, encoding, &line_endings) {
-                    Ok(bytes) => {
-                        let bytes = bytes.into_owned();
-                        self.saving = Some(Saving {
-                            path: path.clone(),
-                            then,
-                            final_newline,
-                            written,
-                            line_endings,
-                            encoding,
-                        });
-                        return SaveStep::Write { path, bytes };
-                    }
-                    Err(EncodeError::Unrepresentable {
-                        character,
-                        encoding,
-                        ..
-                    }) => {
-                        let message = message!(
-                            "\"{}\" cannot be represented in {}",
-                            character,
-                            encoding.display_name()
-                        );
-                        self.say(&message, Severity::Error);
-                    }
-                }
+                return self.write_plan(path, then);
             }
         }
         SaveStep::Skip(Vec::new())
+    }
+
+    /// `:sav` に書かれた名前のパス（GUI と同じ: `~/` と `~` はホームフォルダ `home`、相対パスは開いている
+    /// ファイルのフォルダから）
+    #[must_use]
+    pub fn save_as_path(&self, name: &str, home: Option<&Path>) -> PathBuf {
+        let path = match (name.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            (None, Some(home)) if name == "~" => home.to_path_buf(),
+            _ => PathBuf::from(name),
+        };
+        if path.is_absolute() {
+            return path;
+        }
+        match self.document.path().and_then(Path::parent) {
+            Some(folder) => folder.join(path),
+            None => path,
+        }
+    }
+
+    /// 別の名前で保存する段取り（[`Effect::SaveAs`] を受けた解釈器が、`path` にもう何かあるか `exists` を調べて
+    /// 尋ねる）。もうある名前には `!` なしで書かない（Neovim の E13。GUI は確かめずに書く）。読み取り専用の
+    /// ファイルへの上書きは止める（GUI と同じ）。ほかで書き換えられたかは見ない（GUI と同じ）。書けたら、その名前の
+    /// ファイルを編集する
+    pub fn save_as_plan(&mut self, path: PathBuf, overwrite: Overwrite, exists: bool) -> SaveStep {
+        self.note_text();
+        if exists && overwrite == Overwrite::Guarded {
+            self.say(
+                &Message::new(text!("E13: File exists (add ! to override)")),
+                Severity::Error,
+            );
+            return SaveStep::Skip(Vec::new());
+        }
+        let target = if self.document.path() == Some(path.as_path()) {
+            WriteTarget::OwnFile
+        } else {
+            WriteTarget::OtherFile
+        };
+        if self.document.judge_write(target, overwrite) == Verdict::Block {
+            self.notify_document(DocumentNotice::SaveBlocked);
+            return SaveStep::Skip(Vec::new());
+        }
+        self.write_plan(path, AfterSave::Stay)
+    }
+
+    /// 書くバイト列（[`Self::save_plan`] と [`Self::save_as_plan`] で、書くと決めたあと）。元に戻す段を切ってから、
+    /// 末尾の改行（設定）と改行コード・文字コードを当てる。文字コードで表せない字があれば知らせて書かない
+    fn write_plan(&mut self, path: PathBuf, then: AfterSave) -> SaveStep {
+        // 保存の前と後の打鍵を、元に戻す 1 段にまとめない
+        let _ = self.editor.seal();
+        let mut written = self.editor.text().whole().into_owned();
+        let counts_trailing_line = self.editor.vim().empty_last_line() == EmptyLastLine::Counted;
+        let final_newline =
+            self.document
+                .adds_final_newline(&written, counts_trailing_line, &self.config);
+        if final_newline {
+            written.push('\n');
+        }
+        let encoding = self.document.encoding();
+        let line_endings = self.document.save_line_endings(&written, None);
+        match encode(&written, encoding, &line_endings) {
+            Ok(bytes) => {
+                let bytes = bytes.into_owned();
+                self.saving = Some(Saving {
+                    path: path.clone(),
+                    then,
+                    final_newline,
+                    written,
+                    line_endings,
+                    encoding,
+                });
+                SaveStep::Write { path, bytes }
+            }
+            Err(EncodeError::Unrepresentable {
+                character,
+                encoding,
+                ..
+            }) => {
+                let message = message!(
+                    "\"{}\" cannot be represented in {}",
+                    character,
+                    encoding.display_name()
+                );
+                self.say(&message, Severity::Error);
+                SaveStep::Skip(Vec::new())
+            }
+        }
     }
 
     /// 開いているファイルの絶対パス
@@ -463,6 +520,9 @@ impl App {
                         then: AfterSave::Stay,
                     });
                 }
+                VimEffect::SaveAs { name, overwrite } => {
+                    effects.push(Effect::SaveAs { name, overwrite });
+                }
                 VimEffect::Close | VimEffect::Tabs(TabRequest::CloseAll) => self.close(effects),
                 VimEffect::SetTabWidth(width) => self.set_tab_width(width),
                 VimEffect::ShowDirectory => {
@@ -475,7 +535,6 @@ impl App {
                 }
                 VimEffect::Tabs(_)
                 | VimEffect::SetOption(..)
-                | VimEffect::SaveAs { .. }
                 | VimEffect::Revert
                 | VimEffect::InsertLines { .. }
                 | VimEffect::RunExternal(_)

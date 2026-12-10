@@ -26,6 +26,12 @@ pub trait Host {
 
     /// 今のフォルダから見た絶対パス（相対パスで開いても、保存先がずれないように）。シンボリックリンクはたどらない
     fn absolute(&self, path: &Path) -> PathBuf;
+
+    /// その名前のものがあるか（ファイル・フォルダ・切れたシンボリックリンクも。`:sav` が `!` なしで上書きしない）
+    fn exists(&self, path: &Path) -> bool;
+
+    /// ホームフォルダ（`:sav ~/…`）。分からなければ `None`
+    fn home_dir(&self) -> Option<PathBuf>;
 }
 
 /// 本物の外界。中身は GUI の `file` の読む・書く・印を取る所と同じ（ログと計装は持たない）
@@ -54,6 +60,17 @@ impl Host for OsHost {
     fn absolute(&self, path: &Path) -> PathBuf {
         std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
     }
+
+    fn exists(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
+    }
+
+    /// GUI と同じく環境変数 `HOME`（空なら使わない）
+    fn home_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+    }
 }
 
 /// 記憶だけの外界（テスト用）。置いたファイルだけがある。ファイルの印は書くたびに変わる（時刻の代わりに通し番号）
@@ -64,8 +81,10 @@ pub struct MemoryHost {
     files: std::collections::HashMap<PathBuf, (Vec<u8>, u64)>,
     /// 最後に書いた通し番号
     writes: u64,
-    /// 書けないパス（書くと誤り）
+    /// 書けないパス（書くと誤り。中身は変わらない）
     refused: std::collections::HashSet<PathBuf>,
+    /// 書く途中で失敗するパス（ディスクがいっぱい: 中身を空にしてから誤り）
+    midway: std::collections::HashSet<PathBuf>,
     /// 印を取られても、まだファイルがないかのように `None` で答える残りの回数（開くときの、印を取ってから読むまでの
     /// 間にファイルができた並び）
     hidden_stamps: std::cell::Cell<usize>,
@@ -98,6 +117,11 @@ impl MemoryHost {
         self.refused.insert(path.as_ref().to_path_buf());
     }
 
+    /// `path` に書くと、中身を空にしてから誤りにする（ディスクがいっぱいで、切り詰めたあとに書けなかった）
+    pub fn fail_writes_midway(&mut self, path: impl AsRef<Path>) {
+        self.midway.insert(path.as_ref().to_path_buf());
+    }
+
     /// 次の `count` 回の印を `None` で答える（まだファイルがなかったかのように）
     pub fn hide_stamps(&self, count: usize) {
         self.hidden_stamps.set(count);
@@ -115,6 +139,10 @@ impl Host for MemoryHost {
     fn write_file(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if self.refused.contains(path) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        if self.midway.contains(path) {
+            self.put(path, Vec::new());
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
         }
         self.put(path, bytes.to_vec());
         Ok(())
@@ -136,6 +164,15 @@ impl Host for MemoryHost {
     /// 記憶の中のパスは、そのまま
     fn absolute(&self, path: &Path) -> PathBuf {
         path.to_path_buf()
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        self.files.contains_key(path)
+    }
+
+    /// 記憶の中のホームフォルダは `/someone`
+    fn home_dir(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("/someone"))
     }
 }
 

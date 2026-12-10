@@ -130,6 +130,11 @@ impl Stage {
         self.shell.host().file(&self.path)
     }
 
+    /// 外界の `name` のファイルの中身
+    pub fn file_at(&self, name: &str) -> Option<&[u8]> {
+        self.shell.host().file(name)
+    }
+
     /// 外界（ほかのプログラムがファイルを書き換える・書けなくする）
     pub fn host_mut(&mut self) -> &mut MemoryHost {
         self.shell.host_mut()

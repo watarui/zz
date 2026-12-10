@@ -177,6 +177,84 @@ fn a_failed_write_does_not_quit() {
     assert_eq!(stage.file(), Some(&b"one\n"[..]));
 }
 
+/// 書き込みが途中で失敗しても（ディスクがいっぱい）、本文は残り、別の名前（`:sav`。相対パスは開いているファイルの
+/// フォルダから）に書いて逃がせる。書けたら、その名前のファイルを編集する（GUI と同じ）
+#[test]
+fn a_failed_write_can_be_saved_under_another_name() {
+    let mut stage = Stage::open("dir/a.txt", "one\n", 60, 4);
+    stage.host_mut().fail_writes_midway("dir/a.txt");
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some(&b""[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar(
+            "NORMAL  a.txt [+]  Cannot save: no storage space",
+            "1:1",
+            60
+        )
+    );
+    stage.keys(":sav b.txt<CR>");
+    assert_eq!(stage.file_at("dir/b.txt"), Some(&b"ne\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  b.txt  Saved b.txt", "1:1", 60)
+    );
+    // 以後の `:w` は新しい名前に書く
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file_at("dir/b.txt"), Some(&b"e\n"[..]));
+    assert_eq!(stage.file(), Some(&b""[..]));
+    // `~/` はホームフォルダから
+    stage.keys(":sav ~/c.txt<CR>");
+    assert_eq!(stage.file_at("/someone/c.txt"), Some(&b"e\n"[..]));
+}
+
+/// `:w!` でも書けないファイルも、別の名前に書いて逃がせる。もうある名前には `!` なしで書かない（Neovim と同じ E13）
+#[test]
+fn an_unwritable_file_can_be_saved_under_another_name() {
+    let host = MemoryHost::default()
+        .with_file("a.txt", "one\n")
+        .with_file("b.txt", "old\n");
+    let mut stage = Stage::open_in(host, "a.txt", 70, 4);
+    stage.host_mut().refuse_writes("a.txt");
+    stage.keys("x:w<CR>:w!<CR>");
+    assert_eq!(
+        stage.screen()[3],
+        bar(
+            "NORMAL  a.txt [+]  Cannot save: permission denied",
+            "1:1",
+            70
+        )
+    );
+    // `:w 名前` は Core が読まない（GUI と同じ。Neovim は開いているファイルを替えずに書く）
+    stage.keys(":w c.txt<CR>");
+    assert_eq!(stage.file_at("c.txt"), None);
+    assert_eq!(
+        stage.screen()[3],
+        bar(
+            "NORMAL  a.txt [+]  E492: Not an editor command: w c.txt",
+            "1:1",
+            70
+        )
+    );
+    stage.keys(":sav b.txt<CR>");
+    assert_eq!(stage.file_at("b.txt"), Some(&b"old\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar(
+            "NORMAL  a.txt [+]  E13: File exists (add ! to override)",
+            "1:1",
+            70
+        )
+    );
+    stage.keys(":sav! b.txt<CR>");
+    assert_eq!(stage.file_at("b.txt"), Some(&b"ne\n"[..]));
+    assert_eq!(stage.file(), Some(&b"one\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  b.txt  Saved b.txt", "1:1", 70)
+    );
+}
+
 /// 開いたあとにほかで書き換えられたファイルには書かずに止め、`:w!` で押し切る
 #[test]
 fn a_file_changed_elsewhere_is_written_only_with_a_bang() {
@@ -251,13 +329,7 @@ fn a_file_that_appears_while_opening_is_still_watched() {
 /// できない依頼は、黙って別のことをせず「まだ使えません」と知らせる
 #[test]
 fn requests_the_terminal_version_cannot_do_yet_are_refused() {
-    for keys in [
-        ":e b.txt<CR>",
-        ":set nowrap<CR>",
-        ":!ls<CR>",
-        ":sav b.txt<CR>",
-        "<F1>",
-    ] {
+    for keys in [":e b.txt<CR>", ":set nowrap<CR>", ":!ls<CR>", "<F1>"] {
         let mut stage = Stage::open("a.txt", "one\n", 70, 4);
         stage.keys(keys);
         assert_eq!(
