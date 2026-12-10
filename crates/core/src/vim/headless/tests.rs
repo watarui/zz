@@ -2,13 +2,15 @@
 
 use proptest::prelude::*;
 
-use super::{GraphemeWrap, HeadlessEditor, Taken};
+use super::{GraphemeWrap, HeadlessEditor, Screen, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
-use crate::text::StringText;
 use crate::text::history::SavedLines;
+use crate::text::{StringText, TextSource as _};
 use crate::vim::harness::FixedWidth;
-use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
+use crate::vim::{
+    CommandLineKind, Event, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect,
+};
 
 fn editor(text: &str) -> HeadlessEditor<StringText> {
     HeadlessEditor::new(StringText::new(text), 0, Settings::default())
@@ -32,10 +34,18 @@ fn requests_of(editor: &mut HeadlessEditor<StringText>, keys: &str) -> Vec<VimEf
     requests
 }
 
-/// キーを順に押し、押すたびにだれが受けたかを返す。`<Esc>` `<CR>` `<BS>` `<Del>` `<Home>` `<End>` `<Up>` `<Down>`
-/// `<Left>` `<Right>` `<F2>` と、Ctrl の付いた文字（`<C-w>`）は 1 つのキー
+/// キーを順に押し、押すたびにだれが受けたかを返す（キーの書き方は [`inputs`]）
 fn keys(editor: &mut HeadlessEditor<StringText>, keys: &str) -> Vec<Taken> {
-    let mut taken = Vec::new();
+    inputs(keys)
+        .into_iter()
+        .map(|input| editor.press(input).taken)
+        .collect()
+}
+
+/// 書いたキーの並び。`<Esc>` `<CR>` `<BS>` `<Del>` `<Home>` `<End>` `<Up>` `<Down>` `<Left>` `<Right>` `<F2>` と、
+/// Ctrl の付いた文字（`<C-w>`）は 1 つのキー
+fn inputs(keys: &str) -> Vec<KeyInput> {
+    let mut inputs = Vec::new();
     let mut rest = keys;
     while let Some(first) = rest.chars().next() {
         let special = rest
@@ -46,18 +56,14 @@ fn keys(editor: &mut HeadlessEditor<StringText>, keys: &str) -> Vec<Taken> {
             (Key::Char(first), Modifier::None),
             &rest[first.len_utf8()..],
         ));
-        taken.push(
-            editor
-                .press(KeyInput {
-                    key,
-                    modifier,
-                    at: Millis(0),
-                })
-                .taken,
-        );
+        inputs.push(KeyInput {
+            key,
+            modifier,
+            at: Millis(0),
+        });
         rest = after;
     }
-    taken
+    inputs
 }
 
 fn special_key(name: &str) -> Option<(Key, Modifier)> {
@@ -376,6 +382,92 @@ fn control_keys_on_the_command_line_edit_it_like_neovim() {
             Taken::CommandLine
         ]
     );
+}
+
+// MARK: 画面つきの口
+
+/// 100 行（`0` から `99`）のテキストと、10 段・20 列の画面（余白は 3 段）
+fn hundred_lines() -> (HeadlessEditor<StringText>, Screen) {
+    let lines: Vec<String> = (0..100).map(|line| line.to_string()).collect();
+    let wrap = GraphemeWrap {
+        columns: 20,
+        tab_width: 4,
+    };
+    (editor(&lines.join("\n")), Screen::new(10, wrap))
+}
+
+/// 画面つきでキーを順に押し、当てなかった依頼をつなげて返す
+fn keys_on(
+    editor: &mut HeadlessEditor<StringText>,
+    screen: &mut Screen,
+    keys: &str,
+) -> Vec<VimEffect> {
+    inputs(keys)
+        .into_iter()
+        .flat_map(|input| editor.press_on(screen, input).requests)
+        .collect()
+}
+
+/// 画面の一番上の行
+fn top_line(editor: &HeadlessEditor<StringText>, screen: &Screen) -> usize {
+    screen
+        .shown_rows(editor.text())
+        .first()
+        .map_or(0, |row| row.line)
+}
+
+/// 描くカーソルの行
+fn cursor_line(editor: &HeadlessEditor<StringText>) -> usize {
+    editor.text().line_of(editor.shown_cursor())
+}
+
+/// 描くカーソルが画面に見えているか
+fn cursor_shown(editor: &HeadlessEditor<StringText>, screen: &Screen) -> bool {
+    screen
+        .cell_of(editor.text(), editor.shown_cursor())
+        .is_some()
+}
+
+/// 画面つきで押すと、スクロールの依頼は画面に当てて返さない（`Ctrl-E` で一番上が 1 行下がる。`zt` はカーソルの
+/// 行を、上に余白の 3 段を空けた所へ）
+#[test]
+fn pressing_on_a_screen_applies_the_scroll_requests() {
+    let (mut editor, mut screen) = hundred_lines();
+    assert_eq!(keys_on(&mut editor, &mut screen, "<C-e>"), []);
+    assert_eq!(top_line(&editor, &screen), 1);
+    assert!(cursor_shown(&editor, &screen));
+    assert_eq!(keys_on(&mut editor, &mut screen, "50Gzt"), []);
+    assert_eq!((cursor_line(&editor), top_line(&editor, &screen)), (49, 46));
+}
+
+/// 画面つきで押してカーソルが動いたら、上下に余白を空けて見せる（`G` で最後の行、`Ctrl-D` のあとも画面の中）。
+/// Vim には画面の見えている範囲を渡す（`L` は、見えている最後の行から余白の 3 行だけ上）
+#[test]
+fn pressing_on_a_screen_reveals_the_cursor_and_passes_the_viewport() {
+    let (mut editor, mut screen) = hundred_lines();
+    keys_on(&mut editor, &mut screen, "L");
+    assert_eq!(cursor_line(&editor), 6);
+    keys_on(&mut editor, &mut screen, "G");
+    assert_eq!(cursor_line(&editor), 99);
+    assert!(cursor_shown(&editor, &screen));
+    keys_on(&mut editor, &mut screen, "gg<C-d><C-d><C-d>");
+    assert!(cursor_shown(&editor, &screen));
+    assert_eq!(top_line(&editor, &screen), 15);
+}
+
+/// キーでない知らせ（Vim の外で選択が変わった）では、カーソルが動いても画面を動かさない。キーから起きた
+/// コマンドラインの入力（インクリメンタルサーチ）では見せる
+#[test]
+fn handling_on_a_screen_reveals_only_after_keys() {
+    let (mut editor, mut screen) = hundred_lines();
+    let far = editor.text().line_start(50);
+    editor.selection = far..far;
+    let handled = editor.handle_on(&mut screen, Event::SelectionChanged);
+    assert_eq!(handled.requests, []);
+    assert_eq!((cursor_line(&editor), top_line(&editor, &screen)), (50, 0));
+    keys_on(&mut editor, &mut screen, "gg/70");
+    assert_eq!(cursor_line(&editor), 70);
+    assert!(cursor_shown(&editor, &screen));
 }
 
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）

@@ -124,6 +124,18 @@ impl ScreenRows for GraphemeWrap {
     }
 }
 
+/// 利用者のキーから起きたことか（動いたカーソルを見せる）。GUI と同じく、Vim の外で選択が変わった知らせ・Vim を
+/// ON にした知らせ・クリップボードを読んだ知らせでは、カーソルを見せるためにスクロールしない
+const fn follows_keys(event: &Event<'_>) -> bool {
+    matches!(
+        event,
+        Event::Key(_)
+            | Event::CommandLineChanged(_)
+            | Event::CommandLineSubmitted(_)
+            | Event::CommandLineCancelled
+    )
+}
+
 /// コマンドラインの `Ctrl-W` で残す長さ: 後ろの ASCII の空白を飛ばし、その前の同じ種類の文字の並びを消す（Neovim の
 /// `:` の行と同じ。種類は単語の移動と同じ `CharClass` で、全角の空白も空白の種類）
 fn word_erased(typed: &str) -> usize {
@@ -227,6 +239,65 @@ impl<T: EditableText> HeadlessEditor<T> {
     /// 設定を替える（設定ファイルを読み直したとき・`:set` のあと）
     pub fn set_settings(&mut self, settings: Settings) {
         self.vim.set_settings(settings);
+    }
+
+    /// 画面つきでキーを押す（製品の入口）。押す前に、画面から見えている範囲と折り返しを入れる。押したあと、
+    /// スクロールの依頼（`Ctrl-E` `zt` など）を画面に当てて `requests` から除き、スクロールの依頼がなくて描く
+    /// カーソルが動いたなら、上下に余白を空けて見せる
+    pub fn press_on(&mut self, screen: &mut Screen, input: KeyInput) -> Pressed {
+        self.view_through(screen);
+        let before = self.shown_cursor();
+        let mut pressed = self.press(input);
+        self.follow(screen, &mut pressed.requests, before, true);
+        pressed
+    }
+
+    /// 画面つきで、キーでないイベント（`Activated`・`ClipboardRead` など）を渡す。画面への当て方は
+    /// [`Self::press_on`] と同じだが、カーソルを見せるのはキーから起きたイベント（コマンドラインの入力）だけ
+    pub fn handle_on(&mut self, screen: &mut Screen, event: Event<'_>) -> Handled {
+        self.view_through(screen);
+        let before = self.shown_cursor();
+        let follows = follows_keys(&event);
+        let mut handled = self.handle(event);
+        self.follow(screen, &mut handled.requests, before, follows);
+        handled
+    }
+
+    /// 次に Vim に渡す見えている範囲と折り返しを、画面のものにする
+    fn view_through(&mut self, screen: &Screen) {
+        self.viewport = screen.viewport(&self.text);
+        self.wrap = Some(Box::new(screen.wrap()));
+    }
+
+    /// 当てたあとの画面: スクロールの依頼を並んだ順に画面に当てて `requests` から除く。スクロールの依頼がなく、
+    /// キーから起きたこと（`follows_keys`）で、描くカーソルが `before` から動いたなら、上下に余白を空けて見せる
+    /// （GUI と同じ。スクロールの依頼があれば、Vim がその表示の中に置いたカーソルのまま。カーソルが動かなければ、
+    /// 画面の側で動かした表示のまま）
+    fn follow(
+        &self,
+        screen: &mut Screen,
+        requests: &mut Vec<VimEffect>,
+        before: usize,
+        follows_keys: bool,
+    ) {
+        let mut scrolled = false;
+        requests.retain(|request| match request {
+            VimEffect::ScrollLines(rows) => {
+                screen.scroll_by(&self.text, *rows);
+                scrolled = true;
+                false
+            }
+            VimEffect::ScrollCursorTo(to) => {
+                screen.scroll_cursor_to(&self.text, self.shown_cursor(), *to);
+                scrolled = true;
+                false
+            }
+            _ => true,
+        });
+        let cursor = self.shown_cursor();
+        if follows_keys && !scrolled && cursor != before {
+            screen.reveal(&self.text, cursor);
+        }
     }
 
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
