@@ -40,6 +40,84 @@ pub fn set_string(text: &str, section: &str, key: &str, value: &str) -> String {
     out.join("\n")
 }
 
+/// いちばん上（どの節よりも前）の `key` を `value`（TOML の文字列）にしたテキストを返す。
+///
+/// - いちばん上にキーがあれば、その行の値だけを置き換える（行末のコメントは残す）。節の中の同じ名前のキーは変えない
+/// - なければ、いちばん上の最後の行の次（ほかのキーがなければ、頭のコメントのあと）に 1 行足す。最初の節の見出しと、
+///   そのすぐ上に付いたコメントよりは前。節が 1 つもなければ末尾に足す
+/// - コメントにした行（`# key = …`）がいちばん上にあれば、そのすぐ上に足す（[`set_string`] と同じ並びになる）
+///
+/// 行末が CRLF のファイルでは、足す行も CRLF にする
+#[must_use]
+pub fn set_root_string(text: &str, key: &str, value: &str) -> String {
+    let quoted = quote(value);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let end = lines
+        .iter()
+        .position(|line| is_header(line))
+        .unwrap_or(lines.len());
+    let mut out: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    if let Some(row) = (0..end).find(|&row| key_of(lines[row]) == Some(key)) {
+        out[row] = replace_value(lines[row], &quoted);
+        return out.join("\n");
+    }
+    let ending = if lines.iter().any(|line| line.ends_with('\r')) {
+        "\r"
+    } else {
+        ""
+    };
+    let added = format!("{key} = {quoted}{ending}");
+    if let Some(row) = (0..end).find(|&row| commented_key_of(lines[row]) == Some(key)) {
+        out.insert(row, added);
+        return out.join("\n");
+    }
+    // 見出しのすぐ上に付いたコメントは、その節のものとして残す
+    let mut at = end;
+    while at > 0 && at < lines.len() && is_comment(lines[at - 1]) {
+        at -= 1;
+    }
+    while at > 0 && lines[at - 1].trim().is_empty() {
+        at -= 1;
+    }
+    let has_keys = lines[..at].iter().any(|line| key_of(line).is_some());
+    let mut rows = Vec::new();
+    // 頭のコメントとは 1 行空ける（ほかのキーがあれば、その並びに続ける）
+    if at > 0 && !has_keys {
+        rows.push(ending.to_string());
+    }
+    rows.push(added);
+    match lines.get(at) {
+        // 続く見出し・コメントとは 1 行空ける
+        Some(next) if !next.trim().is_empty() => rows.push(ending.to_string()),
+        Some(_) => {}
+        // 改行で終わっていないテキストの末尾に足すときは、前の行を閉じ、足した行も改行で終える
+        None => {
+            if let Some(last) = out.last_mut().filter(|last| !last.ends_with('\r')) {
+                last.push_str(ending);
+            }
+            rows.push(String::new());
+        }
+    }
+    out.splice(at..at, rows);
+    out.join("\n")
+}
+
+/// 節の見出し（`[name]`）か、表の並びの見出し（`[[name]]`）の行か
+fn is_header(line: &str) -> bool {
+    line.trim_start().starts_with('[')
+}
+
+/// コメントだけの行か
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with('#')
+}
+
+/// コメントにした `# key = ...` の行ならキー
+fn commented_key_of(line: &str) -> Option<&str> {
+    let line = line.trim_start().strip_prefix('#')?;
+    key_of(line.trim_start_matches('#'))
+}
+
 /// `[name]` の行なら名前
 fn section_name(line: &str) -> Option<&str> {
     let line = line.trim();
@@ -59,15 +137,19 @@ fn key_of(line: &str) -> Option<&str> {
 
 /// 値を置き換え、行頭の空白と行末のコメントは残す
 fn replace_value(line: &str, quoted: &str) -> String {
+    // CRLF の行末は、値のあとにコメントがなくても残す
+    let (line, ending) = line
+        .strip_suffix('\r')
+        .map_or((line, ""), |line| (line, "\r"));
     let Some((key, rest)) = line.split_once('=') else {
-        return line.to_string();
+        return format!("{line}{ending}");
     };
     let comment = comment_start(rest).map(|start| {
         // コメントは、値の長さが変わってもなるべく同じ桁に置く（`= ` の空白 1 つと値のあと）
         let gap = start.saturating_sub(1 + quoted.len()).max(1);
         format!("{}{}", " ".repeat(gap), &rest[start..])
     });
-    format!("{}= {quoted}{}", key, comment.unwrap_or_default())
+    format!("{}= {quoted}{}{ending}", key, comment.unwrap_or_default())
 }
 
 /// 値のあとのコメント（`#`）の位置。文字列の中の `#` は数えない
@@ -190,7 +272,215 @@ mod tests {
         );
     }
 
+    /// CRLF のファイルでも、行末を保って値だけを置き換える
+    #[test]
+    fn keeps_crlf_when_replacing_in_a_section() {
+        let text = "[theme]\r\npreset = \"One\"\r\nappearance = \"dark\" # c\r\n";
+        assert_eq!(
+            set_string(text, "theme", "preset", "x"),
+            "[theme]\r\npreset = \"x\"\r\nappearance = \"dark\" # c\r\n"
+        );
+        assert_eq!(
+            set_string(text, "theme", "appearance", "light"),
+            "[theme]\r\npreset = \"One\"\r\nappearance = \"light\" # c\r\n"
+        );
+    }
+
+    #[test]
+    fn root_replaces_the_value_keeping_comments_and_other_lines() {
+        let text = "# head\n\nkeymap = \"vim\"                   # Keys\nother = 1\n\n[ui]\nlanguage = \"en\"\n";
+        assert_eq!(
+            set_root_string(text, "keymap", "plain"),
+            "# head\n\nkeymap = \"plain\"                 # Keys\nother = 1\n\n[ui]\nlanguage = \"en\"\n"
+        );
+    }
+
+    /// 節の中の同じ名前のキーは変えず、いちばん上に足す
+    #[test]
+    fn root_does_not_touch_the_same_key_in_a_section() {
+        let text = "[ui]\nkeymap = \"vim\"\n";
+        assert_eq!(
+            set_root_string(text, "keymap", "plain"),
+            "keymap = \"plain\"\n\n[ui]\nkeymap = \"vim\"\n"
+        );
+        let text = "keymap = \"vim\"\n[ui]\nkeymap = \"vim\"\n[[rows]]\nkeymap = \"vim\"\n";
+        assert_eq!(
+            set_root_string(text, "keymap", "plain"),
+            "keymap = \"plain\"\n[ui]\nkeymap = \"vim\"\n[[rows]]\nkeymap = \"vim\"\n"
+        );
+    }
+
+    /// 行がなければ、頭のコメントのあと・最初の節の前に、空行で分けて足す
+    #[test]
+    fn root_adds_the_key_after_the_head_comments() {
+        assert_eq!(
+            set_root_string(
+                "# head\n# more\n\n[ui]\nlanguage = \"en\"\n",
+                "keymap",
+                "plain"
+            ),
+            "# head\n# more\n\nkeymap = \"plain\"\n\n[ui]\nlanguage = \"en\"\n"
+        );
+        // 見出しのすぐ上に付いたコメントは、節と一緒に残す
+        assert_eq!(
+            set_root_string("# head\n\n# about ui\n[ui]\n", "keymap", "plain"),
+            "# head\n\nkeymap = \"plain\"\n\n# about ui\n[ui]\n"
+        );
+        assert_eq!(
+            set_root_string("# about ui\n[ui]\n", "keymap", "plain"),
+            "keymap = \"plain\"\n\n# about ui\n[ui]\n"
+        );
+        // 表の並びの見出しも節として扱う
+        assert_eq!(
+            set_root_string("[[rows]]\na = 1\n", "keymap", "plain"),
+            "keymap = \"plain\"\n\n[[rows]]\na = 1\n"
+        );
+    }
+
+    /// ほかのキーがあれば、その並びの最後に続ける（何行にもわたる値を割らない）
+    #[test]
+    fn root_adds_the_key_after_the_other_root_keys() {
+        assert_eq!(
+            set_root_string("a = 1\nlist = [\n  1,\n]\n\n[ui]\n", "keymap", "plain"),
+            "a = 1\nlist = [\n  1,\n]\nkeymap = \"plain\"\n\n[ui]\n"
+        );
+        assert_eq!(
+            set_root_string("a = 1\n[ui]\n", "keymap", "plain"),
+            "a = 1\nkeymap = \"plain\"\n\n[ui]\n"
+        );
+    }
+
+    /// 節が 1 つもなければ末尾に足す
+    #[test]
+    fn root_appends_at_the_end_without_sections() {
+        assert_eq!(
+            set_root_string("", "keymap", "plain"),
+            "keymap = \"plain\"\n"
+        );
+        assert_eq!(
+            set_root_string("a = 1\n", "keymap", "plain"),
+            "a = 1\nkeymap = \"plain\"\n"
+        );
+        assert_eq!(
+            set_root_string("a = 1", "keymap", "plain"),
+            "a = 1\nkeymap = \"plain\"\n"
+        );
+        assert_eq!(
+            set_root_string("# head\n", "keymap", "plain"),
+            "# head\n\nkeymap = \"plain\"\n"
+        );
+        assert_eq!(
+            set_root_string("a = 1\n\n\n", "keymap", "plain"),
+            "a = 1\nkeymap = \"plain\"\n\n\n"
+        );
+    }
+
+    /// コメントにした行は置き換えず、そのすぐ上に足す（節の中のコメントは見ない）
+    #[test]
+    fn root_adds_the_key_above_a_commented_out_line() {
+        assert_eq!(
+            set_root_string(
+                "# head\n\n# keymap = \"vim\"   # Keys\n\n[ui]\n",
+                "keymap",
+                "plain"
+            ),
+            "# head\n\nkeymap = \"plain\"\n# keymap = \"vim\"   # Keys\n\n[ui]\n"
+        );
+        assert_eq!(
+            set_root_string("#keymap=\"vim\"\n", "keymap", "plain"),
+            "keymap = \"plain\"\n#keymap=\"vim\"\n"
+        );
+        assert_eq!(
+            set_root_string("[ui]\n# keymap = \"vim\"\n", "keymap", "plain"),
+            "keymap = \"plain\"\n\n[ui]\n# keymap = \"vim\"\n"
+        );
+        // 名前が途中まで同じだけのコメントは、別のキー
+        assert_eq!(
+            set_root_string("# keymap_extra = 1\n", "keymap", "plain"),
+            "# keymap_extra = 1\n\nkeymap = \"plain\"\n"
+        );
+    }
+
+    /// CRLF のファイルでは、置き換えた行も足した行も CRLF のまま
+    #[test]
+    fn root_keeps_crlf() {
+        assert_eq!(
+            set_root_string("keymap = \"vim\"\r\n\r\n[ui]\r\n", "keymap", "plain"),
+            "keymap = \"plain\"\r\n\r\n[ui]\r\n"
+        );
+        assert_eq!(
+            set_root_string("keymap = \"vim\" # Keys\r\n[ui]\r\n", "keymap", "plain"),
+            "keymap = \"plain\" # Keys\r\n[ui]\r\n"
+        );
+        assert_eq!(
+            set_root_string(
+                "# head\r\n\r\n[ui]\r\nlanguage = \"en\"\r\n",
+                "keymap",
+                "plain"
+            ),
+            "# head\r\n\r\nkeymap = \"plain\"\r\n\r\n[ui]\r\nlanguage = \"en\"\r\n"
+        );
+        assert_eq!(
+            set_root_string("[ui]\r\n", "keymap", "plain"),
+            "keymap = \"plain\"\r\n\r\n[ui]\r\n"
+        );
+        assert_eq!(
+            set_root_string("a = 1\r\nb = 2", "keymap", "plain"),
+            "a = 1\r\nb = 2\r\nkeymap = \"plain\"\r\n"
+        );
+    }
+
+    /// いちばん上のキーを読む（なければ `None`）
+    fn root_str<'a>(table: &'a toml::Table, key: &str) -> Option<&'a str> {
+        table.get(key).and_then(toml::Value::as_str)
+    }
+
     proptest! {
+        /// いちばん上のキーを書き換えたテキストを読むと、そのキーが指定した値になり、ほかの値（節の中の同じ名前の
+        /// キーも）は変わらない。もう 1 度当てても変わらない。コメントの行は 1 つも減らない
+        #[test]
+        fn root_edit_can_be_parsed_and_touches_nothing_else(
+            value in "[ -~あ-ん]{0,20}",
+            head in prop::sample::select(vec!["", "# head\n", "# head\n\n", "\n"]),
+            root in prop::sample::select(vec![
+                "",
+                "keymap = \"vim\"  # Keys\n",
+                "other = 1\nkeymap = 'vim'\n",
+                "other = 1\n",
+                "# keymap = \"vim\"\n",
+                "other = [\n  1,\n]\n",
+            ]),
+            sections in prop::sample::select(vec![
+                "",
+                "[ui]\nkeymap = \"inner\"\n",
+                "\n# about ui\n[ui]\nkeymap = \"inner\" # c\n\n[theme]\npreset = \"zz\"\n",
+                "[[rows]]\nkeymap = \"inner\"\n",
+            ]),
+            crlf in prop::bool::ANY,
+        ) {
+            let text = [head, root, sections].concat();
+            let text = if crlf { text.replace('\n', "\r\n") } else { text };
+            let crlf = text.contains('\r');
+            let before: toml::Table = text.parse().map_err(|e| TestCaseError::fail(format!("{e}")))?;
+            let edited = set_root_string(&text, "keymap", &value);
+            let mut after: toml::Table = edited.parse().map_err(|e| TestCaseError::fail(format!("{e}: {edited:?}")))?;
+            prop_assert_eq!(root_str(&after, "keymap"), Some(value.as_str()));
+            // そのキーのほかは、読んだ結果が元と同じ
+            let mut before = before;
+            before.remove("keymap");
+            after.remove("keymap");
+            prop_assert_eq!(&after, &before);
+            prop_assert_eq!(set_root_string(&edited, "keymap", &value), edited.clone());
+            let comments = |text: &str| text.lines().filter(|line| line.trim_start().starts_with('#')).count();
+            prop_assert_eq!(comments(&edited), comments(&text));
+            // 行末は混ざらない
+            if crlf {
+                prop_assert!(!edited.replace("\r\n", "").contains('\n'), "{:?}", edited);
+            } else {
+                prop_assert!(!edited.contains('\r'));
+            }
+        }
+
         /// 書き換えたテキストを読むと、そのキーが指定した値になっている
         #[test]
         fn edited_value_can_be_parsed(value in "[ -~あ-ん]{0,20}", existing in prop::bool::ANY) {

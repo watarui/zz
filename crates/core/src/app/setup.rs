@@ -9,7 +9,7 @@
 //! 設定ファイルがあったか・起動の種類・OS の言語も読まない（Shell が値で渡す: [`offers`]・[`seed`]）。
 
 use crate::cli::Launch;
-use crate::config::KeyStyle;
+use crate::config::{ConfigEnum, KeyStyle, edit};
 use crate::i18n::{Message, UiLanguage};
 use crate::user_text::UserText;
 
@@ -67,6 +67,62 @@ impl SetupChoice {
             Self::Theme(_) => SetupStep::Theme,
         }
     }
+}
+
+/// 設定ファイルのどのキーか（`section` が `None` なら、いちばん上のキー）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingKey {
+    pub section: Option<&'static str>,
+    pub key: &'static str,
+}
+
+impl SetupChoice {
+    /// この値を書く、設定ファイルのキー
+    #[must_use]
+    pub const fn key(&self) -> SettingKey {
+        match self {
+            Self::Language(_) => SettingKey {
+                section: Some("ui"),
+                key: "language",
+            },
+            Self::Keys(_) => SettingKey {
+                section: None,
+                key: "keymap",
+            },
+            Self::Theme(_) => SettingKey {
+                section: Some("theme"),
+                key: "preset",
+            },
+        }
+    }
+
+    /// 設定ファイルに書く値（TOML の文字列の中身。テーマの名前は利用者の文字なので、ログには書かない）
+    #[must_use]
+    pub fn value(&self) -> &str {
+        match self {
+            Self::Language(language) => config_name(*language),
+            Self::Keys(keys) => config_name(*keys),
+            Self::Theme(name) => name.as_str(),
+        }
+    }
+
+    /// 設定ファイルの文 `text` に、この値を書いたテキストを返す（コメント・並び・ほかの値は残す）
+    #[must_use]
+    pub fn written_into(&self, text: &str) -> String {
+        let SettingKey { section, key } = self.key();
+        match section {
+            Some(section) => edit::set_string(text, section, key, self.value()),
+            None => edit::set_root_string(text, key, self.value()),
+        }
+    }
+}
+
+/// 設定ファイルに書く名前（表にない値はない。あっても空の名前を返すだけにする）
+fn config_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
+    E::CHOICES
+        .iter()
+        .find(|(_, choice)| *choice == value)
+        .map_or("", |(name, _)| name)
 }
 
 /// 何で始めたか（ログと、最初に選んでおく行に効く）
@@ -339,6 +395,25 @@ pub struct Seed {
     pub keymap: KeyStyle,
 }
 
+impl Seed {
+    /// 先に書く値（言語・キーの順）
+    #[must_use]
+    pub const fn choices(self) -> [SetupChoice; 2] {
+        [
+            SetupChoice::Language(self.language),
+            SetupChoice::Keys(self.keymap),
+        ]
+    }
+
+    /// 設定ファイルの文 `text`（書いたばかりのひな形）に、先に書く値を当てたテキストを返す
+    #[must_use]
+    pub fn written_into(self, text: &str) -> String {
+        self.choices()
+            .iter()
+            .fold(text.to_string(), |text, choice| choice.written_into(&text))
+    }
+}
+
 /// 初めての起動で先に書く値を、OS の言語（`ja-JP`・`ja_JP.UTF-8` など。取れなければ `None`）から決める。
 ///
 /// 言語は、OS が日本語なら日本語、ほかは英語。キーは、OS の言語によらず「ふつうのキー」（何も選ばずに閉じた人が、
@@ -371,6 +446,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::config::{AppConfig, TEMPLATE, UiConfig, parse};
 
     const FINISHED: &str = "Setup finished. To run it again: \"zz: setup\" in the command palette";
     const CLOSED: &str = "Setup closed. To run it again: \"zz: setup\" in the command palette";
@@ -767,6 +843,113 @@ mod tests {
     fn seed_starts_with_standard_keys() {
         for locale in [None, Some("ja-JP"), Some("en-US"), Some("")] {
             assert_eq!(seed(locale).keymap, KeyStyle::Plain, "{locale:?}");
+        }
+    }
+
+    /// 選んだ値は、決まったキーに、設定ファイルで読める名前で書く
+    #[test]
+    fn choices_name_their_setting() {
+        let table = [
+            (
+                SetupChoice::Language(UiLanguage::En),
+                Some("ui"),
+                "language",
+                "en",
+            ),
+            (
+                SetupChoice::Language(UiLanguage::Ja),
+                Some("ui"),
+                "language",
+                "ja",
+            ),
+            (SetupChoice::Keys(KeyStyle::Vim), None, "keymap", "vim"),
+            (SetupChoice::Keys(KeyStyle::Plain), None, "keymap", "plain"),
+            (theme("Ayu Dark"), Some("theme"), "preset", "Ayu Dark"),
+        ];
+        for (choice, section, key, value) in table {
+            assert_eq!(choice.key(), SettingKey { section, key }, "{choice:?}");
+            assert_eq!(choice.value(), value, "{choice:?}");
+        }
+    }
+
+    /// ひな形に先に書く値を当てると、その 2 つだけが既定と違い、行は増えない（足さずに置き換える）
+    #[test]
+    fn seed_changes_only_its_two_values_in_the_template() {
+        let seed = Seed {
+            language: UiLanguage::Ja,
+            keymap: KeyStyle::Plain,
+        };
+        let text = seed.written_into(TEMPLATE);
+        assert_eq!(text.lines().count(), TEMPLATE.lines().count());
+        let changed: Vec<(&str, &str)> = TEMPLATE
+            .lines()
+            .zip(text.lines())
+            .filter(|(before, after)| before != after)
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                (
+                    "keymap = \"vim\"                   # Keys: \"vim\" / \"plain\" (no Vim). Also switched by clicking the mode in the status bar",
+                    "keymap = \"plain\"                 # Keys: \"vim\" / \"plain\" (no Vim). Also switched by clicking the mode in the status bar",
+                ),
+                (
+                    "language = \"en\"                  # UI language (menus and messages): \"en\" / \"ja\"",
+                    "language = \"ja\"                  # UI language (menus and messages): \"en\" / \"ja\"",
+                ),
+            ]
+        );
+        let outcome = parse(&text).unwrap();
+        assert_eq!(outcome.warnings, []);
+        let expected = AppConfig {
+            keymap: KeyStyle::Plain,
+            ui: UiConfig {
+                language: UiLanguage::Ja,
+            },
+            ..AppConfig::default()
+        };
+        assert_eq!(outcome.config, expected);
+    }
+
+    /// OS が日本語でないときの先に書く値は、ひな形のキーの行だけを変える
+    #[test]
+    fn seed_for_english_changes_only_the_keymap() {
+        let text = seed(Some("en-US")).written_into(TEMPLATE);
+        let outcome = parse(&text).unwrap();
+        assert_eq!(outcome.warnings, []);
+        let expected = AppConfig {
+            keymap: KeyStyle::Plain,
+            ..AppConfig::default()
+        };
+        assert_eq!(outcome.config, expected);
+    }
+
+    /// 3 つとも書いた設定を読むと、選んだ値になる（空の設定ファイルに書いても）
+    #[test]
+    fn written_choices_are_read_back() {
+        let choices = [
+            SetupChoice::Language(UiLanguage::Ja),
+            SetupChoice::Keys(KeyStyle::Plain),
+            theme("Ayu Dark"),
+        ];
+        for start in [
+            TEMPLATE,
+            "",
+            "# only a comment\n",
+            "[theme]\npreset = \"zz\"\n",
+        ] {
+            let text = choices
+                .iter()
+                .fold(start.to_string(), |text, choice| choice.written_into(&text));
+            let outcome = parse(&text).unwrap();
+            assert_eq!(outcome.warnings, [], "{start:?}");
+            assert_eq!(outcome.config.ui.language, UiLanguage::Ja, "{start:?}");
+            assert_eq!(outcome.config.keymap, KeyStyle::Plain, "{start:?}");
+            assert_eq!(
+                outcome.config.theme.preset.as_str(),
+                "Ayu Dark",
+                "{start:?}"
+            );
         }
     }
 
