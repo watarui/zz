@@ -659,18 +659,33 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.replace_saving(range, text, SavedLines::Changed);
     }
 
-    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする（Vim の置き換えの依頼のとおり）。
-    /// 範囲がテキストの外・文字の途中で記録できない置き換えは当てない（履歴に残らない編集を作らない）
+    /// [`Self::replace`] と同じだが、元に戻す段が保存する行を `saved` にする。Vim の外の編集なので、置いたカーソルを
+    /// 追従させる（Shell と同じく、Vim が頼んだ置き換えのほかの編集を知らせる: [`Vim::text_edited`]）
     fn replace_saving(&mut self, range: Range<usize>, text: &str, saved: SavedLines) {
+        let old = self
+            .vim
+            .follows_edits()
+            .then(|| self.text.slice(range.clone()));
+        if self.write(range.clone(), text, saved)
+            && let Some(old) = old
+        {
+            self.vim.text_edited(&range, &old, text);
+        }
+    }
+
+    /// `range` を `text` に置き換えて記録する（Vim が頼んだ置き換えは、Vim が自分で追うので、これだけを当てる）。
+    /// 範囲がテキストの外・文字の途中で記録できない置き換えは当てない（履歴に残らない編集を作らない）。当てたなら true
+    fn write(&mut self, range: Range<usize>, text: &str, saved: SavedLines) -> bool {
         let cursor = self.change_from.take().unwrap_or(self.selection.start);
         let Ok(patch) = TextPatch::replacing(&self.text, range.clone(), text, saved) else {
-            return;
+            return false;
         };
         self.history
             .record(patch, CursorBefore::at(&self.text, cursor));
         self.text.replace(range.clone(), text);
         let end = range.start + text.len();
         self.selection = end..end;
+        true
     }
 
     /// 元に戻す（`undo` が false ならやり直す）。Shell と同じく、パッチを当てながら置く所を追い、Vim が決めた所へ
@@ -693,7 +708,15 @@ impl<T: EditableText> HeadlessEditor<T> {
                 return;
             }
             tracker.before_patch(patch, &self.text);
+            let old = self
+                .vim
+                .follows_edits()
+                .then(|| self.text.slice(patch.old_range()));
             self.text.replace(patch.old_range(), patch.new_text());
+            if let Some(old) = old {
+                self.vim
+                    .text_edited(&patch.old_range(), &old, patch.new_text());
+            }
         }
         let at = self
             .vim
@@ -726,7 +749,7 @@ impl<T: EditableText> HeadlessEditor<T> {
                     self.block_selections.clone_from(ranges);
                 }
                 VimEffect::Replace { range, text, saved } => {
-                    self.replace_saving(range.clone(), text, *saved);
+                    self.write(range.clone(), text, *saved);
                 }
                 // エディタの Backspace と同じく、カーソルの前の 1 文字を消す（画面のないエディタのカーソルは 1 つ）
                 VimEffect::EraseTypedEscape => {

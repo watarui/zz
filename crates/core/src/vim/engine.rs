@@ -30,6 +30,7 @@
 //! | `engine/read_only.rs` | 読むだけのレジスタ（`".` `":` `"/` `"%`。`".p` で入力し直す・書こうとしたら断る） |
 //! | `engine/repeat.rs` | `.` の記録と繰り返し |
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
+//! | `engine/placed_cursors.rs` | 置いたカーソル（`Q` `gQ` `Ctrl-L` `]C` `[C`）と、主のカーソルの変更をそれぞれで繰り返す（cascade） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
 //! | `engine/label_jump.rs` | 2 文字で跳ぶ（`gs`）の途中のキー（文字を足す・札で跳ぶ・やめる） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
@@ -60,6 +61,7 @@ mod motion;
 mod normal;
 mod one_command;
 mod operator;
+mod placed_cursors;
 mod read_only;
 mod register;
 mod repeat;
@@ -85,6 +87,8 @@ use super::state::{
 use super::text::{DisplayColumn, VimText};
 use super::{Vim, VimUse};
 
+pub(super) use repeat::changed_span;
+
 pub(super) fn handle<T: TextSource + ?Sized>(
     vim: &mut Vim,
     event: Event<'_>,
@@ -96,6 +100,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     // `:g`）もこの入口を通るので、そこでは消さない（`Q` `:g` が入れたものを残す）
     if !vim.replaying() {
         vim.used = None;
+        placed_cursors::begin_key(vim, &event, view.selection.start);
     }
     if vim.mode.visual().is_none() {
         vim.selected_through_final_newline = false;
@@ -137,6 +142,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         text,
         view,
         out: Vec::new(),
+        finished_change: false,
     };
     let handled = match event {
         Event::Key(input) => step.key(input),
@@ -188,6 +194,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
     if handled && one_command {
         step.finish_one_command(event, visual, pending);
     }
+    step.finish_key_at_cursors(handled, one_command);
     // 中の再生（`.`・マクロ）もこの入口を通る。ここで立てなければ、そこで決めたものを残す
     if handled && unterminated && step.out.iter().any(is_vim_edit) {
         step.vim.trailing_line = TrailingLine::Edited;
@@ -312,6 +319,8 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
     text: VimText<'a, T>,
     view: &'v View<'a, T>,
     out: Vec<VimEffect>,
+    /// このキーで、`.` で繰り返せる変更を終えた（置いたカーソルのそれぞれでも繰り返す。[`Step::cascade`]）
+    finished_change: bool,
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {

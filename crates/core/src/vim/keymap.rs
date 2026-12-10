@@ -374,8 +374,16 @@ pub enum KeyCommand {
     CommandLine(CommandLineKind),
     /// マクロの記録を止める。記録中でなければ、記録先のレジスタを待つ（`q`）
     ToggleRecording,
-    /// 最後に記録したマクロを回数分だけ再生する（`Q`。Visual Line では選んだ各行で 1 回ずつ）
-    PlayRecorded,
+    /// 主のカーソルの所にカーソルを置く。もう置いてあれば外す（`Q`。`1Q` は置くだけ、`2Q` は外すだけ）
+    ToggleCursor,
+    /// 選択のかかる各行に、主のカーソルの列でカーソルを置いて Normal モードへ（Visual の `Q`）
+    PlaceCursorsOnLines,
+    /// 置いたカーソルを消し（前の組として覚える）、検索の強調も消す（`Ctrl-L`。`:nohlsearch` と同じ）
+    ClearCursors,
+    /// 前の組（消した置いたカーソル）と、消したときの主のカーソルの位置を戻す（`gQ`。置いてある間は何もしない）
+    RestoreCursors,
+    /// 主のカーソルを、次（Forward）・前の置いたカーソルへ回数分だけ移す。端では反対の端へ回る（`]C` `[C`）
+    StepCursor(Direction),
     /// 半画面（`half`）/ 1 画面スクロールする（`Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B`）
     ScrollPage { half: bool, direction: Direction },
     /// 表示を回数分の行だけスクロールする（`Ctrl-E` `Ctrl-Y`）
@@ -730,7 +738,9 @@ pub const VIM: &[Binding] = &[
     command('?', ALL, KeyCommand::CommandLine(CommandLineKind::SearchBackward)),
     command(':', NO_OPERATOR, KeyCommand::CommandLine(CommandLineKind::Ex)),
     command('q', NO_OPERATOR, KeyCommand::ToggleRecording),
-    command('Q', NO_OPERATOR, KeyCommand::PlayRecorded),
+    // 置いたカーソル（Neovim 0.13 から。マクロを再生する Vim の `Q` ではない）
+    command('Q', NORMAL, KeyCommand::ToggleCursor),
+    command('Q', VISUAL, KeyCommand::PlaceCursorsOnLines),
     // Ctrl
     ctrl('r', NORMAL, Bound::Command(KeyCommand::Redo)),
     // `d` のあとの `Ctrl-R` もやり直す（Neovim はオペレータごと捨てる。同じ行にすると台帳が「同じ」と出す）
@@ -752,6 +762,7 @@ pub const VIM: &[Binding] = &[
     // `engine/normal.rs` の `control_key`）
     ctrl('o', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Backward))),
     ctrl('i', NORMAL, Bound::Command(KeyCommand::Jump(Direction::Forward))),
+    ctrl('l', NORMAL, Bound::Command(KeyCommand::ClearCursors)),
     // `g` のあと
     motion('g', Motion::FirstLine(None))
         .after(Lead::G),
@@ -852,6 +863,10 @@ pub const VIM: &[Binding] = &[
     // Visual で選んだ行ごとに増やしながら足す・引く（連番を作る）
     ctrl('a', VISUAL, Bound::Command(increment(Sign::Add, true))).after(Lead::G),
     ctrl('x', VISUAL, Bound::Command(increment(Sign::Subtract, true))).after(Lead::G),
+    // `g` のあとのキーガイドは帯に収まる数まで。めったに打たないので出さない
+    command('Q', NORMAL, KeyCommand::RestoreCursors)
+        .after(Lead::G)
+        .unlisted(),
     // `Z` のあと
     command('Z', NORMAL, KeyCommand::SaveAndClose)
         .after(Lead::Z),
@@ -892,7 +907,18 @@ pub const VIM: &[Binding] = &[
         .after(Lead::Bracket(Direction::Forward)),
     command(' ', NORMAL, KeyCommand::BlankLines(Direction::Backward))
         .after(Lead::Bracket(Direction::Backward)),
+    command('C', NORMAL, KeyCommand::StepCursor(Direction::Forward))
+        .after(Lead::Bracket(Direction::Forward))
+        .differs(CURSORS_ONLY),
+    command('C', NORMAL, KeyCommand::StepCursor(Direction::Backward))
+        .after(Lead::Bracket(Direction::Backward))
+        .differs(CURSORS_ONLY),
 ];
+
+/// `]C` `[C` を Neovim と違えた理由
+const CURSORS_ONLY: &str = crate::text!(
+    "Neovim also jumps to the cursors removed last when none are placed, and works after an operator (d]C). Rarely used, so zz only moves between the placed cursors"
+);
 
 /// `]b` `[b` `]B` `[B` を Neovim と違えた理由（Ex の `:bnext` などと同じ）
 const BUFFERS_ARE_TABS: &str = crate::text!(
@@ -1199,12 +1225,12 @@ mod tests {
         }
     }
 
-    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 13 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
-    /// 前にいたタブ・ジャンプリスト）
+    /// Vim が取る Ctrl のキーは、表に Ctrl の行がある 14 文字（やり直す・矩形選択・スクロール・数を足す / 引く・
+    /// 前にいたタブ・ジャンプリスト・置いたカーソルを消す）
     #[test]
-    fn control_keys_taken_are_the_thirteen_vim_uses() {
+    fn control_keys_taken_are_the_fourteen_vim_uses() {
         let taken: String = (' '..='~').filter(|&ch| binds_ctrl(VIM, ch)).collect();
-        assert_eq!(taken, "^abdefioruvxy");
+        assert_eq!(taken, "^abdefiloruvxy");
     }
 
     const OPERATORS: [Operator; 12] = [

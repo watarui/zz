@@ -21,7 +21,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             // 次のキー（記録先のレジスタ）を待つので、打ちかけを残す
             KeyCommand::ToggleRecording => return self.record_or_stop(),
             KeyCommand::RepeatFind { reversed } => return self.repeat_find(reversed),
-            KeyCommand::PlayRecorded => self.play_recorded(),
+            KeyCommand::ToggleCursor => self.toggle_cursor(),
+            KeyCommand::PlaceCursorsOnLines => self.place_cursors_on_lines(),
+            KeyCommand::ClearCursors => self.clear_cursors(),
+            KeyCommand::RestoreCursors => self.restore_cursors(),
+            KeyCommand::StepCursor(direction) => self.step_cursor(direction),
             KeyCommand::Insert(at) => self.insert_at(at),
             KeyCommand::ReplaceMode => {
                 let count = self.take_count();

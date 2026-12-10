@@ -65,14 +65,15 @@ fn one_key_names_one_row_at_most() {
     }
 }
 
-/// 再生の中（`.`・マクロ・`:g` の中・回数付きの打ち直し）で走ったものは入らない。`@a` の `@` や `Q` そのものは入る
+/// 再生の中（`.`・マクロ・`:g` の中・回数付きの打ち直し・置いたカーソルで繰り返す変更）で走ったものは入らない。
+/// `@a` の `@` そのものは入る
 #[test]
 fn replays_name_only_the_key_that_started_them() {
     assert_eq!(after("dd", "."), Vec::<String>::new());
     assert_eq!(after("dd", "3."), Vec::<String>::new());
     assert_eq!(after("qaddq", "@a"), ["N @"]);
     assert_eq!(after("qaddq@a", "@@"), ["N @"]);
-    assert_eq!(after("qaddq", "Q"), ["N Q"]);
+    assert_eq!(after("Qj", "x"), ["N x"]);
     assert_eq!(after("qaddq", "Vj@a"), ["N V", "V j", "V @"]);
     assert_eq!(after(":s/a/b/<CR>", "@:"), ["N @"]);
     assert_eq!(after(":s/a/b/<CR>", "&"), ["N &"]);

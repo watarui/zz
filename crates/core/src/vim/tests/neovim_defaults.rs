@@ -1,4 +1,5 @@
-//! Neovim の既定の割り当てで、Vim にないもの（`Q`・Visual の `@` `Q`・`]<Space>` `[<Space>`）。
+//! Neovim の既定の割り当てで、Vim にないもの（Visual Line の `@`・`]<Space>` `[<Space>`）。置いたカーソルの `Q` は
+//! `placed_cursors.rs`。
 //! 期待値は Neovim 0.12（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
 
 use super::Harness;
@@ -6,48 +7,47 @@ use crate::vim::ModeKind;
 
 /// （前のテキスト, キー, あとのテキスト, あとのモード）。カーソルは `|`
 const CASES: &[(&str, &str, &str, ModeKind)] = &[
-    // `Q`: 最後に記録したマクロを回数分だけ再生する。`@@` はそれを繰り返す。記録したことがなければ何もしない
+    // `@a`: マクロを回数分だけ再生する。`@@` は最後に再生したものを繰り返す
     (
         "|a,b\nc,d\ne,f\ng,h",
-        "qa0f,r;jqQ",
+        "qa0f,r;jq@a",
         "a;b\nc;d\ne|,f\ng,h",
         ModeKind::Normal,
     ),
     (
         "|a,b\nc,d\ne,f\ng,h",
-        "qa0f,r;jq2Q",
+        "qa0f,r;jq2@a",
         "a;b\nc;d\ne;f\ng|,h",
         ModeKind::Normal,
     ),
     (
         "|a,b\nc,d\ne,f\ng,h",
-        "qa0f,r;jq9Q",
+        "qa0f,r;jq9@a",
         "a;b\nc;d\ne;f\ng|;h",
         ModeKind::Normal,
     ),
-    ("|a,b\nc,d", "Q", "|a,b\nc,d", ModeKind::Normal),
     (
         "|a,b\nc,d\ne,f\ng,h",
-        "qaxqqbjq@aQ",
+        "qaxqqbjq@a@b",
         ",b\n,d\n|e,f\ng,h",
         ModeKind::Normal,
     ),
     (
         "|a,b\nc,d\ne,f\ng,h",
-        "qaxqqbjqQ@@",
+        "qaxqqbjq@b@@",
         ",b\nc,d\ne,f\n|g,h",
         ModeKind::Normal,
     ),
-    // Visual Line の `Q` `@a`: 選んだ行ごとに、行頭から 1 回ずつ（回数は使わない）
+    // Visual Line の `@a`: 選んだ行ごとに、行頭から 1 回ずつ（回数は使わない）
     (
         "|foo\nbar\nbaz\nqux",
-        "qaA!<Esc>qjVjQ",
+        "qaA!<Esc>qjVj@a",
         "foo!\nbar!\nbaz|!\nqux",
         ModeKind::Normal,
     ),
     (
         "|foo\nbar\nbaz\nqux",
-        "qaA!<Esc>qjVj2Q",
+        "qaA!<Esc>qjVj2@a",
         "foo!\nbar!\nbaz|!\nqux",
         ModeKind::Normal,
     ),
@@ -59,7 +59,7 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     ),
     (
         "|foo\nbar\nbaz\nqux",
-        "qaA!<Esc>qGVkQ",
+        "qaA!<Esc>qGVk@a",
         "foo!\nbar\nbaz!\nqux|!",
         ModeKind::Normal,
     ),
@@ -72,7 +72,7 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     // `.` はマクロの中の最後の変更を繰り返す
     (
         "|foo\nbar\nbaz\nqux",
-        "qaA!<Esc>qjVjQgg.",
+        "qaA!<Esc>qjVj@agg.",
         "foo!|!\nbar!\nbaz!\nqux",
         ModeKind::Normal,
     ),
@@ -84,17 +84,17 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
         ModeKind::Normal,
     ),
     // 行は始めたときの番号で数え、テキストより後ろの番号は最後の行
-    ("|a\nbo\nco\nd", "qaddqVjjQ", "|", ModeKind::Normal),
-    ("|a\nbo\nco\nd", "qajddqggVjQ", "a\n|d", ModeKind::Normal),
+    ("|a\nbo\nco\nd", "qaddqVjj@a", "|", ModeKind::Normal),
+    ("|a\nbo\nco\nd", "qajddqggVj@a", "a\n|d", ModeKind::Normal),
     (
         "|foo\nbar\nbaz\nqux",
-        "qayypqjVjQ",
+        "qayypqjVj@a",
         "foo\nfoo\nbar\nbar\n|bar\nbaz\nqux",
         ModeKind::Normal,
     ),
     (
         "|a\nbo\nco\nd",
-        "qakqjjVjQ",
+        "qakqjjVj@a",
         "a\nbo\n|co\nd",
         ModeKind::Normal,
     ),
@@ -119,7 +119,7 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     ),
     (
         "|foo\nbar\nbaz\nqux",
-        "lVjQ",
+        "lVj@b",
         "foo\n|bar\nbaz\nqux",
         ModeKind::Normal,
     ),
@@ -133,7 +133,7 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     // 文字・矩形の Visual では、Visual モードのまま回数分だけ再生する
     (
         "|foo\nbar\nbaz\nqux",
-        "qajq0vjQd",
+        "qajq0vj@ad",
         "foo\n|ux",
         ModeKind::Normal,
     ),
@@ -151,7 +151,7 @@ const CASES: &[(&str, &str, &str, ModeKind)] = &[
     ),
     (
         "|ab c\nde f\ngh i",
-        "qalq0vj2Qd",
+        "qalq0vj2@ad",
         "|f\ngh i",
         ModeKind::Normal,
     ),
@@ -208,7 +208,7 @@ fn one_undo_takes_back_the_blank_lines() {
 #[test]
 fn one_undo_takes_back_the_whole_visual_line_playback() {
     let mut vim = Harness::new("|foo\nbar\nbaz\nqux");
-    vim.keys("qaA!<Esc>qjVjQ");
+    vim.keys("qaA!<Esc>qjVj@a");
     assert_eq!(vim.marked(), "foo!\nbar!\nbaz|!\nqux");
     vim.keys("u");
     assert_eq!(vim.marked().replace('|', ""), "foo!\nbar\nbaz\nqux");

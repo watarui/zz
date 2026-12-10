@@ -933,6 +933,23 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::key('@')]),
     differs(
+        &["Q"],
+        crate::text!(
+            "With cursors placed (Neovim 0.13), what you type in Insert mode shows at every cursor as you type, each cursor has its own registers, Visual `Q` also makes motions move every cursor, and a macro played with `@` runs at every cursor"
+        ),
+        crate::text!(
+            "What you type in Insert mode goes to the other cursors when you leave Insert mode, as `.` would repeat it. The registers are shared, motions move only the main cursor, and `@`, `:s`, `:g` and undo change only at the main cursor"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "The cursors other than the main one are drawn by zz, not by the editor component (an upstream library), so typing goes to the main cursor only and the others get the same change as `.` repeats it"
+        ),
+    )
+    .on(&[
+        Row::key_in('Q', Places::NORMAL),
+        Row::key_in('Q', Places::VISUAL),
+    ]),
+    differs(
         &["Enter"],
         crate::text!(
             "Enter in Insert mode before blanks removes the blanks after the cursor (Enter right after foo in `foo  bar`: the next line is `bar`)"
@@ -1470,14 +1487,6 @@ pub const NOTES: &[Note] = &[
         crate::text!(
             "Handy for links in notes. It needs rules for what counts as a link, since it starts another app"
         ),
-    ),
-    note(
-        &["Ctrl-L"],
-        crate::text!(
-            "`Ctrl-L` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)"
-        ),
-        Stance::OnRequest,
-        crate::text!("`:noh` does the same. A shorter key helps if you hide the highlight often"),
     ),
     note(
         &["an", "in", "]n", "[n"],

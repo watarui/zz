@@ -135,7 +135,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                     steps.pop();
                 }
                 self.vim.memory.macros.insert(register, steps);
-                self.vim.memory.last_recorded = Some(register);
                 self.clear_pending();
             }
             None => self.vim.pending.continuation = Some(Continuation::Char(CharCommand::Record)),
@@ -173,11 +172,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             Some(name)
         };
         self.play(name);
-    }
-
-    /// `Q`: 最後に記録したマクロを再生する（`@` と記録したレジスタと同じ。Neovim の既定）
-    pub(super) fn play_recorded(&mut self) {
-        self.play(self.vim.memory.last_recorded);
     }
 
     /// マクロ `name` を回数分だけ再生する（ないなら失敗）。Visual Line なら、選んだ各行で 1 回ずつ

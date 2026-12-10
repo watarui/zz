@@ -25,6 +25,7 @@ use crate::text::StringText;
 use crate::text::shorten::display_width;
 use crate::vim::ModeKind;
 use crate::vim::harness::Harness;
+use crate::vim::placed_cursors::{LastPlaced, PlacedCursors};
 use crate::vim::state::{
     Highlight, LastSearch, Mark, Memory, RegisterKind, ReplayStep, SearchSource, SmartCase,
 };
@@ -48,11 +49,11 @@ const fn case(prefix: &'static str, waiting: Waiting) -> Case {
     }
 }
 
-/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `ga` `g8` `gI` `gP` `g#` `g_`（キーガイドを帯に収まる
-/// 数にする）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
+/// `g` のあとで、受け付けるがキーガイドには出さない `g^` `gM` `gN` `gE` `ga` `g8` `gI` `gP` `g#` `g_` `gQ`（キーガイドを帯に
+/// 収まる数にする）と、rot13 の `g?`・`gq` とほぼ同じ `gw`（表の説明）
 const fn g(prefix: &'static str) -> Case {
     Case {
-        unlisted: "? w ^ M N E a 8 I P # _",
+        unlisted: "? w ^ M N E a 8 I P # _ Q",
         ..case(prefix, Waiting::G(Place::Normal))
     }
 }
@@ -187,7 +188,12 @@ fn waiting_harness(text: &str, prefix: &str) -> Harness {
         memory.macros.insert(name, vec![step]);
     }
     memory.last_macro = Some('a');
-    memory.last_recorded = Some('a');
+    // 置いたカーソル（`]C` `[C` が動き、`Q` が外し、`gQ` が知らせる）と前の組
+    memory.placed = PlacedCursors::new([0, 3]).unwrap();
+    memory.last_placed = Some(LastPlaced {
+        cursors: PlacedCursors::new([1]).unwrap(),
+        main: 1,
+    });
     memory.last_ex = Some("2".to_string());
     // 直前の検索（`gn`）
     memory.last_search = Some(LastSearch {

@@ -41,8 +41,10 @@
 //!   行として数えないが、ここでは Neovim に 1 行として渡すので、比べても意味がない（作る例の最後の空の行は外す）。
 //!   編集で空の最後の行ができたら（空にした・`]<Space>` で足したなど）、zz も行として数えるので比べる
 //!   （`ZZ_VIM_EOL=1` のときは、どちらも改行で終わるファイルなので比べる）
-//! - Neovim だけの既定のキーの割り当て（`gr*` `[d` など。Visual の `*` `#` は zz にもある）。zz に入れた `Q` と Visual Line の
-//!   `@` `Q` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
+//! - Neovim だけの既定のキーの割り当て（`gr*` `[d` など。Visual の `*` `#` は zz にもある）。zz に入れた Visual Line の
+//!   `@` は、決めた中身のマクロ（[`MACROS`]）で作る。`]<Space>` `[<Space>` も作る（[`blank_lines_command`]）
+//! - 置いたカーソルのキー（`Q` `gQ` `Ctrl-L` `]C` `[C`）: Neovim 0.13 から。0.12 の `Q` はマクロを再生し、`gQ` は Ex
+//!   モードに入るので、比べても意味がない（確かめるのは `vim/tests/placed_cursors.rs`）
 //! - Visual の引用符のテキストオブジェクト（`vi"` など）: 選択が 1 文字より広いときの広げ方を写していない
 //!   （台帳の「入れるつもり」）
 //! - `gs`: Neovim は回数の秒だけ待つキー。zz は 2 文字で跳ぶ（跳ぶ先は画面に見えている所で決まるので、比べても
@@ -579,15 +581,15 @@ fn visual_command(rng: &mut Rng) -> String {
     format!("{width}{start}{moves}{register}{action}{rest}{unset}")
 }
 
-/// Neovim の既定の割り当てで Vim にないもののうち、zz に入れたもの: マクロを記録して `Q` `@q` で再生する
-/// （Visual Line では選んだ行ごと）
+/// マクロを記録して `@q` `@@` で再生する（Visual Line の `@` は Neovim の既定の割り当てで Vim にないもののうち、
+/// zz に入れたもの。選んだ行ごと）。`Q` は作らない（Neovim 0.12 はマクロを再生し、0.13 と zz はカーソルを置く）
 fn macro_command(rng: &mut Rng) -> String {
     let record = format!("qq{}q", rng.pick(MACROS));
     let play = if rng.chance(50) {
-        format!("{}{}", count(rng), rng.pick(&["Q", "@q", "@@"]))
+        format!("{}{}", count(rng), rng.pick(&["@q", "@@"]))
     } else {
         let lines = rng.pick(&["", "j", "k", "2j", "G", "gg"]);
-        format!("V{lines}{}{}", count(rng), rng.pick(&["Q", "@q"]))
+        format!("V{lines}{}@q", count(rng))
     };
     match rng.below(3) {
         0 => record,
@@ -1453,7 +1455,7 @@ struct CommandTyped {
     entered: bool,
     /// Insert・置換モードで、Neovim なら段を始めるキー（テキストを変えたキーと `Ctrl-D` `Ctrl-T`）を打った
     typed: bool,
-    /// マクロを動かした（`Q` `@`）
+    /// マクロを動かした（`@`）
     played: bool,
 }
 
@@ -1488,7 +1490,7 @@ impl UndoSteps {
         command.keys.push_str(key);
         command.played |= matches!(mode, Mode::Normal | Mode::Visual(_))
             && vim.vim.pending.continuation.is_none()
-            && matches!(key, "Q" | "@");
+            && key == "@";
         let typing = matches!(mode, Mode::Insert(_) | Mode::Replace(_));
         command.entered |= typing;
         let erasing = matches!(mode, Mode::Replace(_))
@@ -3405,7 +3407,7 @@ fn control_aliases_are_compared_with_neovim() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// Neovim の既定の割り当てで、zz に入れたもの（`Q`・Visual Line の `@` `Q`・`]<Space>` `[<Space>`）
+/// Neovim の既定の割り当てで、zz に入れたもの（Visual Line の `@`・`]<Space>` `[<Space>`）
 #[test]
 fn neovim_defaults_are_compared() {
     let Some(dir) = nvim_temp_dir("defaults") else {
@@ -3413,10 +3415,10 @@ fn neovim_defaults_are_compared() {
     };
     let found = differences(
         &[
-            ("|a,b\nc,d\ne,f", "qq0f,r;jq2Q"),
-            ("|a,b\nc,d\ne,f", "qqxqqbjq@qQ@@"),
-            ("|foo\nbar\nbaz", "qqA!<Esc>qjVjQ"),
-            ("|a\nbo\nco\nd", "qqddqVjjQ"),
+            ("|a,b\nc,d\ne,f", "qq0f,r;jq2@q"),
+            ("|a,b\nc,d\ne,f", "qqxqqbjq@q@b@@"),
+            ("|foo\nbar\nbaz", "qqA!<Esc>qjVj@q"),
+            ("|a\nbo\nco\nd", "qqddqVjj@q"),
             ("|ab c\nde f\ngh i", "qqf r-<Esc>qggVjj@q."),
             ("|foo\nbar", "Vj@q"),
             // 上下に動くときの列: 上へ広げた選択なら動く側の端の列、でなければ行頭
@@ -3431,7 +3433,7 @@ fn neovim_defaults_are_compared() {
             ("abcde|fg\nab", "j] kx"),
             ("a|b\ncd", "v] d"),
             ("a|b\ncd", "d] x"),
-            ("  a|b\ncd", "qq[ jqQ"),
+            ("  a|b\ncd", "qq[ jq@q"),
         ],
         &dir,
     );

@@ -274,7 +274,7 @@ mod motion {
     #[test]
     fn normal_mode_swallows_unbound_keys() {
         let mut vim = Harness::new("|abc");
-        vim.keys("Q");
+        vim.keys("K");
         assert!(vim.last_handled);
         assert_eq!(vim.text.as_str(), "abc");
     }

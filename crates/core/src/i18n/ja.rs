@@ -639,6 +639,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "列を文字の数で数え（全角も 1 列）、文字を割らない（同じキーで b と ス だけを消し、`acde` と `テト` になる）",
     ),
     ("Curly braces", "波括弧"),
+    (
+        "Cursors are not placed while a macro is recorded or played",
+        "マクロの記録中・再生中は、カーソルを置きません",
+    ),
+    (
+        "Cursors are placed, so gQ does nothing (Ctrl-L removes them)",
+        "カーソルを置いてあるので、gQ は何もしません（Ctrl-L で消せます）",
+    ),
     ("Cut", "カット"),
     (
         "Cut cells from the cursor rightward (they are emptied)",
@@ -1406,6 +1414,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "1 セル動く（Vim なら回数分）",
     ),
     (
+        "Move the cursor to the next placed cursor",
+        "次の置いたカーソルへ移る",
+    ),
+    (
+        "Move the cursor to the previous placed cursor",
+        "前の置いたカーソルへ移る",
+    ),
+    (
         "Moves right (when Space is not `<Leader>`)",
         "右へ動く（Space が `<Leader>` でないとき）",
     ),
@@ -1429,6 +1445,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "日本語として自然な語の切れ目",
     ),
     ("Neovim", "Neovim"),
+    (
+        "Neovim also jumps to the cursors removed last when none are placed, and works after an operator (d]C). Rarely used, so zz only moves between the placed cursors",
+        "Neovim は、置いていないときは最後に消したカーソルへ跳び、オペレータのあとでも効く（d]C）。めったに使わないので、zz は置いたカーソルの間を移るだけ",
+    ),
     (
         "Neovim also treats O as o outside blocks. Swapping only the left and right is rarely needed",
         "Neovim も矩形のほかでは O を o と同じに扱う。左右だけを入れ替えたいことはめったにない",
@@ -1565,8 +1585,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Linux ではエディタが入力欄のやり直すに Ctrl-Y しか割り当てない。文書の中と同じく、入力欄でも Ctrl-Shift-Z でやり直す",
     ),
     (
-        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
-        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-R V A X D U F B E Y ^ O I、Insert の Ctrl-W U O R T D Y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-F（検索）、Ctrl-O（ファイルを開く）、Ctrl-D（文書の中では Super-d も効く）、Ctrl-E、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-W（タブを閉じる）・Ctrl-T（新しいタブ）・Ctrl-Y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーと「ファイルを開く」はコマンドパレットにもある）。Normal と Visual の Ctrl-A は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-A はすべて選択のまま。",
+        "On Linux with Vim on, Vim takes these Ctrl keys in the text before the shortcuts: Ctrl-R V A X D U F B E Y ^ O I L in Normal and Visual, Ctrl-W U O R T D Y in Insert. Ctrl-6 is read as Ctrl-^. So Ctrl-F (find), Ctrl-O (open file), Ctrl-D (Super-d works in the text too), Ctrl-E, Ctrl-6 (tab 6) and, in Insert, Ctrl-W (close tab), Ctrl-T (new tab) and Ctrl-Y (redo; Ctrl-Shift-z works in the text too) work as shortcuts only elsewhere (the find bar and Open File are also in the command palette). In Normal and Visual, Ctrl-A adds to a number as in Neovim (Select All is in the right-click menu); in Insert it still selects all.",
+        "Linux で Vim を入れていると、文書の中では Vim が次の Ctrl のキーをショートカットより先に取る: Normal と Visual の Ctrl-R V A X D U F B E Y ^ O I L、Insert の Ctrl-W U O R T D Y。Ctrl-6 は Ctrl-^ として読む。そのため Ctrl-F（検索）、Ctrl-O（ファイルを開く）、Ctrl-D（文書の中では Super-d も効く）、Ctrl-E、Ctrl-6（6 番目のタブ）と、Insert の Ctrl-W（タブを閉じる）・Ctrl-T（新しいタブ）・Ctrl-Y（やり直す。文書の中では Ctrl-Shift-z も効く）は、文書の外でだけショートカットとして効く（検索バーと「ファイルを開く」はコマンドパレットにもある）。Normal と Visual の Ctrl-A は Neovim と同じく数を足す（「すべて選択」は右クリックのメニューから）。Insert の Ctrl-A はすべて選択のまま。",
     ),
     (
         "On Linux, Ctrl-X / C / V are Vim keys, so the old Insert-key shortcuts take their place",
@@ -1705,6 +1725,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Permissions: {}  {}", "アクセス権: {}  {}"),
     ("Pin", "ピン留め"),
+    (
+        "Place a cursor at the cursor, or remove the one there (1Q only places, 2Q only removes). A change made at the cursor is made at each placed cursor too",
+        "カーソルの所にカーソルを置く。置いてあれば外す（1Q は置くだけ、2Q は外すだけ）。カーソルでした変更は、置いたカーソルのそれぞれでも起きる",
+    ),
+    (
+        "Place a cursor on each selected line, at the cursor's column",
+        "選んだ各行の、カーソルの列にカーソルを置く",
+    ),
+    (
+        "Place again the cursors removed last, and go back to where the cursor was then",
+        "最後に消したカーソルを置き直し、そのときのカーソルの所へ戻る",
+    ),
     ("Plain Text", "プレーンテキスト"),
     ("Play a macro", "マクロを再生する"),
     ("Play a macro (after @)", "マクロを再生する（@ のあと）"),
@@ -1715,10 +1747,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Play the last macro again",
         "最後のマクロをもう一度再生する",
-    ),
-    (
-        "Play the last recorded macro (in Visual Line, once on each selected line)",
-        "最後に記録したマクロを再生する（Visual Line では選んだ行ごとに 1 回）",
     ),
     ("Previous Change", "前の変更へ"),
     ("Previous Field of the Find Bar", "検索バーの前の欄へ"),
@@ -1840,6 +1868,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Reloaded: the file was changed elsewhere",
         "ほかで書き換えられたので、読み直しました",
+    ),
+    (
+        "Remove the placed cursors and hide the search highlight",
+        "置いたカーソルを消し、検索の強調も消す",
     ),
     ("Reopen", "開き直す"),
     ("Reopen Closed Tab", "閉じたタブを開き直す"),
@@ -2300,6 +2332,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "テキストオブジェクト（i か a のあと）",
     ),
     (
+        "That would be more than 10000 cursors, so none were placed",
+        "カーソルが 10000 を超えるので、1 つも置きませんでした",
+    ),
+    (
         "The OS text input keys keep working (on macOS, the Emacs-like Ctrl-A / E / K and so on)",
         "OS の文字入力のキーがそのまま使える（macOS なら Emacs 風の Ctrl-A / E / K など）",
     ),
@@ -2355,6 +2391,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The contents of this untitled tab will be lost.",
         "この無題のタブの中身は失われます。",
+    ),
+    (
+        "The cursors other than the main one are drawn by zz, not by the editor component (an upstream library), so typing goes to the main cursor only and the others get the same change as `.` repeats it",
+        "主のカーソルのほかは、エディタコンポーネント（上流のライブラリ）でなく zz が描く。そのため打った文字は主のカーソルにだけ入り、ほかのカーソルには `.` が繰り返すのと同じ変更が入る",
     ),
     (
         "The digit used to add to the count (as in 3gt) by accident. As in Vim, a count goes before g",
@@ -2715,6 +2755,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("WORD (up to whitespace)", "WORD（空白まで）"),
     (
+        "What you type in Insert mode goes to the other cursors when you leave Insert mode, as `.` would repeat it. The registers are shared, motions move only the main cursor, and `@`, `:s`, `:g` and undo change only at the main cursor",
+        "Insert モードで打ったものは、Insert モードを抜けたときに、`.` が繰り返すのと同じくほかのカーソルにも入る。レジスタは共通で、モーションは主のカーソルだけを動かし、`@`・`:s`・`:g`・元に戻すは主のカーソルの所だけを変える",
+    ),
+    (
         "When `Ctrl-R` in Insert mode puts several lines or a block without typing them: right after `o` the automatic indent stays after the put lines; in a counted insert (`3i`, or a counted `.`) they are put again for the count; a block keeps the width it was selected with; and in a block change (`c` on a `Ctrl-V` selection) what went into the first line is copied to the lines below",
         "Insert モードの `Ctrl-R` で何行か・矩形を打たずに貼るとき: `o` の直後は自動の字下げが貼った行の後ろに残る。回数付きの入力（`3i`、回数付きの `.`）では回数の分だけ貼り直す。矩形は選んだときの幅を保つ。矩形の `c`（`Ctrl-V` の選択の `c`）では、最初の行に入れたものを下の行にも写す",
     ),
@@ -2779,6 +2823,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "With a language server (LSP) for the file, keys rename a name (`grn`), list references (`grr`) and implementations (`gri`), offer fixes (`gra`), show documentation (`K`), list symbols (`gO`) and go to the next or previous problem (`]d` `[d`)",
         "ファイルに言語サーバー（LSP）がつながっていれば、名前を変える（`grn`）、使われている所（`grr`）や実装（`gri`）を並べる、直し方を出す（`gra`）、説明を見せる（`K`）、名前の一覧を出す（`gO`）、次・前の問題へ行く（`]d` `[d`）キーがある",
+    ),
+    (
+        "With cursors placed (Neovim 0.13), what you type in Insert mode shows at every cursor as you type, each cursor has its own registers, Visual `Q` also makes motions move every cursor, and a macro played with `@` runs at every cursor",
+        "カーソルを置くと（Neovim 0.13）、Insert モードで打つそばから各カーソルに出て、レジスタはカーソルごとで、Visual の `Q` はモーションも各カーソルを動かすようにし、`@` で再生したマクロも各カーソルで動く",
     ),
     (
         "With the cursor at the line start, a case operator (`gu` `gU` `g~` `g?`) with a motion that goes nowhere (`gu0`, `g~h`, `gU^`, or `g~{` at the start of the text), with a range made empty by `v` (`g~v~`), or with `gc` on a line that is not a comment (`gUgc`) changes the character under the cursor on line 1 and the whole line on later lines",
@@ -2888,10 +2936,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`:map` などでキーの働きを変え、設定ファイル（`init.vim` `init.lua`）や Vim script・Lua のプラグインでコマンドやキーを足せる",
     ),
     (
-        "`:noh` does the same. A shorter key helps if you hide the highlight often",
-        "`:noh` で同じことができる。強調をよく隠すなら、短いキーのほうが楽",
-    ),
-    (
         "`:s///c` asks at each match whether to replace it, and `:g//p` prints the matching lines",
         "`:s///c` は合う所ごとに置き換えるかを聞き、`:g//p` は合う行を並べて見せる",
     ),
@@ -2918,10 +2962,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`C` or `ciw` on an empty line (nothing to delete) empties the unnamed register, so a later `p` puts nothing. `D` and `diw` leave it alone",
         "空の行（消すものがない）で `C` か `ciw` を打つと、無名レジスタを空にするので、あとの `p` は何も貼らない。`D` `diw` は触らない",
-    ),
-    (
-        "`Ctrl-L` hides the search highlight (`:nohlsearch`) and redraws the screen (a default of Neovim only; in Vim it only redraws)",
-        "`Ctrl-L` は検索の強調を隠し（`:nohlsearch`）、画面を描き直す（Neovim だけの既定。Vim では描き直すだけ）",
     ),
     (
         "`Ctrl-T` and `Ctrl-D` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines",

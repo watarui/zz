@@ -146,6 +146,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             *recording = ChangeRecording {
                 keys: vec![KeyInput::plain(Key::Char('R'), Millis(0))],
                 operated: true,
+                resumed: true,
                 ..ChangeRecording::default()
             };
         }

@@ -124,7 +124,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// `:nohlsearch`: 検索の強調表示を消す（次に探すまで）
-    fn hide_search_highlight(&mut self) {
+    pub(super) fn hide_search_highlight(&mut self) {
         if let Some(search) = &mut self.vim.memory.last_search {
             search.highlight = Highlight::Hidden;
         }

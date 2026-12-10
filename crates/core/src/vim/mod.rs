@@ -22,6 +22,7 @@ pub mod keymap;
 mod label_jump;
 pub mod ledger;
 mod number;
+mod placed_cursors;
 mod state;
 mod text;
 mod undo_groups;
@@ -51,6 +52,7 @@ pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;
 pub use label_jump::{JumpTarget, Label};
+pub use placed_cursors::{CursorsEvent, PlacedBy, PlacedCursors, Refusal};
 pub use state::Settings;
 pub use text::grapheme_width;
 pub use undo_groups::{StepCut, UndoGroups};
@@ -59,6 +61,8 @@ pub use usage::{UsePlace, VimUse};
 /// Ex コマンドの読み取り（`:` のパレットのテストが、選んだ行で渡すものと打ったものを読んだ結果で比べる）
 #[cfg(test)]
 pub(crate) use ex::{ExCommand, Lines};
+
+use std::ops::Range;
 
 use crate::pattern::Direction;
 use crate::text::TextSource;
@@ -161,6 +165,8 @@ pub struct Vim {
     /// 次の段の飛ぶ前の位置として覚える残りの数（Neovim は段ごとに戻す前のカーソルで `setpcmark` する）。ほかの
     /// 知らせやキーを受けたら 0
     rewind_jumps: usize,
+    /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（[`Vim::cursors_event`]）
+    cursors_event: Option<CursorsEvent>,
 }
 
 impl Default for Vim {
@@ -190,6 +196,7 @@ impl Vim {
             selected_through_final_newline: false,
             rewind_column: text::DisplayColumn::At(0),
             rewind_jumps: 0,
+            cursors_event: None,
         }
     }
 
@@ -259,6 +266,10 @@ impl Vim {
     pub fn text_reloaded(&mut self) {
         self.trailing_line = TrailingLine::Forgotten;
         self.stop_label_jump();
+        // 置いたカーソルと前の組も消す（Neovim も `:edit!` で消す）
+        self.memory.placed = PlacedCursors::default();
+        self.memory.last_placed = None;
+        self.memory.change_origin = None;
     }
 
     /// 保存で、空にしてから入れ直したテキストの末尾に改行を足した（[`crate::app::document::Document::adds_final_newline`]）:
@@ -310,6 +321,7 @@ impl Vim {
                 crate::key::Key::Char('i'),
                 crate::key::Millis(0),
             )],
+            resumed: true,
             ..state::ChangeRecording::default()
         });
     }
@@ -375,6 +387,57 @@ impl Vim {
     #[must_use]
     pub fn used(&self) -> Option<VimUse> {
         self.used
+    }
+
+    /// 置いたカーソル（バイトオフセットの昇順・重複なし。主のカーソルと同じ所のものも含む）。Shell が描く
+    #[must_use]
+    pub fn placed_cursors(&self) -> &[usize] {
+        self.memory.placed.as_slice()
+    }
+
+    /// 置いたカーソルか前の組（`gQ` で戻すもの）を持っていて、Vim の外の編集を知らせてほしいか
+    /// （[`Vim::text_edited`]）。持っていない間は知らせなくてよい
+    #[must_use]
+    pub fn follows_edits(&self) -> bool {
+        !self.memory.placed.is_empty() || self.memory.last_placed.is_some()
+    }
+
+    /// Vim の外の編集の知らせ: テキストの `replaced` にあった `old` を `new` に置き換えた（打鍵・日本語入力の確定・
+    /// 貼り付け・元に戻す・やり直す・エディタに任せた Enter や Tab など）。置いたカーソルと前の組を、前後の同じ所を
+    /// 除いた変わった所（`placed_cursors::narrowed`）に追従させる。
+    ///
+    /// Vim が頼んだ置き換え（[`VimEffect::Replace`]）は Vim が自分で数えるので、知らせない（2 度ずらす）
+    pub fn text_edited(&mut self, replaced: &Range<usize>, old: &str, new: &str) {
+        let (span, inserted) = placed_cursors::narrowed(replaced, old, new);
+        self.shift_cursors(&span, inserted);
+    }
+
+    /// 置いたカーソル・前の組・変更を始めたときの主のカーソルを、編集に追従させる
+    fn shift_cursors(&mut self, replaced: &Range<usize>, inserted: usize) {
+        let memory = &mut self.memory;
+        memory.placed.shift(replaced, inserted);
+        if let Some(last) = &mut memory.last_placed {
+            last.shift(replaced, inserted);
+        }
+        if let Some(origin) = &mut memory.change_origin {
+            *origin = placed_cursors::shifted(*origin, replaced, inserted);
+        }
+    }
+
+    /// 置いたカーソルを消す（Vim の外で複数の選択を作った: 「次の同じ語を選ぶ」。2 つの仕組みを同時に持たない）。
+    /// `main` は主のカーソル（`gQ` で、消した組と一緒に戻す）
+    pub fn clear_placed_cursors(&mut self, main: usize) {
+        if self.memory.placed.is_empty() {
+            return;
+        }
+        let cursors = std::mem::take(&mut self.memory.placed);
+        self.memory.last_placed = Some(placed_cursors::LastPlaced { cursors, main });
+    }
+
+    /// 直前の [`Vim::handle`] で、置いたカーソルに起きたこと（Shell がログに書く）
+    #[must_use]
+    pub fn cursors_event(&self) -> Option<CursorsEvent> {
+        self.cursors_event
     }
 
     /// 打ったキーでなく、再生するキーを処理しているか（`.`・マクロ・`:g` の中・回数付きの打ち直し）

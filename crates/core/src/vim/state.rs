@@ -23,6 +23,7 @@ use crate::user_text::UserText;
 use super::effect::CommandLineKind;
 use super::keymap::{self, Binding, Lead, Leader};
 use super::label_jump::{JumpTarget, Label};
+use super::placed_cursors::{LastPlaced, PlacedCursors};
 use super::text::{CharClass, Column, DisplayColumn};
 
 /// Vim の設定（設定ファイルとエディタの設定から作る）
@@ -1269,6 +1270,9 @@ pub struct ChangeRecording {
     /// 直前の変更になる（字下げのない行の `<<` のあとの `.` は `<<`、空のレジスタの `"bp` のあとの `.` は `"bp`。
     /// Vim と同じ）
     pub operated: bool,
+    /// Insert・置換モードの途中で、Vim の外でカーソルが動いた・`Ctrl-O` のコマンドから戻ったあとに始め直した記録。
+    /// 確定しても、置いたカーソルでは繰り返さない（記録は動いたあとの分だけで、置いたカーソルに半端に入る）
+    pub resumed: bool,
 }
 
 /// マクロ（`q` で記録し、`@` で再生する）の 1 歩。
@@ -1479,8 +1483,6 @@ pub struct Memory {
     pub macros: std::collections::BTreeMap<char, Vec<ReplayStep>>,
     /// 最後に再生したマクロ（`@@`。`:` なら直前の Ex コマンド）
     pub last_macro: Option<char>,
-    /// 最後に記録し終えたマクロ（`Q` が再生する。Neovim の `reg_recorded()`）
-    pub last_recorded: Option<char>,
     /// 直前に確定した Ex コマンド（`@:` で繰り返す。`":` で読む）
     pub last_ex: Option<String>,
     /// 最後に入力したもの（`".` で読む。[`Inserted`]）
@@ -1491,6 +1493,14 @@ pub struct Memory {
     pub line_undo: LineUndo,
     /// 最後に組み立てたパターン（`:s` `:g` と検索で使い回す）
     pub built_pattern: BuiltPattern,
+    /// 置いたカーソル（`Q`・Visual の `Q`）。テキストの編集に追従する
+    pub placed: PlacedCursors,
+    /// 前の組（`Ctrl-L` で消した置いたカーソルと主のカーソル。`gQ` で戻す）
+    pub last_placed: Option<LastPlaced>,
+    /// 今の変更を始めたときの主のカーソル（Normal モードで打ちかけのないキーを受けた所。編集に追従する）。
+    /// そこに置いたカーソルは主のカーソルと一緒に動いたものとし、変更を繰り返さずに、変更のあとの主のカーソルの
+    /// 所へ移す
+    pub change_origin: Option<usize>,
 }
 
 #[cfg(test)]

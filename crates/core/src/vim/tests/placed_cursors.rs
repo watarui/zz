@@ -1,0 +1,329 @@
+//! 置いたカーソル（`Q`・Visual の `Q`・`Ctrl-L`・`gQ`・`]C` `[C`）と、主のカーソルの変更を置いたカーソルのそれぞれで
+//! 繰り返すこと。期待値は Neovim 0.13.0（`nvim --clean --headless`。置いたカーソルは extmark で読んだ）で確かめた。
+//! 差分テスト（`against_nvim.rs`）は 0.12 と比べるので、`Q` を作らない。ここで確かめる。
+//!
+//! `marked` の `|` は主のカーソル。置いたカーソルは `(行, 列)`（行は 1 から、列は行頭からのバイト数。Neovim の
+//! `nvim_win_get_cursor` と同じ数え方）で並べる。
+
+use proptest::prelude::*;
+
+use super::Harness;
+use crate::vim::ModeKind;
+
+/// 行は 1 から、列は行頭からのバイト数
+type Position = (usize, usize);
+
+/// 置いたカーソルの `(行, 列)`（前から順に）
+fn placed(vim: &Harness) -> Vec<Position> {
+    let text = vim.text.as_str();
+    vim.vim
+        .placed_cursors()
+        .iter()
+        .map(|&at| {
+            let before = &text[..at];
+            let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+            (before.matches('\n').count() + 1, at - line_start)
+        })
+        .collect()
+}
+
+/// `(前のテキスト, キー, あとのテキスト, 置いたカーソル)` を順に確かめ、違ったものを全部並べる。どれも Normal
+/// モードで終わる
+fn check(cases: &[(&str, &str, &str, &[Position])]) {
+    let mut failures = Vec::new();
+    for &(before, keys, after, cursors) in cases {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        let got = (vim.marked(), placed(&vim), vim.mode());
+        if got != (after.to_string(), cursors.to_vec(), ModeKind::Normal) {
+            failures.push(format!("{keys:?} on {before:?}: {got:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+const LINES: &str = "a|bc\ndef\nghi\njkl";
+
+#[test]
+fn q_places_and_removes_a_cursor() {
+    check(&[
+        (LINES, "Q", LINES, &[(1, 1)]),
+        (LINES, "QQ", LINES, &[]),
+        (LINES, "1Q1Q", LINES, &[(1, 1)]),
+        (LINES, "Q2Q", LINES, &[]),
+        (LINES, "2Q", LINES, &[]),
+        (LINES, "QjQ", "abc\nd|ef\nghi\njkl", &[(1, 1), (2, 1)]),
+        (LINES, "QjQkQ", "a|bc\ndef\nghi\njkl", &[(2, 1)]),
+    ]);
+}
+
+/// Visual の `Q`: 選んだ各行（主のカーソルの行も）の、主のカーソルの見た目の列に置いて Normal モードへ。矩形でも
+/// 主のカーソルの列で、短い行では行の最後の文字
+#[test]
+fn visual_q_places_a_cursor_on_each_selected_line() {
+    let text = "|abcdef\nab\nabcdef";
+    check(&[
+        (
+            LINES,
+            "VjjQ",
+            "abc\ndef\ng|hi\njkl",
+            &[(1, 1), (2, 1), (3, 1)],
+        ),
+        (
+            text,
+            "<C-v>lljjQ",
+            "abcdef\nab\nab|cdef",
+            &[(1, 2), (2, 1), (3, 2)],
+        ),
+        (
+            text,
+            "lll<C-v>jjhhQ",
+            "abcdef\nab\na|bcdef",
+            &[(1, 1), (2, 1), (3, 1)],
+        ),
+        (
+            text,
+            "$<C-v>jjQ",
+            "abcdef\nab\nabcde|f",
+            &[(1, 5), (2, 1), (3, 5)],
+        ),
+        (
+            text,
+            "vjjQ",
+            "abcdef\nab\n|abcdef",
+            &[(1, 0), (2, 0), (3, 0)],
+        ),
+        (
+            text,
+            "lllvjjQ",
+            "abcdef\nab\nabc|def",
+            &[(1, 3), (2, 1), (3, 3)],
+        ),
+    ]);
+}
+
+/// `Ctrl-L` は置いたカーソルを消し、`gQ` は消した組とそのときの主のカーソルを戻す。置いてある間の `gQ` は何もしない
+#[test]
+fn ctrl_l_removes_the_cursors_and_gq_brings_them_back() {
+    check(&[
+        (LINES, "QjQ<C-l>", "abc\nd|ef\nghi\njkl", &[]),
+        (
+            LINES,
+            "QjQ<C-l>jgQ",
+            "abc\nd|ef\nghi\njkl",
+            &[(1, 1), (2, 1)],
+        ),
+        (LINES, "QjQgQ", "abc\nd|ef\nghi\njkl", &[(1, 1), (2, 1)]),
+        (LINES, "Q<C-l><C-l>gQ", LINES, &[(1, 1)]),
+        (LINES, "gQ", LINES, &[]),
+    ]);
+    let mut vim = Harness::new(LINES);
+    vim.keys("QjQgQ");
+    assert_eq!(
+        vim.messages,
+        ["Cursors are placed, so gQ does nothing (Ctrl-L removes them)"]
+    );
+}
+
+/// `Ctrl-L` は検索の強調も消す（Neovim の既定の `Ctrl-L`）
+#[test]
+fn ctrl_l_hides_the_search_highlight() {
+    let mut vim = Harness::new(LINES);
+    vim.keys("/e<CR>");
+    assert!(vim.vim.search_highlight().is_some());
+    vim.keys("<C-l>");
+    assert!(vim.vim.search_highlight().is_none());
+}
+
+/// `]C` `[C` は回数分先の置いたカーソルへ移り、端では反対の端へ回る
+#[test]
+fn bracket_c_steps_between_the_cursors() {
+    let three: &[Position] = &[(1, 1), (2, 1), (3, 1)];
+    check(&[
+        (LINES, "QjQ]C", LINES, &[(1, 1), (2, 1)]),
+        (LINES, "QjQjQ]C", LINES, three),
+        (LINES, "QjQjQ2]C", "abc\nd|ef\nghi\njkl", three),
+        (LINES, "QjQjQ[C", "abc\nd|ef\nghi\njkl", three),
+        (LINES, "QjQjQ]C]C]C", "abc\ndef\ng|hi\njkl", three),
+        (LINES, "]C", LINES, &[]),
+    ]);
+}
+
+/// マクロの記録中・再生中は置かず、知らせる（Visual の `Q` なら Visual モードのまま）。`Ctrl-L` と `]C` はよい
+#[test]
+fn cursors_are_not_placed_while_a_macro_runs() {
+    let refused = "Cursors are not placed while a macro is recorded or played";
+    for keys in ["qaQq", "qa1Qq", "QjQ<C-l>qagQq"] {
+        let mut vim = Harness::new(LINES);
+        vim.keys(keys);
+        assert_eq!(vim.messages, [refused], "{keys:?}");
+        assert_eq!(vim.vim.placed_cursors(), [], "{keys:?}");
+    }
+    let mut vim = Harness::new(LINES);
+    vim.keys("qaVjQ");
+    assert_eq!(vim.mode(), ModeKind::VisualLine);
+    assert_eq!(vim.vim.placed_cursors(), []);
+    let mut vim = Harness::new(LINES);
+    vim.keys("QjQqa]C<C-l>q");
+    assert_eq!(vim.marked(), LINES);
+    assert_eq!(vim.vim.placed_cursors(), []);
+    // 再生した `Q` も断る（レジスタ a に `Q` を入れて `@a`）
+    let mut vim = Harness::new("|Q\nabc");
+    vim.keys("\"ay$j@a");
+    assert_eq!(vim.vim.placed_cursors(), []);
+}
+
+/// 主のカーソルで終えた変更を、置いたカーソルのそれぞれで `.` と同じく繰り返す
+#[test]
+fn a_change_is_repeated_at_each_cursor() {
+    let ones: &[Position] = &[(1, 1), (2, 1), (3, 1)];
+    let zeros: &[Position] = &[(1, 0), (2, 0), (3, 0)];
+    let twos: &[Position] = &[(1, 2), (2, 2), (3, 2)];
+    check(&[
+        (LINES, "Qjx", "ac\nd|f\nghi\njkl", &[(1, 1)]),
+        (LINES, "QjjQkx", "ac\nd|f\ngi\njkl", &[(1, 1), (3, 1)]),
+        (LINES, "QjQjx", "ac\ndf\ng|i\njkl", &[(1, 1), (2, 1)]),
+        (LINES, "VjjQx", "ac\ndf\ng|i\njkl", ones),
+        (LINES, "VjjQdw", "a\nd\n|g\njkl", zeros),
+        (LINES, "VjjQ3x", "a\nd\n|g\njkl", zeros),
+        (LINES, "VjjQx.", "a\nd\n|g\njkl", zeros),
+        (LINES, "QjQx.", "a\n|d\nghi\njkl", &[(1, 0), (2, 0)]),
+        (LINES, "VjjQ~", "aBc\ndEf\ngH|i\njkl", twos),
+        (LINES, "VjjQciwnew<Esc>", "new\nnew\nne|w\njkl", twos),
+        (LINES, "VjjQRxy<Esc>", "axy\ndxy\ngx|y\njkl", twos),
+        (
+            LINES,
+            "VjjQoX<Esc>",
+            "abc\nX\ndef\nX\nghi\n|X\njkl",
+            &[(2, 0), (4, 0), (6, 0)],
+        ),
+        (
+            LINES,
+            "VjjQJ",
+            "abc def ghi| jkl",
+            &[(1, 3), (1, 7), (1, 11)],
+        ),
+        // 同じ行のカーソルは、前の変更でずれた所で繰り返す
+        ("|foo bar baz", "QwQwx", "oo ar |az", &[(1, 0), (1, 3)]),
+        ("|foo bar baz", "QwQwx.", "o r |z", &[(1, 0), (1, 2)]),
+        ("|foo bar baz", "QwQwciwX<Esc>", "X X |X", &[(1, 0), (1, 2)]),
+        (
+            "|foo bar baz",
+            "QwQwi-<Esc>",
+            "-foo -bar |-baz",
+            &[(1, 0), (1, 5)],
+        ),
+        (
+            "|foo bar baz",
+            "QwQwa-<Esc>",
+            "f-oo b-ar b|-az",
+            &[(1, 1), (1, 6)],
+        ),
+        ("|foo bar baz", "QwQwrX", "Xoo Xar |Xaz", &[(1, 0), (1, 4)]),
+        // 主のカーソルの変更が失敗したら（`f,` がない行の `x` は消す）、続くキーの変更だけを繰り返す
+        (
+            "|a,b\nc,d\ne",
+            "QjQjQf,x",
+            ",b\n,d\n|",
+            &[(1, 0), (2, 0), (3, 0)],
+        ),
+    ]);
+}
+
+/// 置いたカーソルで繰り返せなかったら（`t` の先がない）、そのカーソルは外す（Neovim は残す）。空の行の `x` は
+/// 失敗でなく、何も消さない変更（主のカーソルでしても、ほかで繰り返す。Neovim は主のカーソルで何も変えなかったら
+/// 繰り返さない）
+#[test]
+fn a_cursor_where_the_change_fails_is_removed() {
+    check(&[
+        ("a|bc\n\ndef", "QjQjx", "ac\n\nd|f", &[(1, 1), (2, 0)]),
+        ("a|bc\n\ndef", "Qjx", "ac\n|\ndef", &[(1, 1)]),
+        (
+            "|a b\ncd\ne f",
+            "QjQjQct X<Esc>",
+            "X b\ncd\n|X f",
+            &[(1, 0), (3, 0)],
+        ),
+    ]);
+}
+
+/// 元に戻すは 1 回で、置いたカーソルのそれぞれの変更も戻す。置いたカーソルは戻した編集に追従する
+#[test]
+fn one_undo_takes_back_the_change_at_every_cursor() {
+    let ones: &[Position] = &[(1, 1), (2, 1), (3, 1)];
+    check(&[
+        // 主のカーソルは、Vim と同じく戻した所の頭（Neovim は主のカーソルの所）
+        (LINES, "VjjQxu", "a|bc\ndef\nghi\njkl", ones),
+        (LINES, "VjjQxu<C-r>", "a|c\ndf\ngi\njkl", ones),
+        (LINES, "QjQxu", "abc\nd|ef\nghi\njkl", &[(1, 1), (2, 1)]),
+        (
+            "|foo bar baz",
+            "QwQwi-<Esc>u",
+            "foo bar |baz",
+            &[(1, 0), (1, 4)],
+        ),
+    ]);
+    let mut vim = Harness::new(LINES);
+    vim.keys("VjjQI# <Esc>u");
+    assert_eq!(vim.text.as_str(), "abc\ndef\nghi\njkl");
+}
+
+/// `:s` と、置いたカーソルの外での編集（マクロの再生）は主のカーソルの所だけを変え、置いたカーソルは追従する
+#[test]
+fn substitute_and_macros_change_only_at_the_main_cursor() {
+    check(&[
+        (
+            LINES,
+            "QjQ:s/e/E/<CR>",
+            "abc\n|dEf\nghi\njkl",
+            &[(1, 1), (2, 1)],
+        ),
+        (LINES, "qaxqjQk@a", "|a\ndef\nghi\njkl", &[(2, 1)]),
+    ]);
+}
+
+/// 置いたカーソルは、ほかの編集（エディタが打った文字）に追従する
+#[test]
+fn placed_cursors_follow_typed_text() {
+    let mut vim = Harness::new("|abc\ndef");
+    vim.keys("jQki");
+    vim.keys("xy<CR>");
+    assert_eq!(vim.text.as_str(), "xy\nabc\ndef");
+    assert_eq!(placed(&vim), [(3, 0)]);
+}
+
+proptest! {
+    /// 行ごとに 1 つずつ（行頭に）カーソルを置いて変更すると、置かずに各行で同じキーを打ったのと同じテキストになる。
+    /// 置いたカーソルは、そのとき各行でカーソルが止まる所にある
+    #[test]
+    fn a_change_at_cursors_on_every_line_is_the_change_on_each_line(
+        lines in prop::collection::vec("[ab ,]{1,6}", 1..6),
+        keys in prop::sample::select(vec![
+            "x", "2x", "dw", "D", "~", "rX", "i-<Esc>", "A;<Esc>", "I# <Esc>", "ciwX<Esc>",
+            "cwYZ<Esc>", "x.", "Rpq<Esc>", "s<Esc>",
+        ]),
+    ) {
+        let mut vim = Harness::new(&format!("|{}", lines.join("\n")));
+        vim.keys("VG0Q");
+        prop_assert_eq!(vim.vim.placed_cursors().len(), lines.len());
+        vim.keys(keys);
+        let mut expected = Vec::new();
+        let mut stops = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            let mut alone = Harness::new(&format!("|{line}"));
+            alone.keys(keys);
+            stops.push((index + 1, alone.selection.start));
+            expected.push(alone.text.as_str().to_string());
+        }
+        prop_assert_eq!(vim.text.as_str(), expected.join("\n"));
+        let (last, main) = stops[stops.len() - 1];
+        prop_assert_eq!(vim.selection.start, vim.text.as_str().len() - expected[last - 1].len() + main);
+        // 失敗した行のカーソルは外すので、残ったものはどれも、その行でカーソルが止まる所
+        for cursor in placed(&vim) {
+            prop_assert!(stops.contains(&cursor), "{:?} not in {:?}", cursor, stops);
+        }
+        // 変更ごとに 1 回（`x.` は 2 回）
+        vim.keys(if keys == "x." { "uu" } else { "u" });
+        prop_assert_eq!(vim.text.as_str(), lines.join("\n"));
+    }
+}
