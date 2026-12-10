@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use gpui_kit::base::input::{Backspace, Enter, IndentInline};
 use gpui_kit::{
     App, Context, Focusable as _, Global, KeyBinding, KeyContext, Keymap, Keystroke,
     KeystrokeEvent, OperatingSystem, Window,
@@ -72,6 +73,33 @@ fn for_vim(input: KeyInput) -> Option<KeyInput> {
         }),
         _ => Some(input),
     }
+}
+
+/// ほかのキーの別名の Ctrl と文字（Core の [`keymap::control_alias`]。`Ctrl-H` は Backspace、Normal・Visual の
+/// `Ctrl-N` は下の矢印など）なら、読み替えた先のキー。`typing` は、文字を打つモード（Insert・置換）か
+fn alias_of(input: KeyInput, typing: bool) -> Option<Key> {
+    match (input.key, input.modifier) {
+        (Key::Char(ch), Modifier::Control) => keymap::control_alias(ch, typing),
+        _ => None,
+    }
+}
+
+/// 別名のキーを Vim に渡すか。今の文脈でアプリかエディタコンポーネントが割り当てているキー（`app_binds`）は
+/// 渡さず、今までどおりそちらに任せる（Linux の Ctrl-H の置換・Ctrl-P のファイルの検索、macOS の Insert の
+/// Ctrl-H。macOS の入力欄の Emacs 風のキーは、フォーカスがエディタコンポーネントにない Normal・Visual では
+/// 今の文脈にないので、Vim に渡す）。別名でないキーは、割り当てがあっても Vim が先（[`route`]）
+fn vim_takes_alias(alias: Option<Key>, app_binds: bool) -> bool {
+    alias.is_none() || !app_binds
+}
+
+/// 今の文脈（外からフォーカスのある所まで）で、`keystroke` にアプリかエディタコンポーネントの割り当てがあるか
+/// （GPUI がキーから割り当てを引くのと同じ決め方）
+fn app_binds(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+    let keymap = cx.key_bindings();
+    let (bindings, _) = keymap
+        .borrow()
+        .bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack());
+    !bindings.is_empty()
 }
 
 /// 本文にフォーカスがあるときのキーの回し先
@@ -343,6 +371,20 @@ impl DocumentView {
             self.vim.now(),
             &history,
         );
+        // ほかのキーの別名の Ctrl と文字は、今の文脈に割り当てがあれば、Vim に渡さずそちらに任せる
+        let typing = vim.is_some_and(ModeKind::types_text);
+        let alias = match to {
+            KeyRoute::Vim(input) => alias_of(input, typing),
+            _ => None,
+        };
+        let to = if vim_takes_alias(
+            alias,
+            alias.is_some() && app_binds(&event.keystroke, window, cx),
+        ) {
+            to
+        } else {
+            KeyRoute::Pass
+        };
         let handled = match to {
             KeyRoute::Pass => false,
             KeyRoute::Deselect => {
@@ -371,7 +413,7 @@ impl DocumentView {
                 if let Some(direction) = jump {
                     self.log_jump(direction, cx);
                 }
-                handled
+                handled || self.type_alias(alias, typing, window, cx)
             }
         };
         if handled {
@@ -385,6 +427,36 @@ impl DocumentView {
             return true;
         }
         false
+    }
+
+    /// Vim が受け取らなかった別名のキー（打つモードの `Ctrl-H` `Ctrl-J` `Ctrl-M` `Ctrl-I`）を、読み替えた先の
+    /// キー（Backspace・Enter・Tab）のアクションとしてエディタコンポーネントに送る（そのキーを打ったときに
+    /// エディタコンポーネントがするのと同じ。読み取り専用で受けなければ、エディタの側が知らせる）。送ったら true
+    fn type_alias(
+        &self,
+        alias: Option<Key>,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !typing {
+            return false;
+        }
+        let handle = self.editor.read(cx).focus_handle(cx);
+        match alias {
+            Some(Key::Backspace) => handle.dispatch_action(&Backspace, window, cx),
+            Some(Key::Enter) => handle.dispatch_action(
+                &Enter {
+                    secondary: false,
+                    shift: false,
+                },
+                window,
+                cx,
+            ),
+            Some(Key::Tab) => handle.dispatch_action(&IndentInline, window, cx),
+            _ => return false,
+        }
+        true
     }
 
     /// Normal モードで、前置きなしに（回数は付けてよい）打ったジャンプリストをたどるキー（`Ctrl-O` `Ctrl-I`）なら、
@@ -492,6 +564,36 @@ mod tests {
         assert_eq!(input("ctrl-shift-p"), None);
         assert_eq!(input("ctrl-shift-s"), None);
         assert_eq!(input("ctrl-r"), Some((Key::Char('r'), Modifier::Control)));
+    }
+
+    /// ほかのキーの別名の Ctrl と文字は、今の文脈に割り当てがあればアプリに任せ、なければ Vim に渡す。別名でない
+    /// キー（`Ctrl-F` など）は、割り当てがあっても Vim が先
+    #[test]
+    fn alias_keys_give_way_to_bound_shortcuts() {
+        let alias = |keys: &'static str, typing| {
+            let keystroke = Keystroke::parse(keys).unwrap();
+            let input = key_input(&keystroke, Millis(0)).and_then(for_vim).unwrap();
+            alias_of(input, typing)
+        };
+        assert_eq!(alias("ctrl-h", false), Some(Key::Backspace));
+        assert_eq!(alias("ctrl-p", false), Some(Key::Up));
+        assert_eq!(alias("ctrl-n", true), None);
+        assert_eq!(alias("ctrl-i", true), Some(Key::Tab));
+        assert_eq!(alias("ctrl-f", false), None);
+        assert_eq!(alias("ctrl-v", true), None);
+        assert_eq!(alias("backspace", true), None);
+        for (keys, app_binds, to_vim) in [
+            ("ctrl-h", true, false),
+            ("ctrl-h", false, true),
+            ("ctrl-f", true, true),
+            ("ctrl-f", false, true),
+        ] {
+            assert_eq!(
+                vim_takes_alias(alias(keys, false), app_binds),
+                to_vim,
+                "{keys} {app_binds}"
+            );
+        }
     }
 
     #[test]

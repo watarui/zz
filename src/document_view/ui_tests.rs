@@ -12,6 +12,7 @@ mod body_menu;
 mod change_marks;
 mod clipboard_keys;
 mod column_colors;
+mod control_aliases;
 mod current_match;
 mod cursor;
 mod edit_history;

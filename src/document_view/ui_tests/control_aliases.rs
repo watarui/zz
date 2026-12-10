@@ -1,0 +1,128 @@
+//! ほかのキーの別名の Ctrl と文字（`Ctrl-H` は Backspace、`Ctrl-J` `Ctrl-N` は `j`、`Ctrl-P` は `k`、`Ctrl-M` は Enter、
+//! Insert の `Ctrl-I` は Tab）を、本物のエディタコンポーネントとアプリの割り当てで動かす。
+//!
+//! 今の文脈でアプリかエディタコンポーネントが割り当てているキーは、Vim に渡さず今までどおりそちらが受ける:
+//! Linux の Ctrl-H（置換）・Ctrl-P（ファイルの検索）・Insert の Ctrl-V（貼り付け）と、macOS の Insert の Ctrl-H
+//! （入力欄の Emacs 風のキー）。macOS の Normal・Visual では、どれも Vim が受ける。
+
+use gpui_kit::TestAppContext;
+use zz_core::app::find::BarState;
+use zz_core::vim::ModeKind;
+
+use super::find_bar::state;
+use super::{mode, open, press, selected, text};
+use crate::test_support::{keys, set_clipboard};
+
+const LINES: &str = "abcd\n  efgh\nij\nklmn\n";
+
+/// Normal の `Ctrl-J` `Ctrl-N` は `j`、`Ctrl-M` は `+`。回数とオペレータのあとでも同じ
+#[gpui_kit::test]
+fn ctrl_j_n_m_move_down_in_normal_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, "ll");
+    press(cx, "ctrl-j");
+    assert_eq!(selected(&view, cx), 7..7, "Ctrl-J は 1 行下の同じ列");
+    press(cx, "ctrl-n");
+    assert_eq!(
+        selected(&view, cx),
+        13..13,
+        "Ctrl-N は 1 行下（短い行では行末）"
+    );
+    keys(cx, "gg");
+    press(cx, "ctrl-m");
+    assert_eq!(
+        selected(&view, cx),
+        7..7,
+        "Ctrl-M は次の行の最初の空白でない文字"
+    );
+    keys(cx, "gg2");
+    press(cx, "ctrl-n");
+    assert_eq!(selected(&view, cx), 13..13, "回数つき");
+    keys(cx, "ggd");
+    press(cx, "ctrl-j");
+    assert_eq!(text(&view, cx), "ij\nklmn\n", "オペレータのあとは行単位");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+}
+
+/// Visual でも同じ
+#[gpui_kit::test]
+fn ctrl_n_extends_the_visual_selection(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, "V");
+    press(cx, "ctrl-n");
+    assert_eq!(mode(&view, cx), ModeKind::VisualLine);
+    keys(cx, "d");
+    assert_eq!(text(&view, cx), "ij\nklmn\n");
+}
+
+/// Normal の `Ctrl-P` と `Ctrl-H`: Linux ではアプリのショートカット（ファイルの検索・置換）のままで、Vim は動かない。
+/// macOS では Vim の `k` と Backspace（`h`）
+#[gpui_kit::test]
+fn ctrl_p_and_ctrl_h_stay_app_shortcuts_on_linux(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, "jll");
+    assert_eq!(selected(&view, cx), 7..7);
+    press(cx, "ctrl-p");
+    let up = if cfg!(target_os = "macos") { 2 } else { 7 };
+    assert_eq!(selected(&view, cx), up..up);
+    keys(cx, "gglll");
+    assert_eq!(state(&view, cx), BarState::Hidden);
+    press(cx, "ctrl-h");
+    if cfg!(target_os = "macos") {
+        assert_eq!(selected(&view, cx), 2..2);
+        assert_eq!(state(&view, cx), BarState::Hidden);
+    } else {
+        assert_ne!(state(&view, cx), BarState::Hidden, "置換のバーが開く");
+    }
+    assert_eq!(text(&view, cx), LINES);
+}
+
+/// Insert の `Ctrl-J` `Ctrl-M` は Enter（エディタの改行。字下げを引き継ぐ）、`Ctrl-I` は Tab（字下げの幅まで）
+#[gpui_kit::test]
+fn ctrl_j_m_i_type_enter_and_tab_in_insert_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, "jA");
+    press(cx, "ctrl-j");
+    keys(cx, "X");
+    press(cx, "ctrl-m");
+    keys(cx, "Y");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(text(&view, cx), "abcd\n  efgh\n  X\n  Y\nij\nklmn\n");
+    keys(cx, "<esc>ggI");
+    press(cx, "ctrl-i");
+    assert_eq!(text(&view, cx), "    abcd\n  efgh\n  X\n  Y\nij\nklmn\n");
+    // `.` は、Enter を打ったときと同じに繰り返す
+    keys(cx, "<esc>GA");
+    press(cx, "ctrl-j");
+    keys(cx, "Z<esc>gg.");
+    assert_eq!(
+        text(&view, cx),
+        "    abcd\nZ\n  efgh\n  X\n  Y\nij\nklmn\nZ\n"
+    );
+}
+
+/// Insert の `Ctrl-H`: macOS では今までどおり入力欄のキー（前の 1 文字を消す）。Linux では置換のショートカットのまま
+#[gpui_kit::test]
+fn ctrl_h_in_insert_mode_is_left_to_the_app(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    keys(cx, "A");
+    press(cx, "ctrl-h");
+    if cfg!(target_os = "macos") {
+        assert_eq!(text(&view, cx), "abc\n  efgh\nij\nklmn\n");
+    } else {
+        assert_eq!(text(&view, cx), LINES);
+        assert_ne!(state(&view, cx), BarState::Hidden, "置換のバーが開く");
+    }
+}
+
+/// Linux の Insert の Ctrl-V は、エディタコンポーネントの貼り付けのまま（Vim は受けない）
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn ctrl_v_in_insert_mode_still_pastes_on_linux(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", LINES, |_| {});
+    set_clipboard(cx, "XY");
+    keys(cx, "i");
+    press(cx, "ctrl-v");
+    assert_eq!(text(&view, cx), "XYabcd\n  efgh\nij\nklmn\n");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+}
