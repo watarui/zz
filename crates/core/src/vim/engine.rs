@@ -329,18 +329,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     fn key(&mut self, input: KeyInput) -> bool {
         let input = paged(input);
-        // コマンドラインのキーは、入力欄を持つホストが受ける（ここでは読み替えない）
-        let input = match self.vim.mode {
-            Mode::CommandLine(_) => input,
-            Mode::Insert(_) | Mode::Replace(_) => unaliased(input, true),
-            // `r` のあとの 1 文字は、打つモードと同じ読み替え（`r Ctrl-J` は `r Enter` と同じく改行に置き換える）
-            Mode::Normal | Mode::Visual(_) => unaliased(
-                input,
-                matches!(
-                    self.vim.pending.continuation,
-                    Some(Continuation::Char(CharCommand::Replace))
-                ),
-            ),
+        let input = match (&self.vim.mode, self.vim.pending.continuation) {
+            // コマンドラインのキーは、入力欄を持つホストが受ける（ここでは読み替えない）。前置き（`g` `<Leader>`
+            // など）のあとも読み替えない（`g Ctrl-N` は `gj` にならない。Neovim と同じ）
+            (Mode::CommandLine(_), _)
+            | (Mode::Normal | Mode::Visual(_), Some(Continuation::Lead(_))) => input,
+            (Mode::Insert(_) | Mode::Replace(_), _) => unaliased(input, true),
+            // `r` のあとの `Ctrl-J` `Ctrl-M` は Enter（`r Enter` と同じく改行に置き換える）
+            (Mode::Normal | Mode::Visual(_), Some(Continuation::Char(CharCommand::Replace))) => {
+                unaliased(input, true)
+            }
+            (Mode::Normal | Mode::Visual(_), _) => unaliased(input, false),
         };
         // 2 文字で跳ぶ途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
         if self.vim.label_jump.is_some() {

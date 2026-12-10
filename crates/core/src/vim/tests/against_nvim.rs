@@ -3370,6 +3370,11 @@ fn control_aliases_are_compared_with_neovim() {
             (lines, "v<C-m>d"),
             (lines, "d<C-m>."),
             (lines, "qq<C-m>xq@q"),
+            // 前置きのあとでは読み替えない（`g Ctrl-N` は `gj` にならず、何もしない）
+            (lines, "g<C-n>"),
+            (lines, "g<C-j>"),
+            (lines, "dg<C-n>"),
+            (last, "g<C-p>"),
             // `r` のあとの `Ctrl-M` `Ctrl-J` は改行に置き換える
             (lines, "r<C-m>"),
             (lines, "r<C-j>"),

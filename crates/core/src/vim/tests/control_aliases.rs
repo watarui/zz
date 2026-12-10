@@ -258,3 +258,61 @@ fn the_command_line_keeps_its_own_control_keys() {
     vim.keys("<CR>");
     assert_eq!(vim.marked(), "abcd\n  |efgh\nij\nklmn\nop\nqr");
 }
+
+/// 前置き（`g` など）のあとの別名のキーは読み替えない: `g Ctrl-N` `g Ctrl-J` は `gj` に、`g Ctrl-P` は `gk` に
+/// ならない（オペレータのあとでも）。Neovim は何もしない。zz は、Vim が使わない Ctrl のキーとして受け取らない
+/// （アプリに任せる）ので、テキストもカーソルも変わらない
+#[test]
+fn aliases_are_not_read_after_a_lead_key() {
+    for (text, keys) in [
+        (LINES, "g<C-n>"),
+        (LINES, "g<C-j>"),
+        (LINES, "dg<C-n>"),
+        (LINES, "dg<C-j>"),
+        (LINES, "vg<C-n>"),
+        (LAST, "g<C-p>"),
+        (LAST, "dg<C-p>"),
+    ] {
+        let mut vim = Harness::new(text);
+        vim.keys(keys);
+        assert!(!vim.last_handled, "{keys}");
+        assert_eq!(vim.marked(), text, "{keys}");
+    }
+}
+
+/// `<Leader>` のあとの別名のキーも読み替えない: `<Leader> Ctrl-N` は `<Leader>j` のコマンドを呼ばず、Vim は
+/// 受け取らない（アプリに任せる。`<Leader>` の待ちは残る）
+#[test]
+fn aliases_are_not_read_after_the_leader() {
+    use crate::command::CommandId;
+    use crate::vim::keymap::{Leader, LeaderCommand, VimKey};
+    use crate::vim::{Settings, VimEffect};
+
+    let settings = Settings {
+        leader: Leader {
+            key: Some(VimKey::Char(' ')),
+            commands: vec![LeaderCommand {
+                key: 'j',
+                command: CommandId::GoToFile,
+                label: "Go to File",
+            }],
+        },
+        ..Settings::default()
+    };
+    let mut vim = Harness::with_settings(LINES, settings);
+    vim.keys(" <C-n>");
+    assert!(!vim.last_handled);
+    assert!(
+        !vim.others
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::RunApp(_)))
+    );
+    assert_eq!(vim.marked(), LINES);
+    assert_eq!(vim.vim.pending_keys(), "<Leader>");
+    vim.keys("j");
+    assert!(
+        vim.others
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::RunApp(CommandId::GoToFile)))
+    );
+}
