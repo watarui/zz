@@ -144,52 +144,7 @@ pub(super) fn handle<T: TextSource + ?Sized>(
         out: Vec::new(),
         finished_change: false,
     };
-    let handled = match event {
-        Event::Key(input) => step.key(input),
-        Event::CommandLineChanged(input) => {
-            step.command_line_changed(input.into_inner());
-            true
-        }
-        Event::CommandLineSubmitted(input) => {
-            step.record_macro_step(ReplayStep::Submitted(input.to_string()));
-            step.submit_command_line(input.into_inner());
-            step.finish_recording();
-            true
-        }
-        Event::CommandLineCancelled => {
-            step.record_macro_step(ReplayStep::Cancelled);
-            step.cancel_command_line();
-            step.finish_recording();
-            true
-        }
-        Event::Activated => {
-            step.activate();
-            true
-        }
-        // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
-        Event::SelectionChanged => {
-            step.vim.label_jump = None;
-            if rewind_jumps > 0 {
-                // 回数付きの元に戻すの途中の段: 置いた所を次の段の飛ぶ前の位置として覚える（`''` はまだ決めない）
-                step.vim.rewind_jumps = rewind_jumps - 1;
-                let cursor = step.cursor();
-                step.remember_rewind_jump(cursor);
-            } else {
-                // 元に戻したカーソルをエディタが置いて知らせたら、戻す前に覚えた `''` を決める
-                step.settle_jump_after_insert();
-            }
-            step.selection_changed();
-            true
-        }
-        Event::InsertCursorMoved { from } => {
-            step.insert_cursor_moved(from);
-            true
-        }
-        Event::ClipboardRead(text) => {
-            step.clipboard_read(text.into_inner());
-            true
-        }
-    };
+    let handled = step.dispatch(event, rewind_jumps);
     if !handled {
         return Reaction::PassThrough;
     }
@@ -351,6 +306,57 @@ struct Step<'v, 'a, T: TextSource + ?Sized> {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// このキーの出来事を、種類ごとの処理へ渡す（Vim が受けなかったら `false`）。
+    /// `rewind_jumps` は、回数付きの元に戻すの途中で残っている段の数
+    fn dispatch(&mut self, event: Event<'_>, rewind_jumps: usize) -> bool {
+        match event {
+            Event::Key(input) => self.key(input),
+            Event::CommandLineChanged(input) => {
+                self.command_line_changed(input.into_inner());
+                true
+            }
+            Event::CommandLineSubmitted(input) => {
+                self.record_macro_step(ReplayStep::Submitted(input.to_string()));
+                self.submit_command_line(input.into_inner());
+                self.finish_recording();
+                true
+            }
+            Event::CommandLineCancelled => {
+                self.record_macro_step(ReplayStep::Cancelled);
+                self.cancel_command_line();
+                self.finish_recording();
+                true
+            }
+            Event::Activated => {
+                self.activate();
+                true
+            }
+            // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
+            Event::SelectionChanged => {
+                self.vim.label_jump = None;
+                if rewind_jumps > 0 {
+                    // 回数付きの元に戻すの途中の段: 置いた所を次の段の飛ぶ前の位置として覚える（`''` はまだ決めない）
+                    self.vim.rewind_jumps = rewind_jumps - 1;
+                    let cursor = self.cursor();
+                    self.remember_rewind_jump(cursor);
+                } else {
+                    // 元に戻したカーソルをエディタが置いて知らせたら、戻す前に覚えた `''` を決める
+                    self.settle_jump_after_insert();
+                }
+                self.selection_changed();
+                true
+            }
+            Event::InsertCursorMoved { from } => {
+                self.insert_cursor_moved(from);
+                true
+            }
+            Event::ClipboardRead(text) => {
+                self.clipboard_read(text.into_inner());
+                true
+            }
+        }
+    }
+
     // MARK: キーの入口
 
     /// Normal / Visual モードで Vim が使う Ctrl のキー（キーの割り当ての表に Ctrl の行があるもの。
