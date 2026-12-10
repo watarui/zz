@@ -1,6 +1,10 @@
+use std::path::PathBuf;
+
 use proptest::prelude::*;
 
 use super::*;
+use crate::app::document::LARGE_TEXT_BYTES as L;
+use crate::git::FileStatus;
 use crate::text::StringText;
 
 fn exact(old: &str, new: &str) -> Vec<ChangeMark> {
@@ -287,5 +291,598 @@ proptest! {
         let old = join(&lines, old_end);
         let new = join(&edited(&lines, &edits), new_end);
         check_marks(&old, &new)?;
+    }
+}
+
+// 状態機械
+
+const ON_TEXT: ChangeMarksEvent = ChangeMarksEvent::Placed {
+    setting: Setting::On,
+    body: BodyKind::Text,
+};
+
+fn placed(setting: Setting, body: BodyKind) -> ChangeMarksEvent {
+    ChangeMarksEvent::Placed { setting, body }
+}
+
+fn head(n: u64) -> Tracking {
+    Tracking::InHead(HeadStamp(n))
+}
+
+/// 読みを頼んだ番号（頼んでいなければ落ちる）
+fn ticket_in(effects: &[ChangeMarksEffect]) -> u64 {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            ChangeMarksEffect::ReadBase { ticket, .. } => Some(*ticket),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// 計算を頼んだ世代（頼んでいなければ落ちる）
+fn generation_in(effects: &[ChangeMarksEffect]) -> u64 {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            ChangeMarksEffect::Compute { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn read(ticket: u64, len: usize) -> ChangeMarksEvent {
+    ChangeMarksEvent::BaseRead {
+        ticket,
+        outcome: BaseOutcome::Read { len },
+    }
+}
+
+fn computed(generation: u64, marks: Vec<ChangeMark>) -> ChangeMarksEvent {
+    ChangeMarksEvent::Computed {
+        generation,
+        marked: Marked {
+            marks,
+            precision: Precision::Exact,
+        },
+    }
+}
+
+/// 開いたファイル（`len` バイト）で帯を取り、git の情報が届いて、読みを頼んだところ
+fn reading(tracking: Tracking, len: usize) -> (ChangeMarks, u64) {
+    let mut machine = ChangeMarks::new(FileKind::File, len);
+    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    let effects = machine.handle(ChangeMarksEvent::GitRead(tracking));
+    let ticket = ticket_in(&effects);
+    (machine, ticket)
+}
+
+/// 比べる相手を読めて、計算を頼んだところ（頼んだ世代）
+fn computing(tracking: Tracking) -> (ChangeMarks, u64) {
+    let (mut machine, ticket) = reading(tracking, 10);
+    let effects = machine.handle(read(ticket, 10));
+    let generation = generation_in(&effects);
+    (machine, generation)
+}
+
+/// 印を出したところ
+fn marked(tracking: Tracking) -> ChangeMarks {
+    let (mut machine, generation) = computing(tracking);
+    let marks = vec![ChangeMark::Added(0..1)];
+    assert_eq!(
+        machine.handle(computed(generation, marks.clone())),
+        [ChangeMarksEffect::Show(marks)]
+    );
+    assert_eq!(machine.display(), Display::Marked);
+    machine
+}
+
+/// 開いて帯を取り、git の情報で相手を決め、読めたら計算し、済んだら出す
+#[test]
+fn opening_a_file_reads_the_base_and_shows_the_marks() {
+    let mut machine = ChangeMarks::new(FileKind::File, 10);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Disabled));
+    // git の情報が届くまでは読まない
+    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::NotYet));
+    let effects = machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead));
+    assert_eq!(
+        effects,
+        [ChangeMarksEffect::ReadBase {
+            source: BaseSource::Saved,
+            ticket: ticket_in(&effects)
+        }]
+    );
+    let effects = machine.handle(read(ticket_in(&effects), 10));
+    assert_eq!(
+        effects,
+        [ChangeMarksEffect::Compute {
+            generation: generation_in(&effects),
+            wait: Duration::ZERO
+        }]
+    );
+    assert!(machine.holds_base());
+    assert_eq!(machine.display(), Display::Withheld(Withheld::NotYet));
+    assert_eq!(
+        machine.handle(computed(generation_in(&effects), Vec::new())),
+        [ChangeMarksEffect::Show(Vec::new())]
+    );
+    assert_eq!(machine.display(), Display::Marked);
+}
+
+/// HEAD にあるファイルは HEAD と比べる
+#[test]
+fn a_file_in_head_reads_head() {
+    let mut machine = ChangeMarks::new(FileKind::File, 10);
+    machine.handle(ON_TEXT);
+    let effects = machine.handle(ChangeMarksEvent::GitRead(head(1)));
+    assert!(matches!(
+        effects[..],
+        [ChangeMarksEffect::ReadBase {
+            source: BaseSource::Head,
+            ..
+        }]
+    ));
+}
+
+/// 無題のタブは帯の場所だけを取り、読まない
+#[test]
+fn an_untitled_tab_reserves_the_strip_and_never_reads() {
+    let mut machine = ChangeMarks::new(FileKind::Untitled, 10);
+    assert_eq!(machine.handle(ON_TEXT), [ChangeMarksEffect::ReserveStrip]);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead)),
+        []
+    );
+    assert_eq!(machine.handle(ChangeMarksEvent::SavedChanged), []);
+    assert_eq!(machine.handle(ChangeMarksEvent::TextChanged { len: 3 }), []);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Untitled));
+}
+
+/// 同じ設定と本文の種類は何度来ても何もしない（カーソルが動くたびに来る）
+#[test]
+fn placing_the_same_values_does_nothing() {
+    let mut machine = marked(Tracking::NotInHead);
+    assert_eq!(machine.handle(ON_TEXT), []);
+    assert_eq!(machine.placement(), (Setting::On, BodyKind::Text));
+}
+
+/// 設定を切ると帯をなくし、読んだものを忘れる。入れ直すと読み直す。切る前の読み・計算の結果は捨てる
+#[test]
+fn turning_off_releases_the_strip_and_turning_on_reads_again() {
+    let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
+    assert_eq!(
+        machine.handle(placed(Setting::Off, BodyKind::Text)),
+        [ChangeMarksEffect::ReleaseStrip]
+    );
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Disabled));
+    assert_eq!(machine.handle(read(ticket, 10)), []);
+    let effects = machine.handle(ON_TEXT);
+    assert_eq!(effects[0], ChangeMarksEffect::ReserveStrip);
+    let again = ticket_in(&effects);
+    assert_ne!(again, ticket);
+
+    let (mut machine, generation) = computing(Tracking::NotInHead);
+    machine.handle(placed(Setting::Off, BodyKind::Text));
+    assert!(!machine.holds_base());
+    machine.handle(ON_TEXT);
+    assert_eq!(machine.handle(computed(generation, Vec::new())), []);
+}
+
+/// 表・プレビューの間は計算しない（印は残す）。テキストに戻ると計算し直す
+#[test]
+fn covered_text_keeps_its_marks_and_recomputes_on_return() {
+    let (mut machine, generation) = computing(Tracking::NotInHead);
+    assert_eq!(machine.handle(placed(Setting::On, BodyKind::Covered)), []);
+    // 隠す前に頼んだ計算は捨てる
+    assert_eq!(machine.handle(computed(generation, Vec::new())), []);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::TextChanged { len: 11 }),
+        []
+    );
+    let effects = machine.handle(ON_TEXT);
+    assert_eq!(
+        effects,
+        [ChangeMarksEffect::Compute {
+            generation: generation_in(&effects),
+            wait: Duration::ZERO
+        }]
+    );
+
+    let mut machine = marked(Tracking::NotInHead);
+    machine.handle(placed(Setting::On, BodyKind::Covered));
+    assert_eq!(machine.display(), Display::Marked);
+}
+
+/// 差分の一覧には帯がない
+#[test]
+fn the_diff_listing_has_no_strip() {
+    let mut machine = ChangeMarks::new(FileKind::Untitled, 10);
+    machine.handle(ON_TEXT);
+    assert_eq!(
+        machine.handle(placed(Setting::On, BodyKind::Listing)),
+        [ChangeMarksEffect::ReleaseStrip]
+    );
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Listing));
+}
+
+/// 名前を付けて保存したら、印と写しを捨てて git の情報を待ち直す
+#[test]
+fn a_new_location_waits_for_git_again() {
+    let mut machine = marked(head(1));
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::Located(FileKind::File)),
+        [ChangeMarksEffect::Clear]
+    );
+    assert!(!machine.holds_base());
+    assert_eq!(machine.display(), Display::Withheld(Withheld::NotYet));
+    // 待っていた間は何も出していないので、消さずに読む
+    assert!(matches!(
+        machine.handle(ChangeMarksEvent::GitRead(head(1)))[..],
+        [ChangeMarksEffect::ReadBase { .. }]
+    ));
+}
+
+/// 同じ git の情報は読み直さない（タブに戻るたびに届く）
+#[test]
+fn the_same_git_information_is_not_read_again() {
+    let (mut machine, _) = reading(head(1), 10);
+    assert_eq!(machine.handle(ChangeMarksEvent::GitRead(head(1))), []);
+    let mut machine = marked(Tracking::NotInHead);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead)),
+        []
+    );
+}
+
+/// git の情報が変わったら（コミットした・ブランチを替えた・HEAD に入った）、捨てて読み直す。前の読みは捨てる
+#[test]
+fn changed_git_information_reads_the_new_base() {
+    let (mut machine, old) = reading(Tracking::NotInHead, 10);
+    let effects = machine.handle(ChangeMarksEvent::GitRead(head(1)));
+    let new = ticket_in(&effects);
+    assert_eq!(
+        effects,
+        [
+            ChangeMarksEffect::Clear,
+            ChangeMarksEffect::ReadBase {
+                source: BaseSource::Head,
+                ticket: new
+            }
+        ]
+    );
+    assert_eq!(machine.handle(read(old, 10)), []);
+    assert!(matches!(
+        machine.handle(read(new, 10))[..],
+        [ChangeMarksEffect::Compute { .. }]
+    ));
+    let effects = machine.handle(ChangeMarksEvent::GitRead(head(2)));
+    assert_eq!(effects[0], ChangeMarksEffect::Clear);
+    assert!(!machine.holds_base());
+}
+
+/// 保存済みと比べているなら、保存・読み直しで読み直す。HEAD と比べているなら何もしない
+#[test]
+fn saving_reads_the_saved_base_again_but_not_head() {
+    let mut machine = marked(Tracking::NotInHead);
+    let effects = machine.handle(ChangeMarksEvent::SavedChanged);
+    assert_eq!(
+        effects,
+        [
+            ChangeMarksEffect::Clear,
+            ChangeMarksEffect::ReadBase {
+                source: BaseSource::Saved,
+                ticket: ticket_in(&effects)
+            }
+        ]
+    );
+    let mut machine = marked(head(1));
+    assert_eq!(machine.handle(ChangeMarksEvent::SavedChanged), []);
+    assert_eq!(machine.display(), Display::Marked);
+    // git の情報を待っている間も何もしない
+    let mut machine = ChangeMarks::new(FileKind::File, 10);
+    machine.handle(ON_TEXT);
+    assert_eq!(machine.handle(ChangeMarksEvent::SavedChanged), []);
+}
+
+/// 大きい相手（上限を 1 バイト超える）は出さない。上限ちょうどは計算する
+#[test]
+fn a_base_over_the_limit_is_withheld() {
+    let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
+    assert_eq!(
+        machine.handle(read(ticket, L + 1)),
+        [ChangeMarksEffect::Clear]
+    );
+    assert!(!machine.holds_base());
+    assert_eq!(machine.display(), Display::Withheld(Withheld::LargeText));
+    let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
+    assert!(matches!(
+        machine.handle(read(ticket, L))[..],
+        [ChangeMarksEffect::Compute { .. }]
+    ));
+}
+
+/// 読めなかった相手は出さない（知らせも出さない）
+#[test]
+fn an_unreadable_base_is_withheld() {
+    let (mut machine, ticket) = reading(head(1), 10);
+    let failed = ChangeMarksEvent::BaseRead {
+        ticket,
+        outcome: BaseOutcome::Failed,
+    };
+    assert_eq!(machine.handle(failed), [ChangeMarksEffect::Clear]);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Unreadable));
+}
+
+/// 打ったら待ってから計算し直す。打つ前に頼んだ計算の結果は捨てる
+#[test]
+fn typing_recomputes_after_the_delay_and_drops_older_results() {
+    let (mut machine, before) = computing(Tracking::NotInHead);
+    let effects = machine.handle(ChangeMarksEvent::TextChanged { len: 12 });
+    let after = generation_in(&effects);
+    assert_eq!(
+        effects,
+        [ChangeMarksEffect::Compute {
+            generation: after,
+            wait: COMPUTE_DELAY
+        }]
+    );
+    assert_eq!(machine.handle(computed(before, Vec::new())), []);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::NotYet));
+    let marks = vec![ChangeMark::Modified(0..1)];
+    assert_eq!(
+        machine.handle(computed(after, marks.clone())),
+        [ChangeMarksEffect::Show(marks)]
+    );
+}
+
+/// 本文が上限を超えたら印と写しを捨て、上限に戻ったら読み直す（大きさは今の長さで見る）
+#[test]
+fn a_text_over_the_limit_clears_until_it_shrinks() {
+    let mut machine = marked(Tracking::NotInHead);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::TextChanged { len: L + 1 }),
+        [ChangeMarksEffect::Clear]
+    );
+    assert!(!machine.holds_base());
+    assert_eq!(machine.display(), Display::Withheld(Withheld::LargeText));
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::TextChanged { len: L + 2 }),
+        []
+    );
+    let effects = machine.handle(ChangeMarksEvent::TextChanged { len: L });
+    assert!(matches!(
+        effects[..],
+        [ChangeMarksEffect::ReadBase {
+            source: BaseSource::Saved,
+            ..
+        }]
+    ));
+    // 読んでいる途中に超えたら、その読みも捨てる
+    let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::TextChanged { len: L + 1 }),
+        [ChangeMarksEffect::Clear]
+    );
+    assert_eq!(machine.handle(read(ticket, 10)), []);
+}
+
+/// 開いたときに大きければ読まない。小さくなってから読む
+#[test]
+fn a_large_text_at_opening_is_not_read() {
+    let mut machine = ChangeMarks::new(FileKind::File, L + 1);
+    machine.handle(ON_TEXT);
+    assert_eq!(
+        machine.handle(ChangeMarksEvent::GitRead(Tracking::NotInHead)),
+        []
+    );
+    assert_eq!(machine.display(), Display::Withheld(Withheld::LargeText));
+    assert!(matches!(
+        machine.handle(ChangeMarksEvent::TextChanged { len: 5 })[..],
+        [ChangeMarksEffect::ReadBase { .. }]
+    ));
+}
+
+/// 配色が変わったら、出している印だけを計算し直す
+#[test]
+fn restyling_recomputes_only_shown_marks() {
+    let (mut machine, _) = computing(Tracking::NotInHead);
+    assert_eq!(machine.handle(ChangeMarksEvent::Restyled), []);
+    let mut machine = marked(Tracking::NotInHead);
+    assert!(matches!(
+        machine.handle(ChangeMarksEvent::Restyled)[..],
+        [ChangeMarksEffect::Compute {
+            wait: Duration::ZERO,
+            ..
+        }]
+    ));
+}
+
+/// 出していないわけは、設定 → 差分の一覧 → 無題 → 大きさ → 読めない の順に見る
+#[test]
+fn withheld_reasons_have_an_order() {
+    let mut machine = ChangeMarks::new(FileKind::Untitled, L + 1);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Disabled));
+    machine.handle(placed(Setting::On, BodyKind::Listing));
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Listing));
+    machine.handle(ON_TEXT);
+    assert_eq!(machine.display(), Display::Withheld(Withheld::Untitled));
+    let (mut machine, ticket) = reading(Tracking::NotInHead, 10);
+    machine.handle(ChangeMarksEvent::BaseRead {
+        ticket,
+        outcome: BaseOutcome::Failed,
+    });
+    machine.handle(ChangeMarksEvent::TextChanged { len: L + 1 });
+    assert_eq!(machine.display(), Display::Withheld(Withheld::LargeText));
+}
+
+// git の情報から決める比べる相手
+
+fn info(file: FileStatus, commit: Option<&str>) -> GitInfo {
+    GitInfo {
+        root: PathBuf::from("/r"),
+        head: Head::Branch("main".to_string()),
+        file,
+        last_commit: commit.map(|hash| Commit {
+            hash: hash.to_string(),
+            author: "A".to_string(),
+            when: "now".to_string(),
+            subject: "s".to_string(),
+        }),
+    }
+}
+
+#[test]
+fn only_committed_tracked_files_are_in_head() {
+    assert_eq!(Tracking::of(None), Tracking::NotInHead);
+    for file in [FileStatus::Untracked, FileStatus::Ignored] {
+        assert_eq!(
+            Tracking::of(Some(&info(file, Some("abc")))),
+            Tracking::NotInHead
+        );
+    }
+    // 追加しただけ・名前を変えてステージしただけ（このファイルを変えたコミットがない）
+    for file in [FileStatus::Added, FileStatus::Staged] {
+        assert_eq!(Tracking::of(Some(&info(file, None))), Tracking::NotInHead);
+    }
+    for file in [
+        FileStatus::Unmodified,
+        FileStatus::Modified,
+        FileStatus::Staged,
+        FileStatus::Conflicted,
+    ] {
+        assert!(matches!(
+            Tracking::of(Some(&info(file, Some("abc")))),
+            Tracking::InHead(_)
+        ));
+    }
+}
+
+/// 印はリポジトリ・ブランチ・最後のコミットで変わり、ファイルの状態では変わらない（保存して変わっただけでは読み直さない）
+#[test]
+fn the_head_stamp_follows_the_commit_not_the_file_status() {
+    let of = |info: &GitInfo| Tracking::of(Some(info));
+    let base = info(FileStatus::Unmodified, Some("abc"));
+    assert_eq!(of(&base), of(&info(FileStatus::Modified, Some("abc"))));
+    assert_ne!(of(&base), of(&info(FileStatus::Unmodified, Some("abd"))));
+    let other_branch = GitInfo {
+        head: Head::Branch("topic".to_string()),
+        ..base.clone()
+    };
+    assert_ne!(of(&base), of(&other_branch));
+    // ブランチの名前とコミットの短いハッシュが同じ文字列でも、別の場所
+    let detached = GitInfo {
+        head: Head::Detached("main".to_string()),
+        ..base.clone()
+    };
+    assert_ne!(of(&base), of(&detached));
+    let other_root = GitInfo {
+        root: PathBuf::from("/s"),
+        ..base.clone()
+    };
+    assert_ne!(of(&base), of(&other_root));
+}
+
+// 状態機械の性質
+
+/// 状態機械への入力（番号と世代は、最後に頼まれたものか古いものかで選ぶ）
+#[derive(Debug, Clone)]
+enum Step {
+    Placed(Setting, BodyKind),
+    Located(FileKind),
+    GitRead(Tracking),
+    SavedChanged,
+    /// 最後に頼まれた読みが済んだ（`true`）か、古い番号の読みが届いた
+    BaseRead(bool, BaseOutcome),
+    TextChanged(usize),
+    /// 最後に頼まれた計算が済んだ（`true`）か、古い世代の計算が届いた
+    Computed(bool),
+    Restyled,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let setting = prop_oneof![Just(Setting::On), Just(Setting::Off)];
+    let body = prop_oneof![
+        Just(BodyKind::Text),
+        Just(BodyKind::Covered),
+        Just(BodyKind::Listing)
+    ];
+    let tracking = prop_oneof![Just(Tracking::NotInHead), Just(head(1)), Just(head(2))];
+    let outcome = prop_oneof![
+        Just(BaseOutcome::Read { len: 10 }),
+        Just(BaseOutcome::Read { len: L + 1 }),
+        Just(BaseOutcome::Failed)
+    ];
+    let len = prop_oneof![Just(0), Just(10), Just(L), Just(L + 1)];
+    prop_oneof![
+        (setting, body).prop_map(|(setting, body)| Step::Placed(setting, body)),
+        prop_oneof![Just(FileKind::Untitled), Just(FileKind::File)].prop_map(Step::Located),
+        tracking.prop_map(Step::GitRead),
+        Just(Step::SavedChanged),
+        (proptest::bool::weighted(0.8), outcome)
+            .prop_map(|(latest, outcome)| Step::BaseRead(latest, outcome)),
+        len.prop_map(Step::TextChanged),
+        proptest::bool::weighted(0.8).prop_map(Step::Computed),
+        Just(Step::Restyled),
+    ]
+}
+
+proptest! {
+    /// どう入力しても: 帯は取る・放すが交互（取ったまま取らない）・印を出すのは帯があるときだけ・
+    /// 読みの番号と計算の世代は上がるだけ・写しを持つのは読めた間だけ（消す・放す依頼のあとは持たない）・
+    /// 出した直後の表示は「出している」
+    #[test]
+    fn the_machine_keeps_its_promises(
+        file in prop_oneof![Just(FileKind::Untitled), Just(FileKind::File)],
+        steps in proptest::collection::vec(step(), 0..40),
+    ) {
+        let mut machine = ChangeMarks::new(file, 10);
+        let (mut strip, mut last_ticket, mut last_generation) = (false, 0, 0);
+        for step in steps {
+            let event = match step {
+                Step::Placed(setting, body) => placed(setting, body),
+                Step::Located(kind) => ChangeMarksEvent::Located(kind),
+                Step::GitRead(tracking) => ChangeMarksEvent::GitRead(tracking),
+                Step::SavedChanged => ChangeMarksEvent::SavedChanged,
+                Step::BaseRead(latest, outcome) => ChangeMarksEvent::BaseRead {
+                    ticket: if latest { last_ticket } else { last_ticket.saturating_sub(1) },
+                    outcome,
+                },
+                Step::TextChanged(len) => ChangeMarksEvent::TextChanged { len },
+                Step::Computed(latest) => computed(
+                    if latest { last_generation } else { last_generation.saturating_sub(1) },
+                    Vec::new(),
+                ),
+                Step::Restyled => ChangeMarksEvent::Restyled,
+            };
+            for effect in machine.handle(event) {
+                match effect {
+                    ChangeMarksEffect::ReserveStrip => {
+                        prop_assert!(!strip, "帯を 2 度取った");
+                        strip = true;
+                    }
+                    ChangeMarksEffect::ReleaseStrip => {
+                        prop_assert!(strip, "取っていない帯を放した");
+                        strip = false;
+                        prop_assert!(!machine.holds_base());
+                    }
+                    ChangeMarksEffect::Clear => prop_assert!(!machine.holds_base()),
+                    ChangeMarksEffect::ReadBase { ticket, .. } => {
+                        prop_assert!(strip && ticket > last_ticket);
+                        last_ticket = ticket;
+                    }
+                    ChangeMarksEffect::Compute { generation, .. } => {
+                        prop_assert!(strip && machine.holds_base() && generation > last_generation);
+                        last_generation = generation;
+                    }
+                    ChangeMarksEffect::Show(_) => {
+                        prop_assert!(strip);
+                        prop_assert_eq!(machine.display(), Display::Marked);
+                    }
+                }
+            }
+            let (setting, body) = machine.placement();
+            prop_assert_eq!(strip, setting == Setting::On && body != BodyKind::Listing);
+        }
     }
 }

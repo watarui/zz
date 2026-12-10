@@ -6,12 +6,27 @@
 //! だけの変更は印にならない。最後の改行の有無だけが違うときは、最後の行が「変えた」になる（差分のタブと同じ見え方）。
 //!
 //! 計算は大きさに比例するので、Shell が裏で呼ぶ（上限の時刻を過ぎたら粗い差分で切り上げる。[`COMPUTE_BUDGET`]）。
+//! 頼むのは状態機械（[`ChangeMarks`]。sans-IO）で、打つたびに世代を上げて [`COMPUTE_DELAY`] 待ってから計算するよう
+//! 頼み、世代の違う結果は捨てる（[`crate::app::find`] の数えと同じ形）。比べる相手を読む頼みには番号（ticket）を
+//! 付け、古い番号の読みは捨てる。
+//!
+//! - 状態機械は本文も比べる相手も持たない。Event に載るのは長さと種類だけ（本文を読むのは [`marks`] だけで、
+//!   Shell が裏で呼ぶ）。比べる相手の写しは Shell が持ち、持つのは状態が「読めた」の間だけ
+//! - 印の一覧も持たない。出した印を編集に追従させるのはエディタコンポーネント（帯の装飾）
+//! - 今の本文か比べる相手が [`LARGE_TEXT_BYTES`] を超えたら出さない（大きさは開いたときでなく、今の長さで見る）
+//! - git の情報は Event に入れない（パスと文字列を持つ）。HEAD の中身が変わったかだけを、ハッシュ（[`HeadStamp`]）で見る
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use crate::app::document::LARGE_TEXT_BYTES;
+use crate::git::{Commit, GitInfo, Head};
 use crate::text::TextSource;
 use crate::transform::line_diff::{self, LineChange, Precision};
+
+/// 打ってから計算を始めるまで待つ時間（打ち続けている間は計算しない）
+pub const COMPUTE_DELAY: Duration = Duration::from_millis(300);
 
 /// 1 回の計算の上限の時間。過ぎたら、比べきれなかった所をまとめて「変えた」にする（Shell が上限の時刻を作る）
 pub const COMPUTE_BUDGET: Duration = Duration::from_secs(1);
@@ -139,6 +154,500 @@ impl Folding {
             (0, _) => ChangeMark::Added(lines),
             _ => ChangeMark::Modified(lines),
         });
+    }
+}
+
+/// 帯の設定（`[editor] change_marks`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    On,
+    Off,
+}
+
+impl From<bool> for Setting {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
+/// 本文の種類を、帯から見て分けたもの（帯の場所を空けるか、印を計算するか。表とプレビューは同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyKind {
+    /// テキスト。帯の場所を空け、印を計算する
+    Text,
+    /// テキストを下に隠して描く表・プレビュー。帯の場所は空けたまま、計算はしない（出した印はエディタコンポーネントが
+    /// 編集に追従させて残す。テキストに戻ったら計算し直す）
+    Covered,
+    /// 差分の一覧。帯の場所を空けない（一覧は自分で印を描く）
+    Listing,
+}
+
+/// タブがファイルに結び付いているか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// 無題のタブ（比べる相手がないので、印は出さない）
+    Untitled,
+    File,
+}
+
+/// HEAD のこのファイルの中身を見分ける印: リポジトリ・今いる場所（ブランチかコミット）・このファイルを最後に変えた
+/// コミットのハッシュ。同じなら HEAD の中身も同じとみなし、読み直さない（別のファイルだけを変えたコミットでは同じ、
+/// `git commit --amend` やブランチの切り替えでは変わる）。Event に文字列を入れないため、ハッシュにして持つ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadStamp(u64);
+
+impl HeadStamp {
+    fn of(info: &GitInfo, commit: &Commit) -> Self {
+        let mut hasher = DefaultHasher::new();
+        info.root.hash(&mut hasher);
+        match &info.head {
+            Head::Branch(name) => (0_u8, name).hash(&mut hasher),
+            Head::Detached(hash) => (1_u8, hash).hash(&mut hasher),
+        }
+        commit.hash.hash(&mut hasher);
+        Self(hasher.finish())
+    }
+}
+
+/// このファイルが HEAD にあるか（比べる相手を決める）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tracking {
+    /// HEAD にない（git の外・`git add` しただけ・無視されている・名前を変えてステージしただけ）。保存済みのファイルと比べる
+    NotInHead,
+    /// HEAD にある。HEAD の中身と比べる
+    InHead(HeadStamp),
+}
+
+impl Tracking {
+    /// git の情報から決める（`None` = リポジトリの外か、git がない）。管理されていて、このファイルを変えたコミットが
+    /// あれば HEAD にある（差分のタブの「HEAD と比べる」と同じ線引き）
+    #[must_use]
+    pub fn of(info: Option<&GitInfo>) -> Self {
+        match info {
+            Some(info) if info.file.is_tracked() => {
+                info.last_commit.as_ref().map_or(Self::NotInHead, |commit| {
+                    Self::InHead(HeadStamp::of(info, commit))
+                })
+            }
+            _ => Self::NotInHead,
+        }
+    }
+
+    /// 比べる相手
+    fn source(self) -> BaseSource {
+        match self {
+            Self::NotInHead => BaseSource::Saved,
+            Self::InHead(_) => BaseSource::Head,
+        }
+    }
+}
+
+/// 比べる相手をどこから読むか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseSource {
+    /// HEAD のこのファイル
+    Head,
+    /// 保存済みのファイル（保存していない変更がなければ、今のテキストがそのまま保存済みの中身）
+    Saved,
+}
+
+/// 比べる相手を読んだ結果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseOutcome {
+    /// 読めた（LF にそろえた UTF-8 のバイト数）
+    Read { len: usize },
+    /// 読めなかった（git が失敗した・ファイルがない・文字コードを解けない）
+    Failed,
+}
+
+/// 印を出していないわけ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withheld {
+    /// 設定で切ってある
+    Disabled,
+    /// 差分の一覧（帯がない）
+    Listing,
+    /// 無題のタブ（比べる相手がない）
+    Untitled,
+    /// git の情報・比べる相手・計算を待っている
+    NotYet,
+    /// 比べる相手を読めなかった
+    Unreadable,
+    /// 今の本文か比べる相手が大きい（[`LARGE_TEXT_BYTES`] を超える）
+    LargeText,
+}
+
+/// 帯に印を出しているか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Display {
+    Withheld(Withheld),
+    /// 計算した印を出している（変更がなければ空）
+    Marked,
+}
+
+/// 状態機械への入力
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeMarksEvent {
+    /// 設定と本文の種類を合わせた（同じ値でも来る。カーソルが動くたびに来る）
+    Placed { setting: Setting, body: BodyKind },
+    /// タブの場所が変わった（名前を付けて保存・無題のタブを保存）。git の情報を待ち直す
+    Located(FileKind),
+    /// git の情報を読んだ（開いた・保存した・タブに戻った。同じ値でも来る）
+    GitRead(Tracking),
+    /// 保存済みの中身が変わったかもしれない（保存した・読み直した）
+    SavedChanged,
+    /// 頼んだ読み（[`ChangeMarksEffect::ReadBase`]）が済んだ。番号が今のものでなければ捨てる
+    BaseRead { ticket: u64, outcome: BaseOutcome },
+    /// テキストが変わった（今のバイト数）
+    TextChanged { len: usize },
+    /// 頼んだ計算（[`ChangeMarksEffect::Compute`]）が済んだ。世代が今のものでなければ捨てる
+    Computed { generation: u64, marked: Marked },
+    /// 配色が変わった（出している印を新しい色で出し直す）
+    Restyled,
+}
+
+/// 状態機械が Shell にしてほしいこと
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeMarksEffect {
+    /// 行番号の左に帯の場所を空ける（印はまだない）
+    ReserveStrip,
+    /// 帯をなくす（印も、比べる相手の写しも、途中の読み・計算も捨てる）
+    ReleaseStrip,
+    /// 比べる相手を読む（前の読みは捨てる）。済んだら、読めた中身を持ってから [`ChangeMarksEvent::BaseRead`] を返す
+    ReadBase { source: BaseSource, ticket: u64 },
+    /// `wait` だけ待ってから、比べる相手と今のテキストで [`marks`] を裏で計算する（前の計算は捨てる）。
+    /// 済んだら [`ChangeMarksEvent::Computed`] で返す
+    Compute { generation: u64, wait: Duration },
+    /// 帯の印をこれにする（今のテキストの行）
+    Show(Vec<ChangeMark>),
+    /// 印を消し、比べる相手の写しと途中の読み・計算を捨てる（帯の場所は残す）
+    Clear,
+}
+
+/// 比べる相手が決まっているか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Base {
+    /// 無題のタブ（相手がない）
+    Untitled,
+    /// git の情報を待っている（届いて初めて相手を決める）
+    AwaitingGit,
+    /// 相手が決まった
+    Known { tracking: Tracking, read: Read },
+}
+
+impl Base {
+    fn located(file: FileKind) -> Self {
+        match file {
+            FileKind::Untitled => Self::Untitled,
+            FileKind::File => Self::AwaitingGit,
+        }
+    }
+}
+
+/// 比べる相手を読んだか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// まだ読んでいない（帯がない・本文が大きいときもここで待つ）
+    Unread,
+    /// 番号 `ticket` の読みを待っている
+    Reading { ticket: u64 },
+    /// 読めた（Shell が写しを持つ）
+    Ready,
+    /// 相手が大きい
+    TooLarge,
+    /// 読めなかった
+    Unreadable,
+}
+
+/// 帯に計算した印を出したか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Painted {
+    /// 何も出していない
+    Blank,
+    /// 計算した印を出した（変更がなければ空の印）
+    Marks,
+}
+
+/// 変更箇所の印の状態機械（タブ 1 つに 1 つ）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeMarks {
+    setting: Setting,
+    body: BodyKind,
+    /// 今の本文のバイト数
+    text_len: usize,
+    base: Base,
+    /// 計算の世代（頼むたび・テキストが変わるたびに上げ、違う世代の結果は捨てる）
+    generation: u64,
+    /// 読みの番号（頼むたびに上げ、違う番号の読みは捨てる）
+    tickets: u64,
+    painted: Painted,
+}
+
+impl ChangeMarks {
+    /// 作ったときは設定を切った・テキストを出した形から始める（すぐに [`ChangeMarksEvent::Placed`] で合わせる）
+    #[must_use]
+    pub fn new(file: FileKind, text_len: usize) -> Self {
+        Self {
+            setting: Setting::Off,
+            body: BodyKind::Text,
+            text_len,
+            base: Base::located(file),
+            generation: 0,
+            tickets: 0,
+            painted: Painted::Blank,
+        }
+    }
+
+    pub fn handle(&mut self, event: ChangeMarksEvent) -> Vec<ChangeMarksEffect> {
+        match event {
+            ChangeMarksEvent::Placed { setting, body } => self.placed(setting, body),
+            ChangeMarksEvent::Located(file) => {
+                self.base = Base::located(file);
+                self.forget();
+                vec![ChangeMarksEffect::Clear]
+            }
+            ChangeMarksEvent::GitRead(tracking) => self.git_read(tracking),
+            ChangeMarksEvent::SavedChanged => self.saved_changed(),
+            ChangeMarksEvent::BaseRead { ticket, outcome } => self.base_read(ticket, outcome),
+            ChangeMarksEvent::TextChanged { len } => self.text_changed(len),
+            // 今の世代の計算は、相手を読めていてテキストを出している間にしか頼まない（世代が同じでも、頼んで
+            // いない世代の結果は捨てる。作ったばかりの世代 0 など）
+            ChangeMarksEvent::Computed { generation, marked } => {
+                if generation != self.generation || !self.computes() || !self.holds_base() {
+                    return Vec::new();
+                }
+                self.painted = Painted::Marks;
+                vec![ChangeMarksEffect::Show(marked.marks)]
+            }
+            ChangeMarksEvent::Restyled => match self.painted {
+                Painted::Marks => self.compute(Duration::ZERO).into_iter().collect(),
+                Painted::Blank => Vec::new(),
+            },
+        }
+    }
+
+    /// 印を出しているか、出していないわけ
+    #[must_use]
+    pub fn display(&self) -> Display {
+        let withheld = match (self.setting, self.body, self.base) {
+            (Setting::Off, _, _) => Withheld::Disabled,
+            (_, BodyKind::Listing, _) => Withheld::Listing,
+            (_, _, Base::Untitled) => Withheld::Untitled,
+            (
+                _,
+                _,
+                Base::Known {
+                    read: Read::TooLarge,
+                    ..
+                },
+            ) => Withheld::LargeText,
+            _ if self.text_len > LARGE_TEXT_BYTES => Withheld::LargeText,
+            (
+                _,
+                _,
+                Base::Known {
+                    read: Read::Unreadable,
+                    ..
+                },
+            ) => Withheld::Unreadable,
+            _ => match self.painted {
+                Painted::Marks => return Display::Marked,
+                Painted::Blank => Withheld::NotYet,
+            },
+        };
+        Display::Withheld(withheld)
+    }
+
+    /// 最後に合わせた設定と本文の種類（同じなら送らなくてよい）
+    #[must_use]
+    pub fn placement(&self) -> (Setting, BodyKind) {
+        (self.setting, self.body)
+    }
+
+    /// 比べる相手を読めた状態か（Shell が写しを持つのは、この間だけ）
+    #[must_use]
+    pub fn holds_base(&self) -> bool {
+        matches!(
+            self.base,
+            Base::Known {
+                read: Read::Ready,
+                ..
+            }
+        )
+    }
+
+    /// 帯の場所を空けるか: 設定が ON で、差分の一覧でない
+    fn has_strip(&self) -> bool {
+        self.setting == Setting::On && self.body != BodyKind::Listing
+    }
+
+    /// 印を計算するか: 帯があって、テキストを出している
+    fn computes(&self) -> bool {
+        self.has_strip() && self.body == BodyKind::Text
+    }
+
+    /// 途中の読みと計算を捨て、出した印を忘れる（Shell は [`ChangeMarksEffect::Clear`] か
+    /// [`ChangeMarksEffect::ReleaseStrip`] で同じものを捨てる）
+    fn forget(&mut self) {
+        self.generation += 1;
+        self.tickets += 1;
+        self.painted = Painted::Blank;
+    }
+
+    /// 帯があり、相手が決まってまだ読んでいなくて、本文が大きくなければ、相手を読むよう頼む
+    fn read(&mut self) -> Option<ChangeMarksEffect> {
+        if !self.has_strip() || self.text_len > LARGE_TEXT_BYTES {
+            return None;
+        }
+        let Base::Known {
+            tracking,
+            read: read @ Read::Unread,
+        } = &mut self.base
+        else {
+            return None;
+        };
+        self.tickets += 1;
+        *read = Read::Reading {
+            ticket: self.tickets,
+        };
+        Some(ChangeMarksEffect::ReadBase {
+            source: tracking.source(),
+            ticket: self.tickets,
+        })
+    }
+
+    /// テキストを出していて、相手を読めていて、本文が大きくなければ、世代を上げて計算を頼む
+    fn compute(&mut self, wait: Duration) -> Option<ChangeMarksEffect> {
+        if !self.computes() || !self.holds_base() || self.text_len > LARGE_TEXT_BYTES {
+            return None;
+        }
+        self.generation += 1;
+        Some(ChangeMarksEffect::Compute {
+            generation: self.generation,
+            wait,
+        })
+    }
+
+    /// 帯ができたら相手を読む。帯がなくなったら全部捨てる。テキストに戻ったら計算し直し、隠したら途中の計算を捨てる
+    /// （出した印は、エディタコンポーネントが編集に追従させて残す）
+    fn placed(&mut self, setting: Setting, body: BodyKind) -> Vec<ChangeMarksEffect> {
+        if (setting, body) == self.placement() {
+            return Vec::new();
+        }
+        let (had_strip, computed) = (self.has_strip(), self.computes());
+        self.setting = setting;
+        self.body = body;
+        match (had_strip, self.has_strip()) {
+            (false, true) => std::iter::once(ChangeMarksEffect::ReserveStrip)
+                .chain(self.read())
+                .collect(),
+            (true, false) => {
+                if let Base::Known { read, .. } = &mut self.base {
+                    *read = Read::Unread;
+                }
+                self.forget();
+                vec![ChangeMarksEffect::ReleaseStrip]
+            }
+            (true, true) => match (computed, self.computes()) {
+                (false, true) => self.compute(Duration::ZERO).into_iter().collect(),
+                (true, false) => {
+                    self.generation += 1;
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            },
+            (false, false) => Vec::new(),
+        }
+    }
+
+    /// git の情報が届いた。無題のタブ・同じ相手なら何もしない（タブに戻るたびに読み直さない）。相手が決まった・
+    /// 変わったら、前の印と写しを捨てて読み直す
+    fn git_read(&mut self, tracking: Tracking) -> Vec<ChangeMarksEffect> {
+        let known = match self.base {
+            Base::Untitled => return Vec::new(),
+            Base::Known { tracking: now, .. } if now == tracking => return Vec::new(),
+            Base::Known { .. } => true,
+            Base::AwaitingGit => false,
+        };
+        self.base = Base::Known {
+            tracking,
+            read: Read::Unread,
+        };
+        self.forget();
+        // git の情報を待っていた間は、出した印も写しもない
+        known
+            .then_some(ChangeMarksEffect::Clear)
+            .into_iter()
+            .chain(self.read())
+            .collect()
+    }
+
+    /// 保存済みの中身が変わったかもしれない。相手が保存済みで、読み始めていたら読み直す（HEAD と比べているなら
+    /// 何もしない。保存しても HEAD の中身は変わらない）
+    fn saved_changed(&mut self) -> Vec<ChangeMarksEffect> {
+        let Base::Known {
+            tracking: Tracking::NotInHead,
+            read,
+        } = &mut self.base
+        else {
+            return Vec::new();
+        };
+        if *read == Read::Unread {
+            return Vec::new();
+        }
+        *read = Read::Unread;
+        self.forget();
+        std::iter::once(ChangeMarksEffect::Clear)
+            .chain(self.read())
+            .collect()
+    }
+
+    /// 頼んだ読みが済んだ。今の番号の読みでなければ捨てる
+    fn base_read(&mut self, ticket: u64, outcome: BaseOutcome) -> Vec<ChangeMarksEffect> {
+        let Base::Known { read, .. } = &mut self.base else {
+            return Vec::new();
+        };
+        if *read != (Read::Reading { ticket }) {
+            return Vec::new();
+        }
+        match outcome {
+            BaseOutcome::Read { len } if len <= LARGE_TEXT_BYTES => {
+                *read = Read::Ready;
+                self.compute(Duration::ZERO).into_iter().collect()
+            }
+            BaseOutcome::Read { .. } => {
+                *read = Read::TooLarge;
+                vec![ChangeMarksEffect::Clear]
+            }
+            BaseOutcome::Failed => {
+                *read = Read::Unreadable;
+                vec![ChangeMarksEffect::Clear]
+            }
+        }
+    }
+
+    /// テキストが変わった: 途中の計算を捨てる。大きくなったら印と写しを捨て、大きくなくなったら読み直し、
+    /// 読めていれば待ってから計算し直す
+    fn text_changed(&mut self, len: usize) -> Vec<ChangeMarksEffect> {
+        self.text_len = len;
+        self.generation += 1;
+        if len > LARGE_TEXT_BYTES {
+            let Base::Known {
+                read: read @ (Read::Reading { .. } | Read::Ready),
+                ..
+            } = &mut self.base
+            else {
+                return Vec::new();
+            };
+            *read = Read::Unread;
+            self.tickets += 1;
+            self.painted = Painted::Blank;
+            return vec![ChangeMarksEffect::Clear];
+        }
+        self.read()
+            .into_iter()
+            .chain(self.compute(COMPUTE_DELAY))
+            .collect()
     }
 }
 
