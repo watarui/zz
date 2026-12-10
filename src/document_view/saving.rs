@@ -371,7 +371,7 @@ impl DocumentView {
 
     /// `path` がこのタブのファイルか。別の名前（`..` を含むパス・シンボリックリンク）で指していても、
     /// 同じファイルならこのタブのファイル
-    fn write_target(&self, path: &Path) -> WriteTarget {
+    pub(super) fn write_target(&self, path: &Path) -> WriteTarget {
         let Some(own) = self.document.path() else {
             return WriteTarget::OtherFile;
         };

@@ -60,6 +60,28 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
     assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
 }
 
+/// 今のファイルと同じ名前の `:sav` は `:w` と同じ段取り: ほかで書き換えられたファイルにも、消えてほかで作り直された
+/// ファイルにも、`!` なしでは書かずに知らせる。`:sav!` で書く
+#[gpui_kit::test]
+fn saveas_to_the_own_name_checks_the_disk_like_write(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x");
+    host.write_file("/w/a.txt", "from vim\n");
+    keys(cx, ":sav a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"from vim\n"[..]));
+    assert!(message(&view, cx).1);
+    keys(cx, ":sav! a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+    host.remove_file("/w/a.txt");
+    host.write_file("/w/a.txt", "again\n");
+    keys(cx, "x:sav /w/a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"again\n"[..]));
+    assert!(message(&view, cx).1);
+    keys(cx, ":sav! /w/a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"c\n"[..]));
+}
+
 /// もうある名前（今のファイルでない）には、`!` なしでは書かずに知らせる（Neovim の E13）。タブは今のファイルの
 /// まま、保存していない変更も残る。`:sav!` なら上書きする。今のファイルと同じ名前は `!` なしでも書く（`:w` と同じ）
 #[gpui_kit::test]

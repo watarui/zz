@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
-use zz_core::app::document::{DocumentNotice, Verdict};
+use zz_core::app::document::{DocumentNotice, Verdict, WriteTarget};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::message;
@@ -22,6 +22,7 @@ use zz_core::vim::{Event, InsertSource, KeptJumps, NormalLines, Overwrite};
 use super::DocumentView;
 use super::editor::TextChange;
 use super::notices::Shown;
+use super::saving::AfterSave;
 use crate::external_command::CommandFailure;
 use crate::rope_text::RopeText;
 
@@ -52,12 +53,15 @@ impl DocumentView {
     ) {
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
-        // もうある名前には `!` なしで書かない（Neovim の E13。今のファイルと同じ名前は `:w` と同じく書く）。書かないと
-        // 決まったら、固定長のレコードの形も尋ねない。知らせとログに名前を出さない
-        if overwrite == Overwrite::Guarded
-            && self.document.path() != Some(path.as_path())
-            && self.host.path_exists(&path)
-        {
+        // 今のファイルと同じ名前（リンクを通しても）は、`:w` と同じ段取りで書く（ほかで書き換えられた・ほかで
+        // 作り直されたファイルには、`!` なしで書かない。Neovim も `:w` と同じく止める）
+        if self.write_target(&path) == WriteTarget::OwnFile {
+            self.save_then(AfterSave::Stay, overwrite, window, cx);
+            return;
+        }
+        // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）。書かないと決まったら、固定長の
+        // レコードの形も尋ねない。知らせとログに名前を出さない
+        if overwrite == Overwrite::Guarded && self.host.path_exists(&path) {
             log::debug!("file.save_as_refused reason=exists");
             self.show_notice(&DocumentNotice::FileExists);
             return;

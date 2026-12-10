@@ -277,6 +277,41 @@ fn saving_as_the_own_name_writes_without_a_bang() {
     );
 }
 
+/// 今のファイルと同じ名前の `:sav` は `:w` と同じ段取り: 開いたあとにほかで書き換えられたファイルにも、新しい
+/// ファイルとして開いた名前にほかでできたファイルにも、`!` なしでは書かずに知らせる。`:sav!` で書く
+#[test]
+fn saving_as_the_own_name_checks_the_disk_like_write() {
+    let mut stage = Stage::open("a.txt", "one\n", 120, 4);
+    stage.keys("x");
+    stage
+        .host_mut()
+        .put(std::path::Path::new("a.txt"), b"other\n".to_vec());
+    stage.keys(":sav a.txt<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    assert!(
+        stage.screen()[3].contains("changed elsewhere"),
+        "{:?}",
+        stage.screen()[3]
+    );
+    stage.keys(":sav! a.txt<CR>");
+    assert_eq!(stage.file(), Some(&b"ne\n"[..]));
+
+    let mut stage = Stage::open_in(MemoryHost::default(), "new.txt", 120, 4);
+    stage.keys("ihi<Esc>");
+    stage
+        .host_mut()
+        .put(std::path::Path::new("new.txt"), b"other\n".to_vec());
+    stage.keys(":sav new.txt<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    assert!(
+        stage.screen()[3].contains("changed elsewhere"),
+        "{:?}",
+        stage.screen()[3]
+    );
+    stage.keys(":sav! new.txt<CR>");
+    assert_eq!(stage.file(), Some(&b"hi"[..]));
+}
+
 /// `:w!` でも書けないファイルも、別の名前に書いて逃がせる。もうある名前には `!` なしで書かない（Neovim と同じ E13）
 #[test]
 fn an_unwritable_file_can_be_saved_under_another_name() {

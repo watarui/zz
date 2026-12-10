@@ -174,7 +174,8 @@ impl<H: Host> Shell<H> {
                     let home = self.host.home_dir();
                     let path = self.app.save_as_path(name.as_str(), home.as_deref());
                     let exists = self.host.exists(&path);
-                    let step = self.app.save_as_plan(path, overwrite, exists);
+                    let disk = self.host.disk_stamp(&path);
+                    let step = self.app.save_as_plan(path, overwrite, exists, disk);
                     effects.extend(self.write(step, now));
                 }
             }

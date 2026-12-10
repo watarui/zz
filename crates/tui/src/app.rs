@@ -69,8 +69,8 @@ pub enum Input {
 pub enum Effect {
     /// 今のテキストを保存する（ディスクの今の印を取って [`App::save_plan`] に尋ねる）。`force` は何を押し切るか
     Save { force: SaveForce, then: AfterSave },
-    /// 今のテキストを別の名前で保存する（`:sav`。[`App::save_as_path`] でパスにし、もうあるかを調べて
-    /// [`App::save_as_plan`] に尋ねる）
+    /// 今のテキストを別の名前で保存する（`:sav`。[`App::save_as_path`] でパスにし、もうあるかとディスクの今の印を
+    /// 調べて [`App::save_as_plan`] に尋ねる）
     SaveAs {
         name: UserText,
         overwrite: Overwrite,
@@ -299,23 +299,29 @@ impl App {
         }
     }
 
-    /// 別の名前で保存する段取り（[`Effect::SaveAs`] を受けた解釈器が、`path` にもう何かあるか `exists` を調べて
-    /// 尋ねる）。もうある名前には `!` なしで書かない（Neovim の E13。GUI と同じ知らせ）。今のファイルと同じ名前は
-    /// `!` なしでも書く（`:w` と同じ。Neovim・GUI と同じ）。読み取り専用の
-    /// ファイルへの上書きは止める（GUI と同じ）。ほかで書き換えられたかは見ない（GUI と同じ）。書けたら、その名前の
+    /// 別の名前で保存する段取り（[`Effect::SaveAs`] を受けた解釈器が、`path` にもう何かあるか `exists` と、
+    /// ディスクの今の印 `now` を調べて尋ねる）。
+    ///
+    /// 今のファイルと同じ名前は、`:w` と同じ段取り（[`Self::save_plan`]。ほかで書き換えられた・ほかでできたファイル
+    /// には `!` なしで書かない。Neovim・GUI と同じ）。ほかの名前で、もう何かあるなら `!` なしでは書かない（Neovim の
+    /// E13。GUI と同じ知らせ）。読み取り専用のファイルへの上書きは止める（GUI と同じ）。書けたら、その名前の
     /// ファイルを編集する
-    pub fn save_as_plan(&mut self, path: PathBuf, overwrite: Overwrite, exists: bool) -> SaveStep {
+    pub fn save_as_plan(
+        &mut self,
+        path: PathBuf,
+        overwrite: Overwrite,
+        exists: bool,
+        now: Option<DiskStamp>,
+    ) -> SaveStep {
         self.note_text();
-        let target = if self.document.path() == Some(path.as_path()) {
-            WriteTarget::OwnFile
-        } else {
-            WriteTarget::OtherFile
-        };
-        if exists && overwrite == Overwrite::Guarded && target == WriteTarget::OtherFile {
+        if self.document.path() == Some(path.as_path()) {
+            return self.save_plan(SaveForce::from(overwrite), AfterSave::Stay, now);
+        }
+        if exists && overwrite == Overwrite::Guarded {
             self.notify_document(DocumentNotice::FileExists);
             return SaveStep::Skip(Vec::new());
         }
-        if self.document.judge_write(target, overwrite) == Verdict::Block {
+        if self.document.judge_write(WriteTarget::OtherFile, overwrite) == Verdict::Block {
             self.notify_document(DocumentNotice::SaveBlocked);
             return SaveStep::Skip(Vec::new());
         }
