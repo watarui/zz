@@ -3,17 +3,47 @@
 //! 結果の正しさは各モジュールのテストが見る。ここで見るのは「どんな入力でも panic しない」ことだけ
 //! （利用者が書いた設定・テーマ・言語の定義、開いたファイルの中身は、どれも壊れていることがある）。
 //!
-//! でたらめな文字列だけでは入口で弾かれて奥まで届かないので、本物のひな形（設定・組み込みの言語の定義）の
-//! 値を入れ替えたものも作る。`ExCommand::parse` は `vim` の中のテスト（`vim/ex.rs`）にある。
+//! でたらめな文字列だけでは入口で弾かれて奥まで届かないので、本物のひな形（設定・組み込みの言語の定義）と
+//! 固定長のレコードの定義の例の、値を入れ替えたものも作る。`ExCommand::parse` は `vim` の中のテスト（`vim/ex.rs`）にある。
 
 use proptest::prelude::*;
 
 use crate::config::TEMPLATE;
 use crate::encoding::{TextEncoding, decode, decode_as};
 use crate::jsonc;
+use crate::records::RecordKind;
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::LanguageDefinition;
 use crate::syntax::registry::BUILTIN;
+use crate::text::StringText;
+
+/// 固定長のレコードの言語の定義（作り話）。値を入れ替えやすいよう、1 行に 1 つのキーで書く
+const RECORDS_DEFINITION: &str = r#"
+name = "Sample Records"
+[records]
+width = 40
+unit = "byte"
+encoding = "Shift_JIS"
+line_ending = "CRLF"
+[[records.kind]]
+name = "Header"
+[[records.kind.when]]
+at = 1
+len = 2
+is = ["01"]
+[[records.kind.fields]]
+name = "Kind"
+at = 1
+len = 2
+values = { "01" = "Header" }
+[[records.kind.fields]]
+name = "Amount"
+at = 7
+len = 12
+align = "right"
+pad = "0"
+format = "decimal2"
+"#;
 
 /// 区切りや引用符など、解析の分かれ目になる文字に寄せた文字列
 fn tricky_text(max: usize) -> impl Strategy<Value = String> {
@@ -137,6 +167,32 @@ proptest! {
     ) {
         let text = replace_values(BUILTIN[builtin], &values);
         let _ = LanguageDefinition::parse(&text);
+    }
+
+    /// 固定長のレコードの定義の値を入れ替えても落ちない。読めたら、その形でどんな行を読んでも落ちない
+    #[test]
+    fn records_never_panic_on_odd_values(
+        values in proptest::collection::vec((any::<usize>(), toml_value()), 1..4),
+        text in tricky_text(40),
+        offset in any::<usize>(),
+    ) {
+        let definition = replace_values(RECORDS_DEFINITION, &values);
+        let Ok(definition) = LanguageDefinition::parse(&definition) else {
+            return Ok(());
+        };
+        let Some(layout) = definition.records() else {
+            return Ok(());
+        };
+        let _ = layout.check(&StringText::new(text.as_str()));
+        for line in text.split('\n') {
+            if let Ok(columns) = layout.columns(line) {
+                let _ = columns.field_at(offset % (line.len() + 2));
+                for field in layout.kinds().iter().flat_map(RecordKind::fields) {
+                    let _ = columns.fill(field, &text);
+                    let _ = columns.fill(field, line);
+                }
+            }
+        }
     }
 
     #[test]

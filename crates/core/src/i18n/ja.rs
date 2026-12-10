@@ -14,9 +14,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "「{}」は {} で表せません",
     ),
     (
+        "\"{}\" goes past the width ({})",
+        "\"{}\" が幅（{}）からはみ出しています",
+    ),
+    (
+        "\"{}\" has \"{}\", which cannot be written in {}",
+        "\"{0}\" に、{2} で書けない字 \"{1}\" があります",
+    ),
+    (
         "\"{}\" has an invalid value",
         "\"{}\" の値が正しくありません",
     ),
+    ("\"{}\" is missing", "\"{}\" がありません"),
     (
         "\"{}\" is not a command",
         "\"{}\" というコマンドはありません",
@@ -32,6 +41,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "\"{}\" is not one key: write one letter, digit, symbol or space",
         "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
+    ),
+    (
+        "\"{}\" must be {} long, the same as \"len\"",
+        "\"{}\" の長さは \"len\" と同じ {} にします",
+    ),
+    (
+        "\"{}\" overlaps \"{}\"",
+        "\"{}\" が \"{}\" と重なっています",
     ),
     (
         "(Not text, so there is no preview)",
@@ -1455,8 +1472,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行頭へ動くだけ（オペレータは捨てる）",
     ),
     (
-        "Only one of \"grammar\", \"table\" and \"rules\" can be used",
-        "\"grammar\" \"table\" \"rules\" は、どれか 1 つだけ書けます",
+        "Only one of \"grammar\", \"table\", \"rules\" and \"records\" can be used",
+        "\"grammar\" \"table\" \"rules\" \"records\" は、どれか 1 つだけ書けます",
     ),
     (
         "Only typed by mistake. Matching it gains nothing",

@@ -51,7 +51,8 @@ const RULES_PREFIX: &str = "zz-rules:";
 /// そこから言語の一覧を引き直す
 pub fn editor_language(language: &Language) -> String {
     match language.engine() {
-        Engine::Plain => "text".to_string(),
+        // 固定長のレコードは、まだ色を付けない（プレーンテキストと同じ）
+        Engine::Plain | Engine::Records(_) => "text".to_string(),
         Engine::Grammar(name) => name.clone(),
         Engine::Table(Delimiter::Comma) => "csv".to_string(),
         Engine::Table(Delimiter::Tab) => "tsv".to_string(),
@@ -74,7 +75,7 @@ const PLAIN_PREFIX: &str = "zz-plain:";
 /// 文字列やコメントの中かは見ない（解析しないので、どこでも括弧を補う）
 pub fn unhighlighted_language(language: &Language) -> String {
     match language.engine() {
-        Engine::Plain => editor_language(language),
+        Engine::Plain | Engine::Records(_) => editor_language(language),
         Engine::Grammar(_) | Engine::Table(_) | Engine::Rules(_) => {
             format!("{PLAIN_PREFIX}{}", editor_language(language))
         }
@@ -127,7 +128,7 @@ pub fn register_grammars() {
 pub fn plugs_in(language: &Language) -> bool {
     match language.engine() {
         Engine::Table(_) | Engine::Rules(_) => true,
-        Engine::Plain | Engine::Grammar(_) => false,
+        Engine::Plain | Engine::Grammar(_) | Engine::Records(_) => false,
     }
 }
 
@@ -408,7 +409,7 @@ fn code_styles(
     let whole = 0..code.len();
     let text = StringText::new(code);
     match language.engine() {
-        Engine::Plain => Vec::new(),
+        Engine::Plain | Engine::Records(_) => Vec::new(),
         Engine::Grammar(grammar) => grammar_styles(grammar, code, theme),
         Engine::Rules(rules) => runs(rules, &mut LineStates::new(), &text, &whole)
             .into_iter()

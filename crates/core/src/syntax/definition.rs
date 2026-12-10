@@ -22,6 +22,30 @@
 //! scope = "comment"
 //! ```
 //!
+//! 固定長のレコード（1 行の長さと、何桁目から何桁が何の項目かが決まっているテキスト。[`crate::records`]）も
+//! エンジンの 1 つとして `[records]` に書く（読み方は `definition/records.rs`）:
+//!
+//! ```toml
+//! name = "Sample Records"
+//! file_patterns = ["SAMPLE*.TXT"]
+//!
+//! [records]
+//! width = 40                       # 1 行の長さ（必須。unit で数える）
+//! unit = "byte"                    # "byte" = 文字コードで符号化したバイト（既定） / "char" = 文字
+//! encoding = "Shift_JIS"           # 文字コード（"UTF-8" "Shift_JIS" "EUC-JP" など。unit = "byte" なら必須）
+//! line_ending = "CRLF"             # 期待する改行（"LF" "CRLF" "CR"。省略できる）
+//!
+//! [[records.kind]]                 # 行の種類（上から順に、when が全部合う最初のもの。when がなければどの行にも合う）
+//! name = "Header"
+//! when = [{ at = 1, len = 2, is = ["01"] }]  # at 桁目（1 から数える）から len 桁が、is のどれかに等しい
+//! fields = [                       # 項目（重ならないこと。書いていない桁は名前のない所）
+//!   { name = "Kind", at = 1, len = 2, values = { "01" = "Header" } },  # 値 → 意味
+//!   { name = "Date", at = 3, len = 4, format = "MMDD" },               # MMDD・YDDD・YYMMDD・decimal2
+//!   { name = "Total", at = 7, len = 12, align = "right", pad = "0", format = "decimal2" },
+//!   { name = "Title", at = 19, len = 22 },  # align = "left"（後ろを埋める。既定）・pad = " "（既定）
+//! ]
+//! ```
+//!
 //! Parse, Don't Validate: 文字列のまま持ち回らず、ここで一度だけ読んで検証済みの [`LanguageDefinition`] にする
 //! （正規表現はコンパイル済み、色の名前は番号）。おかしな定義は、どこがおかしいかを [`LanguageDefinitionError`] で返す。
 
@@ -31,11 +55,15 @@ use regex::Regex;
 use toml::{Table, Value};
 
 use super::rules::{BlockRule, MatchRule, Rule, RuleSet, ScopeId};
+use crate::encoding::TextEncoding;
 use crate::i18n::Message;
+use crate::records::RecordLayout;
 use crate::sheet::Delimiter;
 
+mod records;
+
 /// 定義ファイルに書けるキー（これ以外は書き間違いとして知らせる）
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "name",
     "paths",
     "file_names",
@@ -46,7 +74,11 @@ const KEYS: [&str; 10] = [
     "grammar",
     "table",
     "rules",
+    "records",
 ];
+
+/// エンジンのキー（どれか 1 つだけ書ける）
+const ENGINES: [&str; 4] = ["grammar", "table", "rules", "records"];
 
 /// 定義ファイルを読めなかった理由
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,8 +93,22 @@ pub enum LanguageDefinitionError {
     Invalid(String),
     /// 正規表現として読めない（キーの場所と理由）
     Regex { key: String, reason: String },
-    /// エンジン（`grammar` `table` `rules`）を 2 つ以上書いている
+    /// エンジン（`grammar` `table` `rules` `records`）を 2 つ以上書いている
     SeveralEngines,
+    /// なくてはならないキーがない（キーの場所）
+    MissingKey(String),
+    /// 桁が `records.width` の外に出る（キーの場所と `width`）
+    OutsideWidth { key: String, width: usize },
+    /// 同じ行の種類の中で、項目が重なる（あとに書いた項目の場所と、先に書いた項目の場所）
+    Overlap { key: String, other: String },
+    /// 値の長さが、その桁の数（`len`）と違う（キーの場所と `len`）
+    WrongLength { key: String, len: usize },
+    /// 値に、その文字コードで書けない字がある（キーの場所・字・文字コード）
+    Unencodable {
+        key: String,
+        character: char,
+        encoding: TextEncoding,
+    },
 }
 
 impl LanguageDefinitionError {
@@ -76,6 +122,11 @@ impl LanguageDefinitionError {
             Self::Invalid(_) => "invalid",
             Self::Regex { .. } => "regex",
             Self::SeveralEngines => "several_engines",
+            Self::MissingKey(_) => "missing_key",
+            Self::OutsideWidth { .. } => "outside_width",
+            Self::Overlap { .. } => "overlap",
+            Self::WrongLength { .. } => "wrong_length",
+            Self::Unencodable { .. } => "unencodable",
         }
     }
 
@@ -90,9 +141,27 @@ impl LanguageDefinitionError {
             Self::Regex { key, reason } => {
                 crate::message!("\"{}\" is not a valid regular expression: {}", key, reason)
             }
-            Self::SeveralEngines => {
-                Message::new("Only one of \"grammar\", \"table\" and \"rules\" can be used")
+            Self::SeveralEngines => Message::new(
+                "Only one of \"grammar\", \"table\", \"rules\" and \"records\" can be used",
+            ),
+            Self::MissingKey(key) => crate::message!("\"{}\" is missing", key),
+            Self::OutsideWidth { key, width } => {
+                crate::message!("\"{}\" goes past the width ({})", key, width)
             }
+            Self::Overlap { key, other } => crate::message!("\"{}\" overlaps \"{}\"", key, other),
+            Self::WrongLength { key, len } => {
+                crate::message!("\"{}\" must be {} long, the same as \"len\"", key, len)
+            }
+            Self::Unencodable {
+                key,
+                character,
+                encoding,
+            } => crate::message!(
+                "\"{}\" has \"{}\", which cannot be written in {}",
+                key,
+                character,
+                encoding.display_name()
+            ),
         }
     }
 }
@@ -116,6 +185,8 @@ pub enum Engine {
     Table(Delimiter),
     /// 正規表現のルール
     Rules(RuleSet),
+    /// 固定長のレコード
+    Records(RecordLayout),
 }
 
 /// どのファイルに使うか
@@ -240,10 +311,19 @@ impl LanguageDefinition {
             _ => None,
         }
     }
+
+    /// 固定長のレコードの形（レコードの言語だけ）
+    #[must_use]
+    pub const fn records(&self) -> Option<&RecordLayout> {
+        match &self.engine {
+            Engine::Records(layout) => Some(layout),
+            _ => None,
+        }
+    }
 }
 
 fn engine(table: &Table) -> Result<Engine, LanguageDefinitionError> {
-    let chosen = ["grammar", "table", "rules"]
+    let chosen = ENGINES
         .iter()
         .filter(|key| table.contains_key(**key))
         .count();
@@ -262,6 +342,9 @@ fn engine(table: &Table) -> Result<Engine, LanguageDefinitionError> {
             Some("\t") => Ok(Engine::Table(Delimiter::Tab)),
             _ => Err(invalid("table")),
         };
+    }
+    if let Some(value) = table.get("records") {
+        return records::layout(value).map(Engine::Records);
     }
     let Some(value) = table.get("rules") else {
         return Ok(Engine::Plain);
