@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::{App, Context, Window};
-use zz_core::app::document::Verdict;
+use zz_core::app::document::{DocumentNotice, Verdict};
 use zz_core::i18n::Message;
 use zz_core::key::{Key, KeyInput};
 use zz_core::message;
@@ -52,6 +52,16 @@ impl DocumentView {
     ) {
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
+        // もうある名前には `!` なしで書かない（Neovim の E13。今のファイルと同じ名前は `:w` と同じく書く）。書かないと
+        // 決まったら、固定長のレコードの形も尋ねない。知らせとログに名前を出さない
+        if overwrite == Overwrite::Guarded
+            && self.document.path() != Some(path.as_path())
+            && self.host.path_exists(&path)
+        {
+            log::debug!("file.save_as_refused reason=exists");
+            self.show_notice(&DocumentNotice::FileExists);
+            return;
+        }
         // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             let _saved = this.write_to(path, overwrite, window, cx);

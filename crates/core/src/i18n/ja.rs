@@ -750,6 +750,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "打ちかけのコマンドと選択をやめる",
     ),
     (
+        "E13: File exists (add ! to override)",
+        "E13: もうあるファイル（! を付けると上書きする）",
+    ),
+    (
         "E486: Pattern not found (not shown while fields are masked)",
         "E486: パターンは見つかりません（項目を伏せている間は、検索語を出しません）",
     ),

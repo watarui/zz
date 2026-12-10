@@ -725,6 +725,11 @@ impl Host for MemoryHost {
             .any(|file| file.ancestors().skip(1).any(|folder| folder == path))
     }
 
+    /// 置いたファイル（シンボリックリンクはたどる）か、置いたファイルのあるフォルダ
+    fn path_exists(&self, path: &Path) -> bool {
+        self.exists(path).is_ok() || self.is_dir(path)
+    }
+
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
         lock(&self.folders).push(path.to_path_buf());
         Ok(())

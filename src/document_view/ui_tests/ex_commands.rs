@@ -60,6 +60,55 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
     assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
 }
 
+/// もうある名前（今のファイルでない）には、`!` なしでは書かずに知らせる（Neovim の E13）。タブは今のファイルの
+/// まま、保存していない変更も残る。`:sav!` なら上書きする。今のファイルと同じ名前は `!` なしでも書く（`:w` と同じ）
+#[gpui_kit::test]
+fn saveas_to_a_name_that_exists_needs_a_bang(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "other\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x:sav b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"other\n".to_vec()));
+    assert_eq!(
+        message(&view, cx),
+        ("E13: File exists (add ! to override)".to_string(), true)
+    );
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, ":sav a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    keys(cx, "x:sav! b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"c\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/b.txt")));
+}
+
+/// 無題のタブからも、もうある名前には `!` なしでは書かない（フォルダの名前も同じ）
+#[gpui_kit::test]
+fn saveas_from_an_untitled_tab_to_a_name_that_exists_needs_a_bang(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_home(HOME)
+            .with_file("/home/u/memo.txt", "old\n")
+            .with_file("/home/u/notes/a.txt", "a\n"),
+    );
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
+    for name in ["memo.txt", "~/memo.txt", "/home/u/memo.txt", "notes"] {
+        keys(cx, &format!(":sav {name}<enter>"));
+        assert_eq!(
+            message(&view, cx),
+            ("E13: File exists (add ! to override)".to_string(), true),
+            "{name}"
+        );
+        assert_eq!(path(&view, cx), None, "{name}");
+    }
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"old\n".to_vec()));
+    keys(cx, ":sav! memo.txt<enter>");
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
+}
+
 /// 無題のタブに名前を付けると、そのファイルのタブになる（相対パスはホームフォルダから。`:pwd` と同じ）
 #[gpui_kit::test]
 fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {

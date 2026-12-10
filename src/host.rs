@@ -85,6 +85,10 @@ pub trait Host: Send + Sync {
     /// フォルダがあるか（外部コマンドを動かす作業フォルダにできるか）
     fn is_dir(&self, path: &Path) -> bool;
 
+    /// その名前に何か（ファイル・フォルダ）あるか。シンボリックリンクはたどり、切れていればない（`:sav` が `!` なしで
+    /// 上書きしないため。Neovim と同じく、切れたリンクには書く）
+    fn path_exists(&self, path: &Path) -> bool;
+
     /// フォルダを作る（途中のフォルダも。あれば何もしない）
     fn create_dir(&self, path: &Path) -> std::io::Result<()>;
 
@@ -308,6 +312,10 @@ impl Host for Disk {
 
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
+    }
+
+    fn path_exists(&self, path: &Path) -> bool {
+        path.exists()
     }
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {

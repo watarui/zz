@@ -460,6 +460,8 @@ pub enum DocumentNotice {
     PreviewBlocksEdit,
     /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
     SaveBlocked,
+    /// `:sav 名前` の名前に、もう何かある（今のファイルでない）ので、`!` なしでは書かなかった（Neovim の E13）
+    FileExists,
     /// ファイルが機微な定義に当たるタブで、ほかの言語を選んだ（替えなかった。[`DocumentEvent::Choose`]）
     SensitiveLanguageKept,
     /// git で管理されているファイルなので、読み取り専用にした（設定の `files.read_only_tracked`）
@@ -492,6 +494,7 @@ impl DocumentNotice {
             Self::EditBlocked
             | Self::PreviewBlocksEdit
             | Self::SaveBlocked
+            | Self::FileExists
             | Self::SensitiveLanguageKept
             | Self::ChangedOnDisk(_) => true,
             Self::ReadOnly
@@ -514,6 +517,7 @@ impl DocumentNotice {
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
+            Self::FileExists => Message::new("E13: File exists (add ! to override)"),
             Self::SensitiveLanguageKept => {
                 Message::new("Cannot change the language: the file matches a sensitive definition")
             }
