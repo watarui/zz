@@ -5,7 +5,8 @@
 //! いない機微なタブを開き、最近使ったファイルから機微なタブのパスを消すことを 1 か所にまとめる。
 //!
 //! 差分のタブは文書を持たないので、比べた 2 つのどちらかが機微なら、開くときに [`Workspace::sensitive_diffs`] に
-//! 覚える（`compare.rs`）。元のタブを閉じても、差分のタブが開いている間はログの切り替えが効く。
+//! 覚える（`compare.rs`）。開いたあとで元のタブが機微になれば（機微な名前で保存した・機微な言語を選んだ）、見直しの
+//! ときに覚える（[`Workspace::diff_sources`]）。元のタブを閉じても、差分のタブが開いている間はログの切り替えが効く。
 //!
 //! ログに書く行: 切り替えが変わったとき `document.sensitive_guard on=true|false`（debug）・戻した機微なタブを
 //! 読めなかったとき `session.sensitive_tab_kept reason=unreadable`（本文を持つので残す）か
@@ -55,6 +56,7 @@ impl Workspace {
     /// 4. 機微なタブのパスを、最近使ったファイルから消す
     /// 5. 3 で開いた・閉じたタブがあれば、書き出しを頼む
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_sensitive_diffs(cx);
         let on = self.guard_logs(cx);
         if on {
             self.discard_recording(cx);
@@ -117,6 +119,20 @@ impl Workspace {
 
     /// ログの切り替えを、機微なタブのあるなしに合わせる（機微なタブがあれば `true` を返す）。毎回渡し直し
     /// （ファイルを開く前に先回りで入れた切り替えも、ここで正しい値に戻る）、変わったときだけログに書く
+    /// 元の文書のタブが機微になった差分のタブを、機微な差分のタブとして覚える（1 度覚えたら、元のタブを閉じても
+    /// 外さない。差分のタブは元の中身を見せ続けるため）
+    fn mark_sensitive_diffs(&mut self, cx: &App) {
+        for (&id, sources) in &self.diff_sources {
+            let sensitive = sources
+                .iter()
+                .filter_map(gpui_kit::WeakEntity::upgrade)
+                .any(|view| view.read(cx).is_sensitive());
+            if sensitive {
+                self.sensitive_diffs.insert(id);
+            }
+        }
+    }
+
     fn guard_logs(&mut self, cx: &App) -> bool {
         let on = self.has_sensitive_tab(cx);
         crate::logger::set_sensitive_open(on);

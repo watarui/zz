@@ -332,6 +332,14 @@ impl Workspace {
         if sensitive {
             self.sensitive_diffs.insert(id);
         }
+        // 元のタブがあとで機微になっても、差分のタブを機微として数えるために覚える（[`Workspace::review_sensitive`]）
+        let sources: Vec<_> = [old.tab.clone(), new.tab.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !sources.is_empty() {
+            self.diff_sources.insert(id, sources);
+        }
         self.attach_content(id, TabContent::Diff(view), subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }

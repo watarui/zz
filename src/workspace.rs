@@ -161,6 +161,12 @@ pub struct Workspace {
     /// 機微な差分のタブ（比べた 2 つのどちらかが機微なもの）。差分のタブは文書を持たないので、ここで覚える
     /// （`TabsEffect::Discard` で外す。[`sensitive`]）
     sensitive_diffs: std::collections::HashSet<TabId>,
+    /// 差分のタブの元の文書のタブ（弱い参照）。元のタブがあとで機微になれば、差分のタブも機微として覚える
+    /// （`TabsEffect::Discard` で外す。[`sensitive`]）
+    diff_sources: std::collections::HashMap<
+        TabId,
+        Vec<gpui_kit::WeakEntity<crate::document_view::DocumentView>>,
+    >,
     /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
     sensitive_guard: bool,
     /// 機微なタブから写したクリップボードの期限（[`clipboard_expiry`]）
@@ -244,6 +250,7 @@ impl Workspace {
             recording: None,
             waiting: handoff::Waiting::default(),
             sensitive_diffs: std::collections::HashSet::new(),
+            diff_sources: std::collections::HashMap::new(),
             sensitive_guard: false,
             clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
@@ -862,6 +869,7 @@ impl Workspace {
                         self.closed.push(&path);
                     }
                     self.sensitive_diffs.remove(&id);
+                    self.diff_sources.remove(&id);
                 }
                 TabsEffect::CloseWindow => {
                     // 最後のタブを閉じた。空のセッションを書いてから閉じる
