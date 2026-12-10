@@ -404,12 +404,15 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
         }
         if selection.is_empty() {
-            // マウスのクリックなどで Visual モードを抜けた: 検索バーで抜けたときと同じく、`gv` のために覚える
+            // マウスのクリックなどで Visual モードを抜けた: 検索バーで抜けたときと同じく、`gv` のために覚える。
+            // Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ戻るので、押した所（行末も）から打つ
             self.vim.leave_visual();
             self.clear_pending();
-            let clamped = self.text.clamp_normal(selection.start);
-            if clamped != selection.start {
-                self.move_cursor(clamped);
+            if self.vim.mode == Mode::Normal {
+                let clamped = self.text.clamp_normal(selection.start);
+                if clamped != selection.start {
+                    self.move_cursor(clamped);
+                }
             }
             return;
         }

@@ -3,7 +3,7 @@
 //! 戻った所がわかるよう、戻ってから `y` を打って Esc で抜ける
 
 use super::Harness;
-use crate::vim::ModeKind;
+use crate::vim::{Event, ModeKind};
 
 /// （前のテキスト, キー, あとのテキスト）。カーソルは `|`。どれも Normal モードで終わる
 const CASES: &[(&str, &str, &str)] = &[
@@ -171,6 +171,50 @@ fn the_status_shows_insert_until_the_command_is_done() {
     assert_eq!(vim.mode(), ModeKind::Insert);
     assert_eq!(vim.vim.pending_keys(), "");
     assert_eq!(vim.marked(), "ab|");
+}
+
+/// `Ctrl-O` から入った Visual モードを Vim の外で抜けても（検索バーが一致を選んだ・マウスで押した）、キーで抜けた
+/// ときと同じく Insert モードへ戻り、`(insert)` を残さない（Neovim も、`Ctrl-O v` の Visual モードを抜ければ
+/// Insert モード）。押した所が行末なら、行末から打つ（Normal モードの位置に丸めない）
+#[test]
+fn leaving_visual_entered_with_ctrl_o_from_outside_comes_back_to_insert() {
+    // 検索バー: Shell が Visual モードを抜けさせ、一致を選ぶ（ここではカーソルを置く）
+    let mut vim = Harness::new("ab|cd ef");
+    vim.keys("i<C-o>vl");
+    vim.vim.leave_visual();
+    vim.selection = 5..5;
+    assert_eq!(vim.mode(), ModeKind::Insert);
+    assert_eq!(vim.vim.pending_keys(), "");
+    vim.keys("y<Esc>");
+    assert_eq!(vim.marked(), "abcd |yef");
+    // `.` は戻ってから打った入力を `i` で（キーで戻ったときと同じ）
+    vim.keys(".");
+    assert_eq!(vim.marked(), "abcd |yyef");
+    // マウスで押した（選択が空になった）
+    for (clicked, after) in [(6, "abcd e|yf"), (7, "abcd ef|y")] {
+        let mut vim = Harness::new("ab|cd ef");
+        vim.keys("i<C-o>vl");
+        vim.selection = clicked..clicked;
+        vim.handle(Event::SelectionChanged);
+        assert_eq!(vim.mode(), ModeKind::Insert, "{clicked}");
+        assert_eq!(vim.vim.pending_keys(), "", "{clicked}");
+        vim.keys("y<Esc>");
+        assert_eq!(vim.marked(), after, "{clicked}");
+    }
+    // キーで抜けるもの（Esc・`v`・Visual の `gt`）は、今までどおり戻る
+    for keys in ["i<C-o>vl<Esc>", "i<C-o>vlv", "i<C-o>vlgt"] {
+        let mut vim = Harness::new("ab|cd ef");
+        vim.keys(keys);
+        assert_eq!(vim.mode(), ModeKind::Insert, "{keys}");
+        assert_eq!(vim.vim.pending_keys(), "", "{keys}");
+    }
+    // Visual モードでない `Ctrl-O` の待ちは、マウスで押しても待ったまま（コマンドを打っていない）
+    let mut vim = Harness::new("ab|cd ef");
+    vim.keys("i<C-o>");
+    vim.selection = 6..6;
+    vim.handle(Event::SelectionChanged);
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.vim.pending_keys(), "(insert)");
 }
 
 /// コマンドが自分で Insert モードに入ったら、そのまま（抜けたら Normal モード）

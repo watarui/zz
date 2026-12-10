@@ -19,14 +19,12 @@
 //! `.` には、戻ってから打ち始めた入力を `i` として残す（何も打たずに抜けたら、コマンドか前の入力のまま）。
 //! マクロには `Ctrl-O` をキーとして残し、再生でも同じく戻る。
 
-use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::vim::effect::VimEffect;
 use crate::vim::input::Event;
 use crate::vim::keymap::Lead;
-use crate::vim::state::{
-    ChangeRecording, Continuation, Insert, Mode, OneCommand, Pending, Visual, VisualKind,
-};
+use crate::vim::state::{Continuation, Mode, OneCommand, Pending, Visual, VisualKind};
 use crate::vim::text::{DisplayColumn, VimText};
 use crate::vim::undo_groups::StepCut;
 
@@ -153,17 +151,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => None,
         };
         let target = self.insert_position(one, put_key, visual, pending);
-        self.vim.mode = Mode::Insert(Insert::default());
+        self.vim.resume_insert();
         self.vim.step_cut = Some(StepCut::After);
-        self.vim.memory.desired_column = None;
-        // `U` で戻す行は、Insert モードに入ったときと同じく、次にテキストを変えるときに覚える（Neovim の
-        // `ins_need_undo`）
-        self.save_line_on_next_change();
-        // 打ち始めた所から `.` に残す（[`Self::start_typing`]。マクロも同じ）
-        self.vim.memory.recording = Some(ChangeRecording {
-            keys: vec![KeyInput::plain(Key::Char('i'), Millis(0))],
-            ..ChangeRecording::default()
-        });
         if let Some(target) = target {
             self.move_cursor(target);
         }

@@ -423,6 +423,49 @@ fn selecting_a_match_from_visual_mode_returns_to_normal_mode(cx: &mut TestAppCon
     assert_eq!(selected(&view, cx), 0..6);
 }
 
+/// Insert モードの `Ctrl-O` から入った Visual モードで検索バーを使い、一致を選んだら（置き換えても）、Esc で Visual
+/// モードを抜けたときと同じく Insert モードへ戻る。モードの表示に `(insert)`（`Ctrl-O` のコマンドの待ち）を残さない
+/// （Neovim も、`Ctrl-O v` の Visual モードを抜ければ Insert モード）。フォーカスは検索バーの欄のまま。バーを閉じて
+/// 打つ文字は、Insert モードから検索バーを使ったときと同じく本文に入り、元に戻す 1 段になる
+#[gpui_kit::test]
+fn finding_from_visual_mode_entered_with_ctrl_o_returns_to_insert_mode(cx: &mut TestAppContext) {
+    let status = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, DocumentView::status)
+    };
+    let (view, cx) = open(cx, "a.txt", "one\nx\nthree two\n", |_| {});
+    keys(cx, "i<c-o>vj");
+    assert_eq!(mode(&view, cx), ModeKind::Visual);
+    assert_eq!(status(&view, cx), "(insert)");
+    find(cx, "two");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(status(&view, cx), "");
+    assert_eq!(selected(&view, cx), 12..15);
+    assert_eq!(pattern_field(&view, cx), ("two".to_string(), true));
+    keys(cx, "<esc>");
+    assert_eq!(state(&view, cx), BarState::Hidden);
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    let typed_into = summary(&view, cx);
+    keys(cx, "ZZ<esc>");
+    assert_eq!(text(&view, cx), "one\nx\nthree ZZ\n", "{typed_into}");
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "one\nx\nthree two\n");
+
+    // 置き換えたとき
+    let (view, cx) = open(cx, "a.txt", "x cat\n", |_| {});
+    keys(cx, "wi<c-o>viw");
+    press(cx, replace_key());
+    press(cx, "tab");
+    keys(cx, "dog<enter>");
+    assert_eq!(text(&view, cx), "x dog\n");
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(status(&view, cx), "");
+    assert_eq!(
+        fields(&view, cx),
+        (Some("replacement"), "cat".into(), "dog".into())
+    );
+}
+
 /// 一致がなければ選択を動かさないので、Visual モードのまま（バーを閉じれば続けて使える）
 #[gpui_kit::test]
 fn visual_mode_stays_when_nothing_is_found(cx: &mut TestAppContext) {

@@ -270,7 +270,9 @@ impl Vim {
         self.label_jump = None;
     }
 
-    /// Visual モード（文字・行・矩形）なら Normal モードに戻す。エディタへの依頼は出さない。
+    /// Visual モード（文字・行・矩形）なら Normal モードに戻す。Insert モードの `Ctrl-O` から入った Visual モードなら、
+    /// キーで抜けたときと同じく Insert モードへ戻る（Neovim も、`Ctrl-O v` の Visual モードを抜ければ Insert モード）。
+    /// エディタへの依頼は出さない。
     ///
     /// Shell が自分で選択を置いて、Visual モードの選択を捨てるときに呼ぶ（検索バーが一致を選んだとき）。
     /// マウスのクリックなど Vim の外で選択が空になったとき（[`Event::SelectionChanged`]）も、Vim がここを通る。
@@ -285,6 +287,28 @@ impl Vim {
         self.memory.desired_column = None;
         self.pending = Pending::default();
         self.label_jump = None;
+        if self.one_command.is_some() {
+            self.resume_insert();
+        }
+    }
+
+    /// Insert モードの `Ctrl-O` のコマンドを終えて、Insert モードへ戻る（カーソルは動かさない）。`.` には、戻ってから
+    /// 打ち始めた入力を `i` として残す（`engine/one_command.rs` の `start_typing`。マクロも同じ）。`U` で戻す行は、
+    /// Insert モードに入ったときと同じく、次にテキストを変えるときに覚える（Neovim の `ins_need_undo`）
+    fn resume_insert(&mut self) {
+        self.one_command = None;
+        self.mode = Mode::Insert(state::Insert::default());
+        self.memory.desired_column = None;
+        let line_undo = &mut self.memory.line_undo;
+        line_undo.on_next_change = true;
+        line_undo.before_escape = None;
+        self.memory.recording = Some(state::ChangeRecording {
+            keys: vec![crate::key::KeyInput::plain(
+                crate::key::Key::Char('i'),
+                crate::key::Millis(0),
+            )],
+            ..state::ChangeRecording::default()
+        });
     }
 
     /// Visual モードを抜けるとき（`gv` で選び直すとき）に覚えるもの: 今の選択と、そのとき保っていた列。
