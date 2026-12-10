@@ -252,8 +252,9 @@ fn a_cursor_where_the_change_fails_is_removed() {
 fn one_undo_takes_back_the_change_at_every_cursor() {
     let ones: &[Position] = &[(1, 1), (2, 1), (3, 1)];
     check(&[
-        // 主のカーソルは、Vim と同じく戻した所の頭（Neovim は主のカーソルの所）
-        (LINES, "VjjQxu", "a|bc\ndef\nghi\njkl", ones),
+        // 主のカーソルは、変更のコマンドを打ち始めた所（Neovim 0.13 と同じ。`Vjj` で下へ動いた 3 行目）。
+        // 置いたカーソルは 3 つのまま戻る
+        (LINES, "VjjQxu", "abc\ndef\ng|hi\njkl", ones),
         (LINES, "VjjQxu<C-r>", "a|c\ndf\ngi\njkl", ones),
         (LINES, "QjQxu", "abc\nd|ef\nghi\njkl", &[(1, 1), (2, 1)]),
         (
