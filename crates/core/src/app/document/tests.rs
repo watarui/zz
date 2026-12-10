@@ -3182,6 +3182,41 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
     );
 }
 
+/// zz 自身が設定の値を書いたので読み直したとき（初期設定・テーマの選択）は、ほかで書き換えられたときと同じく
+/// カーソルの行と列を保って置き換えるが、知らせない（書いた側が知らせる。「ほかで書き換えられた」とは言わない）
+#[test]
+fn reading_what_zz_wrote_itself_is_not_told() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let own = Reading::OwnWrite {
+        cursor: KeptCursor {
+            line: 1,
+            byte: 1,
+            on_char: true,
+        },
+    };
+    let event = DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt").into(),
+        document: loaded("one\ntwo\n", TextEncoding::Utf8, LineEnding::Lf),
+        language: language("Plain Text"),
+        detected_before: Language::default(),
+        disk: Some(stamp(2, 9)),
+        reading: own,
+    };
+    assert_eq!(
+        file.handle(event, &config()),
+        [
+            DocumentEffect::Reload {
+                text: "one\ntwo\n".into()
+            },
+            DocumentEffect::MoveCursor(5),
+            DocumentEffect::Highlight,
+            DocumentEffect::Persist,
+        ]
+    );
+    assert_eq!(file.disk(), Some(stamp(2, 9)));
+    assert_eq!(file.changes(), Changes::Saved);
+}
+
 /// 読み直しても保つカーソルの所は、行の頭からのバイト数（テキストの外は末尾）
 #[test]
 fn the_kept_cursor_counts_bytes_from_the_line_start() {

@@ -22,9 +22,9 @@ use zz_core::config::NonBlank;
 use zz_core::message;
 
 use super::Workspace;
-use super::config_watch::{self, choice_name};
+use super::config_watch::choice_name;
 use super::palette_control::{OpenPalette, PaletteScope};
-use super::palette_sources::theme_choices;
+use super::palette_sources::{Written, theme_choices};
 use crate::i18n::{t, tf};
 use crate::palette_view::{Choice, PaletteContent};
 
@@ -84,6 +84,7 @@ impl Workspace {
         // 終わりの依頼は「書く」（選んだものがあれば）→「知らせる」の順に来る
         let mut chosen = 0;
         let mut failure = None;
+        let mut written_to = None;
         for effect in effects {
             match effect {
                 SetupEffect::Ask {
@@ -95,12 +96,23 @@ impl Workspace {
                 SetupEffect::Apply(choice) => self.apply_setup(&choice, window, cx),
                 SetupEffect::Write(choices) => {
                     chosen = choices.len();
-                    failure = self.write_setup(&choices, window, cx).err();
+                    match self.write_setup(&choices, window, cx) {
+                        Ok(to) => written_to = Some(to),
+                        Err(text) => failure = Some(text),
+                    }
                 }
                 SetupEffect::Notify(message) => {
                     let written = if failure.is_some() { 0 } else { chosen };
                     log::debug!("setup.finished by={by} chosen={chosen} written={written}");
                     match failure.take() {
+                        // タブに書いたなら、保存するまでディスクの設定は変わらない（保存が要ると先に言う）
+                        None if written_to == Some(Written::Tab) => self.show_info(
+                            &message!(
+                                "The choices are in the open settings tab: save it to keep them. {}",
+                                crate::i18n::render(&message)
+                            ),
+                            cx,
+                        ),
                         None => self.show_info(&message, cx),
                         Some(text) => {
                             self.show_error(
@@ -254,25 +266,17 @@ impl Workspace {
         self.push_config(window, cx);
     }
 
-    /// 選んだ値を設定ファイルに書く（設定ファイルをタブで開いていれば、そのタブの文に: [`Self::write_settings`]）。
-    /// 書けなかったら、知らせる文を返す
+    /// 選んだ値を設定ファイルに書き、書いた先を返す（設定ファイルのタブに保存していない変更があれば、そのタブの文に:
+    /// [`Self::write_settings`]）。書けなかったら、知らせる文を返す
     fn write_setup(
         &mut self,
         choices: &[SetupChoice],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let written = self.write_settings(choices, window, cx);
-        // 自分が書いた分では読み直さないよう、監視を今の更新日時から始め直す（前の監視は、捨てると止まる）
-        #[expect(
-            clippy::used_underscore_binding,
-            reason = "持っているだけの欄（捨てると止まる処理）を、始め直すために入れ替える"
-        )]
-        {
-            self._watching_config = config_watch::watch_config(self.host.clone(), window, cx);
-        }
-        match written {
-            Ok(()) => {
+    ) -> Result<Written, String> {
+        // 自分が書いた分では読み直さない（見張りを始め直すのは、ディスクに書く側）
+        match self.write_settings(choices, window, cx) {
+            Ok(to) => {
                 // キーは設定ファイルが正になったので、実行中の切り替えの覚えを消す（残すと、あとで設定ファイルの
                 // `keymap` を直しても効かない）。書けなかったら残して、この起動の間は選んだとおりにする
                 if choices
@@ -281,7 +285,7 @@ impl Workspace {
                 {
                     self.keymap = None;
                 }
-                Ok(())
+                Ok(to)
             }
             Err(failure) => {
                 log::warn!("setup.write_failed reason={}", failure.reason);

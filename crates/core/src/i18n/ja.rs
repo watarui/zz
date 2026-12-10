@@ -2345,6 +2345,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "このセル（回数で右へ広げる）",
     ),
     (
+        "The choices are in the open settings tab: save it to keep them. {}",
+        "選んだ値は、開いている設定ファイルのタブに書きました（保存すると残ります）。{}",
+    ),
+    (
         "The commented lines around the cursor",
         "カーソルのまわりのコメントの行",
     ),
@@ -2526,6 +2530,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Theme", "テーマ"),
     ("Theme set to {}", "テーマを {} にしました"),
+    (
+        "Theme set to {} (in the open settings tab: save it to keep the choice)",
+        "テーマを {} にしました（開いている設定ファイルのタブに書きました。保存すると残ります）",
+    ),
     (
         "They count as kanji (人々 is one word; `w` goes to the next word)",
         "漢字として数える（人々 で 1 語。`w` は次の語へ）",

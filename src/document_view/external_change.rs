@@ -52,6 +52,43 @@ impl DocumentView {
         .detach();
     }
 
+    /// zz 自身がこのタブのファイル（設定ファイル）に値を書いた（初期設定・テーマの選択。保存していない変更のない
+    /// タブ）: ディスクの今の印を取ってから中身を裏で読み、届いたら置き換える。知らせは書いた側が出すので、ここは
+    /// 「ほかで書き換えられた」と知らせない（[`Reading::OwnWrite`]）。届くまでに編集などを挟んでいたら捨てる（次に
+    /// タブに戻ったときに、ほかの書き換えとして扱う）
+    pub fn read_own_write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let ticket = self.document.disk_ticket();
+        let encoding = self.document.encoding();
+        let host = self.host.clone();
+        let stamp = host.disk_stamp_in_background(&path);
+        cx.spawn_in(window, async move |this, cx| {
+            let disk = stamp.await;
+            let loaded = host.load_file_as_in_background(&path, encoding).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.is_stale(ticket, "own_write") {
+                    return;
+                }
+                let (Some(disk), Ok(document)) = (disk, loaded) else {
+                    log::debug!("external_change.own_write_unread");
+                    return;
+                };
+                let reading = if same_text(this.editor.read(cx).text(), &document.text) {
+                    Reading::Unchanged
+                } else {
+                    Reading::OwnWrite {
+                        cursor: this.kept_cursor(cx),
+                    }
+                };
+                log::debug!("external_change.own_write_read");
+                this.apply_reading(path, document, Some(disk), reading, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// ほかで書き換えられた、保存していない変更のないタブのファイルを、今の文字コードで裏で読み直す
     /// （[`DocumentEffect::ReadAgain`](zz_core::app::document::DocumentEffect::ReadAgain)）。`disk` は読む前に
     /// 取った印、`ticket` は頼まれたときの世代

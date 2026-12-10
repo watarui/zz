@@ -114,6 +114,10 @@ keys = "select theme<CR>"
 keys = "zz dark<CR>"
 after = 800
 
+# テーマを選ぶと設定ファイルに書く（自分が書いた分では設定を読み直さないので、記録の定義の確かめもしない）
+[[step]]
+wait_log = "config.written to=file"
+
 # 足した空白を戻す
 [[step]]
 keys = "u"
@@ -128,13 +132,13 @@ keys = "4G$"
 [[step]]
 shot = "dark-lines-off"
 
-# テーマを選ぶと設定を書き、読み直した定義でも 1 度確かめる（problems=0 の 2 行目）。やり直したあとは 3 行目
+# やり直したあとは problems=0 の 2 行目
 [[step]]
 keys = "<C-r>"
 
 [[step]]
 wait_log = "records.checked problems=0"
-count = 3
+count = 2
 
 [[step]]
 keys = "2G25|"

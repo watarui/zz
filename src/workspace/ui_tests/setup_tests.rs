@@ -11,7 +11,7 @@ use zz_core::app::setup::{SetupOrigin, SetupStep};
 use zz_core::config::KeyStyle;
 
 use super::{
-    PaletteScope, act, keymap, last_notice, notices_shown, open, palette_open, press,
+    PaletteScope, act, input, keymap, last_notice, notices_shown, open, palette_open, press,
     reload_settings, selected_document_text, session, shown, untitled,
 };
 use crate::actions::{OpenSettings, RunSetup, SelectTab1, ToggleCommandPalette, ToggleReadOnly};
@@ -324,17 +324,67 @@ fn starting_again_while_asking_goes_back_to_the_first_step(cx: &mut TestAppConte
     assert_eq!(writes(&host), ["ui.language=en", ".keymap=plain"]);
 }
 
-/// 設定ファイルをタブで開いたまま終えると、ディスクでなくそのタブの文を書き換える（編集は 1 回: `u` 1 回で戻る）
+/// 設定ファイルをタブで開いていても、保存していない変更がなければ、ディスクの設定ファイルに書く（タブはディスクから
+/// 読み直され、変更なしのまま。次の起動から選んだ値で始まる）
 #[gpui_kit::test]
-fn an_open_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
+fn a_clean_settings_tab_lets_setup_write_the_file(cx: &mut TestAppContext) {
     const SETTINGS: &str = "/settings/zz/config.toml";
     const TEXT: &str = "# mine\n\n[ui]\nlanguage = \"en\"\n";
     let host = Arc::new(MemoryHost::default().with_config_file(SETTINGS, TEXT));
     let (workspace, cx) = open(cx, &host, None);
     act(cx, OpenSettings);
+    act(cx, RunSetup);
+    press(cx, "enter");
+    press(cx, "enter");
+    let lines = capture_log(|| press(cx, "enter"));
+    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(FINISHED));
+    // zz 自身が書いたので、タブは「ほかで書き換えられた」と知らせない（初期設定を終えた知らせを隠さない）
+    let read: Vec<&str> = lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| {
+            text.starts_with("external_change.")
+                || (text.starts_with("notice.shown") && text.contains("Reloaded"))
+        })
+        .collect();
+    assert_eq!(read, ["external_change.own_write_read"]);
+    assert_eq!(
+        writes(&host),
+        ["ui.language=en", ".keymap=vim", "theme.preset=zz"]
+    );
+    let written = host.config_text().unwrap();
+    assert!(written.starts_with("# mine\n"), "{written}");
+    assert!(written.contains("keymap = \"vim\""), "{written}");
+    assert_eq!(
+        selected_document_text(&workspace, cx),
+        Some(written),
+        "the tab reads the file again"
+    );
+    let unsaved = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).has_unsaved_changes())
+    });
+    assert!(!unsaved);
+}
+
+/// 設定ファイルのタブに保存していない変更があれば、ディスクでなくそのタブの文を書き換え（編集は 1 回: `u` 1 回で
+/// 戻る）、保存が要ることを知らせる
+#[gpui_kit::test]
+fn an_edited_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
+    const SETTINGS: &str = "/settings/zz/config.toml";
+    const TEXT: &str = "# mine\n\n[ui]\nlanguage = \"en\"\n";
+    const EDITED: &str = "# mine\n\n[ui]\nlanguage = \"en\"\n# note\n";
+    let host = Arc::new(MemoryHost::default().with_config_file(SETTINGS, TEXT));
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, OpenSettings);
+    press(cx, "G");
+    press(cx, "o");
+    input(cx, "# note");
+    press(cx, "escape");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
-        Some(TEXT)
+        Some(EDITED)
     );
     act(cx, RunSetup);
     press(cx, "enter");
@@ -342,7 +392,12 @@ fn an_open_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
     let shown = theme(cx);
     press(cx, "enter");
     assert_eq!(theme(cx), shown);
-    assert_eq!(last_notice(&workspace, cx).as_deref(), Some(FINISHED));
+    assert_eq!(
+        last_notice(&workspace, cx),
+        Some(format!(
+            "The choices are in the open settings tab: save it to keep them. {FINISHED}"
+        ))
+    );
     assert_eq!(host.config_text().as_deref(), Some(TEXT));
     assert_eq!(writes(&host), [] as [&str; 0]);
     let text = selected_document_text(&workspace, cx).unwrap();
@@ -353,10 +408,11 @@ fn an_open_settings_tab_is_rewritten_in_one_edit(cx: &mut TestAppContext) {
     assert_eq!(config.theme.preset.as_str(), "zz");
     assert!(text.starts_with("# mine\n"), "{text}");
     assert!(text.contains("keymap = \"vim\""), "{text}");
+    assert!(text.contains("\n# note\n"), "{text}");
     press(cx, "u");
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
-        Some(TEXT)
+        Some(EDITED)
     );
 }
 

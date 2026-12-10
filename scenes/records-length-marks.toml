@@ -146,10 +146,10 @@ keys = "select theme<CR>"
 keys = "zz dark<CR>"
 after = 800
 
-# テーマを選ぶと設定を書き、読み直した定義で 1 度確かめ、変更箇所の印も計算し直す
+# テーマを選ぶと設定ファイルに書く（自分が書いた分では設定を読み直さないので、記録の定義の確かめもしない）。
+# 変更箇所の印は、テーマを当てると計算し直す
 [[step]]
-wait_log = "records.checked problems=1"
-count = 3
+wait_log = "config.written to=file"
 
 [[step]]
 wait_log = "change_marks.computed marks=2"
@@ -178,7 +178,7 @@ keys = "<C-r>"
 
 [[step]]
 wait_log = "records.checked problems=1"
-count = 4
+count = 3
 
 [[step]]
 wait_log = "change_marks.computed marks=2"
@@ -201,7 +201,6 @@ after = 500
 
 [[step]]
 wait_log = "config.reloaded"
-count = 2
 
 [[step]]
 copy = ["work/config-on.toml", ".config/zz/config.toml"]

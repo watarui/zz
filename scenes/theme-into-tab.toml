@@ -1,7 +1,8 @@
-# テーマを選ぶと、開いている設定ファイルのタブに書く（cargo xtask shot theme-into-tab）。タブを閉じているときは
-# theme-to-disk、読み取り専用のタブなら theme-readonly。
+# テーマを選ぶと設定ファイルに書く。設定ファイルをタブで開いていても、タブに保存していない変更がなければディスクに書き、
+# タブは書いたものを読み直す。変更があるときだけ、タブの文を書き換える（cargo xtask shot theme-into-tab）。タブを
+# 閉じているときは theme-to-disk、読み取り専用のタブなら theme-readonly。
 # 設定ファイルは場面の config で作っておく（ひな形から作らせると、ログの細かさが info になり debug の行が消えるため）
-about = "設定ファイルを開いたまま（Ctrl-,）テーマを選ぶと、設定ファイルのタブの preset の行が選んだ名前になり、タブが変更ありになり、テーマがその場で変わる。Ctrl-S で保存したあともテーマはそのまま。もう一度選んでから u で preset の行が戻る（テーマは次の読み直しまで選んだ Ayu Dark のまま）。preset の行を消してから選ぶと、[theme] の次の行に足される"
+about = "設定ファイルを開いたまま（Ctrl-,）テーマを選ぶと、タブに変更がなければ設定ファイルに書き、タブは読み直されて preset の行が選んだ名前になる（タブは変更なし。「ほかで書き換えられた」とは知らせない）。タブの終わりに 1 行足してから選ぶと、タブの preset の行を書き換え、タブは変更ありのまま、知らせが保存を促す。Ctrl-S で保存したあともテーマはそのまま。preset の行を消してから選ぶと、[theme] の次の行に足される。u で足した行が消える（テーマは次の読み直しまで選んだ One Light のまま）"
 config = '''
 [log]
 level = "debug"
@@ -31,20 +32,19 @@ keys = "tokyo"
 [[step]]
 shot = "theme-list"
 
+# タブに変更がない → ディスクに書き、タブは知らせずに読み直す
 [[step]]
 keys = "<CR>"
-after = 800
 
 [[step]]
-shot = "chosen"
+wait_log = "external_change.own_write_read"
 
 [[step]]
-keys.linux = "<C-s>"
-keys.mac = "<D-s>"
-after = 1000
+shot = "to-file"
 
+# タブの終わりに 1 行足す（保存していない変更）→ タブの preset の行を書き換える
 [[step]]
-shot = "saved"
+keys = "Go# note<Esc>"
 
 [[step]]
 keys.linux = "<C-S-p>"
@@ -54,21 +54,21 @@ keys.mac = "<D-S-p>"
 keys = "select theme<CR>"
 
 [[step]]
-keys = "ayu"
+keys = "ayu dark<CR>"
 
 [[step]]
-keys = "<CR>"
-after = 800
+wait_log = "config.written to=tab"
 
 [[step]]
-shot = "chosen-again"
+shot = "into-tab"
 
 [[step]]
-keys = "u"
-after = 500
+keys.linux = "<C-s>"
+keys.mac = "<D-s>"
+after = 1000
 
 [[step]]
-shot = "undone"
+shot = "saved"
 
 # preset の行を消してから選ぶ → [theme] の次の行に足される
 [[step]]
@@ -86,7 +86,17 @@ keys = "one light"
 
 [[step]]
 keys = "<CR>"
-after = 800
+
+[[step]]
+wait_log = "config.written to=tab"
+count = 2
 
 [[step]]
 shot = "line-added"
+
+[[step]]
+keys = "u"
+after = 500
+
+[[step]]
+shot = "undone"
