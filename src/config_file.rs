@@ -206,8 +206,8 @@ pub fn write_choices(choices: &[SetupChoice]) -> Result<(), WriteProblem> {
 /// 書くのは、読んだ文に当てたものを 1 回だけ（覚えている文には当てない。選んでから書くまでの間に、ほかから
 /// 書き換えられた分を落とさないため）。書き込みはアトミック（[`write_atomically`]）
 fn rewrite(edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
-    let ConfigFile { path, .. } = ensure()
-        .map_err(|problem| WriteProblem::Io(crate::i18n::render(&problem)))?;
+    let ConfigFile { path, .. } =
+        ensure().map_err(|problem| WriteProblem::Io(crate::i18n::render(&problem)))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| WriteProblem::Io(tf!("Cannot read {}: {}", path.display(), error)))?;
     let Some(text) = edit(&text).text() else {

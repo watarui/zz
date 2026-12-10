@@ -525,7 +525,9 @@ fn a_settings_file_zz_cannot_edit_is_left_alone(cx: &mut TestAppContext) {
     );
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
-        Some("Cannot write the settings file: The settings file is written in a form zz cannot edit")
+        Some(
+            "Cannot write the settings file: The settings file is written in a form zz cannot edit"
+        )
     );
     // 設定ファイルは 1 文字も変わらない
     assert_eq!(host.config_text().as_deref(), Some(TEXT));

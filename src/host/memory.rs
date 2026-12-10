@@ -360,9 +360,9 @@ impl MemoryHost {
         };
         // 中身も置き場所もなければ、本物の「設定ファイルの場所が決まらない」と同じ
         if text.is_none() && path.is_none() {
-            return Err(WriteProblem::Io(
-                crate::i18n::render(&Message::new("Cannot locate the settings file (HOME is not set)")),
-            ));
+            return Err(WriteProblem::Io(crate::i18n::render(&Message::new(
+                "Cannot locate the settings file (HOME is not set)",
+            ))));
         }
         if *lock(&self.config_unwritable) {
             return Err(WriteProblem::Io(crate::i18n::tf!(
@@ -860,12 +860,7 @@ impl Host for MemoryHost {
     }
 
     /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える
-    fn set_config_string(
-        &self,
-        section: &str,
-        key: &str,
-        value: &str,
-    ) -> Result<(), WriteProblem> {
+    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
         lock(&self.config_writes).push((section.to_string(), key.to_string(), value.to_string()));
         self.rewrite_config(|text| zz_core::config::edit::set_string(text, section, key, value))
     }
