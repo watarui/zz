@@ -430,3 +430,144 @@ fn the_handled_lines_follow_the_steps(cx: &mut TestAppContext) {
     assert_eq!(handled[1], "setup.handled Chose(Language(En))");
     assert_eq!(handled[2], "setup.handled Dismissed");
 }
+
+/// 初期設定のログのうち、Event → Effect の行を除いたもの
+fn setup_log(lines: &[crate::test_support::LogLine]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| text.starts_with("setup.") && !text.starts_with("setup.handled"))
+        .collect()
+}
+
+/// 設定フォルダに書けないときも、3 つとも聞き終えられる。書けなかったことは、わけをログに残して知らせる
+#[gpui_kit::test]
+fn an_unwritable_settings_folder_does_not_stop_the_setup(cx: &mut TestAppContext) {
+    let host = host();
+    host.set_config_writable(false);
+    let (workspace, cx) = open(cx, &host, None);
+    let lines = capture_log(|| {
+        start_first_run(&workspace, cx);
+        press(cx, "enter");
+        press(cx, "enter");
+        press(cx, "enter");
+    });
+    // 3 つとも聞き終えて、パレットは閉じている
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(
+        setup_log(&lines),
+        [
+            "setup.started by=first_run",
+            "setup.chose step=language value=en",
+            "setup.chose step=keys value=plain",
+            "setup.chose step=theme builtin=false",
+            "setup.write_failed reason=io",
+            "setup.finished by=done chosen=3 written=0"
+        ]
+    );
+    // 知らせは、書けなかったわけ（OS のエラーの文は知らせにだけ）
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(
+        notice.starts_with("Cannot write the settings file: Cannot write config.toml: "),
+        "{notice}"
+    );
+    // 設定ファイルは変わらないが、選んだキーはこの起動の間はそのまま
+    assert_eq!(host.config_text().as_deref(), Some(""));
+    assert_eq!(keymap(&workspace, cx), KeyStyle::Plain);
+}
+
+/// 設定ファイルの置き場所が決まらない（設定フォルダがない）ときも、同じように進めて知らせる
+#[gpui_kit::test]
+fn a_missing_settings_folder_does_not_stop_the_setup(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    let lines = capture_log(|| {
+        start_first_run(&workspace, cx);
+        press(cx, "enter");
+        press(cx, "escape");
+    });
+    assert!(!palette_open(&workspace, cx));
+    assert_eq!(
+        setup_log(&lines),
+        [
+            "setup.started by=first_run",
+            "setup.chose step=language value=en",
+            "setup.write_failed reason=io",
+            "setup.finished by=dismissed chosen=1 written=0"
+        ]
+    );
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot write the settings file: Cannot locate the settings file (HOME is not set)")
+    );
+    assert_eq!(host.config_text(), None);
+}
+
+/// 行の置き換えでは書けない書き方の設定ファイルでは、何も書かずに、そのわけを知らせる
+#[gpui_kit::test]
+fn a_settings_file_zz_cannot_edit_is_left_alone(cx: &mut TestAppContext) {
+    const TEXT: &str = "ui = { language = \"en\" }\n";
+    let host = Arc::new(MemoryHost::default().with_config(TEXT));
+    let (workspace, cx) = open(cx, &host, None);
+    let lines = capture_log(|| {
+        start_first_run(&workspace, cx);
+        press(cx, "enter");
+        press(cx, "escape");
+    });
+    assert_eq!(
+        setup_log(&lines),
+        [
+            "setup.started by=first_run",
+            "setup.chose step=language value=en",
+            "setup.write_failed reason=unwritable",
+            "setup.finished by=dismissed chosen=1 written=0"
+        ]
+    );
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Cannot write the settings file: The settings file is written in a form zz cannot edit")
+    );
+    // 設定ファイルは 1 文字も変わらない
+    assert_eq!(host.config_text().as_deref(), Some(TEXT));
+}
+
+/// 今の行のまま決めたテーマは、設定に書いてある名前（明暗を OS に合わせる名前）のままにするので、その名前が
+/// 同梱のテーマの一覧になく、`builtin=false`（名前なし）と書く。同梱のテーマそのものを選んだときは名前も書く
+#[gpui_kit::test]
+fn choosing_the_theme_of_the_current_row_logs_it_as_not_builtin(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    let themes = |lines: &[crate::test_support::LogLine]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| line.text.clone())
+            .filter(|text| text.starts_with("setup.chose step=theme"))
+            .collect()
+    };
+    // 今の行のまま決める（設定の `theme.preset` は「zz」= 同梱の組の名前。当たっているのは「zz Dark」など）
+    let lines = capture_log(|| {
+        act(cx, RunSetup);
+        press(cx, "enter");
+        press(cx, "enter");
+        press(cx, "enter");
+    });
+    assert_eq!(themes(&lines), ["setup.chose step=theme builtin=false"]);
+    assert_eq!(
+        writes(&host).last().map(String::as_str),
+        Some("theme.preset=zz")
+    );
+    // 候補を動かして、同梱のテーマそのものを決めたとき
+    let lines = capture_log(|| {
+        act(cx, RunSetup);
+        press(cx, "enter");
+        press(cx, "enter");
+        press(cx, "up");
+        press(cx, "enter");
+    });
+    let chosen = themes(&lines);
+    assert_eq!(chosen.len(), 1, "{chosen:?}");
+    assert!(
+        chosen[0].starts_with("setup.chose step=theme builtin=true name="),
+        "{chosen:?}"
+    );
+}

@@ -27,6 +27,7 @@ use zz_core::message;
 use super::Workspace;
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
+use crate::config_file::WriteProblem;
 use crate::host::Host;
 use crate::i18n::t;
 use crate::palette_view::{PaletteContent, PreviewSource};
@@ -227,8 +228,8 @@ impl Workspace {
         let text = view.read(cx).text(cx);
         let Some(edited) = setup::written_into(&text, choices).text() else {
             return Err(WriteFailure {
-                reason: "unwritable",
-                text: t("The settings file is written in a form zz cannot edit").to_string(),
+                reason: WriteProblem::Unwritable.reason(),
+                text: WriteProblem::Unwritable.text(),
             });
         };
         match view.update(cx, |view, cx| {
@@ -246,7 +247,10 @@ impl Workspace {
     fn write_settings_to_disk(&self, choices: &[SetupChoice]) -> Result<(), WriteFailure> {
         self.host
             .write_config_choices(choices)
-            .map_err(|text| WriteFailure { reason: "io", text })
+            .map_err(|problem| WriteFailure {
+                reason: problem.reason(),
+                text: problem.text(),
+            })
     }
 }
 

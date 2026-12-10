@@ -27,7 +27,7 @@ use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
 
-use crate::config_file::{ConfigFile, Loaded};
+use crate::config_file::{ConfigFile, Loaded, WriteProblem};
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -135,13 +135,13 @@ pub trait Host: Send + Sync {
     fn config_path(&self) -> Option<PathBuf>;
 
     /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
+    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem>;
 
     /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String>;
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem>;
 
     /// 選んだ値を、設定ファイルに 1 回で書く（アトミックに置き換える。途中で落ちても壊れた設定を残さない）
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String>;
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem>;
 
     /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
     fn os_locale(&self) -> Option<String>;
@@ -395,15 +395,15 @@ impl Host for Disk {
         crate::paths::config_file()
     }
 
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
+    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
         crate::config_file::set_string(section, key, value)
     }
 
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem> {
         crate::config_file::set_root_string(key, value)
     }
 
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String> {
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {
         crate::config_file::write_choices(choices)
     }
 

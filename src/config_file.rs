@@ -129,6 +129,7 @@ pub fn from_text(text: &str) -> Loaded {
 }
 
 /// 設定ファイルの場所と、この起動で自分が作ったか（[`ensure`]）
+#[derive(Debug)]
 pub struct ConfigFile {
     /// 設定ファイルの場所
     pub path: PathBuf,
@@ -185,18 +186,18 @@ fn create_at(path: &Path, initial: &str) -> std::io::Result<Creation> {
 
 /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える（なければひな形を作ってから）。
 /// コメントやほかの値はそのまま残す
-pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), String> {
+pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
     rewrite(|text| zz_core::config::edit::set_string(text, section, key, value))
 }
 
 /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える（なければひな形を作ってから）。
 /// コメントやほかの値はそのまま残す
-pub fn set_root_string(key: &str, value: &str) -> Result<(), String> {
+pub fn set_root_string(key: &str, value: &str) -> Result<(), WriteProblem> {
     rewrite(|text| zz_core::config::edit::set_root_string(text, key, value))
 }
 
 /// 選んだ値を、設定ファイルに 1 回で書く（初期設定の 3 つ・テーマの選択の 1 つ）
-pub fn write_choices(choices: &[SetupChoice]) -> Result<(), String> {
+pub fn write_choices(choices: &[SetupChoice]) -> Result<(), WriteProblem> {
     rewrite(|text| setup::written_into(text, choices))
 }
 
@@ -204,14 +205,16 @@ pub fn write_choices(choices: &[SetupChoice]) -> Result<(), String> {
 ///
 /// 書くのは、読んだ文に当てたものを 1 回だけ（覚えている文には当てない。選んでから書くまでの間に、ほかから
 /// 書き換えられた分を落とさないため）。書き込みはアトミック（[`write_atomically`]）
-fn rewrite(edit: impl FnOnce(&str) -> Edited) -> Result<(), String> {
-    let ConfigFile { path, .. } = ensure().map_err(|problem| crate::i18n::render(&problem))?;
+fn rewrite(edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
+    let ConfigFile { path, .. } = ensure()
+        .map_err(|problem| WriteProblem::Io(crate::i18n::render(&problem)))?;
     let text = std::fs::read_to_string(&path)
-        .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))?;
+        .map_err(|error| WriteProblem::Io(tf!("Cannot read {}: {}", path.display(), error)))?;
     let Some(text) = edit(&text).text() else {
-        return Err(unwritable());
+        return Err(WriteProblem::Unwritable);
     };
-    write_atomically(&path, &text).map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
+    write_atomically(&path, &text)
+        .map_err(|error| WriteProblem::Io(tf!("Cannot write {}: {}", path.display(), error)))
 }
 
 /// 設定ファイルを置き換える。
@@ -237,9 +240,32 @@ fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 行の置き換えでは書けない書き方の設定ファイルだった、と知らせる文
-pub fn unwritable() -> String {
-    crate::i18n::t("The settings file is written in a form zz cannot edit").to_string()
+/// 設定ファイルに書けなかったわけ
+pub enum WriteProblem {
+    /// 場所が決まらない・読めない・書けない（知らせる文は OS のエラーの文を含みうる）
+    Io(String),
+    /// 行の置き換えでは書けない書き方だった（何も変えていない）
+    Unwritable,
+}
+
+impl WriteProblem {
+    /// ログに書く名前（`setup.write_failed reason=`）
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Io(_) => "io",
+            Self::Unwritable => "unwritable",
+        }
+    }
+
+    /// 利用者に知らせる文（今の言語）
+    pub fn text(self) -> String {
+        match self {
+            Self::Io(text) => text,
+            Self::Unwritable => {
+                crate::i18n::t("The settings file is written in a form zz cannot edit").to_string()
+            }
+        }
+    }
 }
 
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）
@@ -338,6 +364,25 @@ mod tests {
             .collect();
         assert_eq!(left, [path]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 試験用の土台も、本物と同じく「自分が作れたか」を返す（初めての起動の判定が、テストでも同じ道を通る）
+    #[test]
+    fn the_test_host_tells_whether_it_created_the_settings_file() {
+        use crate::host::Host as _;
+        let host = crate::host::memory::MemoryHost::default().with_config_path("/zz/config.toml");
+        let created = host.ensure_config().expect("作れる");
+        assert_eq!(created.creation, Creation::Created);
+        assert_eq!(created.path, PathBuf::from("/zz/config.toml"));
+        // 2 度目はもうある（= 初めての起動ではない）
+        assert_eq!(
+            host.ensure_config().expect("ある").creation,
+            Creation::Existed
+        );
+        // 置き場所が決まらなければ、作れたとも、もうあったとも言わない
+        crate::host::memory::MemoryHost::default()
+            .ensure_config()
+            .expect_err("置き場所がない");
     }
 
     /// 設定フォルダがない・書けないときは、書かずにわけを返す

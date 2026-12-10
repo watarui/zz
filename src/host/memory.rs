@@ -18,7 +18,7 @@ use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
 use super::{Host, HostFuture, Reveal};
-use crate::config_file::{ConfigFile, Creation, Loaded};
+use crate::config_file::{ConfigFile, Creation, Loaded, WriteProblem};
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -317,6 +317,12 @@ impl MemoryHost {
         self
     }
 
+    /// 設定ファイルの置き場所だけを決める（ファイルはまだない。初めての起動の判定を見るため）
+    pub fn with_config_path(self, path: &str) -> Self {
+        lock(&self.config).path = Some(PathBuf::from(path));
+        self
+    }
+
     /// 設定ファイルを書き換える（利用者がほかのエディタで書き換えた。更新日時も変わる）
     pub fn write_config(&self, text: &str) {
         let path = {
@@ -346,21 +352,27 @@ impl MemoryHost {
     }
 
     /// 本物（[`crate::config_file`]）と同じく、書く直前の中身を読んで `edit` を当て、1 回で書く
-    fn rewrite_config(&self, edit: impl FnOnce(&str) -> Edited) -> Result<(), String> {
+    fn rewrite_config(&self, edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
         self.config_write_calls.fetch_add(1, Ordering::Relaxed);
+        let (text, path) = {
+            let config = lock(&self.config);
+            (config.text.clone(), config.path.clone())
+        };
+        // 中身も置き場所もなければ、本物の「設定ファイルの場所が決まらない」と同じ
+        if text.is_none() && path.is_none() {
+            return Err(WriteProblem::Io(
+                crate::i18n::render(&Message::new("Cannot locate the settings file (HOME is not set)")),
+            ));
+        }
         if *lock(&self.config_unwritable) {
-            return Err(crate::i18n::tf!(
+            return Err(WriteProblem::Io(crate::i18n::tf!(
                 "Cannot write {}: {}",
                 "config.toml",
                 std::io::Error::from(std::io::ErrorKind::PermissionDenied)
-            ));
+            )));
         }
-        let edited = {
-            let config = lock(&self.config);
-            edit(config.text.as_deref().unwrap_or_default())
-        };
-        let Some(edited) = edited.text() else {
-            return Err(crate::config_file::unwritable());
+        let Some(edited) = edit(text.as_deref().unwrap_or_default()).text() else {
+            return Err(WriteProblem::Unwritable);
         };
         self.write_config(&edited);
         Ok(())
@@ -848,19 +860,24 @@ impl Host for MemoryHost {
     }
 
     /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
+    fn set_config_string(
+        &self,
+        section: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<(), WriteProblem> {
         lock(&self.config_writes).push((section.to_string(), key.to_string(), value.to_string()));
         self.rewrite_config(|text| zz_core::config::edit::set_string(text, section, key, value))
     }
 
     /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える。書き込みの覚えには、節の名前を空にして足す
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem> {
         lock(&self.config_writes).push((String::new(), key.to_string(), value.to_string()));
         self.rewrite_config(|text| zz_core::config::edit::set_root_string(text, key, value))
     }
 
     /// 本物と同じく、いくつの値でも書き込みは 1 回（[`MemoryHost::config_write_count`]）
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), String> {
+    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {
         {
             let mut writes = lock(&self.config_writes);
             for choice in choices {
