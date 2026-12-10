@@ -56,8 +56,12 @@ pub enum Input {
     Woke,
     /// [`App::save_plan`] のバイト列を書けた。`disk` は書いたあとのディスクの印
     Saved { disk: Option<DiskStamp> },
-    /// [`App::save_plan`] のバイト列を書けなかった（理由の文）
-    SaveFailed(String),
+    /// [`App::save_plan`] のバイト列を書けなかった。`error` は理由の文、`disk` は失敗したあとのディスクの印
+    /// （途中まで書いて変わっていれば、変わったあとの印）
+    SaveFailed {
+        error: String,
+        disk: Option<DiskStamp>,
+    },
 }
 
 /// 解釈器（`shell`）にしてほしいこと
@@ -139,6 +143,10 @@ pub struct App {
     /// 開いたときディスクになかった名前で、まだ書けていない。Core は印を持たないファイルを比べないので、ここで
     /// 見る: その名前にほかでファイルができていたら、ほかで書き換えられたのと同じく `!` なしでは上書きしない
     new_file: bool,
+    /// 開いているファイルへの書き込みが途中で失敗したあとの、ディスクの印（書きかけで変わったもの）。保存の前の今の
+    /// 印がこれと同じなら、覚えている印と違っても自分の書きかけなので、ほかで書き換えられたとしない（Core の
+    /// 覚えている印は、書けたときだけ変わる）
+    leftover: Option<DiskStamp>,
 }
 
 impl App {
@@ -176,6 +184,7 @@ impl App {
             saving: None,
             noted,
             new_file,
+            leftover: None,
         };
         app.document_effects(effects);
         let handled = app.editor.handle_on(&mut app.screen, Event::Activated);
@@ -206,8 +215,12 @@ impl App {
                 }
             }
             Input::Saved { disk } => self.saved(disk, &mut effects),
-            Input::SaveFailed(error) => {
-                self.saving = None;
+            Input::SaveFailed { error, disk } => {
+                if let Some(saving) = self.saving.take()
+                    && self.document.path() == Some(saving.path.as_path())
+                {
+                    self.leftover = disk;
+                }
                 self.say(&message!("Cannot save: {}", error), Severity::Error);
             }
         }
@@ -240,7 +253,12 @@ impl App {
             return SaveStep::Skip(Vec::new());
         };
         let mut verdict = self.document.judge_save(force, now);
+        let own_leftover = now.is_some() && now == self.leftover;
+        if own_leftover && verdict == SaveVerdict::ChangedElsewhere {
+            verdict = SaveVerdict::Write;
+        }
         if self.new_file
+            && !own_leftover
             && now.is_some()
             && force == SaveForce::Guarded
             && verdict == SaveVerdict::Write
@@ -570,6 +588,7 @@ impl App {
         let revision = self.editor.seal();
         // 書けたので、次からは書いたときの印と比べる
         self.new_file = false;
+        self.leftover = None;
         let original_line_endings = self
             .document
             .after_save(&saving.written, &saving.line_endings);
@@ -892,7 +911,10 @@ mod tests {
         let mut app = opened("one\n");
         typed(&mut app, "x");
         app.save_plan(SaveForce::Guarded, AfterSave::Quit, Some(stamp(1)));
-        let failed = Input::SaveFailed("disk full".to_owned());
+        let failed = Input::SaveFailed {
+            error: "disk full".to_owned(),
+            disk: Some(stamp(2)),
+        };
         assert_eq!(app.handle(failed, Millis(9_000)), []);
         assert!(app.has_unsaved_changes());
         assert_eq!(app.notice(), Some(("Cannot save: disk full", true)));

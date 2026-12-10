@@ -177,6 +177,45 @@ fn a_failed_write_does_not_quit() {
     assert_eq!(stage.file(), Some(&b"one\n"[..]));
 }
 
+/// 書き込みが途中で失敗して変わったファイルは自分の書きかけなので、空きができたあとの `:w` を、ほかで書き換え
+/// られたとして止めない（そのあとほかのプログラムが書き換えていれば止める）。新しいファイルでも同じ
+#[test]
+fn a_write_after_a_failed_one_is_not_taken_for_other_changes() {
+    let mut stage = Stage::open("a.txt", "one\n", 120, 4);
+    stage.host_mut().fail_writes_midway("a.txt");
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some(&b""[..]));
+    stage.host_mut().allow_writes("a.txt");
+    stage.keys(":w<CR>");
+    assert_eq!(stage.file(), Some(&b"ne\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a.txt  Saved a.txt", "1:1", 120)
+    );
+
+    stage.host_mut().fail_writes_midway("a.txt");
+    stage.keys("x:w<CR>");
+    stage.host_mut().allow_writes("a.txt");
+    stage
+        .host_mut()
+        .put(std::path::Path::new("a.txt"), b"other\n".to_vec());
+    stage.keys(":w<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    assert!(
+        stage.screen()[3].contains("changed elsewhere"),
+        "{:?}",
+        stage.screen()[3]
+    );
+
+    let mut stage = Stage::open_in(MemoryHost::default(), "new.txt", 120, 4);
+    stage.host_mut().fail_writes_midway("new.txt");
+    stage.keys("ihi<Esc>:w<CR>");
+    assert_eq!(stage.file(), Some(&b""[..]));
+    stage.host_mut().allow_writes("new.txt");
+    stage.keys(":w<CR>");
+    assert_eq!(stage.file(), Some(&b"hi"[..]));
+}
+
 /// 書き込みが途中で失敗しても（ディスクがいっぱい）、本文は残り、別の名前（`:sav`。相対パスは開いているファイルの
 /// フォルダから）に書いて逃がせる。書けたら、その名前のファイルを編集する（GUI と同じ）
 #[test]

@@ -122,6 +122,12 @@ impl MemoryHost {
         self.midway.insert(path.as_ref().to_path_buf());
     }
 
+    /// `path` にまた書けるようにする（空きができた・権限を直した）
+    pub fn allow_writes(&mut self, path: impl AsRef<Path>) {
+        self.refused.remove(path.as_ref());
+        self.midway.remove(path.as_ref());
+    }
+
     /// 次の `count` 回の印を `None` で答える（まだファイルがなかったかのように）
     pub fn hide_stamps(&self, count: usize) {
         self.hidden_stamps.set(count);

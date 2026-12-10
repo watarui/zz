@@ -174,7 +174,10 @@ impl<H: Host> Shell<H> {
                     Ok(()) => Input::Saved {
                         disk: self.host.disk_stamp(&path),
                     },
-                    Err(error) => Input::SaveFailed(error.to_string()),
+                    Err(error) => Input::SaveFailed {
+                        error: error.to_string(),
+                        disk: self.host.disk_stamp(&path),
+                    },
                 };
                 self.app.handle(result, now)
             }
