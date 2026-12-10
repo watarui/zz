@@ -23,8 +23,11 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::EditableText;
 use crate::text::history::{CursorBefore, EditHistory, SavedLines, TextPatch};
 
+mod screen;
 #[cfg(test)]
 mod tests;
+
+pub use screen::{Screen, ShownRow};
 
 /// 画面のないエディタ: Vim の依頼を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 /// GUI ではエディタコンポーネントと Shell の解釈器がする仕事。
