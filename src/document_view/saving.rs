@@ -433,7 +433,7 @@ impl DocumentView {
                 // 尋ねている間に読み直した・打ったなら、確かめた中身は古い
                 if this.document.generation() != generation {
                     log::debug!("records.save_dropped reason=text_changed");
-                    this.show_notice(Shown::info(&Message::new(NOT_SAVED_TEXT_CHANGED)));
+                    this.show_notice(Shown::error(&Message::new(NOT_SAVED_TEXT_CHANGED)));
                     return;
                 }
                 write(this, window, cx);

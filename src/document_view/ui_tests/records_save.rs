@@ -195,10 +195,7 @@ fn a_change_while_asking_drops_the_save(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "2AB12\n02XY34\n");
     assert_eq!(
         message(&view, cx),
-        (
-            "Not saved: the text changed while asking".to_string(),
-            false
-        )
+        ("Not saved: the text changed while asking".to_string(), true)
     );
 }
 
