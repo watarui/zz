@@ -52,6 +52,40 @@
           fontconfig
           freetype
         ];
+      # Neovim と比べる差分テストの基準（公式の配布物。nixpkgs が 0.13 になったら pkgs.neovim-unwrapped に戻す）
+      nvim =
+        pkgs:
+        let
+          asset =
+            {
+              x86_64-linux = {
+                name = "nvim-linux-x86_64";
+                hash = "sha256-xXKfcvThkotamGI39rngdRRxckc0OJw9YRDauFeoBaA=";
+              };
+              aarch64-linux = {
+                name = "nvim-linux-arm64";
+                hash = "sha256-K3AI9/fb95S12emiFCLWKbTkbfmJVLZ+yh4HAMIfmLg=";
+              };
+            }
+            .${pkgs.stdenv.hostPlatform.system};
+        in
+        pkgs.stdenv.mkDerivation {
+          pname = "neovim-bin";
+          version = "0.13.0";
+          src = pkgs.fetchurl {
+            url = "https://github.com/neovim/neovim/releases/download/v0.13.0/${asset.name}.tar.gz";
+            inherit (asset) hash;
+          };
+          nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+          buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+          dontConfigure = true;
+          dontBuild = true;
+          # 実行ファイルは自分の場所から ../share の runtime（`gc` などの Lua の割り当て）を探す
+          installPhase = ''
+            mkdir -p $out
+            cp -r bin lib share $out/
+          '';
+        };
     in
     {
       packages = forAll (
@@ -101,8 +135,8 @@
           ];
           buildInputs = buildLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
-          # Neovim と比べる差分テスト（zz-core の against_nvim）が使う。zz の Vim は Neovim を基準にする
-          ZZ_NVIM_BIN = "${pkgs.neovim-unwrapped}/bin/nvim";
+          # Neovim と比べる差分テスト（zz-core の against_nvim）が使う。zz の Vim は Neovim 0.13 を基準にする
+          ZZ_NVIM_BIN = "${nvim pkgs}/bin/nvim";
         };
       });
 

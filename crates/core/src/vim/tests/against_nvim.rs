@@ -14,7 +14,7 @@
 //!
 //! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。期待値は Neovim 0.13.0 で確かめた。Neovim でない・
 //! 0.13 より古ければ動かさない（0.12 とは元に戻したあとのカーソルなどが違う）。Nix の devShell では `ZZ_NVIM_BIN` に
-//! 入れてある。
+//! 公式の配布物の 0.13.0 を入れてある（`flake.nix`）。
 //!
 //! ふだんの `cargo test` でも、Neovim があれば種を決めた少しの例（[`a_sample_of_random_cases_matches_nvim`]）と
 //! 決めた例（[`percent_is_compared_with_the_builtin_percent`]）を比べる（CI の Linux は devShell で動かすので
