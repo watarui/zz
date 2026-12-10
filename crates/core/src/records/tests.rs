@@ -137,13 +137,24 @@ fn a_span_counts_columns_from_one_and_cannot_be_empty() {
     assert!(ColumnSpan::new(usize::MAX, 1).is_some());
 }
 
+/// 読み方は、書いた名前で引く。ASCII の大文字小文字は問わない（ほかの綴りは書き間違い）
 #[test]
 fn formats_are_read_by_their_written_names() {
     for format in FieldFormat::ALL {
         assert_eq!(FieldFormat::parse(format.name()), Some(format));
+        assert_eq!(
+            FieldFormat::parse(&format.name().to_ascii_lowercase()),
+            Some(format)
+        );
+        assert_eq!(
+            FieldFormat::parse(&format.name().to_ascii_uppercase()),
+            Some(format)
+        );
     }
-    assert_eq!(FieldFormat::parse("mmdd"), None);
+    assert_eq!(FieldFormat::parse("yyMMdd"), Some(FieldFormat::Yymmdd));
     assert_eq!(FieldFormat::parse("decimal"), None);
+    assert_eq!(FieldFormat::parse("MM-DD"), None);
+    assert_eq!(FieldFormat::parse(" MMDD"), None);
 }
 
 /// 幅は 1 文字ずつ符号化して数える: 半角カナは Shift_JIS で 1 バイト、UTF-8 で 3 バイト。書けない字は誤り

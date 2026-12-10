@@ -5,6 +5,9 @@
 //!
 //! 今は読まないキー（項目の `sensitive`・`parts`）は、ほかの知らないキーと同じく断る（効かないのに受け付けると、
 //! 守られていると思わせるため）。定義のいちばん上の `sensitive`（機微なファイル）は、定義の側で読む。
+//!
+//! 名前で選ぶ値（`encoding`・`line_ending`・`format`）は、ASCII の大文字小文字を問わない（`shift_jis`・`crlf`・
+//! `mmdd` も読む）。`-` と `_` は読み替えない（`Shift-JIS` は書き間違い）。
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -41,7 +44,7 @@ pub(super) fn layout(value: &Value) -> Result<RecordLayout, LanguageDefinitionEr
                 .and_then(|name| {
                     TextEncoding::ALL
                         .into_iter()
-                        .find(|encoding| encoding.display_name() == name)
+                        .find(|encoding| encoding.display_name().eq_ignore_ascii_case(name))
                 })
                 .ok_or_else(|| invalid("records.encoding"))?,
         ),
@@ -62,7 +65,7 @@ pub(super) fn layout(value: &Value) -> Result<RecordLayout, LanguageDefinitionEr
                 .and_then(|name| {
                     LineEnding::ALL
                         .into_iter()
-                        .find(|ending| ending.display_name() == name)
+                        .find(|ending| ending.display_name().eq_ignore_ascii_case(name))
                 })
                 .ok_or_else(|| invalid("records.line_ending"))?,
         ),
@@ -449,6 +452,58 @@ fields = [
         );
     }
 
+    /// 名前で選ぶ値（`encoding`・`line_ending`・`format`）は、ASCII の大文字小文字を問わない
+    #[test]
+    fn names_are_read_regardless_of_ascii_case() {
+        let definition = LanguageDefinition::parse(
+            "name = \"A\"\n[records]\nwidth = 4\nencoding = \"shift_jis\"\nline_ending = \"crlf\"\n\
+             [[records.kind]]\nname = \"Any\"\n\
+             fields = [{ name = \"Date\", at = 1, len = 4, format = \"mmdd\" }]\n",
+        )
+        .unwrap();
+        let layout = definition.records().unwrap();
+        assert_eq!(
+            (layout.unit(), layout.line_ending()),
+            (
+                ColumnUnit::Byte(TextEncoding::ShiftJis),
+                Some(LineEnding::Crlf)
+            )
+        );
+        assert_eq!(
+            layout.kinds()[0].fields()[0].format(),
+            Some(FieldFormat::Mmdd)
+        );
+        // どの文字コード・改行も、小文字でも大文字でも読める
+        for encoding in TextEncoding::ALL {
+            for name in [
+                encoding.display_name().to_ascii_lowercase(),
+                encoding.display_name().to_ascii_uppercase(),
+            ] {
+                let definition = LanguageDefinition::parse(&format!(
+                    "name = \"A\"\n[records]\nwidth = 4\nencoding = \"{name}\"\n"
+                ))
+                .unwrap();
+                assert_eq!(
+                    definition.records().unwrap().encoding(),
+                    Some(encoding),
+                    "{name}"
+                );
+            }
+        }
+        for ending in LineEnding::ALL {
+            let name = ending.display_name().to_ascii_lowercase();
+            let definition = LanguageDefinition::parse(&format!(
+                "name = \"A\"\n[records]\nwidth = 4\nencoding = \"UTF-8\"\nline_ending = \"{name}\"\n"
+            ))
+            .unwrap();
+            assert_eq!(
+                definition.records().unwrap().line_ending(),
+                Some(ending),
+                "{name}"
+            );
+        }
+    }
+
     /// 知らないキーは場所つきで断る。今は読まないキー（項目の `sensitive` と `parts`）も同じ。
     /// いちばん上の `sensitive` は読める
     #[test]
@@ -532,14 +587,22 @@ fields = [
         }
         assert_eq!(error("name = \"A\"\nrecords = 1\n"), invalid("records"));
         assert_eq!(records_error("unit = \"bit\"\n"), invalid("records.unit"));
-        assert_eq!(
-            error("name = \"A\"\n[records]\nwidth = 10\nencoding = \"SJIS\"\n"),
-            invalid("records.encoding")
-        );
-        assert_eq!(
-            records_error("line_ending = \"crlf\"\n"),
-            invalid("records.line_ending")
-        );
+        for encoding in ["SJIS", "Shift-JIS", "UTF8", "Shift_JIS "] {
+            assert_eq!(
+                error(&format!(
+                    "name = \"A\"\n[records]\nwidth = 10\nencoding = \"{encoding}\"\n"
+                )),
+                invalid("records.encoding"),
+                "{encoding}"
+            );
+        }
+        for line_ending in ["CR LF", "CR-LF", "\\r\\n"] {
+            assert_eq!(
+                records_error(&format!("line_ending = \"{line_ending}\"\n")),
+                invalid("records.line_ending"),
+                "{line_ending}"
+            );
+        }
         assert_eq!(
             records_error("kind = { name = \"A\" }\n"),
             invalid("records.kind")

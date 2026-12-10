@@ -187,10 +187,12 @@ impl FieldFormat {
         }
     }
 
-    /// 定義に書いた名前から。知らない名前なら `None`（書き間違い）
+    /// 定義に書いた名前から（ASCII の大文字小文字は問わない）。知らない名前なら `None`（書き間違い）
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|format| format.name() == name)
+        Self::ALL
+            .into_iter()
+            .find(|format| format.name().eq_ignore_ascii_case(name))
     }
 }
 
