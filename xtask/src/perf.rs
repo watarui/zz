@@ -704,11 +704,26 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
     let root = crate::root();
     let dir = options.dir.clone().unwrap_or_else(|| cases_dir(&root));
     let cases = load_cases(&dir, &options.names)?;
+    let profile = options.profile();
+    let runs = options.runs.unwrap_or(DEFAULT_RUNS);
+    // 基準は流す前に読み、使えなければ流さずに止める（測り終えてから気づくと、流した時間がむだになる）
+    let baseline = match &options.keep {
+        Some(keep) => read_baseline(&keep.dir.join(BASELINE))?,
+        None => None,
+    };
+    if let (Some(keep), Some(baseline)) = (&options.keep, &baseline)
+        && let Some(why) = refusal(
+            keep,
+            baseline,
+            &header(&root, runs, profile),
+            options.scope(),
+        )
+    {
+        return Err(why);
+    }
     let target = shot::target_dir(&root);
     let generated = input::root_dir(&target);
     make_inputs(&cases, &generated, None)?;
-    let profile = options.profile();
-    let runs = options.runs.unwrap_or(DEFAULT_RUNS);
     let runner = Runner {
         binary: shot::build_zz(&root, profile)?,
         generated,
@@ -725,11 +740,6 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
         rows: measured.rows(&cases),
     };
 
-    let baseline_file = options.keep.as_ref().map(|keep| keep.dir.join(BASELINE));
-    let baseline = match &baseline_file {
-        Some(path) if path.exists() => Some(table::read_file(path).map_err(|e| e.to_string())?),
-        _ => None,
-    };
     let compared = baseline
         .as_ref()
         .map(|baseline| judge(&runner, &cases, runs, &mut measured, &mut now, baseline));
@@ -788,6 +798,34 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
         report_file.display()
     );
     Ok(code)
+}
+
+/// 基準の表を読む。まだなければ `None`。読めない・表でないときは誤り
+fn read_baseline(path: &Path) -> Result<Option<Table>, String> {
+    match table::read_file(path) {
+        Ok(table) => Ok(Some(table)),
+        Err(table::FileError::Io(_, error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// 流す前に止めるわけ（止めないなら `None`）。基準と今の測り方（入力の版・OS・ビルド・描画）が違うと、比べても
+/// 戻りを言えないので、流さない。全部の場面を流して基準をまるごと置き換える（`--accept`）ときだけは流す
+fn refusal(keep: &Keep, baseline: &Table, now: &Header, scope: Scope) -> Option<String> {
+    let why = table::comparable(&baseline.header, now).err()?;
+    match (&keep.accept, scope) {
+        (Some(_), Scope::All) => None,
+        (None, _) => Some(format!(
+            "{why}; nothing was measured (run all scenes with --accept --reason <text> to replace the \
+             baseline)"
+        )),
+        (Some(_), Scope::Chosen) => Some(format!(
+            "{why}; nothing was measured (the chosen scenes cannot go into a baseline measured another \
+             way: run all scenes with --accept --reason <text> to replace it)"
+        )),
+    }
 }
 
 /// 基準と比べる。戻りの候補が出た場面は、その場面だけもう 1 度同じ回数を流し、合わせた値（`now` を書き換える）で
@@ -1345,6 +1383,54 @@ mod tests {
         // 込んでいるとみなすのは、論理コアの半分から
         assert_eq!(calm_threshold(16), 800);
         assert_eq!(calm_threshold(1), 50);
+    }
+
+    /// 基準の表がなければ「まだない」、読めない・表でなければ誤り（流す前に止める）
+    #[test]
+    fn a_baseline_that_cannot_be_read_is_an_error() {
+        let dir =
+            std::env::temp_dir().join(format!("zz-perf-baseline-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("folder.tsv")).unwrap();
+        fs::write(dir.join("broken.tsv"), "not a table\n").unwrap();
+        let table = table_of(&[("a", 100_000)]);
+        fs::write(dir.join(BASELINE), table.render().unwrap()).unwrap();
+        assert_eq!(read_baseline(&dir.join("missing.tsv")), Ok(None));
+        assert_eq!(read_baseline(&dir.join(BASELINE)), Ok(Some(table)));
+        assert!(read_baseline(&dir.join("broken.tsv")).is_err());
+        assert!(read_baseline(&dir.join("folder.tsv")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 測り方の違う基準とは、流す前に断る。全部の場面で基準を置き換えるときだけは流す
+    #[test]
+    fn a_baseline_measured_another_way_stops_before_measuring() {
+        let baseline = table_of(&[("a", 100_000)]);
+        let same = header_for_test();
+        let debug = Header {
+            build: "debug".to_string(),
+            ..header_for_test()
+        };
+        let keep = |accept: Option<&str>| Keep {
+            dir: PathBuf::from("table"),
+            accept: accept.map(str::to_string),
+        };
+        let stops =
+            |accept, now: &Header, scope| refusal(&keep(accept), &baseline, now, scope).is_some();
+        let reason = Some("x");
+        assert!(!stops(None, &same, Scope::All));
+        assert!(!stops(reason, &same, Scope::Chosen));
+        assert!(stops(None, &debug, Scope::All));
+        assert!(stops(None, &debug, Scope::Chosen));
+        assert!(stops(reason, &debug, Scope::Chosen));
+        assert!(!stops(reason, &debug, Scope::All));
+        // 日付と commit は違っていてよい
+        let later = Header {
+            commit: "def5678".to_string(),
+            date: "2000-02-03".to_string(),
+            ..header_for_test()
+        };
+        assert!(!stops(None, &later, Scope::All));
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す
