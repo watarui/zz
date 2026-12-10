@@ -8,7 +8,7 @@
 //! 上の層（キーの割り当てなど）を使うので見ない。ソースの読み方は Core と同じもの（`zz_core::layering`）。
 //! モジュールのファイルは `mod name;` の宣言をたどって集める（テストのモジュールの宣言はたどらない）。
 //!
-//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きは、層ではなく 4 つの決まりで見る
+//! モジュールの中（`document_view` の 40 ファイルあまりと `workspace`）の向きは、層ではなく 5 つの決まりで見る
 //! （「モジュールの中の向き」の節）。`impl DocumentView` のメソッドを `self` 越しに呼び合うことは、ソースのパスに
 //! 出ないので見えない。見るのは `super::` `crate::document_view::` などで型・関数・定数を名指しした所だけ。
 
@@ -226,6 +226,8 @@ fn module_files_follow_declarations_but_not_tests() {
 // 2. 土台は使われるだけ: `BASES` は、同じモジュールの中で親のファイルのほかを使わない
 // 3. 表の殻は 1 枚: `document_view` の `table` の中で、タブの画面（`TAB_VIEW`）を使うのは `table/in_document.rs` だけ
 // 4. 表の中身は外を知らない: `table` の中（`in_document.rs` を除く）が `table` の外から使うのは、土台と `TABLE_REACHES_OUT` だけ
+// 5. タブの画面に `impl` を書くファイルは増やさない: `document_view` の中で `DocumentView` に `impl` を書くのは、
+//    `VIEW_IMPLS` のファイルだけ（新しい機能は自分の型を持つ）
 
 /// 土台（ほかの子に使われるだけのもの）。`document_view` の `editor`（テキストを変える唯一の入口とエディタの用意）・
 /// `key_input`（GPUI のキーの変換）・`notices`（知らせ）・`shared_text`（全文の写し）と、`workspace` の `tab_slot`
@@ -253,6 +255,43 @@ const TABLE_REACHES_OUT: &[(&str, &str)] = &[
     ("", "Translate"),
     ("match_marks", "FOUND_ALPHA"),
     ("match_marks", "CURRENT_FOUND_ALPHA"),
+];
+
+/// `document_view` の中で、タブの画面（`DocumentView`）に `impl` を書いてよいファイル（`""` は親の `document_view.rs`、
+/// 入れ子は `table/in_document` の形）。今書いているものを並べた。増やさない（足すなら、その行に理由を書く）
+const VIEW_IMPLS: &[&str] = &[
+    "",
+    "command_line",
+    "cursor",
+    "diff_listing",
+    "edit_history",
+    "editor",
+    "ex_effects",
+    "external_change",
+    "find_bar",
+    "focus",
+    "git_menu",
+    "key_guide",
+    "label_jump",
+    "match_marks",
+    "multi_cursor",
+    "notices",
+    "preview",
+    "preview/find_bar",
+    "recording_parts",
+    "reformat",
+    "saving",
+    "scene_points",
+    "selection",
+    "selection_corners",
+    "selection_summary",
+    "status_bar",
+    "status_menus",
+    "sync",
+    "table/in_document",
+    "view_toggles",
+    "vim_effects",
+    "vim_input",
 ];
 
 /// モジュールの中の 1 つ（`document_view` の中の `table/in_document.rs` なら `["table", "in_document"]`。親のファイルは `[]`）
@@ -294,23 +333,28 @@ impl Use {
     }
 }
 
+/// `src` から見たファイル（`document_view/table/in_document.rs` など）の、モジュールの中の位置
+fn inner_of(relative: &Path) -> Inner {
+    let mut inner: Inner = relative
+        .with_extension("")
+        .iter()
+        .skip(1)
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect();
+    if inner.last().is_some_and(|last| last == "mod") {
+        inner.pop();
+    }
+    inner
+}
+
 impl Tree {
     fn read(src: &Path, module: &'static str) -> Self {
         let files = files_of(src, module)
             .into_iter()
             .map(|file| {
                 let relative = file.strip_prefix(src).unwrap_or(&file);
-                let mut inner: Inner = relative
-                    .with_extension("")
-                    .iter()
-                    .skip(1)
-                    .map(|part| part.to_string_lossy().into_owned())
-                    .collect();
-                if inner.last().is_some_and(|last| last == "mod") {
-                    inner.pop();
-                }
                 let read = paths(&production_code(&file));
-                (inner, (relative.display().to_string(), read))
+                (inner_of(relative), (relative.display().to_string(), read))
             })
             .collect();
         Self { module, files }
@@ -575,4 +619,111 @@ fn the_table_reaches_out_only_to_the_bases() {
         "表の中は、表の外の土台のほかを使わない:\n{}",
         found.join("\n")
     );
+}
+
+/// `impl` の頭（`impl` のあとから `{` の手前まで）が実装する型の名前。`impl<T> A for B<T>` なら `B`、`impl a::B` なら
+/// `B`（`for` があればそのあと。頭の型引数と `where` からあとは読まない）
+fn implemented_type(header: &str) -> Option<&str> {
+    let mut rest = header.trim_start();
+    if rest.starts_with('<') {
+        let mut depth = 0usize;
+        let end = rest.char_indices().find_map(|(at, letter)| {
+            match letter {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(at + 1)
+        })?;
+        rest = &rest[end..];
+    }
+    let words: Vec<&str> = rest
+        .split_whitespace()
+        .take_while(|&word| word != "where")
+        .collect();
+    let target = words
+        .iter()
+        .rposition(|&word| word == "for")
+        .map_or(&words[..], |at| &words[at + 1..]);
+    let ty = target
+        .iter()
+        .map(|word| word.trim_start_matches('&'))
+        .find(|word| !word.is_empty() && *word != "mut" && !word.starts_with('\''))?;
+    ty.split('<').next()?.rsplit("::").next()
+}
+
+/// `code`（[`production_code`] を通したもの）で、`ty` に `impl` を書いた所の行（1 始まり）。行頭（字下げのあと）の
+/// `impl` から最初の `{` までを頭として読む（頭が行をまたいでもよい）。コメントと文字列は除いてあるので拾わない
+fn impl_lines(code: &str, ty: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for (index, line) in code.split_inclusive('\n').enumerate() {
+        let trimmed = line.trim_start();
+        let at = start + (line.len() - trimmed.len());
+        start += line.len();
+        let Some(after) = trimmed.strip_prefix("impl") else {
+            continue;
+        };
+        if !after.starts_with(|letter: char| letter.is_whitespace() || letter == '<') {
+            continue;
+        }
+        let header = code[at + "impl".len()..].split('{').next().unwrap();
+        if implemented_type(header) == Some(ty) {
+            found.push(index + 1);
+        }
+    }
+    found
+}
+
+/// 決まり 5。`impl DocumentView` を書いたファイルどうしは、メソッドを `self` 越しに呼び合って 1 つの輪になっている。
+/// この輪はほどかないが、新しい機能は入れない: 新しい機能は自分のモジュールに自分の型を持ち、`DocumentView` の
+/// フィールドを 1 つ足すだけにする（手本は `invisibles.rs` の `InvisibleMarks`）
+#[test]
+fn only_the_listed_files_write_impls_for_the_tab_view() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = BTreeSet::new();
+    let mut writers = BTreeSet::new();
+    let mut strays = Vec::new();
+    for file in files_of(&src, "document_view") {
+        let relative = file.strip_prefix(&src).unwrap_or(&file);
+        let name = inner_of(relative).join("/");
+        for line in impl_lines(&production_code(&file), "DocumentView") {
+            writers.insert(name.clone());
+            if !VIEW_IMPLS.contains(&name.as_str()) {
+                strays.push(format!("{}:{line}", relative.display()));
+            }
+        }
+        files.insert(name);
+    }
+    let mut problems = Vec::new();
+    if !strays.is_empty() {
+        problems.push(format!(
+            "VIEW_IMPLS にないファイルが `DocumentView` に `impl` を書いている:\n  {}\n\
+             新しい機能は自分のモジュールに自分の型を持ち、`DocumentView` のフィールドを 1 つ足す\
+             （手本は `invisibles.rs` の `InvisibleMarks`）。`impl DocumentView` は書かない。\
+             どうしても要るなら、VIEW_IMPLS に足して理由をコメントに書く",
+            strays.join("\n  ")
+        ));
+    }
+    let missing: Vec<&str> = VIEW_IMPLS
+        .iter()
+        .copied()
+        .filter(|name| !files.contains(*name))
+        .collect();
+    if !missing.is_empty() {
+        problems.push(format!(
+            "VIEW_IMPLS のファイルが `document_view` の中にない。名前を直すか、表から消す: {missing:?}"
+        ));
+    }
+    let stale: Vec<&str> = VIEW_IMPLS
+        .iter()
+        .copied()
+        .filter(|name| files.contains(*name) && !writers.contains(*name))
+        .collect();
+    if !stale.is_empty() {
+        problems.push(format!(
+            "VIEW_IMPLS のファイルが、もう `DocumentView` に `impl` を書いていない。表から消す: {stale:?}"
+        ));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
