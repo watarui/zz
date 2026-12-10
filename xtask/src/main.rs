@@ -19,6 +19,14 @@ use std::process::{Command, ExitCode};
 
 #[cfg(test)]
 mod log_text;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "呼ぶ側（性能を測るコマンドの本体）はこれから作る。できたら外す"
+    )
+)]
+mod perf;
 mod plist;
 mod shot;
 
