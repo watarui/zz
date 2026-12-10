@@ -15,6 +15,10 @@
 //!
 //! 呼び名そのものをやめたときは、言葉の表（[`RETIRED_WORDS`]）にも足す。こちらはコメントと文字列も見て、
 //! 大文字と小文字を区別せずに、どこかに含まれていれば当たる（日本語の呼び名・UI の文言・文書のコメント）。
+//!
+//! 上流の crate の型が、やめた名前と同じ名前のことがある。その名前を名指しするファイルは 1 つに閉じ、
+//! 「ファイルと名前の組」の例外の表（[`UPSTREAM_NAMES`]）に足す（別名 `as` にしても、もとの識別子は残るので
+//! 表を通さずには使えない）。例外がもう使われていなければ落ちる（残り物を作らない）。
 
 use std::collections::HashSet;
 use std::fs;
@@ -259,6 +263,12 @@ const RETIRED: &[(&str, &str)] = &[
     ("active_row", "current_row"),
 ];
 
+/// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前
+const UPSTREAM_NAMES: &[(&str, &str)] = &[
+    // ターミナル版が画面の絵を書く、ratatui のセルの並び
+    ("crates/tui/src/widgets.rs", "Buffer"),
+];
+
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）
 const RETIRED_WORDS: &[(&str, &str)] = &[
     ("スクラッチパッド", "無題のタブ"),
@@ -354,11 +364,15 @@ fn retired_names_are_not_used() {
     let mut found = Vec::new();
     for file in &files {
         let code = code_only(&fs::read_to_string(file).unwrap());
+        let relative = file.strip_prefix(root).unwrap_or(file);
         for (line, identifier) in identifiers(&code) {
             checked += 1;
+            if is_upstream(relative, identifier) {
+                continue;
+            }
             for (retired, current) in RETIRED {
                 if is_retired(identifier, retired, current) {
-                    let file = file.strip_prefix(root).unwrap_or(file).display();
+                    let file = relative.display();
                     found.push(format!(
                         "{file}:{line}: {identifier}（{retired} → {current}）"
                     ));
@@ -371,6 +385,37 @@ fn retired_names_are_not_used() {
         found.is_empty(),
         "やめた名前を使っている（今の名前を使う）:\n{}",
         found.join("\n")
+    );
+}
+
+/// ファイル `file`（根からのパス）の識別子が、上流の名前の例外か
+fn is_upstream(file: &Path, identifier: &str) -> bool {
+    UPSTREAM_NAMES
+        .iter()
+        .any(|&(path, name)| Path::new(path) == file && identifier == name)
+}
+
+/// 上流の名前の例外は、どれもやめた名前で、今もそのファイルのコードで名指ししている（要らなくなった例外を残さない）
+#[test]
+fn upstream_names_are_still_needed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut stale = Vec::new();
+    for &(path, name) in UPSTREAM_NAMES {
+        let retired = RETIRED
+            .iter()
+            .any(|(retired, current)| is_retired(name, retired, current));
+        let code = code_only(&fs::read_to_string(root.join(path)).unwrap_or_default());
+        let used = identifiers(&code)
+            .into_iter()
+            .any(|(_, identifier)| identifier == name);
+        if !(retired && used) {
+            stale.push(format!("{path}: {name}"));
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "使われていない上流の名前の例外がある（表から消す）:\n{}",
+        stale.join("\n")
     );
 }
 

@@ -6,10 +6,14 @@ publish = false
 description = "zz のターミナル版（端末の中で 1 つのファイルを編集する。GPUI に依存しない）"
 
 [dependencies]
-# 端末の入出力（キーのイベント）
+# 端末の入出力（キーのイベント・生のモード・代わりの画面）
 crossterm = "0.29.0"
+# 画面の絵を端末のセルに書く。既定の feature は切り、crossterm（上と同じ 0.29）のバックエンドだけにする
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
 # テキストを持つ Rope（GUI の上流と同じ版。行は LF で数える）
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
+# 段を書記素に分ける（Core と同じ版）
+unicode-segmentation = "1.13.3"
 zz-core = { path = "../core" }
 
 [dev-dependencies]
