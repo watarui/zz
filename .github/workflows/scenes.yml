@@ -1,0 +1,47 @@
+name: Scenes
+
+# 場面（決まった操作を流して、絵とログを基準と比べる）を Linux でも流す。
+# main への push と、手で動かしたとき（`gh workflow run Scenes`）だけ。プルリクエストでは流さない:
+# 1 回 12 分ほどかかるので、数分で返ってくる CI（ci.yml）の待ちを長くしない。
+#
+# 描くのは CPU（lavapipe）で、GPU も画面も要らない（DISPLAY も WAYLAND_DISPLAY もない所で流れる）。
+# **時間は測らない**（共有の機械なので数字に意味がない。性能の数字は手元の夜の計測で取る）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 続けて push したときは、古い実行をやめて新しいほうだけ流す
+concurrency:
+  group: scenes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  scenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: Swatinem/rust-cache@v2
+      # lavapipe は nixpkgs のものを使う。apt の mesa-vulkan-drivers を指すと、nix の vulkan-loader が
+      # その ICD を使えず、全部の場面が「No usable headless GPU adapter found」で落ちる（2026-12-10 に確かめた）
+      - name: run the scenes with lavapipe
+        run: |
+          icd=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/nixos-unstable#mesa")
+          ls -l "$icd/share/vulkan/icd.d/lvp_icd.x86_64.json"
+          VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
+            nix develop --command cargo xtask shot
+      # 落ちた場面の絵とログを見られるように残す（落ちたときだけ）
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: shots
+          path: target/shots/
+          retention-days: 7
