@@ -130,6 +130,11 @@ impl Stage {
         self.shell.host().file(&self.path)
     }
 
+    /// 保存していない変更があれば、そのファイルのパス
+    pub fn unsaved_file(&self) -> Option<&Path> {
+        self.shell.unsaved_file()
+    }
+
     /// 外界の `name` のファイルの中身
     pub fn file_at(&self, name: &str) -> Option<&[u8]> {
         self.shell.host().file(name)

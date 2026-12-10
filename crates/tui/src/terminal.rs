@@ -15,7 +15,7 @@
 //! ループが抜けていなければ、端末を戻して（閉じた端末なら届かない）終わる
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
@@ -79,9 +79,9 @@ pub fn run(path: &Path) -> ExitCode {
     });
     match ending {
         Ok(Ending::Quit) => ExitCode::SUCCESS,
-        Ok(Ending::Signal { signal, unsaved }) => {
-            if unsaved {
-                eprintln!("{}", discarded_line(path));
+        Ok(Ending::Signal { signal, discarded }) => {
+            if let Some(file) = discarded {
+                eprintln!("{}", discarded_line(&file));
             }
             ExitCode::from(128_u8.saturating_add(signal))
         }
@@ -96,8 +96,11 @@ pub fn run(path: &Path) -> ExitCode {
 enum Ending {
     /// 利用者が終えた
     Quit,
-    /// シグナルを受けた（番号と、保存していない変更があったか）
-    Signal { signal: u8, unsaved: bool },
+    /// シグナルを受けた（番号と、保存していない変更を捨てたファイル）
+    Signal {
+        signal: u8,
+        discarded: Option<PathBuf>,
+    },
 }
 
 /// シグナルで終わって、保存していない変更を捨てたことを伝える 1 行（端末を戻したあと標準エラーに出す。退避の
@@ -154,7 +157,7 @@ fn edit(mut shell: Shell<OsHost>, guard: &Guard, caught: &AtomicUsize) -> io::Re
         if signal != 0 {
             return Ok(Ending::Signal {
                 signal: u8::try_from(signal).unwrap_or(u8::MAX),
-                unsaved: shell.has_unsaved_changes(),
+                discarded: shell.unsaved_file().map(Path::to_path_buf),
             });
         }
         let now = clock();

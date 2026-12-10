@@ -245,6 +245,13 @@ fn a_failed_write_can_be_saved_under_another_name() {
     // `~/` はホームフォルダから
     stage.keys(":sav ~/c.txt<CR>");
     assert_eq!(stage.file_at("/someone/c.txt"), Some(&b"e\n"[..]));
+    // シグナルで終わるとき、捨てたと伝えるのは今の名前
+    assert_eq!(stage.unsaved_file(), None);
+    stage.keys("x");
+    assert_eq!(
+        stage.unsaved_file(),
+        Some(std::path::Path::new("/someone/c.txt"))
+    );
 }
 
 /// `:w!` でも書けないファイルも、別の名前に書いて逃がせる。もうある名前には `!` なしで書かない（Neovim と同じ E13）

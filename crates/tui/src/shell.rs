@@ -121,10 +121,14 @@ impl<H: Host> Shell<H> {
         self.input(Input::Woke, now)
     }
 
-    /// 保存していない変更があるか（シグナルで終わるとき、捨てたことを伝える）
+    /// 保存していない変更があれば、そのファイルのパス（`:sav` のあとは新しい名前。シグナルで終わるとき、捨てたことを
+    /// 伝える）
     #[must_use]
-    pub fn has_unsaved_changes(&self) -> bool {
-        self.app.has_unsaved_changes()
+    pub fn unsaved_file(&self) -> Option<&Path> {
+        self.app
+            .has_unsaved_changes()
+            .then(|| self.app.path())
+            .flatten()
     }
 
     /// 次に [`Self::wake`] を呼んでほしい時刻
