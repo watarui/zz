@@ -17,6 +17,7 @@ pub mod open_queue;
 pub mod preview;
 pub mod recent_commands;
 pub mod recent_files;
+pub mod records;
 pub mod search_everywhere;
 pub mod status_notice;
 pub mod tab_names;

@@ -8,10 +8,11 @@
 
 use proptest::prelude::*;
 
+use crate::app::records::{check, line_bytes, readout};
 use crate::config::TEMPLATE;
 use crate::encoding::{TextEncoding, decode, decode_as};
 use crate::jsonc;
-use crate::records::RecordKind;
+use crate::records::{FieldFormat, RecordKind};
 use crate::sheet::{CellPos, Delimiter, Sheet};
 use crate::syntax::LanguageDefinition;
 use crate::syntax::lines::LineScanner;
@@ -184,7 +185,12 @@ proptest! {
         let Some(layout) = definition.records() else {
             return Ok(());
         };
-        let _ = layout.check(&StringText::new(text.as_str()));
+        let whole = StringText::new(text.as_str());
+        for marked in &check(layout, &whole).marks {
+            let _ = line_bytes(marked, &whole);
+        }
+        let _ = readout(layout, &whole, offset);
+        let _ = readout(layout, &whole, offset % (text.len() + 2));
         for line in text.split('\n') {
             let _ = layout.scan(line, ());
             if let Ok(columns) = layout.columns(line) {
@@ -194,6 +200,9 @@ proptest! {
                     let _ = columns.fill(field, &text);
                     let _ = columns.fill(field, line);
                 }
+            }
+            for format in FieldFormat::ALL {
+                let _ = format.read(line);
             }
         }
     }
