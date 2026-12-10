@@ -16,9 +16,11 @@ on:
 permissions:
   contents: read
 
-# プルリクエストでは、続けて push したときに古い実行をやめる（main では止めない: commit ごとに結果を残す）
+# プルリクエストでは、続けて push したときに古い実行をやめる。
+# main への push は commit ごとに別の群にして、前の実行を止めない（commit ごとに結果を残す。
+# 枝の名前で群にすると、続けて push したときに前の実行が「取り消し」になってしまう）
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

@@ -25,8 +25,9 @@ on:
 permissions:
   contents: read
 
+# プルリクエストだけ、続けて push したときに前の実行をやめる（main は commit ごとに残す）
 concurrency:
-  group: nix-build-${{ github.ref }}
+  group: nix-build-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
