@@ -1,6 +1,6 @@
 //! 差分のツールバー（左右の名前・向きを逆にするボタン・増減・並べ方・範囲）。
 //!
-//! タブの差分ビューア（[`crate::diff_view`]）が使う。
+//! 親のタブの差分ビューア（[`crate::diff_view`]）だけが使う。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{

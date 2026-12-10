@@ -37,14 +37,17 @@ use zz_core::transform::line_diff::Precision;
 use zz_core::vim::TabRequest;
 
 use crate::actions::{NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope};
-use crate::diff_toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 use crate::document_view::{DocumentView, DocumentViewEvent, Shown};
 use crate::host::Host;
 use crate::i18n::t;
 use crate::registry::OnCommand as _;
 
+mod toolbar;
+
 #[cfg(test)]
 mod ui_tests;
+
+use self::toolbar::{DiffToolbar, SoftWrapButton, toolbar};
 
 /// 差分ビューアのキーの文脈
 pub const CONTEXT: &str = "DiffView";

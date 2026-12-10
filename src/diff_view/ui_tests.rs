@@ -19,7 +19,7 @@ use zz_core::transform::line_diff::Precision;
 use super::{
     DiffView, Half, NextDiffChange, PreviousDiffChange, ToggleDiffLayout, ToggleDiffScope,
 };
-use crate::diff_toolbar::DiffToolbar as _;
+use crate::diff_view::toolbar::DiffToolbar as _;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     act, capture_log, click, clipboard, clipboard_key, keys, press, render, room_at, settle_frames,

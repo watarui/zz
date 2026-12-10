@@ -18,7 +18,6 @@
 mod actions;
 mod assets;
 mod config_file;
-mod diff_toolbar;
 mod diff_view;
 mod document_view;
 mod external_command;
