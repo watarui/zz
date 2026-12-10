@@ -34,6 +34,36 @@ jobs:
       - run: nix develop --command cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
       - run: nix develop --command cargo test --locked
 
+  # 場面（決まった操作を流して絵とログを比べる）を Linux でも流せるか。描くのは CPU（lavapipe）で、GPU も画面も
+  # 要らない（手元の NixOS で、DISPLAY も WAYLAND_DISPLAY も外して流れることを確かめた）。**時間は測らない**
+  # （共有の機械なので数字に意味がない。数字は手元の夜の計測で取る）。
+  # lavapipe の出どころは 2 通り試す: ① apt の mesa-vulkan-drivers ② flake の nixpkgs の mesa。
+  # 先に通ったほうを `way=` の行に出す（この job はまだ試しで、落ちてもほかの job は止めない）。
+  scenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: Swatinem/rust-cache@v2
+      - name: run the scenes with lavapipe
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers
+          ls -l /usr/share/vulkan/icd.d/ || true
+          if VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+               nix develop --command cargo xtask shot; then
+            echo "way=apt"
+          else
+            echo "the apt lavapipe did not work; trying the mesa of this flake's nixpkgs"
+            icd=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/nixos-unstable#mesa")
+            ls -l "$icd"/share/vulkan/icd.d/ || true
+            VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
+              nix develop --command cargo xtask shot
+            echo "way=nix"
+          fi
+
   # 画面を出さないウインドウのテスト（キー・マウス・配置）は、どちらの OS でも動く
   macos:
     runs-on: macos-latest
