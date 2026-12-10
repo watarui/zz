@@ -204,6 +204,25 @@ fn one_undo_takes_back_the_blank_lines() {
     assert_eq!(vim.marked().replace('|', ""), "ab\ncde\nfg");
 }
 
+/// Visual Line の `@a` のあと、上下に動くときの列は行頭（上へ広げた選択でも。再生するマクロがなくても）
+#[test]
+fn visual_line_macros_leave_the_kept_column_at_the_line_start() {
+    let lines = "ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef";
+    for (before, keys, after) in [
+        (
+            lines,
+            "qqjqjVk@q",
+            "abcdef\nabcdef\nabcdef\n|abcdef\nabcdef",
+        ),
+        (lines, "jjVk@zj", "abcdef\nabcdef\nabcdef\n|abcdef\nabcdef"),
+        ("!?\n  why|?", "Vgg@qqqddq", "|!?"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+}
+
 /// Visual Line で再生した変更は、元に戻す 1 回で全部戻る
 #[test]
 fn one_undo_takes_back_the_whole_visual_line_playback() {

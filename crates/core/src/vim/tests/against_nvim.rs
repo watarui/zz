@@ -3491,7 +3491,7 @@ fn neovim_defaults_are_compared() {
             ("|a\nbo\nco\nd", "qqddqVjj@q"),
             ("|ab c\nde f\ngh i", "qqf r-<Esc>qggVjj@q."),
             ("|foo\nbar", "Vj@q"),
-            // 上下に動くときの列: 上へ広げた選択なら動く側の端の列、でなければ行頭
+            // 上下に動くときの列: いつも行頭（上へ広げた選択でも）
             ("!?\n  why|?'", "Vgg@qqqddq"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqjqjVk@q"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqjqVj@q"),

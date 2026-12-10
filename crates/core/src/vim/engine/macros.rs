@@ -220,15 +220,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let last = self.text.line(visual.upper());
         self.vim.mode = Mode::Normal;
         // Neovim は `:` で Visual を抜けるときに、カーソルを選択の始め（行頭）へ動かし、上下に動くときの列を
-        // そこで決め直す。上へ広げた選択（動く側の端が上の行）なら、カーソルは動く側の端のまま。
-        // 行ごとに行頭へ置くときは、列を決め直さない
-        let column = if self.text.line(visual.head) < self.text.line(visual.anchor) {
-            self.text
-                .cursor_display_column(visual.head, self.tab_width())
-        } else {
-            0
-        };
-        self.vim.memory.desired_column = Some(DisplayColumn::At(column));
+        // そこで決め直す。行ごとに行頭へ置くときは、列を決め直さない
+        self.vim.memory.desired_column = Some(DisplayColumn::At(0));
         let Some(steps) = self.steps_to_play(name) else {
             // 再生するものがなくても、Neovim と同じく最後の行の頭へ動く
             let start = self.text.line_range(last).start;
