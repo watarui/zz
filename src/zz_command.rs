@@ -1,10 +1,10 @@
 //! 端末から zz を開く `zz` コマンドを入れる（パレットの「シェルコマンドを入れる」。外界の層）。
 //!
-//! - macOS: `/usr/local/bin/zz`（[`MACOS_LINK`]。既定で `PATH` にある）に、この実行ファイル（`current_exe`）への
-//!   シンボリックリンクを置く。同じ先へのリンクがもうあれば何もしない。別の先へのリンクは置き換える。リンクでない
-//!   もの（ふつうのファイル・フォルダ）があれば上書きしない。zz の権限で書けなければ（`/usr/local/bin` は管理者の
-//!   もの）、`osascript` で OS の管理者のパスワードのダイアログを出して置く（パスワードは OS のダイアログが受け、
-//!   zz は触らない）
+//! - macOS: `/usr/local/bin/zz`（[`MACOS_LINK`]。既定で `PATH` にある）に、この実行ファイル（`current_exe` の
+//!   リンクをたどった本物のパス。[`link_target`]）へのシンボリックリンクを置く。同じ先へのリンクがもうあれば
+//!   何もしない。別の先へのリンクは置き換える。リンクでないもの（ふつうのファイル・フォルダ）があれば上書きしない。
+//!   zz の権限で書けなければ（`/usr/local/bin` は管理者のもの）、`osascript` で OS の管理者のパスワードのダイアログを
+//!   出して置く（パスワードは OS のダイアログが受け、zz は触らない）
 //! - Linux: 何もしない。`zz` コマンドはパッケージが入れている（Nix の `bin/zz` は包みのスクリプトで、実行ファイルへ
 //!   直に張ったリンクでは動かない）
 //!
@@ -62,8 +62,17 @@ pub fn install() -> Result<Installed, Message> {
     if !cfg!(target_os = "macos") {
         return Ok(Installed::ByPackage);
     }
-    let target = std::env::current_exe().map_err(|error| cannot_install(&error))?;
+    let target = std::env::current_exe()
+        .and_then(|executable| link_target(&executable))
+        .map_err(|error| cannot_install(&error))?;
     install_link(Path::new(MACOS_LINK), &target)
+}
+
+/// 実行ファイルのパス（`current_exe`）から、リンクの先にするパス: リンクをたどった本物のパス。macOS の
+/// `current_exe` は、リンク越しに起動するとリンクのパスを返す（たどらない）。そのまま先にすると、`/usr/local/bin/zz`
+/// から起動した zz で入れ直したとき、リンクが自分自身を指して `zz` コマンドが壊れる
+fn link_target(executable: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(executable)
 }
 
 /// `link` に `target` へのリンクを置く。zz の権限で書けなければ、管理者の権限で置く
@@ -171,7 +180,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Installed, Unplaced, administrator_script, install, install_link, link_commands, place_link,
+        Installed, Unplaced, administrator_script, install, install_link, link_commands,
+        link_target, place_link,
     };
 
     /// テストごとの空のフォルダ
@@ -272,6 +282,31 @@ mod tests {
             assert!(!locked.join("zz").exists() && !locked.join("bin").exists());
         }
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// リンク越しに起動した zz（macOS の `current_exe` はリンクのパスを返す）で入れ直しても、リンクの先は本物の
+    /// 実行ファイルのまま。もうあるリンクと同じ先なので何もせず、自分を指すリンクを作らない
+    #[test]
+    fn launching_through_the_link_keeps_the_real_target() {
+        let dir = temp_dir("through");
+        let real = dir.join("zz.app/Contents/MacOS/zz");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "").unwrap();
+        let link = dir.join("bin/zz");
+        let first = link_target(&real).unwrap();
+        assert!(matches!(
+            install_link(&link, &first),
+            Ok(Installed::Linked(_))
+        ));
+        let through_link = link_target(&link).unwrap();
+        assert_eq!(through_link, std::fs::canonicalize(&real).unwrap());
+        assert!(matches!(
+            install_link(&link, &through_link),
+            Ok(Installed::Already(_))
+        ));
+        assert_eq!(std::fs::read_link(&link).unwrap(), first);
+        assert!(std::fs::metadata(&link).is_ok(), "リンクをたどれる");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
