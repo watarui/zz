@@ -114,7 +114,7 @@ use zz_core::pattern::Direction;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
-use crate::highlight::ColumnColors;
+use crate::highlight::{ColumnColors, FieldTints};
 use crate::host::Host;
 use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
@@ -356,7 +356,16 @@ impl DocumentView {
     ) -> Self {
         let _span = crate::instrument::span("document.new");
         let column_colors = ColumnColors::current(&config, cx);
-        let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
+        let field_tints = FieldTints::current(cx);
+        let state = editor::new_state(
+            &config,
+            &document,
+            &column_colors,
+            field_tints,
+            text,
+            window,
+            cx,
+        );
         let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
         // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる（プレビューのコードブロックも。
@@ -376,7 +385,7 @@ impl DocumentView {
         let mut this = Self {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
-            applied: Applied::new(&config, &document, column_colors),
+            applied: Applied::new(&config, &document, column_colors, field_tints),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(
                 vim_effects::vim_settings(&config, &document),

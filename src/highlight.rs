@@ -7,13 +7,16 @@
 //! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`、色は設定・テーマファイル・組み込みの
 //!   順に決める（[`ColumnColors`]）
 //! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
+//! - `Records`（固定長のレコード）: 項目ごとの背景の色。項目分けは `zz_core::syntax::record_fields`、色は
+//!   テーマの色を薄めたもの（[`FieldTints`]）
 //!
-//! `Table` と `Rules` は、どちらも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、
+//! `Table`・`Rules`・`Records` は、どれも 1 行ずつ色を付ける（`zz_core::syntax::lines::LineScanner`）ので、
 //! エディタコンポーネントのハイライトの差し込み口（`InputHighlighter`）には同じ [`LineHighlighter`] で載せる。
 //! エディタコンポーネントは描く範囲の色だけを `styles` で聞いてくるので、色を付けるのは見えている行だけ、
 //! 編集されたら覚え書きを編集した行から後ろだけ捨てる。テキスト全体の写しは作らない。
 //!
-//! Markdown のプレビューのコードブロックにも、同じ 3 つの色の付け方で色を付ける（[`code_block_highlighter`]）。
+//! Markdown のプレビューのコードブロックにも、同じ 3 つの色の付け方（Tree-sitter・ルール・列の色）で色を付ける
+//! （[`code_block_highlighter`]。固定長のレコードの項目の色は付けない）。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,6 +39,7 @@ use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
+use zz_core::syntax::record_fields::FieldTint;
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
 use zz_core::text::{StringText, TextSource};
 
@@ -45,14 +49,18 @@ use crate::rope_text::RopeText;
 /// Tree-sitter の文法の名前（`json` `bash` など）とぶつからないようにする
 const RULES_PREFIX: &str = "zz-rules:";
 
+/// 固定長のレコードの言語を、エディタコンポーネントに渡すときの名前。どのレコードの言語も同じ名前にする
+/// （定義は [`factory`] が持つので、名前から引き直さない）
+const RECORDS_LANGUAGE: &str = "zz-records";
+
 /// エディタコンポーネントに渡す言語名（`EditorState::language` / `set_highlighter`）。
 ///
 /// 差し込み口の作り方（[`factory`]）は名前しか受け取れないので、ルールの言語は名前に言語の名前を入れておき、
 /// そこから言語の一覧を引き直す
 pub fn editor_language(language: &Language) -> String {
     match language.engine() {
-        // 固定長のレコードは、まだ色を付けない（プレーンテキストと同じ）
-        Engine::Plain | Engine::Records(_) => "text".to_string(),
+        Engine::Plain => "text".to_string(),
+        Engine::Records(_) => RECORDS_LANGUAGE.to_string(),
         Engine::Grammar(name) => name.clone(),
         Engine::Table(Delimiter::Comma) => "csv".to_string(),
         Engine::Table(Delimiter::Tab) => "tsv".to_string(),
@@ -72,10 +80,12 @@ const PLAIN_PREFIX: &str = "zz-plain:";
 /// エディタコンポーネントの決まりは、JSON・Python・プレーンテキストのほかは、知らない名前と同じ既定のもの（丸・
 /// 角・波括弧と 2 種の引用符を補い、括弧で字下げする）。JSON の決まりは、この名前に写す
 /// （[`register_editing_rules`]）。Python の `:` のあとの字下げは写さない（決まりに正規表現が要る）。
-/// 文字列やコメントの中かは見ない（解析しないので、どこでも括弧を補う）
+/// 文字列やコメントの中かは見ない（解析しないので、どこでも括弧を補う）。
+///
+/// 固定長のレコードは、プレーンテキストの名前にする（編集の決まりはどちらも「何も補わない」）
 pub fn unhighlighted_language(language: &Language) -> String {
     match language.engine() {
-        Engine::Plain | Engine::Records(_) => editor_language(language),
+        Engine::Plain | Engine::Records(_) => "text".to_string(),
         Engine::Grammar(_) | Engine::Table(_) | Engine::Rules(_) => {
             format!("{PLAIN_PREFIX}{}", editor_language(language))
         }
@@ -87,7 +97,11 @@ const PLAIN_JSON: &str = "zz-plain:json";
 
 /// 色を付けないタブの名前（[`unhighlighted_language`]）に、元の言語の編集の決まりを写す。既定の決まりと違う
 /// 言語（JSON）だけ。写すのは gpui-component の JSON の決まり（波括弧・角括弧と `"` だけを補い、文字列と
-/// コメントの中では補わない）と同じもの。エディタを作るたびに呼んでよい（同じ名前の決まりを置き換える）
+/// コメントの中では補わない）と同じもの。
+///
+/// 固定長のレコードの名前（[`RECORDS_LANGUAGE`]）には、プレーンテキストと同じく何も補わない決まりを置く。
+/// エディタコンポーネントは知らない名前に既定の決まり（括弧と引用符を補う）を当てるので、置かないと `(` を打つと
+/// 2 字入り、行の長さが変わる。エディタを作るたびに呼んでよい（同じ名前の決まりを置き換える）
 pub fn register_editing_rules(cx: &mut App) {
     let pairs = [
         AutoClosingPair::new("{", "}"),
@@ -100,6 +114,10 @@ pub fn register_editing_rules(cx: &mut App) {
         .brackets([BracketPair::new("{", "}"), BracketPair::new("[", "]")])
         .auto_closing_pairs(pairs);
     set_language_config(PLAIN_JSON, json, cx);
+    let records = LanguageConfig::default()
+        .brackets(Vec::new())
+        .auto_closing_pairs(Vec::new());
+    set_language_config(RECORDS_LANGUAGE, records, cx);
 }
 
 /// gpui-kit の文法の一覧にない Tree-sitter の文法を、エディタコンポーネントの文法の一覧に足す
@@ -121,14 +139,14 @@ pub fn register_grammars() {
     );
 }
 
-/// ハイライトを差し込む言語か（列ごとの色か、ルール）。
+/// ハイライトを差し込む言語か（列ごとの色・ルール・固定長のレコードの項目の色）。
 ///
 /// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
 /// [`factory`] はこれが `true` の言語のエディタにだけ設定する
 pub fn plugs_in(language: &Language) -> bool {
     match language.engine() {
-        Engine::Table(_) | Engine::Rules(_) => true,
-        Engine::Plain | Engine::Grammar(_) | Engine::Records(_) => false,
+        Engine::Table(_) | Engine::Rules(_) | Engine::Records(_) => true,
+        Engine::Plain | Engine::Grammar(_) => false,
     }
 }
 
@@ -220,15 +238,68 @@ impl From<&Palette> for ColumnColors {
     }
 }
 
-/// エディタコンポーネントに渡すハイライトの作り方。[`editor_language`] の名前から、列ごとの色かルールの
-/// ハイライトを作る。それ以外の言語では何も返さない。
+/// 固定長のレコードの項目の色（[`FieldTint`] の 3 つ）。どれも背景に塗る（文字は本文の色のまま）。
+///
+/// テーマの色を薄めて作るので、どのテーマでも付き、設定は増えない。色と濃さを替えるときは [`FieldTints::current`]
+/// だけを直す。色はハイライトの作り方（[`factory`]）を作るときに決まるので、配色が変わったら作り直して差し込み直す
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldTints {
+    /// 種類の中で偶数番目（0 から数える）の項目
+    even: Hsla,
+    /// 奇数番目の項目
+    odd: Hsla,
+    /// `values` にない値の項目
+    unknown_value: Hsla,
+}
+
+impl FieldTints {
+    /// 今の配色から: 偶数番目は本文の文字の色（`foreground`）を 7%、奇数番目は `info` を 18%、`values` にない値は
+    /// `warning` を 35% に薄めた色
+    pub fn current(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self {
+            even: theme.foreground.opacity(0.07),
+            odd: theme.info.opacity(0.18),
+            unknown_value: theme.warning.opacity(0.35),
+        }
+    }
+
+    fn of(self, tint: FieldTint) -> Hsla {
+        match tint {
+            FieldTint::Even => self.even,
+            FieldTint::Odd => self.odd,
+            FieldTint::UnknownValue => self.unknown_value,
+        }
+    }
+}
+
+/// エディタコンポーネントに渡すハイライトの作り方。[`editor_language`] の名前から、列ごとの色・ルール・固定長の
+/// レコードの項目の色のハイライトを作る。それ以外の言語では何も返さない。
+///
+/// 固定長のレコードの形は、名前から引き直さず `language`（タブの言語）から取って持つ。言語の一覧は
+/// プロセスで 1 つなので、引き直すと、タブにだけ渡した定義（テスト）や読み直す前の定義を使えない。定義が替わったら
+/// 作り直す（`DocumentView::sync_language`）。
 ///
 /// 差し込むと gpui-component の Tree-sitter のハイライトは使われなくなるので、
 /// [`plugs_in`] の言語のエディタにだけ設定する。
-pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
+pub fn factory(
+    column_colors: &ColumnColors,
+    tints: FieldTints,
+    language: &Language,
+) -> InputHighlighterFactory {
     let colors = column_colors.colors();
+    let layout = language.records().cloned();
     Rc::new(move |language: &str| {
         let name = SharedString::from(language.to_string());
+        if language == RECORDS_LANGUAGE {
+            let paint = move |tint, _: &dyn HighlightStyleResolver| field_style(tints, tint);
+            return Some(Box::new(LineHighlighter::new(
+                name,
+                layout.clone()?,
+                "highlight.records",
+                paint,
+            )) as Box<dyn InputHighlighter>);
+        }
         if let Some(delimiter) = delimiter_for(language) {
             let colors = colors.clone();
             let paint =
@@ -257,6 +328,14 @@ pub fn factory(column_colors: &ColumnColors) -> InputHighlighterFactory {
 fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
     HighlightStyle {
         color: colors.get(column % colors.len().max(1)).copied(),
+        ..HighlightStyle::default()
+    }
+}
+
+/// 項目の色: 背景だけを塗る（文字の色は本文のまま。空白で埋めた項目も、端が見える）
+fn field_style(tints: FieldTints, tint: FieldTint) -> HighlightStyle {
+    HighlightStyle {
+        background_color: Some(tints.of(tint)),
         ..HighlightStyle::default()
     }
 }
@@ -622,9 +701,55 @@ scope = "number"
         );
     }
 
+    /// 作り話の固定長のレコードの定義（幅 6。種類は 1 つ、項目は 2 つ）
+    const RECORDS: &str = r#"
+name = "Sample Records"
+extensions = ["smp"]
+
+[records]
+width = 6
+encoding = "Shift_JIS"
+
+[[records.kind]]
+name = "Line"
+fields = [
+  { name = "Kind", at = 1, len = 2, values = { "01" = "First" } },
+  { name = "Code", at = 3, len = 4 },
+]
+"#;
+
+    /// 組み込みの言語に、作り話の固定長のレコードの言語（[`RECORDS`]）を足した一覧
+    fn with_records() -> Languages {
+        let mut languages = Languages::builtin();
+        languages.add(LanguageDefinition::parse(RECORDS).unwrap());
+        languages
+    }
+
+    /// どの色も違う、項目の色
+    const TINTS: FieldTints = FieldTints {
+        even: Hsla {
+            h: 0.0,
+            s: 0.5,
+            l: 0.5,
+            a: 0.1,
+        },
+        odd: Hsla {
+            h: 0.5,
+            s: 0.5,
+            l: 0.5,
+            a: 0.2,
+        },
+        unknown_value: Hsla {
+            h: 0.1,
+            s: 0.5,
+            l: 0.5,
+            a: 0.3,
+        },
+    };
+
     #[test]
     fn editor_language_names_per_engine() {
-        let languages = Languages::builtin();
+        let languages = with_records();
         let name = |language: &str| editor_language(&languages.by_name(language).unwrap());
         assert_eq!(editor_language(&languages.plain()), "text");
         assert_eq!(name("Shell"), "bash");
@@ -632,37 +757,80 @@ scope = "number"
         assert_eq!(name("CSV"), "csv");
         assert_eq!(name("TSV"), "tsv");
         assert_eq!(name("Config"), "zz-rules:Config");
+        assert_eq!(name("Sample Records"), RECORDS_LANGUAGE);
         for language in languages.all() {
             let plugged = delimiter_for(&editor_language(language)).is_some()
-                || editor_language(language).starts_with(RULES_PREFIX);
+                || editor_language(language).starts_with(RULES_PREFIX)
+                || editor_language(language) == RECORDS_LANGUAGE;
             assert_eq!(plugs_in(language), plugged, "{}", language.name());
         }
     }
 
-    /// 色を付けないタブの名前は、プレーンテキストなら `text`、ほかは元の名前に `zz-plain:` を付けたもの。どれも
-    /// エディタコンポーネントの文法の一覧になく（Tree-sitter のハイライタも、括弧を補うときの解析も作られない）、
-    /// 差し込み口（[`factory`]）も色を付けない
+    /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの
+    #[test]
+    fn field_styles_paint_only_the_background() {
+        let cases = [
+            (FieldTint::Even, TINTS.even),
+            (FieldTint::Odd, TINTS.odd),
+            (FieldTint::UnknownValue, TINTS.unknown_value),
+        ];
+        for (tint, color) in cases {
+            assert_eq!(
+                field_style(TINTS, tint),
+                HighlightStyle {
+                    background_color: Some(color),
+                    ..HighlightStyle::default()
+                },
+                "{tint:?}"
+            );
+        }
+    }
+
+    /// ハイライトの作り方は、固定長のレコードの名前に、タブの言語の定義で項目の色を塗るハイライトを作る。タブの言語が
+    /// レコードの言語でなければ作らない（名前から言語の一覧を引き直さない）
+    #[test]
+    fn the_factory_paints_record_fields_with_the_tab_language() {
+        let languages = with_records();
+        let colors = ColumnColors::built_in(false);
+        let records = languages.by_name("Sample Records").unwrap();
+        let highlighter = factory(&colors, TINTS, &records)(RECORDS_LANGUAGE);
+        assert_eq!(
+            highlighter.map(|highlighter| highlighter.language()),
+            Some(SharedString::from(RECORDS_LANGUAGE))
+        );
+        let csv = languages.by_name("CSV").unwrap();
+        assert!(factory(&colors, TINTS, &csv)(RECORDS_LANGUAGE).is_none());
+        // 列の色は、タブの言語にかかわらず名前で作る
+        assert!(factory(&colors, TINTS, &records)("csv").is_some());
+    }
+
+    /// 色を付けないタブの名前は、プレーンテキストと固定長のレコードなら `text`、ほかは元の名前に `zz-plain:` を
+    /// 付けたもの。`zz-plain:` の名前はどれもエディタコンポーネントの文法の一覧になく（Tree-sitter のハイライタも、
+    /// 括弧を補うときの解析も作られない）、どの名前にも差し込み口（[`factory`]）は色を付けない
     #[test]
     fn unhighlighted_names_have_no_grammar() {
         register_grammars();
-        let languages = Languages::builtin();
+        let languages = with_records();
         let name = |language: &str| unhighlighted_language(&languages.by_name(language).unwrap());
         assert_eq!(unhighlighted_language(&languages.plain()), "text");
         assert_eq!(name("Rust"), "zz-plain:rust");
         assert_eq!(name("JSON"), PLAIN_JSON);
         assert_eq!(name("CSV"), "zz-plain:csv");
         assert_eq!(name("Config"), "zz-plain:zz-rules:Config");
-        let factory = factory(&ColumnColors::built_in(false));
+        assert_eq!(name("Sample Records"), "text");
         for language in languages
             .all()
             .iter()
             .filter(|language| !language.is_plain())
         {
+            let factory = factory(&ColumnColors::built_in(false), TINTS, language);
             let name = unhighlighted_language(language);
-            assert!(
-                LanguageRegistry::singleton().language(&name).is_none(),
-                "{name}"
-            );
+            if name != "text" {
+                assert!(
+                    LanguageRegistry::singleton().language(&name).is_none(),
+                    "{name}"
+                );
+            }
             assert!(factory(&name).is_none(), "{name}");
         }
     }

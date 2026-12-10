@@ -16,7 +16,7 @@ use zz_core::syntax::Language;
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
-use crate::highlight::{self, ColumnColors};
+use crate::highlight::{self, ColumnColors, FieldTints};
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
 pub(super) struct Applied {
@@ -34,6 +34,8 @@ pub(super) struct Applied {
     highlighter: String,
     /// 差し込んだハイライトの、列の色の決め手（配色・設定が変わったら差し込み直す）
     column_colors: ColumnColors,
+    /// 差し込んだハイライトの、固定長のレコードの項目の色（配色が変わったら差し込み直す）
+    field_tints: FieldTints,
     /// 読み直した中身（と JSON を置き直したもの）で全文を置き換えた直後に、エディタコンポーネントが新しい全文を
     /// 折り返していたか（古い順。置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を
     /// 確かめる）
@@ -47,6 +49,7 @@ impl Applied {
         config: &AppConfig,
         document: &Document,
         column_colors: ColumnColors,
+        field_tints: FieldTints,
     ) -> Self {
         Self {
             soft_wrap: document.soft_wraps(config),
@@ -56,6 +59,7 @@ impl Applied {
             language: document.language().clone(),
             highlighter: editor_language(document),
             column_colors,
+            field_tints,
             #[cfg(test)]
             reloads: Vec::new(),
         }
@@ -83,6 +87,12 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn column_colors(&self) -> &ColumnColors {
         &self.column_colors
+    }
+
+    /// 差し込んだ固定長のレコードの項目の色（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn field_tints(&self) -> FieldTints {
+        self.field_tints
     }
 
     /// 読み直した中身で置き換えた直後に、エディタコンポーネントが折り返していたか（古い順。テストで確かめる）
@@ -223,7 +233,8 @@ impl DocumentView {
 
     /// エディタコンポーネントのハイライトの言語を付帯情報に合わせる（名前を付けて保存したとき・
     /// 定義ファイルを読み直したときなど）。名前が同じでも、差し込む言語の定義が新しくなっていれば差し込み直す。
-    /// 列の色の決め手（配色の明るい / 暗い・設定の `theme.csv_palette`）が変わったときも、差し込む言語なら差し込み直す。
+    /// 列の色の決め手（配色の明るい / 暗い・設定の `theme.csv_palette`）か、固定長のレコードの項目の色（配色）が
+    /// 変わったときも、差し込む言語なら差し込み直す。
     ///
     /// Tree-sitter の文法の言語は、エディタコンポーネントに渡す名前（文法の名前）だけで色の付け方が決まる（文法と
     /// その問い合わせは起動のときに登録したまま変わらない）。名前が同じなら、定義を読み直しても（設定ファイルを
@@ -231,8 +242,9 @@ impl DocumentView {
     /// （256 KiB を超えるテキストは裏で作る。超えなくても描く前の 2 ms で作り終えなければ同じ）折りたたみの候補が
     /// 空になり、利用者が畳んだ所が消える（候補が戻っても畳んだ状態は戻らない）。全部のタブを解析し直す仕事も増える。
     ///
-    /// CSV / TSV やルールの言語にしたときはハイライトを差し込む。エディタコンポーネントの Tree-sitter のハイライトは
-    /// 外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない（開き直すと付く）。
+    /// CSV / TSV・ルール・固定長のレコードの言語にしたときはハイライトを差し込む。エディタコンポーネントの
+    /// Tree-sitter のハイライトは外から作り直せないので、差し込んだあとで Tree-sitter の言語にしたときは色が付かない
+    /// （開き直すと付く）。
     ///
     /// 色を付けないタブ（`:set nosyntax`・開いたときのテキストが大きい）は、言語にかかわらずプレーンテキストの名前を
     /// 渡す（`editor_language`）。色付けを選び直したら、名前が変わるので入れ直す
@@ -241,8 +253,11 @@ impl DocumentView {
         let plugs_in = plugs_in(&self.document);
         let name = editor_language(&self.document);
         let colors = ColumnColors::current(&self.config, cx);
-        // 差し込まない言語では列の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の色が消える）
-        let same_colors = !plugs_in || colors == self.applied.column_colors;
+        let tints = FieldTints::current(cx);
+        // 差し込まない言語では列の色・項目の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の
+        // 色が消える）
+        let same_colors = !plugs_in
+            || (colors == self.applied.column_colors && tints == self.applied.field_tints);
         // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
         let renamed = name != self.applied.highlighter;
         if language.same_definition(&self.applied.language) && !renamed && same_colors {
@@ -255,14 +270,14 @@ impl DocumentView {
             .machine
             .set_settings(vim_settings(&self.config, &self.document));
         // 差し込まない言語（文法・plain text）で名前が同じなら、エディタコンポーネントの色の付け方は変わらない。
-        // 差し込む言語（列の色・ルール）は、色やルールが変わったかもしれないので作り直す（折りたたみの候補を
-        // 作らないので、畳んだ所はない）
+        // 差し込む言語（列の色・ルール・項目の色）は、色やルールが変わったかもしれないので作り直す
+        // （折りたたみの候補を作らないので、畳んだ所はない）
         if !renamed && !plugs_in {
             return;
         }
         self.editor.update(cx, |state, cx| {
             if plugs_in {
-                state.set_highlighter_factory(highlight::factory(&colors), cx);
+                state.set_highlighter_factory(highlight::factory(&colors, tints, language), cx);
             }
             state.set_highlighter(name, cx);
             // 名前が変わったら、前の言語の折りたたみの候補を消す（畳んでいた所も開く）。エディタコンポーネントは、
@@ -274,6 +289,7 @@ impl DocumentView {
         });
         if plugs_in {
             self.applied.column_colors = colors;
+            self.applied.field_tints = tints;
         }
     }
 
