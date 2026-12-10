@@ -24,7 +24,8 @@
 //! - 終了コード: 0 = 戻りなし／1 = 戻りあり／2 = 測れなかった（ビルドの失敗・場面が落ちた・基準がない・基準と比べられない）
 //!
 //! `--selftest` は、場面 `selftest` を 3 回流して基準にし、同じ場面を、入力だけ 4 倍の大きさにして 3 回流して比べ
-//! （戻りが 1 つ以上出るはず）、続けて元の入力でもう 3 回流して比べる（戻りは 0 のはず）。どちらかが外れたら失敗。
+//! （時間の戻りが 1 つ以上出るはず。メモリーの戻りは数えない）、続けて元の入力でもう 3 回流して比べる（戻りは 0 の
+//! はず）。どちらかが外れたら失敗。
 //! 製品を遅くする口は作らず、入力を大きくして確実に遅くする。
 //!
 //! 言うのは「同じ測り方での基準との比」だけ（場面の再生は裏の仕事も同じスレッドで流すなど、実物の速さとは違う）。
@@ -670,9 +671,7 @@ fn selftest(options: &Options) -> Result<u8, String> {
     };
     let thresholds = Thresholds::default();
     let judge = |baseline: &Table, now: &Table| {
-        table::compare(baseline, now, &thresholds)
-            .map(|findings| Summary::of(&findings))
-            .map_err(|incomparable| incomparable.to_string())
+        table::compare(baseline, now, &thresholds).map_err(|incomparable| incomparable.to_string())
     };
     println!("selftest 1/3: the baseline");
     let baseline = measure(&generated)?;
@@ -680,23 +679,35 @@ fn selftest(options: &Options) -> Result<u8, String> {
     let slowed = judge(&baseline, &measure(&slow_inputs)?)?;
     println!("selftest 3/3: the first input again");
     let same = judge(&baseline, &measure(&generated)?)?;
-    let caught = slowed.regressions > 0;
+    let slowed_time = time_regressions(&slowed);
+    let (slowed, same) = (Summary::of(&slowed), Summary::of(&same));
+    let caught = slowed_time > 0;
     let quiet = same.regressions == 0;
     println!(
-        "perf selftest: larger input -> {} regression(s), {} suspect(s) ({}); same input -> {} regression(s), \
-         {} suspect(s) ({})",
+        "perf selftest: larger input -> {} time regression(s) ({} in all), {} suspect(s) ({}); same input -> \
+         {} regression(s), {} suspect(s) ({})",
+        slowed_time,
         slowed.regressions,
         slowed.suspects,
         if caught {
             "ok"
         } else {
-            "FAIL: expected at least 1"
+            "FAIL: expected at least 1 time regression"
         },
         same.regressions,
         same.suspects,
         if quiet { "ok" } else { "FAIL: expected 0" },
     );
     Ok(u8::from(!(caught && quiet)))
+}
+
+/// 時間の値の戻りの数。`--selftest` が「遅くなった」と言えたかは、これで見る（入力を大きくするとメモリーも増える
+/// ので、メモリーの戻りまで数えると、時間の境目が効いていなくても通ってしまう）
+fn time_regressions(findings: &[Finding]) -> usize {
+    findings
+        .iter()
+        .filter(|finding| finding.kind == Kind::Time && finding.verdict == Verdict::Regression)
+        .count()
 }
 
 /// 測って、表と 1 枚を書き、（`--table` があれば）基準と比べる。終了コードを返す
@@ -1431,6 +1442,38 @@ mod tests {
             ..header_for_test()
         };
         assert!(!stops(None, &later, Scope::All));
+    }
+
+    /// `--selftest` が「遅くなった」と言えたかは、時間の戻りで見る。時間の境目が効かなくなると（ここでは倍率を
+    /// ゆるめて作る）、メモリーの戻りが残っていても、時間の戻りは 0 になり、selftest は落ちる
+    #[test]
+    fn the_selftest_counts_only_time_regressions() {
+        let of = |scale: u64| Table {
+            header: header_for_test(),
+            rows: [
+                ("substitute", table::Kind::Time),
+                ("rss_peak", table::Kind::Mem),
+            ]
+            .into_iter()
+            .filter_map(|(metric, kind)| {
+                let value = 100_000 * scale;
+                table::Row::from_samples("selftest", metric, kind, &[value, value, value], false)
+            })
+            .collect(),
+        };
+        let (baseline, slowed) = (of(1), of(4));
+        let findings = table::compare(&baseline, &slowed, &Thresholds::default()).unwrap();
+        assert_eq!(time_regressions(&findings), 1);
+        let loose = Thresholds {
+            time: table::Limit {
+                ratio_percent: 1_000,
+                floor: 10_000,
+            },
+            ..Thresholds::default()
+        };
+        let findings = table::compare(&baseline, &slowed, &loose).unwrap();
+        assert_eq!(Summary::of(&findings).regressions, 1);
+        assert_eq!(time_regressions(&findings), 0);
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す
