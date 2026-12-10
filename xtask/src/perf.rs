@@ -4,6 +4,7 @@
 //! cargo xtask perf                              # 全部の場面を 5 回流し、target/perf/ に表と 1 枚を書く（比べない）
 //! cargo xtask perf --table <フォルダ>             # 流したあと <フォルダ>/baseline.tsv と比べ、履歴と 1 枚を <フォルダ> に書く
 //! cargo xtask perf --table <フォルダ> --accept --reason <わけ>  # 比べたうえで、今の値を新しい基準にする（わけを履歴に残す）
+//!                                               # （場面を選んだときは、その場面の行だけを置き換える）
 //! cargo xtask perf --runs 3 text-10m            # 回数と、場面を選ぶ
 //! cargo xtask perf --debug …                    # 最適化なしのビルドで流す（release の基準とは比べられない）
 //! cargo xtask perf --dir <フォルダ> …             # scenes/perf/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
@@ -56,6 +57,9 @@ pub const USAGE: &str = "usage: cargo xtask perf [--runs <n>] [--table <folder> 
 
 /// 測れなかったときの終了コード
 const NOT_MEASURED: u8 = 2;
+
+/// 基準の置き場の、基準の表のファイルの名前
+const BASELINE: &str = "baseline.tsv";
 
 /// 既定の回数
 const DEFAULT_RUNS: u32 = 5;
@@ -194,6 +198,15 @@ impl Options {
             ));
         }
         Ok(options)
+    }
+
+    /// どの場面を流すか
+    fn scope(&self) -> Scope {
+        if self.names.is_empty() {
+            Scope::All
+        } else {
+            Scope::Chosen
+        }
     }
 
     fn profile(&self) -> Profile {
@@ -705,10 +718,7 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
         rows: measured.rows(&cases),
     };
 
-    let baseline_file = options
-        .keep
-        .as_ref()
-        .map(|keep| keep.dir.join("baseline.tsv"));
+    let baseline_file = options.keep.as_ref().map(|keep| keep.dir.join(BASELINE));
     let baseline = match &baseline_file {
         Some(path) if path.exists() => Some(table::read_file(path).map_err(|e| e.to_string())?),
         _ => None,
@@ -745,21 +755,26 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
     write(&target.join("perf").join("last.tsv"), &rendered)?;
     write(&report_file, &report)?;
 
-    let mut code = Summary::of(&findings).exit_code();
-    if !measured.failed.is_empty() {
-        code = NOT_MEASURED;
-    }
-    if let Some(kept) = &options.keep {
-        let outcome = Outcome {
-            now: &now,
-            rendered: &rendered,
-            report: &report,
-            all_measured: measured.failed.is_empty(),
-            has_baseline: baseline.is_some(),
-            incomparable: incomparable.as_ref(),
-        };
-        code = keep(kept, &outcome, code)?;
-    }
+    let code = match &options.keep {
+        None => exit_code(&findings, &measured.failed),
+        Some(keep) => {
+            let against = match (&baseline, &incomparable) {
+                (None, _) => Against::Nothing,
+                (Some(baseline), None) => Against::Compared(baseline),
+                (Some(baseline), Some(why)) => Against::Incomparable(baseline, why),
+            };
+            let run = Run {
+                now: &now,
+                against,
+                scope: options.scope(),
+                findings: &findings,
+                failed: &measured.failed,
+            };
+            let settled = settle(keep, &run);
+            record(keep, &now, &rendered, &report, &settled)?;
+            settled.code
+        }
+    };
     println!(
         "{} -> {}",
         Summary::of(&findings).line(runs, elapsed_secs),
@@ -797,51 +812,142 @@ fn judge(
     table::compare(baseline, now, &thresholds)
 }
 
-/// 基準の置き場に残すもの
-struct Outcome<'a> {
-    now: &'a Table,
-    /// 今の表の文
-    rendered: &'a str,
-    /// 1 枚の文
-    report: &'a str,
-    /// 全部の場面を測れたか
-    all_measured: bool,
-    /// 基準があったか
-    has_baseline: bool,
-    incomparable: Option<&'a table::Incomparable>,
+/// どの場面を流したか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// 全部（名前を選ばなかった）。基準にするときは、基準をまるごと置き換える（なくなった場面の行も消える）
+    All,
+    /// 名前を選んだ場面だけ。基準にするときは、流した場面の行だけを置き換え、ほかの場面の行は残す
+    Chosen,
 }
 
-/// 基準の置き場 `dir` に、今の表・1 枚・履歴を書き、`--accept` なら基準を置き換える。終了コード（`code` から、
-/// 比べられなかった・基準がないときは 2 に、基準にしたら 0 に）を返す
-fn keep(keep: &Keep, outcome: &Outcome<'_>, code: u8) -> Result<u8, String> {
-    let dir = &keep.dir;
-    let history = dir.join("history.tsv");
-    write(&dir.join("last.tsv"), outcome.rendered)?;
-    write(&dir.join("last.md"), outcome.report)?;
-    append_history(&history, &table::history_rows(outcome.now))?;
-    let mut code = code;
-    if let Some(incomparable) = outcome.incomparable {
-        println!("perf: {incomparable}");
+/// 基準と比べた様子（基準の置き場を渡したとき）
+#[derive(Debug, Clone, Copy)]
+enum Against<'a> {
+    /// 置き場に基準がない
+    Nothing,
+    /// 比べた
+    Compared(&'a Table),
+    /// 頭の行が違って比べられなかった
+    Incomparable(&'a Table, &'a table::Incomparable),
+}
+
+/// 流して比べた結果（[`settle`] に渡すもの）
+struct Run<'a> {
+    /// 今の表
+    now: &'a Table,
+    against: Against<'a>,
+    scope: Scope,
+    findings: &'a [Finding],
+    /// 測れなかった場面
+    failed: &'a [NotMeasured],
+}
+
+/// 基準の置き場について決めたこと
+#[derive(Debug, PartialEq, Eq)]
+struct Settled {
+    /// 終了コード
+    code: u8,
+    /// 置き換える基準（置き換えないなら `None`）
+    baseline: Option<Table>,
+    /// 標準出力に出す行（頭に `perf: ` を付けて出す）
+    notes: Vec<String>,
+}
+
+/// 流した結果の終了コード: 測れなかった場面があれば 2、なければ戻りがあれば 1、なければ 0（疑いだけなら 0）
+fn exit_code(findings: &[Finding], failed: &[NotMeasured]) -> u8 {
+    if failed.is_empty() {
+        Summary::of(findings).exit_code()
+    } else {
+        NOT_MEASURED
+    }
+}
+
+/// 基準の置き場について決める（値を受けて値を返すだけ。書くのは [`record`]）。終了コードは [`exit_code`] から、
+/// 比べられなかった・基準がないときは 2 に、基準にしたら 0 にする。基準にするのは全部の場面を測れたときだけ。
+/// 場面を選んで流したときは、流した場面の行だけを置き換える（比べられない基準とは混ぜずに断る）
+fn settle(keep: &Keep, run: &Run<'_>) -> Settled {
+    let mut code = exit_code(run.findings, run.failed);
+    let mut notes = Vec::new();
+    if let Against::Incomparable(_, why) = run.against {
+        notes.push(why.to_string());
         code = NOT_MEASURED;
     }
-    if let Some(reason) = &keep.accept {
-        if outcome.all_measured {
-            write(&dir.join("baseline.tsv"), outcome.rendered)?;
-            let note = table::accepted_note(&outcome.now.header, reason);
-            append_history(&history, &note)?;
-            println!("perf: accepted as the baseline in {}", dir.display());
-            code = 0;
-        } else {
-            println!("perf: not accepted (some scenes were not measured)");
+    let dir = keep.dir.display();
+    if keep.accept.is_none() {
+        if matches!(run.against, Against::Nothing) {
+            notes.push(format!(
+                "no baseline in {dir} (run with --accept --reason <text> to make one)"
+            ));
+            code = NOT_MEASURED;
         }
-    } else if !outcome.has_baseline {
-        println!(
-            "perf: no baseline in {} (run with --accept --reason <text> to make one)",
-            dir.display()
-        );
-        code = NOT_MEASURED;
+        return Settled {
+            code,
+            baseline: None,
+            notes,
+        };
     }
-    Ok(code)
+    if !run.failed.is_empty() {
+        notes.push("not accepted (some scenes were not measured)".to_string());
+        return Settled {
+            code,
+            baseline: None,
+            notes,
+        };
+    }
+    let accepted = match (run.against, run.scope) {
+        (Against::Compared(old) | Against::Incomparable(old, _), Scope::Chosen) => {
+            table::with_cases_replaced(old, run.now)
+        }
+        _ => Ok(run.now.clone()),
+    };
+    let Ok(baseline) = accepted else {
+        notes.push(
+            "not accepted: only the chosen scenes were measured, and the rest of the baseline is not \
+             comparable with them (accept all scenes to replace it)"
+                .to_string(),
+        );
+        return Settled {
+            code: NOT_MEASURED,
+            baseline: None,
+            notes,
+        };
+    };
+    notes.push(match run.scope {
+        Scope::All => format!("accepted as the baseline in {dir}"),
+        Scope::Chosen => format!(
+            "accepted the chosen scenes into the baseline in {dir} (the other scenes keep their values)"
+        ),
+    });
+    Settled {
+        code: 0,
+        baseline: Some(baseline),
+        notes,
+    }
+}
+
+/// 基準の置き場に、今の表・1 枚・履歴を書き、決めたとおりに基準を置き換え（履歴に、いつ・どの commit で・なぜを
+/// 残す）、決めたことを出す
+fn record(
+    keep: &Keep,
+    now: &Table,
+    rendered: &str,
+    report: &str,
+    settled: &Settled,
+) -> Result<(), String> {
+    let history = keep.dir.join("history.tsv");
+    write(&keep.dir.join("last.tsv"), rendered)?;
+    write(&keep.dir.join("last.md"), report)?;
+    append_history(&history, &table::history_rows(now))?;
+    if let (Some(baseline), Some(reason)) = (&settled.baseline, &keep.accept) {
+        let text = baseline.render().map_err(|problem| problem.to_string())?;
+        write(&keep.dir.join(BASELINE), &text)?;
+        append_history(&history, &table::accepted_note(&now.header, reason))?;
+    }
+    for note in &settled.notes {
+        println!("perf: {note}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1015,6 +1121,133 @@ mod tests {
         assert_eq!(inputs.len(), 1);
         assert_eq!(inputs[0].kind(), slow.kind());
         assert_eq!(inputs[0].bytes() * 4, slow.bytes());
+    }
+
+    /// 表の頭の行（作り話）
+    fn header_for_test() -> Header {
+        Header {
+            commit: "abc1234".to_string(),
+            date: "2000-01-02".to_string(),
+            runs: 5,
+            input_version: "v1".to_string(),
+            os: "linux".to_string(),
+            build: "release".to_string(),
+            renderer: "-".to_string(),
+        }
+    }
+
+    /// 場面ごとに `open` の値を 1 つ持つ表（値は作った数）
+    fn table_of(cases: &[(&str, u64)]) -> Table {
+        Table {
+            header: header_for_test(),
+            rows: cases
+                .iter()
+                .filter_map(|(case, micros)| {
+                    table::Row::from_samples(case, "open", table::Kind::Time, &[*micros], false)
+                })
+                .collect(),
+        }
+    }
+
+    /// 終了コードと、基準を置き換えるかの分かれ道。場面を選んで基準にしたときは、流さなかった場面の行が残る
+    #[test]
+    fn the_exit_code_and_the_new_baseline_after_a_run() {
+        let old = table_of(&[("a", 100_000), ("b", 200_000), ("c", 300_000)]);
+        let now = table_of(&[("a", 110_000), ("b", 190_000), ("c", 310_000)]);
+        let only_b = table_of(&[("b", 150_000)]);
+        let debug = Table {
+            header: Header {
+                build: "debug".to_string(),
+                ..header_for_test()
+            },
+            ..old.clone()
+        };
+        let why = table::comparable(&debug.header, &now.header).unwrap_err();
+        let regressed = [Finding {
+            case: "a".to_string(),
+            metric: "open".to_string(),
+            kind: table::Kind::Time,
+            verdict: Verdict::Regression,
+            baseline: None,
+            now: None,
+        }];
+        let failed = [NotMeasured {
+            case: "b".to_string(),
+            detail: "zz did not finish in 360 s".to_string(),
+        }];
+        let settled = |accept: Option<&str>,
+                       against: Against<'_>,
+                       scope: Scope,
+                       now: &Table,
+                       findings: &[Finding],
+                       failed: &[NotMeasured]| {
+            let keep = Keep {
+                dir: PathBuf::from("table"),
+                accept: accept.map(str::to_string),
+            };
+            let run = Run {
+                now,
+                against,
+                scope,
+                findings,
+                failed,
+            };
+            let settled = settle(&keep, &run);
+            (settled.code, settled.baseline)
+        };
+        let (compared, nothing) = (Against::Compared(&old), Against::Nothing);
+        let incomparable = Against::Incomparable(&debug, &why);
+        let reason = Some("first baseline");
+        let all = Scope::All;
+        // 比べるだけ: 戻りがあれば 1、測れなかった場面・基準がない・比べられないなら 2
+        assert_eq!(settled(None, compared, all, &now, &[], &[]), (0, None));
+        assert_eq!(
+            settled(None, compared, all, &now, &regressed, &[]),
+            (1, None)
+        );
+        assert_eq!(
+            settled(None, compared, all, &now, &regressed, &failed),
+            (2, None)
+        );
+        assert_eq!(settled(None, nothing, all, &now, &[], &[]), (2, None));
+        assert_eq!(settled(None, incomparable, all, &now, &[], &[]), (2, None));
+        let chosen = Scope::Chosen;
+        assert_eq!(
+            settled(None, compared, chosen, &only_b, &[], &[]),
+            (0, None)
+        );
+        // 基準にする: 全部の場面を測れたときだけ。戻りがあっても、比べられない基準でも、まるごと置き換えて 0
+        let whole = Some(now.clone());
+        assert_eq!(
+            settled(reason, nothing, all, &now, &[], &[]),
+            (0, whole.clone())
+        );
+        assert_eq!(
+            settled(reason, compared, all, &now, &regressed, &[]),
+            (0, whole.clone())
+        );
+        assert_eq!(
+            settled(reason, incomparable, all, &now, &[], &[]),
+            (0, whole)
+        );
+        assert_eq!(
+            settled(reason, compared, all, &now, &[], &failed),
+            (2, None)
+        );
+        // 場面を選んで基準にする: 流した場面の行だけを置き換え、ほかの場面の行は残す。比べられない基準とは混ぜない
+        let merged = table_of(&[("a", 100_000), ("b", 150_000), ("c", 300_000)]);
+        assert_eq!(
+            settled(reason, compared, chosen, &only_b, &[], &[]),
+            (0, Some(merged))
+        );
+        assert_eq!(
+            settled(reason, nothing, chosen, &only_b, &[], &[]),
+            (0, Some(only_b.clone()))
+        );
+        assert_eq!(
+            settled(reason, incomparable, chosen, &only_b, &[], &[]),
+            (2, None)
+        );
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す

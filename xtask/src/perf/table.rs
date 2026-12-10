@@ -673,17 +673,7 @@ pub fn compare(
     now: &Table,
     thresholds: &Thresholds,
 ) -> Result<Vec<Finding>, Incomparable> {
-    let differences: Vec<_> = baseline
-        .header
-        .comparable_fields()
-        .into_iter()
-        .zip(now.header.comparable_fields())
-        .filter(|((_, old), (_, new))| old != new)
-        .map(|((key, old), (_, new))| (key, old.to_string(), new.to_string()))
-        .collect();
-    if !differences.is_empty() {
-        return Err(Incomparable { differences });
-    }
+    comparable(&baseline.header, &now.header)?;
     let (old, new) = (baseline.by_key(), now.by_key());
     let keys: BTreeSet<Key<'_>> = old.keys().chain(new.keys()).copied().collect();
     let mut findings = Vec::new();
@@ -710,6 +700,56 @@ pub fn compare(
         });
     }
     Ok(findings)
+}
+
+/// 2 つの頭の行の表を比べられるか（`gen`・`os`・`build`・`renderer` が同じか）。違えば、違った項目
+pub fn comparable(baseline: &Header, now: &Header) -> Result<(), Incomparable> {
+    let differences: Vec<_> = baseline
+        .comparable_fields()
+        .into_iter()
+        .zip(now.comparable_fields())
+        .filter(|((_, old), (_, new))| old != new)
+        .map(|((key, old), (_, new))| (key, old.to_string(), new.to_string()))
+        .collect();
+    if differences.is_empty() {
+        Ok(())
+    } else {
+        Err(Incomparable { differences })
+    }
+}
+
+/// 基準 `baseline` のうち、`now` に行のある場面を、まるごと `now` の行に置き換えた表（場面を選んで流した値を
+/// 基準にするとき。流さなかった場面の行は基準のまま残す）。場面は基準の順に並べ、基準にない場面は終わりに足す。
+/// 頭の行は `now` のもの。比べられない表どうしは混ぜない
+pub fn with_cases_replaced(baseline: &Table, now: &Table) -> Result<Table, Incomparable> {
+    comparable(&baseline.header, &now.header)?;
+    let measured: BTreeSet<&str> = now.rows.iter().map(|row| row.case.as_str()).collect();
+    let mut seen = BTreeSet::new();
+    let cases: Vec<&str> = baseline
+        .rows
+        .iter()
+        .chain(&now.rows)
+        .map(|row| row.case.as_str())
+        .filter(|case| seen.insert(*case))
+        .collect();
+    let rows = cases
+        .into_iter()
+        .flat_map(|case| {
+            let from = if measured.contains(case) {
+                now
+            } else {
+                baseline
+            };
+            from.rows
+                .iter()
+                .filter(move |row| row.case == case)
+                .cloned()
+        })
+        .collect();
+    Ok(Table {
+        header: now.header.clone(),
+        rows,
+    })
 }
 
 /// 1 つの値の判定（基準にも今にもある値）
@@ -1370,6 +1410,41 @@ mod tests {
             change(&mut new.header);
             assert!(compare(&old, &new, &Thresholds::default()).is_err());
         }
+    }
+
+    /// 場面を選んで基準にするとき: 今の表に行のある場面は、その場面の行をまるごと今の行にし（今にない値は消える）、
+    /// ほかの場面の行は基準のまま残す。並びは基準の順で、基準にない場面は終わり。頭の行は今の表のもの
+    #[test]
+    fn chosen_cases_replace_only_their_own_rows() {
+        let old = table(vec![
+            row("a", "open", Kind::Time, flat(100)),
+            row("b", "open", Kind::Time, flat(200)),
+            row("b", "gone", Kind::Time, flat(250)),
+            row("c", "open", Kind::Time, flat(300)),
+        ]);
+        let mut now = table(vec![
+            row("d", "open", Kind::Time, flat(400)),
+            row("b", "open", Kind::Time, flat(150)),
+            row("b", "vim.key", Kind::Span, flat(50)),
+        ]);
+        now.header.commit = "def5678".to_string();
+        let merged = with_cases_replaced(&old, &now).unwrap();
+        assert_eq!(merged.header, now.header);
+        assert_eq!(
+            merged.rows,
+            [
+                row("a", "open", Kind::Time, flat(100)),
+                row("b", "open", Kind::Time, flat(150)),
+                row("b", "vim.key", Kind::Span, flat(50)),
+                row("c", "open", Kind::Time, flat(300)),
+                row("d", "open", Kind::Time, flat(400)),
+            ]
+        );
+        // 書いて読める（同じ値の行が 2 つにならない）
+        assert_eq!(Table::parse(&merged.render().unwrap()).unwrap(), merged);
+        // 比べられない表どうしは混ぜない
+        now.header.build = "debug".to_string();
+        assert!(with_cases_replaced(&old, &now).is_err());
     }
 
     /// 境目は引数で変えられる（番人の番人: 倍率を大きくすると、同じ値が戻りでなくなる）
