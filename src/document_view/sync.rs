@@ -10,6 +10,7 @@ use zz_core::app::change_marks::{ChangeMarksEvent, FileKind};
 use zz_core::app::document::{
     Access, Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight,
 };
+use zz_core::app::records::FieldMasking;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 use zz_core::text::{TextSource as _, line_end};
@@ -21,6 +22,10 @@ use crate::highlight::{self, ColumnColors, FieldTints};
 use crate::rope_text::RopeText;
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "入れた値をそれぞれ写して覚えるだけで、組み合わせで状態を表さない"
+)]
 pub(super) struct Applied {
     /// 折り返すかどうか
     soft_wrap: bool,
@@ -38,6 +43,10 @@ pub(super) struct Applied {
     column_colors: ColumnColors,
     /// 差し込んだハイライトの、固定長のレコードの項目の色（配色が変わったら差し込み直す）
     field_tints: FieldTints,
+    /// 項目の伏せ字（切り替えたら差し込み直す）
+    field_masking: FieldMasking,
+    /// 差し込んだハイライトが項目の色を塗るか（色付けを切っても、伏せるなら差し込む）
+    tinted: bool,
     /// 読み直した中身（と JSON を置き直したもの）で全文を置き換えた直後に、エディタコンポーネントが新しい全文を
     /// 折り返していたか（古い順。置き換えたあとの見た目は折り返しを切る順によらないので、テストで置き換えの途中を
     /// 確かめる）
@@ -46,6 +55,13 @@ pub(super) struct Applied {
 }
 
 impl Applied {
+    /// 伏せる項目の字を消すハイライタを、エディタコンポーネントに差し込むよう頼んであるか（zz が最後に頼んだもの。
+    /// 上流が本当にそれで描いたかは、外から読めない）。頼んでいなければ、伏せている間は本文の全部を帯で覆う
+    pub(super) fn fade_is_plugged(&self) -> bool {
+        self.highlighter == highlight::RECORDS_LANGUAGE
+            && self.field_masking == FieldMasking::Masked
+    }
+
     /// `editor::new_state` がエディタコンポーネントを作るときに渡した値
     pub(super) fn new(
         config: &AppConfig,
@@ -62,6 +78,8 @@ impl Applied {
             highlighter: editor_language(document),
             column_colors,
             field_tints,
+            field_masking: document.field_masking(),
+            tinted: document.highlights(),
             #[cfg(test)]
             reloads: Vec::new(),
         }
@@ -95,6 +113,18 @@ impl Applied {
     #[cfg(test)]
     pub(super) fn field_tints(&self) -> FieldTints {
         self.field_tints
+    }
+
+    /// 差し込んだハイライトの、項目の伏せ字（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn field_masking(&self) -> FieldMasking {
+        self.field_masking
+    }
+
+    /// 差し込んだハイライトが項目の色を塗るか（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn tinted(&self) -> bool {
+        self.tinted
     }
 
     /// 読み直した中身で置き換えた直後に、エディタコンポーネントが折り返していたか（古い順。テストで確かめる）
@@ -275,10 +305,15 @@ impl DocumentView {
         let name = editor_language(&self.document);
         let colors = ColumnColors::current(&self.config, cx);
         let tints = FieldTints::current(cx);
+        let masking = self.document.field_masking();
+        let tinted = self.document.highlights();
         // 差し込まない言語では列の色・項目の色を使わないので、色が変わっても作り直さない（差し込むと Tree-sitter の
         // 色が消える）
         let same_colors = !plugs_in
-            || (colors == self.applied.column_colors && tints == self.applied.field_tints);
+            || (colors == self.applied.column_colors
+                && tints == self.applied.field_tints
+                && masking == self.applied.field_masking
+                && tinted == self.applied.tinted);
         // エディタコンポーネントの言語の名前が変わるか（定義を読み直しただけ・列の色が変わっただけなら同じ名前）
         let renamed = name != self.applied.highlighter;
         if language.same_definition(&self.applied.language) && !renamed && same_colors {
@@ -286,6 +321,17 @@ impl DocumentView {
         }
         self.applied.language = language.clone();
         self.applied.highlighter.clone_from(&name);
+        if std::mem::replace(&mut self.applied.field_masking, masking) != masking {
+            log::debug!("records.masking on={}", masking == FieldMasking::Masked);
+        }
+        // 言語・定義・伏せ字が変わると、伏せている所が変わる。不可視文字の枠を置き直す
+        let view = cx.entity().downgrade();
+        self.invisibles.masks_changed(
+            self.document.masks_fields(),
+            view,
+            &self.config.invisibles,
+            cx,
+        );
         // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
         self.vim
             .machine
@@ -298,7 +344,10 @@ impl DocumentView {
         }
         self.editor.update(cx, |state, cx| {
             if plugs_in {
-                state.set_highlighter_factory(highlight::factory(&colors, tints, language), cx);
+                state.set_highlighter_factory(
+                    highlight::factory(&colors, tints, masking, tinted, language),
+                    cx,
+                );
             }
             state.set_highlighter(name, cx);
             // 名前が変わったら、前の言語の折りたたみの候補を消す（畳んでいた所も開く）。エディタコンポーネントは、
@@ -311,6 +360,7 @@ impl DocumentView {
         if plugs_in {
             self.applied.column_colors = colors;
             self.applied.field_tints = tints;
+            self.applied.tinted = tinted;
         }
     }
 

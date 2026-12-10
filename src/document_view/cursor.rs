@@ -64,6 +64,9 @@ pub(super) struct Blink {
     since: Instant,
     /// カーソルを次に描き直すタイマー（点滅の切り替わる時刻と、捨てると止まる処理）
     timer: Option<(Instant, Task<()>)>,
+    /// 最後に描いたブロックの中の字（描かなければ `None`。テストで見る）
+    #[cfg(test)]
+    glyph: Option<String>,
 }
 
 impl Blink {
@@ -73,12 +76,20 @@ impl Blink {
             drawn: None,
             since: now,
             timer: None,
+            #[cfg(test)]
+            glyph: None,
         }
     }
 
     /// 最後に描いたものを忘れる（次に合わせるとき、点滅を始めから数え直す）
     pub(super) fn forget(&mut self) {
         self.drawn = None;
+    }
+
+    /// 最後に描いたブロックの中の字（テストが読む）
+    #[cfg(test)]
+    pub(super) fn glyph(&self) -> Option<&str> {
+        self.glyph.as_deref()
     }
 
     /// 点滅を数え始めた時（テストが読む）
@@ -243,8 +254,11 @@ impl DocumentView {
             let under = text.slice(offset..next).to_string();
             (next, under)
         };
-        // ブロックの中に背景色で描く文字（空白や改行は描かない）
-        let glyph = (look == Look::Block && under.chars().any(|c| !c.is_whitespace())).then(|| {
+        // ブロックの中に背景色で描く文字（空白や改行は描かない。伏せている所の字も描かない）
+        let glyph = (look == Look::Block
+            && under.chars().any(|c| !c.is_whitespace())
+            && !self.records.is_masked_at(offset, &self.document, cx))
+        .then(|| {
             shape(
                 window,
                 &under,
@@ -252,6 +266,10 @@ impl DocumentView {
                 cx,
             )
         });
+        #[cfg(test)]
+        {
+            self.cursor.glyph = glyph.as_ref().map(|_| under.clone());
+        }
         let space = shape(window, " ", color, cx).width;
         let state = self.editor.clone();
         let memo = self.match_marks.layout().clone();

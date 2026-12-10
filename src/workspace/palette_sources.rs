@@ -37,7 +37,8 @@ const PREVIEW_BYTES: u64 = 64 * 1024;
 /// 同じフォルダから拾うファイルの数の上限（大きなフォルダで固まらないように）
 const DIRECTORY_LIMIT: usize = 2000;
 
-/// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭
+/// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭。機微なタブと、機微な
+/// 定義に当たるパスは、中身を出さない（素の本文には、伏せる項目の値も出る）
 struct FilePreviews {
     host: Arc<dyn Host>,
     tabs: HashMap<TabId, TabText>,
@@ -45,9 +46,19 @@ struct FilePreviews {
 
 impl PreviewSource for FilePreviews {
     fn preview(&self, candidate: &Candidate, cx: &App) -> Option<Preview> {
+        if candidate
+            .path
+            .as_deref()
+            .is_some_and(|path| crate::languages::detect_path(path).is_sensitive())
+        {
+            return None;
+        }
         match (&candidate.source, &candidate.path) {
             (Source::Tab(id), _) if self.tabs.contains_key(id) => match self.tabs.get(id)? {
-                TabText::View(view) => Some(go_to_file::preview_text(&view.read(cx).text(cx))),
+                TabText::View(view) => {
+                    let view = view.read(cx);
+                    (!view.is_sensitive()).then(|| go_to_file::preview_text(&view.text(cx)))
+                }
                 TabText::FromSession(text) => Some(go_to_file::preview_text(text)),
             },
             // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）

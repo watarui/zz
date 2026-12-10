@@ -50,7 +50,7 @@ fn draws_blank_marks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) ->
     cx.update(|window, cx| {
         let view = view.read(cx);
         view.invisibles
-            .render_blank_marks(&view.editor, &view.config.invisibles, window, cx)
+            .render_blank_marks(&view.editor, &view.config.invisibles, None, window, cx)
             .is_some()
     })
 }
@@ -63,7 +63,7 @@ fn cells(
 ) -> Option<Vec<BlankCell>> {
     cx.update(|window, cx| {
         let space = shape(window, " ", gpui_kit::Hsla::default(), cx).width;
-        blank_cells(view.read(cx).editor.read(cx), &[blank], space)
+        blank_cells(view.read(cx).editor.read(cx), &[blank], space, |_| false)
     })
 }
 

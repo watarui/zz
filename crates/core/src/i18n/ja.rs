@@ -1334,6 +1334,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Mask sensitive record fields (nomask to show them)",
         "レコードの伏せる項目を伏せる（nomask で見せる）",
     ),
+    ("Masked fields shown", "伏せる項目を表示中"),
     (
         "Masks the sensitive fields of fixed-width records in the tab (on when a tab opens)",
         "このタブの固定長のレコードの伏せる項目を伏せる（タブを開いたときは伏せている）",

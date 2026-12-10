@@ -390,18 +390,20 @@ pub(super) fn indent_guides(language: &Language) -> bool {
 
 /// エディタコンポーネントに渡す言語の名前。色を付けないタブ（[`Document::highlights`]。開いたときのテキストが
 /// 大きい・`:set nosyntax`）は文法の一覧にない名前にする（[`highlight::unhighlighted_language`]。ハイライタを
-/// 作らず、折りたたみの候補もない。括弧の補完と字下げは元の言語のまま）
+/// 作らず、折りたたみの候補もない。括弧の補完と字下げは元の言語のまま）。項目を伏せているタブは、色を付けなくても
+/// 言語の名前のまま（伏せる項目の字を消すハイライトを差し込む）
 pub(super) fn editor_language(document: &Document) -> String {
-    if document.highlights() {
+    if document.highlights() || document.masks_fields() {
         highlight::editor_language(document.language())
     } else {
         highlight::unhighlighted_language(document.language())
     }
 }
 
-/// ハイライトを差し込むか: 列の色・ルール・固定長のレコードの言語で、色を付けるタブ（[`editor_language`]）
+/// ハイライトを差し込むか: 列の色・ルール・固定長のレコードの言語で、色を付けるタブ（[`editor_language`]）。
+/// 項目を伏せているタブは、色付けを切っても差し込む（字を消すのはハイライト）
 pub(super) fn plugs_in(document: &Document) -> bool {
-    document.highlights() && highlight::plugs_in(document.language())
+    (document.highlights() || document.masks_fields()) && highlight::plugs_in(document.language())
 }
 
 /// エディタコンポーネントの状態を作る（言語・行番号・折り返し・タブ幅・インデントの線は付帯情報と設定から。
@@ -434,7 +436,13 @@ pub(super) fn new_state(
             .default_value(text);
         // 差し込むと Tree-sitter のハイライトが使われなくなるので、列ごとの色・ルール・レコードの言語のときだけ
         if plugs_in {
-            let factory = highlight::factory(column_colors, tints, document.language());
+            let factory = highlight::factory(
+                column_colors,
+                tints,
+                document.field_masking(),
+                document.highlights(),
+                document.language(),
+            );
             state.set_highlighter_factory(factory, cx);
         }
         state

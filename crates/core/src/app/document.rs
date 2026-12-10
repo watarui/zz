@@ -1240,7 +1240,8 @@ impl Document {
         self.language.is_markdown() && self.options.preview.resolve(false)
     }
 
-    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）。
+    /// タブやウィンドウのタイトル。無題のタブは最初の空でない行（40 文字まで）。項目を伏せている無題のタブは、
+    /// 本文から作らない（[`TabName::Untitled`]。行の頭の項目の値を、タブバー・ダイアログ・パレットに出さない）。
     ///
     /// 行は頭の 4 KiB だけを読む（描くたびに呼ぶので、100 MB の 1 行を貼った無題のタブでも行を丸ごと読まない。
     /// 4 KiB の先にしか字がない行は、空白だけの行とみなす）
@@ -1250,6 +1251,9 @@ impl Document {
         const READS: usize = 4 * 1024;
         if let Some(name) = self.path().and_then(Path::file_name) {
             return TabName::Text(name.to_string_lossy().into_owned());
+        }
+        if self.masks_fields() {
+            return TabName::Untitled;
         }
         let head = |line: usize| {
             let start = text.line_start(line);

@@ -24,12 +24,13 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection};
+use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope, RopeExt as _};
 use gpui_kit::component::{ActiveTheme as _, h_flex, input::EditorState, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, div, px,
+    AnyElement, App, Bounds, ContentMask, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, Pixels, StatefulInteractiveElement as _, Styled, Task,
+    TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px,
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
@@ -40,10 +41,167 @@ use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
+use zz_core::syntax::lines::LineScanner as _;
+use zz_core::syntax::record_fields::{Cover, FieldPaint, MASKABLE_LINE_BYTES};
+use zz_core::text::TextSource as _;
 
+use super::cursor::shape;
+use super::editor::editor_background;
+use super::layout_memo::text_left;
 use super::{Body, DocumentView};
 use crate::highlight::misfit_color;
 use crate::rope_text::RopeText;
+
+/// 伏せている所に並べる字
+const MASK_GLYPH: &str = "●";
+
+/// 伏せている所に重ねて描くもの（見えている行の分）
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct MaskLayer {
+    /// 伏せる項目・読めない行の場所（字はハイライタが消している。`●` を並べるだけ）
+    pub(super) cells: Vec<MaskCell>,
+    /// 本文の背景の色で覆ってから `●` を並べる帯（長い行・位置が読めない行・字を消すハイライタがないとき）
+    pub(super) bands: Vec<Bounds<Pixels>>,
+    /// 1 行の高さ（帯に `●` を並べる間隔）
+    pub(super) line_height: Pixels,
+}
+
+/// 伏せる範囲 1 つの場所
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct MaskCell {
+    /// 範囲の字が占める場所
+    pub(super) cell: Bounds<Pixels>,
+    /// そのうち見えている所（本文の枠の中）
+    pub(super) shown: Bounds<Pixels>,
+}
+
+/// 走査の印が、伏せる所か（伏せる項目と、読めない行）
+const fn hides(paint: FieldPaint) -> bool {
+    matches!(
+        paint,
+        FieldPaint::Unreadable
+            | FieldPaint::Field {
+                cover: Cover::Masked,
+                ..
+            }
+    )
+}
+
+/// 行（テキストの `start` から始まる、改行を含まない `line`）の、伏せる範囲（テキストのオフセット。昇順で重ならない）。
+/// [`MASKABLE_LINE_BYTES`] を超える行は、行の全部（走査がそう答える）
+pub(super) fn masked_ranges(layout: &RecordLayout, line: &str, start: usize) -> Vec<Range<usize>> {
+    layout
+        .scan(line, ())
+        .marks
+        .into_iter()
+        .filter(|(_, paint)| hides(*paint))
+        .map(|(range, _)| start + range.start..start + range.end)
+        .collect()
+}
+
+/// `offset` が、昇順で重ならない範囲 `ranges` のどれかに入るか
+pub(super) fn covers(ranges: &[Range<usize>], offset: usize) -> bool {
+    let at = ranges.partition_point(|range| range.end <= offset);
+    ranges.get(at).is_some_and(|range| range.start <= offset)
+}
+
+/// 行 `rows`（折り返す前の行の番号）の、伏せる範囲（テキストのオフセット。昇順）。[`MASKABLE_LINE_BYTES`] を超える
+/// 行は、中身を取り出さずに行の全部にする
+pub(super) fn masked_rows(
+    layout: &RecordLayout,
+    text: &Rope,
+    rows: Range<usize>,
+) -> Vec<Range<usize>> {
+    rows.flat_map(|row| {
+        let start = text.line_start_offset(row);
+        let end = text.line_end_offset(row);
+        if end - start > MASKABLE_LINE_BYTES {
+            std::iter::once(start..end).collect()
+        } else {
+            masked_ranges(layout, &text.slice(start..end).to_string(), start)
+        }
+    })
+    .collect()
+}
+
+/// 見えている所の重ね描き（エディタコンポーネントが最後に配置したもの）。**分からなければ覆う**: 字を消す
+/// ハイライタを頼んでいない・配置の前・見えている行が読めないときは、本文の全部を 1 つの帯にする。
+/// [`MASKABLE_LINE_BYTES`] を超える行と、伏せる範囲の位置が読めない・2 段にまたがる行は、その行の全部の段を帯にする。
+/// `area` は覆ってよい場所（本文の場所の全部。帯はこの幅いっぱいに広げ、この中に収める）
+pub(super) fn mask_layer(
+    state: &EditorState,
+    layout: &RecordLayout,
+    fade_is_plugged: bool,
+    area: Bounds<Pixels>,
+) -> MaskLayer {
+    let _span = crate::instrument::span("records.mask_layer");
+    // 覆うのは本文の場所の、行番号の欄より右の全部（エディタコンポーネントの枠の余白にも、行の欠けた所が描かれる）
+    let left = text_left(state).unwrap_or(area.left()).max(area.left());
+    let body = Bounds::from_corners(point(left, area.top()), area.bottom_right());
+    let line_height = state.line_height().unwrap_or(px(16.));
+    let whole = MaskLayer {
+        cells: Vec::new(),
+        bands: vec![body],
+        line_height,
+    };
+    let (true, Some(rows), Some(line_height)) = (
+        fade_is_plugged,
+        state.visible_row_range(),
+        state.line_height(),
+    ) else {
+        return whole;
+    };
+    let text = state.text();
+    let mut layer = MaskLayer {
+        line_height,
+        ..MaskLayer::default()
+    };
+    for row in rows {
+        // 行の段の上下だけを読み、左右は本文の場所の幅いっぱい（エディタコンポーネントの枠の右の余白にも字が出る）
+        let band = || {
+            state.row_bounds(row).map(|bounds| {
+                Bounds::from_corners(
+                    point(body.left(), bounds.top()),
+                    point(body.right(), bounds.bottom()),
+                )
+                .intersect(&body)
+            })
+        };
+        let start = text.line_start_offset(row);
+        let end = text.line_end_offset(row);
+        if end - start > MASKABLE_LINE_BYTES {
+            match band() {
+                Some(band) => layer.bands.push(band),
+                None => return whole,
+            }
+            continue;
+        }
+        let line = text.slice(start..end).to_string();
+        let mut cells = Vec::new();
+        let mut banded = false;
+        for range in masked_ranges(layout, &line, start) {
+            match state.range_to_bounds(&range) {
+                Some(cell) if cell.size.height < line_height * 1.5 => cells.push(MaskCell {
+                    cell,
+                    shown: cell.intersect(&body),
+                }),
+                _ => {
+                    banded = true;
+                    break;
+                }
+            }
+        }
+        if banded {
+            match band() {
+                Some(band) => layer.bands.push(band),
+                None => return whole,
+            }
+        } else {
+            layer.cells.extend(cells);
+        }
+    }
+    layer
+}
 
 /// レコードのバー（テストと場面が探す名前）
 pub(super) const BAR_ID: &str = "records-bar";
@@ -53,6 +211,8 @@ pub(super) const READOUT_ID: &str = "field-readout";
 pub(super) const LENGTH_ID: &str = "line-length";
 /// ステータスバーのレコードの長さの項目
 pub(super) const STATUS_ID: &str = "records";
+/// バーの右の、伏せる項目を見せている間の印
+pub(super) const MASKING_OFF_ID: &str = "masking-off";
 
 /// レコードのバーとステータスバーの項目の状態
 pub(super) struct RecordsView {
@@ -330,6 +490,10 @@ impl RecordsView {
         cx: &App,
     ) -> Option<AnyElement> {
         let readout = self.readout(cursor, masking, cx)?;
+        // 伏せる項目のある定義で、見せているか
+        let unmasked = masking == FieldMasking::Unmasked
+            && matches!(&self.state, Watching::On { language, .. }
+                if language.records().is_some_and(RecordLayout::has_masked_field));
         #[cfg(test)]
         self.drawn_cursor.set(Some(cursor));
         let text = BarText::of(&readout, crate::i18n::language());
@@ -366,15 +530,126 @@ impl RecordsView {
                     .test_support(),
             )
             .child(
-                div()
-                    .id(LENGTH_ID)
+                h_flex()
                     .flex_none()
-                    .text_color(color(text.right_warns))
-                    .child(text.right)
-                    .test_support(),
+                    .gap_4()
+                    .when(unmasked, |this| {
+                        this.child(
+                            div()
+                                .id(MASKING_OFF_ID)
+                                .text_color(theme.warning)
+                                .child(crate::i18n::t("Masked fields shown"))
+                                .test_support(),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(LENGTH_ID)
+                            .text_color(color(text.right_warns))
+                            .child(text.right)
+                            .test_support(),
+                    ),
             )
             .test_support();
         Some(bar.into_any_element())
+    }
+
+    /// 伏せているタブの、伏せる項目のあるレコードの形（伏せていない・見張っていなければ `None`）
+    pub(super) fn masking_layout(&self, document: &Document) -> Option<&RecordLayout> {
+        let Watching::On { language, .. } = &self.state else {
+            return None;
+        };
+        document
+            .masks_fields()
+            .then(|| language.records())
+            .flatten()
+    }
+
+    /// `offset` が伏せている所か（カーソルの字を描くかを決める）。読むのは `offset` の 1 行だけ（長い行は中身を
+    /// 読まずに伏せる）
+    pub(super) fn is_masked_at(&self, offset: usize, document: &Document, cx: &App) -> bool {
+        let Some(layout) = self.masking_layout(document) else {
+            return false;
+        };
+        let text = self.editor.read(cx).text();
+        let row = RopeText(text).line_of(offset.min(text.len()));
+        covers(&masked_rows(layout, text, row..row + 1), offset)
+    }
+
+    /// 伏せているタブで、伏せている所に重ねて描くもの（伏せていなければ `None`）。セルには `●` を並べ（字は
+    /// ハイライタが消している）、帯は本文の背景の色で塗ってから `●` を並べる。`fade_is_plugged` は、字を消す
+    /// ハイライタを差し込むよう頼んであるか（偽なら本文の全部を帯にする）
+    pub(super) fn render_masks(
+        &self,
+        document: &Document,
+        fade_is_plugged: bool,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let layout = self.masking_layout(document)?.clone();
+        let color = cx.theme().muted_foreground;
+        let background = editor_background(cx);
+        let bullet = shape(window, MASK_GLYPH, color, cx);
+        let state = self.editor.clone();
+        Some(
+            canvas(
+                move |area, _, cx| mask_layer(state.read(cx), &layout, fade_is_plugged, area),
+                move |_, layer, window, cx| {
+                    let advance = bullet.width.max(px(1.));
+                    let widest = layer
+                        .cells
+                        .iter()
+                        .map(|cell| cell.cell.size.width)
+                        .chain(layer.bands.iter().map(|band| band.size.width))
+                        .fold(px(0.), Pixels::max);
+                    // 本文の幅に入る `●` の数（小さい正の数）
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "本文の幅を 1 桁の幅で割った小さい正の数"
+                    )]
+                    let count = (widest / advance).ceil() as usize + 1;
+                    let row = shape(window, &MASK_GLYPH.repeat(count), color, cx);
+                    let line_height = layer.line_height;
+                    for band in &layer.bands {
+                        window.paint_quad(fill(*band, background));
+                        window.with_content_mask(Some(ContentMask { bounds: *band }), |window| {
+                            let mut y = band.top();
+                            while y < band.bottom() {
+                                let _ = row.paint(
+                                    point(band.left(), y),
+                                    line_height,
+                                    TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                                y += line_height;
+                            }
+                        });
+                    }
+                    for cell in &layer.cells {
+                        let shown = ContentMask { bounds: cell.shown };
+                        window.with_content_mask(Some(shown), |window| {
+                            let _ = row.paint(
+                                cell.cell.origin,
+                                cell.cell.size.height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                },
+            )
+            // 本文の場所いっぱい（上の余白・エディタコンポーネントの余白にも、字は描かれる）
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+        )
     }
 
     /// 最後にバーを描いたときのカーソル

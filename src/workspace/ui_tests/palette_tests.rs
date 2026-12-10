@@ -12,10 +12,12 @@ use gpui_kit::{
     Background, Bounds, Entity, Quad, ScaledPixels, SharedString, TestAppContext,
     VisualTestContext, px,
 };
+use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::tabs::TabId;
 use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::FileMode;
+use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::{
     PaletteScope, act, file, input, last_notice, open, open_path, open_vim, open_with,
@@ -544,6 +546,42 @@ fn go_to_file_selects_an_open_tab_and_previews_its_unsaved_text(cx: &mut TestApp
     assert!(!palette_open(&workspace, cx));
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
     assert_eq!(selected(&workspace, cx), 2);
+}
+
+/// 機微なタブは、ファイルの検索のプレビューに中身を出さない（素の本文には、伏せる項目の値も出る）
+#[gpui_kit::test]
+fn go_to_file_shows_no_preview_of_a_sensitive_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = Session {
+        tabs: vec![untitled(1, "memo text"), untitled(2, "")],
+        selected: Some(TabId::new(1)),
+    };
+    let (workspace, cx) = open(cx, &host, Some(session));
+    let preview = |cx: &mut VisualTestContext| {
+        act(cx, GoToFile);
+        input(cx, "memo");
+        let preview = workspace.read_with(cx, |workspace, cx| {
+            let open = workspace.palette.as_ref()?;
+            open.view.read(cx).preview_text(cx)
+        });
+        press(cx, "escape");
+        preview
+    };
+    assert_eq!(preview(cx).as_deref(), Some("memo text"));
+    // 選んでいるタブを機微な言語にする（言語のメニューで選ぶのと同じ道）
+    let mut languages = Languages::builtin();
+    languages
+        .add(LanguageDefinition::parse("name = \"Sample Secret\"\nsensitive = true\n").unwrap());
+    let choice = LanguageChoice::of(&languages.by_name("Sample Secret").unwrap(), false);
+    cx.update(|window, cx| {
+        let view = workspace.read(cx).selected_document().cloned().unwrap();
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::Choose(choice), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    // 同じ候補を選んでも、プレビューは空のまま
+    assert_eq!(preview(cx).as_deref(), Some(""));
 }
 
 #[gpui_kit::test]

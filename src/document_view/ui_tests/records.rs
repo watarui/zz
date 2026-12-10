@@ -17,26 +17,35 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::base::input::HighlightStyleResolver;
+use gpui_kit::component::input::EditorState;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, px,
-    size,
+    AppContext as _, Bounds, Entity, HighlightStyle, Hsla, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext, px, size,
 };
 use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::records::{CHECK_DELAY, LineReadout, ReadoutPlace, ReadoutValue, RecordReadout};
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::TextEncoding;
+use zz_core::layout::invisibles::Blank;
 use zz_core::records::ColumnSpan;
-use zz_core::syntax::record_fields::FieldTint;
+use zz_core::syntax::record_fields::{FieldTint, MASKABLE_LINE_BYTES};
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
+use zz_core::text::TextSource as _;
 
-use super::super::records::{BAR_ID, LENGTH_ID, READOUT_ID, STATUS_ID};
+use super::super::cursor::shape;
+use super::super::layout_memo::text_left;
+use super::super::records::{
+    BAR_ID, LENGTH_ID, MASKING_OFF_ID, MaskCell, MaskLayer, READOUT_ID, STATUS_ID, mask_layer,
+};
 use super::super::status_bar::MODE_BADGE_ID;
 use super::super::{DocumentView, DocumentViewEvent};
 use super::{open, text, text_cursor, without_vim};
 use crate::highlight::{FieldTints, misfit_color};
 use crate::registry::Compare;
+use crate::rope_text::RopeText;
 use crate::test_support::{capture_log, keys};
 
 /// 作り話の固定長のレコードの定義（幅 12。種類は 1 つ）
@@ -145,8 +154,14 @@ fn drawn_left(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String
     view.read_with(cx, |view, _| view.records.drawn_left())
 }
 
+/// 描いてから、バーの右に見せている間の印があるかを読む
+fn shows_unmasked_mark(cx: &mut VisualTestContext) -> bool {
+    render(cx);
+    cx.update(|window, _| window.try_find(MASKING_OFF_ID).is_some())
+}
+
 /// 伏せる項目にカーソルを置くと、バーは値の代わりに `●●●●` を出す。`:set nomask`・コマンドで見せると値が出て、
-/// もう一度で伏せに戻る。伏せない項目の値は、伏せていても出す
+/// バーの右に見せている間の印が出る。もう一度で伏せに戻る。伏せない項目の値は、伏せていても出す
 #[gpui_kit::test]
 fn the_records_bar_hides_a_masked_value(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", &format!("05AB{CANARY}xyz\n"), |_| {});
@@ -155,10 +170,13 @@ fn the_records_bar_hides_a_masked_value(cx: &mut TestAppContext) {
     let masked = drawn_left(&view, cx);
     assert!(masked.ends_with("●●●●"), "{masked}");
     assert!(!masked.contains(CANARY), "{masked}");
+    assert!(!shows_unmasked_mark(cx));
     keys(cx, ":set nomask<enter>");
     assert!(drawn_left(&view, cx).contains(CANARY));
+    assert!(shows_unmasked_mark(cx));
     keys(cx, ":set mask<enter>");
     assert!(!drawn_left(&view, cx).contains(CANARY));
+    assert!(!shows_unmasked_mark(cx));
     // コマンド（パレット・メニュー・`<Leader>` の 1 字と同じ）で入れ替える
     cx.dispatch_action(crate::actions::ToggleFieldMasking);
     assert!(drawn_left(&view, cx).contains(CANARY));
@@ -167,6 +185,489 @@ fn the_records_bar_hides_a_masked_value(cx: &mut TestAppContext) {
     // 伏せない項目
     keys(cx, "2h");
     assert!(drawn_left(&view, cx).ends_with("AB = Plain"));
+}
+
+/// 伏せる項目のない定義のタブでは、見せている間の印を出さない（見せたまま、定義を読み直して伏せる項目が
+/// なくなっても）
+#[gpui_kit::test]
+fn a_layout_without_masked_fields_shows_no_unmasked_mark(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &format!("05AB{CANARY}xyz\n"), |_| {});
+    set_language(&view, language_of(MASKED_DEFINITION), cx);
+    keys(cx, ":set nomask<enter>");
+    assert!(shows_unmasked_mark(cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::DefinitionReloaded(records()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!shows_unmasked_mark(cx));
+}
+
+/// 伏せる項目のある定義の言語にしたタブを開いて描く
+fn open_masked<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<DocumentView>, &'a mut VisualTestContext) {
+    let (view, cx) = open(cx, "a.txt", text, |_| {});
+    set_language(&view, language_of(MASKED_DEFINITION), cx);
+    render(cx);
+    (view, cx)
+}
+
+/// 作り話の 16 バイトの行（伏せる項目は行の 4..13）
+fn member() -> String {
+    format!("05AB{CANARY}xyz")
+}
+
+/// 覆う場所（描くときは本文の場所いっぱいで、エディタコンポーネントの枠より広い。ここでは枠を四方に広げたもので
+/// 代える）
+fn area(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    view.read_with(cx, |view, cx| {
+        view.editor.read(cx).input_bounds().dilate(px(8.))
+    })
+}
+
+/// 描いてから、今の配置での重ね描きを求める
+fn layer(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    fade_is_plugged: bool,
+) -> MaskLayer {
+    render(cx);
+    let area = area(view, cx);
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let layout = view.document.language().records().unwrap();
+        mask_layer(state, layout, fade_is_plugged, area)
+    })
+}
+
+/// タブが今頼んでいる差し込みのままの重ね描き
+fn drawn_layer(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> MaskLayer {
+    let plugged = view.read_with(cx, |view, _| view.applied.fade_is_plugged());
+    layer(view, cx, plugged)
+}
+
+/// 覆う場所のうち、行番号の欄より右
+fn body(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let area = area(view, cx);
+    let left = view.read_with(cx, |view, cx| text_left(view.editor.read(cx)).unwrap());
+    Bounds::from_corners(Point::new(left, area.top()), area.bottom_right())
+}
+
+/// 行 `row` の段の全部を、本文の場所の幅いっぱいにした帯（本文の場所の中だけ）
+fn row_band(view: &Entity<DocumentView>, cx: &mut VisualTestContext, row: usize) -> Bounds<Pixels> {
+    let body = body(view, cx);
+    let row = view.read_with(cx, |view, cx| view.editor.read(cx).row_bounds(row).unwrap());
+    Bounds::from_corners(
+        Point::new(body.left(), row.top()),
+        Point::new(body.right(), row.bottom()),
+    )
+    .intersect(&body)
+}
+
+/// 見えている行の番号
+fn visible_rows(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usize> {
+    view.read_with(cx, |view, cx| {
+        view.editor.read(cx).visible_row_range().unwrap()
+    })
+}
+
+/// エディタコンポーネントが、行 `row` の頭から `range` の所を置いた場所
+fn placed(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    row: usize,
+    range: Range<usize>,
+) -> Bounds<Pixels> {
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let start = RopeText(state.text()).line_start(row);
+        state
+            .range_to_bounds(&(start + range.start..start + range.end))
+            .unwrap()
+    })
+}
+
+/// 伏せている重ね描きを描くか
+fn draws_masks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        view.records
+            .render_masks(&view.document, view.applied.fade_is_plugged(), window, cx)
+            .is_some()
+    })
+}
+
+/// 色を付けない解き手（項目の塗りは色の名前を引かない）
+struct NoStyles;
+
+impl HighlightStyleResolver for NoStyles {
+    fn style(&self, _: &str) -> Option<HighlightStyle> {
+        None
+    }
+}
+
+/// タブが差し込んだハイライト（差し込んだときの値で作り直したもの）が、本文に返すスタイル（何もしない所は除く）
+fn plugged_styles(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    cx.update(|window, cx| {
+        let (factory, name, editor) = {
+            let view = view.read(cx);
+            let applied = &view.applied;
+            let factory = crate::highlight::factory(
+                applied.column_colors(),
+                applied.field_tints(),
+                applied.field_masking(),
+                applied.tinted(),
+                view.document.language(),
+            );
+            (
+                factory,
+                applied.highlighter().to_string(),
+                view.editor.clone(),
+            )
+        };
+        let mut highlighter = factory(&name).unwrap();
+        editor.update(cx, |state, cx| {
+            let text = state.text().clone();
+            highlighter.update(None, &text, false, window, cx);
+            highlighter
+                .styles(&(0..text.len()), &NoStyles)
+                .into_iter()
+                .filter(|(_, style)| *style != HighlightStyle::default())
+                .collect()
+        })
+    })
+}
+
+/// 色付けを切っても、伏せているタブはハイライトを差したまま（エディタの言語は `zz-records`）で、伏せる項目の字を
+/// 消す（項目の背景は塗らない）。見せると、色付けを切ったタブと同じくプレーンテキストの名前に戻り、伏せ直すと差す
+#[gpui_kit::test]
+fn masking_survives_turning_highlighting_off(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let plugged =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.applied.fade_is_plugged());
+    keys(cx, ":set nosyntax<enter>");
+    cx.run_until_parked();
+    assert_eq!(editor_language(&view, cx), "zz-records");
+    assert!(plugged(cx));
+    let faded = HighlightStyle {
+        fade_out: Some(1.0),
+        ..HighlightStyle::default()
+    };
+    assert_eq!(plugged_styles(&view, cx), [(4..13, faded)]);
+    keys(cx, ":set nomask<enter>");
+    cx.run_until_parked();
+    assert_eq!(editor_language(&view, cx), "text");
+    assert!(!plugged(cx));
+    keys(cx, ":set mask<enter>");
+    cx.run_until_parked();
+    assert_eq!(editor_language(&view, cx), "zz-records");
+    assert!(plugged(cx));
+}
+
+/// 色を付けているタブで見せると、字を消さないハイライトに差し替え（項目の背景は塗ったまま）、伏せ直すと戻す
+#[gpui_kit::test]
+fn unmasking_replugs_the_highlighter(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let faded = |cx: &mut VisualTestContext| {
+        plugged_styles(&view, cx)
+            .into_iter()
+            .filter(|(_, style)| style.fade_out.is_some())
+            .map(|(range, _)| range)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(faded(cx), [4..13]);
+    keys(cx, ":set nomask<enter>");
+    assert_eq!(faded(cx), [0usize..0; 0]);
+    assert!(!plugged_styles(&view, cx).is_empty(), "背景は塗ったまま");
+    keys(cx, ":set mask<enter>");
+    assert_eq!(faded(cx), [4..13]);
+}
+
+/// 伏せ字の切り替えはテキストを変えない: 前後で、テキスト・カーソル・選択が同じで、`u` は切り替えの前の編集を
+/// 戻す（切り替えは元に戻す履歴に入らない）
+#[gpui_kit::test]
+fn toggling_masking_keeps_the_text(cx: &mut TestAppContext) {
+    let text = format!("{m}\n{m}\n", m = member());
+    let (view, cx) = open_masked(cx, &text);
+    keys(cx, "x");
+    let edited = format!("5AB{CANARY}xyz\n{}\n", member());
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let editor = view.editor.read(cx);
+            (editor.text().to_string(), editor.selected_range())
+        })
+    };
+    let before = state(cx);
+    assert_eq!(before.0, edited);
+    keys(cx, ":set nomask<enter>");
+    keys(cx, ":set mask!<enter>");
+    keys(cx, ":set mask!<enter>");
+    assert_eq!(state(cx), before);
+    // Visual の選択も、コマンドで切り替えても保つ
+    keys(cx, "jvll");
+    let selected = state(cx);
+    cx.dispatch_action(crate::actions::ToggleFieldMasking);
+    cx.dispatch_action(crate::actions::ToggleFieldMasking);
+    assert_eq!(state(cx), selected);
+    keys(cx, "<esc>u");
+    assert_eq!(state(cx).0, text);
+    keys(cx, "u");
+    assert_eq!(state(cx).0, text);
+}
+
+/// 見えている行の伏せる項目ごとに、その字の場所の [`MaskCell`] が 1 つ（ASCII の 9 字は 9 桁の幅。全角の字も、
+/// エディタコンポーネントが置いた幅のまま）。帯はない。スクロールすると見えている行に付いてきて、見せると重ね描きを
+/// やめる
+#[gpui_kit::test]
+fn mask_layer_covers_masked_fields(cx: &mut TestAppContext) {
+    // 1 行目の伏せる項目は全角 2 字と 5 字（Shift_JIS で 9 桁。UTF-8 で 4..15）
+    let full_width = "05ABＺＺ12345xyz";
+    let text = std::iter::once(full_width.to_string())
+        .chain((1..80).map(|_| member()))
+        .map(|line| line + "\n")
+        .collect::<String>();
+    let (view, cx) = open_masked(cx, &text);
+    let masked = |row: usize| if row == 0 { 4..15 } else { 4..13 };
+    let expected = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        visible_rows(view, cx)
+            .map(|row| placed(view, cx, row, masked(row)))
+            .collect::<Vec<_>>()
+    };
+    let cells = |layer: &MaskLayer| {
+        layer
+            .cells
+            .iter()
+            .map(|cell: &MaskCell| cell.cell)
+            .collect::<Vec<_>>()
+    };
+    let top = drawn_layer(&view, cx);
+    assert_eq!(top.bands, Vec::new());
+    assert_eq!(visible_rows(&view, cx).start, 0);
+    assert_eq!(cells(&top), expected(&view, cx));
+    let space = cx.update(|window, cx| shape(window, " ", Hsla::default(), cx).width);
+    let columns = top.cells[1].cell.size.width / space;
+    assert!((columns - 9.).abs() < 0.01, "{columns}");
+    let body = body(&view, cx);
+    for cell in &top.cells {
+        assert_eq!(cell.shown, cell.cell.intersect(&body));
+    }
+    // スクロールしても、見えている行に付いてくる
+    keys(cx, "60G");
+    let scrolled = drawn_layer(&view, cx);
+    assert!(visible_rows(&view, cx).start > 0);
+    assert_eq!(scrolled.bands, Vec::new());
+    assert_eq!(cells(&scrolled), expected(&view, cx));
+    assert!(draws_masks(&view, cx));
+    keys(cx, ":set nomask<enter>");
+    assert!(!draws_masks(&view, cx));
+}
+
+/// 伏せる項目のある定義では、[`MASKABLE_LINE_BYTES`] を超える行（上流がハイライトに尋ねない 1 万バイトを超える行も）
+/// は、その行の高さ・本文の幅の帯 1 つになる。ちょうどの行は、ふつうの行と同じくセル。横にスクロールしても帯のまま
+#[gpui_kit::test]
+fn a_long_line_is_banded(cx: &mut TestAppContext) {
+    let long = |bytes: usize| format!("05AB{CANARY}{}", "x".repeat(bytes - 13));
+    let lines = [
+        member(),
+        long(MASKABLE_LINE_BYTES + 1),
+        member(),
+        long(MASKABLE_LINE_BYTES),
+        long(10_001),
+    ];
+    let (view, cx) = open_masked(cx, &(lines.join("\n") + "\n"));
+    keys(cx, ":set nowrap<enter>");
+    let layer = drawn_layer(&view, cx);
+    assert_eq!(
+        layer.bands,
+        [row_band(&view, cx, 1), row_band(&view, cx, 4)]
+    );
+    let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
+    assert_eq!(layer.bands[0].size.height, line_height);
+    let cells: Vec<_> = layer.cells.iter().map(|cell| cell.cell).collect();
+    let fields: Vec<_> = [0, 2, 3]
+        .into_iter()
+        .map(|row| placed(&view, cx, row, 4..13))
+        .collect();
+    assert_eq!(cells, fields);
+    // 長い行の終わりまで横にスクロールしても、帯は本文の幅いっぱい
+    keys(cx, "2G$");
+    let scrolled = drawn_layer(&view, cx);
+    let body = body(&view, cx);
+    assert_eq!(
+        scrolled.bands,
+        [row_band(&view, cx, 1), row_band(&view, cx, 4)]
+    );
+    for band in &scrolled.bands {
+        assert_eq!((band.left(), band.right()), (body.left(), body.right()));
+    }
+}
+
+/// 折り返した長い行は、見えている段の全部が 1 つの帯に入る。行の頭が画面より上にあるときは、帯は本文の上端から
+#[gpui_kit::test]
+fn a_wrapped_long_line_is_banded_over_all_its_rows(cx: &mut TestAppContext) {
+    // 画面に収まらない長さ（折り返すと画面の下まで続く）
+    let long = format!(
+        "05AB{CANARY}{}",
+        " ZZMASKED7".repeat(MASKABLE_LINE_BYTES / 2)
+    );
+    let (view, cx) = open_masked(cx, &format!("{}\n{long}\n{}\n", member(), member()));
+    keys(cx, ":set wrap<enter>");
+    let layer = drawn_layer(&view, cx);
+    let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
+    let band = row_band(&view, cx, 1);
+    assert_eq!(layer.bands, [band]);
+    assert!(band.size.height > line_height * 2., "{band:?}");
+    assert_eq!(band.bottom(), body(&view, cx).bottom(), "画面の下まで続く");
+    // 行の頭を画面の上へ出す
+    keys(cx, "2Gzt<c-e><c-e><c-e>");
+    let scrolled = drawn_layer(&view, cx);
+    assert_eq!(visible_rows(&view, cx).start, 1);
+    let body = body(&view, cx);
+    assert_eq!(scrolled.bands.len(), 1);
+    assert_eq!(scrolled.bands[0].top(), body.top());
+    assert_eq!(scrolled.bands[0].left(), body.left());
+}
+
+/// 折り返しで伏せる項目が 2 段にまたがる行は、その行の全部の段を帯にする（字ごとに位置を尋ねない）
+#[gpui_kit::test]
+fn a_masked_field_split_by_wrapping_bands_its_line(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{m}\n{m}\n", m = member()));
+    keys(cx, ":set wrap<enter>");
+    // 1 段に 8 字ほど（伏せる項目の途中で折り返す幅）
+    let left = view.read_with(cx, |view, cx| text_left(view.editor.read(cx)).unwrap());
+    let space = cx.update(|window, cx| shape(window, " ", Hsla::default(), cx).width);
+    cx.simulate_resize(size(left + space * 8. + px(24.), px(400.)));
+    render(cx);
+    let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
+    let field = placed(&view, cx, 0, 4..13);
+    assert!(field.size.height > line_height * 1.5, "{field:?}");
+    let layer = drawn_layer(&view, cx);
+    assert_eq!(layer.cells, Vec::new());
+    assert_eq!(
+        layer.bands,
+        [row_band(&view, cx, 0), row_band(&view, cx, 1)]
+    );
+}
+
+/// 字を消すハイライトを差し込むよう頼んでいなければ、本文の全部を 1 つの帯にする。配置の前（エディタコンポーネント
+/// を作っただけで、見えている行が分からない）も同じ
+#[gpui_kit::test]
+fn the_whole_body_is_banded_until_the_fade_is_plugged(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n", member()));
+    let unplugged = layer(&view, cx, false);
+    assert_eq!(unplugged.bands, [body(&view, cx)]);
+    assert_eq!(unplugged.cells, Vec::new());
+    let area = Bounds::new(Point::new(px(0.), px(0.)), size(px(400.), px(300.)));
+    let before = cx.update(|window, cx| {
+        let state = cx.new(|cx| EditorState::new(window, cx).default_value(member()));
+        let layout = language_of(MASKED_DEFINITION);
+        mask_layer(state.read(cx), layout.records().unwrap(), true, area)
+    });
+    assert_eq!(before.bands, [area]);
+    assert_eq!(before.cells, Vec::new());
+}
+
+/// 不可視文字の枠を付け直すのを待つ
+fn wait_for_frames(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+/// 不可視文字を出しているとき、伏せている所（伏せる項目・読めない行）のスペースの記号と全角スペースの枠は描かない。
+/// 伏せない項目の中は今のまま。見せると全部出て、伏せ直すと、枠は調べ直しを待たずに消える
+#[gpui_kit::test]
+fn invisible_marks_skip_masked_fields(cx: &mut TestAppContext) {
+    // 1 行目: 伏せる項目に半角と全角の空白、伏せない項目（Note）に半角の空白。2 行目: 伏せない項目に全角の空白。
+    // 3 行目: 種類の分からない行（丸ごと伏せる）
+    let first = "05ABZ Z\u{3000}MASKx z";
+    let second = format!("05AB{CANARY}\u{3000}z");
+    let third = "99 a\u{3000}b";
+    let text = format!("{first}\n{second}\n{third}\n");
+    let second_start = first.len() + 1;
+    let third_start = second_start + second.len() + 1;
+    let (view, cx) = open_masked(cx, &text);
+    let frames =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.invisibles.framed(cx));
+    // 描いたスペースの記号の場所
+    let spaces = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, _| {
+            view.invisibles
+                .drawn_blanks()
+                .iter()
+                .filter(|cell| cell.blank == Blank::Space)
+                .map(|cell| cell.cell.origin)
+                .collect::<Vec<_>>()
+        })
+    };
+    let space_at = |cx: &mut VisualTestContext, offset: usize| {
+        view.read_with(cx, |view, cx| {
+            view.editor
+                .read(cx)
+                .range_to_bounds(&(offset..offset + 1))
+                .unwrap()
+                .origin
+        })
+    };
+    let full_width = |start: usize, line: &str| {
+        let at = start + line.find('\u{3000}').unwrap();
+        at..at + 3
+    };
+    wait_for_frames(cx);
+    assert_eq!(frames(cx), [full_width(second_start, &second)]);
+    let open_space = first.rfind(' ').unwrap();
+    let open_cell = space_at(cx, open_space);
+    assert_eq!(spaces(cx), [open_cell]);
+    // 見せると全部
+    keys(cx, ":set nomask<enter>");
+    wait_for_frames(cx);
+    assert_eq!(
+        frames(cx),
+        [
+            full_width(0, first),
+            full_width(second_start, &second),
+            full_width(third_start, third)
+        ]
+    );
+    let all = [
+        space_at(cx, first.find(' ').unwrap()),
+        open_cell,
+        space_at(cx, third_start + third.find(' ').unwrap()),
+    ];
+    assert_eq!(spaces(cx), all);
+    // 伏せ直すと、枠は待たずに消え、調べ直すと伏せない所だけに戻る
+    keys(cx, ":set mask<enter>");
+    assert_eq!(frames(cx), [0usize..0; 0]);
+    wait_for_frames(cx);
+    assert_eq!(frames(cx), [full_width(second_start, &second)]);
+}
+
+/// ブロックのカーソルが伏せている所（伏せる項目・読めない行）にあると、中の字を描かない（ブロックだけ）。伏せない
+/// 項目と、見せている間は描く
+#[gpui_kit::test]
+fn the_block_cursor_draws_no_glyph_on_a_masked_field(cx: &mut TestAppContext) {
+    let (view, cx) = open_masked(cx, &format!("{}\n99{CANARY}\n", member()));
+    let glyph = |cx: &mut VisualTestContext| {
+        render(cx);
+        view.read_with(cx, |view, _| view.cursor.glyph().map(str::to_string))
+    };
+    keys(cx, "2l");
+    assert_eq!(glyph(cx).as_deref(), Some("A"));
+    keys(cx, "2l");
+    assert_eq!(glyph(cx), None);
+    keys(cx, "j0");
+    assert_eq!(glyph(cx), None);
+    keys(cx, ":set nomask<enter>");
+    assert_eq!(glyph(cx).as_deref(), Some("9"));
+    keys(cx, "k5|");
+    assert_eq!(glyph(cx).as_deref(), Some("Z"));
 }
 
 /// レコードの言語にすると、エディタコンポーネントに `zz-records` の名前で項目の色のハイライトを差し込み、描くときに

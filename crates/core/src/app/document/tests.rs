@@ -1422,6 +1422,34 @@ fn untitled_tab_title_is_first_line() {
     assert_eq!(title(&"あ".repeat(40)), TabName::Text("あ".repeat(40)));
 }
 
+/// 項目を伏せている無題のタブは、本文からタイトルを作らない（保存先の名前の候補も）。見せると本文の行に戻る
+#[test]
+fn a_masked_untitled_tab_is_not_named_after_its_text() {
+    let config = config();
+    let text = StringText::new("ZZMASKED7\n");
+    let mut document = Document::untitled();
+    document.handle(
+        DocumentEvent::Choose(LanguageChoice::of(
+            &sample_members("Sample Members", true),
+            false,
+        )),
+        &config,
+    );
+    assert_eq!(document.title(&text), TabName::Untitled);
+    assert_eq!(
+        document.suggested_name(&text, crate::i18n::UiLanguage::En),
+        "Untitled.txt"
+    );
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
+        &config,
+    );
+    assert_eq!(
+        document.title(&text),
+        TabName::Text("ZZMASKED7".to_string())
+    );
+}
+
 /// 保存先の名前の候補に、パスの区切りを残さない（残すと Linux の保存のダイアログが無いフォルダの下のパスを
 /// 返し、書けない）。ファイルがあればその名前のまま
 #[test]

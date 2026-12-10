@@ -6,6 +6,9 @@
 //!
 //! 記号を置く位置を尋ねる手間は行頭からの長さに比例するので、長い行（[`zz_core::layout::LONG_LINE_BYTES`] より長い行）には
 //! スペース・タブ・改行の記号を描かない（行ごとに長さを見て飛ばす）。
+//!
+//! 項目を伏せているタブでは、伏せている所（伏せる項目と読めない行）のスペース・タブの記号と枠を描かない（値の中の
+//! 語の切れ目が見えないように）。改行の記号は行末（項目の外）なので、そのまま描く。
 
 use std::ops::Range;
 use std::time::Duration;
@@ -21,11 +24,13 @@ use gpui_kit::{
 use zz_core::config::InvisiblesConfig;
 use zz_core::layout::has_long_line;
 use zz_core::layout::invisibles::{self, Blank, Invisible};
+use zz_core::records::RecordLayout;
 use zz_core::text::TextSource as _;
 
 use super::DocumentView;
 use super::cursor::shape;
 use super::layout_memo::{text_left, visible_bytes_where};
+use super::records::{covers, masked_ranges, masked_rows};
 use crate::rope_text::RopeText;
 
 /// 不可視文字の枠を調べ直すまでの待ち時間（打ち続けている間は調べない）
@@ -39,11 +44,36 @@ const SPACE_MARK: &str = "•";
 /// タブの記号（エディタコンポーネントと同じ。字の大きさで、タブの幅の左端に置き、はみ出す所は切る）
 const TAB_MARK: &str = "→";
 
-/// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブは記号を重ねて描く
-fn framed_ranges(text: &str, config: &InvisiblesConfig) -> Vec<Range<usize>> {
-    invisibles::ranges(text, config)
+/// 枠で囲む不可視文字（全角スペース・制御文字）の範囲。スペースとタブは記号を重ねて描く。`masks` は伏せている
+/// タブのレコードの形で、伏せている所の文字は囲まない（走査するのは、囲む文字のある行だけ）
+fn framed_ranges(
+    text: &str,
+    config: &InvisiblesConfig,
+    masks: Option<&RecordLayout>,
+) -> Vec<Range<usize>> {
+    let ranges = invisibles::ranges(text, config)
         .filter(|(_, kind)| matches!(kind, Invisible::FullWidthSpace | Invisible::Control(_)))
-        .map(|(range, _)| range)
+        .map(|(range, _)| range);
+    let Some(layout) = masks else {
+        return ranges.collect();
+    };
+    // 最後に走査した行（バイトの範囲）と、その行の伏せる範囲
+    let mut line: Option<(Range<usize>, Vec<Range<usize>>)> = None;
+    ranges
+        .filter(|range| {
+            let at = range.start;
+            if !line
+                .as_ref()
+                .is_some_and(|(bytes, _)| bytes.start <= at && at <= bytes.end)
+            {
+                let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+                let end = text[at..]
+                    .find('\n')
+                    .map_or(text.len(), |newline| at + newline);
+                line = Some((start..end, masked_ranges(layout, &text[start..end], start)));
+            }
+            line.as_ref().is_none_or(|(_, masked)| !covers(masked, at))
+        })
         .collect()
 }
 
@@ -85,6 +115,7 @@ pub(super) fn blank_cells(
     state: &EditorState,
     blanks: &[Blank],
     space: Pixels,
+    masked: impl Fn(usize) -> bool,
 ) -> Option<Vec<BlankCell>> {
     let _span = crate::instrument::span("invisibles.cells");
     let text = RopeText(state.text());
@@ -99,6 +130,8 @@ pub(super) fn blank_cells(
             let start = bytes.start;
             blank_offsets(&text.slice(bytes), start, blanks).collect::<Vec<_>>()
         })
+        // 伏せている所の記号は描かない（位置を尋ねる前に落とす）
+        .filter(|(offset, _)| !masked(*offset))
         .filter_map(|(offset, blank)| {
             // 頭から次の文字の頭までの範囲。同じ段なら高さは 1 行分、次の文字が次の段にあれば 2 行分以上
             let range = state.range_to_bounds(&(offset..offset + 1))?;
@@ -118,6 +151,21 @@ pub(super) fn blank_cells(
     Some(cells)
 }
 
+/// 見えている所の `blanks` の文字の場所のうち、伏せている所（`masks` は伏せているタブのレコードの形）でないもの
+fn shown_blank_cells(
+    state: &EditorState,
+    blanks: &[Blank],
+    space: Pixels,
+    masks: Option<&RecordLayout>,
+) -> Option<Vec<BlankCell>> {
+    // 見えている行の、伏せている所（伏せていなければ空）
+    let masked = match masks {
+        Some(layout) => masked_rows(layout, state.text(), state.visible_row_range()?),
+        None => Vec::new(),
+    };
+    blank_cells(state, blanks, space, |offset| covers(&masked, offset))
+}
+
 /// 改行の記号を置く位置: 見えている行（`rows`。折り返す前の行の番号）のうち、改行で終わる行の行末。
 /// 最後の行の後ろには改行がないので置かない。長い行の後ろにも置かない
 fn newline_mark_offsets(text: &Rope, rows: Range<usize>) -> Vec<usize> {
@@ -135,6 +183,9 @@ pub(super) struct InvisibleMarks {
     shown: bool,
     /// 枠を調べ直す処理（新しく始めたら古いものは捨てる）
     marking: Option<Task<()>>,
+    /// 最後に描いたスペース・タブの記号の場所（テストで見る）
+    #[cfg(test)]
+    drawn_blanks: std::rc::Rc<std::cell::RefCell<Vec<BlankCell>>>,
 }
 
 impl InvisibleMarks {
@@ -146,7 +197,15 @@ impl InvisibleMarks {
             marks,
             shown: false,
             marking: None,
+            #[cfg(test)]
+            drawn_blanks: std::rc::Rc::default(),
         }
+    }
+
+    /// 最後に描いたスペース・タブの記号の場所（テストが読む）
+    #[cfg(test)]
+    pub(super) fn drawn_blanks(&self) -> Vec<BlankCell> {
+        self.drawn_blanks.borrow().clone()
     }
 
     pub(super) fn is_shown(&self) -> bool {
@@ -194,13 +253,19 @@ impl InvisibleMarks {
         let marks = self.marks.clone();
         self.marking = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(MARK_DELAY).await;
-            let Some(text) = cx.update(|cx| view.upgrade().map(|view| view.read(cx).text(cx)))
-            else {
+            // 調べる時の、伏せている所も一緒に読む
+            let Some((text, layout)) = cx.update(|cx| {
+                view.upgrade().map(|view| {
+                    let view = view.read(cx);
+                    let layout = view.records.masking_layout(&view.document).cloned();
+                    (view.text(cx), layout)
+                })
+            }) else {
                 return;
             };
             let ranges = cx
                 .background_executor()
-                .spawn(async move { framed_ranges(&text, &config) })
+                .spawn(async move { framed_ranges(&text, &config, layout.as_ref()) })
                 .await;
             cx.update(|cx| {
                 let decorations = ranges
@@ -214,6 +279,24 @@ impl InvisibleMarks {
                 marks.set(decorations, cx);
             });
         }));
+    }
+
+    /// 伏せている所が変わったかもしれない（言語・定義・項目の伏せ字）。枠を調べ直す。伏せるなら、前の枠を
+    /// 待たずに消してから（調べ終わるまで、伏せる所に古い枠を残さない）
+    pub(super) fn masks_changed(
+        &mut self,
+        masks: bool,
+        view: WeakEntity<DocumentView>,
+        config: &InvisiblesConfig,
+        cx: &mut App,
+    ) {
+        if !self.shown {
+            return;
+        }
+        if masks {
+            self.marks.set(Vec::new(), cx);
+        }
+        self.mark(view, config, cx);
     }
 
     /// 不可視文字を出しているときの、改行の記号。
@@ -293,6 +376,7 @@ impl InvisibleMarks {
         &self,
         editor: &Entity<EditorState>,
         config: &InvisiblesConfig,
+        masks: Option<RecordLayout>,
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
@@ -324,9 +408,16 @@ impl InvisibleMarks {
         let tab_mark = shape_mark(TAB_MARK, theme.mono_font_size);
         let space = shape(window, " ", color, cx).width;
         let state = editor.clone();
+        #[cfg(test)]
+        let drawn = self.drawn_blanks.clone();
         Some(
             canvas(
-                move |_, _, cx| blank_cells(state.read(cx), &blanks, space),
+                move |_, _, cx| {
+                    let cells = shown_blank_cells(state.read(cx), &blanks, space, masks.as_ref());
+                    #[cfg(test)]
+                    drawn.replace(cells.clone().unwrap_or_default());
+                    cells
+                },
                 move |_, cells, window, cx| {
                     for BlankCell { blank, cell, shown } in cells.into_iter().flatten() {
                         let (mark, origin) = match blank {
@@ -371,7 +462,7 @@ mod tests {
         let config = InvisiblesConfig::default();
         // 半角スペース・タブ・改行はエディタコンポーネントか改行の記号が描くので、枠にしない
         let text = "a b\tc\u{3000}d\u{7}\n";
-        assert_eq!(framed_ranges(text, &config), [5..8, 9..10]);
+        assert_eq!(framed_ranges(text, &config, None), [5..8, 9..10]);
     }
 
     #[test]
@@ -380,12 +471,12 @@ mod tests {
             full_width_space: false,
             ..InvisiblesConfig::default()
         };
-        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config), [3..4]);
+        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config, None), [3..4]);
         let config = InvisiblesConfig {
             control: false,
             ..InvisiblesConfig::default()
         };
-        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config), [0..3]);
+        assert_eq!(framed_ranges("\u{3000}\u{1b}", &config, None), [0..3]);
     }
 
     #[test]

@@ -943,6 +943,13 @@ impl DocumentView {
                     self.invisibles.render_blank_marks(
                         &self.editor,
                         &self.config.invisibles,
+                        self.records.masking_layout(&self.document).cloned(),
+                        window,
+                        cx,
+                    ),
+                    self.records.render_masks(
+                        &self.document,
+                        self.applied.fade_is_plugged(),
                         window,
                         cx,
                     ),
