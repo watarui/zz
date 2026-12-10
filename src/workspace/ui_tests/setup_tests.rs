@@ -631,3 +631,25 @@ fn closing_the_window_while_asking_writes_what_was_chosen(cx: &mut TestAppContex
     assert_eq!(writes(&host), ["ui.language=en"]);
     assert_eq!(host.config_write_count(), 1);
 }
+
+/// 終わるときに書けなかったら、知らせる先はもうないので、わけと「書けた数 0」をログに残す
+#[gpui_kit::test]
+fn quitting_when_the_settings_file_cannot_be_written_logs_the_reason(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open(cx, &host, None);
+    start_first_run(&workspace, cx);
+    press(cx, "enter");
+    host.set_config_writable(false);
+    let lines = capture_log(|| {
+        cx.cx.clone().quit();
+    });
+    assert_eq!(
+        setup_log(&lines),
+        [
+            "setup.write_failed reason=io",
+            "setup.finished by=exited chosen=1 written=0"
+        ]
+    );
+    assert_eq!(host.config_text().as_deref(), Some(""));
+    drop(workspace);
+}
