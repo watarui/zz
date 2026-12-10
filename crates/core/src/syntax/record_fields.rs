@@ -13,6 +13,10 @@
 //! 塗らず、伏せる項目のある定義では行の全部を [`FieldPaint::Unreadable`] にする（どの桁が伏せる項目かを決められない
 //! ので、丸ごと伏せる）。長すぎるの境は、伏せる項目のない定義では [`LONG_LINE_BYTES`]、ある定義では
 //! [`MASKABLE_LINE_BYTES`]。`format` に合わない値は色にしない。
+//!
+//! 伏せる項目のある定義では、読める行でも、定義の幅より先（レコードが改行なしでつながった行の 2 件目からなど）を
+//! [`FieldPaint::Unreadable`] にする（そこに何があるかを決められないので、伏せる側に倒す）。幅をまたぐ字は、その字ごと
+//! 伏せる側に入れ、前の項目の印から外す。
 
 use std::ops::Range;
 
@@ -54,7 +58,8 @@ pub enum Cover {
 pub enum FieldPaint {
     /// 項目: 色（番号と値で決まる）と、伏せる項目か
     Field { tint: FieldTint, cover: Cover },
-    /// 読めない行の全部（行の種類が分からない・書けない字がある・長すぎる）。伏せる項目のある定義でだけ出す
+    /// 読めない所: 読めない行の全部（行の種類が分からない・書けない字がある・長すぎる）か、読める行の定義の幅より先。
+    /// 伏せる項目のある定義でだけ出す
     Unreadable,
 }
 
@@ -85,7 +90,7 @@ impl LineScanner for RecordLayout {
     }
 }
 
-/// 行の項目の塗り（種類が分からなければ、読めない行）
+/// 行の項目の塗り（種類が分からなければ、読めない行）。伏せる項目のある定義では、幅より先を読めない所にする
 fn paints(
     layout: &RecordLayout,
     line: &str,
@@ -96,7 +101,7 @@ fn paints(
     if fields.is_empty() && columns.classify().is_none() {
         return unreadable(layout, line);
     }
-    fields
+    let mut marks: Vec<(Range<usize>, FieldPaint)> = fields
         .into_iter()
         .filter(|on_line| !on_line.offsets.is_empty())
         .map(|on_line| {
@@ -112,7 +117,18 @@ fn paints(
             };
             (on_line.offsets, FieldPaint::Field { tint, cover })
         })
-        .collect()
+        .collect();
+    if let Some(past) = columns.past_width()
+        && layout.has_masked_field()
+    {
+        // 幅をまたぐ字は、前の項目から外して伏せる側に入れる
+        marks.retain_mut(|(range, _)| {
+            range.end = range.end.min(past.start);
+            range.start < range.end
+        });
+        marks.push((past, FieldPaint::Unreadable));
+    }
+    marks
 }
 
 /// 読めない行の印: 伏せる項目のある定義なら行の全部（空の行は印なし）、ない定義なら印なし
@@ -128,6 +144,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::records::RecordField;
     use crate::syntax::LanguageDefinition;
     use crate::syntax::lines::{LineStates, runs};
     use crate::text::StringText;
@@ -329,6 +346,33 @@ fields = [
         assert_eq!(painted(&masked_sample, "09 anything"), []);
     }
 
+    /// 伏せる項目のある定義では、定義の幅より先（レコードが改行なしでつながった行の 2 件目から）を、読めない所として
+    /// 伏せる。幅をまたぐ字は、その字ごと伏せる側。伏せる項目のない定義では、幅より先は塗らない
+    #[test]
+    fn the_part_past_the_width_is_covered_when_a_field_is_masked() {
+        use FieldTint::{Even, Odd};
+        let joined = "02AA 1234abc02BB 5678def";
+        assert_eq!(
+            painted(&masked_sample(), joined),
+            [
+                ("02".to_string(), open(Even)),
+                ("AA".to_string(), open(Odd)),
+                ("1234".to_string(), masked(Even)),
+                ("abc".to_string(), open(Odd)),
+                ("02BB 5678def".to_string(), FieldPaint::Unreadable),
+            ]
+        );
+        assert_eq!(painted(&sample(), joined).len(), 4);
+        // 幅（12 桁）をまたぐ全角の字は、前の項目から外して伏せる
+        assert_eq!(
+            painted(&masked_sample(), "02ZZ 1234ab見c")[3..],
+            [
+                ("ab".to_string(), open(Odd)),
+                ("見c".to_string(), FieldPaint::Unreadable),
+            ]
+        );
+    }
+
     /// 伏せる項目のある定義では、[`MASKABLE_LINE_BYTES`] ちょうどの行はふつうに走査し、それより長い行は行の全部を
     /// 読めない行にする（上流が色付けを尋ねない長さより手前）。伏せる項目のない定義の境（[`LONG_LINE_BYTES`]）より短い
     #[test]
@@ -338,8 +382,9 @@ fields = [
         let at_the_limit = format!("02AA 1234abc{}", "x".repeat(MASKABLE_LINE_BYTES - 12));
         assert_eq!(at_the_limit.len(), MASKABLE_LINE_BYTES);
         let marks = painted(&masked_sample, &at_the_limit);
-        assert_eq!(marks.len(), 4);
+        assert_eq!(marks.len(), 5);
         assert_eq!(marks[2], ("1234".to_string(), masked(FieldTint::Even)));
+        assert_eq!(marks[4].1, FieldPaint::Unreadable);
         let past = format!("{at_the_limit}x");
         assert_eq!(painted(&masked_sample, &past), whole(&past));
         // 全角の字で数えても、バイトで比べる
@@ -438,9 +483,11 @@ fields = [
             }
         }
 
-        /// 伏せる項目のある定義で、どんな行でも: (a) 種類が分かる行の伏せる項目のバイトは、どれも `Cover::Masked` の
-        /// 印の中、(b) 読めない行（種類が分からない・書けない字がある・[`MASKABLE_LINE_BYTES`] より長い）は、行の全部が
-        /// 1 つの `Unreadable`、(c) 印は昇順で重ならず字の境目にある
+        /// 伏せる項目のある定義で、どんな行でも: (a) 種類が分かる行で、伏せる項目（明細の 6–9 桁目）の桁で始まる字と、幅
+        /// （12 桁）より先にかかる字のバイトは、どれも伏せる印（`Cover::Masked` か `Unreadable`）の中、ほかの字は
+        /// 伏せる印の外、(b) 読めない行（種類が分からない・書けない字がある・[`MASKABLE_LINE_BYTES`] より長い）は、
+        /// 行の全部が 1 つの `Unreadable`、(c) 印は昇順で重ならず字の境目にある。(a) の桁は、走査の対応表を使わずに、
+        /// 字ごとに Shift_JIS のバイト数で数え直す
         #[test]
         fn every_byte_of_a_masked_field_is_covered(line in any_line()) {
             let masked_sample = masked_sample();
@@ -449,21 +496,27 @@ fields = [
             let kind = (line.len() <= MASKABLE_LINE_BYTES)
                 .then(|| masked_sample.columns(&line).ok())
                 .flatten()
-                .and_then(|columns| columns.classify().map(|_| columns.fields()));
+                .and_then(|columns| columns.classify());
             match kind {
-                Some(fields) => {
-                    let paint_at = |byte: usize| {
-                        marks.iter().find(|(range, _)| range.contains(&byte)).map(|(_, paint)| *paint)
+                Some(kind) => {
+                    let secret = kind.fields().iter().any(RecordField::is_masked);
+                    let hides_at = |byte: usize| {
+                        marks.iter().find(|(range, _)| range.contains(&byte)).is_some_and(|(_, paint)| {
+                            matches!(paint, FieldPaint::Unreadable | FieldPaint::Field { cover: Cover::Masked, .. })
+                        })
                     };
-                    for on_line in fields.iter().filter(|on_line| on_line.field.is_masked()) {
-                        for byte in on_line.offsets.clone() {
-                            prop_assert!(
-                                matches!(paint_at(byte), Some(FieldPaint::Field { cover: Cover::Masked, .. })),
-                                "{byte} {:?}", marks
-                            );
+                    let mut column = 0;
+                    for (at, character) in line.char_indices() {
+                        let mut utf8 = [0; 4];
+                        let (bytes, _, unmappable) = encoding_rs::SHIFT_JIS.encode(character.encode_utf8(&mut utf8));
+                        prop_assert!(!unmappable);
+                        let (start, end) = (column, column + bytes.len());
+                        column = end;
+                        let hidden = (secret && (5..9).contains(&start)) || end > 12;
+                        for byte in at..at + character.len_utf8() {
+                            prop_assert_eq!(hides_at(byte), hidden, "{} {:?}", byte, marks);
                         }
                     }
-                    prop_assert!(!marks.iter().any(|(_, paint)| *paint == FieldPaint::Unreadable), "{:?}", marks);
                 }
                 None if line.is_empty() => prop_assert!(marks.is_empty()),
                 None => prop_assert_eq!(marks, vec![(0..line.len(), FieldPaint::Unreadable)]),

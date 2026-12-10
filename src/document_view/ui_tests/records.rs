@@ -493,10 +493,12 @@ fn a_long_line_is_banded(cx: &mut TestAppContext) {
     let line_height = view.read_with(cx, |view, cx| view.editor.read(cx).line_height().unwrap());
     assert_eq!(layer.bands[0].size.height, line_height);
     let cells: Vec<_> = layer.cells.iter().map(|cell| cell.cell).collect();
-    let fields: Vec<_> = [0, 2, 3]
+    let mut fields: Vec<_> = [0, 2, 3]
         .into_iter()
         .map(|row| placed(&view, cx, row, 4..13))
         .collect();
+    // ちょうどの行の、定義の幅（16）より先
+    fields.push(placed(&view, cx, 3, 16..MASKABLE_LINE_BYTES));
     assert_eq!(cells, fields);
     // 長い行の終わりまで横にスクロールしても、帯は本文の幅いっぱい
     keys(cx, "2G$");
@@ -703,6 +705,28 @@ fn ga_and_g8_do_not_show_a_masked_character(cx: &mut TestAppContext) {
     );
     keys(cx, "g8");
     assert_eq!(notice(&view, cx).as_deref(), Some("5a"));
+}
+
+/// 定義の幅より長い行（レコードが改行なしでつながった行）は、幅から先を全部伏せる（2 件目の伏せる項目の値も）。
+/// カーソルの字・`ga` も同じ範囲を見る
+#[gpui_kit::test]
+fn the_part_past_the_width_is_masked(cx: &mut TestAppContext) {
+    let line = format!("{}{}", member(), member());
+    let (view, cx) = open_masked(cx, &format!("{line}\n"));
+    let masked: Vec<bool> = view.read_with(cx, |view, cx| {
+        (0..line.len())
+            .map(|offset| view.records.is_masked_at(offset, &view.document, cx))
+            .collect()
+    });
+    let expected: Vec<bool> = (0..line.len())
+        .map(|offset| (4..13).contains(&offset) || offset >= 16)
+        .collect();
+    assert_eq!(masked, expected);
+    keys(cx, "17|ga");
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("Masked field: character not shown")
+    );
 }
 
 /// `:marks` は、印の行の文字のうち伏せる範囲を `●` にする（読めない行は全部）。見せている間は、そのまま出す

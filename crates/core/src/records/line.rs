@@ -348,6 +348,26 @@ impl<'a> LineColumns<'a> {
             .map_or(self.line.len(), |char| char.offset)
     }
 
+    /// レイアウトの幅より先（UTF-8 のオフセット。幅の桁を含む字の頭から行末まで。幅をまたぐ字も入れる）。行の長さが
+    /// 幅以下なら `None`
+    #[must_use]
+    pub fn past_width(&self) -> Option<Range<usize>> {
+        (self.width > self.layout.width())
+            .then(|| self.head_of(self.layout.width())..self.line.len())
+    }
+
+    /// 桁 `column` を含む文字の UTF-8 のオフセット（行の長さ以上なら行末）
+    fn head_of(&self, column: usize) -> usize {
+        if column >= self.width {
+            return self.line.len();
+        }
+        let index = self.chars.partition_point(|char| char.column <= column);
+        index
+            .checked_sub(1)
+            .and_then(|index| self.chars.get(index))
+            .map_or(0, |char| char.offset)
+    }
+
     /// `offset` を含む文字の始まりの桁（行末とその先は行の長さ）
     fn column_at(&self, offset: usize) -> usize {
         if offset >= self.line.len() {
