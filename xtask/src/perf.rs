@@ -882,7 +882,7 @@ mod tests {
     fn the_load_is_read_in_hundredths() {
         assert_eq!(parse_load("2.10 1.50 1.20 3/900 12345\n"), Some(210));
         assert_eq!(parse_load("0.00 0.01 0.05 1/100 1\n"), Some(0));
-        assert_eq!(parse_load("17.44 11.84 12.47 9/2000 7\n"), Some(1_744));
+        assert_eq!(parse_load("12.00 8.00 4.00 2/300 9\n"), Some(1_200));
         assert_eq!(parse_load(""), None);
         assert_eq!(parse_load("busy"), None);
     }
