@@ -227,6 +227,58 @@ mod tests {
         assert!(!OsHost.is_special(&crate_dir.join("no-such-file.txt")));
     }
 
+    /// テストごとの一時フォルダ（前の回の残りは消す）
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-tui-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 本物の外界の書き方（GUI の保存と同じ）: ないファイルは作り、あるファイルは中身を置き換えて印が変わる。
+    /// アクセス権はそのまま、シンボリックリンクはリンクのままリンク先に書く。書けないフォルダ（ない・ファイル）は誤り
+    #[test]
+    fn the_os_host_writes_in_place() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = temp_dir("write");
+        let mut host = OsHost;
+        let path = dir.join("a.txt");
+        assert!(!host.exists(&path));
+        host.write_file(&path, b"one\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\n");
+        let written = host.disk_stamp(&path).expect("書いたファイルがある");
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        host.write_file(&path, b"one two\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one two\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        let rewritten = host.disk_stamp(&path).expect("書いたファイルがある");
+        assert!(DiskStamp::changed_since(Some(written), Some(rewritten)));
+
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        host.write_file(&link, b"linked\n").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"linked\n");
+        assert_eq!(host.disk_stamp(&link), host.disk_stamp(&path));
+
+        // 切れたシンボリックリンクも、その名前のものがある
+        let dangling = dir.join("dangling.txt");
+        std::os::unix::fs::symlink(dir.join("gone.txt"), &dangling).unwrap();
+        assert!(host.exists(&dangling));
+        assert!(!host.is_special(&dangling));
+
+        assert!(host.write_file(&dir.join("missing/b.txt"), b"x").is_err());
+        assert!(host.write_file(&path.join("b.txt"), b"x").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// 記憶だけの外界も、本物と同じく、ないファイルを `NotFound` で答える。書くと中身と印が変わる
     #[test]
     fn the_memory_host_answers_like_the_os_host() {
