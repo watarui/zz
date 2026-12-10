@@ -144,6 +144,9 @@ fn head(out: &mut String, scene: &Scene) {
     if !scene.never_log.is_empty() {
         line(out, "never_log", &strings(&scene.never_log));
     }
+    if !scene.never_kept.is_empty() {
+        line(out, "never_kept", &strings(&scene.never_kept));
+    }
     if !scene.open.is_empty() {
         line(out, "open", &strings(&scene.open));
     }
@@ -626,6 +629,7 @@ mod tests {
             let mut scene = Scene::new(text.to_string());
             scene.config = Some(text.to_string());
             scene.never_log = vec![format!("{text}!")];
+            scene.never_kept = vec![format!("{text}?")];
             scene.open = vec![text.to_string()];
             scene.files = vec![File {
                 name: "a.txt".to_string(),

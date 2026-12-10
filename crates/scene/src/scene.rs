@@ -55,6 +55,10 @@ pub struct Scene {
     /// ログに 1 度も出てはならない文字列（目印。場面の終わりにログ全体を見て、含む行が 1 つでもあれば落とす:
     /// [`crate::log_check::leaks`]）。手順でないので、どこまでのログかによらない
     pub never_log: Vec<String>,
+    /// 場面の終わりに、データフォルダ（ログ・セッション・最近開いたファイル・入力の記録など、zz が書いて残すものの
+    /// 置き場）のどのファイルの相対パスにも中身にも出てはならない目印（[`crate::log_check::kept`]）。
+    /// `never_log` がログだけを見るのに対し、ディスクに残ったもの全部を見る（機微なファイルの名前と本文の見張り）
+    pub never_kept: Vec<String>,
     /// zz の引数（作業フォルダからの相対パス）
     pub open: Vec<String>,
     /// 場面全体の上限（秒）
@@ -79,6 +83,7 @@ impl Scene {
             config: None,
             log_level: DEFAULT_LOG_LEVEL.to_string(),
             never_log: Vec::new(),
+            never_kept: Vec::new(),
             open: Vec::new(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             startup_wait_ms: DEFAULT_STARTUP_WAIT_MS,
@@ -423,6 +428,8 @@ struct RawScene {
     #[serde(default)]
     never_log: Vec<String>,
     #[serde(default)]
+    never_kept: Vec<String>,
+    #[serde(default)]
     open: Vec<String>,
     timeout: Option<u64>,
     startup_wait: Option<u64>,
@@ -664,6 +671,11 @@ pub fn parse(source: &str) -> Result<Scene, String> {
     if raw.never_log.iter().any(String::is_empty) {
         return Err("`never_log` must not have an empty text (every line contains it)".to_string());
     }
+    if raw.never_kept.iter().any(String::is_empty) {
+        return Err(
+            "`never_kept` must not have an empty text (every file contains it)".to_string(),
+        );
+    }
     let files = raw
         .file
         .into_iter()
@@ -684,6 +696,7 @@ pub fn parse(source: &str) -> Result<Scene, String> {
             .log_level
             .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_string()),
         never_log: raw.never_log,
+        never_kept: raw.never_kept,
         open: raw.open,
         timeout_secs: raw.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS),
         startup_wait_ms: raw.startup_wait.unwrap_or(DEFAULT_STARTUP_WAIT_MS),
@@ -1046,6 +1059,7 @@ resize = [400, 600]
         assert_eq!(scene.config, None);
         assert_eq!(scene.log_level, DEFAULT_LOG_LEVEL);
         assert_eq!(scene.never_log, Vec::<String>::new());
+        assert_eq!(scene.never_kept, Vec::<String>::new());
         assert_eq!(scene.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(scene.startup_wait_ms, DEFAULT_STARTUP_WAIT_MS);
         assert!(scene.files.is_empty() && scene.steps.is_empty() && scene.open.is_empty());
@@ -1246,6 +1260,19 @@ resize = [400, 600]
         assert!(step("allow_log = \"a\"\ntimeout = 100").is_err());
         assert!(step("allow_log = \"a\"\nafter = 100").is_err());
         assert!(step("allow_log = \"a\"\nkeys = \"j\"").is_err());
+    }
+
+    #[test]
+    fn reads_never_kept() {
+        let scene = parse("about = \"x\"\nnever_kept = [\"ZZSECRET\"]").unwrap();
+        assert_eq!(scene.never_kept, ["ZZSECRET"]);
+        assert_eq!(scene.never_log, Vec::<String>::new());
+        let empty = parse("about = \"x\"\nnever_kept = [\"\"]").unwrap_err();
+        assert!(
+            empty.contains("`never_kept` must not have an empty text"),
+            "{empty}"
+        );
+        assert!(parse("about = \"x\"\n[[step]]\nnever_kept = [\"a\"]").is_err());
     }
 
     #[test]

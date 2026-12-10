@@ -1,0 +1,223 @@
+# 機微なファイルの見張り（cargo xtask shot sensitive-canary）。作り話の言語の定義（sensitive = true）を設定フォルダの
+# syntax/ に置き、偽の秘密の字 ZZSECRET をファイルの名前と本文に入れた機微なファイルを、起動の引数で開く（起動の
+# 最初の見直しを通る道）。開く・打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、機微なタブを
+# 全部閉じて入力の記録を始め、記録の途中で機微なファイルを開いて記録を捨てさせる。終わりに機微なタブへ目印を
+# 打って保存しないまま残す。
+# 場面の終わりに、ログ（never_log）と、データフォルダに残ったファイル全部（never_kept: セッション・最近開いた
+# ファイル・入力の記録・使用回数・ログ）の名前と中身に、目印が 1 度も出ないことを確かめる。作業フォルダ（work/）の
+# ファイルは利用者のものなので見ない。ウインドウの題は、この窓では読めないので ui_tests の
+# the_window_title_hides_a_sensitive_tab で見る。
+# タブの隅の印も撮る: 1 番目は保存していない変更だけ（右上の warning）、2 番目は保存していない変更と機微の両方
+# （右上と右下）、3 番目は機微だけ（右下の danger）、4 番目は印なし。明るいテーマと暗いテーマで
+about = "ZZSECRET を名前と本文に入れた機微なファイルを起動の引数で開き、打つ・保存・外の変更・名前を付けて保存・閉じる・開き直す、と操作し、入力の記録の途中で機微なファイルを開くと記録が捨てられる。ログにも、データフォルダに残ったファイル（セッション・最近開いたファイル・入力の記録・使用回数・ログ）の名前と中身にも、ZZSECRET が 1 度も出ない。ファイルの名前は <sensitive> と書き、切り替えの行は出ている（空振りでない）。タブの隅の印は、保存していない変更が右上の warning の色、機微が右下の danger の色で、両方のタブには両方が出る（明るい・暗い）"
+size = [1280, 360]
+open = ["draft.txt", "ZZSECRETname.zzsecret", "ZZSECRETnotes.zzsecret", "plain.txt"]
+never_log = ["ZZSECRET"]
+never_kept = ["ZZSECRET"]
+timeout = 150
+config = '''
+[theme]
+preset = "zz Light"
+'''
+
+[[syntax]]
+name = "sample-secret.toml"
+text = '''
+name = "Sample Secret"
+extensions = ["zzsecret"]
+sensitive = true
+'''
+
+[[file]]
+name = "draft.txt"
+lines = 3
+
+[[file]]
+name = "ZZSECRETname.zzsecret"
+text = """
+ZZSECRET first line
+second line
+"""
+
+[[file]]
+name = "ZZSECRETnotes.zzsecret"
+text = """
+ZZSECRET notes
+"""
+
+[[file]]
+name = "plain.txt"
+lines = 3
+
+# 外の変更で書き換える中身（作業フォルダの中。ほかのアプリが書いた、の代わり）
+[[file]]
+name = "setup/changed.txt"
+text = """
+ZZSECRET notes changed by another app
+"""
+
+# 起動の引数で開いた機微なファイル: 名前は伏せ、切り替えが入る
+[[step]]
+log = "file.opened name=<sensitive>"
+
+[[step]]
+log = "document.sensitive_guard on=true"
+
+# タブの隅の印: 1 番目（draft.txt）と 2 番目（機微）に保存していない変更を作る
+[[step]]
+keys = "1gt"
+
+[[step]]
+keys = "Ax<Esc>"
+
+[[step]]
+keys = "2gt"
+
+[[step]]
+keys = "Ax<Esc>"
+
+[[step]]
+keys = "4gt"
+after = 500
+
+[[step]]
+shot = "marks-light"
+
+[[step]]
+keys = "2gt"
+after = 500
+
+[[step]]
+shot = "marks-light-sensitive-selected"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+keys = "4gt"
+after = 500
+
+[[step]]
+shot = "marks-dark"
+
+[[step]]
+keys = "2gt"
+after = 500
+
+[[step]]
+shot = "marks-dark-sensitive-selected"
+
+# 機微なタブに目印を打ち、セッションの書き出しを待ってから保存する（機微なタブはセッションに書かない）
+[[step]]
+keys = "oZZSECRET typed<Esc>"
+after = 1500
+
+[[step]]
+keys = ":w<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+
+# 外の変更: 別のタブにいる間に、ほかのアプリが機微なファイルを書き換え、戻ったときに読み直す
+[[step]]
+keys = "1gt"
+
+[[step]]
+copy = ["work/setup/changed.txt", "work/ZZSECRETnotes.zzsecret"]
+after = 500
+
+[[step]]
+keys = "3gt"
+
+[[step]]
+wait_log = "external_change.reloaded"
+
+# 名前を付けて保存（名前にも目印）
+[[step]]
+keys = "2gt"
+
+[[step]]
+keys = ":sav ZZSECRETcopy.zzsecret<CR>"
+
+[[step]]
+wait_log = "file.saved name=<sensitive>"
+count = 2
+
+# 閉じて、閉じたタブを開き直す
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+keys.linux = "<C-S-t>"
+keys.mac = "<D-S-t>"
+after = 500
+
+[[step]]
+wait_log = "file.opened name=<sensitive>"
+count = 4
+
+# 機微なタブを全部閉じると、切り替えが戻る
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+keys = "2gt"
+
+[[step]]
+keys = ":q<CR>"
+after = 500
+
+[[step]]
+wait_log = "document.sensitive_guard on=false"
+
+# 入力の記録: 機微でないタブで始めて目印を探す（打ったキーが記録に入る）。入力が途切れて途中の場面を書き直した
+# あとで、機微なファイルを開くと、記録を捨ててフォルダごと消す
+[[step]]
+keys = "2gt"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "zz: record a scene<CR>"
+
+[[step]]
+wait_log = "recording.started"
+
+[[step]]
+keys = "/ZZSECRET<CR>"
+after = 1500
+
+[[step]]
+wait_log = "recording.written"
+
+[[step]]
+keys = ":e ZZSECRETnotes.zzsecret<CR>"
+
+[[step]]
+wait_log = "recording.discarded reason=sensitive_tab"
+
+[[step]]
+no_log = "recording.saved"
+
+# 機微なタブに目印を打ち、保存しないまま残す（セッションの書き出しを待つ）
+[[step]]
+log = "document.sensitive_guard on=true"
+
+[[step]]
+keys = "GoZZSECRET unsaved<Esc>"
+after = 1500
+
+[[step]]
+shot = "end"

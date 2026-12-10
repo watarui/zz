@@ -8,6 +8,9 @@
 //!   製品の不具合でなくても止まりうるため）
 //! - 場面の頭の `never_log` の目印を含む行は、どの細かさの行でも 1 つでもあれば場面を落とす（[`leaks`]。
 //!   利用者の文字に見立てた目印が、ログに出ていないことの見張り）
+//! - 場面の頭の `never_kept` の目印は、場面の終わりにデータフォルダに残っていたファイルの相対パスと中身を見る
+//!   （[`kept`]。機微なファイルの名前と本文が、セッション・最近開いたファイル・入力の記録・ログのどこにも
+//!   残っていないことの見張り）
 
 /// ERROR の行の、細かさの欄（zz のログの行の形は `起動からの秒 細かさ 出どころ: 本文`）
 const ERROR_LEVEL: &str = "ERROR";
@@ -97,6 +100,34 @@ fn head_of<'a>(line: &'a str, mark: &str) -> &'a str {
     line[..end].trim_start()
 }
 
+/// 場面の終わりにデータフォルダに残っていたファイル 1 つ（[`kept`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptFile {
+    /// データフォルダからの相対パス
+    pub path: String,
+    /// 中身。読めなかったら `None`（目印がないと言えないので、目印を含むものとして数える）
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// 残っていたファイルのうち、相対パスか中身に `mark` を含むもの（読めなかったものも）の相対パス（場面の頭の
+/// `never_kept`）
+#[must_use]
+pub fn kept<'a>(files: &'a [KeptFile], mark: &str) -> Vec<&'a str> {
+    let mark_bytes = mark.as_bytes();
+    files
+        .iter()
+        .filter(|file| {
+            file.path.contains(mark)
+                || file.bytes.as_deref().is_none_or(|bytes| {
+                    bytes
+                        .windows(mark_bytes.len())
+                        .any(|window| window == mark_bytes)
+                })
+        })
+        .map(|file| file.path.as_str())
+        .collect()
+}
+
 /// ログの行の頭の語が、起動からの秒か（複数行の本文の続きの行は、頭が秒でない）
 fn starts_with_seconds(line: &str) -> bool {
     line.split_whitespace()
@@ -158,6 +189,34 @@ mod tests {
         // 文字列を含まない行は許さない
         let other = check(LOG, &[allow(0, "no such text")]);
         assert_eq!(other.errors.len(), 3);
+    }
+
+    /// 残っていたファイルは、相対パスか中身に目印があれば数える。読めなかったファイルも数える（ないと言えない）
+    #[test]
+    fn never_kept_finds_the_mark_in_paths_contents_and_unread_files() {
+        let file = |path: &str, bytes: Option<&[u8]>| KeptFile {
+            path: path.to_string(),
+            bytes: bytes.map(<[u8]>::to_vec),
+        };
+        let files = [
+            file("session.json", Some(b"{\"tabs\": []}")),
+            file("recent.json", Some(b"[\"/w/ZZSECRETname.txt\"]")),
+            file("session/o/2-1.txt", Some(b"\x00before ZZSECRET after\xff")),
+            file("recordings/ZZSECRET/scene.toml", Some(b"keys = \"j\"")),
+            file("logs/zz.log", None),
+            file("usage.toml", Some(b"ZZSECRE")),
+        ];
+        assert_eq!(
+            kept(&files, "ZZSECRET"),
+            [
+                "recent.json",
+                "session/o/2-1.txt",
+                "recordings/ZZSECRET/scene.toml",
+                "logs/zz.log"
+            ]
+        );
+        assert_eq!(kept(&files[..1], "ZZSECRET"), Vec::<&str>::new());
+        assert_eq!(kept(&[], "ZZSECRET"), Vec::<&str>::new());
     }
 
     #[test]
