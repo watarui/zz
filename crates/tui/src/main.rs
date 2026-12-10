@@ -14,15 +14,30 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// 引数の誤り（開くファイルが 1 つでない）
+/// 引数の誤り（開くファイルが 1 つでない・`-` で始まる引数・空の名前）
 #[derive(Debug, PartialEq, Eq)]
 struct Usage;
 
-/// 引数（実行ファイルの名前のあと）から、開くファイルを読む。ちょうど 1 つでなければ誤り
+/// 引数（実行ファイルの名前のあと）から、開くファイルを読む。名前はちょうど 1 つで、空でないこと。
+///
+/// `-` で始まる引数は誤り（受ける選択肢はまだない）。ただし最初の `--` は選択肢の終わりの印で、そのあとは
+/// `-` で始まっていても名前として読む
 fn file_argument(arguments: impl IntoIterator<Item = OsString>) -> Result<PathBuf, Usage> {
-    let mut arguments = arguments.into_iter();
-    match (arguments.next(), arguments.next()) {
-        (Some(file), None) => Ok(PathBuf::from(file)),
+    let mut names = Vec::new();
+    let mut options_ended = false;
+    for argument in arguments {
+        if options_ended {
+            names.push(argument);
+        } else if argument == "--" {
+            options_ended = true;
+        } else if argument.as_encoded_bytes().starts_with(b"-") {
+            return Err(Usage);
+        } else {
+            names.push(argument);
+        }
+    }
+    match names.as_slice() {
+        [name] if !name.is_empty() => Ok(PathBuf::from(name)),
         _ => Err(Usage),
     }
 }
@@ -57,11 +72,41 @@ mod tests {
         assert_eq!(arguments(&["a.txt", "b.txt", "c.txt"]), Err(Usage));
     }
 
+    /// `-` で始まる引数と空の名前は誤り。最初の `--` のあとは、`-` で始まっていても名前
+    #[test]
+    fn dashes_end_options_and_empty_names_are_refused() {
+        for refused in [
+            &["-"][..],
+            &["--help"],
+            &["-v", "a.txt"],
+            &["a.txt", "-v"],
+            &[""],
+            &["--"],
+            &["--", ""],
+            &["--", "a.txt", "b.txt"],
+            &["a.txt", "--", "b.txt"],
+        ] {
+            assert_eq!(arguments(refused), Err(Usage), "{refused:?}");
+        }
+        for (accepted, name) in [
+            (&["--", "-a.txt"][..], "-a.txt"),
+            (&["--", "a.txt"], "a.txt"),
+            (&["--", "--"], "--"),
+            (&["a.txt", "--"], "a.txt"),
+            (&["--", "-"], "-"),
+        ] {
+            assert_eq!(arguments(accepted), Ok(PathBuf::from(name)), "{accepted:?}");
+        }
+    }
+
     /// UTF-8 でない名前のファイルも開ける
     #[test]
     fn a_file_name_need_not_be_utf8() {
         use std::os::unix::ffi::OsStringExt as _;
         let name = OsString::from_vec(vec![b'a', 0xff, b'.', b't']);
         assert_eq!(file_argument([name.clone()]), Ok(PathBuf::from(name)));
+        // `-` で始まるかは、UTF-8 でなくても見る
+        let option = OsString::from_vec(vec![b'-', 0xff]);
+        assert_eq!(file_argument([option]), Err(Usage));
     }
 }
