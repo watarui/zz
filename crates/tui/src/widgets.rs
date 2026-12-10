@@ -107,11 +107,17 @@ mod tests {
         );
     }
 
-    /// 折り返した段も、段の頭から描く（全角が段の終わりに収まらなければ次の段へ）
+    /// 折り返した段も、段の頭から描く。全角が段の終わりに収まらなければ次の段へ送り、空いた最後の列に `>`。
+    /// テキストの終わりより下の段は `~`（どちらも Neovim の画面と同じ）
     #[test]
-    fn wrapped_rows_start_at_the_left() {
-        let terminal = drawn("abcあ", 4, 2);
-        terminal.backend().assert_buffer_lines(["abc ", "あ  "]);
+    fn wrapped_rows_and_rows_past_the_end_look_like_neovim() {
+        let terminal = drawn("aaaaaaaaaaaあb", 12, 4);
+        terminal.backend().assert_buffer_lines([
+            "aaaaaaaaaaa>",
+            "あb         ",
+            "~           ",
+            "~           ",
+        ]);
     }
 
     /// ratatui の数える幅が Core と違う字（半角カナと濁点。Core は 2、ratatui は濁点を足して 3）も、絵の幅

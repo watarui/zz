@@ -1,28 +1,37 @@
 //! 画面の絵（[`Picture`]）: 端末のセルに描く前の、純粋な形。
 //!
 //! 今は本文だけ（色・行番号の帯・ステータスバーはまだない）。本文は Core の [`Screen`] が決めた段
-//! （[`ShownRow`]）を、書記素ごとに「描く字と幅」の並びにする。幅を決めるのは Core の数え方だけ（ratatui の
-//! 数え方に任せない。折り返し・カーソルの位置と画面を合わせる）。
+//! （[`ShownRow`](zz_core::vim::ShownRow)）を、書記素ごとに「描く字と幅」の並びにする。幅を決めるのは Core の
+//! 数え方（[`grapheme_width`]）だけ（ratatui の数え方に任せない。折り返し・カーソルの位置と画面を合わせる）。
+//!
+//! 見え方は Neovim に合わせる: 段の終わりに収まらない幅の広い字は次の段へ送り、空いた最後の列に `>` を描く。
+//! テキストの終わりより下の段の頭には `~` を描く（空の行と見分ける）。
 //!
 //! ファイルの中の制御文字は端末に流さない（エスケープシーケンスで、端末の題・クリップボード・色を書き換え
 //! られる）。制御文字と、幅のない字だけの書記素は、置き換えの 1 字にする。
 
 use unicode_segmentation::UnicodeSegmentation as _;
 use zz_core::layout::invisibles::Invisible;
+use zz_core::text::TextSource;
 use zz_core::text::shorten::display_width;
-use zz_core::text::{StringText, TextSource};
-use zz_core::vim::{GraphemeWrap, Screen, ShownRow};
+use zz_core::vim::{GraphemeWrap, Screen, grapheme_width};
 
 /// 絵の字がない制御文字と、幅のない字だけの書記素の代わりに描く字（幅 1）
 const REPLACEMENT: char = '\u{FFFD}';
+
+/// 段に収まらない幅の広い字の代わりに、段の最後の列に描く印（Neovim と同じ）
+const DOES_NOT_FIT: &str = ">";
+
+/// テキストの終わりより下の段の頭に描く印（Neovim と同じ）
+const PAST_THE_END: &str = "~";
 
 /// 画面の絵
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
     /// 上から順の段（数は画面の高さ）。どの段も、字の幅を足すと画面の幅になる
     pub rows: Vec<Vec<Glyph>>,
-    /// 端末の本物のカーソルを置くセル（上からの段・左からの列。どちらも 0 始まり）。置けなければ `None`
-    pub cursor: Option<(usize, usize)>,
+    /// 端末の本物のカーソル。見えていなければ `None`
+    pub cursor: Option<Cursor>,
 }
 
 /// 描く字 1 つ
@@ -34,22 +43,37 @@ pub struct Glyph {
     pub width: usize,
 }
 
+/// 本物のカーソルを置くセル（上からの段・左からの列。どちらも 0 始まり）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cursor {
+    /// このセルに置く
+    At { row: usize, column: usize },
+    /// 一番下の段をちょうど埋めた行の終わり。Neovim と同じく次の段の頭に置きたいが、画面に次の段がない
+    /// （Shell が 1 段スクロールして描き直す）。持っているセルは、描き直せないときに置く所（その段の最後の列）
+    BelowTheBottom { row: usize, column: usize },
+}
+
 impl Glyph {
-    /// 空白 1 つ
-    fn blank() -> Self {
+    /// 1 セルの字
+    fn narrow(text: &str) -> Self {
         Self {
-            text: " ".to_owned(),
+            text: text.to_owned(),
             width: 1,
         }
     }
+
+    /// 空白 1 つ
+    fn blank() -> Self {
+        Self::narrow(" ")
+    }
 }
 
-/// 本文の絵。`screen` の段を上から `height` 段描き（テキストの終わりより下は空白）、テキストの中の `cursor`
-/// （バイト）に本物のカーソルを置く。幅は `screen` の折り返しの列数。
+/// 本文の絵。`screen` の段を上から `height` 段描き（テキストの終わりより下の段は `~`）、テキストの中の
+/// `cursor`（バイト）に本物のカーソルを置く。幅は `screen` の折り返しの列数。
 ///
 /// 段をちょうど埋めた行の終わりにカーソルがあるとき（[`Screen::cell_of`] の列が幅に届く）は、Neovim と同じく
-/// 次の段の頭に置く（Insert モードで次に打つ字が出る所）。次の段が画面にない（一番下の段）ときは、その段の
-/// 最後の列に置く（画面の外には置かない）
+/// 次の段の頭に置く（Insert モードで次に打つ字が出る所）。次の段が画面にない（一番下の段）ときは
+/// [`Cursor::BelowTheBottom`]
 pub fn body<T: TextSource + ?Sized>(
     text: &T,
     screen: &Screen,
@@ -63,10 +87,11 @@ pub fn body<T: TextSource + ?Sized>(
         .take(height)
         .map(|shown| {
             let content = text.slice(shown.bytes.clone());
-            row(&content, shown.column, columns, tab_width)
+            let wrapped = wrapped_before_a_glyph(text, shown.bytes.end);
+            row(&content, shown.column, columns, tab_width, wrapped)
         })
         .collect();
-    rows.resize(height, vec![Glyph::blank(); columns]);
+    rows.resize(height, past_the_end(columns));
     let cursor = screen
         .cell_of(text, cursor)
         .and_then(|cell| cursor_cell(cell, columns, height));
@@ -74,42 +99,73 @@ pub fn body<T: TextSource + ?Sized>(
 }
 
 /// [`Screen::cell_of`] の位置を、幅 `columns`・高さ `height` の画面のセルにする（決め方は [`body`]）
-fn cursor_cell(
-    (row, column): (usize, usize),
-    columns: usize,
-    height: usize,
-) -> Option<(usize, usize)> {
+fn cursor_cell((row, column): (usize, usize), columns: usize, height: usize) -> Option<Cursor> {
     if columns == 0 || row >= height {
         None
     } else if column < columns {
-        Some((row, column))
+        Some(Cursor::At { row, column })
     } else if row + 1 < height {
-        Some((row + 1, 0))
+        Some(Cursor::At {
+            row: row + 1,
+            column: 0,
+        })
     } else {
-        Some((row, columns - 1))
+        Some(Cursor::BelowTheBottom {
+            row,
+            column: columns - 1,
+        })
     }
 }
 
-/// 1 段の字の並び（幅の和はちょうど `columns`）。`content` は段の中身、`column` は段の頭の、行頭からの見た目の列。
+/// `end`（段の終わり）のあとに、同じ行の字（タブでない）が続くか。続くなら、その字が段に収まらずに次の段へ
+/// 送られた所（Core の折り返しは、収まらない字の前でだけ段を分ける）
+fn wrapped_before_a_glyph<T: TextSource + ?Sized>(text: &T, end: usize) -> bool {
+    // 字 1 つは多くて 4 バイト（字の途中で切れた所は、`slice` が字の頭に丸める）
+    let next = text.slice(end..end.saturating_add(4)).chars().next();
+    next.is_some_and(|ch| ch != '\n' && ch != '\t')
+}
+
+/// テキストの終わりより下の段（頭に `~`、あとは空白）
+fn past_the_end(columns: usize) -> Vec<Glyph> {
+    let mut glyphs = vec![Glyph::blank(); columns];
+    if let Some(first) = glyphs.first_mut() {
+        *first = Glyph::narrow(PAST_THE_END);
+    }
+    glyphs
+}
+
+/// 1 段の字の並び（幅の和はちょうど `columns`）。`content` は段の中身、`column` は段の頭の、行頭からの見た目の列、
+/// `wrapped` は段のあとに同じ行の字が続くか。
 ///
-/// 段に収まらない字（列数より広い字が段の頭にあるとき）は描かない。タブは幅の分の空白で、収まる分だけ描く
-fn row(content: &str, column: usize, columns: usize, tab_width: usize) -> Vec<Glyph> {
+/// タブは幅の分の空白で、収まる分だけ描く。幅の広い字が段に収まらない（次の段へ送られた・列数より広い字が
+/// 段の頭にある）ときは、空いた最後の列に `>` を描く
+fn row(
+    content: &str,
+    column: usize,
+    columns: usize,
+    tab_width: usize,
+    wrapped: bool,
+) -> Vec<Glyph> {
     let mut glyphs = Vec::with_capacity(columns);
     let mut used = 0;
+    let mut cut = wrapped;
     for (grapheme, width) in measured(content, column, tab_width) {
         let room = columns - used;
         if grapheme == "\t" {
             let spaces = width.min(room);
             glyphs.extend(std::iter::repeat_n(Glyph::blank(), spaces));
             used += spaces;
-        } else if width <= room {
+            if width > room {
+                break;
+            }
+        } else if width > room {
+            cut = true;
+            break;
+        } else {
             match replacement(grapheme) {
                 // 置き換えの字は幅 1。書記素の幅が広ければ、残りは空白
                 Some(symbol) => {
-                    glyphs.push(Glyph {
-                        text: symbol.to_string(),
-                        width: 1,
-                    });
+                    glyphs.push(Glyph::narrow(&symbol.to_string()));
                     glyphs.extend(std::iter::repeat_n(Glyph::blank(), width - 1));
                 }
                 None => glyphs.push(Glyph {
@@ -119,11 +175,14 @@ fn row(content: &str, column: usize, columns: usize, tab_width: usize) -> Vec<Gl
             }
             used += width;
         }
-        if width > room {
-            break;
-        }
     }
     glyphs.extend(std::iter::repeat_n(Glyph::blank(), columns - used));
+    if cut
+        && used < columns
+        && let Some(last) = glyphs.last_mut()
+    {
+        *last = Glyph::narrow(DOES_NOT_FIT);
+    }
     glyphs
 }
 
@@ -139,54 +198,24 @@ fn replacement(grapheme: &str) -> Option<char> {
     (grapheme.contains(char::is_control) || display_width(grapheme) == 0).then_some(REPLACEMENT)
 }
 
-/// 段の書記素と、それぞれの見た目の幅（Core の数え方: タブは行頭からの通しの列で決まり、ほかは 1 か 2）。
-///
-/// Core の書記素の幅の関数（`grapheme_width`）はまだ Core の外から呼べないので、Core の [`Screen`] に数えさせる:
-/// 1 列ずつ折り返すと書記素 1 つが 1 段になり、段の頭の列（[`ShownRow::column`]）の差が幅になる（最後の書記素は
-/// [`Screen::cell_of`] の行の終わりの列まで）。タブの幅が変わらないよう、段の頭の列をタブの幅で割った余りの数
-/// だけ、幅 1 の字を前に置いて数える。置く字は制御文字（前後で必ず書記素が切れるので、段の頭の結合文字と
-/// 1 つにならない）
-fn measured(content: &str, column: usize, tab_width: usize) -> Vec<(&str, usize)> {
-    let graphemes: Vec<&str> = content.graphemes(true).collect();
-    if graphemes.is_empty() {
-        return Vec::new();
-    }
-    let pad = column % tab_width.max(1);
-    let probe = StringText::new(format!("{}{content}", "\u{0}".repeat(pad)));
-    let screen = Screen::new(
-        pad + graphemes.len(),
-        GraphemeWrap {
-            columns: 1,
-            tab_width,
-        },
-    );
-    let shown: Vec<ShownRow> = screen.shown_rows(&probe);
-    let end = screen
-        .cell_of(&probe, probe.len())
-        .and_then(|(row, offset)| shown.get(row).map(|last| last.column + offset));
-    let starts: Vec<usize> = shown
-        .iter()
-        .skip(pad)
-        .map(|row| row.column)
-        .chain(end)
-        .collect();
-    graphemes
-        .into_iter()
-        .enumerate()
-        .map(|(index, grapheme)| {
-            let width = match (starts.get(index), starts.get(index + 1)) {
-                (Some(start), Some(next)) => next.saturating_sub(*start).max(1),
-                _ => 1,
-            };
-            (grapheme, width)
+/// 段の書記素と、それぞれの見た目の幅（Core の数え方。タブの幅は行頭からの通しの列で決まるので、段の頭の列
+/// `column` から数える）
+fn measured(content: &str, column: usize, tab_width: usize) -> impl Iterator<Item = (&str, usize)> {
+    let tab_width = tab_width.max(1);
+    content
+        .graphemes(true)
+        .scan(column, move |column, grapheme| {
+            let width = grapheme_width(grapheme, *column, tab_width);
+            *column += width;
+            Some((grapheme, width))
         })
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use zz_core::text::StringText;
 
     fn wrap(columns: usize, tab_width: usize) -> GraphemeWrap {
         GraphemeWrap { columns, tab_width }
@@ -237,11 +266,8 @@ mod tests {
             ("", 3, &[]),
         ];
         for &(content, column, expected) in rows {
-            assert_eq!(
-                measured(content, column, 4),
-                expected,
-                "{content:?} {column}"
-            );
+            let measured: Vec<(&str, usize)> = measured(content, column, 4).collect();
+            assert_eq!(measured, expected, "{content:?} {column}");
         }
     }
 
@@ -253,36 +279,70 @@ mod tests {
         assert!(drawn.rows[0].iter().all(|glyph| glyph.width == 1));
     }
 
-    /// 全角は幅 2 の字 1 つ、タブは幅の分の空白。段の終わりより右は空白、テキストの終わりより下の段も空白
+    /// 全角は幅 2 の字 1 つ、タブは幅の分の空白。段の終わりより右は空白
     #[test]
     fn wide_characters_and_tabs_fill_cells() {
-        let drawn = picture("あa\tb\n", 8, 3, 0);
-        assert_eq!(texts(&drawn), ["あa b   ", "        ", "        "]);
+        let drawn = picture("あa\tb\nc", 8, 2, 0);
+        assert_eq!(texts(&drawn), ["あa b   ", "c       "]);
         let widths: Vec<usize> = drawn.rows[0].iter().map(|glyph| glyph.width).collect();
         assert_eq!(widths, [2, 1, 1, 1, 1, 1, 1]);
     }
 
-    /// 列数より広い字は描かない（1 列の画面の全角）。列数より広いタブは収まる分だけ
+    /// 段に収まらない幅の広い字は、次の段へ送って空いた最後の列に `>`（Neovim と同じ）。列数より広い字が段の
+    /// 頭にあれば、その段に `>`。タブは送っても `>` を描かず、列数より広ければ収まる分だけ空白
     #[test]
-    fn glyphs_wider_than_the_screen_are_cut() {
-        assert_eq!(texts(&picture("あb", 1, 2, 0)), [" ", "b"]);
-        assert_eq!(texts(&picture("\tb", 2, 2, 0)), ["  ", "b "]);
+    fn wide_characters_that_do_not_fit_leave_a_mark() {
+        let rows: [(&str, usize, usize, &[&str]); 7] = [
+            ("aaaあb", 4, 2, &["aaa>", "あb "]),
+            // 送った字が画面の下にあっても印は出す
+            ("aaaあb", 4, 1, &["aaa>"]),
+            // 段がちょうど埋まったら印はない
+            ("abcあ", 3, 2, &["abc", "あ "]),
+            // タブは送っても印はない
+            ("aa\tb", 3, 2, &["aa ", "  b"]),
+            ("あb", 1, 2, &[">", "b"]),
+            ("\tb", 2, 2, &["  ", "b "]),
+            // 行の終わりの空きには印はない
+            ("aaa\nあ", 4, 2, &["aaa ", "あ  "]),
+        ];
+        for (text, columns, height, expected) in rows {
+            assert_eq!(
+                texts(&picture(text, columns, height, 0)),
+                expected,
+                "{text:?} {columns}x{height}"
+            );
+        }
+    }
+
+    /// テキストの終わりより下の段は、頭に `~`（空の行と見分ける。Neovim と同じ）。最後の段まで下げても同じ
+    #[test]
+    fn rows_past_the_end_start_with_a_tilde() {
+        assert_eq!(texts(&picture("a", 3, 3, 0)), ["a  ", "~  ", "~  "]);
+        assert_eq!(texts(&picture("", 3, 2, 0)), ["   ", "~  "]);
+        assert_eq!(texts(&picture("a\n\nb", 2, 4, 0)), ["a ", "  ", "b ", "~ "]);
+        let text = StringText::new("a\nb");
+        let mut screen = Screen::new(3, wrap(3, 4));
+        screen.scroll_by(&text, 1);
+        assert_eq!(texts(&body(&text, &screen, 0, 3)), ["b  ", "~  ", "~  "]);
     }
 
     /// カーソル: ふつうは `cell_of` の位置。段をちょうど埋めた行の終わりは、Neovim と同じく次の段の頭。
-    /// 次の段が画面にないときは、その段の最後の列
+    /// 次の段が画面にないときは、一番下の段の下に置きたいことを返す（Shell が 1 段スクロールする）
     #[test]
     fn the_cursor_after_a_full_row_goes_to_the_next_row() {
+        let at = |row, column| Some(Cursor::At { row, column });
+        let below = |row, column| Some(Cursor::BelowTheBottom { row, column });
         let rows = [
             // (テキスト, 列数, 高さ, カーソル, セル)
-            ("abc", 4, 2, 1, Some((0, 1))),
-            ("abc", 4, 2, 3, Some((0, 3))),
-            ("abcd\nxy", 4, 2, 4, Some((1, 0))),
-            ("abcdef", 4, 3, 4, Some((1, 0))),
-            ("abcd", 4, 2, 4, Some((1, 0))),
-            ("abcd", 4, 1, 4, Some((0, 3))),
-            ("abcd\nxy", 4, 1, 4, Some((0, 3))),
-            ("あい", 4, 2, 6, Some((1, 0))),
+            ("abc", 4, 2, 1, at(0, 1)),
+            ("abc", 4, 2, 3, at(0, 3)),
+            ("abcd\nxy", 4, 2, 4, at(1, 0)),
+            ("abcdef", 4, 3, 4, at(1, 0)),
+            ("abcd", 4, 2, 4, at(1, 0)),
+            ("abcd", 4, 1, 4, below(0, 3)),
+            ("abcd\nxy", 4, 1, 4, below(0, 3)),
+            ("ab\nabcd", 4, 2, 7, below(1, 3)),
+            ("あい", 4, 2, 6, at(1, 0)),
             // 見えていない
             ("a\nb\nc", 4, 2, 4, None),
             // 幅のない画面
@@ -322,8 +382,8 @@ mod tests {
 
     proptest! {
         /// どの画面でも: 段の数は高さ、どの段も幅の和は列数、字は幅 1 以上で制御文字を含まない、カーソルは画面の中。
-        /// 見えている書記素の `cell_of` の位置には字の頭があり、ふつうの字ならその書記素そのもの（段に収まらない
-        /// 広い字だけは空白）
+        /// テキストの終わりより下の段は `~` で始まる。見えている書記素の `cell_of` の位置には字の頭があり、ふつうの
+        /// 字ならその書記素そのもの（段に収まらない広い字だけは空白か `>`）
         #[test]
         fn pictures_agree_with_the_screen(
             text in any_text(),
@@ -345,8 +405,19 @@ mod tests {
                     prop_assert!(!glyph.text.contains(char::is_control), "{:?}", glyph);
                 }
             }
-            if let Some((row, column)) = drawn.cursor {
-                prop_assert!(row < height && column < columns);
+            match drawn.cursor {
+                Some(Cursor::At { row, column }) => {
+                    prop_assert!(row < height && column < columns);
+                }
+                Some(Cursor::BelowTheBottom { row, column }) => {
+                    prop_assert!(row + 1 == height && column + 1 == columns);
+                }
+                None => {}
+            }
+            // テキストの終わりより下の段は `~` で始まる
+            let shown = screen.shown_rows(&source).len();
+            for row in drawn.rows.iter().skip(shown) {
+                prop_assert!(row.first().is_none_or(|glyph| glyph.text == "~"));
             }
             for (offset, grapheme) in text.grapheme_indices(true) {
                 let Some((row, column)) = screen.cell_of(&source, offset) else {
@@ -360,7 +431,7 @@ mod tests {
                 };
                 prop_assert_eq!(start, column, "{:?} at {}", grapheme, offset);
                 if grapheme != "\t" && replacement(grapheme).is_none() && shown != grapheme {
-                    prop_assert_eq!(shown, " ", "{:?} at {}", grapheme, offset);
+                    prop_assert!(shown == " " || shown == ">", "{:?} at {}: {:?}", grapheme, offset, shown);
                     prop_assert!(column + display_width(grapheme) > columns);
                 }
             }
