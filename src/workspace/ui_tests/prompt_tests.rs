@@ -1,7 +1,9 @@
 //! ウインドウ（タブの並び）の上に出す確かめの問い（zz のコンポーネントの窓）。問いの間は、後ろの本文（Vim）・タブ・パレット・
 //! Shift 2 回にキーもクリックも届かず、答えたら本文にフォーカスが戻ることを確かめる。本物のアプリと同じく上流の
 //! `Root` で包んだウインドウでも、Tab・Shift-Tab と取り消しのキーが窓に届くことを確かめる（`Root` の割り当ては、
-//! 包まないウインドウでは効かないので、包まないテストだけではすり抜ける）。
+//! 包まないウインドウでは効かないので、包まないテストだけではすり抜ける）。ポップアップのメニューで選んだ直後の問いと、
+//! メニューが開いたままの問いでも、キーが窓に届くことを確かめる（問いのキーの道は、メニューが開いていると
+//! メニューの下になる）。
 //!
 //! このファイルのテストだけが窓を入れる（ほかのテストは、テストの土台の答え方 `simulate_prompt_answer` で答える）。
 //! 窓そのもののキーの表・クリック・重なりは `prompt::tests` にある。
@@ -14,6 +16,7 @@ use gpui_kit::{
     Entity, KeyBinding, Modifiers, TestAppContext, VisualTestContext, test::TestWindowExt as _,
 };
 use zz_core::app::tabs::TabId;
+use zz_core::encoding::TextEncoding;
 use zz_core::prompt::{Choices, Role};
 use zz_core::vim::ModeKind;
 
@@ -176,7 +179,8 @@ fn escape_answers_a_prompt_over_the_palette(cx: &mut TestAppContext) {
     assert!(!palette_open(&workspace, cx));
 }
 
-/// 問いが出ている間の終了は、Workspace を通らずにアプリ全体の受け口に来る（問いの窓は別の根）。そこでも、失うものが
+/// 問いが出ている間の終了（メニューバーの「終了」。キーの `Cmd-Q` は窓が受ける）は、Workspace を通らずにアプリ全体の
+/// 受け口に来る（問いの窓は別の根）。そこでも、失うものが
 /// あれば終えない（重ねて問いは出さず、出ている問いはそのまま）。答えて問いが消えたあとの終了は、ふつうに尋ねる
 #[gpui_kit::test]
 fn quitting_while_a_prompt_is_shown_does_not_lose_unsaved_sensitive_tabs(cx: &mut TestAppContext) {
@@ -237,7 +241,8 @@ fn ask_directly(cx: &mut VisualTestContext) -> Rc<RefCell<Option<Role>>> {
 }
 
 /// `Root` で包んだウインドウでも、Tab・Shift-Tab で問いのボタンのフォーカスが移る。`Root` は Tab・Shift-Tab を、
-/// 自分の文脈でフォーカスを送る Action に割り当てていて、問いの道にもその文脈と受け口が入る（窓が先に受ける）
+/// 自分の文脈でフォーカスを送る Action に割り当てていて、問いの道にもその文脈と受け口が入る（窓はキーを、割り当てを
+/// 見る前に横取りする）
 #[gpui_kit::test]
 fn tab_moves_the_focus_between_the_buttons_in_a_root_window(cx: &mut TestAppContext) {
     let (workspace, cx) = open_prompting_in_root(cx);
@@ -257,8 +262,8 @@ fn tab_moves_the_focus_between_the_buttons_in_a_root_window(cx: &mut TestAppCont
     assert_eq!(tab_ids(&workspace, cx), [1]);
 }
 
-/// `Root` で包んだウインドウでも、取り消しのキーは取り消しで答える（Linux の Ctrl-c は `Root` の写すの割り当てに
-/// 当たるが、選んだ字がなければ窓へ来る）
+/// `Root` で包んだウインドウでも、取り消しのキーは取り消しで答える（Linux の Ctrl-c も、`Root` の写すの割り当てより
+/// 先に窓が受ける）
 #[gpui_kit::test]
 fn cancel_keys_answer_cancel_in_a_root_window(cx: &mut TestAppContext) {
     let (workspace, cx) = open_prompting_in_root(cx);
@@ -268,4 +273,170 @@ fn cancel_keys_answer_cancel_in_a_root_window(cx: &mut TestAppContext) {
         assert_eq!(*answer.borrow(), Some(Role::Cancel), "{key}");
     }
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+}
+
+/// `Root` で包み、窓を入れたウインドウで、ファイル（`abc`）を開いて `x` で保存していない変更を作る
+fn open_edited_file_in_root(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (workspace, cx) = open_wrapped(cx, &host, None, with_vim(), gpui_kit::base::Root::new);
+    cx.update(|_, cx| crate::prompt::install(cx));
+    open_path(&workspace, cx, "/w/a.txt");
+    keys(cx, "x");
+    (workspace, cx)
+}
+
+/// ステータスバーの文字コードのメニューを開き、`Shift_JIS` で開き直す項目を押す（見出し・保存する文字コード・区切り・
+/// 見出しのあと）。押したあとは、押した直後の 1 回の描き直しだけで、タスクも描き直しも進めない
+fn choose_reopen_with_shift_jis(cx: &mut VisualTestContext) {
+    let item = TextEncoding::ALL.len()
+        + 3
+        + TextEncoding::ALL
+            .iter()
+            .position(|encoding| *encoding == TextEncoding::ShiftJis)
+            .expect("Shift_JIS is in the menu");
+    cx.update(|window, cx| window.click("encoding", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.within("popup-menu").click(item, cx));
+}
+
+/// 選んでいるタブの本文と、保存していない変更があるか（開き直すと、ファイルの中身で変更なしになる）
+fn text_and_unsaved(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, bool) {
+    let view = document(workspace, cx);
+    view.read_with(cx, |view, cx| {
+        (view.text(cx).to_string(), view.has_unsaved_changes())
+    })
+}
+
+/// キーを 1 つ、描き直しを挟まずに送る（GPUI は、描き直しが要るときだけ、キーを配る前に描く）
+fn dispatch_now(cx: &mut VisualTestContext, key: &str) {
+    cx.update(|window, cx| {
+        let keystroke = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os)
+            .map_err(|error| error.to_string())
+            .expect("a valid keystroke");
+        window.dispatch_keystroke(keystroke, cx);
+    });
+}
+
+/// ポップアップのメニューで選んだ直後に出た問い（ステータスバーの文字コードのメニューの「Reopen with …」）も、
+/// キーは問いに届く。問いのキーの道は、問いを出した直後の描き直しから `Root` の下で、メニューや本文の文脈は入らない
+#[gpui_kit::test]
+fn a_prompt_right_after_a_popup_menu_takes_the_keys(cx: &mut TestAppContext) {
+    // Escape は問いを取り消し、開き直さない
+    let (workspace, cx) = open_edited_file_in_root(cx);
+    let tabs = tab_ids(&workspace, cx);
+    choose_reopen_with_shift_jis(cx);
+    assert!(prompt_shown(cx), "開き直す前に尋ねる");
+    // 押した直後の描き直しで、メニューはもう描かれていない（メニューは項目を押した処理の中で閉じ、問いもその中で
+    // 出る）。だから問いの道は Root の下だけで、メニューの文脈も本文の文脈も入らない
+    let menu = cx.update(|window, _| window.try_find("popup-menu").is_some());
+    assert!(!menu, "押した直後の描き直しで、メニューは消えている");
+    let stack = cx.update(|window, _| format!("{:?}", window.context_stack()));
+    assert_eq!(
+        stack, "[Root]",
+        "問いを出した直後の描き直しで、問いの道は Root の下"
+    );
+    dispatch_now(cx, "escape");
+    cx.run_until_parked();
+    assert!(!prompt_shown(cx));
+    assert_eq!(
+        text_and_unsaved(&workspace, cx),
+        ("bc\n".to_string(), true),
+        "開き直さない"
+    );
+
+    // Cmd-W（Linux は Ctrl-W）は後ろのタブに届かず、問いも答えない
+    choose_reopen_with_shift_jis(cx);
+    assert!(prompt_shown(cx));
+    dispatch_now(cx, &primary("w"));
+    cx.run_until_parked();
+    assert!(prompt_shown(cx), "表にないキーでは答えない");
+    assert_eq!(tab_ids(&workspace, cx), tabs, "タブは閉じない");
+    press(cx, "escape");
+    assert!(!prompt_shown(cx));
+
+    // Tab で輪が Reopen に移り、Enter で開き直す
+    choose_reopen_with_shift_jis(cx);
+    assert!(prompt_shown(cx));
+    dispatch_now(cx, "tab");
+    cx.run_until_parked();
+    assert!(prompt_shown(cx));
+    press(cx, "enter");
+    assert!(!prompt_shown(cx));
+    assert_eq!(
+        text_and_unsaved(&workspace, cx),
+        ("abc\n".to_string(), false),
+        "開き直した"
+    );
+}
+
+/// ステータスバーのメニューが開いている
+fn menu_shown(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.try_find("popup-menu").is_some())
+}
+
+/// メニューを開いたまま `Cmd-W`（Linux は `Ctrl-W`）を押すと、メニューが開いたまま閉じる問いが出る。そのとき問いの
+/// キーの道はメニューの下（GPUI は問いを、最後に描いた浮く要素の親の下に置く）で、道にはメニューの文脈と、
+/// 後ろのウインドウの受け口が入る。それでもキーは全部問いに届き、後ろにもメニューにも届かない
+#[gpui_kit::test]
+fn keys_go_to_a_prompt_shown_while_a_popup_menu_is_open(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_edited_file_in_root(cx);
+    let tabs = tab_ids(&workspace, cx);
+    cx.update(|window, cx| window.click("encoding", cx));
+    cx.run_until_parked();
+    dispatch_now(cx, &primary("w"));
+    cx.run_until_parked();
+    assert!(prompt_shown(cx), "閉じる前に尋ねる");
+    assert!(menu_shown(cx), "メニューは開いたまま");
+    let stack = cx.update(|window, _| format!("{:?}", window.context_stack()));
+    assert_eq!(stack, "[Root, Popover]", "問いの道はメニューの下");
+
+    // 文脈なしの割り当て（新しいタブ）は、後ろのウインドウに届かない
+    dispatch_now(cx, &primary("t"));
+    cx.run_until_parked();
+    assert!(prompt_shown(cx), "表にないキーでは答えない");
+    assert_eq!(tab_ids(&workspace, cx), tabs, "タブは増えない");
+
+    // Escape はメニューでなく問いを取り消す。答えると、フォーカスはメニューに戻る
+    dispatch_now(cx, "escape");
+    cx.run_until_parked();
+    assert!(!prompt_shown(cx), "問いを取り消す");
+    assert!(menu_shown(cx), "メニューは残る");
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+    press(cx, "escape");
+    assert!(!menu_shown(cx), "2 つ目の Escape でメニューを閉じる");
+
+    // Enter・Space も問いに届く（メニューの文脈の割り当ては当たらない）。Tab で輪を「閉じる」に移して答える
+    cx.update(|window, cx| window.click("encoding", cx));
+    cx.run_until_parked();
+    dispatch_now(cx, &primary("w"));
+    cx.run_until_parked();
+    assert!(prompt_shown(cx));
+    dispatch_now(cx, "tab");
+    dispatch_now(cx, "space");
+    cx.run_until_parked();
+    assert!(!prompt_shown(cx), "Space で答える");
+    assert_eq!(
+        tab_ids(&workspace, cx).len(),
+        tabs.len() - 1,
+        "失う側で閉じた"
+    );
+}
+
+/// 答えたすぐあと（描き直す前）のキーは、もう問いのものでなく、ふつうに届く
+#[gpui_kit::test]
+fn keys_right_after_answering_reach_the_window(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_prompting_in_root(cx);
+    let tabs = tab_ids(&workspace, cx);
+    let answer = ask_directly(cx);
+    dispatch_now(cx, "escape");
+    dispatch_now(cx, &primary("t"));
+    cx.run_until_parked();
+    assert_eq!(*answer.borrow(), Some(Role::Cancel));
+    assert_eq!(
+        tab_ids(&workspace, cx).len(),
+        tabs.len() + 1,
+        "新しいタブを開く"
+    );
 }

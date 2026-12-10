@@ -3,16 +3,15 @@
 //! 上流は、問いをウインドウの根とは別の根として並べ、ウインドウいっぱいに描く。この窓は、ウインドウを半透明の覆いで覆い
 //! （`occlude`: 後ろにクリック・ホイール・ホバーを渡さない）、真ん中に題・説明・ボタンを出す。外を押しても閉じない。
 //!
-//! - **キー**: どのキーも、覆いの `on_key_down` で受けて、Core の表（[`on_key`]）で答える・フォーカスを移す・
-//!   何もしないを決め、後ろへは渡さない。問いはウインドウの中身とは別に描かれ、フォーカスのある道に本文の文脈（Vim）・
-//!   タブの並びの文脈は入らないので、その割り当ては当たらない。文脈なしの割り当てに当たったキーも、窓の道に受け口が
-//!   ないので、ここへ来る（先に取るのは、アプリ全体の受け口 `cx.on_action` だけ）。割り当て（Action）にしない
-//!   わけ: 利用者のキーを読み直すと割り当てを全部外して作り直すので、ここで足した割り当ては消える。
-//! - **Tab・Shift-Tab**: キーの道には上流の `Root` の文脈が入る（上流は、キーの道の上では問いを、直前に描いた浮く要素
-//!   （`deferred`）の親の下に置く。ふつうは `Root`）。`Root` は Tab・Shift-Tab をフォーカスを送る Action に割り当てていて、その受け口も道にあるので、
-//!   そのままでは `on_key_down` に来ず、フォーカスが窓の外へ出る。だから、窓を作るときに Tab・Shift-Tab に
-//!   割り当てられている Action を引いて（[`actions_on_tab`]。上流の Action の型は公開されていないので、型でなく
-//!   割り当てから引く）、窓が先に（泡の段で窓は `Root` より手前）受けて、窓のキーの Tab・Shift-Tab として扱う。
+//! - **キー**: 窓が出ている間、そのウインドウのキーは全部、割り当て（Action）を見る前に横取りして
+//!   （`intercept_keystrokes`。[`take_keys`]）、Core の表（[`on_key`]）で答える・フォーカスを移す・何もしないを
+//!   決め、後ろへは渡さない。
+//! - **キーの道で受けないわけ**: 上流は、キーの道の上では問いを、最後に描いた浮く要素（`deferred`）の親の下に置く。
+//!   ふつうは上流の `Root` の下で、道に `Root` の文脈と受け口が入る（Tab・Shift-Tab をフォーカスを送る Action に
+//!   割り当てている）。ポップアップのメニューが開いたまま問いが出ると（メニューを開いたまま `Cmd-W`。Linux は
+//!   `Ctrl-W`）、メニューの下に置かれ、道にメニューの文脈（Enter・Space・Escape の割り当て）と、後ろのウインドウの
+//!   受け口（文脈なしの割り当て。新しいタブなど）が入る。割り当ては `on_key_down` より先に当たるので、道で受けると
+//!   これらが先に取る。
 //! - **フォーカス**: 窓は `FocusHandle` を 1 つだけ持ち、どのボタンかは番号（`focused`）で持つ。最初は取り消しの
 //!   ボタン。問いの間にほかの所がフォーカスを取ったら、取り返す（描いたあとに）。答えたら、上流が問いの前の
 //!   フォーカスに戻す。
@@ -25,11 +24,11 @@
 
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex, window_corner_radii, window_paddings};
 use gpui_kit::{
-    Action, App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent, ParentElement as _,
     PromptButton, PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    WeakEntity, Window, div, px,
 };
 use zz_core::prompt::{Outcome, PromptKey, Role, initial_focus, on_key};
 
@@ -59,7 +58,8 @@ fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> RenderablePromptHandle {
-    let view = cx.new(|cx| PromptView::new(title, detail, buttons, cx));
+    let own = window.window_handle();
+    let view = cx.new(|cx| PromptView::new(title, detail, buttons, own, cx));
     handle.with_view(view, window, cx)
 }
 
@@ -75,8 +75,8 @@ struct PromptView {
     focus: FocusHandle,
     /// 答えたか（答えたあとはフォーカスを取り返さない。上流が問いの前のフォーカスに戻す）
     answered: bool,
-    /// Tab・Shift-Tab に割り当てられている Action と、窓のキーとしての読み（[`actions_on_tab`]）
-    tab_actions: Vec<(Box<dyn Action>, PromptKey)>,
+    /// このウインドウのキーの横取り（[`take_keys`]）。窓と一緒に外れる
+    _keys: Subscription,
 }
 
 impl PromptView {
@@ -84,9 +84,12 @@ impl PromptView {
         title: &str,
         detail: Option<&str>,
         buttons: &[PromptButton],
+        own: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let roles: Vec<Role> = buttons.iter().map(role_of).collect();
+        let this = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(take_keys(this, own));
         Self {
             title: SharedString::from(title.to_owned()),
             detail: detail.map(|detail| SharedString::from(detail.to_owned())),
@@ -95,7 +98,7 @@ impl PromptView {
             roles,
             focus: cx.focus_handle(),
             answered: false,
-            tab_actions: actions_on_tab(cx),
+            _keys: keys,
         }
     }
 
@@ -192,15 +195,8 @@ impl Render for PromptView {
         let width = viewport.width - paddings.left - paddings.right;
         let height = viewport.height - paddings.top - paddings.bottom;
         let max_width = px(MAX_WIDTH).min(width - px(MARGIN * 2.)).max(px(0.));
-        let mut prompt = div().id("prompt");
-        for (action, key) in &self.tab_actions {
-            let key = *key;
-            prompt = prompt.on_boxed_action(
-                action.as_ref(),
-                cx.listener(move |this, _: &dyn Action, _, cx| this.press(key, cx)),
-            );
-        }
-        prompt
+        div()
+            .id("prompt")
             .track_focus(&self.focus)
             .absolute()
             .top(paddings.top)
@@ -221,10 +217,6 @@ impl Render for PromptView {
             .text_color(theme.popover_foreground)
             // UI のフォントにない字（日本語など）を、OS が選ぶフォントから借りる（Linux だけ）
             .ui_fallbacks(cx)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.press(prompt_key(&event.keystroke), cx);
-            }))
             .child(
                 v_flex()
                     .id("dialog")
@@ -254,21 +246,21 @@ impl Render for PromptView {
     }
 }
 
-/// Tab・Shift-Tab に割り当てられている Action（どの文脈のものも。上流の `Root` のフォーカスを送る Action など）と、
-/// 窓のキーとしての読み。窓はこれらを自分の道で先に受ける
-fn actions_on_tab(cx: &App) -> Vec<(Box<dyn Action>, PromptKey)> {
-    let keymap = cx.key_bindings();
-    let keymap = keymap.borrow();
-    [("tab", PromptKey::Tab), ("shift-tab", PromptKey::BackTab)]
-        .into_iter()
-        .filter_map(|(text, key)| Some((Keystroke::parse(text).ok()?, key)))
-        .flat_map(|(keystroke, key)| {
-            keymap
-                .all_bindings_for_input(&[keystroke])
-                .into_iter()
-                .map(move |binding| (binding.action().boxed_clone(), key))
-        })
-        .collect()
+/// 窓の出ている `own` のウインドウのキーを、割り当てを見る前に横取りして窓に渡す。受けたキーは後ろへ渡さない。
+/// 答えると上流が窓を手放し、窓と一緒にこの横取りも外れる（答えたすぐあとのキーは、ふつうに届く）
+fn take_keys(
+    this: WeakEntity<PromptView>,
+    own: AnyWindowHandle,
+) -> impl FnMut(&KeystrokeEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if window.window_handle() != own {
+            return;
+        }
+        let key = prompt_key(&event.keystroke);
+        if this.update(cx, |this, cx| this.press(key, cx)).is_ok() {
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// 打鍵を、問いの窓が見るキーに分ける。`Shift` は `Shift-Tab` だけ見る（大文字の字・ほかの修飾キーつきは `Other`）
