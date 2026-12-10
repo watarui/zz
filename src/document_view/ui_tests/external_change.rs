@@ -22,7 +22,7 @@ use super::edit_history::{replace, watch_edits};
 use super::{
     count_close_requests, keys, message, mode, open_in, save, text, text_cursor, without_vim,
 };
-use crate::actions::ToggleReadOnly;
+use crate::actions::{OpenFind, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, capture_log, primary};
 
@@ -418,6 +418,87 @@ fn returning_reloads_a_tab_without_changes_and_keeps_the_cursor(cx: &mut TestApp
         host.bytes("/w/a.txt"),
         Some(b"first line\nscond\n".to_vec())
     );
+}
+
+/// 選んだまま戻ったときの読み直しで確かめる中身（読み直す前と、ほかで書き換えた後。行の長さは同じ）
+const SHAPED: (&str, &str) = ("one\ntwo\nthree\n", "ONE\nTWO\nTHREE\n");
+
+/// `SHAPED` のファイルを開き、`select` で選んでから、ほかで書き換えて戻る。選んでいたときと読み直した後の
+/// ステータスバーの行・列と、読み直した後のモードを返す
+fn reload_selected(
+    cx: &mut TestAppContext,
+    configure: impl FnOnce(&mut AppConfig),
+    select: impl FnOnce(&mut VisualTestContext),
+) -> (String, String, ModeKind) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", SHAPED.0));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+    select(cx);
+    assert!(!selected_range(&view, cx).is_empty());
+    let before = view.read_with(cx, DocumentView::position);
+    host.write_file("/w/a.txt", SHAPED.1);
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), SHAPED.1);
+    let after = view.read_with(cx, DocumentView::position);
+    (before, after, mode(&view, cx))
+}
+
+/// エディタの選択
+fn selected_range(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> std::ops::Range<usize> {
+    view.read_with(cx, |view, cx| view.editor().read(cx).selected_range())
+}
+
+/// 前へ選んだ Visual モードのまま戻って読み直すと、Vim のカーソル（選択の動かしていた側の端、`n`）の行と列を
+/// 保つ。エディタコンポーネントのカーソル（選択の後ろの端、`w` の後ろ）ではない
+#[gpui_kit::test]
+fn returning_reloads_and_keeps_the_moving_end_of_a_backward_visual_selection(
+    cx: &mut TestAppContext,
+) {
+    let (before, after, mode) = reload_selected(cx, |_| {}, |cx| keys(cx, "jlvk"));
+    assert_eq!(before, "1:2");
+    assert_eq!((after.as_str(), mode), ("1:2", ModeKind::Normal));
+}
+
+/// 後ろへ選んだ Visual モードのまま戻って読み直すと、Vim のカーソル（動かしていた側の端の `w`）の行と列を保つ。
+/// エディタコンポーネントのカーソル（`w` の後ろ）ではない
+#[gpui_kit::test]
+fn returning_reloads_and_keeps_the_moving_end_of_a_forward_visual_selection(
+    cx: &mut TestAppContext,
+) {
+    let (before, after, mode) = reload_selected(cx, |_| {}, |cx| keys(cx, "jvl"));
+    assert_eq!(before, "2:2");
+    assert_eq!((after.as_str(), mode), ("2:2", ModeKind::Normal));
+}
+
+/// 検索バーで一致を選んだまま（Normal モードで選択がある）戻って読み直すと、Vim のカーソル（一致の頭）の行と列を
+/// 保つ
+#[gpui_kit::test]
+fn returning_reloads_and_keeps_the_head_of_a_selected_match(cx: &mut TestAppContext) {
+    let (before, after, mode) = reload_selected(
+        cx,
+        |_| {},
+        |cx| {
+            act(cx, OpenFind);
+            keys(cx, "three<esc>");
+        },
+    );
+    assert_eq!(before, "3:1");
+    assert_eq!((after.as_str(), mode), ("3:1", ModeKind::Normal));
+}
+
+/// Vim を使わないときは、エディタコンポーネントのカーソル（一致の後ろ）の行と列を保つ
+#[gpui_kit::test]
+fn without_vim_returning_reloads_and_keeps_the_cursor_after_a_selected_match(
+    cx: &mut TestAppContext,
+) {
+    let (before, after, _) = reload_selected(cx, without_vim, |cx| {
+        act(cx, OpenFind);
+        keys(cx, "three<esc>");
+    });
+    assert_eq!(before, "3:6");
+    assert_eq!(after, "3:6");
 }
 
 /// 戻ったときの黙った読み直しは、`:e!` と同じく列をバイトで保ち（文字の途中なら文字の頭へ）、画面の位置は

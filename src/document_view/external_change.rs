@@ -115,11 +115,12 @@ impl DocumentView {
     }
 
     /// 読み直しても保つ、今のカーソルの行と列（`:e!` もほかで書き換えられたときの読み直しも同じ）。Normal モードなら
-    /// 文字の上に置く
+    /// 文字の上に置く。カーソルは Vim のもの（Visual モードなら選択の動かしていた側の端、検索バーが一致を選んだ
+    /// ままなら一致の頭。[`Self::shown_cursor`]）で、エディタコンポーネントのカーソル（選択の後ろの端）ではない
     pub(super) fn kept_cursor(&self, cx: &Context<Self>) -> KeptCursor {
         let editor = self.editor.read(cx);
         let on_char = self.active_vim_mode() == Some(ModeKind::Normal);
-        KeptCursor::at(&RopeText(editor.text()), editor.cursor(), on_char)
+        KeptCursor::at(&RopeText(editor.text()), self.shown_cursor(cx), on_char)
     }
 
     /// 裏で尋ねた結果（`what`）が、尋ね始めたあとの保存・読み直し・編集・新しい読み直しの依頼で古くなったか（決める
