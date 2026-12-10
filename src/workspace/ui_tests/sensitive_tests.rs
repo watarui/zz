@@ -7,7 +7,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext};
+use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
@@ -16,12 +17,12 @@ use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
     act, input, last_notice, open, open_arguments, open_launched, open_path, open_with, press,
-    primary, render, session, set_clipboard, tab_ids, untitled, wait_for_persist, with_vim,
-    without_vim,
+    primary, render, selected_diff, session, set_clipboard, tab_ids, untitled, wait_for_persist,
+    with_vim, without_vim,
 };
 use crate::actions::{
-    CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, SelectTab3,
-    TogglePin,
+    CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, RevertChange, SelectTab1, SelectTab2,
+    SelectTab3, TogglePin,
 };
 use crate::document_view::Refusal;
 use crate::host::Host as _;
@@ -978,4 +979,59 @@ fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &m
     assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
     let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.zzsecret"]);
     assert_eq!(failures, hidden);
+}
+
+/// 機微なタブで変更箇所の印を押すと、開いた差分のタブも機微として数える（ウインドウの題は `zz` だけ・ログの
+/// 切り替えは、元のタブを閉じても差分のタブがある間は続く）。押した・開いた・戻したの行には名前を書かない。
+/// パレットの「この変更を戻す」で戻せる
+#[gpui_kit::test]
+fn a_change_mark_on_a_sensitive_tab_opens_a_sensitive_diff(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default().with_file("/w/ZZSECRETd.zzsecret", "one\ntwo\n"));
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    let lines = capture_log(|| {
+        open_path(&workspace, cx, "/w/ZZSECRETd.zzsecret");
+        keys(cx, "ccZZSECRET changed<esc>");
+        cx.executor().advance_clock(COMPUTE_DELAY);
+        cx.run_until_parked();
+        render(cx);
+        let view = workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned());
+        let view = view.expect("a document tab is selected");
+        let at = view.read_with(cx, |view, cx| view.change_mark_point(0, cx));
+        cx.simulate_click(at.expect("the strip is laid out"), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+        assert!(selected_diff(&workspace, cx).is_some());
+        render(cx);
+        assert_eq!(cx.window_title().as_deref(), Some("zz"));
+        act(cx, SelectTab2);
+        act(cx, RevertChange);
+        assert_eq!(shown_text(&workspace, cx, 2).as_deref(), Some("one\ntwo\n"));
+        keys(cx, ":w<enter>");
+        act(cx, CloseTab);
+        assert_eq!(tab_ids(&workspace, cx), [1, 3]);
+        assert!(guard(&workspace, cx));
+    });
+    let logged: Vec<&str> = lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| {
+            [
+                "change_marks.pressed",
+                "change_marks.reverted",
+                "diff.opened",
+            ]
+            .iter()
+            .any(|head| text.starts_with(head))
+        })
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            "change_marks.pressed line=1 with=saved",
+            "diff.opened old=saved granularity=characters",
+            "change_marks.reverted bytes_out=17 bytes_in=4",
+        ]
+    );
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
 }
