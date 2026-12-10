@@ -131,6 +131,9 @@ pub trait Host: Send + Sync {
     /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String>;
 
+    /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String>;
+
     /// タブの並びと無題のタブを書き出す
     fn persist_session(&self, session: &Session) -> std::io::Result<()>;
 
@@ -378,6 +381,10 @@ impl Host for Disk {
 
     fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), String> {
         crate::config_file::set_string(section, key, value)
+    }
+
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
+        crate::config_file::set_root_string(key, value)
     }
 
     fn persist_session(&self, session: &Session) -> std::io::Result<()> {

@@ -52,6 +52,7 @@ command_ids! {
     GoToFile => "palette.go_to_file",
     ToggleSearchEverywhere => "palette.search_everywhere",
     SelectTheme => "palette.select_theme",
+    RunSetup => "zz.setup",
     OpenSettings => "zz.open_settings",
     OpenLog => "zz.open_log",
     ShowKeys => "zz.show_keys",

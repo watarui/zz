@@ -72,7 +72,7 @@ impl Changed {
 }
 
 /// 設定ファイルに書く名前（ログの値）
-fn choice_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
+pub(super) fn choice_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
     E::CHOICES
         .iter()
         .find(|(_, choice)| *choice == value)

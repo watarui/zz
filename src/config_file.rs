@@ -144,11 +144,22 @@ pub fn ensure() -> Result<std::path::PathBuf, Message> {
 /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える（なければひな形を作ってから）。
 /// コメントやほかの値はそのまま残す
 pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), String> {
+    rewrite(|text| zz_core::config::edit::set_string(text, section, key, value))
+}
+
+/// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える（なければひな形を作ってから）。
+/// コメントやほかの値はそのまま残す
+pub fn set_root_string(key: &str, value: &str) -> Result<(), String> {
+    rewrite(|text| zz_core::config::edit::set_root_string(text, key, value))
+}
+
+/// 設定ファイルを読み、`edit` で書き換えた文を書く（なければひな形を作ってから）
+fn rewrite(edit: impl FnOnce(&str) -> String) -> Result<(), String> {
     let path = ensure().map_err(|problem| crate::i18n::render(&problem))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| tf!("Cannot read {}: {}", path.display(), error))?;
-    let edited = zz_core::config::edit::set_string(&text, section, key, value);
-    std::fs::write(&path, edited).map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
+    std::fs::write(&path, edit(&text))
+        .map_err(|error| tf!("Cannot write {}: {}", path.display(), error))
 }
 
 /// 設定ファイルの更新日時（変わったかを見るため。ないときは `None`）

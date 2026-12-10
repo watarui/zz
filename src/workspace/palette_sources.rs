@@ -19,9 +19,9 @@ use gpui_kit::{App, Context, Window};
 use zz_core::app::document::Verdict;
 use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::search_everywhere;
+use zz_core::app::setup::{SettingKey, SetupChoice};
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
-use zz_core::config::edit::set_string;
 use zz_core::message;
 
 use super::Workspace;
@@ -116,28 +116,7 @@ impl Workspace {
     pub(super) fn select_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(
             PaletteScope::Themes,
-            |_, _, cx| {
-                // 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す。読めなかったものは
-                // 読むときにファイルの名前だけでログに書く（`theme.load_failed`）。ここでは数だけを debug に、
-                // フォルダの名前を含む文面は trace に書く
-                let problems = crate::theme::load(cx);
-                if !problems.is_empty() {
-                    log::debug!(
-                        "palette.source_failed source=themes problems={}",
-                        problems.len()
-                    );
-                }
-                for problem in problems {
-                    log::trace!(
-                        "palette.source_failed source=themes problem={}",
-                        crate::logger::value(crate::i18n::render(&problem))
-                    );
-                }
-                PaletteContent::Themes {
-                    names: crate::theme::names(cx),
-                    current: crate::theme::current(cx),
-                }
-            },
+            |_, _, cx| theme_choices(cx),
             window,
             cx,
         );
@@ -182,7 +161,7 @@ impl Workspace {
         crate::theme::apply(&config, window, cx);
     }
 
-    /// 選んだテーマをその場で全体に当てて、設定ファイルの `theme.preset` に書く（[`Self::write_theme`]）
+    /// 選んだテーマをその場で全体に当てて、設定ファイルの `theme.preset` に書く（[`Self::write_settings`]）
     pub(super) fn choose_theme(
         &mut self,
         name: &NonBlank,
@@ -191,55 +170,111 @@ impl Workspace {
     ) {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
-        match self.write_theme(name, window, cx) {
+        match self.write_settings(&[SetupChoice::Theme(name.as_str().into())], window, cx) {
             Ok(()) => self.show_info(&message!("Theme set to {}", name), cx),
-            Err(error) => self.show_error(
-                &message!("Cannot write the theme to the settings file: {}", error),
+            Err(failure) => self.show_error(
+                &message!("Cannot write the settings file: {}", failure.text),
                 cx,
             ),
         }
     }
 
-    /// テーマを設定ファイルの `theme.preset` に書く。
+    /// 値（テーマの選択の `theme.preset`・初期設定の言語とキーとテーマ）を設定ファイルに書く。
     ///
     /// 設定ファイルをタブで開いていれば、ディスクではなくそのタブの文を書き換える（ふつうの編集なので元に戻せ、
-    /// タブは変更ありになる。保存は利用者がする）。ディスクに書くと、開いているタブの古い文をあとで保存したときに
-    /// 古いテーマで上書きしてしまうため。書き換えの計算は、ディスクに書くときと同じ Core の関数。
+    /// タブは変更ありになる。保存は利用者がする。いくつ書いても編集は 1 回）。ディスクに書くと、開いているタブの
+    /// 古い文をあとで保存したときに古い値で上書きしてしまうため。書き換えの計算は、ディスクに書くときと同じ
+    /// Core の関数。
     ///
     /// まだ画面を作っていないタブは、読み込んでから書き換える（選ばない）。読み取り専用のタブと、2 つ以上のタブで
     /// 開いているときは、どこにも書かずにわけを返す（どちらかに書くと、もう片方の古い文で上書きされうる）
-    fn write_theme(
+    pub(super) fn write_settings(
         &mut self,
-        name: &NonBlank,
+        choices: &[SetupChoice],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), WriteFailure> {
         let tabs: Vec<TabId> = match self.host.config_path() {
             Some(path) => self.tabs_of_file(&path, cx).map(|(id, _)| id).collect(),
             None => Vec::new(),
         };
         let id = match tabs.as_slice() {
-            [] => {
-                return self
-                    .host
-                    .set_config_string("theme", "preset", name.as_str());
-            }
+            [] => return self.write_settings_to_disk(choices),
             [id] => *id,
-            _ => return Err(t("The settings file is open in more than one tab").to_string()),
+            _ => {
+                return Err(WriteFailure {
+                    reason: "many_tabs",
+                    text: t("The settings file is open in more than one tab").to_string(),
+                });
+            }
         };
         self.load_deferred(id, window, cx)
-            .map_err(|unopened| crate::i18n::render(&unopened.into_message()))?;
+            .map_err(|unopened| WriteFailure {
+                reason: "unopened_tab",
+                text: crate::i18n::render(&unopened.into_message()),
+            })?;
         // ファイルを開いているのは文書のタブだけ（差分ビューアにはパスがない）なので、読み込めば画面がある
         // （なければ、開いていないときと同じくディスクに書く）
         let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
-            return self
-                .host
-                .set_config_string("theme", "preset", name.as_str());
+            return self.write_settings_to_disk(choices);
         };
-        let rewrite = |text: &str| set_string(text, "theme", "preset", name.as_str());
+        let rewrite = |text: &str| {
+            choices
+                .iter()
+                .fold(text.to_string(), |text, choice| choice.written_into(&text))
+        };
         match view.update(cx, |view, cx| view.rewrite_text(rewrite, window, cx)) {
             Verdict::Allow => Ok(()),
-            Verdict::Block => Err(t("The settings file is open in a read-only tab").to_string()),
+            Verdict::Block => Err(WriteFailure {
+                reason: "read_only_tab",
+                text: t("The settings file is open in a read-only tab").to_string(),
+            }),
         }
+    }
+
+    /// 値を順にディスクの設定ファイルへ書く（書けなかった所で止める）
+    fn write_settings_to_disk(&self, choices: &[SetupChoice]) -> Result<(), WriteFailure> {
+        for choice in choices {
+            let SettingKey { section, key } = choice.key();
+            let written = match section {
+                Some(section) => self.host.set_config_string(section, key, choice.value()),
+                None => self.host.set_config_root_string(key, choice.value()),
+            };
+            written.map_err(|text| WriteFailure { reason: "io", text })?;
+        }
+        Ok(())
+    }
+}
+
+/// 設定ファイルに書けなかったわけ
+pub(super) struct WriteFailure {
+    /// ログに書く名前
+    pub(super) reason: &'static str,
+    /// 利用者に知らせる文（今の言語。OS のエラーの文を含みうるので、ログには書かない）
+    pub(super) text: String,
+}
+
+/// テーマの一覧（テーマの選択と、初期設定の 3 つ目）。
+///
+/// 設定フォルダに置いたばかりのテーマも選べるように、開くたびに読み直す。読めなかったものは読むときに
+/// ファイルの名前だけでログに書く（`theme.load_failed`）。ここでは数だけを debug に、フォルダの名前を含む文面は
+/// trace に書く
+pub(super) fn theme_choices(cx: &mut App) -> PaletteContent {
+    let problems = crate::theme::load(cx);
+    if !problems.is_empty() {
+        log::debug!(
+            "palette.source_failed source=themes problems={}",
+            problems.len()
+        );
+    }
+    for problem in problems {
+        log::trace!(
+            "palette.source_failed source=themes problem={}",
+            crate::logger::value(crate::i18n::render(&problem))
+        );
+    }
+    PaletteContent::Themes {
+        names: crate::theme::names(cx),
+        current: crate::theme::current(cx),
     }
 }

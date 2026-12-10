@@ -468,8 +468,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Cannot save: {}", "保存できません: {}"),
     ("Cannot start {}: {}", "{} を起動できません: {}"),
     (
-        "Cannot write the theme to the settings file: {}",
-        "テーマを設定ファイルに書けません: {}",
+        "Cannot write the settings file: {}",
+        "設定ファイルに書けません: {}",
     ),
     ("Cannot write {}: {}", "{} に書けません: {}"),
     (
@@ -804,6 +804,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Esc closes this list. Any other key closes it and works as usual",
         "Esc で閉じる。ほかのキーを打つと、閉じてそのキーがそのまま効く",
     ),
+    ("Esc: close", "Esc: 閉じる"),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
     (
@@ -1149,6 +1150,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Key", "キー"),
     ("Key Guide", "キーガイド"),
+    ("Key style", "キー"),
     ("Keys", "キーの一覧"),
     ("Keys after `<Leader>`", "`<Leader>` のあとのキー"),
     (
@@ -2089,6 +2091,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Settles `''` after the keys are played back, as if they had been typed (the same keys and `''` go to line 3, where `:g` started, as `:g/c/norm k` does in both)",
         "キーを再生し終えてから、打ったときと同じに `''` を決める（同じキーのあとの `''` は、`:g` を始めた 3 行目へ。どちらでも `:g/c/norm k` と同じ）",
     ),
+    ("Setup", "初期設定"),
     (
         "Setup closed. To run it again: \"zz: setup\" in the command palette",
         "初期設定を閉じました。続きは、コマンドパレットで zz: setup",
@@ -2097,6 +2100,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Setup finished. To run it again: \"zz: setup\" in the command palette",
         "初期設定を終えました。やり直すときは、コマンドパレットで zz: setup",
     ),
+    ("Setup {}/{} · {}", "初期設定 {}/{} · {}"),
     (
         "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings",
         "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。設定の [palette] に double_shift = false を書くと止まる",
@@ -2488,6 +2492,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The zz command is installed by the package",
         "zz コマンドはパッケージが入れています",
     ),
+    ("Theme", "テーマ"),
     ("Theme set to {}", "テーマを {} にしました"),
     (
         "They count as kanji (人々 is one word; `w` goes to the next word)",

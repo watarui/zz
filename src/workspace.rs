@@ -80,6 +80,7 @@ mod persist;
 mod recent_files;
 mod recording;
 mod sensitive;
+mod setup;
 mod tab_bar;
 mod tab_slot;
 #[cfg(test)]
@@ -117,6 +118,8 @@ pub struct Workspace {
     /// 実行中に切り替えたキーの流儀（`ToggleVim`）。設定ファイルは書き換えないので、
     /// 読み直した設定の上に重ねる（`None` なら設定ファイルに従う）
     keymap: Option<KeyStyle>,
+    /// 初期設定（言語・キー・テーマを順に聞く）の進み。動いていないときは空（[`setup`]）
+    setup: zz_core::app::setup::Setup,
     /// ファイル・設定・データフォルダへの入口（テストでは記憶だけのもの）
     host: Arc<dyn Host>,
     /// タブの並びと選択（状態機械）
@@ -258,6 +261,7 @@ impl Workspace {
             _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
             config,
             keymap: None,
+            setup: zz_core::app::setup::Setup::default(),
             host,
             #[cfg(test)]
             notices_shown: std::cell::RefCell::default(),

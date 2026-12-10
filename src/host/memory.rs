@@ -101,7 +101,7 @@ pub struct MemoryHost {
     recordings_unwritable: Mutex<bool>,
     /// 設定ファイル
     config: Mutex<ConfigFile>,
-    /// 設定ファイルへの書き込み（節・キー・値）
+    /// 設定ファイルへの書き込み（節・キー・値。いちばん上のキーは、節が空）
     config_writes: Mutex<Vec<(String, String, String)>>,
     /// 動かすよう頼まれた外部コマンド（古い順）
     commands: Mutex<Vec<PendingCommand>>,
@@ -804,6 +804,18 @@ impl Host for MemoryHost {
             let config = lock(&self.config);
             let text = config.text.as_deref().unwrap_or_default();
             zz_core::config::edit::set_string(text, section, key, value)
+        };
+        self.write_config(&edited);
+        Ok(())
+    }
+
+    /// 本物と同じく、中身を書き換えて更新日時も変える。書き込みの覚えには、節の名前を空にして足す
+    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), String> {
+        lock(&self.config_writes).push((String::new(), key.to_string(), value.to_string()));
+        let edited = {
+            let config = lock(&self.config);
+            let text = config.text.as_deref().unwrap_or_default();
+            zz_core::config::edit::set_root_string(text, key, value)
         };
         self.write_config(&edited);
         Ok(())

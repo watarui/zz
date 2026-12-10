@@ -478,6 +478,8 @@ pub const FEATURES: &[&str] = &[
     "selection",
     // セッション（読む・書く・片付け）
     "session",
+    // 初期設定（始めた・聞いた・選んだ・書いた）
+    "setup",
     // 言語の定義
     "syntax",
     // 表表示

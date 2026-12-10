@@ -46,6 +46,8 @@ gpui_kit::actions!(
         ToggleSearchEverywhere,
         /// テーマの選択を開く / 閉じる
         SelectTheme,
+        /// 初期設定（言語・キー・テーマ）を順に聞く
+        RunSetup,
         /// 終了する（開いているものはセッションに書き出してから）
         Quit,
         /// 設定ファイルをタブで開く（なければひな形を作る）

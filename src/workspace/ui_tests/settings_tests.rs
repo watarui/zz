@@ -394,9 +394,7 @@ fn a_read_only_settings_tab_is_left_alone(cx: &mut TestAppContext) {
     assert_eq!(current_theme(cx), chosen);
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
-        Some(
-            "Cannot write the theme to the settings file: The settings file is open in a read-only tab"
-        )
+        Some("Cannot write the settings file: The settings file is open in a read-only tab")
     );
 }
 
@@ -422,9 +420,7 @@ fn settings_open_in_two_tabs_are_left_alone(cx: &mut TestAppContext) {
     assert_eq!(current_theme(cx), chosen);
     assert_eq!(
         last_notice(&workspace, cx).as_deref(),
-        Some(
-            "Cannot write the theme to the settings file: The settings file is open in more than one tab"
-        )
+        Some("Cannot write the settings file: The settings file is open in more than one tab")
     );
 }
 
