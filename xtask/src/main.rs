@@ -4,6 +4,7 @@
 //! cargo xtask dist    # 今の OS 向けの配布物を target/dist/ に作り、できたファイルのパスを出す
 //! cargo xtask app     # macOS: target/dist/zz.app だけ作る（手元で試すとき）
 //! cargo xtask shot    # scenes/ の場面を zz のプロセスの中で、ウインドウを出さずに流し、絵とログを target/shots/ に出す（shot.rs）
+//! cargo xtask perf    # scenes/perf/ の重い操作の場面を流して時間を取り、受け入れた基準と比べる（perf.rs）
 //! ```
 //!
 //! - macOS（Apple Silicon）: `zz-<版>-aarch64-apple-darwin.dmg`（アドホック署名の `zz.app` 入り）
@@ -19,10 +20,6 @@ use std::process::{Command, ExitCode};
 
 #[cfg(test)]
 mod log_text;
-#[expect(
-    dead_code,
-    reason = "呼ぶ側（性能を測るコマンドの本体）はこれから作る。できたら外す"
-)]
 mod perf;
 mod plist;
 mod shot;
@@ -56,7 +53,7 @@ impl std::fmt::Display for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
-const USAGE: &str = "usage: cargo xtask <dist|app|shot>";
+const USAGE: &str = "usage: cargo xtask <dist|app|shot|perf>";
 
 /// アイコンの大きさ（iconset の決まり。それぞれ 1 倍と 2 倍を作る）
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
@@ -65,6 +62,9 @@ fn main() -> ExitCode {
     let task = std::env::args().nth(1);
     if task.as_deref() == Some("shot") {
         return shot();
+    }
+    if task.as_deref() == Some("perf") {
+        return perf();
     }
     let result = match task.as_deref() {
         Some("dist") => dist(),
@@ -94,6 +94,18 @@ fn shot() -> ExitCode {
         Err(error) => {
             eprintln!("xtask: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// 重い操作の場面を流して時間を取り、基準と比べる。終了コードは 0 = 戻りなし・1 = 戻りあり・2 = 測れなかった
+fn perf() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    match perf::run(&args) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            eprintln!("xtask: {error}");
+            ExitCode::from(2)
         }
     }
 }

@@ -60,7 +60,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let root = super::root();
     let scenes_dir = options.dir.clone().unwrap_or_else(|| root.join("scenes"));
     let scenes = zz_scene::load_dir(&scenes_dir, &options.names)?;
-    let binary = build_zz(&root)?;
+    let binary = build_zz(&root, Profile::Debug)?;
     let temp_base = std::env::temp_dir();
     let mut all_passed = true;
     // 画面のスレッドが止まった回数と、止まった場面
@@ -72,10 +72,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         let outcome = run_scene(
             scene,
             &scenes_dir.join(format!("{name}.toml")),
+            None,
             &binary,
             &out,
             &temp,
-        );
+        )
+        .map(|ran| (ran.passed, ran.summary));
         let outcome = match outcome {
             Ok((true, summary)) if options.replay => {
                 let second =
@@ -144,7 +146,9 @@ fn replay(
         .join("target")
         .join("shots")
         .join(format!("{name}.replay"));
-    let (passed, summary) = run_scene(&scene, &scene_file, binary, &out, second)?;
+    let Ran {
+        passed, summary, ..
+    } = run_scene(&scene, &scene_file, None, binary, &out, second)?;
     if !passed {
         return Ok((false, format!("the replay failed: {summary}")));
     }
@@ -261,33 +265,72 @@ impl Options {
     }
 }
 
+/// zz のビルドの種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// 最適化なし（場面の動作確認）
+    Debug,
+    /// 最適化あり（時間を測るとき）
+    Release,
+}
+
+impl Profile {
+    /// `target` の下のフォルダの名前（表の頭の行にも書く）
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Release => "release",
+        }
+    }
+}
+
+/// ビルドの出力の置き場（`CARGO_TARGET_DIR`。なければ `root` の `target`）
+pub fn target_dir(root: &Path) -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
+}
+
 /// 場面を流す入口の付いた zz を作り、バイナリの場所を返す
-fn build_zz(root: &Path) -> Result<PathBuf, String> {
+pub fn build_zz(root: &Path, profile: Profile) -> Result<PathBuf, String> {
+    let release: &[&str] = match profile {
+        Profile::Debug => &[],
+        Profile::Release => &["--release"],
+    };
     let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .args(["build", "--package", "zz", "--features", "scene-player"])
+        .args(release)
         .current_dir(root)
         .status()
         .map_err(|error| format!("cargo: {error}"))?;
     if !status.success() {
         return Err(format!("cargo build failed ({status})"));
     }
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    Ok(target.join("debug").join("zz"))
+    Ok(target_dir(root).join(profile.name()).join("zz"))
 }
 
-/// 1 場面を流す。結果は（通ったか・1 行のまとめ）
-fn run_scene(
+/// 1 場面を流した結果
+#[derive(Debug)]
+pub struct Ran {
+    /// 通ったか
+    pub passed: bool,
+    /// 1 行のまとめ
+    pub summary: String,
+    /// zz のプロセスの最大メモリー（KiB。取れない OS・取る前に終わったときは `None`）
+    pub peak_kib: Option<u64>,
+}
+
+/// 1 場面を流す。`generated` があれば、`gen/` で始まる `source` はそのフォルダから探す（作った入力の置き場）
+pub fn run_scene(
     scene: &Scene,
     scene_file: &Path,
+    generated: Option<&Path>,
     binary: &Path,
     out: &Path,
     temp: &Path,
-) -> Result<(bool, String), String> {
+) -> Result<Ran, String> {
     remove_dir(out)?;
     fs::create_dir_all(out).map_err(|error| format!("{}: {error}", out.display()))?;
     let scene_dir = scene_file.parent().unwrap_or_else(|| Path::new("."));
-    let work = prepare(scene, scene_dir, temp)?;
+    let work = prepare(scene, scene_dir, generated, temp)?;
     let stderr_path = out.join("zz.stderr.txt");
     let stderr = fs::File::create(&stderr_path)
         .map_err(|error| format!("{}: {error}", stderr_path.display()))?;
@@ -308,7 +351,7 @@ fn run_scene(
         .spawn()
         .map_err(|error| format!("{}: {error}", binary.display()))?;
     let limit = Duration::from_secs(scene.timeout_secs) + STARTUP_ALLOWANCE;
-    let status = wait_with_limit(child, limit)?;
+    let (status, peak_kib) = wait_with_limit(child, limit)?;
     let result = fs::read_to_string(out.join("result.txt")).unwrap_or_default();
     let summary = result
         .lines()
@@ -321,22 +364,33 @@ fn run_scene(
                 .map_or(verdict, |(_, rest)| rest.strip_suffix(')').unwrap_or(rest))
                 .to_string()
         });
-    match summary {
-        Some(summary) => Ok((status.success(), summary)),
-        None => Ok((
-            false,
-            format!("zz ended without a result ({status}); see zz.stderr.txt"),
-        )),
-    }
+    Ok(match summary {
+        Some(summary) => Ran {
+            passed: status.success(),
+            summary,
+            peak_kib,
+        },
+        None => Ran {
+            passed: false,
+            summary: format!("zz ended without a result ({status}); see zz.stderr.txt"),
+            peak_kib,
+        },
+    })
 }
 
-/// 子が終わるのを待つ。上限を過ぎたら止める
-fn wait_with_limit(mut child: Child, limit: Duration) -> Result<std::process::ExitStatus, String> {
+/// 子が終わるのを待つ。上限を過ぎたら止める。見直すたびに子の最大メモリーを読み、最後に読めた値も返す
+/// （山の値なので、最後に読めた値が最大。終わる直前の見直しの間 1 つぶんは取りこぼしうる）
+fn wait_with_limit(
+    mut child: Child,
+    limit: Duration,
+) -> Result<(std::process::ExitStatus, Option<u64>), String> {
     let started = Instant::now();
+    let mut peak_kib = None;
     loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            return Ok(status);
+            return Ok((status, peak_kib));
         }
+        peak_kib = peak_kib_of(child.id()).or(peak_kib);
         if started.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
@@ -346,10 +400,31 @@ fn wait_with_limit(mut child: Child, limit: Duration) -> Result<std::process::Ex
     }
 }
 
+/// 動いているプロセスの最大メモリー（KiB）。Linux の `/proc/<pid>/status` の `VmHWM`。ほかの OS では `None`
+fn peak_kib_of(pid: u32) -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    vm_hwm_kib(&fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
+}
+
+/// `/proc/<pid>/status` の中身から、`VmHWM`（最大の常駐メモリー。kB = KiB）を読む
+fn vm_hwm_kib(status: &str) -> Option<u64> {
+    let value = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?;
+    value.trim().strip_suffix("kB")?.trim().parse().ok()
+}
+
 /// 一時フォルダ（zz の `HOME`）を作り、作業フォルダ（`~/work`）に場面のファイルを、`~/.config/zz/` に設定を、
 /// `~/.config/zz/syntax/` に言語の定義ファイルを書く。`source` のファイルは、場面のファイルのあるフォルダ
-/// `scene_dir` から、バイト列をそのまま写す。作業フォルダを返す
-fn prepare(scene: &Scene, scene_dir: &Path, temp: &Path) -> Result<PathBuf, String> {
+/// `scene_dir` から、バイト列をそのまま写す（`generated` があれば、`gen/` で始まるものはそこから）。作業フォルダを返す
+fn prepare(
+    scene: &Scene,
+    scene_dir: &Path,
+    generated: Option<&Path>,
+    temp: &Path,
+) -> Result<PathBuf, String> {
     remove_dir(temp)?;
     let work = temp.join("work");
     fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
@@ -361,7 +436,10 @@ fn prepare(scene: &Scene, scene_dir: &Path, temp: &Path) -> Result<PathBuf, Stri
         let bytes = match &file.content {
             FileContent::Text(text) => text.as_bytes().to_vec(),
             FileContent::Source(source) => {
-                let source = scene_dir.join(source);
+                let from = generated
+                    .filter(|_| source.starts_with(crate::perf::input::SOURCE_PREFIX))
+                    .unwrap_or(scene_dir);
+                let source = from.join(source);
                 fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?
             }
         };
@@ -447,7 +525,7 @@ mod tests {
              [[file]]\nname = \"a.txt\"\ntext = \"a\\n\"",
         )
         .unwrap();
-        let work = prepare(&scene, &scene_dir, &base.join("home")).unwrap();
+        let work = prepare(&scene, &scene_dir, None, &base.join("home")).unwrap();
         assert_eq!(fs::read(work.join("dir/note.txt")).unwrap(), bytes);
         assert_eq!(fs::read(work.join("a.txt")).unwrap(), b"a\n");
         // ないファイルは止める
@@ -455,9 +533,41 @@ mod tests {
             "about = \"x\"\n[[file]]\nname = \"a\"\nsource = \"files/none.txt\"",
         )
         .unwrap();
-        let error = prepare(&missing, &scene_dir, &base.join("home")).unwrap_err();
+        let error = prepare(&missing, &scene_dir, None, &base.join("home")).unwrap_err();
         assert!(error.contains("none.txt"), "{error}");
         remove_dir(&base).unwrap();
+    }
+
+    /// `gen/` で始まる `source` は、作った入力の置き場があればそこから写す（ほかの `source` は場面のフォルダから）
+    #[test]
+    fn prepare_takes_generated_sources_from_their_own_folder() {
+        let base = std::env::temp_dir().join(format!("zz-xtask-gen-{}", std::process::id()));
+        let (scene_dir, generated) = (base.join("scenes"), base.join("made"));
+        fs::create_dir_all(scene_dir.join("files")).unwrap();
+        fs::create_dir_all(generated.join("gen")).unwrap();
+        fs::write(scene_dir.join("files/note.txt"), "note").unwrap();
+        fs::write(generated.join("gen/log-1k.txt"), "made").unwrap();
+        let scene = zz_scene::scene::parse(
+            "about = \"x\"\n\
+             [[file]]\nname = \"big.txt\"\nsource = \"gen/log-1k.txt\"\n\
+             [[file]]\nname = \"note.txt\"\nsource = \"files/note.txt\"",
+        )
+        .unwrap();
+        let home = base.join("home");
+        let work = prepare(&scene, &scene_dir, Some(&generated), &home).unwrap();
+        assert_eq!(fs::read(work.join("big.txt")).unwrap(), b"made");
+        assert_eq!(fs::read(work.join("note.txt")).unwrap(), b"note");
+        // 置き場を渡さなければ、場面のフォルダから探す（ないので止まる）
+        assert!(prepare(&scene, &scene_dir, None, &home).is_err());
+        remove_dir(&base).unwrap();
+    }
+
+    #[test]
+    fn reads_the_peak_memory_of_a_process() {
+        let status = "Name:\tzz\nVmPeak:\t 9000000 kB\nVmHWM:\t  123456 kB\nVmRSS:\t  100000 kB\n";
+        assert_eq!(vm_hwm_kib(status), Some(123_456));
+        assert_eq!(vm_hwm_kib("Name:\tzz\n"), None);
+        assert_eq!(vm_hwm_kib("VmHWM:\t many kB\n"), None);
     }
 
     /// 言語の定義ファイル（`[[syntax]]`）は、設定フォルダの `syntax/` に書く（設定ファイルがなくても）
@@ -471,7 +581,7 @@ mod tests {
         )
         .unwrap();
         let home = base.join("home");
-        prepare(&scene, &base, &home).unwrap();
+        prepare(&scene, &base, None, &home).unwrap();
         let dir = home.join(".config/zz/syntax");
         assert_eq!(
             fs::read_to_string(dir.join("sample.toml")).unwrap(),
@@ -486,6 +596,7 @@ mod tests {
         prepare(
             &zz_scene::scene::parse("about = \"x\"").unwrap(),
             &base,
+            None,
             &home,
         )
         .unwrap();

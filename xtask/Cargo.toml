@@ -3,9 +3,9 @@ name = "xtask"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "zz の配布物を作る（cargo xtask dist）。場面を画面を出さずに流す動作確認（cargo xtask shot）も"
+description = "zz の配布物を作る（cargo xtask dist）。場面を画面を出さずに流す動作確認（cargo xtask shot）と、重い操作の時間を測って基準と比べる道具（cargo xtask perf）も"
 
-# 配布物を作る道具（dist・app）は標準ライブラリだけで書く。下は動作確認（`shot`）だけが使う
+# 配布物を作る道具（dist・app）は標準ライブラリだけで書く。下は動作確認（`shot`）と時間を測る道具（`perf`）だけが使う
 [dependencies]
 # 場面（scenes/*.toml）を読む
 zz-scene = { path = "../crates/scene" }
