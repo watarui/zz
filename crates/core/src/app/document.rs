@@ -1133,7 +1133,7 @@ impl Document {
     /// CSV / TSV の列の色と固定長のレコードの項目の色は、見えている行にだけ付けるので、重くても付ける
     fn default_highlight(&self) -> bool {
         self.language.delimiter().is_some()
-            || matches!(self.language.engine(), crate::syntax::Engine::Records(_))
+            || self.language.records().is_some()
             || self.weight.highlights()
     }
 

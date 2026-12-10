@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use super::definition::{Engine, LanguageDefinition, Sensitivity};
 use super::rules::RuleSet;
+use crate::records::RecordLayout;
 use crate::sheet::Delimiter;
 use crate::transform::lists::Lists;
 
@@ -93,6 +94,12 @@ impl Language {
     #[must_use]
     pub fn delimiter(&self) -> Option<Delimiter> {
         self.0.delimiter()
+    }
+
+    /// 固定長のレコードの形（レコードの言語だけ）
+    #[must_use]
+    pub fn records(&self) -> Option<&RecordLayout> {
+        self.0.records()
     }
 
     /// 行のコメントの記号（`//` `#` `--`。Vim の `gc` が付け外す）。囲むコメントしかない言語（Markdown・HTML・CSS）
@@ -596,6 +603,25 @@ mod tests {
         assert_eq!(languages.by_name("Shell").unwrap().grammar(), Some("bash"));
         assert_eq!(languages.by_name("nix").unwrap().grammar(), Some("nix"));
         assert!(languages.by_name("Env").unwrap().rules().is_some());
+    }
+
+    /// 固定長のレコードの形は、レコードの言語（作り話の定義）だけが持つ
+    #[test]
+    fn only_record_languages_have_a_layout() {
+        let mut languages = Languages::builtin();
+        assert!(
+            languages
+                .all()
+                .iter()
+                .all(|language| language.records().is_none())
+        );
+        let definition = "name = \"Sample Records\"\n\
+                          [records]\nwidth = 4\nencoding = \"UTF-8\"\n\
+                          [[records.kind]]\nname = \"Line\"\n\
+                          fields = [{ name = \"Code\", at = 1, len = 4 }]\n";
+        languages.add(LanguageDefinition::parse(definition).unwrap());
+        let records = languages.by_name("Sample Records").unwrap();
+        assert_eq!(records.records().map(RecordLayout::width), Some(4));
     }
 
     /// リストを続けるのは Markdown の文法で色を付ける言語だけ（利用者の定義でも、名前ではなく文法で決まる）
