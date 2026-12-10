@@ -155,6 +155,8 @@ pub enum DocumentViewEvent {
         with: crate::registry::Compare,
         line: usize,
     },
+    /// クリップボードへ書いた（機微なタブなら、あとで消してほしい）
+    ClipboardWritten,
 }
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。

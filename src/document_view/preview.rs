@@ -860,6 +860,7 @@ impl DocumentView {
                 let text = text.trim();
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                    cx.emit(DocumentViewEvent::ClipboardWritten);
                 }
             }
             PreviewClip::SelectAll => pane.update(cx, |pane, cx| pane.select_all(cx)),

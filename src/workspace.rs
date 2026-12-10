@@ -14,6 +14,7 @@
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config`・設定ファイルのタブ（テーマを書く） |
 //! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
+//! | [`clipboard_expiry`] | 機微なタブから写したクリップボードを、あとで消す | `clipboard`・`slots` と `sensitive_diffs`（読むだけ） |
 //! | [`handoff`] | 端末の `zz` が動いている zz に渡したファイルを開き、前に出す・`--wait` の待ち | `waiting` |
 //! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
 //! | [`compare`] | 比較と差分ビューア | `config`（読むだけ） |
@@ -66,6 +67,7 @@ use crate::tab_content::TabContent;
 use crate::theme::UiFallbacks as _;
 
 mod arguments;
+mod clipboard_expiry;
 mod close;
 mod compare;
 mod config_watch;
@@ -160,6 +162,8 @@ pub struct Workspace {
     sensitive_diffs: std::collections::HashSet<TabId>,
     /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
     sensitive_guard: bool,
+    /// 機微なタブから写したクリップボードの期限（[`clipboard_expiry`]）
+    clipboard: clipboard_expiry::ClipboardWatch,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -239,6 +243,7 @@ impl Workspace {
             waiting: handoff::Waiting::default(),
             sensitive_diffs: std::collections::HashSet::new(),
             sensitive_guard: false,
+            clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
@@ -299,27 +304,32 @@ impl Workspace {
             cx.observe_window_appearance(window, |this, window, cx| {
                 crate::theme::apply(&this.config, window, cx);
             }),
-            // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）
+            // ウインドウが前に来たら、選んでいるタブを選び直したことにする（git の状態を読み直す）。期限を過ぎても
+            // 消せずに待っているクリップボードを見直す
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active()
-                    && let Some(view) = this.selected_document().cloned()
-                {
+                if !window.is_window_active() {
+                    return;
+                }
+                this.clipboard_activated(cx);
+                if let Some(view) = this.selected_document().cloned() {
                     view.update(cx, |view, cx| view.returned(window, cx));
                 }
             }),
             // ウインドウを閉じたとき（Workspace が消えるとき）と終了するときに、`--wait` の待ちに返事をし、
-            // セッションと使用回数を書き出す
+            // セッションと使用回数を書き出し、機微なタブから写したクリップボードを消す
             cx.on_release(|this, cx| {
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("close", cx);
+                this.clipboard_quitting(cx);
             }),
             cx.on_app_quit(|this, cx| {
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
                 this.write_usage_now("quit", cx);
+                this.clipboard_quitting(cx);
                 async {}
             }),
         ]
@@ -737,6 +747,7 @@ impl Workspace {
                             this.compare_at(&view, with, line, window, cx);
                         });
                     }
+                    DocumentViewEvent::ClipboardWritten => this.clipboard_written(Some(id), cx),
                 },
             ),
         ];
@@ -1079,10 +1090,11 @@ impl Workspace {
         }
     }
 
-    fn copy_path(&self, cx: &mut Context<Self>) {
+    fn copy_path(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.selected_path(cx) {
             let text = path.display().to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            self.clipboard_written(None, cx);
             self.show_info(&message!("Copied path: {}", text), cx);
         }
     }
@@ -1283,6 +1295,7 @@ impl Render for Workspace {
             .map(|root| Self::file_actions(root, cx))
             .map(|root| Self::palette_actions(root, cx))
             .map(|root| Self::compare_actions(root, cx))
+            .map(|root| Self::clipboard_actions(root, cx))
             // マウスの押下とスクロールを、ほかの要素より先に見る（いちばん前の子にする）
             .child(Self::double_shift_mouse(cx))
             .children(self.render_recording_mouse(cx))

@@ -520,6 +520,7 @@ impl DocumentView {
             VimEffect::CopyToClipboard { text, from } => {
                 let text = self.listing_copy(text.into_inner(), &from, cx);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                cx.emit(DocumentViewEvent::ClipboardWritten);
             }
             VimEffect::Write(overwrite) => self.write(overwrite, window, cx),
             VimEffect::Close => cx.emit(DocumentViewEvent::CloseRequested),

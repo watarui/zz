@@ -23,6 +23,7 @@
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
 //! | [`git_tests`] | ステータスバーの git の表示（読み直すとき）と HEAD との比較（git は `MemoryHost` から渡す） |
+//! | [`clipboard_expiry_tests`] | 機微なタブから写したクリップボードを、あとで消す（ヤンク・パス・コピーとカットのキー・パレット・差分のタブ。ほかのアプリが写したもの・ふつうのタブは触らない・前にないと待つ・終了で消す） |
 //! | [`clipboard_keys_tests`] | 本物のアプリと同じく `Root` で包んだウインドウで、コピー・カット・貼り付けのキー |
 //! | [`settings_tests`] | 設定の読み直し（動かしている間に切り替えた Vim が残る・モードの色・構文の誤り）と、テーマを選んだときの書き先（開いている設定ファイルのタブ・後回しのタブ・読み取り専用・2 つのタブ・Insert モード） |
 //! | [`recording_tests`] | 入力の記録（パレットで始める・止める・`REC` の印。書き出した場面の中身・止めるための入力を落とす・断るわけ・設定の既定と違う所・ログにキーが出ない・記録していない間は横取りを登録しない） |
@@ -62,6 +63,7 @@ use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
 mod change_mark_press_tests;
+mod clipboard_expiry_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;

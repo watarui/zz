@@ -242,6 +242,8 @@ pub(super) enum TablePaneEffect {
     /// 右クリックメニュー（[`TablePane::context_menu`]。出す項目の範囲も）をここに出す。フォーカスを置き直したあとに
     /// 置く（項目の Action は、フォーカスのあるタブに届く）
     ContextMenu(Point<Pixels>, menus::MenuScope),
+    /// セルをクリップボードへ書いた（タブの画面から、書いたことを知らせる）
+    ClipboardWritten,
 }
 
 /// メニュー・コマンドパレット・ショートカットからの操作（Action 1 つに 1 つ）

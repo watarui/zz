@@ -21,7 +21,7 @@ use zz_core::pattern::Direction;
 use zz_core::text::TextSource as _;
 use zz_core::vim::ModeKind;
 
-use super::{Body, ChangeMarksView, DocumentView};
+use super::{Body, ChangeMarksView, DocumentView, DocumentViewEvent};
 use crate::rope_text::RopeText;
 
 /// 行番号の欄の 1 文字分の幅（文字の大きさに対する割合。等幅フォントの半角の幅より少し広め）
@@ -342,7 +342,7 @@ impl DocumentView {
 
     /// 差分の一覧で選んでいる所を、省略の行・空き行を除いてクリップボードに写す。
     /// 写したら true（ふつうの文書か、何も選んでいなければ false で、エディタコンポーネントに任せる）
-    pub(super) fn copy_listing_selection(&self, cx: &mut App) -> bool {
+    pub(super) fn copy_listing_selection(&self, cx: &mut Context<Self>) -> bool {
         let Some(diff_marks) = self.body.diff_marks() else {
             return false;
         };
@@ -361,6 +361,7 @@ impl DocumentView {
             &pieces,
         );
         cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        cx.emit(DocumentViewEvent::ClipboardWritten);
         true
     }
 

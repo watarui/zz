@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
@@ -124,6 +125,13 @@ pub struct MemoryHost {
     zz_command: Mutex<Option<Result<Installed, Message>>>,
     /// `zz` コマンドを入れるよう頼まれた回数
     zz_command_installs: AtomicUsize,
+    /// Wayland のように、クリップボードへ書けるのを zz のウインドウにフォーカスがある間だけにする
+    /// （[`MemoryHost::like_wayland`]）
+    clipboard_needs_focus: bool,
+    /// クリップボードを空にした回数（書けずに何もしなかった回は数えない）
+    clipboard_clears: AtomicUsize,
+    /// クリップボードを読んだ回数
+    clipboard_reads: AtomicUsize,
 }
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
@@ -389,6 +397,22 @@ impl MemoryHost {
     /// `None` で、デスクトップの知らせが届いたことにする（書いた中身が読める）
     pub fn lag_clipboard(&self, old: Option<&str>) {
         *lock(&self.stale_clipboard) = old.map(str::to_string);
+    }
+
+    /// Wayland のように、zz のウインドウにフォーカスがない間は、クリップボードへ書けない（空にしても何もしない）
+    pub fn like_wayland(mut self) -> Self {
+        self.clipboard_needs_focus = true;
+        self
+    }
+
+    /// クリップボードを空にした回数
+    pub fn clipboard_clears(&self) -> usize {
+        self.clipboard_clears.load(Ordering::Relaxed)
+    }
+
+    /// クリップボードを読んだ回数
+    pub fn clipboard_reads(&self) -> usize {
+        self.clipboard_reads.load(Ordering::Relaxed)
     }
 
     /// 動かすよう頼まれた外部コマンド（古い順）
@@ -711,10 +735,27 @@ impl Host for MemoryHost {
     }
 
     fn read_clipboard(&self, cx: &gpui_kit::App) -> Option<String> {
+        self.clipboard_reads.fetch_add(1, Ordering::Relaxed);
         if let Some(old) = lock(&self.stale_clipboard).clone() {
             return Some(old);
         }
         cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// 試験用の土台のクリップボードに、空のテキストを書く（本物の Linux と同じ）。数える
+    fn clear_clipboard(&self, cx: &mut gpui_kit::App) {
+        if self.clipboard_reach(cx) == ClipboardReach::Writable {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+            self.clipboard_clears.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn clipboard_reach(&self, cx: &gpui_kit::App) -> ClipboardReach {
+        if self.clipboard_needs_focus && cx.active_window().is_none() {
+            ClipboardReach::OutOfReach
+        } else {
+            ClipboardReach::Writable
+        }
     }
 
     fn notify_os(&self, title: &str, body: &str, _: &gpui_kit::App) {

@@ -314,6 +314,7 @@ impl Workspace {
                 window,
                 move |this, _, event: &DiffEvent, window, cx| match event {
                     DiffEvent::CloseRequested => this.request_close(id, window, cx),
+                    DiffEvent::ClipboardWritten => this.clipboard_written(Some(id), cx),
                     // 文書のタブと同じく、Vim の処理が終わってから動かす
                     DiffEvent::Tabs(request) => {
                         let request = request.clone();

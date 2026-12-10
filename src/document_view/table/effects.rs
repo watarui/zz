@@ -86,6 +86,7 @@ impl TablePane {
                 TableEffect::CloseCellEditor => {}
                 TableEffect::Copy(text) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.into_inner()));
+                    outcome.push(TablePaneEffect::ClipboardWritten);
                 }
                 TableEffect::Undo => outcome.push(TablePaneEffect::Undo),
                 TableEffect::Redo => outcome.push(TablePaneEffect::Redo),

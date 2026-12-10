@@ -17,7 +17,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gpui_kit::App;
+use gpui_kit::{App, ClipboardItem};
+use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
@@ -93,6 +94,13 @@ pub trait Host: Send + Sync {
     /// OS のクリップボードのテキスト。Linux の Wayland では、zz が書いた直後は、デスクトップから知らせが
     /// 届くまで書く前の中身が返る（GPUI は届いた知らせで読む先を替える）
     fn read_clipboard(&self, cx: &App) -> Option<String>;
+
+    /// OS のクリップボードを空にする。Linux の Wayland では、zz のウインドウにフォーカスがないと何もしない
+    /// （誤りも返らない。[`Self::clipboard_reach`] で先に尋ねる）
+    fn clear_clipboard(&self, cx: &mut App);
+
+    /// 今、クリップボードへ書けるか（Linux の Wayland は、zz のウインドウにフォーカスがあるときだけ書ける）
+    fn clipboard_reach(&self, cx: &App) -> ClipboardReach;
 
     /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
@@ -309,6 +317,29 @@ impl Host for Disk {
 
     fn read_clipboard(&self, cx: &App) -> Option<String> {
         cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// macOS は、空の一覧を書くと中身を消す（GPUI が `clearContents` を呼ぶ）。Linux は空の一覧を書けないので、
+    /// 空のテキストを書く
+    fn clear_clipboard(&self, cx: &mut App) {
+        let item = if cfg!(target_os = "macos") {
+            ClipboardItem {
+                entries: Vec::new(),
+            }
+        } else {
+            ClipboardItem::new_string(String::new())
+        };
+        cx.write_to_clipboard(item);
+    }
+
+    /// Wayland で書けるのは、zz のウインドウにキーボードかマウスのフォーカスがあるとき。GPUI が尋ねられるのは
+    /// キーボードのフォーカスのあるウインドウだけなので、それがなければ書けないとみなす（待つ側に倒す）
+    fn clipboard_reach(&self, cx: &App) -> ClipboardReach {
+        if cx.compositor_name() == "Wayland" && cx.active_window().is_none() {
+            ClipboardReach::OutOfReach
+        } else {
+            ClipboardReach::Writable
+        }
     }
 
     /// GPUI の OS の通知（Linux は freedesktop の通知、macOS は通知センター）に渡す。印はいつも同じにして、

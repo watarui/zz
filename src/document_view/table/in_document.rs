@@ -238,6 +238,7 @@ impl DocumentView {
                         menu.show(*position, window, cx);
                     }
                 }
+                TablePaneEffect::ClipboardWritten => cx.emit(DocumentViewEvent::ClipboardWritten),
             }
         }
     }

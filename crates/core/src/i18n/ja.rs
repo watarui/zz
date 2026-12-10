@@ -479,6 +479,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Clear Filter", "絞り込みを解除"),
     ("Clear search highlight", "検索の色を消す"),
     ("Clipboard", "クリップボード"),
+    ("Clipboard cleared", "クリップボードを空にしました"),
     ("Close", "閉じる"),
     ("Close \"{}\"?", "「{}」を閉じますか？"),
     ("Close Other Tabs", "ほかのタブを閉じる"),
