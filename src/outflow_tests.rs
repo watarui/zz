@@ -1,0 +1,413 @@
+//! 外へ出す口の見張り: 製品のコード（`src/` と `crates/core/src/` のうち、テストでないもの）から、ディスクへ書く・
+//! ほかのプロセスを動かす・OS へ渡す呼び出しを拾い、表（[`OUTFLOWS`]）と突き合わせる（層のテスト・ログの名前の
+//! テストと同じく、ソースを読んで確かめる）。
+//!
+//! 守るもの: 機微なタブ（言語の定義に `sensitive = true`）の中身とパスを手元に残さない決まりが、口を足しても
+//! 古くならないこと。表の 1 行は「ファイル・拾う語・数」と、機微なタブの中身とパスがその口を通らないわけ（か、
+//! 通るのを止めている所・そのままにするわけ）。口を足す・減らす・動かすと落ちるので、そのとき機微なタブでどう
+//! するかを決めて表を直す。セッション・最近開いたファイル・ログに実際に出ないことは、画面を出さないテストと
+//! 場面（`sensitive-canary`）が見る。ここは「口が増えたら気づく」だけを受け持つ。
+//!
+//! - 見るのはコードだけ（コメントと文字列は除く）。`#[cfg(test)]` の項目と、`#[cfg(test)]` で宣言したモジュールの
+//!   ファイルは見ない（`main.rs` と `lib.rs` から `mod` の宣言をたどる）
+//! - 語は識別子の切れ目で数える（`std::fs::write(` も `fs::write` の 1 つ。`fn write_replacing` の定義も 1 つ）
+//! - `crates/core/src/` には 1 つもないこと（Core はファイルにもプロセスにも触らない）も確かめる
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zz_core::layering::{code_only, declared_modules, without_test_items};
+
+/// 拾う語: ディスクへ書く・ほかのプロセスを動かす・OS へ渡す
+const WORDS: &[&str] = &[
+    // ディスク
+    "fs::write",
+    "File::create",
+    "File::options",
+    "OpenOptions",
+    "write_replacing",
+    "hard_link",
+    "fs::copy",
+    "fs::rename",
+    // ほかのプロセス
+    "Command::new",
+    // OS
+    "set_window_title",
+    "open_url",
+    "reveal_path",
+    "open_with_system",
+    "write_to_clipboard",
+];
+
+/// クリップボードへ写す口のわけ（どれも利用者が写すと言ったときだけ。機微なタブからの写しも、今は止めない）
+const CLIPBOARD: &str = "利用者が写すと言ったときだけ。クリップボードは OS のもので、機微なタブからの写しも今は止めない";
+
+/// 外へ出す口の表: `src/` からのファイル・語・数・機微なタブの中身とパスがそこを通らないわけ（か、止めている所・
+/// そのままにするわけ）
+const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
+    // ディスク: zz のデータのフォルダ
+    (
+        "session/store.rs",
+        "File::create",
+        1,
+        "session.json の一時ファイル。機微なタブはセッションの一覧に入れない（tab_slot の session_tab）",
+    ),
+    (
+        "session/store.rs",
+        "File::options",
+        3,
+        "持ち分の錠と、タブの本文のファイル（書き出し・写し）。一覧に無いタブの本文は書かないので、機微なタブの本文は入らない",
+    ),
+    (
+        "session/store.rs",
+        "fs::rename",
+        4,
+        "session.json の置き換え・読めなかったものの退避・持ち分を移す。中身は書いたもののまま",
+    ),
+    (
+        "session/store.rs",
+        "hard_link",
+        1,
+        "本文のファイルを別の名前でも指す（中身は書いたもののまま）",
+    ),
+    (
+        "session/store/cleanup.rs",
+        "OpenOptions",
+        1,
+        "退避したファイルの時刻を今にする（中身は書かない）",
+    ),
+    (
+        "session.rs",
+        "fs::rename",
+        1,
+        "読めなかった session.json の退避。機微なタブは書かないので入らない（機微になる前に書いた分は残る）",
+    ),
+    (
+        "recent_store.rs",
+        "write_replacing",
+        1,
+        "最近開いたファイル（パス）と最近使ったコマンド（ID だけ）。機微なタブのパスは足さず、一覧にあれば消す",
+    ),
+    (
+        "recording_store.rs",
+        "write_replacing",
+        2,
+        "入力の記録（場面と本文のファイル）。機微なタブが開いている間は始めず、途中で開いたら書かずに捨てる",
+    ),
+    (
+        "usage_store.rs",
+        "write_replacing",
+        1,
+        "使用回数。コマンドの ID・Ex の名前・Vim の表の行の名前だけ（Ex の引数は数えない）",
+    ),
+    (
+        "usage_store.rs",
+        "fs::rename",
+        1,
+        "読めなかった使用回数のファイルの退避（中身は書いたもののまま）",
+    ),
+    (
+        "logger.rs",
+        "File::create",
+        1,
+        "ログのファイル。機微なタブが開いている間は、ファイルの名前を伏せ、細かさを debug までに下げる",
+    ),
+    (
+        "logger.rs",
+        "fs::rename",
+        1,
+        "ログの世代を送る（中身は変えない）",
+    ),
+    (
+        "instrument.rs",
+        "fs::write",
+        1,
+        "計装の報告（環境変数で頼んだときだけ）。スパンの名前と時間だけ",
+    ),
+    (
+        "file.rs",
+        "write_replacing",
+        1,
+        "zz のデータを置き換えて書く関数の定義（中身は呼ぶ所の行のとおり）",
+    ),
+    (
+        "file.rs",
+        "File::create",
+        1,
+        "置き換えて書く一時ファイル。中身は置き換える先と同じ（呼ぶ所で機微なものを除いてある）",
+    ),
+    (
+        "file.rs",
+        "fs::rename",
+        1,
+        "置き換えて書く一時ファイルを置き換える先へ移す",
+    ),
+    // ディスク: 利用者のファイル・設定
+    (
+        "file.rs",
+        "fs::write",
+        1,
+        "利用者のファイルへの保存。頼まれた先へ本文を書くので、そのまま",
+    ),
+    (
+        "config_file.rs",
+        "fs::write",
+        2,
+        "設定ファイル（なければ雛形・設定を変えるコマンドの値）。文書の中身もパスも入らない",
+    ),
+    (
+        "theme.rs",
+        "fs::write",
+        1,
+        "同梱のテーマを設定のフォルダへ書き出す。文書の中身もパスも入らない",
+    ),
+    (
+        "handoff/listen.rs",
+        "File::options",
+        1,
+        "端末の zz を受ける口の錠のファイル（中身は書かない）",
+    ),
+    // ほかのプロセス
+    (
+        "external_command.rs",
+        "Command::new",
+        1,
+        "外部コマンド（:!・:r !・フィルタ）。選んだ範囲を標準入力で渡すのは利用者が頼んだことなので、そのまま。ログはコマンドの文も出力も書かない",
+    ),
+    (
+        "git.rs",
+        "Command::new",
+        1,
+        "git の状態と HEAD の中身を読む。ファイルの名前が引数に入る（動いている間だけ、ほかのプロセスから見える）。本文は渡さず何も残さないので、そのまま",
+    ),
+    (
+        "handoff.rs",
+        "Command::new",
+        1,
+        "端末から離れた自分を、利用者が打った元の引数で起こす。打ったものを渡すだけなので、そのまま",
+    ),
+    (
+        "login_path.rs",
+        "Command::new",
+        1,
+        "ログインシェルに PATH を聞く。文書の中身もパスも渡さない",
+    ),
+    (
+        "zz_command.rs",
+        "Command::new",
+        1,
+        "zz のコマンドを置く（macOS で管理者の権限を osascript に頼む）。文書の中身もパスも渡さない",
+    ),
+    (
+        "palette_view.rs",
+        "Command::new",
+        1,
+        "プロセスでなく、gpui のコマンドパレットの部品を作る",
+    ),
+    // OS
+    (
+        "workspace.rs",
+        "set_window_title",
+        2,
+        "ウインドウの題。機微なタブを選んでいる間は zz だけにする",
+    ),
+    (
+        "host.rs",
+        "open_with_system",
+        1,
+        "OS の既定のアプリで開く（頼んだときだけ、パスを OS へ渡す）。そのまま",
+    ),
+    (
+        "host.rs",
+        "reveal_path",
+        1,
+        "ファイルマネージャで見せる（頼んだときだけ、パスを OS へ渡す）。そのまま",
+    ),
+    (
+        "document_view/preview.rs",
+        "open_url",
+        1,
+        "プレビューのリンクを開く（押したときだけ、URL を OS へ渡す）。そのまま",
+    ),
+    ("workspace.rs", "write_to_clipboard", 1, CLIPBOARD),
+    (
+        "document_view/vim_effects.rs",
+        "write_to_clipboard",
+        1,
+        CLIPBOARD,
+    ),
+    (
+        "document_view/table/effects.rs",
+        "write_to_clipboard",
+        1,
+        CLIPBOARD,
+    ),
+    (
+        "document_view/preview.rs",
+        "write_to_clipboard",
+        1,
+        CLIPBOARD,
+    ),
+    (
+        "document_view/diff_listing.rs",
+        "write_to_clipboard",
+        1,
+        CLIPBOARD,
+    ),
+    // 場面を流す道具（scene-player の feature のときだけ。製品には入らない）
+    (
+        "scene_player.rs",
+        "fs::write",
+        2,
+        "場面の結果の文と絵を書く（場面を流す道具だけ）",
+    ),
+    (
+        "scene_player.rs",
+        "fs::copy",
+        1,
+        "場面のログを結果のフォルダへ写す（場面を流す道具だけ）",
+    ),
+];
+
+/// 子のモジュールのファイルを置くフォルダ（`a.rs` なら `a/`、`a/mod.rs`・`main.rs`・`lib.rs` なら同じフォルダ）
+fn children_dir(file: &Path) -> PathBuf {
+    let parent = file.parent().unwrap_or(Path::new(""));
+    match file.file_stem().and_then(|stem| stem.to_str()) {
+        Some("mod" | "main" | "lib") | None => parent.to_path_buf(),
+        Some(stem) => parent.join(stem),
+    }
+}
+
+/// テストのコードを除いたコード
+fn production_code(file: &Path) -> String {
+    without_test_items(&code_only(&fs::read_to_string(file).unwrap()))
+}
+
+/// `root`（`main.rs` か `lib.rs`）から `mod` の宣言でたどれる製品のファイルと、そのコード（テストのモジュールは除く）
+fn production_files(root: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(file) = pending.pop() {
+        let code = production_code(&file);
+        let dir = children_dir(&file);
+        for child in declared_modules(&code) {
+            let flat = dir.join(format!("{child}.rs"));
+            pending.push(if flat.is_file() {
+                flat
+            } else {
+                dir.join(&child).join("mod.rs")
+            });
+        }
+        files.push((file, code));
+    }
+    files.sort();
+    files
+}
+
+fn is_identifier(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// コードの中の `word` の数（前後が識別子の続きでないもの）
+fn count_word(code: &str, word: &str) -> usize {
+    code.match_indices(word)
+        .filter(|&(at, _)| {
+            let before = code[..at].chars().next_back();
+            let after = code[at + word.len()..].chars().next();
+            !before.is_some_and(is_identifier) && !after.is_some_and(is_identifier)
+        })
+        .count()
+}
+
+/// 製品のファイル（`base` からの相対パス）ごとの、拾う語の数（0 のものは入れない）
+fn outflows_in(base: &Path, root: &Path) -> BTreeMap<(String, &'static str), usize> {
+    let mut found = BTreeMap::new();
+    for (file, code) in production_files(root) {
+        let shown = file
+            .strip_prefix(base)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .into_owned();
+        for &word in WORDS {
+            let count = count_word(&code, word);
+            if count > 0 {
+                found.insert((shown.clone(), word), count);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_outflow_in_the_code_is_in_the_table() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = base.join("src");
+    assert!(
+        production_files(&src.join("main.rs")).len() > 100,
+        "製品のファイルをたどれていない"
+    );
+    let found = outflows_in(&src, &src.join("main.rs"));
+    let mut problems = Vec::new();
+    for ((file, word), &count) in &found {
+        match OUTFLOWS
+            .iter()
+            .find(|(row_file, row_word, _, _)| row_file == file && row_word == word)
+        {
+            None => problems.push(format!(
+                "表にない: (\"{file}\", \"{word}\", {count}, \"…\")"
+            )),
+            Some((_, _, expected, _)) if *expected != count => {
+                problems.push(format!(
+                    "数が違う: {file} の {word} は {count} 個（表は {expected}）"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    for (file, word, _, reason) in OUTFLOWS {
+        if !found.contains_key(&(file.to_string(), *word)) {
+            problems.push(format!(
+                "どこにも当たらない行（表から消す）: {file} の {word}"
+            ));
+        }
+        assert!(!reason.trim().is_empty(), "{file} の {word} にわけがない");
+    }
+    assert!(
+        problems.is_empty(),
+        "外へ出す口が表（OUTFLOWS）と合わない。口を足したら、機微なタブ（言語の定義に sensitive = true）の\
+         中身とパスがそこを通るかを調べ、通さないわけか止める所を決めて表に書く:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Core（`crates/core/src/`）は、ファイルにもプロセスにも OS にも触らない
+#[test]
+fn the_core_has_no_outflow() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/core/src");
+    let files = production_files(&core.join("lib.rs"));
+    assert!(files.len() > 50, "Core のファイルをたどれていない");
+    let found = outflows_in(&core, &core.join("lib.rs"));
+    assert!(found.is_empty(), "Core に外へ出す口がある: {found:?}");
+}
+
+/// 語は識別子の切れ目で数え、コメントと文字列とテストのコードは見ない
+#[test]
+fn words_are_counted_in_production_code_only() {
+    let source = r#"
+        // std::fs::write(path, "comment")
+        let text = "fs::write(in a string)";
+        std::fs::write(path, bytes)?;
+        fs::write_all(x);
+        my_fs::write(x);
+        crate::file::write_replacing(&path, bytes)?;
+        #[cfg(test)]
+        fn helper() { std::fs::write(path, bytes).unwrap(); }
+        #[cfg(test)]
+        mod tests;
+    "#;
+    let code = without_test_items(&code_only(source));
+    assert_eq!(count_word(&code, "fs::write"), 1);
+    assert_eq!(count_word(&code, "write_replacing"), 1);
+    assert_eq!(declared_modules(&code), Vec::<String>::new());
+}

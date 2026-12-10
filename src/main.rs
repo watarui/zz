@@ -40,6 +40,8 @@ mod logger;
 mod login_path;
 mod menu_bar;
 mod open_urls;
+#[cfg(test)]
+mod outflow_tests;
 mod palette_entries;
 mod palette_view;
 mod paths;
