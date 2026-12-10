@@ -302,6 +302,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "保存していないので比べられません",
     ),
     ("Cannot create {}: {}", "{} を作れません: {}"),
+    ("Cannot delete the recording: {}", "記録を消せません: {}"),
     (
         "Cannot edit in the table: unclosed \" (fix it in the text view)",
         "閉じていない \" があるため表では編集できません（テキスト表示で直してください）",
@@ -1678,16 +1679,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Recorded {} steps: {}", "{} 個の手順を記録しました: {}"),
     ("Recording @{}", "記録中 @{}"),
     (
+        "Recording discarded because a sensitive tab was opened",
+        "機微なタブが開いたので、記録を捨てました",
+    ),
+    (
         "Recording input. Everything you type until you stop is kept in a file",
         "入力を記録しています。止めるまでに打ったものは全部ファイルに残ります",
     ),
     (
         "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
         "上限（{} 分か入力 {} 個）に達したので記録を止めました。{} 個の手順を記録しました: {}",
-    ),
-    (
-        "Recording stopped because a sensitive tab was opened. Recorded {} steps: {}",
-        "機微なタブが開いたので、記録を止めました。{} 個の手順を記録しました: {}",
     ),
     ("Redo", "やり直す"),
     ("Registers (after \")", "レジスタ（\" のあと）"),

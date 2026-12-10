@@ -898,6 +898,19 @@ impl Host for MemoryHost {
         Ok(())
     }
 
+    fn remove_recording(&self, folder: &Path) -> std::io::Result<()> {
+        if *lock(&self.recordings_unwritable) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        let mut recordings = lock(&self.recordings);
+        let before = recordings.len();
+        recordings.retain(|saved| saved.folder != folder);
+        if recordings.len() == before {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        Ok(())
+    }
+
     fn config_text(&self) -> std::io::Result<Option<String>> {
         Ok(lock(&self.config).text.clone())
     }

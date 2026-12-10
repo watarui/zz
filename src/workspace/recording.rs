@@ -15,8 +15,9 @@
 //! ログには数と記録のフォルダの名前（日時）だけを書く。打った文字・本文・パスは、どの細かさにも書かない。
 //!
 //! 機微なタブ（言語の定義に `sensitive = true`）が 1 つでも開いている間は始めない（選んでいるタブが機微でなくても。
-//! 記録は全部のタブのキーを拾うので）。記録の途中で機微なタブが開いたら、そこで止めて知らせる
-//! （`Workspace::review_sensitive`）。
+//! 記録は全部のタブのキーを拾うので）。記録の途中で機微なタブが開いたら、記録を捨てて知らせる
+//! （[`Workspace::discard_recording`]。そのタブを開くために打ったキー（パス）が、もう入っているかもしれないので、
+//! 書いたフォルダも消す）。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -82,6 +83,8 @@ struct Written {
     next: u64,
     /// 書いた版
     done: u64,
+    /// 記録を捨てた（[`Workspace::discard_recording`]）。裏で待っている書き出しも、もう書かない
+    discarded: bool,
 }
 
 /// どこから止めたか
@@ -93,8 +96,6 @@ pub(super) enum StopBy {
     Mark,
     /// 上限（[`LONGEST_RECORDING`] か [`MOST_INPUTS`]）に達した
     Limit,
-    /// 機微なタブが開いた（それより後のキーは記録しない）
-    SensitiveTab,
 }
 
 /// 横だけのスクロールの覚え書き
@@ -298,27 +299,59 @@ impl Workspace {
             None => self.show_info(&Message::new("Not recording a scene"), cx),
             Some(Ok((steps, folder))) => {
                 let shown = self.shown_path(&folder);
-                let message = match by {
-                    StopBy::Limit => message!(
+                let message = if by == StopBy::Limit {
+                    message!(
                         "Recording stopped at the limit ({} minutes or {} inputs). Recorded {} steps: {}",
                         LONGEST_RECORDING.as_secs() / 60,
                         MOST_INPUTS,
                         steps,
                         shown
-                    ),
-                    StopBy::SensitiveTab => message!(
-                        "Recording stopped because a sensitive tab was opened. Recorded {} steps: {}",
-                        steps,
-                        shown
-                    ),
-                    StopBy::Palette | StopBy::Mark => {
-                        message!("Recorded {} steps: {}", steps, shown)
-                    }
+                    )
+                } else {
+                    message!("Recorded {} steps: {}", steps, shown)
                 };
                 self.show_info(&message, cx);
             }
             Some(Err(error)) => {
                 self.show_error(&message!("Cannot save the recording: {}", error), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 記録を止めて捨てる（機微なタブが開いた。`Workspace::review_sensitive`）。記録していなければ何もしない。
+    ///
+    /// それまでの入力には、機微なタブを開くために打ったキー（パス）が入っているかもしれないので、場面を書かず、
+    /// 始めた時に書いたフォルダ（本文と始めの場面・途中の書き出し）も中のファイルごと消して、そう知らせる。
+    /// 裏で待っている途中の書き出しも、あとから書かない（[`Written::discarded`]）。ログには入力の数だけを書く
+    pub(super) fn discard_recording(&mut self, cx: &mut Context<Self>) {
+        let Some(recording) = self.recording.take() else {
+            return;
+        };
+        let inputs = Recorder::stop(cx).map_or(0, |taken| taken.inputs.len());
+        let removed = {
+            // 裏の書き出しが書いている間は待ち、消したあとに来たものは書かせない
+            let mut written = recording
+                .written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            written.discarded = true;
+            self.host.remove_recording(&recording.folder)
+        };
+        match removed {
+            Ok(()) => {
+                log::info!("recording.discarded reason=sensitive_tab inputs={inputs}");
+                self.show_info(
+                    &Message::new("Recording discarded because a sensitive tab was opened"),
+                    cx,
+                );
+            }
+            Err(error) => {
+                log::warn!(
+                    "recording.discard_failed reason=sensitive_tab inputs={inputs} error={:?}",
+                    error.kind()
+                );
+                self.show_error(&message!("Cannot delete the recording: {}", error), cx);
             }
         }
         cx.notify();
@@ -633,7 +666,7 @@ fn write_version(
     version: u64,
 ) -> std::io::Result<()> {
     let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
-    if written.done > version {
+    if written.discarded || written.done > version {
         return Ok(());
     }
     host.rewrite_recording(folder, scene)?;
@@ -675,5 +708,23 @@ mod tests {
         write_version(&host, &folder, "older", &written, older).unwrap();
         let saved = &host.recordings()[0];
         assert_eq!((saved.scene.as_str(), saved.rewrites), ("newer", 1));
+    }
+
+    /// 記録を捨てたあとに届いた裏の書き出しは、書かない（消したフォルダを作り直さない）
+    #[test]
+    fn a_discarded_recording_is_not_written_again() {
+        let host = MemoryHost::default();
+        let folder = host
+            .save_recording(&RecordingFiles {
+                name: "2026-12-10T04-08-33Z".to_string(),
+                scene: "head".to_string(),
+                body: None,
+            })
+            .unwrap();
+        let written = Mutex::new(Written::default());
+        let version = next_version(&written);
+        written.lock().unwrap().discarded = true;
+        write_version(&host, &folder, "late", &written, version).unwrap();
+        assert_eq!(host.recordings()[0].rewrites, 0);
     }
 }

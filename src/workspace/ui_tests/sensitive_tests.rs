@@ -679,9 +679,10 @@ fn recording(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool 
 }
 
 /// 機微なタブが開いている間は、入力の記録を始めない（選んでいるタブが機微でなくても。記録は全部のタブのキーを
-/// 拾うので）。記録の途中で機微なタブが開いたら、そこで止めて知らせ、それまでの場面を書く
+/// 拾うので）。記録の途中で機微なタブが開いたら、そこで止めて記録を捨て（始めた時と途中で書いたフォルダも
+/// 消す）、そう知らせる
 #[gpui_kit::test]
-fn recording_is_refused_and_stopped_by_a_sensitive_tab(cx: &mut TestAppContext) {
+fn recording_is_refused_and_discarded_by_a_sensitive_tab(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(
         MemoryHost::default()
@@ -712,7 +713,7 @@ fn recording_is_refused_and_stopped_by_a_sensitive_tab(cx: &mut TestAppContext) 
         "{lines:#?}"
     );
     assert_eq!(host.recordings(), []);
-    // 機微なタブを閉じれば始められる。途中で機微なタブが開いたら止まる
+    // 機微なタブを閉じれば始められる（始めた時に記録のフォルダを書く）
     act(cx, SelectTab3);
     act(cx, CloseTab);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -720,24 +721,35 @@ fn recording_is_refused_and_stopped_by_a_sensitive_tab(cx: &mut TestAppContext) 
     run(cx, "zz: record a scene");
     assert!(recording(&workspace, cx));
     press(cx, "j");
-    open_path(&workspace, cx, "/w/data.zzsecret");
-    assert!(!recording(&workspace, cx));
+    // 入力が途切れると、途中の場面を書き直す
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
     let recordings = host.recordings();
     assert_eq!(recordings.len(), 1, "{recordings:?}");
-    let saved = &recordings[0];
-    assert!(
-        last_notice(&workspace, cx).is_some_and(|notice| notice.starts_with(
-            "Recording stopped because a sensitive tab was opened. Recorded 1 steps: "
-        )),
-        "{:?}",
-        last_notice(&workspace, cx)
+    assert_eq!(recordings[0].rewrites, 1);
+    // 途中で機微なタブが開いたら、記録を捨てる: 記録のフォルダもファイルも 1 つも残らない
+    let lines = capture_log(|| open_path(&workspace, cx, "/w/data.zzsecret"));
+    assert!(!recording(&workspace, cx));
+    assert_eq!(host.recordings(), []);
+    assert_eq!(
+        last_notice(&workspace, cx).as_deref(),
+        Some("Recording discarded because a sensitive tab was opened")
     );
-    assert!(saved.scene.contains("keys = \"j\""), "{}", saved.scene);
-    assert!(!saved.scene.contains("ZZSECRET"), "{}", saved.scene);
+    let recorded: Vec<_> = lines
+        .iter()
+        .filter(|line| line.text.starts_with("recording."))
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        recorded,
+        ["recording.discarded reason=sensitive_tab inputs=1"],
+        "{lines:#?}"
+    );
     // 開いている間は、もう始めない
     run(cx, "zz: record a scene");
     assert!(!recording(&workspace, cx));
-    assert_eq!(host.recordings().len(), 1);
+    assert_eq!(host.recordings(), []);
 }
 
 /// 読めずにまだ作っていないまま残った機微なタブは、セッションに書き続ける（失うものがない）ので、終了で尋ねない。

@@ -1,7 +1,7 @@
 //! 機微なタブ（言語の定義に `sensitive = true` と書いた言語のタブ）の見直し。
 //!
 //! 何を残さないかは Core の文書が答える（`Document::keeps_in_session`・`remembers_as_recent`）。ここは、タブが
-//! 増えた・減った・言語が替わった・定義を読み直したあとに、ログを切り替え、入力の記録を止め、まだ画面を作って
+//! 増えた・減った・言語が替わった・定義を読み直したあとに、ログを切り替え、入力の記録を捨て、まだ画面を作って
 //! いない機微なタブを開き、最近使ったファイルから機微なタブのパスを消すことを 1 か所にまとめる。
 //!
 //! 差分のタブは文書を持たないので、比べた 2 つのどちらかが機微なら、開くときに [`Workspace::sensitive_diffs`] に
@@ -39,7 +39,8 @@ impl Workspace {
     ///
     /// 1. 機微なタブが 1 つでもあれば、ログを切り替える（[`crate::logger::set_sensitive_open`]。`debug` まで・
     ///    名前も伏せる）。なくなったら戻す。3 の画面を作る途中の行にも効くよう、先に切り替える
-    /// 2. 機微なタブが 1 つでもあれば、入力を記録していれば止めて知らせる（それより後のキーを記録しない）
+    /// 2. 機微なタブが 1 つでもあれば、入力を記録していれば止めて捨て、知らせる（それまでの入力に、機微なタブを
+    ///    開くために打ったパスが入っているかもしれない）
     /// 3. まだ画面を作っていない機微なタブを、今すぐ開く（本文をメモリーに読む）。開いたタブは、次の書き出しで
     ///    セッションから外れる。開かないまま外すと、指されなくなった本文のファイルが次の書き出しで消え、保存して
     ///    いない変更を失うため。読めなければ、そのタブだけはセッションに書き続ける（消すと失う）。読めなかった
@@ -48,8 +49,8 @@ impl Workspace {
     /// 5. 3 で開いたタブがあれば、書き出しを頼む
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on = self.guard_logs(cx);
-        if on && self.recording.is_some() {
-            self.stop_recording(super::recording::StopBy::SensitiveTab, cx);
+        if on {
+            self.discard_recording(cx);
         }
         let deferred: Vec<TabId> = self
             .slots_in_order()

@@ -163,6 +163,9 @@ pub trait Host: Send + Sync {
     /// [`Host::save_recording`] で作ったフォルダの `scene.toml` を書き直す
     fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()>;
 
+    /// [`Host::save_recording`] で作ったフォルダを、中のファイルごと消す（記録を捨てる時。機微なタブが開いた）
+    fn remove_recording(&self, folder: &Path) -> std::io::Result<()>;
+
     /// 設定ファイルの生の文字列（ファイルがなければ `None`。入力の記録が、既定と違う所を場面に写す）
     fn config_text(&self) -> std::io::Result<Option<String>>;
 
@@ -392,6 +395,10 @@ impl Host for Disk {
 
     fn rewrite_recording(&self, folder: &Path, scene: &str) -> std::io::Result<()> {
         crate::recording_store::rewrite_scene(folder, scene)
+    }
+
+    fn remove_recording(&self, folder: &Path) -> std::io::Result<()> {
+        crate::recording_store::remove(folder)
     }
 
     fn config_text(&self) -> std::io::Result<Option<String>> {

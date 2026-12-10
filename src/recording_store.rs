@@ -3,7 +3,7 @@
 //!
 //! 記録を始めた時に、新しいフォルダを作って本文と始めの `scene.toml` を書く（[`save`]）。そのあとは `scene.toml`
 //! だけを書き直す（[`rewrite_scene`]。入力が途切れた時と止めた時）。置き換え書きなので、書いている途中で落ちても、
-//! 前か後の `scene.toml` のどちらかが残る。
+//! 前か後の `scene.toml` のどちらかが残る。記録を捨てる時（機微なタブが開いた）は、フォルダごと消す（[`remove`]）。
 //!
 //! フォルダの名前は記録を始めた日時（UTC。[`folder_name`]）。同じ秒に重なったら `-2`・`-3` と続ける。開発のビルド
 //! （debug）は別のフォルダ `recordings.dev` に書く（使用回数のファイルと同じく、入れてある zz のものと混ぜない）。
@@ -97,6 +97,16 @@ pub fn rewrite_scene(folder: &Path, scene: &str) -> std::io::Result<()> {
     crate::file::write_replacing(&folder.join(SCENE_FILE), scene.as_bytes())
 }
 
+/// [`save`] で作った記録のフォルダを、中のファイルごと消す（記録を捨てる時）。記録を置くフォルダのすぐ下の
+/// フォルダしか消さない
+///
+/// # Errors
+///
+/// データフォルダが決まらない・記録のフォルダでない・消せない
+pub fn remove(folder: &Path) -> std::io::Result<()> {
+    remove_in(&root()?, folder)
+}
+
 /// 記録を置くフォルダ（データフォルダの `recordings`）
 fn root() -> std::io::Result<PathBuf> {
     crate::paths::data_dir()
@@ -117,6 +127,19 @@ fn save_in(root: &Path, files: &RecordingFiles) -> std::io::Result<PathBuf> {
     }
     rewrite_scene(&folder, &files.scene)?;
     Ok(folder)
+}
+
+/// `root` のすぐ下の記録のフォルダ `folder` を消す（ほかの所を指していれば断る）
+fn remove_in(root: &Path, folder: &Path) -> std::io::Result<()> {
+    let inside = folder.parent() == Some(root)
+        && matches!(folder.components().next_back(), Some(Component::Normal(_)));
+    if !inside {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a recording folder",
+        ));
+    }
+    std::fs::remove_dir_all(folder)
 }
 
 /// `root` の下に `name`（あれば `name-2`・`name-3`…）のフォルダを作る（ほかの記録を上書きしない）
@@ -208,6 +231,28 @@ mod tests {
         );
         // 書き直しで一時ファイルは残らない
         assert_eq!(std::fs::read_dir(&first).unwrap().count(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 捨てる時は、作ったフォルダを中のファイルごと消す。記録を置くフォルダのすぐ下でなければ消さない
+    #[test]
+    fn removing_deletes_the_whole_folder_and_nothing_else() {
+        let root = temp_dir("remove");
+        let kept = save_in(&root, &files("2026-12-10T04-08-33Z", None)).unwrap();
+        let folder = save_in(&root, &files("2026-12-10T04-08-34Z", Some(b"x"))).unwrap();
+        rewrite_scene(&folder, "about = \"again\"\n").unwrap();
+        remove_in(&root, &folder).unwrap();
+        assert!(!folder.exists());
+        assert!(kept.join(SCENE_FILE).exists());
+        for outside in [
+            root.clone(),
+            root.join(".."),
+            root.join("2026-12-10T04-08-33Z/.."),
+            kept.join(SCENE_FILE),
+        ] {
+            assert!(remove_in(&root, &outside).is_err(), "{outside:?}");
+        }
+        assert!(kept.join(SCENE_FILE).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
