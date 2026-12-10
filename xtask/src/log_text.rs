@@ -9,7 +9,12 @@
 //! 書式がどれも `<機能>.<出来事>` で始まることは、zz の名前のテスト（`log_names_tests`）が確かめる。
 //! 頭の語のあとの値（`count=3`）は調べない（値は書式の `{…}` から出るので、場面ごとに違う）。
 //! 場面の頭の `never_log`（ログに出てはならない目印の文字）と `never_kept`（データフォルダに残ってはならない目印の
-//! 文字）と `kept`（データフォルダに残っているはずの目印）は手順でなく、出来事の名前でもないので調べない
+//! 文字）と `kept`（データフォルダに残っているはずの目印）は手順でなく、出来事の名前でもないので調べない。
+//!
+//! 頭の語が出来事の名前でなくても通す文字列が 1 つだけある: 依存の crate の行を伏せた形（`<出どころ>: <hidden>`。
+//! 機微なタブが開いている間に zz のロガーが書く）。出どころは依存のモジュールのパスで、`src/` にはないので、名前の
+//! 表では確かめられない。伏せた形そのもので、しかも「あること」を見る手順（`log`・`wait_log`）のときだけ通す
+//! （`no_log` は、出どころを書き間違えるといつも通ってしまうので通さない）。ロガーがその形で書いていることも見る
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -101,6 +106,28 @@ fn is_event_name(head: &str) -> bool {
         .is_some_and(|(feature, event)| word(feature) && word(event))
 }
 
+/// 依存の crate の行を伏せたときに、出どころのあとに書く文（zz のロガーの書式と同じ）
+const HIDDEN_TAIL: &str = ": <hidden>";
+
+/// 依存の crate の行を伏せた形（`<出どころ>: <hidden>`）か。出どころは、モジュールのパスの形（`a::b`。区切りの間は
+/// 英数字と `_`）だけを受ける。あとに文が続く形は受けない（依存の文に頼る場面は、依存の版が上がると黙って外れる）
+fn is_hidden_dependency_line(text: &str) -> bool {
+    let segment = |segment: &str| {
+        !segment.is_empty()
+            && segment
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    text.strip_suffix(HIDDEN_TAIL)
+        .is_some_and(|target| target.contains("::") && target.split("::").all(segment))
+}
+
+/// 場面の手順が探す文字列として通るか。頭の語が出来事の名前（`names`）にあれば通る。なければ、依存の crate の行を
+/// 伏せた形で、しかも「あること」を見る手順のときだけ通る（`absent` は「ないこと」を見る手順 = `no_log`）
+fn passes(text: &str, absent: bool, names: &BTreeSet<String>) -> bool {
+    names.contains(head(text)) || (!absent && is_hidden_dependency_line(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +142,7 @@ mod tests {
         assert!(names.len() > 50, "ログの出来事の名前を読めていない");
         let scenes = zz_scene::load_dir(&crate::root().join("scenes"), &[]).unwrap();
         let mut checked = 0;
+        let mut hidden = 0;
         let mut problems = Vec::new();
         for (name, scene) in &scenes {
             for step in &scene.steps {
@@ -122,12 +150,13 @@ mod tests {
                 else {
                     continue;
                 };
-                if !names.contains(head(text)) {
+                if !passes(text, matches!(step, Step::NoLog(_)), &names) {
                     problems.push(format!(
                         "{name}: {text:?} の頭の語 {:?} は、src/ のログの出来事の名前にない",
                         head(text)
                     ));
                 }
+                hidden += usize::from(is_hidden_dependency_line(text));
                 checked += 1;
             }
         }
@@ -138,6 +167,43 @@ mod tests {
             problems.len(),
             problems.join("\n")
         );
+        // 伏せた形を探す場面があるなら、ロガーが今もその形で書いていること（書式を変えて場面を直し忘れたら分かる）
+        if hidden > 0 {
+            let logger = fs::read_to_string(crate::root().join("src/logger.rs")).unwrap();
+            assert!(
+                logger.contains(&format!("{{target}}{HIDDEN_TAIL}")),
+                "src/logger.rs が、依存の crate の行を `<出どころ>{HIDDEN_TAIL}` の形で書いていない"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hidden_dependency_line_passes_only_where_it_must_appear() {
+        let names = BTreeSet::from(["find_bar.opened".to_string()]);
+        let hidden = "some_crate::text::markdown: <hidden>";
+        // 出来事の名前は、どの手順でも通る
+        assert!(passes("find_bar.opened focus=search", false, &names));
+        assert!(passes("find_bar.opened", true, &names));
+        assert!(!passes("find_bar.closed", false, &names));
+        // 伏せた形は、あることを見る手順でだけ通る
+        assert!(passes(hidden, false, &names));
+        assert!(!passes(hidden, true, &names));
+        for not_hidden in [
+            // 文が続く（依存の文そのもの）
+            "some_crate::text::markdown: unsupported tag",
+            "some_crate::text::markdown: <hidden> more",
+            // 出どころがモジュールのパスの形でない
+            "find_bar.missing: <hidden>",
+            "some_crate: <hidden>",
+            "some_crate::: <hidden>",
+            "::markdown: <hidden>",
+            "some crate::markdown: <hidden>",
+            ": <hidden>",
+            "<hidden>",
+        ] {
+            assert!(!is_hidden_dependency_line(not_hidden), "{not_hidden}");
+            assert!(!passes(not_hidden, false, &names), "{not_hidden}");
+        }
     }
 
     #[test]
