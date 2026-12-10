@@ -14,7 +14,12 @@
 //!
 //! 帯の印の今の範囲の始まりの行は、Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先にもなる
 //! （[`ChangeMarksView::starts`]）。左の帯の印を押した所からは、当たる印と、差分のタブでカーソルを置く行を探す
-//! （[`ChangeMarksView::pressed`]。押したときの頼みはタブの画面が出す）。
+//! （[`ChangeMarksView::pressed`]。押したときの頼みはタブの画面が出す）。右クリックのメニューの並びもここで作る
+//! （[`menu_entries`]）。
+//!
+//! 帯の印（カーソルの行の印か、押した印）の変更を、比べる相手の中身に戻す置き換えも作る
+//! （[`ChangeMarksView::restoration`]。当てるのはタブの画面）。戻す所は帯の印の今の範囲（編集に追従させたもの）、
+//! 中身はその印を計算したときの相手の行で、計算し直すのを待たない。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,14 +34,18 @@ use gpui_kit::{App, Context, Entity, Hsla, Pixels, Point, Task};
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeHunk, ChangeMark, ChangeMarks,
     ChangeMarksBodyKind, ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind,
-    RowHalf, Setting, Withheld, anchor_line, change_starts, mark_at_row, marks,
+    Restoration, RowHalf, Setting, Withheld, anchor_line, change_starts, mark_at_row, mark_on_line,
+    marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::transform::line_diff::Precision;
 
+use super::menu_parts::Entry;
 use super::{Body, DocumentView};
+use crate::actions::{OpenDiffHere, RevertChangeHere};
 use crate::file::LoadError;
 use crate::host::{Host, HostFuture};
+use crate::i18n::t;
 use crate::rope_text::RopeText;
 
 /// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
@@ -119,11 +128,40 @@ impl From<LoadError> for Unreadable {
     }
 }
 
-/// 帯の印を押した所: 比べる相手と、差分のタブでカーソルを置く行（今のテキストの行。1 始まり）
+/// 帯の印を押した所: 押した本文の行（0 始まり）と半分、比べる相手、差分のタブでカーソルを置く行（今のテキストの
+/// 行。1 始まり）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MarkPress {
+    pub(super) row: usize,
+    pub(super) half: RowHalf,
     pub(super) source: BaseSource,
     pub(super) line: usize,
+}
+
+/// 戻す印の選び方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MarkTarget {
+    /// カーソルのある行（0 始まり）の印（パレットから）
+    CursorLine(usize),
+    /// 帯の印を押した本文の行（0 始まり）と半分（印の右クリックのメニューから）
+    Pressed { row: usize, half: RowHalf },
+}
+
+/// 帯の印の右クリックのメニューの並び: 押した印の差分を開く・押した印の変更を戻す（読み取り専用のタブでは選べない）。
+/// どちらも押した行と半分を持ち、選んだときに今の帯の印から引き直す
+pub(super) fn menu_entries(row: usize, half: RowHalf, read_only: bool) -> Vec<Entry> {
+    vec![
+        Entry::Item {
+            label: t("Open Diff Here"),
+            action: Box::new(OpenDiffHere { row, half }),
+            disabled: false,
+        },
+        Entry::Item {
+            label: t("Revert This Change"),
+            action: Box::new(RevertChangeHere { row, half }),
+            disabled: read_only,
+        },
+    ]
 }
 
 /// 変更箇所の印の状態（タブ 1 つに 1 つ）
@@ -148,6 +186,9 @@ pub(super) struct ChangeMarksView {
     /// 来るたびに捨て（打った・計算が済んだ・印を消した・帯を放した）、要るときに [`Self::refresh_starts`] で作る
     /// （打つたびに印の数だけ行を引かないため）
     starts: Option<Vec<usize>>,
+    /// 最後に出した印のまとまり（帯の印と同じ順。印を消す・帯を放すと空にする）。戻すときの相手の行を引く。
+    /// 写し（`base`）といつも同じ相手のもの（相手を替えるときは、印を消すか帯を放すのを通る）
+    shown: Vec<ChangeHunk>,
 }
 
 impl ChangeMarksView {
@@ -174,6 +215,7 @@ impl ChangeMarksView {
             computing: None,
             palette: Palette::current(cx),
             starts: None,
+            shown: Vec::new(),
         }
     }
 
@@ -205,9 +247,6 @@ impl ChangeMarksView {
     /// 行に、編集に追従させた今の印で当たるものを探す。消した所の印は境目にあるので、行の上半分なら上の境目、下半分
     /// なら下の境目の印に当たる
     pub(super) fn pressed(&self, at: Point<Pixels>, cx: &App) -> Option<MarkPress> {
-        let Strip::Reserved { gutter, .. } = &self.strip else {
-            return None;
-        };
         let state = self.editor.read(cx);
         let hit = state.hit_test(at)?;
         let on_strip = matches!(
@@ -223,13 +262,55 @@ impl ChangeMarksView {
         } else {
             RowHalf::Lower
         };
-        let text = RopeText(state.text());
+        self.press_on(row, half, cx)
+    }
+
+    /// 帯の `row` 行目（0 始まり）の `half` を押したときに当たる印（[`Self::pressed`]。右クリックのメニューで
+    /// 選んだときにも、今の帯の印から引き直す）
+    pub(super) fn press_on(&self, row: usize, half: RowHalf, cx: &App) -> Option<MarkPress> {
+        let Strip::Reserved { gutter, .. } = &self.strip else {
+            return None;
+        };
+        let text = RopeText(self.editor.read(cx).text());
         let ranges = gutter.get_ranges(cx);
         let index = mark_at_row(&text, &ranges, row, half)?;
         Some(MarkPress {
+            row,
+            half,
             source: self.machine.base_source()?,
             line: anchor_line(&text, &ranges[index]),
         })
+    }
+
+    /// `target` の印の変更を、比べる相手の中身に戻す置き換え（帯がない・当たる印がない・相手の写しがないなら `None`）。
+    ///
+    /// 戻す所は帯の印の今の範囲（編集に追従させたもの）、中身はその印を計算したときの相手の行。帯の印の数が最後に
+    /// 出したまとまりと食い違えば（上流が印を捨てた）、どの印か決められないので戻さない
+    pub(super) fn restoration(&self, target: MarkTarget, cx: &App) -> Option<Restoration> {
+        let Strip::Reserved { gutter, .. } = &self.strip else {
+            return None;
+        };
+        let base = self.base.as_deref()?;
+        let ranges = gutter.get_ranges(cx);
+        if ranges.len() != self.shown.len() {
+            log::warn!(
+                "change_marks.revert_refused reason=out_of_step marks={} hunks={}",
+                ranges.len(),
+                self.shown.len()
+            );
+            return None;
+        }
+        let text = RopeText(self.editor.read(cx).text());
+        let index = match target {
+            MarkTarget::CursorLine(line) => mark_on_line(&text, &ranges, line),
+            MarkTarget::Pressed { row, half } => mark_at_row(&text, &ranges, row, half),
+        }?;
+        Some(zz_core::app::change_marks::restoration(
+            base,
+            &self.shown[index].base,
+            &text,
+            &ranges[index],
+        ))
     }
 
     /// 配色のグローバルが触られた（テーマを選んだ・OS の外観が変わった・設定を読み直した・タブを開いた）。
@@ -343,7 +424,7 @@ impl ChangeMarksView {
                 ChangeMarksEffect::Compute { generation, wait } => {
                     self.compute(generation, wait, cx);
                 }
-                ChangeMarksEffect::Show(hunks) => self.show(&hunks, cx),
+                ChangeMarksEffect::Show(hunks) => self.show(hunks, cx),
             }
         }
         // 写しは、状態機械が「読めた」の間だけ持つ。持つのは読めた中身を受け取ったとき、放すのは `Clear` と
@@ -363,9 +444,10 @@ impl ChangeMarksView {
         }
     }
 
-    /// 写しと、途中の読み・計算を捨てる
+    /// 写しと、出した印のまとまりと、途中の読み・計算を捨てる
     fn forget(&mut self) {
         self.base = None;
+        self.shown.clear();
         self.reading = None;
         self.computing = None;
     }
@@ -498,8 +580,9 @@ impl ChangeMarksView {
         }));
     }
 
-    /// 左右の帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから。右の帯はレーン `Left`）
-    fn show(&mut self, hunks: &[ChangeHunk], cx: &mut Context<DocumentView>) {
+    /// 左右の帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから。右の帯はレーン `Left`）。
+    /// まとまりは、戻すときのために覚える
+    fn show(&mut self, hunks: Vec<ChangeHunk>, cx: &mut Context<DocumentView>) {
         let Strip::Reserved { gutter, ruler } = &self.strip else {
             return;
         };
@@ -524,6 +607,7 @@ impl ChangeMarksView {
         };
         gutter.set(in_gutter, cx);
         ruler.set(on_ruler, cx);
+        self.shown = hunks;
     }
 
     /// 帯の場所を取っているか（テストで確かめる）
@@ -620,9 +704,55 @@ fn withheld_name(reason: Withheld) -> &'static str {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{hsla, red};
-    use zz_core::app::change_marks::ChangeMark;
+    use zz_core::app::change_marks::{ChangeMark, RowHalf};
 
-    use super::Palette;
+    use super::super::menu_parts::Entry;
+    use super::super::menu_parts::tests::shown_actions;
+    use super::{Palette, menu_entries};
+    use crate::actions::{OpenDiffHere, RevertChangeHere};
+
+    /// 印の右クリックのメニューは、差分を開く・戻すの 2 つで、どちらも押した行と半分を持つ。読み取り専用のタブでは
+    /// 戻すだけを選べない
+    #[test]
+    fn the_mark_menu_carries_the_pressed_place() {
+        let entries = menu_entries(4, RowHalf::Lower, false);
+        assert_eq!(
+            shown_actions(&entries),
+            ["zz::OpenDiffHere", "zz::RevertChangeHere"]
+        );
+        let opens = |entry: &Entry| match entry {
+            Entry::Item { action, .. } => action.as_any().downcast_ref::<OpenDiffHere>().cloned(),
+            _ => None,
+        };
+        let reverts = |entry: &Entry| match entry {
+            Entry::Item { action, .. } => {
+                action.as_any().downcast_ref::<RevertChangeHere>().cloned()
+            }
+            _ => None,
+        };
+        assert_eq!(
+            entries.iter().find_map(opens),
+            Some(OpenDiffHere {
+                row: 4,
+                half: RowHalf::Lower
+            })
+        );
+        assert_eq!(
+            entries.iter().find_map(reverts),
+            Some(RevertChangeHere {
+                row: 4,
+                half: RowHalf::Lower
+            })
+        );
+        let disabled = |read_only| -> Vec<bool> {
+            menu_entries(0, RowHalf::Upper, read_only)
+                .iter()
+                .map(|entry| matches!(entry, Entry::Item { disabled: true, .. }))
+                .collect()
+        };
+        assert_eq!(disabled(false), [false, false]);
+        assert_eq!(disabled(true), [false, true]);
+    }
 
     /// 印は種類の色で出す
     #[test]

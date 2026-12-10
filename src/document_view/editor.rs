@@ -9,9 +9,9 @@
 //! ものも、ここで止まる。
 //!
 //! Vim のキーの依頼でなく Shell が自分の都合で書き換えるもの（テーマを選んだときの設定ファイル・ファイルの読み直し・
-//! 裏で動かした外部コマンドの出力）は、[`DocumentView::change_text_outside_vim`] を通し、Vim の Insert・置換モードで
-//! 打っている途中の段と分ける。保存で足す末尾の改行は、わざと打っている段に入れるので [`DocumentView::change_text`]
-//! を直に通す。
+//! 裏で動かした外部コマンドの出力・変更箇所の印の変更を戻す）は、[`DocumentView::change_text_outside_vim`] を通し、
+//! Vim の Insert・置換モードで打っている途中の段と分ける。保存で足す末尾の改行は、わざと打っている段に入れるので
+//! [`DocumentView::change_text`] を直に通す。
 //!
 //! 利用者がエディタコンポーネントに直接する編集（Vim を使わないときや Insert モードの打鍵・Backspace・改行）は、
 //! 読み取り専用ならエディタコンポーネントが黙って捨てる。気づけるよう、止めて知らせる（打った文字は `vim_input` が
@@ -38,10 +38,11 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement as _, Pixels, SharedString, Size, Styled, WeakEntity,
     Window, canvas, px, relative,
 };
+use zz_core::app::change_marks::Restoration;
 use zz_core::app::document::{Access, Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
-use zz_core::vim::{ScreenPosition, Vim};
+use zz_core::vim::{Event, ScreenPosition, Vim};
 
 use super::DocumentView;
 use crate::highlight::{self, ColumnColors, FieldTints};
@@ -663,6 +664,54 @@ impl DocumentView {
         }
         let cursor = patch.map_offset(cursor);
         self.select(cursor..cursor, cx);
+        cx.notify();
+        Verdict::Allow
+    }
+
+    /// 変更箇所の印の変更を戻す置き換え `restoration` を、置き換え 1 回の利用者の編集として当てる（元に戻す 1 回で
+    /// 戻り、変更ありになる。読み取り専用・プレビューなら当てずに [`Verdict::Block`] を返す。知らせるのは
+    /// [`Self::change_text`]）。
+    ///
+    /// カーソルは戻した行の頭へ置く。`keep_cursor` なら今の文字の上に残す（置き換えた所の中にあれば、戻した行の頭へ）。
+    /// Vim で動かしているなら、Vim に置ける所へ直してもらう。Insert・置換モードで打っている途中なら、打った分と別の
+    /// 段にする（[`Self::change_text_outside_vim`]）
+    pub(super) fn apply_restoration(
+        &mut self,
+        restoration: Restoration,
+        keep_cursor: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Verdict {
+        let Restoration { range, text } = restoration;
+        let kept = keep_cursor.then(|| self.shown_cursor(cx));
+        // 改行で終わらないテキストの終わりへ戻すときは、頭に足した改行の後ろ（戻した行）に置く
+        let after_newline = {
+            let now = RopeText(self.editor.read(cx).text());
+            range.start == 0 || now.line_start(now.line_of(range.start)) == range.start
+        };
+        let lead = usize::from(!after_newline && text.starts_with('\n'));
+        let (start, end, inserted) = (range.start, range.end, text.len());
+        let change = TextChange::Replace { range, text: &text };
+        if self.change_text_outside_vim(change, window, cx) == Verdict::Block {
+            return Verdict::Block;
+        }
+        let mut cursor = match kept {
+            Some(at) if at < start => at,
+            Some(at) if at >= end => at - (end - start) + inserted,
+            _ => start + lead,
+        };
+        let vim_places = !self.typing_directly() && !self.shows_table();
+        if vim_places {
+            cursor = self
+                .vim
+                .machine
+                .off_trailing_line(&RopeText(self.editor.read(cx).text()), cursor);
+        }
+        self.place_cursor(cursor, cx);
+        if vim_places {
+            self.send_to_vim(Event::SelectionChanged, window, cx);
+        }
+        self.reveal_cursor(cx);
         cx.notify();
         Verdict::Allow
     }

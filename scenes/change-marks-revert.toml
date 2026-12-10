@@ -1,0 +1,58 @@
+# 変更箇所の印の変更を戻す（cargo xtask shot change-marks-revert）。場面のファイルはリポジトリの外なので、保存済みの
+# 中身と比べる。3 行目を変えて印が出たのを撮り、カーソルをその行に置いたまま、パレットの「この変更を戻す」で戻して、
+# 計算し直したのを撮る
+about = "1 枚目は、3 行目の Hello を Hi に変えたところで、行番号の左の帯とスクロールバーの溝に warning の色の印が 1 つ出る。2 枚目は、パレットの「この変更を戻す」で 3 行目が保存済みの Hello の行に戻り、印がどちらの帯からも消える。カーソルは 3 行目の頭にある。確かめのダイアログは出ない"
+size = [1000, 480]
+open = ["sample.rs"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "sample.rs"
+text = """
+// A small sample to show the change marks
+fn greet(name: &str) -> String {
+    format!("Hello, {name}!")
+}
+
+fn main() {
+    println!("{}", greet("world"));
+}
+"""
+
+# 開いたときは保存済みの中身と同じなので、印はない
+[[step]]
+wait_log = "change_marks.computed marks=0"
+
+# 3 行目の Hello を Hi に変える
+[[step]]
+keys = "3GfHcwHi<Esc>"
+
+[[step]]
+wait_log = "change_marks.computed marks=1"
+
+[[step]]
+shot = "changed"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "revert this change<CR>"
+
+[[step]]
+wait_log = "change_marks.reverted"
+
+# 開いたときの 1 行と、戻したあとの 1 行
+[[step]]
+wait_log = "change_marks.computed marks=0"
+count = 2
+
+[[step]]
+shot = "reverted"

@@ -5,24 +5,31 @@
 //! `j` などが変換に取られずに届くようにする。その代わり、エディタコンポーネントにフォーカスがないと効かないもの
 //! （メニューからのコピー・ペースト、ドラッグでの選択）をここで橋渡しする。元に戻す・やり直すのアクションは、
 //! フォーカスがどこでも本文なら捕捉の段で受け、Core の履歴で当てる（エディタコンポーネントには回さない）。
-//! 行番号の左の帯の変更箇所の印を押したときも、捕捉の段で止めて、差分のタブを開くよう頼む。
+//! 行番号の左の帯の変更箇所の印を押したときも、捕捉の段で止めて、差分のタブを開くよう頼む（右クリックなら、
+//! 差分を開く・変更を戻すのメニューを出す）。そのメニューとパレットの「この変更を戻す」の受け口もここに置く。
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{
     Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
 use zz_core::app::change_marks::BaseSource;
-use zz_core::app::document::Verdict;
+use zz_core::app::document::{Access, Verdict};
+use zz_core::i18n::Message;
 use zz_core::vim::ModeKind;
 
+use super::change_marks::{self, MarkPress, MarkTarget};
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
+use super::menu_parts;
+use super::notices::Shown;
 use super::preview::PreviewClip;
 use super::table::{Clip, TableOp};
 use super::{Body, DocumentView, DocumentViewEvent};
+use crate::actions::{OpenDiffHere, RevertChange, RevertChangeHere};
 use crate::registry::Compare;
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
@@ -210,7 +217,7 @@ impl DocumentView {
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.press_change_mark(event, cx) {
+        if self.press_change_mark(event, window, cx) {
             return;
         }
         self.focus.press_mouse();
@@ -229,32 +236,115 @@ impl DocumentView {
         }
     }
 
-    /// 本文がテキストで、行番号の左の帯の変更箇所の印を左ボタンで 1 回押したなら、その印と同じ相手の差分のタブを、
-    /// その変更の行で開くよう頼む（押したら true）。
+    /// 本文がテキストで、行番号の左の帯の変更箇所の印を 1 回押したなら（押したら true）: 左ボタンなら、その印と
+    /// 同じ相手の差分のタブを、その変更の行で開くよう頼む。右ボタンなら、押した印の差分を開く・変更を戻すの
+    /// メニューを、押した所に出す（読み取り専用のタブでは、戻すを選べない）。
     ///
-    /// 捕捉の段で止めるので、エディタコンポーネント（泡の段で受ける）には届かない: カーソルも選択も動かさず、
-    /// ドラッグも始めない。押していないので、離したときにフォーカスも置き直さない
-    fn press_change_mark(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
-        if event.button != MouseButton::Left
-            || event.click_count != 1
-            || !matches!(self.body, Body::Text)
-        {
+    /// 捕捉の段で止めるので、エディタコンポーネント（泡の段で受ける）にも本文の右クリックメニューにも届かない:
+    /// カーソルも選択も動かさず、ドラッグも始めない。押していないので、離したときにフォーカスも置き直さない
+    fn press_change_mark(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let menu = match event.button {
+            MouseButton::Left => false,
+            MouseButton::Right => true,
+            _ => return false,
+        };
+        if event.click_count != 1 || !matches!(self.body, Body::Text) {
             return false;
         }
         let Some(press) = self.change_marks.pressed(event.position, cx) else {
             return false;
         };
+        cx.stop_propagation();
+        if menu {
+            log::debug!("change_marks.menu line={}", press.line);
+            let read_only = self.document.access() == Access::ReadOnly;
+            let entries = change_marks::menu_entries(press.row, press.half, read_only);
+            menu_parts::native(NativeMenu::new(), entries).show(event.position, window, cx);
+        } else {
+            Self::open_change_diff(press, cx);
+        }
+        true
+    }
+
+    /// 帯の印の右クリックのメニューで、押した印の差分を開く（選んだときの帯の印から引き直す。印がなくなっていれば
+    /// 何もしない）
+    pub(super) fn open_diff_here(
+        &mut self,
+        action: &OpenDiffHere,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.body, Body::Text) {
+            return;
+        }
+        match self.change_marks.press_on(action.row, action.half, cx) {
+            Some(press) => Self::open_change_diff(press, cx),
+            None => log::debug!("change_marks.open_refused reason=no_mark"),
+        }
+    }
+
+    /// カーソルのある行の変更箇所の印の変更を、比べる相手の中身に戻す（パレットから）
+    pub(super) fn revert_change(
+        &mut self,
+        _: &RevertChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.cursor_row(cx);
+        self.revert_mark(MarkTarget::CursorLine(line), window, cx);
+    }
+
+    /// 帯の印の右クリックのメニューで押した印の変更を、比べる相手の中身に戻す（カーソルの行によらない。選んだときの
+    /// 帯の印から引き直す）
+    pub(super) fn revert_change_here(
+        &mut self,
+        action: &RevertChangeHere,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (row, half) = (action.row, action.half);
+        self.revert_mark(MarkTarget::Pressed { row, half }, window, cx);
+    }
+
+    /// `target` の印の変更を、比べる相手の中身に戻す（確かめない。元に戻す 1 回で戻る）。本文がテキストでなければ
+    /// 何もしない。読み取り専用・プレビューなら止めて知らせる。カーソルの行に印がなければ知らせる（押した印が
+    /// なくなっていたときは知らせない）。押した印を戻すときは、カーソルを動かさない
+    fn revert_mark(&mut self, target: MarkTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.body, Body::Text) || self.admit_edit(cx) == Verdict::Block {
+            return;
+        }
+        let Some(restoration) = self.change_marks.restoration(target, cx) else {
+            log::debug!("change_marks.revert_refused reason=no_mark");
+            if matches!(target, MarkTarget::CursorLine(_)) {
+                self.show_notice(Shown::info(&Message::new("No change on the cursor line")));
+                cx.notify();
+            }
+            return;
+        };
+        let (bytes_out, bytes_in) = (restoration.range.len(), restoration.text.len());
+        // パレットからはカーソルの行を戻すので、戻した行の頭へ。押した印を戻すときは、カーソルを動かさない
+        let keep_cursor = matches!(target, MarkTarget::Pressed { .. });
+        if self.apply_restoration(restoration, keep_cursor, window, cx) == Verdict::Allow {
+            log::debug!("change_marks.reverted bytes_out={bytes_out} bytes_in={bytes_in}");
+        }
+    }
+
+    /// 押した印と同じ相手の差分のタブを、その変更の行で開くよう頼む
+    fn open_change_diff(press: MarkPress, cx: &mut Context<Self>) {
         let (with, name) = match press.source {
             BaseSource::Head => (Compare::Head, "head"),
             BaseSource::Saved => (Compare::Saved, "saved"),
         };
-        cx.stop_propagation();
         log::debug!("change_marks.pressed line={} with={name}", press.line);
         cx.emit(DocumentViewEvent::CompareAt {
             with,
             line: press.line,
         });
-        true
     }
 
     /// 帯の `row` 行目（0 始まり）の上半分の、押す所（ウインドウの座標。帯がない・その行が見えていなければ `None`。

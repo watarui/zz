@@ -1383,6 +1383,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "No built-in way to jump to a place on the screen with a couple of keys. Plugins that add one also work after an operator (`d` and the jump deletes up to the place)",
         "画面の中の所へ数打で跳ぶ仕組みは、組み込みにはない。それを足すプラグインは、オペレータのあとでも効く（`d` のあとに跳ぶと、その所まで消す）",
     ),
+    (
+        "No change on the cursor line",
+        "カーソルの行に変更はありません",
+    ),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
     ("No newline at the end", "最後に改行がありません"),
@@ -1509,6 +1513,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Open", "開く"),
     ("Open \"{}\"?", "「{}」を開きますか？"),
+    ("Open Diff Here", "ここの差分を開く"),
     ("Open File", "ファイルを開く"),
     ("Open Keys", "キーの一覧を開く"),
     ("Open Log", "ログを開く"),
@@ -1762,6 +1767,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ファイルマネージャ（Finder）で表示",
     ),
     ("Reveal in Finder", "Finder で表示"),
+    ("Revert This Change", "この変更を戻す"),
     ("Rewrite the cell", "セルを書き直す"),
     ("Right", "右へ"),
     (

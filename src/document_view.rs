@@ -965,6 +965,10 @@ impl DocumentView {
             .on_command(cx.listener(Self::select_next_occurrence))
             .on_command(cx.listener(Self::format_json))
             .on_command(cx.listener(Self::compact_json))
+            .on_command(cx.listener(Self::revert_change))
+            // 変更箇所の印の右クリックのメニュー（押した印の行を値に持つので、コマンドの表の外）
+            .on_action(cx.listener(Self::open_diff_here))
+            .on_action(cx.listener(Self::revert_change_here))
             .on_command(cx.listener(Self::toggle_soft_wrap))
             .on_command(cx.listener(Self::toggle_line_numbers))
             .on_command(cx.listener(Self::toggle_invisibles))

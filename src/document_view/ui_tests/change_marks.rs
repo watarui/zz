@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use gpui_kit::base::input::{GutterColumn, InputHitArea};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
@@ -30,8 +31,12 @@ use zz_core::config::{AppConfig, Appearance};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::{DocumentView, DocumentViewEvent};
-use super::{keys, mode, open, open_in, open_untitled, save, selected, table, text, text_cursor};
-use crate::actions::{NextDiffChange, PreviousDiffChange, TogglePreview, ToggleTable};
+use super::{
+    keys, message, mode, open, open_in, open_untitled, save, selected, table, text, text_cursor,
+};
+use crate::actions::{
+    NextDiffChange, PreviousDiffChange, RevertChange, TogglePreview, ToggleTable,
+};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
 use crate::registry::Compare;
@@ -792,6 +797,32 @@ fn clicking_a_mark_asks_for_the_diff_and_leaves_the_cursor(cx: &mut TestAppConte
     assert_eq!(cursor_line(&view, cx), 3);
 }
 
+/// ステータスバーのメニュー（改行コード）を開いたまま帯の印を押すと、差分のタブを開くよう頼み、メニューは開いたまま
+/// 残る（捕捉の段で止めるので、メニューの「外を押したら閉じる」に届かない）
+#[gpui_kit::test]
+fn clicking_a_mark_with_a_status_bar_menu_open_leaves_the_menu_open(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    let asked = record_compare_at(&view, cx);
+    let strip = column_x(&view, cx, GutterColumn::Decorations);
+    let on_mark = point(strip, row_y(&view, cx, 1, RowHalf::Upper));
+    let menu_open = |cx: &mut VisualTestContext| {
+        render(cx);
+        cx.update(|window, _| window.try_find("popup-menu").is_some())
+    };
+    cx.update(|window, cx| window.click("line-ending", cx));
+    cx.run_until_parked();
+    assert!(menu_open(cx));
+    cx.simulate_click(on_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
+    assert!(menu_open(cx), "閉じない");
+    // 印のない行を押せば、今までどおり閉じる
+    let no_mark = point(strip, row_y(&view, cx, 2, RowHalf::Upper));
+    cx.simulate_click(no_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!menu_open(cx));
+}
+
 /// 表・プレビューの間と、設定を切ったタブでは、帯の場所を押しても頼まない
 #[gpui_kit::test]
 fn clicking_where_no_strip_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
@@ -811,6 +842,172 @@ fn clicking_where_no_strip_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
     cx.simulate_click(on_mark, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(asked.borrow().len(), 0, "設定を切った");
+}
+
+// MARK: 変更を戻す
+
+/// 保存済みと比べる印のどれも、カーソルをその行に置いてパレットの「この変更を戻す」を選ぶと、保存済みの行に戻り、
+/// カーソルは戻した行の頭へ動く（変えた行・途中で消した所・終わりで消した所）。`u` 1 回で前に戻る。戻した直後は、
+/// 戻した所の印が編集に追従して残り（計算し直すのを待たない）、計算し直すと消える
+#[gpui_kit::test]
+fn reverting_a_mark_restores_the_saved_lines_and_u_undoes_it(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    for (to_line, reverted, line, right_after, recomputed) in [
+        (
+            "2G",
+            "1\n2\n3\n4\n6\n7\n8\n",
+            2,
+            vec![2..4, 8..8, 14..14],
+            vec![8..8, 14..14],
+        ),
+        (
+            "5G",
+            "1\nX\n3\n4\n5\n6\n7\n8\n",
+            5,
+            vec![2..4, 8..8, 16..16],
+            vec![2..4, 16..16],
+        ),
+        (
+            "G",
+            "1\nX\n3\n4\n6\n7\n8\n9\n",
+            8,
+            vec![2..4, 8..8, 14..14],
+            vec![2..4, 8..8],
+        ),
+    ] {
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&view, cx), reverted, "{to_line}");
+        assert_eq!(cursor_line(&view, cx), line, "{to_line}");
+        assert_eq!(ranges(&view, cx), right_after, "{to_line}: 計算し直す前");
+        wait_for_marks(cx);
+        assert_eq!(ranges(&view, cx), recomputed, "{to_line}");
+        keys(cx, "u");
+        assert_eq!(text(&view, cx), EDITED, "{to_line}: u 1 回で戻る");
+        wait_for_marks(cx);
+        assert_eq!(ranges(&view, cx), [2..4, 8..8, 14..14], "{to_line}");
+    }
+}
+
+/// HEAD と比べるファイルは、保存しても印が残り、戻すと HEAD の行になる（足した行は消え、変えた行は HEAD の行に、
+/// 終わりで消した行は戻る）。全部戻すと HEAD と同じになり、計算し直すと印はなくなる
+#[gpui_kit::test]
+fn reverting_marks_against_head_restores_the_lines_of_head(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    save(&view, cx);
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
+    for (to_line, reverted, right_after, recomputed) in [
+        (
+            "gg",
+            "one\nTWO\nthree\n",
+            vec![0..0, 4..8, 14..14],
+            vec![4..8, 14..14],
+        ),
+        ("2G", "one\ntwo\nthree\n", vec![4..8, 14..14], vec![14..14]),
+        ("G", HEAD, vec![14..14], Vec::new()),
+    ] {
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&view, cx), reverted, "{to_line}");
+        assert_eq!(ranges(&view, cx), right_after, "{to_line}: 計算し直す前");
+        wait_for_marks(cx);
+        assert_eq!(ranges(&view, cx), recomputed, "{to_line}");
+    }
+    keys(cx, "u");
+    assert_eq!(
+        text(&view, cx),
+        "one\ntwo\nthree\n",
+        "u 1 回で 1 つ前に戻る"
+    );
+}
+
+/// カーソルの行に印がなければ、テキストを変えずに知らせる（誤りの色でない）
+#[gpui_kit::test]
+fn reverting_where_no_mark_is_tells_so(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), EDITED);
+    assert_eq!(
+        message(&view, cx),
+        ("No change on the cursor line".to_string(), false)
+    );
+}
+
+/// プレビューの間は、印の行でも戻さない（本文が隠れている）
+#[gpui_kit::test]
+fn reverting_does_nothing_in_a_preview(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.md", "# A\n\nX\n", Some("# A\n\nb\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.md", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), [5..7]);
+    keys(cx, "G");
+    act(cx, TogglePreview);
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), "# A\n\nX\n");
+    act(cx, TogglePreview);
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), "# A\n\nb\n", "テキストに戻せば戻す");
+}
+
+/// 打った直後（計算し直す前）に戻しても、見えている印（編集に追従した範囲を行に広げたもの）を相手の行に戻す: 印の
+/// 中で打った分ごと戻る。印の頭で行をつないだあとでも、つないだ行ごと相手の行になり、行は壊れない。Insert モードで
+/// 打っている途中に戻すと、打った分と別の段になる（`u` 1 回で戻すだけを取り消す）
+#[gpui_kit::test]
+fn reverting_right_after_typing_restores_whole_lines(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    keys(cx, "2GAyz<esc>");
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), "1\n2\n3\n4\n6\n7\n8\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "1\nXyz\n3\n4\n6\n7\n8\n");
+    wait_for_marks(cx);
+    keys(cx, "ggJ");
+    assert_eq!(text(&view, cx), "1 Xyz\n3\n4\n6\n7\n8\n");
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), "2\n3\n4\n6\n7\n8\n");
+    keys(cx, "u");
+    wait_for_marks(cx);
+    // 計算し直すと、つないだ行は保存済みの 1・2 行目を変えた 1 行になる
+    keys(cx, "Aw");
+    act(cx, RevertChange);
+    assert_eq!(text(&view, cx), "1\n2\n3\n4\n6\n7\n8\n");
+    keys(cx, "<esc>u");
+    assert_eq!(text(&view, cx), "1 Xyzw\n3\n4\n6\n7\n8\n");
+}
+
+/// 戻したテキストは、比べる相手と 1 バイトも違わない: 改行で終わらないテキストの終わりで消した・足した所、頭で
+/// 消した所、CRLF のファイル（本文は LF にそろえて比べる。保存すると元の CRLF で書き、ファイルも元と同じになる）。
+/// カーソルは戻した行の頭（終わりで消した所なら、足した改行の後ろの行。足した行を消したなら、その上の行）
+#[gpui_kit::test]
+fn reverting_gives_the_base_byte_for_byte(cx: &mut TestAppContext) {
+    for (name, file, edit, to_line, base, line) in [
+        ("end-removed", "a\nb\nc", "Gdd", "G", "a\nb\nc", 3),
+        ("end-added", "a\nb", "Goc<esc>", "G", "a\nb", 2),
+        ("head-removed", "a\nb\nc\n", "ggdd", "gg", "a\nb\nc\n", 1),
+        ("crlf", "a\r\nb\r\nc\r\n", "jrX", "2G", "a\nb\nc\n", 2),
+        ("crlf-end-removed", "a\r\nb\r\nc", "Gdd", "G", "a\nb\nc", 3),
+    ] {
+        let path = format!("/w/{name}.txt");
+        let host = host_with(&path, file, None);
+        let (view, cx) = open_in(cx, &host, &path, |_| {});
+        cx.run_until_parked();
+        keys(cx, edit);
+        wait_for_marks(cx);
+        assert_eq!(ranges(&view, cx).len(), 1, "{name}");
+        keys(cx, to_line);
+        act(cx, RevertChange);
+        assert_eq!(text(&view, cx), base, "{name}");
+        assert_eq!(cursor_line(&view, cx), line, "{name}");
+        save(&view, cx);
+        assert_eq!(
+            host.bytes(&path),
+            Some(file.as_bytes().to_vec()),
+            "{name}: 保存したファイル"
+        );
+    }
 }
 
 /// 配色を当て直し、その間に書いたログの行のうち `name` で始まるものを数える

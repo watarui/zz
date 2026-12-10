@@ -28,6 +28,8 @@
 //!   値の一覧から作る（`palette`）
 //! - メニューバーの最近使ったファイル（`OpenRecent { path }`）: ファイルごとに値を持つ Action なので `menu_bar` で作る
 //! - 表のセルの右クリックメニューの「この列で並べ替え」の中身: パレットと同じく値の一覧から作る（`document_view::table`）
+//! - 変更箇所の印の右クリックメニュー（`OpenDiffHere`・`RevertChangeHere`）: 押した印の行を値に持つ Action なので、
+//!   押すたびに作る（`document_view::change_marks`）
 //! - ステータスバーのメニュー（アクセス権・言語・改行コード・文字コード・git）: 項目は値の一覧（選んだ値を
 //!   付帯情報に渡す）と、リポジトリの様子の見出しで、決まった Action の行にならない。画面（`document_view`）の側で作る
 //!
@@ -49,6 +51,7 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::{Action, App, Global, InteractiveElement, OsAction, Window};
 
+use crate::actions::RevertChange;
 use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
     CloseTab, CloseTabsToRight, CompactJson, CompareWithClipboard, CompareWithFile,
@@ -1286,6 +1289,13 @@ pub fn commands() -> Vec<CommandRow> {
             "edit: compact json",
             zz_core::text!("Compact JSON"),
             &["minify one line jsonl jsonc"],
+        ),
+        // 変更箇所の印の変更を戻す（パレットからだけ呼ぶ。カーソルの行の変更を、比べる相手の中身に戻す）
+        command(CommandId::RevertChange, RevertChange).palette(
+            PaletteGroup::Document,
+            "edit: revert this change",
+            zz_core::text!("Revert This Change"),
+            &["undo discard restore hunk git checkout reset"],
         ),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command(CommandId::ToggleSoftWrap, ToggleSoftWrap)

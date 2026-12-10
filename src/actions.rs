@@ -13,6 +13,7 @@
 
 use std::path::PathBuf;
 
+use zz_core::app::change_marks::RowHalf;
 use zz_core::config::TabStyle;
 
 /// zz の Action の名前の頭（`zz::Save`。下の `actions!` の名前空間）。ほかの名前空間の Action（元に戻す・コピー・
@@ -138,6 +139,9 @@ gpui_kit::actions!(
         FormatJson,
         /// テキストの全体を JSON として詰める（文字列とコメントの外の空白を除く）
         CompactJson,
+        // 変更箇所の印（`document_view::change_marks`）
+        /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
+        RevertChange,
         // Vim のコマンドライン（`document_view::command_line`）
         /// コマンドラインを閉じる（`Escape`）
         CancelCommandLine,
@@ -222,6 +226,23 @@ pub struct ChooseTabStyle {
 #[action(namespace = zz, no_json)]
 pub struct OpenRecent {
     pub path: PathBuf,
+}
+
+/// 変更箇所の印の右クリックメニューで、押した印の差分を開く（押した本文の行と、行の上半分か下半分か）
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = zz, no_json)]
+pub struct OpenDiffHere {
+    pub row: usize,
+    pub half: RowHalf,
+}
+
+/// 変更箇所の印の右クリックメニューで、押した印の変更を比べる相手の中身に戻す（押した本文の行と、行の上半分か
+/// 下半分か）
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = zz, no_json)]
+pub struct RevertChangeHere {
+    pub row: usize,
+    pub half: RowHalf,
 }
 
 // 宣言した Action が、コマンドの表に行を持ち、受け口を持つかのテスト（受け口はソースを読む）

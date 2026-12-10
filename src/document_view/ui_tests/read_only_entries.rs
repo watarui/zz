@@ -9,12 +9,13 @@ use std::sync::Arc;
 use gpui_kit::base::input::{Cut, Paste, Undo};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardItem, Keystroke, TestAppContext, VisualTestContext};
+use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use crate::actions::{
-    CompactJson, DeleteRows, FormatJson, InsertRowBelow, OpenSort, ToggleReadOnly,
+    CompactJson, DeleteRows, FormatJson, InsertRowBelow, OpenSort, RevertChange, ToggleReadOnly,
 };
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
@@ -449,6 +450,20 @@ const ENTRIES: &[Entry] = &[
         configure: without_vim,
         before: nothing,
         after: |_, cx| act(cx, CompactJson),
+        notifies: true,
+    },
+    // 変更箇所の印の変更を戻す（パレットのコマンド。保存済みと比べた印を計算し終えてから）
+    Entry {
+        name: "revert this change",
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| {
+            keys(cx, "x");
+            cx.executor().advance_clock(COMPUTE_DELAY);
+            cx.run_until_parked();
+        },
+        after: |_, cx| act(cx, RevertChange),
         notifies: true,
     },
     Entry {

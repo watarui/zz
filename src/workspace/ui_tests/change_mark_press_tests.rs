@@ -11,6 +11,7 @@ use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::diff::LineKind;
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
+use zz_core::vim::ModeKind;
 
 use super::{open_path, open_with, selected, selected_diff, tab_ids, with_vim};
 use crate::document_view::DocumentView;
@@ -164,4 +165,27 @@ fn clicking_a_mark_of_a_file_in_head_opens_the_diff_with_head(cx: &mut TestAppCo
         [(LineKind::Removed, Some(2), None)]
     );
     assert_eq!(view.read_with(cx, DocumentView::cursor_row), 0);
+}
+
+/// Visual モードで印を押しても、差分のタブを開く。離れた元のタブは、ほかの入口で差分のタブを開いたときと同じく
+/// Visual モードを抜けて Normal モードになる（カーソルは動かしていた側の端）。戻って `gv` で選び直せる
+#[gpui_kit::test]
+fn clicking_a_mark_in_visual_mode_leaves_visual_mode_like_other_ways_out(cx: &mut TestAppContext) {
+    let (workspace, cx) = edited_outside_git(cx);
+    keys(cx, "5GVj");
+    let view = document(&workspace, cx);
+    let state = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            (view.vim_mode(), view.editor().read(cx).selected_range())
+        })
+    };
+    let (mode, chosen) = state(&view, cx);
+    assert_eq!(mode, ModeKind::VisualLine);
+    click_strip(&view, 1, cx);
+    assert_eq!(selected(&workspace, cx), 3);
+    assert_eq!(state(&view, cx), (ModeKind::Normal, 10..10));
+    act(cx, SelectTab2);
+    assert_eq!(state(&view, cx), (ModeKind::Normal, 10..10));
+    keys(cx, "gv");
+    assert_eq!(state(&view, cx), (ModeKind::VisualLine, chosen));
 }

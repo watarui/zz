@@ -107,6 +107,7 @@ command_ids! {
     SelectNextOccurrence => "edit.select_next_occurrence",
     FormatJson => "edit.format_json",
     CompactJson => "edit.compact_json",
+    RevertChange => "edit.revert_change",
     // 表示の切り替え
     ToggleSoftWrap => "edit.toggle_soft_wrap",
     ToggleLineNumbers => "edit.toggle_line_numbers",
