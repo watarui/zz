@@ -3,7 +3,7 @@
 //! ```sh
 //! cargo xtask perf                              # 全部の場面を 5 回流し、target/perf/ に表と 1 枚を書く（比べない）
 //! cargo xtask perf --table <フォルダ>             # 流したあと <フォルダ>/baseline.tsv と比べ、履歴と 1 枚を <フォルダ> に書く
-//! cargo xtask perf --table <フォルダ> --accept    # 比べたうえで、今の値を新しい基準にする（--reason <わけ> を履歴に残す）
+//! cargo xtask perf --table <フォルダ> --accept --reason <わけ>  # 比べたうえで、今の値を新しい基準にする（わけを履歴に残す）
 //! cargo xtask perf --runs 3 text-10m            # 回数と、場面を選ぶ
 //! cargo xtask perf --debug …                    # 最適化なしのビルドで流す（release の基準とは比べられない）
 //! cargo xtask perf --dir <フォルダ> …             # scenes/perf/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
@@ -48,7 +48,7 @@ use collect::Samples;
 use table::{Finding, Header, NotMeasured, Report, Round, Summary, Table, Thresholds, Verdict};
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask perf [--runs <n>] [--table <folder> [--accept [--reason <text>]]] \
+pub const USAGE: &str = "usage: cargo xtask perf [--runs <n>] [--table <folder> [--accept --reason <text>]] \
                          [--debug] [--no-wait] [--dir <folder>] [scene…]\n       \
                          cargo xtask perf --smoke [scene…]\n       \
                          cargo xtask perf --selftest [--runs <n>] [--debug] [--no-wait]\n       \
@@ -89,17 +89,22 @@ enum Mode {
     Compare(PathBuf, PathBuf),
 }
 
+/// 基準と比べるとき（`--table`）の、置き場と、基準を動かすか
+#[derive(Debug, PartialEq, Eq)]
+struct Keep {
+    /// 基準と履歴の置き場
+    dir: PathBuf,
+    /// 今の値を新しい基準にするときの、わけ（`--accept --reason <わけ>`。履歴の注の行に残す）。`None` なら動かさない
+    accept: Option<String>,
+}
+
 /// コマンドの引数
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     /// 回数（書かなければ、ふつうは [`DEFAULT_RUNS`]、`--selftest` は [`SELFTEST_RUNS`]）
     runs: Option<u32>,
-    /// 基準と履歴の置き場（`None` なら比べない）
-    table: Option<PathBuf>,
-    /// 今の値を新しい基準にする
-    accept: bool,
-    /// 基準を動かすわけ（履歴の注の行に残す）
-    reason: String,
+    /// 基準と比べるときの置き場と、基準を動かすか（`None` なら比べない）
+    keep: Option<Keep>,
     /// 最適化なしのビルドで流す
     debug: bool,
     /// 測る場面のフォルダ（`None` なら `scenes/perf/`）
@@ -116,15 +121,14 @@ impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = Self {
             runs: None,
-            table: None,
-            accept: false,
-            reason: "-".to_string(),
+            keep: None,
             debug: false,
             dir: None,
             no_wait: false,
             mode: Mode::Measure,
             names: Vec::new(),
         };
+        let (mut table, mut accept, mut reason) = (None, false, None);
         let mut modes = 0;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -142,9 +146,9 @@ impl Options {
                         .ok_or_else(|| format!("--runs {runs}: not a positive number"))?;
                     options.runs = Some(runs);
                 }
-                "--table" => options.table = Some(PathBuf::from(value("a folder")?)),
-                "--accept" => options.accept = true,
-                "--reason" => options.reason.clone_from(value("a text")?),
+                "--table" => table = Some(PathBuf::from(value("a folder")?)),
+                "--accept" => accept = true,
+                "--reason" => reason = Some(value("a text")?.clone()),
                 "--debug" => options.debug = true,
                 "--dir" => options.dir = Some(PathBuf::from(value("a folder")?)),
                 "--no-wait" => options.no_wait = true,
@@ -167,11 +171,24 @@ impl Options {
                     .push(name.trim_end_matches(".toml").to_string()),
             }
         }
-        if options.accept && options.table.is_none() {
-            return Err(format!("--accept needs --table\n{USAGE}"));
-        }
+        // 基準を動かすわけは必ず書く（履歴に残し、あとで「なぜこの値が基準か」を引けるように）
+        let accept = match (accept, reason) {
+            (false, None) => None,
+            (false, Some(_)) => return Err(format!("--reason goes with --accept\n{USAGE}")),
+            (true, Some(reason)) if !reason.trim().is_empty() => Some(reason),
+            (true, _) => {
+                return Err(format!(
+                    "--accept needs --reason <text> (why the baseline moves; it goes into the history)\n{USAGE}"
+                ));
+            }
+        };
+        options.keep = match (table, accept) {
+            (Some(dir), accept) => Some(Keep { dir, accept }),
+            (None, Some(_)) => return Err(format!("--accept needs --table\n{USAGE}")),
+            (None, None) => None,
+        };
         // 流さない・比べない道には、基準の置き場を渡せない（渡しても使わないので、誤りにする）
-        if modes > 1 || (modes == 1 && options.table.is_some()) {
+        if modes > 1 || (modes == 1 && options.keep.is_some()) {
             return Err(format!(
                 "--smoke, --selftest, --compare and --table do not go together\n{USAGE}"
             ));
@@ -688,7 +705,10 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
         rows: measured.rows(&cases),
     };
 
-    let baseline_file = options.table.as_ref().map(|dir| dir.join("baseline.tsv"));
+    let baseline_file = options
+        .keep
+        .as_ref()
+        .map(|keep| keep.dir.join("baseline.tsv"));
     let baseline = match &baseline_file {
         Some(path) if path.exists() => Some(table::read_file(path).map_err(|e| e.to_string())?),
         _ => None,
@@ -705,9 +725,9 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
     let elapsed_secs = started.elapsed().as_secs();
     let slow: Vec<(String, u64)> = measured.slow.clone().into_iter().collect();
     let table_name = options
-        .table
-        .as_deref()
-        .and_then(|dir| dir.file_name()?.to_str())
+        .keep
+        .as_ref()
+        .and_then(|keep| keep.dir.file_name()?.to_str())
         .unwrap_or("-");
     let report = Report {
         table_name,
@@ -729,7 +749,7 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
     if !measured.failed.is_empty() {
         code = NOT_MEASURED;
     }
-    if let Some(dir) = &options.table {
+    if let Some(kept) = &options.keep {
         let outcome = Outcome {
             now: &now,
             rendered: &rendered,
@@ -738,7 +758,7 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
             has_baseline: baseline.is_some(),
             incomparable: incomparable.as_ref(),
         };
-        code = keep(dir, options, &outcome, code)?;
+        code = keep(kept, &outcome, code)?;
     }
     println!(
         "{} -> {}",
@@ -793,7 +813,8 @@ struct Outcome<'a> {
 
 /// 基準の置き場 `dir` に、今の表・1 枚・履歴を書き、`--accept` なら基準を置き換える。終了コード（`code` から、
 /// 比べられなかった・基準がないときは 2 に、基準にしたら 0 に）を返す
-fn keep(dir: &Path, options: &Options, outcome: &Outcome<'_>, code: u8) -> Result<u8, String> {
+fn keep(keep: &Keep, outcome: &Outcome<'_>, code: u8) -> Result<u8, String> {
+    let dir = &keep.dir;
     let history = dir.join("history.tsv");
     write(&dir.join("last.tsv"), outcome.rendered)?;
     write(&dir.join("last.md"), outcome.report)?;
@@ -803,10 +824,10 @@ fn keep(dir: &Path, options: &Options, outcome: &Outcome<'_>, code: u8) -> Resul
         println!("perf: {incomparable}");
         code = NOT_MEASURED;
     }
-    if options.accept {
+    if let Some(reason) = &keep.accept {
         if outcome.all_measured {
             write(&dir.join("baseline.tsv"), outcome.rendered)?;
-            let note = table::accepted_note(&outcome.now.header, &options.reason);
+            let note = table::accepted_note(&outcome.now.header, reason);
             append_history(&history, &note)?;
             println!("perf: accepted as the baseline in {}", dir.display());
             code = 0;
@@ -815,7 +836,7 @@ fn keep(dir: &Path, options: &Options, outcome: &Outcome<'_>, code: u8) -> Resul
         }
     } else if !outcome.has_baseline {
         println!(
-            "perf: no baseline in {} (run with --accept to make one)",
+            "perf: no baseline in {} (run with --accept --reason <text> to make one)",
             dir.display()
         );
         code = NOT_MEASURED;
@@ -836,7 +857,7 @@ mod tests {
         let default = parsed(&[]).unwrap();
         assert_eq!(default.runs, None);
         assert_eq!(default.profile(), Profile::Release);
-        assert!(default.table.is_none() && !default.accept && default.names.is_empty());
+        assert!(default.keep.is_none() && default.names.is_empty());
         let options = parsed(&[
             "--runs",
             "3",
@@ -853,18 +874,35 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(options.runs, Some(3));
-        assert_eq!(options.table, Some(PathBuf::from("t/x")));
-        assert!(options.accept);
-        assert_eq!(options.reason, "faster find");
+        assert_eq!(
+            options.keep,
+            Some(Keep {
+                dir: PathBuf::from("t/x"),
+                accept: Some("faster find".to_string()),
+            })
+        );
         assert_eq!(options.profile(), Profile::Debug);
         assert_eq!(options.dir, Some(PathBuf::from("drafts")));
         assert_eq!(options.names, ["text-10m", "md-20m"]);
+        // 比べるだけ（基準は動かさない）
+        assert_eq!(
+            parsed(&["--table", "t"]).unwrap().keep,
+            Some(Keep {
+                dir: PathBuf::from("t"),
+                accept: None,
+            })
+        );
         // 使い方の誤り
         assert!(parsed(&["--runs"]).is_err());
         assert!(parsed(&["--runs", "0"]).is_err());
         assert!(parsed(&["--runs", "many"]).is_err());
-        assert!(parsed(&["--accept"]).is_err());
+        assert!(parsed(&["--accept", "--reason", "x"]).is_err());
         assert!(parsed(&["--fast"]).is_err());
+        // 基準を動かすわけは必ず書く（空白だけも断る）。わけだけを書くのも誤り
+        let no_reason = parsed(&["--table", "t", "--accept"]).unwrap_err();
+        assert!(no_reason.contains("--accept needs --reason"), "{no_reason}");
+        assert!(parsed(&["--table", "t", "--accept", "--reason", " "]).is_err());
+        assert!(parsed(&["--table", "t", "--reason", "x"]).is_err());
         // 流さない・比べない道
         assert_eq!(parsed(&["--smoke", "text-10m"]).unwrap().mode, Mode::Smoke);
         let selftest = parsed(&["--selftest", "--debug", "--no-wait"]).unwrap();
