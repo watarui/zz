@@ -8,11 +8,12 @@ pub mod text_encoding;
 
 pub use codec::{
     DecodeError, DecodedFile, EncodeError, EncodedChar, decode, decode_as, encode, encode_char,
+    encode_with,
 };
 pub use line_ending::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
     SaveLineEndings,
 };
-pub use original_bytes::{KeptCounts, OriginalBytes};
+pub use original_bytes::{KeptCounts, OriginalBytes, SaveBytes};
 pub use permissions::FileMode;
 pub use text_encoding::TextEncoding;

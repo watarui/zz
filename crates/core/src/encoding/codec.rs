@@ -6,7 +6,9 @@ use encoding_rs::{EUC_JP, EncoderResult, Encoding, SHIFT_JIS};
 
 use crate::user_text::UserText;
 
-use super::{DetectedLineEndings, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding};
+use super::{
+    DetectedLineEndings, LineEnding, OriginalBytes, SaveBytes, SaveLineEndings, TextEncoding,
+};
 
 /// 読み込んだファイルの中身。`text` は LF に正規化済み。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +168,83 @@ pub fn encode<'a>(
     bytes.extend_from_slice(bom);
     bytes.extend_from_slice(&body);
     Ok(Cow::Owned(bytes))
+}
+
+/// [`encode`] に、保存の計画（[`SaveBytes`]。変えていない行は読んだときのバイト列のまま書く）を足したもの。
+/// 計画にある行はそのバイト列、ほかの行は標準の書き方、改行は `line_endings` で、順につなぐ。
+///
+/// 計画が空なら（計画を作ったときと違う文字コードで書くときも）[`encode`] と同じ道を通る（写さない早い道も同じ）。
+///
+/// # Errors
+///
+/// 計画にない行に、その文字コードで表せない文字があれば、最初のものを [`EncodeError::Unrepresentable`] で返す
+/// （`offset` は [`encode`] と同じく、LF にそろえたテキストの上の位置）。
+pub fn encode_with<'a>(
+    text: &'a str,
+    encoding: TextEncoding,
+    line_endings: &SaveLineEndings,
+    bytes: &SaveBytes,
+) -> Result<Cow<'a, [u8]>, EncodeError> {
+    let Some(kept) = bytes.lines_for(encoding) else {
+        return encode(text, encoding, line_endings);
+    };
+    // 計画は読んだときの符号の記録から作るので、Shift_JIS・EUC-JP のときしかない（BOM もない）
+    let codec = legacy_codec(encoding);
+    let mut kept = kept.peekable();
+    let mut written = Vec::with_capacity(text.len());
+    let mut offset = 0;
+    for (index, line) in text.split('\n').enumerate() {
+        if let Some(previous) = index.checked_sub(1) {
+            let ending = match line_endings {
+                SaveLineEndings::Uniform(ending) => *ending,
+                // 足りなければ LF（[`SaveLineEndings::apply`] と同じ）
+                SaveLineEndings::PerLine(endings) => {
+                    endings.get(previous).copied().unwrap_or(LineEnding::Lf)
+                }
+            };
+            written.extend_from_slice(ending.as_str().as_bytes());
+        }
+        match kept.next_if(|&(at, _)| at == index) {
+            Some((_, bytes)) => written.extend_from_slice(bytes),
+            None => encode_line(codec, line, &mut written).map_err(|(character, at)| {
+                EncodeError::Unrepresentable {
+                    character,
+                    offset: offset + at,
+                    encoding,
+                }
+            })?,
+        }
+        offset += line.len() + 1;
+    }
+    Ok(Cow::Owned(written))
+}
+
+/// 1 行を Shift_JIS・EUC-JP の標準の書き方で書いて、`written` に足す。表せない文字があれば、その文字と、行の中の
+/// 位置（UTF-8 のバイト）
+fn encode_line(
+    codec: &'static Encoding,
+    line: &str,
+    written: &mut Vec<u8>,
+) -> Result<(), (char, usize)> {
+    let mut encoder = codec.new_encoder();
+    // 1 回に書く置き場。足りなければ書けた分を足して続ける（行の長さだけ置き場を取らない）
+    let mut buffer = [0_u8; 1024];
+    let mut read = 0;
+    loop {
+        let rest = line.get(read..).unwrap_or_default();
+        let (result, consumed, filled) =
+            encoder.encode_from_utf8_without_replacement(rest, &mut buffer, true);
+        written.extend_from_slice(buffer.get(..filled).unwrap_or_default());
+        read += consumed;
+        match result {
+            EncoderResult::InputEmpty => return Ok(()),
+            EncoderResult::OutputFull => {}
+            // 読んだ数には、表せない文字も入っている
+            EncoderResult::Unmappable(character) => {
+                return Err((character, read.saturating_sub(character.len_utf8())));
+            }
+        }
+    }
 }
 
 /// 1 文字を符号化したバイト列（BOM は付けない）。どの文字コードでも 4 バイトまで
@@ -514,6 +593,15 @@ mod tests {
             encode(text, TextEncoding::ShiftJis, &lf),
             Ok(Cow::Owned(_))
         ));
+    }
+
+    /// 保存の計画が空なら、`encode_with` も `encode` と同じ道を通り、写さずに貸す
+    #[test]
+    fn encoding_with_an_empty_plan_does_not_copy() {
+        let text = "a,b\nc,d\n";
+        let lf = SaveLineEndings::Uniform(LineEnding::Lf);
+        let encoded = encode_with(text, TextEncoding::Utf8, &lf, &SaveBytes::default()).unwrap();
+        assert!(matches!(encoded, Cow::Borrowed(bytes) if std::ptr::eq(bytes, text.as_bytes())));
     }
 
     /// 読んだバイト列を渡せば、UTF-8 はその場で文字列にする（写さない。BOM はその場で詰める）

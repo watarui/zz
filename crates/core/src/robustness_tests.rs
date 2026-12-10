@@ -11,7 +11,10 @@ use proptest::prelude::*;
 use crate::app::field_edit::{FieldEdit, FieldEditEvent};
 use crate::app::records::{FieldMasking, check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
-use crate::encoding::{LineEnding, TextEncoding, decode, decode_as};
+use crate::encoding::{
+    LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as, encode_with,
+    original_bytes,
+};
 use crate::jsonc;
 use crate::records::{FieldFormat, RecordKind};
 use crate::sheet::{CellPos, Delimiter, Sheet};
@@ -238,6 +241,45 @@ proptest! {
         let _ = decode(&bytes);
         for encoding in TextEncoding::ALL {
             let _ = decode_as(&bytes, encoding);
+        }
+    }
+
+    /// 読んだときの符号の記録・保存の計画・計画どおりの書き出しは、どんなバイト列・どんなテキストでも落ちない
+    /// （記録とテキストが食い違っていても）
+    #[test]
+    fn keeping_original_bytes_never_panics(
+        bytes in proptest::collection::vec(
+            prop_oneof![
+                proptest::sample::select(vec![
+                    0x87, 0x90, 0x9A, 0xED, 0x95, 0xEE, 0xE0, 0xFA, 0x5B, 0xF0, 0x40, 0x8F, 0xAD,
+                    0xA1, 0xB0, 0xA9, 0xFC, 0xFB, 0x81, 0x82, 0xA0, b'\r', b'\n', b'a',
+                ]),
+                any::<u8>(),
+            ],
+            0..60,
+        ),
+        text in tricky_text(40),
+        ending in 0usize..3,
+    ) {
+        let line_endings = [
+            SaveLineEndings::Uniform(LineEnding::ALL[ending]),
+            SaveLineEndings::PerLine(vec![LineEnding::ALL[ending]]),
+        ];
+        for encoding in TextEncoding::ALL {
+            let _ = OriginalBytes::judge(&bytes, &text, encoding);
+            let Ok(file) = decode_as(bytes.as_slice(), encoding) else {
+                continue;
+            };
+            let joined = format!("{}{text}", file.text.as_str());
+            for text in [file.text.as_str(), joined.as_str(), text.as_str()] {
+                for save_as in TextEncoding::ALL {
+                    let plan = original_bytes::for_save(text, save_as, file.original_bytes.as_ref());
+                    for line_endings in &line_endings {
+                        let _ = encode_with(text, save_as, line_endings, &plan);
+                    }
+                    let _ = original_bytes::after_save(text, save_as, &plan);
+                }
+            }
         }
     }
 
