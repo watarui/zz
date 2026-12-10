@@ -252,7 +252,7 @@ const fn command_text(command: KeyCommand) -> &'static str {
         KeyCommand::ScrollCursorTo(position) => scroll_cursor_text(position),
         KeyCommand::Jump(direction) => jump_text(direction),
         KeyCommand::Tab(tab) => tab_text(tab),
-        KeyCommand::SaveAndClose => crate::text!("Save and close tab"),
+        KeyCommand::SaveAndClose => crate::text!("Save if changed and close tab"),
         KeyCommand::CloseWithoutSaving => crate::text!("Close tab without saving"),
         KeyCommand::LineStartOnly => {
             crate::text!("Only moves to the start of the line (an operator is dropped)")

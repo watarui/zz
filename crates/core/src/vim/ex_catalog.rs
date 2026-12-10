@@ -643,6 +643,22 @@ mod tests {
         matching(text).iter().map(|entry| entry.name).collect()
     }
 
+    /// 同じことをするキーと Ex コマンドは、同じ説明（`ZZ` と `:x`）
+    #[test]
+    fn keys_that_run_an_ex_command_share_its_description() {
+        use super::super::keymap::{Bound, KeyCommand, describe};
+        let of = |name: &str| {
+            EX_COMMANDS
+                .iter()
+                .find(|entry| entry.name == name)
+                .map(|entry| entry.description)
+        };
+        assert_eq!(
+            Some(describe(Bound::Command(KeyCommand::SaveAndClose))),
+            of("x")
+        );
+    }
+
     #[test]
     fn filters_by_name_or_alias_prefix() {
         assert_eq!(matching("").len(), EX_COMMANDS.len());
