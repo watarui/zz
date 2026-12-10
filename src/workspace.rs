@@ -1089,8 +1089,12 @@ impl Workspace {
             .filter(|(tab, _)| writes.contains(&tab.id))
             .map(|(_, view)| view.clone())
             .collect();
+        // 固定長のレコードの形に合わないタブは、尋ねずに飛ばす（`:wa!` なら書く）
+        let mut unmatched = Vec::new();
         for view in views {
-            view.update(cx, |view, cx| view.write(overwrite, window, cx));
+            if !view.update(cx, |view, cx| view.write_in_batch(overwrite, window, cx)) {
+                unmatched.push(view.read(cx).title(cx));
+            }
         }
         let mut problems = Vec::new();
         if !skipped.is_empty() {
@@ -1103,6 +1107,12 @@ impl Workspace {
             problems.push(message!(
                 "Files changed elsewhere were not saved (:wa! to overwrite): {}",
                 changed.join(", ")
+            ));
+        }
+        if !unmatched.is_empty() {
+            problems.push(message!(
+                "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
+                unmatched.join(", ")
             ));
         }
         if !problems.is_empty() {

@@ -572,6 +572,67 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
     );
 }
 
+/// `:wa` は固定長のレコードの形に合わないタブを、尋ねずに書かずに飛ばし、飛ばしたタブを知らせる（ほかのタブは
+/// 書く）。`:wa!` なら書く
+#[gpui_kit::test]
+fn write_all_skips_records_that_do_not_match_unless_forced(cx: &mut TestAppContext) {
+    use zz_core::app::document::DocumentEvent;
+    use zz_core::syntax::{LanguageDefinition, Languages};
+
+    let mut languages = Languages::builtin();
+    languages.add(
+        LanguageDefinition::parse(
+            "name = \"Sample Records\"\nextensions = [\"smp\"]\n\n[records]\nwidth = 6\n\
+             encoding = \"UTF-8\"\n",
+        )
+        .unwrap(),
+    );
+    let language = languages.by_name("Sample Records").unwrap();
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.smp", "02AB12\n")
+            .with_file("/w/b.txt", "b on disk\n"),
+    );
+    let mut records = file(1, "/w/a.smp");
+    records.snapshot.changes = Changes::Unsaved;
+    records.text = Some("02AB1\n".into());
+    let mut plain = file(2, "/w/b.txt");
+    plain.snapshot.changes = Changes::Unsaved;
+    plain.text = Some("b unsaved\n".into());
+    let (workspace, cx) = open_with(
+        cx,
+        &host,
+        Some(session(vec![records, plain], 1)),
+        with_vim(),
+    );
+    let view = workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned());
+    let view = view.expect("the records tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::SetLanguage(language), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let write_all = |cx: &mut VisualTestContext, command: &str| {
+        press(cx, ":");
+        input(cx, command);
+        press(cx, "enter");
+    };
+    write_all(cx, "wa");
+    assert!(!cx.has_pending_prompt(), "尋ねない");
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"b unsaved\n"[..]));
+    assert_eq!(host.bytes("/w/a.smp").as_deref(), Some(&b"02AB12\n"[..]));
+    assert_eq!(
+        notices_shown(&workspace, cx).last().map(String::as_str),
+        Some(
+            "Tabs that do not match the record layout were not saved (:wa! to save anyway): a.smp"
+        )
+    );
+    write_all(cx, "wa!");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(host.bytes("/w/a.smp").as_deref(), Some(&b"02AB1\n"[..]));
+}
+
 /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブにする
 fn with_text_file(mut session_tab: SessionTab, path: &str, len: u64, head: &str) -> SessionTab {
     let reference = crate::session::TextRef::new(path.to_string(), len);

@@ -363,8 +363,9 @@ keys = "revert this change<CR>"
 [[step]]
 wait_log = "change_marks.reverted"
 
+# 長さの合わない行があるので、`:w` は書く前に尋ねる（場面はダイアログに答えられない）。尋ねずに書く `!` で
 [[step]]
-keys = ":w<CR>"
+keys = ":w!<CR>"
 
 [[step]]
 wait_log = "file.saved name=<sensitive>"

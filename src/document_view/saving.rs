@@ -29,6 +29,15 @@ use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
 use crate::rope_text::RopeText;
 
+// 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
+use gpui_kit::{App, PromptLevel};
+use zz_core::app::records::SaveConcerns;
+use zz_core::encoding::TextEncoding;
+use zz_core::i18n::{Message, UiLanguage};
+use zz_core::records::RecordLayout;
+
+use crate::i18n::t;
+
 /// 保存できたあとにすること（`:wq` `:x` は閉じる）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AfterSave {
@@ -93,12 +102,16 @@ impl DocumentView {
             SaveVerdict::ReadOnly => self.show_notice(&DocumentNotice::SaveBlocked),
             SaveVerdict::ChangedElsewhere => self.show_changed_on_disk(&path, now),
             SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => {
-                if self.write_to(path, force.overwrite(), window, cx) {
-                    if verdict == SaveVerdict::WriteOverOtherChanges {
-                        log::debug!("external_change.overwritten");
+                let overwrite = force.overwrite();
+                let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    if this.write_to(path, overwrite, window, cx) {
+                        if verdict == SaveVerdict::WriteOverOtherChanges {
+                            log::debug!("external_change.overwritten");
+                        }
+                        Self::after_save(after, cx);
                     }
-                    Self::after_save(after, cx);
-                }
+                };
+                self.confirm_records_then(overwrite, write, window, cx);
             }
         }
     }
@@ -156,9 +169,12 @@ impl DocumentView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.write_to(path, overwrite, window, cx) {
-                    Self::after_save(after, cx);
-                }
+                let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    if this.write_to(path, overwrite, window, cx) {
+                        Self::after_save(after, cx);
+                    }
+                };
+                this.confirm_records_then(overwrite, write, window, cx);
             });
         })
         .detach();
@@ -322,4 +338,173 @@ impl DocumentView {
             WriteTarget::OtherFile
         }
     }
+}
+
+/// 固定長のレコードの形に合わないまま書く前に尋ねるダイアログの題（英語。対訳表のキー。説明は
+/// [`records_save_detail`]）
+const SAVE_UNMATCHED_RECORDS: &str = zz_core::text!("Save without matching the record layout?");
+
+/// 尋ねている間に本文が変わったので書かなかった、の知らせ（英語。対訳表のキー）
+const NOT_SAVED_TEXT_CHANGED: &str = zz_core::text!("Not saved: the text changed while asking");
+
+/// 固定長のレコードの保存の前の確かめ: 形に合わない所（長さの違う行・定義の文字コードで書けない字のある行・文字コード
+/// や改行が定義と違う）があれば、書く前に尋ねる。`!` は尋ねずに押し切り、`:wa` は尋ねずにそのタブを飛ばす。
+/// 何が合わないかは Core が決める
+/// （[`Document::records_save_concerns`](zz_core::app::document::Document::records_save_concerns)）。
+/// 尋ねる文とログには数・真偽・行の番号・文字コードと改行の名前だけを出し、項目の名前・値・ファイルの名前は出さない
+/// （機微なタブでも同じ）
+impl DocumentView {
+    /// 固定長のレコードの形に合わない所があれば尋ね、「保存する」なら `write` をする。なければ・押し切る
+    /// （`Overwrite::Forced`）なら、すぐ `write` をする。「キャンセル」なら何もしない（`:wq` も閉じない）。
+    /// 尋ねている間に本文が変わったら、確かめた中身が古いので書かずに知らせる
+    pub(super) fn confirm_records_then(
+        &mut self,
+        overwrite: Overwrite,
+        write: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let started = Instant::now();
+        let Some(concerns) = self.records_save_concerns(cx) else {
+            write(self, window, cx);
+            return;
+        };
+        let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
+        if overwrite == Overwrite::Forced {
+            log::debug!(
+                "records.save_forced wrong_length={wrong_length} unencodable={unencodable} \
+                 encoding={encoding} line_ending={line_ending}"
+            );
+            write(self, window, cx);
+            return;
+        }
+        log::debug!(
+            "records.save_asked wrong_length={wrong_length} unencodable={unencodable} \
+             encoding={encoding} line_ending={line_ending} ms={}",
+            started.elapsed().as_millis()
+        );
+        let detail = records_save_detail(
+            &concerns,
+            self.document.language().records(),
+            self.document.encoding(),
+            crate::i18n::language(),
+        );
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            t(SAVE_UNMATCHED_RECORDS),
+            Some(&detail),
+            &[t("Save Anyway"), t("Cancel")],
+            cx,
+        );
+        let generation = self.document.generation();
+        cx.spawn_in(window, async move |this, cx| {
+            let save = answer.await == Ok(0);
+            // タブを閉じていれば何もしない
+            let _ = this.update_in(cx, |this, window, cx| {
+                log::debug!("records.save_answered save={save}");
+                if !save {
+                    return;
+                }
+                // 尋ねている間に読み直した・打ったなら、確かめた中身は古い
+                if this.document.generation() != generation {
+                    log::debug!("records.save_dropped reason=text_changed");
+                    this.show_notice(Shown::info(&Message::new(NOT_SAVED_TEXT_CHANGED)));
+                    return;
+                }
+                write(this, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// `:wa` から: 固定長のレコードの形に合わない所があれば書かずに偽を返す（尋ねない。飛ばしたことは `:wa` が
+    /// まとめて知らせる）。なければ・`Overwrite::Forced` なら [`Self::write`] をして真
+    pub fn write_in_batch(
+        &mut self,
+        overwrite: Overwrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if overwrite == Overwrite::Guarded
+            && let Some(concerns) = self.records_save_concerns(cx)
+        {
+            let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
+            log::debug!(
+                "records.save_skipped wrong_length={wrong_length} unencodable={unencodable} \
+                 encoding={encoding} line_ending={line_ending}"
+            );
+            return false;
+        }
+        self.write(overwrite, window, cx);
+        true
+    }
+
+    /// 今の本文が固定長のレコードの形に合わない所（レコードの言語でない・合わない所がなければ `None`）
+    fn records_save_concerns(&self, cx: &App) -> Option<SaveConcerns> {
+        self.document
+            .records_save_concerns(&RopeText(self.editor.read(cx).text()))
+    }
+}
+
+/// ログに書く、合わない所の数と真偽: 長さの違う行の数・書けない字のある行の数・文字コードが違うか・改行が違うか
+/// （数と真偽だけ。行の番号・名前・値は書かない）
+const fn concern_counts(concerns: &SaveConcerns) -> (usize, usize, bool, bool) {
+    let lines = concerns.lines();
+    (
+        lines.wrong_length,
+        lines.unencodable,
+        concerns.expected_encoding().is_some(),
+        concerns.expected_line_ending().is_some(),
+    )
+}
+
+/// 尋ねるダイアログの説明: 当たる所を 1 行ずつ（長さの違う行の数・書けない字のある行の数・その最初の行・文字コード・
+/// 改行）。`layout` は今の定義（幅と、書けない字を数えた文字コード）、`encoding` は文書の文字コード
+fn records_save_detail(
+    concerns: &SaveConcerns,
+    layout: Option<&RecordLayout>,
+    encoding: TextEncoding,
+    language: UiLanguage,
+) -> String {
+    let lines = concerns.lines();
+    let mut detail = Vec::new();
+    if lines.wrong_length > 0
+        && let Some(layout) = layout
+    {
+        detail.push(message!(
+            "Lines that are not {} long: {}",
+            layout.width(),
+            lines.wrong_length
+        ));
+    }
+    if lines.unencodable > 0
+        && let Some(expected) = layout.and_then(RecordLayout::encoding)
+    {
+        detail.push(message!(
+            "Lines with characters that are not in {}: {}",
+            expected.display_name(),
+            lines.unencodable
+        ));
+    }
+    if let Some(first) = concerns.first_line() {
+        detail.push(message!("The first one is line {}", first));
+    }
+    if let Some(expected) = concerns.expected_encoding() {
+        detail.push(message!(
+            "The encoding is {}, but the layout expects {}",
+            encoding.display_name(),
+            expected.display_name()
+        ));
+    }
+    if let Some(expected) = concerns.expected_line_ending() {
+        detail.push(message!(
+            "The line endings are not all {}",
+            expected.display_name()
+        ));
+    }
+    detail
+        .iter()
+        .map(|line| line.render(language))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

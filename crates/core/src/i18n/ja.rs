@@ -1244,6 +1244,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Line width for gq and gw (0 means 79)",
         "gq と gw で整形する幅（0 なら 79）",
     ),
+    ("Lines that are not {} long: {}", "長さが {} でない行: {}"),
+    (
+        "Lines with characters that are not in {}: {}",
+        "{} にない字のある行: {}",
+    ),
     ("Linux", "Linux"),
     (
         "List marks (m sets, ' jumps)",
@@ -1467,6 +1472,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "セッション・最近開いたファイル・ログに残しません",
     ),
     ("Not recording a scene", "記録していません"),
+    (
+        "Not saved: the text changed while asking",
+        "尋ねている間に本文が変わったので、保存していません",
+    ),
     (
         "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one",
         "VS Code の Cmd-K Shift-Enter のような 2 打鍵にはしない。zz のショートカットはどれも 1 打鍵で、次のキーを待つキーを作らない",
@@ -1874,6 +1883,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Save (Overwrite Other Changes)",
         "保存（ほかの変更を上書き）",
     ),
+    ("Save Anyway", "保存する"),
     ("Save As", "名前を付けて保存"),
     ("Save As…", "名前を付けて保存…"),
     ("Save all tabs", "すべてのタブを保存"),
@@ -1885,6 +1895,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Save with Encoding: {}", "保存する文字コード: {}"),
     ("Save with Line Ending: {}", "保存する改行コード: {}"),
+    (
+        "Save without matching the record layout?",
+        "レコードの形に合わないまま保存しますか？",
+    ),
     ("Saved {}", "{} を保存しました"),
     (
         "Says nothing and keeps the tab as it is (saving creates the file again)",
@@ -2195,6 +2209,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table: Unfreeze Columns", "表: 列の固定をやめる"),
     ("Table: Use This Row as Header", "表: この行を見出しにする"),
     (
+        "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
+        "レコードの形に合わないタブは保存していません（保存するには :wa!）: {}",
+    ),
+    (
         "Tabs you are not looking at are checked when you look at them, so coming back to the window does not read every open file. A notice does not stop your typing as a question does",
         "見ていないタブは見たときに確かめるので、ウインドウに戻っても開いているファイルを全部は読まない。知らせは、問いのように打つ手を止めない",
     ),
@@ -2282,11 +2300,16 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "The editor component also draws an empty row numbered 3 after the final line break. Only the look differs: `j` and `G` stop on line 2 as in Neovim, and clicking that row outside Insert mode puts the cursor at the start of line 2",
         "エディタコンポーネントが、最後の改行の後ろにも 3 と番号を付けた空の行を描く。違うのは見た目だけ: `j` `G` は Neovim と同じく 2 行目で止まり、Insert モード以外でその行を押すと、カーソルは 2 行目の行頭へ置き直る",
     ),
+    (
+        "The encoding is {}, but the layout expects {}",
+        "文字コードが {} です（定義は {}）",
+    ),
     ("The file has not been saved", "保存していないファイルです"),
     (
         "The find bar covers both: it shows every match, and replaces the current one or moves on to the next",
         "検索バーで足りる: 合う所をすべて見せ、今の 1 つを置き換えるか、次へ進むかを選べる",
     ),
+    ("The first one is line {}", "最初は {} 行目"),
     (
         "The history of changes lives in the editor component, outside the Vim keys of zz. They need a new path that tells the Vim keys where each change was",
         "変更の履歴はエディタコンポーネントが持っていて、zz の Vim のキーからは見えない。変更した位置を Vim のキーへ伝える新しい道が要る",
@@ -2314,6 +2337,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The left side is the original. Click to swap sides",
         "左が変更前。押すと向きを逆にする",
+    ),
+    (
+        "The line endings are not all {}",
+        "改行が {} にそろっていません",
     ),
     (
         "The longest line will be {} MB. Moving in it and typing will be slow.",

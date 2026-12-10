@@ -52,8 +52,11 @@ impl DocumentView {
     ) {
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
-        // 書けなかったことは、書く関数がステータスバーに知らせる
-        let _saved = self.write_to(path, overwrite, window, cx);
+        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
+        let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let _saved = this.write_to(path, overwrite, window, cx);
+        };
+        self.confirm_records_then(overwrite, write, window, cx);
     }
 
     /// `:e!`
