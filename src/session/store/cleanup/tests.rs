@@ -4,6 +4,7 @@ use std::fs::{File, FileTimes};
 use std::time::UNIX_EPOCH;
 
 use super::*;
+use crate::session::TEXT_FOLDER;
 
 const DAY: Duration = Duration::from_hours(24);
 
@@ -17,20 +18,12 @@ fn aged(kind: Kind, age: Duration) -> Leftover {
         path: PathBuf::from("/data/x"),
         kind,
         times: vec![now() - age],
-        contents: Vec::new(),
     }
 }
 
 fn kept(name: &str) -> Kind {
     Kind::Kept {
         name: name.to_string(),
-    }
-}
-
-fn owner(names: &[&str], locked: bool) -> Kind {
-    Kind::Owner {
-        names: names.iter().map(|name| (*name).to_string()).collect(),
-        locked,
     }
 }
 
@@ -42,12 +35,7 @@ fn names(names: &[&str]) -> HashSet<String> {
 #[test]
 fn leftovers_are_removed_after_30_days() {
     let none = HashSet::new();
-    for kind in [
-        Kind::BrokenIndex,
-        kept("o/1-1.txt"),
-        owner(&["o/1-1.txt", "o/2-1.txt"], false),
-        owner(&[], false),
-    ] {
+    for kind in [Kind::BrokenIndex, kept("o/1-1.txt")] {
         let expired = |age| aged(kind.clone(), age).expired(&none, now());
         assert!(!expired(DAY * 29), "{kind:?}");
         assert!(!expired(DAY * 30), "{kind:?}");
@@ -63,18 +51,8 @@ fn referenced_leftovers_are_kept_however_old() {
     let old = DAY * 365;
     assert!(!aged(kept("o/1-1.txt"), old).expired(&referenced, now()));
     assert!(aged(kept("o/2-1.txt"), old).expired(&referenced, now()));
-    // 持ち分は、中のどれか 1 つでも指されていれば残す
-    assert!(!aged(owner(&["o/2-1.txt", "o/1-1.txt"], false), old).expired(&referenced, now()));
-    assert!(aged(owner(&["p/1-1.txt"], false), old).expired(&referenced, now()));
     // `session.json.broken` そのものは何にも指されない
     assert!(aged(Kind::BrokenIndex, old).expired(&referenced, now()));
-}
-
-/// `lock` のある持ち分には触らない（動いているかもしれない。終わったものは書き出しのたびに片付ける）
-#[test]
-fn owners_with_a_lock_are_not_touched() {
-    let leftover = aged(owner(&["o/1-1.txt"], true), DAY * 365);
-    assert!(!leftover.expired(&HashSet::new(), now()));
 }
 
 /// 時計が戻った（最後に変わった時刻が今より先）ものは古くない
@@ -94,7 +72,6 @@ fn the_newest_time_counts() {
         path: PathBuf::from("/data/x"),
         kind: kept("o/1-1.txt"),
         times: times.iter().map(|&age| now() - age).collect(),
-        contents: Vec::new(),
     };
     // 古い更新時刻のまま、きのう移した
     assert!(!with_times(&[DAY * 365, DAY]).expired(&none, now()));
@@ -156,8 +133,9 @@ fn index_naming(files: &[&str]) -> String {
     )
 }
 
-/// 片付けるのは、古くて指されていないものだけ。指されているもの・新しいもの・`lock` のある持ち分は残す。
-/// 消した `session.json.broken` が指していた本文は、次の片付けで消える。
+/// 片付けるのは、移して残したもののうち、古くて指されていないものだけ。指されているもの・新しいものは残す。
+/// 消した `session.json.broken` が指していた本文は、次の片付けで消える。`session/` の下（前の起動の持ち分）には
+/// 触らない（書き出しのたびに、持ち主が片付ける）
 ///
 /// ファイルの ctime は作った今なので、片付けの「今」を 31 日先にして古くする。新しいものは、更新時刻を 2 日先にする
 #[test]
@@ -167,11 +145,7 @@ fn only_old_and_unreferenced_leftovers_are_removed() {
     let later = SystemTime::now() + DAY * 31;
     let texts = dir.join(TEXT_FOLDER);
     let kept = dir.join(BROKEN_FOLDER);
-    std::fs::write(
-        dir.join(FILE_NAME),
-        index_naming(&["named/1-1.txt", "k/3-1.txt"]),
-    )
-    .unwrap();
+    std::fs::write(dir.join(FILE_NAME), index_naming(&["k/3-1.txt"])).unwrap();
     write_aged(
         &broken_path(&dir.join(FILE_NAME)),
         &index_naming(&["b/2-1.txt"]),
@@ -186,16 +160,12 @@ fn only_old_and_unreferenced_leftovers_are_removed() {
     set_modified(&kept.join("y/1-1.txt"), soon);
     write_aged(&kept.join("z/1-1.txt"), "x", year);
     set_modified(&kept.join("z"), soon);
-    // lock のない持ち分（古い・指されている・中だけ古い）と、lock のある持ち分
+    // 前の起動の持ち分（古くて、どれも指さない）
     write_aged(&texts.join("lockless/1-1.txt"), "x", year);
-    write_aged(&texts.join("named/1-1.txt"), "x", year);
-    write_aged(&texts.join("fresh/1-1.txt"), "x", year);
-    set_modified(&texts.join("fresh"), soon);
-    write_aged(&texts.join("locked/1-1.txt"), "x", year);
-    write_aged(&texts.join("locked/lock"), "", year);
+    set_age(&texts.join("lockless"), year);
 
     assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 29), 0);
-    assert_eq!(clean_up_at(&dir, later), 4);
+    assert_eq!(clean_up_at(&dir, later), 3);
     assert!(!broken_path(&dir.join(FILE_NAME)).exists());
     assert!(!kept.join("x").exists(), "空になった持ち分も消す");
     assert!(
@@ -208,10 +178,10 @@ fn only_old_and_unreferenced_leftovers_are_removed() {
         kept.join("z/1-1.txt").exists(),
         "入っているフォルダが新しい"
     );
-    assert!(!texts.join("lockless").exists());
-    assert!(texts.join("named/1-1.txt").exists());
-    assert!(texts.join("fresh/1-1.txt").exists(), "フォルダは新しい");
-    assert!(texts.join("locked/1-1.txt").exists());
+    assert!(
+        texts.join("lockless/1-1.txt").exists(),
+        "session/ には触らない"
+    );
 
     // 次の片付けでは、指すものがなくなった本文も消す
     assert_eq!(clean_up_at(&dir, later), 1);
@@ -246,22 +216,6 @@ fn what_was_just_moved_with_an_old_time_is_not_removed() {
     // 30 日を超えたあとの片付けでは消える
     assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 31), 3);
     assert!(!kept.exists());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 持ち分のフォルダは、集めたときにあったファイルだけを消す（そのあとに書かれたファイルがあれば、フォルダごと
-/// 残る）
-#[test]
-fn an_owner_folder_keeps_files_written_after_it_was_looked_at() {
-    let dir = temp_dir("written-after");
-    let owner = dir.join(TEXT_FOLDER).join("o");
-    write_aged(&owner.join("1-1.txt"), "x", DAY);
-    let found = leftovers(&dir, &dir.join(FILE_NAME));
-    assert_eq!(found.len(), 1, "{found:?}");
-    std::fs::write(owner.join("2-1.txt"), "y").unwrap();
-    assert!(!remove(&found[0]));
-    assert!(!owner.join("1-1.txt").exists());
-    assert!(owner.join("2-1.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

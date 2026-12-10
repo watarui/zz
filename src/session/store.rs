@@ -4,7 +4,6 @@
 //! ```text
 //! <データフォルダ>/session.lock
 //! <データフォルダ>/session.json
-//! <データフォルダ>/session/<持ち分>/lock
 //! <データフォルダ>/session/<持ち分>/<タブの ID>-<通し番号>.txt
 //! ```
 //!
@@ -18,30 +17,30 @@
 //! 残った `session.json` は前の本文か今度の本文のどちらかをそろって指す（書きかけの本文と消し損ねた本文は、
 //! どの `session.json` も指さないので、あとで消す）。
 //!
-//! 同じデータフォルダを使う zz がいくつも動くことがある（Linux では、端末から起動するたびに別のプロセスが同じ
-//! セッションを戻す）。互いの本文を消さないよう、プロセスごとに持ち分のフォルダを作り、その `lock` を動いている間
-//! つかんでおく。
-//! - 書くのは自分の持ち分にだけ。`lock` を使えないファイルシステムでは、`lock` を置かない持ち分にする（ほかの zz
-//!   は触らない。起動のときの片付けが古いものとして消さないよう、書き出すたびにフォルダの更新時刻を今にする）
+//! 持ち主は 1 つなので、本文は起動ごとに作るフォルダ（持ち分）に書き、ほかの持ち分は前の起動の残り。
+//! - 書くのは自分の持ち分にだけ（初めて書くときに作る。動いている間に外から消えたら、作り直して全部書く）
 //! - 戻すときは、指された本文の先頭だけをその場で読む（前の起動の持ち分を指したまま。書き出す `session.json` が
 //!   指し続ける間は消さない）
-//! - 消すのは、自分の持ち分のうち今書いた `session.json` が指さないものと、`lock` をつかめた（持ち主が終わった）
-//!   持ち分のうち今書いた `session.json` が指さないものだけ。`lock` のない持ち分（作っている途中かもしれない）には
-//!   触らない
-//! - `session.json` が読めなかったときは（壊れていた・権限や入出力のエラーで読めなかった）、持ち主の終わった
-//!   持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移す（読めなかった
-//!   `session.json` が指していた本文を、次の書き出しで消さず、`session.json` も上書きしない）。
-//!   `session.json` を移せなければ本文だけを移して続ける。持ち分を移せなければ、`lock` を消して `lock` のない
-//!   持ち分にする
-//! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]。自分の
-//!   持ち分のものでなければ写す）
+//! - 消すのは、`session/` の下の全部の持ち分のうち、今書いた `session.json` が指さないもの。空になった前の起動の
+//!   持ち分は、フォルダも消す（前の版の zz が置いた持ち分の `lock` も、指さないファイルとして消える）。ただし、
+//!   前の版の zz（`session.lock` を見ず、持ち分の `lock` を動いている間つかむ）が動いている持ち分（`lock` を
+//!   つかめない）には触らない
+//! - 守りなしの持ち主（`session.lock` を使えなかった。ほかの zz も持ち主として書いているかもしれない）は、自分の
+//!   ほかの持ち分に触らない（消さない・移さない）。前の起動の残りは、錠を使える起動まで残る
+//! - `session.json` が読めなかったときは（壊れていた・権限や入出力のエラーで読めなかった）、自分のほかの持ち分を
+//!   `session.broken/` へ移し、`session.json` を `session.json.broken` へ移す（読めなかった `session.json` が
+//!   指していた本文を、次の書き出しで消さず、`session.json` も上書きしない）。`session.json` を移せなければ本文
+//!   だけを移して続ける。移さずに残した持ち分があれば（移せなかった・`session/` を読めなかった・前の版の zz が
+//!   動いていた・守りなし）、その起動の間は、自分のほかの持ち分を片付けない（次の起動の書き出しでは、指さなければ
+//!   消える）
+//! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]）
 //! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
 //!   消さないのは、`session.json.broken` がほかのものに置き換わるか、片付けで消える（30 日）まで。
-//!   `session.json.broken` があるのに読めなければ、どれを指すか分からないので、その書き出しでは持ち主の終わった
+//!   `session.json.broken` があるのに読めなければ、どれを指すか分からないので、その書き出しでは自分のほかの
 //!   持ち分の本文を消さない
-//! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）と `lock` のない持ち分は、どの
-//!   `session.json` も指さないまま 30 日たったら、起動のときに裏で片付ける（[`cleanup`]）。`session.json` か
-//!   `session.json.broken` があるのに読めなければ、その回は何も片付けない
+//! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）は、どの `session.json` も指さないまま
+//!   30 日たったら、起動のときに裏で片付ける（[`cleanup`]）。`session.json` か `session.json.broken` があるのに
+//!   読めなければ、その回は何も片付けない
 
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -61,11 +60,9 @@ use super::{
     kept_text_path, read_json, text_names, write_json,
 };
 
-/// 持ち分のフォルダの中の、持ち主が動いている間つかんでおくファイル
+/// 前の版の zz が持ち分のフォルダに置いて、動いている間つかんでいたファイル（今の版は置かない。前の版の zz が
+/// 動いている持ち分には触らないために見る。[`older_lock`]）
 const LOCK: &str = "lock";
-
-/// 持ち分を作るのを試す回数（ほかの zz と重なったら、やり直す）
-const ATTEMPTS: usize = 3;
 
 /// 本文を書くときのバッファ（Rope の塊は 1 KiB ほどなので、まとめて書く）
 const WRITE_BUFFER: usize = 256 * 1024;
@@ -87,8 +84,19 @@ pub(super) struct Store {
     /// 移して残した `session.json.broken` の印と、それが指す本文の名前（印が変わったときだけ読み直す）。
     /// 名前が `None` なら、その印のときに読めなかった（次の書き出しで読み直す）
     kept_index: Option<(DiskStamp, Option<Vec<String>>)>,
+    /// 書き出しのあとで、自分のほかの持ち分（前の起動の残り）を片付けるか
+    leftovers: Leftovers,
     /// ファイルシステムへの頼み（テストは失敗するものに差し替える）
     fs: Fs,
+}
+
+/// 自分のほかの持ち分（前の起動の残り）を、書き出しのあとで片付けるか
+enum Leftovers {
+    /// 片付ける（今書いた `session.json` が指さない本文を消す）
+    Collect,
+    /// この起動の間は片付けない: `session.json` が読めなかったときに、`session.broken/` へ移せなかった持ち分が
+    /// ある（読めなかった `session.json` が指していたかもしれない）
+    Spare,
 }
 
 /// ファイルシステムへの頼みのうち、テストで失敗させたいもの
@@ -96,7 +104,7 @@ pub(super) struct Store {
 struct Fs {
     /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
     sync: fn(&Path, &File) -> std::io::Result<()>,
-    /// 持ち分の `lock`・持ち主の `session.lock` をつかむ（待たない）
+    /// 持ち主の `session.lock`・前の版の zz の持ち分の `lock` をつかむ（待たない）
     try_lock: fn(&File) -> Result<(), TryLockError>,
     /// 移して残した `session.json.broken` を読む
     read_kept_index: fn(&Path) -> std::io::Result<Vec<u8>>,
@@ -118,14 +126,22 @@ impl Default for Fs {
     }
 }
 
-/// プロセスの持ち分のフォルダ（`session/<名前>/`）。中の `lock` を動いている間つかんでおく
+/// この起動の持ち分のフォルダ（`session/<名前>/`）
 struct Owner {
     name: String,
     dir: PathBuf,
-    /// つかんでいる `lock`（プロセスが終わると放す）。`lock` を使えないファイルシステムでは `None`
-    lock: Option<File>,
     /// 最後に使った本文のファイルの通し番号
     serial: u64,
+}
+
+/// 前の版の zz が持ち分に置いた `lock`（その zz は `session.lock` を見ず、動いている間これをつかむ）
+enum OlderLock {
+    /// `lock` がない（今の版の持ち分・前の版が錠を使えずに置かなかった・作っている途中で止まった）
+    Absent,
+    /// `lock` があり、つかめた（前の版の zz は終わっている）。触る間つかんでおく
+    Released { _lock: File },
+    /// 前の版の zz が動いているかもしれない（つかめない・開けない）。触らない
+    InUse,
 }
 
 /// セッションの錠（`session.lock`）をどうつかんだか
@@ -153,6 +169,7 @@ impl Store {
             owner: None,
             ledger: Ledger::default(),
             kept_index: None,
+            leftovers: Leftovers::Collect,
             fs: Fs::default(),
         }
     }
@@ -193,6 +210,13 @@ impl Store {
             )),
             Hold::Others => Err(std::io::Error::other("another zz is using the session")),
         }
+    }
+
+    /// 錠を実際につかんでいる持ち主か。守りなしの持ち主（錠を使えない・錠のファイルを開けない・つかむのが
+    /// `WouldBlock` 以外で失敗した）なら `false`: 同じデータフォルダで、ほかの zz も持ち主として書いているかも
+    /// しれないので、自分のほかの持ち分には触らない（片付けない・移さない）
+    fn holds_lock(&self) -> bool {
+        matches!(self.hold, Hold::Mine { _lock: Some(_) })
     }
 
     /// 古い残りものを片付けてよいか: 持ち主なら、片付けの証を渡す（[`cleanup::clean_up`] は証がないと始められない。
@@ -263,13 +287,8 @@ impl Store {
     /// 持ち主でなければ、何も書かずに `Err`
     pub(super) fn persist(&mut self, session: &Session) -> std::io::Result<()> {
         self.writable()?;
-        self.persist_at(session, SystemTime::now())
-    }
-
-    /// [`Self::persist`]。`now` は今の時刻（`lock` のない持ち分に付ける。[`Self::mark_in_use`]）
-    fn persist_at(&mut self, session: &Session, now: SystemTime) -> std::io::Result<()> {
-        let (written, created) = self.write_texts(session)?;
-        self.mark_in_use(now);
+        self.forget_lost_owner();
+        let (written, created) = self.write_changed_texts(session)?;
         if let Err(error) = self.write_index(session, &written) {
             remove_files(&created);
             return Err(error);
@@ -278,72 +297,26 @@ impl Store {
         Ok(())
     }
 
-    /// 本文が変わったタブの本文を、自分の持ち分に書く（ディスクまで書き切る）。返すのは本文の参照と、作った
-    /// ファイル。書けなければ、作ったファイルを消して失敗を返す。
-    ///
-    /// 持ち分のフォルダが消えていたら（`lock` のない持ち分が、動いている間に片付けられた）、持ち分と控えを捨てて
-    /// 作り直し、メモリーにある本文を全部書き直す（書く途中で消えたときも 1 度だけ。[`Self::forget_lost_owner`]）
-    fn write_texts(&mut self, session: &Session) -> std::io::Result<(Written, Vec<PathBuf>)> {
-        self.forget_lost_owner(session);
-        match self.write_changed_texts(session) {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && self.forget_lost_owner(session) =>
-            {
-                self.write_changed_texts(session)
-            }
-            written => written,
-        }
-    }
-
-    /// 自分の持ち分のフォルダが消えていたら、持ち分と控えを捨てる（次に書くとき、作り直してメモリーにある本文を
-    /// 全部書く）。捨てたら `true`。
-    ///
-    /// 戻したがまだ選んでいないタブの本文（[`SessionText::File`]。メモリーには先頭しかない）は、消えたフォルダに
-    /// あったなら書き直せない。ほかの本文にすり替えず、消えたファイルを指したまま書く（選ばれたとき・次の起動で、
-    /// 本文がないと知らせる）。いくつ読めなくなったかを書き残す
-    fn forget_lost_owner(&mut self, session: &Session) -> bool {
-        let lost = self.owner.as_ref().is_some_and(|owner| is_gone(&owner.dir));
-        if lost {
-            let missing = session
-                .tabs
-                .iter()
-                .filter_map(|session_tab| match &session_tab.text {
-                    Some(SessionText::File(file)) => Some(file),
-                    _ => None,
-                })
-                .filter(|file| is_gone(&file.path))
-                .count();
-            log::warn!("session.texts_folder_remade missing_texts={missing}");
+    /// 自分の持ち分のフォルダが、動いている間に外から消えていたら（手で消した・前の版の zz の片付け）、持ち分と
+    /// 控えを捨てる（このあと作り直して、メモリーにある本文を全部書く）。捨てずに書くと、本文の変わらない
+    /// 書き出しは、消えたファイルを指したまま `session.json` だけを置き換えるので、終了するとメモリーにあった本文が
+    /// どこにも残らない。戻したがまだ選んでいないタブの本文は、前の起動の持ち分にあるので変わらない
+    fn forget_lost_owner(&mut self) {
+        if self.owner.as_ref().is_some_and(|owner| is_gone(&owner.dir)) {
+            log::warn!("session.texts_folder_remade");
             self.owner = None;
             self.ledger = Ledger::default();
         }
-        lost
     }
 
-    /// `lock` のない自分の持ち分なら、フォルダの更新時刻を `now` にする。起動のときの片付けは、`lock` のない持ち分を
-    /// どの `session.json` も指さないまま 30 日変わらなかったら消す（[`cleanup`]）。本文を書かない書き出しが続いても、
-    /// 使っている持ち分を古いものとして消させない（消されると、戻したがまだ選んでいないタブの本文はどこにも残らない）。
-    /// できなくても続ける
-    fn mark_in_use(&self, now: SystemTime) {
-        let Some(owner) = self.owner.as_ref().filter(|owner| owner.lock.is_none()) else {
-            return;
-        };
-        if let Err(error) = File::open(&owner.dir).and_then(|dir| dir.set_modified(now)) {
-            log::debug!(
-                "session.texts_folder_mark_failed error={}",
-                crate::logger::value(&error)
-            );
-        }
-    }
-
-    /// [`Self::write_texts`] の 1 回分
+    /// 本文が変わったタブの本文を、自分の持ち分に書く（ディスクまで書き切る）。返すのは本文の参照と、作った
+    /// ファイル。書けなければ、作ったファイルを消して失敗を返す（書き出しは失敗し、前の `session.json` が残る）
     fn write_changed_texts(
         &mut self,
         session: &Session,
     ) -> std::io::Result<(Written, Vec<PathBuf>)> {
         let fs = self.fs;
-        let owner = owner(self.fs, &mut self.owner, &self.folder)?;
+        let owner = owner(&mut self.owner, &self.folder)?;
         let mut created = Vec::new();
         let written = self.ledger.write(session, |id, text| {
             let (path, name) = owner.next_file(id);
@@ -399,7 +372,7 @@ impl Store {
             .collect();
         // 移して残した `session.json.broken` が今の版なら、それが指す本文も消さない（前の版の zz は今の版を
         // 読めずに移し、本文を残さずに前の版で書く。移したものを戻せば、そのセッションを読める）
-        // あるのに読めなければ、どの本文を指すか分からないので、この書き出しでは持ち主の終わった持ち分を消さない
+        // あるのに読めなければ、どの本文を指すか分からないので、この書き出しでは自分のほかの持ち分を消さない
         // （自分の持ち分は消す。書き出しのたびに増えるので。自分の持ち分を指す `session.json.broken` は、動いている
         // 間にほかの zz が移したものだけ）
         let known = match self.kept_index_names() {
@@ -409,8 +382,9 @@ impl Store {
             }
             None => false,
         };
+        let others_too = known && self.holds_lock() && matches!(self.leftovers, Leftovers::Collect);
         self.ledger.commit(written);
-        self.collect_garbage(&referenced, known);
+        self.collect_garbage(&referenced, others_too);
     }
 
     /// 移して残した `session.json.broken` が指す本文の名前（なければ空）。あるのに読めなければ `None`。
@@ -430,7 +404,7 @@ impl Store {
                 Err(error) => {
                     // 続けて読めないときは書き残さない（書き出しのたびに残さない）
                     if !failed_before {
-                        // 読めないので、終わった zz の残した本文を片付けない
+                        // 読めないので、前の起動の残した本文を片付けない
                         log::warn!(
                             "session.cleanup_skipped reason=broken_unreadable error={}",
                             crate::logger::value(&error)
@@ -446,90 +420,114 @@ impl Store {
             .and_then(|(_, names)| names.as_deref())
     }
 
-    /// 今書いた `session.json` が指さない本文を消す（自分の持ち分と、持ち主の終わった持ち分だけ）。
-    /// 持ち主の終わった持ち分が空になったら、`lock` とフォルダも消す。`finished_too` でなければ、持ち主の終わった
-    /// 持ち分には触らない
-    fn collect_garbage(&self, referenced: &HashSet<String>, finished_too: bool) {
+    /// 今書いた `session.json` が指さない本文を消す。自分の持ち分は、いつも。自分のほかの持ち分（前の起動の残り）は
+    /// `others_too` のときだけで、前の版の zz が動いている持ち分には触らない（[`older_lock`]）。空になったほかの
+    /// 持ち分は、フォルダも消す（前の版の `lock` も、指さないファイルとして消える）
+    fn collect_garbage(&self, referenced: &HashSet<String>, others_too: bool) {
         let own = self.owner.as_ref().map(|owner| owner.name.as_str());
         for (dir, name) in owner_folders(&self.folder) {
             if Some(name.as_str()) == own {
                 remove_unreferenced(&dir, &name, referenced);
-            } else if finished_too
-                && let Some(_lock) = lock_finished(self.fs, &dir)
-                && remove_unreferenced(&dir, &name, referenced)
-            {
-                let _ = std::fs::remove_file(dir.join(LOCK));
+                continue;
+            }
+            if !others_too {
+                continue;
+            }
+            // 消す間、前の版の `lock` をつかんでおく
+            let older = older_lock(self.fs, &dir);
+            if !matches!(older, OlderLock::InUse) && remove_unreferenced(&dir, &name, referenced) {
                 let _ = std::fs::remove_dir(&dir);
             }
         }
     }
 
     /// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
-    /// 自分の持ち分のものでなければ（持ち分へリンクも写しもできずに、元の本文を指していた）、移さずに写す（ほかの
-    /// zz がまだ使っているかもしれない）。返すのは移した先。持ち主でなければ、何もせずに `Err`
+    /// 前の起動の持ち分のものも移す（戻したタブの本文はそこにある。持ち主は 1 つなので、ほかに使っている zz は
+    /// いない）。前の版の zz が動いている持ち分のものは、移さずに `Err`（その zz がまだ指しているかもしれない）。
+    /// 返すのは移した先。持ち主でなければ、何もせずに `Err`
     pub(super) fn keep_text_aside(&self, path: &Path) -> std::io::Result<PathBuf> {
         self.writable()?;
         let kept = kept_text_path(path)
             .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
+        let from = path.parent().unwrap_or_else(|| Path::new("."));
+        // 移す間、前の版の `lock` をつかんでおく
+        let older = older_lock(self.fs, from);
+        if matches!(older, OlderLock::InUse) {
+            return Err(std::io::Error::other(
+                "an older zz may still be using the saved text",
+            ));
+        }
         let dir = kept.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(dir)?;
-        let own = self.owner.as_ref().map(|owner| owner.dir.as_path());
-        if path.parent().is_some_and(|from| Some(from) == own) {
-            // 印は移す前に付ける（[`move_folder`]）
-            cleanup::mark_kept(path);
-            std::fs::rename(path, &kept)?;
-            // 移す前の名前は、次の書き出しで指さなくなる
-            if let Some(from) = path.parent() {
-                sync_folder(self.fs, from);
-            }
-        } else {
-            match copy_text(self.fs, path, &kept) {
-                // もう写してあった（本文のファイルは書き換えないので、中身は同じ）
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                copied => copied?,
-            }
-        }
+        // 印は移す前に付ける（[`move_folder`]）
+        cleanup::mark_kept(path);
+        std::fs::rename(path, &kept)?;
+        // 移す前の名前は、次の書き出しで指さなくなる
+        sync_folder(self.fs, from);
         sync_folder(self.fs, dir);
+        drop(older);
         Ok(kept)
     }
 
-    /// `session.json` が読めなかった: 持ち主の終わった持ち分を `session.broken/` へ移す（読めなかった
-    /// `session.json` が指していたかもしれない本文を、次の書き出しで消さない。移せなければ `lock` のない持ち分にする）
-    fn keep_texts_aside(&self) {
+    /// `session.json` が読めなかった: 自分のほかの持ち分を `session.broken/` へ移す（読めなかった `session.json` が
+    /// 指していたかもしれない本文を、次の書き出しで消さない）。
+    ///
+    /// 移さずに残したものがあれば、この起動の間は、自分のほかの持ち分を片付けない（[`Leftovers::Spare`]）:
+    /// 移せなかった・`session/` を読めなかった・前の版の zz が動いていて飛ばした（その zz がこの起動の間に
+    /// 終われば、次の書き出しで片付いてしまう）・守りなしの持ち主なので何も移さなかった（ほかの zz も持ち主として
+    /// 書いているかもしれない。移すと、その zz の書き出しが失敗する）
+    fn keep_texts_aside(&mut self) {
+        if !self.holds_lock() {
+            log::warn!("session.texts_keep_aside_skipped reason=unlocked");
+            self.leftovers = Leftovers::Spare;
+            return;
+        }
         let own = self.owner.as_ref().map(|owner| owner.name.as_str());
         let kept = self.folder.with_file_name(BROKEN_FOLDER);
-        for (dir, name) in owner_folders(&self.folder) {
+        let folders = match read_owner_folders(&self.folder) {
+            Ok(folders) => folders,
+            Err(error) => {
+                log::warn!(
+                    "session.texts_keep_aside_failed error={}",
+                    crate::logger::value(&error)
+                );
+                self.leftovers = Leftovers::Spare;
+                return;
+            }
+        };
+        let mut failed = false;
+        for (dir, name) in folders {
             if Some(name.as_str()) == own {
                 continue;
             }
-            let Some(_lock) = lock_finished(self.fs, &dir) else {
+            // 移す間、前の版の `lock` をつかんでおく
+            let older = older_lock(self.fs, &dir);
+            if matches!(older, OlderLock::InUse) {
+                failed = true;
                 continue;
-            };
+            }
             match move_folder(&dir, &kept.join(&name)) {
                 Ok(()) => {
                     log::warn!("session.texts_kept_aside folder={BROKEN_FOLDER}");
                 }
-                // 移せなければ `lock` を消して、`lock` のない持ち分にする（どの zz の書き出しも消さない。どの
-                // `session.json` も指さないまま 30 日たったら片付ける）
                 Err(error) => {
                     log::warn!(
-                        "session.texts_keep_aside_failed left=unlocked error={}",
+                        "session.texts_keep_aside_failed error={}",
                         crate::logger::value(&error)
                     );
-                    if let Err(error) = std::fs::remove_file(dir.join(LOCK)) {
-                        log::warn!(
-                            "session.lock_remove_failed error={}",
-                            crate::logger::value(&error)
-                        );
-                    }
+                    failed = true;
                 }
             }
+        }
+        if failed {
+            self.leftovers = Leftovers::Spare;
         }
     }
 }
 
-/// 持ち分のフォルダ `dir` を `to` へ移す。`to` がもうあれば（戻せなかった本文を 1 つずつ移してあった）、中の本文を
-/// 1 つずつ移してから、`lock` とフォルダを消す。移したものは、移した時刻から古さを数える（[`cleanup::mark_kept`]）
+/// 持ち分のフォルダ `dir` を `to` へ移す（前の版の `lock` も一緒に）。`to` がもうあれば（戻せなかった本文を 1 つずつ
+/// 移してあった）、中身を 1 つずつ移してから、フォルダを消す。移したものは、移した時刻から古さを数える
+/// （[`cleanup::mark_kept`]）
 fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
@@ -545,22 +543,15 @@ fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
     }
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name() != LOCK {
-            std::fs::rename(entry.path(), to.join(entry.file_name()))?;
-        }
+        std::fs::rename(entry.path(), to.join(entry.file_name()))?;
     }
-    let _ = std::fs::remove_file(dir.join(LOCK));
     std::fs::remove_dir(dir)
 }
 
-/// このプロセスの持ち分（なければ作る）
-fn owner<'a>(
-    fs: Fs,
-    owner: &'a mut Option<Owner>,
-    folder: &Path,
-) -> std::io::Result<&'a mut Owner> {
+/// この起動の持ち分（なければ作る）
+fn owner<'a>(owner: &'a mut Option<Owner>, folder: &Path) -> std::io::Result<&'a mut Owner> {
     if owner.is_none() {
-        *owner = Some(Owner::create(fs, folder)?);
+        *owner = Some(Owner::create(folder)?);
     }
     owner
         .as_mut()
@@ -568,26 +559,17 @@ fn owner<'a>(
 }
 
 impl Owner {
-    /// `folder` の下に、ほかと重ならない名前で持ち分を作り、`lock` をつかむ
-    fn create(fs: Fs, folder: &Path) -> std::io::Result<Self> {
+    /// `folder` の下に、ほかと重ならない名前で持ち分のフォルダを作る（もうあれば失敗。書き出しも失敗する）
+    fn create(folder: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(folder)?;
-        let mut failure = std::io::Error::other("cannot make a folder for the saved texts");
-        for _ in 0..ATTEMPTS {
-            let name = unique_name();
-            let dir = folder.join(&name);
-            match claim(fs, &dir) {
-                Ok(lock) => {
-                    return Ok(Self {
-                        name,
-                        dir,
-                        lock,
-                        serial: 0,
-                    });
-                }
-                Err(error) => failure = error,
-            }
-        }
-        Err(failure)
+        let name = unique_name();
+        let dir = folder.join(&name);
+        std::fs::create_dir(&dir)?;
+        Ok(Self {
+            name,
+            dir,
+            serial: 0,
+        })
     }
 
     /// 次に書く本文のファイル（場所と、`session.json` に書く名前）。名前は書くたびに変える
@@ -634,73 +616,50 @@ fn lock_holder(fs: Fs, path: &Path) -> Result<File, TryLockError> {
     Ok(lock)
 }
 
-/// 持ち分のフォルダ `dir` を作り、`lock` をつかむ。できなければ作ったものを消す
-fn claim(fs: Fs, dir: &Path) -> std::io::Result<Option<File>> {
-    std::fs::create_dir(dir)?;
-    let claimed = lock_new(fs, dir);
-    if claimed.is_err() {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    claimed
-}
-
-/// 持ち分の `lock` を作ってつかむ。`lock` を使えないファイルシステム（NFS の一部・FUSE）なら、`lock` を置かずに
-/// `None`（ほかの zz は `lock` のない持ち分に触らないので、本文を消されない。終わったあとも片付けられない）
-fn lock_new(fs: Fs, dir: &Path) -> std::io::Result<Option<File>> {
-    let path = dir.join(LOCK);
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    match (fs.try_lock)(&lock) {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::Error(error)) => {
-            log::warn!("session.lock_failed error={}", crate::logger::value(&error));
-            drop(lock);
-            std::fs::remove_file(&path)?;
-            return Ok(None);
-        }
-        Err(would_block) => return Err(would_block.into()),
-    }
-    // 作ってからつかむまでの間に、ほかの zz が持ち主の終わった持ち分として消していないか
-    if same_file(&lock, &path) {
-        Ok(Some(lock))
-    } else {
-        Err(std::io::Error::other(
-            "the folder for the saved texts was removed while making it",
-        ))
-    }
-}
-
-fn same_file(file: &File, path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    match (file.metadata(), std::fs::metadata(path)) {
-        (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
-        _ => false,
-    }
-}
-
-/// `session/` の下の持ち分のフォルダ（場所と名前）
+/// `session/` の下の持ち分のフォルダ（場所と名前）。読めなければ空（片付けは何もしない）
 fn owner_folders(folder: &Path) -> Vec<(PathBuf, String)> {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Vec::new();
+    read_owner_folders(folder).unwrap_or_default()
+}
+
+/// [`owner_folders`]。`folder` がなければ空。読めない・中の 1 つでも調べられなければ `Err`（どれを見落としたか
+/// 分からない）。名前が UTF-8 でないフォルダは入れない（どの `session.json` も指さないので、移さず消さない）
+fn read_owner_folders(folder: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| Some((entry.path(), entry.file_name().into_string().ok()?)))
-        .collect()
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            folders.push((entry.path(), name));
+        }
+    }
+    Ok(folders)
 }
 
-/// 持ち主の終わった持ち分なら、その `lock` をつかんで返す（動いている・`lock` がない・調べられないなら `None`）
-fn lock_finished(fs: Fs, dir: &Path) -> Option<File> {
-    let lock = File::open(dir.join(LOCK)).ok()?;
-    (fs.try_lock)(&lock).ok()?;
-    Some(lock)
+/// 持ち分のフォルダ `dir` の、前の版の zz の `lock`（[`OlderLock`]）。あればつかんでみる（待たない）。
+/// 開けない・つかめないなら、動いているかもしれないので [`OlderLock::InUse`]。
+///
+/// 開くのは持ち分の中の `lock` だけで、持ち主の `session.lock` は開かない（錠を `fcntl` で真似るファイルシステムでは、
+/// 同じプロセスで開いて閉じると、つかんでいる錠が放れる）
+fn older_lock(fs: Fs, dir: &Path) -> OlderLock {
+    let lock = match File::open(dir.join(LOCK)) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return OlderLock::Absent,
+        Err(_) => return OlderLock::InUse,
+    };
+    match (fs.try_lock)(&lock) {
+        Ok(()) => OlderLock::Released { _lock: lock },
+        Err(_) => OlderLock::InUse,
+    }
 }
 
-/// 持ち分 `name` のフォルダ `dir` の本文のうち、`referenced` にないものを消す。`lock` のほかに何も残らなければ `true`
+/// 持ち分 `name` のフォルダ `dir` のファイルのうち、`referenced` にないものを消す（前の版の `lock` も）。何も残らなければ
+/// `true`
 fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -711,9 +670,6 @@ fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> 
             emptied = false;
             continue;
         };
-        if file == LOCK {
-            continue;
-        }
         if referenced.contains(&format!("{name}/{file}")) {
             emptied = false;
             continue;
@@ -749,18 +705,6 @@ fn read_heads(session: &mut Session) {
             ),
         }
     }
-}
-
-/// 本文のファイル `from` を新しいファイル `to` に写し、ディスクまで書き切る。写せなければ写しかけのファイルを消す
-fn copy_text(fs: Fs, from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut source = File::open(from)?;
-    let mut copy = File::options().write(true).create_new(true).open(to)?;
-    // ファイルからファイルへは、Linux ではカーネルの中で写す（copy_file_range）
-    let copied = std::io::copy(&mut source, &mut copy).and_then(|_| (fs.sync)(to, &copy));
-    if copied.is_err() {
-        let _ = std::fs::remove_file(to);
-    }
-    copied
 }
 
 /// ファイルの先頭（[`HEAD_BYTES`] まで。UTF-8 として読める所まで）

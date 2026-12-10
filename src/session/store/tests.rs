@@ -291,7 +291,7 @@ fn a_stop_after_writing_texts_leaves_the_previous_session() {
         untitled(1, live("new one", 1, 1)),
         untitled(2, live("new two", 2, 1)),
     ]);
-    let _ = store.write_texts(&next).unwrap();
+    let _ = store.write_changed_texts(&next).unwrap();
     drop(store);
     let (_other, back) = restore(&dir);
     assert_eq!(
@@ -311,7 +311,7 @@ fn a_stop_before_removing_old_texts_leaves_the_new_session() {
         .unwrap();
     let old = text_files(&dir);
     let next = session(vec![untitled(1, live("new", 1, 1))]);
-    let (written, _) = store.write_texts(&next).unwrap();
+    let (written, _) = store.write_changed_texts(&next).unwrap();
     store.write_index(&next, &written).unwrap();
     drop(store);
     assert!(
@@ -650,18 +650,33 @@ fn only_one_store_claims_the_session() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 錠を使えない（ファイルシステムが錠を持たない・錠のファイルを開けないなど）
+fn unusable_lock(_: &File) -> Result<(), std::fs::TryLockError> {
+    Err(std::fs::TryLockError::Error(std::io::Error::from(
+        std::io::ErrorKind::Unsupported,
+    )))
+}
+
+/// 錠を使えなかった置き場（守りなしの持ち主）
+fn unlocked(dir: &Path) -> Store {
+    let mut store = Store::new(dir);
+    store.fs.try_lock = unusable_lock;
+    assert_eq!(store.claim(), Holder::This);
+    store
+}
+
 /// 錠を使えないファイルシステムでは、守りなしで持ち主になる（warn の行を 1 つ書く。2 つ目の zz も持ち主になる）。
-/// 錠のファイルを置けないときも同じ
+/// 錠のファイルを置けないときも同じ。守りなしの持ち主は、自分のほかの持ち分を片付けない（同じデータフォルダで、
+/// ほかの zz も持ち主として書いているかもしれない）: 2 つが書き出し合っても、互いの本文も、どれも指さない前の
+/// 起動の持ち分も残る
 #[test]
 fn a_store_claims_the_session_where_locks_cannot_be_used() {
     let dir = temp_dir("holder-without-locks");
-    let unusable: fn(&File) -> Result<(), std::fs::TryLockError> = |_| {
-        Err(std::fs::TryLockError::Error(std::io::Error::from(
-            std::io::ErrorKind::Unsupported,
-        )))
-    };
+    let earlier = dir.join(TEXT_FOLDER).join("earlier");
+    std::fs::create_dir_all(&earlier).unwrap();
+    std::fs::write(earlier.join("1-1.txt"), "earlier").unwrap();
     let mut first = Store::new(&dir);
-    first.fs.try_lock = unusable;
+    first.fs.try_lock = unusable_lock;
     let lines = crate::test_support::capture_log(|| assert_eq!(first.claim(), Holder::This));
     let failed: Vec<_> = lines
         .iter()
@@ -669,14 +684,30 @@ fn a_store_claims_the_session_where_locks_cannot_be_used() {
         .collect();
     assert_eq!(failed.len(), 1, "{lines:#?}");
     assert_eq!(failed[0].level, log::Level::Warn);
-    let mut second = Store::new(&dir);
-    second.fs.try_lock = unusable;
-    assert_eq!(second.claim(), Holder::This);
+    let mut second = unlocked(&dir);
     first
         .persist(&session(vec![untitled(1, live("first", 1, 0))]))
         .unwrap();
+    second
+        .persist(&session(vec![untitled(2, live("second", 2, 0))]))
+        .unwrap();
+    let seconds = named_texts(&dir).remove(0);
+    first
+        .persist(&session(vec![untitled(1, live("first!", 1, 1))]))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join(TEXT_FOLDER).join(&seconds)).unwrap(),
+        "second",
+        "{:?}",
+        text_files(&dir)
+    );
+    assert_eq!(
+        std::fs::read_to_string(earlier.join("1-1.txt")).unwrap(),
+        "earlier"
+    );
+    drop((first, second));
     let (_third, back) = restore(&dir);
-    assert_eq!(texts(&back), [Ok("first".to_string())]);
+    assert_eq!(texts(&back), [Ok("first!".to_string())]);
     // データフォルダがファイルで、錠のファイルを置けない
     let file = dir.join("not-a-folder");
     std::fs::write(&file, "").unwrap();
@@ -689,6 +720,29 @@ fn a_store_claims_the_session_where_locks_cannot_be_used() {
             .any(|line| line.text.starts_with("session.lock_failed")),
         "{lines:#?}"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 守りなしの持ち主は、`session.json` が読めなくても、ほかの持ち分を `session.broken/` へ移さない（ほかの zz も
+/// 持ち主として書いているかもしれない。移すと、その zz の書き出しが失敗する）。その起動の間は片付けもしない
+#[test]
+fn a_store_without_the_lock_does_not_move_other_folders_aside() {
+    let dir = temp_dir("unlocked-keep-aside");
+    let other = dir.join(TEXT_FOLDER).join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("1-1.txt"), "other").unwrap();
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    let mut store = unlocked(&dir);
+    assert!(store.load(&languages()).is_err());
+    assert!(!dir.join(BROKEN_FOLDER).join("other").exists());
+    store
+        .persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(other.join("1-1.txt")).unwrap(),
+        "other"
+    );
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -776,7 +830,8 @@ fn a_store_that_has_not_claimed_the_session_does_not_touch_it() {
 
 /// 前の版の zz（`session.lock` を見ず、持ち分の `lock` を動いている間つかむ版）が同じデータフォルダで動いて
 /// いたら、その持ち分（`lock` をつかめないフォルダ）の本文は、書き出しの片付けでも、`session.json` が読めない
-/// ときの退避でも、消さない・移さない。その zz が終われば（`lock` を放せば）、前の起動の残りと同じに片付ける
+/// ときの退避でも、消さない・移さない。退避で飛ばした起動の間は、その zz が終わっても片付けない（読めなかった
+/// `session.json` が指していたかもしれない）。次の起動では、前の起動の残りと同じに片付ける
 #[test]
 fn texts_of_an_older_running_zz_are_kept() {
     let dir = temp_dir("older-running");
@@ -805,12 +860,20 @@ fn texts_of_an_older_running_zz_are_kept() {
         "older"
     );
     assert!(!dir.join(BROKEN_FOLDER).join("older").exists());
-    // 前の版の zz が終わった
+    // 前の版の zz が終わっても、この起動の間は片付けない
     drop(lock);
     next.persist(&session(vec![untitled(3, live("third!", 3, 1))]))
         .unwrap();
-    assert!(!older.exists(), "{:?}", text_files(&dir));
+    assert_eq!(
+        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
+        "older"
+    );
     drop(next);
+    // 次の起動では片付ける
+    let (mut last, back) = restore(&dir);
+    last.persist(&back).unwrap();
+    assert!(!older.exists(), "{:?}", text_files(&dir));
+    drop(last);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -818,6 +881,29 @@ fn texts_of_an_older_running_zz_are_kept() {
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// 前の版の zz の `lock` があるのに開けない持ち分は、動いているかもしれないので、書き出しの片付けで触らない
+#[test]
+fn a_folder_whose_older_lock_cannot_be_opened_is_kept() {
+    let dir = temp_dir("older-unopenable");
+    let older = dir.join(TEXT_FOLDER).join("older");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("1-1.txt"), "older").unwrap();
+    std::fs::write(older.join(LOCK), "").unwrap();
+    set_mode(&older.join(LOCK), 0o000);
+    let mut store = claimed(&dir);
+    store
+        .persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    set_mode(&older.join(LOCK), 0o644);
+    assert_eq!(
+        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
+        "older"
+    );
+    assert!(older.join(LOCK).exists());
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 戻すときに本文の先頭を読めなくても（読む許しがないなど）、そのファイルを指したままにする（次の書き出しで
@@ -877,51 +963,57 @@ fn texts_of_a_finished_zz_are_kept_while_named_and_then_removed() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// `lock` をつかめないファイルシステム（NFS の一部・FUSE）でも書き出せる。その持ち分は `lock` を置かない
-/// （ほかの zz は `lock` のない持ち分に触らないので、その本文を消さない）
+/// 前の版の zz が残した持ち分（持ち分ごとの `lock` のあるもの・ないもの・`lock` だけのもの・空のもの。どの持ち主も
+/// 終わっている）は、最初の書き出しで、今の `session.json` が指さないファイルが消え（前の版の `lock` も）、空になった
+/// フォルダも消える。指している本文は残る。自分の持ち分には `lock` を置かない
 #[test]
-fn texts_are_written_where_locks_cannot_be_used() {
-    let dir = temp_dir("no-locking");
-    let mut lockless = claimed(&dir);
-    lockless.fs.try_lock = |_| {
-        Err(std::fs::TryLockError::Error(std::io::Error::from(
-            std::io::ErrorKind::Unsupported,
-        )))
-    };
-    lockless
-        .persist(&session(vec![untitled(1, live("lockless", 1, 0))]))
+fn leftovers_of_earlier_runs_are_removed_unless_named() {
+    let dir = temp_dir("earlier-runs");
+    let mut earlier = claimed(&dir);
+    earlier
+        .persist(&session(vec![untitled(1, live("named", 1, 0))]))
         .unwrap();
-    let owner_dir = lockless.owner.as_ref().unwrap().dir.clone();
-    assert!(!owner_dir.join(LOCK).exists());
-    let written = text_files(&dir);
-    let back = read_back(&dir);
-    assert_eq!(texts(&back), [Ok("lockless".to_string())]);
-    drop(lockless);
-    let mut other = claimed(&dir);
-    other
-        .persist(&session(vec![untitled(2, live("other", 2, 0))]))
-        .unwrap();
-    let left = text_files(&dir);
-    assert!(written.iter().all(|name| left.contains(name)), "{left:?}");
+    drop(earlier);
+    let named = named_texts(&dir).remove(0);
+    let texts_dir = dir.join(TEXT_FOLDER);
+    let earlier_dir = texts_dir.join(named.split('/').next().unwrap());
+    // 前の版の形にする: 持ち分ごとの `lock` と、どれも指さない本文
+    std::fs::write(earlier_dir.join(LOCK), "").unwrap();
+    std::fs::write(earlier_dir.join("9-1.txt"), "stray").unwrap();
+    let old_folders: [(&str, &[&str]); 4] = [
+        ("locked", &["1-1.txt", LOCK]),
+        ("lockless", &["1-1.txt"]),
+        ("only-lock", &[LOCK]),
+        ("empty", &[]),
+    ];
+    for (folder, files) in old_folders {
+        std::fs::create_dir_all(texts_dir.join(folder)).unwrap();
+        for file in files {
+            std::fs::write(texts_dir.join(folder).join(file), "old").unwrap();
+        }
+    }
+    let (mut next, back) = restore(&dir);
+    next.persist(&back).unwrap();
+    let own = next.owner.as_ref().unwrap().dir.clone();
+    for (folder, _) in old_folders {
+        assert!(!texts_dir.join(folder).exists(), "{folder}");
+    }
+    assert!(!earlier_dir.join("9-1.txt").exists());
+    assert!(!earlier_dir.join(LOCK).exists(), "前の版の lock も消す");
+    assert!(!own.join(LOCK).exists(), "自分の持ち分に lock を置かない");
+    assert_eq!(text_files(&dir), [named]);
+    assert_eq!(
+        owner_folders(&texts_dir).len(),
+        2,
+        "前の起動の持ち分と自分の持ち分"
+    );
+    assert_eq!(texts(&read_back(&dir)), [Ok("named".to_string())]);
+    drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// `lock` のない持ち分（ほかの zz が作っている途中かもしれない）には触らない
-#[test]
-fn a_folder_without_a_lock_is_left_alone() {
-    let dir = temp_dir("no-lock");
-    let starting = dir.join(TEXT_FOLDER).join("starting");
-    std::fs::create_dir_all(&starting).unwrap();
-    std::fs::write(starting.join("1-1.txt"), "x").unwrap();
-    let mut store = claimed(&dir);
-    store
-        .persist(&session(vec![untitled(1, live("a", 1, 0))]))
-        .unwrap();
-    assert!(starting.join("1-1.txt").exists());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// `session.json` が読めなければ、持ち主の終わった持ち分を `session.broken/` へ移す（次の書き出しで消さない）
+/// `session.json` が読めなければ、前の起動の持ち分を `session.broken/` へ移す（次の書き出しで消さない）。
+/// 前の版の zz の持ち分（持ち主の終わった `lock` のあるもの）も、`lock` ごと移す
 #[test]
 fn texts_of_an_unreadable_session_are_kept_aside() {
     let dir = temp_dir("broken-texts");
@@ -931,9 +1023,14 @@ fn texts_of_an_unreadable_session_are_kept_aside() {
         .unwrap();
     let name = named_texts(&dir).remove(0);
     drop(finished);
+    let older = dir.join(TEXT_FOLDER).join("older");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("1-1.txt"), "older").unwrap();
+    std::fs::write(older.join(LOCK), "").unwrap();
     std::fs::write(dir.join(FILE_NAME), "{\"version\":6,\"tabs\":[").unwrap();
     let mut store = claimed(&dir);
     assert!(store.load(&languages()).is_err());
+    assert!(!older.exists(), "{:?}", text_files(&dir));
     store
         .persist(&session(vec![untitled(1, live("new", 1, 0))]))
         .unwrap();
@@ -941,6 +1038,13 @@ fn texts_of_an_unreadable_session_are_kept_aside() {
         std::fs::read_to_string(dir.join(BROKEN_FOLDER).join(name)).unwrap(),
         "precious"
     );
+    let kept = dir.join(BROKEN_FOLDER).join("older");
+    assert_eq!(
+        std::fs::read_to_string(kept.join("1-1.txt")).unwrap(),
+        "older"
+    );
+    assert!(kept.join(LOCK).exists());
+    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1135,10 +1239,10 @@ fn a_kept_index_is_read_again_only_when_it_changes() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 戻せなかった本文が自分の持ち分のものでなければ（戻したタブは、前の起動の持ち分の本文を指す）、移さずに写す。
-/// 自分の持ち分のものは移す
+/// 戻せなかった本文は、前の起動の持ち分のものも（戻したタブは、前の起動の持ち分の本文を指す）、自分の持ち分の
+/// ものも、写さずに `session.broken/<持ち分>/` へ移す（持ち主は 1 つなので、ほかに使っている zz はいない）
 #[test]
-fn a_damaged_text_of_another_owner_is_copied_aside() {
+fn a_damaged_text_of_a_previous_run_is_moved_aside() {
     let dir = temp_dir("kept-copy");
     let mut earlier = claimed(&dir);
     earlier
@@ -1159,16 +1263,9 @@ fn a_damaged_text_of_another_owner_is_copied_aside() {
         .unwrap();
     assert_eq!(kept, dir.join(BROKEN_FOLDER).join(&theirs));
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "one");
-    assert_eq!(
-        std::fs::read_to_string(dir.join(TEXT_FOLDER).join(&theirs)).unwrap(),
-        "one",
-        "ほかの zz の本文は残す"
-    );
-    // もう写してあれば、それを返す
-    assert_eq!(
-        ours.keep_text_aside(&dir.join(TEXT_FOLDER).join(&theirs))
-            .unwrap(),
-        kept
+    assert!(
+        !dir.join(TEXT_FOLDER).join(&theirs).exists(),
+        "写さずに移す"
     );
     let kept = ours
         .keep_text_aside(&dir.join(TEXT_FOLDER).join(&own))
@@ -1179,8 +1276,35 @@ fn a_damaged_text_of_another_owner_is_copied_aside() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 動いている間に持ち分のフォルダが消えたら（`lock` のない持ち分が片付けられた）、持ち分と控えを作り直して全部の
-/// 本文を書き直す（書き出しが失敗し続けず、変わっていない本文も消えたフォルダを指さない）
+/// 前の版の zz が動いている持ち分（`lock` をつかめない）の本文は、壊れていても移さずに断る（その zz の
+/// `session.json` がまだ指しているかもしれない。本文はそのまま残る）。その zz が終われば移す
+#[test]
+fn a_damaged_text_of_an_older_running_zz_is_not_moved() {
+    let dir = temp_dir("older-damaged");
+    let older = dir.join(TEXT_FOLDER).join("older");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("1-1.txt"), "older").unwrap();
+    let lock = File::create(older.join(LOCK)).unwrap();
+    lock.try_lock().unwrap();
+    let store = claimed(&dir);
+    assert!(store.keep_text_aside(&older.join("1-1.txt")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
+        "older"
+    );
+    assert!(!dir.join(BROKEN_FOLDER).join("older").exists());
+    // 前の版の zz が終わった
+    drop(lock);
+    let kept = store.keep_text_aside(&older.join("1-1.txt")).unwrap();
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "older");
+    assert!(!older.join("1-1.txt").exists());
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 動いている間に自分の持ち分のフォルダが外から消えたら（手で消した・古い版の zz の片付け）、持ち分と控えを
+/// 作り直して全部の本文を書き直す（本文の変わらない書き出しが、消えたファイルを指したまま `session.json` だけを
+/// 置き換えると、終了したときにメモリーにあった本文がどこにも残らない）
 #[test]
 fn a_lost_owner_folder_is_made_again() {
     let dir = temp_dir("lost-owner");
@@ -1202,25 +1326,46 @@ fn a_lost_owner_folder_is_made_again() {
         untitled(2, live("two!", 2, 1)),
     ]);
     store.persist(&changed).unwrap();
-    let back = read_back(&dir);
     assert_eq!(
-        texts(&back),
+        texts(&read_back(&dir)),
         [Ok("one".to_string()), Ok("two!".to_string())]
     );
     // どの本文も変わっていないとき
     std::fs::remove_dir_all(owner_dir(&dir)).unwrap();
     store.persist(&changed).unwrap();
-    let back = read_back(&dir);
     assert_eq!(
-        texts(&back),
+        texts(&read_back(&dir)),
         [Ok("one".to_string()), Ok("two!".to_string())]
     );
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// `session.json` を読めなかった（ないのではない。権限・入出力のエラー）ときも、壊れていたときと同じく、持ち主の
-/// 終わった持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移して残す（次の書き出しで
+/// `session.json` が読めなかったときに `session/` を読めなければ（どの持ち分を移すべきか分からない）、その起動の
+/// 間は、自分のほかの持ち分を片付けない
+#[test]
+fn texts_are_not_removed_when_the_texts_folder_cannot_be_listed() {
+    let dir = temp_dir("unlistable-texts");
+    let mut finished = claimed(&dir);
+    finished
+        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
+        .unwrap();
+    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
+    drop(finished);
+    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
+    set_mode(&dir.join(TEXT_FOLDER), 0o000);
+    let mut next = claimed(&dir);
+    assert!(next.load(&languages()).is_err());
+    set_mode(&dir.join(TEXT_FOLDER), 0o755);
+    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "precious");
+    drop(next);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `session.json` を読めなかった（ないのではない。権限・入出力のエラー）ときも、壊れていたときと同じく、前の起動の
+/// 持ち分を `session.broken/` へ移し、`session.json` を `session.json.broken` へ移して残す（次の書き出しで
 /// 前の本文を消さず、`session.json` も上書きしない）
 #[test]
 fn texts_are_kept_aside_when_the_index_cannot_be_read() {
@@ -1254,7 +1399,7 @@ fn texts_are_kept_aside_when_the_index_cannot_be_read() {
 }
 
 /// 移して残した `session.json.broken` があるのに読めなければ、どの本文を指すか分からないので、その書き出しでは
-/// 持ち主の終わった持ち分の本文を消さない（自分の持ち分は消す）。読めるようになったら、また片付ける
+/// 前の起動の持ち分の本文を消さない（自分の持ち分は消す）。読めるようになったら、また片付ける
 #[test]
 fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
     let dir = temp_dir("unreadable-kept-index");
@@ -1287,8 +1432,9 @@ fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// `session.json` が読めなかったときに持ち分を `session.broken/` へ移せなければ、`lock` のない持ち分にして、
-/// どの zz の書き出しでも消さない
+/// `session.json` が読めなかったときに持ち分を `session.broken/` へ移せなければ、その起動の間は、自分のほかの
+/// 持ち分を片付けない（読めなかった `session.json` が指していたかもしれない本文を、その起動の書き出しで消さない）。
+/// 次の起動では、ほかの前の起動の残りと同じに、指さなければ最初の書き出しで消える
 #[test]
 fn texts_that_cannot_be_kept_aside_are_not_removed() {
     let dir = temp_dir("unmovable-owner");
@@ -1303,16 +1449,11 @@ fn texts_that_cannot_be_kept_aside_are_not_removed() {
     std::fs::write(dir.join(FILE_NAME), "{").unwrap();
     let mut next = claimed(&dir);
     assert!(next.load(&languages()).is_err());
-    assert!(!precious.with_file_name(LOCK).exists());
     next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
         .unwrap();
-    drop(next);
-    // 次の起動でも消さない
-    let mut last = claimed(&dir);
-    assert!(last.load(&languages()).unwrap().is_some());
-    last.persist(&session(vec![untitled(3, live("newer", 3, 0))]))
+    next.persist(&session(vec![untitled(2, live("newer", 2, 1))]))
         .unwrap();
     assert_eq!(std::fs::read_to_string(&precious).unwrap(), "precious");
-    drop(last);
+    drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }

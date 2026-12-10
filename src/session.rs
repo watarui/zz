@@ -515,8 +515,8 @@ pub fn load() -> Result<Option<Session>, Broken> {
     loaded
 }
 
-/// 古い残りもの（壊れていて移して残したもの・`lock` のない持ち分）を、裏のスレッドで 1 回片付ける（起動のとき。
-/// [`store::cleanup`]。証は持ち主の置き場だけが渡す）
+/// 古い残りもの（壊れていて移して残したもの）を、裏のスレッドで 1 回片付ける（起動のとき。[`store::cleanup`]。
+/// 証は持ち主の置き場だけが渡す）
 fn clean_up_in_background(permit: store::cleanup::Permit) {
     let spawned = std::thread::Builder::new()
         .name("session cleanup".to_string())

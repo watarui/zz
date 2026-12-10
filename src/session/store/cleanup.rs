@@ -1,11 +1,8 @@
 //! 古い残りものの片付け（起動のとき、裏のスレッドで 1 回）。
 //!
-//! 片付けるのは、壊れていて移して残したもの（`session.json.broken`・`session.broken/` の中身）と、`lock` のない
-//! 持ち分のフォルダ（`lock` を使えないファイルシステムで書いた・作っている途中で止まった）。どれも、今の
+//! 片付けるのは、壊れていて移して残したもの（`session.json.broken`・`session.broken/` の中身）だけ。どれも、今の
 //! `session.json` と残っている `session.json.broken` が指していなくて、最後に変わってから [`KEEP_FOR`] を超えた
-//! ものだけを消す。`lock` のある持ち分には触らない（持ち主が終わったものは、書き出しのたびに片付ける）。
-//! `lock` のない持ち分の持ち主は、動いている間は書き出すたびにフォルダの更新時刻を今にする（[`super::Store`]）ので、
-//! 消えるのは最後の書き出しから 30 日を超えたもの。
+//! ものだけを消す。`session/` の下（前の起動の持ち分）には触らない（持ち主が、書き出しのたびに片付ける）。
 //!
 //! 古さは、最後に変わった時刻から数える。中身の更新時刻だけでなく、名前を付け替えた・リンクした時刻（Unix の
 //! ctime）も見て、新しいほうにする（移すと更新時刻は元のままなので、更新時刻だけだと、古い本文や長く使わなかった
@@ -13,7 +10,7 @@
 //! 入っている `session.broken/<持ち分>/` の時刻も合わせて、いちばん新しいもので数える。移して残すときは、移した
 //! 時刻を更新時刻にもする（[`mark_kept`]。ctime を持たないファイルシステムでも移した時刻から数える）。
 //!
-//! `session.broken`・`session`・`session.json.broken` そのものがシンボリックリンクなら、その先には触らない。
+//! `session.broken`・`session.json.broken` そのものがシンボリックリンクなら、その先には触らない。
 //!
 //! `session.json.broken` を消しても、それが指していた本文はその回は残す（指していたかは消す前に読む）。次の
 //! 片付けで、ほかの決まりに従って消える。
@@ -23,7 +20,7 @@ use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::{BROKEN_FOLDER, FILE_NAME, LOCK, TEXT_FOLDER, broken_path, owner_folders, text_names};
+use super::{BROKEN_FOLDER, FILE_NAME, broken_path, owner_folders, text_names};
 
 /// 残しておく長さ（30 日）。最後に変わってからこれを超えたものを消す
 pub(in crate::session) const KEEP_FOR: Duration = Duration::from_hours(30 * 24);
@@ -33,11 +30,9 @@ pub(in crate::session) const KEEP_FOR: Duration = Duration::from_hours(30 * 24);
 pub(super) struct Leftover {
     pub(super) path: PathBuf,
     pub(super) kind: Kind,
-    /// 最後に変わった時刻になりうるもの（更新時刻と ctime。持ち分のフォルダは中のファイルの分も、移した本文は
-    /// 入っているフォルダの分も）。いちばん新しいもので古さを数える
+    /// 最後に変わった時刻になりうるもの（更新時刻と ctime。移した本文は入っているフォルダの分も）。いちばん新しい
+    /// もので古さを数える
     pub(super) times: Vec<SystemTime>,
-    /// 持ち分のフォルダなら、集めたときに中にあったファイル（消すのはこれだけ）
-    pub(super) contents: Vec<PathBuf>,
 }
 
 /// 片付けの候補の種類
@@ -47,8 +42,6 @@ pub(super) enum Kind {
     BrokenIndex,
     /// `session.broken/<持ち分>/<ファイル>`。`name` は `<持ち分>/<ファイル>`（`session.json` が本文を指す名前と同じ形）
     Kept { name: String },
-    /// `session/<持ち分>/`。`names` は中のファイルの名前（`<持ち分>/<ファイル>`）、`locked` は `lock` があるか
-    Owner { names: Vec<String>, locked: bool },
 }
 
 impl Leftover {
@@ -63,9 +56,6 @@ impl Leftover {
         old && match &self.kind {
             Kind::BrokenIndex => true,
             Kind::Kept { name } => !referenced.contains(name),
-            Kind::Owner { names, locked } => {
-                !locked && !names.iter().any(|name| referenced.contains(name))
-            }
         }
     }
 }
@@ -128,7 +118,7 @@ pub(in crate::session) fn clean_up(permit: &Permit, now: SystemTime) -> usize {
     removed
 }
 
-/// 片付けの候補を集める: `session.json.broken`・`session.broken/<持ち分>/<ファイル>`・`session/<持ち分>/`
+/// 片付けの候補を集める: `session.json.broken`・`session.broken/<持ち分>/<ファイル>`
 fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
     let mut found = Vec::new();
     let broken = broken_path(index);
@@ -137,7 +127,6 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
             path: broken,
             kind: Kind::BrokenIndex,
             times: times(&metadata).collect(),
-            contents: Vec::new(),
         });
     }
     for (dir, owner) in real_owner_folders(&data_dir.join(BROKEN_FOLDER)) {
@@ -151,36 +140,14 @@ fn leftovers(data_dir: &Path, index: &Path) -> Vec<Leftover> {
                     name: format!("{owner}/{file}"),
                 },
                 times: times(&metadata).chain(times(&folder)).collect(),
-                contents: Vec::new(),
             });
         }
-    }
-    for (dir, owner) in real_owner_folders(&data_dir.join(TEXT_FOLDER)) {
-        let Ok(folder) = std::fs::symlink_metadata(&dir) else {
-            continue;
-        };
-        let mut all_times: Vec<SystemTime> = times(&folder).collect();
-        let mut names = Vec::new();
-        let mut contents = Vec::new();
-        let mut locked = false;
-        for (path, file, metadata) in files(&dir) {
-            locked |= file == LOCK;
-            all_times.extend(times(&metadata));
-            names.push(format!("{owner}/{file}"));
-            contents.push(path);
-        }
-        found.push(Leftover {
-            path: dir,
-            kind: Kind::Owner { names, locked },
-            times: all_times,
-            contents,
-        });
     }
     found
 }
 
-/// `folder`（`session/`・`session.broken/`）の中の持ち分のフォルダ。`folder` そのものがシンボリックリンクなら、
-/// その先には触らないので空（中の持ち分のフォルダも、リンクはたどらない）
+/// `folder`（`session.broken/`）の中の持ち分のフォルダ。`folder` そのものがシンボリックリンクなら、その先には
+/// 触らないので空（中の持ち分のフォルダも、リンクはたどらない）
 fn real_owner_folders(folder: &Path) -> Vec<(PathBuf, String)> {
     if is_real_folder(folder) {
         owner_folders(folder)
@@ -240,18 +207,9 @@ fn changed(metadata: &Metadata) -> Option<SystemTime> {
     metadata.created().ok()
 }
 
-/// 候補を消す。消せた（もうなかった）なら `true`。持ち分のフォルダは、集めたときにあったファイルだけを消して
-/// からフォルダを消す（そのあとに書かれたファイルがあれば、フォルダごと残る）
+/// 候補を消す。消せた（もうなかった）なら `true`
 fn remove(leftover: &Leftover) -> bool {
-    let result = match &leftover.kind {
-        Kind::BrokenIndex | Kind::Kept { .. } => remove_file(&leftover.path),
-        Kind::Owner { .. } => leftover
-            .contents
-            .iter()
-            .try_for_each(|path| remove_file(path))
-            .and_then(|()| std::fs::remove_dir(&leftover.path)),
-    };
-    match result {
+    match remove_file(&leftover.path) {
         Ok(()) => {
             log::debug!(
                 "session.leftover_removed name={}",
@@ -260,11 +218,6 @@ fn remove(leftover: &Leftover) -> bool {
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        // 集めたあとで持ち分のフォルダに書かれた（使われている）
-        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-            log::info!("session.leftover_kept reason=written_again");
-            false
-        }
         Err(error) => {
             log::warn!(
                 "session.leftover_remove_failed error={}",
