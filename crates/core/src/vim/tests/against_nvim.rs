@@ -1864,13 +1864,19 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
         }
 }
 
-/// 次に `key` を打つと、空のテキストで行を消す・変えるオペレータを始める（[`Skip::EmptyText`]。行単位になるかは
-/// 分からないので、`d` `c` `S` を打ち始めたら比べない）
+/// テキストが空の 1 行だけか（[`Skip::EmptyText`]。行のないバッファも）: 改行で終わるテキストとして比べる
+/// （`ends_with_newline`）なら改行 1 つだけか空、でなければ空（zz は、行のないバッファと空の 1 行を見分けない）
+fn one_empty_line(text: &str, ends_with_newline: bool) -> bool {
+    text.is_empty() || ends_with_newline && text == "\n"
+}
+
+/// 次に `key` を打つと、空の 1 行だけのテキスト（[`one_empty_line`]）で行を消す・変えるオペレータを始める
+/// （[`Skip::EmptyText`]。行単位になるかは分からないので、`d` `c` `S` を打ち始めたら比べない）
 fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
     let pending = &vim.vim.pending;
     // マクロの中の `dd` も（Neovim の行単位の Visual の `@` は、選んだ行ごとに `:normal @` で再生する）
     let plays_macro = pending.continuation == Some(Continuation::Char(CharCommand::Play));
-    vim.text.as_str().is_empty()
+    one_empty_line(vim.text.as_str(), ends_with_newline())
         && (plays_macro
             || vim.vim.mode == Mode::Normal
                 && pending.operator.is_none()
@@ -1878,15 +1884,17 @@ fn deletes_lines_in_empty_text(vim: &Harness, key: &str) -> bool {
                 && matches!(key, "d" | "c" | "S"))
 }
 
-/// 次に `key` を打つと、空のテキストで Visual の `p` `P` が、行のないバッファの Neovim と違うものを残す
-/// （[`Skip::EmptyText`]）。Neovim は選択を消したあとに行のないバッファなら、貼ったあとの最後の空の行を消す:
+/// 次に `key` を打つと、空の 1 行だけのテキスト（[`one_empty_line`]）で Visual の `p` `P` が、Neovim と違うものを
+/// 残す（[`Skip::EmptyText`]）。Neovim は選択を消したあとに行のないバッファなら、貼ったあとの最後の空の行を消す:
 /// 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行を 1 つ持つバッファになって、保存すると改行を 1 つ
-/// 書き（zz は空のテキストのままで何も書かない）、文字単位・矩形の選択に行を貼ると、zz が残す終わりの空の行がない
+/// 書き（zz は空のテキストのままで何も書かない）、文字単位・矩形の選択に行を貼ると、zz が残す終わりの空の行がない。
+/// 空の 1 行（行のないバッファでない）の行単位の選択に行を貼ると、Neovim は貼った行の後ろに空の行を残す（zz は
+/// 残さない。行のないバッファかを zz は見分けないので、行単位の選択にはいつも比べない）
 fn visual_put_into_empty_text(vim: &Harness, key: &str) -> bool {
     let Some(visual) = vim.vim.mode.visual() else {
         return false;
     };
-    if !vim.text.as_str().is_empty() || !matches!(key, "p" | "P") {
+    if !one_empty_line(vim.text.as_str(), ends_with_newline()) || !matches!(key, "p" | "P") {
         return false;
     }
     let put = match vim.vim.pending.register {
@@ -1903,11 +1911,7 @@ fn visual_put_into_empty_text(vim: &Harness, key: &str) -> bool {
         Some(RegisterName::Unsupported(_)) => return false,
         name => vim.vim.memory.registers.get(name).cloned(),
     };
-    if visual.kind == VisualKind::Line {
-        put.is_none_or(|put| put.text.is_empty() || put.text == "\n")
-    } else {
-        put.is_some_and(|put| put.kind == RegisterKind::Linewise)
-    }
+    visual.kind == VisualKind::Line || put.is_some_and(|put| put.kind == RegisterKind::Linewise)
 }
 
 /// カーソルが行頭にあって、その行がコメントでない（オペレータのあとの `gc` がカーソルの位置の空の範囲になる。
@@ -2236,13 +2240,20 @@ fn block_put_past_line_end(vim: &Harness, key: &str) -> bool {
 }
 
 /// 次に `key` を打つと、Visual モードの `p` `P` で、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を貼る
-/// （[`Skip::EmptyRegisterVisualPut`]）。`rp` の `p` なども数えるが、外しすぎても困らない
+/// （[`Skip::EmptyRegisterVisualPut`]）。まだ何も入力していない `".` は、行単位の選択に貼るときだけ（文字単位・
+/// 矩形なら、Neovim も選択を残す）。`rp` の `p` なども数えるが、外しすぎても困らない
 fn empty_register_visual_put(vim: &Harness, key: &str) -> bool {
-    if vim.vim.mode.visual().is_none() || !matches!(key, "p" | "P") {
+    let Some(visual) = vim.vim.mode.visual() else {
+        return false;
+    };
+    if !matches!(key, "p" | "P") {
         return false;
     }
     match vim.vim.pending.register {
         Some(RegisterName::BlackHole) => true,
+        Some(RegisterName::ReadOnly('.')) => {
+            visual.kind == VisualKind::Line && vim.vim.memory.last_inserted.is_none()
+        }
         Some(RegisterName::ReadOnly(_) | RegisterName::Unsupported(_)) => false,
         name => vim
             .vim
@@ -2634,6 +2645,37 @@ fn only_pastes_after_changes_with_nothing_to_delete_are_skipped() {
     }
 }
 
+/// Visual モードで空のレジスタを貼るのは比べない。まだ何も入力していない `".` は、行単位の選択に貼るときだけ
+/// （文字単位・矩形なら、Neovim も選択を残す）
+#[test]
+fn only_empty_registers_put_over_a_selection_are_skipped() {
+    let empty_put = Some(Skip::EmptyRegisterVisualPut);
+    for (marked, keys, skip) in [
+        ("|\nabc", "Yjvlp", empty_put),
+        ("a|b\ncd", "V\"_p", empty_put),
+        ("a|b\ncd", "V\".p", empty_put),
+        ("a|b\ncd", "Vj\".gP", empty_put),
+        ("a|b\ncd", "v\".p", None),
+        ("a|b\ncd", "<C-v>j\".p", None),
+        ("a|b\ncd", "ix<Esc>V\".p", None),
+        ("a|b\ncd", "yyjVp", None),
+    ] {
+        assert_eq!(skipped(marked, keys), skip, "{marked:?} {keys:?}");
+    }
+}
+
+/// 空の 1 行だけのテキスト（[`Skip::EmptyText`]）: 改行で終わるテキストとして比べるなら改行 1 つ、でなければ空
+/// （zz は、行のないバッファと空の 1 行を見分けない）
+#[test]
+fn one_empty_line_depends_on_the_final_newline() {
+    assert!(one_empty_line("", false));
+    assert!(one_empty_line("", true));
+    assert!(one_empty_line("\n", true));
+    assert!(!one_empty_line("\n", false));
+    assert!(!one_empty_line("\n\n", true));
+    assert!(!one_empty_line(" ", false));
+}
+
 /// `run_zz_noting` で、違ってよいと決めた操作をしたので比べない例なら、その見分け
 fn skipped(marked: &str, keys: &str) -> Option<Skip> {
     run_zz_noting(&Case::from_marked(marked, keys)).and_then(|(_, known)| known)
@@ -2934,7 +2976,7 @@ fn a_text_emptied_and_filled_again_is_saved_like_neovim() {
         ("|ab\n", "dd3] ", "\n\n\n\n", compared),
         ("|ab\n", "ddix<CR><Esc>", "x\n\n", compared),
         ("|ab\n", "dd", "", compared),
-        ("|ab\n", "yyddVp", "ab\n", compared),
+        ("|ab\n", "yyddVp", "ab\n", empty_text),
         ("|ab\n", "ddyyVpix<Esc>", "x\n", empty_text),
         ("|ab\n", "ddvp", "\nab\n\n", empty_text),
         ("|ab\n", "\"aylddv\"ap", "a\n", compared),

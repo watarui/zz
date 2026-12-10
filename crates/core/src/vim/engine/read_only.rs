@@ -3,12 +3,12 @@
 //! - `".`: 最後に入力したもの（[`crate::vim::state::Inserted`]）。Normal モードの `".p` `".P` `".gp` `".gP` は
 //!   貼らずに、`a` / `i` で入って同じものを回数の分だけ入力し直して抜ける（`gp` `gP` はそのあと `l`）。`.` はその
 //!   入力（`a…<Esc>`）を繰り返し、`".` もその入力（回数の分も）になる。Insert モードの `Ctrl-R .` も入力し直す
-//!   （`Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は `i` も打ってから入力し直し、Insert モードを抜ける）。どれも Neovim の
-//!   `do_put` の `'.'`（`stuff_inserted`）と同じ。Visual モードの `".p` も入力し直す（文字単位・矩形は `c` で、
-//!   行単位は行を消して置いた空の行に。[`Step::put_last_inserted_over`]）。`r{char}` の 1 文字も入力したものに
-//!   なる。まだ何も入力していなければ E29 で入力し直さないが、`gp` `gP` のあとの `l`（行単位の選択なら `j0`）は
-//!   打つ（Neovim はキーを捨てたあとで `l` を積む）。`.` はその `".p` を繰り返す（打ち直すキーがないので、
-//!   Neovim でも `".p` が直前の変更に残る）
+//!   （`Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は `i` も打ってから入力し直し、Insert モードを抜ける。Neovim 0.13 は
+//!   Insert モードのまま。台帳の違い）。どれも Neovim の `do_put` の `'.'`（`stuff_inserted`）と同じ。Visual モードの
+//!   `".p` も入力し直す（文字単位・矩形は `c` で、行単位は行を消して置いた空の行に。
+//!   [`Step::put_last_inserted_over`]）。`r{char}` の 1 文字も入力したものになる。まだ何も入力していなければ E29 で
+//!   入力し直さないが、文字単位・矩形の選択の `gp` `gP` のあとの `l` は打つ（Neovim はキーを捨てたあとで `l` を
+//!   積む）。`.` はその `".p` を繰り返す（打ち直すキーがないので、Neovim でも `".p` が直前の変更に残る）
 //! - `":`: 最後に確定した Ex コマンド（`:` だけの Enter と、閉じたコマンドラインでは変わらない）
 //! - `"/`: 最後の検索のパターン。`*` `#` で探したものは Vim の書き方（`\<word\>`）で返す
 //! - `"%`: ファイルの名前（[`crate::vim::Settings::file_name`]）
@@ -205,7 +205,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Visual モードの `".p` `".P` `".gp` `".gP`: 文字単位・矩形の選択は `c` で変えて、最後に入力したものを `count`
     /// 回入力し直す（`.` はその `c`）。行単位の選択は行を消して空の行を置き（`".P` は消したものをレジスタに入れない）、
     /// そこで `i` から入力し直して（2 回目からは改行で区切る）、その行の空白以外の頭へ戻る（`".gp` は次の行の頭へ）。
-    /// どれも Neovim の `nv_put_opt` と `do_put` の `'.'` と同じ
+    /// どれも Neovim の `nv_put_opt` と `do_put` の `'.'` と同じ。
+    ///
+    /// 入力したものがなければ、E29 を知らせて Visual モードのまま（文字単位・矩形の `".gp` の `l` は選択を広げる。
+    /// Neovim と同じ）。行単位の選択も残す（ほかの空のレジスタと同じ。Neovim は行を消してから断る）
     pub(super) fn put_last_inserted_over(
         &mut self,
         visual: Visual,
@@ -213,14 +216,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         count: usize,
         put_cursor: PutCursor,
     ) {
-        let inserted = self.vim.memory.last_inserted.clone();
-        if visual.kind != VisualKind::Line {
-            let past = put_cursor == PutCursor::Past && self.moves_past_retyped();
-            // 入力したものがなければ、Visual モードのまま（`".gp` の `l` は選択を広げる。Neovim と同じ）
-            let Some(inserted) = inserted else {
-                self.refuse_retyping(if past { &['l'] } else { &[] });
-                return;
-            };
+        let line = visual.kind == VisualKind::Line;
+        let past = !line && put_cursor == PutCursor::Past && self.moves_past_retyped();
+        let Some(inserted) = self.vim.memory.last_inserted.clone() else {
+            self.refuse_retyping(if past { &['l'] } else { &[] });
+            return;
+        };
+        if !line {
             self.start_retyping();
             self.replay(|vim, replay| {
                 let mut out = replay.run(vim, key('c'));
@@ -240,15 +242,6 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             kind: RegisterKind::Linewise,
         };
         self.put_register_over_visual(empty_line, visual, put, PutCursor::On);
-        // 入力したものがなければ、空の行を置いたまま（`".gp` は `j0` で次の行の頭へ。Neovim と同じ）
-        let Some(inserted) = inserted else {
-            self.refuse_retyping(if put_cursor == PutCursor::Past {
-                &['j', '0']
-            } else {
-                &[]
-            });
-            return;
-        };
         self.start_retyping();
         self.replay(|vim, replay| {
             let line = replay.cursor_line();
@@ -281,7 +274,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードの `Ctrl-R .`（`how` は入れ方）: 最後に入力したものを `cursor` から入力し直し（打ったものとして
     /// `.` に残る）、入れたあとのカーソルを返す。`Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は `i` も打ってから入力し直し、
-    /// Insert モードを抜ける（Neovim と同じ）
+    /// Insert モードを抜ける（Neovim 0.12 までと同じ。0.13 は Insert モードのまま、入れたものの最後の文字の前に
+    /// いる。台帳の違い）
     pub(super) fn retype_inserted(&mut self, how: RegisterInsert, cursor: usize) -> usize {
         let Some(inserted) = self.vim.memory.last_inserted.clone() else {
             self.notify(Notice::NoInsertedText);

@@ -243,18 +243,20 @@ pub enum Skip {
     /// 失敗したコマンド（鳴らすもの）のすぐあとの `gc`（`t(gcc`。Visual の `gc` も）。Neovim の `gc` は割り当て
     /// （マッピング）で、失敗したコマンドが先読みして置き換えた `gc` を捨てる（`beep_flush`）
     MappingAfterFailure,
-    /// テキストが空のとき（すべての行を消したあと）に行を消す・変える（`dd` `cc` `S`）。Neovim は行のないバッファと
-    /// して何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を 1 つ消したとして `"1` に入れる。
-    /// そこへ行単位の Visual の `p` `P` で何も貼らないか空の行を 1 つだけ貼ると、Neovim は空の行を 1 つ持つ
-    /// バッファになって改行を 1 つ書き、zz は空のテキストのままで何も書かない。文字単位の Visual の `p` `P` で行を
-    /// 貼ると、Neovim は貼ったあとの終わりの空の行を消し、zz は残す
+    /// テキストが空のとき（すべての行を消したあと）か空の 1 行だけのときに行を消す・変える（`dd` `cc` `S`）。
+    /// Neovim は行のないバッファとして何も消さず、番号のレジスタをずらさない（`op_delete` の `ML_EMPTY`）。zz は空の行を
+    /// 1 つ消したとして `"1` に入れる。空の 1 行だけのテキストの `dd` は、Neovim は保存すると改行を 1 つ書き、zz は
+    /// 何も書かない。そこへ行単位の Visual の `p` `P` で何も貼らないか空の行を 1 つだけ貼ると、Neovim は空の行を
+    /// 1 つ持つバッファになって改行を 1 つ書き、zz は空のテキストのままで何も書かない。空の 1 行に行を貼ると、Neovim は
+    /// 貼った行の後ろに空の行を残し、zz は残さない。文字単位の Visual の `p` `P` で行を貼ると、Neovim は貼ったあとの
+    /// 終わりの空の行を消し、zz は残す
     EmptyText,
     /// Insert モードの `Ctrl-R` で打ったように入れた改行を含む入力を、`.` か `".`（`".p`、Insert モードの
     /// `Ctrl-R .`）で繰り返す。zz は入った文字（改行のあとの自動の字下げも）をそのまま入れ、Neovim は打った文字を
     /// 打ち直す（改行のたびに、そこでの字下げを入れ、カーソルの後ろの空白を消す）
     LineBreakRetyped,
-    /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る。Neovim は選択を
-    /// 消してから失敗し、zz は選択を残す
+    /// Visual モードで、空のレジスタ（何も取らなかったヤンクのあとも）か `"_` を `p` `P` で貼る（まだ何も入力して
+    /// いない `".` を行単位の選択に貼るのも）。Neovim は選択を消してから失敗し、zz は選択を残す
     EmptyRegisterVisualPut,
     /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリスト）へ、`'a` `` `a ``
     /// `''`（バッククォート 2 つも）`Ctrl-O` `Ctrl-I` で動く。Neovim は印を行に合わせて動かし、zz は動かさない。
@@ -577,12 +579,12 @@ pub const NOTES: &[Note] = &[
         Row::key_in('P', Places::NO_OPERATOR),
     ]),
     differs(
-        &["v\"ap", "v\"_p"],
+        &["v\"ap", "v\"_p", "V\".p"],
         crate::text!(
-            "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing"
+            "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing. `\".` with nothing typed yet deletes a linewise selection and then fails with E29"
         ),
         crate::text!(
-            "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing"
+            "Keeps the selection and its text, reports E353 (E29 for `\".`) and fails (stopping a macro). With `\"_` it does nothing"
         ),
         skipped(Skip::EmptyRegisterVisualPut),
         crate::text!(
@@ -861,6 +863,18 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::unbound("Ctrl-R", INSERT)]),
     differs(
+        &["A<C-r><C-o>."],
+        crate::text!(
+            "In Insert mode, `Ctrl-R Ctrl-O .` and `Ctrl-R Ctrl-P .` type the last insert again and stay in Insert mode before its last character (after `ixy<Esc>` on c of `abc d`, `A<C-r><C-o>.z<Esc>` makes it `abxyc dxzy`)"
+        ),
+        crate::text!(
+            "Types `i` and then the last insert, and leaves Insert mode (the same keys make it `abxyc dixy`)"
+        ),
+        NOT_GENERATED,
+        RARELY_USED,
+    )
+    .on(&[Row::unbound("Ctrl-R", INSERT)]),
+    differs(
         &["t(gcc"],
         crate::text!(
             "`gc` right after a command that fails does nothing: `gc` is a mapping, and a failed command (`t(` on a line without `(`) throws away the keys it has already read ahead (`t(gcc` leaves the line as it is)"
@@ -871,15 +885,15 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::after(G, 'c')]),
     differs(
-        &["ddS<C-r>1", "ddV\"_P", "ddvp"],
+        &["ddS<C-r>1", "ddV\"_P", "ddvp", "yyDVp"],
         crate::text!(
-            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`)"
+            "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there leaves it (saving writes one line break), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)"
         ),
         crate::text!(
-            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`"
+            "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only"
         ),
         skipped(Skip::EmptyText),
-        crate::text!("Rarely met. Gives the same result as long as the text has a line"),
+        crate::text!("Rarely met. Gives the same result unless the text has no line or only one empty line"),
     )
     .on(&[Row::unbound("\"1-\"9", NORMAL_VISUAL)]),
     differs(

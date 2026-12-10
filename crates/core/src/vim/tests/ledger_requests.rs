@@ -1463,8 +1463,8 @@ fn dot_register_puts_retype_the_last_insert() {
 
 /// Visual モードの `".p`: 文字単位・矩形の選択は `c` で変えて入力し直す（`".P` も消したものをレジスタに入れ、
 /// `.` はその `c`）。行単位の選択は行を消して空の行を置き、そこに入力し直して（回数の分だけ行を分けて）、その行の
-/// 頭へ（`".gp` は次の行へ。`.` は中の入力）。入力したものがなければ、文字単位は選んだまま、行単位は空の行を
-/// 置いたまま（`".gp` は、文字単位なら `l` で選択を広げ、行単位なら `j0`。どれも Neovim と同じ）
+/// 頭へ（`".gp` は次の行へ。`.` は中の入力）。入力したものがなければ、文字単位は選んだまま（`".gp` は `l` で選択を
+/// 広げる。どれも Neovim と同じ。行単位は台帳の違い）
 #[test]
 fn dot_register_puts_over_a_selection_retype_too() {
     check(&[
@@ -1496,16 +1496,13 @@ fn dot_register_puts_over_a_selection_retype_too() {
         ("ab|c d\nef\ngh", "ixy<Esc>jV\".p..", "abxyc d\nxx|yyxy\ngh"),
         ("ab|c d\nef\ngh", "ixy<Esc>jV\".pu", "abxyc d\ne|f\ngh"),
         ("ab|c d", "v\".pd", "ab| d"),
-        ("ab|c d\nef", "V\".pZ<Esc>", "|\nef"),
         ("-7 |bar", "vf\"\".gp<Esc>", "-7 b|ar"),
         ("  ok|!)", "<C-v>Fofbh\".gp<Esc>", "  |ok!)"),
-        ("fo|o.bar\n\"q", "V$gE\".gp<Esc>", "\n|\"q"),
         ("    , ok!|)", "r-Vis\".P<Esc>", "|-"),
     ]);
 }
 
-/// Insert モードの `Ctrl-R .`: 最後に入力したものを打ち直す（`.` は打ち直したものを入れる）。`Ctrl-R Ctrl-O .` は
-/// `i` も打ってから入力し直し、Insert モードを抜ける（Neovim の `stuff_inserted` と同じ）
+/// Insert モードの `Ctrl-R .`: 最後に入力したものを打ち直す（`.` は打ち直したものを入れる）
 #[test]
 fn insert_ctrl_r_dot_retypes_the_last_insert() {
     check(&[
@@ -1513,8 +1510,6 @@ fn insert_ctrl_r_dot_retypes_the_last_insert() {
         ("ab|c d", "ixy<Esc>A<C-r>.<Esc>.", "abxyc dxyx|y"),
         ("ab|c d", "ixy<Esc>i<C-r>.<C-r>.<Esc>.", "abxxyxxyx|yyyc d"),
         ("ab|c d", "ia<C-r>\"b<Esc>A<C-r>.<Esc>", "abaRbc daR|b"),
-        ("ab|c d", "ix<Esc>A<C-r><C-o>.<Esc>", "abxc di|x"),
-        ("ab|c d", "ix<Esc>A<C-r><C-p>.<Esc>", "abxc di|x"),
         ("ab|c d", "ixy<Esc>qaA<C-r>.<Esc>q@a", "abxyc dxyx|y"),
         ("ab|c d", "A<C-r>.<Esc>", "abc |d"),
     ]);

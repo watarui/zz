@@ -977,6 +977,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert で `Ctrl-O .` を打つと、この Insert に入る前の変更を繰り返す",
     ),
     (
+        "In Insert mode, `Ctrl-R Ctrl-O .` and `Ctrl-R Ctrl-P .` type the last insert again and stay in Insert mode before its last character (after `ixy<Esc>` on c of `abc d`, `A<C-r><C-o>.z<Esc>` makes it `abxyc dxzy`)",
+        "Insert モードの `Ctrl-R Ctrl-O .` `Ctrl-R Ctrl-P .` は、最後の入力を打ち直し、Insert モードのまま、その最後の文字の前にいる（`abc d` の c で `ixy<Esc>` のあと、`A<C-r><C-o>.z<Esc>` は `abxyc dxzy` にする）",
+    ),
+    (
         "In Insert mode, `^ Ctrl-D` deletes all the indent of the line and gives it back on the next line (for a label in code)",
         "Insert モードの `^ Ctrl-D` は、行の字下げをすべて消し、次の行で字下げを戻す（コードのラベルのため）",
     ),
@@ -1173,8 +1177,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "カーソルの後ろの空白を残す（次の行は空白 2 つと `bar`）。Markdown の箇条書きの行は別",
     ),
     (
-        "Keeps the selection and its text, reports E353 and fails (stopping a macro). With `\"_` it does nothing",
-        "選択とその文字列を残し、E353 を知らせて失敗する（マクロは止まる）。`\"_` なら何もしない",
+        "Keeps the selection and its text, reports E353 (E29 for `\".`) and fails (stopping a macro). With `\"_` it does nothing",
+        "選択とその文字列を残し、E353（`\".` なら E29）を知らせて失敗する（マクロは止まる）。`\"_` なら何もしない",
     ),
     ("Key", "キー"),
     ("Key Guide", "キーガイド"),
@@ -1782,8 +1786,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Quit zz", "zz を終了"),
     ("Quoted string", "引用符の中"),
     (
-        "Rarely met. Gives the same result as long as the text has a line",
-        "めったに出会わない。テキストに行があれば同じ結果になる",
+        "Rarely met. Gives the same result unless the text has no line or only one empty line",
+        "めったに出会わない。テキストに行がないか、空の行が 1 つだけのときのほかは同じ結果になる",
     ),
     (
         "Rarely met. To go on, zz would have to bring its copy of the undo history up to the text after every key of the outer macro. Stopping never changes the wrong place",
@@ -2539,8 +2543,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表表示にはフォーカスのある入力欄がなく、エディタのショートカットがそのままでは効かない",
     ),
     (
-        "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`",
-        "テキストにはいつも行があるので、そこでの `S` は空の行を `\"1` に入れる（同じキーは空の行を入れる）。`ddV\"_P` のあとはテキストが空のままで、保存しても何も書かない。`ddvp` のあとは `ab` の後ろに空の最後の行が残る",
+        "The text always has a line, so `S` there puts the empty line into `\"1` (the same keys put an empty line). After `ddV\"_P` the text stays empty and saving writes nothing; after `ddvp` an empty last line stays after `ab`. `dd` on one empty line leaves an empty text (saving writes nothing), and the same `yyDVp` gives `ab` only",
+        "テキストにはいつも行があるので、そこでの `S` は空の行を `\"1` に入れる（同じキーは空の行を入れる）。`ddV\"_P` のあとはテキストが空のままで、保存しても何も書かない。`ddvp` のあとは `ab` の後ろに空の最後の行が残る。空の行 1 つだけの `dd` はテキストを空にし（保存しても何も書かない）、同じ `yyDVp` は `ab` だけになる",
     ),
     (
         "The text changed while waiting, so the result was not applied",
@@ -2679,6 +2683,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Typed quickly, back to Normal",
         "続けて打つと Normal に戻る",
     ),
+    (
+        "Types `i` and then the last insert, and leaves Insert mode (the same keys make it `abxyc dixy`)",
+        "`i` を打ってから最後の入力を打ち、Insert モードを抜ける（同じキーは `abxyc dixy` にする）",
+    ),
     ("Undo", "取り消す"),
     ("Undo / redo", "取り消す / やり直す"),
     (
@@ -2742,8 +2750,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Visual", "Visual"),
     ("Visual Block", "Visual Block"),
     (
-        "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing",
-        "空のレジスタ（まだ何も入れていない・空の行の `Y` のように何も取らなかったヤンクのあと）を Visual の `p` `P` で貼ると、選択を消してから E353 で失敗する。`\"_` なら選択を消して何も貼らない",
+        "Visual `p` `P` with an empty register (nothing put in it yet, or an empty yank such as `Y` on an empty line) deletes the selection and then fails with E353. With `\"_` it deletes the selection and puts nothing. `\".` with nothing typed yet deletes a linewise selection and then fails with E29",
+        "空のレジスタ（まだ何も入れていない・空の行の `Y` のように何も取らなかったヤンクのあと）を Visual の `p` `P` で貼ると、選択を消してから E353 で失敗する。`\"_` なら選択を消して何も貼らない。まだ何も入力していない `\".` は、行単位の選択なら行を消してから E29 で失敗する",
     ),
     (
         "Visual mode ends whenever `gt` or `gT` is typed in it, even when the tab stays the same. When the tab changes, it is the same as in Neovim (Normal mode when you come back, and `gv` selects the same text again)",
@@ -2767,8 +2775,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "矩形（`Ctrl-V`）が全角の文字にかかると、列を見た目の幅で数え（全角は 2 列）、半分だけかかった文字は空白に割る（`abcde` の b から下の `テスト` の ス までを `<C-v>jld` で消すと、`ae` と、空白と ト が残る）",
     ),
     (
-        "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`)",
-        "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）。そこでの Visual の `p` `P` は、終わりに残る空の行を消す: 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行が 1 つ残り、保存すると改行を 1 つ書く（`ab` で `ddV\"_P`）。文字単位の選択に行を貼ると、貼った行の後ろに空の行が残らない（`ab` で `ddvp` は、空の行と `ab`）",
+        "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there leaves it (saving writes one line break), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)",
+        "すべての行を消すとテキストに行がなくなり、そこでの `dd` `cc` `S` はレジスタを変えない（1 行の `ab` で `ddS<C-r>1` は `ab` を戻す）。そこでの Visual の `p` `P` は、終わりに残る空の行を消す: 行単位の選択に何も貼らないか空の行を 1 つだけ貼ると空の行が 1 つ残り、保存すると改行を 1 つ書く（`ab` で `ddV\"_P`）。文字単位の選択に行を貼ると、貼った行の後ろに空の行が残らない（`ab` で `ddvp` は、空の行と `ab`）。テキストが空の行 1 つだけなら、そこでの `dd` はその行を残し（保存すると改行を 1 つ書く）、Visual の `p` で行を貼ると、貼った行の後ろに空の行が残る（`ab` で `yyDVp` は、`ab` と空の行）",
     ),
     (
         "When the file was changed elsewhere (by another app) after it was read, `:w` and `:wa` warn that it has changed and ask whether to write anyway (y/n). `:wq` always writes, so it asks even when there are no changes to save",
