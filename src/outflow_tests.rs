@@ -71,32 +71,26 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     (
         "session/store.rs",
         "File::options",
-        4,
-        "持ち主の錠（session.lock。空で、名前は決まった文字）・持ち分の錠と、タブの本文のファイル（書き出し・写し）。一覧に無いタブの本文は書かないので、機微なタブの本文は入らない",
+        2,
+        "持ち主の錠（session.lock。空で、名前は決まった文字）と、タブの本文のファイル（持ち主のときだけ書く）。一覧に無いタブの本文は書かないので、機微なタブの本文は入らない",
     ),
     (
         "session/store.rs",
         "fs::rename",
         4,
-        "session.json の置き換え・読めなかったものの退避・持ち分を移す。中身は書いたもののまま",
-    ),
-    (
-        "session/store.rs",
-        "hard_link",
-        1,
-        "本文のファイルを別の名前でも指す（中身は書いたもののまま）",
+        "session.json の置き換えと、session.broken/ への退避（戻せなかった本文 1 つ・読めなかったときのほかの持ち分のフォルダ。フォルダごと、だめなら 1 つずつ）。中身は書いたもののままで、機微なタブの本文は入らない（機微になる前に書いた分は残る）",
     ),
     (
         "session/store/cleanup.rs",
         "OpenOptions",
         1,
-        "退避したファイルの時刻を今にする（中身は書かない）",
+        "退避したファイル（session.json.broken・session.broken/ の中）の時刻を今にする（中身は書かない）",
     ),
     (
         "session.rs",
         "fs::rename",
         1,
-        "読めなかった session.json の退避。機微なタブは書かないので入らない（機微になる前に書いた分は残る）",
+        "読めなかった session.json を隣の session.json.broken へ退避（持ち主のときだけ読むので、持ち主のときだけ）。機微なタブは書かないので入らない（機微になる前に書いた分は残る）",
     ),
     (
         "recent_store.rs",
