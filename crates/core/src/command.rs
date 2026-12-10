@@ -108,6 +108,9 @@ command_ids! {
     FormatJson => "edit.format_json",
     CompactJson => "edit.compact_json",
     RevertChange => "edit.revert_change",
+    // 固定長のレコードの項目の入力欄
+    EditRecordField => "records.edit_field",
+    CancelRecordFieldEdit => "records.cancel_field_edit",
     // 表示の切り替え
     ToggleSoftWrap => "edit.toggle_soft_wrap",
     ToggleLineNumbers => "edit.toggle_line_numbers",

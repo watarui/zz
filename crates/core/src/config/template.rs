@@ -110,6 +110,7 @@ d = "diff.compare_with_head"     # Compare with the last commit
 k = "zz.show_keys"               # Keys
 m = "markdown.toggle_preview"    # Markdown Preview
 "?" = "key_guide.toggle"         # Key guide
+e = "records.edit_field"         # Edit the field under the cursor (fixed-width records)
 " " = "palette.search_everywhere"  # Search Everywhere (files and commands)
 "##;
 

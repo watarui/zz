@@ -397,6 +397,33 @@ impl RecordsView {
             .test_support();
         Some(item.into_any_element())
     }
+
+    /// レコードのバーの中身を `content` に差し替えて描く（項目の入力欄を開いている間。見張っていなければ `None`）。
+    /// 入れ物（名前・高さ・縁・地の色）は [`Self::render_bar`] と同じにする（差し替えても本文の高さが動かない）
+    pub(super) fn render_bar_with(
+        &self,
+        content: impl IntoElement,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let Watching::On { .. } = &self.state else {
+            return None;
+        };
+        let theme = cx.theme();
+        let bar = h_flex()
+            .id(BAR_ID)
+            .h(px(24.))
+            .flex_none()
+            .px_3()
+            .gap_4()
+            .text_xs()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.status_bar)
+            .text_color(theme.muted_foreground)
+            .child(content)
+            .test_support();
+        Some(bar.into_any_element())
+    }
 }
 
 /// 今の配色の長さの印の色（赤紫。配色の明るい / 暗いで選ぶ）
@@ -536,7 +563,7 @@ fn place_text(place: &ReadoutPlace, language: UiLanguage) -> (String, bool) {
 }
 
 /// 項目の種類・名前・桁（1 桁の項目は桁を 1 つだけ）
-fn field_message(kind: &str, name: &str, columns: ColumnSpan) -> Message {
+pub(super) fn field_message(kind: &str, name: &str, columns: ColumnSpan) -> Message {
     if columns.len() == 1 {
         zz_core::message!("{} › {} · col {} (1)", kind, name, columns.at())
     } else {

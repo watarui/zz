@@ -112,6 +112,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "最後の改行は最後の行の終わりの印で、その後ろには何も描かない: `a` `b` の 2 行が改行で終わるファイルは、1 行目と 2 行目だけを見せる",
     ),
     (
+        "A line break does not fit in a field",
+        "改行は項目に入らない",
+    ),
+    (
         "A macro keeps the arrow keys pressed in Insert mode (recording `ixy<Left>z<Esc>` into register a and playing it on `abc` gives `xzyabc`)",
         "マクロは Insert モードで押した矢印キーも残す（`ixy<Left>z<Esc>` をレジスタ a に記録して `abc` で再生すると `xzyabc`）",
     ),
@@ -323,6 +327,22 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "閉じていない \" があるため表では編集できません（テキスト表示で直してください）",
     ),
     (
+        "Cannot edit the field here: it has a control character",
+        "この項目は入力欄で直せません: 制御文字があります",
+    ),
+    (
+        "Cannot edit the field: a character crosses its edge",
+        "項目を直せません: 項目の端をまたぐ字があります",
+    ),
+    (
+        "Cannot edit the field: the line has a character that is not in {}",
+        "項目を直せません: 行に {} にない字があります",
+    ),
+    (
+        "Cannot edit the field: the line is too short",
+        "項目を直せません: 行が項目の終わりまで届きません",
+    ),
+    (
         "Cannot edit: the tab is read-only",
         "読み取り専用のため編集できません",
     ),
@@ -497,6 +517,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Close tab", "タブを閉じる"),
     ("Close tab without saving", "保存せずにタブを閉じる"),
     ("Close the Find Bar", "検索バーを閉じる"),
+    (
+        "Close the Record Field Input",
+        "レコードの項目の入力欄を閉じる",
+    ),
     ("Close the Sort Bar", "並べ替えバーを閉じる"),
     ("Close the Vim Command Line", "Vim のコマンドラインを閉じる"),
     (
@@ -720,6 +744,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ジャンプリストはタブごとにある。`Ctrl-O` `Ctrl-I` はこのタブのファイルの中の位置だけをたどり、タブを切り替えない",
     ),
     ("Edit", "編集"),
+    ("Edit Record Field", "レコードの項目を直す"),
     ("Edit the cell from its end", "セルを末尾から書き始める"),
     ("Edit the cell from its start", "セルを先頭から書き始める"),
     (
@@ -767,6 +792,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Ex commands", "Ex コマンド"),
     ("Ex commands in the table", "表の Ex コマンド"),
+    (
+        "Field edit cancelled: the text changed",
+        "本文が変わったので、項目の入力をやめました",
+    ),
     ("File", "ファイル"),
     (
         "Files changed elsewhere were not saved (:wa! to overwrite): {}",
@@ -1402,6 +1431,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
+    ("No field here", "ここに項目はありません"),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
     (
@@ -1416,6 +1446,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No.", "番号"),
     ("Normal", "Normal"),
     ("Normal / Visual", "Normal / Visual"),
+    (
+        "Not a fixed-width records tab",
+        "固定長のレコードのタブではありません",
+    ),
     (
         "Not a problem when you set a mark and soon jump back. Moving them with edits needs a way to fix up the marks on every change",
         "印を付けてすぐ戻る使い方なら困らない。編集に合わせて動かすには、変更のたびに印を直す仕組みが要る",
@@ -1709,6 +1743,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Record a macro (again to stop recording)",
         "マクロを記録する（もう一度で記録をやめる）",
     ),
+    ("Record field input", "レコードの項目の入力欄"),
     (
         "Record length in bytes ({})",
         "レコードの長さ（{} でのバイト数）",
@@ -2934,6 +2969,12 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} cells", "{} セル"),
     ("{} characters", "{} 文字"),
     ("{} fewer rows", "{} fewer rows"),
+    ("{} is not in {}", "{} は {} にない"),
+    ("{} left", "残り {}"),
+    (
+        "{} left, but the pad takes {}",
+        "残り {}（埋める字は {} 桁）",
+    ),
     ("{} lines, 1 character", "{} 行、1 文字"),
     ("{} lines, {} characters", "{} 行、{} 文字"),
     ("{} matches", "{} 件"),
@@ -2951,6 +2992,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} must be true or false",
         "{} は true / false を指定してください",
     ),
+    ("{} over", "{} 桁はみ出す"),
     ("{} replaced", "{} 件置換しました"),
     ("{} rows", "{} 行"),
     ("{} rows yanked", "{} rows yanked"),

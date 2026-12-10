@@ -70,6 +70,7 @@ use crate::actions::{
     ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
     UseThisRowAsHeader,
 };
+use crate::actions::{CancelRecordFieldEdit, EditRecordField};
 
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::tabs::TabId;
@@ -604,6 +605,9 @@ const TABLE: &[Option<&str>] = &[Some(TABLE_CONTEXT)];
 const PREVIEW: &[Option<&str>] = &[Some(PREVIEW_CONTEXT)];
 const FILTER: &[Option<&str>] = &[Some(FILTER_CONTEXT)];
 const SORT: &[Option<&str>] = &[Some(SORT_CONTEXT)];
+/// 固定長のレコードの項目の入力欄（`RECORD_FIELD_CONTEXT` の中の入力欄。入力欄が字下げを戻すのに割り当てる
+/// `Ctrl-[` より先に受ける）
+const RECORD_FIELD: &[Option<&str>] = &[Some("RecordFieldEdit > Input")];
 
 /// 表の操作をパレットで探すときに一致させる語
 const TABLE_KEYWORDS: &[&str] = &["csv tsv table grid"];
@@ -712,7 +716,7 @@ pub fn leader(config: &AppConfig) -> Leader {
 /// 文脈の、キーの台帳での呼び名（英語の `zz_core::text!`）。文脈なしを含めば `None`（どこでも）。
 /// 表で使う文脈の組は、どれもここに名前がある（テストで見張る）
 pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
-    let names: [(&[Option<&str>], &'static str); 9] = [
+    let names: [(&[Option<&str>], &'static str); 10] = [
         (INPUT_ONLY, zz_core::text!("Text fields")),
         (LISTS, zz_core::text!("Lists")),
         (FIND_FIELDS, zz_core::text!("Find Bar fields")),
@@ -722,6 +726,7 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
         (PREVIEW, zz_core::text!("Markdown preview")),
         (FILTER, zz_core::text!("Filter Bar")),
         (SORT, zz_core::text!("Sort Bar")),
+        (RECORD_FIELD, zz_core::text!("Record field input")),
     ];
     if contexts.contains(&None) {
         return None;
@@ -1297,6 +1302,18 @@ pub fn commands() -> Vec<CommandRow> {
             zz_core::text!("Revert This Change"),
             &["undo discard restore hunk git checkout reset"],
         ),
+        // 固定長のレコードの項目の入力欄（パレットと `<Leader>e` から開く。キーは付けない）。取りやめは入力欄の中の
+        // Escape（Vim のコマンドラインと同じ形）
+        command(CommandId::EditRecordField, EditRecordField).palette(
+            PaletteGroup::Document,
+            "records: edit field",
+            zz_core::text!("Edit Record Field"),
+            &["fixed width column value"],
+        ),
+        command(CommandId::CancelRecordFieldEdit, CancelRecordFieldEdit)
+            .key_in(RECORD_FIELD, Exact("escape"))
+            .key_in(RECORD_FIELD, Exact("ctrl-["))
+            .about(zz_core::text!("Close the Record Field Input")),
         // MARK: 表示の切り替え（パレットからは、Action ではなくタブの付帯情報に渡す）
         command(CommandId::ToggleSoftWrap, ToggleSoftWrap)
             .key(ViewToggle("w"))

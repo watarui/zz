@@ -17,6 +17,7 @@ mod cursor;
 mod edit_history;
 mod ex_commands;
 mod external_change;
+mod field_edit;
 mod find_bar;
 mod find_bar_tab;
 mod git_menu;

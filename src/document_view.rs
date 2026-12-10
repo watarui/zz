@@ -47,6 +47,7 @@ mod edit_history;
 mod editor;
 mod ex_effects;
 mod external_change;
+mod field_edit;
 mod find_bar;
 mod focus;
 mod git_menu;
@@ -105,15 +106,18 @@ use gpui_kit::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use zz_core::app::change_marks::ChangeMarksEvent;
+use zz_core::app::document::Verdict;
 use zz_core::app::document::{
     Access, Changes, CloseCheck, DiskStamp, Document, DocumentEvent, Location, Snapshot,
 };
+use zz_core::app::field_edit::{EditRefusal, FieldEditEffect, FieldEditEvent, FieldEditNotice};
 use zz_core::app::find::FindEvent;
 use zz_core::config::{AppConfig, KeyStyle};
 use zz_core::encoding::DecodedFile;
 use zz_core::pattern::Direction;
 use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
+use crate::actions::EditRecordField;
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
 use crate::highlight::{ColumnColors, FieldTints};
 use crate::host::Host;
@@ -241,6 +245,8 @@ pub struct DocumentView {
     change_marks: ChangeMarksView,
     /// 固定長のレコードの言語のタブで、本文の下に出すレコードのバー
     records: records::RecordsView,
+    /// 固定長のレコードの項目の入力欄（開いている間は、レコードのバーの中身になる）
+    field_edit: field_edit::FieldEditView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
     /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
@@ -421,6 +427,7 @@ impl DocumentView {
                 cx,
             ),
             records: records::RecordsView::new(state.clone(), cx),
+            field_edit: field_edit::FieldEditView::new(window, cx),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),
             notices: Notices::default(),
@@ -536,6 +543,9 @@ impl DocumentView {
         self.change_marks
             .send(ChangeMarksEvent::TextChanged { len }, &self.document, cx);
         self.records.text_changed(cx);
+        if self.field_edit.is_open() {
+            self.send_field_edit(FieldEditEvent::TextChanged, window, cx);
+        }
     }
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）
@@ -831,6 +841,7 @@ impl DocumentView {
             || composing(command_line.focus_handle(cx), command_line.is_composing())
             || self.find.is_composing(window, cx)
             || self.table_is_composing(window, cx)
+            || self.field_edit.is_composing(window, cx)
     }
 
     /// 折り返しているか
@@ -860,7 +871,9 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        let records_bar = self.records.render_bar(self.shown_cursor(cx), cx);
+        let records_bar = self
+            .render_field_edit_bar(cx)
+            .or_else(|| self.records.render_bar(self.shown_cursor(cx), cx));
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
         let body_area = v_flex()
@@ -976,6 +989,7 @@ impl DocumentView {
             .on_command(cx.listener(Self::format_json))
             .on_command(cx.listener(Self::compact_json))
             .on_command(cx.listener(Self::revert_change))
+            .on_command(cx.listener(Self::open_field_edit))
             // 変更箇所の印の右クリックのメニュー（押した印の行を値に持つので、コマンドの表の外）
             .on_action(cx.listener(Self::open_diff_here))
             .on_action(cx.listener(Self::revert_change_here))
@@ -986,5 +1000,142 @@ impl DocumentView {
             .on_command(cx.listener(Self::toggle_read_only))
             .on_command(cx.listener(Self::toggle_preview))
             .on_command(cx.listener(Self::toggle_key_guide))
+    }
+}
+
+/// 固定長のレコードの項目の入力欄（`field_edit`）の入口と、返った依頼（`FieldEditEffect`）の解釈器
+impl DocumentView {
+    /// コマンド: カーソル（描いているカーソル）の項目の入力欄を開く。もう開いていれば、入力欄にフォーカスを置き直す。
+    /// レコードの言語のテキストで、読み取り専用・プレビューの間は開かずに知らせる（レコードでなければ、そう知らせる）
+    fn open_field_edit(
+        &mut self,
+        _: &EditRecordField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.field_edit.is_open() {
+            self.field_edit.focus(window, cx);
+            return;
+        }
+        let records =
+            self.document.language().records().is_some() && matches!(self.body, Body::Text);
+        if records && self.admit_edit(cx) == Verdict::Block {
+            return;
+        }
+        let cursor = self.shown_cursor(cx);
+        self.send_field_edit(FieldEditEvent::Open { cursor }, window, cx);
+    }
+
+    /// 項目の入力欄に起きたことを渡し、返った依頼を順に当てる。読むのはエディタコンポーネントの Rope（全文を写さない）
+    fn send_field_edit(
+        &mut self,
+        event: FieldEditEvent<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language = self.document.language().clone();
+        let layout = language
+            .records()
+            .filter(|_| matches!(self.body, Body::Text));
+        let effects = self.field_edit.handle(
+            event,
+            &language,
+            layout,
+            &RopeText(self.editor.read(cx).text()),
+        );
+        let reason = field_edit::close_reason(event, &effects);
+        for effect in effects {
+            match effect {
+                FieldEditEffect::OpenInput { value } => {
+                    if self.field_edit.show(&value, window, cx) {
+                        log::debug!("records.field_edit_opened");
+                    } else {
+                        // 入力欄が字を落とした（Core が制御文字のある値を先に断るので、ふつうは起きない）。確定すると
+                        // 値が変わるので開かない
+                        self.send_field_edit(FieldEditEvent::Cancelled, window, cx);
+                        self.notify_field_edit(FieldEditNotice::Refused(
+                            EditRefusal::ControlCharacter,
+                        ));
+                    }
+                }
+                FieldEditEffect::Replace { range, text } => {
+                    self.commit_field_edit(range, &text, window, cx);
+                }
+                FieldEditEffect::CloseInput => {
+                    // 入力欄にフォーカスがあるときだけ本文へ戻す（ほかを押してフォーカスが外れたなら、そこに置いたまま）
+                    let focused = self.field_edit.has_focus(window, cx);
+                    self.field_edit.clear(window, cx);
+                    if focused {
+                        self.sync_focus(window, cx);
+                    }
+                    log::debug!("records.field_edit_closed reason={reason}");
+                }
+                FieldEditEffect::Notify(notice) => self.notify_field_edit(notice),
+            }
+        }
+        cx.notify();
+    }
+
+    /// 項目の入力欄の知らせを出す。開けなかったわけは、決まった語でログにも書く
+    fn notify_field_edit(&mut self, notice: FieldEditNotice) {
+        if let Some(reason) = field_edit::refusal_reason(notice) {
+            log::debug!("records.field_edit_refused reason={reason}");
+        }
+        self.show_notice(Shown::info(&field_edit::notice_message(notice)));
+    }
+
+    /// 確定した値で項目の範囲を置き換え（元に戻す 1 段。Insert モードで打っている途中なら、打った分と別の段）、
+    /// カーソルを項目の頭に置く。置き方は JSON の整形のあとと同じ（Vim のキーで動かしているなら、Vim に置ける所へ
+    /// 直してもらう。Visual モードは抜ける）。読み取り専用・プレビューなら当てない（知らせるのは `change_text`）
+    fn commit_field_edit(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start = range.start;
+        let change = editor::TextChange::Replace { range, text };
+        if self.change_text_outside_vim(change, window, cx) == Verdict::Block {
+            return;
+        }
+        let mut cursor = start;
+        let vim_places = !self.typing_directly() && !self.shows_table();
+        if vim_places {
+            cursor = self
+                .vim
+                .machine
+                .off_trailing_line(&RopeText(self.editor.read(cx).text()), cursor);
+        }
+        self.place_cursor(cursor, cx);
+        if vim_places {
+            self.send_to_vim(Event::SelectionChanged, window, cx);
+        }
+        self.reveal_cursor(cx);
+        log::debug!("records.field_edit_committed");
+    }
+
+    /// 開いている項目の入力欄を、言語の定義が開いたときと違う（読み直した・替えた）か、本文がテキストでなくなったら
+    /// 閉じる（付帯情報に起きたことのたびに呼ばれる）
+    fn close_stale_field_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .field_edit
+            .left_behind(self.document.language(), &self.body)
+        {
+            self.send_field_edit(FieldEditEvent::LayoutChanged, window, cx);
+        }
+    }
+
+    /// テストが読む、項目の入力欄を開いていて、入力欄にフォーカスがあるか
+    #[cfg(test)]
+    pub fn field_edit_focused(&self, window: &Window, cx: &App) -> bool {
+        self.field_edit.is_open() && self.field_edit.has_focus(window, cx)
+    }
+
+    /// 項目の入力欄を開いていれば、レコードのバーの中身を入力欄に差し替えたバー
+    fn render_field_edit_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let layout = self.document.language().records();
+        let content = self.field_edit.render_bar(layout, cx)?;
+        self.records.render_bar_with(content, cx)
     }
 }

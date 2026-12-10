@@ -454,6 +454,7 @@ impl DocumentView {
         let change_strip = self.change_marks.has_strip();
         self.records
             .place(self.document.language(), &self.body, change_strip, cx);
+        self.close_stale_field_edit(window, cx);
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

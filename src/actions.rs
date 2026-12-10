@@ -142,6 +142,11 @@ gpui_kit::actions!(
         // 変更箇所の印（`document_view::change_marks`）
         /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
         RevertChange,
+        // 固定長のレコードの項目の入力欄（`document_view::field_edit`）
+        /// カーソルの項目の値を、桁を保って直す入力欄を開く
+        EditRecordField,
+        /// 項目の入力欄を、何も変えずに閉じる（`Escape`）
+        CancelRecordFieldEdit,
         // Vim のコマンドライン（`document_view::command_line`）
         /// コマンドラインを閉じる（`Escape`）
         CancelCommandLine,
@@ -213,6 +218,9 @@ pub const FILTER_CONTEXT: &str = "TableFilter";
 
 /// 表の並べ替えの入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
 pub const SORT_CONTEXT: &str = "TableSort";
+
+/// 固定長のレコードの項目の入力欄のキーの文脈（`Escape` で何も変えずに閉じる）
+pub const RECORD_FIELD_CONTEXT: &str = "RecordFieldEdit";
 
 /// タブバーのスタイルを選ぶ（タブの右クリックメニューの項目ごとにスタイルを持つ。このウインドウの間だけ）
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]

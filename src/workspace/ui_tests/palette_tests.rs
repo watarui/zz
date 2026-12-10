@@ -844,3 +844,47 @@ fn a_chosen_theme_is_named_only_when_it_is_bundled(cx: &mut TestAppContext) {
         "{user:#?}"
     );
 }
+
+/// 固定長のレコードの項目の入力欄は、パレットから開いても入力欄にフォーカスが残る（パレットがタブへフォーカスを
+/// 戻したあとに開くので、開いた直後にフォーカスが外れて閉じることはない）。打って Enter で確定できる
+#[gpui_kit::test]
+fn the_record_field_input_opened_from_the_palette_keeps_the_focus(cx: &mut TestAppContext) {
+    use zz_core::app::document::DocumentEvent;
+    use zz_core::cli::Position;
+    use zz_core::syntax::{LanguageDefinition, Languages};
+
+    let mut languages = Languages::builtin();
+    languages.add(
+        LanguageDefinition::parse(
+            "name = \"Sample Records\"\nextensions = [\"smp\"]\n\n[records]\nwidth = 8\n\
+             encoding = \"UTF-8\"\n\n\
+             [[records.kind]]\nname = \"Detail\"\nwhen = [{ at = 1, len = 2, is = [\"02\"] }]\n\
+             fields = [{ name = \"Amount\", at = 3, len = 6, align = \"right\", pad = \"0\" }]\n",
+        )
+        .unwrap(),
+    );
+    let language = languages.by_name("Sample Records").unwrap();
+    let host = Arc::new(MemoryHost::default());
+    let session = session(vec![untitled(1, "02000012\n")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let view = workspace.read_with(cx, |workspace, _| workspace.selected_document().cloned());
+    let view = view.expect("a document tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.send_document(DocumentEvent::SetLanguage(language), window, cx);
+            view.go_to_position(Position { line: 1, column: 5 }, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    run_from_palette(cx, "edit record field");
+    assert!(!palette_open(&workspace, cx));
+    render(cx);
+    assert!(cx.update(|window, cx| view.read(cx).field_edit_focused(window, cx)));
+    input(cx, "3");
+    press(cx, "enter");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("02000123\n")
+    );
+    assert!(!cx.update(|window, cx| view.read(cx).field_edit_focused(window, cx)));
+}
