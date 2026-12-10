@@ -32,6 +32,59 @@ fn requests_of(editor: &mut HeadlessEditor<StringText>, keys: &str) -> Vec<VimEf
     requests
 }
 
+/// キーを順に押し、押すたびにだれが受けたかを返す。`<Esc>` `<CR>` `<BS>` `<Del>` `<Home>` `<End>` `<Up>` `<Down>`
+/// `<Left>` `<Right>` `<F2>` と、Ctrl の付いた文字（`<C-w>`）は 1 つのキー
+fn keys(editor: &mut HeadlessEditor<StringText>, keys: &str) -> Vec<Taken> {
+    let mut taken = Vec::new();
+    let mut rest = keys;
+    while let Some(first) = rest.chars().next() {
+        let special = rest
+            .strip_prefix('<')
+            .and_then(|after| after.split_once('>'))
+            .and_then(|(name, after)| Some((special_key(name)?, after)));
+        let ((key, modifier), after) = special.unwrap_or((
+            (Key::Char(first), Modifier::None),
+            &rest[first.len_utf8()..],
+        ));
+        taken.push(
+            editor
+                .press(KeyInput {
+                    key,
+                    modifier,
+                    at: Millis(0),
+                })
+                .taken,
+        );
+        rest = after;
+    }
+    taken
+}
+
+fn special_key(name: &str) -> Option<(Key, Modifier)> {
+    if let Some(ch) = name.strip_prefix("C-") {
+        let mut chars = ch.chars();
+        return match (chars.next(), chars.next()) {
+            (Some(ch), None) => Some((Key::Char(ch), Modifier::Control)),
+            _ => None,
+        };
+    }
+    let key = match name {
+        "Esc" => Key::Escape,
+        "CR" => Key::Enter,
+        "BS" => Key::Backspace,
+        "Del" => Key::Delete,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "Up" => Key::Up,
+        "Down" => Key::Down,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
+        "F2" => Key::F2,
+        _ => return None,
+    };
+    Some((key, Modifier::None))
+}
+
 /// 当てなかった依頼は、並んだ順にそのまま返す（知らせも文面にせず `Notify` のまま）
 #[test]
 fn requests_not_applied_come_back_in_order() {
@@ -179,6 +232,58 @@ fn changed_settings_take_effect_from_the_next_key() {
     });
     requests_of(&mut editor, ">>");
     assert_eq!(editor.text.as_str(), "  a");
+}
+
+/// Insert モードの上下の矢印は、1 行上・下の同じ見た目の列にかかる字の前へ動く（全角は 2 列、タブは字下げの幅の
+/// 倍数の列まで。行が短ければ行末）。最初の行の上・最後の行の下へは動かない。テキストと抜けたあとのカーソルは
+/// Neovim（`shiftwidth=4 tabstop=4`）で打ったものと同じ
+#[test]
+fn insert_up_and_down_keep_the_display_column() {
+    for (text, typed, expected, cursor) in [
+        ("abc\nxyz", "lia<Down>b<Esc>", "aabc\nxybz", 7),
+        ("abc\nxyz", "jlia<Up>b<Esc>", "abbc\nxayz", 2),
+        ("abc\nxyz", "ia<Up>b<Esc>", "ababc\nxyz", 1),
+        ("abc\nxyz", "jia<Down>b<Esc>", "abc\nabxyz", 5),
+        ("a\tb\n0123456789", "A<Down>X<Esc>", "a\tb\n01234X56789", 9),
+        ("あいう\nabcdef", "lla<Down>X<Esc>", "あいう\nabcdefX", 16),
+        ("abcdef\nあいう", "lla<Down>X<Esc>", "abcdef\nあXいう", 10),
+        ("abcdef\n\tx", "lla<Down>X<Esc>", "abcdef\nX\tx", 7),
+        ("abcdef\n\tx", "llla<Down>X<Esc>", "abcdef\n\tXx", 8),
+        ("x\ty\n0123456789", "la<Down>X<Esc>", "x\ty\n0123X456789", 8),
+        ("ab\n\nxy", "a<Down>X<Esc>", "ab\nX\nxy", 3),
+    ] {
+        let mut editor = editor(text);
+        keys(&mut editor, typed);
+        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+    }
+}
+
+/// Insert モードの上下の矢印で動いたら、元に戻す段も `.` で繰り返す入力も、動く前と後で分かれる（Neovim と同じ）。
+/// 動けなかったら分けない
+#[test]
+fn insert_up_and_down_cut_the_undo_step_and_the_repeat() {
+    let mut undo = editor("abc\nxyz");
+    keys(&mut undo, "lia<Down>b<Esc>u");
+    assert_eq!(undo.text.as_str(), "aabc\nxyz");
+    assert_eq!(undo.selection, 7..7);
+    let mut repeat = editor("abc\nxyz");
+    keys(&mut repeat, "lia<Down>b<Esc>j0.");
+    assert_eq!(repeat.text.as_str(), "aabc\nbxybz");
+    assert_eq!(repeat.selection, 5..5);
+    let mut stayed = editor("abc\nxyz");
+    assert_eq!(
+        keys(&mut stayed, "ia<Up>b<Esc>u"),
+        [
+            Taken::Vim,
+            Taken::Editor,
+            Taken::Editor,
+            Taken::Editor,
+            Taken::Vim,
+            Taken::Vim
+        ]
+    );
+    assert_eq!(stayed.text.as_str(), "abc\nxyz");
 }
 
 /// タブの幅を `tab_width` で数える（幅 8 なら、行頭のタブのあと 3 文字目で段が切れる）

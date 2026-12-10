@@ -14,7 +14,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::UndoGroups;
-use super::text::{VimText, grapheme_width};
+use super::text::{DisplayColumn, VimText, grapheme_width};
 use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
     VimEffect, VimUse, Wrap,
@@ -82,7 +82,7 @@ pub struct Pressed {
 pub enum Taken {
     /// Vim が受けた
     Vim,
-    /// Vim は受けず、エディタの打鍵として当てた（文字・左右の矢印・Enter・Backspace）
+    /// Vim は受けず、エディタの打鍵として当てた（文字・矢印・Enter・Backspace）
     Editor,
     /// コマンドラインの入力欄が受けた
     CommandLine,
@@ -211,7 +211,7 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.vim.set_settings(settings);
     }
 
-    /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・左右の矢印・Enter・
+    /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Enter・
     /// Backspace は、エディタの打鍵として当てる
     pub fn press(&mut self, input: KeyInput) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
@@ -268,6 +268,25 @@ impl<T: EditableText> HeadlessEditor<T> {
                 } else {
                     text.next(at).min(self.text.len())
                 };
+                self.move_while_typing(at, to, requests, uses);
+            }
+            // エディタの上下の矢印（Insert モード）: 1 行上・下の、今の見た目の列（全角は 2 列、タブは字下げの幅の
+            // 倍数の列まで）にかかる字の前へ動く。行が短ければ行末。最初の行の上・最後の行の下へは動かない。
+            // 保ちたい列は覚えない（続けて押すと、短い行で列が縮む）
+            Key::Up | Key::Down => {
+                let text = VimText::new(&self.text);
+                let at = self.selection.start;
+                let line = text.line(at);
+                let target = if key == Key::Up {
+                    line.checked_sub(1)
+                } else {
+                    Some(line + 1).filter(|&next| next <= text.raw_last_line())
+                };
+                let to = target.map_or(at, |target| {
+                    let tab_width = self.vim.settings.shift_width.get();
+                    let column = text.display_column(at, tab_width);
+                    text.display_offset(target, DisplayColumn::At(column), tab_width)
+                });
                 self.move_while_typing(at, to, requests, uses);
             }
             Key::Enter => self.enter(),
