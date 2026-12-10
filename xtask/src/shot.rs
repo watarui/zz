@@ -351,7 +351,9 @@ pub fn run_scene(
         .spawn()
         .map_err(|error| format!("{}: {error}", binary.display()))?;
     let limit = Duration::from_secs(scene.timeout_secs) + STARTUP_ALLOWANCE;
-    let (status, peak_kib) = wait_with_limit(child, limit)?;
+    let waited = wait_with_limit(child, limit);
+    keep_log(temp, out);
+    let (status, peak_kib) = waited.map_err(|error| format!("{error} (see {})", out.display()))?;
     let result = fs::read_to_string(out.join("result.txt")).unwrap_or_default();
     let summary = result
         .lines()
@@ -376,6 +378,33 @@ pub fn run_scene(
             peak_kib,
         },
     })
+}
+
+/// zz がログを書くフォルダ（`HOME` からの相対。macOS・Linux。場面を流すときは `XDG_DATA_HOME` を渡さないので、
+/// Linux も `HOME` の下）
+const LOG_DIRS: [&str; 2] = [
+    "Library/Application Support/zz/logs",
+    ".local/share/zz/logs",
+];
+
+/// 場面の再生が出力のフォルダ `out` へログを写さずに終わった（時間切れで止めた・途中で落ちた）とき、一時フォルダ
+/// `temp`（zz の `HOME`）のログ `zz.log` を `out` へ写す。一時フォルダはこのあと消すので、写さないと止まったわけの
+/// 手がかりが残らない。再生が写したログがあれば何もしない
+fn keep_log(temp: &Path, out: &Path) {
+    let kept = out.join("zz.log");
+    if kept.exists() {
+        return;
+    }
+    for dir in LOG_DIRS {
+        let log = temp.join(dir).join("zz.log");
+        if !log.is_file() {
+            continue;
+        }
+        if let Err(error) = fs::copy(&log, &kept) {
+            eprintln!("xtask: {}: {error}", log.display());
+        }
+        return;
+    }
 }
 
 /// 子が終わるのを待つ。上限を過ぎたら止める。見直すたびに子の最大メモリーを読み、最後に読めた値も返す
@@ -481,6 +510,35 @@ fn remove_dir(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 再生がログを写さずに終わったときは、一時フォルダのログを出力のフォルダへ写す（写したログがあれば残す）
+    #[test]
+    fn the_log_is_kept_when_the_player_did_not_copy_it() {
+        let base =
+            std::env::temp_dir().join(format!("zz-shot-keep-log-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for (dir, text) in [(LOG_DIRS[0], "mac"), (LOG_DIRS[1], "linux")] {
+            let temp = base.join(text).join("home");
+            let out = base.join(text).join("out");
+            fs::create_dir_all(temp.join(dir)).unwrap();
+            fs::create_dir_all(&out).unwrap();
+            fs::write(temp.join(dir).join("zz.log"), text).unwrap();
+            keep_log(&temp, &out);
+            assert_eq!(fs::read_to_string(out.join("zz.log")).unwrap(), text);
+            fs::write(out.join("zz.log"), "copied by the player").unwrap();
+            keep_log(&temp, &out);
+            assert_eq!(
+                fs::read_to_string(out.join("zz.log")).unwrap(),
+                "copied by the player"
+            );
+        }
+        // ログがなければ何もしない
+        let out = base.join("none").join("out");
+        fs::create_dir_all(&out).unwrap();
+        keep_log(&base.join("none").join("home"), &out);
+        assert!(!out.join("zz.log").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn options() {
