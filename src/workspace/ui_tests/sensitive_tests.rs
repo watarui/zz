@@ -1145,6 +1145,64 @@ fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
     })
 }
 
+/// 戻したタブ（保存していない本文つき）の 1 行目が、前のセッションのあとで足した機微な定義（`first_line`）に
+/// 当たれば、機微なタブになり、言語を選び直しても替えない（パスだけで引き直すと当たらない）。セッションにも残さない
+#[gpui_kit::test]
+fn a_restored_tab_whose_first_line_matches_a_sensitive_definition_is_sensitive(
+    cx: &mut TestAppContext,
+) {
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(
+            "name = \"Sample Secret Head\"\nfirst_line = '^ZZHEAD'\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    let host = Arc::new(MemoryHost::default().with_file("/s/notes.txt", "ZZHEAD saved\n"));
+    let mut notes = file(2, "/s/notes.txt");
+    notes.text = Some("ZZHEAD unsaved\n".into());
+    let (workspace, cx) = open(
+        cx,
+        &host,
+        Some(session(vec![untitled(1, "memo"), notes], 1)),
+    );
+    act(cx, SelectTab2);
+    assert!(selected_is_sensitive(&workspace, cx));
+    choose(
+        &workspace,
+        cx,
+        &language(definition("Sample Open", "zzopen", false)),
+    );
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert_eq!(
+        document_notice(&workspace, cx).as_deref(),
+        Some("Cannot change the language: the file matches a sensitive definition")
+    );
+    wait_for_persist(cx);
+    assert_eq!(session_tabs(&host).0, [1]);
+}
+
+/// 開いているファイルの 1 行目が、あとから足した機微な定義（`first_line`）に当たれば、設定を読み直したときに
+/// 機微なタブになる（パスだけで引き直すと当たらない）。定義の名前と 1 行目は、ほかのテストに当たらないもの
+#[gpui_kit::test]
+fn an_open_tab_whose_first_line_matches_a_definition_added_later_becomes_sensitive(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/late.txt", "ZZLATEHEAD x\n"));
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/late.txt");
+    assert!(!selected_is_sensitive(&workspace, cx));
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(
+            "name = \"Sample Late Head\"\nfirst_line = '^ZZLATEHEAD'\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    host.write_config("");
+    super::reload_settings(cx);
+    assert!(selected_is_sensitive(&workspace, cx));
+    assert!(guard(&workspace, cx));
+}
+
 /// ファイルが機微な定義に当たるタブは、言語のメニューで機微でない言語を選んでも替えず、替えられないと知らせる
 /// （セッションにも最近使ったファイルにも出ないまま）。戻したタブ（前のセッションのあとで定義に `sensitive` を
 /// 足した）も、開いたタブも同じ。手で機微な言語を選んだだけのタブは、選び直せば守りが外れる

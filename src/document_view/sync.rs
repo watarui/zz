@@ -5,18 +5,20 @@
 //! 大きいテキストに折り返しを入れるときだけは、先に知らせを描き、折り返しは次の次のフレームで入れる
 //! （[`DocumentView::wrap_after_notice`]）。
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use zz_core::app::change_marks::{ChangeMarksEvent, FileKind};
 use zz_core::app::document::{
     Access, Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight,
 };
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
+use zz_core::text::{TextSource as _, line_end};
 
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
 use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors, FieldTints};
+use crate::rope_text::RopeText;
 
 /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
 pub(super) struct Applied {
@@ -112,6 +114,17 @@ impl Applied {
 }
 
 impl DocumentView {
+    /// ファイルの言語を、今の言語の一覧で、パスと今のテキストの 1 行目から引き直す（無題のタブは `None`）。
+    /// パスだけで引き直すと、中身（1 行目）で機微な定義に当たるファイルが当たらないため（[`DocumentEvent::Redetected`]）
+    pub(super) fn detected_now(&self, cx: &App) -> Option<Language> {
+        let path = self.document.path()?;
+        let text = RopeText(self.editor.read(cx).text());
+        Some(crate::languages::detect(
+            path,
+            &text.slice(0..line_end(&text, 0)),
+        ))
+    }
+
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
     /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,14 +142,10 @@ impl DocumentView {
         if let Some(language) = languages.by_name(self.document.language().name()) {
             self.send_document(DocumentEvent::DefinitionReloaded(language), window, cx);
         }
-        // パスから言語を引き直して渡す: 機微な定義に当たるようになったなら、今の言語によらずその言語にする（定義を
-        // 読めない間に開いたタブも機微にする）。当たるかは、言語を選び直せるかにも使う。機微でない言語に当たる
-        // ときは、手で選んだ言語を残す（Core が決める）
-        let detected = self
-            .document
-            .path()
-            .map(|path| languages.detect_path(&crate::paths::for_detection(path)));
-        if let Some(detected) = detected {
+        // パスと今の 1 行目から言語を引き直して渡す: 機微な定義に当たるようになったなら、今の言語によらずその言語に
+        // する（定義を読めない間に開いたタブも機微にする）。当たるかは、言語を選び直せるかにも使う。機微でない言語に
+        // 当たるときは、手で選んだ言語を残す（Core が決める）
+        if let Some(detected) = self.detected_now(cx) {
             self.send_document(DocumentEvent::Redetected(detected), window, cx);
         }
         // 列の色（`theme.csv_palette`）が変わったかもしれない

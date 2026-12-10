@@ -3514,6 +3514,37 @@ fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language() {
     }
 }
 
+/// 読み直した中身が機微な定義に当たれば、手で選んだ言語によらず機微な言語にし、言語を選び直しても替えない。
+/// 機微でない言語に当たるときは、手で選んだ言語を保つ
+#[test]
+fn reading_content_that_matches_a_sensitive_definition_wins_over_a_chosen_language() {
+    let head = sample_language("Sample Secret Head", true, "first_line = '^ZZHEAD'\n");
+    let markdown = Languages::builtin().by_name("Markdown").unwrap();
+    let plain = Languages::builtin().plain();
+    let reloaded_as = |language: &Language| DocumentEvent::Loaded {
+        path: PathBuf::from("/tmp/a.txt").into(),
+        document: loaded("ZZHEAD x\n", TextEncoding::Utf8, LineEnding::Lf),
+        language: language.clone(),
+        detected_before: plain.clone(),
+        disk: None,
+        reading: ASKED,
+    };
+    let mut document = Document::from_file(
+        PathBuf::from("/tmp/a.txt"),
+        &loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
+        plain.clone(),
+        None,
+    );
+    document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
+    document.handle(reloaded_as(&plain), &config());
+    assert_eq!(document.language(), &markdown);
+    document.handle(reloaded_as(&head), &config());
+    assert_eq!(document.language(), &head);
+    assert!(document.is_sensitive());
+    let effects = document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
+    assert!(kept_notice(&effects));
+}
+
 /// ファイルが機微な定義に当たるタブの守りは、保存・読み直し・Shell の引き直しで当たれば付き、そのあと機微でない
 /// 名前で保存し直しても・読み直しで機微でない言語になっても・引き直した言語が機微でなくても外れない（タブは機微の
 /// ままなので）。外れるのは、定義から `sensitive` を外して今の言語が機微でなくなったときだけ。言語を替える別の

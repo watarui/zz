@@ -1520,13 +1520,15 @@ impl Document {
     }
 
     /// 読んだあとの言語: 今の言語がファイルの名前と読む前の中身から決めたもの（`detected_before`）なら、読んだ
-    /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ
+    /// 中身から決めたもの（`detected`）にする。違えば（言語のメニューで選んだ）今の言語を保つ。ただし読んだ中身が
+    /// 機微な定義に当たれば、今の言語によらずそれにする（[`Language::overridden_by_sensitive`]。機微が勝つ）
     fn language_after_reading(&self, detected: Language, detected_before: &Language) -> Language {
         if self.language == *detected_before {
-            detected
-        } else {
-            self.language.clone()
+            return detected;
         }
+        self.language
+            .overridden_by_sensitive(&detected)
+            .unwrap_or_else(|| self.language.clone())
     }
 
     /// タブに戻った（[`DocumentEvent::Returned`]）: ほかで書き換えられていて、その書き換えにまだ応じていなければ
