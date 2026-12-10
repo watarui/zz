@@ -18,7 +18,6 @@ use crate::text::TextSource;
 use crate::text::history::SavedLines;
 use crate::vim::effect::{Notice, VimEffect};
 use crate::vim::state::{Mode, Operator, Visual, VisualKind};
-use crate::vim::text::DisplayColumn;
 
 use super::Step;
 use super::format::FormatCursor;
@@ -140,63 +139,16 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.toggle_comments(first, last, start);
     }
 
-    /// オペレータのあとの `Ctrl-V` で矩形にした `gc{motion}`（`gc Ctrl-V j`）: 動く前と動いた先を角にした矩形の行に
-    /// 当てる。Neovim の `g@` は矩形の右下の角を範囲の終わり（`']`）にして、包含でないモーション（排他的・行単位）
-    /// なら 1 文字戻す（`$` のあとは角が行末の後ろなので同じ行に残る）。そのため、
-    ///
-    /// - 何行かの矩形で、右の端が最後の行の 1 文字目（か空の行）にかかるだけなら、最後の行には当てない
-    /// - 1 行の中の 1 文字だけの矩形（`gc Ctrl-V G` で同じ所に着いた）は何もしない。テキストの先頭でだけ当てる
-    ///   （戻せないので）
+    /// オペレータのあとの `Ctrl-V` で矩形にした `gc{motion}`（`gc Ctrl-V j`）: 動く前と動いた先を角にした矩形の
+    /// どの行にも当てる（1 行の中の 1 文字だけの矩形でも）
     pub(super) fn comment_block(&mut self, from: usize, to: usize, kind: MotionKind) {
-        let line = self.text.line_range(self.text.line(to));
-        let inclusive = kind == MotionKind::Inclusive
-            || (kind == MotionKind::Exclusive && to == line.end && to > line.start);
         let (to, _) = self.forced(to, kind, VisualKind::Char);
-        let backs_up = !inclusive && self.vim.memory.desired_column != Some(DisplayColumn::End);
-        let top = self.text.line(from.min(to));
-        let bottom = self.text.line(from.max(to));
-        if backs_up && top == bottom && from == to && from > 0 {
-            self.clear_pending();
-            self.vim.memory.desired_column = None;
-            if let Some(recording) = &mut self.vim.memory.recording {
-                recording.operated = true;
-            }
-            return;
-        }
-        let last = if backs_up && top < bottom && self.block_ends_in_first_char(bottom, from, to) {
-            bottom - 1
-        } else {
-            bottom
-        };
         let visual = Visual {
             kind: VisualKind::Block,
             anchor: from,
             head: to,
         };
-        self.comment_selection(visual, last);
-    }
-
-    /// `from` と `to` を角にした矩形の右の端が、`bottom` 行の 1 文字目（空の行なら行末）にかかるか（Neovim の
-    /// `coladvance` は、Visual の間は行末の後ろにも置ける）
-    fn block_ends_in_first_char(&self, bottom: usize, from: usize, to: usize) -> bool {
-        let tab_width = self.tab_width();
-        // 文字の右の端の見た目の列
-        let right_edge = |at: usize| {
-            if at < self.text.line_range(self.text.line(at)).end {
-                self.text
-                    .display_column(self.text.next(at), tab_width)
-                    .saturating_sub(1)
-            } else {
-                self.text.display_column(at, tab_width)
-            }
-        };
-        let right = right_edge(from).max(right_edge(to));
-        let range = self.text.line_range(bottom);
-        range.is_empty()
-            || right
-                < self
-                    .text
-                    .display_column(self.text.next(range.start), tab_width)
+        self.comment_selection(visual, self.text.line(visual.upper()));
     }
 
     /// オペレータのあとの `gc`: カーソルの行を含むコメントの行のかたまりを行単位で選んで、オペレータを当てる

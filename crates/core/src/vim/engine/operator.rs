@@ -208,21 +208,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             force => force,
         };
         match force {
-            // `gc` は矩形の行に当てる（どの行までかは `comment_block`）
+            // `gc` は矩形の行に当てる（`comment_block`）
             Some(VisualKind::Block) if operator == Operator::Comment => {
                 self.comment_block(from, to, kind);
                 None
             }
-            // 動かない排他的・行単位のモーション（`d Ctrl-V gc` で、カーソルの行がコメントでない・最初の空白でない
-            // 文字の上の `d Ctrl-V d` `d Ctrl-V _`）は、矩形にしても範囲が空: `d` `c` は何も消さない（Neovim は
-            // 行単位のモーションも排他的に数える。`oap->empty`）
-            Some(VisualKind::Block)
-                if matches!(kind, MotionKind::Exclusive | MotionKind::Linewise)
-                    && from == to
-                    && matches!(operator, Operator::Delete | Operator::Change) =>
-            {
-                Some((to, MotionKind::Exclusive, false))
-            }
+            // 動かないモーション（最初の空白でない文字の上の `d Ctrl-V d` など）も、カーソルの 1 文字の矩形
             Some(VisualKind::Block) => {
                 let (to, _) = self.forced(to, kind, VisualKind::Char);
                 self.clear_pending();

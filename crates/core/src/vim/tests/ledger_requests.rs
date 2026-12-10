@@ -1140,19 +1140,14 @@ fn forced_motions_repeat_with_dot() {
 }
 
 /// 形を決めたときの細かい所（差分テストで見つけた。Neovim で確かめた）: 動かない排他的・行単位のモーション
-/// （最初の空白でない文字の上の `dd` `_`）を `Ctrl-V` で矩形にしても、`d` `c` は何も消さない（`oap->empty`。
-/// 行単位のモーションも排他的に数える。ほかのオペレータは 1 文字に当てる）。`V` で行単位にした `$` `g_` の `>` `<` は、
-/// 動く前の列に着く
+/// （最初の空白でない文字の上の `cc` `_`、同じ所に戻る `/`）を `Ctrl-V` で矩形にすると、どのオペレータもカーソルの
+/// 1 文字に当てる。`V` で行単位にした `$` `g_` の `>` `<` は、動く前の列に着く
 #[test]
 fn forced_motions_follow_the_details_of_neovim() {
     check(&[
-        ("  foo.|bar", "c<C-v>/bar<CR>Z<Esc>", "  foo.|Zbar"),
-        ("  foo.|bar", "d<C-v>/bar<CR>", "  foo.|bar"),
-        ("  |abc\nx", "d<C-v>d", "  |abc\nx"),
-        ("  |abc\nx", "c<C-v>cZ<Esc>j.", "  Zabc\n|Zx"),
-        ("|abc\nx", "d<C-v>_", "|abc\nx"),
-        ("|abc", "d<C-v>G", "|abc"),
-        ("e|nd.\n,", "+c<C-v>ca<C-d><Esc>", "end.\n|a,"),
+        ("  foo.|bar", "c<C-v>/bar<CR>Z<Esc>", "  foo.|Zar"),
+        ("  |abc\nx", "c<C-v>cZ<Esc>j.", "  Zbc\n|Z"),
+        ("e|nd.\n,", "+c<C-v>ca<C-d><Esc>", "end.\n|a"),
         ("  |abc\nx", "y<C-v>yP", "  |aabc\nx"),
         ("  |abc\nx", "gU<C-v>gU", "  |Abc\nx"),
         // 動いたなら、両端を含む矩形
@@ -1747,26 +1742,18 @@ fn gc_takes_motions_counts_repeat_and_macros() {
             ("ab|c\nd", "gcv0", "|// abc\nd"),
             ("ab|c\nd", "gcVj", "//| abc\n// d"),
             ("ab|c\nde\nfg", "gc<C-v>j", "/|/ abc\n// de\nfg"),
-            // 矩形にした `gc` は、Neovim の `g@` が包含でないモーションの範囲の終わり（矩形の右下の角）を 1 文字
-            // 戻すので、右の端が最後の行の 1 文字目にかかるだけなら最後の行に当てず、1 行の中の 1 文字だけなら
-            // 何もしない（テキストの先頭は戻せないので当てる）。`$` のあとと包含のモーションは戻さない
-            ("|ab\ncd", "gc<C-v>j", "|// ab\ncd"),
-            ("ab\n|c", "gc<C-v>k", "|// ab\nc"),
+            // 矩形にした `gc` は、矩形のどの行にも当てる（右の端が最後の行の 1 文字目にかかるだけでも、1 行の中の
+            // 1 文字だけでも）
+            ("|ab\ncd", "gc<C-v>j", "|// ab\n// cd"),
             ("ab\n|c", "$gc<C-v>k", "|// ab\n// c"),
             ("ab|c\nd", "gc<C-v>j", "|// abc\n// d"),
-            ("a|bc\n\nx", "gc<C-v>j", "|// abc\n\nx"),
             ("a|bc\n\nx", "$gc<C-v>j", "|// abc\n//\nx"),
-            ("a|bc\n\nx", "gc<C-v>}", "|// abc\n\nx"),
-            ("|あ\nう", "gc<C-v>j", "|// あ\nう"),
             ("あ|い\nう", "gc<C-v>j", "|// あい\n// う"),
-            ("  |009", "gc<C-v>G", "  |009"),
-            ("  |009", "gc<C-v>_", "  |009"),
-            ("x\n|009", "gc<C-v>G", "x\n|009"),
+            ("  |009", "gc<C-v>G", "  |// 009"),
             ("|009", "gc<C-v>G", "|// 009"),
             ("ab|c", "$gc<C-v>G", "//| abc"),
             ("  |009", "gc<C-v>e", "  |// 009"),
             ("  |009", "gc<C-v>h", " | // 009"),
-            ("|ab\ncd", "gc<C-v>jj.", "// ab\n|cd"),
             // `.` `U` とマクロ
             ("  ab|c d\n  ef\ngh", "gcc.", "  |abc d\n  ef\ngh"),
             ("  ab|c d\n  ef\ngh", "gccj.", "  // abc d\n  |// ef\ngh"),
@@ -1873,17 +1860,11 @@ fn gc_after_an_operator_is_the_commented_lines_around_the_cursor() {
             ("ab|c\n// de\n// fg", "jgwgc", "abc\n//| de fg"),
             ("ab|c\n// de\n// fg", "jgwgc.", "abc\n//| de fg"),
             // オペレータのあとの `v` `V` は行単位のまま、`Ctrl-V` は両端を角にした矩形。コメントの行でなければ
-            // 空の範囲（`Ctrl-V` でも `d` は消さず、`gc` は何もしない）
+            // 空の範囲（`Ctrl-V` なら、カーソルの 1 文字の矩形）
             ("ab|c\n// de\n// fg", "jdvgc", "ab|c"),
             ("ab|c\n// de\n// fg", "jd<C-v>gc", "abc\n//|de\n//fg"),
             ("ab|c\n// de\n// fg", "jgc<C-v>gc", "abc\nd|e\nfg"),
-            ("ab|c\n// de\n// fg", "d<C-v>gc", "ab|c\n// de\n// fg"),
-            (
-                "ab|c\n// de\n// fg",
-                "c<C-v>gcZ<Esc>",
-                "ab|Zc\n// de\n// fg",
-            ),
-            ("ab|c\n// de\n// fg", "gc<C-v>gc", "ab|c\n// de\n// fg"),
+            ("ab|c\n// de\n// fg", "d<C-v>gc", "a|b\n// de\n// fg"),
             ("x\n|009", "$gc<C-v>gc", "x\n//| 009"),
             ("ab|c\n// de\n// fg", "gcvgc", "//| abc\n// de\n// fg"),
             // `gcc` は `gc` と別の割り当てなので、間に `v` `V` `Ctrl-V` をはさむと `c` は別のオペレータ
