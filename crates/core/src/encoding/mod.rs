@@ -5,7 +5,9 @@ pub mod line_ending;
 pub mod permissions;
 pub mod text_encoding;
 
-pub use codec::{DecodeError, DecodedFile, EncodeError, decode, decode_as, encode};
+pub use codec::{
+    DecodeError, DecodedFile, EncodeError, EncodedChar, decode, decode_as, encode, encode_char,
+};
 pub use line_ending::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
     SaveLineEndings,

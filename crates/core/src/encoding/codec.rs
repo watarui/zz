@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use encoding_rs::{EUC_JP, Encoding, SHIFT_JIS};
+use encoding_rs::{EUC_JP, EncoderResult, Encoding, SHIFT_JIS};
 
 use crate::user_text::UserText;
 
@@ -155,6 +155,63 @@ pub fn encode<'a>(
     bytes.extend_from_slice(bom);
     bytes.extend_from_slice(&body);
     Ok(Cow::Owned(bytes))
+}
+
+/// 1 文字を符号化したバイト列（BOM は付けない）。どの文字コードでも 4 バイトまで
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncodedChar {
+    bytes: [u8; 4],
+    len: usize,
+}
+
+impl EncodedChar {
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.len).unwrap_or_default()
+    }
+}
+
+/// 1 文字を、その文字コードのバイト列にする（BOM は付けない）。表せなければ `None`。
+///
+/// [`encode`] と同じ変換を、文字ごとに写さずにする（固定長のレコードの桁をバイトで数えるとき、文字ごとの幅を
+/// 「全角は 2」のような決まりでなく、実際に符号化して求める）
+#[must_use]
+pub fn encode_char(character: char, encoding: TextEncoding) -> Option<EncodedChar> {
+    let mut bytes = [0; 4];
+    let len = match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => character.encode_utf8(&mut bytes).len(),
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            let mut units = [0; 2];
+            let mut len = 0;
+            for unit in character.encode_utf16(&mut units).iter() {
+                let pair = if encoding == TextEncoding::Utf16Le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                };
+                bytes.get_mut(len..len + 2)?.copy_from_slice(&pair);
+                len += 2;
+            }
+            len
+        }
+        TextEncoding::ShiftJis | TextEncoding::EucJp => {
+            let mut text = [0; 4];
+            let text = character.encode_utf8(&mut text);
+            // encoding_rs が 1 回に要る置き場は、入力の UTF-8 のバイト数 + 1 まで
+            // （`max_buffer_length_from_utf8_without_replacement`）なので、8 バイトで足りる。
+            // Shift_JIS・EUC-JP の 1 文字は 2 バイトまでなので、4 バイトを超えることもない
+            let mut written = [0; 8];
+            let (result, _, len) = legacy_codec(encoding)
+                .new_encoder()
+                .encode_from_utf8_without_replacement(text, &mut written, true);
+            if result != EncoderResult::InputEmpty {
+                return None;
+            }
+            bytes.get_mut(..len)?.copy_from_slice(written.get(..len)?);
+            len
+        }
+    };
+    Some(EncodedChar { bytes, len })
 }
 
 /// 頭の `bom` を除く（なければそのまま）。持っているバイト列は、その場で詰める（写さない）
@@ -487,6 +544,27 @@ mod tests {
         assert_eq!(
             decode(bytes),
             Ok(doc(text, TextEncoding::ShiftJis, LineEnding::Crlf))
+        );
+    }
+
+    /// 1 文字のバイト数は文字コードで違う: 半角カナは Shift_JIS で 1、EUC-JP で 2、UTF-8 で 3 バイト。
+    /// BOM は数えない
+    #[test]
+    fn one_char_takes_as_many_bytes_as_its_encoding_writes() {
+        let len = |character: char, encoding| {
+            encode_char(character, encoding).map(|one| one.as_bytes().len())
+        };
+        assert_eq!(len('ｱ', TextEncoding::ShiftJis), Some(1));
+        assert_eq!(len('ｱ', TextEncoding::EucJp), Some(2));
+        assert_eq!(len('ｱ', TextEncoding::Utf8), Some(3));
+        assert_eq!(len('漢', TextEncoding::ShiftJis), Some(2));
+        assert_eq!(len('a', TextEncoding::Utf8Bom), Some(1));
+        assert_eq!(len('a', TextEncoding::Utf16Le), Some(2));
+        assert_eq!(len('😀', TextEncoding::Utf16Be), Some(4));
+        assert_eq!(len('😀', TextEncoding::ShiftJis), None);
+        assert_eq!(
+            encode_char('漢', TextEncoding::ShiftJis).map(|one| one.as_bytes().to_vec()),
+            Some(vec![0x8A, 0xBF])
         );
     }
 
@@ -872,6 +950,27 @@ mod tests {
                     if let Ok(bytes) = encode(&text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf)) {
                         prop_assert_eq!(decode_as(bytes, encoding).unwrap().text, text.clone());
                     }
+                }
+            }
+
+            /// 1 文字ずつの符号化は、その 1 文字だけのテキストを書いたもの（BOM を除く）と 1 バイトも違わない。
+            /// 表せない文字も同じ
+            #[test]
+            fn encoding_one_char_gives_the_same_bytes_as_encoding_it_as_text(
+                character in prop_oneof![
+                    any::<char>(),
+                    proptest::char::range('\u{3000}', '\u{9FFF}'),
+                    proptest::char::range('\u{FF01}', '\u{FFEF}'),
+                    proptest::sample::select(vec!['\\', '~', '¥', '‾', '−', '①', '髙', '😀']),
+                ],
+            ) {
+                let text = character.to_string();
+                for encoding in TextEncoding::ALL {
+                    let whole = encode(&text, encoding, &SaveLineEndings::Uniform(LineEnding::Lf))
+                        .ok()
+                        .map(|bytes| bytes[encoding.byte_order_mark().len()..].to_vec());
+                    let one = encode_char(character, encoding).map(|one| one.as_bytes().to_vec());
+                    prop_assert_eq!(one, whole, "{:?}", encoding);
                 }
             }
 
