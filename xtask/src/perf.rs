@@ -19,7 +19,9 @@
 //! - 区切りは絵を撮る手順（`shot = "名前"`）。前の絵（か頭）のあとからその絵の前までの手順の時間の合計が、その名前の値。
 //!   ほかに、起動から最初の手順の前まで（`open`）と、最大メモリー（`rss_peak`。Linux）を取る（[`collect`]）
 //! - 周を回す（1 周目に全部の場面を順に、2 周目に…）。機械が一時的に込んでも、1 つの場面の全部の回がつぶれないように。
-//!   各回の前に、1 分の load が論理コアの半分を下回るまで待つ（最長 5 分。下がらなければ流して、その場面に印を付ける）
+//!   各回の前に、1 分の load が論理コアの半分を下回るまで待つ（最長 5 分。下がらなければ流して、その場面に印を付ける。
+//!   待つのは 1 つの表で合計 30 分まで。使い切ったら待たずに流し、込んでいれば印を付ける）
+//! - 止められた前の流しが残した一時フォルダ（大きい入力の写しが入る）は、次に流すときに消す
 //! - 基準より遅くなった値（戻り）の候補が出た場面は、その場面だけもう 1 度同じ回数を流し、合わせた値で判定し直す
 //! - 終了コード: 0 = 戻りなし／1 = 戻りあり／2 = 測れなかった（ビルドの失敗・場面が落ちた・基準がない・基準と比べられない）
 //!
@@ -39,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -79,9 +81,16 @@ const SELFTEST_SLOW_INPUT: &str = "log-8m.txt";
 /// `--smoke` で入力を縮める大きさ
 const SMOKE_BYTES: &str = "256k";
 
-/// load が下がるのを待つ上限と、見直す間
+/// load が下がるのを待つ上限（1 回の前に）と、見直す間
 const CALM_LIMIT: Duration = Duration::from_secs(300);
 const CALM_POLL: Duration = Duration::from_secs(5);
+
+/// 1 つの表を測るあいだに、load が下がるのを待つ合計の上限。使い切ったら、あとの回は待たずに流す（込んでいれば
+/// 印は付ける）。込んだままの機械で、場面の数 × 回数 × [`CALM_LIMIT`] 待ち続けないように
+const CALM_BUDGET: Duration = Duration::from_mins(30);
+
+/// 1 回流すときの、zz の一時フォルダ（`HOME`）の名前の頭。後ろに xtask のプロセスの番号を付ける
+const APP_TEMP_PREFIX: &str = "zz-perf-app-";
 
 /// 何をするか
 #[derive(Debug, PartialEq, Eq)]
@@ -296,6 +305,8 @@ struct Measured {
     rounds: Vec<Round>,
     /// 場面ごとの、遅い手順のログの行（`perf.slow`）の数（最後に流した回）
     slow: BTreeMap<String, u64>,
+    /// load が下がるのを待った合計（[`CALM_BUDGET`] まで）
+    waited: Duration,
 }
 
 impl Measured {
@@ -325,11 +336,15 @@ impl Runner {
                 if measured.failed_cases().contains(&case.name) {
                     continue;
                 }
-                let calm = wait_for_calm(if self.waits {
-                    CALM_LIMIT
-                } else {
-                    Duration::ZERO
-                });
+                let calm = wait_for_calm(wait_limit(self.waits, measured.waited));
+                let before = measured.waited;
+                measured.waited += calm.waited;
+                if before < CALM_BUDGET && measured.waited >= CALM_BUDGET {
+                    println!(
+                        "waited {} min for the load in all; the rest runs without waiting (marked when busy)",
+                        measured.waited.as_secs() / 60
+                    );
+                }
                 record.load_hundredths = record.load_hundredths.max(calm.load_hundredths);
                 record.waited_secs += calm.waited.as_secs();
                 if calm.crowded {
@@ -372,7 +387,7 @@ impl Runner {
     /// 場面を 1 回流して、取れた値と、遅い手順のログの行の数を返す
     fn run_once(&self, case: &Case) -> Result<(Vec<collect::Value>, u64), String> {
         let out = self.shots.join(&case.name);
-        let temp = std::env::temp_dir().join(format!("zz-perf-app-{}", std::process::id()));
+        let temp = std::env::temp_dir().join(format!("{APP_TEMP_PREFIX}{}", std::process::id()));
         let ran = shot::run_scene(
             &case.scene,
             &case.file,
@@ -448,6 +463,15 @@ fn wait_for_calm(limit: Duration) -> Calm {
     }
 }
 
+/// 次の回の前に、load が下がるのを待つ上限。待たない（`--no-wait`）か、合計の上限を使い切ったら 0
+fn wait_limit(waits: bool, waited: Duration) -> Duration {
+    if waits {
+        CALM_LIMIT.min(CALM_BUDGET.saturating_sub(waited))
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// 込んでいるとみなす 1 分の load（100 倍）: 論理コアの半分
 fn calm_threshold(cores: usize) -> u32 {
     u32::try_from(cores * 50).unwrap_or(u32::MAX)
@@ -461,6 +485,44 @@ fn calm_after(load: u32, threshold: u32, waited: Duration, limit: Duration) -> O
         waited,
         crowded: load >= threshold,
     })
+}
+
+/// 止められた前の `cargo xtask perf` が残した一時フォルダ（名前の頭が [`APP_TEMP_PREFIX`] で、番号のプロセスが
+/// もう動いていないもの）を `base` から消す。大きい入力の写しが入っているので、残すと一時フォルダの置き場を埋める
+/// （流し終えた回のフォルダは、そのたびに消している）
+fn remove_leftover_temps(base: &Path, own: u32, running: impl Fn(u32) -> bool) {
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(leftover_pid) else {
+            continue;
+        };
+        if pid == own || running(pid) {
+            continue;
+        }
+        let path = entry.path();
+        match fs::remove_dir_all(&path) {
+            Ok(()) => println!("removed {} (left by a stopped run)", path.display()),
+            Err(error) => eprintln!("xtask: {}: {error}", path.display()),
+        }
+    }
+}
+
+/// 一時フォルダの名前から、作った xtask のプロセスの番号を読む（`zz-perf-app-123` → 123）
+fn leftover_pid(name: &str) -> Option<u32> {
+    name.strip_prefix(APP_TEMP_PREFIX)?.parse().ok()
+}
+
+/// その番号のプロセスが動いているか（`ps -p`。調べられなければ、動いているとみなす = 消さない）
+fn running(pid: u32) -> bool {
+    Command::new("ps")
+        .args(["-p", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .is_none_or(|status| status.success())
 }
 
 /// 1 分の load（100 倍した整数）。Linux の `/proc/loadavg`。ほかの OS では `None`
@@ -578,6 +640,9 @@ fn append_history(path: &Path, text: &str) -> Result<(), String> {
 /// コマンドの入口。終了コードを返す
 pub fn run(args: &[String]) -> Result<u8, String> {
     let options = Options::parse(args)?;
+    if !matches!(options.mode, Mode::Compare(..)) {
+        remove_leftover_temps(&std::env::temp_dir(), std::process::id(), running);
+    }
     match &options.mode {
         Mode::Compare(now, baseline) => compare_files(now, baseline),
         Mode::Smoke => smoke(&options),
@@ -1474,6 +1539,58 @@ mod tests {
         let findings = table::compare(&baseline, &slowed, &loose).unwrap();
         assert_eq!(Summary::of(&findings).regressions, 1);
         assert_eq!(time_regressions(&findings), 0);
+    }
+
+    /// 待つ上限は 1 回ごとに [`CALM_LIMIT`] までで、合計が [`CALM_BUDGET`] に届いたら 0（待たずに流す）
+    #[test]
+    fn the_waits_for_the_load_add_up_to_a_budget() {
+        let minutes = Duration::from_mins;
+        assert_eq!(wait_limit(true, Duration::ZERO), CALM_LIMIT);
+        assert_eq!(wait_limit(true, minutes(27)), minutes(3));
+        assert_eq!(wait_limit(true, CALM_BUDGET), Duration::ZERO);
+        assert_eq!(wait_limit(true, minutes(90)), Duration::ZERO);
+        assert_eq!(wait_limit(false, Duration::ZERO), Duration::ZERO);
+    }
+
+    /// 止められた回が残した一時フォルダだけを消す（動いているプロセスの番号・自分の番号・ほかの名前は残す）
+    #[test]
+    fn leftover_temps_of_stopped_runs_are_removed() {
+        let base =
+            std::env::temp_dir().join(format!("zz-perf-leftover-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let names = [
+            "zz-perf-app-1",
+            "zz-perf-app-2",
+            "zz-perf-app-3",
+            "zz-perf-app-x",
+            "zz-perf-app-",
+            "other-4",
+        ];
+        for name in names {
+            fs::create_dir_all(base.join(name).join("work")).unwrap();
+        }
+        fs::write(base.join("zz-perf-app-1").join("work").join("big.txt"), "x").unwrap();
+        remove_leftover_temps(&base, 3, |pid| pid == 2);
+        let mut left: Vec<String> = fs::read_dir(&base)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "other-4",
+                "zz-perf-app-",
+                "zz-perf-app-2",
+                "zz-perf-app-3",
+                "zz-perf-app-x"
+            ]
+        );
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(leftover_pid("zz-perf-app-123"), Some(123));
+        assert_eq!(leftover_pid("zz-perf-app--1"), None);
+        // 自分のプロセスは動いている
+        assert!(running(std::process::id()));
     }
 
     /// 履歴は、なければ列の名前の行から作り、あれば終わりに足す
