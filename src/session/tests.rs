@@ -466,6 +466,113 @@ fn measure_session_save_after_typing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 起動のときのセッションの扱い（[`open`]）: ふつうの起動だけが持ち主になろうとし、持ち主と決まってから読む。
+/// 読めなければ知らせて空で始める。ほかの zz が持ち主なら、読まずに知らせを足してセッションなしの起動にする。
+/// 差分ビューアは錠もつかまない。前からの知らせは消さない
+#[test]
+fn only_a_normal_launch_that_holds_the_session_reads_it() {
+    /// 表の 1 行: 起動の種類・錠の答え・`session.json` が読めるか → 開いた起動の種類・戻したか・呼ばれた順・
+    /// 足された知らせ
+    struct Case {
+        launch: Launch,
+        holder: Holder,
+        readable: bool,
+        launched: Launch,
+        restored: bool,
+        calls: &'static [&'static str],
+        added: Vec<Message>,
+    }
+    let held = Message::new(
+        "Another zz is using the session, so the tabs in this window will not be kept.",
+    );
+    let earlier = Message::new("Cannot read the settings file");
+    let broken = || Broken {
+        kept: None,
+        reason: "bad".to_string(),
+    };
+    let saved = || Session {
+        tabs: vec![session_tab(Location::Untitled, Some("memo"))],
+        selected: None,
+    };
+    let quiet = |launch: Launch, holder: Holder| Case {
+        launch,
+        holder,
+        readable: true,
+        launched: launch,
+        restored: false,
+        calls: &[],
+        added: vec![],
+    };
+    let cases = [
+        Case {
+            launch: Launch::Normal,
+            holder: Holder::This,
+            readable: true,
+            launched: Launch::Normal,
+            restored: true,
+            calls: &["claim", "load"],
+            added: vec![],
+        },
+        Case {
+            launch: Launch::Normal,
+            holder: Holder::This,
+            readable: false,
+            launched: Launch::Normal,
+            restored: false,
+            calls: &["claim", "load"],
+            added: vec![broken().message()],
+        },
+        Case {
+            launch: Launch::Normal,
+            holder: Holder::Another,
+            readable: true,
+            launched: Launch::SessionHeld,
+            restored: false,
+            calls: &["claim"],
+            added: vec![held],
+        },
+        quiet(Launch::DiffOnly, Holder::This),
+        quiet(Launch::DiffOnly, Holder::Another),
+        quiet(Launch::SessionHeld, Holder::This),
+    ];
+    for Case {
+        launch,
+        holder,
+        readable,
+        launched,
+        restored,
+        calls,
+        added,
+    } in cases
+    {
+        let case = format!("{launch:?} {holder:?} readable={readable}");
+        let called = std::cell::RefCell::new(Vec::new());
+        let mut problems = vec![earlier.clone()];
+        let (opened, session) = open(
+            launch,
+            || {
+                called.borrow_mut().push("claim");
+                holder
+            },
+            || {
+                called.borrow_mut().push("load");
+                if readable {
+                    Ok(Some(saved()))
+                } else {
+                    Err(broken())
+                }
+            },
+            &mut problems,
+        );
+        assert_eq!(opened, launched, "{case}");
+        assert_eq!(session.is_some(), restored, "{case}");
+        assert_eq!(called.into_inner(), calls, "{case}");
+        let mut expected = vec![earlier.clone()];
+        expected.extend(added);
+        assert_eq!(problems, expected, "{case}");
+    }
+}
+
 /// 開発のビルドは、セッションの名前（持ち主の錠も）がどれも `.dev` 入りで、入れてある zz（リリースのビルド）の
 /// 名前と重ならない。`.dev` を除くとリリースのビルドの名前になる（入れてある zz は、今までのセッションをそのまま
 /// 読む）。名前はどれも別

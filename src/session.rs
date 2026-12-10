@@ -38,6 +38,7 @@ use zz_core::app::document::{
     Access, Changes, DiskStamp, Location, Override, Snapshot, ViewOptions,
 };
 use zz_core::app::tabs::{Pin, Tab, TabId};
+use zz_core::cli::Launch;
 use zz_core::config::TabWidth;
 use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 use zz_core::i18n::Message;
@@ -459,6 +460,40 @@ pub fn claim() -> Holder {
     match data_store() {
         Some(mut store) => store.claim(),
         None => Holder::This,
+    }
+}
+
+/// 起動のときに、セッションをどう扱うかを決めて読む（起動の準備から 1 度だけ呼ぶ。`claim` は [`claim`]、`load` は
+/// [`load`]。テストは、呼ばれた順を数えるものを渡す）。返すのは、ウインドウの起動の種類と戻すセッション。
+///
+/// - ふつうの起動（[`Launch::Normal`]）だけが持ち主になろうとし、持ち主と決まってから読む。読めなかったセッション
+///   は、別の名前で残したことを `problems` に足して空で始める
+/// - ほかの zz が持ち主なら、読まずに知らせを `problems` に足して [`Launch::SessionHeld`] にする（このウインドウの
+///   タブは残さない）
+/// - 差分ビューアとして呼ばれたとき（[`Launch::DiffOnly`]）は、錠もつかまず読まない
+pub fn open(
+    launch: Launch,
+    claim: impl FnOnce() -> Holder,
+    load: impl FnOnce() -> Result<Option<Session>, Broken>,
+    problems: &mut Vec<Message>,
+) -> (Launch, Option<Session>) {
+    match launch {
+        Launch::Normal => match claim() {
+            Holder::This => {
+                let session = load().unwrap_or_else(|broken| {
+                    problems.push(broken.message());
+                    None
+                });
+                (Launch::Normal, session)
+            }
+            Holder::Another => {
+                problems.push(Message::new(
+                    "Another zz is using the session, so the tabs in this window will not be kept.",
+                ));
+                (Launch::SessionHeld, None)
+            }
+        },
+        Launch::DiffOnly | Launch::SessionHeld => (launch, None),
     }
 }
 

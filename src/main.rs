@@ -301,27 +301,14 @@ impl Startup {
         problems.extend(theme::load(cx));
         // セッションを読む前に（保存した言語の名前を、利用者の定義からも引けるように）
         problems.extend(languages::load());
-        // 読めなかったセッションは、別の名前で残したことを知らせて空で始める
-        // 差分ビューアとして呼ばれたときは、セッションを読まない（[`Launch::DiffOnly`]）。ほかの zz がセッションを
-        // 使っていれば、読まずに知らせる（[`Launch::SessionHeld`]。このウインドウのタブは残さない）
-        let (launch, session) = match Launch::of(requests) {
-            Launch::Normal => match session::claim() {
-                session::Holder::This => (
-                    Launch::Normal,
-                    session::load().unwrap_or_else(|broken| {
-                        problems.push(broken.message());
-                        None
-                    }),
-                ),
-                session::Holder::Another => {
-                    problems.push(zz_core::i18n::Message::new(
-                        "Another zz is using the session, so the tabs in this window will not be kept.",
-                    ));
-                    (Launch::SessionHeld, None)
-                }
-            },
-            launch @ (Launch::DiffOnly | Launch::SessionHeld) => (launch, None),
-        };
+        // 持ち主になれたときだけ読む。差分ビューアは錠もつかまない。ほかの zz がセッションを使っていれば、読まずに
+        // 知らせてセッションなしで開く（[`session::open`]）
+        let (launch, session) = session::open(
+            Launch::of(requests),
+            session::claim,
+            session::load,
+            &mut problems,
+        );
         Self {
             host,
             config,
