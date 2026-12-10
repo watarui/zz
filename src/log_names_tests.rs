@@ -27,6 +27,17 @@ const LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 /// 名前のあとを決まった形にしなくてよい出来事（Event → Effect の行）
 const HANDLED: &str = "handled";
 
+/// 生のパス（利用者のフォルダの名前を含む）を書いてよいログの行: (`src/` からのファイル, 出来事の名前)。
+/// **`log::trace!` だけ**に許す（`debug` 以上の行は [`crate::logger::file_value`] でファイル名だけにする）。
+/// 使われなくなった行が残っていれば落ちる（残り物を作らない）
+const FULL_PATH_LINES: &[(&str, &str)] = &[
+    // セッションを読み直せなかったとき。すぐ上の `warn` の行はファイル名だけ
+    ("workspace/persist.rs", "session.line_endings_reread_failed"),
+];
+
+/// パスをそのまま文字にする書き方（ログの行に入れると、利用者のフォルダの名前が残る）
+const PATH_TO_TEXT: [&str; 2] = ["display()", "to_string_lossy()"];
+
 /// ソースの中の、ログを書くマクロの呼び出し（コメントと文字列の中は見ない）: 行（1 から）と、最初の文字列（書式。
 /// エスケープを解き、行末の `\` は次の行の頭の空白ごと飛ばす）。拾えない書き方は `Err`（理由）
 fn log_calls(source: &str) -> Vec<(usize, Result<String, String>)> {
@@ -204,6 +215,127 @@ fn every_log_line_starts_with_a_feature_and_an_event() {
     assert!(
         unused.is_empty(),
         "どの行も使っていない機能の名前が表にある（表から消す）: {unused:?}"
+    );
+}
+
+/// ログを書くマクロの呼び出し: 行（1 から）・細かさ・書式の頭の語・引数の中身（`(` から釣り合う `)` までの中。
+/// コメントと文字列は空白になっているので、中の `(` `)` は数えない）
+fn log_call_bodies(source: &str) -> Vec<(usize, String, String, String)> {
+    let code: Vec<char> = code_only(source).chars().collect();
+    let chars: Vec<char> = source.chars().collect();
+    let line_of = |index: usize| chars[..index].iter().filter(|&&c| c == '\n').count() + 1;
+    let mut calls = Vec::new();
+    let mut index = 0;
+    while index + 5 < code.len() {
+        if code[index..index + 5].iter().collect::<String>() != "log::" {
+            index += 1;
+            continue;
+        }
+        let after = index + 5;
+        let end = (after..code.len())
+            .find(|&at| !is_identifier(code[at]))
+            .unwrap_or(code.len());
+        let level: String = code[after..end].iter().collect();
+        if !LEVELS.contains(&level.as_str()) || code.get(end) != Some(&'!') {
+            index = end.max(index + 1);
+            continue;
+        }
+        let Some(open) = (end + 1..code.len()).find(|&at| !code[at].is_whitespace()) else {
+            break;
+        };
+        if code[open] != '(' {
+            index = end + 1;
+            continue;
+        }
+        let mut depth = 0_usize;
+        let mut close = code.len();
+        for at in open..code.len() {
+            match code[at] {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = at;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let body: String = code[open + 1..close.min(code.len())].iter().collect();
+        let name = first_literal(&code, &chars, end + 1)
+            .map(|format| {
+                format
+                    .split('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .split(' ')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .unwrap_or_default();
+        calls.push((line_of(index), level, name, body));
+        index = close.max(index + 1);
+    }
+    calls
+}
+
+/// 生のパスがログに入るのは、表（[`FULL_PATH_LINES`]）に並べた `log::trace!` の行だけ。
+/// `paths_in_the_log_keep_only_the_file_name`（[`crate::logger`]）は道具を見るだけで、呼ぶ側を見ないので、
+/// こちらで呼ぶ側を見張る
+#[test]
+fn full_paths_in_the_log_are_only_in_trace_lines_on_the_list() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = root.join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut problems = Vec::new();
+    let mut used = BTreeSet::new();
+    let mut checked = 0;
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap();
+        let shown = file
+            .strip_prefix(&src)
+            .unwrap_or(file)
+            .display()
+            .to_string();
+        for (line, level, name, body) in log_call_bodies(&source) {
+            checked += 1;
+            let Some(way) = PATH_TO_TEXT.iter().find(|way| body.contains(**way)) else {
+                continue;
+            };
+            let listed = FULL_PATH_LINES
+                .iter()
+                .find(|(at, event)| *at == shown && *event == name);
+            match listed {
+                Some(entry) if level == "trace" => {
+                    used.insert(*entry);
+                }
+                Some(_) => problems.push(format!(
+                    "{shown}:{line}: 表にある行だが `log::{level}!` で書いている（生のパスは trace だけ）"
+                )),
+                None => problems.push(format!(
+                    "{shown}:{line}: `{name}` が `{way}` で生のパスを書いている。\
+                     ファイル名だけにする（`logger::file_value`）か、`log::trace!` にして表に並べる"
+                )),
+            }
+        }
+    }
+    assert!(checked > 100, "ログの行を拾えていない（{checked} 行）");
+    assert!(
+        problems.is_empty(),
+        "ログの行に利用者のフォルダの名前が残る（{} 行）:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+    let unused: Vec<&(&str, &str)> = FULL_PATH_LINES
+        .iter()
+        .filter(|entry| !used.contains(entry))
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "もう生のパスを書いていない行が表にある（表から消す）: {unused:?}"
     );
 }
 
