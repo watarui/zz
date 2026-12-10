@@ -300,20 +300,21 @@ impl App {
     }
 
     /// 別の名前で保存する段取り（[`Effect::SaveAs`] を受けた解釈器が、`path` にもう何かあるか `exists` を調べて
-    /// 尋ねる）。もうある名前には `!` なしで書かない（Neovim の E13。GUI と同じ知らせ）。読み取り専用の
+    /// 尋ねる）。もうある名前には `!` なしで書かない（Neovim の E13。GUI と同じ知らせ）。今のファイルと同じ名前は
+    /// `!` なしでも書く（`:w` と同じ。Neovim・GUI と同じ）。読み取り専用の
     /// ファイルへの上書きは止める（GUI と同じ）。ほかで書き換えられたかは見ない（GUI と同じ）。書けたら、その名前の
     /// ファイルを編集する
     pub fn save_as_plan(&mut self, path: PathBuf, overwrite: Overwrite, exists: bool) -> SaveStep {
         self.note_text();
-        if exists && overwrite == Overwrite::Guarded {
-            self.notify_document(DocumentNotice::FileExists);
-            return SaveStep::Skip(Vec::new());
-        }
         let target = if self.document.path() == Some(path.as_path()) {
             WriteTarget::OwnFile
         } else {
             WriteTarget::OtherFile
         };
+        if exists && overwrite == Overwrite::Guarded && target == WriteTarget::OtherFile {
+            self.notify_document(DocumentNotice::FileExists);
+            return SaveStep::Skip(Vec::new());
+        }
         if self.document.judge_write(target, overwrite) == Verdict::Block {
             self.notify_document(DocumentNotice::SaveBlocked);
             return SaveStep::Skip(Vec::new());

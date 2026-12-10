@@ -265,6 +265,18 @@ fn a_failed_write_can_be_saved_under_another_name() {
     );
 }
 
+/// 今のファイルと同じ名前の `:sav` は、`!` なしでも書く（`:w` と同じ。Neovim・GUI と同じ）
+#[test]
+fn saving_as_the_own_name_writes_without_a_bang() {
+    let mut stage = Stage::open("a.txt", "one\n", 40, 4);
+    stage.keys("x:sav a.txt<CR>");
+    assert_eq!(stage.file(), Some(&b"ne\n"[..]));
+    assert_eq!(
+        stage.screen()[3],
+        bar("NORMAL  a.txt  Saved a.txt", "1:1", 40)
+    );
+}
+
 /// `:w!` でも書けないファイルも、別の名前に書いて逃がせる。もうある名前には `!` なしで書かない（Neovim と同じ E13）
 #[test]
 fn an_unwritable_file_can_be_saved_under_another_name() {
