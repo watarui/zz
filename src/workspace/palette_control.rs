@@ -277,6 +277,8 @@ impl Workspace {
                 self.choose_theme(name, window, cx);
             }
             PaletteEvent::SubmitEx(text) => self.submit_ex(text, window, cx),
+            // 決まった行から選ぶ一覧を開く機能は、まだない（閉じるだけ）
+            PaletteEvent::Choose(_) => self.close_palette(PaletteClosedBy::Chosen, window, cx),
         }
     }
 

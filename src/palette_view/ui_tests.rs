@@ -17,7 +17,7 @@ use zz_core::app::go_to_file::{Candidate, Preview, Source};
 use zz_core::app::tabs::TabId;
 
 use super::list_height::{self, VISIBLE_ROWS};
-use super::{PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
+use super::{Choice, PaletteContent, PaletteEvent, PaletteView, Placement, PreviewSource};
 use crate::actions::{CloseTab, CycleTabStyle, NewTab};
 use crate::palette_entries::{Entry, Run};
 use crate::test_support::{capture_log, input, press, primary};
@@ -42,6 +42,7 @@ fn describe(event: &PaletteEvent) -> String {
         PaletteEvent::PreviewTheme(name) => format!("preview {name}"),
         PaletteEvent::ChooseTheme(name) => format!("choose {name}"),
         PaletteEvent::SubmitEx(text) => format!("ex {text}"),
+        PaletteEvent::Choose(row) => format!("choose row {row}"),
         PaletteEvent::Dismissed => "dismissed".to_string(),
     }
 }
@@ -932,5 +933,118 @@ fn no_row_is_cut_in_the_ex_palette(cx: &mut TestAppContext) {
         entries: twenty_commands(),
     };
     let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// 行をマウスで押すと、その行で決まる（Enter と同じイベント）
+#[gpui_kit::test]
+fn clicking_a_row_chooses_it(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, three_themes_at_light());
+    taken(&events);
+    let row = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find_all_by_role(Role::ListBoxOption)[2].bounds()
+    });
+    // 押す前に、マウスが行の上に来る（選んでいる行が移る）
+    cx.simulate_mouse_move(row.center(), None, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(taken(&events), ["preview Solarized"]);
+    cx.simulate_click(row.center(), gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(taken(&events), ["choose Solarized"]);
+}
+
+// ---- 決まった行から選ぶ一覧と、見出しの行 ----
+
+/// 2 行の一覧（2 行目が今の値）。探す語は設定ファイルに書く名前
+fn two_choices() -> PaletteContent {
+    let choice = |title: &str, detail: &str, word: &str| Choice {
+        title: title.to_string().into(),
+        detail: detail.to_string().into(),
+        words: vec![word.to_string().into()],
+    };
+    PaletteContent::Choices {
+        rows: vec![
+            choice("Standard keys", "Type right away", "plain"),
+            choice("Vim keys", "Modal editing", "vim"),
+        ],
+        current: 1,
+        placeholder: "".into(),
+    }
+}
+
+/// 今の値の行に印が付き、その行を選んだ状態で開く（開いてすぐ決めると、今の値の行の番号が返る）
+#[gpui_kit::test]
+fn choices_open_at_the_current_row_and_mark_it(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, two_choices());
+    assert_eq!(
+        marked(&view, cx),
+        [
+            "Standard keys | Type right away",
+            "Vim keys | Modal editing <current>"
+        ]
+    );
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose row 1"]);
+}
+
+#[gpui_kit::test]
+fn choices_move_and_choose_on_enter(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, two_choices());
+    press(cx, "up");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose row 0"]);
+}
+
+/// 題・説明・探す語（画面に出ない）のどれでも絞り込める。並びが変わっても、返すのは渡したときの番号
+#[gpui_kit::test]
+fn choices_narrow_by_title_detail_and_hidden_words(cx: &mut TestAppContext) {
+    let (view, events, cx) = open(cx, two_choices());
+    input(cx, "modal");
+    assert_eq!(marked(&view, cx), ["Vim keys | [Modal] editing <current>"]);
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose row 1"]);
+    let (view, events, cx) = open(cx, two_choices());
+    input(cx, "plain");
+    assert_eq!(marked(&view, cx), ["Standard keys | Type right away"]);
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["choose row 0"]);
+}
+
+#[gpui_kit::test]
+fn escape_dismisses_choices(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, two_choices());
+    press(cx, "escape");
+    assert_eq!(taken(&events), ["dismissed"]);
+}
+
+/// 見出しの行は検索欄の上に出て、左と右の文字を持つ
+#[gpui_kit::test]
+fn the_heading_sits_above_the_search_field(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, two_choices());
+    view.update(cx, |view, cx| {
+        view.set_heading("Setup 2/3 · Keys".into(), "Esc: close".into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.heading()),
+        Some(("Setup 2/3 · Keys".to_string(), "Esc: close".to_string()))
+    );
+    let (heading, search) = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let search = window.within("command").find_all_by_role(Role::TextInput);
+        (window.find("palette-heading").bounds(), search[0].bounds())
+    });
+    assert!(heading.bottom() <= search.top(), "{heading:?} {search:?}");
+}
+
+/// 見出しの行を足しても、一覧の行は切れない（一覧の高さは変えない）
+#[gpui_kit::test]
+fn no_row_is_cut_under_a_heading(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, listed(twenty_commands()));
+    view.update(cx, |view, cx| {
+        view.set_heading("Setup 3/3 · Theme".into(), "Esc: close".into(), cx);
+    });
+    cx.run_until_parked();
     assert_no_row_is_cut_while_moving(cx);
 }
