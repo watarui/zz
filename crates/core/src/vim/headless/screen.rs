@@ -79,6 +79,12 @@ impl Screen {
         self.wrap
     }
 
+    /// 見えている段の数（1 以上）
+    #[must_use]
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
     /// カーソルの上下に残す段の数。カーソルの段と上下の余白が画面に収まるよう、`(段の数 - 1) / 2` までに抑える
     /// （低い画面ではカーソルが真ん中に来る）
     #[must_use]

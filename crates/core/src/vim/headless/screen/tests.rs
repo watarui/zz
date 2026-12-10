@@ -590,3 +590,15 @@ fn resize_keeps_the_top_line() {
         (1, true, 11..17)
     );
 }
+
+/// 段の数は、作ったとき・大きさを替えたときに渡した数（0 なら 1）
+#[test]
+fn rows_reads_the_given_size() {
+    let mut screen = Screen::new(5, wrap(4, 8));
+    assert_eq!(screen.rows(), 5);
+    screen.resize(0, wrap(4, 8));
+    assert_eq!(screen.rows(), 1);
+    screen.resize(22, wrap(4, 8));
+    assert_eq!(screen.rows(), 22);
+    assert_eq!(Screen::new(0, wrap(4, 8)).rows(), 1);
+}
