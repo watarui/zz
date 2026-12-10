@@ -79,7 +79,12 @@ pub fn run(path: &Path) -> ExitCode {
     });
     match ending {
         Ok(Ending::Quit) => ExitCode::SUCCESS,
-        Ok(Ending::Signal(signal)) => ExitCode::from(128_u8.saturating_add(signal)),
+        Ok(Ending::Signal { signal, unsaved }) => {
+            if unsaved {
+                eprintln!("{}", discarded_line(path));
+            }
+            ExitCode::from(128_u8.saturating_add(signal))
+        }
         Err(error) => {
             eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
             ExitCode::FAILURE
@@ -91,8 +96,18 @@ pub fn run(path: &Path) -> ExitCode {
 enum Ending {
     /// 利用者が終えた
     Quit,
-    /// シグナルを受けた（番号）
-    Signal(u8),
+    /// シグナルを受けた（番号と、保存していない変更があったか）
+    Signal { signal: u8, unsaved: bool },
+}
+
+/// シグナルで終わって、保存していない変更を捨てたことを伝える 1 行（端末を戻したあと標準エラーに出す。退避の
+/// ファイルは作らない）
+fn discarded_line(path: &Path) -> String {
+    format!(
+        "{}: {}: unsaved changes were discarded",
+        env!("CARGO_BIN_NAME"),
+        path.display()
+    )
 }
 
 /// 終わるシグナル（[`SIGNALS`]）を受けたら、`caught` にその番号を入れる（終わらずに、ループが見て抜ける）。
@@ -137,7 +152,10 @@ fn edit(mut shell: Shell<OsHost>, guard: &Guard, caught: &AtomicUsize) -> io::Re
         }
         let signal = caught.load(Ordering::SeqCst);
         if signal != 0 {
-            return Ok(Ending::Signal(u8::try_from(signal).unwrap_or(u8::MAX)));
+            return Ok(Ending::Signal {
+                signal: u8::try_from(signal).unwrap_or(u8::MAX),
+                unsaved: shell.has_unsaved_changes(),
+            });
         }
         let now = clock();
         let wait = match shell.next_deadline() {
@@ -233,5 +251,14 @@ mod tests {
     #[test]
     fn hangups_end_the_editor_like_other_ending_signals() {
         assert_eq!(SIGNALS, [SIGHUP, SIGINT, SIGTERM]);
+    }
+
+    /// シグナルで終わって保存していない変更を捨てたら、標準エラーにそう出す
+    #[test]
+    fn discarding_unsaved_changes_is_told() {
+        assert_eq!(
+            discarded_line(Path::new("notes/a.txt")),
+            "zz-tui: notes/a.txt: unsaved changes were discarded"
+        );
     }
 }
