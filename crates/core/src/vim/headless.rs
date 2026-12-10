@@ -82,7 +82,7 @@ pub struct Pressed {
 pub enum Taken {
     /// Vim が受けた
     Vim,
-    /// Vim は受けず、エディタの打鍵として当てた（文字・矢印・Enter・Backspace）
+    /// Vim は受けず、エディタの打鍵として当てた（文字・矢印・Home・End・Enter・Backspace・Delete）
     Editor,
     /// コマンドラインの入力欄が受けた
     CommandLine,
@@ -229,8 +229,8 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.vim.set_settings(settings);
     }
 
-    /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Enter・
-    /// Backspace は、エディタの打鍵として当てる
+    /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・
+    /// Backspace・Delete は、エディタの打鍵として当てる
     pub fn press(&mut self, input: KeyInput) -> Pressed {
         let KeyInput { key, modifier, .. } = input;
         if self.mode() == ModeKind::CommandLine {
@@ -271,6 +271,10 @@ impl<T: EditableText> HeadlessEditor<T> {
         if modifier != Modifier::None {
             return Taken::Nobody;
         }
+        // Vim はどのモードでも Delete・Home・End を受けない。打つモードの間だけ、エディタの打鍵として当てる
+        if matches!(key, Key::Delete | Key::Home | Key::End) && !self.mode().types_text() {
+            return Taken::Nobody;
+        }
         match key {
             // エディタが文字を入力したことにする
             Key::Char(ch) => {
@@ -307,17 +311,31 @@ impl<T: EditableText> HeadlessEditor<T> {
                 });
                 self.move_while_typing(at, to, requests, uses);
             }
-            Key::Enter => self.enter(),
-            // エディタの Backspace: 選択があれば消し、なければカーソルの前の 1 文字を消す
-            Key::Backspace => {
-                let at = self.selection.clone();
-                let start = if at.is_empty() {
-                    VimText::new(&self.text).previous(at.start)
+            // エディタの Home・End: 行頭（字下げの前）・行末へ動く。動いたら矢印と同じく段を切る
+            Key::Home | Key::End => {
+                let text = VimText::new(&self.text);
+                let at = self.selection.start;
+                let line = text.line_range(text.line(at));
+                let to = if key == Key::Home {
+                    line.start
                 } else {
-                    at.start
+                    line.end
                 };
-                if start < at.end {
-                    self.replace(start..at.end, "");
+                self.move_while_typing(at, to, requests, uses);
+            }
+            Key::Enter => self.enter(),
+            // エディタの Backspace・Delete: 選択があれば消し、なければカーソルの前・後ろの 1 文字を消す（行頭・行末
+            // なら行をつなぐ）。段は切らない
+            Key::Backspace | Key::Delete => {
+                let at = self.selection.clone();
+                let text = VimText::new(&self.text);
+                let erased = match key {
+                    _ if !at.is_empty() => at,
+                    Key::Backspace => text.previous(at.start)..at.end,
+                    _ => at.start..text.next(at.end).min(self.text.len()),
+                };
+                if erased.start < erased.end {
+                    self.replace(erased, "");
                 }
             }
             _ => return Taken::Nobody,

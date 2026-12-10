@@ -154,7 +154,7 @@ fn taken_says_who_took_the_key() {
     assert_eq!(insert.text.as_str(), "aabc\n");
     // エディタの打鍵に当てないキーは、だれも受けず何も変えない
     let before = (insert.text.clone(), insert.selection.clone());
-    assert_eq!(press(&mut insert, Key::Delete).taken, Taken::Nobody);
+    assert_eq!(press(&mut insert, Key::F2).taken, Taken::Nobody);
     assert_eq!((insert.text.clone(), insert.selection.clone()), before);
 
     let mut command_line = editor("abc\n");
@@ -286,6 +286,42 @@ fn insert_up_and_down_cut_the_undo_step_and_the_repeat() {
     assert_eq!(stayed.text.as_str(), "abc\nxyz");
 }
 
+/// 打つモードの Delete・Home・End はエディタの打鍵: Delete はカーソルの後ろの 1 文字を消し（行末なら行をつなぐ）、
+/// 元に戻す段を切らない。Home・End は行頭（字下げの前）・行末へ動き、矢印と同じく段と `.` で繰り返す入力を切る。
+/// テキストと抜けたあとのカーソルは、Neovim で同じキーを打ったものと同じ。Normal モードではだれも受けない
+#[test]
+fn delete_home_and_end_while_typing() {
+    for (text, typed, expected, cursor) in [
+        ("abc", "ix<Del>y<Esc>", "xybc", 1),
+        ("abc", "ix<Del>y<Esc>u", "abc", 0),
+        ("abc", "i<Del><Del><Esc>u", "abc", 0),
+        ("ab\ncd", "A<Del><Esc>", "abcd", 1),
+        ("ab\ncd", "A<Del>x<Esc>u", "ab\ncd", 1),
+        ("abc", "iab<End>c<Esc>", "ababcc", 5),
+        ("abc", "iab<End>c<Esc>u", "ababc", 4),
+        ("abc\nxyz", "iab<End>c<Esc>j0.", "ababcc\ncxyz", 7),
+        ("abc", "Ax<Home>y<Esc>", "yabcx", 0),
+        ("abc", "Ax<Home>y<Esc>u", "abcx", 0),
+        ("  abc", "A<Home>y<Esc>", "y  abc", 0),
+        // Replace モードも同じ
+        ("abcd", "Rx<Del>y<Esc>", "xyd", 1),
+        ("abcd", "Rx<Del>y<Esc>u", "abcd", 0),
+        ("abcd", "lRx<End>y<Esc>", "axcdy", 4),
+        ("abcd", "Rx<Home>y<Esc>u", "xbcd", 0),
+    ] {
+        let mut editor = editor(text);
+        keys(&mut editor, typed);
+        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
+        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
+    }
+    let mut normal = editor("abc");
+    assert_eq!(keys(&mut normal, "<Del><Home><End>"), [Taken::Nobody; 3]);
+    assert_eq!(
+        (normal.text.as_str(), normal.selection.clone()),
+        ("abc", 0..0)
+    );
+}
+
 /// コマンドラインでは、Ctrl の付いた文字を文字として入れない。`Ctrl-C` `Ctrl-[` は閉じ、`Ctrl-H` は 1 文字
 /// （空なら閉じる）、`Ctrl-U` は全部、`Ctrl-W` は語を消す。残る入力と閉じたかは、Neovim の `:` の行で同じキーを
 /// 打ったものと同じ（`None` は閉じた）。Vim にも消したあとの入力を知らせる
@@ -321,7 +357,11 @@ fn control_keys_on_the_command_line_edit_it_like_neovim() {
         keys(&mut editor, ":");
         keys(&mut editor, typed);
         let open = editor.mode() == ModeKind::CommandLine;
-        assert_eq!(open.then_some(editor.typed_command.as_str()), left, "{typed}");
+        assert_eq!(
+            open.then_some(editor.typed_command.as_str()),
+            left,
+            "{typed}"
+        );
         let told = editor.vim.command_line().map(|(_, text)| text);
         assert_eq!(told, left, "{typed}");
     }
