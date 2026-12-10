@@ -133,14 +133,7 @@ pub fn from_text(text: &str) -> Loaded {
 pub struct ConfigFile {
     /// 設定ファイルの場所
     pub path: PathBuf,
-    /// この起動で自分が作ったか
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "初めての起動を見分けるための印だけを先に作った。起動の準備はまだ読んでいない（テストは読む）"
-        )
-    )]
+    /// この起動で自分が作ったか（起動の準備が、初めての起動かを決めるのに読む）
     pub creation: Creation,
 }
 
@@ -182,18 +175,6 @@ fn create_at(path: &Path, initial: &str) -> std::io::Result<Creation> {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(Creation::Existed),
         Err(error) => Err(error),
     }
-}
-
-/// 設定ファイルの `[section]` の `key` を文字列の値に書き換える（なければひな形を作ってから）。
-/// コメントやほかの値はそのまま残す
-pub fn set_string(section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
-    rewrite(|text| zz_core::config::edit::set_string(text, section, key, value))
-}
-
-/// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える（なければひな形を作ってから）。
-/// コメントやほかの値はそのまま残す
-pub fn set_root_string(key: &str, value: &str) -> Result<(), WriteProblem> {
-    rewrite(|text| zz_core::config::edit::set_root_string(text, key, value))
 }
 
 /// 選んだ値を、設定ファイルに 1 回で書く（初期設定の 3 つ・テーマの選択の 1 つ）

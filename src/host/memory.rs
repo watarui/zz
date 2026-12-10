@@ -850,18 +850,6 @@ impl Host for MemoryHost {
         lock(&self.config).path.clone()
     }
 
-    /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
-        lock(&self.config_writes).push((section.to_string(), key.to_string(), value.to_string()));
-        self.rewrite_config(|text| zz_core::config::edit::set_string(text, section, key, value))
-    }
-
-    /// 本物と同じく、書く直前の中身に当てて書き換え、更新日時も変える。書き込みの覚えには、節の名前を空にして足す
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem> {
-        lock(&self.config_writes).push((String::new(), key.to_string(), value.to_string()));
-        self.rewrite_config(|text| zz_core::config::edit::set_root_string(text, key, value))
-    }
-
     /// 本物と同じく、いくつの値でも書き込みは 1 回（[`MemoryHost::config_write_count`]）
     fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {
         {

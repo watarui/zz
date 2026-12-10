@@ -134,12 +134,6 @@ pub trait Host: Send + Sync {
     /// 設定ファイルの場所（作らない。ファイルはないこともある）。決まらなければ（HOME がない）`None`
     fn config_path(&self) -> Option<PathBuf>;
 
-    /// 設定ファイルの `[section]` の `key` を文字列の値に書き換える
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem>;
-
-    /// 設定ファイルのいちばん上（どの節よりも前）の `key` を文字列の値に書き換える
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem>;
-
     /// 選んだ値を、設定ファイルに 1 回で書く（アトミックに置き換える。途中で落ちても壊れた設定を残さない）
     fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem>;
 
@@ -393,14 +387,6 @@ impl Host for Disk {
 
     fn config_path(&self) -> Option<PathBuf> {
         crate::paths::config_file()
-    }
-
-    fn set_config_string(&self, section: &str, key: &str, value: &str) -> Result<(), WriteProblem> {
-        crate::config_file::set_string(section, key, value)
-    }
-
-    fn set_config_root_string(&self, key: &str, value: &str) -> Result<(), WriteProblem> {
-        crate::config_file::set_root_string(key, value)
     }
 
     fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {

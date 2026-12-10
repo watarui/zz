@@ -338,12 +338,14 @@ impl Startup {
     fn prepare(requests: &[Request], first_run: FirstRun, cx: &mut App) -> Self {
         shortcuts::bind(cx);
         let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
-        // ひな形を書く前に見る（設定フォルダが決まらないときも「ない」になるので、書けたことと合わせて見る）
-        let config_existed = host.config_modified().is_some();
         // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
         let created = host.ensure_config();
-        let first_run = (!config_existed && created.is_ok() && first_run.applies())
-            .then(|| first_run.os_locale(host.as_ref()));
+        // 初めての起動は「ひな形を自分が作れた」で見分ける（ファイルがあるかを先に見て決めると、同じときに
+        // 起動した zz が 2 つとも「なかった」と見て、両方が初期設定を出しうる）
+        let config_existed =
+            !matches!(&created, Ok(file) if file.creation == config_file::Creation::Created);
+        let first_run =
+            (!config_existed && first_run.applies()).then(|| first_run.os_locale(host.as_ref()));
         if let Some(os_locale) = &first_run {
             seed_config(host.as_ref(), os_locale.as_deref());
         }
@@ -386,16 +388,10 @@ impl Startup {
 /// ログに書かず、決めた値だけを書く）。書けなくても動く（ひな形の値で始まる）
 fn seed_config(host: &dyn host::Host, os_locale: Option<&str>) {
     let choices = setup::seed(os_locale).choices();
-    for choice in &choices {
-        let setup::SettingKey { section, key } = choice.key();
-        let written = match section {
-            Some(section) => host.set_config_string(section, key, choice.value()),
-            None => host.set_config_root_string(key, choice.value()),
-        };
-        if written.is_err() {
-            log::warn!("setup.seed_failed key={key}");
-            return;
-        }
+    // 初期設定が書くのと同じ道（1 回・アトミックに）。途中で落ちても、ひな形のままか書き切った形のどちらか
+    if let Err(problem) = host.write_config_choices(&choices) {
+        log::warn!("setup.seed_failed reason={}", problem.reason());
+        return;
     }
     let [language, keymap] = &choices;
     log::info!(
