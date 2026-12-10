@@ -59,6 +59,16 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         Some((first, end))
     }
 
+    /// `il`: `offset` の行から、前後の空白（空白とタブ）を除いた中身。空の行・空白だけの行は `None`
+    /// （Neovim の `current_line`）
+    pub fn inner_line_object(&self, offset: usize) -> Option<Range<usize>> {
+        let line = self.line(offset);
+        let start = self.indent_end(line);
+        let end = self.line_range(line).start
+            + self.with_line(line, |content| content.trim_end_matches([' ', '\t']).len());
+        (start < end).then_some(start..end)
+    }
+
     /// `*` `#` で探す文字列（Vim と同じ規則）。カーソルの上か、同じ行のカーソルより後ろの最初の単語
     /// （記号でも空白でもない文字の並び）。なければ、カーソルの上か後ろの最初の記号の並び。
     pub fn identifier_at_or_after(&self, offset: usize) -> Option<Range<usize>> {

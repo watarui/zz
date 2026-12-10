@@ -407,6 +407,10 @@ pub const TEXT_OBJECTS: &[GuideEntry] = &[
     entry("W", crate::text!("WORD (up to whitespace)")),
     entry("s", crate::text!("Sentence")),
     entry("p", crate::text!("Paragraph")),
+    entry(
+        "l",
+        crate::text!("Line (il: without the blanks at the ends, al: all lines)"),
+    ),
     entry("\" ' `", crate::text!("Quoted string")),
     entry("( ) b", crate::text!("Parentheses")),
     entry("[ ]", crate::text!("Square brackets")),

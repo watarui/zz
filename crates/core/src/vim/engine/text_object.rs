@@ -1,8 +1,8 @@
-//! テキストオブジェクト（`iw` `aw` `i"` `a(` `i{` `it` `ip` `is` …）
+//! テキストオブジェクト（`iw` `aw` `i"` `a(` `i{` `it` `ip` `is` `il` …）
 //!
 //! 範囲の計算は [`crate::vim::text::VimText`] の `*_object` にあり、ここはオペレータか Visual モードの選択に渡す。
-//! 段落（`ip` `ap`）は行単位で渡す。括弧の内側（`i{` など）は、閉じ括弧の前が字下げだけなら閉じ括弧の行の頭までを
-//! 排他的に渡す（中身が行全体なら、排他的なモーションの規則で行単位になる）。
+//! 段落（`ip` `ap`）とテキストの全部の行（`al`）は行単位で渡す。括弧の内側（`i{` など）は、閉じ括弧の前が
+//! 字下げだけなら閉じ括弧の行の頭までを排他的に渡す（中身が行全体なら、排他的なモーションの規則で行単位になる）。
 //! 回数を付けると（`3daw` `d2i(` `2ip`）、単語・文・段落はその数だけ続けて選び、括弧・タグはその数だけ外側の組を
 //! 選び、`i"` は引用符も含める（Neovim と同じ）。Visual モードで重ねると、文・単語・括弧・段落・タグは今の選択を
 //! 広げる（Neovim と同じ。[`VimText::grow_word`](crate::vim::text::VimText::grow_word) など）。引用符は広げない。
@@ -33,6 +33,11 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let count = self.take_count();
         if ch == 'p' {
             self.paragraph_object(scope, count);
+            return;
+        }
+        // 行は回数を使わない（Neovim と同じ）
+        if ch == 'l' {
+            self.line_object(scope);
             return;
         }
         // 括弧・タグは、選ぶ前の位置を飛ぶ前の位置として覚える（見つからなくても。Neovim の `current_block`
@@ -359,6 +364,48 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let end = self.text.line_range(last).start;
         if let Some(operator) = operator {
             self.apply_operator(operator, start, end, MotionKind::Linewise, false);
+        }
+    }
+
+    /// `il` `al`。`il` はカーソルの行の前後の空白を除いた中身（空の行・空白だけの行では何もしない）で、オペレータには
+    /// 文字単位で渡し、Visual では文字単位で選び直す。`al` はテキストの全部の行で、オペレータには行単位で渡し
+    /// （`yal` はカーソルを動かさない）、Visual では行単位で選び直す（どれも Neovim の `current_line` と同じ）
+    fn line_object(&mut self, scope: Scope) {
+        let operator = self.vim.pending.operator.map(|(operator, _)| operator);
+        self.clear_pending();
+        let visual = self.vim.mode.visual().is_some();
+        if scope == Scope::Inner {
+            let Some(range) = self.text.inner_line_object(self.cursor()) else {
+                return;
+            };
+            if visual {
+                self.set_visual(Visual {
+                    kind: VisualKind::Char,
+                    anchor: range.start,
+                    head: self.text.previous(range.end),
+                });
+            } else if let Some(operator) = operator {
+                self.apply_to_object(operator, range.start, range.end);
+            }
+            return;
+        }
+        let last = self.text.line_range(self.text.last_line()).start;
+        if visual {
+            self.set_visual(Visual {
+                kind: VisualKind::Line,
+                anchor: 0,
+                head: last,
+            });
+            return;
+        }
+        let Some(operator) = operator else {
+            return;
+        };
+        let cursor = self.cursor();
+        self.apply_operator(operator, 0, last, MotionKind::Linewise, false);
+        if operator == Operator::Yank {
+            self.remove_cursor_moves();
+            self.move_cursor(cursor);
         }
     }
 

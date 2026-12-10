@@ -242,6 +242,83 @@ fn paragraph_objects_in_visual_mode_and_change() {
     assert_eq!(vim.text.as_str(), "  x\n\nc");
 }
 
+/// オペレータのあとの `il` は行の前後の空白（空白とタブ）を除いた中身を文字単位で、`al` はテキストの全部の行を
+/// 行単位で。回数は使わない。`yal` はカーソルを動かさない。空の行・空白だけの行の `il` は何もしない
+/// （期待値は Neovim 0.13 で確かめた）
+#[test]
+fn line_objects_after_an_operator() {
+    let lines = "x\n\t ab|c d \t\ny";
+    for (before, keys, after) in [
+        (lines, "dil", "x\n\t | \t\ny"),
+        (lines, "cilZ<Esc>", "x\n\t |Z \t\ny"),
+        (lines, "yil", "x\n\t |abc d \t\ny"),
+        (lines, "$yilP", "x\n\t abc |dabc d \t\ny"),
+        (lines, "d2il", "x\n\t | \t\ny"),
+        (lines, "2dil", "x\n\t | \t\ny"),
+        (lines, "dvil", "x\n\t |d \t\ny"),
+        (lines, "dVil", "x\n|y"),
+        (lines, "d<C-v>il", "x\n\t | \t\ny"),
+        (lines, "gUil", "x\n\t |ABC D \t\ny"),
+        ("x\n  ab|c d \t\ny", ">il", "x\n    |  abc d \t\ny"),
+        (lines, "dilj.", "x\n\t  \t\n|"),
+        (lines, "$yilj", "x\n\t abc d \t\n|y"),
+        (lines, "dal", "|"),
+        (lines, "d2al", "|"),
+        (lines, "yal", lines),
+        (lines, "$yalj", "x\n\t abc d \t\n|y"),
+        (lines, "yalP", "x\n|x\n\t abc d \t\ny\n\t abc d \t\ny"),
+        (lines, "gUal", "|X\n\t ABC D \t\nY"),
+        (lines, "calZ<Esc>", "|Z"),
+        ("x\n  ab|c d \t\ny", ">al", "    |x\n      abc d \t\n    y"),
+        (lines, "dval", "|y"),
+        ("x\n |\t\ny", "dil", "x\n |\t\ny"),
+        ("x\n |\t\ny", "cilZ<Esc>", "x\n |\t\ny"),
+        ("x\n|\ny", "dil", "x\n|\ny"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys:?} on {before:?}");
+    }
+}
+
+/// Visual の `il` はカーソルの行の中身を文字単位で選び直し（矩形・行単位の選択も、何行かにわたる選択も）、`al` は
+/// テキストの全部の行を行単位で選ぶ。空の行・空白だけの行の `il` は選択を変えない（期待値は Neovim 0.13 で確かめた）
+#[test]
+fn line_objects_in_visual_mode() {
+    let lines = "x\n\t ab|c d \t\ny";
+    for (before, keys, after) in [
+        (lines, "vil<Esc>", "x\n\t abc |d \t\ny"),
+        (lines, "vilo<Esc>", "x\n\t |abc d \t\ny"),
+        (lines, "vild", "x\n\t | \t\ny"),
+        (lines, "Vild", "x\n\t | \t\ny"),
+        (lines, "<C-v>ild", "x\n\t | \t\ny"),
+        (lines, "vjild", "x\n\t abc d \t\n|"),
+        (lines, "v2ilil<Esc>", "x\n\t abc |d \t\ny"),
+        (lines, "val<Esc>", "x\n\t abc d \t\n|y"),
+        (lines, "valo<Esc>", "|x\n\t abc d \t\ny"),
+        (lines, "vald", "|"),
+        (lines, "<C-v>ald", "|"),
+        (lines, "valy", "|x\n\t abc d \t\ny"),
+        ("x\n |\t\ny", "vild", "x\n| \ny"),
+        ("x\n|\ny", "vil<Esc>", "x\n|\ny"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+    for (keys, mode) in [
+        ("Vil", ModeKind::Visual),
+        ("<C-v>il", ModeKind::Visual),
+        ("val", ModeKind::VisualLine),
+        ("<C-v>al", ModeKind::VisualLine),
+    ] {
+        let mut vim = Harness::new(lines);
+        vim.keys(keys);
+        assert_eq!(vim.mode(), mode, "{keys:?}");
+    }
+}
+
 #[test]
 fn paragraph_motion() {
     let mut vim = Harness::new("|a\nb\n\nc\nd\n\ne");

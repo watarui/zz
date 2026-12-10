@@ -1288,6 +1288,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`d` と同じく、消すものがない変更はレジスタに触らない（`p` は前にコピーしたものを貼る）",
     ),
     (
+        "Line (il: without the blanks at the ends, al: all lines)",
+        "行（il は前後の空白を除いた中身、al は全部の行）",
+    ),
+    (
         "Line comments cover code. Block comments can be added (wrap and unwrap each line)",
         "コードは行のコメントで足りる。囲むコメントは足せる（行ごとに囲み、外す）",
     ),

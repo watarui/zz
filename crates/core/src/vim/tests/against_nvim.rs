@@ -315,14 +315,14 @@ const JUMPS: &[&str] = &[
 ];
 const OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "i\"", "a\"", "i'", "a'",
-    "it", "at", "ip", "ap", "i<", "a<", "is", "as",
+    "it", "at", "ip", "ap", "i<", "a<", "is", "as", "il", "al",
 ];
 /// Visual で重ねる文のテキストオブジェクト
 const SENTENCE_OBJECTS: &[&str] = &["is", "as"];
 /// Visual で選択を作り直すか広げるテキストオブジェクト（文のほか）。引用符は作らない（モジュールの説明）
 const VISUAL_OBJECTS: &[&str] = &[
     "iw", "aw", "iW", "aW", "i(", "a(", "ib", "i{", "a{", "i[", "a[", "it", "at", "ip", "ap", "i<",
-    "a<",
+    "a<", "il", "al",
 ];
 const OPERATORS: &[&str] = &[
     "d", "c", "y", ">", "<", "gu", "gU", "g~", "g?", "gq", "gw", "gc",
