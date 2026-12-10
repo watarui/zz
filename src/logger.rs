@@ -348,19 +348,24 @@ fn file_name(index: u32) -> String {
     }
 }
 
-/// 落ちたときの場所をログに残す（そのあとは今までどおり標準エラーにも出る）。文には利用者の文字が入りうるので、
-/// `error` には場所（[`panic_place`]）だけを書き、文は `debug` のときだけ書く
+/// 落ちたときの場所をログに残す（[`log_panic`]。そのあとは今までどおり標準エラーにも出る）
 fn log_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("app.panicked at={}", panic_place(info.location()));
-        log::debug!(
-            "app.panic_message text={}",
-            value(info.payload_as_str().unwrap_or("(not text)"))
-        );
+        log_panic(info.location(), info.payload_as_str());
         log::logger().flush();
         previous(info);
     }));
+}
+
+/// 落ちたことを書く。文には利用者の文字が入りうるので、`error` には場所（[`panic_place`]）だけを書き、文は
+/// 利用者の文字と同じく `trace` のときだけ書く
+fn log_panic(location: Option<&std::panic::Location<'_>>, message: Option<&str>) {
+    log::error!("app.panicked at={}", panic_place(location));
+    log::trace!(
+        "app.panic_message text={}",
+        value(message.unwrap_or("(not text)"))
+    );
 }
 
 /// `error` のログに書く、落ちた場所: ソースのファイルの名前と行と列（依存の crate のソースは手元のフォルダにあるので、
@@ -430,12 +435,37 @@ impl Sink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::LogLine;
 
     /// テストごとの空のフォルダ
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zz-logger-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// 落ちたときは、場所を error に、文を trace にだけ書く（文には利用者の文字が入りうるので、debug の細かさでは出さない）
+    #[test]
+    fn a_panic_writes_its_place_at_error_and_its_message_only_at_trace() {
+        let here = std::panic::Location::caller();
+        let lines = crate::test_support::capture_log(|| log_panic(Some(here), Some("my notes")));
+        assert_eq!(
+            lines,
+            [
+                LogLine {
+                    level: Level::Error,
+                    text: format!(
+                        "app.panicked at=logger.rs:{}:{}",
+                        here.line(),
+                        here.column()
+                    ),
+                },
+                LogLine {
+                    level: Level::Trace,
+                    text: "app.panic_message text=\"my notes\"".to_string(),
+                },
+            ]
+        );
     }
 
     #[test]
