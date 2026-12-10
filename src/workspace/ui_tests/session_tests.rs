@@ -83,8 +83,9 @@ fn unsaved_text_is_written_to_the_session_and_restored(cx: &mut TestAppContext) 
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"alpha\n"[..]));
-    // 本文はセッションにあるので、ファイルは最初に開いたときの 1 回しか読まない
-    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+    // 本文はセッションにあるので、タブを開くためには最初に開いたときの 1 回しか読まない。もう 1 回は、保存していない
+    // 変更のある戻したタブで、変更箇所の印が比べる相手（保存済みの中身）を読んだもの
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 2);
 }
 
 /// Markdown のタブをプレビューで見せていれば、セッションから戻してもプレビューで開く

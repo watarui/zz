@@ -244,7 +244,8 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
         selected_document_text(&workspace, cx).as_deref(),
         Some("unsaved\n")
     );
-    assert_eq!(loads(&host, "/w/a.txt"), 0);
+    // タブを開くためには読まない。読んだ 1 回は、変更箇所の印が比べる相手（保存済みの中身）を読んだもの
+    assert_eq!(loads(&host, "/w/a.txt"), 1);
 }
 
 /// 選んでいたタブのファイルが消えていたら、起動のときにそのタブを閉じて次のタブを作り、そこで知らせる。

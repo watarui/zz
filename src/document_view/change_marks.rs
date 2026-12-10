@@ -3,17 +3,55 @@
 //! 帯はエディタコンポーネントの印の帯（gutter decorations）。印の collection を 1 つでも持つ間は、印がなくても
 //! 帯の場所（幅 3 px と、行番号との間の 4 px）を取る。設定が ON なら差分の一覧のほかのタブで帯の場所を取り続け、
 //! 印が出たり消えたりしても本文が横に動かないようにする。
+//!
+//! 比べる相手（HEAD の中身か保存済みの中身。LF にそろえた UTF-8）を裏で読んで写しを持ち、打つのが止まったら
+//! 裏で今のテキストと比べて印にする。写しを持つのは、状態機械が「読めた」と言う間だけ（[`ChangeMarks::holds_base`]）。
+//! 出した印はエディタコンポーネントが編集に追従させるので、計算し直すまでの間も行に付いて動く。
 
-use gpui_kit::Context;
-use gpui_kit::Entity;
-use gpui_kit::base::input::GutterDecorationCollection;
-use gpui_kit::component::input::EditorState;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope};
+use gpui_kit::component::{ActiveTheme as _, input::EditorState};
+use gpui_kit::{App, Context, Entity, Hsla, Task};
 use zz_core::app::change_marks::{
-    ChangeMarks, ChangeMarksBodyKind, ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting,
+    BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
+    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting, Withheld, marks,
 };
-use zz_core::app::document::Location;
+use zz_core::app::document::{Changes, Document, Location};
+use zz_core::transform::line_diff::Precision;
 
 use super::{Body, DocumentView};
+use crate::file::LoadError;
+use crate::host::{Host, HostFuture};
+use crate::rope_text::RopeText;
+
+/// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
+struct Palette {
+    added: Hsla,
+    modified: Hsla,
+    removed: Hsla,
+}
+
+impl Palette {
+    fn current(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self {
+            added: theme.success,
+            modified: theme.warning,
+            removed: theme.danger,
+        }
+    }
+
+    fn of(&self, mark: &ChangeMark) -> Hsla {
+        match mark {
+            ChangeMark::Added(_) => self.added,
+            ChangeMark::Modified(_) => self.modified,
+            ChangeMark::Removed { .. } => self.removed,
+        }
+    }
+}
 
 /// 帯の場所を取っているか
 enum Strip {
@@ -23,29 +61,102 @@ enum Strip {
     Reserved(GutterDecorationCollection),
 }
 
+/// 比べる相手をどう読むか（画面のスレッドで決め、読むのは裏で）
+enum BaseReading {
+    /// git から HEAD の中身を読み、文字コードを判定し直して解く（差分のタブの「HEAD と比べる」と同じ）
+    Head(HostFuture<Result<Vec<u8>, String>>),
+    /// 保存していない変更がないので、今のテキストが保存済みの中身（ディスクは読まない）
+    Copy(Rope),
+    /// 保存していない変更があるので、ディスクの保存済みの中身を読む
+    Disk(PathBuf),
+    /// ファイルに結び付いていない（状態機械は頼まないので、来ない）
+    NoFile,
+}
+
+/// 比べる相手を読めなかったわけ（ログの `reason=` の値。git の答えの文やパスは書かない）
+#[derive(Debug, Clone, Copy)]
+enum Unreadable {
+    Git,
+    Encoding,
+    Io,
+    NoFile,
+}
+
+impl Unreadable {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Git => "git",
+            Self::Encoding => "encoding",
+            Self::Io => "io",
+            Self::NoFile => "no_file",
+        }
+    }
+}
+
+impl From<LoadError> for Unreadable {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::Io(_) => Self::Io,
+            LoadError::UnknownEncoding | LoadError::NotEncoding(_) => Self::Encoding,
+        }
+    }
+}
+
 /// 変更箇所の印の状態（タブ 1 つに 1 つ）
 pub(super) struct ChangeMarksView {
     machine: ChangeMarks,
-    /// 帯を置くエディタコンポーネント
+    /// 帯を置き、今のテキストを読むエディタコンポーネント
     editor: Entity<EditorState>,
+    /// 比べる相手を読む外界
+    host: Arc<dyn Host>,
     strip: Strip,
+    /// 比べる相手の写し（LF にそろえた UTF-8）。状態機械が「読めた」の間だけ持つ
+    base: Option<Arc<str>>,
+    /// 比べる相手を読んでいる途中（捨てると止まる。git も止まる）
+    reading: Option<Task<()>>,
+    /// 待ってから計算する途中（捨てると止まる）
+    computing: Option<Task<()>>,
+    /// 最後に見た、印を出しているか（出していないわけが変わったときだけログに書く）
+    display: ChangeMarksDisplay,
+    /// 最後に出した印の色（印の順。テストで配色の変わり目を確かめる）
+    #[cfg(test)]
+    colors: Vec<Hsla>,
 }
 
 impl ChangeMarksView {
-    pub(super) fn new(editor: &Entity<EditorState>, location: &Location, text_len: usize) -> Self {
+    pub(super) fn new(
+        editor: &Entity<EditorState>,
+        host: &Arc<dyn Host>,
+        location: &Location,
+        text_len: usize,
+    ) -> Self {
         let file = match location {
             Location::Untitled => FileKind::Untitled,
             Location::File(_) => FileKind::File,
         };
+        let machine = ChangeMarks::new(file, text_len);
         Self {
-            machine: ChangeMarks::new(file, text_len),
+            display: machine.display(),
+            machine,
             editor: editor.clone(),
+            host: host.clone(),
             strip: Strip::Released,
+            base: None,
+            reading: None,
+            computing: None,
+            #[cfg(test)]
+            colors: Vec::new(),
         }
     }
 
     /// 設定と本文の種類を合わせる（前と同じなら何もしない。付帯情報に起きたことのたびに呼ぶ）
-    pub(super) fn place(&mut self, on: bool, body: &Body, cx: &mut Context<DocumentView>) {
+    pub(super) fn place(
+        &mut self,
+        on: bool,
+        body: &Body,
+        document: &Document,
+        cx: &mut Context<DocumentView>,
+    ) {
         let body = match body {
             Body::Text => ChangeMarksBodyKind::Text,
             Body::Table { .. } | Body::Preview(_) => ChangeMarksBodyKind::Covered,
@@ -55,12 +166,56 @@ impl ChangeMarksView {
         if (setting, body) == self.machine.placement() {
             return;
         }
-        self.send(ChangeMarksEvent::Placed { setting, body }, cx);
+        self.send(ChangeMarksEvent::Placed { setting, body }, document, cx);
     }
 
-    /// 状態機械に起きたことを渡し、返った依頼を当てる
-    fn send(&mut self, event: ChangeMarksEvent, cx: &mut Context<DocumentView>) {
-        for effect in self.machine.handle(event) {
+    /// 状態機械に起きたことを渡し、返った依頼を当てる（`document` は比べる相手の場所と、保存していない変更が
+    /// あるかを読む）
+    pub(super) fn send(
+        &mut self,
+        event: ChangeMarksEvent,
+        document: &Document,
+        cx: &mut Context<DocumentView>,
+    ) {
+        self.send_with(event, None, document, cx);
+    }
+
+    /// [`Self::send`] と同じ。`read` は読めた比べる相手で、状態機械が受け取って「読めた」になったときだけ持つ
+    fn send_with(
+        &mut self,
+        event: ChangeMarksEvent,
+        read: Option<Arc<str>>,
+        document: &Document,
+        cx: &mut Context<DocumentView>,
+    ) {
+        // 打つたびに来るもの（テキストが変わった）と、印の一覧を載せて長くなるもの（計算が済んだ）は trace だけ
+        let quiet = matches!(
+            event,
+            ChangeMarksEvent::TextChanged { .. } | ChangeMarksEvent::Computed { .. }
+        );
+        let level = if quiet {
+            log::Level::Trace
+        } else {
+            log::Level::Debug
+        };
+        let shown = crate::logger::shape_at(level, &event);
+        let held = self.machine.holds_base();
+        let effects = self.machine.handle(event);
+        match shown {
+            Some(event) if quiet => log::trace!(
+                "change_marks.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            Some(event) => log::debug!(
+                "change_marks.handled {event} -> {}",
+                crate::logger::shape(&effects)
+            ),
+            None => {}
+        }
+        if !held && self.machine.holds_base() {
+            self.base = read;
+        }
+        for effect in effects {
             match effect {
                 ChangeMarksEffect::ReserveStrip => {
                     let strip = self.editor.update(cx, |state, cx| {
@@ -75,19 +230,237 @@ impl ChangeMarksView {
                         // 放さないと、collection を捨てても帯が残る
                         strip.dispose(cx);
                     }
+                    self.forget();
                 }
-                // 比べる相手を読む道は、まだつないでいない（git の情報を渡さないので、状態機械は読みも計算も頼まない）
-                ChangeMarksEffect::ReadBase { .. }
-                | ChangeMarksEffect::Compute { .. }
-                | ChangeMarksEffect::Show(_)
-                | ChangeMarksEffect::Clear => {}
+                ChangeMarksEffect::Clear => {
+                    if let Strip::Reserved(strip) = &self.strip {
+                        strip.clear(cx);
+                    }
+                    self.forget();
+                }
+                ChangeMarksEffect::ReadBase { source, ticket } => {
+                    self.read_base(source, ticket, document, cx);
+                }
+                ChangeMarksEffect::Compute { generation, wait } => {
+                    self.compute(generation, wait, cx);
+                }
+                ChangeMarksEffect::Show(marks) => self.show(&marks, cx),
             }
         }
+        // 写しは、状態機械が「読めた」の間だけ持つ。持つのは読めた中身を受け取ったとき、放すのは `Clear` と
+        // `ReleaseStrip` で、状態機械は「読めた」から出るとき必ずどちらかを頼む。食い違えば、相手を読めたのに計算しないか、
+        // 古い相手の写しを持ち続ける（テストでは手順ごとにも確かめる）
+        debug_assert_eq!(
+            self.base.is_some(),
+            self.machine.holds_base(),
+            "{:?}",
+            self.machine.display()
+        );
+        let display = self.machine.display();
+        if display != std::mem::replace(&mut self.display, display)
+            && let ChangeMarksDisplay::Withheld(reason) = display
+        {
+            log::debug!("change_marks.withheld reason={}", withheld_name(reason));
+        }
+    }
+
+    /// 写しと、途中の読み・計算を捨てる
+    fn forget(&mut self) {
+        self.base = None;
+        self.reading = None;
+        self.computing = None;
+    }
+
+    /// 比べる相手を裏で読み、済んだら状態機械に返す（前の読みは捨てる）
+    fn read_base(
+        &mut self,
+        source: BaseSource,
+        ticket: u64,
+        document: &Document,
+        cx: &mut Context<DocumentView>,
+    ) {
+        let reading = match (source, document.path()) {
+            (_, None) => BaseReading::NoFile,
+            (BaseSource::Head, Some(path)) => BaseReading::Head(self.host.git_head_contents(path)),
+            (BaseSource::Saved, Some(_)) if document.changes() == Changes::Saved => {
+                BaseReading::Copy(self.editor.read(cx).text().clone())
+            }
+            (BaseSource::Saved, Some(path)) => BaseReading::Disk(path.to_path_buf()),
+        };
+        let host = self.host.clone();
+        self.reading = Some(cx.spawn(async move |view, cx| {
+            let background = cx.background_executor().clone();
+            let read = match reading {
+                BaseReading::Head(head) => match head.await {
+                    // 文字コードの判定と写しは中身の長さに比例するので、画面のスレッドでしない
+                    Ok(bytes) => {
+                        background
+                            .spawn(async move {
+                                zz_core::encoding::decode(&bytes)
+                                    .map(|file| Arc::<str>::from(file.text.into_inner()))
+                                    .map_err(|_| Unreadable::Encoding)
+                            })
+                            .await
+                    }
+                    Err(_) => Err(Unreadable::Git),
+                },
+                BaseReading::Copy(rope) => Ok(background
+                    .spawn(async move { Arc::<str>::from(crate::rope_text::whole(&rope)) })
+                    .await),
+                BaseReading::Disk(path) => {
+                    background
+                        .spawn(async move {
+                            host.load_file(&path)
+                                .map(|(_, file)| Arc::<str>::from(file.text.into_inner()))
+                                .map_err(Unreadable::from)
+                        })
+                        .await
+                }
+                BaseReading::NoFile => Err(Unreadable::NoFile),
+            };
+            let _ = view.update(cx, |this, cx| {
+                this.change_marks
+                    .base_read(source, ticket, read, &this.document, cx);
+            });
+        }));
+    }
+
+    /// 頼んだ読みが済んだ（読めた中身は、状態機械が受け取ったときだけ持つ）
+    fn base_read(
+        &mut self,
+        source: BaseSource,
+        ticket: u64,
+        read: Result<Arc<str>, Unreadable>,
+        document: &Document,
+        cx: &mut Context<DocumentView>,
+    ) {
+        let source_name = match source {
+            BaseSource::Head => "head",
+            BaseSource::Saved => "saved",
+        };
+        match read {
+            Ok(text) => {
+                log::debug!(
+                    "change_marks.base_read source={source_name} bytes={}",
+                    text.len()
+                );
+                let outcome = BaseOutcome::Read { len: text.len() };
+                let event = ChangeMarksEvent::BaseRead { ticket, outcome };
+                self.send_with(event, Some(text), document, cx);
+            }
+            Err(reason) => {
+                log::warn!(
+                    "change_marks.base_unreadable source={source_name} reason={}",
+                    reason.name()
+                );
+                let outcome = BaseOutcome::Failed;
+                self.send(ChangeMarksEvent::BaseRead { ticket, outcome }, document, cx);
+            }
+        }
+    }
+
+    /// `wait` だけ待ってから、比べる相手と今のテキストを裏で比べ、済んだら状態機械に返す（前の計算は捨てる）
+    fn compute(&mut self, generation: u64, wait: Duration, cx: &mut Context<DocumentView>) {
+        self.computing = Some(cx.spawn(async move |view, cx| {
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+            }
+            // 待っている間に打てば、この計算は捨てられている。待ち終えた時のテキストと写しで比べる
+            let Ok(Some((base, rope))) = view.update(cx, |this, cx| {
+                let marks = &this.change_marks;
+                let rope = marks.editor.read(cx).text().clone();
+                marks.base.clone().map(|base| (base, rope))
+            }) else {
+                return;
+            };
+            let (marked, elapsed) = cx
+                .background_executor()
+                .spawn(async move {
+                    let _span = crate::instrument::span("change_marks.compute");
+                    let started = Instant::now();
+                    let text = crate::rope_text::whole(&rope);
+                    let marked = marks(&base, &text, Some(started + COMPUTE_BUDGET));
+                    (marked, started.elapsed())
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                let precision = match marked.precision {
+                    Precision::Exact => "exact",
+                    Precision::Coarse => "coarse",
+                };
+                log::debug!(
+                    "change_marks.computed marks={} ms={} precision={precision}",
+                    marked.marks.len(),
+                    elapsed.as_millis()
+                );
+                let event = ChangeMarksEvent::Computed { generation, marked };
+                this.change_marks.send(event, &this.document, cx);
+            });
+        }));
+    }
+
+    /// 帯の印をこれにする（行を今のテキストのバイトの範囲に直す。色は今のテーマから）
+    fn show(&mut self, marks: &[ChangeMark], cx: &mut Context<DocumentView>) {
+        let Strip::Reserved(strip) = &self.strip else {
+            return;
+        };
+        let palette = Palette::current(cx);
+        #[cfg(test)]
+        {
+            self.colors = marks.iter().map(|mark| palette.of(mark)).collect();
+        }
+        let decorations = {
+            let text = RopeText(self.editor.read(cx).text());
+            marks
+                .iter()
+                .map(|mark| GutterDecoration::new(mark.bytes(&text)).with_color(palette.of(mark)))
+                .collect()
+        };
+        strip.set(decorations, cx);
     }
 
     /// 帯の場所を取っているか（テストで確かめる）
     #[cfg(test)]
     pub(super) fn has_strip(&self) -> bool {
         matches!(self.strip, Strip::Reserved(_))
+    }
+
+    /// 帯の印の範囲（エディタコンポーネントが編集に追従させた今の範囲。帯がなければ空。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn ranges(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        match &self.strip {
+            Strip::Reserved(strip) => strip.get_ranges(cx),
+            Strip::Released => Vec::new(),
+        }
+    }
+
+    /// 最後に出した印の色（印の順。テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn colors(&self) -> &[Hsla] {
+        &self.colors
+    }
+
+    /// 印を出しているか、出していないわけ（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn display(&self) -> ChangeMarksDisplay {
+        self.machine.display()
+    }
+
+    /// 比べる相手の写しを持っているか、が状態機械の「読めた」と同じか（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn holds_base_as_told(&self) -> bool {
+        self.base.is_some() == self.machine.holds_base()
+    }
+}
+
+/// 出していないわけの、ログの `reason=` の値
+fn withheld_name(reason: Withheld) -> &'static str {
+    match reason {
+        Withheld::Disabled => "disabled",
+        Withheld::Listing => "listing",
+        Withheld::Untitled => "untitled",
+        Withheld::NotYet => "not_yet",
+        Withheld::Unreadable => "unreadable",
+        Withheld::LargeText => "large_text",
     }
 }

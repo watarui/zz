@@ -103,6 +103,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
+use zz_core::app::change_marks::ChangeMarksEvent;
 use zz_core::app::document::{
     Access, Changes, CloseCheck, DiskStamp, Document, DocumentEvent, Location, Snapshot,
 };
@@ -342,10 +343,13 @@ impl DocumentView {
         let state = editor::new_state(&config, &document, &column_colors, text, window, cx);
         let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
-        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる（プレビューのコードブロックも）
+        // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる（プレビューのコードブロックも。
+        // 変更箇所の印も新しい色で出し直す）
         let theme_changed = cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.sync_language(cx);
             this.sync_preview(window, cx);
+            this.change_marks
+                .send(ChangeMarksEvent::Restyled, &this.document, cx);
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
@@ -370,6 +374,7 @@ impl DocumentView {
             invisibles: InvisibleMarks::new(&state, cx),
             change_marks: ChangeMarksView::new(
                 &state,
+                &host,
                 document.location(),
                 state.read(cx).text().len(),
             ),
@@ -484,6 +489,9 @@ impl DocumentView {
             let view = cx.entity().downgrade();
             self.invisibles.mark(view, &self.config.invisibles, cx);
         }
+        let len = self.editor.read(cx).text().len();
+        self.change_marks
+            .send(ChangeMarksEvent::TextChanged { len }, &self.document, cx);
     }
 
     /// エディタコンポーネントの状態が変わった（選択・スクロール・テキスト）

@@ -16,6 +16,7 @@ use gpui_kit::{
     AnyElement, App, Context, FocusHandle, IntoElement as _, ParentElement as _, Styled as _, Task,
     Window, div,
 };
+use zz_core::app::change_marks::{ChangeMarksEvent, Tracking};
 use zz_core::app::document::DocumentEvent;
 use zz_core::git::{GitInfo, Head};
 
@@ -58,6 +59,11 @@ impl GitStatus {
                     cx.notify();
                 }
                 this.send_document(DocumentEvent::GitRead(status), window, cx);
+                // 変わっていなくても渡す（リポジトリの外では `None` のまま変わらないが、比べる相手は届いて決まる。
+                // 同じ値は状態機械が捨てる）
+                let tracking = Tracking::of(this.git.info.as_ref());
+                this.change_marks
+                    .send(ChangeMarksEvent::GitRead(tracking), &this.document, cx);
             });
         }));
     }

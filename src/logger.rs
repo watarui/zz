@@ -248,6 +248,8 @@ impl std::fmt::Write for Bounded {
 pub const FEATURES: &[&str] = &[
     // 起動・終了・panic・ウインドウ・起動のときに渡されたファイル
     "app",
+    // 変更箇所の印（比べる相手を読む・計算する・出さないわけ）
+    "change_marks",
     // 設定ファイル（読む・読み直す）
     "config",
     // 差分のタブ・比べる

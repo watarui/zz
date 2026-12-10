@@ -6,6 +6,7 @@
 //! （[`DocumentView::wrap_after_notice`]）。
 
 use gpui_kit::{Context, Window};
+use zz_core::app::change_marks::{ChangeMarksEvent, FileKind};
 use zz_core::app::document::{
     Access, Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight,
 };
@@ -162,6 +163,15 @@ impl DocumentView {
             log::Level::Debug
         };
         let shown = crate::logger::shape_at(level, &event);
+        // 保存した・読み直したら、変更箇所の印の比べる相手が変わったかもしれない（場所が変わる前に比べる）
+        let base_changed = match &event {
+            DocumentEvent::Saved { path, .. } if self.document.path() == Some(path.as_path()) => {
+                Some(ChangeMarksEvent::SavedChanged)
+            }
+            DocumentEvent::Saved { .. } => Some(ChangeMarksEvent::Located(FileKind::File)),
+            DocumentEvent::Loaded { .. } => Some(ChangeMarksEvent::SavedChanged),
+            _ => None,
+        };
         let effects = self.document.handle(event, &self.config);
         match shown {
             Some(event) if quiet => log::trace!(
@@ -199,6 +209,9 @@ impl DocumentView {
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => self.show_notice(&notice),
             }
+        }
+        if let Some(event) = base_changed {
+            self.change_marks.send(event, &self.document, cx);
         }
         // `"%` のファイルの名前（名前を付けて保存したら変わる）
         self.vim
@@ -404,8 +417,12 @@ impl DocumentView {
         self.sync_table(window, cx);
         self.sync_preview(window, cx);
         // 帯の場所は、本文の種類が決まってから合わせる（差分の一覧には帯を置かない）
-        self.change_marks
-            .place(self.config.editor.change_marks, &self.body, cx);
+        self.change_marks.place(
+            self.config.editor.change_marks,
+            &self.body,
+            &self.document,
+            cx,
+        );
         // 表示を替えたら（どの入口からでも、ここを通る）、前の本文のキーガイドを残さない
         if std::mem::discriminant(&self.body) != shown {
             self.body_switched();

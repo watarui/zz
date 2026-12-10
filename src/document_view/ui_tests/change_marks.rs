@@ -1,16 +1,33 @@
-//! 変更箇所の印の帯（行番号の左）。設定が ON なら、差分の一覧のほかのタブで帯の場所を取る。
+//! 変更箇所の印（行番号の左の帯）。設定が ON なら、差分の一覧のほかのタブで帯の場所を取る。
+//!
+//! 比べる相手は `MemoryHost` に置く（HEAD は `with_git_status`・`with_git_head`。置かなければリポジトリの外で、
+//! 保存済みの中身と比べる）。打ったあとの計算は時計を進めて待つ（[`COMPUTE_DELAY`]）。帯の印は、エディタコンポーネントが
+//! 編集に追従させた今の範囲（`ranges`）で見る。どの手順のあとも、比べる相手の写しを持つのは状態機械が「読めた」と
+//! 言う間だけ、を確かめる。
+#![expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの期待値をそのまま書く"
+)]
 
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AppContext as _, Entity, Pixels, TestAppContext, VisualTestContext, px};
+use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, Withheld};
 use zz_core::app::diff::DiffInput;
-use zz_core::config::AppConfig;
+use zz_core::app::document::LARGE_TEXT_BYTES;
+use zz_core::config::{AppConfig, Appearance};
+use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
-use super::{keys, open, open_untitled, table};
+use super::{keys, open, open_in, open_untitled, save, table};
+use crate::actions::ToggleTable;
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::render;
+use crate::test_support::{act, render};
 
 /// 帯の幅（3 px）と、行番号との間（4 px）
 const STRIP_WIDTH: Pixels = px(7.);
@@ -123,4 +140,270 @@ fn the_diff_listing_has_no_strip(cx: &mut TestAppContext) {
         assert!(listing.read_with(cx, |listing, _| listing.is_diff_listing()));
         assert!(!has_strip(listing, cx));
     }
+}
+
+// MARK: 印
+
+/// HEAD にあって、最後のコミットから変わっていないファイルの git の情報
+fn in_head() -> GitInfo {
+    GitInfo {
+        root: PathBuf::from("/w"),
+        head: Head::Branch("main".to_string()),
+        file: FileStatus::Unmodified,
+        last_commit: Some(Commit {
+            hash: "abc1234".to_string(),
+            author: "Alice".to_string(),
+            when: "2 days ago".to_string(),
+            subject: "Add lines".to_string(),
+        }),
+    }
+}
+
+/// `path` に `text` を置いた外界。`head` があれば HEAD にあり、HEAD の中身はそれ。なければリポジトリの外
+fn host_with(path: &str, text: &str, head: Option<&str>) -> Arc<MemoryHost> {
+    let host = MemoryHost::default().with_file(path, text);
+    Arc::new(match head {
+        Some(head) => host
+            .with_git_status(path, in_head())
+            .with_git_head(path, head.as_bytes()),
+        None => host,
+    })
+}
+
+/// 帯の印の今の範囲。比べる相手の写しを持つのは、状態機械が「読めた」と言う間だけ、も確かめる
+fn ranges(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<Range<usize>> {
+    view.read_with(cx, |view, cx| {
+        assert!(view.change_marks.holds_base_as_told());
+        view.change_marks.ranges(cx)
+    })
+}
+
+fn display(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> ChangeMarksDisplay {
+    view.read_with(cx, |view, _| view.change_marks.display())
+}
+
+/// 打つのが止まってから計算し終えるまで待つ
+fn wait_for_marks(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(COMPUTE_DELAY);
+    cx.run_until_parked();
+}
+
+/// 印がない
+const NO_MARKS: [Range<usize>; 0] = [];
+
+/// HEAD と比べた HEAD → 今: 先頭に足した行・変えた行・終わりで消した行
+const HEAD: &str = "one\ntwo\nthree\nfour\n";
+const NOW: &str = "zero\none\nTWO\nthree\n";
+/// [`NOW`] の `zero` の行（足した）・`TWO` の行（変えた）・終わり（`four` を消した）
+const NOW_MARKS: [Range<usize>; 3] = [0..5, 9..13, 19..19];
+
+/// HEAD にあるファイルは、開いたら HEAD と比べた印を出す（足した・変えた行は行の頭から次の行の頭まで、消した所は
+/// 空の範囲）。色は足した・変えた・消したで違う
+#[gpui_kit::test]
+fn a_file_in_head_shows_marks_against_head_when_opened(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
+    assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
+    let (colors, theme) = view.read_with(cx, |view, cx| {
+        let theme = cx.theme();
+        (
+            view.change_marks.colors().to_vec(),
+            [theme.success, theme.warning, theme.danger],
+        )
+    });
+    assert_eq!(colors, theme);
+    assert_ne!(colors[0], colors[1]);
+}
+
+/// リポジトリの外のファイルは、保存済みの中身と比べる。開いたときは印がなく、打つのが止まってから計算して出す
+/// （止まる前は出さない）。保存すると消える
+#[gpui_kit::test]
+fn a_file_outside_git_is_compared_with_the_saved_text(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "a\nb\nc\n", None);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    keys(cx, "jdd");
+    cx.executor()
+        .advance_clock(COMPUTE_DELAY.saturating_sub(Duration::from_millis(1)));
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS, "打つのが止まる前は計算しない");
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [2..2], "消した行の境目（c の行の上）");
+    save(&view, cx);
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
+    // 開いたときも保存したあとも、保存していない変更がないので、比べる相手はディスクから読まずに今のテキストを写す
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+}
+
+/// HEAD と比べているなら、保存しても印は残る（HEAD の中身は変わらない）
+#[gpui_kit::test]
+fn saving_a_file_in_head_keeps_the_marks(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", HEAD, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    keys(cx, "jccTWO<esc>");
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [4..8]);
+    save(&view, cx);
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [4..8]);
+}
+
+/// 出した印は、計算し直すまでもエディタコンポーネントが編集に追従させる。印の頭に打った字は印の外になる（範囲が
+/// 後ろへずれるだけで、行は同じ）。計算し直すと行の頭からの印になる
+#[gpui_kit::test]
+fn shown_marks_follow_edits_until_they_are_recomputed(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
+    keys(cx, "ggIxy<esc>");
+    assert_eq!(ranges(&view, cx), [2..7, 11..15, 21..21]);
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [0..7, 11..15, 21..21]);
+}
+
+/// 変えた行を消すと、計算し直すまでもその印は境目（空の範囲）になって残る。計算し直しても同じ所に「消した」が出る
+#[gpui_kit::test]
+fn deleting_a_marked_line_leaves_a_boundary(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    keys(cx, "jjdd");
+    assert_eq!(ranges(&view, cx), [0..5, 9..9, 15..15]);
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [0..5, 9..9, 15..15]);
+}
+
+/// 設定を切ると帯ごと印を捨て、入れ直すと読み直して出す
+#[gpui_kit::test]
+fn turning_the_setting_off_and_on_reads_again(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    set_change_marks(&view, false, cx);
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::Disabled)
+    );
+    set_change_marks(&view, true, cx);
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
+}
+
+/// 比べる相手（HEAD の中身）が大きいテキストの上限を超えたら、印を出さない
+#[gpui_kit::test]
+fn a_base_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
+    let head = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let host = host_with("/w/a.txt", "x\n", Some(&head));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+    );
+}
+
+/// 今のテキストが大きいテキストの上限を超えていたら、印を出さない（比べる相手も読まない）
+#[gpui_kit::test]
+fn a_text_over_the_limit_shows_no_marks(cx: &mut TestAppContext) {
+    let text = "x\n".repeat(LARGE_TEXT_BYTES / 2 + 1);
+    let host = host_with("/w/a.txt", &text, Some("x\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::LargeText)
+    );
+}
+
+/// HEAD の中身を読めなかったら、印を出さない（知らせも出さない）
+#[gpui_kit::test]
+fn an_unreadable_head_shows_no_marks(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "a\n")
+            .with_git_status("/w/a.txt", in_head()),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::Unreadable)
+    );
+}
+
+/// 表の間は計算しない。テキストに戻したら計算し直して出す。表にしても帯と出した印は残る
+#[gpui_kit::test]
+fn a_table_computes_the_marks_when_it_returns_to_text(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.csv", "a,b\nc,X\n", Some("a,b\nc,d\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.csv", table);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.body.table().is_some()));
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::NotYet)
+    );
+    act(cx, ToggleTable);
+    assert!(view.read_with(cx, |view, _| view.body.table().is_none()));
+    assert_eq!(ranges(&view, cx), [4..8]);
+    act(cx, ToggleTable);
+    assert!(view.read_with(cx, |view, _| view.body.table().is_some()));
+    assert!(has_strip(&view, cx));
+    assert_eq!(ranges(&view, cx), [4..8]);
+}
+
+/// 無題のタブには印を出さない。保存したら保存した中身と比べ、そのあと打てば出す
+#[gpui_kit::test]
+fn an_untitled_tab_shows_marks_after_it_is_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
+    keys(cx, "oadded<esc>");
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(
+        display(&view, cx),
+        ChangeMarksDisplay::Withheld(Withheld::Untitled)
+    );
+    keys(cx, ":w<enter>");
+    cx.simulate_new_path_selection(|_| Some(PathBuf::from("/w/memo.txt")));
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+    assert_eq!(display(&view, cx), ChangeMarksDisplay::Marked);
+    keys(cx, "omore<esc>");
+    wait_for_marks(cx);
+    assert_eq!(ranges(&view, cx), [11..16]);
+}
+
+/// 配色が変わったら、出している印を新しい色で出し直す
+#[gpui_kit::test]
+fn a_new_theme_recolors_the_marks(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    let before = view.read_with(cx, |view, _| view.change_marks.colors().to_vec());
+    let mut config = AppConfig::default();
+    config.theme.appearance = Appearance::Dark;
+    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+    cx.run_until_parked();
+    let (after, theme) = view.read_with(cx, |view, cx| {
+        let theme = cx.theme();
+        (
+            view.change_marks.colors().to_vec(),
+            [theme.success, theme.warning, theme.danger],
+        )
+    });
+    assert_eq!(after, theme);
+    assert_ne!(after, before);
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
 }
