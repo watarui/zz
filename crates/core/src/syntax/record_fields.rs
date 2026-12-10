@@ -1,18 +1,33 @@
-//! 固定長のレコードの項目の色（[`RecordLayout`] の [`LineScanner`]）。
+//! 固定長のレコードの項目の色と、伏せる所（[`RecordLayout`] の [`LineScanner`]）。
 //!
 //! 隣り合う項目を 2 色で交互に塗り、`values` にない値の項目は注意の色にする（名前のない所は塗らない）。
 //! 2 色のどちらにするかは、種類の中の項目の番号（桁の順）で決める。名前のない所を挟んでも、行が短くて前の項目が
 //! 欠けても、同じ項目はどの行でも同じ色になる。どの色にするかは Shell が決める（[`FieldTint`]）。
 //!
+//! 伏せる項目（定義の `sensitive`）には、その印を付ける（[`Cover::Masked`]）。走査が答えるのは「どこを伏せるか」
+//! までで、今伏せているか（タブの切り替え）と、どう伏せて描くかは Shell が決める。
+//!
 //! 行をまたぐ状態はない（どの行の色も、その行だけで決まる）。見えている行だけを塗ればよいので、大きいテキストでも
-//! 付ける。塗らない行は 3 つ: [`LONG_LINE_BYTES`] を超える行（対応表を 1 文字ごとに作るので、作らない）・その
-//! 文字コードで書けない字のある行（桁を数えられない）・種類の分からない行。`format` に合わない値は色にしない。
+//! 付ける。項目に分けられない行（読めない行）は 3 つ: 長すぎる行（対応表を 1 文字ごとに作るので、作らない）・その
+//! 文字コードで書けない字のある行（桁を数えられない）・種類の分からない行。読めない行は、伏せる項目のない定義では
+//! 塗らず、伏せる項目のある定義では行の全部を [`FieldPaint::Unreadable`] にする（どの桁が伏せる項目かを決められない
+//! ので、丸ごと伏せる）。長すぎるの境は、伏せる項目のない定義では [`LONG_LINE_BYTES`]、ある定義では
+//! [`MASKABLE_LINE_BYTES`]。`format` に合わない値は色にしない。
 
 use std::ops::Range;
 
 use super::lines::{LineScanner, Scanned};
 use crate::layout::LONG_LINE_BYTES;
 use crate::records::{FieldValue, LineColumns, RecordLayout};
+
+/// 伏せる項目のある定義で、項目に分けて走査する行の長さの上限（バイト）。これより長い行は、読めない行として
+/// 丸ごと伏せる（[`FieldPaint::Unreadable`]）。
+///
+/// エディタコンポーネントは、ある長さを超える行には色付け（ハイライタ）を尋ねない。伏せ方は色付けの塗りを土台に
+/// するので、尋ねられない行では、項目に分けても伏せられない。上流の色付けが届かない長さより手前で、伏せる側に倒す
+/// （上流の長さの数え方と多少ずれても抜けないよう、余裕を取った値）。上流の `MAX_HIGHLIGHT_LINE_LENGTH` より
+/// 小さくなければならない。上流を上げるときに読み直す
+pub const MASKABLE_LINE_BYTES: usize = 8_000;
 
 /// 項目の色の種類（どの色にするかは Shell が決める）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,19 +40,42 @@ pub enum FieldTint {
     UnknownValue,
 }
 
+/// 項目を伏せるか（どう伏せて描くかは Shell が決める）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// 伏せない項目
+    Open,
+    /// 伏せる項目（定義の `sensitive`）
+    Masked,
+}
+
+/// 項目の塗り（走査の印）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldPaint {
+    /// 項目: 色（番号と値で決まる）と、伏せる項目か
+    Field { tint: FieldTint, cover: Cover },
+    /// 読めない行の全部（行の種類が分からない・書けない字がある・長すぎる）。伏せる項目のある定義でだけ出す
+    Unreadable,
+}
+
 impl LineScanner for RecordLayout {
     type State = ();
-    type ColorTag = FieldTint;
+    type ColorTag = FieldPaint;
 
     /// 項目ごとに、行の中の範囲が空でなければ 1 つ（範囲は [`crate::records::FieldOnLine::offsets`]。項目は桁の順で
-    /// 重ならず、範囲は文字の頭から文字の頭までなので、昇順で重ならず文字の境目にある）
-    fn scan(&self, line: &str, (): ()) -> Scanned<FieldTint, ()> {
-        // 長すぎる行は、対応表を作る前に見る
-        let marks = if line.len() > LONG_LINE_BYTES {
-            Vec::new()
+    /// 重ならず、範囲は文字の頭から文字の頭までなので、昇順で重ならず文字の境目にある）。読めない行は、伏せる項目の
+    /// ある定義なら行の全部で 1 つ（空の行は印なし）、ない定義なら印なし
+    fn scan(&self, line: &str, (): ()) -> Scanned<FieldPaint, ()> {
+        // 長すぎる行は、対応表を作る前に見る。伏せる項目があるかは、2 つの境の間の長さの行でだけ尋ねる
+        let too_long = line.len() > LONG_LINE_BYTES
+            || (line.len() > MASKABLE_LINE_BYTES && self.has_masked_field());
+        let marks = if too_long {
+            unreadable(self, line)
         } else {
-            self.columns(line)
-                .map_or_else(|_| Vec::new(), |columns| tints(&columns))
+            match self.columns(line) {
+                Ok(columns) => paints(self, line, &columns),
+                Err(_) => unreadable(self, line),
+            }
         };
         Scanned { marks, next: () }
     }
@@ -47,10 +85,18 @@ impl LineScanner for RecordLayout {
     }
 }
 
-/// 行の項目の色（種類が分からなければ空）
-fn tints(columns: &LineColumns<'_>) -> Vec<(Range<usize>, FieldTint)> {
-    columns
-        .fields()
+/// 行の項目の塗り（種類が分からなければ、読めない行）
+fn paints(
+    layout: &RecordLayout,
+    line: &str,
+    columns: &LineColumns<'_>,
+) -> Vec<(Range<usize>, FieldPaint)> {
+    let fields = columns.fields();
+    // 項目が 1 つもないのは、種類の分からない行か、項目を書いていない種類の行
+    if fields.is_empty() && columns.classify().is_none() {
+        return unreadable(layout, line);
+    }
+    fields
         .into_iter()
         .filter(|on_line| !on_line.offsets.is_empty())
         .map(|on_line| {
@@ -59,9 +105,22 @@ fn tints(columns: &LineColumns<'_>) -> Vec<(Range<usize>, FieldTint)> {
                 _ if on_line.index.is_multiple_of(2) => FieldTint::Even,
                 _ => FieldTint::Odd,
             };
-            (on_line.offsets, tint)
+            let cover = if on_line.field.is_masked() {
+                Cover::Masked
+            } else {
+                Cover::Open
+            };
+            (on_line.offsets, FieldPaint::Field { tint, cover })
         })
         .collect()
+}
+
+/// 読めない行の印: 伏せる項目のある定義なら行の全部（空の行は印なし）、ない定義なら印なし
+fn unreadable(layout: &RecordLayout, line: &str) -> Vec<(Range<usize>, FieldPaint)> {
+    if line.is_empty() || !layout.has_masked_field() {
+        return Vec::new();
+    }
+    vec![(0..line.len(), FieldPaint::Unreadable)]
 }
 
 #[cfg(test)]
@@ -90,6 +149,14 @@ fields = [
 ]
 "#;
 
+    /// [`SAMPLE`] の Amount を伏せる項目にし、項目を書いていない種類（`09` の行）を足したもの
+    fn masked_sample() -> RecordLayout {
+        layout(&format!(
+            "sensitive = true\n{}\n[[records.kind]]\nname = \"Trailer\"\nwhen = [{{ at = 1, len = 2, is = [\"09\"] }}]\n",
+            SAMPLE.replace("pad = \"0\" }", "pad = \"0\", sensitive = true }")
+        ))
+    }
+
     fn layout(definition: &str) -> RecordLayout {
         LanguageDefinition::parse(definition)
             .unwrap()
@@ -102,21 +169,43 @@ fields = [
         layout(SAMPLE)
     }
 
-    /// 塗った範囲を、行の中身と色の組にする
-    fn painted(layout: &RecordLayout, line: &str) -> Vec<(String, FieldTint)> {
+    /// 塗った範囲を、行の中身と塗りの組にする
+    fn painted(layout: &RecordLayout, line: &str) -> Vec<(String, FieldPaint)> {
         layout
             .scan(line, ())
             .marks
             .into_iter()
-            .map(|(range, tint)| (line[range].to_string(), tint))
+            .map(|(range, paint)| (line[range].to_string(), paint))
             .collect()
     }
 
-    fn pairs(expected: &[(&str, FieldTint)]) -> Vec<(String, FieldTint)> {
+    /// 伏せない項目の塗り
+    const fn open(tint: FieldTint) -> FieldPaint {
+        FieldPaint::Field {
+            tint,
+            cover: Cover::Open,
+        }
+    }
+
+    /// 伏せる項目の塗り
+    const fn masked(tint: FieldTint) -> FieldPaint {
+        FieldPaint::Field {
+            tint,
+            cover: Cover::Masked,
+        }
+    }
+
+    /// 伏せない項目の (中身, 色) の並び
+    fn pairs(expected: &[(&str, FieldTint)]) -> Vec<(String, FieldPaint)> {
         expected
             .iter()
-            .map(|(text, tint)| ((*text).to_string(), *tint))
+            .map(|(text, tint)| ((*text).to_string(), open(*tint)))
             .collect()
+    }
+
+    /// 行の全部が読めない行の印
+    fn whole(line: &str) -> Vec<(String, FieldPaint)> {
+        vec![(line.to_string(), FieldPaint::Unreadable)]
     }
 
     /// 項目を番号で交互に塗る。名前のない所（5 桁目）は塗らず、そのあとの項目も種類の中の番号で塗る
@@ -145,7 +234,7 @@ fields = [
         );
         assert_eq!(
             painted(&sample(), "02   1234abc")[1],
-            ("  ".to_string(), UnknownValue)
+            ("  ".to_string(), open(UnknownValue))
         );
     }
 
@@ -177,10 +266,12 @@ fields = [
         assert_eq!(painted(&layout, "0見ab"), pairs(&[("ab", FieldTint::Odd)]));
     }
 
-    /// 種類の分からない行・書けない字のある行・長すぎる行は塗らない
+    /// 伏せる項目のない定義では、種類の分からない行・書けない字のある行・長すぎる行は塗らない（読めない行の印も
+    /// 出さない）。長すぎるの境は、伏せる項目のある定義の境より長い
     #[test]
-    fn lines_that_cannot_be_read_are_not_tinted() {
+    fn a_layout_without_masked_fields_scans_as_before() {
         let sample = sample();
+        assert!(!sample.has_masked_field());
         assert_eq!(painted(&sample, "03AA 1234abc"), []);
         assert_eq!(painted(&sample, ""), []);
         assert_eq!(painted(&sample, "02AA 1234😀"), []);
@@ -188,39 +279,145 @@ fields = [
         assert_eq!(at_the_limit.len(), LONG_LINE_BYTES);
         assert_eq!(painted(&sample, &at_the_limit).len(), 4);
         assert_eq!(painted(&sample, &format!("{at_the_limit}x")), []);
+        // 伏せる項目のある定義の境を超えても、ふつうに塗る
+        let past_maskable = format!("02AA 1234abc{}", "x".repeat(MASKABLE_LINE_BYTES - 11));
+        assert_eq!(past_maskable.len(), MASKABLE_LINE_BYTES + 1);
+        assert_eq!(painted(&sample, &past_maskable).len(), 4);
+    }
+
+    /// 伏せる項目には印が付き、行が短ければ届いた所まで。ほかの項目の色は、伏せる項目のない定義と同じ
+    #[test]
+    fn a_masked_field_is_marked_masked() {
+        use FieldTint::{Even, Odd, UnknownValue};
+        let masked_sample = masked_sample();
+        assert!(masked_sample.has_masked_field());
+        assert_eq!(
+            painted(&masked_sample, "02ZZ 1234abc"),
+            [
+                ("02".to_string(), open(Even)),
+                ("ZZ".to_string(), open(UnknownValue)),
+                ("1234".to_string(), masked(Even)),
+                ("abc".to_string(), open(Odd)),
+            ]
+        );
+        assert_eq!(
+            painted(&masked_sample, "02AA 12"),
+            [
+                ("02".to_string(), open(Even)),
+                ("AA".to_string(), open(Odd)),
+                ("12".to_string(), masked(Even)),
+            ]
+        );
+        // 伏せる項目に全角の字があっても、その字ごと
+        assert_eq!(
+            painted(&masked_sample, "02AA 1見a")[2],
+            ("1見a".to_string(), masked(Even))
+        );
+    }
+
+    /// 伏せる項目のある定義では、種類の分からない行・書けない字のある行・長すぎる行は、行の全部を読めない行にする。
+    /// 空の行と、項目を書いていない種類の行は印なし
+    #[test]
+    fn unreadable_lines_are_covered_whole_when_a_field_is_masked() {
+        let masked_sample = masked_sample();
+        for line in ["03AA 1234abc", "0", "02AA 1234😀", "😀"] {
+            assert_eq!(painted(&masked_sample, line), whole(line), "{line}");
+        }
+        let too_long = format!("02AA 1234abc{}", "x".repeat(LONG_LINE_BYTES));
+        assert_eq!(painted(&masked_sample, &too_long), whole(&too_long));
+        assert_eq!(painted(&masked_sample, ""), []);
+        assert_eq!(painted(&masked_sample, "09 anything"), []);
+    }
+
+    /// 伏せる項目のある定義では、[`MASKABLE_LINE_BYTES`] ちょうどの行はふつうに走査し、それより長い行は行の全部を
+    /// 読めない行にする（上流が色付けを尋ねない長さより手前）。伏せる項目のない定義の境（[`LONG_LINE_BYTES`]）より短い
+    #[test]
+    fn a_line_longer_than_the_maskable_limit_is_unreadable() {
+        const _: () = assert!(MASKABLE_LINE_BYTES < LONG_LINE_BYTES);
+        let masked_sample = masked_sample();
+        let at_the_limit = format!("02AA 1234abc{}", "x".repeat(MASKABLE_LINE_BYTES - 12));
+        assert_eq!(at_the_limit.len(), MASKABLE_LINE_BYTES);
+        let marks = painted(&masked_sample, &at_the_limit);
+        assert_eq!(marks.len(), 4);
+        assert_eq!(marks[2], ("1234".to_string(), masked(FieldTint::Even)));
+        let past = format!("{at_the_limit}x");
+        assert_eq!(painted(&masked_sample, &past), whole(&past));
+        // 全角の字で数えても、バイトで比べる
+        let wide = format!(
+            "02AA 1234abc{}",
+            "見".repeat((MASKABLE_LINE_BYTES - 12) / 3 + 1)
+        );
+        assert!(wide.len() > MASKABLE_LINE_BYTES);
+        assert_eq!(painted(&masked_sample, &wide), whole(&wide));
     }
 
     /// テキストを `runs` で塗ると、行ごとに塗ったものを行の頭からの位置にずらしたものと同じ（改行と名前のない所は色なし）
     #[test]
     fn runs_over_lines_agree_with_each_line() {
-        let sample = sample();
-        let text = "02AA 1234abc\n03xx\n02ZZ 12\n";
-        let all = runs(
-            &sample,
-            &mut LineStates::new(),
-            &StringText::new(text),
-            &(0..text.len()),
-        );
-        let mut expected: Vec<(Range<usize>, FieldTint)> = Vec::new();
-        let mut start = 0;
-        for line in text.split_inclusive('\n') {
-            let content = line.trim_end_matches('\n');
-            for (range, tint) in sample.scan(content, ()).marks {
-                expected.push((start + range.start..start + range.end, tint));
+        for layout in [sample(), masked_sample()] {
+            let text = "02AA 1234abc\n03xx\n02ZZ 12\n";
+            let all = runs(
+                &layout,
+                &mut LineStates::new(),
+                &StringText::new(text),
+                &(0..text.len()),
+            );
+            let mut expected: Vec<(Range<usize>, FieldPaint)> = Vec::new();
+            let mut start = 0;
+            for line in text.split_inclusive('\n') {
+                let content = line.trim_end_matches('\n');
+                for (range, paint) in layout.scan(content, ()).marks {
+                    expected.push((start + range.start..start + range.end, paint));
+                }
+                start += line.len();
             }
-            start += line.len();
+            let painted: Vec<(Range<usize>, FieldPaint)> = all
+                .iter()
+                .filter_map(|(range, paint)| paint.map(|paint| (range.clone(), paint)))
+                .collect();
+            assert_eq!(painted, expected);
+            // 覆う範囲は隙間なく続く
+            assert_eq!(all.first().map(|(range, _)| range.start), Some(0));
+            assert_eq!(all.last().map(|(range, _)| range.end), Some(text.len()));
+            for pair in all.windows(2) {
+                assert_eq!(pair[0].0.end, pair[1].0.start);
+            }
         }
-        let tinted: Vec<(Range<usize>, FieldTint)> = all
-            .iter()
-            .filter_map(|(range, tint)| tint.map(|tint| (range.clone(), tint)))
-            .collect();
-        assert_eq!(tinted, expected);
-        // 覆う範囲は隙間なく続く
-        assert_eq!(all.first().map(|(range, _)| range.start), Some(0));
-        assert_eq!(all.last().map(|(range, _)| range.end), Some(text.len()));
-        for pair in all.windows(2) {
-            assert_eq!(pair[0].0.end, pair[1].0.start);
+    }
+
+    /// 勝手な行: 種類の頭（分かるもの・分からないもの・なし）に勝手な字を続け、ときどき長さの境のまわりまで伸ばす
+    fn any_line() -> impl Strategy<Value = String> {
+        (
+            prop_oneof![Just(""), Just("02"), Just("09"), Just("03"), Just("0")],
+            "[0-9A-Z ｱ見¥\\\\😀]{0,16}",
+            prop_oneof![
+                4 => Just(0usize),
+                1 => MASKABLE_LINE_BYTES - 20..MASKABLE_LINE_BYTES + 4,
+            ],
+        )
+            .prop_map(|(head, body, padding)| {
+                let line = format!("{head}{body}");
+                let padding = padding.saturating_sub(line.len());
+                format!("{line}{}", "x".repeat(padding))
+            })
+    }
+
+    /// 印が、空でなく、昇順で重ならず、文字の境目にあり、行の中
+    fn assert_well_formed(
+        marks: &[(Range<usize>, FieldPaint)],
+        line: &str,
+    ) -> Result<(), TestCaseError> {
+        let mut end = 0;
+        for (range, _) in marks {
+            prop_assert!(
+                end <= range.start && range.start < range.end && range.end <= line.len(),
+                "{:?}",
+                marks
+            );
+            prop_assert!(line.is_char_boundary(range.start) && line.is_char_boundary(range.end));
+            end = range.end;
         }
+        Ok(())
     }
 
     proptest! {
@@ -234,15 +431,50 @@ fields = [
                 layout(&SAMPLE.replace("encoding = \"Shift_JIS\"", "encoding = \"UTF-8\"")),
                 layout(&SAMPLE.replace("encoding = \"Shift_JIS\"", "unit = \"char\"")),
                 layout(&SAMPLE.replace("when = [{ at = 1, len = 2, is = [\"02\"] }]\n", "")),
+                masked_sample(),
             ];
             for layout in &layouts {
-                let marks = layout.scan(&line, ()).marks;
-                let mut end = 0;
-                for (range, _) in &marks {
-                    prop_assert!(end <= range.start && range.start < range.end && range.end <= line.len(), "{:?}", marks);
-                    prop_assert!(line.is_char_boundary(range.start) && line.is_char_boundary(range.end));
-                    end = range.end;
+                assert_well_formed(&layout.scan(&line, ()).marks, &line)?;
+            }
+        }
+
+        /// 伏せる項目のある定義で、どんな行でも: (a) 種類が分かる行の伏せる項目のバイトは、どれも `Cover::Masked` の
+        /// 印の中、(b) 読めない行（種類が分からない・書けない字がある・[`MASKABLE_LINE_BYTES`] より長い）は、行の全部が
+        /// 1 つの `Unreadable`、(c) 印は昇順で重ならず字の境目にある
+        #[test]
+        fn every_byte_of_a_masked_field_is_covered(line in any_line()) {
+            let masked_sample = masked_sample();
+            let marks = masked_sample.scan(&line, ()).marks;
+            assert_well_formed(&marks, &line)?;
+            let kind = (line.len() <= MASKABLE_LINE_BYTES)
+                .then(|| masked_sample.columns(&line).ok())
+                .flatten()
+                .and_then(|columns| columns.classify().map(|_| columns.fields()));
+            match kind {
+                Some(fields) => {
+                    let paint_at = |byte: usize| {
+                        marks.iter().find(|(range, _)| range.contains(&byte)).map(|(_, paint)| *paint)
+                    };
+                    for on_line in fields.iter().filter(|on_line| on_line.field.is_masked()) {
+                        for byte in on_line.offsets.clone() {
+                            prop_assert!(
+                                matches!(paint_at(byte), Some(FieldPaint::Field { cover: Cover::Masked, .. })),
+                                "{byte} {:?}", marks
+                            );
+                        }
+                    }
+                    prop_assert!(!marks.iter().any(|(_, paint)| *paint == FieldPaint::Unreadable), "{:?}", marks);
                 }
+                None if line.is_empty() => prop_assert!(marks.is_empty()),
+                None => prop_assert_eq!(marks, vec![(0..line.len(), FieldPaint::Unreadable)]),
+            }
+        }
+
+        /// 伏せる項目のない定義は、伏せる印も読めない行の印も出さない
+        #[test]
+        fn a_layout_without_masked_fields_marks_nothing_masked(line in any_line()) {
+            for (_, paint) in sample().scan(&line, ()).marks {
+                prop_assert!(matches!(paint, FieldPaint::Field { cover: Cover::Open, .. }), "{:?}", paint);
             }
         }
     }

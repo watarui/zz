@@ -39,7 +39,7 @@ use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
 use zz_core::syntax::lines::{LineScanner, LineStates, runs};
-use zz_core::syntax::record_fields::FieldTint;
+use zz_core::syntax::record_fields::{Cover, FieldPaint, FieldTint};
 use zz_core::syntax::{Engine, Language, Languages, code_block_word};
 use zz_core::text::{StringText, TextSource};
 
@@ -312,7 +312,7 @@ pub fn factory(
     Rc::new(move |language: &str| {
         let name = SharedString::from(language.to_string());
         if language == RECORDS_LANGUAGE {
-            let paint = move |tint, _: &dyn HighlightStyleResolver| field_style(tints, tint);
+            let paint = move |paint, _: &dyn HighlightStyleResolver| field_style(tints, paint);
             return Some(Box::new(LineHighlighter::new(
                 name,
                 layout.clone()?,
@@ -352,11 +352,18 @@ fn column_style(colors: &[Hsla], column: usize) -> HighlightStyle {
     }
 }
 
-/// 項目の色: 背景だけを塗る（文字の色は本文のまま。空白で埋めた項目も、端が見える）
-fn field_style(tints: FieldTints, tint: FieldTint) -> HighlightStyle {
-    HighlightStyle {
-        background_color: Some(tints.of(tint)),
-        ..HighlightStyle::default()
+/// 項目の塗り: 項目は背景だけを塗る（文字の色は本文のまま。空白で埋めた項目も、端が見える）。伏せる項目も、まだ
+/// ほかの項目と同じに塗る（伏せて描くのは、タブごとの切り替えと一緒に足す）。読めない行は塗らない
+fn field_style(tints: FieldTints, paint: FieldPaint) -> HighlightStyle {
+    match paint {
+        FieldPaint::Field {
+            tint,
+            cover: Cover::Open | Cover::Masked,
+        } => HighlightStyle {
+            background_color: Some(tints.of(tint)),
+            ..HighlightStyle::default()
+        },
+        FieldPaint::Unreadable => HighlightStyle::default(),
     }
 }
 
@@ -786,7 +793,8 @@ fields = [
         }
     }
 
-    /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの
+    /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの。伏せる項目も
+    /// まだ同じに塗り、読めない行は塗らない
     #[test]
     fn field_styles_paint_only_the_background() {
         let cases = [
@@ -795,15 +803,21 @@ fields = [
             (FieldTint::UnknownValue, TINTS.unknown_value),
         ];
         for (tint, color) in cases {
-            assert_eq!(
-                field_style(TINTS, tint),
-                HighlightStyle {
-                    background_color: Some(color),
-                    ..HighlightStyle::default()
-                },
-                "{tint:?}"
-            );
+            for cover in [Cover::Open, Cover::Masked] {
+                assert_eq!(
+                    field_style(TINTS, FieldPaint::Field { tint, cover }),
+                    HighlightStyle {
+                        background_color: Some(color),
+                        ..HighlightStyle::default()
+                    },
+                    "{tint:?} {cover:?}"
+                );
+            }
         }
+        assert_eq!(
+            field_style(TINTS, FieldPaint::Unreadable),
+            HighlightStyle::default()
+        );
     }
 
     /// ハイライトの作り方は、固定長のレコードの名前に、タブの言語の定義で項目の色を塗るハイライトを作る。タブの言語が
