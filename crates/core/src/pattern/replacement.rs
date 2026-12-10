@@ -271,7 +271,7 @@ mod tests {
     }
 
     /// 大文字・小文字の対応は Neovim と同じ 1 文字どうし。Rust の対応が 2 文字以上になる文字は、
-    /// Neovim の値を表で補う（ほかの文字は Neovim 0.12 の `toupper()` `tolower()` とすべて同じことを確かめた）
+    /// Neovim の値を表で補う（ほかの文字は Neovim 0.13 の `toupper()` `tolower()` とすべて同じことを確かめた）
     #[test]
     fn case_mapping_matches_neovim_where_rust_gives_several_characters() {
         assert_eq!(upper('ß'), 'ẞ');

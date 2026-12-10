@@ -201,7 +201,7 @@ pub enum RegisterInsert {
 }
 
 impl RegisterInsert {
-    /// この入れ方で、レジスタ `name` の中身 `register` を打たずに貼るか。Neovim 0.12 は英数字・`*` `+` の
+    /// この入れ方で、レジスタ `name` の中身 `register` を打たずに貼るか。Neovim 0.13 は英数字・`*` `+` の
     /// レジスタを「文字のまま入れる」ものとし、何行かあれば貼る。文字単位の `"-` はいつも貼る
     /// （[`Self::times`]）
     #[must_use]

@@ -1,5 +1,5 @@
 //! Insert モードの `Ctrl-O`（Normal モードのコマンドを 1 つ打ち、Insert モードへ戻る）。
-//! 期待値は Neovim 0.12（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
+//! 期待値は Neovim 0.13（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
 //! 戻った所がわかるよう、戻ってから `y` を打って Esc で抜ける
 
 use super::Harness;

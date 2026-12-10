@@ -1,5 +1,5 @@
 //! Neovim との差分テスト（`against_nvim`。2026-12-06 に seed 1〜4 の 1500 件ずつ）で見つけて直したもの。
-//! 期待値はすべて Neovim 0.12.6（`nvim --clean --headless`。差分テストと同じ設定）で確かめた。
+//! 期待値はすべて Neovim 0.13.0（`nvim --clean --headless`。差分テストと同じ設定）で確かめた。
 //!
 //! `marked` の `|` はカーソル。
 

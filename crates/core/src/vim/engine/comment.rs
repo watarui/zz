@@ -274,7 +274,7 @@ mod tests {
         toggle(&lines, mark)
     }
 
-    /// 期待値は Neovim 0.12.6（`commentstring=//\ %s` などの `gc`）で確かめた
+    /// 期待値は Neovim 0.13.0（`commentstring=//\ %s` などの `gc`）で確かめた
     #[test]
     fn toggles_like_neovim() {
         let cases: &[(&[&str], &str, &[&str])] = &[

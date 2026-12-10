@@ -12,8 +12,9 @@
 //! ZZ_VIM_TEXT='foo\nb|ar' ZZ_VIM_KEYS='dk' cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! ```
 //!
-//! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。Neovim でなければ動かさない。
-//! Nix の devShell では `ZZ_NVIM_BIN` に入れてある。
+//! 比べる Neovim は `ZZ_NVIM_BIN`（なければ `PATH` の `nvim`）。期待値は Neovim 0.13.0 で確かめた。Neovim でない・
+//! 0.13 より古ければ動かさない（0.12 とは元に戻したあとのカーソルなどが違う）。Nix の devShell では `ZZ_NVIM_BIN` に
+//! 入れてある。
 //!
 //! ふだんの `cargo test` でも、Neovim があれば種を決めた少しの例（[`a_sample_of_random_cases_matches_nvim`]）と
 //! 決めた例（[`percent_is_compared_with_the_builtin_percent`]）を比べる（CI の Linux は devShell で動かすので
@@ -893,7 +894,11 @@ fn nvim_program() -> String {
     std::env::var("ZZ_NVIM_BIN").unwrap_or_else(|_| "nvim".to_string())
 }
 
-/// 比べる Neovim の版（`nvim --version` の 1 行目）。見つからない・Neovim でなければ、そのわけ
+/// 比べる Neovim のいちばん古い版（期待値はこの版で確かめた。0.12 とは元に戻したあとのカーソルなどが違う）
+const OLDEST_NVIM: (u32, u32) = (0, 13);
+
+/// 比べる Neovim の版（`nvim --version` の 1 行目）。見つからない・Neovim でない・[`OLDEST_NVIM`] より古ければ、
+/// そのわけ
 fn nvim_version() -> Result<String, String> {
     let program = nvim_program();
     let version = Process::new(&program)
@@ -906,18 +911,41 @@ fn nvim_version() -> Result<String, String> {
         .ok_or_else(|| format!("{program} が見つからない（ZZ_NVIM_BIN で Neovim を指す）"))?;
     let first = version.lines().next().unwrap_or_default().to_string();
     // 基準は Neovim（Vim とは既定の設定とキーの割り当てが違う）
-    if first.starts_with("NVIM ") {
+    let Some(number) = first.strip_prefix("NVIM v") else {
+        return Err(format!(
+            "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {first}"
+        ));
+    };
+    if major_minor(number).is_some_and(|version| version >= OLDEST_NVIM) {
         Ok(first)
     } else {
+        let (major, minor) = OLDEST_NVIM;
         Err(format!(
-            "{program} は Neovim ではない（ZZ_NVIM_BIN で Neovim を指す。devShell では設定済み）: {first}"
+            "{program} は Neovim {major}.{minor} より古い（ZZ_NVIM_BIN で {major}.{minor} 以降を指す。devShell では設定済み）: {first}"
         ))
     }
 }
 
+/// `0.13.0` `0.14.0-dev-123+g…` の (major, minor)
+fn major_minor(number: &str) -> Option<(u32, u32)> {
+    let mut parts = number.split(['.', '-', '+']);
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+#[test]
+fn nvim_versions_are_read_as_major_and_minor() {
+    assert_eq!(major_minor("0.13.0"), Some((0, 13)));
+    assert_eq!(major_minor("0.14.0-dev-12+gabc"), Some((0, 14)));
+    assert_eq!(major_minor("1.0.0"), Some((1, 0)));
+    assert_eq!(major_minor("x.y"), None);
+    assert!(major_minor("0.12.6").is_some_and(|version| version < OLDEST_NVIM));
+}
+
 /// ふだんの `cargo test` で Neovim と比べるテストの入口: 比べる Neovim があれば、例を置く一時ディレクトリ
-/// （テストごとに別。終わったら消す）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がなければ `None`
-/// （比べない。macOS の CI など）。`ZZ_NVIM_BIN` を決めているのに Neovim でなければ落とす
+/// （テストごとに別。終わったら消す）。`ZZ_NVIM_BIN` を決めていなくて `PATH` に Neovim がない・古ければ `None`
+/// （比べない。macOS の CI など）。`ZZ_NVIM_BIN` を決めているのに Neovim でない・古ければ落とす
 fn nvim_temp_dir(name: &str) -> Option<std::path::PathBuf> {
     if let Err(reason) = nvim_version() {
         assert!(std::env::var_os("ZZ_NVIM_BIN").is_none(), "{reason}");

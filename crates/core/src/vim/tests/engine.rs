@@ -1129,7 +1129,7 @@ mod text_object {
     }
 
     /// 囲む組がなければ同じ行の後ろの組を選ぶが、手前の閉じ括弧と組になる開き括弧は飛ばす。手前の開き括弧が
-    /// 閉じていないなら、後ろは探さない（期待値は Neovim 0.12 で確かめた）
+    /// 閉じていないなら、後ろは探さない（期待値は Neovim 0.13 で確かめた）
     #[test]
     fn bracket_objects_after_the_cursor_count_stray_closing_brackets() {
         for (before, after) in [

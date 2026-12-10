@@ -1,6 +1,6 @@
 //! キーの台帳で「要望が出たら」「入れない」に置いていたオペレータ・貼り付け・レジスタを入れたもの。
 //! 新しいキーを差分テストに足して見つけた、ほかのキーの食い違いを直したものも（ファイルの終わり）。
-//! 期待値は Neovim 0.12（`nvim --clean` に `autoindent` `shiftwidth=4` `expandtab` などを足したもの。
+//! 期待値は Neovim 0.13（`nvim --clean` に `autoindent` `shiftwidth=4` `expandtab` などを足したもの。
 //! 差分テストの `ZZ_DEFAULTS`）で確かめた。差分テストと同じく、無名のレジスタに `R` を入れて始める。
 
 use super::Harness;

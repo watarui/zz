@@ -1,6 +1,6 @@
 //! Neovim の既定の割り当てで、Vim にないもの（Visual Line の `@`・`]<Space>` `[<Space>`）。置いたカーソルの `Q` は
 //! `placed_cursors.rs`。
-//! 期待値は Neovim 0.12（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
+//! 期待値は Neovim 0.13（`nvim --clean`。`autoindent` `shiftwidth=4` `expandtab`）で打って確かめた。
 
 use super::Harness;
 use crate::vim::ModeKind;

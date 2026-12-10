@@ -591,7 +591,7 @@ mod tests {
         }
     }
 
-    /// `ga` `g8` の文面は Neovim 0.12 と同じ（`execute('normal! ga')` で確かめた）。Neovim はダイグラフのある文字
+    /// `ga` `g8` の文面は Neovim 0.13 と同じ（`execute('normal! ga')` で確かめた）。Neovim はダイグラフのある文字
     /// （Tab・記号・`€` など）では `Octal` を `Oct` と書いて `, Digr HT` などを足すが、zz はダイグラフを持たない
     #[test]
     fn character_code_and_bytes_read_as_in_neovim() {

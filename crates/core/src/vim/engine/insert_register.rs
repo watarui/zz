@@ -3,7 +3,7 @@
 //! `Ctrl-R {レジスタ}` は、中身を打ったように入れる（[`Step::type_register`]）: 改行では、改行する前の字下げを
 //! 次の行にも入れ（'autoindent'。改行の後ろに続く文字の前の空白は消す）、Tab は次の字下げの位置までの空白にする
 //! （`smarttab` `expandtab`）。ただし名前付き・`"0`・`"+` のレジスタで何行かにわたるものは、打たずに貼る
-//! （Neovim 0.12 と同じ。[`Step::put_register_typing`]）。`Ctrl-R Ctrl-O` はいつも貼り（行単位なら今の行の上に）、
+//! （Neovim 0.13 と同じ。[`Step::put_register_typing`]）。`Ctrl-R Ctrl-O` はいつも貼り（行単位なら今の行の上に）、
 //! `Ctrl-R Ctrl-P` は貼った行の字下げを今の行に合わせる。`Ctrl-R Ctrl-R` は `Ctrl-R` と同じ（zz は `Ctrl-R` でも
 //! 制御文字を打たずに文字のまま入れるため）。
 //!
