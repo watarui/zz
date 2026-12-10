@@ -1,0 +1,89 @@
+# 固定長のレコードの伏せる項目を見せる（cargo xtask shot records-unmasked）。records-masked と同じ作り話の定義と
+# 見本を開き、:set nomask で見せてから :set mask で伏せ直す。伏せた絵がいつも ● になっているだけ、ではないことの
+# 証し。見せている間も、目印の ZZMASKED7 は debug のログに出ない
+about = "伏せたまま開くと Secret は ● になり、カーソルを置いた Secret の案内のバーは ●●●● を出す。:set nomask で見せると、Secret の値（ZZMASKED7・値の中の半角と全角の空白の記号と枠）・知らない種類の 99 の行・1 万バイトを超える 5 行目の字が見え、バーの ●●●● は消え（Secret には読み替えがないので、値は本文で見る）、バーの右に注意の色で Masked fields shown が出る。:set mask で伏せ直すと、● とバーの ●●●● に戻り、Masked fields shown は消える"
+size = [760, 300]
+open = ["masked.rec"]
+never_log = ["ZZMASKED7"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "masked.rec"
+source = "files/masked-records.txt"
+
+[[syntax]]
+name = "sample-masked-records.toml"
+text = '''
+name = "Sample Masked Records"
+extensions = ["rec"]
+sensitive = true
+
+[records]
+width = 40
+encoding = "Shift_JIS"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Secret", at = 12, len = 12, sensitive = true },
+  { name = "Amount", at = 24, len = 8, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 32, len = 9 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+  { name = "Total", at = 9, len = 14, align = "right", pad = "0", format = "decimal2" },
+  { name = "Note", at = 23, len = 18 },
+]
+'''
+
+[[step]]
+wait_log = "records.checked problems=1 wrong_length=1 unencodable=0"
+
+# 不可視文字を出し、カーソルを 2 行目の Secret に置く
+[[step]]
+keys = ":set list<CR>2G14|"
+
+[[step]]
+shot = "masked"
+
+[[step]]
+keys = ":set nomask<CR>"
+
+[[step]]
+log = "records.masking on=false"
+
+[[step]]
+shot = "unmasked"
+
+[[step]]
+keys = ":set mask<CR>"
+
+[[step]]
+log = "records.masking on=true"
+
+[[step]]
+shot = "masked-again"

@@ -1,0 +1,118 @@
+# 固定長のレコードの伏せる項目（cargo xtask shot records-masked）。作り話の定義（いちばん上と Secret の項目に
+# sensitive = true）を設定フォルダの syntax/ に置き、Shift_JIS・LF の見本（files/masked-records.txt）を開く。見本は
+# 行末の空白と全角の空白も中身なので、Python で Shift_JIS に書いて作った（場面の text に書くと、行末の空白が消える
+# ことがある）。値のすべてに目印の ZZMASKED7 を入れ、伏せたままで、そのままの絵・検索の一致とカーソル・選択・
+# 折り返さない長い行を撮り、暗いテーマに替えて 2 枚撮る。目印は debug のログに 1 度も出ない
+about = "伏せる項目（Detail の 12–23 桁の Secret）は、桁ごとに 1 つの ● で描かれ、字は 1 つも見えない（値の中の半角と全角の空白の記号・枠も出ない）。伏せない項目（Code・Amount・Name）の字と、項目の背景の色・行末の空白の記号・改行の記号は、そのまま見える。知らない種類の 99 の行は丸ごと ● になる。1 万バイトを超える 5 行目は、折り返した段の全部が ● の帯で覆われる。MAS を探すと、一致の塗りは ● の下に見えるが字は出ず、伏せる項目の上のブロックのカーソルの中にも字がない。案内のバーは値の代わりに ●●●● を出す。Visual で伏せる項目にまたがって選んでも、選択の色の上は ● のまま。折り返さずに長い行の終わりまで横に送っても、その行は本文の幅いっぱいの帯のまま。暗いテーマでも同じ"
+size = [760, 300]
+open = ["masked.rec"]
+never_log = ["ZZMASKED7"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz Light"
+'''
+
+[[file]]
+name = "masked.rec"
+source = "files/masked-records.txt"
+
+[[syntax]]
+name = "sample-masked-records.toml"
+text = '''
+name = "Sample Masked Records"
+extensions = ["rec"]
+sensitive = true
+
+[records]
+width = 40
+encoding = "Shift_JIS"
+
+[[records.kind]]
+name = "Header"
+when = [{ at = 1, len = 2, is = ["01"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Date", at = 3, len = 4, format = "MMDD" },
+  { name = "Title", at = 7, len = 34 },
+]
+
+[[records.kind]]
+name = "Detail"
+when = [{ at = 1, len = 2, is = ["02"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Type", at = 3, len = 1, values = { "A" = "Add", "C" = "Change", "D" = "Delete" } },
+  { name = "Code", at = 4, len = 8 },
+  { name = "Secret", at = 12, len = 12, sensitive = true },
+  { name = "Amount", at = 24, len = 8, align = "right", pad = "0", format = "decimal2" },
+  { name = "Name", at = 32, len = 9 },
+]
+
+[[records.kind]]
+name = "Trailer"
+when = [{ at = 1, len = 2, is = ["09"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Count", at = 3, len = 6, align = "right", pad = "0" },
+  { name = "Total", at = 9, len = 14, align = "right", pad = "0", format = "decimal2" },
+  { name = "Note", at = 23, len = 18 },
+]
+'''
+
+# 開くとすぐテキスト全体を確かめる（長さの合わない行は、1 万バイトを超える 5 行目だけ）
+[[step]]
+wait_log = "records.checked problems=1 wrong_length=1 unencodable=0"
+
+# 不可視文字を出す
+[[step]]
+keys = ":set list<CR>"
+
+[[step]]
+shot = "light"
+
+# MAS を探す（カーソルは 2 行目の伏せる項目の中の一致へ）
+[[step]]
+keys = "/MAS<CR>"
+
+[[step]]
+shot = "light-search"
+
+# 2 行目の頭から 3 行目の 16 桁目までを選ぶ
+[[step]]
+keys = "2G0vj15l"
+
+[[step]]
+shot = "light-visual"
+
+# 折り返しを切り、長い行の終わりまで横に送る
+[[step]]
+keys = "<Esc>:noh<CR>:set nowrap<CR>5G$"
+
+[[step]]
+shot = "light-long-nowrap"
+
+[[step]]
+keys = ":set wrap<CR>gg"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "zz dark<CR>"
+after = 800
+
+[[step]]
+shot = "dark"
+
+[[step]]
+keys = "/MAS<CR>2G0vj15l"
+
+[[step]]
+shot = "dark-visual"
