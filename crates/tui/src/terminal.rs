@@ -5,9 +5,14 @@
 //! 出すと、知らせが代わりの画面に出て消えるか、生のモードで崩れる）。フックのあと巻き戻りで番人も落ちるので、
 //! 戻すのは 1 度だけにする（代わりの画面を出る印を 2 度送ると、端末によってはカーソルが動いて知らせを消す）。
 //!
-//! `SIGINT`・`SIGTERM` は印を立てるだけにして、ループが印を見て抜け、番人が戻す（生のモードでは Ctrl-C は
-//! キーとして届くので、`SIGINT` が来るのはほかのプロセスから送られたとき）。印はイベントを待つ合間にも見る
-//! （待つのは長くても [`SIGNAL_CHECK`] まで）。イベントを読む口が誤りを返したら（端末が閉じた）、ループを抜ける
+//! `SIGHUP`・`SIGINT`・`SIGTERM` は印を立てるだけにして、ループが印を見て抜け、番人が戻す（生のモードでは
+//! Ctrl-C はキーとして届くので、`SIGINT` が来るのはほかのプロセスから送られたとき）。印はイベントを待つ合間にも
+//! 見る（待つのは長くても [`SIGNAL_CHECK`] まで）。イベントを読む口が誤りを返したら（端末が閉じた）、ループを
+//! 抜ける。
+//!
+//! 端末が閉じたとき（`SIGHUP` が届き、端末を読むと終わりか誤りが返る）、crossterm は読む口の中で読み続けて
+//! 戻ってこない。印を立てるだけでは終われないので、見張りのスレッドが、印が立ってから [`STUCK_AFTER`] 経っても
+//! ループが抜けていなければ、端末を戻して（閉じた端末なら届かない）終わる
 
 use std::io;
 use std::path::Path;
@@ -28,7 +33,7 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use zz_core::key::Millis;
 
 use crate::host::OsHost;
@@ -47,8 +52,11 @@ static PANIC_HOOK: Once = Once::new();
 /// イベントを待つ長さの上限（シグナルの印を見る間隔）
 const SIGNAL_CHECK: Duration = Duration::from_millis(250);
 
+/// シグナルの印が立ってから、ループが抜けるのを待つ長さ（過ぎたら見張りが終わらせる）
+const STUCK_AFTER: Duration = Duration::from_secs(1);
+
 /// 受けて終わるシグナル
-const SIGNALS: [i32; 2] = [SIGINT, SIGTERM];
+const SIGNALS: [i32; 3] = [SIGHUP, SIGINT, SIGTERM];
 
 /// 開いたファイルを編集して、終わったら終了コードを返す（開けない・端末を編集の画面にできないなら 1。
 /// シグナルで終わったら 128 + シグナルの番号）
@@ -87,13 +95,32 @@ enum Ending {
     Signal(u8),
 }
 
-/// 終わるシグナル（[`SIGNALS`]）を受けたら、`caught` にその番号を入れる（終わらずに、ループが見て抜ける）
+/// 終わるシグナル（[`SIGNALS`]）を受けたら、`caught` にその番号を入れる（終わらずに、ループが見て抜ける）。
+/// ループが抜けてこないときの見張りも始める
 fn catch_signals(caught: &Arc<AtomicUsize>) -> io::Result<()> {
     for signal in SIGNALS {
         let number = usize::try_from(signal).unwrap_or_default();
         signal_hook::flag::register_usize(signal, Arc::clone(caught), number)?;
     }
+    let caught = Arc::clone(caught);
+    std::thread::Builder::new()
+        .name("signal-watch".to_owned())
+        .spawn(move || watch_stuck_loop(&caught))?;
     Ok(())
+}
+
+/// シグナルの印が立ってから [`STUCK_AFTER`] 経っても終わっていなければ（ループが crossterm の読む口から戻って
+/// こない）、端末を戻して 128 + シグナルの番号で終わる。ループが抜ければ、そのまま終わるのでここには来ない
+fn watch_stuck_loop(caught: &AtomicUsize) {
+    loop {
+        std::thread::sleep(SIGNAL_CHECK);
+        let signal = caught.load(Ordering::SeqCst);
+        if signal != 0 {
+            std::thread::sleep(STUCK_AFTER);
+            restore();
+            std::process::exit(128_i32.saturating_add(i32::try_from(signal).unwrap_or(0)));
+        }
+    }
 }
 
 /// イベントを待って解釈器に渡すループ。描き直すのは、何か起きたときだけ。`caught` は受けたシグナルの番号
@@ -195,5 +222,16 @@ fn restore() {
             Show
         )
         .ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 端末が閉じたとき・`kill -HUP` でも、ふつうに終えるのと同じく端末を戻す
+    #[test]
+    fn hangups_end_the_editor_like_other_ending_signals() {
+        assert_eq!(SIGNALS, [SIGHUP, SIGINT, SIGTERM]);
     }
 }
