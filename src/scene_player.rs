@@ -20,7 +20,7 @@
 //!   本文の入力欄にフォーカスがなければ場面を止める
 //! - 絵: 倍率 2。`NN-<名前>.png` と `result.txt`・`zz.log` を出力のフォルダに書く
 //! - 時間: 起動から最初の手順の前までと、手順ごとにかかった本物の時間、スパン（[`crate::instrument`]）の回数・合計・
-//!   最大を、出力のフォルダの `perf.tsv` に書く（[`perf_table`]。どの手順が重いかを見る・前の値と比べるため。
+//!   最大を、出力のフォルダの `perf.tsv` に書く（[`zz_scene::perf`]。どの手順が重いかを見る・前の値と比べるため。
 //!   入るのは決まった語・手順の番号・スパンの名前・数だけで、場面の説明もファイルの名前も本文も入れない）
 //! - ログ: 場面の終わりに確かめる（[`zz_scene::log_check`]）。ERROR の行（panic も）が 1 つでもあれば、手順の
 //!   確かめが全部通っても場面を落とす（`allow_log` の手順で許した行は除く）。場面の頭の `never_log` の目印を含む行も、
@@ -427,62 +427,35 @@ impl Report {
             eprintln!("zz: {}: {error}", path.display());
         }
         // 時間の表は、書けなくても場面の結果を変えない
-        let table = perf_table(
+        let table = zz_scene::perf::table(
             self.opened,
             &self.step_times,
-            &crate::instrument::report_json(),
+            &perf_spans(&crate::instrument::report_json()),
         );
-        let _ = std::fs::write(out.join(PERF_FILE), table);
+        let _ = std::fs::write(out.join(zz_scene::perf::FILE), table);
     }
 }
 
-/// 時間の表のファイルの名前（出力のフォルダに書く）
-const PERF_FILE: &str = "perf.tsv";
-
-/// 時間の表（`perf.tsv`）の中身。タブ区切りで、頭の行は列の名前。時間はマイクロ秒
-/// （下はタブを空白で書いたもの）:
-///
-/// ```text
-/// kind  name  count  total_us  max_us
-/// open  -  1  412000  412000
-/// step  01  1  1500  1500
-/// span  vim.key  3  900  400
-/// ```
-///
-/// - `open`: 起動から最初の手順の前まで（`opened`。ウインドウを作れなかったら行がない）
-/// - `step`: 手順 1 つ（名前は `result.txt` と同じ番号。絵を撮る手順は、絵を撮って書く時間）
-/// - `span`: スパンの集計（`spans` は [`crate::instrument::report_json`] の形。名前の順）
-///
-/// 入れるのは決まった語・番号・スパンの名前・数だけ（場面の説明・手順の中身・ファイルの名前は入れない）
-fn perf_table(opened: Option<Duration>, steps: &[Duration], spans: &serde_json::Value) -> String {
-    let micros = |elapsed: &Duration| u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
-    let mut table = String::from("kind\tname\tcount\ttotal_us\tmax_us\n");
-    if let Some(opened) = &opened {
-        let micros = micros(opened);
-        let _ = writeln!(table, "open\t-\t1\t{micros}\t{micros}");
-    }
-    for (index, elapsed) in steps.iter().enumerate() {
-        let micros = micros(elapsed);
-        let _ = writeln!(table, "step\t{:02}\t1\t{micros}\t{micros}", index + 1);
-    }
-    let spans = spans.get("spans").and_then(serde_json::Value::as_object);
-    let mut spans: Vec<_> = spans.into_iter().flatten().collect();
-    spans.sort_by(|a, b| a.0.cmp(b.0));
-    for (name, row) in spans {
-        let number = |key: &str| {
-            row.get(key)
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0)
-        };
-        let _ = writeln!(
-            table,
-            "span\t{name}\t{}\t{}\t{}",
-            number("count"),
-            number("total_us"),
-            number("max_us")
-        );
-    }
-    table
+/// 計装の集計（[`crate::instrument::report_json`] の形）を、時間の表のスパンの並びにする
+fn perf_spans(report: &serde_json::Value) -> Vec<zz_scene::perf::Span> {
+    let spans = report.get("spans").and_then(serde_json::Value::as_object);
+    spans
+        .into_iter()
+        .flatten()
+        .map(|(name, row)| {
+            let number = |key: &str| {
+                row.get(key)
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0)
+            };
+            zz_scene::perf::Span {
+                name: name.clone(),
+                count: number("count"),
+                total_us: number("total_us"),
+                max_us: number("max_us"),
+            }
+        })
+        .collect()
 }
 
 /// 手順の結果: 外の `Err` は続けられない失敗、内の `Err` はその手順だけの失敗（ログの確かめ）
@@ -1142,68 +1115,4 @@ fn current_log() -> String {
     crate::logger::current_file()
         .and_then(|file| std::fs::read_to_string(file).ok())
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const fn us(micros: u64) -> Duration {
-        Duration::from_micros(micros)
-    }
-
-    /// 時間の表は、起動・手順（番号は `result.txt` と同じ 2 桁）・スパン（名前の順）の行を、マイクロ秒で並べる
-    #[test]
-    fn the_perf_table_lists_the_open_the_steps_and_the_spans_in_micros() {
-        let spans = serde_json::json!({
-            "spans": {
-                "vim.key": { "count": 3, "total_us": 900, "mean_us": 300, "max_us": 400 },
-                "editor.prepaint": { "count": 12, "total_us": 60_000, "max_us": 20_000 },
-            }
-        });
-        let table = perf_table(
-            Some(us(412_000)),
-            &[us(1_500), us(0), us(2_000_000)],
-            &spans,
-        );
-        assert_eq!(
-            table,
-            "kind\tname\tcount\ttotal_us\tmax_us\n\
-             open\t-\t1\t412000\t412000\n\
-             step\t01\t1\t1500\t1500\n\
-             step\t02\t1\t0\t0\n\
-             step\t03\t1\t2000000\t2000000\n\
-             span\teditor.prepaint\t12\t60000\t20000\n\
-             span\tvim.key\t3\t900\t400\n"
-        );
-    }
-
-    /// ウインドウを作れなかった・手順を 1 つも行えなかった・スパンがないときは、頭の行だけ
-    #[test]
-    fn the_perf_table_of_a_scene_that_did_not_start_is_only_the_header() {
-        let header = "kind\tname\tcount\ttotal_us\tmax_us\n";
-        assert_eq!(
-            perf_table(None, &[], &serde_json::json!({ "spans": {} })),
-            header
-        );
-        assert_eq!(perf_table(None, &[], &serde_json::Value::Null), header);
-    }
-
-    /// どの行も 5 列で、名前の列のほかは決まった語と数だけ（手順の中身やファイルの名前が入る列がない）
-    #[test]
-    fn every_row_of_the_perf_table_is_a_kind_a_name_and_three_numbers() {
-        let spans = serde_json::json!({ "spans": { "file.load": { "count": 1, "total_us": 7, "max_us": 7 } } });
-        let table = perf_table(Some(us(5)), &[us(1); 120], &spans);
-        for row in table.lines().skip(1) {
-            let columns: Vec<&str> = row.split('\t').collect();
-            assert_eq!(columns.len(), 5, "{row}");
-            assert!(["open", "step", "span"].contains(&columns[0]), "{row}");
-            assert!(
-                columns[2..].iter().all(|n| n.parse::<u64>().is_ok()),
-                "{row}"
-            );
-        }
-        // 100 本目からあとの手順も、番号がそのまま出る
-        assert!(table.contains("step\t120\t1\t1\t1\n"));
-    }
 }
