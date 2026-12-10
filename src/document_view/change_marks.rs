@@ -13,22 +13,23 @@
 //! 出した印はエディタコンポーネントが編集に追従させるので、計算し直すまでの間も行に付いて動く。
 //!
 //! 帯の印の今の範囲の始まりの行は、Vim の `]c` `[c` とパレットの「次の変更」「前の変更」の行き先にもなる
-//! （[`ChangeMarksView::starts`]）。
+//! （[`ChangeMarksView::starts`]）。左の帯の印を押した所からは、当たる印と、差分のタブでカーソルを置く行を探す
+//! （[`ChangeMarksView::pressed`]。押したときの頼みはタブの画面が出す）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{
-    GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
-    OverviewRulerDecorationCollection, OverviewRulerLane, Rope,
+    GutterColumn, GutterDecoration, GutterDecorationCollection, InputHitArea,
+    OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Rope,
 };
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
-use gpui_kit::{App, Context, Entity, Hsla, Task};
+use gpui_kit::{App, Context, Entity, Hsla, Pixels, Point, Task};
 use zz_core::app::change_marks::{
     BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
-    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Setting, Withheld,
-    change_starts, marks,
+    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, RowHalf, Setting, Withheld,
+    anchor_line, change_starts, mark_at_row, marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
 use zz_core::transform::line_diff::Precision;
@@ -118,6 +119,13 @@ impl From<LoadError> for Unreadable {
     }
 }
 
+/// 帯の印を押した所: 比べる相手と、差分のタブでカーソルを置く行（今のテキストの行。1 始まり）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MarkPress {
+    pub(super) source: BaseSource,
+    pub(super) line: usize,
+}
+
 /// 変更箇所の印の状態（タブ 1 つに 1 つ）
 pub(super) struct ChangeMarksView {
     machine: ChangeMarks,
@@ -188,6 +196,40 @@ impl ChangeMarksView {
     /// 帯の印の始まりの行（0 始まり・昇順。[`Self::refresh_starts`] のあとで読む。覚えがなければ空）
     pub(super) fn starts(&self) -> &[usize] {
         self.starts.as_deref().unwrap_or_default()
+    }
+
+    /// `at`（ウインドウの座標）が帯の印の上なら、その印（帯がない・印のない行・帯の外・比べる相手が決まる前なら
+    /// `None`）。
+    ///
+    /// 帯は、エディタコンポーネントの印の列（行番号の列は含まない）の、行の上（行の間の空きの行は含まない）。押した
+    /// 行に、編集に追従させた今の印で当たるものを探す。消した所の印は境目にあるので、行の上半分なら上の境目、下半分
+    /// なら下の境目の印に当たる
+    pub(super) fn pressed(&self, at: Point<Pixels>, cx: &App) -> Option<MarkPress> {
+        let Strip::Reserved { gutter, .. } = &self.strip else {
+            return None;
+        };
+        let state = self.editor.read(cx);
+        let hit = state.hit_test(at)?;
+        let on_strip = matches!(
+            hit.area,
+            InputHitArea::Gutter {
+                column: Some(GutterColumn::Decorations),
+                ..
+            }
+        );
+        let row = hit.row.filter(|_| on_strip && !hit.spacer)?;
+        let half = if at.y < state.row_bounds(row)?.center().y {
+            RowHalf::Upper
+        } else {
+            RowHalf::Lower
+        };
+        let text = RopeText(state.text());
+        let ranges = gutter.get_ranges(cx);
+        let index = mark_at_row(&text, &ranges, row, half)?;
+        Some(MarkPress {
+            source: self.machine.base_source()?,
+            line: anchor_line(&text, &ranges[index]),
+        })
     }
 
     /// 配色のグローバルが触られた（テーマを選んだ・OS の外観が変わった・設定を読み直した・タブを開いた）。
@@ -497,6 +539,31 @@ impl ChangeMarksView {
             Strip::Reserved { gutter, .. } => gutter.get_ranges(cx),
             Strip::Released => Vec::new(),
         }
+    }
+
+    /// 帯の `row` 行目（0 始まり）の上半分の点（ウインドウの座標）。本文の左端から 1 px ずつ右へ、エディタコンポーネント
+    /// が印の列と答える所を探す（帯がない・その行が見えていなければ `None`。テストで押す）
+    #[cfg(test)]
+    pub(super) fn strip_point(&self, row: usize, cx: &App) -> Option<Point<Pixels>> {
+        if !self.has_strip() {
+            return None;
+        }
+        let state = self.editor.read(cx);
+        let y = state.row_bounds(row)?.top() + gpui_kit::px(2.);
+        let left = state.input_bounds().left();
+        (0..200_u16)
+            .map(|dx| gpui_kit::point(left + gpui_kit::px(f32::from(dx)), y))
+            .find(|&at| {
+                state.hit_test(at).is_some_and(|hit| {
+                    matches!(
+                        hit.area,
+                        InputHitArea::Gutter {
+                            column: Some(GutterColumn::Decorations),
+                            ..
+                        }
+                    )
+                })
+            })
     }
 
     /// 右の帯（スクロールバーの溝）の印の範囲（左の帯と同じく、編集に追従させた今の範囲。テストで確かめる）

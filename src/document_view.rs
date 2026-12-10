@@ -148,6 +148,12 @@ pub enum DocumentViewEvent {
     /// 表の上にファイルが落とされた。ウインドウに落とされたときと同じく、それぞれタブで開いてほしい
     /// （表の層は下のエディタへのマウスを遮るので、ウインドウの受け口には届かない）
     FilesDropped(Vec<std::path::PathBuf>),
+    /// 帯の変更箇所の印を押した。印と同じ相手（`with`）の差分のタブを開き、今のテキストの `line` 行目（1 始まり）の
+    /// 変更の頭にカーソルを置いてほしい
+    CompareAt {
+        with: crate::registry::Compare,
+        line: usize,
+    },
 }
 
 /// 英語の文を見せる文にする関数（ふつうは今の言語に訳す [`crate::i18n::t`]）。

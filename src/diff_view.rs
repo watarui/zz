@@ -111,6 +111,9 @@ pub struct DiffView {
     time_limit: Duration,
     /// 画面を作り直したら、カーソルを置く行（並べ方・範囲・向きを切り替える前にカーソルのいた行）
     keep: Option<Anchor>,
+    /// 初めて一覧を作ったら、この行の変更の頭にカーソルを置く（変更箇所の印を押して開いたとき）。`keep` と違い、
+    /// 同じ行でなく変更の頭へ寄せる
+    open_at: Option<Anchor>,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -186,7 +189,13 @@ impl DiffView {
             settling: None,
             reshaping: None,
             keep: None,
+            open_at: None,
         }
+    }
+
+    /// 初めて一覧を作ったら、`anchor` の行の変更の頭にカーソルを置く（計算が済む前に頼む）
+    pub fn opening_at(&mut self, anchor: Anchor) {
+        self.open_at = Some(anchor);
     }
 
     pub fn title(&self) -> String {
@@ -303,6 +312,9 @@ impl DiffView {
             self.subscriptions = subscriptions;
             if let Some(anchor) = self.keep.take() {
                 self.go_to(anchor, window, cx);
+            }
+            if let Some(anchor) = self.open_at.take() {
+                self.go_to_change(anchor, window, cx);
             }
         }
         self.awaited = [None; 2];
@@ -488,6 +500,16 @@ impl DiffView {
         }
     }
 
+    /// `anchor` の行を含む変更（か、そのすぐ上で終わる変更）の頭にカーソルを置く（上下なら消した行の頭）
+    fn go_to_change(&self, anchor: Anchor, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.listing_lines(cx);
+        let sides: Vec<&[LineInfo]> = lines.iter().map(|lines| &**lines).collect();
+        let row = diff::change_row(&sides, anchor);
+        for view in self.views() {
+            view.update(cx, |view, cx| view.go_to_row(row, window, cx));
+        }
+    }
+
     /// 次 / 前の変更へ（パレットから。カーソルのある側で）
     fn jump_to_change(&self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.cursor_view(window, cx) {
@@ -595,15 +617,16 @@ fn build(
             let (config, host) = (config.clone(), host.clone());
             cx.new(|cx| DocumentView::diff_listing(config, host, listing, wrap, window, cx))
         };
-    // 一覧は保存せず、`:` はパレットにせず、表にもしない（落としたファイルはウインドウの受け口に届く）ので、
-    // 残りの知らせ（書き出し・パレット・表に落としたファイル）は来ても捨てる
+    // 一覧は保存せず、`:` はパレットにせず、表にもせず（落としたファイルはウインドウの受け口に届く）、変更箇所の
+    // 帯も持たないので、残りの知らせ（書き出し・パレット・表に落としたファイル・帯の印を押した）は来ても捨てる
     let relay = |view: &Entity<DocumentView>, cx: &mut Context<DiffView>| {
         cx.subscribe(view, |_, _, event: &DocumentViewEvent, cx| match event {
             DocumentViewEvent::CloseRequested => cx.emit(DiffEvent::CloseRequested),
             DocumentViewEvent::Tabs(request) => cx.emit(DiffEvent::Tabs(request.clone())),
             DocumentViewEvent::PersistRequested
             | DocumentViewEvent::ExPalette(_)
-            | DocumentViewEvent::FilesDropped(_) => {}
+            | DocumentViewEvent::FilesDropped(_)
+            | DocumentViewEvent::CompareAt { .. } => {}
         })
     };
     // ふつうは裏で作ってある（計算か、並べ方の切り替えのあとに）。計算中に並べ方を切り替えたときなどは、ここで作る

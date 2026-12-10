@@ -710,6 +710,13 @@ impl Workspace {
                             this.open_ex_palette(view, &text, window, cx);
                         });
                     }
+                    // マウスの処理の途中なので、終わってから開く（新しいタブにフォーカスが移る）
+                    DocumentViewEvent::CompareAt { with, line } => {
+                        let (with, line, view) = (*with, *line, emitter.clone());
+                        Self::later(window, cx, move |this, window, cx| {
+                            this.compare_at(&view, with, line, window, cx);
+                        });
+                    }
                 },
             ),
         ];

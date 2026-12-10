@@ -5,6 +5,7 @@
 //! `j` などが変換に取られずに届くようにする。その代わり、エディタコンポーネントにフォーカスがないと効かないもの
 //! （メニューからのコピー・ペースト、ドラッグでの選択）をここで橋渡しする。元に戻す・やり直すのアクションは、
 //! フォーカスがどこでも本文なら捕捉の段で受け、Core の履歴で当てる（エディタコンポーネントには回さない）。
+//! 行番号の左の帯の変更箇所の印を押したときも、捕捉の段で止めて、差分のタブを開くよう頼む。
 //!
 //! どこにフォーカスを置くか（[`focus_target`]）は GPUI に触らない関数にして、テストで確かめる。
 
@@ -13,6 +14,7 @@ use gpui_kit::{
     Action, App, Context, Div, FocusHandle, Focusable as _, InteractiveElement as _, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
+use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::Verdict;
 use zz_core::vim::ModeKind;
 
@@ -20,7 +22,8 @@ use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
 use super::preview::PreviewClip;
 use super::table::{Clip, TableOp};
-use super::{Body, DocumentView};
+use super::{Body, DocumentView, DocumentViewEvent};
+use crate::registry::Compare;
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {
@@ -207,6 +210,9 @@ impl DocumentView {
     /// マウスのボタンを押した。本文の 4 回続けてのクリックは、すべてを選ぶ
     /// （エディタコンポーネントは 2 回で語、3 回以上で行を選ぶ。4 回目はエディタコンポーネントが行を選んだあとに選び直す）
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.press_change_mark(event, cx) {
+            return;
+        }
         self.focus.press_mouse();
         // 表表示とプレビューでは、本文はその下に隠れている
         let on_text = matches!(self.body, Body::Text | Body::DiffListing(_))
@@ -221,6 +227,45 @@ impl DocumentView {
                 handle.dispatch_action(&SelectAll, window, cx);
             });
         }
+    }
+
+    /// 本文がテキストで、行番号の左の帯の変更箇所の印を左ボタンで 1 回押したなら、その印と同じ相手の差分のタブを、
+    /// その変更の行で開くよう頼む（押したら true）。
+    ///
+    /// 捕捉の段で止めるので、エディタコンポーネント（泡の段で受ける）には届かない: カーソルも選択も動かさず、
+    /// ドラッグも始めない。押していないので、離したときにフォーカスも置き直さない
+    fn press_change_mark(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        if event.button != MouseButton::Left
+            || event.click_count != 1
+            || !matches!(self.body, Body::Text)
+        {
+            return false;
+        }
+        let Some(press) = self.change_marks.pressed(event.position, cx) else {
+            return false;
+        };
+        let (with, name) = match press.source {
+            BaseSource::Head => (Compare::Head, "head"),
+            BaseSource::Saved => (Compare::Saved, "saved"),
+        };
+        cx.stop_propagation();
+        log::debug!("change_marks.pressed line={} with={name}", press.line);
+        cx.emit(DocumentViewEvent::CompareAt {
+            with,
+            line: press.line,
+        });
+        true
+    }
+
+    /// 帯の `row` 行目（0 始まり）の上半分の、押す所（ウインドウの座標。帯がない・その行が見えていなければ `None`。
+    /// テストで押す）
+    #[cfg(test)]
+    pub(crate) fn change_mark_point(
+        &self,
+        row: usize,
+        cx: &App,
+    ) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
+        self.change_marks.strip_point(row, cx)
     }
 
     /// マウスのボタンを離した: ドラッグの間ためていた選択の変化を Vim に伝え、フォーカスを置き直す

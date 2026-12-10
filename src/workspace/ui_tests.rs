@@ -18,6 +18,7 @@
 //! | [`arguments_tests`] | 起動の引数（`--diff`・`パス:行:列`・`+行`。開けないときの知らせ・始めの無題のタブを閉じるか） |
 //! | [`handoff_tests`] | 端末の `zz` が動いている zz に渡した頼み（開く・位置・開いていれば選ぶ・始めの無題のタブを閉じない・`--wait` の返事） |
 //! | [`compare_tests`] | 比較（保存されているファイル・HEAD・クリップボード・ほかのタブ・選んだファイル）と差分のタブ |
+//! | [`change_mark_press_tests`] | 変更箇所の印を押して開く差分のタブ（相手は保存されているファイルか HEAD。カーソルは変更の頭。元のタブのカーソルは動かない） |
 //! | [`table_focus_tests`] | 表表示（CSV）のタブのフォーカス（タブを替えて戻る・パレットを閉じる）と、そのあとの表のキー |
 //! | [`vim_keys_tests`] | キーの表（モード × キー → 起きること）を macOS と Linux で固定する。表表示（CSV）のタブの `gt` `gT` |
 //! | [`deferred_tests`] | セッションから戻したタブの遅延（選ぶまで読まない・作らない、書き出し・同じファイル・閉じる前の確認） |
@@ -60,6 +61,7 @@ use crate::tab_content::TabContent;
 use crate::test_support::{act, input, press, primary, render, set_clipboard};
 
 mod arguments_tests;
+mod change_mark_press_tests;
 mod clipboard_keys_tests;
 mod compare_tests;
 mod cursor_blink_tests;

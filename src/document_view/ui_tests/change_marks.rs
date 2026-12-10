@@ -9,24 +9,32 @@
     reason = "印が 1 つだけの期待値をそのまま書く"
 )]
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::base::input::{GutterColumn, InputHitArea};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AppContext as _, Entity, Pixels, TestAppContext, VisualTestContext, px};
-use zz_core::app::change_marks::{COMPUTE_DELAY, ChangeMarksDisplay, Withheld};
+use gpui_kit::{
+    AppContext as _, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
+use zz_core::app::change_marks::{
+    BaseSource, COMPUTE_DELAY, ChangeMarksDisplay, RowHalf, Withheld,
+};
 use zz_core::app::diff::DiffInput;
 use zz_core::app::document::LARGE_TEXT_BYTES;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::git::{Commit, FileStatus, GitInfo, Head};
 
-use super::super::DocumentView;
-use super::{keys, open, open_in, open_untitled, save, table, text, text_cursor};
+use super::super::{DocumentView, DocumentViewEvent};
+use super::{keys, mode, open, open_in, open_untitled, save, selected, table, text, text_cursor};
 use crate::actions::{NextDiffChange, PreviousDiffChange, TogglePreview, ToggleTable};
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
+use crate::registry::Compare;
 use crate::test_support::{act, capture_log, render};
 
 /// 帯の幅（3 px）と、行番号との間（4 px）
@@ -611,6 +619,198 @@ fn nothing_moves_in_an_untitled_tab(cx: &mut TestAppContext) {
     keys(cx, "gg]c");
     act(cx, NextDiffChange);
     assert_eq!(cursor_line(&view, cx), 1);
+}
+
+// MARK: 印を押す
+
+/// 本文の `row` 行目（0 始まり）の、上半分か下半分の y（ウインドウの座標。描いてから読む）
+fn row_y(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    row: usize,
+    half: RowHalf,
+) -> Pixels {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let bounds = view
+            .editor
+            .read(cx)
+            .row_bounds(row)
+            .expect("the row is laid out");
+        match half {
+            RowHalf::Upper => bounds.top() + px(2.),
+            RowHalf::Lower => bounds.bottom() - px(2.),
+        }
+    })
+}
+
+/// 本文の左端から 1 px ずつ右へ探した、`column` の列の最初の x（ウインドウの座標。1 行目の中ほどで探す）
+fn column_x(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    column: GutterColumn,
+) -> Pixels {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        let y = state.row_bounds(0).expect("the first row is laid out").center().y;
+        let left = state.input_bounds().left();
+        (0..200_u16)
+            .map(|dx| left + px(f32::from(dx)))
+            .find(|&x| {
+                state.hit_test(point(x, y)).is_some_and(|hit| {
+                    matches!(hit.area, InputHitArea::Gutter { column: Some(found), .. } if found == column)
+                })
+            })
+            .expect("the column is laid out")
+    })
+}
+
+/// 本文の `offset` の位置（ウインドウの座標。描いてから読む）
+fn text_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    offset: usize,
+) -> Point<Pixels> {
+    render(cx);
+    view.read_with(cx, |view, cx| {
+        view.editor
+            .read(cx)
+            .range_to_bounds(&(offset..offset))
+            .expect("the offset is laid out")
+            .center()
+    })
+}
+
+/// `x` と `row` 行目の上半分・下半分で押したときに当たる印の、比べる相手と差分のタブの行（1 始まり）
+fn pressed_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    x: Pixels,
+    row: usize,
+    half: RowHalf,
+) -> Option<(BaseSource, usize)> {
+    let y = row_y(view, cx, row, half);
+    view.read_with(cx, |view, cx| {
+        view.change_marks
+            .pressed(point(x, y), cx)
+            .map(|press| (press.source, press.line))
+    })
+}
+
+/// このタブが知らせた「印を押した」（比べる相手と行）を貯める
+fn record_compare_at(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<(Compare, usize)>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let sink = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &DocumentViewEvent, _| {
+            if let DocumentViewEvent::CompareAt { with, line } = event {
+                sink.borrow_mut().push((*with, *line));
+            }
+        })
+        .detach();
+    });
+    asked
+}
+
+/// 帯の印の上で押すと、その印と、比べる相手・差分のタブでカーソルを置く行が分かる（足した・変えた印は最初の行、
+/// 消した所の印は境目のすぐ下の行）。消した所の印は、境目の上の行の下半分と、下の行の上半分で当たる
+#[gpui_kit::test]
+fn pressing_the_strip_finds_the_mark_on_the_row(cx: &mut TestAppContext) {
+    use RowHalf::{Lower, Upper};
+    // `X` の行を変えた・`6` の行の上で消した・終わりで消した
+    let (view, cx) = edited_outside_git(cx);
+    let strip = column_x(&view, cx, GutterColumn::Decorations);
+    for (row, half, line) in [
+        (0, Upper, None),
+        (0, Lower, None),
+        (1, Upper, Some(2)),
+        (1, Lower, Some(2)),
+        (3, Upper, None),
+        (3, Lower, Some(5)),
+        (4, Upper, Some(5)),
+        (4, Lower, None),
+        (6, Upper, None),
+        (6, Lower, Some(8)),
+        // 改行で終わるテキストの後ろの空の行
+        (7, Upper, Some(8)),
+    ] {
+        assert_eq!(
+            pressed_at(&view, cx, strip, row, half),
+            line.map(|line| (BaseSource::Saved, line)),
+            "{row} 行目の {half:?}"
+        );
+    }
+}
+
+/// 行番号の上・本文の上では、印のある行でも当たらない。HEAD と比べている印は、HEAD と比べる
+#[gpui_kit::test]
+fn only_the_strip_finds_a_mark(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", EDITED, Some(SAVED));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), [2..4, 8..8, 14..14]);
+    let strip = column_x(&view, cx, GutterColumn::Decorations);
+    let numbers = column_x(&view, cx, GutterColumn::LineNumbers);
+    let on_text = text_at(&view, cx, 2).x;
+    assert_eq!(
+        pressed_at(&view, cx, strip, 1, RowHalf::Upper),
+        Some((BaseSource::Head, 2))
+    );
+    assert_eq!(pressed_at(&view, cx, numbers, 1, RowHalf::Upper), None);
+    assert_eq!(pressed_at(&view, cx, on_text, 1, RowHalf::Upper), None);
+}
+
+/// 帯の印を押すと、差分のタブを開くよう頼み、カーソルも選択もモードも動かさない（エディタコンポーネントに渡さない）。
+/// 帯の印のない行を押したときは、今までどおりエディタコンポーネントがカーソルを置く
+#[gpui_kit::test]
+fn clicking_a_mark_asks_for_the_diff_and_leaves_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = edited_outside_git(cx);
+    let asked = record_compare_at(&view, cx);
+    let strip = column_x(&view, cx, GutterColumn::Decorations);
+    keys(cx, "5GVj");
+    let before = (text_cursor(&view, cx), selected(&view, cx), mode(&view, cx));
+    let on_mark = point(strip, row_y(&view, cx, 1, RowHalf::Upper));
+    cx.simulate_click(on_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), [(Compare::Saved, 2)]);
+    assert_eq!(
+        (text_cursor(&view, cx), selected(&view, cx), mode(&view, cx)),
+        before
+    );
+    // 押したあとも Vim のキーはそのまま効く
+    keys(cx, "<esc>gg");
+    assert_eq!(cursor_line(&view, cx), 1);
+    // 印のない行（`3`）は、押した行にカーソルを置く
+    let no_mark = point(strip, row_y(&view, cx, 2, RowHalf::Upper));
+    cx.simulate_click(no_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 1);
+    assert_eq!(cursor_line(&view, cx), 3);
+}
+
+/// 表・プレビューの間と、設定を切ったタブでは、帯の場所を押しても頼まない
+#[gpui_kit::test]
+fn clicking_where_no_strip_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.md", "# A\n\nX\n", Some("# A\n\nb\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.md", |_| {});
+    cx.run_until_parked();
+    assert_eq!(ranges(&view, cx), [5..7]);
+    let asked = record_compare_at(&view, cx);
+    let strip = column_x(&view, cx, GutterColumn::Decorations);
+    let on_mark = point(strip, row_y(&view, cx, 2, RowHalf::Upper));
+    act(cx, TogglePreview);
+    cx.simulate_click(on_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 0, "プレビュー");
+    act(cx, TogglePreview);
+    set_change_marks(&view, false, cx);
+    cx.simulate_click(on_mark, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 0, "設定を切った");
 }
 
 /// 配色を当て直し、その間に書いたログの行のうち `name` で始まるものを数える

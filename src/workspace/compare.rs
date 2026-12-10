@@ -58,7 +58,15 @@ impl Workspace {
                 match saved_path(&view, cx) {
                     Ok(path) => {
                         let title = tf!("{} (saved)", file_name(&path));
-                        self.compare_with_file(path, title, new, Reading::LikeTheTab, window, cx);
+                        self.compare_with_file(
+                            path,
+                            title,
+                            new,
+                            Reading::LikeTheTab,
+                            None,
+                            window,
+                            cx,
+                        );
                     }
                     Err(message) => self.show_error(&message, cx),
                 }
@@ -67,7 +75,7 @@ impl Workspace {
             // git から読むのを待ってから開く
             Compare::Head => {
                 match saved_path(&view, cx) {
-                    Ok(path) => self.compare_with_head(path, new, window, cx),
+                    Ok(path) => self.compare_with_head(path, new, None, window, cx),
                     Err(message) => self.show_error(&message, cx),
                 }
                 return;
@@ -100,15 +108,46 @@ impl Workspace {
                 return;
             }
         };
-        self.open_diff_or_tell(old, new, with, window, cx);
+        self.open_diff_or_tell(old, new, with, None, window, cx);
+    }
+
+    /// 変更箇所の印を押した: `view` のタブ（変更後）を、印と同じ相手（保存されているファイルか HEAD）と比べて
+    /// 差分ビューアを開き、計算が済んだら今のテキストの `line` 行目（1 始まり）の変更の頭にカーソルを置く。
+    /// 相手の読み方と、読めないときの知らせは「比べる」と同じ
+    pub(super) fn compare_at(
+        &mut self,
+        view: &Entity<DocumentView>,
+        with: Compare,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = match saved_path(view, cx) {
+            Ok(path) => path,
+            Err(message) => {
+                self.show_error(&message, cx);
+                return;
+            }
+        };
+        let (new, at) = (side_of(view, cx), Some(diff::Anchor::New(line)));
+        match with {
+            Compare::Saved => {
+                let title = tf!("{} (saved)", file_name(&path));
+                self.compare_with_file(path, title, new, Reading::LikeTheTab, at, window, cx);
+            }
+            Compare::Head => self.compare_with_head(path, new, at, window, cx),
+            // 印の相手は、保存されているファイルか HEAD だけ
+            Compare::Clipboard | Compare::File | Compare::Tab(_) => {}
+        }
     }
 
     /// 最後のコミットに入っている中身を git から（[`Host`] 越しに）読み、裏で文字コードを
-    /// 判別してから差分ビューアを開く
+    /// 判別してから差分ビューアを開く（`open_at` は [`Self::open_diff`]）
     fn compare_with_head(
         &self,
         path: PathBuf,
         new: Compared,
+        open_at: Option<diff::Anchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -137,7 +176,7 @@ impl Workspace {
                 })
                 .map_err(|error| message!("Cannot compare with HEAD: {}", error));
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_diff_or_tell(old, new, Compare::Head, window, cx);
+                this.open_diff_or_tell(old, new, Compare::Head, open_at, window, cx);
             });
         })
         .detach();
@@ -150,17 +189,23 @@ impl Workspace {
                 return;
             };
             let title = file_name(&path);
-            this.compare_with_file(path, title, new, Reading::ByItself, window, cx);
+            this.compare_with_file(path, title, new, Reading::ByItself, None, window, cx);
         });
     }
 
-    /// ファイルを裏で読んで（[`read_side`]）から差分ビューアを開く。読めなければ理由を知らせる
+    /// ファイルを裏で読んで（[`read_side`]）から差分ビューアを開く（`open_at` は [`Self::open_diff`]）。読めなければ
+    /// 理由を知らせる
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "変更箇所の印から開くときだけ、読み終えたあとに差分のタブへ渡す行を運ぶ"
+    )]
     fn compare_with_file(
         &self,
         path: PathBuf,
         title: String,
         new: Compared,
         reading: Reading,
+        open_at: Option<diff::Anchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -179,7 +224,7 @@ impl Workspace {
                 Reading::ByItself => old,
             });
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_diff_or_tell(old, new, with, window, cx);
+                this.open_diff_or_tell(old, new, with, open_at, window, cx);
             });
         })
         .detach();
@@ -204,32 +249,36 @@ impl Workspace {
         };
         let old = read_side(self.host.as_ref(), old, old_title)?;
         let new = read_side(self.host.as_ref(), new, new_title)?;
-        self.open_diff(old, new, Compare::File, window, cx);
+        self.open_diff(old, new, Compare::File, None, window, cx);
         Ok(())
     }
 
-    /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる（`with` は変更前の種類）
+    /// 変更前が用意できていれば差分ビューアを開き、できなければ理由を知らせる（`with` は変更前の種類。`open_at` は
+    /// [`Self::open_diff`]）
     fn open_diff_or_tell(
         &mut self,
         old: Result<Compared, Message>,
         new: Compared,
         with: Compare,
+        open_at: Option<diff::Anchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match old {
-            Ok(old) => self.open_diff(old, new, with, window, cx),
+            Ok(old) => self.open_diff(old, new, with, open_at, window, cx),
             Err(message) => self.show_error(&message, cx),
         }
     }
 
     /// 差分ビューアを新しいタブで開く（タブは先に開き、差分はビューアが裏で計算する）。`with` は変更前の種類
-    /// （ログに書く。起動の引数で渡された 2 つのファイルは、選んだファイルと同じ `Compare::File`）
+    /// （ログに書く。起動の引数で渡された 2 つのファイルは、選んだファイルと同じ `Compare::File`）。`open_at` が
+    /// あれば、計算が済んだら、その行の変更の頭にカーソルを置く（変更箇所の印から開いたとき）
     fn open_diff(
         &mut self,
         old: Compared,
         new: Compared,
         with: Compare,
+        open_at: Option<diff::Anchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -244,6 +293,9 @@ impl Workspace {
         let view = cx.new(|cx| {
             DiffView::with_granularity(old.side, new.side, granularity, config, host, window, cx)
         });
+        if let Some(anchor) = open_at {
+            view.update(cx, |view, _| view.opening_at(anchor));
+        }
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe_in(
