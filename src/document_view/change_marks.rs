@@ -28,6 +28,7 @@ use crate::host::{Host, HostFuture};
 use crate::rope_text::RopeText;
 
 /// 印の色（テーマから。出すたびに読む）。「変えた」の色を替えるときは、ここの 1 行を替える
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Palette {
     added: Hsla,
     modified: Hsla,
@@ -118,9 +119,8 @@ pub(super) struct ChangeMarksView {
     computing: Option<Task<()>>,
     /// 最後に見た、印を出しているか（出していないわけが変わったときだけログに書く）
     display: ChangeMarksDisplay,
-    /// 最後に出した印の色（印の順。テストで配色の変わり目を確かめる）
-    #[cfg(test)]
-    colors: Vec<Hsla>,
+    /// 最後に見た印の色（配色のグローバルが触られても、印の色が変わっていなければ出し直さない）
+    palette: Palette,
 }
 
 impl ChangeMarksView {
@@ -129,6 +129,7 @@ impl ChangeMarksView {
         host: &Arc<dyn Host>,
         location: &Location,
         text_len: usize,
+        cx: &App,
     ) -> Self {
         let file = match location {
             Location::Untitled => FileKind::Untitled,
@@ -144,9 +145,19 @@ impl ChangeMarksView {
             base: None,
             reading: None,
             computing: None,
-            #[cfg(test)]
-            colors: Vec::new(),
+            palette: Palette::current(cx),
         }
+    }
+
+    /// 配色のグローバルが触られた（テーマを選んだ・OS の外観が変わった・設定を読み直した・タブを開いた）。
+    /// 印の色が前に見たものと変わったときだけ、出している印を出し直す（タブが多いとき、配色が同じなのに全部の
+    /// タブが計算し直さないように）
+    pub(super) fn sync_colors(&mut self, document: &Document, cx: &mut Context<DocumentView>) {
+        let palette = Palette::current(cx);
+        if palette == std::mem::replace(&mut self.palette, palette) {
+            return;
+        }
+        self.send(ChangeMarksEvent::Restyled, document, cx);
     }
 
     /// 設定と本文の種類を合わせる（前と同じなら何もしない。付帯情報に起きたことのたびに呼ぶ）
@@ -404,11 +415,9 @@ impl ChangeMarksView {
         let Strip::Reserved(strip) = &self.strip else {
             return;
         };
+        // 帯を放していた間・何も出していない間に配色が変わっていても、今の配色で出す
         let palette = Palette::current(cx);
-        #[cfg(test)]
-        {
-            self.colors = marks.iter().map(|mark| palette.of(mark)).collect();
-        }
+        self.palette = palette;
         let decorations = {
             let text = RopeText(self.editor.read(cx).text());
             marks
@@ -434,10 +443,15 @@ impl ChangeMarksView {
         }
     }
 
-    /// 最後に出した印の色（印の順。テストで確かめる）
+    /// 最後に見た印の色（足した・変えた・消した。テストで確かめる）
     #[cfg(test)]
-    pub(super) fn colors(&self) -> &[Hsla] {
-        &self.colors
+    pub(super) fn colors(&self) -> [Hsla; 3] {
+        let Palette {
+            added,
+            modified,
+            removed,
+        } = self.palette;
+        [added, modified, removed]
     }
 
     /// 印を出しているか、出していないわけ（テストで確かめる）
@@ -462,5 +476,29 @@ fn withheld_name(reason: Withheld) -> &'static str {
         Withheld::NotYet => "not_yet",
         Withheld::Unreadable => "unreadable",
         Withheld::LargeText => "large_text",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{hsla, red};
+    use zz_core::app::change_marks::ChangeMark;
+
+    use super::Palette;
+
+    /// 印は種類の色で出す
+    #[test]
+    fn each_kind_of_mark_takes_its_own_color() {
+        let palette = Palette {
+            added: hsla(0.3, 0.5, 0.5, 1.),
+            modified: hsla(0.1, 0.5, 0.5, 1.),
+            removed: red(),
+        };
+        assert_eq!(palette.of(&ChangeMark::Added(0..1)), palette.added);
+        assert_eq!(palette.of(&ChangeMark::Modified(0..1)), palette.modified);
+        assert_eq!(
+            palette.of(&ChangeMark::Removed { before: 0 }),
+            palette.removed
+        );
     }
 }

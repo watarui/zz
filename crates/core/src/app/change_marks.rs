@@ -305,7 +305,7 @@ pub enum ChangeMarksEvent {
     TextChanged { len: usize },
     /// 頼んだ計算（[`ChangeMarksEffect::Compute`]）が済んだ。世代が今のものでなければ捨てる
     Computed { generation: u64, marked: Marked },
-    /// 配色が変わった（出している印を新しい色で出し直す）
+    /// 印の色が変わった（出している印を新しい色で出し直す）
     Restyled,
 }
 

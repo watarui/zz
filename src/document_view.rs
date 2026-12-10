@@ -344,12 +344,11 @@ impl DocumentView {
         let (find, find_subscriptions) = FindBarView::new(window, cx);
         let (command_line, command_line_subscription) = command_line::create(window, cx);
         // 配色（OS の外観の明るい / 暗いやテーマ）が変わったら、列の色を合わせる（プレビューのコードブロックも。
-        // 変更箇所の印も新しい色で出し直す）
+        // 変更箇所の印は、印の色が変わったときだけ出し直す）
         let theme_changed = cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.sync_language(cx);
             this.sync_preview(window, cx);
-            this.change_marks
-                .send(ChangeMarksEvent::Restyled, &this.document, cx);
+            this.change_marks.sync_colors(&this.document, cx);
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
@@ -377,6 +376,7 @@ impl DocumentView {
                 &host,
                 document.location(),
                 state.read(cx).text().len(),
+                cx,
             ),
             match_marks: MatchMarks::new(&state, cx),
             occurrences: Vec::new(),

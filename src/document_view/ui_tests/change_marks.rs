@@ -27,7 +27,7 @@ use super::{keys, open, open_in, open_untitled, save, table};
 use crate::actions::ToggleTable;
 use crate::diff_view::DiffView;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{act, render};
+use crate::test_support::{act, capture_log, render};
 
 /// 帯の幅（3 px）と、行番号との間（4 px）
 const STRIP_WIDTH: Pixels = px(7.);
@@ -209,7 +209,7 @@ fn a_file_in_head_shows_marks_against_head_when_opened(cx: &mut TestAppContext) 
     let (colors, theme) = view.read_with(cx, |view, cx| {
         let theme = cx.theme();
         (
-            view.change_marks.colors().to_vec(),
+            view.change_marks.colors(),
             [theme.success, theme.warning, theme.danger],
         )
     });
@@ -385,25 +385,58 @@ fn an_untitled_tab_shows_marks_after_it_is_saved(cx: &mut TestAppContext) {
     assert_eq!(ranges(&view, cx), [11..16]);
 }
 
-/// 配色が変わったら、出している印を新しい色で出し直す
+/// 配色を当て直し、その間に書いたログの行のうち `name` で始まるものを数える
+fn count_while_applying(appearance: Appearance, name: &str, cx: &mut VisualTestContext) -> usize {
+    let mut config = AppConfig::default();
+    config.theme.appearance = appearance;
+    let lines = capture_log(|| {
+        cx.update(|window, cx| crate::theme::apply(&config, window, cx));
+        cx.run_until_parked();
+    });
+    lines
+        .iter()
+        .filter(|line| line.text.starts_with(name))
+        .count()
+}
+
+/// 印の色が変わったら、出している印を新しい色で 1 度だけ出し直す
 #[gpui_kit::test]
 fn a_new_theme_recolors_the_marks(cx: &mut TestAppContext) {
     let host = host_with("/w/a.txt", NOW, Some(HEAD));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     cx.run_until_parked();
-    let before = view.read_with(cx, |view, _| view.change_marks.colors().to_vec());
-    let mut config = AppConfig::default();
-    config.theme.appearance = Appearance::Dark;
-    cx.update(|window, cx| crate::theme::apply(&config, window, cx));
-    cx.run_until_parked();
+    let before = view.read_with(cx, |view, _| view.change_marks.colors());
+    let computed = count_while_applying(Appearance::Dark, "change_marks.computed", cx);
+    assert_eq!(computed, 1);
     let (after, theme) = view.read_with(cx, |view, cx| {
         let theme = cx.theme();
         (
-            view.change_marks.colors().to_vec(),
+            view.change_marks.colors(),
             [theme.success, theme.warning, theme.danger],
         )
     });
     assert_eq!(after, theme);
     assert_ne!(after, before);
+    assert_eq!(ranges(&view, cx), NOW_MARKS);
+}
+
+/// 配色のグローバルが触られても、印の色が同じなら計算し直さない（同じ配色を当て直したとき。テストでタブを開く
+/// たびに当て直すのと同じ）
+#[gpui_kit::test]
+fn the_same_theme_does_not_recompute(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", NOW, Some(HEAD));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    let before = view.read_with(cx, |view, _| view.change_marks.colors());
+    let restyled = count_while_applying(
+        AppConfig::default().theme.appearance,
+        "change_marks.handled Restyled",
+        cx,
+    );
+    assert_eq!(restyled, 0);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.change_marks.colors()),
+        before
+    );
     assert_eq!(ranges(&view, cx), NOW_MARKS);
 }
