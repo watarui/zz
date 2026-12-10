@@ -172,7 +172,7 @@ impl From<bool> for Setting {
 
 /// 本文の種類を、帯から見て分けたもの（帯の場所を空けるか、印を計算するか。表とプレビューは同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BodyKind {
+pub enum ChangeMarksBodyKind {
     /// テキスト。帯の場所を空け、印を計算する
     Text,
     /// テキストを下に隠して描く表・プレビュー。帯の場所は空けたまま、計算はしない（出した印はエディタコンポーネントが
@@ -279,7 +279,7 @@ pub enum Withheld {
 
 /// 帯に印を出しているか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Display {
+pub enum ChangeMarksDisplay {
     Withheld(Withheld),
     /// 計算した印を出している（変更がなければ空）
     Marked,
@@ -289,7 +289,10 @@ pub enum Display {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeMarksEvent {
     /// 設定と本文の種類を合わせた（同じ値でも来る。カーソルが動くたびに来る）
-    Placed { setting: Setting, body: BodyKind },
+    Placed {
+        setting: Setting,
+        body: ChangeMarksBodyKind,
+    },
     /// タブの場所が変わった（名前を付けて保存・無題のタブを保存）。git の情報を待ち直す
     Located(FileKind),
     /// git の情報を読んだ（開いた・保存した・タブに戻った。同じ値でも来る）
@@ -372,7 +375,7 @@ enum Painted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeMarks {
     setting: Setting,
-    body: BodyKind,
+    body: ChangeMarksBodyKind,
     /// 今の本文のバイト数
     text_len: usize,
     base: Base,
@@ -389,7 +392,7 @@ impl ChangeMarks {
     pub fn new(file: FileKind, text_len: usize) -> Self {
         Self {
             setting: Setting::Off,
-            body: BodyKind::Text,
+            body: ChangeMarksBodyKind::Text,
             text_len,
             base: Base::located(file),
             generation: 0,
@@ -428,10 +431,10 @@ impl ChangeMarks {
 
     /// 印を出しているか、出していないわけ
     #[must_use]
-    pub fn display(&self) -> Display {
+    pub fn display(&self) -> ChangeMarksDisplay {
         let withheld = match (self.setting, self.body, self.base) {
             (Setting::Off, _, _) => Withheld::Disabled,
-            (_, BodyKind::Listing, _) => Withheld::Listing,
+            (_, ChangeMarksBodyKind::Listing, _) => Withheld::Listing,
             (_, _, Base::Untitled) => Withheld::Untitled,
             (
                 _,
@@ -451,16 +454,16 @@ impl ChangeMarks {
                 },
             ) => Withheld::Unreadable,
             _ => match self.painted {
-                Painted::Marks => return Display::Marked,
+                Painted::Marks => return ChangeMarksDisplay::Marked,
                 Painted::Blank => Withheld::NotYet,
             },
         };
-        Display::Withheld(withheld)
+        ChangeMarksDisplay::Withheld(withheld)
     }
 
     /// 最後に合わせた設定と本文の種類（同じなら送らなくてよい）
     #[must_use]
-    pub fn placement(&self) -> (Setting, BodyKind) {
+    pub fn placement(&self) -> (Setting, ChangeMarksBodyKind) {
         (self.setting, self.body)
     }
 
@@ -478,12 +481,12 @@ impl ChangeMarks {
 
     /// 帯の場所を空けるか: 設定が ON で、差分の一覧でない
     fn has_strip(&self) -> bool {
-        self.setting == Setting::On && self.body != BodyKind::Listing
+        self.setting == Setting::On && self.body != ChangeMarksBodyKind::Listing
     }
 
     /// 印を計算するか: 帯があって、テキストを出している
     fn computes(&self) -> bool {
-        self.has_strip() && self.body == BodyKind::Text
+        self.has_strip() && self.body == ChangeMarksBodyKind::Text
     }
 
     /// 途中の読みと計算を捨て、出した印を忘れる（Shell は [`ChangeMarksEffect::Clear`] か
@@ -530,7 +533,7 @@ impl ChangeMarks {
 
     /// 帯ができたら相手を読む。帯がなくなったら全部捨てる。テキストに戻ったら計算し直し、隠したら途中の計算を捨てる
     /// （出した印は、エディタコンポーネントが編集に追従させて残す）
-    fn placed(&mut self, setting: Setting, body: BodyKind) -> Vec<ChangeMarksEffect> {
+    fn placed(&mut self, setting: Setting, body: ChangeMarksBodyKind) -> Vec<ChangeMarksEffect> {
         if (setting, body) == self.placement() {
             return Vec::new();
         }
