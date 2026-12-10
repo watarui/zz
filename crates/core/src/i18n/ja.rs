@@ -1355,6 +1355,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行の真ん中（回数があれば、幅のその割合の所）",
     ),
     ("Minimal", "もっと短く（minimal）"),
+    (
+        "Modal editing, for people who use Vim",
+        "モードで操作する。Vim を使っている人に",
+    ),
     ("Mode", "モード"),
     ("Modified", "変更あり"),
     ("More commands follow", "続くキーでコマンドを選ぶ"),
@@ -2086,6 +2090,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "キーを再生し終えてから、打ったときと同じに `''` を決める（同じキーのあとの `''` は、`:g` を始めた 3 行目へ。どちらでも `:g/c/norm k` と同じ）",
     ),
     (
+        "Setup closed. To run it again: \"zz: setup\" in the command palette",
+        "初期設定を閉じました。続きは、コマンドパレットで zz: setup",
+    ),
+    (
+        "Setup finished. To run it again: \"zz: setup\" in the command palette",
+        "初期設定を終えました。やり直すときは、コマンドパレットで zz: setup",
+    ),
+    (
         "Shift alone, twice within {} ms, with no other key, click or scroll between. Not counted while an input method is composing text. Turn off with double_shift = false under [palette] in the settings",
         "Shift だけを {} ms 以内に 2 回（間にほかのキー・クリック・スクロールを挟まない）。日本語入力の変換中は数えない。設定の [palette] に double_shift = false を書くと止まる",
     ),
@@ -2150,6 +2162,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Square brackets", "角括弧"),
     ("Staged", "ステージ済み"),
+    ("Standard keys", "ふつうのキー"),
     (
         "Start / end of the last selection",
         "直前の選択の始まり・終わり",
@@ -2568,6 +2581,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Type over the text (Replace mode)",
         "上書きで入力する（Replace モード）",
+    ),
+    (
+        "Type right away, like most editors",
+        "すぐに打てる。ほかのエディタと同じ",
     ),
     (
         "Typed characters and Backspace in Insert mode are left to the editor component, so zz cannot type keys again. Rarely typed",

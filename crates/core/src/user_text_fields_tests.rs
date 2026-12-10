@@ -57,6 +57,10 @@ const HAND_WRITTEN_DEBUG: &[(&str, &str)] = &[
         "行ごとのハッシュ（本文から作った値）は行の数だけを出す",
     ),
     (
+        "i18n::Message",
+        "差し込む値は UserText として伏せる（ひな形はコードに書いた決まった文なので出す）",
+    ),
+    (
         "syntax::registry::Language",
         "言語の名前だけを出す（定義の中身は出さない）",
     ),
