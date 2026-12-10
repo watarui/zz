@@ -30,16 +30,21 @@
 //!   toml・regex の `Display`）は、誤った所の値やキーの名前を引くので、`debug` 以上の行には書かない。種類と、あれば
 //!   ファイルの行・列だけを `reason=` に書き（JSON は [`json_error`]）、全文は同じ名前の `trace` の行に書く。
 //!   設定ファイル・テーマ・言語の定義の中身（キーの名前・値・フォントの名前）も、利用者の文字と同じに扱う
+//! - 機微なタブ（言語の定義に `sensitive = true`）が 1 つでも開いている間は、設定が `trace` でも `debug` までしか
+//!   書かず、利用者の文字を見せず、ファイルの名前も伏せる（[`set_sensitive_open`]）。パスが機微な定義に当たる
+//!   ファイルの名前は、タブが開いていなくても伏せる（[`file_value`]。開く前・開けなかったとき・閉じたあとの行）
 
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Instant;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use zz_core::config::LogLevel;
+use zz_core::syntax::Languages;
 
 /// 残しておく、前の起動のログの数
 const KEEP: u32 = 5;
@@ -73,6 +78,77 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// 環境変数で細かさが決まっているか（決まっていれば、設定では変えない）
 static FROM_ENV: OnceLock<bool> = OnceLock::new();
+
+/// 細かさの切り替えの状態（[`Levels`]）。プロセスに 1 つ
+static LEVELS: Levels = Levels::new();
+
+/// 細かさの切り替えの状態: 設定（か環境変数）の細かさと、機微なタブが開いているか。
+///
+/// どちらを変えても、当てる形（[`Applied`]）を返すだけで、当てるのは呼んだ側（[`apply`]）。錠を持ったまま
+/// 当てない・錠を持ったまま同じ錠を取る関数を呼ばない（同じスレッドで 2 回取ると止まる）
+struct Levels {
+    /// 設定（か環境変数）の細かさ。機微なタブが全部閉じたら、これに戻す（[`set_sensitive_open`]）
+    configured: Mutex<LogLevel>,
+    /// 機微なタブが開いているか（[`set_sensitive_open`]）
+    sensitive_open: AtomicBool,
+}
+
+/// 当てる形: 書く細かさ・利用者の文字を見せるか・ファイルの名前を伏せるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Applied {
+    filter: LevelFilter,
+    reveal: bool,
+    conceal_names: bool,
+}
+
+impl Levels {
+    const fn new() -> Self {
+        Self {
+            configured: Mutex::new(LogLevel::Info),
+            sensitive_open: AtomicBool::new(false),
+        }
+    }
+
+    /// 設定の細かさを覚え、機微なタブが開いているかと合わせて、当てる形を返す（[`effective`]）
+    fn configure(&self, level: LogLevel) -> Applied {
+        *self
+            .configured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = level;
+        let open = self.sensitive_open.load(Ordering::Relaxed);
+        let (filter, reveal) = effective(level, open);
+        Applied {
+            filter,
+            reveal,
+            conceal_names: open,
+        }
+    }
+
+    /// 機微なタブが開いた・全部閉じたことを覚え、設定の細かさと合わせて、当てる形を返す
+    fn switch_sensitive(&self, open: bool) -> Applied {
+        self.sensitive_open.store(open, Ordering::Relaxed);
+        // 細かさを写した文で錠を放してから、同じ錠を取る `configure` を呼ぶ（1 つの文にすると、写すために取った錠が
+        // 文の終わりまで残り、`configure` が同じ錠を取り直して止まる）
+        let level = *self
+            .configured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.configure(level)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// テストでの [`Levels::sensitive_open`]。テストは並べて動くので、スレッドごとに持つ（画面を出さないテストの仕事は、
+    /// テストと同じスレッドで動く）。細かさと利用者の文字の切り替えはプロセスに 1 つなので、テストでは動かさない
+    static SENSITIVE_OPEN_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 機微なタブが開いている間に、ファイルの値の代わりに書く形（[`file_value`]）
+pub const SENSITIVE_NAME: &str = "<sensitive>";
+
+/// パスを機微な言語の定義に当てるための、今の言語の一覧（[`use_languages`]。渡されるまでは `None`）
+static LANGUAGES: RwLock<Option<Arc<Languages>>> = RwLock::new(None);
 
 /// ログを書き始める（起動のはじめに 1 度だけ呼ぶ）。
 ///
@@ -117,11 +193,57 @@ pub fn set_level(level: LogLevel) {
     }
 }
 
-/// 細かさを当てる。利用者の文字（`zz_core::user_text`）の中身は `trace` のときだけ見せ、ほかは伏せる
-/// （Event と Effect の Debug の形に、本文や検索語が出なくなる）
+/// 機微なタブが開いた（`true`）・全部閉じた（`false`）。開いている間は、細かさを `debug` までにし、利用者の文字を
+/// 見せず、ファイルの名前も伏せる（[`effective`]・[`file_value`]）。閉じたら設定の細かさに戻す。
+///
+/// ログを始めていなければ（テスト）、細かさと利用者の文字の切り替えには触らない（プロセスに 1 つで、並べて動く
+/// ほかのテストが捕まえる行と伏せ方を変えてしまう）。ファイルの値の伏せ方だけは、テストのスレッドごとに切り替える
+pub fn set_sensitive_open(open: bool) {
+    #[cfg(test)]
+    SENSITIVE_OPEN_HERE.set(open);
+    if FROM_ENV.get().is_none() {
+        return;
+    }
+    apply(LEVELS.switch_sensitive(open));
+}
+
+/// 機微なタブが開いているか（[`set_sensitive_open`]）
+#[cfg(not(test))]
+fn sensitive_open() -> bool {
+    LEVELS.sensitive_open.load(Ordering::Relaxed)
+}
+
+/// 機微なタブが開いているか（テストは、このスレッドで [`set_sensitive_open`] に渡したもの）
+#[cfg(test)]
+fn sensitive_open() -> bool {
+    SENSITIVE_OPEN_HERE.get()
+}
+
+/// 細かさを当てる（設定の細かさとして覚え、機微なタブが開いていれば [`effective`] で下げる）。利用者の文字
+/// （`zz_core::user_text`）の中身は `trace` のときだけ見せ、ほかは伏せる（Event と Effect の Debug の形に、本文や
+/// 検索語が出なくなる）。機微なタブが開いている間は、パスのファイルの名前も伏せる
 fn apply_level(level: LogLevel) {
-    log::set_max_level(filter(level));
-    zz_core::user_text::reveal(level == LogLevel::Trace);
+    apply(LEVELS.configure(level));
+}
+
+/// 当てる形をプロセスの切り替えに写す（錠は取らない）
+fn apply(applied: Applied) {
+    log::set_max_level(applied.filter);
+    zz_core::user_text::reveal(applied.reveal);
+    zz_core::user_text::conceal_names(applied.conceal_names);
+}
+
+/// 書く細かさと、利用者の文字を見せるか。機微なタブが開いている間（`sensitive_open`）は、`debug` までにして
+/// 見せない（`trace` の行は打ったキー・知らせの全文・検索語を書くため）
+const fn effective(level: LogLevel, sensitive_open: bool) -> (LevelFilter, bool) {
+    if !sensitive_open {
+        return (filter(level), matches!(level, LogLevel::Trace));
+    }
+    let capped = match level {
+        LogLevel::Trace => LogLevel::Debug,
+        other => other,
+    };
+    (filter(capped), false)
 }
 
 /// 今のログファイル（書いていなければ `None`）
@@ -147,9 +269,43 @@ pub fn value(text: impl std::fmt::Display) -> String {
     if plain { text } else { format!("{text:?}") }
 }
 
-/// `info` 以上のログに書くファイルの値: ファイルの名前だけ（[`name_of`]）を [`value`] の形にしたもの
+/// `info` 以上のログに書くファイルの値: ファイルの名前だけ（[`name_of`]）を [`value`] の形にしたもの。
+///
+/// 機微なタブが開いている間（[`set_sensitive_open`]）と、パスが機微な言語の定義に当たるファイルは、名前も伏せて
+/// [`SENSITIVE_NAME`] にする（開く前・開けなかったとき・閉じたあとの行は、タブがないのでパスで決める）
 pub fn file_value(path: &Path) -> String {
-    value(name_of(path))
+    if sensitive_open() {
+        // 言語の一覧は引かない
+        return SENSITIVE_NAME.to_string();
+    }
+    let languages = LANGUAGES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    file_value_in(languages.as_deref(), false, path)
+}
+
+/// [`file_value`] の決まり（言語の一覧と、機微なタブが開いているかを引数で受ける）。一覧がまだなければ
+/// （組み込みの言語だけ。機微な言語はない）、パスでは伏せない
+fn file_value_in(languages: Option<&Languages>, sensitive_open: bool, path: &Path) -> String {
+    let matches_sensitive = || {
+        languages.is_some_and(|languages| {
+            languages
+                .detect_path(&path.to_string_lossy())
+                .is_sensitive()
+        })
+    };
+    if sensitive_open || matches_sensitive() {
+        SENSITIVE_NAME.to_string()
+    } else {
+        value(name_of(path))
+    }
+}
+
+/// 今の言語の一覧を受け取る（`languages` が一覧を入れ替えるたびに呼ぶ）。ログは言語の一覧より下の層なので、
+/// 一覧を自分で引かず、渡されたものでパスを機微な定義に当てる（[`file_value`]）
+pub fn use_languages(languages: Arc<Languages>) {
+    *LANGUAGES.write().unwrap_or_else(PoisonError::into_inner) = Some(languages);
 }
 
 /// `debug` 以上のログに書く JSON の誤り: 種類（`syntax`・`data`（形が合わない）・`eof`（途中で終わった）・`io`）と
@@ -352,24 +508,39 @@ fn file_name(index: u32) -> String {
     }
 }
 
-/// 落ちたときの場所をログに残す（[`log_panic`]。そのあとは今までどおり標準エラーにも出る）
+/// 落ちたときの場所をログに残す（[`log_panic`]。そのあとは今までどおり標準エラーにも出る）。
+///
+/// 機微なタブが開いている間は、元のフック（文をそのまま標準エラーに出す）を呼ばず、標準エラーにも場所だけを書く
+/// （文字の境目でない所で切ったときなどの Rust の文は、その文字列を引く）
 fn log_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log_panic(info.location(), info.payload_as_str());
+        let open = sensitive_open();
+        log_panic(info.location(), info.payload_as_str(), open);
         log::logger().flush();
-        previous(info);
+        if open {
+            eprintln!("zz panicked at {}", panic_place(info.location()));
+        } else {
+            previous(info);
+        }
     }));
 }
 
 /// 落ちたことを書く。文には利用者の文字が入りうるので、`error` には場所（[`panic_place`]）だけを書き、文は
-/// 利用者の文字と同じく `trace` のときだけ書く
-fn log_panic(location: Option<&std::panic::Location<'_>>, message: Option<&str>) {
+/// 利用者の文字と同じく `trace` のときだけ書く。機微なタブが開いている間（`sensitive_open`）は、文を書かない
+/// （細かさも `debug` までに下げてあるが、下げる前に落ちても書かない）
+fn log_panic(
+    location: Option<&std::panic::Location<'_>>,
+    message: Option<&str>,
+    sensitive_open: bool,
+) {
     log::error!("app.panicked at={}", panic_place(location));
-    log::trace!(
-        "app.panic_message text={}",
-        value(message.unwrap_or("(not text)"))
-    );
+    if !sensitive_open {
+        log::trace!(
+            "app.panic_message text={}",
+            value(message.unwrap_or("(not text)"))
+        );
+    }
 }
 
 /// `error` のログに書く、落ちた場所: ソースのファイルの名前と行と列（依存の crate のソースは手元のフォルダにあるので、
@@ -452,7 +623,8 @@ mod tests {
     #[test]
     fn a_panic_writes_its_place_at_error_and_its_message_only_at_trace() {
         let here = std::panic::Location::caller();
-        let lines = crate::test_support::capture_log(|| log_panic(Some(here), Some("my notes")));
+        let lines =
+            crate::test_support::capture_log(|| log_panic(Some(here), Some("my notes"), false));
         assert_eq!(
             lines,
             [
@@ -541,6 +713,136 @@ mod tests {
             file_value(Path::new("/home/someone/my notes.txt")),
             "\"my notes.txt\""
         );
+    }
+
+    /// 機微なタブが開いた・閉じたときに細かさを当て直しても止まらない（設定の細かさの錠を持ったまま、同じ錠を
+    /// 取り直さない）。開いている間は `debug` までにして文字と名前を伏せ、閉じたら設定の細かさに戻す。
+    /// 止まったら数秒で落とす（別のスレッドで動かすので、ほかのテストは止めない）
+    #[test]
+    fn switching_a_sensitive_tab_does_not_take_the_level_lock_twice() {
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let levels = Levels::new();
+            let configured = levels.configure(LogLevel::Trace);
+            let opened = levels.switch_sensitive(true);
+            let reconfigured = levels.configure(LogLevel::Trace);
+            let closed = levels.switch_sensitive(false);
+            let _ = sent.send([configured, opened, reconfigured, closed]);
+        });
+        let applied = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("switching a sensitive tab blocked");
+        let plain = Applied {
+            filter: LevelFilter::Trace,
+            reveal: true,
+            conceal_names: false,
+        };
+        let guarded = Applied {
+            filter: LevelFilter::Debug,
+            reveal: false,
+            conceal_names: true,
+        };
+        assert_eq!(applied, [plain, guarded, guarded, plain]);
+    }
+
+    /// 機微なタブが開いている間は、設定が `trace` でも `debug` までしか書かず、利用者の文字を見せない。それより
+    /// 粗い細かさはそのまま
+    #[test]
+    fn effective_level_is_capped_at_debug_while_a_sensitive_tab_is_open() {
+        assert_eq!(
+            effective(LogLevel::Trace, true),
+            (LevelFilter::Debug, false)
+        );
+        assert_eq!(
+            effective(LogLevel::Trace, false),
+            (LevelFilter::Trace, true)
+        );
+        assert_eq!(
+            effective(LogLevel::Debug, true),
+            (LevelFilter::Debug, false)
+        );
+        assert_eq!(
+            effective(LogLevel::Debug, false),
+            (LevelFilter::Debug, false)
+        );
+        assert_eq!(effective(LogLevel::Info, true), (LevelFilter::Info, false));
+        assert_eq!(effective(LogLevel::Off, true), (LevelFilter::Off, false));
+    }
+
+    /// パスが機微な定義に当たるファイルは、タブが開いていなくても名前を伏せる。機微なタブが開いている間は、
+    /// どのファイルの名前も伏せる
+    #[test]
+    fn file_value_hides_a_name_that_matches_a_sensitive_definition() {
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Secret\"\nextensions = [\"zzsecret\"]\nsensitive = true\n",
+            )
+            .expect("the definition is valid"),
+        );
+        let secret = Path::new("/home/someone/ZZSECRETname.zzsecret");
+        let plain = Path::new("/home/someone/my notes.txt");
+        let languages = Some(&languages);
+        assert_eq!(file_value_in(languages, false, secret), "<sensitive>");
+        assert_eq!(file_value_in(languages, false, plain), "\"my notes.txt\"");
+        assert_eq!(file_value_in(languages, true, plain), "<sensitive>");
+        assert_eq!(file_value_in(languages, true, secret), "<sensitive>");
+        // 定義がなければ（一覧をまだ受け取っていなくても）、ふつうのファイルの名前と同じ
+        let builtin = Languages::builtin();
+        for languages in [Some(&builtin), None] {
+            assert_eq!(
+                file_value_in(languages, false, secret),
+                "ZZSECRETname.zzsecret"
+            );
+        }
+        assert_eq!(file_value_in(None, true, plain), "<sensitive>");
+    }
+
+    /// 機微なタブが開いている間に落ちたら、場所だけを書き、文は `trace` の行にも書かない
+    #[test]
+    fn a_panic_while_a_sensitive_tab_is_open_writes_only_its_place() {
+        let here = std::panic::Location::caller();
+        let lines = crate::test_support::capture_log(|| {
+            log_panic(Some(here), Some("ZZSECRET notes"), true);
+        });
+        assert_eq!(
+            lines,
+            [LogLine {
+                level: Level::Error,
+                text: format!(
+                    "app.panicked at=logger.rs:{}:{}",
+                    here.line(),
+                    here.column()
+                ),
+            }]
+        );
+    }
+
+    /// テストでは、機微なタブが開いたことはこのスレッドのファイルの値の伏せ方だけを変え、細かさは変えない
+    /// （並べて動くほかのテストの行を欠けさせない）
+    #[test]
+    fn the_switch_in_tests_hides_names_on_this_thread_only() {
+        let path = Path::new("/w/a.txt");
+        let lines = crate::test_support::capture_log(|| {
+            set_sensitive_open(true);
+            log::info!("file.opened name={}", file_value(path));
+            let other = std::thread::spawn(move || file_value(path))
+                .join()
+                .expect("the thread ends");
+            log::trace!("file.opened name={other}");
+            set_sensitive_open(false);
+            log::info!("file.opened name={}", file_value(path));
+        });
+        let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "file.opened name=<sensitive>",
+                "file.opened name=a.txt",
+                "file.opened name=a.txt"
+            ]
+        );
+        assert_eq!(log::max_level(), LevelFilter::Trace);
     }
 
     #[test]

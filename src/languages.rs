@@ -41,15 +41,23 @@ pub fn load() -> Vec<Message> {
         crate::paths::syntax_dir().map_or_else(Vec::new, |dir| add_from_dir(&mut languages, &dir));
     #[cfg(test)]
     let _kept = add_kept_for_tests(&mut languages);
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+    replace(languages);
     problems
+}
+
+/// 今の一覧を入れ替える。ログにも渡す（パスが機微な言語の定義に当たるファイルの名前を伏せる。ログはこの
+/// モジュールより下の層なので、一覧を自分で引かない）
+fn replace(languages: Languages) {
+    let languages = Arc::new(languages);
+    crate::logger::use_languages(languages.clone());
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = languages;
 }
 
 /// 一覧を入れ替える（画面を出さないテストで、定義ファイルを読み直したことにする）
 #[cfg(test)]
 pub fn install(mut languages: Languages) {
     let _kept = add_kept_for_tests(&mut languages);
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+    replace(languages);
 }
 
 /// テストが覚えさせた定義（[`keep_for_tests`]）
@@ -73,7 +81,7 @@ pub fn keep_for_tests(definition: LanguageDefinition) {
     for definition in kept.iter() {
         languages.add(definition.clone());
     }
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(languages);
+    replace(languages);
 }
 
 /// 覚えた定義を `languages` に足す。返すものを持っている間は、ほかのテストが覚えさせられない（一覧を入れ替え

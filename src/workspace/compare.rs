@@ -8,6 +8,10 @@
 //! 相手がタブと同じファイルの別の版（保存されているファイル・git の HEAD）なら、相手もタブの区切り文字で読む。
 //! クリップボードには言語がないので、相手にすると文字ごとに比べる。
 //! [`Workspace`] には「選んでいるタブを読む」「タブを足す（`attach_content`）」「知らせる（`show_error`）」だけを頼む。
+//!
+//! 比べる 2 つのどちらかが機微なら（言語の定義に `sensitive = true`）、差分のタブも機微として数える
+//! （`Workspace::sensitive_diffs`。ログの切り替えとウインドウの題）。機微かは区切り文字と同じ言語から決める
+//! （同じファイルの別の版はタブに合わせ、クリップボードは機微でない）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -89,6 +93,7 @@ impl Workspace {
                         text: LineEnding::normalize(&text).into(),
                     },
                     delimiter: None,
+                    sensitive: false,
                 })
                 .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
@@ -167,8 +172,9 @@ impl Workspace {
             };
             let old = decoded
                 .map(|text| Compared {
-                    // 同じファイルの別の版なので、タブの区切り文字で読む
+                    // 同じファイルの別の版なので、タブの区切り文字で読み、タブが機微なら機微
                     delimiter: new.delimiter,
+                    sensitive: new.sensitive,
                     side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text,
@@ -285,6 +291,11 @@ impl Workspace {
         let id = self.next_id();
         let (config, host) = (self.config.clone(), self.host.clone());
         let granularity = Granularity::between(old.delimiter, new.delimiter);
+        let sensitive = old.sensitive || new.sensitive;
+        if sensitive {
+            // 差分の画面を作る前にログを切り替える（タブを開いたあとの見直しが正しい値に直す）
+            crate::logger::set_sensitive_open(true);
+        }
         log::debug!(
             "diff.opened old={} granularity={}",
             old_name(with),
@@ -313,6 +324,9 @@ impl Workspace {
                 },
             ),
         ];
+        if sensitive {
+            self.sensitive_diffs.insert(id);
+        }
         self.attach_content(id, TabContent::Diff(view), subscriptions);
         self.send(TabsEvent::Open(id), window, cx);
     }
@@ -327,10 +341,12 @@ impl Workspace {
     }
 }
 
-/// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）
+/// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）と、機微か
 struct Compared {
     side: diff::DiffInput,
     delimiter: Option<Delimiter>,
+    /// 機微な言語のもの（タブならその言語、ファイルならパスと中身から決めた言語。クリップボードは `false`）
+    sensitive: bool,
 }
 
 /// 読んだファイルの区切り文字の決め方
@@ -346,22 +362,28 @@ enum Reading {
 /// 読むのも判別もファイルの長さに比例するので、どのスレッドで呼んでもよい
 fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, Message> {
     host.load_file(path)
-        .map(|(_, loaded)| Compared {
-            delimiter: crate::languages::detect(path, &loaded.text).delimiter(),
-            side: diff::DiffInput {
-                title,
-                text: loaded.text.into_inner().into(),
-            },
+        .map(|(_, loaded)| {
+            let language = crate::languages::detect(path, &loaded.text);
+            Compared {
+                delimiter: language.delimiter(),
+                sensitive: language.is_sensitive(),
+                side: diff::DiffInput {
+                    title,
+                    text: loaded.text.into_inner().into(),
+                },
+            }
         })
         .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
 }
 
 impl Compared {
     /// `tab` と同じファイルの別の版（保存されているもの）として、タブの区切り文字で読む。
-    /// タブの言語を手で変えていても（`.txt` を CSV に、`.csv` をふつうのテキストに）、両側が同じ読み方になる
+    /// タブの言語を手で変えていても（`.txt` を CSV に、`.csv` をふつうのテキストに）、両側が同じ読み方になる。
+    /// 機微かもタブに合わせる
     fn read_like(self, tab: &Self) -> Self {
         Self {
             delimiter: tab.delimiter,
+            sensitive: tab.sensitive,
             ..self
         }
     }
@@ -376,6 +398,7 @@ fn side_of(view: &Entity<DocumentView>, cx: &App) -> Compared {
             text: view.text(cx),
         },
         delimiter: view.session_parts(cx).0.language.delimiter(),
+        sensitive: view.is_sensitive(),
     }
 }
 

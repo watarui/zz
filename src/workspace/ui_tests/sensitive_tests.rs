@@ -11,17 +11,20 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::{DocumentEvent, LanguageChoice};
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::tabs::TabId;
+use zz_core::cli::Launch;
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 
 use super::{
-    act, input, open, open_path, open_with, session, tab_ids, untitled, wait_for_persist,
-    without_vim,
+    act, input, open, open_arguments, open_launched, open_path, open_with, render, session,
+    set_clipboard, tab_ids, untitled, wait_for_persist, without_vim,
 };
-use crate::actions::{CloseTab, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, TogglePin};
+use crate::actions::{
+    CloseTab, CompareWithClipboard, GoToFile, NewTab, Quit, SelectTab1, SelectTab2, TogglePin,
+};
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::{SessionTab, SessionText, TextFile, TextRef};
-use crate::test_support::capture_log;
+use crate::test_support::{LogLine, capture_log};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
@@ -378,8 +381,10 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
     assert_eq!(host.recent(), recent);
     crate::languages::keep_for_tests(definition(name, extension, true));
     host.write_config("");
+    assert!(!guard(&workspace, cx));
     super::reload_settings(cx);
     assert!(!is_deferred(&workspace, cx, 2));
+    assert!(guard(&workspace, cx));
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1, 3]);
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
@@ -465,4 +470,196 @@ fn quitting_does_not_ask_when_sensitive_tabs_are_saved(cx: &mut TestAppContext) 
     assert_eq!(cx.windows().len(), 1);
     assert!(cx.simulate_close());
     assert!(!cx.has_pending_prompt());
+}
+
+/// ログの切り替えが入っているか（[`Workspace::sensitive_guard`]。テストではログの細かさは変えない）
+fn guard(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.sensitive_guard)
+}
+
+/// 切り替えが変わったときの行（`on=` の値の並び）
+fn guard_lines(lines: &[LogLine]) -> Vec<&str> {
+    lines
+        .iter()
+        .filter_map(|line| line.text.strip_prefix("document.sensitive_guard on="))
+        .collect()
+}
+
+/// `mark` が、`trace` でない行に出ていない。Event → Effect の行（`.handled`）の利用者の文字は、テストのビルドでは
+/// 中身を見せる型が書くので見ない（製品では伏せ、機微なタブが開いている間はファイルの名前も伏せる。伏せた形は
+/// 場面で見る）
+fn assert_not_logged_above_trace(lines: &[LogLine], mark: &str) {
+    let leaks: Vec<_> = lines
+        .iter()
+        .filter(|line| {
+            line.level != log::Level::Trace
+                && !line.text.contains(".handled ")
+                && line.text.contains(mark)
+        })
+        .collect();
+    assert!(leaks.is_empty(), "{mark:?} が出た: {leaks:#?}");
+}
+
+/// 開けなかったファイルの行（`file.open_failed name=…`）
+fn open_failed(lines: &[LogLine]) -> Vec<&str> {
+    lines
+        .iter()
+        .filter(|line| line.text.starts_with("file.open_failed "))
+        .map(|line| line.text.as_str())
+        .collect()
+}
+
+/// 機微なタブが開いている間は、どのファイルの名前もログに書かない（伏せた形 `<sensitive>` だけ）。パスが機微な
+/// 定義に当たるファイルの名前は、タブがなくても書かない。機微なタブを閉じたら、ふつうのファイルの名前に戻る
+#[gpui_kit::test]
+fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host =
+        Arc::new(MemoryHost::default().with_file("/w/ZZSECRETname.zzsecret", "ZZSECRET body\n"));
+    let restored = session(vec![untitled(1, "memo")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
+    let mut all = Vec::new();
+    let lines = capture_log(|| {
+        open_arguments(&workspace, cx, &["/w/gone.txt", "/w/ZZSECRETgone.zzsecret"]);
+    });
+    assert_eq!(
+        open_failed(&lines),
+        [
+            "file.open_failed name=gone.txt",
+            "file.open_failed name=<sensitive>"
+        ]
+    );
+    assert!(!guard(&workspace, cx));
+    all.extend(lines);
+    let lines = capture_log(|| open_path(&workspace, cx, "/w/ZZSECRETname.zzsecret"));
+    assert!(guard(&workspace, cx));
+    assert_eq!(guard_lines(&lines), ["true"]);
+    all.extend(lines);
+    let lines = capture_log(|| {
+        open_arguments(&workspace, cx, &["/w/gone.txt"]);
+    });
+    assert_eq!(open_failed(&lines), ["file.open_failed name=<sensitive>"]);
+    all.extend(lines);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    let lines = capture_log(|| {
+        act(cx, SelectTab2);
+        act(cx, CloseTab);
+    });
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert!(!guard(&workspace, cx));
+    assert_eq!(guard_lines(&lines), ["false"]);
+    all.extend(lines);
+    let lines = capture_log(|| {
+        open_arguments(&workspace, cx, &["/w/gone.txt"]);
+    });
+    assert_eq!(open_failed(&lines), ["file.open_failed name=gone.txt"]);
+    all.extend(lines);
+    assert_not_logged_above_trace(&all, "ZZSECRET");
+}
+
+/// ログの切り替えは、機微なタブが 1 つでも開いている間だけ入る（開く・閉じる・言語を選び直す）。比べた片方が
+/// 機微な差分のタブも数える（元のタブを閉じても、差分のタブが開いている間は入ったまま）
+#[gpui_kit::test]
+fn the_guard_follows_open_sensitive_tabs(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/one.zzsecret", "one\n")
+            .with_file("/w/two.zzsecret", "two\n"),
+    );
+    let restored = session(vec![untitled(1, "memo")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
+    assert!(!guard(&workspace, cx));
+    let lines = capture_log(|| {
+        open_path(&workspace, cx, "/w/one.zzsecret");
+        assert!(guard(&workspace, cx));
+        open_path(&workspace, cx, "/w/two.zzsecret");
+        act(cx, CloseTab);
+        assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+        assert!(guard(&workspace, cx));
+        // 機微なタブを比べた差分のタブだけが残っても、入ったまま
+        act(cx, SelectTab2);
+        set_clipboard(cx, "abc");
+        act(cx, CompareWithClipboard);
+        assert_eq!(tab_ids(&workspace, cx), [1, 2, 4]);
+        act(cx, SelectTab2);
+        act(cx, CloseTab);
+        assert_eq!(tab_ids(&workspace, cx), [1, 4]);
+        assert!(guard(&workspace, cx));
+        act(cx, SelectTab2);
+        act(cx, CloseTab);
+        assert_eq!(tab_ids(&workspace, cx), [1]);
+        assert!(!guard(&workspace, cx));
+        // 言語を選び直す
+        choose(&workspace, cx, &sample_secret());
+        assert!(guard(&workspace, cx));
+        choose(&workspace, cx, &Languages::builtin().plain());
+        assert!(!guard(&workspace, cx));
+    });
+    assert_eq!(guard_lines(&lines), ["true", "false", "true", "false"]);
+}
+
+/// 機微なタブ（と、機微なタブを比べた差分のタブ）を選んでいる間、ウインドウの題は `zz` だけ（無題のタブなら
+/// 題になる本文の 1 行目も出さない）
+#[gpui_kit::test]
+fn the_window_title_hides_a_sensitive_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let restored = session(vec![untitled(1, "abc")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
+    act(cx, NewTab);
+    input(cx, "ZZSECRET first line");
+    render(cx);
+    assert_eq!(
+        cx.window_title().as_deref(),
+        Some("ZZSECRET first line — zz")
+    );
+    choose(&workspace, cx, &sample_secret());
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("zz"));
+    act(cx, SelectTab1);
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("abc — zz"));
+    act(cx, SelectTab2);
+    set_clipboard(cx, "abc");
+    act(cx, CompareWithClipboard);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("zz"));
+    act(cx, SelectTab1);
+    render(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("abc — zz"));
+}
+
+/// 差分ビューアとして呼ばれたウインドウでも、比べるファイルのどちらかが機微な定義に当たれば、差分のタブを機微と
+/// して数える（ログの切り替えとウインドウの題）。開けなかったときの行も、名前を伏せる
+#[gpui_kit::test]
+fn a_diff_of_a_sensitive_file_counts_as_sensitive(cx: &mut TestAppContext) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "one\n")
+            .with_file("/w/b.txt", "two\n")
+            .with_file("/w/ZZSECRETc.zzsecret", "three\n"),
+    );
+    let (workspace, cx) = open_launched(cx, &host, None, without_vim(), Launch::DiffOnly);
+    let lines = capture_log(|| {
+        open_arguments(&workspace, cx, &["--diff", "/w/a.txt", "/w/b.txt"]);
+        assert!(!guard(&workspace, cx));
+        open_arguments(
+            &workspace,
+            cx,
+            &["--diff", "/w/a.txt", "/w/ZZSECRETc.zzsecret"],
+        );
+        assert!(guard(&workspace, cx));
+        render(cx);
+        assert_eq!(cx.window_title().as_deref(), Some("zz"));
+        open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.txt"]);
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "diff.compare_failed old=<sensitive> new=<sensitive>"),
+        "{lines:#?}"
+    );
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
 }

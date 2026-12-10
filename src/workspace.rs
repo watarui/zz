@@ -154,6 +154,11 @@ pub struct Workspace {
     recording: Option<recording::Recording>,
     /// 端末の `zz --wait` の待ち（[`handoff`]）
     waiting: handoff::Waiting,
+    /// 機微な差分のタブ（比べた 2 つのどちらかが機微なもの）。差分のタブは文書を持たないので、ここで覚える
+    /// （`TabsEffect::Discard` で外す。[`sensitive`]）
+    sensitive_diffs: std::collections::HashSet<TabId>,
+    /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
+    sensitive_guard: bool,
     _lifecycle: [Subscription; 4],
     /// 設定ファイルが変わったら読み直す処理
     _watching_config: Task<()>,
@@ -231,6 +236,8 @@ impl Workspace {
             huge_lines: HugeLineQueue::default(),
             recording: None,
             waiting: handoff::Waiting::default(),
+            sensitive_diffs: std::collections::HashSet::new(),
+            sensitive_guard: false,
             _lifecycle: Self::lifecycle(window, cx),
             _watching_config: config_watch::watch_config(host.clone(), window, cx),
             _writing_usage: usage_write::write_usage_periodically(host.clone(), cx),
@@ -658,6 +665,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (config, host) = (self.config.clone(), self.host.clone());
+        // 機微な文書なら、画面を作る前にログを切り替える（作る途中の行に本文や名前を出さない）。正しい値には、
+        // タブを開いたあとの見直し（`review_sensitive`）が直す
+        let sensitive = match &open {
+            Open::File { path, loaded, .. } => {
+                crate::languages::detect(path, &loaded.text).is_sensitive()
+            }
+            Open::Restored { document, .. } => document.is_sensitive(),
+            Open::Untitled | Open::Keys(_) => false,
+        };
+        if sensitive {
+            crate::logger::set_sensitive_open(true);
+        }
         let view = cx.new(|cx| match open {
             Open::Untitled => DocumentView::untitled(config, host, String::new(), window, cx),
             Open::Keys(text) => {
@@ -809,6 +828,7 @@ impl Workspace {
                     if let Some(path) = self.slots.remove(&id).and_then(|slot| slot.path(cx)) {
                         self.closed.push(&path);
                     }
+                    self.sensitive_diffs.remove(&id);
                 }
                 TabsEffect::CloseWindow => {
                     // 最後のタブを閉じた。空のセッションを書いてから閉じる
@@ -1236,7 +1256,11 @@ impl Render for Workspace {
         // 1 フレーム分（ここから、ウインドウの中身を描き終えるまで）を `frame` として測る
         let frame_started = std::time::Instant::now();
         crate::instrument::frame_drawn();
-        if let Some(content) = self.selected_content() {
+        // 機微なタブを選んでいる間は、タブの名前（無題なら本文の 1 行目）を出さない（OS のウインドウの一覧・
+        // 画面を撮るアプリに渡る文字なので）
+        if self.selected_is_sensitive(cx) {
+            window.set_window_title("zz");
+        } else if let Some(content) = self.selected_content() {
             let title = content.title(cx);
             window.set_window_title(&format!("{title} — zz"));
         }

@@ -1,28 +1,52 @@
 //! 機微なタブ（言語の定義に `sensitive = true` と書いた言語のタブ）の見直し。
 //!
 //! 何を残さないかは Core の文書が答える（`Document::keeps_in_session`・`remembers_as_recent`）。ここは、タブが
-//! 増えた・減った・言語が替わった・定義を読み直したあとに、まだ画面を作っていない機微なタブを開き、最近使った
-//! ファイルから機微なタブのパスを消すことを 1 か所にまとめる。
+//! 増えた・減った・言語が替わった・定義を読み直したあとに、ログを切り替え、まだ画面を作っていない機微なタブを
+//! 開き、最近使ったファイルから機微なタブのパスを消すことを 1 か所にまとめる。
+//!
+//! 差分のタブは文書を持たないので、比べた 2 つのどちらかが機微なら、開くときに [`Workspace::sensitive_diffs`] に
+//! 覚える（`compare.rs`）。元のタブを閉じても、差分のタブが開いている間はログの切り替えが効く。
+//!
+//! ログに書く行: 切り替えが変わったとき `document.sensitive_guard on=true|false`（debug）・戻した機微なタブの本文を
+//! 読めなかったとき `session.sensitive_tab_kept reason=unreadable`（warn）。
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use zz_core::app::tabs::TabId;
 
 use super::Workspace;
 use super::tab_slot::TabSlot;
 
 impl Workspace {
+    /// 機微なタブ・機微な差分のタブが 1 つでもあるか（まだ画面を作っていないタブも数える）
+    pub(super) fn has_sensitive_tab(&self, cx: &App) -> bool {
+        !self.sensitive_diffs.is_empty() || self.slots.values().any(|slot| slot.is_sensitive(cx))
+    }
+
+    /// 選んでいるタブが機微か（機微な文書か、機微な差分のタブ。ウインドウの題に名前を出さない）
+    pub(super) fn selected_is_sensitive(&self, cx: &App) -> bool {
+        let selected = self.tabs.selected();
+        self.sensitive_diffs.contains(&selected)
+            || self
+                .slots
+                .get(&selected)
+                .is_some_and(|slot| slot.is_sensitive(cx))
+    }
+
     /// 機微なタブの見直し（タブが増えた・減った・言語が替わった・定義を読み直したあと）。
     ///
-    /// 1. まだ画面を作っていない機微なタブを、今すぐ開く（本文をメモリーに読む）。開いたタブは、次の書き出しで
+    /// 1. 機微なタブが 1 つでもあれば、ログを切り替える（[`crate::logger::set_sensitive_open`]。`debug` まで・
+    ///    名前も伏せる）。なくなったら戻す。2 の画面を作る途中の行にも効くよう、先に切り替える
+    /// 2. まだ画面を作っていない機微なタブを、今すぐ開く（本文をメモリーに読む）。開いたタブは、次の書き出しで
     ///    セッションから外れる。開かないまま外すと、指されなくなった本文のファイルが次の書き出しで消え、保存して
     ///    いない変更を失うため。読めなければ、そのタブだけはセッションに書き続ける（消すと失う）。読めなかった
     ///    タブは、見直しからはもう試さない（定義を読み直すまで。利用者が選べば、ふつうの道で読む）
-    /// 2. 機微なタブのパスを、最近使ったファイルから消す
-    /// 3. 1 で開いたタブがあれば、書き出しを頼む
+    /// 3. 機微なタブのパスを、最近使ったファイルから消す
+    /// 4. 2 で開いたタブがあれば、書き出しを頼む
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.guard_logs(cx);
         let deferred: Vec<TabId> = self
             .slots_in_order()
             .filter_map(|(tab, slot)| match slot {
@@ -52,6 +76,17 @@ impl Workspace {
         }
         if opened {
             self.schedule_persist(cx);
+        }
+    }
+
+    /// ログの切り替えを、機微なタブのあるなしに合わせる。毎回渡し直し（ファイルを開く前に先回りで入れた切り替え
+    /// も、ここで正しい値に戻る）、変わったときだけログに書く
+    fn guard_logs(&mut self, cx: &App) {
+        let on = self.has_sensitive_tab(cx);
+        crate::logger::set_sensitive_open(on);
+        if on != self.sensitive_guard {
+            self.sensitive_guard = on;
+            log::debug!("document.sensitive_guard on={on}");
         }
     }
 }
