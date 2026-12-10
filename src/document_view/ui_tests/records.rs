@@ -27,6 +27,7 @@ use gpui_kit::{
 use zz_core::app::change_marks::COMPUTE_DELAY;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::records::{CHECK_DELAY, LineReadout, ReadoutPlace, ReadoutValue, RecordReadout};
+use zz_core::command::CommandId;
 use zz_core::config::{AppConfig, Appearance};
 use zz_core::encoding::TextEncoding;
 use zz_core::layout::invisibles::Blank;
@@ -34,7 +35,7 @@ use zz_core::records::ColumnSpan;
 use zz_core::syntax::record_fields::{FieldTint, MASKABLE_LINE_BYTES};
 use zz_core::syntax::{Language, LanguageDefinition, Languages};
 use zz_core::text::TextSource as _;
-use zz_core::vim::{Toggle, VimOption};
+use zz_core::vim::{LEADER_GUIDE_DELAY, Toggle, VimOption};
 
 use super::super::cursor::shape;
 use super::super::layout_memo::text_left;
@@ -720,6 +721,64 @@ fn marks_hide_masked_fields(cx: &mut TestAppContext) {
     let listed = notice(&view, cx).unwrap();
     assert!(listed.contains(&format!("a 1:0 {}", member())), "{listed}");
     assert!(listed.contains(&format!("b 2:0 99{CANARY}")), "{listed}");
+}
+
+/// 出しているキーガイドの行の説明（待ちの行と、一覧の段の行）
+fn guide_descriptions(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+) -> Vec<&'static str> {
+    view.read_with(cx, |view, cx| {
+        view.shown_key_guide(cx).map_or_else(Vec::new, |guide| {
+            guide
+                .entries
+                .iter()
+                .chain(
+                    guide
+                        .sections
+                        .iter()
+                        .flat_map(|section| section.entries.iter()),
+                )
+                .map(|entry| entry.description)
+                .collect()
+        })
+    })
+}
+
+/// `<Leader>` のキーガイドと F1 の一覧の `<Leader>` の段は、項目の入力欄（`e`）を固定長のレコードの定義のタブでだけ、
+/// 伏せ字の切り替え（`h`）を伏せる項目のある定義のタブでだけ出す。ふつうのタブでも、キーは効いて知らせを出す
+#[gpui_kit::test]
+fn record_leader_hints_show_only_where_they_work(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &format!("{}\n", member()), |_| {});
+    let edit = crate::registry::name_of(CommandId::EditRecordField);
+    let mask = crate::registry::name_of(CommandId::ToggleFieldMasking);
+    let shown = |cx: &mut VisualTestContext| {
+        keys(cx, "<space>");
+        cx.executor().advance_clock(LEADER_GUIDE_DELAY * 2);
+        cx.run_until_parked();
+        let hints = guide_descriptions(&view, cx);
+        keys(cx, "<esc><f1>");
+        let overview = guide_descriptions(&view, cx);
+        keys(cx, "<esc>");
+        assert!(!hints.is_empty() && !overview.is_empty());
+        [edit, mask].map(|name| (hints.contains(&name), overview.contains(&name)))
+    };
+    assert_eq!(shown(cx), [(false, false), (false, false)]);
+    keys(cx, "<space>h");
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("No masked fields in this file")
+    );
+    set_language(&view, records(), cx);
+    assert_eq!(shown(cx), [(true, true), (false, false)]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let masked = DocumentEvent::DefinitionReloaded(language_of(MASKED_DEFINITION));
+            view.send_document(masked, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [(true, true), (true, true)]);
 }
 
 /// 項目の入力欄で開いた入力欄が伏せ字か

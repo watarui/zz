@@ -18,6 +18,9 @@
 //! 開いた / 閉じた / 開かなかったと、そのときのフォーカスなどは、`key_guide.` で始まる debug のログに書く
 //! （一覧がときどき開かないことがあり、わけを実機のログで見分けるため）。
 //!
+//! `<Leader>` のあとのキーのうち、固定長のレコードのためのもの（項目の入力欄・伏せ字の切り替え）は、それが効く
+//! タブでだけ案内する（[`DocumentView::hidden_leader_commands`]。キーは、ほかのタブでも効いて知らせを出す）。
+//!
 //! Markdown のプレビューでは、プレビューのキー（[`zz_core::app::preview`]。キーの台帳と同じ表）を同じ帯に出す:
 //! 一覧は F1 とプレビューの `?` で（`<Leader>` はプレビューでは効かない）、`g` の待ちは間が空いたら。プレビューの
 //! キーは Vim を使わないときも同じなので、Vim を使っていなくても出す。プレビューにはカーソルがないので、帯は
@@ -40,7 +43,8 @@ use gpui_kit::{
 };
 use zz_core::command::CommandId;
 use zz_core::i18n::{UiLanguage, translate};
-use zz_core::vim::{KeyGuide, Waiting};
+use zz_core::records::RecordLayout;
+use zz_core::vim::{GuideEntry, KeyGuide, Waiting};
 
 use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
@@ -414,8 +418,34 @@ impl DocumentView {
     }
 
     /// 出しているキーガイド（基本のキーの一覧を開いていればそれ。ほかは、間が空くまでと待ちがないときは `None`）。
-    /// レジスタ・印・マクロの中身も、出しているときにだけ読む。表表示では表の、プレビューではプレビューのキー
+    /// レジスタ・印・マクロの中身も、出しているときにだけ読む。表表示では表の、プレビューではプレビューのキー。
+    /// このタブで案内しない `<Leader>` のコマンドの行は除く
     pub(super) fn shown_key_guide(&self, cx: &App) -> Option<KeyGuide> {
+        let hidden: Vec<&str> = self
+            .hidden_leader_commands()
+            .into_iter()
+            .map(crate::registry::name_of)
+            .collect();
+        self.body_key_guide(cx)
+            .map(|guide| without_entries(guide, &hidden))
+    }
+
+    /// このタブで案内しない `<Leader>` のコマンド（キーは効く）。項目の入力欄は固定長のレコードの定義のタブでだけ、
+    /// 伏せ字の切り替えは伏せる項目のある定義のタブでだけ案内する（ほかのタブでは、押しても知らせが出るだけ）
+    fn hidden_leader_commands(&self) -> Vec<CommandId> {
+        let layout = self.document.language().records();
+        let mut hidden = Vec::new();
+        if layout.is_none() {
+            hidden.push(CommandId::EditRecordField);
+        }
+        if !layout.is_some_and(RecordLayout::has_masked_field) {
+            hidden.push(CommandId::ToggleFieldMasking);
+        }
+        hidden
+    }
+
+    /// 今の本文のキーガイド（[`Self::shown_key_guide`] の、行を除く前）
+    fn body_key_guide(&self, cx: &App) -> Option<KeyGuide> {
         if self.key_guide.overview {
             return match &self.body {
                 Body::Table { pane, .. } => pane.read(cx).key_guide_overview(),
@@ -579,6 +609,17 @@ impl DocumentView {
 }
 
 /// 帯の 1 項目（キーと説明）
+/// `guide` から、説明が `hidden` のどれかの行を除く（`<Leader>` のあとの行の説明は、コマンドの名前
+/// [`crate::registry::name_of`]。待ちのキーガイドの行と、一覧の段の行の両方を見る）
+fn without_entries(mut guide: KeyGuide, hidden: &[&str]) -> KeyGuide {
+    let keep = |entry: &GuideEntry| !hidden.contains(&entry.description);
+    guide.entries.retain(keep);
+    for section in &mut guide.sections {
+        section.entries.retain(keep);
+    }
+    guide
+}
+
 fn entry_element(keys: String, description: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
     h_flex()
