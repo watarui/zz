@@ -208,6 +208,46 @@ fn a_missing_file_is_created_by_writing() {
     assert_eq!(stage.file(), Some(&b"hi"[..]));
 }
 
+/// 新しいファイルとして開いた名前に、ほかでファイルができていたら、ほかで書き換えられたのと同じく `!` なしでは
+/// 上書きしない（`:wq` も終わらない）。`:w!` で書いたあとは、自分の書き込みと比べる
+#[test]
+fn a_file_created_elsewhere_under_the_new_name_is_not_overwritten() {
+    let mut stage = Stage::open_in(MemoryHost::default(), "new.txt", 120, 4);
+    stage.keys("ihi<Esc>");
+    stage
+        .host_mut()
+        .put(std::path::Path::new("new.txt"), b"other\n".to_vec());
+    stage.keys(":w<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    assert!(
+        stage.screen()[3].contains("changed elsewhere"),
+        "{:?}",
+        stage.screen()[3]
+    );
+    stage.keys(":wq<CR>");
+    assert!(!stage.quit());
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    stage.keys(":w!<CR>");
+    assert_eq!(stage.file(), Some(&b"hi"[..]));
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some(&b"h"[..]));
+}
+
+/// 開くとき、印を取ってから読むまでの間にファイルができても、そのあとのほかの書き換えを見落とさない
+#[test]
+fn a_file_that_appears_while_opening_is_still_watched() {
+    let host = MemoryHost::default().with_file("a.txt", "one\n");
+    host.hide_stamps(1);
+    let mut stage = Stage::open_in(host, "a.txt", 120, 4);
+    stage
+        .host_mut()
+        .put(std::path::Path::new("a.txt"), b"other\n".to_vec());
+    stage.keys("x:w<CR>");
+    assert_eq!(stage.file(), Some(&b"other\n"[..]));
+    stage.keys(":w!<CR>");
+    assert_eq!(stage.file(), Some(&b"ne\n"[..]));
+}
+
 /// できない依頼は、黙って別のことをせず「まだ使えません」と知らせる
 #[test]
 fn requests_the_terminal_version_cannot_do_yet_are_refused() {

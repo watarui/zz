@@ -67,10 +67,17 @@ impl<H: Host> Shell<H> {
             Err(error) => return Err(OpenError::Read(error)),
         };
         let decoded = decode(bytes).map_err(|_| OpenError::UnknownEncoding)?;
+        let disk = match (new_file, disk) {
+            (true, _) => None,
+            (false, Some(disk)) => Some(disk),
+            // 印を取ったあと、読むまでの間にできたファイル。読んだあとで取り直す（印がないままだと、Core は
+            // ほかの書き換えを比べない）
+            (false, None) => host.disk_stamp(&path),
+        };
         let opened = Opened {
             path,
             decoded,
-            disk: if new_file { None } else { disk },
+            disk,
             new_file,
         };
         Ok(Self {

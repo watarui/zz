@@ -90,7 +90,7 @@ pub struct Opened {
     pub path: PathBuf,
     /// 読んで判別した中身（ないファイルなら空）
     pub decoded: DecodedFile,
-    /// 読む前に取ったディスクの印（ないファイルなら `None`）
+    /// 読む前に取ったディスクの印（読む前になかったなら、読んだあとに取ったもの。ないファイルなら `None`）
     pub disk: Option<DiskStamp>,
     /// ないファイルだった（保存で作る）
     pub new_file: bool,
@@ -128,6 +128,9 @@ pub struct App {
     saving: Option<Saving>,
     /// 付帯情報に知らせたテキストの版
     noted: Revision,
+    /// 開いたときディスクになかった名前で、まだ書けていない。Core は印を持たないファイルを比べないので、ここで
+    /// 見る: その名前にほかでファイルができていたら、ほかで書き換えられたのと同じく `!` なしでは上書きしない
+    new_file: bool,
 }
 
 impl App {
@@ -164,6 +167,7 @@ impl App {
             asking: false,
             saving: None,
             noted,
+            new_file,
         };
         app.document_effects(effects);
         let handled = app.editor.handle_on(&mut app.screen, Event::Activated);
@@ -213,7 +217,8 @@ impl App {
 
     /// 保存の段取り（[`Effect::Save`] を受けた解釈器が、ディスクの今の印 `now` を取って尋ねる）。
     ///
-    /// 読み取り専用・ほかで書き換えられた（`force` で押し切らないとき）なら書かずに知らせる。`:wq` `:x` で書けないが
+    /// 読み取り専用・ほかで書き換えられた（新しいファイルとして開いた名前に、ほかでファイルができたときも。`force`
+    /// で押し切らないとき）なら書かずに知らせる。`:wq` `:x` で書けないが
     /// 保存していない変更もないなら、書かずに終わる（GUI と同じ）。書くなら、元に戻す段を切ってから、末尾の改行
     /// （設定）と改行コード・文字コードを当てたバイト列を返す（本文に改行を足すのは書けたあと）
     pub fn save_plan(
@@ -226,7 +231,14 @@ impl App {
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
             return SaveStep::Skip(Vec::new());
         };
-        let verdict = self.document.judge_save(force, now);
+        let mut verdict = self.document.judge_save(force, now);
+        if self.new_file
+            && now.is_some()
+            && force == SaveForce::Guarded
+            && verdict == SaveVerdict::Write
+        {
+            verdict = SaveVerdict::ChangedElsewhere;
+        }
         if then == AfterSave::Quit && self.document.changes() == Changes::Saved && !verdict.writes()
         {
             return SaveStep::Skip(vec![Effect::Quit]);
@@ -497,6 +509,8 @@ impl App {
             self.note_text();
         }
         let revision = self.editor.seal();
+        // 書けたので、次からは書いたときの印と比べる
+        self.new_file = false;
         let original_line_endings = self
             .document
             .after_save(&saving.written, &saving.line_endings);

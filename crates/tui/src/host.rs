@@ -66,6 +66,9 @@ pub struct MemoryHost {
     writes: u64,
     /// 書けないパス（書くと誤り）
     refused: std::collections::HashSet<PathBuf>,
+    /// 印を取られても、まだファイルがないかのように `None` で答える残りの回数（開くときの、印を取ってから読むまでの
+    /// 間にファイルができた並び）
+    hidden_stamps: std::cell::Cell<usize>,
 }
 
 #[cfg(test)]
@@ -94,6 +97,11 @@ impl MemoryHost {
     pub fn refuse_writes(&mut self, path: impl AsRef<Path>) {
         self.refused.insert(path.as_ref().to_path_buf());
     }
+
+    /// 次の `count` 回の印を `None` で答える（まだファイルがなかったかのように）
+    pub fn hide_stamps(&self, count: usize) {
+        self.hidden_stamps.set(count);
+    }
 }
 
 #[cfg(test)]
@@ -113,6 +121,10 @@ impl Host for MemoryHost {
     }
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {
+        if let Some(left) = self.hidden_stamps.get().checked_sub(1) {
+            self.hidden_stamps.set(left);
+            return None;
+        }
         let &(ref bytes, serial) = self.files.get(path)?;
         Some(DiskStamp {
             modified: std::time::UNIX_EPOCH + std::time::Duration::from_secs(serial),
