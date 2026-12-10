@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# プルリクエストでは、続けて push したときに古い実行をやめる（main では止めない: commit ごとに結果を残す）
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -29,6 +34,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
       # 依存のビルド結果（target/ と ~/.cargo）を持ち越す。Cargo.lock と Rust の版が変わると使い分ける
       - uses: Swatinem/rust-cache@v2
+      # 書式は OS に依らないので、こちらで見る（macOS の job は混み具合で step に入る前に止められることがある）
+      - run: nix develop --command cargo fmt --check
       # --locked: Cargo.lock と食い違っていたら失敗させる（手元と同じ依存で確かめる）
       - run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
       # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
@@ -42,7 +49,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       # 場面を流す仕組み（`scene-player` の feature。Linux でも上で見る）は、ふつうのビルドには入らないので別に見る
       - run: cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings

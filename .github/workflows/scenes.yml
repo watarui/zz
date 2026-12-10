@@ -2,7 +2,7 @@ name: Scenes
 
 # 場面（決まった操作を流して、絵とログを基準と比べる）を Linux でも流す。
 # main への push と、手で動かしたとき（`gh workflow run Scenes`）だけ。プルリクエストでは流さない:
-# 1 回 12 分ほどかかるので、数分で返ってくる CI（ci.yml）の待ちを長くしない。
+# 1 回 16 分半ほどかかるので、数分で返ってくる CI（ci.yml）の待ちを長くしない。
 #
 # 描くのは CPU（lavapipe）で、GPU も画面も要らない（DISPLAY も WAYLAND_DISPLAY もない所で流れる）。
 # **時間は測らない**（共有の機械なので数字に意味がない。性能の数字は手元の夜の計測で取る）。
@@ -25,7 +25,8 @@ env:
 jobs:
   scenes:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 実測 16 分半。キャッシュが外れた回に備えて余裕を置く
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
@@ -38,9 +39,9 @@ jobs:
           ls -l "$icd/share/vulkan/icd.d/lvp_icd.x86_64.json"
           VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             nix develop --command cargo xtask shot
-      # 落ちた場面の絵とログを見られるように残す（落ちたときだけ）
-      - uses: actions/upload-artifact@v4
-        if: failure()
+      # 落ちた場面の絵とログを見られるように残す（落ちたとき・時間切れや取り消しのときも）
+      - uses: actions/upload-artifact@v7
+        if: failure() || cancelled()
         with:
           name: shots
           path: target/shots/

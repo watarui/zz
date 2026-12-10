@@ -22,9 +22,18 @@ on:
       - rust-toolchain.toml
       - .github/workflows/nix-build.yml
 
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   nix:
     runs-on: ubuntu-latest
+    # キャッシュなしで 10 分ほど。止まったときに 6 時間（既定）走らせない
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
