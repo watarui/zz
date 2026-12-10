@@ -114,6 +114,61 @@ fn render(cx: &mut VisualTestContext) {
     cx.update(TestWindowExt::render_frame);
 }
 
+// MARK: 項目の伏せ字
+
+/// 偽の秘密の字（伏せる項目の値に入れる）
+const CANARY: &str = "ZZMASKED7";
+
+/// 作り話の、伏せる項目のある定義（幅 16。5–13 桁目が伏せる項目で、`format` があるので見せれば値を出す）
+const MASKED_DEFINITION: &str = r#"
+name = "Sample Records"
+sensitive = true
+
+[records]
+width = 16
+encoding = "Shift_JIS"
+
+[[records.kind]]
+name = "Member"
+when = [{ at = 1, len = 2, is = ["05"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Code", at = 3, len = 2, values = { "AB" = "Plain" } },
+  { name = "Secret", at = 5, len = 9, format = "decimal2", sensitive = true },
+  { name = "Note", at = 14, len = 3 },
+]
+"#;
+
+/// 描いてから、バーの左の文を読む
+fn drawn_left(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
+    render(cx);
+    view.read_with(cx, |view, _| view.records.drawn_left())
+}
+
+/// 伏せる項目にカーソルを置くと、バーは値の代わりに `●●●●` を出す。`:set nomask`・コマンドで見せると値が出て、
+/// もう一度で伏せに戻る。伏せない項目の値は、伏せていても出す
+#[gpui_kit::test]
+fn the_records_bar_hides_a_masked_value(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &format!("05AB{CANARY}xyz\n"), |_| {});
+    set_language(&view, language_of(MASKED_DEFINITION), cx);
+    keys(cx, "4l");
+    let masked = drawn_left(&view, cx);
+    assert!(masked.ends_with("●●●●"), "{masked}");
+    assert!(!masked.contains(CANARY), "{masked}");
+    keys(cx, ":set nomask<enter>");
+    assert!(drawn_left(&view, cx).contains(CANARY));
+    keys(cx, ":set mask<enter>");
+    assert!(!drawn_left(&view, cx).contains(CANARY));
+    // コマンド（パレット・メニュー・`<Leader>` の 1 字と同じ）で入れ替える
+    cx.dispatch_action(crate::actions::ToggleFieldMasking);
+    assert!(drawn_left(&view, cx).contains(CANARY));
+    cx.dispatch_action(crate::actions::ToggleFieldMasking);
+    assert!(!drawn_left(&view, cx).contains(CANARY));
+    // 伏せない項目
+    keys(cx, "2h");
+    assert!(drawn_left(&view, cx).ends_with("AB = Plain"));
+}
+
 /// レコードの言語にすると、エディタコンポーネントに `zz-records` の名前で項目の色のハイライトを差し込み、描くときに
 /// 色を聞かれる。`:set nosyntax` でプレーンテキストの名前にし、`:set syntax` で戻す
 #[gpui_kit::test]
@@ -213,7 +268,8 @@ fn brackets_and_quotes_are_not_closed(cx: &mut TestAppContext) {
 /// 描いているカーソルの位置の案内（バーを出していなければ `None`）
 fn readout(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<RecordReadout> {
     view.read_with(cx, |view, cx| {
-        view.records.readout(view.shown_cursor(cx), cx)
+        view.records
+            .readout(view.shown_cursor(cx), view.document.field_masking(), cx)
     })
 }
 

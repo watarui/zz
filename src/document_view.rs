@@ -870,9 +870,10 @@ impl Render for DocumentView {
         let status_bar = (self.status_bar_owner == StatusBarOwner::Own)
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
-        let records_bar = self
-            .render_field_edit_bar(cx)
-            .or_else(|| self.records.render_bar(self.shown_cursor(cx), cx));
+        let records_bar = self.render_field_edit_bar(cx).or_else(|| {
+            self.records
+                .render_bar(self.shown_cursor(cx), self.document.field_masking(), cx)
+        });
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
         let body_area = v_flex()
@@ -996,6 +997,7 @@ impl DocumentView {
             .on_command(cx.listener(Self::toggle_line_numbers))
             .on_command(cx.listener(Self::toggle_invisibles))
             .on_command(cx.listener(Self::toggle_highlight))
+            .on_command(cx.listener(Self::toggle_field_masking))
             .on_command(cx.listener(Self::toggle_read_only))
             .on_command(cx.listener(Self::toggle_preview))
             .on_command(cx.listener(Self::toggle_key_guide))

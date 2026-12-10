@@ -159,6 +159,8 @@ gpui_kit::actions!(
         ToggleInvisibles,
         /// 言語の色を付けるか（大きいテキストは付けずに開く）を、このタブだけ切り替える
         ToggleHighlight,
+        /// 固定長のレコードの伏せる項目を伏せるか（開いたときは伏せる）を、このタブだけ切り替える
+        ToggleFieldMasking,
         ToggleReadOnly,
         // Markdown のプレビュー（`document_view::preview`）
         /// Markdown をプレビューで見せるか、テキストで見せるかを切り替える

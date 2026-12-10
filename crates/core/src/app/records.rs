@@ -6,6 +6,9 @@
 //!
 //! 案内は画面の文にする前の形（[`RecordReadout`]）で返し、文にするのは Shell（言語で変える）。項目の名前・値・
 //! 意味は定義ファイルの中身か本文なので、どれもログに出さない（数だけ出す）。
+//!
+//! 伏せる項目（定義の `sensitive = true`）のある定義で、タブが項目を伏せている（[`FieldMasking::Masked`]）間は、
+//! 伏せる項目の値を案内に入れない（[`ReadoutValue::Masked`]）。値を文字列に写す前に分ける。
 
 use std::ops::Range;
 use std::time::Duration;
@@ -16,6 +19,7 @@ use crate::records::{
     ColumnSpan, FieldFormat, FieldReading, FieldValue, FormatOutcome, RecordArea, RecordField,
     RecordLayout, RecordProblem, record_lines,
 };
+use crate::syntax::record_fields::MASKABLE_LINE_BYTES;
 use crate::text::TextSource;
 
 /// 打ち終えてから、テキスト全体の確かめを始めるまでの待ち
@@ -24,16 +28,28 @@ pub const CHECK_DELAY: Duration = Duration::from_millis(300);
 /// 帯に出す印の上限（数は全部数える）
 pub const MAX_LENGTH_MARKS: usize = 1000;
 
+/// 項目の伏せ字（タブごと。既定は伏せる。セッションには書かない）。伏せる項目のない定義では、どちらでも同じ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldMasking {
+    /// 伏せる項目を伏せて描き、案内にも値を出さない
+    #[default]
+    Masked,
+    /// 伏せる項目も見せる
+    Unmasked,
+}
+
 /// カーソルの位置の、項目の案内（画面の文にするのは Shell）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordReadout {
     /// レコードでない所（最後の改行のあとの空の行・空のテキスト）
     Outside,
-    /// 行が [`LONG_LINE_BYTES`] を超える（対応表を作らない）
+    /// 行が [`LONG_LINE_BYTES`] を超える（対応表を作らない）。項目を伏せているときは、伏せて描く行の境
+    /// （[`MASKABLE_LINE_BYTES`]）を超える行も
     TooLong,
-    /// その文字コードで書けない字があって、桁を数えられない
+    /// その文字コードで書けない字があって、桁を数えられない。項目を伏せているときは、書けない字を出さない
+    /// （`None`。行が丸ごと伏せてあるので、その字も伏せる）
     Unencodable {
-        character: char,
+        character: Option<char>,
         encoding: TextEncoding,
     },
     Line(LineReadout),
@@ -82,15 +98,27 @@ pub enum ReadoutValue {
     Read { text: String, reading: FieldReading },
     /// `format` に合わない値
     Invalid { text: String, format: FieldFormat },
+    /// 伏せる項目を伏せている（値・意味・読める形を出さない）
+    Masked,
 }
 
 /// `cursor`（テキストの中の UTF-8 のオフセット。テキストの終わりより先なら終わり）の、項目の案内。
 ///
 /// 行の長さは `LONG_LINE_BYTES` を超えていないかを先に行の頭どうしの差で見て、超えていれば行を読まない。
 /// 行が `width` 以上で、カーソルがその先（ちょうどの行の行末も）にいれば「`width` より先」、行が短ければ、行末の
-/// カーソルは次に打つ字が入る項目を指す
+/// カーソルは次に打つ字が入る項目を指す。
+///
+/// 伏せる項目のある定義で `masking` が伏せるなら、伏せる項目の値は [`ReadoutValue::Masked`]、書けない字は出さず、
+/// 行の長さの境は本文を丸ごと伏せて描く境（[`MASKABLE_LINE_BYTES`]）にする（本文は覆っているのに、案内にだけ項目の
+/// 名前と値が出る、をなくす）
 #[must_use]
-pub fn readout(layout: &RecordLayout, text: &impl TextSource, cursor: usize) -> RecordReadout {
+pub fn readout(
+    layout: &RecordLayout,
+    text: &impl TextSource,
+    cursor: usize,
+    masking: FieldMasking,
+) -> RecordReadout {
+    let masks = masking == FieldMasking::Masked && layout.has_masked_field();
     let cursor = cursor.min(text.len());
     let line = text.line_of(cursor);
     if line >= record_lines(text) {
@@ -103,7 +131,12 @@ pub fn readout(layout: &RecordLayout, text: &impl TextSource, cursor: usize) -> 
     } else {
         text.len()
     };
-    if end.saturating_sub(start) > LONG_LINE_BYTES {
+    let limit = if masks {
+        MASKABLE_LINE_BYTES
+    } else {
+        LONG_LINE_BYTES
+    };
+    if end.saturating_sub(start) > limit {
         return RecordReadout::TooLong;
     }
     let content = text.line(line);
@@ -115,7 +148,7 @@ pub fn readout(layout: &RecordLayout, text: &impl TextSource, cursor: usize) -> 
             ..
         }) => {
             return RecordReadout::Unencodable {
-                character,
+                character: (!masks).then_some(character),
                 encoding,
             };
         }
@@ -136,7 +169,12 @@ pub fn readout(layout: &RecordLayout, text: &impl TextSource, cursor: usize) -> 
                 kind: at.kind.name().to_string(),
                 name: field.name().to_string(),
                 columns: at.columns,
-                value: readout_value(field, columns.value(field)),
+                // 伏せるなら、値を文字列に写さない
+                value: if masks && field.is_masked() {
+                    ReadoutValue::Masked
+                } else {
+                    readout_value(field, columns.value(field))
+                },
             },
         },
     };
@@ -292,9 +330,14 @@ fields = [
         ColumnSpan::new(at, len).unwrap()
     }
 
-    /// `text` の `cursor` の案内
+    /// `text` の `cursor` の案内（伏せる項目のない形なので、伏せていても同じ）
     fn read(text: &str, cursor: usize) -> RecordReadout {
-        readout(&layout(), &StringText::new(text), cursor)
+        readout(
+            &layout(),
+            &StringText::new(text),
+            cursor,
+            FieldMasking::Masked,
+        )
     }
 
     /// 1 行目が `line` のテキストで、`column` 桁目（1 から）の字の頭にカーソルを置いたときの、行の上の案内
@@ -536,7 +579,7 @@ fields = [
         assert_eq!(
             read(&format!("{DETAIL}\n02😀\n"), DETAIL.len() + 1),
             RecordReadout::Unencodable {
-                character: '😀',
+                character: Some('😀'),
                 encoding: TextEncoding::ShiftJis,
             }
         );
@@ -617,6 +660,130 @@ fields = [
         assert_eq!(line_bytes(&(2..9), &text), 4..9);
     }
 
+    // MARK: 伏せる項目
+
+    /// 偽の秘密の字（伏せる項目の値に入れる）
+    const CANARY: &str = "ZZMASKED7";
+
+    /// 作り話のレイアウト: 幅は 24。会員の行（05）の 5–16 桁目が伏せる項目で、`format` があるので、見せれば値を出す
+    const MASKED_DEFINITION: &str = r#"
+name = "Sample Members"
+sensitive = true
+
+[records]
+width = 24
+encoding = "Shift_JIS"
+
+[[records.kind]]
+name = "Member"
+when = [{ at = 1, len = 2, is = ["05"] }]
+fields = [
+  { name = "Kind", at = 1, len = 2 },
+  { name = "Code", at = 3, len = 2, values = { "AB" = "Plain" } },
+  { name = "Secret", at = 5, len = 12, format = "decimal2", sensitive = true },
+  { name = "Note", at = 17, len = 8 },
+]
+"#;
+
+    /// 秘密の項目にカナリアを入れた会員の行
+    fn member() -> String {
+        format!("05AB{CANARY}   note    ")
+    }
+
+    fn masked_layout() -> RecordLayout {
+        LanguageDefinition::parse(MASKED_DEFINITION)
+            .unwrap()
+            .records()
+            .unwrap()
+            .clone()
+    }
+
+    fn read_masked(text: &str, cursor: usize, masking: FieldMasking) -> RecordReadout {
+        readout(&masked_layout(), &StringText::new(text), cursor, masking)
+    }
+
+    /// 伏せているとき、どのカーソルでも案内にカナリアが出ない（伏せる項目は `Masked`）。伏せていない項目の値は出す。
+    /// 見せると、伏せる項目の値も出る（見張りが落ちうる）
+    #[test]
+    fn the_readout_hides_a_masked_value() {
+        let line = member();
+        assert_eq!(masked_layout().measure(&line), Ok(24));
+        let text = format!("{line}\n{line}");
+        for cursor in 0..=text.len() + 1 {
+            let shown = format!("{:?}", read_masked(&text, cursor, FieldMasking::Masked));
+            assert!(!shown.contains(CANARY), "{cursor}: {shown}");
+        }
+        let place = |masking| match read_masked(&line, 4, masking) {
+            RecordReadout::Line(line) => Some(line.place),
+            _ => None,
+        };
+        assert_eq!(
+            place(FieldMasking::Masked),
+            Some(field("Member", "Secret", span(5, 12), ReadoutValue::Masked))
+        );
+        assert_eq!(
+            place(FieldMasking::Unmasked),
+            Some(field(
+                "Member",
+                "Secret",
+                span(5, 12),
+                ReadoutValue::Invalid {
+                    text: format!("{CANARY}   "),
+                    format: FieldFormat::Decimal2,
+                }
+            ))
+        );
+        // 伏せない項目の値は、伏せていても出す
+        assert!(matches!(
+            read_masked(&line, 2, FieldMasking::Masked),
+            RecordReadout::Line(LineReadout {
+                place: ReadoutPlace::Field {
+                    value: ReadoutValue::Known { .. },
+                    ..
+                },
+                ..
+            })
+        ));
+        // 書けない字は、伏せているときは出さない
+        let unencodable = format!("05AB😀{CANARY}");
+        assert_eq!(
+            read_masked(&unencodable, 0, FieldMasking::Masked),
+            RecordReadout::Unencodable {
+                character: None,
+                encoding: TextEncoding::ShiftJis,
+            }
+        );
+        assert_eq!(
+            read_masked(&unencodable, 0, FieldMasking::Unmasked),
+            RecordReadout::Unencodable {
+                character: Some('😀'),
+                encoding: TextEncoding::ShiftJis,
+            }
+        );
+    }
+
+    /// 伏せているとき、本文を丸ごと伏せて描く境（`MASKABLE_LINE_BYTES`）を超える行は読まない。見せているとき・伏せる
+    /// 項目のない形では、今までの境（`LONG_LINE_BYTES`）まで読む
+    #[test]
+    fn a_line_longer_than_the_maskable_limit_is_too_long_while_masked() {
+        let at_the_limit = format!("{}{}", member(), "x".repeat(MASKABLE_LINE_BYTES - 24));
+        assert_eq!(at_the_limit.len(), MASKABLE_LINE_BYTES);
+        assert!(matches!(
+            read_masked(&at_the_limit, 4, FieldMasking::Masked),
+            RecordReadout::Line(_)
+        ));
+        let past = format!("{at_the_limit}x");
+        assert_eq!(
+            read_masked(&past, 4, FieldMasking::Masked),
+            RecordReadout::TooLong
+        );
+        assert!(matches!(
+            read_masked(&past, 4, FieldMasking::Unmasked),
+            RecordReadout::Line(_)
+        ));
+        assert!(matches!(read(&past, 4), RecordReadout::Line(_)));
+    }
+
     /// 行は ASCII・半角カナ・漢字・書けない字から
     fn line(max: usize) -> impl Strategy<Value = String> {
         proptest::collection::vec(
@@ -665,6 +832,30 @@ fields = [
                 prop_assert!(bytes.start < bytes.end && bytes.end <= text.len(), "{:?} {:?}", mark, bytes);
                 prop_assert_eq!(bytes.start, text.line_start(mark.start));
             }
+        }
+
+        /// 伏せる項目にカナリアのある行（前と後ろは勝手な字。種類の分からない行・書けない字・長すぎる行も）で、
+        /// 伏せているなら、どのカーソルでも案内にカナリアも書けない字も出ない
+        #[test]
+        fn the_readout_never_shows_a_masked_value(
+            head in prop_oneof![Just("05AB"), Just("05"), Just("99AB"), Just("")],
+            before in line(4),
+            after in line(12),
+            long in any::<bool>(),
+            cursor in any::<usize>(),
+        ) {
+            let padding = if long { "x".repeat(MASKABLE_LINE_BYTES) } else { String::new() };
+            let text = format!("{head}{before}{CANARY}{after}\n{head}{CANARY}{padding}\n");
+            let text = StringText::new(text);
+            let shown = readout(
+                &masked_layout(),
+                &text,
+                cursor % (text.len() + 2),
+                FieldMasking::Masked,
+            );
+            let debug = format!("{shown:?}");
+            prop_assert!(!debug.contains(CANARY), "{}", debug);
+            prop_assert!(!debug.contains('😀'), "{}", debug);
         }
     }
 }

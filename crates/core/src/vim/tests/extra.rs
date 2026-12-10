@@ -455,6 +455,25 @@ mod ex_command {
         }
     }
 
+    /// `:set mask` は固定長のレコードの伏せる項目の入り切り（Vim にない。短い名前はない）
+    #[test]
+    fn set_mask_turns_the_field_masking_on_and_off() {
+        let cases = [
+            ("set mask", Toggle::On),
+            ("set nomask", Toggle::Off),
+            ("set mask!", Toggle::Flip),
+            ("set invmask", Toggle::Flip),
+        ];
+        for (command, toggle) in cases {
+            assert!(
+                run("|a", command)
+                    .others
+                    .contains(&VimEffect::SetOption(VimOption::Mask, toggle)),
+                "{command}"
+            );
+        }
+    }
+
     #[test]
     fn visual_range() {
         let mut vim = Harness::new("|c\nb\na\nz");

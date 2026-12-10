@@ -123,7 +123,7 @@ impl LongLineRemedy {
     }
 }
 
-use crate::app::records::{SaveConcerns, save_concerns};
+use crate::app::records::{FieldMasking, SaveConcerns, save_concerns};
 use crate::config::{AppConfig, FinalNewline, KeyStyle, TabWidth};
 use crate::encoding::{
     DecodedFile, DefaultLineEndings, LineEnding, OriginalLineEndings, SaveLineEndings, TextEncoding,
@@ -480,6 +480,8 @@ pub enum DocumentNotice {
     /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。直し方（JSON なら整形）と戻し方を
     /// 添える（書き方は [`Self::LargeText`] と同じくキーの流儀で変える）
     LongLine(LongLineRemedy, KeyStyle),
+    /// 項目の伏せ字を切り替えようとしたが、このタブの言語の定義に伏せる項目がない
+    NoMaskedFields,
 }
 
 impl DocumentNotice {
@@ -498,7 +500,8 @@ impl DocumentNotice {
             | Self::SlowSoftWrap
             | Self::Reloaded
             | Self::LargeText(..)
-            | Self::LongLine(..) => false,
+            | Self::LongLine(..)
+            | Self::NoMaskedFields => false,
         }
     }
 
@@ -537,6 +540,7 @@ impl DocumentNotice {
             Self::LongLine(LongLineRemedy::FormatJson, KeyStyle::Plain) => Message::new(
                 "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\", to wrap: \"Toggle Soft Wrap\" in the command palette",
             ),
+            Self::NoMaskedFields => Message::new("No masked fields in this file"),
         }
     }
 }
@@ -720,6 +724,8 @@ pub struct Document {
     noticed: Option<(DiskStamp, Answer)>,
     /// 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す: [`Self::adds_final_newline`]）
     emptied_newline: EmptiedNewline,
+    /// 項目の伏せ字（タブごと。言語を選び直しても変えない。セッションには書かない）
+    field_masking: FieldMasking,
 }
 
 /// タブに戻ったときに、ほかの書き換えにどう応じたか（[`Document::noticed`]）
@@ -805,6 +811,7 @@ impl Document {
             disk: None,
             noticed: None,
             emptied_newline: EmptiedNewline::default(),
+            field_masking: FieldMasking::default(),
         }
     }
 
@@ -1157,6 +1164,25 @@ impl Document {
     #[must_use]
     pub fn highlights(&self) -> bool {
         self.options.highlight.resolve(self.default_highlight())
+    }
+
+    /// 項目の伏せ字（タブの切り替え。伏せる項目のない言語でも持っている）
+    #[must_use]
+    pub const fn field_masking(&self) -> FieldMasking {
+        self.field_masking
+    }
+
+    /// 今、項目を伏せて描くか（言語の定義に伏せる項目があり、このタブが伏せているとき）
+    #[must_use]
+    pub fn masks_fields(&self) -> bool {
+        self.field_masking == FieldMasking::Masked && self.has_masked_fields()
+    }
+
+    /// 言語の定義に、伏せる項目があるか
+    fn has_masked_fields(&self) -> bool {
+        self.language
+            .records()
+            .is_some_and(crate::records::RecordLayout::has_masked_field)
     }
 
     /// タブで切り替えていないときの色付け: 開いたときのテキストが重ければ付けない（[`TextWeight::highlights`]）。
@@ -1661,7 +1687,7 @@ impl Document {
     }
 
     /// 表示の切り替えをこのタブだけ変え、書き出してもらう（セッションに残す）。色付けを選び直したら、色も付け直して
-    /// もらう
+    /// もらう。項目の伏せ字は書き出さない（[`Self::set_masking`]）
     fn set_option(
         &mut self,
         option: VimOption,
@@ -1694,8 +1720,25 @@ impl Document {
                 options.highlight = options.highlight.apply(toggle, default_highlight);
                 return vec![DocumentEffect::Highlight, DocumentEffect::Persist];
             }
+            VimOption::Mask => return self.set_masking(toggle),
         }
         vec![DocumentEffect::Persist]
+    }
+
+    /// 項目の伏せ字を切り替え、描き直してもらう（色付けと同じ道。書き出さない: 機微なタブはセッションに残さず、
+    /// 開き直すと伏せに戻る）。伏せる項目のない言語では、変えずに知らせるだけ
+    fn set_masking(&mut self, toggle: Toggle) -> Vec<DocumentEffect> {
+        if !self.has_masked_fields() {
+            return vec![DocumentEffect::Notify(DocumentNotice::NoMaskedFields)];
+        }
+        let masking = match (toggle, self.field_masking) {
+            (Toggle::On, _) | (Toggle::Flip, FieldMasking::Unmasked) => FieldMasking::Masked,
+            (Toggle::Off, _) | (Toggle::Flip, FieldMasking::Masked) => FieldMasking::Unmasked,
+        };
+        if masking == std::mem::replace(&mut self.field_masking, masking) {
+            return Vec::new();
+        }
+        vec![DocumentEffect::Highlight]
     }
 
     /// 文字コードや改行コードを変えたら、ファイルなら保存し直す必要がある（無題のタブは変えない）。

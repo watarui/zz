@@ -246,6 +246,15 @@ pub const EX_COMMANDS: &[ExEntry] = &[
     .own(crate::text!(
         "Turns the highlighting of zz on and off for the tab (large text opens without it). In Neovim, syntax names the syntax file"
     )),
+    entry(
+        "set mask",
+        &[],
+        crate::text!("Mask sensitive record fields (nomask to show them)"),
+    )
+    .with_related(&["set nomask"])
+    .own(crate::text!(
+        "Masks the sensitive fields of fixed-width records in the tab (on when a tab opens)"
+    )),
     with_argument(
         "tabstyle",
         &[],
@@ -456,6 +465,11 @@ pub const FOLDED: &[Folded] = &[
         reason: TOGGLED,
     },
     Folded {
+        typed: "set nomask",
+        row: "set mask",
+        reason: TOGGLED,
+    },
+    Folded {
         typed: "set noic",
         row: "set ignorecase",
         reason: TOGGLED,
@@ -512,6 +526,7 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
             VimOption::Table => "set table",
             VimOption::Preview => "set preview",
             VimOption::Highlight => "set syntax",
+            VimOption::Mask => "set mask",
         },
         // `:&` `:&&`（引数のない `:s` も前の置換を繰り返すが、打った名前の `s` の行）
         ExCommand::RepeatSubstitute { .. } if body.starts_with('&') => "&",

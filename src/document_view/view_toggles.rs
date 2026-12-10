@@ -8,7 +8,8 @@ use zz_core::vim::{Toggle, VimOption};
 
 use super::DocumentView;
 use crate::actions::{
-    ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly, ToggleSoftWrap,
+    ToggleFieldMasking, ToggleHighlight, ToggleInvisibles, ToggleLineNumbers, ToggleReadOnly,
+    ToggleSoftWrap,
 };
 
 impl DocumentView {
@@ -59,6 +60,19 @@ impl DocumentView {
     ) {
         self.send_document(
             DocumentEvent::SetOption(VimOption::Highlight, Toggle::Flip),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_field_masking(
+        &mut self,
+        _: &ToggleFieldMasking,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_document(
+            DocumentEvent::SetOption(VimOption::Mask, Toggle::Flip),
             window,
             cx,
         );

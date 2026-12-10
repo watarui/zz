@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 /// 対訳表。`{}` の数（`{0}` のような番号でもよい）は英語と合わせる
 pub(super) const TABLE: &[(&str, &str)] = &[
+    (" · {}", "・{}"),
     (" · {} = unknown value", "・{} = 知らない値"),
     (" · {} = {}", "・{} = {}"),
     (" · {} is not {}", "・{} は {} でない"),
@@ -319,6 +320,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Cannot compare: the tab has not been saved",
         "保存していないので比べられません",
+    ),
+    (
+        "Cannot count columns: a character is not in {}",
+        "桁を数えられない: {} にない字がある",
     ),
     (
         "Cannot count columns: {} is not in {}",
@@ -1325,6 +1330,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Marks are kept for each tab. They need a place shared by all tabs and a path to open a file and move to a position in it",
         "印はタブごとに持っている。すべてのタブで共有する置き場所と、ファイルを開いてその位置へ動く道が要る",
     ),
+    (
+        "Mask sensitive record fields (nomask to show them)",
+        "レコードの伏せる項目を伏せる（nomask で見せる）",
+    ),
+    (
+        "Masks the sensitive fields of fixed-width records in the tab (on when a tab opens)",
+        "このタブの固定長のレコードの伏せる項目を伏せる（タブを開いたときは伏せている）",
+    ),
     ("Match case", "大文字小文字を区別"),
     ("Menu", "メニュー"),
     (
@@ -1445,6 +1458,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("No closed tab to reopen", "開き直すタブがありません"),
     ("No differences", "違いはありません"),
     ("No field here", "ここに項目はありません"),
+    (
+        "No masked fields in this file",
+        "このファイルに、伏せる項目はありません",
+    ),
     ("No newline at the end", "最後に改行がありません"),
     ("No other occurrences", "ほかに同じ文字列はありません"),
     (
@@ -2510,6 +2527,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("To the start of the line", "行頭まで"),
     ("To the top line of the screen", "画面のいちばん上の行へ"),
     ("Toggle Executable", "実行できるかを切り替え"),
+    ("Toggle Field Masking", "項目の伏せ字を切り替え"),
     ("Toggle Invisibles", "不可視文字を切り替え"),
     ("Toggle Line Numbers", "行番号を切り替え"),
     ("Toggle Markdown Preview", "Markdown のプレビューを切り替え"),

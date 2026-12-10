@@ -284,6 +284,8 @@ pub enum VimOption {
     Preview,
     /// `syntax`（このタブの色付けを入り切りする。Neovim の `syntax` は色付けの名前を持つ文字列の設定で、別のもの）
     Highlight,
+    /// `mask`（Vim にはない。固定長のレコードの伏せる項目を、このタブで伏せるか）
+    Mask,
 }
 
 /// 設定をどうするか（`:set wrap` / `:set nowrap` / `:set wrap!`）

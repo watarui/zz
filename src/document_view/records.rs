@@ -33,7 +33,8 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
-    CHECK_DELAY, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check, line_bytes, readout,
+    CHECK_DELAY, FieldMasking, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check,
+    line_bytes, readout,
 };
 use zz_core::encoding::TextEncoding;
 use zz_core::i18n::{Message, UiLanguage};
@@ -68,6 +69,9 @@ pub(super) struct RecordsView {
     /// 最後にバーを描いたときのカーソル（描いているカーソルを渡されたかを、テストで見る）
     #[cfg(test)]
     drawn_cursor: std::cell::Cell<Option<usize>>,
+    /// 最後に描いたバーの左の文（伏せた値が出ていないかを、テストで見る）
+    #[cfg(test)]
+    drawn_left: std::cell::RefCell<String>,
 }
 
 /// レコードの形のある言語を見ているか
@@ -97,6 +101,8 @@ impl RecordsView {
             raised: 0,
             #[cfg(test)]
             drawn_cursor: std::cell::Cell::new(None),
+            #[cfg(test)]
+            drawn_left: std::cell::RefCell::default(),
         }
     }
 
@@ -296,8 +302,14 @@ impl RecordsView {
         self.mark_color
     }
 
-    /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ
-    pub(super) fn readout(&self, cursor: usize, cx: &App) -> Option<RecordReadout> {
+    /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ。`masking` はタブの項目の伏せ字
+    /// （伏せていれば、伏せる項目の値を出さない）
+    pub(super) fn readout(
+        &self,
+        cursor: usize,
+        masking: FieldMasking,
+        cx: &App,
+    ) -> Option<RecordReadout> {
         let Watching::On { language, .. } = &self.state else {
             return None;
         };
@@ -306,15 +318,23 @@ impl RecordsView {
             layout,
             &RopeText(self.editor.read(cx).text()),
             cursor,
+            masking,
         ))
     }
 
-    /// レコードのバー（見張っていなければ `None`）。`cursor` は描いているカーソル
-    pub(super) fn render_bar(&self, cursor: usize, cx: &App) -> Option<AnyElement> {
-        let readout = self.readout(cursor, cx)?;
+    /// レコードのバー（見張っていなければ `None`）。`cursor` は描いているカーソル、`masking` はタブの項目の伏せ字
+    pub(super) fn render_bar(
+        &self,
+        cursor: usize,
+        masking: FieldMasking,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let readout = self.readout(cursor, masking, cx)?;
         #[cfg(test)]
         self.drawn_cursor.set(Some(cursor));
         let text = BarText::of(&readout, crate::i18n::language());
+        #[cfg(test)]
+        self.drawn_left.replace(text.left.clone());
         let theme = cx.theme();
         let color = |warns: bool| -> Hsla {
             if warns {
@@ -361,6 +381,12 @@ impl RecordsView {
     #[cfg(test)]
     pub(super) fn drawn_cursor(&self) -> Option<usize> {
         self.drawn_cursor.get()
+    }
+
+    /// 最後に描いたバーの左の文
+    #[cfg(test)]
+    pub(super) fn drawn_left(&self) -> String {
+        self.drawn_left.borrow().clone()
     }
 
     /// ステータスバーの項目の文と、注意の色にするか（見張っていなければ `None`）
@@ -515,11 +541,18 @@ impl BarText {
                 character,
                 encoding,
             } => Self {
-                left: render(zz_core::message!(
-                    "Cannot count columns: {} is not in {}",
-                    character,
-                    encoding.display_name()
-                )),
+                left: render(match character {
+                    Some(character) => zz_core::message!(
+                        "Cannot count columns: {} is not in {}",
+                        character,
+                        encoding.display_name()
+                    ),
+                    // 伏せている行の字は出さない
+                    None => zz_core::message!(
+                        "Cannot count columns: a character is not in {}",
+                        encoding.display_name()
+                    ),
+                }),
                 left_warns: true,
                 ..Self::default()
             },
@@ -618,8 +651,13 @@ fn value_text(value: &ReadoutValue, language: UiLanguage) -> (String, bool) {
             render(zz_core::message!(" · {} is not {}", text, format.name())),
             true,
         ),
+        // 値の長さも出さない（いつも同じ数の `●`）
+        ReadoutValue::Masked => (render(zz_core::message!(" · {}", MASKED_VALUE)), false),
     }
 }
+
+/// 伏せている項目の値の代わりに出す字（訳さない）
+const MASKED_VALUE: &str = "●●●●";
 
 /// 読める形の文。`YDDD` は年が決まらないので、うるう年で月日が変わる日（60 日目から）は両方を出し、うるう年にしか
 /// ない 366 日目はそう添える
@@ -796,6 +834,15 @@ mod tests {
                 true
             )
         );
+        // 伏せている値は、決まった 4 つの `●`（長さを出さない。訳さない）
+        assert_eq!(
+            value(ReadoutValue::Masked),
+            texts(
+                "Detail › Amount · cols 19–30 (12) · ●●●●",
+                "Detail › Amount・19–30 桁（12）・●●●●",
+                false
+            )
+        );
     }
 
     /// `YDDD` は、うるう年で月日が変わる日だけ両方を出し、366 日目はうるう年にしかないと添える
@@ -858,7 +905,7 @@ mod tests {
         );
         assert_eq!(shown(&unknown)[0].right, "col 5 · length 40 / 40");
         let unencodable = RecordReadout::Unencodable {
-            character: 'é',
+            character: Some('é'),
             encoding: TextEncoding::ShiftJis,
         };
         assert_eq!(
@@ -866,6 +913,19 @@ mod tests {
             texts(
                 "Cannot count columns: é is not in Shift_JIS",
                 "桁を数えられない: é は Shift_JIS にない",
+                true
+            )
+        );
+        // 伏せている行の書けない字は出さない
+        let hidden = RecordReadout::Unencodable {
+            character: None,
+            encoding: TextEncoding::ShiftJis,
+        };
+        assert_eq!(
+            left(&hidden),
+            texts(
+                "Cannot count columns: a character is not in Shift_JIS",
+                "桁を数えられない: Shift_JIS にない字がある",
                 true
             )
         );
@@ -877,7 +937,7 @@ mod tests {
                 true
             )
         );
-        for readout in [unencodable, RecordReadout::TooLong] {
+        for readout in [unencodable, hidden, RecordReadout::TooLong] {
             assert!(shown(&readout).iter().all(|text| text.right.is_empty()));
         }
         assert_eq!(

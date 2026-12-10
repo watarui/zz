@@ -923,6 +923,99 @@ fn record_fields_are_colored_even_in_a_large_text() {
     assert!(!records.highlights());
 }
 
+// MARK: 項目の伏せ字
+
+/// 作り話の固定長のレコードの言語。`masked` なら 1–4 桁目が伏せる項目（`name` を変えると別の言語）
+fn sample_members(name: &str, masked: bool) -> Language {
+    let (top, field) = if masked {
+        ("sensitive = true\n", ", sensitive = true")
+    } else {
+        ("", "")
+    };
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(&format!(
+            "name = \"{name}\"\n{top}[records]\nwidth = 8\nencoding = \"Shift_JIS\"\n\
+             [[records.kind]]\nname = \"Member\"\n\
+             fields = [{{ name = \"Pin\", at = 1, len = 4{field} }}]\n"
+        ))
+        .unwrap(),
+    );
+    languages.by_name(name).unwrap()
+}
+
+/// 項目の伏せ字はタブごとで、既定は伏せる。`:set mask` / `nomask` / `mask!` で切り替え、描き直しだけを頼む
+/// （セッションに書き出さない。戻したタブ・新しいタブは伏せる）。言語を選び直しても保つ。伏せる項目のない言語では、
+/// 変えずに知らせるだけ
+#[test]
+fn masking_is_per_tab_and_not_persisted() {
+    let config = config();
+    let set = |document: &mut Document, toggle: Toggle| {
+        document.handle(DocumentEvent::SetOption(VimOption::Mask, toggle), &config)
+    };
+    let choose = |document: &mut Document, language: &Language| {
+        document.handle(
+            DocumentEvent::Choose(LanguageChoice::of(language, false)),
+            &config,
+        );
+    };
+    let mut document = Document::untitled();
+    choose(&mut document, &sample_members("Sample Members", true));
+    assert_eq!(document.field_masking(), FieldMasking::Masked);
+    assert!(document.masks_fields());
+    // 3 通り。変わったときだけ描き直してもらい、書き出しは頼まない
+    assert_eq!(
+        set(&mut document, Toggle::Off),
+        vec![DocumentEffect::Highlight]
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    assert!(!document.masks_fields());
+    assert_eq!(set(&mut document, Toggle::Off), Vec::new());
+    assert_eq!(
+        set(&mut document, Toggle::On),
+        vec![DocumentEffect::Highlight]
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Masked);
+    assert_eq!(set(&mut document, Toggle::On), Vec::new());
+    assert_eq!(
+        set(&mut document, Toggle::Flip),
+        vec![DocumentEffect::Highlight]
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    assert_eq!(
+        set(&mut document, Toggle::Flip),
+        vec![DocumentEffect::Highlight]
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Masked);
+    set(&mut document, Toggle::Off);
+    // 戻したタブは伏せる（付帯情報に欄がない）
+    let restored = Document::restore(document.snapshot(), "");
+    assert_eq!(restored.field_masking(), FieldMasking::Masked);
+    assert!(restored.masks_fields());
+    // 別の言語を選び直しても保つ（伏せる項目のない言語では伏せない）
+    choose(&mut document, &sample_members("Other Members", true));
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    assert!(!document.masks_fields());
+    choose(&mut document, &Language::default());
+    assert!(!document.masks_fields());
+    choose(&mut document, &sample_members("Sample Members", true));
+    assert!(!document.masks_fields());
+    // 伏せる項目のない言語では、変えずに知らせるだけ（レコードでない言語も、伏せる項目のないレコードも）
+    for language in [Language::default(), sample_members("Plain Members", false)] {
+        let mut plain = Document::untitled();
+        choose(&mut plain, &language);
+        for toggle in [Toggle::On, Toggle::Off, Toggle::Flip] {
+            assert_eq!(
+                set(&mut plain, toggle),
+                vec![DocumentEffect::Notify(DocumentNotice::NoMaskedFields)]
+            );
+            assert_eq!(plain.field_masking(), FieldMasking::Masked);
+            assert!(!plain.masks_fields());
+        }
+    }
+    assert!(!DocumentNotice::NoMaskedFields.is_error());
+}
+
 /// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、
 /// 読み直しても保ち、セッションにも残す（戻したタブにも当たる）
 #[test]

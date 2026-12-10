@@ -74,7 +74,7 @@ fn the_leader_hints_come_sooner(cx: &mut TestAppContext) {
     assert_eq!(
         hinted(&view, cx),
         Some(
-            ["Space", "/", "?", "d", "e", "f", "k", "m", "p"]
+            ["Space", "/", "?", "d", "e", "f", "h", "k", "m", "p"]
                 .map(String::from)
                 .to_vec()
         )
