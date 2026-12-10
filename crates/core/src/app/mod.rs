@@ -10,6 +10,7 @@ pub mod diff;
 pub mod document;
 pub mod double_shift;
 pub mod ex_palette;
+pub mod field_edit;
 pub mod find;
 pub mod fuzzy;
 pub mod go_to_file;

@@ -8,6 +8,7 @@
 
 use proptest::prelude::*;
 
+use crate::app::field_edit::{FieldEdit, FieldEditEvent};
 use crate::app::records::{check, line_bytes, readout};
 use crate::config::TEMPLATE;
 use crate::encoding::{TextEncoding, decode, decode_as};
@@ -18,6 +19,7 @@ use crate::syntax::LanguageDefinition;
 use crate::syntax::lines::LineScanner;
 use crate::syntax::registry::BUILTIN;
 use crate::text::StringText;
+use crate::user_text::UserText;
 
 /// 固定長のレコードの言語の定義（作り話）。値を入れ替えやすいよう、1 行に 1 つのキーで書く
 const RECORDS_DEFINITION: &str = r#"
@@ -203,6 +205,21 @@ proptest! {
             }
             for format in FieldFormat::ALL {
                 let _ = format.read(line);
+            }
+        }
+        // 項目の入力欄: どの位置で開いても、開けたらどの値を測って確定しても落ちない
+        let cursors = (0..=text.len() + 1).chain([offset]);
+        for cursor in cursors {
+            let mut edit = FieldEdit::default();
+            let _ = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), &whole);
+            if edit.open().is_none() {
+                continue;
+            }
+            for value in text.split('\n').chain([text.as_str()]) {
+                let _ = edit.room(layout, value);
+                let _ = edit
+                    .clone()
+                    .handle(FieldEditEvent::Submitted(UserText::new(value)), Some(layout), &whole);
             }
         }
     }
