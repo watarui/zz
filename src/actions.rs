@@ -61,6 +61,9 @@ gpui_kit::actions!(
         RecordScene,
         /// 入力の記録を止めて、場面を書き出す
         StopRecording,
+        /// 端末から zz を開く `zz` コマンドを入れる（macOS は `/usr/local/bin/zz` にこの実行ファイルへのリンクを置く。
+        /// Linux はパッケージが入れているので、そう知らせるだけ）
+        InstallShellCommand,
         /// アプリのメニュー（macOS のメニューバーと同じもの）を、タイトルバーの左の ≡ ボタンの下に出す
         /// （Linux だけ。macOS は OS のメニューバーがある）
         OpenAppMenu,

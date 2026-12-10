@@ -32,6 +32,7 @@
 //! | [`huge_line_tests`] | いちばん長い行がとても長いファイルを開く前に尋ねる（やめる・開く・1 つずつ・同じファイルは 1 回・引数と起動のときの無題のタブ・セッションと `:e!` では尋ねない） |
 //! | [`external_change_tests`] | ほかのアプリが書き換えたファイルを黙って上書きしない（Vim を使わないときの保存のキーとメニュー・パレットの上書きと読み直し・`:wa`・戻したタブ） |
 //! | [`visual_tab_switch_tests`] | Visual モードのまま `gt` 以外の入口（Ctrl-Tab・番号・タブバー・パレット・新しいタブ・差分のタブ）でタブを移ると、離れた文書は Visual モードを抜ける（同じタブ・ほかのタブを閉じたときは抜けない） |
+//! | [`zz_command_tests`] | パレットの `zz: install shell command`（外界に 1 回頼む・結果ごとの知らせとログ・キーもメニューもない・使用回数） |
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,7 @@ mod tabs_tests;
 mod usage_tests;
 mod vim_keys_tests;
 mod visual_tab_switch_tests;
+mod zz_command_tests;
 
 // ---- 補助（子のモジュールからも使う） ----
 

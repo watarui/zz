@@ -315,6 +315,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "ここまでの列は表より広いため固定できません",
     ),
     (
+        "Cannot install the zz command: {}",
+        "zz コマンドを入れられません: {}",
+    ),
+    (
         "Cannot keep the damaged saved text of {} aside, so the tab is not opened: {}",
         "{} の残した本文が壊れていますが、退避できないのでタブを開きません: {}",
     ),
@@ -998,6 +1002,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "入った文字を、最初に入った字下げのまま入れる（同じ `gg.` は空白 2 つで字下げする）",
     ),
     ("Inside a text object", "テキストオブジェクトの内側"),
+    ("Install Shell Command", "シェルコマンドを入れる"),
+    (
+        "Installed the zz command: {}",
+        "zz コマンドを入れました: {}",
+    ),
     ("Invalid regular expression", "不正な正規表現"),
     ("Invalid regular expression: /{}/", "不正な正規表現: /{}/"),
     (
@@ -2309,6 +2318,14 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("The whole line", "行全体"),
     ("The whole row", "行全体"),
+    (
+        "The zz command is already installed: {}",
+        "zz コマンドは入っています: {}",
+    ),
+    (
+        "The zz command is installed by the package",
+        "zz コマンドはパッケージが入れています",
+    ),
     ("Theme set to {}", "テーマを {} にしました"),
     (
         "They count as kanji (人々 is one word; `w` goes to the next word)",

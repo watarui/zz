@@ -58,6 +58,7 @@ command_ids! {
     ShowUsage => "zz.show_usage",
     RecordScene => "zz.record_scene",
     StopRecording => "zz.stop_recording",
+    InstallShellCommand => "zz.install_shell_command",
     ToggleKeyGuide => "key_guide.toggle",
     OpenAppMenu => "zz.open_menu",
     OpenThemesFolder => "zz.open_themes_folder",

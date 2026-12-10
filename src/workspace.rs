@@ -79,6 +79,7 @@ mod tab_slot;
 #[cfg(test)]
 mod ui_tests;
 mod usage_write;
+mod zz_command;
 
 use double_shift::DoubleShiftWatch;
 use huge_line::{HugeLineQueue, Opening};
@@ -1144,6 +1145,7 @@ impl Workspace {
             .on_command(cx.listener(|this, _: &actions::StopRecording, _, cx| {
                 this.stop_recording(recording::StopBy::Palette, cx);
             }))
+            .on_command(cx.listener(Self::install_zz_command))
             .on_command(cx.listener(|this, _: &OpenThemesFolder, _, cx| {
                 this.open_folder(crate::paths::themes_dir(), cx);
             }))

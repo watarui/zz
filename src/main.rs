@@ -59,6 +59,7 @@ mod theme;
 mod usage;
 mod usage_store;
 mod workspace;
+mod zz_command;
 
 use std::ffi::OsString;
 use std::io::Write as _;

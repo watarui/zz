@@ -2,7 +2,7 @@
 //!
 //! ウインドウ（[`crate::workspace::Workspace`]）とタブの画面（[`crate::document_view::DocumentView`]）は、
 //! ファイルを読み書きする・設定を読み書きする・セッションや最近使ったファイルを残す・git に尋ねる・
-//! ホームフォルダを知る・OS の通知を出す、をすべてこの trait 越しに頼む。
+//! ホームフォルダを知る・OS の通知を出す・端末の `zz` コマンドを入れる、をすべてこの trait 越しに頼む。
 //! 本物は [`Disk`]（ディスクに読み書きする）。
 //! テストでは記憶だけの実装を渡すので、見えないウインドウでタブやパレットを動かしても、
 //! 利用者の設定フォルダやデータフォルダには触らない。
@@ -31,6 +31,7 @@ use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
 use crate::session::{Session, TextFile, TextProblem};
 use crate::usage_store::UsageStore;
+use crate::zz_command::Installed;
 
 /// 画面が外界に頼むこと。裏のスレッド（セッションの書き出し）からも呼ぶので `Send + Sync`
 pub trait Host: Send + Sync {
@@ -180,6 +181,11 @@ pub trait Host: Send + Sync {
 
     /// ホームフォルダ（`$HOME`）。決まっていなければ `None`
     fn home_dir(&self) -> Option<PathBuf>;
+
+    /// 端末から zz を開く `zz` コマンドを入れる（パレットの「シェルコマンドを入れる」）。macOS は
+    /// `/usr/local/bin/zz` にこの実行ファイルへのリンクを置き（書けなければ OS の管理者のパスワードのダイアログを
+    /// 出す）、Linux はパッケージが入れているので何もしない（[`crate::zz_command`]）。うまくいかなければ知らせる文
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, zz_core::i18n::Message>>;
 }
 
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
@@ -424,6 +430,11 @@ impl Host for Disk {
 
     fn home_dir(&self) -> Option<PathBuf> {
         crate::paths::home()
+    }
+
+    /// 裏のスレッドで入れる（管理者のパスワードのダイアログに答えるまで、画面を止めない）
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, zz_core::i18n::Message>> {
+        Box::pin(smol::unblock(crate::zz_command::install))
     }
 }
 

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -12,6 +12,7 @@ use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::command::CommandId;
 use zz_core::encoding::{DecodedFile, FileMode, SaveLineEndings, TextEncoding};
 use zz_core::git::GitInfo;
+use zz_core::i18n::Message;
 
 use super::{Host, HostFuture, Reveal};
 use crate::config_file::Loaded;
@@ -19,6 +20,7 @@ use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
 use crate::session::{Ledger, Session, TextFile, TextProblem, TextRef};
+use crate::zz_command::Installed;
 
 /// 書き出されたセッションの要点（タブの ID の並びと、選んでいるタブ）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +120,10 @@ pub struct MemoryHost {
     /// クリップボードを読むと返す、書く前の中身（Wayland で、zz が書いた直後にデスクトップの知らせが届くまでの間。
     /// [`MemoryHost::lag_clipboard`]）。`None` なら GPUI のクリップボードをそのまま読む
     stale_clipboard: Mutex<Option<String>>,
+    /// `zz` コマンドを入れるよう頼まれたときに返す結果（[`MemoryHost::set_zz_command`]。置かなければ失敗を返す）
+    zz_command: Mutex<Option<Result<Installed, Message>>>,
+    /// `zz` コマンドを入れるよう頼まれた回数
+    zz_command_installs: AtomicUsize,
 }
 
 /// 待たせている裏の結果を、待っている側に渡す仕事（[`MemoryHost::release_background`]）
@@ -569,6 +575,16 @@ impl MemoryHost {
     pub fn config_writes(&self) -> Vec<(String, String, String)> {
         lock(&self.config_writes).clone()
     }
+
+    /// `zz` コマンドを入れるよう頼まれたときに返す結果を置く（置き直すまで、何度頼まれても同じものを返す）
+    pub fn set_zz_command(&self, result: Result<Installed, Message>) {
+        *lock(&self.zz_command) = Some(result);
+    }
+
+    /// `zz` コマンドを入れるよう頼まれた回数
+    pub fn zz_command_installs(&self) -> usize {
+        self.zz_command_installs.load(Ordering::Relaxed)
+    }
 }
 
 impl Host for MemoryHost {
@@ -911,5 +927,14 @@ impl Host for MemoryHost {
 
     fn home_dir(&self) -> Option<PathBuf> {
         self.home.clone()
+    }
+
+    /// 頼まれた回数を数え、置いた結果をすぐ返す（本物と同じく、待つのは画面のスレッドで）
+    fn install_zz_command(&self) -> HostFuture<Result<Installed, Message>> {
+        self.zz_command_installs.fetch_add(1, Ordering::Relaxed);
+        let result = lock(&self.zz_command)
+            .clone()
+            .unwrap_or_else(|| Err(Message::from("no result for installing the zz command")));
+        Box::pin(std::future::ready(result))
     }
 }
