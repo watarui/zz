@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use zz_core::layering::{code_only, declared_modules, without_test_items};
 
 /// 確かめのダイアログの口のわけ（タブ・ファイルの名前を見出しに出す）
-const PROMPT: &str = "確かめのダイアログに、タブ・ファイルの名前を出す。macOS は zz のウインドウのシート、Linux は GPUI がウインドウに描く（ほかのプロセスへ渡さず、残らない。タブの見出しと同じく、画面に出すだけ）";
+const PROMPT: &str = "確かめの問いに、タブ・ファイルの名前を出す。問いはどちらの OS でも zz のコンポーネントがウインドウの中に描く（OS の窓・ほかのプロセスへ渡さず、残らない。タブの見出しと同じく、画面に出すだけ）";
 
 /// 拾う語: ディスクへ書く・ほかのプロセスを動かす・ほかの zz へ渡す・端末へ出す・OS へ渡す
 const WORDS: &[&str] = &[
@@ -366,7 +366,7 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "prompt.rs",
         "window.prompt",
         1,
-        "確かめの問いを出すただ 1 つの口（prompt::ask）。渡すのは呼ぶ所の題・説明と、決まったボタンの名前だけ。ログには書かない",
+        "確かめの問いを出すただ 1 つの口（prompt::ask）。上流に渡し、上流は zz のコンポーネントの窓（prompt::view）に描かせる（OS の窓へは渡さない）。渡すのは呼ぶ所の題・説明と、決まったボタンの名前だけ。ログには書かない",
     ),
     ("workspace/close.rs", "prompt::ask", 1, PROMPT),
     ("workspace/huge_line.rs", "prompt::ask", 1, PROMPT),

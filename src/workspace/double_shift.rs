@@ -21,8 +21,8 @@
 //!   見るだけで止めない（`stop_propagation` しない）ので、本文・表・パレットのスクロールはそのまま動く。
 //! - **渡さないとき**: 設定 `palette.double_shift = false`（読み直した設定がすぐ効く）・ウインドウが前面でないとき
 //!   （`shift` の打鍵とスクロール）・`shift` の打鍵を受けたときにフォーカスのある入力欄が変換中のとき（その Shift は
-//!   数え直しとして `KeyPressed` にする）。パレットの入力欄の変換中は見られない（入力欄は上流の `CommandState` の中にあり、
-//!   読む口がない）。
+//!   数え直しとして `KeyPressed` にする）・確かめの問いが出ているとき（同じく `KeyPressed`。問いの間のキーは後ろへ
+//!   渡さない）。パレットの入力欄の変換中は見られない（入力欄は上流の `CommandState` の中にあり、読む口がない）。
 //! - **前面でないときのスクロールを渡さないわけ**: スクロールは、前面でないウインドウにもポインタの下なら来る。ほかのアプリで
 //!   Shift を押したままこのウインドウの上でスクロールすると、離した Shift はこのウインドウには来ないので、`ShiftScrolled` を
 //!   渡すと「次の Shift を数えない」が残り、前面に戻ってからの Shift 2 回で開かなくなる。前面でなくなったときに
@@ -143,6 +143,12 @@ impl Workspace {
         if !(turned_on && active) {
             // GPUI から来た Shift の打鍵を数えない
             log::debug!("double_shift.ignored enabled={turned_on} window_active={active}");
+            return;
+        }
+        // 確かめの問いが出ている間の Shift は、後ろへ渡さない（数え直しにする）
+        if window.has_active_prompt() {
+            log::debug!("double_shift.counted_as_key reason=prompt");
+            self.double_shift_input(DoubleShiftEvent::KeyPressed, window, cx);
             return;
         }
         if self.composing(window, cx) {

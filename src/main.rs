@@ -210,6 +210,8 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         highlight::register_grammars();
+        // 確かめの問いは、どちらの OS でも zz のコンポーネントで出す（キーと見た目を OS・言語でそろえる）
+        prompt::install(cx);
         // 画面のスレッドが長く止まったら、裏のスレッドからログに `perf.stall` の行を書く
         instrument::watchdog::start(cx);
         // 終了するときは Workspace が on_app_quit でセッションを書き出す。メインのウインドウがあれば、Quit は先に

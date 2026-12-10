@@ -8,16 +8,23 @@
 //! 役割と上流のボタンの対応（ふつうの肯定 = `Ok`、失う側の肯定 = `Other`、取り消し = `Cancel`）は zz の中だけの
 //! 約束（上流の macOS が見るのは、取り消しかどうかだけ）。
 //!
+//! 問いの絵とキーは、どちらの OS でも zz のコンポーネント（[`view`]。[`install`] で上流の問いの絵を替える）。
+//! OS の問いの窓（macOS のシート）は使わない: 既定のボタン・キーを決める口がなく、OS と言語で答え方が変わるため。
+//!
 //! 問いが出ている間（ウインドウの中に描く問いのとき）に、同じウインドウで次の問いを頼まれたら、出さずに取り消しと
 //! 答える。上流は問いを 1 つしか持てず、2 つ目で先の問いが答えなしに消える（先の問いは残す）。
 //!
 //! 題・説明・ボタンの名前はログに書かない（タブ・ファイルの名前が入る）。
+
+mod view;
 
 use std::future::Future;
 
 use gpui_kit::{App, PromptButton, PromptLevel, Window};
 use zz_core::i18n::{UiLanguage, translate};
 use zz_core::prompt::{Choices, Role};
+
+pub use view::install;
 
 /// 問いを出し、答えたボタンの役割を返す（答える前にウインドウが消えたら取り消し）。`title` は題、`detail` は
 /// その下の説明。ほかの問いが出ていれば、出さずに取り消しを返す
@@ -58,6 +65,15 @@ fn buttons(choices: &Choices, language: UiLanguage) -> Vec<PromptButton> {
             }
         })
         .collect()
+}
+
+/// 上流のボタンの役割（[`buttons`] の逆。窓が、ラベルを訳したボタンから役割を読み戻す）
+fn role_of(button: &PromptButton) -> Role {
+    match button {
+        PromptButton::Ok(_) => Role::Affirm,
+        PromptButton::Other(_) => Role::Lose,
+        PromptButton::Cancel(_) => Role::Cancel,
+    }
 }
 
 #[cfg(test)]

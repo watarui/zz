@@ -251,7 +251,8 @@ impl PaletteView {
         });
     }
 
-    /// 検索欄は Esc を自分で受けて親に流さないので、このパレットのウインドウの Esc は先に受けて閉じる
+    /// 検索欄は Esc を自分で受けて親に流さないので、このパレットのウインドウの Esc は先に受けて閉じる。
+    /// 確かめの問いが出ている間の Esc は問いのもの（受けない）
     fn close_on_escape(palette_window: AnyWindowHandle, cx: &mut Context<Self>) -> Subscription {
         let this = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -259,6 +260,7 @@ impl PaletteView {
             if keystroke.key != "escape"
                 || keystroke.modifiers.modified()
                 || window.window_handle() != palette_window
+                || window.has_active_prompt()
             {
                 return;
             }

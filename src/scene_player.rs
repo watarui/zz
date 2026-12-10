@@ -487,6 +487,8 @@ impl Player {
         let (heartbeat, startup) = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::highlight::register_grammars();
+            // 確かめの問いは、アプリと同じ zz のコンポーネント（場面のキー・クリック・絵で答える）
+            crate::prompt::install(cx);
             // ふつうの起動と同じ所で、止まりの見張りを起こす（場面の再生では本物の時間で見る）
             let heartbeat = crate::instrument::watchdog::start_for_scene(cx);
             // 初めての起動として流すのは、場面が頼んだときだけ（OS の言語は、場面に書いた値）
