@@ -900,7 +900,7 @@ const BUFFERS_ARE_TABS: &str = crate::text!(
 
 /// `]c` `[c` を Neovim と違えた理由
 const CHANGES_IN_ANY_TAB: &str = crate::text!(
-    "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab"
+    "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD, or the saved file when the file is not in HEAD) in any tab"
 );
 
 /// [`VIM`] から 2 文字で跳ぶ行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、

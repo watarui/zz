@@ -1324,8 +1324,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Neovim は `f` が文字を読むときに `*` の割り当てを展開する。割り当ての癖",
     ),
     (
-        "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD) in any tab",
-        "Neovim は差分モードのときだけ変更の間を動く。zz はどのタブでも、行番号の横に印を付けた変更（git の HEAD との違い）の間を動く",
+        "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD, or the saved file when the file is not in HEAD) in any tab",
+        "Neovim は差分モードのときだけ変更の間を動く。zz はどのタブでも、行番号の横に印を付けた変更（git の HEAD との違い。HEAD に無いファイルは保存済みのファイルとの違い）の間を動く",
     ),
     (
         "Neovim sets them differently for each command (`yw`, `dw`, `cw`, `p`, `>>`), so operators, puts and Insert mode each need their own handling",

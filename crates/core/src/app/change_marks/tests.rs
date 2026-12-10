@@ -294,6 +294,80 @@ proptest! {
     }
 }
 
+// 帯の印から `]c` `[c` の行き先へ
+
+fn starts(text: &str, ranges: &[Range<usize>]) -> Vec<usize> {
+    change_starts(&StringText::new(text), ranges)
+}
+
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "印が 1 つだけの帯の範囲をそのまま書く"
+)]
+fn change_starts_are_the_first_lines_of_the_marks() {
+    // 変えた 1 行
+    assert_eq!(starts("a\nX\nc\n", &[2..4]), [1]);
+    // 途中で消した（`c` の行の上の境目）は、境目のすぐ下の行
+    assert_eq!(starts("a\nc\n", &[2..2]), [1]);
+    // 終わりで消した（改行で終わる）は、最後の行へ丸める（後ろの空の行は Vim の行でない）
+    assert_eq!(starts("a\nb\n", &[4..4]), [1]);
+    // 終わりで消した（改行で終わらない。最後の行の下の境目）
+    assert_eq!(starts("a\nb", &[3..3]), [1]);
+    // 全部消した
+    assert_eq!(starts("", &[0..0]), [0]);
+    // 編集に追従して隣り合った印（行の印と、そのすぐ下の境目）
+    assert_eq!(starts("a\nb\nc\n", &[0..2, 2..2]), [0, 1]);
+}
+
+#[test]
+fn change_starts_are_sorted_without_duplicates_or_ranges_past_the_end() {
+    // 帯の並びが位置の順でなくても、同じ行が 2 つあっても
+    assert_eq!(starts("a\nb\nc\nd\n", &[6..8, 0..2, 2..2, 2..4]), [0, 1, 3]);
+    // テキストの外にかかる範囲は捨てる
+    assert_eq!(starts("a\nb\nc\n", &[0..2, 7..7, 5..9]), [0]);
+    assert_eq!(starts("a\n", &[]), Vec::<usize>::new());
+}
+
+proptest! {
+    /// 印のバイトの範囲を、帯がどんな順で返しても（同じ範囲が重なっても、テキストの外の範囲が混ざっても）、行き先は
+    /// 昇順・重複なしで、どれも Vim が数える最後の行まで。足した・変えた印は最初の行、消した所の印は境目の行
+    /// （終わりの境目は最後の行）
+    #[test]
+    fn change_starts_are_sorted_lines_of_the_marks(
+        old in "[ab\n]{0,12}",
+        new in "[ab\n]{0,12}",
+        rotate in 0usize..8,
+        twice in proptest::bool::ANY,
+        outside in proptest::bool::ANY,
+    ) {
+        let text = StringText::new(new.as_str());
+        let marks = exact(&old, &new);
+        let mut ranges: Vec<Range<usize>> = marks.iter().map(|mark| mark.bytes(&text)).collect();
+        if !ranges.is_empty() {
+            let by = rotate % ranges.len();
+            ranges.rotate_left(by);
+        }
+        if twice && let Some(first) = ranges.first().cloned() {
+            ranges.push(first);
+        }
+        if outside {
+            ranges.push(new.len() + 1..new.len() + 1);
+        }
+        let last = line_count(&new).saturating_sub(1);
+        let expected: std::collections::BTreeSet<usize> = marks
+            .iter()
+            .map(|mark| match mark {
+                ChangeMark::Added(lines) | ChangeMark::Modified(lines) => lines.start,
+                ChangeMark::Removed { before } => (*before).min(last),
+            })
+            .collect();
+        let found = change_starts(&text, &ranges);
+        prop_assert!(found.iter().all(|&line| line <= last), "{found:?} は {last} 行目より後ろ");
+        prop_assert_eq!(found, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
 // 状態機械
 
 const ON_TEXT: ChangeMarksEvent = ChangeMarksEvent::Placed {

@@ -114,7 +114,8 @@ pub struct View<'a, T: ?Sized> {
     /// 選択のどちらの端にカーソルがあるか
     pub head: SelectionHead,
     pub viewport: Viewport,
-    /// 変更の始まりの行（0 始まり、昇順）。`]c` `[c` で飛ぶ先。差分の一覧だけが渡す（ふつうの文書は空）
+    /// 変更の始まりの行（0 始まり、昇順）。`]c` `[c` で飛ぶ先。差分の一覧は一覧の変更の始まり、ふつうの文書は変更箇所の
+    /// 印の始まりを渡す
     pub changes: &'a [usize],
     /// 長い行を折り返しているか（`gj` `gk` が段で動くか）
     pub wrap: Wrap<'a>,

@@ -109,6 +109,52 @@ pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
     }
 }
 
+/// 帯の印（今のテキストでのバイトの範囲。空の範囲は消した所の境目）の、始まりの行（0 始まり・昇順・重複なし）。
+/// `]c` `[c` とパレットの「次の変更」「前の変更」の行き先。
+///
+/// 範囲は、エディタコンポーネントが編集に追従させた今の範囲（計算し直す前の、古い印も含む）。足した・変えた印は
+/// 最初の行、消した所の印は境目のすぐ下の行（ファイルの終わりの境目は、Vim が数える最後の行）で、差分モードの
+/// Neovim の行き先と同じ。テキストの外にかかる範囲は捨てる
+#[must_use]
+pub fn change_starts(text: &impl TextSource, ranges: &[Range<usize>]) -> Vec<usize> {
+    let last = last_line(text);
+    let mut starts: Vec<usize> = ranges
+        .iter()
+        .filter(|range| range.start.max(range.end) <= text.len())
+        .map(|range| {
+            if range.is_empty() {
+                boundary(text, range.start).min(last)
+            } else {
+                text.line_of(range.start)
+            }
+        })
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// 空の範囲（位置 `at`）の印が描かれる境目の番号: 行の頭ならその行の上（= その行の番号）、ほか（改行で終わらない
+/// テキストの終わり）はその行の下（= 次の行の番号）。エディタコンポーネントの描き方と同じ（[`ChangeMark::bytes`]）
+fn boundary(text: &impl TextSource, at: usize) -> usize {
+    let line = text.line_of(at);
+    if text.line_start(line) == at {
+        line
+    } else {
+        line + 1
+    }
+}
+
+/// Vim が数える最後の行（0 始まり）。`TextSource` は改行で終わるテキストの後ろの空の行も数えるが、Vim は数えない
+fn last_line(text: &impl TextSource) -> usize {
+    let last = text.line_count().saturating_sub(1);
+    if last > 0 && text.line_start(last) == text.len() {
+        last - 1
+    } else {
+        last
+    }
+}
+
 /// 変更のまとまり（変わっていない行で切れる、続けて変わった行）を数えている途中
 #[derive(Default)]
 struct Folding {
