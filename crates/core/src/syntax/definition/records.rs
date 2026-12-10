@@ -3,8 +3,12 @@
 //! TOML の形を読んで定義に書いたままの形（[`LayoutSpec`]）にし、[`RecordLayout::new`] で確かめる。どちらの誤りも、
 //! キーの場所（`records.kind[1].fields[3].pad` の形。番号は 0 から数える）つきの [`LanguageDefinitionError`] で返す。
 //!
-//! 今は読まないキー（項目の `sensitive`・`parts`）は、ほかの知らないキーと同じく断る（効かないのに受け付けると、
-//! 守られていると思わせるため）。定義のいちばん上の `sensitive`（機微なファイル）は、定義の側で読む。
+//! 項目の `sensitive = true` は、その項目を伏せて描く印（[`crate::records::RecordField::is_masked`]）。伏せる項目が
+//! あるのに、定義のいちばん上が `sensitive = true`（機微なファイル。定義の側で読む）でなければ、定義の誤りとして断る
+//! （画面では伏せていても、ファイルが機微でなければ中身が手元に残る。伏せたつもりで残る形を作らない）。
+//!
+//! 今は読まないキー（項目の `parts`）は、ほかの知らないキーと同じく断る（効かないのに受け付けると、守られていると
+//! 思わせるため）。
 //!
 //! 名前で選ぶ値（`encoding`・`line_ending`・`format`）は、ASCII の大文字小文字を問わない（`shift_jis`・`crlf`・
 //! `mmdd` も読む）。`-` と `_` は読み替えない（`Shift-JIS` は書き間違い）。
@@ -14,7 +18,7 @@ use std::num::NonZeroUsize;
 
 use toml::{Table, Value};
 
-use super::{LanguageDefinitionError, invalid};
+use super::{LanguageDefinitionError, Sensitivity, invalid};
 use crate::encoding::{EncodeError, LineEnding, TextEncoding};
 use crate::records::{
     ColumnSpan, ColumnUnit, ConditionSpec, FieldAlign, FieldFormat, FieldSpec, KindSpec,
@@ -28,10 +32,22 @@ const KIND_KEYS: &[&str] = &["name", "when", "fields"];
 /// `when` の条件に書けるキー
 const CONDITION_KEYS: &[&str] = &["at", "len", "is"];
 /// `fields` の項目に書けるキー
-const FIELD_KEYS: &[&str] = &["name", "at", "len", "align", "pad", "values", "format"];
+const FIELD_KEYS: &[&str] = &[
+    "name",
+    "at",
+    "len",
+    "align",
+    "pad",
+    "values",
+    "format",
+    "sensitive",
+];
 
-/// `[records]` を読む
-pub(super) fn layout(value: &Value) -> Result<RecordLayout, LanguageDefinitionError> {
+/// `[records]` を読む。`sensitivity` は定義のいちばん上の `sensitive`（伏せる項目があるなら、機微でなければ誤り）
+pub(super) fn layout(
+    value: &Value,
+    sensitivity: Sensitivity,
+) -> Result<RecordLayout, LanguageDefinitionError> {
     let key = "records";
     let table = value.as_table().ok_or_else(|| invalid(key))?;
     known_keys(table, LAYOUT_KEYS, key)?;
@@ -71,13 +87,28 @@ pub(super) fn layout(value: &Value) -> Result<RecordLayout, LanguageDefinitionEr
         ),
     };
     let kinds = items(table, key, "kind", kind)?;
-    RecordLayout::new(LayoutSpec {
+    let first_masked = first_masked_field(&kinds);
+    let layout = RecordLayout::new(LayoutSpec {
         width,
         unit,
         line_ending,
         kinds,
     })
-    .map_err(|error| located(error, width.get()))
+    .map_err(|error| located(error, width.get()))?;
+    match (first_masked, sensitivity) {
+        (Some(key), Sensitivity::Ordinary) => {
+            Err(LanguageDefinitionError::MaskedFieldNeedsSensitive { key })
+        }
+        _ => Ok(layout),
+    }
+}
+
+/// 最初に書いた、伏せる項目の `sensitive` の場所（`records.kind[1].fields[0].sensitive`。種類も項目も書いた順）
+fn first_masked_field(kinds: &[KindSpec]) -> Option<String> {
+    kinds.iter().enumerate().find_map(|(kind, spec)| {
+        let field = spec.fields.iter().position(|field| field.masked)?;
+        Some(format!("records.kind[{kind}].fields[{field}].sensitive"))
+    })
 }
 
 /// 行の種類（`[[records.kind]]` の 1 つ。`key` はその場所）
@@ -157,6 +188,11 @@ fn field(value: &Value, key: &str) -> Result<FieldSpec, LanguageDefinitionError>
                 .ok_or_else(|| invalid(&format!("{key}.format")))?,
         ),
     };
+    let masked = match table.get("sensitive").map(Value::as_bool) {
+        None | Some(Some(false)) => false,
+        Some(Some(true)) => true,
+        Some(None) => return Err(invalid(&format!("{key}.sensitive"))),
+    };
     Ok(FieldSpec {
         name,
         span,
@@ -164,6 +200,7 @@ fn field(value: &Value, key: &str) -> Result<FieldSpec, LanguageDefinitionError>
         pad,
         values,
         format,
+        masked,
     })
 }
 
@@ -322,7 +359,7 @@ fn located(error: RecordLayoutError, width: usize) -> LanguageDefinitionError {
 mod tests {
     use super::super::{Engine, LanguageDefinition};
     use super::*;
-    use crate::records::RecordKind;
+    use crate::records::{RecordField, RecordKind};
 
     /// 作り話の定義（幅は 40 で、桁は Shift_JIS のバイト）。項目は桁の順でなく書いてある
     const SAMPLE: &str = r#"
@@ -504,8 +541,7 @@ fields = [
         }
     }
 
-    /// 知らないキーは場所つきで断る。今は読まないキー（項目の `sensitive` と `parts`）も同じ。
-    /// いちばん上の `sensitive` は読める
+    /// 知らないキーは場所つきで断る。今は読まないキー（項目の `parts`）も同じ。いちばん上の `sensitive` は読める
     #[test]
     fn unknown_keys_are_reported_with_their_location() {
         let unknown = |key: &str| LanguageDefinitionError::UnknownKey(key.to_string());
@@ -528,16 +564,49 @@ fields = [
         );
         assert_eq!(
             records_error(
-                "[[records.kind]]\nname = \"A\"\nfields = [{ name = \"X\", at = 1, len = 2 }, { name = \"Y\", at = 3, len = 2, sensitive = true }]\n"
-            ),
-            unknown("records.kind[0].fields[1].sensitive")
-        );
-        assert_eq!(
-            records_error(
                 "[[records.kind]]\nname = \"A\"\nfields = [{ name = \"X\", at = 1, len = 2, parts = [] }]\n"
             ),
             unknown("records.kind[0].fields[0].parts")
         );
+    }
+
+    /// 項目の `sensitive` は真偽値だけを読む（無ければ伏せない）。伏せる項目が 1 つでもあれば、レイアウトが答える
+    #[test]
+    fn a_field_can_be_sensitive() {
+        let masked = |written: &str| {
+            LanguageDefinition::parse(&format!(
+                "name = \"A\"\nsensitive = true\n[records]\nwidth = 10\nencoding = \"Shift_JIS\"\n\
+                 [[records.kind]]\nname = \"Any\"\n\
+                 fields = [{{ name = \"X\", at = 1, len = 2 }}, {{ name = \"Y\", at = 3, len = 2{written} }}]\n"
+            ))
+            .map(|definition| {
+                let layout = definition.records().unwrap();
+                let fields: Vec<bool> = layout.kinds()[0]
+                    .fields()
+                    .iter()
+                    .map(RecordField::is_masked)
+                    .collect();
+                (fields, layout.has_masked_field())
+            })
+        };
+        assert_eq!(masked(", sensitive = true"), Ok((vec![false, true], true)));
+        assert_eq!(
+            masked(", sensitive = false"),
+            Ok((vec![false, false], false))
+        );
+        assert_eq!(masked(""), Ok((vec![false, false], false)));
+        for wrong in ["\"yes\"", "1", "[]"] {
+            assert_eq!(
+                masked(&format!(", sensitive = {wrong}")),
+                Err(invalid("records.kind[0].fields[1].sensitive")),
+                "{wrong}"
+            );
+        }
+        // 種類も項目もない定義には、伏せる項目がない
+        let lengths =
+            LanguageDefinition::parse("name = \"A\"\n[records]\nwidth = 8\nunit = \"char\"\n")
+                .unwrap();
+        assert!(!lengths.records().unwrap().has_masked_field());
     }
 
     #[test]

@@ -46,6 +46,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "\"{}\" は 1 つのキーではありません（英数字・記号・空白を 1 文字で書きます）",
     ),
     (
+        "\"{}\" is sensitive, so the definition needs sensitive = true at the top",
+        "\"{}\" を伏せるには、定義のいちばん上に sensitive = true が要ります",
+    ),
+    (
         "\"{}\" must be {} long, the same as \"len\"",
         "\"{}\" の長さは \"len\" と同じ {} にします",
     ),

@@ -634,6 +634,7 @@ fn fields() -> impl Strategy<Value = Vec<FieldSpec>> {
                 pad,
                 values: BTreeMap::new(),
                 format: None,
+                masked: false,
             });
             at += len;
         }

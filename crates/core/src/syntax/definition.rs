@@ -47,6 +47,9 @@
 //! ]
 //! ```
 //!
+//! 項目に `sensitive = true` と書くと、その項目を伏せて描く。伏せる項目があるなら、定義のいちばん上にも
+//! `sensitive = true` を書く（なければ定義の誤り）。
+//!
 //! Parse, Don't Validate: 文字列のまま持ち回らず、ここで一度だけ読んで検証済みの [`LanguageDefinition`] にする
 //! （正規表現はコンパイル済み、色の名前は番号）。おかしな定義は、どこがおかしいかを [`LanguageDefinitionError`] で返す。
 
@@ -111,6 +114,9 @@ pub enum LanguageDefinitionError {
         character: char,
         encoding: TextEncoding,
     },
+    /// 伏せる項目（項目の `sensitive = true`）があるのに、定義のいちばん上が `sensitive = true` でない
+    /// （最初に書いた、伏せる項目の `sensitive` の場所）
+    MaskedFieldNeedsSensitive { key: String },
 }
 
 impl LanguageDefinitionError {
@@ -129,6 +135,7 @@ impl LanguageDefinitionError {
             Self::Overlap { .. } => "overlap",
             Self::WrongLength { .. } => "wrong_length",
             Self::Unencodable { .. } => "unencodable",
+            Self::MaskedFieldNeedsSensitive { .. } => "masked_field_needs_sensitive",
         }
     }
 
@@ -163,6 +170,10 @@ impl LanguageDefinitionError {
                 key,
                 character,
                 encoding.display_name()
+            ),
+            Self::MaskedFieldNeedsSensitive { key } => crate::message!(
+                "\"{}\" is sensitive, so the definition needs sensitive = true at the top",
+                key
             ),
         }
     }
@@ -293,7 +304,7 @@ impl LanguageDefinition {
         Ok(Self {
             name,
             detection,
-            engine: engine(&table)?,
+            engine: engine(&table, sensitivity)?,
             line_comment,
             sensitivity,
         })
@@ -350,7 +361,8 @@ impl LanguageDefinition {
     }
 }
 
-fn engine(table: &Table) -> Result<Engine, LanguageDefinitionError> {
+/// エンジン（`sensitivity` は、固定長のレコードの伏せる項目を確かめるのに使う）
+fn engine(table: &Table, sensitivity: Sensitivity) -> Result<Engine, LanguageDefinitionError> {
     let chosen = ENGINES
         .iter()
         .filter(|key| table.contains_key(**key))
@@ -372,7 +384,7 @@ fn engine(table: &Table) -> Result<Engine, LanguageDefinitionError> {
         };
     }
     if let Some(value) = table.get("records") {
-        return records::layout(value).map(Engine::Records);
+        return records::layout(value, sensitivity).map(Engine::Records);
     }
     let Some(value) = table.get("rules") else {
         return Ok(Engine::Plain);
@@ -735,6 +747,89 @@ grammar = "bash"
             LanguageDefinition::plain("Notes").sensitivity(),
             Sensitivity::Ordinary
         );
+    }
+
+    /// 作り話の固定長のレコードの定義（幅 10）。伏せる項目は、2 つ目の種類の、書いた順で 2 つ目（桁の順では 1 つ目）。
+    /// 頭に `head` を置く
+    fn masked_records(head: &str) -> String {
+        format!(
+            "name = \"Sample Records\"\n{head}[records]\nwidth = 10\nencoding = \"Shift_JIS\"\n\
+             [[records.kind]]\nname = \"Header\"\nwhen = [{{ at = 1, len = 2, is = [\"01\"] }}]\n\
+             fields = [{{ name = \"Kind\", at = 1, len = 2 }}]\n\
+             [[records.kind]]\nname = \"Detail\"\nwhen = [{{ at = 1, len = 2, is = [\"02\"] }}]\n\
+             fields = [{{ name = \"Name\", at = 7, len = 4 }}, {{ name = \"Card\", at = 3, len = 4, sensitive = true }}, \
+             {{ name = \"Kind\", at = 1, len = 2 }}]\n"
+        )
+    }
+
+    /// 伏せる項目があるのに、いちばん上が `sensitive = true` でなければ、定義の誤り。場所は最初に書いた伏せる項目の
+    /// `sensitive`（番号は書いた順）。桁の決まりの誤りが先に出る
+    #[test]
+    fn a_sensitive_field_needs_a_sensitive_definition() {
+        let needs = LanguageDefinitionError::MaskedFieldNeedsSensitive {
+            key: "records.kind[1].fields[1].sensitive".to_string(),
+        };
+        for head in ["", "sensitive = false\n"] {
+            assert_eq!(
+                LanguageDefinition::parse(&masked_records(head)).unwrap_err(),
+                needs,
+                "{head}"
+            );
+        }
+        let definition = LanguageDefinition::parse(&masked_records("sensitive = true\n")).unwrap();
+        assert_eq!(definition.sensitivity(), Sensitivity::Sensitive);
+        assert!(definition.records().unwrap().has_masked_field());
+        // 伏せる項目が 2 つあれば、最初に書いたもの
+        let two = masked_records("").replace(
+            "{ name = \"Kind\", at = 1, len = 2 }]\n[[records.kind]]",
+            "{ name = \"Kind\", at = 1, len = 2 }, { name = \"Pin\", at = 3, len = 2, sensitive = true }]\n[[records.kind]]",
+        );
+        assert_eq!(
+            LanguageDefinition::parse(&two).unwrap_err(),
+            LanguageDefinitionError::MaskedFieldNeedsSensitive {
+                key: "records.kind[0].fields[1].sensitive".to_string(),
+            }
+        );
+        // 項目が重なる誤りは、伏せる項目の誤りより先
+        let overlapping = masked_records("").replace("at = 7, len = 4", "at = 6, len = 4");
+        assert!(matches!(
+            LanguageDefinition::parse(&overlapping).unwrap_err(),
+            LanguageDefinitionError::Overlap { .. }
+        ));
+        assert_eq!(needs.kind(), "masked_field_needs_sensitive");
+        assert_eq!(
+            needs.to_string(),
+            "\"records.kind[1].fields[1].sensitive\" is sensitive, so the definition needs sensitive = true at the top"
+        );
+    }
+
+    /// 読めた固定長のレコードの定義で、伏せる項目があれば、いつも機微な言語（いちばん上の `sensitive` と、どの項目の
+    /// `sensitive` の組み合わせでも）
+    #[test]
+    fn a_definition_with_masked_fields_is_always_sensitive() {
+        let mut read = 0;
+        for head in ["", "sensitive = false\n", "sensitive = true\n"] {
+            for (first, second) in [
+                ("", ""),
+                (", sensitive = true", ""),
+                ("", ", sensitive = true"),
+                (", sensitive = true", ", sensitive = false"),
+            ] {
+                let text = format!(
+                    "name = \"A\"\n{head}[records]\nwidth = 4\nunit = \"char\"\n[[records.kind]]\nname = \"Any\"\n\
+                     fields = [{{ name = \"X\", at = 1, len = 2{first} }}, {{ name = \"Y\", at = 3, len = 2{second} }}]\n"
+                );
+                let Ok(definition) = LanguageDefinition::parse(&text) else {
+                    continue;
+                };
+                read += 1;
+                if definition.records().unwrap().has_masked_field() {
+                    assert_eq!(definition.sensitivity(), Sensitivity::Sensitive, "{text}");
+                }
+            }
+        }
+        // 伏せる項目がない 1 通り × いちばん上の 3 通りと、伏せる項目がある 3 通り × 機微な 1 通り
+        assert_eq!(read, 3 + 3);
     }
 
     /// 文法の名前が空（空白だけ）なら、読めない値として断る
