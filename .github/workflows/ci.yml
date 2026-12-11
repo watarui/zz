@@ -71,6 +71,8 @@ jobs:
 
   # テスト（画面を出さないテストを含む）。重い ui_tests と、ワークスペースの残り全部に分けて同時に流す
   test:
+    # 一覧では「test (ui)」「test (rest)」と出す（分けた中身まで名前に入れない）
+    name: test (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
