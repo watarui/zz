@@ -46,6 +46,7 @@ pub mod input;
 pub mod table;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -1112,6 +1113,23 @@ fn confirm(ctx: &Confirm, findings: &mut Vec<Finding>) -> Result<Option<table::R
     }))
 }
 
+/// `dir` の下にある、今の基準（`keep`）でない基準の作業木（これは消してよい。要るときに建て直せる）
+fn stale_baselines(dir: &Path, keep: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name != OsStr::new(keep))
+        })
+        .collect()
+}
+
 /// 建て直して確かめる場面（戻りが残っている場面の名前）。次のときは確かめない（空を返す）:
 /// 戻りがない／基準と今が同じ commit（建てても同じものを測る）／基準の commit が分からない（`-`）
 fn to_confirm(findings: &[Finding], baseline_commit: &str, now_commit: &str) -> BTreeSet<String> {
@@ -1143,8 +1161,16 @@ fn build_baseline(
             Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
         }
     };
-    // 前の流しが残した登録（置き場ごと消されていることがある）を片づけてから建てる
+    // 前の流しが残した登録（置き場ごと消されていることがある）を片づけてから建てる。
+    // 基準が動いたら、前の基準の作業木（置き場は 2 GB を超える）も片づける
     let _ = git(&["worktree", "prune"]);
+    if let Some(parent) = base_root.parent() {
+        for stale in stale_baselines(parent, commit) {
+            let path = stale.to_string_lossy().to_string();
+            let _ = git(&["worktree", "remove", "--force", &path]);
+            let _ = fs::remove_dir_all(&stale);
+        }
+    }
     if !base_root.join(".git").exists() {
         let path = base_root.to_string_lossy().to_string();
         git(&["worktree", "add", "--detach", "--force", &path, commit])
@@ -1507,6 +1533,26 @@ mod tests {
         assert!(to_confirm(&regressed, "abc1234", "abc1234").is_empty());
         // 基準の commit が分からない
         assert!(to_confirm(&regressed, "-", "def5678").is_empty());
+    }
+
+    /// 今の基準でない作業木だけを「片づけてよい」と数える（名前が commit のフォルダ）
+    #[test]
+    fn only_the_other_baselines_are_stale() {
+        let dir = std::env::temp_dir().join(format!("zz-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for name in ["abc1234", "def5678", "ghi9012"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        fs::write(dir.join("note.txt"), b"x").unwrap();
+        let mut stale: Vec<String> = stale_baselines(&dir, "def5678")
+            .iter()
+            .filter_map(|path| path.file_name()?.to_str().map(str::to_string))
+            .collect();
+        stale.sort();
+        assert_eq!(stale, ["abc1234", "ghi9012"]);
+        // フォルダがなければ、片づけるものもない
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(stale_baselines(&dir, "def5678"), Vec::<PathBuf>::new());
     }
 
     /// 落ち着いた数と残った数は、表と比べた戻りから、建て直して比べても残った戻りを引いたもの
