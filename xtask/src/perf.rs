@@ -25,6 +25,11 @@
 //!   待つのは 1 つの表で合計 30 分まで。使い切ったら待たずに流し、込んでいれば印を付ける）
 //! - 止められた前の流しが残した一時フォルダ（大きい入力の写しが入る）は、次に流すときに消す
 //! - 基準より遅くなった値（戻り）の候補が出た場面は、その場面だけもう 1 度同じ回数を流し、合わせた値で判定し直す
+//! - それでも戻りが残った場面は、**基準の表を取った commit をその場で建てて、同じ機械・同じ条件で続けて測り、
+//!   同じ実行の中の比で決め直す**（[`confirm`]）。絶対値の表は、カーネル・ドライバ・rustc が変われば土台に
+//!   ならない（2026-12-11 に、カーネルの更新だけでメモリーが一律 +13 % ずれ、戻り 10 件に見えた）。
+//!   比なら、環境の分は両方に同じだけ乗るので消え、残るのはコードの差だけ。建てるのは戻りが出た夜だけなので、
+//!   ふだんの夜の時間は変わらない（基準のビルドは、依存ごと作り直しても 2 分ほど）
 //! - 終了コード: 0 = 戻りなし／1 = 戻りあり／2 = 測れなかった（ビルドの失敗・場面が落ちた・基準がない・基準と比べられない）
 //!
 //! `--selftest` は、場面 `selftest` を 3 回流して基準にし、同じ場面を、入力だけ 4 倍の大きさにして 3 回流して比べ
@@ -36,6 +41,7 @@
 //! 表の形と判定は [`table`]。
 
 pub mod collect;
+pub mod env;
 pub mod input;
 pub mod table;
 
@@ -596,6 +602,8 @@ fn header(root: &Path, runs: u32, profile: Profile) -> Header {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
+    let versions = env::Versions::current();
+    let or_dash = |value: Option<String>| value.unwrap_or_else(|| "-".to_string());
     Header {
         commit: commit_id(root),
         date: utc_date(now),
@@ -604,6 +612,9 @@ fn header(root: &Path, runs: u32, profile: Profile) -> Header {
         os: std::env::consts::OS.to_string(),
         build: profile.name().to_string(),
         renderer: renderer_name(std::env::var("VK_DRIVER_FILES").ok().as_deref()),
+        kernel: or_dash(versions.kernel),
+        gpu: or_dash(versions.gpu),
+        rustc: or_dash(versions.rustc),
     }
 }
 
@@ -672,6 +683,7 @@ fn compare_files(now: &Path, baseline: &Path) -> Result<u8, String> {
         not_measured: &[],
         rounds: &[],
         slow: &[],
+        rebuilt: None,
         elapsed_secs: 0,
     };
     print!("{}", report.render());
@@ -780,25 +792,9 @@ fn time_regressions(findings: &[Finding]) -> usize {
 /// 測って、表と 1 枚を書き、（`--table` があれば）基準と比べる。終了コードを返す
 fn measure_and_judge(options: &Options) -> Result<u8, String> {
     let root = crate::root();
-    let dir = options.dir.clone().unwrap_or_else(|| cases_dir(&root));
-    let cases = load_cases(&dir, &options.names)?;
     let profile = options.profile();
     let runs = options.runs.unwrap_or(DEFAULT_RUNS);
-    // 基準は流す前に読み、使えなければ流さずに止める（測り終えてから気づくと、流した時間がむだになる）
-    let baseline = match &options.keep {
-        Some(keep) => read_baseline(&keep.dir.join(BASELINE))?,
-        None => None,
-    };
-    if let (Some(keep), Some(baseline)) = (&options.keep, &baseline)
-        && let Some(why) = refusal(
-            keep,
-            baseline,
-            &header(&root, runs, profile),
-            options.scope(),
-        )
-    {
-        return Err(why);
-    }
+    let (cases, baseline) = before_measuring(options, &root, runs, profile)?;
     let target = shot::target_dir(&root);
     let generated = input::root_dir(&target);
     make_inputs(&cases, &generated, None)?;
@@ -821,34 +817,48 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
     let compared = baseline
         .as_ref()
         .map(|baseline| judge(&runner, &cases, runs, &mut measured, &mut now, baseline));
-    let (findings, incomparable) = match compared {
+    let (mut findings, incomparable) = match compared {
         Some(Ok(findings)) => (findings, None),
         Some(Err(incomparable)) => (Vec::new(), Some(incomparable)),
         None => (Vec::new(), None),
     };
 
+    let rebuilt = baseline
+        .as_ref()
+        .filter(|_| incomparable.is_none())
+        .and_then(|baseline| {
+            confirm_or_explain(
+                &Confirm {
+                    root: &root,
+                    target: &target,
+                    profile,
+                    runs,
+                    runner: &runner,
+                    cases: &cases,
+                    baseline,
+                    now: &now,
+                },
+                &mut findings,
+            )
+        });
+
     let elapsed_secs = started.elapsed().as_secs();
-    let slow: Vec<(String, u64)> = measured.slow.clone().into_iter().collect();
     let table_name = options
         .keep
         .as_ref()
         .and_then(|keep| keep.dir.file_name()?.to_str())
         .unwrap_or("-");
-    let report = Report {
+    let written = Written {
         table_name,
         now: &now,
         baseline: baseline.as_ref().filter(|_| incomparable.is_none()),
         findings: &findings,
-        not_measured: &measured.failed,
-        rounds: &measured.rounds,
-        slow: &slow,
+        measured: &measured,
+        rebuilt: rebuilt.as_ref(),
         elapsed_secs,
     }
-    .render();
-    let rendered = now.render().map_err(|problem| problem.to_string())?;
-    let report_file = target.join("perf").join("report.md");
-    write(&target.join("perf").join("last.tsv"), &rendered)?;
-    write(&report_file, &report)?;
+    .write_to(&target)?;
+    let (rendered, report, report_file) = (written.table, written.report, written.report_file);
 
     let code = match &options.keep {
         None => exit_code(&findings, &measured.failed),
@@ -865,9 +875,7 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
                 findings: &findings,
                 failed: &measured.failed,
             };
-            let settled = settle(keep, &run);
-            record(keep, &now, &rendered, &report, &settled)?;
-            settled.code
+            keep_and_settle(keep, &run, &rendered, &report)?
         }
     };
     println!(
@@ -933,6 +941,269 @@ fn judge(
     runner.measure(&again, runs, measured);
     now.rows = measured.rows(cases);
     table::compare(baseline, now, &thresholds)
+}
+
+/// 流す前に、場面を読んで基準を用意する。**基準は流す前に読み、使えなければ流さずに止める**
+/// （測り終えてから気づくと、流した時間がむだになる）
+fn before_measuring(
+    options: &Options,
+    root: &Path,
+    runs: u32,
+    profile: Profile,
+) -> Result<(Vec<Case>, Option<Table>), String> {
+    let dir = options.dir.clone().unwrap_or_else(|| cases_dir(root));
+    let cases = load_cases(&dir, &options.names)?;
+    let baseline = match &options.keep {
+        Some(keep) => read_baseline(&keep.dir.join(BASELINE))?,
+        None => None,
+    };
+    if let (Some(keep), Some(baseline)) = (&options.keep, &baseline)
+        && let Some(why) = refusal(
+            keep,
+            baseline,
+            &header(root, runs, profile),
+            options.scope(),
+        )
+    {
+        return Err(why);
+    }
+    Ok((cases, baseline))
+}
+
+/// 置き場に記録して、終了コードを決める（`--table` を渡したとき）
+fn keep_and_settle(keep: &Keep, run: &Run, rendered: &str, report: &str) -> Result<u8, String> {
+    let settled = settle(keep, run);
+    record(keep, run.now, rendered, report, &settled)?;
+    Ok(settled.code)
+}
+
+/// 1 枚と表を作って `target/perf/` に書くのに要るもの
+struct Written<'a> {
+    table_name: &'a str,
+    now: &'a Table,
+    baseline: Option<&'a Table>,
+    findings: &'a [Finding],
+    measured: &'a Measured,
+    rebuilt: Option<&'a table::Rebuilt>,
+    elapsed_secs: u64,
+}
+
+/// 書いたもの（置き場と、同じ中身の文字列）
+struct Outputs {
+    /// 表（TSV）の文
+    table: String,
+    /// 1 枚（Markdown）の文
+    report: String,
+    /// 1 枚を書いた所
+    report_file: PathBuf,
+}
+
+impl Written<'_> {
+    /// `target/perf/last.tsv` と `target/perf/report.md` に書く
+    fn write_to(&self, target: &Path) -> Result<Outputs, String> {
+        let slow: Vec<(String, u64)> = self.measured.slow.clone().into_iter().collect();
+        let report = Report {
+            table_name: self.table_name,
+            now: self.now,
+            baseline: self.baseline,
+            findings: self.findings,
+            not_measured: &self.measured.failed,
+            rounds: &self.measured.rounds,
+            slow: &slow,
+            rebuilt: self.rebuilt,
+            elapsed_secs: self.elapsed_secs,
+        }
+        .render();
+        let table = self.now.render().map_err(|problem| problem.to_string())?;
+        let report_file = target.join("perf").join("report.md");
+        write(&target.join("perf").join("last.tsv"), &table)?;
+        write(&report_file, &report)?;
+        Ok(Outputs {
+            table,
+            report,
+            report_file,
+        })
+    }
+}
+
+/// 戻りが残っていれば [`confirm`] で確かめる。建てられなかったときは、わけを言って、表と比べた判定のまま
+/// 続ける（戻りを見落とす側ではなく、環境の違いを戻りと言ってしまう側に倒れるだけ）
+fn confirm_or_explain(ctx: &Confirm, findings: &mut Vec<Finding>) -> Option<table::Rebuilt> {
+    match confirm(ctx, findings) {
+        Ok(rebuilt) => rebuilt,
+        Err(why) => {
+            println!("perf: could not confirm against the baseline commit: {why}");
+            None
+        }
+    }
+}
+
+/// [`confirm`] に渡すもの
+struct Confirm<'a> {
+    /// リポジトリの根
+    root: &'a Path,
+    /// ビルドの置き場（`target`）
+    target: &'a Path,
+    /// ビルドの種類（基準も同じ種類で建てる）
+    profile: Profile,
+    /// 1 場面あたりの回数（今の流しと同じ）
+    runs: u32,
+    /// 今の流し方（入力の置き場と、機械が空くのを待つかを借りる）
+    runner: &'a Runner,
+    /// 全部の場面（名前で選ぶために渡す）
+    cases: &'a [Case],
+    /// 受け入れた基準の表（頭にある commit を建てる）
+    baseline: &'a Table,
+    /// 今の表
+    now: &'a Table,
+}
+
+/// 戻りが残った場面を、**基準の表を取った commit を建てて測り直し**、同じ実行の中の比で決め直す。
+/// `findings` のうち、その場面の行を新しい判定で置き換える
+///
+/// 建てないのは、戻りがない／基準と今が同じ commit／基準の commit が分からない（`-`）とき。
+/// 建てられなかった（古いコードが今の rustc で通らないなど）ときは `Err`。呼ぶ側は、表と比べた判定のまま続ける
+fn confirm(ctx: &Confirm, findings: &mut Vec<Finding>) -> Result<Option<table::Rebuilt>, String> {
+    let commit = ctx.baseline.header.commit.clone();
+    let still = to_confirm(findings, &commit, &ctx.now.header.commit);
+    if still.is_empty() {
+        return Ok(None);
+    }
+    println!(
+        "confirming against the baseline commit {commit}: {}",
+        still.iter().cloned().collect::<Vec<_>>().join(", ")
+    );
+    let base_root = ctx.target.join("perf").join("base").join(&commit);
+    let binary = build_baseline(ctx.root, &commit, &base_root, ctx.profile)?;
+    let chosen: Vec<&Case> = ctx
+        .cases
+        .iter()
+        .filter(|case| still.contains(&case.name))
+        .collect();
+    let runner = Runner {
+        binary,
+        generated: ctx.runner.generated.clone(),
+        shots: ctx.target.join("perf").join("base-shots"),
+        waits: ctx.runner.waits,
+    };
+    let mut measured = Measured::default();
+    runner.measure(&chosen, ctx.runs, &mut measured);
+    // 頭は「基準の commit を、今の環境で測った」もの（比べられるかを決める項目は今と同じ）
+    let fresh = Table {
+        header: Header {
+            commit: commit.clone(),
+            ..ctx.now.header.clone()
+        },
+        rows: measured.rows(ctx.cases),
+    };
+    let judged = table::compare(
+        &only_cases(&fresh, &still),
+        &only_cases(ctx.now, &still),
+        &Thresholds::default(),
+    )
+    .map_err(|incomparable| incomparable.to_string())?;
+    let (settled, kept) = settled_and_kept(findings, &judged, &still);
+    *findings = replace_cases(std::mem::take(findings), judged, &still);
+    Ok(Some(table::Rebuilt {
+        commit,
+        cases: still.into_iter().collect(),
+        settled,
+        kept,
+    }))
+}
+
+/// 建て直して確かめる場面（戻りが残っている場面の名前）。次のときは確かめない（空を返す）:
+/// 戻りがない／基準と今が同じ commit（建てても同じものを測る）／基準の commit が分からない（`-`）
+fn to_confirm(findings: &[Finding], baseline_commit: &str, now_commit: &str) -> BTreeSet<String> {
+    if baseline_commit == now_commit || baseline_commit == "-" {
+        return BTreeSet::new();
+    }
+    regressed_cases(findings)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// 基準の commit を一時の作業木に建てて、場面を流せるバイナリを返す（置き場は今のビルドと分ける）
+fn build_baseline(
+    root: &Path,
+    commit: &str,
+    base_root: &Path,
+    profile: Profile,
+) -> Result<PathBuf, String> {
+    let git = |args: &[&str]| -> Result<(), String> {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .map_err(|error| format!("git: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        }
+    };
+    // 前の流しが残した登録（置き場ごと消されていることがある）を片づけてから建てる
+    let _ = git(&["worktree", "prune"]);
+    if !base_root.join(".git").exists() {
+        let path = base_root.to_string_lossy().to_string();
+        git(&["worktree", "add", "--detach", "--force", &path, commit])
+            .map_err(|why| format!("git worktree add {commit}: {why}"))?;
+    }
+    shot::build_zz_in(base_root, profile, &base_root.join("target"))
+}
+
+/// 建て直して比べた結果の数（落ち着いた数、残った数）。
+/// 「落ち着いた」= 表と比べると戻りだったが、建て直した基準と比べたら戻りでなくなった値の数
+fn settled_and_kept(
+    against_table: &[Finding],
+    against_rebuilt: &[Finding],
+    cases: &BTreeSet<String>,
+) -> (usize, usize) {
+    let regressions = |findings: &[Finding]| {
+        findings
+            .iter()
+            .filter(|finding| {
+                finding.verdict == Verdict::Regression && cases.contains(&finding.case)
+            })
+            .count()
+    };
+    let before = regressions(against_table);
+    let kept = regressions(against_rebuilt);
+    (before.saturating_sub(kept), kept)
+}
+
+/// `cases` の場面の行だけを取り出した表（頭はそのまま）
+fn only_cases(table: &Table, cases: &BTreeSet<String>) -> Table {
+    Table {
+        header: table.header.clone(),
+        rows: table
+            .rows
+            .iter()
+            .filter(|row| cases.contains(&row.case))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// `cases` の場面の判定を `fresh` のものに差し替える（ほかの場面はそのまま。並びは場面・値の名前の順）
+fn replace_cases(
+    findings: Vec<Finding>,
+    fresh: Vec<Finding>,
+    cases: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let mut kept: Vec<Finding> = findings
+        .into_iter()
+        .filter(|finding| !cases.contains(&finding.case))
+        .collect();
+    kept.extend(fresh);
+    kept.sort_by(|a, b| {
+        a.case
+            .cmp(&b.case)
+            .then_with(|| a.metric.cmp(&b.metric))
+            .then_with(|| a.kind.cmp(&b.kind))
+    });
+    kept
 }
 
 /// どの場面を流したか
@@ -1206,6 +1477,134 @@ mod tests {
         assert_eq!(regressed_cases(&findings), BTreeSet::from(["b"]));
     }
 
+    /// 判定を作るための小さな助け（テストの中だけ）
+    fn judged(case: &str, metric: &str, verdict: Verdict) -> Finding {
+        Finding {
+            case: case.to_string(),
+            metric: metric.to_string(),
+            kind: table::Kind::Time,
+            verdict,
+            baseline: None,
+            now: None,
+        }
+    }
+
+    /// 建て直して確かめるのは、戻りが残っていて、基準が別の commit のときだけ
+    #[test]
+    fn the_baseline_commit_is_rebuilt_only_when_a_regression_is_left() {
+        let regressed = [
+            judged("a", "open", Verdict::Same),
+            judged("b", "open", Verdict::Regression),
+        ];
+        assert_eq!(
+            to_confirm(&regressed, "abc1234", "def5678"),
+            BTreeSet::from(["b".to_string()])
+        );
+        // 戻りがない
+        let calm = [judged("a", "open", Verdict::Suspect(Vec::new()))];
+        assert!(to_confirm(&calm, "abc1234", "def5678").is_empty());
+        // 基準が今と同じ commit（建てても同じものを測る）
+        assert!(to_confirm(&regressed, "abc1234", "abc1234").is_empty());
+        // 基準の commit が分からない
+        assert!(to_confirm(&regressed, "-", "def5678").is_empty());
+    }
+
+    /// 落ち着いた数と残った数は、表と比べた戻りから、建て直して比べても残った戻りを引いたもの
+    #[test]
+    fn the_rebuilt_judgement_counts_what_settled_and_what_stayed() {
+        let cases = BTreeSet::from(["b".to_string()]);
+        let against_table = [
+            judged("a", "open", Verdict::Regression),
+            judged("b", "open", Verdict::Regression),
+            judged("b", "save", Verdict::Regression),
+            judged("b", "rss_peak", Verdict::Regression),
+        ];
+        let against_rebuilt = [
+            judged("b", "open", Verdict::Same),
+            judged("b", "save", Verdict::Regression),
+            judged("b", "rss_peak", Verdict::Faster),
+        ];
+        // 場面 `a` の戻りは数えない（建て直して比べていないので）
+        assert_eq!(
+            settled_and_kept(&against_table, &against_rebuilt, &cases),
+            (2, 1)
+        );
+        // 全部残れば、落ち着いた数は 0
+        let all_kept = [
+            judged("b", "open", Verdict::Regression),
+            judged("b", "save", Verdict::Regression),
+            judged("b", "rss_peak", Verdict::Regression),
+        ];
+        assert_eq!(settled_and_kept(&against_table, &all_kept, &cases), (0, 3));
+    }
+
+    /// 建て直した基準の判定で、その場面の行だけが置き換わる（ほかの場面はそのまま）
+    #[test]
+    fn rejudged_cases_replace_only_their_own_rows() {
+        let findings = vec![
+            judged("a", "open", Verdict::Same),
+            judged("b", "open", Verdict::Regression),
+            judged("b", "save", Verdict::Regression),
+            judged("c", "open", Verdict::Faster),
+        ];
+        let fresh = vec![
+            judged("b", "open", Verdict::Same),
+            judged("b", "save", Verdict::Regression),
+        ];
+        let cases = BTreeSet::from(["b".to_string()]);
+        let after = replace_cases(findings, fresh, &cases);
+        let shown: Vec<(&str, &str, &Verdict)> = after
+            .iter()
+            .map(|finding| {
+                (
+                    finding.case.as_str(),
+                    finding.metric.as_str(),
+                    &finding.verdict,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("a", "open", &Verdict::Same),
+                ("b", "open", &Verdict::Same),
+                ("b", "save", &Verdict::Regression),
+                ("c", "open", &Verdict::Faster),
+            ]
+        );
+    }
+
+    /// 場面を絞った表は、その場面の行だけを持つ（頭はそのまま）
+    #[test]
+    fn a_table_can_be_narrowed_to_some_cases() {
+        let row = |case: &str, metric: &str| table::Row {
+            case: case.to_string(),
+            metric: metric.to_string(),
+            kind: table::Kind::Time,
+            stats: table::Stats {
+                median: 10,
+                min: 10,
+                max: 10,
+                n: 1,
+            },
+            noisy: false,
+        };
+        let table = Table {
+            header: header_for_test(),
+            rows: vec![row("a", "open"), row("b", "open"), row("b", "save")],
+        };
+        let narrowed = only_cases(&table, &BTreeSet::from(["b".to_string()]));
+        assert_eq!(narrowed.header, table.header);
+        assert_eq!(
+            narrowed
+                .rows
+                .iter()
+                .map(|row| (row.case.as_str(), row.metric.as_str()))
+                .collect::<Vec<_>>(),
+            [("b", "open"), ("b", "save")]
+        );
+    }
+
     /// リポジトリの時間を測る場面は、全部読めて、測る場面として使える（区切りがある・作る入力の名前が読める）。
     /// 名前を渡さなければ、道具の確かめの場面は入らない
     #[test]
@@ -1268,6 +1667,9 @@ mod tests {
             os: "linux".to_string(),
             build: "release".to_string(),
             renderer: "-".to_string(),
+            kernel: "6.12.121".to_string(),
+            gpu: "-".to_string(),
+            rustc: "1.100.1".to_string(),
         }
     }
 

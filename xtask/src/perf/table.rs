@@ -7,6 +7,7 @@
 //!
 //! ```text
 //! # commit=<ID> date=<日付> runs=5 gen=v1 os=linux build=release renderer=<描画の名前。なければ ->
+//!   kernel=<カーネルの版> gpu=<GPU のドライバの版> rustc=<rustc の版>（どれも、読めなければ `-`）
 //! case      metric    kind  unit  median  min  max  n  noisy
 //! text-10m  open      time  us    …       …    …    5  0
 //! text-10m  rss_peak  mem   kib   …       …    …    5  0
@@ -227,6 +228,12 @@ pub struct Header {
     pub build: String,
     /// 描画の名前（違えば比べない）
     pub renderer: String,
+    /// カーネルの版（読めなければ `-`）
+    pub kernel: String,
+    /// GPU のドライバの版（読めなければ `-`）
+    pub gpu: String,
+    /// ビルドに使った rustc の版（読めなければ `-`）
+    pub rustc: String,
 }
 
 impl Header {
@@ -241,7 +248,7 @@ impl Header {
     }
 
     /// 文字列の項目（表での名前と値。書く順）
-    fn text_fields(&self) -> [(&'static str, &str); 6] {
+    fn text_fields(&self) -> [(&'static str, &str); 9] {
         [
             ("commit", &self.commit),
             ("date", &self.date),
@@ -249,7 +256,31 @@ impl Header {
             ("os", &self.os),
             ("build", &self.build),
             ("renderer", &self.renderer),
+            ("kernel", &self.kernel),
+            ("gpu", &self.gpu),
+            ("rustc", &self.rustc),
         ]
+    }
+
+    /// 測ったときの環境（表での名前と値）。**比べられるかは決めない**: 違っても比べて、戻りが残ったら
+    /// 基準の commit を建て直して確かめる（[`Rebuilt`]）。ここは「あとで見て違いが分かる」ためと、
+    /// 1 枚に 1 行添えるためにある
+    fn environment(&self) -> [(&'static str, &str); 3] {
+        [
+            ("kernel", &self.kernel),
+            ("gpu", &self.gpu),
+            ("rustc", &self.rustc),
+        ]
+    }
+
+    /// 2 つの表の環境の違い（表での名前・基準の値・今の値）。同じなら空
+    fn environment_changes(&self, now: &Self) -> Vec<(&'static str, String, String)> {
+        self.environment()
+            .into_iter()
+            .zip(now.environment())
+            .filter(|((_, old), (_, new))| old != new)
+            .map(|((key, old), (_, new))| (key, old.to_string(), new.to_string()))
+            .collect()
     }
 }
 
@@ -456,6 +487,12 @@ fn parse_header(line: &str) -> Result<Header, Problem> {
             Err(Problem::HeaderValue(key))
         }
     };
+    // 環境の版（2026-12-11 に足した）は、無ければ `-`。それより前に取った表も読めるようにする
+    let optional = |key: &'static str| match values.get(key) {
+        None => Ok("-".to_string()),
+        Some(value) if is_header_value(value) => Ok((*value).to_string()),
+        Some(_) => Err(Problem::HeaderValue(key)),
+    };
     let runs = get("runs")?;
     Ok(Header {
         commit: get("commit")?,
@@ -465,11 +502,16 @@ fn parse_header(line: &str) -> Result<Header, Problem> {
         os: get("os")?,
         build: get("build")?,
         renderer: get("renderer")?,
+        kernel: optional("kernel")?,
+        gpu: optional("gpu")?,
+        rustc: optional("rustc")?,
     })
 }
 
 /// 頭の行の名前（これ以外は読み取りの失敗）
-const HEADER_KEYS: [&str; 7] = ["commit", "date", "runs", "gen", "os", "build", "renderer"];
+const HEADER_KEYS: [&str; 10] = [
+    "commit", "date", "runs", "gen", "os", "build", "renderer", "kernel", "gpu", "rustc",
+];
 
 /// 値の 1 行を読む
 fn parse_row(line: &str) -> Result<Row, Problem> {
@@ -564,16 +606,22 @@ pub struct Thresholds {
 }
 
 impl Default for Thresholds {
-    /// 時間は 1.25 倍以上かつ 10 ms 以上、メモリーは 1.10 倍以上かつ 20 MiB 以上
+    /// 時間は 1.15 倍以上かつ 10 ms 以上、メモリーは 1.05 倍以上かつ 5 MiB 以上
+    ///
+    /// 2026-12-11 に、測ったばらつきに合わせて締めた（前は 1.25 倍・10 ms／1.10 倍・20 MiB）。同じ binary を
+    /// 5 回流した幅（`(max-min)/median`）は、時間が中央値 3.2 %・9 割の行で 11.2 %、**メモリーは 0.1 %・
+    /// 9 割で 2.9 %** だった。環境の違いは比で消える（[`mod@crate::perf`] の前置き「基準 commit を建て直して確かめる」）ので、
+    /// 環境のずれ（カーネルの更新でメモリーが一律 +13 % など）を飲み込むための余裕を、ここに持たせなくてよい。
+    /// 時間を 1.10 まで締めないのは、幅の広い 1 割の行が空騒ぎになるため。
     fn default() -> Self {
         Self {
             time: Limit {
-                ratio_percent: 125,
+                ratio_percent: 115,
                 floor: 10_000,
             },
             mem: Limit {
-                ratio_percent: 110,
-                floor: 20 * 1024,
+                ratio_percent: 105,
+                floor: 5 * 1024,
             },
         }
     }
@@ -903,8 +951,27 @@ pub struct Report<'a> {
     pub rounds: &'a [Round],
     /// 場面ごとの、遅い手順のログの行の数（判定しない）
     pub slow: &'a [(String, u64)],
+    /// 基準 commit を建て直して確かめたなら、その跡（[`Rebuilt`]）
+    pub rebuilt: Option<&'a Rebuilt>,
     /// 全体でかかった秒
     pub elapsed_secs: u64,
+}
+
+/// 基準 commit を建て直して確かめた結果（1 枚に書く）
+///
+/// 絶対値の表は、カーネル・ドライバ・rustc が変われば比べる土台にならない（2026-12-11 に、カーネルの更新だけで
+/// メモリーが一律 +13 % ずれ、戻り 10 件に見えた）。そこで**戻りが残った場面だけ**、基準の表を取った commit を
+/// その場で建てて同じ条件で測り、同じ実行の中の比で決め直す。ここはその跡を残す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rebuilt {
+    /// 建て直した commit（基準の表の頭にあったもの）
+    pub commit: String,
+    /// 測り直した場面
+    pub cases: Vec<String>,
+    /// 表と比べると戻りだったが、建て直した基準と比べたら戻りでなくなった値の数（＝環境の違いだった）
+    pub settled: usize,
+    /// 建て直した基準と比べても戻りだった値の数
+    pub kept: usize,
 }
 
 /// 表のセルに書けるようにする（`|` を逃がし、改行を空白に）
@@ -948,9 +1015,50 @@ impl Report<'_> {
             "\nmachine table: {}   commit: {}   baseline: {baseline}",
             self.table_name, self.now.header.commit
         );
+        self.render_environment(&mut out);
+        self.render_rebuilt(&mut out);
         self.render_findings(&mut out);
         self.render_runs(&mut out);
         out
+    }
+
+    /// 環境（カーネル・GPU のドライバ・rustc）が基準と変わっていたら 1 行添える。
+    /// 比べるのをやめはしない（戻りが残れば、基準の commit を建て直して確かめる）
+    fn render_environment(&self, out: &mut String) {
+        let Some(baseline) = self.baseline else {
+            return;
+        };
+        let changes = baseline.header.environment_changes(&self.now.header);
+        if changes.is_empty() {
+            return;
+        }
+        let shown = changes
+            .iter()
+            .map(|(key, old, new)| format!("{key} {old} -> {new}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "environment changed since the baseline: {shown}");
+    }
+
+    /// 基準 commit を建て直して確かめたときの節（比べた場面と、判定が変わった数）
+    fn render_rebuilt(&self, out: &mut String) {
+        let Some(rebuilt) = self.rebuilt else { return };
+        let cases = rebuilt
+            .cases
+            .iter()
+            .map(|case| format!("`{case}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            out,
+            "\nrebuilt baseline commit {} and measured these cases again in this run: {cases}",
+            rebuilt.commit
+        );
+        let _ = writeln!(
+            out,
+            "({} settled as the environment, {} still a regression; those rows are judged against the rebuilt baseline, not the stored table)",
+            rebuilt.settled, rebuilt.kept
+        );
     }
 
     /// 比べた結果の節（戻り・疑い・速くなった・新しい／消えた）
@@ -1146,6 +1254,9 @@ mod tests {
             os: "linux".to_string(),
             build: "release".to_string(),
             renderer: "-".to_string(),
+            kernel: "6.12.121".to_string(),
+            gpu: "-".to_string(),
+            rustc: "1.100.1".to_string(),
         }
     }
 
@@ -1220,17 +1331,17 @@ mod tests {
 
     // ---- 判定の境目 ----
 
-    /// 倍率の境目: ちょうど 1.25 倍は戻り、わずかに足りなければ変わらず
+    /// 倍率の境目: ちょうど 1.15 倍は戻り、わずかに足りなければ変わらず
     #[test]
     fn a_time_at_exactly_the_ratio_is_a_regression_and_just_under_is_not() {
-        assert_eq!(time(100_000, 125_000), Verdict::Regression);
-        assert_eq!(time(100_000, 124_999), Verdict::Same);
+        assert_eq!(time(100_000, 115_000), Verdict::Regression);
+        assert_eq!(time(100_000, 114_999), Verdict::Same);
     }
 
     /// 量の境目: ちょうど 10 ms の増えは戻り、9.999 ms は（倍率を満たしても）変わらず
     #[test]
     fn a_time_at_exactly_the_floor_is_a_regression_and_just_under_is_not() {
-        assert_eq!(time(40_000, 50_000), Verdict::Regression);
+        assert_eq!(time(60_000, 70_000), Verdict::Regression);
         assert_eq!(time(30_000, 39_999), Verdict::Same);
     }
 
@@ -1238,7 +1349,7 @@ mod tests {
     #[test]
     fn only_the_ratio_or_only_the_amount_is_not_a_regression() {
         assert_eq!(time(2_000, 4_000), Verdict::Same);
-        assert_eq!(time(1_000_000, 1_200_000), Verdict::Same);
+        assert_eq!(time(1_000_000, 1_100_000), Verdict::Same);
     }
 
     /// 幅が重なれば疑い。今の最小が基準の最大とちょうど同じでも重なる。1 でも上なら戻り
@@ -1296,13 +1407,14 @@ mod tests {
         );
     }
 
-    /// 速くなった: ちょうど 0.80 倍は速くなった。わずかに足りない・量が足りない・幅が重なるものは変わらず
+    /// 速くなった: ちょうど 1/1.15 倍（基準が今の 1.15 倍）は速くなった。わずかに足りない・量が足りない・
+    /// 幅が重なるものは変わらず
     #[test]
     fn faster_has_the_mirrored_boundaries() {
-        assert_eq!(time(125_000, 100_000), Verdict::Faster);
-        assert_eq!(time(125_000, 100_001), Verdict::Same);
+        assert_eq!(time(115_000, 100_000), Verdict::Faster);
+        assert_eq!(time(114_999, 100_000), Verdict::Same);
         assert_eq!(time(39_999, 30_000), Verdict::Same);
-        let baseline = stats(125_000, 110_000, 130_000);
+        let baseline = stats(115_000, 110_000, 130_000);
         assert_eq!(
             verdict_of(Kind::Time, baseline, stats(100_000, 99_000, 110_000)),
             Verdict::Same
@@ -1326,16 +1438,20 @@ mod tests {
         assert_eq!(findings[0].ratio(), "-");
     }
 
-    /// メモリーの境目: 1.10 倍以上かつ 20 MiB（20480 KiB）以上
+    /// メモリーの境目: 1.05 倍以上かつ 5 MiB（5120 KiB）以上
     #[test]
     fn memory_has_its_own_boundaries() {
-        assert_eq!(mem(1_000_000, 1_100_000), Verdict::Regression);
-        assert_eq!(mem(1_000_000, 1_099_999), Verdict::Same);
-        assert_eq!(mem(100_000, 120_480), Verdict::Regression);
-        assert_eq!(mem(100_000, 120_479), Verdict::Same);
-        assert_eq!(mem(1_100_000, 1_000_000), Verdict::Faster);
-        // 時間なら戻りになる倍率でも、メモリーの床（20 MiB）に届かなければ変わらず
-        assert_eq!(mem(40_000, 50_000), Verdict::Same);
+        assert_eq!(mem(1_000_000, 1_050_000), Verdict::Regression);
+        assert_eq!(mem(1_000_000, 1_049_999), Verdict::Same);
+        assert_eq!(mem(100_000, 105_120), Verdict::Regression);
+        assert_eq!(mem(100_000, 105_119), Verdict::Same);
+        assert_eq!(mem(1_050_000, 1_000_000), Verdict::Faster);
+        // 倍率を満たしても、メモリーの床（5 MiB = 5120 KiB）に届かなければ変わらず
+        assert_eq!(mem(40_000, 45_119), Verdict::Same);
+        assert_eq!(mem(40_000, 45_120), Verdict::Regression);
+        // 12-11 に実際にあった、カーネルの更新だけで増えた分（252,720 → 306,196 KiB = 1.21 倍）は、
+        // 表と比べるかぎり戻りに見える（だから基準 commit を建て直して比で確かめる）
+        assert_eq!(mem(252_720, 306_196), Verdict::Regression);
     }
 
     /// 基準にない値は「新しい」、今にない値は「消えた」（どちらも戻りに数えない）
@@ -1704,6 +1820,111 @@ mod tests {
         assert_eq!(Table::parse(&empty.render().unwrap()).unwrap(), empty);
     }
 
+    /// 環境の版は、無い表でも読める（2026-12-11 より前に取った表）。あっても比べるのはやめない
+    #[test]
+    fn the_environment_is_optional_when_reading_an_older_table() {
+        let old_shape = "# commit=abc1234 date=2000-01-02 runs=5 gen=v1 os=linux build=release renderer=-\n\
+             case\tmetric\tkind\tunit\tmedian\tmin\tmax\tn\tnoisy\n\
+             text\topen\ttime\tus\t100000\t98000\t104000\t5\t0\n";
+        let table = Table::parse(old_shape).unwrap();
+        assert_eq!(
+            (
+                table.header.kernel.as_str(),
+                table.header.gpu.as_str(),
+                table.header.rustc.as_str()
+            ),
+            ("-", "-", "-")
+        );
+        // 環境が違っても「比べられない」にはしない（戻りが残れば、基準の commit を建て直して確かめる）
+        let mut now = table.clone();
+        now.header.kernel = "6.12.121".to_string();
+        assert!(compare(&table, &now, &Thresholds::default()).is_ok());
+    }
+
+    /// 環境が基準と変わっていたら、1 枚に 1 行添える
+    #[test]
+    fn a_changed_environment_is_said_in_the_report() {
+        let baseline = table(vec![row("text", "open", Kind::Time, flat(100_000))]);
+        let mut now = baseline.clone();
+        now.header.kernel = "6.12.107".to_string();
+        now.header.gpu = "595.45.04".to_string();
+        let findings = compare(&baseline, &now, &Thresholds::default()).unwrap();
+        let report = Report {
+            table_name: "box-gpu",
+            now: &now,
+            baseline: Some(&baseline),
+            findings: &findings,
+            not_measured: &[],
+            rounds: &[],
+            slow: &[],
+            rebuilt: None,
+            elapsed_secs: 10,
+        }
+        .render();
+        assert!(
+            report.contains(
+                "environment changed since the baseline: kernel 6.12.121 -> 6.12.107, gpu - -> 595.45.04\n"
+            ),
+            "{report}"
+        );
+        // 同じ環境なら、その行は出ない
+        let same = compare(&baseline, &baseline, &Thresholds::default()).unwrap();
+        let quiet = Report {
+            now: &baseline,
+            findings: &same,
+            ..Report {
+                table_name: "box-gpu",
+                now: &now,
+                baseline: Some(&baseline),
+                findings: &findings,
+                not_measured: &[],
+                rounds: &[],
+                slow: &[],
+                rebuilt: None,
+                elapsed_secs: 10,
+            }
+        }
+        .render();
+        assert!(!quiet.contains("environment changed"), "{quiet}");
+    }
+
+    /// 建て直して確かめたら、1 枚にその跡を書く
+    #[test]
+    fn rebuilding_the_baseline_is_said_in_the_report() {
+        let baseline = table(vec![row("text", "open", Kind::Time, flat(100_000))]);
+        let findings = compare(&baseline, &baseline, &Thresholds::default()).unwrap();
+        let rebuilt = Rebuilt {
+            commit: "abc1234".to_string(),
+            cases: vec!["text".to_string(), "line".to_string()],
+            settled: 3,
+            kept: 1,
+        };
+        let report = Report {
+            table_name: "box-gpu",
+            now: &baseline,
+            baseline: Some(&baseline),
+            findings: &findings,
+            not_measured: &[],
+            rounds: &[],
+            slow: &[],
+            rebuilt: Some(&rebuilt),
+            elapsed_secs: 10,
+        }
+        .render();
+        assert!(
+            report.contains(
+                "rebuilt baseline commit abc1234 and measured these cases again in this run: `text`, `line`"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "\n(3 settled as the environment, 1 still a regression; those rows are judged against the rebuilt baseline, not the stored table)\n"
+            ),
+            "{report}"
+        );
+    }
+
     /// 表の文の形（頭の行・列の名前の行・値の行）
     #[test]
     fn the_rendered_text_has_the_documented_shape() {
@@ -1717,7 +1938,8 @@ mod tests {
         ]);
         assert_eq!(
             table.render().unwrap(),
-            "# commit=abc1234 date=2000-01-02 runs=5 gen=v1 os=linux build=release renderer=-\n\
+            "# commit=abc1234 date=2000-01-02 runs=5 gen=v1 os=linux build=release renderer=- \
+             kernel=6.12.121 gpu=- rustc=1.100.1\n\
              case\tmetric\tkind\tunit\tmedian\tmin\tmax\tn\tnoisy\n\
              text\topen\ttime\tus\t100000\t98000\t104000\t5\t0\n\
              text\trss_peak\tmem\tkib\t500000\t500000\t500000\t5\t1\n\
@@ -2059,6 +2281,7 @@ mod tests {
                 },
             ],
             slow: &[("text".to_string(), 4)],
+            rebuilt: None,
             elapsed_secs: 564,
         };
         let expected = "\
@@ -2120,6 +2343,7 @@ run again with `--accept` to make these the baseline
             not_measured: &[],
             rounds: &[],
             slow: &[],
+            rebuilt: None,
             elapsed_secs: 30,
         };
         assert_eq!(

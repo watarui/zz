@@ -337,6 +337,12 @@ pub fn target_dir(root: &Path) -> PathBuf {
 
 /// 場面を流す入口の付いた zz を作り、バイナリの場所を返す
 pub fn build_zz(root: &Path, profile: Profile) -> Result<PathBuf, String> {
+    build_zz_in(root, profile, &target_dir(root))
+}
+
+/// 置き場を決めて建てる（基準の commit を建てるとき。今のビルドと置き場を分けないと、依存が違えば
+/// 互いに作り直しになり、同じ名前のバイナリを上書きし合う）
+pub fn build_zz_in(root: &Path, profile: Profile, target: &Path) -> Result<PathBuf, String> {
     let release: &[&str] = match profile {
         Profile::Debug => &[],
         Profile::Release => &["--release"],
@@ -345,12 +351,13 @@ pub fn build_zz(root: &Path, profile: Profile) -> Result<PathBuf, String> {
         .args(["build", "--package", "zz", "--features", "scene-player"])
         .args(release)
         .current_dir(root)
+        .env("CARGO_TARGET_DIR", target)
         .status()
         .map_err(|error| format!("cargo: {error}"))?;
     if !status.success() {
         return Err(format!("cargo build failed ({status})"));
     }
-    Ok(target_dir(root).join(profile.name()).join("zz"))
+    Ok(target.join(profile.name()).join("zz"))
 }
 
 /// 1 場面を流した結果
