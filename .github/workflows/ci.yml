@@ -7,8 +7,13 @@ name: CI
 # テストの実行の時間は、zz の ui_tests が大半で、その中でも `document_view::ui_tests` が半分を超える
 # （2026-12-11 の実測。テスト 1 本ごとの時間の合計で、全体の 56 %）。そこで 3 つに分ける:
 # `document_view::ui_tests` ／ ui_tests の残り ／ ui_tests 以外ぜんぶ。
-# **3 つを合わせるとワークスペースのテスト全部になる**（名前で選ぶ／名前で飛ばすを対にしてあるので、
-# モジュールの名前が変わっても、流れないテストは出ない。あとの組が遅くなるだけ）。
+# **3 つを合わせるとワークスペースのテスト全部になる**（選ぶ式と、その否定を対にしてあるので、モジュールの
+# 名前が変わっても、流れないテストは出ない。あとの組が遅くなるだけ。2026-12-11 の実測で 1026 + 702 + 3399 = 5127）。
+#
+# テストは `cargo nextest` で流す。落ちたテストを 2 回までやり直し、**やり直しで通ったものを `FLAKY` の行で
+# 教える**ので、揺れたテストを板に手で書かなくてよい（2026-12-11 の決め。名前は run の要約に出る）。
+# 最後まで落ちれば赤のまま。doc テストは nextest が流さないが、今は 0 本で、手元の検証一式（`cargo test`）が
+# 押す前に流している。
 #
 # 時間のかかる確認と、取るのを待たされる macOS は別のワークフローに分けている:
 # - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）とカバレッジ
@@ -83,13 +88,13 @@ jobs:
       matrix:
         include:
           - part: document-view
-            tests: -p zz document_view::ui_tests
+            tests: -p zz -E 'test(document_view::ui_tests)'
             saves: false
           - part: ui-rest
-            tests: -p zz ui_tests -- --skip document_view::ui_tests
+            tests: -p zz -E 'test(ui_tests) and not test(document_view::ui_tests)'
             saves: false
           - part: rest
-            tests: --workspace -- --skip ui_tests
+            tests: --workspace -E 'not test(ui_tests)'
             saves: true
     steps:
       - uses: actions/checkout@v7
@@ -100,4 +105,20 @@ jobs:
           # 保存するのは、ワークスペース全部をビルドする側（もう片方はその一部で足りる）
           shared-key: test
           save-if: ${{ matrix.saves }}
-      - run: nix develop --command cargo test --locked ${{ matrix.tests }}
+      - name: test
+        run: |
+          set -o pipefail
+          nix develop --command cargo nextest run --locked --retries 2 ${{ matrix.tests }} \
+            2>&1 | tee "$RUNNER_TEMP/test.log"
+      # やり直しで通ったテストの名前を run の要約に出す（`FLAKY 2/3 […] <クレート> <名前>` の行）。
+      # 落ちた run でも出したいので `always()`。1 つもなければ何も書かない
+      - name: flaky tests
+        if: always()
+        run: |
+          grep -E '^[[:space:]]*FLAKY' "$RUNNER_TEMP/test.log" > "$RUNNER_TEMP/flaky.txt" || exit 0
+          {
+            echo "### 揺れたテスト（${{ matrix.part }}。やり直しで通った）"
+            echo '```'
+            cat "$RUNNER_TEMP/flaky.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

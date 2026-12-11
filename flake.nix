@@ -139,6 +139,9 @@
             pkgs.pkg-config
             # テストがどの行を通っているかを測る（`cargo llvm-cov`。CI の夜の仕事と同じ道具）
             pkgs.cargo-llvm-cov
+            # テストを流す（CI と同じ道具）。落ちたテストを数回だけやり直し、やり直しで通ったものを
+            # `FLAKY` の行で教える = 揺れたテストを手で板に書かなくてよくなる
+            pkgs.cargo-nextest
             # zz が外界に出す口（`git`・`ps`）と、Linux の配布物（`cargo xtask dist` の `nix build`）。
             # 手元に何が入っているかに関わらず、devShell の中では同じものを使う
             pkgs.git
