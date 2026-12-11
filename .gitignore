@@ -1,9 +1,6 @@
 /target
 /result
-/.direnv
-/.envrc.local
-# ローカルだけの覚え書き（計画・環境など）
-/.private/
+# Claude Code の、その機械だけの覚え書き
 /CLAUDE.local.md
 # グローバルの gitignore で scripts を無視している環境のために打ち消す
 !/scripts/
