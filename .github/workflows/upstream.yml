@@ -1,0 +1,67 @@
+name: Upstream
+
+# 上流の新しい版が出ていないかを週 1 回見る。**出たらすぐ上げる**のが決まりなので（2026-12-11 の決定）、
+# 新しい版があればこの仕事は落ちる（赤が知らせ。GitHub は定期実行が落ちると持ち主に伝える）。
+#
+# 見るのは 2 つ:
+# - `gpui-kit`: zz が直に使う crate。`Cargo.toml` で版を固定しているので、その版と crates.io の最新を比べる
+# - `gpui`: GPUI は 2026-12-09 に Zed の本体から別リポジトリ（zed-industries/gpui）へ切り出され、crates.io に
+#   出るようになった。`gpui-kit` の中はまだ `gpui-pre`（固定版）なので、**`gpui-kit` が `gpui` に移る回が
+#   いちばん大きい乗り換えになる**。その回を見落とさないために、最新の `gpui-kit` の依存も見る
+#
+# nix も cargo も要らない（runner の curl と jq だけ。1 分かからない）。
+on:
+  schedule:
+    # 日曜 21:00 UTC = 月曜 06:00 JST
+    - cron: "0 21 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: compare the pinned gpui-kit with crates.io
+        run: |
+          set -euo pipefail
+          # crates.io は自動で叩く相手に名前を求める（個人を名乗らない）
+          agent="zz-upstream-check"
+          api="https://crates.io/api/v1/crates"
+          # Cargo.toml の `gpui-kit = { version = "=0.13.0", …` から、固定している版を読む
+          pinned=$(sed -nE 's/^gpui-kit = \{ version = "=([0-9.]+)".*/\1/p' Cargo.toml | head -1)
+          if [ -z "$pinned" ]; then
+            echo "Cargo.toml から gpui-kit の固定した版を読めなかった（書き方が変わった？）"
+            exit 1
+          fi
+          latest=$(curl -sSf -A "$agent" "$api/gpui-kit" | jq -r .crate.max_version)
+          gpui=$(curl -sSf -A "$agent" "$api/gpui" | jq -r .crate.max_version)
+          # 最新の gpui-kit が、切り出された gpui を使うようになったか（まだ gpui-pre なら no）
+          switched=$(curl -sSf -A "$agent" "$api/gpui-kit/$latest/dependencies" \
+            | jq -r '[.dependencies[].crate_id] | if index("gpui") then "yes" else "no" end')
+          {
+            echo "## 上流の版"
+            echo
+            echo "| crate | zz | crates.io |"
+            echo "| --- | --- | --- |"
+            echo "| gpui-kit | $pinned | $latest |"
+            echo "| gpui（切り出された本体） | 使っていない | $gpui |"
+            echo
+            echo "最新の gpui-kit が gpui に移ったか: **$switched**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          news=0
+          if [ "$pinned" != "$latest" ]; then
+            echo "gpui-kit の新しい版が出ている: $pinned → $latest（Cargo.toml の固定を書き換えて上げる）"
+            news=1
+          fi
+          if [ "$switched" = "yes" ]; then
+            echo "gpui-kit が gpui-pre から gpui に移った（いちばん大きい乗り換え。計画を立てる）"
+            news=1
+          fi
+          if [ "$news" = "0" ]; then
+            echo "新しい版はない（gpui-kit $pinned のまま）"
+          fi
+          exit "$news"
