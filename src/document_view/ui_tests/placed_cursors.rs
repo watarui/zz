@@ -9,8 +9,9 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::ModeKind;
 
 use super::{DocumentView, mode, open, open_in, text};
+use crate::actions::SelectNextOccurrence;
 use crate::host::memory::MemoryHost;
-use crate::test_support::{clipboard_key, input, keys, press, render, set_clipboard};
+use crate::test_support::{act, clipboard_key, input, keys, press, render, set_clipboard};
 
 /// 置いたカーソル（バイトオフセット）
 fn placed(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<usize> {
@@ -135,7 +136,8 @@ fn select_next_occurrence_removes_the_placed_cursors(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
         press(cx, "cmd-d");
     } else {
-        press(cx, "super-d");
+        // Linux の Insert モードの Ctrl-D は Vim の字下げを戻すキーなので、コマンドを直接送る
+        act(cx, SelectNextOccurrence);
     }
     assert_eq!(placed(&view, cx), Vec::<usize>::new());
     keys(cx, "<esc>gQ");

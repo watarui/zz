@@ -20,6 +20,7 @@ use super::super::DocumentView;
 use super::super::editor::TextChange;
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::{TABLE, message, open, selected, table, text, text_cursor, without_vim};
+use crate::actions::SelectNextOccurrence;
 use crate::rope_text::RopeText;
 use crate::test_support::{act, click, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -608,14 +609,14 @@ fn typing_at_many_cursors(cx: &mut TestAppContext) {
 fn typing_at_many_cursors_in_insert_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "foo bar foo\n", |_| {});
     keys(cx, "i");
-    // Linux の Insert モードの Ctrl-D は Vim の字下げを戻すキーなので、Super-D で選ぶ（`multi_cursor.rs` と同じ）
-    let select_next = if cfg!(target_os = "macos") {
-        primary("d")
-    } else {
-        "super-d".to_string()
-    };
-    press(cx, &select_next);
-    press(cx, &select_next);
+    // Linux の Insert モードの Ctrl-D は Vim の字下げを戻すキーなので、コマンドを直接送る（`multi_cursor.rs` と同じ）
+    for _ in 0..2 {
+        if cfg!(target_os = "macos") {
+            press(cx, &primary("d"));
+        } else {
+            act(cx, SelectNextOccurrence);
+        }
+    }
     keys(cx, "x<tab><bs><esc>");
     undoes_in_steps(
         &view,

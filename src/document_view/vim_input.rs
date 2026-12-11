@@ -141,13 +141,13 @@ enum KeyRoute {
     Vim(KeyInput),
 }
 
-/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl。Linux では Super でも受ける。`shortcuts` の
-/// `PrimaryOrSuper` と同じ）。表のキーの書き方の `Primary` も、本文の横取りではこれで読む（[`HistoryKey::Primary`]）
+/// アプリのショートカットの修飾キーか（macOS は Cmd、Linux は Ctrl）。表のキーの書き方の `Primary` も、本文の
+/// 横取りではこれで読む（[`HistoryKey::Primary`]）
 fn is_primary(modifiers: gpui_kit::Modifiers) -> bool {
     if cfg!(target_os = "macos") {
         modifiers.platform
     } else {
-        modifiers.control || modifiers.platform
+        modifiers.control
     }
 }
 
@@ -167,9 +167,8 @@ struct HistoryKeys {
 /// 横取りするキー 1 つ
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HistoryKey {
-    /// 表の既定のキー（書き方 `Primary` `PrimaryOrSuper`）: アプリのショートカットの修飾キー（[`is_primary`]。
-    /// Linux では Ctrl か Super）があり、Shift・Alt とキーの名前が書いたとおり。Linux の Super は、表の行が
-    /// `Primary`（表表示と入力欄では Ctrl だけ）でも受ける
+    /// 表の既定のキー（書き方 `Primary`）: アプリのショートカットの修飾キー（[`is_primary`]）があり、Shift・Alt と
+    /// キーの名前が書いたとおり
     Primary(Keystroke),
     /// 設定で割り当て直したキー: 修飾キーもキーの名前も書いたとおり
     Exact(Keystroke),
@@ -181,9 +180,7 @@ impl HistoryKey {
     /// テストの `every_key_of_the_undo_and_redo_rows_is_intercepted` が落ちる）
     fn of_default(keys: KeyNotation) -> Option<Self> {
         match keys {
-            KeyNotation::Primary(keys) | KeyNotation::PrimaryOrSuper(keys) => {
-                Keystroke::parse(keys).ok().map(Self::Primary)
-            }
+            KeyNotation::Primary(keys) => Keystroke::parse(keys).ok().map(Self::Primary),
             KeyNotation::Exact(_)
             | KeyNotation::ViewToggle(_)
             | KeyNotation::PerOs { .. }
@@ -768,7 +765,7 @@ mod tests {
     /// （エディタコンポーネントの割り当てに任せない。Linux の Ctrl-Shift-Z も、Insert モードや Vim なしでやり直す）
     #[test]
     fn undo_and_redo_shortcuts_go_to_the_history_in_every_mode() {
-        // アプリのショートカットの修飾キー（Linux は Ctrl。Super でも受ける）
+        // アプリのショートカットの修飾キー（Linux は Ctrl）
         let undo = if cfg!(target_os = "macos") {
             "cmd-z"
         } else {
@@ -789,8 +786,6 @@ mod tests {
         for mode in modes {
             assert_eq!(routed(undo, mode, false), KeyRoute::Undo, "{mode:?}");
             assert_eq!(routed(redo, mode, true), KeyRoute::Redo, "{mode:?}");
-            assert_eq!(routed("cmd-z", mode, true), KeyRoute::Undo, "{mode:?}");
-            assert_eq!(routed("cmd-shift-z", mode, false), KeyRoute::Redo);
         }
     }
 

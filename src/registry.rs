@@ -81,23 +81,19 @@ use zz_core::vim::keymap::{Leader, LeaderCommand};
 use zz_core::vim::{self, VimOption};
 
 // 表を短く書くため、キーの書き方と、タブの右クリックメニューでの見せ方の名前をそのまま使う
-use KeyNotation::{Exact, Linux, MacOs, PerOs, Primary, PrimaryOrSuper, ViewToggle};
+use KeyNotation::{Exact, Linux, MacOs, PerOs, Primary, ViewToggle};
 use TabMenuState::{CheckedWhenPinned, DisabledWhenPinned, DisabledWithoutPath, Plain};
 
 /// キーの書き方（OS に依らない）。その OS のキーにするのは `shortcuts`。
 ///
-/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`KeyNotation::Primary`]）。Linux で Cmd キーを
-/// Ctrl 系に割り当て直して使う環境のため、Super でも受け（[`KeyNotation::PrimaryOrSuper`]）、コピー / ペースト / カットは
-/// `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
+/// ショートカットは macOS では Cmd、Linux では Ctrl を基本にする（[`KeyNotation::Primary`]）。Linux のコピー /
+/// ペースト / カットは `Ctrl-Insert` / `Shift-Insert` / `Shift-Delete` でも受ける。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyNotation {
     /// どの OS でもこのキー
     Exact(&'static str),
     /// macOS では Cmd、Linux では Ctrl を付ける
     Primary(&'static str),
-    /// [`KeyNotation::Primary`] に加えて、Linux では Super（Cmd キー）でも受ける
-    /// （Cmd を Ctrl 系に変換する設定でも、変換しないキーは Super のまま届くため）
-    PrimaryOrSuper(&'static str),
     /// 表示の切り替えに使う修飾キー（macOS は Ctrl-Cmd、Linux は Ctrl-Alt）を付ける
     ViewToggle(&'static str),
     /// macOS と Linux で違うキー
@@ -779,10 +775,10 @@ pub fn commands() -> Vec<CommandRow> {
     vec![
         // MARK: アプリとタブ
         command(CommandId::Quit, Quit)
-            .key(PrimaryOrSuper("q"))
+            .key(Primary("q"))
             .menu(MenuGroup::AppQuit, zz_core::text!("Quit zz")),
         command(CommandId::NewTab, NewTab)
-            .key(PrimaryOrSuper("t"))
+            .key(Primary("t"))
             .palette(
                 PaletteGroup::Workspace,
                 "workspace: new tab",
@@ -791,7 +787,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("New Tab")),
         command(CommandId::OpenFile, OpenFile)
-            .key(PrimaryOrSuper("o"))
+            .key(Primary("o"))
             .palette(
                 PaletteGroup::Workspace,
                 "workspace: open file",
@@ -800,7 +796,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::FileOpen, zz_core::text!("Open…")),
         command(CommandId::ToggleCommandPalette, ToggleCommandPalette)
-            .key(PrimaryOrSuper("shift-p"))
+            .key(Primary("shift-p"))
             .menu(MenuGroup::ViewPickers, zz_core::text!("Command Palette"))
             .body_menu(
                 BodyMenuGroup::Palette,
@@ -813,7 +809,7 @@ pub fn commands() -> Vec<CommandRow> {
                 TableMenuState::Plain,
             ),
         command(CommandId::GoToFile, GoToFile)
-            .key(PrimaryOrSuper("p"))
+            .key(Primary("p"))
             .palette(
                 PaletteGroup::Workspace,
                 "palette: go to file",
@@ -844,7 +840,7 @@ pub fn commands() -> Vec<CommandRow> {
             &["welcome first run language keys vim theme initial"],
         ),
         command(CommandId::OpenSettings, OpenSettings)
-            .key(PrimaryOrSuper(","))
+            .key(Primary(","))
             .palette(
                 PaletteGroup::Workspace,
                 "zz: open settings",
@@ -923,7 +919,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::AppSettings, zz_core::text!("Open Syntax Folder")),
         command(CommandId::CloseTab, CloseTab)
-            .key(PrimaryOrSuper("w"))
+            .key(Primary("w"))
             .palette(
                 PaletteGroup::Workspace,
                 "tab: close",
@@ -966,7 +962,7 @@ pub fn commands() -> Vec<CommandRow> {
                 Plain,
             ),
         command(CommandId::ReopenClosedTab, ReopenClosedTab)
-            .key(PrimaryOrSuper("shift-t"))
+            .key(Primary("shift-t"))
             .palette(
                 PaletteGroup::Workspace,
                 "tab: reopen closed",
@@ -980,7 +976,7 @@ pub fn commands() -> Vec<CommandRow> {
                 Plain,
             ),
         command(CommandId::NextTab, NextTab)
-            .key(PrimaryOrSuper("shift-]"))
+            .key(Primary("shift-]"))
             .key(Exact("ctrl-tab"))
             .palette(
                 PaletteGroup::Workspace,
@@ -990,7 +986,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::TabMove, zz_core::text!("Next Tab")),
         command(CommandId::PreviousTab, PreviousTab)
-            .key(PrimaryOrSuper("shift-["))
+            .key(Primary("shift-["))
             .key(Exact("ctrl-shift-tab"))
             .palette(
                 PaletteGroup::Workspace,
@@ -1000,38 +996,38 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::TabMove, zz_core::text!("Previous Tab")),
         command(CommandId::SelectTab1, SelectTab1)
-            .key(PrimaryOrSuper("1"))
+            .key(Primary("1"))
             .about(zz_core::text!("Select Tab 1")),
         command(CommandId::SelectTab2, SelectTab2)
-            .key(PrimaryOrSuper("2"))
+            .key(Primary("2"))
             .about(zz_core::text!("Select Tab 2")),
         command(CommandId::SelectTab3, SelectTab3)
-            .key(PrimaryOrSuper("3"))
+            .key(Primary("3"))
             .about(zz_core::text!("Select Tab 3")),
         command(CommandId::SelectTab4, SelectTab4)
-            .key(PrimaryOrSuper("4"))
+            .key(Primary("4"))
             .about(zz_core::text!("Select Tab 4")),
         command(CommandId::SelectTab5, SelectTab5)
-            .key(PrimaryOrSuper("5"))
+            .key(Primary("5"))
             .about(zz_core::text!("Select Tab 5")),
         command(CommandId::SelectTab6, SelectTab6)
-            .key(PrimaryOrSuper("6"))
+            .key(Primary("6"))
             .about(zz_core::text!("Select Tab 6")),
         command(CommandId::SelectTab7, SelectTab7)
-            .key(PrimaryOrSuper("7"))
+            .key(Primary("7"))
             .about(zz_core::text!("Select Tab 7")),
         command(CommandId::SelectTab8, SelectTab8)
-            .key(PrimaryOrSuper("8"))
+            .key(Primary("8"))
             .about(zz_core::text!("Select Tab 8")),
         command(CommandId::SelectLastTab, SelectLastTab)
-            .key(PrimaryOrSuper("9"))
+            .key(Primary("9"))
             .about(zz_core::text!("Select Last Tab")),
         // ピン留めは VS Code の Cmd-K Shift-Enter のような 2 打鍵にしない（zz のショートカットはどれも 1 打鍵で、
         // 前置きのキーを作ると、そのキーだけのときに次のキーを待って遅れる）
         command(CommandId::TogglePin, TogglePin)
             .key_in_because(
                 GLOBAL,
-                PrimaryOrSuper("alt-p"),
+                Primary("alt-p"),
                 zz_core::text!(
                     "Not two strokes like VS Code's Cmd-K Shift-Enter: every zz shortcut is one stroke, so no key waits for a next one"
                 ),
@@ -1061,7 +1057,7 @@ pub fn commands() -> Vec<CommandRow> {
             .menu(MenuGroup::ViewToggles, zz_core::text!("Toggle Vim")),
         // MARK: ファイル
         command(CommandId::Save, Save)
-            .key(PrimaryOrSuper("s"))
+            .key(Primary("s"))
             .palette(
                 PaletteGroup::Document,
                 "file: save",
@@ -1070,7 +1066,7 @@ pub fn commands() -> Vec<CommandRow> {
             )
             .menu(MenuGroup::FileSave, zz_core::text!("Save")),
         command(CommandId::SaveAs, SaveAs)
-            .key(PrimaryOrSuper("shift-s"))
+            .key(Primary("shift-s"))
             .palette(
                 PaletteGroup::Document,
                 "file: save as",
@@ -1106,7 +1102,7 @@ pub fn commands() -> Vec<CommandRow> {
                 DisabledWithoutPath,
             ),
         command(CommandId::RevealInFileManager, RevealInFileManager)
-            .key(PrimaryOrSuper("alt-r"))
+            .key(Primary("alt-r"))
             .palette(
                 PaletteGroup::Document,
                 "file: reveal in file manager",
@@ -1117,7 +1113,7 @@ pub fn commands() -> Vec<CommandRow> {
             .tab_menu(TabMenuGroup::File, REVEAL_LABEL, DisabledWithoutPath),
         // MARK: 検索（エディタコンポーネントにも検索があるので、入力欄の中でもこちらを先に受ける）
         command(CommandId::OpenFind, OpenFind)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("f"))
+            .key_in(GLOBAL_AND_INPUT, Primary("f"))
             .palette(
                 PaletteGroup::Document,
                 "find: open",
@@ -1152,13 +1148,13 @@ pub fn commands() -> Vec<CommandRow> {
                 BodyMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::FindNext, FindNext)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("g"))
+            .key_in(GLOBAL_AND_INPUT, Primary("g"))
             .about(zz_core::text!("Find Next")),
         command(CommandId::FindPrevious, FindPrevious)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-g"))
+            .key_in(GLOBAL_AND_INPUT, Primary("shift-g"))
             .about(zz_core::text!("Find Previous")),
         command(CommandId::UseSelectionForFind, UseSelectionForFind)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("e"))
+            .key_in(GLOBAL_AND_INPUT, Primary("e"))
             .about(zz_core::text!("Use Selection for Find")),
         // 検索・置換バーの入力欄で、検索の欄と置換の欄の間をめぐる（欄は 2 つなので、Shift-Tab と同じくもう一方の欄へ）
         command(CommandId::FocusNextFindField, FocusNextFindField)
@@ -1278,7 +1274,7 @@ pub fn commands() -> Vec<CommandRow> {
                 BodyMenuState::Plain,
             ),
         command(CommandId::SelectNextOccurrence, SelectNextOccurrence)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("d"))
+            .key_in(GLOBAL_AND_INPUT, Primary("d"))
             .palette(
                 PaletteGroup::Document,
                 "edit: select next occurrence",
@@ -1499,7 +1495,7 @@ pub fn commands() -> Vec<CommandRow> {
             ),
         // 絞り込み（Cmd-Shift-F。Linux は Ctrl-Shift-F）
         command(CommandId::OpenFilter, OpenFilter)
-            .key_in(GLOBAL_AND_INPUT, PrimaryOrSuper("shift-f"))
+            .key_in(GLOBAL_AND_INPUT, Primary("shift-f"))
             .palette(
                 PaletteGroup::Table,
                 "table: filter rows",

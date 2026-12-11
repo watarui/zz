@@ -61,11 +61,7 @@ fn os_keys(keys: KeyNotation, os: Os) -> Vec<String> {
         (KeyNotation::Exact(key), _)
         | (KeyNotation::MacOs(key), Os::MacOs)
         | (KeyNotation::Linux(key), Os::Linux) => vec![key.to_string()],
-        (KeyNotation::Primary(key), _) | (KeyNotation::PrimaryOrSuper(key), Os::MacOs) => {
-            vec![primary(key)]
-        }
-        // Super を先にする（あとのものが表示に使われるので、パレットには Ctrl を出す）
-        (KeyNotation::PrimaryOrSuper(key), Os::Linux) => vec![format!("super-{key}"), primary(key)],
+        (KeyNotation::Primary(key), _) => vec![primary(key)],
         (KeyNotation::ViewToggle(key), Os::MacOs) => vec![format!("ctrl-cmd-{key}")],
         (KeyNotation::ViewToggle(key), Os::Linux) => vec![format!("ctrl-alt-{key}")],
         (KeyNotation::PerOs { macos, .. }, Os::MacOs) => vec![macos.to_string()],
@@ -343,19 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn linux_also_takes_super_and_shows_ctrl() {
-        assert_eq!(
-            os_keys(KeyNotation::PrimaryOrSuper("s"), Os::MacOs),
-            ["cmd-s"]
-        );
-        assert_eq!(
-            os_keys(KeyNotation::PrimaryOrSuper("shift-s"), Os::Linux),
-            ["super-shift-s", "ctrl-shift-s"],
-            "あとのもの（Ctrl）がパレットに出る"
-        );
-    }
-
-    #[test]
     fn toggles_use_ctrl_cmd_on_macos_and_ctrl_alt_on_linux() {
         assert_eq!(
             os_keys(KeyNotation::ViewToggle("v"), Os::MacOs),
@@ -395,7 +378,7 @@ mod tests {
         let save = find(CommandId::Save).expect("保存の行");
         assert_eq!(save.label, Some("Save"));
         assert_eq!(save.keys[0].macos, ["cmd-s"]);
-        assert_eq!(save.keys[0].linux, ["super-s", "ctrl-s"]);
+        assert_eq!(save.keys[0].linux, ["ctrl-s"]);
         assert_eq!(save.keys[0].scope, None);
         assert_eq!(save.keys[0].reason, None);
         // 理由と文脈の呼び名。macOS だけのキーは Linux では空。パレットにもメニューにもないコマンドは台帳での名前

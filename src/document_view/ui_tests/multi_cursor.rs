@@ -1,4 +1,4 @@
-//! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D、Vim の Insert モードでは Super-D）: 同じ文字列の選択を足していき、
+//! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D）: 同じ文字列の選択を足していき、
 //! 打つとまとめて書き換える。
 
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -13,12 +13,12 @@ fn select_next(cx: &mut VisualTestContext) {
 }
 
 /// Vim の Insert モードで次の同じ語を選ぶ。Linux の Ctrl-D は Vim の字下げを戻すキー（Linux 版の Vim と同じ）なので、
-/// Super-D で選ぶ（`registry` の `PrimaryOrSuper`）
+/// コマンドを直接送る（パレットから選ぶのと同じ）
 fn select_next_in_insert(cx: &mut VisualTestContext) {
     if cfg!(target_os = "macos") {
         select_next(cx);
     } else {
-        press(cx, "super-d");
+        act(cx, SelectNextOccurrence);
     }
 }
 
