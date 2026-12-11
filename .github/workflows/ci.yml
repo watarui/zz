@@ -2,8 +2,15 @@ name: CI
 
 # main への push・プルリクエスト・タグで動かす。手でも動かせる（`gh workflow run CI`）。
 # ここは「壊していないか」を数分で知るためのもの。**OS に依らない確認（書式・リント・doc・テスト）は Linux で見る**。
+#
+# 押すたびの待ちを短くするため、**リントとテストを別の job にして同時に流し、テストはさらに 2 つに分ける**。
+# zz のテストは 2221 本のうち 1702 本が ui_tests で、実行の時間もそこが 7 割（2026-12-11 の実測）。
+# ui_tests だけの job と、ワークスペースの残り全部の job に分けると、だいたい釣り合う。
+# この 2 つを合わせるとワークスペースのテスト全部になる（名前で選ぶ／名前で飛ばすを対にしてあるので、
+# ui_tests の名前が変わっても、流れないテストは出ない。残り全部の側が遅くなるだけ）。
+#
 # 時間のかかる確認と、取るのを待たされる macOS は別のワークフローに分けている:
-# - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）
+# - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）とカバレッジ
 # - nix-build.yml: Linux のパッケージ（`nix build`）。作り方に関わるファイルを変えたときとタグ
 # - release.yml:   macOS の配布物（`cargo xtask dist`）。作り方に関わるファイルを変えたときとタグ
 # - quality.yml:   ミューテーションテスト・依存の脆弱性（手動）
@@ -27,29 +34,63 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # CI では変数の中身まで見られる debuginfo は要らない。落ちた所の file:line は `line-tables-only` でも残る。
+  # target が小さくなるので、キャッシュの出し入れもリンクも速くなる（手元は変えない。デバッガで見るため）
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
-  # NixOS と同じ開発環境（flake の devShell）で、Linux でも clippy とテスト（画面を出さないテストを含む）が通るかを見る
-  linux:
+  # 書式・リント・doc。NixOS と同じ開発環境（flake の devShell）で、Linux でも通るかを見る。
+  # 書式も doc も OS に依らないので、こちらで見る（macOS の job は混み具合で step に入る前に止められることがある）
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
-      # 依存のビルド結果（target/ と ~/.cargo）を持ち越す。Cargo.lock と Rust の版が変わると使い分ける
+      # 依存のビルド結果（target/ と ~/.cargo）を持ち越す。Cargo.lock と Rust の版が変わると使い分ける。
+      # リントが作るのは check の成果物、テストが作るのは実行ファイル。混ぜると互いに作り直しになるので鍵を分ける
       - uses: Swatinem/rust-cache@v2
-      # 書式は OS に依らないので、こちらで見る（macOS の job は混み具合で step に入る前に止められることがある）
-      - run: nix develop --command cargo fmt --check
-      # --locked: Cargo.lock と食い違っていたら失敗させる（手元と同じ依存で確かめる）
-      - run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
-      # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る
-      - run: nix develop --command cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
-      # doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないか。
-      # これも OS に依らないので、押すたびに Linux で見る（macOS の job は夜に 1 回なので間に合わない）
-      - run: nix develop --command cargo doc --locked --no-deps --document-private-items
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: nix develop --command cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: nix develop --command cargo test --locked
+        with:
+          shared-key: lint
+      # `nix develop` は段ごとに入り直すので、1 つの段の中で続けて流す。
+      # どれで落ちたかは `-x` が出すコマンドで分かる。
+      # --locked: Cargo.lock と食い違っていたら失敗させる（手元と同じ依存で確かめる）。
+      # 場面を流す仕組み（`scene-player` の feature）は、ふつうのビルドには入らないので別に見る。
+      # doc は、doc コメントのリンク（[`型名`] など）が、名前を変えた・消した物を指したままになっていないかを見る
+      - name: fmt, clippy, doc
+        run: |
+          nix develop --command bash -euxo pipefail -c '
+            cargo fmt --check
+            cargo clippy --locked --all-targets -- -D warnings
+            cargo clippy --locked -p zz --features scene-player --all-targets -- -D warnings
+            export RUSTDOCFLAGS="-D warnings"
+            cargo doc --locked --no-deps --document-private-items
+            cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
+          '
+
+  # テスト（画面を出さないテストを含む）。重い ui_tests と、ワークスペースの残り全部に分けて同時に流す
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # 片方が落ちても、もう片方の結果は見たい
+      fail-fast: false
+      matrix:
+        include:
+          - part: ui
+            tests: -p zz ui_tests
+            saves: false
+          - part: rest
+            tests: --workspace -- --skip ui_tests
+            saves: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # 2 つは同じものをビルドするので、置き場は分け合う。
+          # 保存するのは、ワークスペース全部をビルドする側（もう片方はその一部で足りる）
+          shared-key: test
+          save-if: ${{ matrix.saves }}
+      - run: nix develop --command cargo test --locked ${{ matrix.tests }}
