@@ -1114,8 +1114,17 @@ fn confirm(ctx: &Confirm, findings: &mut Vec<Finding>) -> Result<Option<table::R
         &Thresholds::default(),
     )
     .map_err(|incomparable| incomparable.to_string())?;
-    let (settled, kept) = settled_and_kept(findings, &judged, &still);
-    *findings = replace_cases(std::mem::take(findings), judged, &still);
+    let before = std::mem::take(findings);
+    let missing = only_in_the_table(&before, &judged, &still);
+    if !missing.is_empty() {
+        println!(
+            "the rebuilt baseline has no value for {}: keeping the judgement against the table",
+            missing.join(", ")
+        );
+    }
+    let after = replace_cases(&before, judged, &still);
+    let (settled, kept) = settled_and_kept(&before, &after, &still);
+    *findings = after;
     Ok(Some(table::Rebuilt {
         commit,
         cases: still.into_iter().collect(),
@@ -1190,11 +1199,12 @@ fn build_baseline(
     shot::build_zz_in(base_root, profile, &base_root.join("target"))
 }
 
-/// 建て直して比べた結果の数（落ち着いた数、残った数）。
-/// 「落ち着いた」= 表と比べると戻りだったが、建て直した基準と比べたら戻りでなくなった値の数
+/// 建て直して確かめた結果の数（落ち着いた数、残った数）。
+/// 「落ち着いた」= 表と比べると戻りだったが、確かめたあとは戻りでなくなった値の数。
+/// 建て直した基準に値がなく表の判定を残したものは、戻りのまま「残った数」に入る
 fn settled_and_kept(
-    against_table: &[Finding],
-    against_rebuilt: &[Finding],
+    before: &[Finding],
+    after: &[Finding],
     cases: &BTreeSet<String>,
 ) -> (usize, usize) {
     let regressions = |findings: &[Finding]| {
@@ -1205,9 +1215,30 @@ fn settled_and_kept(
             })
             .count()
     };
-    let before = regressions(against_table);
-    let kept = regressions(against_rebuilt);
-    (before.saturating_sub(kept), kept)
+    let was = regressions(before);
+    let kept = regressions(after);
+    (was.saturating_sub(kept), kept)
+}
+
+/// 表と比べた判定はあるが、建て直した基準では比べられなかった値（`<場面> <値の名前>`）
+fn only_in_the_table(
+    before: &[Finding],
+    fresh: &[Finding],
+    cases: &BTreeSet<String>,
+) -> Vec<String> {
+    let decided: BTreeSet<(&str, &str)> = fresh
+        .iter()
+        .filter(|finding| finding.verdict != Verdict::New)
+        .map(|finding| (finding.case.as_str(), finding.metric.as_str()))
+        .collect();
+    before
+        .iter()
+        .filter(|finding| {
+            cases.contains(&finding.case)
+                && !decided.contains(&(finding.case.as_str(), finding.metric.as_str()))
+        })
+        .map(|finding| format!("{} {}", finding.case, finding.metric))
+        .collect()
 }
 
 /// `cases` の場面の行だけを取り出した表（頭はそのまま）
@@ -1225,15 +1256,30 @@ fn only_cases(table: &Table, cases: &BTreeSet<String>) -> Table {
 
 /// `cases` の場面の判定を `fresh` のものに差し替える（ほかの場面はそのまま。並びは場面・値の名前の順）
 fn replace_cases(
-    findings: Vec<Finding>,
+    findings: &[Finding],
     fresh: Vec<Finding>,
     cases: &BTreeSet<String>,
 ) -> Vec<Finding> {
-    let mut kept: Vec<Finding> = findings
-        .into_iter()
-        .filter(|finding| !cases.contains(&finding.case))
+    // 建て直した基準に値がないもの（`New`。場面や区切りの名前が変わった・古い binary が流せなかった）は、
+    // 比で言えることがないので**表と比べた判定を残す**（戻りを消さない側に倒す）
+    let decided: BTreeSet<(&str, &str)> = fresh
+        .iter()
+        .filter(|finding| finding.verdict != Verdict::New)
+        .map(|finding| (finding.case.as_str(), finding.metric.as_str()))
         .collect();
-    kept.extend(fresh);
+    let mut kept: Vec<Finding> = findings
+        .iter()
+        .filter(|finding| {
+            !cases.contains(&finding.case)
+                || !decided.contains(&(finding.case.as_str(), finding.metric.as_str()))
+        })
+        .cloned()
+        .collect();
+    kept.extend(
+        fresh
+            .into_iter()
+            .filter(|finding| finding.verdict != Verdict::New),
+    );
     kept.sort_by(|a, b| {
         a.case
             .cmp(&b.case)
@@ -1594,6 +1640,32 @@ mod tests {
         assert_eq!(stale_baselines(&dir, "def5678"), Vec::<PathBuf>::new());
     }
 
+    /// 建て直した基準に値がない値（`New`）は、表と比べた判定のまま残る（戻りを消さない）
+    #[test]
+    fn a_value_the_rebuilt_baseline_lacks_keeps_its_judgement() {
+        let cases = BTreeSet::from(["text".to_string()]);
+        let before = vec![
+            judged("text", "open", Verdict::Regression),
+            // 区切りの名前が変わった・古い binary が流せなかった値
+            judged("text", "vim.key", Verdict::Regression),
+        ];
+        let fresh = vec![
+            judged("text", "open", Verdict::Same),
+            judged("text", "vim.key", Verdict::New),
+        ];
+        assert_eq!(only_in_the_table(&before, &fresh, &cases), ["text vim.key"]);
+        let after = replace_cases(&before, fresh, &cases);
+        assert_eq!(
+            after
+                .iter()
+                .map(|finding| (finding.metric.as_str(), finding.verdict.clone()))
+                .collect::<Vec<_>>(),
+            [("open", Verdict::Same), ("vim.key", Verdict::Regression)]
+        );
+        // 残った戻り 1 件。落ち着いたのは 1 件
+        assert_eq!(settled_and_kept(&before, &after, &cases), (1, 1));
+    }
+
     /// 落ち着いた数と残った数は、表と比べた戻りから、建て直して比べても残った戻りを引いたもの
     #[test]
     fn the_rebuilt_judgement_counts_what_settled_and_what_stayed() {
@@ -1637,7 +1709,7 @@ mod tests {
             judged("b", "save", Verdict::Regression),
         ];
         let cases = BTreeSet::from(["b".to_string()]);
-        let after = replace_cases(findings, fresh, &cases);
+        let after = replace_cases(&findings, fresh, &cases);
         let shown: Vec<(&str, &str, &Verdict)> = after
             .iter()
             .map(|finding| {
