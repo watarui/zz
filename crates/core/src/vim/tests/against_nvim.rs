@@ -8,6 +8,8 @@
 //! ```sh
 //! cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! ZZ_VIM_CASES=5000 ZZ_VIM_SEED=7 cargo test -p zz-core against_nvim -- --ignored --nocapture
+//! # 筋を狙って流す（筋の名前は `FOCUS`）
+//! ZZ_VIM_FOCUS=comment cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! # 1 つだけ比べる（カーソルは `|`、行は `\n` で区切る）
 //! ZZ_VIM_TEXT='foo\nb|ar' ZZ_VIM_KEYS='dk' cargo test -p zz-core against_nvim -- --ignored --nocapture
 //! ```
@@ -77,7 +79,8 @@
 //!
 //! 保ちたい列（Neovim の `curswant`）は、Neovim と同じく見た目の列で数える（全角は 2、タブは `tabstop`）。
 //! `ZZ_VIM_WIDE=0` で全角の文字を使わない例だけを作る。`ZZ_VIM_EOL=1` なら、改行で終わるファイルとして比べる。
-//! `ZZ_VIM_FORMAT=1` なら、整形（`gq` `gw`）だけを、コメントの記号の多いテキストで比べる（[`format_case`]）。
+//! `ZZ_VIM_FOCUS=<筋>` なら、その筋に当たる形だけを作る（[`FOCUS`]。まだ直していない違いの別の形を探すとき。
+//! 整形だけを比べるのは `ZZ_VIM_FOCUS=format`）。
 //!
 //! コメントの付け外し（`gc` `gcc`、Visual の `gc`、オペレータのあとの `gc`）は、行のコメントの記号を `//` として
 //! 比べる（Neovim の `commentstring` は `// %s`。filetype は決めないので [`ZZ_DEFAULTS`] で）。行の頭には
@@ -803,7 +806,7 @@ fn case_on(
     }
 }
 
-/// 整形を比べるときの語（`ZZ_VIM_FORMAT=1`）。コメントの記号（Neovim の既定の `comments`）を多めに
+/// 整形を比べるときの語（`ZZ_VIM_FOCUS=format`）。コメントの記号（Neovim の既定の `comments`）を多めに
 const FORMAT_WORDS: &[&str] = &[
     "//",
     "#",
@@ -860,6 +863,200 @@ fn format_command(rng: &mut Rng) -> String {
     format!(":set tw={}<CR>{keys}:set tw=0<CR>", rng.below(25))
 }
 
+/// 例を 1 つ作る（[`case`] と筋ごとの作り手）
+type MakeCase = fn(&mut Rng) -> Case;
+
+/// 重点モード（`ZZ_VIM_FOCUS=<筋>`）の作り手
+///
+/// ふだんの作り手（[`case`]）は操作を広く混ぜるので、1 つの筋に当たる例は 1500 件に数十件しか出ない
+/// （`gc` は 88 件、`gq` は 55 件、`".` は 46 件）。筋が分かっているときは、**その形を必ず入れて作る**ほうが
+/// 速い。筋は [`UNFIXED_DIFFERENCES`] と同じ並び。`trailing-line` は `ZZ_VIM_EOL=1` と合わせて流す。
+///
+/// 作らないキーの決まり（モジュールの説明）はここでも守る: Insert の `<C-o>` のあとに `.` を付けない、
+/// 1 文字を待つキーのあとに Ctrl のキーを付けない。
+const FOCUS: &[(&str, MakeCase)] = &[
+    ("insert-ctrl-o", insert_ctrl_o_case),
+    ("undo-redo", undo_redo_case),
+    ("comment", comment_case),
+    ("jumps", jumps_case),
+    ("replace-erase", replace_erase_case),
+    ("format-undo", format_undo_case),
+    ("trailing-line", trailing_line_case),
+    // 整形だけ（前は `ZZ_VIM_FORMAT=1`）
+    ("format", format_case),
+];
+
+/// 筋 **`".` と Insert の `<C-o>`**: 入力の中で `<C-o>` を打ち、最後に挿入した文字（`".`）を貼る
+fn insert_ctrl_o_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(3)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut commands = vec![one_command(rng)];
+        // `".` を貼る（Insert の `<C-o>` のあとなので `.` は打たない）
+        if rng.chance(70) {
+            commands.push(format!(
+                "{}\".{}",
+                count(rng),
+                rng.pick(&["p", "P", "gp", "gP"])
+            ));
+        }
+        if rng.chance(40) {
+            commands.push(counted_motion(rng));
+        }
+        commands
+    })
+}
+
+/// 筋 **やり直しのあとのカーソル**: 何か変えてから `u` と `<C-r>` を打つ（マクロで変えることも）
+fn undo_redo_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(4)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let change = match rng.below(3) {
+            0 => operator_command(rng),
+            1 => visual_command(rng),
+            _ => macro_command(rng),
+        };
+        let mut commands = vec![change, history_command(rng)];
+        if rng.chance(50) {
+            commands.push(history_command(rng));
+        }
+        commands
+    })
+}
+
+/// 筋 **`gc`（コメントの付け外し）**: コメントの記号の多いテキストで、`gc` を必ず打つ
+fn comment_case(rng: &mut Rng) -> Case {
+    let mut lines = Vec::new();
+    for _ in 0..=rng.below(4) {
+        let words: Vec<&str> = (0..rng.below(4)).map(|_| rng.pick(WORDS)).collect();
+        // 半分はコメントの行（記号の数も変える）
+        let mark = if rng.chance(50) {
+            rng.pick(&["// ", "//", "// // ", "//// "])
+        } else {
+            ""
+        };
+        lines.push(format!("{}{mark}{}", rng.pick(INDENTS), words.join(" ")));
+    }
+    case_on(rng, lines, |rng| {
+        let mut commands = vec![comment_command(rng)];
+        // 繰り返す `.`（`gc` の繰り返しも比べる）
+        if rng.chance(25) {
+            commands.push(format!("{}.", rng.pick(&["", "j", "k", "w"])));
+        }
+        if rng.chance(50) {
+            commands.push(comment_command(rng));
+        }
+        if rng.chance(30) {
+            commands.push(history_command(rng));
+        }
+        commands
+    })
+}
+
+/// `gc` を打つキー（行・モーション・テキストオブジェクト・Visual・`gcgc`・繰り返す `.`）
+fn comment_command(rng: &mut Rng) -> String {
+    let register = register(rng);
+    match rng.below(5) {
+        0 => format!("{register}{}gcc", count(rng)),
+        1 => format!("{register}{}gc{}", count(rng), motion(rng)),
+        2 => format!("{register}gc{}", rng.pick(OBJECTS)),
+        3 => format!(
+            "{}{}gc",
+            rng.pick(&["v", "V", "<C-v>"]),
+            rng.pick(&["", "j", "k", "jj", "ip", "G", "w"])
+        ),
+        _ => format!("{register}gcgc"),
+    }
+}
+
+/// 筋 **Normal の `<C-o>` `<C-i>`（跳んだ所の記録）**: 何度か跳んでから、記録をたどる
+fn jumps_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(5)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut jumps = jump_command(rng);
+        // 記録をたどるキーを必ず 1 つ入れる（[`jump_command`] は跳ぶだけで終わることがある）
+        if !jumps.contains("<C-o>") && !jumps.contains("<C-i>") {
+            jumps += rng.pick(&["<C-o>", "<C-i>", "2<C-o>", "<C-o><C-i>"]);
+        }
+        let mut commands = vec![jumps];
+        // 跳んだあとに編集すると、記録の位置がずれる
+        if rng.chance(50) {
+            commands.push(operator_command(rng));
+            commands.push(jump_command(rng));
+        }
+        commands
+    })
+}
+
+/// 筋 **置換モードの `<BS>` `<C-w>` `<C-u>`**: 打つ前の文字に戻すキーを必ず入れる
+fn replace_erase_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(3)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let mut typed = String::new();
+        for _ in 0..=rng.below(4) {
+            typed += rng.pick(REPLACED);
+        }
+        // 打つ前の文字に戻すキーを必ず 1 つ入れる
+        typed += rng.pick(&["<BS>", "<C-w>", "<C-u>"]);
+        let mut commands = vec![format!("{}R{typed}<Esc>", count(rng))];
+        if rng.chance(50) {
+            commands.push(operator_command(rng));
+        }
+        if rng.chance(30) {
+            commands.push(history_command(rng));
+        }
+        commands
+    })
+}
+
+/// 筋 **`gq`（整形）を元に戻す**: 整形してから `u` と `<C-r>` を打つ
+fn format_undo_case(rng: &mut Rng) -> Case {
+    let mut case = format_case(rng);
+    // `.`（前の整形の繰り返し）だけの例になったら、先に整形を 1 つ入れる
+    if !case.commands.iter().any(|keys| formats(keys)) {
+        let mut first = format_command(rng);
+        while !formats(&first) {
+            first = format_command(rng);
+        }
+        case.commands.insert(0, first);
+    }
+    case.commands.push(history_command(rng));
+    if rng.chance(40) {
+        case.commands.push(format_command(rng));
+        case.commands.push(history_command(rng));
+    }
+    case
+}
+
+/// 整形するキー（`gq` `gw`）が入っているか
+fn formats(keys: &str) -> bool {
+    keys.contains("gq") || keys.contains("gw")
+}
+
+/// 筋 **最後の空の行の数え方**（`ZZ_VIM_EOL=1` と合わせて流す）: 全部消す・録った `dd` を範囲に流す
+fn trailing_line_case(rng: &mut Rng) -> Case {
+    let lines = (0..=rng.below(4)).map(|_| line(rng, true)).collect();
+    case_on(rng, lines, |rng| {
+        let keys = match rng.below(4) {
+            // 録った `dd` を Visual の範囲に流す
+            0 | 1 => format!(
+                "qqddqV{}{}@q",
+                rng.pick(&["", "j", "2j", "G", "gg"]),
+                count(rng)
+            ),
+            // 全部消す
+            2 => rng
+                .pick(&["Vasd", "VGd", "ggVGd", ":%d<CR>", ":v/o/d<CR>", "dG"])
+                .to_string(),
+            _ => format!("qq{}q{}@q", rng.pick(MACROS), count(rng)),
+        };
+        let mut commands = vec![keys];
+        if rng.chance(40) {
+            commands.push(rng.pick(&["p", "P", "]<Space>", "o<Esc>", "u"]).to_string());
+        }
+        commands
+    })
+}
+
 /// Vim の文字列（`"…"`）の中身。`<Esc>` などは `\<Esc>` にする
 fn vim_string(keys: &str) -> String {
     let mut out = String::new();
@@ -881,6 +1078,28 @@ fn vim_string(keys: &str) -> String {
         rest = &rest[ch.len_utf8()..];
     }
     out
+}
+
+/// `ZZ_VIM_FOCUS=<筋>` で選んだ作り手（[`FOCUS`]）。書いていなければ `None`、名前が違えば止まる
+fn focus() -> Option<MakeCase> {
+    let name = std::env::var("ZZ_VIM_FOCUS").ok()?;
+    if name.is_empty() {
+        return None;
+    }
+    let found = FOCUS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|&(_, make)| make);
+    assert!(
+        found.is_some(),
+        "ZZ_VIM_FOCUS={name} は知らない筋。どれか: {}",
+        FOCUS
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>()
+            .join(" / ")
+    );
+    found
 }
 
 /// `ZZ_VIM_EOL=1` なら、zz にも改行で終わるテキストを渡す（Vim と同じファイルを編集したときの結果を比べる）。
@@ -3627,6 +3846,123 @@ fn undo_cursor_is_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// まだ直していない、Neovim との違い（`(何が違うか, テキスト, キー)`）
+///
+/// 広く流して見つかった食い違いを、**直すまでここに置く**。[`the_differences_we_have_not_fixed_are_still_there`]
+/// が「今も違う」ことを見張るので、**直すと落ちる**: そのときはこの一覧から外して、合う例を近くのテスト
+/// （`vim/tests/` の筋ごとのファイル）に移す。ほかの直しのついでに直っていた取りこぼしにも、ここで気づく。
+///
+/// 違ってよいと決めた差は、ここでなく [`Skip`] に書く（比べない）。
+///
+/// 改行で終わるテキストのときだけ出る違いは、ここに置けない（改行で終わるかは `ZZ_VIM_EOL` で決まり、
+/// テストは並んで走るので 1 件ずつ切り替えられない）。いまある 1 つは **最後の空の行の数え方**で、
+/// 重点モード（`ZZ_VIM_FOCUS=trailing-line ZZ_VIM_EOL=1`）で流す:
+/// - 全部消したあと、Neovim は空の行 1 つを残し、zz は空にする（`Vasd`・`qqddqVgg2@q`）
+/// - 録った `dd` を Visual の範囲に流すと、zz は 1 行多く残す（`"  |//\n\n(b"` に `qqddqVj@q`）
+const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[
+    (
+        "`\".`（最後に挿入した文字）が Insert の `<C-o>` で多めに入る",
+        "  | \n<i>t</i>",
+        "i<C-r>0<C-o>dis<C-r>1<Esc>v[(W\".p<Esc>",
+    ),
+    (
+        "やり直し（`<C-r>`）のあとのカーソルが、変えた所でなく 1 行目の頭",
+        "|\n- a",
+        "qq0f r-qVj@qu<C-r>",
+    ),
+    (
+        "`gc` が、Neovim なら何もしない所でコメントの記号を付ける",
+        "    x.]\n|bar",
+        "\"_gcB",
+    ),
+    (
+        "`gc` が、すでにコメントの行の記号の数え方を間違える",
+        "//[e]\n    why?' 0|x1f",
+        "\"2gcgg",
+    ),
+    (
+        "Normal の `<C-o>`（跳んだ所の記録）が、Neovim と違う所へ戻る",
+        "  // [e] x.] ok!)| ,",
+        "2g0%nm'<C-o><C-o>9<C-o>",
+    ),
+    (
+        "置換モードの `<BS>` `<C-w>` `<C-u>` が、打つ前の文字を戻しすぎる",
+        "    <i>t</i> ｆ|ｏｏ",
+        "R<BS><C-w><C-u><Esc>g?at",
+    ),
+    (
+        "`gq`（整形）を元に戻しても、折り返した行が戻りきらない",
+        "  //<i>t</i> {d} x1 's|'",
+        ":set tw=17<CR>gqq:set tw=0<CR>u<C-r>uc/語/s+3<CR>Z<C-r>a<Esc>",
+    ),
+];
+
+/// 重点モード（[`FOCUS`]）は、その筋に当たるキーを**必ず**作る（Neovim は要らない。作るだけなので速い）。
+/// ふだんの作り手だと 1500 件に数十件しか出ない（`gc` は 88 件、`gq` は 55 件、`".` は 46 件）
+#[test]
+fn each_focus_makes_the_keys_of_its_own_thread() {
+    // 筋ごとに、どのキーが入っていれば「当たっている」か
+    let wanted: &[(&str, &[&str])] = &[
+        ("insert-ctrl-o", &["<C-o>"]),
+        ("undo-redo", &["u", "<C-r>"]),
+        ("comment", &["gc"]),
+        ("jumps", &["<C-o>", "<C-i>"]),
+        ("replace-erase", &["<BS>", "<C-w>", "<C-u>"]),
+        ("format-undo", &["gq", "gw"]),
+        ("trailing-line", &["@q", "d"]),
+        // `.` は前の整形の繰り返し（[`format_case`] はそれだけの例も作る）
+        ("format", &["gq", "gw", "."]),
+    ];
+    assert_eq!(wanted.len(), FOCUS.len(), "筋が増えたら、この表にも足す");
+    for &(name, hallmarks) in wanted {
+        let found = FOCUS.iter().find(|(key, _)| *key == name);
+        let Some(&(_, make)) = found else {
+            unreachable!("{name} が FOCUS にない")
+        };
+        let mut rng = Rng(1);
+        for _ in 0..300 {
+            let keys = make(&mut rng).commands.join("");
+            assert!(
+                hallmarks.iter().any(|hallmark| keys.contains(hallmark)),
+                "{name}: {hallmarks:?} のどれも入っていない: {keys:?}"
+            );
+        }
+    }
+}
+
+/// [`UNFIXED_DIFFERENCES`] が今も違うことを見張る（直ったら落ちて、一覧から外すよう言う）。
+/// Neovim がないときは比べない
+#[test]
+fn the_differences_we_have_not_fixed_are_still_there() {
+    let Some(dir) = nvim_temp_dir("unfixed") else {
+        return;
+    };
+    let mut fixed: Vec<&str> = Vec::new();
+    let mut stalled: Vec<&str> = Vec::new();
+    for &(what, marked, keys) in UNFIXED_DIFFERENCES {
+        let case = Case::from_marked(marked, keys);
+        // Neovim が止まった例は「直った」と言えない（見分けて、別に言う）
+        if run_nvim(&case, &dir).is_none() {
+            stalled.push(what);
+            continue;
+        }
+        if differences(&[(marked, keys)], &dir).is_empty() {
+            fixed.push(what);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        stalled.is_empty(),
+        "Neovim が止まったので比べられなかった: {}",
+        stalled.join(" / ")
+    );
+    assert!(
+        fixed.is_empty(),
+        "もう Neovim と同じになっている。`UNFIXED_DIFFERENCES` から外して、合う例を筋ごとのテストに移す:\n  {}",
+        fixed.join("\n  ")
+    );
+}
+
 #[test]
 #[ignore = "Neovim が要る（手で動かす）"]
 fn against_nvim() {
@@ -3642,10 +3978,9 @@ fn against_nvim() {
     let cases: usize = setting("ZZ_VIM_CASES", 500);
     let seed: u64 = setting("ZZ_VIM_SEED", 1);
     let wide = setting("ZZ_VIM_WIDE", 1) != 0;
-    let sample = if setting("ZZ_VIM_FORMAT", 0) == 0 {
-        random_sample(cases, seed, &dir, |rng| case(rng, wide))
-    } else {
-        random_sample(cases, seed, &dir, format_case)
+    let sample = match focus() {
+        Some(make) => random_sample(cases, seed, &dir, make),
+        None => random_sample(cases, seed, &dir, |rng| case(rng, wide)),
     };
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!(
