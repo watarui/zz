@@ -1,8 +1,7 @@
 //! 画面のないエディタ: Vim の依頼（[`VimEffect`]）を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 //!
 //! GUI ではエディタコンポーネントと Shell の解釈器がする仕事を、GPUI を使わずにする。テキストは
-//! [`EditableText`] 越しに書き換える（テストは [`StringText`] で持つ）。テストの道具（`vim::harness`）は、
-//! これをテストの書き方で包んで使う。
+//! [`StringText`] で持つ。テストの道具（`vim::harness`）は、これをテストの書き方で包んで使う。
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
 //! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
@@ -23,7 +22,7 @@ use super::{
 };
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
-use crate::text::{EditableText, StringText, floor_char_boundary};
+use crate::text::{StringText, TextSource as _, floor_char_boundary};
 
 #[cfg(test)]
 mod tests;
@@ -33,9 +32,9 @@ mod tests;
 ///
 /// 欄は crate の中（Core のテスト）からだけ読み書きする。crate の外は読む口（[`Self::text()`] など）だけを使う
 /// （テキストと元に戻す履歴を別々に入れ替えられないようにする）
-pub struct HeadlessEditor<T> {
+pub struct HeadlessEditor {
     pub(crate) vim: Vim,
-    pub(crate) text: T,
+    pub(crate) text: StringText,
     pub(crate) selection: Range<usize>,
     /// 次の [`Self::handle`] で渡す、選択のどちらの端にカーソルがあるか（Vim の外で選んだように置くときだけ。
     /// 渡したら終わりの側に戻る。Shell が Vim のキーで置く選択も終わりの側）
@@ -139,10 +138,10 @@ fn word_erased(typed: &str) -> usize {
     end
 }
 
-impl<T: EditableText> HeadlessEditor<T> {
+impl HeadlessEditor {
     /// Normal モードで、カーソルを `cursor` に置いて始める
     #[must_use]
-    pub fn new(text: T, cursor: usize, settings: Settings) -> Self {
+    pub fn new(text: StringText, cursor: usize, settings: Settings) -> Self {
         Self {
             vim: Vim::new(settings),
             text,
@@ -160,7 +159,7 @@ impl<T: EditableText> HeadlessEditor<T> {
 
     /// テキスト
     #[must_use]
-    pub fn text(&self) -> &T {
+    pub fn text(&self) -> &StringText {
         &self.text
     }
 

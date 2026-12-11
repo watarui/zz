@@ -34,7 +34,7 @@ impl ScreenRows for FixedWidth {
 /// 画面のないエディタ（[`HeadlessEditor`]）を、テストの書き方で包んだもの。中の欄と関数は [`Deref`] 越しに
 /// 同じ名前で読み書きできる
 pub struct Harness {
-    editor: HeadlessEditor<StringText>,
+    editor: HeadlessEditor,
     pub(in crate::vim) now: u64,
     /// 知らせ（文面）
     pub messages: Vec<String>,
@@ -48,7 +48,7 @@ pub struct Harness {
 }
 
 impl Deref for Harness {
-    type Target = HeadlessEditor<StringText>;
+    type Target = HeadlessEditor;
 
     fn deref(&self) -> &Self::Target {
         &self.editor

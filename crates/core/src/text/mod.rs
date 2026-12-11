@@ -4,7 +4,6 @@
 //! キーのたびにテキスト全体を写さない。オフセットはすべて UTF-8 のバイトオフセット、行番号は 0 始まり。
 //!
 //! - [`StringText`]: `String` と行頭の位置を持つ実装。テストと、`.` の繰り返しのように編集を当てながら読み進める処理で使う。
-//! - [`EditableText`]: 書き換えられるテキスト（[`TextSource`] に置き換えを足したもの）。
 //! - [`Patched`]: 別の [`TextSource`] に編集を 1 つ当てた後のテキスト。写しを作らず、変わった行だけを持つ。
 //!   「消したあとのカーソルを行頭の空白の後ろに置く」のように、編集後のテキストで位置を決めるときに使う。
 //! - 文字の境界の計算（[`floor_char_boundary`] [`previous_char`] [`next_char`] など）: 行を写さずに歩く。
@@ -87,20 +86,6 @@ pub trait TextSource {
         let line = self.line_of(offset);
         let column = offset - self.line_start(line);
         self.line(line).is_char_boundary(column)
-    }
-}
-
-/// 書き換えられるテキスト。画面のないエディタ（`vim::HeadlessEditor`）が、置き換えを当てるのに使う。
-/// テストは [`StringText`] で実装する
-pub trait EditableText: TextSource {
-    /// `range` を `replacement` に置き換える。総関数: 範囲がテキストの外・文字の途中なら、境界まで縮める
-    /// （[`StringText::replace`] と同じ。落とさない）
-    fn replace(&mut self, range: Range<usize>, replacement: &str);
-}
-
-impl EditableText for StringText {
-    fn replace(&mut self, range: Range<usize>, replacement: &str) {
-        StringText::replace(self, range, replacement);
     }
 }
 
@@ -608,37 +593,19 @@ mod tests {
     }
 
     proptest! {
-        /// 置き換えたあとの行頭の位置は、置き換えたテキストを数え直したものと同じ
+        /// 置き換えたあとの行頭の位置は、置き換えたテキストを数え直したものと同じ（範囲がテキストの外・文字の途中・
+        /// 逆向きでも落ちずに縮める）
         #[test]
         fn replacing_keeps_line_starts_in_sync(
-            text in "[ab\nあ]{0,16}",
-            start in 0usize..20,
-            length in 0usize..8,
-            replacement in "[x\nい]{0,6}",
-        ) {
-            let mut buffer = StringText::new(text.as_str());
-            buffer.replace(start..start + length, &replacement);
-            let expected = StringText::new(buffer.as_str());
-            prop_assert_eq!(buffer, expected);
-        }
-
-        /// `EditableText` 越しに置き換えても、直に置き換えたのと同じ（範囲がテキストの外・文字の途中・逆向きでも
-        /// 落ちずに縮める）
-        #[test]
-        fn replacing_through_the_trait_matches_replacing_directly(
             text in "[ab\nあ]{0,16}",
             start in 0usize..20,
             end in 0usize..20,
             replacement in "[x\nい]{0,6}",
         ) {
-            fn edit(text: &mut impl EditableText, range: Range<usize>, replacement: &str) {
-                text.replace(range, replacement);
-            }
-            let mut direct = StringText::new(text.as_str());
-            direct.replace(start..end, &replacement);
-            let mut through = StringText::new(text.as_str());
-            edit(&mut through, start..end, &replacement);
-            prop_assert_eq!(through, direct);
+            let mut buffer = StringText::new(text.as_str());
+            buffer.replace(start..end, &replacement);
+            let expected = StringText::new(buffer.as_str());
+            prop_assert_eq!(buffer, expected);
         }
     }
 
