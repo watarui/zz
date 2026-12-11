@@ -21,7 +21,7 @@ name: CI
 # - release.yml:   macOS の配布物（`cargo xtask dist`）。作り方に関わるファイルを変えたときとタグ
 # - quality.yml:   ミューテーションテスト・依存の脆弱性（手動）
 # - upstream.yml:  上流（gpui-kit・gpui）の新しい版が出ていないか（週 1 回。出ていれば落ちて知らせる）
-# - scenes.yml:    場面（絵とログを基準と比べる）を Linux の CPU 描画（lavapipe）で（main への push と手動）
+# - scenes.yml:    場面（手順とログで合否を決め、絵を撮る）を Linux の CPU 描画（lavapipe）で（main への push と手動）
 on:
   workflow_dispatch:
   push:

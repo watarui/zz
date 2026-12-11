@@ -54,6 +54,7 @@ const CLEARED_ENV: &[&str] = &[
     "XDG_STATE_HOME",
     "XDG_CACHE_HOME",
     "ZZ_LOG",
+    "ZZ_LOG_WGPU",
     "ZZ_SPANS_JSON",
 ];
 

@@ -9,6 +9,8 @@
 //!   （落ちたときは 1 つ前のファイルを見ればよい）。1 回の起動で [`MAX_BYTES`] を超えたときも送る
 //! - 細かさ: 既定は `info`。設定の `[log] level` か、環境変数 `ZZ_LOG`（`ZZ_LOG=trace zz`。設定より優先）で変える。
 //!   `trace` は打ったキーも残すので、調べ終わったら戻す
+//! - 依存の crate の行は `warn` 以上だけを書く。wgpu（描画の下の層）の行は、既定では書かない。ドライバーによっては
+//!   毎回 ERROR を出すが、利用者には何も起きていないため。描画を調べるときは、環境変数 `ZZ_LOG_WGPU` を付けて起動する
 //! - 行の形: `起動からの秒 細かさ 出どころ: 本文`。本文は出来事の名前で始める: `<機能>.<出来事> key=value …`
 //!   （`find_bar.opened focus=search`・`file.saved name=a.txt bytes=1204`）。機能は `FEATURES` の表の名前のどれか、
 //!   出来事は `snake_case` の短い語（同じ出来事には、どこから書いても同じ名前）。値は空白で区切り（`=` の前後に空白を
@@ -61,8 +63,31 @@ const LEVEL_ENV: &str = "ZZ_LOG";
 /// zz 自身が出すログの出どころ（crate 名）の先頭。ほかの crate のものは警告以上だけ残す
 const OWN_TARGET: &str = "zz";
 
+/// 付けて起動すると、wgpu の行も書く（値は問わない）
+const WGPU_ENV: &str = "ZZ_LOG_WGPU";
+
+/// wgpu（描画の下の層）の行を書くか
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GraphicsLog {
+    /// 書かない（既定）。ドライバーによっては毎回 ERROR を出すが、利用者には何も起きていないため
+    Hidden,
+    /// ほかの依存の crate と同じに、`warn` 以上を書く（[`WGPU_ENV`] を付けて起動したとき）
+    Shown,
+}
+
+impl GraphicsLog {
+    fn from_env() -> Self {
+        if std::env::var_os(WGPU_ENV).is_some() {
+            Self::Shown
+        } else {
+            Self::Hidden
+        }
+    }
+}
+
 struct FileLogger {
     started: Instant,
+    graphics: GraphicsLog,
     sink: Mutex<Sink>,
 }
 
@@ -162,6 +187,7 @@ pub fn init() {
     };
     let logger = FileLogger {
         started: Instant::now(),
+        graphics: GraphicsLog::from_env(),
         sink: Mutex::new(Sink {
             dir: dir.clone(),
             file,
@@ -600,10 +626,19 @@ fn line_of(elapsed: f64, record: &Record<'_>, sensitive_open: bool) -> String {
     )
 }
 
+/// 出どころが wgpu（描画の下の層）の行か。`wgpu`・`wgpu_core`・`wgpu_hal` など `wgpu` の crate と、シェーダーを
+/// 読む `naga`。GPUI の描画の層（`gpui_wgpu`）は含めない
+fn is_wgpu(target: &str) -> bool {
+    let krate = target.split("::").next().unwrap_or(target);
+    krate == "wgpu" || krate.starts_with("wgpu_") || krate == "naga"
+}
+
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        let target = metadata.target();
         metadata.level() <= log::max_level()
-            && (metadata.target().starts_with(OWN_TARGET) || metadata.level() <= Level::Warn)
+            && (target.starts_with(OWN_TARGET) || metadata.level() <= Level::Warn)
+            && (self.graphics == GraphicsLog::Shown || !is_wgpu(target))
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -721,6 +756,7 @@ mod tests {
         let dir = temp_dir("dependency");
         let logger = FileLogger {
             started: Instant::now(),
+            graphics: GraphicsLog::Shown,
             sink: Mutex::new(Sink {
                 file: rotate_and_open(&dir).unwrap(),
                 dir: dir.clone(),
@@ -761,6 +797,88 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 本物の [`FileLogger`] に、出どころごとに 1 行ずつ書かせて、ファイルに残った行（時刻を除く）を返す
+    fn written_by(graphics: GraphicsLog, name: &str, lines: &[(Level, &str)]) -> Vec<String> {
+        // 細かさの上限をテストの決まり（`trace` のまま）にしておく（受け口の `enabled` が上限を見る）
+        crate::test_support::capture_log(|| ());
+        let dir = temp_dir(name);
+        let logger = FileLogger {
+            started: Instant::now(),
+            graphics,
+            sink: Mutex::new(Sink {
+                file: rotate_and_open(&dir).unwrap(),
+                dir: dir.clone(),
+                written: 0,
+            }),
+        };
+        for (level, target) in lines {
+            logger.log(
+                &Record::builder()
+                    .level(*level)
+                    .target(target)
+                    .args(format_args!("text"))
+                    .build(),
+            );
+        }
+        let written = std::fs::read_to_string(dir.join(CURRENT)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        written
+            .lines()
+            .map(|line| {
+                let line = line.trim_start();
+                line.split_once(' ')
+                    .map_or(line, |(_, rest)| rest)
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// 描画のドライバーによっては wgpu が毎回 ERROR を出すが、利用者には何も起きていない。既定では wgpu の行を書かない。
+    /// 同じ描画まわりでも、GPUI の行（`gpui_wgpu`）と zz の行は書く
+    #[test]
+    fn wgpu_lines_are_not_written_by_default() {
+        let lines = written_by(
+            GraphicsLog::Hidden,
+            "wgpu-hidden",
+            &[
+                (Level::Error, "wgpu_core::indirect_validation"),
+                (Level::Warn, "wgpu_hal::vulkan::instance"),
+                (Level::Warn, "wgpu"),
+                (Level::Warn, "naga::front"),
+                (Level::Warn, "gpui_wgpu::wgpu_context"),
+                (Level::Warn, "zz::workspace"),
+            ],
+        );
+        assert_eq!(
+            lines,
+            [
+                "WARN  gpui_wgpu::wgpu_context: text",
+                "WARN  zz::workspace: text",
+            ]
+        );
+    }
+
+    /// `ZZ_LOG_WGPU` を付けて起動したときは、wgpu の行も、ほかの依存の crate と同じに `warn` 以上を書く
+    #[test]
+    fn wgpu_lines_are_written_when_asked() {
+        let lines = written_by(
+            GraphicsLog::Shown,
+            "wgpu-shown",
+            &[
+                (Level::Error, "wgpu_core::indirect_validation"),
+                (Level::Warn, "naga::front"),
+                (Level::Info, "wgpu_hal::vulkan::instance"),
+            ],
+        );
+        assert_eq!(
+            lines,
+            [
+                "ERROR wgpu_core::indirect_validation: text",
+                "WARN  naga::front: text",
+            ]
+        );
     }
 
     #[test]
