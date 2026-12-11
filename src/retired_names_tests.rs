@@ -320,26 +320,79 @@ fn identifiers(code: &str) -> Vec<(usize, &str)> {
     found
 }
 
+/// 語に切った識別子（表の 1 行ごとに切り直さないために、先に作る）
+struct Identifier<'a> {
+    /// 識別子そのまま
+    name: &'a str,
+    /// 大文字を含まないか（含む名前は、語の並びでは当てない）
+    lowercase: bool,
+    /// `_` で切った語
+    words: Vec<&'a str>,
+}
+
+impl<'a> Identifier<'a> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            lowercase: lowercase(name),
+            words: name.split('_').collect(),
+        }
+    }
+}
+
+/// 当て方に合わせて切っておいた、表の 1 行
+struct Retired<'a> {
+    /// やめた名前と、今の名前
+    name: &'a str,
+    current: &'a str,
+    /// やめた名前が大文字を含まないか（含まなければ語の並びで当て、含めば同じ名前のときだけ当たる）
+    lowercase: bool,
+    /// `_` で切った、やめた名前と今の名前の語（大文字を含まない名前のときだけ使う）
+    words: Vec<&'a str>,
+    current_words: Vec<&'a str>,
+}
+
+impl<'a> Retired<'a> {
+    fn new(name: &'a str, current: &'a str) -> Self {
+        Self {
+            name,
+            current,
+            lowercase: lowercase(name),
+            words: name.split('_').collect(),
+            current_words: current.split('_').collect(),
+        }
+    }
+
+    /// 識別子がこのやめた名前に当たるか（当て方はこのファイルの先頭）
+    fn matches(&self, identifier: &Identifier<'_>) -> bool {
+        if !self.lowercase {
+            return identifier.name == self.name;
+        }
+        if !identifier.lowercase {
+            return false;
+        }
+        let words = &identifier.words;
+        // 語の並びの `start` から、名前 `name` が続くか
+        let at = |start: usize, name: &[&str]| words.get(start..start + name.len()) == Some(name);
+        (0..words.len()).any(|start| {
+            // 今の名前の一部として出たもの（`row_number_column_width` の中の `number_column_width`）は除く
+            at(start, &self.words)
+                && !(0..=start).any(|from| {
+                    at(from, &self.current_words)
+                        && from + self.current_words.len() >= start + self.words.len()
+                })
+        })
+    }
+}
+
+/// 名前が大文字を含まないか
+fn lowercase(name: &str) -> bool {
+    name.chars().all(|c| !c.is_uppercase())
+}
+
 /// 識別子が、やめた名前に当たるか（当て方はこのファイルの先頭）
 fn is_retired(identifier: &str, retired: &str, current: &str) -> bool {
-    let lowercase = |name: &str| name.chars().all(|c| !c.is_uppercase());
-    if !lowercase(retired) {
-        return identifier == retired;
-    }
-    if !lowercase(identifier) {
-        return false;
-    }
-    let words: Vec<&str> = identifier.split('_').collect();
-    let retired: Vec<&str> = retired.split('_').collect();
-    let current: Vec<&str> = current.split('_').collect();
-    // 語の並びの `at` から、名前 `name` が続くか
-    let at = |start: usize, name: &[&str]| words.get(start..start + name.len()) == Some(name);
-    (0..words.len()).any(|start| {
-        // 今の名前の一部として出たもの（`row_number_column_width` の中の `number_column_width`）は除く
-        at(start, &retired)
-            && !(0..=start)
-                .any(|from| at(from, &current) && from + current.len() >= start + retired.len())
-    })
+    Retired::new(retired, current).matches(&Identifier::new(identifier))
 }
 
 /// `crates` の下（Core・場面）と Shell・`xtask` の `.rs` すべて
@@ -360,21 +413,32 @@ fn source_files(root: &Path) -> Vec<PathBuf> {
 fn retired_names_are_not_used() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = source_files(root);
+    // 表は先に語に切っておく。識別子は 30 万を超えるので、1 つごとに切り直すと確保だけで何十秒もかかる
+    let table: Vec<Retired<'_>> = RETIRED
+        .iter()
+        .map(|&(retired, current)| Retired::new(retired, current))
+        .collect();
     let mut checked = 0;
     let mut found = Vec::new();
     for file in &files {
         let code = code_only(&fs::read_to_string(file).unwrap());
         let relative = file.strip_prefix(root).unwrap_or(file);
+        // 上流の名前の例外も、ファイルごとに 1 回だけ集める
+        let upstream = upstream_names(relative);
         for (line, identifier) in identifiers(&code) {
             checked += 1;
-            if is_upstream(relative, identifier) {
+            if upstream.contains(identifier) {
                 continue;
             }
-            for (retired, current) in RETIRED {
-                if is_retired(identifier, retired, current) {
-                    let file = relative.display();
+            let identifier = Identifier::new(identifier);
+            for retired in &table {
+                if retired.matches(&identifier) {
                     found.push(format!(
-                        "{file}:{line}: {identifier}（{retired} → {current}）"
+                        "{}:{line}: {}（{} → {}）",
+                        relative.display(),
+                        identifier.name,
+                        retired.name,
+                        retired.current
                     ));
                 }
             }
@@ -388,11 +452,13 @@ fn retired_names_are_not_used() {
     );
 }
 
-/// ファイル `file`（根からのパス）の識別子が、上流の名前の例外か
-fn is_upstream(file: &Path, identifier: &str) -> bool {
+/// ファイル `file`（根からのパス）で、上流の名前の例外になっている名前
+fn upstream_names(file: &Path) -> HashSet<&'static str> {
     UPSTREAM_NAMES
         .iter()
-        .any(|&(path, name)| Path::new(path) == file && identifier == name)
+        .filter(|&&(path, _)| Path::new(path) == file)
+        .map(|&(_, name)| name)
+        .collect()
 }
 
 /// 上流の名前の例外は、どれもやめた名前で、今もそのファイルのコードで名指ししている（要らなくなった例外を残さない）
