@@ -6,6 +6,7 @@
 //! cargo xtask shot --keep …           # 一時フォルダを消さずに残す（場所を出す）
 //! cargo xtask shot --dir <フォルダ> …   # scenes/ でなく、そのフォルダの場面を流す（書きかけの場面を試す）
 //! cargo xtask shot --replay record-replay  # 場面の中で記録した入力の場面を 2 本目として流し、ファイルを比べる
+//! cargo xtask shot --jobs 8          # 8 本ずつ同時に流す（既定は 1 本ずつ。lavapipe で同時に流すと描き遅れが増える）
 //! ```
 //!
 //! 流れ（1 場面 = zz の 1 回の起動）: zz を `scene-player` の feature 付きで作る → 一時フォルダにファイルと設定を書く →
@@ -28,6 +29,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -36,8 +39,7 @@ use zz_scene::log_check::STALLS_IN_RESULT;
 use zz_scene::scene::FileContent;
 
 /// 使い方
-pub const USAGE: &str =
-    "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--dir <folder>] [scene…]";
+pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--jobs <n>] [--dir <folder>] [scene…]";
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -74,49 +76,58 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
     let binary = build_zz(&root, Profile::Debug)?;
     let temp_base = std::env::temp_dir();
-    let mut all_passed = true;
-    // 画面のスレッドが止まった回数と、止まった場面
-    let mut stalls = (0, Vec::new());
-    for (index, (name, scene)) in scenes.iter().enumerate() {
-        let out = root.join("target").join("shots").join(name);
-        let temp = temp_base.join(format!("zz-shot-app-{}-{index}", std::process::id()));
-        let started = Instant::now();
-        let outcome = run_scene(
-            scene,
-            &scenes_dir.join(format!("{name}.toml")),
-            None,
-            &binary,
-            &out,
-            &temp,
-        )
-        .map(|ran| (ran.passed, ran.summary));
-        let outcome = match outcome {
-            Ok((true, summary)) if options.replay => {
-                let second =
-                    temp_base.join(format!("zz-shot-replay-{}-{index}", std::process::id()));
-                let replayed = replay(name, &temp, &binary, &root, &second);
-                finish_temp(&second, options.keep);
-                replayed.map(|(passed, replayed)| (passed, format!("{summary}; {replayed}")))
+    let jobs = options.jobs.min(scenes.len()).max(1);
+    if jobs > 1 {
+        println!("{} scene(s) with {jobs} jobs", scenes.len());
+    }
+    // 次に流すシナリオの番号。手の空いた働き手が 1 つずつ取る
+    let next = AtomicUsize::new(0);
+    // シナリオごとの（通ったか、画面のスレッドが止まった回数）。番号の順に並べ直すため、番号の所に入れる
+    let results: Mutex<Vec<Option<(bool, usize)>>> = Mutex::new(vec![None; scenes.len()]);
+    let shared = Shared {
+        scenes_dir: &scenes_dir,
+        binary: &binary,
+        root: &root,
+        temp_base: &temp_base,
+        options: &options,
+    };
+    let run_next = || {
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some((name, scene)) = scenes.get(index) else {
+                return;
+            };
+            let (passed, line, stalled) = run_one(name, scene, index, &shared);
+            // 終わった順に 1 行ずつ出す（並列でも行は混ざらない）
+            println!("{line}");
+            if let Ok(mut results) = results.lock() {
+                results[index] = Some((passed, stalled));
             }
-            outcome => outcome,
-        };
-        finish_temp(&temp, options.keep);
-        let (passed, summary) = match outcome {
-            Ok(result) => result,
-            Err(error) => (false, error),
-        };
-        let stalled = stalls_in(&out);
+        }
+    };
+    if jobs == 1 {
+        run_next();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..jobs {
+                scope.spawn(run_next);
+            }
+        });
+    }
+    let results = results
+        .into_inner()
+        .map_err(|_| "a scene runner panicked".to_string())?;
+    let mut all_passed = true;
+    // 画面のスレッドが止まった回数と、止まったシナリオ（名前の順）
+    let mut stalls = (0, Vec::new());
+    for ((name, _), result) in scenes.iter().zip(&results) {
+        // 結果のないシナリオ（働き手が途中で落ちた）は落ちたことにする
+        let (passed, stalled) = result.unwrap_or((false, 0));
+        all_passed &= passed;
         if stalled > 0 {
             stalls.0 += stalled;
             stalls.1.push(name.as_str());
         }
-        println!(
-            "{} {name}: {summary} ({:.1} s) -> {}",
-            if passed { "ok  " } else { "FAIL" },
-            started.elapsed().as_secs_f64(),
-            out.display()
-        );
-        all_passed &= passed;
     }
     // 止まっても場面は落とさない（GPU のない機械の描画では、製品の不具合でなくても止まりうる）。数だけ出す
     println!(
@@ -129,6 +140,57 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         }
     );
     Ok(all_passed)
+}
+
+/// シナリオを流す働き手が分け合うもの
+struct Shared<'a> {
+    scenes_dir: &'a Path,
+    binary: &'a Path,
+    root: &'a Path,
+    temp_base: &'a Path,
+    options: &'a Options,
+}
+
+/// シナリオを 1 本流し（`--replay` なら 2 本目も）、（通ったか、出す 1 行、画面のスレッドが止まった回数）を返す。
+/// 一時フォルダは番号 `index` で分けるので、並列に流しても重ならない
+fn run_one(name: &str, scene: &Scene, index: usize, shared: &Shared<'_>) -> (bool, String, usize) {
+    let out = shared.root.join("target").join("shots").join(name);
+    let temp = shared
+        .temp_base
+        .join(format!("zz-shot-app-{}-{index}", std::process::id()));
+    let started = Instant::now();
+    let outcome = run_scene(
+        scene,
+        &shared.scenes_dir.join(format!("{name}.toml")),
+        None,
+        shared.binary,
+        &out,
+        &temp,
+    )
+    .map(|ran| (ran.passed, ran.summary));
+    let outcome = match outcome {
+        Ok((true, summary)) if shared.options.replay => {
+            let second = shared
+                .temp_base
+                .join(format!("zz-shot-replay-{}-{index}", std::process::id()));
+            let replayed = replay(name, &temp, shared.binary, shared.root, &second);
+            finish_temp(&second, shared.options.keep);
+            replayed.map(|(passed, replayed)| (passed, format!("{summary}; {replayed}")))
+        }
+        outcome => outcome,
+    };
+    finish_temp(&temp, shared.options.keep);
+    let (passed, summary) = match outcome {
+        Ok(result) => result,
+        Err(error) => (false, error),
+    };
+    let line = format!(
+        "{} {name}: {summary} ({:.1} s) -> {}",
+        if passed { "ok  " } else { "FAIL" },
+        started.elapsed().as_secs_f64(),
+        out.display()
+    );
+    (passed, line, stalls_in(&out))
 }
 
 /// `--shard i/n` の i 組目。名前の順に 1 つずつ配る（続きで切ると、重い場面が 1 つの組に偏る）。
@@ -256,6 +318,8 @@ struct Options {
     dir: Option<PathBuf>,
     /// 全体を n 組に分けたうちの i 組目だけを流す（`--shard i/n`。1 から n）
     shard: Option<(usize, usize)>,
+    /// 同時に流すシナリオの数（`--jobs n`。既定は 1）
+    jobs: usize,
     names: Vec<String>,
 }
 
@@ -266,6 +330,7 @@ impl Options {
             replay: false,
             dir: None,
             shard: None,
+            jobs: 1,
             names: Vec::new(),
         };
         let mut args = args.iter();
@@ -284,6 +349,14 @@ impl Options {
                         .next()
                         .ok_or_else(|| format!("--shard needs i/n\n{USAGE}"))?;
                     options.shard = Some(parse_shard(shard)?);
+                }
+                "--jobs" | "-j" => {
+                    let jobs = args
+                        .next()
+                        .ok_or_else(|| format!("--jobs needs a number\n{USAGE}"))?;
+                    options.jobs = jobs.parse().ok().filter(|&jobs| jobs > 0).ok_or_else(|| {
+                        format!("--jobs takes a number of 1 or more, not {jobs:?}\n{USAGE}")
+                    })?;
                 }
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option {flag}\n{USAGE}"));
@@ -600,7 +673,23 @@ mod tests {
         assert!(options.keep && options.replay);
         assert_eq!(options.names, ["a", "b"]);
         assert_eq!(options.shard, None);
+        assert_eq!(options.jobs, 1);
         assert!(Options::parse(&["--release".to_string()]).is_err());
+    }
+
+    /// `--jobs n`（`-j n`）は 1 以上。読めない形は使い方を添えて落ちる
+    #[test]
+    fn the_jobs_are_one_or_more() {
+        let jobs = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+            Options::parse(&args).map(|options| options.jobs)
+        };
+        assert_eq!(jobs(&["--jobs", "8"]).unwrap(), 8);
+        assert_eq!(jobs(&["-j", "1"]).unwrap(), 1);
+        for wrong in ["0", "-1", "a", ""] {
+            assert!(jobs(&["--jobs", wrong]).is_err(), "{wrong}");
+        }
+        assert!(jobs(&["--jobs"]).is_err());
     }
 
     /// `--shard i/n` は 1 から n まで。読めない形は使い方を添えて落ちる（黙って全部流さない）
