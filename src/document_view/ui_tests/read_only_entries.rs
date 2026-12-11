@@ -1,8 +1,12 @@
-//! 読み取り専用のタブでは、テキストを変えるどの入口からもテキストが変わらない（入口を並べた表のテスト）。
+//! 読み取り専用のタブでは、テキストを変えるどの入口からもテキストが変わらない（入口ごとのテスト）。
 //!
 //! 入口ごとに同じ操作を 2 回する。編集できるタブでは変わること（操作そのものが効いていて、確かめる意味が
 //! あること）と、読み取り専用にしたタブでは変わらず、止めたことを知らせることを確かめる。
 //! 待っている間に読み取り専用にした外部コマンドの結果も、当てずに止める。
+//!
+//! 入口は `read_only_entries!` に並べる。**この呼び出しが入口の一覧そのもの**で、入口を 1 つ足せば
+//! テストが 1 本増える。1 本のテストの中で 44 の入口を順に回していたのを、2026-12-11 に入口ごとに分けた
+//! （1 本で 50 秒かかり、テストの仕掛けが並べて流せなかった）。
 
 use std::sync::Arc;
 
@@ -29,10 +33,8 @@ use super::{message, mode, open, open_in, plain_table, table, text, without_vim}
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
 
-/// 入口 1 つ分
+/// 入口 1 つ分（`read_only_entries!` が入口ごとのテストにする。名前はテストの名前）
 struct Entry {
-    /// 落ちたときに出す名前
-    name: &'static str,
     /// 開くファイルの名前（`.csv` なら表で開く設定と合わせる）と中身
     file: &'static str,
     text: &'static str,
@@ -71,29 +73,39 @@ fn finish_first(host: &MemoryHost, cx: &mut VisualTestContext, output: &str) {
     cx.run_until_parked();
 }
 
-/// 入口の一覧
-const ENTRIES: &[Entry] = &[
+/// 入口ごとのテストを作る。**この呼び出しが入口の一覧そのもの**で、入口を 1 つ足せばテストが 1 本増える
+/// （[`Entry`] の配列は持たない。表とテストの一覧が食い違う余地をなくすため）。テストの名前がその入口の名前
+macro_rules! read_only_entries {
+    ($($(#[$note:meta])* $name:ident { $($field:ident: $value:expr),* $(,)? })*) => {
+        $(
+            $(#[$note])*
+            #[gpui_kit::test]
+            fn $name(cx: &mut TestAppContext) {
+                check(cx, &Entry { $($field: $value),* });
+            }
+        )*
+    };
+}
+
+read_only_entries! {
     // Vim（Normal モードのキー・Ex コマンド・Insert モード・元に戻す）
-    Entry {
-        name: "vim x",
+    read_only_blocks_vim_x {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| keys(cx, "x"),
         notifies: true,
-    },
-    Entry {
-        name: "vim yyp",
+    }
+    read_only_blocks_vim_yyp {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| keys(cx, "yyp"),
         notifies: true,
-    },
-    Entry {
-        name: "vim insert",
+    }
+    read_only_blocks_vim_insert {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
@@ -101,131 +113,117 @@ const ENTRIES: &[Entry] = &[
         // 読み取り専用なら `i` で Insert モードに入らないので、`x` も Normal モードの `x` になって止まる
         after: |_, cx| keys(cx, "ix"),
         notifies: true,
-    },
-    Entry {
-        name: "vim typing after entering insert mode",
+    }
+    read_only_blocks_vim_typing_after_entering_insert_mode {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "i"),
         after: |_, cx| keys(cx, "xyz"),
         notifies: true,
-    },
-    Entry {
-        name: "vim u",
+    }
+    read_only_blocks_vim_u {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| keys(cx, "u"),
         notifies: true,
-    },
-    Entry {
-        name: "vim :s",
+    }
+    read_only_blocks_the_substitute_command {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| keys(cx, ":s/cat/dog/g<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: "vim :norm",
+    }
+    read_only_blocks_the_norm_command {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| keys(cx, ":%norm Ax<enter>"),
         notifies: true,
-    },
+    }
     // 主のカーソルの変更を、置いたカーソルのそれぞれでも繰り返す
-    Entry {
-        name: "vim placed cursors",
+    read_only_blocks_placed_cursors {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "Qw"),
         after: |_, cx| keys(cx, "x"),
         notifies: true,
-    },
+    }
     // 検索バーの置換
-    Entry {
-        name: "find bar replace",
+    read_only_blocks_find_bar_replace {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| replace_with_bar(cx, "replace"),
         notifies: true,
-    },
-    Entry {
-        name: "find bar replace all",
+    }
+    read_only_blocks_find_bar_replace_all {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| replace_with_bar(cx, "replace-all"),
         notifies: true,
-    },
+    }
     // 表（CSV / TSV の表表示）: キー・メニュー・貼り付け・元に戻す
-    Entry {
-        name: "table x",
+    read_only_blocks_table_x {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: table,
         before: nothing,
         after: |_, cx| keys(cx, "x"),
         notifies: true,
-    },
-    Entry {
-        name: "table cell editor",
+    }
+    read_only_blocks_the_table_cell_editor {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: table,
         before: nothing,
         after: |_, cx| keys(cx, "ixyz<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: "table insert row from the menu",
+    }
+    read_only_blocks_table_insert_row_from_the_menu {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: table,
         before: nothing,
         after: |_, cx| act(cx, InsertRowBelow),
         notifies: true,
-    },
-    Entry {
-        name: "table delete rows from the menu",
+    }
+    read_only_blocks_table_delete_rows_from_the_menu {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: plain_table,
         before: nothing,
         after: |_, cx| act(cx, DeleteRows),
         notifies: true,
-    },
-    Entry {
-        name: "table paste",
+    }
+    read_only_blocks_table_paste {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: table,
         before: |_, cx| set_clipboard(cx, "Z"),
         after: |_, cx| act(cx, Paste),
         notifies: true,
-    },
-    Entry {
-        name: "table u",
+    }
+    read_only_blocks_table_u {
         file: "a.csv",
         text: "a,b\nc,d\n",
         configure: table,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| keys(cx, "u"),
         notifies: true,
-    },
+    }
     // 並べ替えバーを開いて鍵を入れたあとで読み取り専用にして、Enter で並べ替える
     // （読み取り専用のタブではバーそのものを開けない。それは `table_sort_bar` で確かめる）
-    Entry {
-        name: "table sort bar",
+    read_only_blocks_the_table_sort_bar {
         file: "a.csv",
         text: "n\nb\na\n",
         configure: table,
@@ -235,19 +233,17 @@ const ENTRIES: &[Entry] = &[
         },
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
-    },
+    }
     // `:r` と `:{範囲}!`（外部コマンドを動かす前に止める）
-    Entry {
-        name: ":r file",
+    read_only_blocks_reading_a_file_in {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| keys(cx, ":r other.txt<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: ":r !command",
+    }
+    read_only_blocks_reading_a_command_output_in {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
@@ -257,9 +253,8 @@ const ENTRIES: &[Entry] = &[
             finish_first(host, cx, "today\n");
         },
         notifies: true,
-    },
-    Entry {
-        name: ":{range}!command",
+    }
+    read_only_blocks_filtering_a_range_through_a_command {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
@@ -269,203 +264,181 @@ const ENTRIES: &[Entry] = &[
             finish_first(host, cx, "CAT CAT\n");
         },
         notifies: true,
-    },
+    }
     // 外部コマンドを待っている間に読み取り専用にした: 結果を当てない
-    Entry {
-        name: ":r !command finishing after the tab became read-only",
+    read_only_blocks_a_command_output_that_arrives_later {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, ":r !date<enter>"),
         after: |host, cx| finish_first(host, cx, "today\n"),
         notifies: true,
-    },
-    Entry {
-        name: ":{range}!command finishing after the tab became read-only",
+    }
+    read_only_blocks_a_filtered_range_that_arrives_later {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, ":%!tr a-z A-Z<enter>"),
         after: |host, cx| finish_first(host, cx, "CAT CAT\n"),
         notifies: true,
-    },
+    }
     // 貼り付け・切り取り・元に戻す（メニューとショートカット）
-    Entry {
-        name: "paste from the menu",
+    read_only_blocks_paste_from_the_menu {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| set_clipboard(cx, "Z"),
         after: |_, cx| act(cx, Paste),
         notifies: true,
-    },
-    Entry {
-        name: "cut from the menu",
+    }
+    read_only_blocks_cut_from_the_menu {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "vl"),
         after: |_, cx| act(cx, Cut),
         notifies: true,
-    },
-    Entry {
-        name: "undo shortcut in normal mode",
+    }
+    read_only_blocks_the_undo_shortcut_in_normal_mode {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| press(cx, &primary("z")),
         notifies: true,
-    },
-    Entry {
-        name: "undo from the menu",
+    }
+    read_only_blocks_undo_from_the_menu {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| act(cx, Undo),
         notifies: true,
-    },
-    Entry {
-        name: "paste shortcut without vim",
+    }
+    read_only_blocks_the_paste_shortcut_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: |_, cx| set_clipboard(cx, "Z"),
         after: |_, cx| press(cx, &clipboard_key("v")),
         notifies: true,
-    },
-    Entry {
-        name: "paste from the menu without vim",
+    }
+    read_only_blocks_paste_from_the_menu_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: |_, cx| set_clipboard(cx, "Z"),
         after: |_, cx| act(cx, Paste),
         notifies: true,
-    },
-    Entry {
-        name: "cut shortcut without vim",
+    }
+    read_only_blocks_the_cut_shortcut_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: |_, cx| keys(cx, "<s-right>"),
         after: |_, cx| press(cx, &clipboard_key("x")),
         notifies: true,
-    },
-    Entry {
-        name: "undo shortcut without vim",
+    }
+    read_only_blocks_the_undo_shortcut_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: |_, cx| keys(cx, "x"),
         after: |_, cx| press(cx, &primary("z")),
         notifies: true,
-    },
-    Entry {
-        name: "typing without vim",
+    }
+    read_only_blocks_typing_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "xyz"),
         notifies: true,
-    },
-    Entry {
-        name: "enter without vim",
+    }
+    read_only_blocks_enter_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: "tab without vim",
+    }
+    read_only_blocks_tab_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<tab>"),
         notifies: true,
-    },
-    Entry {
-        name: "backspace without vim",
+    }
+    read_only_blocks_backspace_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: |_, cx| keys(cx, "<right>"),
         after: |_, cx| keys(cx, "<bs>"),
         notifies: true,
-    },
-    Entry {
-        name: "delete without vim",
+    }
+    read_only_blocks_delete_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<del>"),
         notifies: true,
-    },
+    }
     // Markdown のリストの項目を続ける・字下げを変える（Vim の Insert モードと、Vim を使わないとき）
-    Entry {
-        name: "markdown list enter in insert mode",
+    read_only_blocks_markdown_list_enter_in_insert_mode {
         file: "a.md",
         text: "- cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "A"),
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: "markdown list tab in insert mode",
+    }
+    read_only_blocks_markdown_list_tab_in_insert_mode {
         file: "a.md",
         text: "- cat\n",
         configure: with_vim,
         before: |_, cx| keys(cx, "A"),
         after: |_, cx| keys(cx, "<tab>"),
         notifies: true,
-    },
-    Entry {
-        name: "markdown list enter without vim",
+    }
+    read_only_blocks_markdown_list_enter_without_vim {
         file: "a.md",
         text: "- cat\n",
         configure: without_vim,
         before: |_, cx| keys(cx, "<end>"),
         after: |_, cx| keys(cx, "<enter>"),
         notifies: true,
-    },
-    Entry {
-        name: "markdown list shift-tab without vim",
+    }
+    read_only_blocks_markdown_list_shift_tab_without_vim {
         file: "a.md",
         text: "    - cat\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<s-tab>"),
         notifies: true,
-    },
+    }
     // JSON の整形・詰め（パレットのコマンド）
-    Entry {
-        name: "format json",
+    read_only_blocks_format_json {
         file: "a.json",
         text: "[1,2]\n",
         configure: with_vim,
         before: nothing,
         after: |_, cx| act(cx, FormatJson),
         notifies: true,
-    },
-    Entry {
-        name: "compact json without vim",
+    }
+    read_only_blocks_compact_json_without_vim {
         file: "a.json",
         text: "[\n  1,\n  2\n]\n",
         configure: without_vim,
         before: nothing,
         after: |_, cx| act(cx, CompactJson),
         notifies: true,
-    },
+    }
     // 変更箇所の印の変更を戻す（パレットのコマンド。保存済みと比べた印を計算し終えてから）
-    Entry {
-        name: "revert this change",
+    read_only_blocks_revert_this_change {
         file: "a.txt",
         text: "cat cat\n",
         configure: with_vim,
@@ -476,20 +449,18 @@ const ENTRIES: &[Entry] = &[
         },
         after: |_, cx| act(cx, RevertChange),
         notifies: true,
-    },
+    }
     // 固定長のレコードの項目の入力欄（`<Leader>e` で開いて打ち、Enter で確定する）。読み取り専用なら開かずに
     // 知らせ、打った `5<enter>` は Vim のキーになって知らせを消すので、終わりにもう一度開こうとする
-    Entry {
-        name: "record field input",
+    read_only_blocks_record_field_input {
         file: "a.txt",
         text: "02AA 0012abc\n02BB 0034def\n",
         configure: with_vim,
         before: |_, cx| on_sample_field(cx),
         after: |_, cx| keys(cx, "<space>e5<enter><space>e"),
         notifies: true,
-    },
-    Entry {
-        name: "committed ime text without vim",
+    }
+    read_only_blocks_committed_ime_text_without_vim {
         file: "a.txt",
         text: "cat cat\n",
         configure: without_vim,
@@ -497,8 +468,8 @@ const ENTRIES: &[Entry] = &[
         after: |_, cx| input(cx, "ねこ"),
         // 日本語入力で確定した文字はキーとして届かず、エディタコンポーネントに直に渡って黙って捨てられる
         notifies: false,
-    },
-];
+    }
+}
 
 /// 読み取り専用にするか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -542,30 +513,27 @@ fn run(cx: &mut TestAppContext, entry: &Entry, access: Access) -> Outcome {
     }
 }
 
-#[gpui_kit::test]
-fn no_entry_changes_the_text_of_a_read_only_tab(cx: &mut TestAppContext) {
-    for entry in ENTRIES {
-        let editable = run(cx, entry, Access::Editable);
-        assert_ne!(
-            editable.before, editable.after,
-            "{}: 編集できるタブでは変わる（変わらなければ、この入口を確かめられていない）\n{}",
-            entry.name, editable.summary
-        );
-        let read_only = run(cx, entry, Access::ReadOnly);
+/// 入口 1 つを確かめる（`read_only_entries!` が入口ごとに呼ぶ）。どの入口が落ちたかはテストの名前で分かる
+fn check(cx: &mut TestAppContext, entry: &Entry) {
+    let editable = run(cx, entry, Access::Editable);
+    assert_ne!(
+        editable.before, editable.after,
+        "編集できるタブでは変わる（変わらなければ、この入口を確かめられていない）\n{}",
+        editable.summary
+    );
+    let read_only = run(cx, entry, Access::ReadOnly);
+    assert_eq!(
+        read_only.before, read_only.after,
+        "読み取り専用のタブでは変わらない\n{}",
+        read_only.summary
+    );
+    if entry.notifies {
         assert_eq!(
-            read_only.before, read_only.after,
-            "{}: 読み取り専用のタブでは変わらない\n{}",
-            entry.name, read_only.summary
+            read_only.message,
+            (BLOCKED.to_string(), true),
+            "止めたことを知らせる\n{}",
+            read_only.summary
         );
-        if entry.notifies {
-            assert_eq!(
-                read_only.message,
-                (BLOCKED.to_string(), true),
-                "{}: 止めたことを知らせる\n{}",
-                entry.name,
-                read_only.summary
-            );
-        }
     }
 }
 
