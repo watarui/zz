@@ -2,7 +2,11 @@ name: Scenes
 
 # 場面（決まった操作を流して、絵とログを基準と比べる）を Linux でも流す。
 # main への push と、手で動かしたとき（`gh workflow run Scenes`）だけ。プルリクエストでは流さない:
-# 1 回 16 分半ほどかかるので、数分で返ってくる CI（ci.yml）の待ちを長くしない。
+# 数分で返ってくる CI（ci.yml）の待ちを長くしない。
+#
+# 場面は 74 本あって、1 本 2〜39 秒かかる（2026-12-11 の実測で、全部で約 15 分）。
+# **1 つの job の中では 1 本ずつ流す**（同時に流すと CPU の描画が互いに遅れて、描き遅れの数が運任せになる）。
+# 代わりに job を 4 つに分け、`--shard i/4` で 1 本ずつ配って同時に流す。
 #
 # 描くのは CPU（lavapipe）で、GPU も画面も要らない（DISPLAY も WAYLAND_DISPLAY もない所で流れる）。
 # **時間は測らない**（共有の機械なので数字に意味がない。性能の数字は手元の夜の計測で取る）。
@@ -24,13 +28,23 @@ env:
 
 jobs:
   scenes:
+    name: scenes (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # 実測 16 分半。キャッシュが外れた回に備えて余裕を置く
+    # 4 つに分けて 1 組 7 分ほど。キャッシュが外れた回に備えて余裕を置く
     timeout-minutes: 45
+    strategy:
+      # 1 つの組が落ちても、ほかの組の絵は見たい
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: Swatinem/rust-cache@v2
+        with:
+          # 4 つの組は同じものをビルドするので、置き場は分け合う。保存するのは 1 組目だけ
+          shared-key: scenes
+          save-if: ${{ matrix.shard == 1 }}
       # lavapipe は nixpkgs のものを使う。apt の mesa-vulkan-drivers を指すと、nix の vulkan-loader が
       # その ICD を使えず、全部の場面が「No usable headless GPU adapter found」で落ちる（2026-12-10 に確かめた）
       - name: run the scenes with lavapipe
@@ -38,11 +52,11 @@ jobs:
           icd=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/nixos-unstable#mesa")
           ls -l "$icd/share/vulkan/icd.d/lvp_icd.x86_64.json"
           VK_DRIVER_FILES="$icd/share/vulkan/icd.d/lvp_icd.x86_64.json" \
-            nix develop --command cargo xtask shot
+            nix develop --command cargo xtask shot --shard ${{ matrix.shard }}/4
       # 落ちた場面の絵とログを見られるように残す（落ちたとき・時間切れや取り消しのときも）
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()
         with:
-          name: shots
+          name: shots-${{ matrix.shard }}
           path: target/shots/
           retention-days: 7

@@ -36,7 +36,8 @@ use zz_scene::log_check::STALLS_IN_RESULT;
 use zz_scene::scene::FileContent;
 
 /// 使い方
-pub const USAGE: &str = "usage: cargo xtask shot [--keep] [--replay] [--dir <folder>] [scene…]";
+pub const USAGE: &str =
+    "usage: cargo xtask shot [--keep] [--replay] [--shard <i/n>] [--dir <folder>] [scene…]";
 
 /// 場面の上限（`timeout`）に足す、起動と後始末の分
 const STARTUP_ALLOWANCE: Duration = Duration::from_secs(60);
@@ -59,7 +60,18 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let options = Options::parse(args)?;
     let root = super::root();
     let scenes_dir = options.dir.clone().unwrap_or_else(|| root.join("scenes"));
-    let scenes = zz_scene::load_dir(&scenes_dir, &options.names)?;
+    let all = zz_scene::load_dir(&scenes_dir, &options.names)?;
+    let scenes = match options.shard {
+        Some(shard) => {
+            let scenes = in_shard(all, shard);
+            if scenes.is_empty() {
+                return Err(format!("no scenes in shard {}/{}", shard.0, shard.1));
+            }
+            println!("shard {}/{}: {} scene(s)", shard.0, shard.1, scenes.len());
+            scenes
+        }
+        None => all,
+    };
     let binary = build_zz(&root, Profile::Debug)?;
     let temp_base = std::env::temp_dir();
     let mut all_passed = true;
@@ -117,6 +129,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         }
     );
     Ok(all_passed)
+}
+
+/// `--shard i/n` の i 組目。名前の順に 1 つずつ配る（続きで切ると、重い場面が 1 つの組に偏る）。
+/// どの組にも入らない場面はなく、2 つの組に入る場面もない
+fn in_shard<T>(scenes: Vec<T>, (index, count): (usize, usize)) -> Vec<T> {
+    scenes
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| at % count == index - 1)
+        .map(|(_, scene)| scene)
+        .collect()
 }
 
 /// 一時フォルダを消す（`keep` なら残して場所を出す）
@@ -231,6 +254,8 @@ struct Options {
     replay: bool,
     /// 場面のフォルダ（`None` なら `scenes/`）
     dir: Option<PathBuf>,
+    /// 全体を n 組に分けたうちの i 組目だけを流す（`--shard i/n`。1 から n）
+    shard: Option<(usize, usize)>,
     names: Vec<String>,
 }
 
@@ -240,6 +265,7 @@ impl Options {
             keep: false,
             replay: false,
             dir: None,
+            shard: None,
             names: Vec::new(),
         };
         let mut args = args.iter();
@@ -253,6 +279,12 @@ impl Options {
                         .ok_or_else(|| format!("--dir needs a folder\n{USAGE}"))?;
                     options.dir = Some(PathBuf::from(dir));
                 }
+                "--shard" => {
+                    let shard = args
+                        .next()
+                        .ok_or_else(|| format!("--shard needs i/n\n{USAGE}"))?;
+                    options.shard = Some(parse_shard(shard)?);
+                }
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option {flag}\n{USAGE}"));
                 }
@@ -262,6 +294,20 @@ impl Options {
             }
         }
         Ok(options)
+    }
+}
+
+/// `--shard` の `i/n`（1 から n）を読む
+fn parse_shard(value: &str) -> Result<(usize, usize), String> {
+    let number = |text: &str| text.parse::<usize>().ok().filter(|&number| number > 0);
+    match value
+        .split_once('/')
+        .map(|(index, count)| (number(index), number(count)))
+    {
+        Some((Some(index), Some(count))) if index <= count => Ok((index, count)),
+        _ => Err(format!(
+            "--shard takes i/n with 1 <= i <= n, not {value:?}\n{USAGE}"
+        )),
     }
 }
 
@@ -546,7 +592,38 @@ mod tests {
         let options = Options::parse(&args).unwrap();
         assert!(options.keep && options.replay);
         assert_eq!(options.names, ["a", "b"]);
+        assert_eq!(options.shard, None);
         assert!(Options::parse(&["--release".to_string()]).is_err());
+    }
+
+    /// `--shard i/n` は 1 から n まで。読めない形は使い方を添えて落ちる（黙って全部流さない）
+    #[test]
+    fn the_shard_is_read_as_one_of_n() {
+        let shard = |value: &str| {
+            let args = ["--shard".to_string(), value.to_string()];
+            Options::parse(&args).map(|options| options.shard)
+        };
+        assert_eq!(shard("1/4").unwrap(), Some((1, 4)));
+        assert_eq!(shard("4/4").unwrap(), Some((4, 4)));
+        for wrong in ["0/4", "5/4", "4", "a/4", "4/0", "-1/4", "1/4/4", ""] {
+            assert!(shard(wrong).is_err(), "{wrong}");
+        }
+        assert!(Options::parse(&["--shard".to_string()]).is_err());
+    }
+
+    /// 組に配ると、どの場面もちょうど 1 つの組に入る（名前の順に 1 つずつ）
+    #[test]
+    fn the_shards_together_are_every_scene() {
+        let scenes: Vec<usize> = (0..10).collect();
+        assert_eq!(in_shard(scenes.clone(), (1, 3)), [0, 3, 6, 9]);
+        assert_eq!(in_shard(scenes.clone(), (2, 3)), [1, 4, 7]);
+        assert_eq!(in_shard(scenes.clone(), (3, 3)), [2, 5, 8]);
+        assert_eq!(in_shard(scenes.clone(), (1, 1)), scenes);
+        let mut together: Vec<usize> = (1..=4)
+            .flat_map(|index| in_shard(scenes.clone(), (index, 4)))
+            .collect();
+        together.sort_unstable();
+        assert_eq!(together, scenes);
     }
 
     /// 記録の場面は、データのフォルダの `recordings*/<日時>/scene.toml` を 1 つだけ探す
