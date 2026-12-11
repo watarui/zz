@@ -3,11 +3,12 @@ name: CI
 # main への push・プルリクエスト・タグで動かす。手でも動かせる（`gh workflow run CI`）。
 # ここは「壊していないか」を数分で知るためのもの。**OS に依らない確認（書式・リント・doc・テスト）は Linux で見る**。
 #
-# 押すたびの待ちを短くするため、**リントとテストを別の job にして同時に流し、テストはさらに 2 つに分ける**。
-# zz のテストは 2221 本のうち 1702 本が ui_tests で、実行の時間もそこが 7 割（2026-12-11 の実測）。
-# ui_tests だけの job と、ワークスペースの残り全部の job に分けると、だいたい釣り合う。
-# この 2 つを合わせるとワークスペースのテスト全部になる（名前で選ぶ／名前で飛ばすを対にしてあるので、
-# ui_tests の名前が変わっても、流れないテストは出ない。残り全部の側が遅くなるだけ）。
+# 押すたびの待ちを短くするため、**リントとテストを別の job にして同時に流し、テストはさらに 3 つに分ける**。
+# テストの実行の時間は、zz の ui_tests が大半で、その中でも `document_view::ui_tests` が半分を超える
+# （2026-12-11 の実測。テスト 1 本ごとの時間の合計で、全体の 56 %）。そこで 3 つに分ける:
+# `document_view::ui_tests` ／ ui_tests の残り ／ ui_tests 以外ぜんぶ。
+# **3 つを合わせるとワークスペースのテスト全部になる**（名前で選ぶ／名前で飛ばすを対にしてあるので、
+# モジュールの名前が変わっても、流れないテストは出ない。あとの組が遅くなるだけ）。
 #
 # 時間のかかる確認と、取るのを待たされる macOS は別のワークフローに分けている:
 # - nightly.yml:   macOS の確認（番人ではなく見張り。runner が取れないことがあるので夜に 1 回）とカバレッジ
@@ -69,19 +70,22 @@ jobs:
             cargo doc --locked --no-deps --document-private-items -p zz --features scene-player
           '
 
-  # テスト（画面を出さないテストを含む）。重い ui_tests と、ワークスペースの残り全部に分けて同時に流す
+  # テスト（画面を出さないテストを含む）。3 つに分けて同時に流す
   test:
-    # 一覧では「test (ui)」「test (rest)」と出す（分けた中身まで名前に入れない）
+    # 一覧では「test (document-view)」などと出す（分けた中身まで名前に入れない）
     name: test (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      # 片方が落ちても、もう片方の結果は見たい
+      # 1 つが落ちても、ほかの組の結果は見たい
       fail-fast: false
       matrix:
         include:
-          - part: ui
-            tests: -p zz ui_tests
+          - part: document-view
+            tests: -p zz document_view::ui_tests
+            saves: false
+          - part: ui-rest
+            tests: -p zz ui_tests -- --skip document_view::ui_tests
             saves: false
           - part: rest
             tests: --workspace -- --skip ui_tests
