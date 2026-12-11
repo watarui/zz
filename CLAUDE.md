@@ -2,7 +2,7 @@
 
 zz は Rust（edition 2024）と GPUI で作る、macOS / Linux 向けのテキストエディタ。
 
-## 道具は `./x` を通して動かす
+## ツールは `./x` を通して動かす
 
 `cargo` などは、素のまま呼ばず `./x` の後ろに書く。Linux では flake の devShell（`nix develop`）の中で、
 macOS では rustup の下でそのまま動き、どちらも `rust-toolchain.toml` の版になる。素の `cargo` は、
@@ -24,10 +24,9 @@ nix build                                     # Linux のパッケージ（./x �
 ## push の前の検証
 
 push の前に、worktree を渡して検証の台本を実行し、最後の `RESULT:` の行で判断する。台本の場所と使い方は、
-下で読み込む決まりの文書の「Git」の節にある。
+決まりの文書の「Git」の節にある。
 
 ## 決まりの文書
 
-開発の決まりは、非公開の文書にある。その機械に置いてあれば、次の行で読み込まれる。
-
-@~/w/zz-private/AGENTS.md
+開発の決まりは、git に入れない文書にある。各機械の本体のフォルダ（worktree の親）の `CLAUDE.local.md` から
+読み込む。読み込まれていなければ、作業を始める前に利用者に場所を聞く。

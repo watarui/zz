@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 開発の道具を、どの機械・どの worktree でも同じ版で動かす入口。
+# 開発のツールを、どの機械・どの worktree でも同じ版で動かす入口。
 #
 #   ./x cargo test
 #   ./x cargo clippy --all-targets -- -D warnings
 #   ./x            # Linux では devShell の対話シェルに入る
 #
 # Linux では flake の devShell（`nix develop`）の中で実行する。devShell は Rust の版を
-# `rust-toolchain.toml` に合わせ、PATH を devShell が足した道具だけにする。
+# `rust-toolchain.toml` に合わせ、PATH を devShell が足したツールだけにする。
 # macOS では Nix を使わず、rustup が `rust-toolchain.toml` を読んで版を合わせるので、そのまま実行する。
 set -euo pipefail
 
