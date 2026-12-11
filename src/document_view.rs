@@ -120,13 +120,13 @@ use zz_core::vim::{Event, ModeKind, Toggle, Vim, VimOption};
 
 use crate::actions::EditRecordField;
 use crate::actions::{NextDiffChange, PREVIEW_CONTEXT, PreviousDiffChange, TABLE_CONTEXT};
+use crate::highlight::editor_background;
 use crate::highlight::{ColumnColors, FieldTints};
 use crate::host::Host;
 use crate::registry::OnCommand as _;
 use crate::rope_text::RopeText;
 use change_marks::ChangeMarksView;
 use cursor::Blink;
-use editor::editor_background;
 use find_bar::FindBarView;
 use focus::FocusState;
 use git_menu::GitStatus;

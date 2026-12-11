@@ -10,7 +10,7 @@
 //! ので、裏で確かめている間にテキストが変わっても、古い結果は届かない。全文の写しは作らない（Rope を裏へ渡す）。
 //!
 //! 確かめた結果は、長さの違う行の印にもする。行番号の左の帯（エディタコンポーネントの印の帯）に、赤紫
-//! （[`misfit_color`]）で出す。変更箇所の印と同じ帯の 2 層目で、同じ行に重なったら長さの印を上に出す（その行の
+//! （[`readable_misfit_color`]）で出す。変更箇所の印と同じ帯の 2 層目で、同じ行に重なったら長さの印を上に出す（その行の
 //! 変更箇所の印は隠れ、長さを直すとまた見える）。帯はあとに作った collection が上に描かれるので、変更箇所の印が
 //! 帯を取り直したら（設定を切って入れた）、長さの印を作り直して上に出し直す（[`RecordsView::place`]）。長さの印には
 //! 押す受け口がない: 押した行に変更箇所の印があれば、長さの印に隠れていても変更箇所の印として受け（差分を開く・
@@ -47,10 +47,10 @@ use zz_core::syntax::record_fields::{Cover, FieldPaint, MASKABLE_LINE_BYTES};
 use zz_core::text::{TextSource, floor_char_boundary};
 
 use super::cursor::shape;
-use super::editor::editor_background;
 use super::layout_memo::text_left;
 use super::{Body, DocumentView};
-use crate::highlight::misfit_color;
+use crate::highlight::editor_background;
+use crate::highlight::readable_misfit_color;
 use crate::rope_text::RopeText;
 
 /// 伏せている所に並べる字
@@ -839,9 +839,9 @@ impl RecordsView {
     }
 }
 
-/// 今の配色の長さの印の色（赤紫。配色の明るい / 暗いで選ぶ）
+/// 今の配色の長さの印の色（赤紫。配色の明るい / 暗いで選び、本文の地から離す）
 fn mark_color(cx: &App) -> Hsla {
-    misfit_color(cx.theme().mode.is_dark())
+    readable_misfit_color(cx)
 }
 
 /// 行のバイトの範囲を、`color` の長さの印にする

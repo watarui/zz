@@ -32,10 +32,10 @@ use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
-use super::editor::editor_background;
 use super::find_bar::FindBarView;
 use super::layout_memo::{LayoutMemo, LayoutPhase, VisibleBytes, shows_long_line, visible_bytes};
 use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_shapes};
+use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
 /// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）と表の検索で共通

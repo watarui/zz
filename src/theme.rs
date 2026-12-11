@@ -800,20 +800,24 @@ pub fn apply(config: &AppConfig, window: &Window, cx: &mut App) {
         Some(families) => choose_fonts(families, &default_font, cx),
         None => (default_font, Vec::new()),
     };
-    Theme::update(cx, |theme| {
-        match &file {
-            Some(file) => {
-                theme.apply_config(file);
-                if let Some(family) = ui_font_family(file.font_family.as_ref(), ui_font.as_ref()) {
-                    theme.font_family = family;
-                }
+    // テーマを入れるのと、zz が重ねる色は、分けて 2 回に渡す。コンポーネントは「この更新で触っていない欄」を
+    // 更新の**前**の値と比べて決め、触っていない欄にはテーマファイルの色（グラデーション）を戻す。同じテーマを
+    // 2 度当てると、前の更新で直した値と同じ値を書くことになって「触っていない」と見なされ、直しが捨てられる
+    // （起動では、ウインドウの外観の知らせで 2 度目が来る）
+    Theme::update(cx, |theme| match &file {
+        Some(file) => {
+            theme.apply_config(file);
+            if let Some(family) = ui_font_family(file.font_family.as_ref(), ui_font.as_ref()) {
+                theme.font_family = family;
             }
-            None => theme.mode = mode,
         }
-        // テーマが選択色を決めているか（決めていなければ、コンポーネントの既定の薄い色になっている）
-        let themed_selection = file
-            .as_ref()
-            .is_some_and(|file| file.colors.selection.is_some());
+        None => theme.mode = mode,
+    });
+    // テーマが選択色を決めているか（決めていなければ、コンポーネントの既定の薄い色になっている）
+    let themed_selection = file
+        .as_ref()
+        .is_some_and(|file| file.colors.selection.is_some());
+    Theme::update(cx, |theme| {
         overlay(theme, config, font_family, themed_selection);
     });
     let extras = file
@@ -911,7 +915,7 @@ fn text_colors(theme: &Theme) -> TextColors {
 }
 
 /// 画面の色を zz-core の色にする（透明度は捨てる）
-fn to_color(color: Hsla) -> Color {
+pub(crate) fn to_color(color: Hsla) -> Color {
     let rgba = Rgba::from(color);
     #[expect(
         clippy::cast_possible_truncation,
@@ -1121,6 +1125,10 @@ fn overlay(
     theme.tab_bar = tab_bar_color(body, theme.tab_bar, theme.mode);
     theme.title_bar = theme.tab_bar;
 
+    // 問いを出すときに窓を覆う層: コンポーネントの既定は黒の α なので、暗いテーマではほとんど見えない
+    // （`#141414` に黒を 20% 重ねても `#101010`）。覆ったと分かるまで、zz が α を決める
+    theme.overlay = overlay_color(theme.overlay, body, theme.mode);
+
     // 表（CSV / TSV の表表示）: 地は本文と同じ色、見出しと行番号はタブバーの色にして沈ませる。
     // マス目の線は薄くし、行にマウスを載せても色は変えない
     theme.table = editor_background.unwrap_or(theme.background);
@@ -1189,6 +1197,46 @@ fn tab_bar_color(body: Hsla, bar: Hsla, mode: ThemeMode) -> Hsla {
         (body.l - contrast).max(0.)
     };
     Hsla { l, a: 1., ..body }
+}
+
+/// 問いを出すときに窓を覆う層が、本文の地から明るさでこれだけは離れるようにする（タブバーと同じ流儀。
+/// 広い面なので、コントラスト比でなく明るさの差で見る）
+const OVERLAY_CONTRAST_DARK: f32 = 0.06;
+const OVERLAY_CONTRAST_LIGHT: f32 = 0.07;
+
+/// 覆う層の濃さの上限。これを超えないと明るさが足りない色なら、地から遠い端に振る。
+///
+/// 濃く覆うと問いの後ろの本文が読めなくなるのと、同梱のどのテーマでも同じ濃さ（0.07 くらい）に揃うため:
+/// 暗いテーマ（地の明るさ 0.07〜0.19）は黒で覆うと 0.3 を超えるので、どれも白で薄く覆うことになる
+const MAX_OVERLAY_ALPHA: f32 = 0.25;
+
+/// 窓を覆う層の色。テーマの色（書いていなければコンポーネントの既定の黒）の色味は残し、**α だけ zz が決める**。
+///
+/// 灰色を重ねたあとの明るさは `α × 覆う色 + (1 - α) × 地` なので、要る α は `明るさの差 ÷ 覆う色と地の明るさの差`。
+/// 薄く（[`MAX_OVERLAY_ALPHA`] まで）重ねて届かないなら、地から遠い端（地が暗ければ白、明るければ黒）に振る。
+/// 暗いテーマを黒で覆っても暗くならないのが、いちばん多い場合
+fn overlay_color(veil: Hsla, body: Hsla, mode: ThemeMode) -> Hsla {
+    let contrast = if mode.is_dark() {
+        OVERLAY_CONTRAST_DARK
+    } else {
+        OVERLAY_CONTRAST_LIGHT
+    };
+    let alpha_for = |veil: f32| {
+        let distance = (veil - body.l).abs();
+        (distance > f32::EPSILON).then(|| contrast / distance)
+    };
+    let (veil, alpha) = match alpha_for(veil.l) {
+        Some(alpha) if alpha <= MAX_OVERLAY_ALPHA => (veil, alpha),
+        // テーマの色では薄く覆って届かない（地と明るさが近い）ので、反対側の端から覆う
+        _ => {
+            let far = if body.l < 0.5 { 1. } else { 0. };
+            (Hsla { l: far, ..veil }, alpha_for(far).unwrap_or(1.))
+        }
+    };
+    Hsla {
+        a: alpha.clamp(0., 1.),
+        ..veil
+    }
 }
 
 fn selection_color(color: Option<Color>, mode: ThemeMode) -> Hsla {

@@ -74,21 +74,30 @@ fn palette(colors: &[&str]) -> Palette {
 fn column_colors_come_from_the_theme_and_the_config_overrides_them(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.csv", TABLE, text_view);
     cx.update(|_, cx| crate::theme::register(THEME, cx).unwrap());
+    // どの出どころの色も、本文の地の上で読める濃さに直してから使う
+    let body =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::highlight::editor_background(cx));
     // テーマファイルの列の色（同じ #rrggbb を設定に書いたときと同じ色になる）
     apply_theme("Columns Dark", cx);
-    let themed = ColumnColors::from(&palette(&["#112233", "#445566"]));
+    let themed = ColumnColors::from(&palette(&["#112233", "#445566"])).readable_on(body(cx));
     assert_eq!(column_colors(&view, cx), themed);
 
     // 設定の `csv_palette` がテーマの色より優先し、消せばテーマの色に戻る
     let configured = palette(&["#778899"]);
     set_config(&view, "Columns Dark", Some(&configured), cx);
-    assert_eq!(column_colors(&view, cx), ColumnColors::from(&configured));
+    assert_eq!(
+        column_colors(&view, cx),
+        ColumnColors::from(&configured).readable_on(body(cx))
+    );
     set_config(&view, "Columns Dark", None, cx);
     assert_eq!(column_colors(&view, cx), themed);
 
     // 列の色を書いていないテーマ（同じ暗い配色）に替えると、組み込みの暗い配色の色に差し込み直す
     apply_theme("One Dark", cx);
-    assert_eq!(column_colors(&view, cx), ColumnColors::built_in(true));
+    assert_eq!(
+        column_colors(&view, cx),
+        ColumnColors::built_in(true).readable_on(body(cx))
+    );
     apply_theme("Columns Dark", cx);
     assert_eq!(column_colors(&view, cx), themed);
 
@@ -113,10 +122,18 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
         cx.update(|window, cx| crate::theme::apply(&config, window, cx));
         cx.run_until_parked();
     };
+    let body =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::highlight::editor_background(cx));
     apply(Appearance::Light, cx);
-    assert_eq!(colors(cx), ColumnColors::built_in(false));
+    assert_eq!(
+        colors(cx),
+        ColumnColors::built_in(false).readable_on(body(cx))
+    );
     apply(Appearance::Dark, cx);
-    assert_eq!(colors(cx), ColumnColors::built_in(true));
+    assert_eq!(
+        colors(cx),
+        ColumnColors::built_in(true).readable_on(body(cx))
+    );
     // 設定の色
     let palette = Palette::new(vec![Color::parse("#112233").unwrap()]).unwrap();
     cx.update(|window, cx| {
@@ -127,7 +144,10 @@ fn column_colors_follow_the_appearance_and_the_palette(cx: &mut TestAppContext) 
             view.set_config(config, window, cx);
         });
     });
-    assert_eq!(colors(cx), ColumnColors::from(&palette));
+    assert_eq!(
+        colors(cx),
+        ColumnColors::from(&palette).readable_on(body(cx))
+    );
     // 編集もできる
     keys(cx, "x");
     assert_eq!(text(&view, cx), ",b,c\nd,e,f\ng,h,i\nj,k,l\n");

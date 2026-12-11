@@ -49,11 +49,11 @@ use zz_core::syntax::Languages;
 use zz_core::text::TextSource as _;
 use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 
-use super::editor::editor_background;
 use super::key_input::key_input;
 use super::notices::Shown;
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenFind, TogglePreview};
+use crate::highlight::editor_background;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::rope_text::RopeText;
 use find_bar::PreviewMatches;

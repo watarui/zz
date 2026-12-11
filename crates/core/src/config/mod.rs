@@ -537,7 +537,7 @@ mod tests {
             foreground: Color::rgb(0xd2, 0xce, 0xc6),
         };
         let theme = PerMode {
-            insert: Some(Color::rgb(0x11, 0x22, 0x33)),
+            insert: Some(Color::rgb(0xbb, 0xcc, 0xdd)),
             ..PerMode::default()
         };
         let config = VimConfig {
@@ -551,7 +551,7 @@ mod tests {
             .mode_badges(&theme, &mode_colors::BUILT_IN_DARK, text)
             .unwrap();
         assert_eq!(badges.visual_line.background, Color::rgb(0xaa, 0xbb, 0xcc));
-        assert_eq!(badges.insert.background, Color::rgb(0x11, 0x22, 0x33));
+        assert_eq!(badges.insert.background, Color::rgb(0xbb, 0xcc, 0xdd));
         assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
         let plain = VimConfig {
             mode_colors: false,
@@ -570,7 +570,7 @@ mod tests {
             surface: Color::rgb(0x1c, 0x1c, 0x1c),
             foreground: Color::rgb(0xd2, 0xce, 0xc6),
         };
-        let themed = Some(Color::rgb(0x11, 0x22, 0x33));
+        let themed = Some(Color::rgb(0xbb, 0xcc, 0xdd));
         let built_in = mode_colors::KEY_GUIDE_DARK;
         let plain = VimConfig::default();
         assert_eq!(
@@ -579,7 +579,7 @@ mod tests {
         );
         assert_eq!(
             plain.key_guide_badge(themed, built_in, text).background,
-            Color::rgb(0x11, 0x22, 0x33)
+            Color::rgb(0xbb, 0xcc, 0xdd)
         );
         let config = VimConfig {
             key_guide_color: Some(Color::rgb(0xaa, 0xbb, 0xcc)),

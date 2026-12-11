@@ -142,9 +142,15 @@ pub struct Badge {
 }
 
 impl Badge {
-    /// 地の色 `background` と、その上で読める文字の色（[`readable_text`]）
+    /// 地の色 `background`（下の地から [`MIN_SURFACE_CONTRAST`] 以上離す）と、その上で読める文字の色
+    /// （[`readable_text`]）。
+    ///
+    /// 地の色をそのまま使わないのは、淡い色を明るいテーマのステータスバーに置くと、チップの形が溶けて
+    /// どこからどこまでがモード表示なのか分からなくなるため（同梱の明るいテーマは 1.35〜1.79 だった）。
+    /// 離したあとの地から文字の色を選ぶので、文字はいつも [`MIN_CONTRAST`] 以上
     #[must_use]
     pub fn on(background: Color, text: TextColors) -> Self {
+        let background = background.separated_from(text.surface, MIN_SURFACE_CONTRAST);
         Self {
             background,
             text: readable_text(background, text),
@@ -164,6 +170,12 @@ pub struct TextColors {
 
 /// 文字が読めると見なすコントラスト比（WCAG の AA。小さい文字で 4.5:1）
 pub const MIN_CONTRAST: f64 = 4.5;
+
+/// 小さい面（チップの地・札の地）が、下の地から見分けられると見なすコントラスト比（WCAG の、字でないものの 3:1）。
+///
+/// 広い面（タブバーの地・問いの重ね）には使わない（隣り合う広い面は、明るさが少し違えば境目が分かるので、
+/// 比でなく明るさの差で見る。`crate::theme` の `tab_bar_color`・`overlay_color` を参照）
+pub const MIN_SURFACE_CONTRAST: f64 = 3.0;
 
 /// 地の色 `background` の上に書く文字の色。
 ///
@@ -241,21 +253,58 @@ mod tests {
 
     #[test]
     fn background_comes_from_config_then_theme_then_built_in() {
+        // どれも暗いステータスバーから 3:1 以上離れている色にして、出どころだけを見る
         let config = PerMode {
-            normal: Some(hex("#111111")),
+            normal: Some(hex("#aaaaaa")),
             ..PerMode::default()
         };
         let theme = PerMode {
-            normal: Some(hex("#222222")),
-            insert: Some(hex("#333333")),
+            normal: Some(hex("#bbbbbb")),
+            insert: Some(hex("#cccccc")),
             ..PerMode::default()
         };
         let badges = badges(&config, &theme, &BUILT_IN_DARK, DARK_TEXT);
-        assert_eq!(badges.normal.background, hex("#111111"));
-        assert_eq!(badges.insert.background, hex("#333333"));
+        assert_eq!(badges.normal.background, hex("#aaaaaa"));
+        assert_eq!(badges.insert.background, hex("#cccccc"));
         // V-LINE は VISUAL に引きずられず、自分の組み込みの色
         assert_eq!(badges.visual.background, BUILT_IN_DARK.visual);
         assert_eq!(badges.visual_line.background, BUILT_IN_DARK.visual_line);
+    }
+
+    /// チップの地は、下の地から見分けられるまで離す（淡い色を明るいステータスバーに置くと溶けるため）。
+    /// 離したあとの地から文字の色を選ぶので、文字はいつも読める
+    #[test]
+    fn a_badge_is_separated_from_the_status_bar() {
+        const LIGHT_TEXT: TextColors = TextColors {
+            surface: Color::rgb(0xfa, 0xfa, 0xfa),
+            foreground: Color::rgb(0x38, 0x3a, 0x42),
+        };
+        // 明るいテーマの組み込みの色は、そのままだと明るいステータスバーに溶ける（1.37）
+        let pale = BUILT_IN_LIGHT.normal;
+        assert!(pale.contrast_ratio(LIGHT_TEXT.surface) < MIN_SURFACE_CONTRAST);
+        let badge = Badge::on(pale, LIGHT_TEXT);
+        assert!(
+            badge.background.contrast_ratio(LIGHT_TEXT.surface) >= MIN_SURFACE_CONTRAST,
+            "{}",
+            badge.background
+        );
+        assert!(
+            badge.background.contrast_ratio(badge.text) >= MIN_CONTRAST,
+            "{} / {}",
+            badge.background,
+            badge.text
+        );
+        // 青みは残る（青がいちばん強く、赤がいちばん弱い）
+        let background = badge.background;
+        assert!(
+            background.blue() > background.green() && background.green() > background.red(),
+            "{background}"
+        );
+        // 暗いテーマの組み込みの色は、暗いステータスバーから十分離れているのでそのまま
+        assert_eq!(
+            Badge::on(BUILT_IN_DARK.normal, DARK_TEXT).background,
+            BUILT_IN_DARK.normal
+        );
     }
 
     #[test]

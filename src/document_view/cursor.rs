@@ -35,8 +35,8 @@ use zz_core::text::{floor_char_boundary, last_char_on_line, next_char};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
-use super::editor::editor_background;
 use super::layout_memo::{CursorBox, shows_long_line};
+use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
 /// 自分で描く縦線のカーソルの幅（下線の太さの下限）

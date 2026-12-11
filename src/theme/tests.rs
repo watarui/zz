@@ -395,30 +395,31 @@ fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
     );
     assert_eq!(badges.visual_block.background, hex("#dac99e"));
 
-    // 設定に書いたモードだけ設定の色。濃い地なら、文字はテーマの文字色
+    // 設定に書いたモードだけ設定の色。ただしステータスバーに近すぎる色は、見分けられるまで離す
     let badges = badges_with(cx, "One Dark", |config| {
         config.vim.colors.insert = Some(hex("#203050"));
     })
     .unwrap();
+    let bar = cx.update(|_, cx| to_color(Theme::global(cx).status_bar));
+    assert!(hex("#203050").contrast_ratio(bar) < mode_colors::MIN_SURFACE_CONTRAST);
     assert_eq!(
-        badges.insert,
-        Badge {
-            background: hex("#203050"),
-            text: hex("#dce0e5"),
-        }
+        badges.insert.background,
+        hex("#203050").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
+    );
+    assert!(
+        badges.insert.background.contrast_ratio(badges.insert.text) >= mode_colors::MIN_CONTRAST
     );
     assert_eq!(badges.normal.background, hex("#a1c1e4"));
     // キーガイドの案内も、設定に書けば設定の色
     badges_with(cx, "One Dark", |config| {
         config.vim.key_guide_color = Some(hex("#203050"));
     });
+    let guide = key_guide(cx);
     assert_eq!(
-        key_guide(cx),
-        Badge {
-            background: hex("#203050"),
-            text: hex("#dce0e5"),
-        }
+        guide.background,
+        hex("#203050").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
     );
+    assert!(guide.background.contrast_ratio(guide.text) >= mode_colors::MIN_CONTRAST);
 
     // 色を付けない設定
     let badges = badges_with(cx, "One Dark", |config| {
@@ -481,7 +482,18 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         });
         for mode in mode_colors::MODES {
             let badge = badges.get(mode);
-            assert_eq!(Some(badge.background), themed.get(mode).map(to_color));
+            assert_eq!(
+                Some(badge.background),
+                themed
+                    .get(mode)
+                    .map(to_color)
+                    .map(|color| color.separated_from(surface, mode_colors::MIN_SURFACE_CONTRAST))
+            );
+            assert!(
+                badge.background.contrast_ratio(surface) >= mode_colors::MIN_SURFACE_CONTRAST,
+                "{name} {mode}: 地が {} でステータスバーに溶ける",
+                badge.background
+            );
             assert!(
                 badge.background.contrast_ratio(badge.text) >= mode_colors::MIN_CONTRAST,
                 "{name} {mode}"
@@ -493,7 +505,18 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         // キーガイドの案内も同じ（地はテーマファイルの色で、文字は読める）
         let themed = cx.update(|_, cx| cx.global::<ThemeExtras>().0[&name].key_guide);
         let badge = key_guide(cx);
-        assert_eq!(Some(badge.background), themed.map(to_color), "{name}");
+        assert_eq!(
+            Some(badge.background),
+            themed
+                .map(to_color)
+                .map(|color| color.separated_from(surface, mode_colors::MIN_SURFACE_CONTRAST)),
+            "{name}"
+        );
+        assert!(
+            badge.background.contrast_ratio(surface) >= mode_colors::MIN_SURFACE_CONTRAST,
+            "{name}: 地が {} でステータスバーに溶ける",
+            badge.background
+        );
         assert!(
             badge.background.contrast_ratio(badge.text) >= mode_colors::MIN_CONTRAST,
             "{name}"
@@ -515,8 +538,15 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         let badge = label(cx);
         assert_eq!(
             badge.background,
-            themed.map_or(built_in, to_color),
+            themed
+                .map_or(built_in, to_color)
+                .separated_from(background, mode_colors::MIN_SURFACE_CONTRAST),
             "{name}"
+        );
+        assert!(
+            badge.background.contrast_ratio(background) >= mode_colors::MIN_SURFACE_CONTRAST,
+            "{name}: 札の地が {} で本文に溶ける",
+            badge.background
         );
         assert!(
             badge.background.contrast_ratio(badge.text) >= mode_colors::MIN_CONTRAST,
@@ -535,12 +565,172 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         }
     }
     black_or_white.dedup();
-    assert_eq!(black_or_white, ["Ayu Light", "Tokyo Day"]);
+    // 離したあとの地が、テーマの 2 色（ステータスバーの地・文字色）のどちらからも 4.5 に届かないテーマだけ、
+    // 白か黒で書く（One Light は、淡い地を離して中くらいの明るさになったので、ここに入る）
+    assert_eq!(black_or_white, ["Ayu Light", "One Light", "Tokyo Day"]);
     // 札の地が本文の地とも文字色とも近い明るさのテーマだけ、白か黒で書く
     assert_eq!(
         labels_in_black_or_white,
         ["Tokyo Moon", "Tokyo Storm", "Ayu Light", "Tokyo Day"]
     );
+}
+
+/// 同じテーマを 2 度当てても、zz が重ねた色（タブバーの地・問いの重ね）は残る。
+///
+/// コンポーネントは「この更新で触っていない欄」を**更新の前の値**と比べて決め、触っていない欄にはテーマ
+/// ファイルの色を戻す。テーマを入れるのと zz が重ねるのを 1 回の更新でやると、2 度目は「前と同じ値を書いた」
+/// = 触っていない、と見なされて直しが捨てられる（起動では、ウインドウの外観の知らせで 2 度目が来る）
+#[gpui_kit::test]
+fn applying_the_same_theme_twice_keeps_the_colors_zz_adds(cx: &mut gpui_kit::TestAppContext) {
+    let cx = bundled_only(cx);
+    let colors = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| {
+            let theme = Theme::global(cx);
+            (
+                to_color(theme.tab_bar),
+                to_color(theme.overlay),
+                theme.overlay.a,
+            )
+        })
+    };
+    badges_with(cx, "zz Dark", |_| {});
+    let once = colors(cx);
+    // テーマファイルの色（`#1c1c1c`）そのままではなく、本文の地から離した色
+    assert_ne!(once.0, hex("#1c1c1c"));
+    badges_with(cx, "zz Dark", |_| {});
+    assert_eq!(colors(cx), once, "2 度目で直しが捨てられている");
+    // 別のテーマを挟んで戻しても同じ
+    badges_with(cx, "One Dark", |_| {});
+    badges_with(cx, "zz Dark", |_| {});
+    assert_eq!(colors(cx), once);
+}
+
+/// 同梱のどのテーマでも、CSV の列の色と、レコードの形に合わない所の色は本文の地の上で読める（AA）。
+/// 組み込みの 12 色は明るいテーマの地で 3.06〜3.85 しかなかったので、使うときに濃くしている
+#[gpui_kit::test]
+fn every_bundled_theme_colors_csv_columns_readably(cx: &mut gpui_kit::TestAppContext) {
+    use crate::highlight::{ColumnColors, editor_background, readable_misfit_color};
+    let cx = bundled_only(cx);
+    let names = cx.update(|_, cx| names(cx));
+    assert_eq!(names.len(), 11);
+    for name in names {
+        badges_with(cx, &name, |_| {});
+        let (columns, misfit, body) = cx.update(|_, cx| {
+            let config = AppConfig::default();
+            (
+                rgb_of(&ColumnColors::current(&config, cx).colors()),
+                to_color(readable_misfit_color(cx)),
+                to_color(editor_background(cx)),
+            )
+        });
+        assert_eq!(columns.len(), 12, "{name}");
+        for color in &columns {
+            assert!(
+                color.contrast_ratio(body) >= mode_colors::MIN_CONTRAST,
+                "{name}: 列の色 {color} が本文の地 {body} に埋もれる"
+            );
+        }
+        // 濃くしても 12 色は重ならない（列どうしを見分けられる）
+        let mut distinct: Vec<u32> = columns.iter().map(|color| color.to_u32()).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 12, "{name}");
+        assert!(
+            misfit.contrast_ratio(body) >= mode_colors::MIN_CONTRAST,
+            "{name}: 合わない所の色 {misfit}"
+        );
+    }
+}
+
+/// 問いを出すときに窓を覆う層は、同梱のどのテーマでも「覆った」と分かる（コンポーネントの既定の黒の α だと、
+/// 暗いテーマでは `#141414` → `#101010` しか変わらなかった）。暗いテーマは明るく、明るいテーマは暗くなる
+#[gpui_kit::test]
+fn every_bundled_theme_dims_the_window_visibly(cx: &mut gpui_kit::TestAppContext) {
+    let cx = bundled_only(cx);
+    let names = cx.update(|_, cx| names(cx));
+    assert_eq!(names.len(), 11);
+    for name in names {
+        badges_with(cx, &name, |_| {});
+        let (overlay, body, dark) = cx.update(|_, cx| {
+            let theme = Theme::global(cx);
+            let body = theme
+                .highlight_theme
+                .style
+                .editor_background
+                .unwrap_or(theme.background);
+            (theme.overlay, body, theme.mode.is_dark())
+        });
+        let contrast = if dark {
+            OVERLAY_CONTRAST_DARK
+        } else {
+            OVERLAY_CONTRAST_LIGHT
+        };
+        let dimmed = body.blend(overlay);
+        let moved = dimmed.l - body.l;
+        assert!(
+            moved.abs() >= contrast - 1e-4,
+            "{name}: 明るさが {moved} しか動かない（地 {}、覆う色 {:?}）",
+            body.l,
+            overlay
+        );
+        assert_eq!(
+            moved > 0.,
+            dark,
+            "{name}: 暗いテーマは明るく、明るいテーマは暗くなる"
+        );
+        // 薄く覆う（後ろの本文が読めなくならない）
+        assert!(
+            overlay.a <= MAX_OVERLAY_ALPHA,
+            "{name}: 濃さが {} で濃すぎる",
+            overlay.a
+        );
+    }
+}
+
+/// 覆う層の色の決め方: テーマの色で薄く届くならその色、届かないなら地から遠い端に振る
+#[test]
+fn the_overlay_covers_from_the_far_end_when_the_theme_color_cannot_reach() {
+    let hsla = |color: &str| -> Hsla { rgb(Color::parse(color).unwrap().to_u32()).into() };
+    let black = Hsla {
+        h: 0.,
+        s: 0.,
+        l: 0.,
+        a: 0.2,
+    };
+    // 真っ黒に近い地: 黒で覆っても暗くならないので、白で薄く覆う
+    let body = hsla("#141414");
+    let veil = overlay_color(black, body, ThemeMode::Dark);
+    assert!((veil.l - 1.).abs() < 1e-6, "{veil:?}");
+    assert!(veil.a <= MAX_OVERLAY_ALPHA, "{veil:?}");
+    assert!(
+        (body.blend(veil).l - body.l) >= OVERLAY_CONTRAST_DARK - 1e-4,
+        "{:?}",
+        body.blend(veil)
+    );
+    // 明るい地: 黒のまま薄く覆える
+    let body = hsla("#fafafa");
+    let veil = overlay_color(black, body, ThemeMode::Light);
+    assert!(veil.l.abs() < 1e-6, "{veil:?}");
+    assert!(veil.a <= MAX_OVERLAY_ALPHA, "{veil:?}");
+    assert!(
+        (body.l - body.blend(veil).l) >= OVERLAY_CONTRAST_LIGHT - 1e-4,
+        "{:?}",
+        body.blend(veil)
+    );
+    // テーマが書いた色で届くなら、その色味のまま濃さだけ決める
+    let tinted = Hsla {
+        h: 0.6,
+        s: 0.5,
+        l: 0.9,
+        a: 0.02,
+    };
+    let body = hsla("#141414");
+    let veil = overlay_color(tinted, body, ThemeMode::Dark);
+    assert!(
+        (veil.h - tinted.h).abs() < 1e-6 && (veil.l - tinted.l).abs() < 1e-6,
+        "{veil:?}"
+    );
+    assert!(veil.a > tinted.a, "薄すぎる α は上げる: {veil:?}");
 }
 
 /// 赤・緑・青のどれかが 0x40 以上離れている（目で見分けられる）
@@ -593,21 +783,30 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
     let badges = badges_with(cx, "zz Dark", |_| {}).unwrap();
     let background = cx.update(|_, cx| to_color(Theme::global(cx).background));
     assert_eq!(background, hex("#102030"));
-    assert_eq!(badges.insert.background, hex("#405060"));
+    let bar = cx.update(|_, cx| to_color(Theme::global(cx).status_bar));
+    assert_eq!(
+        badges.insert.background,
+        hex("#405060").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
+    );
     assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
     // キーガイドの案内と札の色も、書いていなければ組み込みの色
     assert_eq!(key_guide(cx).background, mode_colors::KEY_GUIDE_DARK);
     assert_eq!(label(cx).background, mode_colors::LABEL_DARK);
     let columns = cx.update(|_, cx| {
         let config = AppConfig::default();
+        let body = crate::highlight::editor_background(cx);
         (
             csv_columns(cx),
             crate::highlight::ColumnColors::current(&config, cx),
+            body,
         )
     });
     assert_eq!(
-        columns,
-        (None, crate::highlight::ColumnColors::built_in(true))
+        (columns.0, columns.1),
+        (
+            None,
+            crate::highlight::ColumnColors::built_in(true).readable_on(columns.2)
+        )
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -762,28 +961,38 @@ fn csv_columns_follow_the_applied_theme(cx: &mut gpui_kit::TestAppContext) {
                 apply(&config, window, cx);
                 assert_eq!(current(cx).as_ref(), preset);
                 let themed = csv_columns(cx).map(|colors| rgb_of(&colors));
-                (themed, ColumnColors::current(&config, cx))
+                // 使う色は、本文の地の上で読める濃さに直したもの（`crate::highlight` の `readable`）
+                let body = crate::highlight::editor_background(cx);
+                (themed, ColumnColors::current(&config, cx), body)
             })
         };
     let theme_colors = vec![hex("#112233"), hex("#445566")];
-    let (themed, chosen) = columns_with(cx, "Columns Dark", &|_| {});
+    let (themed, chosen, body) = columns_with(cx, "Columns Dark", &|_| {});
     assert_eq!(themed.as_ref(), Some(&theme_colors));
-    assert_eq!(rgb_of(&chosen.colors()), theme_colors);
+    let readable =
+        ColumnColors::from(&zz_core::config::Palette::new(theme_colors.clone()).unwrap())
+            .readable_on(body);
+    assert_eq!(chosen, readable);
+    // テーマの色は淡い地の上で読めるまで濃く（明るく）なっている
+    assert_ne!(rgb_of(&chosen.colors()), theme_colors);
     // 設定の色が優先する
     let palette = zz_core::config::Palette::new(vec![hex("#778899")]).unwrap();
-    let (themed, chosen) = columns_with(cx, "Columns Dark", &|config| {
+    let (themed, chosen, body) = columns_with(cx, "Columns Dark", &|config| {
         config.theme.csv_palette = Some(palette.clone());
     });
     assert_eq!(themed, Some(theme_colors));
-    assert_eq!(chosen, ColumnColors::from(&palette));
+    assert_eq!(chosen, ColumnColors::from(&palette).readable_on(body));
     // 列の色を書いていない同梱のテーマ（同じ暗い配色）に替えると、組み込みの色
-    let (themed, chosen) = columns_with(cx, "One Dark", &|_| {});
-    assert_eq!((themed, chosen), (None, ColumnColors::built_in(true)));
+    let (themed, chosen, body) = columns_with(cx, "One Dark", &|_| {});
+    assert_eq!(
+        (themed, chosen),
+        (None, ColumnColors::built_in(true).readable_on(body))
+    );
     // zz Light は組み込みの明るい配色の色を書いている
-    let (themed, chosen) = columns_with(cx, "zz Light", &|_| {});
+    let (themed, chosen, body) = columns_with(cx, "zz Light", &|_| {});
     let built_in = rgb_of(&ColumnColors::built_in(false).colors());
     assert_eq!(themed.as_ref(), Some(&built_in));
-    assert_eq!(rgb_of(&chosen.colors()), built_in);
+    assert_eq!(chosen, ColumnColors::built_in(false).readable_on(body));
 }
 
 /// 設定の字の太さと文字の描き方を当てる。設定を読み直して変えたときも同じ道（[`apply`]）で当たる。

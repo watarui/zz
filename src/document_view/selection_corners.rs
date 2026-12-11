@@ -21,8 +21,8 @@ use zz_core::vim::ModeKind;
 
 use super::DocumentView;
 use super::cursor::shape;
-use super::editor::editor_background;
 use super::layout_memo::shows_long_line;
+use crate::highlight::editor_background;
 
 /// 角の半径（行の高さに対する割合）。Zed と同じくらい
 pub(super) const RADIUS_RATIO: f32 = 0.15;

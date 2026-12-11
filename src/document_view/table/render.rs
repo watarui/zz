@@ -31,7 +31,7 @@ use super::input::Ui;
 use super::menus::MenuTarget;
 use super::metrics::{digits, estimate_widths, row_height, row_number_column_width};
 use super::{TABLE_ID, TableData, TablePane};
-use crate::document_view::editor::editor_background;
+use crate::highlight::editor_background;
 // 検索の一致を含むセルに重ねる色（テーマの `warning`）の濃さ。テキスト表示の検索の一致と同じ
 use crate::document_view::match_marks::{CURRENT_FOUND_ALPHA, FOUND_ALPHA};
 use crate::theme::MonoFallbacks as _;

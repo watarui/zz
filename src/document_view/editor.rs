@@ -449,16 +449,6 @@ pub(super) fn new_state(
     })
 }
 
-/// 本文の背景色（色分けのテーマが持つ。なければ画面の背景色）
-pub(super) fn editor_background(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    theme
-        .highlight_theme
-        .style
-        .editor_background
-        .unwrap_or(theme.background)
-}
-
 /// 今の行の印の色: エディタコンポーネントが今の行に塗る背景（塗らなければ `None`）と、今の行の行番号の色
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct CurrentLineMark {

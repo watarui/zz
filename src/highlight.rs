@@ -5,7 +5,7 @@
 //! - `Grammar` / `Plain`: エディタコンポーネントの Tree-sitter に任せる（ここでは言語名を渡すだけ）。
 //!   gpui-kit の文法の一覧にない文法は、起動のときに [`register_grammars`] で足す
 //! - `Table`（CSV / TSV）: 列ごとの色。列分けは `zz_core::syntax::delimited`、色は設定・テーマファイル・組み込みの
-//!   順に決める（[`ColumnColors`]）
+//!   順に決め、どの出どころの色も本文の地の上で読める濃さに直す（[`ColumnColors`]・[`readable`]）
 //! - `Rules`: 定義ファイルの正規表現のルール（`zz_core::syntax::rules`）。色はテーマの `syntax` から名前で引く
 //! - `Records`（固定長のレコード）: 項目ごとの背景の色。項目分けは `zz_core::syntax::record_fields`、色は
 //!   テーマの色を薄めたもの（[`FieldTints`]）
@@ -36,6 +36,7 @@ use gpui_kit::component::highlighter::{
 };
 use gpui_kit::{App, Context, HighlightStyle, Hsla, SharedString, Window, rgb};
 use zz_core::app::records::FieldMasking;
+use zz_core::config::mode_colors::MIN_CONTRAST;
 use zz_core::config::{AppConfig, Palette};
 use zz_core::sheet::Delimiter;
 use zz_core::syntax::delimited::Delimited;
@@ -182,23 +183,50 @@ const BUILT_IN: [(u32, u32); 12] = [
     (0x1f6feb, 0x61afef), // 青
 ];
 
+/// 本文の背景色（色分けのテーマが持つ。なければ画面の背景色）。
+///
+/// 色分けのテーマを読むのはこの層なので、本文を描く側（`document_view`）もここから引く
+pub(crate) fn editor_background(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme
+        .highlight_theme
+        .style
+        .editor_background
+        .unwrap_or(theme.background)
+}
+
+/// 色を、地 `background` の上で読める色にする（コントラスト比を [`MIN_CONTRAST`] 以上に。白か黒のうち地との比が
+/// 高いほうへ寄せるだけなので、色相は残り、列どうしも見分けられる）。すでに満たしていればその色のまま
+/// （`zz_core::config::Color::separated_from`）。
+///
+/// 半透明の色は、地に重ねた色で考える（`crate::theme` の札の色と同じ考え方）。
+/// 読む字の色（列の色・レコードの形に合わない所の色）に当てる
+fn readable(color: Hsla, background: Hsla) -> Hsla {
+    let separated = crate::theme::to_color(background.blend(color))
+        .separated_from(crate::theme::to_color(background), MIN_CONTRAST);
+    Hsla::from(rgb(separated.to_u32()))
+}
+
 /// CSV / TSV の列の色（1 色以上。列の番号で繰り返す）。
 ///
 /// 設定の `theme.csv_palette`、今の配色のテーマファイルの `csv.columns`（[`crate::theme::csv_columns`]）、
-/// 組み込みの 12 色（配色の明るい / 暗いに合わせる）の順に、あるものを使う。
+/// 組み込みの 12 色（配色の明るい / 暗いに合わせる）の順に、あるものを使い、どの出どころの色も本文の地の上で
+/// 読める濃さに直す（[`readable`]。薄い色を書いたテーマ・設定でも、字が地に埋もれない）。
 /// 色はハイライトの作り方（[`factory`]）を作るときに決まるので、これが変わったら作り直して差し込み直す。
-/// 作り直すかを比べられるよう、決めた色を値として持つ（同じ暗い配色どうしでテーマを替えても気づける）
+/// 作り直すかを比べられるよう、決めた色を値として持つ（同じ暗い配色どうしでテーマを替えても、
+/// 本文の地だけが変わって色が変わったときも気づける）
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnColors(Rc<[Hsla]>);
 
 impl ColumnColors {
-    /// 今の配色と設定から
+    /// 今の配色と設定から。色は本文の地（`editor_background`）の上で読める濃さに直す
     pub fn current(config: &AppConfig, cx: &App) -> Self {
         Self::choose(
             config.theme.csv_palette.as_ref(),
             crate::theme::csv_columns(cx),
             cx.theme().mode.is_dark(),
         )
+        .readable_on(editor_background(cx))
     }
 
     /// 設定の色、テーマの色（1 色以上）、組み込みの色の順に、あるものを使う
@@ -213,6 +241,17 @@ impl ColumnColors {
     /// 列ごとの色（1 色以上）
     pub(crate) fn colors(&self) -> Rc<[Hsla]> {
         self.0.clone()
+    }
+
+    /// どの色も、地 `background` の上で読める濃さに直したもの（[`readable`]）。
+    /// テストが「この地ならこの色になる」と書けるよう、`crate` の中には開けてある
+    pub(crate) fn readable_on(&self, background: Hsla) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|&color| readable(color, background))
+                .collect(),
+        )
     }
 
     /// テーマファイルに列の色がないときの 12 色（配色が暗いか明るいかで選ぶ）
@@ -254,6 +293,16 @@ pub fn misfit_color(dark: bool) -> Hsla {
     Hsla::from(rgb(if dark { dark_color } else { light }))
 }
 
+/// 今の配色で、本文の地の上で読めるレコードの形に合わない所の色（[`misfit_color`] を本文の地から離した色。
+/// [`readable`]）。字と印に塗る色なので、列の色と同じ基準（コントラスト比 [`MIN_CONTRAST`] 以上）にする。
+/// 同梱のテーマはどれも満たしているので色は変わらず、薄い地を書いたテーマでだけ濃くなる
+pub fn readable_misfit_color(cx: &App) -> Hsla {
+    readable(
+        misfit_color(cx.theme().mode.is_dark()),
+        editor_background(cx),
+    )
+}
+
 /// 固定長のレコードの項目の色（[`FieldTint`] の 3 つ）。どれも背景に塗る（文字は本文の色のまま）。
 ///
 /// テーマの色を薄めて作るので、どのテーマでも付き、設定は増えない。色と濃さを替えるときは [`FieldTints::current`]
@@ -271,8 +320,8 @@ pub struct FieldTints {
 impl FieldTints {
     /// 今の配色から: 偶数番目は本文の文字の色（`foreground`）、奇数番目は `info` を薄めた色で、明るい配色では 7%・
     /// 18%、暗い配色では 12%・30%（暗い地の上では、明るい配色と同じ濃さだと項目の切れ目が見えない）。`values` に
-    /// ない値は、レコードの形に合わない所の色（[`misfit_color`]）を 30% に薄めた色（検索の一致の色と見分ける）。
-    /// 明るい / 暗いの見分けは、列の色（[`ColumnColors::current`]）と同じ
+    /// ない値は、レコードの形に合わない所の色（[`readable_misfit_color`]。本文の地から離した色）を 30% に薄めた色
+    /// （検索の一致の色と見分ける）。明るい / 暗いの見分けは、列の色（[`ColumnColors::current`]）と同じ
     pub fn current(cx: &App) -> Self {
         let theme = cx.theme();
         let dark = theme.mode.is_dark();
@@ -280,7 +329,7 @@ impl FieldTints {
         Self {
             even: theme.foreground.opacity(even),
             odd: theme.info.opacity(odd),
-            unknown_value: misfit_color(dark).opacity(0.30),
+            unknown_value: readable_misfit_color(cx).opacity(0.30),
         }
     }
 
@@ -1229,5 +1278,283 @@ fields = [
         assert_eq!((dark.0.len(), light.0.len()), (12, 12));
         assert_eq!(dark.0[0], Hsla::from(rgb(0x00e0_6c75)));
         assert_eq!(light.0[0], Hsla::from(rgb(0x00c0_392b)));
+    }
+
+    /// `#rrggbb` の色
+    fn hex(code: u32) -> Hsla {
+        Hsla::from(rgb(code))
+    }
+
+    /// 色と地のコントラスト比（WCAG 2.x。`zz_core::config::Color` で数える）
+    fn contrast(color: Hsla, background: Hsla) -> f64 {
+        crate::theme::to_color(color).contrast_ratio(crate::theme::to_color(background))
+    }
+
+    /// 重ならない色の数（列どうしが見分けられるか）
+    fn distinct(colors: &ColumnColors) -> usize {
+        let mut codes: Vec<u32> = colors
+            .colors()
+            .iter()
+            .map(|&color| crate::theme::to_color(color).to_u32())
+            .collect();
+        codes.sort_unstable();
+        codes.dedup();
+        codes.len()
+    }
+
+    /// 同梱の明るいテーマの本文の地（One Light・zz Light・Tokyo Day）
+    const LIGHT_BODIES: [u32; 3] = [0x00fa_fafa, 0x00f3_f1ec, 0x00e1_e2e7];
+
+    /// 同梱の暗いテーマの本文の地（zz Dark・One Dark）
+    const DARK_BODIES: [u32; 2] = [0x0014_1414, 0x0028_2c33];
+
+    /// 明るいテーマの地では、組み込みの 12 色のうち半分が 4.5 に届かない（One Light の `#fafafa` では 6 色。
+    /// いちばん薄い黄 `#9a7d0a` は 3.79）。地に合わせて直すと、どの地でも 12 色すべてが 4.5 以上になり、
+    /// 色相は残るので列どうしも見分けられる
+    #[test]
+    fn built_in_columns_become_readable_on_light_bodies() {
+        let raw = ColumnColors::built_in(false);
+        let one_light = hex(0x00fa_fafa);
+        let yellow = hex(0x009a_7d0a);
+        assert!(raw.colors().contains(&yellow), "組み込みの黄");
+        assert!(
+            (contrast(yellow, one_light) - 3.79).abs() < 0.01,
+            "直す前の黄: {}",
+            contrast(yellow, one_light)
+        );
+        let under = raw
+            .colors()
+            .iter()
+            .filter(|&&color| contrast(color, one_light) < MIN_CONTRAST)
+            .count();
+        assert_eq!(under, 6, "直す前に届かない色の数");
+        // 直した黄は、色相を残したまま濃くなる（`#9a7d0a` 3.79 → `#8b710a` 4.51）
+        let fixed = readable(yellow, one_light);
+        assert_eq!(crate::theme::to_color(fixed), hex_color("#8b710a"));
+        assert!(
+            (contrast(fixed, one_light) - 4.51).abs() < 0.01,
+            "直したあとの黄: {}",
+            contrast(fixed, one_light)
+        );
+        for code in LIGHT_BODIES {
+            let background = hex(code);
+            let fixed = raw.readable_on(background);
+            for &color in fixed.colors().iter() {
+                assert!(
+                    contrast(color, background) >= MIN_CONTRAST,
+                    "{code:06x}: {color:?} は {}",
+                    contrast(color, background)
+                );
+            }
+            assert_eq!(distinct(&fixed), 12, "{code:06x}: 見分けられる色の数");
+            // 寄せるのは明るさだけなので、色相は残る（丸めの分だけずれる）
+            for (&before, &after) in raw.colors().iter().zip(fixed.colors().iter()) {
+                let apart = (before.h - after.h).abs();
+                assert!(
+                    apart.min(1.0 - apart) <= 0.01,
+                    "{code:06x}: {before:?} → {after:?}"
+                );
+            }
+        }
+    }
+
+    /// 暗いテーマの地では、組み込みの 12 色はほとんど足りている: zz Dark の `#141414` ではどれも動かさず、
+    /// One Dark の `#282c33` では赤 `#e06c75`（4.39）だけを直す。直したあとはどちらも 12 色すべてが 4.5 以上
+    #[test]
+    fn built_in_columns_stay_readable_on_dark_bodies() {
+        let raw = ColumnColors::built_in(true);
+        for code in DARK_BODIES {
+            let background = hex(code);
+            let fixed = raw.readable_on(background);
+            for &color in fixed.colors().iter() {
+                assert!(
+                    contrast(color, background) >= MIN_CONTRAST,
+                    "{code:06x}: {color:?} は {}",
+                    contrast(color, background)
+                );
+            }
+            assert_eq!(distinct(&fixed), 12, "{code:06x}: 見分けられる色の数");
+        }
+        // zz Dark（#141414）はどれも足りているので、色は動かさない
+        let zz_dark = hex(0x0014_1414);
+        assert_eq!(raw.readable_on(zz_dark), raw);
+        // One Dark（#282c33）で足りないのは赤だけ
+        let one_dark = hex(0x0028_2c33);
+        let red = hex(0x00e0_6c75);
+        assert!(
+            (contrast(red, one_dark) - 4.39).abs() < 0.01,
+            "直す前の赤: {}",
+            contrast(red, one_dark)
+        );
+        let fixed = raw.readable_on(one_dark);
+        let moved: Vec<Hsla> = raw
+            .colors()
+            .iter()
+            .zip(fixed.colors().iter())
+            .filter(|(before, after)| before != after)
+            .map(|(&before, _)| before)
+            .collect();
+        assert_eq!(moved, [red], "動かした色");
+    }
+
+    /// 設定の `theme.csv_palette` とテーマファイルの `csv.columns` に薄い色を書いても、本文の地から離す
+    #[test]
+    fn pale_colors_from_the_config_and_the_theme_are_separated() {
+        use zz_core::config::Color;
+        let background = hex(0x00fa_fafa);
+        let pale = Color::parse("#eeeeee").unwrap();
+        assert!(
+            contrast(hex(pale.to_u32()), background) < MIN_CONTRAST,
+            "直す前"
+        );
+        // 設定の 1 色
+        let palette = Palette::new(vec![pale]).unwrap();
+        let configured = ColumnColors::choose(Some(&palette), None, false).readable_on(background);
+        assert_eq!(configured.colors().len(), 1);
+        assert!(contrast(configured.colors()[0], background) >= MIN_CONTRAST);
+        // テーマファイルの色（配色の明るい / 暗いにかかわらずそのまま使う色）も同じ
+        let themed: Rc<[Hsla]> = Rc::from([hex(0x00ee_eeee), hex(0x00f0_e68c)]);
+        let fixed = ColumnColors::choose(None, Some(themed), false).readable_on(background);
+        for &color in fixed.colors().iter() {
+            assert!(
+                contrast(color, background) >= MIN_CONTRAST,
+                "{color:?} は {}",
+                contrast(color, background)
+            );
+        }
+    }
+
+    /// 半透明の色は、本文の地に重ねた色で数える（重ねたあとが薄ければ濃くする）
+    #[test]
+    fn semi_transparent_colors_are_judged_over_the_body() {
+        let background = hex(0x00fa_fafa);
+        let faint = hex(0x0011_2233).opacity(0.2);
+        assert!(
+            contrast(background.blend(faint), background) < MIN_CONTRAST,
+            "重ねると薄い"
+        );
+        let fixed = readable(faint, background);
+        assert!(
+            contrast(fixed, background) >= MIN_CONTRAST,
+            "{fixed:?} は {}",
+            contrast(fixed, background)
+        );
+        assert!((fixed.a - 1.0).abs() < f32::EPSILON, "重ねた色にする");
+    }
+
+    /// 本文の地が変わって色が変わったら [`ColumnColors`] も変わる（ハイライトを作り直して差し込み直す）。
+    /// 直した色を同じ地で数え直しても、もう動かない
+    #[test]
+    fn the_columns_change_with_the_body_background() {
+        let raw = ColumnColors::built_in(false);
+        let one_light = raw.readable_on(hex(0x00fa_fafa));
+        let zz_light = raw.readable_on(hex(0x00f3_f1ec));
+        assert_ne!(one_light, raw, "直した色は元の色と違う");
+        assert_ne!(one_light, zz_light, "地が違えば直した色も違う");
+        assert_eq!(one_light.readable_on(hex(0x00fa_fafa)), one_light);
+    }
+
+    /// レコードの形に合わない所の色も、読む字と同じ基準（4.5）で本文の地から離す。同梱のテーマの地はどれも
+    /// 足りているので色は動かず、中くらいの明るさの地を書いたテーマでだけ濃くなる
+    #[test]
+    fn the_misfit_color_is_separated_from_the_body() {
+        for code in LIGHT_BODIES {
+            let background = hex(code);
+            let color = misfit_color(false);
+            assert!(contrast(color, background) >= MIN_CONTRAST, "{code:06x}");
+            assert_eq!(readable(color, background), color, "{code:06x}");
+        }
+        for code in DARK_BODIES {
+            let background = hex(code);
+            let color = misfit_color(true);
+            assert!(contrast(color, background) >= MIN_CONTRAST, "{code:06x}");
+            assert_eq!(readable(color, background), color, "{code:06x}");
+        }
+        let background = hex(0x0080_8080);
+        let color = misfit_color(false);
+        assert!(contrast(color, background) < MIN_CONTRAST, "直す前");
+        let fixed = readable(color, background);
+        assert!(
+            contrast(fixed, background) >= MIN_CONTRAST,
+            "{fixed:?} は {}",
+            contrast(fixed, background)
+        );
+    }
+
+    /// 列の色を決める所（[`ColumnColors::current`]）が、本文の地（色分けのテーマの `editor.background`）に
+    /// 合わせて直す。3 つの出どころ（テーマファイルの `csv.columns`・組み込みの 12 色・設定の
+    /// `theme.csv_palette`）のどれにも効く
+    #[gpui_kit::test]
+    fn the_current_columns_are_readable_on_the_body(cx: &mut gpui_kit::TestAppContext) {
+        use zz_core::config::{Color, NonBlank};
+
+        /// 明るい本文の地に、薄い列の色を 1 色だけ書いたテーマと、列の色を書かないテーマ
+        const THEMES: &str = r##"{
+  "name": "Pale",
+  "themes": [
+    {
+      "name": "Pale Columns",
+      "mode": "light",
+      // gpui-component は `highlight` に `syntax` がないと読めない
+      "highlight": { "editor.background": "#fafafa", "csv.columns": ["#eeeeee"], "syntax": {} },
+    },
+    {
+      "name": "Pale Body",
+      "mode": "light",
+      "highlight": { "editor.background": "#fafafa", "syntax": {} },
+    },
+  ],
+}"##;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::register(THEMES, cx).unwrap();
+        });
+        let cx = cx.add_empty_window();
+        let columns_with =
+            |cx: &mut gpui_kit::VisualTestContext, preset: &str, palette: Option<Palette>| {
+                let mut config = AppConfig::default();
+                config.theme.preset = NonBlank::parse(preset).unwrap();
+                config.theme.csv_palette = palette;
+                cx.update(|window, cx| {
+                    crate::theme::apply(&config, window, cx);
+                    (editor_background(cx), ColumnColors::current(&config, cx))
+                })
+            };
+        let pale = Color::parse("#eeeeee").unwrap();
+        // テーマファイルの薄い 1 色
+        let (background, themed) = columns_with(cx, "Pale Columns", None);
+        assert_eq!(crate::theme::to_color(background), hex_color("#fafafa"));
+        assert_eq!(themed.colors().len(), 1);
+        assert_ne!(crate::theme::to_color(themed.colors()[0]), pale, "直した");
+        // 組み込みの 12 色
+        let (_, built_in) = columns_with(cx, "Pale Body", None);
+        assert_eq!(
+            built_in,
+            ColumnColors::built_in(false).readable_on(background)
+        );
+        assert_ne!(
+            built_in,
+            ColumnColors::built_in(false),
+            "直す前は届かない色がある"
+        );
+        // 設定の薄い 1 色（テーマファイルの色より優先する）
+        let palette = Palette::new(vec![pale]).unwrap();
+        let (_, configured) = columns_with(cx, "Pale Columns", Some(palette));
+        assert_eq!(configured.colors().len(), 1);
+        for colors in [&themed, &built_in, &configured] {
+            for &color in colors.colors().iter() {
+                assert!(
+                    contrast(color, background) >= MIN_CONTRAST,
+                    "{color:?} は {}",
+                    contrast(color, background)
+                );
+            }
+        }
+    }
+
+    /// `#rrggbb` の文字列の色
+    fn hex_color(text: &str) -> zz_core::config::Color {
+        zz_core::config::Color::parse(text).unwrap()
     }
 }

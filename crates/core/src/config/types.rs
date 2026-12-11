@@ -55,6 +55,49 @@ impl Color {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// 地の色 `background` の上で、コントラスト比が `min` 以上になるまで白か黒へ寄せた色（色相はそのまま）。
+    /// すでに満たしていればこの色のまま。
+    ///
+    /// 寄せる先は、白と黒のうち地との比が高いほう。どんな地でもどちらかが 4.58:1 以上になるので、
+    /// 4.5 以下の `min` なら必ず届く（届かない `min` を渡したら、寄せ切った色を返す）。
+    /// 読む字（本文・CSV の列）にも、見分けるための面（モード表示の地）にも使う
+    #[must_use]
+    pub fn separated_from(self, background: Self, min: f64) -> Self {
+        if self.contrast_ratio(background) >= min {
+            return self;
+        }
+        let white = Self::rgb(0xff, 0xff, 0xff);
+        let black = Self::rgb(0, 0, 0);
+        let toward = if background.contrast_ratio(white) > background.contrast_ratio(black) {
+            white
+        } else {
+            black
+        };
+        // 255 段を順に見て、最初に満たした所で止める（比は寄せる途中で谷になりうるので、2 分探索にしない）
+        let mixed = |from: u8, to: u8, step: u16| -> u8 {
+            let from = u16::from(from);
+            let to = u16::from(to);
+            let value = if to >= from {
+                from + (to - from) * step / 255
+            } else {
+                from - (from - to) * step / 255
+            };
+            u8::try_from(value).unwrap_or(u8::MAX)
+        };
+        let mut candidate = self;
+        for step in 1..=255u16 {
+            candidate = Self::rgb(
+                mixed(self.red, toward.red, step),
+                mixed(self.green, toward.green, step),
+                mixed(self.blue, toward.blue, step),
+            );
+            if candidate.contrast_ratio(background) >= min {
+                break;
+            }
+        }
+        candidate
+    }
+
     /// 相対輝度（WCAG 2.x の定義。0 = 黒、1 = 白）
     fn relative_luminance(self) -> f64 {
         let linear = |channel: u8| {
@@ -312,7 +355,56 @@ mod tests {
         assert!((gray.contrast_ratio(white) - 4.48).abs() < 0.01);
     }
 
+    /// 地から離す: すでに足りていればそのまま、足りなければ届くまで白か黒へ寄せる（色味は残る）
+    #[test]
+    fn a_color_is_separated_from_its_background() {
+        let light = Color::parse("#fafafa").unwrap();
+        // 明るい地の上の、組み込みの CSV の黄（いまは 3.79 で 4.5 に足りない）
+        let yellow = Color::parse("#9a7d0a").unwrap();
+        assert!(yellow.contrast_ratio(light) < 4.5);
+        let fixed = yellow.separated_from(light, 4.5);
+        assert!(fixed.contrast_ratio(light) >= 4.5, "{fixed}");
+        // 黄のまま（赤がいちばん強く、青はいちばん弱い）
+        assert!(
+            fixed.red() > fixed.green() && fixed.green() > fixed.blue(),
+            "{fixed}"
+        );
+        // 足りている色はそのまま
+        let dark_enough = Color::parse("#000000").unwrap();
+        assert_eq!(dark_enough.separated_from(light, 4.5), dark_enough);
+        // 暗い地の上では、明るいほうへ寄る
+        let dark = Color::parse("#141414").unwrap();
+        let navy = Color::parse("#1f2a44").unwrap();
+        let fixed = navy.separated_from(dark, 3.0);
+        assert!(fixed.contrast_ratio(dark) >= 3.0, "{fixed}");
+        assert!(
+            fixed.relative_luminance() > navy.relative_luminance(),
+            "{fixed}"
+        );
+    }
+
     proptest! {
+        /// どんな色と地でも、離したあとは基準を満たす（4.5 までは必ず届く）
+        #[test]
+        fn separating_always_reaches_the_minimum(
+            color: (u8, u8, u8),
+            background: (u8, u8, u8),
+            min in proptest::sample::select(vec![3.0, 4.5]),
+        ) {
+            let color = Color::rgb(color.0, color.1, color.2);
+            let background = Color::rgb(background.0, background.1, background.2);
+            let separated = color.separated_from(background, min);
+            prop_assert!(
+                separated.contrast_ratio(background) >= min,
+                "{separated} on {background}: {}",
+                separated.contrast_ratio(background)
+            );
+            // 足りている色は動かさない
+            if color.contrast_ratio(background) >= min {
+                prop_assert_eq!(separated, color);
+            }
+        }
+
         /// 書き出した色は読み戻すと同じ色になる
         #[test]
         fn color_round_trips_through_string(red: u8, green: u8, blue: u8) {
