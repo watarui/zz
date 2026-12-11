@@ -584,6 +584,7 @@ mod tests {
             ("bash", "Shell"),
             ("sh", "Shell"),
             ("zsh", "Shell"),
+            ("fish", "Shell"),
             ("yml", "YAML"),
             ("C++", "C++"),
             ("cpp", "C++"),
@@ -658,6 +659,8 @@ mod tests {
             ("/home/me/.config/zz/config.toml", "TOML"),
             ("/Users/me/.bash_profile", "Shell"),
             ("/p/.zshrc", "Shell"),
+            ("/home/me/.config/fish/config.fish", "Shell"),
+            ("/home/me/.config/fish/functions/gs.fish", "Shell"),
             ("/p/Makefile", "Makefile"),
         ];
         for (path, expected) in cases {
@@ -694,6 +697,7 @@ mod tests {
             ("#!/bin/bash\necho", Some("Shell")),
             ("#!/usr/bin/env zsh", Some("Shell")),
             ("#!/usr/bin/env -S bash -e", Some("Shell")),
+            ("#!/usr/bin/env fish", Some("Shell")),
             ("#!/usr/bin/env node", Some("JavaScript")),
             ("#!/usr/bin/env python3", Some("Python")),
             ("echo", None),
