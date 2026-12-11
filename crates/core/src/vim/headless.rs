@@ -1,8 +1,8 @@
 //! 画面のないエディタ: Vim の依頼（[`VimEffect`]）を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 //!
 //! GUI ではエディタコンポーネントと Shell の解釈器がする仕事を、GPUI を使わずにする。テキストは
-//! [`EditableText`] 越しに書き換えるので、テストは [`StringText`]、ターミナル版は Rope で持てる。テストの道具
-//! （`vim::harness`）は、これをテストの書き方で包んで使う。
+//! [`EditableText`] 越しに書き換える（テストは [`StringText`] で持つ）。テストの道具（`vim::harness`）は、
+//! これをテストの書き方で包んで使う。
 //!
 //! 元に戻す・やり直すは、Shell と同じ履歴（[`EditHistory`]）と段のまとまり（[`UndoGroups`]）で当て、カーソルも
 //! Shell と同じく [`CursorTracker`](crate::text::history::CursorTracker) と [`Vim::cursor_after_rewind`] で置く。
@@ -21,15 +21,12 @@ use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
     VimEffect, VimUse, Wrap,
 };
-use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
 use crate::text::{EditableText, StringText, floor_char_boundary};
 
-mod screen;
 #[cfg(test)]
 mod tests;
-
-pub use screen::{Screen, ShownRow};
 
 /// 画面のないエディタ: Vim の依頼を、自分の持つテキスト・選択・元に戻す履歴に当てる。
 /// GUI ではエディタコンポーネントと Shell の解釈器がする仕事。
@@ -122,18 +119,6 @@ impl ScreenRows for GraphemeWrap {
         }
         Some(rows)
     }
-}
-
-/// 利用者のキーから起きたことか（動いたカーソルを見せる）。GUI と同じく、Vim の外で選択が変わった知らせ・Vim を
-/// ON にした知らせ・クリップボードを読んだ知らせでは、カーソルを見せるためにスクロールしない
-const fn follows_keys(event: &Event<'_>) -> bool {
-    matches!(
-        event,
-        Event::Key(_)
-            | Event::CommandLineChanged(_)
-            | Event::CommandLineSubmitted(_)
-            | Event::CommandLineCancelled
-    )
 }
 
 /// コマンドラインの `Ctrl-W` で残す長さ: 後ろの ASCII の空白を飛ばし、その前の同じ種類の文字の並びを消す（Neovim の
@@ -256,157 +241,6 @@ impl<T: EditableText> HeadlessEditor<T> {
         self.replace(end..end, "\n");
         self.selection = selection;
         self.vim.final_newline_added();
-    }
-
-    /// 画面つきでキーを押す（製品の入口）。押す前に、画面から見えている範囲と折り返しを入れる。押したあと、
-    /// スクロールの依頼（`Ctrl-E` `zt` など）を画面に当てて `requests` から除き、スクロールの依頼がなくて描く
-    /// カーソルが動いたなら、上下に余白を空けて見せる
-    pub fn press_on(&mut self, screen: &mut Screen, input: KeyInput) -> Pressed {
-        self.view_through(screen);
-        let before = self.shown_cursor();
-        let mut pressed = self.press(input);
-        self.follow(screen, &mut pressed.requests, before, true);
-        pressed
-    }
-
-    /// 画面つきで、キーでないイベント（`Activated`・`ClipboardRead` など）を渡す。画面への当て方は
-    /// [`Self::press_on`] と同じだが、カーソルを見せるのはキーから起きたイベント（コマンドラインの入力）だけ
-    pub fn handle_on(&mut self, screen: &mut Screen, event: Event<'_>) -> Handled {
-        self.view_through(screen);
-        let before = self.shown_cursor();
-        let follows = follows_keys(&event);
-        let mut handled = self.handle(event);
-        self.follow(screen, &mut handled.requests, before, follows);
-        handled
-    }
-
-    /// 画面つきで、まとめて貼る（端末のブラケットペースト）。`jk`・自動の字下げ・リストの続きを通さず、1 つの編集で
-    /// 入れる。改行は CR LF・CR も LF にする（Neovim の貼り付けと同じ）。
-    ///
-    /// - Insert モード: 選択を置き換える。入ってから抜けるまでの元に戻す段と、`.` で繰り返す入力に入る
-    /// - Replace モード: カーソルから、貼る字の数だけ行の中の字を置き換え、カーソルは貼ったものの後ろ
-    /// - Normal モード: カーソルの字の後ろに入れ、カーソルは入れた最後の字（`p` と同じ向き）。元に戻す 1 段で、
-    ///   `.` は同じものを後ろに入れる（`a` で入れてから抜けたのと同じ）。打ちかけのキーがあれば貼らない
-    /// - コマンドライン: 最初の行だけを入力に足す
-    /// - Visual モード: 貼らない（[`Taken::Nobody`]）
-    ///
-    /// 画面への当て方は [`Self::press_on`] と同じ
-    pub fn paste_on(&mut self, screen: &mut Screen, text: &str) -> Pressed {
-        self.view_through(screen);
-        let before = self.shown_cursor();
-        let mut pasted = self.paste(text);
-        self.follow(screen, &mut pasted.requests, before, true);
-        pasted
-    }
-
-    /// 次に Vim に渡す見えている範囲と折り返しを、画面のものにする
-    fn view_through(&mut self, screen: &Screen) {
-        self.viewport = screen.viewport(&self.text);
-        self.wrap = Some(Box::new(screen.wrap()));
-    }
-
-    /// 当てたあとの画面: スクロールの依頼を並んだ順に画面に当てて `requests` から除く。スクロールの依頼がなく、
-    /// キーから起きたこと（`follows_keys`）で、描くカーソルが `before` から動いたなら、上下に余白を空けて見せる
-    /// （GUI と同じ。スクロールの依頼があれば、Vim がその表示の中に置いたカーソルのまま。カーソルが動かなければ、
-    /// 画面の側で動かした表示のまま）
-    fn follow(
-        &self,
-        screen: &mut Screen,
-        requests: &mut Vec<VimEffect>,
-        before: usize,
-        follows_keys: bool,
-    ) {
-        let mut scrolled = false;
-        requests.retain(|request| match request {
-            VimEffect::ScrollLines(rows) => {
-                screen.scroll_by(&self.text, *rows);
-                scrolled = true;
-                false
-            }
-            VimEffect::ScrollCursorTo(to) => {
-                screen.scroll_cursor_to(&self.text, self.shown_cursor(), *to);
-                scrolled = true;
-                false
-            }
-            _ => true,
-        });
-        let cursor = self.shown_cursor();
-        if follows_keys && !scrolled && cursor != before {
-            screen.reveal(&self.text, cursor);
-        }
-    }
-
-    /// まとめて貼る（[`Self::paste_on`] の画面に当てる前まで）
-    fn paste(&mut self, text: &str) -> Pressed {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let (mut requests, mut uses) = (Vec::new(), Vec::new());
-        let taken = match self.mode() {
-            ModeKind::Insert => {
-                let at = self.selection.clone();
-                self.replace(at, &text);
-                Taken::Editor
-            }
-            ModeKind::Replace => {
-                self.overwrite(&text);
-                Taken::Editor
-            }
-            ModeKind::Normal if self.vim.pending_keys().is_empty() => {
-                self.paste_after_cursor(&text, &mut requests);
-                Taken::Editor
-            }
-            ModeKind::CommandLine => {
-                let first = text.split('\n').next().unwrap_or_default();
-                if !first.is_empty() {
-                    self.typed_command.push_str(first);
-                    let typed = self.typed_command.clone();
-                    let handled = self.handle(Event::CommandLineChanged(typed.as_str().into()));
-                    requests.extend(handled.requests);
-                    uses.extend(handled.uses);
-                }
-                Taken::CommandLine
-            }
-            _ => Taken::Nobody,
-        };
-        Pressed {
-            taken,
-            requests,
-            uses,
-        }
-    }
-
-    /// Replace モードの貼り付け: カーソルから、貼る字（改行を除く）の数だけ行の中の字を `text` に置き換え、
-    /// カーソルは貼ったものの後ろへ（打って置き換えたのと同じ所）
-    fn overwrite(&mut self, text: &str) {
-        let source = VimText::new(&self.text);
-        let at = self.selection.start;
-        let line_end = source.line_range(source.line(at)).end;
-        let count = text
-            .graphemes(true)
-            .filter(|&grapheme| grapheme != "\n")
-            .count();
-        let mut end = at;
-        for _ in 0..count {
-            if end >= line_end {
-                break;
-            }
-            end = source.next(end).min(line_end);
-        }
-        self.replace(at..end, text);
-    }
-
-    /// Normal モードの貼り付け: Vim で `a` を押して入り、貼るものをエディタの打鍵で入れ、Esc で抜ける（Neovim の
-    /// 貼り付けと同じく、`.` は `a` で入れて抜けたのと同じに繰り返し、元に戻すと貼る前のカーソルへ戻る: `a` の
-    /// 打ち始めのカーソル）。押した `a` と Esc は使った割り当てに数えない（貼り付けはキーを使っていない）
-    fn paste_after_cursor(&mut self, text: &str, requests: &mut Vec<VimEffect>) {
-        let append = KeyInput::plain(Key::Char('a'), Millis(0));
-        requests.extend(self.handle(Event::Key(append)).requests);
-        if self.mode() != ModeKind::Insert {
-            return;
-        }
-        let at = self.selection.clone();
-        self.replace(at, text);
-        let escape = KeyInput::plain(Key::Escape, Millis(0));
-        requests.extend(self.handle(Event::Key(escape)).requests);
     }
 
     /// キーを押す。コマンドラインの間は入力欄へ、ほかは Vim へ。Vim が受けなかった文字・矢印・Home・End・Enter・

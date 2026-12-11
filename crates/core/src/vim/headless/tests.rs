@@ -2,15 +2,13 @@
 
 use proptest::prelude::*;
 
-use super::{GraphemeWrap, HeadlessEditor, Screen, Taken};
+use super::{GraphemeWrap, HeadlessEditor, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
+use crate::text::StringText;
 use crate::text::history::{Revision, SavedLines};
-use crate::text::{StringText, TextSource as _};
 use crate::vim::harness::FixedWidth;
-use crate::vim::{
-    CommandLineKind, Event, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect,
-};
+use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
 
 fn editor(text: &str) -> HeadlessEditor<StringText> {
     HeadlessEditor::new(StringText::new(text), 0, Settings::default())
@@ -382,189 +380,6 @@ fn control_keys_on_the_command_line_edit_it_like_neovim() {
             Taken::CommandLine
         ]
     );
-}
-
-// MARK: 画面つきの口
-
-/// 100 行（`0` から `99`）のテキストと、10 段・20 列の画面（余白は 3 段）
-fn hundred_lines() -> (HeadlessEditor<StringText>, Screen) {
-    let lines: Vec<String> = (0..100).map(|line| line.to_string()).collect();
-    let wrap = GraphemeWrap {
-        columns: 20,
-        tab_width: 4,
-    };
-    (editor(&lines.join("\n")), Screen::new(10, wrap))
-}
-
-/// 画面つきでキーを順に押し、当てなかった依頼をつなげて返す
-fn keys_on(
-    editor: &mut HeadlessEditor<StringText>,
-    screen: &mut Screen,
-    keys: &str,
-) -> Vec<VimEffect> {
-    inputs(keys)
-        .into_iter()
-        .flat_map(|input| editor.press_on(screen, input).requests)
-        .collect()
-}
-
-/// 画面の一番上の行
-fn top_line(editor: &HeadlessEditor<StringText>, screen: &Screen) -> usize {
-    screen
-        .shown_rows(editor.text())
-        .first()
-        .map_or(0, |row| row.line)
-}
-
-/// 描くカーソルの行
-fn cursor_line(editor: &HeadlessEditor<StringText>) -> usize {
-    editor.text().line_of(editor.shown_cursor())
-}
-
-/// 描くカーソルが画面に見えているか
-fn cursor_shown(editor: &HeadlessEditor<StringText>, screen: &Screen) -> bool {
-    screen
-        .cell_of(editor.text(), editor.shown_cursor())
-        .is_some()
-}
-
-/// 画面つきで押すと、スクロールの依頼は画面に当てて返さない（`Ctrl-E` で一番上が 1 行下がる。`zt` はカーソルの
-/// 行を、上に余白の 3 段を空けた所へ）
-#[test]
-fn pressing_on_a_screen_applies_the_scroll_requests() {
-    let (mut editor, mut screen) = hundred_lines();
-    assert_eq!(keys_on(&mut editor, &mut screen, "<C-e>"), []);
-    assert_eq!(top_line(&editor, &screen), 1);
-    assert!(cursor_shown(&editor, &screen));
-    assert_eq!(keys_on(&mut editor, &mut screen, "50Gzt"), []);
-    assert_eq!((cursor_line(&editor), top_line(&editor, &screen)), (49, 46));
-}
-
-/// 画面つきで押してカーソルが動いたら、上下に余白を空けて見せる（`G` で最後の行、`Ctrl-D` のあとも画面の中）。
-/// Vim には画面の見えている範囲を渡す（`L` は、見えている最後の行から余白の 3 行だけ上）
-#[test]
-fn pressing_on_a_screen_reveals_the_cursor_and_passes_the_viewport() {
-    let (mut editor, mut screen) = hundred_lines();
-    keys_on(&mut editor, &mut screen, "L");
-    assert_eq!(cursor_line(&editor), 6);
-    keys_on(&mut editor, &mut screen, "G");
-    assert_eq!(cursor_line(&editor), 99);
-    assert!(cursor_shown(&editor, &screen));
-    keys_on(&mut editor, &mut screen, "gg<C-d><C-d><C-d>");
-    assert!(cursor_shown(&editor, &screen));
-    assert_eq!(top_line(&editor, &screen), 15);
-}
-
-/// キーでない知らせ（Vim の外で選択が変わった）では、カーソルが動いても画面を動かさない。キーから起きた
-/// コマンドラインの入力（インクリメンタルサーチ）では見せる
-#[test]
-fn handling_on_a_screen_reveals_only_after_keys() {
-    let (mut editor, mut screen) = hundred_lines();
-    let far = editor.text().line_start(50);
-    editor.selection = far..far;
-    let handled = editor.handle_on(&mut screen, Event::SelectionChanged);
-    assert_eq!(handled.requests, []);
-    assert_eq!((cursor_line(&editor), top_line(&editor, &screen)), (50, 0));
-    keys_on(&mut editor, &mut screen, "gg/70");
-    assert_eq!(cursor_line(&editor), 70);
-    assert!(cursor_shown(&editor, &screen));
-}
-
-// MARK: 貼り付け
-
-/// キーを押し、`<P>` の所で `pasted` を貼る。貼ったときにだれが受けたかを返す
-fn keys_pasting(editor: &mut HeadlessEditor<StringText>, typed: &str, pasted: &str) -> Vec<Taken> {
-    let mut parts = typed.split("<P>");
-    keys(editor, parts.next().unwrap_or_default());
-    parts
-        .map(|part| {
-            let taken = editor.paste(pasted).taken;
-            keys(editor, part);
-            taken
-        })
-        .collect()
-}
-
-/// Normal・Insert モードの貼り付けは、テキストとカーソルを Neovim の貼り付け（`nvim_paste`）と同じにする。
-/// Normal モードはカーソルの字の後ろに入れて最後の字へ、元に戻す 1 段（戻すと貼る前のカーソルへ）で、`.` は同じものを
-/// 後ろに入れる（回数も効く）。無名レジスタは変えない。Insert モードは打っている入力に入る（元に戻す段も `.` も
-/// 分けない）。改行の CR LF・CR は LF にする（端末から貼るときの Neovim と同じ）
-#[test]
-fn paste_matches_neovim() {
-    for (text, typed, pasted, expected, cursor) in [
-        ("abc", "l<P>", "XY", "abXYc", 3),
-        ("abc", "l<P>u", "XY", "abc", 1),
-        ("abc", "l<P>u<C-r>", "XY", "abXYc", 1),
-        ("abc", "l<P>l.", "XY", "abXYcXY", 6),
-        ("abc", "l<P>03.", "XY", "aXYXYXYbXYc", 6),
-        ("abc", "xl<P>.", "XY", "bcXYXY", 5),
-        ("abc", "yll<P>p", "XY", "abXYac", 4),
-        ("abc", "ix<Esc>l<P>u", "XY", "xabc", 1),
-        ("abc", "l<P>", "X\nY", "abX\nYc", 4),
-        ("abc\ndef", "l<P>", "X\nY\n", "abX\nY\nc\ndef", 6),
-        ("abc\ndef", "l<P>j.", "X\nY", "abX\nYc\ndX\nYef", 10),
-        ("abc", "$<P>", "XY", "abcXY", 4),
-        ("", "<P>", "XY", "XY", 1),
-        ("abc", "li<P>r<Esc>", "XY", "aXYrbc", 3),
-        ("abc", "li<P>r<Esc>u", "XY", "abc", 1),
-        ("abc", "liq<P>r<Esc>u", "XY", "abc", 1),
-        ("abc", "liq<P>r<Esc>u<C-r>", "XY", "aqXYrbc", 1),
-        ("abc", "liq<P>r<Esc>0.", "XY", "qXYraqXYrbc", 3),
-        ("abc", "li<P><Esc>0.", "X\nY", "aX\nX\nYYbc", 5),
-        ("abc", "li<P><Esc>", "X\r\nY\rZ", "aX\nY\nZbc", 5),
-    ] {
-        let mut editor = editor(text);
-        let taken = keys_pasting(&mut editor, typed, pasted);
-        assert_eq!(taken, [Taken::Editor], "{text:?} {typed}");
-        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
-        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
-    }
-}
-
-/// Replace モードは、カーソルから貼る字の数だけ行の中を置き換え、カーソルは貼ったものの後ろ（打って置き換えたのと
-/// 同じ）。コマンドラインには最初の行だけを足す。Visual モードと、打ちかけのキーがあるときは貼らない。貼り付けは
-/// キーの割り当てを使ったことにしない
-#[test]
-fn paste_in_the_other_modes() {
-    for (text, typed, pasted, expected, cursor) in [
-        ("abcd", "R<P><Esc>", "XY", "XYcd", 1),
-        ("abcd", "lR<P>z<Esc>", "XY", "aXYz", 3),
-        ("ab\ncd", "R<P><Esc>", "WXYZ", "WXYZ\ncd", 3),
-        ("あいう", "R<P><Esc>", "XY", "XYう", 1),
-    ] {
-        let mut editor = editor(text);
-        assert_eq!(keys_pasting(&mut editor, typed, pasted), [Taken::Editor]);
-        assert_eq!(editor.text.as_str(), expected, "{text:?} {typed}");
-        assert_eq!(editor.selection, cursor..cursor, "{text:?} {typed}");
-    }
-    let mut command_line = editor("abc");
-    let taken = keys_pasting(&mut command_line, ":<P>", "s/b/\nx");
-    assert_eq!(taken, [Taken::CommandLine]);
-    assert_eq!(
-        command_line.vim.command_line().map(|(_, typed)| typed),
-        Some("s/b/")
-    );
-    for typed in ["lvl<P>", "d<P>", "2<P>"] {
-        let mut editor = editor("abc");
-        assert_eq!(
-            keys_pasting(&mut editor, typed, "XY"),
-            [Taken::Nobody],
-            "{typed}"
-        );
-        assert_eq!(editor.text.as_str(), "abc", "{typed}");
-    }
-    let mut normal = editor("abc");
-    assert_eq!(normal.paste("XY").uses, []);
-}
-
-/// 画面つきで貼ると、カーソルを見せる（画面の下まで貼ったら、最後に貼った行が見える）
-#[test]
-fn pasting_on_a_screen_reveals_the_cursor() {
-    let (mut editor, mut screen) = hundred_lines();
-    let pasted = editor.paste_on(&mut screen, &"x\n".repeat(30));
-    assert_eq!(pasted.taken, Taken::Editor);
-    assert_eq!(cursor_line(&editor), 30);
-    assert!(cursor_shown(&editor, &screen));
 }
 
 // MARK: 保存の前後

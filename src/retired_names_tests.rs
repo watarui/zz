@@ -264,10 +264,7 @@ const RETIRED: &[(&str, &str)] = &[
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前
-const UPSTREAM_NAMES: &[(&str, &str)] = &[
-    // ターミナル版が画面の絵を書く、ratatui のセルの並び
-    ("crates/tui/src/widgets.rs", "Buffer"),
-];
+const UPSTREAM_NAMES: &[(&str, &str)] = &[];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）
 const RETIRED_WORDS: &[(&str, &str)] = &[

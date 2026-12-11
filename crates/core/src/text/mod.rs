@@ -91,7 +91,7 @@ pub trait TextSource {
 }
 
 /// 書き換えられるテキスト。画面のないエディタ（`vim::HeadlessEditor`）が、置き換えを当てるのに使う。
-/// テストは [`StringText`]、ターミナル版は Rope で実装する
+/// テストは [`StringText`] で実装する
 pub trait EditableText: TextSource {
     /// `range` を `replacement` に置き換える。総関数: 範囲がテキストの外・文字の途中なら、境界まで縮める
     /// （[`StringText::replace`] と同じ。落とさない）

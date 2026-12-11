@@ -1,1 +1,0 @@
-cc cc8c10abf9863695153ae38565d97a02195206d16d5a9cf025150ddbc5abce9c # shrinks to text = "\ta", keys = "wZZ", paste = "", columns = 5, rows = 1, resized = (0, 0)
