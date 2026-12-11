@@ -11,19 +11,13 @@ fn side(title: &str, text: &str) -> DiffInput {
 /// 計算し終えた差分
 fn diff(old: &str, new: &str) -> Diff {
     let (mut diff, job) = Diff::new(side("前", old), side("後", new));
-    assert!(diff.finish(job.run(None)));
+    assert!(diff.finish(job.run()));
     diff
 }
 
 /// 頼んだ計算をすぐに済ませる
 fn finish(diff: &mut Diff, job: Job) {
-    assert!(diff.finish(job.run(None)));
-}
-
-/// もう過ぎた上限の時刻（すぐに打ち切る）
-fn past() -> Instant {
-    let now = Instant::now();
-    now.checked_sub(Duration::from_secs(1)).unwrap_or(now)
+    assert!(diff.finish(job.run()));
 }
 
 fn unified(diff: &Diff) -> Option<Listing> {
@@ -112,32 +106,16 @@ fn computing_until_the_job_is_finished() {
 fn results_of_jobs_asked_before_a_switch_are_dropped() {
     let (mut diff, first) = Diff::new(side("前", "a\n"), side("後", "a\nb\n"));
     let second = diff.reverse();
-    assert!(
-        !diff.finish(first.clone().run(None)),
-        "向きを逆にする前の結果"
-    );
+    assert!(!diff.finish(first.clone().run()), "向きを逆にする前の結果");
     assert_eq!(diff.status(), DiffProgress::Computing);
     let third = diff.toggle_scope();
-    assert!(!diff.finish(second.run(None)), "範囲を変える前の結果");
-    assert!(diff.finish(third.clone().run(None)));
+    assert!(!diff.finish(second.run()), "範囲を変える前の結果");
+    assert!(diff.finish(third.clone().run()));
     assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
     // 受け取ったあとに同じ世代の結果が届いても、当て直すだけ（中身は同じ）
-    assert!(diff.finish(third.run(None)));
-    assert!(!diff.finish(first.run(None)));
+    assert!(diff.finish(third.run()));
+    assert!(!diff.finish(first.run()));
     assert_eq!((diff.counts().added, diff.counts().removed), (0, 1));
-}
-
-/// 上限の時刻を過ぎた計算は粗いと知らせる
-#[test]
-fn a_job_past_its_deadline_is_marked_coarse() {
-    let (mut diff, job) = Diff::new(side("前", "a\nb\nc\nd\n"), side("後", "a\nc\nb\nd\n"));
-    assert!(diff.finish(job.run(Some(past()))));
-    assert_eq!(diff.status(), DiffProgress::Ready(Precision::Coarse));
-    // 変わった所（b c → c b）をまとめて置き換える
-    assert_eq!(
-        unified(&diff).map(|listing| listing.text().to_string()),
-        Some("a\nb\nc\nc\nb\nd".to_string())
-    );
 }
 
 #[test]
@@ -179,8 +157,19 @@ fn all_scope_has_no_skipped_lines() {
     assert_eq!(diff.lines().len(), 21);
 }
 
-/// 向きを逆にしても比べ直さない（比べた行の左右を入れ替える）。粗さは比べたときのまま: 上限を過ぎた計算でも
-/// 細かい差分は細かいまま、粗い差分は上限なしで計算しても粗いまま
+/// 行が広すぎて文字の印を付けきれなかったら、`Ready` にそのことを載せる（ツールバーの帯になる）
+#[test]
+fn a_diff_with_wide_lines_is_ready_with_partial_marks() {
+    let wide = diff(
+        &format!("1\n{}\n3\n", "a".repeat(2100)),
+        &format!("1\n{}\n3\n", "b".repeat(2100)),
+    );
+    assert_eq!(wide.status(), DiffProgress::Ready(Precision::Coarse));
+    let narrow = diff("1\na\n3\n", "1\nb\n3\n");
+    assert_eq!(narrow.status(), DiffProgress::Ready(Precision::Exact));
+}
+
+/// 向きを逆にしても比べ直さない（比べた行の左右を入れ替える）。行の中の印を付けきれたかも、比べたときのまま
 #[test]
 fn reversing_does_not_compare_again() {
     let mut diff = diff("a\nb\nc\nd\n", "a\nc\nb\nd\n");
@@ -201,17 +190,12 @@ fn reversing_does_not_compare_again() {
         [same("a"), added("c"), same("b"), removed("c"), same("d")]
     );
     let job = diff.reverse();
-    assert!(diff.finish(job.run(Some(past()))));
+    assert!(diff.finish(job.run()));
     assert_eq!(diff.status(), DiffProgress::Ready(Precision::Exact));
     assert_eq!(
         kinds(&diff),
         [same("a"), removed("c"), same("b"), added("c"), same("d")]
     );
-    let (mut coarse, job) = Diff::new(side("前", "a\nb\nc\nd\n"), side("後", "a\nc\nb\nd\n"));
-    assert!(coarse.finish(job.run(Some(past()))));
-    let job = coarse.reverse();
-    finish(&mut coarse, job);
-    assert_eq!(coarse.status(), DiffProgress::Ready(Precision::Coarse));
 }
 
 #[test]
@@ -382,19 +366,18 @@ fn split_listings_match_length_and_keep_sides_on_reverse() {
 }
 
 proptest::proptest! {
-    /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある（粗い差分でも）
+    /// 一覧のテキストの行と行ごとの情報は 1 対 1 で、変わった文字の範囲はその行の中の文字の境界にある
     #[test]
     fn listing_lines_match_line_info(
         old in "[abあ\n]{0,12}",
         new in "[abあ\n]{0,12}",
         split: bool,
         all: bool,
-        coarse: bool,
     ) {
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         if split { diff.toggle_layout(); }
         let job = if all { diff.toggle_scope() } else { job };
-        proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
+        proptest::prop_assert!(diff.finish(job.run()));
         let listings = match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => {
@@ -424,21 +407,20 @@ proptest::proptest! {
     }
 
     /// ステータスバーに出すファイルの行（[`LineInfo::file_line`]）は、その段の側のファイルで、同じ中身の行を指す
-    /// （上下・左右、変更箇所だけ・全行、粗い差分、逆向きでも）
+    /// （上下・左右、変更箇所だけ・全行、逆向きでも）
     #[test]
     fn a_file_line_points_at_the_same_text_in_its_file(
         old in "[abあ\n]{0,12}",
         new in "[abあ\n]{0,12}",
         split: bool,
         all: bool,
-        coarse: bool,
         reversed: bool,
     ) {
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         if split { diff.toggle_layout(); }
         let job = if reversed { diff.reverse() } else { job };
         let job = if all { diff.toggle_scope() } else { job };
-        proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
+        proptest::prop_assert!(diff.finish(job.run()));
         let listings = match diff.listings(UiLanguage::En) {
             Some(Listings::Unified(listing)) => vec![listing],
             Some(Listings::Split { left, right }) => vec![left, right],
@@ -458,24 +440,23 @@ proptest::proptest! {
         }
     }
 
-    /// 比べたあとに向きを逆にした差分（比べ直さない）: 増減は入れ替わり、同じ中身か・粗いかは変わらない。一覧の行は、
-    /// その段の側のファイルで同じ中身の行を指す。もう一度逆にすると元の一覧に戻る（計算を待つ間に範囲を行き来しても。
-    /// 上下・左右、変更箇所だけ・全行、粗い差分でも）
+    /// 比べたあとに向きを逆にした差分（比べ直さない）: 増減は入れ替わり、同じ中身か・行の中の印を付けきれたかは
+    /// 変わらない。一覧の行は、その段の側のファイルで同じ中身の行を指す。もう一度逆にすると元の一覧に戻る
+    /// （計算を待つ間に範囲を行き来しても。上下・左右、変更箇所だけ・全行でも）
     #[test]
     fn reversing_a_compared_diff_twice_gives_it_back(
         old in "[abあ\n]{0,12}",
         new in "[abあ\n]{0,12}",
         split: bool,
         all: bool,
-        coarse: bool,
         scope_while_computing: bool,
     ) {
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         if split { diff.toggle_layout(); }
-        proptest::prop_assert!(diff.finish(job.run(coarse.then(past))));
+        proptest::prop_assert!(diff.finish(job.run()));
         if all {
             let job = diff.toggle_scope();
-            proptest::prop_assert!(diff.finish(job.run(None)));
+            proptest::prop_assert!(diff.finish(job.run()));
         }
         let before = diff.listings(UiLanguage::En);
         let counts = diff.counts();
@@ -486,7 +467,7 @@ proptest::proptest! {
                 let _ = diff.toggle_scope();
                 job = diff.toggle_scope();
             }
-            diff.finish(job.run(None))
+            diff.finish(job.run())
         };
         proptest::prop_assert!(reverse(&mut diff));
         proptest::prop_assert_eq!(diff.counts(), Counts { added: counts.removed, removed: counts.added });
@@ -568,33 +549,31 @@ proptest::proptest! {
 
 proptest::proptest! {
     /// 範囲を「すべての行」に切り替えた行は、最初から全行で比べた行と同じ。変更箇所だけに戻すと、最初の行に戻る
-    /// （計算中に切り替えても。改行で終わらないテキスト・同じテキスト・粗い差分でも）
+    /// （計算中に切り替えても。改行で終わらないテキスト・同じテキストでも）
     #[test]
     fn toggled_scope_matches_diffing_all_lines(
         old in "[ab\n]{0,24}",
         new in "[ab\n]{0,24}",
         before_finishing: bool,
-        coarse: bool,
     ) {
         use crate::transform::line_diff::{DEFAULT_CONTEXT, Unit, side_by_side};
-        let deadline = coarse.then(past);
         let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
         diff.toggle_layout();
         if !before_finishing {
-            proptest::prop_assert!(diff.finish(job.run(deadline)));
+            proptest::prop_assert!(diff.finish(job.run()));
         }
         let job = diff.toggle_scope();
         proptest::prop_assert_eq!(diff.status(), DiffProgress::Computing);
-        proptest::prop_assert!(diff.finish(job.run(deadline)));
-        let all = side_by_side(&old, &new, usize::MAX, deadline, Unit::Grapheme);
+        proptest::prop_assert!(diff.finish(job.run()));
+        let all = side_by_side(&old, &new, usize::MAX, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&all.rows));
         proptest::prop_assert_eq!(diff.status(), DiffProgress::Ready(all.precision));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&all.rows));
         proptest::prop_assert_eq!(diff.is_identical(), old == new);
 
         let job = diff.toggle_scope();
-        proptest::prop_assert!(diff.finish(job.run(deadline)));
-        let changes = side_by_side(&old, &new, DEFAULT_CONTEXT, deadline, Unit::Grapheme);
+        proptest::prop_assert!(diff.finish(job.run()));
+        let changes = side_by_side(&old, &new, DEFAULT_CONTEXT, Unit::Grapheme);
         proptest::prop_assert_eq!(diff.lines(), Lines::Split(&changes.rows));
         proptest::prop_assert_eq!(diff.counts(), line_diff::counts(&changes.rows));
     }
@@ -636,7 +615,7 @@ proptest::proptest! {
             // 前の切り替えのあとの計算・一覧づくりを済ませてから切り替えるか、待たずに切り替えるか
             if wait {
                 if let Some(job) = pending.take() {
-                    proptest::prop_assert!(diff.finish(job.listed_in(language).run(None)));
+                    proptest::prop_assert!(diff.finish(job.listed_in(language).run()));
                 }
                 if let Some(job) = reshaping.take() {
                     proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
@@ -658,7 +637,7 @@ proptest::proptest! {
                     };
                     // 前に頼んだ計算と一覧づくりの結果は受け取らない
                     if let Some(stale) = pending.replace(job) {
-                        proptest::prop_assert!(!diff.finish(stale.listed_in(language).run(None)));
+                        proptest::prop_assert!(!diff.finish(stale.listed_in(language).run()));
                     }
                     if let Some(stale) = reshaping.take() {
                         proptest::prop_assert!(!diff.accept_listings(ListingJob::run(stale)));
@@ -667,7 +646,7 @@ proptest::proptest! {
             }
         }
         if let Some(job) = pending.take() {
-            proptest::prop_assert!(diff.finish(job.listed_in(language).run(None)));
+            proptest::prop_assert!(diff.finish(job.listed_in(language).run()));
         }
         if let Some(job) = reshaping.take() {
             proptest::prop_assert!(diff.accept_listings(ListingJob::run(job)));
@@ -690,7 +669,7 @@ fn a_listing_in_another_language_is_made_again() {
     });
     let new = old.replace("10\n", "ten\n");
     let (mut diff, job) = Diff::new(side("前", &old), side("後", &new));
-    assert!(diff.finish(job.listed_in(UiLanguage::Ja).run(None)));
+    assert!(diff.finish(job.listed_in(UiLanguage::Ja).run()));
     let text = |listings: Option<Listings>| match listings {
         Some(Listings::Unified(listing)) => listing.text().to_string(),
         _ => String::new(),
@@ -698,7 +677,7 @@ fn a_listing_in_another_language_is_made_again() {
     assert!(text(diff.take_listings(UiLanguage::En)).starts_with("⋯ 6 lines\n"));
     let _ = diff.toggle_scope();
     let job = diff.toggle_scope().listed_in(UiLanguage::Ja);
-    assert!(diff.finish(job.run(None)));
+    assert!(diff.finish(job.run()));
     assert!(text(diff.take_listings(UiLanguage::Ja)).starts_with("⋯ 6 行\n"));
 }
 

@@ -1,12 +1,6 @@
 use super::*;
 use proptest::prelude::*;
-use std::time::Duration;
-
-/// もう過ぎた上限の時刻（すぐに打ち切る）
-fn past() -> Instant {
-    let now = Instant::now();
-    now.checked_sub(Duration::from_secs(1)).unwrap_or(now)
-}
+use std::time::Instant;
 
 /// 差分を、種類の印（`=` `-` `+`）と行の中身の並びにする（範囲を指す側のテキストから引く）
 fn described<'a>(changes: &[LineChange], old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
@@ -54,8 +48,7 @@ fn described_unified<'a>(rows: &[Row], old: &'a str, new: &'a str) -> Vec<(char,
 #[test]
 fn line_diff() {
     let (old, new) = ("a\nb\nc\n", "a\nB\nc\nd\n");
-    let diff = lines(old, new, None);
-    assert_eq!(diff.precision, Precision::Exact);
+    let diff = lines(old, new);
     assert_eq!(
         diff.changes,
         [
@@ -78,10 +71,7 @@ fn line_diff() {
         described(&diff.changes, old, new),
         [('=', "a"), ('-', "b"), ('+', "B"), ('=', "c"), ('+', "d")]
     );
-    assert_eq!(
-        condense(lines("x\n", "x\n", None).changes, DEFAULT_CONTEXT),
-        []
-    );
+    assert_eq!(condense(lines("x\n", "x\n").changes, DEFAULT_CONTEXT), []);
 }
 
 /// 最後の改行の有無だけが違えば、最後の行を変更として出す（削除と追加の組にする）。
@@ -89,10 +79,10 @@ fn line_diff() {
 #[test]
 fn a_missing_final_newline_changes_the_last_line() {
     let (old, new) = ("a\n", "a");
-    let diff = lines(old, new, None);
+    let diff = lines(old, new);
     assert_eq!(described(&diff.changes, old, new), [('-', "a"), ('+', "a")]);
     assert_eq!(diff.missing_newline, Some(DiffSide::New));
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     assert_eq!(described_rows(&rows, old, new), [("a", "a"), ("", "∅")]);
     assert_eq!(
         described_unified(&rows, old, new),
@@ -113,12 +103,12 @@ fn a_missing_final_newline_changes_the_last_line() {
     }));
 
     let (old, new) = ("\nb\n", "\nb");
-    let diff = lines(old, new, None);
+    let diff = lines(old, new);
     assert_eq!(
         described(&diff.changes, old, new),
         [('=', ""), ('-', "b"), ('+', "b")]
     );
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     assert_eq!(
         described_rows(&rows, old, new),
         [("", ""), ("b", "b"), ("", "∅")]
@@ -130,7 +120,7 @@ fn a_missing_final_newline_changes_the_last_line() {
 #[test]
 fn the_marker_follows_the_last_line_of_its_side() {
     let (old, new) = ("x\na", "y\na\nz\n");
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     assert_eq!(
         described_rows(&rows, old, new),
         [("x", "y"), ("a", "a"), ("∅", ""), ("", "z")]
@@ -147,7 +137,7 @@ fn the_marker_follows_the_last_line_of_its_side() {
         ]
     );
     let (old, new) = ("a\nb\n", "a\nc");
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     assert_eq!(
         described_rows(&rows, old, new),
         [("a", "a"), ("b", "c"), ("", "∅")]
@@ -158,7 +148,7 @@ fn the_marker_follows_the_last_line_of_its_side() {
 #[test]
 fn the_same_final_newline_on_both_sides_is_not_a_change() {
     for (old, new) in [("a\nb\n", "a\nb\nc\n"), ("a\nb", "a\nb\nc")] {
-        let diff = lines(old, new, None);
+        let diff = lines(old, new);
         assert_eq!(diff.missing_newline, None);
         assert_eq!(
             described(&diff.changes, old, new),
@@ -166,9 +156,9 @@ fn the_same_final_newline_on_both_sides_is_not_a_change() {
         );
     }
     let (old, new) = ("a", "b");
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     assert_eq!(described_rows(&rows, old, new), [("a", "b")]);
-    assert_eq!(condense(lines("a", "a", None).changes, DEFAULT_CONTEXT), []);
+    assert_eq!(condense(lines("a", "a").changes, DEFAULT_CONTEXT), []);
 }
 
 /// 片方が空なら、もう片方が改行で終わらないときだけ印を出す（空のテキストには行がない）
@@ -176,7 +166,7 @@ fn the_same_final_newline_on_both_sides_is_not_a_change() {
 fn an_empty_side_has_no_final_newline_to_miss() {
     let rows = |old: &str, new: &str| {
         described_rows(
-            &side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows,
+            &side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows,
             old,
             new,
         )
@@ -191,18 +181,18 @@ fn an_empty_side_has_no_final_newline_to_miss() {
     assert_eq!(rows("", ""), Vec::<String>::new());
 }
 
-/// 粗い差分でも、改行で終わらない最後の行は共通の末尾にならない（まとめた置き換えに入り、印が付く）
+/// 改行で終わらない最後の行は、中身が同じでも共通の末尾にならない（削除と追加になり、印が付く）
 #[test]
-fn a_coarse_diff_marks_a_missing_final_newline_too() {
+fn a_missing_final_newline_is_marked() {
     let (old, new) = ("a\nb\nc\n", "a\nb\nc");
-    let side_by_side = side_by_side(old, new, DEFAULT_CONTEXT, Some(past()), Unit::Grapheme);
-    assert_eq!(side_by_side.precision, Precision::Coarse);
+    let side_by_side = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme);
+    assert_eq!(side_by_side.precision, Precision::Exact);
     assert_eq!(
         described_rows(&side_by_side.rows, old, new),
         [("a", "a"), ("b", "b"), ("c", "c"), ("", "∅")]
     );
     assert_eq!(
-        described(&lines(old, new, Some(past())).changes, old, new),
+        described(&lines(old, new).changes, old, new),
         [('=', "a"), ('=', "b"), ('-', "c"), ('+', "c")]
     );
 }
@@ -216,12 +206,12 @@ fn splits_lines_into_ranges_without_newlines() {
     assert_eq!(split("a\n\n"), [0..1, 2..2]);
 }
 
-/// 上限の時刻を過ぎていたら、共通の先頭と末尾のほかはまとめて置き換える（粗い差分だと知らせる）。
-/// 入れ替えた 2 行（どちらも相手側にある行）は、最後まで比べれば 1 行が変わらない行になる
+/// 入れ替えた 2 行（どちらも相手側にある行）は、1 行が変わらない行になる（最後まで比べるので）。
+/// 同じ長さの並べ方がいくつもあるときに、どれを選ぶかは区切りの大きさで変わりうるが、変わった行の数は変わらない
 #[test]
-fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
+fn swapped_lines_keep_one_of_them_unchanged() {
     let (old, new) = ("a\nb\nc\nd\ne\n", "a\nc\nb\nd\ne\n");
-    let exact = lines(old, new, None);
+    let exact = lines(old, new);
     assert_eq!(
         described(&exact.changes, old, new),
         [
@@ -233,35 +223,22 @@ fn a_passed_deadline_replaces_the_changed_middle_as_a_whole() {
             ('=', "e")
         ]
     );
-    let coarse = lines(old, new, Some(past()));
-    assert_eq!(coarse.precision, Precision::Coarse);
-    assert_eq!(
-        described(&coarse.changes, old, new),
-        [
-            ('=', "a"),
-            ('-', "b"),
-            ('-', "c"),
-            ('+', "c"),
-            ('+', "b"),
-            ('=', "d"),
-            ('=', "e")
-        ]
-    );
-    // 左右の並びも粗いと知らせ、変わった文字の印は付けない
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Some(past()), Unit::Grapheme);
-    assert_eq!(rows.precision, Precision::Coarse);
-    assert!(rows.rows.iter().all(|row| match row {
-        Row::Changed(Pair::Both { left, right }) =>
-            left.changed.is_empty() && right.changed.is_empty(),
-        _ => true,
-    }));
-    // 時刻がまだなら細かい
-    let later = Instant::now() + Duration::from_secs(3600);
-    assert_eq!(lines(old, new, Some(later)), exact);
+    // 区切りを 2 行にしても（アンカーで区切る道を通っても）、変わった行は 1 行ずつのまま
+    let chunked = lines_up_to(old, new, 2);
+    let changed = |diff: &LineDiff| -> (usize, usize) {
+        let count = |pick: fn(&LineChange) -> bool| diff.changes.iter().filter(|c| pick(c)).count();
+        (
+            count(|change| matches!(change, LineChange::Removed { .. })),
+            count(|change| matches!(change, LineChange::Added { .. })),
+        )
+    };
+    assert_eq!(changed(&chunked), changed(&exact));
+    assert_eq!(changed(&exact), (1, 1));
 }
 
-/// ほとんどの行が違う 2 つ（別のファイルどうし）でも、差分ビューアの時間の上限までに最後まで比べる。
-/// 変わった行の数に比例して時間のかかる比べ方（Myers）に、相手にない行を渡さない
+/// ほとんどの行が違う 2 つ（別のファイルどうし）でも、10 万行を最後まで比べる。
+/// 変わった行の数に比例して時間のかかる比べ方（Myers）に、相手にない行を渡さないので、
+/// Myers に渡るのは共通の 200 行だけ（区切りの上限に届かない）
 #[test]
 fn texts_with_few_lines_in_common_are_compared_exactly() {
     let text = |side: &str| -> String {
@@ -276,10 +253,7 @@ fn texts_with_few_lines_in_common_are_compared_exactly() {
             .collect()
     };
     let (old, new) = (text("old"), text("new"));
-    // 差分ビューアの時間の上限（`app::diff::TIME_LIMIT`）と同じ
-    let limit = Duration::from_secs(5);
-    let diff = lines(&old, &new, Some(Instant::now() + limit));
-    assert_eq!(diff.precision, Precision::Exact);
+    let diff = lines(&old, &new);
     let same = diff
         .changes
         .iter()
@@ -288,10 +262,136 @@ fn texts_with_few_lines_in_common_are_compared_exactly() {
     assert_eq!(same, 100);
 }
 
+/// 区切りより大きい所は、両側に 1 回だけ出る行（アンカー）で区切る。アンカーがあれば、
+/// 区切りをいくら小さくしても、変わらない行は全部見つかる
+#[test]
+fn large_texts_are_split_at_anchors() {
+    let numbered: Vec<String> = (0..40).map(|n| format!("line {n}")).collect();
+    let old = format!("{}\n", numbered.join("\n"));
+    let new = old.replace("line 20\n", "changed\n");
+    let kinds = |chunk: usize| -> (usize, usize, usize) {
+        let changes = lines_up_to(&old, &new, chunk).changes;
+        let count = |pick: fn(&LineChange) -> bool| changes.iter().filter(|c| pick(c)).count();
+        (
+            count(|change| matches!(change, LineChange::Same { .. })),
+            count(|change| matches!(change, LineChange::Removed { .. })),
+            count(|change| matches!(change, LineChange::Added { .. })),
+        )
+    };
+    assert_eq!(kinds(LINE_CHUNK), (39, 1, 1));
+    assert_eq!(kinds(2), (39, 1, 1));
+}
+
+/// アンカーのない所（どの行も、どちらかの側で 2 回以上出る）も、真ん中で割って最後まで比べる。
+/// 区切りをまたいで動いた行は「削除 + 追加」に見えるが、差分は正しいまま
+#[test]
+fn texts_without_anchors_are_split_in_the_middle() {
+    let old: String = "a\nb\n".repeat(500);
+    let new = format!("{}a\nc\n", "a\nb\n".repeat(499));
+    let diff = lines_up_to(&old, &new, 2);
+    let same = diff
+        .changes
+        .iter()
+        .filter(|change| matches!(change, LineChange::Same { .. }))
+        .count();
+    // 真ん中で割っても、両側の並びはほとんど同じ所で揃う
+    assert!(same >= 900, "変わらない行が {same} 行しかない");
+    // 当てると変更後になる（追加した行と変わらない行を並べると、変更後のテキストに戻る）
+    let applied: Vec<&str> = diff
+        .changes
+        .iter()
+        .filter_map(|change| match change {
+            LineChange::Same { line, .. } => Some(line_text(&old, line)),
+            LineChange::Added { line, .. } => Some(line_text(&new, line)),
+            LineChange::Removed { .. } => None,
+        })
+        .collect();
+    assert_eq!(format!("{}\n", applied.join("\n")), new);
+}
+
+/// 両側で順番が入れ替わっている対は、いちばん長く順番の保てる組だけを残す
+#[test]
+fn the_longest_increasing_run_of_anchors_is_kept() {
+    // 変更後の位置が 0・2・1・3 の 4 対。2 と 1 は、どちらか 1 つしか残らない
+    assert_eq!(
+        longest_increasing(&[(0, 0), (1, 2), (2, 1), (3, 3)]),
+        [(0, 0), (2, 1), (3, 3)]
+    );
+    assert_eq!(longest_increasing(&[]), Vec::<(usize, usize)>::new());
+    // 逆順に並んでいれば、残るのは 1 対だけ
+    assert_eq!(longest_increasing(&[(0, 2), (1, 1), (2, 0)]).len(), 1);
+}
+
+/// 広すぎる対（比べる単位の合計が `CHARACTER_DIFF_LIMIT` を超える）には文字の印を付けず、粗いと知らせる。
+/// 行の差分そのものは最後まで比べるので、どの行が変わったかは分かる
+#[test]
+fn a_wide_pair_is_reported_as_partial() {
+    let (old, new) = (
+        format!("1\n{}\n3\n", "a".repeat(2100)),
+        format!("1\n{}\n3\n", "b".repeat(2100)),
+    );
+    let wide = side_by_side(&old, &new, DEFAULT_CONTEXT, Unit::Grapheme);
+    assert_eq!(wide.precision, Precision::Coarse);
+    assert!(wide.rows.iter().all(|row| match row {
+        Row::Changed(Pair::Both { left, right }) =>
+            left.changed.is_empty() && right.changed.is_empty(),
+        _ => true,
+    }));
+    // 狭い対なら、同じ形の差分に印が付く（行の並びは広さで変わらない）
+    let narrow = side_by_side("1\na\n3\n", "1\nb\n3\n", DEFAULT_CONTEXT, Unit::Grapheme);
+    assert_eq!(narrow.precision, Precision::Exact);
+    let shape = |rows: &[Row]| -> Vec<&'static str> {
+        rows.iter()
+            .map(|row| match row {
+                Row::Same { .. } => "same",
+                Row::Changed(Pair::Both { .. }) => "changed",
+                _ => "other",
+            })
+            .collect()
+    };
+    assert_eq!(shape(&wide.rows), shape(&narrow.rows));
+    assert_eq!(shape(&wide.rows), ["same", "changed", "same"]);
+    assert_eq!(pair_highlights(&narrow.rows), [(vec![0..1], vec![0..1])]);
+}
+
+/// 行の中を比べる仕事を使い切ると、そこから先の対には文字の印を付けず、粗いと知らせる。
+/// 行の差分そのものは変わらない（印だけが付かない）
+#[test]
+fn marks_stop_when_the_work_runs_out() {
+    let (old, new) = ("a1\nb1\n", "a2\nb2\n");
+    let marked = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme);
+    assert_eq!(marked.precision, Precision::Exact);
+    let unmarked = side_by_side_up_to(
+        old,
+        new,
+        DEFAULT_CONTEXT,
+        Unit::Grapheme,
+        LINE_CHUNK,
+        Work::exhausted(),
+    );
+    assert_eq!(unmarked.precision, Precision::Coarse);
+    assert_eq!(
+        described_rows(&unmarked.rows, old, new),
+        described_rows(&marked.rows, old, new)
+    );
+    let changed_marks = |rows: &[Row]| -> usize {
+        rows.iter()
+            .filter(|row| match row {
+                Row::Changed(Pair::Both { left, right }) => {
+                    !left.changed.is_empty() || !right.changed.is_empty()
+                }
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(changed_marks(&marked.rows), 2);
+    assert_eq!(changed_marks(&unmarked.rows), 0);
+}
+
 #[test]
 fn side_by_side_rows() {
     let (old, new) = ("a\n2日(月),出勤\n3日(火)\nz\n", "a\n2日(日),出勤\nz\nadd\n");
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme);
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme);
     assert_eq!(rows.precision, Precision::Exact);
     // バイトオフセットなので「月」「日」は 5..8
     assert_eq!(
@@ -348,7 +448,7 @@ fn side_by_side_rows() {
 #[test]
 fn reversing_swaps_sides_and_moves_unchanged_lines_into_the_other_text() {
     let (old, new) = ("1\n2\n3\n4\nlong line\nx\n", "1\n2\n3\n4\nl\nx\nadd\n");
-    let rows = side_by_side(old, new, 1, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, 1, Unit::Grapheme).rows;
     let flipped = reversed(&rows);
     assert_eq!(
         flipped,
@@ -398,7 +498,7 @@ fn reversing_swaps_sides_and_moves_unchanged_lines_into_the_other_text() {
 #[test]
 fn rearrange_as_unified() {
     let (old, new) = ("a\nb\nc\n", "a\nB\nC\nd\n");
-    let rows = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme).rows;
+    let rows = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme).rows;
     let lines = unified(&rows);
     let described: Vec<(&str, &str)> = lines
         .iter()
@@ -432,7 +532,6 @@ fn rearrange_as_unified() {
         "1\n2\n3\n4\n5\n6\n7\n8\n9\n",
         "1\n2\n3\n4\n5\n6\n7\n8\nX\n",
         usize::MAX,
-        None,
         Unit::Grapheme,
     );
     assert_eq!(all.rows.len(), 9, "context が大きくても全行を出す");
@@ -440,12 +539,12 @@ fn rearrange_as_unified() {
 
 #[test]
 fn groups_changed_characters() {
-    let changes = character_changes("abcdef", "abXYef", None);
+    let changes = character_changes("abcdef", "abXYef", &mut Work::unlimited());
     assert_eq!(changes.old, [2..4]);
     assert_eq!(changes.new, [2..4]);
-    // 上限の時刻を過ぎていたら比べない
+    // 行の中を比べる仕事を使い切っていたら比べない
     assert_eq!(
-        character_changes("abcdef", "abXYef", Some(past())),
+        character_changes("abcdef", "abXYef", &mut Work::exhausted()),
         CharacterChanges::default()
     );
 }
@@ -453,10 +552,10 @@ fn groups_changed_characters() {
 #[test]
 fn changed_chars_are_byte_ranges_per_grapheme() {
     // 「👍🏽」は 2 つのコードポイントで 1 つの書記素（8 バイト）。肌の色だけ変えても 1 文字ごと変わったことにする
-    let changes = character_changes("a👍🏽b", "a👍🏿b", None);
+    let changes = character_changes("a👍🏽b", "a👍🏿b", &mut Work::unlimited());
     assert_eq!(changes.old, [1..9]);
     assert_eq!(changes.new, [1..9]);
-    let changes = character_changes("あいう", "あう", None);
+    let changes = character_changes("あいう", "あう", &mut Work::unlimited());
     assert_eq!(changes.old, [3..6]);
     assert_eq!(changes.new, Vec::<std::ops::Range<usize>>::new());
 }
@@ -466,12 +565,12 @@ fn skips_char_diff_for_long_lines() {
     let old = "a".repeat(2000);
     let new = "b".repeat(2001);
     assert_eq!(
-        character_changes(&old, &new, None),
+        character_changes(&old, &new, &mut Work::unlimited()),
         CharacterChanges::default()
     );
     // 上限ちょうどなら比べる
     let new = "b".repeat(2000);
-    let changes = character_changes(&old, &new, None);
+    let changes = character_changes(&old, &new, &mut Work::unlimited());
     assert_eq!(changes.old, [0..2000]);
     assert_eq!(changes.new, [0..2000]);
 }
@@ -479,7 +578,7 @@ fn skips_char_diff_for_long_lines() {
 /// 続いて変わった所（置き換えのすぐあとの削除など）は 1 つの範囲にまとめる
 #[test]
 fn merges_adjacent_changes() {
-    let changes = character_changes("abcd", "x", None);
+    let changes = character_changes("abcd", "x", &mut Work::unlimited());
     assert_eq!(changes.old, [0..4]);
     assert_eq!(changes.new, [0..1]);
 }
@@ -491,7 +590,7 @@ fn omits_unchanged_lines() {
         .collect::<Vec<_>>()
         .join("\n");
     let new = old.replace("\n10\n", "\nten\n");
-    let condensed = condense(lines(&old, &new, None).changes, 2);
+    let condensed = condense(lines(&old, &new).changes, 2);
     assert_eq!(condensed.first(), Some(&CondensedLine::Skipped(7)));
     let texts: Vec<&str> = condensed[1..7]
         .iter()
@@ -537,21 +636,18 @@ fn text() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec("[abあ😀]{0,3}", 0..12)
 }
 
-/// 打ち切らないか、すぐに打ち切る（粗い差分）
-fn deadline(coarse: bool) -> Option<Instant> {
-    coarse.then(past)
+/// 区切りの大きさ（小さくすると、アンカーで区切る道と真ん中で割る道を通る）
+fn chunk() -> impl Strategy<Value = usize> {
+    1usize..=6
 }
 
 proptest! {
-    /// どの差分（粗い差分を含む）も、変更前に当てると変更後になる。変更前の側を読むと変更前に戻る
+    /// どの差分（区切って比べたものを含む）も、変更前に当てると変更後になる。変更前の側を読むと変更前に戻る
     #[test]
-    fn applying_the_diff_to_old_gives_new(old in text(), new in text(), coarse: bool) {
+    fn applying_the_diff_to_old_gives_new(old in text(), new in text(), chunk in chunk()) {
         let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
         let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
-        let diff = lines(&old_text, &new_text, deadline(coarse));
-        if coarse {
-            prop_assert_eq!(diff.precision, Precision::Coarse);
-        }
+        let diff = lines_up_to(&old_text, &new_text, chunk);
         let (mut rebuilt_old, mut rebuilt_new) = (Vec::new(), Vec::new());
         for change in &diff.changes {
             match change {
@@ -570,7 +666,7 @@ proptest! {
         prop_assert_eq!(join(&rebuilt_new.iter().map(|(_, t)| *t).collect::<Vec<_>>()), new_text.clone());
 
         // 左右の並びでも、context を十分に取れば同じく当てられる
-        let side_by_side = side_by_side(&old_text, &new_text, usize::MAX, deadline(coarse), Unit::Grapheme);
+        let side_by_side = side_by_side_up_to(&old_text, &new_text, usize::MAX, Unit::Grapheme, chunk, Work::unlimited());
         let rows = &side_by_side.rows;
         let applied: Vec<&str> = rows.iter().filter_map(|row| match row {
             Row::Same { line, .. } => Some(line_text(&old_text, line)),
@@ -599,9 +695,9 @@ proptest! {
     fn applying_the_diff_gives_new_up_to_the_final_newline(
         old in "[ab\n]{0,12}",
         new in "[ab\n]{0,12}",
-        coarse: bool,
+        chunk in chunk(),
     ) {
-        let diff = lines(&old, &new, deadline(coarse));
+        let diff = lines_up_to(&old, &new, chunk);
         // 変更後が改行で終わらないか: 印があればその側で決まり、なければ変更前と同じ
         let open = |text: &str| !text.is_empty() && !text.ends_with('\n');
         let new_open = match diff.missing_newline {
@@ -625,7 +721,7 @@ proptest! {
             DiffSide::New => new.as_str(),
         };
         // 左右: 印のすぐ前の行に、その側の最後の行（テキストの終わりで終わる行）がある
-        let rows = side_by_side(&old, &new, usize::MAX, deadline(coarse), Unit::Grapheme).rows;
+        let rows = side_by_side_up_to(&old, &new, usize::MAX, Unit::Grapheme, chunk, Work::unlimited()).rows;
         let markers: Vec<(usize, DiffSide)> = rows.iter().enumerate().filter_map(|(index, row)| match row {
             Row::NoNewline(version) => Some((index, *version)),
             _ => None,
@@ -665,8 +761,8 @@ proptest! {
         let old_texts = keys(&old, &split(&old), missing == Some(DiffSide::Old));
         let new_texts = keys(&new, &split(&new), missing == Some(DiffSide::New));
         let (old_ids, new_ids) = number(&old_texts, &new_texts);
-        let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, None);
-        let by_ids = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
+        let by_text = capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts);
+        let by_ids = capture_diff_slices(Algorithm::Myers, &old_ids, &new_ids);
         prop_assert_eq!(by_ids, by_text);
     }
 
@@ -677,13 +773,13 @@ proptest! {
         old in "[abc\n]{0,24}",
         new in "[abcd\n]{0,24}",
     ) {
-        let diff = lines(&old, &new, None);
+        let diff = lines(&old, &new);
         let same = diff.changes.iter().filter(|change| matches!(change, LineChange::Same { .. })).count();
         let missing = missing_newline(&old, &new);
         let old_keys = keys(&old, &split(&old), missing == Some(DiffSide::Old));
         let new_keys = keys(&new, &split(&new), missing == Some(DiffSide::New));
         prop_assert_eq!(same, longest_common_subsequence(&old_keys, &new_keys));
-        let undiscarded: usize = capture_diff_slices_deadline(Algorithm::Myers, &old_keys, &new_keys, None)
+        let undiscarded: usize = capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys)
             .iter()
             .map(|op| match op.as_tag_tuple() {
                 (DiffTag::Equal, range, _) => range.len(),
@@ -716,8 +812,8 @@ proptest! {
 
     /// 改行で終わらないテキストでも、行の範囲から両側を組み立て直せる
     #[test]
-    fn line_ranges_cover_texts_without_a_final_newline(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", coarse: bool) {
-        let diff = lines(&old, &new, deadline(coarse));
+    fn line_ranges_cover_texts_without_a_final_newline(old in "[ab\n]{0,12}", new in "[ab\n]{0,12}", chunk in chunk()) {
+        let diff = lines_up_to(&old, &new, chunk);
         let new_lines: Vec<&str> = diff.changes.iter().filter_map(|change| match change {
             LineChange::Same { line, .. } => Some(line_text(&old, line)),
             LineChange::Added { line, .. } => Some(line_text(&new, line)),
@@ -732,7 +828,7 @@ proptest! {
     fn skipped_plus_kept_lines_cover_all(old in text(), new in text(), context in 0usize..4) {
         let old_text = join(&old.iter().map(String::as_str).collect::<Vec<_>>());
         let new_text = join(&new.iter().map(String::as_str).collect::<Vec<_>>());
-        let all = lines(&old_text, &new_text, None).changes;
+        let all = lines(&old_text, &new_text).changes;
         let has_change = all.iter().any(|line| !matches!(line, LineChange::Same { .. }));
         let total_lines = all.len();
         let condensed = condense(all, context);
@@ -749,10 +845,10 @@ proptest! {
         old in "[ab\n]{0,24}",
         new in "[ab\n]{0,24}",
         context in 0usize..4,
-        coarse: bool,
+        chunk in chunk(),
     ) {
-        let some = side_by_side(&old, &new, context, deadline(coarse), Unit::Grapheme);
-        let all = side_by_side(&old, &new, usize::MAX, deadline(coarse), Unit::Grapheme);
+        let some = side_by_side_up_to(&old, &new, context, Unit::Grapheme, chunk, Work::unlimited());
+        let all = side_by_side_up_to(&old, &new, usize::MAX, Unit::Grapheme, chunk, Work::unlimited());
         prop_assert_eq!(expand(&some.rows, &old), all.rows.clone());
         prop_assert_eq!(expand(&all.rows, &old), all.rows);
     }
@@ -765,9 +861,9 @@ proptest! {
         old in "[ab\n]{0,24}",
         new in "[ab\n]{0,24}",
         context in 0usize..4,
-        coarse: bool,
+        chunk in chunk(),
     ) {
-        let rows = side_by_side(&old, &new, context, deadline(coarse), Unit::Grapheme).rows;
+        let rows = side_by_side_up_to(&old, &new, context, Unit::Grapheme, chunk, Work::unlimited()).rows;
         let flipped = reversed(&rows);
         prop_assert_eq!(&reversed(&flipped), &rows);
         let all = reversed(&expand(&rows, &old));
@@ -800,18 +896,20 @@ proptest! {
                 _ => None,
             }).collect()
         };
-        let compared_again = side_by_side(&new, &old, usize::MAX, None, Unit::Grapheme).rows;
+        let compared_again = side_by_side_up_to(&new, &old, usize::MAX, Unit::Grapheme, chunk, Work::unlimited()).rows;
         prop_assert_eq!(markers(&all), markers(&compared_again));
-        if !coarse {
-            let same = |rows: &[Row]| rows.iter().filter(|row| matches!(row, Row::Same { .. })).count();
-            prop_assert_eq!(same(&all), same(&compared_again));
-        }
+        // 向きを入れ替えても、変わらない行の数は同じ（区切らずに比べたときだけ。小さく区切ると、
+        // 同じ長さの並べ方のうちどれを選ぶかが向きで変わりうる）
+        let same = |rows: &[Row]| rows.iter().filter(|row| matches!(row, Row::Same { .. })).count();
+        let whole = side_by_side(&old, &new, usize::MAX, Unit::Grapheme).rows;
+        let whole_again = side_by_side(&new, &old, usize::MAX, Unit::Grapheme).rows;
+        prop_assert_eq!(same(&whole), same(&whole_again));
     }
 
     /// 変わった文字を除くと、左右で同じ文字列（共通部分）が残る
     #[test]
     fn removing_changed_chars_makes_sides_equal(old in "[abあ😀\u{301}]{0,12}", new in "[abあ😀\u{301}]{0,12}") {
-        let changes = character_changes(&old, &new, None);
+        let changes = character_changes(&old, &new, &mut Work::unlimited());
         let without = |text: &str, ranges: &[Range<usize>]| -> String {
             let mut rest = String::new();
             let mut from = 0;
@@ -832,7 +930,7 @@ fn character_changes_counting_all(old: &str, new: &str, limit: usize) -> Charact
     if count(old) + count(new) > limit {
         CharacterChanges::default()
     } else {
-        character_changes_up_to(old, new, None, usize::MAX)
+        character_changes_up_to(old, new, &mut Work::unlimited(), usize::MAX)
     }
 }
 
@@ -845,7 +943,7 @@ proptest! {
         limit in 0usize..18,
     ) {
         prop_assert_eq!(
-            character_changes_up_to(&old, &new, None, limit),
+            character_changes_up_to(&old, &new, &mut Work::unlimited(), limit),
             character_changes_counting_all(&old, &new, limit)
         );
     }
@@ -853,7 +951,7 @@ proptest! {
     /// 変わった文字の範囲は昇順で、続いているものは 1 つにまとまっている（隣り合う範囲を残さない）
     #[test]
     fn changed_character_ranges_never_touch(old in "[ab]{0,8}", new in "[ab]{0,8}") {
-        let changes = character_changes(&old, &new, None);
+        let changes = character_changes(&old, &new, &mut Work::unlimited());
         for ranges in [&changes.old, &changes.new] {
             for pair in ranges.windows(2) {
                 prop_assert!(pair[0].end < pair[1].start, "{ranges:?}");
@@ -922,25 +1020,25 @@ fn measure_line_diff_stages() {
     let (old_ids, new_ids) = number(&old_keys, &new_keys);
     timed("number the lines", started);
     let started = Instant::now();
-    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old_ids, &new_ids, None);
+    let ops = capture_diff_slices(Algorithm::Myers, &old_ids, &new_ids);
     timed("Myers on all the numbers (without discarding)", started);
     eprintln!("{} ops", ops.len());
     let started = Instant::now();
-    let _ = changed_lines(&old_ids, &new_ids, None);
+    let _ = changed_lines(&old_ids, &new_ids, LINE_CHUNK);
     timed("discard lines on one side, then Myers", started);
 
     let started = Instant::now();
-    let diff = lines(&old, &new, None);
+    let diff = lines(&old, &new);
     timed("lines() as a whole", started);
     let started = Instant::now();
     let kept = condense(diff.changes, DEFAULT_CONTEXT);
     timed("condense (changes only)", started);
     eprintln!("{} condensed lines", kept.len());
     let started = Instant::now();
-    let some = side_by_side(&old, &new, DEFAULT_CONTEXT, None, Unit::Grapheme);
+    let some = side_by_side(&old, &new, DEFAULT_CONTEXT, Unit::Grapheme);
     timed("side_by_side (changes only) as a whole", started);
     let started = Instant::now();
-    let all = side_by_side(&old, &new, usize::MAX, None, Unit::Grapheme);
+    let all = side_by_side(&old, &new, usize::MAX, Unit::Grapheme);
     timed("side_by_side (all lines) as a whole", started);
     let started = Instant::now();
     let expanded = expand(&some.rows, &old);
@@ -954,7 +1052,7 @@ fn measure_line_diff_stages() {
     let _ = reversed(&all.rows);
     timed("reversed (all lines)", started);
     let started = Instant::now();
-    let _ = side_by_side(&new, &old, DEFAULT_CONTEXT, None, Unit::Grapheme);
+    let _ = side_by_side(&new, &old, DEFAULT_CONTEXT, Unit::Grapheme);
     timed("side_by_side (changes only) the other way", started);
     assert_eq!(flipped.len(), some.rows.len());
 }
@@ -975,7 +1073,13 @@ fn comma_cells(line: &str) -> Vec<Range<usize>> {
 
 /// 2 行を `,` のセルごとに比べた、変わった範囲
 fn comma_cell_changes(old: &str, new: &str) -> CharacterChanges {
-    cell_changes(old, new, &comma_cells(old), &comma_cells(new), None)
+    cell_changes(
+        old,
+        new,
+        &comma_cells(old),
+        &comma_cells(new),
+        &mut Work::unlimited(),
+    )
 }
 
 /// 範囲の指す文字列
@@ -1008,7 +1112,10 @@ fn a_changed_cell_is_marked_whole() {
     let changes = comma_cell_changes(old, new);
     assert_eq!(changes.old, [2..7]);
     assert_eq!(changes.new, [2..7]);
-    assert_eq!(character_changes(old, new, None).old, [5..6]);
+    assert_eq!(
+        character_changes(old, new, &mut Work::unlimited()).old,
+        [5..6]
+    );
     // 全角のセル（バイトオフセットなので 3 バイトずつ）
     let (old, new) = ("1,東京,x", "1,大阪府,x");
     let changes = comma_cell_changes(old, new);
@@ -1066,12 +1173,18 @@ fn empty_cells_have_nothing_to_mark() {
     assert_eq!(marked_cells("a,b", "a,b"), (vec![], vec![]));
 }
 
-/// 上限の時刻を過ぎてからは、セルも比べない
+/// 行の中を比べる仕事を使い切ってからは、セルも比べない
 #[test]
-fn cells_are_not_compared_after_the_deadline() {
+fn cells_are_not_compared_without_work() {
     let (old, new) = ("a,b", "a,c");
     assert_eq!(
-        cell_changes(old, new, &comma_cells(old), &comma_cells(new), Some(past())),
+        cell_changes(
+            old,
+            new,
+            &comma_cells(old),
+            &comma_cells(new),
+            &mut Work::exhausted()
+        ),
         CharacterChanges::default()
     );
 }
@@ -1088,19 +1201,20 @@ fn pairs_with_too_many_cells_are_not_compared() {
     assert_eq!(comma_cell_changes(&old, &new), CharacterChanges::default());
 }
 
-/// 上限を超える対が強調なしになっても、その後ろの対はセルごとに強調され、差分は粗くならない
+/// 上限を超える対が強調なしになっても、その後ろの対はセルごとに強調される。
+/// 強調を落としたことは「印は途中まで」（[`Precision::Coarse`]）で知らせる
 #[test]
 fn a_pair_with_too_many_cells_does_not_stop_the_pairs_after_it() {
     let wide = |cell: &str| format!("{cell},").repeat(CHARACTER_DIFF_LIMIT);
     let old = format!("{}\nsame\n1,alice\n", wide("a"));
     let new = format!("{}\nsame\n1,alike\n", wide("b"));
     let split = |line: &str| Some(comma_cells(line));
-    let diff = side_by_side(&old, &new, DEFAULT_CONTEXT, None, Unit::Cell(&split));
+    let diff = side_by_side(&old, &new, DEFAULT_CONTEXT, Unit::Cell(&split));
     assert_eq!(
         pair_highlights(&diff.rows),
         [(vec![], vec![]), (vec![2..7], vec![2..7])]
     );
-    assert_eq!(diff.precision, Precision::Exact);
+    assert_eq!(diff.precision, Precision::Coarse);
 }
 
 /// 対になった 1 行の変わった所（変更前・変更後）
@@ -1127,12 +1241,12 @@ fn side_by_side_compares_pairs_by_cells() {
     );
     // `!` で始まる行は分けられないことにする
     let split = |line: &str| (!line.starts_with('!')).then(|| comma_cells(line));
-    let by_cells = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Cell(&split));
+    let by_cells = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Cell(&split));
     assert_eq!(
         pair_highlights(&by_cells.rows),
         [(vec![2..7], vec![2..7]), (vec![6..7], vec![6..7])]
     );
-    let by_graphemes = side_by_side(old, new, DEFAULT_CONTEXT, None, Unit::Grapheme);
+    let by_graphemes = side_by_side(old, new, DEFAULT_CONTEXT, Unit::Grapheme);
     assert_eq!(
         pair_highlights(&by_graphemes.rows),
         [(vec![5..6], vec![5..6]), (vec![6..7], vec![6..7])]

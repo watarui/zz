@@ -19,7 +19,6 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::{
@@ -112,8 +111,6 @@ pub struct DiffView {
     settling: Option<Task<()>>,
     /// 並べ方を切り替えたあと、裏で一覧を作っている仕事（[`Self::reshape`]。捨てると受け取らない）
     reshaping: Option<Task<()>>,
-    /// 1 回の計算にかける時間の上限（過ぎたら粗い差分にする）
-    time_limit: Duration,
     /// 画面を作り直したら、カーソルを置く行（並べ方・範囲・向きを切り替える前にカーソルのいた行）
     keep: Option<Anchor>,
     /// 初めて一覧を作ったら、この行の変更の頭にカーソルを置く（変更箇所の印を押して開いたとき）。`keep` と違い、
@@ -135,7 +132,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Self {
         let diff = Diff::new(old, new);
-        Self::start(diff, config, host, diff::TIME_LIMIT, window, cx)
+        Self::start(diff, config, host, window, cx)
     }
 
     /// `old`（変更前）と `new`（変更後）を比べる。計算中の画面で作り、裏で計算を始める。
@@ -150,21 +147,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Self {
         let diff = Diff::with_granularity(old, new, granularity);
-        Self::start(diff, config, host, diff::TIME_LIMIT, window, cx)
-    }
-
-    /// 時間の上限を決めて作る（0 にして、粗い差分の知らせを確かめる）
-    #[cfg(test)]
-    pub(crate) fn with_time_limit(
-        old: diff::DiffInput,
-        new: diff::DiffInput,
-        config: AppConfig,
-        host: Arc<dyn Host>,
-        time_limit: Duration,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::start(Diff::new(old, new), config, host, time_limit, window, cx)
+        Self::start(diff, config, host, window, cx)
     }
 
     /// 作ったばかりの差分（計算中）と、その計算から作る
@@ -172,18 +155,16 @@ impl DiffView {
         (diff, job): (Diff, Job),
         config: AppConfig,
         host: Arc<dyn Host>,
-        time_limit: Duration,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let body = DiffBody::Computing {
-            _work: compute(job, time_limit, window, cx),
+            _work: compute(job, window, cx),
         };
         Self {
             diff,
             config,
             host,
-            time_limit,
             focus: cx.focus_handle(),
             body,
             subscriptions: Vec::new(),
@@ -334,7 +315,7 @@ impl DiffView {
     /// 計算をし直す。済むまで計算中の画面を出す（前の計算の仕事は捨てる）
     fn recompute(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
         self.body = DiffBody::Computing {
-            _work: compute(job, self.time_limit, window, cx),
+            _work: compute(job, window, cx),
         };
         // 計算が済んだら、その結果と一緒に作った一覧を見せる
         self.reshaping = None;
@@ -351,10 +332,10 @@ impl DiffView {
         if !self.diff.finish(computed) {
             return;
         }
-        // 範囲と向きの切り替えでも書く（比べ直さないので、数と粗いかは前と同じ）
+        // 範囲と向きの切り替えでも書く（比べ直さないので、数と行の中の印を付けきれたかは前と同じ）
         let counts = self.diff.counts();
         log::debug!(
-            "diff.computed added={} removed={} hunks={} timed_out={}",
+            "diff.computed added={} removed={} hunks={} partial_marks={}",
             counts.added,
             counts.removed,
             self.diff.hunks(),
@@ -586,18 +567,12 @@ impl DiffView {
     }
 }
 
-/// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。一覧も一緒に裏で作る。
-/// 上限の時刻は、裏で計算を始めたときから数える
-fn compute(
-    job: Job,
-    time_limit: Duration,
-    window: &mut Window,
-    cx: &mut Context<DiffView>,
-) -> Task<()> {
+/// 裏のスレッドで差分を計算し、済んだらビューアに渡す仕事（捨てると渡さない）。一覧も一緒に裏で作る
+fn compute(job: Job, window: &mut Window, cx: &mut Context<DiffView>) -> Task<()> {
     let job = job.listed_in(crate::i18n::language());
     let work = cx.background_spawn(async move {
         let _span = crate::instrument::span("diff.compute");
-        job.run(Some(Instant::now() + time_limit))
+        job.run()
     });
     cx.spawn_in(window, async move |this, cx| {
         let computed = work.await;

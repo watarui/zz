@@ -353,7 +353,7 @@ impl App {
             written.push('\n');
         }
         let encoding = self.document.encoding();
-        let line_endings = self.document.save_line_endings(&written, None);
+        let line_endings = self.document.save_line_endings(&written);
         // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（GUI と同じ Core の関数を通る）
         let plan = self.document.save_bytes(&written);
         match encode_with(&written, encoding, &line_endings, &plan) {

@@ -582,10 +582,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Compare: Saved File", "比較: 保存されているファイル"),
     ("Compare: Tab \"{}\"", "比較: タブ「{}」"),
-    (
-        "Comparing took too long, so the remaining changes are shown as whole blocks",
-        "比べるのに時間がかかりすぎたので、残りの変更はまとめて置き換えとして出しています",
-    ),
     ("Computing differences…", "差分を計算しています…"),
     ("Computing…", "計算中…"),
     ("Conflicted", "競合"),
@@ -1716,6 +1712,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Paragraph", "段落"),
     ("Parentheses", "丸括弧"),
+    ("Partial highlights", "印は途中まで"),
     ("Paste", "ペースト"),
     ("Paste after / before", "後ろ / 前に貼る"),
     (
@@ -2213,8 +2210,11 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Show the code of the character under the cursor (decimal, hex, octal)",
         "カーソルの文字の番号を出す（10 進・16 進・8 進）",
     ),
-    ("Simplified", "簡略表示"),
     ("Smallest First", "小さい順"),
+    (
+        "Some lines are too long, or there are too many changes, to highlight what changed inside them. The lines themselves are compared in full",
+        "長すぎる行があるか、変更が多すぎるので、行の中のどこが変わったかの印は途中までです。行の差分は最後まで比べています",
+    ),
     (
         "Sort (e.g. B  -C  A:az  D:num)",
         "並べ替え（例: B  -C  A:az  D:num）",

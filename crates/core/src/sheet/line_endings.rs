@@ -4,14 +4,17 @@
 //! 既定だけでは元どおりに書けない混在したファイルは、改行ごとの記録（[`OriginalLineEndings`]）を持つ。
 //! 保存するときは、読み込んだときの行と比べて、変わっていない行の改行コードを引き継ぎ、増えた行は既定で書く。
 //! CSV / TSV では、クォートしたセルの中の改行と行の区切りを分ける（`line_breaks`）。
-//! 大きなテキストでは比べるのに時間がかかるので、上限の時刻（`deadline`）を渡せる。時刻を作るのは呼ぶ側
-//! （Core は時計から時刻を作らない。目安は [`TIME_LIMIT`]）。`None` なら最後まで比べるので、結果は入力だけで決まる。
+//! 行の比べ方は時計で打ち切らないので、結果は入力だけで決まる。先頭と末尾の同じ行を先に対にして、
+//! 残った所が `MIDDLE_LIMIT` 行を超えるときだけ、位置ごとの引き継ぎで済ませる。
 //!
 //! 改行の種類を見分けるのに表の読み方を使うので、型（`encoding`）ではなく表（`sheet`）の側に置く。
 
-use std::time::{Duration, Instant};
+use similar::{Algorithm, DiffOp, capture_diff_slices};
 
-use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
+/// 先頭と末尾の同じ行を取り除いたあと、Myers に渡す行の数（両側の合計）の上限。
+/// 超えたら、残った所は位置ごとに引き継ぐ。Myers の手間は要素数の 2 乗まで増えるので、
+/// 画面のスレッドで走る保存を待たせないために量で切る（`transform::line_diff` の区切りと同じ考え方）
+const MIDDLE_LIMIT: usize = 20_000;
 
 use super::{Delimiter, line_breaks};
 use crate::encoding::line_ending::line_hashes;
@@ -19,11 +22,6 @@ use crate::encoding::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
     SaveLineEndings,
 };
-use crate::transform::line_diff::passed;
-
-/// 保存のときの行の差分にかける時間の上限の目安（呼ぶ側が上限の時刻を作るときに足す）。
-/// 過ぎたら、同じと分かった行だけ引き継ぎ、ほかは既定で書く
-pub const TIME_LIMIT: Duration = Duration::from_millis(200);
 
 /// 読み込んだときの判定
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,15 +126,13 @@ fn majority(endings: impl Iterator<Item = LineEnding>) -> Option<LineEnding> {
         .map(|(ending, _)| ending)
 }
 
-/// 保存するときの改行コード。`text` は今のテキスト（LF）。読み込んだときの行と比べるのは `deadline` まで
-/// （`None` なら最後まで）
+/// 保存するときの改行コード。`text` は今のテキスト（LF）。読み込んだときの行とは最後まで比べる
 #[must_use]
 pub(crate) fn for_save(
     text: &str,
     delimiter: Option<Delimiter>,
     defaults: DefaultLineEndings,
     original: Option<&OriginalLineEndings>,
-    deadline: Option<Instant>,
 ) -> SaveLineEndings {
     if original.is_none() && (delimiter.is_none() || defaults.is_uniform()) {
         return SaveLineEndings::Uniform(defaults.line);
@@ -144,7 +140,7 @@ pub(crate) fn for_save(
     let kinds = line_breaks(text, delimiter);
     let mut endings: Vec<LineEnding> = kinds.iter().map(|kind| defaults.of(*kind)).collect();
     if let Some(original) = original {
-        inherit(text, &kinds, original, deadline, &mut endings);
+        inherit(text, &kinds, original, &mut endings);
     }
     collapse(endings, defaults.line)
 }
@@ -155,7 +151,6 @@ fn inherit(
     text: &str,
     kinds: &[BreakKind],
     original: &OriginalLineEndings,
-    deadline: Option<Instant>,
     endings: &mut [LineEnding],
 ) {
     let mut keep = |old: usize, new: usize| {
@@ -166,16 +161,41 @@ fn inherit(
         }
     };
     let lines = line_hashes(text);
-    if lines == original.lines() {
+    let old = original.lines();
+    if lines == old {
         for index in 0..kinds.len() {
             keep(index, index);
         }
         return;
     }
-    let ops = capture_diff_slices_deadline(Algorithm::Myers, original.lines(), &lines, deadline);
-    // 上限を超えた差分は粗い（合わせきれなかった所が大きな置き換えになる）ので、置き換えの中は既定のまま
-    let rough = passed(deadline);
-    for op in ops {
+    // 先頭と末尾の同じ行は、どう並べても対になるので Myers に渡さない
+    // （大きなファイルを少し変えただけなら、これでほとんどの行が片付く）
+    let mut head = 0;
+    while head < old.len() && head < lines.len() && old[head] == lines[head] {
+        keep(head, head);
+        head += 1;
+    }
+    let mut tail = 0;
+    while old.len() - tail > head
+        && lines.len() - tail > head
+        && old[old.len() - 1 - tail] == lines[lines.len() - 1 - tail]
+    {
+        keep(old.len() - 1 - tail, lines.len() - 1 - tail);
+        tail += 1;
+    }
+    let (old_middle, new_middle) = (
+        &old[head..old.len() - tail],
+        &lines[head..lines.len() - tail],
+    );
+    // 残った所が大きすぎるなら、位置ごとに引き継ぐ（Myers の手間は要素数の 2 乗まで増えるので、量で切る。
+    // 保存は画面のスレッドで走るため、ここは待たせられない）
+    if old_middle.len() + new_middle.len() > MIDDLE_LIMIT {
+        for offset in 0..old_middle.len().min(new_middle.len()) {
+            keep(head + offset, head + offset);
+        }
+        return;
+    }
+    for op in capture_diff_slices(Algorithm::Myers, old_middle, new_middle) {
         let (old_index, new_index, len) = match op {
             DiffOp::Equal {
                 old_index,
@@ -188,11 +208,11 @@ fn inherit(
                 old_len,
                 new_index,
                 new_len,
-            } if old_len == new_len && !rough => (old_index, new_index, old_len),
+            } if old_len == new_len => (old_index, new_index, old_len),
             _ => continue,
         };
         for offset in 0..len {
-            keep(old_index + offset, new_index + offset);
+            keep(head + old_index + offset, head + new_index + offset);
         }
     }
 }
@@ -254,13 +274,7 @@ mod tests {
 
     /// 編集したテキストを保存したときのバイト列
     fn write(text: &str, delimiter: Option<Delimiter>, judged: &Judged) -> String {
-        let save = for_save(
-            text,
-            delimiter,
-            judged.defaults,
-            judged.original.as_ref(),
-            None,
-        );
+        let save = for_save(text, delimiter, judged.defaults, judged.original.as_ref());
         String::from_utf8(
             encode(text, TextEncoding::Utf8, &save)
                 .unwrap()
@@ -375,39 +389,17 @@ mod tests {
     fn saving_collapses_to_one_ending_when_every_break_uses_it() {
         let excel = split(Crlf, Lf);
         assert_eq!(
-            for_save("a,b\nc,d\n", CSV, excel, None, None),
+            for_save("a,b\nc,d\n", CSV, excel, None),
             SaveLineEndings::Uniform(Crlf)
         );
         assert_eq!(
-            for_save("\"a\nb\"\nc\n", CSV, excel, None, None),
+            for_save("\"a\nb\"\nc\n", CSV, excel, None),
             SaveLineEndings::PerLine(vec![Lf, Crlf, Crlf])
         );
         assert_eq!(
-            for_save("a,b", CSV, excel, None, None),
+            for_save("a,b", CSV, excel, None),
             SaveLineEndings::Uniform(Crlf)
         );
-    }
-
-    /// 上限の時刻を過ぎた差分は粗いので、行の中を編集した行も既定で書く（前後の同じと分かった行は引き継ぐ）。
-    /// 上限がなければ最後まで比べて、編集した行も元の改行コードのまま
-    #[test]
-    fn a_passed_deadline_writes_edited_lines_with_the_default() {
-        let (_, judged) = read("a\r\nb\nc\r\nd\n", None);
-        let edited = "a\nB\nc\nd\n";
-        let save = |deadline| {
-            for_save(
-                edited,
-                None,
-                judged.defaults,
-                judged.original.as_ref(),
-                deadline,
-            )
-            .apply(edited)
-        };
-        assert_eq!(save(None), "a\r\nB\nc\r\nd\n");
-        let now = Instant::now();
-        let past = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
-        assert_eq!(save(Some(past)), "a\r\nB\r\nc\r\nd\n");
     }
 
     #[test]
@@ -429,6 +421,32 @@ mod tests {
         );
         assert_eq!(write("a\nc\nd\n", None, &judged), "a\r\nc\r\nd\n");
         assert_eq!(write("a\nB\nc\nd\n", None, &judged), "a\r\nB\nc\r\nd\n");
+    }
+
+    /// 変わった所が大きすぎるときは、位置ごとに引き継ぐ（Myers に渡さない）。
+    /// 先頭と末尾の同じ行は、大きさに関わらず引き継ぐ
+    #[test]
+    fn a_huge_change_keeps_the_endings_by_position() {
+        // CRLF と LF が交互の 2 万行（記録を持つ）
+        let raw: String = (0..20_000)
+            .map(|n| if n % 2 == 0 { "a\r\n" } else { "b\n" })
+            .collect();
+        let (text, judged) = read(&raw, None);
+        assert!(judged.original.is_some());
+        assert_eq!(write(&text, None, &judged), raw);
+        // 真ん中の 1 行だけ変える: 先頭と末尾の対で片付くので、ほかの行は元のまま
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        lines[10_000] = "X";
+        let edited = lines.join("\n");
+        let written = write(&edited, None, &judged);
+        assert_eq!(written.matches("\r\n").count(), 10_000);
+        // 全部の行を変える: `MIDDLE_LIMIT` を超えるので位置ごと（行の数は変えないので、元の並びのまま）
+        let all: String = (0..20_000)
+            .map(|n| if n % 2 == 0 { "A\n" } else { "B\n" })
+            .collect();
+        let written = write(&all, None, &judged);
+        assert_eq!(written.matches("\r\n").count(), 10_000);
+        assert!(written.starts_with("A\r\nB\n"));
     }
 
     #[test]

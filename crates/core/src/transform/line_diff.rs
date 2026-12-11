@@ -11,8 +11,12 @@
 //! 書記素（見た目の 1 文字）の境目にそろう。対になる 2 行をセルごとに比べるとき（`Unit::Cell`）は、
 //! セルと区切り文字の境目にそろう。
 //!
-//! 大きなテキストでは比べるのに時間がかかるので、上限の時刻（`deadline`）を渡せる。過ぎたら、比べきれなかった所を
-//! まとめて置き換えにした粗い差分（[`Precision::Coarse`]）にする。粗い差分でも、変更前に当てると変更後になる。
+//! 大きなテキストでも**行の差分は必ず最後まで比べる**。Myers の手間は要素数と編集距離の積（最悪は要素数の 2 乗）
+//! なので、一度に渡す要素は `LINE_CHUNK` までにして、大きい所は両側に 1 回だけ出る行（アンカー）で区切ってから
+//! 比べる（`match_shared`）。時計は読まない: 同じ 2 つのテキストなら、どの機械でも同じ差分になる。
+//!
+//! 行の中（変わった文字の印）だけは、付けきれないことがある。1 対の手間は比べる単位の数の 2 乗までなので、
+//! それを足して `CHARACTER_WORK` を使い切ったら、そこから先の対には印を付けない（[`Precision::Coarse`]）。
 //!
 //! 最後の改行の有無が違うときは、改行で終わらない側の最後の行を、中身が同じ行とも違う行として比べる（git と同じ考え）。
 //! その行は必ず削除か追加になり、すぐ後ろに「最後の改行がない」印（[`Row::NoNewline`]）を置く。
@@ -20,9 +24,8 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::time::Instant;
 
-use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
+use similar::{Algorithm, DiffTag, capture_diff_slices};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// 変更の前後に残す、変わっていない行の数
@@ -32,30 +35,27 @@ pub(crate) const DEFAULT_CONTEXT: usize = 3;
 /// セルにも同じ値を使う（比べる手間は単位の数で決まる。ほとんどが変わった 10 万セルの行 1 対で、上限の時刻を使い切らないように）
 const CHARACTER_DIFF_LIMIT: usize = 4000;
 
-/// 差分の細かさ
+/// 一度に Myers へ渡す行の数の上限（両側の合計）。Myers の手間は要素数と編集距離の積で、最悪は要素数の 2 乗なので、
+/// この数が「1 区切りの最悪の手間」を決める。超える所はアンカーで区切る（`match_shared`）。
+/// 全体の手間は「行数 × この数」までなので、小さくすると大きなテキストが速くなり、アンカーのない所の差分の質だけが落ちる
+const LINE_CHUNK: usize = 10_000;
+
+/// アンカーを探し直す回数の上限。区切っても大きいままの所で、何度も探し直さないため
+/// （探すのは範囲の大きさに比例するので、回数を決めておくと全体の手間が行数に比例する）
+const ANCHOR_PASSES: u8 = 8;
+
+/// 行の中を比べる仕事の上限（1 対の手間は「比べる単位の数の 2 乗」までなので、それを足して数える）。
+/// 使い切ったら、そこから先の対には文字の印を付けない。速い機械で 1 秒ほど、遅い機械で数秒ほどの仕事量
+const CHARACTER_WORK: u64 = 1_000_000_000;
+
+/// 行の中（変わった文字の印）の細かさ。行の差分そのものは、どんな大きさでも最後まで比べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Precision {
-    /// 最後まで比べた
+    /// 対になる行の中まで、すべて比べた
     Exact,
-    /// 上限の時刻を過ぎたので、比べきれなかった所をまとめて置き換えにした（変わった文字の印も、過ぎてからは付けない）
+    /// 文字の印を付けきれていない対がある。理由は 2 つで、どちらも行の中だけの話:
+    /// 1 対が広すぎる（`CHARACTER_DIFF_LIMIT` 超え）か、行の中を比べる仕事（`CHARACTER_WORK`）を使い切った
     Coarse,
-}
-
-impl Precision {
-    /// 比べ終わったときに上限の時刻を過ぎていれば粗い（途中で過ぎていれば、終わったときにも過ぎている）
-    fn after(deadline: Option<Instant>) -> Self {
-        if passed(deadline) {
-            Self::Coarse
-        } else {
-            Self::Exact
-        }
-    }
-}
-
-/// 上限の時刻を過ぎたか（`None` なら過ぎない）。Core のコードで時計を読むのはここだけ（差分の打ち切りの判定。
-/// 上限の時刻は呼ぶ側が作る。`similar` も上限まで中で時計を読む）
-pub(crate) fn passed(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
 /// `source` の中の 1 行（範囲が外れていれば空。ここで作る範囲は外れない）
@@ -103,7 +103,6 @@ impl DiffSide {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineDiff {
     pub changes: Vec<LineChange>,
-    pub precision: Precision,
     /// 最後の改行の有無が違うとき、改行で終わらない側。その側の最後の行は、必ず削除か追加になる
     pub missing_newline: Option<DiffSide>,
 }
@@ -164,11 +163,7 @@ fn number<'a>(old: &[Key<'a>], new: &[Key<'a>]) -> (Vec<usize>, Vec<usize>) {
 /// 時間がかかる（`O((N + M) D)`）ので、そういう行を先に除いてから比べ、変わらなかった行の印だけを元の位置で外す
 /// （GNU diff が比べる前に行を捨てるのと同じ考え）。除いても変わらない行の数（最長共通部分列の長さ）は同じだが、
 /// 同じ長さの並べ方がいくつもあるとき、どれを選ぶかは変わりうる。別のファイルどうしのように、ほとんどの行が違うときに効く
-fn changed_lines(
-    old_ids: &[usize],
-    new_ids: &[usize],
-    deadline: Option<Instant>,
-) -> (Vec<bool>, Vec<bool>) {
+fn changed_lines(old_ids: &[usize], new_ids: &[usize], chunk: usize) -> (Vec<bool>, Vec<bool>) {
     // 番号は 0 から振るので、両側の行の数の和より小さい
     let mut in_old = vec![false; old_ids.len() + new_ids.len()];
     let mut in_new = in_old.clone();
@@ -186,16 +181,153 @@ fn changed_lines(
     let (new_at, new_shared) = shared(new_ids, &in_old);
     let mut removed = vec![true; old_ids.len()];
     let mut inserted = vec![true; new_ids.len()];
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_shared, &new_shared, deadline) {
-        let (tag, old_range, new_range) = op.as_tag_tuple();
-        if tag == DiffTag::Equal {
-            for (&old, &new) in old_at[old_range].iter().zip(&new_at[new_range]) {
-                removed[old] = false;
-                inserted[new] = false;
+    match_shared(&old_shared, &new_shared, chunk, &mut |old, new| {
+        removed[old_at[old]] = false;
+        inserted[new_at[new]] = false;
+    });
+    (removed, inserted)
+}
+
+/// 相手側にもある行どうしを突き合わせて、変わっていない行の対（`old` と `new` の中の位置）を `same` に渡す。
+///
+/// 一度に Myers へ渡すのは `LINE_CHUNK` 行までで、大きい所は**両側に 1 回だけ出る行（アンカー）で区切ってから**
+/// 比べる（アンカーは必ず対になるので、区切りの中だけを比べればよい。patience diff と同じ考え）。
+/// アンカーのない大きい所は真ん中で割る。割っても差分は正しい（変更前に当てれば変更後になる）が、
+/// 境目をまたいで動いた行は「削除 + 追加」に見える。
+///
+/// どの区切りも `LINE_CHUNK` 行までなので、**どんな大きさでも最後まで比べられる**（時計で打ち切らない）。
+/// 手間は「行数 × `LINE_CHUNK`」まで。先頭と末尾の同じ行は先に対にするので、
+/// 大きなテキストを少し変えただけのときは、行数に比例した手間で終わる
+fn match_shared(old: &[usize], new: &[usize], chunk: usize, same: &mut impl FnMut(usize, usize)) {
+    // 2 行までは必ず Myers に渡す（1 行ずつに割ることはできないので、ここで止めないと区切りが進まない）
+    let chunk = chunk.max(2);
+    // まだ比べていない区切り（`old` と `new` の中の範囲と、アンカーを探し直せる残りの回数）
+    let mut rest = vec![(0..old.len(), 0..new.len(), ANCHOR_PASSES)];
+    while let Some((mut old_range, mut new_range, passes)) = rest.pop() {
+        // 先頭と末尾の同じ行は、どう並べても対になるので Myers に渡さない（GNU diff と同じ）。
+        // 大きなテキストを少し変えただけのときは、これでほとんどの行が片付き、アンカーを探さずに済む
+        while !old_range.is_empty()
+            && !new_range.is_empty()
+            && old[old_range.start] == new[new_range.start]
+        {
+            same(old_range.start, new_range.start);
+            old_range.start += 1;
+            new_range.start += 1;
+        }
+        while !old_range.is_empty()
+            && !new_range.is_empty()
+            && old[old_range.end - 1] == new[new_range.end - 1]
+        {
+            old_range.end -= 1;
+            new_range.end -= 1;
+            same(old_range.end, new_range.end);
+        }
+        // 片側が空の所に、対になる行はない（どちらも削除か追加になる）
+        if old_range.is_empty() || new_range.is_empty() {
+            continue;
+        }
+        if old_range.len() + new_range.len() <= chunk {
+            let (old_part, new_part) = (&old[old_range.clone()], &new[new_range.clone()]);
+            for op in capture_diff_slices(Algorithm::Myers, old_part, new_part) {
+                let (tag, old_part_range, new_part_range) = op.as_tag_tuple();
+                if tag == DiffTag::Equal {
+                    for (old, new) in old_part_range.zip(new_part_range) {
+                        same(old_range.start + old, new_range.start + new);
+                    }
+                }
             }
+            continue;
+        }
+        let found = passes.checked_sub(1).and_then(|left| {
+            let anchors = anchors_in(old, new, &old_range, &new_range);
+            (!anchors.is_empty()).then_some((anchors, left))
+        });
+        let Some((anchors, left)) = found else {
+            // アンカーがない（どの行も、両側のどちらかで 2 回以上出る）。真ん中で割る
+            let middle = |range: &Range<usize>| range.start + range.len() / 2;
+            let (old_middle, new_middle) = (middle(&old_range), middle(&new_range));
+            rest.push((
+                old_range.start..old_middle,
+                new_range.start..new_middle,
+                passes,
+            ));
+            rest.push((old_middle..old_range.end, new_middle..new_range.end, passes));
+            continue;
+        };
+        // アンカーは対になる。あいだを次の区切りにする
+        let mut old_from = old_range.start;
+        let mut new_from = new_range.start;
+        for (old_at, new_at) in anchors {
+            same(old_at, new_at);
+            rest.push((old_from..old_at, new_from..new_at, left));
+            old_from = old_at + 1;
+            new_from = new_at + 1;
+        }
+        rest.push((old_from..old_range.end, new_from..new_range.end, left));
+    }
+}
+
+/// 範囲の中で**両側に 1 回だけ出る行**（アンカー）の対を、変更前の位置の順に。
+/// 両側で順番が入れ替わっている分は、いちばん長く順番の保てる組だけを残す（[`longest_increasing`]）
+fn anchors_in(
+    old: &[usize],
+    new: &[usize],
+    old_range: &Range<usize>,
+    new_range: &Range<usize>,
+) -> Vec<(usize, usize)> {
+    /// 範囲の中で、その行が出た回数と、最後に出た位置
+    #[derive(Default)]
+    struct Seen {
+        old: usize,
+        new: usize,
+        old_at: usize,
+        new_at: usize,
+    }
+    let mut seen: HashMap<usize, Seen> = HashMap::new();
+    for at in old_range.clone() {
+        let entry = seen.entry(old[at]).or_default();
+        entry.old += 1;
+        entry.old_at = at;
+    }
+    for at in new_range.clone() {
+        let entry = seen.entry(new[at]).or_default();
+        entry.new += 1;
+        entry.new_at = at;
+    }
+    let mut anchors: Vec<(usize, usize)> = seen
+        .values()
+        .filter(|seen| seen.old == 1 && seen.new == 1)
+        .map(|seen| (seen.old_at, seen.new_at))
+        .collect();
+    // 表を回る順は決まっていないので、ここで位置の順にそろえる（同じテキストなら同じ差分になるように）
+    anchors.sort_unstable();
+    longest_increasing(&anchors)
+}
+
+/// 変更前の位置の順に並んだ対から、変更後の位置も増えていく最長の並びを選ぶ（最長増加部分列）。
+/// 選ばなかった対は、両側で順番が入れ替わっている行（どちらを対にしても、もう一方が動いたことになる）
+fn longest_increasing(anchors: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    // tails[k] = 長さ k+1 の並びのうち、変更後の位置がいちばん小さい末尾（`anchors` の添字）
+    let mut tails: Vec<usize> = Vec::new();
+    // previous[i] = i を末尾にしたときの、1 つ前の対（`anchors` の添字）
+    let mut previous: Vec<Option<usize>> = Vec::with_capacity(anchors.len());
+    for (index, &(_, new_at)) in anchors.iter().enumerate() {
+        let length = tails.partition_point(|&tail| anchors[tail].1 < new_at);
+        previous.push(length.checked_sub(1).map(|last| tails[last]));
+        if length == tails.len() {
+            tails.push(index);
+        } else {
+            tails[length] = index;
         }
     }
-    (removed, inserted)
+    let mut chain = Vec::with_capacity(tails.len());
+    let mut at = tails.last().copied();
+    while let Some(index) = at {
+        chain.push(anchors[index]);
+        at = previous[index];
+    }
+    chain.reverse();
+    chain
 }
 
 /// `condense` の 1 行。変わっていない行をまとめて省いたところは [`CondensedLine::Skipped`]
@@ -209,7 +341,14 @@ pub enum CondensedLine {
 /// 全行の差分（変わっていない行も含む）。変更のまとまりの中では、削除した行を追加した行より先に並べる。
 /// 最後の改行の有無が違えば、改行で終わらない側の最後の行を変更にする
 #[must_use]
-pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff {
+pub(crate) fn lines(old: &str, new: &str) -> LineDiff {
+    lines_up_to(old, new, LINE_CHUNK)
+}
+
+/// [`lines`] の中身。一度に Myers へ渡す行の数の上限を `chunk` にする
+/// （テストでは小さくして、区切って比べる道を通す）
+#[must_use]
+fn lines_up_to(old: &str, new: &str, chunk: usize) -> LineDiff {
     let missing_newline = missing_newline(old, new);
     let old_lines = split(old);
     let new_lines = split(new);
@@ -217,8 +356,7 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     let new_keys = keys(new, &new_lines, missing_newline == Some(DiffSide::New));
     // 同じ中身の行に同じ番号を振ってから比べる（Myers の内側で文字列を比べず、整数を比べる）
     let (old_ids, new_ids) = number(&old_keys, &new_keys);
-    let (removed, inserted) = changed_lines(&old_ids, &new_ids, deadline);
-    let precision = Precision::after(deadline);
+    let (removed, inserted) = changed_lines(&old_ids, &new_ids, chunk);
 
     let mut changes = Vec::with_capacity(old_lines.len().max(new_lines.len()));
     let mut old_lines = old_lines.into_iter().zip(removed).enumerate().peekable();
@@ -240,7 +378,6 @@ pub(crate) fn lines(old: &str, new: &str, deadline: Option<Instant>) -> LineDiff
     }
     LineDiff {
         changes,
-        precision,
         missing_newline,
     }
 }
@@ -374,6 +511,68 @@ pub struct SideBySide {
     pub precision: Precision,
 }
 
+/// 行の中を比べるのに使える残りの仕事。1 対の手間は「比べる単位の数の 2 乗」までなので、それを足して数える。
+/// 使い切ったら、そこから先の対には文字の印を付けない（時計を読まないので、同じテキストならいつも同じ所で尽きる）
+pub(crate) struct Work {
+    left: u64,
+    /// 仕事が足りず、文字の印を付けなかった対があったか
+    skipped: bool,
+}
+
+impl Work {
+    /// `CHARACTER_WORK` から始める
+    pub(crate) fn new() -> Self {
+        Self {
+            left: CHARACTER_WORK,
+            skipped: false,
+        }
+    }
+
+    /// 上限のない仕事（テストで、全部に印を付けたいとき）
+    #[cfg(test)]
+    pub(crate) fn unlimited() -> Self {
+        Self {
+            left: u64::MAX,
+            skipped: false,
+        }
+    }
+
+    /// 使い切った仕事（テストで、印を付けない道を通すとき）
+    #[cfg(test)]
+    pub(crate) fn exhausted() -> Self {
+        Self {
+            left: 0,
+            skipped: false,
+        }
+    }
+
+    /// 幅が広すぎて（`CHARACTER_DIFF_LIMIT` 超え）印を付けなかったことを覚える
+    fn skip(&mut self) {
+        self.skipped = true;
+    }
+
+    /// `units` 個の単位を比べる仕事を取る。足りなければ取らずに `false`（印を付けなかったことを覚える）
+    fn take(&mut self, units: usize) -> bool {
+        let units = units as u64;
+        let cost = units.saturating_mul(units);
+        if cost > self.left {
+            self.skipped = true;
+            return false;
+        }
+        self.left -= cost;
+        true
+    }
+
+    /// 文字の印を付けきれたか
+    fn precision(&self) -> Precision {
+        if self.skipped {
+            Precision::Coarse
+        } else {
+            Precision::Exact
+        }
+    }
+}
+
 /// 対になる 2 行の中で、変わった所を比べる単位
 #[derive(Clone, Copy)]
 pub(crate) enum Unit<'a> {
@@ -387,18 +586,25 @@ pub(crate) enum Unit<'a> {
 /// 変更前を左、変更後を右に並べる。変更のまとまりの中では削除と追加を順に対にし、対の中で変わった所を `unit` ごとに比べる。
 /// 最後の改行の有無が違えば、改行で終わらない側の最後の行の後ろに [`Row::NoNewline`] を置く
 #[must_use]
-pub(crate) fn side_by_side(
+pub(crate) fn side_by_side(old: &str, new: &str, context: usize, unit: Unit<'_>) -> SideBySide {
+    side_by_side_up_to(old, new, context, unit, LINE_CHUNK, Work::new())
+}
+
+/// [`side_by_side`] の中身。行の区切りの大きさと、行の中を比べる仕事を渡す（テストで小さくするため）
+#[must_use]
+fn side_by_side_up_to(
     old: &str,
     new: &str,
     context: usize,
-    deadline: Option<Instant>,
     unit: Unit<'_>,
+    chunk: usize,
+    work: Work,
 ) -> SideBySide {
-    let diff = lines(old, new, deadline);
+    let diff = lines_up_to(old, new, chunk);
     let mut pairing = Pairing {
         old,
         new,
-        deadline,
+        work,
         unit,
         missing_newline: diff.missing_newline,
         rows: Vec::new(),
@@ -423,8 +629,8 @@ pub(crate) fn side_by_side(
     }
     pairing.flush();
     SideBySide {
+        precision: pairing.work.precision(),
         rows: pairing.rows,
-        precision: Precision::after(deadline),
     }
 }
 
@@ -524,7 +730,8 @@ pub(crate) fn reversed(rows: &[Row]) -> Vec<Row> {
 struct Pairing<'a> {
     old: &'a str,
     new: &'a str,
-    deadline: Option<Instant>,
+    /// 行の中を比べるのに使える残りの仕事
+    work: Work,
     unit: Unit<'a>,
     /// 最後の改行がない側（[`LineDiff::missing_newline`]）
     missing_newline: Option<DiffSide>,
@@ -548,16 +755,16 @@ impl Pairing<'_> {
     }
 
     /// 対になる 2 行で変わった所。セルごとに比べるのは、両方の行をセルに分けられたときだけ
-    fn changes_within(&self, old: &str, new: &str) -> CharacterChanges {
+    fn changes_within(&mut self, old: &str, new: &str) -> CharacterChanges {
         let cells = match self.unit {
             Unit::Grapheme => None,
             Unit::Cell(split) => split(old).zip(split(new)),
         };
         match cells {
             Some((old_cells, new_cells)) => {
-                cell_changes(old, new, &old_cells, &new_cells, self.deadline)
+                cell_changes(old, new, &old_cells, &new_cells, &mut self.work)
             }
-            None => character_changes(old, new, self.deadline),
+            None => character_changes(old, new, &mut self.work),
         }
     }
 
@@ -723,36 +930,34 @@ pub struct CharacterChanges {
 }
 
 /// 対になる 2 行で、変わった文字の範囲。書記素ごとに比べ、続いている範囲はまとめる。
-/// 長すぎる行と、上限の時刻を過ぎてからは比べない（空を返す）。
+/// 長すぎる行と、`work` を使い切ってからは比べない（空を返す）。
 #[must_use]
-pub(crate) fn character_changes(
-    old: &str,
-    new: &str,
-    deadline: Option<Instant>,
-) -> CharacterChanges {
-    character_changes_up_to(old, new, deadline, CHARACTER_DIFF_LIMIT)
+pub(crate) fn character_changes(old: &str, new: &str, work: &mut Work) -> CharacterChanges {
+    character_changes_up_to(old, new, work, CHARACTER_DIFF_LIMIT)
 }
 
 /// [`character_changes`] の中身。比べる書記素の数の合計が `limit` を超える対は比べない
 fn character_changes_up_to(
     old: &str,
     new: &str,
-    deadline: Option<Instant>,
+    work: &mut Work,
     limit: usize,
 ) -> CharacterChanges {
-    if passed(deadline) {
-        return CharacterChanges::default();
-    }
     let Some(old_graphemes) = graphemes_up_to(old, limit) else {
+        work.skip();
         return CharacterChanges::default();
     };
     let Some(new_graphemes) = graphemes_up_to(new, limit - old_graphemes.len()) else {
+        work.skip();
         return CharacterChanges::default();
     };
+    if !work.take(old_graphemes.len() + new_graphemes.len()) {
+        return CharacterChanges::default();
+    }
     let old_texts: Vec<&str> = old_graphemes.iter().map(|&(_, g)| g).collect();
     let new_texts: Vec<&str> = new_graphemes.iter().map(|&(_, g)| g).collect();
     let mut changes = CharacterChanges::default();
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
+    for op in capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
             push_merged(
@@ -777,19 +982,21 @@ fn character_changes_up_to(
 /// - 足したセル・消したセルは、区切り文字ごと（後ろにセルがあれば後ろの区切り文字、行の最後のセルなら前の区切り文字）
 ///
 /// こうすると、範囲を除いた残りは、変更前と変更後で同じになる。空のセルは範囲にしない（塗る所がない）。
-/// セルの多すぎる行と、上限の時刻を過ぎてからは比べない（空を返す）。
+/// セルの多すぎる行と、`work` を使い切ってからは比べない（空を返す）。
 #[must_use]
 pub(crate) fn cell_changes(
     old: &str,
     new: &str,
     old_cells: &[Range<usize>],
     new_cells: &[Range<usize>],
-    deadline: Option<Instant>,
+    work: &mut Work,
 ) -> CharacterChanges {
-    if passed(deadline) {
+    let units = old_cells.len() + new_cells.len();
+    if units > CHARACTER_DIFF_LIMIT {
+        work.skip();
         return CharacterChanges::default();
     }
-    if old_cells.len() + new_cells.len() > CHARACTER_DIFF_LIMIT {
+    if !work.take(units) {
         return CharacterChanges::default();
     }
     let texts = |line, cells: &[Range<usize>]| -> Vec<&str> {
@@ -797,7 +1004,7 @@ pub(crate) fn cell_changes(
     };
     let (old_texts, new_texts) = (texts(old, old_cells), texts(new, new_cells));
     let mut changes = CharacterChanges::default();
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_texts, &new_texts, deadline) {
+    for op in capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         match tag {
             DiffTag::Equal => {}

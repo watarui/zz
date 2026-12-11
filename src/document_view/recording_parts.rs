@@ -111,7 +111,7 @@ impl DocumentView {
         let bytes = if untitled && text.is_empty() {
             None
         } else {
-            let line_endings = self.document.save_line_endings(&text, None);
+            let line_endings = self.document.save_line_endings(&text);
             let encoded = zz_core::encoding::encode(&text, snapshot.encoding, &line_endings)
                 .map_err(|_| Refusal::Unencodable)?;
             Some(encoded.into_owned())

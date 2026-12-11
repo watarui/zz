@@ -779,7 +779,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
         diff_lines(&saved),
         [
             "diff.opened old=saved granularity=cells",
-            "diff.computed added=0 removed=0 hunks=0 timed_out=false",
+            "diff.computed added=0 removed=0 hunks=0 partial_marks=false",
         ]
     );
     act(cx, SelectTab2);
@@ -791,7 +791,7 @@ fn opening_and_computing_a_diff_are_logged(cx: &mut TestAppContext) {
         diff_lines(&head),
         [
             "diff.opened old=head granularity=cells",
-            "diff.computed added=1 removed=2 hunks=1 timed_out=false",
+            "diff.computed added=1 removed=2 hunks=1 partial_marks=false",
         ]
     );
     act(cx, SelectTab2);

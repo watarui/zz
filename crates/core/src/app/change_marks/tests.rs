@@ -15,9 +15,7 @@ fn exact(old: &str, new: &str) -> Vec<ChangeMark> {
 }
 
 fn exact_hunks(old: &str, new: &str) -> Vec<ChangeHunk> {
-    let marked = marks(old, new, None);
-    assert_eq!(marked.precision, Precision::Exact);
-    marked.hunks
+    marks(old, new).hunks
 }
 
 // 印をたたむ規則
@@ -101,15 +99,26 @@ fn each_hunk_has_its_own_mark() {
     );
 }
 
-/// 上限の時刻を過ぎていたら粗い差分になるが、印の位置は新しい側の行の中にある
+/// 行の数が多くても最後まで比べる（まとめて 1 つの大きな「変えた」にしない）。印の位置は新しい側の行の中にある
 #[test]
-fn a_passed_deadline_gives_coarse_marks() {
-    let old = "a\nb\nc\nd\n".repeat(50);
-    let new = old.replace('b', "x");
-    let marked = marks(&old, &new, Some(Instant::now()));
-    assert_eq!(marked.precision, Precision::Coarse);
-    let marks: Vec<ChangeMark> = marked.hunks.into_iter().map(|hunk| hunk.mark).collect();
-    assert_ne!(marks, Vec::<ChangeMark>::new());
+fn a_long_text_is_compared_to_the_end() {
+    let line = |n: usize| format!("line {n}\n");
+    let old: String = (0..200).map(line).collect();
+    // 4 行ごとに 1 行を変える（どの行も中身が違うので、まとまりの分かれ方は 1 通り）
+    let new: String = (0..200)
+        .map(|n| {
+            if n % 4 == 1 {
+                format!("changed {n}\n")
+            } else {
+                line(n)
+            }
+        })
+        .collect();
+    let marks = exact(&old, &new);
+    let expected: Vec<ChangeMark> = (0..50)
+        .map(|k| ChangeMark::Modified(4 * k + 1..4 * k + 2))
+        .collect();
+    assert_eq!(marks, expected);
     check_layout(&marks, &new).unwrap();
 }
 
@@ -254,7 +263,7 @@ fn line_start(text: &str, k: usize) -> usize {
 fn hunks_with_removed_lines(old: &str, new: &str) -> usize {
     let mut count = 0;
     let mut counted = false;
-    for change in line_diff::lines(old, new, None).changes {
+    for change in line_diff::lines(old, new).changes {
         match change {
             LineChange::Same { .. } => counted = false,
             LineChange::Removed { .. } if !counted => {
@@ -271,7 +280,7 @@ fn check_marks(old: &str, new: &str) -> Result<(), TestCaseError> {
     let marks = exact(old, new);
     check_layout(&marks, new)?;
     // 足した・変えた行の数の和は、差分の足した行の数と同じ
-    let added = line_diff::lines(old, new, None)
+    let added = line_diff::lines(old, new)
         .changes
         .iter()
         .filter(|change| matches!(change, LineChange::Added { .. }))
@@ -325,7 +334,7 @@ fn check_bases(old: &str, new: &str) -> Result<(), TestCaseError> {
             pair[1]
         );
     }
-    let removed = line_diff::lines(old, new, None)
+    let removed = line_diff::lines(old, new)
         .changes
         .iter()
         .filter(|change| matches!(change, LineChange::Removed { .. }))
@@ -775,7 +784,7 @@ proptest! {
     /// 複数バイトの文字を含むテキストも）
     #[test]
     fn restoring_every_hunk_gives_the_base(old in "[aあ\r\n]{0,12}", new in "[aあ\r\n]{0,12}") {
-        let hunks = marks(&old, &new, None).hunks;
+        let hunks = marks(&old, &new).hunks;
         prop_assert_eq!(restore_all(&old, &new, &hunks), old);
     }
 
@@ -789,13 +798,13 @@ proptest! {
     ) {
         let old = joined(&lines, old_end);
         let new = joined(&edited(&lines, &edits), new_end);
-        let hunks = marks(&old, &new, None).hunks;
+        let hunks = marks(&old, &new).hunks;
         prop_assert_eq!(restore_all(&old, &new, &hunks), old);
     }
 
-    /// 上限の時刻を過ぎた粗い差分の印でも、法則が成り立つ
+    /// 行も編集も多い（まとまりの数も増える）2 つのテキストでも、法則が成り立つ
     #[test]
-    fn restoring_every_coarse_hunk_gives_the_base(
+    fn restoring_every_hunk_of_many_edits_gives_the_base(
         lines in proptest::collection::vec("[abc]{0,2}", 0..24),
         edits in proptest::collection::vec((0usize..32, 0u8..3, "[abcx]{0,2}"), 0..8),
         old_end in proptest::bool::ANY,
@@ -803,7 +812,7 @@ proptest! {
     ) {
         let old = joined(&lines, old_end);
         let new = joined(&edited(&lines, &edits), new_end);
-        let hunks = marks(&old, &new, Some(Instant::now())).hunks;
+        let hunks = marks(&old, &new).hunks;
         prop_assert_eq!(restore_all(&old, &new, &hunks), old);
     }
 
@@ -819,7 +828,7 @@ proptest! {
         let old = joined(&lines, old_end);
         let new = joined(&edited(&lines, &edits), new_end);
         let text = StringText::new(new.as_str());
-        for hunk in marks(&old, &new, None).hunks {
+        for hunk in marks(&old, &new).hunks {
             let region = hunk.mark.bytes(&text);
             let shifted = shifted_inside(&new, &region);
             let exact = restoration(&old, &hunk.base, &text, &region);
@@ -884,10 +893,7 @@ fn read(ticket: u64, len: usize) -> ChangeMarksEvent {
 fn computed(generation: u64, hunks: Vec<ChangeHunk>) -> ChangeMarksEvent {
     ChangeMarksEvent::Computed {
         generation,
-        marked: Marked {
-            hunks,
-            precision: Precision::Exact,
-        },
+        marked: Marked { hunks },
     }
 }
 

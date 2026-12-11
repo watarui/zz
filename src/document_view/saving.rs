@@ -21,7 +21,6 @@ use zz_core::app::document::{
     WriteTarget,
 };
 use zz_core::message;
-use zz_core::sheet::line_endings;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::vim::{ModeKind, Overwrite};
 
@@ -283,9 +282,8 @@ impl DocumentView {
         } else {
             Cow::Borrowed(&text)
         };
-        // 変わっていない行は、読み込んだときの改行コードのまま書く（比べるのは上限の時刻まで）
-        let deadline = Instant::now() + line_endings::TIME_LIMIT;
-        let line_endings = self.document.save_line_endings(&written, Some(deadline));
+        // 変わっていない行は、読み込んだときの改行コードのまま書く（読み込んだときの行とは最後まで比べる）
+        let line_endings = self.document.save_line_endings(&written);
         // 変えていない行は、読んだとき・保存したときのバイト列のまま書く（Shift_JIS・EUC-JP のときだけ計画がある）
         let bytes = self.document.save_bytes(&written);
         // 機微な定義に当たる名前へ保存するなら、書く前にログを切り替える（保存の知らせの全文・保存したことを

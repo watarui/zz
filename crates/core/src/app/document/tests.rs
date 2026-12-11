@@ -81,7 +81,7 @@ fn choosing_a_line_ending_drops_the_mixed_record() {
     assert!(!file.snapshot().mixed_line_endings);
     assert_eq!(file.changes(), Changes::Unsaved);
     assert_eq!(
-        file.save_line_endings("a\nb\nc\n", None),
+        file.save_line_endings("a\nb\nc\n"),
         SaveLineEndings::Uniform(LineEnding::Crlf)
     );
     assert_eq!(
@@ -102,14 +102,14 @@ fn excel_style_csv_keeps_its_line_endings_when_the_language_changes() {
     file.handle(DocumentEvent::SetLanguage(Language::default()), &config());
     assert_eq!(file.line_ending_status(), LineEndingStatus::Split(split));
     assert_eq!(
-        file.save_line_endings("a,\"x\ny\"\nb,c\n", None),
+        file.save_line_endings("a,\"x\ny\"\nb,c\n"),
         SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
     );
     // 付帯情報を残して戻しても同じ既定（記録はない）で、セルの中の改行も読み込んだときの区切り文字で見分ける
     let restored = Document::restore(file.snapshot(), "");
     assert_eq!(restored.line_endings(), split);
     assert_eq!(
-        restored.save_line_endings("a,\"x\ny\"\nb,c\n", None),
+        restored.save_line_endings("a,\"x\ny\"\nb,c\n"),
         SaveLineEndings::PerLine(vec![LineEnding::Lf, LineEnding::Crlf, LineEnding::Crlf])
     );
 }
@@ -133,7 +133,7 @@ fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
         let file = from_file(path, &decoded(saved));
         assert_eq!(file.line_endings(), split, "{path}");
         let restored = Document::restore(file.snapshot(), "");
-        let save = restored.save_line_endings(text, None);
+        let save = restored.save_line_endings(text);
         assert_eq!(save.apply(text), saved, "{path}");
         // 既定だけで書けたので、混在の記録は持たない
         assert_eq!(restored.after_save(text, &save), None, "{path}");
@@ -147,7 +147,7 @@ fn restored_csv_and_tsv_save_line_breaks_in_cells_by_their_own_default() {
 #[test]
 fn saving_replaces_the_mixed_record() {
     let mut file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
-    let save = file.save_line_endings("a\nb\n", None);
+    let save = file.save_line_endings("a\nb\n");
     assert_eq!(
         save,
         SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf])
@@ -181,7 +181,7 @@ fn decoded_as(bytes: &[u8], encoding: TextEncoding) -> DecodedFile {
 
 /// 付帯情報の改行の計画と符号の計画を通して書いたバイト列
 fn written_by(file: &Document, text: &str) -> Vec<u8> {
-    let line_endings = file.save_line_endings(text, None);
+    let line_endings = file.save_line_endings(text);
     let bytes = file.save_bytes(text);
     crate::encoding::encode_with(text, file.encoding(), &line_endings, &bytes)
         .unwrap()
@@ -2648,14 +2648,14 @@ fn a_redetected_sensitive_language_replaces_the_current_one() {
 fn a_restored_document_takes_the_mixed_record_made_from_the_file() {
     let file = from_file("/tmp/a.txt", &decoded("a\r\nb\n"));
     let per_line = SaveLineEndings::PerLine(vec![LineEnding::Crlf, LineEnding::Lf]);
-    assert_eq!(file.save_line_endings("a\nb\n", None), per_line);
+    assert_eq!(file.save_line_endings("a\nb\n"), per_line);
     let original = file.after_save("a\nb\n", &per_line);
     assert!(original.is_some());
     // 戻しただけでは混在の記録がないので、多いほうにそろえて書く
     let mut restored = Document::restore(file.snapshot(), "");
-    assert_ne!(restored.save_line_endings("a\nb\n", None), per_line);
+    assert_ne!(restored.save_line_endings("a\nb\n"), per_line);
     restored.set_original_line_endings(original);
-    assert_eq!(restored.save_line_endings("a\nb\n", None), per_line);
+    assert_eq!(restored.save_line_endings("a\nb\n"), per_line);
     assert_eq!(
         restored.line_ending_status(),
         LineEndingStatus::Mixed(LineEnding::Crlf)
@@ -3600,11 +3600,11 @@ fn a_final_newline_added_to_a_crlf_file_is_written_as_crlf() {
     let document = from_file("/repo/a.txt", &decoded("a\r\nb"));
     let add = adding_final_newline();
     assert!(document.adds_final_newline("a\nb", false, &add));
-    let saved = document.save_line_endings("a\nb\n", None);
+    let saved = document.save_line_endings("a\nb\n");
     assert_eq!(saved.apply("a\nb\n"), "a\r\nb\r\n");
     // 混在したファイルは、足した改行を一番多い改行コードで書く
     let document = from_file("/repo/a.txt", &decoded("a\r\nb\r\nc\nd"));
-    let saved = document.save_line_endings("a\nb\nc\nd\n", None);
+    let saved = document.save_line_endings("a\nb\nc\nd\n");
     assert_eq!(saved.apply("a\nb\nc\nd\n"), "a\r\nb\r\nc\nd\r\n");
 }
 

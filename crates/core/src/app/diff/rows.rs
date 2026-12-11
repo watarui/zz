@@ -249,14 +249,14 @@ mod tests {
         reversed: bool,
     ) -> Vec<Listing> {
         let (mut diff, job) = Diff::new(side(old), side(new));
-        assert!(diff.finish(job.run(None)));
+        assert!(diff.finish(job.run()));
         if reversed {
             let job = diff.reverse();
-            assert!(diff.finish(job.run(None)));
+            assert!(diff.finish(job.run()));
         }
         if scope == DiffScope::All {
             let job = diff.toggle_scope();
-            assert!(diff.finish(job.run(None)));
+            assert!(diff.finish(job.run()));
         }
         if layout == DiffLayout::Split {
             diff.toggle_layout();

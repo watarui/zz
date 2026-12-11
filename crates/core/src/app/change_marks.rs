@@ -6,7 +6,7 @@
 //! だけの変更は印にならない。最後の改行の有無だけが違うときは、最後の行が「変えた」になる（差分のタブと同じ見え方）。
 //! まとまりは比べる相手の側の行も持ち（[`ChangeHunk`]）、その変更を相手の中身に戻す置き換えを作れる（[`restoration`]）。
 //!
-//! 計算は大きさに比例するので、Shell が裏で呼ぶ（上限の時刻を過ぎたら粗い差分で切り上げる。[`COMPUTE_BUDGET`]）。
+//! 計算は大きさに比例するので、Shell が裏で呼ぶ（行の差分はどんな大きさでも最後まで比べる。打ち切らない）。
 //! 頼むのは状態機械（[`ChangeMarks`]。sans-IO）で、打つたびに世代を上げて [`COMPUTE_DELAY`] 待ってから計算するよう
 //! 頼み、世代の違う結果は捨てる（[`crate::app::find`] の数えと同じ形）。比べる相手を読む頼みには番号（ticket）を
 //! 付け、古い番号の読みは捨てる。
@@ -19,18 +19,15 @@
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::app::document::LARGE_TEXT_BYTES;
 use crate::git::{Commit, GitInfo, Head};
 use crate::text::TextSource;
-use crate::transform::line_diff::{self, LineChange, Precision};
+use crate::transform::line_diff::{self, LineChange};
 
 /// 打ってから計算を始めるまで待つ時間（打ち続けている間は計算しない）
 pub const COMPUTE_DELAY: Duration = Duration::from_millis(300);
-
-/// 1 回の計算の上限の時間。過ぎたら、比べきれなかった所をまとめて「変えた」にする（Shell が上限の時刻を作る）
-pub const COMPUTE_BUDGET: Duration = Duration::from_secs(1);
 
 /// 変更のまとまり 1 つの印。行は今のテキストの行（0 始まり。最後の改行の後ろは行にしない: `line_diff` と同じ数え方）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,21 +80,16 @@ pub struct Marked {
     /// 位置の昇順。変更のまとまり 1 つに 1 つで、まとまりどうしの間には変わっていない行が 1 行以上ある。
     /// 比べる相手の行も昇順で重ならない。足しただけのまとまりは相手の行が空で、消した・変えたまとまりは空でない
     pub hunks: Vec<ChangeHunk>,
-    /// 粗い差分（上限の時刻を過ぎた）なら、比べきれなかった所は大きな「変えた」になる
-    pub precision: Precision,
 }
 
-/// 比べる相手 `old` から今のテキスト `new` への変更箇所の印（と、それぞれの相手の行）。`deadline` を過ぎたら粗い
-/// 差分で切り上げる（`None` なら最後まで比べる）。同じテキストなら印はない
+/// 比べる相手 `old` から今のテキスト `new` への変更箇所の印（と、それぞれの相手の行）。
+/// 行の差分はどんな大きさでも最後まで比べるので、打ち切らない（行の中の印は使わない）。同じテキストなら印はない
 #[must_use]
-pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
+pub fn marks(old: &str, new: &str) -> Marked {
     if old == new {
-        return Marked {
-            hunks: Vec::new(),
-            precision: Precision::Exact,
-        };
+        return Marked { hunks: Vec::new() };
     }
-    let diff = line_diff::lines(old, new, deadline);
+    let diff = line_diff::lines(old, new);
     let mut folding = Folding::default();
     for change in &diff.changes {
         match change {
@@ -119,7 +111,6 @@ pub fn marks(old: &str, new: &str, deadline: Option<Instant>) -> Marked {
     folding.close();
     Marked {
         hunks: folding.hunks,
-        precision: diff.precision,
     }
 }
 

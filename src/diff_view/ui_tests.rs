@@ -5,7 +5,6 @@
 //! タブとしての動き（開く・閉じる・セッションに残さない）は `workspace::ui_tests::compare_tests` にある。
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, EntityId, Pixels, ScrollDelta, TestAppContext, VisualTestContext};
@@ -657,31 +656,6 @@ fn the_status_bar_shows_the_line_in_the_file(cx: &mut TestAppContext) {
 // タブを開いてすぐ「計算中」を出すことは `workspace::ui_tests::compare_tests` で確かめる
 // （ここで使う `add_window_view` は、ウインドウを出すときに裏の計算まで済ませてしまう）。
 
-/// 計算の時間の上限を決めて、差分ビューアを見えないウインドウに出す（計算は済ませる）
-fn open_limited<'a>(
-    cx: &'a mut TestAppContext,
-    old: &str,
-    new: &str,
-    time_limit: Duration,
-) -> (Entity<DiffView>, &'a mut VisualTestContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::shortcuts::bind(cx);
-        crate::theme::load(cx);
-    });
-    let host: Arc<dyn crate::host::Host> = Arc::new(MemoryHost::default());
-    let (old, new) = (side("old.txt", old), side("new.txt", new));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        DiffView::with_time_limit(old, new, AppConfig::default(), host, time_limit, window, cx)
-    });
-    cx.update(|window, cx| {
-        window.activate_window();
-        view.update(cx, |view, cx| view.on_selected(window, cx));
-    });
-    cx.run_until_parked();
-    (view, cx)
-}
-
 /// 描いた画面に `id` の要素があるか（描くだけで、裏の計算は進めない）
 fn shows(cx: &mut VisualTestContext, id: &'static str) -> bool {
     cx.update(|window, cx| {
@@ -731,7 +705,7 @@ fn switching_shows_computing_until_the_new_diff_is_ready(cx: &mut TestAppContext
         DiffProgress::Ready(Precision::Exact)
     );
     assert!(!shows(cx, "diff-computing"));
-    assert!(!shows(cx, "diff-simplified"));
+    assert!(!shows(cx, "diff-partial-marks"));
     assert_ne!(shown(&view, cx), before);
     assert_eq!(shown(&view, cx), expected(&view, cx));
     assert!(listing_focused(&view, cx));
@@ -915,24 +889,38 @@ fn switching_while_computing_shows_only_the_latest_result(cx: &mut TestAppContex
     assert!(listing_focused(&view, cx));
 }
 
-/// 時間の上限を過ぎたら、粗い差分（まとめて置き換え）で出し、そのことをツールバーで知らせる
+/// 行が広すぎて文字の印を付けきれなかったら、ツールバーの帯で知らせる（行の差分は最後まで比べているので、
+/// 行の並びは細かいまま）。向きを切り替えても比べ直さないので、帯もログもそのまま
 #[gpui_kit::test]
-fn a_diff_that_took_too_long_is_shown_simplified(cx: &mut TestAppContext) {
-    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nb\nd\n", Duration::ZERO);
+fn a_diff_with_wide_lines_shows_partial_highlights(cx: &mut TestAppContext) {
+    let (old, new) = (
+        format!("1\n{}\n3\n", "a".repeat(2100)),
+        format!("1\n{}\n3\n", "b".repeat(2100)),
+    );
+    let (view, cx) = open(cx, &old, &new);
     assert_eq!(
         view.read_with(cx, |view, _| view.diff.status()),
         DiffProgress::Ready(Precision::Coarse)
     );
-    assert!(shows(cx, "diff-simplified"));
-    // 共通の先頭と末尾のほかは、まとめて置き換える（入れ替えた b と c）
-    assert_eq!(shown(&view, cx), ["a\nb\nc\nc\nb\nd"]);
+    assert!(shows(cx, "diff-partial-marks"));
+    let reversed = capture_log(|| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.reverse(window, cx)));
+        cx.run_until_parked();
+    });
+    assert!(
+        reversed
+            .iter()
+            .any(|line| line.text == "diff.computed added=1 removed=1 hunks=1 partial_marks=true"),
+        "{reversed:?}"
+    );
+    assert!(shows(cx, "diff-partial-marks"));
 }
 
-/// 計算し終えたことを、打ち切ったかと一緒に debug の行に書く（向きの切り替えでは比べ直さないので、打ち切ったかも
-/// 数も前と同じ）
+/// 計算し終えたことを、増減と行の中の印を付けきれたかと一緒に debug の行に書く
+/// （向きの切り替えでは比べ直さないので、どちらも前と同じ）
 #[gpui_kit::test]
-fn a_finished_diff_is_logged_with_whether_it_timed_out(cx: &mut TestAppContext) {
-    let (view, cx) = open_limited(cx, "a\nb\nc\nd\n", "a\nc\nb\nd\n", Duration::ZERO);
+fn a_finished_diff_is_logged_with_its_counts(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a\nb\nc\n", "a\nX\nc\n");
     let reversed = capture_log(|| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.reverse(window, cx)));
         cx.run_until_parked();
@@ -946,7 +934,7 @@ fn a_finished_diff_is_logged_with_whether_it_timed_out(cx: &mut TestAppContext) 
         computed,
         [(
             log::Level::Debug,
-            "diff.computed added=2 removed=2 hunks=1 timed_out=true"
+            "diff.computed added=1 removed=1 hunks=1 partial_marks=false"
         )]
     );
 }
@@ -1184,16 +1172,4 @@ fn switching_keeps_the_cursor_on_the_no_newline_marker(cx: &mut TestAppContext) 
     act(cx, ToggleDiffLayout);
     assert_eq!(shown(&view, cx), ["a\nb\nNo newline at the end\nb"]);
     assert_eq!(cursor_lines(&view, cx), ["No newline at the end"]);
-}
-
-/// 比べきれなかった（粗い差分の）ときも、最後の改行がない印を出す
-#[gpui_kit::test]
-fn a_simplified_diff_shows_the_no_newline_marker_too(cx: &mut TestAppContext) {
-    let (view, cx) = open_limited(cx, "a\nb\n", "a\nb", Duration::ZERO);
-    assert_eq!(
-        view.read_with(cx, |view, _| view.diff.status()),
-        DiffProgress::Ready(Precision::Coarse)
-    );
-    assert!(shows(cx, "diff-simplified"));
-    assert_eq!(shown(&view, cx), ["a\nb\nb\nNo newline at the end"]);
 }

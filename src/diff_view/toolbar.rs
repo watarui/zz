@@ -38,7 +38,7 @@ pub enum SoftWrapButton {
     On,
 }
 
-/// 増減の要約（計算中・違いなし・`+3 −1`）と、比べきれなかったときの「簡略表示」の印
+/// 増減の要約（計算中・違いなし・`+3 −1`）と、行の中の印を付けきれなかったときの「印は途中まで」の知らせ
 fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use<>>) {
     let counts = diff.counts();
     let summary = match diff.status() {
@@ -46,29 +46,29 @@ fn summary(diff: &Diff, theme: &Theme) -> (String, Option<impl IntoElement + use
         DiffProgress::Ready(_) if diff.is_identical() => t("No differences").to_string(),
         DiffProgress::Ready(_) => format!("+{} −{}", counts.added, counts.removed),
     };
-    // 比べきれなかったときは、変わった所をまとめて置き換えにしたと知らせる
-    let simplified = (diff.status() == DiffProgress::Ready(Precision::Coarse)).then(|| {
+    // 行の中の印を付けきれなかったときは、印が途中までだと知らせる（行の差分そのものは最後まで比べている）
+    let partial = (diff.status() == DiffProgress::Ready(Precision::Coarse)).then(|| {
         div()
-            .id("diff-simplified")
+            .id("diff-partial-marks")
             .flex_none()
             .text_color(theme.warning)
-            .child(t("Simplified"))
+            .child(t("Partial highlights"))
             .tooltip(|window, cx| {
                 Tooltip::new(t(
-                    "Comparing took too long, so the remaining changes are shown as whole blocks",
+                    "Some lines are too long, or there are too many changes, to highlight what changed inside them. The lines themselves are compared in full",
                 ))
                 .build(window, cx)
             })
             .test_support()
     });
-    (summary, simplified)
+    (summary, partial)
 }
 
 /// ツールバー。並べたい所で、色や大きさを足して使う
 pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Context<T>) -> Div {
     let diff = this.diff();
     let theme = cx.theme().clone();
-    let (summary, simplified) = summary(diff, &theme);
+    let (summary, partial) = summary(diff, &theme);
     let (arrow, hint) = match diff.direction() {
         CompareDirection::LeftToRight => (
             IconName::ArrowRight,
@@ -146,7 +146,7 @@ pub fn toolbar<T: DiffToolbar>(this: &T, soft_wrap: SoftWrapButton, cx: &mut Con
                 .child(name(&diff.right().title)),
         )
         .child(div().text_color(theme.muted_foreground).child(summary))
-        .children(simplified)
+        .children(partial)
         .child(soft_wrap_button)
         .child(unified)
         .child(split)

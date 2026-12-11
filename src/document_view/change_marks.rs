@@ -32,13 +32,11 @@ use gpui_kit::base::input::{
 use gpui_kit::component::{ActiveTheme as _, input::EditorState};
 use gpui_kit::{App, Context, Entity, Hsla, Pixels, Point, Task};
 use zz_core::app::change_marks::{
-    BaseOutcome, BaseSource, COMPUTE_BUDGET, ChangeHunk, ChangeMark, ChangeMarks,
-    ChangeMarksBodyKind, ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind,
-    Restoration, RowHalf, Setting, Withheld, anchor_line, change_starts, mark_at_row, mark_on_line,
-    marks,
+    BaseOutcome, BaseSource, ChangeHunk, ChangeMark, ChangeMarks, ChangeMarksBodyKind,
+    ChangeMarksDisplay, ChangeMarksEffect, ChangeMarksEvent, FileKind, Restoration, RowHalf,
+    Setting, Withheld, anchor_line, change_starts, mark_at_row, mark_on_line, marks,
 };
 use zz_core::app::document::{Changes, Document, Location};
-use zz_core::transform::line_diff::Precision;
 
 use super::menu_parts::Entry;
 use super::{Body, DocumentView};
@@ -560,17 +558,13 @@ impl ChangeMarksView {
                     let _span = crate::instrument::span("change_marks.compute");
                     let started = Instant::now();
                     let text = crate::rope_text::whole(&rope);
-                    let marked = marks(&base, &text, Some(started + COMPUTE_BUDGET));
+                    let marked = marks(&base, &text);
                     (marked, started.elapsed())
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {
-                let precision = match marked.precision {
-                    Precision::Exact => "exact",
-                    Precision::Coarse => "coarse",
-                };
                 log::debug!(
-                    "change_marks.computed marks={} ms={} precision={precision}",
+                    "change_marks.computed marks={} ms={}",
                     marked.hunks.len(),
                     elapsed.as_millis()
                 );

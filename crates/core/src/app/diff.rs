@@ -15,7 +15,6 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use super::document::{Override, TextSize};
 use crate::config::{AppConfig, TabTitle};
@@ -28,9 +27,6 @@ use crate::transform::line_diff::{
 mod rows;
 
 pub use rows::{Anchor, anchor_at, change_row, change_starts, copy_text, copy_yanked, row_of};
-
-/// 行の差分にかける時間の上限。過ぎたら粗い差分にする（[`Precision::Coarse`]）
-pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// 並べ方（GitHub と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +91,7 @@ pub struct DiffInput {
 pub enum DiffProgress {
     /// 頼んだ計算の結果を待っている
     Computing,
-    /// 結果がある（粗い差分か）
+    /// 結果がある（行の中の印を付けきれたか）
     Ready(Precision),
 }
 
@@ -127,10 +123,10 @@ impl Job {
         }
     }
 
-    /// 計算する（`deadline` を過ぎたら粗い差分にする。`None` なら最後まで比べる）。
-    /// 範囲か向きを切り替えただけなら比べ直さないので、粗いかどうかは前に比べたときのまま
+    /// 計算する（行の差分はどんな大きさでも最後まで比べ、行の中の印だけ仕事量の上限で切り上げる）。
+    /// 範囲か向きを切り替えただけなら比べ直さないので、行の中の印を付けきれたかは前に比べたときのまま
     #[must_use]
-    pub fn run(self, deadline: Option<Instant>) -> Computed {
+    pub fn run(self) -> Computed {
         let compared = self.prior.map_or_else(
             || {
                 let cells;
@@ -141,13 +137,8 @@ impl Job {
                         line_diff::Unit::Cell(&cells)
                     }
                 };
-                let SideBySide { rows, precision } = line_diff::side_by_side(
-                    &self.old,
-                    &self.new,
-                    line_diff::DEFAULT_CONTEXT,
-                    deadline,
-                    unit,
-                );
+                let SideBySide { rows, precision } =
+                    line_diff::side_by_side(&self.old, &self.new, line_diff::DEFAULT_CONTEXT, unit);
                 Compared {
                     counts: line_diff::counts(&rows),
                     hunks: line_diff::hunks(&rows),
@@ -283,11 +274,12 @@ struct Compared {
     hunks: usize,
     /// 同じ中身か（比べたときに 1 回だけ見る。ツールバーを描くたびに全文を比べない）
     identical: bool,
+    /// 行の中の印を付けきれたか（比べたときに決まる）
     precision: Precision,
 }
 
 impl Compared {
-    /// 向きを逆にした結果（比べ直さない。粗いかどうかもそのまま）
+    /// 向きを逆にした結果（比べ直さない。行の中の印を付けきれたかもそのまま）
     fn reversed(&self) -> Self {
         Self {
             rows: line_diff::reversed(&self.rows).into(),
@@ -735,7 +727,7 @@ impl Diff {
     }
 
     /// 比べる向きを逆にする（変更前と変更後を入れ替える）。比べてあれば差分は取り直さず、返る [`Job`] は比べた行の
-    /// 左右を入れ替える（粗い差分は粗いまま）。最初の計算を待っているなら、逆の向きで比べる
+    /// 左右を入れ替える（行の中の印を付けきれたかもそのまま）。最初の計算を待っているなら、逆の向きで比べる
     pub fn reverse(&mut self) -> Job {
         std::mem::swap(&mut self.old, &mut self.new);
         self.direction = match self.direction {
