@@ -824,9 +824,11 @@ fn measure_and_judge(options: &Options) -> Result<u8, String> {
         None => (Vec::new(), None),
     };
 
+    // 基準を丸ごと動かす流し（`--accept`。場面を選んでいない）では確かめない。
+    // 表の値はこれから置き換わるので、その commit を建てて比べても決めるものがない
     let rebuilt = baseline
         .as_ref()
-        .filter(|_| incomparable.is_none())
+        .filter(|_| incomparable.is_none() && !replacing_the_baseline(options))
         .and_then(|baseline| {
             confirm_or_explain(
                 &Confirm {
@@ -942,6 +944,15 @@ fn judge(
     runner.measure(&again, runs, measured);
     now.rows = measured.rows(cases);
     table::compare(baseline, now, &thresholds)
+}
+
+/// この流しで基準を丸ごと動かすか（`--accept` で、場面を選んでいない）
+fn replacing_the_baseline(options: &Options) -> bool {
+    options
+        .keep
+        .as_ref()
+        .is_some_and(|keep| keep.accept.is_some())
+        && options.scope() == Scope::All
 }
 
 /// 流す前に、場面を読んで基準を用意する。**基準は流す前に読み、使えなければ流さずに止める**
@@ -1513,6 +1524,34 @@ mod tests {
             baseline: None,
             now: None,
         }
+    }
+
+    /// 基準を丸ごと動かす流しでは確かめない（場面を選んだ `--accept` では確かめる）
+    #[test]
+    fn a_run_that_replaces_the_whole_baseline_does_not_confirm() {
+        let options = |accept: Option<&str>, names: &[&str]| Options {
+            runs: None,
+            keep: Some(Keep {
+                dir: PathBuf::from("/tmp/table"),
+                accept: accept.map(str::to_string),
+            }),
+            debug: false,
+            dir: None,
+            no_wait: false,
+            mode: Mode::Measure,
+            names: names.iter().map(|name| (*name).to_string()).collect(),
+        };
+        assert!(replacing_the_baseline(&options(Some("faster now"), &[])));
+        // 場面を選んだときは、ほかの場面の値が表に残るので確かめる
+        assert!(!replacing_the_baseline(&options(
+            Some("faster now"),
+            &["text"]
+        )));
+        assert!(!replacing_the_baseline(&options(None, &[])));
+        // 置き場を渡していなければ、比べてもいない
+        let mut without_a_table = options(Some("faster now"), &[]);
+        without_a_table.keep = None;
+        assert!(!replacing_the_baseline(&without_a_table));
     }
 
     /// 建て直して確かめるのは、戻りが残っていて、基準が別の commit のときだけ
