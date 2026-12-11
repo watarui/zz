@@ -309,7 +309,12 @@ impl DocumentView {
                 };
                 let original_line_endings = self.document.after_save(&written, &line_endings);
                 let original_bytes = self.document.after_save_bytes(&written, &bytes);
-                self.show_notice(Shown::info(&message!("Saved {}", path.display())));
+                let standardized = bytes.standardized();
+                // 読んだときのバイト列のまま書いた行があれば、数だけを残す（字・符号・行の番号・名前は出さない）
+                if let Some(kept) = original_bytes.as_ref().map(|kept| kept.counts().lines) {
+                    log::debug!("file.kept_bytes lines={kept} standardized={standardized}");
+                }
+                self.show_notice(Shown::info(&saved_notice(&path, standardized)));
                 // 次の保存は、いま書いたものと比べる
                 let disk = self.host.disk_stamp(&path);
                 self.send_document(
@@ -407,6 +412,19 @@ impl DocumentView {
             WriteTarget::OtherFile
         }
     }
+}
+
+/// 保存できたことの知らせ。標準の符号に書き換えた字があれば、その数を添える（利用者が直していないバイトが変わるのは
+/// そこだけなので、数だけを知らせる。何も書き換えていなければ、今までどおり名前だけ）
+fn saved_notice(path: &Path, standardized: usize) -> Message {
+    if standardized == 0 {
+        return message!("Saved {}", path.display());
+    }
+    message!(
+        "Saved {} ({} characters written in the standard code)",
+        path.display(),
+        standardized
+    )
 }
 
 /// 固定長のレコードの形に合わないまま書く前に尋ねるダイアログの題（英語。対訳表のキー。説明は
@@ -601,4 +619,26 @@ fn records_save_detail(
         .map(|line| line.render(language))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 標準の符号に書き換えた字があったときだけ、保存の知らせに数を添える（英語と日本語）
+    #[test]
+    fn the_saved_notice_counts_the_characters_written_in_the_standard_code() {
+        let path = Path::new("/w/a.txt");
+        let notice = |standardized, language| saved_notice(path, standardized).render(language);
+        assert_eq!(notice(0, UiLanguage::En), "Saved /w/a.txt");
+        assert_eq!(notice(0, UiLanguage::Ja), "/w/a.txt を保存しました");
+        assert_eq!(
+            notice(2, UiLanguage::En),
+            "Saved /w/a.txt (2 characters written in the standard code)"
+        );
+        assert_eq!(
+            notice(2, UiLanguage::Ja),
+            "/w/a.txt を保存しました（2 字を標準の符号で書きました）"
+        );
+    }
 }

@@ -93,6 +93,42 @@ fn the_encoding_menu_chooses_how_the_file_is_saved(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt"), Some(vec![0x82, 0xA0, b'\n']));
 }
 
+/// 文字コードの項目のツールチップ（「保存する文字コード」と、記録があればその下の 1 行）。描いたボタンの説明
+/// （マウスを載せると出る文）として読む
+fn encoding_tooltip(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| window.find("encoding").description().map(str::to_string))
+}
+
+/// 読んだときの符号の記録があれば、文字コードの項目のツールチップに 1 行足す（開いたときは何も知らせないので、
+/// 効いているかはここで分かる）。行の数は読んだときのバイト列で書く行、字の数はこのファイルの符号で書く字
+#[gpui_kit::test]
+fn the_encoding_tooltip_tells_how_many_lines_are_written_as_read(cx: &mut TestAppContext) {
+    // 「≒」は 13 区（8790）と JIS X 0208（81E0）の両方で出てくるので、符号の表に入らない（その行はバイト列で
+    // 持つ）。「髙」は NEC 選定（EEE0）だけなので、表に入る（標準は FBFC）
+    let bytes = [
+        0x87, 0x90, 0xEE, 0xE0,
+        b'\n', // ≒髙（表では元どおりにならないので、バイト列で持つ）
+        0x81, 0xE0, b'\n', // ≒（標準の符号なので、持たない）
+        b'a', b'\n', 0x87, 0x90, b'b', b'\n', // ≒b（バイト列で持つ）
+    ];
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &bytes));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(encoding(&view, cx), TextEncoding::ShiftJis);
+    assert_eq!(text(&view, cx), "≒髙\n≒\na\n≒b\n");
+    assert_eq!(
+        encoding_tooltip(cx).as_deref(),
+        Some("Encoding for saving\nWritten as read: 2 lines, 1 characters")
+    );
+}
+
+/// ふつうのファイル（記録がない）のツールチップは、今までどおりの 1 行
+#[gpui_kit::test]
+fn the_encoding_tooltip_of_a_plain_file_is_unchanged(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "あ\n");
+    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    assert_eq!(encoding_tooltip(cx).as_deref(), Some("Encoding for saving"));
+}
+
 /// ステータスバーの改行コードのボタンの文字
 fn line_ending_button(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, _| window.find("line-ending").label().map(str::to_string))

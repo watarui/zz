@@ -2011,6 +2011,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Saved {}", "{} を保存しました"),
     (
+        "Saved {} ({} characters written in the standard code)",
+        "{} を保存しました（{} 字を標準の符号で書きました）",
+    ),
+    (
         "Says nothing and keeps the tab as it is (saving creates the file again. `:x` and `ZZ` with no changes close the tab without creating it, and say so)",
         "何も言わず、タブはそのまま（保存すればファイルを作り直す。変更のない `:x` `ZZ` は、作り直さずにタブを閉じ、そのことを知らせる）",
     ),
@@ -2888,6 +2892,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Write a column before ':' (e.g. B:num)",
         "「:」の前に列を書く（例: B:num）",
+    ),
+    (
+        "Written as read: {} lines, {} characters",
+        "読んだときの符号のまま書く: {} 行・{} 字",
     ),
     (
         "Y in Normal copies the row in the table too, so they match. It destroys nothing",

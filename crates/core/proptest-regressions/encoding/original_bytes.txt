@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6f2ec177e3ab0b2576a3dc81dbb0543b050c5323b6be48fd5e160a746fe02d60 # shrinks to (encoding, bytes) = (EucJp, [251, 239, 10, 173, 240, 143, 222, 203])
+cc b288823f16dc75656892161e13e5ab02134bf23809101e0a2b989a4d74c3f8b7 # shrinks to (encoding, lines) = (EucJp, [[162, 226], [173, 240, 173, 240]]), order = [9976523344118938974]

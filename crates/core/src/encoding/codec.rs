@@ -6,6 +6,7 @@ use encoding_rs::{EUC_JP, EncoderResult, Encoding, SHIFT_JIS};
 
 use crate::user_text::UserText;
 
+use super::original_bytes::CodeTable;
 use super::{
     DetectedLineEndings, LineEnding, OriginalBytes, SaveBytes, SaveLineEndings, TextEncoding,
 };
@@ -171,14 +172,14 @@ pub fn encode<'a>(
 }
 
 /// [`encode`] に、保存の計画（[`SaveBytes`]。変えていない行は読んだときのバイト列のまま書く）を足したもの。
-/// 計画にある行はそのバイト列、ほかの行は標準の書き方、改行は `line_endings` で、順につなぐ。
+/// 計画にある行はそのバイト列、ほかの行は符号の表（表にない字は標準の書き方）、改行は `line_endings` で、順につなぐ。
 ///
 /// 計画が空なら（計画を作ったときと違う文字コードで書くときも）[`encode`] と同じ道を通る（写さない早い道も同じ）。
 ///
 /// # Errors
 ///
-/// 計画にない行に、その文字コードで表せない文字があれば、最初のものを [`EncodeError::Unrepresentable`] で返す
-/// （`offset` は [`encode`] と同じく、LF にそろえたテキストの上の位置）。
+/// 計画にない行に、その文字コードで表せず符号の表にもない文字があれば、最初のものを
+/// [`EncodeError::Unrepresentable`] で返す（`offset` は [`encode`] と同じく、LF にそろえたテキストの上の位置）。
 pub fn encode_with<'a>(
     text: &'a str,
     encoding: TextEncoding,
@@ -190,6 +191,7 @@ pub fn encode_with<'a>(
     };
     // 計画は読んだときの符号の記録から作るので、Shift_JIS・EUC-JP のときしかない（BOM もない）
     let codec = legacy_codec(encoding);
+    let table = bytes.codes_for(encoding);
     let mut kept = kept.peekable();
     let mut written = Vec::with_capacity(text.len());
     let mut offset = 0;
@@ -206,17 +208,45 @@ pub fn encode_with<'a>(
         }
         match kept.next_if(|&(at, _)| at == index) {
             Some((_, bytes)) => written.extend_from_slice(bytes),
-            None => encode_line(codec, line, &mut written).map_err(|(character, at)| {
-                EncodeError::Unrepresentable {
-                    character,
-                    offset: offset + at,
-                    encoding,
-                }
-            })?,
+            None => {
+                encode_line_with(codec, line, table, &mut written).map_err(|(character, at)| {
+                    EncodeError::Unrepresentable {
+                        character,
+                        offset: offset + at,
+                        encoding,
+                    }
+                })?;
+            }
         }
         offset += line.len() + 1;
     }
     Ok(Cow::Owned(written))
+}
+
+/// 1 行を、符号の表にある字はその符号で、ほかの字は標準の書き方で書いて、`written` に足す（表がなければ
+/// [`encode_line`] と同じ）。表せない文字があれば、その文字と、行の中の位置（UTF-8 のバイト）
+pub(super) fn encode_line_with(
+    codec: &'static Encoding,
+    line: &str,
+    table: Option<&CodeTable>,
+    written: &mut Vec<u8>,
+) -> Result<(), (char, usize)> {
+    let Some(table) = table.filter(|table| !table.is_empty()) else {
+        return encode_line(codec, line, written);
+    };
+    // 表にある字で区切り、間は標準の書き方でまとめて書く（表にある字はめったにない）
+    let mut start = 0;
+    for (at, character) in line.char_indices() {
+        let Some(code) = table.code_of(character) else {
+            continue;
+        };
+        let before = line.get(start..at).unwrap_or_default();
+        encode_line(codec, before, written).map_err(|(character, at)| (character, start + at))?;
+        written.extend_from_slice(code);
+        start = at + character.len_utf8();
+    }
+    let rest = line.get(start..).unwrap_or_default();
+    encode_line(codec, rest, written).map_err(|(character, at)| (character, start + at))
 }
 
 /// 1 行を Shift_JIS・EUC-JP の標準の書き方で書いて、`written` に足す。表せない文字があれば、その文字と、行の中の

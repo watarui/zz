@@ -568,13 +568,14 @@ mod tests {
             )),
             Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n'])
         );
-        // 1 行目を直した本文 → その行は標準の 81E0
+        // 1 行目を直した本文 → その行もファイルの符号 8790（このファイルの「≒」は 1 つの符号でしか
+        // 出ていないので、符号の表で書ける）
         assert_eq!(
             written(&open_from_session(
                 unsaved("≒a\nabc\n"),
                 read_bytes(file_bytes)
             )),
-            Some(vec![0x81, 0xE0, b'a', b'\n', b'a', b'b', b'c', b'\n'])
+            Some(vec![0x87, 0x90, b'a', b'\n', b'a', b'b', b'c', b'\n'])
         );
         // 元のファイルが読めなければ、記録なしで標準の書き方
         let mut gone = unsaved("≒\nabc\n");

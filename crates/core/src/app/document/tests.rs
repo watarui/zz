@@ -199,7 +199,15 @@ fn kept_codes_file() -> Vec<u8> {
 fn saving_writes_unchanged_lines_with_the_codes_they_were_read_with() {
     let bytes = kept_codes_file();
     let file = from_file("/tmp/a.txt", &decoded_as(&bytes, TextEncoding::ShiftJis));
-    assert_eq!(file.kept_bytes(), Some(KeptCounts { lines: 2, bytes: 4 }));
+    // どちらの字も 1 つの符号でしか出ていないので、符号の表だけで元どおりに書ける（持つ行はない）
+    assert_eq!(
+        file.kept_bytes(),
+        Some(KeptCounts {
+            lines: 0,
+            bytes: 0,
+            codes: 2
+        })
+    );
     assert_eq!(written_by(&file, "≒\nabc\n髙\n"), bytes);
     assert_eq!(
         written_by(&file, "≒\nabcd\n髙\n"),
@@ -229,8 +237,15 @@ fn the_record_of_codes_follows_reading_and_saving() {
     assert_eq!(file.kept_bytes(), None);
     assert_eq!(file.save_bytes("≒\nabc\n"), SaveBytes::default());
     file.handle(reload(decoded_as(&bytes, TextEncoding::ShiftJis)), &config);
-    assert_eq!(file.kept_bytes(), Some(KeptCounts { lines: 2, bytes: 4 }));
-    // 髙の行を書き換えて保存した: 残るのは ≒ の行だけ
+    assert_eq!(
+        file.kept_bytes(),
+        Some(KeptCounts {
+            lines: 0,
+            bytes: 0,
+            codes: 2
+        })
+    );
+    // 髙の行を書き換えて保存した: 書いたものも符号の表で元どおりに書けるので、表はそのまま
     let text = "≒\nabc\n髙 2\n";
     let plan = file.save_bytes(text);
     let after = file.after_save_bytes(text, &plan);
@@ -244,7 +259,14 @@ fn the_record_of_codes_follows_reading_and_saving() {
         disk: None,
     };
     file.handle(saved(after), &config);
-    assert_eq!(file.kept_bytes(), Some(KeptCounts { lines: 1, bytes: 2 }));
+    assert_eq!(
+        file.kept_bytes(),
+        Some(KeptCounts {
+            lines: 0,
+            bytes: 0,
+            codes: 2
+        })
+    );
     // 標準の書き方だけで書いた
     file.handle(saved(None), &config);
     assert_eq!(file.kept_bytes(), None);
@@ -312,7 +334,15 @@ fn reading_the_same_text_with_other_codes_tells_that_it_was_read_again() {
             DocumentEffect::Notify(DocumentNotice::Reloaded)
         ]
     );
-    assert_eq!(file.kept_bytes(), Some(KeptCounts { lines: 1, bytes: 2 }));
+    // 髙は標準の符号になったので、表に残るのは ≒ の 1 字
+    assert_eq!(
+        file.kept_bytes(),
+        Some(KeptCounts {
+            lines: 0,
+            bytes: 0,
+            codes: 1
+        })
+    );
     assert_eq!(written_by(&file, "≒\nabc\n髙\n"), standard);
 }
 

@@ -14,8 +14,8 @@ use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEnti
 use zz_core::app::document::{
     Access, Changes, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
 };
-use zz_core::encoding::{FileMode, LineEnding, TextEncoding};
-use zz_core::i18n::Message;
+use zz_core::encoding::{FileMode, KeptCounts, LineEnding, TextEncoding};
+use zz_core::i18n::{Message, UiLanguage};
 use zz_core::message;
 use zz_core::prompt::Choices;
 use zz_core::vim::{Toggle, VimOption};
@@ -147,6 +147,17 @@ impl DocumentView {
         cx.notify();
     }
 
+    /// 文字コードの項目のツールチップ。読んだときの符号の記録があれば、「保存する文字コード」の下に
+    /// [`kept_bytes_line`] の 1 行を足す（開いたときは何も知らせないので、記録が効いているかはこのツールチップと
+    /// debug のログで分かる）
+    fn encoding_tooltip(&self) -> String {
+        let saving = t("Encoding for saving");
+        match kept_bytes_line(self.document.kept_bytes(), crate::i18n::language()) {
+            Some(kept) => format!("{saving}\n{kept}"),
+            None => saving.to_string(),
+        }
+    }
+
     /// ステータスバーの右側のメニュー（アクセス権・読み取り専用・言語・改行コード・文字コード）
     pub(super) fn render_status_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // 差分の一覧は保存するファイルではないので、言語・改行コード・文字コードは出さない
@@ -211,6 +222,7 @@ impl DocumentView {
         ));
         items.push(encoding_menu(
             document.encoding(),
+            self.encoding_tooltip(),
             document.path().is_some(),
             this,
         ));
@@ -374,13 +386,27 @@ fn line_ending_menu(current: LineEndingStatus, this: WeakEntity<DocumentView>) -
         .into_any_element()
 }
 
+/// 文字コードの項目のツールチップに足す 1 行: 読んだときのバイト列のまま書く行の数と、このファイルの符号の表の
+/// 字の数（記録がなければ `None`）
+fn kept_bytes_line(kept: Option<KeptCounts>, language: UiLanguage) -> Option<String> {
+    // 出すのは行の数（読んだときのバイト列で書く行）と、字の数（このファイルの符号で書く、符号の表の字）だけ。
+    // バイトの数は出さない（記録の `Debug` がログに出す）
+    let KeptCounts {
+        lines,
+        bytes: _,
+        codes,
+    } = kept?;
+    Some(message!("Written as read: {} lines, {} characters", lines, codes).render(language))
+}
+
 fn encoding_menu(
     current: TextEncoding,
+    tooltip: String,
     is_file: bool,
     this: WeakEntity<DocumentView>,
 ) -> AnyElement {
     status_button("encoding", current.display_name())
-        .tooltip(t("Encoding for saving"))
+        .tooltip(tooltip)
         .dropdown_menu(move |menu: PopupMenu, _, _| {
             let save = TextEncoding::ALL.into_iter().map(|encoding| {
                 document_item(
@@ -410,4 +436,29 @@ fn encoding_menu(
                 )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 記録があるときだけ、ツールチップに足す 1 行を作る（英語と日本語）。出すのは行の数と符号の表の字の数で、
+    /// バイトの数は出さない
+    #[test]
+    fn the_kept_bytes_line_counts_the_lines_written_as_read() {
+        let counts = Some(KeptCounts {
+            lines: 12,
+            bytes: 1_200,
+            codes: 3,
+        });
+        assert_eq!(
+            kept_bytes_line(counts, UiLanguage::En).as_deref(),
+            Some("Written as read: 12 lines, 3 characters")
+        );
+        assert_eq!(
+            kept_bytes_line(counts, UiLanguage::Ja).as_deref(),
+            Some("読んだときの符号のまま書く: 12 行・3 字")
+        );
+        assert_eq!(kept_bytes_line(None, UiLanguage::En), None);
+    }
 }

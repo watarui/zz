@@ -653,6 +653,7 @@ impl App {
         let original_bytes = self
             .document
             .after_save_bytes(&saving.written, &saving.bytes);
+        let standardized = saving.bytes.standardized();
         let detected = self.languages.detect_path(&saving.path.to_string_lossy());
         let document_effects = self.document.handle(
             DocumentEvent::Saved {
@@ -668,7 +669,10 @@ impl App {
         );
         self.document_effects(document_effects);
         // 文は GUI と同じ。狭い端末で切れないよう、フォルダは出さず名前だけにする
-        self.say(&message!("Saved {}", self.file_name()), Severity::Info);
+        self.say(
+            &saved_notice(&self.file_name(), standardized),
+            Severity::Info,
+        );
         if saving.then == AfterSave::Quit {
             effects.push(Effect::Quit);
         }
@@ -775,6 +779,19 @@ impl App {
         let text = message.render(self.language());
         self.notices.show(text, severity);
     }
+}
+
+/// 保存できたことの知らせ（文は GUI と同じ）。標準の符号に書き換えた字があれば、その数を添える（利用者が直して
+/// いないバイトが変わるのはそこだけ。何も書き換えていなければ、今までどおり名前だけ）
+fn saved_notice(name: &str, standardized: usize) -> Message {
+    if standardized == 0 {
+        return message!("Saved {}", name);
+    }
+    message!(
+        "Saved {} ({} characters written in the standard code)",
+        name,
+        standardized
+    )
 }
 
 /// 本文の段の数（高さ 2 以上なら、一番下の段はステータスバー）
