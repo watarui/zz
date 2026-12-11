@@ -57,10 +57,9 @@ jobs:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: "prlimit --as=8589934592"
     steps:
       - uses: actions/checkout@v7
+      # cargo-mutants は devShell のもの（手元と同じ版）を使う
+      - uses: DeterminateSystems/nix-installer-action@v23
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-mutants
       - name: Mutation tests of zz-core
         env:
           MUTANTS_FILE: ${{ inputs.mutants_file }}
@@ -69,12 +68,12 @@ jobs:
         run: |
           set -- --package zz-core --shard "${{ matrix.shard }}/$SHARDS" --no-shuffle --in-place
           if [ -n "$MUTANTS_FILE" ]; then set -- "$@" --file "$MUTANTS_FILE"; fi
-          cargo mutants "$@" --list | wc -l > mutants-in-shard.txt
+          nix develop --command cargo mutants "$@" --list | wc -l > mutants-in-shard.txt
           # 気づかれなかった変更があると 2、時間切れがあると 3 で終わる。ジョブの上限で止められると後の手順
           # （要約と成果物）が動かないので、その前に Ctrl-C と同じ合図で止める（cargo-mutants はそこまでの結果を
           # 残して終わり、`timeout` は 124 を返す。止まらずに KILL したら 137）。どれも知るためのものなので、
           # 実行は失敗にしない
-          timeout --signal=INT --kill-after=5m 300m cargo mutants "$@" || {
+          timeout --signal=INT --kill-after=5m 300m nix develop --command cargo mutants "$@" || {
             code=$?
             test "$code" -eq 2 || test "$code" -eq 3 || test "$code" -eq 124 || test "$code" -eq 137
           }

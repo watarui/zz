@@ -142,6 +142,11 @@
             # テストを流す（CI と同じ道具）。落ちたテストを数回だけやり直し、やり直しで通ったものを
             # `FLAKY` の行で教える = 揺れたテストを手で板に書かなくてよくなる
             pkgs.cargo-nextest
+            # ミューテーションテスト（`cargo mutants`。CI の `quality.yml` も devShell の中でこれを使う）。
+            # 直したテストが変異に気づくかを、1 つのファイルに絞って手元で確かめる
+            pkgs.cargo-mutants
+            # `quality.yml` がテストのメモリーに上限を掛ける `prlimit`
+            pkgs.util-linux
             # zz が外界に出す口（`git`・`ps`）と、Linux の配布物（`cargo xtask dist` の `nix build`）。
             # 手元に何が入っているかに関わらず、devShell の中では同じものを使う
             pkgs.git
