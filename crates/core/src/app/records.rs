@@ -13,7 +13,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use crate::encoding::{EncodeError, TextEncoding};
+use crate::encoding::{CodeWidths, EncodeError, TextEncoding};
 use crate::layout::LONG_LINE_BYTES;
 use crate::records::{
     ColumnSpan, FieldFormat, FieldReading, FieldValue, FormatOutcome, RecordArea, RecordField,
@@ -46,8 +46,9 @@ pub enum RecordReadout {
     /// 行が [`LONG_LINE_BYTES`] を超える（対応表を作らない）。項目を伏せているときは、伏せて描く行の境
     /// （[`MASKABLE_LINE_BYTES`]）を超える行も
     TooLong,
-    /// その文字コードで書けない字があって、桁を数えられない。項目を伏せているときは、書けない字を出さない
-    /// （`None`。行が丸ごと伏せてあるので、その字も伏せる）
+    /// その文字コードで書けない字があって、桁を数えられない（ファイルの符号の表にある字は書ける字なので、
+    /// ここには来ない）。項目を伏せているときは、書けない字を出さない（`None`。行が丸ごと伏せてあるので、
+    /// その字も伏せる）
     Unencodable {
         character: Option<char>,
         encoding: TextEncoding,
@@ -110,13 +111,38 @@ pub enum ReadoutValue {
 ///
 /// 伏せる項目のある定義で `masking` が伏せるなら、伏せる項目の値は [`ReadoutValue::Masked`]、書けない字は出さず、
 /// 行の長さの境は本文を丸ごと伏せて描く境（[`MASKABLE_LINE_BYTES`]）にする（本文は覆っているのに、案内にだけ項目の
-/// 名前と値が出る、をなくす）
+/// 名前と値が出る、をなくす）。
+///
+/// ファイルの符号の表は使わない（標準の書き方で数える。表で数えるには [`readout_with`]）
 #[must_use]
 pub fn readout(
     layout: &RecordLayout,
     text: &impl TextSource,
     cursor: usize,
     masking: FieldMasking,
+) -> RecordReadout {
+    shown(layout, text, cursor, masking, None)
+}
+
+/// `cursor` の項目の案内（[`readout`] と同じ）。ファイルの符号の表 `codes` にある字は、そのファイルの符号の
+/// バイト数で数えるので、外字・補助漢字のある行も桁が数えられる（[`RecordReadout::Unencodable`] にならない）
+#[must_use]
+pub fn readout_with(
+    layout: &RecordLayout,
+    text: &impl TextSource,
+    cursor: usize,
+    masking: FieldMasking,
+    codes: &CodeWidths,
+) -> RecordReadout {
+    shown(layout, text, cursor, masking, Some(codes))
+}
+
+fn shown(
+    layout: &RecordLayout,
+    text: &impl TextSource,
+    cursor: usize,
+    masking: FieldMasking,
+    codes: Option<&CodeWidths>,
 ) -> RecordReadout {
     let masks = masking == FieldMasking::Masked && layout.has_masked_field();
     let cursor = cursor.min(text.len());
@@ -140,7 +166,7 @@ pub fn readout(
         return RecordReadout::TooLong;
     }
     let content = text.line(line);
-    let columns = match layout.columns(&content) {
+    let columns = match layout.columns_in(&content, codes) {
         Ok(columns) => columns,
         Err(EncodeError::Unrepresentable {
             character,
@@ -236,11 +262,28 @@ impl LengthCheck {
 /// テキスト全体の形の合わない行（[`RecordLayout::check`]）を、帯の印とステータスバーの数にまとめる。
 ///
 /// 続いた行は 1 つの範囲にする。範囲が [`MAX_LENGTH_MARKS`] 個になったら、それより後ろの新しい範囲は作らない
-/// （最後の範囲に続く行は、その範囲を延ばす）。数はどの行も数える
+/// （最後の範囲に続く行は、その範囲を延ばす）。数はどの行も数える。
+///
+/// ファイルの符号の表は使わない（標準の書き方で数える。表で数えるには [`check_with`]）
 #[must_use]
 pub fn check(layout: &RecordLayout, text: &impl TextSource) -> LengthCheck {
+    counted(layout.check(text))
+}
+
+/// テキスト全体の形の合わない行（[`check`] と同じ）。ファイルの符号の表 `codes` にある字は、そのファイルの符号の
+/// バイト数で数え、「書けない字のある行」に数えない（外字・補助漢字のある行も、長さが合っていれば印を付けない）
+#[must_use]
+pub fn check_with(
+    layout: &RecordLayout,
+    text: &impl TextSource,
+    codes: &CodeWidths,
+) -> LengthCheck {
+    counted(layout.check_with(text, codes))
+}
+
+fn counted(problems: Vec<RecordProblem>) -> LengthCheck {
     let mut result = LengthCheck::default();
-    for problem in layout.check(text) {
+    for problem in problems {
         match problem {
             RecordProblem::WrongLength { .. } => result.wrong_length += 1,
             RecordProblem::Unencodable { .. } => result.unencodable += 1,
@@ -275,13 +318,14 @@ pub fn line_bytes(lines: &Range<usize>, text: &impl TextSource) -> Range<usize> 
 /// 保存の前の確かめ（形に合わないまま書こうとしていないか）
 mod save;
 
-pub use save::{SaveConcerns, save_concerns};
+pub use save::{SaveConcerns, save_concerns, save_concerns_with};
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::encoding::{decode_as, encode_char};
     use crate::syntax::LanguageDefinition;
     use crate::text::StringText;
 
@@ -596,6 +640,50 @@ fields = [
         // 隣の行は読める
         assert!(matches!(read(&text, 0), RecordReadout::Line(_)));
         assert!(matches!(read(&text, text.len()), RecordReadout::Line(_)));
+    }
+
+    /// 作り話の外字（`F040` = U+E000）のある明細の行（名前の項目の 1 字目）と、そのファイルごとの符号の表
+    fn with_user_defined_char() -> (String, CodeWidths) {
+        let mut body = b"02A 00012345  ".to_vec();
+        body.extend_from_slice(&[0xF0, 0x40]);
+        body.extend_from_slice(
+            encode_char('本', TextEncoding::ShiftJis)
+                .unwrap()
+                .as_bytes(),
+        );
+        body.extend_from_slice(b"  ");
+        let file = decode_as(&body[..], TextEncoding::ShiftJis).unwrap();
+        let codes = file.original_bytes.as_ref().unwrap().code_widths();
+        (file.text.as_str().to_string(), codes)
+    }
+
+    /// 外字のある行も、ファイルごとの符号の表を通せば桁が数えられる: 案内には項目が出て、帯の印も付かない
+    /// （表を通さなければ、今までどおり「書けない字」）
+    #[test]
+    fn the_readout_and_the_marks_count_the_file_codes() {
+        let (line, codes) = with_user_defined_char();
+        let layout = layout();
+        let text = StringText::new(format!("{line}\n"));
+        // カーソルは外字の上（15 桁目 = 名前の項目の頭）
+        let cursor = line.find('\u{E000}').unwrap();
+        assert_eq!(
+            readout(&layout, &text, cursor, FieldMasking::Masked),
+            RecordReadout::Unencodable {
+                character: Some('\u{E000}'),
+                encoding: TextEncoding::ShiftJis,
+            }
+        );
+        assert_eq!(
+            readout_with(&layout, &text, cursor, FieldMasking::Masked, &codes),
+            RecordReadout::Line(LineReadout {
+                column: 15,
+                length: 20,
+                width: 20,
+                place: field("Detail", "Name", span(15, 6), ReadoutValue::None),
+            })
+        );
+        assert_eq!(check(&layout, &text).unencodable, 1);
+        assert_eq!(check_with(&layout, &text, &codes), LengthCheck::default());
     }
 
     #[test]

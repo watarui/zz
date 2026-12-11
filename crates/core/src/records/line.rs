@@ -8,16 +8,20 @@
 //!
 //! 文字の幅は、ファイルの文字コードで実際に符号化して数える（「全角は 2」のような決まりは書かない。半角カナは
 //! Shift_JIS で 1 バイト、UTF-8 で 3 バイト）。その文字コードで書けない字のある行は、幅を仮に数えずに誤りで返す。
+//! ファイルごとの符号の表（[`CodeWidths`]）を渡せば、表にある字はそのファイルの符号のバイト数で数える
+//! （[`RecordLayout::columns_with`]。外字・補助漢字のある行も読める）。
 
 use std::ops::Range;
 
 use super::layout::{
-    CharUnits, ColumnSpan, ColumnUnit, FieldAlign, RecordField, RecordKind, RecordLayout,
+    CharUnits, ColumnSpan, ColumnUnit, FieldAlign, IN_FILE_FILLER, RecordField, RecordKind,
+    RecordLayout,
 };
-use crate::encoding::EncodeError;
+use crate::encoding::{CodeWidths, EncodeError};
 use crate::user_text::UserText;
 
-/// 1 行の対応表: 文字ごとの UTF-8 のオフセットと始まりの桁。作るのは [`RecordLayout::columns`]
+/// 1 行の対応表: 文字ごとの UTF-8 のオフセットと始まりの桁。作るのは [`RecordLayout::columns`] と
+/// [`RecordLayout::columns_with`]
 #[derive(Debug, Clone)]
 pub struct LineColumns<'a> {
     layout: &'a RecordLayout,
@@ -28,6 +32,8 @@ pub struct LineColumns<'a> {
     width: usize,
     /// 条件と比べる形
     compared: Compared,
+    /// この表を作るのに使ったファイルの符号の表（[`LineColumns::fill`] も同じ数え方にするため）
+    codes: Option<&'a CodeWidths>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -120,16 +126,49 @@ impl RecordLayout {
     ///
     /// 行に、その文字コードで書けない字があるとき（最初のもの）
     pub fn columns<'a>(&'a self, line: &'a str) -> Result<LineColumns<'a>, EncodeError> {
+        self.columns_in(line, None)
+    }
+
+    /// 1 行の対応表を、ファイルの符号の表（`codes`）で数えて作る。表にある字は、そのファイルの符号のバイト数で
+    /// 数えるので、標準の書き方では書けない外字・補助漢字のある行も桁が数えられる（`line` は `\n` を含まない行）
+    ///
+    /// # Errors
+    ///
+    /// 行に、表にもなく、その文字コードでも書けない字があるとき（最初のもの）
+    pub fn columns_with<'a>(
+        &'a self,
+        line: &'a str,
+        codes: &'a CodeWidths,
+    ) -> Result<LineColumns<'a>, EncodeError> {
+        self.columns_in(line, Some(codes))
+    }
+
+    /// 1 行の対応表（表があればそれで数える。[`Self::columns`] と [`Self::columns_with`] の中身で、crate の中では
+    /// 表があるかで呼び分けずに済む）
+    ///
+    /// # Errors
+    ///
+    /// 行に、表にもなく、その文字コードでも書けない字があるとき（最初のもの）
+    pub(crate) fn columns_in<'a>(
+        &'a self,
+        line: &'a str,
+        codes: Option<&'a CodeWidths>,
+    ) -> Result<LineColumns<'a>, EncodeError> {
         let unit = self.unit();
         let mut chars = Vec::with_capacity(line.len());
         let mut encoded = Vec::new();
         let mut column = 0;
         for (offset, character) in line.char_indices() {
             chars.push(CharColumn { offset, column });
-            let units = unit.units(character, offset)?;
+            let units = unit.units(character, offset, codes)?;
             column += units.width();
-            if let CharUnits::Encoded(bytes) = units {
-                encoded.extend_from_slice(bytes.as_bytes());
+            match units {
+                CharUnits::Encoded(bytes) => encoded.extend_from_slice(bytes.as_bytes()),
+                // 符号そのものは持たないので、桁をそろえる詰め物を置く（[`IN_FILE_FILLER`]）
+                CharUnits::InFile(code) => {
+                    encoded.resize(encoded.len() + code.get(), IN_FILE_FILLER);
+                }
+                CharUnits::One => {}
             }
         }
         let compared = match unit {
@@ -142,16 +181,40 @@ impl RecordLayout {
             chars,
             width: column,
             compared,
+            codes,
         })
     }
 
-    /// 行の長さ（レイアウトの数え方で。対応表は作らない）
+    /// 行の長さ（レイアウトの数え方で。対応表は作らない。ファイルの符号の表は使わない = 標準の書き方で数える。
+    /// 表で数えるには [`Self::measure_with`]）
     ///
     /// # Errors
     ///
     /// 行に、その文字コードで書けない字があるとき（最初のもの）
     pub fn measure(&self, line: &str) -> Result<usize, EncodeError> {
-        self.unit().measure(line)
+        self.measure_in(line, None)
+    }
+
+    /// 行の長さ（ファイルの符号の表 `codes` にある字は、そのファイルの符号のバイト数で数える）
+    ///
+    /// # Errors
+    ///
+    /// 行に、表にもなく、その文字コードでも書けない字があるとき（最初のもの）
+    pub fn measure_with(&self, line: &str, codes: &CodeWidths) -> Result<usize, EncodeError> {
+        self.measure_in(line, Some(codes))
+    }
+
+    /// 行の長さ（表があればそれで数える。[`Self::measure`] と [`Self::measure_with`] の中身）
+    ///
+    /// # Errors
+    ///
+    /// 行に、表にもなく、その文字コードでも書けない字があるとき（最初のもの）
+    pub(super) fn measure_in(
+        &self,
+        line: &str,
+        codes: Option<&CodeWidths>,
+    ) -> Result<usize, EncodeError> {
+        self.unit().measure(line, codes)
     }
 }
 
@@ -281,7 +344,9 @@ impl<'a> LineColumns<'a> {
             return Err(FillError::LineBreak);
         }
         let unit = self.layout.unit();
-        let width = unit.measure(value).map_err(FillError::Unencodable)?;
+        let width = unit
+            .measure(value, self.codes)
+            .map_err(FillError::Unencodable)?;
         let span = field.span();
         let len = span.len();
         if width > len {
@@ -295,7 +360,7 @@ impl<'a> LineColumns<'a> {
             return Err(FillError::CharAcrossEdge);
         };
         let pad_width = unit
-            .units(field.pad(), 0)
+            .units(field.pad(), 0, self.codes)
             .map_err(FillError::Unencodable)?
             .width();
         let rest = len - width;

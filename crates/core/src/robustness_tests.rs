@@ -12,8 +12,8 @@ use crate::app::field_edit::{FieldEdit, FieldEditEvent};
 use crate::app::records::{FieldMasking, check, line_bytes, readout, save_concerns};
 use crate::config::TEMPLATE;
 use crate::encoding::{
-    LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as, encode_with,
-    original_bytes,
+    CodeWidths, LineEnding, OriginalBytes, SaveLineEndings, TextEncoding, decode, decode_as,
+    encode_with, original_bytes,
 };
 use crate::jsonc;
 use crate::records::{FieldFormat, RecordKind};
@@ -219,19 +219,21 @@ proptest! {
                 let _ = format.read(line);
             }
         }
-        // 項目の入力欄: どの位置で開いても、開けたらどの値を測って確定しても落ちない
+        // 項目の入力欄: どの位置で開いても、開けたらどの値を測って確定しても落ちない（符号の表は、この行から作れない
+        // ので空の表。表のある道は `app::field_edit` のテストが見る）
+        let codes = CodeWidths::default();
         let cursors = (0..=text.len() + 1).chain([offset]);
         for cursor in cursors {
             let mut edit = FieldEdit::default();
-            let _ = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), &whole);
+            let _ = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), &whole, &codes);
             if edit.open().is_none() {
                 continue;
             }
             for value in text.split('\n').chain([text.as_str()]) {
-                let _ = edit.room(layout, value);
+                let _ = edit.room(layout, value, &codes);
                 let _ = edit
                     .clone()
-                    .handle(FieldEditEvent::Submitted(UserText::new(value)), Some(layout), &whole);
+                    .handle(FieldEditEvent::Submitted(UserText::new(value)), Some(layout), &whole, &codes);
             }
         }
     }

@@ -13,6 +13,10 @@
 //! - 開いている間に本文が変わったら閉じる（覚えている行の番号が古くなるので、違う行を置き換えない）。言語が替わった・
 //!   定義を読み直したときも閉じる（項目の桁が変わりうる）。
 //!
+//! 桁は、そのファイルの符号の表（[`CodeWidths`]）で数える。表にある字（外字・補助漢字）は、そのファイルの符号の
+//! バイト数で数えるので、標準の書き方では書けない字のある行でも入力欄が開き、その字を打っても項目に入る。表のない
+//! ファイル（UTF-8 など）は空の表を渡す（どの字も標準の書き方で数える）。帯の印・バー・保存の確かめと同じ数え方。
+//!
 //! 読む量: 開く・確定のたびに、その 1 行の対応表を 1 度作る（[`LONG_LINE_BYTES`] を超える行は読まずに断る）。
 //! [`FieldEdit::room`] は行を読まず、入力欄の値を 1 度測るだけ。全文は読まない。
 //!
@@ -23,7 +27,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::ptr;
 
-use crate::encoding::{EncodeError, TextEncoding};
+use crate::encoding::{CodeWidths, EncodeError, TextEncoding};
 use crate::layout::LONG_LINE_BYTES;
 use crate::records::{
     ColumnSpan, FieldReplacement, FieldValue, FillError, LineColumns, RecordArea, RecordField,
@@ -103,14 +107,16 @@ impl OpenField {
             .filter(|field| field.name() == self.name && field.span() == self.columns)
     }
 
-    /// 行 `line` の対応表と、その中のこの項目（行の種類が、開いたときと同じとき）
+    /// 行 `line` の対応表（ファイルの符号の表 `codes` で数える）と、その中のこの項目（行の種類が、開いたときと
+    /// 同じとき）
     fn find_on<'a>(
         &self,
         layout: &'a RecordLayout,
         line: &'a str,
+        codes: &'a CodeWidths,
     ) -> Option<(LineColumns<'a>, &'a RecordField)> {
         let field = self.field_in(layout)?;
-        let columns = layout.columns(line).ok()?;
+        let columns = layout.columns_with(line, codes).ok()?;
         let kind = columns.classify()?;
         let same = layout
             .kinds()
@@ -210,7 +216,8 @@ enum Submission {
 }
 
 impl FieldEdit {
-    /// 入力を 1 つ受け取る。`layout` は今の言語のレコードの形（レコードの言語でなければ `None`）、`text` は今の本文。
+    /// 入力を 1 つ受け取る。`layout` は今の言語のレコードの形（レコードの言語でなければ `None`）、`text` は今の本文、
+    /// `codes` はそのファイルの符号の表（なければ [`CodeWidths::default`]）。
     ///
     /// どの状態とどの入力の組にも答えがある（書いていない組は何もしない）:
     ///
@@ -226,6 +233,7 @@ impl FieldEdit {
         event: FieldEditEvent<'_>,
         layout: Option<&RecordLayout>,
         text: &impl TextSource,
+        codes: &CodeWidths,
     ) -> Vec<FieldEditEffect> {
         let State::Open(open) = &self.state else {
             let FieldEditEvent::Open { cursor } = event else {
@@ -234,7 +242,7 @@ impl FieldEdit {
             let Some(layout) = layout else {
                 return vec![FieldEditEffect::Notify(FieldEditNotice::NotRecords)];
             };
-            return match open_at(layout, text, cursor) {
+            return match open_at(layout, text, cursor, codes) {
                 Ok((open, value)) => {
                     self.state = State::Open(open);
                     vec![FieldEditEffect::OpenInput { value }]
@@ -244,7 +252,7 @@ impl FieldEdit {
         };
         let effects = match event {
             FieldEditEvent::Open { .. } => return Vec::new(),
-            FieldEditEvent::Submitted(value) => match submit(open, layout, text, &value) {
+            FieldEditEvent::Submitted(value) => match submit(open, layout, text, &value, codes) {
                 Submission::DoesNotFit => return Vec::new(),
                 Submission::Unchanged => vec![FieldEditEffect::CloseInput],
                 Submission::Replace {
@@ -277,15 +285,21 @@ impl FieldEdit {
         }
     }
 
-    /// 入力欄の値 `value` が、開いている項目に入るか（打つたびに呼ぶ。行は読まない）。閉じている・`layout` に
-    /// 開いた項目が見つからない（定義を読み直した）なら `None`。
+    /// 入力欄の値 `value` が、開いている項目に入るか（打つたびに呼ぶ。行は読まない）。`codes` はそのファイルの
+    /// 符号の表（なければ [`CodeWidths::default`]）。閉じている・`layout` に開いた項目が見つからない
+    /// （定義を読み直した）なら `None`。
     ///
     /// 見る順は確定のとき（[`LineColumns::fill`]）と同じ: 改行 → 書けない字 → はみ出す → 埋めが割り切れない。
     /// 開いたあとに本文が変わっていなければ、[`FieldRoom::Fits`] のときだけ確定で閉じる
     #[must_use]
-    pub fn room(&self, layout: &RecordLayout, value: &str) -> Option<FieldRoom> {
+    pub fn room(
+        &self,
+        layout: &RecordLayout,
+        value: &str,
+        codes: &CodeWidths,
+    ) -> Option<FieldRoom> {
         let field = self.open()?.field_in(layout)?;
-        Some(room(layout, field, value))
+        Some(room(layout, field, value, codes))
     }
 }
 
@@ -316,16 +330,18 @@ fn record_line<T: TextSource>(text: &T, line: usize) -> Result<Cow<'_, str>, Edi
     Ok(text.line(line))
 }
 
-/// `cursor` の項目を開けるか。開けるなら、覚える項目と、入力欄に入れる値（埋める字を除いたもの）
+/// `cursor` の項目を開けるか。開けるなら、覚える項目と、入力欄に入れる値（埋める字を除いたもの）。
+/// 桁はファイルの符号の表 `codes` で数える
 fn open_at(
     layout: &RecordLayout,
     text: &impl TextSource,
     cursor: usize,
+    codes: &CodeWidths,
 ) -> Result<(OpenField, UserText), EditRefusal> {
     let cursor = cursor.min(text.len());
     let line = text.line_of(cursor);
     let content = record_line(text, line)?;
-    let columns = match layout.columns(&content) {
+    let columns = match layout.columns_with(&content, codes) {
         Ok(columns) => columns,
         Err(EncodeError::Unrepresentable { encoding, .. }) => {
             return Err(EditRefusal::LineUnencodable { encoding });
@@ -373,12 +389,13 @@ fn open_at(
     Ok((open, UserText::new(value.to_string())))
 }
 
-/// 確定した値 `value` を、開いている項目に当てる
+/// 確定した値 `value` を、開いている項目に当てる（桁はファイルの符号の表 `codes` で数える）
 fn submit(
     open: &OpenField,
     layout: Option<&RecordLayout>,
     text: &impl TextSource,
     value: &str,
+    codes: &CodeWidths,
 ) -> Submission {
     let Some(layout) = layout else {
         return Submission::Lost;
@@ -386,7 +403,7 @@ fn submit(
     let Ok(content) = record_line(text, open.line) else {
         return Submission::Lost;
     };
-    let Some((columns, field)) = open.find_on(layout, &content) else {
+    let Some((columns, field)) = open.find_on(layout, &content, codes) else {
         return Submission::Lost;
     };
     match columns.fill(field, value) {
@@ -414,8 +431,9 @@ fn submit(
     }
 }
 
-/// 値 `value` が項目 `field` に入るか（[`LineColumns::fill`] が値と埋める字だけで決める誤りと、同じ順に見る）
-fn room(layout: &RecordLayout, field: &RecordField, value: &str) -> FieldRoom {
+/// 値 `value` が項目 `field` に入るか（[`LineColumns::fill`] が値と埋める字だけで決める誤りと、同じ順に見る）。
+/// 長さはファイルの符号の表 `codes` で数える（表にある外字は、そのファイルの符号のバイト数）
+fn room(layout: &RecordLayout, field: &RecordField, value: &str, codes: &CodeWidths) -> FieldRoom {
     let unencodable = |error: EncodeError| {
         let EncodeError::Unrepresentable {
             character,
@@ -430,7 +448,7 @@ fn room(layout: &RecordLayout, field: &RecordField, value: &str) -> FieldRoom {
     if value.contains(['\n', '\r']) {
         return FieldRoom::LineBreak;
     }
-    let width = match layout.measure(value) {
+    let width = match layout.measure_with(value, codes) {
         Ok(width) => width,
         Err(error) => return unencodable(error),
     };
@@ -439,7 +457,7 @@ fn room(layout: &RecordLayout, field: &RecordField, value: &str) -> FieldRoom {
         return FieldRoom::TooLong { over: width - len };
     };
     // 埋める字は定義を読むときに確かめてあるので、書けないことはない（書けなければ `fill` と同じく書けない字）
-    let pad_width = match layout.measure(field.pad().encode_utf8(&mut [0; 4])) {
+    let pad_width = match layout.measure_with(field.pad().encode_utf8(&mut [0; 4]), codes) {
         Ok(width) => width,
         Err(error) => return unencodable(error),
     };

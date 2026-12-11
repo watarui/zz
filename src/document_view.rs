@@ -876,8 +876,12 @@ impl Render for DocumentView {
             .then(|| self.render_status_bar(window, cx));
         let (top_margin, body, overlays) = self.render_body(window, cx);
         let records_bar = self.render_field_edit_bar(cx).or_else(|| {
-            self.records
-                .render_bar(self.shown_cursor(cx), self.document.field_masking(), cx)
+            self.records.render_bar(
+                self.shown_cursor(cx),
+                self.document.field_masking(),
+                &self.document.code_widths(),
+                cx,
+            )
         });
         // 本文の場所: 上の余白・本文・本文に重ねて描くもの・キーガイドの帯。GPUI はあとの子を上に描くので、帯は
         // いちばんあとに置き、本文の場所の上の端か下の端に重ねる（本文の行は動かさない）
@@ -1051,11 +1055,14 @@ impl DocumentView {
         let layout = language
             .records()
             .filter(|_| matches!(self.body, Body::Text));
+        // 桁は、このファイルの符号の表で数える（外字のある行でも開ける。帯の印・保存の確かめと同じ数え方）
+        let codes = self.document.code_widths();
         let effects = self.field_edit.handle(
             event,
             &language,
             layout,
             &RopeText(self.editor.read(cx).text()),
+            &codes,
         );
         // 開いた項目が伏せる項目なら、値を入れる前に伏せ字にする（閉じたら戻す）
         self.field_edit
@@ -1152,7 +1159,9 @@ impl DocumentView {
     /// 項目の入力欄を開いていれば、レコードのバーの中身を入力欄に差し替えたバー
     fn render_field_edit_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let layout = self.document.language().records();
-        let content = self.field_edit.render_bar(layout, cx)?;
+        let content = self
+            .field_edit
+            .render_bar(layout, &self.document.code_widths(), cx)?;
         self.records
             .render_bar_with(content, self.document.field_masking(), cx)
     }

@@ -28,6 +28,7 @@ use gpui_kit::{
 use zz_core::app::field_edit::{
     EditRefusal, FieldEdit, FieldEditEffect, FieldEditEvent, FieldEditNotice, FieldRoom,
 };
+use zz_core::encoding::CodeWidths;
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::records::RecordLayout;
 use zz_core::syntax::Language;
@@ -98,15 +99,19 @@ impl FieldEditView {
     }
 
     /// 状態機械に起きたことを渡す（`layout` は今のレコードの形。本文がテキストでなければ `None`）。開いていれば、
-    /// 開いたときの言語を覚える
+    /// 開いたときの言語を覚える。
+    ///
+    /// この構造体は文書を持たないので、ファイルの符号の表（`codes`）は呼び元のタブの画面から受け取る
+    /// （`DocumentView::send_field_edit` が `Document::code_widths` を渡す）
     pub(super) fn handle(
         &mut self,
         event: FieldEditEvent<'_>,
         language: &Language,
         layout: Option<&RecordLayout>,
         text: &impl TextSource,
+        codes: &CodeWidths,
     ) -> Vec<FieldEditEffect> {
-        let effects = self.machine.handle(event, layout, text);
+        let effects = self.machine.handle(event, layout, text, codes);
         if !self.is_open() {
             self.language = None;
         } else if self.language.is_none() {
@@ -174,13 +179,15 @@ impl FieldEditView {
         self.has_focus(window, cx) && self.input.read(cx).is_composing()
     }
 
-    /// 開いていれば、レコードのバーの中身（左に項目、まん中に入力欄、右に入るかどうか）。`layout` は今のレコードの形
+    /// 開いていれば、レコードのバーの中身（左に項目、まん中に入力欄、右に入るかどうか）。`layout` は今のレコードの形、
+    /// `codes` はファイルの符号の表
     pub(super) fn render_bar(
         &self,
         layout: Option<&RecordLayout>,
+        codes: &CodeWidths,
         cx: &Context<DocumentView>,
     ) -> Option<AnyElement> {
-        let BarText { name, room, warns } = self.bar_text(layout, cx)?;
+        let BarText { name, room, warns } = self.bar_text(layout, codes, cx)?;
         let theme = cx.theme();
         let bar = h_flex()
             .key_context(RECORD_FIELD_CONTEXT)
@@ -211,13 +218,22 @@ impl FieldEditView {
         Some(bar.into_any_element())
     }
 
-    /// 開いていれば、バーの左と右に出す文（今の言語）。右は入力欄の値が入るか（`layout` に項目が見つからなければ空）
-    pub(super) fn bar_text(&self, layout: Option<&RecordLayout>, cx: &App) -> Option<BarText> {
+    /// 開いていれば、バーの左と右に出す文（今の言語）。右は入力欄の値が入るか（`layout` に項目が見つからなければ空）。
+    /// 桁は `codes`（ファイルの符号の表）で数える
+    pub(super) fn bar_text(
+        &self,
+        layout: Option<&RecordLayout>,
+        codes: &CodeWidths,
+        cx: &App,
+    ) -> Option<BarText> {
         let open = self.machine.open()?;
         let language = crate::i18n::language();
         let name = field_message(open.kind(), open.name(), open.columns()).render(language);
         let (room, warns) = layout
-            .and_then(|layout| self.machine.room(layout, &self.input.read(cx).value()))
+            .and_then(|layout| {
+                self.machine
+                    .room(layout, &self.input.read(cx).value(), codes)
+            })
             .map_or_else(Default::default, |room| {
                 room_text(room, self.masked, language)
             });
@@ -226,8 +242,14 @@ impl FieldEditView {
 
     /// 入力欄の値が、開いている項目に入るか（テストが読む）
     #[cfg(test)]
-    pub(super) fn room(&self, layout: &RecordLayout, cx: &App) -> Option<FieldRoom> {
-        self.machine.room(layout, &self.input.read(cx).value())
+    pub(super) fn room(
+        &self,
+        layout: &RecordLayout,
+        codes: &CodeWidths,
+        cx: &App,
+    ) -> Option<FieldRoom> {
+        self.machine
+            .room(layout, &self.input.read(cx).value(), codes)
     }
 
     /// 入力欄の値（テストが読む）

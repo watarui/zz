@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use proptest::prelude::*;
 
 use super::*;
+use crate::encoding::{LineEnding, SaveLineEndings, decode_as, encode};
 use crate::records::{ColumnUnit, ConditionSpec, FieldAlign, FieldSpec, KindSpec, LayoutSpec};
 use crate::syntax::LanguageDefinition;
 use crate::text::StringText;
@@ -81,28 +82,50 @@ fn span(at: usize, len: usize) -> ColumnSpan {
     ColumnSpan::new(at, len).unwrap()
 }
 
-/// `cursor` で開こうとした入力欄と、返したもの
+/// `cursor` で開こうとした入力欄と、返したもの（符号の表のないファイル）
 fn start(
     layout: &RecordLayout,
     text: &StringText,
     cursor: usize,
 ) -> (FieldEdit, Vec<FieldEditEffect>) {
+    start_with(layout, text, cursor, &CodeWidths::default())
+}
+
+/// `cursor` で開こうとした入力欄と、返したもの（ファイルの符号の表 `codes` で数える）
+fn start_with(
+    layout: &RecordLayout,
+    text: &StringText,
+    cursor: usize,
+    codes: &CodeWidths,
+) -> (FieldEdit, Vec<FieldEditEffect>) {
     let mut edit = FieldEdit::default();
-    let effects = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), text);
+    let effects = edit.handle(FieldEditEvent::Open { cursor }, Some(layout), text, codes);
     (edit, effects)
 }
 
-/// 入力欄で `value` を確定する
+/// 入力欄で `value` を確定する（符号の表のないファイル）
 fn enter(
     edit: &mut FieldEdit,
     layout: &RecordLayout,
     text: &StringText,
     value: &str,
 ) -> Vec<FieldEditEffect> {
+    enter_with(edit, layout, text, value, &CodeWidths::default())
+}
+
+/// 入力欄で `value` を確定する（ファイルの符号の表 `codes` で数える）
+fn enter_with(
+    edit: &mut FieldEdit,
+    layout: &RecordLayout,
+    text: &StringText,
+    value: &str,
+    codes: &CodeWidths,
+) -> Vec<FieldEditEffect> {
     edit.handle(
         FieldEditEvent::Submitted(UserText::new(value)),
         Some(layout),
         text,
+        codes,
     )
 }
 
@@ -317,7 +340,7 @@ fn cancelling_and_changes_close_the_input() {
     ] {
         let (mut edit, _) = start(&layout, &text, on_detail(20));
         assert_eq!(
-            edit.handle(event, Some(&layout), &text),
+            edit.handle(event, Some(&layout), &text, &CodeWidths::default()),
             expected,
             "{event:?}"
         );
@@ -339,7 +362,8 @@ fn opening_again_while_open_does_nothing() {
                     cursor: on_detail(30)
                 },
                 layout,
-                &text
+                &text,
+                &CodeWidths::default()
             ),
             nothing()
         );
@@ -360,7 +384,7 @@ fn a_closed_input_ignores_everything_but_open() {
         FieldEditEvent::LayoutChanged,
     ] {
         assert_eq!(
-            edit.handle(event, Some(&layout), &text),
+            edit.handle(event, Some(&layout), &text, &CodeWidths::default()),
             nothing(),
             "{event:?}"
         );
@@ -372,7 +396,12 @@ fn a_closed_input_ignores_everything_but_open() {
 fn opening_outside_a_records_language_tells_so() {
     let mut edit = FieldEdit::default();
     assert_eq!(
-        edit.handle(FieldEditEvent::Open { cursor: 0 }, None, &sample()),
+        edit.handle(
+            FieldEditEvent::Open { cursor: 0 },
+            None,
+            &sample(),
+            &CodeWidths::default()
+        ),
         [FieldEditEffect::Notify(FieldEditNotice::NotRecords)]
     );
     assert_eq!(edit.open(), None);
@@ -478,7 +507,8 @@ fn submitting_after_an_unnoticed_change_closes() {
         edit.handle(
             FieldEditEvent::Submitted(UserText::new("1")),
             None,
-            &sample()
+            &sample(),
+            &CodeWidths::default()
         ),
         closed_by_change()
     );
@@ -497,7 +527,8 @@ fn room_tells_how_the_value_fits() {
     let layout = layout();
     let text = sample();
     let (amount, _) = start(&layout, &text, on_detail(20));
-    let room = |edit: &FieldEdit, value: &str| edit.room(&layout, value).unwrap();
+    let room =
+        |edit: &FieldEdit, value: &str| edit.room(&layout, value, &CodeWidths::default()).unwrap();
     assert_eq!(room(&amount, "12345"), FieldRoom::Fits { rest: 7 });
     assert_eq!(room(&amount, ""), FieldRoom::Fits { rest: 12 });
     assert_eq!(room(&amount, "123456789012"), FieldRoom::Fits { rest: 0 });
@@ -519,9 +550,12 @@ fn room_tells_how_the_value_fits() {
     assert_eq!(room(&name, "見本見本見"), FieldRoom::Fits { rest: 0 });
     assert_eq!(room(&name, "見本見本見本"), FieldRoom::TooLong { over: 2 });
     // 閉じている・項目が定義に見つからない
-    assert_eq!(FieldEdit::default().room(&layout, "1"), None);
+    assert_eq!(
+        FieldEdit::default().room(&layout, "1", &CodeWidths::default()),
+        None
+    );
     let renamed = layout_of(&DEFINITION.replace("\"Amount\"", "\"Total\""));
-    assert_eq!(amount.room(&renamed, "1"), None);
+    assert_eq!(amount.room(&renamed, "1", &CodeWidths::default()), None);
 }
 
 #[test]
@@ -537,15 +571,19 @@ name = "Any"
 fields = [{ name = "Wide", at = 1, len = 5, pad = "　" }]
 "#,
     );
+    let none = CodeWidths::default();
     let (edit, _) = start(&wide, &text_of(&["a　　"]), 0);
     assert_eq!(
-        edit.room(&wide, "ab"),
+        edit.room(&wide, "ab", &none),
         Some(FieldRoom::PadDoesNotFit {
             rest: 3,
             pad_width: 2
         })
     );
-    assert_eq!(edit.room(&wide, "a"), Some(FieldRoom::Fits { rest: 4 }));
+    assert_eq!(
+        edit.room(&wide, "a", &none),
+        Some(FieldRoom::Fits { rest: 4 })
+    );
     // 文字で数える（`unit = "char"`）: 全角も 1 桁。文字コードを書いていれば、書けない字を断る
     let chars = |encoding: &str| {
         layout_of(&format!(
@@ -557,11 +595,11 @@ fields = [{ name = "Wide", at = 1, len = 5, pad = "　" }]
     let (edit, effects) = start(&sjis, &text_of(&["見本  "]), 0);
     assert_eq!(effects, opened("見本"));
     assert_eq!(
-        edit.room(&sjis, "見本見"),
+        edit.room(&sjis, "見本見", &none),
         Some(FieldRoom::Fits { rest: 1 })
     );
     assert_eq!(
-        edit.room(&sjis, "€"),
+        edit.room(&sjis, "€", &none),
         Some(FieldRoom::Unencodable {
             character: '€',
             encoding: TextEncoding::ShiftJis
@@ -569,10 +607,123 @@ fields = [{ name = "Wide", at = 1, len = 5, pad = "　" }]
     );
     let any = chars("");
     let (edit, _) = start(&any, &text_of(&["見本  "]), 0);
-    assert_eq!(edit.room(&any, "€😀"), Some(FieldRoom::Fits { rest: 2 }));
     assert_eq!(
-        edit.room(&any, "見本見本見"),
+        edit.room(&any, "€😀", &none),
+        Some(FieldRoom::Fits { rest: 2 })
+    );
+    assert_eq!(
+        edit.room(&any, "見本見本見", &none),
         Some(FieldRoom::TooLong { over: 1 })
+    );
+}
+
+/// 外字 `F040`（`U+E000`）が名前の項目の 1 字目にある明細の行を、`Shift_JIS` のバイト列から読んで、そのテキストと
+/// ファイルごとの符号の表を返す（標準の書き方では Shift_JIS に書けない字なので、表がなければ桁を数えられない）
+fn with_user_defined_char() -> (StringText, CodeWidths) {
+    let sjis = |text: &str| {
+        encode(
+            text,
+            TextEncoding::ShiftJis,
+            &SaveLineEndings::Uniform(LineEnding::Lf),
+        )
+        .unwrap()
+        .into_owned()
+    };
+    let mut body = sjis("02ABCD12345678901 000000012345");
+    body.extend_from_slice(&[0xF0, 0x40]);
+    body.extend_from_slice(&sjis("本ｱｲ    \n"));
+    assert_eq!(body.len(), 41, "40 バイトの行と改行");
+    let file = decode_as(&body[..], TextEncoding::ShiftJis).unwrap();
+    let codes = file.original_bytes.as_ref().unwrap().code_widths();
+    assert_eq!(
+        codes
+            .width_of('\u{E000}', TextEncoding::ShiftJis)
+            .map(NonZeroUsize::get),
+        Some(2),
+        "外字は、このファイルの符号で 2 バイト"
+    );
+    (StringText::new(file.text.as_str()), codes)
+}
+
+/// 外字のある行でも、ファイルごとの符号の表を渡せば入力欄が開く（表にある字は、そのファイルの符号のバイト数で
+/// 数える）。確定しても行の長さは変わらない。表がなければ、今までどおり「行に書けない字がある」と断る
+#[test]
+fn a_line_with_a_user_defined_char_opens_with_the_file_codes() {
+    let layout = layout();
+    let (text, codes) = with_user_defined_char();
+    assert_eq!(
+        text.line(0).to_string(),
+        "02ABCD12345678901 000000012345\u{E000}本ｱｲ    "
+    );
+    // 外字の項目（名前。31 桁目から 10 桁）と、外字の外の項目（金額）のどちらも、表がなければ開けない
+    for cursor in [20, 30] {
+        assert_eq!(
+            start(&layout, &text, cursor).1,
+            refused(EditRefusal::LineUnencodable {
+                encoding: TextEncoding::ShiftJis
+            }),
+            "{cursor}: 表がなければ桁を数えられない"
+        );
+    }
+    let (edit, effects) = start_with(&layout, &text, 20, &codes);
+    assert_eq!(effects, opened("12345"));
+    assert_eq!(edit.open().unwrap().columns(), span(19, 12));
+    let (mut edit, effects) = start_with(&layout, &text, 30, &codes);
+    assert_eq!(effects, opened("\u{E000}本ｱｲ"));
+    let open = edit.open().unwrap();
+    assert_eq!(
+        (open.kind(), open.name(), open.columns()),
+        ("Detail", "Name", span(31, 10))
+    );
+    // 外字を打って確定できる（外字 2 つ = 4 バイト、残り 6 桁を空白で埋める）
+    let effects = enter_with(&mut edit, &layout, &text, "\u{E000}\u{E000}", &codes);
+    assert_eq!(effects, replaced(30..46, "\u{E000}\u{E000}      "));
+    let after = StringText::new(applied(&text, &effects));
+    assert_eq!(
+        layout.measure_with(&after.line(0), &codes),
+        Ok(40),
+        "行の長さは変わらない"
+    );
+    assert_eq!(edit.open(), None);
+}
+
+/// 外字は、ファイルごとの符号の表があれば 2 バイトとして項目に入る。表にない字（`€`）は、表があっても断る
+#[test]
+fn room_counts_a_user_defined_char_with_the_file_codes() {
+    let layout = layout();
+    let (text, codes) = with_user_defined_char();
+    let (edit, _) = start_with(&layout, &text, 30, &codes);
+    // 名前の項目は 10 桁。外字は 2 バイト
+    for (value, rest) in [
+        ("\u{E000}", 8),
+        ("\u{E000}\u{E000}", 6),
+        ("\u{E000}本ｱｲ", 4),
+    ] {
+        assert_eq!(
+            edit.room(&layout, value, &codes),
+            Some(FieldRoom::Fits { rest }),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        edit.room(&layout, &"\u{E000}".repeat(6), &codes),
+        Some(FieldRoom::TooLong { over: 2 })
+    );
+    // 表にない字は、表があっても書けない字
+    assert_eq!(
+        edit.room(&layout, "\u{E000}€", &codes),
+        Some(FieldRoom::Unencodable {
+            character: '€',
+            encoding: TextEncoding::ShiftJis
+        })
+    );
+    // 表がなければ、外字も書けない字
+    assert_eq!(
+        edit.room(&layout, "\u{E000}", &CodeWidths::default()),
+        Some(FieldRoom::Unencodable {
+            character: '\u{E000}',
+            encoding: TextEncoding::ShiftJis
+        })
     );
 }
 
@@ -736,20 +887,21 @@ proptest! {
     ) {
         let mut text = StringText::new(text);
         let mut edit = FieldEdit::default();
+        let codes = CodeWidths::default();
         for step in steps {
             let was_open = edit.open().is_some();
             let effects = match step {
                 Step::Open(cursor) => {
                     let cursor = if cursor % 2 == 0 { cursor % (text.len() + 2) } else { cursor };
-                    edit.handle(FieldEditEvent::Open { cursor }, Some(&layout), &text)
+                    edit.handle(FieldEditEvent::Open { cursor }, Some(&layout), &text, &codes)
                 }
-                Step::Submit(value) => edit.handle(FieldEditEvent::Submitted(UserText::new(&value)), Some(&layout), &text),
-                Step::Cancel => edit.handle(FieldEditEvent::Cancelled, Some(&layout), &text),
-                Step::LayoutChanged => edit.handle(FieldEditEvent::LayoutChanged, Some(&layout), &text),
+                Step::Submit(value) => edit.handle(FieldEditEvent::Submitted(UserText::new(&value)), Some(&layout), &text, &codes),
+                Step::Cancel => edit.handle(FieldEditEvent::Cancelled, Some(&layout), &text, &codes),
+                Step::LayoutChanged => edit.handle(FieldEditEvent::LayoutChanged, Some(&layout), &text, &codes),
                 Step::Edit { at, removed, inserted } => {
                     let at = at % (text.len() + 1);
                     text.replace(at..at + removed, &inserted);
-                    edit.handle(FieldEditEvent::TextChanged, Some(&layout), &text)
+                    edit.handle(FieldEditEvent::TextChanged, Some(&layout), &text, &codes)
                 }
                 Step::EditUnnoticed { at, removed, inserted } => {
                     let at = at % (text.len() + 1);
@@ -790,7 +942,7 @@ proptest! {
                         }
                     }
                     // 置き換えで本文が変わったと Shell が渡しても、もう閉じている
-                    prop_assert_eq!(edit.handle(FieldEditEvent::TextChanged, Some(&layout), &text), nothing());
+                    prop_assert_eq!(edit.handle(FieldEditEvent::TextChanged, Some(&layout), &text, &codes), nothing());
                 }
                 other => prop_assert!(false, "{:?}", other),
             }
@@ -806,6 +958,7 @@ proptest! {
         values in proptest::collection::vec(value(), 1..4),
     ) {
         let text = StringText::new(text);
+        let codes = CodeWidths::default();
         for cursor in (0..=text.len()).filter(|&cursor| text.is_char_boundary(cursor)) {
             let (edit, effects) = start(&layout, &text, cursor);
             let Some(field) = edit.open() else {
@@ -816,12 +969,12 @@ proptest! {
                 prop_assert!(false, "{:?}", effects);
                 continue;
             };
-            let initial_fits = matches!(edit.room(&layout, initial), Some(FieldRoom::Fits { .. }));
+            let initial_fits = matches!(edit.room(&layout, initial, &codes), Some(FieldRoom::Fits { .. }));
             prop_assert!(initial_fits);
             let mut unchanged = edit.clone();
             prop_assert_eq!(enter(&mut unchanged, &layout, &text, initial), [FieldEditEffect::CloseInput]);
             for value in &values {
-                let room = edit.room(&layout, value);
+                let room = edit.room(&layout, value, &codes);
                 let mut submitted = edit.clone();
                 let effects = enter(&mut submitted, &layout, &text, value);
                 let fits = matches!(room, Some(FieldRoom::Fits { .. }));

@@ -3777,6 +3777,67 @@ fn records_save_concerns_compare_the_document_with_the_layout() {
     assert_eq!(plain.records_save_concerns(&short), None);
 }
 
+/// 外字（標準の書き方では Shift_JIS に書けない字）のある固定長のファイルは、ファイルごとの符号の表で桁が
+/// 数えられる（読んだときの符号で書ける）ので、保存のときに尋ねない。記録のないタブと、ほかの文字コードで書く
+/// タブは、今までどおり「書けない字のある行」で尋ねる
+#[test]
+fn records_with_characters_in_the_file_codes_are_not_asked_about() {
+    let config = config();
+    let mut languages = Languages::builtin();
+    languages.add(
+        crate::syntax::LanguageDefinition::parse(
+            "name = \"Sample Records\"\nextensions = [\"rec\"]\n[records]\nwidth = 4\nencoding = \"Shift_JIS\"\nline_ending = \"CRLF\"\n",
+        )
+        .unwrap(),
+    );
+    let open = |file: &DecodedFile| {
+        Document::from_file(
+            PathBuf::from("/tmp/a.rec"),
+            file,
+            languages.detect("/tmp/a.rec", &file.text),
+            None,
+        )
+    };
+    // 「01」と外字（`F040` = U+E000）の 4 バイトの行
+    let file = decoded_as(
+        &[b'0', b'1', 0xF0, 0x40, 0x0D, 0x0A],
+        TextEncoding::ShiftJis,
+    );
+    let text = StringText::new(file.text.as_str());
+    assert_eq!(text.as_str(), "01\u{E000}\n");
+    let records = open(&file);
+    assert_eq!(
+        records
+            .code_widths()
+            .width_of('\u{E000}', TextEncoding::ShiftJis)
+            .map(std::num::NonZeroUsize::get),
+        Some(2)
+    );
+    assert_eq!(records.records_save_concerns(&text), None);
+    // 同じ本文でも、符号の記録がなければ桁を数えられない
+    let without = open(&loaded(
+        text.as_str(),
+        TextEncoding::ShiftJis,
+        LineEnding::Crlf,
+    ));
+    assert_eq!(
+        without
+            .records_save_concerns(&text)
+            .map(|concerns| concerns.lines().unencodable),
+        Some(1)
+    );
+    // ほかの文字コードで書くことにしたら、記録は残っていても表は使わない（その文字コードでは書けない）
+    let mut switched = open(&file);
+    switched.handle(DocumentEvent::SetEncoding(TextEncoding::EucJp), &config);
+    assert_eq!(switched.code_widths(), CodeWidths::default());
+    assert_eq!(
+        switched
+            .records_save_concerns(&text)
+            .map(|concerns| concerns.lines().unencodable),
+        Some(1)
+    );
+}
+
 /// 作り話の言語（名前・`sensitive`・ほかの行を選べる）
 fn sample_language(name: &str, sensitive: bool, more: &str) -> Language {
     let mut languages = Languages::builtin();

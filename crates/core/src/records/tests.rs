@@ -6,7 +6,9 @@ use std::num::NonZeroUsize;
 use proptest::prelude::*;
 
 use super::*;
-use crate::encoding::{EncodeError, LineEnding, SaveLineEndings, TextEncoding, encode};
+use crate::encoding::{
+    CodeWidths, EncodeError, LineEnding, SaveLineEndings, TextEncoding, decode_as, encode,
+};
 use crate::text::StringText;
 
 const SJIS: ColumnUnit = ColumnUnit::Byte(TextEncoding::ShiftJis);
@@ -837,6 +839,142 @@ fn check_lists_lines_of_the_wrong_length_or_with_unencodable_chars() {
         [RecordProblem::WrongLength { line: 0, length: 0 }]
     );
     assert_eq!(RecordProblem::WrongLength { line: 3, length: 0 }.line(), 3);
+}
+
+/// 作り話の外字のある明細の行（名前の項目の 1 字目が外字 `F040` = U+E000）。バイト列から読んで、その行と、
+/// ファイルごとの符号の表を返す
+fn with_user_defined_char() -> (String, CodeWidths) {
+    let mut body = sjis("02ABCD123456789012000000012345");
+    body.extend_from_slice(&[0xF0, 0x40]);
+    body.extend_from_slice(&sjis("本ｱｲ    "));
+    assert_eq!(body.len(), 40);
+    let file = decode_as(&body[..], TextEncoding::ShiftJis).unwrap();
+    let codes = file.original_bytes.as_ref().unwrap().code_widths();
+    (file.text.as_str().to_string(), codes)
+}
+
+/// 外字（標準の書き方では Shift_JIS に書けない字）のある行も、ファイルごとの符号の表があれば桁が数えられる
+/// （表にある字は、そのファイルの符号のバイト数で数える）。表がなければ、今までどおり「書けない字」
+#[test]
+fn a_line_with_a_user_defined_char_is_measured_with_the_file_codes() {
+    let layout = sample();
+    let (line, codes) = with_user_defined_char();
+    assert_eq!(
+        codes
+            .width_of('\u{E000}', TextEncoding::ShiftJis)
+            .map(NonZeroUsize::get),
+        Some(2)
+    );
+    assert_eq!(layout.measure_with(&line, &codes), Ok(40));
+    assert_eq!(
+        layout.measure(&line),
+        Err(EncodeError::Unrepresentable {
+            character: '\u{E000}',
+            offset: 30,
+            encoding: TextEncoding::ShiftJis,
+        }),
+        "表がなければ、桁を数えられない"
+    );
+    // 桁の対応表もでき、行の種類と項目が引ける（名前の項目は 31 桁目から 10 桁 = 外字から行末まで）
+    let columns = layout.columns_with(&line, &codes).unwrap();
+    assert_eq!(columns.width(), 40);
+    let kind = columns.classify().unwrap();
+    assert_eq!(kind.name(), "Detail");
+    assert_eq!(
+        columns.value(field_named(kind, "Name")),
+        FieldValue::Plain("\u{E000}本ｱｲ    ")
+    );
+    assert_eq!(columns.column_of(line.find('本').unwrap()), 33);
+    // テキスト全体の確かめでも、合わない行にならない
+    let text = StringText::new(format!("{line}\n"));
+    assert_eq!(layout.check_with(&text, &codes), []);
+    assert_eq!(
+        layout.check(&text),
+        [RecordProblem::Unencodable {
+            line: 0,
+            error: EncodeError::Unrepresentable {
+                character: '\u{E000}',
+                offset: 30,
+                encoding: TextEncoding::ShiftJis,
+            },
+        }]
+    );
+    // 表にある字でも、長さが合わなければ合わない行（桁を数えられるから分かる）
+    assert_eq!(
+        layout.check_with(&StringText::new(format!("{line}\u{E000}\n")), &codes),
+        [RecordProblem::WrongLength {
+            line: 0,
+            length: 42
+        }]
+    );
+}
+
+/// ファイルの符号で書く字のうしろの桁も、条件と値が合う（符号そのものは持たず、桁をそろえる詰め物で比べるので、
+/// うしろの桁がずれない）
+#[test]
+fn the_columns_after_a_file_code_are_compared_by_their_own_bytes() {
+    let mut body = sjis("01");
+    body.extend_from_slice(&[0xF0, 0x40]);
+    body.extend_from_slice(&sjis("本"));
+    let file = decode_as(&body[..], TextEncoding::ShiftJis).unwrap();
+    let codes = file.original_bytes.as_ref().unwrap().code_widths();
+    let line = file.text.as_str();
+    assert_eq!(line, "01\u{E000}本");
+    let layout = layout(
+        6,
+        SJIS,
+        vec![kind(
+            "After",
+            vec![when(5, 2, &["本"])],
+            vec![FieldSpec {
+                values: BTreeMap::from([("本".to_string(), "Book".to_string())]),
+                ..field("Tail", 5, 2)
+            }],
+        )],
+    )
+    .unwrap();
+    let columns = layout.columns_with(line, &codes).unwrap();
+    let kind = columns.classify().expect("5 桁目からの条件が合う");
+    assert_eq!(kind.name(), "After");
+    assert_eq!(
+        columns.value(field_named(kind, "Tail")),
+        FieldValue::Known {
+            text: "本",
+            meaning: "Book"
+        }
+    );
+}
+
+/// EUC-JP の補助漢字は 3 バイト（表にある字は、そのファイルの符号のバイト数で数える。標準の書き方では書けない字で、
+/// 標準で書けるものは 2 バイトに縮むので、表で数えるかで桁が変わる）
+#[test]
+fn a_supplementary_kanji_in_the_file_codes_counts_as_three_bytes() {
+    let body = [0x8F, 0xB0, 0xA1, b'a', b'b'];
+    let file = decode_as(&body[..], TextEncoding::EucJp).unwrap();
+    let line = file.text.as_str();
+    let codes = file.original_bytes.as_ref().unwrap().code_widths();
+    let character = line.chars().next().unwrap();
+    assert_eq!(
+        crate::encoding::encode_char(character, TextEncoding::EucJp),
+        None,
+        "標準の書き方では書けない補助漢字"
+    );
+    assert_eq!(
+        codes
+            .width_of(character, TextEncoding::EucJp)
+            .map(NonZeroUsize::get),
+        Some(3)
+    );
+    // ほかの文字コードで書くときは、この表は使わない
+    assert_eq!(codes.width_of(character, TextEncoding::ShiftJis), None);
+    let euc_jp = layout(5, ColumnUnit::Byte(TextEncoding::EucJp), vec![]).unwrap();
+    assert_eq!(euc_jp.measure_with(line, &codes), Ok(5));
+    assert!(euc_jp.measure(line).is_err());
+    let shift_jis = layout(5, SJIS, vec![]).unwrap();
+    assert!(
+        shift_jis.measure_with(line, &codes).is_err(),
+        "定義が Shift_JIS なら、EUC-JP の表は使わない"
+    );
 }
 
 #[test]

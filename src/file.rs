@@ -63,9 +63,25 @@ pub fn load(path: &Path) -> Result<(PathBuf, DecodedFile), LoadError> {
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
     // 読んだバイト列ごと渡す（UTF-8 ならそのまま文字列にして、全文を写さない）
     let document = zz_core::encoding::decode(bytes).map_err(|_| LoadError::UnknownEncoding)?;
+    log_original_bytes(&document);
     // 相対パスで開いても、保存先がずれないように絶対パスにしておく
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     Ok((path, document))
+}
+
+/// 読んだときの符号の記録ができたら、その大きさを書く（Shift_JIS・EUC-JP で、書き直すと変わる行が
+/// あるファイルだけ。数だけで、パスも本文も字も符号も出さない。かかった時間は `file.load` の区間に入る）
+fn log_original_bytes(document: &DecodedFile) {
+    if let Some(record) = &document.original_bytes {
+        let counts = record.counts();
+        log::debug!(
+            "file.original_bytes encoding={} lines={} bytes={} codes={}",
+            crate::logger::value(document.encoding.display_name()),
+            counts.lines,
+            counts.bytes,
+            counts.codes
+        );
+    }
 }
 
 /// 文字コードを指定して読み直す（判別を間違えたとき用。機微な定義に当たるパスは [`load`] と同じく先に切り替える）
@@ -73,7 +89,10 @@ pub fn load_as(path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadE
     crate::logger::switch_ahead(path);
     let _span = crate::instrument::span("file.load_as");
     let bytes = std::fs::read(path).map_err(LoadError::Io)?;
-    zz_core::encoding::decode_as(bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
+    let document = zz_core::encoding::decode_as(bytes, encoding)
+        .map_err(|_| LoadError::NotEncoding(encoding))?;
+    log_original_bytes(&document);
+    Ok(document)
 }
 
 /// ファイルのアクセス権（シンボリックリンクならリンク先のもの）

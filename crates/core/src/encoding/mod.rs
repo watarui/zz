@@ -14,6 +14,6 @@ pub use line_ending::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,
     SaveLineEndings,
 };
-pub use original_bytes::{KeptCounts, OriginalBytes, SaveBytes};
+pub use original_bytes::{CodeWidths, KeptCounts, OriginalBytes, SaveBytes};
 pub use permissions::FileMode;
 pub use text_encoding::TextEncoding;

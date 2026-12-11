@@ -35,10 +35,10 @@ use gpui_kit::{
 };
 use zz_core::app::document::{Document, LineEndingStatus};
 use zz_core::app::records::{
-    CHECK_DELAY, FieldMasking, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check,
-    line_bytes, readout,
+    CHECK_DELAY, FieldMasking, LengthCheck, ReadoutPlace, ReadoutValue, RecordReadout, check_with,
+    line_bytes, readout_with,
 };
-use zz_core::encoding::TextEncoding;
+use zz_core::encoding::{CodeWidths, TextEncoding};
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::records::{ColumnSpan, ColumnUnit, FieldReading, RecordLayout};
 use zz_core::syntax::Language;
@@ -447,12 +447,18 @@ impl RecordsView {
             if !wait.is_zero() {
                 cx.background_executor().timer(wait).await;
             }
-            let Ok(Some((rope, language))) = view.update(cx, |this, cx| {
+            let Ok(Some((rope, language, codes))) = view.update(cx, |this, cx| {
                 let records = &this.records;
                 let Watching::On { language, .. } = &records.state else {
                     return None;
                 };
-                Some((records.editor.read(cx).text().clone(), language.clone()))
+                // ファイルの符号の表も渡す（表にある外字・補助漢字の行に「書けない字」の印を付けない。
+                // 表は字の数だけの小さな値で `Send` なので、裏の仕事へ持ち込める）
+                Some((
+                    records.editor.read(cx).text().clone(),
+                    language.clone(),
+                    this.document.code_widths(),
+                ))
             }) else {
                 return;
             };
@@ -463,7 +469,7 @@ impl RecordsView {
                     let started = Instant::now();
                     let checked = language
                         .records()
-                        .map(|layout| check(layout, &RopeText(&rope)));
+                        .map(|layout| check_with(layout, &RopeText(&rope), &codes));
                     (checked, started.elapsed())
                 })
                 .await;
@@ -538,22 +544,25 @@ impl RecordsView {
     }
 
     /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ。`masking` はタブの項目の伏せ字
-    /// （伏せていれば、伏せる項目の値を出さない）
+    /// （伏せていれば、伏せる項目の値を出さない）。`codes` はファイルの符号の表（表にある外字・補助漢字は、
+    /// そのファイルの符号のバイト数で数えるので、桁が数えられる）
     pub(super) fn readout(
         &self,
         cursor: usize,
         masking: FieldMasking,
+        codes: &CodeWidths,
         cx: &App,
     ) -> Option<RecordReadout> {
         let Watching::On { language, .. } = &self.state else {
             return None;
         };
         let layout = language.records()?;
-        Some(readout(
+        Some(readout_with(
             layout,
             &RopeText(self.editor.read(cx).text()),
             cursor,
             masking,
+            codes,
         ))
     }
 
@@ -562,9 +571,10 @@ impl RecordsView {
         &self,
         cursor: usize,
         masking: FieldMasking,
+        codes: &CodeWidths,
         cx: &App,
     ) -> Option<AnyElement> {
-        let readout = self.readout(cursor, masking, cx)?;
+        let readout = self.readout(cursor, masking, codes, cx)?;
         let unmasked = self.shows_masked_fields(masking);
         #[cfg(test)]
         self.drawn_cursor.set(Some(cursor));

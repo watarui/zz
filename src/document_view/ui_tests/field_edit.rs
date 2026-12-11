@@ -101,7 +101,8 @@ fn value(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> String {
 fn room(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<FieldRoom> {
     view.read_with(cx, |view, cx| {
         let layout = view.document.language().records()?;
-        view.field_edit.room(layout, cx)
+        view.field_edit
+            .room(layout, &view.document.code_widths(), cx)
     })
 }
 
@@ -129,7 +130,7 @@ fn bar_text(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (String,
         let layout = view.document.language().records();
         let shown = view
             .field_edit
-            .bar_text(layout, cx)
+            .bar_text(layout, &view.document.code_widths(), cx)
             .expect("the input is open");
         (shown.name, shown.room, shown.warns)
     })

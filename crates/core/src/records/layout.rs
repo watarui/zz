@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use crate::encoding::{EncodeError, EncodedChar, LineEnding, TextEncoding, encode_char};
+use crate::encoding::{
+    CodeWidths, EncodeError, EncodedChar, LineEnding, TextEncoding, encode_char,
+};
 
 /// 1 から数える桁と長さ（smart constructor。桁 0・長さ 0 は作れない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,6 +84,9 @@ pub enum ColumnUnit {
 pub(super) enum CharUnits {
     /// バイトで数えるとき: 符号化したバイト列（幅はそのバイト数）
     Encoded(EncodedChar),
+    /// バイトで数えるとき: ファイルの符号の表にあって、読んだときの符号で書く字（幅はその符号のバイト数。
+    /// 符号そのものは持たない。[`CodeWidths`]）
+    InFile(NonZeroUsize),
     /// 文字で数えるとき: 幅は 1
     One,
 }
@@ -90,10 +95,19 @@ impl CharUnits {
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Encoded(encoded) => encoded.as_bytes().len(),
+            Self::InFile(width) => width.get(),
             Self::One => 1,
         }
     }
 }
+
+/// 条件と比べる形に置く、ファイルの符号で書く字の代わりのバイト。
+///
+/// 符号そのものは持たないので、桁をそろえるだけの詰め物を、その符号のバイト数だけ置く。表に入るのは標準と違う符号で
+/// 書かれた字だけなので、定義に書いた値（標準の書き方で符号化したもの）と等しくなることはなく、符号そのものを
+/// 置いたときと答えは変わらない。`FF` は Shift_JIS・EUC-JP・UTF-8 のどの符号にも出てこないバイトで、表が空でない
+/// のは Shift_JIS・EUC-JP のときだけ
+pub(super) const IN_FILE_FILLER: u8 = 0xFF;
 
 impl ColumnUnit {
     /// ファイルの文字コード（文字で数えて、文字コードを書いていなければ `None`）
@@ -105,42 +119,68 @@ impl ColumnUnit {
         }
     }
 
-    /// 1 文字を数える。`offset` は誤りに入れる、文字の UTF-8 のオフセット
-    pub(super) fn units(self, character: char, offset: usize) -> Result<CharUnits, EncodeError> {
+    /// 1 文字を数える。`offset` は誤りに入れる、文字の UTF-8 のオフセット。
+    ///
+    /// `codes` はファイルの符号の表（なければ `None`）。表にある字は、そのファイルの符号のバイト数で数える
+    /// （標準の書き方では書けない外字・補助漢字も「書ける字」。書くときもその符号で書かれる）。表にない字は、
+    /// 今までどおり標準の書き方で数える
+    pub(super) fn units(
+        self,
+        character: char,
+        offset: usize,
+        codes: Option<&CodeWidths>,
+    ) -> Result<CharUnits, EncodeError> {
         let unrepresentable = |encoding| EncodeError::Unrepresentable {
             character,
             offset,
             encoding,
         };
+        let in_file = |encoding| codes.and_then(|codes| codes.width_of(character, encoding));
         match self {
-            Self::Byte(encoding) => encode_char(character, encoding)
-                .map(CharUnits::Encoded)
-                .ok_or_else(|| unrepresentable(encoding)),
-            Self::Char(None) => Ok(CharUnits::One),
-            Self::Char(Some(encoding)) => match encode_char(character, encoding) {
-                Some(_) => Ok(CharUnits::One),
-                None => Err(unrepresentable(encoding)),
+            Self::Byte(encoding) => match in_file(encoding) {
+                Some(width) => Ok(CharUnits::InFile(width)),
+                None => encode_char(character, encoding)
+                    .map(CharUnits::Encoded)
+                    .ok_or_else(|| unrepresentable(encoding)),
             },
+            Self::Char(None) => Ok(CharUnits::One),
+            Self::Char(Some(encoding)) => {
+                if encode_char(character, encoding).is_some() || in_file(encoding).is_some() {
+                    Ok(CharUnits::One)
+                } else {
+                    Err(unrepresentable(encoding))
+                }
+            }
         }
     }
 
-    /// 文字列の長さ（この数え方で）。書けない字があれば、最初のものを返す
-    pub(super) fn measure(self, text: &str) -> Result<usize, EncodeError> {
+    /// 文字列の長さ（この数え方で。`codes` は [`Self::units`] と同じ）。書けない字があれば、最初のものを返す
+    pub(super) fn measure(
+        self,
+        text: &str,
+        codes: Option<&CodeWidths>,
+    ) -> Result<usize, EncodeError> {
         text.char_indices()
             .try_fold(0, |width, (offset, character)| {
-                Ok(width + self.units(character, offset)?.width())
+                Ok(width + self.units(character, offset, codes)?.width())
             })
     }
 
     /// 条件と比べる形と、その長さ: バイトで数えるなら符号化したバイト列、文字で数えるなら UTF-8 のバイト列
-    fn comparable(self, text: &str) -> Result<(Vec<u8>, usize), EncodeError> {
+    /// （ファイルの符号で書く字は [`IN_FILE_FILLER`]）
+    fn comparable(
+        self,
+        text: &str,
+        codes: Option<&CodeWidths>,
+    ) -> Result<(Vec<u8>, usize), EncodeError> {
         let mut bytes = Vec::with_capacity(text.len());
         let mut width = 0;
         for (offset, character) in text.char_indices() {
-            let units = self.units(character, offset)?;
+            let units = self.units(character, offset, codes)?;
             width += units.width();
             match units {
                 CharUnits::Encoded(encoded) => bytes.extend_from_slice(encoded.as_bytes()),
+                CharUnits::InFile(code) => bytes.resize(bytes.len() + code.get(), IN_FILE_FILLER),
                 CharUnits::One => {
                     bytes.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
                 }
@@ -493,7 +533,10 @@ impl RecordField {
     }
 }
 
-/// 1 つの種類を確かめる（`index` は書いた順の番号）
+/// 1 つの種類を確かめる（`index` は書いた順の番号）。
+///
+/// 定義はどのファイルにも結び付かないので、ファイルの符号の表は使わない（定義に書いた値は、いつも標準の書き方で
+/// 数えて比べる形にする。だから、外字の書いてある定義は今までどおり誤り）
 fn record_kind(
     index: usize,
     spec: KindSpec,
@@ -531,7 +574,7 @@ fn record_kind(
                 .iter()
                 .map(|(value, meaning)| {
                     // 書けない字は `check_field` が先に断っている（ここで誤りになるなら、同じ誤りを返す）
-                    let (bytes, _) = unit.comparable(value).map_err(|error| {
+                    let (bytes, _) = unit.comparable(value, None).map_err(|error| {
                         RecordLayoutError::FieldValueUnencodable {
                             kind: index,
                             field,
@@ -576,7 +619,7 @@ fn kind_condition(
         .iter()
         .enumerate()
         .map(|(value, text)| {
-            let (bytes, width) = unit.comparable(text).map_err(|error| {
+            let (bytes, width) = unit.comparable(text, None).map_err(|error| {
                 RecordLayoutError::ConditionValueUnencodable {
                     kind,
                     condition,
@@ -611,18 +654,18 @@ fn check_field(
     if spec.span.end() > width {
         return Err(RecordLayoutError::FieldOutsideWidth { kind, field });
     }
-    unit.units(spec.pad, 0)
+    unit.units(spec.pad, 0, None)
         .map_err(|error| RecordLayoutError::PadUnencodable { kind, field, error })?;
     let len = spec.span.len();
     for value in spec.values.keys() {
-        let measured =
-            unit.measure(value)
-                .map_err(|error| RecordLayoutError::FieldValueUnencodable {
-                    kind,
-                    field,
-                    value: value.clone(),
-                    error,
-                })?;
+        let measured = unit.measure(value, None).map_err(|error| {
+            RecordLayoutError::FieldValueUnencodable {
+                kind,
+                field,
+                value: value.clone(),
+                error,
+            }
+        })?;
         if measured != len {
             return Err(RecordLayoutError::FieldValueLength {
                 kind,

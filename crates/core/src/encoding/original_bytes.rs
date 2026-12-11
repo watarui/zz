@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::num::{NonZeroU8, NonZeroUsize};
 
 use encoding_rs::Encoding;
 
@@ -186,6 +187,52 @@ impl OriginalBytes {
             bytes: self.0.bytes.len(),
             codes: self.0.codes.len(),
         }
+    }
+
+    /// このファイルの符号の表を、「この字は書けるか・何バイトか」だけを答える形で写す（[`CodeWidths`]）。
+    ///
+    /// 写すのは表にある字の数だけなので、保存のたび・確かめのたびに作ってよい
+    #[must_use]
+    pub fn code_widths(&self) -> CodeWidths {
+        CodeWidths {
+            encoding: (!self.0.codes.is_empty()).then_some(self.0.encoding),
+            widths: self.0.codes.widths(),
+        }
+    }
+}
+
+/// 「この字は、このファイルで読んだときの符号で書けるか・何バイトか」だけを答える表
+/// （[`OriginalBytes::code_widths`] が作る）。
+///
+/// 固定長のレコードの桁を数える側（[`RecordLayout`](crate::records::RecordLayout)）のための口。符号そのもの
+/// （バイト列）は渡さない: 外に出すと、記録を通さずに保存のバイト列を組み立てられてしまい、「持っていたバイト列は、
+/// 使う前に必ず読み直して今の行と同じ字になるかを確かめる」という約束が崩れる。
+///
+/// 記録のないふつうのファイルは空の表（[`CodeWidths::default`]。どの字も `None`）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeWidths {
+    /// 表を作ったときの文字コード（空の表なら `None`）
+    encoding: Option<TextEncoding>,
+    /// 表にある字と、その符号のバイト数（字の昇順）
+    widths: Vec<(char, NonZeroU8)>,
+}
+
+impl CodeWidths {
+    /// `encoding` で書くとき、この字をこのファイルの符号で書けるなら、その符号のバイト数（外字なら 2 バイト、
+    /// 補助漢字なら 3 バイト）。
+    ///
+    /// 表になければ・表を作ったときと違う文字コードで書くなら `None`（そのときは標準の書き方で数える。違う文字コードで
+    /// 書くときは、保存も記録を使わない）
+    #[must_use]
+    pub fn width_of(&self, character: char, encoding: TextEncoding) -> Option<NonZeroUsize> {
+        if self.encoding != Some(encoding) {
+            return None;
+        }
+        let at = self
+            .widths
+            .binary_search_by_key(&character, |(character, _)| *character)
+            .ok()?;
+        self.widths.get(at).map(|(_, len)| NonZeroUsize::from(*len))
     }
 }
 
@@ -383,6 +430,14 @@ impl CodeTable {
     /// 表にある字の数
     fn len(&self) -> usize {
         self.codes.len()
+    }
+
+    /// 表にある字と、その符号のバイト数（字の昇順。[`CodeWidths`] を作る）
+    fn widths(&self) -> Vec<(char, NonZeroU8)> {
+        self.codes
+            .iter()
+            .filter_map(|(character, code)| Some((*character, NonZeroU8::new(code.len)?)))
+            .collect()
     }
 
     /// 表が空か（空なら、書き直す行は今までどおり標準の書き方で書く）

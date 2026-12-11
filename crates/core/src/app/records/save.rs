@@ -5,8 +5,8 @@
 //! 確かめ（[`SaveVerdict`](crate::app::document::SaveVerdict)）とは別の型にする（あちらは本文を読まずに答え、
 //! こちらは本文を全部読む）。
 
-use super::{LengthCheck, check};
-use crate::encoding::{LineEnding, TextEncoding};
+use super::{LengthCheck, check, check_with};
+use crate::encoding::{CodeWidths, LineEnding, TextEncoding};
 use crate::records::RecordLayout;
 use crate::text::TextSource;
 
@@ -58,7 +58,9 @@ impl SaveConcerns {
 /// 同じ。時間は本文の長さに比例する。全文の写しは作らないが、行は 1 行ずつ写すことがある）。合わない行は、いったん
 /// 1 行に 1 つずつ集めてから数えるので、合わない行が多いほど一時に使う量も増える。返すのは数と、続いた行をまとめた
 /// 範囲（[`MAX_LENGTH_MARKS`](super::MAX_LENGTH_MARKS) 個まで）だけ。文字コードと改行は比べるだけで、本文を
-/// 読まない。保存のたびに呼ぶので、画面のスレッドで呼ぶと、大きな本文ではその分だけ保存が遅れる
+/// 読まない。保存のたびに呼ぶので、画面のスレッドで呼ぶと、大きな本文ではその分だけ保存が遅れる。
+///
+/// ファイルの符号の表は使わない（標準の書き方で数える。表で数えるには [`save_concerns_with`]）
 #[must_use]
 pub fn save_concerns(
     layout: &RecordLayout,
@@ -66,7 +68,34 @@ pub fn save_concerns(
     encoding: TextEncoding,
     line_ending: Option<LineEnding>,
 ) -> Option<SaveConcerns> {
-    let lines = check(layout, text);
+    concerns_of(check(layout, text), layout, encoding, line_ending)
+}
+
+/// 保存の前に気になる所（[`save_concerns`] と同じ）。ファイルの符号の表 `codes` にある字は、そのファイルの符号で
+/// 書けるので、「書けない字のある行」に数えない（外字・補助漢字のある行は、長さが合っていれば尋ねない）
+#[must_use]
+pub fn save_concerns_with(
+    layout: &RecordLayout,
+    text: &impl TextSource,
+    encoding: TextEncoding,
+    line_ending: Option<LineEnding>,
+    codes: &CodeWidths,
+) -> Option<SaveConcerns> {
+    concerns_of(
+        check_with(layout, text, codes),
+        layout,
+        encoding,
+        line_ending,
+    )
+}
+
+/// 確かめた行と、文書の文字コード・改行を、気になる所にまとめる（どれもなければ `None`）
+fn concerns_of(
+    lines: LengthCheck,
+    layout: &RecordLayout,
+    encoding: TextEncoding,
+    line_ending: Option<LineEnding>,
+) -> Option<SaveConcerns> {
     let expected_encoding = layout.encoding().filter(|&expected| expected != encoding);
     let expected_line_ending = layout
         .line_ending()
@@ -85,6 +114,7 @@ pub fn save_concerns(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::{decode_as, encode_char};
     use crate::syntax::LanguageDefinition;
     use crate::text::StringText;
 
@@ -113,6 +143,52 @@ line_ending = "CRLF"
             TextEncoding::ShiftJis,
             Some(LineEnding::Crlf),
         )
+    }
+
+    /// 定義のとおりの文字コード・改行で、ファイルの符号の表 `codes` を通した `text` の気になる所
+    fn concerns_with(text: &str, codes: &CodeWidths) -> Option<SaveConcerns> {
+        save_concerns_with(
+            &layout_of(DEFINITION),
+            &StringText::new(text),
+            TextEncoding::ShiftJis,
+            Some(LineEnding::Crlf),
+            codes,
+        )
+    }
+
+    /// 作り話の外字（`F040` = U+E000）のある 6 バイトの行と、そのファイルの符号の表
+    fn with_user_defined_char() -> (String, CodeWidths) {
+        let mut body = vec![b'0', b'1', 0xF0, 0x40];
+        body.extend_from_slice(
+            encode_char('見', TextEncoding::ShiftJis)
+                .unwrap()
+                .as_bytes(),
+        );
+        let file = decode_as(&body[..], TextEncoding::ShiftJis).unwrap();
+        let codes = file.original_bytes.as_ref().unwrap().code_widths();
+        (file.text.as_str().to_string(), codes)
+    }
+
+    /// 外字のある行は、ファイルの符号の表があれば桁が数えられる（読んだときの符号で書ける）ので、保存のときに
+    /// 尋ねない。表がなければ、今までどおり「書けない字のある行」として尋ねる
+    #[test]
+    fn nothing_to_ask_about_lines_with_characters_in_the_file_codes() {
+        let (line, codes) = with_user_defined_char();
+        let text = format!("{line}\n01見本\n");
+        let asked = concerns(&text).unwrap();
+        assert_eq!(asked.lines().unencodable, 1, "表がなければ尋ねる");
+        assert_eq!(asked.first_line(), Some(1));
+        assert_eq!(concerns_with(&text, &codes), None, "表があれば尋ねない");
+        // 表にある字でも、長さの違う行は尋ねる（桁が数えられるから分かる）
+        let short = concerns_with(&format!("{line}\n01\u{E000}\n"), &codes).unwrap();
+        assert_eq!(
+            (short.lines().wrong_length, short.lines().unencodable),
+            (1, 0)
+        );
+        assert_eq!(short.first_line(), Some(2));
+        // 表にない字は、今までどおり「書けない字」
+        let outside = concerns_with("01😀\n", &codes).unwrap();
+        assert_eq!(outside.lines().unencodable, 1);
     }
 
     #[test]

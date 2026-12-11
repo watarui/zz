@@ -1045,8 +1045,12 @@ fn brackets_and_quotes_are_not_closed(cx: &mut TestAppContext) {
 /// 描いているカーソルの位置の案内（バーを出していなければ `None`）
 fn readout(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<RecordReadout> {
     view.read_with(cx, |view, cx| {
-        view.records
-            .readout(view.shown_cursor(cx), view.document.field_masking(), cx)
+        view.records.readout(
+            view.shown_cursor(cx),
+            view.document.field_masking(),
+            &view.document.code_widths(),
+            cx,
+        )
     })
 }
 

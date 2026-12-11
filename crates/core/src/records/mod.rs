@@ -10,6 +10,11 @@
 //! - テキスト全体の形の合わない行: [`RecordLayout::check`]（レコードに数える行は [`record_lines`]）
 //! - 項目の値の読める形（日付・金額）: [`FieldFormat::read`]
 //!
+//! 桁をバイトで数えるとき、その文字コードで書けない字のある行は桁を数えられない。ただし、**ファイルごとの符号の表**
+//! （[`CodeWidths`](crate::encoding::CodeWidths)）を渡す数え方（[`RecordLayout::measure_with`]・
+//! [`RecordLayout::columns_with`]・[`RecordLayout::check_with`]）では、表にある字（読んだときの符号で書ける外字・
+//! 補助漢字）も「書ける字」として、そのファイルの符号のバイト数で数える（外字は 2 バイト、補助漢字は 3 バイト）。
+//!
 //! 純粋な計算だけ（画面もファイルも触らない）。本文は LF にそろえた UTF-8 のまま受け取り、期待する改行
 //! （[`RecordLayout::line_ending`]）は値として持つだけ（改行の記録は別の所にある）。
 
