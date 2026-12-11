@@ -273,13 +273,20 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
                 workspace
             })
         });
-        if let Err(error) = opened {
-            log::error!("app.window_failed error={}", logger::value(&error));
-            eprintln!("zz: {error}");
-            cx.quit();
-            return;
-        }
-        cx.activate(true);
+        // 上流の 0.13.0 から、ウインドウが開くのを待つのは非同期（`Task`）。開けたら前面に出し、
+        // 開けなかったら知らせて終わる（ウインドウのないまま残らないように）
+        cx.spawn(async move |cx| {
+            let outcome = opened.await;
+            cx.update(|cx| match outcome {
+                Ok(_) => cx.activate(true),
+                Err(error) => {
+                    log::error!("app.window_failed error={}", logger::value(&error));
+                    eprintln!("zz: {error}");
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
 }
 

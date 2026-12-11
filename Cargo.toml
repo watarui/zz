@@ -14,7 +14,7 @@ default-members = [".", "crates/core", "crates/scene", "crates/tui", "xtask"]
 # Tree-sitter の文法は全部入りの `tree-sitter-languages` から、選んでも色が付かない（エディタコンポーネントに
 # 色の付け方がない）C#・Swift・CMake・GraphQL・Protocol Buffers を除いて並べる。メニューにない Astro・Svelte・
 # EJS・ERB・JSDoc（JavaScript の埋め込み）も、全部入りと同じく入れておく
-gpui-kit = { version = "=0.12.0", features = [
+gpui-kit = { version = "=0.13.0", features = [
     "tree-sitter-astro",
     "tree-sitter-bash",
     "tree-sitter-c",
@@ -91,7 +91,7 @@ fontdb = { version = "0.23.0", default-features = false, features = ["memmap"] }
 
 [dev-dependencies]
 # 文法の feature は [dependencies] のものと合わさる
-gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 # Shell と Core の差分テストで、Core の側をエディタの代わりの道具（Harness）で動かす
 zz-core = { path = "crates/core", features = ["test-support"] }
 # セッションの形式（session.json）が書いて読むと元に戻ることのプロパティテスト（zz-core と同じ版）
