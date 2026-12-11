@@ -248,7 +248,15 @@ fn the_record_of_codes_follows_reading_and_saving() {
     // 髙の行を書き換えて保存した: 書いたものも符号の表で元どおりに書けるので、表はそのまま
     let text = "≒\nabc\n髙 2\n";
     let plan = file.save_bytes(text);
-    let after = file.after_save_bytes(text, &plan);
+    // 記録は、書いたバイト列そのままから作る（保存と同じ順）
+    let written = crate::encoding::encode_with(
+        text,
+        TextEncoding::ShiftJis,
+        &crate::encoding::SaveLineEndings::Uniform(crate::encoding::LineEnding::Lf),
+        &plan,
+    )
+    .unwrap();
+    let after = file.after_save_bytes(&written, text, &plan);
     let saved = |original_bytes| DocumentEvent::Saved {
         path: PathBuf::from("/tmp/a.txt").into(),
         revision: revision(1),

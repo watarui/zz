@@ -293,11 +293,18 @@ impl DocumentView {
         if detected.is_sensitive() {
             crate::logger::set_sensitive_open(true);
         }
-        match self
-            .host
-            .save_file(&path, &written, encoding, &line_endings, &bytes)
+        // 書くバイト列を作り、そのバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない。
+        // 記録は書けたときだけ使い、書けなければ捨てる）
+        let saved = match zz_core::encoding::encode_with(&written, encoding, &line_endings, &bytes)
         {
-            Ok(()) => {
+            Ok(encoded) => {
+                let record = self.document.after_save_bytes(&encoded, &written, &bytes);
+                self.host.save_file(&path, &encoded).map(|()| record)
+            }
+            Err(error) => Err(crate::file::SaveError::Encode(error)),
+        };
+        match saved {
+            Ok(original_bytes) => {
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版
                 let revision = if final_newline {
                     self.append_final_newline(window, cx);
@@ -308,7 +315,6 @@ impl DocumentView {
                     revision
                 };
                 let original_line_endings = self.document.after_save(&written, &line_endings);
-                let original_bytes = self.document.after_save_bytes(&written, &bytes);
                 let standardized = bytes.standardized();
                 // 読んだときのバイト列のまま書いた行があれば、数だけを残す（字・符号・行の番号・名前は出さない）
                 if let Some(kept) = original_bytes.as_ref().map(|kept| kept.counts().lines) {

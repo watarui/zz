@@ -18,11 +18,12 @@
 //! [`SaveBytes`] を [`encode_with`](super::codec::encode_with) に渡す）。行を動かす・写す・並べ替える・元に戻す、の
 //! どれでも同じ答えになり、行の差分も時計も要らない（保存の結果は入力だけで決まる）。持っていたバイト列は、使う前に
 //! 必ず読み直して今の行と同じ字になるかを確かめるので、書いたものを読むと、いつも今のテキストになる。保存したら、
-//! 書いたものが次の「もと」になる（[`after_save`]）。
+//! 書いたものが次の「もと」になる（[`after_save`]。書いたバイト列を呼び手から受け取るので、符号化は保存 1 回につき
+//! 1 度きり）。
 //!
 //! 行は改行（LF・CRLF・CR）で区切った中身で、LF にそろえたテキストを `\n` で区切ったものと 1 対 1（末尾の改行の
 //! 後ろの空の行も 1 つと数える）。Shift_JIS・EUC-JP では `0A`・`0D` が符号の 2 バイト目以降に来ないので、
-//! バイト列のまま区切れる。改行そのものは [`SaveLineEndings`] が決める。
+//! バイト列のまま区切れる。改行そのものは [`SaveLineEndings`](super::SaveLineEndings) が決める。
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -30,9 +31,9 @@ use std::num::{NonZeroU8, NonZeroUsize};
 
 use encoding_rs::Encoding;
 
+use super::TextEncoding;
 use super::codec::legacy_codec;
 use super::line_ending::line_hash;
-use super::{LineEnding, SaveLineEndings, TextEncoding};
 
 /// 読んだときの符号の記録。標準の書き方では元どおりにならない行か、標準と違う符号の字のあるファイルにだけある。
 ///
@@ -700,17 +701,22 @@ pub fn for_save(text: &str, encoding: TextEncoding, original: Option<&OriginalBy
     SaveBytes((!plan.lines.is_empty() || !plan.codes.is_empty()).then_some(plan))
 }
 
-/// 保存したあとの記録（書いたものが次の「もと」になる）。`text` は書いたテキスト（LF）、`encoding` は書いた文字コード、
-/// `plan` は書くときに渡した計画。標準の書き方だけで書いたなら（計画が空か、違う文字コードで書いたなら）`None`。
+/// 保存したあとの記録（書いたものが次の「もと」になる）。`written` はいまファイルに書いたバイト列そのまま、
+/// `text` は書いたテキスト（LF）、`encoding` は書いた文字コード、`plan` は書くときに渡した計画。標準の書き方だけで
+/// 書いたなら（計画が空か、違う文字コードで書いたなら）`None`。
 ///
-/// 書いたバイト列を計画から作り直して、読んだときと同じに判じる（符号の表で書いた行は、もう書き直しても変わらないので
-/// 持つ行から外れ、符号の表も書いたものに合わせて作り直される）
+/// 書いたバイト列を、読んだときとまったく同じに判じる（符号の表で書いた行は、もう書き直しても変わらないので持つ行から
+/// 外れ、符号の表も書いたものに合わせて作り直される）。**呼び手が書いたバイト列を渡す**ので、ここで符号化し直さない
+/// （記録のあるファイルの保存で本文を 2 度符号化しない。記録は「ディスクにあるものそのまま」になる）
 #[must_use]
-pub fn after_save(text: &str, encoding: TextEncoding, plan: &SaveBytes) -> Option<OriginalBytes> {
+pub fn after_save(
+    written: &[u8],
+    text: &str,
+    encoding: TextEncoding,
+    plan: &SaveBytes,
+) -> Option<OriginalBytes> {
     plan.plan_for(encoding)?;
-    let line_endings = SaveLineEndings::Uniform(LineEnding::Lf);
-    let body = super::codec::encode_with(text, encoding, &line_endings, plan).ok()?;
-    OriginalBytes::judge(&body, text, encoding)
+    OriginalBytes::judge(written, text, encoding)
 }
 
 /// 持っていたバイト列を読むと、ちょうど `line` になるか
@@ -1585,9 +1591,14 @@ mod tests {
                 "{encoding:?}"
             );
         }
-        assert_eq!(after_save(&file.text, TextEncoding::EucJp, &plan), None);
+        // 計画は Shift_JIS のもの。ほかの文字コードで書いたなら、書いたバイト列を見る前に「記録なし」と分かる
         assert_eq!(
-            after_save(&file.text, TextEncoding::ShiftJis, &plan).as_ref(),
+            after_save(&[], &file.text, TextEncoding::EucJp, &plan),
+            None
+        );
+        let written = encode_with(&file.text, TextEncoding::ShiftJis, &lf, &plan).unwrap();
+        assert_eq!(
+            after_save(&written, &file.text, TextEncoding::ShiftJis, &plan).as_ref(),
             original
         );
     }
@@ -1627,7 +1638,8 @@ mod tests {
             written,
             Ok([&[0x87, 0x90][..], b"\n", &[0xEE, 0xE0], b"\n"].concat())
         );
-        let after = after_save(edited, TextEncoding::ShiftJis, &plan);
+        let written = written.unwrap();
+        let after = after_save(&written, edited, TextEncoding::ShiftJis, &plan);
         assert_eq!(
             after.as_ref().map(OriginalBytes::counts),
             Some(KeptCounts {
@@ -1636,17 +1648,18 @@ mod tests {
                 codes: 2
             })
         );
-        let read = decode_as(written.unwrap(), TextEncoding::ShiftJis).unwrap();
+        let read = decode_as(written.as_slice(), TextEncoding::ShiftJis).unwrap();
         assert_eq!(after, read.original_bytes);
         // 変わる符号の字を全部書き換えた: 計画は符号の表だけになり、書いたものに記録はない
         let edited = "= \nabc\n";
         let plan = for_save(edited, TextEncoding::ShiftJis, original);
+        let written = encode_with(edited, TextEncoding::ShiftJis, &lf, &plan)
+            .map(std::borrow::Cow::into_owned);
+        assert_eq!(written, Ok(b"= \nabc\n".to_vec()));
         assert_eq!(
-            encode_with(edited, TextEncoding::ShiftJis, &lf, &plan)
-                .map(std::borrow::Cow::into_owned),
-            Ok(b"= \nabc\n".to_vec())
+            after_save(&written.unwrap(), edited, TextEncoding::ShiftJis, &plan),
+            None
         );
-        assert_eq!(after_save(edited, TextEncoding::ShiftJis, &plan), None);
     }
 
     /// 作り話のファイルをバイト列から作って確かめる性質（今ある往復のテストはテキストから作るので、標準でない符号を
@@ -1892,8 +1905,9 @@ mod tests {
                 let Ok(written) = encode_with(&text, encoding, &crlf, &plan) else {
                     return Ok(());
                 };
-                let read = decode_as(written.into_owned(), encoding).unwrap();
-                prop_assert_eq!(after_save(&text, encoding, &plan), read.original_bytes);
+                let written = written.into_owned();
+                let read = decode_as(written.as_slice(), encoding).unwrap();
+                prop_assert_eq!(after_save(&written, &text, encoding, &plan), read.original_bytes);
             }
 
             /// 同じ字の並びの行がどれも同じバイト列のファイルで、1 行だけ書き換えたら、ほかの行のバイト列は同じ

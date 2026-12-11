@@ -5,9 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use zz_core::app::document::DiskStamp;
-use zz_core::encoding::{
-    DecodedFile, EncodeError, FileMode, SaveBytes, SaveLineEndings, TextEncoding,
-};
+use zz_core::encoding::{DecodedFile, EncodeError, FileMode, TextEncoding};
 
 /// 読めなかった理由。文面は [`std::fmt::Display`]
 #[derive(Debug)]
@@ -122,22 +120,14 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
 
 /// 文字コード・改行コードを変えて保存する（UTF-8・LF ならテキストを写さずに書く）。
 /// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない
-pub fn save(
-    path: &Path,
-    text: &str,
-    encoding: TextEncoding,
-    line_endings: &SaveLineEndings,
-    bytes: &SaveBytes,
-) -> Result<(), SaveError> {
+pub fn save(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     let _span = crate::instrument::span("file.save");
     log::info!(
         "file.saved name={} bytes={}",
         crate::logger::file_value(path),
-        text.len()
+        bytes.len()
     );
-    let written = zz_core::encoding::encode_with(text, encoding, line_endings, bytes)
-        .map_err(SaveError::Encode)?;
-    std::fs::write(path, written).map_err(SaveError::Io)
+    std::fs::write(path, bytes).map_err(SaveError::Io)
 }
 
 /// 書き出しごとに違う一時ファイルの名前を作るための通し番号
@@ -282,14 +272,7 @@ mod tests {
         std::fs::write(&target, "old\n").unwrap();
         set_mode(&target, FileMode::from_bits(0o640)).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        save(
-            &link,
-            "new\n",
-            TextEncoding::Utf8,
-            &SaveLineEndings::Uniform(zz_core::encoding::LineEnding::Lf),
-            &SaveBytes::default(),
-        )
-        .unwrap();
+        save(&link, b"new\n").unwrap();
         assert!(
             std::fs::symlink_metadata(&link)
                 .unwrap()

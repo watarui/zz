@@ -24,7 +24,7 @@ use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
 use zz_core::app::setup::SetupChoice;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
-use zz_core::encoding::{DecodedFile, FileMode, SaveBytes, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 
 use crate::config_file::{ConfigFile, Loaded, WriteProblem};
@@ -48,14 +48,7 @@ pub trait Host: Send + Sync {
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError>;
 
     /// 文字コード・改行コードを変えて保存する（シンボリックリンクはリンク先に書き、アクセス権は変えない）
-    fn save_file(
-        &self,
-        path: &Path,
-        text: &str,
-        encoding: TextEncoding,
-        line_endings: &SaveLineEndings,
-        bytes: &SaveBytes,
-    ) -> Result<(), SaveError>;
+    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError>;
 
     /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
     /// `None`。読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
@@ -255,15 +248,8 @@ impl Host for Disk {
         crate::file::load_as(path, encoding)
     }
 
-    fn save_file(
-        &self,
-        path: &Path,
-        text: &str,
-        encoding: TextEncoding,
-        line_endings: &SaveLineEndings,
-        bytes: &SaveBytes,
-    ) -> Result<(), SaveError> {
-        crate::file::save(path, text, encoding, line_endings, bytes)
+    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+        crate::file::save(path, bytes)
     }
 
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp> {

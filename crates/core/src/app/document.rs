@@ -1060,11 +1060,18 @@ impl Document {
         original_bytes::for_save(text, self.encoding, self.original_bytes.as_ref())
     }
 
-    /// 保存した内容の符号の記録（[`DocumentEvent::Saved`] で渡す）。`text` と `saved` は、書いたテキストと、書くときに
-    /// 渡した計画（[`Self::save_bytes`]）
+    /// 保存した内容の符号の記録（[`DocumentEvent::Saved`] で渡す）。`written` はいまファイルに書いたバイト列そのまま、
+    /// `text` と `saved` は、書いたテキストと、書くときに渡した計画（[`Self::save_bytes`]）。
+    ///
+    /// 書いたバイト列を渡すので、保存で本文を符号化するのは 1 度きり（記録は「ディスクにあるものそのまま」になる）
     #[must_use]
-    pub fn after_save_bytes(&self, text: &str, saved: &SaveBytes) -> Option<OriginalBytes> {
-        original_bytes::after_save(text, self.encoding, saved)
+    pub fn after_save_bytes(
+        &self,
+        written: &[u8],
+        text: &str,
+        saved: &SaveBytes,
+    ) -> Option<OriginalBytes> {
+        original_bytes::after_save(written, text, self.encoding, saved)
     }
 
     /// セッションから戻したタブに、ファイルを読み直して作った符号の記録を渡す

@@ -20,7 +20,7 @@ use zz_core::app::document::{
 use zz_core::app::status_notice::{Severity, StatusNotices, TimerPlan};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::encoding::{
-    DecodedFile, EncodeError, SaveBytes, SaveLineEndings, TextEncoding, encode_with,
+    DecodedFile, EncodeError, OriginalBytes, SaveBytes, SaveLineEndings, TextEncoding, encode_with,
 };
 use zz_core::i18n::{Message, UiLanguage};
 use zz_core::key::{Key, KeyInput, Millis, Modifier};
@@ -124,8 +124,10 @@ struct Saving {
     written: String,
     line_endings: SaveLineEndings,
     encoding: TextEncoding,
-    /// 書くときに渡したバイト列の計画（書けたあとの記録を作るのに使う）
+    /// 書くときに渡したバイト列の計画（標準の符号に書き換えた字の数を、保存の知らせに添える）
     bytes: SaveBytes,
+    /// 書くバイト列から作った、次の「もと」の符号の記録（書けたら付帯情報に渡す。書けなければ捨てる）
+    original_bytes: Option<OriginalBytes>,
 }
 
 /// ターミナル版の状態
@@ -359,6 +361,8 @@ impl App {
         match encode_with(&written, encoding, &line_endings, &plan) {
             Ok(bytes) => {
                 let bytes = bytes.into_owned();
+                // 書くバイト列から次の「もと」の記録を作る（書いたあとに符号化し直さない）
+                let original_bytes = self.document.after_save_bytes(&bytes, &written, &plan);
                 self.saving = Some(Saving {
                     path: path.clone(),
                     then,
@@ -367,6 +371,7 @@ impl App {
                     line_endings,
                     encoding,
                     bytes: plan,
+                    original_bytes,
                 });
                 SaveStep::Write { path, bytes }
             }
@@ -650,9 +655,8 @@ impl App {
         let original_line_endings = self
             .document
             .after_save(&saving.written, &saving.line_endings);
-        let original_bytes = self
-            .document
-            .after_save_bytes(&saving.written, &saving.bytes);
+        // 記録は、書く前に「書くバイト列そのまま」から作ってある
+        let original_bytes = saving.original_bytes;
         let standardized = saving.bytes.standardized();
         let detected = self.languages.detect_path(&saving.path.to_string_lossy());
         let document_effects = self.document.handle(
@@ -832,7 +836,7 @@ fn settings(config: &AppConfig, document: &Document) -> Settings {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use zz_core::encoding::decode;
+    use zz_core::encoding::{KeptCounts, decode};
 
     use super::*;
 
@@ -1041,6 +1045,48 @@ mod tests {
             SaveStep::Skip(_) => None,
         };
         assert_eq!(written, Some(vec![0x87, 0x90, b'\n', b'b', b'c', b'\n']));
+    }
+
+    /// 保存したあとの記録は、**いま書いたバイト列そのまま**から作る（符号化し直さない）。だからもう 1 度保存しても、
+    /// 触っていない 1 行目は読んだときの符号（8790）で書く
+    #[test]
+    fn the_record_after_saving_comes_from_the_written_bytes() {
+        let mut app = opened_bytes(&[0x87, 0x90, b'\n', b'a', b'b', b'c', b'\n']);
+        typed(&mut app, "jx");
+        let SaveStep::Write { bytes, .. } =
+            app.save_plan(SaveForce::Guarded, AfterSave::Stay, Some(stamp(1)))
+        else {
+            unreachable!("書く段取りになる");
+        };
+        assert_eq!(bytes, vec![0x87, 0x90, b'\n', b'b', b'c', b'\n']);
+        app.handle(
+            Input::Saved {
+                disk: Some(stamp(2)),
+            },
+            Millis(2_000),
+        );
+        // 記録は、書いたバイト列を読み直して作ったものと同じ（ディスクにあるものそのまま）
+        let read = decode(&bytes).expect("読める");
+        assert_eq!(
+            app.document.kept_bytes(),
+            read.original_bytes.as_ref().map(OriginalBytes::counts)
+        );
+        assert_eq!(
+            app.document.kept_bytes(),
+            Some(KeptCounts {
+                lines: 0,
+                bytes: 0,
+                codes: 1
+            })
+        );
+        // もう 1 度書き換えて保存: 1 行目は触っていないので 8790 のまま
+        typed(&mut app, "x");
+        let SaveStep::Write { bytes, .. } =
+            app.save_plan(SaveForce::Guarded, AfterSave::Stay, Some(stamp(2)))
+        else {
+            unreachable!("書く段取りになる");
+        };
+        assert_eq!(bytes, vec![0x87, 0x90, b'\n', b'c', b'\n']);
     }
 
     /// 知らせは、出した時刻から決まった時間で消える（誤りは長め）

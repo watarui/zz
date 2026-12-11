@@ -277,9 +277,11 @@ proptest! {
                 for save_as in TextEncoding::ALL {
                     let plan = original_bytes::for_save(text, save_as, file.original_bytes.as_ref());
                     for line_endings in &line_endings {
-                        let _ = encode_with(text, save_as, line_endings, &plan);
+                        // 書いたバイト列から次の記録を作る（製品の保存と同じ順）
+                        if let Ok(written) = encode_with(text, save_as, line_endings, &plan) {
+                            let _ = original_bytes::after_save(&written, text, save_as, &plan);
+                        }
                     }
-                    let _ = original_bytes::after_save(text, save_as, &plan);
                 }
             }
         }

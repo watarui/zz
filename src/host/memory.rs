@@ -13,7 +13,7 @@ use zz_core::app::tabs::TabId;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::command::CommandId;
 use zz_core::config::edit::Edited;
-use zz_core::encoding::{DecodedFile, FileMode, SaveBytes, SaveLineEndings, TextEncoding};
+use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
@@ -679,23 +679,14 @@ impl Host for MemoryHost {
         zz_core::encoding::decode_as(&bytes, encoding).map_err(|_| LoadError::NotEncoding(encoding))
     }
 
-    fn save_file(
-        &self,
-        path: &Path,
-        text: &str,
-        encoding: TextEncoding,
-        line_endings: &SaveLineEndings,
-        bytes: &SaveBytes,
-    ) -> Result<(), SaveError> {
+    fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
         if lock(&self.unwritable).contains(path) {
             return Err(SaveError::Io(std::io::Error::from(
                 std::io::ErrorKind::PermissionDenied,
             )));
         }
-        let written = zz_core::encoding::encode_with(text, encoding, line_endings, bytes)
-            .map_err(SaveError::Encode)?;
         // シンボリックリンクは、リンク先に書く
-        self.write_bytes(&self.resolve(path), written.into_owned());
+        self.write_bytes(&self.resolve(path), bytes.to_vec());
         Ok(())
     }
 
