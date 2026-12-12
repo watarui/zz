@@ -386,6 +386,36 @@ fn save_as_does_not_check_and_follows_the_new_file(cx: &mut TestAppContext) {
     assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
+/// 名前を付けて保存のダイアログで選ぶ
+fn save_as_dialog(view: &Entity<DocumentView>, cx: &mut VisualTestContext, to: &str) {
+    cx.update(|window, cx| view.update(cx, |view, cx| view.save_as(window, cx)));
+    let to = std::path::PathBuf::from(to);
+    cx.simulate_new_path_selection(move |_| Some(to));
+    cx.run_until_parked();
+}
+
+/// 止めた保存のあと、名前を付けて保存のダイアログで今のファイルを選んでも（別の名前で指しても）、保存と同じく
+/// 書かずに止める（`:sav` で今のファイルを指したときと同じ）。別のファイルを選べば書く
+#[gpui_kit::test]
+fn the_save_as_dialog_on_its_own_file_stops_like_saving(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_then_changed_elsewhere(cx);
+    save(&view, cx);
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    show_other_notice(&view, cx);
+    save_as_dialog(&view, cx, "/w/a.txt");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    show_other_notice(&view, cx);
+    save_as_dialog(&view, cx, "/w/sub/../a.txt");
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
+    assert!(unsaved(&view, cx));
+
+    save_as_dialog(&view, cx, "/w/b.txt");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
+}
+
 // MARK: タブに戻ったとき
 
 /// 戻ったときに読み直した知らせ

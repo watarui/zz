@@ -1,6 +1,6 @@
 //! 保存と、名前を付けて保存。
 //!
-//! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`）を通すかは、付帯情報が 1 か所で決める
+//! 自分のファイルへの保存（保存・`:w`・`:wq`・`:wa`、名前を付けて保存で今のファイルを選んだとき）を通すかは、付帯情報が 1 か所で決める
 //! （[`Document::judge_save`](zz_core::app::document::Document::judge_save)）: 読み取り専用のタブは書かず、
 //! 読んだあと（保存したあと）にほかで書き換えられていたら書かずに止めて知らせる。押し切るのは、`!` を付けた
 //! `:w!` など（両方）と、パレットの「保存（ほかの変更を上書き）」（ほかの変更だけ）。
@@ -214,7 +214,8 @@ impl DocumentView {
         self.show_notice(&DocumentNotice::ChangedOnDisk(self.config.keymap));
     }
 
-    /// 保存先を尋ねて保存する。読み取り専用なら、このタブのファイルは選んでも書かない
+    /// 保存先を尋ねて保存する。このタブのファイルを選んだら、保存と同じく確かめる（読み取り専用なら書かず、
+    /// ほかで書き換えられていれば止める）
     pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_and_save(AfterSave::Stay, Overwrite::Guarded, window, cx);
     }
@@ -238,6 +239,12 @@ impl DocumentView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
+                // 今のファイル（別の名前で指していても）を選んだら、保存と同じ段取りで書く（ほかで書き換えられて
+                // いれば、書かずに止める。`:sav` で今のファイルを指したときと同じ）
+                if this.write_target(&path) == WriteTarget::OwnFile {
+                    this.save_then(after, overwrite, window, cx);
+                    return;
+                }
                 let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     if this.write_to(path, overwrite, window, cx) {
                         Self::after_save(after, cx);
