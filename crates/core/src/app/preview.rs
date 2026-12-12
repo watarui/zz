@@ -29,6 +29,7 @@
 
 pub mod blocks;
 pub mod jump;
+pub mod location;
 
 use std::borrow::Cow;
 

@@ -40,10 +40,10 @@ use gpui_kit::{
     Keystroke, KeystrokeEvent, ListOffset, ParentElement, Pixels, Rems, Render, Resource,
     ScrollEvent, SharedUri, StyleRefinement, Styled, Task, Window, canvas, div, px, rems,
 };
-use percent_encoding::percent_decode_str;
 use zz_core::app::document::DocumentEvent;
 use zz_core::app::find::FindEvent;
 use zz_core::app::preview::blocks::{BlockLines, MAX_COUNTED_BYTES, Spot};
+use zz_core::app::preview::location::{ImageLocation, locate_image, outside_scheme};
 use zz_core::app::preview::{PreviewEffect, PreviewKeys, Scroll, Step};
 use zz_core::i18n::Message;
 use zz_core::key::Reaction;
@@ -371,33 +371,23 @@ impl PreviewPane {
         }
     }
 
-    /// 画像の在りか: 相対パスはファイルのフォルダから探す。埋め込みの画像（`data:`）は中身を読む（読んだものは
-    /// `embedded` に覚えておく）。`http(s)` は読み込まない（読めない在りかにする）
+    /// 画像の在りか（どこから読むかは Core の [`locate_image`] が決める）。埋め込みの画像（`data:`）は中身を読む
+    /// （読んだものは `embedded` に覚えておく）。ネットの画像・探さない相対パス・読めない埋め込みの画像は、読めない
+    /// 在りかにする
     fn image_source(
         folder: Option<&Path>,
         embedded: &EmbeddedImages,
         shared: &SharedUri,
     ) -> ImageSource {
-        let uri: &str = shared.as_ref();
         let nowhere = || ImageSource::Resource(Resource::Path(Arc::from(Path::new(""))));
-        if is_web(uri) {
-            return nowhere();
-        }
-        if has_scheme(uri, "data:") {
-            return embedded
+        match locate_image(shared.as_ref(), folder) {
+            Some(ImageLocation::Path(path)) => {
+                ImageSource::Resource(Resource::Path(Arc::from(path)))
+            }
+            Some(ImageLocation::Embedded) => embedded
                 .get(shared)
-                .map_or_else(nowhere, ImageSource::Image);
-        }
-        // Markdown の在りかは URL の書き方なので、`%20` などは戻す
-        let decoded =
-            percent_decode_str(uri.strip_prefix("file://").unwrap_or(uri)).decode_utf8_lossy();
-        let path = Path::new(decoded.as_ref());
-        if path.is_absolute() {
-            return ImageSource::Resource(Resource::Path(Arc::from(path)));
-        }
-        match folder {
-            Some(folder) => ImageSource::Resource(Resource::Path(Arc::from(folder.join(path)))),
-            None => nowhere(),
+                .map_or_else(nowhere, ImageSource::Image),
+            Some(ImageLocation::Web) | None => nowhere(),
         }
     }
 
@@ -452,13 +442,6 @@ impl PreviewPane {
     }
 }
 
-/// `scheme`（小文字で `:` まで）で始まる在りかか（大文字小文字は問わない）
-fn has_scheme(uri: &str, scheme: &str) -> bool {
-    uri.trim_start()
-        .get(..scheme.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
-}
-
 /// 埋め込みの画像（`data:image/png;base64,…`）。画像でない・読めなければ `None`
 fn embedded_image(uri: &str) -> Option<Arc<Image>> {
     let data = DataUrl::process(uri.trim_start()).ok()?;
@@ -466,25 +449,6 @@ fn embedded_image(uri: &str) -> Option<Arc<Image>> {
     let format = ImageFormat::from_mime_type(&format!("{}/{}", mime.type_, mime.subtype))?;
     let (bytes, _) = data.decode_to_vec().ok()?;
     Some(Arc::new(Image::from_bytes(format, bytes)))
-}
-
-/// 外（ネット）の在りかか
-fn is_web(uri: &str) -> bool {
-    let lower = uri.trim_start().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")
-}
-
-/// OS に開いてもらうリンクなら、その scheme の名前（`http(s)` と `mailto:`）。ほかは `None`
-fn outside_scheme(url: &str) -> Option<&'static str> {
-    let lower = url.trim_start().to_ascii_lowercase();
-    [
-        ("http", "http://"),
-        ("https", "https://"),
-        ("mailto", "mailto:"),
-    ]
-    .into_iter()
-    .find(|(_, head)| lower.starts_with(head))
-    .map(|(scheme, _)| scheme)
 }
 
 /// プレビューのリンクを押した: `http(s)` と `mailto:` は OS に開いてもらい、ほかは何もしない。ログには scheme の
@@ -993,43 +957,24 @@ mod tests {
         PreviewPane::image_source(folder, &EmbeddedImages::default(), &SharedUri::from(uri))
     }
 
+    /// Core が決めた在りかを、GPUI の画像の在りかにする: ファイルはそのパス、ネットの画像と探さない相対パスは
+    /// 読めない在りか（空のパス）。どこから探すかの判断は Core（`app::preview::location`）のテストで確かめている
     #[test]
-    fn images_come_from_the_file_folder_and_never_from_the_web() {
+    fn image_locations_become_image_sources() {
         let folder = Path::new("/docs");
         let path = |source: ImageSource| match source {
             ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
             _ => None,
         };
-        let source = |uri| path(image_source(Some(folder), uri));
-        assert_eq!(source("img/a.png"), Some(PathBuf::from("/docs/img/a.png")));
-        assert_eq!(source("/abs/b.png"), Some(PathBuf::from("/abs/b.png")));
         assert_eq!(
-            source("file:///abs/c.png"),
-            Some(PathBuf::from("/abs/c.png"))
+            path(image_source(Some(folder), "my%20pics/a.png")),
+            Some(PathBuf::from("/docs/my pics/a.png"))
         );
-        for web in ["https://example.com/a.png", "HTTP://x/y.png", "//cdn/z.png"] {
-            assert_eq!(source(web), Some(PathBuf::new()), "{web}");
-        }
-        // 無題のタブでは、相対パスの画像は探さない
+        assert_eq!(
+            path(image_source(Some(folder), "https://example.com/a.png")),
+            Some(PathBuf::new())
+        );
         assert_eq!(path(image_source(None, "a.png")), Some(PathBuf::new()));
-    }
-
-    /// 在りかの `%20` などは戻してから探す
-    #[test]
-    fn percent_escapes_in_image_paths_are_decoded() {
-        let folder = Path::new("/docs");
-        let path = |uri| match image_source(Some(folder), uri) {
-            ImageSource::Resource(Resource::Path(path)) => Some(path.to_path_buf()),
-            _ => None,
-        };
-        assert_eq!(
-            path("my%20pics/%E7%94%BB%E5%83%8F.png"),
-            Some(PathBuf::from("/docs/my pics/画像.png"))
-        );
-        assert_eq!(
-            path("file:///a%20b/c.png"),
-            Some(PathBuf::from("/a b/c.png"))
-        );
     }
 
     /// 埋め込みの画像（`data:`）は、中身をそのまま読む。画像でなければ描かない
@@ -1073,16 +1018,5 @@ mod tests {
         assert_eq!(heading_weight(None), FontWeight::BOLD);
         assert_eq!(heading_weight(Some(FontWeight::SEMIBOLD)), FontWeight::BOLD);
         assert_eq!(heading_weight(Some(FontWeight::BLACK)), FontWeight::BLACK);
-    }
-
-    #[test]
-    fn only_web_and_mail_links_open_outside() {
-        assert_eq!(outside_scheme("https://example.com"), Some("https"));
-        assert_eq!(outside_scheme(" HTTP://example.com"), Some("http"));
-        assert_eq!(outside_scheme("mailto:someone@example.com"), Some("mailto"));
-        assert_eq!(outside_scheme("other.md"), None);
-        assert_eq!(outside_scheme("httpx://example.com"), None);
-        assert_eq!(outside_scheme("file:///etc/passwd"), None);
-        assert_eq!(outside_scheme("javascript:alert(1)"), None);
     }
 }

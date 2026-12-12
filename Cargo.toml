@@ -52,10 +52,8 @@ log = "0.4.35"
 tracing = { version = "0.1.44", default-features = false, features = ["log"] }
 # 外部コマンド（`:!` など）と git を取り消せる形で動かす・スレッドの間で値を渡す（GPUI も使っている版）
 smol = "2.0.2"
-# Markdown のプレビューの画像: 埋め込みの画像（`data:` の URL）を読み、パスの `%20` などを戻す（どちらも GPUI の
-# 依存にある版）
+# Markdown のプレビューの画像: 埋め込みの画像（`data:` の URL）を読む（GPUI の依存にある版）
 data-url = "0.3.2"
-percent-encoding = "2.3.2"
 # 動作確認の場面（scenes/*.toml）を読み書きする。`scene-player` の feature では場面を流し、ふつうのビルドでは
 # 入力の記録が、記録した入力を場面に畳んで書く
 zz-scene = { path = "crates/scene" }

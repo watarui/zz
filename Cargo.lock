@@ -9533,7 +9533,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "objc2-foundation 0.3.2",
- "percent-encoding",
  "proptest",
  "serde",
  "serde_json",
@@ -9551,6 +9550,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "markdown",
+ "percent-encoding",
  "proptest",
  "regex",
  "similar",
