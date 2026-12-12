@@ -15,8 +15,11 @@ pub struct Lines {
     pub marks: Vec<(char, usize)>,
 }
 
-/// 行範囲（`%` `.` `$` `10` `3,8` `'<,'>`）を読み、残りの文字列と一緒に返す。
+/// 行範囲（`%` `.` `$` `10` `3,8` `'<,'>` `2;+1`）を読み、残りの文字列と一緒に返す。
 /// 範囲がなければ `None` の範囲。不正なら `None`。最後の行を越える範囲もそのまま返す。
+///
+/// `,` の前後の省いた行番号は今の行（`:,+1d` は `:.,.+1d`）。`;` は、後ろの行番号を前の行番号の行から数え、
+/// 後ろを省いたら前の行番号の行（`:3;+1d` は 3〜4 行目、`:3;d` は 3 行目）。どれも Neovim と同じ
 pub(super) fn parse_range<'a>(
     input: &'a str,
     lines: &Lines,
@@ -24,12 +27,22 @@ pub(super) fn parse_range<'a>(
     if let Some(rest) = input.strip_prefix('%') {
         return Some((Some(0..lines.last + 1), rest));
     }
-    let Some((first, rest)) = address(input, lines) else {
-        return Some((None, input));
+    let current = Some(lines.current + 1);
+    let (first, rest) = match address(input, lines) {
+        Some(found) => found,
+        None if input.starts_with([',', ';']) => (current, input),
+        None => return Some((None, input)),
     };
-    let (last, rest) = match rest.strip_prefix(',') {
-        Some(after) => address(after, lines)?,
-        None => (first, rest),
+    let (last, rest) = if let Some(after) = rest.strip_prefix(',') {
+        address(after, lines).unwrap_or((current, after))
+    } else if let Some(after) = rest.strip_prefix(';') {
+        let from_first = Lines {
+            current: first?.saturating_sub(1),
+            ..lines.clone()
+        };
+        address(after, &from_first).unwrap_or((first, after))
+    } else {
+        (first, rest)
     };
     // 0 行目（`:0` `:-` を先頭の行で）は先頭の行（Vim と同じ）
     let (first, last) = (first?.saturating_sub(1), last?.saturating_sub(1));

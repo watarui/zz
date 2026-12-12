@@ -38,6 +38,22 @@ fn parses_relative_addresses() {
     assert_eq!(parse("-9d"), None, "先頭より前");
 }
 
+/// `,` の前後の省いた行番号は今の行。`;` の後ろは前の行番号の行から数え、省いたら前の行番号の行（Neovim と同じ）
+#[test]
+fn parses_ranges_with_an_omitted_address() {
+    let parse = |input| ExCommand::parse(input, &lines(4, 9)).ok();
+    assert_eq!(parse(",+1d"), Some(ExCommand::Delete(4..6)));
+    assert_eq!(parse(",d"), Some(ExCommand::Delete(4..5)));
+    assert_eq!(parse(",$d"), Some(ExCommand::Delete(4..10)));
+    assert_eq!(parse("2,d"), Some(ExCommand::Delete(1..5)));
+    assert_eq!(parse(",2d"), Some(ExCommand::Delete(1..5)), "逆順でもよい");
+    assert_eq!(parse(";+1d"), Some(ExCommand::Delete(4..6)));
+    assert_eq!(parse("2;+1d"), Some(ExCommand::Delete(1..3)));
+    assert_eq!(parse("2,+1d"), Some(ExCommand::Delete(1..6)));
+    assert_eq!(parse("3;d"), Some(ExCommand::Delete(2..3)));
+    assert_eq!(parse("'a;+1d"), None, "ない印なら読まない");
+}
+
 /// 最後の行を越える範囲は E16。行番号だけなら最後の行へ動く。読めないものは別の誤り
 #[test]
 fn ranges_beyond_the_last_line_are_invalid_except_for_goto() {
