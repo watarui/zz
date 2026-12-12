@@ -12,6 +12,7 @@
 //! 語の切れ目が見えないように）。改行の記号は行末（項目の外）なので、そのまま描く。
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::input::{
@@ -377,7 +378,7 @@ impl InvisibleMarks {
         &self,
         editor: &Entity<EditorState>,
         config: &InvisiblesConfig,
-        masks: Option<RecordLayout>,
+        masks: Option<Rc<RecordLayout>>,
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
@@ -414,7 +415,7 @@ impl InvisibleMarks {
         Some(
             canvas(
                 move |_, _, cx| {
-                    let cells = shown_blank_cells(state.read(cx), &blanks, space, masks.as_ref());
+                    let cells = shown_blank_cells(state.read(cx), &blanks, space, masks.as_deref());
                     #[cfg(test)]
                     drawn.replace(cells.clone().unwrap_or_default());
                     cells

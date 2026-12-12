@@ -93,6 +93,7 @@ pub use vim_input::UserKeys;
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::{
@@ -966,6 +967,10 @@ impl DocumentView {
             // プレビューなら、本文の場所にプレビューを出す（エディタはプレビューの下に隠して描く）
             Body::Preview(_) => (None, self.render_preview(editor, cx), Vec::new()),
             Body::Text | Body::DiffListing(_) => {
+                // 伏せているレコードの形は、スペースとタブの記号と伏せる重ね描きの両方が要る（描くたびに 1 回だけ写す）
+                let masking = records::masking_layout(&self.document)
+                    .cloned()
+                    .map(Rc::new);
                 let overlays = [
                     Some(Self::watch_layout(cx)),
                     self.watch_change_mark_presses(cx),
@@ -981,16 +986,12 @@ impl DocumentView {
                     self.invisibles.render_blank_marks(
                         &self.editor,
                         &self.config.invisibles,
-                        records::masking_layout(&self.document).cloned(),
+                        masking.clone(),
                         window,
                         cx,
                     ),
-                    self.records.render_masks(
-                        &self.document,
-                        self.applied.fade_is_plugged(),
-                        window,
-                        cx,
-                    ),
+                    self.records
+                        .render_masks(masking, self.applied.fade_is_plugged(), window, cx),
                     self.render_selection_corners(window, cx),
                     placed_cursors::render(self.active_vim(), &self.editor, window, cx),
                     self.render_cursor(window, cx),

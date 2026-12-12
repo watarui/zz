@@ -299,8 +299,11 @@ fn placed(
 fn draws_masks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         let view = view.read(cx);
+        let masking = super::super::records::masking_layout(&view.document)
+            .cloned()
+            .map(Rc::new);
         view.records
-            .render_masks(&view.document, view.applied.fade_is_plugged(), window, cx)
+            .render_masks(masking, view.applied.fade_is_plugged(), window, cx)
             .is_some()
     })
 }
@@ -1492,17 +1495,24 @@ fn turning_change_marks_on_raises_the_length_marks(cx: &mut TestAppContext) {
     assert_eq!(raised(&view, cx), 2);
 }
 
-/// 長さの印は赤紫で、配色の明るい・暗いに付いてくる（範囲はそのまま）
+/// 長さの印は赤紫で、配色の明るい・暗いに付いてくる（範囲はそのまま）。色が変わったときだけ印を出し直し、
+/// 同じ外観を当て直しても出し直さない
 #[gpui_kit::test]
 fn length_marks_follow_the_appearance(cx: &mut TestAppContext) {
     let (view, cx) = open_records(cx, |_| {});
     keys(cx, "x");
     wait_for_check(cx);
     let color = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.records.color());
+    let recolored =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.records.recolored());
     apply_appearance(Appearance::Light, cx);
     assert_eq!(color(cx), misfit_color(false));
+    let before = recolored(cx);
     apply_appearance(Appearance::Dark, cx);
     assert_eq!(color(cx), misfit_color(true));
+    assert_eq!(recolored(cx), before + 1);
+    apply_appearance(Appearance::Dark, cx);
+    assert_eq!(recolored(cx), before + 1);
     assert_eq!(length_marks(&view, cx), [0..12]);
 }
 

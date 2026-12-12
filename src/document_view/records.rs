@@ -23,6 +23,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{GutterDecoration, GutterDecorationCollection, Rope, RopeExt as _};
@@ -301,6 +302,9 @@ pub(super) struct RecordsView {
     /// 長さの印を上に出し直した回数（テストで見る）
     #[cfg(test)]
     raised: usize,
+    /// 長さの印を新しい色で出し直した回数（テストで見る。上流の印の collection からは色を読めないため）
+    #[cfg(test)]
+    recolored: usize,
     /// 最後にバーを描いたときのカーソル（描いているカーソルを渡されたかを、テストで見る）
     #[cfg(test)]
     drawn_cursor: std::cell::Cell<Option<usize>>,
@@ -334,6 +338,8 @@ impl RecordsView {
             mark_color: mark_color(cx),
             #[cfg(test)]
             raised: 0,
+            #[cfg(test)]
+            recolored: 0,
             #[cfg(test)]
             drawn_cursor: std::cell::Cell::new(None),
             #[cfg(test)]
@@ -429,6 +435,10 @@ impl RecordsView {
         }
         if let Watching::On { strip, .. } = &self.state {
             strip.set(length_marks(strip.get_ranges(cx), color), cx);
+            #[cfg(test)]
+            {
+                self.recolored += 1;
+            }
         }
     }
 
@@ -541,6 +551,12 @@ impl RecordsView {
     #[cfg(test)]
     pub(super) const fn color(&self) -> Hsla {
         self.mark_color
+    }
+
+    /// 長さの印を新しい色で出し直した回数（テストで確かめる）
+    #[cfg(test)]
+    pub(super) const fn recolored(&self) -> usize {
+        self.recolored
     }
 
     /// `cursor` の項目の案内（見張っていなければ `None`）。読むのはカーソルの行だけ。`masking` はタブの項目の伏せ字
@@ -670,16 +686,17 @@ impl RecordsView {
     }
 
     /// 伏せているタブで、伏せている所に重ねて描くもの（伏せていなければ `None`）。セルには `●` を並べ（字は
-    /// ハイライタが消している）、帯は本文の背景の色で塗ってから `●` を並べる。`fade_is_plugged` は、字を消す
-    /// ハイライタを差し込むよう頼んであるか（偽なら本文の全部を帯にする）
+    /// ハイライタが消している）、帯は本文の背景の色で塗ってから `●` を並べる。`masking` は伏せているレコードの形
+    /// （[`masking_layout`]）、`fade_is_plugged` は、字を消すハイライタを差し込むよう頼んであるか（偽なら本文の
+    /// 全部を帯にする）
     pub(super) fn render_masks(
         &self,
-        document: &Document,
+        masking: Option<Rc<RecordLayout>>,
         fade_is_plugged: bool,
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let layout = masking_layout(document)?.clone();
+        let layout = masking?;
         let color = cx.theme().muted_foreground;
         let background = editor_background(cx);
         let bullet = shape(window, MASK_GLYPH, color, cx);
