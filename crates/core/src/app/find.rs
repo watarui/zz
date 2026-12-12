@@ -23,7 +23,9 @@ use std::ops::Range;
 use crate::i18n::Message;
 
 use crate::pattern::match_marks::{self, MatchMark};
-use crate::pattern::{CaseSensitivity, Direction, OVERHANG, Pattern, PatternError, PatternKind};
+use crate::pattern::{
+    CaseSensitivity, Direction, EmptyMatches, OVERHANG, Pattern, PatternError, PatternKind,
+};
 use crate::text::{Patched, TextSource, floor_char_boundary, previous_char};
 use crate::user_text::UserText;
 
@@ -586,8 +588,9 @@ impl FindBar {
         found.map(|found| self.select(found)).into_iter().collect()
     }
 
-    /// すべて置換する（1 回の編集なので、元に戻すのも 1 回）。置き換えるのは最初の一致の頭から最後の一致の
-    /// 終わりまで（[`Pattern::replace_span`]）。
+    /// すべて置換する（1 回の編集なので、元に戻すのも 1 回）。置き換えるのは数えた一致（空でない一致。
+    /// [`EmptyMatches::Skipped`]）だけで、最初の一致の頭から最後の一致の終わりまでを 1 回で置き換える
+    /// （[`Pattern::replace_span`]）。
     /// カーソルは、最後に置き換えた所の行の最初の空白でない文字へ（Neovim の `:%s` と同じ。置換文字列に改行が
     /// あれば、その後ろの行。[`crate::vim::first_non_blank_at`]。置き換えたあとのテキストは写さずに [`Patched`] で読む）。
     /// 置き換えるものがなければ知らせるだけ（読めない正規表現なら [`FindEffect::Beep`]、一致がなければ
@@ -597,7 +600,11 @@ impl FindBar {
             return vec![FindEffect::Beep];
         }
         let span = self.searchable().and_then(|query| {
-            query.replace_span(&text.whole(), &query.replacement(&self.replacement))
+            query.replace_span(
+                &text.whole(),
+                &query.replacement(&self.replacement),
+                EmptyMatches::Skipped,
+            )
         });
         let Some(span) = span else {
             return vec![FindEffect::Notify(FindNotice::NotFound)];
@@ -1107,6 +1114,32 @@ mod tests {
             [FindEffect::Notify(FindNotice::NotFound)]
         );
         assert!(FindNotice::NotFound.is_error());
+    }
+
+    /// すべて置換は、数えた一致（空でない一致）だけを置き換える。一致の数と置き換えた数がそろう
+    #[test]
+    fn replace_all_replaces_only_the_counted_matches() {
+        let mut h = Harness::new("baaac");
+        h.send(FindEvent::ToggleRegex);
+        h.send(FindEvent::PatternChanged("a*".into()));
+        h.send(FindEvent::ReplacementChanged("X".into()));
+        assert_eq!(
+            h.send(FindEvent::ReplaceAll),
+            [
+                FindEffect::Replace {
+                    range: 1..4,
+                    text: "X".into()
+                },
+                FindEffect::Select(0..0),
+                FindEffect::Notify(FindNotice::Replaced(1)),
+            ]
+        );
+        // 空にだけ一致するパターンは、置き換えるものがない
+        h.send(FindEvent::PatternChanged("^".into()));
+        assert_eq!(
+            h.send(FindEvent::ReplaceAll),
+            [FindEffect::Notify(FindNotice::NotFound)]
+        );
     }
 
     /// すべて置換は、最初の一致の頭から最後の一致の終わりまでを 1 回で置き換える（前後の文字は置き換えない）

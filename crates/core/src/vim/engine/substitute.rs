@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::pattern::{Pattern, Replacement};
+use crate::pattern::{EmptyMatches, Pattern, Replacement};
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
 use crate::vim::ex::{Occurrences, Substitute, expand_previous_replacement, replacement_from_vim};
@@ -20,7 +20,7 @@ fn substitute_line(
 ) -> Option<(String, usize)> {
     match occurrences {
         Occurrences::All => {
-            let result = query.replace_all(content, replacement);
+            let result = query.replace_all(content, replacement, EmptyMatches::LikeVim);
             (result.count > 0).then_some((result.text, result.count))
         }
         Occurrences::First => query

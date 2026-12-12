@@ -154,6 +154,18 @@ pub struct Replaced {
     pub replaced_range: Range<usize>,
 }
 
+/// すべて置き換えるとき（[`Pattern::replace_all`] [`Pattern::replace_span`]）の、空の一致の扱い
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyMatches {
+    /// 空の一致は置き換えない。置き換えるのは [`Pattern::matches`] で数える一致と同じ所だけ（検索バーのすべて置換）
+    Skipped,
+    /// Vim の `:s///g` と同じ規則で、空の一致も置き換える（テキストは改行を含まない 1 行とみなす）。
+    /// 空でない一致のすぐ後ろの空の一致は飛ばす。一致のあと（飛ばしたあとも）で行末に着いたら、行末の空の一致は
+    /// 置き換えない。`a*` で `baaac` を `X` に置き換えると `XbXc`、`x*` で `abc` を `-` に置き換えると `-a-b-c`。
+    /// 空の行と、行末にしか一致しない `$` は置き換える
+    LikeVim,
+}
+
 /// [`Pattern::replace_all`] の結果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplaceAllResult {
@@ -415,14 +427,15 @@ impl Pattern {
         Some(replacement.expand(&captures))
     }
 
-    /// 一致する箇所をすべて置き換える（空の一致も置き換える）。
-    ///
-    /// 空の一致の扱い: 空でない一致のすぐ後ろの空の一致も置き換える
-    /// （`a*` で `baaac` を `X` に置き換えると `XbXXcX`）。`regex` crate の `replace_all` は
-    /// この空の一致を飛ばす（`XbXcX`）ので使わない。
+    /// 一致する箇所をすべて置き換える（空の一致の扱いは `empty`）
     #[must_use]
-    pub fn replace_all(&self, text: &str, replacement: &Replacement) -> ReplaceAllResult {
-        let Some(span) = self.replace_span(text, replacement) else {
+    pub fn replace_all(
+        &self,
+        text: &str,
+        replacement: &Replacement,
+        empty: EmptyMatches,
+    ) -> ReplaceAllResult {
+        let Some(span) = self.replace_span(text, replacement, empty) else {
             return ReplaceAllResult {
                 text: text.to_string(),
                 count: 0,
@@ -441,11 +454,21 @@ impl Pattern {
     }
 
     /// [`Self::replace_all`] と同じ置き換えを、最初の一致の頭から最後の一致の終わりまでの 1 か所の置き換えにする
-    /// （テキスト全体は作らない。一致が一部にしかなければ、置き換える所も狭い）。一致がなければ `None`
+    /// （テキスト全体は作らない。一致が一部にしかなければ、置き換える所も狭い）。置き換える一致がなければ `None`
     #[must_use]
-    pub fn replace_span(&self, text: &str, replacement: &Replacement) -> Option<SpanReplaced> {
+    pub fn replace_span(
+        &self,
+        text: &str,
+        replacement: &Replacement,
+        empty: EmptyMatches,
+    ) -> Option<SpanReplaced> {
         let regex = self.regex.as_ref()?;
-        let mut found = all_captures(regex, text);
+        let mut found: Box<dyn Iterator<Item = (Range<usize>, Captures<'_>)>> = match empty {
+            EmptyMatches::Skipped => {
+                Box::new(all_captures(regex, text).filter(|(whole, _)| !whole.is_empty()))
+            }
+            EmptyMatches::LikeVim => Box::new(vim_captures(regex, text)),
+        };
         let (first, captures) = found.next()?;
         let mut replaced = replacement.expand(&captures);
         // `copied`: 元のテキストをどこまで写したか
@@ -481,8 +504,40 @@ fn line_start(text: &str, offset: usize) -> usize {
     text[..end].rfind('\n').map_or(0, |newline| newline + 1)
 }
 
+/// 1 行の一致を、Vim の `:s///g` と同じ規則で順に返す（[`EmptyMatches::LikeVim`]）。
+///
+/// 一致のあとは、その終わりから探す。そこで空に一致したら（前の一致の終わりと同じ所）、1 文字進めて探し直す。
+/// 一致のあと・進めたあとで行末に着いたら終わる（Neovim の `do_sub` の `prev_matchcol` と `lastone` と同じ）
+fn vim_captures<'t>(
+    regex: &Regex,
+    text: &'t str,
+) -> impl Iterator<Item = (Range<usize>, Captures<'t>)> {
+    // `from`: 次に探し始める所（終わったら `None`）。`previous_end`: 前の一致の終わり
+    let mut from = Some(0);
+    let mut previous_end = None;
+    std::iter::from_fn(move || {
+        loop {
+            let at = from?;
+            let captures = regex.captures_at(text, at)?;
+            let whole = captures.get(0)?.range();
+            if whole.is_empty() && whole.start == at && previous_end == Some(at) {
+                // 前の一致のすぐ後ろの空の一致は飛ばす。進めた先が行末なら終わり
+                from = text[at..]
+                    .chars()
+                    .next()
+                    .map(|next| at + next.len_utf8())
+                    .filter(|&next| next < text.len());
+                continue;
+            }
+            previous_end = Some(whole.end);
+            from = (whole.end < text.len()).then_some(whole.end);
+            return Some((whole, captures));
+        }
+    })
+}
+
 /// 一致を順に返す: 空の一致のあとは 1 文字進めて探し、空でない一致のあとはその末尾から探す
-/// （末尾での空の一致も返す）。
+/// （末尾での空の一致も返す）。空でないものだけを取り出すと、[`Pattern::matches`] の一致と同じ
 fn all_captures<'t>(
     regex: &Regex,
     text: &'t str,
@@ -520,8 +575,14 @@ mod tests {
         Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Insensitive).unwrap()
     }
 
+    /// 検索バーと同じく、空の一致は置き換えない
     fn replace_all(query: &Pattern, replacement: &str, text: &str) -> ReplaceAllResult {
-        query.replace_all(text, &query.replacement(replacement))
+        query.replace_all(text, &query.replacement(replacement), EmptyMatches::Skipped)
+    }
+
+    /// Vim の `:s///g` と同じ規則で、1 行を置き換えた結果
+    fn substitute(query: &Pattern, replacement: &str, line: &str) -> ReplaceAllResult {
+        query.replace_all(line, &query.replacement(replacement), EmptyMatches::LikeVim)
     }
 
     fn replace_at(
@@ -703,8 +764,9 @@ mod tests {
     #[test]
     fn replace_span_covers_the_first_to_the_last_match() {
         let query = literal("ab");
+        let skipped = EmptyMatches::Skipped;
         assert_eq!(
-            query.replace_span("x ab y ab z", &query.replacement("cd")),
+            query.replace_span("x ab y ab z", &query.replacement("cd"), skipped),
             Some(SpanReplaced {
                 range: 2..9,
                 text: "cd y cd".into(),
@@ -712,16 +774,35 @@ mod tests {
                 last_replaced: 7..9,
             })
         );
-        assert_eq!(query.replace_span("x", &query.replacement("cd")), None);
+        assert_eq!(
+            query.replace_span("x", &query.replacement("cd"), skipped),
+            None
+        );
+        // 検索バーと同じく空の一致を置き換えないなら、数える一致（`aaa`）だけ
         let empty = regex("a*");
         assert_eq!(
-            empty.replace_span("baaac", &empty.replacement("X")),
+            empty.replace_span("baaac", &empty.replacement("X"), skipped),
             Some(SpanReplaced {
-                range: 0..5,
-                text: "XbXXcX".into(),
-                count: 4,
-                last_replaced: 5..6,
+                range: 1..4,
+                text: "X".into(),
+                count: 1,
+                last_replaced: 1..2,
             })
+        );
+        // Vim の `:s` と同じ規則なら、頭の空の一致から
+        assert_eq!(
+            empty.replace_span("baaac", &empty.replacement("X"), EmptyMatches::LikeVim),
+            Some(SpanReplaced {
+                range: 0..4,
+                text: "XbX".into(),
+                count: 2,
+                last_replaced: 2..3,
+            })
+        );
+        // 空にだけ一致するパターンは、検索バーの規則では置き換えるものがない
+        assert_eq!(
+            regex("^").replace_span("ab", &query.replacement("x"), skipped),
+            None
         );
     }
 
@@ -817,21 +898,58 @@ mod tests {
         );
     }
 
+    /// 検索バーの規則では、空の一致を置き換えない（置き換えた数は、数える一致の数と同じ）
     #[test]
-    fn empty_match_replaced_right_after_nonempty_match() {
+    fn empty_matches_are_not_replaced_in_the_find_bar() {
         let query = regex("a*");
         assert_eq!(
             replace_all(&query, "X", "baaac"),
             ReplaceAllResult {
-                text: "XbXXcX".to_string(),
-                count: 4,
-                // 末尾の空の一致
-                last_replaced: Some(5..6),
+                text: "bXc".to_string(),
+                count: 1,
+                last_replaced: Some(1..2),
             }
         );
-        assert_eq!(replace_all(&regex("x*"), "-", "あい").text, "-あ-い-");
-        // 検索では空の一致を除く
         assert_eq!(query.find_all("baaac"), [1..4]);
+        assert_eq!(replace_all(&regex("x*"), "-", "あい").count, 0);
+        assert_eq!(replace_all(&regex("x*"), "-", "あい").text, "あい");
+    }
+
+    /// Vim の `:s` の規則では、空の一致を Neovim 0.13 と同じく置き換える（期待値は `nvim --clean --headless` で
+    /// 確かめた）
+    #[test]
+    fn empty_matches_are_replaced_as_vim_substitute_does() {
+        assert_eq!(
+            substitute(&regex("a*"), "X", "baaac"),
+            ReplaceAllResult {
+                text: "XbXc".to_string(),
+                count: 2,
+                last_replaced: Some(2..3),
+            }
+        );
+        // （パターン, 行, 置き換えた行）。置換文字列はどれも `-`
+        let cases = [
+            ("a*", "baaacaa", "-b-c-"),
+            ("a*", "aaa", "-"),
+            ("a*", "", "-"),
+            ("x*", "abc", "-a-b-c"),
+            ("x*", "あい", "-あ-い"),
+            (",*", "a,b", "-a-b"),
+            ("b*", "abba", "-a-a"),
+            ("X?", "aXbX", "-a-b-"),
+            ("$", "abc", "abc-"),
+            ("^", "abc", "-abc"),
+            ("a", "banana", "b-n-n-"),
+        ];
+        for (pattern, line, expected) in cases {
+            let query =
+                Pattern::new(pattern, PatternKind::Regex, CaseSensitivity::Sensitive).unwrap();
+            assert_eq!(
+                substitute(&query, "-", line).text,
+                expected,
+                "{pattern:?} {line:?}"
+            );
+        }
     }
 
     #[test]
@@ -912,10 +1030,14 @@ mod tests {
             #[test]
             fn replace_round_trip_restores_text(pattern in PATTERN, text in TEXT) {
                 let query = sensitive(&pattern);
-                let forward = query.replace_all(&text, &query.replacement(MARKER));
+                let forward = query.replace_all(&text, &query.replacement(MARKER), EmptyMatches::Skipped);
                 prop_assert_eq!(forward.count, query.find_all(&text).len());
                 let marker = sensitive(MARKER);
-                let back = marker.replace_all(&forward.text, &marker.replacement(&pattern));
+                let back = marker.replace_all(
+                    &forward.text,
+                    &marker.replacement(&pattern),
+                    EmptyMatches::Skipped,
+                );
                 prop_assert_eq!(back.count, forward.count);
                 prop_assert_eq!(back.text, text);
             }
@@ -923,7 +1045,7 @@ mod tests {
             /// 最後に置き換えた部分は置換文字列そのもので、その後ろは最後の一致の後ろと同じ（置き換えがあるときだけある）
             #[test]
             fn the_last_replaced_range_holds_the_replacement(query in any_query(), text in TEXT) {
-                let result = query.replace_all(&text, &query.replacement(MARKER));
+                let result = query.replace_all(&text, &query.replacement(MARKER), EmptyMatches::Skipped);
                 let last_match = query.find_all(&text).last().cloned();
                 prop_assert_eq!(result.last_replaced.is_some(), last_match.is_some());
                 if let (Some(replaced), Some(found)) = (result.last_replaced, last_match) {
@@ -940,8 +1062,10 @@ mod tests {
                 else {
                     return Ok(());
                 };
-                let result = query.replace_all(&text, &query.replacement("$0"));
-                prop_assert_eq!(result.text, text);
+                for empty in [EmptyMatches::Skipped, EmptyMatches::LikeVim] {
+                    let result = query.replace_all(&text, &query.replacement("$0"), empty);
+                    prop_assert_eq!(&result.text, &text);
+                }
             }
 
             /// 次の一致は、頭から順に集めた一致のうち、前へは探し始めた所以降で始まる最初のもの（なければ回り込んで
@@ -979,12 +1103,12 @@ mod tests {
                 prop_assert_eq!(query.matches_from(&text, 0).collect::<Vec<_>>(), query.find_all(&text));
             }
 
-            /// 1 か所の置き換え（とすべて置換）は、集めた一致を 1 つずつ後ろから `expand_at` で置き換えた素朴な結果と
-            /// 同じ（置き換える範囲・数・最後に置き換えた所も）。空の一致を含むパターンは、集めた一致に空の一致が
-            /// 入らないので除く（空にならないパターンだけ作る）
+            /// 検索バーの規則（空の一致は置き換えない）の 1 か所の置き換え（とすべて置換）は、集めた一致を 1 つずつ
+            /// 後ろから `expand_at` で置き換えた素朴な結果と同じ（置き換える範囲・数・最後に置き換えた所も）。集めた
+            /// 一致にも空の一致は入らないので、空にも一致するパターン（`a*`）も作る
             #[test]
             fn replacing_the_span_equals_replacing_each_match_from_the_back(
-                pattern in "[ab.]{1,3}\\+?[ab]{0,2}",
+                pattern in "[ab.]{1,3}[+*]?[ab]{0,2}",
                 text in TEXT,
             ) {
                 let Ok(query) = Pattern::new(&pattern, PatternKind::Regex, CaseSensitivity::Insensitive)
@@ -1002,10 +1126,10 @@ mod tests {
                     expected.replace_range(range.clone(), &piece);
                     inserted.push(piece.len());
                 }
-                let all = query.replace_all(&text, &replacement);
+                let all = query.replace_all(&text, &replacement, EmptyMatches::Skipped);
                 prop_assert_eq!(&all.text, &expected);
                 prop_assert_eq!(all.count, matches.len());
-                let span = query.replace_span(&text, &replacement);
+                let span = query.replace_span(&text, &replacement, EmptyMatches::Skipped);
                 let (Some(first), Some(last), Some(span)) = (matches.first(), matches.last(), span) else {
                     prop_assert!(matches.is_empty());
                     return Ok(());

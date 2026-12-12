@@ -3502,6 +3502,34 @@ fn percent_is_compared_with_the_builtin_percent() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// 空にも一致するパターンの `:s`（空の一致を Neovim 0.13 と同じ規則で置き換える）。パターンは、Vim と Rust の
+/// regex で同じ意味になるものだけ。Neovim があるときだけ
+#[test]
+fn substitute_with_empty_matches_is_compared_with_neovim() {
+    let Some(dir) = nvim_temp_dir("empty-matches") else {
+        return;
+    };
+    let found = differences(
+        &[
+            ("|baaac", ":s/a*/X/g<CR>"),
+            ("|baaacaa", ":s/a*/X/g<CR>"),
+            ("|aaa", ":s/a*/X/g<CR>"),
+            ("|abc", ":s/x*/-/g<CR>"),
+            ("|あい", ":s/x*/-/g<CR>"),
+            ("|a,b", ":s/,*/-/g<CR>"),
+            ("|abba", ":s/b*/X/g<CR>"),
+            ("|abc", ":s/$/X/g<CR>"),
+            ("|abc", ":s/^/X/g<CR>"),
+            ("|baaac", ":s/a*/X/<CR>"),
+            ("|ab\n\ncd", ":%s/x*/-/g<CR>"),
+            ("a\n|foo bar", ":%s/o*/-/g<CR>u"),
+        ],
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// ジャンプリスト（`Ctrl-O` `Ctrl-I`）と、飛ぶ前の位置 `''` との関わり。Neovim があるときだけ
 #[test]
 fn jumps_are_compared_with_neovim() {

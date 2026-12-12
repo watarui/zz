@@ -919,6 +919,37 @@ mod ex_command {
         assert_eq!(vim.text.as_str(), "a-b");
     }
 
+    /// 空にも一致するパターンの `:s` は、空の一致を Neovim 0.13 と同じ規則で置き換える（期待値は
+    /// `nvim --clean --headless` で確かめた）。空でない一致のすぐ後ろの空の一致は飛ばす。一致のあとで行末に着いたら、
+    /// 行末の空の一致は置き換えない（空の行と、行末にしか一致しない `$` は置き換える）
+    #[test]
+    fn substitute_replaces_empty_matches_as_neovim_does() {
+        let substitute = |marked: &str, command: &str| {
+            let mut vim = Harness::new(marked);
+            vim.keys(":");
+            vim.command_line(command);
+            vim.text.as_str().to_string()
+        };
+        assert_eq!(substitute("|baaac", "s/a*/X/g"), "XbXc");
+        assert_eq!(substitute("|baaacaa", "s/a*/X/g"), "XbXcX");
+        assert_eq!(substitute("|aaa", "s/a*/X/g"), "X");
+        assert_eq!(substitute("|abc", "s/x*/-/g"), "-a-b-c");
+        assert_eq!(substitute("|あい", "s/x*/-/g"), "-あ-い");
+        assert_eq!(substitute("|a,b", "s/,*/-/g"), "-a-b");
+        assert_eq!(substitute("|abba", "s/b*/X/g"), "XaXa");
+        assert_eq!(substitute("|aXbX", "s/X?/-/g"), "-a-b-");
+        assert_eq!(substitute("|abc", "s/$/X/g"), "abcX");
+        assert_eq!(substitute("|abc", "s/^/X/g"), "Xabc");
+        assert_eq!(substitute("|", "s/a*/X/g"), "X");
+        // `g` がなければ、行の最初の一致だけ（空でも）
+        assert_eq!(substitute("|baaac", "s/a*/X/"), "Xbaaac");
+        let mut vim = Harness::new("|ab\n\ncd");
+        vim.keys(":");
+        vim.command_line("%s/x*/-/g");
+        assert_eq!(vim.text.as_str(), "-a-b\n-\n-c-d");
+        assert_eq!(vim.messages, vec!["5 substitutions on 3 lines"]);
+    }
+
     #[test]
     fn substitute_without_match() {
         let mut vim = Harness::new("|abc");

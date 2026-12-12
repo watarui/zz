@@ -95,7 +95,12 @@ fn the_find_bar_template_does_not_change_case() {
     )
     .unwrap();
     let replacement = query.replacement(r"\u$0\U$0");
-    assert_eq!(query.replace_all("a", &replacement).text, "uaUa");
+    assert_eq!(
+        query
+            .replace_all("a", &replacement, crate::pattern::EmptyMatches::Skipped)
+            .text,
+        "uaUa"
+    );
 }
 
 proptest! {
