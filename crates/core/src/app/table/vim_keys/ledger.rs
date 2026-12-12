@@ -395,7 +395,9 @@ pub const TABLE_NOTES: &[TableNote] = &[
         crate::text!("Apply leftward"),
         NOT_ACCEPTED,
         TableVerdict::Keep,
-        crate::text!("The table has no leftward span yet. To be added when asked for"),
+        crate::text!(
+            "The table has no leftward span other than | (to the column of the count). The rest to be added when asked for"
+        ),
     ),
 ];
 

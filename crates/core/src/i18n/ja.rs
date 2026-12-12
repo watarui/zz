@@ -2595,8 +2595,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "表は場所が少ないので困らない。そろえると効かなくなるキーが出るだけ",
     ),
     (
-        "The table has no leftward span yet. To be added when asked for",
-        "表にはまだ左へ向けた範囲がない。要望が出たら足す",
+        "The table has no leftward span other than | (to the column of the count). The rest to be added when asked for",
+        "表には |（回数の列まで）のほかに左へ向けた範囲がない。ほかは要望が出たら足す",
     ),
     (
         "The table has nothing that rewrites whole rows",
