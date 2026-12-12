@@ -6,13 +6,20 @@ name: Release
 #   できた dmg を実行の成果物として残す（リリースはしない）
 #
 # Linux（NixOS）は flake のパッケージで入れる（`nix build`。nix-build.yml がタグでも確かめる）
+#
+# main への push で動くのは、dmg を作る手順そのもの（`cargo xtask dist` と `app` の本体・Info.plist の版の書き換え・
+# 同梱するファイル・xtask の依存）を変えたときだけ。xtask のほかのファイル（シナリオテストの `shot`・性能の計測の
+# `perf`・ログの文字の扱い）は dmg の作り方に関わらないので、変えても動かさない。それらが macOS で組めなくなったことは、
+# 夜の確認（nightly.yml の macOS の clippy）が見る。dmg を作る手順を別のファイルに分けたら、そのファイルも下に足す
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
     branches: [main]
     paths:
-      - xtask/**
+      - xtask/Cargo.toml
+      - xtask/src/main.rs
+      - xtask/src/plist.rs
       - bundle/**
       - .cargo/config.toml
       - .github/workflows/release.yml
