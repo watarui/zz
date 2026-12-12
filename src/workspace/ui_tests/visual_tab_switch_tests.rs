@@ -343,3 +343,14 @@ fn selecting_the_same_table_tab_again_keeps_the_table_selection(cx: &mut TestApp
         ("mode=VisualLine".into(), "table=2:1".into())
     );
 }
+
+/// `gt` 以外で離れても、`gt` と同じく上下に動くときの列を保つ（`vj$` で移り、戻って `k` を打つと行末へ）
+#[gpui_kit::test]
+fn leaving_by_ctrl_tab_keeps_the_column_like_gt(cx: &mut TestAppContext) {
+    let (workspace, cx) = visual_in_the_first_tab(cx);
+    keys(cx, "$");
+    press(cx, "ctrl-tab");
+    act(cx, SelectTab1);
+    keys(cx, "k");
+    assert_eq!(state(&workspace, cx, 1), (ModeKind::Normal, 6..6));
+}

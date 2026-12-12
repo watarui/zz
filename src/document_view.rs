@@ -604,7 +604,7 @@ impl DocumentView {
         let Some(head) = self.active_vim().and_then(Vim::visual_head) else {
             return;
         };
-        self.leave_visual_outside_vim(cx);
+        self.leave_visual_outside_vim(Vim::leave_visual_for_tab, cx);
         let cursor = {
             let text = RopeText(self.editor.read(cx).text());
             let head = zz_core::text::floor_char_boundary(&text, head);

@@ -444,12 +444,13 @@ impl DocumentView {
     }
 
     /// Vim の外（検索バーが一致を選んだ・置き換えた、ほかのタブへ移った）で、Vim の Visual モードを抜ける
-    /// （[`Vim::leave_visual`]。カーソルは置かない）。Insert モードの `Ctrl-O` から入った Visual モードなら Vim は
+    /// （`leave` は [`Vim::leave_visual`] か、タブを移ったなら上下の列を保つ [`Vim::leave_visual_for_tab`]。カーソルは
+    /// 置かない）。Insert モードの `Ctrl-O` から入った Visual モードなら Vim は
     /// Insert モードへ戻るので、キーで戻ったときと同じく、打つモードの元に戻す段のまとまりを開く（戻って打つ分を、
     /// 抜ける Esc までの 1 段にする）。マウスのクリックで抜けるときは、Vim の知らせ（[`Self::send_to_vim`]）で開く
-    pub(super) fn leave_visual_outside_vim(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn leave_visual_outside_vim(&mut self, leave: fn(&mut Vim), cx: &mut Context<Self>) {
         let before = self.vim.mode();
-        self.vim.machine.leave_visual();
+        leave(&mut self.vim.machine);
         if before != ModeKind::Insert && self.vim.mode() == ModeKind::Insert {
             self.begin_vim_effects(false, None, cx);
             self.end_vim_effects(false, None, cx);

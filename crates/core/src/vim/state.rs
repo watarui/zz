@@ -105,6 +105,9 @@ impl Visual {
 pub struct LastVisual {
     pub selection: Visual,
     pub column: Option<DisplayColumn>,
+    /// Vim の外で最後の改行まで選んだ（すべてを選択）選択だったか（[`super::Vim`] の
+    /// `selected_through_final_newline`）。`gv` で選び直したら、`d` はまた最後の改行まで消す
+    pub through_final_newline: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -196,9 +196,9 @@ fn a_click_on_a_remembered_empty_last_line_stays_there() {
 }
 
 /// Vim の外で最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）なら、選択はエディタの描く終わりの空の行まで
-/// 届いているので、その Visual モードの間は `d` で最後の改行まで消す（`o` で端を入れ替えても）。終わりの空の行は
-/// 覚えない: Visual モードを抜けたら `G` `Go` も、Vim のキーで選び直した選択も前のまま（最後の行の改行は消さない。
-/// Neovim と同じ）
+/// 届いているので、その Visual モードの間は `d` で最後の改行まで消す（`o` で端を入れ替えても。`gv` で選び直しても、
+/// 選び直した選択は終わりの空の行まで届くので同じ）。終わりの空の行は覚えない: Visual モードを抜けたら `G` `Go` も、
+/// Vim のキーで選んだ選択も前のまま（最後の行の改行は消さない。Neovim と同じ）
 #[test]
 fn a_selection_outside_vim_through_the_final_newline_does_not_remember_the_empty_last_line() {
     let select = |range: std::ops::Range<usize>| {
@@ -224,7 +224,7 @@ fn a_selection_outside_vim_through_the_final_newline_does_not_remember_the_empty
     assert_eq!(vim.marked(), "|\n");
     let mut vim = select(0..8);
     vim.keys("<Esc>gvd");
-    assert_eq!(vim.marked(), "|\n");
+    assert_eq!(vim.marked(), "|");
     let mut vim = select(0..7);
     vim.keys("d");
     assert_eq!(vim.marked(), "|\n");

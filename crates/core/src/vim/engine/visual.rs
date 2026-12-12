@@ -132,6 +132,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         };
         let (anchor, head) = (place(last.selection.anchor), place(last.selection.head));
         self.vim.memory.desired_column = last.column;
+        self.vim.selected_through_final_newline = last.through_final_newline;
         self.set_visual(Visual {
             kind: last.selection.kind,
             anchor,

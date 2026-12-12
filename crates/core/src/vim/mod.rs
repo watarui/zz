@@ -156,7 +156,7 @@ pub struct Vim {
     /// Vim の外で、改行で終わるテキストの最後の改行まで選んだ（すべてを選択・終わりまでのドラッグ）Visual モードの間は
     /// `true`。選択はエディタの描く終わりの空の行まで届いているので、選択がまだ最後の改行まで届いていれば、当てる `d`
     /// などは最後の改行まで消す（`visual_operand`）。終わりの空の行は行として覚えない（`G` `j` `Go` は変えない）。
-    /// Visual モードを抜けたら `false`
+    /// Visual モードを抜けたら `false`（抜ける前の選択と一緒に覚え、`gv` で選び直したら戻す）
     selected_through_final_newline: bool,
     /// 元に戻した・やり直したカーソルを、変わった行に置くときの列（元に戻すキーを打ったときの保ちたい列。
     /// [`Vim::prepare_rewind`]・[`Vim::cursor_after_rewind`]）。回数分を戻す間は同じ列（Neovim と同じ）
@@ -313,6 +313,17 @@ impl Vim {
         }
     }
 
+    /// ほかのタブへ移ったので、Visual モードを抜ける（[`Self::leave_visual`]）。Visual の `gt` と同じく、上下に動く
+    /// ときの列は保つ（`vj$` で移り、戻って `j` を打つと行末へ。Neovim と同じ）
+    pub fn leave_visual_for_tab(&mut self) {
+        let column = self.memory.desired_column;
+        let visual = self.mode.visual().is_some();
+        self.leave_visual();
+        if visual && self.mode == Mode::Normal {
+            self.memory.desired_column = column;
+        }
+    }
+
     /// Insert モードの `Ctrl-O` のコマンドを終えて、Insert モードへ戻る（カーソルは動かさない）。`.` には、戻ってから
     /// 打ち始めた入力を `i` として残す（`engine/one_command.rs` の `start_typing`。マクロも同じ）。`U` で戻す行は、
     /// Insert モードに入ったときと同じく、次にテキストを変えるときに覚える（Neovim の `ins_need_undo`）
@@ -339,6 +350,7 @@ impl Vim {
         self.mode.visual().map(|selection| state::LastVisual {
             selection,
             column: self.memory.desired_column,
+            through_final_newline: self.selected_through_final_newline,
         })
     }
 

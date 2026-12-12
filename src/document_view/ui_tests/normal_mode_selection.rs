@@ -54,6 +54,17 @@ fn select_all_in_visual_mode_reaches_the_final_newline(cx: &mut TestAppContext) 
     }
 }
 
+/// 「すべてを選択」のあと Esc で抜けても、`gv` で選び直した範囲は最後の改行まで届く（`d` で本文が空になる）
+#[gpui_kit::test]
+fn gv_after_select_all_reaches_the_final_newline(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
+    act(cx, SelectAll);
+    keys(cx, "<esc>gv");
+    assert_eq!(selected(&view, cx), 0..8);
+    keys(cx, "d");
+    assert_eq!(text(&view, cx), "");
+}
+
 /// マウスのドラッグで選び、Visual モードに入る（編集したあとでも）
 #[gpui_kit::test]
 fn dragging_enters_visual_mode(cx: &mut TestAppContext) {
