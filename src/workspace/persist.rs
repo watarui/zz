@@ -294,7 +294,11 @@ pub(super) fn open_from_session<E: Display>(
                         crate::logger::file_value(path),
                         crate::logger::value(&error)
                     );
-                    return Err(message!("Cannot open {}: {}", path.display(), error));
+                    return Err(message!(
+                        "Cannot restore the tab for {}: {}",
+                        path.display(),
+                        error
+                    ));
                 }
             }
         }

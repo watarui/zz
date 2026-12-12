@@ -13,7 +13,7 @@
 //! | [`close`] | 閉じる前の確認 | `tabs`（読むだけ） |
 //! | [`palette_control`] | パレット（[`crate::palette_view`]）の開閉と、選ばれたことの解釈 | `palette`・`recent_commands`・`config`（読むだけ） |
 //! | [`palette_sources`] | ファイルの検索の候補・テーマの選択の反映 | `recent`（読むだけ）・`config` |
-//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_untitled_tabs`（開き終えたら空にする） |
+//! | [`arguments`] | 起動の引数（ファイル・位置・差分）を開く。起動のときにあった空の無題のタブを閉じる | `startup_problems`・`startup_unopened`・`startup_untitled_tabs`（開き終えたら空にする） |
 //! | [`clipboard_expiry`] | 機微なタブから写したクリップボードを、あとで消す | `clipboard`・`slots` と `sensitive_diffs`（読むだけ） |
 //! | [`handoff`] | 端末の `zz` が動いている zz に渡したファイルを開き、前に出す・`--wait` の待ち | `waiting` |
 //! | [`huge_line`] | いちばん長い行がとても長いファイルを、開く前に尋ねる | `huge_lines` |
@@ -112,6 +112,15 @@ impl Unopened {
     }
 }
 
+/// 選んだタブを読み込めなかった知らせ（[`Workspace::load_selected_deferred`]。知らせるのは呼び出し側）
+#[derive(Default)]
+struct UnopenedTabs {
+    /// 読み込めなかったタブごとの知らせる文
+    messages: Vec<Message>,
+    /// 機微なタブを含むか（知らせる直前にログを切り替え、知らせの全文を trace の行に書かない）
+    sensitive: bool,
+}
+
 pub struct Workspace {
     /// 今の設定（設定ファイルの値に、実行中に切り替えた [`Self::keymap`] を重ねたもの）
     config: AppConfig,
@@ -152,6 +161,11 @@ pub struct Workspace {
     /// 知らせて忘れる（[`Self::open_arguments`]。先に知らせると、開いたタブを選んだときに見えなくなり、
     /// 知らせ直すとログに 2 行出るため）
     startup_problems: Vec<Message>,
+    /// 起動のときに選んでいた前回のタブを戻せなかった知らせ（まだ知らせていないもの）。起動のときの問題と同じく、
+    /// 引数を開き終えたあとに、そのとき選んでいるタブで 1 度だけ知らせる（[`Self::open_arguments`]。すぐに
+    /// 知らせると、引数で開いたタブが前面になって見えなくなる。戻せなかったときに作った無題のタブは、引数で
+    /// 開けたものがあれば閉じるので、知らせごと消える）
+    startup_unopened: UnopenedTabs,
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
     startup_untitled_tabs: Vec<TabId>,
@@ -223,8 +237,9 @@ impl Workspace {
     /// 保存しておいたセッションがあれば戻し、なければ空の無題のタブで始める（中身が空の無題のタブは、
     /// 戻したものも作ったものも、引数で開けたものがあれば閉じる: [`Self::open_arguments`]）。
     /// 戻すときは、選んでいるタブだけファイルを読んで画面を作る（ほかは選ばれたときに）。
-    /// `problems` は覚えておき、起動の引数を開き終えたとき（[`Self::open_arguments`]。引数がなくても、ウインドウを
-    /// 作った続きで 1 度呼ぶ）に、そのとき選んでいるタブのステータスバーに出す
+    /// `problems` と、選んでいたタブを戻せなかった知らせは覚えておき、起動の引数を開き終えたとき
+    /// （[`Self::open_arguments`]。引数がなくても、ウインドウを作った続きで 1 度呼ぶ）に、そのとき選んでいるタブの
+    /// ステータスバーに出す
     pub fn new(
         config: AppConfig,
         session: Option<Session>,
@@ -263,6 +278,7 @@ impl Workspace {
             session_persister: Arc::default(),
             launch,
             startup_problems: problems.to_vec(),
+            startup_unopened: UnopenedTabs::default(),
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
             recording: None,
@@ -289,8 +305,9 @@ impl Workspace {
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Untitled, window, cx);
         }
-        // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）
-        this.load_selected_deferred(window, cx);
+        // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）。読めなかったタブは、
+        // 引数を開き終えたときに知らせる
+        this.startup_unopened = this.load_selected_deferred(window, cx);
         // 戻したタブに機微なタブがあれば、今すぐ開いてセッションから外す
         this.review_sensitive(window, cx);
         if from_session {
@@ -699,9 +716,14 @@ impl Workspace {
     }
 
     /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
-    /// （最後のタブなら空の無題のタブを開いてから）、次に選ばれたタブで知らせる。残した本文を今は読めなければ、
-    /// タブは閉じずにほかのタブを選ぶ（なければ空の無題のタブを開く。もう 1 度選ばれたら読み直す）
-    fn load_selected_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// （最後のタブなら空の無題のタブを開いてから）、次のタブを選ぶ。残した本文を今は読めなければ、
+    /// タブは閉じずにほかのタブを選ぶ（なければ空の無題のタブを開く。もう 1 度選ばれたら読み直す）。
+    /// 読めなかったタブの知らせを返す（知らせるのは呼び出し側: [`Self::post_unopened`]）
+    fn load_selected_deferred(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> UnopenedTabs {
         let mut failures = Vec::new();
         let mut postponed = Vec::new();
         // 開けなかったタブに機微なタブがあったか（知らせの全文を trace の行に書かない）
@@ -744,13 +766,24 @@ impl Workspace {
         }
         if !failures.is_empty() {
             self.schedule_persist(cx);
-            // 読む前の切り替えは、タブを閉じた・選んだあとの見直しで戻っているかもしれないので、知らせる直前にも
-            // 切り替える（次の見直しが正しい値に戻す）
-            if sensitive_failed {
-                crate::logger::set_sensitive_open(true);
-            }
-            self.post_notice(Shown::joined(&failures, Severity::Error), cx);
         }
+        UnopenedTabs {
+            messages: failures,
+            sensitive: sensitive_failed,
+        }
+    }
+
+    /// 読み込めなかったタブを、選んでいるタブで知らせる（なければ何もしない）
+    fn post_unopened(&self, unopened: &UnopenedTabs, cx: &mut Context<Self>) {
+        if unopened.messages.is_empty() {
+            return;
+        }
+        // 読む前の切り替えは、タブを閉じた・選んだあとの見直しで戻っているかもしれないので、知らせる直前にも
+        // 切り替える（次の見直しが正しい値に戻す）
+        if unopened.sensitive {
+            crate::logger::set_sensitive_open(true);
+        }
+        self.post_notice(Shown::joined(&unopened.messages, Severity::Error), cx);
     }
 
     /// 文書の画面を作って載せる（タブの並びには、呼び出し側が足す）
@@ -1047,7 +1080,8 @@ impl Workspace {
 
     /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
     fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_selected_deferred(window, cx);
+        let unopened = self.load_selected_deferred(window, cx);
+        self.post_unopened(&unopened, cx);
         if let Some(content) = self.selected_content() {
             content.on_selected(window, cx);
         }

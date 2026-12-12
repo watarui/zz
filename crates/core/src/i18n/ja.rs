@@ -463,6 +463,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "前回のタブを戻せません: {}",
     ),
     (
+        "Cannot restore the tab for {}: {}",
+        "{} のタブを戻せません: {}",
+    ),
+    (
         "Cannot restore the text of this untitled tab (the saved text is missing), so it is empty",
         "この無題のタブの本文を戻せません（残した本文がありません）。空で開きました",
     ),

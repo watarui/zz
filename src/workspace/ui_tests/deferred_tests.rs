@@ -248,8 +248,8 @@ fn a_startup_file_of_a_tab_not_yet_created_selects_that_tab(cx: &mut TestAppCont
     assert_eq!(loads(&host, "/w/a.txt"), 1);
 }
 
-/// 選んでいたタブのファイルが消えていたら、起動のときにそのタブを閉じて次のタブを作り、そこで知らせる。
-/// どのタブも読めなければ、空の無題のタブで始める
+/// 選んでいたタブのファイルが消えていたら、起動のときにそのタブを閉じて次のタブを作り、引数を開き終えたときに
+/// そこで知らせる。どのタブも読めなければ、空の無題のタブで始める
 #[gpui_kit::test]
 fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "alpha\n"));
@@ -262,6 +262,9 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
         2,
     );
     let (workspace, cx) = open(cx, &host, Some(some_gone));
+    // 本物の起動と同じく、引数（ここではなし）を開き終えたときに知らせる
+    assert_eq!(notices_shown(&workspace, cx), Vec::<String>::new());
+    open_arguments(&workspace, cx, &[]);
     // 右隣（3）も読めないので閉じ、残った 1 を作る
     assert_eq!(tab_ids(&workspace, cx), [1]);
     assert_eq!(selected(&workspace, cx), 1);
@@ -279,6 +282,7 @@ fn a_selected_file_that_is_gone_is_told_at_startup(cx: &mut TestAppContext) {
 
     let all_gone = session(vec![file(1, "/w/gone.txt"), file(2, "/w/also-gone.txt")], 1);
     let (workspace, cx) = open(cx, &host, Some(all_gone));
+    open_arguments(&workspace, cx, &[]);
     assert_eq!(tab_ids(&workspace, cx).len(), 1);
     assert_eq!(selected_path(&workspace, cx), None);
     assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
@@ -743,6 +747,8 @@ fn a_restored_text_that_cannot_be_read_now_leaves_its_tab_unopened(cx: &mut Test
         with_text_file(untitled(2, ""), "/s/2.txt", 4, "two\n"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    // 起動のときに読めなかったタブは、引数（ここではなし）を開き終えたときに知らせる
+    open_arguments(&workspace, cx, &[]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 2);
     let messages = notices_shown(&workspace, cx);
@@ -777,6 +783,8 @@ fn a_tab_whose_text_cannot_be_read_now_is_not_tried_twice(cx: &mut TestAppContex
         file(2, "/w/gone.txt"),
     ];
     let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    // 起動のときに読めなかったタブは、引数（ここではなし）を開き終えたときに知らせる
+    open_arguments(&workspace, cx, &[]);
     assert_eq!(host.session_text_reads("/s/1.txt"), 1);
     let ids = tab_ids(&workspace, cx);
     assert_eq!(ids.len(), 2, "{ids:?}");

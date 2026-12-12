@@ -1091,6 +1091,78 @@ fn a_handoff_neither_repeats_nor_clears_the_startup_problems(cx: &mut TestAppCon
     );
 }
 
+// ---- 戻せなかった前回のタブ ----
+
+/// 前回のタブ（`a.txt` と、選んでいた `gone.txt`）のうち `gone.txt` が消えていて、ほかに `c.txt` がある
+fn a_restored_file_gone() -> (Arc<MemoryHost>, Session) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", TEXT)
+            .with_file("/w/c.txt", TEXT),
+    );
+    let restored = session(vec![file(1, "/w/a.txt"), file(2, "/w/gone.txt")], 2);
+    (host, restored)
+}
+
+/// 選んでいた前回のタブのファイルが消えていて、引数で別のファイルを開いた起動: 引数のタブが前面になったあとに、
+/// そのタブで戻せなかったタブを（名前つきで）知らせる。知らせるのは 1 度だけ
+#[gpui_kit::test]
+fn a_restored_tab_that_is_gone_is_told_on_the_tab_an_argument_opened(cx: &mut TestAppContext) {
+    let (host, restored) = a_restored_file_gone();
+    let (workspace, cx, failures) = launch(cx, &host, Some(restored), &["/w/c.txt"]);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(titles(&workspace, cx), ["a.txt", "c.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/c.txt"))
+    );
+    let notice = notice_text(&workspace, cx);
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|text| text.contains("Cannot restore the tab for /w/gone.txt: ")),
+        "{notice:?}"
+    );
+    assert_eq!(notices_shown(&workspace, cx).len(), 1);
+}
+
+/// 前回のタブがどれも戻せず、引数で別のファイルを開いた起動: 戻せなかったときに作った無題のタブは閉じ、
+/// 引数のタブで戻せなかったタブを知らせる
+#[gpui_kit::test]
+fn the_only_restored_tab_that_is_gone_is_told_on_the_tab_an_argument_opened(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/c.txt", TEXT));
+    let restored = session(vec![file(1, "/w/gone.txt")], 1);
+    let (workspace, cx, _) = launch(cx, &host, Some(restored), &["/w/c.txt"]);
+    assert_eq!(titles(&workspace, cx), ["c.txt"]);
+    let notice = notice_text(&workspace, cx);
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|text| text.contains("Cannot restore the tab for /w/gone.txt: ")),
+        "{notice:?}"
+    );
+}
+
+/// 引数のない起動でも、戻せなかったタブは、起動のときの問題（設定ファイルの誤りなど）と並べて、選んでいるタブで
+/// 知らせる（あとから出す起動のときの問題が、戻せなかった知らせを上書きしない）
+#[gpui_kit::test]
+fn a_restored_tab_that_is_gone_is_told_together_with_the_startup_problems(cx: &mut TestAppContext) {
+    let (host, restored) = a_restored_file_gone();
+    let problems = ["config.toml: bad value"];
+    let (workspace, cx, _sender) = launch_with_problems(cx, &host, Some(restored), &problems, &[]);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    let notice = notice_text(&workspace, cx);
+    assert!(
+        notice.as_deref().is_some_and(|text| {
+            text.starts_with("config.toml: bad value / Cannot restore the tab for /w/gone.txt: ")
+        }),
+        "{notice:?}"
+    );
+    assert_eq!(notices_shown(&workspace, cx).len(), 1);
+}
+
 // ---- 見える所 ----
 
 /// 選んでいるタブの、見えている行
