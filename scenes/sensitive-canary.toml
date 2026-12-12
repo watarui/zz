@@ -24,7 +24,8 @@ kept = [{ mark = "draft.txt", files = ["session", "recent.json"] }]
 timeout = 150
 config = '''
 [theme]
-preset = "zz Light"
+# preset は書かない（書くと、パレットで選んだテーマより設定ファイルの値が勝つ）。zz の明るいほうで始める
+appearance = "light"
 '''
 
 [[syntax]]

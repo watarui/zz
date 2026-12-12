@@ -1,6 +1,6 @@
 # ファイルを渡した初めての起動の初期設定（cargo xtask shot setup-with-file）。OS の言語は英語のつもり。
-# 開いた CSV の表の上に浮き、テーマの段で動かすと表ごと仮に当たる。そこで Esc → 選び終えた 2 つだけを書く
-about = "設定ファイルのない起動（OS の言語は英語のつもり）に CSV を渡すと、表の上に初期設定の 1 つ目のパレット（英語。English の行に印）が出る。Enter、Enter（Standard keys）で 3 つ目のテーマの一覧になり、上へ 2 つ動かすと後ろの表ごとそのテーマが仮に当たる。Esc で閉じると、テーマは元に戻り、ステータスバーに「Setup closed. …」と開き直し方が出る（書くのは言語とキーの 2 つ）"
+# 開いた CSV の表の上に浮き、テーマの段で動かすと表ごと仮に当たる。そこで Esc → 選び終えた 2 つだけを状態ファイルに書く
+about = "初めての起動（設定ファイルも状態ファイルもない。OS の言語は英語のつもり）に CSV を渡すと、表の上に初期設定の 1 つ目のパレット（英語。English の行に印）が出る。Enter、Enter（Standard keys）で 3 つ目のテーマの一覧になり、上へ 2 つ動かすと後ろの表ごとそのテーマが仮に当たる。Esc で閉じると、テーマは元に戻り、ステータスバーに「Setup closed. …」と開き直し方が出る（状態ファイルに書くのは言語とキーの 2 つと、済ませたマーク）"
 first_run = "en-US"
 open = ["sample.csv"]
 
@@ -42,6 +42,9 @@ keys = "<Esc>"
 
 [[step]]
 wait_log = "setup.finished by=dismissed chosen=2 written=2"
+
+[[step]]
+log = "state.written by=setup count=2"
 
 [[step]]
 shot = "closed"

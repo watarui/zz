@@ -1,0 +1,59 @@
+# 設定ファイルに preset を書いてあると、パレットで選んだテーマより設定ファイルの値が勝つ（cargo xtask shot
+# theme-settings-wins）。選んだテーマは状態ファイルに残るので、設定ファイルから preset の行を消して保存すると効く。
+# 設定ファイルをタブで開いたまま選んでも、タブは書き換えない。preset のない設定ファイルは theme-to-state
+about = "設定ファイル（[theme] に preset = \"zz\"）をタブで開いたまま、テーマの一覧で tokyo と打つと、選んでいる行のテーマが仮に当たる。Enter で決めると zz のテーマに戻り、ステータスバーに「theme.preset in the settings file takes precedence」が出る。設定ファイルのタブは変わらない（変更なしのまま、preset の行も zz のまま）。タブで preset の行を消して保存すると、設定を読み直して、選んでおいた Tokyo Night のテーマになる"
+config = '''
+[log]
+level = "debug"
+
+[theme]
+preset = "zz"
+'''
+
+[[step]]
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
+after = 800
+
+[[step]]
+shot = "settings"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "tokyo"
+
+[[step]]
+shot = "theme-list"
+
+# 決めると状態ファイルに書き、設定ファイルの値（zz）に当て直して知らせる
+[[step]]
+keys = "<CR>"
+
+[[step]]
+wait_log = "state.written by=theme count=1"
+
+[[step]]
+log = "notice.shown kind=info template=\"{} in the settings file takes precedence\""
+
+[[step]]
+shot = "settings-win"
+
+# preset の行（5 行目）を消して保存すると、設定を読み直し、状態ファイルの値（選んでおいたテーマ）が効く
+[[step]]
+keys = "5Gdd"
+
+[[step]]
+keys.linux = "<C-s>"
+keys.mac = "<D-s>"
+
+[[step]]
+wait_log = "config.reloaded problems=0 theme_changed=true"
+
+[[step]]
+shot = "preset-removed"

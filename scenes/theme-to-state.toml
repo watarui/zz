@@ -1,0 +1,46 @@
+# テーマを選ぶと状態ファイルに書き、設定ファイルは書き換えない（cargo xtask shot theme-to-state）。設定ファイルを
+# タブで開いたまま選んでも、タブの中身もディスクの設定ファイルも変わらない。設定ファイルに preset を書いてあるときは
+# theme-settings-wins
+about = "設定ファイル（preset を書いていない）をタブで開いたままテーマを選ぶと、テーマが Ayu Dark に変わり、ステータスバーに「Theme set to Ayu Dark」が出る。設定ファイルのタブは変わらない（変更なしのまま、中身も選ぶ前と同じ）。2 秒たっても設定を読み直さない"
+config = '''
+[log]
+level = "debug"
+
+[theme]
+appearance = "light"
+'''
+
+[[step]]
+keys.linux = "<C-,>"
+keys.mac = "<D-,>"
+after = 800
+
+[[step]]
+shot = "settings"
+
+[[step]]
+keys.linux = "<C-S-p>"
+keys.mac = "<D-S-p>"
+
+[[step]]
+keys = "select theme<CR>"
+
+[[step]]
+keys = "ayu dark<CR>"
+after = 800
+
+[[step]]
+wait_log = "state.written by=theme count=1"
+
+[[step]]
+shot = "chosen"
+
+# 設定ファイルは書き換えないので、設定の監視（1 秒ごと）は読み直さず、タブも読み直さない
+[[step]]
+wait = 2500
+
+[[step]]
+no_log = "config.reloaded"
+
+[[step]]
+no_log = "external_change."

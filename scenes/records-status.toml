@@ -11,7 +11,8 @@ config = '''
 level = "debug"
 
 [theme]
-preset = "zz Light"
+# preset は書かない（書くと、パレットで選んだテーマより設定ファイルの値が勝つ）。zz の明るいほうで始める
+appearance = "light"
 '''
 
 [[file]]
@@ -114,9 +115,9 @@ keys = "select theme<CR>"
 keys = "zz dark<CR>"
 after = 800
 
-# テーマを選ぶと設定ファイルに書く（自分が書いた分では設定を読み直さないので、記録の定義の確かめもしない）
+# テーマを選ぶと状態ファイルに書く（設定ファイルは変わらないので、設定を読み直さず、記録の定義の確かめもしない）
 [[step]]
-wait_log = "config.written to=file"
+wait_log = "state.written by=theme count=1"
 
 # 足した空白を戻す
 [[step]]
@@ -146,7 +147,8 @@ keys = "2G25|"
 [[step]]
 shot = "dark-fits"
 
-# 画面の言語を日本語にして（設定の読み直し）、明るいテーマに戻す。足した空白をまた戻して、金額の項目で撮る
+# 画面の言語を日本語にして（設定の読み直し）、明るいテーマに戻す（設定ファイルの preset は、パレットで選んだテーマより
+# 勝つ）。足した空白をまた戻して、金額の項目で撮る
 [[step]]
 copy = ["work/config-ja.toml", ".config/zz/config.toml"]
 after = 500

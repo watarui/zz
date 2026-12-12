@@ -14,7 +14,8 @@ config = '''
 level = "debug"
 
 [theme]
-preset = "zz Light"
+# preset は書かない（書くと、パレットで選んだテーマより設定ファイルの値が勝つ）。zz の明るいほうで始める
+appearance = "light"
 '''
 
 [[file]]
@@ -146,10 +147,10 @@ keys = "select theme<CR>"
 keys = "zz dark<CR>"
 after = 800
 
-# テーマを選ぶと設定ファイルに書く（自分が書いた分では設定を読み直さないので、記録の定義の確かめもしない）。
+# テーマを選ぶと状態ファイルに書く（設定ファイルは変わらないので、設定を読み直さず、記録の定義の確かめもしない）。
 # 変更箇所の印は、テーマを当てると計算し直す
 [[step]]
-wait_log = "config.written to=file"
+wait_log = "state.written by=theme count=1"
 
 [[step]]
 wait_log = "change_marks.computed marks=2"
