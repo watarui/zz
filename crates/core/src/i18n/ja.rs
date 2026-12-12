@@ -3028,8 +3028,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`<Leader>`（{0}）とそのあとのキー（呼んだアプリのコマンドとして数える）。Vim のキーの表は、{0} を Normal と Visual で数えず、ほかに打てる場所のない {0} の行を出さない",
     ),
     (
-        "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader]).",
-        "`<Leader>` は使わない設定（vim.leader = \"none\"）。キーを決めると、そのキーと次のキーでアプリのコマンドを呼べる（[keys.leader]）。",
+        "`<Leader>` is not used (`leader` is `\"none\"` under `[vim]` in the settings). Set a key there to run app commands with it and the key after it ([keys.leader]).",
+        "`<Leader>` は使わない設定（設定の `[vim]` の `leader` が `\"none\"`）。キーを決めると、そのキーと次のキーでアプリのコマンドを呼べる（[keys.leader]）。",
     ),
     (
         "`<Leader>` is {}, set with vim.leader. In Normal and Visual mode, in the text and in the table, the key after it runs an app command. After an operator or another prefix, the key keeps the meaning it has in the chapter \"{}\". The keys after it are set in [keys.leader].",

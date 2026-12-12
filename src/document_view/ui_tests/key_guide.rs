@@ -176,6 +176,17 @@ fn pausing_after_g_shows_the_keys_that_can_follow(cx: &mut TestAppContext) {
     assert!(drawn(cx));
 }
 
+/// `g` のあとのキーガイドは 20 行までに収める（`ga` などはキーの一覧にだけ載せる）。行を足して超えたら、外す行を
+/// 決める
+#[gpui_kit::test]
+fn the_hints_after_g_fit_in_twenty_rows(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "g");
+    pause(cx);
+    let shown = hints(&view, cx).expect("the hints are shown");
+    assert!(shown.len() <= 20, "{} rows: {shown:?}", shown.len());
+}
+
 #[gpui_kit::test]
 fn typing_the_next_key_right_away_never_shows_the_hints(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});

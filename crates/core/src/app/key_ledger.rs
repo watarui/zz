@@ -676,7 +676,7 @@ impl Doc {
         self.chapter(Chapter::LeaderKeys);
         let Some(key) = leader.key else {
             self.paragraph(crate::text!(
-                "`<Leader>` is not used (vim.leader = \"none\"). Set a key there to run app commands with it and the key after it ([keys.leader])."
+                "`<Leader>` is not used (`leader` is `\"none\"` under `[vim]` in the settings). Set a key there to run app commands with it and the key after it ([keys.leader])."
             ));
             return;
         };
