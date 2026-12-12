@@ -42,7 +42,7 @@ fn targets(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usiz
     view.read_with(cx, |view, _| {
         view.vim
             .machine
-            .jump_targets()
+            .label_jump_targets()
             .iter()
             .map(|target| {
                 let label = target

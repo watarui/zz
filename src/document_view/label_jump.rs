@@ -1,6 +1,6 @@
 //! 2 文字で跳ぶ（`gs`）の一致と札を、本文に重ねて描く。
 //!
-//! 候補と札は Vim が決める（[`Vim::jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
+//! 候補と札は Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
 //! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字（2 文字の札なら 2 文字）の上に、札の色（[`crate::theme::label_badge`]。
 //! カーソルとも検索の印とも見分けられる濃い桃色）の地で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、
 //! 一致の文字には少し色が付く。2 文字の札の頭を打ったあとは、残った候補だけを塗り、札は 2 文字目だけを描く
@@ -151,7 +151,7 @@ impl DocumentView {
             vim.mode(),
             ModeKind::Normal | ModeKind::Visual | ModeKind::VisualLine | ModeKind::VisualBlock
         );
-        (shown_mode && !vim.jump_targets().is_empty()).then_some(vim)
+        (shown_mode && !vim.label_jump_targets().is_empty()).then_some(vim)
     }
 
     /// 描く札とその枠（ウインドウの座標。テスト用）。描く前に配置しておくこと
@@ -184,7 +184,7 @@ type LabelSpot = (Label, Vec<Range<usize>>);
 fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) {
     let length = text.len();
     let shown: Vec<_> = vim
-        .jump_targets()
+        .label_jump_targets()
         .into_iter()
         .filter(|target| target.range.end <= length)
         .collect();

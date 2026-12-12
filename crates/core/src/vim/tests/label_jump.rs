@@ -34,7 +34,7 @@ fn show_everything(harness: &mut Harness) {
 fn labels(harness: &Harness) -> Vec<(usize, char)> {
     harness
         .vim
-        .jump_targets()
+        .label_jump_targets()
         .iter()
         .map(|target| {
             let label = match target.label {
@@ -51,7 +51,7 @@ fn labels(harness: &Harness) -> Vec<(usize, char)> {
 fn written(harness: &Harness) -> Vec<(usize, String)> {
     harness
         .vim
-        .jump_targets()
+        .label_jump_targets()
         .iter()
         .map(|target| {
             let label = target
@@ -660,7 +660,7 @@ proptest! {
         let type_in = |vim: &mut Harness| {
             vim.keys("gs");
             for ch in typed.chars() {
-                let label = vim.vim.jump_targets().iter().any(|target| match target.label {
+                let label = vim.vim.label_jump_targets().iter().any(|target| match target.label {
                     Some(Label::One(label) | Label::Two(label, _)) => label == ch,
                     None => false,
                 });
@@ -681,7 +681,7 @@ proptest! {
         let typed = vim.vim.label_jump.as_ref().map_or_else(String::new, |jump| jump.typed.clone());
         let targets: Vec<_> = vim
             .vim
-            .jump_targets()
+            .label_jump_targets()
             .iter()
             .filter_map(|target| Some((target.range.clone(), target.label?)))
             .collect();

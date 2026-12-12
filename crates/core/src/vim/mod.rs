@@ -633,7 +633,7 @@ impl Vim {
     /// まだ何も打っていなければ空。2 文字の札の頭を打ったら、その頭の候補だけで、札は 2 文字目。
     /// 画面は、一致を塗り、札を一致のすぐ後ろの文字（2 文字の札なら 2 文字）の上に重ねて描く
     #[must_use]
-    pub fn jump_targets(&self) -> Vec<JumpTarget> {
+    pub fn label_jump_targets(&self) -> Vec<JumpTarget> {
         self.label_jump
             .as_ref()
             .map_or_else(Vec::new, LabelJump::shown)

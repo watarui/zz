@@ -280,6 +280,8 @@ const RETIRED: &[(&str, &str)] = &[
     // まだ決めていない 1 つ前の `''`（`KeptJumps` の欄 `unsettled` も同じ名前にした。裸の `unsettled` は、
     // クリップボードの期限の状態 `State::Unsettled` とそのテストの補助の関数が使うので表に入れない）
     ("unsettled_jump", "previous_context"),
+    // ラベルジャンプの候補（ジャンプリストの「ジャンプ」と分ける）
+    ("jump_targets", "label_jump_targets"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前

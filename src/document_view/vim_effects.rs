@@ -393,7 +393,7 @@ impl DocumentView {
             history: Some(self.history.history()),
         };
         let mode = self.vim.mode();
-        let jumping = !self.vim.machine.jump_targets().is_empty();
+        let jumping = !self.vim.machine.label_jump_targets().is_empty();
         // `:` のコマンドラインの確定（Ex）か。確定するとコマンドラインは閉じるので、渡す前に見る
         let ex = matches!(event, Event::CommandLineSubmitted(_))
             && matches!(
@@ -436,7 +436,7 @@ impl DocumentView {
             log::debug!("ex.ran name={}", crate::logger::value(name));
         }
         // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
-        if jumping && self.vim.machine.jump_targets().is_empty() {
+        if jumping && self.vim.machine.label_jump_targets().is_empty() {
             let landed = reaction.effects().iter().find_map(|effect| match effect {
                 VimEffect::MoveCursor(at) => Some(*at),
                 VimEffect::Select(range) => Some(range.end),
