@@ -1,6 +1,8 @@
 //! 次の同じ語を選ぶ（Cmd-D。Linux は Ctrl-D）: 同じ文字列の選択を足していき、
 //! 打つとまとめて書き換える。
 
+use std::ops::Range;
+
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::CursorBlinking;
 use zz_core::vim::ModeKind;
@@ -245,4 +247,91 @@ fn enter_on_a_blank_line_keeps_the_indent_with_one_cursor_without_vim(cx: &mut T
     press(cx, "enter");
     press(cx, "enter");
     assert_eq!(text(&view, cx), "  \n  \n  \n  foo\n");
+}
+
+// ---- エディタコンポーネントの選択の一覧（`selections`・`set_selections`） ----
+
+/// 選択の一覧（範囲と、動く側の端が頭にあるか）
+type Selections = Vec<(Range<usize>, bool)>;
+
+fn selections(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Selections {
+    view.read_with(cx, |view, cx| view.editor.read(cx).selections())
+}
+
+fn set_selections(view: &Entity<DocumentView>, cx: &mut VisualTestContext, list: Selections) {
+    view.update(cx, |view, cx| {
+        view.editor
+            .update(cx, |state, cx| state.set_selections(list, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// 一覧は、主の選択が先頭で、ほかは前から順。向き（動く側の端が頭）も読み書きできる
+#[gpui_kit::test]
+fn the_selection_list_has_the_main_selection_first_and_the_others_in_order(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, "a.txt", "aa bb cc dd\n", without_vim);
+    set_selections(&view, cx, vec![(6..8, false), (9..11, true), (0..2, false)]);
+    assert_eq!(
+        selections(&view, cx),
+        [(6..8, false), (0..2, false), (9..11, true)]
+    );
+    assert_eq!(selected(&view, cx), 6..8);
+}
+
+/// 重なる範囲と接する範囲は 1 つにまとめる（主の選択を含むものが主の選択のまま）
+#[gpui_kit::test]
+fn overlapping_and_touching_selections_are_merged(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "aa bb cc dd\n", without_vim);
+    set_selections(
+        &view,
+        cx,
+        vec![(3..5, false), (0..4, false), (6..8, false), (8..11, false)],
+    );
+    assert_eq!(selections(&view, cx), [(0..5, false), (6..11, false)]);
+}
+
+/// 空の一覧では何も変えない
+#[gpui_kit::test]
+fn an_empty_selection_list_changes_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "aa bb cc dd\n", without_vim);
+    set_selections(&view, cx, vec![(0..2, false), (6..8, false)]);
+    set_selections(&view, cx, Vec::new());
+    assert_eq!(selections(&view, cx), [(0..2, false), (6..8, false)]);
+}
+
+/// 次の同じ語を選んで足した選択は、エディタコンポーネントの選択の一覧に入る（zz の側では覚えない）
+#[gpui_kit::test]
+fn the_added_occurrences_are_in_the_selection_list(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo baz foo", without_vim);
+    select_next(cx);
+    select_next(cx);
+    select_next(cx);
+    assert_eq!(
+        selections(&view, cx),
+        [(0..3, false), (8..11, false), (16..19, false)]
+    );
+}
+
+/// 選択の一覧に別の所の選択（alt-click で足したもの）が混ざっていても、次の同じ語は主の選択の文字列で探し、
+/// どの選択とも重ならない次の出現を足す
+#[gpui_kit::test]
+fn the_next_occurrence_skips_every_selection_in_the_list(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar foo baz foo", without_vim);
+    set_selections(
+        &view,
+        cx,
+        vec![(0..3, false), (8..11, false), (4..5, false)],
+    );
+    select_next(cx);
+    assert_eq!(
+        selections(&view, cx),
+        [
+            (0..3, false),
+            (4..5, false),
+            (8..11, false),
+            (16..19, false)
+        ]
+    );
 }

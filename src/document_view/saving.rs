@@ -23,7 +23,6 @@
 //! - タブを閉じても、書くことは書く（結果は知らせない）。終了するときは書き終えるまで待つ（Workspace）。
 
 use std::borrow::Cow;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -38,7 +37,7 @@ use zz_core::message;
 use zz_core::syntax::Language;
 use zz_core::text::history::EmptyLastLine;
 use zz_core::text::history::Revision;
-use zz_core::vim::{ModeKind, Overwrite};
+use zz_core::vim::Overwrite;
 
 use super::editor::TextChange;
 use super::notices::Shown;
@@ -646,15 +645,12 @@ impl DocumentView {
     /// のは今の選択（向きも）と、zz が覚えている矩形選択・次の同じ語を選んで足した選択。
     /// Vim の外でカーソルが動いたことにもしない（Insert モードの回数と `.` の記録を、保存の前後でつなぐ）
     fn append_final_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (end, current, reversed) = {
+        // 選択の一覧（主の選択・次の同じ語で足した選択・矩形選択の行ごとの範囲。向きも）は、末尾に改行を足す前と
+        // 同じ所に戻す（末尾より前は動かないので、そのまま戻せる）
+        let (end, selections) = {
             let state = self.editor.read(cx);
-            (
-                state.text().len(),
-                state.selected_range(),
-                state.is_selection_reversed(),
-            )
+            (state.text().len(), state.selections())
         };
-        let others = self.other_selections(&current);
         let change = TextChange::Replace {
             range: end..end,
             text: "\n",
@@ -662,29 +658,9 @@ impl DocumentView {
         if self.change_text(change, window, cx) == Verdict::Block {
             return;
         }
-        self.editor.update(cx, |state, cx| {
-            state.set_selected_range_with_direction(current, reversed, cx);
-            for range in others {
-                state.add_selection(range, cx);
-            }
-        });
+        self.editor
+            .update(cx, |state, cx| state.set_selections(selections, cx));
         log::debug!("file.final_newline_added");
-    }
-
-    /// 今の選択 `current` のほかに、zz が覚えている選択（Visual モードの矩形選択の行ごとの範囲・次の同じ語を選んで
-    /// 足した選択。足した選択は、今の選択がその 1 つのときだけ: [`Self::keep_occurrences_with`]）
-    fn other_selections(&mut self, current: &Range<usize>) -> Vec<Range<usize>> {
-        let known = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
-            &self.vim.block
-        } else {
-            self.keep_occurrences_with(current);
-            &self.occurrences
-        };
-        known
-            .iter()
-            .filter(|range| *range != current)
-            .cloned()
-            .collect()
     }
 
     /// `path` に書くのを通すか（読み取り専用のタブのファイルへの上書きを止める）

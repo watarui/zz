@@ -528,6 +528,27 @@ fn saving_keeps_the_added_occurrences(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "X bar X baz X\n");
 }
 
+/// 足しても、選択の一覧はそのまま残る（主の選択・ほかの選択と、それぞれの向き）
+#[gpui_kit::test]
+fn saving_keeps_every_selection_and_its_direction(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "aa bb cc dd"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        without_vim(config);
+        add_final_newline(config);
+    });
+    let list = vec![(3..5, true), (0..2, false), (9..11, true)];
+    view.update(cx, |view, cx| {
+        view.editor
+            .update(cx, |state, cx| state.set_selections(list.clone(), cx));
+    });
+    save(&view, cx);
+    assert_eq!(text(&view, cx), "aa bb cc dd\n");
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.editor.read(cx).selections()),
+        list
+    );
+}
+
 /// 足しても Vim の Visual モードの選択は動かさない（Vim の外で選択が変わったと取り違えない）。矩形選択も
 #[gpui_kit::test]
 fn saving_keeps_the_visual_selection(cx: &mut TestAppContext) {

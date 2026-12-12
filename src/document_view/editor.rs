@@ -761,18 +761,12 @@ impl DocumentView {
         notice_ignored::<Outdent>(element, state, view)
     }
 
-    /// 矩形選択: 行ごとの範囲をすべて選ぶ（エディタコンポーネントの複数の選択）。最初の範囲を選び直してから足す
+    /// 矩形選択: 行ごとの範囲をすべて選ぶ（エディタコンポーネントの複数の選択を 1 回で置き換える。最初の範囲が主の
+    /// 選択）。空の並びなら何もしない
     pub(super) fn select_block(&self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
-        let mut ranges = ranges.into_iter();
-        let Some(first) = ranges.next() else {
-            return;
-        };
-        self.editor.update(cx, |state, cx| {
-            state.set_selected_range(first, cx);
-            for range in ranges {
-                state.add_selection(range, cx);
-            }
-        });
+        let selections = ranges.into_iter().map(|range| (range, false)).collect();
+        self.editor
+            .update(cx, |state, cx| state.set_selections(selections, cx));
     }
 
     /// 表示を行単位でスクロールする（正なら下へ）

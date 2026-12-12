@@ -80,10 +80,10 @@ impl DocumentView {
         if !state.has_selection_focus(window, cx) {
             return None;
         }
-        // 形ごとの範囲。矩形選択は行ごとの範囲を 1 つの形にする。複数の選択（`occurrences`）は丸めない
+        // 形ごとの範囲。矩形選択は行ごとの範囲を 1 つの形にする。複数の選択（次の同じ語など）は丸めない
         let ranges = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             self.vim.block.clone()
-        } else if self.occurrences.len() <= 1 {
+        } else if state.selections().len() <= 1 {
             let range = state.selected_range();
             if range.is_empty() {
                 return None;
@@ -154,7 +154,7 @@ impl DocumentView {
     }
 
     /// エディタコンポーネントが選択の色で塗っている範囲（塗っていなければ空）。矩形選択は行ごとの範囲、
-    /// 複数の選択（`occurrences`）はそのすべて
+    /// 複数の選択（次の同じ語など）はそのすべて
     pub(super) fn painted_selections(
         &self,
         window: &Window,
@@ -166,10 +166,12 @@ impl DocumentView {
         }
         if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             self.vim.block.clone()
-        } else if self.occurrences.len() > 1 {
-            self.occurrences.clone()
         } else {
-            vec![state.selected_range()]
+            state
+                .selections()
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect()
         }
     }
 }

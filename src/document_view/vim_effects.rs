@@ -44,7 +44,8 @@ pub(super) struct VimSide {
     /// キーの時刻を測る GPUI の時計（`BackgroundExecutor::now`。アプリでは本物の時刻、テストでは `advance_clock`
     /// で進む。本物の時計で測ると、遅い機械のテストでキーの間に待ち時間が過ぎる）
     clock: BackgroundExecutor,
-    /// 矩形選択で最後に選んだ行ごとの範囲（エディタコンポーネントから複数の選択は読み出せないので覚えておく）
+    /// 矩形選択で最後に選んだ行ごとの範囲（Vim が決めた形のまま覚えておく。エディタコンポーネントの選択の一覧は、
+    /// 重なる・接する範囲をまとめ、端を文字の境界に寄せるので、同じ形とは限らない）
     pub(super) block: Vec<Range<usize>>,
     /// コマンドライン（`/` `?` `:`）の入力欄
     pub(super) command_line: Entity<InputState>,
@@ -501,7 +502,7 @@ impl DocumentView {
         match effect {
             VimEffect::MoveCursor(offset) => self.select(offset..offset, cx),
             VimEffect::Select(range) => self.select(range, cx),
-            // エディタコンポーネントから複数の選択は読み出せないので、生成・変換のために覚えておく
+            // Vim が決めた形のまま覚えておく（選択の角を描く・差分の一覧で写すときに使う）
             VimEffect::SelectBlock(ranges) => {
                 self.vim.block.clone_from(&ranges);
                 self.select_block(ranges, cx);

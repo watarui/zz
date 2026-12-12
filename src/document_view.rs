@@ -253,8 +253,6 @@ pub struct DocumentView {
     field_edit: field_edit::FieldEditView,
     /// Vim の検索の強調表示（'hlsearch'）
     match_marks: MatchMarks,
-    /// 「次の同じ語を選ぶ」で足してきた範囲（テキストが変わったら捨てる）
-    occurrences: Vec<Range<usize>>,
 
     /// ステータスバーに出す知らせ
     notices: Notices,
@@ -447,7 +445,6 @@ impl DocumentView {
             records: records::RecordsView::new(state.clone(), cx),
             field_edit: field_edit::FieldEditView::new(window, cx),
             match_marks: MatchMarks::new(&state, cx),
-            occurrences: Vec::new(),
             notices: Notices::default(),
             key_guide: KeyGuideBand::default(),
             status_bar_owner: StatusBarOwner::Own,
@@ -550,10 +547,6 @@ impl DocumentView {
         self.send_document(DocumentEvent::TextChanged(revision), window, cx);
         self.table_text_changed(window, cx);
         self.preview_text_changed(cx);
-        // 次の同じ語を選んで足した選択は、テキストが変わると古くなる（打つと、書き換えた所へカーソルが動く）。
-        // 今の選択がまだその 1 つなら残す（保存で末尾に改行を足し、選択を戻したとき）
-        let selection = self.editor.read(cx).selected_range();
-        self.keep_occurrences_with(&selection);
         self.send_find(FindEvent::TextChanged, window, cx);
         if self.invisibles.is_shown() {
             let view = cx.entity().downgrade();

@@ -346,7 +346,7 @@ impl DocumentView {
         let Some(diff_marks) = self.body.diff_marks() else {
             return false;
         };
-        // エディタコンポーネントから複数の選択は読み出せないので、矩形選択は覚えておいた範囲を使う
+        // 矩形選択は、Vim が決めた形のまま覚えておいた範囲を使う
         let pieces = if self.active_vim_mode() == Some(ModeKind::VisualBlock) {
             self.vim.block.clone()
         } else {

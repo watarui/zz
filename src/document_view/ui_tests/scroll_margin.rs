@@ -689,8 +689,10 @@ fn selecting_the_next_occurrence_off_the_screen_shows_it_with_the_margin(cx: &mu
     let (view, cx) = open(cx, "a.txt", &with_marks(200, &[0, 150]), without_vim);
     act(cx, SelectNextOccurrence);
     act(cx, SelectNextOccurrence);
-    let now = room_at(&view, cx, |view, _| {
-        view.occurrences.last().map_or(0, |last| last.end)
+    let now = room_at(&view, cx, |view, cx| {
+        // 足した出現（主の選択のほかで、いちばん後ろのもの）
+        let selections = view.editor.read(cx).selections();
+        selections.last().map_or(0, |(last, _)| last.end)
     });
     assert_eq!(
         (now.row, now.below),
