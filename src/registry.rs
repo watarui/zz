@@ -1534,7 +1534,7 @@ pub fn commands() -> Vec<CommandRow> {
                 zz_core::text!("Clear Filter"),
                 TableMenuState::DisabledWithoutFilter,
             ),
-        // 並べ替えのパネル（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
+        // 並べ替えバー（列ごとの並べ替えは、パレットでは値で増える項目として並べる）
         command(CommandId::OpenSort, OpenSort)
             .palette(
                 PaletteGroup::Table,

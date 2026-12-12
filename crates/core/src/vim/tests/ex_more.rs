@@ -1,4 +1,4 @@
-//! 行の移動・写し・印・置換の繰り返しなど、Ex コマンド
+//! 行の移動・写し・マーク・置換の繰り返しなど、Ex コマンド
 
 use super::Harness;
 use crate::config::TabWidth;
@@ -610,7 +610,7 @@ fn a_click_on_the_empty_line_after_the_final_newline_lands_on_the_last_line() {
     }
 }
 
-/// `m'` は飛ぶ前の位置の印を付け直す（`''` でそこへ戻る）
+/// `m'` は飛ぶ前の位置のマークを付け直す（`''` でそこへ戻る）
 #[test]
 fn m_quote_sets_the_context_mark() {
     let mut vim = Harness::new("|a\nb\nc");
