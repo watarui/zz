@@ -134,6 +134,50 @@ fn a_previewed_markdown_tab_is_restored_as_a_preview(cx: &mut TestAppContext) {
     assert!(previews(&workspace, cx));
 }
 
+/// プレビューで見せていた Markdown のタブを選ばずに（裏のタブのまま）セッションを書いても、戻してからそのタブを
+/// 選ぶとプレビューで開く
+#[gpui_kit::test]
+fn a_previewed_markdown_tab_in_the_background_is_restored_as_a_preview(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.md", "# A\n")
+            .with_file("/w/b.txt", "b\n"),
+    );
+    let previews = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace
+                .selected_document()
+                .is_some_and(|view| view.read(cx).shows_preview())
+        })
+    };
+    let session = {
+        let (workspace, cx) = open_with(cx, &host, None, without_vim());
+        open_path(&workspace, cx, "/w/a.md");
+        act(cx, TogglePreview);
+        assert!(previews(&workspace, cx));
+        open_path(&workspace, cx, "/w/b.txt");
+        assert_eq!(
+            selected_path(&workspace, cx),
+            Some(PathBuf::from("/w/b.txt"))
+        );
+        wait_for_persist(cx);
+        host.last_session().expect("the session is written")
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session), without_vim());
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/b.txt"))
+    );
+    assert!(!previews(&workspace, cx));
+    // 1 つ目は、窓を開いたときの無題のタブ
+    act(cx, SelectTab2);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.md"))
+    );
+    assert!(previews(&workspace, cx));
+}
+
 /// Excel 型の CSV（行は CRLF・セルの中は LF）を開いてから言語をプレーンテキストに変え、保存していない変更の
 /// あるままセッションから戻しても、セルの中の改行は読み込んだときのまま LF で保存する（改行の見分けは読み込んだ
 /// ときの言語の区切り文字でして、あとで言語を変えても判定し直さない。セッションをまたいでも同じ）

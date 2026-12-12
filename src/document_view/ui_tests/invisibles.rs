@@ -258,6 +258,28 @@ fn a_space_at_the_end_of_a_wrapped_row_has_its_own_cell(cx: &mut TestAppContext)
     }
 }
 
+/// 折り返した段の末尾に残るタブ文字にも、その段の中に 1 字分の場所がある（スペースと同じ描き方。次の段の頭に
+/// かからない）
+#[gpui_kit::test]
+fn a_tab_at_the_end_of_a_wrapped_row_has_its_own_cell(cx: &mut TestAppContext) {
+    let text = format!("{}\n", "abcd\t".repeat(200));
+    let (view, cx) = open(cx, "a.txt", &text, |config| {
+        config.editor.soft_wrap = true;
+        config.invisibles.space = false;
+    });
+    let (line_height, rows) = view.read_with(cx, |view, cx| {
+        let state = view.editor.read(cx);
+        (state.line_height(), state.display_map().wrap_row_count())
+    });
+    let (cells, line_height) = (cells(&view, cx, Blank::Tab).unwrap(), line_height.unwrap());
+    assert!(rows > 2, "折り返している（{rows} 段）");
+    assert_eq!(cells.len(), 200);
+    for BlankCell { cell, .. } in cells {
+        assert!(cell.size.width > gpui_kit::px(0.), "{cell:?}");
+        assert_eq!(cell.size.height, line_height, "{cell:?}");
+    }
+}
+
 /// 横にスクロールして、左の端で一部が行番号の欄の下に隠れたタブの記号は、行番号の上に描かない
 #[gpui_kit::test]
 fn a_tab_partly_hidden_at_the_left_edge_is_not_drawn_over_the_line_numbers(

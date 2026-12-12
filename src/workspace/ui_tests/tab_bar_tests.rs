@@ -150,6 +150,32 @@ fn a_pinned_tab_is_marked_in_its_top_left_corner(cx: &mut TestAppContext) {
     );
 }
 
+/// 2 つ目のタブをピン留めしても、三角はそのタブの左上の隅に付く（1 つ目のタブの位置からずれない）
+#[gpui_kit::test]
+fn a_second_pinned_tab_is_marked_in_its_own_top_left_corner(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let session = session(
+        vec![
+            pinned(untitled(1, "")),
+            pinned(untitled(2, "")),
+            untitled(3, ""),
+        ],
+        3,
+    );
+    let (_workspace, cx) = open(cx, &host, Some(session));
+    render(cx);
+    let first = tab(cx, 0).bounds();
+    let second = tab(cx, 1).bounds();
+    assert!(second.origin.x > first.origin.x, "{first:?} {second:?}");
+    let mark = cx.update(|window, _| window.find(ElementId::from(("unpin", 2u64))).bounds());
+    // タブの枠線（1 px）の内側の隅
+    let gap = mark.origin - second.origin;
+    assert!(
+        gap.x <= px(1.) && gap.y <= px(1.) && gap.x >= px(0.) && gap.y >= px(0.),
+        "{mark:?} {second:?}"
+    );
+}
+
 /// ピン留めしたタブの左上の三角を押すと、そのタブのピンを外す（選んでいるタブは変えない）。外したタブは閉じるボタン
 /// に戻る
 #[gpui_kit::test]
