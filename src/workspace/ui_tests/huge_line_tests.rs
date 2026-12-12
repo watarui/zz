@@ -142,6 +142,30 @@ fn cancelling_every_file_given_at_launch_keeps_the_untitled_tab(cx: &mut TestApp
     assert!(!cx.has_pending_prompt());
 }
 
+/// 起動の引数で尋ねている間に、端末の `zz` からとても長い行のファイルだけを渡されても、起動のときの無題のタブを
+/// 預かったままにし、「開く」と答えたら閉じる
+#[gpui_kit::test]
+fn a_handoff_while_asking_about_the_launch_files_keeps_the_untitled_tab_held(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    host.write_file(
+        "/w/huge.json",
+        &format!("[{}1]\n", "1,".repeat(HUGE_LINE_BYTES / 2)),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_arguments(&workspace, cx, &["/w/huge.txt"]);
+    // 動いている zz への受け渡しも、同じ入口で開く
+    open_arguments(&workspace, cx, &["/w/huge.json"]);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    answer(cx, "Open");
+    answer(cx, "Open");
+    assert!(!cx.has_pending_prompt());
+    let ids = tab_ids(&workspace, cx);
+    assert!(!ids.contains(&1), "起動のときの無題のタブを閉じた: {ids:?}");
+    assert_eq!(ids.len(), 2, "{ids:?}");
+}
+
 /// 尋ねている間に同じファイルをまた開いても、尋ねるのは 1 回。位置は新しいほう
 #[gpui_kit::test]
 fn the_same_file_opened_again_while_asking_is_asked_about_once(cx: &mut TestAppContext) {

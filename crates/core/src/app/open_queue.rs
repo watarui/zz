@@ -7,7 +7,8 @@
 //!   したら、位置（コマンドラインの引数の `パス:行`）だけ新しいほうで上書きする
 //! - 起動の引数で尋ねているものしかなければ、起動のときの無題のタブを片付けずに預かる。「開く」と答えたら、開いた
 //!   あとで片付ける（開けたものがある）。全部「やめる」なら、答え終えたときに片付ける（開けたものがない。タブが
-//!   なくならないよう、空の無題のタブは残る）
+//!   なくならないよう、空の無題のタブは残る）。預かっている間に、端末の `zz` から尋ねるものだけが渡されても、
+//!   預かったものは置き換えない
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -109,12 +110,13 @@ impl<T> OpenQueue<T> {
     }
 
     /// 起動の引数で尋ねているものしかないときに、起動のときの無題のタブを預かる（[`Self::answer`] が返す）。
-    /// 尋ねているものがなければ預からずに返す（Shell がすぐ片付ける）
+    /// 尋ねているものがなければ預からずに返す（Shell がすぐ片付ける）。もう預かっていれば、先に預かったものを残す
+    /// （あとから届くのは、起動のあとに端末の `zz` から渡されたもので、片付けを決めるのは起動のときだけ）
     pub fn hold_startup(&mut self, startup: Startup) -> Option<Startup> {
         if self.waiting.is_empty() {
             return Some(startup);
         }
-        self.startup = Some(startup);
+        self.startup.get_or_insert(startup);
         None
     }
 
@@ -203,6 +205,23 @@ mod tests {
         assert_eq!(queue.answer(true).settle, Some((startup(), true)));
         queue.ask();
         assert_eq!(queue.answer(true).settle, None, "片付けるのは 1 回");
+    }
+
+    /// 預かっている間にまた預けても（起動のあとの端末の `zz` で、とても長い行のファイルだけを渡した）、先に預かった
+    /// 起動のときの無題のタブを残す（片付けを決めるのは起動のときだけ）
+    #[test]
+    fn the_startup_held_first_is_kept() {
+        let mut queue = OpenQueue::default();
+        queue.push(waiting("/a", None));
+        assert_eq!(queue.hold_startup(startup()), None);
+        queue.push(waiting("/b", None));
+        let later = Startup {
+            untitled: Vec::new(),
+            notices: true,
+        };
+        assert_eq!(queue.hold_startup(later), None);
+        queue.ask();
+        assert_eq!(queue.answer(true).settle, Some((startup(), true)));
     }
 
     /// 尋ねていないのに答えが来ても、何も開かない
