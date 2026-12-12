@@ -120,6 +120,14 @@ read_only_entries! {
         after: |_, cx| keys(cx, "xyz"),
         notifies: true,
     }
+    read_only_blocks_vim_delete_in_insert_mode {
+        file: "a.txt",
+        text: "cat cat\n",
+        configure: with_vim,
+        before: |_, cx| keys(cx, "i"),
+        after: |_, cx| keys(cx, "<del>"),
+        notifies: true,
+    }
     read_only_blocks_vim_u {
         file: "a.txt",
         text: "cat cat\n",

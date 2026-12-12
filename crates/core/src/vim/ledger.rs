@@ -464,6 +464,14 @@ pub const UNBOUND_KEYS: &[UnboundKey] = &[
         Origin::Neovim,
     ),
     unbound(
+        &["Delete"],
+        INSERT,
+        crate::text!(
+            "Delete the character after the cursor; at the end of a line, join the next line"
+        ),
+        Origin::Neovim,
+    ),
+    unbound(
         &["Enter"],
         INSERT,
         crate::text!("Break the line; the new line keeps the indent"),
@@ -822,6 +830,16 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::unbound("Ctrl-T", INSERT)]),
+    differs(
+        &["3i<Del>"],
+        crate::text!(
+            "`Delete` in a counted insert (`3ix<Del><Esc>`) deletes again each time the typed keys are repeated"
+        ),
+        crate::text!("Deletes once; only the typed text is repeated"),
+        NOT_GENERATED,
+        crate::text!("Rarely typed. zz repeats the text that went in, not the keys"),
+    )
+    .on(&[Row::unbound("Delete", INSERT)]),
     differs(
         &["ci\""],
         crate::text!(

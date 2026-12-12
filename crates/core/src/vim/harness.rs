@@ -188,6 +188,7 @@ fn special_key(name: &str) -> Option<(Key, Modifier)> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Del" => Key::Delete,
         _ => {
             let ch = name.strip_prefix("C-")?;
             let mut chars = ch.chars();

@@ -683,6 +683,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete the Previous Character", "前の文字を消す"),
     ("Delete the character", "カーソルの文字を消す"),
     (
+        "Delete the character after the cursor; at the end of a line, join the next line",
+        "カーソルの後ろの 1 文字を消す。行末なら次の行をつなぐ",
+    ),
+    (
         "Delete the character before the cursor",
         "カーソルの前の文字を消す",
     ),
@@ -713,6 +717,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "Deleted text (1 is the newest, - was within a line)",
         "消したもの（1 が新しい。- は行の中で消したもの）",
+    ),
+    (
+        "Deletes once; only the typed text is repeated",
+        "1 度だけ消す。繰り返すのは打った文字列だけ",
     ),
     (
         "Deleting a character of the line above from an empty line is a Vim quirk. Matching it gains nothing",
@@ -2984,6 +2992,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "`Ctrl-T` and `Ctrl-D` in a counted insert (`3A<C-t>x<Esc>`, `2o`, or a counted `.`) shift the line again each time the typed keys are repeated, and in a block insert (`<C-v>jI`) part of the indent is copied into the other lines",
         "回数付きの入力（`3A<C-t>x<Esc>`、`2o`、回数付きの `.`）の中の `Ctrl-T` `Ctrl-D` は、打ったキーを繰り返すたびに行をずらし直す。矩形の挿入（`<C-v>jI`）では字下げの一部をほかの行に写す",
+    ),
+    (
+        "`Delete` in a counted insert (`3ix<Del><Esc>`) deletes again each time the typed keys are repeated",
+        "回数付きの入力（`3ix<Del><Esc>`）の中の `Delete` は、打ったキーを繰り返すたびにまた消す",
     ),
     (
         "`]a` `[a` go to the next or previous file, and `]A` `[A` to the last or first, of the argument list (the files given on the command line) (defaults of Neovim only)",

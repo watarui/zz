@@ -117,3 +117,23 @@ proptest! {
         }
     }
 }
+
+/// Insert モードの Delete（`<Del>`）はカーソルの後ろの 1 文字を消し、行末なら次の行をつなぐ（最後の行の行末では
+/// 何もしない）。`.` とマクロは、Delete も繰り返す。期待値は Neovim 0.13 で確かめた
+#[test]
+fn delete_in_insert_mode_is_repeated() {
+    for (before, keys, after) in [
+        ("|abcdef", "ix<Del>y<Esc>l.", "xyx|ycdef"),
+        ("|abcdef", "i<Del><Del><Esc>.", "|ef"),
+        ("a|b\ncd", "a<Del><Esc>", "a|bcd"),
+        ("ab\nc|d", "a<Del>Z<Esc>", "ab\ncd|Z"),
+        // 回数付きの入力は、打った文字列だけを繰り返す（Neovim は Delete も繰り返して `xxxdef`。台帳に書いた）
+        ("|abcdef", "3ix<Del><Esc>", "xx|xbcdef"),
+        ("|abcdef", "qqix<Del><Esc>q0@q", "|xbcdef"),
+        ("|abcdef", "ix<Del><Esc>u", "|abcdef"),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+}

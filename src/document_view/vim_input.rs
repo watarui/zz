@@ -58,13 +58,15 @@ impl UserKeys {
 /// 共通のキー（[`key_input`]）のうち、Vim に渡すもの。渡さないキーは `None`（エディタやアプリに任せる）。
 ///
 /// - `PageDown` / `PageUp` は修飾キーなしだけ渡す（Vim の入口が Ctrl-F / Ctrl-B として読む）
-/// - Delete・Home・End・F2（表のためのキー）は渡さない
+/// - Delete は Insert モードで修飾キーなしだけ渡す（Vim が消して、`.` で繰り返せるよう覚える）。ほかのモードでは
+///   Home・End・F2（表のためのキー）と同じく渡さない
 /// - Tab は修飾キーなしと Shift だけ渡す（Shift-Tab は Insert モードのリストの項目の行だけ Vim が受け、ほかは
 ///   受け取らずにエディタの字下げを戻すのに任せる）
 /// - Shift は矢印と Tab にだけ残す（範囲を選ぶ・字下げを戻す）。Shift-Enter などは Shift を落とす
-fn for_vim(input: KeyInput) -> Option<KeyInput> {
+fn for_vim(input: KeyInput, mode: ModeKind) -> Option<KeyInput> {
     match (input.key, input.modifier) {
         (Key::PageDown | Key::PageUp, Modifier::None) => Some(input),
+        (Key::Delete, Modifier::None) if mode == ModeKind::Insert => Some(input),
         (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _)
         | (Key::Tab, Modifier::Control | Modifier::Primary) => None,
         (Key::Escape | Key::Enter | Key::Backspace, Modifier::Shift) => Some(KeyInput {
@@ -310,7 +312,7 @@ fn route(
     if let Some(route) = history.route(keystroke) {
         return route;
     }
-    let Some(_) = vim else {
+    let Some(mode) = vim else {
         let deselects = keystroke.key == "escape" && !modifiers.modified() && has_selection;
         if deselects {
             return KeyRoute::Deselect;
@@ -325,7 +327,7 @@ fn route(
             .map_or(KeyRoute::Pass, KeyRoute::List);
     };
     key_input(keystroke, at)
-        .and_then(for_vim)
+        .and_then(|input| for_vim(input, mode))
         .map_or(KeyRoute::Pass, KeyRoute::Vim)
 }
 
@@ -574,7 +576,7 @@ mod tests {
     fn input(keys: &'static str) -> Option<(Key, Modifier)> {
         let keystroke = Keystroke::parse(keys).unwrap();
         key_input(&keystroke, Millis(0))
-            .and_then(for_vim)
+            .and_then(|input| for_vim(input, ModeKind::Normal))
             .map(|input| (input.key, input.modifier))
     }
 
@@ -592,7 +594,9 @@ mod tests {
     fn alias_keys_give_way_to_bound_shortcuts() {
         let alias = |keys: &'static str, typing| {
             let keystroke = Keystroke::parse(keys).unwrap();
-            let input = key_input(&keystroke, Millis(0)).and_then(for_vim).unwrap();
+            let input = key_input(&keystroke, Millis(0))
+                .and_then(|input| for_vim(input, ModeKind::Normal))
+                .unwrap();
             alias_of(input, typing)
         };
         assert_eq!(alias("ctrl-h", false), Some(Key::Backspace));
@@ -647,6 +651,24 @@ mod tests {
         for keys in ["delete", "home", "end", "f2", "shift-home", "ctrl-delete"] {
             assert_eq!(input(keys), None, "{keys}");
         }
+    }
+
+    /// Insert モードの修飾キーなしの Delete だけは Vim に渡す（Vim が消して、`.` で繰り返せるよう覚える）
+    #[test]
+    fn delete_is_passed_only_in_insert_mode() {
+        let delete = |keys: &'static str, mode| {
+            let keystroke = Keystroke::parse(keys).unwrap();
+            key_input(&keystroke, Millis(0))
+                .and_then(|input| for_vim(input, mode))
+                .map(|input| (input.key, input.modifier))
+        };
+        assert_eq!(
+            delete("delete", ModeKind::Insert),
+            Some((Key::Delete, Modifier::None))
+        );
+        assert_eq!(delete("ctrl-delete", ModeKind::Insert), None);
+        assert_eq!(delete("delete", ModeKind::Replace), None);
+        assert_eq!(delete("delete", ModeKind::Visual), None);
     }
 
     #[test]

@@ -163,6 +163,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.insert_char_above(cursor, input);
             return true;
         }
+        if key == Key::Delete && !control {
+            return self.insert_delete(cursor, input);
+        }
         let (Key::Char(ch), false) = (key, control) else {
             return self.insert_other_key(key, control, cursor);
         };
@@ -377,6 +380,46 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             _ => cursor,
         };
         self.record_macro_insert_start(end);
+    }
+
+    /// Insert の Delete: `cursor` の後ろの 1 文字を消す。行末なら次の行をつなぎ、最後の行の行末では何もしない（キーは
+    /// 受け取る）。選択があれば受け取らず、エディタに任せる（選んだところを消す）。
+    ///
+    /// `.` とマクロは、ここまでに打った文字列と Delete のキーを残し、繰り返すときに消し直す（Neovim と同じ）。消した
+    /// あとの入力は、カーソルから打った文字列として残す。回数付きの入力（`3i`）は打った文字列だけを繰り返し、Delete は
+    /// 繰り返さない（Neovim と違う。台帳に書いた）
+    fn insert_delete(&mut self, cursor: usize, input: KeyInput) -> bool {
+        if !self.view.selection.is_empty() {
+            return false;
+        }
+        if let Mode::Insert(insert) = &mut self.vim.mode {
+            insert.pending_escape = None;
+            insert.last_char = None;
+            insert.typed();
+        }
+        let key = KeyInput {
+            key: Key::Delete,
+            modifier: Modifier::None,
+            at: input.at,
+        };
+        self.record_insert_keys(cursor, &[key]);
+        self.record_macro_insert_keys(cursor, &[key]);
+        let line = self.text.line(cursor);
+        let end = if cursor < self.text.line_range(line).end {
+            self.text.next(cursor)
+        } else if line < self.text.last_line() {
+            self.text.line_range(line + 1).start
+        } else {
+            cursor
+        };
+        if end > cursor {
+            self.save_line_before_typing(cursor);
+            self.replace(cursor..end, String::new());
+            self.move_cursor(cursor);
+        }
+        self.restart_recorded_insert(cursor);
+        self.record_macro_insert_start(cursor);
+        true
     }
 
     /// 上の行の、`cursor` と同じ見た目の列にかかる文字（Insert の `Ctrl-Y` で入れるもの）。なければ `None`

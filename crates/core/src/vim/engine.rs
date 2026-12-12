@@ -398,6 +398,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         }
         let (key, control) = match (input.key, input.modifier) {
             (_, Modifier::Primary | Modifier::Shift) => return false,
+            // Insert モードの Delete は、`.` で繰り返せるよう Vim が消す（`Ctrl-R` のあとは受けない）
+            (Key::Delete, Modifier::None) if matches!(&self.vim.mode, Mode::Insert(insert) if insert.register.is_none()) => {
+                (Key::Delete, false)
+            }
             // 表のためのキーと、修飾キーの付いた PageDown / PageUp は使わない（Shell も渡さない）
             (Key::Delete | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::F2, _) => {
                 return false;
