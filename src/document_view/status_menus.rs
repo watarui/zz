@@ -12,8 +12,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEntity, Window, px};
 use zz_core::app::document::{
-    Access, Changes, DiskStamp, DocumentEvent, DocumentNotice, FileWork, LanguageChoice,
-    LineEndingStatus, Reading,
+    Access, Changes, DiskStamp, DocumentEvent, LanguageChoice, LineEndingStatus, ReadTicket,
+    Reading,
 };
 use zz_core::encoding::{DecodedFile, FileMode, KeptCounts, LineEnding, TextEncoding};
 use zz_core::i18n::{Message, UiLanguage};
@@ -117,10 +117,20 @@ impl DocumentView {
     }
 
     /// 開いたばかりの仮の画面で、裏で読み始めた（読み終えたら、タブの画面を読んだもので作り直す。それまでは読み込み中と
-    /// 出し、編集と保存を止める）
-    pub fn start_loading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_document(DocumentEvent::ReadStarted, window, cx);
+    /// 出し、編集と保存と読み直しを止める）。読み終えたときに確かめる、この読み込みの番号を返す
+    pub fn start_loading(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ReadTicket> {
+        self.send_document(DocumentEvent::OpeningStarted, window, cx);
         cx.notify();
+        self.document.read_ticket()
+    }
+
+    /// 今待っている読み込みの番号（[`Document::read_ticket`](zz_core::app::document::Document::read_ticket)）
+    pub fn read_ticket(&self) -> Option<ReadTicket> {
+        self.document.read_ticket()
     }
 
     /// `encoding` で裏で読み直す（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。読み終える
@@ -134,9 +144,9 @@ impl DocumentView {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };
-        // 書いている途中は読み直さない（書き終えてから頼んでもらう）
-        if self.document.file_work() == Some(FileWork::Writing) {
-            self.show_notice(&DocumentNotice::FileSaving);
+        // 書いている途中（書き終えてから頼んでもらう）と、読み込み中のタブでは読み直さない
+        if let Some(notice) = self.document.reread_blocked() {
+            self.show_notice(&notice);
             cx.notify();
             return;
         }

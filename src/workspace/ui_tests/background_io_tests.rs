@@ -533,3 +533,57 @@ fn editing_a_missing_file_opens_a_new_file_once_read(cx: &mut TestAppContext) {
             .is_some_and(|view| view.read(cx).is_new_file())
     }));
 }
+
+/// 選んでいるタブのステータスバーに出ている知らせ
+fn document_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .and_then(|view| view.read(cx).notice_text().map(str::to_string))
+    })
+}
+
+/// 開いている途中（読み込み中のタブ）の `:e!` は、読み直さずに読み込み中と知らせる。先に読み直しが終わって打った
+/// 文字を、あとから届いた開く読み込みが消さない
+#[gpui_kit::test]
+fn reverting_while_opening_keeps_what_is_typed_after_the_file_is_read(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    run_command(cx, "e!");
+    assert_eq!(
+        document_notice(&workspace, cx).as_deref(),
+        Some("The file is still loading")
+    );
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+    // 後に頼んだものから、読み終えるまで渡す（読み直しがあれば、それが先に終わる）
+    while selected_file_work(&workspace, cx) == Some(FileWork::Reading)
+        && host.release_last_background()
+    {
+        cx.run_until_parked();
+    }
+    input(cx, "ix");
+    press(cx, "escape");
+    release_reads(&host, cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xabc\n")
+    );
+}
+
+/// 開いている途中の読み直しが読めなくても、空の中身のまま保存できるようにならない（ファイルを 0 バイトにしない）
+#[gpui_kit::test]
+fn a_failed_revert_while_opening_does_not_let_the_empty_tab_be_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    host.set_readable("/w/a.txt", false);
+    run_command(cx, "e!");
+    assert!(host.release_last_background());
+    cx.run_until_parked();
+    run_command(cx, "w");
+    cx.run_until_parked();
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"abc\n"[..]));
+}

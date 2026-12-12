@@ -40,7 +40,7 @@ use gpui_kit::{
 use zz_core::app::closed::ClosedTabs;
 use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection, Tell};
 use zz_core::app::document::{
-    DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, SaveForce, SaveVerdict,
+    DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, ReadTicket, SaveForce, SaveVerdict,
 };
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
@@ -168,11 +168,37 @@ impl AfterLoad {
     }
 }
 
+/// 読み込み中と出した仮の画面と、その画面で始めた読み込みの番号。読み終えたときに、タブがまだその画面で、その
+/// 読み込みを待っているかを見る（読んでいる間に閉じた・ほかの読み込みに替わったなら、結果を当てない）
+#[derive(Clone, Copy)]
+struct Placeholder {
+    view: gpui_kit::EntityId,
+    ticket: Option<ReadTicket>,
+}
+
+impl Placeholder {
+    /// 開く・戻す読み込みを始めた仮の画面 `view`（[`DocumentView::start_loading`]）
+    fn start(view: &Entity<DocumentView>, window: &mut Window, cx: &mut App) -> Self {
+        let ticket = view.update(cx, |view, cx| view.start_loading(window, cx));
+        Self {
+            view: view.entity_id(),
+            ticket,
+        }
+    }
+
+    /// タブの中身 `content` が、まだこの仮の画面で、この読み込みを待っているか
+    fn awaited_by(self, content: Option<&TabContent>, cx: &App) -> bool {
+        content.and_then(TabContent::document).is_some_and(|view| {
+            view.entity_id() == self.view && view.read(cx).read_ticket() == self.ticket
+        })
+    }
+}
+
 /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Workspace::load_deferred`]）
 struct DeferredRead {
     id: TabId,
     /// 読み込み中と出した仮の画面（読んでいる間に閉じたかを見る）
-    placeholder: gpui_kit::EntityId,
+    placeholder: Placeholder,
     then: AfterLoad,
     loaded: Result<Loaded, Unopened>,
 }
@@ -322,7 +348,7 @@ pub(super) enum IfMissing {
 /// 閉じたかを見る）、読んだパスと結果
 struct Read {
     id: TabId,
-    placeholder: gpui_kit::EntityId,
+    placeholder: Placeholder,
     path: PathBuf,
     missing: IfMissing,
     /// 読む前に取ったディスクの印
@@ -637,11 +663,10 @@ impl Workspace {
         let Some(placeholder) = self.content(id).and_then(TabContent::document).cloned() else {
             return;
         };
-        placeholder.update(cx, |view, cx| view.start_loading(window, cx));
+        let placeholder = Placeholder::start(&placeholder, window, cx);
         self.send(TabsEvent::Open(id), window, cx);
         log::debug!("file.open_started tab={}", id.get());
         let reading = self.host.read_file_in_background(&path, None);
-        let placeholder = placeholder.entity_id();
         cx.spawn_in(window, async move |this, cx| {
             let (disk, loaded) = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -663,10 +688,7 @@ impl Workspace {
     /// 閉じて知らせる。いちばん長い行がとても長ければ、仮のタブを閉じて尋ねる（開くのは答えのあと）。読んでいる間に
     /// 仮のタブを閉じていたら、何もしない
     fn read_in_background(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting = self
-            .content(read.id)
-            .and_then(TabContent::document)
-            .is_some_and(|view| view.entity_id() == read.placeholder);
+        let waiting = read.placeholder.awaited_by(self.content(read.id), cx);
         if !waiting {
             log::debug!("file.open_dropped reason=closed");
             // 読む間に機微なファイルとして先回りで切り替えたログを、今のタブに合わせて戻す
@@ -950,7 +972,7 @@ impl Workspace {
         }
         let (placeholder, subscriptions) =
             self.document_view(id, deferred.placeholder(), window, cx);
-        placeholder.update(cx, |view, cx| view.start_loading(window, cx));
+        let started = Placeholder::start(&placeholder, window, cx);
         let reading = deferred.clone();
         self.slots.insert(
             id,
@@ -967,7 +989,7 @@ impl Workspace {
             let loaded = read_deferred(host.as_ref(), id, &reading);
             *put.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
         }));
-        let placeholder = placeholder.entity_id();
+        let placeholder = started;
         cx.spawn_in(window, async move |this, cx| {
             done.await;
             let loaded = result.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -995,8 +1017,7 @@ impl Workspace {
         self.selection_loads.pending.retain(|&id| id != read.id);
         let waiting = matches!(
             self.slots.get(&read.id),
-            Some(TabSlot::Loading { content, .. })
-                if content.document().is_some_and(|view| view.entity_id() == read.placeholder)
+            Some(TabSlot::Loading { content, .. }) if read.placeholder.awaited_by(Some(content), cx)
         );
         if waiting && let Some(TabSlot::Loading { deferred, .. }) = self.slots.remove(&read.id) {
             match read.loaded {

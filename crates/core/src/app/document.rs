@@ -351,6 +351,10 @@ pub enum DocumentEvent {
     /// （[`Self::Loaded`]・[`Self::ReadFailed`]）まで、テキストを変える編集と保存を止め、タブに戻ったときの確かめも
     /// しない。前に頼んだ読み込み（[`Document::read_ticket`]）と、裏で尋ねているディスクの印・読み直しの結果は古くなる
     ReadStarted,
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すための読み込みを裏で始めた。読み終えたら Shell がタブの画面を
+    /// 作り直す（この `Document` は捨てる）。それまでは [`Self::ReadStarted`] と同じくテキストを変える編集と保存を止め、
+    /// 読み直しも止める（[`Document::reread_blocked`]。先に読み直しても、作り直すときに消える）
+    OpeningStarted,
     /// 頼んで読み始めたファイルを読めなかった（知らせるのは Shell）
     ReadFailed,
     /// このタブの保存で、裏で書き始めた（名前を付けて保存も）。書き終える（[`Self::Saved`]・[`Self::WriteFailed`]）まで
@@ -768,9 +772,10 @@ pub struct Document {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Busy {
     Idle,
-    /// 利用者が頼んで読んでいる。`read` は頼んだ読み込みの番号（[`ReadTicket`]）
+    /// ファイルを読んでいる。`read` は頼んだ読み込みの番号（[`ReadTicket`]）
     Reading {
         read: u64,
+        purpose: ReadPurpose,
     },
     /// 保存のために書いている。書き始めたときのテキストの世代と、文字コード・改行コードの既定（書いている間に
     /// 編集した・変えたなら、書き終えても今の版・今の文字コードを保ち、保存していない変更を残す）
@@ -779,6 +784,15 @@ enum Busy {
         encoding: TextEncoding,
         line_endings: DefaultLineEndings,
     },
+}
+
+/// 何のためにファイルを読んでいるか（[`Busy::Reading`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadPurpose {
+    /// 読み込み中のタブ（仮の画面）で、開く・戻すために読んでいる（[`DocumentEvent::OpeningStarted`]）
+    Opening,
+    /// 利用者が頼んで読み直している（[`DocumentEvent::ReadStarted`]）
+    Rereading,
 }
 
 /// タブに戻ったときに、ほかの書き換えにどう応じたか（[`Document::noticed`]）
@@ -1228,8 +1242,27 @@ impl Document {
     #[must_use]
     pub const fn read_ticket(&self) -> Option<ReadTicket> {
         match self.busy {
-            Busy::Reading { read } => Some(ReadTicket(read)),
+            Busy::Reading { read, .. } => Some(ReadTicket(read)),
             Busy::Idle | Busy::Writing { .. } => None,
+        }
+    }
+
+    /// 今は読み直し（`:e!`・読み直す・文字コードを指定して開き直す）を頼めないなら、知らせること。書いている途中
+    /// （書き終えてから頼んでもらう）と、読み込み中のタブ（開く・戻す読み込みが終わると画面を作り直すので、先に
+    /// 読み直して打った文字も消える）では頼めない
+    #[must_use]
+    pub const fn reread_blocked(&self) -> Option<DocumentNotice> {
+        match self.busy {
+            Busy::Writing { .. } => Some(DocumentNotice::FileSaving),
+            Busy::Reading {
+                purpose: ReadPurpose::Opening,
+                ..
+            } => Some(DocumentNotice::FileLoading),
+            Busy::Idle
+            | Busy::Reading {
+                purpose: ReadPurpose::Rereading,
+                ..
+            } => None,
         }
     }
 
@@ -1595,21 +1628,25 @@ impl Document {
                 }
                 Vec::new()
             }
-            DocumentEvent::ReadStarted => self.read_started(),
+            DocumentEvent::ReadStarted => self.read_started(ReadPurpose::Rereading),
+            DocumentEvent::OpeningStarted => self.read_started(ReadPurpose::Opening),
             DocumentEvent::ReadFailed => self.read_ended(),
             DocumentEvent::WriteStarted => self.write_started(),
             DocumentEvent::WriteFailed => self.write_failed(),
         }
     }
 
-    /// 利用者が頼んで読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする。書いている途中なら
-    /// 読み始めない（[`Document::read_ticket`] は `None` のまま。Shell は書き終えるまで頼まない）
-    fn read_started(&mut self) -> Vec<DocumentEffect> {
-        if matches!(self.busy, Busy::Writing { .. }) {
+    /// 読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする。読み直しを頼めない間
+    /// （[`Document::reread_blocked`]）なら読み始めない（[`Document::read_ticket`] は変わらない。Shell は頼まない）
+    fn read_started(&mut self, purpose: ReadPurpose) -> Vec<DocumentEffect> {
+        if self.reread_blocked().is_some() {
             return Vec::new();
         }
         self.reads += 1;
-        self.busy = Busy::Reading { read: self.reads };
+        self.busy = Busy::Reading {
+            read: self.reads,
+            purpose,
+        };
         Vec::new()
     }
 

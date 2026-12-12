@@ -4278,6 +4278,27 @@ fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
 
 // MARK: 裏のスレッドでの読み書き（読んでいる間・書いている間）
 
+/// 読み込み中のタブ（開く・戻す読み込み）では、読み直しを頼めない（読み込み中と知らせ、読み込みの番号も変えない）。
+/// 頼んだ読み直しの途中は、もう 1 度頼める
+#[test]
+fn rereading_is_blocked_while_opening_but_not_while_rereading() {
+    let mut opening = read_with(None);
+    let _ = opening.handle(DocumentEvent::OpeningStarted, &config());
+    assert_eq!(opening.file_work(), Some(FileWork::Reading));
+    assert_eq!(opening.reread_blocked(), Some(DocumentNotice::FileLoading));
+    let ticket = opening.read_ticket();
+    let _ = opening.handle(DocumentEvent::ReadStarted, &config());
+    assert_eq!(opening.read_ticket(), ticket);
+
+    let mut rereading = read_with(None);
+    assert_eq!(rereading.reread_blocked(), None);
+    let _ = rereading.handle(DocumentEvent::ReadStarted, &config());
+    assert_eq!(rereading.reread_blocked(), None);
+    let ticket = rereading.read_ticket();
+    let _ = rereading.handle(DocumentEvent::ReadStarted, &config());
+    assert_ne!(rereading.read_ticket(), ticket);
+}
+
 /// 頼んで読んでいる間は、テキストを変える編集と保存を止め（読み込み中と知らせる）、エディタコンポーネントも
 /// 読み取り専用にする。読み終えた・読めなかったら元に戻る
 #[test]

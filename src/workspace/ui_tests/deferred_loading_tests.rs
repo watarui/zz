@@ -306,6 +306,34 @@ fn comparing_with_a_tab_being_read_says_it_is_loading(cx: &mut TestAppContext) {
     );
 }
 
+/// 読み込み中の戻したタブの `:e!` は、読み直さずに読み込み中と知らせる。先に読み直しが終わって打った文字を、あとから
+/// 届いた戻す読み込みが消さない
+#[gpui_kit::test]
+fn reverting_while_restoring_keeps_what_is_typed_after_the_tab_is_read(cx: &mut TestAppContext) {
+    let host = host();
+    host.hold_background();
+    let session = session(vec![file(1, "/w/a.txt"), file(2, "/w/b.txt")], 1);
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    run_command(cx, "e!");
+    assert_eq!(
+        document_notice(&workspace, cx).as_deref(),
+        Some("The file is still loading")
+    );
+    // 後に頼んだものから、読み終えるまで渡す（読み直しがあれば、それが先に終わる）
+    while selected_file_work(&workspace, cx) == Some(FileWork::Reading)
+        && host.release_last_background()
+    {
+        cx.run_until_parked();
+    }
+    input(cx, "ix");
+    press(cx, "escape");
+    release_reads(&host, cx);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("xalpha\n")
+    );
+}
+
 // MARK: 読めなかったとき
 
 /// 読めなかったら、選んだときと同じくタブを閉じて隣のタブを選び、知らせる（読み終えるまではタブバーに残る）
