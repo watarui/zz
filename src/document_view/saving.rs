@@ -43,6 +43,7 @@ use zz_core::vim::{ModeKind, Overwrite};
 use super::editor::TextChange;
 use super::notices::Shown;
 use super::{DocumentView, DocumentViewEvent};
+use crate::host::WriteOutcome;
 use crate::rope_text::RopeText;
 
 // 固定長のレコードの保存の前の確かめ（ファイルの終わりの塊）
@@ -102,6 +103,13 @@ struct Writing {
     /// 保存先のパスから判定した言語
     detected: Language,
     after: AfterSave,
+}
+
+/// 裏で書いている保存: 書き始めたときに決めたものと、結果の置き場（[`DocumentView::write_ended`]・
+/// [`DocumentView::settle_write_on_quit`]）
+pub(super) struct InFlight {
+    writing: Writing,
+    outcome: WriteOutcome,
 }
 
 /// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語。対訳表のキー）
@@ -450,30 +458,56 @@ impl DocumentView {
             path,
         };
         self.send_document(DocumentEvent::WriteStarted, window, cx);
-        let written = self.host.save_file_in_background(&writing.path, payload);
+        let outcome = WriteOutcome::default();
+        let written = self
+            .host
+            .save_file_in_background(&writing.path, payload, outcome.clone());
+        self.in_flight = Some(InFlight { writing, outcome });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = written.await;
+            written.await;
             // タブを閉じていれば何もしない（書くことは書いた）
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.write_ended(writing, result, window, cx);
-            });
+            let _ = this.update_in(cx, Self::write_ended);
         })
         .detach();
     }
 
+    /// 終了する・ウインドウを閉じるとき（裏で書いている保存を待ったあと。画面のスレッドの続きはもう動かない）:
+    /// 書けた保存を付帯情報にだけ当て、セッションに保存済みのファイルとして残す（書いている間に編集していれば、
+    /// その編集は保存していない変更のまま残す）。本文・画面・知らせは変えない（このあと消える）。書けなかった保存は、
+    /// 保存していない変更のまま残す
+    pub fn settle_write_on_quit(&mut self) {
+        let Some(InFlight { writing, outcome }) = self.in_flight.take() else {
+            return;
+        };
+        let Some(Ok(disk)) = outcome.take() else {
+            return;
+        };
+        log::debug!("file.write_settled_on_quit");
+        let _ = self.document.handle(
+            DocumentEvent::Saved {
+                path: writing.path.into(),
+                revision: writing.revision,
+                encoding: writing.encoding,
+                original_line_endings: writing.original_line_endings,
+                original_bytes: writing.original_bytes,
+                detected: writing.detected,
+                disk,
+            },
+            &self.config,
+        );
+    }
+
     /// 裏で書き終えた: 書けたら保存済みにして `after` をし、書けなければ知らせる。書いている間に頼まれた保存があれば、
     /// そのあとで段取りをはじめからする
-    fn write_ended(
-        &mut self,
-        writing: Writing,
-        result: Result<Option<DiskStamp>, crate::file::SaveError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn write_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 終了するときに当てたあと（[`Self::settle_write_on_quit`]）なら、何もしない
+        let Some(InFlight { writing, outcome }) = self.in_flight.take() else {
+            return;
+        };
         let edited = self.document.generation() != writing.generation;
-        match result {
-            Ok(disk) => {
+        match outcome.take() {
+            Some(Ok(disk)) => {
                 // 本文を書いた中身にそろえる。保存した版は、足した改行まで入れた版（書いている間に編集していたら
                 // 足さない: 打っている所の後ろを変えない。その編集は保存していない変更のまま）
                 let revision = if writing.final_newline && !edited {
@@ -524,9 +558,14 @@ impl DocumentView {
                     after => Self::after_save(after, cx),
                 }
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 self.send_document(DocumentEvent::WriteFailed, window, cx);
                 self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+            }
+            // 置き場は書き終えてから Future が終わるので、ここへは来ない（来たら書けなかったものとして扱う）
+            None => {
+                log::warn!("file.write_outcome_missing");
+                self.send_document(DocumentEvent::WriteFailed, window, cx);
             }
         }
         cx.notify();
@@ -570,12 +609,17 @@ impl DocumentView {
         };
         let standardized = bytes.standardized();
         let written_bytes = encoded.len();
-        let writing = self.host.save_file_in_background(&path, encoded);
+        let outcome = WriteOutcome::default();
+        let writing = self
+            .host
+            .save_file_in_background(&path, encoded, outcome.clone());
         cx.spawn(async move |this, cx| {
-            let result = writing.await;
+            writing.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(_) => {
+                match outcome.take() {
+                    // 置き場は書き終えてから Future が終わるので、`None` にはならない
+                    None => {}
+                    Some(Ok(_)) => {
                         // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（タブが機微かは、
                         // あとの見直しが正しい値に戻す）
                         if crate::languages::detect_path_resolving(&path).is_sensitive() {
@@ -584,7 +628,7 @@ impl DocumentView {
                         log::debug!("file.copy_written bytes={written_bytes}");
                         this.show_notice(Shown::info(&saved_notice(&path, standardized)));
                     }
-                    Err(error) => {
+                    Some(Err(error)) => {
                         this.show_notice(Shown::error(&message!("Cannot save: {}", error)));
                     }
                 }

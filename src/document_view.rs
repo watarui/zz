@@ -268,6 +268,8 @@ pub struct DocumentView {
     git: GitStatus,
     /// 書いている間に頼まれた保存（書き終えてから、保存の段取りをはじめからする）
     queued_save: Option<saving::QueuedSave>,
+    /// 裏で書いている保存（書き始めたときに決めたものと、結果の置き場）
+    in_flight: Option<saving::InFlight>,
 
     /// 検索・置換バー
     find: FindBarView,
@@ -451,6 +453,7 @@ impl DocumentView {
             file_mode: None,
             git: GitStatus::default(),
             queued_save: None,
+            in_flight: None,
             find,
             layout_watch: editor::LayoutWatch::default(),
             body: Body::Text,

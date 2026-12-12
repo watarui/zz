@@ -16,7 +16,7 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
-use super::{Host, HostFuture, Reveal};
+use super::{Host, HostFuture, Reveal, WriteOutcome, WriteResult};
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
@@ -153,13 +153,12 @@ pub struct MemoryHost {
 type Delivery = Box<dyn FnOnce() + Send>;
 
 /// 裏で書く保存の結果（書けたら、書いたあとのディスクの印）
-type WriteResult = Result<Option<DiskStamp>, SaveError>;
-
-/// 待たせている保存（[`MemoryHost::hold_writes`]）: 書く先と中身と、結果を待っている側
+/// 待たせている保存（[`MemoryHost::hold_writes`]）: 書く先と中身と、結果の置き場と、書き終えるのを待っている側
 struct HeldWrite {
     path: PathBuf,
     bytes: Arc<[u8]>,
-    sender: smol::channel::Sender<WriteResult>,
+    outcome: WriteOutcome,
+    sender: smol::channel::Sender<()>,
 }
 
 /// 書き出された入力の記録（[`MemoryHost::recordings`]）
@@ -626,9 +625,9 @@ impl MemoryHost {
             .map_or_else(Vec::new, std::mem::take);
         let count = pending.len();
         for write in pending {
-            let result = self.write_now(&write.path, &write.bytes);
-            // 待っている側がもういなければ（タブを閉じた）捨てる（書くことは書く）
-            let _ = write.sender.try_send(result);
+            write.outcome.put(self.write_now(&write.path, &write.bytes));
+            // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
+            let _ = write.sender.try_send(());
         }
         count
     }
@@ -796,23 +795,29 @@ impl Host for MemoryHost {
     }
 
     /// 待たせていなければ、頼まれたときに書く。待たせていれば、[`MemoryHost::release_writes`] で書くまで届かない
-    fn save_file_in_background(&self, path: &Path, bytes: Arc<[u8]>) -> HostFuture<WriteResult> {
+    fn save_file_in_background(
+        &self,
+        path: &Path,
+        bytes: Arc<[u8]>,
+        outcome: WriteOutcome,
+    ) -> HostFuture<()> {
         let mut held = lock(&self.held_writes);
         let Some(pending) = held.as_mut() else {
             drop(held);
-            return Box::pin(std::future::ready(self.write_now(path, &bytes)));
+            outcome.put(self.write_now(path, &bytes));
+            return Box::pin(std::future::ready(()));
         };
         let (sender, receiver) = smol::channel::bounded(1);
         pending.push(HeldWrite {
             path: path.to_path_buf(),
             bytes,
+            outcome,
             sender,
         });
         Box::pin(async move {
-            match receiver.recv().await {
-                Ok(result) => result,
-                // 書かないまま捨てた（テストが終わった）: 届かない
-                Err(_) => std::future::pending().await,
+            // 書かないまま捨てた（テストが終わった）: 終わらない
+            if receiver.recv().await.is_err() {
+                std::future::pending::<()>().await;
             }
         })
     }

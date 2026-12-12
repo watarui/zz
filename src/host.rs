@@ -14,7 +14,7 @@ use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use gpui_kit::{App, ClipboardItem};
@@ -71,13 +71,15 @@ pub trait Host: Send + Sync {
     ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)>;
 
     /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
-    /// 変えない）、書けたらディスクの印を取って返す（取れなければ `None`）。
-    /// 書き終える前に終了しても、[`Self::wait_for_writes`] で待てる（頼んだ時から数える）
+    /// 変えない）、書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
+    /// 置いたあとに終わる。書き終える前に終了しても、[`Self::wait_for_writes`] で待て、待ったあとは `outcome` から
+    /// 待たずに取り出せる（頼んだ時から数える）
     fn save_file_in_background(
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
-    ) -> HostFuture<Result<Option<DiskStamp>, SaveError>>;
+        outcome: WriteOutcome,
+    ) -> HostFuture<()>;
 
     /// 裏で書いている保存（[`Self::save_file_in_background`]）が、すべて終わるまで待つ（終了するとき・ウインドウを
     /// 閉じるとき。書きかけのファイルを残さない）
@@ -218,6 +220,26 @@ pub trait Host: Send + Sync {
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
+/// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
+pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
+
+/// 裏で書いた保存の結果の置き場（[`Host::save_file_in_background`] が、書き終えたら置く）。終了するときは、
+/// [`Host::wait_for_writes`] で待ったあと、画面のスレッドの続きを待たずに取り出す
+#[derive(Debug, Clone, Default)]
+pub struct WriteOutcome(Arc<Mutex<Option<WriteResult>>>);
+
+impl WriteOutcome {
+    /// 結果を置く（裏のスレッドから）
+    pub fn put(&self, result: WriteResult) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+    }
+
+    /// 置いた結果を取り出す（まだ置いていない・取り出したあとなら `None`）
+    pub fn take(&self) -> Option<WriteResult> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
 /// 外部コマンドの結果（標準出力か、利用者に見せる失敗の理由と終了コード）を待つ Future
 pub type CommandOutput = HostFuture<Result<String, CommandFailure>>;
 
@@ -299,14 +321,15 @@ impl Host for Disk {
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
-    ) -> HostFuture<Result<Option<DiskStamp>, SaveError>> {
+        outcome: WriteOutcome,
+    ) -> HostFuture<()> {
         let path = path.to_path_buf();
         // 頼んだ時から数える（裏のスレッドが動き出す前に終了しても待つ）
         let writing = crate::file::Writing::start();
         Box::pin(smol::unblock(move || {
-            let saved = crate::file::save(&path, &bytes).map(|()| crate::file::stamp(&path));
+            outcome.put(crate::file::save(&path, &bytes).map(|()| crate::file::stamp(&path)));
+            // 結果を置いてから数を減らす（待ったあとに、置いた結果を取り出せる）
             drop(writing);
-            saved
         }))
     }
 

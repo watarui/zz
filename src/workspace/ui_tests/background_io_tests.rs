@@ -96,6 +96,55 @@ fn the_session_is_written_after_a_failed_write(cx: &mut TestAppContext) {
     assert_eq!(session_texts_around_a_write(&host, cx), [2]);
 }
 
+/// 書いている間に `x` と `:w` をしてから（`typed_after` を打ってから）終了し、終了のときに書き出したセッションで
+/// 本文を書いたタブの ID を返す
+fn session_texts_on_quit(
+    host: &Arc<MemoryHost>,
+    cx: &mut TestAppContext,
+    typed_after: &str,
+) -> Vec<u128> {
+    let (workspace, cx) = open_with(cx, host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    let texts = host.session_text_writes().len();
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    input(cx, typed_after);
+    // この `cx`（ウインドウの文脈）は終了の処理の中で解放されるので、複製から呼ぶ（このあと `cx` は使わない）
+    cx.cx.clone().quit();
+    drop(workspace);
+    host.session_text_writes()[texts..].to_vec()
+}
+
+/// 保存してすぐ（書き終える前に）終了しても、書けた保存は保存済みとしてセッションに残す（本文を書かない。次に
+/// 開いたとき、保存していない変更としない）
+#[gpui_kit::test]
+fn quitting_while_writing_keeps_the_saved_file_out_of_the_session_texts(cx: &mut TestAppContext) {
+    let host = host();
+    assert_eq!(session_texts_on_quit(&host, cx, ""), Vec::<u128>::new());
+    assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+}
+
+/// 書いている間に打ってから終了したら、その編集は保存していない変更としてセッションに残す
+#[gpui_kit::test]
+fn quitting_after_typing_while_writing_keeps_the_typed_text(cx: &mut TestAppContext) {
+    let host = host();
+    assert_eq!(session_texts_on_quit(&host, cx, "x"), [2]);
+}
+
+/// 書けない保存のあとに終了したら、保存していない変更としてセッションに残す
+#[gpui_kit::test]
+fn quitting_while_a_failing_write_keeps_the_text(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_unwritable("/w/a.txt"),
+    );
+    assert_eq!(session_texts_on_quit(&host, cx, ""), [2]);
+}
+
 /// ウインドウを閉じるとき（最後のウインドウなら、このあと終了する）も、書き終えるまで待つ
 #[gpui_kit::test]
 fn closing_the_window_waits_for_the_writes(cx: &mut TestAppContext) {

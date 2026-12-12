@@ -379,6 +379,7 @@ impl Workspace {
             cx.on_release(|this, cx| {
                 // 裏で書いている保存を、書き終えるまで待つ（最後のウインドウなら、このあとすぐ終了する）
                 this.host.wait_for_writes();
+                this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
@@ -388,6 +389,7 @@ impl Workspace {
             }),
             cx.on_app_quit(|this, cx| {
                 this.host.wait_for_writes();
+                this.settle_writes_on_quit(cx);
                 this.close_all_waits();
                 this.stop_recording_on_exit(cx);
                 this.persist_now(cx);
@@ -840,6 +842,16 @@ impl Workspace {
                 self.slots.insert(id, TabSlot::Deferred(deferred));
                 Err(Unopened::Failed(message))
             }
+        }
+    }
+
+    /// 裏の保存を待ったあと（終了する・ウインドウを閉じるとき）、書けた保存を各タブの付帯情報に当てる（セッションに
+    /// 保存済みのファイルとして残す: [`DocumentView::settle_write_on_quit`]）
+    fn settle_writes_on_quit(&self, cx: &mut App) {
+        let views: Vec<Entity<DocumentView>> =
+            self.documents().map(|(_, view)| view.clone()).collect();
+        for view in views {
+            view.update(cx, |view, _| view.settle_write_on_quit());
         }
     }
 
