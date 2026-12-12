@@ -407,6 +407,40 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
 }
 
+/// 戻したタブを裏で読み込んでいる間に、定義を読み直して機微になった言語は、読んでいる間のタブ（保存しておいた中身
+/// から答える）にも、読み終えたタブにも当てる（読み始めたときの古い定義のままにしない）
+#[gpui_kit::test]
+fn a_definition_made_sensitive_while_restoring_reaches_the_tab_once_read(cx: &mut TestAppContext) {
+    // ほかのテストに響かないよう、このテストだけの名前と拡張子にする
+    let (name, extension) = ("Sample Loading Vault", "zzloadingvault");
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_config("")
+            .with_file("/w/v.zzloadingvault", "data\n"),
+    );
+    let mut vault = super::file(2, "/w/v.zzloadingvault");
+    vault.snapshot.language = language(definition(name, extension, false));
+    let restored = session(vec![untitled(1, "memo"), vault], 1);
+    let (workspace, cx) = open(cx, &host, Some(restored));
+    host.hold_background();
+    act(cx, SelectTab2);
+    crate::languages::keep_for_tests(definition(name, extension, true));
+    host.write_config("");
+    super::reload_settings(cx);
+    // 読んでいる間も、保存しておいた中身から答えるタブは機微になる（ログを切り替える）
+    assert!(logs_switched(&workspace, cx));
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    let sensitive = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).is_sensitive())
+    });
+    assert!(sensitive, "読み終えたタブが機微でない");
+    assert!(logs_switched(&workspace, cx));
+}
+
 /// 定義を読み直したとき、開いているタブと最近使ったファイルも、開くときと同じようにシンボリックリンクを解いて
 /// 当てる（足した定義にリンクの先だけが当たるタブを機微にし、最近使ったファイルからもセッションからも消す）。
 ///

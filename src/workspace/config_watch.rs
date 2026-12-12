@@ -177,12 +177,13 @@ impl Workspace {
         // 置いたばかりのテーマファイルも使えるように、テーマと言語の定義ファイルも読み直す
         // （開いているタブは、下の push_config で新しい定義に差し替わる）
         problems.extend(self.host.reload_definitions(cx));
-        // 定義に `sensitive` を足した・外したかもしれない。まだ画面を作っていないタブには設定が届かないので、
-        // 言語をここで今の定義に差し替える。最近使ったファイルからは、パスが機微な定義に当たるものを消す
-        // （どちらも、開くときと同じく、字面で当たらなければシンボリックリンクも解いて当てる）
+        // 定義に `sensitive` を足した・外したかもしれない。まだ画面を作っていないタブ（読み込んでいるタブも。
+        // 読み終えるまでは保存しておいた中身から答える）には設定が届かないので、言語をここで今の定義に差し替える。
+        // 最近使ったファイルからは、パスが機微な定義に当たるものを消す（どちらも、開くときと同じく、字面で当たら
+        // なければシンボリックリンクも解いて当てる）
         let languages = crate::languages::current();
         for slot in self.slots.values_mut() {
-            if let TabSlot::Deferred(deferred) = slot {
+            if let TabSlot::Deferred(deferred) | TabSlot::Loading { deferred, .. } = slot {
                 deferred.refresh_language(&languages);
             }
         }
