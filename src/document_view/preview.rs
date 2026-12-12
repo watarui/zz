@@ -499,14 +499,6 @@ pub(super) fn open_link(url: &str, cx: &mut App) {
     }
 }
 
-/// プレビューの装い。gpui-component が全部の `TextView` に配る既定（テーマの色・表と枠の角の丸み）と同じものに、
-/// 見出しの装いを足す: どの段の見出しも、エディタで Markdown の見出しを塗る色付けのキー `title`（色と太さ。テーマに
-/// なければ本文の色）で描き、太さは [`heading_weight`]。
-/// H1・H2 は下に線を引く（GitHub と同じく、線の色はテーマの枠の色）。大きさと上の間は上流のまま。
-///
-/// 上流の既定は外から読めない（`TextViewDefaults` の装いは crate の中だけ）ので、gpui-component の
-/// `base_text_view_style` と同じ形でここで作る。`.style` を渡すと、入れ物の文字の色に合わせる働きは効かなくなるが、
-/// プレビューは自分の地（エディタの地）で描くので要らない
 /// 下に線を引く見出しの段（この段まで。H1・H2）
 const UNDERLINED_HEADING: u8 = 2;
 /// 見出しの下の線と、次のブロックの間
@@ -524,6 +516,14 @@ pub(super) fn heading_weight(title: Option<FontWeight>) -> FontWeight {
     })
 }
 
+/// プレビューの装い。gpui-component が全部の `TextView` に配る既定（テーマの色・表と枠の角の丸み）と同じものに、
+/// 見出しの装いを足す: どの段の見出しも、エディタで Markdown の見出しを塗る色付けのキー `title`（色と太さ。テーマに
+/// なければ本文の色）で描き、太さは [`heading_weight`]。
+/// H1・H2 は下に線を引く（GitHub と同じく、線の色はテーマの枠の色）。大きさと上の間は上流のまま。
+///
+/// 上流の既定は外から読めない（`TextViewDefaults` の装いは crate の中だけ）ので、gpui-component の
+/// `base_text_view_style` と同じ形でここで作る。`.style` を渡すと、入れ物の文字の色に合わせる働きは効かなくなるが、
+/// プレビューは自分の地（エディタの地）で描くので要らない
 pub(super) fn preview_style(cx: &App) -> TextViewStyle {
     let theme = cx.theme();
     let radius = theme.semantic_tokens().radius.md;
