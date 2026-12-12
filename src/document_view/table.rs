@@ -46,7 +46,7 @@
 //! - `sort_bar`: 並べ替えバー（複数の列で並べ替える）
 //! - `widths`: すべての列の幅を中身に合わせる・開いたときの幅に戻す
 //! - `menus`: 右クリックメニューと、操作（`TableOp`）を表に当てる所（並べ替え・行と列の挿入と削除・
-//!   Markdown の表としてのコピー・見出しの行）
+//!   見出しの行）
 
 mod cells;
 mod column_lines;
@@ -254,7 +254,6 @@ pub(super) enum TableOp {
     FilterByCellValue,
     OpenSort,
     CloseSort,
-    CopyAsMarkdown,
     UseThisRowAsHeader,
     NoHeaderRow,
     FreezeColumns,

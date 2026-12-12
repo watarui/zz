@@ -1,5 +1,5 @@
 //! 表の右クリックメニューと、メニュー・コマンドパレット・ショートカットからの操作（[`TableOp`]）を表に当てる所
-//! （並べ替え・行と列の挿入と削除・Markdown の表としてのコピー・見出しの行・絞り込み・並べ替えバー・列の幅）。
+//! （並べ替え・行と列の挿入と削除・見出しの行・絞り込み・並べ替えバー・列の幅）。
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::{App, Pixels, Point, Window};
@@ -105,7 +105,6 @@ impl MenuScope {
     fn of(group: TableMenuGroup) -> Self {
         match group {
             TableMenuGroup::Copy
-            | TableMenuGroup::CopyAs
             | TableMenuGroup::Paste
             | TableMenuGroup::Columns
             | TableMenuGroup::FilterByCell
@@ -162,11 +161,7 @@ pub(in crate::document_view) fn table_menu(clicked: MenuContext, scope: MenuScop
         entries: sort_entries(clicked.read_only),
     });
     sections([
-        joined(&[
-            TableMenuGroup::Copy,
-            TableMenuGroup::CopyAs,
-            TableMenuGroup::Paste,
-        ]),
+        joined(&[TableMenuGroup::Copy, TableMenuGroup::Paste]),
         group(TableMenuGroup::Rows),
         group(TableMenuGroup::Columns),
         sort_by_column
@@ -246,8 +241,6 @@ impl TablePane {
             TableOp::FilterByCellValue => self.filter_by_cell(window, cx),
             TableOp::OpenSort => self.open_sort(window, cx),
             TableOp::CloseSort => self.close_sort(cx),
-            // テキストを変えないので、読み取り専用のタブでも使える
-            TableOp::CopyAsMarkdown => self.handled(TableEvent::CopyMarkdown, window, cx),
             TableOp::UseThisRowAsHeader => {
                 let row = self.table.cursor().row;
                 self.set_header_row(Some(row), window, cx)

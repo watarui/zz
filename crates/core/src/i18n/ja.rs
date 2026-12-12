@@ -621,7 +621,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Copy and paste work with other apps as they are. Naming a register means you want to keep the clipboard",
         "ほかのアプリとのコピー・貼り付けがそのまま通じる。レジスタを名指しするのは、クリップボードを残したいとき",
     ),
-    ("Copy as Markdown", "Markdown の表としてコピー"),
     ("Copy lines", "行をコピー"),
     (
         "Copy lines (:t. below, :t0 to the top)",
@@ -2361,7 +2360,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Table view", "表表示"),
     ("Table view (CSV / TSV)", "表表示（CSV / TSV）"),
     ("Table: Clear Filter", "表: 絞り込みを解除"),
-    ("Table: Copy as Markdown", "表: Markdown の表としてコピー"),
     ("Table: Delete Columns", "表: 列を削除"),
     ("Table: Delete Rows", "表: 行を削除"),
     ("Table: Filter Rows", "表: 絞り込み"),

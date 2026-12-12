@@ -132,7 +132,6 @@ command_ids! {
     ClearFilter => "table.clear_filter",
     OpenSort => "table.open_sort",
     CloseSort => "table.close_sort",
-    CopyAsMarkdown => "table.copy_as_markdown",
     UseThisRowAsHeader => "table.use_this_row_as_header",
     NoHeaderRow => "table.no_header_row",
     FreezeColumns => "table.freeze_columns",

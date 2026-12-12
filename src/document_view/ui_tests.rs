@@ -61,7 +61,6 @@ mod table_filter;
 mod table_focus;
 mod table_frozen_columns;
 mod table_header_row;
-mod table_markdown_copy;
 mod table_search_cells;
 mod table_sort_bar;
 mod tracked_read_only;

@@ -32,10 +32,10 @@ use super::{
     TableOp, TablePane, TablePaneEffect, parse_sheet,
 };
 use crate::actions::{
-    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
-    FitColumnWidths, FreezeColumns, InsertColumnLeft, InsertColumnRight, InsertRowAbove,
-    InsertRowBelow, NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable,
-    UnfreezeColumns, UseThisRowAsHeader,
+    ClearFilter, CloseSort, DeleteColumns, DeleteRows, FilterByCellValue, FitColumnWidths,
+    FreezeColumns, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
+    NoHeaderRow, OpenFilter, OpenSort, ResetColumnWidths, ToggleTable, UnfreezeColumns,
+    UseThisRowAsHeader,
 };
 use crate::document_view::edit_history::UndoDirection;
 use crate::document_view::editor::TextChange;
@@ -424,7 +424,6 @@ impl DocumentView {
         let element = on::<OpenFilter>(element, TableOp::OpenFilter, cx);
         let element = on::<FilterByCellValue>(element, TableOp::FilterByCellValue, cx);
         let element = on::<OpenSort>(element, TableOp::OpenSort, cx);
-        let element = on::<CopyAsMarkdown>(element, TableOp::CopyAsMarkdown, cx);
         let element = on::<UseThisRowAsHeader>(element, TableOp::UseThisRowAsHeader, cx);
         let element = on::<NoHeaderRow>(element, TableOp::NoHeaderRow, cx);
         let element = on::<FreezeColumns>(element, TableOp::FreezeColumns, cx);

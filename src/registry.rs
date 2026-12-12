@@ -55,8 +55,8 @@ use crate::actions::RevertChange;
 use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
     CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
-    CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
-    FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
+    CompareWithSaved, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows, FILTER_CONTEXT,
+    FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
     FocusNextFindField, FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft,
     InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
     NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings,
@@ -297,10 +297,8 @@ pub struct BodyMenuPlace {
 /// 表の行の順に並べる。区切りの間で表の行の順と違う並びにする所は、まとまりを分けて続けて並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableMenuGroup {
-    /// カット・コピー（このあとに [`TableMenuGroup::CopyAs`] と [`TableMenuGroup::Paste`] が区切りなしで続く）
+    /// カット・コピー（このあとに [`TableMenuGroup::Paste`] が区切りなしで続く）
     Copy,
-    /// 形を変えてコピー（Markdown の表として）
-    CopyAs,
     /// 貼り付け
     Paste,
     /// 行を足す・消す
@@ -1536,18 +1534,6 @@ pub fn commands() -> Vec<CommandRow> {
         command(CommandId::CloseSort, CloseSort)
             .key_in(SORT, Exact("escape"))
             .about(zz_core::text!("Close the Sort Bar")),
-        command(CommandId::CopyAsMarkdown, CopyAsMarkdown)
-            .palette(
-                PaletteGroup::Table,
-                "table: copy as markdown",
-                zz_core::text!("Table: Copy as Markdown"),
-                &["csv tsv table grid clipboard md"],
-            )
-            .table_menu(
-                TableMenuGroup::CopyAs,
-                zz_core::text!("Copy as Markdown"),
-                TableMenuState::Plain,
-            ),
         command(CommandId::UseThisRowAsHeader, UseThisRowAsHeader)
             .palette(
                 PaletteGroup::Table,

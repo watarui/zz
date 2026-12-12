@@ -20,10 +20,9 @@ use super::{
     text, text_cursor, text_view,
 };
 use crate::actions::{
-    ClearFilter, CloseSort, CopyAsMarkdown, DeleteColumns, DeleteRows, FilterByCellValue,
-    FitColumnWidths, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow,
-    NoHeaderRow, OpenFilter, OpenFind, OpenSort, ResetColumnWidths, ToggleTable,
-    UseThisRowAsHeader,
+    ClearFilter, CloseSort, DeleteColumns, DeleteRows, FilterByCellValue, FitColumnWidths,
+    InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NoHeaderRow, OpenFilter,
+    OpenFind, OpenSort, ResetColumnWidths, ToggleTable, UseThisRowAsHeader,
 };
 use crate::test_support::{act, clipboard, clipboard_key, keys, press, primary, set_clipboard};
 
@@ -435,14 +434,13 @@ fn table_actions_in_the_text_view_tell_they_are_for_tables(cx: &mut TestAppConte
         (Box::new(FilterByCellValue), true),
         (Box::new(OpenSort), true),
         (Box::new(CloseSort), false),
-        (Box::new(CopyAsMarkdown), true),
         (Box::new(UseThisRowAsHeader), true),
         (Box::new(NoHeaderRow), true),
         (Box::new(FitColumnWidths), true),
         (Box::new(ResetColumnWidths), true),
     ];
-    // 表のアクションは切り替え（`ToggleTable`）を入れて 27 個
-    assert_eq!(actions.len() + 1, 27);
+    // 表のアクションは切り替え（`ToggleTable`）を入れて 26 個
+    assert_eq!(actions.len() + 1, 26);
     for (action, tells) in actions {
         let name = action.name();
         view.update(cx, |view, _| view.clear_notice());

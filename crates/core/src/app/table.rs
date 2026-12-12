@@ -30,7 +30,7 @@
 //! | `sync.rs` | テキストとの同期（置き換えを頼む・当たったあとにすること・外で起きた変化に付いていく） |
 //! | `operator.rs` | `d` `y` `c` とレジスタ、Delete でセルを空にする |
 //! | `paste.rs` | 値を書き込む貼り付け（`p` `P`・Visual の `p`・クリップボードから） |
-//! | `clipboard.rs` | システムのクリップボード（コピー・Markdown の表としてコピー・カット・貼り付け） |
+//! | `clipboard.rs` | システムのクリップボード（コピー・カット・貼り付け） |
 //! | `actions.rs` | 行と列を足す・消す・並べ替える（メニューの [`TableCommand`] と `o` `O`） |
 //! | `mouse.rs` | セル・行番号・列の名前を押す・ドラッグする・ダブルクリックする |
 //! | `ex.rs` | 表表示の Ex コマンド（`:B11` `:goto B11`。[`TableEx`]）と、表に対する宣言的な操作（[`TableExCommand`]） |
@@ -152,8 +152,6 @@ pub enum TableEvent<'a> {
     CellEditorBlurred,
     /// アプリのショートカットやメニューから
     Copy,
-    /// Markdown の表としてコピーする（テキストは変えないので、読み取り専用のタブでも使える）
-    CopyMarkdown,
     Cut,
     /// クリップボードの文字列を貼る
     Paste(UserText<&'a str>),
@@ -489,7 +487,6 @@ impl Step<'_, '_> {
             TableEvent::ColumnPressed { column, extend } => self.column_pressed(column, extend),
             TableEvent::CellEditorBlurred => self.finish_editing(),
             TableEvent::Copy => self.copy(),
-            TableEvent::CopyMarkdown => self.copy_markdown(),
             TableEvent::Cut => self.cut(),
             TableEvent::Paste(text) => self.paste_clipboard(text.into_inner()),
             TableEvent::SelectAll => self.select_all(),
