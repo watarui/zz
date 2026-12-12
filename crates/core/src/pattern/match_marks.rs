@@ -70,6 +70,19 @@ pub fn containing(ranges: &[Range<usize>], offset: usize) -> Option<Range<usize>
         .cloned()
 }
 
+/// 一致（重ならず昇順。重なっていても、頭と終わりがどちらも昇順ならよい）のうち、`bytes` にかかるもの。
+///
+/// 端で接するだけの一致（`end == bytes.start` か `start == bytes.end`）は含まない。二分探索で切り出すので、
+/// 見えている所の一致だけを塗るとき（Shell の文書の一致の塗りと、2 文字で跳ぶの一致）に、一致の数によらず速い
+#[must_use]
+pub fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
+    let first = ranges.partition_point(|range| range.end <= bytes.start);
+    let end = ranges
+        .partition_point(|range| range.start < bytes.end)
+        .max(first);
+    ranges.get(first..end).unwrap_or_default()
+}
+
 /// 見えている範囲（行・段・列）に、前後 1 画面分ずつ足した範囲。一致を求めるのをここまで広げておき、
 /// 少しのスクロールでは求め直さない（Shell の文書の一致の塗りと、表の一致を含むセル）
 #[must_use]
@@ -106,6 +119,32 @@ mod tests {
     use super::MatchMarkKind::{Current, Match};
     use super::*;
     use crate::text::StringText;
+
+    #[test]
+    fn touching_an_empty_list_finds_nothing() {
+        assert_eq!(touching(&[], &(0..10)), [] as [Range<usize>; 0]);
+    }
+
+    #[test]
+    fn touching_skips_matches_wholly_before_or_after() {
+        let ranges = [0..2, 4..6, 20..22];
+        assert_eq!(touching(&ranges, &(10..15)), [] as [Range<usize>; 0]);
+        assert_eq!(touching(&ranges, &(30..40)), [] as [Range<usize>; 0]);
+        assert_eq!(touching(&ranges, &(3..12)), [4..6]);
+    }
+
+    #[test]
+    fn touching_leaves_out_matches_that_only_meet_the_edge() {
+        let ranges = [0..4, 8..12];
+        assert_eq!(touching(&ranges, &(4..8)), [] as [Range<usize>; 0]);
+    }
+
+    #[test]
+    fn touching_keeps_matches_that_partly_overlap() {
+        let ranges = [0..4, 6..9, 12..16];
+        assert_eq!(touching(&ranges, &(3..13)), [0..4, 6..9, 12..16]);
+        assert_eq!(touching(&ranges, &(7..8)), [6..9]);
+    }
 
     #[test]
     fn padding_adds_a_page_on_each_side() {

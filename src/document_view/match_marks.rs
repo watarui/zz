@@ -28,7 +28,7 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window, canvas,
 };
 use zz_core::layout::selection::{self, Paint, Span};
-use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded};
+use zz_core::pattern::match_marks::{MatchMark, MatchMarkKind, padded, touching};
 use zz_core::vim::SearchHighlight;
 
 use super::DocumentView;
@@ -38,7 +38,8 @@ use super::selection_corners::{Ground, RADIUS_RATIO, Row, add_corner, layout_sha
 use crate::highlight::editor_background;
 use crate::rope_text::RopeText;
 
-/// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）と表の検索で共通
+/// 検索の一致に重ねる色（テーマの `warning`）の濃さ。テキストの検索（Vim の検索・検索バー）・表の検索・
+/// プレビューの検索・2 文字で跳ぶの一致で共通
 pub(super) const FOUND_ALPHA: f32 = 0.35;
 /// 今いる一致に重ねる色の濃さ（ほかの一致より濃くする）
 pub(super) const CURRENT_FOUND_ALPHA: f32 = 0.6;
@@ -175,15 +176,6 @@ fn joined<T>(
         }
     }
     joined
-}
-
-/// 一致（重ならず昇順。重なっていても、頭と終わりがどちらも昇順ならよい）のうち、`bytes` にかかるもの
-pub(super) fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
-    let first = ranges.partition_point(|range| range.end <= bytes.start);
-    let end = ranges
-        .partition_point(|range| range.start < bytes.end)
-        .max(first);
-    ranges.get(first..end).unwrap_or_default()
 }
 
 impl MatchMarks {

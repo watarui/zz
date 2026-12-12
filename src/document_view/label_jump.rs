@@ -21,13 +21,14 @@ use gpui_kit::{
     AnyElement, Bounds, ContentMask, Context, Corners, FocusHandle, IntoElement as _, Pixels,
     ShapedLine, Styled as _, Subscription, TextAlign, Window, canvas, fill, point, px, rgb, size,
 };
+use zz_core::pattern::match_marks::touching;
 use zz_core::text::{TextSource as _, next_char};
 use zz_core::vim::{Label, ModeKind, Vim};
 
 use super::DocumentView;
 use super::cursor::shape;
 use super::layout_memo::visible_bytes;
-use super::match_marks::{FOUND_ALPHA, touching};
+use super::match_marks::FOUND_ALPHA;
 use super::selection_corners::layout_shapes;
 use crate::rope_text::RopeText;
 
