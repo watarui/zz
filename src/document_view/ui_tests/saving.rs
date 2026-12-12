@@ -11,8 +11,8 @@ use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
 use super::{
-    count_close_requests, message, mode, open_in, open_untitled, plain_table, save, selected,
-    shows, text, text_cursor, without_vim,
+    count_close_requests, message, mode, open_in, open_untitled, open_with_host, plain_table, save,
+    selected, shows, text, text_cursor, without_vim,
 };
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
@@ -38,8 +38,7 @@ fn saving_writes_back_with_the_original_line_ending(cx: &mut TestAppContext) {
 /// 保存する文字コードを変えると、その文字コードで書く
 #[gpui_kit::test]
 fn saving_after_changing_the_encoding_converts_the_text(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "あ\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "あ\n", |_| {});
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.send_document(
@@ -74,8 +73,7 @@ fn failed_save_keeps_the_changes_and_reports_an_error(cx: &mut TestAppContext) {
 /// 表せない文字があれば保存しない（`Shift_JIS` に絵文字）
 #[gpui_kit::test]
 fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "😀\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "😀\n", |_| {});
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.send_document(
@@ -93,8 +91,7 @@ fn unrepresentable_characters_are_not_saved(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn permissions_are_changed_through_the_file_menu(cx: &mut TestAppContext) {
     use super::super::FileOp;
-    let host = Arc::new(MemoryHost::default().with_file("/w/run.sh", "echo\n"));
-    let (view, cx) = open_in(cx, &host, "/w/run.sh", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/run.sh", "echo\n", |_| {});
     let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.file_mode);
     assert_eq!(mode(cx), Some(FileMode::from_bits(0o644)));
     let act_on_file = |op, cx: &mut VisualTestContext| {
@@ -183,8 +180,7 @@ fn reopening_with_an_encoding_leaves_the_tab_saved(cx: &mut TestAppContext) {
 /// `:e!` で変更を捨てて読み直すと、「保存していない」ではなくなる
 #[gpui_kit::test]
 fn revert_discards_changes_and_leaves_the_tab_saved(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
     keys(cx, ":e!<enter>");
@@ -197,8 +193,7 @@ fn revert_discards_changes_and_leaves_the_tab_saved(cx: &mut TestAppContext) {
 /// 保存先のあるファイルの `:wq` は、保存して閉じる
 #[gpui_kit::test]
 fn write_quit_saves_and_closes_a_file(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let closes = count_close_requests(&view, cx);
     keys(cx, "x:wq<enter>");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
@@ -248,8 +243,7 @@ fn write_quit_on_an_untitled_tab_closes_after_the_save_dialog(cx: &mut TestAppCo
 /// 変更して元に戻した（保存した版と同じ）なら変更はない。`:wq` は変更がなくても書く
 #[gpui_kit::test]
 fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let closes = count_close_requests(&view, cx);
     for (count, command) in [":x<enter>", "ZZ", ":x!<enter>", "xu:x<enter>"]
         .into_iter()
@@ -273,8 +267,7 @@ fn exit_writes_only_when_there_are_unsaved_changes(cx: &mut TestAppContext) {
 /// 届く前に決めると、変更がないとして書かずに閉じる）
 #[gpui_kit::test]
 fn exit_inside_normal_and_a_macro_writes_the_change(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abcd\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abcd\n", |_| {});
     let closes = count_close_requests(&view, cx);
     keys(cx, ":norm xZZ<enter>");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bcd\n"[..]));
@@ -293,8 +286,7 @@ fn exit_inside_normal_and_a_macro_writes_the_change(cx: &mut TestAppContext) {
 /// 書かず閉じずに知らせる（変更がないとして書かずに閉じない）
 #[gpui_kit::test]
 fn write_quit_inside_a_macro_sees_the_change_made_just_before(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let closes = count_close_requests(&view, cx);
     keys(cx, "qqx:wq<enter>q");
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
@@ -327,8 +319,7 @@ fn add_final_newline(config: &mut AppConfig) {
 /// 末尾に改行がなければ、本文にも足して書く。カーソルは動かさず、`u` で戻せる（戻すと保存していない変更になる）
 #[gpui_kit::test]
 fn saving_adds_a_final_newline_when_configured(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab\ncd", add_final_newline);
     keys(cx, "l");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"ab\ncd\n".to_vec()));
@@ -354,8 +345,7 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
         ("ab\n", "ggdG", "", "1:1"),
         ("ab", "ggdGix<esc>", "x", "1:1"),
     ] {
-        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", file));
-        let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+        let (host, view, cx) = open_with_host(cx, "/w/a.txt", file, |_| {});
         keys(cx, typed);
         save(&view, cx);
         assert_eq!(
@@ -377,8 +367,7 @@ fn an_emptied_file_filled_again_gets_back_its_final_newline(cx: &mut TestAppCont
 /// ときと同じ）
 #[gpui_kit::test]
 fn without_vim_an_emptied_file_is_written_as_it_is(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "a\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", without_vim);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "a\n", without_vim);
     press(cx, &primary("a"));
     press(cx, "backspace");
     assert_eq!(text(&view, cx), "");
@@ -403,8 +392,7 @@ fn the_added_final_newline_is_one_step_that_keeps_the_cursor(cx: &mut TestAppCon
             without_vim(config);
         }),
     ] {
-        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
-        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        let (_, view, cx) = open_with_host(cx, "/w/a.txt", "ab\ncd", configure);
         let state = |cx: &mut VisualTestContext| {
             (text(&view, cx), view.read_with(cx, DocumentView::position))
         };
@@ -438,8 +426,7 @@ fn undoing_the_added_final_newline_does_not_move_the_cursor(cx: &mut TestAppCont
             without_vim(config);
         }),
     ] {
-        let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd\nef"));
-        let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+        let (_, view, cx) = open_with_host(cx, "/w/a.txt", "ab\ncd\nef", configure);
         let state = |cx: &mut VisualTestContext| {
             (text(&view, cx), view.read_with(cx, DocumentView::position))
         };
@@ -464,8 +451,7 @@ fn undoing_the_added_final_newline_does_not_move_the_cursor(cx: &mut TestAppCont
 /// 行末で打っている途中に保存しても、カーソルは足した改行の前に残り、続けて打てる
 #[gpui_kit::test]
 fn saving_while_typing_at_the_end_keeps_the_cursor_on_the_line(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab", add_final_newline);
     keys(cx, "Ac");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
@@ -477,8 +463,7 @@ fn saving_while_typing_at_the_end_keeps_the_cursor_on_the_line(cx: &mut TestAppC
 /// 保存の前後をつないだもの。足した改行は打っている段に入り、抜けてから `u` 1 回で入力ごと戻る
 #[gpui_kit::test]
 fn saving_in_insert_mode_keeps_the_count_and_the_repeat(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "x"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "x", add_final_newline);
     keys(cx, "3Aab");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"xab\n".to_vec()));
@@ -493,8 +478,7 @@ fn saving_in_insert_mode_keeps_the_count_and_the_repeat(cx: &mut TestAppContext)
 /// 足しても選択は動かさない: Vim を使わないときの Shift+矢印の選択は、向きごと残る
 #[gpui_kit::test]
 fn saving_keeps_a_selection_and_its_direction(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab\ncd", |config| {
         without_vim(config);
         add_final_newline(config);
     });
@@ -511,8 +495,7 @@ fn saving_keeps_a_selection_and_its_direction(cx: &mut TestAppContext) {
 /// 足しても、次の同じ語を選んで足した選択（複数のカーソル）は残る。続けて次の出現を足せ、打つとまとめて書き換える
 #[gpui_kit::test]
 fn saving_keeps_the_added_occurrences(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "foo bar foo baz foo"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "foo bar foo baz foo", |config| {
         without_vim(config);
         add_final_newline(config);
     });
@@ -531,8 +514,7 @@ fn saving_keeps_the_added_occurrences(cx: &mut TestAppContext) {
 /// 足しても、選択の一覧はそのまま残る（主の選択・ほかの選択と、それぞれの向き）
 #[gpui_kit::test]
 fn saving_keeps_every_selection_and_its_direction(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "aa bb cc dd"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "aa bb cc dd", |config| {
         without_vim(config);
         add_final_newline(config);
     });
@@ -552,8 +534,7 @@ fn saving_keeps_every_selection_and_its_direction(cx: &mut TestAppContext) {
 /// 足しても Vim の Visual モードの選択は動かさない（Vim の外で選択が変わったと取り違えない）。矩形選択も
 #[gpui_kit::test]
 fn saving_keeps_the_visual_selection(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\ncd"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "ab\ncd", add_final_newline);
     keys(cx, "vl");
     save(&view, cx);
     assert_eq!(text(&view, cx), "ab\ncd\n");
@@ -564,8 +545,7 @@ fn saving_keeps_the_visual_selection(cx: &mut TestAppContext) {
     keys(cx, "d");
     assert_eq!(text(&view, cx), "\ncd\n");
 
-    let host = Arc::new(MemoryHost::default().with_file("/w/b.txt", "ab\ncd"));
-    let (view, cx) = open_in(cx, &host, "/w/b.txt", add_final_newline);
+    let (_, view, cx) = open_with_host(cx, "/w/b.txt", "ab\ncd", add_final_newline);
     keys(cx, "<c-v>jl");
     save(&view, cx);
     assert_eq!(mode(&view, cx), ModeKind::VisualBlock);
@@ -592,8 +572,7 @@ fn a_failed_save_does_not_add_a_final_newline(cx: &mut TestAppContext) {
 /// 読み取り専用で止めた保存では本文を変えない。`:w!` で押し切って書くときも足さない（利用者の編集を止めている）
 #[gpui_kit::test]
 fn a_read_only_tab_does_not_get_a_final_newline(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab", add_final_newline);
     act(cx, ToggleReadOnly);
     save(&view, cx);
     assert!(message(&view, cx).1);
@@ -608,8 +587,7 @@ fn a_read_only_tab_does_not_get_a_final_newline(cx: &mut TestAppContext) {
 /// 既定（`keep`）では足さない
 #[gpui_kit::test]
 fn saving_keeps_the_missing_final_newline_by_default(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ab", |_| {});
     keys(cx, "x");
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(b"b".to_vec()));
@@ -619,8 +597,7 @@ fn saving_keeps_the_missing_final_newline_by_default(cx: &mut TestAppContext) {
 /// 空のファイルは空のまま書く（Vim と同じ）
 #[gpui_kit::test]
 fn an_empty_file_stays_empty(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", ""));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", add_final_newline);
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "", add_final_newline);
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(Vec::new()));
     assert_eq!(text(&view, cx), "");
@@ -638,8 +615,7 @@ fn a_crlf_file_gets_a_crlf_at_the_end(cx: &mut TestAppContext) {
 /// 表で見ている CSV も、テキストの末尾に足す（末尾の改行の後ろは行にしないので、表の行は増えない）
 #[gpui_kit::test]
 fn a_csv_shown_as_a_table_gets_a_final_newline(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.csv", "a,b\nc,d"));
-    let (view, cx) = open_in(cx, &host, "/w/a.csv", |config| {
+    let (host, view, cx) = open_with_host(cx, "/w/a.csv", "a,b\nc,d", |config| {
         plain_table(config);
         add_final_newline(config);
     });
@@ -742,8 +718,7 @@ fn saving_tells_how_many_characters_were_written_in_the_standard_code(cx: &mut T
 /// 記録のないふつうのファイルの保存では、ログの行も知らせの数も出ない
 #[gpui_kit::test]
 fn saving_a_plain_file_logs_no_kept_bytes(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "ab\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "ab\n", |_| {});
     keys(cx, "x");
     let lines = capture_log(|| save(&view, cx));
     assert!(
