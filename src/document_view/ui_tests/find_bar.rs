@@ -838,6 +838,30 @@ fn replace_all_replaces_every_match_and_one_undo_brings_them_back(cx: &mut TestA
     assert_eq!(text(&view, cx), "cat x cat x cat\n");
 }
 
+/// Insert モードで打っている途中に検索バーで置き換えても、置き換えは打った分と別の段で、`.` は置き換えたあとに
+/// 打った分だけを繰り返す（前は、置き換えで打った所がずれて、`.` が何も入れなかった）
+#[gpui_kit::test]
+fn replacing_while_typing_repeats_only_what_was_typed_after_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "foo bar\nbaz\n", |_| {});
+    keys(cx, "Axy");
+    find_and_replace(cx, "foo", "fooooo");
+    click(cx, "replace-all");
+    keys(cx, "<esc>");
+    assert_eq!(mode(&view, cx), ModeKind::Insert, "{}", summary(&view, cx));
+    // すべて置換したあとのカーソル（最後に置き換えた行の頭）で打った `z` だけを繰り返す
+    keys(cx, "z<esc>j.");
+    assert_eq!(
+        text(&view, cx),
+        "zfooooo barxy\nzbaz\n",
+        "{}",
+        summary(&view, cx)
+    );
+    keys(cx, "uu");
+    assert_eq!(text(&view, cx), "fooooo barxy\nbaz\n");
+    keys(cx, "u");
+    assert_eq!(text(&view, cx), "foo barxy\nbaz\n");
+}
+
 /// すべて置換したあとのカーソルは、最後に置き換えた所の行の最初の空白でない文字（Neovim の `:%s` と同じ）。
 /// Vim を使うときも使わないときも同じ所で、そこから続けられる。元に戻すのは 1 回
 #[gpui_kit::test]

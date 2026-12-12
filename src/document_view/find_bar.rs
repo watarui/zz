@@ -663,7 +663,8 @@ impl DocumentView {
                     // 数の知らせ）は、置き換えなかったテキストには合わないので当てない（1 つ置換なら次の一致も探さない）
                     let end = range.start + text.len();
                     let change = TextChange::Replace { range, text: &text };
-                    if self.change_text(change, window, cx) == Verdict::Block {
+                    // Vim の Insert・置換モードで打っている途中なら、置き換えは打った分とも、あとで打つ分とも別の段
+                    if self.change_text_outside_vim(change, window, cx) == Verdict::Block {
                         log::debug!("find_bar.replace_refused reason=read_only");
                         verdict = Verdict::Block;
                         break;
