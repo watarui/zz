@@ -15,8 +15,8 @@ use zz_core::vim::ModeKind;
 use super::super::DocumentView;
 use super::edit_history::{commit, mark};
 use super::{
-    count_close_requests, keys, message, mode, open, open_in, open_untitled, path, save, text,
-    text_cursor, text_view,
+    count_close_requests, keys, message, mode, open, open_in, open_untitled, open_with_host, path,
+    save, text, text_cursor, text_view,
 };
 use crate::actions::ToggleReadOnly;
 use crate::external_command::CommandFailure;
@@ -26,16 +26,11 @@ use crate::test_support::{LogLine, act, capture_log, summary};
 /// ホームフォルダ（無題のタブの相対パスと外部コマンドの基準）。記憶の中だけに置く
 const HOME: &str = "/home/u";
 
-fn host_with(path: &str, text: &str) -> Arc<MemoryHost> {
-    Arc::new(MemoryHost::default().with_file(path, text))
-}
-
 // MARK: `:sav`
 
 #[gpui_kit::test]
 fn saveas_writes_under_the_new_name_and_keeps_editing_that_file(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x:sav b.txt<enter>");
     assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
@@ -65,8 +60,7 @@ fn saveas_that_cannot_write_keeps_the_old_name(cx: &mut TestAppContext) {
 /// ファイルにも、`!` なしでは書かずに知らせる。`:sav!` で書く
 #[gpui_kit::test]
 fn saveas_to_the_own_name_checks_the_disk_like_write(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.write_file("/w/a.txt", "from vim\n");
     keys(cx, ":sav a.txt<enter>");
@@ -149,8 +143,7 @@ fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
 /// 同じ）。続けて `:w` を打つと、今のファイルに書く
 #[gpui_kit::test]
 fn write_with_a_name_writes_a_copy_and_keeps_the_tab(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x:w b.txt<enter>");
     assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
@@ -201,8 +194,7 @@ fn write_with_a_name_from_an_untitled_tab_keeps_it_untitled(cx: &mut TestAppCont
 /// `"%` はファイルの名前（絶対パス）。名前を付けて保存したら新しい名前になる
 #[gpui_kit::test]
 fn percent_register_follows_the_file_name(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "x\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "x\n", |_| {});
     keys(cx, "\"%p");
     assert_eq!(text(&view, cx), "x/w/a.txt\n");
     keys(cx, ":sav b.txt<enter>0\"%P");
@@ -229,8 +221,7 @@ fn edited_read_only(
     Entity<DocumentView>,
     &mut VisualTestContext,
 ) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     act(cx, ToggleReadOnly);
     (host, view, cx)
@@ -300,8 +291,7 @@ fn write_quit_on_a_read_only_tab_neither_saves_nor_closes_without_a_bang(cx: &mu
 /// Esc で抜けたあとの `:w` `:wq` `:x` `ZZ` も書かず、`:wq!` は書いて閉じる
 #[gpui_kit::test]
 fn read_only_set_during_replace_mode_blocks_typing_and_saving(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let mode = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.vim.mode());
     keys(cx, "Rx");
     act(cx, ToggleReadOnly);
@@ -328,8 +318,7 @@ fn read_only_set_during_replace_mode_blocks_typing_and_saving(cx: &mut TestAppCo
 /// 読み取り専用で変更がなければ、`:x` `ZZ` は書かずに閉じる（書くものがない。Vim の `:x` と同じ）
 #[gpui_kit::test]
 fn write_quit_on_an_unchanged_read_only_tab_closes_without_writing(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     act(cx, ToggleReadOnly);
     let closes = count_close_requests(&view, cx);
     // ほかのアプリが消した。書いたらファイルができる（作り直さずに閉じ、閉じたことを知らせる）
@@ -419,8 +408,7 @@ fn revert_on_an_untitled_tab_says_there_is_no_file_to_read(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn revert_of_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, "x");
     host.remove_file("/w/a.txt");
     keys(cx, ":e!<enter>");
@@ -434,8 +422,7 @@ fn revert_of_a_removed_file_keeps_the_text_and_reports_why(cx: &mut TestAppConte
 /// `j` `G` はそこへ行かない）
 #[gpui_kit::test]
 fn revert_forgets_the_empty_last_line_the_cursor_has_been_on(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc", |_| {});
     keys(cx, "o<esc>:w<enter>kj");
     assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
     assert_eq!(text_cursor(&view, cx), 4, "覚えた終わりの空の行");
@@ -467,8 +454,7 @@ fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
 
     use super::super::FileOp;
 
-    let host = host_with("/w/a.txt", &numbered(40, "line"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &numbered(40, "line"), |_| {});
     keys(cx, "20G5l");
     assert_eq!(place(&view, cx), "20:6");
     host.write_file("/w/a.txt", &numbered(40, "other"));
@@ -504,8 +490,7 @@ fn revert_keeps_the_cursor_line_and_column(cx: &mut TestAppContext) {
 fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
     use crate::test_support::room_at;
 
-    let host = host_with("/w/a.txt", &numbered(100, "line"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", &numbered(100, "line"), |_| {});
     keys(cx, "50Gzt");
     let top = room_at(&view, cx, DocumentView::shown_cursor).top;
     keys(cx, ":e!<enter>");
@@ -521,8 +506,7 @@ fn revert_puts_the_cursor_line_at_the_center(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn pwd_shows_the_folder_of_the_file(cx: &mut TestAppContext) {
-    let host = host_with("/w/sub/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/sub/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/sub/a.txt", "abc\n", |_| {});
     keys(cx, ":pwd<enter>");
     assert_eq!(message(&view, cx), ("/w/sub".to_string(), false));
 }
@@ -553,8 +537,7 @@ fn pwd_falls_back_to_the_home_folder_when_the_folder_is_gone(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn bang_runs_the_command_and_shows_its_output_on_one_line(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, ":!ls<enter>");
     assert_eq!(host.commands(), ["ls"]);
     assert_eq!(message(&view, cx), ("Running: ls".to_string(), false));
@@ -566,8 +549,7 @@ fn bang_runs_the_command_and_shows_its_output_on_one_line(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn bang_with_no_output_says_so(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, ":!true<enter>");
     assert!(host.finish_command(0, Ok(String::new())));
     cx.run_until_parked();
@@ -576,8 +558,7 @@ fn bang_with_no_output_says_so(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn bang_reports_a_failed_command_as_an_error(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     keys(cx, ":!false<enter>");
     assert!(host.finish_command(0, Err(CommandFailure::new("exit status: 1", Some(1)))));
     cx.run_until_parked();
@@ -591,8 +572,7 @@ fn bang_reports_a_failed_command_as_an_error(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn filter_replaces_the_lines_with_the_command_output(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "b\na\nc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
     keys(cx, "G:%!sort<enter>");
     assert_eq!(host.commands(), ["sort"]);
     assert_eq!(host.command_input(0).as_deref(), Some("b\na\nc\n"));
@@ -604,8 +584,7 @@ fn filter_replaces_the_lines_with_the_command_output(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "z\nb\na\nc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "z\nb\na\nc\n", |_| {});
     keys(cx, ":2,3!sort<enter>");
     assert_eq!(host.command_input(0).as_deref(), Some("b\na\n"));
     assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
@@ -618,8 +597,7 @@ fn filter_on_some_lines_leaves_the_other_lines(cx: &mut TestAppContext) {
 /// 捨てる。zz は段を作らない）。期待値は Neovim で確かめた
 #[gpui_kit::test]
 fn filter_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "ba\nc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "ba\nc\n", |_| {});
     keys(cx, "xu:%!cat<enter>");
     assert!(host.finish_command(0, Ok("ba\nc\n".to_string())));
     cx.run_until_parked();
@@ -630,8 +608,7 @@ fn filter_that_changes_nothing_drops_the_steps_to_redo(cx: &mut TestAppContext) 
 /// 出力の末尾に改行がなくても、次の行とつながらない
 #[gpui_kit::test]
 fn filter_output_without_a_final_newline_keeps_the_next_line_apart(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "b\na\nc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
     keys(cx, ":1,2!head -1<enter>");
     assert!(host.finish_command(0, Ok("b".to_string())));
     cx.run_until_parked();
@@ -641,8 +618,7 @@ fn filter_output_without_a_final_newline_keeps_the_next_line_apart(cx: &mut Test
 /// 待っている間にその行を書き換えたら、出力は当てない（書いたものを消さない）
 #[gpui_kit::test]
 fn filter_is_not_applied_when_the_lines_changed_while_waiting(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "b\na\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\n", |_| {});
     keys(cx, ":%!sort<enter>");
     keys(cx, "x");
     assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
@@ -660,8 +636,7 @@ fn filter_is_not_applied_when_the_lines_changed_while_waiting(cx: &mut TestAppCo
 /// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
 #[gpui_kit::test]
 fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "b\nz\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\nz\n", |_| {});
     keys(cx, ":1!sort<enter>jAabc");
     assert!(host.finish_command(0, Ok("a\n".to_string())));
     cx.run_until_parked();
@@ -681,8 +656,7 @@ fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestA
 /// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
 #[gpui_kit::test]
 fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "one\ntwo\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
     keys(cx, ":r !date<enter>jAabc");
     assert!(host.finish_command(0, Ok("today\n".to_string())));
     cx.run_until_parked();
@@ -702,8 +676,7 @@ fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut
 fn read_command_output_is_not_inserted_when_the_text_above_changed_while_waiting(
     cx: &mut TestAppContext,
 ) {
-    let host = host_with("/w/a.txt", "one\ntwo\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
     keys(cx, ":r !date<enter>");
     keys(cx, "x");
     assert!(host.finish_command(0, Ok("today\n".to_string())));
@@ -721,8 +694,7 @@ fn read_command_output_is_not_inserted_when_the_text_above_changed_while_waiting
 /// 差し込む位置より後ろを書き換えただけなら、そのまま差し込む
 #[gpui_kit::test]
 fn read_command_output_is_inserted_when_only_the_text_below_changed(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "one\ntwo\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
     keys(cx, ":r !date<enter>");
     keys(cx, "jx");
     assert!(host.finish_command(0, Ok("today\n".to_string())));
@@ -734,8 +706,7 @@ fn read_command_output_is_inserted_when_only_the_text_below_changed(cx: &mut Tes
 
 #[gpui_kit::test]
 fn set_tabstop_changes_how_far_tab_indents_in_insert_mode(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "a\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\n", |_| {});
     keys(cx, ":set ts=2<enter>");
     keys(cx, "i<tab><esc>");
     assert_eq!(text(&view, cx), "  a\n");
@@ -743,8 +714,7 @@ fn set_tabstop_changes_how_far_tab_indents_in_insert_mode(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn set_tabstop_also_changes_the_shift_width(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "a\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\n", |_| {});
     keys(cx, ":set ts=2<enter>>>");
     assert_eq!(text(&view, cx), "  a\n");
 }
@@ -752,8 +722,7 @@ fn set_tabstop_also_changes_the_shift_width(cx: &mut TestAppContext) {
 /// このタブで決めたタブの幅は、設定ファイルを読み直しても保つ（折り返しなどの切り替えと同じ）
 #[gpui_kit::test]
 fn set_tabstop_survives_a_settings_reload(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "a\nb\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "a\nb\n", |_| {});
     keys(cx, ":set ts=2<enter>");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -770,8 +739,7 @@ fn set_tabstop_survives_a_settings_reload(cx: &mut TestAppContext) {
 /// `:r !` で外部コマンドを動かし、その結果をテストが渡す（外部コマンドは記憶だけの外界が受ける）
 #[gpui_kit::test]
 fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
     keys(cx, ":r !echo hi<enter>");
     assert_eq!(host.commands(), ["echo hi"]);
     assert!(host.finish_command(0, Ok("hi\n".to_string())));
@@ -789,8 +757,7 @@ fn read_command_inserts_the_command_output(cx: &mut TestAppContext) {
 /// 次のコマンドを動かすと、前のコマンドは止まり、その結果は当たらない
 #[gpui_kit::test]
 fn a_new_command_replaces_the_running_one(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "one\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\n", |_| {});
     keys(cx, ":r !first<enter>");
     keys(cx, ":r !second<enter>");
     // 前のコマンドを待っていた側は、もういない（捨てられて、プロセスも止まる）
@@ -1382,8 +1349,7 @@ fn logged<'a>(lines: &'a [LogLine], level: log::Level, head: &str) -> Vec<&'a st
 fn a_submitted_ex_command_is_logged_at_debug_and_keys_only_at_trace(cx: &mut TestAppContext) {
     use log::Level::{Debug, Trace};
 
-    let host = host_with("/w/a.txt", "abc\n");
-    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, _view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |_| {});
     let typed = capture_log(|| keys(cx, "x"));
     assert_eq!(logged(&typed, Debug, "ex."), Vec::<&str>::new());
     assert_eq!(logged(&typed, Debug, "vim.handled"), Vec::<&str>::new());
@@ -1478,8 +1444,7 @@ fn external_lines(lines: &[LogLine]) -> Vec<(log::Level, String)> {
 fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
     use log::Level::{Debug, Warn};
 
-    let host = host_with("/w/a.txt", "b\na\nc\n");
-    let (_view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, _view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
     let run = capture_log(|| {
         keys(cx, ":!echo ZZSECRET<enter>");
         assert!(host.finish_command(0, Ok("ZZSECRET\n".to_string())));
@@ -1559,8 +1524,7 @@ fn composing(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
 /// （変換中の文字は履歴に入っていないので、差し込むと変換中の文字と入れ替わる）。変換はそのまま続けられる
 #[gpui_kit::test]
 fn read_bang_output_is_not_inserted_while_composing(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "abc\ndef\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "abc\ndef\n", |_| {});
     keys(cx, ":r !date<enter>");
     keys(cx, "GA");
     mark(&view, cx, "ね");
@@ -1583,8 +1547,7 @@ fn read_bang_output_is_not_inserted_while_composing(cx: &mut TestAppContext) {
 /// `:{範囲}!` の出力も、変換している途中に届いたら当てない
 #[gpui_kit::test]
 fn filter_output_is_not_applied_while_composing(cx: &mut TestAppContext) {
-    let host = host_with("/w/a.txt", "b\na\nc\n");
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\na\nc\n", |_| {});
     keys(cx, ":1,2!sort<enter>");
     keys(cx, "GA");
     mark(&view, cx, "ね");
