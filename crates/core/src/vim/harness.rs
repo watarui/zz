@@ -25,7 +25,7 @@ impl ScreenRows for FixedWidth {
     fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>> {
         GraphemeWrap {
             columns: self.0,
-            tab_width: 4,
+            tab_width: crate::config::TabWidth::DEFAULT,
         }
         .rows(line, text)
     }

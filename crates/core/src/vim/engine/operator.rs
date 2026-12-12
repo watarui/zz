@@ -29,7 +29,7 @@ pub(super) enum Landing {
     /// `past_end` なら、列が行より右のとき行末の後ろに置く（Insert モードの `Ctrl-O` のコマンド。Neovim と同じ）
     Kept {
         column: DisplayColumn,
-        tab_width: usize,
+        tab_width: TabWidth,
         past_end: bool,
     },
 }

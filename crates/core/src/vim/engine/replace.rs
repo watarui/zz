@@ -230,7 +230,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     fn replace_tab(&mut self, cursor: usize) {
         let width = self.tab_width();
         let column = self.text.display_column(cursor, width);
-        self.overwrite(cursor, &" ".repeat(width - column % width));
+        self.overwrite(cursor, &" ".repeat(width.get() - column % width.get()));
         if let Mode::Replace(replace) = &mut self.vim.mode {
             replace.indent = AutoIndent::Kept;
         }
@@ -301,7 +301,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .all(|ch| ch == ' ' || ch == '\t');
         if in_indent {
             let width = self.tab_width();
-            let target = (self.text.display_column(cursor, width) - 1) / width * width;
+            let target = (self.text.display_column(cursor, width) - 1) / width.get() * width.get();
             let mut to = cursor;
             while to > line_start && self.text.display_column(to, width) > target {
                 to = self.text.previous(to);

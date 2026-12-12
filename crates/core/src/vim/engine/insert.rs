@@ -492,10 +492,10 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 
     /// Insert モードの Tab（`smarttab`）: 次の字下げの幅の倍数の列まで空白を入れる（タブは入れない。[`VimEffect::InsertTab`]）
     fn insert_tab(&mut self, cursor: usize) {
-        let width = self.vim.settings.shift_width.get();
+        let width = self.vim.settings.shift_width;
         let column = self.text.display_column(cursor, width);
         self.out.push(VimEffect::InsertTab {
-            spaces: width - column % width,
+            spaces: width.get() - column % width.get(),
         });
     }
 
@@ -512,8 +512,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if !in_indent {
             return false;
         }
-        let width = self.vim.settings.shift_width.get();
-        let target = (self.text.display_column(cursor, width) - 1) / width * width;
+        let width = self.vim.settings.shift_width;
+        let target = (self.text.display_column(cursor, width) - 1) / width.get() * width.get();
         let mut start = cursor;
         while start > line_start && self.text.display_column(start, width) > target {
             start = self.text.previous(start);

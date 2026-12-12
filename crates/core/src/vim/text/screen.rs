@@ -11,6 +11,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::config::TabWidth;
 use crate::text::TextSource;
 use crate::vim::input::{ScreenRow, ScreenRows};
 
@@ -44,7 +45,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         count: usize,
         forward: bool,
         past_end: bool,
-        tab_width: usize,
+        tab_width: TabWidth,
     ) -> Option<ScreenMove> {
         let mut line = self.line(from);
         let mut line_rows = self.screen_rows(rows, line);
@@ -155,7 +156,7 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         row: usize,
         x: Option<usize>,
         past_end: bool,
-        tab_width: usize,
+        tab_width: TabWidth,
     ) -> (usize, DisplayColumn) {
         let range = self.line_range(line);
         let start = rows.get(row).map_or(0, |row| row.start);

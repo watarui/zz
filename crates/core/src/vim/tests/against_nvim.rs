@@ -1621,7 +1621,7 @@ fn kept_column_differs(vim: &Harness, on_failure: OnFailure) -> bool {
     let visual = vim.vim.mode.visual();
     let cursor = visual.map_or(vim.selection.start, |visual| visual.head);
     let text = VimText::new(&vim.text);
-    let width = vim.vim.settings.shift_width.get();
+    let width = vim.vim.settings.shift_width;
     let current = if visual.is_some_and(|visual| visual.kind == VisualKind::Block) {
         text.display_column(cursor, width)
     } else {
@@ -1952,7 +1952,7 @@ fn vim_cursor(vim: &Harness) -> usize {
 fn kept_column_at_cursor(vim: &Harness) -> DisplayColumn {
     vim.vim.memory.desired_column.unwrap_or_else(|| {
         let text = VimText::new(&vim.text);
-        let width = vim.vim.settings.shift_width.get();
+        let width = vim.vim.settings.shift_width;
         DisplayColumn::At(text.cursor_display_column(vim_cursor(vim), width))
     })
 }
@@ -1970,7 +1970,7 @@ fn screen_line_start(vim: &Harness, key: &str) -> bool {
 fn remembered_column(vim: &Harness) -> DisplayColumn {
     vim.vim.memory.desired_column.unwrap_or_else(|| {
         let text = VimText::new(&vim.text);
-        let width = vim.vim.settings.shift_width.get();
+        let width = vim.vim.settings.shift_width;
         DisplayColumn::At(text.cursor_display_column(vim.selection.start, width))
     })
 }
@@ -2070,7 +2070,7 @@ fn case_operator_at_line_start(vim: &Harness, key: &str) -> bool {
             "|" => count.is_none_or(|count| count <= 1),
             "^" | "g^" => text.first_non_blank(line) == cursor,
             "gM" => {
-                let tab = vim.vim.settings.shift_width.get();
+                let tab = vim.vim.settings.shift_width;
                 let width = text.display_column(text.line_range(line).end, tab);
                 let column = match count {
                     Some(percent @ 1..=100) => width * percent / 100,

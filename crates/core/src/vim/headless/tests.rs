@@ -466,7 +466,7 @@ fn grapheme_wrap_counts_tabs_with_its_width() {
     let rows = |tab_width| {
         GraphemeWrap {
             columns: 10,
-            tab_width,
+            tab_width: TabWidth::new(tab_width).expect("the width is in range"),
         }
         .rows(0, "\tabc")
         .unwrap_or_default()
@@ -476,8 +476,6 @@ fn grapheme_wrap_counts_tabs_with_its_width() {
     };
     assert_eq!(rows(4), [0]);
     assert_eq!(rows(8), [0, 3]);
-    // 幅 0 は 1 として数える（落ちない）
-    assert_eq!(rows(0), [0]);
 }
 
 proptest! {
@@ -487,7 +485,7 @@ proptest! {
         line in "[ab\tあ😀]{0,24}",
         columns in 1usize..12,
     ) {
-        let wrap = GraphemeWrap { columns, tab_width: 4 };
+        let wrap = GraphemeWrap { columns, tab_width: TabWidth::DEFAULT };
         prop_assert_eq!(wrap.rows(0, &line), FixedWidth(columns).rows(0, &line));
     }
 }

@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::config::TabWidth;
 use crate::text::{Patched, TextSource};
 
 mod bracket;
@@ -45,8 +46,9 @@ pub enum DisplayColumn {
 /// `unicode-width`（全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 列にする
 /// （列に当たらない文字を作らない）
 #[must_use]
-pub fn grapheme_width(grapheme: &str, column: usize, tab_width: usize) -> usize {
+pub fn grapheme_width(grapheme: &str, column: usize, tab_width: TabWidth) -> usize {
     if grapheme == "\t" {
+        let tab_width = tab_width.get();
         tab_width - column % tab_width
     } else {
         unicode_width::UnicodeWidthStr::width(grapheme).max(1)
@@ -375,7 +377,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     }
 
     /// 行頭から `offset` までの見た目の幅（Vim の表示の列。[`grapheme_width`]）
-    pub fn display_column(&self, offset: usize, tab_width: usize) -> usize {
+    pub fn display_column(&self, offset: usize, tab_width: TabWidth) -> usize {
         let line = self.line(offset);
         let start = self.source.line_start(line);
         self.with_line(line, |content| {
@@ -390,7 +392,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 
     /// `offset` の文字の上にあるカーソルの見た目の列。タブの上では、タブの最後の桁
     /// （Neovim の Normal モードは、タブの上のカーソルをタブの終わりに置き、上下に動くときもその列を保つ）
-    pub fn cursor_display_column(&self, offset: usize, tab_width: usize) -> usize {
+    pub fn cursor_display_column(&self, offset: usize, tab_width: TabWidth) -> usize {
         if self.char_at(offset) == Some('\t') {
             self.display_column(self.next(offset), tab_width)
                 .saturating_sub(1)
@@ -400,7 +402,7 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     }
 
     /// 行の見た目の列 `column` にかかる文字の先頭（Neovim の `coladvance`）。行が短ければ行末
-    pub fn display_offset(&self, line: usize, column: DisplayColumn, tab_width: usize) -> usize {
+    pub fn display_offset(&self, line: usize, column: DisplayColumn, tab_width: TabWidth) -> usize {
         let range = self.line_range(line);
         let DisplayColumn::At(column) = column else {
             return range.end;

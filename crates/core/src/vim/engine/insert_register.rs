@@ -14,6 +14,7 @@
 //! `.` は、打ったように入れたものは打った文字列として繰り返し、貼ったものは貼るキーを打ち直す（そのときの
 //! レジスタを読む）。マクロはどちらもキーを打ち直す。どれも Neovim と同じ。
 
+use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::TextSource;
 use crate::vim::effect::Notice;
@@ -168,7 +169,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             for ch in piece.chars() {
                 if ch == '\t' {
                     let at = display_width(&head, head.len(), width);
-                    head.push_str(&" ".repeat(width - at % width));
+                    head.push_str(&" ".repeat(width.get() - at % width.get()));
                 } else {
                     head.push(ch);
                 }
@@ -276,7 +277,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
 /// `Ctrl-R Ctrl-P`: `text` の `from` 行目からの字下げを、最初の行が `indent` 列になるようにずらす（ほかの行は
 /// 同じだけずらす。0 列より左にはしない）。空の行はそのまま（数えもしない）。字下げは空白で入れる
 /// （Neovim の `PUT_FIXINDENT`。'expandtab'）
-fn reindented(text: &str, from: usize, indent: usize, width: usize) -> String {
+fn reindented(text: &str, from: usize, indent: usize, width: TabWidth) -> String {
     let mut shift: Option<isize> = None;
     let lines: Vec<String> = text
         .split('\n')
@@ -304,12 +305,24 @@ mod tests {
     #[test]
     fn reindenting_keeps_the_relative_indent() {
         assert_eq!(
-            reindented("a\n  b\n    c\n", 0, 4, 4),
+            reindented("a\n  b\n    c\n", 0, 4, TabWidth::DEFAULT),
             "    a\n      b\n        c\n"
         );
-        assert_eq!(reindented("  a\n\n    b", 0, 0, 4), "a\n\n  b");
-        assert_eq!(reindented("x\n\t b\nc", 1, 2, 4), "x\n  b\nc");
-        assert_eq!(reindented("x\n    b\nc", 1, 2, 4), "x\n  b\nc");
-        assert_eq!(reindented("  \n  a", 0, 4, 4), "    \n    a");
+        assert_eq!(
+            reindented("  a\n\n    b", 0, 0, TabWidth::DEFAULT),
+            "a\n\n  b"
+        );
+        assert_eq!(
+            reindented("x\n\t b\nc", 1, 2, TabWidth::DEFAULT),
+            "x\n  b\nc"
+        );
+        assert_eq!(
+            reindented("x\n    b\nc", 1, 2, TabWidth::DEFAULT),
+            "x\n  b\nc"
+        );
+        assert_eq!(
+            reindented("  \n  a", 0, 4, TabWidth::DEFAULT),
+            "    \n    a"
+        );
     }
 }

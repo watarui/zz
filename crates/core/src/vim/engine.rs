@@ -73,6 +73,7 @@ mod visual;
 
 use std::ops::Range;
 
+use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{EditHistory, SavedLines};
 use crate::text::{Patched, TextSource};
@@ -526,8 +527,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// タブの幅（見た目の列を数えるのに使う。zz は字下げの幅と同じ。`:set ts` は両方を変える）
-    fn tab_width(&self) -> usize {
-        self.vim.settings.shift_width.get()
+    fn tab_width(&self) -> TabWidth {
+        self.vim.settings.shift_width
     }
 
     fn clear_pending(&mut self) {

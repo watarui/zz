@@ -64,7 +64,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let new_indent = if zero {
             0
         } else {
-            shifted_indent(indent, width, deeper)
+            shifted_indent(indent, width.get(), deeper)
         };
         let new_line = format!("{}{}", " ".repeat(new_indent), &line[body_start..]);
         // 字下げの後ろなら同じ文字の上。字下げの中なら、最初の空白でない文字までの見た目の列の差を保つ

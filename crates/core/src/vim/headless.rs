@@ -20,6 +20,7 @@ use super::{
     Event, ModeKind, Reaction, ScreenRow, ScreenRows, SelectionHead, Settings, View, Viewport, Vim,
     VimEffect, VimUse, Wrap,
 };
+use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::{CursorBefore, EditHistory, Revision, SavedLines, TextPatch};
 use crate::text::{StringText, TextSource as _, floor_char_boundary};
@@ -92,13 +93,13 @@ pub enum Taken {
 pub struct GraphemeWrap {
     /// 1 段の見た目の列数
     pub columns: usize,
-    /// タブの幅（0 なら 1 として数える）
-    pub tab_width: usize,
+    /// タブの幅
+    pub tab_width: TabWidth,
 }
 
 impl ScreenRows for GraphemeWrap {
     fn rows(&self, _line: usize, text: &str) -> Option<Vec<ScreenRow>> {
-        let tab_width = self.tab_width.max(1);
+        let tab_width = self.tab_width;
         let mut rows = vec![ScreenRow {
             start: 0,
             indent: 0,
@@ -328,7 +329,7 @@ impl HeadlessEditor {
                     Some(line + 1).filter(|&next| next <= text.raw_last_line())
                 };
                 let to = target.map_or(at, |target| {
-                    let tab_width = self.vim.settings.shift_width.get();
+                    let tab_width = self.vim.settings.shift_width;
                     let column = text.display_column(at, tab_width);
                     text.display_offset(target, DisplayColumn::At(column), tab_width)
                 });

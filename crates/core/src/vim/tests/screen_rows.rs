@@ -597,8 +597,16 @@ fn the_end_of_the_last_row_is_the_newline_position_only_when_asked() {
     let buffer = StringText::new("abcdef\nab\n");
     let text = VimText::new(&buffer);
     let landed = |want, past_end| {
-        text.screen_move(None, 5, want, 1, true, past_end, 4)
-            .map(|moved| (moved.offset, moved.column))
+        text.screen_move(
+            None,
+            5,
+            want,
+            1,
+            true,
+            past_end,
+            crate::config::TabWidth::DEFAULT,
+        )
+        .map(|moved| (moved.offset, moved.column))
     };
     assert_eq!(
         landed(DisplayColumn::End, false),

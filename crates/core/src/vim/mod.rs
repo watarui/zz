@@ -224,7 +224,7 @@ impl Vim {
             // （Normal モードなら最後の文字の上。Neovim の `Ctrl-O u` も、戻った Insert モードでは行末の後ろへ）
             crate::text::history::CursorAfter::OnLine(line) => {
                 let text = text::VimText::new(text);
-                let width = self.settings.shift_width.get();
+                let width = self.settings.shift_width;
                 let at = text.display_offset(line, self.rewind_column, width);
                 if self.mode().types_text() {
                     at
@@ -250,7 +250,7 @@ impl Vim {
     /// 変わった行に置くときの列を、今のカーソル `cursor`（`text` の中）の保ちたい列にする。置いたあとの保ちたい列は、
     /// 置いた所から決め直す（Neovim と同じ）
     pub fn prepare_rewind<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
-        let width = self.settings.shift_width.get();
+        let width = self.settings.shift_width;
         self.rewind_column = self.memory.desired_column.take().unwrap_or_else(|| {
             text::DisplayColumn::At(text::VimText::new(text).cursor_display_column(cursor, width))
         });

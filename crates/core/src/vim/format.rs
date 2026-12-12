@@ -8,6 +8,8 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::config::TabWidth;
+
 use super::comments::{self, CommentLeader, Kind};
 use super::text::grapheme_width;
 
@@ -44,7 +46,7 @@ const fn is_white(byte: u8) -> bool {
 pub(super) fn format_lines(
     lines: &[String],
     width: usize,
-    tab_width: usize,
+    tab_width: TabWidth,
     tracked: Option<(usize, usize)>,
     above: &dyn Fn(usize) -> Option<String>,
 ) -> Formatted {
@@ -252,7 +254,7 @@ fn join(
 }
 
 /// 行の頭から `end` バイトまでの見た目の幅
-pub(super) fn display_width(line: &str, end: usize, tab_width: usize) -> usize {
+pub(super) fn display_width(line: &str, end: usize, tab_width: TabWidth) -> usize {
     line.get(..end)
         .unwrap_or(line)
         .graphemes(true)
@@ -262,7 +264,7 @@ pub(super) fn display_width(line: &str, end: usize, tab_width: usize) -> usize {
 }
 
 /// 見た目の列 `column` にかかる文字の先頭（行が短ければ行末。Neovim の Insert モードの `coladvance`）
-fn offset_at(line: &str, column: usize, tab_width: usize) -> usize {
+fn offset_at(line: &str, column: usize, tab_width: TabWidth) -> usize {
     let mut start = 0;
     for (at, grapheme) in line.grapheme_indices(true) {
         start += grapheme_width(grapheme, start, tab_width);
@@ -300,7 +302,7 @@ struct Broken {
 fn break_line(
     line: String,
     width: usize,
-    tab_width: usize,
+    tab_width: TabWidth,
     column: Option<usize>,
     earlier: &Earlier,
 ) -> Broken {
@@ -381,7 +383,7 @@ enum Break {
 /// 幅を超える行を折り返す所（Neovim の `internal_format` の探し方）。最後の空白でない文字から前へ空白を探し、
 /// 空白の前までが幅に収まる最初の空白で折る。収まる空白がなければ、いちばん前の空白で折る（長い語は折らない）。
 /// 字下げの中とコメントの記号の中では折らない。`comments_on` は記号を見るか（記号のない行を見たら切る）
-fn break_point(line: &str, width: usize, tab_width: usize, comments_on: &mut bool) -> Break {
+fn break_point(line: &str, width: usize, tab_width: TabWidth, comments_on: &mut bool) -> Break {
     let bytes = line.as_bytes();
     // カーソルは最後の空白でない文字（空白だけなら行頭）
     let (last, last_char) = line
@@ -565,7 +567,7 @@ mod tests {
 
     fn format(lines: &[&str], width: usize) -> Vec<String> {
         let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        format_lines(&lines, width, 4, None, &|_| None).lines
+        format_lines(&lines, width, TabWidth::DEFAULT, None, &|_| None).lines
     }
 
     /// 期待値は Neovim（`nvim --clean`、`textwidth` を決めて `gq`）で確かめた
