@@ -75,7 +75,8 @@ impl DocumentView {
 
     /// `:w ファイル` `:w! ファイル`: このタブの名前を変えずに、テキストをそのファイルに書く（Neovim と同じ）。
     /// 今のファイルと同じ名前（リンクを通しても）なら `:w` と同じ。ほかの名前で、もう何かあるなら `!` なしでは
-    /// 書かない（Neovim の E13）。読み取り専用のタブでも、ほかのファイルには書く（`:sav` と同じ）
+    /// 書かない（Neovim の E13）。読み取り専用のタブでも、ほかのファイルには書く（`:sav` と同じ）。
+    /// 無題のタブでは `:sav` と同じく、そのファイルのタブにする（Neovim も、名前のないバッファーに名前を付ける）
     pub(super) fn write_copy_named(
         &mut self,
         name: &str,
@@ -83,6 +84,10 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.document.path().is_none() {
+            self.save_as_name(name, overwrite, window, cx);
+            return;
+        }
         let home = self.host.home_dir();
         let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
         if self.write_target(&path) == WriteTarget::OwnFile {

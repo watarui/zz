@@ -103,7 +103,7 @@ pub enum VimEffect {
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
     SetTabWidth(TabWidth),
     /// `:w ファイル`（このタブの名前・保存した版は変えずに、テキストをそのファイルに書く。今のファイルと同じ名前なら
-    /// `:w` と同じ）
+    /// `:w` と同じ。無題のタブなら `:sav` と同じ）
     WriteCopy {
         name: UserText,
         overwrite: Overwrite,

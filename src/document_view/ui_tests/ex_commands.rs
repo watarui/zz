@@ -181,14 +181,38 @@ fn write_with_a_name_that_exists_needs_a_bang(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
 }
 
-/// 無題のタブの `:w 名前` も、タブは無題のまま（ファイルに書くだけ）
+/// 無題のタブの `:w 名前` は `:sav 名前` と同じく、そのファイルのタブにして保存済みにする（Neovim と同じ）
 #[gpui_kit::test]
-fn write_with_a_name_from_an_untitled_tab_keeps_it_untitled(cx: &mut TestAppContext) {
+fn write_with_a_name_from_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_home(HOME));
     let (view, cx) = open_untitled(cx, &host, "memo\n");
     keys(cx, ":w memo.txt<enter>");
     assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/memo.txt")));
+    assert_eq!(view.read_with(cx, DocumentView::title), "memo.txt");
+    assert!(!unsaved(&view, cx));
+}
+
+/// 無題のタブからも、`:w 名前` はもうある名前には `!` なしでは書かず、タブも無題のまま。`:w!` なら上書きして、
+/// そのファイルのタブにする
+#[gpui_kit::test]
+fn write_with_a_name_that_exists_from_an_untitled_tab_needs_a_bang(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_home(HOME)
+            .with_file("/home/u/memo.txt", "old\n"),
+    );
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
+    keys(cx, ":w memo.txt<enter>");
+    assert_eq!(
+        message(&view, cx),
+        ("E13: File exists (add ! to override)".to_string(), true)
+    );
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"old\n".to_vec()));
     assert_eq!(path(&view, cx), None);
+    keys(cx, ":w! memo.txt<enter>");
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/home/u/memo.txt")));
 }
 
 /// `"%` はファイルの名前（絶対パス）。名前を付けて保存したら新しい名前になる

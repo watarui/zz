@@ -77,7 +77,7 @@ pub enum ExCommand {
     Tabs(TabRequest),
     /// `:wqa` `:xa` `:wqa!` `:xa!`
     WriteQuitAll(Overwrite),
-    /// `:w ファイル` `:w! ファイル`（このタブの名前は変えずに、テキストをそのファイルに書く）
+    /// `:w ファイル` `:w! ファイル`（このタブの名前は変えずに、テキストをそのファイルに書く。無題のタブなら `:sav` と同じ）
     WriteCopy {
         name: UserText,
         overwrite: Overwrite,
