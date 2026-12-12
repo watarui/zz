@@ -5,9 +5,9 @@
 //!   選ばれたファイルが開いていればそのタブに移り、開いていなければ新しいタブで開く（[`super::palette_control`]）。
 //! - すべてを検索: コマンドパレットと同じ項目と、開いているタブ・最近使ったファイルを渡す（同じフォルダのファイルと
 //!   プレビューはない）。選ばれたことの反映はコマンドパレット・ファイルの検索と同じ（[`super::palette_control`]）。
-//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら設定ファイルの
-//!   `theme.preset` に書く（設定ファイルをタブで開いていれば、ディスクでなくそのタブの文に）。Esc などで閉じたら
-//!   元のテーマに戻す（[`super::palette_control`]）。
+//! - テーマの選択: テーマの名前を渡す。選んでいる行のテーマを試しに当て、決めたら状態ファイルに書く（zz は
+//!   設定ファイルを書き換えない。設定ファイルに `theme.preset` が書いてあれば、そちらが勝つので、設定ファイルの
+//!   テーマに戻して知らせる）。Esc などで閉じたら元のテーマに戻す（[`super::palette_control`]）。
 //!
 //! 候補の並びとプレビューの切り出しは `zz-core` の [`go_to_file`] と [`search_everywhere`]。ディスクは [`Host`] 越しに読む。
 
@@ -16,22 +16,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Window};
-use zz_core::app::document::Verdict;
 use zz_core::app::go_to_file::{self, Candidate, OpenTab, Preview, Source};
 use zz_core::app::search_everywhere;
-use zz_core::app::setup::{self, SetupChoice};
+use zz_core::app::setup::SetupChoice;
 use zz_core::app::tabs::TabId;
 use zz_core::config::NonBlank;
 use zz_core::message;
 
+use super::Workspace;
+use super::config_watch::SavedBy;
 use super::palette_control::PaletteScope;
 use super::tab_slot::TabText;
-use super::{Workspace, config_watch};
-use crate::config_file::WriteProblem;
 use crate::host::Host;
-use crate::i18n::t;
 use crate::palette_view::{PaletteContent, PreviewSource};
-use crate::tab_content::TabContent;
 
 /// プレビューのために読む先頭の大きさ
 const PREVIEW_BYTES: u64 = 64 * 1024;
@@ -176,7 +173,8 @@ impl Workspace {
         crate::theme::apply(&config, window, cx);
     }
 
-    /// 選んだテーマをその場で全体に当てて、設定ファイルの `theme.preset` に書く（[`Self::write_settings`]）
+    /// 選んだテーマをその場で全体に当てて、状態ファイルに書く（[`Self::save_choices`]）。設定ファイルに違う
+    /// `theme.preset` が書いてあれば、そちらが勝つので、設定ファイルのテーマに戻して知らせる
     pub(super) fn choose_theme(
         &mut self,
         name: &NonBlank,
@@ -185,156 +183,16 @@ impl Workspace {
     ) {
         self.config.theme.preset = name.clone();
         self.push_config(window, cx);
-        match self.write_settings(&[SetupChoice::Theme(name.as_str().into())], window, cx) {
-            Ok(Written::File) => self.show_info(&message!("Theme set to {}", name), cx),
-            Ok(Written::Tab) => self.show_info(
-                &message!(
-                    "Theme set to {} (in the open settings tab: save it to keep the choice)",
-                    name
-                ),
-                cx,
-            ),
-            Err(failure) => self.show_error(
-                &message!("Cannot write the settings file: {}", failure.text),
-                cx,
-            ),
+        let choices = [SetupChoice::Theme(name.as_str().into())];
+        if let Err(message) = self.save_choices(&choices, SavedBy::Theme) {
+            self.show_error(&message, cx);
+            return;
+        }
+        match self.follow_settings_file(&choices, window, cx) {
+            Some(precedence) => self.show_info(&precedence, cx),
+            None => self.show_info(&message!("Theme set to {}", name), cx),
         }
     }
-
-    /// 値（テーマの選択の `theme.preset`・初期設定の言語とキーとテーマ）を設定ファイルに書き、書いた先を返す。
-    ///
-    /// ふつうはディスクの設定ファイルに書く。設定ファイルをタブで開いていても、そのタブに保存していない変更が
-    /// なければディスクに書き、タブは書いたものを読み直す（「ほかで書き換えられた」とは知らせない。画面をまだ
-    /// 作っていないタブは、開くときに新しい中身を読む）。
-    ///
-    /// タブに保存していない変更があるときだけ、ディスクではなくそのタブの文を書き換える（ふつうの編集なので元に戻せ、
-    /// タブは変更ありのまま。保存は利用者がする。いくつ書いても編集は 1 回）。ディスクに書くと、そのタブの古い文を
-    /// あとで保存したときに古い値で上書きしてしまうため。書き換えの計算は、ディスクに書くときと同じ Core の関数。
-    /// まだ画面を作っていないタブは、読み込んでから書き換える（選ばない）。
-    ///
-    /// 読み取り専用のタブと、2 つ以上のタブで開いているときは、どこにも書かずにわけを返す（どちらかに書くと、
-    /// もう片方の古い文で上書きされうる）
-    pub(super) fn write_settings(
-        &mut self,
-        choices: &[SetupChoice],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Written, WriteFailure> {
-        let tabs: Vec<TabId> = match self.host.config_path() {
-            Some(path) => self.tabs_of_file(&path, cx).map(|(id, _)| id).collect(),
-            None => Vec::new(),
-        };
-        let id = match tabs.as_slice() {
-            [] => return self.write_settings_to_file(choices, window, cx),
-            [id] => *id,
-            _ => {
-                return Err(WriteFailure {
-                    reason: "many_tabs",
-                    text: t("The settings file is open in more than one tab").to_string(),
-                });
-            }
-        };
-        let (read_only, unsaved) = self.slots.get(&id).map_or((false, false), |slot| {
-            (slot.is_read_only(cx), slot.has_unsaved_changes(cx))
-        });
-        if read_only {
-            return Err(read_only_tab());
-        }
-        if !unsaved {
-            let written = self.write_settings_to_file(choices, window, cx)?;
-            if let Some(view) = self.content(id).and_then(TabContent::document).cloned() {
-                view.update(cx, |view, cx| view.read_own_write(window, cx));
-            }
-            return Ok(written);
-        }
-        self.load_deferred(id, window, cx)
-            .map_err(|unopened| WriteFailure {
-                reason: "unopened_tab",
-                text: crate::i18n::render(&unopened.into_message()),
-            })?;
-        // ファイルを開いているのは文書のタブだけ（差分ビューアにはパスがない）なので、読み込めば画面がある
-        // （なければ、開いていないときと同じくディスクに書く）
-        let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
-            return self.write_settings_to_file(choices, window, cx);
-        };
-        // 当てた文を先に作る（行の置き換えでは書けない書き方なら、タブも書き換えない）
-        let text = view.read(cx).text(cx);
-        let Some(edited) = setup::written_into(&text, choices).text() else {
-            return Err(WriteFailure {
-                reason: WriteProblem::Unwritable.reason(),
-                text: WriteProblem::Unwritable.text(),
-            });
-        };
-        match view.update(cx, |view, cx| view.rewrite_text(|_| edited, window, cx)) {
-            Verdict::Allow => {
-                log::debug!("config.written to=tab count={}", choices.len());
-                Ok(Written::Tab)
-            }
-            Verdict::Block => Err(read_only_tab()),
-        }
-    }
-
-    /// 値をディスクの設定ファイルへ書き（[`Self::write_settings_to_disk`]）、設定の見張りを始め直す。
-    ///
-    /// 自分が書いた分では設定を読み直さないよう、書いたあと（書けなくても）見張りを今の更新日時から始め直す（前の
-    /// 見張りは、捨てると止まる）。読み直すと、書いた側の知らせ（テーマを替えた・初期設定を終えた）を
-    /// `Settings reloaded` が上書きする。値はもう当ててあるので、読み直しても変わるものはない
-    fn write_settings_to_file(
-        &mut self,
-        choices: &[SetupChoice],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Written, WriteFailure> {
-        let written = self.write_settings_to_disk(choices);
-        #[expect(
-            clippy::used_underscore_binding,
-            reason = "持っているだけの欄（捨てると止まる処理）を、始め直すために入れ替える"
-        )]
-        {
-            self._watching_config = config_watch::watch_config(self.host.clone(), window, cx);
-        }
-        written?;
-        log::debug!("config.written to=file count={}", choices.len());
-        Ok(Written::File)
-    }
-
-    /// 値をディスクの設定ファイルへ書く（いくつでも、読み直してから当てて 1 回で書く）
-    pub(super) fn write_settings_to_disk(
-        &self,
-        choices: &[SetupChoice],
-    ) -> Result<(), WriteFailure> {
-        self.host
-            .write_config_choices(choices)
-            .map_err(|problem| WriteFailure {
-                reason: problem.reason(),
-                text: problem.text(),
-            })
-    }
-}
-
-/// 設定の値を書いた先
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Written {
-    /// ディスクの設定ファイル（次の起動から効く）
-    File,
-    /// 保存していない変更のある、設定ファイルのタブの文（タブを保存するまで、ディスクの設定は変わらない）
-    Tab,
-}
-
-/// 設定ファイルを読み取り専用のタブで開いているので書けない
-fn read_only_tab() -> WriteFailure {
-    WriteFailure {
-        reason: "read_only_tab",
-        text: t("The settings file is open in a read-only tab").to_string(),
-    }
-}
-
-/// 設定ファイルに書けなかったわけ
-pub(super) struct WriteFailure {
-    /// ログに書く名前
-    pub(super) reason: &'static str,
-    /// 利用者に知らせる文（今の言語。OS のエラーの文を含みうるので、ログには書かない）
-    pub(super) text: String,
 }
 
 /// テーマの一覧（テーマの選択と、初期設定の 3 つ目）。

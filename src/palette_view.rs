@@ -131,7 +131,7 @@ pub enum PaletteEvent {
     OpenPath(PathBuf),
     /// テーマの一覧で行を選んでいる（設定は変えずに試しに当てる）
     PreviewTheme(NonBlank),
-    /// テーマを決めた（設定ファイルに書く）
+    /// テーマを決めた（状態ファイルに書く）
     ChooseTheme(NonBlank),
     /// Vim の `:` で、Vim に渡して実行するコマンドを決めた
     SubmitEx(String),

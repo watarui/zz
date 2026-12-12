@@ -3,28 +3,30 @@
 //! 進み（どの段か・何を選んだか）は `zz-core` の状態機械（[`zz_core::app::setup`]）が持ち、ここはその依頼を実行する。
 //! - 聞く: その段のパレットを開く（言語とキーは決まった行の一覧、テーマはテーマの選択と同じ一覧）。いちばん上に
 //!   「何番目の何を聞いているか」の見出しを出す
-//! - 当てる: 決めた値を、その場でメモリの設定に入れて画面に当てる（設定ファイルには、まだ書かない）
-//! - 書く: 終わったとき（3 つ決めた・途中で閉じた）に、選んだ分だけを設定ファイルへ書く。途中で書くと、設定の
-//!   監視が読み直して、3 つ目のテーマの仮当てを巻き戻すため。書いたあとは監視を始め直す（自分が書いた分で読み直すと、
-//!   終わりの知らせを `Settings reloaded` が上書きする。メモリの設定は書いた値と同じなので、読み直さなくてよい）
+//! - 当てる: 決めた値を、その場でメモリの設定に入れて画面に当てる（状態ファイルには、まだ書かない）
+//! - 書く: 終わったとき（尋ねる段を決め終えた・途中で閉じた・聞いている途中で終わる）に、選んだ分と、済ませた印を
+//!   状態ファイルへ 1 回で書く（`Workspace::save_choices`）。1 つも選んでいなくても、印だけは書く（次の起動で
+//!   出さない）。zz は設定ファイルを書き換えない。設定ファイルに違う値が書いてあるキーは、そちらが勝つので、
+//!   設定ファイルの値に当て直して知らせる（`Workspace::follow_settings_file`）
 //! - 知らせる: 終わりに、開き直し方を 1 行（書けなかったら、そのわけ）
 //!
 //! パレットを選ばずに閉じた（Esc・外を押す・タブを移る・ほかのパレットを開く）ことは、パレットの入れ物
 //! （[`super::palette_control`]）が伝える。初期設定は、タブの中身も名前も読まず、どこにも書かない（書くのは、
-//! 設定ファイルの 3 つの値だけ）。
+//! 状態ファイルの 3 つの値と印だけ）。
 
 use gpui_kit::{App, Context, SharedString, Window};
 use zz_core::app::setup::{
     KEYS_ROWS, LANGUAGE_HEADING, LANGUAGE_ROWS, SetupChoice, SetupEffect, SetupEvent, SetupOrigin,
     SetupStep, SetupValues,
 };
+use zz_core::app::status_notice::Severity;
 use zz_core::config::NonBlank;
-use zz_core::message;
 
 use super::Workspace;
-use super::config_watch::choice_name;
+use super::config_watch::{SavedBy, choice_name};
 use super::palette_control::{OpenPalette, PaletteScope};
-use super::palette_sources::{Written, theme_choices};
+use super::palette_sources::theme_choices;
+use crate::document_view::Shown;
 use crate::i18n::{t, tf};
 use crate::palette_view::{Choice, PaletteContent};
 
@@ -57,7 +59,17 @@ impl Workspace {
             keys: self.config.keymap,
             theme: self.config.theme.preset.as_str().into(),
         };
-        self.setup_event(SetupEvent::Started { origin, current }, window, cx);
+        // 設定ファイルにキーが書いてある段（自動で出したときは、その段を尋ねない）。書く直前と同じく、ディスクから読む
+        let written = SetupStep::written_in(&self.host.load_config().written());
+        self.setup_event(
+            SetupEvent::Started {
+                origin,
+                current,
+                written,
+            },
+            window,
+            cx,
+        );
     }
 
     /// 初期設定に起きたことを状態機械に渡し、返った依頼を実行する
@@ -81,10 +93,10 @@ impl Workspace {
                 crate::logger::shape(&effects)
             );
         }
-        // 終わりの依頼は「書く」（選んだものがあれば）→「知らせる」の順に来る
+        // 終わりの依頼は「書く」→「知らせる」の順に来る
         let mut chosen = 0;
         let mut failure = None;
-        let mut written_to = None;
+        let mut precedence = None;
         for effect in effects {
             match effect {
                 SetupEffect::Ask {
@@ -96,49 +108,35 @@ impl Workspace {
                 SetupEffect::Apply(choice) => self.apply_setup(&choice, window, cx),
                 SetupEffect::Write(choices) => {
                     chosen = choices.len();
-                    match self.write_setup(&choices, window, cx) {
-                        Ok(to) => written_to = Some(to),
-                        Err(text) => failure = Some(text),
+                    match self.save_choices(&choices, SavedBy::Setup) {
+                        Ok(()) => precedence = self.follow_settings_file(&choices, window, cx),
+                        Err(message) => failure = Some(message),
                     }
                 }
                 SetupEffect::Notify(message) => {
                     let written = if failure.is_some() { 0 } else { chosen };
                     log::debug!("setup.finished by={by} chosen={chosen} written={written}");
-                    match failure.take() {
-                        // タブに書いたなら、保存するまでディスクの設定は変わらない（保存が要ると先に言う）
-                        None if written_to == Some(Written::Tab) => self.show_info(
-                            &message!(
-                                "The choices are in the open settings tab: save it to keep them. {}",
-                                crate::i18n::render(&message)
-                            ),
-                            cx,
-                        ),
-                        None => self.show_info(&message, cx),
-                        Some(text) => {
-                            self.show_error(
-                                &message!("Cannot write the settings file: {}", text),
-                                cx,
-                            );
-                        }
+                    match (failure.take(), precedence.take()) {
+                        (Some(failure), _) => self.show_error(&failure, cx),
+                        (None, None) => self.show_info(&message, cx),
+                        // 設定ファイルの値が勝って効かなかったキーも、終わりの知らせに並べる
+                        (None, Some(precedence)) => self
+                            .post_notice(Shown::joined(&[message, precedence], Severity::Info), cx),
                     }
                 }
             }
         }
     }
 
-    /// zz が終わる・ウインドウが閉じるときに、聞いている途中なら、決めた分を設定ファイルへ 1 回で書く。
+    /// zz が終わる・ウインドウが閉じるときに、聞いている途中なら、決めた分と済ませた印を状態ファイルへ 1 回で書く。
     ///
-    /// 知らせる先（画面）はもう閉じるので、知らせは出さずログだけ残す。設定ファイルをタブで開いていても、その
-    /// タブも閉じる（書き換えても保存されない）ので、ディスクに書く。決めた値が 1 つもなければ、何も書かない
+    /// 知らせる先（画面）はもう閉じるので、知らせは出さずログだけ残す。決めた値が 1 つもなくても、印は書く
     pub(super) fn write_setup_on_exit(&mut self) {
         for effect in self.setup.handle(SetupEvent::Exited) {
             let SetupEffect::Write(choices) = effect else {
                 continue;
             };
-            let written = self.write_settings_to_disk(&choices);
-            if let Err(failure) = &written {
-                log::warn!("setup.write_failed reason={}", failure.reason);
-            }
+            let written = self.save_choices(&choices, SavedBy::Setup);
             log::debug!(
                 "setup.finished by=exited chosen={} written={}",
                 choices.len(),
@@ -232,20 +230,15 @@ impl Workspace {
         SetupEvent::Chose(SetupChoice::Theme(name.into()))
     }
 
-    /// 決めた値を、その場で画面に当てる（設定ファイルには、終わりにまとめて書く）
+    /// 決めた値を、その場で画面に当てる（状態ファイルには、終わりにまとめて書く）
     fn apply_setup(&mut self, choice: &SetupChoice, window: &mut Window, cx: &mut Context<Self>) {
         match choice {
             SetupChoice::Language(language) => {
                 log::debug!("setup.chose step=language value={}", choice_name(*language));
-                self.config.ui.language = *language;
-                crate::i18n::set_language(*language);
-                // メニューの文も替える
-                self.recent.refresh_menus(cx);
             }
             SetupChoice::Keys(keys) => {
                 log::debug!("setup.chose step=keys value={}", choice_name(*keys));
-                self.config.keymap = *keys;
-                // 書くまでの間に設定を読み直しても、選んだキーのままにする（書けたら外す: [`Self::write_setup`]）
+                // 書くまでの間に設定を読み直しても、選んだキーのままにする（書けたら外す: [`Self::save_choices`]）
                 self.keymap = Some(*keys);
             }
             // 名前を書くのは同梱のテーマだけ（利用者が置いたテーマの名前は書かない）
@@ -258,39 +251,9 @@ impl Workspace {
                 } else {
                     log::debug!("setup.chose step=theme builtin=false");
                 }
-                if let Some(name) = NonBlank::parse(name.as_str()) {
-                    self.config.theme.preset = name;
-                }
             }
         }
+        self.set_choice(choice, cx);
         self.push_config(window, cx);
-    }
-
-    /// 選んだ値を設定ファイルに書き、書いた先を返す（設定ファイルのタブに保存していない変更があれば、そのタブの文に:
-    /// [`Self::write_settings`]）。書けなかったら、知らせる文を返す
-    fn write_setup(
-        &mut self,
-        choices: &[SetupChoice],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Written, String> {
-        // 自分が書いた分では読み直さない（見張りを始め直すのは、ディスクに書く側）
-        match self.write_settings(choices, window, cx) {
-            Ok(to) => {
-                // キーは設定ファイルが正になったので、実行中の切り替えの覚えを消す（残すと、あとで設定ファイルの
-                // `keymap` を直しても効かない）。書けなかったら残して、この起動の間は選んだとおりにする
-                if choices
-                    .iter()
-                    .any(|choice| matches!(choice, SetupChoice::Keys(_)))
-                {
-                    self.keymap = None;
-                }
-                Ok(to)
-            }
-            Err(failure) => {
-                log::warn!("setup.write_failed reason={}", failure.reason);
-                Err(failure.text)
-            }
-        }
     }
 }

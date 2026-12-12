@@ -22,6 +22,7 @@ pub mod recent_files;
 pub mod records;
 pub mod search_everywhere;
 pub mod setup;
+pub mod state_file;
 pub mod status_notice;
 pub mod tab_names;
 pub mod tab_queries;

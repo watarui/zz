@@ -56,6 +56,7 @@ mod rope_text;
 mod scene_player;
 mod session;
 mod shortcuts;
+mod state_store;
 mod tab_content;
 #[cfg(test)]
 mod test_support;
@@ -75,8 +76,10 @@ use gpui_kit::{App, AppContext as _, WindowBounds, WindowDecorations, WindowOpti
 use smol::channel::Receiver;
 
 use zz_core::app::setup::{self, SetupOrigin};
+use zz_core::app::state_file::{SetupMark, StateFile};
 use zz_core::cli::handoff::Handoff;
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
+use zz_core::config::{ConfigEnum, SettingChoices};
 use zz_core::i18n::UiLanguage;
 
 use actions::Quit;
@@ -113,10 +116,16 @@ fn main() -> ExitCode {
 }
 
 /// キーの台帳（Markdown）を標準出力に書く。キーは既定の設定のもの（設定ファイルの `[keys]` と `vim.leader` は
-/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`
-/// （読めなければ既定）。設定ファイルのひな形は書かない
+/// 読まない。文書に使うので、誰の手元でも同じキーにする）。言語は `language`、なければ設定ファイルの `ui.language`、
+/// なければ状態ファイルの言語（どちらも読めなければ既定）。設定ファイルのひな形は書かない
 fn print_keys(language: Option<UiLanguage>) {
-    let language = language.unwrap_or_else(|| config_file::load().or_defaults().0.ui.language);
+    let language = language.unwrap_or_else(|| {
+        let (_, written, _) = config_file::load().or_defaults();
+        written
+            .language
+            .or(state_store::load().choices.language)
+            .unwrap_or_default()
+    });
     let defaults = zz_core::config::AppConfig::default();
     let markdown = zz_core::app::key_ledger::markdown(
         language,
@@ -298,15 +307,15 @@ struct Startup {
     problems: Vec<zz_core::i18n::Message>,
     launch: Launch,
     session: Option<session::Session>,
-    /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初めての起動のときだけ）
+    /// ウインドウを作ったら、初期設定（言語・キー・テーマ）を自動で始めるか（初期設定をまだ済ませていないときだけ）
     offer_setup: bool,
 }
 
-/// 初めての起動（起動の前に設定ファイルがなかった）を、どう扱うか
+/// 初めての起動（状態ファイルに、初期設定を済ませた印がない）を、どう扱うか
 enum FirstRun {
-    /// 設定ファイルがなかったら初めての起動として扱い、OS の言語を読む（ふつうの起動）
+    /// 印がなければ初めての起動として扱い、OS の言語を読む（ふつうの起動）
     Detect,
-    /// 設定ファイルがなかったら初めての起動として扱い、OS の言語はこの値とする（場面が頼んだとき。流した機械の
+    /// 印がなければ初めての起動として扱い、OS の言語はこの値とする（場面が頼んだとき。流した機械の
     /// 言語で絵が変わらないように）
     #[cfg(feature = "scene-player")]
     Pretend(String),
@@ -316,7 +325,7 @@ enum FirstRun {
 }
 
 impl FirstRun {
-    /// 設定ファイルがなかった起動を、初めての起動として扱うか
+    /// 印のない起動を、初めての起動として扱うか
     const fn applies(&self) -> bool {
         match self {
             Self::Detect => true,
@@ -342,26 +351,23 @@ impl FirstRun {
 impl Startup {
     /// キーを割り当て、設定・テーマ・言語の定義・セッションを読む（`gpui_kit::init` と文法の登録のあとに呼ぶ）。
     ///
-    /// 初めての起動（起動の前に設定ファイルがなかった）なら、ひな形を書いたあと、最初の値（OS の言語が日本語なら
-    /// 表示を日本語に・キーは「ふつうのキー」に）を書いてから読む。初期設定を選ばずに閉じても、その値で始まる
+    /// 設定は、設定ファイルの値に、状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）を重ねたもの（設定ファイルに
+    /// 書いてあるキーが勝つ）。初めての起動（状態ファイルに初期設定を済ませた印がない）なら、最初の値（OS の言語が
+    /// 日本語なら表示を日本語に・キーは「ふつうのキー」に）を状態ファイルに書いてから重ねる。初期設定を選ばずに
+    /// 閉じても、その値で始まる
     fn prepare(requests: &[Request], first_run: FirstRun, cx: &mut App) -> Self {
         shortcuts::bind(cx);
         let host: Arc<dyn host::Host> = Arc::new(host::Disk::new());
-        // 初めて起動したときは、設定ファイルのひな形を書いておく（書けなくても動く）
+        // 設定ファイルがなければ、ひな形を書いておく（書けなくても動く。あるファイルは書き換えない）
         let created = host.ensure_config();
-        // 初めての起動は「ひな形を自分が作れた」で見分ける（ファイルがあるかを先に見て決めると、同じときに
-        // 起動した zz が 2 つとも「なかった」と見て、両方が初期設定を出しうる）
-        let config_existed =
-            !matches!(&created, Ok(file) if file.creation == config_file::Creation::Created);
-        let first_run =
-            (!config_existed && first_run.applies()).then(|| first_run.os_locale(host.as_ref()));
-        if let Some(os_locale) = &first_run {
-            seed_config(host.as_ref(), os_locale.as_deref());
-        }
-        // 構文の誤りなどで読めなければ、デフォルト値で始めて知らせる
-        let loaded = host.load_config();
-        let unusable = loaded.unusable_reason();
-        let (config, mut problems) = loaded.or_defaults();
+        let Settings {
+            config,
+            written,
+            setup: mark,
+            first_run,
+            mut problems,
+            unusable,
+        } = load_settings(host.as_ref(), first_run);
         logger::set_level(config.log.level);
         // 細かさを設定に合わせてから書く
         config_file::log_loaded(problems.len(), unusable.as_ref());
@@ -388,24 +394,82 @@ impl Startup {
             problems,
             launch,
             session,
-            offer_setup: first_run.is_some() && setup::offers(config_existed, launch),
+            offer_setup: first_run && setup::offers(mark, &written, launch),
         }
     }
 }
 
-/// 初めての起動で、ひな形を書いたばかりの設定ファイルに、最初の値を書く（言語とキー。OS の言語そのものは
-/// ログに書かず、決めた値だけを書く）。書けなくても動く（ひな形の値で始まる）
-fn seed_config(host: &dyn host::Host, os_locale: Option<&str>) {
-    let choices = setup::seed(os_locale).choices();
-    // 初期設定が書くのと同じ道（1 回・アトミックに）。途中で落ちても、ひな形のままか書き切った形のどちらか
-    if let Err(problem) = host.write_config_choices(&choices) {
-        log::warn!("setup.seed_failed reason={}", problem.reason());
-        return;
+/// 起動のときの設定（[`load_settings`]）
+struct Settings {
+    /// 効く設定（設定ファイルの値に、状態ファイルの値を重ねたもの）
+    config: zz_core::config::AppConfig,
+    /// 設定ファイルに書いてあるキー（初期設定を出すか・どの段を尋ねるかに効く）
+    written: SettingChoices,
+    /// 初期設定を済ませた印
+    setup: SetupMark,
+    /// 初めての起動として扱ったか（印がなく、[`FirstRun`] が扱うと言った）
+    first_run: bool,
+    /// 設定ファイルの問題（知らせること）
+    problems: Vec<zz_core::i18n::Message>,
+    /// 設定ファイルを使えなかったわけ（ログに書く）
+    unusable: Option<config_file::UnusableReason>,
+}
+
+/// 設定ファイルを読み、状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）を、設定ファイルに書いていない
+/// キーにだけ重ねる。構文の誤りなどで設定ファイルを読めなければ、デフォルト値に重ねて始めて知らせる。
+///
+/// 初めての起動は「状態ファイルに、初期設定を済ませた印がない」で見分ける（設定ファイルがあるかでは見ない。
+/// 設定ファイルを先に置いた人にも、まだ書いていないキーを聞く）。初めての起動なら、重ねる前に最初の値を状態
+/// ファイルに入れる（[`seed_state`]）
+fn load_settings(host: &dyn host::Host, first_run: FirstRun) -> Settings {
+    let loaded = host.load_config();
+    let unusable = loaded.unusable_reason();
+    let (mut config, written, problems) = loaded.or_defaults();
+    let mut state = host.load_state();
+    let first_run = (state.setup == SetupMark::NotDone && first_run.applies())
+        .then(|| first_run.os_locale(host));
+    if let Some(os_locale) = &first_run {
+        state = seed_state(host, &state, os_locale.as_deref(), &written);
     }
-    let [language, keymap] = &choices;
-    log::info!(
-        "setup.seeded language={} keymap={}",
-        language.value(),
-        keymap.value()
-    );
+    written.clone().or(&state.choices).apply_to(&mut config);
+    Settings {
+        config,
+        written,
+        setup: state.setup,
+        first_run: first_run.is_some(),
+        problems,
+        unusable,
+    }
+}
+
+/// 初めての起動で、状態ファイルに最初の値を入れる（言語とキー。まだ選んでおらず、設定ファイルにも書いていない
+/// ものだけ）。変わったときだけ書く。OS の言語そのものはログに書かず、入れた値だけを書く。書けなくても、この起動は
+/// 入れた値で始まる（返す状態ファイル）
+fn seed_state(
+    host: &dyn host::Host,
+    state: &StateFile,
+    os_locale: Option<&str>,
+    written: &SettingChoices,
+) -> StateFile {
+    let seeded = state.clone().seeded(setup::seed(os_locale), written);
+    if seeded == *state {
+        return seeded;
+    }
+    match host.save_state(&seeded) {
+        Ok(()) => log::info!(
+            "setup.seeded language={} keymap={}",
+            seeded.choices.language.map_or("none", config_name),
+            seeded.choices.keymap.map_or("none", config_name)
+        ),
+        Err(_) => log::warn!("setup.seed_failed reason=io"),
+    }
+    seeded
+}
+
+/// 設定ファイルに書く名前（ログの値）
+fn config_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
+    E::CHOICES
+        .iter()
+        .find(|(_, choice)| *choice == value)
+        .map_or("unknown", |(name, _)| name)
 }

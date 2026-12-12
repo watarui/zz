@@ -3,15 +3,21 @@
 //! 設定ファイルの更新日時を一定の間隔で見て、変わったら読み直す。読み直した設定は、配色・ログ・言語・
 //! キーの割り当て・メニュー・最近使ったファイルの上限と、開いているすべてのタブに当てる。
 //! 構文の誤りなどで使えない設定は当てず、今の設定のままにして知らせる。
-//! 実行中に切り替えたキーの流儀（Vim を使うか）は、読み直した設定の上に重ねる。
+//! 状態ファイルの値（アプリの中で選んだ言語・キー・テーマ）は、設定ファイルに書いていないキーにだけ重ねる
+//! （起動のときと同じ）。実行中に切り替えたキーの流儀（Vim を使うか）は、その上に重ねる。
 //! 実行中に切り替えたタブバーのスタイルも残すが、設定ファイルのスタイルを書き換えたときはそちらに従う。
+//!
+//! アプリの中で選んだ値（初期設定・テーマの選択）は、状態ファイルへ書く（[`Workspace::save_choices`]。zz は
+//! 設定ファイルを書き換えない）。設定ファイルに違う値が書いてあるキーは、そちらが勝つので、設定ファイルの値に
+//! 当て直す（[`Workspace::follow_settings_file`]）。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task, Window};
+use zz_core::app::setup::{self, SetupChoice};
 use zz_core::app::status_notice::Severity;
-use zz_core::config::{AppConfig, ConfigEnum, KeyStyle};
+use zz_core::config::{AppConfig, ConfigEnum, KeyStyle, NonBlank};
 use zz_core::i18n::Message;
 use zz_core::message;
 
@@ -21,6 +27,25 @@ use crate::config_file::Loaded;
 use crate::document_view::Shown;
 use crate::host::Host;
 use crate::tab_content::TabContent;
+
+/// 選んだ値を状態ファイルに書く入口（ログの `by=` の値）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavedBy {
+    /// 初期設定の終わり（済ませた印も付ける）
+    Setup,
+    /// テーマの選択（印は変えない）
+    Theme,
+}
+
+impl SavedBy {
+    /// ログの値
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Setup => "setup",
+            Self::Theme => "theme",
+        }
+    }
+}
 
 /// 設定ファイルが変わったかを見る間隔
 pub(super) const CONFIG_POLL: Duration = Duration::from_secs(1);
@@ -97,8 +122,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Vim の操作を ON / OFF にする（キーの流儀を Vim と Plain で入れ替える。すべてのタブ。設定ファイルは書き換えない）。
-    /// 切り替えた値は [`Self::keymap`] に覚えておき、設定を読み直しても戻さない
+    /// Vim の操作を ON / OFF にする（キーの流儀を Vim と Plain で入れ替える。すべてのタブ。設定ファイルにも状態
+    /// ファイルにも書かないので、次の起動には残らない）。切り替えた値は [`Self::keymap`] に覚えておき、設定を
+    /// 読み直しても戻さない
     pub(super) fn toggle_vim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = match self.config.keymap {
             KeyStyle::Vim => KeyStyle::Plain,
@@ -112,8 +138,12 @@ impl Workspace {
     /// 読み直した設定を当て、結果（問題があればその中身）を選んでいるタブで知らせる。
     /// 使えない設定（構文の誤りなど）なら、今の設定のままにして知らせるだけにする
     fn apply_config(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
-        let (mut config, mut problems) = match loaded {
-            Loaded::Usable { config, problems } => (*config, problems),
+        let (mut config, written, mut problems) = match loaded {
+            Loaded::Usable {
+                config,
+                problems,
+                written,
+            } => (*config, written, problems),
             Loaded::Unusable { problem, reason } => {
                 log::warn!("config.reload_failed reason={reason}");
                 self.show_error(
@@ -126,7 +156,11 @@ impl Workspace {
                 return;
             }
         };
-        // 実行中に切り替えたキーの流儀は、読み直した設定の上に重ねる
+        // 状態ファイルの値は、設定ファイルに書いていないキーにだけ重ねる（設定ファイルから消したキーは、状態
+        // ファイルの値に戻る）。実行中に切り替えたキーの流儀は、その上に重ねる
+        written
+            .or(&self.host.load_state().choices)
+            .apply_to(&mut config);
         config.keymap = self.keymap.unwrap_or(config.keymap);
         let changed = Changed::between(&self.config, &config);
         let config_problems = problems.len();
@@ -169,5 +203,72 @@ impl Workspace {
         } else {
             self.post_notice(Shown::joined(&problems, Severity::Error), cx);
         }
+    }
+
+    /// 値を、メモリの設定に入れる（言語なら表示とメニューの言語も替える。画面に当てるのは呼ぶ側）
+    pub(super) fn set_choice(&mut self, choice: &SetupChoice, cx: &mut Context<Self>) {
+        match choice {
+            SetupChoice::Language(language) => {
+                self.config.ui.language = *language;
+                crate::i18n::set_language(*language);
+                // メニューの文も替える
+                self.recent.refresh_menus(cx);
+            }
+            SetupChoice::Keys(keys) => self.config.keymap = *keys,
+            SetupChoice::Theme(name) => {
+                if let Some(name) = NonBlank::parse(name.as_str()) {
+                    self.config.theme.preset = name;
+                }
+            }
+        }
+    }
+
+    /// 選んだ値（テーマの選択の 1 つ・初期設定で選んだ分）を、状態ファイルへ 1 回で書く。
+    ///
+    /// 書くのは、書く直前に読んだ状態ファイルに、選んだ値を入れたもの（覚えている中身には入れない。ほかの zz が
+    /// 書いた分を落とさないため）。初期設定の終わりなら、済ませた印も付ける（1 つも選んでいなくても）。キーを選んで
+    /// 書けたら、実行中の切り替えの覚え（[`Self::keymap`]）を消す（キーは状態ファイルの値になった）。書けなかったら
+    /// 覚えを残して、この起動の間は選んだとおりにし、知らせる文を返す
+    pub(super) fn save_choices(
+        &mut self,
+        choices: &[SetupChoice],
+        by: SavedBy,
+    ) -> Result<(), Message> {
+        let state = self.host.load_state();
+        let state = match by {
+            SavedBy::Setup => state.finished_setup(choices),
+            SavedBy::Theme => state.with_choices(choices),
+        };
+        if let Err(message) = self.host.save_state(&state) {
+            log::warn!("state.write_failed by={}", by.name());
+            return Err(message);
+        }
+        log::debug!("state.written by={} count={}", by.name(), choices.len());
+        if choices
+            .iter()
+            .any(|choice| matches!(choice, SetupChoice::Keys(_)))
+        {
+            self.keymap = None;
+        }
+        Ok(())
+    }
+
+    /// 選んで状態ファイルに書いた値のうち、設定ファイルに違う値が書いてあって効かないものを、設定ファイルの値に
+    /// 当て直す（設定ファイルは、書く直前と同じくディスクから読む）。当て直したら、そのキーを知らせる文を返す
+    pub(super) fn follow_settings_file(
+        &mut self,
+        choices: &[SetupChoice],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Message> {
+        let overridden = setup::overridden(&self.host.load_config().written(), choices);
+        if overridden.is_empty() {
+            return None;
+        }
+        for choice in &overridden {
+            self.set_choice(choice, cx);
+        }
+        self.push_config(window, cx);
+        setup::precedence_notice(&overridden)
     }
 }

@@ -8,17 +8,16 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
-use zz_core::app::setup::{self, SettingKey, SetupChoice};
+use zz_core::app::state_file::StateFile;
 use zz_core::app::tabs::TabId;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::command::CommandId;
-use zz_core::config::edit::Edited;
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
 use super::{Host, HostFuture, Reveal};
-use crate::config_file::{ConfigFile, Creation, Loaded, WriteProblem};
+use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -105,12 +104,12 @@ pub struct MemoryHost {
     recordings_unwritable: Mutex<bool>,
     /// 設定ファイル
     config: Mutex<ConfigState>,
-    /// 設定ファイルへの書き込み（節・キー・値。いちばん上のキーは、節が空）
-    config_writes: Mutex<Vec<(String, String, String)>>,
-    /// 設定ファイルへ書いた回数（いくつの値をまとめても 1 回）
-    config_write_calls: AtomicUsize,
-    /// 設定ファイルに書けない（設定フォルダに書けない）
-    config_unwritable: Mutex<bool>,
+    /// 状態ファイル（`None` はファイルがない）
+    state: Mutex<Option<StateFile>>,
+    /// 状態ファイルへ書いた回数
+    state_writes: AtomicUsize,
+    /// 状態ファイルに書けない（状態フォルダに書けない）
+    state_unwritable: Mutex<bool>,
     /// 動かすよう頼まれた外部コマンド（古い順）
     commands: Mutex<Vec<PendingCommand>>,
     /// ファイルを読んだ回数（たどったあとのパスごと。文字コードを指定した読み直しも数える）
@@ -343,32 +342,25 @@ impl MemoryHost {
         lock(&self.config).text.clone()
     }
 
-    /// 設定ファイルへ書いた回数（いくつの値をまとめても 1 回。利用者がほかのエディタで書き換えた分は数えない）
-    pub fn config_write_count(&self) -> usize {
-        self.config_write_calls.load(Ordering::Relaxed)
+    /// 状態ファイルを置く（前の起動で書いたもの）
+    pub fn with_state(self, state: StateFile) -> Self {
+        *lock(&self.state) = Some(state);
+        self
     }
 
-    /// 設定ファイルに書けない（設定フォルダに書けない）
-    pub fn set_config_writable(&self, writable: bool) {
-        *lock(&self.config_unwritable) = !writable;
+    /// 状態ファイルの今の中身（ないときは `None`）
+    pub fn state(&self) -> Option<StateFile> {
+        lock(&self.state).clone()
     }
 
-    /// 本物（[`crate::config_file`]）と同じく、書く直前の中身を読んで `edit` を当て、1 回で書く
-    fn rewrite_config(&self, edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
-        self.config_write_calls.fetch_add(1, Ordering::Relaxed);
-        let text = lock(&self.config).text.clone();
-        if *lock(&self.config_unwritable) {
-            return Err(WriteProblem::Io(crate::i18n::tf!(
-                "Cannot write {}: {}",
-                "config.toml",
-                std::io::Error::from(std::io::ErrorKind::PermissionDenied)
-            )));
-        }
-        let Some(edited) = edit(text.as_deref().unwrap_or_default()).text() else {
-            return Err(WriteProblem::Unwritable);
-        };
-        self.write_config(&edited);
-        Ok(())
+    /// 状態ファイルへ書いた回数（書けなかったものも数える）
+    pub fn state_write_count(&self) -> usize {
+        self.state_writes.load(Ordering::Relaxed)
+    }
+
+    /// 状態ファイルに書けるか（状態フォルダに書けなくなった・直った）
+    pub fn set_state_writable(&self, writable: bool) {
+        *lock(&self.state_unwritable) = !writable;
     }
 
     /// ファイルを消す（ほかのアプリが消した）
@@ -643,10 +635,6 @@ impl MemoryHost {
         *lock(&self.recordings_unwritable) = !writable;
     }
 
-    pub fn config_writes(&self) -> Vec<(String, String, String)> {
-        lock(&self.config_writes).clone()
-    }
-
     /// `zz` コマンドを入れるよう頼まれたときに返す結果を置く（置き直すまで、何度頼まれても同じものを返す）
     pub fn set_zz_command(&self, result: Result<Installed, NotInstalled>) {
         *lock(&self.zz_command) = Some(result);
@@ -825,44 +813,34 @@ impl Host for MemoryHost {
     }
 
     /// 置き場所を決めていれば（[`MemoryHost::with_config_file`]）、本物と同じく、なければひな形を書いて
-    /// その場所を返す。本物と同じく、作れたのは「まだなかった」ときだけ
-    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message> {
+    /// その場所を返す（あれば中身を変えない）
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
         let (path, exists) = {
             let config = lock(&self.config);
             (config.path.clone(), config.text.is_some())
         };
         let path = path.ok_or(zz_core::i18n::Message::from("no settings file in tests"))?;
-        if exists {
-            return Ok(ConfigFile {
-                path,
-                creation: Creation::Existed,
-            });
+        if !exists {
+            self.write_config(zz_core::config::TEMPLATE);
         }
-        self.write_config(zz_core::config::TEMPLATE);
-        Ok(ConfigFile {
-            path,
-            creation: Creation::Created,
-        })
+        Ok(path)
     }
 
-    fn config_path(&self) -> Option<PathBuf> {
-        lock(&self.config).path.clone()
+    fn load_state(&self) -> StateFile {
+        lock(&self.state).clone().unwrap_or_default()
     }
 
-    /// 本物と同じく、いくつの値でも書き込みは 1 回（[`MemoryHost::config_write_count`]）
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {
-        {
-            let mut writes = lock(&self.config_writes);
-            for choice in choices {
-                let SettingKey { section, key } = choice.key();
-                writes.push((
-                    section.unwrap_or_default().to_string(),
-                    key.to_string(),
-                    choice.value().to_string(),
-                ));
-            }
+    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
+        self.state_writes.fetch_add(1, Ordering::Relaxed);
+        if *lock(&self.state_unwritable) {
+            return Err(zz_core::message!(
+                "Cannot write {}: {}",
+                "state.toml",
+                std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+            ));
         }
-        self.rewrite_config(|text| setup::written_into(text, choices))
+        *lock(&self.state) = Some(state.clone());
+        Ok(())
     }
 
     /// 分からない（初めての起動の値は、Core のテストと場面で見る）

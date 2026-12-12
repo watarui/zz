@@ -547,7 +547,7 @@ impl Workspace {
     /// 設定ファイルをタブで開く（なければひな形を作る）
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.ensure_config() {
-            Ok(config) => self.open_path(&config.path, window, cx),
+            Ok(path) => self.open_path(&path, window, cx),
             Err(message) => self.show_error(&message, cx),
         }
     }

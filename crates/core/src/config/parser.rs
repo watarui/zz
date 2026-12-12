@@ -15,8 +15,8 @@ use crate::key::VimKey;
 
 use super::{
     AppConfig, Color, ConfigEnum, CursorConfig, EditorConfig, EscapeSequence, FontFamilies,
-    FontWeight, InvisiblesConfig, NonBlank, Palette, ShortcutKey, TabWidth, ThemeConfig, VimConfig,
-    mode_colors,
+    FontWeight, InvisiblesConfig, NonBlank, Palette, SettingChoices, ShortcutKey, TabWidth,
+    ThemeConfig, VimConfig, mode_colors,
 };
 
 /// 設定ファイルを読み込めなかった理由。
@@ -70,6 +70,9 @@ pub struct ConfigWarning {
 pub struct ParseOutcome {
     pub config: AppConfig,
     pub warnings: Vec<ConfigWarning>,
+    /// アプリの中でも選べる 3 つの設定（言語・キー・テーマ）のうち、このファイルに読める値で書いてあるもの
+    /// （状態ファイルに保存した値より勝つ）
+    pub written: SettingChoices,
 }
 
 /// TOML 文字列から [`AppConfig`] を作る。
@@ -151,6 +154,7 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
     Ok(ParseOutcome {
         config,
         warnings: reader.warnings,
+        written: SettingChoices::read(&root),
     })
 }
 
@@ -307,7 +311,7 @@ fn read_leader(r: &mut Reader, t: &Table, leader: &mut BTreeMap<char, Option<Com
 
 /// 値が読めなかった理由（警告の文面になる）
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Problem {
+pub(super) enum Problem {
     Invalid,
     ExpectedBool,
     ExpectedStringArray,
@@ -327,7 +331,7 @@ fn boolean(value: &Value) -> Result<bool, Problem> {
     value.as_bool().ok_or(Problem::ExpectedBool)
 }
 
-fn non_blank(value: &Value) -> Result<NonBlank, Problem> {
+pub(super) fn non_blank(value: &Value) -> Result<NonBlank, Problem> {
     value
         .as_str()
         .and_then(NonBlank::parse)
@@ -364,7 +368,7 @@ fn tab_width(value: &Value) -> Result<TabWidth, Problem> {
         .ok_or(Problem::Invalid)
 }
 
-fn choice<E: ConfigEnum>(value: &Value) -> Result<E, Problem> {
+pub(super) fn choice<E: ConfigEnum>(value: &Value) -> Result<E, Problem> {
     value
         .as_str()
         .and_then(|s| E::CHOICES.iter().find(|(name, _)| *name == s))

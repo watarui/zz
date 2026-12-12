@@ -1,18 +1,23 @@
 //! 初期設定（sans-IO）: 言語・キー・テーマの 3 つを、パレットで順に聞く。
 //!
-//! 設定ファイルがまだない起動（初めての起動）のときに自動で 1 度、あとはコマンドから始める。どちらも同じ 3 つを
-//! 同じ順で聞く。行を決めるたびにその値をその場で当て（[`SetupEffect::Apply`]）、設定ファイルへ書くのは終わった
-//! ときの 1 回だけ（[`SetupEffect::Write`]。途中で書くと、設定の読み直しがテーマの仮当てを巻き戻す）。
-//! 途中で閉じたら、選び終えた分だけを書く。
+//! 初期設定をまだ済ませていない起動（状態ファイルに印がない）のときに自動で 1 度、あとはコマンドから始める。
+//! 行を決めるたびにその値をその場で当て（[`SetupEffect::Apply`]）、状態ファイルへ書くのは終わったときの 1 回だけ
+//! （[`SetupEffect::Write`]。途中の値だけが書かれた状態ファイルを作らない）。途中でやめても、選び終えた分を書き、
+//! 済ませた印を付ける（次の起動では出さない）。
+//!
+//! 自動で出したときは、設定ファイルに書いてあるキーを尋ねずに飛ばす（書いてあるキーが勝つので、選んでも効かない）。
+//! コマンドで開き直したときは 3 つとも聞き、選んだ値が設定ファイルの値に負けたら、Shell が設定ファイルの値に
+//! 当て直して知らせる（[`overridden`]・[`precedence_notice`]）。
 //!
 //! ここは進み（どの段か・何を選んだか）だけを持つ。パレットを開く・画面に当てる・書く・知らせるのは Shell。
-//! 設定ファイルがあったか・起動の種類・OS の言語も読まない（Shell が値で渡す: [`offers`]・[`seed`]）。
+//! 状態ファイル・起動の種類・OS の言語も読まない（Shell が値で渡す: [`offers`]・[`seed`]）。
 
 use crate::cli::Launch;
-use crate::config::edit::Edited;
-use crate::config::{ConfigEnum, KeyStyle, edit};
+use crate::config::{ConfigEnum, KeyStyle, SettingChoices};
 use crate::i18n::{Message, UiLanguage};
 use crate::user_text::UserText;
+
+use super::state_file::SetupMark;
 
 /// 1 つ目のパレットの見出し。言語を選ぶ前に出るので訳さず、両方の言語を並べて書く
 pub const LANGUAGE_HEADING: &str = "Language / 言語";
@@ -29,24 +34,23 @@ impl SetupStep {
     /// 聞く順に並べた、すべての段
     pub const ALL: [Self; 3] = [Self::Language, Self::Keys, Self::Theme];
 
-    /// 何番目か（1 から）
-    #[must_use]
-    pub const fn index(self) -> u8 {
+    /// この段のキーが `written`（設定ファイル）に書いてあるか
+    const fn is_written_in(self, written: &SettingChoices) -> bool {
         match self {
-            Self::Language => 1,
-            Self::Keys => 2,
-            Self::Theme => 3,
+            Self::Language => written.language.is_some(),
+            Self::Keys => written.keymap.is_some(),
+            Self::Theme => written.theme.is_some(),
         }
     }
 
-    /// 次の段（最後の段なら `None`）
+    /// キーが `written`（設定ファイル）に書いてある段（聞く順。[`SetupEvent::Started`] に渡す。書いてある値は
+    /// 渡さない: テーマの名前は利用者の文字なので、ログに出る出来事に入れない）
     #[must_use]
-    pub const fn next(self) -> Option<Self> {
-        match self {
-            Self::Language => Some(Self::Keys),
-            Self::Keys => Some(Self::Theme),
-            Self::Theme => None,
-        }
+    pub fn written_in(written: &SettingChoices) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|step| step.is_written_in(written))
+            .collect()
     }
 }
 
@@ -68,36 +72,18 @@ impl SetupChoice {
             Self::Theme(_) => SetupStep::Theme,
         }
     }
-}
 
-/// 設定ファイルのどのキーか（`section` が `None` なら、いちばん上のキー）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SettingKey {
-    pub section: Option<&'static str>,
-    pub key: &'static str,
-}
-
-impl SetupChoice {
-    /// この値を書く、設定ファイルのキー
+    /// この値のキー（設定ファイルと状態ファイルで同じ。ドットで節をつないだ名前）
     #[must_use]
-    pub const fn key(&self) -> SettingKey {
+    pub const fn key(&self) -> &'static str {
         match self {
-            Self::Language(_) => SettingKey {
-                section: Some("ui"),
-                key: "language",
-            },
-            Self::Keys(_) => SettingKey {
-                section: None,
-                key: "keymap",
-            },
-            Self::Theme(_) => SettingKey {
-                section: Some("theme"),
-                key: "preset",
-            },
+            Self::Language(_) => "ui.language",
+            Self::Keys(_) => "keymap",
+            Self::Theme(_) => "theme.preset",
         }
     }
 
-    /// 設定ファイルに書く値（TOML の文字列の中身。テーマの名前は利用者の文字なので、ログには書かない）
+    /// ファイルに書く値（TOML の文字列の中身。テーマの名前は利用者の文字なので、ログには書かない）
     #[must_use]
     pub fn value(&self) -> &str {
         match self {
@@ -107,35 +93,43 @@ impl SetupChoice {
         }
     }
 
-    /// 設定ファイルの文 `text` に、この値を書いたテキストを返す（コメント・並び・ほかの値は残す）
-    #[must_use]
-    pub fn written_into(&self, text: &str) -> Edited {
-        let SettingKey { section, key } = self.key();
-        match section {
-            Some(section) => edit::set_string(text, section, key, self.value()),
-            None => edit::set_root_string(text, key, self.value()),
+    /// `written`（設定ファイル）に、この値と違う値が書いてあれば、その値（そちらが勝つので、この値は効かない）
+    fn overridden_by(&self, written: &SettingChoices) -> Option<Self> {
+        match self {
+            Self::Language(language) => written
+                .language
+                .filter(|value| value != language)
+                .map(Self::Language),
+            Self::Keys(keys) => written.keymap.filter(|value| value != keys).map(Self::Keys),
+            Self::Theme(name) => written
+                .theme
+                .as_ref()
+                .filter(|value| value.as_str() != name.as_str())
+                .map(|value| Self::Theme(value.as_str().into())),
         }
     }
 }
 
-/// 設定ファイルの文 `text` に、選んだ値を順に当てたテキストを返す（1 つでも書けなければ
-/// [`Edited::Unwritable`]）。
-///
-/// 選んだ分は、終わりに 1 回で書く（途中の値だけが書かれた設定ファイルを作らない）ので、書く側は、書く直前に
-/// 読んだ文にこれを当てて、その 1 つのテキストを書く
+/// 選んだ値 `choices` のうち、設定ファイル（`written`）に違う値が書いてあって効かないものの、設定ファイルの値
+/// （効く値。選んだ順）。Shell は、これを画面に当て直して、[`precedence_notice`] で知らせる
 #[must_use]
-pub fn written_into(text: &str, choices: &[SetupChoice]) -> Edited {
-    let mut out = text.to_string();
-    for choice in choices {
-        match choice.written_into(&out) {
-            Edited::Text(text) => out = text,
-            Edited::Unwritable => return Edited::Unwritable,
-        }
-    }
-    Edited::Text(out)
+pub fn overridden(written: &SettingChoices, choices: &[SetupChoice]) -> Vec<SetupChoice> {
+    choices
+        .iter()
+        .filter_map(|choice| choice.overridden_by(written))
+        .collect()
 }
 
-/// 設定ファイルに書く名前（表にない値はない。あっても空の名前を返すだけにする）
+/// 設定ファイルの値が勝って効かなかったキー（[`overridden`] が返したもの）を知らせる文
+/// （例: `theme.preset in the settings file takes precedence`）。なければ `None`
+#[must_use]
+pub fn precedence_notice(overridden: &[SetupChoice]) -> Option<Message> {
+    let keys: Vec<&str> = overridden.iter().map(SetupChoice::key).collect();
+    (!keys.is_empty())
+        .then(|| crate::message!("{} in the settings file takes precedence", keys.join(", ")))
+}
+
+/// ファイルに書く名前（表にない値はない。あっても空の名前を返すだけにする）
 fn config_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
     E::CHOICES
         .iter()
@@ -143,12 +137,12 @@ fn config_name<E: ConfigEnum + PartialEq>(value: E) -> &'static str {
         .map_or("", |(name, _)| name)
 }
 
-/// 何で始めたか（ログと、最初に選んでおく行に効く）
+/// 何で始めたか（ログと、最初に選んでおく行と、聞く段に効く）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupOrigin {
-    /// 初めての起動で、自動で出した
+    /// 初めての起動で、自動で出した（設定ファイルに書いてあるキーは尋ねない）
     FirstRun,
-    /// コマンドで開き直した
+    /// コマンドで開き直した（3 つとも聞く）
     Command,
 }
 
@@ -164,10 +158,12 @@ pub struct SetupValues {
 /// 初期設定に起きたこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupEvent {
-    /// 始める（動いている間に来たら、1 つ目からやり直す。選び終えた分は捨てない）
+    /// 始める（動いている間に来たら、1 つ目からやり直す。選び終えた分は捨てない）。`written` は、設定ファイルに
+    /// キーが書いてある段（[`SetupStep::written_in`]。自動で出したときは、その段を尋ねない）
     Started {
         origin: SetupOrigin,
         current: SetupValues,
+        written: Vec<SetupStep>,
     },
     /// 今の段の行を決めた
     Chose(SetupChoice),
@@ -184,16 +180,18 @@ pub enum SetupEvent {
 /// Shell にしてほしいこと
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupEffect {
-    /// この段のパレットを開く。`index`／`of` は見出しの「何番目／いくつ中」、`selected` は最初に選んでおく行の値
+    /// この段のパレットを開く。`index`／`of` は見出しの「何番目／いくつ中」（尋ねる段だけを数える）、
+    /// `selected` は最初に選んでおく行の値
     Ask {
         step: SetupStep,
         index: u8,
         of: u8,
         selected: SetupChoice,
     },
-    /// その場で画面に当てる（設定ファイルには、まだ書かない）
+    /// その場で画面に当てる（状態ファイルには、まだ書かない）
     Apply(SetupChoice),
-    /// 終わり: 選んだ分を、この順に設定ファイルへ書く（1 つも選んでいなければ、この依頼は出さない）
+    /// 終わり: 選んだ分をこの順に状態ファイルへ書き、初期設定を済ませた印を付ける（1 つも選んでいなくても
+    /// 印を付けるので、いつも出す）
     Write(Vec<SetupChoice>),
     /// 終わりの知らせ（選び終えた／途中で閉じた。どちらも開き直し方を添える）
     Notify(Message),
@@ -208,7 +206,10 @@ pub struct Setup {
 /// 始めてから終わるまで
 #[derive(Debug)]
 struct Run {
-    step: SetupStep,
+    /// 尋ねる段（聞く順。自動で出したときは、設定ファイルに書いてある段を除く）
+    asked: Vec<SetupStep>,
+    /// 今の段が `asked` の何番目か（0 から）
+    at: usize,
     origin: SetupOrigin,
     /// 各段で最初に選んでおく値（始めたときの値。決めるたびに、決めた値に替える）
     current: SetupValues,
@@ -235,10 +236,27 @@ impl Chosen {
     }
 }
 
+/// 尋ねる段（聞く順）: 自動で出したときは、設定ファイルにキーが書いてある段（`written`）を除く。コマンドでは 3 つとも
+fn asked_steps(origin: SetupOrigin, written: &[SetupStep]) -> Vec<SetupStep> {
+    SetupStep::ALL
+        .into_iter()
+        .filter(|step| match origin {
+            SetupOrigin::FirstRun => !written.contains(step),
+            SetupOrigin::Command => true,
+        })
+        .collect()
+}
+
 impl Run {
-    /// 今の段のパレットを開く依頼
-    fn ask(&self) -> SetupEffect {
-        let selected = match self.step {
+    /// 今の段（尋ねる段がなければ `None`）
+    fn step(&self) -> Option<SetupStep> {
+        self.asked.get(self.at).copied()
+    }
+
+    /// 今の段のパレットを開く依頼（尋ねる段が残っていなければ `None`）
+    fn ask(&self) -> Option<SetupEffect> {
+        let step = self.step()?;
+        let selected = match step {
             SetupStep::Language => SetupChoice::Language(self.current.language),
             SetupStep::Keys => SetupChoice::Keys(match self.origin {
                 // 初めての起動では、設定に何が書いてあっても「ふつうのキー」を選んでおく
@@ -247,12 +265,12 @@ impl Run {
             }),
             SetupStep::Theme => SetupChoice::Theme(self.current.theme.clone()),
         };
-        SetupEffect::Ask {
-            step: self.step,
-            index: self.step.index(),
-            of: SetupStep::Theme.index(),
+        Some(SetupEffect::Ask {
+            step,
+            index: count(self.at + 1),
+            of: count(self.asked.len()),
             selected,
-        }
+        })
     }
 
     /// 決めた値を覚える（次に同じ段を開いたときに選んでおく値にもする）
@@ -274,15 +292,22 @@ impl Run {
     }
 }
 
-/// 終わりの依頼: 選んだ分があれば書き、知らせる
+/// 段の数（3 より多くはならない）
+fn count(steps: usize) -> u8 {
+    u8::try_from(steps).unwrap_or(u8::MAX)
+}
+
+/// 最後まで選んだ知らせ
+fn finished_notice() -> Message {
+    Message::new("Setup finished. To run it again: \"zz: setup\" in the command palette")
+}
+
+/// 終わりの依頼: 選んだ分を書いて印を付け（1 つも選んでいなくても）、知らせる
 fn finish(chosen: Chosen, notice: Message) -> Vec<SetupEffect> {
-    let choices = chosen.into_choices();
-    let mut effects = Vec::new();
-    if !choices.is_empty() {
-        effects.push(SetupEffect::Write(choices));
-    }
-    effects.push(SetupEffect::Notify(notice));
-    effects
+    vec![
+        SetupEffect::Write(chosen.into_choices()),
+        SetupEffect::Notify(notice),
+    ]
 }
 
 impl Setup {
@@ -290,35 +315,47 @@ impl Setup {
     /// 違う種類の「決めた」には何も返さない（total function）
     pub fn handle(&mut self, event: SetupEvent) -> Vec<SetupEffect> {
         match event {
-            SetupEvent::Started { origin, current } => {
+            SetupEvent::Started {
+                origin,
+                current,
+                written,
+            } => {
                 // やり直しでも、選び終えた分は当たっているので、終わりに書くものとして持ち越す
                 let chosen = self.run.take().map_or_default(|run| run.chosen);
                 let run = Run {
-                    step: SetupStep::Language,
+                    asked: asked_steps(origin, &written),
+                    at: 0,
                     origin,
                     current,
                     chosen,
                 };
-                let ask = run.ask();
-                self.run = Some(run);
-                vec![ask]
+                match run.ask() {
+                    Some(ask) => {
+                        self.run = Some(run);
+                        vec![ask]
+                    }
+                    // 尋ねる段がない（3 つとも設定ファイルに書いてある）: すぐ終える
+                    None => finish(run.chosen, finished_notice()),
+                }
             }
             SetupEvent::Chose(choice) => {
-                let Some(run) = self.run.as_mut().filter(|run| run.step == choice.step()) else {
+                let Some(run) = self
+                    .run
+                    .as_mut()
+                    .filter(|run| run.step() == Some(choice.step()))
+                else {
                     return Vec::new();
                 };
                 run.remember(&choice);
+                run.at += 1;
                 let mut effects = vec![SetupEffect::Apply(choice)];
-                if let Some(next) = run.step.next() {
-                    run.step = next;
-                    effects.push(run.ask());
-                } else if let Some(run) = self.run.take() {
-                    effects.extend(finish(
-                        run.chosen,
-                        Message::new(
-                            "Setup finished. To run it again: \"zz: setup\" in the command palette",
-                        ),
-                    ));
+                match run.ask() {
+                    Some(ask) => effects.push(ask),
+                    None => {
+                        if let Some(run) = self.run.take() {
+                            effects.extend(finish(run.chosen, finished_notice()));
+                        }
+                    }
                 }
                 effects
             }
@@ -331,12 +368,9 @@ impl Setup {
                 ),
                 None => Vec::new(),
             },
-            // 終わるときは、決めた分を書くだけ（知らせる先がもうない）
+            // 終わるときは、決めた分を書いて印を付けるだけ（知らせる先がもうない）
             SetupEvent::Exited => match self.run.take() {
-                Some(run) => match run.chosen.into_choices() {
-                    choices if choices.is_empty() => Vec::new(),
-                    choices => vec![SetupEffect::Write(choices)],
-                },
+                Some(run) => vec![SetupEffect::Write(run.chosen.into_choices())],
                 None => Vec::new(),
             },
         }
@@ -351,7 +385,7 @@ impl Setup {
     /// 今、聞いている段（動いていなければ `None`）
     #[must_use]
     pub fn step(&self) -> Option<SetupStep> {
-        self.run.as_ref().map(|run| run.step)
+        self.run.as_ref().and_then(Run::step)
     }
 }
 
@@ -405,46 +439,31 @@ pub const KEYS_ROWS: [KeysRow; 2] = [
     },
 ];
 
-/// 初めての起動で、自動で出すか。
+/// 起動のときに、自動で出すか。
 ///
-/// 出すのは、起動の前に設定ファイルがなく、ふつうの起動のときだけ（ファイルを渡した起動でも出す）。差分ビューア
-/// としての起動と、ほかの zz がセッションを持っているときは出さない
+/// 出すのは、初期設定をまだ済ませておらず（状態ファイルに印がない）、設定ファイルに 3 つのキーが書きそろって
+/// おらず、セッションを持つふつうの起動のときだけ（ファイルを渡した起動でも出す）。差分ビューアとしての起動と、
+/// ほかの zz がセッションを持っているときは出さない（印も付けないので、セッションを持つ zz として起動したときに
+/// 出る。同時に起動しても、セッションを持つのは 1 つだけなので 2 つ出ない）
 #[must_use]
-pub const fn offers(config_existed: bool, launch: Launch) -> bool {
-    match launch {
-        Launch::Normal => !config_existed,
-        Launch::DiffOnly | Launch::SessionHeld => false,
+pub const fn offers(mark: SetupMark, written: &SettingChoices, launch: Launch) -> bool {
+    match (mark, launch) {
+        (SetupMark::NotDone, Launch::Normal) => !written.is_complete(),
+        (SetupMark::Done, _) | (_, Launch::DiffOnly | Launch::SessionHeld) => false,
     }
 }
 
-/// 初めての起動で作る設定ファイルに、先に書く値
+/// 初めての起動の、状態ファイルの最初の値
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed {
     pub language: UiLanguage,
     pub keymap: KeyStyle,
 }
 
-impl Seed {
-    /// 先に書く値（言語・キーの順）
-    #[must_use]
-    pub const fn choices(self) -> [SetupChoice; 2] {
-        [
-            SetupChoice::Language(self.language),
-            SetupChoice::Keys(self.keymap),
-        ]
-    }
-
-    /// 設定ファイルの文 `text`（書いたばかりのひな形）に、先に書く値を当てたテキストを返す
-    #[must_use]
-    pub fn written_into(self, text: &str) -> Edited {
-        written_into(text, &self.choices())
-    }
-}
-
-/// 初めての起動で先に書く値を、OS の言語（`ja-JP`・`ja_JP.UTF-8` など。取れなければ `None`）から決める。
+/// 初めての起動の最初の値を、OS の言語（`ja-JP`・`ja_JP.UTF-8` など。取れなければ `None`）から決める。
 ///
 /// 言語は、OS が日本語なら日本語、ほかは英語。キーは、OS の言語によらず「ふつうのキー」（何も選ばずに閉じた人が、
-/// Normal モードで字を打てずに困らないように。設定ファイルに `keymap` の行がないときの既定は Vim のまま）
+/// Normal モードで字を打てずに困らないように。設定ファイルにも状態ファイルにもキーがないときの既定は Vim のまま）
 #[must_use]
 pub fn seed(os_locale: Option<&str>) -> Seed {
     Seed {
@@ -473,7 +492,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::config::{AppConfig, TEMPLATE, UiConfig, parse};
+    use crate::config::NonBlank;
 
     const FINISHED: &str = "Setup finished. To run it again: \"zz: setup\" in the command palette";
     const CLOSED: &str = "Setup closed. To run it again: \"zz: setup\" in the command palette";
@@ -490,6 +509,7 @@ mod tests {
         SetupEvent::Started {
             origin,
             current: values(UiLanguage::En, KeyStyle::Plain, "zz"),
+            written: Vec::new(),
         }
     }
 
@@ -497,10 +517,16 @@ mod tests {
         SetupChoice::Theme(UserText::new(name.to_string()))
     }
 
+    /// 3 つとも尋ねるときの、段 `step` を開く依頼
     fn ask(step: SetupStep, selected: SetupChoice) -> SetupEffect {
+        let index = SetupStep::ALL
+            .iter()
+            .position(|each| *each == step)
+            .unwrap()
+            + 1;
         SetupEffect::Ask {
             step,
-            index: step.index(),
+            index: u8::try_from(index).unwrap(),
             of: 3,
             selected,
         }
@@ -508,11 +534,6 @@ mod tests {
 
     fn notify(text: &'static str) -> SetupEffect {
         SetupEffect::Notify(Message::new(text))
-    }
-
-    /// 書き換えたテキスト（この書き方では書けない、となったら落ちる）
-    fn writable(edited: Edited) -> String {
-        edited.text().expect("設定ファイルに書ける")
     }
 
     /// Event を順に入れて、最後の Event に返ったもの
@@ -589,13 +610,13 @@ mod tests {
         assert_eq!(setup.step(), None);
     }
 
-    /// 1 つ目で閉じたら、何も書かず、知らせだけ
+    /// 1 つ目で閉じたら、値は書かず、済ませた印だけを付けて（空の書く依頼）知らせる
     #[test]
-    fn dismissing_at_the_first_step_only_notifies() {
+    fn dismissing_at_the_first_step_writes_only_the_mark() {
         for close in [SetupEvent::Dismissed, SetupEvent::Interrupted] {
             let mut setup = Setup::default();
             let effects = last_effects(&mut setup, vec![started(SetupOrigin::FirstRun), close]);
-            assert_eq!(effects, [notify(CLOSED)]);
+            assert_eq!(effects, [SetupEffect::Write(vec![]), notify(CLOSED)]);
             assert!(!setup.is_running());
         }
     }
@@ -621,13 +642,13 @@ mod tests {
             ])]
         );
         assert!(!setup.is_running());
-        // 1 つも決めていなければ、何も書かない
+        // 1 つも決めていなくても、済ませた印は付ける（空の書く依頼）
         let mut setup = Setup::default();
         let effects = last_effects(
             &mut setup,
-            vec![started(SetupOrigin::Command), SetupEvent::Exited],
+            vec![started(SetupOrigin::FirstRun), SetupEvent::Exited],
         );
-        assert_eq!(effects, []);
+        assert_eq!(effects, [SetupEffect::Write(vec![])]);
         // 終わったあとの「終わる」でも、もう 1 度書かない
         assert_eq!(setup.handle(SetupEvent::Exited), []);
     }
@@ -719,7 +740,10 @@ mod tests {
         assert_eq!(setup.handle(SetupEvent::Chose(theme("zz"))), []);
         assert_eq!(setup.step(), Some(SetupStep::Language));
         // 捨てた値は、閉じたときにも書かない
-        assert_eq!(setup.handle(SetupEvent::Dismissed), [notify(CLOSED)]);
+        assert_eq!(
+            setup.handle(SetupEvent::Dismissed),
+            [SetupEffect::Write(vec![]), notify(CLOSED)]
+        );
     }
 
     /// 開き直すと、どの段も今の値の行を選んだ状態で始まる
@@ -731,6 +755,7 @@ mod tests {
             setup.handle(SetupEvent::Started {
                 origin: SetupOrigin::Command,
                 current,
+                written: Vec::new(),
             }),
             [ask(
                 SetupStep::Language,
@@ -760,6 +785,7 @@ mod tests {
         setup.handle(SetupEvent::Started {
             origin: SetupOrigin::FirstRun,
             current: values(UiLanguage::En, KeyStyle::Vim, "zz"),
+            written: Vec::new(),
         });
         let effects = setup.handle(SetupEvent::Chose(SetupChoice::Language(UiLanguage::En)));
         assert_eq!(
@@ -778,6 +804,7 @@ mod tests {
             setup.handle(SetupEvent::Started {
                 origin: SetupOrigin::Command,
                 current: values(UiLanguage::Ja, KeyStyle::Plain, "zz"),
+                written: Vec::new(),
             }),
             [ask(
                 SetupStep::Language,
@@ -807,16 +834,147 @@ mod tests {
                 SetupEvent::Dismissed,
             ],
         );
-        assert_eq!(effects, [notify(CLOSED)]);
+        assert_eq!(effects, [SetupEffect::Write(vec![]), notify(CLOSED)]);
     }
 
+    /// 設定ファイルに書いてあるキー
+    fn written(keymap: bool, theme: bool) -> SettingChoices {
+        SettingChoices {
+            language: None,
+            keymap: keymap.then_some(KeyStyle::Vim),
+            theme: theme.then(|| NonBlank::from_static("zz")),
+        }
+    }
+
+    /// 自動で出したときは、設定ファイルに書いてあるキーの段を尋ねずに飛ばし、見出しの数も尋ねる段だけで数える
     #[test]
-    fn steps_are_numbered_in_asking_order() {
-        assert_eq!(SetupStep::ALL.map(SetupStep::index), [1, 2, 3]);
+    fn the_first_run_skips_the_steps_written_in_the_settings_file() {
+        let mut setup = Setup::default();
+        let current = values(UiLanguage::En, KeyStyle::Vim, "zz");
         assert_eq!(
-            SetupStep::ALL.map(SetupStep::next),
-            [Some(SetupStep::Keys), Some(SetupStep::Theme), None]
+            setup.handle(SetupEvent::Started {
+                origin: SetupOrigin::FirstRun,
+                current,
+                written: SetupStep::written_in(&written(true, false)),
+            }),
+            [SetupEffect::Ask {
+                step: SetupStep::Language,
+                index: 1,
+                of: 2,
+                selected: SetupChoice::Language(UiLanguage::En),
+            }]
         );
+        assert_eq!(
+            setup.handle(SetupEvent::Chose(SetupChoice::Language(UiLanguage::Ja))),
+            [
+                SetupEffect::Apply(SetupChoice::Language(UiLanguage::Ja)),
+                SetupEffect::Ask {
+                    step: SetupStep::Theme,
+                    index: 2,
+                    of: 2,
+                    selected: theme("zz"),
+                },
+            ]
+        );
+        // 飛ばした段の値は受けない
+        assert_eq!(
+            setup.handle(SetupEvent::Chose(SetupChoice::Keys(KeyStyle::Plain))),
+            []
+        );
+        assert_eq!(
+            last_effects(&mut setup, vec![SetupEvent::Chose(theme("Ayu Dark"))]),
+            [
+                SetupEffect::Apply(theme("Ayu Dark")),
+                SetupEffect::Write(vec![
+                    SetupChoice::Language(UiLanguage::Ja),
+                    theme("Ayu Dark")
+                ]),
+                notify(FINISHED),
+            ]
+        );
+    }
+
+    /// コマンドで開き直したときは、設定ファイルに書いてあっても 3 つとも聞く
+    #[test]
+    fn the_command_asks_all_three_even_when_written() {
+        let mut setup = Setup::default();
+        assert_eq!(
+            setup.handle(SetupEvent::Started {
+                origin: SetupOrigin::Command,
+                current: values(UiLanguage::En, KeyStyle::Vim, "zz"),
+                written: SetupStep::ALL.to_vec(),
+            }),
+            [ask(
+                SetupStep::Language,
+                SetupChoice::Language(UiLanguage::En)
+            )]
+        );
+    }
+
+    /// 3 つとも設定ファイルに書いてあって尋ねる段がなければ、すぐ終える（印を付けて、終えたと知らせる）
+    #[test]
+    fn a_first_run_with_nothing_to_ask_finishes_at_once() {
+        let mut setup = Setup::default();
+        assert_eq!(
+            setup.handle(SetupEvent::Started {
+                origin: SetupOrigin::FirstRun,
+                current: values(UiLanguage::En, KeyStyle::Vim, "zz"),
+                written: SetupStep::ALL.to_vec(),
+            }),
+            [SetupEffect::Write(vec![]), notify(FINISHED)]
+        );
+        assert!(!setup.is_running());
+    }
+
+    /// 選んだ値が設定ファイルの値に負けて効かないときだけ、設定ファイルの値を返し、そのキーを知らせる
+    /// （同じ値なら効いているので言わない）
+    #[test]
+    fn values_written_differently_in_the_settings_file_win_and_are_named() {
+        let file = SettingChoices {
+            language: Some(UiLanguage::En),
+            ..written(true, true)
+        };
+        let lost = overridden(&file, &[theme("Ayu Dark")]);
+        assert_eq!(lost, [theme("zz")]);
+        assert_eq!(
+            precedence_notice(&lost),
+            Some(crate::message!(
+                "{} in the settings file takes precedence",
+                "theme.preset"
+            ))
+        );
+        let lost = overridden(
+            &file,
+            &[
+                SetupChoice::Language(UiLanguage::Ja),
+                SetupChoice::Keys(KeyStyle::Plain),
+                theme("zz"),
+            ],
+        );
+        assert_eq!(
+            lost,
+            [
+                SetupChoice::Language(UiLanguage::En),
+                SetupChoice::Keys(KeyStyle::Vim)
+            ]
+        );
+        assert_eq!(
+            precedence_notice(&lost),
+            Some(crate::message!(
+                "{} in the settings file takes precedence",
+                "ui.language, keymap"
+            ))
+        );
+        // 同じ値・書いていないキーは言わない
+        assert_eq!(
+            overridden(&file, &[SetupChoice::Keys(KeyStyle::Vim), theme("zz")]),
+            []
+        );
+        assert_eq!(
+            overridden(&SettingChoices::default(), &[theme("Ayu Dark")]),
+            []
+        );
+        assert_eq!(precedence_notice(&[]), None);
     }
 
     /// 行の並びと文（画面に出る文は、ここが正）
@@ -844,22 +1002,64 @@ mod tests {
         assert_eq!(LANGUAGE_HEADING, "Language / 言語");
     }
 
-    /// 自動で出すのは、設定ファイルがなかった、ふつうの起動だけ
+    /// 自動で出すのは、印がなく、設定ファイルに 3 つ書きそろっていない、セッションを持つふつうの起動だけ
     #[test]
-    fn offers_only_on_a_normal_launch_without_a_config_file() {
+    fn offers_only_on_a_normal_launch_before_the_setup_is_done() {
+        let all = SettingChoices {
+            language: Some(UiLanguage::En),
+            ..written(true, true)
+        };
         let table = [
-            (false, Launch::Normal, true),
-            (false, Launch::DiffOnly, false),
-            (false, Launch::SessionHeld, false),
-            (true, Launch::Normal, false),
-            (true, Launch::DiffOnly, false),
-            (true, Launch::SessionHeld, false),
+            (
+                SetupMark::NotDone,
+                SettingChoices::default(),
+                Launch::Normal,
+                true,
+            ),
+            (
+                SetupMark::NotDone,
+                written(true, true),
+                Launch::Normal,
+                true,
+            ),
+            (SetupMark::NotDone, all.clone(), Launch::Normal, false),
+            (
+                SetupMark::NotDone,
+                SettingChoices::default(),
+                Launch::DiffOnly,
+                false,
+            ),
+            (
+                SetupMark::NotDone,
+                SettingChoices::default(),
+                Launch::SessionHeld,
+                false,
+            ),
+            (
+                SetupMark::Done,
+                SettingChoices::default(),
+                Launch::Normal,
+                false,
+            ),
+            (
+                SetupMark::Done,
+                SettingChoices::default(),
+                Launch::DiffOnly,
+                false,
+            ),
+            (
+                SetupMark::Done,
+                SettingChoices::default(),
+                Launch::SessionHeld,
+                false,
+            ),
+            (SetupMark::Done, all, Launch::Normal, false),
         ];
-        for (config_existed, launch, expected) in table {
+        for (mark, written, launch, expected) in table {
             assert_eq!(
-                offers(config_existed, launch),
+                offers(mark, &written, launch),
                 expected,
-                "{config_existed} {launch:?}"
+                "{mark:?} {written:?} {launch:?}"
             );
         }
     }
@@ -911,108 +1111,36 @@ mod tests {
         }
     }
 
+    /// 設定ファイルにキーが書いてある段を、聞く順に返す
+    #[test]
+    fn steps_written_in_the_settings_file_are_listed_in_asking_order() {
+        assert_eq!(SetupStep::written_in(&SettingChoices::default()), []);
+        assert_eq!(
+            SetupStep::written_in(&written(true, true)),
+            [SetupStep::Keys, SetupStep::Theme]
+        );
+        assert_eq!(
+            SetupStep::written_in(&SettingChoices {
+                language: Some(UiLanguage::Ja),
+                ..written(false, true)
+            }),
+            [SetupStep::Language, SetupStep::Theme]
+        );
+    }
+
     /// 選んだ値は、決まったキーに、設定ファイルで読める名前で書く
     #[test]
     fn choices_name_their_setting() {
         let table = [
-            (
-                SetupChoice::Language(UiLanguage::En),
-                Some("ui"),
-                "language",
-                "en",
-            ),
-            (
-                SetupChoice::Language(UiLanguage::Ja),
-                Some("ui"),
-                "language",
-                "ja",
-            ),
-            (SetupChoice::Keys(KeyStyle::Vim), None, "keymap", "vim"),
-            (SetupChoice::Keys(KeyStyle::Plain), None, "keymap", "plain"),
-            (theme("Ayu Dark"), Some("theme"), "preset", "Ayu Dark"),
+            (SetupChoice::Language(UiLanguage::En), "ui.language", "en"),
+            (SetupChoice::Language(UiLanguage::Ja), "ui.language", "ja"),
+            (SetupChoice::Keys(KeyStyle::Vim), "keymap", "vim"),
+            (SetupChoice::Keys(KeyStyle::Plain), "keymap", "plain"),
+            (theme("Ayu Dark"), "theme.preset", "Ayu Dark"),
         ];
-        for (choice, section, key, value) in table {
-            assert_eq!(choice.key(), SettingKey { section, key }, "{choice:?}");
+        for (choice, key, value) in table {
+            assert_eq!(choice.key(), key, "{choice:?}");
             assert_eq!(choice.value(), value, "{choice:?}");
-        }
-    }
-
-    /// ひな形に先に書く値を当てると、その 2 つだけが既定と違い、行は増えない（足さずに置き換える）
-    #[test]
-    fn seed_changes_only_its_two_values_in_the_template() {
-        let seed = Seed {
-            language: UiLanguage::Ja,
-            keymap: KeyStyle::Plain,
-        };
-        let text = writable(seed.written_into(TEMPLATE));
-        assert_eq!(text.lines().count(), TEMPLATE.lines().count());
-        let changed: Vec<(&str, &str)> = TEMPLATE
-            .lines()
-            .zip(text.lines())
-            .filter(|(before, after)| before != after)
-            .collect();
-        assert_eq!(
-            changed,
-            [
-                (
-                    "keymap = \"vim\"                   # Keys: \"vim\" / \"plain\" (no Vim). Also switched by clicking the mode in the status bar",
-                    "keymap = \"plain\"                 # Keys: \"vim\" / \"plain\" (no Vim). Also switched by clicking the mode in the status bar",
-                ),
-                (
-                    "language = \"en\"                  # UI language (menus and messages): \"en\" / \"ja\"",
-                    "language = \"ja\"                  # UI language (menus and messages): \"en\" / \"ja\"",
-                ),
-            ]
-        );
-        let outcome = parse(&text).unwrap();
-        assert_eq!(outcome.warnings, []);
-        let expected = AppConfig {
-            keymap: KeyStyle::Plain,
-            ui: UiConfig {
-                language: UiLanguage::Ja,
-            },
-            ..AppConfig::default()
-        };
-        assert_eq!(outcome.config, expected);
-    }
-
-    /// OS が日本語でないときの先に書く値は、ひな形のキーの行だけを変える
-    #[test]
-    fn seed_for_english_changes_only_the_keymap() {
-        let text = writable(seed(Some("en-US")).written_into(TEMPLATE));
-        let outcome = parse(&text).unwrap();
-        assert_eq!(outcome.warnings, []);
-        let expected = AppConfig {
-            keymap: KeyStyle::Plain,
-            ..AppConfig::default()
-        };
-        assert_eq!(outcome.config, expected);
-    }
-
-    /// 3 つとも書いた設定を読むと、選んだ値になる（空の設定ファイルに書いても）
-    #[test]
-    fn written_choices_are_read_back() {
-        let choices = [
-            SetupChoice::Language(UiLanguage::Ja),
-            SetupChoice::Keys(KeyStyle::Plain),
-            theme("Ayu Dark"),
-        ];
-        for start in [
-            TEMPLATE,
-            "",
-            "# only a comment\n",
-            "[theme]\npreset = \"zz\"\n",
-        ] {
-            let text = writable(written_into(start, &choices));
-            let outcome = parse(&text).unwrap();
-            assert_eq!(outcome.warnings, [], "{start:?}");
-            assert_eq!(outcome.config.ui.language, UiLanguage::Ja, "{start:?}");
-            assert_eq!(outcome.config.keymap, KeyStyle::Plain, "{start:?}");
-            assert_eq!(
-                outcome.config.theme.preset.as_str(),
-                "Ayu Dark",
-                "{start:?}"
-            );
         }
     }
 
@@ -1034,11 +1162,25 @@ mod tests {
         prop_oneof![Just(KeyStyle::Vim), Just(KeyStyle::Plain)]
     }
 
+    fn any_written() -> impl Strategy<Value = Vec<SetupStep>> {
+        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(language, keymap, theme)| {
+            SetupStep::written_in(&SettingChoices {
+                language: language.then_some(UiLanguage::En),
+                ..written(keymap, theme)
+            })
+        })
+    }
+
     fn any_event() -> impl Strategy<Value = SetupEvent> {
         let origin = prop_oneof![Just(SetupOrigin::FirstRun), Just(SetupOrigin::Command)];
         prop_oneof![
-            (origin, any_values())
-                .prop_map(|(origin, current)| SetupEvent::Started { origin, current }),
+            (origin, any_values(), any_written()).prop_map(|(origin, current, written)| {
+                SetupEvent::Started {
+                    origin,
+                    current,
+                    written,
+                }
+            }),
             any_language().prop_map(|language| SetupEvent::Chose(SetupChoice::Language(language))),
             any_keys().prop_map(|keys| SetupEvent::Chose(SetupChoice::Keys(keys))),
             "[a-zあ-う ]{0,6}"
@@ -1058,8 +1200,9 @@ mod tests {
             let mut setup = Setup::default();
             // 始めてから終わるまでに当てた値（段ごとの最後のもの。聞く順）
             let mut applied: [Option<SetupChoice>; 3] = [None, None, None];
-            // 最後に聞いた段の番号（動いていなければ 0）
+            // 最後に聞いた段の番号（動いていなければ 0）と、いくつ中か
             let mut asked = 0;
+            let mut of_asked = 0;
             for event in events {
                 let was_running = setup.is_running();
                 let is_start = matches!(event, SetupEvent::Started { .. });
@@ -1071,21 +1214,28 @@ mod tests {
                 for effect in &effects {
                     match effect {
                         SetupEffect::Ask { step, index, of, selected } => {
-                            prop_assert_eq!(*index, step.index());
-                            prop_assert_eq!(*of, 3);
+                            prop_assert!(*of >= 1 && *of <= 3);
+                            prop_assert!(*index <= *of);
                             prop_assert_eq!(selected.step(), *step);
-                            // 始めたら 1 つ目、決めたら次の 1 つ
+                            // 始めたら 1 つ目、決めたら次の 1 つ（いくつ中かは、始めてから変わらない）
                             prop_assert_eq!(*index, if is_start { 1 } else { asked + 1 });
+                            if !is_start {
+                                prop_assert_eq!(*of, of_asked);
+                            }
                             asked = *index;
+                            of_asked = *of;
                             prop_assert_eq!(setup.step(), Some(*step));
                         }
                         SetupEffect::Apply(choice) => {
-                            applied[usize::from(choice.step().index()) - 1] = Some(choice.clone());
+                            let slot = SetupStep::ALL
+                                .iter()
+                                .position(|step| *step == choice.step())
+                                .unwrap_or_default();
+                            applied[slot] = Some(choice.clone());
                         }
                         SetupEffect::Write(choices) => {
                             prop_assert!(!wrote, "1 度に 2 つ書いた");
                             wrote = true;
-                            prop_assert!(!choices.is_empty());
                             let expected: Vec<SetupChoice> =
                                 applied.iter().flatten().cloned().collect();
                             prop_assert_eq!(choices, &expected);
@@ -1098,12 +1248,13 @@ mod tests {
                     }
                 }
                 if !setup.is_running() {
-                    // 終わったのに書いていなければ、当てたものがなかった
-                    if was_running && !wrote {
-                        prop_assert!(applied.iter().all(Option::is_none));
+                    // 終わったら（尋ねる段がなくてすぐ終えたときも）、いつも書く（済ませた印を付ける）
+                    if was_running || is_start {
+                        prop_assert!(wrote, "終わったのに書いていない");
                     }
                     applied = [None, None, None];
                     asked = 0;
+                    of_asked = 0;
                 }
             }
         }

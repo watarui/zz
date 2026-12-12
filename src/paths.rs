@@ -1,4 +1,4 @@
-//! 設定ファイル・保存先の場所。
+//! 設定ファイル・状態ファイル・保存先の場所。
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +39,17 @@ pub fn data_dir() -> Option<PathBuf> {
         home().map(|home| home.join("Library").join("Application Support"))
     } else {
         env_path("XDG_DATA_HOME").or_else(|| home().map(|home| home.join(".local").join("share")))
+    };
+    Some(base?.join("zz"))
+}
+
+/// 状態ファイル（アプリの中で選んだ言語・キー・テーマと、初期設定を済ませた印）を置くフォルダ。
+/// macOS は `~/Library/Application Support/zz`、Linux は `$XDG_STATE_HOME/zz`（なければ `~/.local/state/zz`）
+pub fn state_dir() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library").join("Application Support"))
+    } else {
+        env_path("XDG_STATE_HOME").or_else(|| home().map(|home| home.join(".local").join("state")))
     };
     Some(base?.join("zz"))
 }

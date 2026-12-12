@@ -400,6 +400,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "設定フォルダの場所が分かりません（HOME がありません）",
     ),
     (
+        "Cannot locate the state file (HOME is not set)",
+        "状態ファイルの場所が分かりません（HOME がありません）",
+    ),
+    (
         "Cannot open a sensitive file (the reason is shown in the window)",
         "機微なファイルを開けません（わけはウインドウに出します）",
     ),
@@ -489,10 +493,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Cannot save: {}", "保存できません: {}"),
     ("Cannot start {}: {}", "{} を起動できません: {}"),
-    (
-        "Cannot write the settings file: {}",
-        "設定ファイルに書けません: {}",
-    ),
     ("Cannot write {}: {}", "{} に書けません: {}"),
     (
         "Cells have no words or WORDs. Aliases keep the fingers going",
@@ -2411,10 +2411,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "このセル（回数で右へ広げる）",
     ),
     (
-        "The choices are in the open settings tab: save it to keep them. {}",
-        "選んだ値は、開いている設定ファイルのタブに書きました（保存すると残ります）。{}",
-    ),
-    (
         "The commented lines around the cursor",
         "カーソルのまわりのコメントの行",
     ),
@@ -2537,18 +2533,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "画面をまだ描いていないので、gs は何もしません",
     ),
     (
-        "The settings file is open in a read-only tab",
-        "設定ファイルを読み取り専用のタブで開いています",
-    ),
-    (
-        "The settings file is open in more than one tab",
-        "設定ファイルを 2 つ以上のタブで開いています",
-    ),
-    (
-        "The settings file is written in a form zz cannot edit",
-        "設定ファイルは、zz が書き換えられない書き方です",
-    ),
-    (
         "The tab bar of zz. An Ex command rather than a key: it is rarely changed, and : lists it as you type",
         "zz のタブバー。めったに変えないので、キーでなく Ex コマンドにした（: で打ち始めると候補に出る）",
     ),
@@ -2600,10 +2584,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Theme", "テーマ"),
     ("Theme set to {}", "テーマを {} にしました"),
-    (
-        "Theme set to {} (in the open settings tab: save it to keep the choice)",
-        "テーマを {} にしました（開いている設定ファイルのタブに書きました。保存すると残ります）",
-    ),
     (
         "They count as kanji (人々 is one word; `w` goes to the next word)",
         "漢字として数える（人々 で 1 語。`w` は次の語へ）",
@@ -3185,6 +3165,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("{} characters", "{} 文字"),
     ("{} cursors", "カーソル {}"),
     ("{} fewer rows", "{} fewer rows"),
+    (
+        "{} in the settings file takes precedence",
+        "設定ファイルの {} が効いています",
+    ),
     ("{} is not in {}", "{} は {} にない"),
     ("{} left", "残り {}"),
     (

@@ -349,9 +349,6 @@ pub enum Reading {
     /// タブに戻ったときに、ほかで書き換えられていたので読み直した（[`DocumentEffect::ReadAgain`]）。画面は動かさず
     /// （Neovim の 'autoread' と同じ）、読み直したと知らせる
     ChangedElsewhere { cursor: KeptCursor },
-    /// zz 自身が設定の値をディスクに書いたので読み直した（初期設定・テーマの選択。タブに保存していない変更はない）。
-    /// 画面は動かさず、知らせない（書いた側が知らせる。ほかで書き換えられたのではない）
-    OwnWrite { cursor: KeptCursor },
     /// [`Self::ChangedElsewhere`] と同じく読み直したが、テキストが今のものと同じだった（`touch` で時刻だけ変わった・
     /// 同じ中身を書き直した）。テキストは置き換えず（元に戻す段を増やさず、打っている段も切らない）、印と、
     /// 文字コード・改行コードなどの付帯情報だけを読んだものにする。文字コード・改行コード・符号の記録（同じ字を
@@ -1545,7 +1542,6 @@ impl Document {
     ) -> Vec<DocumentEffect> {
         let (cursor, after) = match reading {
             Reading::Asked { cursor } => (cursor, Some(DocumentEffect::CenterCursorLine)),
-            Reading::OwnWrite { cursor } => (cursor, None),
             Reading::ChangedElsewhere { cursor } => {
                 // やり直せる段があるので比べてもらい、中身が違った: 読み直さずに知らせる（やり直しの段を残す。印は
                 // 覚え直さないので、保存は止めたまま）

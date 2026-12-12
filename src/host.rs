@@ -22,12 +22,12 @@ use zz_core::app::clipboard_expiry::ClipboardReach;
 use zz_core::app::document::DiskStamp;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::recent_files::RecentFiles;
-use zz_core::app::setup::SetupChoice;
+use zz_core::app::state_file::StateFile;
 use zz_core::app::usage::{UsageDelta, UsageTotals};
 use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 
-use crate::config_file::{ConfigFile, Loaded, WriteProblem};
+use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
 use crate::recording_store::RecordingFiles;
@@ -121,15 +121,16 @@ pub trait Host: Send + Sync {
     /// 設定フォルダのテーマと言語の定義ファイルを読み直す（設定を読み直したとき）。返すのは知らせること
     fn reload_definitions(&self, cx: &mut App) -> Vec<zz_core::i18n::Message>;
 
-    /// 設定ファイルがなければひな形を書く。設定ファイルの場所と、自分が作れたか（= 初めての起動か）を返す
-    /// （書けなければ知らせる文）
-    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message>;
+    /// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）。zz が設定ファイルに
+    /// 書くのはここだけで、あるファイルは書き換えない
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message>;
 
-    /// 設定ファイルの場所（作らない。ファイルはないこともある）。決まらなければ（HOME がない）`None`
-    fn config_path(&self) -> Option<PathBuf>;
+    /// 状態ファイル（アプリの中で選んだ言語・キー・テーマと、初期設定を済ませた印）を読む。ない・読めない・壊れて
+    /// いるときは空
+    fn load_state(&self) -> StateFile;
 
-    /// 選んだ値を、設定ファイルに 1 回で書く（アトミックに置き換える。途中で落ちても壊れた設定を残さない）
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem>;
+    /// 状態ファイルを書く（置き換え書き）。書けなければ知らせる文
+    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message>;
 
     /// OS の言語（`ja-JP` のような名前。分からなければ `None`）。初めての起動で、表示の言語を決めるのに読む
     fn os_locale(&self) -> Option<String>;
@@ -370,16 +371,16 @@ impl Host for Disk {
         problems
     }
 
-    fn ensure_config(&self) -> Result<ConfigFile, zz_core::i18n::Message> {
+    fn ensure_config(&self) -> Result<PathBuf, zz_core::i18n::Message> {
         crate::config_file::ensure()
     }
 
-    fn config_path(&self) -> Option<PathBuf> {
-        crate::paths::config_file()
+    fn load_state(&self) -> StateFile {
+        crate::state_store::load()
     }
 
-    fn write_config_choices(&self, choices: &[SetupChoice]) -> Result<(), WriteProblem> {
-        crate::config_file::write_choices(choices)
+    fn save_state(&self, state: &StateFile) -> Result<(), zz_core::i18n::Message> {
+        crate::state_store::save(state)
     }
 
     fn os_locale(&self) -> Option<String> {

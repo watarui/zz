@@ -453,7 +453,7 @@ fn escape_closes_the_palette(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
+fn choosing_a_theme_saves_it(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     act(cx, SelectTheme);
@@ -461,13 +461,14 @@ fn choosing_a_theme_writes_it_to_the_settings(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.press("enter", cx));
     cx.run_until_parked();
     assert!(workspace.read_with(cx, |w, _| w.palette.is_none()));
-    // 開いたときに選ばれている行（今のテーマ）を、設定ファイルの `theme.preset` に書く
-    let writes = host.config_writes();
-    assert_eq!(writes.len(), 1, "{writes:?}");
-    let (section, key, name) = &writes[0];
-    assert_eq!((section.as_str(), key.as_str()), ("theme", "preset"));
+    // 開いたときに選ばれている行（今のテーマ）を、状態ファイルに書く（1 回）
+    assert_eq!(host.state_write_count(), 1);
+    let name = host
+        .state()
+        .and_then(|state| state.choices.theme)
+        .map(|name| name.to_string());
     let current = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
-    assert_eq!(&current, name);
+    assert_eq!(Some(current), name);
 }
 
 #[gpui_kit::test]
@@ -799,7 +800,7 @@ fn escape_on_the_theme_picker_writes_nothing(cx: &mut TestAppContext) {
     press(cx, "down");
     press(cx, "escape");
     assert!(!palette_open(&workspace, cx));
-    assert_eq!(host.config_writes(), Vec::<(String, String, String)>::new());
+    assert_eq!(host.state_write_count(), 0);
     let after = workspace.read_with(cx, |w, _| w.config.theme.preset.to_string());
     assert_eq!(after, before);
 }

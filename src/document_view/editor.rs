@@ -20,14 +20,14 @@
 use zz_core::text::TextSource;
 use zz_core::text::history::SavedLines;
 
-use crate::rope_text::{RopeText, diff_patch, diff_patch_str};
+use crate::rope_text::{RopeText, diff_patch_str};
 use std::borrow::Cow;
 use std::ops::Range;
 
 use gpui_kit::base::input::{
     Backspace, BufferPoint, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine,
     DeleteToNextWordEnd, DeleteToPreviousWordStart, Enter, Indent, IndentInline, Outdent,
-    OutdentInline, Rope,
+    OutdentInline,
 };
 use gpui_kit::component::{
     ActiveTheme,
@@ -631,24 +631,27 @@ impl DocumentView {
         verdict
     }
 
-    /// 全文を `rewrite` で書き換える（ウインドウからの頼み。テーマを選んだときに、開いている設定ファイルの
-    /// `theme.preset` の行を書き換える）。
+    /// 全文を `rewrite` で書き換える（テストが、入力の外からの書き換えの代わりに使う）。
     ///
     /// 変わった所だけを置き換える、利用者の編集 1 回にする（元に戻す 1 回で戻り、変更ありになる。読み取り専用なら
     /// 当てずに [`Verdict::Block`] を返す。知らせるのは [`Self::change_text`]）。カーソルは同じ文字の上に残す
     /// （変わった所の中にあれば、その頭へ）。変わる所がなければ何もしない。
     /// Vim の Insert・置換モードで打っている途中なら、打った分・あとで打つ分と別の段にする
     /// （[`Self::change_text_outside_vim`]）
+    #[cfg(test)]
     pub fn rewrite_text(
         &mut self,
         rewrite: impl FnOnce(&str) -> String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Verdict {
-        let rewritten = Rope::from(rewrite(&self.text(cx)).as_str());
+        let rewritten = gpui_kit::base::input::Rope::from(rewrite(&self.text(cx)).as_str());
         let (patch, cursor) = {
             let state = self.editor.read(cx);
-            (diff_patch(state.text(), &rewritten), state.cursor())
+            (
+                crate::rope_text::diff_patch(state.text(), &rewritten),
+                state.cursor(),
+            )
         };
         let Some(patch) = patch else {
             return Verdict::Allow;

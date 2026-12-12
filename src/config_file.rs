@@ -1,5 +1,9 @@
 //! 設定ファイル（`config.toml`）を読む。中身の解釈は `zz-core` の `config::parse`。
 //!
+//! zz は設定ファイルを書き換えない。書くのは、ファイルがないときのひな形だけ（[`ensure`]。あるファイルは、
+//! シンボリックリンクでも開かない）。アプリの中で選んだ言語・キー・テーマは、状態ファイル（`crate::state_store`）に
+//! 書く。
+//!
 //! 起動のときに読んだことは `config.loaded`（[`log_loaded`]）、読み直したことは `config.reloaded` /
 //! `config.reload_failed`（`workspace::config_watch`）の行に書く。どれも問題の数と使えないわけ（構文の誤りの
 //! 行と列）だけで、設定の中身（キーの名前・値・TOML の誤りの文）は書かない（知らせの文にだけ入る）
@@ -8,10 +12,7 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::tf;
-use zz_core::app::setup::{self, SetupChoice};
-use zz_core::config::edit::Edited;
-use zz_core::config::{AppConfig, ConfigError, parse};
+use zz_core::config::{AppConfig, ConfigError, SettingChoices, parse};
 use zz_core::i18n::Message;
 use zz_core::message;
 
@@ -22,10 +23,12 @@ use zz_core::message;
 /// どう扱うか（起動ならデフォルト値、読み直しなら今の設定のまま）は呼ぶ側に決めさせる
 pub enum Loaded {
     /// 使える設定（ファイルがなければデフォルト値）。`problems` は不正な値など、
-    /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）
+    /// そのキーだけデフォルト値にして知らせること（設定は大きいので箱に入れる）。`written` は、アプリの中でも
+    /// 選べる 3 つ（言語・キー・テーマ）のうち、読める値で書いてあるもの（状態ファイルの値より勝つ）
     Usable {
         config: Box<AppConfig>,
         problems: Vec<Message>,
+        written: SettingChoices,
     },
     /// 読めない・構文に誤りがある。中身は 1 つも使わない（`problem` は知らせる文、`reason` はログに書くわけ）
     Unusable {
@@ -56,11 +59,27 @@ impl fmt::Display for UnusableReason {
 }
 
 impl Loaded {
-    /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる
-    pub fn or_defaults(self) -> (AppConfig, Vec<Message>) {
+    /// 起動するとき: 使えなければデフォルト値で始めて、そのことを知らせる（書いてあるキーはないとする）
+    pub fn or_defaults(self) -> (AppConfig, SettingChoices, Vec<Message>) {
         match self {
-            Self::Usable { config, problems } => (*config, problems),
-            Self::Unusable { problem, .. } => (AppConfig::default(), vec![problem]),
+            Self::Usable {
+                config,
+                problems,
+                written,
+            } => (*config, written, problems),
+            Self::Unusable { problem, .. } => (
+                AppConfig::default(),
+                SettingChoices::default(),
+                vec![problem],
+            ),
+        }
+    }
+
+    /// アプリの中でも選べる 3 つのうち、設定ファイルに書いてあるもの（使えない設定なら、ないとする）
+    pub fn written(&self) -> SettingChoices {
+        match self {
+            Self::Usable { written, .. } => written.clone(),
+            Self::Unusable { .. } => SettingChoices::default(),
         }
     }
 
@@ -106,6 +125,7 @@ pub fn from_text(text: &str) -> Loaded {
     match parse(text) {
         Ok(outcome) => Loaded::Usable {
             config: Box::new(outcome.config),
+            written: outcome.written,
             problems: outcome
                 .warnings
                 .into_iter()
@@ -128,120 +148,31 @@ pub fn from_text(text: &str) -> Loaded {
     }
 }
 
-/// 設定ファイルの場所と、この起動で自分が作ったか（[`ensure`]）
-#[derive(Debug)]
-pub struct ConfigFile {
-    /// 設定ファイルの場所
-    pub path: PathBuf,
-    /// この起動で自分が作ったか（起動の準備が、初めての起動かを決めるのに読む）
-    pub creation: Creation,
-}
-
-/// 設定ファイルを、この起動で自分が作ったか。
-///
-/// 自分が作ったことが「初めての起動」の印（ファイルがあるかを見て決めると、同じときに起動した zz が 2 つとも
-/// 「なかった」と見て、両方が初期設定を出しうる）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Creation {
-    /// 自分が作った（= 初めての起動）
-    Created,
-    /// もうあった（ほかの zz が今まさに作ったときも、こちら）
-    Existed,
-}
-
-/// 設定ファイルがなければひな形を書く。設定ファイルの場所と、自分が作れたかどうかを返す
-pub fn ensure() -> Result<ConfigFile, Message> {
+/// 設定ファイルがなければひな形を書く。設定ファイルの場所を返す（書けなければ知らせる文）
+pub fn ensure() -> Result<PathBuf, Message> {
     let path = crate::paths::config_file()
         .ok_or_else(|| Message::new("Cannot locate the settings file (HOME is not set)"))?;
-    let creation = create_at(&path, zz_core::config::TEMPLATE)
+    create_at(&path, zz_core::config::TEMPLATE)
         .map_err(|error| message!("Cannot create {}: {}", path.display(), error))?;
-    Ok(ConfigFile { path, creation })
+    Ok(path)
 }
 
-/// `path` に設定ファイルがなければ、`initial` を中身にして作る。自分が作れたかどうかを返す。
+/// `path` に設定ファイルがなければ、`initial` を中身にして作る（あれば何もしない）。
 ///
 /// 作るのは [`std::fs::File::create_new`]（なければ作る、あれば誤りを返す、を OS に 1 つの操作としてさせる）。
-/// 「あるか」を見てから書くのと違って、同じときに起動した zz がいくつあっても、作れるのは 1 つだけになる
-fn create_at(path: &Path, initial: &str) -> std::io::Result<Creation> {
+/// 同じときに起動した zz がいくつあっても、作れるのは 1 つだけで、あるファイルの中身を上書きしない。`path` が
+/// シンボリックリンクなら、指す先がなくても「ある」とし、リンクも指す先も変えない
+fn create_at(path: &Path, initial: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     match std::fs::File::create_new(path) {
         Ok(mut file) => {
             file.write_all(initial.as_bytes())?;
-            file.sync_all()?;
-            Ok(Creation::Created)
+            file.sync_all()
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(Creation::Existed),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
-    }
-}
-
-/// 選んだ値を、設定ファイルに 1 回で書く（初期設定の 3 つ・テーマの選択の 1 つ）
-pub fn write_choices(choices: &[SetupChoice]) -> Result<(), WriteProblem> {
-    rewrite(|text| setup::written_into(text, choices))
-}
-
-/// 設定ファイルを読み、`edit` で書き換えた文を書く（なければひな形を作ってから）。
-///
-/// 書くのは、読んだ文に当てたものを 1 回だけ（覚えている文には当てない。選んでから書くまでの間に、ほかから
-/// 書き換えられた分を落とさないため）。書き込みはアトミック（[`write_atomically`]）
-fn rewrite(edit: impl FnOnce(&str) -> Edited) -> Result<(), WriteProblem> {
-    let ConfigFile { path, .. } =
-        ensure().map_err(|problem| WriteProblem::Io(crate::i18n::render(&problem)))?;
-    let text = std::fs::read_to_string(&path)
-        .map_err(|error| WriteProblem::Io(tf!("Cannot read {}: {}", path.display(), error)))?;
-    let Some(text) = edit(&text).text() else {
-        return Err(WriteProblem::Unwritable);
-    };
-    write_atomically(&path, &text)
-        .map_err(|error| WriteProblem::Io(tf!("Cannot write {}: {}", path.display(), error)))
-}
-
-/// 設定ファイルを置き換える。
-///
-/// 同じフォルダに一時ファイルを作って書き切ってから `rename` で置き換えるので、途中で落ちても、切り詰めた
-/// 設定ファイルは残らない（次の起動で読めない設定にならない）。一時ファイルの名前はこの起動のものにするので、
-/// ほかの zz が同時に書いても混ざらない
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
-    let name = path.file_name().unwrap_or_default();
-    let mut temp = name.to_os_string();
-    temp.push(format!(".{}.new", std::process::id()));
-    let temp = path.with_file_name(temp);
-    let written = std::fs::write(&temp, text);
-    if let Err(error) = written.and_then(|()| std::fs::rename(&temp, path)) {
-        // 置き換えられなかった一時ファイルは残さない（設定フォルダにごみを置かない）
-        let _ = std::fs::remove_file(&temp);
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// 設定ファイルに書けなかったわけ
-pub enum WriteProblem {
-    /// 場所が決まらない・読めない・書けない（知らせる文は OS のエラーの文を含みうる）
-    Io(String),
-    /// 行の置き換えでは書けない書き方だった（何も変えていない）
-    Unwritable,
-}
-
-impl WriteProblem {
-    /// ログに書く名前（`setup.write_failed reason=`）
-    pub const fn reason(&self) -> &'static str {
-        match self {
-            Self::Io(_) => "io",
-            Self::Unwritable => "unwritable",
-        }
-    }
-
-    /// 利用者に知らせる文（今の言語）
-    pub fn text(self) -> String {
-        match self {
-            Self::Io(text) => text,
-            Self::Unwritable => {
-                crate::i18n::t("The settings file is written in a form zz cannot edit").to_string()
-            }
-        }
     }
 }
 
@@ -258,6 +189,7 @@ pub fn defaults() -> Loaded {
     Loaded::Usable {
         config: Box::default(),
         problems: Vec::new(),
+        written: SettingChoices::default(),
     }
 }
 
@@ -274,25 +206,18 @@ mod tests {
         dir
     }
 
-    /// 設定ファイルは、なければ作り、あれば中身を変えない。作れたのは「まだなかった」ときだけ
-    /// （これが「初めての起動」の印）
+    /// 設定ファイルは、なければ作り、あれば中身を変えない
     #[test]
-    fn creating_the_settings_file_tells_whether_it_was_new() {
+    fn the_settings_file_is_created_only_when_missing() {
         let dir = temp_dir("create");
         let path = dir.join("sub").join("config.toml");
-        assert_eq!(
-            create_at(&path, "keymap = \"plain\"\n").expect("作れる"),
-            Creation::Created
-        );
+        create_at(&path, "keymap = \"plain\"\n").expect("作れる");
         assert_eq!(
             std::fs::read_to_string(&path).expect("読める"),
             "keymap = \"plain\"\n"
         );
         // 2 度目は作らない（中身も上書きしない）
-        assert_eq!(
-            create_at(&path, "keymap = \"vim\"\n").expect("作れる"),
-            Creation::Existed
-        );
+        create_at(&path, "keymap = \"vim\"\n").expect("作れる");
         assert_eq!(
             std::fs::read_to_string(&path).expect("読める"),
             "keymap = \"plain\"\n"
@@ -300,23 +225,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 同じときに zz をいくつ起動しても、設定ファイルを作れるのは 1 つだけ（初期設定を出すのも 1 つだけ）
+    /// 同じときに zz をいくつ起動しても、ひな形を書くのは 1 回だけ（あとの起動は、書きかけの中身を上書きしない）
     #[test]
-    fn only_one_of_many_launches_creates_the_settings_file() {
+    fn many_launches_write_the_template_once() {
         let dir = temp_dir("race");
         let path = dir.join("config.toml");
-        let created: usize = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let launches: Vec<_> = (0..8)
                 .map(|_| scope.spawn(|| create_at(&path, zz_core::config::TEMPLATE)))
                 .collect();
-            launches
-                .into_iter()
-                // 起動の 1 つだけが、作れたと言う
-                .filter_map(|launch| launch.join().ok())
-                .filter(|outcome| matches!(outcome, Ok(Creation::Created)))
-                .count()
+            for launch in launches {
+                assert!(matches!(launch.join(), Ok(Ok(()))));
+            }
         });
-        assert_eq!(created, 1);
         assert_eq!(
             std::fs::read_to_string(&path).expect("読める"),
             zz_core::config::TEMPLATE
@@ -324,57 +245,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 書き込みは置き換え: 書き切ってから入れ替えるので、一時ファイルは残らない
+    /// 設定ファイルがシンボリックリンク（dotfiles・home-manager）なら、リンクのまま残り、指す先の中身も変わらない。
+    /// 指す先がないリンクでも、指す先を作らない（zz が設定ファイルに書くのは、ひな形を作るこの 1 か所だけ）
+    #[cfg(unix)]
     #[test]
-    fn writing_replaces_the_file_and_leaves_no_temporary_file() {
-        let dir = temp_dir("write");
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "keymap = \"vim\"\n").expect("書ける");
-        write_atomically(&path, "keymap = \"plain\"\n").expect("置き換えられる");
+    fn a_linked_settings_file_stays_a_link() {
+        let dir = temp_dir("link");
+        let target = dir.join("dotfiles").join("zz.toml");
+        std::fs::create_dir_all(target.parent().expect("親がある")).expect("作れる");
+        std::fs::write(&target, "keymap = \"plain\"\n").expect("書ける");
+        let link = dir.join("zz").join("config.toml");
+        std::fs::create_dir_all(link.parent().expect("親がある")).expect("作れる");
+        std::os::unix::fs::symlink(&target, &link).expect("リンクを作れる");
+        create_at(&link, zz_core::config::TEMPLATE).expect("あるので何もしない");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("ある")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_link(&link).expect("リンク"), target);
         assert_eq!(
-            std::fs::read_to_string(&path).expect("読める"),
+            std::fs::read_to_string(&target).expect("読める"),
             "keymap = \"plain\"\n"
         );
-        let left: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .expect("フォルダを読める")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .collect();
-        assert_eq!(left, [path]);
+        // 指す先がないリンク
+        let missing = dir.join("dotfiles").join("missing.toml");
+        let dangling = dir.join("zz").join("dangling.toml");
+        std::os::unix::fs::symlink(&missing, &dangling).expect("リンクを作れる");
+        create_at(&dangling, zz_core::config::TEMPLATE).expect("あるので何もしない");
+        assert!(!missing.exists(), "指す先を作らない");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 試験用の土台も、本物と同じく「自分が作れたか」を返す（初めての起動の判定が、テストでも同じ道を通る）
+    /// 試験用の土台も、本物と同じく、ないときだけひな形を書いて場所を返す
     #[test]
-    fn the_test_host_tells_whether_it_created_the_settings_file() {
+    fn the_test_host_writes_the_template_only_when_missing() {
         use crate::host::Host as _;
         let host = crate::host::memory::MemoryHost::default().with_config_path("/zz/config.toml");
-        let created = host.ensure_config().expect("作れる");
-        assert_eq!(created.creation, Creation::Created);
-        assert_eq!(created.path, PathBuf::from("/zz/config.toml"));
-        // 2 度目はもうある（= 初めての起動ではない）
         assert_eq!(
-            host.ensure_config().expect("ある").creation,
-            Creation::Existed
+            host.ensure_config().expect("作れる"),
+            PathBuf::from("/zz/config.toml")
         );
-        // 置き場所が決まらなければ、作れたとも、もうあったとも言わない
+        assert_eq!(
+            host.config_text().as_deref(),
+            Some(zz_core::config::TEMPLATE)
+        );
+        host.write_config("keymap = \"plain\"\n");
+        host.ensure_config().expect("ある");
+        assert_eq!(host.config_text().as_deref(), Some("keymap = \"plain\"\n"));
+        // 置き場所が決まらなければ、作らない
         crate::host::memory::MemoryHost::default()
             .ensure_config()
             .expect_err("置き場所がない");
     }
 
-    /// 設定フォルダがない・書けないときは、書かずにわけを返す
+    /// 設定フォルダを作れないときは、書かずにわけを返す
     #[test]
-    fn writing_into_a_folder_that_is_not_there_fails() {
+    fn creating_in_a_folder_that_is_not_there_fails() {
         let dir = temp_dir("unwritable");
         // フォルダの名前のところにファイルがあるので、フォルダは作れない
         let blocker = dir.join("blocked");
         std::fs::write(&blocker, "").expect("書ける");
-        // 「もうある」と取り違えず、誤りとして返す（初めての起動とも、2 度目の起動とも言わない）
         create_at(&blocker.join("config.toml"), "").expect_err("作れない");
-        assert!(
-            write_atomically(&blocker.join("config.toml"), "keymap = \"plain\"\n").is_err(),
-            "書けない"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

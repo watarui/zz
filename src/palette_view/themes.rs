@@ -2,7 +2,7 @@
 //!
 //! 今のテーマの行を選んだ状態で開く（開いてすぐ決めても、テーマは変わらない）。
 //! 選んでいる行のテーマを試しに当て（[`super::PaletteEvent::PreviewTheme`]）、決めたら
-//! [`super::PaletteEvent::ChooseTheme`] を返す。設定ファイルに書く・閉じたら設定のテーマに戻すのはウインドウ。
+//! [`super::PaletteEvent::ChooseTheme`] を返す。状態ファイルに書く・閉じたら設定のテーマに戻すのはウインドウ。
 //! 打った文字での絞り込みと並べ替え・一致した文字の強調は、コマンドの一覧と同じく `zz-core` のあいまい検索。
 
 use gpui_kit::component::{

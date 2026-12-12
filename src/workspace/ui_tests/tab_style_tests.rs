@@ -172,8 +172,8 @@ fn the_palette_entry_cycles_through_the_styles(cx: &mut TestAppContext) {
         last_notice(&workspace, cx).as_deref(),
         Some("Tab bar style: full")
     );
-    // 設定ファイルは書き換えない
-    assert_eq!(host.config_writes(), []);
+    // 設定ファイルにも状態ファイルにも書かない
+    assert_eq!(host.state_write_count(), 0);
 }
 
 /// Vim の `:tabstyle` は、引数なしならパレットと同じく次へ回し、名前を書けばそのスタイルにする
@@ -199,7 +199,7 @@ fn colon_tabstyle_cycles_or_chooses_a_style(cx: &mut TestAppContext) {
     // 知らない名前は読めない Ex コマンドと同じ（スタイルは変えない）
     ex(cx, "tabstyle wide");
     assert_eq!(labels(&workspace, cx)[0], LONG);
-    assert_eq!(host.config_writes(), []);
+    assert_eq!(host.state_write_count(), 0);
 }
 
 /// スタイルを変えたことは `debug` の行に、新しいスタイルと何で変えたか（コマンド・設定）を書く。

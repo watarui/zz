@@ -1,6 +1,8 @@
 //! 設定ファイルがないときに書くひな形。
 //!
 //! 今の画面で効くキーだけを、デフォルト値で書く（効かないキーを書くと、変えても何も起きずに迷うため）。
+//! アプリの中でも選べる 3 つ（言語・キー・テーマ）は、行をコメントにして書く（値を書くと、書いたキーが勝つので、
+//! 初期設定・テーマの選択で選んだ値がいつも負ける）。
 //! 読むだけで効かないキーは、設定の型にも読み取りにも持たない（古い設定ファイルに残っていれば、ほかの知らないキーと
 //! 同じく黙って読まない）。
 //! ひな形を読むとデフォルト値の設定になることと、`[keys.leader]` の行が既定の割り当てと過不足なく一致することを、
@@ -9,11 +11,13 @@
 /// `config.toml` のひな形
 pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file is saved.
 # A removed key falls back to its default; an invalid value is reported in the status bar and the default is used.
+# zz never rewrites this file. The language, keys and theme chosen in the app (setup, theme selection) are kept in
+# a separate state file; a key written here wins over the value chosen in the app.
 
-keymap = "vim"                   # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
+# keymap = "vim"                 # Keys: "vim" / "plain" (no Vim). Also switched by clicking the mode in the status bar
 
 [ui]
-language = "en"                  # UI language (menus and messages): "en" / "ja"
+# language = "en"                # UI language (menus and messages): "en" / "ja"
 
 [window]
 command_bar = false              # Always show the command palette input below the tab bar
@@ -26,7 +30,7 @@ double_shift = true              # Press Shift twice quickly to open Search Ever
 
 [theme]
 appearance = "system"            # Color scheme: "system" (follow the OS) / "dark" / "light"
-preset = "zz"                    # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder
+# preset = "zz"                  # Theme: the name of a theme file (*.json / *.jsonc) in themes/ of the settings folder
 # selection = "#3b82f6"          # Selection color (blended translucently; defaults to the theme color)
 # background = "#1e1e1e"         # Editor background (defaults to the theme color)
 # foreground = "#d4d4d4"         # Editor text
@@ -121,13 +125,19 @@ mod tests {
 
     use super::*;
     use crate::command::CommandId;
-    use crate::config::{AppConfig, KeysConfig, parse};
+    use crate::config::{AppConfig, KeysConfig, SettingChoices, parse};
 
     #[test]
     fn template_yields_default_values() {
         let outcome = parse(TEMPLATE).unwrap();
         assert_eq!(outcome.warnings, []);
         assert_eq!(outcome.config, AppConfig::default());
+    }
+
+    /// ひな形は、アプリの中でも選べる 3 つ（言語・キー・テーマ）を書かない（書くと、選んだ値がいつも負ける）
+    #[test]
+    fn template_leaves_the_choices_of_the_app_unwritten() {
+        assert_eq!(parse(TEMPLATE).unwrap().written, SettingChoices::default());
     }
 
     /// ひな形の `[keys.leader]` に書いた行（コメントでない行）は、既定の割り当て（正本は `keys.rs` の
