@@ -219,3 +219,30 @@ fn added_cursors_stay_visible_after_typing_in_vim_insert_mode_with_a_custom_blin
     keys(cx, "<esc>");
     assert_eq!(selections_and_look(&view, cx), (1, Some(Look::Block)));
 }
+
+/// Vim を使わないとき、字下げだけの行の Enter は、カーソルが 1 つでも複数でも字下げを残す（エディタの Enter のまま）。
+/// 複数のカーソルのときも、それぞれのカーソルで 1 つのときと同じ結果になる
+#[gpui_kit::test]
+fn enter_on_blank_lines_keeps_the_indent_at_every_cursor_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", without_vim);
+    keys(cx, "<right><right>");
+    select_next(cx);
+    select_next(cx);
+    // 1 回目の Enter で選んだ語を改行と字下げに置き換え、2 回目は字下げだけの行で押す
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(text(&view, cx), "  \n  \n  \n  \n  \n  \n");
+}
+
+/// 比べる元: Vim を使わないときの 1 つのカーソルでは、字下げだけの行の Enter は字下げを残す
+#[gpui_kit::test]
+fn enter_on_a_blank_line_keeps_the_indent_with_one_cursor_without_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "  foo\n  foo\n", without_vim);
+    keys(cx, "<right><right>");
+    press(cx, "shift-right");
+    press(cx, "shift-right");
+    press(cx, "shift-right");
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(text(&view, cx), "  \n  \n  \n  foo\n");
+}
