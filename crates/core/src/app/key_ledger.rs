@@ -53,7 +53,8 @@ pub struct LedgerKey {
 }
 
 /// キーの台帳（Markdown）。`shortcuts` と `leader` は、出す設定で効いているもの。`label_jump` は設定
-/// `vim.label_jump`（切っていれば、Markdown のプレビューの節に `gs` の行を出さない）
+/// `vim.label_jump`（切っていれば、Vim のキー・表表示・Markdown のプレビューの節に `gs` の行を出さない。
+/// Vim のキーと表表示は [`keymap::without_label_jump`] の表から作る）
 #[must_use]
 pub fn markdown(
     language: UiLanguage,
@@ -67,10 +68,15 @@ pub fn markdown(
         chapter: 0,
         rows: 0,
     };
+    let bindings = if label_jump {
+        keymap::VIM
+    } else {
+        keymap::without_label_jump()
+    };
     doc.introduction();
-    doc.vim_keys(leader);
+    doc.vim_keys(bindings, leader);
     doc.other_vim_keys();
-    doc.table_view(leader);
+    doc.table_view(bindings, leader);
     doc.ex_commands();
     doc.shortcuts(shortcuts, label_jump);
     doc.leader_keys(leader);
@@ -320,7 +326,7 @@ impl Doc {
 
     /// 「Vim のキー」の章。`<Leader>` のキーがあれば「最初のキー」の頭に `<Leader>` の行を置き、そのキーの表の行からは
     /// `<Leader>` になる場所（Normal・Visual）を外す（外して場所が残らなければ行ごと出さない）
-    fn vim_keys(&mut self, leader: &Leader) {
+    fn vim_keys(&mut self, bindings: &[Binding], leader: &Leader) {
         self.chapter(Chapter::VimKeys);
         let groups: [(&'static str, Belongs); 5] = [
             (crate::text!("First key"), |lead| lead.is_none()),
@@ -353,7 +359,7 @@ impl Doc {
                 ]);
             }
             rows.extend(
-                keymap::VIM
+                bindings
                     .iter()
                     .filter(|binding| belongs(binding.lead))
                     .filter_map(|binding| {
@@ -438,14 +444,14 @@ impl Doc {
         }
     }
 
-    fn table_view(&mut self, leader: &Leader) {
+    fn table_view(&mut self, bindings: &[Binding], leader: &Leader) {
         self.chapter(Chapter::TableView);
         self.paragraph(crate::text!(
             "With Vim on, the table view reads the same Vim keys in terms of cells and rows. A key gets one row for each set of places where it does the same. — means the key does nothing there, and keys missing here do nothing in the table."
         ));
         self.heading(3, crate::text!("Keys"));
         let mut rows = Vec::new();
-        for row in table::key_rows(keymap::VIM, leader) {
+        for row in table::key_rows(bindings, leader) {
             let key = code(&key_name(row.lead, row.chord));
             // 説明の組が同じ場所はまとめる
             let mut groups: Vec<(Vec<Place>, Option<&'static str>, Option<&'static str>)> =
@@ -1577,19 +1583,32 @@ mod tests {
         }
     }
 
-    /// 設定 `vim.label_jump` を切った台帳は、Markdown のプレビューの節に `gs` の行を出さない
+    /// 台帳の `from` の見出しから `to` の見出しまでにある、キーが `gs` の行の数
+    fn gs_rows(text: &str, from: &str, to: &str) -> usize {
+        let (_, after) = text.split_once(from).unwrap();
+        let (section, _) = after.split_once(to).unwrap();
+        section
+            .lines()
+            .filter(|line| without_number(line).starts_with("| `gs` |"))
+            .count()
+    }
+
+    /// 設定 `vim.label_jump` を切った台帳は、Vim のキー（`g` の続き）・表表示・Markdown のプレビューの節に `gs` の
+    /// 行を出さない（キーガイドと同じ）
     #[test]
-    fn the_preview_section_leaves_out_gs_when_label_jump_is_off() {
-        let gs_rows = |label_jump| {
+    fn the_ledger_leaves_out_gs_when_label_jump_is_off() {
+        for label_jump in [true, false] {
             let text = markdown(UiLanguage::En, &shortcuts(), &leader(), label_jump);
-            let (_, preview) = text.split_once("### Markdown preview").unwrap();
-            preview
-                .lines()
-                .filter(|line| without_number(line).starts_with("| `gs` |"))
-                .count()
-        };
-        assert_eq!(gs_rows(true), 1);
-        assert_eq!(gs_rows(false), 0);
+            let expected = usize::from(label_jump);
+            let sections = [
+                ("### After g", "### After Z"),
+                ("## 3. Table view", "## 4. Ex commands"),
+                ("### Markdown preview", "## 6. Keys after"),
+            ];
+            for (from, to) in sections {
+                assert_eq!(gs_rows(&text, from, to), expected, "{from} {label_jump}");
+            }
+        }
     }
 
     /// 日本語で作ると、見出し・説明・理由が訳で出る
