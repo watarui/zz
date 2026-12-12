@@ -83,12 +83,12 @@ fn paste_key_pastes_once_in_the_app_window(cx: &mut TestAppContext) {
     press(cx, &clipboard_key("v"));
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
-        Some("xyabc\n")
+        Some("axybc\n")
     );
     input(cx, "A");
     press(cx, &clipboard_key("v"));
     assert_eq!(
         selected_document_text(&workspace, cx).as_deref(),
-        Some("xyabcxy\n")
+        Some("axybcxy\n")
     );
 }

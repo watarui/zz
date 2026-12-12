@@ -32,17 +32,33 @@ fn cut_removes_the_visual_selection_and_copies_it(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("abc"));
 }
 
-/// Normal モードでは、カーソルの文字の前に入れる。入れたあとのカーソルの位置は Vim も知っている
+/// Normal モードでは、カーソルの文字の後ろに入れ、貼った最後の文字の上に置く（Neovim の `nvim_paste` と同じ）。
+/// 入れたあとのカーソルの位置は Vim も知っている
 #[gpui_kit::test]
-fn paste_inserts_the_clipboard_at_the_cursor_in_normal_mode(cx: &mut TestAppContext) {
+fn paste_inserts_the_clipboard_after_the_cursor_in_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
     cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
     keys(cx, "l");
     act(cx, Paste);
-    assert_eq!(text(&view, cx), "axybc\n");
+    assert_eq!(text(&view, cx), "abxyc\n");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     keys(cx, "x");
-    assert_eq!(text(&view, cx), "axyc\n");
+    assert_eq!(text(&view, cx), "abxc\n");
+}
+
+/// 空の行では行頭に入れる。改行で終わるものを貼ったら、次の行の頭に置く（Neovim と同じ）
+#[gpui_kit::test]
+fn paste_in_normal_mode_on_an_empty_line_and_with_a_final_newline(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "\nabc\n", |_| {});
+    cx.write_to_clipboard(ClipboardItem::new_string("xy".to_string()));
+    act(cx, Paste);
+    assert_eq!(text(&view, cx), "xy\nabc\n");
+    assert_eq!(text_cursor(&view, cx), 1);
+    cx.write_to_clipboard(ClipboardItem::new_string("z\n".to_string()));
+    keys(cx, "j0");
+    act(cx, Paste);
+    assert_eq!(text(&view, cx), "xy\naz\nbc\n");
+    assert_eq!(text_cursor(&view, cx), 6);
 }
 
 #[gpui_kit::test]

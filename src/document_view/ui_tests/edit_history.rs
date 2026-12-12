@@ -410,7 +410,8 @@ fn paste_in_insert_mode(cx: &mut TestAppContext) {
     undoes_in_steps(&view, cx, &["aXY\nZbc\n", "abc\n"], vim_undo, vim_redo);
 }
 
-/// メニューの貼り付け・カット・元に戻す・やり直す（Normal モードの貼り付け・カットはエディタコンポーネントが当てる）
+/// メニューの貼り付け・カット・元に戻す・やり直す（Normal モードの貼り付けは Vim の外の書き換え、カットはエディタ
+/// コンポーネントが当てる）
 #[gpui_kit::test]
 fn menu_paste_and_cut_in_normal_mode(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -422,7 +423,7 @@ fn menu_paste_and_cut_in_normal_mode(cx: &mut TestAppContext) {
     undoes_in_steps(
         &view,
         cx,
-        &["ybc\n", "axybc\n", "abc\n"],
+        &["xyc\n", "abxyc\n", "abc\n"],
         |cx| act(cx, Undo),
         |cx| act(cx, Redo),
     );

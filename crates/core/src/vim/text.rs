@@ -42,6 +42,30 @@ pub enum DisplayColumn {
     End,
 }
 
+/// Normal モードで（メニューから）`pasted` を貼るときの、入れる位置と入れたあとのカーソル（Neovim の `nvim_paste`）。
+/// カーソルの文字の後ろに入れる（空の行・改行の上なら、その位置に）。入れたあとは貼った最後の文字の上に置き、
+/// 改行で終わるなら次の行の頭に置く
+#[must_use]
+pub fn normal_mode_paste<T: TextSource + ?Sized>(
+    text: &T,
+    cursor: usize,
+    pasted: &str,
+) -> (usize, usize) {
+    let text = VimText::new(text);
+    let line_end = text.line_range(text.line(cursor)).end;
+    let at = if cursor < line_end {
+        text.next(cursor)
+    } else {
+        cursor
+    };
+    let end = at + pasted.len();
+    let after = match pasted.graphemes(true).next_back() {
+        Some(last) if !last.ends_with('\n') => end - last.len(),
+        _ => end,
+    };
+    (at, after)
+}
+
 /// 書記素 1 つの見た目の幅。`column` 列目から始まるタブは次の `tab_width` の倍数の列まで、ほかは
 /// `unicode-width`（全角は 2、曖昧な幅は 1。Neovim の既定の `ambiwidth=single`）。幅のない文字も 1 列にする
 /// （列に当たらない文字を作らない）
@@ -578,6 +602,26 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
 mod tests {
     use super::*;
     use crate::text::StringText;
+
+    /// Normal モードの貼り付け: カーソルの文字の後ろに入れ、貼った最後の文字の上に置く。期待値は Neovim 0.13 の
+    /// `nvim_paste` で確かめた（全角は Neovim では確かめていない）
+    #[test]
+    fn normal_mode_paste_goes_after_the_cursor() {
+        let paste =
+            |text: &str, cursor, pasted| normal_mode_paste(&StringText::new(text), cursor, pasted);
+        // `abc` の b の上で `xy`: `abxyc`、y の上
+        assert_eq!(paste("abc", 1, "xy"), (2, 3));
+        // 最後の文字の上: `abcxy`、y の上
+        assert_eq!(paste("abc", 2, "xy"), (3, 4));
+        // 空の行: 行頭に入れる
+        assert_eq!(paste("\nabc", 0, "xy"), (0, 1));
+        // 何行か: 最後の文字（y）の上
+        assert_eq!(paste("abc", 1, "x\ny"), (2, 4));
+        // 改行で終わる: 次の行の頭
+        assert_eq!(paste("abc\ndef", 1, "xy\n"), (2, 5));
+        // 全角の文字の後ろ
+        assert_eq!(paste("あい", 0, "x"), (3, 3));
+    }
 
     proptest::proptest! {
         /// 行の範囲は、行頭から行の中身の長さだけ（行頭の差で求めても、行を読んで求めたのと同じ。範囲の外の行は

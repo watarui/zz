@@ -21,11 +21,13 @@ use gpui_kit::{
 use zz_core::app::change_marks::BaseSource;
 use zz_core::app::document::{Access, Verdict};
 use zz_core::i18n::Message;
-use zz_core::vim::ModeKind;
+
+use zz_core::vim::{Event, ModeKind, normal_mode_paste};
 
 use super::change_marks::{self, MarkPress, MarkTarget};
 use super::command_line::ExUi;
 use super::edit_history::UndoDirection;
+use super::editor::TextChange;
 use super::menu_parts;
 use super::notices::Shown;
 use super::preview::PreviewClip;
@@ -33,6 +35,7 @@ use super::table::{Clip, TableOp};
 use super::{Body, DocumentView, DocumentViewEvent};
 use crate::actions::{OpenDiffHere, RevertChange, RevertChangeHere};
 use crate::registry::Compare;
+use crate::rope_text::RopeText;
 
 /// フォーカスの置き場所と、フォーカスを動かしてはいけない間の印
 pub(super) struct FocusState {
@@ -401,6 +404,38 @@ impl DocumentView {
         cx.notify();
     }
 
+    /// メニューの貼り付けを Vim の Normal モードで選んだ: カーソルの文字の後ろに入れ、貼った最後の文字の上に置く
+    /// （[`normal_mode_paste`]。Neovim の `nvim_paste` と同じ）。元に戻す 1 段。読み取り専用なら当てない（知らせるのは
+    /// `change_text`）。Normal モードでなければ受けずに false を返す（エディタコンポーネントが、カーソルの位置か
+    /// 選んだところに入れる）
+    fn paste_in_normal_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.active_vim_mode() != Some(ModeKind::Normal) {
+            return false;
+        }
+        let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return true;
+        };
+        let pasted = pasted.replace("\r\n", "\n");
+        if pasted.is_empty() {
+            return true;
+        }
+        let (at, after) = {
+            let state = self.editor.read(cx);
+            normal_mode_paste(&RopeText(state.text()), state.cursor(), &pasted)
+        };
+        let change = TextChange::Replace {
+            range: at..at,
+            text: &pasted,
+        };
+        if self.change_text_outside_vim(change, window, cx) == Verdict::Block {
+            return true;
+        }
+        self.place_cursor(after, cx);
+        self.send_to_vim(Event::SelectionChanged, window, cx);
+        self.reveal_cursor(cx);
+        true
+    }
+
     /// テキストを変えるアクションをエディタに回す（読み取り専用なら止める）
     fn forward_edit(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.admit_edit(cx) == Verdict::Block {
@@ -513,6 +548,7 @@ impl DocumentView {
             .on_action(cx.listener(|this, action: &Paste, w, cx| {
                 if !this.table_op(TableOp::Clip(Clip::Paste), w, cx)
                     && !this.preview_clip(PreviewClip::Refuse, cx)
+                    && !this.paste_in_normal_mode(w, cx)
                 {
                     this.forward_edit(action, w, cx);
                 }

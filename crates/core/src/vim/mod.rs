@@ -54,7 +54,7 @@ pub use keymap::Place;
 pub use label_jump::{JumpTarget, Label};
 pub use placed_cursors::{CursorsEvent, PlacedBy, PlacedCursors, Refusal};
 pub use state::Settings;
-pub use text::grapheme_width;
+pub use text::{grapheme_width, normal_mode_paste};
 pub use undo_groups::{StepCut, UndoGroups};
 pub use usage::{UsePlace, VimUse};
 

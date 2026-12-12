@@ -53,7 +53,7 @@ fn cut_key_removes_the_visual_line_selection_and_copies_it(cx: &mut TestAppConte
     assert_eq!(clipboard(cx).as_deref(), Some("def\n"));
 }
 
-/// Visual で写したものを、Normal で貼る（別の所に 1 回だけ入る）
+/// Visual で写したものを、Normal で貼る（別の所に 1 回だけ入る。カーソルの文字の後ろ）
 #[gpui_kit::test]
 fn copied_visual_selection_pastes_once_elsewhere(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\ndef\n", |_| {});
@@ -63,7 +63,7 @@ fn copied_visual_selection_pastes_once_elsewhere(cx: &mut TestAppContext) {
     keys(cx, "<esc>j0");
     assert_eq!(mode(&view, cx), ModeKind::Normal);
     press(cx, &clipboard_key("v"));
-    assert_eq!(text(&view, cx), "abc\nabcdef\n");
+    assert_eq!(text(&view, cx), "abc\ndabcef\n");
 }
 
 /// Visual でキーで写したものは、書き終えたあとに読み直されて Vim の `p` で貼れる
