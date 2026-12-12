@@ -373,7 +373,8 @@ fn files_that_cannot_be_opened_are_reported_and_the_rest_open(cx: &mut TestAppCo
         ])
     });
     cx.run_until_parked();
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 開けなかったファイルも、読み終えるまで読み込み中のタブを出した（2 はそのタブが使った）
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))

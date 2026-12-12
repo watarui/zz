@@ -327,6 +327,12 @@ impl DocumentView {
         self.document.is_new_file()
     }
 
+    /// 裏のスレッドでしている読み書き（[`Document::file_work`]。ウインドウのテストで見る）
+    #[cfg(test)]
+    pub fn file_work(&self) -> Option<zz_core::app::document::FileWork> {
+        self.document.file_work()
+    }
+
     /// 最近開いたファイルに足すか（[`Document::remembers_as_recent`]）
     pub fn remembers_as_recent(&self) -> bool {
         self.document.remembers_as_recent()

@@ -110,7 +110,8 @@ fn a_huge_line_file_opened_during_a_prompt_is_asked_about_afterwards(cx: &mut Te
     press(cx, "h");
     press(cx, "enter");
     assert!(!prompt_shown(cx));
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    // 読み終えるまで出した読み込み中のタブ（3）は、尋ねる前に閉じた
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 4]);
 }
 
 /// 閉じる問いでタブを閉じたあとに出た、開く前の問いを取り消すと、フォーカスは残ったタブの本文にある（閉じた

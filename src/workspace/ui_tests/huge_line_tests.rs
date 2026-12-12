@@ -69,7 +69,8 @@ fn choosing_open_opens_the_file(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host(), None);
     open_path(&workspace, cx, "/w/huge.txt");
     answer(cx, "Open");
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 読み終えるまで出した読み込み中のタブ（2）は、尋ねる前に閉じた
+    assert_eq!(tab_ids(&workspace, cx), [1, 3]);
     assert_eq!(
         selected_path(&workspace, cx).as_deref(),
         Some(Path::new("/w/huge.txt"))
@@ -95,11 +96,12 @@ fn files_opened_together_are_asked_about_one_at_a_time(cx: &mut TestAppContext) 
         cx,
         &["/w/huge.txt", "/w/small.txt", "/w/huge.json"],
     );
-    assert_eq!(tab_ids(&workspace, cx), [1, 2], "small.txt だけ開いた");
+    // 読み終えるまで 3 つとも読み込み中のタブ（2・3・4）を出し、尋ねるもの（2・4）は尋ねる前に閉じた
+    assert_eq!(tab_ids(&workspace, cx), [1, 3], "small.txt だけ開いた");
     answer(cx, "Cancel");
     answer(cx, "Open");
     assert!(!cx.has_pending_prompt());
-    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(tab_ids(&workspace, cx), [1, 3, 5]);
     assert_eq!(
         selected_path(&workspace, cx).as_deref(),
         Some(Path::new("/w/huge.json"))
@@ -156,7 +158,8 @@ fn the_same_file_opened_again_while_asking_is_asked_about_once(cx: &mut TestAppC
     assert!(!cx.has_pending_prompt());
     assert_eq!(
         tab_ids(&workspace, cx),
-        [2],
+        // 読み終えるまで出した読み込み中のタブ（2）は、尋ねる前に閉じた
+        [3],
         "引数で開けたので、起動のときの無題のタブを閉じた"
     );
     let cursor = workspace.read_with(cx, |workspace, cx| {

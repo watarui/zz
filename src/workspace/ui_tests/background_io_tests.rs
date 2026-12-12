@@ -1,14 +1,24 @@
-//! 裏のスレッドで書いている保存・読んでいる読み込みと、ウインドウの操作: 終了するとき・ウインドウを閉じるときは
-//! 書き終えるまで待ち、`:wa` は書いている途中のタブを書き終えてから保存し直し、読んでいる途中のタブは飛ばす。
-//! 1 つのタブの中の決まりは `document_view` の `ui_tests/background_io.rs`。
+//! 裏のスレッドで開く・書く・読み直すのと、ウインドウの操作。
+//!
+//! ファイルを開くと、タブをすぐ出して読み込み中と出し、裏で読み終えたら同じタブの画面を作り直す（読めなければ
+//! タブを閉じて知らせる）。終了するとき・ウインドウを閉じるときは書き終えるまで待ち、`:wa` は書いている途中のタブを
+//! 書き終えてから保存し直し、読んでいる途中のタブは飛ばす。1 つのタブの中の決まりは `document_view` の
+//! `ui_tests/background_io.rs`。
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use zz_core::app::document::FileWork;
 
-use super::{input, last_notice, open_path, open_with, press, save_skipped_lines, with_vim};
+use super::{
+    act, input, last_notice, open_path, open_with, press, save_skipped_lines,
+    selected_document_text, selected_path, tab_ids, with_vim,
+};
+use crate::actions::CloseTab;
 use crate::host::memory::MemoryHost;
 use crate::test_support::capture_log;
+use crate::workspace::Workspace;
 
 fn run_command(cx: &mut VisualTestContext, command: &str) {
     press(cx, ":");
@@ -86,13 +96,14 @@ fn write_all_saves_a_tab_being_written_once_written(cx: &mut TestAppContext) {
 fn write_all_skips_a_tab_being_read(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/b.txt");
+    input(cx, "x");
+    // 開いているタブを選ぶ（読まない）
     open_path(&workspace, cx, "/w/a.txt");
     input(cx, "x");
     host.hold_background();
-    // 保存していない変更があるので、`:e!` は確かめずに読み直す（Vim と同じ）
+    // 保存していない変更があっても、`:e!` は確かめずに読み直す（Vim と同じ）
     run_command(cx, "e!");
-    open_path(&workspace, cx, "/w/b.txt");
-    input(cx, "x");
     let logged = capture_log(|| run_command(cx, "wa"));
     assert_eq!(
         save_skipped_lines(&logged),
@@ -104,4 +115,162 @@ fn write_all_skips_a_tab_being_read(cx: &mut TestAppContext) {
         last_notice(&workspace, cx).as_deref(),
         Some("Tabs still loading were not saved: a.txt")
     );
+}
+
+// MARK: 開く
+
+/// 待たせていた裏の読み込み（タブを選んだときのディスクの印も）を、待っているものがなくなるまで渡す
+fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+}
+
+/// 最近使ったファイル（新しい順）
+fn recent(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+    workspace.read_with(cx, |workspace, _| workspace.recent.paths().to_vec())
+}
+
+/// 選んでいるタブの、裏のスレッドでしている読み書き
+fn selected_file_work(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<FileWork> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .and_then(|view| view.read(cx).file_work())
+    })
+}
+
+/// 開くとタブをすぐ出し、読み終えるまでは空の中身で読み込み中と出して、編集を止める。最近使ったファイルに載せるのは
+/// 読み終えてから。読み終えたら同じタブで中身を見せ、編集を通す
+#[gpui_kit::test]
+fn opening_shows_the_tab_at_once_and_reads_in_the_background(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
+    assert_eq!(recent(&workspace, cx), Vec::<PathBuf>::new());
+    input(cx, "ix");
+    press(cx, "escape");
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+
+    release_reads(&host, cx);
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc\n")
+    );
+    assert_eq!(selected_file_work(&workspace, cx), None);
+    input(cx, "x");
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("bc\n")
+    );
+    assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/a.txt")]);
+}
+
+/// 読んでいる間に同じファイルをまた開いたら、そのタブを選ぶ（読み直さない）
+#[gpui_kit::test]
+fn opening_a_file_being_read_selects_its_tab(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    open_path(&workspace, cx, "/w/a.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(host.loads(Path::new("/w/a.txt")), 1);
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some("abc\n")
+    );
+}
+
+/// 読んでいる間にタブを閉じたら、読み終えても開かない
+#[gpui_kit::test]
+fn closing_the_tab_while_reading_opens_nothing(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    act(cx, CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    release_reads(&host, cx);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    assert_eq!(selected_path(&workspace, cx), None);
+}
+
+/// 読めなかったら、読み込み中のタブを閉じて知らせる（閉じたタブの一覧にも、最近使ったファイルにも入れない）
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_closes_its_tab_and_says_so(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/missing.txt");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    release_reads(&host, cx);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(
+        notice.starts_with("Cannot open /w/missing.txt: "),
+        "{notice}"
+    );
+    assert_eq!(recent(&workspace, cx), Vec::<PathBuf>::new());
+    let reopened = workspace.update(cx, |workspace, _| workspace.closed.pop_unopened(|_| false));
+    assert_eq!(reopened, None);
+}
+
+/// 読めなかったタブが最後のタブなら、空の無題のタブを開いてから閉じる（ウインドウは残る）
+#[gpui_kit::test]
+fn the_last_tab_that_cannot_be_read_leaves_an_untitled_tab(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/missing.txt");
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.send(zz_core::app::tabs::TabsEvent::SelectIndex(0), window, cx);
+    });
+    act(cx, CloseTab);
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    release_reads(&host, cx);
+    assert_eq!(tab_ids(&workspace, cx), [3]);
+    assert_eq!(selected_path(&workspace, cx), None);
+}
+
+/// `:e 名前` でないファイルを開くと、読み終えてから新しいファイルのタブにする
+#[gpui_kit::test]
+fn editing_a_missing_file_opens_a_new_file_once_read(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    host.hold_background();
+    run_command(cx, "e /w/new.txt");
+    assert_eq!(selected_file_work(&workspace, cx), Some(FileWork::Reading));
+    release_reads(&host, cx);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/new.txt"))
+    );
+    assert_eq!(selected_file_work(&workspace, cx), None);
+    assert!(workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .selected_document()
+            .is_some_and(|view| view.read(cx).is_new_file())
+    }));
 }

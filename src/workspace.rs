@@ -38,7 +38,9 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{Document, DocumentEvent, KnownDisk, SaveForce, SaveVerdict};
+use zz_core::app::document::{
+    DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, SaveForce, SaveVerdict,
+};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::status_notice::Severity;
@@ -213,12 +215,24 @@ pub(super) enum IfMissing {
     Notify,
 }
 
+/// 裏で読み終えたファイル（[`Workspace::open_in_background`]）: 仮の画面を出したタブと、その画面（読んでいる間に
+/// 閉じたかを見る）、読んだパスと結果
+struct Read {
+    id: TabId,
+    placeholder: gpui_kit::EntityId,
+    path: PathBuf,
+    missing: IfMissing,
+    /// 読む前に取ったディスクの印
+    disk: Option<DiskStamp>,
+    loaded: Result<DecodedFile, crate::file::LoadError>,
+}
+
 /// 開くもの
 pub enum Open {
     Untitled,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）。使用回数の表も同じ道で開く
     Keys(String),
-    /// 読んだファイル（[`Workspace::read_file`]）
+    /// 読んだファイル（[`Workspace::read_or_new`]）
     File {
         path: PathBuf,
         loaded: DecodedFile,
@@ -411,22 +425,32 @@ impl Workspace {
         self.send(TabsEvent::Open(id), window, cx);
     }
 
-    /// ファイルを読んで、開くもの（[`Open::File`]）にする。ディスクの印は読む前に取る（読んでいる間にほかで
-    /// 書き換えられても、次の保存で気づけるように）
-    fn read_file(&self, path: &Path) -> Result<Open, crate::file::LoadError> {
-        let disk = KnownDisk::from(self.host.disk_stamp(path));
-        let (path, loaded) = self.host.load_file(path)?;
-        Ok(Open::File { path, loaded, disk })
+    /// ファイルを読んで、開くもの（[`Open::File`]）にする（[`Self::opening`]）。ディスクの印は読む前に取る（読んで
+    /// いる間にほかで書き換えられても、次の保存で気づけるように）
+    fn read_or_new(&self, path: &Path, missing: IfMissing) -> Result<Open, Message> {
+        let disk = self.host.disk_stamp(path);
+        let loaded = self.host.load_file(path).map(|(_, loaded)| loaded);
+        Self::opening(path, missing, disk, loaded)
     }
 
-    /// ファイルを読んで、開くもの（[`Open::File`]）にする。ファイルがなく（`NotFound`）、`missing` が
-    /// [`IfMissing::OpenNew`] なら、空の新しいファイルとして開くもの（[`KnownDisk::Absent`]）にする。名前は絶対パスに
-    /// するだけで、`.` `..` もシンボリックリンクも解かない（保存先はそのまま）
-    fn read_or_new(&self, path: &Path, missing: IfMissing) -> Result<Open, Message> {
+    /// 読んだもの `loaded`（読む前の印 `disk`）を、開くもの（[`Open::File`]）にする。ファイルがなく（`NotFound`）、
+    /// `missing` が [`IfMissing::OpenNew`] なら、空の新しいファイルとして開くもの（[`KnownDisk::Absent`]）にする。
+    /// 名前は絶対パスにするだけで、`.` `..` もシンボリックリンクも解かない（保存先はそのまま）
+    fn opening(
+        path: &Path,
+        missing: IfMissing,
+        disk: Option<DiskStamp>,
+        loaded: Result<DecodedFile, crate::file::LoadError>,
+    ) -> Result<Open, Message> {
         let failed =
             |error: &dyn std::fmt::Display| message!("Cannot open {}: {}", path.display(), error);
-        match self.read_file(path) {
-            Ok(open) => Ok(open),
+        match loaded {
+            // 相対パスで開いても、保存先がずれないように絶対パスにしておく
+            Ok(loaded) => Ok(Open::File {
+                path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+                loaded,
+                disk: KnownDisk::from(disk),
+            }),
             Err(crate::file::LoadError::Io(error))
                 if missing == IfMissing::OpenNew
                     && error.kind() == std::io::ErrorKind::NotFound
@@ -449,7 +473,8 @@ impl Workspace {
         self.open_path_or(path, IfMissing::Notify, window, cx);
     }
 
-    /// [`Self::open_path`] と同じく開く。ファイルがないときは `missing` に従う（`:e` は新しいファイルとして開く）
+    /// [`Self::open_path`] と同じく開く。ファイルがないときは `missing` に従う（`:e` は新しいファイルとして開く）。
+    /// 開いているファイル・尋ねているファイルでなければ、タブをすぐ出して裏で読む（[`Self::open_in_background`]）
     fn open_path_or(
         &mut self,
         path: &Path,
@@ -457,9 +482,107 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(message) = self.open_or_select(path, None, missing, window, cx) {
-            self.show_error(&message, cx);
+        if self.select_open_file(path, window, cx) || self.waiting_to_open(path, None) {
+            return;
         }
+        self.open_in_background(path, missing, window, cx);
+    }
+
+    /// タブをすぐ出し（読み終えるまでは、空の中身で読み込み中と出し、編集と保存を止める仮の画面）、ファイルを裏で
+    /// 読む。読めたら、同じタブの画面を読んだもので作り直す（[`Self::read_in_background`]）
+    fn open_in_background(
+        &mut self,
+        path: &Path,
+        missing: IfMissing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let id = self.next_id();
+        let placeholder = Open::File {
+            path: path.clone(),
+            loaded: DecodedFile::empty(),
+            disk: KnownDisk::Unknown,
+        };
+        self.insert_document(id, placeholder, window, cx);
+        let Some(placeholder) = self.content(id).and_then(TabContent::document).cloned() else {
+            return;
+        };
+        placeholder.update(cx, |view, cx| view.start_loading(window, cx));
+        self.send(TabsEvent::Open(id), window, cx);
+        log::debug!("file.open_started tab={}", id.get());
+        let reading = self.host.read_file_in_background(&path, None);
+        let placeholder = placeholder.entity_id();
+        cx.spawn_in(window, async move |this, cx| {
+            let (disk, loaded) = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let read = Read {
+                    id,
+                    placeholder,
+                    path,
+                    missing,
+                    disk,
+                    loaded,
+                };
+                this.read_in_background(read, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 裏で読み終えた（[`Self::open_in_background`]）: 仮の画面のタブを、読んだもので作り直す。読めなければ仮のタブを
+    /// 閉じて知らせる。いちばん長い行がとても長ければ、仮のタブを閉じて尋ねる（開くのは答えのあと）。読んでいる間に
+    /// 仮のタブを閉じていたら、何もしない
+    fn read_in_background(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self
+            .content(read.id)
+            .and_then(TabContent::document)
+            .is_some_and(|view| view.entity_id() == read.placeholder);
+        if !waiting {
+            log::debug!("file.open_dropped reason=closed");
+            return;
+        }
+        let opened = Self::opening(&read.path, read.missing, read.disk, read.loaded);
+        let huge = matches!(&opened, Ok(Open::File { loaded, .. }) if HugeLine::of(&loaded.text).is_some());
+        match opened {
+            Ok(open) if !huge => {
+                self.insert_document(read.id, open, window, cx);
+                let remembers = self
+                    .content(read.id)
+                    .and_then(TabContent::document)
+                    .is_some_and(|view| view.read(cx).remembers_as_recent());
+                if remembers {
+                    self.recent.touch(&read.path, cx);
+                }
+                if self.tabs.selected() == read.id {
+                    self.focus_selected(window, cx);
+                }
+                self.review_sensitive(window, cx);
+                self.schedule_persist(cx);
+                cx.notify();
+            }
+            Ok(open) => {
+                self.close_placeholder(read.id, window, cx);
+                self.open_read(open, None, window, cx);
+            }
+            Err(message) => {
+                self.close_placeholder(read.id, window, cx);
+                self.show_error(&message, cx);
+            }
+        }
+    }
+
+    /// 読み終えるまでの仮のタブを閉じる（尋ねない。閉じたタブの一覧にも入れない）。最後のタブなら、空の無題のタブを
+    /// 開いてから閉じる
+    fn close_placeholder(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.tabs().len() == 1 {
+            let untitled = self.next_id();
+            self.insert_document(untitled, Open::Untitled, window, cx);
+            self.send(TabsEvent::Open(untitled), window, cx);
+        }
+        // 画面を先に外す（閉じたタブの一覧に入れない）
+        self.slots.remove(&id);
+        self.send(TabsEvent::Close(id, CloseMode::Force), window, cx);
     }
 
     /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。ファイルがなければ

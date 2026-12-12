@@ -115,6 +115,13 @@ impl DocumentView {
         .detach();
     }
 
+    /// 開いたばかりの仮の画面で、裏で読み始めた（読み終えたら、タブの画面を読んだもので作り直す。それまでは読み込み中と
+    /// 出し、編集と保存を止める）
+    pub fn start_loading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_document(DocumentEvent::ReadStarted, window, cx);
+        cx.notify();
+    }
+
     /// `encoding` で裏で読み直す（`:e!`・パレットの「ファイルを読み直す」・文字コードを指定して開き直す）。読み終える
     /// までは編集と保存を止め、読んだら置き換える。読んでいる間にもう 1 度頼んだら、前の読み込みは捨てる
     pub(super) fn reopen(
