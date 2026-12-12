@@ -683,7 +683,11 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_vim_mode().is_some() {
+        // 断る（読み取り専用・プレビュー・変換中）なら、上下に動くときに保つ列を取り出さない（断ったあとも保つ）
+        if self.active_vim_mode().is_some()
+            && self.document.judge_edit() == Verdict::Allow
+            && !self.editor.read(cx).is_composing()
+        {
             let state = self.editor.read(cx);
             let (text, cursor) = (state.text().clone(), state.cursor());
             self.vim.machine.prepare_rewind(&RopeText(&text), cursor);

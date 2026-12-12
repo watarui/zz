@@ -26,7 +26,10 @@ use crate::test_support::{
 
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::field_edit::on_sample_field;
-use super::{message, mode, open, open_in, open_with_host, plain_table, table, text, without_vim};
+use super::{
+    message, mode, open, open_in, open_with_host, plain_table, table, text, text_cursor,
+    without_vim,
+};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
@@ -567,6 +570,18 @@ fn menu_undo_right_after_leaving_read_only_undoes_at_once(cx: &mut TestAppContex
     assert_eq!(text(&view, cx), "cat cat\n", "{}", summary(&view, cx));
     act(cx, Undo);
     assert_eq!(text(&view, cx), "cat cat\n", "戻すものはもうない");
+}
+
+/// 読み取り専用のタブで断ったメニューの元に戻すは、上下に動くときに保つ列を消さない
+#[gpui_kit::test]
+fn refused_menu_undo_keeps_the_column_for_moving_up_and_down(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcdef\nab\nabcdef\n", |_| {});
+    keys(cx, "x0llllj");
+    act(cx, ToggleReadOnly);
+    act(cx, Undo);
+    assert_eq!(text(&view, cx), "bcdef\nab\nabcdef\n");
+    keys(cx, "j");
+    assert_eq!(text_cursor(&view, cx), 13, "{}", summary(&view, cx));
 }
 
 // MARK: 入口ごとの個別のテスト
