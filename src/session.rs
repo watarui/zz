@@ -7,8 +7,7 @@
 //!
 //! 項目を足しやすいよう、知らない項目は読み飛ばし、ない項目は既定値で読む（本文のないタブの ID が読めなければ
 //! そのタブを落とす）。版が違うもの・タブの並びがないもの・本文を持つタブの ID か本文のファイルの名前が読めない
-//! ものは読まない（読めないものとして退避する。黙って落とすと、次の書き出しで本文を消してしまう）。ただし版 5
-//! （本文を `session.json` の中に持っていた形）は読み替える（[`INLINE_TEXT_VERSION`]）。
+//! ものは読まない（読めないものとして退避する。黙って落とすと、次の書き出しで本文を消してしまう）。
 //! 列挙型は `Debug` の名前（`Utf8Bom` など）で書き、知らない名前はデフォルト値として読む（total）。
 //! 言語は名前（`JSON` など）で書く。読むときに一覧にない名前（消した・名前を変えた定義）は、パスから決め直す。
 //! 画面を作ってあるタブの本文は、エディタコンポーネントの Rope のまま受け取り（[`SessionText::Live`]）、
@@ -77,18 +76,15 @@ const HOLDER_LOCK: &str = if cfg!(debug_assertions) {
     "session.lock"
 };
 
-/// 書き出す形式の版（形を変えたら上げる。読むのはこの版と [`INLINE_TEXT_VERSION`]）
+/// 書き出す形式の版（形を変えたら上げる。読むのもこの版だけ）
 const VERSION: u32 = 6;
-
-/// 本文を `session.json` の中に文字列で持っていた前の版。読むだけ（次に書くときに今の形になる）
-const INLINE_TEXT_VERSION: u32 = 5;
 
 /// 戻したタブの本文のうち、選ばれる前から読んでおく先頭の長さ（タブのタイトルと、ファイルの検索のプレビュー。
 /// プレビューがファイルの頭を読む長さと同じ）
 pub const HEAD_BYTES: usize = 64 * 1024;
 
 /// `session.json` の形。書き出すときはパスを借りたまま直列化する（写さない）。
-/// `T` は本文の項目の型で、今の版は [`TextRef`]（本文のファイルの名前と長さ）、版 5 は `String`（本文そのもの）。
+/// `T` は本文の項目の型で、読むときは [`TextRef`]（本文のファイルの名前と長さ）、書くときはその参照。
 /// タブの並びがなければ読めない（空として読むと、次の書き出しで本文を消してしまう）
 #[derive(Debug, Serialize, Deserialize)]
 struct SessionFile<'a, T> {
@@ -234,7 +230,7 @@ pub struct SessionTab {
 pub enum SessionText {
     /// 画面を作ってあるタブの、書き出すときの本文
     Live(LiveText),
-    /// 読んである本文（版 5 の `session.json` から読んだもの・選ばれたときにファイルから読んだもの）
+    /// 読んである本文（選ばれたときにファイルから読んだもの）
     Stored(Arc<str>),
     /// 本文のファイル（戻したが、まだ読んでいない）
     File(TextFile),
@@ -590,7 +586,7 @@ pub fn kept_text_path(path: &Path) -> Option<PathBuf> {
 enum ReadError {
     /// JSON として読めない
     Json(serde_json::Error),
-    /// 版が読めるもの（[`VERSION`]・[`INLINE_TEXT_VERSION`]）と違う（書いてあった版）
+    /// 版が [`VERSION`] と違う（書いてあった版）
     Version(u32),
     /// 本文を持つタブの ID か、本文のファイルの名前が読めない（書いてあった ID と名前）
     Text { id: String, file: String },
@@ -624,7 +620,7 @@ impl std::fmt::Display for ReadError {
 }
 
 /// `session.json` の中身を読む（言語は `languages` から名前で探す。本文のファイルは `folder` の下）。
-/// 今の版の本文はファイルを指すだけ（先頭はまだ空。[`store`] が読む）。版 5 の本文は読んだ文字列のまま。
+/// 本文はファイルを指すだけ（先頭はまだ空。[`store`] が読む）。
 /// ほかの版は読まない。本文を持つタブの ID か本文のファイルの名前が読めなければ、読まない（そのタブを落とすと、
 /// 次の書き出しでその本文を消してしまう）
 fn read_json(bytes: &[u8], folder: &Path, languages: &Languages) -> Result<Session, ReadError> {
@@ -649,13 +645,6 @@ fn read_json(bytes: &[u8], folder: &Path, languages: &Languages) -> Result<Sessi
                     reference,
                     head: Arc::from(""),
                 })
-            }))
-        }
-        INLINE_TEXT_VERSION => {
-            let file: SessionFile<String> =
-                serde_json::from_slice(bytes).map_err(ReadError::Json)?;
-            Ok(session_of(file, languages, |text| {
-                SessionText::Stored(Arc::from(text))
             }))
         }
         other => Err(ReadError::Version(other)),

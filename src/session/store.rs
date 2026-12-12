@@ -22,22 +22,16 @@
 //! - 戻すときは、指された本文の先頭だけをその場で読む（前の起動の持ち分を指したまま。書き出す `session.json` が
 //!   指し続ける間は消さない）
 //! - 消すのは、`session/` の下の全部の持ち分のうち、今書いた `session.json` が指さないもの。空になった前の起動の
-//!   持ち分は、フォルダも消す（前の版の zz が置いた持ち分の `lock` も、指さないファイルとして消える）。ただし、
-//!   前の版の zz（`session.lock` を見ず、持ち分の `lock` を動いている間つかむ）が動いている持ち分（`lock` を
-//!   つかめない）には触らない
+//!   持ち分は、フォルダも消す
 //! - 守りなしの持ち主（`session.lock` を使えなかった。ほかの zz も持ち主として書いているかもしれない）は、自分の
 //!   ほかの持ち分に触らない（消さない・移さない）。前の起動の残りは、錠を使える起動まで残る
 //! - `session.json` が読めなかったときは（壊れていた・権限や入出力のエラーで読めなかった）、自分のほかの持ち分を
 //!   `session.broken/` へ移し、`session.json` を `session.json.broken` へ移す（読めなかった `session.json` が
 //!   指していた本文を、次の書き出しで消さず、`session.json` も上書きしない）。`session.json` を移せなければ本文
-//!   だけを移して続ける。移さずに残した持ち分があれば（移せなかった・`session/` を読めなかった・前の版の zz が
-//!   動いていた・守りなし）、その起動の間は、自分のほかの持ち分を片付けない（次の起動の書き出しでは、指さなければ
+//!   だけを移して続ける。移さずに残した持ち分があれば（移せなかった・`session/` を読めなかった・守りなし）、
+//!   その起動の間は、自分のほかの持ち分を片付けない（次の起動の書き出しでは、指さなければ
 //!   消える）
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]）
-//! - 移して残した `session.json.broken` が今の版なら（前の版の zz が読めずに移した）、それが指す本文も消さない。
-//!   消さないのは、`session.json.broken` がほかのものに置き換わるか、片付けで消える（30 日）まで。
-//!   `session.json.broken` があるのに読めなければ、どれを指すか分からないので、その書き出しでは自分のほかの
-//!   持ち分の本文を消さない
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）は、どの `session.json` も指さないまま
 //!   30 日たったら、起動のときに裏で片付ける（[`cleanup`]）。`session.json` か `session.json.broken` があるのに
 //!   読めなければ、その回は何も片付けない
@@ -50,7 +44,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use zz_core::app::document::DiskStamp;
 use zz_core::app::tabs::TabId;
 use zz_core::syntax::Languages;
 
@@ -59,10 +52,6 @@ use super::{
     SessionText, TEXT_FOLDER, TextRef, Written, broken_path, format_id, keep_broken,
     kept_text_path, read_json, text_names, write_json,
 };
-
-/// 前の版の zz が持ち分のフォルダに置いて、動いている間つかんでいたファイル（今の版は置かない。前の版の zz が
-/// 動いている持ち分には触らないために見る。[`older_lock`]）
-const LOCK: &str = "lock";
 
 /// 本文を書くときのバッファ（Rope の塊は 1 KiB ほどなので、まとめて書く）
 const WRITE_BUFFER: usize = 256 * 1024;
@@ -81,9 +70,6 @@ pub(super) struct Store {
     owner: Option<Owner>,
     /// 書いた本文の控え
     ledger: Ledger,
-    /// 移して残した `session.json.broken` の印と、それが指す本文の名前（印が変わったときだけ読み直す）。
-    /// 名前が `None` なら、その印のときに読めなかった（次の書き出しで読み直す）
-    kept_index: Option<(DiskStamp, Option<Vec<String>>)>,
     /// 書き出しのあとで、自分のほかの持ち分（前の起動の残り）を片付けるか
     leftovers: Leftovers,
     /// ファイルシステムへの頼み（テストは失敗するものに差し替える）
@@ -104,10 +90,8 @@ enum Leftovers {
 struct Fs {
     /// 書いたファイル・名前を変えたフォルダをディスクまで書き切る（`path` はその場所）
     sync: fn(&Path, &File) -> std::io::Result<()>,
-    /// 持ち主の `session.lock`・前の版の zz の持ち分の `lock` をつかむ（待たない）
+    /// 持ち主の `session.lock` をつかむ（待たない）
     try_lock: fn(&File) -> Result<(), TryLockError>,
-    /// 移して残した `session.json.broken` を読む
-    read_kept_index: fn(&Path) -> std::io::Result<Vec<u8>>,
 }
 
 impl Default for Fs {
@@ -121,7 +105,6 @@ impl Default for Fs {
                 }
             },
             try_lock: File::try_lock,
-            read_kept_index: |path| std::fs::read(path),
         }
     }
 }
@@ -132,16 +115,6 @@ struct Owner {
     dir: PathBuf,
     /// 最後に使った本文のファイルの通し番号
     serial: u64,
-}
-
-/// 前の版の zz が持ち分に置いた `lock`（その zz は `session.lock` を見ず、動いている間これをつかむ）
-enum OlderLock {
-    /// `lock` がない（今の版の持ち分・前の版が錠を使えずに置かなかった・作っている途中で止まった）
-    Absent,
-    /// `lock` があり、つかめた（前の版の zz は終わっている）。触る間つかんでおく
-    Released { _lock: File },
-    /// 前の版の zz が動いているかもしれない（つかめない・開けない）。触らない
-    InUse,
 }
 
 /// セッションの錠（`session.lock`）をどうつかんだか
@@ -168,7 +141,6 @@ impl Store {
             hold: Hold::Untried,
             owner: None,
             ledger: Ledger::default(),
-            kept_index: None,
             leftovers: Leftovers::Collect,
             fs: Fs::default(),
         }
@@ -297,7 +269,7 @@ impl Store {
         Ok(())
     }
 
-    /// 自分の持ち分のフォルダが、動いている間に外から消えていたら（手で消した・前の版の zz の片付け）、持ち分と
+    /// 自分の持ち分のフォルダが、動いている間に外から消えていたら（手で消した）、持ち分と
     /// 控えを捨てる（このあと作り直して、メモリーにある本文を全部書く）。捨てずに書くと、本文の変わらない
     /// 書き出しは、消えたファイルを指したまま `session.json` だけを置き換えるので、終了するとメモリーにあった本文が
     /// どこにも残らない。戻したがまだ選んでいないタブの本文は、前の起動の持ち分にあるので変わらない
@@ -364,65 +336,19 @@ impl Store {
 
     /// 書き出しが終わった: 控えを置き換え、どれも指さなくなった本文を消す
     fn finish(&mut self, written: Written) {
-        let mut referenced: HashSet<String> = written
+        let referenced: HashSet<String> = written
             .texts
             .iter()
             .flatten()
             .map(|text| text.file.clone())
             .collect();
-        // 移して残した `session.json.broken` が今の版なら、それが指す本文も消さない（前の版の zz は今の版を
-        // 読めずに移し、本文を残さずに前の版で書く。移したものを戻せば、そのセッションを読める）
-        // あるのに読めなければ、どの本文を指すか分からないので、この書き出しでは自分のほかの持ち分を消さない
-        // （自分の持ち分は消す。書き出しのたびに増えるので。自分の持ち分を指す `session.json.broken` は、動いている
-        // 間にほかの zz が移したものだけ）
-        let known = match self.kept_index_names() {
-            Some(names) => {
-                referenced.extend(names.iter().cloned());
-                true
-            }
-            None => false,
-        };
-        let others_too = known && self.holds_lock() && matches!(self.leftovers, Leftovers::Collect);
+        let others_too = self.holds_lock() && matches!(self.leftovers, Leftovers::Collect);
         self.ledger.commit(written);
         self.collect_garbage(&referenced, others_too);
     }
 
-    /// 移して残した `session.json.broken` が指す本文の名前（なければ空）。あるのに読めなければ `None`。
-    /// 印（更新時刻・大きさ・inode）が前と同じなら読み直さない（書き出しのたびに全部を読んで解読しない）
-    fn kept_index_names(&mut self) -> Option<&[String]> {
-        let path = broken_path(&self.index);
-        let Some(stamp) = crate::file::stamp(&path) else {
-            self.kept_index = None;
-            // ないのか、あるのに調べられないのか
-            return matches!(path.try_exists(), Ok(false)).then_some(&[]);
-        };
-        let failed_before = matches!(&self.kept_index, Some((known, None)) if *known == stamp);
-        let read_before = matches!(&self.kept_index, Some((known, Some(_))) if *known == stamp);
-        if !read_before {
-            let names = match (self.fs.read_kept_index)(&path) {
-                Ok(bytes) => Some(text_names(&bytes)),
-                Err(error) => {
-                    // 続けて読めないときは書き残さない（書き出しのたびに残さない）
-                    if !failed_before {
-                        // 読めないので、前の起動の残した本文を片付けない
-                        log::warn!(
-                            "session.cleanup_skipped reason=broken_unreadable error={}",
-                            crate::logger::value(&error)
-                        );
-                    }
-                    None
-                }
-            };
-            self.kept_index = Some((stamp, names));
-        }
-        self.kept_index
-            .as_ref()
-            .and_then(|(_, names)| names.as_deref())
-    }
-
     /// 今書いた `session.json` が指さない本文を消す。自分の持ち分は、いつも。自分のほかの持ち分（前の起動の残り）は
-    /// `others_too` のときだけで、前の版の zz が動いている持ち分には触らない（[`older_lock`]）。空になったほかの
-    /// 持ち分は、フォルダも消す（前の版の `lock` も、指さないファイルとして消える）
+    /// `others_too` のときだけ。空になったほかの持ち分は、フォルダも消す
     fn collect_garbage(&self, referenced: &HashSet<String>, others_too: bool) {
         let own = self.owner.as_ref().map(|owner| owner.name.as_str());
         for (dir, name) in owner_folders(&self.folder) {
@@ -433,9 +359,7 @@ impl Store {
             if !others_too {
                 continue;
             }
-            // 消す間、前の版の `lock` をつかんでおく
-            let older = older_lock(self.fs, &dir);
-            if !matches!(older, OlderLock::InUse) && remove_unreferenced(&dir, &name, referenced) {
+            if remove_unreferenced(&dir, &name, referenced) {
                 let _ = std::fs::remove_dir(&dir);
             }
         }
@@ -443,20 +367,12 @@ impl Store {
 
     /// 戻せなかった本文のファイル `path` を `session.broken/<持ち分>/<ファイル>` へ移す（[`super::keep_text_aside`]）。
     /// 前の起動の持ち分のものも移す（戻したタブの本文はそこにある。持ち主は 1 つなので、ほかに使っている zz は
-    /// いない）。前の版の zz が動いている持ち分のものは、移さずに `Err`（その zz がまだ指しているかもしれない）。
-    /// 返すのは移した先。持ち主でなければ、何もせずに `Err`
+    /// いない）。返すのは移した先。持ち主でなければ、何もせずに `Err`
     pub(super) fn keep_text_aside(&self, path: &Path) -> std::io::Result<PathBuf> {
         self.writable()?;
         let kept = kept_text_path(path)
             .ok_or_else(|| std::io::Error::other("not a saved text in the data folder"))?;
         let from = path.parent().unwrap_or_else(|| Path::new("."));
-        // 移す間、前の版の `lock` をつかんでおく
-        let older = older_lock(self.fs, from);
-        if matches!(older, OlderLock::InUse) {
-            return Err(std::io::Error::other(
-                "an older zz may still be using the saved text",
-            ));
-        }
         let dir = kept.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(dir)?;
         // 印は移す前に付ける（[`move_folder`]）
@@ -465,7 +381,6 @@ impl Store {
         // 移す前の名前は、次の書き出しで指さなくなる
         sync_folder(self.fs, from);
         sync_folder(self.fs, dir);
-        drop(older);
         Ok(kept)
     }
 
@@ -473,8 +388,7 @@ impl Store {
     /// 指していたかもしれない本文を、次の書き出しで消さない）。
     ///
     /// 移さずに残したものがあれば、この起動の間は、自分のほかの持ち分を片付けない（[`Leftovers::Spare`]）:
-    /// 移せなかった・`session/` を読めなかった・前の版の zz が動いていて飛ばした（その zz がこの起動の間に
-    /// 終われば、次の書き出しで片付いてしまう）・守りなしの持ち主なので何も移さなかった（ほかの zz も持ち主として
+    /// 移せなかった・`session/` を読めなかった・守りなしの持ち主なので何も移さなかった（ほかの zz も持ち主として
     /// 書いているかもしれない。移すと、その zz の書き出しが失敗する）
     fn keep_texts_aside(&mut self) {
         if !self.holds_lock() {
@@ -500,12 +414,6 @@ impl Store {
             if Some(name.as_str()) == own {
                 continue;
             }
-            // 移す間、前の版の `lock` をつかんでおく
-            let older = older_lock(self.fs, &dir);
-            if matches!(older, OlderLock::InUse) {
-                failed = true;
-                continue;
-            }
             match move_folder(&dir, &kept.join(&name)) {
                 Ok(()) => {
                     log::warn!("session.texts_kept_aside folder={BROKEN_FOLDER}");
@@ -525,7 +433,7 @@ impl Store {
     }
 }
 
-/// 持ち分のフォルダ `dir` を `to` へ移す（前の版の `lock` も一緒に）。`to` がもうあれば（戻せなかった本文を 1 つずつ
+/// 持ち分のフォルダ `dir` を `to` へ移す。`to` がもうあれば（戻せなかった本文を 1 つずつ
 /// 移してあった）、中身を 1 つずつ移してから、フォルダを消す。移したものは、移した時刻から古さを数える
 /// （[`cleanup::mark_kept`]）
 fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
@@ -641,24 +549,7 @@ fn read_owner_folders(folder: &Path) -> std::io::Result<Vec<(PathBuf, String)>> 
     Ok(folders)
 }
 
-/// 持ち分のフォルダ `dir` の、前の版の zz の `lock`（[`OlderLock`]）。あればつかんでみる（待たない）。
-/// 開けない・つかめないなら、動いているかもしれないので [`OlderLock::InUse`]。
-///
-/// 開くのは持ち分の中の `lock` だけで、持ち主の `session.lock` は開かない（錠を `fcntl` で真似るファイルシステムでは、
-/// 同じプロセスで開いて閉じると、つかんでいる錠が放れる）
-fn older_lock(fs: Fs, dir: &Path) -> OlderLock {
-    let lock = match File::open(dir.join(LOCK)) {
-        Ok(lock) => lock,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return OlderLock::Absent,
-        Err(_) => return OlderLock::InUse,
-    };
-    match (fs.try_lock)(&lock) {
-        Ok(()) => OlderLock::Released { _lock: lock },
-        Err(_) => OlderLock::InUse,
-    }
-}
-
-/// 持ち分 `name` のフォルダ `dir` のファイルのうち、`referenced` にないものを消す（前の版の `lock` も）。何も残らなければ
+/// 持ち分 `name` のフォルダ `dir` のファイルのうち、`referenced` にないものを消す。何も残らなければ
 /// `true`
 fn remove_unreferenced(dir: &Path, name: &str, referenced: &HashSet<String>) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {

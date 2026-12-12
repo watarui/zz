@@ -1,5 +1,5 @@
 //! 置き場所の確かめ: 本文をタブごとのファイルに置く形・変わっていない本文を書き直さないこと・途中で止まっても前か
-//! 今度のセッションがそろって残ること・版 5 を読むこと・本文のファイルがない／壊れているときの読み方・いくつも
+//! 今度のセッションがそろって残ること・本文のファイルがない／壊れているときの読み方・いくつも
 //! 動いている zz が互いの本文を消さないこと。
 //!
 //! 別の zz（プロセス）は、別の [`Store`] で表す（錠は開いたファイルごとにつかむので、同じプロセスの中でも別の
@@ -10,11 +10,14 @@
 use std::sync::Arc;
 
 use gpui_kit::base::input::Rope;
-use zz_core::app::document::{Document, Location};
+use zz_core::app::document::Document;
 use zz_core::app::tabs::{Pin, Tab};
 
 use super::*;
 use crate::session::{SessionTab, TextProblem, TextVersion, read_text};
+
+/// 前の版の zz が持ち分のフォルダに置いていたファイル（今の版は置かず、指されていないファイルとして消える）
+const LOCK: &str = "lock";
 
 /// テストごとの空のデータフォルダ
 fn temp_dir(name: &str) -> PathBuf {
@@ -164,46 +167,6 @@ fn the_text_is_kept_in_its_own_file_and_the_index_names_it() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 前の版（5。本文を session.json の中に持っていた）のセッションも読め、次に書くと今の形になる
-#[test]
-fn a_session_of_version_5_is_read_and_written_in_the_current_form() {
-    let dir = temp_dir("version-5");
-    let json = r#"{"version":5,"selected":"2","tabs":[
-        {"id":"1","pinned":false,"path":null,"text":"first \"memo\"\n","cursor":3,"language":"Plain Text",
-         "encoding":"Utf8","line_ending":"Lf","cell_line_ending":"Lf","cell_delimiter":"None",
-         "mixed_line_endings":false,"unsaved":false,"read_only":false,"soft_wrap":null,"line_numbers":null,
-         "invisibles":null,"table":null,"preview":null,"header_row":null,"frozen_columns":null,
-         "tab_width":null,"disk":null},
-        {"id":"2","pinned":true,"path":"/w/a.txt","text":null,"cursor":0,"language":"Plain Text",
-         "encoding":"ShiftJis","line_ending":"Crlf","cell_line_ending":"Crlf","cell_delimiter":"None",
-         "mixed_line_endings":false,"unsaved":false,"read_only":false,"soft_wrap":null,"line_numbers":null,
-         "invisibles":null,"table":null,"preview":null,"header_row":null,"frozen_columns":null,
-         "tab_width":null,"disk":null}]}"#;
-    std::fs::write(dir.join(FILE_NAME), json).unwrap();
-    let (mut store, back) = restore(&dir);
-    assert_eq!(back.selected, Some(TabId::new(2)));
-    assert_eq!(back.tabs.len(), 2);
-    assert_eq!(
-        back.tabs[0].text,
-        Some(SessionText::from("first \"memo\"\n"))
-    );
-    assert_eq!(back.tabs[0].cursor, 3);
-    assert_eq!(back.tabs[1].text, None);
-    assert_eq!(back.tabs[1].tab.pin, Pin::Pinned);
-    assert_eq!(
-        back.tabs[1].snapshot.location,
-        Location::File(PathBuf::from("/w/a.txt"))
-    );
-    store.persist(&back).unwrap();
-    let written: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
-    assert_eq!(written["version"], 6);
-    let again = read_back(&dir);
-    assert_eq!(texts(&again)[0], Ok("first \"memo\"\n".to_string()));
-    assert_eq!(again.tabs[1].text, None);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 // ---- 変わっていない本文は書き直さない ----
 
 /// ほかのタブで打っても、変わっていないタブの本文は書き直さず、前のファイルを指す（画面の本文は版で、読んだ本文は
@@ -211,13 +174,8 @@ fn a_session_of_version_5_is_read_and_written_in_the_current_form() {
 #[test]
 fn unchanged_texts_are_not_written_again() {
     let dir = temp_dir("unchanged");
-    std::fs::write(
-        dir.join(FILE_NAME),
-        r#"{"version":5,"tabs":[{"id":"3","text":"from version 5"}]}"#,
-    )
-    .unwrap();
-    let (mut store, restored) = restore(&dir);
-    let stored = restored.tabs[0].clone();
+    let mut store = claimed(&dir);
+    let stored = untitled(3, SessionText::from("stored"));
     let large = live("large\n", 1, 7);
     store
         .persist(&session(vec![
@@ -828,82 +786,10 @@ fn a_store_that_has_not_claimed_the_session_does_not_touch_it() {
 
 // ---- いくつも動いている zz ----
 
-/// 前の版の zz（`session.lock` を見ず、持ち分の `lock` を動いている間つかむ版）が同じデータフォルダで動いて
-/// いたら、その持ち分（`lock` をつかめないフォルダ）の本文は、書き出しの片付けでも、`session.json` が読めない
-/// ときの退避でも、消さない・移さない。退避で飛ばした起動の間は、その zz が終わっても片付けない（読めなかった
-/// `session.json` が指していたかもしれない）。次の起動では、前の起動の残りと同じに片付ける
-#[test]
-fn texts_of_an_older_running_zz_are_kept() {
-    let dir = temp_dir("older-running");
-    let older = dir.join(TEXT_FOLDER).join("older");
-    std::fs::create_dir_all(&older).unwrap();
-    std::fs::write(older.join("1-1.txt"), "older").unwrap();
-    let lock = File::create(older.join(LOCK)).unwrap();
-    lock.try_lock().unwrap();
-    let mut store = claimed(&dir);
-    store
-        .persist(&session(vec![untitled(2, live("new", 2, 0))]))
-        .unwrap();
-    store
-        .persist(&session(vec![untitled(2, live("newer", 2, 1))]))
-        .unwrap();
-    assert!(older.join("1-1.txt").exists());
-    drop(store);
-    // session.json が読めない: 退避でも移さない
-    std::fs::write(dir.join(FILE_NAME), "{").unwrap();
-    let mut next = claimed(&dir);
-    assert!(next.load(&languages()).is_err());
-    next.persist(&session(vec![untitled(3, live("third", 3, 0))]))
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
-        "older"
-    );
-    assert!(!dir.join(BROKEN_FOLDER).join("older").exists());
-    // 前の版の zz が終わっても、この起動の間は片付けない
-    drop(lock);
-    next.persist(&session(vec![untitled(3, live("third!", 3, 1))]))
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
-        "older"
-    );
-    drop(next);
-    // 次の起動では片付ける
-    let (mut last, back) = restore(&dir);
-    last.persist(&back).unwrap();
-    assert!(!older.exists(), "{:?}", text_files(&dir));
-    drop(last);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// ファイルの読み書きの許しを変える
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-}
-
-/// 前の版の zz の `lock` があるのに開けない持ち分は、動いているかもしれないので、書き出しの片付けで触らない
-#[test]
-fn a_folder_whose_older_lock_cannot_be_opened_is_kept() {
-    let dir = temp_dir("older-unopenable");
-    let older = dir.join(TEXT_FOLDER).join("older");
-    std::fs::create_dir_all(&older).unwrap();
-    std::fs::write(older.join("1-1.txt"), "older").unwrap();
-    std::fs::write(older.join(LOCK), "").unwrap();
-    set_mode(&older.join(LOCK), 0o000);
-    let mut store = claimed(&dir);
-    store
-        .persist(&session(vec![untitled(2, live("new", 2, 0))]))
-        .unwrap();
-    set_mode(&older.join(LOCK), 0o644);
-    assert_eq!(
-        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
-        "older"
-    );
-    assert!(older.join(LOCK).exists());
-    drop(store);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 戻すときに本文の先頭を読めなくても（読む許しがないなど）、そのファイルを指したままにする（次の書き出しで
@@ -1077,31 +963,6 @@ fn a_damaged_text_is_kept_aside_alone_and_then_with_its_folder() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 前の版の zz が今の版の `session.json` を読めずに `session.json.broken` へ移し、版 5 で書いても、移した
-/// `session.json` が指す本文は消さない（移したものを戻せば、そのセッションを読める）
-#[test]
-fn texts_named_by_a_session_kept_by_an_older_zz_are_not_removed() {
-    let dir = temp_dir("kept-by-older");
-    let mut first = claimed(&dir);
-    first
-        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
-        .unwrap();
-    drop(first);
-    // 前の版の zz: 読めない session.json を移し、版 5 で書く
-    let kept = broken_path(&dir.join(FILE_NAME));
-    std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
-    let older = r#"{"version":5,"tabs":[{"id":"2","text":"older"}]}"#;
-    std::fs::write(dir.join(FILE_NAME), older).unwrap();
-    let (mut next, back) = restore(&dir);
-    assert_eq!(texts(&back), [Ok("older".to_string())]);
-    next.persist(&back).unwrap();
-    std::fs::rename(&kept, dir.join(FILE_NAME)).unwrap();
-    let again = read_back(&dir);
-    assert_eq!(texts(&again), [Ok("precious".to_string())]);
-    drop(next);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 書き出しのたびに `session.json` は 1 つの持ち分の本文だけを指し、指す本文はどれもある
 #[test]
 fn the_index_names_only_existing_texts_after_each_write() {
@@ -1184,61 +1045,6 @@ fn what_is_kept_aside_is_not_cleaned_up_right_away() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-thread_local! {
-    /// [`record_kept_index_read`] で `session.json.broken` を読んだ回数
-    static KEPT_INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// 読んだ回数を [`KEPT_INDEX_READS`] に数えてから読む
-fn record_kept_index_read(path: &Path) -> std::io::Result<Vec<u8>> {
-    KEPT_INDEX_READS.set(KEPT_INDEX_READS.get() + 1);
-    std::fs::read(path)
-}
-
-/// 移して残した `session.json.broken` は、変わっていなければ書き出しのたびに読み直さない（指す本文は覚えておく）。
-/// 置き換わったら読み直し、なくなったら読まない
-#[test]
-fn a_kept_index_is_read_again_only_when_it_changes() {
-    let dir = temp_dir("kept-index-reads");
-    let mut first = claimed(&dir);
-    first
-        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
-        .unwrap();
-    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
-    drop(first);
-    let kept = broken_path(&dir.join(FILE_NAME));
-    std::fs::rename(dir.join(FILE_NAME), &kept).unwrap();
-    let mut store = claimed(&dir);
-    store.fs.read_kept_index = record_kept_index_read;
-    KEPT_INDEX_READS.set(0);
-    let mut generation = 0;
-    let mut persist = |store: &mut Store| {
-        generation += 1;
-        store
-            .persist(&session(vec![untitled(2, live("x", 2, generation))]))
-            .unwrap();
-    };
-    for _ in 0..3 {
-        persist(&mut store);
-    }
-    assert_eq!(KEPT_INDEX_READS.get(), 1);
-    assert!(precious.exists(), "覚えておいた名前の本文は消さない");
-    // 別の中身に置き換わった（何も指さない）: 読み直し、指さなくなった本文を消す
-    let replacement = dir.join("replacement");
-    std::fs::write(&replacement, r#"{"version":6,"tabs":[]}"#).unwrap();
-    std::fs::rename(&replacement, &kept).unwrap();
-    persist(&mut store);
-    assert_eq!(KEPT_INDEX_READS.get(), 2);
-    assert!(!precious.exists());
-    persist(&mut store);
-    assert_eq!(KEPT_INDEX_READS.get(), 2);
-    // なくなった
-    std::fs::remove_file(&kept).unwrap();
-    persist(&mut store);
-    assert_eq!(KEPT_INDEX_READS.get(), 2);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 戻せなかった本文は、前の起動の持ち分のものも（戻したタブは、前の起動の持ち分の本文を指す）、自分の持ち分の
 /// ものも、写さずに `session.broken/<持ち分>/` へ移す（持ち主は 1 つなので、ほかに使っている zz はいない）
 #[test]
@@ -1273,32 +1079,6 @@ fn a_damaged_text_of_a_previous_run_is_moved_aside() {
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "two");
     assert!(!dir.join(TEXT_FOLDER).join(&own).exists());
     drop(ours);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 前の版の zz が動いている持ち分（`lock` をつかめない）の本文は、壊れていても移さずに断る（その zz の
-/// `session.json` がまだ指しているかもしれない。本文はそのまま残る）。その zz が終われば移す
-#[test]
-fn a_damaged_text_of_an_older_running_zz_is_not_moved() {
-    let dir = temp_dir("older-damaged");
-    let older = dir.join(TEXT_FOLDER).join("older");
-    std::fs::create_dir_all(&older).unwrap();
-    std::fs::write(older.join("1-1.txt"), "older").unwrap();
-    let lock = File::create(older.join(LOCK)).unwrap();
-    lock.try_lock().unwrap();
-    let store = claimed(&dir);
-    assert!(store.keep_text_aside(&older.join("1-1.txt")).is_err());
-    assert_eq!(
-        std::fs::read_to_string(older.join("1-1.txt")).unwrap(),
-        "older"
-    );
-    assert!(!dir.join(BROKEN_FOLDER).join("older").exists());
-    // 前の版の zz が終わった
-    drop(lock);
-    let kept = store.keep_text_aside(&older.join("1-1.txt")).unwrap();
-    assert_eq!(std::fs::read_to_string(kept).unwrap(), "older");
-    assert!(!older.join("1-1.txt").exists());
-    drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1394,40 +1174,6 @@ fn texts_are_kept_aside_when_the_index_cannot_be_read() {
         std::fs::read_to_string(dir.join(BROKEN_FOLDER).join(&name)).unwrap(),
         "precious"
     );
-    drop(next);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 移して残した `session.json.broken` があるのに読めなければ、どの本文を指すか分からないので、その書き出しでは
-/// 前の起動の持ち分の本文を消さない（自分の持ち分は消す）。読めるようになったら、また片付ける
-#[test]
-fn texts_are_not_removed_while_a_kept_index_cannot_be_read() {
-    let dir = temp_dir("unreadable-kept-index");
-    let mut finished = claimed(&dir);
-    finished
-        .persist(&session(vec![untitled(1, live("precious", 1, 0))]))
-        .unwrap();
-    let precious = dir.join(TEXT_FOLDER).join(&named_texts(&dir)[0]);
-    // session.json.broken が指さないもの
-    let stray = precious.with_file_name("9-1.txt");
-    std::fs::write(&stray, "stray").unwrap();
-    drop(finished);
-    std::fs::rename(dir.join(FILE_NAME), broken_path(&dir.join(FILE_NAME))).unwrap();
-    let mut next = claimed(&dir);
-    next.fs.read_kept_index = |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-    next.persist(&session(vec![untitled(2, live("new", 2, 0))]))
-        .unwrap();
-    next.persist(&session(vec![untitled(2, live("newer", 2, 1))]))
-        .unwrap();
-    assert!(precious.exists());
-    assert!(stray.exists());
-    assert_eq!(text_files(&dir).len(), 3, "{:?}", text_files(&dir));
-    next.fs.read_kept_index = |path| std::fs::read(path);
-    next.persist(&session(vec![untitled(2, live("newest", 2, 2))]))
-        .unwrap();
-    assert!(precious.exists(), "session.json.broken が指す");
-    assert!(!stray.exists());
-    assert_eq!(text_files(&dir).len(), 2, "{:?}", text_files(&dir));
     drop(next);
     std::fs::remove_dir_all(dir).unwrap();
 }

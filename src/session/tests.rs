@@ -678,17 +678,15 @@ fn unknown_names_fall_back_to_default() {
     assert_eq!(back.snapshot.line_endings.line, LineEnding::Lf);
 }
 
-/// 版が読めるもの（今の版と版 5）と違う・版がない `session.json` は読めない
+/// 版が今の版と違う（前の版 5 も）・版がない `session.json` は読めない
 #[test]
 fn a_session_of_another_version_is_unreadable() {
     let languages = Languages::builtin();
     let folder = Path::new("/data/zz/session");
     let json = |version: &str| format!(r#"{{{version}"selected":null,"tabs":[]}}"#);
-    for readable in [VERSION, INLINE_TEXT_VERSION] {
-        let same = json(&format!(r#""version":{readable},"#));
-        assert!(read_json(same.as_bytes(), folder, &languages).is_ok());
-    }
-    for other in [INLINE_TEXT_VERSION - 1, VERSION + 1, 0] {
+    let same = json(&format!(r#""version":{VERSION},"#));
+    assert!(read_json(same.as_bytes(), folder, &languages).is_ok());
+    for other in [VERSION - 1, VERSION + 1, 0] {
         let json = json(&format!(r#""version":{other},"#));
         let error = read_json(json.as_bytes(), folder, &languages).unwrap_err();
         assert!(
