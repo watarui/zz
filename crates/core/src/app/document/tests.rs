@@ -3969,7 +3969,7 @@ fn only_vim_gets_back_the_final_newline_until_the_saved_text_comes_back() {
 
 /// 読み取り専用のタブ（`:w!` で書く）とプレビューの間は足さない（本文を変えずに、テキストのまま書く）
 #[test]
-fn no_final_newline_is_added_while_edits_are_guarded() {
+fn no_final_newline_is_added_while_edits_are_blocked() {
     let mut document = opened();
     let add = adding_final_newline();
     document.handle(DocumentEvent::ToggleReadOnly, &add);

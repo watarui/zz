@@ -301,8 +301,8 @@ fn temporaries_of_other_processes_are_removed() {
 
 /// 守りなしの持ち主（錠を使えない）は、ほかの zz も書いているかもしれないので、一時ファイルを消さない
 #[test]
-fn an_unguarded_owner_keeps_the_temporaries() {
-    let dir = temp_dir("temporaries-unguarded");
+fn an_unlocked_owner_keeps_the_temporaries() {
+    let dir = temp_dir("temporaries-unlocked");
     let other = temporary(&dir, other_pid(), 0);
     let permit = Permit::new(&dir, Temporaries::Keep);
     assert_eq!(clean_up(&permit, SystemTime::now()), 0);

@@ -269,6 +269,10 @@ const RETIRED: &[(&str, &str)] = &[
     // 機微なタブがある間のログの切り替え
     ("guard_logs", "switch_logs"),
     ("sensitive_guard", "logs_switched"),
+    // 裸の `guard` も使わない（意味ごとの名前は上の行。保存や編集を止めるのは `block`、錠を使えない持ち主は `unlocked`）
+    ("guard", "block"),
+    ("guarded", "blocked"),
+    ("unguarded", "unlocked"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前

@@ -348,7 +348,7 @@ fn the_handled_line_of_a_large_reading_is_cut_at_the_limit(cx: &mut TestAppConte
 
 /// 設定ファイルのタブも同じく止める（ほかのエディタで書き換えた設定を、古い中身で上書きしない）
 #[gpui_kit::test]
-fn the_settings_file_is_guarded_the_same_way(cx: &mut TestAppContext) {
+fn the_settings_file_blocks_saves_the_same_way(cx: &mut TestAppContext) {
     const PATH: &str = "/home/u/.config/zz/config.toml";
     let host =
         Arc::new(MemoryHost::default().with_config_file(PATH, "[theme]\npreset = \"one\"\n"));

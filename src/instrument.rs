@@ -50,7 +50,7 @@ thread_local! {
 /// ロックを取る。記録の途中で落ちたスレッドがあっても、集計は続ける
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
-        Ok(guard) => guard,
+        Ok(locked) => locked,
         Err(poisoned) => poisoned.into_inner(),
     }
 }

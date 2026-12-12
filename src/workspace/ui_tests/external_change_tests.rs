@@ -164,7 +164,7 @@ fn write_all_skips_files_changed_elsewhere(cx: &mut TestAppContext) {
 
 /// セッションから戻したタブは、戻したときの印と比べる（戻したあとにほかで書き換えられたら止める）
 #[gpui_kit::test]
-fn a_restored_tab_is_guarded_from_when_it_was_restored(cx: &mut TestAppContext) {
+fn a_restored_tab_blocks_saves_from_when_it_was_restored(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(
         cx,
@@ -195,7 +195,7 @@ fn unsaved_tab_not_selected(host: &MemoryHost) -> Session {
 /// 保存していない変更を残して戻したタブは、選ぶ前（画面を作る前）にほかで書き換えられても、セッションに残した印と
 /// 比べて止める（選んだときのファイルを、読んだものとみなさない）
 #[gpui_kit::test]
-fn a_restored_tab_with_unsaved_changes_is_guarded_before_it_is_selected(cx: &mut TestAppContext) {
+fn a_restored_tab_with_unsaved_changes_blocks_saves_before_it_is_selected(cx: &mut TestAppContext) {
     let host = host();
     let (workspace, cx) = open_with(cx, &host, Some(unsaved_tab_not_selected(&host)), with_vim());
     host.write_file("/w/a.txt", "from vim\n");
