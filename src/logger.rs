@@ -233,15 +233,16 @@ pub fn set_sensitive_open(open: bool) {
     apply(LEVELS.switch_sensitive(open));
 }
 
-/// 機微なタブが開いているか（[`set_sensitive_open`]）
+/// 機微なタブが開いているか（[`set_sensitive_open`]）。OS の通知に知らせの文を出すかにも使う
+/// （`document_view::notices`）
 #[cfg(not(test))]
-fn sensitive_open() -> bool {
+pub(crate) fn sensitive_open() -> bool {
     LEVELS.sensitive_open.load(Ordering::Relaxed)
 }
 
 /// 機微なタブが開いているか（テストは、このスレッドで [`set_sensitive_open`] に渡したもの）
 #[cfg(test)]
-fn sensitive_open() -> bool {
+pub(crate) fn sensitive_open() -> bool {
     SENSITIVE_OPEN_HERE.get()
 }
 

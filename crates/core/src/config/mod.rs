@@ -213,6 +213,8 @@ pub struct WindowConfig {
     /// ステータスバーにファイルのアクセス権（`644` など。押すと変えるメニュー）を出す（既定は出さない。
     /// パレットの Change Permissions はいつも使える）
     pub status_bar_permissions: bool,
+    /// エラーの知らせを OS の通知にも出す（既定は出さない。ステータスバーにはいつも出す。[`crate::app::os_notice`]）
+    pub os_notifications: bool,
 }
 
 /// 文字の描き方（`window.text_rendering`）。字の縁を灰色の濃淡でぼかすか、画素の赤・緑・青を別々に使って

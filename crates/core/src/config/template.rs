@@ -23,6 +23,7 @@ pub const TEMPLATE: &str = r##"# zz settings. Changes apply as soon as the file 
 command_bar = false              # Always show the command palette input below the tab bar
 tab_style = "full"               # Names of the tabs that are not selected: "full" / "flexible" (shortened to about 16 columns) / "minimal" (about 8). Every tab, the selected one too, shows up to 40 columns
 status_bar_permissions = false   # Show the file permissions (644 and so on; click to change them) in the status bar
+os_notifications = false         # Also show error messages as OS notifications (the status bar shows them too)
 text_rendering = "auto"          # How text edges are smoothed: "auto" (the OS default) / "grayscale" / "subpixel" (uses the red, green and blue of each pixel)
 
 [palette]

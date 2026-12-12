@@ -872,6 +872,7 @@ impl Render for DocumentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::instrument::span("document.render");
         self.schedule_notice_clear(cx);
+        self.send_os_notices(cx);
         let find_bar = self.find.render(cx);
         let filter_bar = self.render_filter_bar(cx);
         let sort_bar = self.render_sort_bar(cx);

@@ -63,6 +63,7 @@ const WORDS: &[&str] = &[
     "cx.prompt",
     "set_menus",
     "show_system_notification",
+    "notify_os",
     "start_drag",
     "add_recent_document",
     "set_window_title",
@@ -510,10 +511,22 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
         "動いている zz の受け口（データフォルダの決まった名前のソケット）。受けた頼みには決まった返事だけを返す",
     ),
     (
+        "document_view/notices.rs",
+        "notify_os",
+        1,
+        "エラーの知らせを OS の通知にも出す（設定の window.os_notifications が ON のときだけ）。OS の通知の一覧に残るので、機微なタブ（このタブか、ほかのタブ）が開いている間は、知らせの文の代わりに決まった文を出す（Core の app::os_notice が決める）",
+    ),
+    (
+        "host.rs",
+        "notify_os",
+        2,
+        "OS の通知の口の宣言と、本物の環境の中身（渡されたものを OS に渡すだけ。何を渡すかは呼ぶ所で決める）",
+    ),
+    (
         "host.rs",
         "show_system_notification",
         1,
-        "OS の通知（Host::notify_os）。今は呼ぶ側がない（テストだけ）。呼ぶ側を作るときに、機微なタブの名前と本文を渡さないかを決める（OS の通知の一覧に残るため）",
+        "OS の通知（Host::notify_os）。呼ぶのはエラーの知らせ（document_view/notices.rs）だけで、機微なタブが開いている間は決まった文だけを渡す",
     ),
     (
         "logger.rs",

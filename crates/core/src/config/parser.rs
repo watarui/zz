@@ -100,6 +100,12 @@ pub fn parse(text: &str) -> Result<ParseOutcome, ConfigError> {
         );
         r.field(
             t,
+            "window.os_notifications",
+            &mut window.os_notifications,
+            boolean,
+        );
+        r.field(
+            t,
             "window.text_rendering",
             &mut window.text_rendering,
             choice,

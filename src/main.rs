@@ -217,6 +217,8 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
     });
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        // OS の通知（設定の `window.os_notifications`）に出すアプリの名前。GPUI は、通知を出す前に渡すことを求める
+        cx.set_app_identity("zz", "zz");
         highlight::register_grammars();
         // 確かめの問いは、どちらの OS でも zz のコンポーネントで出す（キーと見た目を OS・言語でそろえる）
         prompt::install(cx);

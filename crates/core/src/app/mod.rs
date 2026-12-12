@@ -16,6 +16,7 @@ pub mod fuzzy;
 pub mod go_to_file;
 pub mod key_ledger;
 pub mod open_queue;
+pub mod os_notice;
 pub mod preview;
 pub mod recent_commands;
 pub mod recent_files;

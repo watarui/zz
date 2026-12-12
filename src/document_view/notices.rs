@@ -15,13 +15,21 @@
 //! notice.shown kind=error shape="PatternNotFound(<8 bytes>)"
 //! notice.shown kind=error text="E486: Pattern not found: foo"      （trace）
 //! ```
+//!
+//! 設定の `window.os_notifications` が ON なら、エラーの知らせを OS の通知にも出す（[`Host::notify_os`]）。出すか・
+//! 続く同じ文をまとめるか・機微なタブが開いていて文を伏せるかは Core の [`OsNotices`] が決める。まとめるための記録は
+//! アプリに 1 つ（[`OsNoticeGate`]。OS の通知はウインドウとタブにかかわらず 1 か所に出るので）。知らせを出す箇所が
+//! 多いので、消すタイマーと同じく描くときに出す（ステータスバーに出るのと同じ時）。
+//!
+//! [`Host::notify_os`]: crate::host::Host::notify_os
 
 use std::borrow::Cow;
 use std::fmt;
 
-use gpui_kit::{Context, Task};
+use gpui_kit::{Context, Global, Task};
 use zz_core::app::document::DocumentNotice;
 use zz_core::app::find::FindNotice;
+use zz_core::app::os_notice::{OsNotices, OsNotification, SensitiveTabs, TITLE, WITHHELD};
 pub(super) use zz_core::app::status_notice::Severity;
 use zz_core::app::status_notice::{StatusNotices, TimerPlan};
 use zz_core::i18n::{Message, UiLanguage, translate};
@@ -254,10 +262,31 @@ pub(super) struct Notices {
     board: StatusNotices,
     /// 知らせを消すタイマー（捨てると止まる）
     timer: Option<Task<()>>,
+    /// 出したが、まだ OS の通知に出すかを決めていない知らせ（出した順。描くときに決める）
+    unsent: Vec<Unsent>,
 }
 
+/// OS の通知に出すかを、まだ決めていない知らせ
+struct Unsent {
+    text: String,
+    severity: Severity,
+    /// 出したときに、機微なタブが開いていたか
+    sensitive: SensitiveTabs,
+}
+
+/// OS の通知に出したもの（アプリに 1 つ。続く同じ文をまとめるため）
+#[derive(Default)]
+struct OsNoticeGate(OsNotices);
+
+impl Global for OsNoticeGate {}
+
 impl Notices {
-    fn show(&mut self, text: String, severity: Severity) {
+    fn show(&mut self, text: String, severity: Severity, sensitive: SensitiveTabs) {
+        self.unsent.push(Unsent {
+            text: text.clone(),
+            severity,
+            sensitive,
+        });
         self.board.show(text, severity);
     }
 
@@ -314,7 +343,14 @@ impl DocumentView {
             shown.kind(),
             crate::logger::value(shown.text())
         );
-        self.notices.show(shown.text, shown.severity);
+        // 機微なタブが開いているかは、このタブと、ほかのタブ（ログの切り替えと同じ印。ほかのタブの名前が文に入る
+        // ことがある）から決める
+        let sensitive = if self.is_sensitive() || crate::logger::sensitive_open() {
+            SensitiveTabs::Open
+        } else {
+            SensitiveTabs::Closed
+        };
+        self.notices.show(shown.text, shown.severity, sensitive);
     }
 
     /// 編集を止めた（読み取り専用のタブ・プレビューの間）と知らせる
@@ -336,6 +372,30 @@ impl DocumentView {
     /// 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
     pub(super) fn schedule_notice_clear(&mut self, cx: &mut Context<Self>) {
         self.notices.schedule_clear(cx);
+    }
+
+    /// 前に描いてから出した知らせを、Core が決めたとおりに OS の通知にも出す（描くときに呼ぶ）
+    pub(super) fn send_os_notices(&mut self, cx: &mut Context<Self>) {
+        if self.notices.unsent.is_empty() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        for unsent in std::mem::take(&mut self.notices.unsent) {
+            let posted = cx.default_global::<OsNoticeGate>().0.noticed(
+                &self.config,
+                unsent.severity,
+                &unsent.text,
+                unsent.sensitive,
+                now,
+            );
+            let (body, withheld) = match posted {
+                None => continue,
+                Some(OsNotification::Notice(text)) => (text.into_inner(), false),
+                Some(OsNotification::Withheld) => (crate::i18n::t(WITHHELD).to_string(), true),
+            };
+            log::debug!("notice.os_notified withheld={withheld}");
+            self.host.notify_os(TITLE, &body, cx);
+        }
     }
 }
 

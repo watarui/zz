@@ -244,6 +244,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "元に戻す・やり直すで戻った空の最後の行は 1 行: `abc` で `]<Space>u<C-r>j` は 2 行目へ動く",
     ),
     (
+        "An error message is in the status bar (not shown here while a sensitive tab is open)",
+        "ステータスバーにエラーの通知メッセージがあります（機微なタブが開いている間は、ここに文を出しません）",
+    ),
+    (
         "An undo that changes nothing looks as if it did not work. The undo history keeps only the changes to the text",
         "何も変えない `u` は、効かなかったように見える。元に戻す履歴は、テキストの変更だけを覚える",
     ),

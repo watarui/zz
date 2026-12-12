@@ -103,13 +103,6 @@ pub trait Host: Send + Sync {
 
     /// OS の通知（通知センター）に `title` と `body` を出す。前に出したものがまだあれば置き換える（置き換えられる
     /// OS で）。出せない OS・利用者が通知を許していないときは何もしない
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "通知を出す機能のための口だけを先に作った。呼ぶ側はまだない（テストは使う）"
-        )
-    )]
     fn notify_os(&self, title: &str, body: &str, cx: &App);
 
     /// 設定ファイルを読む（ないときはデフォルト値）
@@ -347,7 +340,7 @@ impl Host for Disk {
 
     /// GPUI の OS の通知（Linux は freedesktop の通知、macOS は通知センター）に渡す。印はいつも同じにして、
     /// zz の通知を 1 つずつしか残さない。GPUI は、起動のはじめにアプリの名前（`App::set_app_identity`）を
-    /// 渡しておくことを求める。呼ぶ側を作るときに、起動で渡す
+    /// 渡しておくことを求める（`main` で渡す）
     fn notify_os(&self, title: &str, body: &str, cx: &App) {
         cx.show_system_notification(gpui_kit::SystemNotification {
             tag: "zz".into(),
