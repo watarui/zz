@@ -269,7 +269,8 @@ const RETIRED: &[(&str, &str)] = &[
     // 機微なタブがある間のログの切り替え
     ("guard_logs", "switch_logs"),
     ("sensitive_guard", "logs_switched"),
-    // 裸の `guard` も使わない（意味ごとの名前は上の行。保存や編集を止めるのは `block`、錠を使えない持ち主は `unlocked`）
+    // 裸の `guard` も使わない（意味ごとの名前は上の行。保存や編集を止めるのは `block`、錠を使えない持ち主は
+    // `unlocked`）
     ("guard", "block"),
     ("guarded", "blocked"),
     ("unguarded", "unlocked"),
@@ -282,6 +283,12 @@ const RETIRED: &[(&str, &str)] = &[
     ("unsettled_jump", "previous_context"),
     // ラベルジャンプの候補（ジャンプリストの「ジャンプ」と分ける）
     ("jump_targets", "label_jump_targets"),
+    // 前に改名した型と列挙子（`Prefix` → `Continuation` は、用語の表の照合のツールが別の意味で `Prefix` を
+    // 使うので入れない）
+    ("FindStop", "CharFindStop"),
+    ("Platform", "Primary"),
+    ("Prompt", "CommandLineKind"),
+    ("Title", "TabName"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前
