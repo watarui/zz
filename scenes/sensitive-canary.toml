@@ -123,7 +123,7 @@ ZZSECRET notes changed by another app
 log = "file.opened name=<sensitive>"
 
 [[step]]
-log = "document.sensitive_guard on=true"
+log = "document.logs_switched on=true"
 
 # タブの隅の印: 1 番目（draft.txt）と 2 番目（機微）に保存していない変更を作る
 [[step]]
@@ -240,7 +240,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 
 # 機微なタブがない間に、無題のタブに目印を打ち、機微な名前で保存すると、機微なタブになる（保存した Event の行に
 # 名前を出さないよう、書く前に切り替える）。無題のタブの保存先の基準はホームフォルダ
@@ -299,7 +299,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 count = 2
 
 # 固定長のレコードの機微なファイルを 1 番目の隣に開く（確かめて、長さの合わない行を数える）。1 行目の終わりの字を
@@ -391,7 +391,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 count = 3
 
 # 文法が Markdown の機微なファイルを開いてプレビューにする。本文の未対応のインライン HTML は、描く依存の crate が
@@ -419,7 +419,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 count = 4
 
 # 入力の記録:機微でないタブで始めて目印を探す（打ったキーが記録に入る）。入力が途切れて途中の場面を書き直した
@@ -455,7 +455,7 @@ no_log = "recording.saved"
 
 # 機微なタブに目印を打ち、保存しないまま残す（セッションの書き出しを待つ）
 [[step]]
-log = "document.sensitive_guard on=true"
+log = "document.logs_switched on=true"
 
 [[step]]
 keys = "GoZZSECRET unsaved<Esc>"

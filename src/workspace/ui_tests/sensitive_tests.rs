@@ -398,10 +398,10 @@ fn a_definition_made_sensitive_on_reload_reaches_tabs_not_shown_yet(cx: &mut Tes
     assert_eq!(host.recent(), recent);
     crate::languages::keep_for_tests(definition(name, extension, true));
     host.write_config("");
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     super::reload_settings(cx);
     assert!(!is_deferred(&workspace, cx, 2));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1, 3]);
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
@@ -441,7 +441,7 @@ fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAp
     assert_eq!(host.recent(), [path.clone(), closed, kept.clone()]);
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).1, std::slice::from_ref(&path));
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     crate::languages::keep_for_tests(
         LanguageDefinition::parse(&format!(
             "name = \"Sample Linked Vault\"\npaths = [\"{folder}/*\"]\nsensitive = true\n"
@@ -451,7 +451,7 @@ fn a_definition_matching_only_through_a_link_reaches_an_open_tab(cx: &mut TestAp
     host.write_config("");
     super::reload_settings(cx);
     // 開いているタブは機微になり（ログの切り替えが入る）、開いているパスも閉じたパスも一覧から消える
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     assert_eq!(host.recent(), [kept]);
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).1, Vec::<PathBuf>::new());
@@ -587,16 +587,16 @@ fn quitting_does_not_ask_when_sensitive_tabs_are_saved(cx: &mut TestAppContext) 
     assert!(!cx.has_pending_prompt());
 }
 
-/// ログの切り替えが入っているか（[`Workspace::sensitive_guard`]。テストではログの細かさは変えない）
-fn guard(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    workspace.read_with(cx, |workspace, _| workspace.sensitive_guard)
+/// ログの切り替えが入っているか（[`Workspace::logs_switched`]。テストではログの細かさは変えない）
+fn logs_switched(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.logs_switched)
 }
 
 /// 切り替えが変わったときの行（`on=` の値の並び）
-fn guard_lines(lines: &[LogLine]) -> Vec<&str> {
+fn logs_switched_lines(lines: &[LogLine]) -> Vec<&str> {
     lines
         .iter()
-        .filter_map(|line| line.text.strip_prefix("document.sensitive_guard on="))
+        .filter_map(|line| line.text.strip_prefix("document.logs_switched on="))
         .collect()
 }
 
@@ -645,11 +645,11 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
             "file.open_failed name=<sensitive>"
         ]
     );
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     all.extend(lines);
     let lines = capture_log(|| open_path(&workspace, cx, "/w/ZZSECRETname.zzsecret"));
-    assert!(guard(&workspace, cx));
-    assert_eq!(guard_lines(&lines), ["true"]);
+    assert!(logs_switched(&workspace, cx));
+    assert_eq!(logs_switched_lines(&lines), ["true"]);
     all.extend(lines);
     let lines = capture_log(|| {
         open_arguments(&workspace, cx, &["/w/gone.txt"]);
@@ -662,8 +662,8 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
         act(cx, CloseTab);
     });
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert!(!guard(&workspace, cx));
-    assert_eq!(guard_lines(&lines), ["false"]);
+    assert!(!logs_switched(&workspace, cx));
+    assert_eq!(logs_switched_lines(&lines), ["false"]);
     all.extend(lines);
     let lines = capture_log(|| {
         open_arguments(&workspace, cx, &["/w/gone.txt"]);
@@ -676,7 +676,7 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
 /// ログの切り替えは、機微なタブが 1 つでも開いている間だけ入る（開く・閉じる・言語を選び直す）。比べた片方が
 /// 機微な差分のタブも数える（元のタブを閉じても、差分のタブが開いている間は入ったまま）
 #[gpui_kit::test]
-fn the_guard_follows_open_sensitive_tabs(cx: &mut TestAppContext) {
+fn the_log_switch_follows_open_sensitive_tabs(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(
         MemoryHost::default()
@@ -685,14 +685,14 @@ fn the_guard_follows_open_sensitive_tabs(cx: &mut TestAppContext) {
     );
     let restored = session(vec![untitled(1, "memo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     let lines = capture_log(|| {
         open_path(&workspace, cx, "/w/one.zzsecret");
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         open_path(&workspace, cx, "/w/two.zzsecret");
         act(cx, CloseTab);
         assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         // 機微なタブを比べた差分のタブだけが残っても、入ったまま
         act(cx, SelectTab2);
         set_clipboard(cx, "abc");
@@ -701,18 +701,21 @@ fn the_guard_follows_open_sensitive_tabs(cx: &mut TestAppContext) {
         act(cx, SelectTab2);
         act(cx, CloseTab);
         assert_eq!(tab_ids(&workspace, cx), [1, 4]);
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         act(cx, SelectTab2);
         act(cx, CloseTab);
         assert_eq!(tab_ids(&workspace, cx), [1]);
-        assert!(!guard(&workspace, cx));
+        assert!(!logs_switched(&workspace, cx));
         // 言語を選び直す
         choose(&workspace, cx, &sample_secret());
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         choose(&workspace, cx, &Languages::builtin().plain());
-        assert!(!guard(&workspace, cx));
+        assert!(!logs_switched(&workspace, cx));
     });
-    assert_eq!(guard_lines(&lines), ["true", "false", "true", "false"]);
+    assert_eq!(
+        logs_switched_lines(&lines),
+        ["true", "false", "true", "false"]
+    );
 }
 
 /// 機微なタブ（と、機微なタブを比べた差分のタブ）を選んでいる間、ウインドウの題は `zz` だけ（無題のタブなら
@@ -760,13 +763,13 @@ fn a_diff_of_a_sensitive_file_counts_as_sensitive(cx: &mut TestAppContext) {
     let (workspace, cx) = open_launched(cx, &host, None, without_vim(), Launch::DiffOnly);
     let lines = capture_log(|| {
         open_arguments(&workspace, cx, &["--diff", "/w/a.txt", "/w/b.txt"]);
-        assert!(!guard(&workspace, cx));
+        assert!(!logs_switched(&workspace, cx));
         open_arguments(
             &workspace,
             cx,
             &["--diff", "/w/a.txt", "/w/ZZSECRETc.zzsecret"],
         );
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         render(cx);
         assert_eq!(cx.window_title().as_deref(), Some("zz"));
         open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.txt"]);
@@ -985,7 +988,7 @@ fn saving_to_a_link_to_a_sensitive_file_makes_the_tab_sensitive(cx: &mut TestApp
     });
     assert_eq!(super::selected_path(&workspace, cx), Some(link.clone()));
     assert!(selected_is_sensitive(&workspace, cx));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     keys(cx, "x");
     wait_for_persist(cx);
     let (ids, paths) = session_tabs(&host);
@@ -1011,7 +1014,7 @@ fn saving_a_tab_under_a_sensitive_name_makes_it_sensitive(cx: &mut TestAppContex
         Some(PathBuf::from("/s/b.zzsecret"))
     );
     assert!(selected_is_sensitive(&workspace, cx));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     // 保存していない変更を足しても、本文もパスも書かない
     keys(cx, "x");
     wait_for_persist(cx);
@@ -1057,7 +1060,7 @@ fn a_tab_opened_before_its_sensitive_definition_becomes_sensitive_on_reload(
     super::reload_settings(cx);
     assert!(selected_is_sensitive(&workspace, cx));
     assert!(!is_deferred(&workspace, cx, 2));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1, 3]);
     assert_eq!(host.recent(), [PathBuf::from("/w/a.txt")]);
@@ -1075,7 +1078,7 @@ fn a_restored_tab_whose_path_is_sensitive_is_opened_and_dropped(cx: &mut TestApp
     );
     let (workspace, cx) = open(cx, &host, Some(restored));
     assert!(!is_deferred(&workspace, cx, 2));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1]);
 }
@@ -1100,7 +1103,7 @@ fn a_restored_sensitive_tab_without_text_that_cannot_be_read_is_closed(cx: &mut 
         "{lines:#?}"
     );
     assert_eq!(kept_lines(&lines), 0);
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     wait_for_persist(cx);
     assert_eq!(session_tabs(&host).0, [1]);
     act(cx, Quit);
@@ -1176,7 +1179,7 @@ fn a_missing_sensitive_argument_opens_a_sensitive_new_file_without_logging_its_n
             Vec::<String>::new()
         );
     });
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     assert_not_logged_above_trace(&lines, "ZZSECRET");
 }
 
@@ -1238,7 +1241,7 @@ fn a_change_mark_on_a_sensitive_tab_opens_a_sensitive_diff(cx: &mut TestAppConte
         keys(cx, ":w<enter>");
         act(cx, CloseTab);
         assert_eq!(tab_ids(&workspace, cx), [1, 3]);
-        assert!(guard(&workspace, cx));
+        assert!(logs_switched(&workspace, cx));
         // 差分のタブにも、機微なタブの右下の印（元のタブを閉じたあとも）
         let danger = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).danger);
         let bottom_right: Vec<_> = corner_marks(&workspace, cx)
@@ -1296,7 +1299,7 @@ fn a_tab_that_becomes_sensitive_while_its_diff_is_read_makes_the_diff_sensitive(
         cx,
         &language(definition("Sample Open", "zzopen", false)),
     );
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     let danger = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).danger);
     let bottom_right: Vec<_> = corner_marks(&workspace, cx)
         .iter()
@@ -1321,7 +1324,7 @@ fn a_tab_that_becomes_sensitive_after_its_diff_opened_makes_the_diff_sensitive(
     });
     cx.run_until_parked();
     assert_eq!(tab_ids(&workspace, cx), [1, 2, 3]);
-    assert!(!guard(&workspace, cx));
+    assert!(!logs_switched(&workspace, cx));
     act(cx, SelectTab2);
     choose(&workspace, cx, &sample_secret());
     act(cx, CloseTab);
@@ -1330,7 +1333,7 @@ fn a_tab_that_becomes_sensitive_after_its_diff_opened_makes_the_diff_sensitive(
     assert!(selected_diff(&workspace, cx).is_some());
     render(cx);
     assert_eq!(cx.window_title().as_deref(), Some("zz"));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
     let danger = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).danger);
     let bottom_right: Vec<_> = corner_marks(&workspace, cx)
         .iter()
@@ -1403,7 +1406,7 @@ fn an_open_tab_whose_first_line_matches_a_definition_added_later_becomes_sensiti
     host.write_config("");
     super::reload_settings(cx);
     assert!(selected_is_sensitive(&workspace, cx));
-    assert!(guard(&workspace, cx));
+    assert!(logs_switched(&workspace, cx));
 }
 
 /// ファイルが機微な定義に当たるタブは、言語のメニューで機微でない言語を選んでも替えず、替えられないと知らせる

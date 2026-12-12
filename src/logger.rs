@@ -968,12 +968,12 @@ mod tests {
             reveal: true,
             conceal_names: false,
         };
-        let guarded = Applied {
+        let switched = Applied {
             filter: LevelFilter::Debug,
             reveal: false,
             conceal_names: true,
         };
-        assert_eq!(applied, [plain, guarded, guarded, plain]);
+        assert_eq!(applied, [plain, switched, switched, plain]);
     }
 
     /// 機微なタブが開いている間は、設定が `trace` でも `debug` までしか書かず、利用者の文字を見せない。それより

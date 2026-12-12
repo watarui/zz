@@ -266,6 +266,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("guards_edits", "blocks_edits"),
     // `:w` の `!` なしと、何も押し切らない保存（`Overwrite`・`SaveForce`）
     ("Guarded", "Unforced"),
+    // 機微なタブがある間のログの切り替え
+    ("guard_logs", "switch_logs"),
+    ("sensitive_guard", "logs_switched"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前

@@ -42,7 +42,7 @@ text = """
 """
 
 [[step]]
-log = "document.sensitive_guard on=true"
+log = "document.logs_switched on=true"
 
 [[step]]
 log = "file.opened name=<sensitive>"
@@ -137,7 +137,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 
 [[step]]
 keys = "jj"
@@ -162,7 +162,7 @@ wait_log = "file.saved name=<sensitive>"
 count = 2
 
 [[step]]
-wait_log = "document.sensitive_guard on=true"
+wait_log = "document.logs_switched on=true"
 count = 2
 
 [[step]]
@@ -183,7 +183,7 @@ keys = ":q<CR>"
 after = 500
 
 [[step]]
-wait_log = "document.sensitive_guard on=false"
+wait_log = "document.logs_switched on=false"
 count = 2
 
 # 言語のあるタブ（Markdown）を機微な名前で保存しても、今の言語によらず機微なタブになる。保存していない変更を
@@ -200,7 +200,7 @@ wait_log = "file.saved name=<sensitive>"
 count = 4
 
 [[step]]
-wait_log = "document.sensitive_guard on=true"
+wait_log = "document.logs_switched on=true"
 count = 3
 
 [[step]]

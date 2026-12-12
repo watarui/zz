@@ -288,7 +288,7 @@ pub struct Workspace {
         Vec<gpui_kit::WeakEntity<crate::document_view::DocumentView>>,
     >,
     /// ログの切り替え（[`crate::logger::set_sensitive_open`]）に最後に渡した値。変わったときだけログに書く
-    sensitive_guard: bool,
+    logs_switched: bool,
     /// 書いている保存を書き終えるのを待っている、閉じる依頼（[`close`]）
     closing_after_writing: Vec<close::CloseAfterWriting>,
     /// 機微なタブから写したクリップボードの期限（[`clipboard_expiry`]）
@@ -424,7 +424,7 @@ impl Workspace {
             waiting: handoff::Waiting::default(),
             sensitive_diffs: std::collections::HashSet::new(),
             diff_sources: std::collections::HashMap::new(),
-            sensitive_guard: false,
+            logs_switched: false,
             closing_after_writing: Vec::new(),
             clipboard: clipboard_expiry::ClipboardWatch::default(),
             _lifecycle: Self::lifecycle(window, cx),

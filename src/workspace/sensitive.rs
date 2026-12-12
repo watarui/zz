@@ -8,7 +8,7 @@
 //! 覚える（`compare.rs`）。開いたあとで元のタブが機微になれば（機微な名前で保存した・機微な言語を選んだ）、見直しの
 //! ときに覚える（[`Workspace::diff_sources`]）。元のタブを閉じても、差分のタブが開いている間はログの切り替えが効く。
 //!
-//! ログに書く行: 切り替えが変わったとき `document.sensitive_guard on=true|false`（debug）・戻した機微なタブを
+//! ログに書く行: 切り替えが変わったとき `document.logs_switched on=true|false`（debug）・戻した機微なタブを
 //! 読めなかったとき `session.sensitive_tab_kept reason=unreadable`（本文を持つので残す）か
 //! `session.sensitive_tab_closed reason=unreadable`（本文を持たないので閉じる）（どちらも warn）。
 
@@ -57,7 +57,7 @@ impl Workspace {
     /// 4. 機微なタブのパスを、最近使ったファイルから消す
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_sensitive_diffs(cx);
-        let on = self.guard_logs(cx);
+        let on = self.switch_logs(cx);
         if on {
             self.discard_recording(cx);
         }
@@ -116,12 +116,12 @@ impl Workspace {
         }
     }
 
-    fn guard_logs(&mut self, cx: &App) -> bool {
+    fn switch_logs(&mut self, cx: &App) -> bool {
         let on = self.has_sensitive_tab(cx);
         crate::logger::set_sensitive_open(on);
-        if on != self.sensitive_guard {
-            self.sensitive_guard = on;
-            log::debug!("document.sensitive_guard on={on}");
+        if on != self.logs_switched {
+            self.logs_switched = on;
+            log::debug!("document.logs_switched on={on}");
         }
         on
     }
