@@ -1170,7 +1170,7 @@ impl Workspace {
 
     /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（無題のタブは尋ねないので除く）。
     /// 読み取り専用のタブと、読んだあとにほかで書き換えられたファイルのタブは、`!` がなければ書かずに飛ばし、
-    /// 飛ばしたタブを知らせる（Vim と同じく書かない）。
+    /// 飛ばしたタブを知らせる（Vim と同じく書かない。ログにも 1 つずつ `file.save_skipped` を書く）。
     /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         let force = SaveForce::from(overwrite);
@@ -1178,12 +1178,27 @@ impl Workspace {
         let mut skipped = Vec::new();
         let mut changed = Vec::new();
         for (tab, slot) in self.slots_in_order() {
-            if !slot.has_unsaved_changes(cx) || slot.path(cx).is_none() {
+            if !slot.has_unsaved_changes(cx) {
                 continue;
             }
+            let Some(path) = slot.path(cx) else {
+                continue;
+            };
+            let skip = |reason: &str| {
+                log::debug!(
+                    "file.save_skipped name={} reason={reason}",
+                    crate::logger::file_value(&path)
+                );
+            };
             match slot.judge_save(force, self.host.as_ref(), cx) {
-                SaveVerdict::ReadOnly => skipped.push(slot.title(cx)),
-                SaveVerdict::ChangedElsewhere => changed.push(slot.title(cx)),
+                SaveVerdict::ReadOnly => {
+                    skip("read_only");
+                    skipped.push(slot.title(cx));
+                }
+                SaveVerdict::ChangedElsewhere => {
+                    skip("changed_elsewhere");
+                    changed.push(slot.title(cx));
+                }
                 SaveVerdict::Write | SaveVerdict::WriteOverOtherChanges => writes.push(tab.id),
             }
         }

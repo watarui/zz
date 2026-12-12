@@ -14,8 +14,8 @@ use zz_core::encoding::{DefaultLineEndings, LineEnding, TextEncoding};
 
 use super::{
     act, file, input, notices_shown, open, open_arguments, open_path, open_with, pinned, press,
-    primary, selected, selected_diff, selected_document_text, selected_path, session, tab_ids,
-    untitled, wait_for_persist, with_vim, without_vim,
+    primary, save_skipped_lines, selected, selected_diff, selected_document_text, selected_path,
+    session, tab_ids, untitled, wait_for_persist, with_vim, without_vim,
 };
 use crate::actions::{CloseOtherTabs, SelectLastTab, SelectTab1, SelectTab2};
 use crate::host::memory::MemoryHost;
@@ -527,7 +527,8 @@ fn saving_a_restored_read_only_tab_does_not_overwrite_its_file(cx: &mut TestAppC
     }
 }
 
-/// `:wa` は読み取り専用のタブ（まだ作っていないタブも）を書かずに飛ばし、飛ばしたタブを知らせる。`:wa!` なら書く
+/// `:wa` は読み取り専用のタブ（まだ作っていないタブも）を書かずに飛ばし、飛ばしたタブを知らせる（ログにも 1 つずつ
+/// 書く）。`:wa!` なら書く
 #[gpui_kit::test]
 fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -553,7 +554,14 @@ fn write_all_skips_read_only_tabs_unless_forced(cx: &mut TestAppContext) {
         input(cx, command);
         press(cx, "enter");
     };
-    write_all(cx, "wa");
+    let logged = capture_log(|| write_all(cx, "wa"));
+    assert_eq!(
+        save_skipped_lines(&logged),
+        [
+            "file.save_skipped name=a.txt reason=read_only",
+            "file.save_skipped name=c.txt reason=read_only",
+        ]
+    );
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"b unsaved\n"[..]));
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"a on disk\n"[..]));
     assert_eq!(host.bytes("/w/c.txt").as_deref(), Some(&b"c on disk\n"[..]));

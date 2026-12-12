@@ -14,7 +14,8 @@ use zz_core::app::document::{Changes, KnownDisk};
 
 use super::{
     act, diff_highlights, file, input, last_notice, open_path, open_with, press, primary,
-    selected_diff, selected_document_text, session, untitled, with_vim, without_vim,
+    save_skipped_lines, selected_diff, selected_document_text, session, untitled, with_vim,
+    without_vim,
 };
 use crate::actions::{
     CompareWithSaved, ReloadFile, Save, SaveOverwriting, SelectTab2, ToggleCommandPalette,
@@ -22,6 +23,7 @@ use crate::actions::{
 use crate::host::Host as _;
 use crate::host::memory::MemoryHost;
 use crate::session::Session;
+use crate::test_support::capture_log;
 use crate::workspace::Workspace;
 
 /// Vim を使わないときに止めた知らせ
@@ -130,8 +132,8 @@ fn the_actions_work_without_the_palette(cx: &mut TestAppContext) {
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"xfrom vim\n"[..]));
 }
 
-/// `:wa` は、ほかで書き換えられたファイルのタブを書かずに飛ばし、飛ばしたタブを知らせる（ほかのタブは書く）。
-/// `:wa!` は上書きする
+/// `:wa` は、ほかで書き換えられたファイルのタブを書かずに飛ばし、飛ばしたタブを知らせる（ログにも書く。ほかの
+/// タブは書く）。`:wa!` は上書きする
 #[gpui_kit::test]
 fn write_all_skips_files_changed_elsewhere(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -145,7 +147,11 @@ fn write_all_skips_files_changed_elsewhere(cx: &mut TestAppContext) {
     open_path(&workspace, cx, "/w/b.txt");
     input(cx, "x");
     host.write_file("/w/a.txt", "from vim\n");
-    run_command(cx, "wa");
+    let logged = capture_log(|| run_command(cx, "wa"));
+    assert_eq!(
+        save_skipped_lines(&logged),
+        ["file.save_skipped name=a.txt reason=changed_elsewhere"]
+    );
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
     assert_eq!(

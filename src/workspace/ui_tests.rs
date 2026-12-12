@@ -335,6 +335,15 @@ fn last_notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Opt
     notices_shown(workspace, cx).pop()
 }
 
+/// 捕まえたログのうち、`:wa` が飛ばしたタブの行（書いた順）
+fn save_skipped_lines(logged: &[crate::test_support::LogLine]) -> Vec<&str> {
+    logged
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| text.starts_with("file.save_skipped"))
+        .collect()
+}
+
 /// 無題のタブ（`text` を持つ）
 fn untitled(id: u128, text: &str) -> SessionTab {
     SessionTab {
