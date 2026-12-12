@@ -1,7 +1,8 @@
 //! セッション（タブの並びと無題のタブ）の書き出しと復元。
 //!
 //! 変わってから少し待って `session.json` と本文のファイルに書き出す（[`crate::session`]。本文は変わったタブ
-//! だけ書く）。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
+//! だけ書く）。待つのは、前回の書き出しにかかった時間の 10 倍（最低 0.5 秒。[`persist_delay`]）。大きい本文を
+//! 打ち続けても、書き出しに使う時間が 1 割を超えない。終了するとき・ウインドウを閉じるときにも書き出すので、終了の確認はしない。重なった書き出しは
 //! [`SessionPersister`] が順に通す。
 //!
 //! 復元は 2 段に分ける。[`restore`] は並びだけを戻し（ファイルを読まない）、選ばれたタブを [`open_from_session`] で開く。
@@ -11,7 +12,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context};
 use zz_core::app::document::{Document, Location, Snapshot};
@@ -29,9 +30,15 @@ use crate::document_view::Shown;
 use crate::host::Host;
 use crate::session::{Session, SessionTab};
 
-/// 最初に変わってから書き出すまでの待ち時間。待っている間の変化はまとめて 1 回で書く（続けて変わっていても、
-/// 止まるのを待たずにこの間隔で書く間引き）
+/// 最初に変わってから書き出すまでの、いちばん短い待ち時間。待っている間の変化はまとめて 1 回で書く（続けて
+/// 変わっていても、止まるのを待たずにこの間隔で書く間引き）
 const PERSIST_DELAY: Duration = Duration::from_millis(500);
+
+/// 最初に変わってから書き出すまでの待ち時間: 前回の書き出しにかかった時間の 10 倍（[`PERSIST_DELAY`] より短くは
+/// しない）。小さい本文は書き出しが速いので、[`PERSIST_DELAY`] のまま
+fn persist_delay(last_took: Duration) -> Duration {
+    PERSIST_DELAY.max(last_took.saturating_mul(10))
+}
 
 impl Workspace {
     /// 少し待ってから書き出す（待っている間に変わっても、まとめて 1 回）
@@ -41,8 +48,9 @@ impl Workspace {
         if self.persisting.is_some() || !self.launch.keeps_session() {
             return;
         }
+        let delay = persist_delay(self.session_persister.last_took());
         self.persisting = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PERSIST_DELAY).await;
+            cx.background_executor().timer(delay).await;
             let Ok((session, ticket, host, writer)) = this.update(cx, |this, cx| {
                 // 次の変更で、また予約できるようにする。この処理の `Task` は捨てると取り消されて、
                 // 下の書き出しまでたどり着かない。捨てずに手放す（detach）ので、最後まで走る
@@ -128,6 +136,9 @@ impl Workspace {
 pub(super) struct SessionPersister {
     /// 最後に渡した番号
     issued: AtomicU64,
+    /// 前回の書き出しにかかった時間（マイクロ秒）。次の書き出しまでの待ち時間を決める（[`persist_delay`]）。
+    /// 書いている間も画面のスレッドが待たずに読めるよう、`state` の外に置く
+    last_took_micros: AtomicU64,
     state: Mutex<WriterState>,
 }
 
@@ -173,6 +184,18 @@ impl SessionPersister {
         self.issued.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    /// 前回の書き出しにかかった時間（まだ書いていなければ 0）
+    fn last_took(&self) -> Duration {
+        Duration::from_micros(self.last_took_micros.load(Ordering::Relaxed))
+    }
+
+    /// 前回の書き出しにかかった時間を入れる（テストで、大きい本文の書き出しが遅かったことにする）
+    #[cfg(test)]
+    pub(super) fn set_last_took(&self, took: Duration) {
+        let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        self.last_took_micros.store(micros, Ordering::Relaxed);
+    }
+
     /// `ticket` を取ったときの中身を書き出す。もっと新しい中身をもう書いていれば何もしない。
     /// 返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）
     pub(super) fn write(
@@ -194,10 +217,17 @@ impl SessionPersister {
             return None;
         }
         state.last = ticket;
+        let started = Instant::now();
         let written = {
             let _span = crate::instrument::span(on.span_name());
             host.persist_session(session)
         };
+        // テストでは測った時間を使わない（混んだ機械で止められていた時間まで数えると、続けて書くテストの待ち時間が
+        // 延びて揺れる。書き出しが遅かったことにするテストは `set_last_took` で入れる）
+        if cfg!(not(test)) {
+            let took = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            self.last_took_micros.store(took, Ordering::Relaxed);
+        }
         match written {
             Ok(()) => {
                 state.health = Health::Writing;
@@ -370,6 +400,26 @@ mod tests {
             id: TabId::new(n),
             pin: Pin::Unpinned,
         }
+    }
+
+    /// 書き出しが速ければ（小さい本文）、今までどおり 0.5 秒待つ
+    #[test]
+    fn fast_writes_wait_the_shortest_delay() {
+        assert_eq!(persist_delay(Duration::ZERO), PERSIST_DELAY);
+        assert_eq!(persist_delay(Duration::from_millis(50)), PERSIST_DELAY);
+    }
+
+    /// 書き出しが遅ければ（大きい本文）、かかった時間の 10 倍待つ
+    #[test]
+    fn slow_writes_wait_ten_times_as_long() {
+        assert_eq!(
+            persist_delay(Duration::from_millis(51)),
+            Duration::from_millis(510)
+        );
+        assert_eq!(
+            persist_delay(Duration::from_millis(600)),
+            Duration::from_secs(6)
+        );
     }
 
     /// 無題のタブ（`text` を持つ）

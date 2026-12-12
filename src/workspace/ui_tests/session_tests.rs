@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::DocumentEvent;
@@ -43,6 +44,28 @@ fn session_is_written_shortly_after_tabs_change(cx: &mut TestAppContext) {
         host.sessions().last().and_then(|session| session.selected),
         Some(1)
     );
+}
+
+/// 前回の書き出しが遅かったら（大きい本文）、次の書き出しまで、かかった時間の 10 倍待つ
+#[gpui_kit::test]
+fn session_waits_longer_after_a_slow_write(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    wait_for_persist(cx);
+    let count = host.sessions().len();
+    workspace.read_with(cx, |workspace, _| {
+        workspace
+            .session_persister
+            .set_last_took(Duration::from_secs(1));
+    });
+    act(cx, NewTab);
+    cx.executor().advance_clock(AFTER_PERSIST);
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), count, "0.5 秒では書かない");
+    // 書き出しを予約してから 10 秒（0.6 秒はもう進めた）
+    cx.executor().advance_clock(Duration::from_millis(9_400));
+    cx.run_until_parked();
+    assert_eq!(host.sessions().len(), count + 1, "10 秒たったら書く");
 }
 
 /// 保存していないファイルの本文はセッションに書き出され、そのセッションから戻すと同じ本文で開く
