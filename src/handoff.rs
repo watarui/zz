@@ -80,6 +80,8 @@ pub enum Failure {
     Cut,
     /// 端末から離して起こした zz が、受け口を開かなかった（起動に失敗した。`wait`）
     NotStarted,
+    /// 今のフォルダが消えていて、相対パスを解けない（渡さず、ウインドウも出さない）
+    NoFolder,
 }
 
 impl Failure {
@@ -94,6 +96,7 @@ impl Failure {
             Self::NotStarted => {
                 "the zz started in the background did not answer (run with --foreground to see why)"
             }
+            Self::NoFolder => "the current folder is gone, so relative paths cannot be found",
         }
     }
 }

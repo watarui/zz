@@ -76,23 +76,49 @@ pub enum Refusal {
     Broken,
 }
 
+/// 引数で開くものを、動いている zz に渡すか（[`Handoff::of`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// この頼みを渡す
+    Hand(Handoff),
+    /// 渡さない: 差分（`--diff`）がある（今のまま別のプロセスで比べる）
+    Separate,
+    /// 渡せない: 相対パスがあるのに、渡し役の今のフォルダが分からない（消えた）ので、絶対パスにできない
+    NoFolder,
+}
+
 impl Handoff {
     /// 引数で開くものを、渡す頼みにする。相対パスは `cwd`（渡し役の今のフォルダ）から絶対パスにする
     /// （ファイルには触らない。あるかどうかは受ける側が見る）。`FILE:LINE` は名前に付けたまま渡し、受ける側が
-    /// 引数と同じに候補を選ぶ。差分（`--diff`）が 1 つでもあれば渡さない（`None`。今のまま別のプロセスで比べる）
+    /// 引数と同じに候補を選ぶ。差分（`--diff`）が 1 つでもあれば渡さない（[`Plan::Separate`]）。今のフォルダが
+    /// 分からなければ（`None`）、絶対パスだけなら渡し、相対パスがあれば渡せない（[`Plan::NoFolder`]）
     #[must_use]
-    pub fn of(requests: &[Request], wait: Wait, cwd: &Path) -> Option<Self> {
-        let files = requests
-            .iter()
-            .map(|request| match request {
-                Request::Open { path, place } => Some(HandedFile {
-                    path: cwd.join(path).into(),
-                    place: *place,
-                }),
-                Request::Diff { .. } => None,
+    pub fn of(requests: &[Request], wait: Wait, cwd: Option<&Path>) -> Plan {
+        let mut files = Vec::with_capacity(requests.len());
+        for request in requests {
+            match request {
+                Request::Open { path, place } => files.push((path, *place)),
+                Request::Diff { .. } => return Plan::Separate,
+            }
+        }
+        let files = files
+            .into_iter()
+            .map(|(path, place)| {
+                let path = match cwd {
+                    Some(cwd) => cwd.join(path),
+                    None if path.as_path().is_absolute() => path.as_path().to_path_buf(),
+                    None => return None,
+                };
+                Some(HandedFile {
+                    path: path.into(),
+                    place,
+                })
             })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self { wait, files })
+            .collect::<Option<Vec<_>>>();
+        match files {
+            Some(files) => Plan::Hand(Self { wait, files }),
+            None => Plan::NoFolder,
+        }
     }
 
     /// 受ける側で開くもの（引数と同じ道で開く）
@@ -379,31 +405,66 @@ mod tests {
             open("../b.rs:3", Place::FromName),
             open("/x/c", Place::Line(5)),
         ];
-        let handoff = Handoff::of(&requests, Wait::UntilClosed, Path::new("/w/d"));
+        let handoff = Handoff {
+            wait: Wait::UntilClosed,
+            files: vec![
+                file(b"/w/d/a.txt", Place::FromName),
+                file(b"/w/d/../b.rs:3", Place::FromName),
+                file(b"/x/c", Place::Line(5)),
+            ],
+        };
         assert_eq!(
-            handoff,
-            Some(Handoff {
-                wait: Wait::UntilClosed,
-                files: vec![
-                    file(b"/w/d/a.txt", Place::FromName),
-                    file(b"/w/d/../b.rs:3", Place::FromName),
-                    file(b"/x/c", Place::Line(5)),
-                ],
-            })
+            Handoff::of(&requests, Wait::UntilClosed, Some(Path::new("/w/d"))),
+            Plan::Hand(handoff.clone())
         );
         assert_eq!(
-            handoff.map(|handoff| handoff.requests()),
-            Some(vec![
+            handoff.requests(),
+            vec![
                 open("/w/d/a.txt", Place::FromName),
                 open("/w/d/../b.rs:3", Place::FromName),
                 open("/x/c", Place::Line(5)),
-            ])
+            ]
         );
         // 引数なしは、前に出すだけの頼み
         assert_eq!(
-            Handoff::of(&[], Wait::No, Path::new("/w")),
-            Some(Handoff {
+            Handoff::of(&[], Wait::No, Some(Path::new("/w"))),
+            Plan::Hand(Handoff {
                 wait: Wait::No,
+                files: Vec::new(),
+            })
+        );
+    }
+
+    /// 今のフォルダが分からなくても（消えた）、絶対パスだけなら渡す
+    #[test]
+    fn absolute_paths_are_handed_over_without_a_folder() {
+        let requests = [open("/x/c", Place::Line(5))];
+        assert_eq!(
+            Handoff::of(&requests, Wait::No, None),
+            Plan::Hand(Handoff {
+                wait: Wait::No,
+                files: vec![file(b"/x/c", Place::Line(5))],
+            })
+        );
+    }
+
+    /// 今のフォルダが分からないときに相対パスがあれば、解けないので渡さない
+    #[test]
+    fn relative_paths_without_a_folder_cannot_be_handed_over() {
+        let requests = [
+            open("/x/c", Place::FromName),
+            open("a.txt", Place::FromName),
+        ];
+        assert_eq!(Handoff::of(&requests, Wait::No, None), Plan::NoFolder);
+    }
+
+    /// 今のフォルダが分からなくても、ファイルなし（前に出すだけ）なら渡す
+    #[test]
+    fn no_files_are_handed_over_without_a_folder() {
+        assert_eq!(
+            Handoff::of(&[], Wait::UntilClosed, None),
+            Plan::Hand(Handoff {
+                wait: Wait::UntilClosed,
                 files: Vec::new(),
             })
         );
@@ -418,7 +479,11 @@ mod tests {
                 new: PathBuf::from("n").into(),
             },
         ];
-        assert_eq!(Handoff::of(&requests, Wait::No, Path::new("/w")), None);
+        assert_eq!(
+            Handoff::of(&requests, Wait::No, Some(Path::new("/w"))),
+            Plan::Separate
+        );
+        assert_eq!(Handoff::of(&requests, Wait::No, None), Plan::Separate);
     }
 
     #[test]

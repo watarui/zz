@@ -77,7 +77,7 @@ use smol::channel::Receiver;
 
 use zz_core::app::setup::{self, SetupOrigin};
 use zz_core::app::state_file::{SetupMark, StateFile};
-use zz_core::cli::handoff::Handoff;
+use zz_core::cli::handoff::{Handoff, Plan};
 use zz_core::cli::{self, Invocation, Launch, Request, Run};
 use zz_core::config::{ConfigEnum, SettingChoices};
 use zz_core::i18n::UiLanguage;
@@ -144,7 +144,10 @@ fn print_keys(language: Option<UiLanguage>) {
 /// 今までどおり別のプロセスで比べる（渡さず、受け口も開かず、端末からも離さない）。
 ///
 /// Linux の端末から起動したときは、端末から離れた zz を元の引数 `arguments` で起こし直して、プロンプトを返す
-/// （`--foreground` なら離さない）
+/// （`--foreground` なら離さない）。
+///
+/// 今のフォルダが消えていて、引数の相対パスを解けなければ、わけを端末に書いて終了コード 1 で終わる（渡さず、
+/// ウインドウも出さない）。絶対パスだけなら、今までどおり渡すか、自分がウインドウを出す
 fn start(
     Run {
         requests,
@@ -154,12 +157,19 @@ fn start(
     arguments: &[OsString],
 ) -> ExitCode {
     let (sender, arrivals) = smol::channel::unbounded::<Arrival>();
-    let handed = (Launch::of(&requests) == Launch::Normal)
-        .then(paths::runtime_dir)
-        .flatten()
-        .zip(std::env::current_dir().ok())
-        .and_then(|(dir, cwd)| Some((Handoff::of(&requests, wait, &cwd)?, dir)));
-    let Some((handoff, dir)) = handed else {
+    let plan = match Launch::of(&requests) {
+        Launch::Normal => Handoff::of(&requests, wait, std::env::current_dir().ok().as_deref()),
+        Launch::DiffOnly | Launch::SessionHeld => Plan::Separate,
+    };
+    // 今のフォルダが消えていて相対パスを解けなければ、渡さず、ウインドウも出さずに終わる
+    let handoff = match plan {
+        Plan::Hand(handoff) => Some(handoff),
+        Plan::NoFolder => {
+            return handoff::finish(handoff::Given::Failed(handoff::Failure::NoFolder));
+        }
+        Plan::Separate => None,
+    };
+    let Some((handoff, dir)) = handoff.zip(paths::runtime_dir()) else {
         drop(sender);
         run(requests, Listening::Skipped, arrivals);
         return ExitCode::SUCCESS;
