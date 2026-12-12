@@ -104,26 +104,37 @@ fn add_kept_for_tests(
 /// 言語に当たればそちらにする（[`crate::paths::resolved`]。ファイルを開く・読み直すとき、設定を読み直して
 /// 開いているタブを引き直すときに呼ぶ。機微な定義がなければ解かない）
 pub fn detect(path: &Path, text: &str) -> Language {
-    with_link_resolved(path, |languages, path| languages.detect(path, text))
+    with_link_resolved(&current(), path, |languages, path| {
+        languages.detect(path, text)
+    })
 }
 
 /// パスだけから言語を決め、機微でない言語になれば、シンボリックリンクを解いたパスでも当てる（[`detect`] と同じ
 /// 解き方）。中身を読んでいないときに呼ぶ: 保存するとき（機微なファイルを指すリンクへ保存したタブも機微にし、
 /// 書く前にログを切り替える）と、セッションから戻したタブ・定義を読み直したタブの引き直し
 pub fn detect_path_resolving(path: &Path) -> Language {
-    with_link_resolved(path, Languages::detect_path)
+    detect_path_resolving_in(&current(), path)
+}
+
+/// [`detect_path_resolving`] と同じ解き方で、渡された言語の一覧から決める（定義を読み直して、新しい一覧で
+/// まだ画面を作っていないタブを引き直すとき。名前の引き直しと機微の判定が、同じ一覧を見る）
+pub fn detect_path_resolving_in(languages: &Languages, path: &Path) -> Language {
+    with_link_resolved(languages, path, Languages::detect_path)
 }
 
 /// `detect` で言語を決め、機微でなければ、シンボリックリンクを解いたパスでも決めて、機微ならそちらにする
 /// （機微な定義がなければ解かない。解けなければ字面のまま。[`crate::paths::resolved`]）
-fn with_link_resolved(path: &Path, detect: impl Fn(&Languages, &str) -> Language) -> Language {
-    let languages = current();
-    let found = detect(&languages, &detection_text(path));
+fn with_link_resolved(
+    languages: &Languages,
+    path: &Path,
+    detect: impl Fn(&Languages, &str) -> Language,
+) -> Language {
+    let found = detect(languages, &detection_text(path));
     if found.is_sensitive() || !languages.all().iter().any(Language::is_sensitive) {
         return found;
     }
     crate::paths::resolved(path)
-        .map(|real| detect(&languages, &real))
+        .map(|real| detect(languages, &real))
         .filter(Language::is_sensitive)
         .unwrap_or(found)
 }

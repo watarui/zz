@@ -86,7 +86,7 @@ impl Deferred {
     /// 戻したタブ 1 つ（タイトルは本文の先頭だけで決める）。パスが機微な定義に当たれば、残しておいた言語によらず
     /// その言語にする（[`prefer_sensitive`]。前の起動では定義を読めなかったタブも、見直しで開いてセッションから外す）
     pub(super) fn new(mut session_tab: SessionTab) -> Self {
-        prefer_sensitive(&mut session_tab);
+        prefer_sensitive(&mut session_tab, &crate::languages::current());
         let head = session_tab.text.as_ref().map(SessionText::head);
         let head = head.as_deref().map_or("", Document::title_head);
         let title = document(&session_tab).title(&StringText::new(head));
@@ -265,7 +265,7 @@ impl Deferred {
         if let Some(current) = languages.by_name(language.name()) {
             *language = current;
         }
-        prefer_sensitive(&mut self.session_tab);
+        prefer_sensitive(&mut self.session_tab, languages);
         self.sensitive_opening = SensitiveOpening::Untried;
     }
 }
@@ -273,14 +273,15 @@ impl Deferred {
 /// ファイルのタブのパスが機微な定義に当たれば、今の言語によらずその言語にする（機微が勝つ。決まりは
 /// [`zz_core::syntax::Language::overridden_by_sensitive`]）。
 ///
-/// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::languages::detect_path_resolving`]。前のセッション
-/// のあとで足した定義に、リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）
-fn prefer_sensitive(session_tab: &mut SessionTab) {
+/// 当て方は開くときと同じで、シンボリックリンクも解く（[`crate::languages::detect_path_resolving_in`]。前のセッション
+/// のあとで足した定義に、リンクの先だけが当たることがあるため。機微な定義があって、字面で当たらないときだけ問う）。
+/// 当てるのは `languages` の定義
+fn prefer_sensitive(session_tab: &mut SessionTab, languages: &Languages) {
     let snapshot = &mut session_tab.snapshot;
     let Some(path) = snapshot.location.path() else {
         return;
     };
-    let detected = crate::languages::detect_path_resolving(path);
+    let detected = crate::languages::detect_path_resolving_in(languages, path);
     if let Some(language) = snapshot.language.overridden_by_sensitive(&detected) {
         snapshot.language = language;
     }
@@ -611,6 +612,33 @@ mod tests {
         deferred.refresh_language(&crate::languages::current());
         assert!(deferred.is_sensitive());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 定義を読み直したときは、渡された言語の一覧で機微かを決める（今の一覧 `current()` にない機微な定義でも、
+    /// 渡された一覧にあれば機微な言語にする）。定義の拡張子は、ほかのテストに当たらないもの
+    #[test]
+    fn refreshing_a_tab_finds_the_sensitive_language_in_the_given_list() {
+        let location = Location::File(PathBuf::from("/nonexistent/zz/data.zzrefreshed"));
+        let mut deferred = Deferred::new(session_tab(location, None));
+        assert!(!deferred.is_sensitive());
+        let mut languages = Languages::builtin();
+        languages.add(
+            zz_core::syntax::LanguageDefinition::parse(
+                "name = \"Sample Refreshed\"\nextensions = [\"zzrefreshed\"]\nsensitive = true\n",
+            )
+            .expect("the definition is valid"),
+        );
+        assert!(
+            crate::languages::current()
+                .by_name("Sample Refreshed")
+                .is_none()
+        );
+        deferred.refresh_language(&languages);
+        assert!(deferred.is_sensitive());
+        assert_eq!(
+            deferred.session_tab.snapshot.language.name(),
+            "Sample Refreshed"
+        );
     }
 
     /// 本文のファイル `path`（書いたときの長さ `len`、読んでおいた先頭 `head`）を指すタブ
