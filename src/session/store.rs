@@ -32,6 +32,8 @@
 //!   その起動の間は、自分のほかの持ち分を片付けない（次の起動の書き出しでは、指さなければ
 //!   消える）
 //! - 選ばれたときに壊れていた本文は、1 つずつ `session.broken/<持ち分>/` へ移す（[`Store::keep_text_aside`]）
+//! - 退避して残した `session.json.broken` が指す本文は、片付けで消さない（本文を `session.broken/` へ移せずに
+//!   残したとき、次の起動の書き出しで消さない）。あるのに読めなければ、自分のほかの持ち分を消さない
 //! - 移して残したもの（`session.json.broken`・`session.broken/` の中身）は、どの `session.json` も指さないまま
 //!   30 日たったら、起動のときに裏で片付ける（[`cleanup`]）。`session.json` か `session.json.broken` があるのに
 //!   読めなければ、その回は何も片付けない
@@ -336,13 +338,23 @@ impl Store {
 
     /// 書き出しが終わった: 控えを置き換え、どれも指さなくなった本文を消す
     fn finish(&mut self, written: Written) {
-        let referenced: HashSet<String> = written
+        let mut referenced: HashSet<String> = written
             .texts
             .iter()
             .flatten()
             .map(|text| text.file.clone())
             .collect();
-        let others_too = self.holds_lock() && matches!(self.leftovers, Leftovers::Collect);
+        // 退避して残した `session.json.broken` が指す本文も消さない（読めなかった `session.json` の本文を
+        // `session.broken/` へ移せずに残したとき）。あるのに読めなければ、どれを指すか分からないので、自分のほかの
+        // 持ち分を消さない（自分の持ち分は消す。今の起動が書いたものだけなので）
+        let known = match kept_text_names(&self.index) {
+            Some(names) => {
+                referenced.extend(names);
+                true
+            }
+            None => false,
+        };
+        let others_too = known && self.holds_lock() && matches!(self.leftovers, Leftovers::Collect);
         self.ledger.commit(written);
         self.collect_garbage(&referenced, others_too);
     }
@@ -547,6 +559,23 @@ fn read_owner_folders(folder: &Path) -> std::io::Result<Vec<(PathBuf, String)>> 
         }
     }
     Ok(folders)
+}
+
+/// `index`（`session.json`）を退避して残した `session.json.broken` が指す本文の名前。なければ空、あるのに読めなければ
+/// `None`。めったにないので、書き出しのたびに読む
+fn kept_text_names(index: &Path) -> Option<Vec<String>> {
+    match std::fs::read(broken_path(index)) {
+        Ok(bytes) => Some(text_names(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(error) => {
+            // 書き出しのたびに出るので debug
+            log::debug!(
+                "session.cleanup_skipped reason=broken_unreadable error={}",
+                crate::logger::value(&error)
+            );
+            None
+        }
+    }
 }
 
 /// 持ち分 `name` のフォルダ `dir` のファイルのうち、`referenced` にないものを消す。何も残らなければ

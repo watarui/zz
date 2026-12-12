@@ -678,7 +678,7 @@ fn unknown_names_fall_back_to_default() {
     assert_eq!(back.snapshot.line_endings.line, LineEnding::Lf);
 }
 
-/// 版が今の版と違う（前の版 5 も）・版がない `session.json` は読めない
+/// 版が今の版と違う・版がない `session.json` は読めない
 #[test]
 fn a_session_of_another_version_is_unreadable() {
     let languages = Languages::builtin();
