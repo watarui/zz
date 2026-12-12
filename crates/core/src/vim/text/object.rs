@@ -406,8 +406,9 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
         };
         let mut to_line_break = close_position == self.line_range(self.line(close_position)).start;
         let mut last = back(close_position);
-        // 字下げの中にいる間は戻る（空白だけの行は丸ごと飛ばす。空の行では止まる）
-        while last > open_position && last < self.indent_end(self.line(last)) {
+        // 字下げの中にいる間は戻る（空白だけの行は丸ごと飛ばす。空の行では止まる）。開き括弧は空白でないので、
+        // 戻っても開き括弧で止まり、その前へは行かない
+        while last < self.indent_end(self.line(last)) {
             to_line_break = true;
             last = back(last);
         }
