@@ -2235,10 +2235,18 @@ impl Document {
         self.is_new_file() && self.changes() == Changes::Saved
     }
 
-    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない）
+    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない）。読み込み中の
+    /// タブ（開く・戻す読み込みの途中）も足さない（中身で機微になるファイルかは、読み終えるまで分からない）
     #[must_use]
     pub fn remembers_as_recent(&self) -> bool {
-        !self.is_sensitive() && !self.is_new_file()
+        let opening = matches!(
+            self.busy,
+            Busy::Reading {
+                purpose: ReadPurpose::Opening,
+                ..
+            }
+        );
+        !opening && !self.is_sensitive() && !self.is_new_file()
     }
 
     /// ウインドウを閉じる・終了する前に確かめるか（セッションを書く、ふつうの起動で）。

@@ -4278,6 +4278,17 @@ fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
 
 // MARK: 裏のスレッドでの読み書き（読んでいる間・書いている間）
 
+/// 読み込み中のタブ（開く・戻す読み込みの途中）は、最近開いたファイルに足さない。頼んだ読み直しの途中は足す
+#[test]
+fn a_tab_being_opened_is_not_remembered_as_recent() {
+    let mut opening = read_with(None);
+    let _ = opening.handle(DocumentEvent::OpeningStarted, &config());
+    assert!(!opening.remembers_as_recent());
+    let mut rereading = read_with(None);
+    let _ = rereading.handle(DocumentEvent::ReadStarted, &config());
+    assert!(rereading.remembers_as_recent());
+}
+
 /// 読み込み中のタブ（開く・戻す読み込み）では、読み直しを頼めない（読み込み中と知らせ、読み込みの番号も変えない）。
 /// 頼んだ読み直しの途中は、もう 1 度頼める
 #[test]

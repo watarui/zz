@@ -697,3 +697,18 @@ fn quitting_after_a_macro_that_edits_and_writes_closes_once_written(cx: &mut Tes
     assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
     assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"f\n"[..]));
 }
+
+/// 開いている途中（読み込み中のタブ）は、セッションを書き出しても最近使ったファイルに足さない（中身で機微になる
+/// ファイルかは、読み終えるまで分からない）。読み終えたら足す
+#[gpui_kit::test]
+fn a_file_being_opened_is_not_remembered_as_recent_until_read(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    host.hold_background();
+    open_path(&workspace, cx, "/w/a.txt");
+    cx.executor().advance_clock(AFTER_PERSIST * 2);
+    cx.run_until_parked();
+    assert_eq!(recent(&workspace, cx), Vec::<PathBuf>::new());
+    release_reads(&host, cx);
+    assert_eq!(recent(&workspace, cx), [PathBuf::from("/w/a.txt")]);
+}
