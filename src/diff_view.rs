@@ -392,7 +392,8 @@ impl DiffView {
     }
 
     /// 今の並べ方の一覧を裏で作り、済んだら画面を作る（それまでは前の並べ方の一覧を見せておく）。
-    /// 作っている間に並べ方・範囲・向きを切り替えたら、作った一覧は受け取らない
+    /// 作っている間に並べ方・範囲・向きを切り替えたら、作った一覧は受け取らない。カーソルは、入れ替える直前に前の
+    /// 一覧でいた行に置く（作っている間に動かしていれば、動かした先）
     fn reshape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(job) = self.diff.listing_job(crate::i18n::language()) else {
             return;
@@ -406,7 +407,9 @@ impl DiffView {
             let listed = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.reshaping = None;
+                let anchor = this.cursor_anchor(window, cx);
                 if this.diff.accept_listings(listed) {
+                    this.keep = anchor;
                     this.rebuild(window, cx);
                 }
             });

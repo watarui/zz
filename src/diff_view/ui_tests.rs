@@ -825,6 +825,28 @@ fn a_listing_for_the_new_layout_is_made_in_the_background(cx: &mut TestAppContex
     assert!(listing_focused(&view, cx));
 }
 
+/// 並べ方を切り替えて一覧を裏で作っている間に、前の一覧でカーソルを動かしたら、作り終えた一覧では動かした先の
+/// 行にカーソルを置く（押したときの行へ戻さない）
+#[gpui_kit::test]
+fn moving_while_the_new_layout_is_made_keeps_the_moved_line(cx: &mut TestAppContext) {
+    let (old, new) = thirty();
+    let (view, cx) = open(cx, &old, &new);
+    keys(cx, "]c]c");
+    assert_eq!(cursor_lines(&view, cx), ["15"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_layout(&ToggleDiffLayout, window, cx);
+            view.settle(window, cx);
+        });
+    });
+    // 裏の仕事を動かさずに、前の一覧でカーソルを動かす
+    cx.update(|window, cx| window.input("j", cx));
+    assert_eq!(cursor_lines(&view, cx), ["16"]);
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx).0, DiffLayout::Split);
+    assert_eq!(cursor_lines(&view, cx), ["16", "16"]);
+}
+
 /// 折り返しの切り替えが一度に届いたら、最後の状態だけを当てる。並べ方の切り替えと混ざっても同じ
 #[gpui_kit::test]
 fn wrap_toggles_that_arrive_together_are_applied_once(cx: &mut TestAppContext) {
