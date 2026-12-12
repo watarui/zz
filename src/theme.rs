@@ -316,9 +316,14 @@ struct FaceNames(fontdb::Database);
 impl FaceNames {
     /// `font`（ファイルと、その中の番号）を GPUI が呼ぶ名前。読めなければ `None`
     fn name(&mut self, font: &fontconfig::Pattern<'_>) -> Option<String> {
-        let file = Path::new(font.filename().ok()?);
+        self.name_in(Path::new(font.filename().ok()?), font.face_index().ok()?)
+    }
+
+    /// `file` の中の `face_index`（fontconfig の書き方の番号）の字体を GPUI が呼ぶ名前。読めない・その番号の
+    /// 字体がなければ `None`
+    fn name_in(&mut self, file: &Path, face_index: i32) -> Option<String> {
         // 可変フォントの名前付きの字体は、上の 16 ビットに字体の番号が入る（下の 16 ビットがファイルの中の番号）
-        let index = u32::try_from(font.face_index().ok()? & 0xFFFF).ok()?;
+        let index = u32::try_from(face_index & 0xFFFF).ok()?;
         let in_file = |face: &&fontdb::FaceInfo| matches!(&face.source, fontdb::Source::File(path) if path == file);
         if !self.0.faces().any(|face| in_file(&face)) {
             self.0.load_font_file(file).ok()?;

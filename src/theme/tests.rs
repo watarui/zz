@@ -1185,3 +1185,254 @@ fn theme_files_are_json_or_jsonc() {
     assert!(!is_theme_file(Path::new("/t/notes.txt")));
     assert!(!is_theme_file(Path::new("/t/json")));
 }
+
+/// fontconfig が選んだフォント（ファイルと番号）を GPUI が呼ぶ名前にする所（[`FaceNames`]）。
+/// 機械に入っているフォントに頼らないよう、名前の表（`name`）だけのフォントをテストの中で作って読ませる
+#[cfg(target_os = "linux")]
+mod face_names {
+    use super::*;
+
+    /// 名前の表に書く 1 つの名前（Windows・Unicode の書き方）
+    struct Name {
+        /// 何の名前か（1 は家族の名前、6 は PostScript の名前、16 は書体の家族の名前）
+        id: u16,
+        /// 言語（0x0409 は英語（米国）、0x0411 は日本語）
+        language: u16,
+        text: &'static str,
+    }
+
+    const ENGLISH: u16 = 0x0409;
+    const JAPANESE: u16 = 0x0411;
+
+    fn family(language: u16, text: &'static str) -> Name {
+        Name {
+            id: 1,
+            language,
+            text,
+        }
+    }
+
+    fn postscript(text: &'static str) -> Name {
+        Name {
+            id: 6,
+            language: ENGLISH,
+            text,
+        }
+    }
+
+    /// 名前の表（format 0）
+    fn name_table(names: &[Name]) -> Vec<u8> {
+        let strings: Vec<Vec<u8>> = names
+            .iter()
+            .map(|name| {
+                name.text
+                    .encode_utf16()
+                    .flat_map(u16::to_be_bytes)
+                    .collect()
+            })
+            .collect();
+        let count = u16::try_from(names.len()).unwrap();
+        let mut table = Vec::new();
+        table.extend(0u16.to_be_bytes());
+        table.extend(count.to_be_bytes());
+        table.extend((6 + 12 * count).to_be_bytes());
+        let mut offset = 0u16;
+        for (name, string) in names.iter().zip(&strings) {
+            let length = u16::try_from(string.len()).unwrap();
+            for field in [3, 1, name.language, name.id, length, offset] {
+                table.extend(u16::to_be_bytes(field));
+            }
+            offset += length;
+        }
+        table.extend(strings.concat());
+        table
+    }
+
+    /// 名前の表だけを持つ字体の、表の目次（`table_at` は名前の表を置くファイルの中の位置）
+    fn directory(table_at: u32, table_length: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(0x0001_0000u32.to_be_bytes());
+        for field in [1u16, 16, 0, 0] {
+            bytes.extend(field.to_be_bytes());
+        }
+        bytes.extend(*b"name");
+        bytes.extend(0u32.to_be_bytes());
+        bytes.extend(table_at.to_be_bytes());
+        bytes.extend(table_length.to_be_bytes());
+        bytes
+    }
+
+    /// 目次の長さ（頭の 12 バイトと、表 1 つの 16 バイト）
+    const DIRECTORY: u32 = 28;
+
+    /// 字体が 1 つのフォントファイル
+    fn single(names: &[Name]) -> Vec<u8> {
+        let table = name_table(names);
+        let mut bytes = directory(DIRECTORY, u32::try_from(table.len()).unwrap());
+        bytes.extend(table);
+        bytes
+    }
+
+    /// 字体が `faces.len()` 個のフォントファイル（TrueType Collection）
+    fn collection(faces: &[&[Name]]) -> Vec<u8> {
+        let count = u32::try_from(faces.len()).unwrap();
+        let header = 12 + 4 * count;
+        let tables: Vec<Vec<u8>> = faces.iter().map(|names| name_table(names)).collect();
+        let mut bytes = Vec::new();
+        bytes.extend(*b"ttcf");
+        bytes.extend(0x0001_0000u32.to_be_bytes());
+        bytes.extend(count.to_be_bytes());
+        for index in 0..count {
+            bytes.extend((header + DIRECTORY * index).to_be_bytes());
+        }
+        let mut table_at = header + DIRECTORY * count;
+        for table in &tables {
+            let length = u32::try_from(table.len()).unwrap();
+            bytes.extend(directory(table_at, length));
+            table_at += length;
+        }
+        bytes.extend(tables.concat());
+        bytes
+    }
+
+    /// テストごとのフォルダに `bytes` を書いたファイル
+    fn font_file(test: &str, file: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zz-face-names-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(file);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn face_names() -> FaceNames {
+        FaceNames(fontdb::Database::new())
+    }
+
+    /// fontconfig の答えの名前は書かれた順の最初のもの（日本語）でも、GPUI は英語（米国）の名前で並べるので、
+    /// その名前にする
+    #[test]
+    fn the_name_is_the_english_one_gpui_lists_even_when_written_second() {
+        let path = font_file(
+            "english",
+            "mincho.ttf",
+            &single(&[
+                family(JAPANESE, "テスト明朝"),
+                family(ENGLISH, "Test Mincho"),
+                postscript("TestMincho"),
+            ]),
+        );
+        assert_eq!(
+            face_names().name_in(&path, 0).as_deref(),
+            Some("Test Mincho")
+        );
+    }
+
+    /// 書体の家族の名前（太さを含まない名前）があれば、GPUI と同じくそれにする（家族の名前は太さを含むことがある）
+    #[test]
+    fn the_typographic_family_wins_over_the_family_with_the_weight() {
+        let path = font_file(
+            "typographic",
+            "sans-bold.ttf",
+            &single(&[
+                family(ENGLISH, "Test Sans Bold"),
+                Name {
+                    id: 16,
+                    language: ENGLISH,
+                    text: "Test Sans",
+                },
+                postscript("TestSans-Bold"),
+            ]),
+        );
+        assert_eq!(face_names().name_in(&path, 0).as_deref(), Some("Test Sans"));
+    }
+
+    /// 言語ごとに字体を分けて 1 つのファイルに入れたフォントでは、fontconfig が選んだ番号の字体の名前にする
+    /// （同じファイルの別の言語の字体に置き換わらない）。可変フォントの名前付きの字体（上の 16 ビット）も同じ
+    #[test]
+    fn the_chosen_face_of_a_collection_keeps_its_own_name() {
+        let path = font_file(
+            "collection",
+            "cjk.ttc",
+            &collection(&[
+                &[family(ENGLISH, "Test CJK JP"), postscript("TestCJKJP")],
+                &[family(ENGLISH, "Test CJK KR"), postscript("TestCJKKR")],
+            ]),
+        );
+        let mut names = face_names();
+        assert_eq!(names.name_in(&path, 1).as_deref(), Some("Test CJK KR"));
+        assert_eq!(names.name_in(&path, 0).as_deref(), Some("Test CJK JP"));
+        assert_eq!(
+            names.name_in(&path, (3 << 16) | 1).as_deref(),
+            Some("Test CJK KR")
+        );
+    }
+
+    /// 言語ごとに何度も引き直しても、前に読んだ別のファイルの名前に置き換わらない（同じファイルは 1 度だけ読む）
+    #[test]
+    fn asking_again_keeps_each_file_to_its_own_name() {
+        let jp = font_file(
+            "again",
+            "jp.ttf",
+            &single(&[family(ENGLISH, "Test JP"), postscript("TestJP")]),
+        );
+        let kr = font_file(
+            "again",
+            "kr.ttf",
+            &single(&[family(ENGLISH, "Test KR"), postscript("TestKR")]),
+        );
+        let mut names = face_names();
+        for _ in 0..2 {
+            assert_eq!(names.name_in(&jp, 0).as_deref(), Some("Test JP"));
+            assert_eq!(names.name_in(&kr, 0).as_deref(), Some("Test KR"));
+        }
+        assert_eq!(names.0.len(), 2, "同じファイルを読み直している");
+    }
+
+    /// 選んだ字体が読めないなら、同じファイルのほかの字体の名前で代えず `None`（借りるフォントから外れるだけ）
+    #[test]
+    fn a_face_that_cannot_be_read_has_no_name() {
+        let path = font_file(
+            "unreadable",
+            "broken.ttc",
+            &collection(&[
+                &[family(ENGLISH, "Test Good"), postscript("TestGood")],
+                // 名前のない字体（fontdb は読まない）
+                &[],
+            ]),
+        );
+        let mut names = face_names();
+        assert_eq!(names.name_in(&path, 1), None);
+        assert_eq!(names.name_in(&path, 2), None);
+        assert_eq!(names.name_in(&path, 0).as_deref(), Some("Test Good"));
+        assert_eq!(names.name_in(&path.with_file_name("missing.ttf"), 0), None);
+    }
+
+    /// この機械の fontconfig に尋ねた答え（等幅・UI 向きと、言語ごとのもの）は、どれも GPUI が知っている名前
+    /// （GPUI と同じ fontdb で OS のフォントを読んだときの、字体の最初の名前）になっている。知らない名前に
+    /// 化けると、借りるフォントから黙って外れる。フォントがない・fontconfig を使えない機械では答えがなく、何も確かめない
+    #[test]
+    fn every_answer_of_fontconfig_is_a_name_gpui_knows() {
+        let fonts = ask_fontconfig();
+        let mut system = fontdb::Database::new();
+        system.load_system_fonts();
+        let known: std::collections::HashSet<String> = system
+            .faces()
+            .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+            .collect();
+        let answers = [
+            ("monospace", &fonts.monospace),
+            ("sans-serif", &fonts.sans_serif),
+        ]
+        .into_iter()
+        .chain(fonts.mono_by_lang.iter().map(|(lang, name)| (*lang, name)))
+        .chain(fonts.sans_by_lang.iter().map(|(lang, name)| (*lang, name)));
+        for (asked, name) in answers {
+            if let Some(name) = name {
+                assert!(
+                    known.contains(name),
+                    "{asked} の答え {name} を GPUI は知らない"
+                );
+            }
+        }
+    }
+}
