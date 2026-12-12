@@ -97,7 +97,8 @@ pub async fn run(
         // 改行は LF にそろえて持つ
         return Ok(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));
     }
-    // 理由は標準エラーの最後の行。空なら標準出力の最後の行（`claude -p` はエラーも標準出力に出す）
+    // 理由は標準エラーの最後の行。空なら標準出力の最後の行（`claude -p` はエラーも標準出力に出す）。
+    // `git.rs` が最初の行を使うのと逆なのは、シェルのコマンドでは最後の行が最後に起きた誤りであることが多いため
     let last_line = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .lines()

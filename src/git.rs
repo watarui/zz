@@ -84,6 +84,8 @@ async fn output(directory: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if output.status.success() {
         return Ok(output.stdout);
     }
+    // 理由は標準エラーの最初の空でない行。`git` は誤りを最初の行（`fatal:` `error:`）に書き、あとに `hint:` を
+    // 続けるため（外部コマンドの `external_command.rs` が最後の行を使うのと逆）
     let detail = String::from_utf8_lossy(&output.stderr)
         .lines()
         .find(|line| !line.trim().is_empty())
