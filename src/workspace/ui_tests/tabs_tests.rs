@@ -257,15 +257,22 @@ fn closing_tabs_to_the_right_keeps_the_selected_tab_and_those_on_its_left(cx: &m
     assert_eq!(selected(&workspace, cx), 2);
 }
 
-/// 最後のタブを閉じると、空のセッションを書いてからウインドウを閉じる
+/// 最後のタブを閉じると、ウインドウを閉じ、空のセッションを 1 度だけ書く（閉じたときに書き、ウインドウが
+/// 消えるときにも同じ中身をもう 1 度書いていた）
 #[gpui_kit::test]
-fn closing_the_last_tab_writes_an_empty_session_and_closes_the_window(cx: &mut TestAppContext) {
+fn closing_the_last_tab_closes_the_window_and_writes_an_empty_session_once(
+    cx: &mut TestAppContext,
+) {
     let host = Arc::new(MemoryHost::default());
-    let (_workspace, cx) = open(cx, &host, None);
+    let (workspace, cx) = open(cx, &host, None);
+    let before = host.sessions().len();
+    // ウインドウが消えたら `Workspace` も消えるように、テストの持つ参照を手放す
+    drop(workspace);
     act(cx, CloseTab);
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
-    let session = host.sessions().pop().expect("the session is written");
-    assert_eq!(session.tabs, Vec::<u128>::new());
+    let written = host.sessions().split_off(before);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0].tabs, Vec::<u128>::new());
 }
 
 /// 大きいテキストに折り返しを入れるのを待っている間（知らせを描くまで）にタブを閉じても、待っている仕事はタブの
@@ -648,7 +655,9 @@ fn exit_on_a_file_deleted_elsewhere_closes_without_creating_it(cx: &mut TestAppC
 fn vim_quit_with_a_bang_on_the_last_tab_closes_the_window(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let session = session(vec![file(1, "/w/a.txt")], 1);
-    let (_workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    // ウインドウが消えたら `Workspace` も消える（セッションはそのときに書く）ように、テストの持つ参照を手放す
+    drop(workspace);
     keys(cx, "x:q!<enter>");
     assert!(!cx.has_pending_prompt());
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());

@@ -938,11 +938,9 @@ impl Workspace {
                     self.sensitive_diffs.remove(&id);
                     self.diff_sources.remove(&id);
                 }
-                TabsEffect::CloseWindow => {
-                    // 最後のタブを閉じた。空のセッションを書いてから閉じる
-                    self.persist_now(cx);
-                    window.remove_window();
-                }
+                // 最後のタブを閉じた。空のセッションは、OS の閉じるボタンと同じく、ウインドウが消えるとき
+                // （`on_release`）に書く（ここでも書くと、同じ中身を 2 度書く）
+                TabsEffect::CloseWindow => window.remove_window(),
                 TabsEffect::PinnedNotClosed => {}
             }
         }
