@@ -2922,6 +2922,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Ctrl のキーだけを打ったように動く（数の上の `]` `Ctrl-A` は 1 を足し、`g` `Ctrl-D` は半画面スクロールする）",
     ),
     (
+        "Works in the text too: zz takes this key there in every Vim mode and with Vim off. The table view has no focused text field, so the key is bound there as well",
+        "文書の中でも効く（Vim のどのモードでも、Vim を使わないときも、zz がこのキーを受ける）。表表示にはフォーカスのある入力欄がないので、表表示にも割り当てる",
+    ),
+    (
         "Wrap Lines (Unified Only)",
         "折り返す（上下に並べているとき）",
     ),

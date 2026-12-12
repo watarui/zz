@@ -396,6 +396,31 @@ mod tests {
         assert_eq!(show.keys.len(), 0);
     }
 
+    /// 元に戻す・やり直すの行は、表表示のキーの理由の欄で、文書の中でも効くことを書く（文書の中では zz がキーを
+    /// 横取りするので、効く所の欄には出ない）
+    #[test]
+    fn the_undo_and_redo_rows_say_they_work_in_the_text_too() {
+        let shortcuts = app_command_keys(&Shortcuts::new());
+        for id in [CommandId::Undo, CommandId::Redo] {
+            let row = shortcuts
+                .iter()
+                .find(|shortcut| shortcut.id == id)
+                .expect("元に戻す・やり直すの行");
+            let table = row
+                .keys
+                .iter()
+                .find(|key| key.scope == Some("Table view"))
+                .expect("表表示のキー");
+            assert!(
+                table
+                    .reason
+                    .is_some_and(|reason| reason.starts_with("Works in the text too")),
+                "{id:?}: {:?}",
+                table.reason
+            );
+        }
+    }
+
     /// 台帳でどのコマンドにも名前が出る（ID だけの行を作らない。パレット・メニューにないなら `about` を付ける）
     #[test]
     fn every_command_has_a_name_in_the_key_list() {

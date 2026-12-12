@@ -737,6 +737,11 @@ pub fn scope_name(contexts: &[Option<&str>]) -> Option<&'static str> {
 const TABLE_TAKES_EDIT_KEYS: &str = zz_core::text!(
     "The table view has no focused text field, so the editor's own shortcuts would not work there"
 );
+/// 元に戻す・やり直すの表表示のキー（文書の中では、Vim のどのモードでも zz がキーを横取りして履歴を当てる。
+/// 台帳の「効く所」は表表示だけなので、文書の中でも効くことを理由の欄に書く）
+const HISTORY_KEYS_IN_TEXT_AND_TABLE: &str = zz_core::text!(
+    "Works in the text too: zz takes this key there in every Vim mode and with Vim off. The table view has no focused text field, so the key is bound there as well"
+);
 /// Markdown のプレビューで受ける、選んだ文字のコピーとすべてを選ぶのキー
 const PREVIEW_TAKES_SELECTION_KEYS: &str = zz_core::text!(
     "The preview has no focused text field, so the editor's own shortcuts would not work there"
@@ -1168,7 +1173,7 @@ pub fn commands() -> Vec<CommandRow> {
         // 表表示（CSV / TSV）では、セルを書いているとき以外はエディタコンポーネントにフォーカスがないので、
         // エディタコンポーネントのショートカットが効かない。メニューバーのない環境でも使えるよう表でも受ける
         command(CommandId::Undo, Undo)
-            .key_in_because(TABLE, Primary("z"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(TABLE, Primary("z"), HISTORY_KEYS_IN_TEXT_AND_TABLE)
             .palette(
                 PaletteGroup::Document,
                 "edit: undo",
@@ -1182,7 +1187,7 @@ pub fn commands() -> Vec<CommandRow> {
                 BodyMenuState::DisabledWhenReadOnly,
             ),
         command(CommandId::Redo, Redo)
-            .key_in_because(TABLE, Primary("shift-z"), TABLE_TAKES_EDIT_KEYS)
+            .key_in_because(TABLE, Primary("shift-z"), HISTORY_KEYS_IN_TEXT_AND_TABLE)
             .key_in_because(INPUT_ONLY, Primary("shift-z"), TEXT_FIELD_REDO)
             .palette(
                 PaletteGroup::Document,
