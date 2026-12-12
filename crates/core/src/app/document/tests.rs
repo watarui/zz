@@ -3718,8 +3718,9 @@ mod disk_model {
 
     proptest! {
         // 応じ直すかの食い違いは、書き換え・編集・戻る・元に戻す・戻るのような 5 手ほどが続いて初めて出る。
-        // 既定の 256 例ではまず引かないので増やす（それでも 1 秒かからない）
-        #![proptest_config(ProptestConfig::with_cases(2048))]
+        // 既定の 256 例ではまず引かないので、既定の 8 倍（2048 例）にする（それでも 1 秒かからない）。
+        // 既定の件数に掛けるので、`PROPTEST_CASES` で既定を変えると同じ倍率で変わる
+        #![proptest_config(ProptestConfig::with_cases(ProptestConfig::default().cases.saturating_mul(8)))]
 
         /// 確かめる保存（`Guarded`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
         /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに

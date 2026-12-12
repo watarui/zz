@@ -875,8 +875,6 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-
     /// どんなテキスト・どんな入力の列でも落ちない。返すものの並びは決まった形で、置き換えはテキストの中の 1 つの行の
     /// 中の、字の境目の範囲。当てても、その行の長さは変わらず、ほかの行は 1 バイトも変わらない
     #[test]

@@ -126,8 +126,6 @@ fn replace_values(template: &str, values: &[(usize, String)]) -> String {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-
     #[test]
     fn sheet_parse_never_panics_and_cells_slice_the_text(text in tricky_text(80), tab in any::<bool>()) {
         let delimiter = if tab { Delimiter::Tab } else { Delimiter::Comma };

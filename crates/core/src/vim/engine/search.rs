@@ -1196,9 +1196,12 @@ mod tests {
     }
 
     proptest::proptest! {
-        // 塊の境目・行の途中の `from`・回り込みの組み合わせは多いので、多めに試す（既定の 256 回では、塊を行の
-        // 途中から数えても通ってしまった）
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(4096))]
+        // 塊の境目・行の途中の `from`・回り込みの組み合わせは多いので、既定の 16 倍（4096 回）試す（既定の 256 回
+        // では、塊を行の途中から数えても通ってしまった）。既定の件数に掛けるので、`PROPTEST_CASES` で既定を変えると
+        // 同じ倍率で変わる
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(
+            proptest::prelude::ProptestConfig::default().cases.saturating_mul(16)
+        ))]
 
         /// 要る 1 つだけを探しても、全部の一致から探していたとき（模型）と同じ一致に当たる（向き・一致の最後の
         /// 文字で比べるか・回り込むか・テキストの外から。後ろへは、最初の塊を数バイトにして塊の境目を突く）

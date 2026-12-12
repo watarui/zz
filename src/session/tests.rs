@@ -242,8 +242,9 @@ mod round_trip {
     }
 
     proptest! {
-        // ファイルに書き、ディスクまで書き切るので、例を減らす
-        #![proptest_config(ProptestConfig::with_cases(24))]
+        // ファイルに書き、ディスクまで書き切るので、例を既定の 3/32（24 例）に減らす。既定の件数に掛けるので、
+        // `PROPTEST_CASES` で既定を変えると同じ倍率で変わる
+        #![proptest_config(ProptestConfig::with_cases(ProptestConfig::default().cases.saturating_mul(3) / 32))]
 
         /// セッションは、書いて（別の zz として）読むと元と同じになる（付帯情報・本文・カーソル・選んでいるタブ）
         #[test]

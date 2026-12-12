@@ -1390,7 +1390,8 @@ mod tests {
         }
 
         proptest! {
-            #![proptest_config(ProptestConfig::with_cases(512))]
+            // 既定の 2 倍（512 例）。既定の件数に掛けるので、`PROPTEST_CASES` で既定を変えると同じ倍率で変わる
+            #![proptest_config(ProptestConfig::with_cases(ProptestConfig::default().cases.saturating_mul(2)))]
 
             /// 畳んで書いて読み直した場面を再生器の時計で流すと、観測した入力が同じ順に同じ中身で届き、間は
             /// 「まとめた手順の中なら再生器の打鍵の間、ほかは上限で切り詰めた本当の間（先立つ時計より短ければ

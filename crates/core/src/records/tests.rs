@@ -1228,8 +1228,6 @@ fn classify_by_bytes(kinds: &[Vec<(usize, Vec<String>)>], line: &str) -> Option<
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-
     /// バイトで数えた行の長さは、その行を符号化したバイト数（BOM は数えない）。書けない字の誤りも同じ
     #[test]
     fn measuring_in_bytes_counts_the_encoded_bytes(line in line_with_unencodable(24)) {

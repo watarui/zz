@@ -219,8 +219,6 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
         /// 残したものを読むと、元の文字列を読んだのと同じ設定と警告になる
         #[test]
         fn what_is_left_reads_as_the_same_config(text in edited_template()) {
