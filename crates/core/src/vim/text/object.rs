@@ -192,7 +192,11 @@ impl<T: TextSource + ?Sized> VimText<'_, T> {
 
     /// `it` `at`: カーソルを囲むタグの組の、内側から数えて `count` 番目（1 なら一番内側。足りなければ `None`。
     /// Neovim の `current_tagblock`）。`it` はタグの中身、`at` はタグごと。
+    ///
+    /// カーソルが字下げの中なら、最初の空白でない文字から探す（行頭の字下げの後ろのタグを選べる）。空白だけの
+    /// 行なら行末から（Neovim は字下げを飛ばして進み、行末で止まる）
     pub fn tag_object(&self, offset: usize, scope: Scope, count: usize) -> Option<Range<usize>> {
+        let offset = offset.max(self.indent_end(self.line(offset)));
         // 組は閉じタグの順にでき、内側の組ほど先に閉じる。カーソルを囲む最初の組が一番内側
         let (open, close) = self
             .tag_pairs()

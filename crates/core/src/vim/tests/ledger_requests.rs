@@ -1738,6 +1738,13 @@ fn gc_takes_motions_counts_repeat_and_macros() {
             ("ab|c\nd", "gc0", "|// abc\nd"),
             ("|abc\nd", "gc0", "|// abc\nd"),
             ("|abc\nd", "gc0j.", "// abc\n|d"),
+            // 当てる行は Neovim の `'[` `']` の行: 字下げの中から前の行へ戻って行単位になった範囲は、始まりが行頭で
+            // なければ何もしない（カーソルは始まりへ）。縮めた終わりの行が空なら、その行には当てない
+            ("    x.]\n|bar", "gcB", "    |x.]\nbar"),
+            ("ab |cd\n\nef", "gc2w", "// |ab cd\n\nef"),
+            // 短い行へ `k` で移った範囲の始まりは、行末でなく最後の文字（カーソルもそこ）
+            ("//ab\n    w|hy", "gck", "// |//ab\n//     why"),
+            ("ab\n    why?' 0|x1f", "gck", "/|/ ab\n//     why?' 0x1f"),
             // オペレータのあとの `v` `V` `Ctrl-V`
             ("ab|c\nd", "gcv0", "|// abc\nd"),
             ("ab|c\nd", "gcVj", "//| abc\n// d"),

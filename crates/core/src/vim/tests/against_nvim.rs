@@ -113,7 +113,7 @@ use crate::text::history::EmptyLastLine;
 use crate::text::{EmptiedNewline, StringText};
 use crate::vim::effect::CommandLineKind;
 use crate::vim::harness::FixedWidth;
-use crate::vim::keymap::Lead;
+use crate::vim::keymap::{Lead, Place, VimKey};
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
     CharCommand, Continuation, LastChange, Mark, Mode, OnLeave, Operator, Register, RegisterInsert,
@@ -1513,7 +1513,7 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
         && matches!(vim.vim.mode, Mode::Visual(_))
         && vim.vim.pending.continuation.is_none()
         && matches!(key, "*" | "#");
-    let checks: [(Skip, bool); 19] = [
+    let checks: [(Skip, bool); 20] = [
         (
             Skip::BlockOverWideCharacters,
             block_over_wide_characters(vim),
@@ -1554,10 +1554,42 @@ fn known_difference(vim: &Harness, key: &str, typed: Typed) -> Option<Skip> {
             Skip::EmptyRegisterVisualPut,
             empty_register_visual_put(vim, key),
         ),
+        (Skip::ControlAfterPrefix, control_after_prefix(vim, key)),
     ];
     checks
         .into_iter()
         .find_map(|(skip, applies)| applies.then_some(skip))
+}
+
+/// 次に `key` を打つと、前置き（`g` `z` `Z` `]` `[`）か 1 文字を待つキーのあとの Ctrl のキーになる
+/// （[`Skip::ControlAfterPrefix`]）。前置きのあとの行がある Ctrl のキー（`g<C-a>`）は除く
+fn control_after_prefix(vim: &Harness, key: &str) -> bool {
+    let Some(ch) = key
+        .strip_prefix("<C-")
+        .and_then(|rest| rest.strip_suffix('>'))
+        .and_then(|rest| {
+            let mut chars = rest.chars();
+            chars.next().filter(|_| chars.next().is_none())
+        })
+    else {
+        return false;
+    };
+    let place = match vim.vim.mode {
+        Mode::Normal => Place::Normal,
+        Mode::Visual(_) => Place::Visual,
+        _ => return false,
+    };
+    match vim.vim.pending.continuation {
+        Some(Continuation::Lead(lead)) => crate::vim::keymap::lookup(
+            vim.vim.settings.bindings,
+            Some(lead),
+            VimKey::Control(ch),
+            place,
+        )
+        .is_none(),
+        Some(Continuation::Char(_)) => true,
+        Some(Continuation::TextObject(_) | Continuation::PlaceAtMatches(_)) | None => false,
+    }
 }
 
 /// 次に `key` を打つと、始めの行が最後の行より後ろの `:{N},$`（後ろ向きの範囲）を送る。Neovim は入れ替えて
@@ -2940,6 +2972,7 @@ fn every_skip_has_a_case() {
             Skip::MarkMovedByEdit => ("|a\nb", "Gdd''"),
             Skip::EmptyUndoStep => ("|ab", "<<u"),
             Skip::EmptyLastLineRewound => ("|ab", "] u<C-r>"),
+            Skip::ControlAfterPrefix => ("a|bc", "xuZ<C-r>"),
         };
         assert_eq!(skipped(marked, keys), Some(skip), "{marked:?} {keys:?}");
     }
@@ -3905,6 +3938,94 @@ fn assert_compared(name: &str, cases: &[(&str, &str)]) {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// Insert の `<C-o>` から戻ってまだ何も打たないうちに `<C-r>` で貼ったもの（何行かの番号・名前付きのレジスタ、
+/// `<C-r><C-o>`）は、`".` に残らない（Neovim は次に文字を打つまで入力を記録し直さない）
+#[test]
+fn register_puts_right_after_insert_ctrl_o_are_compared() {
+    assert_compared(
+        "insert-ctrl-o-put",
+        &[
+            ("  | \n<i>t</i>", "i<C-r>0<C-o>dis<C-r>1<Esc>v[(W\".p<Esc>"),
+            ("a|b\ncd", "yjiX<C-o>0<C-r>0<Esc>G\".p"),
+            ("a|b\ncd", "yjiX<C-o>0<C-r>0Y<Esc>G\".p"),
+            ("a|b\ncd", "yjiX<C-o>0<C-r>0<C-r>0Y<Esc>G\".p"),
+            ("a|b\ncd", "yiwiX<C-o>0<C-r><C-o>0<Esc>G\".p"),
+            ("a|b\ncd", "yiwiX<C-o>0<C-r><C-o>0Y<Esc>G\".p"),
+            ("a|b\ncd", "yiwiX<C-o>0Y<C-r><C-o>0<Esc>G\".p"),
+            ("a|b\ncd\nef", "iR<C-o>dj<C-r>1<Esc>G\".p"),
+            ("a|b\ncd", "iR<C-o>dG<C-r>1<Esc>G\".p"),
+        ],
+    );
+}
+
+/// `//` からのコメントのある行の `%`（コメントの外から始めたら、コメントの中の括弧を使わない。文字列の中の `//` は
+/// コメントでない）
+#[test]
+fn percent_around_line_comments_is_compared() {
+    assert_compared(
+        "percent-comment",
+        &[
+            ("  // [e] x.] ok!)| ,", "2g0%nm'<C-o><C-o>9<C-o>"),
+            ("|a // [e]", "%"),
+            ("|a (x) // [e]", "%"),
+            ("a |// [e]", "%"),
+            ("|(a // ) b)", "%"),
+            ("(a // |) b)", "%"),
+            ("|(a // x\n b)", "%"),
+            ("|(a\n// )\n)", "%"),
+            ("a (\nb // (\n|)", "%"),
+            ("|// [e] xy", "%"),
+            ("|a \"//\" [e]", "%"),
+            ("|a \"x\"// [e]", "%"),
+            ("|a 'x'// [e]", "%"),
+            ("|a '\"' // [e]", "%"),
+            ("|a \"x// [e]", "%"),
+            ("|a */* // [e]", "%"),
+            ("|a *//* [e]", "%"),
+            ("|(a // )\nb)", "d%"),
+        ],
+    );
+}
+
+/// 字下げの中からの `it` `at`（最初の空白でない文字から探す。空白だけの行なら行末から）
+#[test]
+fn tag_objects_from_the_indent_are_compared() {
+    assert_compared(
+        "tag-indent",
+        &[
+            ("    <i>t</i> ｆ|ｏｏ", "R<BS><C-w><C-u><Esc>g?at"),
+            ("   | <i>t</i> ｆｏｏ", "g?at"),
+            ("   | <i>t</i> foo", "dit"),
+            ("   | <i>t</i> foo", "vit<Esc>"),
+            ("   | <i>t</i> foo", "vatd"),
+            ("  |  \n<i>t</i>", "dat"),
+            ("<b>\n  |  \n<i>t</i></b>", "dat"),
+            ("<b>\n |  </b>", "dit"),
+            ("<b>\n |  \n</b>", "vat<Esc>"),
+        ],
+    );
+}
+
+/// `gc` が当てる行（Neovim の `'[` `']` の行）と、そのあとのカーソル（範囲の始まり。短い行では最後の文字）
+#[test]
+fn comment_ranges_are_compared() {
+    assert_compared(
+        "comment-range",
+        &[
+            ("    x.]\n|bar", "\"_gcB"),
+            ("    x.]\n|bar", "gcBj."),
+            ("ab\n|cd", "gcb"),
+            ("ab |cd\n\nef", "gc2w"),
+            ("ab |cd\n\nef", "gc/ef<CR>"),
+            ("  ab\n  |cd", "gcb"),
+            ("//[e]\n    why?' 0|x1f", "\"2gcgg"),
+            ("//ab\n    w|hy", "gck"),
+            ("ab\n    why?' 0|x1f", "gck"),
+            ("// ab\n    why?' 0|x1f", "gck"),
+        ],
+    );
+}
+
 /// 置換モードで同じ文字を打って上書きしたあと・空の括弧や引用符やタグへの `di(` `di"` `dit` のあとの `Ctrl-R`
 /// （Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
 #[test]
@@ -4022,43 +4143,11 @@ fn inner_blocks_back_to_the_open_bracket_are_compared() {
 /// 重点モード（`ZZ_VIM_FOCUS=trailing-line ZZ_VIM_EOL=1`）で流す:
 /// - 全部消したあと、Neovim は空の行 1 つを残し、zz は空にする（`Vasd`・`qqddqVgg2@q`）
 /// - 録った `dd` を Visual の範囲に流すと、zz は 1 行多く残す（`"  |//\n\n(b"` に `qqddqVj@q`）
-const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[
-    (
-        "`\".`（最後に挿入した文字）が Insert の `<C-o>` で多めに入る",
-        "  | \n<i>t</i>",
-        "i<C-r>0<C-o>dis<C-r>1<Esc>v[(W\".p<Esc>",
-    ),
-    (
-        "やり直し（`<C-r>`）のあとのカーソルが、変えた所でなく 1 行目の頭",
-        "|\n- a",
-        "qq0f r-qVj@qu<C-r>",
-    ),
-    (
-        "`gc` が、Neovim なら何もしない所でコメントの記号を付ける",
-        "    x.]\n|bar",
-        "\"_gcB",
-    ),
-    (
-        "`gc` が、すでにコメントの行の記号の数え方を間違える",
-        "//[e]\n    why?' 0|x1f",
-        "\"2gcgg",
-    ),
-    (
-        "Normal の `<C-o>`（跳んだ所の記録）が、Neovim と違う所へ戻る",
-        "  // [e] x.] ok!)| ,",
-        "2g0%nm'<C-o><C-o>9<C-o>",
-    ),
-    (
-        "置換モードの `<BS>` `<C-w>` `<C-u>` が、打つ前の文字を戻しすぎる",
-        "    <i>t</i> ｆ|ｏｏ",
-        "R<BS><C-w><C-u><Esc>g?at",
-    ),
-    (
-        "`gq`（整形）を元に戻しても、折り返した行が戻りきらない",
-        "  //<i>t</i> {d} x1 's|'",
-        ":set tw=17<CR>gqq:set tw=0<CR>u<C-r>uc/語/s+3<CR>Z<C-r>a<Esc>",
-    ),
-];
+const UNFIXED_DIFFERENCES: &[(&str, &str, &str)] = &[(
+    "やり直し（`<C-r>`）のあとのカーソルが、変えた所でなく 1 行目の頭",
+    "|\n- a",
+    "qq0f r-qVj@qu<C-r>",
+)];
 
 /// 重点モード（[`FOCUS`]）は、その筋に当たるキーを**必ず**作る（Neovim は要らない。作るだけなので速い）。
 /// ふだんの作り手だと 1500 件に数十件しか出ない（`gc` は 88 件、`gq` は 55 件、`".` は 46 件）

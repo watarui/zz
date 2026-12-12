@@ -526,7 +526,11 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         }
     }
 
-    /// `%`: カーソル位置以降で行内の最初の括弧から、対応する括弧の位置
+    /// `%`: カーソル位置以降で行内の最初の括弧から、対応する括弧の位置。
+    ///
+    /// `//` からのコメント（[`line_comment_start`]）の外から始めたら、コメントの中の括弧は使わない（カーソルの
+    /// 行のコメントの中の括弧から始めず、どの行のコメントの中の括弧とも組にしない）。コメントの中から始めたら、
+    /// 外の括弧とも組にする。どれも Neovim の組み込みの `%` と同じ（言語によらず `//` だけを見る）
     pub fn matching_bracket(&self, offset: usize) -> Option<usize> {
         let partner = |ch: char| match ch {
             '(' => Some((')', true)),
@@ -537,7 +541,17 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
             '}' => Some(('{', false)),
             _ => None,
         };
-        let line_end = self.line_range(self.line(offset)).end;
+        let line = self.line(offset);
+        let line_start = self.line_range(line).start;
+        let comment = self
+            .line_comment_start(line)
+            .map(|column| line_start + column);
+        // コメントの外から始めたか（コメントの中の括弧を飛ばす）
+        let outside = comment.is_none_or(|comment| offset < comment);
+        let line_end = match comment {
+            Some(comment) if outside => comment,
+            _ => self.line_range(line).end,
+        };
         let mut start = offset;
         while start < line_end && self.char_at(start).and_then(partner).is_none() {
             start = self.next(start);
@@ -549,6 +563,9 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
         let (close, forward) = partner(bracket)?;
         let mut depth = 0usize;
         let mut position = start;
+        // 今見ている行の範囲と、その行のコメントの始まり（コメントの外から始めたときだけ使う）
+        let mut current = self.line_range(line);
+        let mut current_comment = comment;
         loop {
             if forward {
                 position = self.next(position);
@@ -561,6 +578,18 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
                 }
                 position = self.previous(position);
             }
+            if outside {
+                if !current.contains(&position) && position != current.end {
+                    let line = self.line(position);
+                    current = self.line_range(line);
+                    current_comment = self
+                        .line_comment_start(line)
+                        .map(|column| current.start + column);
+                }
+                if current_comment.is_some_and(|comment| position >= comment) {
+                    continue;
+                }
+            }
             let ch = self.char_at(position);
             if ch == Some(bracket) {
                 depth += 1;
@@ -572,6 +601,12 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
                 depth -= 1;
             }
         }
+    }
+
+    /// 行 `line` の `//` からのコメントの始まり（行頭からのバイト数。Neovim の `check_linecomment`）。
+    /// 文字列（`"…"` と `'c'`）の中の `//` と、`*//*`（C のコメントの終わりと始まり）は数えない
+    pub fn line_comment_start(&self, line: usize) -> Option<usize> {
+        self.with_line(line, line_comment_start)
     }
 
     /// `}` `{` の 1 回分: 次（前）の段落の区切り（空行）。見つからずに端まで来たら `Err(最終行か先頭行)`
@@ -598,10 +633,101 @@ impl<'a, T: TextSource + ?Sized> VimText<'a, T> {
     }
 }
 
+/// 行 `content` の `//` からのコメントの始まり（[`VimText::line_comment_start`]。Neovim の `check_linecomment`）
+fn line_comment_start(content: &str) -> Option<usize> {
+    let bytes = content.as_bytes();
+    let mut from = 0;
+    while let Some(found) = bytes
+        .get(from..)
+        .and_then(|rest| rest.iter().position(|&byte| byte == b'/'))
+        .map(|position| from + position)
+    {
+        let double = bytes.get(found + 1) == Some(&b'/');
+        let c_comments =
+            found > 0 && bytes[found - 1] == b'*' && bytes.get(found + 2) == Some(&b'*');
+        if double && !c_comments && !in_string(bytes, found) {
+            return Some(found);
+        }
+        from = found + 1;
+    }
+    None
+}
+
+/// `bytes` の `at` が文字列・文字の中か（Neovim の `is_pos_in_string`。行頭から文字列を飛ばして進み、`at` を
+/// 越えたら中）
+fn in_string(bytes: &[u8], at: usize) -> bool {
+    let mut position = 0;
+    while position < bytes.len() && position < at {
+        position = skip_string(bytes, position) + 1;
+    }
+    position > at
+}
+
+/// `bytes` の `at` から始まる文字列（`"…"`。`\` のあとの文字は飛ばす）と文字（`'c'` `'\n'`）を、続けて書いた
+/// ものまで飛ばし、最後の閉じる引用符の位置を返す。どれも始まらなければ `at`。閉じていない文字列は最後のバイト
+/// まで（Neovim の `skip_string`）
+fn skip_string(bytes: &[u8], at: usize) -> usize {
+    let mut at = at;
+    // 飛ばした最後の文字列・文字の閉じる引用符
+    let mut closed = None;
+    loop {
+        match bytes.get(at) {
+            Some(b'\'') if at + 1 < bytes.len() => {
+                let mut width = 2;
+                if bytes[at + 1] == b'\\' && at + 2 < bytes.len() {
+                    width += 1;
+                    while bytes.get(at + width - 1).is_some_and(u8::is_ascii_digit) {
+                        width += 1;
+                    }
+                }
+                if at + width - 1 < bytes.len() && bytes.get(at + width) == Some(&b'\'') {
+                    closed = Some(at + width);
+                    at += width + 1;
+                    continue;
+                }
+            }
+            Some(b'"') => {
+                let mut end = at + 1;
+                while end < bytes.len() {
+                    if bytes[end] == b'\\' && end + 1 < bytes.len() {
+                        end += 1;
+                    } else if bytes[end] == b'"' {
+                        break;
+                    }
+                    end += 1;
+                }
+                if end >= bytes.len() {
+                    return bytes.len().saturating_sub(1);
+                }
+                closed = Some(end);
+                at = end + 1;
+                continue;
+            }
+            _ => {}
+        }
+        return closed.unwrap_or(at);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::text::StringText;
+
+    /// `//` からのコメントの始まり。文字列・文字の中と `*//*` は数えない（Neovim の `check_linecomment`）
+    #[test]
+    fn line_comments_start_outside_strings() {
+        assert_eq!(line_comment_start("a // b"), Some(2));
+        assert_eq!(line_comment_start("// b"), Some(0));
+        assert_eq!(line_comment_start("a / / b"), None);
+        assert_eq!(line_comment_start("a \"//\" b"), None);
+        assert_eq!(line_comment_start("a \"//\" // b"), Some(7));
+        assert_eq!(line_comment_start("a \"x\"// b"), Some(5));
+        assert_eq!(line_comment_start("'/'// b"), Some(3));
+        assert_eq!(line_comment_start("a *//* b"), None);
+        assert_eq!(line_comment_start("a \"x// b"), None);
+        assert_eq!(line_comment_start("a \"\\\"// b\" //"), Some(11));
+    }
 
     /// Normal モードの貼り付け: カーソルの文字の後ろに入れ、貼った最後の文字の上に置く。期待値は Neovim 0.13 の
     /// `nvim_paste` で確かめた（全角は Neovim では確かめていない）

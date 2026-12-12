@@ -6,6 +6,8 @@
 //! - そうでなければ付ける。空白だけでない行のいちばん短い字下げ（タブも空白もそのままの文字列）の後ろに `m ` を
 //!   入れ、空白だけの行は `字下げ m` にする。空白だけの行しかなければ何も変えない
 //! - カーソルは範囲の始まり（オペレータの始まり）の行と列。変えたあとの行で文字の途中なら文字の頭へ
+//! - 当てる行は、Neovim の `'[` `']` の行（排他的なモーションの終わりは 1 文字戻す）。`'[` が `']` より後ろなら
+//!   何もしない（行頭での `gc0`、字下げの中から前の行の頭へ戻る `gcB`）
 //! - オペレータのあとの `gc`（`dgc` `gcgc`）は、カーソルの行を含むコメントの行のかたまりを行単位で選ぶ。カーソルの
 //!   行がコメントでなければ、カーソルの位置の空の範囲に当てる（`dgc` は何も消さず、`cgc` はそこから入力する）
 //!
@@ -92,6 +94,41 @@ fn uncomment(line: &str, mark: &str) -> String {
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
+    /// `gc{motion}`: `lower`〜`upper` の範囲の行（Neovim の `'[` `']` の行。モジュールの説明）のコメントを付け外し
+    /// する。`lines` は始まりの行と終わりの行、`end_adjusted` は排他的なモーションの終わりを前の行へ縮めたか
+    /// （Neovim の `end_adjusted`。終わりの行は縮めたあと）、`visual` は Visual モードの選択に当てるか
+    pub(super) fn comment_range(
+        &mut self,
+        (lower, upper): (usize, usize),
+        kind: MotionKind,
+        (first_line, mut last_line): (usize, usize),
+        end_adjusted: bool,
+        visual: bool,
+    ) {
+        // 空の排他的な範囲（行頭での `gc0`）は何もしない。ただしテキストの先頭では 1 行目に当てる（Neovim の
+        // `'[` `']` は、排他的な範囲の終わりを 1 文字戻せないときだけ空にならない）
+        if kind == MotionKind::Exclusive && lower == upper && lower > 0 {
+            return;
+        }
+        if end_adjusted {
+            let line_start = self.text.line_range(last_line).start;
+            match kind {
+                // 字下げの中から始まり、前の行へ縮めて行単位になった範囲の `']` は、縮めた行の行頭のまま。
+                // 始まりと同じ行で、始まりが行頭でなければ `'[` が後ろなので何もしない（`gcB`。カーソルは
+                // 範囲の始まりへ。Neovim はオペレータを当てる前に動かす）
+                MotionKind::Linewise if last_line == first_line && lower > line_start => {
+                    self.move_cursor(lower);
+                    return;
+                }
+                // 縮めた行が空なら、`']` はそこから 1 文字戻って前の行に入る（`gc2w` で空の行を越えた）
+                MotionKind::Exclusive if upper == line_start => last_line -= 1,
+                _ => {}
+            }
+        }
+        self.save_line_for_operator(Operator::Comment, kind, (lower, upper), last_line, visual);
+        self.toggle_comments(first_line, last_line, lower);
+    }
+
     /// `first`〜`last` 行のコメントを付け外しして、カーソルを `start`（範囲の始まり）の行と列へ置く
     /// （モジュールの説明）。行のコメントの記号のない言語では知らせて何もしない
     pub(super) fn toggle_comments(&mut self, first: usize, last: usize, start: usize) {
@@ -105,6 +142,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .collect();
         let toggled = toggle(&lines, &mark).join("\n");
         let range = self.text.line_range(first).start..self.text.line_range(last).end;
+        // 範囲の始まりは Normal モードで置ける位置（`k` `gg` で短い行へ移ったら、行末でなく最後の文字。
+        // Neovim の `'[`）
+        let start = self.text.clamp_normal(start);
         let line = self.text.line(start);
         let column = start - self.text.line_range(line).start;
         self.replace_changed_and_move(range, toggled, SavedLines::Changed, |after| {

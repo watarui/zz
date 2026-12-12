@@ -158,6 +158,44 @@ fn ctrl_o_runs_one_normal_command_and_comes_back() {
     }
 }
 
+/// 戻ってまだ何も打たないうちに `Ctrl-R` で貼った（打たずに貼る）ものは、`".` に残さない。何も打たずに抜けたら
+/// `".` は `Ctrl-O` の前の入力のまま、続けて打ったら打ち始めた所から（Neovim 0.13 と同じ）
+const PUT_AFTER_COMING_BACK: &[(&str, &str, &str)] = &[
+    ("a|b\ncd", "yjiX<C-o>0<C-r>0<Esc>G\".p", "ab\ncd\naXb\nc|Xd"),
+    (
+        "a|b\ncd",
+        "yjiX<C-o>0<C-r>0Y<Esc>G\".p",
+        "ab\ncd\nYaXb\nc|Yd",
+    ),
+    (
+        "a|b\ncd",
+        "yjiX<C-o>0<C-r>0<C-r>0Y<Esc>G\".p",
+        "ab\ncd\nab\ncd\nYaXb\nc|Yd",
+    ),
+    ("a|b\ncd", "yiwiX<C-o>0<C-r><C-o>0<Esc>G\".p", "abXab\ncd|X"),
+    (
+        "a|b\ncd",
+        "yiwiX<C-o>0<C-r><C-o>0Y<Esc>G\".p",
+        "abYXab\ncd|Y",
+    ),
+    // 打ってから貼ったものは残す
+    (
+        "a|b\ncd",
+        "yiwiX<C-o>0Y<C-r><C-o>0<Esc>G\".p",
+        "YabXab\ncdYa|b",
+    ),
+];
+
+#[test]
+fn a_put_right_after_coming_back_is_not_the_last_insert() {
+    for (before, keys, after) in PUT_AFTER_COMING_BACK {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
+        assert_eq!(vim.mode(), ModeKind::Normal, "{keys:?} on {before:?}");
+    }
+}
+
 /// コマンドを待つ間は Normal モードで、ステータスバーに `(insert)` を出す。打ち終えたら Insert モード
 #[test]
 fn the_status_shows_insert_until_the_command_is_done() {

@@ -334,13 +334,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return;
         }
         if operator == Operator::Comment {
-            // 空の排他的な範囲（行頭での `gc0`）は何もしない。ただしテキストの先頭では 1 行目に当てる（Neovim の
-            // `'[` `']` は、排他的な範囲の終わりを 1 文字戻せないときだけ空にならない）
-            if kind == MotionKind::Exclusive && lower == upper && lower > 0 {
-                return;
-            }
-            self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);
-            self.toggle_comments(first_line, last_line, lower);
+            let lines = (first_line, last_line);
+            self.comment_range((lower, upper), kind, lines, end_adjusted, visual);
             return;
         }
         self.save_line_for_operator(operator, kind, (lower, upper), last_line, visual);

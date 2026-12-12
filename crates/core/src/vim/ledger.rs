@@ -275,6 +275,11 @@ pub enum Skip {
     /// 元に戻す・やり直すで、改行で終わるテキストになる（後ろに空の最後の行が戻る）。Neovim はその空の行を行として
     /// 数え、zz はカーソルが乗るまで数えない
     EmptyLastLineRewound,
+    /// 前置き（`g` `z` `Z` `]` `[`）か 1 文字を待つキー（`f` `t` `r` `m` `q` `@` など）のあとの Ctrl のキー（`Z<C-r>`）。
+    /// zz はその Ctrl のキーだけを打ったのと同じに効き、Neovim は打ちかけごと捨てる。差分テストはこの形を作らないが、
+    /// オペレータのあとの検索が失敗すると（`c/語<CR>`）、Insert モードで打つつもりのキーが Normal モードに届いて
+    /// この形になる
+    ControlAfterPrefix,
 }
 
 impl Skip {
@@ -308,6 +313,7 @@ impl Skip {
         Self::MarkMovedByEdit,
         Self::EmptyUndoStep,
         Self::EmptyLastLineRewound,
+        Self::ControlAfterPrefix,
     ];
 }
 
@@ -948,6 +954,17 @@ pub const NOTES: &[Note] = &[
         Row::ctrl('o'),
         Row::ctrl('i'),
     ]),
+    differs(
+        &["g Ctrl-D", "] Ctrl-A", "f Ctrl-R", "r Ctrl-D"],
+        crate::text!(
+            "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-D` after `r` replaces with that control character)"
+        ),
+        crate::text!(
+            "Works as if the Ctrl key were typed alone (`]` `Ctrl-A` on a number adds 1; `g` `Ctrl-D` scrolls half a screen)"
+        ),
+        skipped(Skip::ControlAfterPrefix),
+        crate::text!("Only typed by mistake. Matching it gains nothing"),
+    ),
     // Neovim と違う。差分テストはそのキーを作らない
     differs(
         &["q", "@a"],
@@ -1098,17 +1115,6 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::key('%')]),
-    differs(
-        &["g Ctrl-D", "] Ctrl-A", "f Ctrl-R", "r Ctrl-D"],
-        crate::text!(
-            "A Ctrl key after `g` `z` `Z` `]` `[` or after a key that waits for a character (`f` `t` `r` `m` `q` `@` and so on) drops the half-typed command and does nothing (`Ctrl-D` after `r` replaces with that control character)"
-        ),
-        crate::text!(
-            "Works as if the Ctrl key were typed alone (`]` `Ctrl-A` on a number adds 1; `g` `Ctrl-D` scrolls half a screen)"
-        ),
-        NOT_GENERATED,
-        crate::text!("Only typed by mistake. Matching it gains nothing"),
-    ),
     differs(
         &["1234567890<C-a>"],
         crate::text!(

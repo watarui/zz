@@ -12,7 +12,8 @@
 //! 選択があるときも何もしない（`Ctrl-W` と同じ）。
 //!
 //! `.` は、打ったように入れたものは打った文字列として繰り返し、貼ったものは貼るキーを打ち直す（そのときの
-//! レジスタを読む）。マクロはどちらもキーを打ち直す。どれも Neovim と同じ。
+//! レジスタを読む）。`Ctrl-O` から戻ってまだ何も打たないうちに貼ったものは、`.` にも `".` にも残さない。
+//! マクロはどちらもキーを打ち直す。どれも Neovim と同じ。
 
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Modifier};
@@ -127,10 +128,17 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             text: register.text.repeat(how.times(name, &register)),
             kind: register.kind,
         };
-        // `.` は貼るキーを打ち直す（打った文字列は貼るまでと、貼ったあとに分けて残す）
-        self.record_insert_keys(cursor, keys);
+        // `.` は貼るキーを打ち直す（打った文字列は貼るまでと、貼ったあとに分けて残す）。`Ctrl-O` から戻ったか、
+        // Insert モードの中で動いたあと、まだ何も打っていなければ残さない（`.` と `".` は、このあと打ち始めた所から。
+        // 何も打たずに抜けたら前のまま）。Neovim は、次に文字を打つまで入力を記録し直さない（`arrow_used`）
+        let recorded = self.insert_recorded();
+        if recorded {
+            self.record_insert_keys(cursor, keys);
+        }
         let end = self.put_register_typing(&register, how == RegisterInsert::FixIndent, cursor);
-        self.restart_recorded_insert(end);
+        if recorded {
+            self.restart_recorded_insert(end);
+        }
         end
     }
 

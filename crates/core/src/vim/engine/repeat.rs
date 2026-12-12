@@ -247,17 +247,21 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// 置いたカーソルのそれぞれで繰り返せる変更を確定したなら true（Insert モードの途中で動いたあとの記録は、
     /// 確定しても false）
     pub(super) fn record_inserted_text(&mut self, end: usize) -> bool {
+        let recording = self.vim.memory.recording.take();
+        let unrecorded = recording.is_none();
         let Some(ChangeRecording {
             keys,
             insert_start: Some(start),
             pieces,
             resumed,
             ..
-        }) = self.vim.memory.recording.take()
+        }) = recording
         else {
             // `.` の記録がない入力（オペレータのあとの検索 `c/foo<CR>` から入った）も、`".` には入力の始まりから
-            // 覚える
-            if let Mode::Insert(insert) = &self.vim.mode
+            // 覚える。記録があって始まりがない（`Ctrl-O` から戻ってまだ何も打っていない。`Ctrl-R` で貼っただけも）
+            // なら、`".` は前のまま
+            if unrecorded
+                && let Mode::Insert(insert) = &self.vim.mode
                 && let Some(start) = insert.start
             {
                 self.vim.memory.last_inserted = Some(Inserted {
@@ -284,7 +288,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Insert モードの `Ctrl-R` で貼る（`keys` は `Ctrl-R` からレジスタの名前まで）前: `.` の記録に、ここまでに打った
     /// 文字列（入力の始まりから `cursor` まで）と貼るキーを足す。貼ったあとで、入力の始まりを貼ったものの後ろへ
     /// 置き直す（[`Self::restart_recorded_insert`]）。`Ctrl-O` から戻ってまだ何も打っていなければ、このキーから
-    /// 残す（[`Self::start_typing`]。Neovim と同じ）
+    /// 残す（[`Self::start_typing`]。Neovim と同じ）。ただし `Ctrl-R` で貼るときは、呼ぶ側が先に
+    /// [`Self::insert_recorded`] で確かめる
     pub(super) fn record_insert_keys(&mut self, cursor: usize, keys: &[KeyInput]) {
         let Some(ChangeRecording {
             insert_start,
@@ -297,6 +302,18 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let start = *insert_start.get_or_insert(cursor);
         pieces.push(ReplayStep::Typed(self.text.substring(start..cursor)));
         pieces.extend(keys.iter().copied().map(ReplayStep::Key));
+    }
+
+    /// `.` の記録が、入力を残し始めているか（`Ctrl-O` から戻ったか、Insert モードの中で動いたあと、まだ何も
+    /// 打っていなければ false。[`Self::start_typing`]）
+    pub(super) fn insert_recorded(&self) -> bool {
+        matches!(
+            self.vim.memory.recording,
+            Some(ChangeRecording {
+                insert_start: Some(_),
+                ..
+            })
+        )
     }
 
     /// `.` の記録で、入力の始まりがまだなければ（`Ctrl-O` から戻ってまだ何も打っていない。

@@ -212,6 +212,28 @@ mod motion {
         vim.keys("dit");
         assert_eq!(vim.text.as_str(), "<a></a>");
     }
+
+    /// カーソルが字下げの中なら、最初の空白でない文字から探す（字下げの後ろのタグを選ぶ）。空白だけの行なら
+    /// 行末から（Neovim の `current_tagblock`）
+    #[test]
+    fn tag_objects_skip_the_indent_under_the_cursor() {
+        let mut vim = Harness::new("   | <i>t</i> foo");
+        vim.keys("dit");
+        assert_eq!(vim.marked(), "    <i>|</i> foo");
+        let mut vim = Harness::new("   | <i>t</i> foo");
+        vim.keys("g?at");
+        assert_eq!(vim.marked(), "    |<v>g</v> foo");
+        let mut vim = Harness::new("  |  \n<i>t</i>");
+        vim.keys("dat");
+        assert_eq!(vim.marked(), "  |  \n<i>t</i>");
+        let mut vim = Harness::new("<b>\n  |  \n<i>t</i></b>");
+        vim.keys("dat");
+        assert_eq!(vim.marked(), "|");
+        // 字下げの後ろの文字の上は、今までどおり
+        let mut vim = Harness::new("    x|y <i>t</i>");
+        vim.keys("dit");
+        assert_eq!(vim.marked(), "    x|y <i>t</i>");
+    }
 }
 
 mod case_operator {
