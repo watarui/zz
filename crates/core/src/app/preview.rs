@@ -584,6 +584,13 @@ mod tests {
             .map(|(keys, description)| (keys.as_str(), *description))
             .collect();
         assert_eq!(rows, ledger);
+        // 表から作った期待値だけでは、表の書き方を壊しても一緒に変わるので、決まった文字列でも確かめる
+        assert_eq!(
+            rows.first(),
+            Some(&("j k Down Up", "Scroll down / up a line"))
+        );
+        assert!(rows.contains(&("gg Home", "Go to the top")), "{rows:?}");
+        assert!(rows.contains(&("G End", "Go to the bottom")), "{rows:?}");
         assert_eq!(rows.last(), Some(&(KEY_GUIDE_KEY, "Key Guide")));
         assert!(guide.entries.is_empty() && guide.contents.is_empty());
         assert_eq!(guide.note, Some(overview::CLOSING));

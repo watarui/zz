@@ -1284,6 +1284,10 @@ fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext
         .map(|row| row.names().join(" "))
         .collect();
     assert_eq!(listed, ledger);
+    // 表から作った期待値だけでは、表の書き方を壊しても一緒に変わるので、決まった文字列でも確かめる
+    assert_eq!(listed.first().map(String::as_str), Some("j k Down Up"));
+    assert!(listed.iter().any(|keys| keys == "gg Home"), "{listed:?}");
+    assert!(listed.iter().any(|keys| keys == "G End"), "{listed:?}");
     assert!(drawn(cx));
     keys(cx, "?");
     assert_eq!(overview(&view, cx), None, "? で閉じ、開き直さない");
@@ -1302,7 +1306,9 @@ fn question_mark_in_the_preview_toggles_the_preview_keys(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn other_keys_close_the_preview_overview_and_still_work(cx: &mut TestAppContext) {
     let (view, cx) = open_preview(cx, NOTES, |_| {});
-    keys(cx, "?q");
+    keys(cx, "?");
+    assert!(overview(&view, cx).is_some());
+    keys(cx, "q");
     assert_eq!(overview(&view, cx), None);
     assert!(!previews(&view, cx), "q はいつもどおり効く");
 }
