@@ -276,6 +276,27 @@ fn measure_moves_in_a_line(cx: &mut VisualTestContext, middle: &str) {
     key(cx, "back to the start: 0", "0");
 }
 
+/// 100 MB の `:%s` と、その `u` の内訳（キーごとに、スパンの集計の表を出す。表はそこまでの合計なので、前の表との
+/// 差を読む）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_giant_substitute_and_undo(cx: &mut TestAppContext) {
+    let text = many_lines_of(10 * SIZE);
+    eprintln!("text: {} bytes, {} lines", text.len(), text.lines().count());
+    let (_, _, cx) = open_file(cx, "/w/large.txt", &text, |_| {});
+    drop(text);
+    for (label, typed) in [
+        ("move: l", "l"),
+        (":%s/fox/cat/g", ":%s/fox/cat/g<enter>"),
+        ("u (after :%s)", "u"),
+        ("<C-r>", "<c-r>"),
+        ("u (after <C-r>)", "u"),
+    ] {
+        key(cx, label, typed);
+        eprintln!("{}", crate::instrument::report());
+    }
+}
+
 /// 1 MiB を超えるので、折り返さずに開く
 #[gpui_kit::test]
 #[ignore = "測るだけ（手で動かす。release で）"]

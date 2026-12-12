@@ -343,6 +343,7 @@ impl EditRecorder {
         text: &Rope,
         (cursor, empty_last_line): (usize, EmptyLastLine),
     ) -> Result<Option<(Replay, Rope, CursorAfter)>, PatchError> {
+        let _span = crate::instrument::span("history.step");
         let replay = match direction {
             UndoDirection::Undo => self.history.undo(),
             UndoDirection::Redo => self.history.redo(),
@@ -367,6 +368,7 @@ impl EditRecorder {
     /// 元に戻すパッチをエディタコンポーネントに当て終えた（`actual` が当てた後のテキスト）。履歴はもう当てた後の版に
     /// あるので、記録せずに写しにする。当てた後のテキストが `expected` と違えば記録し損ねたものとして数え、false
     fn applied(&mut self, expected: &Rope, actual: Rope) -> bool {
+        let _span = crate::instrument::span("history.applied");
         let differs = diff_patch(expected, &actual).is_some();
         if differs {
             self.resynced += 1;
@@ -592,6 +594,7 @@ impl DocumentView {
         if self.admit_edit(cx) == Verdict::Block {
             return false;
         }
+        let _span = crate::instrument::span("history.undo");
         // 変換中の文字はテキストに入っているが、確定するまで知らせが出ない。戻すと変換が壊れる
         if self.editor.read(cx).is_composing() {
             return false;
@@ -621,6 +624,7 @@ impl DocumentView {
         };
         self.forget_text_copy();
         self.editor.update(cx, |state, cx| {
+            let _span = crate::instrument::span("editor.replace");
             for patch in replay.patches() {
                 // 大きいパッチは、前と後で同じ頭と末尾を削って当てる（変わらない所まで入れ直させない）
                 let (range, text) = if Self::shrinks_before_applying(patch.bytes()) {
