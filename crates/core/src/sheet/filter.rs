@@ -135,12 +135,12 @@ impl FilterPattern {
         }
     }
 
-    /// 値の中にあるか
-    fn found_in(&self, value: &str) -> bool {
+    /// 確かめ済みの被演算子。正しくない正規表現は `None`（その語は表に当てると [`Bound::Never`] になる）
+    fn operand(&self) -> Option<Operand<'_>> {
         match self {
-            Self::Text(needle) => contains_ignore_case(value, needle),
-            Self::Regex(regex) => regex.is_match(value),
-            Self::Invalid(_) => false,
+            Self::Text(needle) => Some(Operand::Text(needle)),
+            Self::Regex(regex) => Some(Operand::Regex(regex)),
+            Self::Invalid(_) => None,
         }
     }
 
@@ -389,13 +389,21 @@ impl Term {
     /// 列の英字を、この表の列に当てる
     fn bind(&self, sheet: &Sheet) -> Test<'_> {
         let target = match &self.target {
-            Target::Anywhere(FilterPattern::Invalid(_)) | Target::Malformed(_) => Bound::Never,
-            Target::Anywhere(pattern) => Bound::Anywhere(pattern),
-            Target::Column(scoped) => match resolve(&scoped.column, sheet) {
-                Some(_) if matches!(scoped.operand, FilterPattern::Invalid(_)) => Bound::Never,
-                Some(column) => Bound::Column(column, scoped),
-                None => Bound::Never,
-            },
+            Target::Malformed(_) => Bound::Never,
+            Target::Anywhere(pattern) => pattern.operand().map_or(Bound::Never, Bound::Anywhere),
+            Target::Column(scoped) => {
+                match (resolve(&scoped.column, sheet), scoped.operand.operand()) {
+                    (Some(column), Some(operand)) => Bound::Column(
+                        column,
+                        ColumnTest {
+                            operator: scoped.operator,
+                            operand,
+                            number: scoped.number,
+                        },
+                    ),
+                    _ => Bound::Never,
+                }
+            }
         };
         Test {
             negated: self.negated,
@@ -433,19 +441,47 @@ struct Test<'a> {
 
 /// 表の列に当てた、語が見るところ
 enum Bound<'a> {
-    Anywhere(&'a FilterPattern),
-    Column(usize, &'a Scoped),
+    Anywhere(Operand<'a>),
+    Column(usize, ColumnTest<'a>),
     /// 表にない列か、正しくない正規表現か、書けない条件（[`Filter::error`] で知らせる語）。否定していても、どの行にも合わない
     Never,
 }
 
+/// 確かめ済みの被演算子。正しくない正規表現（[`FilterPattern::Invalid`]）は、この型では表せない。
+/// 表せると、`!=` の条件がすべての行に合ってしまうため
+#[derive(Clone, Copy)]
+enum Operand<'a> {
+    /// 文字列（小文字にしてある）
+    Text(&'a str),
+    /// 正規表現（大文字と小文字は区別しない）
+    Regex(&'a Regex),
+}
+
+impl Operand<'_> {
+    /// 値の中にあるか
+    fn found_in(self, value: &str) -> bool {
+        match self {
+            Self::Text(needle) => contains_ignore_case(value, needle),
+            Self::Regex(regex) => regex.is_match(value),
+        }
+    }
+}
+
+/// 表の列に当てた、列を指した条件（`列 演算子 値`）
+struct ColumnTest<'a> {
+    operator: Operator,
+    operand: Operand<'a>,
+    /// 比べる値が数として読めるなら、その数
+    number: Option<f64>,
+}
+
 impl Test<'_> {
     fn matches(&self, sheet: &Sheet, text: &str, row: usize) -> bool {
-        let matched = match self.target {
-            Bound::Anywhere(pattern) => (0..sheet.row_cell_count(row))
-                .any(|column| pattern.found_in(&sheet.value(text, CellPos::new(row, column)))),
+        let matched = match &self.target {
+            Bound::Anywhere(operand) => (0..sheet.row_cell_count(row))
+                .any(|column| operand.found_in(&sheet.value(text, CellPos::new(row, column)))),
             Bound::Column(column, scoped) => {
-                scoped.accepts(&sheet.value(text, CellPos::new(row, column)))
+                scoped.accepts(&sheet.value(text, CellPos::new(row, *column)))
             }
             Bound::Never => return false,
         };
@@ -453,11 +489,11 @@ impl Test<'_> {
     }
 }
 
-impl Scoped {
+impl ColumnTest<'_> {
     fn accepts(&self, value: &str) -> bool {
         // 正規表現は「合うか」だけを見る（`:` と `=` は合う、`!=` は合わない）。大小の比べは読むときに
-        // `Target::Malformed` にし、正しくない正規表現の語は表に当てるときに `Bound::Never` にしてあるので、ここには来ない
-        if let FilterPattern::Regex(regex) = &self.operand {
+        // `Target::Malformed` にしてあるので、ここには来ない
+        if let Operand::Regex(regex) = self.operand {
             return match self.operator {
                 Operator::Contains | Operator::Equal => regex.is_match(value),
                 Operator::NotEqual => !regex.is_match(value),
@@ -483,13 +519,13 @@ impl Scoped {
     /// セルの値を、比べる値と比べる。どちらも数なら数として、比べる値が数でなければ文字列として。
     /// 数と比べるのに値が数でなければ、比べられない（`None`。大小の条件には合わない）
     fn compare(&self, value: &str) -> Option<Ordering> {
-        let FilterPattern::Text(operand) = &self.operand else {
+        let Operand::Text(operand) = self.operand else {
             return None;
         };
         match (self.number, measure::number(value)) {
             (Some(operand), Some(number)) => Some(number.total_cmp(&operand)),
             (Some(_), None) => None,
-            (None, _) => Some(lowercase(value).as_ref().cmp(operand.as_str())),
+            (None, _) => Some(lowercase(value).as_ref().cmp(operand)),
         }
     }
 }
