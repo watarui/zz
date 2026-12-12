@@ -410,3 +410,22 @@ fn jump_key_tells_the_direction_of_ctrl_o_and_ctrl_i() {
     vim.keys("<Esc>i");
     assert_eq!(vim.vim.jump_key(control('o')), None);
 }
+
+/// ジャンプリストをたどるキーの向きは、設定から作ったキーの表で引く（2 文字で跳ぶを切った表でも同じ）
+#[test]
+fn jump_key_reads_the_configured_key_table() {
+    use crate::key::{Key, KeyInput, Millis, Modifier};
+    use crate::pattern::Direction;
+    use crate::vim::Settings;
+    let settings = Settings {
+        bindings: crate::vim::keymap::without_label_jump(),
+        ..Settings::default()
+    };
+    let vim = Harness::with_settings("|abc", settings);
+    let input = KeyInput {
+        key: Key::Char('o'),
+        modifier: Modifier::Control,
+        at: Millis(0),
+    };
+    assert_eq!(vim.vim.jump_key(input), Some(Direction::Backward));
+}

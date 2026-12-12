@@ -615,7 +615,14 @@ impl Vim {
         {
             return None;
         }
-        match keymap::lookup(keymap::VIM, None, VimKey::Control(ch), Place::Normal) {
+        // キーの表は、設定から作った表（Vim が読むのと同じ。`vim.label_jump` を切ったときは `gs` の行がない）
+        let bound = keymap::lookup(
+            self.settings.bindings,
+            None,
+            VimKey::Control(ch),
+            Place::Normal,
+        );
+        match bound {
             Some(keymap::Bound::Command(keymap::KeyCommand::Jump(direction))) => Some(direction),
             _ => None,
         }
