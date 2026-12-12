@@ -292,6 +292,7 @@ impl Vim {
         self.label_jump = None;
     }
 
+    /// Vim の外で Visual モードを捨てる（カーソルは動かさない。Vim のキーで抜けるのは `escape_visual`）。
     /// Visual モード（文字・行・矩形）なら Normal モードに戻す。Insert モードの `Ctrl-O` から入った Visual モードなら、
     /// キーで抜けたときと同じく Insert モードへ戻る（Neovim も、`Ctrl-O v` の Visual モードを抜ければ Insert モード）。
     /// エディタへの依頼は出さない。
@@ -300,7 +301,7 @@ impl Vim {
     /// マウスのクリックなど Vim の外で選択が空になったとき（[`Event::SelectionChanged`]）も、Vim がここを通る。
     /// カーソルは動かさない（Normal モードのカーソルは、次に渡すエディタの選択の頭）。打ちかけのキーは捨てる。
     /// `gv` と `'<` `'>` のために、抜ける前の選択を覚える（キーで抜けたときと同じ。Neovim はどう抜けても覚える）
-    pub fn leave_visual(&mut self) {
+    pub fn drop_visual(&mut self) {
         let Some(last) = self.visual_to_remember() else {
             return;
         };
@@ -314,12 +315,12 @@ impl Vim {
         }
     }
 
-    /// ほかのタブへ移ったので、Visual モードを抜ける（[`Self::leave_visual`]）。Visual の `gt` と同じく、上下に動く
+    /// ほかのタブへ移ったので、Visual モードを抜ける（[`Self::drop_visual`]）。Visual の `gt` と同じく、上下に動く
     /// ときの列は保つ（`vj$` で移り、戻って `j` を打つと行末へ。Neovim と同じ）
-    pub fn leave_visual_for_tab(&mut self) {
+    pub fn drop_visual_for_tab(&mut self) {
         let column = self.memory.desired_column;
         let visual = self.mode.visual().is_some();
-        self.leave_visual();
+        self.drop_visual();
         if visual && self.mode == Mode::Normal {
             self.memory.desired_column = column;
         }

@@ -275,6 +275,8 @@ const RETIRED: &[(&str, &str)] = &[
     ("unguarded", "unlocked"),
     // Visual モードの抜け方: Vim のキーで抜ける（Esc と同じく、カーソルを動かす側の端に置く）のは `escape_visual`
     ("exit_visual", "escape_visual"),
+    // Vim の外で抜ける（カーソルを動かさず、Visual モードを捨てる）のは `drop_visual`
+    ("leave_visual", "drop_visual"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前

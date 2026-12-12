@@ -40,7 +40,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Esc と同じく、Vim のキーで Visual モードを抜ける: Normal モードに戻り、カーソルを動かす側の端に置く。
-    /// Vim の外で抜けるときは、カーソルを動かさない [`crate::vim::Vim::leave_visual`]
+    /// Vim の外で抜けるときは、カーソルを動かさない [`crate::vim::Vim::drop_visual`]
     pub(super) fn escape_visual(&mut self) {
         let Some(visual) = self.vim.mode.visual() else {
             return;
@@ -409,7 +409,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         if selection.is_empty() {
             // マウスのクリックなどで Visual モードを抜けた: 検索バーで抜けたときと同じく、`gv` のために覚える。
             // Insert モードの `Ctrl-O` から入った Visual モードなら Insert モードへ戻るので、押した所（行末も）から打つ
-            self.vim.leave_visual();
+            self.vim.drop_visual();
             self.clear_pending();
             if self.vim.mode == Mode::Normal {
                 let clamped = self.text.clamp_normal(selection.start);

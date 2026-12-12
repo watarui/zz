@@ -643,7 +643,7 @@ impl DocumentView {
                     // 残すと、見えていない Visual モードの選択にキーが効く。Insert モードの `Ctrl-O` から入った
                     // Visual モードなら Insert モードへ）
                     if self.active_vim().is_some() {
-                        self.leave_visual_outside_vim(Vim::leave_visual, cx);
+                        self.drop_visual_outside_vim(Vim::drop_visual, cx);
                     }
                     if logged.logs_selection() {
                         self.log_selected_match(range.start, replaced, cx);
@@ -723,7 +723,7 @@ impl DocumentView {
     /// Visual モードなら、Insert モードへ戻るので直さない）
     fn expect_replaced_selection(&mut self, cx: &mut Context<Self>) {
         if self.vim_places_cursor() {
-            self.leave_visual_outside_vim(Vim::leave_visual, cx);
+            self.drop_visual_outside_vim(Vim::drop_visual, cx);
             if self.vim.mode() == ModeKind::Normal {
                 let (start, placed) = {
                     let state = self.editor.read(cx);
