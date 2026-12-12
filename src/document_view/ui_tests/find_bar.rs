@@ -943,3 +943,70 @@ fn showing_the_bar_is_logged_at_debug_and_typing_only_at_trace(cx: &mut TestAppC
         "{typed:#?}"
     );
 }
+
+// MARK: macOS の入力欄の Emacs 風のキー
+//
+// Linux の Ctrl はショートカットに使うので割り当てない。Ctrl-N・Ctrl-P は 1 行の欄では動かないので、
+// Vim を切った本文で見る（`control_aliases.rs`）
+
+/// 検索欄に `abcd` を打ってから、左へ `left` 回動かす
+#[cfg(target_os = "macos")]
+fn typed_in_the_pattern_field(
+    cx: &mut TestAppContext,
+    left: usize,
+) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\n", without_vim);
+    find(cx, "abcd");
+    for _ in 0..left {
+        press(cx, "left");
+    }
+    (view, cx)
+}
+
+/// macOS の入力欄の Ctrl-K は、カーソルから行の終わりまでを消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_k_in_the_pattern_field_deletes_to_the_end_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = typed_in_the_pattern_field(cx, 2);
+    press(cx, "ctrl-k");
+    assert_eq!(pattern_field(&view, cx), ("ab".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-D は、カーソルの次の 1 文字を消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_d_in_the_pattern_field_deletes_the_next_character_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = typed_in_the_pattern_field(cx, 2);
+    press(cx, "ctrl-d");
+    assert_eq!(pattern_field(&view, cx), ("abd".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-H は、カーソルの前の 1 文字を消す
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_h_in_the_pattern_field_deletes_the_previous_character_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = typed_in_the_pattern_field(cx, 0);
+    press(cx, "ctrl-h");
+    assert_eq!(pattern_field(&view, cx), ("abc".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-F は、カーソルを右へ 1 文字動かす
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_f_in_the_pattern_field_moves_right_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = typed_in_the_pattern_field(cx, 3);
+    press(cx, "ctrl-f");
+    keys(cx, "X");
+    assert_eq!(pattern_field(&view, cx), ("abXcd".to_string(), true));
+}
+
+/// macOS の入力欄の Ctrl-B は、カーソルを左へ 1 文字動かす
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_b_in_the_pattern_field_moves_left_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = typed_in_the_pattern_field(cx, 0);
+    press(cx, "ctrl-b");
+    press(cx, "ctrl-b");
+    keys(cx, "X");
+    assert_eq!(pattern_field(&view, cx), ("abXcd".to_string(), true));
+}

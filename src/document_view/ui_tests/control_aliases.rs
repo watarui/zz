@@ -13,6 +13,8 @@ use zz_core::vim::ModeKind;
 
 use super::find_bar::state;
 use super::{TABLE, cursor, mode, open, press, selected, table, text};
+#[cfg(target_os = "macos")]
+use super::{text_cursor, without_vim};
 use crate::test_support::keys;
 
 const LINES: &str = "abcd\n  efgh\nij\nklmn\n";
@@ -188,4 +190,27 @@ fn ctrl_v_in_insert_mode_still_pastes_on_linux(cx: &mut TestAppContext) {
     press(cx, "ctrl-v");
     assert_eq!(text(&view, cx), "XYabcd\n  efgh\nij\nklmn\n");
     assert_eq!(mode(&view, cx), ModeKind::Insert);
+}
+
+/// macOS の入力欄の Ctrl-N は、カーソルを下の行へ動かす（1 行の欄では動かないので、Vim を切った本文で見る）
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_n_in_the_text_moves_down_without_vim_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", without_vim);
+    press(cx, "right");
+    press(cx, "right");
+    press(cx, "ctrl-n");
+    assert_eq!(text_cursor(&view, cx), 7);
+}
+
+/// macOS の入力欄の Ctrl-P は、カーソルを上の行へ動かす（1 行の欄では動かないので、Vim を切った本文で見る）
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn ctrl_p_in_the_text_moves_up_without_vim_on_macos(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abcd\nefgh\n", without_vim);
+    press(cx, "down");
+    press(cx, "right");
+    press(cx, "right");
+    press(cx, "ctrl-p");
+    assert_eq!(text_cursor(&view, cx), 2);
 }
