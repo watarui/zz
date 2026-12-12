@@ -5,6 +5,7 @@
 //! cargo xtask app     # macOS: target/dist/zz.app だけ作る（手元で試すとき）
 //! cargo xtask shot    # scenes/ の場面を zz のプロセスの中で、ウインドウを出さずに流し、絵とログを target/shots/ に出す（shot.rs）
 //! cargo xtask perf    # scenes/perf/ の重い操作の場面を流して時間を取り、受け入れた基準と比べる（perf.rs）
+//! cargo xtask glossary <用語の表>  # 用語の表とコードを照合する（glossary.rs）
 //! ```
 //!
 //! - macOS（Apple Silicon）: `zz-<版>-aarch64-apple-darwin.dmg`（アドホック署名の `zz.app` 入り）
@@ -18,6 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod glossary;
 #[cfg(test)]
 mod log_text;
 mod perf;
@@ -53,7 +55,7 @@ impl std::fmt::Display for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
-const USAGE: &str = "usage: cargo xtask <dist|app|shot|perf>";
+const USAGE: &str = "usage: cargo xtask <dist|app|shot|perf|glossary>";
 
 /// アイコンの大きさ（iconset の決まり。それぞれ 1 倍と 2 倍を作る）
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
@@ -65,6 +67,9 @@ fn main() -> ExitCode {
     }
     if task.as_deref() == Some("perf") {
         return perf();
+    }
+    if task.as_deref() == Some("glossary") {
+        return glossary();
     }
     let result = match task.as_deref() {
         Some("dist") => dist(),
@@ -106,6 +111,19 @@ fn perf() -> ExitCode {
         Err(error) => {
             eprintln!("xtask: {error}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// 用語の表とコードを照合する。食い違いがなければ成功
+fn glossary() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    match glossary::run(&args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+            ExitCode::FAILURE
         }
     }
 }
