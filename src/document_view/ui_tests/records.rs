@@ -712,6 +712,31 @@ fn ga_and_g8_do_not_show_a_masked_character(cx: &mut TestAppContext) {
     assert_eq!(notice(&view, cx).as_deref(), Some("5a"));
 }
 
+/// 描いてから、OS のアクセシビリティの API へ最後に渡した木（上流のデバッグ用の JSON）を読む
+fn accessibility_tree(cx: &mut VisualTestContext) -> String {
+    render(cx);
+    cx.update(|window, _| window.debug_a11y_tree_json())
+        .expect("スクリーンリーダーがつながっていれば木を作る")
+}
+
+/// 伏せている間は、本文の入力欄の値（スクリーンリーダーなどへ渡す本文）に、伏せる項目の字を出さない。
+/// 見せている間は、画面と同じく出す
+#[gpui_kit::test]
+fn the_accessibility_tree_does_not_carry_a_masked_value(cx: &mut TestAppContext) {
+    let (_view, cx) = open_masked(cx, &format!("{}\n", member()));
+    cx.simulate_accessibility_activation();
+    assert!(!accessibility_tree(cx).contains(CANARY));
+    keys(cx, ":set nomask<enter>");
+    assert!(accessibility_tree(cx).contains(CANARY));
+    keys(cx, ":set mask<enter>");
+    assert!(!accessibility_tree(cx).contains(CANARY));
+    // 伏せる項目を直す入力欄（伏せ字の入力欄。上流が値を出さない）
+    keys(cx, "5|<space>e");
+    let tree = accessibility_tree(cx);
+    assert!(tree.contains("PasswordInput"), "{tree}");
+    assert!(!tree.contains(CANARY));
+}
+
 /// 伏せている項目に（一部でも）重なる選択で検索バーを開いても、「選択を検索語に」でも、値を検索欄に入れない。
 /// 伏せていない所の選択は、今までどおり入れる
 #[gpui_kit::test]

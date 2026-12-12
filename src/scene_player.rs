@@ -953,9 +953,12 @@ impl Player {
     }
 }
 
-/// 上流の試験の仕組みが覚えていた要素を、要素のツリーの 1 要素にする
+/// 上流の試験の仕組みが覚えていた要素を、要素のツリーの 1 要素にする。役割のない要素は OS のアクセシビリティの木に
+/// 入らない（名前も値も OS へ渡らない）ので、上流が覚えていても名前・説明・入力の案内・値を書かない
 fn tree_element(element: &ElementSnapshot) -> element_tree::Element {
     let bounds = element.bounds();
+    let role = element.role();
+    let exposed = |text: Option<&str>| text.filter(|_| role.is_some()).map(str::to_string);
     element_tree::Element {
         path: element.path().iter().filter_map(id_in_tree).collect(),
         bounds: [
@@ -966,11 +969,11 @@ fn tree_element(element: &ElementSnapshot) -> element_tree::Element {
         ]
         .map(Pixels::as_f32),
         visible: element.visible(),
-        role: element.role().map(|role| format!("{role:?}")),
-        label: element.label().map(str::to_string),
-        description: element.description().map(str::to_string),
-        placeholder: element.placeholder().map(str::to_string),
-        value: element.value().map(str::to_string),
+        role: role.map(|role| format!("{role:?}")),
+        label: exposed(element.label()),
+        description: exposed(element.description()),
+        placeholder: exposed(element.placeholder()),
+        value: exposed(element.value()),
         states: [
             (State::Checked, element.checked()),
             (State::Indeterminate, element.indeterminate()),
