@@ -582,3 +582,36 @@ fn keys_right_after_answering_reach_the_window(cx: &mut TestAppContext) {
         "新しいタブを開く"
     );
 }
+
+/// 遅いファイルととても長い行のファイルを一緒に開き、長い行のファイルを尋ねている間に遅いファイルを読み終えて
+/// 画面を作り直しても、問いを取り消したあとのキーは遅いファイルのタブに届く（問いの前のフォーカスは、もうない
+/// 読み込み中の画面にある）
+#[gpui_kit::test]
+fn keys_reach_a_file_read_while_asking_about_another(cx: &mut TestAppContext) {
+    let huge = format!("{}\n", "x".repeat(zz_core::layout::HUGE_LINE_BYTES + 10));
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/slow.txt", "slow\n")
+            .with_file("/w/huge.txt", &huge),
+    );
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    host.hold_background();
+    open_path(&workspace, cx, "/w/slow.txt");
+    open_path(&workspace, cx, "/w/huge.txt");
+    // 長い行のファイルから先に読み終える
+    assert!(host.release_last_background());
+    cx.run_until_parked();
+    render(cx);
+    assert!(prompt_shown(cx), "開く前に尋ねる");
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+    render(cx);
+    press(cx, "escape");
+    render(cx);
+    assert!(!prompt_shown(cx));
+    keys(cx, "x");
+    let view = document(&workspace, cx);
+    assert_eq!(body(&view, cx).0, "low\n");
+}

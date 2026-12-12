@@ -709,6 +709,9 @@ impl Workspace {
                 }
                 if self.tabs.selected() == read.id {
                     self.focus_selected(window, cx);
+                    if window.has_active_prompt() {
+                        Self::refocus_after_prompts(read.id, window, cx);
+                    }
                 }
                 self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
