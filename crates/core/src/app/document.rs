@@ -1602,8 +1602,12 @@ impl Document {
         }
     }
 
-    /// 利用者が頼んで読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする
+    /// 利用者が頼んで読み始めた: 前に頼んだ読み込みと、裏で尋ねている印・読み直しを古くする。書いている途中なら
+    /// 読み始めない（[`Document::read_ticket`] は `None` のまま。Shell は書き終えるまで頼まない）
     fn read_started(&mut self) -> Vec<DocumentEffect> {
+        if matches!(self.busy, Busy::Writing { .. }) {
+            return Vec::new();
+        }
         self.reads += 1;
         self.busy = Busy::Reading { read: self.reads };
         Vec::new()

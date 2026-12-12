@@ -12,7 +12,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, Styled as _, WeakEntity, Window, px};
 use zz_core::app::document::{
-    Access, Changes, DiskStamp, DocumentEvent, LanguageChoice, LineEndingStatus, Reading,
+    Access, Changes, DiskStamp, DocumentEvent, DocumentNotice, FileWork, LanguageChoice,
+    LineEndingStatus, Reading,
 };
 use zz_core::encoding::{DecodedFile, FileMode, KeptCounts, LineEnding, TextEncoding};
 use zz_core::i18n::{Message, UiLanguage};
@@ -133,6 +134,12 @@ impl DocumentView {
         let Some(path) = self.document.path().map(std::path::Path::to_path_buf) else {
             return;
         };
+        // 書いている途中は読み直さない（書き終えてから頼んでもらう）
+        if self.document.file_work() == Some(FileWork::Writing) {
+            self.show_notice(&DocumentNotice::FileSaving);
+            cx.notify();
+            return;
+        }
         // 読み終えるまで、テキストを変える編集と保存を止める（ステータスバーに読み込み中と出す）
         self.send_document(DocumentEvent::ReadStarted, window, cx);
         let Some(ticket) = self.document.read_ticket() else {

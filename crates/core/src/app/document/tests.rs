@@ -4437,3 +4437,16 @@ fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
         disk,
     }
 }
+
+/// 書いている途中には読み始めない（読み込みの番号を出さない）。書き終えてからは読める
+#[test]
+fn reading_does_not_start_while_writing() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    assert_eq!(file.file_work(), Some(FileWork::Writing));
+    assert_eq!(file.read_ticket(), None);
+    let _ = file.handle(saved_at(0, Some(stamp(2, 4))), &config());
+    let _ = file.handle(DocumentEvent::ReadStarted, &config());
+    assert_eq!(file.file_work(), Some(FileWork::Reading));
+}

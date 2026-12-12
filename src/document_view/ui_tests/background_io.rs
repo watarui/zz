@@ -398,3 +398,19 @@ fn the_final_newline_is_added_to_the_text_only_when_not_typed_while_writing(
         }
     }
 }
+
+/// 書いている間の `:e!` は、読み直さずに知らせる（書き終えてから頼む）。書き終えたら保存済み
+#[gpui_kit::test]
+fn revert_while_writing_is_refused(cx: &mut TestAppContext) {
+    let (host, view, cx) = opened(cx);
+    host.hold_writes();
+    keys(cx, "x:w<enter>:e!<enter>");
+    assert_eq!(message(&view, cx), (SAVING.to_string(), true));
+    assert_eq!(file_work(&view, cx), Some(FileWork::Writing));
+    assert_eq!(release_writes(&host, cx), 1);
+    assert_eq!(file_work(&view, cx), None);
+    assert!(!unsaved(&view, cx));
+    keys(cx, ":e!<enter>");
+    assert_eq!(text(&view, cx), "bc\n");
+    assert_eq!(message(&view, cx).0, "Reopened with UTF-8");
+}
