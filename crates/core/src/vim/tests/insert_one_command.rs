@@ -279,3 +279,17 @@ fn normal_typed_after_ctrl_o_comes_back_to_insert_mode() {
         assert_eq!(vim.marked(), *after, "{start} {keys:?} on {before:?}");
     }
 }
+
+/// `:norm` が押したキーの中の `Ctrl-O`（`:norm @q` の q に入っている `i<C-o>dw`）は、`:norm` を押し終えるのを待たず、
+/// コマンドを打ち終えたら Insert モードへ戻る。`:norm` の最後の Esc で Normal モードに戻って終わる（Neovim と同じ）
+#[test]
+fn ctrl_o_pressed_by_normal_does_not_wait_for_it_to_finish() {
+    let mut vim = Harness::new("|ab cd");
+    vim.keys("qqi<C-o>dw<Esc>q");
+    vim.keys(":norm @q<CR>");
+    vim.vim.normal_keys_started();
+    vim.keys("@q<Esc>");
+    vim.handle(Event::NormalKeysFinished);
+    assert_eq!(vim.mode(), ModeKind::Normal);
+    assert_eq!(vim.vim.one_command, None);
+}

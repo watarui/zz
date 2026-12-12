@@ -112,3 +112,11 @@ fn up_and_down_in_insert_mode_keep_the_wanted_column() {
         assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
     }
 }
+
+/// 最後の行で動けなかった下の矢印も、保ちたい列を忘れない（Neovim の `curswant` も残る）
+#[test]
+fn down_that_cannot_move_keeps_the_wanted_column() {
+    let mut vim = Harness::new("abcd|ef\nab\n");
+    vim.keys("i<Down><Down><Up>Z<Esc>");
+    assert_eq!(vim.marked(), "abcd|Zef\nab\n");
+}

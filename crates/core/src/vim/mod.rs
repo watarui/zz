@@ -486,6 +486,11 @@ impl Vim {
         self.pressing_normal > 0
     }
 
+    /// Shell の `:norm` が押している深さ（入れ子の数。押していなければ 0）
+    pub(crate) fn normal_depth(&self) -> usize {
+        self.pressing_normal
+    }
+
     /// 今の飛ぶ前の位置（印 `''` とジャンプリスト）を取っておく（[`Vim::restore_jumps`] で戻す）。
     /// Shell が `:norm` で各行の行頭へキー（`{行}G0`）で動くのを、飛ぶ移動として覚えないのに使う（Neovim は `:norm` の
     /// 行へカーソルを置くだけ）。`:g` から押したキーの間に取っておくものは、頼み（[`VimEffect::RunNormal`]）に付ける

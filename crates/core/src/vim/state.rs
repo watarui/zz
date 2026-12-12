@@ -334,6 +334,10 @@ pub struct OneCommand {
     /// 行末で `Ctrl-O` を押したなら、その行の番号。戻るとき、この番号の行の最後の文字の上にいたら行末へ
     /// （Neovim の `ins_at_eol` と `o_lnum`。`0` `^` で動いたら忘れる）
     pub end_of_line: Option<usize>,
+    /// `Ctrl-O` を押したときの、Shell の `:norm` が押している深さ（[`super::Vim::normal_depth`]）。それより深い
+    /// `:norm`（`Ctrl-O` で打った `:norm`）を押し終えるまで、Insert モードへ戻るのを待つ。`:norm` が押した
+    /// `Ctrl-O`（`:norm @q` の q の中）は、その `:norm` を待たない
+    pub normal_depth: usize,
 }
 
 /// 2 文字で跳ぶ（`gs`）の途中（候補と札の決め方は [`super::label_jump`]）。モードは Normal / Visual のまま

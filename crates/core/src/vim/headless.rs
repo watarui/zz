@@ -285,8 +285,9 @@ impl HeadlessEditor {
                 self.type_in_editor(typed.0, typed.1, &mut requests, &mut uses)
             }
         };
-        // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる
-        if !(taken == Taken::Editor && matches!(typed, (Key::Up | Key::Down, Modifier::None))) {
+        // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる（最後の行で Vim が受けて動かなかった下の矢印でも
+        // 忘れない。Neovim の `curswant` と同じ）
+        if !matches!(typed, (Key::Up | Key::Down, Modifier::None)) {
             self.arrow_column = None;
         }
         Pressed {
@@ -667,6 +668,8 @@ impl HeadlessEditor {
                 | VimEffect::InsertLines { .. }
                 | VimEffect::RunExternal(_)
                 | VimEffect::FilterThroughExternal { .. }
+                // `:norm` のキーは押さない。呼ぶ側が押し、押し終えたら [`Event::NormalKeysFinished`] を渡す
+                // （`Ctrl-O` で打った `:norm` は、それまで Insert モードへ戻らない）
                 | VimEffect::RunNormal { .. }
                 | VimEffect::RunApp(_) => requests.push(effect.clone()),
             }
