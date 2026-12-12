@@ -12,13 +12,11 @@ use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Pixels, Task, Window, px};
-use zz_core::app::document::{Document, DocumentEvent, Verdict};
+use zz_core::app::document::{DocumentEvent, Verdict};
 use zz_core::command::CommandId;
-use zz_core::config::AppConfig;
 use zz_core::i18n::Message;
 use zz_core::key::Millis;
 use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
-use zz_core::transform::lists::Lists;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::user_text::UserText;
 use zz_core::vim::{
@@ -112,32 +110,6 @@ impl VimSide {
     /// 手放しても取り消しにはならない）
     pub(super) fn finished(&mut self) {
         self.running_command = None;
-    }
-}
-
-/// 設定と付帯情報から Vim の設定を作る（字下げの幅は、このタブで `:set ts` したならその幅。リストを続けるかは言語で、
-/// `o` `O` で続けるかは言語と設定 `vim.open_list_items` で。2 文字で跳ぶ（`gs`）を切ったなら、その行を除いた表）
-pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings {
-    let bindings = if config.vim.label_jump {
-        zz_core::vim::keymap::VIM
-    } else {
-        zz_core::vim::keymap::without_label_jump()
-    };
-    Settings {
-        escape_sequences: config.vim.escape_sequences.clone(),
-        escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
-        shift_width: document.tab_width(config),
-        clipboard: config.vim.clipboard,
-        bindings,
-        leader: crate::registry::leader(config),
-        lists: document.language().lists(),
-        open_lists: if config.vim.open_list_items {
-            document.language().lists()
-        } else {
-            Lists::Off
-        },
-        file_name: document.path().map(|path| path.display().to_string()),
-        line_comment: document.language().line_comment().map(str::to_string),
     }
 }
 
@@ -262,14 +234,6 @@ fn whole_characters(
     start..end
 }
 
-/// 表示をスクロールする依頼か（`Ctrl-E` `Ctrl-Y` `Ctrl-D` `Ctrl-F` `zt` `zz` `zb` など）
-fn scrolls_view(effect: &VimEffect) -> bool {
-    matches!(
-        effect,
-        VimEffect::ScrollLines(_) | VimEffect::ScrollCursorTo(_)
-    )
-}
-
 /// 利用者のキーから起きたことか（動いたカーソルの上下に余白を空けて見せる）。マウスなど Vim の外で選択が
 /// 変わった知らせ・Vim を ON にした知らせ・クリップボードを読んだ知らせは、カーソルを見せるためにスクロールしない
 const fn follows_keys(event: &Event<'_>) -> bool {
@@ -372,7 +336,7 @@ impl DocumentView {
         // 元に戻す履歴の段: キー 1 つで当てる依頼の全部を 1 段にする。Insert・置換モードに入ったなら、抜けるまでを
         // 1 段にする（入る前に開くので `cw` の消す編集も、抜けたあとで閉じるので抜ける Esc で当てる編集も入る）
         let edits = effects.iter().any(VimEffect::edits_text);
-        let scrolls = effects.iter().any(scrolls_view);
+        let scrolls = effects.iter().any(VimEffect::scrolls_view);
         self.begin_vim_effects(edits, cut, cx);
         self.apply_all(effects, window, cx);
         self.end_vim_effects(edits, cut, cx);

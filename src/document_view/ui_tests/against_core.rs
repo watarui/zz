@@ -18,7 +18,6 @@ use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use zz_core::vim::harness::Harness;
 use zz_core::vim::{Event, ModeKind};
 
-use super::super::vim_effects::vim_settings;
 use super::{DocumentView, keys, mode, open, text_cursor};
 use crate::test_support::summary;
 
@@ -256,7 +255,10 @@ fn core(
     start: &Start,
     commands: &[&str],
 ) -> Outcome {
-    let settings = view.read_with(cx, |view, _| vim_settings(&view.config, &view.document));
+    let settings = view.read_with(cx, |view, _| {
+        view.document
+            .vim_settings(&view.config, crate::registry::leader(&view.config))
+    });
     let mut marked = start.text.clone();
     marked.insert(start.cursor, '|');
     let mut harness = Harness::with_settings(&marked, settings);

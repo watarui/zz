@@ -191,6 +191,48 @@ impl VimEffect {
             | Self::RunApp(_) => false,
         }
     }
+
+    /// 表示をスクロールする依頼か（`Ctrl-E` `Ctrl-Y` `Ctrl-D` `Ctrl-F` `zt` `zz` `zb` など。Shell は、これがあれば
+    /// カーソルを見せるためのスクロールをしない）。
+    ///
+    /// [`Self::edits_text`] と同じく、すべての依頼を並べる
+    #[must_use]
+    pub const fn scrolls_view(&self) -> bool {
+        match self {
+            Self::ScrollLines(_) | Self::ScrollCursorTo(_) => true,
+            Self::Replace { .. }
+            | Self::EraseTypedEscape
+            | Self::BreakLine { .. }
+            | Self::InsertTab { .. }
+            | Self::IndentBackspace { .. }
+            | Self::Undo
+            | Self::Redo
+            | Self::DropRedo
+            | Self::InsertLines { .. }
+            | Self::FilterThroughExternal { .. }
+            | Self::RunNormal { .. }
+            | Self::CursorBeforeChange(_)
+            | Self::MoveCursor(_)
+            | Self::Select(_)
+            | Self::SelectBlock(_)
+            | Self::OpenCommandLine(_)
+            | Self::Notify(_)
+            | Self::CopyToClipboard { .. }
+            | Self::Write(_)
+            | Self::Close
+            | Self::Discard
+            | Self::Exit(_)
+            | Self::Tabs(_)
+            | Self::SetOption(..)
+            | Self::SetTabWidth(_)
+            | Self::WriteCopy { .. }
+            | Self::SaveAs { .. }
+            | Self::Revert
+            | Self::ShowDirectory
+            | Self::RunExternal(_)
+            | Self::RunApp(_) => false,
+        }
+    }
 }
 
 /// 読み取り専用のタブのファイルにも書くか（Vim の `:w!` `:wq!` `:wa!` `:sav!` の `!`）。
@@ -575,6 +617,15 @@ pub type Reaction = crate::key::Reaction<VimEffect>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 表示をスクロールする依頼は、行を送るもの（`Ctrl-E` など）とカーソルの行を置くもの（`zt` など）だけ
+    #[test]
+    fn only_scroll_requests_scroll_the_view() {
+        assert!(VimEffect::ScrollLines(-3).scrolls_view());
+        assert!(VimEffect::ScrollCursorTo(ScreenPosition::Top).scrolls_view());
+        assert!(!VimEffect::MoveCursor(0).scrolls_view());
+        assert!(!VimEffect::Undo.scrolls_view());
+    }
 
     /// 結果を知らせるもの（何行ヤンクした・置換した・レジスタと印の一覧）はエラーの色にしない
     #[test]

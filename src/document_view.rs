@@ -419,7 +419,7 @@ impl DocumentView {
             applied: Applied::new(&config, &document, column_colors, field_tints),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(
-                vim_effects::vim_settings(&config, &document),
+                document.vim_settings(&config, crate::registry::leader(&config)),
                 command_line,
                 cx.background_executor().clone(),
             ),

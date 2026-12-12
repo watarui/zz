@@ -56,7 +56,7 @@ impl DocumentView {
     fn table_settings(&self) -> Settings {
         Settings {
             keymap: self.config.keymap,
-            // テキストの Vim（`vim_settings`）と同じ割り当て
+            // テキストの Vim（`Document::vim_settings`）と同じ割り当て
             bindings: vim::keymap::VIM,
             leader: crate::registry::leader(&self.config),
             escape_sequences: self.config.vim.escape_sequences.clone(),

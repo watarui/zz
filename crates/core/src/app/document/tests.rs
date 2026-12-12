@@ -631,6 +631,67 @@ fn tab_width_follows_the_config_until_set_for_the_tab() {
     assert_eq!(restored.tab_width(&config), two);
 }
 
+/// Vim の設定の字下げの幅は、このタブの幅（`:set ts` で決めたならその幅）
+#[test]
+fn vim_settings_take_the_tab_width_of_the_tab() {
+    let config = config();
+    let mut document = Document::untitled();
+    assert_eq!(
+        document
+            .vim_settings(&config, Leader::default())
+            .shift_width,
+        TabWidth::DEFAULT
+    );
+    let two = TabWidth::new(2).unwrap();
+    document.handle(DocumentEvent::SetTabWidth(two), &config);
+    assert_eq!(
+        document
+            .vim_settings(&config, Leader::default())
+            .shift_width,
+        two
+    );
+}
+
+/// 設定 `vim.label_jump` を切ったら、2 文字で跳ぶ（`gs`）の行を除いた表
+#[test]
+fn vim_settings_drop_label_jump_when_it_is_off() {
+    let mut config = config();
+    let document = Document::untitled();
+    assert_eq!(
+        document.vim_settings(&config, Leader::default()).bindings,
+        keymap::VIM
+    );
+    config.vim.label_jump = false;
+    assert_eq!(
+        document.vim_settings(&config, Leader::default()).bindings,
+        keymap::without_label_jump()
+    );
+}
+
+/// Markdown のタブはリストを続ける。`o` `O` で続けるかは、設定 `vim.open_list_items` でも決まる
+#[test]
+fn vim_settings_open_list_items_follow_the_language_and_the_config() {
+    let mut config = config();
+    let mut document = Document::untitled();
+    let settings = document.vim_settings(&config, Leader::default());
+    assert_eq!(
+        (settings.lists, settings.open_lists),
+        (Lists::Off, Lists::Off)
+    );
+    document.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
+    let settings = document.vim_settings(&config, Leader::default());
+    assert_eq!(
+        (settings.lists, settings.open_lists),
+        (Lists::Markdown, Lists::Markdown)
+    );
+    config.vim.open_list_items = false;
+    let settings = document.vim_settings(&config, Leader::default());
+    assert_eq!(
+        (settings.lists, settings.open_lists),
+        (Lists::Markdown, Lists::Off)
+    );
+}
+
 #[test]
 fn language_menu_lists_csv_tsv_per_view_mode() {
     let languages = Languages::builtin();

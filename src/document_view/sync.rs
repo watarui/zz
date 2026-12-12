@@ -17,7 +17,6 @@ use zz_core::syntax::Language;
 use zz_core::text::{TextSource as _, line_end};
 
 use super::editor::{TextChange, editor_language, indent_guides, plugs_in, tab_size};
-use super::vim_effects::vim_settings;
 use super::{DocumentView, DocumentViewEvent};
 use crate::highlight::{self, ColumnColors, FieldTints};
 use crate::rope_text::RopeText;
@@ -169,9 +168,10 @@ impl DocumentView {
     /// 設定ファイルが変わった: 折り返し・行番号・タブ幅・Vim の設定を合わせる
     /// （このタブだけ切り替えたもの・`:set ts` で決めたタブの幅は、付帯情報が設定ファイルの値より優先する）
     pub fn set_config(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim
-            .machine
-            .set_settings(vim_settings(&config, &self.document));
+        self.vim.machine.set_settings(
+            self.document
+                .vim_settings(&config, crate::registry::leader(&config)),
+        );
         let keymap_switched = self.config.keymap != config.keymap;
         self.config = config;
         if keymap_switched {
@@ -285,9 +285,10 @@ impl DocumentView {
             self.change_marks.send(event, &self.document, cx);
         }
         // `"%` のファイルの名前（名前を付けて保存したら変わる）
-        self.vim
-            .machine
-            .set_settings(vim_settings(&self.config, &self.document));
+        self.vim.machine.set_settings(
+            self.document
+                .vim_settings(&self.config, crate::registry::leader(&self.config)),
+        );
         self.sync_view_options(window, cx);
         cx.notify();
     }
@@ -343,9 +344,10 @@ impl DocumentView {
             cx,
         );
         // リストを続けるか（Insert モードの Enter と Tab）は言語で決まる
-        self.vim
-            .machine
-            .set_settings(vim_settings(&self.config, &self.document));
+        self.vim.machine.set_settings(
+            self.document
+                .vim_settings(&self.config, crate::registry::leader(&self.config)),
+        );
         // 差し込まない言語（文法・plain text）で名前が同じなら、エディタコンポーネントの色の付け方は変わらない。
         // 差し込む言語（列の色・ルール・項目の色）は、色やルールが変わったかもしれないので作り直す
         // （折りたたみの候補を作らないので、畳んだ所はない）

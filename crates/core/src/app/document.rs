@@ -116,8 +116,10 @@ use crate::text::history::Revision;
 use crate::text::{
     EmptiedNewline, StringText, TextSource, floor_char_boundary, last_char_on_line, line_end,
 };
+use crate::transform::lists::Lists;
 use crate::user_text::{UserPath, UserText};
-use crate::vim::{ModeKind, Overwrite, Toggle, VimOption};
+use crate::vim::keymap::{self, Leader};
+use crate::vim::{ModeKind, Overwrite, Settings, Toggle, VimOption};
 
 /// 文書の置き場所
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1307,6 +1309,34 @@ impl Document {
     #[must_use]
     pub fn tab_width(&self, config: &AppConfig) -> TabWidth {
         self.options.tab_width.unwrap_or(config.editor.tab_width)
+    }
+
+    /// このタブの Vim の設定。字下げの幅は [`Self::tab_width`]（このタブで `:set ts` したならその幅）。リストを
+    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。2 文字で跳ぶ（`gs`）を
+    /// 切ったなら、その行を除いた表。`<Leader>` の表 `leader` は、コマンドの名前を引くので呼ぶ側が作る
+    #[must_use]
+    pub fn vim_settings(&self, config: &AppConfig, leader: Leader) -> Settings {
+        let bindings = if config.vim.label_jump {
+            keymap::VIM
+        } else {
+            keymap::without_label_jump()
+        };
+        Settings {
+            escape_sequences: config.vim.escape_sequences.clone(),
+            escape_timeout_ms: u64::from(config.vim.escape_timeout_ms),
+            shift_width: self.tab_width(config),
+            clipboard: config.vim.clipboard,
+            bindings,
+            leader,
+            lists: self.language.lists(),
+            open_lists: if config.vim.open_list_items {
+                self.language.lists()
+            } else {
+                Lists::Off
+            },
+            file_name: self.path().map(|path| path.display().to_string()),
+            line_comment: self.language.line_comment().map(str::to_string),
+        }
     }
 
     /// 表で見せるなら、その区切り文字。CSV / TSV でなければ、設定にかかわらずテキストで見せる
