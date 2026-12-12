@@ -9,7 +9,7 @@ const ASKED: Reading = Reading::Asked {
     cursor: KeptCursor {
         line: 0,
         byte: 0,
-        on_char: true,
+        keeping: CursorKeeping::VimOnChar,
     },
 };
 
@@ -1461,7 +1461,7 @@ fn reading_a_heavier_text_again_tells_what_is_off() {
                     cursor: KeptCursor {
                         line: 0,
                         byte: 0,
-                        on_char: true,
+                        keeping: CursorKeeping::VimOnChar,
                     },
                 },
             },
@@ -3543,6 +3543,52 @@ fn the_disk_ticket_changes_with_saves_reloads_and_edits() {
     }
 }
 
+/// 読み直したあとのカーソルの所: Vim を使わないなら、改行で終わるテキストの終わりの空の行も行に数える（Vim を使うなら
+/// Vim と同じく数えない）
+#[test]
+fn a_kept_cursor_counts_the_trailing_line_only_without_vim() {
+    let text = StringText::new("ab\ncd\n");
+    let kept = |line, keeping| {
+        KeptCursor {
+            line,
+            byte: 0,
+            keeping,
+        }
+        .offset_in(&text)
+    };
+    assert_eq!(kept(2, CursorKeeping::Plain), 6);
+    assert_eq!(kept(9, CursorKeeping::Plain), 6);
+    assert_eq!(kept(2, CursorKeeping::Vim), 3);
+    assert_eq!(kept(2, CursorKeeping::VimOnChar), 3);
+}
+
+/// 読み直したあとのカーソルは、書記素（結合文字や絵文字の並びを含む、見た目の 1 文字）の途中ならその頭に置く
+#[test]
+fn a_kept_cursor_lands_on_the_head_of_a_grapheme() {
+    // e と結合するアクセント（2〜3 バイト目）、ZWJ でつないだ家族の絵文字（18 バイト）
+    let text =
+        StringText::new("xe\u{301}y\n\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}z\nae\u{301}");
+    let kept = |line, byte, keeping| {
+        KeptCursor {
+            line,
+            byte,
+            keeping,
+        }
+        .offset_in(&text)
+    };
+    assert_eq!(kept(0, 2, CursorKeeping::Vim), 1);
+    assert_eq!(kept(0, 3, CursorKeeping::Vim), 1);
+    assert_eq!(kept(0, 4, CursorKeeping::Vim), 4);
+    assert_eq!(kept(1, 4, CursorKeeping::Vim), 6);
+    assert_eq!(kept(1, 17, CursorKeeping::Vim), 6);
+    assert_eq!(kept(1, 18, CursorKeeping::Vim), 24);
+    // 行の終わりより後ろ: 文字の上に置くなら最後の書記素の頭
+    assert_eq!(kept(0, 9, CursorKeeping::Plain), 5);
+    assert_eq!(kept(0, 9, CursorKeeping::VimOnChar), 4);
+    assert_eq!(kept(2, 9, CursorKeeping::VimOnChar), 27);
+    assert_eq!(kept(2, 9, CursorKeeping::Vim), 30);
+}
+
 /// 読み直したときは、カーソルを読む前と同じ行と列（バイト）に置く（Neovim と同じ）。読み直したテキストの端に丸め
 /// （改行で終わるテキストの終わりの空の行は、Vim と同じく行に数えない）、文字の途中なら文字の頭へ。ほかで書き換え
 /// られたので読み直したときは読み直したと知らせ、頼まれて読み直したとき（`:e!`）はカーソルの行を画面の真ん中に置く
@@ -3562,7 +3608,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         cursor: KeptCursor {
             line,
             byte,
-            on_char: false,
+            keeping: CursorKeeping::Vim,
         },
     };
     // 2 行目の 5 バイト目は `い` の途中
@@ -3595,7 +3641,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         cursor: KeptCursor {
             line: 4,
             byte: 9,
-            on_char: true,
+            keeping: CursorKeeping::VimOnChar,
         },
     };
     let shorter = file.handle(again("ab\n", on_char), &config());
@@ -3607,7 +3653,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
         cursor: KeptCursor {
             line: 1,
             byte: 1,
-            on_char: true,
+            keeping: CursorKeeping::VimOnChar,
         },
     };
     assert_eq!(
@@ -3721,7 +3767,7 @@ fn different_text_read_again(disk: DiskStamp) -> DocumentEvent {
             cursor: KeptCursor {
                 line: 0,
                 byte: 0,
-                on_char: false,
+                keeping: CursorKeeping::Vim,
             },
         },
     }

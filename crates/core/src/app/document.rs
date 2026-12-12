@@ -113,9 +113,7 @@ use crate::sheet::Delimiter;
 use crate::sheet::line_endings::{self, Judged};
 use crate::syntax::{Language, Languages};
 use crate::text::history::Revision;
-use crate::text::{
-    EmptiedNewline, StringText, TextSource, floor_char_boundary, last_char_on_line, line_end,
-};
+use crate::text::{EmptiedNewline, StringText, TextSource, floor_char_boundary, line_end};
 use crate::transform::lists::Lists;
 use crate::user_text::{UserPath, UserText};
 use crate::vim::keymap::{self, Leader};
@@ -388,44 +386,59 @@ pub enum Reading {
 }
 
 /// 読み直しても保つカーソルの所（[`Reading`]）: 行（0 から）と、行の頭からのバイト数（Neovim と同じく、列は文字
-/// でなくバイトで保つ）。`on_char` はカーソルを文字の上に置くか（Vim の Normal モード。行の終わりより後ろに
-/// 置かない）
+/// でなくバイトで保つ）。`keeping` は、終わりの空の行を行に数えるかと、カーソルを文字の上に置くか
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptCursor {
     pub line: usize,
     pub byte: usize,
-    pub on_char: bool,
+    pub keeping: CursorKeeping,
+}
+
+/// 読み直したあとのカーソルの置き方（[`KeptCursor`]）。Vim を使うかとモードで決まる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorKeeping {
+    /// Vim を使わない: 改行で終わるテキストの終わりの空の行も行に数える
+    Plain,
+    /// Vim の Normal 以外のモード: 終わりの空の行は行に数えない（Vim と同じ）
+    Vim,
+    /// Vim の Normal モード: 終わりの空の行は行に数えず、文字の上に置く（行の終わりより後ろに置かない）
+    VimOnChar,
 }
 
 impl KeptCursor {
     /// `text` の `offset` の所（テキストの外は末尾）
     #[must_use]
-    pub fn at<T: TextSource + ?Sized>(text: &T, offset: usize, on_char: bool) -> Self {
+    pub fn at<T: TextSource + ?Sized>(text: &T, offset: usize, keeping: CursorKeeping) -> Self {
         let offset = offset.min(text.len());
         let line = text.line_of(offset);
         Self {
             line,
             byte: offset - text.line_start(line),
-            on_char,
+            keeping,
         }
     }
 
-    /// 読み直した `text` での所: ない行は最後の行に（改行で終わるテキストの終わりの空の行は、Vim と同じく行に
-    /// 数えない）、行の長さを超える列は行の終わり（文字の上に置くなら最後の文字）に、文字の途中は文字の頭に丸める
+    /// 読み直した `text` での所: ない行は最後の行に（改行で終わるテキストの終わりの空の行は、Vim を使うなら Vim と
+    /// 同じく行に数えない）、行の長さを超える列は行の終わり（文字の上に置くなら最後の文字）に、書記素（結合文字や
+    /// 絵文字の並びを含む、見た目の 1 文字）の途中はその頭に丸める
     fn offset_in<T: TextSource + ?Sized>(self, text: &T) -> usize {
         let mut last = text.line_count().saturating_sub(1);
-        if last > 0 && text.line_start(last) == text.len() {
+        if last > 0 && text.line_start(last) == text.len() && self.keeping != CursorKeeping::Plain {
             last -= 1;
         }
         let line = self.line.min(last);
-        let start = text.line_start(line);
-        let end = line_end(text, line).max(start);
-        let offset = floor_char_boundary(text, start.saturating_add(self.byte).min(end));
-        if self.on_char {
-            last_char_on_line(text, offset)
+        let content = text.line(line);
+        let byte = self.byte.min(content.len());
+        let heads = content.grapheme_indices(true).map(|(head, _)| head);
+        let head = if self.keeping == CursorKeeping::VimOnChar {
+            heads.take_while(|&head| head <= byte).last()
         } else {
-            offset
-        }
+            heads
+                .chain([content.len()])
+                .take_while(|&head| head <= byte)
+                .last()
+        };
+        text.line_start(line) + head.unwrap_or(0)
     }
 }
 
