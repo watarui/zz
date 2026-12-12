@@ -2044,7 +2044,7 @@ impl Document {
     /// 編集を止めることがあるか（プレビューで見せている間・頼んだ読み込みの途中・読み取り専用のタブ・git の状態を
     /// 待っている間）。Shell は、Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
     #[must_use]
-    pub fn guards_edits(&self) -> bool {
+    pub fn blocks_edits(&self) -> bool {
         self.edit_block().is_some()
     }
 
@@ -2073,7 +2073,7 @@ impl Document {
         before: ModeKind,
         after: ModeKind,
     ) -> Verdict {
-        if !self.guards_edits() {
+        if !self.blocks_edits() {
             return Verdict::Allow;
         }
         let edits = effects.iter().any(crate::vim::VimEffect::edits_text);
@@ -2090,7 +2090,7 @@ impl Document {
     /// 貼り付けなど）を通すか
     #[must_use]
     pub fn judge_edit(&self) -> Verdict {
-        if self.guards_edits() {
+        if self.blocks_edits() {
             Verdict::Block
         } else {
             Verdict::Allow

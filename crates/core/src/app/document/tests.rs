@@ -1956,7 +1956,7 @@ fn vim_edit() -> [VimEffect; 1] {
 fn edits_wait_for_the_git_read_when_configured() {
     let document = holding_for_git();
     let normal = ModeKind::Normal;
-    assert!(document.guards_edits());
+    assert!(document.blocks_edits());
     assert_eq!(document.judge_edit(), Verdict::Block);
     assert_eq!(
         document.judge_vim(&vim_edit(), normal, normal),
@@ -2007,7 +2007,7 @@ fn a_failed_git_read_ends_the_wait_at_once() {
         document.handle(DocumentEvent::GitRead(None), &read_only_tracked()),
         []
     );
-    assert!(!document.guards_edits());
+    assert!(!document.blocks_edits());
     assert!(!document.editor_read_only());
     assert_eq!(document.judge_edit(), Verdict::Allow);
     assert_eq!(document.access(), Access::Editable);
@@ -2020,7 +2020,7 @@ fn the_wait_limit_lets_edits_through_before_the_git_read() {
     let on = read_only_tracked();
     let mut document = holding_for_git();
     assert_eq!(document.handle(DocumentEvent::GitWaitOver, &on), []);
-    assert!(!document.guards_edits());
+    assert!(!document.blocks_edits());
     assert!(!document.editor_read_only());
     assert_eq!(document.judge_edit(), Verdict::Allow);
     document.handle(edited(1), &on);
@@ -2041,17 +2041,17 @@ fn the_wait_limit_lets_edits_through_before_the_git_read() {
 fn only_the_first_git_reading_with_the_setting_holds_edits() {
     let mut document = opened();
     assert_eq!(document.handle(DocumentEvent::GitReading, &config()), []);
-    assert!(!document.guards_edits());
+    assert!(!document.blocks_edits());
     let on = read_only_tracked();
     let mut document = holding_for_git();
     assert_eq!(document.handle(DocumentEvent::GitReading, &on), []);
-    assert!(document.guards_edits());
+    assert!(document.blocks_edits());
     let mut untitled = Document::untitled();
     assert_eq!(untitled.handle(DocumentEvent::GitReading, &on), []);
-    assert!(!untitled.guards_edits());
+    assert!(!untitled.blocks_edits());
     let mut restored = Document::restore(opened().snapshot(), "");
     assert_eq!(restored.handle(DocumentEvent::GitReading, &on), []);
-    assert!(!restored.guards_edits());
+    assert!(!restored.blocks_edits());
 }
 
 /// 届く前に利用者が読み取り専用を切り替えたら、止めるのをやめてそれに従う
@@ -2062,7 +2062,7 @@ fn toggling_while_waiting_for_git_ends_the_wait() {
     document.handle(DocumentEvent::ToggleReadOnly, &on);
     assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
     document.handle(DocumentEvent::ToggleReadOnly, &on);
-    assert!(!document.guards_edits());
+    assert!(!document.blocks_edits());
     assert_eq!(document.handle(tracked(), &on), []);
     assert_eq!(document.access(), Access::Editable);
 }
@@ -2115,11 +2115,11 @@ fn previewing_blocks_edits_like_read_only() {
     };
     preview(&mut document, crate::vim::Toggle::On);
     assert!(
-        !document.guards_edits(),
+        !document.blocks_edits(),
         "プレーンテキストはプレビューにならない"
     );
     document.handle(DocumentEvent::SetLanguage(language("Markdown")), &config);
-    assert!(document.guards_edits());
+    assert!(document.blocks_edits());
     assert_eq!(document.judge_edit(), Verdict::Block);
     assert_eq!(document.judge_vim(&replace, normal, normal), Verdict::Block);
     assert_eq!(
@@ -2138,7 +2138,7 @@ fn previewing_blocks_edits_like_read_only() {
     preview(&mut document, crate::vim::Toggle::Off);
     assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
     document.handle(DocumentEvent::ToggleReadOnly, &config);
-    assert!(!document.guards_edits());
+    assert!(!document.blocks_edits());
     assert_eq!(document.judge_edit(), Verdict::Allow);
 }
 

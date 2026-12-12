@@ -305,7 +305,7 @@ impl DocumentView {
         // 読み取り専用・プレビューなら、止めたときに戻せるように操作の前の Vim を取っておく
         let before = self
             .document
-            .guards_edits()
+            .blocks_edits()
             .then(|| self.vim.machine.clone());
         let cursor_before = self.shown_cursor(cx);
         let reaction = self.handle_in_vim(event, cx);

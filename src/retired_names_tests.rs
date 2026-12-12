@@ -263,6 +263,7 @@ const RETIRED: &[(&str, &str)] = &[
     ("active_row", "current_row"),
     // 「止める」を 3 語に分けない: 錠（ファイルの排他）だけを `lock`、操作を止めるのは `block` と呼ぶ
     ("edit_lock", "edit_block"),
+    ("guards_edits", "blocks_edits"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前
