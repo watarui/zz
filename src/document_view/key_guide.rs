@@ -47,6 +47,7 @@ use zz_core::i18n::{UiLanguage, translate};
 use zz_core::records::RecordLayout;
 use zz_core::vim::{GuideEntry, KeyGuide, Waiting};
 
+use super::focus::BodyFocus;
 use super::records::MaskedText;
 use super::{Body, DocumentView};
 use crate::actions::ToggleKeyGuide;
@@ -176,12 +177,13 @@ impl DocumentView {
     }
 
     /// 本文か表かプレビューにフォーカスがあるか（表表示とプレビューでは、ふだんタブのフォーカスの置き場所にある。
-    /// プレビューの文字をマウスで選ぶと、プレビューの中にある）
+    /// プレビューの文字をマウスで選ぶと、プレビューの中にある）。表（上流の `DataTable`）にあるときは見ない
+    /// （今の動きのまま。元に戻すの受け口 `body_has_focus` とは見る所が違う）
     fn guide_focused(&self, window: &Window, cx: &App) -> bool {
-        let on_editor = self.editor.read(cx).focus_handle(cx).is_focused(window);
-        let on_preview =
-            matches!(&self.body, Body::Preview(pane) if pane.read(cx).focused(window, cx));
-        on_editor || on_preview || self.focus.holder.is_focused(window)
+        matches!(
+            self.body_focus(window, cx),
+            Some(BodyFocus::Holder | BodyFocus::Editor | BodyFocus::Preview)
+        )
     }
 
     /// 基本のキーの一覧を出せるか: Vim を使っていて、本文か表にフォーカスがあり、セルを書いていない

@@ -115,6 +115,19 @@ impl BodyKind {
     }
 }
 
+/// 本文のどこにフォーカスがあるか（[`DocumentView::body_focus`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BodyFocus {
+    /// タブのフォーカスの置き場所（表表示とプレビューでは、ふだんここにある）
+    Holder,
+    /// エディタコンポーネント
+    Editor,
+    /// 表（上流の `DataTable`）
+    Table,
+    /// プレビューの中（プレビューの文字をマウスで選んだとき）
+    Preview,
+}
+
 /// フォーカスを置く先
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FocusTarget {
@@ -472,15 +485,36 @@ impl DocumentView {
         self.forward(action, window, cx);
     }
 
+    /// 本文のどこにフォーカスがあるか。このタブのほかの入力欄（検索・置換・コマンドライン・表のセル・絞り込み・
+    /// 並べ替え）か、タブの外にあれば `None`
+    pub(super) fn body_focus(&self, window: &Window, cx: &App) -> Option<BodyFocus> {
+        if self.focus.holder.is_focused(window) {
+            return Some(BodyFocus::Holder);
+        }
+        if self.editor.read(cx).focus_handle(cx).is_focused(window) {
+            return Some(BodyFocus::Editor);
+        }
+        match &self.body {
+            Body::Table { pane, .. } => pane
+                .read(cx)
+                .data_table_focused(window, cx)
+                .then_some(BodyFocus::Table),
+            Body::Preview(pane) => pane
+                .read(cx)
+                .focused(window, cx)
+                .then_some(BodyFocus::Preview),
+            Body::Text | Body::DiffListing(_) => None,
+        }
+    }
+
     /// 本文（エディタコンポーネント・フォーカスの置き場所・表）にフォーカスがあるか。このタブのほかの入力欄
-    /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false
+    /// （検索・置換・コマンドライン・表のセル・絞り込み・並べ替え）にあれば false。プレビューの中にあるときは見ない
+    /// （今の動きのまま。キーガイドの `guide_focused` とは見る所が違う）
     fn body_has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.holder.is_focused(window)
-            || self.editor.read(cx).focus_handle(cx).is_focused(window)
-            || self
-                .body
-                .table()
-                .is_some_and(|pane| pane.read(cx).data_table_focused(window, cx))
+        matches!(
+            self.body_focus(window, cx),
+            Some(BodyFocus::Holder | BodyFocus::Editor | BodyFocus::Table)
+        )
     }
 
     /// 本文に届いた元に戻す / やり直すのアクション（メニューバー・右クリックメニュー・パレット・エディタコンポーネントの
