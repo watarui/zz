@@ -111,7 +111,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 let requests = tab_requests(tab, count);
                 self.out.extend(requests.into_iter().map(VimEffect::Tabs));
             }
-            KeyCommand::SaveAndClose => self.out.push(VimEffect::Exit(Overwrite::Guarded)),
+            KeyCommand::SaveAndClose => self.out.push(VimEffect::Exit(Overwrite::Unforced)),
             KeyCommand::CloseWithoutSaving => self.out.push(VimEffect::Discard),
             // Neovim は先に行頭へ動いてから、打ちかけを捨てる
             KeyCommand::LineStartOnly => {

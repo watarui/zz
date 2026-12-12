@@ -1363,7 +1363,7 @@ fn a_submitted_ex_command_is_logged_at_debug_and_keys_only_at_trace(cx: &mut Tes
     assert_eq!(
         logged(&written, Debug, "ex."),
         [
-            "ex.handled CommandLineSubmitted(\"w\") -> [MoveCursor(0), Write(Guarded)]",
+            "ex.handled CommandLineSubmitted(\"w\") -> [MoveCursor(0), Write(Unforced)]",
             "ex.ran name=w",
         ]
     );

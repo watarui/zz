@@ -123,7 +123,7 @@ impl DocumentView {
     /// 今の文字コード・改行コードで保存する（保存のショートカット・メニュー・パレット）。
     /// 無題のタブなら保存先を尋ねる。読み取り専用なら書かない
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.write(Overwrite::Guarded, window, cx);
+        self.write(Overwrite::Unforced, window, cx);
     }
 
     /// 保存する（`:w` `:w!` `:wa` `:wa!`）。`Overwrite::Forced` なら、読み取り専用でも、ほかで書き換えられていても書く
@@ -312,7 +312,7 @@ impl DocumentView {
     /// 保存先を尋ねて保存する。このタブのファイルを選んだら、保存と同じく確かめる（読み取り専用なら書かず、
     /// ほかで書き換えられていれば止める）
     pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_and_save(AfterSave::Stay, Overwrite::Guarded, window, cx);
+        self.ask_and_save(AfterSave::Stay, Overwrite::Unforced, window, cx);
     }
 
     /// 保存先を尋ねて保存し、保存できたら `after` をする
@@ -813,7 +813,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> bool {
         let started = Instant::now();
-        if overwrite == Overwrite::Guarded
+        if overwrite == Overwrite::Unforced
             && let Some(concerns) = self.records_save_concerns(started, cx)
         {
             let (wrong_length, unencodable, encoding, line_ending) = concern_counts(&concerns);
@@ -938,11 +938,11 @@ mod tests {
             force,
         };
         assert_eq!(
-            close(SaveForce::Forced).merged(stay(SaveForce::Guarded)),
-            close(SaveForce::Guarded)
+            close(SaveForce::Forced).merged(stay(SaveForce::Unforced)),
+            close(SaveForce::Unforced)
         );
         assert_eq!(
-            stay(SaveForce::Guarded).merged(close(SaveForce::Forced)),
+            stay(SaveForce::Unforced).merged(close(SaveForce::Forced)),
             close(SaveForce::Forced)
         );
         assert_eq!(

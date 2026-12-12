@@ -977,7 +977,7 @@ mod ex_command {
             vim.others,
             vec![
                 VimEffect::OpenCommandLine(CommandLineKind::Ex),
-                VimEffect::Write(crate::vim::Overwrite::Guarded),
+                VimEffect::Write(crate::vim::Overwrite::Unforced),
                 VimEffect::Close
             ]
         );

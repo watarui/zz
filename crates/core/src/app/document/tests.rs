@@ -1907,11 +1907,11 @@ fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
     document.handle(tracked(), &on);
     assert_eq!(document.access(), Access::ReadOnly);
     assert_eq!(document.changes(), Changes::Unsaved);
-    let save = || document.judge_write(WriteTarget::OwnFile, Overwrite::Guarded);
+    let save = || document.judge_write(WriteTarget::OwnFile, Overwrite::Unforced);
     assert_eq!(save(), Verdict::Block);
     document.handle(DocumentEvent::ToggleReadOnly, &on);
     assert_eq!(
-        document.judge_write(WriteTarget::OwnFile, Overwrite::Guarded),
+        document.judge_write(WriteTarget::OwnFile, Overwrite::Unforced),
         Verdict::Allow
     );
 }
@@ -2070,13 +2070,13 @@ fn toggling_while_waiting_for_git_ends_the_wait() {
 /// 読み取り専用で止めるのは、自分のファイルへの `!` のない書き込みだけ
 #[test]
 fn read_only_blocks_only_unforced_writes_to_its_own_file() {
-    use Overwrite::{Forced, Guarded};
+    use Overwrite::{Forced, Unforced};
     use WriteTarget::{OtherFile, OwnFile};
     let mut document = Document::untitled();
     let cases = [
-        (OwnFile, Guarded),
+        (OwnFile, Unforced),
         (OwnFile, Forced),
-        (OtherFile, Guarded),
+        (OtherFile, Unforced),
         (OtherFile, Forced),
     ];
     for (target, overwrite) in cases {
@@ -3015,13 +3015,13 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     let read = stamp(1, 4);
     let mut file = read_with(Some(read));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(read)),
+        file.judge_save(SaveForce::Unforced, Some(read)),
         SaveVerdict::Write
     );
     let elsewhere = stamp(2, 9);
     assert!(file.changed_elsewhere(Some(elsewhere)));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        file.judge_save(SaveForce::Unforced, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
     );
     assert_eq!(
@@ -3034,7 +3034,7 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     );
     // 消えていれば、今までどおり保存する（作り直す）
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, None),
+        file.judge_save(SaveForce::Unforced, None),
         SaveVerdict::Write
     );
 
@@ -3046,11 +3046,11 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     );
     assert_eq!(file.disk(), KnownDisk::Stamp(written));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(written)),
+        file.judge_save(SaveForce::Unforced, Some(written)),
         SaveVerdict::Write
     );
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        file.judge_save(SaveForce::Unforced, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
     );
 
@@ -3058,7 +3058,7 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
     file.handle(reloaded_with(Some(elsewhere)), &config());
     assert_eq!(file.disk(), KnownDisk::Stamp(elsewhere));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        file.judge_save(SaveForce::Unforced, Some(elsewhere)),
         SaveVerdict::Write
     );
 }
@@ -3091,12 +3091,12 @@ fn an_untouched_new_file_closes_without_asking_and_is_not_kept() {
 fn a_file_made_elsewhere_before_saving_a_new_file_stops_the_save() {
     let file = new_file();
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, None),
+        file.judge_save(SaveForce::Unforced, None),
         SaveVerdict::Write
     );
     let made = stamp(1, 4);
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(made)),
+        file.judge_save(SaveForce::Unforced, Some(made)),
         SaveVerdict::ChangedElsewhere
     );
     assert_eq!(
@@ -3163,7 +3163,7 @@ fn a_read_only_tab_is_judged_read_only_first() {
     file.handle(DocumentEvent::ToggleReadOnly, &config());
     let elsewhere = Some(stamp(2, 9));
     for now in [Some(read), elsewhere, None] {
-        for force in [SaveForce::Guarded, SaveForce::OtherChanges] {
+        for force in [SaveForce::Unforced, SaveForce::OtherChanges] {
             assert_eq!(file.judge_save(force, now), SaveVerdict::ReadOnly);
         }
     }
@@ -3202,7 +3202,7 @@ fn a_restored_document_keeps_the_stamp_it_had() {
     let elsewhere = stamp(2, 9);
     assert!(restored.changed_elsewhere(Some(elsewhere)));
     assert_eq!(
-        restored.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        restored.judge_save(SaveForce::Unforced, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
     );
     assert_eq!(
@@ -3271,7 +3271,7 @@ fn returning_to_an_edited_tab_tells_instead_of_reading() {
             ))]
         );
         assert_eq!(
-            file.judge_save(SaveForce::Guarded, elsewhere),
+            file.judge_save(SaveForce::Unforced, elsewhere),
             SaveVerdict::ChangedElsewhere
         );
     }
@@ -3345,7 +3345,7 @@ fn returning_while_it_can_redo_tells_instead_of_reading_a_different_text() {
     );
     assert_eq!(file.disk(), KnownDisk::Stamp(stamp(1, 4)));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(elsewhere)),
+        file.judge_save(SaveForce::Unforced, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
     );
     assert_eq!(
@@ -3383,7 +3383,7 @@ fn returning_while_it_can_redo_takes_the_stamp_of_the_same_text() {
     assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
     assert_eq!(file.disk(), KnownDisk::Stamp(touched));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(touched)),
+        file.judge_save(SaveForce::Unforced, Some(touched)),
         SaveVerdict::Write
     );
     assert_eq!(
@@ -3569,7 +3569,7 @@ fn reading_the_same_text_again_only_takes_the_stamp() {
     assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
     assert_eq!(file.disk(), KnownDisk::Stamp(touched));
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(touched)),
+        file.judge_save(SaveForce::Unforced, Some(touched)),
         SaveVerdict::Write
     );
     assert_eq!(file.language().name(), "Rust");
@@ -3675,7 +3675,7 @@ mod disk_model {
 
     fn step() -> impl Strategy<Value = Step> {
         let force = prop_oneof![
-            Just(SaveForce::Guarded),
+            Just(SaveForce::Unforced),
             Just(SaveForce::OtherChanges),
             Just(SaveForce::Forced),
         ];
@@ -3722,7 +3722,7 @@ mod disk_model {
         // 既定の件数に掛けるので、`PROPTEST_CASES` で既定を変えると同じ倍率で変わる
         #![proptest_config(ProptestConfig::with_cases(ProptestConfig::default().cases.saturating_mul(8)))]
 
-        /// 確かめる保存（`Guarded`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
+        /// 確かめる保存（`Unforced`）が止まるのは、ファイルがあって、最後に zz が読んだ・書いたあとにほかのアプリが
         /// 書いたときだけ。押し切る保存はいつも書き、ほかのアプリが書いていれば押し切ったと答える（書き込みごとに
         /// 時刻は進むので、印は同じにならない）。
         /// タブに戻ったときは、同じときに限って、まだ応じていなければ応じる: 保存していない変更があれば知らせ、
@@ -3764,7 +3764,7 @@ mod disk_model {
                         let changed = disk.is_some() && written_elsewhere;
                         let expected = match (changed, force) {
                             (false, _) => SaveVerdict::Write,
-                            (true, SaveForce::Guarded) => SaveVerdict::ChangedElsewhere,
+                            (true, SaveForce::Unforced) => SaveVerdict::ChangedElsewhere,
                             (true, _) => SaveVerdict::WriteOverOtherChanges,
                         };
                         prop_assert_eq!(document.judge_save(force, disk), expected);
@@ -4306,7 +4306,7 @@ fn reading_blocks_edits_and_saves_until_it_ends() {
     let _ = file.handle(DocumentEvent::ReadFailed, &config());
     assert_eq!(file.file_work(), None);
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(stamp(2, 4))),
+        file.judge_save(SaveForce::Unforced, Some(stamp(2, 4))),
         SaveVerdict::Write
     );
 }
@@ -4360,7 +4360,7 @@ fn writing_becomes_saved_only_when_it_ends() {
     assert!(!file.is_current(ticket));
     assert_eq!(file.changes(), Changes::Unsaved);
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(read)),
+        file.judge_save(SaveForce::Unforced, Some(read)),
         SaveVerdict::AfterWriting
     );
     // 書いている間も編集は通す
@@ -4384,7 +4384,7 @@ fn a_failed_write_stays_unsaved() {
     );
     assert_eq!(file.changes(), Changes::Unsaved);
     assert_eq!(
-        file.judge_save(SaveForce::Guarded, Some(read)),
+        file.judge_save(SaveForce::Unforced, Some(read)),
         SaveVerdict::Write
     );
     assert_eq!(

@@ -93,12 +93,12 @@ fn requests_not_applied_come_back_in_order() {
     let mut write = editor("abc\n");
     assert_eq!(
         requests_of(&mut write, ":w\r"),
-        [ex.clone(), VimEffect::Write(Overwrite::Guarded)]
+        [ex.clone(), VimEffect::Write(Overwrite::Unforced)]
     );
     let mut quit = editor("abc\n");
     assert_eq!(
         requests_of(&mut quit, ":wq\r"),
-        [ex, VimEffect::Write(Overwrite::Guarded), VimEffect::Close]
+        [ex, VimEffect::Write(Overwrite::Unforced), VimEffect::Close]
     );
     let mut search = editor("abc\n");
     assert_eq!(

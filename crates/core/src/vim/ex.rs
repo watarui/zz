@@ -253,7 +253,7 @@ impl ExCommand {
             && lines.visual.is_none();
         // 書くコマンドの `!` は、読み取り専用のタブのファイルにも書く（`:w!` `:wq!` `:wa!`）
         let overwrite = || match argument {
-            "" => Some(Overwrite::Guarded),
+            "" => Some(Overwrite::Unforced),
             "!" => Some(Overwrite::Forced),
             _ => None,
         };
@@ -299,7 +299,7 @@ impl ExCommand {
             "sav" | "saveas" => {
                 let (name, overwrite) = match argument.strip_prefix('!') {
                     Some(name) => (name, Overwrite::Forced),
-                    None => (argument, Overwrite::Guarded),
+                    None => (argument, Overwrite::Unforced),
                 };
                 let name = name.trim_matches(is_space);
                 (!name.is_empty()).then(|| Self::SaveAs {
@@ -375,7 +375,7 @@ impl ExCommand {
                 }
                 let (name, overwrite) = match after_name.strip_prefix('!') {
                     Some(name) => (name, Overwrite::Forced),
-                    None => (after_name, Overwrite::Guarded),
+                    None => (after_name, Overwrite::Unforced),
                 };
                 let name = name.trim_matches(is_space);
                 // コマンドに渡す `:w !コマンド` と、足す `:w >> ファイル` は受けない

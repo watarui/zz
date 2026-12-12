@@ -804,7 +804,7 @@ fn behaves_like_vim() {
 fn zz_closes_writing_only_changes_and_zq_closes_without_writing() {
     let mut vim = Harness::new("|a");
     vim.keys("ZZ");
-    assert_eq!(vim.others, vec![VimEffect::Exit(Overwrite::Guarded)]);
+    assert_eq!(vim.others, vec![VimEffect::Exit(Overwrite::Unforced)]);
     let mut vim = Harness::new("|a");
     vim.keys("ZQ");
     assert_eq!(vim.others, vec![VimEffect::Discard]);

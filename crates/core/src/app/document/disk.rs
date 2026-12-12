@@ -133,7 +133,7 @@ pub struct ReadTicket(pub(super) u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveForce {
     /// 何も押し切らない（保存・`:w`・`:wq`・`:wa`）
-    Guarded,
+    Unforced,
     /// 読んだあとにほかで書き換えられたことだけを押し切る（パレットの「保存（ほかの変更を上書き）」）。
     /// 読み取り専用は押し切らない（解くのは鍵のボタンなどで）
     OtherChanges,
@@ -145,7 +145,7 @@ pub enum SaveForce {
 impl From<Overwrite> for SaveForce {
     fn from(overwrite: Overwrite) -> Self {
         match overwrite {
-            Overwrite::Guarded => Self::Guarded,
+            Overwrite::Unforced => Self::Unforced,
             Overwrite::Forced => Self::Forced,
         }
     }
@@ -156,7 +156,7 @@ impl SaveForce {
     #[must_use]
     pub const fn overwrite(self) -> Overwrite {
         match self {
-            Self::Guarded | Self::OtherChanges => Overwrite::Guarded,
+            Self::Unforced | Self::OtherChanges => Overwrite::Unforced,
             Self::Forced => Overwrite::Forced,
         }
     }
@@ -165,7 +165,7 @@ impl SaveForce {
     /// （押し切ったかをログに書くときだけ要る）
     #[must_use]
     pub const fn stops_for_other_changes(self) -> bool {
-        matches!(self, Self::Guarded)
+        matches!(self, Self::Unforced)
     }
 }
 
@@ -246,10 +246,10 @@ mod tests {
     /// Vim の `!` は両方を押し切り、パレットの上書きは読み取り専用を押し切らない
     #[test]
     fn the_bang_of_vim_also_overwrites_changes_made_elsewhere() {
-        assert_eq!(SaveForce::from(Overwrite::Guarded), SaveForce::Guarded);
+        assert_eq!(SaveForce::from(Overwrite::Unforced), SaveForce::Unforced);
         assert_eq!(SaveForce::from(Overwrite::Forced), SaveForce::Forced);
-        assert_eq!(SaveForce::Guarded.overwrite(), Overwrite::Guarded);
-        assert_eq!(SaveForce::OtherChanges.overwrite(), Overwrite::Guarded);
+        assert_eq!(SaveForce::Unforced.overwrite(), Overwrite::Unforced);
+        assert_eq!(SaveForce::OtherChanges.overwrite(), Overwrite::Unforced);
         assert_eq!(SaveForce::Forced.overwrite(), Overwrite::Forced);
     }
 

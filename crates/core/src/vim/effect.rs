@@ -240,7 +240,7 @@ impl VimEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Overwrite {
     /// 読み取り専用のタブのファイルには書かない
-    Guarded,
+    Unforced,
     /// `!` を付けた: 読み取り専用のタブのファイルにも書く
     Forced,
 }

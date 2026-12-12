@@ -61,7 +61,7 @@ impl DocumentView {
         }
         // ほかの名前で、もう何かあるなら `!` なしで書かない（Neovim の E13）。書かないと決まったら、固定長の
         // レコードの形も尋ねない。知らせとログに名前を出さない
-        if overwrite == Overwrite::Guarded && self.host.path_exists(&path) {
+        if overwrite == Overwrite::Unforced && self.host.path_exists(&path) {
             log::debug!("file.save_as_refused reason=exists");
             self.show_notice(&DocumentNotice::FileExists);
             return;
@@ -90,7 +90,7 @@ impl DocumentView {
             return;
         }
         // 知らせとログに名前を出さない
-        if overwrite == Overwrite::Guarded && self.host.path_exists(&path) {
+        if overwrite == Overwrite::Unforced && self.host.path_exists(&path) {
             log::debug!("file.copy_refused reason=exists");
             self.show_notice(&DocumentNotice::FileExists);
             return;

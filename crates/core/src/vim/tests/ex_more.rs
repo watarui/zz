@@ -232,13 +232,13 @@ fn file_and_tab_requests() {
     };
     let close_all = || VimEffect::Tabs(TabRequest::CloseAll);
     let cases: [(&str, &[VimEffect]); 11] = [
-        ("wa", &[write_all(Overwrite::Guarded)]),
+        ("wa", &[write_all(Overwrite::Unforced)]),
         ("wa!", &[write_all(Overwrite::Forced)]),
         // `:qa!` は尋ねずに捨てて閉じる（`:qa` は、失うものがあれば Shell が尋ねる）
         ("qa!", &[VimEffect::Tabs(TabRequest::DiscardAll)]),
-        ("wqa", &[write_all(Overwrite::Guarded), close_all()]),
+        ("wqa", &[write_all(Overwrite::Unforced), close_all()]),
         ("xa!", &[write_all(Overwrite::Forced), close_all()]),
-        ("sav ~/a.txt", &[save_as("~/a.txt", Overwrite::Guarded)]),
+        ("sav ~/a.txt", &[save_as("~/a.txt", Overwrite::Unforced)]),
         ("sav! ~/a.txt", &[save_as("~/a.txt", Overwrite::Forced)]),
         ("sav!", &[]),
         ("e!", &[VimEffect::Revert]),
@@ -258,7 +258,7 @@ fn write_with_a_name_writes_a_copy() {
         vim.others,
         [VimEffect::WriteCopy {
             name: "b.txt".into(),
-            overwrite: Overwrite::Guarded,
+            overwrite: Overwrite::Unforced,
         }]
     );
     assert_eq!(vim.messages, Vec::<String>::new());
@@ -266,7 +266,7 @@ fn write_with_a_name_writes_a_copy() {
         run("|a", "write  ~/b c.txt ").others,
         [VimEffect::WriteCopy {
             name: "~/b c.txt".into(),
-            overwrite: Overwrite::Guarded,
+            overwrite: Overwrite::Unforced,
         }]
     );
 }

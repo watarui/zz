@@ -532,7 +532,7 @@ mod ex_command {
         assert!(
             run("|a", "w")
                 .others
-                .ends_with(&[VimEffect::Write(Overwrite::Guarded)])
+                .ends_with(&[VimEffect::Write(Overwrite::Unforced)])
         );
         assert!(
             run("|a", "w!")

@@ -2102,7 +2102,7 @@ impl Document {
     #[must_use]
     pub fn judge_write(&self, target: WriteTarget, overwrite: Overwrite) -> Verdict {
         match (self.access, target, overwrite) {
-            (Access::ReadOnly, WriteTarget::OwnFile, Overwrite::Guarded) => Verdict::Block,
+            (Access::ReadOnly, WriteTarget::OwnFile, Overwrite::Unforced) => Verdict::Block,
             (Access::Editable, ..) | (_, WriteTarget::OtherFile, _) | (_, _, Overwrite::Forced) => {
                 Verdict::Allow
             }
@@ -2133,7 +2133,7 @@ impl Document {
         }
         match (self.changed_elsewhere(now), force) {
             (false, _) => SaveVerdict::Write,
-            (true, SaveForce::Guarded) => SaveVerdict::ChangedElsewhere,
+            (true, SaveForce::Unforced) => SaveVerdict::ChangedElsewhere,
             (true, SaveForce::OtherChanges | SaveForce::Forced) => {
                 SaveVerdict::WriteOverOtherChanges
             }
