@@ -11,13 +11,13 @@ use std::time::Instant;
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::base::input::{Backspace, DisplayPoint, Enter, IndentInline};
 use gpui_kit::component::input::{EditorState, InputState};
-use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Task, Window};
+use gpui_kit::{App, BackgroundExecutor, Context, Entity, LineWrapper, Pixels, Task, Window, px};
 use zz_core::app::document::{Document, DocumentEvent, Verdict};
 use zz_core::command::CommandId;
 use zz_core::config::AppConfig;
 use zz_core::i18n::Message;
 use zz_core::key::Millis;
-use zz_core::text::TextSource as _;
+use zz_core::text::{TextSource as _, floor_char_boundary, next_char, previous_char};
 use zz_core::transform::lists::Lists;
 use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break, after_tab};
 use zz_core::user_text::UserText;
@@ -195,7 +195,7 @@ fn visible_lines(state: &EditorState, rows: Range<usize>) -> Option<VisibleLines
 
 /// 2 文字で跳ぶの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に
 /// スクロールしていれば、見えている所だけ）。上下の端で欠けて見えている段は除く（札が欠けて読めない）。
-/// 描く前なら `None`
+/// 左右の端で欠けた文字も除く（[`whole_characters`]）。描く前なら `None`
 fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usize>>> {
     let map = state.display_map();
     let text = RopeText(state.text());
@@ -214,13 +214,52 @@ fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usi
     };
     let start = row_start(top);
     let end = text_row(rows.end..map.display_row_count()).map_or(text.len(), row_start);
+    let left = super::layout_memo::text_left(state)?;
+    let right = state.input_bounds().right();
     Some(
         lines
             .into_iter()
             .map(|(_, bytes)| bytes.start.max(start)..bytes.end.min(end))
+            .map(|bytes| whole_characters(state, &text, bytes, left..right))
             .filter(|bytes| !bytes.is_empty())
             .collect(),
     )
+}
+
+/// 見えているバイトの範囲 `bytes` を、頭から終わりまで本文の横の範囲 `columns` の中に描かれた文字だけに縮める。
+///
+/// 見えているバイトの範囲（`layout_memo::visible_bytes`）は、端で欠けた文字も入れる（右の端では、その位置を
+/// クリックしたときにカーソルを置く所の次の 1 バイトまでなので、見えていない次の文字の頭まで入ることがある）。
+/// 一致を塗るにはそれでよいが、2 文字で跳ぶでは、欠けた文字で終わる一致に配った札は、その後ろの見えていない文字の
+/// 上に描くことになるので除く
+fn whole_characters(
+    state: &EditorState,
+    text: &RopeText<'_>,
+    bytes: Range<usize>,
+    columns: Range<Pixels>,
+) -> Range<usize> {
+    // 描いた位置を 1 画素より細かく丸めたずれは、欠けたとみなさない
+    let slack = px(0.5);
+    let bounds = |at: usize| state.range_to_bounds(&(at..next_char(text, at)));
+    let mut start = floor_char_boundary(text, bytes.start);
+    let mut end = bytes.end.min(text.len());
+    if !text.is_char_boundary(end) {
+        end = next_char(text, end);
+    }
+    while start < end {
+        let last = previous_char(text, end);
+        match bounds(last) {
+            Some(cell) if cell.right() > columns.end + slack => end = last,
+            _ => break,
+        }
+    }
+    while start < end {
+        match bounds(start) {
+            Some(cell) if cell.left() < columns.start - slack => start = next_char(text, start),
+            _ => break,
+        }
+    }
+    start..end
 }
 
 /// 表示をスクロールする依頼か（`Ctrl-E` `Ctrl-Y` `Ctrl-D` `Ctrl-F` `zt` `zz` `zb` など）

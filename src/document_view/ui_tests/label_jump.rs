@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::base::input::InputHitArea;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -18,6 +19,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::{KEY_GUIDE_DELAY, ModeKind};
 
 use super::super::DocumentView;
+use super::super::layout_memo::text_left;
 use super::super::vim_effects::viewport;
 use super::{TABLE, act, keys, message, mode, open, table, text, text_cursor, without_vim};
 use crate::actions::OpenFind;
@@ -208,22 +210,49 @@ fn a_character_that_leaves_no_target_is_told(cx: &mut TestAppContext) {
     assert_eq!(places(&view, cx).len(), 3);
 }
 
-/// 折り返した行は、続きの段の候補にも札が出て、そこへ跳べる
+/// 画面の位置 `at` の下にある文字のオフセット（エディタコンポーネントに位置から文字を引かせる。描いてから読む）
+fn offset_at(
+    view: &Entity<DocumentView>,
+    at: gpui_kit::Point<Pixels>,
+    cx: &mut VisualTestContext,
+) -> Option<usize> {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        match view.read(cx).editor.read(cx).hit_test(at)?.area {
+            InputHitArea::Text { offset, .. } => Some(offset),
+            _ => None,
+        }
+    })
+}
+
+/// 折り返した行は、続きの段の候補にも札が出て、そこへ跳べる。札は続きの段の、「zq」のすぐ後ろの文字の上に出る
+/// （札の真ん中の位置から文字を引いて確かめる）
 #[gpui_kit::test]
 fn targets_on_wrapped_rows_get_labels(cx: &mut TestAppContext) {
     let content = format!("{}zq{}\nend\n", "x ".repeat(150), " x".repeat(50));
+    let at = 300;
+    assert_eq!(&content[at..at + 2], "zq");
     let (view, cx) = open(cx, "a.txt", &content, |_| {});
-    let at = content.find("zq").unwrap();
-    // 続きの段にある（1 段目より下に描く）
-    assert!(origin_of(&view, at, cx).y > origin_of(&view, 0, cx).y);
     keys(cx, "gszq");
-    let found = targets(&view, cx);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].0, at);
+    // 候補は 1 つ。続く文字は空白なので、札は最初の字
+    assert_eq!(targets(&view, cx), expected(&[(at, "a")]));
     let shown = places(&view, cx);
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].1.origin, origin_of(&view, at + 2, cx));
-    keys(cx, &shown[0].0);
+    let (label, bounds) = &shown[0];
+    assert_eq!(label, "a");
+    // 札の下は「zq」のすぐ後ろの空白
+    assert_eq!(offset_at(&view, bounds.center(), cx), Some(at + 2));
+    // 札は 1 段目より下（続きの段）。1 段目の同じ横の位置の文字は、「zq」より前
+    let first_row = gpui_kit::point(
+        bounds.center().x,
+        origin_of(&view, 0, cx).y + bounds.size.height / 2.,
+    );
+    assert!(
+        bounds.top() >= first_row.y + bounds.size.height / 2.,
+        "{bounds:?}"
+    );
+    assert!(offset_at(&view, first_row, cx).is_some_and(|offset| offset < at));
+    keys(cx, "a");
     assert_eq!(text_cursor(&view, cx), at);
     assert_eq!(places(&view, cx), []);
 }
@@ -282,6 +311,57 @@ fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext
     for (label, bounds) in shown {
         assert!(bounds.origin.y >= first, "{label} {bounds:?}");
     }
+}
+
+/// 本文の見えている横の範囲（左端は行番号の欄の右。描いてから読む）
+fn text_columns(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let state = view.read(cx).editor.read(cx);
+        let left = text_left(state).expect("the editor has been laid out");
+        (left, state.input_bounds().right())
+    })
+}
+
+/// 折り返さない長い行では、横にはみ出して見えていない一致（右の外・横にスクロールしたときの左の外）を候補にしない。
+/// 候補はどれも頭から終わりまで本文の中に描かれ、候補の隣の一致は外に出ている
+#[gpui_kit::test]
+fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext) {
+    let content = format!("{}\nend\n", "ab ".repeat(300));
+    let unwrapped = |config: &mut AppConfig| config.editor.soft_wrap = false;
+    let (view, cx) = open(cx, "a.txt", &content, unwrapped);
+    let check = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| {
+        keys(cx, "gsa");
+        let found = targets(view, cx);
+        assert!(found.len() < 300, "見えていない一致がある: {}", found.len());
+        let (left, right) = text_columns(view, cx);
+        for (start, label) in &found {
+            assert_eq!(start % 3, 0, "{start}");
+            // 一致の「a」の頭と終わり
+            assert!(origin_of(view, *start, cx).x >= left, "{start} {label}");
+            assert!(origin_of(view, start + 1, cx).x <= right, "{start} {label}");
+            assert_ne!(label, "-", "{start}");
+        }
+        let (first, last) = (found[0].0, found[found.len() - 1].0);
+        if let Some(before) = first.checked_sub(3) {
+            assert!(
+                origin_of(view, before, cx).x < left,
+                "{before} は見えている"
+            );
+        }
+        assert!(
+            origin_of(view, last + 4, cx).x > right,
+            "{} は見えている",
+            last + 3
+        );
+        keys(cx, "<esc>");
+        first
+    };
+    // 行の頭が見えている: 右にはみ出した一致は外す
+    assert_eq!(check(&view, cx), 0);
+    // 行の真ん中へ動かして横にスクロールする: 左に隠れた一致も外す
+    keys(cx, "450|");
+    assert!(check(&view, cx) > 0);
 }
 
 /// 跳ぶ途中に見えている所が変わったら（ここではホイールの代わりに、Vim を通さずにスクロールする）、次のキーは
