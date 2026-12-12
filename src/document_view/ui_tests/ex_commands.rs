@@ -13,6 +13,7 @@ use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
+use super::edit_history::{commit, mark};
 use super::{
     count_close_requests, keys, message, mode, open, open_in, open_untitled, path, save, text,
     text_cursor, text_view,
@@ -1379,4 +1380,53 @@ fn external_commands_are_logged_without_their_text(cx: &mut TestAppContext) {
             assert!(!line.text.contains("ZZSECRET"), "{line:?}");
         }
     }
+}
+
+// MARK: 日本語入力で変換している途中
+
+/// 変換している途中か
+fn composing(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, cx| view.editor.read(cx).is_composing())
+}
+
+/// `:r !` の出力が、日本語入力で変換している途中に届いたら差し込まず、待っている間にテキストが変わったと知らせる
+/// （変換中の文字は履歴に入っていないので、差し込むと変換中の文字と入れ替わる）。変換はそのまま続けられる
+#[gpui_kit::test]
+fn read_bang_output_is_not_inserted_while_composing(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc\ndef\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":r !date<enter>");
+    keys(cx, "GA");
+    mark(&view, cx, "ね");
+    assert!(host.finish_command(0, Ok("X\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abc\ndefね\n");
+    assert!(composing(&view, cx));
+    assert_eq!(
+        message(&view, cx),
+        (
+            "The text changed while waiting, so the result was not applied".to_string(),
+            true
+        )
+    );
+    commit(&view, cx, "猫");
+    keys(cx, "<esc>");
+    assert_eq!(text(&view, cx), "abc\ndef猫\n");
+}
+
+/// `:{範囲}!` の出力も、変換している途中に届いたら当てない
+#[gpui_kit::test]
+fn filter_output_is_not_applied_while_composing(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "b\na\nc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, ":1,2!sort<enter>");
+    keys(cx, "GA");
+    mark(&view, cx, "ね");
+    assert!(host.finish_command(0, Ok("a\nb\n".to_string())));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "b\na\ncね\n");
+    assert!(composing(&view, cx));
+    commit(&view, cx, "猫");
+    keys(cx, "<esc>");
+    assert_eq!(text(&view, cx), "b\na\nc猫\n");
 }

@@ -43,7 +43,9 @@ impl DocumentView {
             let disk = stamp.await;
             // タブを閉じていれば何もしない
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.is_stale(ticket, "disk_stamp") {
+                if !this.is_stale(ticket, "disk_stamp")
+                    && !this.drops_while_composing("disk_stamp", cx)
+                {
                     let can_redo = this.history.history().can_redo();
                     this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
                 }
@@ -68,7 +70,8 @@ impl DocumentView {
             let disk = stamp.await;
             let loaded = host.load_file_as_in_background(&path, encoding).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.is_stale(ticket, "own_write") {
+                if this.is_stale(ticket, "own_write") || this.drops_while_composing("own_write", cx)
+                {
                     return;
                 }
                 let (Some(disk), Ok(document)) = (disk, loaded) else {
@@ -108,7 +111,7 @@ impl DocumentView {
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.is_stale(ticket, "reload") {
+                if !this.is_stale(ticket, "reload") && !this.drops_while_composing("reload", cx) {
                     this.apply_read_again(path, loaded, disk, window, cx);
                 }
             });
@@ -169,6 +172,18 @@ impl DocumentView {
             log::debug!("external_change.dropped what={what} reason=superseded");
         }
         stale
+    }
+
+    /// 日本語入力で変換している途中なので、裏で尋ねた結果（`what`）を捨てるか（捨てるならログに書く）。変換中の文字は
+    /// テキストに入っているが、付帯情報にも履歴にもまだ入っていないので、置き換えると変換中の文字と入れ替わる。
+    /// 戻ったときの印を捨てたら、次に戻ったときに確かめ直す。読み直しを捨てたら、確定した文字は保存していない変更
+    /// なので、次に戻ったときに知らせる
+    fn drops_while_composing(&self, what: &str, cx: &Context<Self>) -> bool {
+        let composing = self.editor.read(cx).is_composing();
+        if composing {
+            log::debug!("external_change.dropped what={what} reason=composing");
+        }
+        composing
     }
 
     /// 読んだファイルを付帯情報に渡し、テキストを置き換える（`:e!`・文字コードを指定して開き直す・ほかで

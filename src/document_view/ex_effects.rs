@@ -124,8 +124,13 @@ impl DocumentView {
                     command,
                     String::new(),
                     move |this, output, window, cx| {
-                        let now = RopeText(this.editor.read(cx).text());
-                        if !still_insertable(&RopeText(&before), &now, at, newline_before) {
+                        // 日本語入力で変換している途中なら、変換中の文字（履歴にまだ入っていない）と入れ替わるので、
+                        // 待っている間に変わったのと同じく差し込まない
+                        let editor = this.editor.read(cx);
+                        let now = RopeText(editor.text());
+                        if editor.is_composing()
+                            || !still_insertable(&RopeText(&before), &now, at, newline_before)
+                        {
                             this.show_notice(Shown::error(&Message::new(
                                 TEXT_CHANGED_WHILE_WAITING,
                             )));
@@ -213,8 +218,9 @@ impl DocumentView {
             command,
             input.clone(),
             move |this, output, window, cx| {
-                // 待っている間に変わっていたら当てない
-                if this.text_in(&range, cx) != input {
+                // 待っている間に変わっていたら当てない（日本語入力で変換している途中も、変換中の文字と入れ替わるので
+                // 当てない）
+                if this.editor.read(cx).is_composing() || this.text_in(&range, cx) != input {
                     this.show_notice(Shown::error(&Message::new(TEXT_CHANGED_WHILE_WAITING)));
                     cx.notify();
                     return;

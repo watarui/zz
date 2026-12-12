@@ -81,7 +81,7 @@ fn shortcut_redo(cx: &mut VisualTestContext) {
 }
 
 /// 日本語入力で `marked` を変換中にする
-fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
+pub(super) fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
     let state = view.read_with(cx, |view, _| view.editor.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
@@ -92,7 +92,7 @@ fn mark(view: &Entity<DocumentView>, cx: &mut VisualTestContext, marked: &str) {
 }
 
 /// 変換中の文字を `committed` に確定する
-fn commit(view: &Entity<DocumentView>, cx: &mut VisualTestContext, committed: &str) {
+pub(super) fn commit(view: &Entity<DocumentView>, cx: &mut VisualTestContext, committed: &str) {
     let state = view.read_with(cx, |view, _| view.editor.clone());
     cx.update(|window, cx| {
         state.update(cx, |state, cx| {
