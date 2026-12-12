@@ -54,6 +54,8 @@ mod table_a1;
 mod table_basic;
 mod table_column_lines;
 mod table_column_widths;
+#[cfg(not(target_os = "macos"))]
+mod table_control_keys;
 mod table_filter;
 mod table_focus;
 mod table_frozen_columns;
