@@ -1212,8 +1212,8 @@ fn sample_members(name: &str, masked: bool) -> Language {
 }
 
 /// 項目の伏せ字はタブごとで、既定は伏せる。`:set mask` / `nomask` / `mask!` で切り替え、描き直しだけを頼む
-/// （セッションに書き出さない。戻したタブ・新しいタブは伏せる）。言語を選び直しても保つ。伏せる項目のない言語では、
-/// 変えずに知らせるだけ
+/// （セッションに書き出さない。戻したタブ・新しいタブは伏せる）。同じ言語を選び直しても保つ（別の言語へ替えたときは
+/// 下の `..._masks_fields_again`）。伏せる項目のない言語では、変えずに知らせるだけ
 #[test]
 fn masking_is_per_tab_and_not_persisted() {
     let config = config();
@@ -1259,14 +1259,14 @@ fn masking_is_per_tab_and_not_persisted() {
     let restored = Document::restore(document.snapshot(), "");
     assert_eq!(restored.field_masking(), FieldMasking::Masked);
     assert!(restored.masks_fields());
-    // 別の言語を選び直しても保つ（伏せる項目のない言語では伏せない）
-    choose(&mut document, &sample_members("Other Members", true));
-    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
-    assert!(!document.masks_fields());
-    choose(&mut document, &Language::default());
-    assert!(!document.masks_fields());
+    // 同じ言語を選び直しても保つ（読み直した同じ名前の定義でも）
     choose(&mut document, &sample_members("Sample Members", true));
-    assert!(!document.masks_fields());
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    document.handle(
+        DocumentEvent::DefinitionReloaded(sample_members("Sample Members", true)),
+        &config,
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
     // 伏せる項目のない言語では、変えずに知らせるだけ（レコードでない言語も、伏せる項目のないレコードも）
     for language in [Language::default(), sample_members("Plain Members", false)] {
         let mut plain = Document::untitled();
@@ -1281,6 +1281,101 @@ fn masking_is_per_tab_and_not_persisted() {
         }
     }
     assert!(!DocumentNotice::NoMaskedFields.is_error());
+}
+
+/// 伏せる項目のある言語で、伏せ字を「見せる」にしたファイルのタブ（ファイルが機微な定義に当たったタブ）
+fn unmasked_members_file() -> Document {
+    let mut document = Document::from_file(
+        PathBuf::from("/tmp/members.dat"),
+        &loaded("12345678\n", TextEncoding::ShiftJis, LineEnding::Lf),
+        sample_members("Sample Members", true),
+        KnownDisk::Unknown,
+    );
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
+        &config(),
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    document
+}
+
+/// 伏せる項目のある言語を手で選び、伏せ字を「見せる」にした無題のタブ（言語を選び直せば替わる）
+fn unmasked_members_untitled() -> Document {
+    let mut document = Document::untitled();
+    let members = sample_members("Sample Members", true);
+    document.handle(
+        DocumentEvent::Choose(LanguageChoice::of(&members, false)),
+        &config(),
+    );
+    document.handle(
+        DocumentEvent::SetOption(VimOption::Mask, Toggle::Off),
+        &config(),
+    );
+    assert_eq!(document.field_masking(), FieldMasking::Unmasked);
+    document
+}
+
+/// 見せたまま、言語のメニューで伏せる項目のある別の言語を選ぶと、伏せに戻す（見せたのは前の定義の項目なので）
+#[test]
+fn choosing_another_language_masks_fields_again() {
+    let mut document = unmasked_members_untitled();
+    let other = sample_members("Other Members", true);
+    document.handle(
+        DocumentEvent::Choose(LanguageChoice::of(&other, false)),
+        &config(),
+    );
+    assert_eq!(document.language(), &other);
+    assert!(document.masks_fields());
+}
+
+/// 見せたまま、ほかの入口（`:set filetype` など）で伏せる項目のある別の言語にしても、伏せに戻す
+#[test]
+fn setting_another_language_masks_fields_again() {
+    let mut document = unmasked_members_untitled();
+    let other = sample_members("Other Members", true);
+    document.handle(DocumentEvent::SetLanguage(other.clone()), &config());
+    assert_eq!(document.language(), &other);
+    assert!(document.masks_fields());
+}
+
+/// 見せたまま読み直して、中身が伏せる項目のある別の言語に当たったら、伏せに戻す
+#[test]
+fn reading_content_of_another_language_masks_fields_again() {
+    let mut document = unmasked_members_file();
+    let other = sample_members("Other Members", true);
+    document.handle(
+        DocumentEvent::Loaded {
+            path: PathBuf::from("/tmp/members.dat").into(),
+            document: loaded("12345678\n", TextEncoding::ShiftJis, LineEnding::Lf),
+            language: other.clone(),
+            detected_before: sample_members("Sample Members", true),
+            disk: None,
+            reading: ASKED,
+        },
+        &config(),
+    );
+    assert_eq!(document.language(), &other);
+    assert!(document.masks_fields());
+}
+
+/// 見せたまま、Shell が引き直した言語が伏せる項目のある別の機微な言語なら、伏せに戻す
+#[test]
+fn a_redetected_language_masks_fields_again() {
+    let mut document = unmasked_members_file();
+    let other = sample_members("Other Members", true);
+    document.handle(DocumentEvent::Redetected(other.clone()), &config());
+    assert_eq!(document.language(), &other);
+    assert!(document.masks_fields());
+}
+
+/// 見せたまま、伏せる項目のある別の機微な言語に当たる名前で保存したら、伏せに戻す
+#[test]
+fn saving_under_another_language_masks_fields_again() {
+    let mut document = unmasked_members_file();
+    let other = sample_members("Other Members", true);
+    document.handle(saved_as("/tmp/members.other", other.clone()), &config());
+    assert_eq!(document.language(), &other);
+    assert!(document.masks_fields());
 }
 
 /// 色付けは、読み直す・セッションから戻すたびに、そのときのテキストの大きさで決め直す。このタブで選んだものは、

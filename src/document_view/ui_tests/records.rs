@@ -192,6 +192,27 @@ fn the_records_bar_hides_a_masked_value(cx: &mut TestAppContext) {
     assert!(drawn_left(&view, cx).ends_with("AB = Plain"));
 }
 
+/// 見せたまま、伏せる項目のある別の定義の言語へ替えると、伏せに戻す（バーは値を出さず、見せている間の印も消える）
+#[gpui_kit::test]
+fn switching_to_another_masked_layout_masks_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", &format!("05AB{CANARY}xyz\n"), |_| {});
+    set_language(&view, language_of(MASKED_DEFINITION), cx);
+    keys(cx, "4l:set nomask<enter>");
+    assert!(drawn_left(&view, cx).contains(CANARY));
+    let other = MASKED_DEFINITION.replace("Sample Records", "Other Sample Records");
+    let mut languages = Languages::builtin();
+    languages.add(LanguageDefinition::parse(&other).unwrap());
+    set_language(
+        &view,
+        languages.by_name("Other Sample Records").unwrap(),
+        cx,
+    );
+    let drawn = drawn_left(&view, cx);
+    assert!(drawn.ends_with("●●●●"), "{drawn}");
+    assert!(!drawn.contains(CANARY), "{drawn}");
+    assert!(!shows_unmasked_mark(cx));
+}
+
 /// 伏せる項目のない定義のタブでは、見せている間の印を出さない（見せたまま、定義を読み直して伏せる項目が
 /// なくなっても）
 #[gpui_kit::test]

@@ -763,7 +763,7 @@ pub struct Document {
     noticed: Option<(DiskStamp, Answer)>,
     /// 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す: [`Self::adds_final_newline`]）
     emptied_newline: EmptiedNewline,
-    /// 項目の伏せ字（タブごと。言語を選び直しても変えない。セッションには書かない）
+    /// 項目の伏せ字（タブごと。別の言語へ替えたら伏せに戻す: [`Self::replace_language`]。セッションには書かない）
     field_masking: FieldMasking,
     /// 裏のスレッドでしている、このタブのファイルの読み書き
     busy: Busy,
@@ -1005,7 +1005,7 @@ impl Document {
         let Judged { defaults, original } =
             line_endings::judge(&document.text, &document.line_endings, cell_delimiter);
         self.location = Location::File(path);
-        self.language = language;
+        self.replace_language(language);
         self.encoding = document.encoding;
         self.line_endings = defaults;
         self.cell_delimiter = cell_delimiter;
@@ -1774,7 +1774,7 @@ impl Document {
         if was_untitled {
             self.cell_delimiter = language.delimiter();
         }
-        self.language = language;
+        self.replace_language(language);
         vec![Highlight, Persist]
     }
 
@@ -1956,7 +1956,7 @@ impl Document {
                 DocumentNotice::SensitiveLanguageKept,
             )];
         }
-        self.language = language;
+        self.replace_language(language);
         vec![DocumentEffect::Highlight, DocumentEffect::Persist]
     }
 
@@ -1966,11 +1966,20 @@ impl Document {
         self.detected_sensitive |= detected.is_sensitive();
         match self.language.overridden_by_sensitive(detected) {
             Some(language) => {
-                self.language = language;
+                self.replace_language(language);
                 vec![DocumentEffect::Highlight, DocumentEffect::Persist]
             }
             None => Vec::new(),
         }
+    }
+
+    /// 言語を `language` にする。別の言語（名前が違う）になったら、項目の伏せ字を伏せるに戻す（見せたのは前の定義の
+    /// 項目なので、伏せる項目のある別の定義で中身を見せたままにしない）。同じ名前の定義を読み直したときは保つ
+    fn replace_language(&mut self, language: Language) {
+        if language != self.language {
+            self.field_masking = FieldMasking::Masked;
+        }
+        self.language = language;
     }
 
     /// `language` へ替えるのを止めるか: ファイルが機微な定義に当たったタブで、今の言語が機微な間に、今と違う言語へ
@@ -1998,7 +2007,7 @@ impl Document {
             return Vec::new();
         }
         let highlight = (choice.language != self.language).then_some(DocumentEffect::Highlight);
-        self.language = choice.language;
+        self.replace_language(choice.language);
         self.options.table = table;
         highlight
             .into_iter()
