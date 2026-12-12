@@ -53,6 +53,9 @@ pub struct HeadlessEditor {
     groups: UndoGroups,
     /// コマンドライン（`:` `/` `?`）に打っている文字列。画面の側の入力欄の代わり
     typed_command: String,
+    /// 打つモードの上下の矢印で保ちたい見た目の列（続けて押す間だけ。ほかのキーで忘れる。GUI のエディタ
+    /// コンポーネントと Neovim の `curswant` と同じ）
+    arrow_column: Option<usize>,
 }
 
 /// [`HeadlessEditor::handle`] の結果
@@ -161,6 +164,7 @@ impl HeadlessEditor {
             history: EditHistory::new(),
             groups: UndoGroups::default(),
             typed_command: String::new(),
+            arrow_column: None,
         }
     }
 
@@ -281,6 +285,10 @@ impl HeadlessEditor {
                 self.type_in_editor(typed.0, typed.1, &mut requests, &mut uses)
             }
         };
+        // 上下の矢印のほかのキーを押したら、保ちたい列を忘れる
+        if !(taken == Taken::Editor && matches!(typed, (Key::Up | Key::Down, Modifier::None))) {
+            self.arrow_column = None;
+        }
         Pressed {
             taken,
             requests,
@@ -322,9 +330,9 @@ impl HeadlessEditor {
                 };
                 self.move_while_typing(at, to, requests, uses);
             }
-            // エディタの上下の矢印（Insert モード）: 1 行上・下の、今の見た目の列（全角は 2 列、タブは字下げの幅の
-            // 倍数の列まで）にかかる字の前へ動く。行が短ければ行末。最初の行の上・最後の行の下へは動かない。
-            // 保ちたい列は覚えない（続けて押すと、短い行で列が縮む）
+            // エディタの上下の矢印（Insert モード）: 1 行上・下の、保ちたい見た目の列（全角は 2 列、タブは字下げの
+            // 幅の倍数の列まで）にかかる字の前へ動く。行が短ければ行末。最初の行の上・最後の行の下へは動かない。
+            // 保ちたい列は、続けて押す間は最初に押したときの列（短い行で縮んでも、長い行に戻れば元の列）
             Key::Up | Key::Down => {
                 let text = VimText::new(&self.text);
                 let at = self.selection.start;
@@ -334,12 +342,15 @@ impl HeadlessEditor {
                 } else {
                     Some(line + 1).filter(|&next| next <= text.raw_last_line())
                 };
+                let tab_width = self.vim.settings.shift_width;
+                let column = self
+                    .arrow_column
+                    .unwrap_or_else(|| text.display_column(at, tab_width));
                 let to = target.map_or(at, |target| {
-                    let tab_width = self.vim.settings.shift_width;
-                    let column = text.display_column(at, tab_width);
                     text.display_offset(target, DisplayColumn::At(column), tab_width)
                 });
                 self.move_while_typing(at, to, requests, uses);
+                self.arrow_column = Some(column);
             }
             // エディタの Home・End: 行頭（字下げの前）・行末へ動く。動いたら矢印と同じく段を切る
             Key::Home | Key::End => {

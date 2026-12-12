@@ -79,3 +79,36 @@ fn undo_after_moving_in_insert_mode_goes_back_to_where_the_insert_started() {
         assert_eq!(vim.marked(), *after, "{keys:?} on {before:?}");
     }
 }
+
+/// Insert モードで上下の矢印を続けて押すと、保ちたい列を覚える（短い行で列が縮んでも、長い行に戻れば元の列）。
+/// ほかのキーを押したら忘れる。期待値は Neovim 0.13 で確かめた（GUI のエディタコンポーネントも覚える）
+#[test]
+fn up_and_down_in_insert_mode_keep_the_wanted_column() {
+    for (before, keys, after) in [
+        (
+            "abcdef\nx\nabcde|f",
+            "a<Up><Up>Z<Esc>",
+            "abcdef|Z\nx\nabcdef",
+        ),
+        (
+            "abcdef\nx\nab|cdef",
+            "i<Up><Up>Z<Esc>",
+            "ab|Zcdef\nx\nabcdef",
+        ),
+        (
+            "ab|cdef\nx\nabcdef",
+            "i<Down><Down>Z<Esc>",
+            "abcdef\nx\nab|Zcdef",
+        ),
+        // 左右で動いたら、そこの列から数え直す
+        (
+            "abcdef\nx\nab|cdef",
+            "i<Up><Left><Up>Z<Esc>",
+            "|Zabcdef\nx\nabcdef",
+        ),
+    ] {
+        let mut vim = Harness::new(before);
+        vim.keys(keys);
+        assert_eq!(vim.marked(), after, "{keys:?} on {before:?}");
+    }
+}
