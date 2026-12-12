@@ -72,13 +72,11 @@ fn substitute_lines<T: TextSource + ?Sized>(
     occurrences: Occurrences,
 ) -> Option<Substituted> {
     let mut found: Option<Substituted> = None;
-    for line in lines.clone() {
-        let content = source.line(line);
-        let Some((result, count)) = substitute_line(query, &content, replacement, occurrences)
+    for_each_line(source, lines.clone(), |line, start, content| {
+        let Some((result, count)) = substitute_line(query, content, replacement, occurrences)
         else {
-            continue;
+            return;
         };
-        let start = source.line_start(line);
         let end = start + content.len();
         let added = result.matches('\n').count();
         if let Some(found) = &mut found {
@@ -91,11 +89,11 @@ fn substitute_lines<T: TextSource + ?Sized>(
             found.substitutions += count;
             found.changed_lines += 1;
         } else {
-            let to_range_end = !differ_inside(&content, &result);
+            let to_range_end = !differ_inside(content, &result);
             found = Some(Substituted {
                 range: start..end,
                 text: result,
-                first: (line, content.into_owned()),
+                first: (line, content.to_string()),
                 last: line,
                 added,
                 substitutions: count,
@@ -103,7 +101,7 @@ fn substitute_lines<T: TextSource + ?Sized>(
                 to_range_end,
             });
         }
-    }
+    });
     let mut found = found?;
     if found.to_range_end {
         let last = lines.end - 1;
@@ -112,6 +110,36 @@ fn substitute_lines<T: TextSource + ?Sized>(
         found.range.end = end;
     }
     Some(found)
+}
+
+/// 一度にまとめて写す行の数。テストでは小さくして、まとまりの境目を通す
+#[cfg(not(test))]
+const LINES_AT_ONCE: usize = 4096;
+#[cfg(test)]
+const LINES_AT_ONCE: usize = 3;
+
+/// 範囲の行を前から順に、行の番号と頭のオフセットと中身（`\n` を含まない）で `visit` に渡す。
+///
+/// 1 行ずつ行を探すと（Rope では行ごとに木をたどる）、行の多いテキストの `:%s` で、それがいちばん重い。このため
+/// `LINES_AT_ONCE` 行ずつまとめて写し、改行で切る
+fn for_each_line<T: TextSource + ?Sized>(
+    source: &T,
+    lines: Range<usize>,
+    mut visit: impl FnMut(usize, usize, &str),
+) {
+    let mut first = lines.start;
+    while first < lines.end {
+        let end = first.saturating_add(LINES_AT_ONCE).min(lines.end);
+        let last = end - 1;
+        let start = source.line_start(first);
+        let block = source.slice(start..source.line_start(last) + source.line(last).len());
+        let mut offset = start;
+        for (line, content) in (first..end).zip(block.split('\n')) {
+            visit(line, offset, content);
+            offset += content.len() + 1;
+        }
+        first = end;
+    }
 }
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
