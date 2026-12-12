@@ -895,3 +895,33 @@ fn a_damaged_restored_text_is_kept_aside_when_its_tab_opens(cx: &mut TestAppCont
         "{messages:?}"
     );
 }
+
+/// 戻したファイルのタブの本文が壊れていて、ディスクのファイルも開けないときは、本文を移した先と、ファイルを開け
+/// ないことの両方を知らせる
+#[gpui_kit::test]
+fn a_damaged_restored_text_of_a_missing_file_tells_both(cx: &mut TestAppContext) {
+    let saved = "/data/session/o/1-1.txt";
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_session_text(saved, b"on")
+            .with_file("/w/a.txt", "a\n"),
+    );
+    let tabs = vec![
+        file(1, "/w/a.txt"),
+        with_text_file(file(2, "/w/gone.txt"), saved, 4, "on"),
+    ];
+    let (workspace, cx) = open_with(cx, &host, Some(session(tabs, 1)), without_vim());
+    act(cx, SelectTab2);
+    assert_eq!(tab_ids(&workspace, cx), [1]);
+    let kept = crate::session::kept_text_path(std::path::Path::new(saved))
+        .expect("a saved text in the data folder")
+        .display()
+        .to_string();
+    assert_eq!(host.kept_session_text(&kept).as_deref(), Some(&b"on"[..]));
+    let messages = notices_shown(&workspace, cx).join("\n");
+    assert!(messages.contains(&format!("kept in {kept}")), "{messages}");
+    assert!(
+        messages.contains("Cannot restore the tab for /w/gone.txt"),
+        "{messages}"
+    );
+}

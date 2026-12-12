@@ -100,24 +100,29 @@ use tab_slot::{Deferred, TabSlot};
 
 /// まだ画面を作っていないタブを開けなかったわけ（[`Workspace::load_deferred`]）
 enum Unopened {
-    /// 開けない（ファイルを読めないなど）。選んでいたなら、タブを閉じる
-    Failed(Message),
+    /// 開けない（ファイルを読めないなど）。選んでいたなら、タブを閉じる。`kept` は、開く前に残した本文を戻せなかった
+    /// 知らせ（壊れた本文を移した先など）で、開けなかったことと一緒に知らせる
+    Failed {
+        message: Message,
+        kept: Option<Message>,
+    },
     /// 残した本文を今は読めない（一時的かもしれない）。タブはそのまま残し、もう 1 度選ばれたら読み直す
     Postponed(Message),
 }
 
 impl Unopened {
-    /// 知らせる文
-    fn into_message(self) -> Message {
+    /// 知らせる文（残した本文を戻せなかった知らせがあれば、その後ろに開けなかったこと）
+    fn into_messages(self) -> Vec<Message> {
         match self {
-            Self::Failed(message) | Self::Postponed(message) => message,
+            Self::Failed { message, kept } => kept.into_iter().chain([message]).collect(),
+            Self::Postponed(message) => vec![message],
         }
     }
 
     /// 読めなかったわけ（Core が、タブをどうするかを決める: [`deferred_load::after_failed_load`]）
     const fn failure(&self) -> LoadFailure {
         match self {
-            Self::Failed(_) => LoadFailure::Unreadable,
+            Self::Failed { .. } => LoadFailure::Unreadable,
             Self::Postponed(_) => LoadFailure::Postponed,
         }
     }
@@ -384,15 +389,20 @@ fn read_deferred(host: &dyn Host, id: TabId, deferred: &Deferred) -> Result<Load
         log::warn!("session.tab_postponed tab={}", id.get());
         Unopened::Postponed(message)
     })?;
+    let problem = opening.problem;
     let open = persist::open_from_session(opening.session_tab, |path, encoding| match encoding {
         Some(encoding) => host.load_file_as(path, encoding),
         None => host.load_file(path).map(|(_, loaded)| loaded),
-    })
-    .map_err(Unopened::Failed)?;
-    Ok(Loaded {
-        open,
-        problem: opening.problem,
-    })
+    });
+    match open {
+        Ok(open) => Ok(Loaded { open, problem }),
+        // 残した本文を戻せず（壊れていて移した・なかった）、ディスクのファイルも開けなかった: 戻せなかったこと（移した
+        // 先）も知らせる
+        Err(message) => Err(Unopened::Failed {
+            message,
+            kept: problem,
+        }),
+    }
 }
 
 impl Workspace {
@@ -1140,9 +1150,9 @@ impl Workspace {
         self.slots.insert(id, TabSlot::Deferred(deferred));
         let decided = deferred_load::after_failed_load(purpose, unopened.failure(), selection);
         if decided.tell == Tell::Notice {
-            self.selection_loads
-                .unopened
-                .push(unopened.into_message(), sensitive);
+            for message in unopened.into_messages() {
+                self.selection_loads.unopened.push(message, sensitive);
+            }
         }
         match (decided.tab, decided.tell) {
             (FailedTab::Keep, Tell::Quietly) => {
