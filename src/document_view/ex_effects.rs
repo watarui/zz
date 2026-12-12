@@ -1,6 +1,6 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンドに触れる依頼を当てる。
 //!
-//! `:sav` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
+//! `:sav` `:w ファイル` `:e!` `:pwd` `:r` `:!` `:{範囲}!` `:norm`。外部コマンドは今のファイルのフォルダで、
 //! 裏で動かす（待っている間も打てる）。
 
 use std::ops::Range;
@@ -69,6 +69,35 @@ impl DocumentView {
         // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
         let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             let _saved = this.write_to(path, overwrite, window, cx);
+        };
+        self.confirm_records_then(overwrite, write, window, cx);
+    }
+
+    /// `:w ファイル` `:w! ファイル`: このタブの名前を変えずに、テキストをそのファイルに書く（Neovim と同じ）。
+    /// 今のファイルと同じ名前（リンクを通しても）なら `:w` と同じ。ほかの名前で、もう何かあるなら `!` なしでは
+    /// 書かない（Neovim の E13）。読み取り専用のタブでも、ほかのファイルには書く（`:sav` と同じ）
+    pub(super) fn write_copy_named(
+        &mut self,
+        name: &str,
+        overwrite: Overwrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let home = self.host.home_dir();
+        let path = crate::paths::resolve(name, &self.base_directory(), home.as_deref());
+        if self.write_target(&path) == WriteTarget::OwnFile {
+            self.save_then(AfterSave::Stay, overwrite, window, cx);
+            return;
+        }
+        // 知らせとログに名前を出さない
+        if overwrite == Overwrite::Guarded && self.host.path_exists(&path) {
+            log::debug!("file.copy_refused reason=exists");
+            self.show_notice(&DocumentNotice::FileExists);
+            return;
+        }
+        // 書けなかったことは、書く関数がステータスバーに知らせる。固定長のレコードの形に合わなければ、先に尋ねる
+        let write = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            let _written = this.write_copy_to(&path, cx);
         };
         self.confirm_records_then(overwrite, write, window, cx);
     }

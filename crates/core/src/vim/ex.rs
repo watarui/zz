@@ -77,6 +77,11 @@ pub enum ExCommand {
     Tabs(TabRequest),
     /// `:wqa` `:xa` `:wqa!` `:xa!`
     WriteQuitAll(Overwrite),
+    /// `:w ファイル` `:w! ファイル`（このタブの名前は変えずに、テキストをそのファイルに書く）
+    WriteCopy {
+        name: UserText,
+        overwrite: Overwrite,
+    },
     /// `:sav ファイル` `:sav! ファイル`
     SaveAs {
         name: UserText,
@@ -363,7 +368,23 @@ impl ExCommand {
                     };
                 Some(Self::Read { to, source })
             }
-            "w" | "write" => overwrite().map(Self::Write),
+            "w" | "write" => overwrite().map(Self::Write).or_else(|| {
+                // 範囲の行だけを書く `:1,2w ファイル` `:'<,'>w ファイル` は受けない（テキスト全体を書いてしまうので）
+                if explicit.is_some() {
+                    return None;
+                }
+                let (name, overwrite) = match after_name.strip_prefix('!') {
+                    Some(name) => (name, Overwrite::Forced),
+                    None => (after_name, Overwrite::Guarded),
+                };
+                let name = name.trim_matches(is_space);
+                // コマンドに渡す `:w !コマンド` と、足す `:w >> ファイル` は受けない
+                let other_form = name.starts_with('!') || name.starts_with(">>");
+                (!name.is_empty() && !other_form).then(|| Self::WriteCopy {
+                    name: name.into(),
+                    overwrite,
+                })
+            }),
             "q" | "quit" if discards => Some(Self::Discard),
             "q" | "quit" | "close" | "bd" | "bdelete" | "tabc" | "tabclose" => bare(Self::Quit),
             "wq" => overwrite().map(Self::WriteQuit),

@@ -22,6 +22,10 @@ use crate::vim::state::Taken;
 
 impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `visual_lines` は Visual モードから `:` を開いたときに選んでいた行（`'<,'>`）
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Ex コマンドごとの分岐を 1 つの match に並べる"
+    )]
     pub(super) fn execute_ex(&mut self, input: &str, visual_lines: Option<Range<usize>>) {
         let lines = self.ex_lines(visual_lines);
         let command = match ExCommand::parse(input, &lines) {
@@ -53,6 +57,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 VimEffect::Tabs(TabRequest::WriteAll(overwrite)),
                 VimEffect::Tabs(TabRequest::CloseAll),
             ]),
+            ExCommand::WriteCopy { name, overwrite } => {
+                self.out.push(VimEffect::WriteCopy { name, overwrite });
+            }
             ExCommand::SaveAs { name, overwrite } => {
                 self.out.push(VimEffect::SaveAs { name, overwrite });
             }

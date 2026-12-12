@@ -536,7 +536,7 @@ pub(super) fn usage_name(input: &str, command: &ExCommand) -> Option<&'static st
         // `:&` `:&&`（引数のない `:s` も前の置換を繰り返すが、打った名前の `s` の行）
         ExCommand::RepeatSubstitute { .. } if body.starts_with('&') => "&",
         ExCommand::Substitute(_) | ExCommand::RepeatSubstitute { .. } => "s",
-        ExCommand::Write(_) => "w",
+        ExCommand::Write(_) | ExCommand::WriteCopy { .. } => "w",
         ExCommand::Quit => named(["q", "bd"], typed),
         ExCommand::Discard => "q",
         ExCommand::WriteQuit(_) => "wq",

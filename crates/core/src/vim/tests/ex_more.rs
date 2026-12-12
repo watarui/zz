@@ -239,6 +239,79 @@ fn file_and_tab_requests() {
     }
 }
 
+/// `:w 名前` は、このタブの名前を変えずにテキストをそのファイルに書く頼み（もうあれば Shell が `!` なしでは書かない）
+#[test]
+fn write_with_a_name_writes_a_copy() {
+    let vim = run("|a", "w b.txt");
+    assert_eq!(
+        vim.others,
+        [VimEffect::WriteCopy {
+            name: "b.txt".into(),
+            overwrite: Overwrite::Guarded,
+        }]
+    );
+    assert_eq!(vim.messages, Vec::<String>::new());
+    assert_eq!(
+        run("|a", "write  ~/b c.txt ").others,
+        [VimEffect::WriteCopy {
+            name: "~/b c.txt".into(),
+            overwrite: Overwrite::Guarded,
+        }]
+    );
+}
+
+/// `:w! 名前` は、もうあるファイルにも書く頼み
+#[test]
+fn write_with_a_bang_and_a_name_overwrites() {
+    let expected = [VimEffect::WriteCopy {
+        name: "b.txt".into(),
+        overwrite: Overwrite::Forced,
+    }];
+    assert_eq!(run("|a", "w! b.txt").others, expected);
+    assert_eq!(run("|a", "w!b.txt").others, expected);
+}
+
+/// コマンドに渡す `:w !コマンド`・足す `:w >> 名前`・範囲の行だけを書く `:1w 名前` は受けない（E492）
+#[test]
+fn write_to_a_command_or_appending_or_a_range_is_not_taken() {
+    for command in [
+        "w !sort",
+        "w >> b.txt",
+        "w >>b.txt",
+        "1w b.txt",
+        "1,2w! b.txt",
+    ] {
+        let vim = run("|a\nb", command);
+        assert_eq!(vim.others, [], ":{command}");
+        assert_eq!(
+            vim.messages,
+            [format!("E492: Not an editor command: {command}")],
+            ":{command}"
+        );
+    }
+    // Visual モードから開いて `'<,'>` を残したままでも受けない。消してから打てば、テキスト全体を書く
+    let mut vim = Harness::new("|a\nb");
+    vim.keys("Vj:");
+    vim.command_line("'<,'>w b.txt");
+    assert!(
+        !vim.others
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::WriteCopy { .. })),
+        "{:?}",
+        vim.others
+    );
+    assert_eq!(vim.messages.len(), 1);
+    vim.keys("Vj:");
+    vim.command_line("w b.txt");
+    assert!(
+        vim.others
+            .iter()
+            .any(|effect| matches!(effect, VimEffect::WriteCopy { .. })),
+        "{:?}",
+        vim.others
+    );
+}
+
 #[test]
 fn filter_range_through_command() {
     assert_eq!(

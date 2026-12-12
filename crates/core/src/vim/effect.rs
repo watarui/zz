@@ -102,6 +102,12 @@ pub enum VimEffect {
     SetOption(VimOption, Toggle),
     /// `:set tabstop=4` `:retab 4`（このタブのエディタのタブの幅）
     SetTabWidth(TabWidth),
+    /// `:w ファイル`（このタブの名前・保存した版は変えずに、テキストをそのファイルに書く。今のファイルと同じ名前なら
+    /// `:w` と同じ）
+    WriteCopy {
+        name: UserText,
+        overwrite: Overwrite,
+    },
     /// `:sav ファイル`（名前を付けて保存し、このタブをそのファイルにする）
     SaveAs {
         name: UserText,
@@ -176,6 +182,7 @@ impl VimEffect {
             | Self::ScrollCursorTo(_)
             | Self::SetOption(..)
             | Self::SetTabWidth(_)
+            | Self::WriteCopy { .. }
             | Self::SaveAs { .. }
             | Self::Revert
             | Self::ShowDirectory

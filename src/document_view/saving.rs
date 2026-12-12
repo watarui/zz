@@ -373,6 +373,52 @@ impl DocumentView {
         }
     }
 
+    /// テキストを `path`（このタブのファイルでない）に書く。書けたら true（書けなければステータスバーに知らせる）。
+    ///
+    /// 書くバイト列は保存と同じ（末尾に足す改行・改行コード・文字コード）。このタブのファイル・保存した版・
+    /// 元に戻す履歴・本文は変えない（末尾の改行も、書いたものにだけ足す）。`:w ファイル`
+    pub(super) fn write_copy_to(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let text = self.text(cx);
+        let counts_trailing_line = self
+            .active_vim()
+            .is_some_and(|vim| vim.empty_last_line() == EmptyLastLine::Counted);
+        let written: Cow<'_, str> =
+            if self
+                .document
+                .adds_final_newline(&text, counts_trailing_line, &self.config)
+            {
+                Cow::Owned(format!("{text}\n"))
+            } else {
+                Cow::Borrowed(&text)
+            };
+        let line_endings = self.document.save_line_endings(&written);
+        let bytes = self.document.save_bytes(&written);
+        let saved = zz_core::encoding::encode_with(
+            &written,
+            self.document.encoding(),
+            &line_endings,
+            &bytes,
+        )
+        .map_err(crate::file::SaveError::Encode)
+        .and_then(|encoded| self.host.save_file(path, &encoded).map(|()| encoded.len()));
+        match saved {
+            Ok(written_bytes) => {
+                // 機微な定義に当たる名前へ書いたなら、知らせの全文をログに出さない（タブが機微かは、あとの見直しが
+                // 正しい値に戻す）
+                if crate::languages::detect_path_resolving(path).is_sensitive() {
+                    crate::logger::set_sensitive_open(true);
+                }
+                log::debug!("file.copy_written bytes={written_bytes}");
+                self.show_notice(Shown::info(&saved_notice(path, bytes.standardized())));
+                true
+            }
+            Err(error) => {
+                self.show_notice(Shown::error(&message!("Cannot save: {}", error)));
+                false
+            }
+        }
+    }
+
     /// 書けたあとで、本文の末尾にも改行を足す（ふつうの編集なので元に戻せる。Vim の Insert モードの途中なら、
     /// 打っている段に入る: Vim の外の書き換え（[`Self::change_text_outside_vim`]）としない）。
     ///

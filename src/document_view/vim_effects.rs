@@ -615,6 +615,9 @@ impl DocumentView {
             VimEffect::SetTabWidth(width) => {
                 self.send_document(DocumentEvent::SetTabWidth(width), window, cx);
             }
+            VimEffect::WriteCopy { name, overwrite } => {
+                self.write_copy_named(&name, overwrite, window, cx);
+            }
             VimEffect::SaveAs { name, overwrite } => {
                 self.save_as_name(&name, overwrite, window, cx);
             }

@@ -1,5 +1,5 @@
 //! Vim の Ex コマンドのうち、ファイル・外部コマンド・エディタの設定に触れるもの
-//! （`:sav` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
+//! （`:sav` `:w 名前` `:e!` `:pwd` `:!` `:{範囲}!` `:r !` `:set ts`）と、読み取り専用のタブの保存。
 //! 行ごとに当てるコマンド（`:norm` `:m` `:t`）も置く。
 //!
 //! 外界は記憶だけの [`MemoryHost`]。外部コマンドは動かさず、結果はテストが渡す。
@@ -143,6 +143,61 @@ fn saveas_on_an_untitled_tab_turns_it_into_that_file(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, DocumentView::title), "memo.txt");
 }
 
+// MARK: `:w 名前`
+
+/// `:w 名前` は、テキストをそのファイルに書く。タブは今のファイルのままで、保存していない変更も残る（Neovim と
+/// 同じ）。続けて `:w` を打つと、今のファイルに書く
+#[gpui_kit::test]
+fn write_with_a_name_writes_a_copy_and_keeps_the_tab(cx: &mut TestAppContext) {
+    let host = host_with("/w/a.txt", "abc\n");
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x:w b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
+    assert_eq!(view.read_with(cx, DocumentView::title), "a.txt");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    assert!(!message(&view, cx).1);
+    keys(cx, ":w<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// もうある名前（今のファイルでない）には、`!` なしでは書かずに知らせる（Neovim の E13）。`:w!` なら上書きする。
+/// 今のファイルと同じ名前は `:w` と同じ
+#[gpui_kit::test]
+fn write_with_a_name_that_exists_needs_a_bang(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "other\n"),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "x:w b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"other\n".to_vec()));
+    assert_eq!(
+        message(&view, cx),
+        ("E13: File exists (add ! to override)".to_string(), true)
+    );
+    keys(cx, ":w! b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(path(&view, cx), Some(PathBuf::from("/w/a.txt")));
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    keys(cx, ":w a.txt<enter>");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// 無題のタブの `:w 名前` も、タブは無題のまま（ファイルに書くだけ）
+#[gpui_kit::test]
+fn write_with_a_name_from_an_untitled_tab_keeps_it_untitled(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_home(HOME));
+    let (view, cx) = open_untitled(cx, &host, "memo\n");
+    keys(cx, ":w memo.txt<enter>");
+    assert_eq!(host.bytes("/home/u/memo.txt"), Some(b"memo\n".to_vec()));
+    assert_eq!(path(&view, cx), None);
+}
+
 /// `"%` はファイルの名前（絶対パス）。名前を付けて保存したら新しい名前になる
 #[gpui_kit::test]
 fn percent_register_follows_the_file_name(cx: &mut TestAppContext) {
@@ -209,6 +264,18 @@ fn write_with_a_bang_overwrites_the_file_of_a_read_only_tab(cx: &mut TestAppCont
     assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
     assert!(!unsaved(&view, cx));
     assert_eq!(access(&view, cx), Access::ReadOnly);
+}
+
+/// 読み取り専用のタブでも、ほかのファイルへの `:w 名前` は書く（`:sav` と同じ）。タブは読み取り専用のまま、自分の
+/// ファイルにも書かない
+#[gpui_kit::test]
+fn write_with_a_name_from_a_read_only_tab_writes_the_other_file(cx: &mut TestAppContext) {
+    let (host, view, cx) = edited_read_only(cx);
+    keys(cx, ":w b.txt<enter>");
+    assert_eq!(host.bytes("/w/b.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"abc\n".to_vec()));
+    assert_eq!(access(&view, cx), Access::ReadOnly);
+    assert!(unsaved(&view, cx));
 }
 
 /// 読み取り専用で変更があれば、`:wq` `:x` `ZZ` は書かず、閉じもしない。`:wq!` `:x!` は書いて閉じる

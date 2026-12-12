@@ -662,6 +662,7 @@ impl HeadlessEditor {
                 | VimEffect::ScrollCursorTo(_)
                 | VimEffect::SetOption(..)
                 | VimEffect::SetTabWidth(_)
+                | VimEffect::WriteCopy { .. }
                 | VimEffect::SaveAs { .. }
                 | VimEffect::Revert
                 | VimEffect::ShowDirectory
