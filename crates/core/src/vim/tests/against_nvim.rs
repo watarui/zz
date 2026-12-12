@@ -1196,7 +1196,13 @@ fn differences(cases: &[(&str, &str)], dir: &Path) -> Vec<String> {
 /// 検索は小文字だけなら大文字と小文字を区別しない、0 で始まる数を 8 進数にしない、`gc` の行のコメントは `//`）
 const ZZ_DEFAULTS: &str = "set autoindent shiftwidth=4 tabstop=4 expandtab nojoinspaces ignorecase smartcase nrformats=bin,hex commentstring=//\\ %s";
 
-/// Neovim で動かす。止まった（入力を待った）・読めなかったら `None`
+/// Neovim が終わるのを待つ長さ。Neovim はエラーを出したあと、それを読ませるために約 1 秒ずつ待つことがある
+/// （Insert モードの `Ctrl-O` のあとの失敗した検索など）。待ちは 1 件で 4〜5 秒になることがあり、待つ長さを
+/// それに近くすると、負荷で終わるのが少し遅れただけで捨てる件が実行ごとに変わる。待ちの合計よりずっと長くして、
+/// 時間で切るのは Neovim が本当に止まったときだけにする
+const NVIM_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Neovim で動かす。[`NVIM_TIMEOUT`] のうちに終わらなかった・読めなかったら `None`
 fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
     let input = dir.join("in");
     let output = dir.join("out.txt");
@@ -1243,7 +1249,7 @@ fn run_nvim(case: &Case, dir: &Path) -> Option<Outcome> {
         .ok()?;
     let started = Instant::now();
     while child.try_wait().ok()?.is_none() {
-        if started.elapsed() > Duration::from_secs(5) {
+        if started.elapsed() > NVIM_TIMEOUT {
             let _ = child.kill();
             return None;
         }
@@ -3984,7 +3990,7 @@ fn against_nvim() {
     };
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!(
-        "{} / {cases} 件を Neovim で動かした（ほかは Neovim が止まった）。違ってよいと決めた操作をしたので比べなかった件数:",
+        "{} / {cases} 件を Neovim で動かした。違ってよいと決めた操作をしたので比べなかった件数:",
         sample.ran
     );
     for (skip, count) in &sample.skipped {
@@ -3996,6 +4002,7 @@ fn against_nvim() {
         sample.failures,
         sample.report.join("\n")
     );
+    sample.assert_all_ran(cases, seed);
 }
 
 /// ふだんの `cargo test` で、種を決めた少しの例を Neovim と比べる（Neovim があるときだけ。CI の Linux では
@@ -4010,30 +4017,42 @@ fn a_sample_of_random_cases_matches_nvim() {
     let (cases, seed) = (200, 2);
     let sample = random_sample(cases, seed, &dir, |rng| case(rng, true));
     let _ = std::fs::remove_dir_all(&dir);
-    // Neovim が動かずに、比べないまま通らないように
-    assert!(
-        sample.ran * 10 >= cases * 9,
-        "Neovim で動いたのが {} / {cases} 件だけ",
-        sample.ran
-    );
     assert!(
         sample.report.is_empty(),
         "{} / {cases} 件（ZZ_VIM_SEED={seed}）が Neovim と違う。短くしたもの:\n{}",
         sample.failures,
         sample.report.join("\n")
     );
+    sample.assert_all_ran(cases, seed);
 }
 
 /// [`random_sample`] の結果
 struct Sample {
-    /// Neovim で動いた（止まらなかった）件数
+    /// Neovim で動いた件数
     ran: usize,
+    /// Neovim から結果を受け取れなかった例（[`NVIM_TIMEOUT`] のうちに終わらなかったなど）の説明。比べていないので、
+    /// 食い違いが隠れているかもしれない
+    stalled: Vec<String>,
     /// 違ってよいと決めた操作をしたので比べなかった件数（[`Skip::ALL`] の順に、どの変種も）
     skipped: Vec<(Skip, usize)>,
     /// Neovim と違った件数
     failures: usize,
     /// 短くした違う例（40 件まで）の説明
     report: Vec<String>,
+}
+
+impl Sample {
+    /// どの例も Neovim で動いたこと。動かなかった例は比べていないので、捨てて通さずに落とす（件数が実行ごとに
+    /// 変わると、変更の前後で件数を比べられない。Neovim が動かずに比べないまま通ることもない）
+    fn assert_all_ran(&self, cases: usize, seed: u64) {
+        assert!(
+            self.stalled.is_empty(),
+            "{} / {cases} 件（ZZ_VIM_SEED={seed}）で Neovim から結果を受け取れなかった（{} 秒で終わらなかったなど）:\n{}",
+            self.stalled.len(),
+            NVIM_TIMEOUT.as_secs(),
+            self.stalled.join("\n")
+        );
+    }
 }
 
 /// 種 `seed` から `cases` 件の例を `make` で作って Neovim と比べる
@@ -4043,9 +4062,15 @@ fn random_sample(cases: usize, seed: u64, dir: &Path, make: impl Fn(&mut Rng) ->
     let mut found: Vec<Case> = Vec::new();
     let mut skipped: Vec<(Skip, usize)> = Skip::ALL.iter().map(|&skip| (skip, 0)).collect();
     let (mut ran, mut failures) = (0, 0);
+    let mut stalled = Vec::new();
     for _ in 0..cases {
         let case = make(&mut rng);
         let Some(expected) = run_nvim(&case, dir) else {
+            stalled.push(format!(
+                "keys {:?}\n  before {:?}",
+                case.commands.concat(),
+                case.marked()
+            ));
             continue;
         };
         ran += 1;
@@ -4083,6 +4108,7 @@ fn random_sample(cases: usize, seed: u64, dir: &Path, make: impl Fn(&mut Rng) ->
         .collect();
     Sample {
         ran,
+        stalled,
         skipped,
         failures,
         report,
