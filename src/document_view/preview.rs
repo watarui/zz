@@ -111,9 +111,10 @@ enum Anchor {
     Pending { line: usize, y: Pixels, frames: u32 },
     /// 送った（次の配置で、送ったあとの位置を覚える）
     Sent,
-    /// 送ったあとの位置。ここから動いていなければ、閉じてもカーソルを動かさない
+    /// 送ったあとの位置か、送るのをあきらめたとき（ブロックの数が合わない・待ちきれなかった）の位置。ここから
+    /// 動いていなければ、閉じてもカーソルを動かさない
     Rest(ListOffset),
-    /// 開いたときの位置を覚えていない（ブロックの数が合わない・待ちきれなかった・テキストが変わった・対応を数えない）
+    /// 開いたときの位置を覚えていない（テキストが変わった・対応を数えない）
     Unknown,
 }
 
@@ -223,12 +224,13 @@ impl PreviewPane {
                     }
                 };
                 let count = list.item_count();
-                // ブロックがない・上流のブロックと数が合わなければ、対応が取れないのであきらめる
+                // ブロックがない・上流のブロックと数が合わなければ、対応が取れないのであきらめる（今の位置から
+                // 動かさずに閉じたら、カーソルを動かさない）
                 let spot = blocks
                     .spot_of(line)
                     .filter(|_| count == 0 || count == blocks.len());
                 let Some(spot) = spot else {
-                    self.anchor = Anchor::Unknown;
+                    self.anchor = Anchor::Rest(list.logical_scroll_top());
                     return false;
                 };
                 let height = (count != 0)
@@ -243,7 +245,7 @@ impl PreviewPane {
                             frames: frames + 1,
                         }
                     } else {
-                        Anchor::Unknown
+                        Anchor::Rest(list.logical_scroll_top())
                     };
                     return self.anchor.settling();
                 };

@@ -938,6 +938,18 @@ fn toggling_without_scrolling_keeps_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(super::text_cursor(&view, cx), before);
 }
 
+/// 行とブロックの対応が取れない（ブロックがない）ときも、開いて動かさずに閉じたら、カーソルは動かさない
+#[gpui_kit::test]
+fn toggling_without_scrolling_keeps_the_cursor_without_blocks(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "\n\n\n\n\n", |_| {});
+    keys(cx, "3G");
+    let before = super::text_cursor(&view, cx);
+    press(cx, toggle_key());
+    frames(cx);
+    press(cx, toggle_key());
+    assert_eq!(super::text_cursor(&view, cx), before);
+}
+
 /// プレビューが数え終えた、行と対応を取ったブロックの数（数えている途中・数えないなら `None`）。実行器を進めずに読む
 fn counted_blocks(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|_, cx| {
