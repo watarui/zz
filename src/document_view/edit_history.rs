@@ -651,14 +651,14 @@ impl DocumentView {
         // 当てた編集の知らせは、もう履歴に入っている（元に戻した版）
         self.skip_queued_notices(cx);
         let offset = match (self.active_vim(), landing) {
-            _ if self.shows_table() => replay.change_start(),
+            _ if self.editor_is_covered_by_table() => replay.change_start(),
             (Some(vim), landing) => Some(vim.cursor_after_rewind(&RopeText(&expected), landing)),
             (None, CursorAfter::At(at) | CursorAfter::Unmoved(at)) => Some(at),
             (None, CursorAfter::OnLine(_)) => replay.change_start(),
         };
         if let Some(offset) = offset {
             self.place_cursor(offset, cx);
-            if !self.typing_directly() && !self.shows_table() {
+            if self.vim_places_cursor() {
                 self.send_to_vim(zz_core::vim::Event::SelectionChanged, window, cx);
             }
             // Vim が直したあとの所を見せる

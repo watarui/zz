@@ -703,7 +703,7 @@ impl DocumentView {
             Some(at) if at >= end => at - (end - start) + inserted,
             _ => start + lead,
         };
-        let vim_places = !self.typing_directly() && !self.shows_table();
+        let vim_places = self.vim_places_cursor();
         if vim_places {
             cursor = self
                 .vim
@@ -848,7 +848,7 @@ impl DocumentView {
     /// いても、閉じただけではカーソルへ戻らない）。開いて低くなったときは、見えていたカーソルの下の余白が欠けた
     /// なら見せ直す（[`Self::reveal_after_layout`]。ウインドウの大きさを変えたときと同じ）
     pub(super) fn fit_after_next_layout(&mut self, cx: &mut Context<Self>) {
-        if self.shows_table() {
+        if self.editor_is_covered_by_table() {
             return;
         }
         self.layout_watch.fit = true;
@@ -865,7 +865,7 @@ impl DocumentView {
     /// 当たる位置を置くので、後に置いたほうが残る）。動かさなくてよいときも今の位置を置き直すのは、起点へ寄せるのを
     /// 打ち消すため。表表示ではエディタを隠しているので何もしない
     pub(super) fn reveal(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.shows_table() {
+        if self.editor_is_covered_by_table() {
             return;
         }
         let y = match self.plan_reveal(offset, Reveal::Margin, px(0.), cx) {
@@ -936,7 +936,7 @@ impl DocumentView {
             (None, false, Resized::RevealCursor) => (self.shown_cursor(cx), Reveal::Margin),
             (None, false, Resized::Keep) => return false,
         };
-        if self.shows_table() {
+        if self.editor_is_covered_by_table() {
             return false;
         }
         let RevealPlan::ScrollTo { top, y } = self.plan_reveal(offset, how, grown, cx) else {

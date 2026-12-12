@@ -21,8 +21,8 @@ use zz_core::message;
 use zz_core::prompt::Choices;
 use zz_core::vim::{Toggle, VimOption};
 
-use super::DocumentView;
 use super::notices::Shown;
+use super::{Body, DocumentView};
 use crate::file::LoadError;
 use crate::i18n::{t, tf};
 use crate::prompt;
@@ -241,7 +241,11 @@ impl DocumentView {
                 .into_any_element(),
         );
         // 表表示では折り返さないので出さない
-        if !self.shows_table() {
+        let wraps_shown = match self.body {
+            Body::Table { .. } => false,
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => true,
+        };
+        if wraps_shown {
             let soft_wraps = document.soft_wraps(&self.config);
             let (wrap_icon, tooltip) = if soft_wraps {
                 (
@@ -268,7 +272,11 @@ impl DocumentView {
             );
         }
         // CSV / TSV は、表（CSV）か色分けしたテキスト（CSV (Text View)）かも、言語のメニューで選ぶ
-        let language = LanguageChoice::of(document.language(), self.shows_table());
+        let shows_table = match self.body {
+            Body::Table { .. } => true,
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => false,
+        };
+        let language = LanguageChoice::of(document.language(), shows_table);
         items.push(language_menu(language, this.clone()));
         items.push(line_ending_menu(
             document.line_ending_status(),

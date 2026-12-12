@@ -100,7 +100,6 @@ use gpui_kit::component::{
     input::{EditorState, InputEditsEvent, InputEvent},
     v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
@@ -925,12 +924,13 @@ impl Render for DocumentView {
         let root = v_flex()
             .size_full()
             .relative()
-            .track_focus(&self.focus.holder)
-            // 表表示のときだけ効くショートカット（コピーなど）のための文脈
-            .when(self.shows_table(), |this| this.key_context(TABLE_CONTEXT))
-            .when(self.shows_preview(), |this| {
-                this.key_context(PREVIEW_CONTEXT)
-            });
+            .track_focus(&self.focus.holder);
+        // 表表示のときだけ効くショートカット（コピーなど）と、プレビューのときだけ効くキーのための文脈
+        let root = match self.body {
+            Body::Table { .. } => root.key_context(TABLE_CONTEXT),
+            Body::Preview(_) => root.key_context(PREVIEW_CONTEXT),
+            Body::Text | Body::DiffListing(_) => root,
+        };
         let root = Self::with_mouse_tracking(root, cx);
         let root = Self::with_edit_actions(root, cx);
         let root = self.with_ignored_edit_notice(root, cx);
@@ -1151,7 +1151,7 @@ impl DocumentView {
             return;
         }
         let mut cursor = start;
-        let vim_places = !self.typing_directly() && !self.shows_table();
+        let vim_places = self.vim_places_cursor();
         if vim_places {
             cursor = self
                 .vim

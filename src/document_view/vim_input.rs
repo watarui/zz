@@ -25,10 +25,10 @@ use zz_core::transform::lists::{Around, Lists};
 use zz_core::vim::keymap;
 use zz_core::vim::{Event, ModeKind};
 
-use super::DocumentView;
 use super::edit_history::UndoDirection;
 use super::editor::TextChange;
 use super::key_input::key_input;
+use super::{Body, DocumentView};
 use crate::registry::{self, CommandRow, KeyNotation};
 use crate::rope_text::RopeText;
 
@@ -362,11 +362,10 @@ impl DocumentView {
         {
             return false;
         }
-        if self.shows_table() {
-            return self.table_key(event, window, cx);
-        }
-        if self.shows_preview() {
-            return self.preview_key(event, window, cx);
+        match self.body {
+            Body::Table { .. } => return self.table_key(event, window, cx),
+            Body::Preview(_) => return self.preview_key(event, window, cx),
+            Body::Text | Body::DiffListing(_) => {}
         }
         let state = self.editor.read(cx);
         let on_editor = state.focus_handle(cx).is_focused(window);

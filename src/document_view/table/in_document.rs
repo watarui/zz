@@ -49,8 +49,30 @@ const SORTING: &str = zz_core::text!("Sorting…");
 
 impl DocumentView {
     /// 表表示にしているか
+    #[cfg(test)]
     pub(in crate::document_view) fn shows_table(&self) -> bool {
         matches!(self.body, Body::Table { .. })
+    }
+
+    /// Vim の外でカーソルを置いたときに、Vim に知らせて置ける位置へ直させるか。Vim を通して打っていて
+    /// （Vim を使い、Insert モードでない）、エディタコンポーネントが表の下に隠れていないとき。
+    /// 表表示では、エディタの選択は表のカーソルを写したものなので、Vim には渡さない
+    pub(in crate::document_view) fn vim_places_cursor(&self) -> bool {
+        match self.body {
+            Body::Table { .. } => false,
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => !self.typing_directly(),
+        }
+    }
+
+    /// エディタコンポーネントが表の下に隠れているか（表表示）。隠れている間は、エディタのスクロールを動かさず、
+    /// 元に戻したあとは変わった所の頭に置く
+    pub(in crate::document_view) fn editor_is_covered_by_table(&self) -> bool {
+        match self.body {
+            Body::Table { .. } => true,
+            // プレビューもエディタコンポーネントを下に隠すが、今の動きのまま隠れていないとして扱う
+            // （表と同じく何もしないほうがよいかは、確かめていない）
+            Body::Text | Body::DiffListing(_) | Body::Preview(_) => false,
+        }
     }
 
     fn table_settings(&self) -> Settings {

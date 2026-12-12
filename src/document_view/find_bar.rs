@@ -722,7 +722,7 @@ impl DocumentView {
     /// 空の行には入らず、Normal モードで置ける所（行末なら行の最後の文字）へ（Insert モードの `Ctrl-O` から入った
     /// Visual モードなら、Insert モードへ戻るので直さない）
     fn expect_replaced_selection(&mut self, cx: &mut Context<Self>) {
-        if !self.shows_table() && !self.typing_directly() {
+        if self.vim_places_cursor() {
             self.leave_visual_outside_vim(Vim::leave_visual, cx);
             if self.vim.mode() == ModeKind::Normal {
                 let (start, placed) = {
