@@ -23,6 +23,19 @@ fn text_shows_line_and_column(cx: &mut TestAppContext) {
     assert_eq!(position(&view, cx), "1:1");
 }
 
+/// 列は VS Code と同じく、タブ文字で次のタブの位置まで進める（タブの幅はそのタブのもの。`:set ts` で変えたら
+/// それに合わせる）
+#[gpui_kit::test]
+fn a_tab_moves_the_column_to_the_next_tab_stop(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "ab\tc\n", |config| {
+        config.editor.tab_width = zz_core::config::TabWidth::new(4).unwrap();
+    });
+    keys(cx, "$");
+    assert_eq!(position(&view, cx), "1:5");
+    keys(cx, ":set ts=8<enter>");
+    assert_eq!(position(&view, cx), "1:9");
+}
+
 /// テキストを持つ塊をまたぐ長い行（全角と絵文字まじり）でも、列は行頭から数えた文字の数（全角も絵文字も 1 文字）
 #[gpui_kit::test]
 fn a_long_line_with_wide_characters_and_emoji_counts_characters(cx: &mut TestAppContext) {

@@ -14,8 +14,10 @@ use gpui_kit::{
 };
 use zz_core::app::document::FileWork;
 use zz_core::command::CommandId;
+use zz_core::config::TabWidth;
 use zz_core::config::mode_colors::Badge;
-use zz_core::text::TextSource as _;
+use zz_core::layout::status_column::status_column;
+use zz_core::text::{TextSource as _, floor_char_boundary};
 use zz_core::vim::{ModeKind, Vim};
 
 use super::DocumentView;
@@ -80,16 +82,17 @@ fn shortcut_keys(action: &dyn Action, window: &Window) -> Option<String> {
     Some(keys.join(" "))
 }
 
-/// `offset` の行と列（どちらも 1 始まり。列は行頭から数えた文字の数）。テキストの外はテキストの終わり、文字の途中は
-/// その文字にする。
+/// `offset` の行と列（どちらも 1 始まり。列は VS Code と同じく、行頭から文字をコードポイントで数え、タブ文字は次の
+/// タブの位置まで進める。[`status_column`]）。テキストの外はテキストの終わり、文字の途中はその文字にする。
+/// `tab_width` はそのタブのタブの幅。
 ///
-/// 列は Rope の文字の索引の差で数える（行頭から数え直すと、長い行の終わりの方では手間が行頭からの長さに比例する）
-fn line_and_column(text: &Rope, offset: usize) -> (usize, usize) {
-    let offset = offset.min(text.len());
+/// タブ文字の所で列が変わるので、行頭からカーソルまでを Rope から写さずに数える（手間は行頭からの長さに比例する）
+fn line_and_column(text: &Rope, offset: usize, tab_width: TabWidth) -> (usize, usize) {
+    let offset = floor_char_boundary(&RopeText(text), offset.min(text.len()));
     let row = text.offset_to_point(offset).row;
     let start = text.line_start_offset(row);
-    let column = text.byte_to_char_idx(offset) - text.byte_to_char_idx(start);
-    (row + 1, column + 1)
+    let column = status_column(text.slice(start..offset).chunks(), tab_width);
+    (row + 1, column)
 }
 
 /// モード表示の右に出す文字（打ちかけのキーと知らせ）
@@ -193,8 +196,8 @@ impl DocumentView {
         }
     }
 
-    /// ステータスバーに出す位置。テキストは `行:列`（どちらも 1 始まりで、列は文字で数える。`zz 名前:行:列` で開くときの
-    /// 書き方と同じ形）、表表示はセルの名前（`B11`）。差分の一覧は、一覧の中の段でなくファイルの行と、その行の列
+    /// ステータスバーに出す位置。テキストは `行:列`（どちらも 1 始まりで、列は VS Code と同じ数え方。[`line_and_column`]。
+    /// `zz 名前:行:列` で開くときの書き方と同じ形）、表表示はセルの名前（`B11`）。差分の一覧は、一覧の中の段でなくファイルの行と、その行の列
     /// （行の決め方は [`zz_core::app::diff::LineInfo::file_line`]）。ファイルの行でない段（省いた印・空き行など）では
     /// 何も出さない。
     ///
@@ -206,7 +209,8 @@ impl DocumentView {
         }
         let offset = self.shown_cursor(cx);
         let text = self.editor.read(cx).text();
-        let (line, column) = line_and_column(text, offset);
+        let tab_width = self.document.tab_width(&self.config);
+        let (line, column) = line_and_column(text, offset, tab_width);
         match self.body.diff_marks() {
             None => format!("{line}:{column}"),
             Some(marks) => marks
@@ -381,19 +385,45 @@ mod tests {
 
     use super::*;
 
-    /// 前の求め方（行頭から文字を数える。エディタコンポーネントの `offset_to_position`）の行と列（1 始まり）
-    fn counted(text: &Rope, offset: usize) -> (usize, usize) {
-        let position = text.offset_to_position(offset);
-        (position.line as usize + 1, position.character as usize + 1)
+    /// テストのタブの幅
+    const TAB: usize = 4;
+
+    fn tab_width() -> TabWidth {
+        TabWidth::new(TAB).unwrap()
     }
 
-    /// 1 文字の並びを作る材料: 半角・全角・絵文字（UTF-16 で 2 つ）・結合文字・改行
-    const PIECES: [&str; 6] = ["a", "あ", "😀", "e\u{301}", "\n", "bc"];
+    /// 行頭から 1 文字ずつ数えた行と列（1 始まり）。行と、行頭から何文字目かはエディタコンポーネントの
+    /// `offset_to_position` で求め、タブ文字は次のタブの位置まで進める
+    fn counted(text: &Rope, offset: usize) -> (usize, usize) {
+        let position = text.offset_to_position(offset);
+        let line = text.slice_line(position.line as usize).to_string();
+        let column =
+            line.chars()
+                .take(position.character as usize)
+                .fold(0, |column, ch| match ch {
+                    '\t' => column + TAB - column % TAB,
+                    _ => column + 1,
+                });
+        (position.line as usize + 1, column + 1)
+    }
 
-    /// 塊をまたぐ長い行（全角と絵文字まじり）の、行頭・途中・行末と文字の途中で、前の求め方と同じ
+    /// 1 文字の並びを作る材料: 半角・全角・絵文字（UTF-16 で 2 つ）・結合文字・タブ文字・改行
+    const PIECES: [&str; 7] = ["a", "あ", "😀", "e\u{301}", "\t", "\n", "bc"];
+
+    /// 塊をまたぐ長い行（全角と絵文字まじり。タブ文字のあるものとないもの）の、行頭・途中・行末と文字の途中で、
+    /// 行頭から 1 文字ずつ数えたものと同じ
     #[test]
     fn columns_in_a_long_line_across_chunks_match_counting() {
-        let line = "aあ😀".repeat(20_000);
+        for (line, end) in [
+            ("aあ😀".repeat(20_000), 60_001),
+            ("aあ\t😀".repeat(20_000), 80_002),
+        ] {
+            columns_in_a_long_line_match_counting(&line, end);
+        }
+    }
+
+    /// `line` を 2 行目に置いて確かめる（`end` はその行末の列）
+    fn columns_in_a_long_line_match_counting(line: &str, end: usize) {
         let text = Rope::from(format!("first\n{line}\nlast").as_str());
         let start = "first\n".len();
         for offset in [
@@ -412,12 +442,15 @@ mod tests {
             text.len() + 10,
         ] {
             assert_eq!(
-                line_and_column(&text, offset),
+                line_and_column(&text, offset, tab_width()),
                 counted(&text, offset),
                 "{offset}"
             );
         }
-        assert_eq!(line_and_column(&text, start + line.len()), (2, 60_001));
+        assert_eq!(
+            line_and_column(&text, start + line.len(), tab_width()),
+            (2, end)
+        );
     }
 
     proptest! {
@@ -430,7 +463,7 @@ mod tests {
             let text: String = pieces.iter().map(|&piece| PIECES[piece]).collect();
             let rope = Rope::from(text.as_str());
             let offset = at % (text.len() + 2);
-            prop_assert_eq!(line_and_column(&rope, offset), counted(&rope, offset));
+            prop_assert_eq!(line_and_column(&rope, offset, tab_width()), counted(&rope, offset));
         }
     }
 

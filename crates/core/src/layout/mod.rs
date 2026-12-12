@@ -3,6 +3,7 @@
 pub mod cursor;
 pub mod invisibles;
 pub mod selection;
+pub mod status_column;
 
 use std::ops::Range;
 
