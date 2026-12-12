@@ -497,9 +497,11 @@ impl DocumentView {
         self.send_document(DocumentEvent::WriteStarted, window, cx);
         let outcome = WriteOutcome::default();
         let watched = self.watch_write(&writing.path, &outcome);
-        let written = self
-            .host
-            .save_file_in_background(&writing.path, payload, outcome.clone());
+        // 名前を伏せるかは今決める（書き終える前にタブを閉じると、ログの切り替えが戻っていることがある）
+        let logged_name = crate::logger::file_value(&writing.path);
+        let written =
+            self.host
+                .save_file_in_background(&writing.path, payload, logged_name, outcome.clone());
         self.in_flight = Some(InFlight {
             writing,
             outcome,
@@ -671,9 +673,11 @@ impl DocumentView {
         let written_bytes = encoded.len();
         let outcome = WriteOutcome::default();
         let watched = self.watch_write(&path, &outcome);
-        let writing = self
-            .host
-            .save_file_in_background(&path, encoded, outcome.clone());
+        // 名前を伏せるかは今決める（機微な定義に当たる名前なら、パスで伏せる）
+        let logged_name = crate::logger::file_value(&path);
+        let writing =
+            self.host
+                .save_file_in_background(&path, encoded, logged_name, outcome.clone());
         cx.spawn(async move |this, cx| {
             writing.await;
             drop(watched);

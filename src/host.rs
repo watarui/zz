@@ -79,11 +79,14 @@ pub trait Host: Send + Sync {
     /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
     /// 変えない）、書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
     /// 置いたあとに終わる。書き終える前に終了しても、[`Self::wait_for_writes`] で待て、待ったあとは `outcome` から
-    /// 待たずに取り出せる（頼んだ時から数える）
+    /// 待たずに取り出せる（頼んだ時から数える）。`logged_name` は、書けたときの保存したことのログに書く名前（伏せるか
+    /// は、頼んだときに画面のスレッドで決める: [`crate::logger::file_value`]。書き終える前にタブを閉じると、ログの
+    /// 切り替えが戻っていることがある）
     fn save_file_in_background(
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
+        logged_name: String,
         outcome: WriteOutcome,
     ) -> HostFuture<()>;
 
@@ -334,13 +337,16 @@ impl Host for Disk {
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
+        logged_name: String,
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
         let path = path.to_path_buf();
         // 頼んだ時から数える（裏のスレッドが動き出す前に終了しても待つ）
         let writing = crate::file::Writing::start();
         Box::pin(smol::unblock(move || {
-            outcome.put(crate::file::save(&path, &bytes).map(|()| crate::file::stamp(&path)));
+            outcome.put(
+                crate::file::save(&path, &bytes, &logged_name).map(|()| crate::file::stamp(&path)),
+            );
             // 結果を置いてから数を減らす（待ったあとに、置いた結果を取り出せる）
             drop(writing);
         }))

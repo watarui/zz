@@ -646,3 +646,28 @@ fn a_copy_that_fails_after_its_tab_is_discarded_is_reported(cx: &mut TestAppCont
     let notice = last_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.starts_with("Cannot save copy.txt: "), "{notice}");
 }
+
+/// 中身で機微になったタブを書いている間に `:q!` で閉じても、書けたときの `file.saved` の行に名前を出さない（伏せるか
+/// は、頼んだときに決める。閉じたあとはログの切り替えが戻っている）
+#[gpui_kit::test]
+fn the_saved_line_of_a_sensitive_tab_closed_while_writing_hides_the_name(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_with(cx, &host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    choose(&workspace, cx, &sample_secret());
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    run_command(cx, "q!");
+    let logged = capture_log(|| {
+        assert_eq!(host.release_writes(), 1);
+        cx.run_until_parked();
+    });
+    let saved: Vec<&str> = logged
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| text.starts_with("file.saved"))
+        .collect();
+    assert_eq!(saved, ["file.saved name=<sensitive> bytes=3"]);
+}

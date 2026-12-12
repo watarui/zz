@@ -122,19 +122,16 @@ pub fn stamp(path: &Path) -> Option<DiskStamp> {
 /// 開いているファイルに書くので、シンボリックリンクはそのままでリンク先に書き、アクセス権も変わらない。
 ///
 /// 保存したことのログは、書き終えて書けてから書く（裏のスレッドで書くので、書く前に書くと、書き終えていない保存を
-/// 保存したと読み違える）。書けなかったことも、ここでログに書く（書いている間にタブを閉じても残る。知らせは
+/// 保存したと読み違える）。名前は `logged_name`（伏せるかは、頼んだときに画面のスレッドで決めたもの。書き終えたときの
+/// ログの切り替えでは決めない）。書けなかったことも、ここでログに書く（書いている間にタブを閉じても残る。知らせは
 /// 呼び出し元）
-pub fn save(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+pub fn save(path: &Path, bytes: &[u8], logged_name: &str) -> Result<(), SaveError> {
     let _span = crate::instrument::span("file.save");
     if let Err(error) = std::fs::write(path, bytes) {
         log::warn!("file.save_failed kind={:?}", error.kind());
         return Err(SaveError::Io(error));
     }
-    log::info!(
-        "file.saved name={} bytes={}",
-        crate::logger::file_value(path),
-        bytes.len()
-    );
+    log::info!("file.saved name={logged_name} bytes={}", bytes.len());
     Ok(())
 }
 
@@ -258,8 +255,8 @@ mod tests {
         let path = dir.join("a.txt");
         let unwritable = dir.join("missing").join("b.txt");
         let lines = crate::test_support::capture_log(|| {
-            assert!(save(&unwritable, b"x\n").is_err());
-            save(&path, b"abc\n").unwrap();
+            assert!(save(&unwritable, b"x\n", "b.txt").is_err());
+            save(&path, b"abc\n", "a.txt").unwrap();
         });
         let saved: Vec<&str> = lines
             .iter()
@@ -276,7 +273,7 @@ mod tests {
         let dir = temp_dir("failed-line");
         let unwritable = dir.join("missing").join("b.txt");
         let lines = crate::test_support::capture_log(|| {
-            assert!(save(&unwritable, b"x\n").is_err());
+            assert!(save(&unwritable, b"x\n", "b.txt").is_err());
         });
         let failed: Vec<&str> = lines
             .iter()
@@ -384,7 +381,7 @@ mod tests {
         std::fs::write(&target, "old\n").unwrap();
         set_mode(&target, FileMode::from_bits(0o640)).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        save(&link, b"new\n").unwrap();
+        save(&link, b"new\n", "link.txt").unwrap();
         assert!(
             std::fs::symlink_metadata(&link)
                 .unwrap()

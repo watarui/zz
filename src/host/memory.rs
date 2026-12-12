@@ -157,6 +157,7 @@ type Delivery = Box<dyn FnOnce() + Send>;
 struct HeldWrite {
     path: PathBuf,
     bytes: Arc<[u8]>,
+    logged_name: String,
     outcome: WriteOutcome,
     sender: smol::channel::Sender<()>,
 }
@@ -625,7 +626,9 @@ impl MemoryHost {
             .map_or_else(Vec::new, std::mem::take);
         let count = pending.len();
         for write in pending {
-            write.outcome.put(self.write_now(&write.path, &write.bytes));
+            write
+                .outcome
+                .put(self.write_now(&write.path, &write.bytes, &write.logged_name));
             // 待っている側がもういなければ（タブを閉じた）知らせない（書くことは書く）
             let _ = write.sender.try_send(());
         }
@@ -639,13 +642,15 @@ impl MemoryHost {
 
     /// 保存を書き、書けたら書いたあとの印を取る（書けないファイル: [`Self::with_unwritable`]。シンボリックリンクは、
     /// リンク先に書く）
-    fn write_now(&self, path: &Path, bytes: &[u8]) -> WriteResult {
+    fn write_now(&self, path: &Path, bytes: &[u8], logged_name: &str) -> WriteResult {
         if lock(&self.unwritable).contains(path) {
             return Err(SaveError::Io(std::io::Error::from(
                 std::io::ErrorKind::PermissionDenied,
             )));
         }
         self.write_bytes(&self.resolve(path), bytes.to_vec());
+        // 本物（`file::save`）と同じく、書けてから保存したことのログを書く
+        log::info!("file.saved name={logged_name} bytes={}", bytes.len());
         Ok(self.disk_stamp(path))
     }
 
@@ -805,18 +810,20 @@ impl Host for MemoryHost {
         &self,
         path: &Path,
         bytes: Arc<[u8]>,
+        logged_name: String,
         outcome: WriteOutcome,
     ) -> HostFuture<()> {
         let mut held = lock(&self.held_writes);
         let Some(pending) = held.as_mut() else {
             drop(held);
-            outcome.put(self.write_now(path, &bytes));
+            outcome.put(self.write_now(path, &bytes, &logged_name));
             return Box::pin(std::future::ready(()));
         };
         let (sender, receiver) = smol::channel::bounded(1);
         pending.push(HeldWrite {
             path: path.to_path_buf(),
             bytes,
+            logged_name,
             outcome,
             sender,
         });
