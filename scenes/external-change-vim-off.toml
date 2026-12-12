@@ -44,8 +44,10 @@ keys.mac = "<D-S-p>"
 keys = "save overwriting<CR>"
 after = 500
 
+# 上書きの保存を書き終えて保存済みにしたのを、保存の知らせのログで待つ（`file.saved` は裏のスレッドで書くので、
+# 画面が保存済みになる前に出る。上書きしたかは終わりにログで見る）
 [[step]]
-wait_log = "external_change.overwritten"
+wait_log = 'notice.shown kind=info template="Saved {}"'
 
 [[step]]
 shot = "overwritten"
@@ -73,3 +75,6 @@ log = "file.saved name=sample.txt "
 
 [[step]]
 no_log = "file.saved name=/"
+
+[[step]]
+log = "external_change.overwritten"
