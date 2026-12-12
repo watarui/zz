@@ -11,25 +11,9 @@
 use std::ops::{Deref, DerefMut};
 
 use super::state::{Insert, Mode};
-use super::{
-    Event, GraphemeWrap, HeadlessEditor, Reaction, ScreenRow, ScreenRows, Settings, Taken,
-    VimEffect, VimUse,
-};
+use super::{Event, GraphemeWrap, HeadlessEditor, Reaction, Settings, Taken, VimEffect, VimUse};
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::StringText;
-
-/// 決まった見た目の列数で、書記素ごとに段を切る折り返し（タブの幅を 4 にした [`GraphemeWrap`]）
-pub struct FixedWidth(pub usize);
-
-impl ScreenRows for FixedWidth {
-    fn rows(&self, line: usize, text: &str) -> Option<Vec<ScreenRow>> {
-        GraphemeWrap {
-            columns: self.0,
-            tab_width: crate::config::TabWidth::DEFAULT,
-        }
-        .rows(line, text)
-    }
-}
 
 /// 画面のないエディタ（[`HeadlessEditor`]）を、テストの書き方で包んだもの。中の欄と関数は [`Deref`] 越しに
 /// 同じ名前で読み書きできる
@@ -93,6 +77,15 @@ impl Harness {
         let mut harness = Self::with_settings(marked, settings);
         harness.editor.vim.mode = Mode::Insert(Insert::default());
         harness
+    }
+
+    /// 長い行を `columns` 列で折り返す（[`GraphemeWrap`]）。タブの幅は、今の Vim の設定の `shift_width`（Shell も、
+    /// Vim に渡す `shift_width` と同じエディタのタブの幅で折り返す）。あとで `:set tabstop` を打っても作り直さない
+    pub fn wrap_at(&mut self, columns: usize) {
+        self.editor.wrap = Some(Box::new(GraphemeWrap {
+            columns,
+            tab_width: self.editor.vim.settings.shift_width,
+        }));
     }
 
     /// カーソル位置に `|` を入れたテキスト

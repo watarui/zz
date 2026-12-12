@@ -6,7 +6,6 @@
 
 use super::Harness;
 use crate::config::TabWidth;
-use crate::vim::harness::FixedWidth;
 use crate::vim::{ModeKind, VimEffect};
 
 /// `(テキスト, キー, 結果)` を順に確かめる
@@ -203,7 +202,7 @@ fn check_wrapped(columns: Option<usize>, cases: &[(&str, &str, &str)]) {
     for &(text, keys, expected) in cases {
         let mut vim = Harness::new(text);
         if let Some(columns) = columns {
-            vim.wrap = Some(Box::new(FixedWidth(columns)));
+            vim.wrap_at(columns);
         }
         vim.keys(keys);
         assert_eq!(vim.marked(), expected, "{columns:?} {text:?} {keys:?}");

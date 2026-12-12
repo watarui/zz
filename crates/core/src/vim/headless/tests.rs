@@ -1,13 +1,10 @@
 //! 画面のないエディタの口: 当てなかった依頼の返し方・押したキーをだれが受けたか・折り返し
 
-use proptest::prelude::*;
-
 use super::{GraphemeWrap, HeadlessEditor, Taken};
 use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::StringText;
 use crate::text::history::{Revision, SavedLines};
-use crate::vim::harness::FixedWidth;
 use crate::vim::{CommandLineKind, ModeKind, Notice, Overwrite, ScreenRows, Settings, VimEffect};
 
 fn editor(text: &str) -> HeadlessEditor {
@@ -476,18 +473,6 @@ fn grapheme_wrap_counts_tabs_with_its_width() {
     };
     assert_eq!(rows(4), [0]);
     assert_eq!(rows(8), [0, 3]);
-}
-
-proptest! {
-    /// タブの幅を 4 にした折り返しは、テストの道具の `FixedWidth` と同じ段を返す
-    #[test]
-    fn grapheme_wrap_with_tab_width_four_matches_fixed_width(
-        line in "[ab\tあ😀]{0,24}",
-        columns in 1usize..12,
-    ) {
-        let wrap = GraphemeWrap { columns, tab_width: TabWidth::DEFAULT };
-        prop_assert_eq!(wrap.rows(0, &line), FixedWidth(columns).rows(0, &line));
-    }
 }
 
 /// 元に戻すパッチのどれかがテキストと合わなければ、1 つも当てずにテキストを変えない（Shell の

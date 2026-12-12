@@ -129,7 +129,6 @@ use crate::key::{Key, KeyInput, Modifier};
 use crate::text::history::EmptyLastLine;
 use crate::text::{EmptiedNewline, StringText};
 use crate::vim::effect::CommandLineKind;
-use crate::vim::harness::FixedWidth;
 use crate::vim::keymap::{Lead, Place, VimKey};
 use crate::vim::ledger::Skip;
 use crate::vim::state::{
@@ -1483,7 +1482,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         let start = case.offset();
         vim.selection = start..start;
         // `--headless` の Neovim は 80 列の画面に折り返す（`g0` `g$` の段）
-        vim.wrap = Some(Box::new(FixedWidth(80)));
+        vim.wrap_at(80);
         let mut known = None;
         let mut typed = Typed::default();
         // 消すものがない `c` をしたか（そのあとに貼ると Neovim と違う。[`changed_nothing`]）

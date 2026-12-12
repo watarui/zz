@@ -1,17 +1,17 @@
 //! 折り返した段で上下に動く `gj` `gk`。
 //!
-//! 段は Shell が渡す（[`crate::vim::ScreenRows`]）。ここでは、決まった列数で書記素ごとに切る段（[`FixedWidth`]。
+//! 段は Shell が渡す（[`crate::vim::ScreenRows`]）。ここでは、決まった列数で書記素ごとに切る段（[`Harness::wrap_at`]。
 //! Neovim の既定の `wrap` と同じ形）を渡し、期待値は Neovim（`nvim --clean --headless`・`columns=20`・`nonumber`）で
 //! 確かめた。zz のエディタのように語の区切りで切れて、続きの段を字下げした段は、手で並べた段（[`Rows`]）で確かめる。
 
 use proptest::prelude::*;
 
 use super::Harness;
+use crate::config::TabWidth;
 use crate::key::{Key, KeyInput, Millis};
-use crate::vim::harness::FixedWidth;
 use crate::vim::state::ReplayStep;
 use crate::vim::text::DisplayColumn;
-use crate::vim::{ScreenRow, ScreenRows};
+use crate::vim::{ScreenRow, ScreenRows, Settings};
 
 /// 46 文字（20 列で 20 / 20 / 6 文字の 3 段）・`short`・36 文字（20 / 16 の 2 段）
 const TEXT: &str =
@@ -30,7 +30,7 @@ fn wrapped(text: &str, line: usize, column: usize, columns: usize) -> Harness {
         + column
         - 1;
     let mut vim = Harness::new(&format!("{}|{}", &text[..offset], &text[offset..]));
-    vim.wrap = Some(Box::new(FixedWidth(columns)));
+    vim.wrap_at(columns);
     vim
 }
 
@@ -106,6 +106,23 @@ fn moves_by_screen_rows_and_keeps_the_screen_column() {
         (1, 3, "4gj", (3, 3, 3)),
         (1, 3, "gj0", (1, 1, 1)),
     ]);
+}
+
+/// 段の列はタブの幅（Vim の設定の `shift_width`。Neovim の `tabstop`）で数える: 11 列目のタブは、幅が 4 なら 2 列、
+/// 8 なら 6 列を取り、2 段目の頭の字が変わる（Neovim 0.13・`columns=20`・`tabstop` 4 と 8 で確かめた）
+#[test]
+fn screen_rows_count_tabs_with_the_tab_width() {
+    let text = "a|bcdefghij\tklmnopqrstuvwxyzABCDEFGH\nx";
+    for (width, expected) in [(4, (1, 21, 22)), (8, (1, 17, 22))] {
+        let settings = Settings {
+            shift_width: TabWidth::new(width).unwrap_or_default(),
+            ..Settings::default()
+        };
+        let mut vim = Harness::with_settings(text, settings);
+        vim.wrap_at(20);
+        vim.keys("gj");
+        assert_eq!(position(&vim), expected, "tabstop {width}");
+    }
 }
 
 /// 段が短くて手前で止まっても保ちたい列は進み、そのあとの `j` `k` はその通しの列へ
@@ -537,10 +554,10 @@ proptest! {
         let marked = format!("{}|{}", &content[..at], &content[at..]);
         let key = if down { "gj" } else { "gk" };
         let mut counted = Harness::new(&marked);
-        counted.wrap = Some(Box::new(FixedWidth(columns)));
+        counted.wrap_at(columns);
         counted.keys(&format!("{count}{key}"));
         let mut repeated = Harness::new(&marked);
-        repeated.wrap = Some(Box::new(FixedWidth(columns)));
+        repeated.wrap_at(columns);
         repeated.keys(&key.repeat(count));
         prop_assert_eq!(counted.marked(), repeated.marked());
         prop_assert_eq!(
@@ -567,7 +584,7 @@ proptest! {
         let marked = format!("{}|{}", &content[..at], &content[at..]);
         let (there, back) = if down { ("gj", "gk") } else { ("gk", "gj") };
         let mut vim = Harness::new(&marked);
-        vim.wrap = Some(Box::new(FixedWidth(columns)));
+        vim.wrap_at(columns);
         vim.keys(there);
         prop_assume!(!vim.vim.failed);
         vim.keys(back);
@@ -637,7 +654,7 @@ fn a_partial_screen_row_move_in_charwise_visual_moves_the_head() {
         ("a|bc\nde\nfgh", "v$9gjd", "|a"),
     ] {
         let mut vim = Harness::new(text);
-        vim.wrap = Some(Box::new(FixedWidth(20)));
+        vim.wrap_at(20);
         vim.keys(keys);
         assert_eq!(vim.marked(), expected, "{text:?} {keys:?}");
     }
