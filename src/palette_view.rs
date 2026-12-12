@@ -295,10 +295,11 @@ impl PaletteView {
                         .map_or_else(|| "None".to_string(), crate::logger::shape)
                 );
                 match choice {
-                    // 引数を打つもの: 名前を入力欄に入れて、開いたまま
+                    // 引数を打つもの: 名前（範囲を受け付けるなら、打った範囲と名前）を入力欄に入れて、開いたまま
                     Some(ExChoice::Fill(text)) => {
-                        self.state
-                            .update(cx, |state, cx| state.set_query(text, window, cx));
+                        self.state.update(cx, |state, cx| {
+                            state.set_query(text.into_inner(), window, cx);
+                        });
                         return;
                     }
                     Some(ExChoice::Submit(text)) => Some(PaletteEvent::SubmitEx(text.into_inner())),

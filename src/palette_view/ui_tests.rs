@@ -590,6 +590,33 @@ fn ex_ctrl_m_and_ctrl_j_choose_like_enter(cx: &mut TestAppContext) {
     assert_eq!(query(&view, cx), "e ");
 }
 
+/// 範囲を打ってから一覧の行を選ぶと、範囲を受け付けるコマンド（`:d`）なら範囲を残し、受け付けないコマンド（`:e`）
+/// なら落とす
+#[gpui_kit::test]
+fn ex_keeps_a_typed_range_only_for_a_command_that_takes_it(cx: &mut TestAppContext) {
+    let content = PaletteContent::Ex {
+        text: ".,.+2".to_string(),
+        entries: commands(),
+    };
+    let (view, events, cx) = open(cx, content);
+    // 先頭は打ったものをそのまま実行する行、2 行目が `:d`（別名 `delete`）
+    input(cx, "de");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), ["ex .,.+2d"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state
+                .update(cx, |state, cx| state.set_query(".,.+2", window, cx));
+        });
+    });
+    input(cx, "edit");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(taken(&events), Vec::<String>::new());
+    assert_eq!(query(&view, cx), "e ");
+}
+
 #[gpui_kit::test]
 fn ex_runs_ordinary_commands(cx: &mut TestAppContext) {
     let content = PaletteContent::Ex {
@@ -826,15 +853,17 @@ fn everywhere_turns_each_kind_of_row_into_its_event(cx: &mut TestAppContext) {
 /// 空き（上流の行の `py_1p5`。文字のない所）までに収まる。丸ごと見えている行はちょうど [`VISIBLE_ROWS`] 個で、
 /// 一覧の高さはこちらが求めた高さ（[`list_height::in_window`]）。
 ///
-/// 一覧の範囲は、検索欄の下の区切り線（上流の `border_b_1`、1px）の下から、検索欄と一覧を入れた上流の要素
-/// （`command`）の下端まで。行の位置は上流が測って並べたもの。上流の行の高さがこちらの求め方と違えば、ずれて切れる
+/// 一覧の範囲は、検索欄の下の区切り線（上流の `border_b_1`。1px を画面の画素にそろえた太さ）の下から、検索欄と
+/// 一覧を入れた上流の要素（`command`）の下端まで。行の位置は上流が測って並べたもの。上流の行の高さがこちらの
+/// 求め方と違えば、ずれて切れる
 fn assert_no_row_is_cut(cx: &mut VisualTestContext) {
     let (list, rows, blank, expected) = cx.update(|window, cx| {
         window.render_frame(cx);
         let bottom = window.find("command").bounds().bottom();
         let search = window.within("command").find_all_by_role(Role::TextInput);
         assert_eq!(search.len(), 1, "検索欄は 1 つ");
-        let top = search[0].bounds().bottom() + px(1.);
+        // 区切り線の太さも画面の画素にそろう（倍率 1.25 なら 1 画素の 0.8px）
+        let top = search[0].bounds().bottom() + window.pixel_snap(px(1.));
         let rows: Vec<Bounds<Pixels>> = window
             .find_all_by_role(Role::ListBoxOption)
             .iter()
@@ -843,29 +872,36 @@ fn assert_no_row_is_cut(cx: &mut VisualTestContext) {
         (
             top..bottom,
             rows,
-            window.rem_size() * 0.375,
+            window.pixel_snap(window.rem_size() * 0.375),
             list_height::in_window(window),
         )
     });
     // 行のうち、一覧の中に見えている高さ（一覧の外なら 0 以下）
     let shown = |row: &Bounds<Pixels>| row.bottom().min(list.end) - row.top().max(list.start);
+    // 倍率が整数でない画面では、画素の刻み（1.25 なら 0.8px）が 2 進の小数で割り切れず、位置の足し引きに
+    // 1px の 1 万分の 1 ほどの誤差が出る。それより十分大きく、画素の刻みより十分小さい差までを同じと見る
+    let same = |a: Pixels, b: Pixels| (a - b).abs() < px(0.01);
     for row in &rows {
         let shown = shown(row);
         assert!(
-            shown <= blank || shown == row.size.height,
+            shown <= blank || same(shown, row.size.height),
             "行が切れている: {row:?} のうち {shown:?} だけが一覧 {list:?} に見えている"
         );
     }
     let whole = rows
         .iter()
-        .filter(|row| shown(row) == row.size.height)
+        .filter(|row| same(shown(row), row.size.height))
         .count();
     assert_eq!(
         whole,
         usize::from(VISIBLE_ROWS),
         "丸ごと見えている行の数（一覧 {list:?}、行 {rows:?}）"
     );
-    assert_eq!(list.end - list.start, expected, "一覧の高さ");
+    assert!(
+        same(list.end - list.start, expected),
+        "一覧の高さ: {:?}（求めた高さは {expected:?}）",
+        list.end - list.start
+    );
 }
 
 /// 開いた直後と、キーで 1 行ずつ下へ動かして一覧の下端を越え、上へ戻して上端を越えるまでの、どの時点でも切れない
@@ -957,6 +993,34 @@ fn no_row_is_cut_in_the_ex_palette(cx: &mut TestAppContext) {
         entries: twenty_commands(),
     };
     let (_, _, cx) = open(cx, content);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// 倍率 1.25 の画面（画素は 0.8px 刻み）でも、一覧に行がちょうど 8 個見え、切れる行がない
+#[gpui_kit::test]
+fn no_row_is_cut_at_a_scale_of_1_25(cx: &mut TestAppContext) {
+    let content = PaletteContent::Commands {
+        entries: twenty_commands(),
+        recent: vec![3, 5],
+    };
+    let (_, _, cx) = open(cx, content);
+    cx.simulate_scale_factor_change(1.25);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, _| window.scale_factor()), 1.25);
+    assert_no_row_is_cut_while_moving(cx);
+}
+
+/// 倍率 1.5 の画面（画素は 2/3px 刻み）でも、一覧に行がちょうど 8 個見え、切れる行がない
+#[gpui_kit::test]
+fn no_row_is_cut_at_a_scale_of_1_5(cx: &mut TestAppContext) {
+    let content = PaletteContent::Commands {
+        entries: twenty_commands(),
+        recent: vec![3, 5],
+    };
+    let (_, _, cx) = open(cx, content);
+    cx.simulate_scale_factor_change(1.5);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, _| window.scale_factor()), 1.5);
     assert_no_row_is_cut_while_moving(cx);
 }
 

@@ -6,12 +6,15 @@
 //! 2. Vim の Ex コマンドの一覧（[`ex_catalog`]。打ったコマンド名で絞り込む）
 //! 3. ふつうのコマンド（コマンドパレットの項目。打った文字を含むもの）
 //!
+//! 範囲（`.,.+2` `%` など）を打ってから一覧の行を選んだら、範囲を受け付けるコマンド（[`Ranged::Takes`]）のときだけ
+//! 範囲を残す（`.,.+2` のあとで `:d` の行を選ぶと `.,.+2d`）。受け付けないコマンドでは範囲を落とす。
+//!
 //! ふつうのコマンドの中身（送る Action など）は Shell のもの。ここは探すための語（[`SearchTerms`]）だけを
 //! 受け取り、候補は渡された並びの番号（[`ExItem::AppCommand`]）で指す。番号で指すので、Shell は項目を
 //! そのまま引ける（参照の同一性で探し直さなくてよい）。
 
 use crate::user_text::UserText;
-use crate::vim::ex_catalog::{self, ExEntry};
+use crate::vim::ex_catalog::{self, ExEntry, Ranged};
 
 /// ふつうのコマンドを探すための語（主の名前・添え書き・探すための語）。
 ///
@@ -52,21 +55,28 @@ pub enum ExChoice {
     /// Vim に渡して実行する
     Submit(UserText),
     /// 入力欄をこの文字にして、続けて引数を打ってもらう（パレットは開いたまま）
-    Fill(&'static str),
+    Fill(UserText),
     /// ふつうのコマンドを実行する（何番目の項目か）
     AppCommand(usize),
 }
 
 impl ExItem {
-    /// この候補を選んだときにすること（total function）
+    /// 頭に範囲 `range` を打ってあるときに、この候補を選んだらすること（total function）。一覧の行は、範囲を
+    /// 受け付けるコマンドなら範囲を残す
     #[must_use]
-    pub fn choice(&self) -> ExChoice {
+    pub fn choice(&self, range: &str) -> ExChoice {
         match self {
             Self::Run(text) => ExChoice::Submit(text.clone()),
-            Self::Catalog(entry) => match entry.argument {
-                Some(argument) => ExChoice::Fill(argument),
-                None => ExChoice::Submit(entry.name.into()),
-            },
+            Self::Catalog(entry) => {
+                let range = match entry.ranged {
+                    Ranged::Takes => range,
+                    Ranged::Without => "",
+                };
+                match entry.argument {
+                    Some(argument) => ExChoice::Fill(format!("{range}{argument}").into()),
+                    None => ExChoice::Submit(format!("{range}{}", entry.name).into()),
+                }
+            }
             Self::AppCommand(index) => ExChoice::AppCommand(*index),
         }
     }
@@ -118,7 +128,8 @@ impl ExPalette {
     /// 入力欄が `query` のとき、`row` 行目を選んだらすること。行がなければ `None`
     #[must_use]
     pub fn choose(&self, query: &str, row: usize) -> Option<ExChoice> {
-        self.items(query).get(row).map(ExItem::choice)
+        let range = ex_catalog::typed_range(ex_text(query));
+        self.items(query).get(row).map(|item| item.choice(range))
     }
 }
 
@@ -240,7 +251,7 @@ mod tests {
             .position(|item| matches!(item, ExItem::Catalog(entry) if entry.name == "e"));
         assert_eq!(
             edit.and_then(|row| palette.choose("edit", row)),
-            Some(ExChoice::Fill("e "))
+            Some(ExChoice::Fill("e ".into()))
         );
         let close = palette.items("close").len() - 1;
         assert_eq!(
@@ -248,6 +259,52 @@ mod tests {
             Some(ExChoice::AppCommand(1))
         );
         assert_eq!(palette.choose("close", close + 1), None);
+    }
+
+    /// 一覧の行を選んだときの、打った範囲: 範囲を受け付けるコマンドなら残し、受け付けないコマンドなら落とす
+    fn chosen(query: &str, name: &str) -> Option<ExChoice> {
+        let palette = palette();
+        let row = palette
+            .items(query)
+            .iter()
+            .position(|item| matches!(item, ExItem::Catalog(entry) if entry.name == name))?;
+        palette.choose(query, row)
+    }
+
+    #[test]
+    fn a_typed_range_is_kept_for_a_command_that_takes_it() {
+        assert_eq!(
+            chosen(".,.+2", "d"),
+            Some(ExChoice::Submit(".,.+2d".into()))
+        );
+        assert_eq!(
+            chosen("%so", "sort"),
+            Some(ExChoice::Submit("%sort".into()))
+        );
+        assert_eq!(
+            chosen("'<,'>", "norm"),
+            Some(ExChoice::Fill("'<,'>norm ".into()))
+        );
+        assert_eq!(chosen(" 3,5 s", "s"), Some(ExChoice::Fill("3,5s/".into())));
+        // 先頭の `:` は癖で打ったもの（範囲に含めない）
+        assert_eq!(
+            chosen(":$-1,$>", ">"),
+            Some(ExChoice::Submit("$-1,$>".into()))
+        );
+    }
+
+    #[test]
+    fn a_typed_range_is_dropped_for_a_command_that_does_not_take_it() {
+        assert_eq!(chosen(".,.+2", "w"), Some(ExChoice::Submit("w".into())));
+        assert_eq!(chosen("3,5e", "e"), Some(ExChoice::Fill("e ".into())));
+        // 見せる名前に範囲を含む行は、その範囲のまま
+        assert_eq!(chosen("3,5", "%s"), Some(ExChoice::Fill("%s/".into())));
+    }
+
+    #[test]
+    fn nothing_is_added_without_a_typed_range() {
+        assert_eq!(chosen("de", "d"), Some(ExChoice::Submit("d".into())));
+        assert_eq!(chosen("", "s"), Some(ExChoice::Fill("s/".into())));
     }
 
     /// `typed` を打って Enter（先頭の行を選ぶ）を押したとき、打ったとおりのコマンドが走るか。
@@ -396,7 +453,8 @@ mod tests {
             let palette = ExPalette::new(terms.iter().map(SearchTerms::new).collect());
             let items = palette.items(&text);
             for (row, item) in items.iter().enumerate() {
-                prop_assert_eq!(palette.choose(&text, row), Some(item.choice()));
+                let range = ex_catalog::typed_range(ex_text(&text));
+                prop_assert_eq!(palette.choose(&text, row), Some(item.choice(range)));
             }
             prop_assert_eq!(palette.choose(&text, items.len() + extra), None);
         }

@@ -13,7 +13,7 @@ use std::path::Path;
 use regex::Regex;
 
 use super::{ExCommand, Lines};
-use crate::vim::ex_catalog::EX_COMMANDS;
+use crate::vim::ex_catalog::{EX_COMMANDS, Ranged, typed_range};
 
 /// 読み取りは受けるが、一覧に載せないコマンドの名前と、そのわけ
 const UNLISTED: &[(&str, &str)] = &[(
@@ -194,26 +194,27 @@ fn every_set_option_parse_accepts_is_listed() {
     );
 }
 
+/// 引数を続ける一覧の行の見せる名前と、そのあとに続ける引数の例
+const ARGUMENTS: &[(&str, &str)] = &[
+    ("b", " 2"),
+    ("e", " memo.txt"),
+    ("s", "/a/b/"),
+    ("%s", "/a/b/"),
+    ("g", "/a/d"),
+    ("v", "/a/d"),
+    ("tabstyle", " minimal"),
+    ("sav", " memo.txt"),
+    ("m", "0"),
+    ("t", "0"),
+    ("norm", " x"),
+    ("r", " memo.txt"),
+    ("!", "date"),
+];
+
 /// 引数を続ける行（`:b 3` `:s/a/b/` など）も、見せる名前・ほかの名前・近いコマンドのどれに引数を続けても、
-/// 読み取りが受ける。引数の例は行ごとに書く（引数を続ける行を一覧に足したら、ここにも足す）
+/// 読み取りが受ける。引数の例は行ごとに書く（引数を続ける行を一覧に足したら、[`ARGUMENTS`] にも足す）
 #[test]
 fn every_listed_name_with_an_argument_parses() {
-    /// 一覧の行の見せる名前と、そのあとに続ける引数の例
-    const ARGUMENTS: &[(&str, &str)] = &[
-        ("b", " 2"),
-        ("e", " memo.txt"),
-        ("s", "/a/b/"),
-        ("%s", "/a/b/"),
-        ("g", "/a/d"),
-        ("v", "/a/d"),
-        ("tabstyle", " minimal"),
-        ("sav", " memo.txt"),
-        ("m", "0"),
-        ("t", "0"),
-        ("norm", " x"),
-        ("r", " memo.txt"),
-        ("!", "date"),
-    ];
     let lines = Lines {
         current: 0,
         last: 20,
@@ -242,4 +243,35 @@ fn every_listed_name_with_an_argument_parses() {
         without_example.is_empty(),
         "ARGUMENTS に引数の例がない行: {without_example:?}"
     );
+}
+
+/// 一覧の行の、範囲を受け付けるか（[`Ranged`]）は、読み取りと合っている: 範囲（`2,3`）を付けて読むと、受け付ける
+/// 行は付けないときと違うコマンド（範囲の行に当てるもの）になり、受け付けない行は同じコマンドになる。見せる名前に
+/// 範囲を含む行（`%s` `10`）は除く。引数を続ける行は [`ARGUMENTS`] の例を続けて読む
+#[test]
+fn the_range_mark_of_every_row_agrees_with_parse() {
+    let lines = Lines {
+        current: 0,
+        last: 20,
+        visual: None,
+        marks: Vec::new(),
+    };
+    for entry in EX_COMMANDS {
+        if !typed_range(entry.name).is_empty() {
+            continue;
+        }
+        let argument = ARGUMENTS
+            .iter()
+            .find(|(name, _)| *name == entry.name)
+            .map_or("", |(_, argument)| argument);
+        let plain = ExCommand::parse(&format!("{}{argument}", entry.name), &lines);
+        let ranged = ExCommand::parse(&format!("2,3{}{argument}", entry.name), &lines);
+        let takes = ranged.is_ok() && ranged != plain;
+        assert_eq!(
+            takes,
+            entry.ranged == Ranged::Takes,
+            ":{}（範囲なし {plain:?}、範囲つき {ranged:?}）",
+            entry.name
+        );
+    }
 }

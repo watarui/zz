@@ -24,8 +24,20 @@ pub struct ExEntry {
     pub description: &'static str,
     /// 続けて引数を打つもの（選んでも実行せず、名前を入力欄に入れる）
     pub argument: Option<&'static str>,
+    /// 範囲を受け付けるか（既定は [`Ranged::Without`]）
+    pub ranged: Ranged,
     /// Neovim の同じ名前のコマンドとの関係（キーの台帳に出す。既定は [`Origin::Neovim`]）
     pub origin: Origin,
+}
+
+/// Ex コマンドが範囲（`.,.+2` `%` `'<,'>` など）を受け付けるか。`:` のパレットで範囲を打ってから一覧の行を
+/// 選んだとき、受け付けるコマンドなら打った範囲を残す（`app::ex_palette`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ranged {
+    /// 範囲の行に当てる（`:d` `:s` `:norm` など。`:r` は範囲の最後の行の下に入れる）
+    Takes,
+    /// 範囲を使わない（`:w` `:e` など）。見せる名前に範囲を含む行（`:%s`・`:10`）もこちら（打った範囲は落とす）
+    Without,
 }
 
 impl ExEntry {
@@ -49,6 +61,14 @@ impl ExEntry {
     const fn with_related(self, related: &'static [&'static str]) -> Self {
         Self { related, ..self }
     }
+
+    /// 範囲を受け付ける（[`Ranged::Takes`]）
+    const fn takes_range(self) -> Self {
+        Self {
+            ranged: Ranged::Takes,
+            ..self
+        }
+    }
 }
 
 const fn entry(
@@ -62,6 +82,7 @@ const fn entry(
         related: &[],
         description,
         argument: None,
+        ranged: Ranged::Without,
         origin: Origin::Neovim,
     }
 }
@@ -78,6 +99,7 @@ const fn with_argument(
         related: &[],
         description,
         argument: Some(argument),
+        ranged: Ranged::Without,
         origin: Origin::Neovim,
     }
 }
@@ -157,7 +179,8 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Replace (:s/old/new/g, :%s for the whole file)"),
         "s/",
     )
-    .differs(RUST_REGEX),
+    .differs(RUST_REGEX)
+    .takes_range(),
     with_argument(
         "%s",
         &["substitute"],
@@ -171,28 +194,32 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         crate::text!("Run a command on matching lines (:g/word/d, :g/word/s/a/b/)"),
         "g/",
     )
-    .differs(RUST_REGEX),
+    .differs(RUST_REGEX)
+    .takes_range(),
     with_argument(
         "v",
         &["vglobal"],
         crate::text!("Run a command on non-matching lines (:v/word/d)"),
         "v/",
     )
-    .differs(RUST_REGEX),
+    .differs(RUST_REGEX)
+    .takes_range(),
     entry(
         "sort",
         &["sor"],
         crate::text!("Sort lines (u removes duplicates, ! reverses)"),
-    ),
+    )
+    .takes_range(),
     entry(
         "d",
         &["delete"],
         crate::text!("Delete lines (accepts a range)"),
-    ),
-    entry("y", &["yank"], crate::text!("Copy lines")),
-    entry("j", &["join"], crate::text!("Join lines")),
-    entry(">", &[], crate::text!("Indent")),
-    entry("<", &[], crate::text!("Outdent")),
+    )
+    .takes_range(),
+    entry("y", &["yank"], crate::text!("Copy lines")).takes_range(),
+    entry("j", &["join"], crate::text!("Join lines")).takes_range(),
+    entry(">", &[], crate::text!("Indent")).takes_range(),
+    entry("<", &[], crate::text!("Outdent")).takes_range(),
     entry("u", &["undo"], crate::text!("Undo")),
     entry("red", &["redo"], crate::text!("Redo")),
     entry(
@@ -295,24 +322,28 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         &["move"],
         crate::text!("Move lines (:m0 to the top, :m$ to the end)"),
         "m",
-    ),
+    )
+    .takes_range(),
     with_argument(
         "t",
         &["co", "copy"],
         crate::text!("Copy lines (:t. below, :t0 to the top)"),
         "t",
-    ),
+    )
+    .takes_range(),
     with_argument(
         "norm",
         &["normal"],
         crate::text!("Type keys on each line (:%norm A;)"),
         "norm ",
-    ),
+    )
+    .takes_range(),
     entry(
         "retab",
         &["ret"],
         crate::text!("Convert tabs to spaces (:retab 2 also changes the width)"),
-    ),
+    )
+    .takes_range(),
     entry(
         "reg",
         &["registers", "di", "display"],
@@ -327,19 +358,22 @@ pub const EX_COMMANDS: &[ExEntry] = &[
         &["read"],
         crate::text!("Insert a file (:r !date for command output)"),
         "r ",
-    ),
+    )
+    .takes_range(),
     with_argument(
         "!",
         &[],
         crate::text!("Run a command (with a range, filters the lines through it)"),
         "!",
-    ),
+    )
+    .takes_range(),
     entry(
         "&",
         &[],
         crate::text!("Repeat the last replace (&& keeps the flags)"),
     )
-    .with_related(&["&&"]),
+    .with_related(&["&&"])
+    .takes_range(),
     entry(
         "set ignorecase",
         &["set ic"],
@@ -385,7 +419,20 @@ pub fn matching(text: &str) -> Vec<&'static ExEntry> {
 
 /// 範囲（`%` `.` `$` `3,5` `'<,'>`、回数を付けた `:` が入れる `.,.+2`）を除いたコマンド名（空白と `/` より前）
 fn command_name(text: &str) -> &str {
-    let mut rest = text.trim_start();
+    let (_, rest) = split_range(text);
+    rest.split([' ', '/']).next().unwrap_or_default()
+}
+
+/// 打った文字の頭の範囲（前の空白は除く）。範囲がなければ空
+#[must_use]
+pub fn typed_range(text: &str) -> &str {
+    split_range(text).0
+}
+
+/// 打った文字を、頭の範囲（前の空白は除く）と残りに分ける
+fn split_range(text: &str) -> (&str, &str) {
+    let text = text.trim_start();
+    let mut rest = text;
     loop {
         let mut chars = rest.chars();
         match chars.next() {
@@ -402,7 +449,7 @@ fn command_name(text: &str) -> &str {
             _ => break,
         }
     }
-    rest.split([' ', '/']).next().unwrap_or_default()
+    text.split_at(text.len() - rest.len())
 }
 
 /// 打った名前と違う行に寄せて数えるもの 1 つ（[`FOLDED`]）
