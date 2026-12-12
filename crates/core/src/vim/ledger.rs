@@ -1078,6 +1078,20 @@ pub const NOTES: &[Note] = &[
     )
     .on(&[Row::unbound("\"%", NORMAL_VISUAL)]),
     differs(
+        &["\"#p", "\"=5*5<CR>p", "\"#dd"],
+        crate::text!(
+            "`\"#` holds the name of the alternate file, the one edited before in the window (E23 when there is none), and `\"=` asks for an expression and puts its value (`\"=5*5<CR>p` puts 25; `Ctrl-R =` in Insert mode too). A yank or delete into `\"#` does nothing (`\"#dd` keeps the line)"
+        ),
+        crate::text!(
+            "There are no `\"#` and `\"=` registers. Putting from them (also with `Ctrl-R` in Insert mode) reports E354 (invalid register name) and puts nothing. A yank or delete into them reports E354 and goes on as without a register name (`\"#dd` deletes the line into the unnamed register)"
+        ),
+        NOT_GENERATED,
+        crate::text!(
+            "A zz tab holds one file, so there is no alternate file (`Ctrl-^` goes to the tab you came from), and expressions need Vim script, which zz does not have. E354 says so instead of putting another register, and a delete still keeps what it deleted"
+        ),
+    )
+    .on(&[Row::key('"'), Row::unbound("Ctrl-R", INSERT)]),
+    differs(
         &["Vj:s/a/b/", "\":p", "@:"],
         crate::text!(
             "After `:` from Visual mode, `\":` and `@:` hold the command with `'<,'>` in front (after `Vj:s/a/b/`, `@:` runs it again on the lines last selected)"

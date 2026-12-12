@@ -189,6 +189,14 @@ fn unsupported_registers_fail_loudly() {
             [format!("E354: Invalid register name: '{key}'")]
         );
         assert!(vim.vim.failed);
+        // Insert モードの `Ctrl-R` も同じ（Neovim の `Ctrl-R =` は式を聞く）
+        let mut vim = Harness::new("|foo\nbar");
+        vim.keys(&format!("yyi<C-r>{key}x<Esc>"));
+        assert_eq!(vim.marked(), "|xfoo\nbar", "{key}");
+        assert_eq!(
+            vim.messages,
+            [format!("E354: Invalid register name: '{key}'")]
+        );
     }
     let mut vim = Harness::new("|foo\nbar");
     vim.keys("\"#ddp\"1p");

@@ -192,6 +192,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "zz のタブは 1 つのファイルで、Vim の状態もタブごとに持つ。タブをまたいで戻るには、タブで分け合うジャンプリストが要る（タブは `gt` `Ctrl-^` で切り替える）",
     ),
     (
+        "A zz tab holds one file, so there is no alternate file (`Ctrl-^` goes to the tab you came from), and expressions need Vim script, which zz does not have. E354 says so instead of putting another register, and a delete still keeps what it deleted",
+        "zz のタブは 1 つのファイルなので、オルタネートファイルはない（`Ctrl-^` は前にいたタブへ移る）。式には Vim script が要るが、zz にはない。E354 でそう知らせ、ほかのレジスタを貼らない。削除は消したものを残す",
+    ),
+    (
         "Add a blank line above (a count adds more)",
         "上に空の行を足す（回数でその行数）",
     ),
@@ -2640,6 +2644,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Theme", "テーマ"),
     ("Theme set to {}", "テーマを {} にしました"),
     (
+        "There are no `\"#` and `\"=` registers. Putting from them (also with `Ctrl-R` in Insert mode) reports E354 (invalid register name) and puts nothing. A yank or delete into them reports E354 and goes on as without a register name (`\"#dd` deletes the line into the unnamed register)",
+        "`\"#` と `\"=` のレジスタはない。そこから貼ると（Insert モードの `Ctrl-R` も）E354（正しくないレジスタの名前）を知らせて何も貼らない。そこへのヤンクと削除は E354 を知らせ、レジスタの名前を付けなかったときと同じに続ける（`\"#dd` は行を消して名前のないレジスタに入れる）",
+    ),
+    (
         "They count as kanji (人々 is one word; `w` goes to the next word)",
         "漢字として数える（人々 で 1 語。`w` は次の語へ）",
     ),
@@ -2971,6 +2979,10 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "[{}] must be a table",
         "[{}] はテーブルである必要があります",
+    ),
+    (
+        "`\"#` holds the name of the alternate file, the one edited before in the window (E23 when there is none), and `\"=` asks for an expression and puts its value (`\"=5*5<CR>p` puts 25; `Ctrl-R =` in Insert mode too). A yank or delete into `\"#` does nothing (`\"#dd` keeps the line)",
+        "`\"#` はオルタネートファイル（そのウインドウで前に開いていたファイル）の名前を持ち（なければ E23）、`\"=` は式を聞いてその値を貼る（`\"=5*5<CR>p` は 25 を貼る。Insert モードの `Ctrl-R =` も）。`\"#` へのヤンクと削除は何もしない（`\"#dd` は行を残す）",
     ),
     (
         "`\"%` holds the name of the file as it was opened, often relative to the current folder (after `nvim notes/a.md`, `\"%p` puts `notes/a.md`)",
