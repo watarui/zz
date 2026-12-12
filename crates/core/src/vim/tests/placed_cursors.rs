@@ -1,6 +1,6 @@
 //! 置いたカーソル（`Q`・Visual の `Q`・`Ctrl-L`・`gQ`・`]C` `[C`）と、主のカーソルの変更を置いたカーソルのそれぞれで
 //! 繰り返すこと。期待値は Neovim 0.13.0（`nvim --clean --headless`。置いたカーソルは extmark で読んだ）で確かめた。
-//! 差分テスト（`against_nvim.rs`）は、まだ `Q` を作らない。ここで確かめる。
+//! 差分テスト（`against_nvim.rs`）では、重点モード `ZZ_VIM_FOCUS=placed-cursors` だけが置いたカーソルのキーを作る。
 //!
 //! `marked` の `|` は主のカーソル。置いたカーソルは `(行, 列)`（行は 1 から、列は行頭からのバイト数。Neovim の
 //! `nvim_win_get_cursor` と同じ数え方）で並べる。
