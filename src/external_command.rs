@@ -3,10 +3,13 @@
 //! `$SHELL -c` で動かす（Vim / Neovim と同じ。ログインシェルにしない）。ログインシェルの設定は、終わるときに端末の
 //! タイトルを変える制御文字などを標準出力に書くことがあり、本文や結果に混ざるため。`TERM=dumb` も渡して、色や
 //! 端末への制御文字を出さないようにする。GUI から起動したときに足りない `PATH` は [`ChildEnv`] が補う。
-//! 入力は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。
+//! 入力は標準入力で渡し、標準出力を結果にする。返した Future を捨てるとプロセスも止まる。シェルが最後のコマンドを
+//! `exec` せずに子プロセスを起こしていても残さないように、新しいプロセスグループで動かし、止めるときはグループの
+//! すべてに送る（[`StopGroup`]）。
 
 use crate::i18n::tf;
 use crate::login_path::ChildEnv;
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -42,12 +45,17 @@ pub async fn run(
     let shell = std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());
-    let mut process = smol::process::Command::new(&shell);
-    process.arg("-c").arg(command).env("TERM", "dumb");
+    let mut process = std::process::Command::new(&shell);
+    process
+        .arg("-c")
+        .arg(command)
+        .env("TERM", "dumb")
+        .process_group(0);
     if let Some(path) = env.path().await {
         process.env("PATH", path);
     }
-    let mut child = process
+    // プロセスグループは smol の Command では決められないので、標準の Command で決めてから渡す
+    let mut child = smol::process::Command::from(process)
         .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -55,6 +63,8 @@ pub async fn run(
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| CommandFailure::new(tf!("Cannot start {}: {}", command, error), None))?;
+    // シェルはグループの頭なので、グループの番号はシェルのプロセスの番号
+    let mut group = StopGroup(Some(child.id()));
     // 入力を書くのと、結果を読むのを同時に進める。書き終えてから読むと、パイプのバッファ（64 KB ほど）が
     // 埋まったところで、コマンドは出力を書けず、こちらは入力を書けずに、互いに待ち合って止まる
     let stdin = child.stdin.take();
@@ -68,6 +78,8 @@ pub async fn run(
         written
     };
     let (written, output) = smol::future::zip(write, child.output()).await;
+    // 終わるまで待てた（止められなかった）
+    group.0 = None;
     let output = output
         .map_err(|error| CommandFailure::new(tf!("Cannot read the result: {}", error), None))?;
     let code = output.status.code();
@@ -100,6 +112,33 @@ pub async fn run(
             |line| tf!("{} ({})", line, output.status),
         );
     Err(CommandFailure::new(detail, code))
+}
+
+/// 終わる前に捨てられたら、外部コマンドのプロセスグループ（番号を持っているとき）のすべてを KILL で止める。
+/// シェルだけは `kill_on_drop` でも止まるが、シェルが `exec` せずに起こした子プロセスは、シェルを止めても残る。
+///
+/// `unsafe` なしにグループへシグナルを送る関数が標準にないので、`/bin/sh` の組み込みの `kill` に番号を負にして渡す。
+/// 送る `sh` は待たない（smol が終わったプロセスを片付ける）
+struct StopGroup(Option<u32>);
+
+impl Drop for StopGroup {
+    fn drop(&mut self) {
+        let Some(group) = self.0 else {
+            return;
+        };
+        let sent = smol::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("kill -KILL -- \"-$1\"")
+            .arg("sh")
+            .arg(group.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Err(error) = sent {
+            log::warn!("ex.external_stop_failed kind={:?}", error.kind());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +221,53 @@ mod tests {
                 Err(CommandFailure::new("timed out", None))
             },
         ))
+    }
+
+    /// 番号 `pid` のプロセスがもうない（終わって片付けを待っているだけのものも、ないとみなす）
+    fn gone(pid: &str) -> bool {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .expect("ps を動かせない");
+        let stat = String::from_utf8_lossy(&output.stdout);
+        stat.trim().is_empty() || stat.trim_start().starts_with('Z')
+    }
+
+    /// 止めたら、シェルが `exec` せずに起こした子プロセスも終わる
+    #[test]
+    fn stopping_also_ends_the_children_of_the_shell() {
+        let file = std::env::temp_dir().join(format!("zz-external-stop-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // `sleep` を裏で起こして番号を書き、シェルはそれを待つ（シェルは `sleep` を `exec` しない）
+        let command = format!("sleep 300 & echo $! > '{}'; wait", file.display());
+        let pid = smol::block_on(smol::future::or(
+            async {
+                let _ = run(&command, "", Path::new("/")).await;
+                None
+            },
+            async {
+                for _ in 0..200 {
+                    if let Ok(pid) = std::fs::read_to_string(&file)
+                        && pid.ends_with('\n')
+                    {
+                        return Some(pid.trim().to_string());
+                    }
+                    smol::Timer::after(std::time::Duration::from_millis(50)).await;
+                }
+                None
+            },
+        ));
+        let _ = std::fs::remove_file(&file);
+        // ここで `run` の Future は捨てられている（止めた）
+        let pid = pid.expect("子プロセスの番号が書かれない");
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            gone(&pid)
+        });
+        if !ended {
+            let _ = std::process::Command::new("kill").arg(&pid).status();
+        }
+        assert!(ended, "止めたあとも子プロセス {pid} が残っている");
     }
 
     /// パイプのバッファ（64 KB ほど）より大きな入力でも、書き込みと読み取りを同時に進めるので止まらない
