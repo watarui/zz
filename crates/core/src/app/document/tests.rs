@@ -1815,11 +1815,12 @@ fn toggling_before_the_git_read_wins() {
     assert_eq!(document.access(), Access::Editable);
 }
 
-/// 届く前に打った文字は残し、それでも読み取り専用にする（保存していない変更は、解けば保存できる）
+/// 上限を過ぎてから届くまでに打った文字は残し、それでも読み取り専用にする（保存していない変更は、解けば保存できる）
 #[test]
 fn edits_before_the_git_read_stay_unsaved_in_a_read_only_tab() {
     let on = read_only_tracked();
-    let mut document = opened();
+    let mut document = holding_for_git();
+    document.handle(DocumentEvent::GitWaitOver, &on);
     document.handle(edited(1), &on);
     document.handle(tracked(), &on);
     assert_eq!(document.access(), Access::ReadOnly);
@@ -1844,6 +1845,144 @@ fn tabs_not_opened_from_a_file_are_left_alone() {
     let mut untitled = Document::untitled();
     assert_eq!(untitled.handle(tracked(), &on), []);
     assert_eq!(untitled.access(), Access::Editable);
+}
+
+/// 開いたファイルの git の状態を読み始めた（設定が ON）。届くまでテキストを変える編集を止めている
+fn holding_for_git() -> Document {
+    let mut document = opened();
+    assert_eq!(
+        document.handle(DocumentEvent::GitReading, &read_only_tracked()),
+        [DocumentEffect::WaitForGit {
+            wait: GIT_WAIT_LIMIT
+        }]
+    );
+    document
+}
+
+/// テキストを変える Vim の操作
+fn vim_edit() -> [VimEffect; 1] {
+    [VimEffect::Replace {
+        range: 0..1,
+        text: String::new().into(),
+        saved: crate::text::history::SavedLines::Changed,
+    }]
+}
+
+/// 設定が ON なら、git の状態が届く前は、テキストを変える編集（Vim の操作・Vim 以外の編集・挿入モードに入る）を
+/// 止めて「確かめている」と知らせる。カーソルの移動は通す。読み取り専用にはしていない
+#[test]
+fn edits_wait_for_the_git_read_when_configured() {
+    let document = holding_for_git();
+    let normal = ModeKind::Normal;
+    assert!(document.guards_edits());
+    assert_eq!(document.judge_edit(), Verdict::Block);
+    assert_eq!(
+        document.judge_vim(&vim_edit(), normal, normal),
+        Verdict::Block
+    );
+    assert_eq!(
+        document.judge_vim(&[], normal, ModeKind::Insert),
+        Verdict::Block
+    );
+    assert_eq!(
+        document.judge_vim(&[VimEffect::MoveCursor(1)], normal, normal),
+        Verdict::Allow
+    );
+    assert_eq!(document.blocked_edit_notice(), DocumentNotice::CheckingGit);
+    assert!(document.editor_read_only());
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// 届いたら止めるのをやめる。管理されていれば読み取り専用にし（止めるわけも読み取り専用のものになる）、
+/// 管理の外なら編集できるようにする。あとで上限が来ても変えない
+#[test]
+fn the_git_read_ends_the_wait() {
+    let on = read_only_tracked();
+    let mut document = holding_for_git();
+    assert_eq!(
+        document.handle(tracked(), &on),
+        [
+            DocumentEffect::Notify(DocumentNotice::TrackedReadOnly),
+            DocumentEffect::Persist
+        ]
+    );
+    assert_eq!(document.access(), Access::ReadOnly);
+    assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
+    let mut document = holding_for_git();
+    let untracked = DocumentEvent::GitRead(Some(FileStatus::Untracked));
+    assert_eq!(document.handle(untracked, &on), []);
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+    assert_eq!(document.handle(DocumentEvent::GitWaitOver, &on), []);
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// git が失敗した・リポジトリの外（届いた状態が `None`）なら、すぐ編集できるようにする
+#[test]
+fn a_failed_git_read_ends_the_wait_at_once() {
+    let mut document = holding_for_git();
+    assert_eq!(
+        document.handle(DocumentEvent::GitRead(None), &read_only_tracked()),
+        []
+    );
+    assert!(!document.guards_edits());
+    assert!(!document.editor_read_only());
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+    assert_eq!(document.access(), Access::Editable);
+}
+
+/// 上限を過ぎても届かなければ編集を通す。そのあとで管理されていると届いたら、打った変更は残したまま読み取り専用に
+/// して知らせる
+#[test]
+fn the_wait_limit_lets_edits_through_before_the_git_read() {
+    let on = read_only_tracked();
+    let mut document = holding_for_git();
+    assert_eq!(document.handle(DocumentEvent::GitWaitOver, &on), []);
+    assert!(!document.guards_edits());
+    assert!(!document.editor_read_only());
+    assert_eq!(document.judge_edit(), Verdict::Allow);
+    document.handle(edited(1), &on);
+    assert_eq!(
+        document.handle(tracked(), &on),
+        [
+            DocumentEffect::Notify(DocumentNotice::TrackedReadOnly),
+            DocumentEffect::Persist
+        ]
+    );
+    assert_eq!(document.access(), Access::ReadOnly);
+    assert_eq!(document.changes(), Changes::Unsaved);
+}
+
+/// 止めるのは設定が ON のときだけで、開いてから初めて読み始めたときだけ上限を頼む（保存・タブに戻るたびに読み直す）。
+/// ファイルを開いたのでないタブは止めない
+#[test]
+fn only_the_first_git_reading_with_the_setting_holds_edits() {
+    let mut document = opened();
+    assert_eq!(document.handle(DocumentEvent::GitReading, &config()), []);
+    assert!(!document.guards_edits());
+    let on = read_only_tracked();
+    let mut document = holding_for_git();
+    assert_eq!(document.handle(DocumentEvent::GitReading, &on), []);
+    assert!(document.guards_edits());
+    let mut untitled = Document::untitled();
+    assert_eq!(untitled.handle(DocumentEvent::GitReading, &on), []);
+    assert!(!untitled.guards_edits());
+    let mut restored = Document::restore(opened().snapshot(), "");
+    assert_eq!(restored.handle(DocumentEvent::GitReading, &on), []);
+    assert!(!restored.guards_edits());
+}
+
+/// 届く前に利用者が読み取り専用を切り替えたら、止めるのをやめてそれに従う
+#[test]
+fn toggling_while_waiting_for_git_ends_the_wait() {
+    let on = read_only_tracked();
+    let mut document = holding_for_git();
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    assert_eq!(document.blocked_edit_notice(), DocumentNotice::EditBlocked);
+    document.handle(DocumentEvent::ToggleReadOnly, &on);
+    assert!(!document.guards_edits());
+    assert_eq!(document.handle(tracked(), &on), []);
+    assert_eq!(document.access(), Access::Editable);
 }
 
 /// 読み取り専用で止めるのは、自分のファイルへの `!` のない書き込みだけ

@@ -39,7 +39,7 @@ use gpui_kit::{
     Window, canvas, px, relative,
 };
 use zz_core::app::change_marks::Restoration;
-use zz_core::app::document::{Access, Document, Verdict};
+use zz_core::app::document::{Document, Verdict};
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
 use zz_core::vim::{Event, ScreenPosition, Vim};
@@ -487,7 +487,7 @@ impl TextChange<'_> {
 impl DocumentView {
     /// エディタ本体（右クリックメニューは呼ぶ側が付ける）
     pub(super) fn render_editor(&self, cx: &Context<Self>) -> Editor {
-        let read_only = self.document.access() == Access::ReadOnly;
+        let read_only = self.document.editor_read_only();
         // 設定の検証で 0.5〜5 に収まっているので f32 で足りる
         #[expect(clippy::cast_possible_truncation, reason = "行の高さの倍率は小さい")]
         let line_height = self.config.editor.line_height as f32;

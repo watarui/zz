@@ -7,9 +7,7 @@
 
 use gpui_kit::{App, Context, Window};
 use zz_core::app::change_marks::{ChangeMarksEvent, FileKind};
-use zz_core::app::document::{
-    Access, Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight,
-};
+use zz_core::app::document::{Document, DocumentEffect, DocumentEvent, DocumentNotice, TextWeight};
 use zz_core::app::records::FieldMasking;
 use zz_core::config::{AppConfig, TabWidth};
 use zz_core::syntax::Language;
@@ -269,6 +267,7 @@ impl DocumentView {
                 DocumentEffect::Highlight => self.sync_language(cx),
                 DocumentEffect::Persist => cx.emit(DocumentViewEvent::PersistRequested),
                 DocumentEffect::Notify(notice) => self.show_notice(&notice),
+                DocumentEffect::WaitForGit { wait } => self.wait_for_git(wait, window, cx),
             }
         }
         if let Some(event) = base_changed {
@@ -449,11 +448,11 @@ impl DocumentView {
     /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・タブの幅・スペースとタブの
     /// 記号は、こちらで変わったときに限る）
     pub(super) fn sync_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 読み取り専用は、Vim を通らずエディタに直接届く入力（Vim を使わないときや Insert モードの文字・
-        // 日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
+        // 読み取り専用（git の状態を待っている間も）は、Vim を通らずエディタに直接届く入力（Vim を使わないときや
+        // Insert モードの文字・日本語入力・貼り付け）も止める。エディタコンポーネントが止めるのは利用者の編集だけで、Shell の編集
         // （`change_text`。Vim・表・置換・`:r`・読み直し）は通す。それを止めるのは `change_text`（読み直しは通す）。
         // エディタ本体（`render_editor`）も描くたびに同じ値を入れるが、次に描く前に届く入力にも効くよう、ここでも入れる
-        let read_only = self.document.access() == Access::ReadOnly;
+        let read_only = self.document.editor_read_only();
         let wrap = self.document.soft_wraps(&self.config);
         // 折り返しは、変わったときだけ入れる。エディタコンポーネントは、最初に配置する前に「折り返す」と入れられると、
         // 幅 0 で全文を折り返す（10 MB で 0.3 秒）。作ったときの値は `editor::new_state` が渡してあり、最初の配置で

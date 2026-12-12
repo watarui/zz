@@ -20,6 +20,7 @@
 
 use crate::i18n::Message;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -334,10 +335,21 @@ pub enum DocumentEvent {
     SetHeaderRow(Option<usize>),
     /// CSV / TSV の表で、左から何列を固定するか（横にスクロールしても残す。0 は固定しない）
     FreezeColumns(usize),
+    /// ファイルの git の状態を読み始めた（開いたとき・保存したとき・タブに戻ったとき）。ファイルを開いてから初めてで、
+    /// 設定（`files.read_only_tracked`）が ON なら、状態が届くまでテキストを変える編集を止め、上限を待つよう頼む
+    /// （[`DocumentEffect::WaitForGit`]）
+    GitReading,
     /// ファイルの git の状態を読んだ（`None` はリポジトリの外か、読めなかった）。ファイルを開いてから初めて
     /// 届いたもので、設定（`files.read_only_tracked`）が ON なら、管理されているファイルを読み取り専用にする
     GitRead(Option<FileStatus>),
+    /// git の状態を待つ上限を過ぎた（[`DocumentEffect::WaitForGit`] の `wait` だけ待って、Shell が渡す）。まだ
+    /// 届いていなければ編集を通す（あとで届いて管理されていれば、それでも読み取り専用にする）
+    GitWaitOver,
 }
+
+/// 設定の `files.read_only_tracked` が ON のとき、開いたファイルの git の状態が届くまで、テキストを変える編集を
+/// 止めておく上限。過ぎても届かなければ編集を通す（git の応答が遅いリポジトリで、打てない時間を長くしない）
+pub const GIT_WAIT_LIMIT: Duration = Duration::from_secs(2);
 
 /// 何のためにファイルを読んだか（[`DocumentEvent::Loaded`]）。どれもカーソルは読む前と同じ行と列（`cursor`）に置く
 /// （Neovim の `:e!` と 'autoread' と同じ）
@@ -429,6 +441,11 @@ pub enum DocumentEffect {
     /// セッション（タブの並びと無題のタブ）を書き出す（persist。間引くのは Shell）
     Persist,
     Notify(DocumentNotice),
+    /// `wait` だけ待ってから [`DocumentEvent::GitWaitOver`] を渡す（git の状態が届くまで編集を止めている間の上限。
+    /// [`GIT_WAIT_LIMIT`]）
+    WaitForGit {
+        wait: Duration,
+    },
 }
 
 /// ステータスバーに出す知らせ
@@ -440,6 +457,8 @@ pub enum DocumentNotice {
     EditBlocked,
     /// プレビューで見せている間に編集しようとした
     PreviewBlocksEdit,
+    /// 開いたファイルの git の状態が届く前に編集しようとした（設定の `files.read_only_tracked`。届くまで止める）
+    CheckingGit,
     /// 読み取り専用のタブのファイルに書こうとした（保存・`:w`）
     SaveBlocked,
     /// `:sav 名前` の名前に、もう何かある（今のファイルでない）ので、`!` なしでは書かなかった（Neovim の E13）
@@ -478,6 +497,7 @@ impl DocumentNotice {
         match self {
             Self::EditBlocked
             | Self::PreviewBlocksEdit
+            | Self::CheckingGit
             | Self::SaveBlocked
             | Self::FileExists
             | Self::SensitiveLanguageKept
@@ -502,6 +522,7 @@ impl DocumentNotice {
             Self::Editable => Message::new("Switched to editable"),
             Self::EditBlocked => Message::new("Cannot edit: the tab is read-only"),
             Self::PreviewBlocksEdit => Message::new("The preview does not change the text"),
+            Self::CheckingGit => Message::new("Checking the git status"),
             Self::SaveBlocked => Message::new("Cannot save: the tab is read-only"),
             Self::FileExists => Message::new("E13: File exists (add ! to override)"),
             Self::ClosedFileGone => {
@@ -734,12 +755,17 @@ enum Answer {
 
 /// 開いたファイルが git で管理されているかを確かめて、読み取り専用にするか（設定の `files.read_only_tracked`）。
 ///
-/// git は裏で動かすので、開いてから結果が届くまでは編集できる。その間に打った文字は残し、管理されていれば
-/// それでも読み取り専用にする（保存していない変更は、読み取り専用を解けば保存できる）。届く前に利用者が
-/// 読み取り専用を切り替えたら、それに従う
+/// git は裏で動かす。設定が ON なら、読み始めてから結果が届くまで、テキストを変える編集を止める（上限は
+/// [`GIT_WAIT_LIMIT`]。git が失敗した・リポジトリの外なら、届いたときに止めるのをやめる）。上限を過ぎてから
+/// 届くまでに打った文字は残し、管理されていればそれでも読み取り専用にする（保存していない変更は、読み取り専用を
+/// 解けば保存できる）。届く前に利用者が読み取り専用を切り替えたら、それに従う
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrackedCheck {
-    /// ファイルを開いて、まだ git の状態が届いていない
+    /// ファイルを開いて、まだ git の状態を読み始めていない
+    Opened,
+    /// 設定が ON なので、git の状態が届くまでテキストを変える編集を止めている
+    Holding,
+    /// git の状態が届くのを待っているが、編集は通す（読み始めたときに設定が OFF だった・上限を過ぎた）
     Waiting,
     /// 決めた・決めない（届いた・利用者が切り替えた・ファイルを開いたのではない）
     Done,
@@ -899,7 +925,7 @@ impl Document {
         disk: KnownDisk,
     ) -> Self {
         let mut opened = Self {
-            tracked_check: TrackedCheck::Waiting,
+            tracked_check: TrackedCheck::Opened,
             detected_sensitive: language.is_sensitive(),
             ..Self::untitled()
         };
@@ -1464,8 +1490,31 @@ impl Document {
             }
             DocumentEvent::SetHeaderRow(row) => persist_change(&mut self.header_row, row),
             DocumentEvent::FreezeColumns(count) => persist_change(&mut self.frozen_columns, count),
+            DocumentEvent::GitReading => self.git_reading(config),
             DocumentEvent::GitRead(status) => self.git_read(status, config),
+            DocumentEvent::GitWaitOver => {
+                if self.tracked_check == TrackedCheck::Holding {
+                    self.tracked_check = TrackedCheck::Waiting;
+                }
+                Vec::new()
+            }
         }
+    }
+
+    /// git の状態を読み始めた: ファイルを開いてから初めてなら、設定が ON のときは届くまで編集を止め、上限を待つよう
+    /// 頼む。保存・タブに戻るたびにも読み始めるが、2 度目からは何もしない
+    fn git_reading(&mut self, config: &AppConfig) -> Vec<DocumentEffect> {
+        if self.tracked_check != TrackedCheck::Opened {
+            return Vec::new();
+        }
+        if !config.files.read_only_tracked {
+            self.tracked_check = TrackedCheck::Waiting;
+            return Vec::new();
+        }
+        self.tracked_check = TrackedCheck::Holding;
+        vec![DocumentEffect::WaitForGit {
+            wait: GIT_WAIT_LIMIT,
+        }]
     }
 
     /// git の状態が届いた: ファイルを開いてから初めてなら、設定が ON で管理されているファイル（追加前・無視は
@@ -1473,7 +1522,7 @@ impl Document {
     fn git_read(&mut self, status: Option<FileStatus>, config: &AppConfig) -> Vec<DocumentEffect> {
         let waiting = std::mem::replace(&mut self.tracked_check, TrackedCheck::Done);
         let tracked = status.is_some_and(FileStatus::is_tracked);
-        // 待っている間は、利用者が読み取り専用を切り替えていないので編集できる
+        // 待っている間は、利用者が読み取り専用を切り替えていないので、読み取り専用ではない
         if waiting == TrackedCheck::Done || !tracked || !config.files.read_only_tracked {
             return Vec::new();
         }
@@ -1814,20 +1863,30 @@ impl Document {
         }
     }
 
-    /// 編集を止めるわけ（プレビューで見せている間と、読み取り専用のタブ。どちらでもあればプレビュー）。止めないなら `None`
+    /// 編集を止めるわけ（プレビューで見せている間・読み取り専用のタブ・git の状態を待っている間。重なれば、この順の
+    /// 先のもの）。止めないなら `None`
     fn edit_lock(&self) -> Option<DocumentNotice> {
         if self.previews() {
             Some(DocumentNotice::PreviewBlocksEdit)
+        } else if self.access == Access::ReadOnly {
+            Some(DocumentNotice::EditBlocked)
         } else {
-            (self.access == Access::ReadOnly).then_some(DocumentNotice::EditBlocked)
+            (self.tracked_check == TrackedCheck::Holding).then_some(DocumentNotice::CheckingGit)
         }
     }
 
-    /// 編集を止めることがあるか（プレビューで見せている間と、読み取り専用のタブ）。Shell は、Vim の操作を止めたときに
-    /// 戻せるよう、そのときだけ操作の前の Vim を取っておく
+    /// 編集を止めることがあるか（プレビューで見せている間・読み取り専用のタブ・git の状態を待っている間）。Shell は、
+    /// Vim の操作を止めたときに戻せるよう、そのときだけ操作の前の Vim を取っておく
     #[must_use]
     pub fn guards_edits(&self) -> bool {
         self.edit_lock().is_some()
+    }
+
+    /// エディタコンポーネントを読み取り専用にするか（利用者がエディタコンポーネントで直にする編集を捨てさせる。
+    /// 読み取り専用のタブと、git の状態を待っている間。プレビューの間はエディタコンポーネントを出さない）
+    #[must_use]
+    pub fn editor_read_only(&self) -> bool {
+        self.access == Access::ReadOnly || self.tracked_check == TrackedCheck::Holding
     }
 
     /// 止めた編集の知らせ（[`Self::judge_vim`]・[`Self::judge_edit`] が止めたとき）
@@ -1836,8 +1895,8 @@ impl Document {
         self.edit_lock().unwrap_or(DocumentNotice::EditBlocked)
     }
 
-    /// 読み取り専用のタブとプレビューの間に、Vim の操作（返した `effects` と、操作の前後のモード）を通すか。
-    /// テキストを変える操作と、挿入モードに入る操作を止める。カーソルの移動は通す
+    /// 読み取り専用のタブ・プレビュー・git の状態を待っている間に、Vim の操作（返した `effects` と、操作の前後の
+    /// モード）を通すか。テキストを変える操作と、挿入モードに入る操作を止める。カーソルの移動は通す
     #[must_use]
     pub fn judge_vim(
         &self,
@@ -1858,7 +1917,8 @@ impl Document {
         }
     }
 
-    /// 読み取り専用のタブとプレビューの間に、Vim 以外の編集（変換・置換・メニューの元に戻す・貼り付けなど）を通すか
+    /// 読み取り専用のタブ・プレビュー・git の状態を待っている間に、Vim 以外の編集（変換・置換・メニューの元に戻す・
+    /// 貼り付けなど）を通すか
     #[must_use]
     pub fn judge_edit(&self) -> Verdict {
         if self.guards_edits() {

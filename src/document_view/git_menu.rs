@@ -34,6 +34,8 @@ pub(super) struct GitStatus {
     info: Option<GitInfo>,
     /// 読んでいる途中（捨てると止まる）
     reading: Option<Task<()>>,
+    /// 開いたファイルの git の状態を待つ上限までの時間を数えている途中（捨てると止まる）
+    waiting: Option<Task<()>>,
 }
 
 impl GitStatus {
@@ -95,10 +97,32 @@ impl GitStatus {
 }
 
 impl DocumentView {
-    /// 開いているファイルの git の情報を読み直す（`git` は [`Host`](crate::host::Host) 越しに動かす）
+    /// 開いているファイルの git の情報を読み直す（`git` は [`Host`](crate::host::Host) 越しに動かす）。読み始めたことを
+    /// 付帯情報に渡す（開いてから初めてなら、設定の `files.read_only_tracked` で、届くまで編集を止める）
     pub(super) fn refresh_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let reading = self.document.path().map(|path| self.host.git_status(path));
+        if reading.is_some() {
+            self.send_document(DocumentEvent::GitReading, window, cx);
+        }
         self.git.refresh(reading, window, cx);
+    }
+
+    /// `wait` だけ待ってから、git の状態を待つ上限を過ぎたと付帯情報に渡す（[`DocumentEffect::WaitForGit`]。
+    /// 先に状態が届いていれば、付帯情報が捨てる）
+    ///
+    /// [`DocumentEffect::WaitForGit`]: zz_core::app::document::DocumentEffect::WaitForGit
+    pub(super) fn wait_for_git(
+        &mut self,
+        wait: std::time::Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.git.waiting = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.send_document(DocumentEvent::GitWaitOver, window, cx);
+            });
+        }));
     }
 
     /// git の表示（差分の一覧では出さない）

@@ -7,18 +7,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::Access;
+use zz_core::app::document::{Access, GIT_WAIT_LIMIT};
 use zz_core::config::AppConfig;
 use zz_core::git::{FileStatus, GitInfo, Head};
 
 use super::super::DocumentView;
-use super::{message, open_in, text, without_vim};
+use super::{message, open_in, text, text_cursor, without_vim};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys, summary};
 
 /// 開いたときの知らせ
 const OPENED: &str = "Opened read-only: the file is tracked by git";
+
+/// git の状態が届く前に編集しようとしたときの知らせ
+const CHECKING: &str = "Checking the git status";
 
 fn read_only_tracked(config: &mut AppConfig) {
     config.files.read_only_tracked = true;
@@ -30,6 +33,14 @@ fn open_file(
     file: Option<FileStatus>,
     configure: impl FnOnce(&mut AppConfig),
 ) -> (Entity<DocumentView>, &mut VisualTestContext) {
+    let host = host_with(file);
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// `/w/a.txt` を git の状態 `file`（`None` ならリポジトリの外）にして置いたホスト
+fn host_with(file: Option<FileStatus>) -> Arc<MemoryHost> {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     if let Some(file) = file {
         let info = GitInfo {
@@ -40,9 +51,22 @@ fn open_file(
         };
         host.set_git_status("/w/a.txt", Some(info));
     }
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", configure);
+    host
+}
+
+/// 設定を ON にして、管理されている `/w/a.txt` を、git の状態を届けずに開く
+fn open_waiting_for_git(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<MemoryHost>,
+    Entity<DocumentView>,
+    &mut VisualTestContext,
+) {
+    let host = host_with(Some(FileStatus::Unmodified));
+    host.hold_git_status();
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", read_only_tracked);
     cx.run_until_parked();
-    (view, cx)
+    (host, view, cx)
 }
 
 fn access(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Access {
@@ -105,4 +129,51 @@ fn typing_without_vim_is_blocked_in_a_tracked_file(cx: &mut TestAppContext) {
     keys(cx, "xyz<enter>");
     assert_eq!(text(&view, cx), "abc\n", "{}", summary(&view, cx));
     assert_eq!(access(&view, cx), Access::ReadOnly);
+}
+
+/// git の状態が届く前は、打った文字を捨てて「確かめている」と知らせる。カーソルは動く。届いて管理されていれば、
+/// 読み取り専用にして知らせる
+#[gpui_kit::test]
+fn edits_before_the_git_status_arrives_are_dropped(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_waiting_for_git(cx);
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "abc\n", "{}", summary(&view, cx));
+    assert_eq!(message(&view, cx), (CHECKING.to_string(), true));
+    keys(cx, "l");
+    assert_eq!(text_cursor(&view, cx), 1);
+    assert!(host.release_git_status() > 0);
+    cx.run_until_parked();
+    assert_eq!(access(&view, cx), Access::ReadOnly);
+    assert_eq!(message(&view, cx), (OPENED.to_string(), false));
+}
+
+/// 上限（2 秒）を過ぎても届かなければ編集できる。そのあとで管理されていると届いたら、打った文字は残したまま
+/// 読み取り専用にする
+#[gpui_kit::test]
+fn edits_go_through_after_the_git_wait_limit(cx: &mut TestAppContext) {
+    let (host, view, cx) = open_waiting_for_git(cx);
+    cx.executor().advance_clock(GIT_WAIT_LIMIT);
+    cx.run_until_parked();
+    keys(cx, "x");
+    assert_eq!(text(&view, cx), "bc\n", "{}", summary(&view, cx));
+    assert!(host.release_git_status() > 0);
+    cx.run_until_parked();
+    assert_eq!(access(&view, cx), Access::ReadOnly);
+    assert_eq!(text(&view, cx), "bc\n");
+    assert!(view.read_with(cx, |view, _| view.has_unsaved_changes()));
+}
+
+/// Vim を使わないときも、git の状態が届く前に打った文字は入らない
+#[gpui_kit::test]
+fn typing_without_vim_waits_for_the_git_status(cx: &mut TestAppContext) {
+    let host = host_with(Some(FileStatus::Unmodified));
+    host.hold_git_status();
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+        read_only_tracked(config);
+        without_vim(config);
+    });
+    cx.run_until_parked();
+    keys(cx, "xyz");
+    assert_eq!(text(&view, cx), "abc\n", "{}", summary(&view, cx));
+    assert_eq!(message(&view, cx), (CHECKING.to_string(), true));
 }

@@ -121,6 +121,9 @@ pub struct MemoryHost {
     held: Mutex<Option<Vec<Delivery>>>,
     /// git の情報（開いたパスごと）。置いていないファイルはリポジトリの外
     git_status: Mutex<HashMap<PathBuf, GitInfo>>,
+    /// git の情報を待たせているなら、渡すのを待っている結果（頼まれた順。[`MemoryHost::hold_git_status`]）。
+    /// `None` ならすぐ渡す
+    held_git_status: Mutex<Option<Vec<Delivery>>>,
     /// 最後のコミット（`HEAD`）に入っている中身（開いたパスごと）。置いていないファイルは `HEAD` にない
     git_head: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// ホームフォルダ（既定は決まっていない）
@@ -178,6 +181,39 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `value` を待つ Future。`held` で待たせていれば、`held` から渡すまで届かない
+fn deliver_later<T: Send + 'static>(
+    held: &Mutex<Option<Vec<Delivery>>>,
+    value: T,
+) -> HostFuture<T> {
+    let mut held = lock(held);
+    let Some(pending) = held.as_mut() else {
+        return Box::pin(std::future::ready(value));
+    };
+    let (sender, receiver) = smol::channel::bounded(1);
+    pending.push(Box::new(move || {
+        // 待っている側がもういなければ（タブを閉じた）捨てる
+        let _ = sender.try_send(value);
+    }));
+    Box::pin(async move {
+        match receiver.recv().await {
+            Ok(value) => value,
+            // 渡さないまま捨てた（テストが終わった）: 届かない
+            Err(_) => std::future::pending().await,
+        }
+    })
+}
+
+/// `held` で待たせていた結果を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
+fn deliver_held(held: &Mutex<Option<Vec<Delivery>>>) -> usize {
+    let pending = lock(held).as_mut().map_or_else(Vec::new, std::mem::take);
+    let count = pending.len();
+    for deliver in pending {
+        deliver();
+    }
+    count
 }
 
 /// `.` と `..` を字面の上で解く（`/w/sub/../a.txt` → `/w/a.txt`）
@@ -542,14 +578,7 @@ impl MemoryHost {
 
     /// 待たせていた裏の結果を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
     pub fn release_background(&self) -> usize {
-        let pending = lock(&self.held)
-            .as_mut()
-            .map_or_else(Vec::new, std::mem::take);
-        let count = pending.len();
-        for deliver in pending {
-            deliver();
-        }
-        count
+        deliver_held(&self.held)
     }
 
     /// 待たせていた裏の結果のうち、最後に頼まれたものだけを渡す（あとで頼んだものが先に届く順を作る）。渡したか
@@ -558,24 +587,20 @@ impl MemoryHost {
         last.map(|deliver| deliver()).is_some()
     }
 
+    /// git の情報を、[`Self::release_git_status`] まで渡さずに待たせる（git の状態が届く前の編集を確かめる）。
+    /// 渡す値は頼まれたときのもの
+    pub fn hold_git_status(&self) {
+        lock(&self.held_git_status).get_or_insert_with(Vec::new);
+    }
+
+    /// 待たせていた git の情報を、頼まれた順に渡す（そのあとに頼まれたものも、また待たせる）。渡した数を返す
+    pub fn release_git_status(&self) -> usize {
+        deliver_held(&self.held_git_status)
+    }
+
     /// 裏で読んだ結果 `value` を待つ Future（待たせていれば、[`Self::release_background`] で渡すまで届かない）
     fn in_background<T: Send + 'static>(&self, value: T) -> HostFuture<T> {
-        let mut held = lock(&self.held);
-        let Some(pending) = held.as_mut() else {
-            return Box::pin(std::future::ready(value));
-        };
-        let (sender, receiver) = smol::channel::bounded(1);
-        pending.push(Box::new(move || {
-            // 待っている側がもういなければ（タブを閉じた）捨てる
-            let _ = sender.try_send(value);
-        }));
-        Box::pin(async move {
-            match receiver.recv().await {
-                Ok(value) => value,
-                // 渡さないまま捨てた（テストが終わった）: 届かない
-                Err(_) => std::future::pending().await,
-            }
-        })
+        deliver_later(&self.held, value)
     }
 
     /// そのファイルのディスクの印を取った回数
@@ -1005,10 +1030,11 @@ impl Host for MemoryHost {
         self.pending(command.to_string(), input)
     }
 
-    /// 置いた情報をすぐ返す（本物と同じく、待つのは画面のスレッドで）
+    /// 置いた情報を返す（本物と同じく、待つのは画面のスレッドで）。待たせていれば、渡すまで届かない
+    /// （[`MemoryHost::hold_git_status`]）
     fn git_status(&self, path: &Path) -> HostFuture<Option<GitInfo>> {
         let info = lock(&self.git_status).get(path).cloned();
-        Box::pin(std::future::ready(info))
+        deliver_later(&self.held_git_status, info)
     }
 
     fn git_head_contents(&self, path: &Path) -> HostFuture<Result<Vec<u8>, String>> {

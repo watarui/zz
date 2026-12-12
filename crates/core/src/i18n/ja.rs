@@ -533,6 +533,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Characters type over the text; these keys bring back the original",
         "打った文字で上書きする。これらのキーで元の文字に戻す",
     ),
+    ("Checking the git status", "git の状態を確かめています"),
     (
         "Checks the selected tab when the window gets the focus back or the command palette (also the `:` line) closes, and any other tab when you select it. A tab without unsaved changes is read again, keeping the cursor line and column, and the status bar says so. A tab with unsaved changes is not read: the status bar shows the notice of a blocked save, once for each change. There is no `:checktime` (`:e!` reads the file again)",
         "ウインドウにフォーカスが戻ったとき・コマンドパレット（`:` の行も）を閉じたときに選んでいるタブを、ほかのタブは選んだときに確かめる。保存していない変更がないタブは、カーソルの行と列を保って読み直し、ステータスバーで知らせる。保存していない変更があるタブは読み直さず、保存を止めたときと同じ知らせを、書き換えごとに 1 度だけ出す。`:checktime` はない（`:e!` で読み直す）",
