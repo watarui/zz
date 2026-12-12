@@ -855,6 +855,26 @@ fields = [
         }
     }
 
+    /// 表のエンジンの言語は、どの区切り文字でも、エディタコンポーネントに渡す名前（[`editor_language`]）から
+    /// 元の区切り文字に戻る（[`delimiter_for`]）
+    #[test]
+    fn table_languages_round_trip_through_the_editor_language_name() {
+        let languages = Languages::builtin();
+        for delimiter in Delimiter::ALL {
+            let language = languages
+                .all()
+                .iter()
+                .find(|language| matches!(language.engine(), Engine::Table(found) if *found == delimiter))
+                .expect("a built-in table language for each delimiter");
+            assert_eq!(
+                delimiter_for(&editor_language(language)),
+                Some(delimiter),
+                "{}",
+                language.name()
+            );
+        }
+    }
+
     /// 項目の色は背景だけに塗る（文字の色・太さなどは本文のまま）。色は項目の色の種類ごとに決めたもの。色付けを
     /// 切ったタブ（`tinted` が偽）は背景を塗らない
     #[test]
