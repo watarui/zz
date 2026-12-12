@@ -144,6 +144,13 @@ impl SaveForce {
             Self::Forced => Overwrite::Forced,
         }
     }
+
+    /// 読んだあとにほかで書き換えられていたら止めるか。止めないなら、書くかどうかの判定にディスクの今の印は要らない
+    /// （押し切ったかをログに書くときだけ要る）
+    #[must_use]
+    pub const fn stops_for_other_changes(self) -> bool {
+        matches!(self, Self::Guarded)
+    }
 }
 
 /// 自分のファイルに保存するか（[`super::Document::judge_save`]）

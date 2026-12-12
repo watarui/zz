@@ -189,11 +189,15 @@ impl DocumentView {
     ///
     /// 印は画面のスレッドで取る（タブに戻ったときの確かめと違い、裏に回さない）: 書く直前の印と比べないと、その間の
     /// ほかの書き換えを黙って上書きする。タブに戻ったときに裏で取り始めた印は待たず、ここで取り直す。固定長のレコードの
-    /// 形を尋ねたときは、答えを待つ間があくので、書く前にもう 1 度取る（[`Self::judge_then_write`]）
+    /// 形を尋ねたときは、答えを待つ間があくので、書く前にもう 1 度取る（[`Self::judge_then_write`]）。
+    /// 押し切る保存では、印は押し切ったかを debug のログに書くためだけに要るので、ログが debug でなければ取らない
+    /// （印がないので、押し切ったと判定されることがあるが、書くことに変わりはなく、ログにも書かれない）
     fn judge_save_now(&self, force: SaveForce) -> (SaveVerdict, Option<DiskStamp>) {
+        let needs_stamp = force.stops_for_other_changes() || log::log_enabled!(log::Level::Debug);
         let now = self
             .document
             .path()
+            .filter(|_| needs_stamp)
             .and_then(|path| self.host.disk_stamp(path));
         (self.document.judge_save(force, now), now)
     }

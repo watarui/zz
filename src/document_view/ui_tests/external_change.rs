@@ -252,30 +252,41 @@ fn save_overwriting(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 押し切る保存（`:w!`・パレットの「保存（ほかの変更を上書き）」）も、ふつうの保存（`:w`）と同じ回数だけ
-/// ディスクの印を取る（押し切ったかをログに書くために、取り直さない）
+/// 押し切る保存（`:w!`・パレットの「保存（ほかの変更を上書き）」）は、書く前にディスクの印を取らない。ほかの変更が
+/// あっても書くので、書く前の印は押し切ったかを debug のログに書くためだけに要る（ログが debug でなければ要らない）。
+/// 書いたあとの印（次の保存で比べるもの）だけを取る
 #[gpui_kit::test]
-fn forced_saves_read_the_disk_as_often_as_a_plain_save(cx: &mut TestAppContext) {
+fn forced_saves_read_the_disk_only_after_writing(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     let path = Path::new("/w/a.txt");
-    let before = host.stamps(path);
-    keys(cx, "x:w<enter>");
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
-    let plain = host.stamps(path) - before;
 
     host.write_file("/w/a.txt", "from vim\n");
     let before = host.stamps(path);
     keys(cx, "x:w!<enter>");
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
-    assert_eq!(host.stamps(path) - before, plain, ":w!");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"bc\n".to_vec()));
+    assert_eq!(host.stamps(path) - before, 1, ":w!");
 
     host.write_file("/w/a.txt", "from vim\n");
     let before = host.stamps(path);
     keys(cx, "x");
     save_overwriting(&view, cx);
-    assert_eq!(host.bytes("/w/a.txt"), Some(b"\n".to_vec()));
-    assert_eq!(host.stamps(path) - before, plain, "saving overwriting");
+    assert_eq!(host.bytes("/w/a.txt"), Some(b"c\n".to_vec()));
+    assert_eq!(host.stamps(path) - before, 1, "saving overwriting");
+}
+
+/// ログが debug なら、押し切る保存も書く前にディスクの印を取り、ほかの変更を押し切ったことをログに書く
+#[gpui_kit::test]
+fn a_forced_save_logs_overwriting_other_changes_at_debug(cx: &mut TestAppContext) {
+    let (host, _view, cx) = edited_then_changed_elsewhere(cx);
+    let lines = capture_log(|| keys(cx, ":w!<enter>"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "external_change.overwritten"),
+        "{lines:#?}"
+    );
+    assert_ne!(host.bytes("/w/a.txt").as_deref(), Some(ELSEWHERE));
 }
 
 /// 止めた保存も、ディスクの印は 1 度だけ取る（ログに書く今の印は、判定に使ったもの）

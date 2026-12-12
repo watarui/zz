@@ -417,7 +417,11 @@ impl TabSlot {
                 .document()
                 .map_or(SaveVerdict::Write, |view| view.read(cx).judge_save(force)),
             Self::Deferred(deferred) => {
-                let now = deferred.path().and_then(|path| host.disk_stamp(path));
+                // `:wa!` は、ほかで書き換えられていても書くので、ディスクの印を取らない
+                let now = deferred
+                    .path()
+                    .filter(|_| force.stops_for_other_changes())
+                    .and_then(|path| host.disk_stamp(path));
                 document(&deferred.session_tab).judge_save(force, now)
             }
         }
