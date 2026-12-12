@@ -1,0 +1,56 @@
+# 検索バーの一致のスクロールバーの溝のマーク（cargo xtask shot find-bar-ruler）。200 行のファイルの 30・120・180 行目に
+# needle を置き、120 行目の行末に文字を足してから、検索バーで needle を探す。120 行目と 180 行目は見えている所の外。
+# 溝の真ん中の 3 分の 1 に一致のマーク、左の 3 分の 1 に変更箇所のマークが出て、120 行目では横に並ぶ。バーを閉じると
+# 一致のマークだけが消える
+about = "検索バーで needle を探すと、スクロールバーの溝の真ん中の 3 分の 1 に、本文の一致の塗りと同じ薄い warning の色のマークが 3 つ出る（上から 1.5 割・6 割・9 割ほどの所。30 行目のものはつまみの下）。溝の左の 3 分の 1 には、6 割ほどの所に 120 行目を変えた warning の色の変更箇所のマークが出て、一致のマークと横に並び、重ならない。Esc でバーを閉じると、一致のマークは消え、変更箇所のマークは残る"
+size = [480, 480]
+open = ["long.txt"]
+config = '''
+[log]
+level = "debug"
+
+[theme]
+# preset は書かない（書くと、パレットで選んだテーマより設定ファイルの値が勝つ）。zz の明るいほうで始める
+appearance = "light"
+'''
+
+[[file]]
+name = "long.txt"
+lines = 200
+line.30 = "line 30: needle"
+line.120 = "line 120: needle"
+line.180 = "line 180: needle"
+
+# 開いたときは保存済みの中身と同じなので、変更箇所のマークはない
+[[step]]
+wait_log = "change_marks.computed marks=0"
+
+[[step]]
+keys = "120GA!<Esc>gg"
+
+[[step]]
+wait_log = "change_marks.computed marks=1"
+
+[[step]]
+keys = "<Space>/"
+
+[[step]]
+wait_log = "find_bar.opened focus=search"
+
+[[step]]
+keys = "needle"
+
+[[step]]
+wait_log = "find_bar.ruler marks=3"
+
+[[step]]
+shot = "open"
+
+[[step]]
+keys = "<Esc>"
+
+[[step]]
+wait_log = "find_bar.closed"
+
+[[step]]
+shot = "closed"

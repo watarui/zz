@@ -96,7 +96,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::{
-    Theme,
+    ActiveTheme as _, Theme,
     input::{EditorState, InputEditsEvent, InputEvent},
     v_flex,
 };
@@ -414,6 +414,7 @@ impl DocumentView {
             this.sync_preview(window, cx);
             this.change_marks.sync_colors(&this.document, cx);
             this.records.sync_colors(cx);
+            this.sync_find_ruler(cx);
         });
         let focus = FocusState::new(cx);
         let focus_lost = Self::stop_jumping_on_focus_out(&focus.holder, window, cx);
@@ -650,6 +651,23 @@ impl DocumentView {
         if let Some(pane) = self.body.table() {
             pane.update(cx, |pane, cx| pane.label_inputs(label, window, cx));
         }
+    }
+}
+
+/// ルーラー（スクロールバーの溝）の検索バーの一致のマーク
+impl DocumentView {
+    /// 検索バーの一致を、ルーラーのマークにそろえる（色は本文の一致の塗りと同じ）。プレビューの一致は描いた文字の
+    /// 位置で、テキストの位置ではないので出さず、閉じたときに放すだけ（隠したエディタのマークは、テキストに戻って
+    /// 数え直したときに出し直す）
+    fn sync_find_ruler(&mut self, cx: &mut App) {
+        if self.shows_preview() {
+            if !self.find.is_open() {
+                self.find.release_ruler(cx);
+            }
+            return;
+        }
+        let color = cx.theme().warning.opacity(match_marks::FOUND_ALPHA);
+        self.find.sync_ruler(&self.editor, color, cx);
     }
 }
 

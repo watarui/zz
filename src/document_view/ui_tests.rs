@@ -22,6 +22,7 @@ mod external_change;
 mod field_edit;
 mod find_bar;
 mod find_bar_tab;
+mod find_ruler;
 mod git_menu;
 mod insert_mode;
 mod invisibles;

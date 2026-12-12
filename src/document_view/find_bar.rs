@@ -17,6 +17,11 @@
 //! 頼み直したら前の数えは捨てる。大きいテキストでは少し待ってから数え始める（打っている間は数えない）。
 //! 数えるのは上限（[`COUNT_LIMIT`]）までで、それより多ければ `20000+` と出す。
 //!
+//! 数えた一致は、スクロールバーの溝（ルーラー。overview ruler）の真ん中の 3 分の 1（レーン `Center`）にも、
+//! 本文の一致の塗りと同じ色のマークとして出す（[`FindBarView::sync_ruler`]。描くのは gpui-kit）。出すのは、数えた
+//! 上限までの一致だけ。数え直しを待っている間は、前のマーク（上流が編集に追従させたもの）のまま。バーを閉じたら
+//! 放す。プレビューの一致（描いた文字の位置）は出さない。
+//!
 //! 開いた・閉じた・一致を選んだ・すべて置換した・ボタンを押した（断らなかったか断ったか）は、`find_bar.` で始まる debug の
 //! ログに 1 行ずつ書く（画面のない動作確認がログで確かめる）。書くのは件数・行と列・欄やボタンの名前だけで、
 //! 検索語・置換文字列・テキストの中身は書かない。打つたびに検索語が変わって一致を選び直すときは書かない。
@@ -28,7 +33,9 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::input::RopeExt as _;
+use gpui_kit::base::input::{
+    OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, RopeExt as _,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -37,8 +44,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement, Pixels, Styled, Subscription, Task, TestSupportExt as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement, Pixels, Styled, Subscription, Task, TestSupportExt as _,
+    Window, div, px,
 };
 use zz_core::app::document::{LARGE_TEXT_BYTES, Verdict};
 use zz_core::app::find::{
@@ -99,6 +107,15 @@ pub(super) struct FindBarView {
     replacement: Entity<InputState>,
     /// 裏で一致を数えている仕事（持ち替える・捨てると、前の仕事はやめる）
     counting: Option<Task<()>>,
+    /// ルーラーに出している一致のマーク（出していなければ `None`）
+    ruler: Option<MatchRuler>,
+}
+
+/// ルーラー（スクロールバーの溝）に出している一致のマーク
+struct MatchRuler {
+    marks: OverviewRulerDecorationCollection,
+    /// 出したときの色（配色が変わったら出し直す）
+    color: Hsla,
 }
 
 impl FindBarView {
@@ -165,6 +182,7 @@ impl FindBarView {
             pattern,
             replacement,
             counting: None,
+            ruler: None,
         };
         bar.label_inputs(t, window, cx);
         (bar, subscriptions)
@@ -265,6 +283,66 @@ impl FindBarView {
                 (&[][..], None)
             }
         })
+    }
+
+    /// ルーラーの一致のマークを、今の状態にそろえる（`color` は本文の一致の塗りの色）。閉じていれば放す。開いていて、
+    /// 今の検索語とテキストで数えた一覧があれば、それを出す（今のマークと範囲も色も同じなら出し直さない。上流が
+    /// テキストを入れ替えてマークを空にしたときも、範囲が違うので出し直す）。数え直しを待っている間は触らない
+    pub(super) fn sync_ruler(&mut self, editor: &Entity<EditorState>, color: Hsla, cx: &mut App) {
+        if !self.is_open() {
+            self.release_ruler(cx);
+            return;
+        }
+        if !self.machine.is_counted() {
+            return;
+        }
+        let matches = self.machine.matches();
+        if let Some(ruler) = &self.ruler
+            && ruler.color == color
+            && ruler.marks.get_ranges(cx) == matches
+        {
+            return;
+        }
+        let marks = matches
+            .iter()
+            .map(|range| {
+                // 色を渡さないと本文の文字の色になる
+                OverviewRulerDecoration::new(range.clone())
+                    .with_lane(OverviewRulerLane::Center)
+                    .with_color(color)
+            })
+            .collect();
+        let count = matches.len();
+        if let Some(ruler) = &mut self.ruler {
+            ruler.marks.set(marks, cx);
+            ruler.color = color;
+        } else {
+            let marks = editor.update(cx, |state, cx| {
+                state.create_overview_ruler_decorations_collection(marks, cx)
+            });
+            self.ruler = Some(MatchRuler { marks, color });
+        }
+        log::debug!("find_bar.ruler marks={count}");
+    }
+
+    /// ルーラーの一致のマークを放す（放さないと、collection を捨ててもマークが残る）
+    pub(super) fn release_ruler(&mut self, cx: &mut App) {
+        if let Some(ruler) = self.ruler.take() {
+            ruler.marks.dispose(cx);
+        }
+    }
+
+    /// ルーラーの一致のマークの collection の写し（放したあとも上流にマークが残っていないかを読むため。テストで
+    /// 確かめる）
+    #[cfg(test)]
+    pub(super) fn ruler(&self) -> Option<OverviewRulerDecorationCollection> {
+        self.ruler.as_ref().map(|ruler| ruler.marks.clone())
+    }
+
+    /// ルーラーの一致のマークの色（テストで確かめる）
+    #[cfg(test)]
+    pub(super) fn ruler_color(&self) -> Option<Hsla> {
+        self.ruler.as_ref().map(|ruler| ruler.color)
     }
 
     /// 状態機械（テストで確かめる）
@@ -524,7 +602,9 @@ impl DocumentView {
     ) -> Verdict {
         // プレビューでは描いた文字を探す（`preview/find_bar.rs`）
         if self.shows_preview() {
-            return self.run_find_in_preview(event, window, cx);
+            let verdict = self.run_find_in_preview(event, window, cx);
+            self.sync_find_ruler(cx);
+            return verdict;
         }
         let _span = crate::instrument::span("find.handle");
         let text = (&self.text_copy, self.document.generation());
@@ -628,6 +708,7 @@ impl DocumentView {
         if state != state_before {
             self.fit_after_next_layout(cx);
         }
+        self.sync_find_ruler(cx);
         cx.notify();
         verdict
     }
