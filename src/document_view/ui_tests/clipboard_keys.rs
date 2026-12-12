@@ -8,7 +8,7 @@ use gpui_kit::base::input::Copy;
 use gpui_kit::{ClipboardItem, TestAppContext};
 use zz_core::vim::ModeKind;
 
-use super::{clipboard, keys, mode, open, open_with_host, press, text, without_vim};
+use super::{clipboard, keys, message, mode, open, open_with_host, press, text, without_vim};
 use crate::test_support::{act, capture_log, clipboard_key, summary};
 
 #[gpui_kit::test]
@@ -90,7 +90,7 @@ fn copied_visual_selection_is_put_even_if_the_clipboard_lags(cx: &mut TestAppCon
 }
 
 /// `:` のコマンドラインを開いたまま、このタブでコピーした（右クリックの Copy。次のキーの前に読む印だけを立てる）
-/// あとでも、確定した `:norm p` はコピーしたものを貼る（`:norm` のキーは Vim にキーとして渡すので、その前に読む）
+/// あとでも、確定した `:norm p` はコピーしたものを貼る
 #[gpui_kit::test]
 fn norm_put_submitted_on_the_command_line_reads_the_clipboard_first(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
@@ -99,6 +99,19 @@ fn norm_put_submitted_on_the_command_line_reads_the_clipboard_first(cx: &mut Tes
     cx.update(|_, cx| view.update(cx, |view, _| view.vim.clipboard_unread = true));
     keys(cx, "<enter>");
     assert_eq!(text(&view, cx), "anewbc\n", "{}", summary(&view, cx));
+}
+
+/// `:` のコマンドラインを開いたまま、このタブでコピーしたあとでも、確定した `:reg` はコピーしたものを見せる
+/// （確定したコマンドを渡す前に、まだ読んでいないクリップボードを読む）
+#[gpui_kit::test]
+fn registers_submitted_on_the_command_line_read_the_clipboard_first(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "abc\n", |_| {});
+    keys(cx, "yy:reg");
+    cx.write_to_clipboard(ClipboardItem::new_string("new".to_string()));
+    cx.update(|_, cx| view.update(cx, |view, _| view.vim.clipboard_unread = true));
+    keys(cx, "<enter>");
+    let (shown, _) = message(&view, cx);
+    assert!(shown.contains("new"), "{shown}");
 }
 
 /// Visual でキーで切り取ったものも、Vim の `P` で貼れる

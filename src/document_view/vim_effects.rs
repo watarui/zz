@@ -292,14 +292,17 @@ impl DocumentView {
     }
 
     /// Vim に起きたことを渡し、返った依頼を当てる。Vim が受け取らなかったら false。
-    /// このタブでコピーしたあと読んでいないクリップボードは、キーを渡す前に読む（`p` が写したものを貼るように）
+    /// このタブでコピーしたあと読んでいないクリップボードは、キーと確定したコマンドラインを渡す前に読む（`p` や
+    /// `:reg` が写したものを使うように）
     pub(super) fn send_to_vim(
         &mut self,
         event: Event<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if matches!(event, Event::Key(_)) && self.vim.clipboard_unread {
+        if matches!(event, Event::Key(_) | Event::CommandLineSubmitted(_))
+            && self.vim.clipboard_unread
+        {
             self.read_clipboard(window, cx);
         }
         // 読み取り専用・プレビューなら、止めたときに戻せるように操作の前の Vim を取っておく
