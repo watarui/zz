@@ -67,7 +67,7 @@ window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button descript
 window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
 window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
-window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-3 @223,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-4 @223,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @12,37 1232x24 focused=true
@@ -111,8 +111,8 @@ window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button descript
 window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
 window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
-window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-4 @332,7 20x20 role=Button focused=false
-window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-3 @435,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-5 @332,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @435,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.diff-reverse @101,37 20x20 role=Button description="The left side is the original. Click to swap sides" focused=false
@@ -136,8 +136,8 @@ window-backdrop.root.title-bar.bar.tabs-right @1224,6 20x20 role=Button descript
 window-backdrop.root.title-bar.bar.new-tab @1246,6 20x20 role=Button description="New Tab" focused=false
 window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button description="Menu" focused=false
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @120,7 20x20 role=Button focused=false
-window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-4 @332,7 20x20 role=Button focused=false
-window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-3 @435,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-5 @332,7 20x20 role=Button focused=false
+window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @435,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.input-#1 @0,39 1280x733 focused=false
