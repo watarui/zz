@@ -177,26 +177,20 @@ pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
     }
 }
 
-/// 全部見えている段 `rows` の行と、行ごとの段の数（差分の空きの段は、その段を置いた行に数える）。一番上の段の
-/// 1 つ上の段（上の端で欠けた段か、隠れた段）が同じ行なら、その行の頭は見えていない
+/// 全部見えている段 `rows` の行と、行ごとの段の数（差分の空きの段は、その段を置いた行に数える。畳んで隠れた行は
+/// 段がないので入らず、見えている段の数だけ回す）。一番上の段の 1 つ上の段（上の端で欠けた段か、隠れた段）が
+/// 同じ行なら、その行の頭は見えていない
 fn visible_lines(state: &EditorState, rows: Range<usize>) -> Option<VisibleLines> {
     let map = state.display_map();
     let first = map.display_row_to_buffer_line(rows.start);
-    let last = map
-        .display_row_to_buffer_line(rows.end.saturating_sub(1))
-        .max(first);
-    let mut counts = vec![0; last - first + 1];
-    for row in rows.clone() {
-        let line = map.display_row_to_buffer_line(row);
-        if let Some(count) = line.checked_sub(first).and_then(|at| counts.get_mut(at)) {
-            *count += 1;
-        }
-    }
     let head_hidden = rows
         .start
         .checked_sub(1)
         .is_some_and(|above| map.display_row_to_buffer_line(above) == first);
-    VisibleLines::new(first, counts, head_hidden)
+    VisibleLines::from_rows(
+        rows.map(|row| map.display_row_to_buffer_line(row)),
+        head_hidden,
+    )
 }
 
 /// 2 文字で跳ぶの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に

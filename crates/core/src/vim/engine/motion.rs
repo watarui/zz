@@ -93,32 +93,34 @@ impl ScreenLine {
 /// `H` `M` `L` の行き先（`line`）を、見えている行（`visible`）の上下に `margin` 段を残す内側へ寄せる
 /// （Neovim の 'scrolloff' の `cursor_correct`）。余白は、エディタと同じく段（折り返したあとの画面の行）で数える。
 /// 見えている一番上がテキストの頭（1 行目の頭）なら上には残さず、最後の行（`last_line`）が見えていれば下には
-/// 残さない。頭が上の端より上に隠れた一番上の行は、上の余白に数えるだけで、行き先にしない。
+/// 残さない。頭が上の端より上に隠れた一番上の行は、上の余白に数えるだけで、行き先にしない。畳んで隠れた行（段の
+/// ない行）も行き先にせず、その上の段のある行（畳んだ所の頭の行）へ寄せる。
 ///
 /// 行の切れ目で上下に余白を残せる行があれば、その内側へ（Neovim と同じ行）。見えている段が足りなければ、下と上から
 /// 1 行ずつ交互に削って残った所へ寄せる（Neovim と同じ順）。ただし、折り返した長い行が余白にかかって行の切れ目では
 /// 残せないときは、頭の段の上下に余白が残る行へ寄せる（エディタはカーソルの段から余白を数えるので、行の終わりが
 /// 下の余白にかかってもスクロールしない）。
 ///
+/// 回すのは段のある行だけ（見えている段の数まで）。
 /// total function: 見えている行がテキストの外でも、`margin` が見えている段より多くても行番号を返す。
 fn keep_margin(line: usize, visible: &VisibleLines, last_line: usize, margin: usize) -> usize {
+    let shown = visible.shown();
     let lines = visible.lines();
     let (first, last) = (*lines.start(), *lines.end());
-    let rows = |line: usize| {
-        line.checked_sub(first)
-            .and_then(|index| visible.rows().get(index))
-            .copied()
-            .unwrap_or(0)
-    };
-    // 行き先にできる行（テキストの中にあり、頭が見えている）
-    let (low_end, high_end) = (
-        first + usize::from(visible.head_hidden()),
-        last.min(last_line),
-    );
-    if low_end > high_end {
-        let top = first.min(last_line);
-        return line.clamp(top, high_end.max(top));
+    let rows = |at: usize| shown.get(at).map_or(0, |&(_, rows)| rows);
+    // 行き先にできる行（テキストの中にあり、頭が見えている）の番号の範囲（`shown` の何番目か）
+    let in_text = shown
+        .iter()
+        .take_while(|&&(shown_line, _)| shown_line <= last_line)
+        .count();
+    let low_end = usize::from(visible.head_hidden());
+    if in_text <= low_end {
+        // テキストの後ろだけか、頭の隠れた行だけが見えている
+        return shown
+            .first()
+            .map_or(last_line, |&(shown_line, _)| shown_line.min(last_line));
     }
+    let high_end = in_text - 1;
     let above_wanted = if first == 0 && !visible.head_hidden() {
         0
     } else {
@@ -127,12 +129,8 @@ fn keep_margin(line: usize, visible: &VisibleLines, last_line: usize, margin: us
     let below_wanted = if last >= last_line { 0 } else { margin };
     let (mut low, mut high) = (low_end, high_end);
     // 頭の隠れた一番上の行の段は上の余白に、テキストの後ろの段は下の余白に数える
-    let mut above = if visible.head_hidden() {
-        rows(first)
-    } else {
-        0
-    };
-    let mut below: usize = (high_end + 1..=last).map(rows).sum();
+    let mut above = if visible.head_hidden() { rows(0) } else { 0 };
+    let mut below: usize = (in_text..shown.len()).map(rows).sum();
     while (above < above_wanted || below < below_wanted) && low < high {
         if below < below_wanted && (below <= above || above >= above_wanted) {
             below += rows(high);
@@ -142,26 +140,38 @@ fn keep_margin(line: usize, visible: &VisibleLines, last_line: usize, margin: us
             low += 1;
         }
     }
+    // `low`〜`high` 番目の行のうち、行き先に近い行（行き先が畳んで隠れた行なら、その上の段のある行）
+    let nearest = |low: usize, high: usize| {
+        let at = (low..=high)
+            .rev()
+            .find(|&at| {
+                shown
+                    .get(at)
+                    .is_some_and(|&(shown_line, _)| shown_line <= line)
+            })
+            .unwrap_or(low);
+        shown.get(at).map_or(line, |&(shown_line, _)| shown_line)
+    };
     if above >= above_wanted && below >= below_wanted {
-        return line.clamp(low, high);
+        return nearest(low, high);
     }
     // 頭の段（見えている段の一番上から数える）の上下に余白が残る行
-    let total: usize = visible.rows().iter().sum();
+    let total: usize = shown.iter().map(|&(_, rows)| rows).sum();
     if above_wanted + below_wanted < total {
         let room = above_wanted..=total - 1 - below_wanted;
         let mut head = 0;
         let mut fitting = None::<(usize, usize)>;
-        for candidate in first..=high_end {
-            if candidate >= low_end && room.contains(&head) {
-                fitting = Some(fitting.map_or((candidate, candidate), |(top, _)| (top, candidate)));
+        for at in 0..=high_end {
+            if at >= low_end && room.contains(&head) {
+                fitting = Some(fitting.map_or((at, at), |(top, _)| (top, at)));
             }
-            head += rows(candidate);
+            head += rows(at);
         }
         if let Some((top, bottom)) = fitting {
-            return line.clamp(top, bottom);
+            return nearest(top, bottom);
         }
     }
-    line.clamp(low, high)
+    nearest(low, high)
 }
 
 /// `Ctrl-D` `Ctrl-U`（`half`）と `Ctrl-F` `Ctrl-B` で動かす行数。`page` は 1 画面の行数。
@@ -1009,9 +1019,45 @@ mod tests {
         assert_eq!(keep_margin(14, &VisibleLines::uniform(10..=14), 99, 3), 12);
     }
 
-    /// `first` 行から、行ごとに `rows` 段ずつ見える
+    /// `first` 行から、行ごとに `rows` 段ずつ見える（0 段の行は畳んで隠れた行。`head_hidden` は、段のある一番上の
+    /// 行の頭が隠れているか）
     fn shown(first: usize, rows: &[usize], head_hidden: bool) -> VisibleLines {
-        VisibleLines::new(first, rows.to_vec(), head_hidden).expect("rows are given")
+        let lines = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &count)| std::iter::repeat_n(first + index, count));
+        VisibleLines::from_rows(lines, head_hidden).expect("some line has rows")
+    }
+
+    /// 段のある行だけを持つ（畳んで隠れた行は持たない）
+    #[test]
+    fn visible_lines_hold_only_the_lines_with_rows() {
+        let visible = VisibleLines::from_rows([5, 5, 6, 1_000_000, 1_000_001, 1_000_001], false)
+            .expect("rows are given");
+        assert_eq!(
+            visible.shown(),
+            [(5, 2), (6, 1), (1_000_000, 1), (1_000_001, 2)]
+        );
+        assert_eq!(visible.lines(), 5..=1_000_001);
+        assert_eq!(VisibleLines::from_rows([], false), None);
+    }
+
+    /// 畳んで隠れた行へは動かない。畳んだ所は頭の行の 1 段だけを余白に数え、行き先が畳んだ所の中なら頭の行へ寄せる
+    #[test]
+    fn screen_lines_skip_the_folded_lines() {
+        // `first` 行目から 100 行目、100 行目を頭に 2100 行目まで畳んだ所、2101 行目から `last` 行目までが
+        // 1 段ずつ見える
+        let folded = |first: usize, last: usize| {
+            VisibleLines::from_rows((first..=100).chain(2101..=last), false)
+                .expect("rows are given")
+        };
+        // `H`: 上の余白の 3 段は 98・99・100 行目。畳んだ中の 101 行目ではなく、そのあとの 2101 行目
+        assert_eq!(keep_margin(98, &folded(98, 2120), 9999, 3), 2101);
+        // `L`: 下の余白の 3 段は 100・2101・2102 行目。畳んだ中の 2100 行目ではなく、その前の 99 行目
+        assert_eq!(keep_margin(2102, &folded(80, 2102), 9999, 3), 99);
+        // 行き先が畳んだ所の中なら、その頭の行（頭の行が余白にかかれば、余白の内側の一番上の行）
+        assert_eq!(keep_margin(500, &folded(90, 2120), 9999, 3), 100);
+        assert_eq!(keep_margin(500, &folded(98, 2120), 9999, 3), 2101);
     }
 
     #[test]
@@ -1083,9 +1129,9 @@ mod tests {
             }
         }
 
-        /// 寄せた行き先も、見えている行（テキストの中にある分）から出ない
+        /// 寄せた行き先は、見えている段のある行（テキストの中にある分）のどれか
         #[test]
-        fn keeping_the_margin_stays_within_the_visible_lines(
+        fn keeping_the_margin_lands_on_a_line_with_rows(
             start in 0usize..200,
             rows in prop::collection::vec(0usize..12, 1..60),
             head_hidden: bool,
@@ -1093,32 +1139,49 @@ mod tests {
             line in 0usize..300,
             margin in 0usize..20,
         ) {
+            prop_assume!(rows.iter().any(|&count| count > 0));
             let visible = shown(start, &rows, head_hidden);
-            let top = start.min(last_line);
-            let bottom = (start + rows.len() - 1).min(last_line);
             let kept = keep_margin(line, &visible, last_line, margin);
-            prop_assert!((top..=bottom).contains(&kept), "{line} → {kept}");
+            // 段のある行（畳んで隠れた行には動かない）。テキストより後ろの行だけが見えていれば最後の行
+            let in_text: Vec<usize> = visible
+                .shown()
+                .iter()
+                .map(|&(shown_line, _)| shown_line)
+                .filter(|&shown_line| shown_line <= last_line)
+                .collect();
+            if in_text.is_empty() {
+                prop_assert_eq!(kept, last_line, "{} → {}", line, kept);
+            } else {
+                prop_assert!(in_text.contains(&kept), "{line} → {kept}");
+            }
         }
 
         /// 頭の段（見えている段の一番上から数える）の上下に余白が残る行があれば、行き先の頭の段の上下にも残る
-        /// （エディタが余白を空けるためにスクロールしない）
+        /// （エディタが余白を空けるためにスクロールしない）。畳んで隠れた行（0 段）には動かない
         #[test]
         fn keeping_the_margin_leaves_the_margin_when_some_line_can(
             start in 1usize..200,
-            rows in prop::collection::vec(1usize..12, 1..60),
+            rows in prop::collection::vec(0usize..12, 1..60),
             head_hidden: bool,
             line in 0usize..300,
             margin in 0usize..5,
         ) {
-            let visible = shown(start, &rows, head_hidden);
             let total: usize = rows.iter().sum();
             prop_assume!(2 * margin < total);
+            let visible = shown(start, &rows, head_hidden);
             let head = |target: usize| rows[..target - start].iter().sum::<usize>();
             let room = margin..=total - 1 - margin;
-            let landable = start + usize::from(head_hidden)..start + rows.len();
-            prop_assume!(landable.clone().any(|candidate| room.contains(&head(candidate))));
+            // 行き先にできる行: 段があり、頭の隠れた一番上の行でない
+            let top = *visible.lines().start();
+            let landable = |target: usize| {
+                (start..start + rows.len()).contains(&target)
+                    && rows[target - start] > 0
+                    && !(head_hidden && target == top)
+            };
+            prop_assume!((start..start + rows.len())
+                .any(|candidate| landable(candidate) && room.contains(&head(candidate))));
             let kept = keep_margin(line, &visible, 999, margin);
-            prop_assert!(landable.contains(&kept), "{line} → {kept}");
+            prop_assert!(landable(kept), "{line} → {kept}");
             prop_assert!(room.contains(&head(kept)), "{line} → {kept}（頭は {} 段目）", head(kept));
         }
 

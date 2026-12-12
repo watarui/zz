@@ -302,6 +302,52 @@ fn h_does_not_scroll_back_to_the_head_of_a_long_first_line(cx: &mut TestAppConte
     assert_eq!(room(&view, cx).row, first.end, "2 行目の頭にない");
 }
 
+/// カーソルのある行（0 始まり）
+fn cursor_line(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| {
+        use gpui_kit::base::input::RopeExt as _;
+        let state = view.editor.read(cx);
+        state.text().offset_to_point(state.cursor()).row
+    })
+}
+
+/// 大きく畳んだ所が画面の端の近くにあっても、`H` `L` は畳んで隠れた行へ動かず、スクロールしない（畳んだ所は
+/// 頭の行の 1 段だけを余白に数える）
+#[gpui_kit::test]
+fn h_and_l_skip_a_folded_range(cx: &mut TestAppContext) {
+    // 0〜99 行目、100 行目の関数の中身（101〜400 行目）、401 行目の `}`、そのあとの 200 行
+    let content = format!(
+        "{}fn f() {{\n{}}}\n{}",
+        "// a\n".repeat(100),
+        "    g();\n".repeat(300),
+        "// b\n".repeat(200)
+    );
+    let (view, cx) = open(cx, "a.rs", &content, |_| {});
+    let folded = view.update(cx, |view, cx| {
+        view.editor
+            .update(cx, |state, cx| state.set_folded(100, true, cx))
+    });
+    assert!(folded, "100 行目の関数は畳める");
+    assert_eq!(
+        rows_of(&view, cx, 401),
+        101..102,
+        "400 行目まで畳めていない"
+    );
+    // 一番上は 98 行目。上の余白の 3 段は 98・99・100 行目
+    keys(cx, "406G");
+    scroll_to_row(&view, cx, 98);
+    let start = room(&view, cx);
+    press_without_scrolling(&view, cx, start, &["H"]);
+    assert_eq!(cursor_line(&view, cx), 401, "畳んだ所のあとの行にない");
+    // 一番下は 402 行目。下の余白の 3 段は 100・401・402 行目
+    let screen = start.above + start.below + 1;
+    keys(cx, "90G");
+    scroll_to_row(&view, cx, 103 - screen);
+    let start = room(&view, cx);
+    press_without_scrolling(&view, cx, start, &["L"]);
+    assert_eq!(cursor_line(&view, cx), 99, "畳んだ所の前の行にない");
+}
+
 /// Visual モードでは、`j` `k` で動かす選択の端（カーソルを描く所）の上下に空ける。選択の起点が画面の外へ
 /// 出ても、表示は起点へ戻らない（エディタコンポーネントは選択範囲を置くと起点へ寄せる）
 #[gpui_kit::test]

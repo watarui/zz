@@ -62,49 +62,54 @@ impl Default for Viewport {
 /// 見えている行と、行ごとに画面に全部見えている段（折り返したあとの画面の行）の数（[`Viewport::visible_lines`]）。
 ///
 /// エディタはカーソルの上下の余白を段で数えるので、`H` `M` `L` も段で数える（行で数えると、折り返した長い行が
-/// 見えているとき、エディタが余白を空けるためにスクロールし直す）
+/// 見えているとき、エディタが余白を空けるためにスクロールし直す）。段のある行だけを持つ（畳んで隠れた行は持たない
+/// ので、持つ数は見えている段の数までで、畳んだ行の数によらない）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibleLines {
-    /// 一番上の行（0 始まり）
-    first: usize,
-    /// 行ごとの、全部見えている段の数（`first` 行から順に。空にしない）
-    rows: Vec<usize>,
+    /// 段のある行と、その行の全部見えている段の数（上から順に。行は増えていく。空にしない。段の数は 1 以上）
+    shown: Vec<(usize, usize)>,
     /// 一番上の行の頭（1 段目）が、上の端より上に隠れているか（折り返した長い行の途中から見えている）
     head_hidden: bool,
 }
 
 impl VisibleLines {
-    /// `first` 行から、行ごとに全部見えている段が `rows` の数ずつ並ぶ（`head_hidden` は一番上の行の頭が隠れて
-    /// いるか）。段の数がなければ `None`
+    /// 全部見えている段ごとの行（上から順に）から作る（`head_hidden` は一番上の行の頭が隠れているか）。
+    /// 前の段より上の行を指す段は、前の段の行に数える。段がなければ `None`
     #[must_use]
-    pub fn new(first: usize, rows: Vec<usize>, head_hidden: bool) -> Option<Self> {
-        (!rows.is_empty()).then_some(Self {
-            first,
-            rows,
-            head_hidden,
-        })
+    pub fn from_rows(lines: impl IntoIterator<Item = usize>, head_hidden: bool) -> Option<Self> {
+        let mut shown: Vec<(usize, usize)> = Vec::new();
+        for line in lines {
+            match shown.last_mut() {
+                Some((last, rows)) if line <= *last => *rows += 1,
+                _ => shown.push((line, 1)),
+            }
+        }
+        (!shown.is_empty()).then_some(Self { shown, head_hidden })
     }
 
     /// どの行も 1 段で、一番上の行の頭が見えている `lines`（逆さなら頭の 1 行）
     #[cfg(test)]
     pub(crate) fn uniform(lines: RangeInclusive<usize>) -> Self {
+        let first = *lines.start();
+        let last = (*lines.end()).max(first);
         Self {
-            first: *lines.start(),
-            rows: vec![1; lines.count().max(1)],
+            shown: (first..=last).map(|line| (line, 1)).collect(),
             head_hidden: false,
         }
     }
 
-    /// 見えている行（両端を含む）
+    /// 見えている行（両端を含む。間に畳んで隠れた行があることもある）
     #[must_use]
     pub fn lines(&self) -> RangeInclusive<usize> {
-        self.first..=self.first + self.rows.len().saturating_sub(1)
+        let first = self.shown.first().map_or(0, |&(line, _)| line);
+        let last = self.shown.last().map_or(first, |&(line, _)| line);
+        first..=last
     }
 
-    /// 行ごとの、全部見えている段の数（一番上の行から順に）
+    /// 段のある行と、その行の全部見えている段の数（上から順に）
     #[must_use]
-    pub fn rows(&self) -> &[usize] {
-        &self.rows
+    pub fn shown(&self) -> &[(usize, usize)] {
+        &self.shown
     }
 
     /// 一番上の行の頭が、上の端より上に隠れているか
