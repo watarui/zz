@@ -277,6 +277,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("exit_visual", "escape_visual"),
     // Vim の外で抜ける（カーソルを動かさず、Visual モードを捨てる）のは `drop_visual`
     ("leave_visual", "drop_visual"),
+    // まだ決めていない 1 つ前の `''`（`KeptJumps` の欄 `unsettled` も同じ名前にした。裸の `unsettled` は、
+    // クリップボードの期限の状態 `State::Unsettled` とそのテストの補助の関数が使うので表に入れない）
+    ("unsettled_jump", "previous_context"),
 ];
 
 /// やめた名前を、上流の crate の名前として名指ししてよいファイル（根からのパス）と、その名前

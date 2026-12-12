@@ -512,7 +512,7 @@ impl Vim {
     pub fn kept_jumps(&self) -> KeptJumps {
         KeptJumps {
             context: self.memory.marks.get(&'\'').copied(),
-            unsettled: self.memory.unsettled_jump,
+            previous_context: self.memory.previous_context,
             jumps: self.memory.jumps.clone(),
         }
     }
@@ -523,7 +523,7 @@ impl Vim {
             Some(context) => self.memory.marks.insert('\'', context),
             None => self.memory.marks.remove(&'\''),
         };
-        self.memory.unsettled_jump = kept.unsettled;
+        self.memory.previous_context = kept.previous_context;
         self.memory.jumps = kept.jumps;
     }
 
@@ -534,7 +534,7 @@ impl Vim {
     /// （次の行の行頭へキーで動く前に）呼ぶ。動くキーの間は飛ぶ前の位置を取っておいて戻す（[`Vim::kept_jumps`]）ので、
     /// そこで決めると決めたことまで戻り、次の行のカーソルで決め直してしまう
     pub fn settle_jump<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
-        let Some(previous) = self.memory.unsettled_jump.take() else {
+        let Some(previous) = self.memory.previous_context.take() else {
             return;
         };
         if self.memory.marks.get(&'\'') == Some(&jumplist::place_of(text, cursor)) {

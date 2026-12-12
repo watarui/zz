@@ -1501,7 +1501,7 @@ pub struct Memory {
     /// `''`。Insert モードを抜けたあとのカーソルが `''` と同じなら、`''` をこれに戻す（Neovim の `w_prev_pcmark`。
     /// Neovim は `c` の Insert モードを済ませてから `checkpcmark` する）。元に戻す・やり直すも、戻したあとのカーソルを
     /// エディタが置くので、置いたと知らせを受けてから同じように決める
-    pub unsettled_jump: Option<Mark>,
+    pub previous_context: Option<Mark>,
     /// `:&` で繰り返す直前の置換
     pub last_substitute: Option<super::ex::Substitute>,
     /// 前の置換文字列（`:s` の置換文字列の `~`）。`~` を広げたあとの、Vim の書き方のままの文字列。

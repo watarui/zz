@@ -2124,7 +2124,7 @@ impl MovedMarks {
             .count();
         let memory = &vim.vim.memory;
         if let Some(replaced) = replaced_by_comment(&before, &after) {
-            let forgotten = [memory.marks.get(&'\'').copied(), memory.unsettled_jump];
+            let forgotten = [memory.marks.get(&'\'').copied(), memory.previous_context];
             self.forgotten_context.extend(
                 forgotten
                     .into_iter()
@@ -2136,7 +2136,7 @@ impl MovedMarks {
             return;
         }
         self.stale.extend(memory.marks.values().copied());
-        self.stale.extend(memory.unsettled_jump);
+        self.stale.extend(memory.previous_context);
         self.stale.extend(memory.jumps.places());
     }
 }

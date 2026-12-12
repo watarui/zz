@@ -45,7 +45,8 @@ pub struct JumpList {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptJumps {
     pub(super) context: Option<Mark>,
-    pub(super) unsettled: Option<Mark>,
+    /// まだ決めていない 1 つ前の `''`（Neovim の `w_prev_pcmark`。[`Self::settle`] で決める）
+    pub(super) previous_context: Option<Mark>,
     pub(super) jumps: JumpList,
 }
 
@@ -56,7 +57,7 @@ impl KeptJumps {
     /// Shell の `:g/pattern/norm` が、最初の行の最初のコマンドを打ち終えたときに呼ぶ（[`crate::vim::Vim::ended_command`]。
     /// 取っておいたものは、`:g` が覚えた始める前の位置を `''` にし、その前の `''` を決めていないものとして持つ）
     pub fn settle<T: TextSource + ?Sized>(&mut self, text: &T, cursor: usize) {
-        if let Some(previous) = self.unsettled.take()
+        if let Some(previous) = self.previous_context.take()
             && self.context == Some(place_of(text, cursor))
         {
             self.context = Some(previous);

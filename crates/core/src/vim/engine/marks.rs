@@ -82,7 +82,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.record_jumps(&[from]);
         self.put_mark(CONTEXT_MARK, from);
         let mut kept = self.vim.kept_jumps();
-        kept.unsettled = previous;
+        kept.previous_context = previous;
         kept
     }
 
@@ -113,7 +113,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let previous = self.vim.memory.marks.get(&CONTEXT_MARK).copied();
         self.record_jumps(&[from]);
         self.put_mark(CONTEXT_MARK, from);
-        self.vim.memory.unsettled_jump = previous;
+        self.vim.memory.previous_context = previous;
     }
 
     /// Ex コマンドを始めたときのカーソル（`:` を開く前の位置。[`Self::restore_cursor`] が戻した所）。
@@ -146,7 +146,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             .or_else(|| self.vim.memory.marks.get(&CONTEXT_MARK).copied());
         if matches!(self.vim.mode, Mode::Insert(_)) {
             self.vim.memory.marks.insert(CONTEXT_MARK, last);
-            self.vim.memory.unsettled_jump = previous;
+            self.vim.memory.previous_context = previous;
             return;
         }
         let settled = match previous {
