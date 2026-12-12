@@ -309,6 +309,8 @@ pub struct Workspace {
     recording: Option<recording::Recording>,
     /// 端末の `zz --wait` の待ち（[`handoff`]）
     waiting: handoff::Waiting,
+    /// 裏で読んでいる、渡された引数のまとまり（[`arguments`]）
+    argument_batches: arguments::ArgumentBatches,
     /// 機微な差分のタブ（比べた 2 つのどちらかが機微なもの）。差分のタブは文書を持たないので、ここで覚える
     /// （`TabsEffect::Discard` で外す。[`sensitive`]）
     sensitive_diffs: std::collections::HashSet<TabId>,
@@ -356,9 +358,21 @@ struct Read {
     placeholder: Placeholder,
     path: PathBuf,
     missing: IfMissing,
+    /// 何のために開いたか（読み終えたあとの知らせ方）
+    purpose: ReadFor,
     /// 読む前に取ったディスクの印
     disk: Option<DiskStamp>,
     loaded: Result<DecodedFile, crate::file::LoadError>,
+}
+
+/// 裏で読んで開くファイルを、何のために開いたか（[`Workspace::open_in_background`]）
+#[derive(Debug, Clone, Copy)]
+enum ReadFor {
+    /// ふつうに開く（開けなければ、すぐ知らせる）
+    Open,
+    /// 渡された引数（起動の引数・`zz` コマンド・このアプリで開く）。結果は引数のまとまりに返し、知らせるのは
+    /// まとまりを全部読み終えてから（[`Workspace::argument_read`]）
+    Argument(arguments::ArgumentRead),
 }
 
 /// 開くもの
@@ -366,7 +380,7 @@ pub enum Open {
     Untitled,
     /// キーの台帳（Markdown の中身。読むだけの使い捨てのタブで見せる）。使用回数の表も同じ道で開く
     Keys(String),
-    /// 読んだファイル（[`Workspace::read_or_new`]）
+    /// 読んだファイル（[`Workspace::opening`]）
     File {
         path: PathBuf,
         loaded: DecodedFile,
@@ -458,6 +472,7 @@ impl Workspace {
             huge_lines: HugeLineQueue::default(),
             recording: None,
             waiting: handoff::Waiting::default(),
+            argument_batches: arguments::ArgumentBatches::default(),
             sensitive_diffs: std::collections::HashSet::new(),
             diff_sources: std::collections::HashMap::new(),
             logs_switched: false,
@@ -590,14 +605,6 @@ impl Workspace {
         self.send(TabsEvent::Open(id), window, cx);
     }
 
-    /// ファイルを読んで、開くもの（[`Open::File`]）にする（[`Self::opening`]）。ディスクの印は読む前に取る（読んで
-    /// いる間にほかで書き換えられても、次の保存で気づけるように）
-    fn read_or_new(&self, path: &Path, missing: IfMissing) -> Result<Open, Message> {
-        let disk = self.host.disk_stamp(path);
-        let loaded = self.host.load_file(path).map(|(_, loaded)| loaded);
-        Self::opening(path, missing, disk, loaded)
-    }
-
     /// 読んだもの `loaded`（読む前の印 `disk`）を、開くもの（[`Open::File`]）にする。ファイルがなく（`NotFound`）、
     /// `missing` が [`IfMissing::OpenNew`] なら、空の新しいファイルとして開くもの（[`KnownDisk::Absent`]）にする。
     /// 名前は絶対パスにするだけで、`.` `..` もシンボリックリンクも解かない（保存先はそのまま）
@@ -650,7 +657,7 @@ impl Workspace {
         if self.select_open_file(path, window, cx) || self.waiting_to_open(path, None) {
             return;
         }
-        self.open_in_background(path, missing, window, cx);
+        self.open_in_background(path, missing, ReadFor::Open, window, cx);
     }
 
     /// タブをすぐ出し（読み終えるまでは、空の中身で読み込み中と出し、編集と保存を止める仮の画面）、ファイルを裏で
@@ -659,6 +666,7 @@ impl Workspace {
         &mut self,
         path: &Path,
         missing: IfMissing,
+        purpose: ReadFor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -685,6 +693,7 @@ impl Workspace {
                     placeholder,
                     path,
                     missing,
+                    purpose,
                     disk,
                     loaded,
                 };
@@ -696,20 +705,36 @@ impl Workspace {
 
     /// 裏で読み終えた（[`Self::open_in_background`]）: 仮の画面のタブを、読んだもので作り直す。読めなければ仮のタブを
     /// 閉じて知らせる。いちばん長い行がとても長ければ、仮のタブを閉じて尋ねる（開くのは答えのあと）。読んでいる間に
-    /// 仮のタブを閉じていたら、何もしない
+    /// 仮のタブを閉じていたら、何もしない。渡された引数なら、知らせずに結果を引数のまとまりに返す
+    /// （[`Self::argument_read`]。読めたらカーソルも置く）
     fn read_in_background(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
         let waiting = read.placeholder.awaited_by(self.content(read.id), cx);
         if !waiting {
             log::debug!("file.open_dropped reason=closed");
             // 読む間に機微なファイルとして先回りで切り替えたログを、今のタブに合わせて戻す
             self.review_sensitive(window, cx);
+            if let ReadFor::Argument(argument) = read.purpose {
+                self.argument_read(argument, arguments::Outcome::Dropped, window, cx);
+            }
             return;
         }
         let opened = Self::opening(&read.path, read.missing, read.disk, read.loaded);
         let huge = matches!(&opened, Ok(Open::File { loaded, .. }) if HugeLine::of(&loaded.text).is_some());
-        match opened {
+        let position = match read.purpose {
+            ReadFor::Argument(argument) => argument.position,
+            ReadFor::Open => None,
+        };
+        let outcome = match opened {
             Ok(open) if !huge => {
                 self.insert_document(read.id, open, window, cx);
+                if let Some(position) = position
+                    && let Some(view) = self
+                        .content(read.id)
+                        .and_then(TabContent::document)
+                        .cloned()
+                {
+                    view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+                }
                 let remembers = self
                     .content(read.id)
                     .and_then(TabContent::document)
@@ -726,54 +751,80 @@ impl Workspace {
                 self.review_sensitive(window, cx);
                 self.schedule_persist(cx);
                 cx.notify();
+                arguments::Outcome::Opened
             }
             Ok(open) => {
                 self.close_placeholder(read.id, window, cx);
-                self.open_read(open, None, window, cx);
+                match self.open_read(open, position, window, cx) {
+                    Opening::Opened => arguments::Outcome::Opened,
+                    Opening::Asked => arguments::Outcome::Asked,
+                }
             }
             Err(message) => {
                 self.close_placeholder(read.id, window, cx);
-                self.show_error(&message, cx);
+                match read.purpose {
+                    ReadFor::Open => self.show_error(&message, cx),
+                    // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。開けないのは
+                    // 外の事情（ない・読めない）なので warn。知らせるのは引数を全部読み終えてから
+                    ReadFor::Argument(_) => {
+                        log::warn!(
+                            "file.open_failed name={}",
+                            crate::logger::file_value(&read.path)
+                        );
+                    }
+                }
+                let sensitive = match read.purpose {
+                    ReadFor::Argument(argument) => argument.sensitive,
+                    ReadFor::Open => false,
+                };
+                arguments::Outcome::Failed { message, sensitive }
             }
+        };
+        if let ReadFor::Argument(argument) = read.purpose {
+            self.argument_read(argument, outcome, window, cx);
         }
     }
 
     /// 読み終えるまでの仮のタブを閉じる（尋ねない。閉じたタブの一覧にも入れない）。最後のタブなら、空の無題のタブを
-    /// 開いてから閉じる
+    /// 開いてから閉じる。仮のタブを選んでいれば、前に選んでいたタブに戻ってから閉じる（開けなかったファイルで、選ぶ
+    /// タブが隣へずれないように）
     fn close_placeholder(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.tabs().len() == 1 {
             let untitled = self.next_id();
             self.insert_document(untitled, Open::Untitled, window, cx);
             self.send(TabsEvent::Open(untitled), window, cx);
+        } else if self.tabs.selected() == id {
+            self.send(TabsEvent::SelectAlternate, window, cx);
         }
         // 画面を先に外す（閉じたタブの一覧に入れない）
         self.slots.remove(&id);
         self.send(TabsEvent::Close(id, CloseMode::Force), window, cx);
     }
 
-    /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。ファイルがなければ
-    /// `missing` に従う（[`Self::read_or_new`]）。
-    /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）。
-    /// いちばん長い行がとても長いファイルは、開く前に尋ねる（[`Self::open_read`]。尋ねている間は読み直さない）
+    /// 渡された引数のファイルを開く: 開いているファイルなら、読み直さずにそのタブを選び（ディスクから消えていても、
+    /// タブの中身はある）、`reading.position` があればカーソルを置く（[`Opening::Opened`]）。尋ねているファイル
+    /// （いちばん長い行がとても長い）なら、位置だけを覚え直す（[`Opening::Asked`]）。どちらでもなければ、タブをすぐ
+    /// 出して裏で読み（[`Self::open_in_background`]。ファイルがなければ `missing` に従う）、`None` を返す（結果は
+    /// 読み終えてから引数のまとまりに返す）
     fn open_or_select(
         &mut self,
         path: &Path,
-        position: Option<cli::Position>,
         missing: IfMissing,
+        reading: arguments::ArgumentRead,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Opening, Message> {
+    ) -> Option<Opening> {
         if self.select_open_file(path, window, cx) {
-            if let Some(position) = position {
+            if let Some(position) = reading.position {
                 self.go_to_position(path, position, window, cx);
             }
-            return Ok(Opening::Opened);
+            return Some(Opening::Opened);
         }
-        if self.waiting_to_open(path, position) {
-            return Ok(Opening::Asked);
+        if self.waiting_to_open(path, reading.position) {
+            return Some(Opening::Asked);
         }
-        let open = self.read_or_new(path, missing)?;
-        Ok(self.open_read(open, position, window, cx))
+        self.open_in_background(path, missing, ReadFor::Argument(reading), window, cx);
+        None
     }
 
     /// 開いているファイル `path` のタブで、カーソルを `position` に置く（開いていなければ何もしない。読み込んでいる
@@ -1592,7 +1643,7 @@ impl Workspace {
     }
 
     /// 戻したタブを読めずに作った無題のタブ `id` を、引数を開き終える前なら、起動のときにあった無題のタブに数える
-    /// （引数で開けたものがあれば閉じる: [`Self::open_arguments`]。読み終えるのが引数を開いたあとなら数えない）
+    /// （引数で開けたものがあれば閉じる: [`Self::finish_arguments`]。読み終えるのが引数を開き終えたあとなら数えない）
     fn made_untitled_on_startup(&mut self, id: TabId) {
         if self.selection_loads.from_startup
             && matches!(self.startup_notices, StartupNotices::BeforeArguments)

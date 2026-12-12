@@ -117,7 +117,8 @@ fn a_file_given_at_launch_is_asked_about_too(cx: &mut TestAppContext) {
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(tab_ids(&workspace, cx), [1]);
     answer(cx, "Open");
-    assert_eq!(tab_ids(&workspace, cx), [2]);
+    // 読み込み中のタブが 2 番を使った
+    assert_eq!(tab_ids(&workspace, cx), [3]);
     let cursor = workspace.read_with(cx, |workspace, cx| {
         workspace
             .selected_document()

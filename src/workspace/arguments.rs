@@ -3,7 +3,13 @@
 //!
 //! 引数の読み方は `zz_core::cli`。ここは「その名前のファイルがあるか」を [`Host`](crate::host::Host) に
 //! 尋ねて候補を選び、タブを開く。
+//!
+//! ファイルは、ほかの入口と同じく、タブをすぐ出して裏で読む（`Workspace::open_in_background`）。1 回に渡された
+//! 引数を 1 つのまとまり（[`ArgumentBatch`]）にし、全部読み終えてから、起動のときの無題のタブを片付け、開けなかった
+//! ものをウインドウで知らせ、`zz --wait` の待ちを始める（[`Workspace::finish_arguments`]）。開けなかったことは
+//! 端末に返さない（返すのは、その場で読む差分の引数だけ）。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Window};
@@ -12,6 +18,7 @@ use zz_core::app::open_queue::Startup;
 use zz_core::app::status_notice::Severity;
 use zz_core::app::tab_queries;
 use zz_core::app::tabs::{CloseMode, Pin, TabId, TabsEvent};
+use zz_core::cli::handoff::Handoff;
 use zz_core::cli::{
     self, AfterArguments, Place, Position, Request, StartupUntitled, UntitledState,
 };
@@ -19,11 +26,61 @@ use zz_core::i18n::Message;
 
 use super::{IfMissing, Opening, StartupNotices, Workspace};
 use crate::document_view::Shown;
+use crate::handoff::listen::Answer;
 use crate::open_urls;
+
+/// 引数のまとまり 1 つの番号（[`ArgumentBatches`] の中で振る）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BatchId(u64);
+
+/// 裏で読んでいる引数のまとまり（[`Workspace`] に 1 つ）
+#[derive(Default)]
+pub(super) struct ArgumentBatches {
+    batches: HashMap<BatchId, ArgumentBatch>,
+    /// 最後に振った番号
+    last: u64,
+}
+
+/// 1 回に渡された引数（起動の引数・`zz` コマンドの頼み・このアプリで開く）。全部の結果がそろったら片付ける
+struct ArgumentBatch {
+    /// 引数ごとの結果（渡された順。知らせもこの順に並べる）
+    outcomes: Vec<Outcome>,
+    /// 起動のときにあった無題のタブ（最初に呼んだときだけ。ほかは空）
+    untitled: Vec<TabId>,
+    /// 最初に呼んだときのまとまり（起動の引数）か
+    startup: bool,
+    /// そろったら続けてすること
+    then: ArgumentsThen,
+}
+
+/// 引数 1 つの結果
+pub(super) enum Outcome {
+    /// まだ裏で読んでいる
+    Reading,
+    /// タブで開いた（開いていたタブを選んだときも）
+    Opened,
+    /// いちばん長い行がとても長いので、開かずに尋ねた
+    Asked,
+    /// 開けなかった（ウインドウで知らせる文と、パスが機微な定義に当たるか）
+    Failed { message: Message, sensitive: bool },
+    /// 読んでいる間に、利用者が読み込み中のタブを閉じた（開けなかった扱いで、知らせない）
+    Dropped,
+}
+
+/// 引数を全部開き終えたら続けてすること
+pub(super) enum ArgumentsThen {
+    Nothing,
+    /// `zz --wait` の頼み: 開いたタブで待ちを始める（[`Workspace::start_wait`]）
+    Wait {
+        handoff: Handoff,
+        answer: Answer,
+    },
+}
 
 impl Workspace {
     /// 起動のときに開くもの: 引数と、Finder などから「このアプリで開く」で渡されたファイル（`on_open_urls` が
-    /// `handed` に送る）。開けなかったものは文面を返す（端末にも出すため）。
+    /// `handed` に送る）。比べられなかった差分の引数は文面を返す（端末にも出すため。開けなかったファイルは
+    /// ウインドウでだけ知らせる: [`Self::open_arguments`]）。
     ///
     /// ウインドウを作るまでに届いていたファイルは、このアプリで開いて起動したときのもの（macOS は、起動を終える前に
     /// 開くファイルを渡す。ウインドウを作るのは、起動を終えたときに GPUI が呼ぶ `run` の続き）。引数のあとに足して、
@@ -72,88 +129,161 @@ impl Workspace {
         self.open_paths(&paths, window, cx);
     }
 
-    /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ）。戻したタブで開いているファイルは、
-    /// 読み直さずにそのタブを選ぶ。開けなかったものは文面を返す（端末にも出すため。機微な定義に当たるパスは、
-    /// パスを書かない文 [`SENSITIVE_FAILURE`] にする。端末の出力は、端末のログやスクロールの記録に残るため）。
-    ///
-    /// 開けなかったものと起動のときの問題（起動のときに戻せなかった前回のタブも）は、開き終えてから、選んでいる
-    /// タブでまとめて知らせる（開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに
-    /// 残る）。
-    ///
-    /// 起動のときにあった無題のタブ（戻したもの・戻すタブがなくて作ったもの）は、引数で開けたものがあれば、
-    /// 中身が空でピン留めしていないものを閉じる（開いたタブと、中身のあるタブだけにする）。何も開けなければ
-    /// 残して、そこで知らせる。差分ビューアとして呼ばれて知らせるものがあれば、閉じずに選び直して、そこで知らせる
-    /// （差分のタブには知らせを出す場所がなく、無題のタブを閉じると出した知らせも消えるため）。
-    /// 閉じるかを決めるのは、最初に呼んだときだけ（本物の起動では 1 回だけ呼ぶ）
+    /// 起動のときに渡されたものを順に開く（セッションを戻したあとに呼ぶ。[`Self::open_arguments_then`]）
     pub fn open_arguments(
         &mut self,
         requests: &[Request],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Message> {
+        self.open_arguments_then(requests, ArgumentsThen::Nothing, window, cx)
+    }
+
+    /// 渡されたものを順に開き、全部開き終えたら `then` に従う。戻したタブで開いているファイルは、読み直さずに
+    /// そのタブを選ぶ。ほかのファイルは、タブをすぐ出して裏で読む（[`Self::open_or_select`]）。
+    ///
+    /// 返すのは、比べられなかった差分の引数の文面だけ（端末にも出すため。差分はその場で読む。機微な定義に当たる
+    /// パスは、パスを書かない文 [`SENSITIVE_FAILURE`] にする。端末の出力は、端末のログやスクロールの記録に残るため）。
+    /// 開けなかったファイルは端末に返さず、全部読み終えてからウインドウで知らせる（[`Self::finish_arguments`]）。
+    ///
+    /// 起動のときにあった無題のタブを閉じるかを決めるのは、最初に呼んだときだけ（本物の起動では 1 回だけ呼ぶ）
+    pub(super) fn open_arguments_then(
+        &mut self,
+        requests: &[Request],
+        then: ArgumentsThen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Message> {
+        self.argument_batches.last += 1;
+        let batch = BatchId(self.argument_batches.last);
         let mut failures = Vec::new();
-        let mut shown = Vec::new();
-        let mut sensitive_failed = false;
-        let mut asked = 0;
-        for request in requests {
-            let (opened, sensitive) = match request {
+        let mut outcomes = Vec::new();
+        for (index, request) in requests.iter().enumerate() {
+            let outcome = match request {
                 Request::Open { path, place } => {
                     let (path, position) = self.resolve(path, *place, cx);
-                    let sensitive = is_sensitive_path(&path);
-                    (
-                        self.open_or_select(&path, position, if_missing(*place), window, cx),
-                        sensitive,
-                    )
-                }
-                Request::Diff { old, new } => (
-                    self.compare_files(old, new, window, cx)
-                        .map(|()| Opening::Opened),
-                    is_sensitive_path(old) || is_sensitive_path(new),
-                ),
-            };
-            if opened == Ok(Opening::Asked) {
-                asked += 1;
-            }
-            if let Err(message) = opened {
-                // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。開けないのは
-                // 外の事情（ない・読めない）なので warn
-                match request {
-                    Request::Open { path, .. } => {
-                        log::warn!("file.open_failed name={}", crate::logger::file_value(path));
+                    let reading = ArgumentRead {
+                        batch,
+                        index,
+                        position,
+                        sensitive: is_sensitive_path(&path),
+                    };
+                    match self.open_or_select(&path, if_missing(*place), reading, window, cx) {
+                        Some(Opening::Opened) => Outcome::Opened,
+                        Some(Opening::Asked) => Outcome::Asked,
+                        None => Outcome::Reading,
                     }
-                    Request::Diff { old, new } => log::warn!(
-                        "diff.compare_failed old={} new={}",
-                        crate::logger::file_value(old),
-                        crate::logger::file_value(new)
-                    ),
                 }
-                // 機微な定義に当たるパスは、端末に出す文にパスを書かない（ウインドウの知らせには、わけとパスを
-                // 出す）
-                sensitive_failed |= sensitive;
-                failures.push(if sensitive {
-                    Message::new(SENSITIVE_FAILURE)
-                } else {
-                    message.clone()
-                });
-                shown.push(message);
+                Request::Diff { old, new } => match self.compare_files(old, new, window, cx) {
+                    Ok(()) => Outcome::Opened,
+                    Err(message) => {
+                        // 文面はフォルダの名前を含むので、ふだんも残る行にはファイルの名前だけを書く。比べられない
+                        // のは外の事情（ない・読めない）なので warn
+                        log::warn!(
+                            "diff.compare_failed old={} new={}",
+                            crate::logger::file_value(old),
+                            crate::logger::file_value(new)
+                        );
+                        // 機微な定義に当たるパスは、端末に出す文にパスを書かない（ウインドウの知らせには、わけと
+                        // パスを出す）
+                        let sensitive = is_sensitive_path(old) || is_sensitive_path(new);
+                        failures.push(if sensitive {
+                            Message::new(SENSITIVE_FAILURE)
+                        } else {
+                            message.clone()
+                        });
+                        Outcome::Failed { message, sensitive }
+                    }
+                },
+            };
+            outcomes.push(outcome);
+        }
+        let batch_state = ArgumentBatch {
+            outcomes,
+            untitled: std::mem::take(&mut self.startup_untitled_tabs),
+            startup: batch == BatchId(1),
+            then,
+        };
+        if batch_state.is_settled() {
+            self.finish_arguments(batch_state, window, cx);
+        } else {
+            self.argument_batches.batches.insert(batch, batch_state);
+        }
+        failures
+    }
+
+    /// 裏で読んでいた引数 1 つの結果を、そのまとまりに入れる。全部そろったら片付ける（[`Self::finish_arguments`]）
+    pub(super) fn argument_read(
+        &mut self,
+        read: ArgumentRead,
+        outcome: Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(batch) = self.argument_batches.batches.get_mut(&read.batch) else {
+            return;
+        };
+        if let Some(slot) = batch.outcomes.get_mut(read.index) {
+            *slot = outcome;
+        }
+        if batch.is_settled()
+            && let Some(batch) = self.argument_batches.batches.remove(&read.batch)
+        {
+            self.finish_arguments(batch, window, cx);
+        }
+    }
+
+    /// 引数を全部開き終えた（裏で読むものも読み終えた）: 起動のときにあった無題のタブを片付け、開けなかったものを
+    /// 知らせ、`zz --wait` の頼みなら待ちを始める。
+    ///
+    /// 開けなかったものと起動のときの問題（起動のときに戻せなかった前回のタブも）は、ここで、選んでいるタブで
+    /// まとめて知らせる（開く途中で知らせると、あとから開いたタブを選んだときに、知らせが選んでいないタブに残る）。
+    ///
+    /// 起動のときにあった無題のタブ（戻したもの・戻すタブがなくて作ったもの）は、引数で開けたものがあれば、
+    /// 中身が空でピン留めしていないものを閉じる（開いたタブと、中身のあるタブだけにする）。何も開けなければ
+    /// 残して、そこで知らせる。差分ビューアとして呼ばれて知らせるものがあれば、閉じずに選び直して、そこで知らせる
+    /// （差分のタブには知らせを出す場所がなく、無題のタブを閉じると出した知らせも消えるため）
+    fn finish_arguments(
+        &mut self,
+        batch: ArgumentBatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = Vec::new();
+        let mut sensitive_failed = false;
+        let (mut opened, mut asked) = (false, false);
+        for outcome in batch.outcomes {
+            match outcome {
+                Outcome::Opened => opened = true,
+                Outcome::Asked => asked = true,
+                Outcome::Failed { message, sensitive } => {
+                    sensitive_failed |= sensitive;
+                    shown.push(message);
+                }
+                Outcome::Reading | Outcome::Dropped => {}
             }
         }
-        // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。尋ねているものしかなければ、
-        // 無題のタブは答えのあとで片付ける（先に閉じると、やめたときにタブがなくなる）
-        let opened = failures.len() + asked < requests.len();
+        let mut untitled = batch.untitled;
+        if batch.startup {
+            // 読んでいる間に、起動のときに選んでいた戻したタブを読めずに作った無題のタブも数える
+            // （[`Workspace::made_untitled_on_startup`]）
+            untitled.append(&mut self.startup_untitled_tabs);
+        }
         let startup = Startup {
-            untitled: std::mem::take(&mut self.startup_untitled_tabs),
+            untitled,
             notices: !self.startup_problems.is_empty()
                 || !self.startup_unopened.messages.is_empty()
                 || !shown.is_empty(),
         };
-        if asked > 0 && !opened {
+        // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。尋ねているものしかなければ、
+        // 無題のタブは答えのあとで片付ける（先に閉じると、やめたときにタブがなくなる）
+        if asked && !opened {
             self.hold_startup(startup, window, cx);
         } else {
             self.settle_startup(startup, opened, window, cx);
         }
         // 知らせる順は、起動のときの問題（設定ファイルの誤りなど）、起動のときに戻せなかった前回のタブ、開けなかった
-        // 引数（起きた順）。戻せなかった前回のタブは、無題のタブを片付けたあとで取る（片付けてタブを選び直したときに、
+        // 引数（渡された順）。戻せなかった前回のタブは、無題のタブを片付けたあとで取る（片付けてタブを選び直したときに、
         // 起動のときに選んでいたタブを読み終えた続きが終わることがある）
         let unopened = std::mem::take(&mut self.startup_unopened);
         sensitive_failed |= unopened.sensitive;
@@ -172,7 +302,10 @@ impl Workspace {
             notices.extend(shown);
             self.post_startup_notices(&notices, sensitive_failed, cx);
         }
-        failures
+        match batch.then {
+            ArgumentsThen::Nothing => {}
+            ArgumentsThen::Wait { handoff, answer } => self.start_wait(&handoff, answer, cx),
+        }
     }
 
     /// 起動のときの知らせ（起動のときの問題・戻せなかった前回のタブ・開けなかった引数）を、選んでいるタブで 1 度に
@@ -262,6 +395,27 @@ impl Workspace {
                 })
                 .unwrap_or_else(|| (path.to_path_buf(), None)),
         }
+    }
+}
+
+/// 裏で読む引数 1 つ（読み終えたら、まとまりの `index` 番目に結果を入れる: [`Workspace::argument_read`]）
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ArgumentRead {
+    batch: BatchId,
+    index: usize,
+    /// 読み終えたら置くカーソル
+    pub(super) position: Option<Position>,
+    /// パスが機微な定義に当たるか（開けなかった知らせの前に、ログを切り替える）
+    pub(super) sensitive: bool,
+}
+
+impl ArgumentBatch {
+    /// 全部の結果がそろったか
+    fn is_settled(&self) -> bool {
+        !self
+            .outcomes
+            .iter()
+            .any(|outcome| matches!(outcome, Outcome::Reading))
     }
 }
 

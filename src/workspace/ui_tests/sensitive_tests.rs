@@ -669,8 +669,11 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
     let restored = session(vec![untitled(1, "memo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
     let mut all = Vec::new();
+    // 別々に渡す（一緒に渡すと、ふつうのファイルを読み終えたときに、機微なファイルの読み込み中のタブが開いているので
+    // 名前を伏せる）
     let lines = capture_log(|| {
-        open_arguments(&workspace, cx, &["/w/gone.txt", "/w/ZZSECRETgone.zzsecret"]);
+        open_arguments(&workspace, cx, &["/w/gone.txt"]);
+        open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
     });
     assert_eq!(
         open_failed(&lines),
@@ -690,7 +693,8 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
     });
     assert_eq!(open_failed(&lines), ["file.open_failed name=<sensitive>"]);
     all.extend(lines);
-    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    // 2・3 番は、開けなかったファイルの読み込み中のタブが使った
+    assert_eq!(tab_ids(&workspace, cx), [1, 4]);
     let lines = capture_log(|| {
         act(cx, SelectTab2);
         act(cx, CloseTab);
@@ -1144,8 +1148,8 @@ fn a_restored_sensitive_tab_without_text_that_cannot_be_read_is_closed(cx: &mut 
     assert!(!cx.has_pending_prompt());
 }
 
-/// 起動の引数で開けなかったファイルのパスが機微な定義に当たれば、端末に出す文にパスを書かない（ウインドウの
-/// 知らせには、パスとわけを出す）。ふつうのファイルは今までどおり
+/// 起動の引数で開けなかったファイルは、端末に返さない（ウインドウの知らせには、パスとわけを出す）。比べられなかった
+/// 差分の引数は端末に返し、パスが機微な定義に当たれば、端末に出す文にパスを書かない
 #[gpui_kit::test]
 fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
@@ -1154,18 +1158,19 @@ fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &m
     let (workspace, cx) = open(cx, &host, None);
     let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let failures = open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
-    assert_eq!(failures, hidden);
+    assert_eq!(failures, Vec::<String>::new());
     let notice = last_notice(&workspace, cx).unwrap_or_default();
     assert!(notice.contains("/w/ZZSECRETgone.zzsecret"), "{notice}");
     let failures = open_arguments(&workspace, cx, &["/w/gone.txt"]);
-    assert_eq!(failures.len(), 1);
-    assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
+    assert_eq!(failures, Vec::<String>::new());
+    let notice = last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.contains("/w/gone.txt"), "{notice}");
     let failures = open_arguments(&workspace, cx, &["--diff", "/w/gone.txt", "/w/b.zzsecret"]);
     assert_eq!(failures, hidden);
 }
 
 /// 2 成分の `paths`（今のフォルダの名前 `/*.zzrel`）の機微な定義に当たるファイルを、相対パスの引数で渡して開け
-/// なくても、端末に出す文にもログにもパスを書かない（引数は相対のまま届く）
+/// なくても、ログにパスを書かない（引数は相対のまま届く。開けなかったことは端末に返さない）
 #[gpui_kit::test]
 fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
     let here = std::env::current_dir().expect("the tests run in a folder");
@@ -1180,16 +1185,21 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
         .expect("the definition is valid"),
     );
     let host = Arc::new(MemoryHost::default());
-    unreadable(&host, &["ZZSECRETgone.zzrel"]);
+    // 開くときは絶対パスにしてから読むので、絶対パスでも置く
+    let absolute = std::path::absolute("ZZSECRETgone.zzrel").expect("the folder is known");
+    unreadable(&host, &["ZZSECRETgone.zzrel", &absolute.to_string_lossy()]);
     let (workspace, cx) = open(cx, &host, None);
-    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let lines = capture_log(|| {
         for path in [
             "ZZSECRETgone.zzrel",
             "./ZZSECRETgone.zzrel",
             "sub/../ZZSECRETgone.zzrel",
         ] {
-            assert_eq!(open_arguments(&workspace, cx, &[path]), hidden, "{path}");
+            assert_eq!(
+                open_arguments(&workspace, cx, &[path]),
+                Vec::<String>::new(),
+                "{path}"
+            );
         }
     });
     assert_eq!(
@@ -1218,25 +1228,34 @@ fn a_missing_sensitive_argument_opens_a_sensitive_new_file_without_logging_its_n
 }
 
 /// 無いファイルを `名前:行` `名前:行:列` で渡すと、位置を取った名前のファイルもないので、名前そのままで開こうと
-/// する。位置を取った名前が機微な定義に当たれば、端末に出す文にもログにもパスを書かない（起動の引数・
-/// `--wait`・動いている zz への渡しは、どれもここを通る）
+/// する。位置を取った名前が機微な定義に当たれば、ログにパスを書かない（起動の引数・`--wait`・動いている zz への
+/// 渡しは、どれもここを通る。開けなかったことは端末に返さない）
 #[gpui_kit::test]
 fn a_missing_argument_with_a_place_is_judged_without_the_place(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(MemoryHost::default());
+    // 開くときは絶対パスにしてから読むので、絶対パスでも置く
+    let absolute = std::path::absolute("ZZSECRETgone.zzsecret").expect("the folder is known");
     unreadable(
         &host,
-        &["/w/ZZSECRETgone.zzsecret", "ZZSECRETgone.zzsecret"],
+        &[
+            "/w/ZZSECRETgone.zzsecret",
+            "ZZSECRETgone.zzsecret",
+            &absolute.to_string_lossy(),
+        ],
     );
     let (workspace, cx) = open(cx, &host, None);
-    let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let lines = capture_log(|| {
         for path in [
             "/w/ZZSECRETgone.zzsecret:120",
             "/w/ZZSECRETgone.zzsecret:3:4",
             "ZZSECRETgone.zzsecret:7",
         ] {
-            assert_eq!(open_arguments(&workspace, cx, &[path]), hidden, "{path}");
+            assert_eq!(
+                open_arguments(&workspace, cx, &[path]),
+                Vec::<String>::new(),
+                "{path}"
+            );
         }
     });
     assert_eq!(

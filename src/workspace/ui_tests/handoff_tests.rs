@@ -391,6 +391,53 @@ fn a_wait_for_files_that_cannot_be_opened_is_answered_at_once(cx: &mut TestAppCo
     assert!(last_notice(&workspace, cx).is_some_and(|text| text.contains("/w/locked.txt")));
 }
 
+/// 渡されたファイルは裏で読み、待ちは読み終えてから始める: 開けなかったファイルだけなら、読み終えてから
+/// `unopened` を返す（読み込み中のタブを閉じたことを `closed` と返さない）
+#[gpui_kit::test]
+fn a_wait_starts_after_the_handed_files_are_read(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    host.hold_background();
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/locked.txt", Place::FromName)]),
+    );
+    assert_eq!(answered(&answers), []);
+    assert_eq!(titles(&workspace, cx), ["Untitled", "locked.txt"]);
+    release_reads(&host, cx);
+    assert_eq!(answered(&answers), [WaitOutcome::Unopened]);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+}
+
+/// 読み終えて開けたファイルは、そのタブを閉じるまで待つ
+#[gpui_kit::test]
+fn a_wait_for_a_file_read_in_the_background_lasts_until_its_tab_is_closed(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    host.hold_background();
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/a.txt", Place::FromName)]),
+    );
+    release_reads(&host, cx);
+    assert_eq!(answered(&answers), []);
+    assert_eq!(
+        selected_document_text(&workspace, cx).as_deref(),
+        Some(TEXT)
+    );
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), [WaitOutcome::Closed]);
+}
+
+/// 待たせていた裏の読み込みを、待っているものがなくなるまで渡す
+fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+}
+
 /// ウインドウを閉じたら（`Workspace` が消える）、待っている頼みのどれにも `closed` を返す
 #[gpui_kit::test]
 fn closing_the_window_answers_every_wait(cx: &mut TestAppContext) {

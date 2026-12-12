@@ -495,9 +495,8 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/b.txt"))
     );
-    // 読めなかったものは知らせて、端末に出す文面も返す
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].contains("/w/gone.txt"), "{failures:?}");
+    // 読めなかったものはウインドウで知らせ、端末には返さない
+    assert_eq!(failures, Vec::<String>::new());
     assert!(
         notices_shown(&workspace, cx)
             .iter()

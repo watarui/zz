@@ -23,6 +23,7 @@ use zz_core::cli::Wait;
 use zz_core::cli::handoff::Handoff;
 
 use super::Workspace;
+use super::arguments::ArgumentsThen;
 use crate::handoff::listen::{Answer, Arrival};
 
 /// `wait` の頼みの待ちと、待ちごとの返事の口
@@ -63,17 +64,23 @@ impl Workspace {
         let Some((handoff, answer)) = arrival.accept() else {
             return;
         };
-        self.open_arguments(&handoff.requests(), window, cx);
-        match handoff.wait {
+        let requests = handoff.requests();
+        let then = match handoff.wait {
             // 待たない頼みの返事の口は使わない（捨てると渡し役とのつながりが切れる。渡し役はもう終わっている）
-            Wait::No => drop(answer),
-            Wait::UntilClosed => self.start_wait(&handoff, answer, cx),
-        }
+            Wait::No => {
+                drop(answer);
+                ArgumentsThen::Nothing
+            }
+            // 待ちは、裏で読むファイルを全部読み終えてから始める（開けなかったファイルにはタブがない）
+            Wait::UntilClosed => ArgumentsThen::Wait { handoff, answer },
+        };
+        self.open_arguments_then(&requests, then, window, cx);
         bring_to_front(window, cx);
     }
 
-    /// 開いた頼みのファイルのタブで待ちを始める（1 つもなければ、すぐ開けなかったと返事をする）
-    fn start_wait(&mut self, handoff: &Handoff, answer: Answer, cx: &mut Context<Self>) {
+    /// 開いた頼みのファイルのタブで待ちを始める（1 つもなければ、すぐ開けなかったと返事をする）。頼みのファイルを
+    /// 全部読み終えてから呼ぶ（[`Workspace::finish_arguments`]）
+    pub(super) fn start_wait(&mut self, handoff: &Handoff, answer: Answer, cx: &mut Context<Self>) {
         let tabs: Vec<TabId> = handoff
             .files
             .iter()

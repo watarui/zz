@@ -83,11 +83,9 @@ fn a_missing_name_ending_with_a_slash_is_told(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx, &host, None);
     let failures = open_arguments(&workspace, cx, &["/w/newdir/"]);
     assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(
-        failures[0].starts_with("Cannot open /w/newdir/: "),
-        "{failures:?}"
-    );
+    assert_eq!(failures, Vec::<String>::new(), "端末には返さない");
+    let notice = super::last_notice(&workspace, cx).unwrap_or_default();
+    assert!(notice.starts_with("Cannot open /w/newdir/: "), "{notice}");
 }
 
 /// 同じない名前をもう 1 度渡したら、新しいタブを足さずにそのタブを選ぶ

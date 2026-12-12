@@ -281,9 +281,15 @@ fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppCon
     let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
     assert_eq!(selected(&workspace, cx), 1);
-    // 2 つの失敗をまとめて出す
-    assert_eq!(failures.len(), 2, "{failures:?}");
-    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
+    // 端末に返すのは、その場で比べた差分の失敗だけ。ウインドウでは 2 つの失敗をまとめて出す
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(
+        notice_text(&workspace, cx),
+        Some(format!(
+            "{} / Cannot open /w/missing.txt: permission denied",
+            failures[0]
+        ))
+    );
 }
 
 /// 起動のときの問題（設定ファイルの誤りなど）も、差分を開いたあとに見える
@@ -572,8 +578,12 @@ fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
     );
     let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
+    // 開けなかったファイルは端末に返さず、ウインドウでだけ知らせる
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("Cannot open /w/gone.txt: permission denied")
+    );
 }
 
 /// 渡したファイルがどれも開けなければ、無題のタブを残して、そこで知らせる（タブを 0 にしない）
@@ -583,8 +593,13 @@ fn the_untitled_tab_stays_if_no_argument_opens(cx: &mut TestAppContext) {
     let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/missing.txt"]);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert_eq!(selected_path(&workspace, cx), None);
-    assert_eq!(failures.len(), 2, "{failures:?}");
-    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(
+            "Cannot open /w/gone.txt: permission denied / Cannot open /w/missing.txt: permission denied"
+        )
+    );
 }
 
 /// 引数なしの起動は今までどおり、無題のタブ 1 つ
@@ -653,8 +668,11 @@ fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContex
     let session = session(vec![untitled(1, ""), untitled(2, "")], 2);
     let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("Cannot open /w/gone.txt: permission denied")
+    );
 }
 
 /// 引数なしの起動では、戻した空の無題のタブをそのまま残す
@@ -738,7 +756,7 @@ fn a_file_handed_over_at_launch_leaves_only_its_tab(cx: &mut TestAppContext) {
 }
 
 /// 起動のときに届いたファイルは、引数と同じに扱う: セッションから戻した空の無題のタブも閉じ（中身のあるメモは
-/// 残す）、開けなかったものは開き終えてから、開いたタブで知らせる（端末に出す文面も返す）
+/// 残す）、開けなかったものは開き終えてから、開いたタブで知らせる（端末には返さない）
 #[gpui_kit::test]
 fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext) {
     let host = Arc::new(
@@ -756,12 +774,9 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
         .expect("the channel is open");
     let (workspace, cx, failures) = launch_handed(cx, &host, Some(session), receiver);
     assert_eq!(titles(&workspace, cx), ["memo", "a.txt", "b c.txt"]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(
-        failures[0].starts_with("Cannot open /w/gone.txt: "),
-        "{failures:?}"
-    );
-    assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
+    assert_eq!(failures, Vec::<String>::new());
+    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    assert!(notice.starts_with("Cannot open /w/gone.txt: "), "{notice}");
 }
 
 /// Finder などから渡されたない名前は、端末で書いた名前と違い、新しいファイルとして開かずに知らせる（あるはずの
@@ -775,11 +790,9 @@ fn a_missing_file_handed_over_by_the_os_is_told(cx: &mut TestAppContext) {
         .expect("the channel is open");
     let (workspace, cx, failures) = launch_handed(cx, &host, None, receiver);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(
-        failures[0].starts_with("Cannot open /w/new.txt: "),
-        "{failures:?}"
-    );
+    assert_eq!(failures, Vec::<String>::new());
+    let notice = notice_text(&workspace, cx).unwrap_or_default();
+    assert!(notice.starts_with("Cannot open /w/new.txt: "), "{notice}");
 }
 
 /// 渡されたパスは、名前のまま開く（引数と違い、末尾の `:行` を位置として読まない。Finder が渡すのは実際のファイル）
@@ -848,13 +861,14 @@ fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
         selected_path(&workspace, cx),
         Some(PathBuf::from("/w/a.txt"))
     );
-    assert_eq!(failures.len(), 2, "{failures:?}");
-    assert!(
-        failures[0].starts_with("Cannot open /w/gone.txt: "),
-        "{failures:?}"
+    assert_eq!(failures, Vec::<String>::new());
+    // 2 つの失敗を、渡された順にまとめて出す
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some(
+            "Cannot open /w/gone.txt: permission denied / Cannot open /w/missing.txt: permission denied"
+        )
     );
-    // 2 つの失敗をまとめて出す
-    assert_eq!(notice_text(&workspace, cx), Some(failures.join(" / ")));
 }
 
 /// 起動のときの問題（設定ファイルの誤りなど）も、引数のファイルを開いたあとに、選んでいるタブで見える
@@ -877,6 +891,7 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/gone.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
     // 始めの無題のタブは閉じて、開いたタブで知らせる
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(
@@ -884,12 +899,15 @@ fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
         Some(PathBuf::from("/w/a.txt"))
     );
     assert_eq!(
-        notice_text(&workspace, cx),
-        Some(format!("config.toml: bad value / {}", failures.join(" / ")))
+        notice_text(&workspace, cx).as_deref(),
+        Some("config.toml: bad value / Cannot open /w/gone.txt: permission denied")
     );
     // あとから開いたもの（起動の引数ではない）には、起動のときの問題を繰り返さない
-    let later = open_arguments(&workspace, cx, &["/w/missing.txt"]);
-    assert_eq!(notice_text(&workspace, cx), later.first().cloned());
+    open_arguments(&workspace, cx, &["/w/missing.txt"]);
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("Cannot open /w/missing.txt: permission denied")
+    );
 }
 
 /// 起動のときの問題つきで、本物の起動と同じ順で始める: ウインドウを作り、起動の引数を開いてから、動いている zz への
@@ -1425,4 +1443,61 @@ fn closing_a_window_without_the_session_asks_first(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
     assert_eq!(host.sessions().len(), 0);
+}
+
+// ---- 裏で読む ----
+
+/// 待たせていた裏の読み込みを、待っているものがなくなるまで渡す
+fn release_reads(host: &MemoryHost, cx: &mut VisualTestContext) {
+    while host.release_background() > 0 {
+        cx.run_until_parked();
+    }
+}
+
+/// 引数のファイルも、タブをすぐ出して裏で読む（読み込み中と出す）。起動のときの無題のタブを閉じるか・開けなかった
+/// ものの知らせ・カーソルの位置は、全部読み終えてから決める（開けなかったことは端末に返さない）
+#[gpui_kit::test]
+fn argument_files_show_their_tabs_at_once_and_are_read_in_the_background(cx: &mut TestAppContext) {
+    let host = with_unreadable(
+        MemoryHost::default().with_file("/w/a.txt", TEXT),
+        &["/w/gone.txt"],
+    );
+    let (workspace, cx) = open_launched(cx, &host, None, AppConfig::default(), Launch::Normal);
+    host.hold_background();
+    let failures = open_arguments(&workspace, cx, &["/w/a.txt:2", "/w/gone.txt"]);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt", "gone.txt"]);
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert_eq!(
+        notice_text(&workspace, cx),
+        None,
+        "読み終えるまで知らせない"
+    );
+
+    release_reads(&host, cx);
+    assert_eq!(titles(&workspace, cx), ["a.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt"))
+    );
+    assert_eq!(cursor(&workspace, cx), Some(4), "2 行目の頭");
+    assert_eq!(
+        notice_text(&workspace, cx).as_deref(),
+        Some("Cannot open /w/gone.txt: permission denied")
+    );
+}
+
+/// 読んでいる間に読み込み中のタブを閉じたら、そのファイルは開けなかった扱い（知らせない）。ほかに開けたものが
+/// なければ、起動のときの無題のタブを残す
+#[gpui_kit::test]
+fn closing_an_argument_tab_while_it_is_read_keeps_the_untitled_tab(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let (workspace, cx) = open_launched(cx, &host, None, AppConfig::default(), Launch::Normal);
+    host.hold_background();
+    open_arguments(&workspace, cx, &["/w/a.txt"]);
+    assert_eq!(titles(&workspace, cx), ["Untitled", "a.txt"]);
+    act(cx, CloseTab);
+    release_reads(&host, cx);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    assert_eq!(notice_text(&workspace, cx), None);
 }

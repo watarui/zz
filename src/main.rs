@@ -284,7 +284,8 @@ fn run(requests: Vec<Request>, listening: Listening, arrivals: Receiver<Arrival>
             cx.new(|cx| {
                 let mut workspace =
                     Workspace::new(config, session, launch, &problems, host, window, cx);
-                // 読めないファイルは知らせて飛ばす
+                // 比べられなかった差分の引数は端末にも出す（開けなかったファイルは、裏で読み終えてからウインドウで
+                // だけ知らせる）
                 for failure in workspace.open_on_launch(&requests, receiver, window, cx) {
                     eprintln!("zz: {}", i18n::render(&failure));
                 }
