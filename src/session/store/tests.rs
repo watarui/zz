@@ -353,7 +353,7 @@ fn is_temporary_index(path: &Path) -> bool {
 }
 
 /// `session.json` は、別名で書いたものをディスクまで書き切ってから置き換え、置き換えた名前（データフォルダ）も
-/// 書き切る（そのあとで前の本文を消す）
+/// 書き切る（そのあとで前の本文を消す）。持ち分のフォルダを作ったら、その名前（親の `session/`）も先に書き切る
 #[test]
 fn the_index_reaches_the_disk_before_old_texts_are_removed() {
     let dir = temp_dir("index-synced");
@@ -364,11 +364,12 @@ fn the_index_reaches_the_disk_before_old_texts_are_removed() {
         .unwrap();
     let owner_dir = store.owner.as_ref().unwrap().dir.clone();
     let synced = SYNCED.with_borrow_mut(std::mem::take);
-    assert_eq!(synced.len(), 4, "{synced:?}");
-    assert_eq!(synced[0].parent(), Some(owner_dir.as_path()), "{synced:?}");
-    assert_eq!(synced[1], owner_dir, "{synced:?}");
-    assert!(is_temporary_index(&synced[2]), "{synced:?}");
-    assert_eq!(synced[3], dir, "{synced:?}");
+    assert_eq!(synced.len(), 5, "{synced:?}");
+    assert_eq!(synced[0], store.folder, "{synced:?}");
+    assert_eq!(synced[1].parent(), Some(owner_dir.as_path()), "{synced:?}");
+    assert_eq!(synced[2], owner_dir, "{synced:?}");
+    assert!(is_temporary_index(&synced[3]), "{synced:?}");
+    assert_eq!(synced[4], dir, "{synced:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

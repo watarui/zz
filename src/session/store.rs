@@ -290,7 +290,7 @@ impl Store {
         session: &Session,
     ) -> std::io::Result<(Written, Vec<PathBuf>)> {
         let fs = self.fs;
-        let owner = owner(&mut self.owner, &self.folder)?;
+        let owner = owner(&mut self.owner, &self.folder, fs)?;
         let mut created = Vec::new();
         let written = self.ledger.write(session, |id, text| {
             let (path, name) = owner.next_file(id);
@@ -469,9 +469,13 @@ fn move_folder(dir: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// この起動の持ち分（なければ作る）
-fn owner<'a>(owner: &'a mut Option<Owner>, folder: &Path) -> std::io::Result<&'a mut Owner> {
+fn owner<'a>(
+    owner: &'a mut Option<Owner>,
+    folder: &Path,
+    fs: Fs,
+) -> std::io::Result<&'a mut Owner> {
     if owner.is_none() {
-        *owner = Some(Owner::create(folder)?);
+        *owner = Some(Owner::create(folder, fs)?);
     }
     owner
         .as_mut()
@@ -479,12 +483,15 @@ fn owner<'a>(owner: &'a mut Option<Owner>, folder: &Path) -> std::io::Result<&'a
 }
 
 impl Owner {
-    /// `folder` の下に、ほかと重ならない名前で持ち分のフォルダを作る（もうあれば失敗。書き出しも失敗する）
-    fn create(folder: &Path) -> std::io::Result<Self> {
+    /// `folder` の下に、ほかと重ならない名前で持ち分のフォルダを作る（もうあれば失敗。書き出しも失敗する）。
+    /// 作ったフォルダの名前（`folder` の中身の変化）もディスクまで書き切る（電源が落ちても、あとで書き切る本文の
+    /// フォルダが残るように。起動ごとに 1 回だけ）
+    fn create(folder: &Path, fs: Fs) -> std::io::Result<Self> {
         std::fs::create_dir_all(folder)?;
         let name = unique_name();
         let dir = folder.join(&name);
         std::fs::create_dir(&dir)?;
+        sync_folder(fs, folder);
         Ok(Self {
             name,
             dir,
@@ -667,8 +674,12 @@ fn write_into(file: File, text: &SessionText) -> std::io::Result<(File, u64)> {
             out.write_all(text.as_bytes())?;
             u64::try_from(text.len()).unwrap_or(u64::MAX)
         }
-        // 本文のファイルはふつう書き直さずに指す（[`Ledger`]）。頼まれたら写す
-        SessionText::File(source) => std::io::copy(&mut File::open(source.path())?, &mut out)?,
+        // 本文のファイルは書き直さずに指す（[`Ledger::write`] は `write` に渡さない）ので、ここには来ない
+        SessionText::File(_) => {
+            return Err(std::io::Error::other(
+                "a saved text file is not written again",
+            ));
+        }
     };
     let file = out
         .into_inner()

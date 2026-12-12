@@ -273,6 +273,8 @@ impl TextFile {
         }
     }
 
+    /// 読むファイル（テストで確かめる。書き出しはファイルを読み直さずに参照だけを指す）
+    #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path
     }

@@ -59,7 +59,8 @@ pub struct Written {
 
 impl Ledger {
     /// `session` の本文を書く。前に書いたものと同じ本文は書かずにそのファイルを指し、ほかは `write` で書く
-    /// （返すのは書いたファイルの参照）。控えはまだ変えない（[`Self::commit`]）
+    /// （返すのは書いたファイルの参照）。本文のファイルのまま（[`SessionText::File`]）の本文は、いつもそのファイルを
+    /// 指し、`write` に渡さない。控えはまだ変えない（[`Self::commit`]）
     pub fn write(
         &self,
         session: &Session,
