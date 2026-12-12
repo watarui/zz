@@ -633,6 +633,42 @@ fn go_to_file_shows_no_preview_of_a_file_sensitive_only_through_a_link(cx: &mut 
     std::fs::remove_dir_all(&dir).expect("the temporary folder is removed");
 }
 
+/// 1 行目（`first_line`）だけで機微な定義に当たるファイルは、タブで開いていなくても、ファイルの検索のプレビューに
+/// 中身を出さない（タブで開けば機微なタブになるのと同じ）。定義を足すのは一覧を読み終えたあと（起動のときに
+/// 足すと、最近使ったファイルの見直しがこのパスを落とすので、候補そのものがなくなる）
+#[gpui_kit::test]
+fn go_to_file_shows_no_preview_of_a_file_sensitive_only_by_its_first_line(cx: &mut TestAppContext) {
+    let path = PathBuf::from("/w/zzfirstline-memo.txt");
+    let host = Arc::new(
+        MemoryHost::default().with_file("/w/zzfirstline-memo.txt", "ZZFIRSTLINE secret\n"),
+    );
+    host.save_recent(&zz_core::app::recent_files::RecentFiles::from_saved(
+        [path],
+        10,
+    ))
+    .expect("the memory host saves");
+    let (workspace, cx) = open(cx, &host, None);
+    let preview = |cx: &mut VisualTestContext| {
+        act(cx, GoToFile);
+        input(cx, "zzfirstline");
+        let preview = workspace.read_with(cx, |workspace, cx| {
+            let open = workspace.palette.as_ref()?;
+            open.view.read(cx).preview_text(cx)
+        });
+        press(cx, "escape");
+        preview
+    };
+    // 定義を足す前は、ふつうのファイルとして中身が出る
+    assert_eq!(preview(cx).as_deref(), Some("ZZFIRSTLINE secret"));
+    crate::languages::keep_for_tests(
+        LanguageDefinition::parse(
+            "name = \"Sample First Line Secret\"\nfirst_line = '^ZZFIRSTLINE'\nsensitive = true\n",
+        )
+        .expect("the definition is valid"),
+    );
+    assert_eq!(preview(cx).as_deref(), Some(""));
+}
+
 #[gpui_kit::test]
 fn go_to_file_opens_a_file_from_the_same_folder(cx: &mut TestAppContext) {
     let host = Arc::new(

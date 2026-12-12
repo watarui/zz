@@ -39,7 +39,8 @@ const PREVIEW_BYTES: u64 = 64 * 1024;
 const DIRECTORY_LIMIT: usize = 2000;
 
 /// ファイルの検索の候補の中身を読む入口: 開いているタブは保存前の中身、ほかはディスクの先頭。機微なタブと、機微な
-/// 定義に当たるパスは、中身を出さない（素の本文には、伏せる項目の値も出る）。
+/// 定義に当たるファイル（パスか、ディスクから読んだ先頭の 1 行目で当たるもの）は、中身を出さない（素の本文には、
+/// 伏せる項目の値も出る）。
 ///
 /// プレビューを出すのは選んだ 1 件だけなので、ここはシンボリックリンクを解いて当てる
 /// （[`crate::languages::detect_path_resolving`]。リンクの先だけが機微な定義に当たるファイルの中身を出さない。
@@ -67,11 +68,13 @@ impl PreviewSource for FilePreviews {
                 }
                 TabText::FromSession(text) => Some(go_to_file::preview_text(text)),
             },
-            // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）
-            (_, Some(path)) => self
-                .host
-                .read_head(path, PREVIEW_BYTES)
-                .map(|bytes| go_to_file::preview(&bytes)),
+            // まだ画面を作っていない保存済みのファイルのタブは、ディスクの先頭（タブは作らない）。1 行目だけで
+            // 機微な定義に当たるファイルもあるので、読んだ先頭でも当て直す（タブで開くときと同じ判定）
+            (_, Some(path)) => {
+                let bytes = self.host.read_head(path, PREVIEW_BYTES)?;
+                (!crate::languages::detect(path, &String::from_utf8_lossy(&bytes)).is_sensitive())
+                    .then(|| go_to_file::preview(&bytes))
+            }
             (_, None) => None,
         }
     }
