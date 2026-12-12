@@ -517,6 +517,11 @@ impl DocumentView {
             let line = text.line_of(selection.start);
             let start = text.line_start(line);
             let at = selection.start - start;
+            // 柵で囲んだコードブロックの中なら、項目に見える行でもふつうのキー
+            let lists = lists.at(
+                &text.line(line),
+                (0..line).rev().map(|above| text.line(above)),
+            );
             // 上と下の行（近い順）は、字下げの行き先と続ける番号を決める項目を探すのに使う
             let around = Around {
                 above: (0..line).rev().map(|above| text.line(above)),

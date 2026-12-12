@@ -92,6 +92,28 @@ fn enter_repeats_the_number_of_items_numbered_alike(cx: &mut TestAppContext) {
     );
 }
 
+/// 柵（```` ``` ````）で囲んだコードブロックの中では、項目に見える行でも Enter はふつうの改行（Vim の Insert
+/// モードでも、Vim を使わないときも）
+#[gpui_kit::test]
+fn enter_in_a_fenced_code_block_does_not_continue_items(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", "```\n- cat\n```\n", |_| {});
+    keys(cx, "jA<enter>dog<esc>");
+    assert_eq!(
+        text(&view, cx),
+        "```\n- cat\ndog\n```\n",
+        "{}",
+        summary(&view, cx)
+    );
+    let (view, cx) = open(cx, "a.md", "```\n- cat\n```\n", without_vim);
+    keys(cx, "<down><end><enter>dog");
+    assert_eq!(
+        text(&view, cx),
+        "```\n- cat\ndog\n```\n",
+        "{}",
+        summary(&view, cx)
+    );
+}
+
 /// 何も打たずに抜けても印は残す。元に戻す 1 回で、続ける前に戻る
 #[gpui_kit::test]
 fn insert_mode_continuation_is_undone_at_once(cx: &mut TestAppContext) {

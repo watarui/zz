@@ -509,6 +509,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let line = self.text.line_range(number);
         let width = self.vim.settings.shift_width;
         let text = self.text.substring(line.clone());
+        // 柵で囲んだコードブロックの中なら、項目に見える行でもふつうのキー
+        let lists = lists.at(&text, self.lines_around(number).above);
         let around = self.lines_around(number);
         let Some(edit) = lists.key_edit(key, modifier, &text, cursor - line.start, around, width)
         else {
@@ -647,6 +649,8 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             return None;
         }
         let text = self.text.line_text(line);
+        // 柵で囲んだコードブロックの中なら、項目に見える行でもふつうの `o` `O`
+        let lists = lists.at(&text, self.lines_around(line).above);
         match direction {
             Direction::Forward => lists.open_below(
                 &text,

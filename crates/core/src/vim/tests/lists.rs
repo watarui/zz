@@ -124,6 +124,20 @@ fn repeating_undoing_and_macros_open_items_again() {
     }
 }
 
+/// 柵（```` ``` ```` `~~~`）で囲んだコードブロックの中では、項目に見える行でも Enter・Tab・`o` `O` はふつうのキー
+#[test]
+fn list_keys_in_a_fenced_code_block_are_plain_keys() {
+    check(&[
+        ("```\n- fo|o\n```", "A<CR>x<Esc>", "```\n- foo\n|x\n```"),
+        ("```\n- fo|o\n```", "ox<Esc>", "```\n- foo\n|x\n```"),
+        ("```\n- fo|o\n```", "Ox<Esc>", "```\n|x\n- foo\n```"),
+        ("~~~\n  1. fo|o", "ox<Esc>", "~~~\n  1. foo\n  |x"),
+        ("```\n- a\n- b|", "A<Tab>x<Esc>", "```\n- a\n- b |x"),
+        // 閉じた柵の下は、また項目を続ける
+        ("```\n```\n- fo|o", "ox<Esc>", "```\n```\n- foo\n- |x"),
+    ]);
+}
+
 /// 設定で切れば（`vim.open_list_items = false`）、`o` `O` は Neovim と同じく字下げだけ。Insert モードの Enter は続ける
 #[test]
 fn open_line_without_list_items_keeps_the_indent_only() {

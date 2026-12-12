@@ -24,6 +24,9 @@
 //! 2 つ余計に下がるので、Tab と Shift-Tab はリストの形に合わせる。ただし字下げにタブ文字のある項目は、今までどおり
 //! 字下げの幅（`editor.tab_width`・`:set ts`）1 つ分ずつ変える（タブで字下げした文書は、タブ 1 つを 1 段として書く）。
 //!
+//! 柵（```` ``` ```` `~~~`）で囲んだコードブロックの中では、項目に見える行でも何もしない（[`Lists::at`]。柵は
+//! 上の行を文書の頭まで見て数える）。
+//!
 //! 上の項目（Enter の兄弟は下の項目も）は、行を近い順に見て探す（`nearby_items`）。空の行と字下げのある行（項目の
 //! 続きの段落）は飛ばし、字下げのない項目でない行（段落・見出し・区切り線など）でリストが終わったとみなして止める。
 //!
@@ -250,6 +253,69 @@ impl Lists {
             Self::Markdown => Item::parse(line),
         }
     }
+
+    /// カーソルの行 `line` で使うリストの扱い。`line` が柵（```` ``` ```` か `~~~`）で囲んだコードブロックの中なら
+    /// [`Lists::Off`]（項目に見える行でも、項目を続けない・字下げを変えない）。`above` は `line` の上の行（近い順）。
+    /// `line` が項目に見えなければ、上の行を読まずにそのまま返す（どのみち何もしない）
+    #[must_use]
+    pub fn at<L: AsRef<str>>(self, line: &str, above: impl IntoIterator<Item = L>) -> Self {
+        if self.item(line).is_some() && in_code_block(above) {
+            Self::Off
+        } else {
+            self
+        }
+    }
+}
+
+/// コードブロックの柵の行（同じ `` ` `` か `~` が 3 つ以上並ぶ行）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fence {
+    mark: char,
+    length: usize,
+    /// 柵の後ろに空白しかない（閉じる柵になれる）
+    bare: bool,
+}
+
+impl Fence {
+    /// 柵の行か。字下げは問わない（リストの項目の中の柵も見るため）。`` ` `` の柵の後ろ（言語の名前）に `` ` `` が
+    /// あれば柵ではない（CommonMark と同じ）
+    fn parse(line: &str) -> Option<Self> {
+        let rest = line.trim_start_matches(is_blank);
+        let mark = rest.chars().next().filter(|ch| matches!(ch, '`' | '~'))?;
+        let length = rest.len() - rest.trim_start_matches(mark).len();
+        let info = &rest[length..];
+        if length < 3 || mark == '`' && info.contains('`') {
+            return None;
+        }
+        Some(Self {
+            mark,
+            length,
+            bare: info.trim_matches(is_blank).is_empty(),
+        })
+    }
+
+    /// 開いた柵 `opened` を閉じるか: 同じ文字が同じ数以上並び、後ろに空白しかない
+    fn closes(self, opened: Self) -> bool {
+        self.bare && self.mark == opened.mark && self.length >= opened.length
+    }
+}
+
+/// 上の行（近い順）を見て、その下の行が柵で囲んだコードブロックの中か。閉じていない柵の下は、文書の終わりまで
+/// コードブロック（CommonMark と同じ）
+fn in_code_block<L: AsRef<str>>(above: impl IntoIterator<Item = L>) -> bool {
+    let fences: Vec<Fence> = above
+        .into_iter()
+        .filter_map(|line| Fence::parse(line.as_ref()))
+        .collect();
+    let mut open = None;
+    for fence in fences.into_iter().rev() {
+        open = match open {
+            None => Some(fence),
+            Some(opened) if fence.closes(opened) => None,
+            Some(opened) => Some(opened),
+        };
+    }
+    open.is_some()
 }
 
 /// 項目の印
@@ -967,6 +1033,44 @@ mod tests {
         ] {
             assert_eq!(typed("- foo|", key, modifier), None, "{key:?} {modifier:?}");
         }
+    }
+
+    /// 柵（```` ``` ```` `~~~`）で囲んだコードブロックの中の、項目に見える行では使わない（[`Lists::at`]）。`|` は
+    /// カーソルの行の頭
+    #[test]
+    fn items_in_a_fenced_code_block_are_plain_lines() {
+        let at = |marked: &str| {
+            let (before, line) = marked.split_once('|').expect("a cursor");
+            Lists::Markdown.at(line, before.lines().rev())
+        };
+        for marked in [
+            "```\n|- a",
+            "```sh\n|- a",
+            "~~~\n|1. a",
+            "- x\n  ```\n|  - a",
+            "```\n```\n```\n|- a",
+            // 閉じる柵は同じ文字で同じ数以上、後ろに空白だけ
+            "````\n```\n|- a",
+            "```\n~~~\n|- a",
+            "```\n``` x\n|- a",
+        ] {
+            assert_eq!(at(marked), Lists::Off, "{marked:?}");
+        }
+        for marked in [
+            "|- a",
+            "```\n```\n|- a",
+            "```\n````\n|- a",
+            "~~~\n~~~ \n|- a",
+            // `` ` `` の柵の後ろに `` ` `` があれば柵ではない（行の中のコード）
+            "``` a ```\n|- a",
+            // 2 つでは柵にならない
+            "``\n|- a",
+        ] {
+            assert_eq!(at(marked), Lists::Markdown, "{marked:?}");
+        }
+        // 項目に見えない行は、上を読まない
+        assert_eq!(Lists::Markdown.at("a", ["```"]), Lists::Markdown);
+        assert_eq!(Lists::Off.at("- a", ["```"]), Lists::Off);
     }
 
     /// 項目の行（字下げ・印・空白・チェックボックス・中身）
