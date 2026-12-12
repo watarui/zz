@@ -20,8 +20,9 @@
 //! 使用回数を数える受け口（`on_command`）か、数えない受け口（`on_action` `capture_action`）かも、同じ所で見分ける
 //! （[`listeners_by_kind`]。受け口を作る関数とマクロは、中で呼ぶもので決める）。
 //!
-//! 受け口のメソッドを渡す所（`.on_action(cx.listener(Self::save))`）を消しても、メソッドが残っていれば数えてしまう
-//! （使われないメソッドは、clippy の `dead_code` が見つける）。表の行の Action のうち上流のもの（`Undo` `Copy` など。
+//! 引数の型と渡したメソッドは、受け口を付ける呼び出し（`on_command` `on_action` `capture_action`）の引数の中だけを
+//! 見る。受け口のメソッドを渡す所（`.on_action(cx.listener(Self::save))`）を消すと、メソッドが残っていても数えない。
+//! 表の行の Action のうち上流のもの（`Undo` `Copy` など。
 //! 名前空間が [`NAMESPACE`] でないもの。どれが上流かは [`registry::CommandRow::handled_upstream`] と同じ見分け方で、
 //! 使用回数はこれを数えない）は、受け口が上流のコンポーネントにあるので見ない。テストのコードで Action を宣言する
 //! ときは、名前空間を `zz` にしない。
@@ -145,7 +146,9 @@ fn every_declared_action_has_a_listener_or_a_reason() {
         files.len()
     );
     let codes: Vec<String> = files.iter().map(|file| production_code(file)).collect();
-    let listened = listened(&codes);
+    // 使用回数を数える受け口も、数えない受け口も、受け口として数える
+    let (counting, uncounted) = listeners_by_kind(&codes);
+    let listened: BTreeSet<String> = counting.union(&uncounted).cloned().collect();
     let without_listener: BTreeSet<&str> = declared()
         .into_iter()
         .filter(|name| !listened.contains(*name))
@@ -287,93 +290,12 @@ fn makes_listeners(body: &[&str]) -> bool {
     body.iter().any(|&token| counts_uses(token).is_some())
 }
 
-/// 受け口を作る関数（型引数に `Action` を書き、中で受け口を作る関数）と、受け口を作るマクロの名前
-fn listener_helpers<'a>(tokens: &[&'a str]) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
-    let mut functions = BTreeSet::new();
-    let mut macros = BTreeSet::new();
-    for at in 0..tokens.len() {
-        match tokens[at..] {
-            ["fn", name, "<", ..] => {
-                let generics = at + 2;
-                let generics_end = closing(tokens, generics);
-                let Some(body) = tokens[generics_end..]
-                    .iter()
-                    .position(|&token| token == "{")
-                    .map(|offset| generics_end + offset)
-                else {
-                    continue;
-                };
-                if tokens[generics..generics_end].contains(&"Action")
-                    && makes_listeners(&tokens[body..closing(tokens, body)])
-                {
-                    functions.insert(name);
-                }
-            }
-            ["macro_rules", "!", name, "{", ..] => {
-                let body = at + 3;
-                if makes_listeners(&tokens[body..closing(tokens, body)]) {
-                    macros.insert(name);
-                }
-            }
-            _ => {}
-        }
-    }
-    (functions, macros)
-}
-
 /// `tokens[at]` の名前の前のパス（`actions::` `crate::actions::`）を飛ばした位置
 fn path_start(tokens: &[&str], mut at: usize) -> usize {
     while at >= 2 && tokens[at - 1] == "::" && is_identifier(tokens[at - 2]) {
         at -= 2;
     }
     at
-}
-
-/// コード（ファイルごと）で、受け口として書いた名前（このファイルの先頭の 3 つの書き方）
-fn listened(codes: &[String]) -> BTreeSet<String> {
-    let files: Vec<Vec<&str>> = codes.iter().map(|code| tokens(code)).collect();
-    let (mut functions, mut macros) = (BTreeSet::new(), BTreeSet::new());
-    for tokens in &files {
-        let (more_functions, more_macros) = listener_helpers(tokens);
-        functions.extend(more_functions);
-        macros.extend(more_macros);
-    }
-    let mut names = BTreeSet::new();
-    for tokens in &files {
-        for (at, &token) in tokens.iter().enumerate() {
-            // パスの終わりの名前だけを見る（`actions::Save` の `Save`）
-            if !is_identifier(token) || tokens.get(at + 1) == Some(&"::") {
-                continue;
-            }
-            let start = path_start(tokens, at);
-            let before = |back: usize| start.checked_sub(back).map(|index| tokens[index]);
-            // 引数の型 `_: &Save`
-            let parameter = before(1) == Some("&") && before(2) == Some(":");
-            // 受け口を作る関数の型引数 `on::<Save>`
-            let generic = before(1) == Some("<")
-                && before(2) == Some("::")
-                && before(3).is_some_and(|name| functions.contains(name))
-                && tokens.get(at + 1) == Some(&">");
-            // 受け口を作るマクロに渡した名前 `each!(root, [Save])`
-            let passed = tokens.get(at + 1).is_some_and(|&next| next == "!")
-                && macros.contains(token)
-                && tokens
-                    .get(at + 2)
-                    .is_some_and(|&open| matches!(open, "(" | "[" | "{"));
-            if parameter || generic {
-                names.insert(token.to_string());
-            } else if passed {
-                let end = closing(tokens, at + 2);
-                names.extend(
-                    tokens[at + 2..end]
-                        .iter()
-                        .filter(|name| is_identifier(name))
-                        .map(|name| (*name).to_string()),
-                );
-            }
-        }
-    }
-    names
 }
 
 /// 受け口を付ける呼び出しの名前なら、使用回数を数えるか（`on_command` は数える。`on_action` `capture_action` は
@@ -579,7 +501,8 @@ fn listeners_are_split_into_counting_and_uncounted() {
     }
 }
 
-/// 受け口として数える書き方と、数えない書き方（送る・型で見分ける・`match` の枝）
+/// 受け口として数える書き方と、数えない書き方（送る・型で見分ける・`match` の枝・受け口に渡していないメソッドの
+/// 引数の型）
 #[test]
 fn listeners_are_read_from_parameters_helpers_and_macros() {
     let code = code_only(
@@ -597,13 +520,23 @@ fn listeners_are_read_from_parameters_helpers_and_macros() {
              match op { TableOp::Matched => 1 };\n\
              // fn on_comment(_: &Commented) {}\n\
              let text = \"_: &Quoted\";\n\
-         }\n",
+         }\n\
+         impl View { fn reopen(&mut self, _: &Unregistered) {} }\n",
     );
-    let names = listened(&[code]);
+    let (counting, uncounted) = listeners_by_kind(&[code]);
+    let names: BTreeSet<String> = counting.union(&uncounted).cloned().collect();
     for name in ["Save", "OpenRecent", "OpenSort", "Quit", "CloseTab"] {
         assert!(names.contains(name), "{name}: {names:?}");
     }
-    for name in ["Copied", "Chosen", "Sent", "Matched", "Commented", "Quoted"] {
+    for name in [
+        "Copied",
+        "Chosen",
+        "Sent",
+        "Matched",
+        "Commented",
+        "Quoted",
+        "Unregistered",
+    ] {
         assert!(!names.contains(name), "{name}: {names:?}");
     }
 }
