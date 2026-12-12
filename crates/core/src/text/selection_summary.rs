@@ -115,6 +115,64 @@ mod tests {
         assert_eq!(summary("あい", 1..2), (1, 0));
     }
 
+    /// 読んだ回数を数えるテキスト（中身は [`StringText`] に任せる）
+    struct Counting {
+        text: StringText,
+        slices: std::cell::Cell<usize>,
+        lines: std::cell::Cell<usize>,
+    }
+
+    impl TextSource for Counting {
+        fn len(&self) -> usize {
+            self.text.len()
+        }
+        fn line_count(&self) -> usize {
+            self.text.line_count()
+        }
+        fn line_start(&self, line: usize) -> usize {
+            self.text.line_start(line)
+        }
+        fn line_of(&self, offset: usize) -> usize {
+            self.text.line_of(offset)
+        }
+        fn line(&self, line: usize) -> std::borrow::Cow<'_, str> {
+            self.lines.set(self.lines.get() + 1);
+            self.text.line(line)
+        }
+        fn slice(&self, range: Range<usize>) -> String {
+            self.slices.set(self.slices.get() + 1);
+            self.text.slice(range)
+        }
+        fn is_char_boundary(&self, offset: usize) -> bool {
+            self.text.is_char_boundary(offset)
+        }
+    }
+
+    /// 全角の多い大きな範囲でも、テキストから読むのは範囲の写し 1 回だけで、行ごとには読まない。
+    /// 数える手間は写した文字列の長さに比例する（行ごとに読むと、Rope では 1 行ごとに位置を引き直すぶん何倍も遅い）
+    #[test]
+    fn a_large_range_is_read_from_the_text_once() {
+        for lines in [10, 10_000] {
+            let text = "日本語の行 abc\n".repeat(lines);
+            let source = Counting {
+                text: StringText::new(text.as_str()),
+                slices: std::cell::Cell::new(0),
+                lines: std::cell::Cell::new(0),
+            };
+            // 頭は「日」の途中（手前の境界に寄せる）
+            let found = summarize(&source, 1..text.len());
+            assert_eq!(
+                found,
+                SelectionSummary {
+                    lines,
+                    characters: lines * 9
+                }
+            );
+            assert_eq!(source.slices.get(), 1, "{lines} lines");
+            assert_eq!(source.lines.get(), 0, "{lines} lines");
+        }
+    }
+
     /// 改行・全角・結合文字・絵文字の混ざったテキスト
     fn any_text() -> impl Strategy<Value = String> {
         proptest::collection::vec(

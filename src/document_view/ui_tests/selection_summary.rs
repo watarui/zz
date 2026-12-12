@@ -350,6 +350,17 @@ fn the_table_summary_follows_edits(cx: &mut TestAppContext) {
     );
 }
 
+/// 頭に 0 の付いた数（`007`）と、小数点で終わる数（`5.`）も数として足す
+#[gpui_kit::test]
+fn leading_zeros_and_a_trailing_point_are_numbers(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "n.csv", "007\n5.\n", table);
+    keys(cx, "vj");
+    assert_eq!(
+        shown(&view, cx).as_deref(),
+        Some("Count: 2  Sum: 12  Avg: 6")
+    );
+}
+
 /// 同じセルを選んでいる間は、何度描いても数えるのは 1 回
 #[gpui_kit::test]
 fn the_same_cells_are_counted_once(cx: &mut TestAppContext) {
