@@ -1096,7 +1096,7 @@ pub const NOTES: &[Note] = &[
             "`gc` and `gcc` use the `commentstring` of the file type, which may be a block comment: each line is wrapped in `<!-- -->` in Markdown and HTML, and in `/* */` in CSS. With no `commentstring`, `gc` warns"
         ),
         crate::text!(
-            "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing"
+            "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, JSON and plain text, `gc` tells so and does nothing"
         ),
         NOT_GENERATED,
         crate::text!(

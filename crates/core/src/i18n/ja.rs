@@ -1686,8 +1686,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "テキストを変えたものだけが元に戻す段になる: `u` はその前の変更を戻し、置換モードの段はテキストを初めて変えた所から始まる（同じキーは、x を打った d へ戻る）。何も変えない変更でも、Neovim と同じくやり直せる段は捨てる",
     ),
     (
-        "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, PHP, JSON and plain text, `gc` tells so and does nothing",
-        "行のコメント（`//` `#` `--`）だけ。Markdown・HTML・XML・CSS・PHP・JSON・プレーンテキストでは、`gc` はそう知らせて何もしない",
+        "Only line comments (`//`, `#`, `--`). In Markdown, HTML, XML, CSS, JSON and plain text, `gc` tells so and does nothing",
+        "行のコメント（`//` `#` `--`）だけ。Markdown・HTML・XML・CSS・JSON・プレーンテキストでは、`gc` はそう知らせて何もしない",
     ),
     (
         "Only moves to the start of the line (an operator is dropped)",
