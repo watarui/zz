@@ -3852,6 +3852,124 @@ fn undo_cursor_is_compared() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// `cases` を比べる。どれも違ってよいと決めた操作（[`Skip`]）に当たらないこと（当たると比べずに通ってしまう）は、
+/// Neovim がなくても確かめる
+fn assert_compared(name: &str, cases: &[(&str, &str)]) {
+    for &(marked, keys) in cases {
+        assert_eq!(skipped(marked, keys), None, "{marked:?} {keys:?}");
+    }
+    let Some(dir) = nvim_temp_dir(name) else {
+        return;
+    };
+    let found = differences(cases, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// 置換モードで同じ文字を打って上書きしたあと・空の括弧や引用符やタグへの `di(` `di"` `dit` のあとの `Ctrl-R`
+/// （Neovim は何も変えなくても段を作り、やり直せる段を捨てる。zz も捨てる）
+#[test]
+fn redo_after_typing_over_the_same_characters_or_an_empty_object_is_compared() {
+    assert_compared(
+        "redo-empty",
+        &[
+            ("|abc", "xuRa<Esc><C-r>"),
+            ("|abc", "xuRab<Esc><C-r>"),
+            ("|abc", "xuRa<BS><Esc><C-r>"),
+            ("|abc", "xuR<BS><Esc><C-r>"),
+            ("|abc", "xuRaZb<Esc>u<C-r>"),
+            ("|abc", "xuRa<Esc>.<C-r>"),
+            ("|ab()", "xuf(di(<C-r>"),
+            ("|ab()", "xu$di(<C-r>"),
+            ("|ab\"\"", "xuf\"di\"<C-r>"),
+            ("|ab''", "xuf'di'<C-r>"),
+            ("|ab<a></a>", "xuf>dit<C-r>"),
+            ("|ab()", "xuf(ci(<Esc><C-r>"),
+            ("|ab()", "xuf(yi(<C-r>"),
+            ("|ab()", "xuf(da(<C-r>"),
+        ],
+    );
+}
+
+/// 始めの行や終わりの行を省いた範囲（`:,+1d` は `:.,.+1d`）と、`;` で区切った範囲（後ろを前の行から数える）
+#[test]
+fn ranges_with_an_omitted_address_are_compared() {
+    let lines = "a\nb\n|c\nd\ne\nf";
+    assert_compared(
+        "omitted-address",
+        &[
+            (lines, ":,+1d<CR>"),
+            (lines, ":,d<CR>"),
+            (lines, ":,$d<CR>"),
+            (lines, ":2,d<CR>"),
+            (lines, ":;+1d<CR>"),
+            (lines, ":2;+1d<CR>"),
+            (lines, ":4;d<CR>"),
+            (lines, ":,+1d<CR>u"),
+            (lines, ":,+1y<CR>P"),
+        ],
+    );
+}
+
+/// 回数を付けた `:`（`3:` は `:.,.+2`）のあとの `@:` に回数を付ける
+#[test]
+fn counted_command_lines_repeated_with_a_count_are_compared() {
+    let lines = "|a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk";
+    assert_compared(
+        "counted-at-colon",
+        &[
+            (lines, "2:d<CR>2@:"),
+            (lines, "3:d<CR>2@:"),
+            (lines, ":d<CR>2@:"),
+            (lines, "2:d<CR>@:"),
+            (lines, "2:s/$/x/<CR>3@:"),
+            (lines, "3:s/$/x/<CR>j2@:"),
+            (lines, "3:d<CR>u2@:"),
+            (lines, "2:d<CR>2@:@:"),
+            (lines, "2:d<CR>2@:u"),
+            (lines, "2:d<CR>3@:."),
+            (lines, "2:d<CR>9@:"),
+        ],
+    );
+}
+
+/// Insert モードの `Ctrl-O` のあとの `q` で記録を止めたマクロ（Neovim は止めた `Ctrl-O` を入れない）。再生すると
+/// Insert モードで終わる
+#[test]
+fn macros_stopped_after_insert_ctrl_o_are_compared() {
+    let lines = "|a\nb1\nc\nb2";
+    assert_compared(
+        "macro-ctrl-o",
+        &[
+            (lines, "qqAx<C-o>qy<Esc>"),
+            (lines, "qqAx<C-o>qy<Esc>j@qZ<Esc>"),
+            (lines, "qqAx<C-o>qy<Esc>j@q0Z<Esc>"),
+            (lines, "qqAx<C-o>q<Esc>j@q<Esc>"),
+            (lines, "qqA<C-o>qy<Esc>j@qZ<Esc>"),
+            (lines, "qqAx<C-o>qy<Esc>j@qZ<Esc>u"),
+            (lines, "qqAx<C-o>qy<Esc>j@qZ<Esc>."),
+            (lines, "qqAx<C-o>qy<Esc>j@qZ<Esc>j."),
+            (lines, "qqAx<C-o>qy<Esc>j@q<Esc>j."),
+            (lines, "qqAx<C-o>qy<Esc>j@qZ<C-o>0W<Esc>j."),
+        ],
+    );
+}
+
+/// 閉じ括弧の前の字下げと空白だけの行を戻る `i(`（開き括弧で止まる）
+#[test]
+fn inner_blocks_back_to_the_open_bracket_are_compared() {
+    assert_compared(
+        "inner-block-indent",
+        &[
+            ("(\n  |  )", "di("),
+            ("  (\n\n   \n  |)", "di("),
+            ("(\n\n  |)", "di("),
+            ("x(\n  |  )", "ci(Z<Esc>"),
+            ("(\n   \n  |)", "vi(d"),
+        ],
+    );
+}
+
 /// まだ直していない、Neovim との違い（`(何が違うか, テキスト, キー)`）
 ///
 /// 広く流して見つかった食い違いを、**直すまでここに置く**。[`the_differences_we_have_not_fixed_are_still_there`]

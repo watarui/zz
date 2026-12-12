@@ -106,6 +106,18 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("A character is not in {}", "{} にない字がある"),
     (
+        "A count past 99999 is only typed by mistake. A smaller limit keeps such a count from repeating an insert or a put for a long time",
+        "99999 を超える回数は打ち間違いでしか打たない。上限を小さくして、そうした回数で入力や貼り付けを長く繰り返さないようにする",
+    ),
+    (
+        "A count stops growing at 99999 (the same keys make 99999)",
+        "回数は 99999 で頭打ちになる（同じキーで 99999 になる）",
+    ),
+    (
+        "A count stops growing at 999999999 (on 0, `1234567890<C-a>` makes 999999999)",
+        "回数は 999999999 で頭打ちになる（0 の上で `1234567890<C-a>` を打つと 999999999 になる）",
+    ),
+    (
         "A failed motion (`b` at the start of the text, a `/` search with no match, `2$` on the last line) still sets the column that `j` and `k` keep to the current one (on a of the lines `a`, `bcd`: `$bj` goes to the start of line 2)",
         "失敗したモーション（テキストの先頭の `b`、見つからない `/` の検索、最後の行の `2$`）でも、`j` `k` で保つ列を今の列に変える（`a` `bcd` の 2 行の a の上で `$bj` は 2 行目の行頭へ）",
     ),
@@ -635,8 +647,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "{} から、このコンピュータの中だけで数えた回数。どの表も回数の少ないものが先で、0 は 1 度も使っていないもの。",
     ),
     (
-        "Counts columns by characters (a full-width character is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)",
-        "列を文字の数で数え（全角も 1 列）、文字を割らない（同じキーで b と ス だけを消し、`acde` と `テト` になる）",
+        "Counts columns by characters (a full-width character or a tab is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)",
+        "列を文字の数で数え（全角もタブ文字も 1 列）、文字を割らない（同じキーで b と ス だけを消し、`acde` と `テト` になる）",
     ),
     ("Curly braces", "波括弧"),
     (
@@ -2785,8 +2797,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert モードの `Ctrl-R` で何行か・矩形を打たずに貼るとき: `o` の直後は自動の字下げが貼った行の後ろに残る。回数付きの入力（`3i`、回数付きの `.`）では回数の分だけ貼り直す。矩形は選んだときの幅を保つ。矩形の `c`（`Ctrl-V` の選択の `c`）では、最初の行に入れたものを下の行にも写す",
     ),
     (
-        "When a block (`Ctrl-V`) covers full-width characters, columns are counted by display width (a full-width character is 2 columns), and a character half inside the block is split into a space (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)",
-        "矩形（`Ctrl-V`）が全角の文字にかかると、列を見た目の幅で数え（全角は 2 列）、半分だけかかった文字は空白に割る（`abcde` の b から下の `テスト` の ス までを `<C-v>jld` で消すと、`ae` と、空白と ト が残る）",
+        "When a block (`Ctrl-V`) covers full-width characters or tabs, columns are counted by display width (a full-width character is 2 columns, and a tab reaches the next tab stop), and a character half inside the block is split into spaces (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)",
+        "矩形（`Ctrl-V`）が全角の文字やタブ文字にかかると、列を見た目の幅で数え（全角は 2 列、タブ文字は次のタブの位置まで）、半分だけかかった文字は空白に割る（`abcde` の b から下の `テスト` の ス までを `<C-v>jld` で消すと、`ae` と、空白と ト が残る）",
     ),
     (
         "When every line is deleted, the text has no line, and `dd`, `cc` and `S` there leave the registers alone (on the one line `ab`: `ddS<C-r>1` puts `ab` back). Visual `p` `P` there drop the empty line left at the end: putting nothing or one empty line over a linewise selection leaves one empty line, and saving writes one line break (`ddV\"_P` on `ab`); putting lines over a characterwise selection leaves no empty line after them (`ddvp` on `ab`: an empty line and `ab`). When the text is one empty line, `dd` there leaves it (saving writes one line break), and putting lines over it with Visual `p` keeps an empty line after them (`yyDVp` on `ab`: `ab` and an empty line)",

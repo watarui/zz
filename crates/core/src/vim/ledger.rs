@@ -183,6 +183,7 @@ pub enum Skip {
     /// まで埋める）。落ちないことと UTF-8 の境目を壊さないことは `vim/tests/edges.rs` で確かめる
     BlockPutPastLineEnd,
     /// 全角の文字がある行にかかる矩形選択。zz は矩形の列を書記素の数で数え、Neovim は見た目の列で数えて端の全角を割る
+    /// （タブ文字も同じく違うが、差分テストの作る例にタブ文字は入らないので見分けない）
     BlockOverWideCharacters,
     /// 行頭で、大文字・小文字のオペレータ（`g?` も）に動かないモーションを付ける（`gu0` `g~h` `gU^` `gug0`、テキストの
     /// 先頭の `g~{`。オペレータのあとの `v` で空にした範囲 `g~v~` `g?vip` と、コメントでない行の `gUgc` も。繰り返す
@@ -603,10 +604,10 @@ pub const NOTES: &[Note] = &[
     differs(
         &["<C-v>jld"],
         crate::text!(
-            "When a block (`Ctrl-V`) covers full-width characters, columns are counted by display width (a full-width character is 2 columns), and a character half inside the block is split into a space (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)"
+            "When a block (`Ctrl-V`) covers full-width characters or tabs, columns are counted by display width (a full-width character is 2 columns, and a tab reaches the next tab stop), and a character half inside the block is split into spaces (from b of `abcde` down to ス of `テスト` below, `<C-v>jld` leaves `ae` and a space and ト)"
         ),
         crate::text!(
-            "Counts columns by characters (a full-width character is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)"
+            "Counts columns by characters (a full-width character or a tab is 1 column) and never splits a character (the same keys delete only b and ス, leaving `acde` and `テト`)"
         ),
         skipped(Skip::BlockOverWideCharacters),
         crate::text!(
@@ -1096,6 +1097,18 @@ pub const NOTES: &[Note] = &[
         NOT_GENERATED,
         crate::text!("Only typed by mistake. Matching it gains nothing"),
     ),
+    differs(
+        &["1234567890<C-a>"],
+        crate::text!(
+            "A count stops growing at 999999999 (on 0, `1234567890<C-a>` makes 999999999)"
+        ),
+        crate::text!("A count stops growing at 99999 (the same keys make 99999)"),
+        NOT_GENERATED,
+        crate::text!(
+            "A count past 99999 is only typed by mistake. A smaller limit keeps such a count from repeating an insert or a put for a long time"
+        ),
+    )
+    .on(&[Row::unbound("1-9", NORMAL_VISUAL)]),
     differs(
         &["u", "Ctrl-R"],
         crate::text!(

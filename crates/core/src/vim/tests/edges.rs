@@ -193,6 +193,16 @@ fn a_control_key_after_a_pending_key_works_as_if_typed_alone() {
     assert_eq!(vim.text.as_str(), "x 6 y");
 }
 
+/// `g Ctrl-O` も `Ctrl-O` だけを打ったのと同じく、ジャンプリストを戻る（Neovim 0.13.0 は何もしない。上と同じく
+/// 追わないと決めた違い）
+#[test]
+fn g_and_ctrl_o_jumps_back_as_ctrl_o_alone() {
+    let mut vim = Harness::new("|a\nb\nc\nd");
+    vim.keys("3Gg<C-o>");
+    assert_eq!(vim.marked(), "|a\nb\nc\nd");
+    assert_eq!(vim.vim.pending_keys(), "");
+}
+
 /// 空の行の `a` は行頭に入る（次の行へ進まない）。何も打たずに抜けたら 1 文字左（回数があっても）
 #[test]
 fn append_on_an_empty_line_and_without_typing() {
