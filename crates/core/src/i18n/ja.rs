@@ -1198,7 +1198,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Jump to a mark (after ' or `)", "印へ飛ぶ（' か ` のあと）"),
     (
         "Jump to a place on the screen: type its first characters, then its label",
-        "画面の中の所へ跳ぶ（その所の頭の文字を打ち、出た札を打つ）",
+        "画面の中の所へ跳ぶ（その所の頭の文字を打ち、出たラベルを打つ）",
     ),
     (
         "Jump to the exact position of a mark",
@@ -2536,7 +2536,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "The labels are given to the places you see, so that a key or two pick a place. To jump to the same text every time, use `/` in the macro",
-        "札は見えている所に配るので、1 打か 2 打で所を選べる。毎回同じ文字列へ跳ぶなら、マクロでは `/` を使う",
+        "ラベルは見えている所に配るので、1 打か 2 打で所を選べる。毎回同じ文字列へ跳ぶなら、マクロでは `/` を使う",
     ),
     (
         "The left side is the original. Click to swap sides",
@@ -3093,7 +3093,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "`gs` jumps to a place on the screen. A macro keeps the typed keys, so when played it may jump to another place: the labels depend on the screen and the cursor at that time",
-        "`gs` は画面の中の所へ跳ぶ。マクロは打ったキーをそのまま覚えるので、再生すると別の所へ跳ぶことがある（札はそのときの画面とカーソルで決まる）",
+        "`gs` は画面の中の所へ跳ぶ。マクロは打ったキーをそのまま覚えるので、再生すると別の所へ跳ぶことがある（ラベルはそのときの画面とカーソルで決まる）",
     ),
     (
         "`gs` sleeps for the count in seconds, in a macro too",
@@ -3101,7 +3101,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     (
         "`gs` works in Normal and Visual mode only (after an operator, it drops the operator). After an operator, `.` must find the same place again although the labels may have changed",
-        "`gs` が効くのは Normal と Visual モードだけ（オペレータのあとでは、オペレータを捨てる）。オペレータのあとに効かせるなら、札が変わっていても `.` が同じ所を探し直せないといけない",
+        "`gs` が効くのは Normal と Visual モードだけ（オペレータのあとでは、オペレータを捨てる）。オペレータのあとに効かせるなら、ラベルが変わっていても `.` が同じ所を探し直せないといけない",
     ),
     (
         "`gx` opens the URL or file path under the cursor with the app the OS uses for it (a default of Neovim only)",
