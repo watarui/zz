@@ -2,6 +2,12 @@
 //! 右: 選択の要約・位置とメニュー・キーガイドの案内）。
 //!
 //! 知らせそのもの（出す・消す）は `notices`。
+//!
+//! 位置の列は行頭から数えるので、手間は行頭からの長さに比例する。描くたびには数え直さず、どのテキストのどこで
+//! 数えたか（[`CountedAt`]）と結果を組にして 1 つ覚え、同じなら前の結果を使う（[`PositionMemo`]。選択の要約の覚えと
+//! 同じ作り）。
+
+use std::cell::Cell;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Rope, RopeExt as _};
@@ -93,6 +99,57 @@ fn line_and_column(text: &Rope, offset: usize, tab_width: TabWidth) -> (usize, u
     let start = text.line_start_offset(row);
     let column = status_column(text.slice(start..offset).chunks(), tab_width);
     (row + 1, column)
+}
+
+/// どのテキストのどこで行と列を数えたか（同じなら、行と列も同じ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CountedAt {
+    /// テキストの版（[`zz_core::app::document::Document::generation`]）
+    generation: u64,
+    /// テキストの長さ（版が上がる前にテキストが変わっていても、長さが違えば古い結果を使わない）
+    len: usize,
+    /// カーソルの位置（バイト）
+    offset: usize,
+    /// そのタブのタブの幅（`:set ts` で変わる）
+    tab_width: TabWidth,
+}
+
+/// 最後に数えた位置と、その行と列。
+///
+/// 描くとき（`&self`）に覚えさせるので `Cell` に入れる。テキストを変えたときは捨てる（`forget_text_copy`）
+#[derive(Default)]
+pub(super) struct PositionMemo {
+    latest: Cell<Option<(CountedAt, (usize, usize))>>,
+    /// 数えた回数（テストで、描くたびに数え直していないことを確かめる）
+    #[cfg(test)]
+    counted: Cell<usize>,
+}
+
+impl PositionMemo {
+    /// `at` の行と列。前に数えたものと同じなら、数えずに前の結果を返す
+    fn get(&self, at: CountedAt, count: impl FnOnce() -> (usize, usize)) -> (usize, usize) {
+        if let Some((_, found)) = self.latest.get().filter(|(counted, _)| *counted == at) {
+            return found;
+        }
+        #[cfg(test)]
+        self.counted.set(self.counted.get() + 1);
+        let found = count();
+        self.latest.set(Some((at, found)));
+        found
+    }
+
+    /// 覚えを捨てる（テキストが変わった・変わったかもしれない）
+    pub(super) fn forget(&self) {
+        self.latest.set(None);
+    }
+}
+
+#[cfg(test)]
+impl DocumentView {
+    /// ステータスバーの行と列を数えた回数
+    pub(super) fn status_position_count(&self) -> usize {
+        self.status_position.counted.get()
+    }
 }
 
 /// モード表示の右に出す文字（打ちかけのキーと知らせ）
@@ -202,7 +259,9 @@ impl DocumentView {
     /// 何も出さない。
     ///
     /// 選んでいる間も、カーソルを描いている所の位置を出す（選んだ広さは選択の要約が出す）。Vim の Visual モードでは、
-    /// エディタコンポーネントの選択の端はカーソルの文字の後ろにあるので、描いているブロックカーソルの文字で数える
+    /// エディタコンポーネントの選択の端はカーソルの文字の後ろにあるので、描いているブロックカーソルの文字で数える。
+    ///
+    /// テキストの版・長さ・カーソル・タブの幅が前に数えたときと同じなら、数え直さない（[`PositionMemo`]）
     pub(crate) fn position(&self, cx: &App) -> String {
         if let Some(pane) = self.body.table() {
             return pane.read(cx).position();
@@ -210,7 +269,15 @@ impl DocumentView {
         let offset = self.shown_cursor(cx);
         let text = self.editor.read(cx).text();
         let tab_width = self.document.tab_width(&self.config);
-        let (line, column) = line_and_column(text, offset, tab_width);
+        let at = CountedAt {
+            generation: self.document.generation(),
+            len: text.len(),
+            offset,
+            tab_width,
+        };
+        let (line, column) = self
+            .status_position
+            .get(at, || line_and_column(text, offset, tab_width));
         match self.body.diff_marks() {
             None => format!("{line}:{column}"),
             Some(marks) => marks
@@ -390,6 +457,58 @@ mod tests {
 
     fn tab_width() -> TabWidth {
         TabWidth::new(TAB).unwrap()
+    }
+
+    fn at(generation: u64, offset: usize) -> CountedAt {
+        CountedAt {
+            generation,
+            len: 10,
+            offset,
+            tab_width: tab_width(),
+        }
+    }
+
+    /// 同じテキストの同じ所なら数え直さない（描くたびに呼んでも、数えるのはテキストかカーソルが変わったときだけ）
+    #[test]
+    fn the_same_position_is_counted_once() {
+        let memo = PositionMemo::default();
+        let counted = Cell::new(0);
+        let get = |at: CountedAt| {
+            memo.get(at, || {
+                counted.set(counted.get() + 1);
+                (1, counted.get())
+            })
+        };
+        let first = get(at(1, 5));
+        for _ in 0..100 {
+            assert_eq!(get(at(1, 5)), first);
+        }
+        assert_eq!(counted.get(), 1);
+        // カーソル・版・長さ・タブの幅のどれかが違えば数え直し、その結果を返す
+        assert_eq!(get(at(1, 6)), (1, 2));
+        assert_eq!(get(at(2, 6)), (1, 3));
+        assert_eq!(
+            get(CountedAt {
+                len: 11,
+                ..at(2, 6)
+            }),
+            (1, 4)
+        );
+        let wide = TabWidth::new(8).unwrap();
+        assert_eq!(
+            get(CountedAt {
+                len: 11,
+                tab_width: wide,
+                ..at(2, 6)
+            }),
+            (1, 5)
+        );
+        assert_eq!(counted.get(), 5);
+        // 捨てたら数え直す
+        get(at(3, 6));
+        memo.forget();
+        get(at(3, 6));
+        assert_eq!(counted.get(), 7);
     }
 
     /// 行頭から 1 文字ずつ数えた行と列（1 始まり）。行と、行頭から何文字目かはエディタコンポーネントの

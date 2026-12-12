@@ -135,7 +135,7 @@ use notices::Notices;
 use selection::SelectionWatch;
 use selection_summary::SummaryMemo;
 use shared_text::TextCopy;
-use status_bar::StatusBarOwner;
+use status_bar::{PositionMemo, StatusBarOwner};
 use sync::Applied;
 use vim_effects::VimSide;
 
@@ -228,6 +228,8 @@ pub struct DocumentView {
     text_copy: TextCopy,
     /// ステータスバーに出す選択の要約の覚え（同じ選択を描くたびに数え直さない）
     selection_summary: SummaryMemo,
+    /// ステータスバーに出す行と列の覚え（同じテキストの同じ所を描くたびに数え直さない）
+    status_position: PositionMemo,
     /// エディタコンポーネントに最後に入れた値（変わったときだけ入れ直すための覚え）
     applied: Applied,
     /// 元に戻す履歴（テキストに起きた編集の記録）
@@ -425,6 +427,7 @@ impl DocumentView {
         let mut this = Self {
             text_copy: TextCopy::default(),
             selection_summary: SummaryMemo::default(),
+            status_position: PositionMemo::default(),
             applied: Applied::new(&config, &document, column_colors, field_tints),
             history: edit_history::EditRecorder::new(state.read(cx).text().clone()),
             vim: VimSide::new(
@@ -800,11 +803,12 @@ impl DocumentView {
             .get(self.document.generation(), self.editor.read(cx).text())
     }
 
-    /// 写しと、テキストから数えた選択の要約の覚えを捨てる。テキストが変わったとき、Shell がエディタのテキストを変えたときに
-    /// 呼ぶ（版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない）
+    /// 写しと、テキストから数えた選択の要約とステータスバーの行と列の覚えを捨てる。テキストが変わったとき、Shell が
+    /// エディタのテキストを変えたときに呼ぶ（版は変化の知らせが届いてから上がるので、それまでに借りる人に古い写しを貸さない）
     fn forget_text_copy(&self) {
         self.text_copy.forget();
         self.selection_summary.forget();
+        self.status_position.forget();
     }
 
     /// 保存していない変更があるか（タブの印に使う）
