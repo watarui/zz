@@ -525,7 +525,7 @@ impl DocumentView {
         let replacing_one = event == FindEvent::ReplaceCurrent;
         let mut moved = false;
         let mut verdict = Verdict::Allow;
-        // 選んだ所（すべて置換したあとのカーソル。ログに書く）
+        // 選んだ所の頭（一致の頭か、すべて置換したあとのカーソル。そこを見せる。すべて置換したあとはログにも書く）
         let mut cursor = None;
         // 置き換えたか（置き換えたあとの一致の数は、テキストが変わった知らせが届いてから数え直すので、まだ古い）
         let mut replaced = false;
@@ -611,7 +611,7 @@ impl DocumentView {
         let state = self.find.state();
         logged.log_state_change(state_before, state);
         if moved {
-            Self::reveal_later(window, cx);
+            Self::reveal_later(cursor, window, cx);
         }
         // バーを開いた・閉じたなら、本文の高さが次の配置で変わる。高くなったら、最後の行より下の余分な空きを詰める
         // （開く・閉じるだけでは一致へ動かないので、動いたかどうかによらない）。低くなってカーソルの下の余白が

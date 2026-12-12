@@ -339,8 +339,9 @@ impl DocumentView {
     /// Normal モードのまま選択がある（検索バーが一致を選んだ）ときは、選択の頭に描く。Vim は選択の頭をカーソルとして
     /// 読むので、バーを閉じて打つキー（`x` など）はそこに効く（Neovim の `/foo<CR>` のあとも一致の頭）。
     /// エディタコンポーネントのカーソル（選択の後ろ）に描くと、描く所・ステータスバーとキーの効く所が食い違う。
-    /// 押している間（ドラッグで選んでいる途中）は、離したときに Vim が Visual モードにするので、エディタコンポーネントの
-    /// カーソルに描く。
+    /// 押して選び直している途中（ドラッグで選んでいる途中）は、離したときに Vim が Visual モードにするので、
+    /// エディタコンポーネントのカーソルに描く。押していても選択が置いたまま（検索バーのボタンなど、本文の外を
+    /// 押している）なら、離しても Vim は選択の頭を読むので、頭に描く（押している間だけ一致の後ろに描かない）。
     ///
     /// ステータスバーの行・列、上下に余白を空けて見せる位置、キーガイドの帯をよける行も、ここを読む
     pub(super) fn shown_cursor(&self, cx: &App) -> usize {
@@ -354,9 +355,10 @@ impl DocumentView {
         }
         let selection = state.selected_range();
         let pressed = self.focus.mouse_pressed();
+        let selecting = pressed && !self.selection.placed(&selection);
         if pressed && selection.is_empty() {
             last_char_on_line(&RopeText(state.text()), offset)
-        } else if !pressed && !selection.is_empty() {
+        } else if !selecting && !selection.is_empty() {
             selection.start
         } else {
             offset

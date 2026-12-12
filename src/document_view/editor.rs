@@ -822,20 +822,22 @@ impl DocumentView {
         self.reveal(self.shown_cursor(cx), cx);
     }
 
-    /// 今の処理が済んでから、描いているカーソル（[`Self::shown_cursor`]）を [`Self::reveal`] で見せる。
+    /// 今の処理が済んでから、検索バーが選んだ所の頭（`start`）を、選んでいなければ描いているカーソル
+    /// （[`Self::shown_cursor`]）を [`Self::reveal`] で見せる。
     ///
-    /// 検索バーが選択を置いたあとに呼ぶ。後回しにするのは、検索バーのボタンで置き換えたとき、Vim がカーソルを
-    /// 置ける位置へ直す（1 つ置換して次の一致がなく、カーソルが置き換えた文字の後ろに残ったときなど）のがマウスを
-    /// 離したとき（後回しの仕事）だから。直したあとの所を見せる。
+    /// 検索バーが選択を置いた・置き換えたあとに呼ぶ。一致を選んだなら、Vim を使うかによらず一致の頭を見せる
+    /// （Vim を使わないときの描くカーソルは一致の後ろだが、そこを見せると、画面より長い一致の頭が画面の外に出る）。
+    /// 後回しにするのは、検索バーのボタンで置き換えたとき、Vim がカーソルを置ける位置へ直す（1 つ置換して次の一致が
+    /// なく、カーソルが置き換えた文字の後ろに残ったときなど）のがマウスを離したとき（後回しの仕事）だから。直したあとの
+    /// 所を見せる。
     /// 検索バーの選択は Vim に知らせない（Vim は次のキーでエディタコンポーネントの選択から読む。Visual モードは、
-    /// 一致を選んだときに抜けている）。Vim を使うときは一致の頭、使わないときはエディタコンポーネントのカーソル
-    /// （一致の後ろ）を見せる
-    pub(super) fn reveal_later(window: &mut Window, cx: &mut Context<Self>) {
+    /// 一致を選んだときに抜けている）
+    pub(super) fn reveal_later(start: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
-                let cursor = this.shown_cursor(cx);
-                this.reveal(cursor, cx);
+                let at = start.unwrap_or_else(|| this.shown_cursor(cx));
+                this.reveal(at, cx);
             });
         });
     }

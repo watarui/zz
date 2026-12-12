@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use zz_core::app::document::LARGE_TEXT_BYTES;
 use zz_core::app::find::{BarState, COUNT_LIMIT};
+use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
 use super::super::DocumentView;
@@ -19,7 +20,7 @@ use super::{
     text_cursor, without_vim,
 };
 use crate::actions::OpenFind;
-use crate::test_support::{LogLine, capture_log, click, render, set_clipboard};
+use crate::test_support::{LogLine, capture_log, click, render, room_at, set_clipboard};
 
 /// 置換バーを開くキー（`keymap` と同じ）
 pub(super) fn replace_key() -> &'static str {
@@ -401,6 +402,72 @@ fn without_vim_the_cursor_stays_after_the_selected_match(cx: &mut TestAppContext
     assert_eq!(selected(&view, cx), 10..13);
     assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 13);
     assert_eq!(view.read_with(cx, DocumentView::position), "2:10");
+}
+
+/// 次へのボタンを押している間（離す前）も、描くカーソルは今の一致の頭のまま（押している間だけ一致の後ろに
+/// 描かない）。離すと次の一致の頭へ動く
+#[gpui_kit::test]
+fn holding_the_next_button_keeps_the_cursor_at_the_head_of_the_match(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "one two\nthree two\n", |_| {});
+    find(cx, "two");
+    assert_eq!(selected(&view, cx), 4..7);
+    render(cx);
+    let next = cx.update(|window, _| window.find("next").bounds().center());
+    cx.simulate_mouse_down(next, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let shown = view.read_with(cx, DocumentView::shown_cursor);
+    assert_eq!(shown, 4, "押している間も一致の頭");
+    cx.simulate_mouse_up(next, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), 14..17);
+    assert_eq!(view.read_with(cx, DocumentView::shown_cursor), 14);
+}
+
+/// 300 行のうち、21〜121 行目と 151〜251 行目が `begin` で始まり `end` で終わる、画面より長いかたまり
+fn long_blocks() -> String {
+    let lines: Vec<String> = (0..300)
+        .map(|line| match line {
+            20 | 150 => "begin".to_string(),
+            120 | 250 => "end".to_string(),
+            _ => format!("l{}", line + 1),
+        })
+        .collect();
+    lines.join("\n") + "\n"
+}
+
+/// 正規表現で、画面より長い一致（`begin` から `end` までの行をまたぐかたまり）を探し、打って最初の一致へ、
+/// 次へのボタンで 2 つ目の一致へ動く。どちらでも一致の頭（`begin` の行）が見える（一致の終わりを見せて、頭が
+/// 画面の外に出ない）
+fn shows_the_head_of_a_long_match(configure: impl FnOnce(&mut AppConfig), cx: &mut TestAppContext) {
+    let text = long_blocks();
+    let (view, cx) = open(cx, "a.txt", &text, configure);
+    open_find(cx);
+    click(cx, "regex");
+    click(cx, PATTERN_ID);
+    keys(cx, r"(?s)begin.*?end");
+    let start =
+        |view: &DocumentView, cx: &gpui_kit::App| view.editor.read(cx).selected_range().start;
+    let first = text.find("begin").expect("the first block");
+    assert_eq!(selected(&view, cx).start, first, "{}", summary(&view, cx));
+    // 見えていなければ落ちる
+    let shown = room_at(&view, cx, start);
+    assert_eq!(shown.row, 20, "打って探す: {shown:?}");
+    click(cx, "next");
+    let second = text.rfind("begin").expect("the second block");
+    assert_eq!(selected(&view, cx).start, second, "{}", summary(&view, cx));
+    let shown = room_at(&view, cx, start);
+    assert_eq!(shown.row, 150, "次へのボタン: {shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_match_longer_than_the_screen_shows_its_head(cx: &mut TestAppContext) {
+    shows_the_head_of_a_long_match(|_| {}, cx);
+}
+
+/// Vim を使わないとき（描くカーソルは一致の後ろ）も、見せるのは一致の頭
+#[gpui_kit::test]
+fn without_vim_a_match_longer_than_the_screen_shows_its_head(cx: &mut TestAppContext) {
+    shows_the_head_of_a_long_match(without_vim, cx);
 }
 
 /// Vim の Visual モードから検索バーで一致を選ぶと、Visual モードを抜けて Normal モードになる（Normal モードから
