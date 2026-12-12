@@ -13,7 +13,7 @@ use zz_core::config::AppConfig;
 use zz_core::syntax::{LanguageDefinition, Languages};
 
 use super::super::DocumentView;
-use super::{message, open_in};
+use super::{message, open_with_host};
 use crate::actions::ToggleReadOnly;
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, keys};
@@ -34,8 +34,7 @@ fn open_file(
     Entity<DocumentView>,
     &mut VisualTestContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/secret.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/secret.txt", configure);
+    let (host, view, cx) = open_with_host(cx, "/w/secret.txt", "abc\n", configure);
     draw(cx);
     (host, view, cx)
 }

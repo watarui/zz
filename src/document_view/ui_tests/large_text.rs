@@ -18,7 +18,7 @@ use zz_core::config::AppConfig;
 
 use super::super::DocumentView;
 use super::super::editor::TextChange;
-use super::{keys, message, open, open_in, open_restored, open_untitled, text, without_vim};
+use super::{keys, message, open, open_restored, open_untitled, open_with_host, text, without_vim};
 use crate::actions::{ToggleHighlight, ToggleSoftWrap};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{act, settle_frames};
@@ -213,8 +213,7 @@ fn wrapping_a_large_text_pasted_into_an_untitled_tab_shows_the_notice(cx: &mut T
 /// 読み直したテキストを折り返す（`:e!` のキーで知らせは一度消える）。普通の大きさになったら、その場で折り返す
 #[gpui_kit::test]
 fn reading_the_file_again_while_waiting_decides_with_the_new_text(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &large_text()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &large_text(), |_| {});
     keys(cx, ":set wrap<enter>");
     let larger = format!("{}more\n", large_text());
     host.write_file("/w/a.txt", &larger);
@@ -237,8 +236,7 @@ fn reading_the_file_again_while_waiting_decides_with_the_new_text(cx: &mut TestA
 /// 読み直す（`:e!`）たびに、読んだテキストの大きさで決め直す。大きくなったら折り返しを切り、小さくなったら戻す
 #[gpui_kit::test]
 fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &long_first_line(), |_| {});
     assert!(first_line_rows(&view, cx) > 1);
 
     let large = large_text();
@@ -259,8 +257,7 @@ fn reading_the_file_again_decides_again(cx: &mut TestAppContext) {
 /// 見る。小さいまま読み直すときは折り返したまま置き換え、小さくなるときは置き換えたあとで折り返す
 #[gpui_kit::test]
 fn the_soft_wrap_is_cut_before_a_large_text_replaces_the_text(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &long_first_line(), |_| {});
     assert!(first_line_rows(&view, cx) > 1);
 
     host.write_file("/w/a.txt", &format!("{}more\n", long_first_line()));
@@ -278,8 +275,7 @@ fn the_soft_wrap_is_cut_before_a_large_text_replaces_the_text(cx: &mut TestAppCo
 /// （折り返しを切ってから置き換える）。また小さくなれば戻す
 #[gpui_kit::test]
 fn reading_again_on_return_decides_again(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &long_first_line(), |_| {});
     assert!(first_line_rows(&view, cx) > 1);
     let return_to = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.returned(window, cx)));
@@ -467,8 +463,7 @@ fn a_large_csv_keeps_its_column_colors(cx: &mut TestAppContext) {
 /// タブに戻って読み直し、大きくなったら知らせる（`:e!` は、頼まれたとおり開き直したという知らせを残す）
 #[gpui_kit::test]
 fn reading_the_file_again_decides_the_highlighting_again(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.rs", SMALL_RUST));
-    let (view, cx) = open_in(cx, &host, "/w/a.rs", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.rs", SMALL_RUST, |_| {});
     assert_eq!(editor_language(&view, cx), "rust");
 
     host.write_file("/w/a.rs", &large_rust());
@@ -579,8 +574,7 @@ fn a_large_file_with_a_long_line_tells_about_the_long_line(cx: &mut TestAppConte
 /// タブに戻って読み直したときは知らせる。長い行がなくなれば戻す
 #[gpui_kit::test]
 fn reading_a_long_line_again_turns_off_wrapping(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", &long_first_line()));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    let (host, view, cx) = open_with_host(cx, "/w/a.txt", &long_first_line(), |_| {});
     assert!(first_line_rows(&view, cx) > 1);
 
     host.write_file("/w/a.txt", &long_line());

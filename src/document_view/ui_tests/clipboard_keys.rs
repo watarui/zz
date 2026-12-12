@@ -4,14 +4,11 @@
 //! （`keymap` の文脈なしの割り当て）から届く。アクションを直に送るテスト（`body_menu`）と違い、キーを押して
 //! 割り当てからタブの画面に届くまでの道を確かめる。
 
-use std::sync::Arc;
-
 use gpui_kit::base::input::Copy;
 use gpui_kit::{ClipboardItem, TestAppContext};
 use zz_core::vim::ModeKind;
 
-use super::{clipboard, keys, mode, open, open_in, press, text, without_vim};
-use crate::host::memory::MemoryHost;
+use super::{clipboard, keys, mode, open, open_with_host, press, text, without_vim};
 use crate::test_support::{act, capture_log, clipboard_key};
 
 #[gpui_kit::test]
@@ -82,8 +79,7 @@ fn copied_visual_selection_is_put_by_vim(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn copied_visual_selection_is_put_even_if_the_clipboard_lags(cx: &mut TestAppContext) {
     let path = "/nonexistent/zz/a.txt";
-    let host = Arc::new(MemoryHost::default().with_file(path, "abc\ndef\n"));
-    let (view, cx) = open_in(cx, &host, path, |_| {});
+    let (host, view, cx) = open_with_host(cx, path, "abc\ndef\n", |_| {});
     cx.write_to_clipboard(ClipboardItem::new_string("old".to_string()));
     host.lag_clipboard(Some("old"));
     keys(cx, "vll");

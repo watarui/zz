@@ -26,7 +26,7 @@ use crate::test_support::{
 
 use super::super::find_bar::{PATTERN_ID, REPLACEMENT_ID};
 use super::field_edit::on_sample_field;
-use super::{message, mode, open, open_in, plain_table, table, text, without_vim};
+use super::{message, mode, open, open_in, open_with_host, plain_table, table, text, without_vim};
 
 /// 止めたときの知らせ
 const BLOCKED: &str = "Cannot edit: the tab is read-only";
@@ -532,8 +532,7 @@ fn check(cx: &mut TestAppContext, entry: &Entry) {
 /// 描き直したあと: GPUI はキーを配る前に、描き直しの要るウインドウを描く（読み取り専用を解くと描き直しが要る）
 #[gpui_kit::test]
 fn undo_key_right_after_leaving_read_only_undoes(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "cat cat\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", with_vim);
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "cat cat\n", with_vim);
     keys(cx, "x");
     // 読み取り専用にして描く
     act(cx, ToggleReadOnly);
@@ -555,8 +554,7 @@ fn undo_key_right_after_leaving_read_only_undoes(cx: &mut TestAppContext) {
 /// zz の履歴で戻すので、エディタコンポーネントがまだ読み取り専用で描かれていても関わらない
 #[gpui_kit::test]
 fn menu_undo_right_after_leaving_read_only_undoes_at_once(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "cat cat\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", with_vim);
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "cat cat\n", with_vim);
     keys(cx, "x");
     act(cx, ToggleReadOnly);
     cx.update(|window, cx| {
@@ -650,8 +648,7 @@ fn read_only_stops_the_rest_of_a_normal_command(cx: &mut TestAppContext) {
 /// 読み取り専用でも、Vim を通さない Shell の置き換え（開き直し）は通す
 #[gpui_kit::test]
 fn read_only_still_lets_the_file_be_reloaded(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
-    let (view, cx) = open_in(cx, &host, "/w/a.txt", |config| {
+    let (_, view, cx) = open_with_host(cx, "/w/a.txt", "abc\n", |config| {
         config.keymap = zz_core::config::KeyStyle::Plain;
     });
     keys(cx, "x");
