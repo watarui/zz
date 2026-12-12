@@ -13,7 +13,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    Entity, KeyBinding, Modifiers, TestAppContext, VisualTestContext, test::TestWindowExt as _,
+    Entity, KeyBinding, Modifiers, ScrollDelta, TestAppContext, VisualTestContext,
+    test::TestWindowExt as _,
 };
 use zz_core::app::tabs::TabId;
 use zz_core::encoding::TextEncoding;
@@ -173,6 +174,64 @@ fn keys_do_not_reach_the_body_behind_a_prompt(cx: &mut TestAppContext) {
     assert_eq!(body(&view, cx).0, "emo");
 }
 
+/// 問いを出した直後（描き直す前）の 1 打鍵も、後ろの本文（Vim）に届かない。窓はキーを、作られたときから横取りする
+#[gpui_kit::test]
+fn the_first_key_right_after_the_prompt_does_not_reach_the_body(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_prompting(cx);
+    let view = document(&workspace, cx);
+    let before = body(&view, cx);
+    act(cx, CloseTab);
+    assert!(prompt_shown(cx), "閉じる前に尋ねる");
+    dispatch_now(cx, "x");
+    cx.run_until_parked();
+    assert_eq!(body(&view, cx), before, "x は本文の字を消さない");
+    assert!(prompt_shown(cx), "x では答えない");
+    dispatch_now(cx, "n");
+    cx.run_until_parked();
+    assert!(!prompt_shown(cx), "n は取り消し");
+    assert_eq!(tab_ids(&workspace, cx), [1, 2]);
+    assert_eq!(body(&view, cx), before);
+}
+
+/// 問いの間のホイールは、後ろの本文に届かない（本文はスクロールしない）
+#[gpui_kit::test]
+fn the_wheel_does_not_scroll_the_body_behind_a_prompt(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let long = "line\n".repeat(200);
+    let session = Session {
+        tabs: vec![untitled(1, ""), untitled(2, &long)],
+        selected: Some(TabId::new(2)),
+    };
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    let view = document(&workspace, cx);
+    let scroll = |view: &Entity<DocumentView>, cx: &mut VisualTestContext| -> f64 {
+        view.read_with(cx, |view, cx| view.editor().read(cx).scroll_y_f64())
+    };
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.scroll(
+                "input-state",
+                ScrollDelta::Lines(gpui_kit::point(0., -20.)),
+                cx,
+            );
+        });
+        render(cx);
+    };
+    // 問いの前は、ホイールで本文が動く
+    wheel(cx);
+    let scrolled = scroll(&view, cx);
+    assert!(scrolled < 0., "問いの前はスクロールする: {scrolled}");
+    ask_to_close(cx);
+    wheel(cx);
+    assert!(
+        (scroll(&view, cx) - scrolled).abs() < f64::EPSILON,
+        "問いの間はスクロールしない"
+    );
+    press(cx, "escape");
+    assert!(!prompt_shown(cx));
+}
+
 /// 利用者が文脈なしで割り当てたキー（ここでは `n` に新しいタブ）も、問いの間は窓のキー（`n` は取り消し）
 #[gpui_kit::test]
 fn a_key_bound_without_context_still_goes_to_the_prompt(cx: &mut TestAppContext) {
@@ -263,6 +322,30 @@ fn quitting_while_a_prompt_is_shown_does_not_lose_unsaved_sensitive_tabs(cx: &mu
     render(cx);
     assert!(prompt_shown(cx), "now it asks about quitting");
     assert_eq!(cx.windows().len(), 1);
+}
+
+/// 問いが出ている間に終了しようとしても、出ている問い（閉じる問い）はそのまま残り、答えるとその問いの答えになる
+/// （終了の問いに置き換わらない。置き換わると、先の閉じる問いは答えなしに取り消しになり、`y` で終了してしまう）
+#[gpui_kit::test]
+fn quitting_while_a_prompt_is_shown_keeps_the_prompt_that_was_shown(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/data.txt", "one\n"));
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    cx.update(|_, cx| crate::prompt::install(cx));
+    open_path(&workspace, cx, "/w/data.txt");
+    choose(&workspace, cx, &sample_secret());
+    input(cx, "y");
+    let tabs = tab_ids(&workspace, cx);
+    ask_to_close(cx);
+    assert!(!cx.cx.update(Workspace::may_quit));
+    render(cx);
+    assert!(prompt_shown(cx));
+    // 出ている問いは閉じる問い: `y` で、選んでいる機微なタブだけを閉じる（終了しない）
+    press(cx, "y");
+    assert!(!prompt_shown(cx));
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
+    // 失うものがなくなったので、終了は尋ねない
+    assert!(cx.cx.update(Workspace::may_quit));
 }
 
 /// 本物のアプリと同じく `Root` で包み、窓を入れたウインドウ。空の無題のタブ（1）と中身が `memo` の無題のタブ

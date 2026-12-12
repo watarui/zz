@@ -7,8 +7,9 @@
 //! 答えたボタンの番号を役割に読む（[`Choices::role_of`]）。並びは「肯定・取り消し」に決まっていて、番号の
 //! 読み方はここ 1 か所に閉じる（問いを出す所は番号を知らない）。
 //!
-//! 問いの窓のキーの表（[`on_key`]）もここに置く。窓（Shell）はボタンの役割の並びとフォーカスのある番号だけを渡し、
-//! 答える・フォーカスを移す・何もしないのどれかを受け取る。
+//! 問いの窓の状態（[`PromptState`]。フォーカスのあるボタンと、答えたか）とキーの表もここに置く。窓（Shell）は
+//! キーとクリックを [`PromptState::handle`] に渡し、答える・描き直すを受け取る（[`PromptEffect`]）。ボタンは作る口の
+//! 並びの 2 つだけ（[`Button`]）なので、3 つ以上のボタンや取り消しのない問いの場合分けは持たない。
 
 /// ボタンの役割
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,64 +100,146 @@ pub enum PromptKey {
     Other,
 }
 
-/// キーを 1 つ押した結果
+/// 問いの窓のボタン。並びは作る口（[`Choices`]）の並びと同じで、左が肯定、右が取り消し
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// その番号のボタンで答える
-    Answer(usize),
-    /// フォーカスをその番号のボタンへ移す
-    Focus(usize),
-    /// 何もしない（キーは後ろへも渡さない）
-    Nothing,
+pub enum Button {
+    /// 左の、肯定のボタン（ふつうの肯定か、失う側の肯定）
+    Affirm,
+    /// 右の、取り消しのボタン
+    Cancel,
 }
 
-/// 取り消しのボタンの番号（ないなら `None`）
-#[must_use]
-pub fn cancel_index(roles: &[Role]) -> Option<usize> {
-    roles.iter().position(|role| *role == Role::Cancel)
-}
-
-/// 肯定のボタン（取り消しでない最初のボタン）の番号（ないなら `None`）
-#[must_use]
-pub fn affirm_index(roles: &[Role]) -> Option<usize> {
-    roles.iter().position(|role| role.affirms())
-}
-
-/// 最初にフォーカスを置くボタン: 取り消しのボタン。取り消しのない問いは最後のボタン（ボタンがなければ 0）
-#[must_use]
-pub fn initial_focus(roles: &[Role]) -> usize {
-    cancel_index(roles).unwrap_or_else(|| roles.len().saturating_sub(1))
-}
-
-/// 問いの窓のキーの表（OS・言語で変えない）。`roles` はボタンの役割（左から）、`focused` はフォーカスのあるボタン。
-///
-/// | キー | 結果 |
-/// | --- | --- |
-/// | `Enter`・`Space` | フォーカスのあるボタンで答える |
-/// | `Escape`・`Ctrl-[`・`Ctrl-c`・`Ctrl-g`・`n` | 取り消しのボタンで答える |
-/// | `y` | 肯定のボタン（取り消しでない最初のボタン）で答える |
-/// | `Tab`・`→`・`l` | フォーカスを右へ（端で回る） |
-/// | `Shift-Tab`・`←`・`h` | フォーカスを左へ（端で回る） |
-/// | そのほか | 何もしない |
-///
-/// 答える先のボタンがない（取り消しのない問いの `Escape` など）・フォーカスが並びの外なら、何もしない
-#[must_use]
-pub fn on_key(roles: &[Role], focused: usize, key: PromptKey) -> Outcome {
-    let count = roles.len();
-    let answer = |index: Option<usize>| index.map_or(Outcome::Nothing, Outcome::Answer);
-    match key {
-        PromptKey::Enter | PromptKey::Space => answer((focused < count).then_some(focused)),
-        PromptKey::Escape | PromptKey::CtrlChar('[' | 'c' | 'g') | PromptKey::Char('n') => {
-            answer(cancel_index(roles))
+impl Button {
+    /// ボタンの番号（左から）
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Affirm => 0,
+            Self::Cancel => 1,
         }
-        PromptKey::Char('y') => answer(affirm_index(roles)),
-        PromptKey::Tab | PromptKey::Right | PromptKey::Char('l') if focused < count => {
-            Outcome::Focus((focused + 1) % count)
+    }
+
+    /// 番号（左から）のボタン。並びの外なら `None`
+    #[must_use]
+    pub const fn at(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::Affirm),
+            1 => Some(Self::Cancel),
+            _ => None,
         }
-        PromptKey::BackTab | PromptKey::Left | PromptKey::Char('h') if focused < count => {
-            Outcome::Focus((focused + count - 1) % count)
+    }
+
+    /// 隣のボタン（2 つなので、左右どちらへ移っても、端で回っても同じ）
+    const fn other(self) -> Self {
+        match self {
+            Self::Affirm => Self::Cancel,
+            Self::Cancel => Self::Affirm,
         }
-        _ => Outcome::Nothing,
+    }
+}
+
+/// 窓に渡ったボタンの役割の並び（左から）が、作る口の並び（肯定 1 つと取り消し 1 つ）か。
+/// 問いはどれも [`Choices`] から作るので、そうでない並びは来ない（来たら Shell はキーで答えない）
+#[must_use]
+pub fn is_choices(roles: &[Role]) -> bool {
+    matches!(roles, [Role::Affirm | Role::Lose, Role::Cancel])
+}
+
+/// 問いの窓に届いたこと
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptEvent {
+    /// キーを 1 つ押した
+    Key(PromptKey),
+    /// ボタンを押した（マウス）
+    Click(Button),
+}
+
+/// 窓（Shell）にしてほしいこと
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptEffect {
+    /// そのボタンで答える（窓は上流に答えを渡して消える）
+    Answer(Button),
+    /// フォーカスのあるボタンが変わったので描き直す
+    Redraw,
+}
+
+/// 問いの窓の状態（窓 1 つに 1 つ）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptState {
+    /// 答えを待っている（`focused` はフォーカスのあるボタン）
+    Asking { focused: Button },
+    /// 答えた（あとのキーとクリックでは何もしない。上流が窓を手放すまでの間）
+    Answered,
+}
+
+impl Default for PromptState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PromptState {
+    /// 出したばかりの窓。最初のフォーカスは取り消しのボタン（Enter だけでは何も失わない）
+    #[must_use]
+    pub const fn new() -> Self {
+        Self::Asking {
+            focused: Button::Cancel,
+        }
+    }
+
+    /// フォーカスのあるボタン（答えたあとは `None`）
+    #[must_use]
+    pub const fn focused(self) -> Option<Button> {
+        match self {
+            Self::Asking { focused } => Some(focused),
+            Self::Answered => None,
+        }
+    }
+
+    /// 答えたか
+    #[must_use]
+    pub const fn is_answered(self) -> bool {
+        matches!(self, Self::Answered)
+    }
+
+    /// キーかクリックを 1 つ受ける。キーの表（OS・言語で変えない）:
+    ///
+    /// | キー | 結果 |
+    /// | --- | --- |
+    /// | `Enter`・`Space` | フォーカスのあるボタンで答える |
+    /// | `Escape`・`Ctrl-[`・`Ctrl-c`・`Ctrl-g`・`n` | 取り消しのボタンで答える |
+    /// | `y` | 肯定のボタンで答える |
+    /// | `Tab`・`→`・`l`・`Shift-Tab`・`←`・`h` | フォーカスを隣のボタンへ（ボタンは 2 つなので、どれも同じ） |
+    /// | そのほか | 何もしない（キーは後ろへも渡さない） |
+    ///
+    /// 答えたあとは、何を受けても何もしない（2 度答えない）
+    pub fn handle(&mut self, event: PromptEvent) -> Option<PromptEffect> {
+        let Self::Asking { focused } = *self else {
+            return None;
+        };
+        let answer = match event {
+            PromptEvent::Click(button) => button,
+            PromptEvent::Key(key) => match key {
+                PromptKey::Enter | PromptKey::Space => focused,
+                PromptKey::Escape | PromptKey::CtrlChar('[' | 'c' | 'g') | PromptKey::Char('n') => {
+                    Button::Cancel
+                }
+                PromptKey::Char('y') => Button::Affirm,
+                PromptKey::Tab
+                | PromptKey::BackTab
+                | PromptKey::Right
+                | PromptKey::Left
+                | PromptKey::Char('l' | 'h') => {
+                    *self = Self::Asking {
+                        focused: focused.other(),
+                    };
+                    return Some(PromptEffect::Redraw);
+                }
+                _ => return None,
+            },
+        };
+        *self = Self::Answered;
+        Some(PromptEffect::Answer(answer))
     }
 }
 
@@ -216,92 +299,121 @@ mod tests {
         assert!(!Role::Cancel.affirms());
     }
 
-    /// 「閉じる・キャンセル」の並び
-    const CLOSE: [Role; 2] = [Role::Lose, Role::Cancel];
+    fn press(state: &mut PromptState, key: PromptKey) -> Option<PromptEffect> {
+        state.handle(PromptEvent::Key(key))
+    }
 
-    /// 最初のフォーカスは取り消しのボタン。取り消しのない問いは最後のボタン
+    /// 最初のフォーカスは取り消しのボタン
     #[test]
     fn the_first_focus_is_on_cancel() {
-        assert_eq!(initial_focus(&CLOSE), 1);
-        assert_eq!(initial_focus(&[Role::Cancel, Role::Affirm]), 0);
-        assert_eq!(initial_focus(&[Role::Affirm, Role::Lose]), 1);
-        assert_eq!(initial_focus(&[]), 0);
+        assert_eq!(PromptState::new().focused(), Some(Button::Cancel));
     }
 
-    /// 表の全行（フォーカスは取り消しのボタン = 1 番）
-    #[test]
-    fn keys_follow_the_table() {
-        let table = [
-            (PromptKey::Enter, Outcome::Answer(1)),
-            (PromptKey::Space, Outcome::Answer(1)),
-            (PromptKey::Escape, Outcome::Answer(1)),
-            (PromptKey::CtrlChar('['), Outcome::Answer(1)),
-            (PromptKey::CtrlChar('c'), Outcome::Answer(1)),
-            (PromptKey::CtrlChar('g'), Outcome::Answer(1)),
-            (PromptKey::Char('n'), Outcome::Answer(1)),
-            (PromptKey::Char('y'), Outcome::Answer(0)),
-            (PromptKey::Tab, Outcome::Focus(0)),
-            (PromptKey::Right, Outcome::Focus(0)),
-            (PromptKey::Char('l'), Outcome::Focus(0)),
-            (PromptKey::BackTab, Outcome::Focus(0)),
-            (PromptKey::Left, Outcome::Focus(0)),
-            (PromptKey::Char('h'), Outcome::Focus(0)),
-        ];
-        for (key, outcome) in table {
-            assert_eq!(on_key(&CLOSE, 1, key), outcome, "{key:?}");
-        }
-    }
-
-    /// Enter と Space はフォーカスのあるボタンで答える
+    /// Enter・Space は、フォーカスのあるボタンで答える（最初は取り消し）
     #[test]
     fn enter_answers_with_the_focused_button() {
-        assert_eq!(on_key(&CLOSE, 0, PromptKey::Enter), Outcome::Answer(0));
-        assert_eq!(on_key(&CLOSE, 0, PromptKey::Space), Outcome::Answer(0));
-        // 取り消しのキーと y は、フォーカスによらない
-        assert_eq!(on_key(&CLOSE, 0, PromptKey::Escape), Outcome::Answer(1));
-        assert_eq!(on_key(&CLOSE, 1, PromptKey::Char('y')), Outcome::Answer(0));
-    }
-
-    /// フォーカスは端で回る
-    #[test]
-    fn focus_wraps_around_at_both_ends() {
-        let three = [Role::Affirm, Role::Lose, Role::Cancel];
-        assert_eq!(on_key(&three, 2, PromptKey::Tab), Outcome::Focus(0));
-        assert_eq!(on_key(&three, 0, PromptKey::BackTab), Outcome::Focus(2));
-        assert_eq!(on_key(&three, 0, PromptKey::Right), Outcome::Focus(1));
-        assert_eq!(on_key(&three, 2, PromptKey::Left), Outcome::Focus(1));
-    }
-
-    /// `y` は取り消しでない最初のボタン（取り消しが先に並んでいても）
-    #[test]
-    fn y_answers_with_the_first_button_that_is_not_cancel() {
-        let cancel_first = [Role::Cancel, Role::Lose, Role::Affirm];
-        assert_eq!(
-            on_key(&cancel_first, 0, PromptKey::Char('y')),
-            Outcome::Answer(1)
-        );
-        assert_eq!(
-            on_key(&[Role::Cancel], 0, PromptKey::Char('y')),
-            Outcome::Nothing
-        );
-    }
-
-    /// 取り消しのない問いは、取り消しのキーでは答えない（Enter と y では答える）
-    #[test]
-    fn a_prompt_without_cancel_ignores_the_cancel_keys() {
-        let without = [Role::Affirm, Role::Lose];
-        for key in [
-            PromptKey::Escape,
-            PromptKey::CtrlChar('c'),
-            PromptKey::Char('n'),
-        ] {
-            assert_eq!(on_key(&without, 1, key), Outcome::Nothing, "{key:?}");
+        for key in [PromptKey::Enter, PromptKey::Space] {
+            let mut state = PromptState::new();
+            assert_eq!(
+                press(&mut state, key),
+                Some(PromptEffect::Answer(Button::Cancel)),
+                "{key:?}"
+            );
+            let mut state = PromptState::Asking {
+                focused: Button::Affirm,
+            };
+            assert_eq!(
+                press(&mut state, key),
+                Some(PromptEffect::Answer(Button::Affirm)),
+                "{key:?}"
+            );
         }
-        assert_eq!(on_key(&without, 1, PromptKey::Enter), Outcome::Answer(1));
+    }
+
+    #[test]
+    fn escape_answers_cancel() {
+        cancels(PromptKey::Escape);
+    }
+
+    #[test]
+    fn ctrl_bracket_answers_cancel() {
+        cancels(PromptKey::CtrlChar('['));
+    }
+
+    #[test]
+    fn ctrl_c_answers_cancel() {
+        cancels(PromptKey::CtrlChar('c'));
+    }
+
+    #[test]
+    fn ctrl_g_answers_cancel() {
+        cancels(PromptKey::CtrlChar('g'));
+    }
+
+    #[test]
+    fn n_answers_cancel() {
+        cancels(PromptKey::Char('n'));
+    }
+
+    /// 取り消しのキーは、フォーカスが肯定のボタンにあっても取り消しで答える
+    fn cancels(key: PromptKey) {
+        let mut state = PromptState::Asking {
+            focused: Button::Affirm,
+        };
         assert_eq!(
-            on_key(&without, 1, PromptKey::Char('y')),
-            Outcome::Answer(0)
+            press(&mut state, key),
+            Some(PromptEffect::Answer(Button::Cancel))
         );
+        assert!(state.is_answered());
+    }
+
+    /// `y` は、フォーカスによらず肯定のボタンで答える
+    #[test]
+    fn y_answers_with_the_affirming_button() {
+        let mut state = PromptState::new();
+        assert_eq!(
+            press(&mut state, PromptKey::Char('y')),
+            Some(PromptEffect::Answer(Button::Affirm))
+        );
+    }
+
+    #[test]
+    fn tab_moves_the_focus() {
+        moves_the_focus(PromptKey::Tab);
+    }
+
+    #[test]
+    fn shift_tab_moves_the_focus() {
+        moves_the_focus(PromptKey::BackTab);
+    }
+
+    #[test]
+    fn right_moves_the_focus() {
+        moves_the_focus(PromptKey::Right);
+    }
+
+    #[test]
+    fn left_moves_the_focus() {
+        moves_the_focus(PromptKey::Left);
+    }
+
+    #[test]
+    fn l_moves_the_focus() {
+        moves_the_focus(PromptKey::Char('l'));
+    }
+
+    #[test]
+    fn h_moves_the_focus() {
+        moves_the_focus(PromptKey::Char('h'));
+    }
+
+    /// フォーカスを隣へ移し、もう 1 度で戻る（ボタンは 2 つなので端で回る）
+    fn moves_the_focus(key: PromptKey) {
+        let mut state = PromptState::new();
+        assert_eq!(press(&mut state, key), Some(PromptEffect::Redraw));
+        assert_eq!(state.focused(), Some(Button::Affirm));
+        assert_eq!(press(&mut state, key), Some(PromptEffect::Redraw));
+        assert_eq!(state.focused(), Some(Button::Cancel));
     }
 
     /// 表にないキー（ほかの字・ほかの Ctrl の字・修飾キーつき）は何もしない
@@ -317,17 +429,66 @@ mod tests {
             PromptKey::CtrlChar('w'),
             PromptKey::CtrlChar('y'),
         ] {
-            assert_eq!(on_key(&CLOSE, 1, key), Outcome::Nothing, "{key:?}");
+            let mut state = PromptState::new();
+            assert_eq!(press(&mut state, key), None, "{key:?}");
+            assert_eq!(state, PromptState::new(), "{key:?}");
         }
     }
 
-    /// フォーカスが並びの外・ボタンがない問いでは、何もしない（落ちない）
+    /// ボタンを押したら、そのボタンで答える
     #[test]
-    fn a_focus_outside_the_buttons_does_nothing() {
-        assert_eq!(on_key(&CLOSE, 5, PromptKey::Enter), Outcome::Nothing);
-        assert_eq!(on_key(&CLOSE, 5, PromptKey::Tab), Outcome::Nothing);
-        assert_eq!(on_key(&[], 0, PromptKey::Tab), Outcome::Nothing);
-        assert_eq!(on_key(&[], 0, PromptKey::Enter), Outcome::Nothing);
-        assert_eq!(on_key(&[], 0, PromptKey::Escape), Outcome::Nothing);
+    fn a_click_answers_with_the_button() {
+        for button in [Button::Affirm, Button::Cancel] {
+            let mut state = PromptState::new();
+            assert_eq!(
+                state.handle(PromptEvent::Click(button)),
+                Some(PromptEffect::Answer(button))
+            );
+        }
+    }
+
+    /// 答えたあとは、キーでもクリックでも 2 度答えない
+    #[test]
+    fn nothing_happens_after_the_answer() {
+        let mut state = PromptState::new();
+        press(&mut state, PromptKey::Escape);
+        assert_eq!(state.focused(), None);
+        assert_eq!(press(&mut state, PromptKey::Char('y')), None);
+        assert_eq!(press(&mut state, PromptKey::Tab), None);
+        assert_eq!(state.handle(PromptEvent::Click(Button::Affirm)), None);
+        assert!(state.is_answered());
+    }
+
+    /// ボタンの番号は作る口の並び（左が肯定、右が取り消し）
+    #[test]
+    fn buttons_are_numbered_as_the_choices_are_laid_out() {
+        let choices = Choices::lose_or_cancel("Close");
+        for button in [Button::Affirm, Button::Cancel] {
+            assert_eq!(Button::at(button.index()), Some(button));
+        }
+        assert_eq!(choices.role_of(Some(Button::Affirm.index())), Role::Lose);
+        assert_eq!(choices.role_of(Some(Button::Cancel.index())), Role::Cancel);
+        assert_eq!(Button::at(2), None);
+    }
+
+    /// 作る口の並び（肯定 1 つと取り消し 1 つ）だけを、窓のボタンの並びとして受ける
+    #[test]
+    fn only_the_choices_layout_is_accepted() {
+        for choices in [
+            Choices::affirm_or_cancel("Open"),
+            Choices::lose_or_cancel("Close"),
+        ] {
+            let roles: Vec<Role> = choices
+                .as_slice()
+                .iter()
+                .map(|choice| choice.role)
+                .collect();
+            assert!(is_choices(&roles), "{roles:?}");
+        }
+        assert!(!is_choices(&[]));
+        assert!(!is_choices(&[Role::Cancel]));
+        assert!(!is_choices(&[Role::Cancel, Role::Affirm]));
+        assert!(!is_choices(&[Role::Affirm, Role::Lose]));
+        assert!(!is_choices(&[Role::Affirm, Role::Lose, Role::Cancel]));
     }
 }

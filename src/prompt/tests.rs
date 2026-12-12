@@ -343,3 +343,35 @@ fn the_prompt_keeps_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
     assert_eq!(*answer.borrow(), Some(Role::Cancel));
     assert!(cx.update(|window, _| behind.is_focused(window)));
 }
+
+/// 覆いの上の端（タイトルバーの所）を押して動かすと、ウインドウを動かす（覆いがタイトルバーを覆っていても、問いの
+/// 間にウインドウを動かせる）。テストの土台の `start_window_move` は `unimplemented!()` なので、動かそうとしたことが
+/// この panic で分かる
+#[gpui_kit::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_top_of_the_overlay_moves_the_window(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let _answer = ask_close(cx);
+    let at = point(px(200.), px(10.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(px(201.), px(10.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+}
+
+/// 覆いの上の端を押して離すだけなら、ウインドウを動かさず、問いにも答えない
+#[gpui_kit::test]
+fn clicking_the_top_of_the_overlay_neither_moves_the_window_nor_answers(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let answer = ask_close(cx);
+    let at = point(px(200.), px(10.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*answer.borrow(), None);
+    assert!(prompt_shown(cx));
+    press(cx, "escape");
+    assert_eq!(*answer.borrow(), Some(Role::Cancel));
+}
