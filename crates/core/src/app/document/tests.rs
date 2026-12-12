@@ -4433,6 +4433,77 @@ fn changing_the_encoding_while_writing_stays_unsaved() {
     assert_eq!(file.changes(), Changes::Unsaved);
 }
 
+/// 書いている間に閉じようとしたら、書けたら失うものがなくなるので、書き終えてから決め直す。書けたら閉じ、
+/// 書けなかったら確かめる
+#[test]
+fn closing_while_writing_decides_after_the_write() {
+    let text = StringText::new("x");
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    assert_eq!(
+        file.close_check(&text),
+        CloseCheck::AfterWriting(Loss::UnsavedChanges)
+    );
+    let _ = file.handle(saved_at(1, Some(stamp(2, 4))), &config());
+    assert_eq!(file.close_check(&text), CloseCheck::Close);
+
+    let mut failing = read_with(Some(stamp(1, 4)));
+    let _ = failing.handle(edited(1), &config());
+    let _ = failing.handle(DocumentEvent::WriteStarted, &config());
+    let _ = failing.handle(DocumentEvent::WriteFailed, &config());
+    assert_eq!(
+        failing.close_check(&text),
+        CloseCheck::Confirm(Loss::UnsavedChanges)
+    );
+}
+
+/// 書いている間に編集した・文字コードを変えたら、書けても保存していない変更が残るので、待たずに確かめる
+#[test]
+fn closing_after_changes_made_while_writing_asks_at_once() {
+    let text = StringText::new("x");
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(edited(1), &config());
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    let _ = file.handle(edited(2), &config());
+    assert_eq!(
+        file.close_check(&text),
+        CloseCheck::Confirm(Loss::UnsavedChanges)
+    );
+
+    let mut encoded = read_with(Some(stamp(1, 4)));
+    let _ = encoded.handle(DocumentEvent::WriteStarted, &config());
+    let _ = encoded.handle(
+        DocumentEvent::SetEncoding(TextEncoding::ShiftJis),
+        &config(),
+    );
+    assert_eq!(
+        encoded.close_check(&text),
+        CloseCheck::Confirm(Loss::UnsavedChanges)
+    );
+}
+
+/// 保存していない変更のないファイルは、書いている間でもすぐ閉じる（書くことは書く）。中身のある無題のタブを名前を
+/// 付けて保存している間は、書き終えてから決め直す
+#[test]
+fn closing_while_writing_without_a_loss_closes_at_once() {
+    let mut file = read_with(Some(stamp(1, 4)));
+    let _ = file.handle(DocumentEvent::WriteStarted, &config());
+    assert_eq!(file.close_check(&StringText::new("x")), CloseCheck::Close);
+
+    let mut untitled = Document::untitled();
+    let _ = untitled.handle(edited(1), &config());
+    let _ = untitled.handle(DocumentEvent::WriteStarted, &config());
+    assert_eq!(
+        untitled.close_check(&StringText::new("memo")),
+        CloseCheck::AfterWriting(Loss::UntitledContent)
+    );
+    assert_eq!(
+        untitled.close_check(&StringText::new(" ")),
+        CloseCheck::Close
+    );
+}
+
 /// 版 `revision(edits)` を保存して、書いたあとに `disk` の印を取った
 fn saved_at(edits: usize, disk: Option<DiskStamp>) -> DocumentEvent {
     DocumentEvent::Saved {

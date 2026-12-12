@@ -2211,21 +2211,45 @@ impl Document {
     }
 
     /// タブを閉じる前に確かめるか。ファイルの未保存の変更と、中身のある（空白だけでない）無題のタブは
-    /// 確かめる。使い捨てのタブ（[`Self::is_disposable`]）は確かめない
+    /// 確かめる。使い捨てのタブ（[`Self::is_disposable`]）は確かめない。
+    ///
+    /// 書いている保存が、書けたら失うものをなくすなら（書き始めてから編集も文字コード・改行コードの変更もない）、
+    /// 書き終えてから決め直す（[`CloseCheck::AfterWriting`]）
     #[must_use]
     pub fn close_check<T: TextSource + ?Sized>(&self, text: &T) -> CloseCheck {
-        match (&self.location, self.changes()) {
-            (Location::File(_), Changes::Unsaved) => CloseCheck::Confirm(Loss::UnsavedChanges),
-            (Location::File(_), Changes::Saved) => CloseCheck::Close,
-            (Location::Untitled, _) if self.is_disposable() => CloseCheck::Close,
+        let loss = match (&self.location, self.changes()) {
+            (Location::File(_), Changes::Unsaved) => Loss::UnsavedChanges,
+            (Location::File(_), Changes::Saved) => return CloseCheck::Close,
+            (Location::Untitled, _) if self.is_disposable() => return CloseCheck::Close,
             (Location::Untitled, _) => {
                 let blank = (0..text.line_count()).all(|line| text.line(line).trim().is_empty());
                 if blank {
-                    CloseCheck::Close
-                } else {
-                    CloseCheck::Confirm(Loss::UntitledContent)
+                    return CloseCheck::Close;
                 }
+                Loss::UntitledContent
             }
+        };
+        if self.writing_saves_everything() {
+            CloseCheck::AfterWriting(loss)
+        } else {
+            CloseCheck::Confirm(loss)
+        }
+    }
+
+    /// 書いている保存が書けたら、保存していない変更がなくなるか（書き始めてから、編集も文字コード・改行コードの変更も
+    /// ない。[`Self::saved`] が今の版・今の文字コードを保たずに、書いたものを保存済みにする）
+    fn writing_saves_everything(&self) -> bool {
+        match self.busy {
+            Busy::Writing {
+                generation,
+                encoding,
+                line_endings,
+            } => {
+                generation == self.generation
+                    && encoding == self.encoding
+                    && line_endings == self.line_endings
+            }
+            Busy::Idle | Busy::Reading { .. } => false,
         }
     }
 }
@@ -2244,6 +2268,12 @@ pub enum CloseCheck {
     Close,
     /// 利用者に確かめてから閉じる
     Confirm(Loss),
+    /// 裏で書いている保存が書けたら、失うものはなくなる。書き終えてから決め直す（書けなければ、決め直すと
+    /// `Confirm` になる）。書き終えるのを待てなければ `Confirm` と同じく確かめる。
+    ///
+    /// `:w` のすぐあとの `:q` のように、保存を頼んで書き終える前に閉じようとしたときに、保存していない変更が
+    /// あるとして尋ねないため
+    AfterWriting(Loss),
 }
 
 // ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）

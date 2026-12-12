@@ -11,8 +11,13 @@
 //! ほかの zz がセッションを使っている。セッションに書かない）は、タブを閉じるときと同じ確認を出す
 //! （[`Workspace::may_close_window`]）。
 //!
+//! 閉じようとしたタブが裏で保存を書いている途中で、書けたら失うものがなくなるなら（[`CloseCheck::AfterWriting`]。
+//! `:w` のすぐあとの `:q`）、尋ねずに書き終えるのを待ってから決め直す。書けて、ほかに変更がなければ尋ねずに閉じ、
+//! 書けなかったら尋ねる。まとめて閉じるときは、そのタブだけを待つ。ウインドウを閉じるときは、待つタブがあれば
+//! 尋ねずに全部を待ってから決め直す（書けなかったタブも合わせて 1 回で尋ねる）。
+//!
 //! 尋ねたことと答えはログに書く（`debug`）: `tabs.close_asked count=1 loss=unsaved`・`tabs.close_answered close=true`。
-//! タブの名前は書かない。
+//! 書き終えるのを待つときは `tabs.close_postponed count=`（待つタブの数）。タブの名前は書かない。
 
 use std::path::PathBuf;
 
@@ -45,6 +50,16 @@ impl Asking {
             Self::Quit => slot.quit_check(cx),
         }
     }
+}
+
+/// 書いている保存を書き終えてから決め直す、閉じる依頼（[`Workspace::close_after_writing`]。同じ依頼は 1 つだけ
+/// 待つ: 待っている間にもう 1 度頼まれても、書けなかったときに 2 度尋ねない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CloseAfterWriting {
+    /// タブを閉じる
+    Tab(TabId),
+    /// ウインドウを閉じる（終了も）
+    Window,
 }
 
 /// 閉じる前に尋ねること（[`Workspace::loss_prompt`]）
@@ -80,6 +95,22 @@ impl Workspace {
         }
         if tab_queries::pin_of(self.tabs.tabs(), id) == Pin::Pinned {
             return;
+        }
+        if matches!(
+            self.check(id, Asking::Close, cx),
+            CloseCheck::AfterWriting(_)
+        ) {
+            let again = order.clone();
+            let waits = self.close_after_writing(
+                CloseAfterWriting::Tab(id),
+                &[id],
+                move |this, window, cx| this.request_close_among(id, again, window, cx),
+                window,
+                cx,
+            );
+            if waits {
+                return;
+            }
         }
         match self.loss_prompt(&[id], Asking::Close, cx) {
             None => self.close_all(vec![id], &order, window, cx),
@@ -128,13 +159,23 @@ impl Workspace {
         self.close_many(ids, window, cx);
     }
 
-    /// まとめて閉じる。失うものがあるタブがあれば、1 回だけ確かめる
+    /// まとめて閉じる。失うものがあるタブがあれば、1 回だけ確かめる。書いている保存を書き終えれば失うものがなくなる
+    /// タブは、それぞれ書き終えてから決め直す
     fn close_many(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) {
         // 閉じるタブのファイル（タブの並びの順）。確かめたあとに閉じたタブも、この順で開き直せるようにする
         let order: Vec<PathBuf> = ids
             .iter()
             .filter_map(|id| self.slots.get(id)?.path(cx))
             .collect();
+        let (writing, ids): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
+            matches!(
+                self.check(*id, Asking::Close, cx),
+                CloseCheck::AfterWriting(_)
+            )
+        });
+        for id in writing {
+            self.request_close_among(id, order.clone(), window, cx);
+        }
         let (confirm, close): (Vec<_>, Vec<_>) = ids
             .into_iter()
             .partition(|id| self.loses(*id, Asking::Close, cx));
@@ -160,7 +201,10 @@ impl Workspace {
     /// ビューア・ほかの zz がセッションを使っている）はセッションに書かないので、失うもののあるタブを全部数えて、
     /// タブをまとめて閉じるときと同じ確認を出す。
     /// どちらも、ピン留めしたタブも数える。尋ねるときは `false` を返し、「閉じる」が選ばれたらウインドウを閉じる
-    /// （取り消されたら何もしない）
+    /// （取り消されたら何もしない）。
+    ///
+    /// 書いている保存を書き終えれば失うものがなくなるタブがあれば、尋ねずに `false` を返して書き終えるのを待ち、
+    /// 決め直す（失うものがなくなっていればウインドウを閉じる）。閉じてから待つと、書けなかったときに尋ねられない
     pub(super) fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let asking = match self.launch {
             Launch::Normal => Asking::Quit,
@@ -173,6 +217,22 @@ impl Workspace {
             .map(|tab| tab.id)
             .filter(|id| self.loses(*id, asking, cx))
             .collect();
+        let writing: Vec<TabId> = losing
+            .iter()
+            .copied()
+            .filter(|id| matches!(self.check(*id, asking, cx), CloseCheck::AfterWriting(_)))
+            .collect();
+        if !writing.is_empty()
+            && self.close_after_writing(
+                CloseAfterWriting::Window,
+                &writing,
+                Self::close_window,
+                window,
+                cx,
+            )
+        {
+            return false;
+        }
         let Some(prompt) = self.loss_prompt(&losing, asking, cx) else {
             return true;
         };
@@ -223,11 +283,54 @@ impl Workspace {
         }
     }
 
-    /// 閉じると失うもののあるタブか（`asking` の場面で）
-    fn loses(&self, id: TabId, asking: Asking, cx: &App) -> bool {
+    /// `asking` の場面で、タブを閉じる前に確かめるか（ないタブは確かめない）
+    fn check(&self, id: TabId, asking: Asking, cx: &App) -> CloseCheck {
         self.slots
             .get(&id)
-            .is_some_and(|slot| matches!(asking.check(slot, cx), CloseCheck::Confirm(_)))
+            .map_or(CloseCheck::Close, |slot| asking.check(slot, cx))
+    }
+
+    /// 今閉じると失うもののあるタブか（`asking` の場面で。書き終えれば失うものがなくなるタブも、今は失う）
+    fn loses(&self, id: TabId, asking: Asking, cx: &App) -> bool {
+        self.check(id, asking, cx) != CloseCheck::Close
+    }
+
+    /// `ids` のタブが書いている保存を全部書き終えたら、`then` で閉じる依頼を決め直す（尋ねずに待つ。
+    /// [`CloseCheck::AfterWriting`]）。待つなら `true`。同じ依頼 `request` をもう待っていれば、何もせずに `true`。
+    /// 待つ保存が 1 つもなければ（付帯情報は書いている途中と答えたのに、タブの画面に書いている保存がない）、待たずに
+    /// `false`（呼び出し元は今までどおり確かめる。待つものがないのに待つと、決め直すたびにまた待って回り続ける）
+    fn close_after_writing(
+        &mut self,
+        request: CloseAfterWriting,
+        ids: &[TabId],
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.closing_after_writing.contains(&request) {
+            return true;
+        }
+        let finished: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.content(*id)?.document()?.read(cx).write_finished())
+            .collect();
+        if finished.is_empty() {
+            return false;
+        }
+        log::debug!("tabs.close_postponed count={}", finished.len());
+        self.closing_after_writing.push(request);
+        cx.spawn_in(window, async move |this, cx| {
+            for finished in finished {
+                finished.await;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.closing_after_writing
+                    .retain(|waiting| *waiting != request);
+                then(this, window, cx);
+            });
+        })
+        .detach();
+        true
     }
 
     /// 失うもののあるタブ `ids` を閉じる前に尋ねること。尋ねるものがなければ `None`。
@@ -245,12 +348,15 @@ impl Workspace {
             [] => None,
             [id] => {
                 let slot = self.slots.get(id)?;
+                // 書き終えるのを待てなかったタブ（[`CloseCheck::AfterWriting`]）も、今閉じると失うので尋ねる
                 let (detail, loss) = match asking.check(slot, cx) {
                     CloseCheck::Close => return None,
-                    CloseCheck::Confirm(Loss::UnsavedChanges) => {
+                    CloseCheck::Confirm(Loss::UnsavedChanges)
+                    | CloseCheck::AfterWriting(Loss::UnsavedChanges) => {
                         (t("Unsaved changes will be lost."), "unsaved")
                     }
-                    CloseCheck::Confirm(Loss::UntitledContent) => (
+                    CloseCheck::Confirm(Loss::UntitledContent)
+                    | CloseCheck::AfterWriting(Loss::UntitledContent) => (
                         t("The contents of this untitled tab will be lost."),
                         "untitled",
                     ),

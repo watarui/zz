@@ -20,6 +20,8 @@
 //!   する（判定はそのときのディスクの印で）。名前を付けて保存は、書き終えるまで止めて知らせる。
 //! - `:wq` で書いている間に編集していたら、書き終えても閉じずに知らせる（打った文字を失わない）。
 //! - タブに戻ったときのほかの書き換えの確かめはしない（自分の書き込みで印が変わっていく）。
+//! - 閉じようとしたとき（`:q`・タブを閉じる・ウインドウを閉じる）、書けたら保存していない変更がなくなるなら、尋ねずに
+//!   書き終えるのを待ってから決め直す（[`CloseCheck::AfterWriting`]。待つのは Workspace）。
 //! - タブを閉じても、書くことは書く（結果は知らせない）。終了するときは書き終えるまで待つ（Workspace）。
 
 use std::borrow::Cow;
@@ -109,6 +111,9 @@ struct Writing {
 pub(super) struct InFlight {
     writing: Writing,
     outcome: WriteOutcome,
+    /// 書き終えたことの合図（[`DocumentView::write_finished`]）。送る側は送らずに、書き終えて（タブを閉じて）
+    /// `InFlight` を捨てるときに一緒に落ちて、受け口を閉じる。受け口は、待つ側に写しを渡すために持つ
+    finished: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
 }
 
 /// `:wq` で、書いている間に本文が変わったので閉じなかった、の知らせ（英語。対訳表のキー）
@@ -159,7 +164,9 @@ impl DocumentView {
                     ));
                 }
                 CloseCheck::Close => cx.emit(DocumentViewEvent::CloseRequested),
-                CloseCheck::Confirm(_) => this.save_then(AfterSave::Close, overwrite, window, cx),
+                CloseCheck::Confirm(_) | CloseCheck::AfterWriting(_) => {
+                    this.save_then(AfterSave::Close, overwrite, window, cx);
+                }
             }
         });
     }
@@ -461,7 +468,11 @@ impl DocumentView {
         let written = self
             .host
             .save_file_in_background(&writing.path, payload, outcome.clone());
-        self.in_flight = Some(InFlight { writing, outcome });
+        self.in_flight = Some(InFlight {
+            writing,
+            outcome,
+            finished: smol::channel::bounded(1),
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             written.await;
@@ -476,7 +487,10 @@ impl DocumentView {
     /// その編集は保存していない変更のまま残す）。本文・画面・知らせは変えない（このあと消える）。書けなかった保存は、
     /// 保存していない変更のまま残す
     pub fn settle_write_on_quit(&mut self) {
-        let Some(InFlight { writing, outcome }) = self.in_flight.take() else {
+        let Some(InFlight {
+            writing, outcome, ..
+        }) = self.in_flight.take()
+        else {
             return;
         };
         let Some(Ok(disk)) = outcome.take() else {
@@ -497,11 +511,25 @@ impl DocumentView {
         );
     }
 
+    /// 裏で書いている保存を書き終えたら（書けなかったときも、タブを閉じたときも）終わる Future。書いていなければ
+    /// `None`。書き終えてから、閉じるかを決め直すのに使う（[`CloseCheck::AfterWriting`]。Workspace）。終わるのは、
+    /// 書き終えた処理（[`Self::write_ended`]）を済ませたあとの、次の仕事の番
+    pub fn write_finished(&self) -> Option<impl Future<Output = ()> + use<>> {
+        let finished = self.in_flight.as_ref()?.finished.1.clone();
+        Some(async move {
+            // 送る側は送らずに落ちるだけなので、`recv` は書き終えたときに `Err` で終わる
+            let _ = finished.recv().await;
+        })
+    }
+
     /// 裏で書き終えた: 書けたら保存済みにして `after` をし、書けなければ知らせる。書いている間に頼まれた保存があれば、
     /// そのあとで段取りをはじめからする
     fn write_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 終了するときに当てたあと（[`Self::settle_write_on_quit`]）なら、何もしない
-        let Some(InFlight { writing, outcome }) = self.in_flight.take() else {
+        let Some(InFlight {
+            writing, outcome, ..
+        }) = self.in_flight.take()
+        else {
             return;
         };
         let edited = self.document.generation() != writing.generation;

@@ -8,9 +8,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use zz_core::app::document::FileWork;
 
+use super::sensitive_tests::{choose, sample_secret};
 use super::{
     AFTER_PERSIST, act, input, last_notice, open_path, open_with, press, save_skipped_lines,
     selected_document_text, selected_path, tab_ids, with_vim,
@@ -159,6 +160,170 @@ fn closing_the_window_waits_for_the_writes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(host.writes_awaited() >= 1);
     assert_eq!(host.bytes("/w/a.txt").as_deref(), Some(&b"bc\n"[..]));
+}
+
+// MARK: 書いている間に閉じる
+
+/// 閉じたときに尋ねる、保存していない変更の説明
+const UNSAVED_DETAIL: &str = "Unsaved changes will be lost.";
+
+/// 終了・ウインドウを閉じるときに、機微なタブについて尋ねる説明
+const QUIT_DETAIL: &str =
+    "Sensitive tabs are not kept for the next launch. Unsaved changes will be lost.";
+
+/// a.txt と b.txt（`host` のファイル）を開き、b.txt で `x` と `:w` をして、書くのを待たせたままにする
+fn open_and_write_b<'a>(
+    host: &Arc<MemoryHost>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_with(cx, host, None, with_vim());
+    open_path(&workspace, cx, "/w/a.txt");
+    open_path(&workspace, cx, "/w/b.txt");
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    (workspace, cx)
+}
+
+/// 保存してすぐ `:q` すると（書いている間）、保存していない変更があるとして尋ねずに、書き終えるのを待つ。書けて、
+/// ほかに変更がなければ、尋ねずに閉じる（Vim で `:w` のすぐあとに `:q` を打つ）
+#[gpui_kit::test]
+fn quitting_a_tab_while_writing_closes_it_once_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_and_write_b(&host, cx);
+    let tabs = tab_ids(&workspace, cx);
+    run_command(cx, "q");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), tabs, "閉じるのは書き終えてから");
+    assert_eq!(host.release_writes(), 1);
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"ef\n"[..]));
+}
+
+/// タブを閉じるコマンドも、書いている間は書き終えるのを待ってから決める
+#[gpui_kit::test]
+fn closing_a_tab_while_writing_closes_it_once_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_and_write_b(&host, cx);
+    let tabs = tab_ids(&workspace, cx);
+    act(cx, CloseTab);
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+    host.release_writes();
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), tabs[..tabs.len() - 1]);
+}
+
+/// 書いている間に閉じようとして、書けなかったら、今までどおり保存していない変更があるとして尋ねる
+#[gpui_kit::test]
+fn quitting_a_tab_while_a_failing_write_asks_once_it_fails(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "abc\n")
+            .with_file("/w/b.txt", "def\n")
+            .with_unwritable("/w/b.txt"),
+    );
+    let (workspace, cx) = open_and_write_b(&host, cx);
+    let tabs = tab_ids(&workspace, cx);
+    run_command(cx, "q");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    host.release_writes();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.pending_prompt(),
+        Some(("Close \"b.txt\"?".to_string(), UNSAVED_DETAIL.to_string()))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+}
+
+/// 書いている間に本文をさらに変えてから閉じようとしたら、書き終えるのを待たずに、今までどおりすぐ尋ねる
+#[gpui_kit::test]
+fn quitting_a_tab_typed_in_while_writing_asks_at_once(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_and_write_b(&host, cx);
+    let tabs = tab_ids(&workspace, cx);
+    input(cx, "x");
+    run_command(cx, "q");
+    assert_eq!(
+        cx.pending_prompt(),
+        Some(("Close \"b.txt\"?".to_string(), UNSAVED_DETAIL.to_string()))
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    host.release_writes();
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), tabs);
+}
+
+/// `:qa` も、書いている途中のタブは書き終えるのを待ってから決める（ほかのタブはすぐ閉じる）。書けたら尋ねずに
+/// 閉じ、最後のタブなのでウインドウも閉じる
+#[gpui_kit::test]
+fn quitting_all_while_writing_closes_the_tab_once_written(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx) = open_and_write_b(&host, cx);
+    run_command(cx, "qa");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx).len(), 1);
+    assert_eq!(
+        selected_path(&workspace, cx).as_deref(),
+        Some(Path::new("/w/b.txt"))
+    );
+    drop(workspace);
+    host.release_writes();
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// 機微なタブ（セッションに残らない）を `:w` で書いている間にウインドウを閉じようとしても、尋ねずに書き終えるのを
+/// 待つ（`write` が書けるなら）。書いた結果で決め直す
+fn close_window_while_writing_a_sensitive_tab(
+    host: &Arc<MemoryHost>,
+    cx: &mut TestAppContext,
+) -> Option<(String, String)> {
+    let (workspace, cx) = open_with(cx, host, None, with_vim());
+    open_path(&workspace, cx, "/w/b.txt");
+    choose(&workspace, cx, &sample_secret());
+    host.hold_writes();
+    input(cx, "x");
+    run_command(cx, "w");
+    drop(workspace);
+    assert!(!cx.simulate_close(), "the window must wait for the write");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(cx.windows().len(), 1);
+    host.release_writes();
+    cx.run_until_parked();
+    cx.pending_prompt()
+}
+
+/// 機微なタブを書いている間にウインドウを閉じようとしたら、書けたあとに尋ねずに閉じる
+#[gpui_kit::test]
+fn closing_the_window_while_writing_a_sensitive_tab_closes_it_once_written(
+    cx: &mut TestAppContext,
+) {
+    let host = host();
+    assert_eq!(close_window_while_writing_a_sensitive_tab(&host, cx), None);
+    assert_eq!(cx.windows(), Vec::<AnyWindowHandle>::new());
+}
+
+/// 機微なタブを書いている間にウインドウを閉じようとして、書けなかったら、今までどおり尋ねる
+#[gpui_kit::test]
+fn closing_the_window_while_a_failing_write_of_a_sensitive_tab_asks(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/b.txt", "def\n")
+            .with_unwritable("/w/b.txt"),
+    );
+    assert_eq!(
+        close_window_while_writing_a_sensitive_tab(&host, cx),
+        Some(("Close \"b.txt\"?".to_string(), QUIT_DETAIL.to_string()))
+    );
+    assert_eq!(cx.windows().len(), 1);
 }
 
 /// `:wa` は、書いている途中のタブを、書き終えてから保存し直す（ほかのタブはすぐ書く）
