@@ -373,6 +373,13 @@ mod tests {
         assert_eq!(shown(&targets), [(0, 'a')]);
     }
 
+    /// 続く大文字が、それ自体も候補のとき（「aA」で「a」）。続く「A」は小文字の「a」として札から外し、
+    /// 行末で終わる候補にも札を配る（重なる 2 つの候補に s と d）
+    #[test]
+    fn a_following_capital_that_is_also_a_target_is_left_out_as_its_small_letter() {
+        assert_eq!(shown(&found("aA", "a", 0)), [(0, 's'), (1, 'd')]);
+    }
+
     /// 1 文字の札で足りなければ、使える字の後ろ（m）を頭に回し、近い候補から 1 文字の札（m を除く 25 字）、
     /// 残りに 2 文字の札
     #[test]
