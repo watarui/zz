@@ -85,7 +85,10 @@ fn read_back(dir: &Path) -> Session {
 
 /// `now` に、データフォルダ `dir` の古い残りものを片付ける（持ち主の置き場が渡す証で）
 fn clean_up(dir: &Path, now: SystemTime) -> usize {
-    cleanup::clean_up(&cleanup::Permit::new(dir), now)
+    cleanup::clean_up(
+        &cleanup::Permit::new(dir, cleanup::Temporaries::RemoveOthers),
+        now,
+    )
 }
 
 /// 本文（ファイルにあるものは読む。読めなければ `Err` の中身を文字にしたもの）

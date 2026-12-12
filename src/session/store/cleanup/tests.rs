@@ -93,7 +93,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// `now` に、データフォルダ `dir` の古い残りものを片付ける（持ち主の置き場が渡すのと同じ証で）
 fn clean_up_at(dir: &Path, now: SystemTime) -> usize {
-    clean_up(&Permit::new(dir), now)
+    clean_up(&Permit::new(dir, Temporaries::RemoveOthers), now)
 }
 
 /// ファイルかフォルダ `path` の更新時刻を `at` にする（ctime は今になる）
@@ -257,6 +257,72 @@ fn nothing_is_removed_while_an_index_cannot_be_read() {
     std::fs::remove_dir(broken_path(&dir.join(FILE_NAME))).unwrap();
     assert_eq!(clean_up_at(&dir, SystemTime::now() + DAY * 365), 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 書きかけのまま残った `session.json` の一時ファイルの名前を置く（`pid` はプロセスの番号）
+fn temporary(dir: &Path, pid: u32, serial: u32) -> PathBuf {
+    let path = dir.join(format!("{FILE_NAME}.{pid}.{serial}.tmp"));
+    std::fs::write(&path, "{}").unwrap();
+    path
+}
+
+/// ほかのプロセスの番号（この番号のプロセスが動いていてもいなくても、錠をつかんでいれば終わったものとして扱う）
+fn other_pid() -> u32 {
+    std::process::id().wrapping_add(1)
+}
+
+/// 錠をつかんだ持ち主は、書きかけのまま残った `session.json` の一時ファイルのうち、ほかのプロセスの番号のものを
+/// 古さによらず消す。自分の番号のもの・`session.json`・名前の形が違うものは残す
+#[test]
+fn temporaries_of_other_processes_are_removed() {
+    let dir = temp_dir("temporaries");
+    std::fs::write(dir.join(FILE_NAME), index_naming(&[])).unwrap();
+    let others = [temporary(&dir, other_pid(), 0), temporary(&dir, 1, 7)];
+    let own = temporary(&dir, std::process::id(), 2);
+    let unlike = [
+        dir.join(format!("{FILE_NAME}.abc.0.tmp")),
+        dir.join(format!("{FILE_NAME}.1.tmp")),
+        dir.join(format!("other.json.{}.0.tmp", other_pid())),
+    ];
+    for path in &unlike {
+        std::fs::write(path, "").unwrap();
+    }
+    assert_eq!(clean_up_at(&dir, SystemTime::now()), 2);
+    for path in &others {
+        assert!(!path.exists(), "{path:?}");
+    }
+    assert!(own.exists());
+    assert!(dir.join(FILE_NAME).exists());
+    for path in &unlike {
+        assert!(path.exists(), "{path:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 守りなしの持ち主（錠を使えない）は、ほかの zz も書いているかもしれないので、一時ファイルを消さない
+#[test]
+fn an_unguarded_owner_keeps_the_temporaries() {
+    let dir = temp_dir("temporaries-unguarded");
+    let other = temporary(&dir, other_pid(), 0);
+    let permit = Permit::new(&dir, Temporaries::Keep);
+    assert_eq!(clean_up(&permit, SystemTime::now()), 0);
+    assert!(other.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 一時ファイルの名前から、書いたプロセスの番号を読む（形が違えば `None`）
+#[test]
+fn the_writer_of_a_temporary_is_read_from_its_name() {
+    assert_eq!(temporary_writer(&format!("{FILE_NAME}.42.0.tmp")), Some(42));
+    assert_eq!(
+        temporary_writer(&format!("{FILE_NAME}.42.10.tmp")),
+        Some(42)
+    );
+    assert_eq!(temporary_writer(&format!("{FILE_NAME}.42.x.tmp")), None);
+    assert_eq!(temporary_writer(&format!("{FILE_NAME}.42.tmp")), None);
+    assert_eq!(temporary_writer(&format!("{FILE_NAME}.42.0")), None);
+    assert_eq!(temporary_writer(FILE_NAME), None);
+    assert_eq!(temporary_writer("other.json.42.0.tmp"), None);
 }
 
 /// 何もないデータフォルダ（初めての起動）でも何もしない

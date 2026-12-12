@@ -14,6 +14,11 @@
 //!
 //! `session.json.broken` を消しても、それが指していた本文はその回は残す（指していたかは消す前に読む）。次の
 //! 片付けで、ほかの決まりに従って消える。
+//!
+//! 途中で落ちて残った書きかけの `session.json.<pid>.<番号>.tmp` は、錠をつかんだ持ち主なら、自分のプロセスの番号で
+//! ないものを古さによらず消す（[`Temporaries`]。中に開いていたファイルのパスが入っている）。`session.json` を書くのは
+//! 錠をつかんだ持ち主だけなので、ほかの番号のものは終わったプロセスのもの（プロセスが生きているかを OS に尋ねるには
+//! `unsafe` か新しい依存の crate が要るので、尋ねない）。
 
 use std::collections::HashSet;
 use std::fs::Metadata;
@@ -65,20 +70,73 @@ impl Leftover {
 pub(in crate::session) struct Permit {
     /// 片付けるデータフォルダ
     data_dir: PathBuf,
+    temporaries: Temporaries,
+}
+
+/// 書きかけのまま残った `session.json` の一時ファイルを消すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::session) enum Temporaries {
+    /// 錠をつかんだ持ち主: ほかのプロセスの番号のものは終わったプロセスのものなので消す
+    RemoveOthers,
+    /// 守りなしの持ち主（錠を使えない）: ほかの zz も書いているかもしれないので消さない
+    Keep,
 }
 
 impl Permit {
     /// データフォルダ `data_dir` を片付ける証（置き場が、持ち主と確かめてから作る）
-    pub(super) fn new(data_dir: &Path) -> Self {
+    pub(super) fn new(data_dir: &Path, temporaries: Temporaries) -> Self {
         Self {
             data_dir: data_dir.to_path_buf(),
+            temporaries,
         }
     }
 }
 
-/// 証のデータフォルダの古い残りものを消す（`now` は今の時刻）。消した数を返す
+/// 証のデータフォルダの、書きかけのまま残った一時ファイル（証が消してよいとするとき）と古い残りものを消す
+/// （`now` は今の時刻）。消した数を返す
 pub(in crate::session) fn clean_up(permit: &Permit, now: SystemTime) -> usize {
     let data_dir = permit.data_dir.as_path();
+    let temporaries = match permit.temporaries {
+        Temporaries::RemoveOthers => remove_temporaries(data_dir),
+        Temporaries::Keep => 0,
+    };
+    temporaries + remove_leftovers(data_dir, now)
+}
+
+/// データフォルダの、ほかのプロセスが書きかけのまま残した `session.json` の一時ファイルを消す。消した数を返す
+fn remove_temporaries(data_dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(data_dir) else {
+        return 0;
+    };
+    let own = std::process::id();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let writer = entry.file_name().to_str().and_then(temporary_writer);
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if writer.is_some_and(|pid| pid != own)
+            && is_file
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        log::info!("session.temporaries_removed count={removed}");
+    }
+    removed
+}
+
+/// `name` が `session.json` の一時ファイル（`session.json.<pid>.<番号>.tmp`。[`super::temporary_name`]）なら、
+/// 書いたプロセスの番号
+fn temporary_writer(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(FILE_NAME)?.strip_prefix('.')?;
+    let (pid, serial) = rest.strip_suffix(".tmp")?.split_once('.')?;
+    serial.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
+/// 古い残りもの（移して残したもの）を消す。消した数を返す
+fn remove_leftovers(data_dir: &Path, now: SystemTime) -> usize {
     let index = data_dir.join(FILE_NAME);
     // 指しているかは、消す前に読む（消した `session.json.broken` が指していた本文は、この回は残す）
     // あるのに読めなければ、どの本文を指すか分からないので、この回は何も片付けない

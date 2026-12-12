@@ -197,7 +197,12 @@ impl Store {
     /// 呼ぶ側の順を間違えても、持ち主でない zz は片付けない）。持ち主と決まっていない・ほかの zz が持ち主なら `None`
     pub(super) fn cleanup_permit(&self) -> Option<cleanup::Permit> {
         self.writable().ok()?;
-        Some(cleanup::Permit::new(self.index.parent()?))
+        let temporaries = if self.holds_lock() {
+            cleanup::Temporaries::RemoveOthers
+        } else {
+            cleanup::Temporaries::Keep
+        };
+        Some(cleanup::Permit::new(self.index.parent()?, temporaries))
     }
 
     /// 保存しておいたセッションを読む。本文は、指されたファイルの先頭だけをその場で読む（[`super::load`]）。
