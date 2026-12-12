@@ -11,6 +11,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::config::{AppConfig, FinalNewline};
@@ -1147,6 +1148,25 @@ fn composing(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |view, cx| view.editor.read(cx).is_composing())
 }
 
+/// 変換を取り消す（確定せずに変換中の文字を消す。日本語入力で Esc を押した）
+fn cancel_composition(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let state = view.read_with(cx, |view, _| view.editor.clone());
+    cx.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "", None, window, cx);
+            state.unmark_text(window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// 変換が終わったかを見直すまで時計を進める
+fn after_composition_poll(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+}
+
 /// 日本語入力で変換している途中にタブに戻っても、読み直さない（変換中の文字は付帯情報にも履歴にも入っていないので、
 /// 読み直すと変換中の文字と入れ替わる）。確定したら保存していない変更なので、次に戻ったときは知らせる
 #[gpui_kit::test]
@@ -1161,15 +1181,83 @@ fn returning_while_composing_does_not_reload(cx: &mut TestAppContext) {
     assert!(composing(&view, cx));
     commit(&view, cx, "猫");
     keys(cx, "<esc>");
+    after_composition_poll(cx);
     assert_eq!(text(&view, cx), "abc猫\n");
     assert!(unsaved(&view, cx));
     return_to(&view, cx);
     assert_eq!(text(&view, cx), "abc猫\n");
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }
 
-/// zz 自身が書いた設定ファイルを読み直すとき（テーマを選んだ）も、変換している途中なら置き換えない
+/// 変換している途中に戻ったときの読み直しは、変換を取り消したら（テキストは変えていない）当てる
 #[gpui_kit::test]
-fn reading_its_own_write_while_composing_keeps_the_composition(cx: &mut TestAppContext) {
+fn returning_while_composing_reloads_once_the_composition_is_cancelled(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "A");
+    mark(&view, cx, "ね");
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abcね\n");
+    cancel_composition(&view, cx);
+    after_composition_poll(cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+    assert_eq!(message(&view, cx), (RELOADED.to_string(), false));
+}
+
+/// 読み直しを頼んだあと、読んだものが届く前に変換を始めても、置き換えない。取り消したら当てる（届いたものを
+/// 捨てると、付帯情報の世代は変わらないので、その書き換えにはもう応じたことになり、次に戻っても読み直さない）
+#[gpui_kit::test]
+fn a_reload_that_arrives_while_composing_is_applied_once_the_composition_is_cancelled(
+    cx: &mut TestAppContext,
+) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    host.hold_background();
+    host.write_file("/w/a.txt", "from vim\n");
+    return_to(&view, cx);
+    // 印が届き、読み直しを頼む（読んだものはまだ待たせている）
+    assert_eq!(host.release_background(), 1);
+    cx.run_until_parked();
+    keys(cx, "A");
+    mark(&view, cx, "ね");
+    assert_eq!(host.release_background(), 1);
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abcね\n");
+    assert!(composing(&view, cx));
+    cancel_composition(&view, cx);
+    after_composition_poll(cx);
+    assert_eq!(text(&view, cx), "from vim\n");
+}
+
+/// zz 自身が書いた設定ファイルを読み直すとき（テーマを選んだ）も、変換している途中なら置き換えず、取り消したら
+/// 当てる（zz 自身の書き込みなので、ほかで書き換えられたとは知らせない）
+#[gpui_kit::test]
+fn reading_its_own_write_while_composing_waits_for_the_composition(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    keys(cx, "A");
+    mark(&view, cx, "ね");
+    host.write_file("/w/a.txt", "written\n");
+    show_other_notice(&view, cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.read_own_write(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abcね\n");
+    assert!(composing(&view, cx));
+    cancel_composition(&view, cx);
+    after_composition_poll(cx);
+    assert_eq!(text(&view, cx), "written\n");
+    assert!(!unsaved(&view, cx));
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "written\n");
+    assert_eq!(message(&view, cx), ("other".to_string(), false));
+}
+
+/// zz 自身が書いた設定ファイルの読み直しを待っている間に確定したら、確定した文字を残して読み直さない。
+/// ディスクには zz の書き込みがあり、タブには保存していない変更があるので、次に戻ったときに知らせる
+/// （黙って保存すると zz の書き込みを消すため。編集を挟んだ自分の書き込みと同じ扱い）
+#[gpui_kit::test]
+fn committing_while_its_own_write_is_held_keeps_the_committed_text(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", "abc\n"));
     let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
     keys(cx, "A");
@@ -1177,9 +1265,11 @@ fn reading_its_own_write_while_composing_keeps_the_composition(cx: &mut TestAppC
     host.write_file("/w/a.txt", "written\n");
     cx.update(|window, cx| view.update(cx, |view, cx| view.read_own_write(window, cx)));
     cx.run_until_parked();
-    assert_eq!(text(&view, cx), "abcね\n");
-    assert!(composing(&view, cx));
     commit(&view, cx, "猫");
     keys(cx, "<esc>");
+    after_composition_poll(cx);
     assert_eq!(text(&view, cx), "abc猫\n");
+    return_to(&view, cx);
+    assert_eq!(text(&view, cx), "abc猫\n");
+    assert_eq!(message(&view, cx), (CHANGED_ELSEWHERE.to_string(), true));
 }

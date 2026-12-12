@@ -18,8 +18,9 @@
 //! いない確かめの結果を待たず、自分で今の印を取って決める（古い判定で書かない）。
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{AsyncWindowContext, Context, WeakEntity, Window};
 use zz_core::app::document::{DiskStamp, DiskTicket, DocumentEvent, KeptCursor, Reading};
 use zz_core::encoding::DecodedFile;
 use zz_core::message;
@@ -42,10 +43,11 @@ impl DocumentView {
         cx.spawn_in(window, async move |this, cx| {
             let disk = stamp.await;
             // タブを閉じていれば何もしない
+            if !composition_ended(&this, "disk_stamp", cx).await {
+                return;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.is_stale(ticket, "disk_stamp")
-                    && !this.drops_while_composing("disk_stamp", cx)
-                {
+                if !this.is_stale(ticket, "disk_stamp") {
                     let can_redo = this.history.history().can_redo();
                     this.send_document(DocumentEvent::Returned { disk, can_redo }, window, cx);
                 }
@@ -69,9 +71,11 @@ impl DocumentView {
         cx.spawn_in(window, async move |this, cx| {
             let disk = stamp.await;
             let loaded = host.load_file_as_in_background(&path, encoding).await;
+            if !composition_ended(&this, "own_write", cx).await {
+                return;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.is_stale(ticket, "own_write") || this.drops_while_composing("own_write", cx)
-                {
+                if this.is_stale(ticket, "own_write") {
                     return;
                 }
                 let (Some(disk), Ok(document)) = (disk, loaded) else {
@@ -110,8 +114,11 @@ impl DocumentView {
             .load_file_as_in_background(&path, self.document.encoding());
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
+            if !composition_ended(&this, "reload", cx).await {
+                return;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.is_stale(ticket, "reload") && !this.drops_while_composing("reload", cx) {
+                if !this.is_stale(ticket, "reload") {
                     this.apply_read_again(path, loaded, disk, window, cx);
                 }
             });
@@ -174,18 +181,6 @@ impl DocumentView {
         stale
     }
 
-    /// 日本語入力で変換している途中なので、裏で尋ねた結果（`what`）を捨てるか（捨てるならログに書く）。変換中の文字は
-    /// テキストに入っているが、付帯情報にも履歴にもまだ入っていないので、置き換えると変換中の文字と入れ替わる。
-    /// 戻ったときの印を捨てたら、次に戻ったときに確かめ直す。読み直しを捨てたら、確定した文字は保存していない変更
-    /// なので、次に戻ったときに知らせる
-    fn drops_while_composing(&self, what: &str, cx: &Context<Self>) -> bool {
-        let composing = self.editor.read(cx).is_composing();
-        if composing {
-            log::debug!("external_change.dropped what={what} reason=composing");
-        }
-        composing
-    }
-
     /// 読んだファイルを付帯情報に渡し、テキストを置き換える（`:e!`・文字コードを指定して開き直す・ほかで
     /// 書き換えられたときの読み直し）。`disk` は読む前に取ったディスクの印
     pub(super) fn apply_reading(
@@ -218,5 +213,39 @@ impl DocumentView {
         );
         self.log_weight(cx);
         self.refresh_file_mode();
+    }
+}
+
+/// 変換が終わったかを見直す間隔（[`composition_ended`]）
+const COMPOSITION_POLL: Duration = Duration::from_millis(100);
+
+/// 本文で日本語入力の変換をしている途中なら、終わる（確定するか取り消す）まで待つ。タブを閉じたら false。
+///
+/// 変換中の文字はテキストに入っているが、付帯情報にも履歴にもまだ入っていない。その間に裏で尋ねた結果
+/// （`what`）でテキストを置き換えると、エディタコンポーネントは頼んだ範囲ではなく変換中の範囲を置き換えるので、
+/// 変換中の文字と入れ替わる。待ったあとは、ふつうどおり世代で古いかを決める: 確定したなら編集で世代が進んで
+/// いるので捨て（応じていないことになる）、取り消したなら世代はそのままなので当てる。
+///
+/// 見るのは印があるかだけで、フォーカスは見ない（[`DocumentView::is_composing`] と違う）。上流はフォーカスが
+/// 外れても印を消さず、印が残っていれば、置き換えはフォーカスによらず印の範囲に当たるため
+async fn composition_ended(
+    this: &WeakEntity<DocumentView>,
+    what: &str,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    let mut told = false;
+    loop {
+        let Ok(composing) = this.read_with(cx, |this, cx| this.editor.read(cx).is_composing())
+        else {
+            return false;
+        };
+        if !composing {
+            return true;
+        }
+        if !told {
+            log::debug!("external_change.held what={what} reason=composing");
+            told = true;
+        }
+        cx.background_executor().timer(COMPOSITION_POLL).await;
     }
 }
