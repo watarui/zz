@@ -1495,6 +1495,7 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
         // 改行で終わっていたテキストを空にしてから入れ直したか（保存で終わりの改行を戻す。Shell と同じく、
         // テキストが変わるたびに追う）
         let mut emptied_newline = EmptiedNewline::new(&vim.text);
+        let mut uncounted_last_line = UncountedLastLine::default();
         for key in key_tokens(&case.commands.concat()) {
             known = known
                 .or_else(|| known_difference(&vim, key, typed))
@@ -1535,9 +1536,8 @@ fn run_zz_noting(case: &Case) -> Option<(Outcome, Option<Skip>)> {
             known = known.or(shifted.then_some(Skip::ShiftCommandColumn));
             moved.note(&vim, &text_before, line_move);
             steps.after(&vim, key, last_change.as_ref());
-            // 改行で終わらないファイルとして比べるとき、改行で終わるテキストは、Neovim では後ろに空の行がある
-            let last_line = rewind && !ends_with_newline() && vim.text.as_str().ends_with('\n');
-            known = known.or(last_line.then_some(Skip::EmptyLastLineRewound));
+            let reached = uncounted_last_line.reached(&vim, rewind);
+            known = known.or(reached.then_some(Skip::EmptyLastLineRewound));
             emptied_newline.note(&vim.text);
             changed_nothing_before |= before
                 .is_some_and(|(text, registers)| changed_nothing(&vim, key, &text, &registers));
@@ -2043,6 +2043,24 @@ fn rewinds(vim: &Harness, key: &str) -> bool {
         && vim.vim.pending.continuation.is_none()
         && vim.vim.pending.operator.is_none()
         && matches!(key, "u" | "<C-r>")
+}
+
+/// 元に戻す・やり直すで戻った終わりの空の行を、zz がまだ数えていない間か（[`Skip::EmptyLastLineRewound`]）。
+/// 改行で終わらないファイルとして比べるとき、元に戻す・やり直すで改行で終わるテキストになると、Neovim では後ろに
+/// 空の行がある。zz はカーソルが乗るまで数えないので、数えない間に zz のカーソルが数える最後の行に来た例だけを
+/// 比べない（Neovim では、その下にまだ行がある）
+#[derive(Default)]
+struct UncountedLastLine(bool);
+
+impl UncountedLastLine {
+    /// キーを打ったあとに呼ぶ（`rewind` は、そのキーが元に戻す・やり直すか）。比べないなら真
+    fn reached(&mut self, vim: &Harness, rewind: bool) -> bool {
+        let cursor = vim_cursor(vim);
+        let counted = vim.vim.empty_last_line() == EmptyLastLine::Counted;
+        let view = VimText::at_cursor(&vim.text, cursor, counted);
+        self.0 = (self.0 || (rewind && !ends_with_newline())) && view.ends_with_newline();
+        self.0 && view.line(cursor) == view.last_line()
+    }
 }
 
 /// 行を足す・消す・動かす編集のときに覚えていた位置（`a`〜`z` の印・`''`・ジャンプリストの位置）。Neovim は
