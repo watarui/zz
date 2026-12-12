@@ -483,6 +483,12 @@ impl DocumentView {
         );
     }
 
+    /// エディタコンポーネントに行番号を出させるか。差分の一覧では行番号を自分で描くので、エディタコンポーネントの
+    /// 行番号は出さない
+    pub(super) fn editor_shows_line_numbers(&self) -> bool {
+        !self.is_diff_listing() && self.document.shows_line_numbers(&self.config)
+    }
+
     /// 折り返し・行番号・インデントの線・不可視文字・タブの幅・読み取り専用を付帯情報に合わせる
     /// （エディタコンポーネントは、同じ値なら作り直さない。折り返し・インデントの線・タブの幅・スペースとタブの
     /// 記号は、こちらで変わったときに限る）
@@ -512,9 +518,7 @@ impl DocumentView {
         // インデントの線は言語で決まる（言語のメニュー・名前を付けて保存・定義の読み直しで変わる）
         let guides = indent_guides(self.document.language());
         let guides_changed = std::mem::replace(&mut self.applied.indent_guides, guides) != guides;
-        // 差分の一覧では行番号を自分で描くので、エディタコンポーネントの行番号は出さない
-        let line_numbers =
-            !self.is_diff_listing() && self.document.shows_line_numbers(&self.config);
+        let line_numbers = self.editor_shows_line_numbers();
         let invisibles = self.document.shows_invisibles();
         // スペースとタブの記号はエディタコンポーネントに描かせない（行の全部の空白の場所を毎回求めるので、折り返さない
         // 長い行で固まる）。`InvisibleMarks` が見えている所だけに重ねて描く

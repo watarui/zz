@@ -146,7 +146,7 @@ impl DocumentView {
         let current_line = self
             .current_line_mark(cx)
             .background
-            .filter(|_| !self.is_diff_listing() && self.document.shows_line_numbers(&self.config));
+            .filter(|_| self.editor_shows_line_numbers());
         Ground {
             plain: background,
             current: current_line.map_or(background, |line| background.blend(line)),
