@@ -523,7 +523,7 @@ impl<'a, T: TextSource + ?Sized> Step<'_, 'a, T> {
         };
         let pattern = self.selection_pattern(visual);
         let mut count = self.take_count();
-        self.exit_visual();
+        self.escape_visual();
         if pattern.is_empty() {
             self.notify(Notice::NoStringUnderCursor);
             return;

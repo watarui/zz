@@ -39,7 +39,9 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.show_visual();
     }
 
-    pub(super) fn exit_visual(&mut self) {
+    /// Esc と同じく、Vim のキーで Visual モードを抜ける: Normal モードに戻り、カーソルを動かす側の端に置く。
+    /// Vim の外で抜けるときは、カーソルを動かさない [`crate::vim::Vim::leave_visual`]
+    pub(super) fn escape_visual(&mut self) {
         let Some(visual) = self.vim.mode.visual() else {
             return;
         };
@@ -53,7 +55,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// Visual の `gt` `gT`: タブを移る前に Normal モードに戻る（Neovim はタブを移ると Visual を終える）。
     /// カーソルは動かす側の端（Esc と同じ）。`gv` と `'<` `'>` のために、キーの入口が抜ける前の選択を覚える。
     /// Esc と違い、上下に動くときの列は保つ（`vj$gt` で移り、戻って `j` を打つと行末へ。Neovim と同じ）
-    pub(super) fn leave_visual_for_tab(&mut self) {
+    pub(super) fn escape_visual_for_tab(&mut self) {
         let Some(visual) = self.vim.mode.visual() else {
             return;
         };
@@ -143,7 +145,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     /// `v` `V` `Ctrl-V`: その種類の Visual を始める。Visual の中なら種類を変え（両端は保つ）、同じ種類なら抜ける
     pub(super) fn switch_visual(&mut self, kind: VisualKind) {
         match self.vim.mode.visual() {
-            Some(visual) if visual.kind == kind => self.exit_visual(),
+            Some(visual) if visual.kind == kind => self.escape_visual(),
             Some(visual) => self.set_visual(Visual { kind, ..visual }),
             None => {
                 let cursor = self.cursor();

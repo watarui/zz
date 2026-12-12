@@ -86,7 +86,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 Some(Continuation::Char(_) | Continuation::TextObject(_))
             );
             if visual.is_some() && !waiting_char {
-                self.exit_visual();
+                self.escape_visual();
             }
             self.clear_pending();
             return;

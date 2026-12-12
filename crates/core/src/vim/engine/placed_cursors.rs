@@ -158,7 +158,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             CursorsEvent::Refused(Refusal::Limit)
         };
         self.vim.cursors_event = Some(event);
-        self.exit_visual();
+        self.escape_visual();
     }
 
     /// `zq` のあとの検索のキー: その一致すべての頭にカーソルを置く（もう置いてある所はそのまま。主のカーソルの所の
