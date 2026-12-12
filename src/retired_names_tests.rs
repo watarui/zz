@@ -289,7 +289,8 @@ const UPSTREAM_NAMES: &[(&str, &str)] = &[];
 
 /// やめた言葉と、今の言葉（コメントと文字列も見る。大文字と小文字は区別しない）
 const RETIRED_WORDS: &[(&str, &str)] = &[
-    ("スクラッチパッド", "無題のタブ"),
+    // 単独の「スクラッチ」も使わない（「スクラッチパッド」もこれに当たる）
+    ("スクラッチ", "無題のタブ"),
     ("scratchpad", "untitled tab"),
     ("列の見出し", "列の名前"),
     ("column header", "column label"),
