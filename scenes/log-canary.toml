@@ -286,7 +286,8 @@ keys.mac = "<D-S-p>"
 [[step]]
 keys = "copy path<CR>"
 
-# プレビューの検索バー（プレビューの / で開く。Linux の Ctrl-F はプレビューのキーが先に受ける）
+# プレビューの検索バー（プレビューの / で開く。Linux の Ctrl-F はプレビューのキーが先に受ける）。/ で開いたバーは、
+# Enter で一致へ移って閉じる（そのあとの Esc はプレビューでは何もしない）
 [[step]]
 keys = "<Space>m"
 after = 500

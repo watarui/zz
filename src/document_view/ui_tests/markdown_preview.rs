@@ -532,6 +532,8 @@ fn enter_find_next_and_n_go_through_the_matches(cx: &mut TestAppContext) {
     assert!(total >= 3, "{total}");
     keys(cx, "<enter>");
     assert_eq!(count(&view, cx), (total, Some(1)));
+    // 検索のアクションで開いたバーは、Enter のあとも開いたまま
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
     act(cx, FindNext);
     assert_eq!(count(&view, cx), (total, Some(2)));
     // Esc でバーを閉じても、`n` `N` で動ける
@@ -576,8 +578,8 @@ fn a_large_text_is_searched_once_it_is_read(cx: &mut TestAppContext) {
     assert_eq!(count(&view, cx).0, 1000);
 }
 
-/// `BOLD`（一致が 2 つ）をプレビューで開き（`select_all` なら、すべてを選んでから）、`/bold` と打ってから Enter・
-/// Esc（バーを閉じる）・`n`・`n`・`N` と打つ。打つたびの一致の数と今の一致の番号
+/// `BOLD`（一致が 2 つ）をプレビューで開き（`select_all` なら、すべてを選んでから）、`/bold` と打ってから Enter
+/// （一致へ移ってバーを閉じる）・`n`・`n`・`N` と打つ。打つたびの一致の数と今の一致の番号
 fn go_through_bold(
     cx: &mut TestAppContext,
     select_all: bool,
@@ -588,7 +590,7 @@ fn go_through_bold(
     if select_all {
         press(cx, &primary("a"));
     }
-    let counts = ["/bold", "<enter>", "<esc>", "n", "n", "N"]
+    let counts = ["/bold", "<enter>", "n", "n", "N"]
         .into_iter()
         .map(|typed| {
             keys(cx, typed);
@@ -598,10 +600,9 @@ fn go_through_bold(
     (counts, found_text(&view, cx))
 }
 
-/// 打つたびの一致の数と番号: 打つと 1 つ目、Enter で 2 つ目、Esc で閉じてもそのまま、`n` `n` `N` でめぐる
-const THROUGH_BOLD: [(usize, Option<usize>); 6] = [
+/// 打つたびの一致の数と番号: 打つと 1 つ目、Enter で 2 つ目（バーは閉じる）、`n` `n` `N` でめぐる
+const THROUGH_BOLD: [(usize, Option<usize>); 5] = [
     (2, Some(0)),
-    (2, Some(1)),
     (2, Some(1)),
     (2, Some(0)),
     (2, Some(1)),
@@ -623,6 +624,42 @@ fn enter_and_n_go_through_the_matches_after_selecting_all(cx: &mut TestAppContex
     let (counts, found) = go_through_bold(cx, true);
     assert_eq!(counts, THROUGH_BOLD);
     assert_eq!(found.as_deref(), Some("bold"));
+}
+
+/// プレビューの `/` で開いたバーは、検索欄の Enter で一致へ移ってから閉じ、フォーカスをプレビューに戻す（Vim の
+/// `/` の流儀）。続けて打つ `n` `N` は検索語に入らず、一致を送る
+#[gpui_kit::test]
+fn enter_after_slash_closes_the_bar_and_n_moves_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    scroll_top(&view, cx);
+    keys(cx, "/bold<enter>");
+    assert!(!view.read_with(cx, |view, _| view.find.is_open()));
+    assert_eq!(count(&view, cx), (2, Some(1)));
+    keys(cx, "n");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.find.pattern().to_string()),
+        "bold"
+    );
+    assert_eq!(count(&view, cx), (2, Some(0)));
+    keys(cx, "N");
+    assert_eq!(count(&view, cx), (2, Some(1)));
+    assert!(previews(&view, cx));
+}
+
+/// プレビューでも、`<Leader>/` で開いたバーは検索欄の Enter のあとも開いたまま（検索バーの流儀）。Enter を続けて
+/// 押せば一致を送る
+#[gpui_kit::test]
+fn enter_after_leader_slash_keeps_the_bar_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.md", BOLD, |_| {});
+    press(cx, toggle_key());
+    scroll_top(&view, cx);
+    keys(cx, "<space>/bold<enter>");
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    assert_eq!(count(&view, cx), (2, Some(1)));
+    keys(cx, "<enter>");
+    assert!(view.read_with(cx, |view, _| view.find.is_open()));
+    assert_eq!(count(&view, cx), (2, Some(0)));
 }
 
 /// 一致を選んだら、プレビューの中で選んでいた文字の選択は消える（選んでいる所が一致に替わる）

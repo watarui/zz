@@ -52,7 +52,7 @@ use zz_core::vim::{Event, ScreenPosition, Toggle, VimOption};
 use super::key_input::key_input;
 use super::notices::Shown;
 use super::{Body, DocumentView, DocumentViewEvent};
-use crate::actions::{OpenFind, TogglePreview};
+use crate::actions::TogglePreview;
 use crate::highlight::editor_background;
 use crate::highlight::{self, CodeBlockHighlighter, ColumnColors};
 use crate::rope_text::RopeText;
@@ -809,7 +809,7 @@ impl DocumentView {
                     pane.read(cx).scroll(scroll, window, cx);
                     pane.update(cx, |_, cx| cx.notify());
                 }
-                PreviewEffect::Find => self.open_find(&OpenFind, window, cx),
+                PreviewEffect::Find => self.open_bar_as_vim_search(window, cx),
                 PreviewEffect::FindNext(direction) => {
                     self.send_find(FindEvent::Next(direction), window, cx);
                 }

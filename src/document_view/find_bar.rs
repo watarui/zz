@@ -145,7 +145,7 @@ impl FindBarView {
                         } else {
                             Direction::Forward
                         };
-                        this.send_find(FindEvent::Next(direction), window, cx);
+                        this.send_find(FindEvent::Enter(direction), window, cx);
                     }
                     _ => {}
                 },
@@ -620,7 +620,7 @@ impl DocumentView {
         let mut replaced = false;
         // 伏せている項目に重なる選択は、開くときも「選択を検索語に」でも、検索欄に入れない（値が欄に出る）
         let selection = match event {
-            FindEvent::Show | FindEvent::UseSelection
+            FindEvent::Show | FindEvent::ShowAsVimSearch | FindEvent::UseSelection
                 if self.records.masks_part_of(
                     &self.editor.read(cx).selected_range(),
                     &self.document,
@@ -810,6 +810,13 @@ impl DocumentView {
     fn open_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::Show, window, cx);
+    }
+
+    /// バーを Vim の `/` のように開く（プレビューの `/`）: 検索欄の Enter で一致へ移ったら閉じて、本文に戻る
+    /// （あとは `n` `N` で一致を送る）。ほかは [`Self::open_bar`] と同じ
+    pub(super) fn open_bar_as_vim_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.machine.stop_label_jump();
+        self.send_find(FindEvent::ShowAsVimSearch, window, cx);
     }
 
     /// プレビューで見せているなら、次の同じ語を選ばずにテキストに戻る道を知らせる（下に隠したエディタの
@@ -1051,7 +1058,7 @@ enum LoggedEvent {
 impl LoggedEvent {
     fn of(event: &FindEvent<'_>) -> Self {
         match event {
-            FindEvent::Show => Self::Show,
+            FindEvent::Show | FindEvent::ShowAsVimSearch => Self::Show,
             FindEvent::ReplaceAll => Self::ReplaceAll,
             FindEvent::PatternChanged(_)
             | FindEvent::ReplacementChanged(_)
@@ -1063,6 +1070,7 @@ impl LoggedEvent {
             | FindEvent::ToggleCaseSensitivity
             | FindEvent::ToggleRegex
             | FindEvent::Next(_)
+            | FindEvent::Enter(_)
             | FindEvent::ReplaceCurrent
             | FindEvent::UseSelection => Self::Other,
         }
