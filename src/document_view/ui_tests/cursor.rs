@@ -455,6 +455,47 @@ fn click_at(view: &Entity<DocumentView>, cx: &mut VisualTestContext, offset: usi
     cx.run_until_parked();
 }
 
+/// Visual モードで開いただけのファイルの終わりの空の行を押しても、Normal モードと同じく最後の行の頭へ置き直す
+#[gpui_kit::test]
+fn a_click_after_the_final_newline_in_visual_mode_lands_on_the_last_line(cx: &mut TestAppContext) {
+    const TEXT: &str = "a\nb\n";
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "v");
+    click_at(&view, cx, TEXT.len());
+    assert_eq!(mode(&view, cx), ModeKind::Normal);
+    assert_eq!(text_cursor(&view, cx), 2);
+    keys(cx, "j");
+    assert_eq!(text_cursor(&view, cx), 2);
+}
+
+/// 開いただけのファイルの終わりの空の行でも、Insert モードでは押した所に置く（打って足した行と見分けないので、
+/// 置き直さない）。打った文字は最後の改行の後ろに入る（Neovim はこの行がないので、最後の行へ置く）
+#[gpui_kit::test]
+fn a_click_after_the_final_newline_in_insert_mode_stays_on_the_empty_row(cx: &mut TestAppContext) {
+    const TEXT: &str = "a\nb\n";
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "i");
+    click_at(&view, cx, TEXT.len());
+    assert_eq!(mode(&view, cx), ModeKind::Insert);
+    assert_eq!(text_cursor(&view, cx), TEXT.len());
+    keys(cx, "c<esc>");
+    assert_eq!(text(&view, cx), "a\nb\nc");
+}
+
+/// 置換モードでも、開いただけのファイルの終わりの空の行を押すと、そこに置く。打った文字は最後の改行の後ろに
+/// 入る（上書きする文字がないので足す）
+#[gpui_kit::test]
+fn a_click_after_the_final_newline_in_replace_mode_stays_on_the_empty_row(cx: &mut TestAppContext) {
+    const TEXT: &str = "a\nb\n";
+    let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
+    keys(cx, "R");
+    click_at(&view, cx, TEXT.len());
+    assert_eq!(mode(&view, cx), ModeKind::Replace);
+    assert_eq!(text_cursor(&view, cx), TEXT.len());
+    keys(cx, "c<esc>");
+    assert_eq!(text(&view, cx), "a\nb\nc");
+}
+
 /// 新しいタブで打って Enter で足した終わりの空の行は、`k` で離れても `j` で戻れる。Insert モードで上の矢印で
 /// 離れてから抜けても同じ（Neovim は空のファイルから同じキーで 2 行目）
 #[gpui_kit::test]

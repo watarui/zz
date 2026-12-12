@@ -127,8 +127,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "失敗したモーションは何も変えない（同じ `$bj` は 2 行目の行末へ）。回数付きの `b` `ge` が途中でテキストの先頭に着いたときは、Neovim と同じく失敗してもそこに残る",
     ),
     (
-        "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only",
-        "最後の改行は最後の行の終わりの印で、その後ろには何も描かない: `a` `b` の 2 行が改行で終わるファイルは、1 行目と 2 行目だけを見せる",
+        "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only. A click below line 2 puts the cursor on line 2 in any mode",
+        "最後の改行は最後の行の終わりで、その後ろには何も描かない: `a` `b` の 2 行が改行で終わるファイルは、1 行目と 2 行目だけを見せる。2 行目より下を押すと、どのモードでもカーソルは 2 行目に置かれる",
     ),
     (
         "A line break does not fit in a field",
@@ -2488,8 +2488,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "エディタコンポーネント（上流のライブラリ）が、確定した文字を上書きで入れる操作を外から呼べる形で出していない",
     ),
     (
-        "The editor component (an upstream library) draws that row, and zz does not change upstream libraries",
-        "その行を描くのはエディタコンポーネント（上流のライブラリ）で、zz は上流のライブラリを変えない",
+        "The editor component (an upstream library) draws that row, and zz does not change upstream libraries. In Insert and Replace mode the row may be one you have just added with Enter, so a click puts the cursor where you click",
+        "その行を描くのはエディタコンポーネント（上流のライブラリ）で、zz は上流のライブラリを変えない。Insert モードと置換モードでは、その行は Enter で足したばかりの行かもしれないので、押した所にカーソルを置く",
     ),
     (
         "The editor component (an upstream library) moves the cursor in Insert mode, and the `.` of zz remembers the text that went in, not the keys",
@@ -2500,8 +2500,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "文字を入れてカーソルを動かすのはエディタコンポーネント（上流のライブラリ）で、マクロは打った文字をひとまとめに入れ直す。動きも残すには、zz が持つテキストの写しの上で矢印キーを動かすことになる",
     ),
     (
-        "The editor component also draws an empty row numbered 3 after the final line break. Only the look differs: `j` and `G` stop on line 2 as in Neovim, and clicking that row outside Insert mode puts the cursor at the start of line 2",
-        "エディタコンポーネントが、最後の改行の後ろにも 3 と番号を付けた空の行を描く。違うのは見た目だけ: `j` `G` は Neovim と同じく 2 行目で止まり、Insert モード以外でその行を押すと、カーソルは 2 行目の行頭へ置き直る",
+        "The editor component also draws an empty row numbered 3 after the final line break. `j` and `G` stop on line 2 as in Neovim, and clicking that row in Normal or Visual mode puts the cursor at the start of line 2. In Insert and Replace mode, clicking that row puts the cursor on it, and what you type goes after the final line break (typing `c` there makes the lines `a`, `b` and `c`, with no final line break)",
+        "エディタコンポーネントが、最後の改行の後ろにも 3 と番号を付けた空の行を描く。`j` `G` は Neovim と同じく 2 行目で止まり、Normal モードと Visual モードでその行を押すと、カーソルは 2 行目の行頭へ置き直る。Insert モードと置換モードでは、その行を押すとカーソルはその行に置かれ、打った文字は最後の改行の後ろに入る（そこで `c` を打つと `a` `b` `c` の 3 行になり、改行で終わらない）",
     ),
     (
         "The encoding is {}, but the layout expects {}",

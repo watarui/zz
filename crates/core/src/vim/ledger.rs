@@ -1397,18 +1397,19 @@ pub const NOTES: &[Note] = &[
         ),
     )
     .on(&[Row::after(G, 't'), Row::after(G, 'T')]),
-    // 見た目だけの違い。`j` `G` の行き先は Neovim と同じ（`text.rs` の `last_line`）
+    // `j` `G` の行き先は Neovim と同じ（`text.rs` の `last_line`）。違うのは、描いた行と、Insert・置換モードで
+    // その行を押したとき（Shell の `selection.rs` が置き直さない。UI テスト `a_click_after_the_final_newline_*`）
     differs(
         &["j", "G"],
         crate::text!(
-            "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only"
+            "A final line break ends the last line, and nothing is drawn after it: a file with the lines `a` and `b` and a final line break shows lines 1 and 2 only. A click below line 2 puts the cursor on line 2 in any mode"
         ),
         crate::text!(
-            "The editor component also draws an empty row numbered 3 after the final line break. Only the look differs: `j` and `G` stop on line 2 as in Neovim, and clicking that row outside Insert mode puts the cursor at the start of line 2"
+            "The editor component also draws an empty row numbered 3 after the final line break. `j` and `G` stop on line 2 as in Neovim, and clicking that row in Normal or Visual mode puts the cursor at the start of line 2. In Insert and Replace mode, clicking that row puts the cursor on it, and what you type goes after the final line break (typing `c` there makes the lines `a`, `b` and `c`, with no final line break)"
         ),
         OUT_OF_SCOPE,
         crate::text!(
-            "The editor component (an upstream library) draws that row, and zz does not change upstream libraries"
+            "The editor component (an upstream library) draws that row, and zz does not change upstream libraries. In Insert and Replace mode the row may be one you have just added with Enter, so a click puts the cursor where you click"
         ),
     )
     .on(&[Row::key('j'), Row::key('G')]),
