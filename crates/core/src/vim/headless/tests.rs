@@ -489,3 +489,18 @@ proptest! {
         prop_assert_eq!(wrap.rows(0, &line), FixedWidth(columns).rows(0, &line));
     }
 }
+
+/// 元に戻すパッチのどれかがテキストと合わなければ、1 つも当てずにテキストを変えない（Shell の
+/// `EditRecorder::step` と同じく、写しの上で全部を確かめてから当てる。合わなかった履歴は Shell と同じく消す）
+#[test]
+fn an_undo_with_a_patch_that_does_not_match_leaves_the_text() {
+    for tampered in ["YabZcd\n", "ZabYcd\n"] {
+        let mut editor = editor("abcd\n");
+        keys(&mut editor, "QlliZ<Esc>");
+        assert_eq!(editor.text.as_str(), "ZabZcd\n");
+        editor.text = StringText::new(tampered);
+        keys(&mut editor, "u");
+        assert_eq!(editor.text.as_str(), tampered);
+        assert_eq!(editor.undo_steps(), 0, "{tampered:?}");
+    }
+}

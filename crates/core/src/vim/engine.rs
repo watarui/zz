@@ -204,8 +204,17 @@ fn is_vim_edit(effect: &VimEffect) -> bool {
 /// カーソル）: 最後の編集より後ろで預けた変える前のカーソル、なければ依頼で動いた所。エディタに任せた編集で動いて
 /// 分からなければ `None`
 fn recorded_cursor(effects: &[VimEffect], selection: usize) -> Option<usize> {
+    /// 最後の依頼が置いたカーソル
+    enum Landed {
+        /// カーソルを置く依頼をまだ見ていない
+        NotSeen,
+        /// 置いた位置が分かる
+        At(usize),
+        /// エディタに任せた編集で動いたので、置いた位置が分からない
+        Unknown,
+    }
     let mut deposit = None;
-    let mut editor = None;
+    let mut editor = Landed::NotSeen;
     for effect in effects.iter().rev() {
         let at = match effect {
             VimEffect::CursorBeforeChange(at) => {
@@ -214,21 +223,29 @@ fn recorded_cursor(effects: &[VimEffect], selection: usize) -> Option<usize> {
             }
             // テキストもカーソルも変えない
             VimEffect::DropRedo => continue,
-            VimEffect::MoveCursor(at) => Some(*at),
-            VimEffect::Select(range) => Some(range.start),
-            VimEffect::SelectBlock(ranges) => ranges.first().map(|range| range.start),
-            VimEffect::Replace { range, text, .. } => Some(range.start + text.len()),
+            VimEffect::MoveCursor(at) => Landed::At(*at),
+            VimEffect::Select(range) => Landed::At(range.start),
+            VimEffect::SelectBlock(ranges) => ranges
+                .first()
+                .map_or(Landed::Unknown, |range| Landed::At(range.start)),
+            VimEffect::Replace { range, text, .. } => Landed::At(range.start + text.len()),
             // エディタに任せた編集で動いた所は分からない
-            effect if effect.edits_text() => None,
+            effect if effect.edits_text() => Landed::Unknown,
             _ => continue,
         };
-        editor.get_or_insert(at);
+        if matches!(editor, Landed::NotSeen) {
+            editor = at;
+        }
         // 編集より前に預けたものは、その編集が使った
         if effect.edits_text() {
             break;
         }
     }
-    deposit.or_else(|| editor.unwrap_or(Some(selection)))
+    deposit.or(match editor {
+        Landed::NotSeen => Some(selection),
+        Landed::At(at) => Some(at),
+        Landed::Unknown => None,
+    })
 }
 
 /// キーの入口の読み替え: `PageDown` / `PageUp`（修飾キーなし）は `Ctrl-F` / `Ctrl-B`（1 画面。Vim と同じ）。

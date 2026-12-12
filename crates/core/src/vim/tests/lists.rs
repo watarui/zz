@@ -101,6 +101,7 @@ fn counted_open_line_continues_items() {
         ),
         ("1. a\n2. |b", "3Ox<Esc>", "1. a\n2. x\n3. x\n4. |x\n2. b"),
         ("1. a\n1. |b", "2ox<Esc>", "1. a\n1. b\n1. x\n1. |x"),
+        ("1. |a", "3Ox<Esc>", "1. x\n1. x\n1. |x\n1. a"),
         ("- fo|o", "3o<Esc>", "- foo\n- \n- \n-| "),
     ]);
 }

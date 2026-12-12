@@ -1026,8 +1026,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Insert モードの `^ Ctrl-D` は、行の字下げをすべて消し、次の行で字下げを戻す（コードのラベルのため）",
     ),
     (
-        "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. Not on an item with nothing after the marker. Turned off with `vim.open_list_items = false`",
-        "Markdown では、リストの項目の上の `o` は行末で打つ Enter と同じく次の項目を開き（`1. a` の上の `ob` は `2. b`）、`O` は同じ印と番号の項目を上に開く（下の番号は変えない）。`3o` は 3 つの項目を開く。印のあとに何もない項目の上では開かない。`vim.open_list_items = false` で切れる",
+        "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. On an item with nothing after the marker, they open a line with the indent only. Turned off with `vim.open_list_items = false`",
+        "Markdown では、リストの項目の上の `o` は行末で打つ Enter と同じく次の項目を開き（`1. a` の上の `ob` は `2. b`）、`O` は同じ印と番号の項目を上に開く（下の番号は変えない）。`3o` は 3 つの項目を開く。印のあとに何もない項目の上では、印を入れずに字下げだけの行を開く。`vim.open_list_items = false` で切れる",
     ),
     ("In Neovim", "Neovim では"),
     (

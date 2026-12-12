@@ -560,14 +560,20 @@ impl HeadlessEditor {
         let Some(replay) = replay else {
             return;
         };
+        // 写しの上で全部のパッチを確かめてから当てる。どれかが合わなければ、1 つも当てない（Shell の
+        // `EditRecorder::step` と同じ）
+        let mut copy = self.text.clone();
+        for patch in replay.patches() {
+            if patch.check(&copy).is_err() {
+                self.history.clear();
+                return;
+            }
+            copy.replace(patch.old_range(), patch.new_text());
+        }
         let mut tracker =
             replay.cursor_tracker(&self.text, self.selection.start, self.vim.empty_last_line());
         let placed = self.vim.placed_cursors().to_vec();
         for patch in replay.patches() {
-            if patch.check(&self.text).is_err() {
-                self.history.clear();
-                return;
-            }
             tracker.before_patch(patch, &self.text);
             let old = self
                 .vim

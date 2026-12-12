@@ -3965,6 +3965,8 @@ fn neovim_defaults_are_compared() {
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqddqjVk@q"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "jjVk@zdd"),
             ("ab|cdef\nabcdef\nabcdef\nabcdef\nabcdef", "qqrXqjVk@qj"),
+            // 上へ広げた選択でマクロを再生し、元に戻したあとのカーソル
+            ("ab|cdef\nabcdef\nabcdef", "qqxqjVk@qu"),
             ("ab\nc|de\nfg", "] k"),
             ("ab\nc|de\nfg", "2[ j3.k"),
             ("abcde|fg\nab", "j] kx"),

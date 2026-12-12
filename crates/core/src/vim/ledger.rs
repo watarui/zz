@@ -1245,7 +1245,7 @@ pub const NOTES: &[Note] = &[
             "`o` and `O` open a line with the indent only, also on a Markdown list item (formatoptions has no o): `ob` on `- a` makes the new line `b`"
         ),
         crate::text!(
-            "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. Not on an item with nothing after the marker. Turned off with `vim.open_list_items = false`"
+            "In Markdown, `o` on a list item opens the next item as Enter at the end of the line does (`ob` on `1. a` makes `2. b`), and `O` opens an item with the same marker and number above (the numbers below stay). `3o` opens three items. On an item with nothing after the marker, they open a line with the indent only. Turned off with `vim.open_list_items = false`"
         ),
         OUT_OF_SCOPE,
         crate::text!(

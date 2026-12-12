@@ -16,15 +16,29 @@ use crate::vim::text::VimText;
 
 use super::Step;
 
+/// Visual モードの `p` で入れ替える選択の形
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectedLines {
+    /// 文字単位か矩形
+    Characters,
+    /// 行単位
+    Lines,
+    /// 行単位で、終わりの空の行（行として数えているもの）まで選んだ（その行には改行がないので、改行のない
+    /// 最後の行と同じ）
+    ThroughTrailingLine,
+}
+
+impl SelectedLines {
+    fn linewise(self) -> bool {
+        self != Self::Characters
+    }
+}
+
 /// Visual モードの `p` で選択と入れ替える文字列。
-/// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる。`through_trailing_line` は、行単位で
-/// 終わりの空の行（行として数えているもの）まで選んだか（その行には改行がないので、改行のない最後の行と同じ）
-fn put_replacement(
-    register: Register,
-    selected: &str,
-    linewise_selection: bool,
-    through_trailing_line: bool,
-) -> String {
+/// レジスタと選択の一方だけが行単位なら、改行を足して行の区切りを合わせる
+fn put_replacement(register: Register, selected: &str, lines: SelectedLines) -> String {
+    let linewise_selection = lines.linewise();
+    let through_trailing_line = lines == SelectedLines::ThroughTrailingLine;
     let linewise_register = register.kind == RegisterKind::Linewise;
     let mut replacement = register.text;
     if linewise_register && !linewise_selection {
@@ -85,15 +99,11 @@ pub(super) fn line_after_put<T: TextSource + ?Sized>(
 }
 
 /// Visual モードの `p` で選択から消した文字列を入れるレジスタ（行単位なら末尾を改行にそろえる。行として数えている
-/// 終わりの空の行まで選んでいたら（`through_trailing_line`）、その行の改行も足す。Neovim と同じく、どの行も改行で
-/// 終わる）
-fn replaced_register(
-    selected: String,
-    linewise_selection: bool,
-    through_trailing_line: bool,
-) -> Register {
-    if linewise_selection {
-        let text = if selected.ends_with('\n') && !through_trailing_line {
+/// 終わりの空の行まで選んでいたら（[`SelectedLines::ThroughTrailingLine`]）、その行の改行も足す。Neovim と同じく、
+/// どの行も改行で終わる）
+fn replaced_register(selected: String, lines: SelectedLines) -> Register {
+    if lines.linewise() {
+        let text = if selected.ends_with('\n') && lines != SelectedLines::ThroughTrailingLine {
             selected
         } else {
             format!("{selected}\n")
@@ -311,8 +321,13 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         let all_lines = linewise_selection
             && self.text.line(visual.lower()) == 0
             && self.text.line(visual.upper()) == self.text.last_line();
-        let through_trailing_line =
-            linewise_selection && self.text.line(visual.upper()) == self.text.raw_last_line();
+        let lines = if !linewise_selection {
+            SelectedLines::Characters
+        } else if self.text.line(visual.upper()) == self.text.raw_last_line() {
+            SelectedLines::ThroughTrailingLine
+        } else {
+            SelectedLines::Lines
+        };
         self.vim.mode = Mode::Normal;
         self.save_line_for_put_over(visual, &range);
         // 文字単位で何も選んでいない（空の最後の行の上）なら、消すものがないのでレジスタは変えない（`vd` と同じ。
@@ -322,7 +337,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             let removal = Removal::of(linewise_selection, &selected, false);
             self.store_register_to(
                 None,
-                replaced_register(selected.clone(), linewise_selection, through_trailing_line),
+                replaced_register(selected.clone(), lines),
                 Taken::Delete(removal),
                 vec![range.clone()],
             );
@@ -331,12 +346,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             self.put_block_over_characters(range, &register.text, put_cursor);
             return;
         }
-        let replacement = put_replacement(
-            register,
-            &selected,
-            linewise_selection,
-            through_trailing_line,
-        );
+        let replacement = put_replacement(register, &selected, lines);
         let start = range.start;
         let end = start + replacement.len();
         let ends_line = replacement.ends_with('\n');
@@ -396,43 +406,55 @@ mod tests {
     #[test]
     fn putting_lines_over_characters_puts_them_on_their_own_lines() {
         let lines = register("x\n", RegisterKind::Linewise);
-        assert_eq!(put_replacement(lines.clone(), "bc", false, false), "\nx\n");
+        assert_eq!(
+            put_replacement(lines.clone(), "bc", SelectedLines::Characters),
+            "\nx\n"
+        );
         // 選んだ文字が改行で終わっていても同じ
-        assert_eq!(put_replacement(lines, "c\n", false, false), "\nx\n");
+        assert_eq!(
+            put_replacement(lines, "c\n", SelectedLines::Characters),
+            "\nx\n"
+        );
     }
 
     #[test]
     fn putting_characters_over_lines_ends_them_with_a_newline_unless_on_the_last_line() {
         let chars = register("x", RegisterKind::Charwise);
-        assert_eq!(put_replacement(chars.clone(), "a\n", true, false), "x\n");
+        assert_eq!(
+            put_replacement(chars.clone(), "a\n", SelectedLines::Lines),
+            "x\n"
+        );
         // 終わりの空の行まで選んだら、その行には改行がない
-        assert_eq!(put_replacement(chars.clone(), "a\n", true, true), "x");
-        assert_eq!(put_replacement(chars, "a", true, false), "x");
+        assert_eq!(
+            put_replacement(chars.clone(), "a\n", SelectedLines::ThroughTrailingLine),
+            "x"
+        );
+        assert_eq!(put_replacement(chars, "a", SelectedLines::Lines), "x");
         let lines = register("x\n", RegisterKind::Linewise);
-        assert_eq!(put_replacement(lines, "a", true, false), "x");
+        assert_eq!(put_replacement(lines, "a", SelectedLines::Lines), "x");
     }
 
     #[test]
     fn replaced_lines_go_to_the_register_ending_with_a_newline() {
         assert_eq!(
-            replaced_register("a".to_string(), true, true),
+            replaced_register("a".to_string(), SelectedLines::ThroughTrailingLine),
             register("a\n", RegisterKind::Linewise)
         );
         assert_eq!(
-            replaced_register("a\n".to_string(), true, false),
+            replaced_register("a\n".to_string(), SelectedLines::Lines),
             register("a\n", RegisterKind::Linewise)
         );
         // 行として数えている終わりの空の行まで
         assert_eq!(
-            replaced_register("a\n".to_string(), true, true),
+            replaced_register("a\n".to_string(), SelectedLines::ThroughTrailingLine),
             register("a\n\n", RegisterKind::Linewise)
         );
         assert_eq!(
-            replaced_register(String::new(), true, true),
+            replaced_register(String::new(), SelectedLines::ThroughTrailingLine),
             register("\n", RegisterKind::Linewise)
         );
         assert_eq!(
-            replaced_register("a".to_string(), false, false),
+            replaced_register("a".to_string(), SelectedLines::Characters),
             register("a", RegisterKind::Charwise)
         );
     }

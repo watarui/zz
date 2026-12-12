@@ -874,14 +874,19 @@ enum Tail {
     Sealed,
     /// 最後の段は、区切りの外でつないできた打鍵
     Run(Run),
-    /// 明示の区切りが `depth`（1 以上）重に開いている。`started` なら最後の段がその区切りの段。`opened_at` は、
-    /// 段を始める前に預けた変える前のカーソル（[`EditHistory::set_cursor_before`]）か、区切りの中で何も変えない
-    /// 編集をしたときの、最初のそのカーソル（[`EditHistory::record_edit`]）
-    Group {
-        depth: usize,
-        started: bool,
-        opened_at: Option<CursorBefore>,
-    },
+    /// 明示の区切りが `depth`（1 以上）重に開いている。`step` は、区切りの段を始めたか
+    Group { depth: usize, step: GroupStep },
+}
+
+/// 明示の区切りの段を始めたか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupStep {
+    /// まだ始めていない。`opened_at` は、段を始める前に預けた変える前のカーソル
+    /// （[`EditHistory::set_cursor_before`]）か、区切りの中で何も変えない編集をしたときの、最初のそのカーソル
+    /// （[`EditHistory::record_edit`]）
+    NotStarted { opened_at: Option<CursorBefore> },
+    /// 始めた（最後の段がその区切りの段）
+    Started,
 }
 
 /// 履歴の 1 段（元に戻す 1 回で戻るまとまり）
@@ -1037,21 +1042,15 @@ impl EditHistory {
     /// 入れ子にでき、いちばん外が閉じたところで段が閉じる
     pub fn begin_group(&mut self) {
         self.tail = match self.tail {
-            Tail::Group {
-                depth,
-                started,
-                opened_at,
-            } => Tail::Group {
+            Tail::Group { depth, step } => Tail::Group {
                 depth: depth + 1,
-                started,
-                opened_at,
+                step,
             },
             Tail::Sealed | Tail::Run(_) => {
                 self.placed_before = None;
                 Tail::Group {
                     depth: 1,
-                    started: false,
-                    opened_at: None,
+                    step: GroupStep::NotStarted { opened_at: None },
                 }
             }
         };
@@ -1060,14 +1059,9 @@ impl EditHistory {
     /// 明示の区切りを閉じる。開いていなければ何もしない。閉じた段には、あとの編集をつながない
     pub fn end_group(&mut self) {
         self.tail = match self.tail {
-            Tail::Group {
-                depth,
-                started,
-                opened_at,
-            } if depth > 1 => Tail::Group {
+            Tail::Group { depth, step } if depth > 1 => Tail::Group {
                 depth: depth - 1,
-                started,
-                opened_at,
+                step,
             },
             Tail::Group { .. } => {
                 self.placed_before = None;
@@ -1088,7 +1082,13 @@ impl EditHistory {
     /// Insert モードでカーソルを動かした。Neovim と同じく、動く前と後の入力は別の段）。区切りの段がまだ始まって
     /// いなければ、預けた変える前のカーソル（[`Self::set_cursor_before`]）は残す（まだ何も変えていない）
     pub fn cut(&mut self) {
-        if !matches!(self.tail, Tail::Group { started: false, .. }) {
+        if !matches!(
+            self.tail,
+            Tail::Group {
+                step: GroupStep::NotStarted { .. },
+                ..
+            }
+        ) {
             self.tail = self.restarted();
         }
     }
@@ -1097,8 +1097,7 @@ impl EditHistory {
     /// にする（Vim がコマンドを打ち始めた所。[`Self::record_edit`] の `cursor` より先に使う）。ほかのときは何もしない
     pub fn set_cursor_before(&mut self, cursor: CursorBefore) {
         if let Tail::Group {
-            started: false,
-            opened_at,
+            step: GroupStep::NotStarted { opened_at },
             ..
         } = &mut self.tail
         {
@@ -1110,7 +1109,13 @@ impl EditHistory {
     /// `placed`（今のテキストのバイト位置の昇順）にする（Vim がコマンドを打ち始めたときの組）。空なら、前に預けた
     /// 組を捨てる（段は置いたカーソルを覚えない。外したカーソルを元に戻すで戻さない）。ほかのときは何もしない
     pub fn set_placed_before(&mut self, placed: &[usize]) {
-        if matches!(self.tail, Tail::Group { started: false, .. }) {
+        if matches!(
+            self.tail,
+            Tail::Group {
+                step: GroupStep::NotStarted { .. },
+                ..
+            }
+        ) {
             self.placed_before = (!placed.is_empty()).then(|| Arc::from(placed));
         }
     }
@@ -1120,7 +1125,10 @@ impl EditHistory {
     /// 何もしない
     pub fn set_placed_after(&mut self, placed: &[usize]) {
         if let (
-            Tail::Group { started: true, .. },
+            Tail::Group {
+                step: GroupStep::Started,
+                ..
+            },
             Some(Step {
                 placed: Some(around),
                 ..
@@ -1162,8 +1170,10 @@ impl EditHistory {
             .collect();
         if edit.is_empty() {
             if let Tail::Group {
-                started: false,
-                opened_at: opened_at @ None,
+                step:
+                    GroupStep::NotStarted {
+                        opened_at: opened_at @ None,
+                    },
                 ..
             } = &mut self.tail
             {
@@ -1174,13 +1184,21 @@ impl EditHistory {
         }
         let cursor = match self.tail {
             Tail::Group {
-                started: false,
-                opened_at: Some(opened_at),
+                step:
+                    GroupStep::NotStarted {
+                        opened_at: Some(opened_at),
+                    },
                 ..
             } => opened_at,
             _ => cursor,
         };
-        let placed = if matches!(self.tail, Tail::Group { started: false, .. }) {
+        let placed = if matches!(
+            self.tail,
+            Tail::Group {
+                step: GroupStep::NotStarted { .. },
+                ..
+            }
+        ) {
             self.placed_before.take()
         } else {
             None
@@ -1195,8 +1213,7 @@ impl EditHistory {
         self.tail = match (self.tail, &placement) {
             (Tail::Group { depth, .. }, _) => Tail::Group {
                 depth,
-                started: true,
-                opened_at: None,
+                step: GroupStep::Started,
             },
             (_, Placement::Merge(kind)) => Tail::Run(Run::after(*kind)),
             _ => Run::opening(&edit).map_or(Tail::Sealed, Tail::Run),
@@ -1227,9 +1244,13 @@ impl EditHistory {
     fn placement(&self, edit: &[TextPatch]) -> Placement {
         let last = self.undo.back().map(Step::last_edit);
         match (self.tail, last) {
-            (Tail::Group { started: true, .. }, Some(last)) => {
-                continued_join(last, edit).map_or(Placement::Append, Placement::Merge)
-            }
+            (
+                Tail::Group {
+                    step: GroupStep::Started,
+                    ..
+                },
+                Some(last),
+            ) => continued_join(last, edit).map_or(Placement::Append, Placement::Merge),
             (Tail::Run(run), Some(last)) => joins(last, edit)
                 .filter(|kind| run.accepts(*kind))
                 .map_or(Placement::NewStep, Placement::Merge),
@@ -1316,8 +1337,7 @@ impl EditHistory {
         match self.tail {
             Tail::Group { depth, .. } => Tail::Group {
                 depth,
-                started: false,
-                opened_at: None,
+                step: GroupStep::NotStarted { opened_at: None },
             },
             Tail::Sealed | Tail::Run(_) => Tail::Sealed,
         }
