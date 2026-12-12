@@ -1059,6 +1059,92 @@ fn macros_keep_the_typed_norm_but_not_the_keys_it_presses(cx: &mut TestAppContex
     assert_eq!(actual, expected);
 }
 
+/// `cases` の `(打つキー, 本文, カーソル)` をそれぞれ `text` を開いて打ち、本文とカーソル（`行:列`。1 から）と、
+/// Normal モードに戻っていることを比べる
+fn assert_after_keys(cx: &mut TestAppContext, text: &str, cases: &[(&str, &str, &str)]) {
+    let actual: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, ..)| {
+            let (view, cx) = open(cx, "a.txt", text, text_view);
+            keys(cx, keys_to_send);
+            let after = (super::text(&view, cx), place(&view, cx), mode(&view, cx));
+            (keys_to_send, after)
+        })
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(keys_to_send, text, place)| {
+            let after = (text.to_string(), place.to_string(), ModeKind::Normal);
+            (keys_to_send, after)
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// `:norm` のキーの中の `u` は、それまでのこの `:norm` の変更を戻し、カーソルを Neovim と同じ所に置く（`:2norm` の
+/// 中で戻すと、`:` を打つ前のカーソル）。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn undo_inside_norm_puts_the_cursor_like_neovim(cx: &mut TestAppContext) {
+    let text = "abc\ndefg\nhij\n";
+    assert_after_keys(
+        cx,
+        text,
+        &[
+            ("l:norm xu<enter>", text, "1:2"),
+            ("l$:norm xu<enter>", text, "1:3"),
+            ("ll:norm xxu<enter>", text, "1:3"),
+            (":norm lxhu<enter>", text, "1:1"),
+            ("lj:%norm $xu<enter>", text, "3:3"),
+            ("l:2norm $xu<enter>", text, "1:2"),
+            ("l:%norm xu<enter>u", text, "3:1"),
+        ],
+    );
+}
+
+/// `:g/pattern/norm @q` の q が Insert モードの `Ctrl-O` を含むとき。q が `Ctrl-O` のコマンドまで打ち終えるなら、
+/// 打ったキーと同じ。q が `Ctrl-O` で終わる（`Ctrl-O` のあとの `q` で記録を止めた）なら、`:norm` の残りのキーは
+/// Insert モードで入り、行のキーが終わったら Normal モードへ戻る。期待値は Neovim で確かめた
+#[gpui_kit::test]
+fn global_norm_plays_a_macro_with_insert_ctrl_o_like_neovim(cx: &mut TestAppContext) {
+    let text = "a\nb1\nc\nb2\n";
+    assert_after_keys(
+        cx,
+        text,
+        &[
+            (
+                "qqAx<c-o>0y<esc>q:g/b/norm @q<enter>",
+                "yax\nyb1x\nc\nyb2x\n",
+                "4:1",
+            ),
+            (
+                "qqAx<c-o>0y<esc>q:g/b/norm @q<enter>u",
+                "yax\nb1\nc\nb2\n",
+                "1:1",
+            ),
+            (
+                "qqAx<c-o>qy<esc>:g/b/norm @q<enter>",
+                "axy\nb1x\nc\nb2x\n",
+                "4:3",
+            ),
+            (
+                "qqAx<c-o>qy<esc>:g/b/norm @qZ<enter>",
+                "axy\nb1xZ\nc\nb2xZ\n",
+                "4:4",
+            ),
+            (
+                "qqAx<c-o>qy<esc>:g/b/norm @q<enter>u",
+                "axy\nb1\nc\nb2\n",
+                "1:3",
+            ),
+            (
+                "qqAx<c-o>qy<esc>:%norm @qZ<enter>",
+                "axyxZ\nb1xZ\ncxZ\nb2xZ\n",
+                "4:4",
+            ),
+        ],
+    );
+}
+
 #[gpui_kit::test]
 fn move_and_copy_lines_with_m_and_t(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", "a\nb\nc\n", text_view);

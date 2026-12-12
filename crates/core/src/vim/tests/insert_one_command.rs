@@ -293,3 +293,16 @@ fn ctrl_o_pressed_by_normal_does_not_wait_for_it_to_finish() {
     assert_eq!(vim.mode(), ModeKind::Normal);
     assert_eq!(vim.vim.one_command, None);
 }
+
+/// Insert モードの `Ctrl-O` のあとの `q` で記録を止めたマクロには、その `Ctrl-O` を入れない。再生すると Insert モードで
+/// 終わり、そのあと打った文字はそのまま入る。抜けたあとの `.` は、マクロの中で始めた入力から繰り返す（Neovim と同じ）
+#[test]
+fn a_macro_stopped_after_ctrl_o_leaves_the_ctrl_o_out() {
+    let mut vim = Harness::new("|a\nb1\nc");
+    vim.keys("qqAx<C-o>qy<Esc>");
+    assert_eq!(vim.marked(), "ax|y\nb1\nc");
+    vim.keys("j@q0Z<Esc>");
+    assert_eq!(vim.marked(), "axy\nb1x0|Z\nc");
+    vim.keys("j.");
+    assert_eq!(vim.marked(), "axy\nb1x0Z\ncx0|Z");
+}

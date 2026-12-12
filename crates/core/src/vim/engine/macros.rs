@@ -5,7 +5,7 @@
 //! （[`Replay`]）。キーが失敗したら（モーションが動けない・検索で見つからないなど）、そこで止める
 //! （Vim と同じ。`100@a` で、行が尽きるまで繰り返せる）。
 
-use crate::key::{Key, KeyInput, Millis};
+use crate::key::{Key, KeyInput, Millis, Modifier};
 use crate::text::TextSource;
 use crate::vim::Vim;
 use crate::vim::effect::VimEffect;
@@ -134,6 +134,14 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 {
                     steps.pop();
                 }
+                // Insert モードの `Ctrl-O` のあとの `q` で止めたなら、その `Ctrl-O` も入れない（Neovim と同じ。
+                // 入れると、再生のあとに打ったキーを `Ctrl-O` のコマンドとして読む）
+                if self.vim.one_command.is_some()
+                    && matches!(steps.last(), Some(ReplayStep::Key(input))
+                        if input.key == Key::Char('o') && input.modifier == Modifier::Control)
+                {
+                    steps.pop();
+                }
                 self.vim.memory.macros.insert(register, steps);
                 self.clear_pending();
             }
@@ -203,8 +211,12 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.label_jump = None;
         let visual = self.vim.mode.visual().is_some();
         self.out.extend(replay.coalesce(out, visual));
-        // マクロの中の変更が `.` の直前の変更（`@a` そのものは `.` で繰り返さない。Vim と同じ）
-        self.vim.memory.recording = None;
+        // マクロの中の変更が `.` の直前の変更（`@a` そのものは `.` で繰り返さない。Vim と同じ）。Insert モードで
+        // 終わった（`Ctrl-O` のあとの `q` で記録を止めたマクロ）なら、マクロの中で始めた入力の記録を続け、抜けたときに
+        // `.` の直前の変更にする（Neovim と同じ）
+        if !matches!(self.vim.mode, Mode::Insert(_) | Mode::Replace(_)) {
+            self.vim.memory.recording = None;
+        }
     }
 
     /// Visual Line の `@{a-z}` `Q`: 選んだ行ごとに、カーソルを行頭に置いて 1 回ずつ再生する（Neovim の既定の
