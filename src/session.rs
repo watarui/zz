@@ -532,8 +532,8 @@ fn clean_up_in_background(permit: store::cleanup::Permit) {
 }
 
 /// セッションを書き出す（本文が変わったタブだけ本文のファイルを書き、`session.json` を置き換える）
+/// 時間は呼ぶ側が、書くスレッドごとに名前を分けたスパンで測る（`workspace::persist`）
 pub fn persist(session: &Session) -> std::io::Result<()> {
-    let _span = crate::instrument::span("session.persist");
     match data_store() {
         Some(mut store) => store.persist(session),
         None => Ok(()),

@@ -397,3 +397,38 @@ fn toggling_the_highlight_writes_the_session(cx: &mut TestAppContext) {
     wait_for_persist(cx);
     assert_eq!(host.sessions().len(), written + 1);
 }
+
+/// 画面のスレッドで書く書き出し（終了するとき・ウインドウを閉じるとき）は、止まりの見張りが数える名前のスパンで測る。
+/// 少し待ってから裏のスレッドで書く書き出しは、場面の再生で数えない名前のスパンで測る。名前が同じだと、画面の
+/// スレッドで書く書き出しが遅くても、場面の再生で止まりに数えない
+#[gpui_kit::test]
+fn persisting_on_the_ui_thread_counts_as_a_stall_but_the_deferred_write_does_not(
+    cx: &mut TestAppContext,
+) {
+    // 試験の executor は、裏の仕事もこのスレッドで流す（画面のスレッドの印があれば、どちらのスパンも読める）
+    crate::instrument::mark_ui_thread();
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open(cx, &host, None);
+    act(cx, NewTab);
+    wait_for_persist(cx);
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.persist_now(cx)));
+    let spans: Vec<Vec<&str>> = host
+        .session_spans()
+        .into_iter()
+        .map(|running| {
+            running
+                .into_iter()
+                .filter(|name| name.starts_with("session."))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [vec!["session.persist"], vec!["session.persist_now"]]
+    );
+    let excused: Vec<bool> = spans
+        .iter()
+        .map(|running| crate::instrument::watchdog::runs_off_ui_work(running))
+        .collect();
+    assert_eq!(excused, [true, false]);
+}

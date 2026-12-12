@@ -87,15 +87,14 @@ pub fn start_for_scene(cx: &mut App) -> Heartbeat {
 
 /// 製品では裏のスレッドで流すスパン（変わったあとに間を置いて書く、セッションの書き出し）。場面の再生では、これが
 /// 走っている間を止まりに数えない。製品で画面のスレッドに移したら、ここから外す。
-/// ただし同じ名前のスパンは、終了するとき・ウインドウを閉じるとき・最後のタブを閉じたとき（`Workspace::persist_now`）
-/// には、製品でも画面のスレッドで流れる。名前では見分けられないので、その書き出しが遅くても止まりに数えない
-/// （見逃す）。見分けるには、書き出す側でスパンの名前を分ける
+/// 終了するとき・ウインドウを閉じるときに画面のスレッドで書くセッションの書き出しは、別の名前
+/// （`session.persist_now`）で測るので、ここに入れず、遅ければ止まりに数える
 #[cfg(any(test, feature = "scene-player"))]
 const OFF_UI_SPANS: [&str; 1] = ["session.persist"];
 
 /// 走っている途中のスパンに、製品では裏のスレッドで流すものがあるか
 #[cfg(any(test, feature = "scene-player"))]
-fn runs_off_ui_work(running: &[&str]) -> bool {
+pub(crate) fn runs_off_ui_work(running: &[&str]) -> bool {
     running.iter().any(|name| OFF_UI_SPANS.contains(name))
 }
 
@@ -489,6 +488,7 @@ mod tests {
         assert!(runs_off_ui_work(&["session.persist"]));
         assert!(runs_off_ui_work(&["frame", "session.persist"]));
         assert!(!runs_off_ui_work(&["vim.key", "session.restore"]));
+        assert!(!runs_off_ui_work(&["session.persist_now"]));
         assert!(!runs_off_ui_work(&[]));
     }
 

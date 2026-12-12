@@ -58,7 +58,9 @@ impl Workspace {
             };
             let failure = cx
                 .background_executor()
-                .spawn(async move { writer.write(ticket, host.as_ref(), &session) })
+                .spawn(async move {
+                    writer.write(ticket, host.as_ref(), &session, WrittenOn::Background)
+                })
                 .await;
             if let Some(message) = failure {
                 let _ = this.update(cx, |this, cx| {
@@ -76,9 +78,12 @@ impl Workspace {
             return;
         }
         let ticket = self.session_persister.ticket();
-        let _ = self
-            .session_persister
-            .write(ticket, self.host.as_ref(), &self.session(cx));
+        let _ = self.session_persister.write(
+            ticket,
+            self.host.as_ref(),
+            &self.session(cx),
+            WrittenOn::UiThread,
+        );
     }
 
     /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブと新しいファイルのタブのファイルは
@@ -133,6 +138,26 @@ struct WriterState {
     health: Health,
 }
 
+/// 書き出しをどのスレッドで書くか。書くときのスパンの名前を分ける。場面の再生では、止まりの見張りが
+/// 裏のスレッドの書き出しの間を止まりに数えない（`watchdog::OFF_UI_SPANS`）ので、同じ名前だと、画面のスレッドの
+/// 書き出しが遅くても数えなくなる
+#[derive(Clone, Copy)]
+pub(super) enum WrittenOn {
+    /// 変わってから少し待って、裏のスレッドで書く（`session.persist`）
+    Background,
+    /// 終了するとき・ウインドウを閉じるときに、画面のスレッドですぐ書く（`session.persist_now`）
+    UiThread,
+}
+
+impl WrittenOn {
+    fn span_name(self) -> &'static str {
+        match self {
+            Self::Background => "session.persist",
+            Self::UiThread => "session.persist_now",
+        }
+    }
+}
+
 /// 書き出しがうまくいっているか
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Health {
@@ -150,7 +175,13 @@ impl SessionPersister {
 
     /// `ticket` を取ったときの中身を書き出す。もっと新しい中身をもう書いていれば何もしない。
     /// 返すのは、利用者に知らせること（書けなかった最初の 1 度だけ）
-    pub(super) fn write(&self, ticket: u64, host: &dyn Host, session: &Session) -> Option<Message> {
+    pub(super) fn write(
+        &self,
+        ticket: u64,
+        host: &dyn Host,
+        session: &Session,
+        on: WrittenOn,
+    ) -> Option<Message> {
         let mut state = self
             .state
             .lock()
@@ -163,7 +194,11 @@ impl SessionPersister {
             return None;
         }
         state.last = ticket;
-        match host.persist_session(session) {
+        let written = {
+            let _span = crate::instrument::span(on.span_name());
+            host.persist_session(session)
+        };
+        match written {
             Ok(()) => {
                 state.health = Health::Writing;
                 None
@@ -451,8 +486,14 @@ mod tests {
             tabs: vec![untitled(n, "", 0)],
             selected: None,
         };
-        assert_eq!(writer.write(newer, &host, &session(2)), None);
-        assert_eq!(writer.write(older, &host, &session(1)), None);
+        assert_eq!(
+            writer.write(newer, &host, &session(2), WrittenOn::UiThread),
+            None
+        );
+        assert_eq!(
+            writer.write(older, &host, &session(1), WrittenOn::Background),
+            None
+        );
         let written: Vec<_> = host.sessions().into_iter().map(|s| s.tabs).collect();
         assert_eq!(written, [vec![2]]);
     }
