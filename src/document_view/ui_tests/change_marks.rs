@@ -308,6 +308,56 @@ fn unsaved_changes_are_compared_with_the_text_on_disk(cx: &mut TestAppContext) {
     assert_eq!(ranges(&view, cx), [2..2], "ディスクの b を消した境目");
 }
 
+/// 判別すると EUC-JP の「あい」になるバイト列（1 行）。文字コードを Shift_JIS にすると、半角カナ 4 文字になる
+const EUC_OR_SJIS: [u8; 5] = [0xA4, 0xA2, 0xA4, 0xA4, b'\n'];
+
+/// 文字コードを Shift_JIS に指定して開き直す
+fn reopen_as_shift_jis(view: &Entity<DocumentView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_op(
+                super::super::FileOp::Reopen(zz_core::encoding::TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(text(view, cx), "､｢､､\n");
+}
+
+/// 文字コードを指定して開き直したタブは、HEAD の中身もタブの文字コードで読む（判別し直すと別の文字コードに読み
+/// 違えて、変えていない行に印が出る）
+#[gpui_kit::test]
+fn head_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_bytes("/w/a.txt", &EUC_OR_SJIS)
+            .with_git_status("/w/a.txt", in_head())
+            .with_git_head("/w/a.txt", &EUC_OR_SJIS),
+    );
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "あい\n", "判別では EUC-JP");
+    reopen_as_shift_jis(&view, cx);
+    set_change_marks(&view, false, cx);
+    set_change_marks(&view, true, cx);
+    assert_eq!(ranges(&view, cx), NO_MARKS);
+}
+
+/// 文字コードを指定して開き直したタブに保存していない変更があれば、ディスクの保存済みの中身もタブの文字コードで読む
+#[gpui_kit::test]
+fn the_saved_text_is_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default().with_bytes("/w/a.txt", &EUC_OR_SJIS));
+    let (view, cx) = open_in(cx, &host, "/w/a.txt", |_| {});
+    cx.run_until_parked();
+    reopen_as_shift_jis(&view, cx);
+    keys(cx, "ox<escape>");
+    set_change_marks(&view, false, cx);
+    set_change_marks(&view, true, cx);
+    assert_eq!(ranges(&view, cx), [13..15], "足した x の行だけ");
+}
+
 /// HEAD と比べているなら、保存しても印は残る（HEAD の中身は変わらない）
 #[gpui_kit::test]
 fn saving_a_file_in_head_keeps_the_marks(cx: &mut TestAppContext) {

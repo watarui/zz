@@ -47,6 +47,19 @@ pub trait Host: Send + Sync {
     /// 文字コードを指定して読み直す（判別を間違えたとき）
     fn load_file_as(&self, path: &Path, encoding: TextEncoding) -> Result<DecodedFile, LoadError>;
 
+    /// タブと同じファイルの別の版（保存されているもの）を、タブの文字コード `encoding` で読む。その文字コードとして
+    /// 読めなければ、判別して読む（[`zz_core::encoding::decode_like`] と同じ決まり。読み直すのはそのときだけ）
+    fn load_file_like(
+        &self,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> Result<DecodedFile, LoadError> {
+        match self.load_file_as(path, encoding) {
+            Err(LoadError::NotEncoding(_)) => self.load_file(path).map(|(_, file)| file),
+            read => read,
+        }
+    }
+
     /// ファイルのディスクの印（更新時刻と大きさと inode。シンボリックリンクはリンク先のもの）。ない・調べられなければ
     /// `None`。読む前と書いたあとに取り、保存の前の今の印と比べて、ほかで書き換えられたかを見る
     fn disk_stamp(&self, path: &Path) -> Option<DiskStamp>;

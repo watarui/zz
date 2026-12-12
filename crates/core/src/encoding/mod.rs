@@ -7,8 +7,8 @@ pub mod permissions;
 pub mod text_encoding;
 
 pub use codec::{
-    DecodeError, DecodedFile, EncodeError, EncodedChar, decode, decode_as, encode, encode_char,
-    encode_with,
+    DecodeError, DecodedFile, EncodeError, EncodedChar, decode, decode_as, decode_like, encode,
+    encode_char, encode_with,
 };
 pub use line_ending::{
     BreakKind, DefaultLineEndings, DetectedLineEndings, LineEnding, OriginalLineEndings,

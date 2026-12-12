@@ -470,6 +470,9 @@ impl ChangeMarksView {
             (BaseSource::Saved, Some(path)) => BaseReading::Disk(path.to_path_buf()),
         };
         let host = self.host.clone();
+        // 比べる相手は同じファイルの別の版なので、タブの文字コードで読む（読めなければ判別する。文字コードを指定して
+        // 開き直したタブで、判別し直して読み違えないため）
+        let encoding = document.encoding();
         self.reading = Some(cx.spawn(async move |view, cx| {
             let background = cx.background_executor().clone();
             let read = match reading {
@@ -478,7 +481,7 @@ impl ChangeMarksView {
                     Ok(bytes) => {
                         background
                             .spawn(async move {
-                                zz_core::encoding::decode(&bytes)
+                                zz_core::encoding::decode_like(&bytes, encoding)
                                     .map(|file| Arc::<str>::from(file.text.into_inner()))
                                     .map_err(|_| Unreadable::Encoding)
                             })
@@ -492,8 +495,8 @@ impl ChangeMarksView {
                 BaseReading::Disk(path) => {
                     background
                         .spawn(async move {
-                            host.load_file(&path)
-                                .map(|(_, file)| Arc::<str>::from(file.text.into_inner()))
+                            host.load_file_like(&path, encoding)
+                                .map(|file| Arc::<str>::from(file.text.into_inner()))
                                 .map_err(Unreadable::from)
                         })
                         .await

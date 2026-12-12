@@ -201,6 +201,38 @@ fn head_contents_are_decoded_like_a_file(cx: &mut TestAppContext) {
     assert_eq!(old, side("a.txt (HEAD)", "日本語のテキスト\n二行目\n"));
 }
 
+/// 文字コードを指定して開き直したタブを HEAD と比べるときは、HEAD の中身もタブの文字コードで読む（判別し直すと
+/// 別の文字コードに読み違える）
+#[gpui_kit::test]
+fn head_contents_are_read_in_the_encoding_the_tab_was_reopened_with(cx: &mut TestAppContext) {
+    // EUC-JP の「あい」と判別されるが、Shift_JIS の半角カナ「､｢､､」でもある
+    let bytes = [0xA4, 0xA2, 0xA4, 0xA4, b'\n'];
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_bytes("/w/a.txt", &bytes)
+            .with_git_head("/w/a.txt", &bytes),
+    );
+    let (workspace, cx) = open(cx, &host, None);
+    open_path(&workspace, cx, "/w/a.txt");
+    let view = workspace
+        .read_with(cx, |workspace, _| workspace.selected_document().cloned())
+        .expect("a document tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.file_op(
+                crate::document_view::FileOp::Reopen(TextEncoding::ShiftJis),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    act(cx, CompareWithHead);
+    let (old, new) = compared(&workspace, cx).expect("the diff tab is selected");
+    assert_eq!(new, side("a.txt", "､｢､､\n"));
+    assert_eq!(old, side("a.txt (HEAD)", "､｢､､\n"));
+}
+
 /// 文字コードが分からない HEAD は、理由を知らせてタブを開かない
 #[gpui_kit::test]
 fn head_contents_in_an_unknown_encoding_are_reported(cx: &mut TestAppContext) {

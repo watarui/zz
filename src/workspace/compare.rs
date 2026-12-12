@@ -21,7 +21,7 @@ use gpui_kit::{App, AppContext as _, Context, Div, Entity, WeakEntity, Window};
 use zz_core::app::diff::{self, Granularity};
 use zz_core::app::document::{DocumentNotice, FileWork};
 use zz_core::app::tabs::{TabId, TabsEvent};
-use zz_core::encoding::LineEnding;
+use zz_core::encoding::{LineEnding, TextEncoding};
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::sheet::Delimiter;
@@ -97,6 +97,7 @@ impl Workspace {
                     delimiter: None,
                     sensitive: false,
                     tab: None,
+                    encoding: None,
                 })
                 .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
@@ -185,14 +186,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let head = self.host.git_head_contents(&path);
+        // 同じファイルの別の版なので、タブの文字コードで読む（読めなければ判別する）
+        let encoding = new.encoding;
         cx.spawn_in(window, async move |this, cx| {
             let decoded = match head.await {
                 // 判別と、比べるテキストへの写しは中身の長さに比例するので、画面のスレッドでしない
                 Ok(bytes) => cx
                     .background_executor()
                     .spawn(async move {
-                        zz_core::encoding::decode(&bytes)
-                            .map(|document| Arc::<str>::from(document.text.into_inner()))
+                        match encoding {
+                            Some(encoding) => zz_core::encoding::decode_like(&bytes, encoding),
+                            None => zz_core::encoding::decode(&bytes),
+                        }
+                        .map(|document| Arc::<str>::from(document.text.into_inner()))
                     })
                     .await
                     .map_err(|_| t("Unknown encoding").to_string()),
@@ -204,6 +210,7 @@ impl Workspace {
                     delimiter: new.delimiter,
                     sensitive: new.sensitive,
                     tab: None,
+                    encoding: None,
                     side: diff::DiffInput {
                         title: tf!("{} (HEAD)", file_name(&path)),
                         text,
@@ -245,9 +252,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let host = self.host.clone();
+        // タブと同じファイルの別の版なら、タブの文字コードで読む（読めなければ判別する）
+        let encoding = match reading {
+            Reading::LikeTheTab => new.encoding,
+            Reading::ByItself => None,
+        };
         let read = cx
             .background_executor()
-            .spawn(async move { read_side(host.as_ref(), &path, title) });
+            .spawn(async move { read_side(host.as_ref(), &path, title, encoding) });
         // タブと同じファイルの別の版なら保存されているもの、ほかは選んだファイル
         let with = match reading {
             Reading::LikeTheTab => Compare::Saved,
@@ -282,8 +294,8 @@ impl Workspace {
             }
             names => names,
         };
-        let old = read_side(self.host.as_ref(), old, old_title)?;
-        let new = read_side(self.host.as_ref(), new, new_title)?;
+        let old = read_side(self.host.as_ref(), old, old_title, None)?;
+        let new = read_side(self.host.as_ref(), new, new_title, None)?;
         self.open_diff(old, new, Compare::File, None, window, cx);
         Ok(())
     }
@@ -389,6 +401,8 @@ pub(super) struct Compared {
     sensitive: bool,
     /// タブの今の中身なら、そのタブ（差分を開くときに、今も機微かを見直す: [`Self::is_sensitive`]）
     tab: Option<WeakEntity<DocumentView>>,
+    /// タブの今の中身なら、そのタブの文字コード（同じファイルの別の版を、この文字コードで読む）
+    encoding: Option<TextEncoding>,
 }
 
 /// 読んだファイルの区切り文字の決め方
@@ -400,23 +414,33 @@ enum Reading {
     ByItself,
 }
 
-/// ファイルを読んで、比べる片側にする（区切り文字はパスと中身から決める）。読めなければ理由。
+/// ファイルを読んで、比べる片側にする（区切り文字はパスと中身から決める）。読めなければ理由。`encoding` があれば
+/// その文字コードで読み、読めなければ判別する（タブと同じファイルの別の版）。なければ判別する。
 /// 読むのも判別もファイルの長さに比例するので、どのスレッドで呼んでもよい
-fn read_side(host: &dyn Host, path: &Path, title: String) -> Result<Compared, Message> {
-    host.load_file(path)
-        .map(|(_, loaded)| {
-            let language = crate::languages::detect(path, &loaded.text);
-            Compared {
-                delimiter: language.delimiter(),
-                sensitive: language.is_sensitive(),
-                tab: None,
-                side: diff::DiffInput {
-                    title,
-                    text: loaded.text.into_inner().into(),
-                },
-            }
-        })
-        .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
+fn read_side(
+    host: &dyn Host,
+    path: &Path,
+    title: String,
+    encoding: Option<TextEncoding>,
+) -> Result<Compared, Message> {
+    match encoding {
+        Some(encoding) => host.load_file_like(path, encoding),
+        None => host.load_file(path).map(|(_, loaded)| loaded),
+    }
+    .map(|loaded| {
+        let language = crate::languages::detect(path, &loaded.text);
+        Compared {
+            delimiter: language.delimiter(),
+            sensitive: language.is_sensitive(),
+            tab: None,
+            encoding: None,
+            side: diff::DiffInput {
+                title,
+                text: loaded.text.into_inner().into(),
+            },
+        }
+    })
+    .map_err(|error| message!("Cannot read {}: {}", path.display(), error))
 }
 
 impl Compared {
@@ -446,14 +470,16 @@ impl Compared {
 /// タブの今の中身（保存前の変更も含む）。区切り文字は、タブの今の言語のもの
 fn side_of(entity: &Entity<DocumentView>, cx: &App) -> Compared {
     let view = entity.read(cx);
+    let snapshot = view.session_parts(cx).0;
     Compared {
         side: diff::DiffInput {
             title: view.title(cx),
             text: view.text(cx),
         },
-        delimiter: view.session_parts(cx).0.language.delimiter(),
+        delimiter: snapshot.language.delimiter(),
         sensitive: view.is_sensitive(),
         tab: Some(entity.downgrade()),
+        encoding: Some(snapshot.encoding),
     }
 }
 

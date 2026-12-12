@@ -115,6 +115,17 @@ pub fn decode_as<'a>(
     decode_with(bytes.into(), encoding)
 }
 
+/// 同じファイルの別の版（保存されているもの・最後のコミットのもの）を、タブの文字コード `encoding` で読む。その
+/// 文字コードとして読めなければ、判別して読む（[`decode`]）。比べる相手を判別し直すと、文字コードを指定して開き
+/// 直したタブで別の文字コードに読み違え、変えていない行まで違って見えるため。
+///
+/// # Errors
+///
+/// `encoding` として読めず、判別しても読めなければ [`decode`] と同じ
+pub fn decode_like(bytes: &[u8], encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
+    decode_as(bytes, encoding).or_else(|_| decode(bytes))
+}
+
 /// [`decode_as`] の本体（[`decode`] が BOM で文字コードを決めたときにも使う）
 fn decode_with(bytes: Cow<'_, [u8]>, encoding: TextEncoding) -> Result<DecodedFile, DecodeError> {
     let utf8_bom = bytes.starts_with(TextEncoding::Utf8Bom.byte_order_mark());
@@ -785,6 +796,29 @@ mod tests {
         assert_eq!(
             decode_as(b"A", TextEncoding::Utf8Bom),
             Ok(doc("A", TextEncoding::Utf8, LineEnding::Lf))
+        );
+    }
+
+    /// 同じファイルの別の版は、タブの文字コードで読めればそれで読み、読めなければ判別する
+    #[test]
+    fn another_version_is_read_like_the_tab() {
+        // EUC-JP の「あい」と判別されるが、Shift_JIS の半角カナ「､｢､､」でもある
+        let bytes = [0xA4, 0xA2, 0xA4, 0xA4];
+        assert_eq!(decode(&bytes[..]).unwrap().encoding, TextEncoding::EucJp);
+        let read = decode_like(&bytes, TextEncoding::ShiftJis).unwrap();
+        assert_eq!(
+            (read.text.as_str(), read.encoding),
+            ("､｢､､", TextEncoding::ShiftJis)
+        );
+        // UTF-8 としては読めないので判別する
+        let read = decode_like(&bytes, TextEncoding::Utf8).unwrap();
+        assert_eq!(
+            (read.text.as_str(), read.encoding),
+            ("あい", TextEncoding::EucJp)
+        );
+        assert_eq!(
+            decode_like(&[0x41, 0xFF, 0xFF, 0x41], TextEncoding::Utf8),
+            Err(DecodeError::UnknownEncoding)
         );
     }
 
