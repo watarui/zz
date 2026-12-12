@@ -30,7 +30,8 @@ fn visible(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Range<usi
         .read_with(cx, |view, cx| {
             viewport(view.editor.read(cx), false).visible_lines
         })
-        .expect("the editor has been laid out");
+        .expect("the editor has been laid out")
+        .lines();
     *lines.start()..*lines.end() + 1
 }
 

@@ -15,7 +15,7 @@ use crate::key::{Key, Modifier};
 use crate::text::TextSource;
 use crate::vim::keymap::{self, Lead, Place};
 use crate::vim::state::Mode;
-use crate::vim::{Event, Label, ModeKind, Settings, Waiting};
+use crate::vim::{Event, Label, ModeKind, Settings, VisibleLines, Waiting};
 
 /// 全部が見えている画面で始める
 fn on_screen(marked: &str) -> Harness {
@@ -26,7 +26,7 @@ fn on_screen(marked: &str) -> Harness {
 
 fn show_everything(harness: &mut Harness) {
     let last = harness.text.line_count() - 1;
-    harness.viewport.visible_lines = Some(0..=last);
+    harness.viewport.visible_lines = Some(VisibleLines::uniform(0..=last));
     harness.viewport.visible_text = Some(vec![0..harness.text.len()]);
 }
 

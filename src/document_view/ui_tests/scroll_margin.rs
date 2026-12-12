@@ -10,6 +10,7 @@
 //! 下までスクロールさせる所）を使って空ける。検索バーを閉じて本文が高くなったら、その空きのうち
 //! カーソルの下の 3 段より余分な所を詰める（カーソルが動かなくても）。
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::base::input::{Redo, Undo};
@@ -194,6 +195,111 @@ fn h_m_and_l_move_inside_the_margin_without_scrolling(cx: &mut TestAppContext) {
             _ => assert!(now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN),
         }
     }
+}
+
+/// `l1`〜`l200` の行のうち、`long`（0 始まりの行）だけを、画面より長く折り返す行にしたもの（最後に改行）
+fn with_long_line(long: usize) -> String {
+    (0..200)
+        .map(|line| {
+            if line == long {
+                format!("{}\n", "word ".repeat(3000))
+            } else {
+                format!("l{}\n", line + 1)
+            }
+        })
+        .collect()
+}
+
+/// `line` 行目（0 始まり）の段
+fn rows_of(view: &Entity<DocumentView>, cx: &mut VisualTestContext, line: usize) -> Range<usize> {
+    view.read_with(cx, |view, cx| {
+        let map = view.editor.read(cx).display_map();
+        map.buffer_line_to_display_row_range(line)
+            .expect("the line is shown")
+    })
+}
+
+/// 一番上を `row` の段の頭にそろえる（ホイールで動かしたのと同じく、zz は余白を空けない）
+fn scroll_to_row(view: &Entity<DocumentView>, cx: &mut VisualTestContext, row: usize) {
+    cx.update(|_, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            let line_height = f64::from(f32::from(state.line_height().expect("laid out")));
+            #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
+            let y = -(row as f64) * line_height;
+            state.set_scroll_y_f64(y, cx);
+        });
+    });
+}
+
+/// `keys` を順に押す。押すたびに、表示が `start` から動かず、カーソルの上下に `SCROLL_MARGIN` 段が空いていること
+fn press_without_scrolling(
+    view: &Entity<DocumentView>,
+    cx: &mut VisualTestContext,
+    start: Room,
+    keys_to_press: &[&str],
+) {
+    for key in keys_to_press {
+        keys(cx, key);
+        let now = room(view, cx);
+        assert_eq!(now.top, start.top, "{key}: {now:?}\n{}", summary(view, cx));
+        assert!(
+            now.above >= SCROLL_MARGIN && now.below >= SCROLL_MARGIN,
+            "{key}: {now:?}"
+        );
+    }
+}
+
+/// 画面の下の端に、折り返した長い行が途中まで見えていても、`H` `L` はスクロールしない。余白はエディタと同じく
+/// 段で数え、長い行の頭の段の上下に余白が空くなら、その行へ動く（行で数えると、上の短い行へ動いて、エディタが
+/// 上の余白を空けるためにスクロールしていた）
+#[gpui_kit::test]
+fn h_and_l_do_not_scroll_with_a_long_line_cut_at_the_bottom(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &with_long_line(53));
+    keys(cx, "53G");
+    // 短い 50〜52 行目（0 始まり）の下に、長い 53 行目が下の端の外まで続く
+    scroll_to_row(&view, cx, 50);
+    let start = room(&view, cx);
+    let long = rows_of(&view, cx, 53);
+    assert!(
+        long.end > start.top + start.above + start.below + 1,
+        "長い行が下の端で切れていない: {long:?} {start:?}"
+    );
+    press_without_scrolling(&view, cx, start, &["H", "L", "H"]);
+}
+
+/// 画面の上の端に、折り返した長い行の終わりの段だけが見えていても、`H` `L` はスクロールしない（行で数えると、
+/// 下の短い行の数が足りず、下の余白の欠ける行へ動いていた）
+#[gpui_kit::test]
+fn h_and_l_do_not_scroll_with_a_long_line_cut_at_the_top(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_untitled(cx, &host, &with_long_line(50));
+    let screen = room(&view, cx);
+    let screen = screen.above + screen.below + 1;
+    let long = rows_of(&view, cx, 50);
+    keys(cx, "55G");
+    // 長い 50 行目（0 始まり）の終わりの段と、そのあとの短い 4 行が見える。カーソルは 4 行目
+    scroll_to_row(&view, cx, long.end + 4 - screen);
+    let start = room(&view, cx);
+    assert_eq!(start.below, 0, "短い 4 行目が下の端にない: {start:?}");
+    press_without_scrolling(&view, cx, start, &["H", "L", "H"]);
+}
+
+/// 折り返した長い 1 行目の途中から見えているとき（下から `k` で戻ってきた所など）、`H` は 1 行目の頭へ戻って
+/// スクロールせず、頭の見えている 2 行目に止まる
+#[gpui_kit::test]
+fn h_does_not_scroll_back_to_the_head_of_a_long_first_line(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let content = format!("{}\n{}", "word ".repeat(300), numbered(100));
+    let (view, cx) = open_untitled(cx, &host, &content);
+    let first = rows_of(&view, cx, 0);
+    assert!(first.len() > 2, "1 行目が折り返していない: {first:?}");
+    keys(cx, "21G");
+    scroll_to_row(&view, cx, 2);
+    let start = room(&view, cx);
+    press_without_scrolling(&view, cx, start, &["H"]);
+    assert_eq!(room(&view, cx).row, first.end, "2 行目の頭にない");
 }
 
 /// Visual モードでは、`j` `k` で動かす選択の端（カーソルを描く所）の上下に空ける。選択の起点が画面の外へ

@@ -23,7 +23,7 @@ use zz_core::transform::typing::{Fixup, after_indent_backspace, after_line_break
 use zz_core::user_text::UserText;
 use zz_core::vim::{
     CommandLineKind, Event, ModeKind, Notice, Reaction, ScreenRow, ScreenRows, SelectionHead,
-    Settings, View, Viewport, Vim, VimEffect, VimOption, VimUse, Wrap,
+    Settings, View, Viewport, Vim, VimEffect, VimOption, VimUse, VisibleLines, Wrap,
 };
 
 use super::command_line::ExUi;
@@ -146,7 +146,8 @@ pub(super) fn vim_settings(config: &AppConfig, document: &Document) -> Settings 
 /// Vim には、全部見えている段（上下の端で欠けた段を除く。[`Screen::full_rows`]）の行だけを渡す（`H` `L` や
 /// `Ctrl-Y` が欠けた行へカーソルを置くと、[`DocumentView::reveal_cursor`] が見える所へスクロールし直す）。
 /// 余白（`scroll_margin`）は、キーで動いたあとに空ける段の数と同じ。折り返した行は、端の段が見えていれば
-/// 見えている行に数える。
+/// 見えている行に数え、行ごとに全部見えている段の数と、一番上の行の頭が隠れているかも渡す（`H` `M` `L` は、
+/// [`DocumentView::reveal_cursor`] と同じく余白を段で数える: [`visible_lines`]）。
 ///
 /// `with_text` なら、2 文字で跳ぶ（`gs`）の候補を探す所（[`Viewport::visible_text`]）も求める。全部見えている段の、
 /// 段ごとの見えている文字（折り返さない長い行を横にスクロールしていれば、見えている所だけ）。段ごとに位置を
@@ -162,18 +163,40 @@ pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
     let full = screen.full_rows();
     let first = full.start.min(last_row);
     let last = full.end.saturating_sub(1).clamp(first, last_row);
-    let lines = map.display_row_to_buffer_line(first)..=map.display_row_to_buffer_line(last);
+    let lines = visible_lines(state, first..last + 1);
     let visible_text = if with_text {
         visible_text(state, first..last + 1)
     } else {
         None
     };
     Viewport {
-        page_lines: lines.clone().count(),
-        visible_lines: Some(lines),
+        page_lines: lines.as_ref().map_or(1, |lines| lines.lines().count()),
+        visible_lines: lines,
         scroll_margin: super::editor::scroll_margin(screen.rows()),
         visible_text,
     }
+}
+
+/// 全部見えている段 `rows` の行と、行ごとの段の数（差分の空きの段は、その段を置いた行に数える）。一番上の段の
+/// 1 つ上の段（上の端で欠けた段か、隠れた段）が同じ行なら、その行の頭は見えていない
+fn visible_lines(state: &EditorState, rows: Range<usize>) -> Option<VisibleLines> {
+    let map = state.display_map();
+    let first = map.display_row_to_buffer_line(rows.start);
+    let last = map
+        .display_row_to_buffer_line(rows.end.saturating_sub(1))
+        .max(first);
+    let mut counts = vec![0; last - first + 1];
+    for row in rows.clone() {
+        let line = map.display_row_to_buffer_line(row);
+        if let Some(count) = line.checked_sub(first).and_then(|at| counts.get_mut(at)) {
+            *count += 1;
+        }
+    }
+    let head_hidden = rows
+        .start
+        .checked_sub(1)
+        .is_some_and(|above| map.display_row_to_buffer_line(above) == first);
+    VisibleLines::new(first, counts, head_hidden)
 }
 
 /// 2 文字で跳ぶの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に

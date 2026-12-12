@@ -143,7 +143,7 @@ mod motion {
             .collect::<Vec<_>>()
             .join("\n");
         let mut vim = Harness::new(&format!("|{text}"));
-        vim.viewport.visible_lines = Some(10..=29);
+        vim.viewport.visible_lines = Some(crate::vim::VisibleLines::uniform(10..=29));
         vim.keys("L");
         assert_eq!(
             position(&vim),

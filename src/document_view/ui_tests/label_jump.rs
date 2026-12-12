@@ -239,7 +239,8 @@ fn only_what_is_visible_gets_targets(cx: &mut TestAppContext) {
         .read_with(cx, |view, cx| {
             viewport(view.editor.read(cx), false).visible_lines
         })
-        .expect("the editor has been laid out");
+        .expect("the editor has been laid out")
+        .lines();
     // 1 行に 1 つ（「ab」の「a」）。見えている行の数だけ
     assert_eq!(found.len(), lines.clone().count());
     for (start, _) in &found {
@@ -259,7 +260,9 @@ fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext
     keys(cx, "45000|");
     cx.update(TestWindowExt::render_frame);
     let lines = view.read_with(cx, |view, cx| {
-        viewport(view.editor.read(cx), false).visible_lines
+        viewport(view.editor.read(cx), false)
+            .visible_lines
+            .map(|visible| visible.lines())
     });
     assert_eq!(lines, Some(0..=0));
     keys(cx, "gsa");

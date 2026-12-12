@@ -47,7 +47,7 @@ pub use guide::{
 };
 pub use headless::{GraphemeWrap, Handled, HeadlessEditor, Pressed, Taken};
 pub use highlight::SearchHighlight;
-pub use input::{Event, SelectionHead, View, Viewport};
+pub use input::{Event, SelectionHead, View, Viewport, VisibleLines};
 pub use input::{ScreenRow, ScreenRows, Wrap};
 pub use jumplist::KeptJumps;
 pub use keymap::Place;

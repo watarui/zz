@@ -4,7 +4,7 @@
 use super::Harness;
 use crate::vim::ModeKind;
 use crate::vim::effect::{ScreenPosition, TabRequest, VimEffect};
-use crate::vim::input::Viewport;
+use crate::vim::input::{Viewport, VisibleLines};
 
 /// `l1`〜`l100` の 100 行。カーソルは `line` 行目（0 始まり）の先頭、見えているのは `top` 行目からの 22 行
 fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {
@@ -17,7 +17,7 @@ fn hundred_lines(line: usize, top: usize, margin: usize) -> Harness {
     text.insert(at, '|');
     let mut vim = Harness::new(&text);
     vim.viewport = Viewport {
-        visible_lines: Some(top..=top + 21),
+        visible_lines: Some(VisibleLines::uniform(top..=top + 21)),
         page_lines: 22,
         scroll_margin: margin,
         visible_text: None,
@@ -322,7 +322,7 @@ fn h_m_and_l_keep_the_scroll_margin() {
 fn ctrl_e_keeps_the_column() {
     let mut vim = Harness::new("abc|def\nx\nabcdef\nabcdef");
     vim.viewport = Viewport {
-        visible_lines: Some(0..=1),
+        visible_lines: Some(VisibleLines::uniform(0..=1)),
         page_lines: 2,
         scroll_margin: 0,
         visible_text: None,

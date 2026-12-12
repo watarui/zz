@@ -35,8 +35,8 @@ pub enum Event<'a> {
 /// 画面に見えている範囲
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewport {
-    /// 見えている行（0 始まり、両端を含む）。`H` `M` `L` で使う。分からなければ `None`
-    pub visible_lines: Option<RangeInclusive<usize>>,
+    /// 見えている行と、行ごとの段の数。`H` `M` `L` で使う。分からなければ `None`
+    pub visible_lines: Option<VisibleLines>,
     /// 1 画面の行数（`Ctrl-D` `Ctrl-F` で使う）
     pub page_lines: usize,
     /// エディタがカーソルの上下に残す行数（Vim の 'scrolloff'）。`Ctrl-E` `Ctrl-Y` `H` `M` `L` でカーソルを
@@ -56,6 +56,61 @@ impl Default for Viewport {
             scroll_margin: 0,
             visible_text: None,
         }
+    }
+}
+
+/// 見えている行と、行ごとに画面に全部見えている段（折り返したあとの画面の行）の数（[`Viewport::visible_lines`]）。
+///
+/// エディタはカーソルの上下の余白を段で数えるので、`H` `M` `L` も段で数える（行で数えると、折り返した長い行が
+/// 見えているとき、エディタが余白を空けるためにスクロールし直す）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleLines {
+    /// 一番上の行（0 始まり）
+    first: usize,
+    /// 行ごとの、全部見えている段の数（`first` 行から順に。空にしない）
+    rows: Vec<usize>,
+    /// 一番上の行の頭（1 段目）が、上の端より上に隠れているか（折り返した長い行の途中から見えている）
+    head_hidden: bool,
+}
+
+impl VisibleLines {
+    /// `first` 行から、行ごとに全部見えている段が `rows` の数ずつ並ぶ（`head_hidden` は一番上の行の頭が隠れて
+    /// いるか）。段の数がなければ `None`
+    #[must_use]
+    pub fn new(first: usize, rows: Vec<usize>, head_hidden: bool) -> Option<Self> {
+        (!rows.is_empty()).then_some(Self {
+            first,
+            rows,
+            head_hidden,
+        })
+    }
+
+    /// どの行も 1 段で、一番上の行の頭が見えている `lines`（逆さなら頭の 1 行）
+    #[cfg(test)]
+    pub(crate) fn uniform(lines: RangeInclusive<usize>) -> Self {
+        Self {
+            first: *lines.start(),
+            rows: vec![1; lines.count().max(1)],
+            head_hidden: false,
+        }
+    }
+
+    /// 見えている行（両端を含む）
+    #[must_use]
+    pub fn lines(&self) -> RangeInclusive<usize> {
+        self.first..=self.first + self.rows.len().saturating_sub(1)
+    }
+
+    /// 行ごとの、全部見えている段の数（一番上の行から順に）
+    #[must_use]
+    pub fn rows(&self) -> &[usize] {
+        &self.rows
+    }
+
+    /// 一番上の行の頭が、上の端より上に隠れているか
+    #[must_use]
+    pub fn head_hidden(&self) -> bool {
+        self.head_hidden
     }
 }
 
