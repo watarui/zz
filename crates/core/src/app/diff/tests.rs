@@ -918,6 +918,22 @@ fn a_pair_with_an_unclosed_quote_falls_back_to_characters() {
     );
 }
 
+/// セルの中の改行の続きの行（クォートを閉じる行）は、前の行を見ずにその 1 行だけでセルに分ける。1 行だけで読んで
+/// クォートが開いたままにならなければ、セルの中身の続きもセルに分けて比べる（`b,x",d` を `b` `x"` `d` に分けて、
+/// `x"` だけを変わった所にする。表としては `"a↵b,x"` が 1 つのセル）。変わった所は、変わったセルの中に収まる
+#[test]
+fn a_continuation_line_is_split_into_cells_by_itself() {
+    assert_eq!(
+        changed_parts("1,\"a\nb,c\",d\n", "1,\"a\nb,x\",d\n", CSV),
+        parts(&["c\""], &["x\""])
+    );
+    // 続きの行のあとのセルが変われば、そのセルだけ
+    assert_eq!(
+        changed_parts("1,\"a\nb\",c,d\n", "1,\"a\nb\",c,e\n", CSV),
+        parts(&["d"], &["e"])
+    );
+}
+
 /// 範囲・並べ方・向きを切り替えても、セルごとのまま
 #[test]
 fn toggling_keeps_comparing_by_cells() {

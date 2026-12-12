@@ -243,6 +243,28 @@ fn an_unwrapped_long_line_above_short_lines_marks_the_matches_at_its_end(cx: &mu
     }
 }
 
+/// 長い行が見えている間は、行ごとに次の行までしか読まずに一致を求めるので、3 行以上にまたがる一致は塗らない
+/// （制限。2 行にまたがる一致は塗る）。長い行のないテキストの同じ一致は塗る
+/// （`ordinary_lines_mark_a_match_across_three_lines`）
+#[gpui_kit::test]
+fn a_match_across_three_lines_is_not_marked_on_a_long_line(cx: &mut TestAppContext) {
+    let text = format!("{}\nx\nfox\n", "fox bar ".repeat(COUNT));
+    let (view, cx) = open(cx, "a.txt", &text, unwrapped);
+    let end = COUNT * UNIT;
+    keys(cx, "/bar \\nx<enter>gg$");
+    assert_eq!(marks(&view, cx), [end - 4..end + 2]);
+    keys(cx, "/bar \\nx\\nfox<enter>gg$");
+    assert_eq!(marks(&view, cx), NONE);
+}
+
+/// 長い行のないテキストでは、3 行にまたがる一致も塗る
+#[gpui_kit::test]
+fn ordinary_lines_mark_a_match_across_three_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "a.txt", "fox bar \nx\nfox\n", unwrapped);
+    keys(cx, "/bar \\nx\\nfox<enter>gg$");
+    assert_eq!(marks(&view, cx), [4..14]);
+}
+
 /// CSV は既定で折り返さない。幅のとても広い行をテキストのまま横にスクロールしても、見えている一致を塗る
 #[gpui_kit::test]
 fn a_very_wide_csv_row_marks_the_matches_scrolled_into_view(cx: &mut TestAppContext) {
