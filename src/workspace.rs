@@ -540,6 +540,8 @@ impl Workspace {
             .is_some_and(|view| view.entity_id() == read.placeholder);
         if !waiting {
             log::debug!("file.open_dropped reason=closed");
+            // 読む間に機微なファイルとして先回りで切り替えたログを、今のタブに合わせて戻す
+            self.review_sensitive(window, cx);
             return;
         }
         let opened = Self::opening(&read.path, read.missing, read.disk, read.loaded);
