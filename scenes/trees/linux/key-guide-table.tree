@@ -9,12 +9,12 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @121,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 96x55 role=ColumnHeader label=""
@@ -321,13 +321,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @121,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.key-guide @0,33 1280x54
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 96x55 role=ColumnHeader label=""
@@ -634,15 +634,15 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @121,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967323 @12,37 1232x24 focused=true
-window-backdrop.root.input-4294967323.input-state @21,39 1147x20 role=TextInput label="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" placeholder="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" value="a" focused=true
+window-backdrop.root.input-#1 @12,37 1232x24 focused=true
+window-backdrop.root.input-#1.input-state @21,39 1147x20 role=TextInput label="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" placeholder="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" value="a" focused=true
 window-backdrop.root.filter-hide @1248,39 20x20 role=Button description="Clear Filter" focused=false
-window-backdrop.root.input-4294967310 @0,66 1280x706 focused=false
+window-backdrop.root.input-#2 @0,66 1280x706 focused=false
 window-backdrop.root.table-pane @0,66 1280x706
 window-backdrop.root.table-pane.table @0,66 1280x706 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,66 1280x706
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,66 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,66 1270x706 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
+window-backdrop.root.input-#2.input-state @10,66 1270x706 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,66 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,66 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,66 96x55 role=ColumnHeader label=""
@@ -938,16 +938,16 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @121,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967323 @12,37 1232x24 focused=false
-window-backdrop.root.input-4294967323.input-state @21,39 1147x20 role=TextInput label="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" placeholder="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" value="a" focused=false
+window-backdrop.root.input-#1 @12,37 1232x24 focused=false
+window-backdrop.root.input-#1.input-state @21,39 1147x20 role=TextInput label="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" placeholder="Filter (e.g. tokyo  B:osaka  C=abc  D>=100  -draft  /^h\\d/  a OR b)" value="a" focused=false
 window-backdrop.root.filter-hide @1248,39 20x20 role=Button description="Clear Filter" focused=false
-window-backdrop.root.input-4294967310 @0,66 1280x706 focused=false
+window-backdrop.root.input-#2 @0,66 1280x706 focused=false
 window-backdrop.root.key-guide @0,66 1280x54
 window-backdrop.root.table-pane @0,66 1280x706
 window-backdrop.root.table-pane.table @0,66 1280x706 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,66 1280x706
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,66 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,66 1270x706 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
+window-backdrop.root.input-#2.input-state @10,66 1270x706 role=MultilineTextInput value=<846 chars #19fe30b8b2ee23b6> focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,66 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,66 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,66 96x55 role=ColumnHeader label=""

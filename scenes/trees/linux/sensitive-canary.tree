@@ -15,8 +15,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @502
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.3.close-5 @604,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967343 @0,39 1280x293 focused=false
-window-backdrop.root.input-4294967343.input-state @10,39 1270x293 role=MultilineTextInput value=<156 chars #d2eb611af56a609a> focused=false
+window-backdrop.root.input-#1 @0,39 1280x293 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value=<156 chars #d2eb611af56a609a> focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @991,333 289x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -42,8 +42,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @502
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.3.close-5 @604,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967321 @0,39 1280x293 focused=false
-window-backdrop.root.input-4294967321.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x293 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -69,8 +69,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @502
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.3.close-5 @604,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967343 @0,39 1280x293 focused=false
-window-backdrop.root.input-4294967343.input-state @10,39 1270x293 role=MultilineTextInput value=<156 chars #d2eb611af56a609a> focused=false
+window-backdrop.root.input-#1 @0,39 1280x293 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value=<156 chars #d2eb611af56a609a> focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @991,333 289x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -96,8 +96,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-4 @502
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.3.close-5 @604,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967321 @0,39 1280x293 focused=false
-window-backdrop.root.input-4294967321.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x293 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET first linex\nsecond line\n" focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -128,8 +128,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-73014444111 @0,68 1280x264 focused=false
-window-backdrop.root.input-73014444111.input-state @61,68 1219x264 role=MultilineTextInput value="01ZZSECRET record AB\n01ZZSECRET record AZ\n01ZZSECRET short\n01ZZSECRET record CD" focused=false
+window-backdrop.root.input-#1 @0,68 1280x264 focused=false
+window-backdrop.root.input-#1.input-state @61,68 1219x264 role=MultilineTextInput value="01ZZSECRET record AB\n01ZZSECRET record AZ\n01ZZSECRET short\n01ZZSECRET record CD" focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @1191,333 89x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27
@@ -150,8 +150,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-10 @63
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.3.close-5 @737,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-90194313302 @0,39 1280x269 focused=false
-window-backdrop.root.input-90194313302.input-state @10,39 1270x269 role=MultilineTextInput value="01ZZSECRET record AZ\n01ZZSECRET short\n01ZZSECRET record CD\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x269 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x269 role=MultilineTextInput value="01ZZSECRET record AZ\n01ZZSECRET short\n01ZZSECRET record CD\n" focused=false
 window-backdrop.root.records-bar @0,308 1280x24
 window-backdrop.root.records-bar.field-readout @12,310.5 149x19.5
 window-backdrop.root.records-bar.line-length @1154,310.5 114x19.5
@@ -179,8 +179,8 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-5 @217
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.2.close-12 @410,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-124554051669 @0,39 1280x293 focused=false
-window-backdrop.root.input-124554051669.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET notes changed by another app\nZZSECRET unsaved\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x293 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x293 role=MultilineTextInput value="ZZSECRET notes changed by another app\nZZSECRET unsaved\n" focused=false
 window-backdrop.root.status-bar.mode @0,333 71x27
 window-backdrop.root.status-bar.status-right @959,333 321x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,333 65x27

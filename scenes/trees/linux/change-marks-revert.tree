@@ -9,10 +9,10 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @127,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1000x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 990x413 role=MultilineTextInput value=<156 chars #cc645c701fa6ab56> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1000x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<156 chars #cc645c701fa6ab56> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @732,453 268x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @935,453 65x27
@@ -32,10 +32,10 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @127,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1000x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 990x413 role=MultilineTextInput value=<159 chars #8f96bac7a2ed3d09> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1000x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<159 chars #8f96bac7a2ed3d09> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @738,453 262x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @935,453 65x27
@@ -55,10 +55,10 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @127,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1000x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 990x413 role=MultilineTextInput value=<156 chars #cc645c701fa6ab56> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1000x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<156 chars #cc645c701fa6ab56> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @732,453 268x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @935,453 65x27
@@ -78,10 +78,10 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @127,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1000,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1000x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 990x413 role=MultilineTextInput value=<159 chars #8f96bac7a2ed3d09> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967310.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1000x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 990x413 role=MultilineTextInput value=<159 chars #8f96bac7a2ed3d09> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,73 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,161 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @738,453 262x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @935,453 65x27

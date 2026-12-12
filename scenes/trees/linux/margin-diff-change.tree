@@ -14,8 +14,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-12884901894 @0,68 1280x704 focused=false
-window-backdrop.root.input-12884901894.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<817 chars #1dce336b260e2b64> focused=false
+window-backdrop.root.input-#1 @0,68 1280x704 focused=false
+window-backdrop.root.input-#1.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<817 chars #1dce336b260e2b64> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1207,773 73x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -35,8 +35,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
-window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.input-#1 @0,68 1280x704 focused=false
+window-backdrop.root.input-#1.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1191,773 89x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -56,8 +56,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
-window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.input-#1 @0,68 1280x704 focused=false
+window-backdrop.root.input-#1.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1185,773 95x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -77,8 +77,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
-window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.input-#1 @0,68 1280x704 focused=false
+window-backdrop.root.input-#1.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1179,773 101x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -98,8 +98,8 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.input-21474836486 @0,68 1280x704 focused=false
-window-backdrop.root.input-21474836486.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
+window-backdrop.root.input-#1 @0,68 1280x704 focused=false
+window-backdrop.root.input-#1.input-state @95.5,68 1184.5x704 role=MultilineTextInput value=<10726 chars #ac932869b2cb2aab> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1185,773 95x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -119,10 +119,10 @@ window-backdrop.root.diff-wrap @1168,37 20x20 role=Button description="Wrap Line
 window-backdrop.root.diff-unified @1196,37 20x20 role=Button description="Unified View" focused=false
 window-backdrop.root.diff-split @1224,37 20x20 role=Button description="Split View" focused=false
 window-backdrop.root.diff-scope @1252,37 20x20 role=Button description="Show Changes Only" focused=false
-window-backdrop.root.diff-left.input-47244640264 @0,68 639.5x704 focused=false
-window-backdrop.root.diff-left.input-47244640264.input-state @61,68 578.5x704 role=MultilineTextInput value=<10691 chars #a22bd5f9e9581837> focused=false
-window-backdrop.root.diff-right.input-4294967347 @640.5,68 639.5x704 focused=false
-window-backdrop.root.diff-right.input-4294967347.input-state @701.5,68 578.5x704 role=MultilineTextInput value=<10619 chars #690965c5ccf66369> focused=false
+window-backdrop.root.diff-left.input-#1 @0,68 639.5x704 focused=false
+window-backdrop.root.diff-left.input-#1.input-state @61,68 578.5x704 role=MultilineTextInput value=<10691 chars #a22bd5f9e9581837> focused=false
+window-backdrop.root.diff-right.input-#2 @640.5,68 639.5x704 focused=false
+window-backdrop.root.diff-right.input-#2.input-state @701.5,68 578.5x704 role=MultilineTextInput value=<10619 chars #690965c5ccf66369> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1185,773 95x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

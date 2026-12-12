@@ -9,6 +9,8 @@
 //!   （[`Comparison::FontsDiffer`]）
 //! - 画像のピクセルは比べない（画像は人と作業エージェントが目で見るために撮る）
 //! - 長い値（本文の入力欄の値は本文そのもの）は、長さとハッシュだけを書く（[`LONGEST_SHOWN_VALUE`]）
+//! - 上流がエンティティの番号から作る ID（`input-12884901938`）は、番号が走らせるたびに変わるので、画像 1 枚の中で
+//!   並べた順に振り直す（`input-#1`。[`PathPart::Numbered`]）
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -36,7 +38,7 @@ pub const LONGEST_SHOWN_VALUE: usize = 80;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Element {
     /// 上に並ぶ要素の ID と、その要素の ID（外から内へ）
-    pub path: Vec<String>,
+    pub path: Vec<PathPart>,
     /// 場所と大きさ（論理ピクセル。左・上・幅・高さ）
     pub bounds: [f32; 4],
     /// ウインドウと親の要素の中に見えているか
@@ -55,6 +57,22 @@ pub struct Element {
     pub states: Vec<(State, bool)>,
     /// フォーカス
     pub focus: Focus,
+}
+
+/// 要素の ID の並びの 1 つ
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathPart {
+    /// 走らせるたびに同じ ID（`status-bar`・`table-cell-4294967296`）。そのまま書く
+    Fixed(String),
+    /// 上流がエンティティの番号から作る ID（`input-12884901938`）。番号は走らせるたびに変わる（エンティティを
+    /// 作る順は、裏の仕事の終わる順で前後する）ので書かず、画像 1 枚の中で並べた順に、名前ごとに 1 から振り直す
+    /// （`input-#1`）。同じ番号は、同じ画像の中では同じ振り直しの番号になる（入力欄とその中の要素）
+    Numbered {
+        /// 名前（`input`。番号だけの ID なら空で、`#1` と書く）
+        name: String,
+        /// 上流の番号（同じ画像の中で同じ要素かを見分けるためだけに使い、書かない）
+        number: u64,
+    },
 }
 
 /// 要素の、あるかないかの性質（上流のアクセシビリティの情報）
@@ -94,11 +112,29 @@ pub enum Focus {
 }
 
 impl Element {
-    /// ファイルに書く 1 行（`status-bar.read-only @972,776.5 20x20 role=Button description="…" focused=false`）
+    /// 1 行（`status-bar.read-only @972,776.5 20x20 role=Button description="…" focused=false`）。番号を振り直す
+    /// ID は、番号を書かずに `input-#` と書く（ファイルには [`section`] が振り直した番号で書く）
     #[must_use]
     pub fn line(&self) -> String {
+        self.line_with(&self.path_text(&mut |name, _| numbered_id(name, "")))
+    }
+
+    /// ID の並びを `.` でつないだもの。番号を振り直す ID は `numbered(名前, 上流の番号)` で書く
+    fn path_text(&self, numbered: &mut impl FnMut(&str, u64) -> String) -> String {
+        self.path
+            .iter()
+            .map(|part| match part {
+                PathPart::Fixed(id) => id.clone(),
+                PathPart::Numbered { name, number } => numbered(name, *number),
+            })
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    /// ID の並びを `path` と書いた 1 行
+    fn line_with(&self, path: &str) -> String {
         let [left, top, width, height] = self.bounds.map(number);
-        let mut line = format!("{} @{left},{top} {width}x{height}", self.path.join("."));
+        let mut line = format!("{path} @{left},{top} {width}x{height}");
         if !self.visible {
             line.push_str(" hidden");
         }
@@ -127,6 +163,15 @@ impl Element {
             Focus::Missed => line.push_str(" focused=missed"),
         }
         line
+    }
+}
+
+/// 番号を振り直した ID の書き方（`input-#1`。名前のない番号だけの ID は `#1`）
+fn numbered_id(name: &str, index: impl std::fmt::Display) -> String {
+    if name.is_empty() {
+        format!("#{index}")
+    } else {
+        format!("{name}-#{index}")
     }
 }
 
@@ -164,22 +209,35 @@ pub fn header(fonts: &str) -> String {
     format!("{FONTS}{fonts}\n")
 }
 
-/// 画像 1 枚ぶん（区切りの行と、要素の行）。要素は上から、同じ高さなら左から、同じ場所なら行の順に並べる
-/// （上流が覚えている順は、描いた順や内部の番号で変わりうるため）
+/// 画像 1 枚ぶん（区切りの行と、要素の行）。要素は上から、同じ高さなら左から、同じ場所なら番号を振り直す前の行
+/// （[`Element::line`]）の順に並べる（上流が覚えている順は、描いた順や内部の番号で変わりうるため）。番号を振り直す
+/// ID には、この並びで初めて出てきた順に、名前ごとに 1 から番号を振る
 #[must_use]
 pub fn section(shot: &str, elements: &[Element]) -> String {
-    let mut lines: Vec<(f32, f32, String)> = elements
+    let mut ordered: Vec<(&Element, String)> = elements
         .iter()
-        .map(|element| (element.bounds[1], element.bounds[0], element.line()))
+        .map(|element| (element, element.line()))
         .collect();
-    lines.sort_by(|a, b| {
-        a.0.total_cmp(&b.0)
-            .then(a.1.total_cmp(&b.1))
-            .then_with(|| a.2.cmp(&b.2))
+    ordered.sort_by(|(a, a_line), (b, b_line)| {
+        a.bounds[1]
+            .total_cmp(&b.bounds[1])
+            .then(a.bounds[0].total_cmp(&b.bounds[0]))
+            .then_with(|| a_line.cmp(b_line))
     });
+    // （名前、上流の番号）→ 振り直した番号と、名前ごとに振った数
+    let mut given: BTreeMap<(String, u64), usize> = BTreeMap::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut renumber = |name: &str, number: u64| {
+        let index = *given.entry((name.to_string(), number)).or_insert_with(|| {
+            let count = counts.entry(name.to_string()).or_insert(0);
+            *count += 1;
+            *count
+        });
+        numbered_id(name, index)
+    };
     let mut text = format!("{SHOT}{shot}\n");
-    for (_, _, line) in lines {
-        text.push_str(&line);
+    for (element, _) in ordered {
+        text.push_str(&element.line_with(&element.path_text(&mut renumber)));
         text.push('\n');
     }
     text
@@ -399,7 +457,10 @@ mod tests {
 
     fn element(path: &str, bounds: [f32; 4]) -> Element {
         Element {
-            path: path.split('.').map(str::to_string).collect(),
+            path: path
+                .split('.')
+                .map(|part| PathPart::Fixed(part.to_string()))
+                .collect(),
             bounds,
             visible: true,
             role: None,
@@ -505,6 +566,50 @@ mod tests {
         assert_eq!(
             section("10-typed", &elements),
             "== 10-typed\na @9,0 1x1\nb @0,10 1x1\nc @5,10 1x1\n"
+        );
+    }
+
+    /// `root.<name>-<number>` と、その下の `<child>`
+    fn numbered(name: &str, number: u64, child: Option<&str>, bounds: [f32; 4]) -> Element {
+        let mut element = element("root", bounds);
+        element.path.push(PathPart::Numbered {
+            name: name.to_string(),
+            number,
+        });
+        if let Some(child) = child {
+            element.path.push(PathPart::Fixed(child.to_string()));
+        }
+        element
+    }
+
+    /// エンティティの番号から作る ID は、上流の番号によらず、並べた順に名前ごとに 1 から振り直す。同じ番号の
+    /// 要素（入力欄とその中）は同じ番号になる
+    #[test]
+    fn entity_numbers_are_given_again_in_the_order_of_the_section() {
+        let shown = |first: u64, second: u64| {
+            section(
+                "01-a",
+                &[
+                    numbered("input", second, Some("input-state"), [0.0, 50.0, 9.0, 1.0]),
+                    numbered("input", first, None, [0.0, 10.0, 9.0, 1.0]),
+                    numbered("input", second, None, [0.0, 50.0, 9.0, 1.0]),
+                    numbered("nav-stack", second, None, [0.0, 60.0, 9.0, 1.0]),
+                    numbered("input", first, Some("input-state"), [0.0, 10.0, 9.0, 1.0]),
+                ],
+            )
+        };
+        let expected = "== 01-a\n\
+                        root.input-#1 @0,10 9x1\n\
+                        root.input-#1.input-state @0,10 9x1\n\
+                        root.input-#2 @0,50 9x1\n\
+                        root.input-#2.input-state @0,50 9x1\n\
+                        root.nav-stack-#1 @0,60 9x1\n";
+        assert_eq!(shown(12_884_901_938, 107_374_182_405), expected);
+        // 走らせるたびに番号が変わっても（大小が入れ替わっても）同じ
+        assert_eq!(shown(38_654_705_673, 12_884_901_937), expected);
+        assert_eq!(
+            numbered("input", 7, None, [0.0; 4]).line(),
+            "root.input-# @0,0 0x0"
         );
     }
 

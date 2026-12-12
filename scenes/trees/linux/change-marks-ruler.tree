@@ -9,8 +9,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @114,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 480x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1 @0,39 480x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @185,453 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @415,453 65x27
@@ -30,8 +30,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @114,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 480x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1 @0,39 480x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @204,453 276x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @434,453 65x27
@@ -51,8 +51,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @114,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @480,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 480x413 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
+window-backdrop.root.input-#1 @0,39 480x413 focused=false
+window-backdrop.root.input-#1.input-state @10,39 470x413 role=MultilineTextInput value=<10641 chars #d54b22176dc6991e> focused=false
 window-backdrop.root.status-bar.mode @0,453 71x27
 window-backdrop.root.status-bar.status-right @185,453 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @415,453 65x27

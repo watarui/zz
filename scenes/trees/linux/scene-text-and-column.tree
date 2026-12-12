@@ -9,8 +9,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @96,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value="日本語abc\nxy語\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="日本語abc\nxy語\n" focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @991,773 289x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

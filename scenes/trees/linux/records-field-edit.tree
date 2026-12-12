@@ -9,13 +9,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-edit-name @12,250.5 171x19.5
 window-backdrop.root.records-bar.field-edit-input @195,250.5 515x20
-window-backdrop.root.records-bar.field-edit-input.input-4294967318 @195,250.5 515x20 focused=true
-window-backdrop.root.records-bar.field-edit-input.input-4294967318.input-state @200,250.5 505x20 role=TextInput value="98000" focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2 @195,250.5 515x20 focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2.input-state @200,250.5 505x20 role=TextInput value="98000" focused=true
 window-backdrop.root.records-bar.field-edit-room @722,250.5 26x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @380,273 380x27
@@ -37,13 +37,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-edit-name @12,250.5 171x19.5
 window-backdrop.root.records-bar.field-edit-input @195,250.5 515x20
-window-backdrop.root.records-bar.field-edit-input.input-4294967318 @195,250.5 515x20 focused=true
-window-backdrop.root.records-bar.field-edit-input.input-4294967318.input-state @200,250.5 505x20 role=TextInput value="123456" focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2 @195,250.5 515x20 focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2.input-state @200,250.5 505x20 role=TextInput value="123456" focused=true
 window-backdrop.root.records-bar.field-edit-room @722,250.5 26x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @380,273 380x27
@@ -65,13 +65,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #bd0a40c90c772de6> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-edit-name @12,250.5 171x19.5
 window-backdrop.root.records-bar.field-edit-input @195,250.5 509x20
-window-backdrop.root.records-bar.field-edit-input.input-4294967318 @195,250.5 509x20 focused=true
-window-backdrop.root.records-bar.field-edit-input.input-4294967318.input-state @200,250.5 499x20 role=TextInput value="1234567890123" focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2 @195,250.5 509x20 focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2.input-state @200,250.5 499x20 role=TextInput value="1234567890123" focused=true
 window-backdrop.root.records-bar.field-edit-room @716,250.5 32x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @380,273 380x27
@@ -93,8 +93,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-readout @12,250.5 347x19.5
 window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
@@ -118,13 +118,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-edit-name @12,250.5 171x19.5
 window-backdrop.root.records-bar.field-edit-input @195,250.5 515x20
-window-backdrop.root.records-bar.field-edit-input.input-4294967318 @195,250.5 515x20 focused=true
-window-backdrop.root.records-bar.field-edit-input.input-4294967318.input-state @200,250.5 505x20 role=TextInput value="123456789099" focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2 @195,250.5 515x20 focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2.input-state @200,250.5 505x20 role=TextInput value="123456789099" focused=true
 window-backdrop.root.records-bar.field-edit-room @722,250.5 26x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @380,273 380x27
@@ -146,8 +146,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<282 chars #a3c6fb1c0a428215> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-readout @12,250.5 347x19.5
 window-backdrop.root.records-bar.line-length @634,250.5 114x19.5
@@ -171,13 +171,13 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @760,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 760x209 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 750x209 role=MultilineTextInput value=<281 chars #2de2d89e51882219> focused=false
+window-backdrop.root.input-#1 @0,39 760x209 focused=false
+window-backdrop.root.input-#1.input-state @10,39 750x209 role=MultilineTextInput value=<281 chars #2de2d89e51882219> focused=false
 window-backdrop.root.records-bar @0,248 760x24
 window-backdrop.root.records-bar.field-edit-name @12,250.5 171x19.5
 window-backdrop.root.records-bar.field-edit-input @195,250.5 515x20
-window-backdrop.root.records-bar.field-edit-input.input-4294967318 @195,250.5 515x20 focused=true
-window-backdrop.root.records-bar.field-edit-input.input-4294967318.input-state @200,250.5 505x20 role=TextInput value="123456789012" focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2 @195,250.5 515x20 focused=true
+window-backdrop.root.records-bar.field-edit-input.input-#2.input-state @200,250.5 505x20 role=TextInput value="123456789012" focused=true
 window-backdrop.root.records-bar.field-edit-room @722,250.5 26x19.5
 window-backdrop.root.status-bar.mode @0,273 71x27
 window-backdrop.root.status-bar.status-right @316,273 444x27

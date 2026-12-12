@@ -11,10 +11,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -36,16 +36,16 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"zz\"\n" focused=false
 window-backdrop.root.palette-backdrop.palette @280,44 720x181
 window-backdrop.root.palette-backdrop.palette.command @281,45 718x179 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901926 @293,45 694x32 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901926.input-state @313,45 674x32 role=TextInput label="Select Theme" placeholder="Select Theme" value="tokyo" focused=true
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.palette-backdrop.palette.command.input-#2 @293,45 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2.input-state @313,45 674x32 role=TextInput label="Select Theme" placeholder="Select Theme" value="tokyo" focused=true
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,0,0) @285,82 710x34.5 role=ListBoxOption label="Tokyo Day" selected=true
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,1,0) @285,116.5 710x34.5 role=ListBoxOption label="Tokyo Moon" selected=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,2,0) @285,151 710x34.5 role=ListBoxOption label="Tokyo Night" selected=false
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,3,0) @285,185.5 710x34.5 role=ListBoxOption label="Tokyo Storm" selected=false
 window-backdrop.root.status-bar.mode @0,773 71x27
@@ -69,10 +69,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Tokyo Day\"\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Tokyo Day\"\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -94,10 +94,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Ayu Dark\"\n# note\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Ayu Dark\"\n# note\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -119,10 +119,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Ayu Dark\"\n# note\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"Ayu Dark\"\n# note\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -144,10 +144,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"One Light\"\n# note\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\npreset = \"One Light\"\n# note\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -169,10 +169,10 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-1 @118
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.1.close-2 @238,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967342 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967342.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\n# note\n" focused=false
-window-backdrop.root.input-4294967342.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
-window-backdrop.root.input-4294967342.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value="[log]\nlevel = \"debug\"\n\n[theme]\n# note\n" focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 hidden role=Button focused=false
+window-backdrop.root.input-#1.input-state.fold-1.fold-icon-1 @46,117 14x14 hidden role=Button focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @1011,773 269x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

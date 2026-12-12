@@ -65,7 +65,7 @@ use gpui_kit::{
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use zz_core::cli::{self, Invocation, Request};
-use zz_scene::element_tree::{self, Focus, State};
+use zz_scene::element_tree::{self, Focus, PathPart, State};
 use zz_scene::keys::{KeyPress, Modifier, Press};
 use zz_scene::log_check::{self, Allowance};
 use zz_scene::scene::{self, Button, Os, Scene, Step, Target};
@@ -985,14 +985,37 @@ fn tree_element(element: &ElementSnapshot) -> element_tree::Element {
     }
 }
 
+/// エンティティの番号の下限（上の 32 ビットが版で、版は 1 から。上流は入力欄などの ID を、名前と状態のエンティティの
+/// 番号で作る: `("input", state.entity_id())`）
+const ENTITY_NUMBERS: u64 = 1 << 32;
+
+/// 番号に場所（行を上の 32 ビット、列を下の 32 ビット）を詰めた ID の名前（上流の表のセルと、zz の表のセル）。
+/// 番号が [`ENTITY_NUMBERS`] 以上でも、走らせるたびに同じ
+const POSITIONAL: [&str; 2] = ["table-cell", "table-pane-cell"];
+
 /// 要素のツリーに書く ID。ビューの番号と、上流のコンポーネントが自分の型の名前で付ける ID
 /// （`gpui_base::button::Button` のような `::` を含む名前）は書かない（ビューの番号は作った順で決まり、型の名前は
-/// 上流の中の都合で、どちらも画面の形ではないため。残りは、シナリオで押す所の名前と同じ語の並びになる）
-fn id_in_tree(id: &ElementId) -> Option<String> {
+/// 上流の中の都合で、どちらも画面の形ではないため。残りは、シナリオで押す所の名前と同じ語の並びになる）。
+/// エンティティの番号を持つ ID（[`ENTITY_NUMBERS`] 以上の番号。場所を詰めた [`POSITIONAL`] は除く）は、番号が
+/// 走らせるたびに変わる（エンティティを作る順が、裏の仕事の終わる順で前後する）ので、画像ごとに振り直す
+/// （[`PathPart::Numbered`]）
+fn id_in_tree(id: &ElementId) -> Option<PathPart> {
     match id {
         ElementId::View(_) => None,
         ElementId::Name(name) if name.contains("::") => None,
-        id => Some(id.to_string()),
+        ElementId::NamedInteger(name, number)
+            if *number >= ENTITY_NUMBERS && !POSITIONAL.contains(&name.as_ref()) =>
+        {
+            Some(PathPart::Numbered {
+                name: name.to_string(),
+                number: *number,
+            })
+        }
+        ElementId::Integer(number) if *number >= ENTITY_NUMBERS => Some(PathPart::Numbered {
+            name: String::new(),
+            number: *number,
+        }),
+        id => Some(PathPart::Fixed(id.to_string())),
     }
 }
 

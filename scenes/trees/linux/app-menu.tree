@@ -9,9 +9,9 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @126,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x573 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x573 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,613 71x27
 window-backdrop.root.status-bar.status-right @986,613 294x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,613 65x27
@@ -33,9 +33,9 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.popup-menu @4,33 128x174 role=Menu focused=true
 window-backdrop.root.popup-menu.items.0 @8,37 120x26 role=MenuItem label="zz" selected=false
-window-backdrop.root.input-4294967310 @0,39 1280x573 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x573 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.popup-menu.items.1 @8,65 120x26 role=MenuItem label="File" selected=false
 window-backdrop.root.popup-menu.items.2 @8,93 120x26 role=MenuItem label="Edit" selected=false
 window-backdrop.root.popup-menu.items.3 @8,121 120x26 role=MenuItem label="View" selected=false
@@ -62,9 +62,9 @@ window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.popup-menu @4,33 128x174 role=Menu focused=true
 window-backdrop.root.popup-menu.items.0 @8,37 120x26 role=MenuItem label="zz" selected=false
-window-backdrop.root.input-4294967310 @0,39 1280x573 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x573 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.popup-menu.items.1.submenu @136,61 217x290
 window-backdrop.root.popup-menu.items.1.submenu.popup-menu @136,61 217x290 role=Menu label="File" focused=false
 window-backdrop.root.popup-menu.items.1 @8,65 120x26 role=MenuItem label="File" selected=true
@@ -104,9 +104,9 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @126,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x573 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
-window-backdrop.root.input-4294967310.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
+window-backdrop.root.input-#1 @0,39 1280x573 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x573 role=MultilineTextInput value=<260 chars #f729f4efe6e73e19> focused=false
+window-backdrop.root.input-#1.input-state.fold-0.fold-icon-0 @46,51 14x14 role=Button focused=false
 window-backdrop.root.status-bar.mode @0,613 71x27
 window-backdrop.root.status-bar.status-right @986,613 294x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,613 65x27

@@ -9,8 +9,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value=<10614 chars #73d2fcb85e70635f> focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<10614 chars #73d2fcb85e70635f> focused=false
 window-backdrop.root.status-bar.mode @0,773 89x27
 window-backdrop.root.status-bar.status-right @867,773 413x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -32,20 +32,20 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.find-bar.find-pattern @12,37 320x24
-window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=true
-window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="mark" focused=true
+window-backdrop.root.find-bar.find-pattern.input-#1 @12,37 320x24 focused=true
+window-backdrop.root.find-bar.find-pattern.input-#1.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="mark" focused=true
 window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
 window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
 window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.hide @1248,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.find-replacement @12,65 320x24
-window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=false
-window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="" focused=false
+window-backdrop.root.find-bar.find-replacement.input-#2 @12,65 320x24 focused=false
+window-backdrop.root.find-bar.find-replacement.input-#2.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="" focused=false
 window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
-window-backdrop.root.input-4294967310 @0,100 1280x672 focused=false
-window-backdrop.root.input-4294967310.input-state @10,100 1270x672 role=MultilineTextInput value=<10614 chars #73d2fcb85e70635f> focused=false
+window-backdrop.root.input-#3 @0,100 1280x672 focused=false
+window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<10614 chars #73d2fcb85e70635f> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @907,773 373x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -66,8 +66,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @979,773 301x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -87,8 +87,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
 window-backdrop.root.status-bar.mode @0,773 89x27
 window-backdrop.root.status-bar.status-right @867,773 413x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -109,8 +109,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
 window-backdrop.root.status-bar.mode @0,773 101x27
 window-backdrop.root.status-bar.status-right @985,773 295x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -131,20 +131,20 @@ window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
 window-backdrop.root.find-bar.find-pattern @12,37 320x24
-window-backdrop.root.find-bar.find-pattern.input-4294967312 @12,37 320x24 focused=true
-window-backdrop.root.find-bar.find-pattern.input-4294967312.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="mark" focused=true
+window-backdrop.root.find-bar.find-pattern.input-#1 @12,37 320x24 focused=true
+window-backdrop.root.find-bar.find-pattern.input-#1.input-state @21,39 280x20 role=TextInput label="Find" placeholder="Find" value="mark" focused=true
 window-backdrop.root.find-bar.case @336,39 22x20 role=Button label="Aa" description="Match case" focused=false
 window-backdrop.root.find-bar.regex @362,39 15x20 role=Button label=".*" description="Regular expression" focused=false
 window-backdrop.root.find-bar.previous @381,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.next @405,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.hide @1248,39 20x20 role=Button focused=false
 window-backdrop.root.find-bar.find-replacement @12,65 320x24
-window-backdrop.root.find-bar.find-replacement.input-4294967314 @12,65 320x24 focused=false
-window-backdrop.root.find-bar.find-replacement.input-4294967314.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="" focused=false
+window-backdrop.root.find-bar.find-replacement.input-#2 @12,65 320x24 focused=false
+window-backdrop.root.find-bar.find-replacement.input-#2.input-state @21,67 302x20 role=TextInput label="Replace" placeholder="Replace" value="" focused=false
 window-backdrop.root.find-bar.replace @336,67 50x20 role=Button label="Replace" focused=false
 window-backdrop.root.find-bar.replace-all @390,67 66x20 role=Button label="Replace All" focused=false
-window-backdrop.root.input-4294967310 @0,100 1280x672 focused=false
-window-backdrop.root.input-4294967310.input-state @10,100 1270x672 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
+window-backdrop.root.input-#3 @0,100 1280x672 focused=false
+window-backdrop.root.input-#3.input-state @10,100 1270x672 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @907,773 373x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27
@@ -165,8 +165,8 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @130,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,39 1280x733 focused=false
-window-backdrop.root.input-4294967310.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
+window-backdrop.root.input-#1 @0,39 1280x733 focused=false
+window-backdrop.root.input-#1.input-state @10,39 1270x733 role=MultilineTextInput value=<10613 chars #228e9779e7ba0960> focused=false
 window-backdrop.root.status-bar.mode @0,773 71x27
 window-backdrop.root.status-bar.status-right @907,773 373x27
 window-backdrop.root.status-bar.status-right.key-guide-hint @1215,773 65x27

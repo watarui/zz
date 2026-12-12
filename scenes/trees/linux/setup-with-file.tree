@@ -9,12 +9,12 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
@@ -28,8 +28,8 @@ window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inn
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
 window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x110 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-4294967330 @293,77.5 694x32 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-4294967330.input-state @313,77.5 674x32 role=TextInput value="" focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2.input-state @313,77.5 674x32 role=TextInput value="" focused=true
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
@@ -76,12 +76,12 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
@@ -95,8 +95,8 @@ window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inn
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
 window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x110 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901900 @293,77.5 694x32 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901900.input-state @313,77.5 674x32 role=TextInput value="" focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2.input-state @313,77.5 674x32 role=TextInput value="" focused=true
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0.table-pane-row-1 @0,89 35.5x27
@@ -143,12 +143,12 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
@@ -162,8 +162,8 @@ window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inn
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2.table-pane-cell-1 @91.5,61 70x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-3.table-pane-cell-2 @161.5,61 61.5x27
 window-backdrop.root.palette-backdrop.palette.command @281,77.5 718x317 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901958 @293,77.5 694x32 focused=true
-window-backdrop.root.palette-backdrop.palette.command.input-12884901958.input-state @313,77.5 674x32 role=TextInput label="Select Theme" placeholder="Select Theme" value="" focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2 @293,77.5 694x32 focused=true
+window-backdrop.root.palette-backdrop.palette.command.input-#2.input-state @313,77.5 674x32 role=TextInput label="Select Theme" placeholder="Select Theme" value="" focused=true
 window-backdrop.root.palette-backdrop.palette.command.command-list-container.command-scroll-bounce.command-list.index-path(0,2,0) @285,80 710x34.5 role=ListBoxOption label="One Dark" selected=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0 @0,89 1280x28 role=Row selected=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.table-body.table-scroll-bounce.table-uniform-list.row-0.table-cell-0 @0,89 35.5x27 role=Cell
@@ -217,12 +217,12 @@ window-backdrop.root.title-bar.bar.app-menu @16,6.5 20x20 role=Button descriptio
 window-backdrop.root.title-bar.bar.tab-strip.tabs.tabs.tabs-inner.0.close-2 @134,7 20x20 role=Button focused=false
 window-backdrop.root.title-bar.window-controls-start @12,16.5 0x0 hidden
 window-backdrop.root.title-bar.window-controls @1280,16.5 0x0 hidden
-window-backdrop.root.input-4294967310 @0,33 1280x739 focused=false
+window-backdrop.root.input-#1 @0,33 1280x739 focused=false
 window-backdrop.root.table-pane @0,33 1280x739
 window-backdrop.root.table-pane.table @0,33 1280x739 role=Table focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner @0,33 1280x739
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.col-header-0 @0,33 35.5x55 role=ColumnHeader label=""
-window-backdrop.root.input-4294967310.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
+window-backdrop.root.input-#1.input-state @10,33 1270x739 role=MultilineTextInput value="id,name,price\n1,apple,120\n2,banana,80\n3,cherry,300\n" focused=false
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1 @35.5,33 56x55 role=ColumnHeader label=""
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-1.table-pane-column-0 @35.5,33 56x27
 window-backdrop.root.table-pane.table.context-menu-Name("table-inner").table-inner.header.table-head.col-header-2 @91.5,33 70x55 role=ColumnHeader label=""
