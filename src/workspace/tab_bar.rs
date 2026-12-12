@@ -52,8 +52,16 @@ use corner_marks::{CornerMarks, MarkColors};
 
 mod corner_marks;
 
-/// タイトルバーの高さ（タブの高さ 32px と下の線 1px）
-pub(super) const TITLE_BAR_HEIGHT: Pixels = px(33.);
+/// タブの高さの px の数（gpui-component の中くらいのタブ。上下の枠線はない）。上流は高さを数のまま書いていて、
+/// 公開の定数がないので、ここに 1 つだけ置く（上流の値が変わったら合わせる）。`Pixels` の足し算は `const` で
+/// 使えないので、数で持って下の 2 つを作る
+const TAB_HEIGHT_PX: f32 = 32.;
+
+/// タブの高さ（隅の印の箱の高さ）
+const TAB_HEIGHT: Pixels = px(TAB_HEIGHT_PX);
+
+/// タイトルバーの高さ（タブの高さと下の線 1px）
+pub(super) const TITLE_BAR_HEIGHT: Pixels = px(TAB_HEIGHT_PX + 1.);
 
 /// 左右の矢印で、タブの並びを送る幅
 const SCROLL_STEP: Pixels = px(240.);

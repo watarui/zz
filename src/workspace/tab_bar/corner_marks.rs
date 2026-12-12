@@ -15,14 +15,13 @@ use gpui_kit::{
 };
 use zz_core::app::tabs::Pin;
 
+use super::TAB_HEIGHT;
+
 /// 隅の三角の、直角をはさむ辺の長さ
 const SIZE: Pixels = px(9.);
 
 /// 押せる隅の印（ピン留め）の、押せる所の大きさ（隅から。三角より少し大きくして押しやすく）
 pub(super) const HIT_SIZE: Pixels = px(12.);
-
-/// タブの高さ（gpui-component の中くらいのタブ。上下の枠線はない）
-const TAB_HEIGHT: Pixels = px(32.);
 
 /// タブの 4 隅の印の色（印を出さない隅は `None`）
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
