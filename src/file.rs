@@ -217,10 +217,7 @@ mod tests {
         std::fs::write(&path, "changed elsewhere\n").unwrap();
         let written = stamp(&path).expect("the file exists");
         assert_ne!(written, read);
-        assert!(zz_core::app::document::DiskStamp::changed_since(
-            Some(read),
-            Some(written)
-        ));
+        assert!(zz_core::app::document::KnownDisk::Stamp(read).changed_since(Some(written)));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(stamp(&path), None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -245,10 +242,7 @@ mod tests {
         std::fs::rename(&replacement, &path).unwrap();
         let replaced = stamp(&path).expect("the file exists");
         assert_eq!((replaced.modified, replaced.len), (read.modified, read.len));
-        assert!(zz_core::app::document::DiskStamp::changed_since(
-            Some(read),
-            Some(replaced)
-        ));
+        assert!(zz_core::app::document::KnownDisk::Stamp(read).changed_since(Some(replaced)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

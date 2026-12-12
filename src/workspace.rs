@@ -38,7 +38,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
-use zz_core::app::document::{DiskStamp, Document, DocumentEvent, SaveForce, SaveVerdict};
+use zz_core::app::document::{Document, DocumentEvent, KnownDisk, SaveForce, SaveVerdict};
 use zz_core::app::key_ledger;
 use zz_core::app::recent_commands::RecentCommands;
 use zz_core::app::status_notice::Severity;
@@ -184,6 +184,21 @@ pub struct Workspace {
     notices_shown: std::cell::RefCell<Vec<String>>,
 }
 
+/// ファイルの名前として書かれたか。末尾が `/` の名前（フォルダのつもり）と `..` で終わる名前は違う（新しいファイル
+/// として開いても、保存で書けないため）
+fn names_a_file(path: &Path) -> bool {
+    path.file_name().is_some() && !path.as_os_str().as_encoded_bytes().ends_with(b"/")
+}
+
+/// 開くファイルがないときにどうするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IfMissing {
+    /// 空の新しいファイルとして開く（保存したらできる）。起動の引数・`zz` コマンドから渡されたファイル・`:e`
+    OpenNew,
+    /// 開けないと知らせる（ほかの入口: 最近使ったファイル・閉じたタブを開き直す・ドロップなど）
+    Notify,
+}
+
 /// 開くもの
 pub enum Open {
     Untitled,
@@ -193,8 +208,8 @@ pub enum Open {
     File {
         path: PathBuf,
         loaded: DecodedFile,
-        /// 読む前に取ったディスクの印
-        disk: Option<DiskStamp>,
+        /// 読む前に取ったディスクの印か、ファイルがなかった（新しいファイル。`loaded` は空の中身）こと
+        disk: KnownDisk,
     },
     /// 保存しておいたタブ
     Restored {
@@ -379,25 +394,63 @@ impl Workspace {
     /// ファイルを読んで、開くもの（[`Open::File`]）にする。ディスクの印は読む前に取る（読んでいる間にほかで
     /// 書き換えられても、次の保存で気づけるように）
     fn read_file(&self, path: &Path) -> Result<Open, crate::file::LoadError> {
-        let disk = self.host.disk_stamp(path);
+        let disk = KnownDisk::from(self.host.disk_stamp(path));
         let (path, loaded) = self.host.load_file(path)?;
         Ok(Open::File { path, loaded, disk })
     }
 
+    /// ファイルを読んで、開くもの（[`Open::File`]）にする。ファイルがなく（`NotFound`）、`missing` が
+    /// [`IfMissing::OpenNew`] なら、空の新しいファイルとして開くもの（[`KnownDisk::Absent`]）にする。名前は絶対パスに
+    /// するだけで、`.` `..` もシンボリックリンクも解かない（保存先はそのまま）
+    fn read_or_new(&self, path: &Path, missing: IfMissing) -> Result<Open, Message> {
+        let failed =
+            |error: &dyn std::fmt::Display| message!("Cannot open {}: {}", path.display(), error);
+        match self.read_file(path) {
+            Ok(open) => Ok(open),
+            Err(crate::file::LoadError::Io(error))
+                if missing == IfMissing::OpenNew
+                    && error.kind() == std::io::ErrorKind::NotFound
+                    && names_a_file(path) =>
+            {
+                let path = std::path::absolute(path).map_err(|error| failed(&error))?;
+                log::info!("file.opened_new name={}", crate::logger::file_value(&path));
+                Ok(Open::File {
+                    path,
+                    loaded: DecodedFile::empty(),
+                    disk: KnownDisk::Absent,
+                })
+            }
+            Err(error) => Err(failed(&error)),
+        }
+    }
+
     /// ファイルを読んでタブで開く。読めなければ選んでいるタブで知らせる（[`Self::open_or_select`]）
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(message) = self.open_or_select(path, None, window, cx) {
+        self.open_path_or(path, IfMissing::Notify, window, cx);
+    }
+
+    /// [`Self::open_path`] と同じく開く。ファイルがないときは `missing` に従う（`:e` は新しいファイルとして開く）
+    fn open_path_or(
+        &mut self,
+        path: &Path,
+        missing: IfMissing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(message) = self.open_or_select(path, None, missing, window, cx) {
             self.show_error(&message, cx);
         }
     }
 
-    /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。
+    /// ファイルを読んでタブで開き、`position` があればカーソルを置く。読めなければ理由を返す。ファイルがなければ
+    /// `missing` に従う（[`Self::read_or_new`]）。
     /// 開いているファイルなら、読み直さずにそのタブを選ぶ（ディスクから消えていても、タブの中身はある）。
     /// いちばん長い行がとても長いファイルは、開く前に尋ねる（[`Self::open_read`]。尋ねている間は読み直さない）
     fn open_or_select(
         &mut self,
         path: &Path,
         position: Option<cli::Position>,
+        missing: IfMissing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Opening, Message> {
@@ -410,9 +463,7 @@ impl Workspace {
         if self.waiting_to_open(path, position) {
             return Ok(Opening::Asked);
         }
-        let open = self
-            .read_file(path)
-            .map_err(|error| message!("Cannot open {}: {}", path.display(), error))?;
+        let open = self.read_or_new(path, missing)?;
         Ok(self.open_read(open, position, window, cx))
     }
 
@@ -561,10 +612,10 @@ impl Workspace {
         let Some((id, opened)) = self.find_file(path, cx) else {
             return false;
         };
-        if !self
+        if self
             .slots
             .get(&id)
-            .is_some_and(|slot| slot.is_sensitive(cx))
+            .is_some_and(|slot| slot.remembers_as_recent(cx))
         {
             self.recent.touch(&opened, cx);
         }
@@ -1186,7 +1237,8 @@ impl Workspace {
             TabRequest::Edit(name) => {
                 let home = self.host.home_dir();
                 let path = crate::paths::resolve(&name, &self.base_directory(cx), home.as_deref());
-                self.open_path(&path, window, cx);
+                // Neovim と同じく、ない名前は新しいファイルとして開く（`[New]`）
+                self.open_path_or(&path, IfMissing::OpenNew, window, cx);
             }
             TabRequest::WriteAll(overwrite) => self.write_all(overwrite, window, cx),
             TabRequest::CloseAll => self.close_unpinned(window, cx),

@@ -21,7 +21,8 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Entity, Subscription};
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, Document, Location, Loss, SaveForce, SaveVerdict, TabName,
+    Access, Changes, CloseCheck, Document, KnownDisk, Location, Loss, SaveForce, SaveVerdict,
+    TabName,
 };
 use zz_core::app::tabs::Tab;
 use zz_core::config::{TabStyle, TabTitle};
@@ -174,7 +175,8 @@ impl Deferred {
             }
         }
         if session_tab.text.is_none() {
-            session_tab.snapshot.disk = self.path().and_then(|path| host.disk_stamp(path));
+            session_tab.snapshot.disk =
+                KnownDisk::from(self.path().and_then(|path| host.disk_stamp(path)));
         }
         Ok(Opening {
             session_tab,
@@ -378,6 +380,15 @@ impl TabSlot {
         }
     }
 
+    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない。
+    /// [`zz_core::app::document::Document::remembers_as_recent`] と同じ答え）
+    pub(super) fn remembers_as_recent(&self, cx: &App) -> bool {
+        match self {
+            Self::Shown { content, .. } => content.remembers_as_recent(cx),
+            Self::Deferred(deferred) => document(&deferred.session_tab).remembers_as_recent(),
+        }
+    }
+
     /// 本文が 0 文字か（空白だけでも空ではない。差分ビューアは空でない扱い）。全文は写さず長さで答える。
     /// まだ作っていないタブは、保存しておいた本文で答える（保存済みのファイルで本文を持っていなければ、
     /// 読まないと分からないので空でない扱い）
@@ -542,7 +553,7 @@ mod tests {
         assert!(kept.is_some());
         let restored = |location, text| {
             let mut session_tab = session_tab(location, text);
-            session_tab.snapshot.disk = kept;
+            session_tab.snapshot.disk = KnownDisk::from(kept);
             Deferred::new(session_tab)
         };
         let path = || Location::File(PathBuf::from("/w/a.txt"));
@@ -553,13 +564,16 @@ mod tests {
         assert_ne!(now, kept);
         assert_eq!(
             unsaved.opening(&host).unwrap().session_tab.snapshot.disk,
-            kept
+            KnownDisk::from(kept)
         );
-        assert_eq!(saved.opening(&host).unwrap().session_tab.snapshot.disk, now);
+        assert_eq!(
+            saved.opening(&host).unwrap().session_tab.snapshot.disk,
+            KnownDisk::from(now)
+        );
         let untitled = Deferred::new(session_tab(Location::Untitled, Some("memo")));
         assert_eq!(
             untitled.opening(&host).unwrap().session_tab.snapshot.disk,
-            None
+            KnownDisk::Unknown
         );
     }
 
@@ -730,7 +744,7 @@ mod tests {
         assert_eq!(opening.session_tab.snapshot.changes, Changes::Saved);
         assert_eq!(
             opening.session_tab.snapshot.disk,
-            host.disk_stamp(Path::new("/w/a.txt"))
+            KnownDisk::from(host.disk_stamp(Path::new("/w/a.txt")))
         );
         assert_eq!(
             problem(&opening).as_deref(),

@@ -144,7 +144,15 @@ fn open_in<'a>(
         .expect("the file is in the memory host");
     let host: Arc<dyn crate::host::Host> = host.clone();
     show(cx, config, |config, window, cx| {
-        DocumentView::file(config, host, path, loaded, disk, window, cx)
+        DocumentView::file(
+            config,
+            host,
+            path,
+            loaded,
+            zz_core::app::document::KnownDisk::from(disk),
+            window,
+            cx,
+        )
     })
 }
 

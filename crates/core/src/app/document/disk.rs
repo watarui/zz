@@ -1,8 +1,8 @@
 //! ディスクの印（更新時刻と大きさとファイルの番号）と、自分のファイルへの保存を押し切るか・通すかの型。
 //!
-//! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく。Shell がディスクの
-//! 今の印を取って渡し、覚えているものと違えば「ほかで書き換えられた」とする（比べるのは
-//! [`super::Document::changed_elsewhere`] の 1 か所）。比べるのは 2 つの時:
+//! 付帯情報（[`super::Document`]）は、ファイルを読んだとき・保存したときのディスクの印を覚えておく（新しいファイルを
+//! 開いたときは「なかった」と覚える: [`KnownDisk`]）。Shell がディスクの今の印を取って渡し、覚えているものと違えば
+//! 「ほかで書き換えられた」とする（比べるのは [`super::Document::changed_elsewhere`] の 1 か所）。比べるのは 2 つの時:
 //!
 //! - 保存の前（[`super::Document::judge_save`]）: 書かずに止める（Vim の
 //!   "WARNING: The file has been changed since reading it"）。
@@ -44,13 +44,54 @@ pub struct DiskStamp {
     pub inode: Option<u64>,
 }
 
-impl DiskStamp {
-    /// 覚えている印 `known` のあとに、ほかで書き換えられたか（`now` はディスクの今の印。時刻・大きさ・番号のどれかが
-    /// 違えば書き換えられた）。
-    /// 覚えていない（分からない）とき・今はファイルがない（消えた。保存すれば作り直す）ときは、書き換えられたとしない
+/// 付帯情報が覚えている、ディスクのファイルの状態（読んだとき・保存したとき・開いたとき）。
+///
+/// 「開いたときにファイルがなかった（新しいファイル）」と「印を取れなかった」は、どちらも印がないが、扱いが違う。
+/// 新しいファイルは、保存するまでにほかでファイルができていたら書き換えられたとし（Neovim の W13）、ステータス
+/// バーに新しいファイルと出す。`Option<DiskStamp>` では 2 つを分けられないので enum にする
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnownDisk {
+    /// 読んだとき・保存したときの印
+    Stamp(DiskStamp),
+    /// 開いたときにファイルがなかった（新しいファイル。保存すればできる）
+    Absent,
+    /// 分からない（無題のタブ・印を取れなかった）。ほかで書き換えられたかを確かめない
+    Unknown,
+}
+
+/// 読んだ・保存したあとに取った印から（取れなければ分からない）
+impl From<Option<DiskStamp>> for KnownDisk {
+    fn from(stamp: Option<DiskStamp>) -> Self {
+        stamp.map_or(Self::Unknown, Self::Stamp)
+    }
+}
+
+impl KnownDisk {
+    /// 覚えている印（印でなければ `None`）
     #[must_use]
-    pub fn changed_since(known: Option<Self>, now: Option<Self>) -> bool {
-        matches!((known, now), (Some(known), Some(now)) if known != now)
+    pub const fn stamp(self) -> Option<DiskStamp> {
+        match self {
+            Self::Stamp(stamp) => Some(stamp),
+            Self::Absent | Self::Unknown => None,
+        }
+    }
+
+    /// 覚えている状態のあとに、ほかで書き換えられたか（`now` はディスクの今の印。ファイルがない・取れなければ
+    /// `None`）。
+    ///
+    /// - 印を覚えていれば、時刻・大きさ・番号のどれかが違えば書き換えられた。今はファイルがない（消えた。保存すれば
+    ///   作り直す）ときは、書き換えられたとしない
+    /// - 開いたときにファイルがなかったなら、今はファイルがあれば（ほかで作られた）書き換えられた
+    /// - 分からなければ、書き換えられたとしない
+    #[must_use]
+    pub fn changed_since(self, now: Option<DiskStamp>) -> bool {
+        match (self, now) {
+            (Self::Stamp(known), Some(now)) => known != now,
+            (Self::Absent, Some(_)) => true,
+            (Self::Stamp(_) | Self::Absent | Self::Unknown, None) | (Self::Unknown, Some(_)) => {
+                false
+            }
+        }
     }
 }
 
@@ -145,26 +186,33 @@ mod tests {
     /// 時刻・大きさ・番号のどれかが違えば、書き換えられた
     #[test]
     fn a_different_time_size_or_inode_means_changed() {
-        let read = stamp(10, 100);
-        assert!(!DiskStamp::changed_since(Some(read), Some(read)));
-        assert!(DiskStamp::changed_since(Some(read), Some(stamp(11, 100))));
-        assert!(DiskStamp::changed_since(Some(read), Some(stamp(10, 101))));
+        let read = KnownDisk::Stamp(stamp(10, 100));
+        assert!(!read.changed_since(Some(stamp(10, 100))));
+        assert!(read.changed_since(Some(stamp(11, 100))));
+        assert!(read.changed_since(Some(stamp(10, 101))));
         // 時刻が戻っても（ほかのアプリが元の時刻を付け直しても）、違えば書き換えられた
-        assert!(DiskStamp::changed_since(Some(read), Some(stamp(9, 100))));
+        assert!(read.changed_since(Some(stamp(9, 100))));
         // 同じ時計の刻みに、同じ大きさで、名前を付け替えて書いた
         let renamed = DiskStamp {
             inode: Some(8),
-            ..read
+            ..stamp(10, 100)
         };
-        assert!(DiskStamp::changed_since(Some(read), Some(renamed)));
+        assert!(read.changed_since(Some(renamed)));
     }
 
-    /// 覚えていない・ファイルがなくなったときは、書き換えられたとしない（保存すれば作り直す）
+    /// 分からない・ファイルがなくなったときは、書き換えられたとしない（保存すれば作り直す）
     #[test]
     fn unknown_or_missing_is_not_a_change() {
-        assert!(!DiskStamp::changed_since(None, Some(stamp(10, 100))));
-        assert!(!DiskStamp::changed_since(Some(stamp(10, 100)), None));
-        assert!(!DiskStamp::changed_since(None, None));
+        assert!(!KnownDisk::Unknown.changed_since(Some(stamp(10, 100))));
+        assert!(!KnownDisk::Stamp(stamp(10, 100)).changed_since(None));
+        assert!(!KnownDisk::Unknown.changed_since(None));
+    }
+
+    /// 開いたときになかったファイルが、今はある（ほかで作られた）なら書き換えられた。まだなければ書き換えられていない
+    #[test]
+    fn a_file_made_elsewhere_after_opening_a_new_file_is_a_change() {
+        assert!(KnownDisk::Absent.changed_since(Some(stamp(10, 0))));
+        assert!(!KnownDisk::Absent.changed_since(None));
     }
 
     /// Vim の `!` は両方を押し切り、パレットの上書きは読み取り専用を押し切らない
@@ -192,7 +240,7 @@ mod tests {
     }
 
     proptest! {
-        /// 両方あれば「違う」と同じ。どちらかがなければ書き換えられていない。向きによらない
+        /// 印を覚えていれば、今の印があって違うときだけ書き換えられた。向きによらない。同じ印なら書き換えられていない
         #[test]
         fn changed_means_both_known_and_different(
             known in proptest::option::of(any_stamp()),
@@ -202,9 +250,15 @@ mod tests {
                 (Some(known), Some(now)) => known != now,
                 _ => false,
             };
-            prop_assert_eq!(DiskStamp::changed_since(known, now), expected);
-            prop_assert_eq!(DiskStamp::changed_since(now, known), expected);
-            prop_assert!(!DiskStamp::changed_since(known, known));
+            prop_assert_eq!(KnownDisk::from(known).changed_since(now), expected);
+            prop_assert_eq!(KnownDisk::from(now).changed_since(known), expected);
+            prop_assert!(!KnownDisk::from(known).changed_since(known));
+        }
+
+        /// 開いたときになかったなら、今の印があるときだけ書き換えられた
+        #[test]
+        fn absent_is_changed_exactly_when_a_file_is_there(now in proptest::option::of(any_stamp())) {
+            prop_assert_eq!(KnownDisk::Absent.changed_since(now), now.is_some());
         }
     }
 }

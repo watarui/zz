@@ -107,7 +107,7 @@ use gpui_kit::{
 use zz_core::app::change_marks::ChangeMarksEvent;
 use zz_core::app::document::Verdict;
 use zz_core::app::document::{
-    Access, Changes, CloseCheck, DiskStamp, Document, DocumentEvent, Location, Snapshot,
+    Access, Changes, CloseCheck, Document, DocumentEvent, KnownDisk, Location, Snapshot,
 };
 use zz_core::app::field_edit::{EditRefusal, FieldEditEffect, FieldEditEvent, FieldEditNotice};
 use zz_core::app::find::FindEvent;
@@ -319,18 +319,23 @@ impl DocumentView {
         self.document.keeps_in_session()
     }
 
+    /// 新しいファイルとして開いて、まだ保存していないタブか（[`Document::is_new_file`]）
+    pub fn is_new_file(&self) -> bool {
+        self.document.is_new_file()
+    }
+
     /// 最近開いたファイルに足すか（[`Document::remembers_as_recent`]）
     pub fn remembers_as_recent(&self) -> bool {
         self.document.remembers_as_recent()
     }
 
-    /// 読み込んだファイル（`disk` は読む前に取ったディスクの印）
+    /// 読み込んだファイル（`disk` は読む前に取ったディスクの印。新しいファイルなら [`KnownDisk::Absent`] と空の中身）
     pub fn file(
         config: AppConfig,
         host: Arc<dyn Host>,
         path: PathBuf,
         loaded: DecodedFile,
-        disk: Option<DiskStamp>,
+        disk: KnownDisk,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

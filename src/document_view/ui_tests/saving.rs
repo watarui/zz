@@ -780,3 +780,47 @@ fn saving_keeps_both_the_line_endings_and_the_bytes_that_did_not_change(cx: &mut
     save(&view, cx);
     assert_eq!(host.bytes("/w/a.txt"), Some(original));
 }
+
+// MARK: 新しいファイル（ない名前を開いたタブ）
+
+/// 新しいファイルとして開いたタブ（`path` にファイルはない）を、見えないウインドウに出す
+fn open_new_file<'a>(
+    cx: &'a mut TestAppContext,
+    host: &Arc<MemoryHost>,
+    path: &str,
+) -> (gpui_kit::Entity<DocumentView>, &'a mut VisualTestContext) {
+    let host: Arc<dyn crate::host::Host> = host.clone();
+    let path = std::path::PathBuf::from(path);
+    super::show(cx, AppConfig::default(), |config, window, cx| {
+        DocumentView::file(
+            config,
+            host,
+            path,
+            zz_core::encoding::DecodedFile::empty(),
+            zz_core::app::document::KnownDisk::Absent,
+            window,
+            cx,
+        )
+    })
+}
+
+/// 新しいファイルのタブは、保存するまでステータスバーに「新しいファイル」と出す（名前の打ち間違いに気づくため）。
+/// 保存したら、親のフォルダを作ってファイルを書き、出さなくなる
+#[gpui_kit::test]
+fn a_new_file_says_so_in_the_status_bar_until_it_is_saved(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (view, cx) = open_new_file(cx, &host, "/w/sub/new.txt");
+    let shows_new_file = |cx: &mut VisualTestContext| {
+        crate::test_support::render(cx);
+        cx.update(|window, _| {
+            gpui_kit::test::TestWindowExt::try_find(window, super::super::status_bar::NEW_FILE_ID)
+                .is_some()
+        })
+    };
+    assert!(shows_new_file(cx));
+    assert!(!view.read_with(cx, |view, _| view.has_unsaved_changes()));
+    save(&view, cx);
+    assert_eq!(host.bytes("/w/sub/new.txt"), Some(Vec::new()));
+    assert_eq!(host.created_folders(), [std::path::PathBuf::from("/w/sub")]);
+    assert!(!shows_new_file(cx));
+}

@@ -26,7 +26,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod disk;
 mod weight;
 
-pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
+pub use disk::{DiskStamp, DiskTicket, KnownDisk, SaveForce, SaveVerdict};
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
 /// 重いので切ったもの（[`DocumentNotice::LargeText`]。[`Document::opening_notice`] は、どれかが `true` のときだけ
@@ -635,10 +635,10 @@ pub struct Snapshot {
     pub access: Access,
     pub options: ViewOptions,
     pub header_row: Option<usize>,
-    /// 読んだとき・保存したときのディスクの印（[`Document::disk`]）。保存していない変更を残したタブは、次に
-    /// 起動したときもこれと比べ、閉じている間にほかで書き換えられたことに気づく。ファイルを読み直して戻すタブは、
-    /// Shell が読む前に取った印に置き換えてから戻す
-    pub disk: Option<DiskStamp>,
+    /// 読んだとき・保存したときのディスクの印か、新しいファイルとして開いたこと（[`Document::disk`]）。保存して
+    /// いない変更を残したタブは、次に起動したときもこれと比べ、閉じている間にほかで書き換えられた（新しいファイルなら
+    /// 作られた）ことに気づく。ファイルを読み直して戻すタブは、Shell が読む前に取った印に置き換えてから戻す
+    pub disk: KnownDisk,
     /// 表で左から固定する列の数（0 は固定しない）
     pub frozen_columns: usize,
 }
@@ -708,9 +708,10 @@ pub struct Document {
     next_change: ChangeSource,
     /// git で管理されているかを確かめて、読み取り専用にするか決めるのを待っているか
     tracked_check: TrackedCheck,
-    /// ファイルを読んだとき・保存したときのディスクの印。分からなければ（無題のタブ・印を取れなかった）
-    /// `None` で、ほかで書き換えられたかを確かめない。セッションから戻したタブは残しておいた印（[`Snapshot::disk`]）
-    disk: Option<DiskStamp>,
+    /// ファイルを読んだとき・保存したときのディスクの印か、開いたときにファイルがなかった（新しいファイル）こと。
+    /// 分からなければ（無題のタブ・印を取れなかった）ほかで書き換えられたかを確かめない。セッションから戻したタブは
+    /// 残しておいたもの（[`Snapshot::disk`]）
+    disk: KnownDisk,
     /// タブに戻ったときに、もう応じたほかの書き換えの印と、どう応じたか。同じ書き換えに何度も応じない
     /// （[`DocumentEvent::Returned`]）が、応じたときから変わったら応じ直す（[`Answer`]）。読んだ・保存したら忘れる
     noticed: Option<(DiskStamp, Answer)>,
@@ -801,7 +802,7 @@ impl Document {
             frozen_columns: 0,
             next_change: ChangeSource::Edit,
             tracked_check: TrackedCheck::Done,
-            disk: None,
+            disk: KnownDisk::Unknown,
             noticed: None,
             emptied_newline: EmptiedNewline::default(),
             field_masking: FieldMasking::default(),
@@ -891,13 +892,14 @@ impl Document {
     }
 
     /// ファイルから読み込んだ文書の付帯情報。`language` は、パスと中身から Shell が判定した言語、`disk` は読む前に
-    /// 取ったディスクの印。git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
+    /// 取ったディスクの印（新しいファイルとして開いたなら [`KnownDisk::Absent`] で、`document` は空の中身）。
+    /// git の状態（[`DocumentEvent::GitRead`]）が届いたら、設定に従って読み取り専用にするかを決める
     #[must_use]
     pub fn from_file(
         path: PathBuf,
         document: &DecodedFile,
         language: Language,
-        disk: Option<DiskStamp>,
+        disk: KnownDisk,
     ) -> Self {
         let mut opened = Self {
             tracked_check: TrackedCheck::Waiting,
@@ -915,7 +917,7 @@ impl Document {
         path: PathBuf,
         document: &DecodedFile,
         language: Language,
-        disk: Option<DiskStamp>,
+        disk: KnownDisk,
     ) {
         let cell_delimiter = language.delimiter();
         let Judged { defaults, original } =
@@ -1070,17 +1072,24 @@ impl Document {
         }
     }
 
-    /// 読んだとき・保存したときのディスクの印（分からなければ `None`）
+    /// 覚えているディスクの状態（読んだとき・保存したときの印か、新しいファイルか、分からないか）
     #[must_use]
-    pub fn disk(&self) -> Option<DiskStamp> {
+    pub fn disk(&self) -> KnownDisk {
         self.disk
+    }
+
+    /// 新しいファイルとして開いて、まだ保存していない（読み直してもいない）タブか。ステータスバーに新しいファイルと
+    /// 出し、保存するときは親のフォルダを作る
+    #[must_use]
+    pub fn is_new_file(&self) -> bool {
+        self.disk == KnownDisk::Absent
     }
 
     /// 読んだ・保存したことのあるファイル（ディスクの印を持つ）が、今はない（ほかで消された）か。`now` はディスクの
     /// 今の印（なければ `None`）。新しいファイルとして開いて、まだ書いていないタブは数えない
     #[must_use]
     pub fn file_gone(&self, now: Option<DiskStamp>) -> bool {
-        self.disk.is_some() && now.is_none()
+        matches!(self.disk, KnownDisk::Stamp(_)) && now.is_none()
     }
 
     #[must_use]
@@ -1503,7 +1512,7 @@ impl Document {
         self.format_changed = false;
         self.saves += 1;
         // 次の保存は、いま書いたものと比べる
-        self.disk = disk;
+        self.disk = KnownDisk::from(disk);
         self.noticed = None;
         self.emptied_newline.forget();
         self.detected_sensitive |= detected.is_sensitive();
@@ -1556,7 +1565,7 @@ impl Document {
                 let original = self.original_line_endings.take();
                 let bytes = self.original_bytes.take();
                 let language = self.language.clone();
-                self.set_file(path, &document, language, disk);
+                self.set_file(path, &document, language, KnownDisk::from(disk));
                 // 文字コード（BOM も）・改行コード・符号の記録（同じ字の符号）が変わっていれば、読み直したと知らせる
                 // （次の保存はそれで書く）
                 let same_format = encoding == self.encoding
@@ -1573,7 +1582,7 @@ impl Document {
         };
         let wrapped = self.soft_wraps(config);
         let before = self.weight;
-        self.set_file(path, &document, language, disk);
+        self.set_file(path, &document, language, KnownDisk::from(disk));
         let turn_off =
             (wrapped && !self.soft_wraps(config)).then_some(DocumentEffect::TurnOffSoftWrap);
         // 重くなったら、切ったものを知らせる（読み直したという知らせより後に出して、そちらを見せる）
@@ -1880,7 +1889,7 @@ impl Document {
     /// 印を持たない（無題のタブ・取れなかった）・今はファイルがない（消えた）ときは、書き換えられたとしない
     #[must_use]
     pub fn changed_elsewhere(&self, now: Option<DiskStamp>) -> bool {
-        DiskStamp::changed_since(self.disk, now)
+        self.disk.changed_since(now)
     }
 
     /// このタブのファイルに保存するか（保存・`:w`・`:wq`・`:wa`・パレットの上書き。名前を付けて保存は
@@ -1941,16 +1950,23 @@ impl Document {
         self.language.is_sensitive()
     }
 
-    /// セッションに残すか。使い捨てのタブ（作り直せる）と機微なタブ（残してはいけない）は残さない
+    /// セッションに残すか。使い捨てのタブ（作り直せる）と機微なタブ（残してはいけない）と、手付かずの新しいファイルの
+    /// タブ（保存していない変更のない新しいファイル）は残さない
     #[must_use]
     pub fn keeps_in_session(&self) -> bool {
-        !self.is_disposable() && !self.is_sensitive()
+        !self.is_disposable() && !self.is_sensitive() && !self.is_untouched_new_file()
     }
 
-    /// 最近開いたファイルに足すか（機微なタブは足さない）
+    /// 新しいファイルとして開いて、保存していない変更もないタブか（セッションに残さない。戻すときにファイルがなく、
+    /// 開けないため。閉じても失うものはない）
+    fn is_untouched_new_file(&self) -> bool {
+        self.is_new_file() && self.changes() == Changes::Saved
+    }
+
+    /// 最近開いたファイルに足すか（機微なタブと、まだファイルのない新しいファイルのタブは足さない）
     #[must_use]
     pub fn remembers_as_recent(&self) -> bool {
-        !self.is_sensitive()
+        !self.is_sensitive() && !self.is_new_file()
     }
 
     /// ウインドウを閉じる・終了する前に確かめるか（セッションを書く、ふつうの起動で）。

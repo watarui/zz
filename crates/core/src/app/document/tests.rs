@@ -43,7 +43,7 @@ fn language(name: &str) -> Language {
 /// Shell がする判定（パスから、分からなければ中身から）と同じ形で、ファイルの付帯情報を作る
 fn from_file(path: &str, document: &DecodedFile) -> Document {
     let language = Languages::builtin().detect(path, &document.text);
-    Document::from_file(PathBuf::from(path), document, language, None)
+    Document::from_file(PathBuf::from(path), document, language, KnownDisk::Unknown)
 }
 
 /// 読んだ結果（改行コードは `line_ending` の 1 種類）
@@ -1097,7 +1097,7 @@ fn record_fields_are_colored_even_in_a_large_text() {
         PathBuf::from("/tmp/a.rec"),
         &large,
         languages.detect("/tmp/a.rec", &large.text),
-        None,
+        KnownDisk::Unknown,
     );
     assert_eq!(records.language().name(), "Sample Records");
     assert!(records.highlights());
@@ -2351,7 +2351,7 @@ fn sensitive_file() -> Document {
         PathBuf::from("/tmp/data.zzsecret"),
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
         sample_secret(true),
-        None,
+        KnownDisk::Unknown,
     )
 }
 
@@ -2395,7 +2395,7 @@ fn a_sensitive_tab_is_not_kept_in_the_session() {
         PathBuf::from("/tmp/data.zzsecret"),
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
         sample_secret(false),
-        None,
+        KnownDisk::Unknown,
     );
     assert!(!ordinary.is_sensitive());
     assert!(ordinary.keeps_in_session());
@@ -2758,7 +2758,7 @@ fn read_with(disk: Option<DiskStamp>) -> Document {
         PathBuf::from("/tmp/a.txt"),
         &loaded("abc\n", TextEncoding::Utf8, LineEnding::Lf),
         Language::default(),
-        disk,
+        KnownDisk::from(disk),
     )
 }
 
@@ -2823,7 +2823,7 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
         file.handle(saved_with(Some(written)), &config()),
         [DocumentEffect::Persist]
     );
-    assert_eq!(file.disk(), Some(written));
+    assert_eq!(file.disk(), KnownDisk::Stamp(written));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(written)),
         SaveVerdict::Write
@@ -2835,11 +2835,102 @@ fn saving_stops_when_the_file_was_changed_elsewhere() {
 
     // 読み直した: 次は読み直したものと比べる
     file.handle(reloaded_with(Some(elsewhere)), &config());
-    assert_eq!(file.disk(), Some(elsewhere));
+    assert_eq!(file.disk(), KnownDisk::Stamp(elsewhere));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(elsewhere)),
         SaveVerdict::Write
     );
+}
+
+/// 新しいファイルとして開いた（ファイルがなかった）タブ: 空の中身
+fn new_file() -> Document {
+    Document::from_file(
+        PathBuf::from("/tmp/a.txt"),
+        &loaded("", TextEncoding::Utf8, LineEnding::Lf),
+        Language::default(),
+        KnownDisk::Absent,
+    )
+}
+
+/// 新しいファイルのタブは、保存していない変更がなく、閉じても確かめない。手付かずならセッションに残さない
+/// （戻すときにファイルがなく、開けないため）。消えたファイルとしても扱わない
+#[test]
+fn an_untouched_new_file_closes_without_asking_and_is_not_kept() {
+    let file = new_file();
+    assert!(file.is_new_file());
+    assert_eq!(file.changes(), Changes::Saved);
+    assert_eq!(file.close_check(&StringText::new("")), CloseCheck::Close);
+    assert!(!file.keeps_in_session());
+    assert!(!file.file_gone(None));
+}
+
+/// 新しいファイルを保存する前に、ほかで同じ名前のファイルができていたら止める（Neovim の W13 と同じ考え）。
+/// `!` とパレットの上書きは押し切る。まだなければ書く
+#[test]
+fn a_file_made_elsewhere_before_saving_a_new_file_stops_the_save() {
+    let file = new_file();
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, None),
+        SaveVerdict::Write
+    );
+    let made = stamp(1, 4);
+    assert_eq!(
+        file.judge_save(SaveForce::Guarded, Some(made)),
+        SaveVerdict::ChangedElsewhere
+    );
+    assert_eq!(
+        file.judge_save(SaveForce::Forced, Some(made)),
+        SaveVerdict::WriteOverOtherChanges
+    );
+}
+
+/// 保存したら、ふつうのファイルのタブになる（次はいま書いたものと比べる）
+#[test]
+fn saving_a_new_file_makes_it_an_ordinary_file() {
+    let mut file = new_file();
+    let written = stamp(1, 0);
+    file.handle(saved_with(Some(written)), &config());
+    assert!(!file.is_new_file());
+    assert_eq!(file.disk(), KnownDisk::Stamp(written));
+}
+
+/// 手付かずの新しいファイルのタブに戻ったとき、ほかでファイルができていれば読み直してもらう（まだなければ何もしない）
+#[test]
+fn returning_to_an_untouched_new_file_made_elsewhere_reads_it() {
+    let mut file = new_file();
+    let none = file.handle(
+        DocumentEvent::Returned {
+            disk: None,
+            can_redo: false,
+        },
+        &config(),
+    );
+    assert_eq!(none, []);
+    let made = stamp(1, 4);
+    let effects = file.handle(
+        DocumentEvent::Returned {
+            disk: Some(made),
+            can_redo: false,
+        },
+        &config(),
+    );
+    assert!(
+        matches!(effects[..], [DocumentEffect::ReadAgain { disk, .. }] if disk == made),
+        "{effects:?}"
+    );
+}
+
+/// 書いた新しいファイルのタブはセッションに残し、戻しても新しいファイルのまま（ほかで作られたら気づく）
+#[test]
+fn an_edited_new_file_is_kept_as_a_new_file() {
+    let mut file = new_file();
+    file.handle(edited(1), &config());
+    assert!(file.keeps_in_session());
+    let snapshot = file.snapshot();
+    assert_eq!(snapshot.disk, KnownDisk::Absent);
+    let restored = Document::restore(snapshot, "x");
+    assert!(restored.is_new_file());
+    assert!(restored.changed_elsewhere(Some(stamp(1, 4))));
 }
 
 /// 読み取り専用のタブは、まず読み取り専用で止める（ほかで書き換えられていても、読み取り専用と答える）。
@@ -2883,9 +2974,9 @@ fn a_restored_document_keeps_the_stamp_it_had() {
     let mut file = read_with(Some(read));
     file.handle(edited(1), &config());
     let snapshot = file.snapshot();
-    assert_eq!(snapshot.disk, Some(read));
+    assert_eq!(snapshot.disk, KnownDisk::Stamp(read));
     let mut restored = Document::restore(snapshot, "xabc\n");
-    assert_eq!(restored.disk(), Some(read));
+    assert_eq!(restored.disk(), KnownDisk::Stamp(read));
     assert!(!restored.changed_elsewhere(Some(read)));
     let elsewhere = stamp(2, 9);
     assert!(restored.changed_elsewhere(Some(elsewhere)));
@@ -3031,7 +3122,7 @@ fn returning_while_it_can_redo_tells_instead_of_reading_a_different_text() {
             KeyStyle::Vim,
         ))]
     );
-    assert_eq!(file.disk(), Some(stamp(1, 4)));
+    assert_eq!(file.disk(), KnownDisk::Stamp(stamp(1, 4)));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(elsewhere)),
         SaveVerdict::ChangedElsewhere
@@ -3069,7 +3160,7 @@ fn returning_while_it_can_redo_takes_the_stamp_of_the_same_text() {
     );
     let same = same_text_read_again(TextEncoding::Utf8, LineEnding::Lf, touched);
     assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
-    assert_eq!(file.disk(), Some(touched));
+    assert_eq!(file.disk(), KnownDisk::Stamp(touched));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(touched)),
         SaveVerdict::Write
@@ -3171,7 +3262,7 @@ fn reading_again_keeps_the_line_and_column_of_the_cursor() {
             DocumentEffect::Notify(DocumentNotice::Reloaded),
         ]
     );
-    assert_eq!(file.disk(), Some(stamp(2, 9)));
+    assert_eq!(file.disk(), KnownDisk::Stamp(stamp(2, 9)));
     // 短くなっていれば、端に丸める
     let shorter = file.handle(again("ab\n", changed(4, 9)), &config());
     assert!(
@@ -3248,7 +3339,7 @@ fn reading_what_zz_wrote_itself_is_not_told() {
             DocumentEffect::Persist,
         ]
     );
-    assert_eq!(file.disk(), Some(stamp(2, 9)));
+    assert_eq!(file.disk(), KnownDisk::Stamp(stamp(2, 9)));
     assert_eq!(file.changes(), Changes::Saved);
 }
 
@@ -3303,7 +3394,7 @@ fn reading_the_same_text_again_only_takes_the_stamp() {
     );
     let same = same_text_read_again(TextEncoding::Utf8, LineEnding::Lf, touched);
     assert_eq!(file.handle(same, &config()), [DocumentEffect::Persist]);
-    assert_eq!(file.disk(), Some(touched));
+    assert_eq!(file.disk(), KnownDisk::Stamp(touched));
     assert_eq!(
         file.judge_save(SaveForce::Guarded, Some(touched)),
         SaveVerdict::Write
@@ -3588,7 +3679,7 @@ mod disk_model {
                             if disk.is_none() {
                                 continue;
                             }
-                            snapshot.disk = disk;
+                            snapshot.disk = KnownDisk::from(disk);
                             written_elsewhere = false;
                         }
                         document = Document::restore(snapshot, "");
@@ -3730,7 +3821,7 @@ fn records_save_concerns_compare_the_document_with_the_layout() {
             PathBuf::from("/tmp/a.rec"),
             file,
             languages.detect("/tmp/a.rec", &file.text),
-            None,
+            KnownDisk::Unknown,
         )
     };
     let fits = StringText::new("01見\n02ｱｲ\n");
@@ -3800,7 +3891,7 @@ fn records_with_characters_in_the_file_codes_are_not_asked_about() {
             PathBuf::from("/tmp/a.rec"),
             file,
             languages.detect("/tmp/a.rec", &file.text),
-            None,
+            KnownDisk::Unknown,
         )
     };
     // 「01」と外字（`F040` = U+E000）の 4 バイトの行
@@ -3875,7 +3966,7 @@ fn a_tab_whose_file_matches_a_sensitive_definition_keeps_its_language() {
             PathBuf::from("/tmp/data.zzsecret"),
             &loaded("a,b", TextEncoding::Utf8, LineEnding::Lf),
             language.clone(),
-            None,
+            KnownDisk::Unknown,
         )
     };
     let choose = |document: &mut Document, language: &Language, table: bool| {
@@ -3938,7 +4029,7 @@ fn reading_content_that_matches_a_sensitive_definition_wins_over_a_chosen_langua
         PathBuf::from("/tmp/a.txt"),
         &loaded("x\n", TextEncoding::Utf8, LineEnding::Lf),
         plain.clone(),
-        None,
+        KnownDisk::Unknown,
     );
     document.handle(DocumentEvent::SetLanguage(markdown.clone()), &config());
     document.handle(reloaded_as(&plain), &config());
@@ -3998,7 +4089,7 @@ fn whether_a_file_matches_a_sensitive_definition_follows_saves_and_reloads() {
         PathBuf::from("/tmp/data.zzsecret"),
         &loaded("x", TextEncoding::Utf8, LineEnding::Lf),
         plain.clone(),
-        None,
+        KnownDisk::Unknown,
     );
     assert!(!set_markdown(&mut document));
     document.handle(DocumentEvent::Redetected(secret.clone()), &config());

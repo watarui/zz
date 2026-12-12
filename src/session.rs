@@ -35,7 +35,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use gpui_kit::base::input::Rope;
 use serde::{Deserialize, Serialize};
 use zz_core::app::document::{
-    Access, Changes, DiskStamp, Location, Override, Snapshot, ViewOptions,
+    Access, Changes, DiskStamp, KnownDisk, Location, Override, Snapshot, ViewOptions,
 };
 use zz_core::app::tabs::{Pin, Tab, TabId};
 use zz_core::cli::Launch;
@@ -148,8 +148,10 @@ struct TabEntry<'a, T> {
     frozen_columns: Option<usize>,
     /// このタブだけのタブの幅（範囲の外なら設定に従う）
     tab_width: Option<usize>,
-    /// 読んだとき・保存したときのディスクの印（分からない・表せない時刻なら `None`。確かめない）
+    /// 読んだとき・保存したときのディスクの印（分からない・表せない時刻・新しいファイルなら `None`。確かめない）
     disk: Option<StampEntry>,
+    /// 新しいファイルとして開いて、まだ保存していないタブか（ファイルがない。保存するまでにできていたら気づく）
+    new_file: bool,
 }
 
 /// ない項目の既定値（ID が空なら、本文のないタブは落とす。ほかは名前の分からない列挙型と同じく、それぞれの
@@ -180,6 +182,7 @@ impl<T> Default for TabEntry<'_, T> {
             frozen_columns: None,
             tab_width: None,
             disk: None,
+            new_file: false,
         }
     }
 }
@@ -866,7 +869,11 @@ fn from_entry<T>(
             highlight: to_override(entry.highlight),
         },
         header_row: entry.header_row,
-        disk: entry.disk.as_ref().and_then(from_stamp_entry),
+        disk: if entry.new_file {
+            KnownDisk::Absent
+        } else {
+            KnownDisk::from(entry.disk.as_ref().and_then(from_stamp_entry))
+        },
         frozen_columns: entry.frozen_columns.unwrap_or(0),
     };
     Some(SessionTab {
@@ -915,7 +922,8 @@ fn to_entry<'a>(
         header_row: snapshot.header_row,
         frozen_columns: (snapshot.frozen_columns > 0).then_some(snapshot.frozen_columns),
         tab_width: snapshot.options.tab_width.map(TabWidth::get),
-        disk: snapshot.disk.and_then(to_stamp_entry),
+        disk: snapshot.disk.stamp().and_then(to_stamp_entry),
+        new_file: snapshot.disk == KnownDisk::Absent,
     }
 }
 

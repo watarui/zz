@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use zz_core::app::document::Changes;
+use zz_core::app::document::{Changes, KnownDisk};
 
 use super::{
     act, diff_highlights, file, input, last_notice, open_path, open_with, press, primary,
@@ -181,7 +181,7 @@ fn a_restored_tab_is_guarded_from_when_it_was_restored(cx: &mut TestAppContext) 
 fn unsaved_tab_not_selected(host: &MemoryHost) -> Session {
     let mut edited = file(2, "/w/a.txt");
     edited.snapshot.changes = Changes::Unsaved;
-    edited.snapshot.disk = host.disk_stamp(Path::new("/w/a.txt"));
+    edited.snapshot.disk = KnownDisk::from(host.disk_stamp(Path::new("/w/a.txt")));
     edited.text = Some("unsaved\n".into());
     session(vec![untitled(1, ""), edited], 1)
 }

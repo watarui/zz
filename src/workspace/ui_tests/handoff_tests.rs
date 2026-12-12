@@ -108,12 +108,14 @@ fn cursor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<u
     })
 }
 
+/// `a.txt` と `b.txt` と、読めない `locked.txt`（開けないファイル。ない名前は新しいファイルとして開くので）
 fn host() -> Arc<MemoryHost> {
-    Arc::new(
-        MemoryHost::default()
-            .with_file("/w/a.txt", TEXT)
-            .with_file("/w/b.txt", TEXT),
-    )
+    let host = MemoryHost::default()
+        .with_file("/w/a.txt", TEXT)
+        .with_file("/w/b.txt", TEXT)
+        .with_file("/w/locked.txt", TEXT);
+    host.set_readable("/w/locked.txt", false);
+    Arc::new(host)
 }
 
 /// 渡されたファイルは新しいタブで開いて選ぶ。起動のときにあった空の無題のタブは閉じない（閉じるかは起動の
@@ -219,12 +221,12 @@ fn a_file_that_cannot_be_opened_is_told_in_the_window(cx: &mut TestAppContext) {
     hand(
         &sender,
         cx,
-        handoff(Wait::No, &[("/w/gone.txt", Place::FromName)]),
+        handoff(Wait::No, &[("/w/locked.txt", Place::FromName)]),
     );
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert!(
         last_notice(&workspace, cx)
-            .is_some_and(|text| text.starts_with("Cannot open /w/gone.txt: ")),
+            .is_some_and(|text| text.starts_with("Cannot open /w/locked.txt: ")),
         "{:?}",
         last_notice(&workspace, cx)
     );
@@ -266,7 +268,7 @@ fn a_wait_for_two_files_is_answered_once_after_both_are_closed(cx: &mut TestAppC
             Wait::UntilClosed,
             &[
                 ("/w/a.txt", Place::FromName),
-                ("/w/gone.txt", Place::FromName),
+                ("/w/locked.txt", Place::FromName),
                 ("/w/b.txt", Place::FromName),
             ],
         ),
@@ -309,6 +311,30 @@ fn two_waits_for_an_open_file_are_answered_when_its_tab_is_closed(cx: &mut TestA
     assert_eq!(answered(&second), [WaitOutcome::Closed]);
 }
 
+/// ない名前は、空の新しいタブで開く（端末の `zz new.txt`。起動の引数と同じ）。`--wait` は、保存しなくても、
+/// タブを閉じたら `closed` を返す
+#[gpui_kit::test]
+fn a_missing_name_opens_a_new_file_tab_and_closing_it_answers_the_wait(cx: &mut TestAppContext) {
+    let host = host();
+    let (workspace, cx, sender) = launch(cx, &host, None);
+    let answers = hand(
+        &sender,
+        cx,
+        handoff(Wait::UntilClosed, &[("/w/new.txt", Place::FromName)]),
+    );
+    assert_eq!(titles(&workspace, cx), ["Untitled", "new.txt"]);
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/new.txt"))
+    );
+    assert_eq!(selected_document_text(&workspace, cx).as_deref(), Some(""));
+    assert_eq!(last_notice(&workspace, cx), None);
+    assert_eq!(answered(&answers), []);
+    act(cx, CloseTab);
+    assert_eq!(answered(&answers), [WaitOutcome::Closed]);
+    assert_eq!(host.bytes("/w/new.txt"), None);
+}
+
 /// 1 つも開けなければ、すぐ `unopened` を返す（理由はウインドウで知らせる）
 #[gpui_kit::test]
 fn a_wait_for_files_that_cannot_be_opened_is_answered_at_once(cx: &mut TestAppContext) {
@@ -317,10 +343,10 @@ fn a_wait_for_files_that_cannot_be_opened_is_answered_at_once(cx: &mut TestAppCo
     let answers = hand(
         &sender,
         cx,
-        handoff(Wait::UntilClosed, &[("/w/gone.txt", Place::FromName)]),
+        handoff(Wait::UntilClosed, &[("/w/locked.txt", Place::FromName)]),
     );
     assert_eq!(answered(&answers), [WaitOutcome::Unopened]);
-    assert!(last_notice(&workspace, cx).is_some_and(|text| text.contains("/w/gone.txt")));
+    assert!(last_notice(&workspace, cx).is_some_and(|text| text.contains("/w/locked.txt")));
 }
 
 /// ウインドウを閉じたら（`Workspace` が消える）、待っている頼みのどれにも `closed` を返す

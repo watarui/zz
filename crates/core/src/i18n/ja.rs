@@ -1478,6 +1478,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "Never silently change a distant line you may not see",
         "見えていないかもしれない遠くの行を、黙って変えない",
     ),
+    ("New File", "新しいファイル"),
     ("New Tab", "新しいタブ"),
     ("New tab", "新しいタブ"),
     ("Newest First", "新しい順"),

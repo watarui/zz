@@ -22,6 +22,19 @@ pub struct DecodedFile {
     pub original_bytes: Option<OriginalBytes>,
 }
 
+impl DecodedFile {
+    /// 空のファイルを読んだ結果（UTF-8・改行なし）。新しいファイルとして開くタブの中身
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            text: UserText::from(String::new()),
+            encoding: TextEncoding::Utf8,
+            line_endings: DetectedLineEndings::None,
+            original_bytes: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
     /// 対応しているどの文字コードとしても読めない。
@@ -503,6 +516,12 @@ mod japanese {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 新しいファイルの中身は、空のファイルを読んだものと同じ
+    #[test]
+    fn an_empty_file_is_what_reading_no_bytes_gives() {
+        assert_eq!(decode(&b""[..]), Ok(DecodedFile::empty()));
+    }
 
     /// 読んだ結果。改行がなければ改行コードは `None`、あれば `line_ending` の 1 種類
     fn doc(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> DecodedFile {

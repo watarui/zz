@@ -40,7 +40,7 @@ fn session_tab(location: Location, text: Option<&str>) -> SessionTab {
                 highlight: Override::On,
             },
             header_row: Some(3),
-            disk: Some(DiskStamp {
+            disk: KnownDisk::Stamp(DiskStamp {
                 modified: UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
                 len: 42,
                 inode: Some(1_234_567),
@@ -141,7 +141,7 @@ mod round_trip {
                     },
                     options,
                     header_row,
-                    disk,
+                    disk: KnownDisk::from(disk),
                     frozen_columns,
                 },
             )
@@ -740,20 +740,36 @@ fn missing_fields_read_as_defaults_and_unknown_fields_are_skipped() {
     assert!(matches!(error, Err(ReadError::Json(_))));
 }
 
+/// 新しいファイルのタブ（ファイルがまだない）は、JSON を通しても新しいファイルのまま戻る（印は書かない）。
+/// ふつうのタブは新しいファイルにならない
+#[test]
+fn a_new_file_tab_survives_the_json() {
+    let mut original = session_tab(Location::File(PathBuf::from("/w/new.txt")), Some("x"));
+    original.snapshot.disk = KnownDisk::Absent;
+    let json = entry_json(&original);
+    assert_eq!(json["new_file"], serde_json::json!(true));
+    assert_eq!(json["disk"], serde_json::Value::Null);
+    let back = read_entry(&json).unwrap();
+    assert_eq!(back.snapshot.disk, KnownDisk::Absent);
+    original.snapshot.disk = KnownDisk::Unknown;
+    let back = read_entry(&entry_json(&original)).unwrap();
+    assert_eq!(back.snapshot.disk, KnownDisk::Unknown);
+}
+
 /// ディスクの印で表せない時刻（1970 年より前・手で書き換えて大きすぎる）は残さず、確かめないタブとして戻す
 #[test]
 fn a_stamp_out_of_range_is_not_kept() {
     let mut original = session_tab(Location::File(PathBuf::from("/w/a.txt")), Some("x"));
-    original.snapshot.disk = Some(DiskStamp {
+    original.snapshot.disk = KnownDisk::Stamp(DiskStamp {
         modified: UNIX_EPOCH - Duration::from_secs(1),
         len: 3,
         inode: None,
     });
     let back = read_entry(&entry_json(&original)).unwrap();
-    assert_eq!(back.snapshot.disk, None);
+    assert_eq!(back.snapshot.disk, KnownDisk::Unknown);
     let huge = serde_json::json!({ "seconds": u64::MAX, "nanos": 999_999_999, "len": 3 });
     let back = read_patched(&serde_json::json!({ "disk": huge })).unwrap();
-    assert_eq!(back.snapshot.disk, None);
+    assert_eq!(back.snapshot.disk, KnownDisk::Unknown);
 }
 
 /// 色付けの選び直しは `highlight` に書き、欄がなければ（足す前に書いた版 6）選び直していないものとして読む

@@ -81,11 +81,12 @@ impl Workspace {
             .write(ticket, self.host.as_ref(), &self.session(cx));
     }
 
-    /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブのファイルは足さない）
+    /// 開いているファイルで、最近使ったファイルにまだないものを足す（機微なタブと新しいファイルのタブのファイルは
+    /// 足さない）
     pub(super) fn remember_open_files(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self
             .slots_in_order()
-            .filter(|(_, slot)| !slot.is_sensitive(cx))
+            .filter(|(_, slot)| slot.remembers_as_recent(cx))
             .filter_map(|(_, slot)| slot.path(cx))
             .collect();
         self.recent.include_all(&paths, cx);

@@ -32,6 +32,15 @@ use crate::test_support::{LogLine, capture_log, keys};
 use crate::workspace::Workspace;
 use crate::workspace::tab_slot::TabSlot;
 
+/// 読めないファイル（あるが、読む権限がない）を置く。ない名前は新しいファイルとして開くので、開けないファイルには
+/// これを使う
+fn unreadable(host: &MemoryHost, paths: &[&str]) {
+    for path in paths {
+        host.write_file(path, "ZZSECRET body\n");
+        host.set_readable(path, false);
+    }
+}
+
 /// 作り話の言語の定義（機微かを選べる）
 fn definition(name: &str, extension: &str, sensitive: bool) -> LanguageDefinition {
     LanguageDefinition::parse(&format!(
@@ -622,6 +631,7 @@ fn file_names_are_hidden_while_a_sensitive_tab_is_open(cx: &mut TestAppContext) 
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host =
         Arc::new(MemoryHost::default().with_file("/w/ZZSECRETname.zzsecret", "ZZSECRET body\n"));
+    unreadable(&host, &["/w/gone.txt", "/w/ZZSECRETgone.zzsecret"]);
     let restored = session(vec![untitled(1, "memo")], 1);
     let (workspace, cx) = open_with(cx, &host, Some(restored), without_vim());
     let mut all = Vec::new();
@@ -1103,6 +1113,7 @@ fn a_restored_sensitive_tab_without_text_that_cannot_be_read_is_closed(cx: &mut 
 fn a_sensitive_file_that_cannot_be_opened_keeps_its_path_off_the_terminal(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(MemoryHost::default());
+    unreadable(&host, &["/w/ZZSECRETgone.zzsecret", "/w/gone.txt"]);
     let (workspace, cx) = open(cx, &host, None);
     let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let failures = open_arguments(&workspace, cx, &["/w/ZZSECRETgone.zzsecret"]);
@@ -1132,6 +1143,7 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
         .expect("the definition is valid"),
     );
     let host = Arc::new(MemoryHost::default());
+    unreadable(&host, &["ZZSECRETgone.zzrel"]);
     let (workspace, cx) = open(cx, &host, None);
     let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let lines = capture_log(|| {
@@ -1150,6 +1162,24 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
     assert_not_logged_above_trace(&lines, "ZZSECRET");
 }
 
+/// 機微な定義に当たるない名前を渡したら、新しいファイルの機微なタブとして開く。開く途中のログにも名前を出さない
+#[gpui_kit::test]
+fn a_missing_sensitive_argument_opens_a_sensitive_new_file_without_logging_its_name(
+    cx: &mut TestAppContext,
+) {
+    crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
+    let host = Arc::new(MemoryHost::default());
+    let (workspace, cx) = open_with(cx, &host, None, without_vim());
+    let lines = capture_log(|| {
+        assert_eq!(
+            open_arguments(&workspace, cx, &["/w/ZZSECRETnew.zzsecret"]),
+            Vec::<String>::new()
+        );
+    });
+    assert!(guard(&workspace, cx));
+    assert_not_logged_above_trace(&lines, "ZZSECRET");
+}
+
 /// 無いファイルを `名前:行` `名前:行:列` で渡すと、位置を取った名前のファイルもないので、名前そのままで開こうと
 /// する。位置を取った名前が機微な定義に当たれば、端末に出す文にもログにもパスを書かない（起動の引数・
 /// `--wait`・動いている zz への渡しは、どれもここを通る）
@@ -1157,6 +1187,10 @@ fn a_relative_argument_is_judged_as_an_absolute_path(cx: &mut TestAppContext) {
 fn a_missing_argument_with_a_place_is_judged_without_the_place(cx: &mut TestAppContext) {
     crate::languages::keep_for_tests(definition("Sample Secret", "zzsecret", true));
     let host = Arc::new(MemoryHost::default());
+    unreadable(
+        &host,
+        &["/w/ZZSECRETgone.zzsecret", "ZZSECRETgone.zzsecret"],
+    );
     let (workspace, cx) = open(cx, &host, None);
     let hidden = ["Cannot open a sensitive file (the reason is shown in the window)"];
     let lines = capture_log(|| {

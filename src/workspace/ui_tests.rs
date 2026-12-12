@@ -77,6 +77,7 @@ mod handoff_tests;
 mod huge_line_tests;
 mod keys_tests;
 mod measure_tests;
+mod new_file_tests;
 mod notice_log_tests;
 mod palette_tests;
 mod prompt_tests;
@@ -466,8 +467,11 @@ fn a_startup_file_already_in_the_session_is_read_only_once(cx: &mut TestAppConte
     let host = Arc::new(
         MemoryHost::default()
             .with_file("/w/a.txt", "alpha\n")
-            .with_file("/w/b.txt", "beta\n"),
+            .with_file("/w/b.txt", "beta\n")
+            .with_file("/w/gone.txt", "locked\n"),
     );
+    // 読めないファイル（ない名前は新しいファイルとして開くので）
+    host.set_readable("/w/gone.txt", false);
     let session = session(vec![file(3, "/w/a.txt"), untitled(5, "memo")], 5);
     let (workspace, cx) = open(cx, &host, Some(session));
     let failures = open_arguments(&workspace, cx, &["/w/a.txt", "/w/b.txt", "/w/gone.txt"]);

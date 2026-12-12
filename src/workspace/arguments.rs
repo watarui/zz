@@ -17,7 +17,7 @@ use zz_core::cli::{
 };
 use zz_core::i18n::Message;
 
-use super::{Opening, Workspace};
+use super::{IfMissing, Opening, Workspace};
 use crate::document_view::Shown;
 use crate::open_urls;
 
@@ -99,7 +99,10 @@ impl Workspace {
                 Request::Open { path, place } => {
                     let (path, position) = self.resolve(path, *place, cx);
                     let sensitive = is_sensitive_path(&path);
-                    (self.open_or_select(&path, position, window, cx), sensitive)
+                    (
+                        self.open_or_select(&path, position, if_missing(*place), window, cx),
+                        sensitive,
+                    )
                 }
                 Request::Diff { old, new } => (
                     self.compare_files(old, new, window, cx)
@@ -227,6 +230,15 @@ impl Workspace {
                 })
                 .unwrap_or_else(|| (path.to_path_buf(), None)),
         }
+    }
+}
+
+/// 渡されたファイルがないときにどうするか: 端末で書いた名前（起動の引数・`zz` コマンド）は、新しいファイルとして
+/// 開く（VS Code の `code` と同じ）。Finder などから渡されたもの（[`Place::AsIs`]。あるはずのファイル）は知らせる
+const fn if_missing(place: Place) -> IfMissing {
+    match place {
+        Place::FromName | Place::Line(_) => IfMissing::OpenNew,
+        Place::AsIs => IfMissing::Notify,
     }
 }
 

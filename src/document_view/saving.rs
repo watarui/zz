@@ -252,6 +252,19 @@ impl DocumentView {
         }
     }
 
+    /// 新しいファイルのタブを自分のファイルへ保存するなら、親のフォルダを作る（途中のフォルダも。あれば何もしない）。
+    /// 読んだことのあるファイルと、別のファイルへの保存（名前を付けて保存）は作らない（なければ書けずに失敗する）
+    fn make_parent_of_new_file(&self, path: &Path) -> Result<(), crate::file::SaveError> {
+        let own_new_file = self.document.is_new_file() && self.document.path() == Some(path);
+        match path.parent() {
+            Some(parent) if own_new_file && !parent.as_os_str().is_empty() => self
+                .host
+                .create_dir(parent)
+                .map_err(crate::file::SaveError::Io),
+            _ => Ok(()),
+        }
+    }
+
     /// `path` に書く。書けたら true（書けなければステータスバーに知らせる。
     /// 読み取り専用のタブのファイルへは、`Overwrite::Forced` でなければ書かない）
     pub(super) fn write_to(
@@ -299,7 +312,9 @@ impl DocumentView {
         {
             Ok(encoded) => {
                 let record = self.document.after_save_bytes(&encoded, &written, &bytes);
-                self.host.save_file(&path, &encoded).map(|()| record)
+                self.make_parent_of_new_file(&path)
+                    .and_then(|()| self.host.save_file(&path, &encoded))
+                    .map(|()| record)
             }
             Err(error) => Err(crate::file::SaveError::Encode(error)),
         };

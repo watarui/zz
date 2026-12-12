@@ -84,6 +84,18 @@ fn quit(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// 読めないファイル（あるが、読む権限がない）を置く。ない名前は新しいファイルとして開くので、開けないファイルには
+/// これを使う
+fn with_unreadable(host: MemoryHost, paths: &[&str]) -> Arc<MemoryHost> {
+    let host = paths
+        .iter()
+        .fold(host, |host, path| host.with_file(path, TEXT));
+    for path in paths {
+        host.set_readable(path, false);
+    }
+    Arc::new(host)
+}
+
 fn two_files() -> Arc<MemoryHost> {
     Arc::new(
         MemoryHost::default()
@@ -255,6 +267,8 @@ fn a_diff_that_fails_after_one_that_opened_is_reported_on_the_untitled_tab(
 #[gpui_kit::test]
 fn a_diff_that_fails_before_one_that_opens_is_still_reported(cx: &mut TestAppContext) {
     let host = two_files();
+    host.write_file("/w/missing.txt", TEXT);
+    host.set_readable("/w/missing.txt", false);
     let arguments = [
         "--diff",
         "/w/gone.txt",
@@ -471,19 +485,18 @@ fn a_position_moves_the_cursor_of_a_tab_that_is_already_open(cx: &mut TestAppCon
     assert_eq!(host.loads(std::path::Path::new("/w/a.txt")), 1);
 }
 
-/// どの読み方のファイルもなければ、書いたままの名前で「開けない」と知らせる
+/// どの読み方のファイルもなければ、書いたままの名前の新しいファイルとして開く（VS Code の `code` も `-g` なしでは
+/// 同じ）
 #[gpui_kit::test]
-fn a_missing_file_with_a_suffix_is_reported_by_the_name_as_written(cx: &mut TestAppContext) {
+fn a_missing_file_with_a_suffix_opens_a_new_file_by_the_name_as_written(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());
     let (workspace, cx) = open(cx, &host, None);
     let failures = open_arguments(&workspace, cx, &["/w/gone.txt:3:4"]);
-    assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(
-        failures[0].starts_with("Cannot open /w/gone.txt:3:4: "),
-        "{failures:?}"
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/gone.txt:3:4"))
     );
-    assert_eq!(last_notice(&workspace, cx), failures.first().cloned());
 }
 
 // ---- +行 ----
@@ -513,12 +526,11 @@ fn plus_line_takes_the_name_as_written(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
     let (workspace, cx) = open(cx, &host, None);
     let failures = open_arguments(&workspace, cx, &["+2", "/w/a.txt:3"]);
-    assert_eq!(tab_ids(&workspace, cx), [1]);
-    assert!(
-        failures
-            .first()
-            .is_some_and(|text| text.starts_with("Cannot open /w/a.txt:3: ")),
-        "{failures:?}"
+    // `a.txt` ではなく、`a.txt:3` という名前の新しいファイル
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(
+        selected_path(&workspace, cx),
+        Some(PathBuf::from("/w/a.txt:3"))
     );
 }
 
@@ -554,7 +566,10 @@ fn one_file_argument_leaves_only_its_tab(cx: &mut TestAppContext) {
 /// 開けたものが 1 つでもあれば閉じる。開けなかったものは、開けたタブで知らせる
 #[gpui_kit::test]
 fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let host = with_unreadable(
+        MemoryHost::default().with_file("/w/a.txt", TEXT),
+        &["/w/gone.txt"],
+    );
     let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/a.txt"]);
     assert_eq!(titles(&workspace, cx), ["a.txt"]);
     assert_eq!(failures.len(), 1, "{failures:?}");
@@ -564,7 +579,7 @@ fn the_untitled_tab_is_closed_if_any_argument_opens(cx: &mut TestAppContext) {
 /// 渡したファイルがどれも開けなければ、無題のタブを残して、そこで知らせる（タブを 0 にしない）
 #[gpui_kit::test]
 fn the_untitled_tab_stays_if_no_argument_opens(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = with_unreadable(MemoryHost::default(), &["/w/gone.txt", "/w/missing.txt"]);
     let (workspace, cx, failures) = launch(cx, &host, None, &["/w/gone.txt", "/w/missing.txt"]);
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
     assert_eq!(selected_path(&workspace, cx), None);
@@ -634,7 +649,7 @@ fn restored_tabs_with_text_a_file_or_a_pin_are_kept(cx: &mut TestAppContext) {
 /// 渡したファイルがどれも開けなければ、戻した空の無題のタブも閉じない（全部閉じるとタブが 0 になる）
 #[gpui_kit::test]
 fn restored_empty_untitled_tabs_stay_if_no_argument_opens(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default());
+    let host = with_unreadable(MemoryHost::default(), &["/w/gone.txt"]);
     let session = session(vec![untitled(1, ""), untitled(2, "")], 2);
     let (workspace, cx, failures) = launch(cx, &host, Some(session), &["/w/gone.txt"]);
     assert_eq!(tab_ids(&workspace, cx), [1, 2]);
@@ -749,6 +764,24 @@ fn files_handed_over_at_launch_are_opened_like_arguments(cx: &mut TestAppContext
     assert_eq!(notice_text(&workspace, cx), failures.first().cloned());
 }
 
+/// Finder などから渡されたない名前は、端末で書いた名前と違い、新しいファイルとして開かずに知らせる（あるはずの
+/// ファイルなので）
+#[gpui_kit::test]
+fn a_missing_file_handed_over_by_the_os_is_told(cx: &mut TestAppContext) {
+    let host = Arc::new(MemoryHost::default());
+    let (sender, receiver) = handed_over();
+    sender
+        .try_send(urls(&["file:///w/new.txt"]))
+        .expect("the channel is open");
+    let (workspace, cx, failures) = launch_handed(cx, &host, None, receiver);
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].starts_with("Cannot open /w/new.txt: "),
+        "{failures:?}"
+    );
+}
+
 /// 渡されたパスは、名前のまま開く（引数と違い、末尾の `:行` を位置として読まない。Finder が渡すのは実際のファイル）
 #[gpui_kit::test]
 fn a_handed_name_is_not_read_as_a_position(cx: &mut TestAppContext) {
@@ -805,7 +838,10 @@ fn a_file_handed_over_later_keeps_restored_empty_untitled_tabs(cx: &mut TestAppC
 fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
     cx: &mut TestAppContext,
 ) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let host = with_unreadable(
+        MemoryHost::default().with_file("/w/a.txt", TEXT),
+        &["/w/gone.txt", "/w/missing.txt"],
+    );
     let arguments = ["/w/gone.txt", "/w/a.txt", "/w/missing.txt"];
     let (workspace, cx, failures) = launch(cx, &host, None, &arguments);
     assert_eq!(
@@ -824,7 +860,10 @@ fn a_file_that_fails_before_one_that_opens_is_reported_on_the_selected_tab(
 /// 起動のときの問題（設定ファイルの誤りなど）も、引数のファイルを開いたあとに、選んでいるタブで見える
 #[gpui_kit::test]
 fn startup_problems_stay_visible_after_a_file_opens(cx: &mut TestAppContext) {
-    let host = Arc::new(MemoryHost::default().with_file("/w/a.txt", TEXT));
+    let host = with_unreadable(
+        MemoryHost::default().with_file("/w/a.txt", TEXT),
+        &["/w/gone.txt", "/w/missing.txt"],
+    );
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::shortcuts::bind(cx);

@@ -85,6 +85,14 @@ impl TabContent {
         }
     }
 
+    /// 最近開いたファイルに足すか（[`DocumentView::remembers_as_recent`]。差分ビューアは足さない）
+    pub fn remembers_as_recent(&self, cx: &App) -> bool {
+        match self {
+            Self::Document(view) => view.read(cx).remembers_as_recent(),
+            Self::Diff(_) => false,
+        }
+    }
+
     /// 入力欄のどれかが、フォーカスを持って変換中か（日本語入力などで確定前の文字がある）
     pub fn is_composing(&self, window: &Window, cx: &App) -> bool {
         match self {

@@ -45,6 +45,9 @@ pub(super) const SUMMARY_ID: &str = "selection-summary";
 /// 場面は `status-bar.key-guide-hint` で押す。`key-guide` はキーガイドの帯そのものの名前）
 pub(super) const KEY_GUIDE_HINT_ID: &str = "key-guide-hint";
 
+/// 新しいファイル（まだファイルのないタブ）の印（保存するまで描く。テストで描いたかを見る）
+pub(super) const NEW_FILE_ID: &str = "new-file";
+
 /// ステータスバー全体（場面が `status-bar.<中の名前>` で押す所を探すときの、コンポーネントの名前）
 const STATUS_BAR_ID: &str = "status-bar";
 
@@ -276,6 +279,17 @@ impl DocumentView {
         let key_guide_hint = self.render_key_guide_hint(window, cx);
         let git = self.render_git_menu(cx);
         let mode_badge = self.render_mode_badge(cx);
+        // 新しいファイルとして開いたタブは、保存するまで「新しいファイル」と出す（名前の打ち間違いに気づくため。
+        // Neovim の `[New]`）
+        let new_file = self.is_new_file().then(|| {
+            div()
+                .id(NEW_FILE_ID)
+                .flex()
+                .items_center()
+                .text_color(cx.theme().muted_foreground)
+                .child(t("New File"))
+                .test_support()
+        });
         let theme = cx.theme();
         let status_color =
             if self.notices.shows_error() && self.vim.machine.command_line().is_none() {
@@ -320,6 +334,7 @@ impl DocumentView {
                 .gap_2()
                 .child(mode_badge)
                 .children(git)
+                .children(new_file)
                 .child(h_flex().text_color(status_color).child(self.status(cx)))
                 .into_any_element(),
         };
