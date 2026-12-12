@@ -120,7 +120,7 @@ fn items(commands: &[CommandRow], group: MenuGroup) -> Vec<MenuItem> {
         .filter_map(|command| {
             let place = command.menu.as_ref().filter(|place| place.group == group)?;
             Some(MenuItem::Action {
-                name: t(place.label).into(),
+                name: t(command.menu_label()?).into(),
                 action: command.action.boxed_clone(),
                 os_action: place.os_action,
                 checked: false,
