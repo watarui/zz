@@ -1,9 +1,10 @@
 //! タブに載せているもの: 作った画面か、まだ作っていないタブ。
 //!
 //! セッションから戻すとき、選んでいるタブのほかは画面を作らず、ファイルも読まない（[`TabSlot::Deferred`]）。
-//! 保存しておいた中身（[`SessionTab`]）をそのまま持ち、選ばれたときに読み込んで画面を作る。
-//! それまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
-//! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても何も失わない）。
+//! 保存しておいた中身（[`SessionTab`]）をそのまま持ち、選ばれたときに裏のスレッドで読み込んで画面を作る
+//! （読んでいる間は、読み込み中と出す仮の画面を見せる: [`TabSlot::Loading`]）。
+//! 読み終えるまでは、タブの名前・未保存の印・閉じる前の確認・セッションの書き出しを、持っている中身から答える
+//! （書き出しは受け取ったものをそのまま返すので、一度も選ばずに終了しても、読んでいる途中で終了しても何も失わない）。
 //!
 //! 本文はタブのタイトル・プレビュー用の先頭だけを持ち（[`SessionText::File`]）、空かどうかは長さで答え、
 //! 全文は選ばれたときに読む。本文のファイルがない・壊れているときは、ファイルのタブはディスクのファイルを開き、
@@ -37,10 +38,6 @@ use crate::session::{SessionTab, SessionText, TextProblem};
 use crate::tab_content::TabContent;
 
 /// タブに載せているもの
-#[expect(
-    clippy::large_enum_variant,
-    reason = "タブごとに 1 つだけ。まだ作っていないタブは本文の先頭を Arc で持つだけで、箱に入れても得がない"
-)]
 pub(super) enum TabSlot {
     /// 画面を作ってある。画面からの知らせの購読も持つ（画面を外すと購読も終わる）
     Shown {
@@ -49,6 +46,15 @@ pub(super) enum TabSlot {
     },
     /// セッションから戻したが、まだ選ばれていないので画面を作っていない
     Deferred(Deferred),
+    /// まだ画面を作っていなかったタブを、裏のスレッドで読み込んでいる（`Workspace::load_deferred`）。読み込み中と出す
+    /// 仮の画面（空の中身で、編集と保存を止める）を見せ、ほか（名前・閉じる前の確認・セッションの書き出しなど）は、
+    /// まだ作っていないタブと同じく保存しておいた中身から答える（空の中身で答えて、保存していない本文を失わない）。
+    /// 読み終えたら画面を作り直し（[`Self::Shown`]）、読めなければまだ作っていないタブに戻す
+    Loading {
+        content: TabContent,
+        _subscriptions: Vec<Subscription>,
+        deferred: Deferred,
+    },
 }
 
 /// タブの中身のありか（ファイルの検索のプレビューに見せる）
@@ -61,7 +67,8 @@ pub(super) enum TabText {
     Sensitive,
 }
 
-/// まだ画面を作っていないタブの、保存しておいた中身
+/// まだ画面を作っていないタブの、保存しておいた中身（写しは、裏のスレッドで読むときに渡す）
+#[derive(Clone)]
 pub(super) struct Deferred {
     session_tab: SessionTab,
     /// タブの名前（描くたびに本文を読まないよう、作るときに 1 回だけ決める）
@@ -105,6 +112,15 @@ impl Deferred {
     /// 本文を持つか（保存していない変更のあるタブ・無題のタブ）。持たないタブは、保存済みのファイルを読み直す
     pub(super) fn has_text(&self) -> bool {
         self.session_tab.text.is_some()
+    }
+
+    /// 読み込み中と出す仮の画面に開くもの: 付帯情報（言語・文字コード・機微かなど）は保存しておいたもので、中身は空
+    pub(super) fn placeholder(&self) -> super::Open {
+        super::Open::Restored {
+            document: Box::new(document(&self.session_tab)),
+            text: Arc::from(""),
+            cursor: 0,
+        }
     }
 
     /// 機微なタブで、見直しでまだ開こうとしていないか（開こうとして読めなかったタブは `false`）
@@ -311,10 +327,23 @@ impl TabSlot {
         }
     }
 
-    /// 作ってある画面
+    /// 裏で読み込んでいるタブ（読み込み中と出す仮の画面 `content` と、読んでいる後回しのタブ `deferred`）
+    pub(super) fn loading(
+        content: TabContent,
+        subscriptions: Vec<Subscription>,
+        deferred: Deferred,
+    ) -> Self {
+        Self::Loading {
+            content,
+            _subscriptions: subscriptions,
+            deferred,
+        }
+    }
+
+    /// 作ってある画面（読み込んでいるタブは、読み込み中と出す仮の画面）
     pub(super) fn content(&self) -> Option<&TabContent> {
         match self {
-            Self::Shown { content, .. } => Some(content),
+            Self::Shown { content, .. } | Self::Loading { content, .. } => Some(content),
             Self::Deferred(_) => None,
         }
     }
@@ -328,7 +357,9 @@ impl TabSlot {
     pub(super) fn title(&self, cx: &App) -> String {
         match self {
             Self::Shown { content, .. } => content.title(cx),
-            Self::Deferred(deferred) => deferred.title.clone().render(crate::i18n::language()),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.title.clone().render(crate::i18n::language())
+            }
         }
     }
 
@@ -347,7 +378,9 @@ impl TabSlot {
     pub(super) fn path(&self, cx: &App) -> Option<PathBuf> {
         match self {
             Self::Shown { content, .. } => content.path(cx),
-            Self::Deferred(deferred) => deferred.path().map(Path::to_path_buf),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.path().map(Path::to_path_buf)
+            }
         }
     }
 
@@ -355,14 +388,18 @@ impl TabSlot {
     pub(super) fn file_name<'a>(&'a self, cx: &'a App) -> Option<&'a std::ffi::OsStr> {
         match self {
             Self::Shown { content, .. } => content.file_name(cx),
-            Self::Deferred(deferred) => deferred.path()?.file_name(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.path()?.file_name()
+            }
         }
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content.has_unsaved_changes(cx),
-            Self::Deferred(deferred) => deferred.has_unsaved_changes(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.has_unsaved_changes()
+            }
         }
     }
 
@@ -370,7 +407,7 @@ impl TabSlot {
     pub(super) fn is_read_only(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content.is_read_only(cx),
-            Self::Deferred(deferred) => deferred.is_read_only(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => deferred.is_read_only(),
         }
     }
 
@@ -379,7 +416,9 @@ impl TabSlot {
     pub(super) fn is_sensitive(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content.is_sensitive(cx),
-            Self::Deferred(deferred) => deferred.session_tab.snapshot.is_sensitive(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                deferred.session_tab.snapshot.is_sensitive()
+            }
         }
     }
 
@@ -388,7 +427,9 @@ impl TabSlot {
     pub(super) fn remembers_as_recent(&self, cx: &App) -> bool {
         match self {
             Self::Shown { content, .. } => content.remembers_as_recent(cx),
-            Self::Deferred(deferred) => document(&deferred.session_tab).remembers_as_recent(),
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                document(&deferred.session_tab).remembers_as_recent()
+            }
         }
     }
 
@@ -400,20 +441,24 @@ impl TabSlot {
             Self::Shown { content, .. } => content
                 .document()
                 .is_some_and(|view| view.read(cx).is_text_empty(cx)),
-            Self::Deferred(deferred) => match (&deferred.session_tab.text, deferred.path()) {
-                (Some(text), _) => text.is_empty(),
-                // 本文のない無題のタブは、空で開く（`persist::open_from_session`）
-                (None, None) => true,
-                (None, Some(_)) => false,
-            },
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
+                match (&deferred.session_tab.text, deferred.path()) {
+                    (Some(text), _) => text.is_empty(),
+                    // 本文のない無題のタブは、空で開く（`persist::open_from_session`）
+                    (None, None) => true,
+                    (None, Some(_)) => false,
+                }
+            }
         }
     }
 
     /// `:wa` で自分のファイルに書くか（読み取り専用・読んだあとにほかで書き換えられたなら、`!` がなければ止める。
     /// 画面と同じ判定）。まだ作っていないタブは、持っている中身（セッションに残した印も）と、`host` で取った
-    /// ディスクの今の印から答える（書くと決まったタブだけ画面を作る）
+    /// ディスクの今の印から答える（書くと決まったタブだけ画面を作る）。読み込んでいるタブは書かない（読み込み中の
+    /// 空の中身で書かない。ファイルを読んでいるタブと同じ）
     pub(super) fn judge_save(&self, force: SaveForce, host: &dyn Host, cx: &App) -> SaveVerdict {
         match self {
+            Self::Loading { .. } => SaveVerdict::Reading,
             Self::Shown { content, .. } => content
                 .document()
                 .map_or(SaveVerdict::Write, |view| view.read(cx).judge_save(force)),
@@ -428,12 +473,12 @@ impl TabSlot {
         }
     }
 
-    /// 閉じる前に確かめるか。まだ作っていないタブは、持っている本文の先頭で答える（先頭が空白だけでも、
-    /// 先頭が全部でなければ、残りに字があるかもしれないので確かめる）
+    /// 閉じる前に確かめるか。まだ作っていないタブ・読み込んでいるタブは、持っている本文の先頭で答える（先頭が空白
+    /// だけでも、先頭が全部でなければ、残りに字があるかもしれないので確かめる）
     pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Shown { content, .. } => content.close_check(cx),
-            Self::Deferred(deferred) => {
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
                 let document = document(&deferred.session_tab);
                 let text = deferred.session_tab.text.as_ref();
                 let head = text.map(SessionText::head);
@@ -454,12 +499,13 @@ impl TabSlot {
 
     /// ウインドウを閉じる・終了する前に確かめるか（[`Document::quit_check`]。セッションに残るタブは確かめない）。
     ///
-    /// まだ作っていないタブは確かめない: 機微なタブでも、セッションに書き続ける（[`Self::session_tab`]。読めずに
-    /// 開けなかった機微なタブだけがまだ作っていないまま残る）ので、終了しても失うものがない
+    /// まだ作っていないタブ・読み込んでいるタブは確かめない: 機微なタブでも、セッションに書き続ける
+    /// （[`Self::session_tab`]。読めずに開けなかった機微なタブだけがまだ作っていないまま残る）ので、終了しても
+    /// 失うものがない
     pub(super) fn quit_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Shown { content, .. } => content.quit_check(cx),
-            Self::Deferred(_) => CloseCheck::Close,
+            Self::Deferred(_) | Self::Loading { .. } => CloseCheck::Close,
         }
     }
 
@@ -467,8 +513,12 @@ impl TabSlot {
     pub(super) fn tab_text(&self) -> Option<TabText> {
         match self {
             Self::Shown { content, .. } => content.document().cloned().map(TabText::View),
-            Self::Deferred(deferred) if deferred.is_sensitive() => Some(TabText::Sensitive),
-            Self::Deferred(deferred) => deferred
+            Self::Deferred(deferred) | Self::Loading { deferred, .. }
+                if deferred.is_sensitive() =>
+            {
+                Some(TabText::Sensitive)
+            }
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => deferred
                 .session_tab
                 .text
                 .as_ref()
@@ -477,7 +527,8 @@ impl TabSlot {
     }
 
     /// セッションに残す中身（差分ビューアと、使い捨てのタブ（キーの台帳）と、機微なタブは残さない）。並び・ピン
-    /// 留めは今の `tab` にする。まだ作っていないタブは、戻したときの中身をそのまま返す（本文も写さない）。
+    /// 留めは今の `tab` にする。まだ作っていないタブと読み込んでいるタブは、戻したときの中身をそのまま返す（本文も
+    /// 写さない。読み込み中と出す仮の画面の空の中身は書かない）。
     ///
     /// まだ作っていない機微なタブは、ここでは外さない: 画面を作って（本文をメモリーに読んで）から外す
     /// （`Workspace::review_sensitive`）。読めずに作れなかったタブは、外すと本文のファイルが消えて中身を失うので、
@@ -497,8 +548,12 @@ impl TabSlot {
                     cursor,
                 })
             }
-            Self::Deferred(deferred) if document(&deferred.session_tab).is_disposable() => None,
-            Self::Deferred(deferred) => Some(SessionTab {
+            Self::Deferred(deferred) | Self::Loading { deferred, .. }
+                if document(&deferred.session_tab).is_disposable() =>
+            {
+                None
+            }
+            Self::Deferred(deferred) | Self::Loading { deferred, .. } => Some(SessionTab {
                 tab,
                 ..deferred.session_tab.clone()
             }),

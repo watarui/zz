@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -38,6 +38,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div,
 };
 use zz_core::app::closed::ClosedTabs;
+use zz_core::app::deferred_load::{self, FailedTab, LoadFailure, LoadPurpose, Selection, Tell};
 use zz_core::app::document::{
     DiskStamp, Document, DocumentEvent, HugeLine, KnownDisk, SaveForce, SaveVerdict,
 };
@@ -112,15 +113,108 @@ impl Unopened {
             Self::Failed(message) | Self::Postponed(message) => message,
         }
     }
+
+    /// 読めなかったわけ（Core が、タブをどうするかを決める: [`deferred_load::after_failed_load`]）
+    const fn failure(&self) -> LoadFailure {
+        match self {
+            Self::Failed(_) => LoadFailure::Unreadable,
+            Self::Postponed(_) => LoadFailure::Postponed,
+        }
+    }
 }
 
-/// 選んだタブを読み込めなかった知らせ（[`Workspace::load_selected_deferred`]。知らせるのは呼び出し側）
+/// 読み込めなかったタブの知らせ（[`SelectionLoads`]。知らせるのは [`Workspace::post_unopened`]）
 #[derive(Default)]
 struct UnopenedTabs {
     /// 読み込めなかったタブごとの知らせる文
     messages: Vec<Message>,
     /// 機微なタブを含むか（知らせる直前にログを切り替え、知らせの全文を trace の行に書かない）
     sensitive: bool,
+}
+
+impl UnopenedTabs {
+    fn push(&mut self, message: Message, sensitive: bool) {
+        self.messages.push(message);
+        self.sensitive |= sensitive;
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.messages.extend(other.messages);
+        self.sensitive |= other.sensitive;
+    }
+}
+
+/// まだ画面を作っていないタブを、裏で読み終えたあとにすること（[`Workspace::load_deferred`]）
+enum AfterLoad {
+    /// 選んだので見せる
+    Show,
+    /// 機微なタブの見直しで、本文をメモリーに読む（読めたら、次の書き出しでセッションから外れる:
+    /// [`Workspace::review_sensitive`]）
+    Review,
+    /// `:wa`（`:wa!`）で書く
+    Write(Overwrite),
+    /// 比べる相手にする: 読めたら、頼んだときの選んでいたタブ（変更後）の中身と比べて、差分ビューアを開く
+    Compare(compare::Compared),
+}
+
+impl AfterLoad {
+    /// 何のために読んだか（読めなかったときに、タブをどうするかを決める）。`has_text` は、本文を持つタブか
+    const fn purpose(&self, has_text: bool) -> LoadPurpose {
+        match self {
+            Self::Show => LoadPurpose::Show,
+            Self::Review => LoadPurpose::Review { has_text },
+            Self::Write(_) | Self::Compare(_) => LoadPurpose::Command,
+        }
+    }
+}
+
+/// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Workspace::load_deferred`]）
+struct DeferredRead {
+    id: TabId,
+    /// 読み込み中と出した仮の画面（読んでいる間に閉じたかを見る）
+    placeholder: gpui_kit::EntityId,
+    then: AfterLoad,
+    loaded: Result<Loaded, Unopened>,
+}
+
+/// 読めた、まだ画面を作っていなかったタブ: 開くものと、残した本文を戻せなかったなら知らせる文
+struct Loaded {
+    open: Open,
+    problem: Option<Message>,
+}
+
+/// 選んだ、まだ画面を作っていないタブを裏で読んでいる間の記録。読めなかったタブを閉じて次を選び、今は読めない
+/// タブを飛ばしてほかを選ぶ間（続けて選んだタブも同じ記録に足す）、読めなかったタブの知らせを貯める。読みかけがなく、
+/// 選んでいるタブが画面を作ってあるタブになったら終わり、貯めた知らせを 1 度に出す
+/// （[`Workspace::settle_selection_loads`]）
+#[derive(Default)]
+struct SelectionLoads {
+    /// 選んだときに読み始めて、まだ読み終えていないタブ
+    pending: Vec<TabId>,
+    /// 読めなかったタブの知らせ
+    unopened: UnopenedTabs,
+    /// 今は読めなかったタブ（終わるまで選び直さない。同じ知らせを並べず、同じ本文を読み直さない）
+    postponed: Vec<TabId>,
+    /// 起動のときに選んでいたタブから始まった（知らせは、引数を開き終えてから出す: [`StartupNotices`]）
+    from_startup: bool,
+}
+
+/// 起動のときの知らせ（起動のときの問題・戻せなかった前回のタブ・開けなかった引数）を出したか
+/// （[`Workspace::open_arguments`]）
+#[derive(Default)]
+enum StartupNotices {
+    /// 引数をまだ開き終えていない（起動のときに選んでいたタブを読めなかった知らせは `startup_unopened` に貯める）
+    #[default]
+    BeforeArguments,
+    /// 引数を開き終えたが、起動のときに選んでいたタブをまだ裏で読んでいる。読み終えたら、読めなかったタブの知らせを
+    /// 間に入れて 1 度に出す（先に出すと、読めずに閉じるタブと一緒に知らせが消える）
+    Held {
+        problems: Vec<Message>,
+        arguments: Vec<Message>,
+        sensitive: bool,
+    },
+    /// 出した
+    Posted,
 }
 
 pub struct Workspace {
@@ -168,6 +262,13 @@ pub struct Workspace {
     /// 知らせると、引数で開いたタブが前面になって見えなくなる。戻せなかったときに作った無題のタブは、引数で
     /// 開けたものがあれば閉じるので、知らせごと消える）
     startup_unopened: UnopenedTabs,
+    /// 起動のときの知らせを出したか（起動のときに選んでいたタブを裏で読んでいる間は、引数を開き終えても待つ）
+    startup_notices: StartupNotices,
+    /// 選んだ、まだ画面を作っていないタブを裏で読んでいる間の記録
+    selection_loads: SelectionLoads,
+    /// 読み込んでいるタブに、読み終えたら置くカーソル（起動の引数・`zz` コマンドの `ファイル:行` で、まだ画面を作って
+    /// いないタブを選んだ: [`Self::go_to_position`]）
+    positions_after_load: HashMap<TabId, cli::Position>,
     /// 起動のときにあった無題のタブ（セッションから戻したもの・戻すタブがなくて作ったもの）。
     /// 引数を開き終えたら、それぞれ閉じるかを決めて忘れる（[`Self::open_arguments`]）
     startup_untitled_tabs: Vec<TabId>,
@@ -249,6 +350,25 @@ pub enum Open {
     },
 }
 
+/// まだ画面を作っていなかったタブを読む（裏のスレッドで: [`Workspace::load_deferred`]）。本文のファイルを読み、
+/// 本文を持たないタブは保存済みのファイルを読み直す。ディスクの印は読む前に取る（保存していない変更を残したタブは、
+/// セッションに残した印のまま）
+fn read_deferred(host: &dyn Host, id: TabId, deferred: &Deferred) -> Result<Loaded, Unopened> {
+    let opening = deferred.opening(host).map_err(|message| {
+        log::warn!("session.tab_postponed tab={}", id.get());
+        Unopened::Postponed(message)
+    })?;
+    let open = persist::open_from_session(opening.session_tab, |path, encoding| match encoding {
+        Some(encoding) => host.load_file_as(path, encoding),
+        None => host.load_file(path).map(|(_, loaded)| loaded),
+    })
+    .map_err(Unopened::Failed)?;
+    Ok(Loaded {
+        open,
+        problem: opening.problem,
+    })
+}
+
 impl Workspace {
     /// 保存しておいたセッションがあれば戻し、なければ空の無題のタブで始める（中身が空の無題のタブは、
     /// 戻したものも作ったものも、引数で開けたものがあれば閉じる: [`Self::open_arguments`]）。
@@ -295,6 +415,9 @@ impl Workspace {
             launch,
             startup_problems: problems.to_vec(),
             startup_unopened: UnopenedTabs::default(),
+            startup_notices: StartupNotices::default(),
+            selection_loads: SelectionLoads::default(),
+            positions_after_load: HashMap::new(),
             startup_untitled_tabs: Vec::new(),
             huge_lines: HugeLineQueue::default(),
             recording: None,
@@ -322,10 +445,11 @@ impl Workspace {
         if this.slots.is_empty() {
             this.insert_document(this.tabs.selected(), Open::Untitled, window, cx);
         }
-        // 選んでいるタブを読み込む（戻したタブがどれも読めなければ、空の無題のタブを作る）。読めなかったタブは、
-        // 引数を開き終えたときに知らせる
-        this.startup_unopened = this.load_selected_deferred(window, cx);
-        // 戻したタブに機微なタブがあれば、今すぐ開いてセッションから外す
+        // 選んでいるタブを裏で読み始める（戻したタブがどれも読めなければ、空の無題のタブを作る）。読めなかったタブは、
+        // 引数を開き終えてから知らせる
+        this.selection_loads.from_startup = true;
+        this.load_selected(window, cx);
+        // 戻したタブに機微なタブがあれば、今すぐ裏で読み始め、読めたらセッションから外す
         this.review_sensitive(window, cx);
         if from_session {
             // 戻したタブの数と、そのうちまだ読み込んでいない（選ばれたときに読む）タブの数
@@ -617,7 +741,8 @@ impl Workspace {
         Ok(self.open_read(open, position, window, cx))
     }
 
-    /// 開いているファイル `path` のタブで、カーソルを `position` に置く（開いていなければ何もしない）
+    /// 開いているファイル `path` のタブで、カーソルを `position` に置く（開いていなければ何もしない。読み込んでいる
+    /// タブなら、読み終えてから置く）
     fn go_to_position(
         &mut self,
         path: &Path,
@@ -625,11 +750,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = self
-            .find_file(path, cx)
-            .and_then(|(id, _)| self.content(id))
-            .and_then(TabContent::document)
-            .cloned();
+        let Some((id, _)) = self.find_file(path, cx) else {
+            return;
+        };
+        // 読み込んでいるタブなら、読み終えてから置く（読み込み中と出す仮の画面は、中身が空）
+        if matches!(self.slots.get(&id), Some(TabSlot::Loading { .. })) {
+            self.positions_after_load.insert(id, position);
+            return;
+        }
+        let view = self.content(id).and_then(TabContent::document).cloned();
         if let Some(view) = view {
             view.update(cx, |view, cx| view.go_to_position(position, window, cx));
         }
@@ -796,55 +925,226 @@ impl Workspace {
         })
     }
 
-    /// まだ画面を作っていないタブなら、読み込んで画面を作る（選ばずに）。読めなければ知らせる文を返し、
-    /// タブはそのまま残す（選ばれたときに、もう一度読んでみる）
+    /// まだ画面を作っていないタブを、裏のスレッドで読み込み始める（選ばずに）: 読み込み中と出す仮の画面に替え
+    /// （[`TabSlot::Loading`]。空の中身で、編集と保存を止める）、読み終えたら `then` に従う
+    /// （[`Self::deferred_read`]）。まだ作っていないタブでなければ、何もせずに `false`
     fn load_deferred(
         &mut self,
         id: TabId,
+        then: AfterLoad,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), Unopened> {
+    ) -> bool {
         let deferred = match self.slots.remove(&id) {
             Some(TabSlot::Deferred(deferred)) => deferred,
-            Some(shown) => {
-                self.slots.insert(id, shown);
-                return Ok(());
+            Some(other) => {
+                self.slots.insert(id, other);
+                return false;
             }
-            None => return Ok(()),
+            None => return false,
         };
-        let host = self.host.clone();
         // 機微なタブは、読む前にログを切り替える（読む・判別する間と、開けなかった知らせの行に、中身もパスも
         // 出さない。正しい値には、あとの見直しが戻す）
         if deferred.is_sensitive() {
             crate::logger::set_sensitive_open(true);
         }
-        // ディスクの印は読む前に取る（保存していない変更を残したタブは、セッションに残した印のまま）
-        let opening = match deferred.opening(host.as_ref()) {
-            Ok(opening) => opening,
-            Err(message) => {
-                log::warn!("session.tab_postponed tab={}", id.get());
-                self.slots.insert(id, TabSlot::Deferred(deferred));
-                return Err(Unopened::Postponed(message));
-            }
-        };
-        let opened =
-            persist::open_from_session(opening.session_tab, |path, encoding| match encoding {
-                Some(encoding) => host.load_file_as(path, encoding),
-                None => host.load_file(path).map(|(_, loaded)| loaded),
+        let (placeholder, subscriptions) =
+            self.document_view(id, deferred.placeholder(), window, cx);
+        placeholder.update(cx, |view, cx| view.start_loading(window, cx));
+        let reading = deferred.clone();
+        self.slots.insert(
+            id,
+            TabSlot::loading(
+                TabContent::Document(placeholder.clone()),
+                subscriptions,
+                deferred,
+            ),
+        );
+        log::debug!("session.load_started tab={}", id.get());
+        let (host, result) = (self.host.clone(), Arc::new(Mutex::new(None)));
+        let put = result.clone();
+        let done = self.host.read_in_background(Box::new(move || {
+            let loaded = read_deferred(host.as_ref(), id, &reading);
+            *put.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
+        }));
+        let placeholder = placeholder.entity_id();
+        cx.spawn_in(window, async move |this, cx| {
+            done.await;
+            let loaded = result.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let Some(loaded) = loaded else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let read = DeferredRead {
+                    id,
+                    placeholder,
+                    then,
+                    loaded,
+                };
+                this.deferred_read(read, window, cx);
             });
-        match opened {
-            Ok(open) => {
-                self.insert_document(id, open, window, cx);
-                // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
-                if let Some(problem) = opening.problem {
-                    self.post_notice(Shown::error(&problem), cx);
+        })
+        .detach();
+        true
+    }
+
+    /// 裏で読み終えた、まだ画面を作っていなかったタブ（[`Self::load_deferred`]）: 読めたら、同じタブの画面を読んだもので
+    /// 作り直して `then` に従う（[`Self::show_loaded`]）。読めなければ、まだ作っていないタブに戻し、閉じるか・ほかを
+    /// 選ぶか・知らせるかを Core に決めてもらう（[`Self::load_failed`]）。読んでいる間にタブを閉じていたら、何もしない
+    fn deferred_read(&mut self, read: DeferredRead, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection_loads.pending.retain(|&id| id != read.id);
+        let waiting = matches!(
+            self.slots.get(&read.id),
+            Some(TabSlot::Loading { content, .. })
+                if content.document().is_some_and(|view| view.entity_id() == read.placeholder)
+        );
+        if waiting && let Some(TabSlot::Loading { deferred, .. }) = self.slots.remove(&read.id) {
+            match read.loaded {
+                Ok(loaded) => self.show_loaded(read.id, loaded, read.then, window, cx),
+                Err(unopened) => {
+                    self.positions_after_load.remove(&read.id);
+                    self.load_failed(read.id, deferred, unopened, &read.then, window, cx);
                 }
-                Ok(())
             }
-            Err(message) => {
-                self.slots.insert(id, TabSlot::Deferred(deferred));
-                Err(Unopened::Failed(message))
+            self.schedule_persist(cx);
+        } else {
+            self.positions_after_load.remove(&read.id);
+            log::debug!("session.load_dropped reason=closed");
+        }
+        // 読む前に機微なタブとして切り替えたログを、今のタブに合わせて直す
+        self.review_sensitive(window, cx);
+        self.settle_selection_loads(cx);
+        cx.notify();
+    }
+
+    /// 読めた、まだ画面を作っていなかったタブ `id` の画面を作り、選んでいればフォーカスを置いて、`then` に従う
+    fn show_loaded(
+        &mut self,
+        id: TabId,
+        loaded: Loaded,
+        then: AfterLoad,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.insert_document(id, loaded.open, window, cx);
+        if let Some(position) = self.positions_after_load.remove(&id)
+            && let Some(view) = self.content(id).and_then(TabContent::document).cloned()
+        {
+            view.update(cx, |view, cx| view.go_to_position(position, window, cx));
+        }
+        // 残した本文を戻せなかった（ファイルのタブはディスクのファイルで、無題のタブは空で開いた）
+        if let Some(problem) = loaded.problem {
+            self.post_notice(Shown::error(&problem), cx);
+        }
+        if self.tabs.selected() == id {
+            self.focus_selected(window, cx);
+            if window.has_active_prompt() {
+                Self::refocus_after_prompts(id, window, cx);
             }
+        }
+        let Some(view) = self.content(id).and_then(TabContent::document).cloned() else {
+            return;
+        };
+        match then {
+            AfterLoad::Show | AfterLoad::Review => {}
+            AfterLoad::Write(overwrite) => {
+                // 固定長のレコードの形に合わないタブは、尋ねずに飛ばす（`:wa!` なら書く）
+                if !view.update(cx, |view, cx| view.write_in_batch(overwrite, window, cx)) {
+                    let title = view.read(cx).title(cx);
+                    self.show_error(
+                        &message!(
+                            "Tabs that do not match the record layout were not saved (:wa! to save anyway): {}",
+                            title
+                        ),
+                        cx,
+                    );
+                }
+            }
+            AfterLoad::Compare(new) => self.compare_with_loaded(&view, new, id, window, cx),
+        }
+    }
+
+    /// 問いを出している間に、選んでいるタブ `id` の画面を作り直した（読み込み中と出す仮の画面から）: 問いは、答えた
+    /// あとで問いの前のフォーカス（もうない仮の画面）に戻すので、問いがなくなってから、そのタブにフォーカスを置き直す
+    fn refocus_after_prompts(id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let answered = crate::prompt::answered(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            answered.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 答えを受けた所が、次の問いを出していることがある
+                if window.has_active_prompt() {
+                    Self::refocus_after_prompts(id, window, cx);
+                } else if this.tabs.selected() == id
+                    && let Some(content) = this.selected_content()
+                {
+                    content.on_selected(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 読めなかった、まだ画面を作っていなかったタブ `id` を、まだ作っていないタブに戻し、Core の決めたとおりに閉じる・
+    /// ほかを選ぶ・知らせる（[`deferred_load::after_failed_load`]）。知らせは貯めて、選んだタブを読む続きが終わったら
+    /// 1 度に出す（[`Self::settle_selection_loads`]）
+    fn load_failed(
+        &mut self,
+        id: TabId,
+        mut deferred: Deferred,
+        unopened: Unopened,
+        then: &AfterLoad,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = if self.tabs.selected() == id {
+            Selection::Selected
+        } else {
+            Selection::Elsewhere
+        };
+        let purpose = then.purpose(deferred.has_text());
+        let sensitive = deferred.is_sensitive();
+        if matches!(then, AfterLoad::Review) {
+            // 見直しからはもう試さない（閉じる前にも付ける。閉じたあとの見直しが、閉じるタブをもう 1 度読まないように）
+            deferred.sensitive_opening_failed();
+        }
+        self.slots.insert(id, TabSlot::Deferred(deferred));
+        let decided = deferred_load::after_failed_load(purpose, unopened.failure(), selection);
+        if decided.tell == Tell::Notice {
+            self.selection_loads
+                .unopened
+                .push(unopened.into_message(), sensitive);
+        }
+        match (decided.tab, decided.tell) {
+            (FailedTab::Keep, Tell::Quietly) => {
+                log::warn!("session.sensitive_tab_kept reason=unreadable");
+            }
+            (FailedTab::Keep, Tell::Notice) => {}
+            (FailedTab::Close, Tell::Quietly) => self.close_unreadable(id, window, cx),
+            (FailedTab::Close, Tell::Notice) => self.close_unloaded(id, window, cx),
+            (FailedTab::KeepAndSelectAnother, _) => {
+                self.selection_loads.postponed.push(id);
+                let skipped = self.selection_loads.postponed.clone();
+                self.select_other_than(&skipped, window, cx);
+                self.focus_selected(window, cx);
+            }
+        }
+    }
+
+    /// 読めなかった、まだ画面を作っていないタブを閉じる（尋ねない。閉じたタブの一覧にも入れない）。最後のタブなら、
+    /// 空の無題のタブを開いてから。選んでいたなら、閉じたあとに選ばれたタブを見せる（まだ作っていなければ読み始める）。
+    /// タブの並びの依頼は当てずに捨てる（画面はないので外すのはここで、選ばれたタブはここで見せる）
+    fn close_unloaded(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.tabs.selected() == id;
+        if self.tabs.tabs().len() == 1 {
+            let untitled = self.next_id();
+            self.insert_document(untitled, Open::Untitled, window, cx);
+            self.handle_tabs(TabsEvent::Open(untitled), window, cx);
+            self.made_untitled_on_startup(untitled);
+        }
+        self.slots.remove(&id);
+        self.handle_tabs(TabsEvent::Close(id, CloseMode::Force), window, cx);
+        if selected {
+            self.focus_selected(window, cx);
         }
     }
 
@@ -858,62 +1158,66 @@ impl Workspace {
         }
     }
 
-    /// 選んでいるタブがまだ画面を作っていないタブなら、読み込んで画面を作る。読めなければそのタブを閉じ
-    /// （最後のタブなら空の無題のタブを開いてから）、次のタブを選ぶ。残した本文を今は読めなければ、
-    /// タブは閉じずにほかのタブを選ぶ（なければ空の無題のタブを開く。もう 1 度選ばれたら読み直す）。
-    /// 読めなかったタブの知らせを返す（知らせるのは呼び出し側: [`Self::post_unopened`]）
-    fn load_selected_deferred(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> UnopenedTabs {
-        let mut failures = Vec::new();
-        let mut postponed = Vec::new();
-        // 開けなかったタブに機微なタブがあったか（知らせの全文を trace の行に書かない）
-        let mut sensitive_failed = false;
+    /// 選んでいるタブがまだ画面を作っていないタブなら、裏で読み始める（[`Self::load_deferred`]。読めなければ、読み
+    /// 終えたときに閉じて次のタブを選ぶ: [`Self::load_failed`]）。今は読めなかったタブ（[`SelectionLoads::postponed`]）
+    /// なら読み直さず、ほかのタブを選ぶ（なければ空の無題のタブを開く）。読みかけがなく、選んでいるタブが画面を作って
+    /// あれば、読めなかったタブの知らせを出す（[`Self::settle_selection_loads`]）
+    fn load_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         loop {
             let id = self.tabs.selected();
-            // 開けなかったタブを閉じて、今は読めなかったタブが選ばれた: 戻らない（同じ知らせを並べず、同じ本文を
-            // 読み直さない）。ほかのタブか、なければ新しい無題のタブを選ぶ
-            if postponed.contains(&id) {
-                self.select_other_than(&postponed, window, cx);
+            if !matches!(self.slots.get(&id), Some(TabSlot::Deferred(_))) {
+                break;
+            }
+            // 今は読めなかったタブが選ばれた（開けなかったタブを閉じたなど）: 戻らない。ほかのタブか、なければ新しい
+            // 無題のタブを選ぶ
+            if self.selection_loads.postponed.contains(&id) {
+                let skipped = self.selection_loads.postponed.clone();
+                self.select_other_than(&skipped, window, cx);
                 continue;
             }
-            let message = match self.load_deferred(id, window, cx) {
-                Ok(()) => break,
-                Err(Unopened::Postponed(message)) => {
-                    sensitive_failed |= self
-                        .slots
-                        .get(&id)
-                        .is_some_and(|slot| slot.is_sensitive(cx));
-                    failures.push(message);
-                    postponed.push(id);
-                    self.select_other_than(&postponed, window, cx);
-                    continue;
-                }
-                Err(Unopened::Failed(message)) => message,
-            };
-            sensitive_failed |= self
-                .slots
-                .get(&id)
-                .is_some_and(|slot| slot.is_sensitive(cx));
-            failures.push(message);
-            if self.tabs.tabs().len() == 1 {
-                let untitled = self.next_id();
-                self.insert_document(untitled, Open::Untitled, window, cx);
-                self.handle_tabs(TabsEvent::Open(untitled), window, cx);
+            if self.load_deferred(id, AfterLoad::Show, window, cx) {
+                self.selection_loads.pending.push(id);
             }
-            // 画面はないので、外すのはここで。次に選ばれたタブは、このループで作る
-            self.slots.remove(&id);
-            self.handle_tabs(TabsEvent::Close(id, CloseMode::Force), window, cx);
+            break;
         }
-        if !failures.is_empty() {
-            self.schedule_persist(cx);
+        self.settle_selection_loads(cx);
+    }
+
+    /// 選んだタブを読む続き（[`SelectionLoads`]）が終わったら（読みかけがなく、選んでいるタブが画面を作ってある）、
+    /// 読めなかったタブの知らせを、選んでいるタブで 1 度に出す。起動のときに選んでいたタブからの続きなら、引数を開き
+    /// 終えるまで待ち、起動のときの問題・開けなかった引数と一緒に出す（[`StartupNotices`]）
+    fn settle_selection_loads(&mut self, cx: &mut Context<Self>) {
+        let shown = matches!(
+            self.slots.get(&self.tabs.selected()),
+            Some(TabSlot::Shown { .. })
+        );
+        if !shown || !self.selection_loads.pending.is_empty() {
+            return;
         }
-        UnopenedTabs {
-            messages: failures,
-            sensitive: sensitive_failed,
+        let loads = std::mem::take(&mut self.selection_loads);
+        if loads.from_startup {
+            match std::mem::replace(&mut self.startup_notices, StartupNotices::Posted) {
+                StartupNotices::BeforeArguments => {
+                    self.startup_notices = StartupNotices::BeforeArguments;
+                    self.startup_unopened.extend(loads.unopened);
+                    return;
+                }
+                StartupNotices::Held {
+                    problems,
+                    arguments,
+                    sensitive,
+                } => {
+                    let sensitive = sensitive || loads.unopened.sensitive;
+                    let mut notices = problems;
+                    notices.extend(loads.unopened.messages);
+                    notices.extend(arguments);
+                    self.post_startup_notices(&notices, sensitive, cx);
+                    return;
+                }
+                StartupNotices::Posted => {}
+            }
         }
+        self.post_unopened(&loads.unopened, cx);
     }
 
     /// 読み込めなかったタブを、選んでいるタブで知らせる（なければ何もしない）
@@ -937,6 +1241,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (view, subscriptions) = self.document_view(id, open, window, cx);
+        self.attach_content(id, TabContent::Document(view), subscriptions);
+    }
+
+    /// 文書の画面と、画面からの知らせの購読を作る（載せるのは呼び出し側）
+    fn document_view(
+        &mut self,
+        id: TabId,
+        open: Open,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<DocumentView>, Vec<Subscription>) {
         let (config, host) = (self.config.clone(), self.host.clone());
         // 機微な文書なら、画面を作る前にログを切り替える（作る途中の行に本文や名前を出さない）。正しい値には、
         // タブを開いたあとの見直し（`review_sensitive`）が直す
@@ -1022,7 +1338,7 @@ impl Workspace {
                 },
             ),
         ];
-        self.attach_content(id, TabContent::Document(view), subscriptions);
+        (view, subscriptions)
     }
 
     /// 今の処理（画面からの知らせの途中など）が終わってから動かす
@@ -1129,7 +1445,12 @@ impl Workspace {
         self.send(TabsEvent::SelectIndex(index), window, cx);
     }
 
-    /// 作ってある画面（まだ作っていないタブは `None`）
+    /// まだ画面を作っていないタブか（読み込んでいるタブは含まない）
+    fn is_deferred(&self, id: TabId) -> bool {
+        matches!(self.slots.get(&id), Some(TabSlot::Deferred(_)))
+    }
+
+    /// 作ってある画面（まだ作っていないタブは `None`。読み込んでいるタブは、読み込み中と出す仮の画面）
     fn content(&self, id: TabId) -> Option<&TabContent> {
         self.slots.get(&id)?.content()
     }
@@ -1218,13 +1539,23 @@ impl Workspace {
             let untitled = self.next_id();
             self.insert_document(untitled, Open::Untitled, window, cx);
             self.handle_tabs(TabsEvent::Open(untitled), window, cx);
+            self.made_untitled_on_startup(untitled);
         }
     }
 
-    /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、ここで読み込んで作る）
+    /// 戻したタブを読めずに作った無題のタブ `id` を、引数を開き終える前なら、起動のときにあった無題のタブに数える
+    /// （引数で開けたものがあれば閉じる: [`Self::open_arguments`]。読み終えるのが引数を開いたあとなら数えない）
+    fn made_untitled_on_startup(&mut self, id: TabId) {
+        if self.selection_loads.from_startup
+            && matches!(self.startup_notices, StartupNotices::BeforeArguments)
+        {
+            self.startup_untitled_tabs.push(id);
+        }
+    }
+
+    /// 選んでいるタブにフォーカスを置く（まだ画面を作っていなければ、裏で読み始めて、読み込み中と出す仮の画面に置く）
     fn focus_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let unopened = self.load_selected_deferred(window, cx);
-        self.post_unopened(&unopened, cx);
+        self.load_selected(window, cx);
         if let Some(content) = self.selected_content() {
             content.on_selected(window, cx);
         }
@@ -1314,7 +1645,8 @@ impl Workspace {
     /// `:wa` `:wa!`。保存先のあるタブのうち、変更のあるものを保存する（無題のタブは尋ねないので除く）。
     /// 読み取り専用のタブと、読んだあとにほかで書き換えられたファイルのタブは、`!` がなければ書かずに飛ばし、
     /// 飛ばしたタブを知らせる（Vim と同じく書かない。ログにも 1 つずつ `file.save_skipped` を書く）。
-    /// まだ画面を作っていないタブも、保存するものがあれば作ってから保存する（本文は持っているので読まない）
+    /// まだ画面を作っていないタブも、保存するものがあれば裏で読み込んで（本文のファイルを読む。保存済みのファイルは
+    /// 読まない）、読み終えてから保存する。読み込んでいるタブは飛ばす（[`SaveVerdict::Reading`]）
     fn write_all(&mut self, overwrite: Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         let force = SaveForce::from(overwrite);
         let mut writes = Vec::new();
@@ -1353,14 +1685,16 @@ impl Workspace {
                 | SaveVerdict::AfterWriting => writes.push(tab.id),
             }
         }
+        // まだ画面を作っていないタブは、読み終えてから書く（[`Self::show_loaded`]）
+        let mut deferred = Vec::new();
         for &id in &writes {
-            if let Err(unopened) = self.load_deferred(id, window, cx) {
-                self.show_error(&unopened.into_message(), cx);
+            if self.load_deferred(id, AfterLoad::Write(overwrite), window, cx) {
+                deferred.push(id);
             }
         }
         let views: Vec<_> = self
             .documents()
-            .filter(|(tab, _)| writes.contains(&tab.id))
+            .filter(|(tab, _)| writes.contains(&tab.id) && !deferred.contains(&tab.id))
             .map(|(_, view)| view.clone())
             .collect();
         // 固定長のレコードの形に合わないタブは、尋ねずに飛ばす（`:wa!` なら書く）

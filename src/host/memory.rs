@@ -16,7 +16,7 @@ use zz_core::encoding::{DecodedFile, FileMode, TextEncoding};
 use zz_core::git::GitInfo;
 use zz_core::i18n::Message;
 
-use super::{Host, HostFuture, Reveal, WriteOutcome, WriteResult};
+use super::{BackgroundRead, Host, HostFuture, Reveal, WriteOutcome, WriteResult};
 use crate::config_file::Loaded;
 use crate::external_command::CommandFailure;
 use crate::file::{LoadError, SaveError};
@@ -792,6 +792,12 @@ impl Host for MemoryHost {
             None => self.load_file(path).map(|(_, document)| document),
         };
         self.in_background((disk, loaded))
+    }
+
+    /// 頼まれたときに動かす（読むものを数える）。待たせていれば、終わったことは渡すまで届かない
+    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()> {
+        read();
+        self.in_background(())
     }
 
     /// 待たせていなければ、頼まれたときに書く。待たせていれば、[`MemoryHost::release_writes`] で書くまで届かない

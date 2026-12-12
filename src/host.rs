@@ -70,6 +70,12 @@ pub trait Host: Send + Sync {
         encoding: Option<TextEncoding>,
     ) -> HostFuture<(Option<DiskStamp>, Result<DecodedFile, LoadError>)>;
 
+    /// 外界を読む仕事 `read` を裏のスレッドで動かす（セッションから戻したタブを読み込む）。返す Future は、`read` が
+    /// 終わったあとに終わる。`read` は、この入口の読み書き（本文のファイル・ディスクの印・ファイル）を続けて呼び、
+    /// 結果を自分で置く。本文のファイルがないときに保存済みのファイルを読み直すなど、読んだものを見て次に読むものを
+    /// 決めるので、読むものごとの入口でなく 1 つの仕事として渡す
+    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()>;
+
     /// 文字コード・改行コードを変えたバイト列を裏のスレッドで保存し（シンボリックリンクはリンク先に書き、アクセス権は
     /// 変えない）、書けたらディスクの印を取って、結果を `outcome` に置く（印が取れなければ `None`）。返す Future は、
     /// 置いたあとに終わる。書き終える前に終了しても、[`Self::wait_for_writes`] で待て、待ったあとは `outcome` から
@@ -220,6 +226,9 @@ pub trait Host: Send + Sync {
 /// 外界の結果を待つ Future。画面のスレッドで待つ（`Send` でなくてよい）
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
+/// 裏のスレッドで動かす、外界を読む仕事（[`Host::read_in_background`]）
+pub type BackgroundRead = Box<dyn FnOnce() + Send>;
+
 /// 裏で書いた保存の結果（書けたら書いたあとのディスクの印）
 pub type WriteResult = Result<Option<DiskStamp>, SaveError>;
 
@@ -315,6 +324,10 @@ impl Host for Disk {
             };
             (disk, loaded)
         }))
+    }
+
+    fn read_in_background(&self, read: BackgroundRead) -> HostFuture<()> {
+        Box::pin(smol::unblock(read))
     }
 
     fn save_file_in_background(

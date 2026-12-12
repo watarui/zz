@@ -17,7 +17,7 @@ use zz_core::cli::{
 };
 use zz_core::i18n::Message;
 
-use super::{IfMissing, Opening, Workspace};
+use super::{IfMissing, Opening, StartupNotices, Workspace};
 use crate::document_view::Shown;
 use crate::open_urls;
 
@@ -138,35 +138,61 @@ impl Workspace {
                 shown.push(message);
             }
         }
-        // 知らせる順は、起動のときの問題（設定ファイルの誤りなど）、起動のときに戻せなかった前回のタブ、開けなかった
-        // 引数（起きた順）
-        let unopened = std::mem::take(&mut self.startup_unopened);
-        sensitive_failed |= unopened.sensitive;
-        let mut notices = std::mem::take(&mut self.startup_problems);
-        notices.extend(unopened.messages);
-        notices.extend(shown);
         // 開く前に尋ねているもの（答えはあとで出る）は、まだ開けていない。尋ねているものしかなければ、
         // 無題のタブは答えのあとで片付ける（先に閉じると、やめたときにタブがなくなる）
         let opened = failures.len() + asked < requests.len();
         let startup = Startup {
             untitled: std::mem::take(&mut self.startup_untitled_tabs),
-            notices: !notices.is_empty(),
+            notices: !self.startup_problems.is_empty()
+                || !self.startup_unopened.messages.is_empty()
+                || !shown.is_empty(),
         };
         if asked > 0 && !opened {
             self.hold_startup(startup, window, cx);
         } else {
             self.settle_startup(startup, opened, window, cx);
         }
-        if !notices.is_empty() {
-            // 機微なファイルを開けなかった知らせの全文（パス）を、trace の行に書かない。読む前の切り替えは、
-            // そのあとに開いた・閉じたタブの見直しで戻っているかもしれないので、知らせる直前にもう 1 度切り替える
-            // （次の見直しが正しい値に戻す）
-            if sensitive_failed {
-                crate::logger::set_sensitive_open(true);
-            }
-            self.post_notice(Shown::joined(&notices, Severity::Error), cx);
+        // 知らせる順は、起動のときの問題（設定ファイルの誤りなど）、起動のときに戻せなかった前回のタブ、開けなかった
+        // 引数（起きた順）。戻せなかった前回のタブは、無題のタブを片付けたあとで取る（片付けてタブを選び直したときに、
+        // 起動のときに選んでいたタブを読み終えた続きが終わることがある）
+        let unopened = std::mem::take(&mut self.startup_unopened);
+        sensitive_failed |= unopened.sensitive;
+        let mut notices = std::mem::take(&mut self.startup_problems);
+        notices.extend(unopened.messages);
+        if self.selection_loads.from_startup {
+            // 起動のときに選んでいたタブを、まだ裏で読んでいる: 読み終えてから、戻せなかったタブの知らせを間に入れて
+            // 出す（[`Workspace::settle_selection_loads`]。先に出すと、読めずに閉じるタブと一緒に知らせが消える）
+            self.startup_notices = StartupNotices::Held {
+                problems: notices,
+                arguments: shown,
+                sensitive: sensitive_failed,
+            };
+        } else {
+            self.startup_notices = StartupNotices::Posted;
+            notices.extend(shown);
+            self.post_startup_notices(&notices, sensitive_failed, cx);
         }
         failures
+    }
+
+    /// 起動のときの知らせ（起動のときの問題・戻せなかった前回のタブ・開けなかった引数）を、選んでいるタブで 1 度に
+    /// 出す（なければ何もしない）
+    pub(super) fn post_startup_notices(
+        &self,
+        notices: &[Message],
+        sensitive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if notices.is_empty() {
+            return;
+        }
+        // 機微なファイルを開けなかった知らせの全文（パス）を、trace の行に書かない。読む前の切り替えは、
+        // そのあとに開いた・閉じたタブの見直しで戻っているかもしれないので、知らせる直前にもう 1 度切り替える
+        // （次の見直しが正しい値に戻す）
+        if sensitive {
+            crate::logger::set_sensitive_open(true);
+        }
+        self.post_notice(Shown::joined(notices, Severity::Error), cx);
     }
 
     /// 起動のときにあった無題のタブを、それぞれ片付ける（[`Self::settle_startup_untitled`]）。`opened` は引数で

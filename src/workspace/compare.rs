@@ -19,14 +19,15 @@ use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Div, Entity, WeakEntity, Window};
 use zz_core::app::diff::{self, Granularity};
+use zz_core::app::document::{DocumentNotice, FileWork};
 use zz_core::app::tabs::{TabId, TabsEvent};
 use zz_core::encoding::LineEnding;
 use zz_core::i18n::Message;
 use zz_core::message;
 use zz_core::sheet::Delimiter;
 
-use super::Workspace;
 use super::actions::{CompareWithClipboard, CompareWithFile, CompareWithHead, CompareWithSaved};
+use super::{AfterLoad, Workspace};
 use crate::diff_view::{DiffEvent, DiffView};
 use crate::document_view::DocumentView;
 use crate::host::Host;
@@ -99,14 +100,19 @@ impl Workspace {
                 })
                 .ok_or(Message::new("No text on the clipboard")),
             Compare::Tab(id) => {
-                // まだ画面を作っていないタブなら、読み込んでから比べる（選びはしない）
-                if let Err(unopened) = self.load_deferred(id, window, cx) {
-                    self.show_error(&unopened.into_message(), cx);
+                // まだ画面を作っていないタブなら、裏で読み終えてから比べる（選びはしない: [`Self::compare_with_loaded`]）
+                if self.is_deferred(id) {
+                    self.load_deferred(id, AfterLoad::Compare(new), window, cx);
                     return;
                 }
                 let Some(other) = self.content(id).and_then(TabContent::document) else {
                     return;
                 };
+                // 読んでいる途中のタブ（読み込み中と出す空の中身）とは比べない
+                if other.read(cx).file_work() == Some(FileWork::Reading) {
+                    self.show_error(&DocumentNotice::FileLoading.message(), cx);
+                    return;
+                }
                 Ok(side_of(other, cx))
             }
             // ファイルを選んでもらってから開く
@@ -116,6 +122,26 @@ impl Workspace {
             }
         };
         self.open_diff_or_tell(old, new, with, None, window, cx);
+    }
+
+    /// 比べる相手のタブを裏で読み終えた（[`Workspace::load_deferred`]）: 頼んだときの選んでいたタブ（変更後）の中身
+    /// `new` と比べて、差分ビューアを開く
+    pub(super) fn compare_with_loaded(
+        &mut self,
+        other: &Entity<DocumentView>,
+        new: Compared,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_diff_or_tell(
+            Ok(side_of(other, cx)),
+            new,
+            Compare::Tab(id),
+            None,
+            window,
+            cx,
+        );
     }
 
     /// 変更箇所の印を押した: `view` のタブ（変更後）を、印と同じ相手（保存されているファイルか HEAD）と比べて
@@ -355,7 +381,7 @@ impl Workspace {
 }
 
 /// 比べる片側と、その区切り文字（CSV / TSV でなければ `None`）と、機微か
-struct Compared {
+pub(super) struct Compared {
     side: diff::DiffInput,
     delimiter: Option<Delimiter>,
     /// 機微な言語のもの（タブならその言語、ファイルならパスと中身から決めた言語。クリップボードは `false`）。

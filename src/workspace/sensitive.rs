@@ -19,7 +19,7 @@ use gpui_kit::{App, Context, Window};
 use zz_core::app::tabs::{CloseMode, TabId, TabsEvent};
 
 use super::tab_slot::TabSlot;
-use super::{Open, Workspace};
+use super::{AfterLoad, Open, Workspace};
 
 impl Workspace {
     /// 機微なタブ・機微な差分のタブが 1 つでもあるか（まだ画面を作っていないタブも数える）
@@ -47,14 +47,14 @@ impl Workspace {
     ///    名前も伏せる）。なくなったら戻す。3 の画面を作る途中の行にも効くよう、先に切り替える
     /// 2. 機微なタブが 1 つでもあれば、入力を記録していれば止めて捨て、知らせる（それまでの入力に、機微なタブを
     ///    開くために打ったパスが入っているかもしれない）
-    /// 3. まだ画面を作っていない機微なタブを、今すぐ開く（本文をメモリーに読む）。開いたタブは、次の書き出しで
-    ///    セッションから外れる。開かないまま外すと、指されなくなった本文のファイルが次の書き出しで消え、保存して
-    ///    いない変更を失うため。読めなければ、本文を持つタブ（保存していない変更・無題の中身）だけはセッションに
-    ///    書き続ける（消すと失う）。本文を持たないタブ（保存済みのファイルを指すだけ）は閉じる（失うものがなく、
-    ///    残すとセッションにパスを書き続ける）。読めずに残したタブは、見直しからはもう試さない（定義を読み直す
-    ///    まで。利用者が選べば、ふつうの道で読む）
+    /// 3. まだ画面を作っていない機微なタブを、今すぐ裏で読み始める（本文をメモリーに読む:
+    ///    [`Self::load_deferred`]）。読めたタブは、次の書き出しでセッションから外れる（読んでいる間は書き続ける）。
+    ///    開かないまま外すと、指されなくなった本文のファイルが次の書き出しで消え、保存していない変更を失うため。
+    ///    読めなければ、本文を持つタブ（保存していない変更・無題の中身）だけはセッションに書き続ける（消すと失う）。
+    ///    本文を持たないタブ（保存済みのファイルを指すだけ）は閉じる（失うものがなく、残すとセッションにパスを
+    ///    書き続ける）。読めずに残したタブは、見直しからはもう試さない（定義を読み直すまで。利用者が選べば、
+    ///    ふつうの道で読む）。読み終えたあとの扱いは [`zz_core::app::deferred_load::after_failed_load`]
     /// 4. 機微なタブのパスを、最近使ったファイルから消す
-    /// 5. 3 で開いた・閉じたタブがあれば、書き出しを頼む
     pub(super) fn review_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_sensitive_diffs(cx);
         let on = self.guard_logs(cx);
@@ -68,27 +68,8 @@ impl Workspace {
                 _ => None,
             })
             .collect();
-        let mut opened = false;
-        let mut unreadable = Vec::new();
         for id in deferred {
-            if self.load_deferred(id, window, cx).is_ok() {
-                opened = true;
-                continue;
-            }
-            let Some(TabSlot::Deferred(deferred)) = self.slots.get_mut(&id) else {
-                continue;
-            };
-            // 閉じる前にも付ける（閉じたあとの見直しが、閉じるタブをもう 1 度読まないように）
-            deferred.sensitive_opening_failed();
-            if deferred.has_text() {
-                log::warn!("session.sensitive_tab_kept reason=unreadable");
-            } else {
-                unreadable.push(id);
-            }
-        }
-        for id in unreadable {
-            self.close_unreadable(id, window, cx);
-            opened = true;
+            self.load_deferred(id, AfterLoad::Review, window, cx);
         }
         // タブを選ぶたびに通るので、ここではパスから言語を引かない（開いているタブの言語で決める）
         let paths: HashSet<PathBuf> = self
@@ -99,14 +80,16 @@ impl Workspace {
         if !paths.is_empty() {
             self.recent.forget(|path| paths.contains(path), cx);
         }
-        if opened {
-            self.schedule_persist(cx);
-        }
     }
 
     /// 読めなかった、本文を持たない機微なタブ（まだ画面を作っていない）を閉じる。最後のタブなら、空の無題の
     /// タブを開いてから（選んでいるタブが読めなかったときと同じ）
-    fn close_unreadable(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_unreadable(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         log::warn!("session.sensitive_tab_closed reason=unreadable");
         if self.tabs.tabs().len() == 1 {
             let untitled = self.next_id();
