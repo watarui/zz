@@ -87,6 +87,7 @@ impl Step<'_, '_> {
     }
 
     pub(super) fn text_changed(&mut self, offset: usize) {
+        self.forget_sorting();
         if let Some(after) = self.table.after.take() {
             if let Some(leaving) = self.table.leaving.take() {
                 let returns = &mut self.table.returns;
@@ -134,6 +135,7 @@ impl Step<'_, '_> {
     pub(super) fn opened(&mut self, offset: usize) {
         self.table.after = None;
         self.table.leaving = None;
+        self.forget_sorting();
         self.jump(self.sheet().locate(offset));
     }
 

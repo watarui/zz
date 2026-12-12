@@ -588,22 +588,27 @@ fn splice(
         let start = previous.map_or(0, |range| range.end);
         (start..sheet.text_len(), replacement)
     };
-    minimal(text, range, &replacement)
+    minimal(text, range, replacement)
 }
 
-/// 変わらない前後を削って、いちばん小さい置き換えにする。何も変わらなければ `None`
-fn minimal(text: &str, range: Range<usize>, replacement: &str) -> Option<TextEdit> {
+/// 変わらない前後を削って、いちばん小さい置き換えにする。何も変わらなければ `None`。
+/// 置き換える文字列はその場で削る（並べ替えでは表の全体の大きさなので、写し直さない）
+fn minimal(text: &str, range: Range<usize>, mut replacement: String) -> Option<TextEdit> {
     let old = text.get(range.clone())?;
     if old == replacement {
         return None;
     }
     // 前後の同じ所は文字の途中では切らない（並べ替えでは範囲が表の全体になるので、塊ずつ比べる）
-    let prefix = common_prefix(old, replacement);
+    let prefix = common_prefix(old, &replacement);
     // 後ろは前の同じ所より後ろだけで比べる（前と後ろの同じ所が重ならない）
     let suffix = common_suffix(old.get(prefix..)?, replacement.get(prefix..)?);
+    // 削る所が文字の境目にあることを先に確かめる（`truncate` と `drain` は境目でないと止まる）
+    replacement.get(prefix..replacement.len() - suffix)?;
+    replacement.truncate(replacement.len() - suffix);
+    replacement.drain(..prefix);
     Some(TextEdit {
         range: range.start + prefix..range.end - suffix,
-        text: replacement.get(prefix..replacement.len() - suffix)?.into(),
+        text: replacement.into(),
     })
 }
 

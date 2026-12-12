@@ -1,12 +1,42 @@
 //! 行と列を足す・消す・並べ替える（メニューやコマンドパレットの [`TableCommand`] と、Vim の `o` `O`）。
+//!
+//! 並べ替えは、計算を頼んで（[`TableEffect::Sort`]）、返った結果を確かめてから置き換えを頼む
+//! （[`TableEvent::Sorted`](super::TableEvent::Sorted)）。結果を待つ間にテキストが変わったら、結果は捨てる。
 
 use std::ops::Range;
 
 use super::sync::After;
 use super::{Mode, Pending, Selection, Shape, Step, TableCommand, TableEffect, insert_at};
 use crate::sheet::edit::SortKeys;
-use crate::sheet::{CellPos, Rect, edit, sort_query};
+use crate::sheet::sort_query::Sorted;
+use crate::sheet::{CellPos, Rect, Sheet, edit, sort_query};
+use crate::transform::edit::TextEdit;
 use crate::vim::keymap::PutSide;
+
+/// 行を並べ替える計算（鍵の読み取りと並べ替え）。どのスレッドで動かしてもよい
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SortJob {
+    /// 頼んだときの世代（結果に添えて返す）
+    pub generation: u64,
+    rows: Range<usize>,
+    keys: SortKeys,
+}
+
+impl SortJob {
+    /// 頼んだときのテキストと索引で並べ替えた置き換え（並びが変わらなければ `None`）
+    #[must_use]
+    pub fn run(&self, sheet: &Sheet, text: &str) -> Option<TextEdit> {
+        edit::sort_rows(sheet, text, self.rows.clone(), &self.keys)
+    }
+}
+
+/// 結果を待っている並べ替え
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Sorting {
+    generation: u64,
+    /// 当てたら知らせる鍵の並び（並べ替えバーから頼んだときだけ）
+    announce: Option<Sorted>,
+}
 
 /// メニューの操作を当てる先（選択をやめる前に読んでおく）
 struct Target {
@@ -54,24 +84,60 @@ impl Step<'_, '_> {
                 CellPos::new(cursor.row, rect.left()),
             ),
             TableCommand::Sort(sort) => {
-                let keys = SortKeys::one(cursor.column, sort);
-                (edit::sort_rows(sheet, text, rows, &keys), cursor)
+                self.request_sort(rows, SortKeys::one(cursor.column, sort), None);
+                return;
             }
         };
         self.replace(replacement, After::Cursor(pos));
     }
 
-    /// 並べ替えバーから: 鍵の並びで 1 回で並べ替え（元に戻すも 1 回）、鍵の並びを知らせる。
+    /// 並べ替えバーから: 鍵の並びで 1 回で並べ替え（元に戻すも 1 回）、当てたら鍵の並びを知らせる。
     /// 並べる行は [`TableCommand::Sort`] と同じ
     pub(super) fn sort_by(&mut self, keys: &SortKeys) {
         let Some(target) = self.begin_action() else {
             return;
         };
-        let (sheet, text) = (self.view.sheet, self.view.text);
-        let replacement = edit::sort_rows(sheet, text, target.rows, keys);
-        let sorted = sort_query::describe(keys);
-        self.out.push(TableEffect::NotifySorted(sorted));
+        let announce = sort_query::describe(keys);
+        self.request_sort(target.rows, keys.clone(), Some(announce));
+    }
+
+    /// 並べ替えの計算を頼む（前に頼んだものの結果は捨てる）
+    fn request_sort(&mut self, rows: Range<usize>, keys: SortKeys, announce: Option<Sorted>) {
+        self.table.sorts += 1;
+        let generation = self.table.sorts;
+        self.table.sorting = Some(Sorting {
+            generation,
+            announce,
+        });
+        self.out.push(TableEffect::Sort(SortJob {
+            generation,
+            rows,
+            keys,
+        }));
+    }
+
+    /// 並べ替えの計算が済んだ。待っている世代の結果なら、今のカーソルを保って置き換えを頼む。
+    /// 待つ間にセルを書き始めていたら、確定してから当てる（確定でテキストが変わるなら、結果は捨てる）
+    pub(super) fn sorted(&mut self, generation: u64, replacement: Option<TextEdit>) {
+        let Some(sorting) = self
+            .table
+            .sorting
+            .take_if(|sorting| sorting.generation == generation)
+        else {
+            return;
+        };
+        let Some(target) = self.begin_action() else {
+            return;
+        };
+        if let Some(sorted) = sorting.announce {
+            self.out.push(TableEffect::NotifySorted(sorted));
+        }
         self.replace(replacement, After::Cursor(target.cursor));
+    }
+
+    /// テキストが変わった・表を開き直した: 待っている並べ替えの結果は、前のテキストで計算したものなので捨てる
+    pub(super) fn forget_sorting(&mut self) {
+        self.table.sorting = None;
     }
 
     /// メニューの操作を始める: 書きかけのセルを確定し、選択をやめる。当てる先を返す

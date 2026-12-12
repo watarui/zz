@@ -722,3 +722,19 @@ fn measure_large_csv_as_text(cx: &mut TestAppContext) {
     measure_editing(&host, "/w/large.csv", &view, cx, "50000G");
     eprintln!("{}", crate::instrument::report());
 }
+
+/// 並べ替えと、その取り消しだけを測る（100 MB ほど）
+#[gpui_kit::test]
+#[ignore = "測るだけ（手で動かす。release で）"]
+fn measure_huge_sort(cx: &mut TestAppContext) {
+    let text = wide_csv(10 * SIZE);
+    eprintln!("csv: {} bytes, {} lines", text.len(), text.lines().count());
+    let (_, _, cx) = open_file(cx, "/w/large.csv", &text, table);
+    key(cx, "table: go to a number column (gg, j, 3l)", "ggj3l");
+    eprintln!("{}", crate::instrument::report());
+    timed(cx, "table: sort ascending", |cx| act(cx, SortAscending));
+    key(cx, "table: u (after sorting)", "u");
+    key(cx, "table: redo (after sorting)", "<c-r>");
+    key(cx, "table: u (again)", "u");
+    eprintln!("{}", crate::instrument::report());
+}

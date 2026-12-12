@@ -44,6 +44,9 @@ use crate::document_view::notices::Shown;
 use crate::document_view::{Body, DocumentView, DocumentViewEvent};
 use crate::registry::OnCommand as _;
 
+/// 並べ替えを裏で計算している間、ステータスバーに出す知らせ
+const SORTING: &str = zz_core::text!("Sorting…");
+
 impl DocumentView {
     /// 表表示にしているか
     pub(in crate::document_view) fn shows_table(&self) -> bool {
@@ -221,6 +224,12 @@ impl DocumentView {
                 }
                 TablePaneEffect::NotifySorted(sorted) => {
                     self.show_notice(sorted);
+                }
+                TablePaneEffect::SortStarted => {
+                    self.show_notice(Shown::info(&Message::new(SORTING)));
+                }
+                TablePaneEffect::SortFinished => {
+                    self.clear_notice_showing(&Message::new(SORTING));
                 }
                 TablePaneEffect::EditBlocked => self.show_edit_blocked(),
                 TablePaneEffect::SetHeaderRow(row) => {

@@ -1,6 +1,7 @@
 //! 表の並べ替えバー: 開く → 鍵を打つ（見出しに順番と向きの印。テキストは変わらない）→ Enter で 1 回で並べ替えて
 //! 知らせる（元に戻すも 1 回）。Esc では何も変えない。読めない語はバーに出して当てない。いつも空で開く
 //! （案内に書き方の例が見える）。読み取り専用のタブでは開かない。絞り込みバーと同時に使える。
+//! 並べ替えの計算（バーからでもメニューからでも）は裏で行い、その間はステータスバーに計算中と出す。
 //!
 //! 書き方の読み方と並べ替えの決まりは `zz_core::sheet::sort_query`・`zz_core::sheet::edit` のテストで確かめている。
 //! ここでは画面とのつなぎ込みを確かめる。
@@ -10,6 +11,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::super::DocumentView;
+use super::super::editor::TextChange;
+use super::super::table::SortAscending;
 use super::{
     PEOPLE, act, body, cell, cursor, keys, message, open, table, text, text_cursor, text_view,
 };
@@ -46,6 +49,47 @@ fn error(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Option<Stri
 
 fn mark(column: usize, mark: &str) -> (usize, String) {
     (column, mark.to_string())
+}
+
+/// 並べ替えは裏で計算し、済むまでテキストを変えない。その間はステータスバーに計算中と出し、当てたら消す
+#[gpui_kit::test]
+fn sort_is_computed_in_the_background(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    keys(cx, "jl");
+    cx.update(|window, cx| window.dispatch_action(Box::new(SortAscending), cx));
+    assert_eq!(text(&view, cx), PEOPLE, "済むまでは変えない");
+    assert_eq!(message(&view, cx).0, "Sorting…");
+    cx.run_until_parked();
+    assert_eq!(
+        text(&view, cx),
+        "name,city\ndan,kyoto\nbob,osaka\nann,tokyo\ncid,tokyo\neve,tokyo\n"
+    );
+    assert_eq!(message(&view, cx).0, "", "済んだら計算中の知らせを消す");
+}
+
+/// 計算している間にテキストが変わったら、前のテキストで計算した結果は当てず、計算中の知らせも消す
+#[gpui_kit::test]
+fn sort_result_for_an_old_text_is_dropped(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    keys(cx, "jl");
+    cx.update(|window, cx| window.dispatch_action(Box::new(SortAscending), cx));
+    // ann を amy に書き換える
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let change = TextChange::Replace {
+                range: 10..13,
+                text: "amy",
+            };
+            let _verdict = view.change_text(change, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        text(&view, cx),
+        "name,city\namy,tokyo\nbob,osaka\ncid,tokyo\ndan,kyoto\neve,tokyo\n",
+        "古い結果を当てない"
+    );
+    assert_eq!(message(&view, cx).0, "");
 }
 
 #[gpui_kit::test]

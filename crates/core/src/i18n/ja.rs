@@ -2282,6 +2282,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行を並べ替え（u で重複を除く、! で逆順）",
     ),
     ("Sorted by {}", "並べ替え: {}"),
+    ("Sorting…", "並べ替えています…"),
     ("Sort…", "並べ替え…"),
     (
         "Space is `<Leader>` by default (the same in the text and the table). When it is not, l already moves right, so Space gets no meaning that would have to be taken back",

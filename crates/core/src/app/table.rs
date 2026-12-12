@@ -6,7 +6,8 @@
 //! テキストが正で、表はその見え方にすぎない。セルの編集はテキストの置き換え（[`TableEffect::Replace`]）で頼み、
 //! 画面は当たったあとのテキストから索引（[`Sheet`]）を作り直して [`TableEvent::TextChanged`] で知らせる。
 //! 置き換えのあとにすること（足した行にカーソルを置く・そのセルを書き始める）は、その知らせを受けてからする
-//! （足した行は、当たるまで索引にないため）。自分が頼んでいない変化（元に戻す・置換・ファイルの
+//! （足した行は、当たるまで索引にないため）。並べ替えは計算が重いので、計算を頼み（[`TableEffect::Sort`]）、
+//! Shell が画面のスレッドの外で計算した結果（[`TableEvent::Sorted`]）を受けてから置き換えを頼む。自分が頼んでいない変化（元に戻す・置換・ファイルの
 //! 読み直し）なら、変わったセルに付いていく。ただし、表で編集する前のテキストに戻ったとき（元に戻した）は、
 //! 編集する前にカーソルがあったセルへ戻る（並べ替えを元に戻すと、並べ替える前に選んでいたセル）。
 //!
@@ -63,6 +64,8 @@ use crate::transform::edit::TextEdit;
 use crate::user_text::UserText;
 use crate::vim::keymap::{self, Binding, Lead, Leader, PutSide, VimKey};
 use crate::vim::{ModeKind, TabRequest, UsePlace};
+pub use actions::SortJob;
+use actions::Sorting;
 
 use super::document::Access;
 pub use ex::{TABLE_EX_COMMANDS, TableEx, TableExCommand, TableExEntry};
@@ -125,7 +128,7 @@ pub struct View<'a> {
 }
 
 /// 表に起きたこと
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableEvent<'a> {
     Key(KeyInput),
     /// セルを押した（`extend` は Shift を押しながら）
@@ -175,6 +178,12 @@ pub enum TableEvent<'a> {
     Filtered,
     /// 並べ替えバーで決めた鍵の並びで、行を並べ替える（並べる行は [`TableCommand::Sort`] と同じ）
     SortByKeys(&'a SortKeys),
+    /// 頼んだ並べ替えの計算（[`TableEffect::Sort`]）の結果（[`SortJob::run`] が返したもの）。
+    /// 頼んでからテキストが変わっていた・あとから別の並べ替えを頼んでいたら、捨てる
+    Sorted {
+        generation: u64,
+        replacement: Option<TextEdit>,
+    },
     /// `:` で打った表のコマンド（`:B11` `:goto B11`）
     Ex(TableEx),
     /// ほかのタブを選んで、このタブを離れた（Ctrl-Tab・タブバー・パレットなど。`gt` `gT` で離れたときも来る）。
@@ -200,6 +209,9 @@ pub enum TableCommand {
 pub enum TableEffect {
     /// テキストを置き換える。当てたら索引を作り直して [`TableEvent::TextChanged`] を渡す
     Replace(TextEdit),
+    /// 行を並べ替える計算を頼む。鍵の読み取りと並べ替えは重いので、Shell は画面のスレッドの外で [`SortJob::run`] を
+    /// 呼び、済んだら [`TableEvent::Sorted`] で返す。計算の間はステータスバーに出す
+    Sort(SortJob),
     /// カーソルのセルに入力欄を開く（`text` が最初の中身）
     OpenCellEditor {
         text: UserText,
@@ -375,6 +387,10 @@ pub struct Table {
     leaving: Option<Return>,
     /// 当たった置き換えの前のテキストとカーソル（新しいものが後ろ）。元に戻したときに戻る先
     returns: Vec<Return>,
+    /// 並べ替えの計算を頼んで、結果を待っている間だけ `Some`
+    sorting: Option<Sorting>,
+    /// 並べ替えの計算を頼んだ回数。頼むたびに上げて世代にする（古い計算の結果を見分ける）
+    sorts: u64,
     /// 直前の [`Table::handle`] で走った行（[`Table::used`]）
     used: Option<TableUse>,
 }
@@ -398,6 +414,8 @@ impl Table {
             after: None,
             leaving: None,
             returns: Vec::new(),
+            sorting: None,
+            sorts: 0,
             used: None,
         }
     }
@@ -496,6 +514,10 @@ impl Step<'_, '_> {
             TableEvent::Opened { offset } => self.opened(offset),
             TableEvent::Filtered => self.filtered(),
             TableEvent::SortByKeys(keys) => self.sort_by(keys),
+            TableEvent::Sorted {
+                generation,
+                replacement,
+            } => self.sorted(generation, replacement),
             TableEvent::Ex(ex) => self.run_ex(ex),
             TableEvent::TabLeft => self.tab_left(),
         }

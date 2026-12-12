@@ -78,6 +78,7 @@ impl TablePane {
             }
         });
         Self {
+            this: cx.weak_entity(),
             table: table::Table::new(settings),
             shown: Shown::all(data.sheet.row_count()),
             matched_header: None,
@@ -91,6 +92,7 @@ impl TablePane {
             access,
             filter,
             sort,
+            sorting: None,
             area: Rc::default(),
             right_press: None,
             #[cfg(test)]

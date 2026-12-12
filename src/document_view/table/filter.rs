@@ -14,7 +14,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement, Styled, Subscription, Task, WeakEntity, Window, div,
+    IntoElement, ParentElement, Styled, Subscription, Task, Window, div,
 };
 use zz_core::app::table::TableEvent;
 use zz_core::sheet::filter::{Filter, FilterError};
@@ -34,8 +34,6 @@ pub(super) struct FilterBar {
     input: Entity<InputState>,
     /// 入力欄を出しているか（条件があれば、閉じていても出す）
     open: bool,
-    /// 結果を当てる表
-    pane: WeakEntity<TablePane>,
     /// 見せる行を決めた世代。決め直すたびに上げ、裏から戻った結果の世代が今と違えば捨てる
     generation: u64,
     /// 裏で調べている仕事（落とすとやめる）
@@ -73,7 +71,6 @@ impl FilterBar {
             parsed: Filter::default(),
             input,
             open: false,
-            pane: cx.weak_entity(),
             generation: 0,
             evaluating: None,
         };
@@ -182,7 +179,7 @@ impl TablePane {
         let generation = self.filter.generation;
         let filter = self.filter.parsed.clone();
         let data = self.data.clone();
-        let pane = self.filter.pane.clone();
+        let pane = self.this.clone();
         self.filter.evaluating = Some(window.spawn(cx, async move |cx| {
             let matched = cx
                 .background_executor()

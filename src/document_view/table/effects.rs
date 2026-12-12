@@ -6,10 +6,13 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
-use gpui_kit::{App, ClipboardItem, Focusable as _, Window};
-use zz_core::app::table::{Caret, Draft, Reaction, TableEffect, TableEvent, TableUse, View};
+use gpui_kit::{App, ClipboardItem, Context, Focusable as _, Window};
+use zz_core::app::table::{
+    Caret, Draft, Reaction, SortJob, TableEffect, TableEvent, TableUse, View,
+};
 use zz_core::sheet::follow::followed_row;
 use zz_core::text::{common_prefix, floor_char_boundary};
+use zz_core::transform::edit::TextEdit;
 use zz_core::vim::VimUse;
 
 use super::{Outcome, TableData, TablePane, TablePaneEffect};
@@ -28,6 +31,8 @@ impl TablePane {
         cx: &mut App,
     ) -> Option<Outcome> {
         let before = self.table.cursor();
+        // Event と反応は別々に上限で切る（長いセルを貼る・消す置き換えでも行が伸びない）
+        let logged = crate::logger::shape_at(log::Level::Trace, &event);
         let reaction = {
             let editor = self.cell_editor.read(cx);
             let draft = editor.value();
@@ -60,8 +65,7 @@ impl TablePane {
             }
             None => {}
         }
-        // Event と反応は別々に上限で切る（長いセルを貼る・消す置き換えでも行が伸びない）
-        if let Some(shown) = crate::logger::shape_at(log::Level::Trace, &event) {
+        if let Some(shown) = logged {
             log::trace!(
                 "table.handled {shown} -> {:?} {:?} {}",
                 self.table.mode(),
@@ -77,6 +81,10 @@ impl TablePane {
             match effect {
                 TableEffect::Replace(replacement) => {
                     outcome.push(TablePaneEffect::Replace(replacement));
+                }
+                TableEffect::Sort(job) => {
+                    self.sort_in_background(job, window, cx);
+                    outcome.push(TablePaneEffect::SortStarted);
                 }
                 TableEffect::OpenCellEditor { text, caret } => {
                     self.open_cell_editor(text.into_inner(), caret, window, cx);
@@ -121,8 +129,47 @@ impl TablePane {
         self.handle(event, window, cx).unwrap_or_default()
     }
 
+    /// 並べ替えを裏のスレッドで計算し、済んだら状態機械に返す（[`Self::sorted`]）。前に頼んだ計算はやめる。
+    /// 計算は今の索引とテキストで行う（頼んだときの状態機械が見ていたもの）
+    fn sort_in_background(&mut self, job: SortJob, window: &mut Window, cx: &mut App) {
+        let data = self.data.clone();
+        let this = self.this.clone();
+        self.sorting = Some(window.spawn(cx, async move |cx| {
+            let generation = job.generation;
+            let replacement = cx
+                .background_executor()
+                .spawn(async move {
+                    let _span = crate::instrument::span("table.sort");
+                    job.run(&data.sheet, &data.text)
+                })
+                .await;
+            let _ = this.update_in(cx, |pane, window, cx| {
+                pane.sorted(generation, replacement, window, cx);
+            });
+        }));
+    }
+
+    /// 裏で計算した並べ替えを状態機械に返し（当てるかは状態機械が決める）、計算中の知らせを消す
+    fn sorted(
+        &mut self,
+        generation: u64,
+        replacement: Option<TextEdit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sorting = None;
+        let mut outcome = Outcome::from(TablePaneEffect::SortFinished);
+        let sorted = TableEvent::Sorted {
+            generation,
+            replacement,
+        };
+        outcome.extend(self.handled(sorted, window, cx));
+        Self::report(outcome, cx);
+    }
+
     /// テキストが変わった:索引を作り直し、見出しの行を付いていかせて、見せる行を決め直し、状態機械に知らせる。
-    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`TablePaneEffect::SetHeaderRow`]）を先頭に置く
+    /// 見出しの行が動いたら、付帯情報に入れ直す頼み（[`TablePaneEffect::SetHeaderRow`]）を先頭に置く。
+    /// 裏で並べ替えを計算していたらやめる（前のテキストで計算したものなので、状態機械も結果を捨てる）
     pub(super) fn text_changed(
         &mut self,
         text: Arc<str>,
@@ -131,6 +178,9 @@ impl TablePane {
     ) -> Outcome {
         let (offset, header_moved) = self.reindex(text);
         let mut outcome = Outcome::default();
+        if self.sorting.take().is_some() {
+            outcome.push(TablePaneEffect::SortFinished);
+        }
         if let Some(row) = header_moved {
             outcome.push(TablePaneEffect::SetHeaderRow(Some(row)));
         }

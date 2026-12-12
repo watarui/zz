@@ -1,7 +1,9 @@
 //! キーやマウスの並びを入れて、テキスト・カーソル・選択を比べる。
 //!
 //! 画面の代わりをする [`Harness`] が、返った依頼を当てる: 置き換えはテキストに当てて
-//! [`TableEvent::TextChanged`] を返し、入力欄への文字入力（受け取らなかったキー）は下書きに入れる。
+//! [`TableEvent::TextChanged`] を返し、並べ替えの計算はその場で済ませて [`TableEvent::Sorted`] を返し
+//! （`hold_sorts` にしたら、[`Harness::finish_sorts`] まで返さない）、入力欄への文字入力（受け取らなかったキー）は
+//! 下書きに入れる。
 //! 使った割り当て（[`Table::used`]）は、Shell と同じく `handle` のたびに依頼を当てる前に読んで `uses` に足す。
 
 use std::mem;
@@ -40,6 +42,8 @@ struct Harness {
     double_replace: bool,
     /// 使った割り当て（`handle` のたびに読む）
     uses: Vec<TableUse>,
+    /// 頼まれた並べ替えの計算を、返さずに持っておく間だけ `Some`（頼まれた順。計算は頼まれたときのテキストで済ませてある）
+    held_sorts: Option<Vec<(u64, Option<TextEdit>)>>,
 }
 
 impl Harness {
@@ -71,6 +75,22 @@ impl Harness {
             now: 0,
             double_replace: false,
             uses: Vec::new(),
+            held_sorts: None,
+        }
+    }
+
+    /// これから頼まれる並べ替えの計算を、返さずに持っておく（裏で計算している間を作る）
+    fn hold_sorts(&mut self) {
+        self.held_sorts = Some(Vec::new());
+    }
+
+    /// 持っておいた並べ替えの計算の結果を、頼まれた順に返す（これからの計算は、その場で返す）
+    fn finish_sorts(&mut self) {
+        for (generation, replacement) in self.held_sorts.take().unwrap_or_default() {
+            self.send(TableEvent::Sorted {
+                generation,
+                replacement,
+            });
         }
     }
 
@@ -154,6 +174,18 @@ impl Harness {
                 };
                 self.selected_all = caret == Caret::SelectAll;
                 self.editor = Some((text.into_inner(), at));
+            }
+            TableEffect::Sort(job) => {
+                let replacement = job.run(&self.sheet(), &self.text);
+                match &mut self.held_sorts {
+                    Some(held) => held.push((job.generation, replacement)),
+                    None => {
+                        self.send(TableEvent::Sorted {
+                            generation: job.generation,
+                            replacement,
+                        });
+                    }
+                }
             }
             TableEffect::CloseCellEditor => self.editor = None,
             TableEffect::Copy(text) => self.clipboard = Some(text.into_inner()),
@@ -2222,6 +2254,104 @@ fn filtered_sort_also_reorders_shown_rows() {
         "name,city\neve,tokyo\ndan,kyoto\ncid,tokyo\nbob,osaka\nann,tokyo\n"
     );
     assert_eq!(table.displayed(), [0, 1, 3, 5]);
+}
+
+/// 並べ替えは計算を頼み、結果が返るまでテキストを変えない。返ったら、今のカーソルを保って当てる
+#[test]
+fn sort_applies_when_the_result_returns() {
+    let mut table = Harness::new("name,n\nb,2\na,1\nc,3\n");
+    table.hold_sorts();
+    table.keys("jl");
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
+    assert_eq!(table.text, "name,n\nb,2\na,1\nc,3\n", "返るまでは変えない");
+    // 計算している間に動いた先を保つ
+    table.keys("j");
+    table.finish_sorts();
+    assert_eq!(table.text, "name,n\na,1\nb,2\nc,3\n");
+    assert_eq!(table.cursor(), (2, 1));
+    // 1 回で元に戻せて、並べ替える前のセル（結果を当てたときのセル）へ戻る
+    table.keys("ggu");
+    assert_eq!(table.text, "name,n\nb,2\na,1\nc,3\n");
+    assert_eq!(table.cursor(), (2, 1));
+}
+
+/// 計算している間にテキストが変わったら（セルを書いた）、前のテキストで計算した結果は捨てる
+#[test]
+fn sort_result_for_an_old_text_is_dropped() {
+    let mut table = Harness::new("name,n\nb,2\na,1\n");
+    table.hold_sorts();
+    table.keys("jl");
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
+    table.keys("sx<Esc>");
+    assert_eq!(table.text, "name,n\nb,x\na,1\n");
+    table.finish_sorts();
+    assert_eq!(table.text, "name,n\nb,x\na,1\n", "古い結果を当てない");
+    assert!(!table.double_replace);
+}
+
+/// 計算している間に別の並べ替えを頼んだら、前に頼んだほうの結果は捨てる
+#[test]
+fn sort_result_superseded_by_a_later_sort_is_dropped() {
+    let mut table = Harness::new("name,n\nb,2\na,1\nc,3\n");
+    table.hold_sorts();
+    table.keys("jl");
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Descending.into())));
+    table.finish_sorts();
+    assert_eq!(
+        table.text, "name,n\nc,3\nb,2\na,1\n",
+        "あとに頼んだ降順だけを当てる"
+    );
+    table.keys("u");
+    assert_eq!(table.text, "name,n\nb,2\na,1\nc,3\n", "当てたのは 1 回");
+}
+
+/// 計算している間にセルを書き始めていたら、書いた中身を確定する。確定でテキストが変わるなら、結果は捨てる
+#[test]
+fn sort_result_while_editing_a_cell_commits_the_cell_and_is_dropped() {
+    let mut table = Harness::new("name,n\nb,2\na,1\n");
+    table.hold_sorts();
+    table.keys("jl");
+    table.send(TableEvent::Do(TableCommand::Sort(Order::Ascending.into())));
+    table.keys("sx");
+    table.finish_sorts();
+    assert_eq!(table.text, "name,n\nb,x\na,1\n");
+    assert!(!table.table.is_editing());
+}
+
+/// 並べ替えバーから頼んだら、結果を当てたときに鍵の並びを知らせる（捨てたら知らせない）
+#[test]
+fn sort_by_keys_reports_the_keys_when_the_result_is_applied() {
+    let mut table = Harness::new("name,n\nb,2\na,1\n");
+    table.hold_sorts();
+    let keys = sort_keys(&table, "A");
+    table.send(TableEvent::SortByKeys(&keys));
+    assert!(
+        !table
+            .log
+            .iter()
+            .any(|effect| matches!(effect, TableEffect::NotifySorted(_))),
+        "返るまでは知らせない"
+    );
+    table.finish_sorts();
+    assert_eq!(
+        table.log.last(),
+        Some(&TableEffect::NotifySorted(
+            crate::sheet::sort_query::describe(&keys)
+        ))
+    );
+    // 捨てたときは知らせない
+    let before = table.log.len();
+    table.hold_sorts();
+    table.send(TableEvent::SortByKeys(&keys));
+    table.text = "name,n\nz,9\n".to_string();
+    table.send(TableEvent::TextChanged { offset: 7 });
+    table.finish_sorts();
+    assert!(
+        !table.log[before..]
+            .iter()
+            .any(|effect| matches!(effect, TableEffect::NotifySorted(_)))
+    );
 }
 
 // MARK: 不変条件

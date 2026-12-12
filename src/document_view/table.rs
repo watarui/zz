@@ -70,7 +70,7 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::table::TableState;
 use gpui_kit::{
     App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Point,
-    Subscription, Window,
+    Subscription, Task, WeakEntity, Window,
 };
 use zz_core::app::document::Access;
 use zz_core::app::table::{self, FindRequest, Notice, TableCommand};
@@ -228,6 +228,10 @@ pub(super) enum TablePaneEffect {
     Notify(Notice),
     /// 並べ替えバーの鍵の並びで並べ替えた（書き方は表がもう覚えた）
     NotifySorted(Sorted),
+    /// 並べ替えを裏で計算し始めた（ステータスバーに計算中と出す）
+    SortStarted,
+    /// 並べ替えの計算が済んだか、やめた（計算中の知らせがまだ出ていれば消す）
+    SortFinished,
     /// 読み取り専用なので開かなかった（並べ替えバー）
     EditBlocked,
     /// 見出しの行を付帯情報に入れる（表の写しはもう変えてある）
@@ -313,6 +317,8 @@ impl SelectedCells {
 
 /// 表表示の間だけ持つもの
 pub(super) struct TablePane {
+    /// 自分を指す弱い参照（裏で済ませた計算の結果を当てに戻る）
+    this: WeakEntity<Self>,
     table: table::Table,
     data: Arc<TableData>,
     data_table: Entity<TableState<TableDelegate>>,
@@ -329,6 +335,8 @@ pub(super) struct TablePane {
     filter: FilterBar,
     /// 並べ替えの入力欄
     sort: SortBar,
+    /// 裏で並べ替えを計算している仕事（落とすとやめる）
+    sorting: Option<Task<()>>,
     /// 見せる行: 絞り込みの条件に合う行と、固定した見出しの行（絞り込んでいなければすべて）
     shown: Shown,
     /// 絞り込みの条件に合った見出しの行（データの行と同じ地の色で塗る。絞り込んでいない・合わなければ `None`）

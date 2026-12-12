@@ -346,7 +346,9 @@ pub(super) fn replace_in(
     let (widened, text) = keep_crlf_whole(&RopeText(state.text()), range.clone(), text);
     let kept = widened == range;
     state.set_selected_range(widened, cx);
-    state.replace(text.into_owned(), window, cx);
+    // 借りた文字列のまま渡す（上流は受け取った文字列を自分の持ち方に写すので、`String` に写してから渡すと、
+    // 大きい置き換えで同じ大きさの写しが 1 つ増える）
+    state.replace(&*text, window, cx);
     kept
 }
 

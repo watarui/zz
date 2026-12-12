@@ -104,7 +104,7 @@ fn single_empty_cell_copies_as_empty_text() {
 #[test]
 fn minimal_replacement_keeps_whole_characters() {
     let text = "xé";
-    let replacement = minimal(text, 0..text.len(), "xũ").unwrap();
+    let replacement = minimal(text, 0..text.len(), "xũ".to_string()).unwrap();
     assert_eq!(replacement.range, 1..text.len());
     assert_eq!(replacement.text, "ũ");
 }
@@ -162,13 +162,13 @@ proptest! {
         // 前も後ろも同じ（前の同じ所と後ろの同じ所が重なりうる）
         let replacement = format!("{head}{new_middle}{tail}");
         prop_assert_eq!(
-            minimal(&text, range.clone(), &replacement),
+            minimal(&text, range.clone(), replacement.clone()),
             minimal_byte_by_byte(&text, range.clone(), &replacement)
         );
         // 前だけ同じ・後ろだけ同じ
         for replacement in [format!("{head}{new_middle}"), format!("{new_middle}{tail}")] {
             prop_assert_eq!(
-                minimal(&text, range.clone(), &replacement),
+                minimal(&text, range.clone(), replacement.clone()),
                 minimal_byte_by_byte(&text, range.clone(), &replacement)
             );
         }

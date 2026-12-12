@@ -369,6 +369,13 @@ impl DocumentView {
         self.notices.clear();
     }
 
+    /// 出ている知らせが `message` なら消す（計算中の知らせ。計算の間にほかの知らせが出たら、そちらは残す）
+    pub(super) fn clear_notice_showing(&mut self, message: &Message) {
+        if self.notices.text() == Some(crate::i18n::render(message).as_str()) {
+            self.notices.clear();
+        }
+    }
+
     /// 出ている知らせを、しばらくしたら消す（知らせを出す箇所が多いので、描くときにタイマーを仕掛ける）
     pub(super) fn schedule_notice_clear(&mut self, cx: &mut Context<Self>) {
         self.notices.schedule_clear(cx);
