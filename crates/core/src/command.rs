@@ -106,8 +106,6 @@ command_ids! {
     Paste => "edit.paste",
     SelectAll => "edit.select_all",
     SelectNextOccurrence => "edit.select_next_occurrence",
-    FormatJson => "edit.format_json",
-    CompactJson => "edit.compact_json",
     RevertChange => "edit.revert_change",
     // 固定長のレコードの項目の入力欄
     EditRecordField => "records.edit_field",

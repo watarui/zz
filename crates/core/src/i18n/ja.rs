@@ -219,8 +219,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "`r` で 1 文字を置き換えたあと、Replace モード（`R`）の Backspace で打ち始めより前へ戻ると、`r` で置き換えた文字まで元に戻す（`abc` の a の上で `rQlR<BS>` は `abc`）",
     ),
     ("After z", "z のあと"),
-    ("Already compact", "もう詰めてあります"),
-    ("Already formatted", "もう整形されています"),
     ("Already recording a scene", "もう記録しています"),
     ("Also", "ほかの書き方"),
     ("Always the meaning in Normal", "どこでも Normal での意味"),
@@ -571,7 +569,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "行のコメントを付け外しする",
     ),
     ("Commit: {} (detached)", "コミット: {}（ブランチにいない）"),
-    ("Compact JSON", "JSON を詰める"),
     ("Compare", "比較"),
     ("Compare with HEAD", "HEAD と比べる"),
     ("Compare: Choose File", "比較: ファイルを選ぶ"),
@@ -585,7 +582,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Computing differences…", "差分を計算しています…"),
     ("Computing…", "計算中…"),
     ("Conflicted", "競合"),
-    ("Continue", "続ける"),
     (
         "Convert tabs to spaces (:retab 2 also changes the width)",
         "タブを空白に直す（:retab 2 で幅も変える）",
@@ -887,7 +883,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Flexible", "短く（flexible）"),
     ("Folder of the current file", "今のファイルのフォルダ"),
-    ("Format JSON", "JSON を整形"),
     ("Format the lines", "行を整形する"),
     (
         "Format the lines and keep the cursor",
@@ -1127,8 +1122,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
         "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。",
     ),
     (
-        "Its longest line is {} MB. Opening it, moving in it and typing will be slow. After opening, \"Format JSON\" in the command palette shortens the lines.",
-        "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。開いたあと、コマンドパレットの「JSON を整形」で行を短くできます。",
+        "Its longest line is {} MB. Opening it, moving in it and typing will be slow. To avoid this, format it beforehand, for example: jq . in.json > out.json",
+        "いちばん長い行が {} MB あります。開くのも、カーソルを動かすのも、打つのも遅くなります。避けるには、先に整形してください（例: jq . 元.json > 新.json）",
     ),
     (
         "Japanese has no clear word breaks, so searching inside longer words reaches what you look for. ASCII words are found at word boundaries, as in Neovim",
@@ -1314,14 +1309,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Logging is not available", "ログを書けない環境です"),
     // 長い行のあるテキストを開いたとき（直すなら `DocumentNotice::message` と一緒に）
     (
-        "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap",
-        "長い行があるので、折り返しを切りました。行を短くするにはコマンドパレットの「JSON を整形」、折り返すには :set wrap",
-    ),
-    (
-        "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\", to wrap: \"Toggle Soft Wrap\" in the command palette",
-        "長い行があるので、折り返しを切りました。行を短くするにはコマンドパレットの「JSON を整形」、折り返すには「折り返しを切り替え」",
-    ),
-    (
         "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
         "長い行があるので、折り返しを切りました。折り返すにはコマンドパレットの「折り返しを切り替え」",
     ),
@@ -1344,8 +1331,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ),
     ("Make Executable", "実行できるようにする"),
     ("Make Non-Executable", "実行できないようにする"),
-    // JSON の置き直しでとても長い行ができる前に尋ねる文（直すなら `HugeLine::reformat_detail` の文と一緒に）
-    ("Make a very long line?", "とても長い行を作りますか？"),
     ("Make lowercase", "小文字にする"),
     (
         "Make the operator work by characters (a characterwise motion switches inclusive / exclusive)",
@@ -2485,10 +2470,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     (
         "The line endings are not all {}",
         "改行が {} にそろっていません",
-    ),
-    (
-        "The longest line will be {} MB. Moving in it and typing will be slow.",
-        "いちばん長い行が {} MB になります。カーソルを動かすのも、打つのも遅くなります。",
     ),
     (
         "The matchit plugin, which Neovim loads by default, extends `%`: by file type it also jumps between word pairs such as `if` and `endif`, and between HTML tags",

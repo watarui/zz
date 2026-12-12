@@ -136,11 +136,6 @@ gpui_kit::actions!(
         // 同じ語を選ぶ（`document_view::multi_cursor`）
         /// カーソルのある語を選ぶ。選んでいれば、同じ文字列の次の出現を選択に足す
         SelectNextOccurrence,
-        // JSON の整形（`document_view::reformat`）
-        /// テキストの全体を JSON として整形する（文字列とコメントの外の空白を、改行と字下げに置き直す）
-        FormatJson,
-        /// テキストの全体を JSON として詰める（文字列とコメントの外の空白を除く）
-        CompactJson,
         // 変更箇所の印（`document_view::change_marks`）
         /// カーソルのある行の変更を、比べる相手（HEAD か保存済みのファイル）の中身に戻す
         RevertChange,

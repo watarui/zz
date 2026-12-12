@@ -34,7 +34,6 @@
 //! | `selection_summary` | 選択の要約（ステータスバーの位置の左に出す行数・文字数、表の個数・合計・平均） |
 //! | `find_bar` `multi_cursor` `view_toggles` `body_menu` | 検索・置換、同じ語を選ぶ、表示の切り替え、右クリックメニュー |
 //! | `recording_parts` | 入力の記録を始める時に写すタブの状態（本文を保存と同じバイト列に・カーソルの行と桁）と、断るわけ |
-//! | `reformat` | JSON の整形・詰め（パレットのコマンド。全文を Core で置き直して全体の置き換え 1 回で当て、カーソルを同じ字に置く） |
 //! | `preview` | Markdown のプレビュー（`Body::Preview`）。`PreviewPane` は Entity で、`TextView` で描く。フォーカスはふだんタブの置き場所に置く（マウスで選ぶと `TextView` が取る）。キーで読み進め、`q` でテキストに戻す |
 //! | `table` | CSV / TSV の表表示（`Body::Table`）。表（`TablePane`）は Entity で、自分の描画・入力欄・セルのマウスを持ち、フォーカスは持たない。表の中で済むことを済ませ、タブの画面に頼むことを `Outcome` にする（タブの画面から頼んだことは戻り値、表の中で始まったことは `emit`）。`DocumentView` の側は `table/in_document.rs` だけ（表を出す・しまう所、表に頼む入口と知らせの購読、頼まれたことを当てる解釈器、表のアクションの受け口、表とバーを置く所） |
 
@@ -64,7 +63,6 @@ mod placed_cursors;
 mod preview;
 mod recording_parts;
 mod records;
-mod reformat;
 mod saving;
 #[cfg(feature = "scene-player")]
 mod scene_points;
@@ -1003,8 +1001,6 @@ impl DocumentView {
             .on_command(cx.listener(Self::find_previous))
             .on_command(cx.listener(Self::use_selection_for_find))
             .on_command(cx.listener(Self::select_next_occurrence))
-            .on_command(cx.listener(Self::format_json))
-            .on_command(cx.listener(Self::compact_json))
             .on_command(cx.listener(Self::revert_change))
             .on_command(cx.listener(Self::open_field_edit))
             // 変更箇所の印の右クリックのメニュー（押した印の行を値に持つので、コマンドの表の外）

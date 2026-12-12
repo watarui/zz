@@ -484,11 +484,8 @@ fn a_large_tab_restored_from_the_session_opens_without_highlighting(cx: &mut Tes
 
 // MARK: 長い行
 
-/// 長い行のあるテキストを開いたときの知らせ（英語の文。Vim を使うとき。JSON でない言語）
+/// 長い行のあるテキストを開いたときの知らせ（英語の文。Vim を使うとき。JSON の言語でも同じ）
 const LONG_LINE: &str = "Long lines: soft wrap is off. To wrap: :set wrap";
-
-/// 同じ（JSON の言語）
-const LONG_LINE_JSON: &str = "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap";
 
 /// [`zz_core::layout::LONG_LINE_BYTES`] を超える 1 行目（語の並び。折り返せば何段にもなる）と短い 2 行目。
 /// 全体は [`LARGE_TEXT_BYTES`] よりずっと小さい
@@ -514,15 +511,15 @@ fn a_file_with_a_long_line_opens_without_wrapping_until_set_wrap(cx: &mut TestAp
     assert_eq!(message(&view, cx).0, "");
 }
 
-/// JSON の言語なら、長い行の知らせに整形（Format JSON）を添える。色付けは切らない
+/// JSON の言語でも、長い行の知らせはほかの言語と同じ（整形は勧めない）。色付けは切らない
 #[gpui_kit::test]
-fn a_json_file_with_a_long_line_suggests_formatting(cx: &mut TestAppContext) {
+fn a_json_file_with_a_long_line_tells_only_how_to_wrap(cx: &mut TestAppContext) {
     let json = format!(
         "[{}1]\n",
         "1, ".repeat(zz_core::layout::LONG_LINE_BYTES / 3 + 1)
     );
     let (view, cx) = open(cx, "a.json", &json, |_| {});
-    assert_eq!(message(&view, cx).0, LONG_LINE_JSON);
+    assert_eq!(message(&view, cx).0, LONG_LINE);
     assert_eq!(editor_language(&view, cx), "json");
     assert_eq!(first_line_rows(&view, cx), 1);
 }

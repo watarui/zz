@@ -29,15 +29,6 @@ mod weight;
 pub use disk::{DiskStamp, DiskTicket, SaveForce, SaveVerdict};
 pub use weight::{HugeLine, LARGE_TEXT_BYTES, LineLength, TextSize, TextWeight};
 
-/// 長い行の知らせ（[`DocumentNotice::LongLine`]）に添える直し方
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LongLineRemedy {
-    /// 折り返しを入れる
-    SoftWrap,
-    /// JSON の言語なので、整形して行を短くする（コマンドパレットの「Format JSON」）か、折り返しを入れる
-    FormatJson,
-}
-
 /// 重いので切ったもの（[`DocumentNotice::LargeText`]。[`Document::opening_notice`] は、どれかが `true` のときだけ
 /// 作る）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,18 +98,6 @@ impl TurnedOff {
             ),
         };
         Message::new(text)
-    }
-}
-
-impl LongLineRemedy {
-    /// `language` のテキストの長い行の直し方。整形できるのは JSON の文法の言語だけ
-    #[must_use]
-    pub fn for_language(language: &Language) -> Self {
-        if language.grammar() == Some("json") {
-            Self::FormatJson
-        } else {
-            Self::SoftWrap
-        }
     }
 }
 
@@ -488,9 +467,9 @@ pub enum DocumentNotice {
     /// 切った（[`Document::opening_notice`]）。文には切ったものの戻し方を添える。キーの流儀で書き方を変える
     /// （Vim なら `:set`、Vim を使わないならコマンドパレットの項目）
     LargeText(TurnedOff, KeyStyle),
-    /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。直し方（JSON なら整形）と戻し方を
-    /// 添える（書き方は [`Self::LargeText`] と同じくキーの流儀で変える）
-    LongLine(LongLineRemedy, KeyStyle),
+    /// 開いた（読み直して重くなった）テキストに長い行があり、折り返していない。折り返しの戻し方を添える（書き方は
+    /// [`Self::LargeText`] と同じくキーの流儀で変える）
+    LongLine(KeyStyle),
     /// 項目の伏せ字を切り替えようとしたが、このタブの言語の定義に伏せる項目がない
     NoMaskedFields,
 }
@@ -545,17 +524,11 @@ impl DocumentNotice {
             ),
             Self::Reloaded => Message::new("Reloaded: the file was changed elsewhere"),
             Self::LargeText(off, keymap) => off.message(keymap),
-            Self::LongLine(LongLineRemedy::SoftWrap, KeyStyle::Vim) => {
+            Self::LongLine(KeyStyle::Vim) => {
                 Message::new("Long lines: soft wrap is off. To wrap: :set wrap")
             }
-            Self::LongLine(LongLineRemedy::SoftWrap, KeyStyle::Plain) => Message::new(
+            Self::LongLine(KeyStyle::Plain) => Message::new(
                 "Long lines: soft wrap is off. To wrap: \"Toggle Soft Wrap\" in the command palette",
-            ),
-            Self::LongLine(LongLineRemedy::FormatJson, KeyStyle::Vim) => Message::new(
-                "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\" in the command palette, to wrap: :set wrap",
-            ),
-            Self::LongLine(LongLineRemedy::FormatJson, KeyStyle::Plain) => Message::new(
-                "Long lines: soft wrap is off. To shorten the lines: \"Format JSON\", to wrap: \"Toggle Soft Wrap\" in the command palette",
             ),
             Self::NoMaskedFields => Message::new("No masked fields in this file"),
         }
@@ -719,8 +692,7 @@ pub struct Document {
     format_changed: bool,
     access: Access,
     options: ViewOptions,
-    /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない。JSON の置き直しで重くなるときだけ、
-    /// 置き換えの前に決め直す: [`Document::reweigh`]）
+    /// 開いたときのテキストの重さ（読むたびに決め直す。編集では変えない）
     weight: TextWeight,
     /// テキストが変わるたびに増える（作り終えた結果が古くないかの判定に使う）
     generation: u64,
@@ -1280,8 +1252,7 @@ impl Document {
         }
         let soft_wrap = self.soft_wrap_off_for_size(config);
         if soft_wrap && self.weight.lines() == LineLength::Long {
-            let remedy = LongLineRemedy::for_language(&self.language);
-            return Some(DocumentNotice::LongLine(remedy, config.keymap));
+            return Some(DocumentNotice::LongLine(config.keymap));
         }
         let off = TurnedOff {
             soft_wrap,

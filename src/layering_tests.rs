@@ -281,7 +281,6 @@ const VIEW_IMPLS: &[&str] = &[
     "preview",
     "preview/find_bar",
     "recording_parts",
-    "reformat",
     "saving",
     "scene_points",
     "selection",

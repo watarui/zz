@@ -371,12 +371,6 @@ const OUTFLOWS: &[(&str, &str, usize, &str)] = &[
     ("workspace/close.rs", "prompt::ask", 1, PROMPT),
     ("workspace/huge_line.rs", "prompt::ask", 1, PROMPT),
     (
-        "document_view/reformat.rs",
-        "prompt::ask",
-        1,
-        "長い行を作るかの確かめ（決まった文と行の長さだけ）",
-    ),
-    (
         "document_view/status_menus.rs",
         "prompt::ask",
         1,

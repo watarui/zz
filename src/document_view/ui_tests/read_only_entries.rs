@@ -18,9 +18,7 @@ use zz_core::app::document::DocumentEvent;
 use zz_core::config::AppConfig;
 use zz_core::vim::ModeKind;
 
-use crate::actions::{
-    CompactJson, DeleteRows, FormatJson, InsertRowBelow, OpenSort, RevertChange, ToggleReadOnly,
-};
+use crate::actions::{DeleteRows, InsertRowBelow, OpenSort, RevertChange, ToggleReadOnly};
 use crate::host::memory::MemoryHost;
 use crate::test_support::{
     act, click, clipboard_key, input, keys, press, primary, set_clipboard, summary,
@@ -418,23 +416,6 @@ read_only_entries! {
         configure: without_vim,
         before: nothing,
         after: |_, cx| keys(cx, "<s-tab>"),
-        notifies: true,
-    }
-    // JSON の整形・詰め（パレットのコマンド）
-    read_only_blocks_format_json {
-        file: "a.json",
-        text: "[1,2]\n",
-        configure: with_vim,
-        before: nothing,
-        after: |_, cx| act(cx, FormatJson),
-        notifies: true,
-    }
-    read_only_blocks_compact_json_without_vim {
-        file: "a.json",
-        text: "[\n  1,\n  2\n]\n",
-        configure: without_vim,
-        before: nothing,
-        after: |_, cx| act(cx, CompactJson),
         notifies: true,
     }
     // 変更箇所の印の変更を戻す（パレットのコマンド。保存済みと比べた印を計算し終えてから）

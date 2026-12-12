@@ -1775,7 +1775,6 @@ mod tests {
                 "blink-100m",
                 "csv-10m",
                 "diff-10m",
-                "format-json-10m",
                 "line-10m",
                 "line-256k",
                 "line-ja-1m",

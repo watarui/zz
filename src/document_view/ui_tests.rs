@@ -41,7 +41,6 @@ mod placed_cursors;
 mod read_only_entries;
 mod records;
 mod records_save;
-mod reformat;
 mod replace_mode;
 mod right_click_menus;
 mod saving;

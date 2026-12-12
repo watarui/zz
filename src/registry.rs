@@ -54,21 +54,21 @@ use gpui_kit::{Action, App, Global, InteractiveElement, OsAction, Window};
 use crate::actions::RevertChange;
 use crate::actions::{
     COMMAND_LINE_CONTEXT, CancelCommandLine, ClearFilter, CloseFind, CloseOtherTabs, CloseSort,
-    CloseTab, CloseTabsToRight, CompactJson, CompareWithClipboard, CompareWithFile,
-    CompareWithHead, CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns,
-    DeleteRows, FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious,
-    FitColumnWidths, FocusNextFindField, FocusPreviousFindField, FormatJson, FreezeColumns,
-    GoToFile, InsertColumnLeft, InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab,
-    NextDiffChange, NextTab, NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog,
-    OpenReplace, OpenSettings, OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT,
-    PreviousDiffChange, PreviousTab, Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths,
-    RevealInFileManager, RunSetup, SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectLastTab,
-    SelectNextOccurrence, SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6,
-    SelectTab7, SelectTab8, SelectTheme, ShowKeys, ShowUsage, TABLE_CONTEXT, ToggleCommandPalette,
-    ToggleDiffLayout, ToggleDiffScope, ToggleFieldMasking, ToggleHighlight, ToggleInvisibles,
-    ToggleKeyGuide, ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly,
-    ToggleSearchEverywhere, ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns,
-    UseSelectionForFind, UseThisRowAsHeader,
+    CloseTab, CloseTabsToRight, CompareWithClipboard, CompareWithFile, CompareWithHead,
+    CompareWithSaved, CopyAsMarkdown, CopyPath, CycleTabStyle, DeleteColumns, DeleteRows,
+    FILTER_CONTEXT, FIND_BAR_CONTEXT, FilterByCellValue, FindNext, FindPrevious, FitColumnWidths,
+    FocusNextFindField, FocusPreviousFindField, FreezeColumns, GoToFile, InsertColumnLeft,
+    InsertColumnRight, InsertRowAbove, InsertRowBelow, NewTab, NextDiffChange, NextTab,
+    NoHeaderRow, OpenAppMenu, OpenFile, OpenFilter, OpenFind, OpenLog, OpenReplace, OpenSettings,
+    OpenSort, OpenSyntaxFolder, OpenThemesFolder, PREVIEW_CONTEXT, PreviousDiffChange, PreviousTab,
+    Quit, ReloadFile, ReopenClosedTab, ResetColumnWidths, RevealInFileManager, RunSetup,
+    SORT_CONTEXT, Save, SaveAs, SaveOverwriting, SelectLastTab, SelectNextOccurrence, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTheme, ShowKeys, ShowUsage, TABLE_CONTEXT, ToggleCommandPalette, ToggleDiffLayout,
+    ToggleDiffScope, ToggleFieldMasking, ToggleHighlight, ToggleInvisibles, ToggleKeyGuide,
+    ToggleLineNumbers, TogglePin, TogglePreview, ToggleReadOnly, ToggleSearchEverywhere,
+    ToggleSoftWrap, ToggleTable, ToggleVim, UnfreezeColumns, UseSelectionForFind,
+    UseThisRowAsHeader,
 };
 use crate::actions::{CancelRecordFieldEdit, EditRecordField};
 
@@ -1285,19 +1285,6 @@ pub fn commands() -> Vec<CommandRow> {
                 MenuGroup::EditClipboard,
                 zz_core::text!("Select Next Occurrence"),
             ),
-        // JSON の整形（パレットからだけ呼ぶ。タブの言語によらず、テキストの全体を置き直す）
-        command(CommandId::FormatJson, FormatJson).palette(
-            PaletteGroup::Document,
-            "edit: format json",
-            zz_core::text!("Format JSON"),
-            &["pretty print indent beautify jsonl jsonc"],
-        ),
-        command(CommandId::CompactJson, CompactJson).palette(
-            PaletteGroup::Document,
-            "edit: compact json",
-            zz_core::text!("Compact JSON"),
-            &["minify one line jsonl jsonc"],
-        ),
         // 変更箇所の印の変更を戻す（パレットからだけ呼ぶ。カーソルの行の変更を、比べる相手の中身に戻す）
         command(CommandId::RevertChange, RevertChange).palette(
             PaletteGroup::Document,
