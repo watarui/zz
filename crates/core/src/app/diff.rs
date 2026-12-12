@@ -332,28 +332,6 @@ pub struct Computed {
     listed: Option<Listed>,
 }
 
-/// 描く行。並べ方ごとに行の形が違うので sum type にした。左右なら持っている [`Row`] をそのまま、上下なら組み直した行
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Lines<'a> {
-    Unified(Vec<UnifiedLine>),
-    Split(&'a [Row]),
-}
-
-impl Lines<'_> {
-    #[must_use]
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Unified(lines) => lines.len(),
-            Self::Split(rows) => rows.len(),
-        }
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
 /// 差分の 1 行の種類（色と記号を決める）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
@@ -792,19 +770,6 @@ impl Diff {
     #[must_use]
     pub fn scope(&self) -> DiffScope {
         self.scope
-    }
-
-    /// 今の並べ方の行（計算中なら空）。上下なら、呼ぶたびに持っている行から組み直す（行の数に比例する）
-    #[must_use]
-    pub fn lines(&self) -> Lines<'_> {
-        match (&self.state, self.layout) {
-            (State::Ready(ready), DiffLayout::Unified) => {
-                Lines::Unified(line_diff::unified(ready.rows()))
-            }
-            (State::Ready(ready), DiffLayout::Split) => Lines::Split(ready.rows()),
-            (State::Computing(_), DiffLayout::Unified) => Lines::Unified(Vec::new()),
-            (State::Computing(_), DiffLayout::Split) => Lines::Split(&[]),
-        }
     }
 
     /// エディタに入れる形にした差分（計算中なら `None`）。左右に並べるときは、名前の並び（[`Diff::left`] が左）に合わせる。
