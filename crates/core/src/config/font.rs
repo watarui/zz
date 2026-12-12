@@ -111,9 +111,9 @@ pub fn system_font<'a>(system: Option<&str>, installed: &'a [String]) -> FontCho
 /// 設定に本文のフォントが書かれていないとき、OS が等幅に選ぶフォントより先に使うフォント（この順に、入っている
 /// 最初のもの）。Zed の既定の本文のフォント（Lilex。Zed の設定の `buffer_font_family` の既定 `.ZedMono` が指す）と、
 /// その前の Zed の既定（Zed Plex Mono）の元の IBM Plex Mono
-pub const PREFERRED_MONO_FONTS: [&str; 2] = ["Lilex", "IBM Plex Mono"];
+const PREFERRED_MONO_FONTS: [&str; 2] = ["Lilex", "IBM Plex Mono"];
 
-/// 設定に本文のフォントが書かれていないときに先に使うフォント: [`PREFERRED_MONO_FONTS`] のうち、入っている
+/// 設定に本文のフォントが書かれていないときに先に使うフォント: Lilex・IBM Plex Mono の順に、入っている
 /// （`is_installed` が真の）最初のもの。どれも入っていなければ `None`（OS が等幅に選ぶフォントを使う）。
 /// 入っているかは Shell が尋ねる（入っているフォントを全部調べると macOS では遅いので、名前ごとに尋ねる）
 #[must_use]
