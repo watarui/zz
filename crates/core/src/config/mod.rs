@@ -28,7 +28,7 @@ mod types;
 pub use choices::SettingChoices;
 pub use font::{
     ChosenFonts, FALLBACK_LANGS, FallbackFont, FallbackSource, FontChoice, FontFamilies,
-    FontFamily, fallback_fonts, system_font,
+    FontFamily, fallback_fonts, preferred_mono_font, system_font,
 };
 pub use keys::{KeysConfig, ShortcutKey};
 pub use non_default::non_default;

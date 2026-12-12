@@ -7,8 +7,10 @@
 //! 英字は 1 つめのフォント、日本語は 2 つめのフォント、と書き分けられる。
 //! GPUI は見つからない名前のフォントで文字を並べようとすると落ちるので、入っていない名前は使わない。
 //!
-//! 書いていないとき（と候補の `monospace`）は、OS が等幅に選ぶフォントを使う（[`system_font`]。
-//! Linux は fontconfig の `monospace`。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
+//! 書いていないときは、先に使うフォント（[`PREFERRED_MONO_FONTS`]。Zed の既定の本文のフォントと IBM Plex Mono）の
+//! うち入っている最初のものを使う（[`preferred_mono_font`]。フォントは同梱しない）。どれも入っていないときと、
+//! 候補の `monospace` は、OS が等幅に選ぶフォントを使う（macOS は SF Mono、Linux は fontconfig の `monospace`
+//! （[`system_font`]）。引くのは Shell）。使えなければエディタコンポーネントの既定のフォント。
 //! UI のフォントも、テーマが決めていなければ Linux では OS が UI 向きに選ぶもの（fontconfig の `sans-serif`）。
 //!
 //! 書いたどのフォントにもない字（DejaVu Sans Mono の日本語など）は、Linux では OS が言語ごとに等幅に選ぶフォント
@@ -104,6 +106,21 @@ pub fn system_font<'a>(system: Option<&str>, installed: &'a [String]) -> FontCho
     system
         .and_then(|name| installed_name(name, installed))
         .map_or(FontChoice::Default, FontChoice::Installed)
+}
+
+/// 設定に本文のフォントが書かれていないとき、OS が等幅に選ぶフォントより先に使うフォント（この順に、入っている
+/// 最初のもの）。Zed の既定の本文のフォント（Lilex。Zed の設定の `buffer_font_family` の既定 `.ZedMono` が指す）と、
+/// その前の Zed の既定（Zed Plex Mono）の元の IBM Plex Mono
+pub const PREFERRED_MONO_FONTS: [&str; 2] = ["Lilex", "IBM Plex Mono"];
+
+/// 設定に本文のフォントが書かれていないときに先に使うフォント: [`PREFERRED_MONO_FONTS`] のうち、入っている
+/// （`is_installed` が真の）最初のもの。どれも入っていなければ `None`（OS が等幅に選ぶフォントを使う）。
+/// 入っているかは Shell が尋ねる（入っているフォントを全部調べると macOS では遅いので、名前ごとに尋ねる）
+#[must_use]
+pub fn preferred_mono_font(is_installed: impl Fn(&str) -> bool) -> Option<&'static str> {
+    PREFERRED_MONO_FONTS
+        .into_iter()
+        .find(|name| is_installed(name))
 }
 
 /// 本文のフォントにない字を借りるフォントを、OS に尋ねる言語（この順に借りる）。
@@ -236,6 +253,35 @@ mod tests {
 
     fn installed(names: &[&str]) -> Vec<String> {
         names.iter().map(ToString::to_string).collect()
+    }
+
+    fn preferred_among(names: &[&str]) -> Option<&'static str> {
+        let installed = installed(names);
+        preferred_mono_font(|name| installed.iter().any(|installed| installed == name))
+    }
+
+    /// 設定にフォントがないときは、Zed の既定の本文のフォント（Lilex）を、IBM Plex Mono より先に使う
+    #[test]
+    fn lilex_comes_before_ibm_plex_mono() {
+        assert_eq!(
+            preferred_among(&["Menlo", "IBM Plex Mono", "Lilex"]),
+            Some("Lilex")
+        );
+    }
+
+    #[test]
+    fn ibm_plex_mono_is_used_without_lilex() {
+        assert_eq!(
+            preferred_among(&["DejaVu Sans Mono", "IBM Plex Mono"]),
+            Some("IBM Plex Mono")
+        );
+    }
+
+    /// どちらも入っていなければ、OS が等幅に選ぶフォントに任せる
+    #[test]
+    fn neither_installed_leaves_it_to_the_os() {
+        assert_eq!(preferred_among(&["DejaVu Sans Mono", "Menlo"]), None);
+        assert_eq!(preferred_among(&[]), None);
     }
 
     /// 設定ファイルに書く形: 名前は引用符で囲み、`'` を含むなら `"` で囲む

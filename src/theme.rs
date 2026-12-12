@@ -47,7 +47,7 @@ use gpui_kit::{
 use zz_core::config::mode_colors::{self, Badge, PerMode, TextColors};
 use zz_core::config::{
     AppConfig, Appearance, Color, CursorBlinking, FallbackFont, FontChoice, FontFamilies,
-    TextRendering, fallback_fonts, system_font,
+    TextRendering, fallback_fonts, preferred_mono_font, system_font,
 };
 use zz_core::i18n::Message;
 use zz_core::jsonc;
@@ -66,8 +66,8 @@ const BUNDLED: [(&str, &str); 4] = [
 const FALLBACK: &str = "zz";
 
 /// 設定にフォント名がないときの等幅フォント（最初に決めて覚えておく。[`default_mono_font`]）。
-/// macOS では SF Mono、Linux では fontconfig が等幅（`monospace`）に選ぶフォント。
-/// 使えなければ gpui-component の既定（Menlo・DejaVu Sans Mono など）
+/// Lilex・IBM Plex Mono のうち入っている最初のもの。どちらもなければ、macOS では SF Mono、Linux では fontconfig が
+/// 等幅（`monospace`）に選ぶフォント。使えなければ gpui-component の既定（Menlo・DejaVu Sans Mono など）
 static DEFAULT_FONT: OnceLock<SharedString> = OnceLock::new();
 
 /// GPUI が OS の UI のフォントとして引く名前。テーマファイルが UI のフォント（`font.family`）を決めていないときの値
@@ -135,7 +135,16 @@ fn ui_font_family(
 
 /// 設定にフォント名がないときの等幅フォントを決める。決めたものと、そのわけをログに書く
 fn default_mono_font(cx: &App) -> SharedString {
-    if let Some(sf_mono) = sf_mono_font(cx) {
+    // SF Mono は、既定にしないときも読み込んでおく（設定に `SF Mono` と書いたときに引けるように）
+    let sf_mono = sf_mono_font(cx);
+    if let Some(name) = preferred_mono_font(|name| font_resolves(name, cx)) {
+        log::debug!(
+            "font.mono_default name={} source=preferred",
+            crate::logger::value(name)
+        );
+        return SharedString::new_static(name);
+    }
+    if let Some(sf_mono) = sf_mono {
         log::debug!(
             "font.mono_default name={} source=sf_mono",
             crate::logger::value(&sf_mono)
@@ -370,6 +379,16 @@ const SF_MONO_FILES: [&str; 2] = [
     "/System/Library/Fonts/SFNSMonoItalic.ttf",
 ];
 const SF_MONO_FAMILY: &str = ".SF NS Mono";
+
+/// その名前のフォントが入っているか（引いたフォントがその名前か。引けない名前は別のフォントに置き換わる）。
+/// 入っているフォントを全部調べる（[`installed_fonts`]。macOS では 100 ミリ秒ほど）より速い
+fn font_resolves(name: &str, cx: &App) -> bool {
+    let text_system = cx.text_system();
+    let id = text_system.resolve_font(&font(name.to_string()));
+    text_system
+        .get_font_for_id(id)
+        .is_some_and(|found| found.family == name)
+}
 
 /// SF Mono を読み込めて、その名前で引けたら名前を返す（macOS 以外や、読めないときは `None`）
 fn sf_mono_font(cx: &App) -> Option<SharedString> {
@@ -976,11 +995,14 @@ fn choose_fonts(
     default_font: &SharedString,
     cx: &App,
 ) -> (SharedString, Vec<SharedString>) {
-    let sf_mono_loaded = default_font.as_ref() == SF_MONO_FAMILY;
+    // SF Mono は、既定のフォントを決めるときに読み込んである（既定にしなかったときも）
+    let sf_mono_loaded = cfg!(target_os = "macos") && font_resolves(SF_MONO_FAMILY, cx);
     let chosen = families.choose(installed_fonts(sf_mono_loaded, cx));
     let name = |choice: FontChoice<'_>| match choice {
         // ファイルから読み込んだ SF Mono は `.SF NS Mono` という名前で引く
-        FontChoice::Installed(SF_MONO_ALIAS) if sf_mono_loaded => default_font.clone(),
+        FontChoice::Installed(SF_MONO_ALIAS) if sf_mono_loaded => {
+            SharedString::new_static(SF_MONO_FAMILY)
+        }
         FontChoice::Installed(name) => SharedString::from(name.to_string()),
         FontChoice::Default => default_font.clone(),
     };
