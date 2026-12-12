@@ -118,7 +118,10 @@ pub async fn run(
 /// シェルだけは `kill_on_drop` でも止まるが、シェルが `exec` せずに起こした子プロセスは、シェルを止めても残る。
 ///
 /// `unsafe` なしにグループへシグナルを送る関数が標準にないので、`/bin/sh` の組み込みの `kill` に番号を負にして渡す。
-/// 送る `sh` は待たない（smol が終わったプロセスを片付ける）
+/// `kill -KILL -- -番号` の `--` は、dash（Debian・Ubuntu の `/bin/sh`）が番号の誤りとして断るので付けない
+/// （負の番号はシグナルの名前と見分けられるので、`--` がなくても bash・dash・macOS の `sh` で通る）。
+/// 送る `sh` の終わりは、捨てた側（画面のスレッドかもしれない）を止めないように別のスレッドで待ち、送れなければ
+/// warn を 1 行書く
 struct StopGroup(Option<u32>);
 
 impl Drop for StopGroup {
@@ -126,16 +129,35 @@ impl Drop for StopGroup {
         let Some(group) = self.0 else {
             return;
         };
-        let sent = smol::process::Command::new("/bin/sh")
+        let spawned = std::process::Command::new("/bin/sh")
             .arg("-c")
-            .arg("kill -KILL -- \"-$1\"")
+            .arg("kill -KILL \"-$1\"")
             .arg("sh")
             .arg(group.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
-        if let Err(error) = sent {
+        let mut sender = match spawned {
+            Ok(sender) => sender,
+            Err(error) => {
+                log::warn!("ex.external_stop_failed kind={:?}", error.kind());
+                return;
+            }
+        };
+        let waited = std::thread::Builder::new()
+            .name("external-stop".to_string())
+            .spawn(move || match sender.wait() {
+                Ok(status) if status.success() => {}
+                Ok(status) => log::warn!(
+                    "ex.external_stop_failed code={}",
+                    status
+                        .code()
+                        .map_or_else(|| "none".to_string(), |code| code.to_string())
+                ),
+                Err(error) => log::warn!("ex.external_stop_failed kind={:?}", error.kind()),
+            });
+        if let Err(error) = waited {
             log::warn!("ex.external_stop_failed kind={:?}", error.kind());
         }
     }
