@@ -122,7 +122,7 @@ impl VimSide {
 /// 見えている行に数え、行ごとに全部見えている段の数と、一番上の行の頭が隠れているかも渡す（`H` `M` `L` は、
 /// [`DocumentView::reveal_cursor`] と同じく余白を段で数える: [`visible_lines`]）。
 ///
-/// `with_text` なら、2 文字で跳ぶ（`gs`）の候補を探す所（[`Viewport::visible_text`]）も求める。全部見えている段の、
+/// `with_text` なら、ラベルジャンプ（`gs`）の候補を探す所（[`Viewport::visible_text`]）も求める。全部見えている段の、
 /// 段ごとの見えている文字（折り返さない長い行を横にスクロールしていれば、見えている所だけ）。段ごとに位置を
 /// 当てて求めるので、キーのたびには求めない（Vim が要るとき: [`zz_core::vim::Vim::needs_visible_text`]）
 pub(super) fn viewport(state: &EditorState, with_text: bool) -> Viewport {
@@ -166,7 +166,7 @@ fn visible_lines(state: &EditorState, rows: Range<usize>) -> Option<VisibleLines
     )
 }
 
-/// 2 文字で跳ぶの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に
+/// ラベルジャンプの候補を探す所: 全部見えている段 `rows` の、行ごとの見えている文字（折り返さない長い行を横に
 /// スクロールしていれば、見えている所だけ）。上下の端で欠けて見えている段は除く（札が欠けて読めない）。
 /// 左右の端で欠けた文字も除く（[`whole_characters`]）。描く前なら `None`
 fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usize>>> {
@@ -203,7 +203,7 @@ fn visible_text(state: &EditorState, rows: Range<usize>) -> Option<Vec<Range<usi
 ///
 /// 見えているバイトの範囲（`layout_memo::visible_bytes`）は、端で欠けた文字も入れる（右の端では、その位置を
 /// クリックしたときにカーソルを置く所の次の 1 バイトまでなので、見えていない次の文字の頭まで入ることがある）。
-/// 一致を塗るにはそれでよいが、2 文字で跳ぶでは、欠けた文字で終わる一致に配った札は、その後ろの見えていない文字の
+/// 一致を塗るにはそれでよいが、ラベルジャンプでは、欠けた文字で終わる一致に配った札は、その後ろの見えていない文字の
 /// 上に描くことになるので除く
 fn whole_characters(
     state: &EditorState,
@@ -435,7 +435,7 @@ impl DocumentView {
         if let Some(VimUse::Ex(name)) = used {
             log::debug!("ex.ran name={}", crate::logger::value(name));
         }
-        // 2 文字で跳ぶの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
+        // ラベルジャンプの終わり（札を出していた途中だけ）。跳んだ先の位置だけを書く（打ったキーと中身は上の trace に）
         if jumping && self.vim.machine.label_jump_targets().is_empty() {
             let landed = reaction.effects().iter().find_map(|effect| match effect {
                 VimEffect::MoveCursor(at) => Some(*at),

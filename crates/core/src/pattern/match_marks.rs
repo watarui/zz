@@ -73,7 +73,7 @@ pub fn containing(ranges: &[Range<usize>], offset: usize) -> Option<Range<usize>
 /// 一致（重ならず昇順。重なっていても、頭と終わりがどちらも昇順ならよい）のうち、`bytes` にかかるもの。
 ///
 /// 端で接するだけの一致（`end == bytes.start` か `start == bytes.end`）は含まない。二分探索で切り出すので、
-/// 見えている所の一致だけを塗るとき（Shell の文書の一致の塗りと、2 文字で跳ぶの一致）に、一致の数によらず速い
+/// 見えている所の一致だけを塗るとき（Shell の文書の一致の塗りと、ラベルジャンプの一致）に、一致の数によらず速い
 #[must_use]
 pub fn touching<'a>(ranges: &'a [Range<usize>], bytes: &Range<usize>) -> &'a [Range<usize>] {
     let first = ranges.partition_point(|range| range.end <= bytes.start);

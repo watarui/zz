@@ -485,7 +485,7 @@ pub const FEATURES: &[&str] = &[
     "key_guide",
     // キーの割り当て
     "keys",
-    // 2 文字で跳ぶ
+    // ラベルジャンプ
     "label_jump",
     // 外部コマンドのための PATH の読み取り
     "login_path",

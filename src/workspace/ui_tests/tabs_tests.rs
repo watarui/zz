@@ -56,7 +56,7 @@ fn next_and_previous_tab_wrap_around_the_ends(cx: &mut TestAppContext) {
     assert_eq!(selected(&workspace, cx), 2);
 }
 
-/// 2 文字で跳ぶ途中にタブを替えて戻ったら、跳ぶ途中はやめてある（札が残ったまま、次の 1 打で跳ばない）
+/// ラベルジャンプの途中にタブを替えて戻ったら、跳ぶ途中はやめてある（札が残ったまま、次の 1 打で跳ばない）
 #[gpui_kit::test]
 fn switching_tabs_stops_a_label_jump(cx: &mut TestAppContext) {
     let host = Arc::new(MemoryHost::default());

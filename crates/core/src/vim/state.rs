@@ -343,7 +343,7 @@ pub struct OneCommand {
     pub normal_depth: usize,
 }
 
-/// 2 文字で跳ぶ（`gs`）の途中（候補と札の決め方は [`super::label_jump`]）。モードは Normal / Visual のまま
+/// ラベルジャンプ（`gs`）の途中（候補と札の決め方は [`super::label_jump`]）。モードは Normal / Visual のまま
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelJump {
     /// `gs` のあとに打った文字の並び

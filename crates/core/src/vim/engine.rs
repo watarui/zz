@@ -32,7 +32,7 @@
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/placed_cursors.rs` | 置いたカーソル（`Q` `gQ` `Ctrl-L` `]C` `[C`）と、主のカーソルの変更をそれぞれで繰り返す（cascade） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
-//! | `engine/label_jump.rs` | 2 文字で跳ぶ（`gs`）の途中のキー（文字を足す・札で跳ぶ・やめる） |
+//! | `engine/label_jump.rs` | ラベルジャンプ（`gs`）の途中のキー（文字を足す・札で跳ぶ・やめる） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
 //! | `engine/execute.rs` | Ex コマンドの実行（解析は [`super::ex`]） |
@@ -176,12 +176,12 @@ pub(super) fn starts_command(vim: &Vim, event: &Event<'_>) -> bool {
 
 /// 外側の入口で `event` を受ける前に、打ち始めのカーソル（[`UndoOrigin`]）を決め直す: テキストが変わっていたら
 /// 捨て、Normal モードで打ちかけのないときのキー（コマンドの最初のキー）なら今のカーソルにする。Insert モードの
-/// `Ctrl-O` のコマンド・`:norm` が押すキー・2 文字で跳ぶ途中の文字は、始めたコマンドの中。打つモードの外で Vim の外
+/// `Ctrl-O` のコマンド・`:norm` が押すキー・ラベルジャンプの途中の文字は、始めたコマンドの中。打つモードの外で Vim の外
 /// （マウスなど）から選択が変わったら捨てる（Visual モードの選択を Vim の外で作った）
 fn note_undo_origin<T: TextSource + ?Sized>(vim: &mut Vim, event: Event<'_>, view: &View<'_, T>) {
     let revision = view.history.map(EditHistory::revision);
     vim.undo_origin = vim.undo_origin.filter(|origin| origin.revision == revision);
-    // 2 文字で跳ぶ途中の文字と `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、跳ぶ・`:norm` を始めた所を
+    // ラベルジャンプの途中の文字と `:norm` が押すキーも、始めたコマンドの中（元に戻す段は、跳ぶ・`:norm` を始めた所を
     // 覚える）。置いたカーソルの打ち始め（[`placed_cursors::begin_key`]）は、この 2 つを見ない
     let starts = starts_command(vim, &event) && vim.label_jump.is_none() && !vim.pressing_normal();
     if starts {
@@ -354,7 +354,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
                 self.activate();
                 true
             }
-            // Vim の外（マウスなど）で選択が変わったら、2 文字で跳ぶ途中はやめる
+            // Vim の外（マウスなど）で選択が変わったら、ラベルジャンプの途中はやめる
             Event::SelectionChanged => {
                 self.vim.label_jump = None;
                 if rewind_jumps > 0 {
@@ -411,7 +411,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (Mode::Normal | Mode::Visual(_), _) => unaliased(input, false),
         };
-        // 2 文字で跳ぶ途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
+        // ラベルジャンプの途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
         if self.vim.label_jump.is_some() {
             return self.label_jump_key(input);
         }

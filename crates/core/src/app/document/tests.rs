@@ -652,7 +652,7 @@ fn vim_settings_take_the_tab_width_of_the_tab() {
     );
 }
 
-/// 設定 `vim.label_jump` を切ったら、2 文字で跳ぶ（`gs`）の行を除いた表
+/// 設定 `vim.label_jump` を切ったら、ラベルジャンプ（`gs`）の行を除いた表
 #[test]
 fn vim_settings_drop_label_jump_when_it_is_off() {
     let mut config = config();

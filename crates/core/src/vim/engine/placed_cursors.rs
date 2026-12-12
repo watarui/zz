@@ -93,7 +93,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
     }
 
     /// Normal モードの Alt-クリック: 押した所（Normal モードで置ける位置に丸める）に置く。もう置いてあれば外す。
-    /// 主のカーソルは動かさず、打ちかけのキーと 2 文字で跳ぶ途中はやめる。Normal モードでない（Insert モードの
+    /// 主のカーソルは動かさず、打ちかけのキーとラベルジャンプの途中はやめる。Normal モードでない（Insert モードの
     /// `Ctrl-O` のコマンドの途中も）なら受けない（false）
     pub(super) fn toggle_cursor_by_click(&mut self, at: usize) -> bool {
         if !matches!(self.vim.mode, Mode::Normal) || self.vim.one_command.is_some() {

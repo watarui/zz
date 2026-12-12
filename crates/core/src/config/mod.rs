@@ -383,7 +383,7 @@ pub struct VimConfig {
     pub key_guide_color: Option<Color>,
     /// 続きのキーを待ったまま間が空いたら、次に打てるキーをキーガイドに出す
     pub key_guide: bool,
-    /// 2 文字で跳ぶ（`gs`）を使う。切ると `gs` は打ちかけを捨てるだけで、キーガイドにも出ない
+    /// ラベルジャンプ（`gs`）を使う。切ると `gs` は打ちかけを捨てるだけで、キーガイドにも出ない
     pub label_jump: bool,
     /// Markdown のリストの項目の行で、`o` `O` が開く行に項目の印を入れる（切ると Neovim と同じく字下げだけ。
     /// Insert モードの Enter はいつも続ける）

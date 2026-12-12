@@ -409,7 +409,7 @@ pub enum KeyCommand {
     CharacterCode,
     /// カーソルの文字の UTF-8 のバイトを 16 進でステータスバーに出す（`g8`）
     CharacterBytes,
-    /// 2 文字で跳ぶ（`gs`）: 続けて打った文字の並びに合う画面の中の所に札を出し、札を打つとそこへ跳ぶ
+    /// ラベルジャンプ（`gs`）: 続けて打った文字の並びに合う画面の中の所に札を出し、札を打つとそこへ跳ぶ
     /// （`engine/label_jump.rs`）。回数は捨てる。設定（`vim.label_jump`）で切ると、表からこの行を除く
     /// （[`without_label_jump`]）
     LabelJump,
@@ -823,14 +823,14 @@ pub const VIM: &[Binding] = &[
     command('N', ALL, KeyCommand::SelectMatch(Direction::Backward))
         .after(Lead::G)
         .unlisted(),
-    // 2 文字で跳ぶ（Normal・Visual だけ。オペレータのあとの `dgs` は打ちかけを捨てる）
+    // ラベルジャンプ（Normal・Visual だけ。オペレータのあとの `dgs` は打ちかけを捨てる）
     command('s', NO_OPERATOR, KeyCommand::LabelJump)
         .after(Lead::G)
         .differs(crate::text!(
             "In Neovim it sleeps for the count in seconds, which is of no use while editing. zz uses it to jump to a place on the screen"
         )),
     // カーソルの文字を調べる（Visual では選んだまま）。`g` のあとのキーガイドは帯に収まる数（20）までなので、
-    // 2 文字で跳ぶ `gs` を出す代わりに、めったに使わない `ga` は出さない（`g8` も同じく出さない）
+    // ラベルジャンプ `gs` を出す代わりに、めったに使わない `ga` は出さない（`g8` も同じく出さない）
     command('a', NO_OPERATOR, KeyCommand::CharacterCode)
         .after(Lead::G)
         .unlisted()
@@ -938,7 +938,7 @@ const CHANGES_IN_ANY_TAB: &str = crate::text!(
     "Neovim moves between changes only in diff mode. zz moves between the changes marked beside the line numbers (against the git HEAD, or the saved file when the file is not in HEAD) in any tab"
 );
 
-/// [`VIM`] から 2 文字で跳ぶ行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、
+/// [`VIM`] からラベルジャンプの行（`gs`）を除いた表（設定 `vim.label_jump` を切ったとき。`gs` は表にないキーになり、
 /// 打ちかけを捨てるだけで、キーガイドにも出ない）
 #[must_use]
 pub fn without_label_jump() -> &'static [Binding] {

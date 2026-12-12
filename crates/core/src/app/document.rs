@@ -1373,7 +1373,7 @@ impl Document {
     }
 
     /// このタブの Vim の設定。字下げの幅は [`Self::tab_width`]（このタブで `:set ts` したならその幅）。リストを
-    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。2 文字で跳ぶ（`gs`）を
+    /// 続けるかは言語で、`o` `O` で続けるかは言語と設定 `vim.open_list_items` で決める。ラベルジャンプ（`gs`）を
     /// 切ったなら、その行を除いた表。`<Leader>` の表 `leader` は、コマンドの名前を引くので呼ぶ側が作る
     #[must_use]
     pub fn vim_settings(&self, config: &AppConfig, leader: Leader) -> Settings {

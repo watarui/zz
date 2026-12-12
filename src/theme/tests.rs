@@ -376,7 +376,7 @@ fn key_guide(cx: &mut gpui_kit::VisualTestContext) -> Badge {
     cx.update(|_, cx| key_guide_badge(cx)).unwrap()
 }
 
-/// 今当てている配色の、2 文字で跳ぶの札の色
+/// 今当てている配色の、ラベルジャンプの札の色
 fn label(cx: &mut gpui_kit::VisualTestContext) -> Badge {
     cx.update(|_, cx| label_badge(cx)).unwrap()
 }
