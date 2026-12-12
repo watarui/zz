@@ -657,7 +657,8 @@ fn filter_is_not_applied_when_the_lines_changed_while_waiting(cx: &mut TestAppCo
     );
 }
 
-/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
+/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段。カーソルは
+/// 打っている所のまま（出力の頭へ動かさない）
 #[gpui_kit::test]
 fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "b\nz\n", |_| {});
@@ -666,7 +667,7 @@ fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "a\nzabc\n");
     keys(cx, "x<esc>");
-    assert_eq!(text(&view, cx), "xa\nzabc\n");
+    assert_eq!(text(&view, cx), "a\nzabcx\n");
     keys(cx, "u");
     assert_eq!(text(&view, cx), "a\nzabc\n");
     keys(cx, "u");
@@ -677,7 +678,8 @@ fn filter_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestA
 
 // MARK: `:r !`
 
-/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段
+/// Insert モードで打っている途中に出力が届いても、出力は打った分とも、そのあとで打つ分とも別の段。カーソルは
+/// 打っている所のまま（差し込んだ最初の行へ動かさない）
 #[gpui_kit::test]
 fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut TestAppContext) {
     let (host, view, cx) = open_with_host(cx, "/w/a.txt", "one\ntwo\n", |_| {});
@@ -686,7 +688,7 @@ fn read_command_output_arriving_while_typing_is_an_undo_step_of_its_own(cx: &mut
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
     keys(cx, "x<esc>");
-    assert_eq!(text(&view, cx), "one\nxtoday\ntwoabc\n");
+    assert_eq!(text(&view, cx), "one\ntoday\ntwoabcx\n");
     keys(cx, "u");
     assert_eq!(text(&view, cx), "one\ntoday\ntwoabc\n");
     keys(cx, "u");

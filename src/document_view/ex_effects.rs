@@ -17,7 +17,7 @@ use zz_core::transform::command_output::{
     fit_filter_output, inserted_lines, output_preview, still_insertable,
 };
 use zz_core::user_text::UserText;
-use zz_core::vim::{Event, InsertSource, KeptJumps, NormalLines, Overwrite};
+use zz_core::vim::{Event, InsertSource, KeptJumps, ModeKind, NormalLines, Overwrite};
 
 use super::DocumentView;
 use super::editor::TextChange;
@@ -174,13 +174,18 @@ impl DocumentView {
                         // 出力は Vim の外から届く（待っている間に Insert モードで打っているかもしれない）。
                         // 待っている間に読み取り専用になっていれば、差し込まない（知らせるのは `admit_edit`）
                         let insertion = inserted_lines(&output, at, newline_before);
+                        let typing = this.typing_at(cx);
                         let change = TextChange::Replace {
                             range: at..at,
                             text: &insertion.text,
                         };
                         if this.change_text_outside_vim(change, window, cx) == Verdict::Allow {
-                            // カーソルは差し込んだ最初の行へ（Vim と同じ）
-                            this.select(insertion.cursor..insertion.cursor, cx);
+                            // カーソルは差し込んだ最初の行へ（Vim と同じ）。打っている途中（Insert・置換モード）なら、
+                            // 打っている所のまま
+                            let cursor = typing.map_or(insertion.cursor, |typing| {
+                                moved_through(typing, &(at..at), insertion.text.len())
+                            });
+                            this.select(cursor..cursor, cx);
                             cx.notify();
                         }
                     },
@@ -260,6 +265,7 @@ impl DocumentView {
                     return;
                 }
                 let output = fit_filter_output(output, had_newline);
+                let typing = this.typing_at(cx);
                 if output == input {
                     // 何も変えなくても、Neovim は段を作り、やり直せる段を捨てる（zz は段を作らないが、同じく捨てる）
                     this.drop_redo(cx);
@@ -273,12 +279,24 @@ impl DocumentView {
                         return;
                     }
                 }
-                this.select(range.start..range.start, cx);
+                // 打っている途中（Insert・置換モード）なら、カーソルは打っている所のまま
+                let cursor = typing.map_or(range.start, |typing| {
+                    moved_through(typing, &range, output.len())
+                });
+                this.select(cursor..cursor, cx);
                 cx.notify();
             },
             window,
             cx,
         );
+    }
+
+    /// Vim の Insert・置換モードで打っている途中なら、そのカーソル（外部コマンドの出力が届いても、カーソルを
+    /// 出力の所へ動かさない）
+    fn typing_at(&self, cx: &App) -> Option<usize> {
+        self.active_vim_mode()
+            .is_some_and(ModeKind::types_text)
+            .then(|| self.editor.read(cx).cursor())
     }
 
     /// 範囲の文字列（テキストの外にはみ出す分は切る）
@@ -461,6 +479,15 @@ impl External {
 
 /// 外部コマンドが終わった: 成否・終了コード・かかった時間・出力の大きさをログに書き（成功は debug、失敗は warn。
 /// コマンドの文と出力・失敗の文は書かない）、失敗は利用者に見せる文にする
+/// `range` を長さ `inserted` の文字列に置き換えたあとの、`offset` の所（範囲の後ろならずらし、範囲の中なら範囲の頭）
+fn moved_through(offset: usize, range: &Range<usize>, inserted: usize) -> usize {
+    if offset >= range.end {
+        offset - range.len() + inserted
+    } else {
+        offset.min(range.start)
+    }
+}
+
 fn finished(result: Result<String, CommandFailure>, started: Instant) -> Result<String, String> {
     let ms = started.elapsed().as_millis();
     match result {
