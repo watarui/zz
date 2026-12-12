@@ -284,14 +284,14 @@ impl TableData {
 /// 同じ表（同じ索引）・同じ矩形・同じ行の並びなら等しい。要約を描くたびに数え直さないための鍵にする
 #[derive(Clone)]
 pub(super) struct SelectedCells {
-    data: Rc<TableData>,
+    data: Arc<TableData>,
     rect: Rect,
     displayed: Shown,
 }
 
 impl PartialEq for SelectedCells {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.data, &other.data)
+        Arc::ptr_eq(&self.data, &other.data)
             && self.rect == other.rect
             && self.displayed == other.displayed
     }
@@ -314,7 +314,7 @@ impl SelectedCells {
 /// 表表示の間だけ持つもの
 pub(super) struct TablePane {
     table: table::Table,
-    data: Rc<TableData>,
+    data: Arc<TableData>,
     data_table: Entity<TableState<TableDelegate>>,
     /// セルの入力欄
     cell_editor: Entity<TextareaState>,
@@ -499,7 +499,8 @@ impl TablePane {
         }
     }
 
-    /// 見せる行を決め直す（テキスト・条件・見出しの行が変わったとき）
+    /// 見せる行をその場で決め直す（テキスト・見出しの行が変わったとき、条件をなくしたとき）。裏で調べている
+    /// 絞り込みの結果は捨てる
     fn refresh_shown(&mut self) {
         (self.shown, self.matched_header) = self.filter.shown(&self.data, self.header_row());
     }

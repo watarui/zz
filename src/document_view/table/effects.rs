@@ -3,7 +3,6 @@
 //!
 //! 状態機械に渡すところ・索引を作り直すところ・セルの入力欄を開くところは表の中で済むので [`TablePane`] のメソッド。
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::EditorState;
@@ -155,7 +154,7 @@ impl TablePane {
             followed_row(&old.sheet, &old.text, &new.sheet, &new.text, row)
         });
         let header_moved = header.filter(|_| header != self.header_row);
-        self.data = Rc::new(data);
+        self.data = Arc::new(data);
         self.header_row = header;
         self.refresh_shown();
         (offset, header_moved)

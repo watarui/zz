@@ -713,6 +713,13 @@ impl DocumentView {
             .header_background(pos, &colors)
     }
 
+    /// 絞り込みの条件に合う行を裏で調べているか
+    pub(in crate::document_view) fn table_filter_evaluating(&self, cx: &App) -> bool {
+        self.body
+            .table()
+            .is_some_and(|pane| pane.read(cx).filter.is_evaluating())
+    }
+
     /// 絞り込みのバーに出す数（条件に合った行の数と、すべての行の数）
     pub(in crate::document_view) fn table_filter_counts(&self, cx: &App) -> Option<(usize, usize)> {
         Some(self.body.table()?.read(cx).counts())

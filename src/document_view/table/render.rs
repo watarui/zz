@@ -10,7 +10,7 @@
 //! スクロールで求めた範囲から出ていたら求め直して、もう 1 度描く。
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::{
     ActiveTheme, FocusableExt as _, Sizable as _, Size, input::TextareaState, table::DataTable,
@@ -47,7 +47,7 @@ const HEAD_TINT: f32 = 0.08;
 pub(super) struct TableDelegate {
     /// セルのマウスを回す先
     pub(super) pane: WeakEntity<TablePane>,
-    pub(super) data: Rc<TableData>,
+    pub(super) data: Arc<TableData>,
     pub(super) cursor: CellPos,
     pub(super) selection: Option<Selection>,
     /// 入力欄で書いているセル
@@ -112,7 +112,7 @@ impl TableDelegate {
     /// 表にした直後の写し（カーソルは左上、選択なし、すべての行を並べる）
     pub(super) fn new(
         pane: WeakEntity<TablePane>,
-        data: Rc<TableData>,
+        data: Arc<TableData>,
         cell_editor: Entity<TextareaState>,
         (header_row, frozen): (Option<usize>, usize),
         font_size: Pixels,
@@ -201,7 +201,7 @@ impl TableDelegate {
 
 /// 表の状態から写すもの（描くたびに `DataTable` が読む）
 struct Snapshot {
-    data: Rc<TableData>,
+    data: Arc<TableData>,
     cursor: CellPos,
     selection: Option<Selection>,
     editing: Option<CellPos>,

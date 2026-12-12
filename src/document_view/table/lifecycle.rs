@@ -2,6 +2,7 @@
 //! 表が当ててからタブの画面に知らせる）。
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -31,7 +32,7 @@ impl TablePane {
     ) -> Self {
         let (access, header_row) = (document.access(), document.header_row());
         let frozen_columns = document.frozen_columns();
-        let data = Rc::new(data);
+        let data = Arc::new(data);
         let cell_editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(1)

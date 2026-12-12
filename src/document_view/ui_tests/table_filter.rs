@@ -5,6 +5,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use zz_core::sheet::CellPos;
 
 use super::super::DocumentView;
+use super::super::editor::TextChange;
 use super::super::table::{SortAscending, SortDescending, column_label_id, row_number_id};
 use super::{PEOPLE, TABLE, big, body, cell, cursor, draft, open, selection, shows, table, text};
 use crate::actions::{ClearFilter, FilterByCellValue, OpenFilter};
@@ -193,6 +194,49 @@ fn filter_checks_the_header_row_too(cx: &mut TestAppContext) {
     assert_eq!(body(&view, cx), [1]);
     assert!(shows(cx, 0, 0), "見出しの行はいつも見せる");
     assert_eq!(header_background(cx), None);
+}
+
+/// 絞り込みは裏で調べ、済んでから当てる。調べている間は前の条件で絞った行を見せたまま
+#[gpui_kit::test]
+fn filter_is_evaluated_in_the_background(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, OpenFilter);
+    cx.update(|window, cx| window.input("tokyo", cx));
+    assert!(view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert_eq!(body(&view, cx), [1, 2, 3, 4, 5], "済むまでは前の行のまま");
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert_eq!(body(&view, cx), [1, 3, 5]);
+}
+
+/// 裏で調べている間に本文が変わったら、変わった本文でその場で調べ直し、古い本文で調べた結果は当てない
+#[gpui_kit::test]
+fn filter_result_for_an_old_text_is_dropped(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, "p.csv", PEOPLE, table);
+    act(cx, OpenFilter);
+    cx.update(|window, cx| window.input("tokyo", cx));
+    // bob の osaka と cid の tokyo を入れ替える（カーソルは、変わった所の始まりの 2 行目へ付いていく）
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let change = TextChange::Replace {
+                range: 24..39,
+                text: "tokyo\ncid,osaka",
+            };
+            let _verdict = view.change_text(change, window, cx);
+        });
+    });
+    assert!(!view.read_with(cx, DocumentView::table_filter_evaluating));
+    assert_eq!(
+        body(&view, cx),
+        [1, 2, 5],
+        "本文が変わったら、その場で調べ直す"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        body(&view, cx),
+        [1, 2, 5],
+        "古い本文で調べた結果（3 行目が合う）は当てない"
+    );
 }
 
 #[gpui_kit::test]
