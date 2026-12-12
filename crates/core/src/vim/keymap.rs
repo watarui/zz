@@ -409,7 +409,7 @@ pub enum KeyCommand {
     CharacterCode,
     /// カーソルの文字の UTF-8 のバイトを 16 進でステータスバーに出す（`g8`）
     CharacterBytes,
-    /// ラベルジャンプ（`gs`）: 続けて打った文字の並びに合う画面の中の所に札を出し、札を打つとそこへ跳ぶ
+    /// ラベルジャンプ（`gs`）: 続けて打った文字の並びに合う画面の中の所にラベルを出し、ラベルを打つとそこへ跳ぶ
     /// （`engine/label_jump.rs`）。回数は捨てる。設定（`vim.label_jump`）で切ると、表からこの行を除く
     /// （[`without_label_jump`]）
     LabelJump,

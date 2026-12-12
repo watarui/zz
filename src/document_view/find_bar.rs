@@ -806,7 +806,7 @@ impl DocumentView {
     }
 
     /// バーを開いて検索欄にフォーカスする（プレビューでも開き、描いた文字を探す）。ラベルジャンプの途中ならやめる
-    /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻ると札が残ったまま、次の 1 打で跳んでしまう）
+    /// （フォーカスはタブの中で動くだけなので、バーを閉じて戻るとラベルが残ったまま、次の 1 打で跳んでしまう）
     fn open_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.machine.stop_label_jump();
         self.send_find(FindEvent::Show, window, cx);

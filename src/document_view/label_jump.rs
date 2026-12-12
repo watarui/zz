@@ -1,10 +1,10 @@
-//! ラベルジャンプ（`gs`）の一致と札を、本文に重ねて描く。
+//! ラベルジャンプ（`gs`）の一致とラベルを、本文に重ねて描く。
 //!
-//! 候補と札は Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
-//! 薄くしたもの）で塗り、札を一致のすぐ後ろの文字（2 文字の札なら 2 文字）の上に、札の色（[`crate::theme::label_badge`]。
+//! 候補とラベルは Vim が決める（[`Vim::label_jump_targets`]）。ここは描くだけ: 一致を検索の印と同じ色（テーマの `warning` を
+//! 薄くしたもの）で塗り、ラベルを一致のすぐ後ろの文字（2 文字のラベルなら 2 文字）の上に、ラベルの色（[`crate::theme::label_badge`]。
 //! カーソルとも検索の印とも見分けられる濃い桃色）の地で重ねる（一致の文字は隠さない）。本文の上に重ねて塗るので、
-//! 一致の文字には少し色が付く。2 文字の札の頭を打ったあとは、残った候補だけを塗り、札は 2 文字目だけを描く
-//! （Vim が見せる候補と、あと打つ札をそう渡す）。
+//! 一致の文字には少し色が付く。2 文字のラベルの頭を打ったあとは、残った候補だけを塗り、ラベルは 2 文字目だけを描く
+//! （Vim が見せる候補と、あと打つラベルをそう渡す）。
 //!
 //! 位置はエディタコンポーネントが配置したあと（`canvas` の prepaint）に読む（改行の記号・カーソルと同じやり方）。
 //! 候補は Vim が見えている所から選ぶ（`vim_effects::viewport` が渡す、全部見えている段の見えている文字）。
@@ -32,11 +32,11 @@ use super::match_marks::FOUND_ALPHA;
 use super::selection_corners::layout_shapes;
 use crate::rope_text::RopeText;
 
-/// 札の角の丸み
+/// ラベルの角の丸み
 const LABEL_RADIUS: Pixels = px(2.);
 
 impl DocumentView {
-    /// タブがフォーカスを失ったら（ほかのタブを選んだ・パレットを開いた）、跳ぶ途中をやめる。戻ってきたときに札が
+    /// タブがフォーカスを失ったら（ほかのタブを選んだ・パレットを開いた）、跳ぶ途中をやめる。戻ってきたときにラベルが
     /// 残ったまま、次の 1 打で跳ばないように。フォーカスがタブの中で動く（検索バー・Insert モードのエディタ）
     /// ときはやめない
     pub(super) fn stop_jumping_on_focus_out(
@@ -50,7 +50,7 @@ impl DocumentView {
         })
     }
 
-    /// 跳ぶ途中なら、一致と札を描く。Vim を使わない設定と、Normal・Visual 以外のモードでは描かない
+    /// 跳ぶ途中なら、一致とラベルを描く。Vim を使わない設定と、Normal・Visual 以外のモードでは描かない
     pub(super) fn render_label_jump(
         &self,
         window: &mut Window,
@@ -122,7 +122,7 @@ impl DocumentView {
                             window.paint_quad(
                                 fill(bounds, ground).corner_radii(Corners::all(LABEL_RADIUS)),
                             );
-                            // 札の文字は枠の真ん中に（全角の文字の上なら枠が広い。2 文字の札は 2 文字ぶんの枠）
+                            // ラベルの文字は枠の真ん中に（全角の文字の上なら枠が広い。2 文字のラベルは 2 文字ぶんの枠）
                             let left = bounds.left() + (bounds.size.width - glyph.width) / 2.;
                             glyph
                                 .paint(
@@ -154,7 +154,7 @@ impl DocumentView {
         (shown_mode && !vim.label_jump_targets().is_empty()).then_some(vim)
     }
 
-    /// 描く札とその枠（ウインドウの座標。テスト用）。描く前に配置しておくこと
+    /// 描くラベルとその枠（ウインドウの座標。テスト用）。描く前に配置しておくこと
     #[cfg(test)]
     pub(super) fn label_places(
         &self,
@@ -176,10 +176,10 @@ impl DocumentView {
     }
 }
 
-/// 札と、それを重ねる文字の範囲（札の字の数だけ）
+/// ラベルと、それを重ねる文字の範囲（ラベルの字の数だけ）
 type LabelSpot = (Label, Vec<Range<usize>>);
 
-/// 塗る一致と、札とそれを重ねる文字（一致のすぐ後ろから札の字の数だけ。行末なら改行、テキストの終わりなら空）。
+/// 塗る一致と、ラベルとそれを重ねる文字（一致のすぐ後ろからラベルの字の数だけ。行末なら改行、テキストの終わりなら空）。
 /// テキストが変わったら跳ぶ途中はやめるが、やめる前に描くことがあっても読み出しを越えないよう、テキストの外の候補は除く
 fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) {
     let length = text.len();
@@ -208,7 +208,7 @@ fn spots(vim: &Vim, text: &RopeText<'_>) -> (Vec<Range<usize>>, Vec<LabelSpot>) 
     (matches, labels)
 }
 
-/// 札の枠: 一致のすぐ後ろの文字（`under`。札の字の数だけ）の上。頭の文字の所から、文字ごとの幅を足した幅。
+/// ラベルの枠: 一致のすぐ後ろの文字（`under`。ラベルの字の数だけ）の上。頭の文字の所から、文字ごとの幅を足した幅。
 /// 2 つ目からは、前の文字と同じ段の右に続くときだけその文字の幅で、前の文字が行末（改行）・テキストの終わり・
 /// 折り返しの境目なら半角の幅（`space`）。配置されていなければ `None`
 fn label_bounds(

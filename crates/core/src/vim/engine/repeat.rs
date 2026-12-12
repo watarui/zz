@@ -425,7 +425,7 @@ pub(super) struct Replay<'a> {
     selection: Range<usize>,
     viewport: Viewport,
     wrap: Wrap<'a>,
-    /// 行を追うなら、行ごとの名札（[`Replay::track_lines`]。`:g` が印を付けた行を、編集のあとも見つけるため）
+    /// 行を追うなら、行ごとのタグ（[`Replay::track_lines`]。`:g` が印を付けた行を、編集のあとも見つけるため）
     lines: Option<LineTags>,
     /// エディタが渡した元に戻す履歴（再生を始めたときのテキストに追いついたもの）
     history: Option<&'a EditHistory>,
@@ -510,11 +510,11 @@ struct Rewind {
 
 #[cfg(test)]
 thread_local! {
-    /// 再生のテキストと名札で、動かしたり見たりした量の合計（テストで、行数の 2 乗にならないかを見る）
+    /// 再生のテキストとタグで、動かしたり見たりした量の合計（テストで、行数の 2 乗にならないかを見る）
     static TALLY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// 再生のテキストと名札で、動かしたり見たりした量を数える（テストのときだけ）
+/// 再生のテキストとタグで、動かしたり見たりした量を数える（テストのときだけ）
 #[cfg(test)]
 fn tally(amount: usize) {
     TALLY.with(|tally| tally.set(tally.get() + amount));
@@ -618,7 +618,7 @@ impl ReplayText {
     }
 
     /// `range` を `text` に置き換える（[`StringText::replace`] と同じく、範囲は末尾と文字の境界に丸める）。
-    /// 行を追うなら、置き換える行は先に [`Self::reach`] で頭へ写して、名札も写しておく（ここでも写すが、写した行は
+    /// 行を追うなら、置き換える行は先に [`Self::reach`] で頭へ写して、タグも写しておく（ここでも写すが、写した行は
     /// 返さない）
     fn replace(&mut self, range: &Range<usize>, text: &str) {
         self.reach(range.end);
@@ -763,23 +763,23 @@ impl TextSource for ReplayText {
     }
 }
 
-/// 行ごとの名札。置き換えで変わった行のかたまりだけを比べて、変わらなかった行の名札を引き継ぐ
-/// （Vim が行に付けた印を、行の追加・削除に合わせて動かすのと同じ役目）。名札は、行を追い始めたときの行番号。
+/// 行ごとのタグ。置き換えで変わった行のかたまりだけを比べて、変わらなかった行のタグを引き継ぐ
+/// （Vim が行に付けた印を、行の追加・削除に合わせて動かすのと同じ役目）。タグは、行を追い始めたときの行番号。
 ///
-/// 持つのは [`ReplayText`] の頭の行の名札だけ。残りの行は変えていないので、名札は追い始めたときの行番号のまま
-/// （残りの最初の行の名札が `moved`）。追い始めたときの行の名札は、いつも行の順に並ぶ（置き換えは残す名札の順を
-/// 変えず、足した行には追い始めたときの行の数より大きい名札を付ける）
+/// 持つのは [`ReplayText`] の頭の行のタグだけ。残りの行は変えていないので、タグは追い始めたときの行番号のまま
+/// （残りの最初の行のタグが `moved`）。追い始めたときの行のタグは、いつも行の順に並ぶ（置き換えは残すタグの順を
+/// 変えず、足した行には追い始めたときの行の数より大きいタグを付ける）
 struct LineTags {
-    /// 頭の行の名札（行番号の順）
+    /// 頭の行のタグ（行番号の順）
     tags: Vec<usize>,
     next: usize,
-    /// 追い始めたときの行の数（これより小さい名札が、そのときの行のもの）
+    /// 追い始めたときの行の数（これより小さいタグが、そのときの行のもの）
     lines: usize,
-    /// 頭へ写した、追い始めたときの行の数（残りの最初の行の名札）
+    /// 頭へ写した、追い始めたときの行の数（残りの最初の行のタグ）
     moved: usize,
-    /// 前に尋ねた、追い始めたときの行の名札（[`Self::line_of`]）
+    /// 前に尋ねた、追い始めたときの行のタグ（[`Self::line_of`]）
     asked: usize,
-    /// 次に尋ねる名札を探し始める所（`tags` の位置）。ここより前の、追い始めたときの行の名札は `asked` より小さい
+    /// 次に尋ねるタグを探し始める所（`tags` の位置）。ここより前の、追い始めたときの行のタグは `asked` より小さい
     from: usize,
 }
 
@@ -801,7 +801,7 @@ impl LineTags {
         self.next
     }
 
-    /// 頭へ写した行（[`ReplayText::reach`]。名札は追い始めたときの行番号のまま）
+    /// 頭へ写した行（[`ReplayText::reach`]。タグは追い始めたときの行番号のまま）
     fn moved(&mut self, lines: Range<usize>) {
         if lines.is_empty() {
             return;
@@ -810,10 +810,10 @@ impl LineTags {
         self.tags.extend(lines);
     }
 
-    /// 名札の付いた行の今の行番号（消えていれば `None`）。
+    /// タグの付いた行の今の行番号（消えていれば `None`）。
     ///
-    /// `:g` は印の行を前から順に尋ねるので、追い始めたときの行の名札は、前に尋ねた所から後ろへ探す（名札は行の順に
-    /// 並んでいるので、尋ねた名札以上のものに当たったら止める）。探す合計は行の数に比例する
+    /// `:g` は印の行を前から順に尋ねるので、追い始めたときの行のタグは、前に尋ねた所から後ろへ探す（タグは行の順に
+    /// 並んでいるので、尋ねたタグ以上のものに当たったら止める）。探す合計は行の数に比例する
     fn line_of(&mut self, tag: usize) -> Option<usize> {
         if (self.moved..self.lines).contains(&tag) {
             return Some(self.tags.len() + tag - self.moved);
@@ -844,9 +844,9 @@ impl LineTags {
         (self.tags.get(self.from) == Some(&tag)).then_some(self.from)
     }
 
-    /// `buffer`（置き換える前）の `range` を `text` にしたときの名札の付け替え。変わった行のかたまりの中身を比べ、
-    /// 同じ中身の行と、同じ数の行どうしで書き換わった行（`:s` で変えた行）に名札を引き継ぐ。消えた行の名札は
-    /// なくなり、足した行には新しい名札を付ける（`:m$` で動かした行は、消えて足されたことになる）。
+    /// `buffer`（置き換える前）の `range` を `text` にしたときのタグの付け替え。変わった行のかたまりの中身を比べ、
+    /// 同じ中身の行と、同じ数の行どうしで書き換わった行（`:s` で変えた行）にタグを引き継ぐ。消えた行のタグは
+    /// なくなり、足した行には新しいタグを付ける（`:m$` で動かした行は、消えて足されたことになる）。
     ///
     /// `buffer` は [`ReplayText`] の頭（置き換える行は、頭へ写してある）
     fn replace(&mut self, buffer: &StringText, range: &Range<usize>, text: &str) {
@@ -1015,9 +1015,9 @@ impl<'a> Replay<'a> {
         VimText::new(&self.buffer).line(self.selection.start)
     }
 
-    /// 行を追い始める。行の名札は今の行番号（[`Self::line_of_tag`] で、編集のあとの行番号を尋ねる）
+    /// 行を追い始める。行のタグは今の行番号（[`Self::line_of_tag`] で、編集のあとの行番号を尋ねる）
     pub(super) fn track_lines(&mut self) {
-        // 残りの行の名札は始めたときの行番号なので、もう編集したなら全部を頭へ写してから
+        // 残りの行のタグは始めたときの行番号なので、もう編集したなら全部を頭へ写してから
         if self.buffer.moved > 0 {
             self.buffer.reach(self.buffer.len());
         }
@@ -1026,13 +1026,13 @@ impl<'a> Replay<'a> {
         self.lines = Some(LineTags::new(lines, moved));
     }
 
-    /// 名札の付いた行の今の行番号（消えていれば `None`）。追い始めたときの行は、前から順に尋ねると速い
+    /// タグの付いた行の今の行番号（消えていれば `None`）。追い始めたときの行は、前から順に尋ねると速い
     /// （[`LineTags::line_of`]）
     pub(super) fn line_of_tag(&mut self, tag: usize) -> Option<usize> {
         self.lines.as_mut()?.line_of(tag)
     }
 
-    /// 頭を、今のテキストの `end` のある行まで広げる（行を追うなら、写した行の名札も）
+    /// 頭を、今のテキストの `end` のある行まで広げる（行を追うなら、写した行のタグも）
     fn reach(&mut self, end: usize) {
         let moved = self.buffer.reach(end);
         if let Some(lines) = &mut self.lines {
@@ -1227,7 +1227,7 @@ impl<'a> Replay<'a> {
                         self.saved = SavedLines::Range;
                     }
                     self.first_change_from.get_or_insert(cursor);
-                    // 置き換える行までを頭へ写してから、名札を付け替える
+                    // 置き換える行までを頭へ写してから、タグを付け替える
                     self.reach(range.end);
                     if let Some(lines) = &mut self.lines {
                         lines.replace(&self.buffer.head, range, text);
@@ -1391,7 +1391,7 @@ mod tests {
         text
     }
 
-    /// `:g` で印の行ごとに `:s` を動かしたときの、再生のテキストと名札で動かしたり見たりした量
+    /// `:g` で印の行ごとに `:s` を動かしたときの、再生のテキストとタグで動かしたり見たりした量
     fn tally_of_global_substitute(lines: usize) -> usize {
         let mut harness = Harness::new(&format!("|{}", numbered_lines(lines)));
         let before = TALLY.with(std::cell::Cell::get);
@@ -1403,7 +1403,7 @@ mod tests {
     }
 
     /// `:g` の印の行ごとの仕事は、テキストの大きさによらない（行数を 2 倍にしても、合計は 2 倍ほど。
-    /// 印の行ごとにテキストの後ろを全部動かしたり、名札を頭から探したりすると 4 倍になる）
+    /// 印の行ごとにテキストの後ろを全部動かしたり、タグを頭から探したりすると 4 倍になる）
     #[test]
     fn global_substitute_takes_time_proportional_to_the_lines() {
         let small = tally_of_global_substitute(2_000);
@@ -1577,7 +1577,7 @@ mod tests {
             prop_assert_eq!(end, whole_range.start + whole_text.len());
         }
 
-        /// 頭の行だけに名札を持っても、全部の行に名札を持つのと同じ名札の並びになり、同じ行番号を答える
+        /// 頭の行だけにタグを持っても、全部の行にタグを持つのと同じタグの並びになり、同じ行番号を答える
         /// （尋ねる順はばらばらでもよい。`:g` は前から順に尋ねる）
         #[test]
         fn tags_of_the_head_answer_like_tags_of_every_line(

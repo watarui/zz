@@ -1,22 +1,22 @@
-//! ラベルジャンプ（`gs`）の候補と札
+//! ラベルジャンプ（`gs`）の候補とラベル
 //!
 //! `gs` のあとに打った文字の並び（打った文字そのまま。正規表現ではない）に合う所（候補）を、画面に見えている所から
-//! 全部探し（カーソルの前も後ろも）、候補ごとに札（1 文字か 2 文字）を配る。札を打つと、その候補の頭へ跳ぶ。
-//! 候補は頭から終わりまで見えているものだけ（折り返した行の、見えていない所にかかる一致には札を描けない）。
+//! 全部探し（カーソルの前も後ろも）、候補ごとにラベル（1 文字か 2 文字）を配る。ラベルを打つと、その候補の頭へ跳ぶ。
+//! 候補は頭から終わりまで見えているものだけ（折り返した行の、見えていない所にかかる一致にはラベルを描けない）。
 //! ここは画面に触らない関数だけ。キーの受け方は `engine/label_jump.rs`、描くのは Shell。
 //!
-//! 札の決まり:
-//! - 候補のすぐ後ろに続く文字は、札に使わない（打った文字が続きか札かが必ず決まる）。大文字・小文字を区別しない
+//! ラベルの決まり:
+//! - 候補のすぐ後ろに続く文字は、ラベルに使わない（打った文字が続きかラベルかが必ず決まる）。大文字・小文字を区別しない
 //!   ときは、続く文字も区別せずに外す
 //! - カーソルに近い候補から順に [`LABELS`] を配る（行の隔たりで比べ、同じ行の隔たりなら位置の隔たりで比べる）
-//! - 1 文字の札で足りなければ、2 文字の札（[`Label::Two`]。頭の文字と 2 文字目）を混ぜる: 使える字（続く文字でない
-//!   [`LABELS`]）の後ろから頭に回し、近い候補から 1 文字の札、残りの候補に 2 文字の札を配る。頭に回した字は 1 文字の札に
-//!   使わない（打った字が 1 文字の札か頭かが必ず決まる）。2 文字目は [`LABELS`] の全部（頭を打てば札を打っていると
-//!   決まるので、続く文字でもよい）。頭に回す字は、全部の候補に札が付く最も少ない数にする（1 文字の札をなるべく残す）
-//! - 文字を足しても消しても、前に札があった候補は同じ札のまま。ただし、その札が続く文字になったら配り直す。
-//!   2 文字の札が混ざるときは、前の札が今の配り方でも使える（1 文字の札なら頭に回した字でない・2 文字の札なら頭が
-//!   今も頭）ときだけ同じ札のまま（候補の数で頭に回す字の数が変わるので、1 文字だけのときほどは残らない）
-//! - 札が足りない候補には付けない（一致の色だけ塗る。使える字を全部頭に回しても足りないとき。文字を足して候補が
+//! - 1 文字のラベルで足りなければ、2 文字のラベル（[`Label::Two`]。頭の文字と 2 文字目）を混ぜる: 使える字（続く文字でない
+//!   [`LABELS`]）の後ろから頭に回し、近い候補から 1 文字のラベル、残りの候補に 2 文字のラベルを配る。頭に回した字は 1 文字のラベルに
+//!   使わない（打った字が 1 文字のラベルか頭かが必ず決まる）。2 文字目は [`LABELS`] の全部（頭を打てばラベルを打っていると
+//!   決まるので、続く文字でもよい）。頭に回す字は、全部の候補にラベルが付く最も少ない数にする（1 文字のラベルをなるべく残す）
+//! - 文字を足しても消しても、前にラベルがあった候補は同じラベルのまま。ただし、そのラベルが続く文字になったら配り直す。
+//!   2 文字のラベルが混ざるときは、前のラベルが今の配り方でも使える（1 文字のラベルなら頭に回した字でない・2 文字のラベルなら頭が
+//!   今も頭）ときだけ同じラベルのまま（候補の数で頭に回す字の数が変わるので、1 文字だけのときほどは残らない）
+//! - ラベルが足りない候補には付けない（一致の色だけ塗る。使える字を全部頭に回しても足りないとき。文字を足して候補が
 //!   減ると付く）
 //!
 //! 探せるのは ASCII の英数・記号と空白だけ（Normal・Visual では日本語入力がオンでもキーは英数のまま届くので、変換しないと
@@ -28,7 +28,7 @@ use std::ops::Range;
 use crate::pattern::CaseSensitivity;
 use crate::text::{TextSource, floor_char_boundary};
 
-/// 札に使う文字（配る順。ホーム列から）
+/// ラベルに使う文字（配る順。ホーム列から）
 pub const LABELS: &str = "asdfghjklqwertyuiopzxcvbnm";
 
 /// 1 行で探すのは、見えている所の頭（行頭か、その行の見えている所の頭）からこのバイト数まで（改行のないとても長い
@@ -38,17 +38,17 @@ pub const LINE_LIMIT: usize = 64 * 1024;
 /// 続く文字を読むために、探す所より先に読むバイト数（UTF-8 の 1 文字は 4 バイトまで）
 const NEXT_CHAR_BYTES: usize = 4;
 
-/// 札
+/// ラベル
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Label {
-    /// 1 文字の札
+    /// 1 文字のラベル
     One(char),
-    /// 2 文字の札（頭の文字と 2 文字目）。頭の文字は、どの 1 文字の札とも違う
+    /// 2 文字のラベル（頭の文字と 2 文字目）。頭の文字は、どの 1 文字のラベルとも違う
     Two(char, char),
 }
 
 impl Label {
-    /// 札の字の数（描くとき、一致の後ろの何文字ぶんに重ねるか）
+    /// ラベルの字の数（描くとき、一致の後ろの何文字ぶんに重ねるか）
     #[must_use]
     pub const fn char_count(self) -> usize {
         match self {
@@ -72,11 +72,11 @@ impl std::fmt::Display for Label {
 pub struct JumpTarget {
     /// 合った所（テキスト全体のバイトオフセット）。跳ぶ先は頭（`range.start`）
     pub range: Range<usize>,
-    /// 札。札が足りなければ `None`
+    /// ラベル。ラベルが足りなければ `None`
     pub label: Option<Label>,
 }
 
-/// 探して見つけた所（札を配る前）
+/// 探して見つけた所（ラベルを配る前）
 struct Found {
     range: Range<usize>,
     line: usize,
@@ -85,11 +85,11 @@ struct Found {
 }
 
 /// 打った文字の並び `typed` に合う所を、見えている所 `visible`（テキストのバイトの範囲の並び。重なっても、
-/// 順が前後してもよい）から探して札を配る（オフセットの順）。候補は頭から終わりまで、つながって見えているもの。
+/// 順が前後してもよい）から探してラベルを配る（オフセットの順）。候補は頭から終わりまで、つながって見えているもの。
 ///
 /// `case` は大文字・小文字の区別（`/` の検索と同じく ignorecase と smartcase で決めたもの）。`cursor` はカーソル
-/// （Visual モードなら選択の動く側の端）で、近い候補から札を配る。`previous` は 1 つ前の候補（文字を足す・消す前）で、
-/// 同じ所に始まる候補は、同じ札をそのまま使う。`typed` が空か ASCII でなければ候補はない
+/// （Visual モードなら選択の動く側の端）で、近い候補からラベルを配る。`previous` は 1 つ前の候補（文字を足す・消す前）で、
+/// 同じ所に始まる候補は、同じラベルをそのまま使う。`typed` が空か ASCII でなければ候補はない
 #[must_use]
 pub fn targets<T: TextSource + ?Sized>(
     text: &T,
@@ -170,7 +170,7 @@ fn find_in<T: TextSource + ?Sized>(
             continue;
         }
         let searched = end.min(start + LINE_LIMIT);
-        // 続く文字は、見えている所の外でも読む（札にしない文字を決めるため）
+        // 続く文字は、見えている所の外でも読む（ラベルにしない文字を決めるため）
         let mut read = line_end.min(searched + NEXT_CHAR_BYTES);
         while !text.is_char_boundary(read) {
             read -= 1;
@@ -197,7 +197,7 @@ fn find_in<T: TextSource + ?Sized>(
     }
 }
 
-/// 候補ごとの札（`found` と同じ順）
+/// 候補ごとのラベル（`found` と同じ順）
 fn labels(
     found: &[Found],
     case: CaseSensitivity,
@@ -260,8 +260,8 @@ fn labels(
     labels
 }
 
-/// `count` 個の候補に配る札（配る順）。`usable` は札に使える字（続く文字でないもの。[`LABELS`] の順）。
-/// 足りる限り 1 文字の札だけ。足りなければ `usable` の後ろから頭に回し、全部に札が付く最も少ない数にする
+/// `count` 個の候補に配るラベル（配る順）。`usable` はラベルに使える字（続く文字でないもの。[`LABELS`] の順）。
+/// 足りる限り 1 文字のラベルだけ。足りなければ `usable` の後ろから頭に回し、全部にラベルが付く最も少ない数にする
 /// （全部を頭に回しても足りなければ全部）
 fn pool(usable: &[char], count: usize) -> Vec<Label> {
     let seconds = LABELS.chars().count();
@@ -280,7 +280,7 @@ fn pool(usable: &[char], count: usize) -> Vec<Label> {
         .collect()
 }
 
-/// いちばん近い候補（Enter で跳ぶ先）。比べ方は札を配る順と同じ
+/// いちばん近い候補（Enter で跳ぶ先）。比べ方はラベルを配る順と同じ
 #[must_use]
 pub fn nearest<'t, T: TextSource + ?Sized>(
     text: &T,
@@ -312,7 +312,7 @@ mod tests {
         vec![0..text.len()]
     }
 
-    /// 候補を「頭のオフセットと札」で並べる（札がなければ `-`。2 文字の札は `+`: 1 文字の札だけの例に使う）
+    /// 候補を「頭のオフセットとラベル」で並べる（ラベルがなければ `-`。2 文字のラベルは `+`: 1 文字のラベルだけの例に使う）
     fn shown(targets: &[JumpTarget]) -> Vec<(usize, char)> {
         targets
             .iter()
@@ -327,7 +327,7 @@ mod tests {
             .collect()
     }
 
-    /// 札を書いた字で（札がなければ空）
+    /// ラベルを書いた字で（ラベルがなければ空）
     fn written(targets: &[JumpTarget]) -> Vec<String> {
         targets
             .iter()
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_character_that_follows_a_target_is_not_a_label() {
-        // 「ab」の後ろに続く a s d は札にしない（打つと続きになる）
+        // 「ab」の後ろに続く a s d はラベルにしない（打つと続きになる）
         let text = "aba abs abd ab";
         let targets = found(text, "ab", 0);
         assert_eq!(shown(&targets), [(0, 'f'), (4, 'g'), (8, 'h'), (12, 'j')]);
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn without_case_a_following_capital_is_left_out_as_its_small_letter() {
-        // 小文字だけ打てば大文字も合う。後ろの「A」は札の「a」として使わない
+        // 小文字だけ打てば大文字も合う。後ろの「A」はラベルの「a」として使わない
         let targets = found("abA xx", "ab", 0);
         assert_eq!(shown(&targets), [(0, 's')]);
         // 大文字を混ぜれば区別するので、「aB」には合わない。続く「s」だけを外す
@@ -373,15 +373,15 @@ mod tests {
         assert_eq!(shown(&targets), [(0, 'a')]);
     }
 
-    /// 続く大文字が、それ自体も候補のとき（「aA」で「a」）。続く「A」は小文字の「a」として札から外し、
-    /// 行末で終わる候補にも札を配る（重なる 2 つの候補に s と d）
+    /// 続く大文字が、それ自体も候補のとき（「aA」で「a」）。続く「A」は小文字の「a」としてラベルから外し、
+    /// 行末で終わる候補にもラベルを配る（重なる 2 つの候補に s と d）
     #[test]
     fn a_following_capital_that_is_also_a_target_is_left_out_as_its_small_letter() {
         assert_eq!(shown(&found("aA", "a", 0)), [(0, 's'), (1, 'd')]);
     }
 
-    /// 1 文字の札で足りなければ、使える字の後ろ（m）を頭に回し、近い候補から 1 文字の札（m を除く 25 字）、
-    /// 残りに 2 文字の札
+    /// 1 文字のラベルで足りなければ、使える字の後ろ（m）を頭に回し、近い候補から 1 文字のラベル（m を除く 25 字）、
+    /// 残りに 2 文字のラベル
     #[test]
     fn two_letter_labels_are_mixed_in_when_one_letter_is_not_enough() {
         let text = "x ".repeat(LABELS.len() + 2);
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(written[25..], ["ma", "ms", "md"]);
     }
 
-    /// 頭に回す字は、全部に札が付く最も少ない数。続く文字（s）は頭にも 1 文字の札にも使わないが、2 文字目には使う
+    /// 頭に回す字は、全部にラベルが付く最も少ない数。続く文字（s）は頭にも 1 文字のラベルにも使わないが、2 文字目には使う
     #[test]
     fn as_few_heads_as_needed_and_none_continues_a_target() {
         // 「xs」の候補が 60 個。使える字は s を除く 25 字で、頭が 2 つ（n と m）なら 23 + 52 = 75 個
@@ -431,7 +431,7 @@ mod tests {
         let text = "x ".repeat(all + 2);
         let targets = found(&text, "x", 0);
         assert_eq!(targets.len(), all + 2);
-        // 遠い 2 つ（最後の 2 つ）に札がない
+        // 遠い 2 つ（最後の 2 つ）にラベルがない
         assert!(
             targets[..all]
                 .iter()
@@ -440,17 +440,17 @@ mod tests {
         assert!(targets[all..].iter().all(|target| target.label.is_none()));
     }
 
-    /// 2 文字の札が混ざるときも、前の札が今の配り方で使えれば同じ札のまま
+    /// 2 文字のラベルが混ざるときも、前のラベルが今の配り方で使えれば同じラベルのまま
     #[test]
     fn a_two_letter_label_is_kept_while_its_head_stays_a_head() {
-        // 「xa」「xb」が交互に 20 個ずつ。「x」なら 40 個で頭は m の 1 つ、「xb」なら 20 個で 1 文字の札だけ
+        // 「xa」「xb」が交互に 20 個ずつ。「x」なら 40 個で頭は m の 1 つ、「xb」なら 20 個で 1 文字のラベルだけ
         let text = StringText::new("xa xb ".repeat(20));
         let visible = everything(&text);
         let case = CaseSensitivity::Insensitive;
         let first = targets(&text, &visible, "x", case, 0, &[]);
         let second = targets(&text, &visible, "x ", case, 0, &first);
         assert_eq!(second, []);
-        // 頭のままなら 2 文字の札は残る（打った並びを変えずに、前の札から決め直す）
+        // 頭のままなら 2 文字のラベルは残る（打った並びを変えずに、前のラベルから決め直す）
         let again = targets(&text, &visible, "x", case, 0, &first);
         assert_eq!(again, first);
         let narrower = targets(&text, &visible, "xb", case, 0, &first);
@@ -459,7 +459,7 @@ mod tests {
                 .iter()
                 .all(|target| matches!(target.label, Some(Label::One(_))))
         );
-        // 1 文字の札だった候補は同じ札のまま
+        // 1 文字のラベルだった候補は同じラベルのまま
         for target in &narrower {
             let before = first
                 .iter()
@@ -494,7 +494,7 @@ mod tests {
             &second,
         );
         assert_eq!(shown(&third), [(4, 's')]);
-        // 消して戻っても、残っていた候補の札は同じ。ほかの候補には空いている札を近い順に
+        // 消して戻っても、残っていた候補のラベルは同じ。ほかの候補には空いているラベルを近い順に
         let back = targets(
             &text,
             &visible,
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn non_ascii_text_is_passed_over_and_cannot_be_typed() {
-        // 絵文字・日本語を飛ばして合わせる。後ろの文字が ASCII でなくても札は配る
+        // 絵文字・日本語を飛ばして合わせる。後ろの文字が ASCII でなくてもラベルは配る
         let text = "😀ab あab\u{301}";
         let targets = found(text, "ab", 0);
         assert_eq!(shown(&targets), [(4, 'a'), (10, 's')]);
@@ -650,7 +650,7 @@ mod tests {
     }
 
     /// 探す文字・テキスト（絵文字・結合文字・タブ・全角を混ぜる）・見えている所（頭と長さのバイト）・カーソルを適当に作る。
-    /// テキストと足す文字には札の字（s d）も混ぜて、札にしたい字が続く文字とぶつかるようにする
+    /// テキストと足す文字にはラベルの字（s d）も混ぜて、ラベルにしたい字が続く文字とぶつかるようにする
     fn case_strategy() -> impl Strategy<Value = (String, String, String, usize, usize, usize)> {
         (
             "[absdABSD😀\u{301}\t あ\n]{0,80}",
@@ -663,7 +663,7 @@ mod tests {
     }
 
     proptest! {
-        /// 札は重ならず、どの札も候補に続く文字（区別しないなら小文字にしたもの）と同じでない。候補は見えている所に
+        /// ラベルは重ならず、どのラベルも候補に続く文字（区別しないなら小文字にしたもの）と同じでない。候補は見えている所に
         /// 収まる、打った並びに合う文字の境界の所。見えている所の中の合う所は全部候補にする
         #[test]
         fn labels_are_unique_and_never_continue_a_target(
@@ -695,20 +695,20 @@ mod tests {
                     Label::One(_) => None,
                 })
                 .collect();
-            // 1 文字の札も頭も続く文字でなく、頭は 1 文字の札と重ならない（打った字がどれか必ず決まる）
+            // 1 文字のラベルも頭も続く文字でなく、頭は 1 文字のラベルと重ならない（打った字がどれか必ず決まる）
             for label in singles.iter().chain(&heads) {
                 prop_assert!(!continuing.contains(label), "{:?} は続く文字", label);
                 prop_assert!(LABELS.contains(*label));
             }
             for head in &heads {
-                prop_assert!(!singles.contains(head), "{:?} は 1 文字の札で頭", head);
+                prop_assert!(!singles.contains(head), "{:?} は 1 文字のラベルで頭", head);
             }
             let usable = LABELS.chars().filter(|label| !continuing.contains(label)).count();
             if heads.is_empty() {
-                // 1 文字の札で足りるなら 2 文字の札は使わない
+                // 1 文字のラベルで足りるなら 2 文字のラベルは使わない
                 prop_assert!(targets.len() > usable || targets.iter().all(|target| target.label.is_some()));
             } else {
-                // 2 文字の札を使うのは 1 文字の札で足りないときだけで、頭に回す字は最も少ない
+                // 2 文字のラベルを使うのは 1 文字のラベルで足りないときだけで、頭に回す字は最も少ない
                 prop_assert!(targets.len() > usable);
                 let mut distinct = heads.clone();
                 distinct.sort_unstable();
@@ -716,7 +716,7 @@ mod tests {
                 let fewer = distinct.len() - 1;
                 prop_assert!(usable - fewer + fewer * LABELS.len() < targets.len());
             }
-            // 札のない候補があるのは、使える字を全部頭に回しても足りないときだけ
+            // ラベルのない候補があるのは、使える字を全部頭に回しても足りないときだけ
             if targets.iter().any(|target| target.label.is_none()) {
                 prop_assert!(targets.len() > usable * LABELS.len());
             }
@@ -747,8 +747,8 @@ mod tests {
             prop_assert_eq!(starts, expected);
         }
 
-        /// 配る札は、使える字のどの組み合わせ・候補の数でも: 重ならず、接頭辞にならない（1 文字の札と頭が違う）。
-        /// 1 文字の札と頭は使える字だけ。足りる限り数は候補以上で、頭に回す字は最も少ない
+        /// 配るラベルは、使える字のどの組み合わせ・候補の数でも: 重ならず、接頭辞にならない（1 文字のラベルと頭が違う）。
+        /// 1 文字のラベルと頭は使える字だけ。足りる限り数は候補以上で、頭に回す字は最も少ない
         #[test]
         fn the_pool_is_prefix_free_and_uses_as_few_heads_as_needed(
             unusable in proptest::collection::vec(proptest::sample::select(LABELS.chars().collect::<Vec<_>>()), 0..26),
@@ -784,8 +784,8 @@ mod tests {
             }
         }
 
-        /// 文字を足しても消しても、1 文字の札だけのあいだは、前に札があった候補は、その札が続く文字にならない限り
-        /// 同じ札のまま
+        /// 文字を足しても消しても、1 文字のラベルだけのあいだは、前にラベルがあった候補は、そのラベルが続く文字にならない限り
+        /// 同じラベルのまま
         #[test]
         fn labels_stay_while_typing(
             (text, typed, more, cursor, _, _) in case_strategy()

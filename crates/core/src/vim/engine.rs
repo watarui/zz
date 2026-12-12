@@ -32,7 +32,7 @@
 //! | `engine/macros.rs` | マクロ（`q` で記録、`@` で再生） |
 //! | `engine/placed_cursors.rs` | 置いたカーソル（`Q` `gQ` `Ctrl-L` `]C` `[C`）と、主のカーソルの変更をそれぞれで繰り返す（cascade） |
 //! | `engine/marks.rs` | 印（`m` `'` `` ` `` `:marks`）と、ジャンプリスト（`Ctrl-O` `Ctrl-I`）。飛ぶ前の位置を覚える所 |
-//! | `engine/label_jump.rs` | ラベルジャンプ（`gs`）の途中のキー（文字を足す・札で跳ぶ・やめる） |
+//! | `engine/label_jump.rs` | ラベルジャンプ（`gs`）の途中のキー（文字を足す・ラベルで跳ぶ・やめる） |
 //! | `engine/search.rs` | 検索（`/` `?` の確定、`n` `N` `*` `#`） |
 //! | `engine/command_line.rs` | コマンドライン（`/` `?` `:`）を開く・入力・確定・取り消し |
 //! | `engine/execute.rs` | Ex コマンドの実行（解析は [`super::ex`]） |
@@ -411,7 +411,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
             }
             (Mode::Normal | Mode::Visual(_), _) => unaliased(input, false),
         };
-        // ラベルジャンプの途中は、表を引かずに打った文字・札として受ける（`.` も繰り返しにしない）
+        // ラベルジャンプの途中は、表を引かずに打った文字・ラベルとして受ける（`.` も繰り返しにしない）
         if self.vim.label_jump.is_some() {
             return self.label_jump_key(input);
         }

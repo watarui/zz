@@ -1,7 +1,7 @@
-//! Markdown のプレビューのラベルジャンプ（`gs`）: 札を打つと、その所が画面の上の端に来る。Vim を使わない設定でも
+//! Markdown のプレビューのラベルジャンプ（`gs`）: ラベルを打つと、その所が画面の上の端に来る。Vim を使わない設定でも
 //! 同じキーで使え、設定 `vim.label_jump` を切ると使えない。
 //!
-//! 札の決め方とキーの受け方は `zz_core::app::preview::jump` のテスト。
+//! ラベルの決め方とキーの受け方は `zz_core::app::preview::jump` のテスト。
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -51,7 +51,7 @@ fn read_pane<R>(
     })
 }
 
-/// 描いている札と、その枠
+/// 描いているラベルと、その枠
 fn labels(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
@@ -106,7 +106,7 @@ fn a_label_scrolls_its_place_to_the_top(cx: &mut TestAppContext) {
     assert!(top.abs() < 1., "跳んだ段落が上の端にない: {top}");
 }
 
-/// 見えていない所の一致には札を付けない（跳ぶ途中に入ったときに見えていた所だけを探す）
+/// 見えていない所の一致にはラベルを付けない（跳ぶ途中に入ったときに見えていた所だけを探す）
 #[gpui_kit::test]
 fn matches_off_the_screen_get_no_label(cx: &mut TestAppContext) {
     let (view, cx) = preview(cx, &notes(200, 150), true);
@@ -116,7 +116,7 @@ fn matches_off_the_screen_get_no_label(cx: &mut TestAppContext) {
     assert!(shown.contains("Pattern not found: Z"), "{shown}");
 }
 
-/// 札は上の一致から配る（テキストの `gs` と同じ字の順）
+/// ラベルは上の一致から配る（テキストの `gs` と同じ字の順）
 #[gpui_kit::test]
 fn labels_go_from_the_top(cx: &mut TestAppContext) {
     let (view, cx) = preview(cx, &notes(200, 200), true);
@@ -169,7 +169,7 @@ fn gs_does_nothing_when_label_jump_is_off(cx: &mut TestAppContext) {
     assert!(!jumping(&view, cx));
 }
 
-/// 跳ぶ途中に入ったあとでスクロールしたら、次のキーでやめて知らせる（新しく見えた所には札がない）
+/// 跳ぶ途中に入ったあとでスクロールしたら、次のキーでやめて知らせる（新しく見えた所にはラベルがない）
 #[gpui_kit::test]
 fn scrolling_while_jumping_stops_at_the_next_key(cx: &mut TestAppContext) {
     let (view, cx) = preview(cx, &notes(200, 8), true);

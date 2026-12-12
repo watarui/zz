@@ -72,7 +72,7 @@ impl Query {
 pub enum Section {
     /// 最近使ったコマンド（入力が空なら右に薄く `recently used`）
     RecentCommands,
-    /// 開いているタブ（`open` の札）
+    /// 開いているタブ（`open` のラベル）
     OpenTabs,
     /// 最近開いたファイル（開いていないもの）
     RecentFiles,

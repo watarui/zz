@@ -1,4 +1,4 @@
-//! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）と、ラベルジャンプの札の色。
+//! Vim のモード表示（ステータスバーの左下）と、キーガイドの案内（右下）と、ラベルジャンプのラベルの色。
 //!
 //! モード表示の地の色はモードごとに別々に、次の順で最初に見つかったものを使う:
 //! 1. 設定（`config.toml` の `[vim]` の `normal_color` など）
@@ -10,7 +10,7 @@
 //! `status_bar.key_guide.background`、組み込みの色（[`KEY_GUIDE_DARK`] / [`KEY_GUIDE_LIGHT`]）の順。モードの色と
 //! 見分けられるように、同梱の色はモードの色と同じ明るさの、色味の薄い灰色にした。
 //!
-//! ラベルジャンプの札（本文の上に重ねる 1 文字か 2 文字）は、テーマファイルの `label_jump.label.background`、組み込みの色
+//! ラベルジャンプのラベル（本文の上に重ねる 1 文字か 2 文字）は、テーマファイルの `label_jump.label.background`、組み込みの色
 //! （[`LABEL_DARK`] / [`LABEL_LIGHT`]）の順。カーソル（明るい灰色や青）とも、検索の印（薄い黄色）とも見分けられるよう、
 //! 濃い桃色にした。同梱のテーマは、どれもそのテーマの色から、カーソル・検索の印・選択と見分けられる色を書いている。
 //!
@@ -128,13 +128,13 @@ pub const KEY_GUIDE_DARK: Color = Color::rgb(0xc3, 0xbf, 0xb7);
 /// テーマファイルに書かれていないときの、キーガイドの案内の地の色（明るい配色）。同梱の zz Light と同じ
 pub const KEY_GUIDE_LIGHT: Color = Color::rgb(0xb6, 0xb2, 0xab);
 
-/// テーマファイルに書かれていないときの、ラベルジャンプの札の地の色（暗い配色）。同梱の zz Dark と同じ
+/// テーマファイルに書かれていないときの、ラベルジャンプのラベルの地の色（暗い配色）。同梱の zz Dark と同じ
 pub const LABEL_DARK: Color = Color::rgb(0xf8, 0x5d, 0xa5);
 
-/// テーマファイルに書かれていないときの、ラベルジャンプの札の地の色（明るい配色）。同梱の zz Light と同じ
+/// テーマファイルに書かれていないときの、ラベルジャンプのラベルの地の色（明るい配色）。同梱の zz Light と同じ
 pub const LABEL_LIGHT: Color = Color::rgb(0xc6, 0x2b, 0x7a);
 
-/// モード表示・キーガイドの案内・札を描く色の組
+/// モード表示・キーガイドの案内・ラベルを描く色の組
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Badge {
     pub background: Color,
@@ -161,7 +161,7 @@ impl Badge {
 /// 文字の色の候補にするテーマの色
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextColors {
-    /// 下の地の色（モード表示とキーガイドの案内はステータスバー、札は本文。淡い地の上にこの色で書くと、
+    /// 下の地の色（モード表示とキーガイドの案内はステータスバー、ラベルは本文。淡い地の上にこの色で書くと、
     /// 文字を切り抜いたように見える）
     pub surface: Color,
     /// 文字色
@@ -171,7 +171,7 @@ pub struct TextColors {
 /// 文字が読めると見なすコントラスト比（WCAG の AA。小さい文字で 4.5:1）
 pub const MIN_CONTRAST: f64 = 4.5;
 
-/// 小さい面（チップの地・札の地）が、下の地から見分けられると見なすコントラスト比（WCAG の、字でないものの 3:1）。
+/// 小さい面（チップの地・ラベルの地）が、下の地から見分けられると見なすコントラスト比（WCAG の、字でないものの 3:1）。
 ///
 /// 広い面（タブバーの地・問いの重ね）には使わない（隣り合う広い面は、明るさが少し違えば境目が分かるので、
 /// 比でなく明るさの差で見る。`crate::theme` の `tab_bar_color`・`overlay_color` を参照）
@@ -360,7 +360,7 @@ mod tests {
         }
     }
 
-    /// 札の組み込みの色は、zz Dark / zz Light の本文の上でテーマの色の文字が読め、カーソル（灰色や黒）と
+    /// ラベルの組み込みの色は、zz Dark / zz Light の本文の上でテーマの色の文字が読め、カーソル（灰色や黒）と
     /// 見分けられるはっきりした色（赤・緑・青の差が大きい）
     #[test]
     fn built_in_label_colors_are_vivid_and_readable_on_the_text() {

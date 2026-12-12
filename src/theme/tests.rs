@@ -152,7 +152,7 @@ fn bundled_themes_color_the_key_guide_hint() {
     assert_eq!(color_of("zz Light"), Some(mode_colors::KEY_GUIDE_LIGHT));
 }
 
-/// 同梱のテーマはどれも、札の色を書いている。zz Dark / zz Light の色は組み込みの色と同じ
+/// 同梱のテーマはどれも、ラベルの色を書いている。zz Dark / zz Light の色は組み込みの色と同じ
 #[test]
 fn bundled_themes_color_the_labels() {
     let mut themes = Vec::new();
@@ -246,7 +246,7 @@ fn reads_mode_colors_and_skips_ones_it_cannot_read() {
     );
     assert_eq!((dark.visual, dark.visual_line), (None, None));
     assert_eq!((dark.visual_block, dark.command), (None, None));
-    // 読めないキーガイドの案内と札の色は、書かれていないのと同じ
+    // 読めないキーガイドの案内とラベルの色は、書かれていないのと同じ
     assert_eq!(themes[1].1, Extras::default());
     assert_eq!(themes[2].1, Extras::default());
     assert_eq!(read_extras("{ not json"), []);
@@ -376,7 +376,7 @@ fn key_guide(cx: &mut gpui_kit::VisualTestContext) -> Badge {
     cx.update(|_, cx| key_guide_badge(cx)).unwrap()
 }
 
-/// 今当てている配色の、ラベルジャンプの札の色
+/// 今当てている配色の、ラベルジャンプのラベルの色
 fn label(cx: &mut gpui_kit::VisualTestContext) -> Badge {
     cx.update(|_, cx| label_badge(cx)).unwrap()
 }
@@ -432,7 +432,7 @@ fn mode_badges_come_from_config_then_theme(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(key_guide(cx).background, hex("#bcbfc7"));
 }
 
-/// テーマファイルに書いた札の色を使う。文字は本文の地の色と文字色のうち、読めるほう
+/// テーマファイルに書いたラベルの色を使う。文字は本文の地の色と文字色のうち、読めるほう
 #[gpui_kit::test]
 fn the_label_color_comes_from_the_theme_file(cx: &mut gpui_kit::TestAppContext) {
     let cx = bundled_only(cx);
@@ -524,7 +524,7 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         if badge.text != surface && badge.text != foreground {
             black_or_white.push(name.to_string());
         }
-        // 札は本文の上に描くので、文字の候補は本文の地の色と文字色。書いていないテーマは組み込みの色
+        // ラベルは本文の上に描くので、文字の候補は本文の地の色と文字色。書いていないテーマは組み込みの色
         let (dark, background) = cx.update(|_, cx| {
             let theme = Theme::global(cx);
             (theme.mode.is_dark(), to_color(theme.background))
@@ -545,7 +545,7 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         );
         assert!(
             badge.background.contrast_ratio(background) >= mode_colors::MIN_SURFACE_CONTRAST,
-            "{name}: 札の地が {} で本文に溶ける",
+            "{name}: ラベルの地が {} で本文に溶ける",
             badge.background
         );
         assert!(
@@ -555,7 +555,7 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
         if badge.text != background && badge.text != foreground {
             labels_in_black_or_white.push(name.to_string());
         }
-        // 札の地は、カーソル・検索の印・選択のどれともはっきり違う
+        // ラベルの地は、カーソル・検索の印・選択のどれともはっきり違う
         let others = cx.update(|_, cx| {
             let theme = Theme::global(cx);
             [theme.caret, theme.warning, theme.selection].map(to_color)
@@ -568,7 +568,7 @@ fn every_bundled_theme_draws_readable_mode_badges(cx: &mut gpui_kit::TestAppCont
     // 離したあとの地が、テーマの 2 色（ステータスバーの地・文字色）のどちらからも 4.5 に届かないテーマだけ、
     // 白か黒で書く（One Light は、淡い地を離して中くらいの明るさになったので、ここに入る）
     assert_eq!(black_or_white, ["Ayu Light", "One Light", "Tokyo Day"]);
-    // 札の地が本文の地とも文字色とも近い明るさのテーマだけ、白か黒で書く
+    // ラベルの地が本文の地とも文字色とも近い明るさのテーマだけ、白か黒で書く
     assert_eq!(
         labels_in_black_or_white,
         ["Tokyo Moon", "Tokyo Storm", "Ayu Light", "Tokyo Day"]
@@ -822,7 +822,7 @@ fn themes_in_the_folder_win_over_bundled_ones(cx: &mut gpui_kit::TestAppContext)
         hex("#405060").separated_from(bar, mode_colors::MIN_SURFACE_CONTRAST)
     );
     assert_eq!(badges.normal.background, mode_colors::BUILT_IN_DARK.normal);
-    // キーガイドの案内と札の色も、書いていなければ組み込みの色
+    // キーガイドの案内とラベルの色も、書いていなければ組み込みの色
     assert_eq!(key_guide(cx).background, mode_colors::KEY_GUIDE_DARK);
     assert_eq!(label(cx).background, mode_colors::LABEL_DARK);
     let columns = cx.update(|_, cx| {

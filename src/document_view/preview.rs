@@ -20,7 +20,7 @@
 //!   位置へ送るのは届いてから。届く前に閉じた・テキストが [`MAX_COUNTED_BYTES`] を超えて数えないときは、対応が
 //!   分からないのでカーソルを動かさない
 //! - 検索: いつもの検索バー（`/`・`n` `N`・Cmd-F / Ctrl-F）で、描いた文字を探す（[`find_bar`]）
-//! - ラベルジャンプ（`gs`）: 見えている描いた文字に札を出し、札を打つとその所を画面の上の端へ送る（[`jump`]）
+//! - ラベルジャンプ（`gs`）: 見えている描いた文字にラベルを出し、ラベルを打つとその所を画面の上の端へ送る（[`jump`]）
 
 mod find_bar;
 mod jump;
@@ -160,7 +160,7 @@ impl PreviewPane {
         cursor: (usize, Pixels),
         cx: &mut Context<Self>,
     ) -> Self {
-        // 描いた文字の所を覚えさせる（ラベルジャンプ `gs` が、見えている文字と札の所を求める）
+        // 描いた文字の所を覚えさせる（ラベルジャンプ `gs` が、見えている文字とラベルの所を求める）
         let state = cx.new(|cx| TextViewState::markdown(&text, cx).hit_testable(true));
         let blocks = Self::count_blocks(text, cx);
         let (line, y) = cursor;
@@ -328,7 +328,7 @@ impl PreviewPane {
         self.blocks = Self::count_blocks(text, cx);
         self.anchor = Anchor::Unknown;
         self.matches.forget_found();
-        // 描いた文字が変わるので、跳ぶ途中はやめる（札の所が古くなる）
+        // 描いた文字が変わるので、跳ぶ途中はやめる（ラベルの所が古くなる）
         self.jump = None;
     }
 

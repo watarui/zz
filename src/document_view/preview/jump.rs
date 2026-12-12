@@ -1,15 +1,15 @@
-//! プレビューのラベルジャンプ（`gs`）: 見えている描いた文字を集め、キーを Core（[`PreviewJump`]）に渡し、一致と札を
+//! プレビューのラベルジャンプ（`gs`）: 見えている描いた文字を集め、キーを Core（[`PreviewJump`]）に渡し、一致とラベルを
 //! プレビューに重ねて描き、跳んだらその所を画面の上の端へ送る。
 //!
 //! - 見えている所: `gs` を打ったときに、見えている所の上と下の端の位置（`TextViewState::source_offset_for_point`）から
 //!   Markdown の元の文字の範囲を決め、その中の 1 文字ずつ、描いた文字の位置（`RenderedText::range_for_source`）と、
 //!   描いた所（`TextViewState::bounds_for_source_offset`）を求める。描いた所が見えている所に収まる文字だけを、
 //!   探す相手にする（上流は描いた文字の位置から元の文字の位置へ戻す API を持たないので、元の文字の側から対応を作る）
-//! - 描く: 一致を検索の印と同じ色（テーマの `warning` を薄くしたもの）で塗り、札を一致のすぐ後ろに、テキストの `gs` と
-//!   同じ札の色の地で重ねる
+//! - 描く: 一致を検索の印と同じ色（テーマの `warning` を薄くしたもの）で塗り、ラベルを一致のすぐ後ろに、テキストの `gs` と
+//!   同じラベルの色の地で重ねる
 //! - 跳ぶ: 一致の頭の描いた所が見えている所の上の端に来るまで、一覧をスクロールする
 //! - やめる: 跳ぶ途中に入ったあとで見えている所が動いた（ホイール）か、描いた文字が変わったら、次のキーでやめて知らせる
-//!   （テキストの `gs` と同じ。新しく見えた所には札がない）
+//!   （テキストの `gs` と同じ。新しく見えた所にはラベルがない）
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -31,7 +31,7 @@ use super::super::cursor::shape;
 use super::super::match_marks::FOUND_ALPHA;
 use super::PreviewPane;
 
-/// 札の角の丸み（テキストの `gs` と同じ）
+/// ラベルの角の丸み（テキストの `gs` と同じ）
 const LABEL_RADIUS: Pixels = px(2.);
 
 /// 跳ぶ途中
@@ -141,7 +141,7 @@ impl PreviewPane {
         log::debug!("preview.label_jumped at={at} by={}", f32::from(distance));
     }
 
-    /// 跳ぶ途中なら、一致と札をプレビューに重ねて描く
+    /// 跳ぶ途中なら、一致とラベルをプレビューに重ねて描く
     pub(super) fn render_jump(&self, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let jumping = self.jump.as_ref()?;
         let shown = jumping.jump.shown();
@@ -200,7 +200,7 @@ impl PreviewPane {
         )
     }
 
-    /// 描く札と、その枠（ウインドウの座標。テスト用）。描いたあとに読むこと
+    /// 描くラベルと、その枠（ウインドウの座標。テスト用）。描いたあとに読むこと
     #[cfg(test)]
     pub(in super::super) fn jump_labels(
         &self,
@@ -232,10 +232,10 @@ impl PreviewPane {
     }
 }
 
-/// 一致の枠と、札の枠と字（ウインドウの座標）。描いた所が分からない候補は除く
+/// 一致の枠と、ラベルの枠と字（ウインドウの座標）。描いた所が分からない候補は除く
 type Place = (Bounds<Pixels>, Option<(Bounds<Pixels>, ShapedLine)>);
 
-/// 候補ごとの、一致の枠と札の枠（札は一致のすぐ後ろ。札の字の幅）
+/// 候補ごとの、一致の枠とラベルの枠（ラベルは一致のすぐ後ろ。ラベルの字の幅）
 fn places(
     state: &Entity<TextViewState>,
     spots: &BTreeMap<usize, usize>,

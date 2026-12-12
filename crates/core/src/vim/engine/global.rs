@@ -1,7 +1,7 @@
 //! `:g/pattern/コマンド`（`d` のほか）。`:g/x/d` だけは行をまとめて消す（`lines.rs`）
 //!
 //! Vim と同じく、先に一致した行に印を付け、印の残っている行ごとに、カーソルをその行の頭に置いてコマンドを動かす。
-//! コマンドが行を足したり消したりしても、印の付いた行を見失わないよう、写したテキストで行に名札を付けて追う
+//! コマンドが行を足したり消したりしても、印の付いた行を見失わないよう、写したテキストで行にタグを付けて追う
 //! （[`Replay::track_lines`]）。`norm` は Shell がエディタでキーを押すので、一致した行をまとめて渡す。
 
 use std::ops::Range;
@@ -78,7 +78,7 @@ impl<T: TextSource + ?Sized> Step<'_, '_, T> {
         self.vim.macro_depth += 1;
         let mut replay = Replay::new(self);
         let mut out = Vec::new();
-        // 名札は始めたときの行番号。印の行を前から順に尋ねる
+        // タグは始めたときの行番号。印の行を前から順に尋ねる
         replay.track_lines();
         for &tag in marked {
             let Some(line) = replay.line_of_tag(tag) else {

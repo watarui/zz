@@ -199,7 +199,7 @@ pub(crate) fn editor_background(cx: &App) -> Hsla {
 /// 高いほうへ寄せるだけなので、色相は残り、列どうしも見分けられる）。すでに満たしていればその色のまま
 /// （`zz_core::config::Color::separated_from`）。
 ///
-/// 半透明の色は、地に重ねた色で考える（`crate::theme` の札の色と同じ考え方）。
+/// 半透明の色は、地に重ねた色で考える（`crate::theme` のラベルの色と同じ考え方）。
 /// 読む字の色（列の色・レコードの形に合わない所の色）に当てる
 fn readable(color: Hsla, background: Hsla) -> Hsla {
     let separated = crate::theme::to_color(background.blend(color))

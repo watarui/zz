@@ -1,10 +1,10 @@
-//! ラベルジャンプ（`gs`）を、本物のエディタコンポーネントで: 札の数と位置が候補と合う・折り返した段の候補にも出る・
+//! ラベルジャンプ（`gs`）を、本物のエディタコンポーネントで: ラベルの数と位置が候補と合う・折り返した段の候補にも出る・
 //! 見えている所だけを探す・見えている所が変わったら次のキーでやめる・跳んだあと・やめたあと・Insert モードで
-//! 札が残らない・選択の動かないテキストの変更と検索バーを開いたときにやめる・表表示と Vim を使わない設定では
+//! ラベルが残らない・選択の動かないテキストの変更と検索バーを開いたときにやめる・表表示と Vim を使わない設定では
 //! 出ない・設定で切れて、読み直しで効く。タブを替えて戻ったときは、ウインドウのテスト（`workspace` の
 //! `tabs_tests`）が見る。
 //!
-//! 候補と札の決まり・跳ぶ途中のキーの受け方は `zz-core` のテスト（`vim/label_jump.rs` と `vim/tests/label_jump.rs`）が
+//! 候補とラベルの決まり・跳ぶ途中のキーの受け方は `zz-core` のテスト（`vim/label_jump.rs` と `vim/tests/label_jump.rs`）が
 //! 見る。ここでは画面とのつなぎ込み（見えている文字を渡すこと・描く所・設定）を見る。
 
 use std::time::Duration;
@@ -26,7 +26,7 @@ use crate::actions::OpenFind;
 
 const TEXT: &str = "foo bar\nbaz bar\n";
 
-/// 描き直してから、描く札とその枠
+/// 描き直してから、描くラベルとその枠
 fn places(
     view: &Entity<DocumentView>,
     cx: &mut VisualTestContext,
@@ -37,7 +37,7 @@ fn places(
     })
 }
 
-/// 今の候補（頭のオフセットと、あと打つ札。札がなければ `-`）
+/// 今の候補（頭のオフセットと、あと打つラベル。ラベルがなければ `-`）
 fn targets(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
     view.read_with(cx, |view, _| {
         view.vim
@@ -54,7 +54,7 @@ fn targets(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> Vec<(usiz
     })
 }
 
-/// 候補を、頭のオフセットと札で書く（期待する値）
+/// 候補を、頭のオフセットとラベルで書く（期待する値）
 fn expected(labels: &[(usize, &str)]) -> Vec<(usize, String)> {
     labels
         .iter()
@@ -98,7 +98,7 @@ fn guide_lists_s(view: &Entity<DocumentView>, cx: &mut VisualTestContext) -> boo
     listed
 }
 
-/// 札は候補ごとに 1 つ、一致のすぐ後ろの文字の上に出る。打った文字はステータスバーに出る。跳んだら札は消える
+/// ラベルは候補ごとに 1 つ、一致のすぐ後ろの文字の上に出る。打った文字はステータスバーに出る。跳んだらラベルは消える
 #[gpui_kit::test]
 fn labels_sit_on_the_character_after_each_match(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
@@ -119,11 +119,11 @@ fn labels_sit_on_the_character_after_each_match(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "");
 }
 
-/// 候補が多いと、遠い候補には 2 文字の札が出て、一致のすぐ後ろの 2 文字ぶんに重なる（行末なら改行の上と、その右の
+/// 候補が多いと、遠い候補には 2 文字のラベルが出て、一致のすぐ後ろの 2 文字ぶんに重なる（行末なら改行の上と、その右の
 /// 半角ぶん）。頭を打つと、その頭の候補だけに 2 文字目が出て、2 文字目で跳ぶ
 #[gpui_kit::test]
 fn two_letter_labels_are_drawn_narrowed_and_jumped_to(cx: &mut TestAppContext) {
-    // 「x」が 30 個（0 から 2 バイトおき。最後は行末）。遠い 5 個（50 から）に m で始まる札
+    // 「x」が 30 個（0 から 2 バイトおき。最後は行末）。遠い 5 個（50 から）に m で始まるラベル
     let content = format!("{}x\nend\n", "x ".repeat(29));
     let (view, cx) = open(cx, "a.txt", &content, |_| {});
     keys(cx, "gsx");
@@ -139,7 +139,7 @@ fn two_letter_labels_are_drawn_narrowed_and_jumped_to(cx: &mut TestAppContext) {
     for ((start, label), (shown_label, bounds)) in found.iter().zip(&shown) {
         assert_eq!(label, shown_label);
         assert_eq!(bounds.origin, origin_of(&view, start + 1, cx), "{label}");
-        // 2 文字の札は 1 文字の札の 2 倍の幅（半角の 2 文字ぶん）
+        // 2 文字のラベルは 1 文字のラベルの 2 倍の幅（半角の 2 文字ぶん）
         let cells = if label.len() == 2 { 2. } else { 1. };
         assert!(
             (bounds.size.width - one.size.width * cells).abs() < gpui_kit::px(0.5),
@@ -166,7 +166,7 @@ fn two_letter_labels_are_drawn_narrowed_and_jumped_to(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "");
 }
 
-/// 札は、札の色（配色で決まる。カーソルの色とは違う）で枠いっぱいに塗る
+/// ラベルは、ラベルの色（配色で決まる。カーソルの色とは違う）で枠いっぱいに塗る
 #[gpui_kit::test]
 fn labels_are_painted_in_their_own_color(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
@@ -225,8 +225,8 @@ fn offset_at(
     })
 }
 
-/// 折り返した行は、続きの段の候補にも札が出て、そこへ跳べる。札は続きの段の、「zq」のすぐ後ろの文字の上に出る
-/// （札の真ん中の位置から文字を引いて確かめる）
+/// 折り返した行は、続きの段の候補にもラベルが出て、そこへ跳べる。ラベルは続きの段の、「zq」のすぐ後ろの文字の上に出る
+/// （ラベルの真ん中の位置から文字を引いて確かめる）
 #[gpui_kit::test]
 fn targets_on_wrapped_rows_get_labels(cx: &mut TestAppContext) {
     let content = format!("{}zq{}\nend\n", "x ".repeat(150), " x".repeat(50));
@@ -234,15 +234,15 @@ fn targets_on_wrapped_rows_get_labels(cx: &mut TestAppContext) {
     assert_eq!(&content[at..at + 2], "zq");
     let (view, cx) = open(cx, "a.txt", &content, |_| {});
     keys(cx, "gszq");
-    // 候補は 1 つ。続く文字は空白なので、札は最初の字
+    // 候補は 1 つ。続く文字は空白なので、ラベルは最初の字
     assert_eq!(targets(&view, cx), expected(&[(at, "a")]));
     let shown = places(&view, cx);
     assert_eq!(shown.len(), 1);
     let (label, bounds) = &shown[0];
     assert_eq!(label, "a");
-    // 札の下は「zq」のすぐ後ろの空白
+    // ラベルの下は「zq」のすぐ後ろの空白
     assert_eq!(offset_at(&view, bounds.center(), cx), Some(at + 2));
-    // 札は 1 段目より下（続きの段）。1 段目の同じ横の位置の文字は、「zq」より前
+    // ラベルは 1 段目より下（続きの段）。1 段目の同じ横の位置の文字は、「zq」より前
     let first_row = gpui_kit::point(
         bounds.center().x,
         origin_of(&view, 0, cx).y + bounds.size.height / 2.,
@@ -278,7 +278,7 @@ fn only_what_is_visible_gets_targets(cx: &mut TestAppContext) {
 }
 
 /// 折り返した長い行の途中だけが見えているときは、見えている段の一致だけ（上に隠れた段・下に隠れた段の一致に
-/// 札を配らない）
+/// ラベルを配らない）
 #[gpui_kit::test]
 fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext) {
     let content = "ab ".repeat(30_000);
@@ -302,7 +302,7 @@ fn a_long_wrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppContext
         "上に隠れた段の一致はない"
     );
     assert!(found.len() < 30_000, "下に隠れた段の一致はない");
-    // 札は見えている段の候補に、近い順に配る（1 文字の札で足りなければ 2 文字の札を混ぜる。続く「b」でない 25 字を
+    // ラベルは見えている段の候補に、近い順に配る（1 文字のラベルで足りなければ 2 文字のラベルを混ぜる。続く「b」でない 25 字を
     // 全部頭に回しても足りなければ、遠い候補には付かない）
     let labelled = found.iter().filter(|(_, label)| label != "-").count();
     assert_eq!(labelled, found.len().min(25 * 26));
@@ -365,7 +365,7 @@ fn a_long_unwrapped_line_is_searched_only_where_it_is_seen(cx: &mut TestAppConte
 }
 
 /// 跳ぶ途中に見えている所が変わったら（ここではホイールの代わりに、Vim を通さずにスクロールする）、次のキーは
-/// 札でも効かず、やめて知らせる
+/// ラベルでも効かず、やめて知らせる
 #[gpui_kit::test]
 fn scrolling_while_jumping_stops_at_the_next_key(cx: &mut TestAppContext) {
     let content = "ab\n".repeat(300);
@@ -390,7 +390,7 @@ fn scrolling_while_jumping_stops_at_the_next_key(cx: &mut TestAppContext) {
     );
 }
 
-/// 検索バーを開いたら、跳ぶ途中をやめる（閉じて戻ったときに札が残ったまま、次の 1 打で跳ばないように）
+/// 検索バーを開いたら、跳ぶ途中をやめる（閉じて戻ったときにラベルが残ったまま、次の 1 打で跳ばないように）
 #[gpui_kit::test]
 fn opening_the_find_bar_stops_the_jump(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
@@ -402,7 +402,7 @@ fn opening_the_find_bar_stops_the_jump(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "");
 }
 
-/// やめたあと・跳んだあと・Insert モードに入ったあとは、札が残らない
+/// やめたあと・跳んだあと・Insert モードに入ったあとは、ラベルが残らない
 #[gpui_kit::test]
 fn no_label_is_left_after_stopping_jumping_or_inserting(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});
@@ -421,7 +421,7 @@ fn no_label_is_left_after_stopping_jumping_or_inserting(cx: &mut TestAppContext)
 }
 
 /// 選択の動かないテキストの変更（カーソルより後ろだけが変わる。ここではウインドウからの書き換え）でも、跳ぶ途中を
-/// やめる。古い候補の所（字の途中のことも）に札を残さない。次のキーはふつうのキー
+/// やめる。古い候補の所（字の途中のことも）にラベルを残さない。次のキーはふつうのキー
 #[gpui_kit::test]
 fn a_text_change_that_keeps_the_selection_stops_the_jump(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "a.txt", TEXT, |_| {});

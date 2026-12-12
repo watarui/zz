@@ -1,8 +1,8 @@
-//! ラベルジャンプ（`gs`）の状態機械: 札で跳ぶ・やめる・Backspace・Enter・Visual・数・ジャンプリスト・マクロ・
+//! ラベルジャンプ（`gs`）の状態機械: ラベルで跳ぶ・やめる・Backspace・Enter・Visual・数・ジャンプリスト・マクロ・
 //! 見えている所が分からないとき・途中で変わったとき・設定で切ったとき。
 //!
 //! Neovim の `gs` は数の秒だけ待つキーで、この跳ぶ動きは Neovim の本体にないので、Neovim とは比べない。
-//! 候補と札の決まりそのものは `vim/label_jump.rs` の単体テストと proptest が見る。
+//! 候補とラベルの決まりそのものは `vim/label_jump.rs` の単体テストと proptest が見る。
 #![expect(
     clippy::single_range_in_vec_init,
     reason = "見えている所（範囲の並び）が 1 つだけの例を書く"
@@ -30,7 +30,7 @@ fn show_everything(harness: &mut Harness) {
     harness.viewport.visible_text = Some(vec![0..harness.text.len()]);
 }
 
-/// 今の候補を「頭のオフセットと札」で並べる（札がなければ `-`。2 文字の札は `+`: 1 文字の札だけの例に使う）
+/// 今の候補を「頭のオフセットとラベル」で並べる（ラベルがなければ `-`。2 文字のラベルは `+`: 1 文字のラベルだけの例に使う）
 fn labels(harness: &Harness) -> Vec<(usize, char)> {
     harness
         .vim
@@ -47,7 +47,7 @@ fn labels(harness: &Harness) -> Vec<(usize, char)> {
         .collect()
 }
 
-/// 今の候補を「頭のオフセットと、あと打つ札を書いた字」で並べる（札がなければ空）
+/// 今の候補を「頭のオフセットと、あと打つラベルを書いた字」で並べる（ラベルがなければ空）
 fn written(harness: &Harness) -> Vec<(usize, String)> {
     harness
         .vim
@@ -62,13 +62,13 @@ fn written(harness: &Harness) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// 「x」の候補が 30 個（0 から 2 バイトおき）。続く空白は札でないので使える字は 26 で、近い 25 個に m を除く
-/// 1 文字の札、遠い 5 個（50・52・54・56・58）に m で始まる 2 文字の札
+/// 「x」の候補が 30 個（0 から 2 バイトおき）。続く空白はラベルでないので使える字は 26 で、近い 25 個に m を除く
+/// 1 文字のラベル、遠い 5 個（50・52・54・56・58）に m で始まる 2 文字のラベル
 fn many() -> String {
     format!("|{}", "x ".repeat(30))
 }
 
-/// 遠い 5 個に付く 2 文字の札（頭は m）
+/// 遠い 5 個に付く 2 文字のラベル（頭は m）
 fn far() -> Vec<(usize, String)> {
     ["ma", "ms", "md", "mf", "mg"]
         .iter()
@@ -85,7 +85,7 @@ fn two_letter_labels_narrow_by_their_head_and_jump_by_the_second() {
     assert_eq!(all.len(), 30);
     assert_eq!(all[0], (0, "a".to_string()));
     assert_eq!(all[25..], far()[..]);
-    // 頭を打つと、その頭の候補だけが残り、札は 2 文字目
+    // 頭を打つと、その頭の候補だけが残り、ラベルは 2 文字目
     vim.keys("m");
     assert_eq!(vim.vim.pending_keys(), "gsxm");
     assert_eq!(
@@ -120,7 +120,7 @@ fn after_a_head_a_wrong_key_is_refused_and_backspace_drops_the_head() {
     vim.keys("<BS>");
     assert_eq!(vim.vim.pending_keys(), "gsx");
     assert_eq!(written(&vim)[25..], far()[..]);
-    // 1 文字の札はそのまま跳ぶ
+    // 1 文字のラベルはそのまま跳ぶ
     vim.keys("s");
     assert_eq!(vim.selection, 2..2);
     vim.keys("gsxm<Esc>");
@@ -152,7 +152,7 @@ fn two_letter_labels_work_in_visual_mode() {
     }
 }
 
-/// 「b」の候補は 4（s）・8（d）・12（f）。続く「a」は札にしない。「ba」にしても札は同じ（続く r と z も札でない）
+/// 「b」の候補は 4（s）・8（d）・12（f）。続く「a」はラベルにしない。「ba」にしてもラベルは同じ（続く r と z もラベルでない）
 const TEXT: &str = "|foo bar\nbaz bar";
 
 #[test]
@@ -208,15 +208,15 @@ fn other_keys_stop_and_are_dropped() {
     }
 }
 
-/// 空白も探す文字（`foo b` を探せる。札は英字だけなので空白とはぶつからない）
+/// 空白も探す文字（`foo b` を探せる。ラベルは英字だけなので空白とはぶつからない）
 #[test]
 fn a_space_is_typed_like_other_characters() {
     let mut vim = on_screen("|foo bar\nfoo baz\nfoox");
     vim.keys("gsfoo ");
     assert_eq!(vim.vim.pending_keys(), "gsfoo ");
-    // 「foox」は合わない。続く「b」は札にしない
+    // 「foox」は合わない。続く「b」はラベルにしない
     assert_eq!(labels(&vim), [(0, 'a'), (8, 's')]);
-    // 「foo b」にすると続く「a」が札にできなくなるので、0 の札は配り直す
+    // 「foo b」にすると続く「a」がラベルにできなくなるので、0 のラベルは配り直す
     vim.keys("b");
     assert_eq!(labels(&vim), [(0, 'd'), (8, 's')]);
     vim.keys("s");
@@ -259,11 +259,11 @@ fn app_shortcuts_pass_through_and_keep_the_jump() {
 #[test]
 fn backspace_removes_a_character_and_stops_when_nothing_is_left() {
     let mut vim = on_screen(TEXT);
-    // `z` は札でない（続く文字）ので足す。候補が 1 つになっても自動では跳ばない
+    // `z` はラベルでない（続く文字）ので足す。候補が 1 つになっても自動では跳ばない
     vim.keys("gsbaz");
     assert_eq!(labels(&vim), [(8, 'd')]);
     assert_eq!(vim.marked(), TEXT);
-    // 消すと、1 つ前の候補と札に戻る（打つ前に見ていた札のまま）
+    // 消すと、1 つ前の候補とラベルに戻る（打つ前に見ていたラベルのまま）
     vim.keys("<BS>");
     assert_eq!(vim.vim.pending_keys(), "gsba");
     assert_eq!(labels(&vim), [(4, 's'), (8, 'd'), (12, 'f')]);
@@ -433,7 +433,7 @@ fn only_what_is_visible_is_searched() {
     let mut vim = on_screen("|bar\nbar\nbar\nbar");
     vim.viewport.visible_text = Some(vec![4..12]);
     vim.keys("gsb");
-    // 続く「a」は札にしない
+    // 続く「a」はラベルにしない
     assert_eq!(labels(&vim), [(4, 's'), (8, 'd')]);
     let mut vim = on_screen("|ab ab ab ab");
     vim.viewport.visible_text = Some(vec![1..10]);
@@ -445,7 +445,7 @@ fn only_what_is_visible_is_searched() {
 }
 
 /// 跳ぶ途中に見えている所が変わったら（ホイール・ウインドウの大きさ・折り返し）、次のキーでやめて知らせる。
-/// キーは効かない（札は前に見えていた所に配ったもので、札の字が見えていない候補へ跳ばないように）
+/// キーは効かない（ラベルは前に見えていた所に配ったもので、ラベルの字が見えていない候補へ跳ばないように）
 #[test]
 fn the_view_moving_stops_the_jump_at_the_next_key() {
     let mut vim = on_screen(TEXT);
@@ -460,7 +460,7 @@ fn the_view_moving_stops_the_jump_at_the_next_key() {
         vim.messages.last().map(String::as_str),
         Some("The view moved, so gs stopped (type gs again)")
     );
-    // 打ち直せば、新しく見えている所で札を配る（続く「a」は札にしない）
+    // 打ち直せば、新しく見えている所でラベルを配る（続く「a」はラベルにしない）
     vim.keys("gsb");
     assert_eq!(labels(&vim), [(8, 's'), (12, 'd')]);
     // 見えている所が分からなくなっても同じ
@@ -502,17 +502,17 @@ fn outside_changes_stop_the_jump() {
     assert_eq!(vim.vim.visual_head(), Some(1));
 }
 
-/// マクロは打ったキーをそのまま記録し、再生ではそのときの画面とカーソルで札を決めて跳ぶ
+/// マクロは打ったキーをそのまま記録し、再生ではそのときの画面とカーソルでラベルを決めて跳ぶ
 #[test]
 fn a_macro_replays_the_typed_keys() {
     let mut vim = on_screen("|ab ab\nab ab");
-    // カーソルから近い順: 0（カーソルの上）・3・6・9。札は a s d f
+    // カーソルから近い順: 0（カーソルの上）・3・6・9。ラベルは a s d f
     vim.keys("qagsasq");
     assert_eq!(vim.marked(), "ab |ab\nab ab");
     // 同じ所から再生すれば同じ所へ
     vim.keys("0@a");
     assert_eq!(vim.marked(), "ab |ab\nab ab");
-    // 別の所から再生すると、そこから近い順に配った札で跳ぶ（3 からは 0 が「s」）
+    // 別の所から再生すると、そこから近い順に配ったラベルで跳ぶ（3 からは 0 が「s」）
     vim.keys("@a");
     assert_eq!(vim.marked(), "|ab ab\nab ab");
 }
@@ -538,7 +538,7 @@ fn a_macro_stopped_while_jumping_leaves_no_jump() {
 }
 
 /// 描く前（見えている行が分からない）にマクロを再生したら、`gs` で失敗にして止める。続く文字をふつうのキーとして
-/// 走らせない（`b` で戻って `a` で入力を始め、札の `d` を打ち込んでしまう）
+/// 走らせない（`b` で戻って `a` で入力を始め、ラベルの `d` を打ち込んでしまう）
 #[test]
 fn a_macro_stops_at_gs_without_the_screen() {
     let mut vim = on_screen(TEXT);
@@ -632,7 +632,7 @@ fn turning_it_off_stops_a_jump() {
 
 proptest! {
     /// 跳ぶ先は文字の境界で、見えている所に収まる、打った並びに合う所。Esc でやめたら、カーソル・選択・ジャンプリスト・
-    /// `''` は元のまま。絵文字・結合文字・タブ・全角と、札の字（s d。続く文字とぶつかる）を混ぜる
+    /// `''` は元のまま。絵文字・結合文字・タブ・全角と、ラベルの字（s d。続く文字とぶつかる）を混ぜる
     #[test]
     fn jumps_land_on_targets_and_escape_changes_nothing(
         text in "[absdABSD😀\u{301}\t あ\n]{1,80}",
@@ -656,7 +656,7 @@ proptest! {
             vim.vim.memory.jumps.clone(),
             vim.vim.memory.marks.clone(),
         );
-        // 打った並びの文字を打つ。今の札・2 文字の札の頭と同じ文字は、跳んでしまうので打たない
+        // 打った並びの文字を打つ。今のラベル・2 文字のラベルの頭と同じ文字は、跳んでしまうので打たない
         let type_in = |vim: &mut Harness| {
             vim.keys("gs");
             for ch in typed.chars() {
@@ -676,7 +676,7 @@ proptest! {
             before.clone()
         );
         prop_assert_eq!(vim.vim.pending_keys(), "");
-        // 札のある候補を 1 つ選んで跳ぶ
+        // ラベルのある候補を 1 つ選んで跳ぶ
         type_in(&mut vim);
         let typed = vim.vim.label_jump.as_ref().map_or_else(String::new, |jump| jump.typed.clone());
         let targets: Vec<_> = vim

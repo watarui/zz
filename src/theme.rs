@@ -17,7 +17,7 @@
 //!   同じ名前）。設定と合わせて描く色を決める（決め方は `zz_core::config::mode_colors`）
 //! - キーガイドの案内（ステータスバーの右下）の色: `colors` の `status_bar.key_guide.background`（モードに合わせて
 //!   変わらない 1 色。設定の `vim.key_guide_color` が上書きする。決め方は `zz_core::config::mode_colors`）
-//! - ラベルジャンプの札の色: `colors` の `label_jump.label.background`（書いていなければ組み込みの色。文字の色は
+//! - ラベルジャンプのラベルの色: `colors` の `label_jump.label.background`（書いていなければ組み込みの色。文字の色は
 //!   本文の地の色と文字色から読めるほうを選ぶ）
 //! - CSV / TSV の列の色: `highlight` の `csv.columns`（色の配列。最初の列から順に使い、足りなければ繰り返す）。
 //!   設定の `theme.csv_palette` が上書きし、どちらもなければ組み込みの 12 色（`crate::highlight::ColumnColors`）
@@ -435,7 +435,7 @@ struct Extras {
     modes: PerMode<Option<Hsla>>,
     /// キーガイドの案内の色（`colors` の [`KEY_GUIDE_BACKGROUND`]）
     key_guide: Option<Hsla>,
-    /// ラベルジャンプの札の色（`colors` の [`LABEL_BACKGROUND`]）
+    /// ラベルジャンプのラベルの色（`colors` の [`LABEL_BACKGROUND`]）
     label: Option<Hsla>,
     /// CSV / TSV の列の色（`highlight` の `csv.columns`。1 色以上。書かれていない・読めなければ `None`）
     csv_columns: Option<Rc<[Hsla]>>,
@@ -447,7 +447,7 @@ const CSV_COLUMNS: &str = "csv.columns";
 /// テーマファイルでキーガイドの案内の地の色を書くキー（`colors` の中）
 const KEY_GUIDE_BACKGROUND: &str = "status_bar.key_guide.background";
 
-/// テーマファイルでラベルジャンプの札の地の色を書くキー（`colors` の中）
+/// テーマファイルでラベルジャンプのラベルの地の色を書くキー（`colors` の中）
 const LABEL_BACKGROUND: &str = "label_jump.label.background";
 
 /// 今の配色で描くモード表示の色（[`apply`] が設定とテーマから決める。`None` なら色を付けない）
@@ -460,7 +460,7 @@ struct KeyGuideBadge(Badge);
 
 impl Global for KeyGuideBadge {}
 
-/// 今の配色で描くラベルジャンプの札の色（[`apply`] がテーマから決める）
+/// 今の配色で描くラベルジャンプのラベルの色（[`apply`] がテーマから決める）
 struct LabelBadge(Badge);
 
 impl Global for LabelBadge {}
@@ -721,7 +721,7 @@ pub fn key_guide_badge(cx: &App) -> Option<Badge> {
     cx.try_global::<KeyGuideBadge>().map(|badge| badge.0)
 }
 
-/// 今の配色で、ラベルジャンプの札を描く色（配色を当てる前は `None`）
+/// 今の配色で、ラベルジャンプのラベルを描く色（配色を当てる前は `None`）
 pub fn label_badge(cx: &App) -> Option<Badge> {
     cx.try_global::<LabelBadge>().map(|badge| badge.0)
 }
@@ -946,7 +946,7 @@ fn key_guide_badge_of(config: &AppConfig, themed: Option<Hsla>, theme: &Theme) -
         .key_guide_badge(themed, built_in, text_colors(theme))
 }
 
-/// ラベルジャンプの札を描く色を、テーマファイルの色と当てたテーマから決める。札は本文の上に描くので、
+/// ラベルジャンプのラベルを描く色を、テーマファイルの色と当てたテーマから決める。ラベルは本文の上に描くので、
 /// 半透明の色は本文の地に重ね、文字の色の候補も本文の地の色と文字色にする
 fn label_badge_of(themed: Option<Hsla>, theme: &Theme) -> Badge {
     let built_in = if theme.mode.is_dark() {
