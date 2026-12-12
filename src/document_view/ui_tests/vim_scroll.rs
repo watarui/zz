@@ -63,10 +63,10 @@ fn z_keys_put_the_cursor_line_at_the_top_middle_and_bottom(cx: &mut TestAppConte
     assert!(shown.contains(&(99 + margin)), "{shown:?}");
     assert!(!shown.contains(&(99 + margin + 1)), "{shown:?}");
 
+    // Neovim と同じく、表示行が偶数なら下側を 1 行多く残す（10 行なら上に 4 行、下に 5 行）
     keys(cx, "zz");
     let shown = visible(&view, cx);
-    let middle = usize::midpoint(shown.start, shown.end);
-    assert!(middle.abs_diff(99) <= 1, "{shown:?}");
+    assert_eq!(shown.start, 99 - (rows - 1) / 2, "{shown:?}");
 
     // 回数があれば、その行へ動いてから
     keys(cx, "50zt");

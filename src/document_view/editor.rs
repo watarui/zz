@@ -806,7 +806,8 @@ impl DocumentView {
             let margin = scroll_margin(screen);
             let top = match position {
                 ScreenPosition::Top => rows.start.saturating_sub(margin),
-                ScreenPosition::Center => (rows.start + rows.end).saturating_sub(screen) / 2,
+                // Neovim と同じく、割り切れないときは下側を 1 段多く残す（10 段なら上に 4 段、下に 5 段）
+                ScreenPosition::Center => (rows.start + rows.end + 1).saturating_sub(screen) / 2,
                 ScreenPosition::Bottom => (rows.end + margin).saturating_sub(screen),
             };
             #[expect(clippy::cast_precision_loss, reason = "段の数は小さい")]
