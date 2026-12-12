@@ -2313,6 +2313,18 @@ pub enum CloseCheck {
     AfterWriting(Loss),
 }
 
+impl CloseCheck {
+    /// これから書く保存（`:wqa` で、読み終えてから書く戻したタブ）が書けたら失うものがなくなるなら、書き終えてから
+    /// 決め直す答え（[`Self::AfterWriting`]）にする。書いて消えるのは、ファイルに保存していない変更だけ
+    #[must_use]
+    pub const fn once_written(self) -> Self {
+        match self {
+            Self::Confirm(Loss::UnsavedChanges) => Self::AfterWriting(Loss::UnsavedChanges),
+            other => other,
+        }
+    }
+}
+
 // ファイルの末尾に置く（対訳表のテストは、`mod tests` より後ろを読まない）
 #[cfg(test)]
 mod tests;

@@ -54,7 +54,21 @@ pub(super) enum TabSlot {
         content: TabContent,
         _subscriptions: Vec<Subscription>,
         deferred: Deferred,
+        /// 読み終えたら書くか（閉じる前の確認は、書くなら読み終えて書き終えてから決め直す: [`Self::close_check`]）
+        then: LoadingFor,
+        /// 読み終えたことの合図（[`Self::loaded_before_writing`]）。送る側は送らずに、読み終えて（タブを
+        /// 閉じて）このタブの持ち方を替えるときに一緒に落ちて、受け口を閉じる
+        loaded: (smol::channel::Sender<()>, smol::channel::Receiver<()>),
     },
+}
+
+/// 何のために読み込んでいるか（[`TabSlot::Loading`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadingFor {
+    /// `:wa` で、読み終えたら書く
+    Writing,
+    /// 見せる・比べる・機微なタブの見直し
+    Other,
 }
 
 /// タブの中身のありか（ファイルの検索のプレビューに見せる）
@@ -268,6 +282,25 @@ impl Deferred {
         self.session_tab.snapshot.changes == Changes::Unsaved
     }
 
+    /// 閉じる前に確かめるか。持っている本文の先頭で答える（先頭が空白だけでも、先頭が全部でなければ、残りに字が
+    /// あるかもしれないので確かめる）
+    fn close_check(&self) -> CloseCheck {
+        let document = document(&self.session_tab);
+        let text = self.session_tab.text.as_ref();
+        let head = text.map(SessionText::head);
+        let check = document.close_check(&StringText::new(head.as_deref().unwrap_or("")));
+        let unknown = text.is_some_and(|text| !text.head_is_whole());
+        if check == CloseCheck::Close
+            && unknown
+            && *document.location() == Location::Untitled
+            && !document.is_disposable()
+        {
+            CloseCheck::Confirm(Loss::UntitledContent)
+        } else {
+            check
+        }
+    }
+
     pub(super) fn is_read_only(&self) -> bool {
         self.session_tab.snapshot.access == Access::ReadOnly
     }
@@ -332,12 +365,32 @@ impl TabSlot {
         content: TabContent,
         subscriptions: Vec<Subscription>,
         deferred: Deferred,
+        then: LoadingFor,
     ) -> Self {
         Self::Loading {
             content,
             _subscriptions: subscriptions,
             deferred,
+            then,
+            loaded: smol::channel::bounded(1),
         }
+    }
+
+    /// 読み終えたら書く読み込みの途中なら、読み終えたら（読めなかったときも、タブを閉じたときも）終わる Future
+    pub(super) fn loaded_before_writing(&self) -> Option<impl Future<Output = ()> + use<>> {
+        let Self::Loading {
+            then: LoadingFor::Writing,
+            loaded,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let loaded = loaded.1.clone();
+        Some(async move {
+            // 送る側は送らずに落ちるだけなので、`recv` は読み終えたときに `Err` で終わる
+            let _ = loaded.recv().await;
+        })
     }
 
     /// 作ってある画面（読み込んでいるタブは、読み込み中と出す仮の画面）
@@ -474,26 +527,16 @@ impl TabSlot {
     }
 
     /// 閉じる前に確かめるか。まだ作っていないタブ・読み込んでいるタブは、持っている本文の先頭で答える（先頭が空白
-    /// だけでも、先頭が全部でなければ、残りに字があるかもしれないので確かめる）
+    /// だけでも、先頭が全部でなければ、残りに字があるかもしれないので確かめる）。読み終えたら書く読み込みの途中なら、
+    /// 書けたら失うものがなくなるので、読み終えて書き終えてから決め直す（[`CloseCheck::once_written`]）
     pub(super) fn close_check(&self, cx: &App) -> CloseCheck {
         match self {
             Self::Shown { content, .. } => content.close_check(cx),
-            Self::Deferred(deferred) | Self::Loading { deferred, .. } => {
-                let document = document(&deferred.session_tab);
-                let text = deferred.session_tab.text.as_ref();
-                let head = text.map(SessionText::head);
-                let check = document.close_check(&StringText::new(head.as_deref().unwrap_or("")));
-                let unknown = text.is_some_and(|text| !text.head_is_whole());
-                if check == CloseCheck::Close
-                    && unknown
-                    && *document.location() == Location::Untitled
-                    && !document.is_disposable()
-                {
-                    CloseCheck::Confirm(Loss::UntitledContent)
-                } else {
-                    check
-                }
-            }
+            Self::Deferred(deferred) => deferred.close_check(),
+            Self::Loading { deferred, then, .. } => match then {
+                LoadingFor::Writing => deferred.close_check().once_written(),
+                LoadingFor::Other => deferred.close_check(),
+            },
         }
     }
 

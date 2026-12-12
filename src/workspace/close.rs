@@ -314,14 +314,36 @@ impl Workspace {
             .iter()
             .filter_map(|id| self.content(*id)?.document()?.read(cx).write_finished())
             .collect();
-        if finished.is_empty() {
+        // 読み終えてから書く戻したタブ（`:wqa`）は、読み終えるのを待ってから、書き終えるのを待つ
+        let (loading, loaded): (Vec<TabId>, Vec<_>) = ids
+            .iter()
+            .filter_map(|id| Some((*id, self.slots.get(id)?.loaded_before_writing()?)))
+            .unzip();
+        if finished.is_empty() && loaded.is_empty() {
             return false;
         }
-        log::debug!("tabs.close_postponed count={}", finished.len());
+        log::debug!(
+            "tabs.close_postponed count={}",
+            finished.len() + loaded.len()
+        );
         self.closing_after_writing.push(request);
         cx.spawn_in(window, async move |this, cx| {
             for finished in finished {
                 finished.await;
+            }
+            for loaded in loaded {
+                loaded.await;
+            }
+            for id in loading {
+                let written = this
+                    .read_with(cx, |this, cx| {
+                        this.content(id)?.document()?.read(cx).write_finished()
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(written) = written {
+                    written.await;
+                }
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.closing_after_writing

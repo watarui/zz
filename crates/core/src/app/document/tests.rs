@@ -4505,6 +4505,20 @@ fn closing_after_changes_made_while_writing_asks_at_once() {
     );
 }
 
+/// これから書く保存で消えるのは、保存していない変更だけ（無題のタブの中身は書かないので、今までどおり尋ねる）
+#[test]
+fn only_unsaved_changes_are_decided_once_written() {
+    assert_eq!(
+        CloseCheck::Confirm(Loss::UnsavedChanges).once_written(),
+        CloseCheck::AfterWriting(Loss::UnsavedChanges)
+    );
+    assert_eq!(
+        CloseCheck::Confirm(Loss::UntitledContent).once_written(),
+        CloseCheck::Confirm(Loss::UntitledContent)
+    );
+    assert_eq!(CloseCheck::Close.once_written(), CloseCheck::Close);
+}
+
 /// 保存していない変更のないファイルは、書いている間でもすぐ閉じる（書くことは書く）。中身のある無題のタブを名前を
 /// 付けて保存している間は、書き終えてから決め直す
 #[test]

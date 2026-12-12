@@ -272,6 +272,54 @@ fn write_all_skips_a_tab_being_read_and_writes_one_not_read_yet_once_read(cx: &m
     assert_eq!(selected(&workspace, cx), 1);
 }
 
+/// `:wqa` で、まだ読んでいない戻したタブに保存していない変更があっても、尋ねずに読み終えて書き終えるのを待ち、
+/// 書けたら閉じる（書く予定の変更を「閉じる」で失わない）
+#[gpui_kit::test]
+fn write_quit_all_waits_for_a_restored_tab_to_be_read_and_written(cx: &mut TestAppContext) {
+    let host = host();
+    let session = session(
+        vec![file(1, "/w/a.txt"), edited(2, "/w/b.txt", "changed\n")],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    host.hold_background();
+    run_command(cx, "wqa");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+    drop(workspace);
+    release_reads(&host, cx);
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    assert_eq!(host.bytes("/w/b.txt").as_deref(), Some(&b"changed\n"[..]));
+    assert_eq!(cx.windows(), Vec::<gpui_kit::AnyWindowHandle>::new());
+}
+
+/// `:wqa` で読み終えて書こうとしたタブが書けなかったら、そこで尋ねる
+#[gpui_kit::test]
+fn write_quit_all_asks_when_the_restored_tab_cannot_be_written(cx: &mut TestAppContext) {
+    let host = Arc::new(
+        MemoryHost::default()
+            .with_file("/w/a.txt", "alpha\n")
+            .with_file("/w/b.txt", "beta\n")
+            .with_unwritable("/w/b.txt"),
+    );
+    let session = session(
+        vec![file(1, "/w/a.txt"), edited(2, "/w/b.txt", "changed\n")],
+        1,
+    );
+    let (workspace, cx) = open_with(cx, &host, Some(session), with_vim());
+    host.hold_background();
+    run_command(cx, "wqa");
+    assert!(!cx.has_pending_prompt(), "{:?}", cx.pending_prompt());
+    release_reads(&host, cx);
+    assert_eq!(
+        cx.pending_prompt().map(|(message, _)| message),
+        Some("Close \"b.txt\"?".to_string())
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(tab_ids(&workspace, cx), [2]);
+}
+
 /// ほかのタブと比べるとき、相手がまだ読んでいない戻したタブなら、裏で読み終えてから差分を開く
 #[gpui_kit::test]
 fn comparing_with_a_restored_tab_opens_the_diff_once_it_is_read(cx: &mut TestAppContext) {

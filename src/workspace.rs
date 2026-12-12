@@ -980,6 +980,11 @@ impl Workspace {
                 TabContent::Document(placeholder.clone()),
                 subscriptions,
                 deferred,
+                if matches!(then, AfterLoad::Write(_)) {
+                    tab_slot::LoadingFor::Writing
+                } else {
+                    tab_slot::LoadingFor::Other
+                },
             ),
         );
         log::debug!("session.load_started tab={}", id.get());
